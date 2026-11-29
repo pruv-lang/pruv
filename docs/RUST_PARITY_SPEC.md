@@ -337,3 +337,94 @@ added in P13 step 0. Each row: hand line, missing feature, bundle that should ta
 | SD2-4 | opencode/hand/opencode.rs 264 `civil` | `pruv_div` needs a non-negative dividend; hand uses Euclidean division on negatives (Pruv shifts the date by 2000 years) | decide (Euclidean `div_euclid`/`rem_euclid` builtins, small; P10 or a std bundle) |
 | SD2-5 | opencode/hand/opencode.rs 277 `format_iso`, 283 `format_ext` | hand uses `format!`; Pruv writes by index/push | P17 (typed formatting builder) |
 | SD2-6 | opencode/hand/opencode.rs 900 `finish(c: Collector)` | `take` of a plain struct parameter is rejected (`take is only for array, collection or aggregate parameters`); kept as `finish(inout c)` draining into an owned vector | P10 (owned-struct `take` parameter, with P6-8 per-type struct ownership) |
+
+## 10. P13 closures (design, 2026-11-30)
+
+Smallest design that covers the two hand cases: `edit_object(&mut self, key, edit: impl FnOnce(&mut Self))`
+(bench/l3/budget/m12_test/hand_life.rs 134, call sites 542 and 687) and the trusted callback
+`verify: &mut dyn FnMut(&mut Self, &str) -> Result<(), ImportError>` (bench/l3/req/hand/req.rs 388, G4 in section 9).
+Escaping closures, closure values in locals of other types, `dyn` and generic `F: FnMut` bounds stay deferred (section 3).
+
+### 10.1 Syntax (one way)
+
+- Closure literal: `|p1: T1, inout p2: T2| -> R { body }`. Every parameter has a type; parameter modes are read (default)
+  and `inout` (`take` is `type/closure_param`). `-> R` is omitted only for unit. The body is a block with the function-body
+  rules; `return e;` leaves the closure, as in Rust. No `move` keyword: the capture kind follows from the body (10.2).
+- Callee parameter type: `Fn(T1, inout T2) -> R`, `FnMut(..) -> R`, `FnOnce(..) -> R` (`-> R` omitted for unit). The
+  parameter itself is always a read parameter (`inout f: FnMut(..)` and `take f: ..` are `type/closure_param`). It is called
+  as `f(a, inout b)`; any other use of `f` (a read, `move f`, a field, a contract) is `type/closure_position`, except passing
+  it on as the whole argument for a closure parameter of a call (10.4).
+- A closure kind is written in a Pruv `fn` parameter list or (G4) a `trusted rust fn` parameter list only; anywhere else
+  (a `let` type, a field, a result, a type argument, a `pub` host entry signature) it is `type/closure_position`.
+
+### 10.2 Captures
+
+A closure body may read any local or parameter of the enclosing function that is in scope at the literal (not `result`,
+not `old(..)`). Each captured name gets one kind, from its uses in the body:
+
+| Use in the body | Capture | Closure is at most |
+|---|---|---|
+| only reads (scalars, `str`/array reads, read arguments) | shared | `Fn` |
+| assigned, passed as `inout`, a mutating builtin on it | mutable (the name must be `let mut` or an `inout` parameter) | `FnMut` |
+| `move x` (owned) | move | `FnOnce` |
+
+A closure literal is accepted for a parameter of kind K when its strongest capture allows K (`Fn` < `FnMut` < `FnOnce`;
+a `Fn` parameter rejects a mutating closure with `type/closure_kind`). A capture of a name declared inside an outer
+closure is not supported (nested closures capture only the enclosing function's names; `type/closure_position`).
+
+### 10.3 Non-escaping rule
+
+A closure literal may appear only as a whole argument of a call whose parameter at that position is a closure kind
+(`type/closure_position` everywhere else: a `let` initializer, a return, a field, a collection, an operand, a contract).
+A closure parameter can only be called or passed on whole. So a closure never outlives the call it is passed to, and
+there is no closure value to store, return or put in a collection. (A local `let f = |..| ..;` called in the same function
+is the next step, P13-2; it needs the borrow of the captures to last until the local's last call.)
+
+### 10.4 Borrows during the call
+
+The captures are borrowed for the whole call that takes the closure, like extra arguments of that call: a mutable capture
+is an `inout` argument, a shared capture a read argument, a move capture a `move` argument. So the existing argument
+rules give the conflicts: a mutable capture passed again in the same call (as `inout`, read or captured by another
+closure argument) is `type/inout_alias`; a moved capture is dead after the call. No other access exists while the closure
+lives, because the closure lives only during the call. Passing a closure parameter `f` on to a call `g(.., f)` is allowed
+when the receiving kind accepts it (`Fn` -> any, `FnMut` -> `FnMut`/`FnOnce`, `FnOnce` -> `FnOnce`, which consumes `f`).
+
+### 10.5 Proof model
+
+- Callee: a call `f(a, inout b)` of a closure parameter is an opaque call with contract `requires true` and no `ensures`:
+  the result is any value of `R`, every `inout` argument any value of its type (type invariants kept), every other local
+  unchanged. A callee contract that assumes more about the closure fails to verify. The callee is verified once, for every
+  closure.
+- `FnOnce`: the callee may call `f` at most once on every path (a second call, or a call inside a loop, is
+  `type/closure_once`). `FnMut` and `Fn` may be called any number of times.
+- Closure body: verified as its own function (lifted, 10.6) whose parameters are the closure parameters and the captures
+  (shared capture = read parameter, mutable capture = `inout` parameter, move capture = `take` parameter), with
+  `requires true`: no fact of the creation point is assumed. (Facts of shared captures at the creation point would be sound,
+  since nothing writes them while the closure lives; that strengthening is P13-2.)
+- Caller: after the call, every mutable capture is any value of its type (the closure may have run 0..n times); shared
+  captures keep their facts; move captures are dead. The callee's own `ensures` are assumed as for every call.
+- Effects: the effects of the closure body must be a subset of the callee's declared effects (`type/effect_missing`),
+  because the callee runs the body under its own effects.
+
+### 10.6 Lowering and code generation
+
+- Before checking, each closure literal is lifted to a private function `pruv_cl<N>_<fn>` (N counts literals per
+  program) with the parameters of 10.5 in the order: closure parameters, then captures in first-use order. The call
+  argument becomes a reserved closure argument that names the lifted function and its capture list; the checker and the
+  verifier see only functions and arguments.
+- Rust: real closures. The callee parameter prints as `f: impl Fn(&T1, &mut T2) -> R` (`mut f: impl FnMut(..)`,
+  `f: impl FnOnce(..)`; parameter types use the reference forms of the matching Pruv modes), a call `f(&a, &mut b)`, and the
+  argument `|p1: &T1, p2: &mut T2| pruv_cl3_f(p1, p2, &cap, &mut cap2)` (a real closure whose body calls the lifted function;
+  hand Rust writes the body inline, recorded as parity row P13-3).
+- LLVM: rejected with `codegen/unsupported_type` ("a closure (P13) needs the Rust backend"); lambda lifting with an
+  environment pointer is row P13-1 (llvm_pending).
+
+### 10.7 G4: callback argument of a trusted fn
+
+A `trusted rust fn` may take one parameter of kind `FnMut(..) -> R` whose parameter types are trusted parameter types
+(R-6d, R-6p-18) plus `inout` of a host record (R-6d-4), and whose result is a trusted result type. The argument is the name
+of a Pruv function (no captures) or a closure literal without captures (`type/closure_capture` otherwise). The callback's
+`requires` must be `true` (`type/callback_contract`), since the host may call it with any arguments any number of times;
+the trusted fn's `ensures` cannot name the callback (it is not a value), so they assume nothing about its results. The
+callback's effects must be among the trusted fn's declared effects. Rust passes `&mut |s: &mut S, t: &str| f(s, t)` to the
+host's `&mut dyn FnMut(&mut S, &str) -> R` parameter. LLVM: rejected like 10.6.
