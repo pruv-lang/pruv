@@ -153,6 +153,7 @@ pub fn rty_g(g: &GType, param: bool) -> String {
         let r = match (g.name.as_str(), g.args.len()) {
             ("vecdeque", 1) => Some(format!("::std::collections::VecDeque<{}>", rty_g(&g.args[0], false))),
             ("vec", 1) => Some(format!("::std::vec::Vec<{}>", rty_g(&g.args[0], false))),
+            ("hashset", 1) => Some(format!("::std::collections::HashSet<{}>", rty_g(&g.args[0], false))),
             ("hashmap", 2) => Some(format!(
                 "::std::collections::HashMap<{}, {}>",
                 rty_g(&g.args[0], false),

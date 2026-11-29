@@ -1,0 +1,48 @@
+// LG1 runtime: HashSet<i64> / HashSet<String> on a local, an inout parameter and an inout field (R-6e-27),
+// a set_contains requires checked at run time, and an in-place map_insert that overwrites a value (R-6e-26)
+struct Reqs { opening: HashSet<String>, n: i64 }
+
+fn bump(inout s: HashSet<i64>, k: i64) -> i64 ! alloc
+  requires len(s) < 1000 && k >= 0 && k < 10
+  ensures result >= 0 && result <= 11111
+{
+  let a: bool = set_insert::<i64>(inout s, k);
+  let b: bool = set_insert::<i64>(inout s, k);
+  let c: bool = set_remove::<i64>(inout s, k);
+  let d: bool = set_remove::<i64>(inout s, k);
+  let e: bool = set_insert::<i64>(inout s, k + 1);
+  let mut r: i64 = 0;
+  if a { r = r + 1; }
+  if b { r = r + 10; }
+  if c { r = r + 100; }
+  if d { r = r + 1000; }
+  if e { r = r + 10000; }
+  return r;
+}
+
+fn open_one(inout q: Reqs, key: String) -> i64 ! alloc
+  requires len(q.opening) < 1000 && !set_contains::<String>(q.opening, key)
+  ensures result >= 0 && result <= 1110
+{
+  let a: bool = set_insert::<String>(inout q.opening, key);
+  let b: bool = set_contains::<String>(q.opening, key);
+  let mut r: i64 = if len(q.opening) == 1 { 1 } else { 0 };
+  if a { r = r + 10; }
+  if b { r = r + 100; }
+  return r;
+}
+
+pub fn score(k: i64) -> i64 ! alloc
+  requires k >= 0 && k < 10
+{
+  let mut s: HashSet<i64> = set_new::<i64>();
+  let x: i64 = bump(inout s, k);
+  let mut q: Reqs = Reqs { opening: set_new::<String>(), n: 0 };
+  let key: String = if k == 0 { string_from("a") } else { string_from("bc") };
+  let y: i64 = open_one(inout q, key);
+  let mut m: HashMap<i64, i64> = map_new::<i64, i64>();
+  m = map_insert::<i64, i64>(move m, k, 1);
+  m = map_insert::<i64, i64>(move m, k, 2);
+  let v: i64 = match map_get::<i64, i64>(m, k) { Some(w) => w, None => 0 };
+  return x * 100000 + y * 10 + v;
+}

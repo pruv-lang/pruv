@@ -5345,10 +5345,10 @@ impl<'a> FnVerifier<'a> {
             return Ok(res);
         }
         match n {
-            "vec_new" | "string_new" | "map_new" => {
+            "vec_new" | "string_new" | "map_new" | "set_new" => {
                 let rt = rty.clone().ok_or_else(|| "fresh: None".to_string())?;
                 let r = self.try_fresh(n, &rt)?;
-                if n == "map_new" {
+                if matches!(n, "map_new" | "set_new") {
                     let r = r.try_map()?.clone();
                     let ksort = self.model.map_key_sort(&r.kty)?;
                     let kt = z.const_array(&ksort, &z.bool_val(false));
@@ -5545,7 +5545,22 @@ impl<'a> FnVerifier<'a> {
                     vty: m.vty.clone(),
                 }))
             }
-            "map_remove" | "map_take" => {
+            "set_insert" | "set_contains" => {
+                let mut m = argv(0)?.try_map()?.clone();
+                let k = self.map_key(&m.kty, argv(1)?)?;
+                let has = m.d.select(&k);
+                if n == "set_contains" { return Ok(Val::Bool(has)); }
+                if code {
+                    let ob = z.or(&[has.clone(), m.n.lt_i(MAX_LEN)]);
+                    self.prove_core(&st, g, &ob, pos(e), "call_requires", &what, None);
+                }
+                m.d = m.d.store(&k, &z.bool_val(true));
+                m.n = m.n.add(&z.ite(&has, &z.int(0), &z.int(1)));
+                let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()) };
+                self.store_collection_place(&place.expr, st, Val::Map(m), g)?;
+                Ok(Val::Bool(has.not()))
+            }
+            "set_remove" | "map_remove" | "map_take" => {
                 let mut m = argv(0)?.try_map()?.clone();
                 let k = self.map_key(&m.kty, argv(1)?)?;
                 let has = m.d.select(&k);

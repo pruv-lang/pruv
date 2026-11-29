@@ -1,0 +1,1 @@
+{"gen_contains":[".remove(key.as_str())",".contains(key.as_str())",".insert((key.as_str()).to_owned())"],"gen_absent":[".clone()"]}

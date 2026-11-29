@@ -1,0 +1,8 @@
+// spec: R-6e-26 reject
+struct Row { name: String, n: i64 }
+struct St { by_id: HashMap<i64, Row> }
+
+fn put(inout st: St, id: i64) -> i64 ! alloc {
+  st.by_id = map_insert::<i64, Row>(move st.by_id, id, Row { name: string_from("r"), n: id });
+  return len(st.by_id);
+}

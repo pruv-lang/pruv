@@ -1,0 +1,31 @@
+// LG1 G2 runtime: a String field and a String local lent to a trusted `str` parameter with no copy,
+// also into a trusted fn whose String result binds a local (the unboxed-result call path)
+struct Item { title: String, n: i64 }
+
+trusted rust fn is_ascii(s: str) -> bool
+  ensures true
+  = "::std::primitive::str::is_ascii";
+
+trusted rust fn upper(s: str) -> String ! alloc
+  requires len(s) < 100
+  ensures len(result) < 400
+  = "::std::primitive::str::to_uppercase";
+
+fn check(item: Item, s: String) -> i64
+  requires len(s) < 100
+  ensures result >= 0 && result <= 111
+{
+  let mut r: i64 = 0;
+  if is_ascii(item.title) { r = r + 10; }
+  if is_ascii(s) { r = r + 1; }
+  return r + len(s);
+}
+
+pub fn score(k: i64) -> i64 ! alloc
+{
+  let t: String = if k == 0 { string_from("abc") } else { string_from("日本") };
+  let s: String = if k == 0 { string_from("héllo") } else { string_from("xy") };
+  let item: Item = Item { title: move t, n: 1 };
+  let u: String = upper(s);
+  return check(item, s) * 100 + len(u);
+}
