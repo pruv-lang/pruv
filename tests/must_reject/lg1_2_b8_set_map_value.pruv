@@ -1,0 +1,5 @@
+// LG1-2 B8: a HashSet is not a HashMap value
+fn f(m: HashMap<i64, HashSet<i64>>) -> i64
+{
+  return len(m);
+}

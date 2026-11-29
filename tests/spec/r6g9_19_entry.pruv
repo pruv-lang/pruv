@@ -1,0 +1,2 @@
+// spec: R-6g9-19 reject
+pub fn name(e: i64) -> str { if e == 0 { return "zero"; } return "many"; }

@@ -782,11 +782,27 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   same text value. Any other `String` expression (a call result such as `string_from(..)`, a moved binding)
   keeps the existing rule: `type/type_mismatch` or the ownership error. Catalog `str` parameters are unchanged.
   Tests: [accept](tests/spec/r6d_3_string_place_str.pruv), [reject non-place](tests/spec/r6d_3_string_call_str.pruv),
-  [runtime both backends](tests/runtime/lg1_g2_string_str.pruv).
-- *Planned (LG1-2, not implemented):* a record parameter of a trusted fn passed as `&T` (needs a host-declared
-  record, since the Rust crate cannot name a Pruv struct; today `type/foreign_signature`), and a user fn whose every
-  `return` is a string literal returning `&'static str` with no `! alloc` (today an owned `String`). Design:
-  docs/P12_HOST_SPEC.md "LG1 host gaps".
+  [runtime both backends](tests/runtime/lg1_g2_string_str.pruv). Also tested: a moved
+  [binding](tests/must_reject/lg1_2_b4_moved_binding.pruv), [struct](tests/must_reject/lg1_2_b4_moved_field.pruv)
+  or [field](tests/must_reject/lg1_2_b4_moved_field_part.pruv) is rejected; the contract sees the lent text
+  ([runtime](tests/runtime/lg1_2_g2_contract.pruv), [wrong claim](tests/must_reject/lg1_2_g2_contract_wrong.pruv),
+  [unproved requires](tests/must_reject/lg1_2_g2_requires_field.pruv)); `inout` String parameters and fields of
+  an `inout` struct are lent on both backends ([runtime](tests/runtime/lg1_2_b5_inout_str.pruv)).
+- R-6d-4 **Host records (LG1-2 G3).** A top-level item `trusted rust struct Name { f: T, .. } = "::crate::Path";`
+  declares a record whose Rust type is owned by a `--rust-extern` crate. Field types are limited to `bool`,
+  `i8`..`i64`, `u8`..`u64`, `String` and `Vec<i64>`; type parameters and invariants are rejected
+  (`type/foreign_signature`); the path follows the `trusted rust fn` path rules (`type/foreign_path`). Inside Pruv
+  the record is an ordinary struct value for construction, field reads and proofs. The Rust backend emits
+  `use ::crate::Path as Name;` and no struct item, so the host type must have the same `pub` fields and derive
+  `Clone`, `Debug` and `PartialEq` (these impls are trusted, like the fn body). A user `trusted rust fn` may take a
+  parameter of a host record type: without `take` the record is lent as `&Name` (no copy); with `take` it is moved
+  (`move s` at the call) and its `ensures` may not read the parameter (`type/foreign_signature`). Requires and
+  ensures may read the record's fields. The LLVM backend rejects a program with a host record
+  (`codegen/unsupported_type`, "a trusted rust struct (R-6d-4) needs the Rust backend"). Tests:
+  [accept](tests/spec/r6d_4_accept.pruv), [LLVM reject](tests/spec/r6d_4_llvm.pruv),
+  [field type](tests/spec/r6d_4_field.pruv), [generic](tests/spec/r6d_4_generic.pruv),
+  [take with ensures](tests/spec/r6d_4_take_ensures.pruv), [crate not supplied](tests/spec/r6d_4_no_crate.pruv),
+  [runtime, Rust](tests/runtime/lg1_2_g3_host.pruv).
 - **Collections.** `Vec<T>`, `HashMap<K, V>` (`K` is `i64`, `bool` or `String` under R-6e-5),
   `HashSet<K>` (`K` is `i64` or `String`, R-6e-27, Rust backend only) and `String` hold values. Collections cannot be stored in `Option`, `Result` or arrays, except an owned `String` as the
   error of a `Result<T, String>` (LG11 E2). R-6e-1, R-6e-3 and R-6e-6
@@ -1208,7 +1224,8 @@ fn tree_count(t: Tree) -> i64
   still calls the helper. LLVM is unchanged. Tests cover [locals and fields](tests/spec/r6e_26_insert_in_place.pruv),
   [an overwritten value at run time](tests/runtime/lg1_g5_set.pruv),
   [inline length check](tests/spec/r6e_26_insert_checked.pruv), [checks all](tests/spec/r6e_26_insert_checks_all.pruv)
-  and [unproven length](tests/spec/r6e_26_insert_unbounded.pruv).
+  [unproven length](tests/spec/r6e_26_insert_unbounded.pruv)
+  and [a boxed field on the path](tests/spec/r6e_26_insert_boxed_prefix.pruv), which keeps the helper.
 - R-6e-27 **Hash sets (LG1 G5).** `HashSet<K>` with `K` `i64` or `String` (any other key is
   `type/foreign_owned_type`) is a set of keys. `set_new::<K>() -> HashSet<K>` needs `! alloc`.
   `set_insert::<K>(inout P, k) -> bool` needs `! alloc`, returns true when `k` was not in the set, and proves
@@ -1227,7 +1244,10 @@ fn tree_count(t: Tree) -> i64
   [missing inout](tests/spec/r6e_27_inout.pruv), [bool key](tests/spec/r6e_27_key.pruv),
   [an inout parameter](tests/spec/r6e_27_inout_param.pruv), [unproven length](tests/spec/r6e_27_unbounded.pruv),
   [run-time results](tests/runtime/lg1_g5_set.pruv) and
-  [LLVM](tests/spec/r6e_27_llvm.pruv).
+  [LLVM](tests/spec/r6e_27_llvm.pruv); rejected uses: [iteration](tests/must_reject/lg1_2_b8_set_for.pruv),
+  [a Vec element](tests/must_reject/lg1_2_b8_set_nested.pruv), [a map value](tests/must_reject/lg1_2_b8_set_map_value.pruv),
+  [a trusted parameter](tests/must_reject/lg1_2_b8_set_trusted_param.pruv) and
+  [a trusted result](tests/must_reject/lg1_2_b8_set_trusted_result.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -2451,6 +2471,18 @@ borrowed value is live.
   Tests: [qwen shape](tests/spec/r6g9_18_qwen.pruv), [last use](tests/spec/r6g9_18_last_use.pruv), [exit paths](tests/spec/r6g9_18_exit_drop.pruv), [other inout](tests/spec/r6g9_18_inout_other.pruv), [contract reads](tests/spec/r6g9_18_contract.pruv);
   rejects: [late local](tests/spec/r6g9_18_late_local.pruv), [write live](tests/spec/r6g9_18_write_live.pruv), [exclusive loan](tests/spec/r6g9_18_exclusive_read.pruv), [exclusive loan before the list](tests/spec/r6g9_18_exclusive_late.pruv), [alias call](tests/spec/r6g9_18_alias_call.pruv), [get from](tests/spec/r6g9_18_get_from.pruv), [get let](tests/spec/r6g9_18_get_let.pruv), [no from](tests/spec/r6g9_18_no_from.pruv), [with from](tests/spec/r6g9_18_with_from.pruv), [field](tests/spec/r6g9_18_field.pruv), [inout](tests/spec/r6g9_18_inout.pruv), [nested](tests/spec/r6g9_18_nested.pruv), [option](tests/spec/r6g9_18_option.pruv), [get out of range](tests/spec/r6g9_18_get_oob.pruv), [unnamed list](tests/spec/r6g9_18_unnamed.pruv), [element invariant](tests/spec/r6g9_18_invariant.pruv).
 
+- R-6g9-19 **Static text results (LG1-2 G1).** A user fn whose result is `str`, that declares no `alloc`, has no type
+  parameters or `cost` clause, and whose every `return` is a non-empty string literal is a static text fn: Rust returns
+  the literal's `&'static str` (no copy, no allocation), and its literal returns charge no `alloc`. A call of a static
+  text fn may only be the whole value of an immutable `let x: str = name(..);` that R-6g9-3 makes a static text local
+  (x is read only by borrowing: `len`, an index, a `str` parameter); Rust binds `let x: &'static str`. Any other use
+  is `type/static_text` with the fix to add `! alloc`; with `! alloc` the fn keeps the owned `String` result of
+  today. A host entry cannot be a static text fn (`type/static_text`). The verifier sees the same `str` value and
+  the fn's `ensures`. The LLVM backend rejects a program with a static text fn (`codegen/unsupported_type`,
+  "a static text result (R-6g9-19) needs the Rust backend"; the caller would free the read-only global). Tests:
+  [accept](tests/spec/r6g9_19_accept.pruv), [with `! alloc`](tests/spec/r6g9_19_owned.pruv),
+  [owning use](tests/spec/r6g9_19_owning.pruv), [direct call argument](tests/spec/r6g9_19_direct.pruv),
+  [LLVM](tests/spec/r6g9_19_llvm.pruv), [host entry](tests/spec/r6g9_19_entry.pruv), [runtime, Rust](tests/runtime/lg1_2_g1_static.pruv).
 ## 6h. Files (G10)
 
 `fs` is the file-system effect, independent of `io` (stdout) and `alloc`. Direct and transitive calls
@@ -4652,7 +4684,8 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/foreign_move` | type | an invalid collection move, missing move, or use after move |
 | `type/foreign_owned_type` | type | an owned collection in a position that cannot hold it |
 | `type/foreign_path` | type | an invalid Rust path in a `trusted rust fn` |
-| `type/foreign_signature` | type | a `trusted rust fn` signature the bridge does not support (R-6d-1, R-6p-18) |
+| `type/foreign_signature` | type | a `trusted rust fn` signature the bridge does not support (R-6d-1, R-6p-18), or a `trusted rust struct` it does not support (R-6d-4) |
+| `type/static_text` | type | a call of a static text fn used other than as the value of a borrow-only `let x: str`, or a host entry that would be one (R-6g9-19) |
 | `type/generic_bound` | type | an unknown bound, or a missing `Element` bound |
 | `type/generic_main` | type | `main` declares type parameters |
 | `type/generic_operation` | type | a field, variant or other concrete operation on an abstract type parameter |

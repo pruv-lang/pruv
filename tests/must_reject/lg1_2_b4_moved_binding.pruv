@@ -1,0 +1,13 @@
+// LG1-2 B4: a String binding moved earlier in the same body is not a trusted str argument
+trusted rust fn is_ascii(s: str) -> bool
+  ensures true
+  = "::std::primitive::str::is_ascii";
+
+fn eat(take s: String) -> i64 { return len(s); }
+
+fn f(take s: String) -> bool
+  requires len(s) < 10
+{
+  let n: i64 = eat(move s);
+  return is_ascii(s);
+}

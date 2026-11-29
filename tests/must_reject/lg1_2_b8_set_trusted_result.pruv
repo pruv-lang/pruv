@@ -1,0 +1,4 @@
+// LG1-2 B8: a HashSet is not a trusted rust fn result
+trusted rust fn make() -> HashSet<i64> ! alloc
+  ensures true
+  = "::std::collections::HashSet::new";

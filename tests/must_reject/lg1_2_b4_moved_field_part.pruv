@@ -1,0 +1,12 @@
+// LG1-2 B4: a String field moved out of its struct is not a trusted str argument
+trusted rust fn is_ascii(s: str) -> bool
+  ensures true
+  = "::std::primitive::str::is_ascii";
+
+struct Item { title: String, n: i64 }
+
+fn f(take it: Item) -> bool ! alloc
+{
+  let t: String = move it.title;
+  return is_ascii(it.title);
+}

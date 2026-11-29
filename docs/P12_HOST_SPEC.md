@@ -422,8 +422,8 @@ views: all gates, 0.006x-0.214x hand, L3 appendix P10H.6b). Remaining blockers:
 | Gap | Position | Status | Rust | LLVM | Kept reject |
 |---|---|---|---|---|---|
 | G2 String place as `str` argument | argument of a user `trusted rust fn` `str` parameter | done (R-6d-3) | `s.as_str()` / `item.title.as_str()`, no copy | the String's `{ptr, len}` passed as the `str` pair, no copy | non-place `String` expressions (`type/type_mismatch`) |
-| G3 record argument `&T` | trusted parameter of a Pruv struct type | design only (LG1-2) | - | - | `type/foreign_signature` |
-| G1 literal-only `str` result | user fn result | design only (LG1-2) | - | - | none (today: owned `String` plus `! alloc`) |
+| G3 record argument `&T` | trusted parameter of a `trusted rust struct` type | done (R-6d-4, LG1-2) | `use ::crate::T as Name;`, `&r` lent, `take r` moved, no copy | `codegen/unsupported_type` (layout owned by rustc) | other struct types (`type/foreign_signature`) |
+| G1 literal-only `str` result | user fn result without `! alloc` | done (R-6g9-19, LG1-2, narrow step) | `-> &'static str`, call bound by a borrow-only `let x: str` | `codegen/unsupported_type` | any other use of the call (`type/static_text`); host entry |
 
 G3 design (LG1-2). The `--rust-extern` crate is compiled before the generated crate and cannot name a Pruv struct
 (the same blocker as REQ-SNAP option (a)). Two shapes were compared:
@@ -437,6 +437,10 @@ G3 design (LG1-2). The `--rust-extern` crate is compiled before the generated cr
   No new type ABI, but the Rust signature no longer matches the declaration, which makes contracts harder to read.
 
 Recommended: (a), Rust first. Cost O(1) per call, 0 bytes copied. `take` of a host record moves the value.
+Implemented in LG1-2 as (a) with the spelling `trusted rust struct Name { .. } = "::crate::Path";` (R-6d-4). The
+host type must have the same `pub` fields and derive `Clone`, `Debug` and `PartialEq`; those impls are trusted
+like a trusted fn body (field-wise copy and compare are assumed, not checked). An `ensures` may not read a `take`
+record (it is moved into the host call before the check runs).
 
 G1 design (LG1-2). A user fn whose result is `str` and whose every `return` is a string literal returns
 `&'static str` on Rust (no `! alloc`). A call result is then a static view: a `let x: str` read only in borrow
@@ -444,4 +448,8 @@ positions (R-6g8-3 rules), a borrowed `str` argument and `len` stay `&'static st
 `return` from a non-static fn, `move`, collection element) emits `.to_string()` and needs `! alloc` at that
 use. The checker needs the per-call position split that R-6g9-3 already does for literal locals; LLVM keeps the
 literal as a constant view with capacity 0 (no free). Not done in LG1 because the owning-use split touches every
-`str` consumer in check.rs and codegen.rs.
+`str` consumer in check.rs and codegen.rs. Implemented in LG1-2 as the narrow step (R-6g9-19): only a fn without
+`! alloc` (before LG1-2 rejected with `effect/missing_effect`, so no accepted program changes) returns
+`&'static str`; its call may only be the whole value of a `let x: str` that R-6g9-3 keeps static (borrow-only
+reads), any other use is `type/static_text` with the fix to add `! alloc`. A host entry may not be one (the
+entry ABI returns an owned String). The full owning-use split stays in LG1-3.

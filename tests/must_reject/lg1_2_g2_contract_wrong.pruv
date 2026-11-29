@@ -1,0 +1,14 @@
+// LG1-2 G2: the contract of a lent String field is its own length; a caller claim off by one is rejected
+struct Item { title: String, n: i64 }
+
+trusted rust fn blen(s: str) -> i64
+  requires len(s) < 1000
+  ensures result == len(s)
+  = "::std::primitive::str::len";
+
+fn f(item: Item) -> i64
+  requires len(item.title) < 100
+  ensures result == len(item.title) + 1
+{
+  return blen(item.title);
+}

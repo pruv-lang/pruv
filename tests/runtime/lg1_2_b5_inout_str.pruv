@@ -1,0 +1,32 @@
+// LG1-2 B5 runtime: String fields of an inout struct (and of a nested struct) lent to trusted str parameters
+struct Inner { t: String }
+struct Item { title: String, n: i64, inner: Inner }
+
+trusted rust fn is_ascii(s: str) -> bool
+  ensures true
+  = "::std::primitive::str::is_ascii";
+
+trusted rust fn upper(s: str) -> String ! alloc
+  requires len(s) < 100
+  ensures len(result) < 400
+  = "::std::primitive::str::to_uppercase";
+
+fn f(inout item: Item) -> i64 ! alloc
+  requires len(item.title) < 100 && len(item.inner.t) < 100
+  ensures result >= 0 && result < 1000 && item.n == 5
+{
+  let mut r: i64 = 0;
+  if is_ascii(item.title) { r = r + 1; }
+  if is_ascii(item.inner.t) { r = r + 2; }
+  let u: String = upper(item.title);
+  let w: String = upper(item.inner.t);
+  item.n = 5;
+  return r + len(u) + len(w);
+}
+
+pub fn score(k: i64) -> i64 ! alloc
+{
+  let mut item: Item = Item { title: string_from("abc"), n: 1, inner: Inner { t: string_from("日本") } };
+  let a: i64 = f(inout item);
+  return a * 10 + item.n;
+}

@@ -1,0 +1,4 @@
+// LG1-2 B8: a HashSet is not a trusted rust fn parameter
+trusted rust fn count(s: HashSet<i64>) -> i64
+  ensures result >= 0
+  = "::std::collections::HashSet::len";

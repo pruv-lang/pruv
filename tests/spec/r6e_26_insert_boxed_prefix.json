@@ -1,0 +1,1 @@
+{"gen_contains": ["pub kid: ::std::boxed::Box<B>", "a.kid.m = pruv_g6_map_insert"], "gen_absent": ["let _ = a.kid.m.insert("]}

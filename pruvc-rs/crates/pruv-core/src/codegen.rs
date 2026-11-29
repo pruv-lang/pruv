@@ -960,6 +960,66 @@ fn is_optres(t: &GType) -> bool {
 /// LB9 SL (R-6g8-3): immutable `let x: str = "lit";` locals whose every read is a borrow (a `str` parameter of a
 /// catalog or user call, `len`, an index, or the source of `subview` / `substr`) stay `&'static str`, as hand Rust
 /// writes `let x = "lit";`. A name bound twice anywhere in the function is left alone (codegen.py static_str_locals).
+/// R-6g9-19 (LG1-2 G1): a user fn whose result is `str`, which declares no `alloc` and whose every `return` is a
+/// string literal returns the literal's `&'static str`. Its calls may only bind a static text local.
+pub(crate) fn static_str_fn(f: &Function) -> bool {
+    fn literal_returns(stmts: &[Stmt], any: &mut bool) -> bool {
+        stmts.iter().all(|st| match st {
+            Stmt::Return(r) => {
+                *any = true;
+                matches!(&r.value, Some(Expr::StrLit(l)) if !l.empty)
+            }
+            Stmt::If(x) => literal_returns(&x.then, any) && literal_returns(&x.els, any),
+            Stmt::While(x) => literal_returns(&x.body, any),
+            Stmt::ForMap(x) => literal_returns(&x.body, any),
+            Stmt::Match(x) => x.arms.iter().all(|a| literal_returns(&a.body, any)),
+            _ => true,
+        })
+    }
+    let mut any = false;
+    f.ret == "str" && f.foreign.is_none() && f.tparams.is_empty() && !f.borrowed_result && f.cost.is_none()
+        && !f.pred && !f.effects.iter().any(|e| e == "alloc") && literal_returns(&f.body, &mut any) && any
+}
+
+/// R-6g9-19: the first call of a static text fn that is not the whole value of one of `statics` (line, col, name).
+pub(crate) fn static_str_misuse(f: &Function, fmap: &HashMap<String, &Function>, statics: &HashSet<String>) -> Option<(i64, i64, String)> {
+    fn ex(e: &Expr, fmap: &HashMap<String, &Function>) -> Option<(i64, i64, String)> {
+        if let Expr::Call(c) = e {
+            if fmap.get(&c.name).is_some_and(|g| static_str_fn(g)) {
+                return Some((c.line, c.col, c.name.clone()));
+            }
+        }
+        crate::refine::kids(e).into_iter().find_map(|k| ex(k, fmap))
+    }
+    fn block(stmts: &[Stmt], fmap: &HashMap<String, &Function>, statics: &HashSet<String>) -> Option<(i64, i64, String)> {
+        stmts.iter().find_map(|st| match st {
+            Stmt::Let(x) => match &x.value {
+                Expr::Call(c) if statics.contains(&x.name) => c.args.iter().find_map(|a| ex(a, fmap)),
+                v => ex(v, fmap),
+            },
+            Stmt::Assign(x) => ex(&x.value, fmap),
+            Stmt::IndexAssign(x) => ex(&x.index, fmap).or_else(|| ex(&x.value, fmap)),
+            Stmt::If(x) => ex(&x.cond, fmap).or_else(|| block(&x.then, fmap, statics)).or_else(|| block(&x.els, fmap, statics)),
+            Stmt::While(x) => ex(&x.cond, fmap)
+                .or_else(|| x.invariants.iter().find_map(|i| ex(i, fmap)))
+                .or_else(|| ex(&x.decreases, fmap))
+                .or_else(|| block(&x.body, fmap, statics)),
+            Stmt::ForMap(x) => ex(&x.place, fmap)
+                .or_else(|| x.invariants.iter().find_map(|i| ex(i, fmap)))
+                .or_else(|| block(&x.body, fmap, statics)),
+            Stmt::Break(_) | Stmt::Continue(_) => None,
+            Stmt::Return(x) => x.value.as_ref().and_then(|v| ex(v, fmap)),
+            Stmt::Assert(x) => ex(&x.cond, fmap),
+            Stmt::ExprStmt(x) => ex(&x.expr, fmap),
+            Stmt::FieldAssign(x) => ex(&x.value, fmap),
+            Stmt::Par(x) => x.calls.iter().find_map(|c| ex(c, fmap)),
+            Stmt::Match(x) => ex(&x.scrutinee, fmap).or_else(|| x.arms.iter().find_map(|a| block(&a.body, fmap, statics))),
+        })
+    }
+    f.requires.iter().chain(&f.ensures).chain(&f.decreases).chain(&f.cost).find_map(|e| ex(e, fmap))
+        .or_else(|| block(&f.body, fmap, statics))
+}
+
 pub(crate) fn static_str_locals(f: &Function, fmap: &HashMap<String, &Function>) -> HashSet<String> {
     struct Scan<'m, 'f> {
         fmap: &'m HashMap<String, &'f Function>,
@@ -1027,7 +1087,8 @@ pub(crate) fn static_str_locals(f: &Function, fmap: &HashMap<String, &Function>)
                 match st {
                     Stmt::Let(x) => {
                         self.binders.push(x.name.clone());
-                        if !x.mutable && x.ty == "str" && matches!(x.value, Expr::StrLit(_)) && x.refine.is_none() {
+                        let static_call = matches!(&x.value, Expr::Call(c) if self.fmap.get(&c.name).is_some_and(|g| static_str_fn(g)));
+                        if !x.mutable && x.ty == "str" && (matches!(x.value, Expr::StrLit(_)) || static_call) && x.refine.is_none() {
                             self.lets.push(x.name.clone());
                         }
                         self.visit(&x.value, false);
@@ -2273,6 +2334,8 @@ impl<'a> Gen<'a> {
             format!(" -> {}<'a>", f.ret)
         } else if f.ret == "unit" {
             String::new()
+        } else if static_str_fn(f) {
+            " -> &'static str".to_string() // R-6g9-19
         } else {
             format!(" -> {}", self.rt_width(&f.ret, false, self.storage.layout_of(f)))
         };
@@ -4611,6 +4674,10 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 // LB9 SL (R-6g8-3): `let x = "lit";`
                 if let Expr::StrLit(v) = &x.value {
                     self.emit(ind, &format!("let {}: &'static str = {};", x.name, lit_str(&v.value)));
+                } else {
+                    // R-6g9-19: the call of a static text fn
+                    let v = self.e(&x.value)?;
+                    self.emit(ind, &format!("let {}: &'static str = {};", x.name, v));
                 }
                 self.vars.insert(x.name.clone(), x.ty.clone());
                 self.refs.insert(x.name.clone());
@@ -4950,6 +5017,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 self.moving.clear();
                 self.emit(ind, Self::cost_check());
                 self.emit(ind, if x.value.is_some() { "return pruv_return;" } else { "return;" });
+            }
+            Stmt::Return(Return { value: Some(Expr::StrLit(v)), .. })
+                if self.fmap.get(&self.function_name).is_some_and(|f| static_str_fn(f)) =>
+            {
+                self.emit(ind, &format!("return {};", lit_str(&v.value))); // R-6g9-19
             }
             Stmt::Return(x) => match &x.value {
                 None => self.emit(ind, "return;"),
@@ -5749,7 +5821,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
             }
         }
         body.push("result".to_string());
-        let ps = join_map(&f.params, ", ", |p| format!("{}: {}", p.name, rty(&p.ty, true)));
+        // R-6d-4: a host record is lent as `&T` (the caller passes `&r`) or moved with `take`
+        let host = |ty: &str| matches!(self.table.decl(ty), Some(TypeDecl::Struct(StructDecl { host: Some(_), .. })));
+        let ps = join_map(&f.params, ", ", |p| {
+            if host(&p.ty) && !p.take { format!("{}: &{}", p.name, rty(&p.ty, true)) } else { format!("{}: {}", p.name, rty(&p.ty, true)) }
+        });
         let ret: Option<&str> = if f.ret == "unit" { None } else { Some(rt.as_str()) };
         Ok(self.fg_mut()?.fn_trusted(name, &ps, ret, &body, &disp, checks > 0))
     }
@@ -8112,7 +8188,7 @@ mod tests {
         Program {
             functions: vec![narrow, run],
             types: vec![TypeDecl::Struct(StructDecl {
-                line: 1, col: 1, name: "Pair".into(), tparams: vec![], invariants: vec![], invariant_lines: vec![],
+                line: 1, col: 1, name: "Pair".into(), tparams: vec![], invariants: vec![], invariant_lines: vec![], host: None,
                 fields: [("byte", "u8"), ("word", "u16")].into_iter()
                     .map(|(name, ty)| FieldDecl { line: 1, col: 1, borrowed: false, name: name.into(), ty: ty.into() })
                     .collect(),

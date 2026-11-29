@@ -1,0 +1,7 @@
+// LG1-2 B8: a HashSet cannot be iterated
+fn f(s: HashSet<i64>) -> i64
+{
+  let mut n: i64 = 0;
+  for k in s { n = 1; }
+  return n;
+}

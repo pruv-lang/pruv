@@ -474,7 +474,10 @@ pub struct VariantDecl { pub line: i64, pub col: i64, pub name: String, pub fiel
 pub struct StructDecl { pub line: i64, pub col: i64, pub name: String, pub fields: Vec<FieldDecl>, pub tparams: Vec<TParam>,
     /// LG16: `invariant <expr>` clauses (field names bare). Not emitted in the dump.
     pub invariants: Vec<Expr>,
-    pub invariant_lines: Vec<i64> }
+    pub invariant_lines: Vec<i64>,
+    /// R-6d-4 (LG1-2 G3): `trusted rust struct Name { .. } = "::path";` names the host Rust type; the Rust backend
+    /// emits `pub use <path> as Name;` instead of a struct item. None for every ordinary struct. Not emitted in the dump.
+    pub host: Option<String> }
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumDecl { pub borrowing: bool, pub line: i64, pub col: i64, pub name: String, pub variants: Vec<VariantDecl>, pub tparams: Vec<TParam> }
 #[derive(Debug, Clone, PartialEq)]

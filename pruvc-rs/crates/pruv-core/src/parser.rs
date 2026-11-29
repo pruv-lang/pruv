@@ -149,7 +149,7 @@ pub(crate) fn parse_with_shapes(src: &str, tag: usize, shapes: Option<&ResolveSh
             borrowed: false, line, col, name: i.to_string(), ty: k.to_key(),
         }).collect();
         prog.types.push(TypeDecl::Struct(StructDecl { line, col, name, fields, tparams: Vec::new(),
-            invariants: Vec::new(), invariant_lines: Vec::new() }));
+            invariants: Vec::new(), invariant_lines: Vec::new(), host: None }));
         p.ty_pub.push(false);
         p.items.push(Item::Ty(prog.types.len() - 1));
     }
@@ -1756,6 +1756,28 @@ impl Parser<'_> {
                         "keep it private and expose it through a public Pruv function with explicit contracts",
                     ));
                 }
+                if self.peek(1).kind == Kind::Id && self.peek(1).val == "rust" && self.at("struct", 2) {
+                    // R-6d-4 (LG1-2 G3): `trusted rust struct Name { .. } = "::path";` declares a host Rust record
+                    self.bump();
+                    self.bump();
+                    let mut sd = self.struct_decl()?;
+                    if !self.at("=", 0) {
+                        let t = self.peek(0).clone();
+                        return Err(self.foreign_syntax(&t, "missing Rust path", "write `= \"::crate::Name\";` after the fields"));
+                    }
+                    self.bump();
+                    let pt = self.peek(0).clone();
+                    if pt.kind != Kind::Str {
+                        return Err(self.foreign_syntax(&pt, "missing Rust path", "write the path as a string, e.g. \"::host::Seed\""));
+                    }
+                    self.bump();
+                    self.expect(";")?;
+                    sd.host = Some(String::from_utf8_lossy(&decode_str_lit(&pt.val)).into_owned());
+                    self.ty_pub.push(false);
+                    p.types.push(TypeDecl::Struct(sd));
+                    self.items.push(Item::Ty(p.types.len() - 1));
+                    continue;
+                }
                 if !(self.peek(1).kind == Kind::Id && self.peek(1).val == "rust" && self.at("fn", 2)) {
                     return Err(self.foreign_syntax(
                         &t,
@@ -2343,7 +2365,7 @@ impl Parser<'_> {
         }
         self.expect("}")?;
         self.scope = HashMap::new();
-        Ok(StructDecl { line: kw.line, col: kw.col, name: n.val, fields, tparams, invariants, invariant_lines })
+        Ok(StructDecl { line: kw.line, col: kw.col, name: n.val, fields, tparams, invariants, invariant_lines, host: None })
     }
 
     fn enum_decl(&mut self) -> R<EnumDecl> {

@@ -2025,7 +2025,7 @@ mod tests {
             ],
             tparams: vec![],
             invariants: vec![],
-            invariant_lines: vec![],
+            invariant_lines: vec![], host: None,
         });
         let tt = TypeTable::new(&[st]);
         let mut c = 0;

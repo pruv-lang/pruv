@@ -480,6 +480,13 @@ pub fn emit_public_types_with(prog: &Program, tt: &TypeTable) -> String {
             continue; // P6: a tuple is a native Rust tuple, no declaration
         }
         let pv = if explicit.is_none() || pubs.get(d.name()).copied().unwrap_or(true) { "pub " } else { "" };
+        if let TypeDecl::Struct(StructDecl { host: Some(path), .. }) = d {
+            // R-6d-4: the host crate owns the record type (fields, Clone, PartialEq, Debug)
+            out.push("#[allow(unused_imports)]".to_string());
+            out.push(format!("{}use {} as {};", pv, path, d.name()));
+            out.push(String::new());
+            continue;
+        }
         out.push(format!(
             "#[allow(dead_code, non_camel_case_types, non_snake_case{})]",
             if explicit.is_some() { ", private_interfaces" } else { "" }

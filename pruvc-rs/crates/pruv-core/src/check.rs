@@ -389,6 +389,8 @@ struct Checker {
     empty_views: HashSet<(i64, i64)>,
     /// R-6g9-3: the string literal checked next is a static text local's value
     static_lit: bool,
+    /// R-6g9-19: the function being checked is a static text fn (codegen::static_str_fn)
+    static_fn: bool,
     map_roots: Vec<(String, Vec<String>, Vec<String>)>,
     map_iterations: Vec<(String, Vec<String>)>,
     /// P4: collections iterated by an enclosing `for x in v` (read-only while the loop runs).
@@ -513,6 +515,7 @@ pub fn check_explicit(
     let src_names: Vec<String> = g4.fn_meta.iter().map(|m| m.src_name.clone()).collect();
     let hosts: Vec<bool> = g4.fn_meta.iter().map(|m| m.host_entry).collect();
     crate::borrowed::prepare(prog, &hosts)?;
+    check_host_structs(prog, externs)?;
     let mut c = Checker::new(prog, externs, &src_names)?;
     prog.uses_inout = Some(c.uses_inout); // G5 A0: lets the staging guard skip its walk for inout-free programs
     c.explicit = true;
@@ -533,6 +536,18 @@ pub fn check(prog: &mut Program) -> Result<TypeTable, PruvError> {
 }
 
 /// `check` with the crate names given with --rust-extern (G6: crates a trusted rust fn path may start with besides std).
+/// R-6d-4: every `trusted rust struct` declaration (fields, Rust path)
+fn check_host_structs(prog: &Program, externs: &[String]) -> Result<(), PruvError> {
+    for d in &prog.types {
+        if let TypeDecl::Struct(sd) = d {
+            if sd.host.is_some() {
+                crate::foreign::check_host_struct(sd, externs)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn check_with_externs(prog: &mut Program, externs: &[String]) -> Result<TypeTable, PruvError> {
     crate::methods::resolve(prog)?; // P9b: method calls become calls of the impl functions
     let methods: HashSet<&str> = prog.methods.iter().map(|m| m.func.as_str()).collect();
@@ -543,6 +558,7 @@ pub fn check_with_externs(prog: &mut Program, externs: &[String]) -> Result<Type
     check_u16_boundary(prog, public)?;
     expand_match_forms(prog)?;
     crate::borrowed::prepare(prog, &[])?;
+    check_host_structs(prog, externs)?;
     let mut c = Checker::new(prog, externs, &[])?;
     prog.uses_inout = Some(c.uses_inout); // G5 A0: lets the staging guard skip its walk for inout-free programs
     c.run(prog)?;
@@ -1593,6 +1609,7 @@ impl Checker {
             static_lets: HashSet::new(),
             empty_views: HashSet::new(),
             static_lit: false,
+            static_fn: false,
             map_roots: Vec::new(),
             map_iterations: Vec::new(),
             for_holds: Vec::new(),
@@ -1691,8 +1708,28 @@ impl Checker {
             }
             prog.functions.iter().map(|f| crate::codegen::static_str_locals(f, &fmap)).collect()
         };
+        // R-6g9-19: a call of a static text fn only binds a static text local
+        {
+            let mut fmap: HashMap<String, &Function> = HashMap::new();
+            for f in &prog.functions {
+                fmap.entry(f.name.clone()).or_insert(f);
+            }
+            for (i, (f, st)) in prog.functions.iter().zip(&statics).enumerate() {
+                if self.host_entry.get(i) == Some(&true) && crate::codegen::static_str_fn(f) {
+                    return Err(terr(f.line, f.col, "static_text",
+                        format!("host entry {} returns an owned String, so it needs `! alloc`", f.name),
+                        "add `! alloc` after the return type"));
+                }
+                if let Some((line, col, name)) = crate::codegen::static_str_misuse(f, &fmap, st) {
+                    return Err(terr(line, col, "static_text",
+                        format!("{name} returns a static text view; bind it with `let x: str = {name}(..);` and read x only by borrowing"),
+                        format!("add `! alloc` to {name} to return an owned String")));
+                }
+            }
+        }
         for (i, (f, statics)) in prog.functions.iter_mut().zip(statics).enumerate() {
             self.static_lets = statics;
+            self.static_fn = crate::codegen::static_str_fn(f);
             self.fn_(f, self.host_entry.get(i) == Some(&true))?;
             self.reject_stray_empty_views(f)?;
         }
@@ -3630,7 +3667,15 @@ impl Checker {
         self.cur_cost = f.cost.is_some();
         self.cur_params = f.params.iter().map(|p| p.name.clone()).collect();
         if f.foreign.is_some() {
-            check_foreign_decl(f, &self.externs)?; // G6: signature, then path of a trusted rust fn
+            // R-6d-4: parameters whose type is a `trusted rust struct`
+            let hosts: HashSet<String> = f.params.iter().filter_map(|p| {
+                let g = GType::from_key(&p.ty);
+                match self.tt.decl(&g.name) {
+                    Some(TypeDecl::Struct(sd)) if sd.host.is_some() && g.owner.is_none() => Some(g.name.clone()),
+                    _ => None,
+                }
+            }).collect();
+            check_foreign_decl(f, &self.externs, &hosts)?; // G6: signature, then path of a trusted rust fn
             if let Some(d) = &f.decreases {
                 // G9 A0: foreign termination is trusted
                 return Err(terr(
@@ -5014,7 +5059,11 @@ impl Checker {
                             self.view_value(v, &ret, scope, false)
                         } else {
                             self.want_alloc(v, &ret);
-                            self.expect(v, &ret, scope, false, None).map(|_| ())
+                            // R-6g9-19: the literal result of a static text fn is its read-only global
+                            self.static_lit = self.static_fn && matches!(&*v, Expr::StrLit(_));
+                            let r = self.expect(v, &ret, scope, false, None).map(|_| ());
+                            self.static_lit = false;
+                            r
                         };
                         self.field_move = None;
                         checked?;

@@ -1143,6 +1143,16 @@ must_reject|tests/must_reject/lg18_try_split_err_move.pruv	1 case: obl=0 1	--inf
 must_reject|tests/must_reject/lg19_try_owned_borrowed_arg.pruv	1 case: obl=0 1	--infer=8e8b6b3c04b0
 must_reject|tests/must_reject/lg19_try_owned_borrowed_call_arg.pruv	1 case: obl=0 1	--infer=c9c7b250086a
 must_reject|tests/must_reject/lg19_try_owned_str_literal_arg.pruv	1 case: obl=0 1	--infer=8e8b6b3c04b0
+must_reject|tests/must_reject/lg1_2_b4_moved_binding.pruv	1 case: obl=0 1	--infer=525921451b73
+must_reject|tests/must_reject/lg1_2_b4_moved_field.pruv	1 case: obl=0 1	--infer=c2ed9b333d8a
+must_reject|tests/must_reject/lg1_2_b4_moved_field_part.pruv	1 case: obl=0 1	--infer=116b9aab1fad
+must_reject|tests/must_reject/lg1_2_b8_set_for.pruv	1 case: obl=0 1	--infer=9f22ce48609c
+must_reject|tests/must_reject/lg1_2_b8_set_map_value.pruv	1 case: obl=0 1	--infer=76a09daf5f13
+must_reject|tests/must_reject/lg1_2_b8_set_nested.pruv	1 case: obl=0 1	--infer=addbe468878d
+must_reject|tests/must_reject/lg1_2_b8_set_trusted_param.pruv	1 case: obl=0 1	--infer=541b91dd5e5c
+must_reject|tests/must_reject/lg1_2_b8_set_trusted_result.pruv	1 case: obl=0 1	--infer=c2ddb14d1556
+must_reject|tests/must_reject/lg1_2_g2_contract_wrong.pruv	1 case: obl=2 1	--infer=1539ba3fd19a
+must_reject|tests/must_reject/lg1_2_g2_requires_field.pruv	1 case: obl=1 1	--infer=a72c25d68925
 must_reject|tests/must_reject/lg20_try_value_temp_owned_arg.pruv	1 case: obl=0 1	--infer=5edda4e177ce
 must_reject|tests/must_reject/lg21_try_borrow_then_move.pruv	1 case: obl=0 1	--infer=8e8b6b3c04b0
 must_reject|tests/must_reject/lg21_try_error_binder_consume.pruv	1 case: obl=0 1	--infer=2ac6cf5c49cd
@@ -2089,6 +2099,10 @@ runtime|tests/runtime/lg17_str_move.pruv	1 case: obl=22 1	--infer=49e17af7b49a
 runtime|tests/runtime/lg18_ok_val_agg.pruv	1 case: obl=31 1	--infer=584a6b045595
 runtime|tests/runtime/lg18_try_owned_temps.pruv	1 case: obl=59 1	--infer=47c83d5c3312
 runtime|tests/runtime/lg19_try_plain_args.pruv	1 case: obl=48 1	--infer=131dcf4331e4
+runtime|tests/runtime/lg1_2_b5_inout_str.pruv	1 case: obl=28 1	--infer=b847987f7f74
+runtime|tests/runtime/lg1_2_g1_static.pruv	1 case: obl=7 1	--infer=f33f6b5fdb34
+runtime|tests/runtime/lg1_2_g2_contract.pruv	1 case: obl=0 1	--infer=6972ede9b13b
+runtime|tests/runtime/lg1_2_g3_host.pruv	1 case: obl=0 1	--infer=0b156e543ec1
 runtime|tests/runtime/lg1_g2_string_str.pruv	1 case: obl=19 1	--infer=3788e1262aa0
 runtime|tests/runtime/lg1_g5_set.pruv	1 case: obl=85 1	--infer=0fe46ea7f800
 runtime|tests/runtime/lg20_try_value_call_args.pruv	1 case: obl=39 1	--infer=d5d4b5dc6d61
