@@ -3409,6 +3409,14 @@ impl<'a> Gen<'a> {
                 if n == "net_listener_port" {
                     return Ok(format!("(({}).port as i128)", self.c(arg(a, 0)?)?));
                 }
+                if n == "set_contains" {
+                    let s = self.carr(arg(a, 0)?)?;
+                    let k = arg(a, 1)?;
+                    if crate::foreign_shim::inst_types(x).0[0] == GType::i64() {
+                        return Ok(format!("i64::try_from({}).ok().is_some_and(|pruv_k| ({s}).contains(&pruv_k))", self.c(k)?));
+                    }
+                    return Ok(format!("({s}).contains({})", self.borrowed_map_key(k)?));
+                }
                 if n == "map_lookup" {
                     // G6: finite-map lookup, Option mirror of the stored value
                     let (kt, vt) = map_type_args(arg(a, 0)?)?;
@@ -4656,6 +4664,13 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         }
                     }
                 }
+                if let Expr::Call(call) = &x.value {
+                    // LG1 MI: `m = map_insert::<K, V>(move m, k, v)` inserts in place on the local
+                    if self.map_insert_in_place(ind, &x.name, &[], call)? {
+                        self.moving.clear();
+                        return Ok(());
+                    }
+                }
                 let v = self.own_e(&x.value);
                 self.moving.clear();
                 let v = v?;
@@ -4670,29 +4685,23 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     return Ok(());
                 }
                 if let Expr::Call(call) = &x.value {
-                    let nested_insert = call.name == "map_insert"
-                        && expr_ty(&x.value).as_deref().is_some_and(|t| {
-                            crate::gtype::key_is_nested_collection_field(t)
-                                || GType::from_key(t).string_record_map_value().is_some()
-                        });
-                    if (call.name == "vec_push" || nested_insert) && !self.fmap.contains_key(&call.name)
+                    // LG1 MI: `P.f = map_insert::<K, V>(move P.f, k, v)` inserts in place on the field
+                    if self.map_insert_in_place(ind, &x.name, &x.fields, call)? {
+                        return Ok(());
+                    }
+                    if call.name == "vec_push" && !self.fmap.contains_key(&call.name)
                         && matches!(call.args.first(), Some(Expr::Move(m)) if m.name == x.name && m.fields == x.fields)
                         && self.unchecked_collections()
                     {
                         let (_, src) = crate::foreign_shim::inst_types(call);
                         self.fg_mut()?.record_inline_catalog(&call.name, &src);
                         let value = self.e(&call.args[1])?;
-                        if nested_insert {
-                            let payload = self.e(&call.args[2])?;
-                            self.emit(ind, &format!("{}.{}.insert({}, {});", x.name, x.fields.join("."), value, payload));
+                        let method = if call.ty.as_deref().is_some_and(|t| t.starts_with("vecdeque<")) {
+                            "push_back"
                         } else {
-                            let method = if call.ty.as_deref().is_some_and(|t| t.starts_with("vecdeque<")) {
-                                "push_back"
-                            } else {
-                                "push"
-                            };
-                            self.emit(ind, &format!("{}.{}.{method}({});", x.name, x.fields.join("."), value));
-                        }
+                            "push"
+                        };
+                        self.emit(ind, &format!("{}.{}.{method}({});", x.name, x.fields.join("."), value));
                         return Ok(());
                     }
                     if !self.cost && matches!(call.name.as_str(), "resize" | "truncate") && !self.fmap.contains_key(&call.name)
@@ -5366,6 +5375,36 @@ pruv_hi <= (pruv_b.len() as i128) && \
             && !self.prog.functions.iter().any(|f| f.foreign.is_some())
     }
 
+    /// LG1 MI (R-6e-26): `P = map_insert::<K, V>(move P, k, v)` on one place emits `P.insert(k, v)` on the place
+    /// instead of moving the map through the by-value catalog helper. Without the R-6d-2 condition the
+    /// `k in m || len(m) < 2^40` requires is checked inline (length first, as the helper does). Mode `all`
+    /// keeps the helper (it snapshots the map for the postconditions).
+    fn map_insert_in_place(&mut self, ind: usize, name: &str, fields: &[String], call: &Call) -> R<bool> {
+        if self.cost || call.name != "map_insert" || call.args.len() != 3 || self.fmap.contains_key(&call.name)
+            || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
+            || !self.fg.as_ref().is_some_and(|fg| fg.mode != "all")
+            || (!fields.is_empty() && !self.boxed.is_empty() && self.path_boxed(name, fields))
+        {
+            return Ok(false);
+        }
+        let (_, src) = crate::foreign_shim::inst_types(call);
+        let string_key = src.first().is_some_and(|k| k.to_key() == "string");
+        self.fg_mut()?.record_inline_catalog(&call.name, &src);
+        let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
+        let key = self.e(&call.args[1])?;
+        let value = self.e(&call.args[2])?;
+        let checked = !self.unchecked_collections() && self.fg.as_ref().is_some_and(|fg| fg.req);
+        if !checked {
+            self.emit(ind, &format!("let _ = {place}.insert({key}, {value});"));
+            return Ok(true);
+        }
+        let kref = if string_key { "pruv_k.as_str()" } else { "&pruv_k" };
+        self.emit(ind, &format!(
+            "{{ let pruv_k = {key}; let pruv_v = {value}; if !(({place}.len() as u64) < (1u64 << 40) || {place}.contains_key({kref})) {{ pruv_g6_req(\"map_insert\", \"k in m || len(m) < 2^40\"); }} let _ = {place}.insert(pruv_k, pruv_v); }}"
+        ));
+        Ok(true)
+    }
+
     fn borrowed_map_key(&mut self, key: &Expr) -> R<String> {
         if expr_ty(key).as_deref() == Some("string") {
             Ok(format!("{}.as_str()", self.e(key)?))
@@ -5405,7 +5444,30 @@ pruv_hi <= (pruv_b.len() as i128) && \
         }
         let cat = catalog_fn(&x.name).ok_or_else(|| repr_str(&x.name))?;
         let (low, src) = crate::foreign_shim::inst_types(x);
-        if x.name == "map_remove" {
+        if x.name == "set_new" {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            return Ok(format!("::std::collections::HashSet::<{}>::new()", rty_g(&low[0], false)));
+        }
+        if x.name == "set_contains" {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            let s = self.e(&x.args[0])?;
+            let k = if low[0].to_key() == "string" { self.borrowed_map_key(&x.args[1])? } else { format!("&({})", self.e(&x.args[1])?) };
+            return Ok(format!("({s}).contains({k})"));
+        }
+        if x.name == "set_insert" {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()) };
+            let s = self.e(&place.expr)?;
+            let text = low[0].to_key() == "string";
+            let k = if text && !matches!(&x.args[1], Expr::Move(_) | Expr::Call(_)) {
+                format!("({}).to_owned()", self.borrowed_map_key(&x.args[1])?)
+            } else { self.e(&x.args[1])? };
+            let checked = !self.unchecked_collections() && self.fg.as_ref().is_some_and(|fg| fg.req);
+            if !checked { return Ok(format!("{s}.insert({k})")); }
+            let kr = if text { "pruv_k.as_str()" } else { "&pruv_k" };
+            return Ok(format!(r#"{{ let pruv_k = {k}; if !(({s}.len() as u64) < (1u64 << 40) || {s}.contains({kr})) {{ pruv_g6_req("set_insert", "k in s || len(s) < 2^40"); }} {s}.insert(pruv_k) }}"#));
+        }
+        if matches!(x.name.as_str(), "map_remove" | "set_remove") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             if let Expr::InoutArg(place) = &x.args[0] {
                 let key = if low[0].to_key() == "string" {
@@ -5413,7 +5475,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 } else {
                     format!("&{}", self.e(&x.args[1])?)
                 };
-                return Ok(format!("{}.remove({}).is_some()", self.e(&place.expr)?, key));
+                let suffix = if x.name == "set_remove" { "" } else { ".is_some()" };
+                return Ok(format!("{}.remove({}){suffix}", self.e(&place.expr)?, key));
             }
         }
         if let Some(list) = self.view_list_arg(x) {
@@ -7397,7 +7460,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
         let mut lines = Vec::new();
         let kind = match ty.name.as_str() {
             "string" | "str" => Some("str"),
-            "vec" | "vecdeque" | "hashmap" => Some("array"),
+            "vec" | "vecdeque" | "hashmap" | "hashset" => Some("array"),
             _ if ty.is_array() => Some("array"),
             _ => None,
         };
@@ -7405,7 +7468,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
             lines.push(format!("if ({path}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} ({kind} length)\", {path}.len()); }}"));
         }
         match (ty.name.as_str(), ty.args.as_slice()) {
-            ("vec" | "vecdeque", [elem]) => {
+            ("vec" | "vecdeque" | "hashset", [elem]) => {
                 let inner = visit(elem, "pruv_elem", g, helpers);
                 if !inner.is_empty() {
                     lines.push(format!("for pruv_elem in {path}.iter() {{ {} }}", inner.join(" ")));

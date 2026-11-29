@@ -61,7 +61,7 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P10 | B leftovers | last read inside a statement; whole-array place on LLVM; owned-field move out, `replace`/`swap`. P10 (2026-11-27): a copied-scalar store's operands are a liveness point before its write (G-B4-Q1, R-6g9-4); LLVM whole-array place bindings of a local or a buffer field (G-B5-R10, R-6g9-5); `return move d.f;` from an owned root and partial-move emission `d.f` for owned roots (G-B2-L1, R-6e-16); `replace`/`swap` on locals, fields and `inout` parameters (L-gaps 5, R-6g9-12); P6-8 remains (see P10 remaining) | G-B4-Q1, G-B5-R10, G-B2-L1 | medium |
 | P11 | Owned wrappers | `Option<owned>`, `Result<owned, E>` (types, proofs, layout, drop/move); recursive HashMap; limited generic recursion | V | high |
 | P12 | Host boundary | owned collections and typed state across the Rust host; LLVM allocator/ownership ABI design, then implementation per type family. Bundle plan: docs/P12_HOST_SPEC.md. Done: P12a (Rust narrow ints and `[u16]`, R-6p-6), P12b (Rust module tuples, consts, aliases, R-6p-7), P12c (Rust owned `Vec<T>`, `String`, `str` and `&mut State` at a host entry, R-6p-8), P12d (LLVM narrow ints and `[u16]` at a host entry, R-6p-9), P12e (LLVM value tuples at a host entry, R-6p-10), P12f (LLVM owned-buffer ABI v1: `pruv_owned_alloc_v1`/`pruv_owned_free_v1`/`pruv_owned_check_v1`, `pruv_owned_abi_version`, header `pruvc/pruv_owned.h`, `PruvOwned<T>` in `--rust-bindings`, R-6p-11; no user-type rejection lifted), P12g-1a (LLVM scalar `Vec<i64>`/`Vec<bool>` read/`take`/result at a root host entry on the P12f descriptor, native vector lowering, `for` over them, R-6p-12), P12g-1b (LLVM `String` read/`take`/result at a root host entry, native `u8` buffer lowering, UTF-8 check before `requires`, R-6p-13). Done: P12g-2a (`Vec<struct>`, R-6p-14); P12g-2b (state). Done: P12g-2 (owned enums, R-6p-16); Done: P12g (owned tuple components, R-6p-17); P12h (trusted integers, u16 slices, value tuples and owned result transfer, R-6p-18); Rust host text views (R-6p-19, LLVM deferred to P17b/c) | ABI, V4, D83 | high |
-| P13 | Closures | non-escaping closures: immutable capture, mutable capture, move/FnOnce (`edit_object` case) | V, B | high |
+| P13 | Closures | non-escaping closures: immutable capture, mutable capture, move/FnOnce (`edit_object` case); LG1 G4 design: callback argument of a trusted fn (section 9) | V, B | high |
 | P14 | Traits | trait contracts and impl conformance (static dispatch only); `Eq`/`Ord` with proven laws | V, std | medium |
 | P15 | Iterators | slice/range iterators with `next`; `enumerate`/`zip`/`rev`; `map`/`filter`/`collect` (fused loops, allocation only in `collect`) | V, U | high |
 | P16 | Mutable traversal and collections | `iter_mut`/`split_at_mut`; `clone_from`/`retain`/`drain`; map `entry` | B, C, V, P31 | high |
@@ -286,3 +286,26 @@ Bundle L-gaps 3 (2026-11-27, capped at 1 hour):
 - 4.3f-S: recorded as done above (R-6b-4).
 - VL: SPEC.md line 393 now says the LLVM backend runs a `Vec` of a plain struct (R-6e-22), after a both-backend
   runtime test (`tests/spec/lg3_vec_struct.pruv`).
+
+## 9. LG1: req port language gaps (2026-11-30)
+
+Bundle LG1 (cap 2 hours) for REQ-PORT-2.
+
+- G5 `HashSet<K>`, `K` = `i64` / `String`: R-6e-27 (Rust; LLVM `codegen/unsupported_type`, "HashSet needs the
+  Rust backend"). Proof model: a set is a map to `bool` whose value array is unused (`d`, `n`).
+- G2 `String` place as a trusted `str` argument: done (R-6d-3), both backends, no copy.
+- MI `m.insert(k, v)` in place for `P = map_insert::<K, V>(move P, k, v)`: done (R-6e-26), Rust only (LLVM lowering
+  unchanged); checked builds keep the length precondition inline, `--foreign-checks all` keeps the catalog helper.
+- G3 record `&T` argument of a trusted fn: design only, docs/P12_HOST_SPEC.md "LG1 host gaps" (host-declared record
+  recommended); `type/foreign_signature` kept.
+- G1 literal-only `str` result as `&'static str`: design only, same section.
+- G4 callback argument of a trusted fn (P13). The hand importer passes
+  `verify: &mut dyn FnMut(&mut Self, &str) -> Result<(), ImportError>` (bench/l3/req/hand/req.rs:388). Design: a
+  trusted parameter `verify: fn(inout S, str) -> Result<(), E>` naming a Pruv fn (no captures, so no closure
+  environment); Rust passes `&mut |s, t| pruv_fn(s, t)`; proof: the trusted `ensures` may not assume anything about
+  the callback beyond its own contract, and every callback call is a call of the named Pruv fn (its `requires`
+  must hold for any argument the host may pass, so the callback's `requires` must be `true` or a predicate the
+  trusted fn's `requires` names). Mutable captures wait for P13. Not in LG1.
+
+LG1-2 (left): G3 and G1 implementation; G4 after P13; HashSet on LLVM; MI on LLVM (native map insert in place);
+`HashSet` iteration and sets in trusted signatures.

@@ -414,5 +414,34 @@ views: all gates, 0.006x-0.214x hand, L3 appendix P10H.6b). Remaining blockers:
 2. Nocopy control cells above 1.0x at M/L after one fix (L3 §7.5 D116 `first` list cells 1.03-1.52x, D117 open
    S=20000 none / last): titles-map build through by-value `map_insert` and per-view bounds / length tests.
 3. Language gap: a `String` field is not a `str` argument of a trusted fn, so the bound title row copies the title
-   once more (`string_to_str`, `grid.pruv` `rg_list`).
+   once more (`string_to_str`, `grid.pruv` `rg_list`). Closed by LG1 G2 (R-6d-3, below).
 4. REQ-PFX (constant prefix not ported) and REQ-W (world / packet adapters to remove) are part of the port itself.
+
+## LG1 host gaps (REQ-PORT-2)
+
+| Gap | Position | Status | Rust | LLVM | Kept reject |
+|---|---|---|---|---|---|
+| G2 String place as `str` argument | argument of a user `trusted rust fn` `str` parameter | done (R-6d-3) | `s.as_str()` / `item.title.as_str()`, no copy | the String's `{ptr, len}` passed as the `str` pair, no copy | non-place `String` expressions (`type/type_mismatch`) |
+| G3 record argument `&T` | trusted parameter of a Pruv struct type | design only (LG1-2) | - | - | `type/foreign_signature` |
+| G1 literal-only `str` result | user fn result | design only (LG1-2) | - | - | none (today: owned `String` plus `! alloc`) |
+
+G3 design (LG1-2). The `--rust-extern` crate is compiled before the generated crate and cannot name a Pruv struct
+(the same blocker as REQ-SNAP option (a)). Two shapes were compared:
+
+- (a) host-declared record: `host struct Name { f: T, .. } = "::crate::Name";` in Pruv, field types limited to
+  integers, `bool`, `String`, `Vec<i64>`; the generated code uses the host type itself (no Pruv-generated
+  struct), so `&Name` is passed unchanged. Proof: the record is an ordinary Pruv struct value; a trusted `ensures`
+  may read its fields. LLVM: needs a layout contract with the Rust type (new ABI), so `codegen/unsupported_type`
+  plus an llvm_pending row first.
+- (b) field spread: a trusted parameter `r: Rec` calls the Rust path with `(&r.f1, r.f2, r.title.as_str(), ..)`.
+  No new type ABI, but the Rust signature no longer matches the declaration, which makes contracts harder to read.
+
+Recommended: (a), Rust first. Cost O(1) per call, 0 bytes copied. `take` of a host record moves the value.
+
+G1 design (LG1-2). A user fn whose result is `str` and whose every `return` is a string literal returns
+`&'static str` on Rust (no `! alloc`). A call result is then a static view: a `let x: str` read only in borrow
+positions (R-6g8-3 rules), a borrowed `str` argument and `len` stay `&'static str`; any owning use (field,
+`return` from a non-static fn, `move`, collection element) emits `.to_string()` and needs `! alloc` at that
+use. The checker needs the per-call position split that R-6g9-3 already does for literal locals; LLVM keeps the
+literal as a constant view with capacity 0 (no free). Not done in LG1 because the owning-use split touches every
+`str` consumer in check.rs and codegen.rs.

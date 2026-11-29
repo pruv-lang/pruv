@@ -1053,8 +1053,8 @@ fn set_ty(e: &mut Expr, t: &GType) {
 
 /// G5: does the full syntax of e (every operand, reachable or not) mention the binding `name`?
 fn collection_catalog(name: &str) -> bool {
-    matches!(name, "vec_new" | "vec_push" | "vec_get" | "map_new" | "map_insert"
-        | "map_get" | "map_get_mut" | "map_remove" | "map_take" | "vec_pop_front" | "vec_at_mut" | "vec_clear" | "vec_reserve" | "vec_extend_from_slice")
+    matches!(name, "set_new" | "set_contains" | "vec_new" | "vec_push" | "vec_get" | "map_new" | "map_insert"
+        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_at_mut" | "vec_clear" | "vec_reserve" | "vec_extend_from_slice")
 }
 
 pub(crate) fn place_root(e: &Expr) -> Option<&str> {
@@ -1978,6 +1978,7 @@ impl Checker {
             name = match name.as_str() {
                 "Vec" => "vec".to_string(),
                 "VecDeque" => "vecdeque".to_string(),
+                "HashSet" => "hashset".to_string(),
                 "HashMap" => "hashmap".to_string(),
                 "String" => "string".to_string(),
                 "File" => "file".to_string(), // G10 A0
@@ -2017,7 +2018,7 @@ impl Checker {
 
     /// `norm_type` on an AST type key that may need normalization.
     fn norm_key(&self, key: &str) -> String {
-        if !(key.contains("Vec") || key.contains("HashMap") || key.contains("String") || key.contains("File") || key.contains("Process")
+        if !(key.contains("Vec") || key.contains("HashSet") || key.contains("HashMap") || key.contains("String") || key.contains("File") || key.contains("Process")
             || key.contains("Socket") || key.contains("Listener") || key.contains("Loop") || key.contains("result<")
             || key.contains(crate::gtype::TUPLE_PREFIX))
         {
@@ -2476,6 +2477,10 @@ impl Checker {
                 }
             } else if ty.name == "vecdeque" && ty.args.len() == 1 {
                 self.check_deque_element(line, col, &ty.args[0])?;
+            } else if ty.name == "hashset" && ty.args.len() == 1 {
+                if !matches!(ty.args[0].to_key().as_str(), "i64" | "string") {
+                    return Err(terr(line, col, "foreign_owned_type", "HashSet requires i64 or String keys", ""));
+                }
             } else if ty.name == "hashmap" && ty.args.len() == 2 {
                 let k = &ty.args[0];
                 let text_key = k.to_key() == "string";
@@ -2774,6 +2779,7 @@ impl Checker {
             let ty = match name {
                 "vec_pop_front" => "vecdeque",
                 n if n.starts_with("vec_") => "vec",
+                n if n.starts_with("set_") => "hashset",
                 _ => "hashmap",
             };
             self.check_type(line, col, &GType::new(ty, targs.clone()))?;
@@ -3189,6 +3195,7 @@ impl Checker {
 
     fn state_collection(&self, ty: &GType) -> bool {
         match (ty.name.as_str(), ty.args.as_slice()) {
+            ("hashset", [k]) => *k == i64t() || k.to_key() == "string",
             ("vecdeque", [v]) => self.owned_aggregate(v),
             ("vec", [v]) => self.owned_aggregate(v) || self.recursive_vec_element(v),
             ("hashmap", [k, v]) => (*k == i64t() || k.to_key() == "string") && self.owned_aggregate(v),
@@ -3315,7 +3322,7 @@ impl Checker {
                     let aggregate_collection = pt.owner.is_none() && pt.name == "hashmap"
                         && pt.args.last().is_some_and(|payload| self.owned_aggregate(payload));
                     if pt.int_width().is_none() && pt != boolt() && !pt.is_array() && !pt.is_fixed()
-                        && !pt.is_vector() && !aggregate_collection
+                        && !pt.is_vector() && pt.name != "hashset" && !aggregate_collection
                         && !(pt.args.is_empty() && matches!(self.decls.get(&pt.name), Some(TypeDecl::Struct(_)))) {
                         return Err(terr(
                             ml,
@@ -4453,7 +4460,7 @@ impl Checker {
         for (call, conditional) in calls {
             let f = self.funcs.get(&call.name);
             if f.is_some() || array_grow_builtin(&call.name)
-                || matches!(call.name.as_str(), "map_remove" | "map_take" | "vec_clear" | "vec_reserve" | "vec_extend_from_slice" | "ev_read_into" | "ev_proc_read_into" | "swap" | "replace") {
+                || matches!(call.name.as_str(), "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_clear" | "vec_reserve" | "vec_extend_from_slice" | "ev_read_into" | "ev_proc_read_into" | "swap" | "replace") {
                 let marked: Vec<&crate::ast::InoutArg> = call
                     .args
                     .iter()
@@ -7138,7 +7145,7 @@ impl Checker {
                     return Err(terr(x.array.line(), x.array.col(), "array_alias", "an array element cannot be moved",
                         "read the element without move"));
                 }
-                if at.name == "hashmap" && at.owner.is_none() {
+                if matches!(at.name.as_str(), "hashmap" | "hashset") && at.owner.is_none() {
                     return Err(terr(
                         x.array.line(),
                         x.array.col(),
@@ -8067,7 +8074,7 @@ impl Checker {
     fn inout_args(&mut self, e: &mut Call, f: &FuncInfo, m: &Mapping, scope: &Scope, c: bool) -> Res<()> {
         let n = e.name.clone();
         let user_call = self.funcs.contains_key(&n) || f.src_name == "pruv::mem";
-        let collection_place = !user_call && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "map_remove" | "map_take" | "vec_pop_front" | "vec_clear" | "vec_reserve" | "vec_extend_from_slice");
+        let collection_place = !user_call && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_clear" | "vec_reserve" | "vec_extend_from_slice");
         let mut marked = Vec::new();
         for i in 0..e.args.len().min(f.params.len()) {
             let want = substitute(&f.params[i], m);
@@ -8082,7 +8089,9 @@ impl Checker {
                         format!("remove `inout`, or declare the parameter `inout {}: ...`", pname),
                     ));
                 }
-                if collection_place && want.to_key() == "string" {
+                if n == "set_insert" && want.to_key() == "string" && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_)) {
+                    self.expect(&mut e.args[i], &want, scope, c, None)?;
+                } else if collection_place && want.to_key() == "string" {
                     self.check_text_key(&mut e.args[i], scope, c, None)?;
                 } else if user_call {
                     self.expect_call_arg(&mut e.args[i], &want, scope, c, !f.foreign && !self.takes[&n][i], !f.holds_args)?;
@@ -9507,7 +9516,7 @@ impl Checker {
                         if n == "map_lookup" { "use map_get in code" } else { "state the update in ensures" },
                     ));
                 }
-            } else if c && !is_file_observer(&n) && !is_proc_observer(&n) && !is_net_observer(&n) && !is_async_observer(&n) {
+            } else if c && n != "set_contains" && !is_file_observer(&n) && !is_proc_observer(&n) && !is_net_observer(&n) && !is_async_observer(&n) {
                 return Err(terr(
                     line,
                     col,
@@ -9622,10 +9631,19 @@ impl Checker {
             _ => {
                 for (i, (arg, p)) in e.args.iter_mut().zip(f.params.iter()).enumerate() {
                     let want = substitute(p, &m);
-                    if cat.is_some() && n == "map_get" && want.to_key() == "string" {
+                    if cat.is_some() && matches!(n.as_str(), "map_get" | "set_contains") && want.to_key() == "string" {
                         self.check_text_key(arg, scope, c, None)?;
                     } else if cat.is_some() && is_text_view_op(&n) && want == strt() && matches!(arg, Expr::Call(x) if x.name == "subview") {
                         self.expect_user_arg(arg, &want, scope, c, true)?; // LB7 (R-6g6-3): a borrowed str range, no copy
+                    } else if cat.is_none() && f.foreign && want == strt() && !c
+                        && place_root(arg).is_some()
+                    {
+                        // LG1 G2 (R-6d-3): a String local, parameter or field is lent to a trusted `str` parameter
+                        // as `&str` (Rust `s.as_str()` / `&p.f`), with no copy
+                        let got = self.text_expr(arg, scope, c)?;
+                        if got.to_key() != "string" {
+                            self.check_expected_type(arg, &want, None, got)?;
+                        }
                     } else if cat.is_none() {
                         if const_generic && want.is_fixed() && matches!(arg, Expr::Call(x) if is_array_lit(&x.name)) {
                             self.expect(arg, &want, scope, c, None)?;

@@ -41,10 +41,14 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 114] = [
+pub const CATALOG_NAMES: [&str; 118] = [
     "vec_new",
     "vec_push",
     "vec_get",
+    "set_new",
+    "set_contains",
+    "set_insert",
+    "set_remove",
     "map_new",
     "map_get",
     "map_get_mut",
@@ -289,6 +293,20 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             effects: vec![],
             tparams: tp_t(),
         },
+        "set_new" | "set_insert" | "set_remove" | "set_contains" => {
+            let set = GType::new("hashset", vec![k()]);
+            CatFn {
+                requires: vec![], ensures: vec![],
+                params: match name {
+                    "set_new" => vec![],
+                    "set_contains" => vec![p("s", set.clone(), false), p("k", k(), false)],
+                    _ => vec![inout("s", set.clone()), p("k", k(), false)],
+                },
+                ret: if name == "set_new" { set } else { GType::bool() },
+                effects: if matches!(name, "set_new" | "set_insert") { alloc() } else { vec![] },
+                tparams: vec![tp("K", Some("Element"))],
+            }
+        }
         "map_new" => CatFn { requires: vec![], ensures: vec![], params: vec![], ret: map_of(k(), v()), effects: alloc(), tparams: tp_kv() },
         "map_get" | "map_get_mut" | "map_take" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("m", map_of(k(), v()), false), p("k", k(), false)],
@@ -1859,7 +1877,7 @@ impl<'a> Ownership<'a> {
         }
         match if self.funcs.contains_key(&e.name) { None } else { catalog_fn(&e.name) } {
             Some(f) => f.params.iter().enumerate().map(|(i, p)| {
-                p.take || (e.name == "map_insert" && i == 1 && crate::llvmgen::expr_ty(&e.args[i]).as_deref() == Some("string")) || (i + 1 == e.args.len() && matches!(e.name.as_str(), "vec_push" | "map_insert")
+                p.take || (e.name == "set_insert" && i == 1 && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_))) || (e.name == "map_insert" && i == 1 && crate::llvmgen::expr_ty(&e.args[i]).as_deref() == Some("string")) || (i + 1 == e.args.len() && matches!(e.name.as_str(), "vec_push" | "map_insert")
                     && crate::llvmgen::expr_ty(&e.args[i]).as_ref().is_some_and(|t| t == "string" || self.aggregates.contains(t)))
             }).collect(),
             None => match self.funcs.get(&e.name) {
@@ -2566,7 +2584,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 114);
+        assert_eq!(CATALOG_NAMES.len(), 118);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

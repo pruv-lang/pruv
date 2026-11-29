@@ -1,0 +1,2 @@
+// spec: R-6e-27 reject
+fn f(s: HashSet<bool>) -> i64 { return len(s); }

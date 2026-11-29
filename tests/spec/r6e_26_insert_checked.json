@@ -1,0 +1,1 @@
+{"gen_contains": ["m.contains_key(&pruv_k)", "let _ = m.insert(pruv_k, pruv_v);"], "gen_absent": ["pruv_g6_map_insert"]}

@@ -776,8 +776,19 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   exact capacity, no length check, since an empty vector meets `len(v) < 2^40`); both uses stay listed.
   View-list `vec_push`, `vec_get`, `vec_pop`, `vec_join` and `vec_reserve` (R-6g9-10/11) follow R-6g9-11 instead
   (checked exactly when unverified; `vec_reserve` since L-gaps 13, LG12-RS).
-- **Collections.** `Vec<T>`, `HashMap<K, V>` (`K` is `i64`, `bool` or `String` under R-6e-5) and
-  `String` hold values. Collections cannot be stored in `Option`, `Result` or arrays, except an owned `String` as the
+- R-6d-3 **String places as `str` arguments (LG1 G2).** A `String` local, parameter or field path (`s`,
+  `item.title`, `st.a.b`) may be passed directly to a `str` parameter of a user `trusted rust fn`. The argument is
+  lent for the call with no copy (Rust `s.as_str()`, LLVM the String's pointer and length); the prover sees the
+  same text value. Any other `String` expression (a call result such as `string_from(..)`, a moved binding)
+  keeps the existing rule: `type/type_mismatch` or the ownership error. Catalog `str` parameters are unchanged.
+  Tests: [accept](tests/spec/r6d_3_string_place_str.pruv), [reject non-place](tests/spec/r6d_3_string_call_str.pruv),
+  [runtime both backends](tests/runtime/lg1_g2_string_str.pruv).
+- *Planned (LG1-2, not implemented):* a record parameter of a trusted fn passed as `&T` (needs a host-declared
+  record, since the Rust crate cannot name a Pruv struct; today `type/foreign_signature`), and a user fn whose every
+  `return` is a string literal returning `&'static str` with no `! alloc` (today an owned `String`). Design:
+  docs/P12_HOST_SPEC.md "LG1 host gaps".
+- **Collections.** `Vec<T>`, `HashMap<K, V>` (`K` is `i64`, `bool` or `String` under R-6e-5),
+  `HashSet<K>` (`K` is `i64` or `String`, R-6e-27, Rust backend only) and `String` hold values. Collections cannot be stored in `Option`, `Result` or arrays, except an owned `String` as the
   error of a `Result<T, String>` (LG11 E2). R-6e-1, R-6e-3 and R-6e-6
   describe collection fields and the permitted nesting. Operations (`vec_*` and `map_*` take explicit type arguments, `string_*` and `len` take none): `vec_new`, `vec_push`,
   `vec_get`, `map_new`, `map_insert`, `map_get` (returns `Option<V>`), `string_new`, `string_push_str`, `string_push_char`, `string_byte`,
@@ -1186,6 +1197,33 @@ fn tree_count(t: Tree) -> i64
   [standalone result](tests/must_reject/r6e_25_deque_let.pruv), [plain vector](tests/must_reject/r6e_25_deque_vec.pruv),
   [incorrect postcondition](tests/must_reject/r6e_25_deque_ensures.pruv) and
   [out-of-range read](tests/must_reject/r6e_25_deque_index.pruv).
+- R-6e-26 **Inserting into a map in place (LG1 MI).** A statement `P = map_insert::<K, V>(move P, k, v)` whose
+  first argument moves the same place `P` it assigns (a local, or a field path not inside a boxed recursion
+  field) keeps the by-value semantics and the proof of R-6e-5: the length obligation `k in P || len(P) < 2^40`
+  is proved at the call, and `P` afterwards maps `k` to `v`. The Rust backend emits the insertion on the place
+  itself, `let _ = P.insert(k, v);`, with no helper call and no move of the map. When the build checks
+  catalog preconditions at run time (R-6d-2 does not hold and checks are not `all`), the same length check
+  runs inline before the insertion. `--foreign-checks all` keeps the checked helper, which also checks the
+  postcondition against a snapshot. Any other `map_insert` (a different target, an expression position)
+  still calls the helper. LLVM is unchanged. Tests cover [locals and fields](tests/spec/r6e_26_insert_in_place.pruv),
+  [inline length check](tests/spec/r6e_26_insert_checked.pruv), [checks all](tests/spec/r6e_26_insert_checks_all.pruv)
+  and [unproven length](tests/spec/r6e_26_insert_unbounded.pruv).
+- R-6e-27 **Hash sets (LG1 G5).** `HashSet<K>` with `K` `i64` or `String` (any other key is
+  `type/foreign_owned_type`) is a set of keys. `set_new::<K>() -> HashSet<K>` needs `! alloc`.
+  `set_insert::<K>(inout P, k) -> bool` needs `! alloc`, returns true when `k` was not in the set, and proves
+  `k in P || len(P) < 2^40` at the call. `set_remove::<K>(inout P, k) -> bool` returns true when `k` was in the set.
+  `set_contains::<K>(s, k) -> bool` is pure and may appear in contracts; `len(s)` counts the keys. `P` is a
+  place under the rules of `map_remove` (R-6e-7): a `let mut` local, an `inout` parameter or a field path of
+  either; a missing `inout` is `type/inout_argument`. The verifier models a set as a map from `K` to an
+  unused value, with the same length and membership facts as R-6e-7. Rust uses `std::collections::HashSet`
+  with `P.insert(k)`, `P.remove(k)` and `s.contains(k)` (String keys borrowed as `&str`), no copy of the
+  set; when catalog preconditions are checked at run time the length check runs inline before the insert.
+  Sets cannot be iterated, nested, used as map values or appear in a trusted signature. The LLVM backend
+  rejects any program with a set (`codegen/unsupported_type`, "HashSet needs the Rust backend"). Tests cover
+  [i64 locals](tests/spec/r6e_27_i64.pruv), [String fields](tests/spec/r6e_27_field.pruv),
+  [a false assert](tests/spec/r6e_27_assert.pruv), [missing alloc](tests/spec/r6e_27_alloc.pruv),
+  [missing inout](tests/spec/r6e_27_inout.pruv), [bool key](tests/spec/r6e_27_key.pruv) and
+  [LLVM](tests/spec/r6e_27_llvm.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte

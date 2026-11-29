@@ -233,6 +233,7 @@ impl Ty {
             Ty::Inst(g) if g.owner.is_none() && g.name == "hashmap" && g.args.len() == 2 => {
                 Some(Coll::Map(g.args[0].clone(), g.args[1].clone()))
             }
+            Ty::Inst(g) if g.owner.is_none() && g.name == "hashset" && g.args.len() == 1 => Some(Coll::Map(g.args[0].clone(), GType::bool())),
             Ty::User(n) if n == "string" => Some(Coll::Str),
             _ => None,
         }

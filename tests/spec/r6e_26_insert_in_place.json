@@ -1,0 +1,1 @@
+{"gen_contains": ["let _ = m.insert(k, 1i64);", "let _ = st.by_id.insert(id,", "let _ = st.names.insert(name,"], "gen_absent": ["pruv_g6_map_insert", ".clone()"]}

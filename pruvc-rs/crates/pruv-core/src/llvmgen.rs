@@ -371,7 +371,7 @@ pub fn is_collection(t: &str) -> bool {
     if t.starts_with('\u{1}') || native_vec_elem(t).is_some() {
         return false;
     }
-    matches!(crate::emit_common::key_name(t), "vec" | "hashmap" | "string" | "file" | "process" | "process_args" | "socket" | "listener" | "loop")
+    matches!(crate::emit_common::key_name(t), "vec" | "hashmap" | "hashset" | "string" | "file" | "process" | "process_args" | "socket" | "listener" | "loop")
 }
 
 /// G6: a collection type or one anywhere inside its type arguments.
@@ -7783,6 +7783,16 @@ impl<'a> FnGen<'a> {
         let mut args: Vec<(String, String)> = Vec::new();
         for (x, p) in e.args.iter().zip(&f.params) {
             let v = self.ev(x, false)?;
+            if p.ty == STR && v.k == Kind::Agg && expr_ty(x).as_deref() == Some("string") {
+                // LG1 G2 (R-6d-3): a String place lent to a `str` parameter passes its { data, len }, no copy
+                let (data, len) = self.string_bytes(v)?;
+                args.push(("ptr".into(), data));
+                args.push(("i64".into(), len));
+                continue;
+            }
+            if p.ty == STR && expr_ty(x).as_deref() == Some("string") {
+                return Err(format!("llvmgen: internal error: a boxed String argument of str parameter {} of {}", p.name, f.name));
+            }
             args.extend(self.trusted_arg(&p.ty, &v)?);
         }
         let sym = crate::foreign_shim::adapter_sym(&f.name);
@@ -10328,6 +10338,12 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             && ty.args.first().is_some_and(|k| k.to_key() == "string")
             || ty.args.iter().any(needs_rust)
     }
+    let set_type = |key: &str| crate::gtype::GType::from_key(key).name == "hashset";
+    for d in &prog.types {
+        if let Some(field) = d.all_fields().into_iter().find(|f| set_type(&f.ty)) {
+            return Some(rust_error(field.line, field.col, "HashSet"));
+        }
+    }
     let rust_type = |key: &str| needs_rust(&crate::gtype::GType::from_key(key));
     let funcs: HashMap<_, _> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     for f in &prog.functions {
@@ -10346,6 +10362,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             }
             continue;
         }
+        if set_type(&f.ret) || f.params.iter().any(|p| set_type(&p.ty)) { return Some(rust_error(f.line, f.col, "HashSet")); }
         if f.params.iter().any(|p| rust_type(&p.ty)) || rust_type(&f.ret) {
             return Some(rust_error(f.line, f.col, "this collection type"));
         }
@@ -10381,6 +10398,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         rust_only.push((c.line, c.col, "a borrowed vector slice argument"));
                     }
                     match c.name.as_str() {
+                        "set_new" | "set_insert" | "set_remove" | "set_contains" if !funcs.contains_key(c.name.as_str()) => rust_only.push((c.line, c.col, "HashSet")),
                         "map_remove" => rust_only.push((c.line, c.col, "map_remove")),
                         "map_take" => rust_only.push((c.line, c.col, "map_take")),
                         "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),
