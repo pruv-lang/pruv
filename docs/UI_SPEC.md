@@ -64,12 +64,16 @@ needed call `view(&State)` -> diff/upload the draw list. One crossing for update
 
 | Value | P12 position it needs | Bundle |
 |---|---|---|
-| `&mut State` held by the host | `inout` public state | Rust: P12c (done); LLVM: P12g-2 |
-| `Msg` with payloads (`String`, nested enums) | owned enum parameter | Rust: P12c; LLVM: P12g-2 (owned enums), P12g-1b (`String`) |
+| `&mut State` held by the host | first `inout` parameter, public non-generic struct with no invariant (R-6p-8) | Rust: P12c (done); LLVM: P12g-2 |
+| `Msg` with payloads (`String`, nested enums) | owned enum parameter | value payloads cross today; owned payloads (`String`, `Vec`) as a parameter: Rust not yet listed (only owned enum results, R-6f-3), LLVM P12g-2 plus P12g-1b. Until then `Msg` payloads stay scalar and text goes as a separate `String`/`[u16]` argument |
 | `Vec<Cmd>` result | owned `Vec` of enum results | Rust: P12c; LLVM: P12g-2 |
 | `Frame` result (`Vec<Elem>`, `Vec<DrawOp>`) | `Vec<pub struct>` result on the P12f descriptor (`pruv_owned_v1`, element = LLVM layout) | Rust: P12c; LLVM: P12g-2 |
 | text in UTF-8 / UTF-16 offsets | `String`, `[u8]`, `[u16]` | P12a, P12d, P12g-1b |
 | tuples like `(PaneId, String)` | owned tuple components | P12g-3 |
+
+Call direction is host -> Pruv only: `trusted rust fn` (Pruv -> host) takes no user struct, enum or `inout` state, so the core never calls the glue; it returns `Cmd` values instead.
+
+State invariants: the host cannot build or hold state that carries an invariant (P12c keeps that rejected). The checks of section 4 therefore sit on widget state inside `State` that only Pruv code writes; the host-visible `State` stays invariant-free, or the invariant moves into a `requires` that the entry checks on every call.
 
 The first port targets the Rust backend (the glue is Rust, so the Rust-host entries of P12a–P12c are enough). The
 LLVM path uses the P12f owned-buffer ABI v1 descriptor `{data, len, cap}` and needs P12g-2/-3 for structs, enums and
