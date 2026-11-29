@@ -320,4 +320,5 @@ LG1-3 (left): G1 owning-use split (static call results in fields, returns, colle
 LLVM (P17b: the LLVM map lowering has no `String` keys; a set of `i64` could reuse the `i64`-key map, `String` keys wait for
 String-key maps on LLVM); MI on LLVM as a native in-place insert (P17c: today the handle helper already updates in
 place, so this is a code-size item, not a copy); host records on LLVM (needs a layout ABI with the Rust type);
-`HashSet` iteration and sets in trusted signatures.
+`HashSet` iteration and sets in trusted signatures. A B5 test with two `str` arguments from mixed `inout` fields (catches a swapped
+{data, len} order; audit B repro passed on both backends).

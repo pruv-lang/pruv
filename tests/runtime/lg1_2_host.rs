@@ -17,3 +17,9 @@ pub fn seed_store(s: Seed) -> i64 {
     std::mem::drop(s);
     n
 }
+
+/// R-6d-4: a host record with scalar fields only (still lent as `&T`, never `Copy`)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pt { pub x: i64, pub ok: bool }
+
+pub fn pt_sum(p: &Pt) -> i64 { p.x + if p.ok { 1 } else { 0 } }

@@ -874,7 +874,9 @@ pub fn check_host_struct(s: &StructDecl, externs: &[String]) -> Res<()> {
         let g = GType::from_key(&fd.ty);
         // field keys are still in source spelling here (`String`, `Vec<i64>`) or already normalized
         let k: String = g.to_key().chars().filter(|c| !c.is_whitespace()).collect();
-        let ok = trusted_value(&fd.ty) || (g.owner.is_none() && matches!(k.as_str(), "string" | "String" | "vec<i64>" | "Vec<i64>"));
+        // R-6d-4: exactly the listed field types (no tuples, no usize/isize)
+        let ok = g.owner.is_none() && matches!(k.as_str(), "bool" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
+            | "string" | "String" | "vec<i64>" | "Vec<i64>");
         if fd.borrowed || !ok {
             return Err(err(fd.line, fd.col, "foreign_signature",
                 format!("field {} of type {} is not allowed in a trusted rust struct", fd.name, format_type(&GType::from_key(&fd.ty))),

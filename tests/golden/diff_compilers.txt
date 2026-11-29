@@ -2800,6 +2800,9 @@ runtime|runtime/lg1_2_g2_contract [default]	2 cases: exit 2	llvm=00adffc12812	ru
 runtime|runtime/lg1_2_g3_host [--foreign-checks all]	2 cases: exit 2	llvm=6834631a5877	rust=6834631a5877
 runtime|runtime/lg1_2_g3_host [--no-verify]	2 cases: exit 2	llvm=6834631a5877	rust=6834631a5877
 runtime|runtime/lg1_2_g3_host [default]	2 cases: exit 2	llvm=6834631a5877	rust=6834631a5877
+runtime|runtime/lg1_2_g3_scalar [--foreign-checks all]	2 cases: exit 2	llvm=19a400d110cc	rust=19a400d110cc
+runtime|runtime/lg1_2_g3_scalar [--no-verify]	2 cases: exit 2	llvm=19a400d110cc	rust=19a400d110cc
+runtime|runtime/lg1_2_g3_scalar [default]	2 cases: exit 2	llvm=19a400d110cc	rust=19a400d110cc
 runtime|runtime/lg1_g2_string_str [--foreign-checks all]	2 cases: exit 2	llvm=2f676e2d83bf	rust=022c0cc27de2
 runtime|runtime/lg1_g2_string_str [--no-verify]	2 cases: exit 2	llvm=3d1f363ccf66	rust=4d456e6eda49
 runtime|runtime/lg1_g2_string_str [default]	2 cases: exit 2	llvm=c9b2fe2309ae	rust=ae35dbf2aada

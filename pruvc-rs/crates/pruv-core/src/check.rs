@@ -1715,7 +1715,8 @@ impl Checker {
                 fmap.entry(f.name.clone()).or_insert(f);
             }
             for (i, (f, st)) in prog.functions.iter().zip(&statics).enumerate() {
-                if self.host_entry.get(i) == Some(&true) && crate::codegen::static_str_fn(f) {
+                // a legacy (non-explicit) program has no host-entry list: its fns may be `pub`, so none is static
+                if (self.host_entry.get(i) == Some(&true) || !self.explicit) && crate::codegen::static_str_fn(f) {
                     return Err(terr(f.line, f.col, "static_text",
                         format!("host entry {} returns an owned String, so it needs `! alloc`", f.name),
                         "add `! alloc` after the return type"));
@@ -3121,6 +3122,14 @@ impl Checker {
             }
         }
         let mut ext: HashSet<String> = rec.union(&direct).cloned().collect();
+        // R-6d-4: a host record is not `Copy`/`Eq` (only Clone, Debug, PartialEq are required) and is lent as `&T`
+        for d in types {
+            if let TypeDecl::Struct(sd) = d {
+                if sd.host.is_some() {
+                    ext.insert(sd.name.clone());
+                }
+            }
+        }
         // P7-1 B: an inline `[T; N]` field makes `==` unsound in proofs (Buf compares the whole SMT array), so a
         // struct holding one is buffered for `==` without becoming extended
         let mut buf: HashSet<String> = direct.clone();

@@ -967,7 +967,7 @@ pub(crate) fn static_str_fn(f: &Function) -> bool {
         stmts.iter().all(|st| match st {
             Stmt::Return(r) => {
                 *any = true;
-                matches!(&r.value, Some(Expr::StrLit(l)) if !l.empty)
+                matches!(&r.value, Some(Expr::StrLit(l)) if !l.empty && !l.value.is_empty())
             }
             Stmt::If(x) => literal_returns(&x.then, any) && literal_returns(&x.els, any),
             Stmt::While(x) => literal_returns(&x.body, any),
@@ -982,15 +982,18 @@ pub(crate) fn static_str_fn(f: &Function) -> bool {
 }
 
 /// R-6g9-19: the first call of a static text fn that is not the whole value of one of `statics` (line, col, name).
-pub(crate) fn static_str_misuse(f: &Function, fmap: &HashMap<String, &Function>, statics: &HashSet<String>) -> Option<(i64, i64, String)> {
-    fn ex(e: &Expr, fmap: &HashMap<String, &Function>) -> Option<(i64, i64, String)> {
-        if let Expr::Call(c) = e {
-            if fmap.get(&c.name).is_some_and(|g| static_str_fn(g)) {
-                return Some((c.line, c.col, c.name.clone()));
-            }
+/// R-6g9-19: the first call of a static text fn inside `e`
+pub(crate) fn static_str_call(e: &Expr, fmap: &HashMap<String, &Function>) -> Option<(i64, i64, String)> {
+    if let Expr::Call(c) = e {
+        if fmap.get(&c.name).is_some_and(|g| static_str_fn(g)) {
+            return Some((c.line, c.col, c.name.clone()));
         }
-        crate::refine::kids(e).into_iter().find_map(|k| ex(k, fmap))
     }
+    crate::refine::kids(e).into_iter().find_map(|k| static_str_call(k, fmap))
+}
+
+pub(crate) fn static_str_misuse(f: &Function, fmap: &HashMap<String, &Function>, statics: &HashSet<String>) -> Option<(i64, i64, String)> {
+    use static_str_call as ex;
     fn block(stmts: &[Stmt], fmap: &HashMap<String, &Function>, statics: &HashSet<String>) -> Option<(i64, i64, String)> {
         stmts.iter().find_map(|st| match st {
             Stmt::Let(x) => match &x.value {

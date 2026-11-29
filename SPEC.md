@@ -786,21 +786,22 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   [binding](tests/must_reject/lg1_2_b4_moved_binding.pruv), [struct](tests/must_reject/lg1_2_b4_moved_field.pruv)
   or [field](tests/must_reject/lg1_2_b4_moved_field_part.pruv) is rejected; the contract sees the lent text
   ([runtime](tests/runtime/lg1_2_g2_contract.pruv), [wrong claim](tests/must_reject/lg1_2_g2_contract_wrong.pruv),
-  [unproved requires](tests/must_reject/lg1_2_g2_requires_field.pruv)); `inout` String parameters and fields of
-  an `inout` struct are lent on both backends ([runtime](tests/runtime/lg1_2_b5_inout_str.pruv)).
+  [unproved requires](tests/must_reject/lg1_2_g2_requires_field.pruv)); String fields of an `inout` struct are
+  lent on both backends (an `inout` String parameter is `type/inout_type`) ([runtime](tests/runtime/lg1_2_b5_inout_str.pruv)).
 - R-6d-4 **Host records (LG1-2 G3).** A top-level item `trusted rust struct Name { f: T, .. } = "::crate::Path";`
-  declares a record whose Rust type is owned by a `--rust-extern` crate. Field types are limited to `bool`,
+  declares a record whose Rust type is owned by a `--rust-extern` crate (or `::std`, as for fn paths). Field types are limited to `bool`,
   `i8`..`i64`, `u8`..`u64`, `String` and `Vec<i64>`; type parameters and invariants are rejected
   (`type/foreign_signature`); the path follows the `trusted rust fn` path rules (`type/foreign_path`). Inside Pruv
   the record is an ordinary struct value for construction, field reads and proofs. The Rust backend emits
   `use ::crate::Path as Name;` and no struct item, so the host type must have the same `pub` fields and derive
   `Clone`, `Debug` and `PartialEq` (these impls are trusted, like the fn body). A user `trusted rust fn` may take a
   parameter of a host record type: without `take` the record is lent as `&Name` (no copy); with `take` it is moved
-  (`move s` at the call) and its `ensures` may not read the parameter (`type/foreign_signature`). Requires and
+  (`move s` at the call) and its `ensures` may not read the parameter (`type/foreign_signature`). A host record is
+  never `Copy` or `Eq` in Rust, also with scalar fields only, and a struct holding one derives only `Clone, Debug`. Requires and
   ensures may read the record's fields. The LLVM backend rejects a program with a host record
   (`codegen/unsupported_type`, "a trusted rust struct (R-6d-4) needs the Rust backend"). Tests:
-  [accept](tests/spec/r6d_4_accept.pruv), [LLVM reject](tests/spec/r6d_4_llvm.pruv),
-  [field type](tests/spec/r6d_4_field.pruv), [generic](tests/spec/r6d_4_generic.pruv),
+  [accept](tests/spec/r6d_4_accept.pruv), [scalar fields, runtime, Rust](tests/runtime/lg1_2_g3_scalar.pruv), [LLVM reject](tests/spec/r6d_4_llvm.pruv),
+  [field type](tests/spec/r6d_4_field.pruv), [pointer-width field](tests/spec/r6d_4_usize.pruv), [generic](tests/spec/r6d_4_generic.pruv),
   [take with ensures](tests/spec/r6d_4_take_ensures.pruv), [crate not supplied](tests/spec/r6d_4_no_crate.pruv),
   [runtime, Rust](tests/runtime/lg1_2_g3_host.pruv).
 - **Collections.** `Vec<T>`, `HashMap<K, V>` (`K` is `i64`, `bool` or `String` under R-6e-5),
@@ -2472,16 +2473,17 @@ borrowed value is live.
   rejects: [late local](tests/spec/r6g9_18_late_local.pruv), [write live](tests/spec/r6g9_18_write_live.pruv), [exclusive loan](tests/spec/r6g9_18_exclusive_read.pruv), [exclusive loan before the list](tests/spec/r6g9_18_exclusive_late.pruv), [alias call](tests/spec/r6g9_18_alias_call.pruv), [get from](tests/spec/r6g9_18_get_from.pruv), [get let](tests/spec/r6g9_18_get_let.pruv), [no from](tests/spec/r6g9_18_no_from.pruv), [with from](tests/spec/r6g9_18_with_from.pruv), [field](tests/spec/r6g9_18_field.pruv), [inout](tests/spec/r6g9_18_inout.pruv), [nested](tests/spec/r6g9_18_nested.pruv), [option](tests/spec/r6g9_18_option.pruv), [get out of range](tests/spec/r6g9_18_get_oob.pruv), [unnamed list](tests/spec/r6g9_18_unnamed.pruv), [element invariant](tests/spec/r6g9_18_invariant.pruv).
 
 - R-6g9-19 **Static text results (LG1-2 G1).** A user fn whose result is `str`, that declares no `alloc`, has no type
-  parameters or `cost` clause, and whose every `return` is a non-empty string literal is a static text fn: Rust returns
+  parameters or `cost` clause, and whose every `return` is a string literal with at least one byte is a static text fn: Rust returns
   the literal's `&'static str` (no copy, no allocation), and its literal returns charge no `alloc`. A call of a static
   text fn may only be the whole value of an immutable `let x: str = name(..);` that R-6g9-3 makes a static text local
   (x is read only by borrowing: `len`, an index, a `str` parameter); Rust binds `let x: &'static str`. Any other use
   is `type/static_text` with the fix to add `! alloc`; with `! alloc` the fn keeps the owned `String` result of
-  today. A host entry cannot be a static text fn (`type/static_text`). The verifier sees the same `str` value and
+  today. A host entry, and in a program without `pub` items any fn, cannot be a static text fn (`type/static_text`). The verifier sees the same `str` value and
   the fn's `ensures`. The LLVM backend rejects a program with a static text fn (`codegen/unsupported_type`,
   "a static text result (R-6g9-19) needs the Rust backend"; the caller would free the read-only global). Tests:
   [accept](tests/spec/r6g9_19_accept.pruv), [with `! alloc`](tests/spec/r6g9_19_owned.pruv),
-  [owning use](tests/spec/r6g9_19_owning.pruv), [direct call argument](tests/spec/r6g9_19_direct.pruv),
+  [owning use](tests/spec/r6g9_19_owning.pruv), [empty literal](tests/spec/r6g9_19_empty.pruv),
+  [no `pub` items](tests/spec/r6g9_19_legacy.pruv), [direct call argument](tests/spec/r6g9_19_direct.pruv),
   [LLVM](tests/spec/r6g9_19_llvm.pruv), [host entry](tests/spec/r6g9_19_entry.pruv), [runtime, Rust](tests/runtime/lg1_2_g1_static.pruv).
 ## 6h. Files (G10)
 
@@ -4591,7 +4593,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `parse/element_storage_type` | parse | `u8` used outside an array element type |
 | `parse/for_decreases` | parse | a `for` loop with a `decreases` clause; the measure is generated (R-6q-1) |
 | `parse/for_iterable` | parse | a `for` head other than `a..b`, `(a..b).rev()` or a slice/Vec place, such as `a..=b` or `a.iter()` (R-6q-3) |
-| `parse/foreign_syntax` | parse | a malformed `trusted rust fn` declaration |
+| `parse/foreign_syntax` | parse | a malformed `trusted rust fn` or `trusted rust struct` declaration |
 | `parse/generic_syntax` | parse | a malformed type parameter list or type argument list, or type arguments of an impl function path in the wrong place (R-6x-1) |
 | `parse/impl_syntax` | parse | a malformed or unsupported impl block (a specialized generic impl, a repeated block type parameter, trait or path impl, a non-`fn` item, a function name starting with `_`, an unclosed block) or a typed receiver (R-6x-1, R-6x-2) |
 | `parse/inout_syntax` | parse | a malformed `inout` parameter or argument |
@@ -4683,7 +4685,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/foreign_loop_move` | type | a value moved in a loop body is not live again at its end |
 | `type/foreign_move` | type | an invalid collection move, missing move, or use after move |
 | `type/foreign_owned_type` | type | an owned collection in a position that cannot hold it |
-| `type/foreign_path` | type | an invalid Rust path in a `trusted rust fn` |
+| `type/foreign_path` | type | an invalid Rust path in a `trusted rust fn` or `trusted rust struct` |
 | `type/foreign_signature` | type | a `trusted rust fn` signature the bridge does not support (R-6d-1, R-6p-18), or a `trusted rust struct` it does not support (R-6d-4) |
 | `type/static_text` | type | a call of a static text fn used other than as the value of a borrow-only `let x: str`, or a host entry that would be one (R-6g9-19) |
 | `type/generic_bound` | type | an unknown bound, or a missing `Element` bound |

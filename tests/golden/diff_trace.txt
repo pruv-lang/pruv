@@ -2104,6 +2104,7 @@ runtime|tests/runtime/lg1_2_b5_inout_str.pruv	1 case: obl=28 1	default=92dc5fc5a
 runtime|tests/runtime/lg1_2_g1_static.pruv	1 case: obl=7 1	default=7a40de0f27ff
 runtime|tests/runtime/lg1_2_g2_contract.pruv	1 case: obl=0 1	default=9543e4a4aa73
 runtime|tests/runtime/lg1_2_g3_host.pruv	1 case: obl=0 1	default=30311aa28560
+runtime|tests/runtime/lg1_2_g3_scalar.pruv	1 case: obl=0 1	default=1d381e88b65a
 runtime|tests/runtime/lg1_g2_string_str.pruv	1 case: obl=19 1	default=7c9534b2ba26
 runtime|tests/runtime/lg1_g5_set.pruv	1 case: obl=85 1	default=0af76850012e
 runtime|tests/runtime/lg20_try_value_call_args.pruv	1 case: obl=27 1	default=aa4f30d60936
