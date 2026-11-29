@@ -322,3 +322,18 @@ String-key maps on LLVM); MI on LLVM as a native in-place insert (P17c: today th
 place, so this is a code-size item, not a copy); host records on LLVM (needs a layout ABI with the Rust type);
 `HashSet` iteration and sets in trusted signatures. A B5 test with two `str` arguments from mixed `inout` fields (catches a swapped
 {data, len} order; audit B repro passed on both backends).
+
+Gap rows from REQ-PORT-2 (bench/l3/req, hand bench/l3/req/hand/req.rs) and SHAPE-DIFF-2 (per-function shape tables),
+added in P13 step 0. Each row: hand line, missing feature, bundle that should take it.
+
+| Row | Hand line | Missing feature | Bundle |
+|---|---|---|---|
+| G6 | req.rs 759 `turns_of`, 537 `open_steps` | f64 (`tools > 0` is decided by the host); `Vec` of host records; `Field` / `Option<Plan>` fields in host records (turns are pushed to the host one by one, `completed_at` / plan copied by the host) | f64: P18a; host record collections and optional fields: P12 (host records, R-6d-4 follow-up) |
+| G7 | req.rs 537 `open_steps`, 482 `open` | a `String` place as a `str` argument of a user fn (R-6d-3 covers trusted fns only): `now` kept as `str` and copied once for `imported_at`, the account kept as a `str` local | P10 (borrow of an owned place as a read view; same rule as R-6d-3 for Pruv callees) |
+| G8 | req.rs 537 `open_steps` | `[i64]` as a host record field, and moving an `[i64]` into a `Vec<i64>`: the title is a separate `[i64]` argument of `rq_create`, the host converts it (+1 alloc) | P12 (host record fields) and P11 (owned move `[T]` -> `Vec<T>`) |
+| SD2-1 | claude/handrust/src/lib.rs 41 `one_line` | hand pushes `chars()` scalars; Pruv finds the next char boundary (`text.pruv` 150 `char_step`, 176) and `push_str`s a borrowed span | P15 (`chars()` iterator) with P7-5 (`char` push) |
+| SD2-2 | claude/handrust/src/lib.rs 645 `Collector` | `begun`/`used` are `i64` where hand has `usize`, so generated arithmetic is `checked_add`/`checked_sub` (`turns.pruv` 23 `Collector::new`) | P3 (usize fields and arithmetic in the bench rewrite; the language has `usize` since P3, decide whether the bench row adopts it) |
+| SD2-3 | lib shared ops (bench/l3/lib) | out-of-range arithmetic checks, division domain checks and the `2^40` push/reserve/append limit stay in the generated runtime where hand Rust has none | decide (proof-side: range obligations proven at call sites would remove them; the `2^40` cap is TIDY_SPEC §4.2-3) |
+| SD2-4 | opencode/hand/opencode.rs 264 `civil` | `pruv_div` needs a non-negative dividend; hand uses Euclidean division on negatives (Pruv shifts the date by 2000 years) | decide (Euclidean `div_euclid`/`rem_euclid` builtins, small; P10 or a std bundle) |
+| SD2-5 | opencode/hand/opencode.rs 277 `format_iso`, 283 `format_ext` | hand uses `format!`; Pruv writes by index/push | P17 (typed formatting builder) |
+| SD2-6 | opencode/hand/opencode.rs 900 `finish(c: Collector)` | `take` of a plain struct parameter is rejected (`take is only for array, collection or aggregate parameters`); kept as `finish(inout c)` draining into an owned vector | P10 (owned-struct `take` parameter, with P6-8 per-type struct ownership) |
