@@ -1,0 +1,3 @@
+pub struct Row { label: String }
+pub fn host(p: (Vec<Row>, i64)) -> i64 { return p.1; }
+fn private(p: (Vec<Row>, i64)) -> i64 { return p.1; }

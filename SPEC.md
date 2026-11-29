@@ -3103,7 +3103,7 @@ read by the checker, the verifier and both backends.
   result to the host.
   R-6p-12 through R-6p-17 apply this ABI to scalar vectors, String, record vectors, flat inout state, owned enum payloads and owned tuple components.
   For signatures that pass type checking, other owned positions get `codegen/unsupported_type` and owned tuples outside R-6p-17 get `codegen/tuple_llvm_owned`,
-  except narrow integer elements outside R-6p-9 and R-6p-14 through R-6p-16 (`take [u16]` and the like), which keep `codegen/small_int_unsupported`.
+  except narrow integer elements outside R-6p-9 and R-6p-14 through R-6p-17 (`take [u16]` and the like), which keep `codegen/small_int_unsupported`.
   Cost: O(1) per descriptor check and handoff, no copy for an ABI allocation; partial cleanup is linear in the
   initialized prefix. `--rust-bindings` puts `PruvOwned<T>` and `PruvOwnedRaw` in a module `pruv_owned` (the
   `pruv_` prefix is reserved, so no user type collides); `PruvOwned::from_slice` copies once in O(len).
@@ -3214,8 +3214,9 @@ read by the checker, the verifier and both backends.
   `int64_t *out_words` and void return. Rust bindings borrow or consume a native tuple of
   scalars and `PruvOwned<T>` values. String uses the R-6p-13 UTF-8 conversions.
   In every trust mode the wrapper validates descriptors, then representations (including bool
-  words, bool elements and UTF-8), then capacity ranges for overlap between owned components
-  and with inout storage. Failure before handoff exits 101 with no frees. After handoff a false
+  words, bool elements and UTF-8), then checks overlapping argument regions (using capacity for
+  owned buffers) when at least one region is taken or inout. Read-only regions may overlap. In an entry with a tuple input an
+  overlap stops with `overlapping argument storage` (also when one side is an inout state, instead of the R-6p-15 message). Failure before handoff exits 101 with no frees. After handoff a false
   requires releases each taken component once. Results are serialized after the body returns;
   partial construction follows R-6p-11. The generated C free helper releases each descriptor,
   including initialized record elements, and clears it. Descriptor checks cost O(1) each.
@@ -4706,7 +4707,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `verify/verify_unknown` | verify | the solver gave up on one obligation (see below) |
 | `codegen/foreign_target` | codegen | a program with foreign or file operations sent to native emission without the Rust host build |
 | `codegen/tuple_host_unsupported` | codegen | a tuple with a component outside the value set (`char`, enum, `Option`, `Result`) in a host-facing signature sent to the LLVM backend (R-6p-7, R-6p-10) |
-| `codegen/small_int_unsupported` | codegen | an integer type other than `i64`, or `[u16]`, in a type-checked signature outside the host positions supported by LLVM or its Rust bindings under R-6p-9 and R-6p-14 through R-6p-16 (R-6p-6, later P12 bundle) |
+| `codegen/small_int_unsupported` | codegen | an integer type other than `i64`, or `[u16]`, in a type-checked signature outside the host positions supported by LLVM or its Rust bindings under R-6p-9 and R-6p-14 through R-6p-17 (R-6p-6, later P12 bundle) |
 | `codegen/tuple_llvm_owned` | codegen | a tuple with a `String` or owned-collection component outside the supported LLVM positions (R-6s-3, R-6p-17) |
 | `codegen/llvm_emit` | codegen | LLVM could not emit the object file (Rust compiler) |
 | `codegen/llvm_target` | codegen | LLVM has no target machine for the target (Rust compiler) |

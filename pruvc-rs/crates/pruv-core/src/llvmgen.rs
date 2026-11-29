@@ -4204,7 +4204,17 @@ impl<'a> FnGen<'a> {
         };
         let gt = self.op(format!("icmp sgt i64 {}, {}", cnt.a, cap))?;
         let nc = self.op(format!("select i1 {}, i64 {}, i64 {}", gt, cnt.a, cap))?;
+        self.update_array_handoff(src, &q, &nc)?;
         Ok((q, nc))
+    }
+
+    fn update_array_handoff(&mut self, src: &V, data: &str, cap: &str) -> R<()> {
+        if self.m.tuple_handoffs || self.m.enum_handoffs && src.ty.as_deref() == Some(ARRAY_U8) {
+            let size = buffer_size(src);
+            let bytes = if size == 1 { cap.to_owned() } else { self.op(format!("mul i64 {cap}, {size}"))? };
+            self.ins(format!("call void @pruv_handoff_update(ptr {}, ptr {data}, i64 {bytes})", src.a))?;
+        }
+        Ok(())
     }
 
     fn truncate_guard(&mut self, old_len: &str, new_len: &str) -> R<()> {
@@ -4292,6 +4302,7 @@ impl<'a> FnGen<'a> {
         let size = buffer_size(&src);
         self.m.raw_regrow = true;
         let newptr = self.op(format!("call ptr @pruv_regrow_v2(ptr {}, i64 {cap}, i64 {newcap}, i64 {size}, i64 {size})", src.a))?;
+        self.update_array_handoff(&src, &newptr, &newcap)?;
         self.ins(format!("store ptr {newptr}, ptr {}", slot.a))?;
         self.ins(format!("store i64 {newcap}, ptr {}", need_c(&slot.c)?))?;
         self.br(&done)?;
@@ -6474,6 +6485,7 @@ impl<'a> FnGen<'a> {
                     self.m.shrink = true;
                     let sz = buffer_size(&src);
                     let p = self.op(format!("call ptr @pruv_shrink_v2(ptr {}, i64 {}, i64 {}, i64 {}, i64 {})", src.a, cap, nc, sz, sz))?;
+                    self.update_array_handoff(&src, &p, &nc)?;
                     let mut rv = V::with_b(Kind::Arr, p, m.a.clone());
                     rv.ty = src.ty.clone();
                     rv.layout = src.layout;

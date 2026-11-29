@@ -16,13 +16,18 @@ def check(work, compiler):
 
     run("clang", "-O2", "-DPRUV_COUNT_ALLOCS", "-DPRUV_RUST_ALLOCATOR", "-c",
         RUNTIME, "-o", work / "runtime.o")
-    for flag in ("--no-verify", "--trust-callers"):
+    for flags in ([], ["--no-verify"], ["--trust-callers"]):
         run(compiler, HERE / "winci/src/p12g_tuple.pruv", "--backend", "llvm", "--emit", "ll",
-            "-o", ll, flag, "--rust-bindings", work / "sol.rs", "--owned-header", work / "p12g_tuple.h")
+            "-o", ll, *flags, "--rust-bindings", work / "sol.rs", "--owned-header", work / "p12g_tuple.h")
         assert "pruv_g6_" not in ll.read_text()
         run("clang", "-O2", "-DPRUV_COUNT_ALLOCS", "-I", RUNTIME.parent, "-I", work,
             HERE / "winci/c_caller_p12g_tuple.c", ll, RUNTIME, "-o", exe)
         check_process([exe], 0, "", "3 3")
+        for mode, balance in [("read_alias", "2 2"), ("row_free", "3 3"), ("mixed", "1 1")]:
+            check_process([exe, mode], 0, "", balance)
+        for mode, entry, balance in [("cross", "cross", "2 0"), ("inner", "two_rows", "3 0"),
+                                     ("state", "state_alias", "1 0"), ("enum", "enum_alias", "1 0")]:
+            check_process([exe, mode], 101, f"pruv: requires violated: crate::{entry}: overlapping argument storage\n", balance)
         for mode, reason, balance in [
             ("row_descriptor", "-1 (len of owned buffer)", "2 0"),
             ("row_bool", "2 (bool 0..=1)", "2 0"),
@@ -33,14 +38,18 @@ def check(work, compiler):
             check_process([exe, mode], 101, f"pruv: invalid representation: {reason}\n", balance)
         for mode, entry in [("row_alias", "keep_rows"), ("same", "keep_pair"), ("inout", "overlap")]:
             check_process([exe, mode], 101,
-                          f"pruv: requires violated: crate::{entry}: inout argument overlaps another argument\n", "2 0")
-        if flag == "--no-verify":
+                          f"pruv: requires violated: crate::{entry}: overlapping argument storage\n", "2 0")
+        if flags == ["--no-verify"]:
             check_process([exe, "requires"], 101, "pruv: requires violated: crate::keep_pair: ok\n", "2 2")
         run("clang", "-O2", "-c", ll, "-o", work / "tuple.o")
         main = work / "main.rs"
         main.write_text("""mod sol;
 use sol::pruv_owned::PruvOwned;
 fn main() {
+    let mixed = sol::keep_mixed(sol::make_mixed());
+    assert_eq!((mixed.0.x, mixed.0.y, mixed.1), (-12, 44, (19, false)));
+    assert_eq!(mixed.2.as_slice(), b"mix");
+    assert_eq!(sol::inspect(&(sol::Coords { x: 31, y: -7 }, (23, true), mixed.2)), 3);
     let text = sol::make_text();
     assert_eq!(sol::read_text(&text), 5);
     assert_eq!(sol::keep_text(text).0.into_string().unwrap(), "café");
@@ -63,7 +72,31 @@ fn main() {
 """)
         run(RUSTC, "--edition=2021", "-O", main, "-o", exe, "-C", f"link-arg={work / 'tuple.o'}",
             "-C", f"link-arg={work / 'runtime.o'}")
-        check_process([exe], 0, "", "8 8")
+        check_process([exe], 0, "", "9 9")
+    run(compiler, HERE / "owned_tuple_grow.pruv", "--backend", "llvm", "--emit", "ll",
+        "-o", ll, "--no-verify", "--owned-header", work / "grow.h")
+    enum_ll = work / "enum.ll"
+    run(compiler, HERE / "owned_enum_grow.pruv", "--backend", "llvm", "--emit", "ll",
+        "-o", enum_ll, "--no-verify", "--owned-header", work / "enum.h")
+    caller = work / "grow.c"
+    caller.write_text("""#include "grow.h"
+#include "enum.h"
+int64_t pruv_abi_grow(void *, int64_t);
+int64_t pruv_abi_grow_bytes(Bytes *, int64_t);
+int main(int argc, char **argv) {
+    if (argc == 1) {
+        struct { pruv_owned_v1 a; int64_t n; } p = {{pruv_owned_alloc_v1(1,8,8), 1, 1}, 0};
+        pruv_abi_grow(&p, 9);
+    } else {
+        Bytes p = {.tag = Bytes_Data, .payload.Data.f_b = {pruv_owned_alloc_v1(1,1,1), 1, 1}};
+        pruv_abi_grow_bytes(&p, 9);
+    }
+    return 1;
+}
+""")
+    run("clang", "-O2", "-DPRUV_COUNT_ALLOCS", "-I", RUNTIME.parent, caller, ll, enum_ll, RUNTIME, "-o", exe)
+    for argv in ([exe], [exe, "enum"]):
+        check_process(argv, 101, "pruv: index out of bounds: 9 (len 2)\n", "1 1")
     print("Owned tuple ABI passed")
 
 

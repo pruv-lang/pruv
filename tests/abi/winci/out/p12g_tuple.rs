@@ -4,6 +4,21 @@
 #[derive(Clone, Debug)]
 pub struct Row { pub valid: bool, pub label: ::std::string::String }
 
+#[allow(dead_code, non_camel_case_types, non_snake_case, private_interfaces)]
+#[allow(dead_code, non_snake_case, unused)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Coords { pub x: i64, pub y: i64 }
+
+#[allow(dead_code, non_camel_case_types, non_snake_case, private_interfaces)]
+#[allow(dead_code, non_snake_case, unused)]
+#[derive(Clone, Debug)]
+pub struct State { pub text: ::std::string::String }
+
+#[allow(dead_code, non_camel_case_types, non_snake_case, private_interfaces)]
+#[allow(dead_code, non_snake_case, unused)]
+#[derive(Clone, Debug)]
+pub enum Payload { Empty, Text(::std::string::String) }
+
 
 #[allow(dead_code, non_snake_case, unused)]
 #[repr(C)]
@@ -24,6 +39,17 @@ pub struct Row {
     pub label: super::pruv_owned::PruvOwned<u8>,
 }
 impl Row { pub const SIZE: usize = ::std::mem::size_of::<Self>(); pub const ALIGN: usize = ::std::mem::align_of::<Self>(); }
+#[repr(C)]
+pub struct State {
+    pub text: super::pruv_owned::PruvOwned<u8>,
+}
+impl State { pub const SIZE: usize = ::std::mem::size_of::<Self>(); pub const ALIGN: usize = ::std::mem::align_of::<Self>(); }
+#[repr(C, i64)]
+pub enum Payload {
+    Empty,
+    Text(super::pruv_owned::PruvOwned<u8>),
+}
+const _: () = assert!(core::mem::size_of::<Payload>() == 32 && core::mem::align_of::<Payload>() == 8);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[no_mangle]
@@ -176,6 +202,13 @@ extern "C" {
     fn pruv_abi_keep_pair(p0: *mut i64, p1: i64, p2: *mut i64);
     fn pruv_abi_overlap(p0: *mut u8, p1: i64, p2: *const i64) -> i64;
     fn pruv_abi_read_flag(p0: *const i64) -> i64;
+    fn pruv_abi_inspect(p0: *const i64) -> i64;
+    fn pruv_abi_make_mixed(p0: *mut i64);
+    fn pruv_abi_cross(p0: *mut i64, p1: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_two_rows(p0: *mut i64) -> i64;
+    fn pruv_abi_state_alias(p0: *mut ::std::ffi::c_void, p1: *const i64) -> i64;
+    fn pruv_abi_enum_alias(p0: *const ::std::ffi::c_void, p1: *mut i64) -> i64;
+    fn pruv_abi_keep_mixed(p0: *mut i64, p1: *mut i64);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -286,5 +319,86 @@ pub fn read_flag(p: &(pruv_owned::PruvOwned<u8>, bool)) -> bool {
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         pruv__w_p[3] = (p.1) as i64;
         pruv_abi_read_flag(pruv__w_p.as_ptr()) != 0
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn inspect(p: &(Coords, (i64, bool), pruv_owned::PruvOwned<u8>)) -> i64 {
+    unsafe {
+        let mut pruv__w_p = [0i64; 7];
+        pruv__w_p[0] = p.0.x;
+        pruv__w_p[1] = p.0.y;
+        pruv__w_p[2] = p.1.0;
+        pruv__w_p[3] = (p.1.1) as i64;
+        { let raw = p.2.as_raw(); pruv__w_p[4..4+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
+        pruv_abi_inspect(pruv__w_p.as_ptr())
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn make_mixed() -> (Coords, (i64, bool), pruv_owned::PruvOwned<u8>) {
+    unsafe {
+        let mut pruv__out = [0i64; 7];
+        pruv_abi_make_mixed(pruv__out.as_mut_ptr());
+        (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn cross(p: (pruv_owned::PruvOwned<u8>, pruv_owned::PruvOwned<i64>), other: &pruv_owned::PruvOwned<u8>) -> i64 {
+    unsafe {
+        let mut pruv__w_p = [0i64; 6];
+        { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
+        { let raw = p.1.as_raw(); pruv__w_p[3..3+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
+        ::std::mem::forget(p);
+        pruv_abi_cross(pruv__w_p.as_mut_ptr(), other.as_raw())
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn two_rows(p: (pruv_owned::PruvOwned<pruv_elements::Row>, pruv_owned::PruvOwned<pruv_elements::Row>)) -> i64 {
+    unsafe {
+        let mut pruv__w_p = [0i64; 6];
+        { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
+        { let raw = p.1.as_raw(); pruv__w_p[3..3+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
+        ::std::mem::forget(p);
+        pruv_abi_two_rows(pruv__w_p.as_mut_ptr())
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn state_alias(s: &mut pruv_elements::State, p: &(pruv_owned::PruvOwned<u8>, i64)) -> i64 {
+    unsafe {
+        let mut pruv__w_p = [0i64; 4];
+        { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
+        pruv__w_p[3] = p.1;
+        pruv_abi_state_alias((s as *mut pruv_elements::State).cast(), pruv__w_p.as_ptr())
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn enum_alias(e: &pruv_elements::Payload, p: (pruv_owned::PruvOwned<u8>, i64)) -> i64 {
+    unsafe {
+        let mut pruv__w_p = [0i64; 4];
+        { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
+        pruv__w_p[3] = p.1;
+        ::std::mem::forget(p);
+        pruv_abi_enum_alias((e as *const pruv_elements::Payload).cast(), pruv__w_p.as_mut_ptr())
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn keep_mixed(p: (Coords, (i64, bool), pruv_owned::PruvOwned<u8>)) -> (Coords, (i64, bool), pruv_owned::PruvOwned<u8>) {
+    unsafe {
+        let mut pruv__w_p = [0i64; 7];
+        pruv__w_p[0] = p.0.x;
+        pruv__w_p[1] = p.0.y;
+        pruv__w_p[2] = p.1.0;
+        pruv__w_p[3] = (p.1.1) as i64;
+        { let raw = p.2.as_raw(); pruv__w_p[4..4+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
+        ::std::mem::forget(p);
+        let mut pruv__out = [0i64; 7];
+        pruv_abi_keep_mixed(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
+        (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
     }
 }

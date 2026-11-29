@@ -690,7 +690,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 format!("  %owned.{q}.data = extractvalue {{ ptr, i64, i64 }} %owned.{q}, 0"),
                 format!("  %owned.{q}.cap = extractvalue {{ ptr, i64, i64 }} %owned.{q}, 2"),
             ]);
-            owned_regions.push((format!("%owned.{q}.data"), format!("%owned.{q}.cap"), owned_layout(&p.ty,tt).0));
+            owned_regions.push((format!("%owned.{q}.data"), format!("%owned.{q}.cap"), owned_layout(&p.ty,tt).0, p.take));
         }
     }
     for (p, field) in &inputs {
@@ -752,8 +752,10 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                     let t = lty(&s.name);
                     // inout regions an element's String/[u8] buffer must not overlap (the outer buffer is in the
                     // straight-line overlap list below); checked per element after that field's descriptor check
-                    let mut inouts = owned_regions.clone();
-                    for o in f.params.iter().filter(|o| o.mode_pos.is_some()) {
+                    let mut inouts: Vec<_> = owned_regions.iter().filter(|r| p.take || r.3)
+                        .map(|(a,n,e,_)| (a.clone(), n.clone(), *e)).collect();
+                    for o in f.params.iter().filter(|o| o.mode_pos.is_some()
+                        || tuple_inputs && p.take && (is_array_name(&o.ty) || o.ty == "str")) {
                         let oq = mangle(&o.name);
                         if crate::llvmgen::host_state(tt, o).is_some() {
                             inouts.extend(state_regions.iter().cloned());
@@ -769,7 +771,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                     } else {
                         let disp = m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
                         let msg_fn = m.string(&disp);
-                        let msg = m.string("inout argument overlaps another argument");
+                        let msg = m.string(if tuple_inputs { "overlapping argument storage" } else { "inout argument overlaps another argument" });
                         m.overlap = true;
                         Some((msg_fn, msg))
                     };
@@ -811,7 +813,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                                     // record blocks and all inout regions are covered by the flat checks.
                                     if tuple_inputs {
                                         for (other, _) in &inputs {
-                                            if other.name == p.name { continue; }
+                                            if other.name == p.name || !(p.take || other.take) { continue; }
                                             let Some(record) = crate::llvmgen::host_vec_struct(tt,&other.ty) else { continue };
                                             let other_arg = mangle(&other.name);
                                             for (j,_) in record.fields.iter().enumerate().filter(|(_,f)| matches!(f.ty.as_str(),"string" | "array_u8")) {
@@ -959,12 +961,11 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 // one side: check it against the empty sentinel region (an empty region never overlaps)
                 ptrs.push(("null".to_string(), "0".to_string(), 1, false));
             }
-            let first_owned = ptrs.len();
-            ptrs.extend(owned_regions.into_iter().map(|(a, n, size)| (a, n, size, false)));
+            ptrs.extend(owned_regions);
             let mut pairs: Vec<(usize, usize)> = Vec::new();
             for i in 0..ptrs.len() {
                 for j in (i + 1)..ptrs.len() {
-                    if ptrs[i].3 || ptrs[j].3 || i >= first_owned {
+                    if ptrs[i].3 || ptrs[j].3 {
                         pairs.push((i, j));
                     }
                 }
@@ -973,7 +974,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 // strings interned in Python order: function identity first, then the message
                 let disp = m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
                 let msg_fn = m.string(&disp);
-                let msg = m.string("inout argument overlaps another argument");
+                let msg = m.string(if tuple_inputs { "overlapping argument storage" } else { "inout argument overlaps another argument" });
                 m.overlap = true;
                 for (k, &(i, j)) in pairs.iter().enumerate() {
                     let (a, b) = (&ptrs[i], &ptrs[j]);

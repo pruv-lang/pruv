@@ -517,10 +517,31 @@ pub fn owned_collection_abi_error(
     let tt = crate::emit_common::make_type_table(prog);
     let vec_elems = crate::llvmgen::recursive_vec_elements(prog);
     for d in &prog.types {
-        if crate::llvmgen::host_tuple(&tt, d.name()).is_some() && prog.functions.iter().enumerate().any(|(i, f)|
-            (prog.explicit.as_ref().and_then(|m| m.fns.get(i)).is_some_and(|m| m.host_entry)
-                || g4.and_then(|m| m.fn_meta.get(i)).is_some_and(|m| m.host_entry))
-                && (f.ret == d.name() || f.params.iter().any(|p| p.ty == d.name()))) { continue; }
+        if let Some(tuple) = crate::llvmgen::host_tuple(&tt, d.name()) {
+            // R-6s-3 already admits arrays and scalar vectors internally.
+            if tuple.fields.iter().any(|f| f.ty == "string" || crate::llvmgen::host_vec_struct(&tt, &f.ty).is_some()) {
+                let uses = |ty: &str| crate::gtype::dependencies(&GType::from_key(ty)).iter().any(|n| n == d.name());
+                let mut admitted = false;
+                let mut outside = prog.types.iter().flat_map(|t| t.all_fields()).any(|f| uses(&f.ty));
+                for (i, f) in prog.functions.iter().enumerate() {
+                    let host = prog.explicit.as_ref().and_then(|m| m.fns.get(i)).is_some_and(|m| m.host_entry)
+                        || g4.and_then(|m| m.fn_meta.get(i)).is_some_and(|m| m.host_entry);
+                    for ty in std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter(|ty| uses(ty)) {
+                        if host && ty == d.name() { admitted = true; } else { outside = true; }
+                    }
+                    crate::foreign_shim::walk_stmts(&f.body, &mut |node| {
+                        if let crate::foreign_shim::Node::Let(l) = node { outside |= uses(&l.ty); }
+                    });
+                }
+                if !admitted || outside {
+                    return Some(crate::diagnostic::PruvError::new("codegen", d.line(), d.col(), "tuple_llvm_owned",
+                        format!("the tuple {} has owned components, which need the Rust backend (P12)",
+                            crate::gtype::format_type(&GType::from_key(d.name()))),
+                        "use the Rust backend, or keep owned values out of tuples"));
+                }
+                continue;
+            }
+        }
         if d.all_fields().iter().any(|f| {
             (f.ty == "string" && crate::gtype::is_tuple_name(d.name()))
                 || crate::gtype::key_is_collection(&f.ty)
