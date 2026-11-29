@@ -532,3 +532,19 @@ Rows:
 | 4.4t-RV (new, language) | closed (SHAPE-DIFF) | R-6q-1 `for i in (a..b).rev()`; `dirname` now uses the hand's reverse loop with `break` and an `Option` cut. Tests: verify both, 199/199 on rs/rust and rs/llvm, `q.py --cases 300` 499 cases 0 unexplained, 16 mutant markers |
 | 4.4o-VP (compiler) | open | `vec_push` of a view in `normalize` keeps the `2^40` length check; compiler work (pruvc-rs/ is not changed in this step) |
 | 4.4q-CU | open | unchanged meaning; `start_export` now has the same whole-text check |
+
+## SHAPE-DIFF-2 per-function table
+
+Kinds as in `bench/l3/lib/RESHAPE.md` "SHAPE-DIFF-2 per-function tables" (`=`, `E` range obligation, `FIX`,
+`GAP`, `NEW-GAP`, `HOST`). Draft by Codex against the hand Rust and the generated Rust; only `FIX` and `NEW-GAP` rows are
+carried here, all open (SHAPE-DIFF-3).
+
+Counts: 44 rows; `=` 1, `E` 4, `FIX` 7, `GAP` 31, `NEW-GAP` 0, `HOST` 1.
+
+- FIX `reject` (B) -> packet:736 `done_simple`, `put_words`:31: some error-class combinations fall back to the general path and the 64-word control state is moved by an index loop; use `copy_range`.
+- FIX `select_sql` (H) -> sql:16: the generated Rust builds all four pieces `s1`..`s4` with `String::from` before the mode pick; append the literal in each branch.
+- FIX `cell_text`, `clean_title` (H) -> rows:60, `has_prefix`:41, convert:28: one UTF-8 check and up to three string-view conversions on a normal title; reuse one view and compare both prefixes with `eq_range`.
+- FIX `encode_list` (H) -> list:142 `sql_order`, `list_result`:191: allocates and fills an `N`-word identity permutation then reads it back; walk `r=i` directly (`by_updated_desc` is not on the product path).
+- FIX `one_line` (H) -> text:153: Pruv appends scalars to one output with one held space and stops at the limit; hand collects word views, joins, clips and copies; the draft notes hand could write to one buffer too (shape follows Pruv here; recheck in SHAPE-DIFF-3).
+- FIX `canonical_iso` (H) -> time:72: fixed-index punctuation reads and a `dig` call per digit where hand loops over 23 positions and folds; use one position walk with field accumulation.
+- FIX `select` time hand-off (H) -> plan:158 `export_at`, `select`:174, `fit`:75: owned decode, `to_bytes` copy, then `at.to_vec()` in `fit`; hand moves the owned string into `Plan`; use `str_into_bytes(move s)` and a taken arg.

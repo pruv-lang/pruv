@@ -46,7 +46,10 @@ def main():
     binary = fake_binary()
     cases = load_cases()
     report = []
-    for name, file, old, new in MUTANTS:
+    names = [m[0] for m in MUTANTS]
+    # --from NAME: run NAME and the mutants after it (a resumed run)
+    start = names.index(sys.argv[sys.argv.index('--from') + 1]) if '--from' in sys.argv else 0
+    for name, file, old, new in MUTANTS[start:]:
         w = WORK / 'mutants' / name
         shutil.rmtree(w, ignore_errors=True)
         w.mkdir(parents=True, exist_ok=True)

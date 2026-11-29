@@ -386,10 +386,44 @@ P1 / P4 / P5 are the classes `q.py` already explains. No perf timing was run.
   - Text parts are decoded with `decode_append` into the reused `prompt` / `piece` buffers instead of borrowed
     `&str` values (4.3e-D / 4.4y class, buffers 4.4y-SB).
   - Defects are now found only on the walked path (selected user, attached assistant).
-  - Existing rows that this change does not touch: `iso_raw` scans a whole array or object `timestamp` token
-    before it gives "unset" (time package). An escaped custom title is made owned before its blank test
+  - Existing rows that this change does not touch: `iso_raw` scanned a whole array or object `timestamp` token
+    before it gave "unset" (time package; closed in SHAPE-DIFF-2: a token whose first byte is not `-` or a digit
+    returns unset at once, as hand `iso`'s `_ => None`). An escaped custom title is made owned before its blank test
     (4.3h-O class). The escaped serde private-number key is the known hand-baseline artefact (section 3,
     behaviour notes).
 - Checks after the change (L-gaps 16 compiler): `qwen/test_impl.py` PASS 27/27 on `rs/rust` and `rs/llvm`; `q.py`
   300 cases on both: same 317, P1 1, P4 4, P5 1, unexplained 0; list same 21, P4 1 (unchanged).
 - Not measured: the structure difference is not zero (4.4y-SB and the rows above are still open).
+
+## SHAPE-DIFF-2
+
+- `pkgs/time::iso_raw` now returns unset at once for a token that is not a number or a string (first byte not
+  `-`, a digit or `"`), as hand `iso` (`Number` / `String` / `_ => None`). Before, it scanned a whole array or object.
+- Checks: `test_impl.py` PASS 27/27 on `rs/rust` and `rs/llvm`; `q.py --count 300` (rs pairs) same 317, P1 1, P4 4,
+  P5 1, unexplained 0; list same 21, P4 1 (unchanged).
+- 4.4y-SB stays open: it waits for the turn store's `Vec<Draft>` form (pkgs `turns` T7/T9/T10).
+
+## SHAPE-DIFF-2 per-function table
+
+Kinds as in `bench/l3/lib/RESHAPE.md` "SHAPE-DIFF-2 per-function tables" (`=`, `E` range obligation, `FIX`,
+`GAP`, `NEW-GAP`, `HOST`). Draft by Codex against the hand Rust and the generated Rust; only `FIX` and `NEW-GAP` rows are
+carried here, all open (SHAPE-DIFF-3).
+
+Counts: 41 rows; `=` 1, `E` 4, `FIX` 17, `GAP` 17, `NEW-GAP` 0, `HOST` 2 (16 FIX lines in the draft).
+
+- FIX `head_import` line walk (edge.rs:48) -> import:94 `read_head`, framing:24, lines:8: hand collects all lines into `Vec<&[u8]>` and drops the last; Pruv reads with an `i64` cursor only as far as needed; collect line ranges first to match.
+- FIX `tail_import` line walk (edge.rs:77) -> framing:12,24, lines:8: byte loop for the next LF plus CR strip, and empty lines go to `parse_line`; use `find_byte` and skip empty lines.
+- FIX `window_import` line walk (lib.rs:234) -> framing:54,38 `window_next/drop_prefix`: checks and strips CR after LF and compares the prefix length again after the long-line verdict; pass the LF position and the fixed 8192.
+- FIX `human_text` `collect().join()` (edge.rs:35) -> entry:226,137,107: generated Rust copies the whole text once more with `string_to_str(&joined)` before the blank check; use `string_into_str(move joined)`.
+- FIX `Entry::new`, `tail_import` title pick -> import:483, entry:308,288,260: an escaped title makes `string_field` look up the same key again; decode the node `n` already found.
+- FIX `window_import` select/replay (lib.rs:260) -> import:390 `replay`: reads the log 4 words at a time with two tag levels and gets the same `&docs[c]` up to four times for assistant; pass the doc ref once to per-role functions.
+- FIX user prompt / assistant text (lib.rs:277,292) -> import:272,308,335: `decode_append(false)` scans and copies plain text too and re-encodes non-ASCII per scalar; generated Rust checks UTF-8 on the prompt twice; append the `plain_str` view directly or pass it to `answer2`.
+- FIX `tools += 1` (lib.rs:296) -> turns:185 `tool`: link re-check and `10^15` saturation; pass an input-size bound on the call count and add 1.
+- FIX `Collector::finish` kept range (lib.rs:218) -> turns:635,651,266: sums stamp lengths and calls the same `plan` twice; pass the first `Layout` to `finish_into`.
+- FIX `find`, `key_colon_val`, `dropped_user` -> text:277,297,313,325,376: tries both keys at every quote and goes to the end after both are found; per-key `find_byte` and early return.
+- FIX `ws_len`, `skip_ws`, `is_es_ws`, `es_trim` -> text:238,260,10,48,79: `ws_at` reads follow bytes by remaining length whatever the lead byte; read only the follow bytes the lead byte needs.
+- FIX `one_line` (lib.rs:328) -> text:153,32: finds the next boundary and appends a substring where hand pushes `char`s; use scalar walk and `string_push_char`.
+- FIX `iso` string/number branch (lib.rs:485) -> import:255, time:395,363: window tries a non-quoted span as a number and reads objects/arrays to the end; branch with `iso_of(doc, tf)` as tail does.
+- FIX `iso_number`, `iso_str` (lib.rs:450,464) -> time:395,304,327,345: accumulates digits and overflow from the source, owned decode on the fail path; stop at the first byte that cannot start a number.
+- FIX `canon`, `is_leap`, `mdays` -> time:72,128,40,48: unrolled separator and digit checks with `i64`, different leap test order; fold into one position loop with a digit range helper.
+- FIX `iso_of_int`, `format_iso`, `put_digits` -> time:24,176,201,290: sentinel and empty vec stand in for `Option<[u8;24]>`, shifted-date positive division, heap 24 bytes; use one shared reverse digit loop.

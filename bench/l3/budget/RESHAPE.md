@@ -156,3 +156,10 @@ Known differences (not fixed):
 - Store::query hand.rs:859: an op other than 1 or 2 takes the hand's card query, and the lane returns status 2
   outside 1..3 (the draft's "1..2" is wrong). The oracle API maps query names to 1..3, so other ops exist only
   in the harness wire format.
+
+## SHAPE-DIFF-2
+
+- M12-11 stays open. The pub boundary can now be `[u16]` (P12a, and gap U no longer reproduces), but the lane keeps
+  UTF-16 units as `[i64]` everywhere (packed keys, field words). Changing only `reference` would add a widening copy
+  at the boundary, not remove the unpacking difference; the row closes with a lane-wide `[u16]` key form
+  (SHAPE-DIFF-3, with the jstr J8 / access A2 change).

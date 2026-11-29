@@ -102,70 +102,62 @@ fn stamp_ok(hb: [u8], o: i64) -> bool
   return span_ok(subview(hb, o, o + 24));
 }
 
+fn view(hb: [u8], start: i64, n: i64) -> ref str from(hb)
+  requires n >= 0 && (start < 0 || start <= len(hb) - n)
+  ensures len(result) <= n
+{
+  if start >= 0 {
+    if span_ok(subview(hb, start, start + n)) { return subview(hb, start, start + n); }
+  }
+  return subview(hb, 0, 0);
+}
+
 // One held turn into the collector: begin, the folded reply when present, then its tool items.
-fn feed(inout st: [i64], inout sl: [i64], inout rf: [i64], hb: [u8], po: i64, pn: i64, co: i64, ans: bool, ro: i64, rn: i64, pad: i64, dc: i64, tools: i64) -> bool
-  requires len(st) == 4 && len(sl) == 1600 && len(rf) == 800 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && 0 <= st[0] && st[0] < 200
-  requires forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  requires forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+fn feed(inout collector: crate::turns::Collector, hb: [u8], po: i64, pn: i64, co: i64, ans: bool, ro: i64, rn: i64, pad: i64, dc: i64, tools: i64) -> bool ! alloc
+  requires crate::turns::ok(collector) && collector.begun < 200
   requires 0 <= po && 0 <= pn && pn <= len(hb) - po && pn <= 100000000 && 0 <= ro && 0 <= rn && rn <= len(hb) - ro && rn <= 99999996 && (pad == 0 || pad == 4)
   requires (co == -1 || (0 <= co && co <= len(hb) - 24)) && (dc == -1 || (0 <= dc && dc <= len(hb) - 24)) && 0 <= tools && tools <= 100000000
-  ensures len(st) == 4 && len(sl) == 1600 && len(rf) == 800 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && st[0] == old(st)[0] + 1
-  ensures forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  ensures forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+  ensures crate::turns::ok(collector) && collector.begun == old(collector).begun + 1
 {
-  crate::turns::begin_ref(inout st, inout sl, inout rf, hb, po, pn, co);
+  crate::turns::begin(inout collector, view(hb, po, pn), view(hb, co, 24));
   if ans {
-    if !crate::turns::answer_ref(inout st, inout sl, inout rf, hb, ro, rn, pad, dc) { return false; }
+    if pad == 4 {
+      if rn <= 32764 { return false; }
+      let mut padded: [u8] = alloc(0, 0);
+      arr_append(inout padded, hb, ro, rn);
+      arr_append(inout padded, "😀", 0, 4);
+      crate::turns::answer(inout collector, view(padded, 0, len(padded)), view(hb, dc, 24));
+    } else {
+      crate::turns::answer(inout collector, view(hb, ro, rn), view(hb, dc, 24));
+    }
   }
-  crate::turns::tool(inout st, inout sl, tools);
+  crate::turns::tool(inout collector, tools);
   return true;
 }
 
 // The bytes are valid UTF-8 (the check decoding did).
 fn span_ok(b: [u8]) -> bool
+  ensures result == utf8_valid(b)
 {
   return utf8_valid(b);
 }
 
-// Collect held turns oldest first as offsets into hb, then turn hb itself into the wire (header of
-// 20 + 10 * kept + 2 * items words, then base bytes, then turn texts, newest first) by moving the kept
-// drafts left in place. Set bad[0] for a malformed record or layout mismatch.
-pub fn replay(ht: [i64], take held: [u8], used: i64, count: i64, base: i64, items: i64, inout wire: [u8], inout bad: [i64]) -> crate::turns::Placed ! alloc
+// Replay oldest first. The wire stores turn text newest first and indexes rows oldest first.
+pub fn replay(ht: [i64], take held: [u8], used: i64, count: i64, base: i64, items: i64, inout wire: [u8], inout bad: [i64]) -> crate::turns::Collected ! alloc
   requires len(ht) == 2000 && len(held) <= 8700000 && 0 <= count && count <= 200 && 0 <= base && base <= 3500000 && len(bad) == 1
   requires 0 <= items && items <= 30
   ensures len(bad) == 1
 {
-  let mut hb: [u8] = move held;
-  // In place (DB46, G-DB44-1): absorb packs the held turns from offset 0, so hb grows in the same doubling steps as
-  // the turn bytes alone (DB44's 36,864-byte front reserve pushed M over one more doubling). Here, once, the used
-  // bytes move right by the largest header + base this read can need (all held turns kept), which is at or after
-  // the real wire start; finish_inplace then moves the kept drafts left to it. Every ht offset is read + sh.
-  let front: i64 = 8 * (20 + 10 * count + 2 * items) + base;
-  let mut sh: i64 = 0;
-  // lim: end of the bytes absorb wrote (after the shift); a span past it is rejected like a span past len(hb)
+  let hb: [u8] = move held;
   let mut lim: i64 = len(hb);
-  if used < 0 || used > len(hb) {
-    bad[0] = 1;
-  } else {
-    if count > 0 && ht[0] >= 0 && ht[0] < front {
-      sh = front;
-      let need: i64 = used + sh;
-      if need > len(hb) { hb = resize(hb, need, 0); }
-      copy_within(inout hb, sh, 0, used);
-    }
-    lim = used + sh;
-  }
-  let mut st: [i64] = crate::turns::new_state();
-  let mut sl: [i64] = crate::turns::new_slots();
-  let mut rf: [i64] = crate::turns::new_refs();
+  if used < 0 || used > lim { bad[0] = 1; } else { lim = used; }
+  let mut collector: crate::turns::Collector = crate::turns::new_collector();
   let mut fed: i64 = 0;
   let mut j: i64 = count;
   while j > 0
-    invariant 0 <= j && j <= count && count <= 200 && len(ht) == 2000 && len(hb) <= 12300000 && len(bad) == 1 && 0 <= sh && sh <= 3520000 && 0 <= lim && lim <= len(hb)
+    invariant 0 <= j && j <= count && count <= 200 && len(ht) == 2000 && len(hb) <= 12300000 && len(bad) == 1 && 0 <= lim && lim <= len(hb)
     invariant 0 <= fed && fed <= count && fed + j <= count
-    invariant len(st) == 4 && len(sl) == 1600 && len(rf) == 800 && st[0] == fed && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1)
-    invariant forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-    invariant forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+    invariant crate::turns::ok(collector) && collector.begun == fed
     decreases j
   {
     j = j - 1;
@@ -179,10 +171,10 @@ pub fn replay(ht: [i64], take held: [u8], used: i64, count: i64, base: i64, item
     let mut ro: i64 = -1;
     let mut co: i64 = -2;
     let mut dof: i64 = -2;
-    if ht[b] >= 0 && ht[b] <= 8700000 { po = ht[b] + sh; }
-    if ht[b + 2] >= 0 && ht[b + 2] <= 8700000 { ro = ht[b + 2] + sh; }
-    if ht[b + 7] == -1 { co = -1; } else if ht[b + 7] >= 0 && ht[b + 7] <= 8700000 { co = ht[b + 7] + sh; }
-    if ht[b + 8] == -1 { dof = -1; } else if ht[b + 8] >= 0 && ht[b + 8] <= 8700000 { dof = ht[b + 8] + sh; }
+    if ht[b] >= 0 && ht[b] <= 8700000 { po = ht[b]; }
+    if ht[b + 2] >= 0 && ht[b + 2] <= 8700000 { ro = ht[b + 2]; }
+    if ht[b + 7] == -1 { co = -1; } else if ht[b + 7] >= 0 && ht[b + 7] <= 8700000 { co = ht[b + 7]; }
+    if ht[b + 8] == -1 { dof = -1; } else if ht[b + 8] >= 0 && ht[b + 8] <= 8700000 { dof = ht[b + 8]; }
     if po < 0 || pn < 0 || pn > 2097152 || po > lim - pn || ro < 0 || rn < 0 || rn > 32768 || ro > lim - rn || nrep < 0 || tools < 0 || tools > 100000000 || (rcl != 0 && rcl != 1) || co < -1 || (co >= 0 && co > lim - 24) || dof < -1 || (dof >= 0 && dof > lim - 24) {
       bad[0] = 1;
     } else {
@@ -202,28 +194,15 @@ pub fn replay(ht: [i64], take held: [u8], used: i64, count: i64, base: i64, item
       if stamp_ok(hb, co) { created = co; }
       let mut completed: i64 = -1;
       if stamp_ok(hb, dof) { completed = dof; }
-      if !feed(inout st, inout sl, inout rf, hb, po, pl, created, nrep > 0, ro, rl, pd, completed, tools) {
+      if !feed(inout collector, hb, po, pl, created, nrep > 0, ro, rl, pd, completed, tools) {
         bad[0] = 1;
       }
       fed = fed + 1;
     }
   }
-  let layout: crate::turns::Layout = crate::turns::text_layout(st, sl);
-  let at: i64 = 8 * (20 + 10 * layout.kept + 2 * items) + base;
-  // In place (DB44, G-DB40-2): absorb packs the held turns newest first, each as prompt, reply, created, completed,
-  // and the shift above put the newest at sh >= at (kept <= count). finish_inplace moves the kept drafts left to at,
-  // so hb becomes the wire and no second buffer is allocated. The move needs the newest held turn to start at or
-  // after at; if it does not, mv = -1 makes finish_inplace fail without moving.
-  let mut mv: i64 = at;
-  if count > 0 && ht[0] + sh < at { mv = -1; }
-  // hb starts empty (4.3f-B); with no held turn it is still shorter than the header + base, so it grows to it here
-  if mv > len(hb) { hb = resize(hb, mv, 0); }
-  let col: crate::turns::Placed = crate::turns::finish_inplace(st, sl, rf, inout hb, base, mv);
-  if !col.ok || col.kept != layout.kept || col.text_len != layout.text_len {
-    bad[0] = 1;
-    return col;
-  }
-  wire = truncate(hb, mv + col.text_len);
+  let col: crate::turns::Collected = crate::turns::packet(crate::turns::finish(inout collector), base, true);
+  wire = alloc(8 * (20 + len(col.turns) + 2 * items) + base, 0);
+  arr_append(inout wire, col.text, 0, len(col.text));
   return col;
 }
 
@@ -252,9 +231,9 @@ pub fn finish(hs: [i64], ht: [i64], take hb: [u8], pl: [i64], pb: [u8], title: s
   let base: i64 = tl + ml + alen + blob;
   let mut bad: [i64] = alloc(1, 0);
   let mut wire: [u8] = alloc(0, 0);
-  let col: crate::turns::Placed = replay(ht, move hb, hs[1], hs[0], base, pitems, inout wire, inout bad);
+  let col: crate::turns::Collected = replay(ht, move hb, hs[1], hs[0], base, pitems, inout wire, inout bad);
   let nt: i64 = len(col.turns);
-  let nx: i64 = col.text_len;
+  let nx: i64 = len(col.text);
   if bad[0] != 0 || nt < 0 || nt > 2000 || nx < 0 || nx > 2106752 || col.kept < 0 || col.kept > 200 || nt != 10 * col.kept {
     return crate::packet::wire_fail(2, 6, empty);
   }

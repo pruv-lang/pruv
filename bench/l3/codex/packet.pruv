@@ -198,7 +198,7 @@ pub fn wire_fail(code: i64, stage: i64, detail: [u8]) -> [u8] ! alloc
   return wire;
 }
 
-// The read header on a wire that is already sized (the turn texts are written first, by turns::finish_into):
+// The read header on a wire that is already sized (the turn texts are written first, during replay):
 // validate the read shape and write the words; false means the caller fails the read.
 pub fn read_header(meta: [i64], rows: [i64], n: i64, inout wire: [u8]) -> bool
   requires len(meta) == 16 && len(rows) <= 2060 && 0 <= n && n <= 100000000

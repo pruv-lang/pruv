@@ -188,3 +188,20 @@ once per need-more step, which adds no bytes for a quiet child but is needed for
 
 L-gaps 16 closed 4.4za-QE: a quiet child's stream 2 is at end of file from the start (SPEC R-6l-3), so
 `transport::receive` dropped the stream-2 read and reads stdout only, like the hand.
+
+## SHAPE-DIFF-2 per-function table
+
+Kinds as in `bench/l3/lib/RESHAPE.md` "SHAPE-DIFF-2 per-function tables" (`=`, `E` range obligation, `FIX`,
+`GAP`, `NEW-GAP`, `HOST`). Draft by Codex against the hand Rust and the generated Rust; only `FIX` and `NEW-GAP` rows are
+carried here, all open (SHAPE-DIFF-3).
+
+Counts: 44 rows; `=` 1, `E` 4, `FIX` 8, `GAP` 27, `NEW-GAP` 0, `HOST` 4.
+
+- FIX `child_args` -> rpc:14,41 `child_args/start`: builds a `(lo,hi)` word array from the NUL string and walks it again; runtime `proc_args_push` does `String::from(arg)` per arg; merge split and push as `args::build_args` does.
+- FIX `push_escaped` -> util:44,36 `push_escaped/hex`: branch and arithmetic twice where hand reads a 16-byte HEX table; read both digits from one constant table.
+- FIX `has_phrase` -> rpc:337,323,306: `windows` slice compare split into a position loop and a byte loop; make `lit_at` one `eq_range`.
+- FIX `list_rows`, `item_text`, `read_turn`, `absorb` array walks -> util:133 `elements`, list:23, item:44,80, read:26: 4.3f-E only partly closed; still fills a full `Vec<i64>(n)` then walks again; move the cursor into the consumer loop so the 50-item/budget stop applies on the first walk.
+- FIX `read_turn` -> `absorb` reply cost -> item:114, read:52: 4.3f-F open; saturates `rbytes` at 32,768 per piece then `min`s again on entry where hand sums and clips once; drop the per-piece saturation.
+- FIX `finish` prompt/reply -> read:133,125,99,106, turns:767,806 `begin_ref/answer_ref`: re-checks offsets/tags/counts in reverse, re-validates UTF-8 and recomputes budget/clipped with virtual padding 4; pass final length and flags (4.3f-F).
+- FIX `finish` kept count -> read:211,221, turns:635,861: two bodies call the same `turns::plan` and `replay` compares both; pass the first `Layout` (4.3f-F).
+- FIX `finish` row hand-off -> read:253,269: failure as `[i64;1]` and `10*kept` words copied one by one into new `rows`; use `inout bool` and move the row buffer then append the plan ref pair (4.3f-F).

@@ -1,8 +1,6 @@
 // OpenCode export message -> TurnCollector calls; follows DESIGN.md/IMPL_NOTES.md; written without a shell (not compiled or verified).
 //
-// feed(d, msg, st, sl, buf, mt) handles ONE already-located message object (convert owns the message loop and the shape check).
-// Result: 0 = handled (also for every ignored message), 1 = "grow buf and call again" (nothing was changed; returned only when a begin
-// would not fit buf: 65584*(st[0]%200)+65584 > len(buf)), -1 = internal failure (corrupt tape, timestamp defect, unvalidated shape).
+// Feed one validated message. Return zero on success and -1 for malformed input.
 // mt (caller owned Attach): `open` is the attachment state, `model` the providerID / modelID strings of the last eligible assistant
 // model pair (`Absent` = none yet), owned like the hand's `Option<(String, String)>`; the caller joins them at the end.
 // open is the OpenCode attachment boolean; turns::skip_user is deliberately NOT used (it would mark the next prompt clipped).
@@ -133,18 +131,14 @@ fn nonempty_string(d: crate::json::JsonDocument, id: i64) -> bool
 
 // role "user": open = nonblank human text (synthetic/ignored parts rejected); a nonblank one begins a turn at isoOf(created); a blank one
 // only clears open (no skip_user).
-fn feed_user(d: crate::json::JsonDocument, info: i64, parts: i64, inout st: [i64], inout sl: [i64], inout buf: [u8], inout mt: Attach) -> i64 ! alloc
-  requires len(st) == 4 && len(sl) == 1600 && len(buf) <= 13116800 && 0 <= st[0] && st[0] < 100000000 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && (st[1] == 0 || 65584 * st[3] + 65584 <= len(buf))
+fn feed_user(d: crate::json::JsonDocument, info: i64, parts: i64, inout collector: crate::turns::Collector, inout mt: Attach) -> i64 ! alloc
+  requires crate::turns::ok(collector) && collector.begun < 100000000
   requires (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
-  requires forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  requires forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
-  ensures len(st) == 4 && len(sl) == 1600 && len(buf) <= 13116800 && 0 <= st[0] && st[0] <= 100000000 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && (st[1] == 0 || 65584 * st[3] + 65584 <= len(buf))
+  ensures crate::turns::ok(collector) && collector.begun <= 100000000
   ensures (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
   ensures -1 <= result && result <= 1
-  ensures st[0] == old(st)[0] || st[0] == old(st)[0] + 1
-  ensures result == 1 ==> st[0] == old(st)[0]
-  ensures forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  ensures forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+  ensures collector.begun == old(collector).begun || collector.begun == old(collector).begun + 1
+  ensures result == 1 ==> collector.begun == old(collector).begun
 {
   let ids: [i64] = crate::util::elements(d, parts);
   let txt: str = text_of(d, ids, true);
@@ -154,25 +148,20 @@ fn feed_user(d: crate::json::JsonDocument, info: i64, parts: i64, inout st: [i64
   }
   let at: str = iso_str(d, stamp(d, info, "created"));
   if len(at) == 1 { return -1; }
-  if 65584 * (st[0] % 200) + 65584 > len(buf) { return 1; }
-  crate::turns::begin(inout st, inout sl, inout buf, txt, at);
+  crate::turns::begin(inout collector, txt, at);
   mt.open = true;
   return 0;
 }
 
 // role "assistant": a summary assistant contributes nothing; otherwise the model pair is updated whether or not a turn is open; while
 // open, answer(textOf(parts, false), isoOf(completed)) even for empty text, then one tool call per object tool part.
-fn feed_assistant(d: crate::json::JsonDocument, info: i64, parts: i64, inout st: [i64], inout sl: [i64], inout buf: [u8], inout mt: Attach) -> i64 ! alloc
-  requires len(st) == 4 && len(sl) == 1600 && len(buf) <= 13116800 && 0 <= st[0] && st[0] < 100000000 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && (st[1] == 0 || 65584 * st[3] + 65584 <= len(buf))
+fn feed_assistant(d: crate::json::JsonDocument, info: i64, parts: i64, inout collector: crate::turns::Collector, inout mt: Attach) -> i64 ! alloc
+  requires crate::turns::ok(collector) && collector.begun < 100000000
   requires (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
-  requires forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  requires forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
-  ensures len(st) == 4 && len(sl) == 1600 && len(buf) <= 13116800 && 0 <= st[0] && st[0] <= 100000000 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && (st[1] == 0 || 65584 * st[3] + 65584 <= len(buf))
+  ensures crate::turns::ok(collector) && collector.begun <= 100000000
   ensures (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
   ensures -1 <= result && result <= 1
-  ensures st[0] == old(st)[0]
-  ensures forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  ensures forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+  ensures collector.begun == old(collector).begun
 {
   let sm: i64 = crate::access::field(d, info, "summary");
   if crate::access::boolean(d, sm) == 1 { return 0; }
@@ -186,35 +175,31 @@ fn feed_assistant(d: crate::json::JsonDocument, info: i64, parts: i64, inout st:
   let txt: str = text_of(d, ids, false);
   let at: str = iso_str(d, stamp(d, info, "completed"));
   if len(at) == 1 { return -1; }
-  crate::turns::answer(inout st, inout sl, inout buf, txt, at);
+  crate::turns::answer(inout collector, txt, at);
   let tools: i64 = count_tools(d, ids);
-  crate::turns::tool(inout st, inout sl, tools);
+  crate::turns::tool(inout collector, tools);
   return 0;
 }
 
 // One validated message object of messages[]. Unknown roles change nothing.
-pub fn feed(d: crate::json::JsonDocument, msg: i64, inout st: [i64], inout sl: [i64], inout buf: [u8], inout mt: Attach) -> i64 ! alloc
-  requires len(st) == 4 && len(sl) == 1600 && len(buf) <= 13116800 && 0 <= st[0] && st[0] < 100000000 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && (st[1] == 0 || 65584 * st[3] + 65584 <= len(buf))
+pub fn feed(d: crate::json::JsonDocument, msg: i64, inout collector: crate::turns::Collector, inout mt: Attach) -> i64 ! alloc
+  requires crate::turns::ok(collector) && collector.begun < 100000000
   requires (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
-  requires forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  requires forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
-  ensures len(st) == 4 && len(sl) == 1600 && len(buf) <= 13116800 && 0 <= st[0] && st[0] <= 100000000 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && (st[1] == 0 || 65584 * st[3] + 65584 <= len(buf))
+  ensures crate::turns::ok(collector) && collector.begun <= 100000000
   ensures (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
   ensures -1 <= result && result <= 1
-  ensures st[0] == old(st)[0] || st[0] == old(st)[0] + 1
-  ensures result == 1 ==> st[0] == old(st)[0]
-  ensures forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  ensures forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+  ensures collector.begun == old(collector).begun || collector.begun == old(collector).begun + 1
+  ensures result == 1 ==> collector.begun == old(collector).begun
 {
   let info: i64 = crate::access::field(d, msg, "info");
   let parts: i64 = crate::access::field(d, msg, "parts");
   if crate::access::kind(d, info) != 6 || crate::access::kind(d, parts) != 5 { return -1; }
   let role: i64 = crate::access::field(d, info, "role");
   if crate::access::string_is(d, role, "user") == 1 {
-    return feed_user(d, info, parts, inout st, inout sl, inout buf, inout mt);
+    return feed_user(d, info, parts, inout collector, inout mt);
   }
   if crate::access::string_is(d, role, "assistant") == 1 {
-    return feed_assistant(d, info, parts, inout st, inout sl, inout buf, inout mt);
+    return feed_assistant(d, info, parts, inout collector, inout mt);
   }
   return 0;
 }
