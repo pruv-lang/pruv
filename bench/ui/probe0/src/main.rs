@@ -653,6 +653,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if el.exiting() {
+            return; // about_to_wait runs again while the loop shuts down; report once
+        }
         if let Some(at) = self.finish_at {
             if Instant::now() >= at {
                 self.final_report();

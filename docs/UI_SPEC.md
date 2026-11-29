@@ -145,29 +145,37 @@ WebView2 / WebKitGTK), tree-sitter, and our adapter. Rules for keeping it thin:
 
 ## 9. Probe 0 results
 
-Mac16,10, macOS 26.5, release build of bench/ui/probe0 (winit 0.30.13, softbuffer 0.4.8, cosmic-text 0.19.0,
-wry 0.58.2, alacritty_terminal 0.26.0, objc2 0.6). The windowed run (`ui0-probe`) was deferred: another conversation's
-screen test (a dev Electron Lair) owned the display for the whole bundle, and the screen rule forbids opening windows
-then. Window-free checks ran with `UI0_HEADLESS=1`.
+Mac16,10 (4K display, scale 2), macOS 26.5, release build of bench/ui/probe0 (winit 0.30.13, softbuffer 0.4.8,
+cosmic-text 0.19.0, wry 0.58.2, alacritty_terminal 0.26.0, objc2 0.6). Windowed run 2026-11-29 with
+`UI0_HOLD_SECS=8`; every action is driven inside the process (no screen clicks, no paste, no input-source change).
+Window-free checks also run with `UI0_HEADLESS=1`.
 
-| Item | Result | Method / note |
+| Item | Result | Method / measured value |
 |---|---|---|
-| Build on macOS | pass | all five crates build together in one binary (wry on objc2 0.6, winit on objc2 0.5 coexist) |
-| Text core in the Pruv shape | pass | `Msg` sequence KeyText, ImePreedit x3, ImeCommit, ImePreedit x2, ImeCommit, Backspace gives `"ab 한"`, cursor on a char boundary; `view` renders preedit as its own run |
-| Terminal (alacritty_terminal + PTY, /bin/sh) | pass, 34 ms to output | `echo UI0_TERM_OK $((6*7)) 한글` read back from the grid; wide-char spacer cells must be skipped when reading text |
-| Terminal Hangul | pass only with `LANG=en_US.UTF-8` in the PTY env | without a UTF-8 locale the shell dropped the Hangul bytes; the glue must set the locale for the child shell |
-| Webview DOM read / click / input | deferred | coded: `evaluate_script_with_callback` returning JSON; click via `element.click()` in JS; input by setting `value` plus dispatching `input` |
-| Webview screenshot | deferred | coded: `WKWebView takeSnapshotWithConfiguration:completionHandler:` through `WebViewExtMacOS::webview()`, TIFF -> PNG |
-| Webview console collection | deferred | coded: initialization script wraps `console.*` and `error` and posts through `window.ipc.postMessage` to the IPC handler |
-| Overlay over the webview | deferred | coded: a red square in the parent surface under the webview (expected hidden: the WKWebView is a native child view) and a borderless always-on-top winit window (expected visible) |
-| Startup time and RSS | deferred | coded: `start_epoch_ms`, `window_created_ms`, `first_frame_ms`, `page_loaded_ms`; RSS to be read with `ps` for the probe plus its `com.apple.WebKit.*` helpers. Reference: installed Lair Preview app tree 12 processes, 1324.5 MiB RSS |
-| IME wiring | coded, run deferred | winit 0.30 macOS view implements `setMarkedText:` and `insertText:` and emits `Ime::Preedit`/`Ime::Commit` only after `Ime::Enabled` (needs `set_ime_allowed(true)`); the probe simulates composition by sending those selectors to the `NSView` from the raw window handle, never changing the system input source |
+| Build on macOS | pass | all five crates in one binary (wry on objc2 0.6 and winit on objc2 0.5 coexist), 95 s cold release build |
+| Webview DOM read | pass | `evaluate_script_with_callback` returns the JSON-encoded value (`"UI0 webview pane 웹뷰"`) |
+| Webview click | pass | JS `element.click()` runs the page handler (counter 1, IPC `clicked` received); no native mouse event |
+| Webview input | pass | JS sets `value` and dispatches `input`; page echo shows `typed 한글 ok`. Native key events into the webview are not covered |
+| Webview screenshot | pass | `WKWebView takeSnapshotWithConfiguration:completionHandler:` via `WebViewExtMacOS::webview()`, TIFF -> PNG, 143,838 bytes; wry has no API for this |
+| Webview console collection | pass | initialization script wraps `console.*` and posts through `window.ipc.postMessage`; got the page-load `log` plus `warn` and `error` from an eval |
+| Overlay: parent-surface drawing under the webview | hidden (as expected) | the red square drawn by the window surface under the webview never shows; the WKWebView is a native child view on top |
+| Overlay: borderless always-on-top window over the webview | visible (pass) | `WindowLevel::AlwaysOnTop` 100x80 window shows above the webview in `screencapture`; menus and tooltips over a webview must be separate windows |
+| Startup, cold (first run from the external disk) | window 471 ms, first frame 964 ms, page loaded 1288 ms, all checks 1371 ms | from `main`; process launch to first frame 1406 ms. Font database load alone 215 ms |
+| Startup, warm (second run) | first frame 323 ms, page loaded 414 ms, all checks 497 ms | |
+| RSS during the hold | 240.1 MiB total | probe 158.2 MiB + WebKit GPU 32.0 + Networking 13.9 + WebContent 36.0 (`ps`, the three helpers started by the probe) |
+| RSS reference: Electron Lair | 2048.2 MiB (12 processes) at the same time; 1324.5 MiB earlier in the day | installed Lair Preview app tree, `ps` only; the probe is about 12-18% of it (not the same screens) |
+| IME (simulated) | pass | `setMarkedText:` then `insertText:` sent to winit's `NSView`: `Enabled`, `Preedit("ㅎ")`, `Preedit("하")`, `Preedit("한")`, `Preedit("")`, `Commit("한")`, same for `글`; text state `한글`, preedit drawn as its own amber run. Commit only follows marked text and `set_ime_allowed(true)` |
+| Terminal (alacritty_terminal + PTY, /bin/sh) | pass | `UI0_TERM_OK 42` read from the grid 1017 ms after start (34 ms in the window-free run) |
+| Terminal Hangul | pass only with `LANG=en_US.UTF-8` in the PTY env | without a UTF-8 locale the shell dropped the Hangul bytes; the glue must set the locale. Wide-char spacer cells must be skipped when reading text |
+| Focus | probe took the foreground while running even with `with_active(false)`; focus returned to Lair on exit | a real app is foreground anyway; tests must expect this |
 
-Verdict: no blocker found; platform risks of the webview and IME remain unmeasured on the Mac.
+Verdict: pass. No blocker for the Mac platform layer. Gaps: webview click and input are synthesized in JS, not native
+events; the IME check is simulated through the `NSTextInputClient` selectors, not typed with the OS input method.
 
-Carried to UI1 (and to a UI0 rerun when the display is free):
-- Run `ui0-probe` windowed on the Mac: the five webview automation items, overlay visibility, startup and RSS vs Electron Lair.
-- Windows: WebView2 automation (`ExecuteScriptAsync`, `CapturePreviewAsync`, `DevToolsProtocol` console), menu and tooltip occlusion over the WebView2 child (known airspace issue).
+Carried to UI1:
+- Windows: WebView2 automation (`ExecuteScriptAsync`, `CapturePreviewAsync`, DevTools console), menu and tooltip
+  occlusion over the WebView2 child (known airspace issue), ConPTY code page for Hangul.
 - Linux: WebKitGTK on X11 and Wayland (child webview on Wayland needs a GTK container), IME via winit on both.
-- Real Korean typing with the OS IME in the VMs (preedit placement through `set_ime_cursor_area`).
-- PTY locale: set a UTF-8 locale (Unix) and check ConPTY code page on Windows.
+- Real Korean typing with the OS IME in the VMs, preedit placement through `set_ime_cursor_area`.
+- Native (OS-level) click and key delivery into the webview, if automation needs trusted events.
+- Font database load (215 ms here) is the largest cold-start item outside the webview; check it per OS.
