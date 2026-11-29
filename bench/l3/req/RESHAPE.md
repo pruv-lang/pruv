@@ -17,6 +17,12 @@ row REQ-PORT. Nothing in the Pruv code changed.
 
 `R` = `root.pruv`. "Same" = same inputs to the decision and the same order of checks and exits.
 
+REQ-PORT (2026-11-30): the rows `Engine::name`, `wire_fail`, `source_unknown`, `sources`, `list`,
+`import_failure`, `timed` (list form), `source_of`, `folder_of`, `bound_session_id`, `session_threads`, `account_of`,
+`read_options` (list form) (group 1) and `is_es_space`, `title_of`, `basename`, `thread_slot` (group 2) also exist in the synchronous-fact shape in `port/port.pruv` (Rust backend only,
+R-6p-19 views), with the same structure as the hand function; per-row ownership / copy table in
+`work/reqport/structure.md` (not committed), summary in §3 REQ-PORT. The packet product below is unchanged.
+
 | hand `hand/req.rs` | Pruv (file:line) | Structure |
 |---|---|---|
 | `Engine::name` 51 | `req_open.pruv:7 key_of`, `req_fill.pruv:191 slot_name` | enum to text; Pruv reads the source's text slot |
@@ -71,10 +77,11 @@ Pruv functions with no hand counterpart (REQ-W, removed by the port; the synchro
 
 | Row | What | Where |
 |---|---|---|
-| REQ-PORT | the port itself: every row of §1, in the synchronous-fact shape, after P10H passes on both backends | all `req_*.pruv`, `root.pruv` |
-| REQ-W | world / packet / adapter / wire functions with no hand counterpart (§1 second table) | removed by REQ-PORT |
+| REQ-PORT | partial 2026-11-30. `port/port.pruv` ports 17 of 22 §1 rows: group 1 (`sources`, `list`, the `open` prefix up to `account_of`, and their helpers) on synchronous `trusted rust fn` facts and R-6p-19 host views, group 2 (`is_es_space`, `title_of`, `basename`, `thread_slot`) as pure functions with test entries; the host crate `port/host.rs` only reads the world and records results. `port/run.py --only gates`: 2500 seeded worlds per handler (sources, list, account prefix), results and host-call traces equal to `hand/req.rs`; 20000 random texts (every ECMAScript space, multi-byte, surrogate pairs at the 80-unit cut, slash folders) for `title_of` / `basename` / `thread_slot` equal. The 5 left rows are gap rows (REQ-PORT-2). Known differences: the account entry `rq_account_req` stops after `account_of` (no Same-mode checks, those are in `open`); generated Rust panics on strings over 2^40 bytes (codegen length guard). Copies above hand, cost only: list +1 thread copy per row (a view cannot cross the `is_temporary` io call), bound title 2 vs 1 (gap G2), `engine_name` 1 String per call (gap G1, also +1 in `thread_slot`); `title_of` decodes UTF-8 in Pruv and stops at 81 units (one 82-unit buffer vs hand's two whole-text vectors); `thread_slot` requires `len(account) <= 2^39` (entry returns "" above, same class as the 2^40 guard). Rust backend only (LLVM rejects views, P17b/c). Rest is REQ-PORT-2 | `port/`, `work/reqport/structure.md` |
+| REQ-PORT-2 | not ported, each blocked by a language gap (left as is, not worked around): `Requests::open` 482 (G5, G3), `open_body` 518 and `open_steps` 537 (G3; with them the `timed` / `read_options` open forms), `copy_grok` 610 (G4), `turns_of` 759 (its `Vec<Turn>` only feeds the `Seed`, G3); then move the product (test_impl / q drivers) to the sync shape, remove REQ-W, and run the port on LLVM after P12i / P17b/c. Language gaps met: G1 a fn cannot return a borrowed literal `str` (returns an owned `String`); G2 a `String` field is not a trusted `str` argument (`string_to_str` copy); G3 a trusted fn takes no record argument (`create_imported(Seed)`); G4 no callback argument (`copy_grok` verify); G5 no `HashSet` (`Requests.opening`, `HashMap` stand-in to decide) | `hand/req.rs:482-860` |
+| REQ-W | open: world / packet / adapter / wire functions with no hand counterpart (§1 second table). Not removed in REQ-PORT group 1: the packet product is still the only `open` and the only product test_impl / q test; removal follows REQ-PORT-2 | removed by REQ-PORT-2 |
 | REQ-K | Pruv releases the opening key when it emits the failure `rm` (call 25, `R:557-566` via `emit_raw` `R:239`); TS / hand hold it through cleanup, cancel check and error mapping and release it once (`finally`) | `R:547 open_fail`, `R:74 done_ev` |
-| REQ-D | Pruv `acct_default` compares the literal `"default"`; TS / hand use the bound `DEFAULT_ACCOUNT` | `R:452` |
+| REQ-D | Pruv `acct_default` compares the literal `"default"`; TS / hand use the bound `DEFAULT_ACCOUNT`. Closed in the port (`port/port.pruv` `account_of` compares the host `rq_default_account()`); the packet product keeps the literal until REQ-PORT-2 | `R:452` |
 | REQ-B | hand `bound_session_id` copies the whole session list (`to_vec`) because `session_list` borrows the host while `is_temporary` needs `&mut`; TS / Pruv walk one session at a time and stop at the first match. Stays a hand-model row (hand decisions unchanged); the Pruv grid kernel and the nocopy control walk in place since REQ-SNAP | `hand/req.rs:664` |
 | REQ-T | hand `timed` skips the work when the cancel is already set; TS links the parent signal, starts the 20 s timer and still runs the work with an aborted child signal; the timeout does not force a failure. No signal / env in `ReadOptions` | `hand/req.rs:638` |
 | REQ-X | hand host facts that can throw in TS (`session_list`, `is_temporary`, `grok_accounts`, `from_app_action`, `now_iso`, `uuid`, `model_for`) are infallible, and `create_imported` failures are all `Other(String)`; TS propagates them by site (raw / wire / cleanup then cancel) and R4-R8 drive those paths in Pruv (`R:635`, `R:698-714`, `leaf.rs:1357`) | `hand/req.rs:339-393` |
@@ -84,7 +91,7 @@ Pruv functions with no hand counterpart (REQ-W, removed by the port; the synchro
 | REQ-G6R | closed 2026-11-30 by REQ-SNAP without record-list returns: the grid kernel (`hostfact/grid.pruv`) reads the host lists in place through scalar facts and `ref str from(host)` view facts (SPEC R-6p-19), no packed `String`. Was: a trusted G6 fact cannot return a list of records, so the lists were packed `String`s that Pruv parsed | `hostfact/grid.pruv`, `hostfact/host.rs` `rg_*` |
 | REQ-SNAP | closed 2026-11-30 on the Rust backend: R-6p-19 host views (pseudo-root `@host`, every other `io` call ends a view), `bound_in` walks the host list in place and stops at the match. Grid vs hand 0.006x-0.214x, vs nocopy none / last 0.81-1.00x, `first` 0.99-1.52x (was 2.2-15x); 8 M/L cells above nocopy after one fix are L3 §7.5 D116 / D117. LLVM rejects views (`codegen/unsupported_type`, P17b/c), so REQ-PORT still waits on LLVM | `hostfact/grid.pruv`, L3 appendix P10H.6b |
 | REQ-TL | closed 2026-11-30: `rg_list` builds `HashMap<String, Ttl>` once per call from the titles observation and looks it up with the borrowed `rg_s_id(b)` view, as the hand. Left: the bound row copies the title once more (`string_to_str`, a `String` field is not a trusted `str` argument; equal total allocation count, `work/reqsnap/structure.md`) | `hostfact/grid.pruv` `rg_list` |
-| REQ-PFX | grid kernel has only the bound-lookup / row / open decisions; the constant prefix (sources, folder, timers, account, opening key, seed / `title_of` / `turns_of`) is not ported and is added to Pruv from the `prefix` lane (hand with S=0, M=0). Part of REQ-PORT | `hostfact/req_grid.rs` lane `prefix` |
+| REQ-PFX | grid kernel has only the bound-lookup / row / open decisions; the constant prefix (sources, folder, timers, account, opening key, seed / `title_of` / `turns_of`) is not ported and is added to Pruv from the `prefix` lane (hand with S=0, M=0). Part of REQ-PORT. Partial 2026-11-30: sources, source lookup, folder check, list timer and `account_of` are ported (`port/port.pruv`, measured inside the port cells), `title_of` / `thread_slot` ported as functions (gate only, no perf cell); the opening key, seed and `turns_of` are REQ-PORT-2 (G3, G5) | `hostfact/req_grid.rs` lane `prefix`, `port/port.pruv` |
 
 ## 3b. Codex review (gpt-6.2-astra, high, one run)
 
@@ -117,6 +124,25 @@ Pruv unchanged, so these are the 4.4 baseline runs (logs in `work/reset4_4/`, no
 | `q.py` (same 300 cases) | rs/llvm | 300 / 300 equal |
 
 No perf run (the port is blocked; P10H rows in `lib/RESHAPE.md` step 4.4).
+
+### REQ-PORT (2026-11-30, `port/`, Rust backend)
+
+Packet product unchanged: hand 19 passed, `test_impl.py` 320 runs 0 unexplained, `q.py` 300 / 300 on rs/rust and
+rs/llvm. `port/run.py --only gates`: sources / list / account 2500 worlds each and title_of / basename / thread_slot
+20000 cases, all equal to `hand/req.rs` (results and host-call traces). `port/run.py --only perf --rounds 9` (02:08
+KST, `/tmp/pruv-perf.lock`, rounds alternate hand / Pruv, load 6-9 during the run), `tools/perf_gate.py` PASS, 29 cells,
+0 fail, 0 debt:
+
+| Cells | Pruv / hand |
+|---|---|
+| list S=1000 / 5000 / 20000, M=1 | 0.16-0.35 |
+| list M=10 / 50, none / last | 0.11-0.14 |
+| list M=10 / 50, first | 0.005-0.022 |
+| sources/1000 (fixed) | 0.71 |
+| account/1000 (fixed, Grok known target) | 0.14 |
+
+The hand `list` copies the session list per item (`to_vec`, REQ-B, a hand-model row), so the list ratios are against
+that hand; the nocopy comparison is the P10H grid (REQ-SNAP, D116 / D117). No LLVM run (views, P17b/c).
 
 ### P10H grid (synchronous-fact kernel, Rust backend)
 
