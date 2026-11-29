@@ -522,10 +522,8 @@ pub fn owned_collection_abi_error(
             {
                 return Some(err(f.line, f.col, format!("host entry {name} has a Result<_, String> in its signature, which has no C ABI")));
             }
-            if crate::gtype::key_is_scalar_vec(&f.ret) {
-                return Some(err(f.line, f.col, format!("host entry {} returns a Vec, which has no C ABI", name)));
-            }
             let mut work: Vec<_> = std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
+                .filter(|ty| prog.raw_entries.as_deref() == Some("c") || !crate::gtype::key_is_scalar_vec(ty))
                 .map(|ty| GType::from_key(ty)).collect();
             let mut seen = std::collections::HashSet::new();
             while let Some(ty) = work.pop() {
@@ -642,7 +640,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     o.push("#[repr(C)]\npub struct Pruv__Tagged { pub tag: i64, pub value: i64 }".to_string());
     for h in [HOST_ALLOC, HOST_ALLOC_ZEROED, HOST_FLUSH, HOST_FREE, HOST_ALLOC_V2, HOST_ALLOC_ZEROED_V2, HOST_FREE_V2, HOST_REALLOC_V2, OWNED_V1] {
         o.push(ALLOW.to_string());
-        o.push(h.to_string());
+        if h == OWNED_V1 && prog.functions.iter().any(|f| f.params.iter().any(|p| !p.take && crate::gtype::key_is_scalar_vec(&p.ty))) {
+            o.push(h.replace("        pub fn into_raw", "        pub fn as_raw(&self) -> &PruvOwnedRaw { &self.raw }\n\n        pub fn into_raw"));
+        } else {
+            o.push(h.to_string());
+        }
     }
     // G3: specializations of generic functions are private (no ABI symbol, not callable from the bindings)
     // G6 A3: trusted declarations and collection-bearing functions have no binding
@@ -675,7 +677,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         }
         let mut ps: Vec<&str> = Vec::new();
         for p in &f.params {
-            if p.mode_pos.is_some() && (p.ty == "array_u8" || p.ty == "array_bool") {
+            if crate::gtype::key_is_scalar_vec(&p.ty) {
+                ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
+            } else if p.mode_pos.is_some() && (p.ty == "array_u8" || p.ty == "array_bool") {
                 // inout [u8] / [bool]: *mut u8
                 ps.extend(["*mut u8", "i64"]);
             } else if p.mode_pos.is_some() && p.ty == "array" {
@@ -698,7 +702,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 ps.push("i64");
             }
         }
-        if f.ret == "array_u16" {
+        if crate::gtype::key_is_scalar_vec(&f.ret) {
+            ps.push("*mut pruv_owned::PruvOwnedRaw");
+        } else if f.ret == "array_u16" {
             ps.push("*mut Pruv__ArrayU16");
         } else if f.ret == "array_u8" {
             ps.push("*mut Pruv__ArrayU8");
@@ -743,7 +749,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             .params
             .iter()
             .map(|p| {
-                if p.mode_pos.is_some() {
+                if crate::gtype::key_is_scalar_vec(&p.ty) {
+                    format!("{}: {}pruv_owned::PruvOwned<{}>", p.name, if p.take { "" } else { "&" }, crate::llvmgen::native_vec_elem(&p.ty).unwrap())
+                } else if p.mode_pos.is_some() {
                     // inout: a mutable slice (checked to be [i64] / [u8] / [bool])
                     let el = match p.ty.as_str() {
                         "array_u8" => "u8",
@@ -757,11 +765,13 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             })
             .collect();
         let ps = ps.join(", ");
-        let ret = if f.ret == "unit" { String::new() } else { format!(" -> {}", rust_ty(&f.ret, false)) };
+        let ret = if crate::gtype::key_is_scalar_vec(&f.ret) { format!(" -> pruv_owned::PruvOwned<{}>", crate::llvmgen::native_vec_elem(&f.ret).unwrap()) } else if f.ret == "unit" { String::new() } else { format!(" -> {}", rust_ty(&f.ret, false)) };
         let mut pre: Vec<String> = Vec::new();
         let mut args: Vec<String> = Vec::new();
         for p in &f.params {
-            if p.mode_pos.is_some() && (p.ty == "array" || p.ty == "array_u8" || p.ty == "array_bool") {
+            if crate::gtype::key_is_scalar_vec(&p.ty) {
+                args.push(if p.take { format!("&mut {}.into_raw()", p.name) } else { format!("{}.as_raw()", p.name) });
+            } else if p.mode_pos.is_some() && (p.ty == "array" || p.ty == "array_u8" || p.ty == "array_bool") {
                 // inout slice: mutable pointer + length, no copy
                 if p.ty == "array_bool" {
                     args.push(format!("{}.as_mut_ptr() as *mut u8", p.name));
@@ -820,7 +830,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut args_out = args.clone();
         args_out.push("&mut pruv__out".to_string());
         let callo = format!("{}pruv_abi_{}({})", sp, typed_abi_name(f), args_out.join(", "));
-        if f.ret == "unit" {
+        if crate::gtype::key_is_scalar_vec(&f.ret) {
+            body.push("let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };".into());
+            body.push(format!("{callo};"));
+            body.push("pruv_owned::PruvOwned::from_raw(pruv__out)".into());
+        } else if f.ret == "unit" {
             body.push(format!("{};", call));
         } else if crate::intwidth::of(&f.ret).is_some() {
             body.push(call);

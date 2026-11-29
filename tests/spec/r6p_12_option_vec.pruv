@@ -1,0 +1,2 @@
+// spec: R-6p-12 reject
+pub fn none() -> Option<Vec<i64>> { return None; }

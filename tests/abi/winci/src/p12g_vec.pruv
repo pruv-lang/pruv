@@ -1,0 +1,32 @@
+pub fn fold(v: Vec<i64>) -> i64 {
+    let mut s: i64 = 0;
+    for x in v { s = bxor(wrapping_shl(s, 1), x); }
+    return s;
+}
+pub fn bits(v: Vec<bool>) -> i64 {
+    let mut s: i64 = 0;
+    for x in v {
+        s = wrapping_shl(s, 1);
+        if x { s = bor(s, 1); }
+    }
+    return s;
+}
+pub fn keep(take v: Vec<i64>) -> Vec<i64> { return move v; }
+pub fn checked(take a: Vec<i64>, take b: Vec<bool>) -> i64
+    requires len(a) > 0
+{ return len(b); }
+pub fn made() -> Vec<i64> ! alloc {
+    return vec_push::<i64>(vec_new::<i64>(), 73);
+}
+pub fn sum(v: Vec<i64>) -> i64 {
+    let mut s: i64 = 0;
+    for x in v { s = wrapping_add(s, x); }
+    return s;
+}
+pub fn keep_bits(take v: Vec<bool>) -> Vec<bool> { return move v; }
+pub fn checked_bits(v: Vec<bool>) -> i64 ! io
+    requires len(v) == 0
+{
+    print(91);
+    return len(v);
+}

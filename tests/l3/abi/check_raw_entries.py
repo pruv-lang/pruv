@@ -184,8 +184,10 @@ def main(work, rs=None, py=None, vs_py=False, gargs=None):
                 want_flag = fname == "noverify" or backend == "llvm"
                 check(label + ": poison flag " + ("kept" if want_flag else "dropped"),
                       ("poisoned: bool" in t) == want_flag and ("Ok(f(&mut self.data))" in t) != want_flag)
-                unsafe_fns = re.findall(r"^        pub unsafe fn (\w+)\(", t, re.M)
-                safety = t.count("/// # Safety")
+                # R-6p-11: the shared `pruv_owned` module (PruvOwned::from_raw) is not an entry forwarder
+                te = re.sub(r"^pub mod pruv_owned \{.*?^\}\n", "", t, flags=re.M | re.S)
+                unsafe_fns = re.findall(r"^        pub unsafe fn (\w+)\(", te, re.M)
+                safety = te.count("/// # Safety")
                 if key == "unsafe":
                     check(label + ": pub unsafe fn per entry", unsafe_fns == list(ENTRIES), unsafe_fns)
                     check(label + ": # Safety per entry", safety == len(ENTRIES), safety)
@@ -253,7 +255,7 @@ def main(work, rs=None, py=None, vs_py=False, gargs=None):
             if path is None:
                 continue
             t = path.read_text()
-            fwd = re.findall(r"^        pub unsafe fn (\w+)\(", t, re.M)
+            fwd = re.findall(r"^        pub unsafe fn (\w+)\(", re.sub(r"^pub mod pruv_owned \{.*?^\}\n", "", t, flags=re.M | re.S), re.M)
             check(label + ": forwarders", fwd == (["read", "get"] if key == "unsafe" else []), fwd)
             d = path.parent
             shutil.copyfile(path, d / "gen.rs")

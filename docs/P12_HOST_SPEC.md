@@ -203,7 +203,7 @@ types), so the same tuple named from two modules has one layout.
 - What is lifted. `codegen/tuple_host_unsupported` for value tuples in parameters, results and public struct fields of
   root host entries (and the implicit entries of legacy files). Consts and transparent aliases do not change layout.
 - What stays rejected. A tuple with an owned component (`[u8]`, `[i64]`, `[u16]`, `String`, `Vec<T>`) keeps
-  `codegen/tuple_llvm_owned` until P12g; a `char`, enum, `Option` or `Result` component is
+  `codegen/tuple_llvm_owned` until P12g-3; a `char`, enum, `Option` or `Result` component is
   `codegen/tuple_host_unsupported`; a struct or enum component that is not a host type by itself (an owned field or
   payload) is already `type/entry_signature`; a fixed-array component is `type/fixed_array_position`; an `inout`
   tuple keeps `codegen/unsupported_type` and a tuple in a trusted rust fn signature `type/foreign_signature` (P12h). Standalone C bindings and `raw_entries="c"` gain the same
@@ -256,7 +256,7 @@ P12f fixes the contract that the owned types of P12g use. It removes no user-typ
   A check failure on any input stops with every input still owned by the host (the callee frees nothing); after the
   handoff a failure frees every taken input once.
 - Boundary tests add: negative `len`, `cap > 0` with `data == NULL`, a second taken input failing its check (no
-  free), the canonical empty value and `cap = 2^40` accepted. Until P12g no Pruv type uses the descriptor, so P12f
+  free), the canonical empty value and `cap = 2^40` accepted. Until P12g-1a no Pruv type used the descriptor, so P12f
   tests call the runtime check/handoff entry points from C directly (`pruv_owned_check_v1`).
 - Cost. Descriptor checks and handoff O(1); partial cleanup linear in the initialized elements; a descriptor from
   `pruv_owned_alloc_v1` crosses with 0 bytes copied; a Rust `Vec` from the global allocator is copied once
@@ -272,7 +272,8 @@ shim; G6 handles and native vectors still never cross the C ABI.
 
 | Step | Pruv position | C form | `--rust-bindings` | Rejections lifted / kept | Acceptance tests |
 |---|---|---|---|---|---|
-| P12g-1: `String` and scalar `Vec<T>` | `String` read / `take` / result; `Vec<T>` read / `take` / result for `T` in `i64`, `bool`, the P3 widths; `for x in v` over an integer or `bool` `Vec` (P4-5) | read: `const pruv_owned_v1 *` (borrowed, never freed by the callee); `take`: `pruv_owned_v1` by pointer, owned after the checks; result: last `pruv_owned_v1 *out`, written only on success. `String` is `u8` elements plus the UTF-8 check of `pruv_check_utf8` before `requires` | `PruvOwned<T>` in, `PruvOwned<T>` out; a `Vec<T>`/`String` from the global allocator is copied once by the binding | lift `unsupported_type` for these positions only; `Vec<struct>`, state, owned enums, tuples with owned components and `inout` owned values keep their codes; P4-2 non-scalar loop binders stay `type/for_iterable` | empty and multi-element `Vec`, `bool` byte 2 stops (exit 101), loop sum and order, non-ASCII and ill-formed `String`, `take` then a false `requires` under `--no-verify` frees once, result freed once by the host; SysV C caller, generated bindings, winci |
+| P12g-1a: scalar `Vec<T>` (done, R-6p-12) | `Vec<T>` read / `take` / result for `T` in `i64`, `bool`; `for x in v` over such a `Vec` (P4-5). No P3 widths: `Vec<u16>` and other narrow elements do not exist in the language (`parse/small_int_unsupported`), so nothing is lifted for them | read: `const pruv_owned_v1 *` (borrowed, never freed by the callee); `take`: `pruv_owned_v1 *`, owned after the checks; result: void plus last `pruv_owned_v1 *out`, written only on success. A stop frees taken inputs as handed off; buffers allocated after handoff (growth of an empty `take`, a partial result) may stay allocated until exit (open: track them per descriptor with size and alignment, not by data pointer). Layout (8,8) for `i64`, (1,1) for `bool`; `bool` byte outside 0..=1 stops (exit 101) before `requires`. Scalar `Vec` lowers to the native `{ ptr, len, cap }` vector, not a G6 handle | `&PruvOwned<T>` for read, `PruvOwned<T>` for `take` and result | lift `unsupported_type` for these positions only; a program using only scalar `Vec` no longer needs the G6 foreign target. `String`, `Vec<struct>`, nested owned values (`Option<Vec<i64>>`), state, `inout` vectors keep their codes; P4-2 non-scalar loop binders stay `type/for_iterable` | empty and multi-element `Vec`, `bool` byte 2 stops (exit 101), loop fold and order, `take` then a false `requires` under `--no-verify` frees once, result freed once by the host; SysV C caller with `-DPRUV_COUNT_ALLOCS`, generated bindings, winci source (WinX64 run in CI) |
+| P12g-1b: `String` | `String` read / `take` / result | `u8` elements in `pruv_owned_v1`, (1,1), plus the UTF-8 check of `pruv_check_utf8` before `requires` | `&PruvOwned<u8>`/`PruvOwned<u8>` with a `String` conversion in the binding | needs a native LLVM `String` lowering first (today `String` is a G6 Rust handle); lifts `unsupported_type` for `String` only | non-ASCII and ill-formed `String`, take then false `requires` frees once, result freed once by the host; SysV, bindings, winci |
 | P12g-2: `Vec<struct>`, state, owned enums | `Vec<S>` of an eligible public struct (element = its LLVM layout, not words); `inout` public state (`&mut State`, R-6p-8); enums with owned payloads in parameters and results | element layout `(size, align)` from the LLVM struct; state as a pointer to the LLVM layout with the descriptors of its owned fields; enum as tag plus payload descriptors | `PruvOwned<S>`, `&mut State`, the Rust enum | lift `unsupported_type` for these; struct fields with a nested `Vec<S>`, P11 payload limits and invariant-carrying state the host can build keep their codes | struct with a `[u8]` field, nested layout check, state update and check failure, owned enum payload of each variant, failure in the middle of building a `Vec<S>` frees the initialized prefix once |
 | P12g-3: tuples with owned components | tuple components `String`, `[u8]`, `[i64]`, `[u16]`, `Vec<T>` of the steps above | the value words of R-6p-10 with each owned component replaced by its descriptor, in component order | native Rust tuple with `PruvOwned<T>` components | lift `tuple_llvm_owned` for these components; `char`/enum/`Option`/`Result` components keep `tuple_host_unsupported`, trusted rust fn tuples stay P12h | `(String, i64)` and `([u8], Vec<i64>)` round trip, a check failure in the second owned component frees nothing, a failure after the handoff frees every owned component once |
 
@@ -283,5 +284,6 @@ shim; G6 handles and native vectors still never cross the C ABI.
 
 ## Next bundle
 
-P12g (LLVM owned types, design above: P12g-1 `String` and scalar `Vec<T>`, then P12g-2 `Vec<struct>`, state and owned
-enums, then P12g-3 tuples with owned components), then P12h (trusted rust fn and foreign positions).
+P12g-1b (LLVM `String` at a host entry: native `String` lowering, then the R-6p-11 descriptor with the UTF-8 check;
+P12g-1a scalar `Vec<T>` is done, R-6p-12), then P12g-2 `Vec<struct>`, state and owned enums, then P12g-3 tuples with
+owned components, then P12h (trusted rust fn and foreign positions).

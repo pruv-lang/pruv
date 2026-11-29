@@ -1,4 +1,4 @@
-// P4 runtime: a for loop over Vec<i64> (Rust backend: LLVM has no Vec yet, llvm_pending G6)
+// P4 runtime: a for loop over Vec<i64>
 fn vsum(v: Vec<i64>) -> i64
   requires len(v) <= 100
   requires forall k in 0..len(v): 0 <= v[k] && v[k] <= 10

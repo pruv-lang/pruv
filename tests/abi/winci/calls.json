@@ -1,4 +1,5 @@
 {
+  "p12g_vec.pruv": ["fold(&sol::pruv_owned::PruvOwned::from_slice(&[1, 2, 3]))", "bits(&sol::pruv_owned::PruvOwned::from_slice(&[true, false]))"],
   "opt_ret.pruv": [
     "get_opt(5)", "get_opt(-3)", "get_opt(0)", "get_opt(1)", "get_opt(1000000)", "get_opt(-1000000)",
     {"repeat": "get_opt", "args": "(i % 2001) - 1000", "n": 100000}

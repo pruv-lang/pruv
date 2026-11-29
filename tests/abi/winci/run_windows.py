@@ -105,7 +105,7 @@ def main():
                 rows.append((stem, "FAIL", "stdout differs - " + first_diff(got, want)))
 
         for stem, caller in (("args_0_1_5", "c_caller"), ("p12d_narrow", "c_caller_p12d"),
-                             ("p12e_tuple", "c_caller_p12e")):
+                             ("p12e_tuple", "c_caller_p12e"), ("p12g_vec", "c_caller_p12g")):
             if a.skip_c or stem not in stems:
                 continue
             gen_o = work / (stem + "_gen.obj")
@@ -124,6 +124,12 @@ def main():
                 else:
                     rc, so, se = run([str(exe)], timeout=120)
                     rows.append((caller, "OK" if rc == 0 else "FAIL", tail(so, se, n=600).replace("\n", " | ")))
+                    if stem == "p12g_vec":
+                        for mode, reason in (("bool", "2 (bool 0..=1)"), ("second", "2 (len of owned buffer)"),
+                                             ("requires", "requires violated: crate::checked")):
+                            rc, so, se = run([str(exe), mode])
+                            rows.append((f"{caller}({mode})", "OK" if rc == 101 and not so and reason in se else "FAIL",
+                                         tail(so, se)))
                     if stem == "p12e_tuple":
                         for entry in ("direct", "nested", "opt"):
                             rc, so, se = run([str(exe), entry])

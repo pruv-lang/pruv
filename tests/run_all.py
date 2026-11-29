@@ -1174,11 +1174,6 @@ def g8_frontend_jobs():
                     c = (pruvc(root, out + ".rs", flags) if backend == "rust" else
                          pruvc(root, out + ".bin", flags, "llvm") if mode in ("exe", "obj") else
                          pruvc_llvm(root, out + ".ll", out + "_llvm.rs", flags))
-                    if mode in ("exe", "obj") and name == "catalog":
-                        ds = [json.loads(line) for line in c.stdout.splitlines() if line.startswith("{")]
-                        if c.returncode != 1 or not any(d.get("code") == "foreign_target" for d in ds):
-                            return False, c.stdout + c.stderr
-                        continue  # Existing G6 native-target restriction, unrelated to std.
                     if c.returncode != 0:
                         return False, backend + ": " + c.stdout + c.stderr
                 return True, ""

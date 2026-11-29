@@ -18,7 +18,7 @@ use crate::foreign::{is_catalog, is_catalog_contract_only, FILE_OBSERVERS, NET_O
 use crate::gtype::{encode, GType};
 use crate::llvmgen::{expr_ty, is_collection, is_owned_result, native_vec_call_elem};
 use crate::typeinfo::{uses_array_type, uses_str};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 type R<T> = Result<T, String>;
 
@@ -246,6 +246,14 @@ fn add_coll(colls: &mut Colls, key: &str, err: &mut Option<String>) {
     }
 }
 
+/// Native scalar vector operations need no Rust host for an object or executable.
+pub fn scalar_vec_only(prog: &Program) -> bool {
+    !prog.functions.iter().any(|f| f.foreign.is_some())
+        && !prog.types.iter().any(|d| d.all_fields().iter().any(|field| is_collection(&field.ty)))
+        && crate::llvmgen::recursive_vec_elements(prog).iter().any(|e| matches!(e.as_str(), "i64" | "bool"))
+        && collect(prog).is_ok_and(|(ops, handles, trusted, _)| ops.is_empty() && handles.is_empty() && trusted.is_empty())
+}
+
 /// (cats, colls, trusted, observers): cats: helper name -> (op, low types); colls: <C> -> collection type (sorted by <C>);
 /// trusted: name -> Function of the trusted declarations called from a body;
 /// observers: File helpers in Python catalog insertion order (including implicit file_size).
@@ -259,13 +267,6 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
         fmap.entry(f.name.as_str()).or_insert(f);
     }
     let mut err: Option<String> = None;
-    for d in &prog.types {
-        for field in d.all_fields() {
-            if crate::gtype::key_is_scalar_vec(&field.ty) {
-                add_coll(&mut colls, &field.ty, &mut err);
-            }
-        }
-    }
     for f in &prog.functions {
         if f.foreign.is_some() {
             continue;
@@ -908,6 +909,12 @@ fn trusted_adapter(f: &Function) -> R<String> {
     let call = format!("{}({})", f.name, args.join(", "));
     let s = adapter_sym(&f.name);
     let ps = params.join(", ");
+    if crate::gtype::key_is_scalar_vec(&f.ret) {
+        let mut params = params;
+        params.push("out: *mut super::pruv_owned::PruvOwnedRaw".into());
+        return Ok(fn_text(&s, &params.join(", "), None, &format!(
+            "pruv_g6_guard(|| {{ pruv_g6_register(); let result = {call}; unsafe {{ out.write(super::pruv_owned::PruvOwned::from_slice(&result).into_raw()); }} }})")));
+    }
     if is_collection(&f.ret) {
         // G6b: the helper checked the result; box it once, even when empty
         return Ok(fn_text(&s, &ps, Some("PruvH"), &format!("pruv_g6_guard(|| pruv_g6_new({}))", call)));
@@ -945,50 +952,6 @@ fn coll_adapters(t: &GType) -> R<String> {
         None,
         &format!("pruv_g6_guard(|| pruv_g6_free::<{}>(h))", c),
     ));
-    Ok(out)
-}
-
-/// `pruv_g6_v1_vswap__<C>` / `pruv_g6_v1_vreplace__<C>` of the element type key `key` (a `Vec<i64>` / `Vec<bool>`)
-pub fn vec_elem_mem_sym(op: &str, key: &str) -> R<String> {
-    Ok(format!("{}{}__{}", PREFIX, op, cname(&parse_key(key)?)?))
-}
-
-/// L-gaps 14 (P10-M1): sorted keys of the `Vec<i64>` / `Vec<bool>` whose element is a `swap` / `replace` place
-pub fn vec_elem_mem_keys(prog: &Program) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for f in &prog.functions {
-        walk_stmts(&f.body, &mut |n| {
-            if let Node::Expr(Expr::Call(c)) = n {
-                if (c.name == "swap" || c.name == "replace") && c.inst.is_none() {
-                    if let Some(Expr::InoutArg(x)) = c.args.first() {
-                        if let Expr::Index(ix) = &*x.expr {
-                            if let Some(k) = expr_ty(&ix.array) {
-                                if crate::gtype::key_is_scalar_vec(k) {
-                                    out.insert(k.clone());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        });
-    }
-    out
-}
-
-fn vec_elem_mem_adapters(t: &GType) -> R<String> {
-    let c = rty_t(t);
-    let e = t.args.first().ok_or_else(|| "list index out of range".to_string())?;
-    let at = "let pruv_v: &mut ::std::vec::Vec<_> = { if h.is_null() { pruv_g6_repr(\"null handle\") } \
-              unsafe { &mut *(h as *mut CT) } }; \
-              let pruv_n: usize = pruv_v.len(); \
-              let pruv_k = |x: i64| -> usize { if x >= 0 && (x as u64) < (pruv_n as u64) { x as usize } else { pruv_g6_repr(\"index\") } };"
-        .replace("CT", &c);
-    let mut out = fn_text(&format!("{}vswap__{}", PREFIX, cname(t)?), "h: PruvH, i: i64, j: i64", None,
-        &format!("pruv_g6_guard(|| {{ {} pruv_v.swap(pruv_k(i), pruv_k(j)); }})", at));
-    out.push_str(&fn_text(&format!("{}vreplace__{}", PREFIX, cname(t)?), "h: PruvH, i: i64, x: i64", Some("i64"),
-        &format!("pruv_g6_guard(|| {{ {} let pruv_x = {}; let pruv_r = ::std::mem::replace(&mut pruv_v[pruv_k(i)], pruv_x); {} }})",
-            at, cin(e, "x"), cout(e, "pruv_r"))));
     Ok(out)
 }
 
@@ -1137,24 +1100,6 @@ pub fn build_shim(
     }
     for t in colls.values() {
         adapters.push(coll_adapters(t)?);
-    }
-    // L-gaps 14 (P10-M1): element swap / replace of a `Vec<i64>` / `Vec<bool>`, only for the vecs the program uses so
-    for key in vec_elem_mem_keys(prog) {
-        adapters.push(vec_elem_mem_adapters(&parse_key(&key)?)?);
-    }
-    // Clone adapters follow all collection adapters, ordered by their symbol suffix.
-    for t in colls.values() {
-        let key = t.to_key();
-        if crate::gtype::key_is_scalar_vec(&key)
-            && prog.types.iter().any(|d| d.all_fields().iter().any(|field| field.ty == key))
-        {
-            adapters.push(fn_text(
-                &clone_sym(&key)?,
-                "h: PruvH",
-                Some("PruvH"),
-                &format!("pruv_g6_guard(|| pruv_g6_new(pruv_g6_ref::<{}>(h).clone()))", rty_t(t)),
-            ));
-        }
     }
     out.extend(adapters.iter().map(|a| prefix_adapter(a, pre)));
     out.push("}".to_string());

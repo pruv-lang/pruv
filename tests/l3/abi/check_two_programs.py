@@ -6,7 +6,7 @@ check_c_handle.py passes as tools["golden"] (keys "c_handle|two_programs/<pkg>|r
 
 Called by check_c_handle.py in the same run (`run_case`), so it runs for the selected compiler. Two small
 programs, packages `twoa` and `twob`, both define the entry `calc` (same name, different result) and both lower the same
-G6 builtins (vec_new / vec_push / vec_get on a Vec<i64>, so the .ll imports the shim adapters pruv_g6_v1_*, drop__vec__i
+G6 builtins (map_new / map_insert / map_get on a HashMap<i64, i64>, so the .ll imports the shim adapters pruv_g6_v1_*, drop__vec__i
 ... and the bridge marker pruv_g6_bridge_v1 from its own Rust module), with raw_entries = "c".
 
 Steps: (1) compile both (--backend llvm --rust-bindings); with --rs every file is also byte-identical to the Python
@@ -28,12 +28,18 @@ PKGS = (("twoa", 1000, 7), ("twob", 100, 9))   # (package, multiplier, constant)
 
 
 def source(mult, const):
+    # P12g-1a (R-6p-12): Vec<i64> is a native LLVM vector now; a HashMap keeps the program on the G6 bridge
     return ("pub fn calc(st: [i64], x: i64) -> i64 ! alloc\n"
             "{\n"
-            "  let mut v: Vec<i64> = vec_new::<i64>();\n"
-            "  v = vec_push::<i64>(move v, x);\n"
-            "  v = vec_push::<i64>(move v, %d);\n"
-            "  return vec_get::<i64>(v, 0) * %d + vec_get::<i64>(v, 1);\n"
+            "  let mut m: HashMap<i64, i64> = map_new::<i64, i64>();\n"
+            "  m = map_insert::<i64, i64>(move m, 0, x);\n"
+            "  m = map_insert::<i64, i64>(move m, 1, %d);\n"
+            "  let a: Option<i64> = map_get::<i64, i64>(m, 0);\n"
+            "  let b: Option<i64> = map_get::<i64, i64>(m, 1);\n"
+            "  match a {\n"
+            "    Some(p) => { match b { Some(q) => { return p * %d + q; } None => { return 0; } } }\n"
+            "    None => { return 0; }\n"
+            "  }\n"
             "}\n" % (const, mult))
 
 

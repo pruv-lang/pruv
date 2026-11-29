@@ -533,7 +533,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         return Err(crate::emit_common::SMALL_INT_HOST_ERROR.into());
     }
     // G5 A3: defensive; an inout function is host-visible only as an explicit-mode host entry (the caller filters host)
-    if crate::llvmgen::has_ext_sig(f, tt) || (crate::llvmgen::has_inout(f) && !m.explicit) {
+    if crate::llvmgen::host_unsupported_ext(f, tt) || (crate::llvmgen::has_inout(f) && !m.explicit) {
         return Err(format!("llvmgen: {} has no host ABI wrapper (inout or extended signature)", f.name));
     }
     let extension = |ty: &str| match (target, ty) {
@@ -546,9 +546,21 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut pre: Vec<String> = Vec::new();
     let mut args: Vec<String> = Vec::new();
     let mut w = Words::new(tt);
+    let mut descriptors = Vec::new();
     for p in &f.params {
         let q = mangle(&p.name);
-        if is_array_name(&p.ty) || p.ty == "str" {
+        if crate::gtype::key_is_scalar_vec(&p.ty) {
+            let size = if p.ty == "vec<bool>" { 1 } else { 8 };
+            descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {size})"));
+            ext.push(format!("ptr %a.{q}"));
+            args.push(format!("ptr %a.{q}"));
+            if size == 1 {
+                pre.push(format!("%v.{q} = load {{ ptr, i64, i64 }}, ptr %a.{q}"));
+                pre.push(format!("%d.{q} = extractvalue {{ ptr, i64, i64 }} %v.{q}, 0"));
+                pre.push(format!("%n.{q} = extractvalue {{ ptr, i64, i64 }} %v.{q}, 1"));
+                pre.push(format!("call void @pruv_check_bool(ptr %d.{q}, i64 %n.{q})"));
+            }
+        } else if is_array_name(&p.ty) || p.ty == "str" {
             ext.push(format!("ptr %a.{}.a", q));
             ext.push(format!("i64 %a.{}.n", q));
             args.push(format!("ptr %a.{}.a", q));
@@ -598,13 +610,22 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             if is_array_name(&p.ty) || p.ty == "str" {
                 let eb = if p.ty == "array_u8" || p.ty == "array_bool" || p.ty == "str" { 1 } else if p.ty == "array_u16" { 2 } else { 8 };
                 ptrs.push((format!("%a.{}.a", q), format!("%a.{}.n", q), eb, io));
-            } else if is_agg(&p.ty) {
+            } else if crate::gtype::key_is_scalar_vec(&p.ty) && crate::llvmgen::has_inout(f) {
+                ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
+                let sz = if p.ty == "vec<bool>" { 1 } else { 8 };
+                body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
+                body.push(format!("  %cap.ptr.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
+                body.push(format!("  %cap.{q} = load i64, ptr %cap.ptr.{q}"));
+                ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), sz, false));
+            } else if is_agg(&p.ty) && !crate::gtype::key_is_scalar_vec(&p.ty) {
                 ptrs.push((format!("%a.{}", q), (words(tt, &p.ty)? * 8).to_string(), 1, io));
             }
         }
         if crate::llvmgen::has_inout(f) {
             if is_array_name(rt) || rt == "str" {
                 ptrs.push(("%out".to_string(), "16".to_string(), 1, false));
+            } else if crate::gtype::key_is_scalar_vec(rt) {
+                ptrs.push(("%out".into(), "24".into(), 1, false));
             } else if is_agg(rt) {
                 ptrs.push(("%out".to_string(), (words(tt, rt)? * 8).to_string(), 1, false));
             } else if (rt == "option" || rt == "result") && target == AbiTarget::WinX64 {
@@ -687,6 +708,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push("len.ok:".to_string());
     }
     body.extend(overlap);
+    body.splice(0..0, descriptors);
     body.extend(pre.iter().map(|x| format!("  {}", x)));
     for (k, (okv, wv, message)) in w.checks.iter().enumerate() {
         // Reject invalid host words before requires and the body.
@@ -698,9 +720,28 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push("  unreachable".to_string());
         body.push(format!("enum.ok{}:", k));
     }
+    let takes: Vec<_> = f.params.iter().filter(|p| p.take && crate::gtype::key_is_scalar_vec(&p.ty)).collect();
+    if !takes.is_empty() {
+        body.push("  %handoff.prev = load ptr, ptr @pruv_handoffs".into());
+        for p in &takes {
+            let q = mangle(&p.name);
+            let size = if p.ty == "vec<bool>" { 1 } else { 8 };
+            body.push(format!("  %handoff.slot.{q} = alloca %pruv.handoff"));
+            body.push(format!("  call void @pruv_handoff_begin(ptr %handoff.slot.{q}, ptr %a.{q}, i64 {size})"));
+        }
+    }
     let scalar_ret;
     let ret: &str;
-    if is_array_name(rt) || rt == "str" {
+    if crate::gtype::key_is_scalar_vec(rt) {
+        ext.push("ptr %out".into());
+        body.push("  %result.buf = alloca { ptr, i64, i64 }".into());
+        args.insert(0, "ptr %result.buf".into());
+        body.push(format!("  call void {entry}({})", args.join(", ")));
+        body.push("  %result.value = load { ptr, i64, i64 }, ptr %result.buf".into());
+        body.push("  store { ptr, i64, i64 } %result.value, ptr %out".into());
+        body.push("  ret void".into());
+        ret = "void";
+    } else if is_array_name(rt) || rt == "str" {
         ext.push("ptr %out".to_string());
         body.push(format!("  %r = call {} {}({})", lty(rt), entry, argl));
         body.push(format!("  %x0r = extractvalue {} %r, 0", lty(rt)));
@@ -777,6 +818,13 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         scalar_ret = format!("{} {}", extension(rt), t);
         ret = scalar_ret.trim_start();
     }
+    if !takes.is_empty() {
+        for line in &mut body {
+            if line.starts_with("  ret ") {
+                line.insert_str(0, "  store ptr %handoff.prev, ptr @pruv_handoffs\n");
+            }
+        }
+    }
     let mut out = format!("define {} @pruv_abi_{}({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), body.join("\n"));
     if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str") {
         // G2 A5: the typed Rust binding passes a type-valid &[bool] through this entry, which has no byte check
@@ -784,7 +832,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         let tb: Vec<&str> = body
             .iter()
             .map(|x| x.as_str())
-            .filter(|x| !x.starts_with("  call void @pruv_check_bool(") && !x.starts_with("  call void @pruv_check_utf8("))
+            .filter(|x| !x.starts_with("  call void @pruv_check_bool(ptr %a.") && !x.starts_with("  call void @pruv_check_utf8("))
             .collect();
         out.push_str(&format!("\ndefine {} @pruv_abi_{}__typed({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n")));
     }
