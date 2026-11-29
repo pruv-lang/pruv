@@ -804,7 +804,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   programs with `codegen/foreign_target`, and a `--no-verify` LLVM build cannot check a `requires` that uses `v[i]`, `s[i]`,
   `map_lookup` or `map_updated` (`codegen/unsupported_type`). Collection-bearing functions are internal except
   for the Rust entry results of section 6f, the Rust owned read / `take` / result positions of R-6p-8, and the LLVM root host entries of R-6p-12 (scalar `Vec`),
-  R-6p-13 (`String`), R-6p-14 (`Vec<S>` of records), and R-6p-16 (owned enum payloads).
+  R-6p-13 (`String`), R-6p-14 (`Vec<S>` of records), R-6p-15 (first inout state with owned fields), and R-6p-16 (owned enum payloads).
 - **New error codes:** `foreign_syntax`, `foreign_path`, `foreign_signature`, `foreign_owned_type`, `foreign_move`,
   `foreign_borrow`, `foreign_loop_move`, `foreign_contract`, `foreign_export`, `foreign_target`.
 
@@ -848,7 +848,8 @@ fn tree_count(t: Tree) -> i64
   proved index both backends write without a runtime check; `--no-verify` keeps the bounds and byte guards.
 - R-6e-1 **Owned collection fields.** Non-generic structs and enum payloads may have `Vec<i64>`, `Vec<bool>`
   and `String` fields. Other collection fields are `type/foreign_owned_type` except as provided in
-  R-6e-3, R-6e-5 and R-6e-6. Generic structs and enums cannot have collection fields.
+  R-6e-3, R-6e-5 and R-6e-6. An enum with the field types allowed by R-6p-16 may also hold
+  `Vec<S>` outside host entries, including in private enums with private record elements ([runtime example](tests/spec/r6p_16_local_vec.pruv)). Generic structs and enums cannot have collection fields.
   These aggregates are extended types and follow the buffer-field rules for copying and type positions.
   An owned collection field initializer or replacement (`p.f = e` for a `let mut` local `p`) requires a call
   result or `move x` of an owned collection local or `take` parameter. The move consumes `x`. A plain binding,
@@ -3192,7 +3193,8 @@ read by the checker, the verifier and both backends.
   UTF-8 and initialized vector elements are checked. Owned buffers through capacity (including nested
   buffers) must be disjoint from inout regions. A representation or overlap stop exits 101 and frees
   nothing. Take handoff precedes requires and body execution. A false requires releases all taken buffers
-  once. Results are built privately and published on success. Buffers allocated after handoff during
+  once (see the [false-requires test under `--no-verify`](tests/abi/check_owned_enum.py)).
+  The wrapper writes `*out` only after the body returns successfully. A stop exits the process before that write. Buffers allocated after handoff during
   result construction can remain allocated until process exit. Per descriptor, checking and handoff
   are O(1) and copy zero buffer bytes. Nested checks are O(n) for a fixed signature.
   The C11 header publishes the layout, tag constants and `E_free`, which releases just the active
@@ -4613,7 +4615,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/reserved` | type | a function named like a builtin |
 | `type/result_error_type` | type | a `Result<T, E>` error type `E` that E1/E2 do not support (section 6c) |
 | `type/small_int_op` | type | a bitwise operator, shift, unary `-` or `!` on an integer type other than `i64` (R-6p-1, R-6p-5) |
-| `type/small_int_unsupported` | type | a non-`i64` payload, signature, signed index, or `Vec`/`str`/map index that a later bundle adds (R-6p-3, R-6p-5) |
+| `type/small_int_unsupported` | type | a narrow enum payload (including direct `u8` or `u16` variant fields at an LLVM host entry), signature, signed index, or `Vec`/`str`/map index that a later bundle adds (R-6p-3, R-6p-5) |
 | `type/try_position` | type | a `?` outside the value of a let, a local assignment, a return, an expression statement or an if condition, in a quantifier, in the right operand of `==>`, in the right operand of `&&` / `\|\|` when the statement passes `inout` or the operator has a quantifier or `subview`, moves a name used outside it, mentions one moved outside it or mentions a non-value binding used again (LG15) or a `pred fn` return, after an operand evaluated before it that cannot be bound to a temporary (it has a quantifier or `subview`, moves a name used again, mentions a non-value binding that the same call mentions again other than as a borrowed user-function argument, or is not of a value type other than an owned call result or `move` passed directly to a user function's `take` parameter of the same type, LG14/LG18, or whose arguments are not plain, LG19/LG20; in a statement that passes `inout`, also when it or any `?` operand mentions an inout root or has an effect call, or it passes `inout`, LG18), or with an `inout` argument in its operand while the statement reads a local outside it (section 6c) |
 | `type/try_operand` | type | a `?` operand that is not a `Result` (section 6c) |
 | `type/try_return` | type | a `?` in a function that does not return a `Result` (section 6c) |
@@ -4686,7 +4688,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `verify/verify_unknown` | verify | the solver gave up on one obligation (see below) |
 | `codegen/foreign_target` | codegen | a program with foreign or file operations sent to native emission without the Rust host build |
 | `codegen/tuple_host_unsupported` | codegen | a tuple with a component outside the value set (`char`, enum, `Option`, `Result`) in a host-facing signature sent to the LLVM backend (R-6p-7, R-6p-10) |
-| `codegen/small_int_unsupported` | codegen | an integer type other than `i64`, or `[u16]`, in a host-facing signature sent to the LLVM backend or its Rust bindings outside the positions R-6p-9 and R-6p-14 through R-6p-16 accept (R-6p-6, later P12 bundle) |
+| `codegen/small_int_unsupported` | codegen | an integer type other than `i64`, or `[u16]`, in a type-checked signature outside the host positions supported by LLVM or its Rust bindings under R-6p-9 and R-6p-14 through R-6p-16 (R-6p-6, later P12 bundle) |
 | `codegen/tuple_llvm_owned` | codegen | a tuple with a `String` or owned-collection component LLVM cannot store as a struct field, sent to the LLVM backend (R-6s-3, P12) |
 | `codegen/llvm_emit` | codegen | LLVM could not emit the object file (Rust compiler) |
 | `codegen/llvm_target` | codegen | LLVM has no target machine for the target (Rust compiler) |

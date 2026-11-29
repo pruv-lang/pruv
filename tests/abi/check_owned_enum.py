@@ -24,14 +24,25 @@ def check(work, compiler):
         run("clang", "-O2", "-DPRUV_COUNT_ALLOCS", "-I", RUNTIME.parent, "-I", work,
             HERE / "winci/c_caller_p12g_enum.c", ll, RUNTIME, "-o", exe)
         check_process([exe], 0, "", "14 14")
-        for case, reason in [("tag", "-1 (enum crate::Packet)"), ("descriptor", "3 (len of owned buffer)"),
+        for k, count in enumerate([0, 1, 1, 1, 1, 2, 1, 0]):
+            check_process([exe, "free", str(k)], 0, "", f"{count} {count}")
+        for case, reason in [("tag_high", "8 (enum crate::Packet)"),
+                             ("flags", "2 (bool 0..=1)"), ("record_bool", "2 (bool 0..=1)"),
+                             ("record_descriptor", "-1 (len of owned buffer)"),
+                             ("record_both", "-1 (len of owned buffer)"),
+                             ("record_bool_overlap", "2 (bool 0..=1)"),
+                             ("record_utf8", "0 (str UTF-8, byte offset)"),
+                             ("tag", "-1 (enum crate::Packet)"), ("descriptor", "3 (len of owned buffer)"),
                              ("bool", "2 (bool 0..=1)"), ("utf8", "0 (str UTF-8, byte offset)")]:
             check_process([exe, case], 101, f"pruv: invalid representation: {reason}\n", "1 0")
-        check_process([exe, "overlap"], 101,
-                      "pruv: requires violated: crate::overlap: inout argument overlaps another argument\n", "1 0")
+        for case, balance in [("overlap", "1 0"), ("record_overlap", "1 0"), ("item_overlap", "2 0")]:
+            check_process([exe, case], 101,
+                          "pruv: requires violated: crate::overlap: inout argument overlaps another argument\n", balance)
+        check_process([exe, "pair_invalid"], 101, "pruv: invalid representation: 2 (bool 0..=1)\n", "3 0")
         for case, reason in [("nested", "-1 (len of owned buffer)"), ("item_bool", "2 (bool 0..=1)")]:
             check_process([exe, case], 101, f"pruv: invalid representation: {reason}\n", "2 0")
         if flag == "--no-verify":
+            check_process([exe, "pair_requires"], 101, "pruv: requires violated: crate::take_pair: ok\n", "3 3")
             check_process([exe, "requires"], 101, "pruv: requires violated: crate::keep: ok\n", "2 2")
         run("clang", "-O2", "-c", ll, "-o", work / "enum.o")
         main = work / "main.rs"

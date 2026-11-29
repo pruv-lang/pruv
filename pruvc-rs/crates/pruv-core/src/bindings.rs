@@ -650,12 +650,12 @@ pub fn owned_header(prog: &Program) -> String {
             for f in &v.fields {
                 let field = format!("p->payload.{}.f_{}", v.name, f.name);
                 if let Some(s) = crate::llvmgen::host_vec_struct(&tt,&f.ty) {
-                    out.push_str(&format!("        pruv_element_{}_free({field});\n", s.name));
+                    out.push_str(&format!("        pruv_element_{}_free({field});\n        {field} = (pruv_owned_v1){{0}};\n", s.name));
                 } else if crate::llvmgen::host_record(&tt,&f.ty).is_some() {
                     out.push_str(&format!("        pruv_element_{}_free_fields(&{field});\n", f.ty));
                 } else if f.ty == "array_u8" || crate::llvmgen::host_descriptor(&tt,&f.ty) {
                     let (size,align) = crate::abi::owned_layout(&f.ty,&tt);
-                    out.push_str(&format!("        pruv_owned_free_v1({field}.data, {field}.cap, {size}, {align});\n"));
+                    out.push_str(&format!("        pruv_owned_free_v1({field}.data, {field}.cap, {size}, {align});\n        {field} = (pruv_owned_v1){{0}};\n"));
                 }
             }
             out.push_str("        break;\n");
@@ -798,6 +798,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 else { o.push(format!("    {}({}),",v.name,types.join(", "))); }
             }
             o.push("}".into());
+            let size = crate::abi::enum_size(&tt, e);
+            o.push(format!("const _: () = assert!(core::mem::size_of::<{name}>() == {size} && core::mem::align_of::<{name}>() == 8);"));
         }
         o.push("}".into());
     }

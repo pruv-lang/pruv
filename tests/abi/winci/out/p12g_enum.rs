@@ -41,6 +41,7 @@ pub enum Packet {
     Record(Item),
     Scalar(i64, bool),
 }
+const _: () = assert!(core::mem::size_of::<Packet>() == 48 && core::mem::align_of::<Packet>() == 8);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[no_mangle]
@@ -182,6 +183,7 @@ extern "C" {
     fn pruv_abi_make(p0: i64, p1: *mut ::std::ffi::c_void);
     fn pruv_abi_discard(p0: *mut ::std::ffi::c_void) -> i64;
     fn pruv_abi_keep(p0: *mut ::std::ffi::c_void, p1: i64, p2: *mut ::std::ffi::c_void);
+    fn pruv_abi_take_pair(p0: *mut ::std::ffi::c_void, p1: *mut ::std::ffi::c_void, p2: i64) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -222,5 +224,14 @@ pub fn keep(p: pruv_elements::Packet, ok: bool) -> pruv_elements::Packet {
         let mut pruv__out = ::std::mem::MaybeUninit::<pruv_elements::Packet>::uninit();
         pruv_abi_keep((&mut *pruv__take_p as *mut pruv_elements::Packet).cast(), ok as i64, pruv__out.as_mut_ptr().cast());
         pruv__out.assume_init()
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn take_pair(first: pruv_elements::Packet, second: pruv_elements::Packet, ok: bool) -> i64 {
+    unsafe {
+        let mut pruv__take_first = ::std::mem::ManuallyDrop::new(first);
+        let mut pruv__take_second = ::std::mem::ManuallyDrop::new(second);
+        pruv_abi_take_pair((&mut *pruv__take_first as *mut pruv_elements::Packet).cast(), (&mut *pruv__take_second as *mut pruv_elements::Packet).cast(), ok as i64)
     }
 }

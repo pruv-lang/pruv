@@ -60,18 +60,23 @@ static inline void Packet_free(Packet *p) {
         break;
     case Packet_Text:
         pruv_owned_free_v1(p->payload.Text.f_s.data, p->payload.Text.f_s.cap, 1, 1);
+        p->payload.Text.f_s = (pruv_owned_v1){0};
         break;
     case Packet_Bytes:
         pruv_owned_free_v1(p->payload.Bytes.f_b.data, p->payload.Bytes.f_b.cap, 1, 1);
+        p->payload.Bytes.f_b = (pruv_owned_v1){0};
         break;
     case Packet_Numbers:
         pruv_owned_free_v1(p->payload.Numbers.f_v.data, p->payload.Numbers.f_v.cap, 8, 8);
+        p->payload.Numbers.f_v = (pruv_owned_v1){0};
         break;
     case Packet_Flags:
         pruv_owned_free_v1(p->payload.Flags.f_v.data, p->payload.Flags.f_v.cap, 1, 1);
+        p->payload.Flags.f_v = (pruv_owned_v1){0};
         break;
     case Packet_Items:
         pruv_element_Item_free(p->payload.Items.f_rows);
+        p->payload.Items.f_rows = (pruv_owned_v1){0};
         break;
     case Packet_Record:
         pruv_element_Item_free_fields(&p->payload.Record.f_row);

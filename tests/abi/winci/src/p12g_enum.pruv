@@ -34,3 +34,4 @@ pub fn make(k: i64) -> Packet ! alloc {
 }
 pub fn discard(take p: Packet) -> i64 { return read(p); }
 pub fn keep(take p: Packet, ok: bool) -> Packet requires ok { return move p; }
+pub fn take_pair(take first: Packet, take second: Packet, ok: bool) -> i64 requires ok { return read(second); }
