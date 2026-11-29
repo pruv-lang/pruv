@@ -201,7 +201,7 @@ def random_cases():
 def main():
     a2 = [parse_case(data, want) for _, data, want in run_a2.FIXTURES]
     a2 += ["records|1048575", "records|1048576",
-           "bytes|16777216|4 0 16777216 1 -1 0", "bytes|16777217|-1 0 1"]
+           "bytes|16777216|4 0 16777216 1 -1 1", "bytes|16777217|-1 0 1"]
     a4 = [query_case(*fixture) for fixture in run_a4.fixtures()]
     generated_cases = list(random_cases())
     WORK.mkdir(parents=True, exist_ok=True)

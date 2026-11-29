@@ -291,12 +291,13 @@ fn from_integer(n: i64) -> Option<String> {
     (-62_167_219_200_000..=253_402_300_799_999).contains(&ms).then(|| format_iso(ms))
 }
 
-// Pruv: time::iso_of. Err(()) is a defect (an integer beyond 2^53-1: internal failure), Ok(None) is absent
+// Pruv: time::iso_of. Ok(None) is absent (also an integer token beyond 2^53-1, policy P4); Err(()) is kept for the caller's defect path
 fn iso(value: &Value) -> Result<Option<String>, ()> {
     match value {
         Value::Number(n) if n.is_i64() || n.is_u64() => match n.as_i64() {
             Some(v) if v.abs() <= SAFE => Ok(from_integer(v)),
-            _ => Err(()),
+            // An integer token beyond 2^53-1 reads no date (oracle policy P4, as access::number has_integer=false).
+            _ => Ok(None),
         },
         Value::String(s) => {
             let t = trim(s);
