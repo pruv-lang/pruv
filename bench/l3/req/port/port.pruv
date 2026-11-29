@@ -53,9 +53,12 @@ trusted rust fn rq_codex_deps(si: i64) -> i64 ! io
 trusted rust fn rq_locate_opencode() -> i64 ! io
   ensures -9 <= result && result <= 1
   = "::reqport_host::rq_locate_opencode";
-trusted rust fn rq_oc_binary() -> ref str from(host) ! io
+trusted rust fn rq_take_oc_binary() -> String ! alloc, io
   ensures true
-  = "::reqport_host::rq_oc_binary";
+  = "::reqport_host::rq_take_oc_binary";
+trusted rust fn rq_take_temp_root() -> String ! alloc, io
+  ensures true
+  = "::reqport_host::rq_take_temp_root";
 trusted rust fn rq_temp_root() -> i64 ! io
   ensures -9 <= result && result <= 0
   = "::reqport_host::rq_temp_root";
@@ -148,8 +151,8 @@ trusted rust fn rq_fail_pass() -> () ! io
 
 // ---------------------------------------------------------------- engine (hand `impl Requests` and free fns)
 
-// hand `Engine::name` 51
-fn engine_name(e: i64) -> str ! alloc
+// hand `Engine::name` 51: a static text fn (R-6g9-19), the hand's `&'static str`.
+fn engine_name(e: i64) -> str
   ensures len(result) <= 8
 {
   if e == 0 { return "claude"; }
@@ -222,29 +225,57 @@ fn folder_of(folder: str) -> bool ! alloc, io
   return false;
 }
 
-// hand `read_options` 732 for the list call (`with_binary` false): the Codex deps only, opencode is None.
-// Returns 1 when the Codex deps were prepared, 0 when not, -code on failure. The `with_binary` (open) branch is
-// REQ-PORT-2.
-fn read_options_list(si: i64, engine: i64) -> i64 ! io
-  ensures -9 <= result && result <= 1
+// hand `ReadOptions` (opencode Some = `oc` with binary / temp_root).
+struct ReadOpts {
+  codex: bool,
+  oc: bool,
+  binary: String,
+  temp_root: String,
+}
+
+// hand `read_options` 732: OpenCode locate first (open only), then the Codex deps, then the temp root only when the
+// binary is non-empty. Fills `o` (all false / empty on entry); 0, or -code on failure.
+fn read_options(si: i64, engine: i64, with_binary: bool, inout o: ReadOpts) -> i64 ! alloc, io
+  ensures -9 <= result && result <= 0
 {
-  if engine == 1 {
-    let r: i64 = rq_codex_deps(si);
+  let mut binary: String = string_new();
+  let mut has: bool = false;
+  if engine == 3 && with_binary {
+    let r: i64 = rq_locate_opencode();
     if r < 0 { return r; }
-    return 1;
+    if r == 1 {
+      let b: String = rq_take_oc_binary();
+      if len(b) > 0 {
+        binary = move b;
+        has = true;
+      }
+    }
+  }
+  if engine == 1 {
+    let d: i64 = rq_codex_deps(si);
+    if d < 0 { return d; }
+    o.codex = true;
+  }
+  if has {
+    let t: i64 = rq_temp_root();
+    if t < 0 { return t; }
+    o.temp_root = rq_take_temp_root();
+    o.binary = move binary;
+    o.oc = true;
   }
   return 0;
 }
 
 // hand `timed` 638 around the list read (no external cancel): timer, work, clear on both paths. Returns the item
 // count or -code. The work is the closure body of the hand `list` (read_options, then list_external).
-fn timed_list(si: i64, engine: i64, folder: str) -> i64 ! io
+fn timed_list(si: i64, engine: i64, folder: str) -> i64 ! alloc, io
   ensures -9 <= result
 {
   let timer: i64 = rq_timer_start(20000);
-  let mut result: i64 = read_options_list(si, engine);
+  let mut o: ReadOpts = ReadOpts { codex: false, oc: false, binary: string_new(), temp_root: string_new() };
+  let mut result: i64 = read_options(si, engine, false, inout o);
   if result >= 0 {
-    result = rq_list_external(si, folder, result == 1, false);
+    result = rq_list_external(si, folder, o.codex, o.oc);
   }
   rq_timer_clear(timer);
   return result;
@@ -342,28 +373,19 @@ fn bound_session_id(engine: str, thread: str) -> i64 ! alloc, io
   return -1;
 }
 
-// hand `account_of` 711 for source si of the current sources observation: emits the account and returns true,
-// or emits accountUnknown and returns false.
-fn account_of(si: i64, engine: i64, has_target: bool, target: str) -> bool ! alloc, io
+// hand `account_of` 711 for source si of the current sources observation. Returns the account kind: 0 None,
+// 1 Some(account of source si), 2 Some(target); -1 after the accountUnknown failure effect.
+fn account_of(si: i64, engine: i64, has_target: bool, target: str) -> i64 ! alloc, io
+  ensures -1 <= result && result <= 2
 {
   if engine != 2 {
-    if rq_src_has_acct(si) {
-      rq_out_account(1, si, "");
-    } else {
-      rq_out_account(0, si, "");
-    }
-    return true;
+    if rq_src_has_acct(si) { return 1; }
+    return 0;
   }
-  if !has_target || len(target) == 0 {
-    rq_out_account(0, si, "");
-    return true;
-  }
+  if !has_target || len(target) == 0 { return 0; }
   let d: ref str = rq_default_account();
   let is_default: bool = string_eq(target, d);
-  if is_default {
-    rq_out_account(0, si, "");
-    return true;
-  }
+  if is_default { return 0; }
   let na: i64 = rq_grok_accounts();
   let mut known: bool = false;
   let mut k: i64 = 0;
@@ -377,10 +399,9 @@ fn account_of(si: i64, engine: i64, has_target: bool, target: str) -> bool ! all
   }
   if !known {
     wire_fail("wireWork.engineImport.accountUnknown", "고른 Grok 계정을 찾을 수 없어.");
-    return false;
+    return -1;
   }
-  rq_out_account(2, si, target);
-  return true;
+  return 2;
 }
 
 // A title value of the titles map (R-6e-5 map values are owned aggregates; the hand map holds a bare String).
@@ -465,8 +486,8 @@ pub fn rq_list_req(source: str, folder: str) -> i64 ! alloc, io
       match map_get::<String, Ttl>(titles, id) {
         Some(t) => {
           if len(t.t) > 0 {
-            // A String field is not a str argument of a trusted fn: one more copy (P12_HOST_SPEC Next bundle 3).
-            rq_out_row(j, b, false, string_to_str(t.t));
+            // R-6d-3: the String field is passed in place.
+            rq_out_row(j, b, false, t.t);
             use_session = true;
           }
         }
@@ -483,7 +504,7 @@ pub fn rq_list_req(source: str, folder: str) -> i64 ! alloc, io
 }
 
 // hand `account_of` 711 behind its call site in `Requests::open` (sources, source_of, folder_of, then account_of).
-// Test entry for the account rows until `open` is ported (REQ-PORT-2). Returns 0 Ok, -1 after the failure effect.
+// Test entry for the account rows (the open gates reach it too). Returns 0 Ok, -1 after the failure effect.
 pub fn rq_account_req(source: str, folder: str, has_target: bool, target: str) -> i64 ! alloc, io
 {
   let ns: i64 = rq_sources();
@@ -498,7 +519,9 @@ pub fn rq_account_req(source: str, folder: str, has_target: bool, target: str) -
   }
   let engine: i64 = rq_src_engine(si);
   if !folder_of(folder) { return -1; }
-  if !account_of(si, engine, has_target, target) { return -1; }
+  let kind: i64 = account_of(si, engine, has_target, target);
+  if kind < 0 { return -1; }
+  rq_out_account(kind, si, target);
   return 0;
 }
 
@@ -527,7 +550,8 @@ fn thread_slot(e: i64, account: str) -> String ! alloc
   requires len(account) <= 549755813888
 {
   let mut s: String = string_new();
-  s = string_push_str(move s, engine_name(e));
+  let en: str = engine_name(e);
+  s = string_push_str(move s, en);
   if len(account) > 0 {
     s = string_push_str(move s, ":");
     s = string_push_str(move s, account);
@@ -667,4 +691,329 @@ pub fn rq_slot_req(e: i64, account: str) -> String ! alloc
   // generated-Rust text length bound (2^39 here, known difference like the 2^40 guard)
   if len(account) > 549755813888 { return string_new(); }
   return thread_slot(e, account);
+}
+
+// ---------------------------------------------------------------- group 3: `Requests::open` (hand 482-780)
+
+// Open host facts. `rq_read_external` keeps the hand's owned `External` in the host until the next read and returns
+// its turn count or -code; the `rq_ext_*` views read it. `rq_grok_home_for` keeps the hand's `GrokTarget` local
+// (0, or -6 EngineMissing). `rq_copy_grok` is the hand `copy_grok` 610: the host runs `copy_grok_session` with the
+// verify callback `timed(grok_load_check)` (G4: no callback parameter in Pruv) and keeps the copied path for
+// `rq_take_copied`. `rq_take_*` move a host-made String out, like the hand's owned return.
+trusted rust fn rq_from_app_action() -> bool ! io
+  ensures true
+  = "::reqport_host::rq_from_app_action";
+trusted rust fn rq_read_external(si: i64, folder: str, thread: str, codex: bool, oc: bool, binary: str, temp_root: str) -> i64 ! io
+  ensures -9 <= result && result < 1099511627776
+  = "::reqport_host::rq_read_external";
+trusted rust fn rq_ext_title() -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_ext_title";
+trusted rust fn rq_ext_omitted() -> bool ! io
+  ensures true
+  = "::reqport_host::rq_ext_omitted";
+// last_plan: 0 None, 1 Text, 2 Object
+trusted rust fn rq_ext_plan() -> i64 ! io
+  ensures 0 <= result && result <= 2
+  = "::reqport_host::rq_ext_plan";
+trusted rust fn rq_ext_plan_text() -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_ext_plan_text";
+trusted rust fn rq_ext_prompt(k: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_ext_prompt";
+trusted rust fn rq_ext_reply(k: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_ext_reply";
+trusted rust fn rq_ext_has_created(k: i64) -> bool ! io
+  ensures true
+  = "::reqport_host::rq_ext_has_created";
+trusted rust fn rq_ext_created(k: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_ext_created";
+// `item.tools > 0.0` (f64, G6: no f64 in Pruv)
+trusted rust fn rq_ext_tools_pos(k: i64) -> bool ! io
+  ensures true
+  = "::reqport_host::rq_ext_tools_pos";
+trusted rust fn rq_ext_clipped(k: i64) -> bool ! io
+  ensures true
+  = "::reqport_host::rq_ext_clipped";
+trusted rust fn rq_grok_home_for(has_acct: bool, acct: str) -> i64 ! io
+  ensures result == 0 || result == -6
+  = "::reqport_host::rq_grok_home_for";
+trusted rust fn rq_copy_grok(si: i64, folder: str, thread: str) -> i64 ! io
+  ensures -9 <= result && result <= 0
+  = "::reqport_host::rq_copy_grok";
+trusted rust fn rq_take_copied() -> String ! alloc, io
+  ensures true
+  = "::reqport_host::rq_take_copied";
+trusted rust fn rq_rm(path: str) -> () ! io
+  ensures true
+  = "::reqport_host::rq_rm";
+trusted rust fn rq_now_iso() -> String ! alloc, io
+  ensures true
+  = "::reqport_host::rq_now_iso";
+trusted rust fn rq_uuid() -> String ! alloc, io
+  ensures true
+  = "::reqport_host::rq_uuid";
+// hand `model_for(engine, account, external.model.as_deref())`: the host passes the current external's model.
+trusted rust fn rq_model_for(engine: i64, has_acct: bool, acct: str) -> String ! alloc, io
+  ensures true
+  = "::reqport_host::rq_model_for";
+
+// hand `Turn` 196 without `completed_at` (Field<String>) and `imported_tools` (Option<f64>): the host copies those two
+// from external turn k when it stores the record (G6). hand `Seed` 225 flattened: origin and bound fields inline,
+// `turns` stays in the host (G6: no Vec of records in a host record), `last_plan` kind 0 None / 1 Text / 2 Object
+// after the empty-text filter (the host clones the plan value).
+trusted rust struct TurnRec { id: String, prompt: String, reply: String, created_at: String, engine: i64, tools: bool, clipped: bool } = "::reqport_host::TurnRec";
+trusted rust struct SeedRec { engine: i64, has_account: bool, account: String, model: String, folder: String, source: String, thread: String, same: bool, imported_at: String, omitted_before: bool, plan: i64, slot: String, bound_thread: String, has_last: bool, last_turn_id: String, fork: bool } = "::reqport_host::SeedRec";
+trusted rust fn rq_push_turn(k: i64, take t: TurnRec) -> () ! io
+  ensures true
+  = "::reqport_host::rq_push_turn";
+trusted rust fn rq_turn_id(k: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_turn_id";
+// hand `create_imported(seed)`: 0 (the host keeps the id), or -9 Other (the host keeps the message).
+// G8: `[i64]` is not a host record field type and has no move into `Vec<i64>`, so the title is a separate argument
+// (the host converts the UTF-16 units into the hand's Vec<u16> once, as before).
+trusted rust fn rq_create(take s: SeedRec, title: [i64]) -> i64 ! io
+  ensures result == 0 || result == -9
+  = "::reqport_host::rq_create";
+// Open results: Ok{session_id of session i of the current observation, existing: true}; Ok{the created id, false};
+// Fail::Cancel(the host's cancel reason).
+trusted rust fn rq_out_existing(i: i64) -> () ! io
+  ensures true
+  = "::reqport_host::rq_out_existing";
+trusted rust fn rq_out_created() -> () ! io
+  ensures true
+  = "::reqport_host::rq_out_created";
+trusted rust fn rq_fail_cancel() -> () ! io
+  ensures true
+  = "::reqport_host::rq_fail_cancel";
+
+// hand `Requests` 403
+struct Requests {
+  opening: HashSet<String>,
+}
+
+// hand `timed` 638 around the open read (external cancel): timer; when the cancel is already set the work is not run
+// (Abort); clear on both paths. The work is the closure body in hand `open_steps` (read_options with the binary,
+// then read_external). Returns the turn count or -code.
+fn timed_read(si: i64, engine: i64, folder: str, thread: str) -> i64 ! alloc, io
+  ensures -9 <= result
+{
+  let timer: i64 = rq_timer_start(20000);
+  let mut result: i64 = -8;
+  if !rq_cancelled() {
+    let mut o: ReadOpts = ReadOpts { codex: false, oc: false, binary: string_new(), temp_root: string_new() };
+    result = read_options(si, engine, true, inout o);
+    if result >= 0 {
+      result = rq_read_external(si, folder, thread, o.codex, o.oc, o.binary, o.temp_root);
+    }
+  }
+  rq_timer_clear(timer);
+  return result;
+}
+
+// hand `turns_of` 759 over the n turns of the current external: one uuid per turn, in order. The records go to the
+// host (G6); returns the hand's `last_turn_id` source: a clone of the last id ("" when there is none).
+fn turns_of(engine: i64, n: i64, now: str) -> String ! alloc, io
+{
+  let mut last: String = string_new();
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k
+    decreases n - k
+  {
+    let id: String = rq_uuid();
+    let p: ref str = rq_ext_prompt(k);
+    let prompt: String = string_from(p);
+    let r: ref str = rq_ext_reply(k);
+    let reply: String = string_from(r);
+    let mut created: String = string_new();
+    if rq_ext_has_created(k) {
+      let c: ref str = rq_ext_created(k);
+      created = string_from(c);
+    } else {
+      created = string_from(now);
+    }
+    let tools: bool = rq_ext_tools_pos(k);
+    let clipped: bool = rq_ext_clipped(k);
+    let t: TurnRec = TurnRec { id: move id, prompt: move prompt, reply: move reply, created_at: move created, engine: engine, tools: tools, clipped: clipped };
+    rq_push_turn(k, move t);
+    k = k + 1;
+  }
+  if n > 0 {
+    // hand `turns.last()` then `t.id.clone()`: a view of the stored record's id, copied once.
+    let lv: ref str = rq_turn_id(n - 1);
+    last = string_from(lv);
+  }
+  return move last;
+}
+
+// hand `copied: &mut Option<String>` in `open_body` / `open_steps` (path "" = None; every use filters the empty path).
+struct Copied {
+  path: String,
+}
+
+// hand `open_steps` 537 (`copied` "" = None; every use filters the empty path). Returns 1 Ok existing, 0 Ok created
+// (after the result effect), or -code.
+fn open_steps(si: i64, engine: i64, en: str, folder: str, thread: str, same: bool, has_acct: bool, acct: str, inout copied: Copied) -> i64 ! alloc, io
+  requires len(acct) <= 549755813888
+  ensures -9 <= result && result <= 1
+{
+  let n: i64 = timed_read(si, engine, folder, thread);
+  if n < 0 { return n; }
+  if engine == 2 {
+    let g: i64 = rq_grok_home_for(has_acct, acct);
+    if g < 0 { return g; }
+    let c: i64 = rq_copy_grok(si, folder, thread);
+    if c < 0 { return c; }
+    copied.path = rq_take_copied();
+  }
+  if rq_cancelled() { return -8; }
+  // Race re-check: same function, fresh list. Only our own copy is removed; no re-check after the rm.
+  let raced: i64 = bound_session_id(en, thread);
+  if raced >= 0 {
+    if len(copied.path) > 0 { rq_rm(copied.path); }
+    copied.path = string_new();
+    rq_out_existing(raced);
+    return 1;
+  }
+  // G7: a String place is not a `str` argument of a user fn (R-6d-3 covers trusted fns only), so `now` is a str
+  // and `imported_at` copies it once (the hand borrows `&now` for turns_of, then moves it).
+  let now: str = string_into_str(rq_now_iso());
+  let last: String = turns_of(engine, n, now);
+  let has_last: bool = len(last) > 0;
+  let bound_thread: String = string_from(thread);
+  let fork: bool = engine != 2 && !same;
+  let sv: ref str = rq_src_id(si);
+  let source: String = string_from(sv);
+  let origin_thread: String = string_from(thread);
+  let mut plan: i64 = rq_ext_plan();
+  if plan == 1 {
+    let pt: ref str = rq_ext_plan_text();
+    if len(pt) == 0 { plan = 0; }
+  }
+  let omitted: bool = rq_ext_omitted();
+  let tv: ref str = rq_ext_title();
+  let mut title: [i64] = alloc(0, 0);
+  if n > 0 {
+    let pv: ref str = rq_ext_prompt(0);
+    title = title_of(tv, true, pv, folder);
+  } else {
+    title = title_of(tv, false, "", folder);
+  }
+  let model: String = rq_model_for(engine, has_acct, acct);
+  let mut account: String = string_new();
+  let has_account: bool = has_acct && len(acct) > 0;
+  if has_account { account = string_from(acct); }
+  let slot: String = thread_slot(engine, acct);
+  let seed: SeedRec = SeedRec { engine: engine, has_account: has_account, account: move account, model: move model,
+    folder: string_from(folder), source: move source, thread: move origin_thread, same: same,
+    imported_at: string_from(now), omitted_before: omitted, plan: plan, slot: move slot, bound_thread: move bound_thread,
+    has_last: has_last, last_turn_id: move last, fork: fork };
+  let id: i64 = rq_create(move seed, title);
+  if id < 0 { return id; }
+  copied.path = string_new(); // createImported returned: the copy stays
+  rq_out_created();
+  return 0;
+}
+
+// hand `open_body` 518: on a failed step remove our copy, then the cancel reason wins over the error.
+fn open_body(si: i64, engine: i64, en: str, folder: str, thread: str, same: bool, has_acct: bool, acct: str) -> i64 ! alloc, io
+  requires len(acct) <= 549755813888
+  ensures -1 <= result && result <= 1
+{
+  let mut copied: Copied = Copied { path: string_new() };
+  let r: i64 = open_steps(si, engine, en, folder, thread, same, has_acct, acct, inout copied);
+  if r >= 0 { return r; }
+  if len(copied.path) > 0 { rq_rm(copied.path); }
+  if rq_cancelled() {
+    rq_fail_cancel();
+    return -1;
+  }
+  import_failure(0 - r);
+  return -1;
+}
+
+// hand `Requests::open` 482. Returns 1 Ok existing, 0 Ok created, -1 after the failure effect.
+fn open(inout r: Requests, source: str, folder: str, thread: str, same: bool, has_target: bool, target: str) -> i64 ! alloc, io
+  ensures -1 <= result && result <= 1
+{
+  // generated-Rust text length bounds (2^39 here, known difference like the 2^40 guard of every pub entry)
+  if len(thread) > 549755813888 || len(target) > 549755813888 || len(r.opening) >= 1099511627776 {
+    rq_fail_pass();
+    return -1;
+  }
+  let ns: i64 = rq_sources();
+  if ns < 0 {
+    rq_fail_pass();
+    return -1;
+  }
+  let si: i64 = source_of(ns, source);
+  if si < 0 {
+    source_unknown();
+    return -1;
+  }
+  let engine: i64 = rq_src_engine(si);
+  if !folder_of(folder) { return -1; }
+  let real: str = string_into_str(string_from(rq_folder()));
+  if same {
+    if engine == 2 || !rq_src_home(si) {
+      wire_fail("wireWork.engineImport.sameRefused", "원래 대화에 그대로 이어 쓰기는 기본 Claude·Codex·OpenCode·Qwen 에서만 돼.");
+      return -1;
+    }
+    if rq_from_app_action() {
+      wire_fail("wireWork.engineImport.sameByAi", "그대로 이어 쓰기는 사람이 확인해야 해서 AI 는 쓸 수 없어.");
+      return -1;
+    }
+  }
+  let kind: i64 = account_of(si, engine, has_target, target);
+  if kind < 0 { return -1; }
+  // hand `Option<String>` account: kind 1 copies the source account, kind 2 the target.
+  // (a `str` local: G7, a String is not a `str` argument of the user fn open_body)
+  let mut acct: str = "";
+  if kind == 1 {
+    let a: ref str = rq_src_acct(si);
+    acct = string_into_str(string_from(a));
+  } else if kind == 2 {
+    acct = string_into_str(string_from(target));
+  }
+  if len(acct) > 549755813888 {
+    rq_fail_pass();
+    return -1;
+  }
+  let en: str = engine_name(engine);
+  let known: i64 = bound_session_id(en, thread);
+  if known >= 0 {
+    rq_out_existing(known);
+    return 1;
+  }
+  let mut key: String = string_new();
+  key = string_push_str(move key, en);
+  key = string_push_str(move key, ":");
+  key = string_push_str(move key, thread);
+  if !set_insert::<String>(inout r.opening, key) {
+    wire_fail("wireWork.engineImport.busy", "같은 터미널 대화를 이미 여는 중이야.");
+    return -1;
+  }
+  // This call inserted the key: remove it on every exit below.
+  let result: i64 = open_body(si, engine, en, real, thread, same, kind != 0, acct);
+  let removed: bool = set_remove::<String>(inout r.opening, key);
+  return result;
+}
+
+// Test entry for the open gates (a host entry cannot carry the registry, so it lives for one call): a fresh
+// registry, optionally holding key `hold` first (the busy row); -2 when the registry did not return to that state.
+pub fn rq_open_req(source: str, folder: str, thread: str, same: bool, has_target: bool, target: str, held: bool, hold: str) -> i64 ! alloc, io
+{
+  let mut r: Requests = Requests { opening: set_new::<String>() };
+  if held {
+    let h: bool = set_insert::<String>(inout r.opening, hold);
+  }
+  let before: i64 = len(r.opening);
+  let result: i64 = open(inout r, source, folder, thread, same, has_target, target);
+  if len(r.opening) != before { return -2; }
+  return result;
 }
