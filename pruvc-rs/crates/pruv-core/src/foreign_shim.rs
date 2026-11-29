@@ -245,7 +245,7 @@ pub fn native_collection_only(prog: &Program, g4: Option<&crate::modules::G4>) -
             && std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
                 .any(|t| crate::llvmgen::host_vec_struct(&tt, t).is_some() || crate::llvmgen::host_enum(&tt,t).is_some() || crate::llvmgen::host_tuple(&tt,t).is_some()));
 
-    !prog.functions.iter().any(|f| f.foreign.is_some())
+    !prog.functions.iter().any(|f| f.trusted())
         && !prog.types.iter().any(|d| d.all_fields().iter().any(|field| is_collection(&field.ty)))
         && (record_entry || crate::llvmgen::recursive_vec_elements(prog).iter().any(|e| matches!(e.as_str(), "i64" | "bool" | "u8")))
         && collect(prog).is_ok_and(|(ops, handles, trusted, _)| ops.is_empty() && handles.is_empty() && trusted.is_empty())
@@ -318,7 +318,7 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
                             }
                         }
                     } else if let Some(tf) = fmap.get(c.name.as_str()) {
-                        if tf.foreign.is_some() {
+                        if tf.trusted() {
                             trusted.entry(c.name.clone()).or_insert(*tf);
                         }
                     }
@@ -1023,7 +1023,7 @@ pub fn build_shim(
         }
     }
     // The Rust backend emits reserve inline, so shim_helpers has no item for it.
-    let checked = !verified || foreign_checks == "all" || prog.functions.iter().any(|f| f.foreign.is_some());
+    let checked = !verified || foreign_checks == "all" || prog.functions.iter().any(|f| f.trusted());
     for (name, (_, low)) in cats.iter().filter(|(_, (op, _))| op == "vec_reserve").collect::<BTreeMap<_, _>>() {
         adapters.push(vec_reserve_adapter(name, low_at(low, 0)?, checked));
     }

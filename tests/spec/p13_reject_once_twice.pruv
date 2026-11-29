@@ -1,0 +1,6 @@
+// spec: R-6y-6 reject
+// P13: an FnOnce parameter called twice on one path.
+fn twice(e: FnOnce(i64) -> ()) -> () {
+  e(1);
+  e(2);
+}

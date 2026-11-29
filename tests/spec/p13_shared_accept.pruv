@@ -1,0 +1,27 @@
+// spec: R-6y-1 R-6y-2 R-6y-3 R-6y-5 R-6y-7 accept
+// P13: a closure literal that reads a local is a call argument at an `Fn` parameter; the callee sees its result
+// as arbitrary (no ensures), so it checks the range itself.
+fn sum_to(k: i64, f: Fn(i64) -> i64) -> i64
+  requires 0 <= k && k <= 10
+{
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < k
+    invariant 0 <= i && i <= k && 0 <= t && t <= i * 100
+    decreases k - i
+  {
+    let v: i64 = f(i);
+    if v >= 0 && v <= 100 { t = t + v; }
+    i = i + 1;
+  }
+  return t;
+}
+
+fn checksum() -> i64 {
+  let base: i64 = 7;
+  let s: i64 = sum_to(4, |x: i64| -> i64 {
+    if x >= 0 && x < 100 && base >= 0 && base < 100 { return x * 2 + base; }
+    return 0;
+  });
+  return s;
+}

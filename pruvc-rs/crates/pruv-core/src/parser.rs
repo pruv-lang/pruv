@@ -61,6 +61,8 @@ pub(crate) type ResolveShape<'a> = dyn Fn(&GType, i64, i64) -> R<GType> + 'a;
 pub(crate) fn parse_with_shapes(src: &str, tag: usize, shapes: Option<&ResolveShape>, loading: bool) -> R<ParsedFile> {
     let chars = normalized_chars(src);
     let mut p = Parser {
+        closure_param_type: false,
+        closures: Default::default(),
         shapes,
         positions: vec![],
         needs_shape: false,
@@ -95,6 +97,7 @@ pub(crate) fn parse_with_shapes(src: &str, tag: usize, shapes: Option<&ResolveSh
         p.alias_validate(alias_order.clone())?;
         let mut prog = p.program()?;
         prog.consts = consts;
+        prog.closures = std::mem::take(&mut p.closures);
         Ok(prog)
     })();
     let mut prog = match parsed {
@@ -476,6 +479,8 @@ fn is_upper(s: &str) -> bool {
 const SELF_TARGS: i64 = -2;
 
 struct Parser<'a> {
+    closure_param_type: bool,
+    closures: crate::closures::Closures,
     positions: Vec<AliasPosition>,
     shapes: Option<&'a ResolveShape<'a>>,
     needs_shape: bool,
@@ -682,6 +687,7 @@ impl Parser<'_> {
             }
             self.expect(":")?;
             let mut tt = self.peek(0).clone();
+            if self.closure_type_start() { return Err(crate::closures::position(tt.line,tt.col)); }
             if self.at("crate", 0) || self.at_alias(0) {
                 let g = self.type_g(false)?.0;
                 tt.val = self.shape(g, tt.line, tt.col)?.to_key();
@@ -810,6 +816,7 @@ impl Parser<'_> {
             self.fixed_ok = true;
             let (g, _) = self.type_g(false)?; // a refinement here is parse/refinement_position
             self.expect(";")?;
+            if crate::closures::closure_ty(&g.to_key()) { return Err(crate::closures::position(a.tok.line,a.tok.col)); }
             self.alias_busy.pop();
             self.alias_generic.pop();
             self.scope = saved;
@@ -2521,6 +2528,23 @@ impl Parser<'_> {
 
     /// The structured form of `type_r`.
     fn type_g(&mut self, allow: bool) -> R<(GType, Option<Refinement>)> {
+        if self.closure_type_start() {
+            let kind = self.next().val;
+            self.bump();
+            let mut params = Vec::new();
+            while !self.at(")",0) {
+                let mode_pos = self.closure_mode()?;
+                let ty = self.type_()?;
+                params.push(Param { name: format!("p{}",params.len()), ty, mode_pos, take:false, refine:None });
+                if !self.at(",",0) { break; }
+                self.bump();
+            }
+            self.expect(")")?;
+            let ret = self.closure_ret()?;
+            let key = format!("{kind}({})->{ret}",params.iter().map(|p| format!("{}{}",if p.mode_pos.is_some() {"inout "}else{""},p.ty)).collect::<Vec<_>>().join(","));
+            self.closures.signatures.insert(key.clone(), crate::closures::Signature {kind,params,ret});
+            return Ok((GType::new(&key,vec![]),None));
+        }
         let fixed_ok = std::mem::replace(&mut self.fixed_ok, false);
         if self.at_ident(crate::lexer::REF_IDENT, 0) && (self.at("[", 1) || self.at_ident("str", 1) || self.at_alias(1) || self.at("crate", 1)) {
             let rt = self.next();
@@ -2561,6 +2585,7 @@ impl Parser<'_> {
         }
         if self.at("[", 0) {
             let open = self.next();
+            if self.closure_type_start() { return Err(crate::closures::position(open.line, open.col)); }
             if self.at("[", 0) || self.at("(", 0) {
                 // P7-1: a nested or tuple element of a fixed-length array
                 let inner = self.peek(0).clone();
@@ -2687,7 +2712,7 @@ impl Parser<'_> {
                 }
             }
         }
-        if self.at("|", 0) {
+        if self.at("|", 0) && !(self.closure_param_type && (self.at("{", 1) || self.at("->", 1))) {
             if !allow {
                 return Err(self.ref_position(&self.peek(0).clone()));
             }
@@ -4090,7 +4115,52 @@ impl Parser<'_> {
         }
     }
 
+    fn closure_type_start(&self) -> bool {
+        matches!(self.peek(0).val.as_str(), "Fn" | "FnMut" | "FnOnce") && self.at("(", 1)
+    }
+
+    fn closure_mode(&mut self) -> R<Option<(i64,i64)>> {
+        let t = self.peek(0);
+        if t.val == "take" {
+            return Err(PruvError::new("type", t.line,t.col,"closure_param","a closure parameter cannot take ownership","use a read or inout parameter"));
+        }
+        Ok(if t.val == "inout" { let t=self.next(); Some((t.line,t.col)) } else { None })
+    }
+
+    fn closure_ret(&mut self) -> R<Type> {
+        if self.at("->",0) { self.bump(); self.type_() } else { Ok("unit".into()) }
+    }
+
     fn primary(&mut self) -> R<Expr> {
+        let offset = if matches!(self.peek(1).val.as_str(), "inout" | "take") { 2 } else { 1 };
+        let typed_literal = self.at("|", 0) && self.peek(offset).kind == Kind::Id && self.at(":", offset + 1);
+        let empty_literal = self.at("||", 0) && (self.at("{", 1) || self.at("->", 1));
+        if typed_literal || empty_literal {
+            let t = self.next();
+            let mut params = Vec::new();
+            if t.val == "|" {
+                loop {
+                    let prefix = self.closure_mode()?;
+                    let name = self.ident()?.val;
+                    self.expect(":")?;
+                    let mode_pos = self.closure_mode()?.or(prefix);
+                    self.closure_param_type = true;
+                    let ty = self.type_()?;
+                    self.closure_param_type = false;
+                    params.push(Param { name, mode_pos, ty, take: false, refine: None });
+                    if !self.at(",",0) {break}
+                    self.bump();
+                }
+                self.expect("|")?;
+            }
+            let ret = self.closure_ret()?;
+            let body = self.block()?;
+            let index = self.closures.literals.len();
+            self.closures.literals.push((params,ret,body));
+            return Ok(crate::closures::call(t.line,t.col,"@closure",vec![Expr::IntLit(IntLit {
+                line:t.line,col:t.col,value:index.to_string(),ty:None,kind:Default::default()
+            })]));
+        }
         if self.in_head && (self.at("(", 0) || self.at("[", 0)) {
             // P12c: a parenthesized or bracketed operand is delimited, so a struct literal inside it is not cut short
             let saved = std::mem::replace(&mut self.in_head, false);

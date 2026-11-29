@@ -1,0 +1,10 @@
+// P13: a false guard falls through, so an FnOnce call in a guard and in a later arm is two calls.
+fn pick(k: i64, e: FnOnce() -> bool) -> i64 {
+  match k {
+    _ if e() => { return 1; }
+    _ => {
+      if e() { return 2; }
+      return 3;
+    }
+  }
+}

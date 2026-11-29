@@ -61,7 +61,10 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P10 | B leftovers | last read inside a statement; whole-array place on LLVM; owned-field move out, `replace`/`swap`. P10 (2026-11-27): a copied-scalar store's operands are a liveness point before its write (G-B4-Q1, R-6g9-4); LLVM whole-array place bindings of a local or a buffer field (G-B5-R10, R-6g9-5); `return move d.f;` from an owned root and partial-move emission `d.f` for owned roots (G-B2-L1, R-6e-16); `replace`/`swap` on locals, fields and `inout` parameters (L-gaps 5, R-6g9-12); P6-8 remains (see P10 remaining) | G-B4-Q1, G-B5-R10, G-B2-L1 | medium |
 | P11 | Owned wrappers | `Option<owned>`, `Result<owned, E>` (types, proofs, layout, drop/move); recursive HashMap; limited generic recursion | V | high |
 | P12 | Host boundary | owned collections and typed state across the Rust host; LLVM allocator/ownership ABI design, then implementation per type family. Bundle plan: docs/P12_HOST_SPEC.md. Done: P12a (Rust narrow ints and `[u16]`, R-6p-6), P12b (Rust module tuples, consts, aliases, R-6p-7), P12c (Rust owned `Vec<T>`, `String`, `str` and `&mut State` at a host entry, R-6p-8), P12d (LLVM narrow ints and `[u16]` at a host entry, R-6p-9), P12e (LLVM value tuples at a host entry, R-6p-10), P12f (LLVM owned-buffer ABI v1: `pruv_owned_alloc_v1`/`pruv_owned_free_v1`/`pruv_owned_check_v1`, `pruv_owned_abi_version`, header `pruvc/pruv_owned.h`, `PruvOwned<T>` in `--rust-bindings`, R-6p-11; no user-type rejection lifted), P12g-1a (LLVM scalar `Vec<i64>`/`Vec<bool>` read/`take`/result at a root host entry on the P12f descriptor, native vector lowering, `for` over them, R-6p-12), P12g-1b (LLVM `String` read/`take`/result at a root host entry, native `u8` buffer lowering, UTF-8 check before `requires`, R-6p-13). Done: P12g-2a (`Vec<struct>`, R-6p-14); P12g-2b (state). Done: P12g-2 (owned enums, R-6p-16); Done: P12g (owned tuple components, R-6p-17); P12h (trusted integers, u16 slices, value tuples and owned result transfer, R-6p-18); Rust host text views (R-6p-19, LLVM deferred to P17b/c) | ABI, V4, D83 | high |
-| P13 | Closures | non-escaping closures: immutable capture, mutable capture, move/FnOnce (`edit_object` case); LG1 G4 design: callback argument of a trusted fn (section 9) | V, B | high |
+| P13 | Closures | non-escaping closures: immutable capture, mutable capture, move/FnOnce (`edit_object` case); LG1 G4 design: callback argument of a trusted fn (section 9). Done (2026-11-30, Rust back end, single file, SPEC 6y R-6y-1..8, design section 10): shared, mutable and move captures, `Fn`/`FnMut`/`FnOnce` parameters, FnOnce single use, borrows for the call, opaque proof model, G4 `FnMut` callback of a trusted fn. Remaining: P13-1, P13-2, P13-3 | V, B | high |
+| P13-1 | Closures on LLVM | lambda lifting with an environment pointer; LLVM rejects a closure today (`codegen/unsupported_type`, R-6y-7) | llvm_pending | medium |
+| P13-2 | Closure leftovers | closures in module mode; passing a closure parameter on; a closure bound by a local `let`; captures of `match`/`for` binders; facts of shared captures and of the body at the creation point (inline proof) | V | medium |
+| P13-3 | Closure body parity | hand Rust writes the closure body inline; generated code calls a lifted function from the closure (one extra call, usually inlined by rustc) | shape | low |
 | P14 | Traits | trait contracts and impl conformance (static dispatch only); `Eq`/`Ord` with proven laws | V, std | medium |
 | P15 | Iterators | slice/range iterators with `next`; `enumerate`/`zip`/`rev`; `map`/`filter`/`collect` (fused loops, allocation only in `collect`) | V, U | high |
 | P16 | Mutable traversal and collections | `iter_mut`/`split_at_mut`; `clone_from`/`retain`/`drain`; map `entry` | B, C, V, P31 | high |
@@ -307,6 +310,8 @@ Bundle LG1 (cap 2 hours) for REQ-PORT-2.
   the callback beyond its own contract, and every callback call is a call of the named Pruv fn (its `requires`
   must hold for any argument the host may pass, so the callback's `requires` must be `true` or a predicate the
   trusted fn's `requires` names). Mutable captures wait for P13. Not in LG1.
+  Done in P13 (R-6y-8, section 10.7): an `FnMut` parameter of a trusted fn, the argument a Pruv fn name or a
+  capture-free literal, the callback's `requires` must be `true`, Rust only.
 
 LG1-2 (done): G3 host records (R-6d-4, Rust); G1 narrow step (R-6g9-19, Rust); B5 LLVM `inout` String parameter or field as a trusted `str`
 argument does not reproduce at e8ef4ea4 (fixed with the LG1 A1 String-argument audit fix), now covered by a
@@ -316,9 +321,124 @@ boxed field (helper kept); deeper G2 contract tests (runtime both backends, two 
 LLVM unboxed-String-result `let` passes `{data, len}` for a String argument (was one `i64`); MI falls back to the
 helper when any field on the path is boxed; contract `set_contains` with a String key borrows `.as_str()`.
 
-LG1-3 (left): G1 owning-use split (static call results in fields, returns, collections) and G1 on LLVM; G4 after P13; HashSet on
+LG1-3 (left): G1 owning-use split (static call results in fields, returns, collections) and G1 on LLVM; G4 done in P13; HashSet on
 LLVM (P17b: the LLVM map lowering has no `String` keys; a set of `i64` could reuse the `i64`-key map, `String` keys wait for
 String-key maps on LLVM); MI on LLVM as a native in-place insert (P17c: today the handle helper already updates in
 place, so this is a code-size item, not a copy); host records on LLVM (needs a layout ABI with the Rust type);
 `HashSet` iteration and sets in trusted signatures. A B5 test with two `str` arguments from mixed `inout` fields (catches a swapped
 {data, len} order; audit B repro passed on both backends).
+
+Gap rows from REQ-PORT-2 (bench/l3/req, hand bench/l3/req/hand/req.rs) and SHAPE-DIFF-2 (per-function shape tables),
+added in P13 step 0, plus SHAPE-DIFF-3 new rows (SD3-7..13; its rows 1-6 are SD2-1..6). Each row: hand line, missing feature, bundle that should take it.
+
+| Row | Hand line | Missing feature | Bundle |
+|---|---|---|---|
+| G6 | req.rs 759 `turns_of`, 537 `open_steps` | f64 (`tools > 0` is decided by the host); `Vec` of host records; `Field` / `Option<Plan>` fields in host records (turns are pushed to the host one by one, `completed_at` / plan copied by the host) | f64: P18a; host record collections and optional fields: P12 (host records, R-6d-4 follow-up) |
+| G7 | req.rs 537 `open_steps`, 482 `open` | a `String` place as a `str` argument of a user fn (R-6d-3 covers trusted fns only): `now` kept as `str` and copied once for `imported_at`, the account kept as a `str` local | P10 (borrow of an owned place as a read view; same rule as R-6d-3 for Pruv callees) |
+| G8 | req.rs 537 `open_steps` | `[i64]` as a host record field, and moving an `[i64]` into a `Vec<i64>`: the title is a separate `[i64]` argument of `rq_create`, the host converts it (+1 alloc) | P12 (host record fields) and P11 (owned move `[T]` -> `Vec<T>`) |
+| SD2-1 | claude/handrust/src/lib.rs 41 `one_line` | hand pushes `chars()` scalars; Pruv finds the next char boundary (`text.pruv` 150 `char_step`, 176) and `push_str`s a borrowed span | P15 (`chars()` iterator) with P7-5 (`char` push) |
+| SD2-2 | claude/handrust/src/lib.rs 645 `Collector` | `begun`/`used` are `i64` where hand has `usize`, so generated arithmetic is `checked_add`/`checked_sub` (`turns.pruv` 23 `Collector::new`) | P3 (usize fields and arithmetic in the bench rewrite; the language has `usize` since P3, decide whether the bench row adopts it) |
+| SD2-3 | lib shared ops (bench/l3/lib) | out-of-range arithmetic checks, division domain checks and the `2^40` push/reserve/append limit stay in the generated runtime where hand Rust has none | decide (proof-side: range obligations proven at call sites would remove them; the `2^40` cap is TIDY_SPEC §4.2-3) |
+| SD2-4 | opencode/hand/opencode.rs 264 `civil` | `pruv_div` needs a non-negative dividend; hand uses Euclidean division on negatives (Pruv shifts the date by 2000 years) | decide (Euclidean `div_euclid`/`rem_euclid` builtins, small; P10 or a std bundle) |
+| SD2-5 | opencode/hand/opencode.rs 277 `format_iso`, 283 `format_ext` | hand uses `format!`; Pruv writes by index/push | P17 (typed formatting builder) |
+| SD2-6 | opencode/hand/opencode.rs 900 `finish(c: Collector)` | `take` of a plain struct parameter is rejected (`take is only for array, collection or aggregate parameters`); kept as `finish(inout c)` draining into an owned vector | P10 (owned-struct `take` parameter, with P6-8 per-type struct ownership) |
+| SD3-7 | budget M12-11 (depends on M12-07) | the lane-wide `[u16]` key form needs `HashMap<[u16], i64>`: `parse/small_int_unsupported` "[: non-i64 integer and [u16] type arguments require P11" (`[u16]` parameters and views compile) | P11 (`[u16]` type arguments) |
+| SD3-8 | codex `finish` prompt/reply replay (4.3f-F remainder) | hand keeps owned strings and the clipped flag per turn; the lane keeps offsets in `ht: [i64]` and a held byte arena `hb` across pages with no contract for offset bounds or UTF-8 validity; dropping the re-check gives `index_oob` (`held_prompt`) and `utf8_invalid` (`held_text`) | decide (a typed held-turn record across pages, P12, or a contract on the arena; not a workaround) |
+| SD3-9 | jstr J1 `units` iterator | hand keeps a pending low surrogate `Option<u16>` and yields `Option<u16>`; both rejected: `parse/small_int_unsupported` "u16: ... require P11" (a borrowed cursor struct compiles; free decode helpers stay) | P11 (`u16` type arguments) |
+| SD3-10 | access A3 non-ASCII key | hand compares against `text.encode_utf16()` without a buffer; Pruv has no UTF-16 encoder iterator (`type/unknown_fn` "encode_utf16"), builds one `[u16]` key buffer | P15 (iterators; `encode_utf16` with `chars()`) |
+| SD3-11 | time Qwen `format_iso`/`put_digits` | the Grok caller assigns the shared function's result to `[u8]`: `type/fixed_array_operation` "a fixed-length array [u8; 24] is lent as [u8] only as a read argument of a Pruv function call" | P10 (lending a fixed array as `[u8]` beyond read arguments) |
+| SD3-12 | time shared `Iso` return type | `copy_range` into `[u8; 24]` gives `type/type_mismatch` "expected [i64], [u8] or [u16], found [u8; 24]"; `String` in the enum gives `type/foreign_owned_type` "String cannot be a type argument" | P10 (fixed array `copy_range`) and P11 (owned `String` type arguments) |
+| SD3-13 | OpenCode feed/export `Result<Option<String>,()>` | same `type/foreign_owned_type`; `str` gives `type/type_argument` "str is not a valid type argument" | P11 (owned `String` type arguments) |
+
+## 10. P13 closures (design, 2026-11-30)
+
+Smallest design that covers the two hand cases: `edit_object(&mut self, key, edit: impl FnOnce(&mut Self))`
+(bench/l3/budget/m12_test/hand_life.rs 134, call sites 542 and 687) and the trusted callback
+`verify: &mut dyn FnMut(&mut Self, &str) -> Result<(), ImportError>` (bench/l3/req/hand/req.rs 388, G4 in section 9).
+Escaping closures, closure values in locals of other types, `dyn` and generic `F: FnMut` bounds stay deferred (section 3).
+
+### 10.1 Syntax (one way)
+
+- Closure literal: `|p1: T1, inout p2: T2| -> R { body }`. Every parameter has a type; parameter modes are read (default)
+  and `inout` (`take` is `type/closure_param`). `-> R` is omitted only for unit. The body is a block with the function-body
+  rules; `return e;` leaves the closure, as in Rust. No `move` keyword: the capture kind follows from the body (10.2).
+- Callee parameter type: `Fn(T1, inout T2) -> R`, `FnMut(..) -> R`, `FnOnce(..) -> R` (`-> R` omitted for unit). The
+  parameter itself is always a read parameter (`inout f: FnMut(..)` and `take f: ..` are `type/closure_param`). It is called
+  as `f(a, inout b)`; any other use of `f` (a read, `move f`, a field, a contract) is `type/closure_position`, except passing
+  it on as the whole argument for a closure parameter of a call (10.4).
+- A closure kind is written in a Pruv `fn` parameter list or (G4) a `trusted rust fn` parameter list only; anywhere else
+  (a `let` type, a field, a result, a type argument, a `pub` host entry signature) it is `type/closure_position`.
+
+### 10.2 Captures
+
+A closure body may read any local or parameter of the enclosing function that is in scope at the literal (not `result`,
+not `old(..)`). Each captured name gets one kind, from its uses in the body:
+
+| Use in the body | Capture | Closure is at most |
+|---|---|---|
+| only reads (scalars, `str`/array reads, read arguments) | shared | `Fn` |
+| assigned, passed as `inout`, a mutating builtin on it | mutable (the name must be `let mut` or an `inout` parameter) | `FnMut` |
+| `move x` (owned) | move | `FnOnce` |
+
+A closure literal is accepted for a parameter of kind K when its strongest capture allows K (`Fn` < `FnMut` < `FnOnce`;
+a `Fn` parameter rejects a mutating closure with `type/closure_kind`). A capture of a name declared inside an outer
+closure is not supported (nested closures capture only the enclosing function's names; `type/closure_position`).
+
+### 10.3 Non-escaping rule
+
+A closure literal may appear only as a whole argument of a call whose parameter at that position is a closure kind
+(`type/closure_position` everywhere else: a `let` initializer, a return, a field, a collection, an operand, a contract).
+A closure parameter can only be called (passing it on whole is P13-2). So a closure never outlives the call it is passed to, and
+there is no closure value to store, return or put in a collection. (A local `let f = |..| ..;` called in the same function
+is the next step, P13-2; it needs the borrow of the captures to last until the local's last call.)
+
+### 10.4 Borrows during the call
+
+The captures are borrowed for the whole call that takes the closure, like extra arguments of that call: a mutable capture
+is an `inout` argument, a shared capture a read argument, a move capture a `move` argument. So the existing argument
+rules give the conflicts: a mutable capture passed again in the same call (as `inout`, read or captured by another
+closure argument) is `type/inout_alias`; a moved capture is dead after the call. No other access exists while the closure
+lives, because the closure lives only during the call. A moved argument (`move x`) of the same call that names a shared
+capture is also `type/inout_alias`. Passing a closure parameter `f` on to a call `g(.., f)` is P13-2 (planned rule: the
+receiving kind must accept it, `Fn` -> any, `FnMut` -> `FnMut`/`FnOnce`, `FnOnce` -> `FnOnce`, which consumes `f`).
+
+### 10.5 Proof model
+
+- Callee: a call `f(a, inout b)` of a closure parameter is an opaque call with contract `requires true` and no `ensures`:
+  the result is any value of `R`, every `inout` argument any value of its type (type invariants kept), every other local
+  unchanged. A callee contract that assumes more about the closure fails to verify. The callee is verified once, for every
+  closure.
+- `FnOnce`: the callee may call `f` at most once on every path (a second call, or a call inside a loop, is
+  `type/closure_once`; a `match` guard's calls also count on every later arm, since a false guard falls through). `FnMut` and `Fn` may be called any number of times.
+- Closure body: verified as its own function (lifted, 10.6) whose parameters are the closure parameters and the captures
+  (shared capture = read parameter, mutable capture = `inout` parameter, move capture = `take` parameter), with
+  `requires true`: no fact of the creation point is assumed. (Facts of shared captures at the creation point would be sound,
+  since nothing writes them while the closure lives; that strengthening is P13-2.)
+- Caller: after the call, every mutable capture is any value of its type (the closure may have run 0..n times); shared
+  captures keep their facts; move captures are dead. The callee's own `ensures` are assumed as for every call.
+- Effects: the effects of the closure body must be a subset of the callee's declared effects (`effect/missing_effect`),
+  because the callee runs the body under its own effects.
+
+### 10.6 Lowering and code generation
+
+- Before checking, each closure literal is lifted to a private function `pruv_cl<N>_<fn>` (N counts literals per
+  program) with the parameters of 10.5 in the order: closure parameters, then captures in name order. The call
+  argument becomes a reserved closure argument that names the lifted function and its capture list; the checker and the
+  verifier see only functions and arguments.
+- Rust: real closures. The callee parameter prints as `f: impl Fn(T1, &mut T2) -> R` (`mut f: impl FnMut(..)`,
+  `f: impl FnOnce(..)`; parameter types are the Rust types of user function parameters of the matching Pruv modes, so a
+  read `i64` stays `i64` and a read record is `&T`), a call `f(a, &mut b)`, and the argument
+  `|p1: T1, p2: &mut T2| pruv_cl3_f(p1, p2, cap, &mut cap2)` (a real closure whose body calls the lifted function;
+  hand Rust writes the body inline, recorded as parity row P13-3).
+- LLVM: rejected with `codegen/unsupported_type` ("a closure (P13) needs the Rust backend"); lambda lifting with an
+  environment pointer is row P13-1 (llvm_pending).
+
+### 10.7 G4: callback argument of a trusted fn
+
+A `trusted rust fn` may take one or more parameters of kind `FnMut(..) -> R` whose parameter types are trusted parameter types
+(R-6d, R-6p-18) plus `inout` of a host record (R-6d-4), and whose result is a trusted result type. The argument is the name
+of a Pruv function (no captures) or a closure literal without captures (`type/closure_capture` otherwise). The callback's
+`requires` must be `true` (`type/callback_contract`), since the host may call it with any arguments any number of times;
+the trusted fn's `ensures` cannot name the callback (it is not a value), so they assume nothing about its results. The
+callback's effects must be among the trusted fn's declared effects. Rust passes `&mut |s: &mut S, t: &str| f(s, t)` to the
+host's `&mut dyn FnMut(&mut S, &str) -> R` parameter. LLVM: rejected like 10.6.

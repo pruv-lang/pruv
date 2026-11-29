@@ -731,11 +731,11 @@ pub(crate) fn host_view(f: &Function) -> bool {
     f.foreign.is_some() && f.borrowed_result && f.ret == "str"
 }
 
-fn allowed_result(t: &GType) -> bool {
+pub(crate) fn allowed_result(t: &GType) -> bool {
     trusted_value(&t.to_key()) || *t == GType::unit() || scalar_opt(t) || owned_result(t)
 }
 
-fn allowed_param(t: &GType) -> bool {
+pub(crate) fn allowed_param(t: &GType) -> bool {
     trusted_value(&t.to_key())
         || t.to_key() == "array_u16"
         || *t == GType::array()
@@ -764,7 +764,8 @@ fn path_ok(path: &str) -> bool {
 /// signature (foreign_signature), then path (foreign_path) of a trusted rust fn
 /// hosts: the names of the program's `trusted rust struct` records (R-6d-4); a parameter of such a type is passed
 /// as `&T` (or by value with `take`).
-pub fn check_foreign_decl(f: &Function, externs: &[String], hosts: &std::collections::HashSet<String>) -> Res<()> {
+pub fn check_foreign_decl(f: &Function, externs: &[String], hosts: &std::collections::HashSet<String>, callback: bool) -> Res<()> {
+    if !f.trusted() { return Ok(()); }
     let (fl, fc) = (f.line, f.col);
     if !f.tparams.is_empty() {
         return Err(err(
@@ -787,7 +788,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], hosts: &std::collect
     }
     for prm in &f.params {
         let pt = GType::from_key(&prm.ty);
-        if let Some((ml, mc)) = prm.mode_pos {
+        if let Some((ml, mc)) = prm.mode_pos.filter(|_| !callback || !hosts.contains(&pt.name)) {
             // G5 A0: rejected whether or not the declaration is ever called; points at the `inout` token
             return Err(err(
                 ml,
@@ -2226,7 +2227,7 @@ pub fn first_g6_use(prog: &Program) -> Option<(i64, i64, String)> {
         }
     }
     for f in &prog.functions {
-        if f.foreign.is_some() {
+        if f.trusted() {
             return Some((f.line, f.col, format!("trusted rust fn {}", f.name)));
         }
         for p in &f.params {

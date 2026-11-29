@@ -748,7 +748,23 @@ fn load_source_full(
     let mut fn_meta: Vec<ItemMeta> = Vec::new();
     let mut ty_meta: Vec<ItemMeta> = Vec::new();
     for (mi, pf) in parsed.into_iter().enumerate() {
-        let crate::parser::ParsedFile { prog: pp, items, fn_pub, ty_pub, .. } = pf;
+        let crate::parser::ParsedFile { prog: mut pp, mut items, mut fn_pub, ty_pub, .. } = pf;
+        if pp.closures.present() {
+            if modules.len() != 1 {
+                return Err(LoadError::Lang(PruvError::new("type", tagged_line(1, mi + 1), 1,
+                    "closure_position", "closures in module mode are P13-2", "use a single-file program")));
+            }
+            for (i,f) in pp.functions.iter().enumerate(){
+                if fn_pub[i] && f.params.iter().any(|p|pp.closures.signatures.contains_key(&p.ty)){
+                    return Err(LoadError::Lang(crate::closures::position(f.line,f.col)))
+                }
+            }
+            let start=pp.functions.len();
+            crate::methods::resolve(&mut pp).map_err(LoadError::Lang)?;
+            crate::closures::lower(&mut pp).map_err(LoadError::Lang)?;
+            for i in start..pp.functions.len(){items.push(Item::Fn(i)); fn_pub.push(false);}
+            prog.closures=pp.closures;
+        }
         // P9b-2: impl blocks and their functions by identity (`crate::m::Owner`, `crate::m::Owner__name`)
         let (mpath, mpkg) = (modules[mi].path.clone(), modules[mi].pkg.clone());
         modules[mi].aliases = pp.aliases;

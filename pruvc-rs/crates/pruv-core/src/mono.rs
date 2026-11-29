@@ -1149,6 +1149,7 @@ impl<'a> Mono<'a> {
             }
         }
         let program = Program {
+            closures: prog.closures.concrete(&self.rfns, &functions),
             functions,
             types: keyed.into_iter().map(|(_, d, _)| d).collect(),
             refined: prog.refined,

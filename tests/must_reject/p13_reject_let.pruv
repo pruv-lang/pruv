@@ -1,0 +1,5 @@
+// P13: a closure stored in a local escapes the call (P13-2 keeps local closures out).
+fn run() -> i64 {
+  let g: i64 = |x: i64| -> i64 { return x; };
+  return 0;
+}

@@ -1,0 +1,9 @@
+// P13: a slice for binder is not capturable (P13-2).
+fn apply(f: Fn(i64) -> i64) -> i64 { return f(1); }
+fn sum(v: Vec<i64>) -> i64 {
+  let mut s: i64 = 0;
+  for x in v {
+    s = apply(|a: i64| -> i64 { return x; });
+  }
+  return s;
+}

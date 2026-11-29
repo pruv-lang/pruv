@@ -1,0 +1,4 @@
+// P13 G4: a closure passed to a trusted fn has no captures.
+trusted rust struct St { n: i64 } = "::p13_host::St";
+trusted rust fn visit(inout s: St, k: i64, f: FnMut(inout St, i64) -> i64) -> i64 requires 0 <= k && k <= 10 ensures true = "::p13_host::visit";
+pub fn run() -> i64 { let m: i64 = 2; let mut s: St = St { n: 0 }; let c: i64 = visit(inout s, 3, |t: inout St, i: i64| -> i64 { return m; }); return 0; }

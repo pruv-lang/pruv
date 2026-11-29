@@ -1,0 +1,7 @@
+// P13: recursion through a closure body has no measured call (P13-2).
+fn g(f: Fn(i64) -> ()) -> () { f(1); }
+fn run(n: i64) -> i64 {
+  g(|x: i64| { let r: i64 = run(x); });
+  return 0;
+}
+pub fn main() -> () ! io { print(run(1)); }

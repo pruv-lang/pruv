@@ -1,0 +1,7 @@
+// P13: a closure that assigns a capture is not an `Fn`.
+fn apply(f: Fn(i64) -> i64) -> i64 { return f(1); }
+fn run() -> i64 {
+  let mut c: i64 = 0;
+  let r: i64 = apply(|x: i64| -> i64 { c = 1; return 0; });
+  return r;
+}

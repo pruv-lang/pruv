@@ -1,0 +1,7 @@
+// spec: R-6y-1 reject
+// P13: a closure parameter is read or inout, never take.
+fn each(f: FnMut(i64) -> ()) -> () { f(1); }
+fn run() -> i64 {
+  each(|take x: i64| { });
+  return 0;
+}

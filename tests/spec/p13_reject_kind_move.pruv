@@ -1,0 +1,8 @@
+// spec: R-6y-2 reject
+// P13: a closure that moves a capture is only an `FnOnce`.
+fn each(f: FnMut(i64) -> ()) -> () { f(1); }
+fn run() -> i64 ! alloc {
+  let v: Vec<i64> = vec_new::<i64>();
+  each(|x: i64| { let w: Vec<i64> = move v; });
+  return 0;
+}

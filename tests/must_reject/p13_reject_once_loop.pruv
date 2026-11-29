@@ -1,0 +1,10 @@
+// P13: an FnOnce parameter called in a loop.
+fn many(k: i64, e: FnOnce(i64) -> ()) -> ()
+  requires 0 <= k && k <= 3
+{
+  let mut i: i64 = 0;
+  while i < k invariant 0 <= i && i <= k decreases k - i {
+    e(i);
+    i = i + 1;
+  }
+}

@@ -1,0 +1,7 @@
+// spec: R-6y-5 reject
+// P13: a closure body effect must be one of the callee's effects.
+fn each(f: FnMut(i64) -> ()) -> () { f(1); }
+fn run() -> i64 ! alloc {
+  each(|x: i64| { let w: Vec<i64> = vec_new::<i64>(); });
+  return 0;
+}

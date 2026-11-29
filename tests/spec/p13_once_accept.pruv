@@ -1,0 +1,26 @@
+// spec: R-6y-2 R-6y-6 accept
+// P13: the hand `edit_object` shape: an `FnOnce(inout Obj)` parameter called once on each path (the first call
+// is followed by `return`); the closure moves a captured vector and edits its inout parameter.
+struct Obj { used: i64, cap: i64 }
+
+fn edit(inout o: Obj, pick: bool, e: FnOnce(inout Obj) -> ()) -> () {
+  if pick {
+    e(inout o);
+    return;
+  }
+  e(inout o);
+}
+
+fn checksum() -> i64 ! alloc {
+  let mut o: Obj = Obj { used: 1, cap: 9 };
+  let add: i64 = 4;
+  let v: Vec<i64> = vec_new::<i64>();
+  edit(inout o, true, |p: inout Obj| {
+    let w: Vec<i64> = move v;
+    p.cap = len(w);
+    if p.used >= 0 && p.used < 1000 && add >= 0 && add < 100 { p.used = p.used + add; }
+  });
+  let mut r: i64 = 0;
+  if o.used >= 0 && o.used < 1000 && o.cap >= 0 && o.cap < 1000 { r = o.used * 10 + o.cap; }
+  return r;
+}

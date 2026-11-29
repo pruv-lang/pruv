@@ -1,0 +1,8 @@
+// spec: R-6y-5 reject
+// P13: the callee sees a closure call result as arbitrary, so an ensures that needs more than the closure's
+// (empty) contract is not proved.
+fn first(f: Fn(i64) -> i64) -> i64
+  ensures result >= 0
+{
+  return f(1);
+}

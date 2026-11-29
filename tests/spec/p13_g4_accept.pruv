@@ -1,0 +1,24 @@
+// spec: R-6y-8 accept
+// P13 G4: a trusted rust fn takes an `FnMut` callback; the argument is a Pruv fn name or a closure without
+// captures, and Rust passes `&mut |s, i| ..`.
+trusted rust struct St { n: i64 } = "::p13_host::St";
+
+trusted rust fn visit(inout s: St, k: i64, f: FnMut(inout St, i64) -> i64) -> i64
+  requires 0 <= k && k <= 10
+  ensures true
+  = "::p13_host::visit";
+
+fn step(inout s: St, i: i64) -> i64 {
+  if s.n >= 0 && s.n < 1000 && i >= 0 && i < 100 { s.n = s.n + i; }
+  return 1;
+}
+
+pub fn run(k: i64) -> i64
+  requires 0 <= k && k <= 10
+{
+  let mut s: St = St { n: 0 };
+  let c: i64 = visit(inout s, k, step);
+  let d: i64 = visit(inout s, k, |t: inout St, i: i64| -> i64 { return 2; });
+  if c >= 0 && c < 100 && d >= 0 && d < 100 && s.n >= 0 && s.n < 100 { return s.n * 100 + c * 10 + d; }
+  return -1;
+}

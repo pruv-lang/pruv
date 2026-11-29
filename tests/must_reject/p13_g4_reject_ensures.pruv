@@ -1,0 +1,3 @@
+// P13 G4: a trusted ensures cannot name the callback (it may not assume callback results).
+trusted rust struct St { n: i64 } = "::p13_host::St";
+trusted rust fn visit(inout s: St, k: i64, f: FnMut(inout St, i64) -> i64) -> i64 requires 0 <= k && k <= 10 ensures result == f(inout s, 0) = "::p13_host::visit";
