@@ -522,6 +522,24 @@ pub enum AbiTarget {
     WinX64,
 }
 
+/// All supported targets use 64-bit pointers and natural integer alignment.
+pub(crate) fn owned_layout(ty: &str, tt: &TypeTable) -> (usize, usize) {
+    let Some(record) = crate::llvmgen::host_vec_struct(tt, ty) else {
+        return if ty == "vec<i64>" { (8, 8) } else { (1, 1) };
+    };
+    let (mut offset, mut align) = (0usize, 1usize);
+    for f in &record.fields {
+        let (n, a) = match f.ty.as_str() {
+            "string" | "array_u8" => (24, 8),
+            "bool" => (1, 1),
+            t => { let n = crate::intwidth::of(t).unwrap().bits as usize / 8; (n, n) }
+        };
+        offset = offset.next_multiple_of(a) + n;
+        align = align.max(a);
+    }
+    (offset.next_multiple_of(align), align)
+}
+
 pub fn abi_of(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mod) -> R<String> {
     abi_of_target(f, tt, target, m, "entry")
 }
@@ -549,12 +567,84 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut descriptors = Vec::new();
     for p in &f.params {
         let q = mangle(&p.name);
-        if crate::gtype::key_is_owned_descriptor(&p.ty) {
-            let size = if p.ty == "vec<i64>" { 8 } else { 1 };
-            descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {size})"));
+        if crate::llvmgen::host_descriptor(tt, &p.ty) {
+            let record = crate::llvmgen::host_vec_struct(tt, &p.ty);
+            let (size, align) = owned_layout(&p.ty, tt);
+            descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"));
             ext.push(format!("ptr %a.{q}"));
             args.push(format!("ptr %a.{q}"));
-            if size == 1 {
+            if let Some(s) = record {
+                if s.fields.iter().any(|f| matches!(f.ty.as_str(), "bool" | "string" | "array_u8")) {
+                    let t = lty(&s.name);
+                    // inout regions an element's String/[u8] buffer must not overlap (the outer buffer is in the
+                    // straight-line overlap list below); checked per element after that field's descriptor check
+                    let mut inouts: Vec<(String, String, usize)> = Vec::new();
+                    for o in f.params.iter().filter(|o| o.mode_pos.is_some()) {
+                        let oq = mangle(&o.name);
+                        if is_array_name(&o.ty) || o.ty == "str" {
+                            let eb = if o.ty == "array_u8" || o.ty == "array_bool" || o.ty == "str" { 1 } else if o.ty == "array_u16" { 2 } else { 8 };
+                            inouts.push((format!("%a.{oq}.a"), format!("%a.{oq}.n"), eb));
+                        } else if is_agg(&o.ty) && !crate::llvmgen::host_descriptor(tt, &o.ty) {
+                            inouts.push((format!("%a.{oq}"), (words(tt, &o.ty)? * 8).to_string(), 1));
+                        }
+                    }
+                    let ov_msgs = if inouts.is_empty() {
+                        None
+                    } else {
+                        let disp = m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
+                        let msg_fn = m.string(&disp);
+                        let msg = m.string("inout argument overlaps another argument");
+                        m.overlap = true;
+                        Some((msg_fn, msg))
+                    };
+                    let latch = if ov_msgs.is_some() { "latch" } else { "item" };
+                    pre.extend([
+                        format!("%d.{q} = load ptr, ptr %a.{q}"),
+                        format!("%np.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 1"),
+                        format!("%n.{q} = load i64, ptr %np.{q}"),
+                        format!("br label %scan.start.{q}"), format!("scan.start.{q}:"),
+                        format!("br label %scan.{q}"), format!("scan.{q}:"),
+                        format!("%i.{q} = phi i64 [ 0, %scan.start.{q} ], [ %next.{q}, %{latch}.{q} ]"),
+                        format!("%end.{q} = icmp eq i64 %i.{q}, %n.{q}"),
+                        format!("br i1 %end.{q}, label %done.{q}, label %item.{q}"), format!("item.{q}:"),
+                    ]);
+                    for (i, field) in s.fields.iter().enumerate() {
+                        if !matches!(field.ty.as_str(), "bool" | "string" | "array_u8") { continue; }
+                        let ptr = format!("%field.{q}.{i}");
+                        pre.push(format!("{ptr} = getelementptr {t}, ptr %d.{q}, i64 %i.{q}, i32 {i}"));
+                        if field.ty == "bool" {
+                            pre.push(format!("call void @pruv_check_bool(ptr {ptr}, i64 1)"));
+                        } else {
+                            pre.push(format!("call void @pruv_owned_check_v1(ptr {ptr}, i64 1, i64 1)"));
+                            if field.ty == "string" {
+                                pre.push(format!("{ptr}.v = load {{ ptr, i64, i64 }}, ptr {ptr}"));
+                                pre.push(format!("{ptr}.d = extractvalue {{ ptr, i64, i64 }} {ptr}.v, 0"));
+                                pre.push(format!("{ptr}.n = extractvalue {{ ptr, i64, i64 }} {ptr}.v, 1"));
+                                pre.push(format!("call void @pruv_check_utf8(ptr {ptr}.d, i64 {ptr}.n)"));
+                            }
+                            if let Some((msg_fn, msg)) = &ov_msgs {
+                                pre.push(format!("{ptr}.ov = load {{ ptr, i64, i64 }}, ptr {ptr}"));
+                                pre.push(format!("{ptr}.od = extractvalue {{ ptr, i64, i64 }} {ptr}.ov, 0"));
+                                pre.push(format!("{ptr}.oc = extractvalue {{ ptr, i64, i64 }} {ptr}.ov, 2"));
+                                for (k, (a, l, eb)) in inouts.iter().enumerate() {
+                                    let lb = format!("ovf.{q}.{i}.{k}");
+                                    pre.push(format!("%{lb} = call i1 @pruv_overlap(ptr {ptr}.od, i64 {ptr}.oc, i64 1, ptr {a}, i64 {l}, i64 {eb})"));
+                                    pre.push(format!("br i1 %{lb}, label %{lb}.bad, label %{lb}.ok"));
+                                    pre.push(format!("{lb}.bad:"));
+                                    pre.push(format!("call void @pruv_panic_requires(ptr {msg_fn}, ptr {msg})"));
+                                    pre.push("unreachable".into());
+                                    pre.push(format!("{lb}.ok:"));
+                                }
+                            }
+                        }
+                    }
+                    if ov_msgs.is_some() {
+                        // the overlap branches split the element block: the back edge comes from a latch block
+                        pre.extend([format!("br label %latch.{q}"), format!("latch.{q}:")]);
+                    }
+                    pre.extend([format!("%next.{q} = add i64 %i.{q}, 1"), format!("br label %scan.{q}"), format!("done.{q}:")]);
+                }
+            } else if size == 1 {
                 pre.push(format!("%v.{q} = load {{ ptr, i64, i64 }}, ptr %a.{q}"));
                 pre.push(format!("%d.{q} = extractvalue {{ ptr, i64, i64 }} %v.{q}, 0"));
                 pre.push(format!("%n.{q} = extractvalue {{ ptr, i64, i64 }} %v.{q}, 1"));
@@ -611,21 +701,21 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             if is_array_name(&p.ty) || p.ty == "str" {
                 let eb = if p.ty == "array_u8" || p.ty == "array_bool" || p.ty == "str" { 1 } else if p.ty == "array_u16" { 2 } else { 8 };
                 ptrs.push((format!("%a.{}.a", q), format!("%a.{}.n", q), eb, io));
-            } else if crate::gtype::key_is_owned_descriptor(&p.ty) && crate::llvmgen::has_inout(f) {
+            } else if crate::llvmgen::host_descriptor(tt, &p.ty) && crate::llvmgen::has_inout(f) {
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
-                let sz = if p.ty == "vec<i64>" { 8 } else { 1 };
+                let sz = owned_layout(&p.ty, tt).0;
                 body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
                 body.push(format!("  %cap.ptr.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
                 body.push(format!("  %cap.{q} = load i64, ptr %cap.ptr.{q}"));
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), sz, false));
-            } else if is_agg(&p.ty) && !crate::gtype::key_is_owned_descriptor(&p.ty) {
+            } else if is_agg(&p.ty) && !crate::llvmgen::host_descriptor(tt, &p.ty) {
                 ptrs.push((format!("%a.{}", q), (words(tt, &p.ty)? * 8).to_string(), 1, io));
             }
         }
         if crate::llvmgen::has_inout(f) {
             if is_array_name(rt) || rt == "str" {
                 ptrs.push(("%out".to_string(), "16".to_string(), 1, false));
-            } else if crate::gtype::key_is_owned_descriptor(rt) {
+            } else if crate::llvmgen::host_descriptor(tt, rt) {
                 ptrs.push(("%out".into(), "24".into(), 1, false));
             } else if is_agg(rt) {
                 ptrs.push(("%out".to_string(), (words(tt, rt)? * 8).to_string(), 1, false));
@@ -721,19 +811,25 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push("  unreachable".to_string());
         body.push(format!("enum.ok{}:", k));
     }
-    let takes: Vec<_> = f.params.iter().filter(|p| p.take && crate::gtype::key_is_owned_descriptor(&p.ty)).collect();
+    let takes: Vec<_> = f.params.iter().filter(|p| p.take && crate::llvmgen::host_descriptor(tt, &p.ty)).collect();
     if !takes.is_empty() {
         body.push("  %handoff.prev = load ptr, ptr @pruv_handoffs".into());
         for p in &takes {
             let q = mangle(&p.name);
-            let size = if p.ty == "vec<i64>" { 8 } else { 1 };
+            let size = owned_layout(&p.ty, tt).0;
+            if let Some(s) = crate::llvmgen::host_vec_struct(tt, &p.ty) {
+                body.push(format!("  %handoff.slot.{q} = alloca %pruv.record"));
+                body.push(format!("  call void @pruv_record_begin(ptr %handoff.slot.{q}, ptr %a.{q}, i64 {size}, ptr @pruv_vdrop__{})", s.name));
+                m.vec_elems.insert((s.name.clone(), false));
+                continue;
+            }
             body.push(format!("  %handoff.slot.{q} = alloca %pruv.handoff"));
             body.push(format!("  call void @pruv_handoff_begin(ptr %handoff.slot.{q}, ptr %a.{q}, i64 {size})"));
         }
     }
     let scalar_ret;
     let ret: &str;
-    if crate::gtype::key_is_owned_descriptor(rt) {
+    if crate::llvmgen::host_descriptor(tt, rt) {
         ext.push("ptr %out".into());
         body.push("  %result.buf = alloca { ptr, i64, i64 }".into());
         args.insert(0, "ptr %result.buf".into());
@@ -833,7 +929,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         let tb: Vec<&str> = body
             .iter()
             .map(|x| x.as_str())
-            .filter(|x| !x.starts_with("  call void @pruv_check_bool(ptr %a.") && !x.starts_with("  call void @pruv_check_utf8("))
+            .filter(|x| !x.starts_with("  call void @pruv_check_bool(ptr %a.") && (!x.starts_with("  call void @pruv_check_utf8(") || x.starts_with("  call void @pruv_check_utf8(ptr %field.")))
             .collect();
         out.push_str(&format!("\ndefine {} @pruv_abi_{}__typed({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n")));
     }

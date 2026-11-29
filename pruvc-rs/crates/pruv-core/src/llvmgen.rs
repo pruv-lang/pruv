@@ -84,6 +84,18 @@ pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
     ((crate::emit_common::is_user_key(elem) && !elem.contains('<')) || elem == VIEW_ELEM || crate::gtype::key_is_scalar_vec(t)).then_some(elem)
 }
 
+pub(crate) fn host_vec_struct<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
+    let elem = ty.strip_prefix("vec<")?.strip_suffix('>')?;
+    let TypeDecl::Struct(s) = tt.decl(elem)? else { return None };
+    (!s.fields.is_empty() && s.invariants.is_empty() && s.fields.iter().all(|f|
+        !f.borrowed && (matches!(f.ty.as_str(), "bool" | "array_u8" | "string")
+            || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())))).then_some(s)
+}
+
+pub(crate) fn host_descriptor(tt: &TypeTable, ty: &str) -> bool {
+    crate::gtype::key_is_owned_descriptor(ty) || host_vec_struct(tt, ty).is_some()
+}
+
 fn native_deque(t: &str) -> bool {
     t.starts_with("vecdeque<")
 }
@@ -1334,7 +1346,7 @@ pub fn has_ext_sig(f: &Function, tt: &TypeTable) -> bool {
 
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
     std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
-        .any(|t| is_ext_t(tt, t) && !crate::gtype::key_is_owned_descriptor(t))
+        .any(|t| is_ext_t(tt, t) && !host_descriptor(tt, t))
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -1578,7 +1590,7 @@ struct Scope {
 
 pub struct Mod {
     owned_collection_fields: bool,
-    vec_elems: BTreeSet<(String, bool)>,
+    pub(crate) vec_elems: BTreeSet<(String, bool)>,
     foreign_requires: bool,
     foreign_budget: Option<u64>,
     string_failure: bool,
@@ -1603,6 +1615,7 @@ pub struct Mod {
     /// G6 A3: some function references @pruv_g6_bridge_v1
     pub g6_bridge: bool,
     pub(crate) track_handoffs: bool,
+    record_handoffs: BTreeSet<String>,
     /// G9 A3: types whose runtime-contract size / equality helpers are needed
     pub need_size: BTreeSet<String>,
     pub need_eq: BTreeSet<String>,
@@ -1671,6 +1684,7 @@ impl Mod {
             g6_unbox: BTreeSet::new(),
             g6_bridge: false,
             track_handoffs: false,
+            record_handoffs: BTreeSet::new(),
             need_size: BTreeSet::new(),
             need_eq: BTreeSet::new(),
             bswap: BTreeSet::new(),
@@ -2154,14 +2168,14 @@ impl<'a> FnGen<'a> {
 
     fn run_fail(&mut self, f: &Fail) -> R<()> {
         let params = &self.f.params;
-        for p in params.iter().filter(|p| p.take && crate::gtype::key_is_owned_descriptor(&p.ty)) {
+        let takes: Vec<_> = params.iter().filter(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty)
+            || native_vec_elem(&p.ty).is_some_and(|e| self.m.record_handoffs.contains(e)))).collect();
+        for p in &takes {
             if self.cparams.contains(&p.name) {
                 self.drop_agg_slot(&p.ty, &format!("%p.{}", mangle(&p.name)))?;
             }
         }
-        if matches!(f, Fail::VecGet | Fail::RequiresFreed(..) | Fail::ForeignString(_))
-            || params.iter().any(|p| p.take && crate::gtype::key_is_owned_descriptor(&p.ty))
-        {
+        if matches!(f, Fail::VecGet | Fail::RequiresFreed(..) | Fail::ForeignString(_)) || !takes.is_empty() {
             for region in self.temps.clone().iter().rev() {
                 for value in region.iter().rev() { self.free_val(value)?; }
             }
@@ -9541,7 +9555,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         g.place(&free);
         let (size, align) = g9_node_layout(&mut g, &tl)?;
         let bytes = g.op(format!("mul i64 {cap}, {size}"))?;
-        if g.m.track_handoffs && (g6_scalar(elem) || elem == "u8") {
+        if g.m.track_handoffs && (g6_scalar(elem) || elem == "u8" || g.m.record_handoffs.contains(elem)) {
             g.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr null, i64 0)"))?;
         }
         g.ins(format!("call void @pruv_node_free_v1(ptr {data}, i64 {bytes}, i64 {align})"))?;
@@ -9636,7 +9650,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         g.place(&grow);
         let empty = g.op(format!("icmp eq i64 {cap}, 0"))?;
         let double = g.op(format!("mul i64 {cap}, 2"))?;
-        let double = if g6_scalar(elem) {
+        let double = if g6_scalar(elem) || g.m.record_handoffs.contains(elem) {
             let exceeds = g.op(format!("icmp ugt i64 {double}, {}", 1u64 << 40))?;
             g.op(format!("select i1 {exceeds}, i64 {}, i64 {double}", 1u64 << 40))?
         } else { double };
@@ -9669,7 +9683,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         } else {
             g.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?
         };
-        if g.m.track_handoffs && (g6_scalar(elem) || elem == "u8") {
+        if g.m.track_handoffs && (g6_scalar(elem) || elem == "u8" || g.m.record_handoffs.contains(elem)) {
             g.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"))?;
         }
         let grown = g.cur.clone();
@@ -9682,7 +9696,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let slot = if let Some(head) = &vec.head {
             let head = g.op(format!("phi i64 [ {head}, %{ready} ], [ 0, %{grown} ]"))?;
             let cap = g.op(format!("phi i64 [ {cap}, %{ready} ], [ {ncap}, %{grown} ]"))?;
-            let updated = NativeVec { data: dp, len: len.clone(), cap, head: Some(head) };
+            let updated = NativeVec { data: dp.clone(), len: len.clone(), cap, head: Some(head) };
             updated.slot(&mut g, &tl, len)?
         } else {
             g.op(format!("getelementptr inbounds {tl}, ptr {dp}, i64 {len}"))?
@@ -9692,6 +9706,9 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let next = g.op(format!("add i64 {len}, 1"))?;
         let lp = g9_gep(&mut g, header, "%v", 1)?;
         g.ins(format!("store i64 {next}, ptr {lp}"))?;
+        if g.m.record_handoffs.contains(elem) {
+            g.ins(format!("call void @pruv_record_length(ptr {dp}, i64 {next})"))?;
+        }
         if let Some(remaining) = remaining {
             // The shim charges the prefix even for extended elements, then charges the new element.
             // The vector now owns the inserted element, so its drop handles both arguments.
@@ -10291,6 +10308,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         && !crate::emit_common::is_spec_fn(&f.name)
         && !is_coll_fn(f)
         && !host_unsupported_ext(f, tt)
+        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some()))
         && !has_take_array(f)
         && !f.borrowed_result // A borrowed result never crosses the host boundary
         && (host || (!explicit && !crate::emit_common::has_llvm_unsupported_int_sig(f, tt)))
@@ -10735,7 +10753,8 @@ fn gen_llvm_body(
         Some(x) => x.fns.iter().map(|mk| mk.host_entry).collect(),
         None => Vec::new(),
     };
-    m.track_handoffs = prog.functions.iter().enumerate().any(|(i, f)|
+    m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
+    m.track_handoffs = !m.record_handoffs.is_empty() || prog.functions.iter().enumerate().any(|(i, f)|
         f.params.iter().any(|p| p.take && crate::gtype::key_is_owned_descriptor(&p.ty))
             && is_host_abi_fn(f, &tt, explicit, hosts.get(i).copied().unwrap_or(false)));
     if let Some(x) = &prog.explicit {
@@ -10842,7 +10861,8 @@ fn gen_llvm_body(
         chunks.extend(g9_helper_chunks(&mut m, &tt, (foreign_checks == "all").then_some(budget))?);
     }
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
-    let has_str = prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
+    let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
+    let has_str = host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
     let mut g6decls = String::new();
@@ -10854,7 +10874,13 @@ fn gen_llvm_body(
         }
     }
     if m.track_handoffs {
-        chunks.insert(0, include_str!("owned_handoff.ll").into());
+        let mut handoff = include_str!("owned_handoff.ll").to_string();
+        if !m.record_handoffs.is_empty() {
+            handoff = handoff.replace("  call void @pruv_node_free_v1(ptr %data, i64 %bytes, i64 %align)",
+                "  call void @pruv_record_free(ptr %p, ptr %data, i64 %bytes, i64 %align)");
+            handoff.push_str(include_str!("owned_record.ll"));
+        }
+        chunks.insert(0, handoff);
     }
     if m.string_failure {
         // Both supported C runtimes expose file descriptor 2. Windows uses the CRT _write signature.
@@ -10892,9 +10918,9 @@ fn gen_llvm_body(
             ""
         },
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
-        if uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
+        if host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
-        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().any(|f| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
+        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && host_vec_struct(&tt, &p.ty).is_some())) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",
             if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
             if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),

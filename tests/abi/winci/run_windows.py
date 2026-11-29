@@ -106,7 +106,7 @@ def main():
 
         for stem, caller in (("args_0_1_5", "c_caller"), ("p12d_narrow", "c_caller_p12d"),
                              ("p12e_tuple", "c_caller_p12e"), ("p12g_vec", "c_caller_p12g"),
-                             ("p12g_str", "c_caller_p12g_str")):
+                             ("p12g_str", "c_caller_p12g_str"), ("p12g_svec", "c_caller_p12g_svec")):
             if a.skip_c or stem not in stems:
                 continue
             gen_o = work / (stem + "_gen.obj")
@@ -119,7 +119,7 @@ def main():
                 rc, so, se = run([clang] + C_FLAGS + ["-c", str(RUNTIME_C), "-o", str(rt_c)])
                 if rc == 0:
                     rc, so, se = run([clang, "--target=" + TRIPLE, "-O1", "-fms-runtime-lib=dll", "-fuse-ld=lld",
-                                      str(HERE / (caller + ".c")), str(gen_o), str(rt_c), "-o", str(exe)])
+                                      "-I" + str(OUT), "-I" + str(RUNTIME_C.parent), str(HERE / (caller + ".c")), str(gen_o), str(rt_c), "-o", str(exe)])
                 if rc != 0:
                     rows.append((caller, "FAIL", "clang build/link: " + tail(so, se)))
                 else:
@@ -129,6 +129,12 @@ def main():
                         for mode in ("invalid", "lone", "truncated", "second", "requires"):
                             rc, so, se = run([str(exe), mode])
                             reason = {"second": "len of owned buffer", "requires": "requires violated: crate::checked"}.get(mode, "str UTF-8, byte offset")
+                            rows.append((f"{caller}({mode})", "OK" if rc == 101 and not so and reason in se else "FAIL", tail(so, se)))
+                    if stem == "p12g_svec":
+                        for mode, reason in (("bool", "2 (bool 0..=1)"), ("nested", "2 (len of owned buffer)"),
+                                             ("utf8", "str UTF-8, byte offset"), ("second", "1 (len of owned buffer)"),
+                                             ("requires", "requires violated: crate::checked")):
+                            rc, so, se = run([str(exe), mode])
                             rows.append((f"{caller}({mode})", "OK" if rc == 101 and not so and reason in se else "FAIL", tail(so, se)))
                     if stem == "p12g_vec":
                         for mode, reason in (("bool", "2 (bool 0..=1)"), ("second", "2 (len of owned buffer)"),

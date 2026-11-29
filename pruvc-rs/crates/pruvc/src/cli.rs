@@ -63,6 +63,7 @@ pub struct Args {
     pub budget: u64,
     /// ll: always Some (default included), obj: only when given explicitly, None for the rest.
     pub bindings: Option<String>,
+    pub owned_header: Option<String>,
     /// The driver reads it once stage 7 (the Rust-source backend) arrives. For now it only keeps the validated path pair.
     pub also_llvm: Option<(String, String)>,
     /// obj/exe are always Some (default host). rs/ll only when --target was given (validated but not used).
@@ -79,13 +80,14 @@ pub fn usage_error(msg: &str) -> i32 {
 }
 
 // Option names and the number of values they take. The declaration order is also the order of argparse's abbreviation-ambiguity message.
-static OPTS: [(&str, usize); 20] = [
+static OPTS: [(&str, usize); 21] = [
     ("-o", 1),
     ("--no-verify", 0),
     ("--trust-callers", 0),
     ("--proven-entries", 0),
     ("--backend", 1),
     ("--rust-bindings", 1),
+    ("--owned-header", 1),
     ("--infer", 0),
     ("--show-inferred", 0),
     ("--rust-extern", 1),
@@ -114,6 +116,7 @@ struct Raw {
     show_inferred: bool,
     backend: Option<&'static str>,
     rust_bindings: Option<String>,
+    owned_header: Option<String>,
     rust_extern: Vec<String>,
     rust_search: Vec<String>,
     libs: Vec<String>,
@@ -290,6 +293,7 @@ fn parse_raw(argv: &[String]) -> Result<Raw, String> {
         let mut vals = take_values(argv, &mut i, name, n, explicit)?;
         match name {
             "-o" => r.out = vals.pop(),
+            "--owned-header" => r.owned_header = vals.pop(),
             "--rust-bindings" => r.rust_bindings = vals.pop(),
             "--rust-extern" => r.rust_extern.extend(vals.pop()),
             "--rust-search" => r.rust_search.extend(vals.pop()),
@@ -610,6 +614,11 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         outs.push(("--also-llvm LL", ll.as_str()));
         outs.push(("--also-llvm RS", rs.as_str()));
     }
+    if let Some(h) = &r.owned_header {
+        if !matches!(kind, Kind::Ll | Kind::Obj) { return Err("--owned-header requires LLVM ll or obj output".into()); }
+        if outs.iter().any(|(_, p)| same_path(h, p)) { return Err("--owned-header requires a distinct output path".into()); }
+        outs.push(("--owned-header", h));
+    }
     for (label, p) in &outs {
         if same_path(&input, p) {
             return Err(format!("{label} path must differ from the input path"));
@@ -643,6 +652,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         foreign_checks: foreign_checks.to_string(),
         budget,
         bindings,
+        owned_header: r.owned_header,
         also_llvm: r.also_llvm,
         target,
         cpu,

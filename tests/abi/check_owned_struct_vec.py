@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Exercise record vector layout, nested checks and ownership across the native host ABI."""
+from pathlib import Path
+import argparse
+import subprocess
+import tempfile
+
+from check_owned_abi import HERE, ROOT, RUNTIME, RUSTC, check_process
+
+
+def check(work, compiler):
+    source = HERE / "winci/src/p12g_svec.pruv"
+    ll, bindings, exe = work / "str.ll", work / "sol.rs", work / "caller"
+    for flag in ("--no-verify", "--trust-callers"):
+        subprocess.run([compiler, source, "--backend", "llvm", "--emit", "ll", "-o", ll,
+                        "--rust-bindings", bindings, "--owned-header", work / "p12g_svec.h", flag], check=True)
+        assert "pruv_g6_" not in ll.read_text()
+        subprocess.run(["clang", "-O2", "-DPRUV_COUNT_ALLOCS", "-I", work, "-I", RUNTIME.parent, HERE / "winci/c_caller_p12g_svec.c",
+                        RUNTIME, ll, "-o", exe], check=True)
+        check_process([exe], 0, "", "8 8")
+        for mode, reason in [("bool", "2 (bool 0..=1)"), ("nested", "2 (len of owned buffer)"),
+                             ("utf8", "0 (str UTF-8, byte offset)"), ("second", "1 (len of owned buffer)")]:
+            check_process([exe, mode], 101, f"pruv: invalid representation: {reason}\n", "5 0")
+        if flag == "--no-verify":
+            child = subprocess.run([exe, "requires"], text=True, capture_output=True)
+            assert child.returncode == 101 and "requires violated: crate::checked" in child.stderr, child
+            assert child.stderr.endswith("pruv-alloc-balance: 5 5\n"), child
+    subprocess.run(["clang", "-O2", "-c", ll, "-o", work / "str.o"], check=True)
+    subprocess.run(["clang", "-O2", "-DPRUV_RUST_ALLOCATOR", "-DPRUV_COUNT_ALLOCS", "-c", RUNTIME,
+                    "-o", work / "rt.o"], check=True)
+    main = work / "main.rs"
+    main.write_text("""mod sol;
+use sol::pruv_owned::PruvOwned;
+fn main() {
+    use sol::pruv_elements::Item;
+    assert_eq!((Item::SIZE, Item::ALIGN), (64, 8));
+    let v = sol::made();
+    let ptr = v.as_slice().as_ptr();
+    let moved = sol::keep(v);
+    assert_eq!(ptr, moved.as_slice().as_ptr());
+    assert_eq!(sol::number(&moved, 0), 14);
+    assert_eq!(moved.as_slice()[0].title.as_slice(), b"ok");
+    drop(moved);
+    // The second push fails before insertion. Unwinding drops both the
+    // uninserted value and the initialized prefix.
+    std::panic::set_hook(Box::new(|_| {}));
+    assert!(std::panic::catch_unwind(|| {
+        let mut items = PruvOwned::with_capacity(1);
+        for n in 0..2 {
+            items.push(Item { n, flag: true, title: PruvOwned::from_slice(b"x"), bytes: PruvOwned::from_slice(b"y") });
+        }
+    }).is_err());
+}
+""")
+    subprocess.run([RUSTC, "--edition=2021", "-O", main, "-o", exe, "-C", f"link-arg={work / 'str.o'}",
+                    "-C", f"link-arg={work / 'rt.o'}"], check=True)
+    check_process([exe], 0, "", "8 8")
+    print("Record vector ownership ABI passed")
+
+
+EXTRA_SOURCE = """pub struct Item { n: i64, title: String }
+pub struct Tail { n: i64, flag: bool }
+pub fn over(inout b: [u8], v: Vec<Item>) -> bool requires len(v) == 1 && len(b) == 1 {
+    b[0] = 255;
+    return string_eq(vec_get::<Item>(v, 0).title, "A");
+}
+pub fn second_flag(v: Vec<Tail>) -> bool requires len(v) == 2 { return vec_get::<Tail>(v, 1).flag; }
+pub fn consume(take v: Vec<Item>) -> i64 { return len(v); }
+pub struct Narrow { a: u16, b: i32, c: u8, data: [u8] }
+pub fn narrow(v: Vec<Narrow>) -> i64 { return len(v); }
+"""
+
+EXTRA_CALLER = r"""#include "extra.h"
+#include <string.h>
+typedef pruv_element_Item Item;
+typedef pruv_element_Tail Tail;
+int64_t pruv_abi_over(uint8_t *, int64_t, const pruv_owned_v1 *);
+int64_t pruv_abi_second_flag(const pruv_owned_v1 *);
+int64_t pruv_abi_consume(pruv_owned_v1 *);
+static pruv_owned_v1 text(int64_t len, int64_t cap) {
+    pruv_owned_v1 v = {pruv_owned_alloc_v1(cap, 1, 1), len, cap};
+    memset(v.data, 'A', cap);
+    return v;
+}
+int main(int argc, char **argv) {
+    if (!strcmp(argv[1], "overlap")) {
+        pruv_owned_v1 v = {pruv_owned_alloc_v1(1, sizeof(Item), _Alignof(Item)), 1, 1};
+        Item *p = v.data;
+        p[0] = (Item){1, text(1, 1)};
+        pruv_abi_over(p[0].f_title.data, 1, &v);
+        return 1;
+    }
+    if (!strcmp(argv[1], "overlap_spare")) {
+        // the inout byte overlaps only the spare capacity of the title (len 1, cap 2)
+        pruv_owned_v1 v = {pruv_owned_alloc_v1(1, sizeof(Item), _Alignof(Item)), 1, 1};
+        Item *p = v.data;
+        p[0] = (Item){1, text(1, 2)};
+        pruv_abi_over((uint8_t *)p[0].f_title.data + 1, 1, &v);
+        return 1;
+    }
+    if (!strcmp(argv[1], "disjoint")) {
+        pruv_owned_v1 v = {pruv_owned_alloc_v1(1, sizeof(Item), _Alignof(Item)), 1, 1};
+        Item *p = v.data;
+        p[0] = (Item){1, text(1, 1)};
+        uint8_t b = 0;
+        if (pruv_abi_over(&b, 1, &v) != 1 || b != 255) return 2;
+        pruv_element_Item_free(v);
+        return 0;
+    }
+    if (!strcmp(argv[1], "tail")) {
+        // trailing padding after the last bool field: element 1 must be read at offset sizeof(Tail)
+        _Static_assert(sizeof(Tail) == 16, "Tail has trailing padding");
+        pruv_owned_v1 v = {pruv_owned_alloc_v1(2, sizeof(Tail), _Alignof(Tail)), 2, 2};
+        memset(v.data, 0, 2 * sizeof(Tail));
+        Tail *p = v.data;
+        p[0].f_flag = 0;
+        p[1].f_flag = 1;
+        if (pruv_abi_second_flag(&v) != 1) return 2;
+        p[1].f_flag = 0;
+        if (pruv_abi_second_flag(&v) != 0) return 3;
+        pruv_owned_free_v1(v.data, v.cap, sizeof(Tail), _Alignof(Tail));
+        return 0;
+    }
+    // spare capacity in the outer and nested buffers: only len elements are visited, every buffer is freed with its cap
+    pruv_owned_v1 v = {pruv_owned_alloc_v1(3, sizeof(Item), _Alignof(Item)), 2, 3};
+    Item *p = v.data;
+    p[0] = (Item){1, text(1, 4)};
+    p[1] = (Item){2, text(2, 3)};
+    memset(&p[2], 0xff, sizeof(Item));
+    return pruv_abi_consume(&v) == 2 ? 0 : 2;
+}
+"""
+
+
+def check_extra(work, compiler):
+    source, ll, exe = work / "extra.pruv", work / "extra.ll", work / "extra"
+    source.write_text(EXTRA_SOURCE)
+    (work / "extra.c").write_text(EXTRA_CALLER)
+    subprocess.run([compiler, source, "--backend", "llvm", "--emit", "ll", "-o", ll,
+                    "--owned-header", work / "extra.h", "--rust-bindings", work / "extra.rs", "--no-verify"], check=True)
+    rs = (work / "extra.rs").read_text()
+    assert "pub a: u16" in rs and "pub b: i32" in rs and "pub c: u8" in rs, rs
+    subprocess.run(["clang", "-O2", "-DPRUV_COUNT_ALLOCS", "-I", work, "-I", RUNTIME.parent, work / "extra.c",
+                    RUNTIME, ll, "-o", exe], check=True)
+    check_process([exe, "overlap"], 101,
+                  "pruv: requires violated: crate::over: inout argument overlaps another argument\n", "2 0")
+    check_process([exe, "overlap_spare"], 101,
+                  "pruv: requires violated: crate::over: inout argument overlaps another argument\n", "2 0")
+    check_process([exe, "disjoint"], 0, "", "2 2")
+    check_process([exe, "tail"], 0, "", "1 1")
+    check_process([exe, "spare"], 0, "", "3 3")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pruvc", type=Path, default=ROOT / "pruvc-rs/target/release/pruvc")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="p12g2_svec_") as tmp:
+        check(Path(tmp), args.pruvc.resolve())
+        check_extra(Path(tmp), args.pruvc.resolve())

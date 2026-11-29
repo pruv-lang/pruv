@@ -480,6 +480,7 @@ pub fn owned_collection_abi_error(
     if let Some(e) = tuple_host_error(prog, g4).or_else(|| llvm_param_abi_error(prog, g4)) {
         return Some(e);
     }
+    let tt = crate::emit_common::make_type_table(prog);
     let vec_elems = crate::llvmgen::recursive_vec_elements(prog);
     for d in &prog.types {
         if d.all_fields().iter().any(|f| {
@@ -524,7 +525,7 @@ pub fn owned_collection_abi_error(
                 return Some(err(f.line, f.col, format!("host entry {name} has a Result<_, String> in its signature, which has no C ABI")));
             }
             let mut work: Vec<_> = std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
-                .filter(|ty| prog.raw_entries.as_deref() == Some("c") || !crate::gtype::key_is_owned_descriptor(ty))
+                .filter(|ty| prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_descriptor(&tt, ty))
                 .map(|ty| GType::from_key(ty)).collect();
             let mut seen = std::collections::HashSet::new();
             while let Some(ty) = work.pop() {
@@ -541,6 +542,44 @@ pub fn owned_collection_abi_error(
         }
     }
     None
+}
+
+/// Native record element declarations for C consumers of the owned ABI.
+pub fn owned_header(prog: &Program) -> String {
+    let tt = crate::llvmgen::new_tt(prog);
+    let mut out = String::from("#pragma once\n#include \"pruv_owned.h\"\n");
+    let mut emitted = std::collections::BTreeSet::new();
+    for (i, f) in prog.functions.iter().enumerate() {
+        if !prog.explicit.as_ref().is_some_and(|m| m.fns[i].host_entry) { continue; }
+        for ty in std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)) {
+            let Some(s) = crate::llvmgen::host_vec_struct(&tt, ty) else { continue };
+            if !emitted.insert(&s.name) { continue; }
+            let name = format!("pruv_element_{}", s.name);
+            out.push_str("typedef struct {\n");
+            for f in &s.fields {
+                let c = match f.ty.as_str() {
+                    "bool" | "u8" => "uint8_t", "i8" => "int8_t", "u16" => "uint16_t", "i16" => "int16_t",
+                    "u32" => "uint32_t", "i32" => "int32_t", "u64" | "usize" => "uint64_t",
+                    "i64" | "isize" => "int64_t", _ => "pruv_owned_v1",
+                };
+                out.push_str(&format!("    {c} f_{};\n", f.name));
+            }
+            let (size, align) = crate::abi::owned_layout(ty, &tt);
+            out.push_str(&format!("}} {name};\n_Static_assert(sizeof({name}) == {size} && _Alignof({name}) == {align}, \"element layout\");\n"));
+            out.push_str(&format!("static inline void {name}_free(pruv_owned_v1 v) {{\n"));
+            if s.fields.iter().any(|f| matches!(f.ty.as_str(), "string" | "array_u8")) {
+                out.push_str(&format!("    {name} *p = ({name} *)v.data;\n    for (int64_t i = 0; i < v.len; ++i) {{\n"));
+                for f in &s.fields {
+                    if matches!(f.ty.as_str(), "string" | "array_u8") {
+                        out.push_str(&format!("        pruv_owned_free_v1(p[i].f_{0}.data, p[i].f_{0}.cap, 1, 1);\n", f.name));
+                    }
+                }
+                out.push_str("    }\n");
+            }
+            out.push_str(&format!("    pruv_owned_free_v1(v.data, v.cap, {size}, {align});\n}}\n"));
+        }
+    }
+    out
 }
 
 pub fn gen_bindings(prog: &Program) -> Result<String, String> {
@@ -639,13 +678,45 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     }
     o.push(ALLOW.to_string());
     o.push("#[repr(C)]\npub struct Pruv__Tagged { pub tag: i64, pub value: i64 }".to_string());
+    let records: std::collections::BTreeSet<_> = prog.functions.iter().enumerate()
+        .filter(|(i, _)| prog.explicit.as_ref().is_some_and(|m| m.fns[*i].host_entry))
+        .flat_map(|(_, f)| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)))
+        .filter_map(|ty| crate::llvmgen::host_vec_struct(&tt, ty).map(|s| s.name.as_str())).collect();
+    let element_type = |ty: &str| match crate::llvmgen::host_vec_struct(&tt, ty) {
+        Some(s) => format!("pruv_elements::{}", s.name),
+        None => crate::llvmgen::native_vec_elem(ty).unwrap().to_string(),
+    };
+    if !records.is_empty() {
+        o.push("pub mod pruv_elements {".into());
+        for name in &records {
+            let Some(TypeDecl::Struct(s)) = tt.decl(name) else { unreachable!() };
+            o.push(format!("#[repr(C)]\npub struct {name} {{"));
+            for f in &s.fields {
+                let ty = match f.ty.as_str() {
+                    "string" | "array_u8" => "super::pruv_owned::PruvOwned<u8>",
+                    t => t,
+                };
+                o.push(format!("    pub {}: {ty},", f.name));
+            }
+            o.push(format!("}}\nimpl {name} {{ pub const SIZE: usize = ::std::mem::size_of::<Self>(); pub const ALIGN: usize = ::std::mem::align_of::<Self>(); }}"));
+        }
+        o.push("}".into());
+    }
     for h in [HOST_ALLOC, HOST_ALLOC_ZEROED, HOST_FLUSH, HOST_FREE, HOST_ALLOC_V2, HOST_ALLOC_ZEROED_V2, HOST_FREE_V2, HOST_REALLOC_V2, OWNED_V1] {
         o.push(ALLOW.to_string());
-        if h == OWNED_V1 && prog.functions.iter().any(|f| f.params.iter().any(|p| !p.take && crate::gtype::key_is_owned_descriptor(&p.ty))) {
-            o.push(h.replace("        pub fn into_raw", "        pub fn as_raw(&self) -> &PruvOwnedRaw { &self.raw }\n\n        pub fn into_raw"));
-        } else {
-            o.push(h.to_string());
+        let mut helper = h.to_string();
+        if h == OWNED_V1 {
+            if !records.is_empty() {
+                helper = helper.replace("pub struct PruvOwned<T: Copy>", "#[repr(transparent)]\n    pub struct PruvOwned<T>")
+                    .replace("impl<T: Copy>", "impl<T>")
+                    .replace("from_slice(src: &[T]) -> Self", "from_slice(src: &[T]) -> Self where T: Copy")
+                    .replace("unsafe { pruv_owned_free_v1(self.raw.data", "if self.raw.len > 0 { unsafe { ::std::ptr::drop_in_place(::std::ptr::slice_from_raw_parts_mut(self.raw.data.cast::<T>(), self.len())) } }\n            unsafe { pruv_owned_free_v1(self.raw.data");
+            }
+            if prog.functions.iter().any(|f| f.params.iter().any(|p| !p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || crate::llvmgen::native_vec_elem(&p.ty).is_some_and(|e| records.contains(e))))) {
+                helper = helper.replace("        pub fn into_raw", "        pub fn as_raw(&self) -> &PruvOwnedRaw { &self.raw }\n\n        pub fn into_raw");
+            }
         }
+        o.push(helper);
     }
     if prog.functions.iter().any(|f| f.ret == "string" || f.params.iter().any(|p| p.ty == "string")) {
         o.push("impl pruv_owned::PruvOwned<u8> {
@@ -684,7 +755,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         }
         let mut ps: Vec<&str> = Vec::new();
         for p in &f.params {
-            if crate::gtype::key_is_owned_descriptor(&p.ty) {
+            if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
             } else if p.mode_pos.is_some() && (p.ty == "array_u8" || p.ty == "array_bool") {
                 // inout [u8] / [bool]: *mut u8
@@ -709,7 +780,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 ps.push("i64");
             }
         }
-        if crate::gtype::key_is_owned_descriptor(&f.ret) {
+        if crate::llvmgen::host_descriptor(&tt, &f.ret) {
             ps.push("*mut pruv_owned::PruvOwnedRaw");
         } else if f.ret == "array_u16" {
             ps.push("*mut Pruv__ArrayU16");
@@ -756,8 +827,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             .params
             .iter()
             .map(|p| {
-                if crate::gtype::key_is_owned_descriptor(&p.ty) {
-                    format!("{}: {}pruv_owned::PruvOwned<{}>", p.name, if p.take { "" } else { "&" }, crate::llvmgen::native_vec_elem(&p.ty).unwrap())
+                if crate::llvmgen::host_descriptor(&tt, &p.ty) {
+                    format!("{}: {}pruv_owned::PruvOwned<{}>", p.name, if p.take { "" } else { "&" }, element_type(&p.ty))
                 } else if p.mode_pos.is_some() {
                     // inout: a mutable slice (checked to be [i64] / [u8] / [bool])
                     let el = match p.ty.as_str() {
@@ -772,11 +843,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             })
             .collect();
         let ps = ps.join(", ");
-        let ret = if crate::gtype::key_is_owned_descriptor(&f.ret) { format!(" -> pruv_owned::PruvOwned<{}>", crate::llvmgen::native_vec_elem(&f.ret).unwrap()) } else if f.ret == "unit" { String::new() } else { format!(" -> {}", rust_ty(&f.ret, false)) };
+        let ret = if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> pruv_owned::PruvOwned<{}>", element_type(&f.ret)) } else if f.ret == "unit" { String::new() } else { format!(" -> {}", rust_ty(&f.ret, false)) };
         let mut pre: Vec<String> = Vec::new();
         let mut args: Vec<String> = Vec::new();
         for p in &f.params {
-            if crate::gtype::key_is_owned_descriptor(&p.ty) {
+            if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                 args.push(if p.take { format!("&mut {}.into_raw()", p.name) } else { format!("{}.as_raw()", p.name) });
             } else if p.mode_pos.is_some() && (p.ty == "array" || p.ty == "array_u8" || p.ty == "array_bool") {
                 // inout slice: mutable pointer + length, no copy
@@ -837,7 +908,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut args_out = args.clone();
         args_out.push("&mut pruv__out".to_string());
         let callo = format!("{}pruv_abi_{}({})", sp, typed_abi_name(f), args_out.join(", "));
-        if crate::gtype::key_is_owned_descriptor(&f.ret) {
+        if crate::llvmgen::host_descriptor(&tt, &f.ret) {
             body.push("let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };".into());
             body.push(format!("{callo};"));
             body.push("pruv_owned::PruvOwned::from_raw(pruv__out)".into());
