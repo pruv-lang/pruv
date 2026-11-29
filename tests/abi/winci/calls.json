@@ -168,5 +168,12 @@
     "round_trip(sol::Mixed { a: 255, b: -32768, c: u64::MAX })",
     "units(255, -1, u64::MAX, &[])",
     "units(255, -1, u64::MAX, &[0xD800, 0xFFFF])"
+  ],
+  "p12e_tuple.pruv": [
+    "pack(-128, 255, true)",
+    "direct((17, false))",
+    "nested((42, sol::Flag { ok: true }))",
+    "widen(((-1, 2), -2147483648))",
+    "opt(Some((9, true)))"
   ]
 }

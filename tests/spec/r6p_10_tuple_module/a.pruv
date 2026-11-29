@@ -1,0 +1,2 @@
+// spec: R-6p-10 accept
+pub struct Pair { value: i64 }

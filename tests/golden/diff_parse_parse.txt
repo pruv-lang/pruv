@@ -1409,7 +1409,7 @@ must_reject|tests/must_reject/lgaps9_views_subview_len.pruv	1 case: ok 1	parse=2
 must_reject|tests/must_reject/lgaps9_views_subview_sum.pruv	1 case: ok 1	parse=19f266ddfaad
 must_reject|tests/must_reject/p12a_inout_u8_entry.pruv	1 case: ok 1	parse=e5f8a6317d85
 must_reject|tests/must_reject/p12b_legacy_deferred.pruv	1 case: error type/unknown_type 1	parse=0635924c4850
-must_reject|tests/must_reject/p12b_llvm_tuple.pruv	1 case: ok 1	parse=78d40f87cf86
+must_reject|tests/must_reject/p12b_llvm_tuple.pruv	1 case: ok 1	parse=ed551417257a
 must_reject|tests/must_reject/p1_add_overflow.pruv	1 case: ok 1	parse=b72642afe8f6
 must_reject|tests/must_reject/p1_bit_and.pruv	1 case: ok 1	parse=3e1ed02ee136
 must_reject|tests/must_reject/p1_cast_in_contract.pruv	1 case: ok 1	parse=52147b035d1b
@@ -3049,7 +3049,7 @@ mutate|tests/must_reject/lgaps9_views_subview_len.pruv	6 cases: error parse/synt
 mutate|tests/must_reject/lgaps9_views_subview_sum.pruv	6 cases: error parse/syntax 3, ok 3	0/parse=eca95eb7b92c	1/parse=19f266ddfaad	2/parse=7bd7cf104de8	3/parse=5fed37c376a4	4/parse=3645e6fe89c6	5/parse=a9b5c2acab9d
 mutate|tests/must_reject/p12a_inout_u8_entry.pruv	6 cases: error parse/syntax 5, error parse/string_character 1	0/parse=753111e9caf7	1/parse=16935648002d	2/parse=358da9b5cd91	3/parse=499fe73d7894	4/parse=f5bb6168e96d	5/parse=fb845ba37085
 mutate|tests/must_reject/p12b_legacy_deferred.pruv	6 cases: error parse/syntax 2, error type/unknown_type 2, ok 2	0/parse=d23a162ef38a	1/parse=ee2352f9fd2c	2/parse=c58c2d3152e4	3/parse=ee2352f9fd2c	4/parse=0635924c4850	5/parse=0635924c4850
-mutate|tests/must_reject/p12b_llvm_tuple.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error parse/refineme	0/parse=25faf0763746	1/parse=157bf829dffe	2/parse=cb8b326e3f9f	3/parse=e14f478c6362	4/parse=148649e7fa88	5/parse=b647e0a1e3db
+mutate|tests/must_reject/p12b_llvm_tuple.pruv	6 cases: error parse/syntax 3, error parse/refinement_position 1, error parse/re	0/parse=25faf0763746	1/parse=869e124469e5	2/parse=cb8b326e3f9f	3/parse=24c2dcf6a97a	4/parse=148649e7fa88	5/parse=b647e0a1e3db
 mutate|tests/must_reject/p1_add_overflow.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=5661eb230056	1/parse=9252dfff655e	2/parse=b72642afe8f6	3/parse=32568da2f3e3	4/parse=b72642afe8f6	5/parse=407ac6ad3b30
 mutate|tests/must_reject/p1_bit_and.pruv	6 cases: error parse/syntax 3, ok 3	0/parse=51f38a5c9738	1/parse=aec0df2e85a3	2/parse=8b8b17faf803	3/parse=eae47c6d467c	4/parse=3e1ed02ee136	5/parse=3e1ed02ee136
 mutate|tests/must_reject/p1_cast_in_contract.pruv	6 cases: ok 4, error parse/bad_char 1, error parse/syntax 1	0/parse=52147b035d1b	1/parse=52147b035d1b	2/parse=52147b035d1b	3/parse=52147b035d1b	4/parse=5e1f702870ae	5/parse=7e1d12fa6065

@@ -1,1 +1,1 @@
-{"backend":"llvm","stage":"codegen","code":"tuple_host_unsupported","out_contains":["P12e"]}
+{"backend":"llvm","stage":"codegen","code":"tuple_host_unsupported","out_contains":["char"]}

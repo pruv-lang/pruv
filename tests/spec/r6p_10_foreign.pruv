@@ -1,0 +1,2 @@
+// spec: R-6p-10 reject
+trusted rust fn foreign_pair(p: (i64, bool)) -> i64 = "::example::foreign_pair";
