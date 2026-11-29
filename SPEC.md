@@ -3099,7 +3099,9 @@ read by the checker, the verifier and both backends.
   0..=2^40, and the byte size fits i64. Zero capacity requires null data; positive capacity requires non-null
   aligned data. Violations stop with `pruv: invalid representation: <value> (<field> of owned buffer)`
   (len, cap, byte size or data; exit 101). Handoff occurs after the last check; a later recoverable failure
-  frees all taken inputs and any partially built result. Only a normal return transfers the result to the host.
+  frees all taken inputs as handed off. Whether buffers allocated after handoff (growth of an empty taken input,
+  a partially built result) are freed before the process exits is unspecified. Only a normal return transfers the
+  result to the host.
   P12f itself lifted no owned user type: apart from the scalar vectors of R-6p-12 they get `codegen/unsupported_type`
   and owned tuple components `codegen/tuple_llvm_owned`.
   Cost: O(1) per descriptor check and handoff, no copy for an ABI allocation; partial cleanup is linear in the
@@ -3119,7 +3121,8 @@ read by the checker, the verifier and both backends.
   Even with trusted callers, every descriptor passes R-6p-11 before any bool element check.
   A byte outside 0..=1 stops with `pruv: invalid representation: <byte> (bool 0..=1)` (101).
   Then all taken inputs transfer together before requires and the body. A recoverable stop frees
-  taken inputs once. Reads borrow in place. Normal return publishes the complete descriptor including
+  taken inputs once, as handed off (R-6p-11). After the call the contents of a taken
+  descriptor are unspecified. Reads borrow in place. Normal return publishes the complete descriptor including
   spare capacity, freed once by the host. Descriptor check and handoff cost O(1), with zero bytes
   copied for ABI allocations. Bool validation costs O(len). Bindings use `&PruvOwned<T>` for read and
   `PruvOwned<T>` for take and result. String, nominal vector elements, nested owned values, state
