@@ -1,0 +1,9 @@
+// spec: R-6y-4 reject
+// P13: the closure reads `o` while `o` is an inout argument of the same call (the closure lives for the call).
+struct Obj { used: i64, cap: i64 }
+fn edit(inout o: Obj, e: Fn(i64) -> i64) -> () { let v: i64 = e(1); }
+fn run() -> i64 {
+  let mut o: Obj = Obj { used: 1, cap: 9 };
+  edit(inout o, |x: i64| -> i64 { return o.cap; });
+  return 0;
+}

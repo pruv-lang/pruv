@@ -1,0 +1,9 @@
+// spec: R-6y-5 reject
+// P13: a mutably captured local is arbitrary after the call, so the caller cannot assume it kept its value.
+fn each(f: FnMut(i64) -> ()) -> () { f(1); }
+fn run() -> i64 {
+  let mut count: i64 = 0;
+  each(|x: i64| { count = 5; });
+  assert count == 0;
+  return count;
+}

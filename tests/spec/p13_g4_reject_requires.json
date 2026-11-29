@@ -1,0 +1,1 @@
+{"stage": "type", "code": "callback_contract", "flags": ["--rust-extern", "p13_host=libp13_host.rlib"]}

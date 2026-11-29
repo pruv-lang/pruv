@@ -1,0 +1,24 @@
+// spec: R-6y-2 R-6y-4 accept
+// P13: a closure that assigns a `let mut` local captures it mutably and is an `FnMut` argument; the caller
+// reads the local again after the call.
+fn each(k: i64, f: FnMut(i64) -> ()) -> ()
+  requires 0 <= k && k <= 10
+{
+  let mut i: i64 = 0;
+  while i < k
+    invariant 0 <= i && i <= k
+    decreases k - i
+  {
+    f(i);
+    i = i + 1;
+  }
+}
+
+fn checksum() -> i64 {
+  let mut count: i64 = 0;
+  let step: i64 = 1;
+  each(5, |x: i64| {
+    if count >= 0 && count < 1000 && x >= 0 && x < 100 && step >= 0 && step < 10 { count = count + x + step; }
+  });
+  return count;
+}

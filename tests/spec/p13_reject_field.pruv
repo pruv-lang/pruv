@@ -1,0 +1,4 @@
+// spec: R-6y-3 reject
+// P13: a struct field cannot hold a closure.
+struct S { f: Fn(i64) -> i64 }
+fn run() -> i64 { return 0; }

@@ -1,0 +1,9 @@
+// spec: R-6y-4 reject
+// P13: the closure assigns a field of `o` while `o` is also an inout argument of the same call.
+struct Obj { used: i64, cap: i64 }
+fn edit(inout o: Obj, e: FnMut(i64) -> ()) -> () { e(1); }
+fn run() -> i64 {
+  let mut o: Obj = Obj { used: 1, cap: 9 };
+  edit(inout o, |x: i64| { o.cap = 0; });
+  return 0;
+}
