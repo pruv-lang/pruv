@@ -86,8 +86,16 @@ pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
 
 pub(crate) fn host_vec_struct<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
     let elem = ty.strip_prefix("vec<")?.strip_suffix('>')?;
+    host_record(tt, elem)
+}
+
+pub(crate) fn host_state<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructDecl> {
+    p.mode_pos.and_then(|_| host_record(tt, &p.ty))
+}
+
+fn host_record<'a>(tt: &'a TypeTable, elem: &str) -> Option<&'a StructDecl> {
     let TypeDecl::Struct(s) = tt.decl(elem)? else { return None };
-    (!s.fields.is_empty() && s.invariants.is_empty() && s.fields.iter().all(|f|
+    (s.tparams.is_empty() && !s.fields.is_empty() && s.invariants.is_empty() && s.fields.iter().all(|f|
         !f.borrowed && (matches!(f.ty.as_str(), "bool" | "array_u8" | "string")
             || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())))).then_some(s)
 }
@@ -1345,8 +1353,8 @@ pub fn has_ext_sig(f: &Function, tt: &TypeTable) -> bool {
 }
 
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
-    std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
-        .any(|t| is_ext_t(tt, t) && !host_descriptor(tt, t))
+    (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret)) || f.params.iter().any(|p|
+        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none())
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -10861,7 +10869,7 @@ fn gen_llvm_body(
         chunks.extend(g9_helper_chunks(&mut m, &tt, (foreign_checks == "all").then_some(budget))?);
     }
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
-    let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
+    let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
     let has_str = host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
@@ -10920,7 +10928,7 @@ fn gen_llvm_body(
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
         if host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
-        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && host_vec_struct(&tt, &p.ty).is_some())) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
+        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some()))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",
             if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
             if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),

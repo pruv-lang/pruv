@@ -1,0 +1,18 @@
+pub struct State { tag: u8, delta: i16, count: u32, ready: bool, n: i64, title: String, bytes: [u8] }
+pub fn update(inout st: State) -> i64 ! alloc {
+    st.tag = 241;
+    st.delta = -2049;
+    st.count = 305419896;
+    st.ready = false;
+    st.n = 19;
+    st.title = string_from("longer title");
+    return st.n;
+}
+pub fn read(inout st: State, b: [u8]) -> i64 { return len(b); }
+pub fn other(inout st: State, inout b: [u8]) -> i64 { return len(b); }
+pub fn checked(inout st: State, take v: String, b: [u8]) -> i64 requires len(v) == 0 {
+    st.n = 9;
+    return len(v);
+}
+pub struct Item { text: String }
+pub fn records(inout st: State, v: Vec<Item>) -> i64 { return len(v); }

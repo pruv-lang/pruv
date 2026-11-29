@@ -527,6 +527,10 @@ pub(crate) fn owned_layout(ty: &str, tt: &TypeTable) -> (usize, usize) {
     let Some(record) = crate::llvmgen::host_vec_struct(tt, ty) else {
         return if ty == "vec<i64>" { (8, 8) } else { (1, 1) };
     };
+    record_layout(record)
+}
+
+pub(crate) fn record_layout(record: &StructDecl) -> (usize, usize) {
     let (mut offset, mut align) = (0usize, 1usize);
     for f in &record.fields {
         let (n, a) = match f.ty.as_str() {
@@ -538,6 +542,23 @@ pub(crate) fn owned_layout(ty: &str, tt: &TypeTable) -> (usize, usize) {
         align = align.max(a);
     }
     (offset.next_multiple_of(align), align)
+}
+
+/// Descriptor checks may be scheduled before content checks at a state entry.
+fn record_field_checks(ptr: &str, ty: &str) -> (Option<String>, Vec<String>) {
+    if ty == "bool" {
+        return (None, vec![format!("call void @pruv_check_bool(ptr {ptr}, i64 1)")]);
+    }
+    let descriptor = format!("call void @pruv_owned_check_v1(ptr {ptr}, i64 1, i64 1)");
+    let contents = if ty == "string" {
+        vec![
+            format!("{ptr}.v = load {{ ptr, i64, i64 }}, ptr {ptr}"),
+            format!("{ptr}.d = extractvalue {{ ptr, i64, i64 }} {ptr}.v, 0"),
+            format!("{ptr}.n = extractvalue {{ ptr, i64, i64 }} {ptr}.v, 1"),
+            format!("call void @pruv_check_utf8(ptr {ptr}.d, i64 {ptr}.n)"),
+        ]
+    } else { Vec::new() };
+    (Some(descriptor), contents)
 }
 
 pub fn abi_of(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mod) -> R<String> {
@@ -565,9 +586,40 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut args: Vec<String> = Vec::new();
     let mut w = Words::new(tt);
     let mut descriptors = Vec::new();
+    let mut state_regions = Vec::new();
+    let mut nested_overlap = Vec::new();
     for p in &f.params {
         let q = mangle(&p.name);
-        if crate::llvmgen::host_descriptor(tt, &p.ty) {
+        if let Some(state) = crate::llvmgen::host_state(tt, p) {
+            let ptr = format!("%a.{q}");
+            ext.push(format!("ptr {ptr}"));
+            args.push(format!("ptr {ptr}"));
+            let msg = m.string("data of owned buffer");
+            m.uses_repr = true;
+            descriptors.extend([
+                format!("  %null.{q} = icmp eq ptr {ptr}, null"),
+                format!("  br i1 %null.{q}, label %null.{q}.bad, label %null.{q}.ok"),
+                format!("null.{q}.bad:"), format!("  call void @pruv_panic_repr(i64 0, ptr {msg})"),
+                "  unreachable".into(), format!("null.{q}.ok:"),
+            ]);
+            state_regions.push((ptr.clone(), record_layout(state).0.to_string(), 1usize));
+            for (i, field) in state.fields.iter().enumerate() {
+                if !matches!(field.ty.as_str(), "string" | "bool" | "array_u8") { continue; }
+                let fp = format!("%state.{q}.{i}");
+                descriptors.push(format!("  {fp} = getelementptr {}, ptr {ptr}, i32 0, i32 {i}", lty(&state.name)));
+                let (descriptor, contents) = record_field_checks(&fp, &field.ty);
+                if let Some(check) = descriptor {
+                    descriptors.extend([
+                        format!("  {check}"),
+                        format!("  {fp}.buf = load ptr, ptr {fp}"),
+                        format!("  {fp}.cp = getelementptr {{ ptr, i64, i64 }}, ptr {fp}, i32 0, i32 2"),
+                        format!("  {fp}.cap = load i64, ptr {fp}.cp"),
+                    ]);
+                    state_regions.push((format!("{fp}.buf"), format!("{fp}.cap"), 1));
+                }
+                pre.extend(contents);
+            }
+        } else if crate::llvmgen::host_descriptor(tt, &p.ty) {
             let record = crate::llvmgen::host_vec_struct(tt, &p.ty);
             let (size, align) = owned_layout(&p.ty, tt);
             descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"));
@@ -581,7 +633,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                     let mut inouts: Vec<(String, String, usize)> = Vec::new();
                     for o in f.params.iter().filter(|o| o.mode_pos.is_some()) {
                         let oq = mangle(&o.name);
-                        if is_array_name(&o.ty) || o.ty == "str" {
+                        if crate::llvmgen::host_state(tt, o).is_some() {
+                            inouts.extend(state_regions.iter().cloned());
+                        } else if is_array_name(&o.ty) || o.ty == "str" {
                             let eb = if o.ty == "array_u8" || o.ty == "array_bool" || o.ty == "str" { 1 } else if o.ty == "array_u16" { 2 } else { 8 };
                             inouts.push((format!("%a.{oq}.a"), format!("%a.{oq}.n"), eb));
                         } else if is_agg(&o.ty) && !crate::llvmgen::host_descriptor(tt, &o.ty) {
@@ -597,52 +651,56 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                         m.overlap = true;
                         Some((msg_fn, msg))
                     };
-                    let latch = if ov_msgs.is_some() { "latch" } else { "item" };
-                    pre.extend([
-                        format!("%d.{q} = load ptr, ptr %a.{q}"),
-                        format!("%np.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 1"),
-                        format!("%n.{q} = load i64, ptr %np.{q}"),
-                        format!("br label %scan.start.{q}"), format!("scan.start.{q}:"),
-                        format!("br label %scan.{q}"), format!("scan.{q}:"),
-                        format!("%i.{q} = phi i64 [ 0, %scan.start.{q} ], [ %next.{q}, %{latch}.{q} ]"),
-                        format!("%end.{q} = icmp eq i64 %i.{q}, %n.{q}"),
-                        format!("br i1 %end.{q}, label %done.{q}, label %item.{q}"), format!("item.{q}:"),
-                    ]);
-                    for (i, field) in s.fields.iter().enumerate() {
-                        if !matches!(field.ty.as_str(), "bool" | "string" | "array_u8") { continue; }
-                        let ptr = format!("%field.{q}.{i}");
-                        pre.push(format!("{ptr} = getelementptr {t}, ptr %d.{q}, i64 %i.{q}, i32 {i}"));
-                        if field.ty == "bool" {
-                            pre.push(format!("call void @pruv_check_bool(ptr {ptr}, i64 1)"));
-                        } else {
-                            pre.push(format!("call void @pruv_owned_check_v1(ptr {ptr}, i64 1, i64 1)"));
-                            if field.ty == "string" {
-                                pre.push(format!("{ptr}.v = load {{ ptr, i64, i64 }}, ptr {ptr}"));
-                                pre.push(format!("{ptr}.d = extractvalue {{ ptr, i64, i64 }} {ptr}.v, 0"));
-                                pre.push(format!("{ptr}.n = extractvalue {{ ptr, i64, i64 }} {ptr}.v, 1"));
-                                pre.push(format!("call void @pruv_check_utf8(ptr {ptr}.d, i64 {ptr}.n)"));
+                    for overlap_only in [false, true] {
+                        if overlap_only && (state_regions.is_empty() || ov_msgs.is_none()) { continue; }
+                        let mut scan = Vec::new();
+                        let ov_msgs = ov_msgs.as_ref().filter(|_| state_regions.is_empty() || overlap_only);
+                        let q = if overlap_only { format!("overlap.{q}") } else { q.clone() };
+                        let arg = mangle(&p.name);
+                        let latch = if ov_msgs.is_some() { "latch" } else { "item" };
+                        scan.extend([
+                            format!("%d.{q} = load ptr, ptr %a.{arg}"),
+                            format!("%np.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{arg}, i32 0, i32 1"),
+                            format!("%n.{q} = load i64, ptr %np.{q}"),
+                            format!("br label %scan.start.{q}"), format!("scan.start.{q}:"),
+                            format!("br label %scan.{q}"), format!("scan.{q}:"),
+                            format!("%i.{q} = phi i64 [ 0, %scan.start.{q} ], [ %next.{q}, %{latch}.{q} ]"),
+                            format!("%end.{q} = icmp eq i64 %i.{q}, %n.{q}"),
+                            format!("br i1 %end.{q}, label %done.{q}, label %item.{q}"), format!("item.{q}:"),
+                        ]);
+                        for (i, field) in s.fields.iter().enumerate() {
+                            if !matches!(field.ty.as_str(), "bool" | "string" | "array_u8") { continue; }
+                            let ptr = format!("%field.{q}.{i}");
+                            scan.push(format!("{ptr} = getelementptr {t}, ptr %d.{q}, i64 %i.{q}, i32 {i}"));
+                            if !overlap_only {
+                                let (descriptor, contents) = record_field_checks(&ptr, &field.ty);
+                                scan.extend(descriptor);
+                                scan.extend(contents);
                             }
-                            if let Some((msg_fn, msg)) = &ov_msgs {
-                                pre.push(format!("{ptr}.ov = load {{ ptr, i64, i64 }}, ptr {ptr}"));
-                                pre.push(format!("{ptr}.od = extractvalue {{ ptr, i64, i64 }} {ptr}.ov, 0"));
-                                pre.push(format!("{ptr}.oc = extractvalue {{ ptr, i64, i64 }} {ptr}.ov, 2"));
-                                for (k, (a, l, eb)) in inouts.iter().enumerate() {
-                                    let lb = format!("ovf.{q}.{i}.{k}");
-                                    pre.push(format!("%{lb} = call i1 @pruv_overlap(ptr {ptr}.od, i64 {ptr}.oc, i64 1, ptr {a}, i64 {l}, i64 {eb})"));
-                                    pre.push(format!("br i1 %{lb}, label %{lb}.bad, label %{lb}.ok"));
-                                    pre.push(format!("{lb}.bad:"));
-                                    pre.push(format!("call void @pruv_panic_requires(ptr {msg_fn}, ptr {msg})"));
-                                    pre.push("unreachable".into());
-                                    pre.push(format!("{lb}.ok:"));
+                            if field.ty != "bool" {
+                                if let Some((msg_fn, msg)) = &ov_msgs {
+                                    scan.push(format!("{ptr}.ov = load {{ ptr, i64, i64 }}, ptr {ptr}"));
+                                    scan.push(format!("{ptr}.od = extractvalue {{ ptr, i64, i64 }} {ptr}.ov, 0"));
+                                    scan.push(format!("{ptr}.oc = extractvalue {{ ptr, i64, i64 }} {ptr}.ov, 2"));
+                                    for (k, (a, l, eb)) in inouts.iter().enumerate() {
+                                        let lb = format!("ovf.{q}.{i}.{k}");
+                                        scan.push(format!("%{lb} = call i1 @pruv_overlap(ptr {ptr}.od, i64 {ptr}.oc, i64 1, ptr {a}, i64 {l}, i64 {eb})"));
+                                        scan.push(format!("br i1 %{lb}, label %{lb}.bad, label %{lb}.ok"));
+                                        scan.push(format!("{lb}.bad:"));
+                                        scan.push(format!("call void @pruv_panic_requires(ptr {msg_fn}, ptr {msg})"));
+                                        scan.push("unreachable".into());
+                                        scan.push(format!("{lb}.ok:"));
+                                    }
                                 }
                             }
                         }
+                        if ov_msgs.is_some() {
+                            // the overlap branches split the element block: the back edge comes from a latch block
+                            scan.extend([format!("br label %latch.{q}"), format!("latch.{q}:")]);
+                        }
+                        scan.extend([format!("%next.{q} = add i64 %i.{q}, 1"), format!("br label %scan.{q}"), format!("done.{q}:")]);
+                        if overlap_only { nested_overlap.extend(scan); } else { pre.extend(scan); }
                     }
-                    if ov_msgs.is_some() {
-                        // the overlap branches split the element block: the back edge comes from a latch block
-                        pre.extend([format!("br label %latch.{q}"), format!("latch.{q}:")]);
-                    }
-                    pre.extend([format!("%next.{q} = add i64 %i.{q}, 1"), format!("br label %scan.{q}"), format!("done.{q}:")]);
                 }
             } else if size == 1 {
                 pre.push(format!("%v.{q} = load {{ ptr, i64, i64 }}, ptr %a.{q}"));
@@ -698,7 +756,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         for p in &f.params {
             let q = mangle(&p.name);
             let io = p.mode_pos.is_some();
-            if is_array_name(&p.ty) || p.ty == "str" {
+            if crate::llvmgen::host_state(tt, p).is_some() {
+                ptrs.extend(state_regions.iter().cloned().map(|(a,l,e)| (a,l,e,true)));
+            } else if is_array_name(&p.ty) || p.ty == "str" {
                 let eb = if p.ty == "array_u8" || p.ty == "array_bool" || p.ty == "str" { 1 } else if p.ty == "array_u16" { 2 } else { 8 };
                 ptrs.push((format!("%a.{}.a", q), format!("%a.{}.n", q), eb, io));
             } else if crate::llvmgen::host_descriptor(tt, &p.ty) && crate::llvmgen::has_inout(f) {
@@ -770,7 +830,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     // one compare on the OR of the lengths (a negative length sets the top bit); only when it fails are the lengths
     // checked one by one, in parameter order, and a slow path that finds none above 2^40 (one is exactly 2^40) goes on.
     // `str length` keeps the old negative-length text.
-    let overlap = if crate::emit_common::has_u16_buffer_sig(f) { std::mem::take(&mut body) } else { Vec::new() };
+    let mut overlap = if !state_regions.is_empty() || crate::emit_common::has_u16_buffer_sig(f) { std::mem::take(&mut body) } else { Vec::new() };
     let lps: Vec<&Param> = f.params.iter().filter(|p| is_array_name(&p.ty) || p.ty == "str").collect();
     if lps.len() > 1 {
         let mut acc = format!("%a.{}.n", mangle(&lps[0].name));
@@ -798,7 +858,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push("  br label %len.ok".to_string());
         body.push("len.ok:".to_string());
     }
-    body.extend(overlap);
+    if state_regions.is_empty() { body.append(&mut overlap); }
     body.splice(0..0, descriptors);
     body.extend(pre.iter().map(|x| format!("  {}", x)));
     for (k, (okv, wv, message)) in w.checks.iter().enumerate() {
@@ -811,6 +871,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push("  unreachable".to_string());
         body.push(format!("enum.ok{}:", k));
     }
+    body.extend(nested_overlap.iter().map(|x| format!("  {x}")));
+    body.extend(overlap);
     let takes: Vec<_> = f.params.iter().filter(|p| p.take && crate::llvmgen::host_descriptor(tt, &p.ty)).collect();
     if !takes.is_empty() {
         body.push("  %handoff.prev = load ptr, ptr @pruv_handoffs".into());

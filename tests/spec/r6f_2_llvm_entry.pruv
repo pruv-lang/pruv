@@ -1,4 +1,4 @@
-// spec: R-6f-2 reject
+// spec: R-6f-2 R-6p-15 accept
 pub struct Ctr { n: i64 }
 
 pub fn bump(inout st: Ctr, x: i64) -> i64

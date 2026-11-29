@@ -75,8 +75,8 @@ def driver(stem, calls):
 
 def pruvc(a, src, ll, rs, target):
     argv = [a.pruvc, str(src), "--backend", "llvm", "--emit", "ll", "-o", str(ll), "--rust-bindings", str(rs)]
-    if src.stem == "p12g_svec":
-        argv += ["--owned-header", str(ll.parent / "p12g_svec.h")]
+    if src.stem in ("p12g_svec", "p12g_state"):
+        argv += ["--owned-header", str(ll.parent / (src.stem + ".h"))]
     if target:
         argv += ["--target", target]
     rc, so, se = run(argv)

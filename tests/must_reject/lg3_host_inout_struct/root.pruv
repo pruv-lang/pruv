@@ -1,4 +1,4 @@
-pub struct S { n: i64 }
+pub struct S { n: i64, items: Vec<i64> }
 
 pub fn bump(inout st: S) -> () {
   st.n = 1;

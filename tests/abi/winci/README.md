@@ -24,6 +24,7 @@ The standalone `c_caller_p12f.c` links only the counted malloc runtime. The pare
 owned-buffer case in a fresh process and compares the exit status, diagnostic and allocation balance.
 Select it with `--only c_caller_p12f` or omit C callers with `--skip-c`.
 
+The `p12g_state` caller exercises mutable state layout, field replacement and alias checks.
 The `p12g_svec` caller exercises native record vectors and nested ownership checks.
 The `p12g_str` case links `c_caller_p12g_str.c` and checks String reads, moves, results and UTF-8 rejection.
 
