@@ -1,0 +1,9 @@
+// spec: R-6y-6 reject
+// P13: the same fall-through in a value match.
+fn pick(k: i64, e: FnOnce() -> bool) -> bool {
+  let r: bool = match k {
+    _ if e() => true,
+    _ => e(),
+  };
+  return r;
+}

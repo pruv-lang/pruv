@@ -356,6 +356,8 @@ struct Checker {
     /// G6: crate names given with --rust-extern
     externs: Vec<String>,
     callback_functions: HashSet<String>,
+    /// P13: closure value stub -> the function it runs
+    closure_targets: HashMap<String, String>,
     /// G6: function name -> `take` flags of its parameters (for the ownership checker)
     takes: Takes,
     /// Location of the field move allowed in the current field assignment.
@@ -1597,6 +1599,7 @@ impl Checker {
             arg_decls: HashMap::new(),
             externs: externs.to_vec(),
             callback_functions: prog.closures.parameters.keys().map(|(name,_)|name.clone()).collect(),
+            closure_targets: prog.closures.values.iter().map(|(v, a)| (v.clone(), a.target.clone())).collect(),
             takes,
             field_move: None,
             array_replace: None,
@@ -3579,8 +3582,37 @@ impl Checker {
                 }
             }
         }
+        // P13: passing a closure or callback (a `pruv_clv_N()` argument) may run its function from inside the callee
+        let mut via_closure = Vec::new();
+        let unq = |n: &str| n.strip_prefix("crate::").unwrap_or(n).to_string();
+        for (i, f) in functions.iter().enumerate() {
+            let mut found = Vec::new();
+            crate::foreign_shim::walk_stmts(&f.body, &mut |node| {
+                if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node {
+                    if let Some(t) = self.closure_targets.get(&unq(&c.name)) {
+                        found.push((c.line, c.col, t.clone()));
+                    }
+                }
+            });
+            for (line, col, t) in found {
+                if let Some(j) = names.iter().position(|n| unq(n) == t) {
+                    if !adj[i].contains(&j) {
+                        adj[i].push(j);
+                    }
+                    via_closure.push((i, line, col, j));
+                }
+            }
+        }
         let comps: Vec<Vec<usize>> =
             sccs(names.len(), &adj).into_iter().filter(|comp| comp.len() > 1 || adj[comp[0]].contains(&comp[0])).collect();
+        // P13: a cycle through a closure or callback has no measured call, so it is rejected (P13-2)
+        for (i, line, col, j) in &via_closure {
+            if comps.iter().any(|comp| comp.contains(i) && comp.contains(j)) {
+                return Err(terr(*line, *col, "recursive_decreases",
+                    format!("recursion through a closure or callback ({} -> {}) is not supported yet (P13-2)", names[*i], names[*j]),
+                    "break the cycle; a closure body or callback cannot call back into its caller"));
+            }
+        }
         // bucket the call log once per recursive SCC, keeping the original relative order
         let mut scc_of: HashMap<usize, usize> = HashMap::new();
         for (k, comp) in comps.iter().enumerate() {

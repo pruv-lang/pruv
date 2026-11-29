@@ -4758,6 +4758,7 @@
 {"backend": null, "compiler": "rs", "flags": ["--proven-entries"], "group": "l3_abi", "mode": "proven_entries", "sample": "tests/l3/abi/check_proven_entries.py"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "p13_host=libp13_host.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_g4_reject_capture.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "p13_host=libp13_host.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_g4_reject_ensures.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "p13_host=libp13_host.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_g4_reject_recursion.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "p13_host=libp13_host.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_g4_reject_requires.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--trust-callers"], "group": "g10_async_frontend", "mode": "trust-callers", "sample": "tests/g10_async/frontend/async_only.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--trust-callers"], "group": "g10_async_frontend", "mode": "trust-callers", "sample": "tests/g10_async/frontend/both_branch.pruv"}
@@ -6291,13 +6292,20 @@
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_collection.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_effect.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_field.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_for_rev.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_for_slice.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_kind_move.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_kind_mut.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_let.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_once_guard.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_once_guard_value.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_once_loop.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_once_twice.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_param_use.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_recursion.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_return.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_shared_moved.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_shared_place.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_reject_take_param.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p1_add_overflow.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p1_bit_and.pruv"}

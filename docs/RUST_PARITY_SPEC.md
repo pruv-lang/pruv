@@ -381,7 +381,7 @@ closure is not supported (nested closures capture only the enclosing function's 
 
 A closure literal may appear only as a whole argument of a call whose parameter at that position is a closure kind
 (`type/closure_position` everywhere else: a `let` initializer, a return, a field, a collection, an operand, a contract).
-A closure parameter can only be called or passed on whole. So a closure never outlives the call it is passed to, and
+A closure parameter can only be called (passing it on whole is P13-2). So a closure never outlives the call it is passed to, and
 there is no closure value to store, return or put in a collection. (A local `let f = |..| ..;` called in the same function
 is the next step, P13-2; it needs the borrow of the captures to last until the local's last call.)
 
@@ -391,8 +391,9 @@ The captures are borrowed for the whole call that takes the closure, like extra 
 is an `inout` argument, a shared capture a read argument, a move capture a `move` argument. So the existing argument
 rules give the conflicts: a mutable capture passed again in the same call (as `inout`, read or captured by another
 closure argument) is `type/inout_alias`; a moved capture is dead after the call. No other access exists while the closure
-lives, because the closure lives only during the call. Passing a closure parameter `f` on to a call `g(.., f)` is allowed
-when the receiving kind accepts it (`Fn` -> any, `FnMut` -> `FnMut`/`FnOnce`, `FnOnce` -> `FnOnce`, which consumes `f`).
+lives, because the closure lives only during the call. A moved argument (`move x`) of the same call that names a shared
+capture is also `type/inout_alias`. Passing a closure parameter `f` on to a call `g(.., f)` is P13-2 (planned rule: the
+receiving kind must accept it, `Fn` -> any, `FnMut` -> `FnMut`/`FnOnce`, `FnOnce` -> `FnOnce`, which consumes `f`).
 
 ### 10.5 Proof model
 
@@ -401,7 +402,7 @@ when the receiving kind accepts it (`Fn` -> any, `FnMut` -> `FnMut`/`FnOnce`, `F
   unchanged. A callee contract that assumes more about the closure fails to verify. The callee is verified once, for every
   closure.
 - `FnOnce`: the callee may call `f` at most once on every path (a second call, or a call inside a loop, is
-  `type/closure_once`). `FnMut` and `Fn` may be called any number of times.
+  `type/closure_once`; a `match` guard's calls also count on every later arm, since a false guard falls through). `FnMut` and `Fn` may be called any number of times.
 - Closure body: verified as its own function (lifted, 10.6) whose parameters are the closure parameters and the captures
   (shared capture = read parameter, mutable capture = `inout` parameter, move capture = `take` parameter), with
   `requires true`: no fact of the creation point is assumed. (Facts of shared captures at the creation point would be sound,
@@ -414,19 +415,20 @@ when the receiving kind accepts it (`Fn` -> any, `FnMut` -> `FnMut`/`FnOnce`, `F
 ### 10.6 Lowering and code generation
 
 - Before checking, each closure literal is lifted to a private function `pruv_cl<N>_<fn>` (N counts literals per
-  program) with the parameters of 10.5 in the order: closure parameters, then captures in first-use order. The call
+  program) with the parameters of 10.5 in the order: closure parameters, then captures in name order. The call
   argument becomes a reserved closure argument that names the lifted function and its capture list; the checker and the
   verifier see only functions and arguments.
-- Rust: real closures. The callee parameter prints as `f: impl Fn(&T1, &mut T2) -> R` (`mut f: impl FnMut(..)`,
-  `f: impl FnOnce(..)`; parameter types use the reference forms of the matching Pruv modes), a call `f(&a, &mut b)`, and the
-  argument `|p1: &T1, p2: &mut T2| pruv_cl3_f(p1, p2, &cap, &mut cap2)` (a real closure whose body calls the lifted function;
+- Rust: real closures. The callee parameter prints as `f: impl Fn(T1, &mut T2) -> R` (`mut f: impl FnMut(..)`,
+  `f: impl FnOnce(..)`; parameter types are the Rust types of user function parameters of the matching Pruv modes, so a
+  read `i64` stays `i64` and a read record is `&T`), a call `f(a, &mut b)`, and the argument
+  `|p1: T1, p2: &mut T2| pruv_cl3_f(p1, p2, cap, &mut cap2)` (a real closure whose body calls the lifted function;
   hand Rust writes the body inline, recorded as parity row P13-3).
 - LLVM: rejected with `codegen/unsupported_type` ("a closure (P13) needs the Rust backend"); lambda lifting with an
   environment pointer is row P13-1 (llvm_pending).
 
 ### 10.7 G4: callback argument of a trusted fn
 
-A `trusted rust fn` may take one parameter of kind `FnMut(..) -> R` whose parameter types are trusted parameter types
+A `trusted rust fn` may take one or more parameters of kind `FnMut(..) -> R` whose parameter types are trusted parameter types
 (R-6d, R-6p-18) plus `inout` of a host record (R-6d-4), and whose result is a trusted result type. The argument is the name
 of a Pruv function (no captures) or a closure literal without captures (`type/closure_capture` otherwise). The callback's
 `requires` must be `true` (`type/callback_contract`), since the host may call it with any arguments any number of times;

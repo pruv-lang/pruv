@@ -301,10 +301,15 @@ impl Lower<'_> {
         if let Expr::Call(c) = e {
             if ValueIf::matches(c) || ValueMatch::matches(c) {
                 self.rewrite(&mut c.args[0], f, counts, contract)?;
-                let base = counts.clone();
+                let mut carry = counts.clone();
                 for arm in &mut c.args[1..] {
-                    let mut branch = base.clone();
+                    let mut branch = carry.clone();
                     self.rewrite(arm, f, &mut branch, contract)?;
+                    if let Expr::Call(g) = arm {
+                        if g.name == ARM_GUARD {
+                            self.guard_calls(&mut g.args[0], f, &mut carry);
+                        }
+                    }
                     for (p, k) in branch {
                         let v = counts.entry(p).or_default();
                         *v = (*v).max(k);
@@ -315,6 +320,21 @@ impl Lower<'_> {
         }
         for x in children(e) { self.rewrite(x, f, counts, contract)? }
         Ok(())
+    }
+    /// Counts the `FnOnce` calls of an already rewritten match guard into `carry`.
+    fn guard_calls(&self, e: &mut Expr, f: &Function,
+        carry: &mut HashMap<String, u8>) {
+        if let Expr::Call(c) = &*e {
+            let prefix = format!("pruv_clp_{}_", f.name);
+            if let Some(p) = c.name.strip_prefix(&prefix) {
+                if self.data.parameters.get(&(f.name.clone(), p.to_string()))
+                        .is_some_and(|s| s.kind == "FnOnce") {
+                    let k = carry.entry(p.to_string()).or_default();
+                    *k = k.saturating_add(1);
+                }
+            }
+        }
+        for x in children(e) { self.guard_calls(x, f, carry) }
     }
     fn argument(&mut self, arg: &mut Expr, callee: &Function, sig: &Signature,
         caller: &Function, scope: &Scope, before: &mut Vec<Stmt>)
@@ -435,9 +455,8 @@ impl Lower<'_> {
                 trusted: callee.trusted(),
             });
         *arg = call(l, c, &value, vec![]);
-        let changed: Vec<_> =
-            caps.iter().filter(|p|
-                            p.take || p.mode_pos.is_some()).cloned().collect();
+        // every capture is an argument of the havoc stub, so the caller's move and borrow checks see shared captures too
+        let changed: Vec<_> = caps.clone();
         if !changed.is_empty() {
             let name = format!("pruv_clh_{n}");
             let args =
@@ -448,6 +467,13 @@ impl Lower<'_> {
                                         col: c,
                                         name: p.name.clone(),
                                         fields: vec![],
+                                        ty: None,
+                                    })
+                            } else if p.mode_pos.is_none() {
+                                Expr::Var(Var {
+                                        line: l,
+                                        col: c,
+                                        name: p.name.clone(),
                                         ty: None,
                                     })
                             } else {
@@ -548,10 +574,12 @@ impl Lower<'_> {
             let branches = matches!(s,Stmt::If(_)|Stmt::Match(_));
             let mut any = false;
             let mut joined = state.clone();
+            // a false match guard falls through, so its calls count on every later arm
+            let mut carry = state.clone();
             for (binders, b) in nested(&mut s) {
                 let mut sub = scope.clone();
                 for n in binders { sub.insert(n, String::new()); }
-                let mut branch = state.clone();
+                let mut branch = carry.clone();
                 if looped {
                     for ((owner, p), sig) in &self.data.parameters {
                         if owner == &f.name && sig.kind == "FnOnce" {
@@ -559,7 +587,15 @@ impl Lower<'_> {
                         }
                     }
                 }
-                if self.block(b, f, sub, &mut branch)? {
+                let alive = self.block(b, f, sub, &mut branch)?;
+                if let Some(Stmt::ExprStmt(g)) = b.first_mut() {
+                    if let Expr::Call(c) = &mut g.expr {
+                        if c.name == ARM_GUARD {
+                            self.guard_calls(&mut c.args[0], f, &mut carry);
+                        }
+                    }
+                }
+                if alive {
                     any = true;
                     if !looped {
                         for (n, k) in branch {
@@ -572,7 +608,10 @@ impl Lower<'_> {
             if live { *counts = joined; }
             live &= !matches!(s,Stmt::Return(_)) && (!branches || any);
             if let Stmt::Let(a) = &s {
-                scope.insert(a.name.clone(), a.ty.clone());
+                // a `for` binder stays untyped: the parser's synthesized `let i: i64 = ..` must not make it capturable
+                if scope.get(&a.name).map_or(true, |t| !t.is_empty()) {
+                    scope.insert(a.name.clone(), a.ty.clone());
+                }
             }
             body.push(s);
         }

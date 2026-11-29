@@ -1,0 +1,10 @@
+// spec: R-6y-2 reject
+// P13: a reversed range for binder is not capturable (P13-2).
+fn apply(f: Fn(i64) -> i64) -> i64 { return f(1); }
+fn sum() -> i64 {
+  let mut s: i64 = 0;
+  for i in (0..3).rev() {
+    s = apply(|a: i64| -> i64 { return i; });
+  }
+  return s;
+}

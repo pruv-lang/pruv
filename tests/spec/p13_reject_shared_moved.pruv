@@ -1,0 +1,10 @@
+// spec: R-6y-4 reject
+// P13: a shared capture of a moved local is a use after move.
+fn once(f: Fn(i64) -> i64) -> i64 { return f(1); }
+fn sink(take w: Vec<i64>) -> i64 { return len(w); }
+pub fn main() -> () ! alloc, io {
+  let v: Vec<i64> = vec_new::<i64>();
+  let n: i64 = sink(move v);
+  let r: i64 = once(|x: i64| -> i64 { return len(v); });
+  print(n); print(r);
+}

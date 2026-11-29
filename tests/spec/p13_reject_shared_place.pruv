@@ -1,0 +1,14 @@
+// spec: R-6y-4 reject
+// P13: a shared capture overlaps a live place binding.
+struct Obj { used: i64, cap: i64 }
+fn g(inout c: i64, f: Fn(i64) -> i64) -> () {
+  let t: i64 = f(1);
+  if t >= 0 && t < 100 { c = t; }
+}
+pub fn main() -> () ! io {
+  let mut o: Obj = Obj { used: 1, cap: 2 };
+  let d = inout o.cap;
+  g(inout d, |x: i64| -> i64 { if o.used >= 0 && o.used < 50 { return o.used; } return 0; });
+  d = 7;
+  print(o.cap);
+}
