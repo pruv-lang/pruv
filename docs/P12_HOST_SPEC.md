@@ -284,6 +284,30 @@ shim; G6 handles and native vectors still never cross the C ABI.
 - Cost. Same-layout handoff O(1); UTF-8 and `bool` checks, a nested layout change and the drop are O(n) in the total
   data; a host value that already came from `pruv_owned_alloc_v1` crosses with 0 bytes copied.
 
+## P12h trusted rust fn positions (design)
+
+P12h opens the remaining positions of the opposite call direction: Pruv calls a `trusted rust fn` (arguments flow
+Pruv -> Rust, the result flows Rust -> Pruv). On the Rust backend the generated helper `fn NAME(..)` calls the Rust path
+directly; on the LLVM backend Pruv calls the shim adapter `pruv_g6_v1_NAME` (an `extern "C"` function in the generated
+Rust bindings) which calls the same helper. The helper keeps the contract checks of `--foreign-checks` (R-6d-2): with
+`requires` (default) and `all` the `requires` are checked before the Rust call, with `all` the `ensures` after it;
+contracts on narrow integers are evaluated as `i128`, as for host entries (P12a). No new host shim per type.
+
+| Step | Pruv position | Rust backend | LLVM C form (adapter) | Rejections lifted / kept | Acceptance tests | Cost |
+|---|---|---|---|---|---|---|
+| P12h-1: narrow ints and `[u16]` | parameter/result `u8 u16 u32 u64 usize i8 i16 i32 isize`; read parameter `[u16]` | the Rust integer of the same name, `&[u16]` | integer of the declared width (`uN`/`iN`, `usize`/`isize` as 64-bit); SysV call sites put `zeroext`/`signext` on 8/16-bit arguments and results (Rust `extern "C"` follows the C rule), WinX64 none; `[u16]` as `*const u16` plus `i64` element count, like `[u8]` | lift `parse`/`type` `small_int_unsupported` for these positions; keep `Option`/`Result` of narrow ints, `take`/`inout`, narrow `char` | min/max of every width through `::std::cmp::{min,max}` and `::std::primitive::*::wrapping_*` both backends, verified and `--no-verify`, `--foreign-checks all`; `[u16]` with `0xD800` and an empty slice through an extern test crate; a false `requires` on `u64::MAX` (exit 101 `foreign requires violated`); WinX64 through tests/abi/winci | scalars O(1), slice borrow O(1), 0 elements copied |
+| P12h-2: value tuples | parameter/result tuple whose components are `i64`, `bool`, P12h-1 integers or such tuples (2 to 8 components) | the native Rust tuple | parameter `*const i64` words, result `void` plus last `*mut i64` words (R-6p-10 word order); the adapter packs/unpacks, a `bool` component is written 0/1 and read `!= 0` (words come from compiled Pruv code) | lift `type/foreign_signature` for these tuples; struct, `char`, enum, `Option`/`Result` and owned components keep `foreign_signature` | `::std::primitive::u8::overflowing_add -> (u8, bool)` and `::std::primitive::i32::overflowing_sub` at min/max, a tuple argument through an extern test crate (two same-typed components not swapped), nested tuple, both backends, WinX64 through winci | O(words), O(1) per fixed tuple, no allocation |
+| P12h-3: owned results without copy | `String`, `Vec<i64>` results (R-6d-1) on LLVM | unchanged (moves already) | adapter takes over the Rust `Vec` buffer `{ptr, len, cap}` as the `pruv_owned_v1` descriptor (0 bytes copied); `cap == 0` becomes the canonical empty value; `cap > 2^40` is shrunk once; the adapter references `pruv_runtime_rust_allocator_v2` so a malloc runtime fails to link (the P3 M5 rule) | none | existing R-6d-1 / P3 M5 tests plus an alloc-balance test with an empty, a non-empty and a spare-capacity result | O(1), 0 bytes copied (one O(n) shrink only above 2^40 capacity) |
+| P12h-x: kept (later or other rows) | narrow `Option`/`Result`/enum payloads (P11), `char` validity, a separate `extern` syntax, structs and owned values as trusted parameters, `take`/`inout` trusted parameters | - | - | keep `small_int_unsupported`, `foreign_signature`, `foreign_owned_type`, `reserved_name` | existing reject tests plus one per kept position | - |
+
+- Order inside the adapter: unpack arguments (O(1) or O(words)), helper call (contract checks per `--foreign-checks`,
+  then the Rust call inside `catch_unwind`), result checks (owned length `<= 2^40`, existing), result write.
+- Returned lengths. Owned results keep the R-6d-1 bound (`len <= 2^40`, `pruv: invalid representation`); P12h adds no
+  borrowed result (a trusted fn cannot return `[u16]` or `[T]`, `type/foreign_signature`).
+- Side fix (recorded in P12g-2c/3): two separate `take` arguments of a root host entry naming the same buffer were
+  freed twice (rc 133); the overlap check between arguments gains the take-take pair (`pruv: invalid representation`,
+  exit 101, nothing freed).
+
 ## Next bundle
 
 P12h (trusted rust fn and foreign positions).
