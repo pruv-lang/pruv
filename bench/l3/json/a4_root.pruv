@@ -20,7 +20,21 @@ pub fn query(input: [u8], ops: [i64], key: [i64], text: str, mode: i64) -> [i64]
         let op: i64 = ops[p]; let arg: i64 = ops[p + 1];
         if op == 0 { id = arg; }
         if op == 1 { id = crate::access::array_at(d, id, arg); }
-        if op == 2 { id = crate::access::field_units(d, id, key); }
+        if op == 2 {
+          let mut units: [u16] = alloc(len(key), 0);
+          let mut valid_key: bool = true;
+          for i in 0..len(key)
+            invariant len(units) == len(key)
+          {
+            if key[i] < 0 || key[i] > 65535 { valid_key = false; break; }
+            units[i] = key[i];
+          }
+          if valid_key { id = crate::access::field_units(d, id, units); }
+          else {
+            let kind: i64 = crate::access::kind(d, id);
+            if kind < 0 { id = kind; } else if kind != 6 { id = -2; } else { id = -1; }
+          }
+        }
         if op == 3 { id = crate::access::field(d, id, text); }
         if id < 0 && op != 0 { return one(id); } p = p + 2;
       }
@@ -29,7 +43,12 @@ pub fn query(input: [u8], ops: [i64], key: [i64], text: str, mode: i64) -> [i64]
       if mode == 3 { return one(crate::access::boolean(d, id)); }
       if mode == 5 {
         let u: crate::access::Units = crate::access::string_units(d, id);
-        if u.status != 0 { return one(u.status); } return copy(u.units);
+        if u.status != 0 { return one(u.status); }
+        let mut words: [i64] = alloc(len(u.units), 0);
+        for i in 0..len(u.units)
+          invariant len(words) == len(u.units)
+        { words[i] = u.units[i]; }
+        return words;
       }
       if mode == 6 {
         let t: crate::jstr::Text = crate::access::string_text_owned(d, id);

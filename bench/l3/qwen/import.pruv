@@ -90,48 +90,61 @@ pub fn read_head(data: [u8], cut_after: bool) -> crate::boundary::ImportResult !
   let mut title: str = "";
   let mut has_cwd: bool = false;
   let mut has_title: bool = false;
-  let mut offset: i64 = 0;
-  while offset < len(data)
-    invariant 0 <= offset && offset <= len(data)
-    decreases len(data) - offset
+  let mut lines: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  let mut start: i64 = 0;
+  while start <= len(data)
+    invariant 0 <= start && start <= len(data) + 1 && len(data) <= 65536
+    invariant len(lines) <= start && (start > 0 ==> len(lines) > 0)
+    invariant vec_views_len::<ref [u8]>(lines, len(lines)) + len(lines) == start
+    decreases len(data) + 1 - start
   {
-    let step: crate::framing::Frame = crate::framing::edge_next(data, offset, !cut_after);
-    match step {
-      crate::framing::Frame::Entry(start, end, next) => {
-        let line: crate::entry::Line = crate::entry::parse_line(data, start, end);
-        match line {
-          crate::entry::Line::Object(d) => {
-            let root: i64 = crate::access::root(d);
-            if !has_cwd {
-              let f: crate::entry::Field = crate::entry::string_field(d, root, "cwd");
-              match f {
-                crate::entry::Field::Value(v) => { cwd = move v; has_cwd = true; }
-                crate::entry::Field::Missing => {}
-                crate::entry::Field::Defect(e) => { return fail_at(start, end, 0); }
-              }
-            }
-            if !has_title {
-              let h: crate::entry::Field = crate::entry::human_text(d);
-              match h {
-                crate::entry::Field::Value(t) => {
-                  if len(t) > 50331648 { return fail_at(start, end, 0); }
-                  title = move t;
-                  has_title = true;
-                }
-                crate::entry::Field::Missing => {}
-                crate::entry::Field::Defect(e) => { return fail_at(start, end, 0); }
-              }
-            }
+    let end: i64 = find_byte(data, 10, start, len(data));
+    vec_push::<ref [u8]>(inout lines, subview(data, start, end));
+    start = end + 1;
+  }
+  if cut_after { vec_pop::<ref [u8]>(inout lines); }
+  let mut idx: i64 = 0;
+  let mut pos: i64 = 0;
+  while idx < len(lines)
+    invariant 0 <= idx && idx <= len(lines) && len(lines) <= 65537
+    invariant pos == vec_views_len::<ref [u8]>(lines, idx) + idx
+    decreases len(lines) - idx
+  {
+    let raw: ref [u8] = vec_get::<ref [u8]>(lines, idx);
+    let lo: i64 = pos;
+    let end: i64 = lo + len(raw);
+    pos = end + 1;
+    idx = idx + 1;
+    if len(raw) == 0 { continue; }
+    let line: crate::entry::Line = crate::entry::parse_line(raw, 0, len(raw));
+    match line {
+      crate::entry::Line::Object(d) => {
+        let root: i64 = crate::access::root(d);
+        if !has_cwd {
+          let f: crate::entry::Field = crate::entry::string_field(d, root, "cwd");
+          match f {
+            crate::entry::Field::Value(v) => { cwd = move v; has_cwd = true; }
+            crate::entry::Field::Missing => {}
+            crate::entry::Field::Defect(e) => { return fail_at(lo, end, 0); }
           }
-          crate::entry::Line::Skip => {}
-          crate::entry::Line::Defect(p) => { return fail_at(start, end, p); }
         }
-        offset = next;
-        if has_cwd && has_title { offset = len(data); }
+        if !has_title {
+          let h: crate::entry::Field = crate::entry::human_text(d);
+          match h {
+            crate::entry::Field::Value(t) => {
+              if len(t) > 50331648 { return fail_at(lo, end, 0); }
+              title = move t;
+              has_title = true;
+            }
+            crate::entry::Field::Missing => {}
+            crate::entry::Field::Defect(e) => { return fail_at(lo, end, 0); }
+          }
+        }
       }
-      crate::framing::Frame::Dropped(s, e, n) => { offset = len(data); }
-      crate::framing::Frame::Done => { offset = len(data); }
+      crate::entry::Line::Skip => {}
+      crate::entry::Line::Defect(p) => { return fail_at(lo, end, p); }
     }
+    if has_cwd && has_title { break; }
   }
   return head_result(title, has_title, cwd, has_cwd);
 }
@@ -166,33 +179,32 @@ pub fn tail_info(data: [u8], cut_before: bool) -> crate::boundary::ImportResult 
   let mut has_title: bool = false;
   let mut last: [u8] = alloc(0, 0);
   let mut has_at: bool = false;
-  let mut offset: i64 = crate::framing::skip_first(data, cut_before);
-  while offset < len(data)
-    invariant 0 <= offset && offset <= len(data)
+  let rest: ref [u8] = crate::framing::skip_first(data, cut_before);
+  let skipped: i64 = len(data) - len(rest);
+  let mut offset: i64 = 0;
+  while offset < len(rest)
+    invariant 0 <= offset && offset <= len(rest)
     invariant len(best) <= 50331648
-    decreases len(data) - offset
+    decreases len(rest) - offset
   {
-    let step: crate::framing::Frame = crate::framing::edge_next(data, offset, true);
-    match step {
-      crate::framing::Frame::Entry(start, end, next) => {
-        let line: crate::entry::Line = crate::entry::parse_line(data, start, end);
-        match line {
-          crate::entry::Line::Object(d) => {
-            let t: crate::entry::Title = tail_object(d, inout last, inout has_at);
-            match t {
-              // hand: the last custom title wins
-              crate::entry::Title::Found(text) => { best = move text; has_title = true; }
-              crate::entry::Title::NoTitle => {}
-              crate::entry::Title::Defect(e) => { return fail_at(start, end, 0); }
-            }
-          }
-          crate::entry::Line::Skip => {}
-          crate::entry::Line::Defect(p) => { return fail_at(start, end, p); }
+    let start: i64 = offset;
+    let end: i64 = find_byte(rest, 10, offset, len(rest));
+    offset = end;
+    if end < len(rest) { offset = end + 1; }
+    if start == end { continue; }
+    let line: crate::entry::Line = crate::entry::parse_line(rest, start, end);
+    match line {
+      crate::entry::Line::Object(d) => {
+        let t: crate::entry::Title = tail_object(d, inout last, inout has_at);
+        match t {
+          // hand: the last custom title wins
+          crate::entry::Title::Found(text) => { best = move text; has_title = true; }
+          crate::entry::Title::NoTitle => {}
+          crate::entry::Title::Defect(e) => { return fail_at(skipped + start, skipped + end, 0); }
         }
-        offset = next;
       }
-      crate::framing::Frame::Dropped(s, e, n) => { offset = len(data); }
-      crate::framing::Frame::Done => { offset = len(data); }
+      crate::entry::Line::Skip => {}
+      crate::entry::Line::Defect(p) => { return fail_at(skipped + start, skipped + end, p); }
     }
   }
   // hand: one_line once on the last raw title, only when one was found (row T1)
@@ -202,23 +214,23 @@ pub fn tail_info(data: [u8], cut_before: bool) -> crate::boundary::ImportResult 
 }
 
 
-// One record per slot (hand: the slot vector). Skip frames and non-user drops are no-ops. A record is four words:
-// tag, ordinal, line start and document index. Tags: 0 an object without an action, 1 a dropped real user, 2 a real
+// One record per slot (hand: the slot vector). Skip frames and non-user drops are no-ops. A record is five words:
+// tag, ordinal, line start document index and timestamp field id. Tags: 0 an object without an action, 1 a dropped real user, 2 a real
 // user, 3 an assistant, 9 a defect of the object before it. A user or assistant record names its parsed document
 // in `docs` (hand Action::User / Action::Assistant keep the parts, timestamp and model); the rest is -1.
-struct Event { kind: i64, a: i64, b: i64, c: i64 }
+struct Event { kind: i64, a: i64, b: i64, c: i64, timestamp: i64 }
 
 fn write_event(inout log: [i64], event: Event) -> bool ! alloc
 {
-  if len(log) > 4294967291 { return false; }
-  arr_push(inout log, event.kind, event.a, event.b, event.c);
+  if len(log) > 4294967290 { return false; }
+  arr_push(inout log, event.kind, event.a, event.b, event.c, event.timestamp);
   return true;
 }
 
 fn read_event(records: [i64], pos: i64) -> Event
-  requires 0 <= pos && pos + 4 <= len(records)
+  requires 0 <= pos && pos + 5 <= len(records)
 {
-  return Event { kind: records[pos], a: records[pos + 1], b: records[pos + 2], c: records[pos + 3] };
+  return Event { kind: records[pos], a: records[pos + 1], b: records[pos + 2], c: records[pos + 3], timestamp: records[pos + 4] };
 }
 
 // hand take_parts: message.parts when it is an array. -1 when there are none, -2 for a defect.
@@ -252,12 +264,10 @@ fn visible(doc: crate::json::JsonDocument, j: i64) -> i64 ! alloc
 }
 
 // hand iso(timestamp): a missing field is Value::Null (status 1), the raw token is formatted by iso_raw.
-fn doc_stamp(doc: crate::json::JsonDocument) -> crate::time::Iso ! alloc
+fn doc_stamp(doc: crate::json::JsonDocument, tf: i64) -> crate::time::Iso ! alloc
   ensures utf8_valid(result.text)
   ensures result.status == 0 ==> len(result.text) == 24
 {
-  let root: i64 = crate::access::root(doc);
-  let tf: i64 = crate::access::field(doc, root, "timestamp");
   let mut status: i64 = 1;
   if tf != -1 {
     let s: crate::access::Span = crate::access::raw_span(doc, tf);
@@ -305,7 +315,7 @@ fn join_text(doc: crate::json::JsonDocument, c: i64, inout prompt: [u8]) -> bool
 }
 
 // hand Action::User: the joined prompt starts a turn when it is not blank, with iso(timestamp).
-fn user_entry(doc: crate::json::JsonDocument, inout collector: crate::turns::Collector, inout prompt: [u8]) -> bool ! alloc
+fn user_entry(doc: crate::json::JsonDocument, tf: i64, inout collector: crate::turns::Collector, inout prompt: [u8]) -> bool ! alloc
   requires crate::turns::ok(collector) && collector.begun <= 4294967295
   requires utf8_valid(prompt)
   ensures crate::turns::ok(collector) && old(collector).begun <= collector.begun && collector.begun <= old(collector).begun + 1
@@ -319,7 +329,7 @@ fn user_entry(doc: crate::json::JsonDocument, inout collector: crate::turns::Col
   }
   if len(prompt) > 100000000 { return false; }
   if crate::text::is_blank(subview(prompt, 0, len(prompt))) { return true; }
-  let created: crate::time::Iso = doc_stamp(doc);
+  let created: crate::time::Iso = doc_stamp(doc, tf);
   if created.status < 0 { return false; }
   let mut cn: i64 = 0;
   if created.status == 0 { cn = 24; }
@@ -392,7 +402,7 @@ fn replay(log: [i64], docs: Vec<crate::json::JsonDocument>, chain: crate::chain:
   // hand prompt (the join of a selected user's parts) and the decoded text of one answer part
   let mut prompt: [u8] = alloc(0, 0);
   let mut piece: [u8] = alloc(0, 0);
-  while pos + 4 <= len(log)
+  while pos + 5 <= len(log)
     invariant 0 <= pos && pos <= len(log) && len(log) <= 4294967295 && 0 <= start
     invariant utf8_valid(prompt) && utf8_valid(piece)
     invariant crate::turns::ok(collector) && collector.begun <= pos
@@ -419,7 +429,7 @@ fn replay(log: [i64], docs: Vec<crate::json::JsonDocument>, chain: crate::chain:
           }
           match event.kind {
             2 => {
-              if !user_entry(vec_get::<crate::json::JsonDocument>(docs, event.c), inout collector, inout prompt) {
+              if !user_entry(vec_get::<crate::json::JsonDocument>(docs, event.c), event.timestamp, inout collector, inout prompt) {
                 return Replay { model: move model, defect: start };
               }
             }
@@ -433,7 +443,7 @@ fn replay(log: [i64], docs: Vec<crate::json::JsonDocument>, chain: crate::chain:
               }
               // hand: if collector.attached { let at = iso(timestamp); for part in visible_parts(parts) { .. } }
               if collector.active {
-                let at: crate::time::Iso = doc_stamp(vec_get::<crate::json::JsonDocument>(docs, event.c));
+                let at: crate::time::Iso = doc_stamp(vec_get::<crate::json::JsonDocument>(docs, event.c), event.timestamp);
                 if at.status < 0 { return Replay { model: move model, defect: start }; }
                 let mut an: i64 = 0;
                 if at.status == 0 { an = 24; }
@@ -452,7 +462,7 @@ fn replay(log: [i64], docs: Vec<crate::json::JsonDocument>, chain: crate::chain:
         pending = false;
       }
     }
-    pos = pos + 4;
+    pos = pos + 5;
   }
   return Replay { model: move model, defect: -1 };
 }
@@ -482,55 +492,59 @@ pub fn window_wire(data: [u8], cut_before: bool) -> [u8] ! alloc
   let mut docs: Vec<crate::json::JsonDocument> = vec_new::<crate::json::JsonDocument>();
   let mut title: str = "";
   let mut ordinal: i64 = 0;
-  let mut offset: i64 = crate::framing::skip_first(data, cut_before);
-  while offset < len(data)
+  let rest: ref [u8] = crate::framing::skip_first(data, cut_before);
+  let skipped: i64 = len(data) - len(rest);
+  let mut offset: i64 = 0;
+  while offset < len(rest)
     invariant 0 <= ordinal && ordinal <= offset && len(docs) <= ordinal
-    invariant 0 <= offset && offset <= len(data) && len(data) <= 8388608
+    invariant 0 <= offset && offset <= len(rest) && len(rest) <= 8388608
     invariant len(index.arena) <= 8388608 && len(index.slots) <= 50331655
     invariant len(title) <= 50331648
-    decreases len(data) - offset
+    decreases len(rest) - offset
   {
-    let step: crate::framing::Frame = crate::framing::window_next(data, offset);
-    match step {
-      crate::framing::Frame::Entry(start, end, next) => {
-        let line: crate::entry::Line = crate::entry::parse_line(data, start, end);
-        match line {
-          crate::entry::Line::Object(d) => {
-            // hand: Entry::new(object, &mut title) decides the role, the index keys and the title
-            let role: i64 = crate::entry::role_of(d);
-            if !crate::chain::note(inout index, d, ordinal, role >= 1 && role <= 3) { return wfail_zero(); }
-            let t: crate::entry::Title = window_title(d, role);
-            match t {
-              crate::entry::Title::Found(x) => { title = move x; }
-              crate::entry::Title::NoTitle => {}
-              crate::entry::Title::Defect(e) => { return wfail_zero(); }
-            }
-            // hand slots.push(Slot::Entry(..)): a real user or an assistant keeps its parsed document (the hand's
-            // parts, timestamp and model) and its record names it; a failed role is a defect record after it
-            let mut kind: i64 = 0;
-            let mut di: i64 = -1;
-            if role == 1 || role == 2 { kind = role + 1; di = len(docs); }
-            if !write_event(inout log, Event { kind: kind, a: ordinal, b: start, c: di }) { return wfail_zero(); }
-            if role < 0 {
-              if !write_event(inout log, Event { kind: 9, a: 0, b: 0, c: -1 }) { return wfail_zero(); }
-            }
-            if role == 1 || role == 2 { docs = vec_push::<crate::json::JsonDocument>(move docs, move d); }
-            // hand: only parsed objects become entries
-            ordinal = ordinal + 1;
+    let lf: i64 = find_byte(rest, 10, offset, len(rest));
+    let start: i64 = offset;
+    if lf == len(rest) { offset = lf; } else { offset = lf + 1; }
+    if lf - start > 1048576 {
+      if crate::text::dropped_user(subview(rest, start, start + 8192)) {
+        if !write_event(inout log, Event { kind: 1, a: 0, b: 0, c: -1, timestamp: -1 }) { return wfail_zero(); }
+      }
+    } else if lf < len(rest) && lf > start {
+      let end: i64 = lf;
+      let line: crate::entry::Line = crate::entry::parse_line(rest, start, end);
+      match line {
+        crate::entry::Line::Object(d) => {
+          // hand: Entry::new(object, &mut title) decides the role, the index keys and the title
+          let role: i64 = crate::entry::role_of(d);
+          if !crate::chain::note(inout index, d, ordinal, role >= 1 && role <= 3) { return wfail_zero(); }
+          let t: crate::entry::Title = window_title(d, role);
+          match t {
+            crate::entry::Title::Found(x) => { title = move x; }
+            crate::entry::Title::NoTitle => {}
+            crate::entry::Title::Defect(e) => { return wfail_zero(); }
           }
-          crate::entry::Line::Skip => {}
-          // The old chain scan saw a parser defect before importer replay could report its position.
-          crate::entry::Line::Defect(p) => { return wfail_zero(); }
+          // hand slots.push(Slot::Entry(..)): a real user or an assistant keeps its parsed document (the hand's
+          // parts, timestamp and model) and its record names it; a failed role is a defect record after it
+          let mut kind: i64 = 0;
+          let mut di: i64 = -1;
+          let mut tf: i64 = -1;
+          if role == 1 || role == 2 {
+            kind = role + 1;
+            di = len(docs);
+            tf = crate::access::field(d, 0, "timestamp");
+          }
+          if !write_event(inout log, Event { kind: kind, a: ordinal, b: skipped + start, c: di, timestamp: tf }) { return wfail_zero(); }
+          if role < 0 {
+            if !write_event(inout log, Event { kind: 9, a: 0, b: 0, c: -1, timestamp: -1 }) { return wfail_zero(); }
+          }
+          if role == 1 || role == 2 { docs = vec_push::<crate::json::JsonDocument>(move docs, move d); }
+          // hand: only parsed objects become entries
+          ordinal = ordinal + 1;
         }
-        offset = next;
+        crate::entry::Line::Skip => {}
+        // The old chain scan saw a parser defect before importer replay could report its position.
+        crate::entry::Line::Defect(p) => { return wfail_zero(); }
       }
-      crate::framing::Frame::Dropped(s, e, n) => {
-        if crate::text::dropped_user(subview(data, s, e)) {
-          if !write_event(inout log, Event { kind: 1, a: 0, b: 0, c: -1 }) { return wfail_zero(); }
-        }
-        offset = n;
-      }
-      crate::framing::Frame::Done => { offset = len(data); }
     }
   }
   let mut selected: [u8] = alloc(ordinal, 0);

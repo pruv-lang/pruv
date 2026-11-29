@@ -161,7 +161,7 @@ RU, OS and SX were checked with a minimal file against `pruvc-rs`, and MC agains
 
 | Package | = | Changed in | W | W-c | Gap id | P |
 |---|---|---|---|---|---|---|
-| jstr | J2, J2b, J3, J4 | J3 `string_units`; 2.2b/2.2c: J4 | — | J5 copy variants | B (J1), SL/S (J6), U (J8) | J5 `adapter_probe`, J6/J7 `InternalInvariant` |
+| jstr | J2, J2b, J3, J4, J8 | J3 `string_units`; 2.2b/2.2c: J4 | — | J5 copy variants | optional u16 (J1), SL/S (J6) | J5 `adapter_probe`, J6/J7 `InternalInvariant` |
 | parse | P0, P1, P2, P3, P4, P5, P6 | P0 (first pass); 2.2b: P1-P6; 2.2c: P1, P3, P5, P6; 2.4: P3, P6; 2.7: P1 literals, P6 `record` | — | P8 | B-LLVM (P7) | P2 plain bit, P9 |
 | turns | T0–T10 (owned draft storage and separate packet serialization) | — | — | — | T5: inout drain, see below | — |
 | transport | X0, X3, X4, X5 (scan, growth) | X0 (first pass); 2.2b: X3, X4, X5; 2.2c: X5 growth; 2.4: X5 scan | — | X1, X2, X6, X5 framing | FM (X7) | — |
@@ -170,7 +170,7 @@ RU, OS and SX were checked with a minimal file against `pruvc-rs`, and MC agains
 
 | # | Pruv | Hand Rust | Types | Ownership | Loops | Allocations | Id and reason |
 |---|---|---|---|---|---|---|---|
-| J1 | `hex`, `step`, `scalar`, `width` | `units(raw)` iterator (`hand_json.rs:335`); `hex4` exists only in `claude/handrust:333` and `grok/perf:309` | `[u8]`, `i64` | borrow | one escape or scalar per call | none | **B** (§4): the hand-shape cursor is a struct holding the borrowed bytes (`struct Units<'a> { raw: &'a [u8], pos }`); a Pruv struct with a `ref [u8]` field is `type/borrow_signature` ("borrowed type or from-list is not allowed here"). Left unchanged (free helpers returning `Step`, same decode work per unit). |
+| J1 | `hex`, `step`, `scalar` | `body_units` stores a pending `Option<u16>` and returns one `Option<u16>` per call | borrowed bytes, optional unit | borrow | one unit per iterator step | none | Open. A borrowed cursor is supported. Its optional low half is rejected at parse time: `small_int_unsupported`, `u16: non-i64 integer and [u16] type arguments require P11`. Decode helpers retained. |
 | J2 | `ascii_equal(source,s,e,key)` | query mode 3: `text.is_ascii() && !body.contains('\\')` then slice `==`, else `units(raw).eq(text.encode_utf16())` | `[u8]`, `str` | borrow | one pass, early exit | none | **=** for the ASCII path. Precondition (not in the hand): `key` is ASCII; every caller checks `is_ascii(key)` first (`access.pruv:122`, `:212-217`, `:311`, `json/b_root.pruv:144`) and non-ASCII keys go through `units_equal`. Documented, not a behaviour bug (see note J2 below). |
 | J2b | `units_equal(source,s,e,key,klen)` | `units(raw).eq(key)` | `[u8]`, `[i64]` | borrow | one pass, early exit | none | **=** (slow path of mode 3; key already UTF-16). |
 | J3 | `string_units(source,s,e) -> [i64]` | mode 5: `units(raw).count()`, `Vec::with_capacity`, `extend(units(raw))` | `[u8] -> [i64]` | owned result | count pass, then decode + push pass | 1 exact (was 2: `alloc(e-s)` + exact copy) | **changed** (LB5 `arr_reserve` + `arr_push`). = now. |
@@ -178,7 +178,7 @@ RU, OS and SX were checked with a minimal file against `pruvc-rs`, and MC agains
 | J5 | `string_text`, `string_text_scanned`, `string_text_plain`, `utf8_to_string`, `adapter_probe` | `String::from_utf8(vec)` (move); adapter `str_adapter` `to_owned` | `[u8] -> Text` | **copy** into a new `String` | validate + copy | Pruv 2 (bytes, then `String`); hand 1 | **=** (step 2.9): the copy variants `string_text`, `string_text_scanned`, `string_text_plain` are removed; every caller uses a `*_owned` variant (`String::from_utf8`, a move). The decode itself stays **P** (two passes, always owned; the hand borrows an unescaped string, gap B). `utf8_to_string` stays for the adapter. `adapter_probe` is **P** (adapter conformance probe, no hand counterpart). |
 | J6 | `string_text_owned`, `*_scanned_owned`, `*_plain_owned`, `owned_text(take data)` | `String::from_utf8(vec)` / adapter: empty `String` on invalid input | `[u8] -> str` / `Text` | move | validate pass | 1 | **=** for valid input. Two Pruv-only branches: `owned_text` returns `""` on invalid UTF-8 (the `str_adapter` contract, builds an empty `String`: **SL/S**), and `*_owned` return `Text::InternalInvariant` when `utf8_valid` fails (**P**: a returned value the caller handles, not a panic; unreachable on real paths, see note J6). |
 | J7 | `Text` enum (`Plain`/`InternalInvariant`) | `Result<String, _>` / `unwrap` | enum | — | — | none | **P**: the verifier cannot yet prove the parse-validated bytes are UTF-8 at this call, so the branch is a value, not `unreachable!()`. |
-| J8 | UTF-16 key views (`[i64]` units) | `&[u16]` / `encode_utf16()` | `[i64]` vs `[u16]` | — | — | — | **U** (§4): no first-class UTF-16 view; `[i64]` holds one unit per word. |
+| J8 | `string_units`, `units_equal` | owned units and borrowed lookup key | `Vec<u16>`, `&[u16]` | owned output, borrowed key | count then fill, or compare | one result buffer, none for comparison | Closed for unit storage and views. |
 
 ## parse (`parse/parse.pruv`)
 
@@ -274,8 +274,8 @@ already the hand shape.
 |---|---|---|---|---|---|---|---|
 | A0 | `root`, `valid`, `kind`, `raw_span`, `array_length` | `Document::value`, `tape[i].kind`, `span`, record count | `JsonDocument` read, `i64`/`Span` | borrowed doc | none | none | **=** |
 | A1 | `array_at(doc, id, index)` | `Document::array_at`: `index >= count` is a miss, then `index` steps along `next` | `i64` record id | borrowed doc | `index` link steps | none | **changed in 2.3**: was a walk over the whole array (`j < stop`) with a per-element parent check; now the count decides the miss and the loop runs `index` steps, the parent/valid check once on the hit; step 2.9 writes the walk as `for n in 0..index` (P4). Same results on every tape that passes `check_tape` (the count equals the direct children reached along `next`), as the hand trusts the count. = Callers: `json/a4_root.pruv:22`, `json/q_root.pruv:85`, `mcp/perf/perf_root.pruv:35` (`b_root` has its own `array_at`) |
-| A2 | `field_units(doc, id, key: [i64])`, `find` | mode 3 non-ASCII matcher `units(raw).eq(text.encode_utf16())` | key as `[i64]` UTF-16 units | borrowed | members of the object, last match wins | none | **U**: the key is a caller-built `[i64]`; the hand compares against `encode_utf16()` of a `&str` iterator. Callers: `json/q_root`, `a4_root` |
-| A3 | `field(doc, id, key: str)`, `find_ascii`, `may_match`, `is_ascii` | `Document::field` + mode 3 fast path `text.is_ascii() && !body.contains('\\')` | `str` key | borrowed | members, last match wins | ASCII key: none (=). Non-ASCII key: `alloc(len(key))` units | **=** for the ASCII path (every product key is ASCII). The non-ASCII path builds a key unit array: **U** |
+| A2 | `field_units`, `find`, `Units.units` | borrowed key and owned decoded units | `&[u16]`, `Vec<u16>` | borrowed key, moved output | object members, last match wins | none for lookup | Closed for key and result types. |
+| A3 | `field`, `find_ascii`, `may_match`, `is_ascii` | mode 3 compares with `text.encode_utf16()` | borrowed string | borrowed ASCII, owned non-ASCII units | UTF-8 to UTF-16, then lookup | non-ASCII: one `Vec<u16>` | Requested buffer width closed. Iterator allocation difference remains: `type/unknown_fn`, `unknown function encode_utf16`. |
 | A4 | (removed in step 2.10) `fields_into(doc, id, n, k0..k7, inout out)` + `hit`, `slot_error`, `fill_error`, `field_if_used`, `last_match` | one `get(key)` per key | — | — | — | — | = since step 2.10: the three claude callers (`entry::root_of`, `entry::block_of`, `import.pruv` assistant `message`) call `field(doc, id, key)` once per key, as hand `get_str(e, key)` / `is_true(e, key)`; the multi-key API and its helpers are gone |
 | A5 | `string_units(doc, id) -> Units` | query mode 5 `units(raw).collect::<Vec<u16>>()` | `Units { status, units: [i64] }` | result owns the units | one decode | one (the units) | **changed in 2.3**: miss paths built an empty array and returned `copy(empty)`, the hit returned `copy(u)`; now `alloc(0, 0)` and `move u`. = Callers: `codex/rpc.pruv:418,430`, `codex/root.pruv:276`, `grok/rpc.pruv:706`, `grok/path.pruv:328`, `mcp/perf/perf_root.pruv:37` |
 | A6 | `string_text`, `string_text_scanned` | `get_str` → `String` | `jstr::Text` | result owns | decode | one | **=** (step 2.9): `string_text` / `string_text_scanned` removed; callers use `string_text_owned` / `string_text_scanned_owned` (`get_str` then `String::from_utf8`, no copy). Callers: `qwen/entry.pruv`, `qwen/chain.pruv`, `json/{a4,b,q}_root.pruv`, `grok/util.pruv:106` |
@@ -291,8 +291,8 @@ already the hand shape.
 | L5 | `build_span(data, lo, hi, tape, records)` | `Document { source: data[lo..hi].to_vec(), tape: tape[..m].to_vec() }` | `JsonDocument` | result owns both | tape prefix: element loop | source: one exact copy (=); tape: one exact copy (2.5) | **changed in 2.3**: the result took `copy(source)` and `copy(exact)` of locals it owned; now both are moved. **changed in 2.5**: the tape prefix is `copy(subview(tape, 0, m))` (ZP closed by LB7, R-6g6-2), Rust `tape[..m].to_vec()`. = Callers: `grok/read.pruv:360`, `parse_span`. 4.4zh-DB: the source borrows `subview(data, lo, hi)` (hand `&data[lo..hi]`), the tape prefix copy stays; no caller left |
 | L6 | `absolute_offset(base, start, position)` | `base.checked_add(start)?.checked_add(position)` | `i64` | — | none | none | **=** |
 
-Status count: = 9 rows (A0, A1, A5, A7, A9, A10, L0, L2, L6) plus the ASCII path of A3 and the source half of L5;
-W-c 4 (A4, A6, A8, L4); U 2 (A2, A3 non-ASCII key); B-LLVM 2 (L1, L3); ZP 1 (L5 tape). No W rows remain. No measurement: the structure difference is not zero (U, B-LLVM, ZP, W-c).
+Status count: = 10 rows (A0, A1, A2, A5, A7, A9, A10, L0, L2, L6) plus the ASCII path of A3 and the source half of L5;
+W-c 4 (A4, A6, A8, L4); one iterator gap (A3 non-ASCII key); B-LLVM 2 (L1, L3); ZP 1 (L5 tape). No W rows remain. No measurement: the structure difference is not zero (U, B-LLVM, ZP, W-c).
 
 ### Gap rows found in step 2.3
 
@@ -1818,3 +1818,54 @@ Counts: 22 rows; `=` 1, `E` 3, `FIX` 15, `GAP` 1, `NEW-GAP` 2, `HOST` 0.
 - FIX OpenCode feed/export -> entry:79,99, plan:157: repacks status by length `0/1/24`, a 1-byte defect vec, eager `"x"` in `iso_str`; pass an explicit result variant to the consumer.
 - FIX Qwen `Collector::begin`, `answer` -> qwen/import:326,452: picks `0/24` length from the status and passes a byte view to the turn store; let the turn own the fixed stamp (turns rewrite).
 - FIX OpenCode `db_iso` -> opencode/rows:185: checks the `integer_time` sentinel and calls `format_iso`; share an explicit option.
+
+## SHAPE-DIFF-3
+
+J8 and A2 store decoded units in `Vec<u16>` and borrow lookup keys as `&[u16]`. A3 builds the requested non-ASCII key buffer at that width. The hand streams its encoder without allocating this buffer. J1 retains the existing decoder because the pending low surrogate and iterator result both need `Option<u16>`. The J1 and A3 rows record the compiler diagnostics.
+
+Each rs backend passed the same fixture counts: JSON A0–A5 37/351/114/454/6344/83, Claude A0–A4 272/2897/2443/134/270, MCP 22, Qwen 27, Codex 136, OpenCode 199 plus 1 slow case, and Grok 254 plus 2 slow cases. On the first OpenCode run the F01-xdg-missing fixture trees differed before execution. Both the full rerun and the unchanged baseline passed all 199 default cases.
+
+### time and framing (W4, delegation 97745461)
+
+20 of 28 rows fixed (time 10, framing 10). Time: 3 rows open, 5 excluded by scope or already closed.
+
+| time row | Status and generated Rust |
+|---|---|
+| Qwen user/assistant timestamp | Closed. The slot stores the field id when it is created; replay passes the stored id. |
+| Qwen non-numeric `iso_raw` | Already closed (cd62bfd2). |
+| Qwen `iso_number` | Closed. The loop returns absent at the first non-digit byte or above SAFE. |
+| OpenCode 9007199254740992 | Hand aligned to P4 by the main session (f25550d7). |
+| Qwen/OpenCode string | Closed. Content without escapes is checked as UTF-8 and judged once on the borrow; only escaped content calls the owned decoder. |
+| string number | Closed. The Rust accumulation loop returns as soon as the value passes SAFE. |
+| `canon` / `canonical_iso` | Closed. `str_bytes` lends the bytes to one function; Rust returns false at the first differing byte in a positional loop. |
+| `is_leap` / `mdays` | Closed. Short-circuit remainders by 4, 100, 400. |
+| `iso_of_int` / `from_integer` | Closed. Qwen and OpenCode match `Option<i64>`; Grok keeps the public `integer_time` interface. |
+| `civil` | Excluded. The Euclidean div/rem difference on negatives stays. |
+| Qwen `format_iso` / `put_digits` | Open. A fixed-array return compiles, but the shared function's Grok caller takes a Vec: `type/fixed_array_operation` "a fixed-length array [u8; 24] is lent as [u8] only as a read argument of a Pruv function call". |
+| OpenCode `format_iso` / `format_ext` | Excluded. Width `format!` difference stays (gap row 5). |
+| format success path | Closed. The `civil` result range is proved; plain and extended formats return 24 and 27 bytes and the re-check in `from_integer` is gone. |
+| canonical string ownership | Closed. The borrowed 24 bytes are copied once. |
+| `Option<[u8;24]>` / `Result<Option<String>,()>` | Open. `copy_range` into a fixed array: `type/type_mismatch` "expected [i64], [u8] or [u16], found [u8; 24]"; String in the enum: `type/foreign_owned_type` "String cannot be a type argument". |
+| OpenCode feed/export | Open. The hand's `Result<Option<String>,()>` is rejected with the same `foreign_owned_type`; `str` gives `type/type_argument` "str is not a valid type argument: only i64, bool, Option, Result, structs, enums and type parameters are". Length encoding kept. |
+| Qwen `Collector::begin` / `answer` | Excluded (turns ownership, other bundle). |
+| OpenCode `db_iso` | Closed. Shares `supported_ms`; Rust calls the plain format on `Some(ms)` and judges the extended range on `None`. |
+
+| framing row | Status and generated Rust |
+|---|---|
+| `skip_first` | Closed. Returns `&[u8]` tied to the input lifetime; consumers add the skipped length when they report an error position. |
+| `edge_lines` / `jsonl_next` | Closed. LF via `find_byte`, lowered to `iter().position()` on the slice. |
+| edge consumers | Closed. Claude matches `JsonlStep` directly; Qwen splits directly. The `Frame::Entry` conversion is gone. |
+| Qwen `head_import` | Closed. Splits into `Vec<&[u8]>`, pops the cut last piece, reads the fields from the collected lines. |
+| Qwen CR / empty line | Closed. The CR before LF stays in the range; empty lines are skipped before the parser call. |
+| Claude/Qwen window | Closed. The window loop branches on LF and length directly; the `Frame` packet stays only at the A0 test entry. |
+| DROP | Closed. The long-line branch borrows the prefix with `start + 8192`. |
+| Claude consumer checks | Closed. Bounds from the search result and the long-line condition remove the `next` and prefix-length re-checks. |
+| Grok `lf` / `start` | Closed. `position` on the byte slice; the byte loop and `-1` return are gone. |
+| Grok line and prefix | Closed. The length branch consumes the borrowed prefix or line directly; the `kd` classification and event re-branch are gone. |
+
+W4 tests on its copy (rs/rust and rs/llvm): Qwen 27/27, OpenCode 199/199, Grok 254/254, Codex 136/136, Claude A0–A4 272/2897/2443/134/270; Qwen `q.py` 20,023 conversations and 22 lists, 0 unexplained.
+
+### json roots hand change
+
+`hand_json.rs` `string()` now returns the plain bit and `record` writes it to tape slot 5, as `json/json.pruv` (f25550d7).
+

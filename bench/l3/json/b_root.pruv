@@ -69,7 +69,7 @@ fn skip_of(doc: crate::json::JsonDocument, v: i64) -> i64
 // Member lookup. Proved from flat tape facts: object/value skip bounds (next > v, next <= stop), the key span
 // bounds, the kind range. Kept: "member j is a single-record key, its parent is id" and "a non-key value with parent id
 // follows inside the object" — key/value alternation and parent identity need the nested subtree and count facts (gaps G2, G3).
-fn find(doc: crate::json::JsonDocument, id: i64, key: [i64], klen: i64) -> i64
+fn find(doc: crate::json::JsonDocument, id: i64, key: [u16], klen: i64) -> i64
   requires 0 <= klen && klen <= len(key)
   requires crate::json::doc_shape(doc)
   requires crate::json::doc_kinds(doc)
@@ -142,7 +142,7 @@ fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64 ! alloc
 {
   if len(key) > 16777216 { return -1; }
   if is_ascii(key) { return find_ascii(doc, id, key); }
-  let mut units: [i64] = alloc(len(key), 0); let mut p: i64 = 0; let mut used: i64 = 0;
+  let mut units: [u16] = alloc(len(key), 0); let mut p: i64 = 0; let mut used: i64 = 0;
   while p < len(key)
     invariant 0 <= used && used <= p && p <= len(key) && len(key) <= 16777216 && len(units) == len(key)
     decreases len(key) - p
@@ -172,7 +172,7 @@ fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64 ! alloc
   }
   return find(doc, id, units, used);
 }
-fn field_units(doc: crate::json::JsonDocument, id: i64, key: [i64]) -> i64
+fn field_units(doc: crate::json::JsonDocument, id: i64, key: [u16]) -> i64
   requires crate::json::doc_shape(doc)
   requires crate::json::doc_kinds(doc)
   requires crate::json::doc_spans(doc)
@@ -196,7 +196,21 @@ pub fn query(input: [u8], ops: [i64], key: [i64], text: str, mode: i64) -> [i64]
         let op: i64 = ops[p]; let arg: i64 = ops[p + 1];
         if op == 0 { id = arg; }
         if op == 1 { id = array_at(d, id, arg); }
-        if op == 2 { id = field_units(d, id, key); }
+        if op == 2 {
+          let mut units: [u16] = alloc(len(key), 0);
+          let mut valid_key: bool = true;
+          for i in 0..len(key)
+            invariant len(units) == len(key)
+          {
+            if key[i] < 0 || key[i] > 65535 { valid_key = false; break; }
+            units[i] = key[i];
+          }
+          if valid_key { id = field_units(d, id, units); }
+          else {
+            let kind: i64 = crate::access::kind(d, id);
+            if kind < 0 { id = kind; } else if kind != 6 { id = -2; } else { id = -1; }
+          }
+        }
         if op == 3 { id = field(d, id, text); }
         if id < 0 && op != 0 { return one(id); } p = p + 2;
       }
@@ -205,7 +219,12 @@ pub fn query(input: [u8], ops: [i64], key: [i64], text: str, mode: i64) -> [i64]
       if mode == 3 { return one(crate::access::boolean(d, id)); }
       if mode == 5 {
         let u: crate::access::Units = crate::access::string_units(d, id);
-        if u.status != 0 { return one(u.status); } return copy(u.units);
+        if u.status != 0 { return one(u.status); }
+        let mut words: [i64] = alloc(len(u.units), 0);
+        for i in 0..len(u.units)
+          invariant len(words) == len(u.units)
+        { words[i] = u.units[i]; }
+        return words;
       }
       if mode == 6 {
         let t: crate::jstr::Text = crate::access::string_text_owned(d, id);

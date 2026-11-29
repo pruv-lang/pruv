@@ -306,7 +306,7 @@ fn same_key(a: str, b: str) -> bool
 }
 
 // a surrogate that is not part of a high-low pair
-fn lone(u: [i64]) -> bool
+fn lone(u: [u16]) -> bool
 {
   let mut i: i64 = 0;
   while i < len(u)

@@ -41,17 +41,16 @@ pub fn item_text(d: crate::json::JsonDocument, it: i64) -> str ! alloc
   if crate::access::kind(d, tf) == 4 { return crate::util::str_at(d, tf); }
   let c: i64 = crate::util::field(d, it, "content");
   if crate::access::kind(d, c) != 5 { return copy(none); }
-  let ids: [i64] = crate::util::elements(d, c);
-  let n: i64 = len(ids);
+  let children: crate::util::Bounds = crate::util::children(d, c);
+  let mut child: i64 = children.lo;
   // the joined parts; a part that is not an object has no `text` field. The length guard only bounds the proof.
   let mut out: String = string_new();
-  let mut k: i64 = 0;
-  while k < n && len(out) <= 60000000
-    invariant 0 <= k && k <= n && n == len(ids) && len(out) <= 120000000
-    decreases n - k
+  while child < children.hi && len(out) <= 60000000
+    invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6 && len(out) <= 120000000
+    decreases len(d.tape) / 6 - child
   {
-    let pt: i64 = crate::util::field(d, ids[k], "text");
-    k = k + 1;
+    let pt: i64 = crate::util::field(d, child, "text");
+    child = crate::util::sibling(d, child);
     if crate::access::kind(d, pt) == 4 {
       let x: str = crate::util::str_at(d, pt);
       if len(x) > 0 {
@@ -77,8 +76,8 @@ fn stamp(d: crate::json::JsonDocument, t: i64, key: str) -> [u8] ! alloc
 pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
   ensures len(result.reply) <= 32768
 {
-  let ids: [i64] = crate::util::elements(d, crate::util::field(d, t, "items"));
-  let n: i64 = len(ids);
+  let children: crate::util::Bounds = crate::util::children(d, crate::util::field(d, t, "items"));
+  let mut child: i64 = children.lo;
   let mut prompt: [u8] = alloc(0, 0);
   let mut nreply: i64 = 0;
   let mut rbytes: i64 = 0;
@@ -88,15 +87,14 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
   let mut tools: i64 = 0;
   let mut has_plan: bool = false;
   let mut plan: str = "";
-  let mut k: i64 = 0;
-  while k < n
-    invariant 0 <= k && k <= n && n == len(ids) && 0 <= nreply && 0 <= rbytes && 0 <= tools
-    invariant nreply <= k && tools <= k && rbytes <= 32768 && len(prompt) <= 300000000
+  while child < children.hi
+    invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6 && 0 <= nreply && 0 <= rbytes && 0 <= tools
+    invariant nreply <= child && tools <= child && rbytes <= 100000000 * child && len(prompt) <= 300000000
     invariant len(reply) <= used && used <= 32768
-    decreases n - k
+    decreases len(d.tape) / 6 - child
   {
-    let it: i64 = ids[k];
-    k = k + 1;
+    let it: i64 = child;
+    child = crate::util::sibling(d, child);
     if crate::access::kind(d, it) == 6 {
       let ty: i64 = crate::util::field(d, it, "type");
       if crate::access::string_is(d, ty, "userMessage") == 1 {
@@ -112,7 +110,6 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
         if !crate::text::is_blank(x) && len(x) <= 100000000 {
           nreply = nreply + 1;
           rbytes = rbytes + len(x);
-          if rbytes > 32768 { rbytes = 32768; }
           fold_reply(inout reply, inout used, inout clipped, x);
         }
       } else if crate::access::string_is(d, ty, "plan") == 1 {

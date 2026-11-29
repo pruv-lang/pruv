@@ -7,7 +7,7 @@ pub fn append(p: [i64], b: [i64]) -> [i64] ! alloc
   while i < len(o) invariant 0 <= i && i <= len(o) && len(o) == len(p)+len(b) decreases len(o)-i
   { if i < len(p) { o[i]=p[i]; } else { o[i]=b[i-len(p)]; } i=i+1; } return o;
 }
-pub fn usable(u: [i64]) -> bool
+pub fn usable(u: [u16]) -> bool
   ensures result ==> 1 <= len(u) && len(u) <= 200
   ensures result ==> forall k in 0..len(u): u[k] >= 32 && !(127 <= u[k] && u[k] <= 159) && u[k] != 8232 && u[k] != 8233
 {
@@ -19,7 +19,7 @@ pub fn usable(u: [i64]) -> bool
   { if u[i] < 32 || (127 <= u[i] && u[i] <= 159) || u[i] == 8232 || u[i] == 8233 { return false; } i=i+1; }
   return true;
 }
-pub fn cut(u: [i64], cap: i64) -> i64
+pub fn cut(u: [u16], cap: i64) -> i64
   requires 0 <= cap
   ensures 0 <= result && result <= len(u) && result <= cap
 {
@@ -44,7 +44,11 @@ pub fn tool(input: [i64], d: crate::json::JsonDocument, tool: i64, count: i64) -
       let mut cap: i64 = 16000000; if f == 2 { cap=65536; }
       let n: i64 = cut(u.units,cap);
       if len(p) <= 100000000-n {
-        let part: [i64] = truncate(u.units,n); p[base+2*f]=len(p); p[base+2*f+1]=n; p=append(p,part);
+        let mut part: [i64] = alloc(n, 0);
+        for i in 0..n
+          invariant len(part) == n
+        { part[i] = u.units[i]; }
+        p[base+2*f]=len(p); p[base+2*f+1]=n; p=append(p,part);
       }
     }
     f=f+1;

@@ -10,7 +10,12 @@ pub fn units_of(input: [u8]) -> [i64] ! alloc
       if len(d.tape) >= 6 && d.tape[0] == 4 {
         let s: i64 = d.tape[1]; let e: i64 = d.tape[2];
         if 0 <= s && s <= e && e <= len(d.source) && e <= 16777216 {
-          return crate::jstr::string_units(d.source, s, e);
+          let units: [u16] = crate::jstr::string_units(d.source, s, e);
+          let mut words: [i64] = alloc(len(units), 0);
+          for i in 0..len(units)
+            invariant len(words) == len(units)
+          { words[i] = units[i]; }
+          return words;
         }
       }
       let mut out: [i64] = alloc(2, -1);

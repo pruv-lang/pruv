@@ -1,6 +1,6 @@
 // L3-1 A2/A4 import cores (mirror of claude.ts readHead, tailInfo and the readClaude loop): head metadata,
 // tail title/lastAt and the window import over already-read byte windows, published as packets.
-// Head/tail share the edge framing of framing::edge_next. The window uses framing::window_next, the collector
+// Head/tail share the edge framing of lines::jsonl_next. The window scans LF directly, the collector
 // of turns.pruv and `consume_entry` (one parsed object: titles, human prompt, assistant reply/tools/model).
 // No path discovery, plan tracking or exception translation (host duties).
 // Selection rules (tested through the helpers and the whole results):
@@ -175,9 +175,9 @@ pub fn read_head(data: [u8], cut_after: bool) -> [i64] ! alloc
     invariant 0 <= offset && offset <= len(data)
     decreases len(data) - offset
   {
-    let step: crate::framing::Frame = crate::framing::edge_next(data, offset, !cut_after);
+    let step: crate::lines::JsonlStep = crate::lines::jsonl_next(data, offset, !cut_after);
     match step {
-      crate::framing::Frame::Entry(start, end, next) => {
+      crate::lines::JsonlStep::Line(start, end, next) => {
         let line: crate::entry::Line = crate::entry::parse_line(data, start, end);
         match line {
           crate::entry::Line::Object(d) => {
@@ -217,8 +217,8 @@ pub fn read_head(data: [u8], cut_after: bool) -> [i64] ! alloc
         if has_cwd && has_ep && has_title { break; }
         offset = next;
       }
-      crate::framing::Frame::Dropped(s, e, n) => { break; }
-      crate::framing::Frame::Done => { break; }
+      crate::lines::JsonlStep::NeedMore => { break; }
+      crate::lines::JsonlStep::Done => { break; }
     }
   }
   return head_result(title, has_title, cwd, has_cwd, ep, has_ep);
@@ -235,40 +235,42 @@ pub fn tail_info(data: [u8], cut_before: bool) -> [i64] ! alloc
   }
   let mut best: crate::entry::RankedTitle = crate::entry::new_title();
   let mut last: Option<[u8; 24]> = None::<[u8; 24]>;
-  let mut offset: i64 = crate::framing::skip_first(data, cut_before);
-  while offset < len(data)
-    invariant 0 <= offset && offset <= len(data)
+  let rest: ref [u8] = crate::framing::skip_first(data, cut_before);
+  let skipped: i64 = len(data) - len(rest);
+  let mut offset: i64 = 0;
+  while offset < len(rest)
+    invariant 0 <= offset && offset <= len(rest)
     invariant 0 <= best.rank && best.rank <= 3 && utf8_valid_span(best.text, 0, len(best.text))
-    decreases len(data) - offset
+    decreases len(rest) - offset
   {
-    let step: crate::framing::Frame = crate::framing::edge_next(data, offset, true);
+    let step: crate::lines::JsonlStep = crate::lines::jsonl_next(rest, offset, true);
     match step {
-      crate::framing::Frame::Entry(start, end, next) => {
-        let line: crate::entry::Line = crate::entry::parse_line(data, start, end);
+      crate::lines::JsonlStep::Line(start, end, next) => {
+        let line: crate::entry::Line = crate::entry::parse_line(rest, start, end);
         match line {
           crate::entry::Line::Object(d) => {
             let k: [i64; 13] = crate::entry::root_keys(d);
             let tf: i64 = k[1];
-            if tf < -1 { return fail_at(start, end, 0); }
+            if tf < -1 { return fail_at(skipped + start, skipped + end, 0); }
             if tf >= 0 {
               let iso: crate::time::Iso = crate::time::iso_of(d, tf);
-              if iso.status < 0 { return fail_at(start, end, 0); }
+              if iso.status < 0 { return fail_at(skipped + start, skipped + end, 0); }
               match iso.at {
                 Some(b) => { last = iso.at; }
                 None => {}
               }
             }
             let t: i64 = crate::entry::title_for_type(d, crate::entry::string_of(d, k[0]), k, inout best);
-            if t != 0 && t != 1 { return fail_at(start, end, 0); }
-            if len(best.text) > 50331648 { return fail_at(start, end, 0); }
+            if t != 0 && t != 1 { return fail_at(skipped + start, skipped + end, 0); }
+            if len(best.text) > 50331648 { return fail_at(skipped + start, skipped + end, 0); }
           }
           crate::entry::Line::Skip => {}
-          crate::entry::Line::Defect(p) => { return fail_at(start, end, p); }
+          crate::entry::Line::Defect(p) => { return fail_at(skipped + start, skipped + end, p); }
         }
         offset = next;
       }
-      crate::framing::Frame::Dropped(s, e, n) => { break; }
-      crate::framing::Frame::Done => { break; }
+      crate::lines::JsonlStep::NeedMore => { break; }
+      crate::lines::JsonlStep::Done => { break; }
     }
   }
   if len(best.text) > 100000000000 { return fail_zero(); }
@@ -587,29 +589,28 @@ pub fn read_window(data: [u8], cut_before: bool) -> [i64] ! alloc
   let mut col: crate::turns::Collector = crate::turns::new_collector();
   let mut best: crate::entry::RankedTitle = crate::entry::new_title();
   let mut model: [u8] = alloc(0, 0);
-  let mut offset: i64 = crate::framing::skip_first(data, cut_before);
-  while offset < len(data)
-    invariant 0 <= offset && offset <= len(data) && len(data) <= 8388608
+  let rest: ref [u8] = crate::framing::skip_first(data, cut_before);
+  let skipped: i64 = len(data) - len(rest);
+  let mut offset: i64 = 0;
+  while offset < len(rest)
+    invariant 0 <= offset && offset <= len(rest) && len(rest) <= 8388608
     invariant 0 <= best.rank && best.rank <= 3 && utf8_valid_span(best.text, 0, len(best.text))
     invariant crate::turns::ok(col) && col.begun <= offset
-    decreases len(data) - offset
+    decreases len(rest) - offset
   {
-    let step: crate::framing::Frame = crate::framing::window_next(data, offset);
-    match step {
-      crate::framing::Frame::Entry(start, end, next) => {
-        if start < 0 || start > end || end > len(data) || next <= offset || next > len(data) { return fail_zero(); }
-        assert col.begun < 1000000000000;
-        let bad: i64 = window_line(data, start, end, inout best, inout model, inout col);
-        if bad >= 0 { return fail_at(start, end, bad); }
-        offset = next;
-      }
-      crate::framing::Frame::Dropped(s, e, n) => {
-        if s < 0 || s > e || e > len(data) || e - s > 8192 || n <= offset || n > len(data) { return fail_zero(); }
-        if crate::text::dropped_user(subview(data, s, e)) { crate::turns::skip_user(inout col); }
-        offset = n;
-      }
-      crate::framing::Frame::Done => { break; }
+    let lf: i64 = find_byte(rest, 10, offset, len(rest));
+    if lf - offset > 1048576 {
+      if crate::text::dropped_user(subview(rest, offset, offset + 8192)) { crate::turns::skip_user(inout col); }
+    } else if lf < len(rest) {
+      let start: i64 = offset;
+      let mut end: i64 = lf;
+      if lf > offset && rest[lf - 1] == 13 { end = lf - 1; }
+      assert col.begun < 1000000000000;
+      let bad: i64 = window_line(rest, start, end, inout best, inout model, inout col);
+      if bad >= 0 { return fail_at(skipped + start, skipped + end, bad); }
     }
+    if lf == len(rest) { break; }
+    offset = lf + 1;
   }
   // result assembly: title (one_line of the winning candidate; empty = absent), model, turns
   if len(best.text) > 100000000000 { return fail_zero(); }

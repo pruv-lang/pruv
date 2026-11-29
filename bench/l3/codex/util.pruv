@@ -33,18 +33,12 @@ pub fn push_int(inout out: [u8], n: i64) -> () ! alloc
   if n < 10 { arr_push(inout out, 48 + n); }
   else { arr_push(inout out, 48 + n / 10, 48 + n % 10); }
 }
-fn hex(d: i64) -> i64
-  requires 0 <= d && d <= 15
-  ensures 48 <= result && result <= 102
-{
-  if d < 10 { return 48 + d; }
-  return 87 + d;
-}
 // JSON string content of s (no surrounding quotes) appended to out: quote, backslash and C0 controls escaped.
 pub fn push_escaped(inout out: [u8], s: str) -> () ! alloc
   requires len(out) + 6 * len(s) <= 100000000
   ensures len(out) <= len(old(out)) + 6 * len(s)
 {
+  let hex: str = "0123456789abcdef";
   let mut i: i64 = 0;
   while i < len(s)
     invariant 0 <= i && i <= len(s) && len(out) <= len(old(out)) + 6 * i
@@ -53,7 +47,7 @@ pub fn push_escaped(inout out: [u8], s: str) -> () ! alloc
     let c: i64 = s[i];
     if c == 34 { arr_push(inout out, 92, 34); }
     else if c == 92 { arr_push(inout out, 92, 92); }
-    else if c < 32 { arr_push(inout out, 92, 117, 48, 48, hex(c / 16), hex(c % 16)); }
+    else if c < 32 { arr_push(inout out, 92, 117, 48, 48, hex[c / 16], hex[c % 16]); }
     else { arr_push(inout out, c); }
     i = i + 1;
   }
@@ -128,27 +122,18 @@ pub fn units16(s: str) -> i64
   }
   return u;
 }
-// Ids of the elements of array value c in order (empty for anything else or a corrupt tape). One pass over the tape,
-// so a page with many entries stays linear (array_at alone would be quadratic).
-pub fn elements(d: crate::json::JsonDocument, c: i64) -> [i64] ! alloc
+// Half-open tape range occupied by the children of an array.
+pub fn children(d: crate::json::JsonDocument, c: i64) -> Bounds
+  ensures 0 <= result.lo && result.lo <= result.hi && result.hi <= len(d.tape) / 6
 {
-  let empty: [i64] = alloc(0,0);
-  let n: i64 = crate::access::array_length(d, c);
-  if n <= 0 || n > 1048576 { return empty; }
-  if len(d.tape) > 6291456 || c < 0 || c >= len(d.tape) / 6 { return empty; }
-  let stop: i64 = d.tape[6 * c + 3];
-  if stop <= c || stop > len(d.tape) / 6 { return empty; }
-  let mut ids: [i64] = alloc(n, 0);
-  let mut j: i64 = c + 1; let mut k: i64 = 0;
-  while j < stop && k < n
-    invariant 0 <= c && c < j && j <= stop && stop <= len(d.tape) / 6 && len(d.tape) <= 6291456
-    invariant 0 <= k && k <= n && len(ids) == n
-    decreases stop - j
-  {
-    let next: i64 = d.tape[6 * j + 3];
-    if next <= j || next > stop || d.tape[6 * j + 4] != c { return empty; }
-    ids[k] = j; k = k + 1; j = next;
-  }
-  if k != n { return empty; }
-  return ids;
+  if c < 0 || c >= len(d.tape) / 6 || d.tape[6 * c] != 5 { return Bounds { lo: 0, hi: 0 }; }
+  return Bounds { lo: c + 1, hi: d.tape[6 * c + 3] };
+}
+
+// Skip the child and its entire subtree.
+pub fn sibling(d: crate::json::JsonDocument, child: i64) -> i64
+  requires 0 <= child && child < len(d.tape) / 6
+  ensures child < result && result <= len(d.tape) / 6
+{
+  return d.tape[6 * child + 3];
 }

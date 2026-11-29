@@ -52,7 +52,7 @@ pub fn array_at(doc: crate::json::JsonDocument, id: i64, index: i64) -> i64
   return j;
 }
 // Member lookup against key[0..klen]; no allocation.
-fn find(doc: crate::json::JsonDocument, id: i64, key: [i64], klen: i64) -> i64
+fn find(doc: crate::json::JsonDocument, id: i64, key: [u16], klen: i64) -> i64
   requires 0 <= klen && klen <= len(key)
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 {
@@ -73,7 +73,7 @@ fn find(doc: crate::json::JsonDocument, id: i64, key: [i64], klen: i64) -> i64
   }
   return found;
 }
-pub fn field_units(doc: crate::json::JsonDocument, id: i64, key: [i64]) -> i64 ! alloc
+pub fn field_units(doc: crate::json::JsonDocument, id: i64, key: [u16]) -> i64 ! alloc
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 { return find(doc, id, key, len(key)); }
 // str indexing exposes UTF-8 bytes. Decode scalars without interpreting escapes.
@@ -186,7 +186,7 @@ pub fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64 ! alloc
 {
   if len(key) > 16777216 { return -1; }
   if is_ascii(key) { return find_ascii(doc, id, key); }
-  let mut units: [i64] = alloc(len(key), 0); let mut p: i64 = 0; let mut used: i64 = 0;
+  let mut units: [u16] = alloc(len(key), 0); let mut p: i64 = 0; let mut used: i64 = 0;
   while p < len(key)
     invariant 0 <= used && used <= p && p <= len(key) && len(key) <= 16777216 && len(units) == len(key)
     decreases len(key) - p
@@ -217,17 +217,17 @@ pub fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64 ! alloc
   return find(doc, id, units, used);
 }
 
-pub struct Units { status: i64, units: [i64] }
+pub struct Units { status: i64, units: [u16] }
 pub fn string_units(doc: crate::json::JsonDocument, id: i64) -> Units ! alloc
   ensures len(result.units) <= len(doc.source)
   ensures result.status == 0 ==> (0 <= id && id < len(doc.tape) / 6 && len(result.units) <= doc.tape[6 * id + 2] - doc.tape[6 * id + 1])
 {
   let k: i64 = kind(doc, id);
   // hand query mode 5: the decoded units are the result (moved); a miss returns an empty array.
-  if k != 4 { let mut status: i64 = -2; if k < 0 { status = k; } return Units { status: status, units: alloc(0, 0) }; }
+  if k != 4 { let mut status: i64 = -2; if k < 0 { status = k; } let empty: [u16] = alloc(0, 0); return Units { status: status, units: move empty }; }
   let s: Span = raw_span(doc, id);
-  if s.status != 0 { return Units { status: s.status, units: alloc(0, 0) }; }
-  let u: [i64] = crate::jstr::string_units(doc.source, s.start, s.end);
+  if s.status != 0 { let empty: [u16] = alloc(0, 0); return Units { status: s.status, units: move empty }; }
+  let u: [u16] = crate::jstr::string_units(doc.source, s.start, s.end);
   return Units { status: 0, units: move u };
 }
 // 1 when id is a string whose value equals lit, 0 when it is another string or another kind, negative on a

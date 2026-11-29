@@ -29,20 +29,28 @@ pub fn integer_time(v: i64) -> i64
   ensures v < -62167219200 ==> result == 9223372036854775807
   ensures v > 253402300799999 ==> result == 9223372036854775807
 {
-  if v < 100000000000 {
-    if v < -62167219200 { return 9223372036854775807; }
-    return v * 1000;
+  match supported_ms(v) {
+    Some(ms) => { return ms; }
+    None => { return time_none(); }
   }
-  if v > 253402300799999 { return 9223372036854775807; }
-  return v;
+}
+
+pub fn supported_ms(v: i64) -> Option<i64>
+  requires -9007199254740991 <= v && v <= 9007199254740991
+  ensures is_some(result) ==> (-62167219200000 <= some_val(result) && some_val(result) <= 253402300799999)
+  ensures (-62167219200 <= v && v <= 253402300799999) ==> is_some(result)
+  ensures is_some(result) ==> ((v < 100000000000 ==> some_val(result) == v * 1000) && (v >= 100000000000 ==> some_val(result) == v))
+{
+  let mut ms: i64 = v;
+  if v < 100000000000 { ms = v * 1000; }
+  if ms < -62167219200000 || ms > 253402300799999 { return None::<i64>; }
+  return Some::<i64>(ms);
 }
 
 fn leap(y: i64) -> bool
   requires 0 <= y
 {
-  if y % 400 == 0 { return true; }
-  if y % 100 == 0 { return false; }
-  return y % 4 == 0;
+  return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
 }
 
 fn month_days(y: i64, m: i64) -> i64
@@ -57,115 +65,65 @@ fn month_days(y: i64, m: i64) -> i64
   return 31;
 }
 
-// Value of the ASCII digit at byte i, else -1.
-fn dig(s: str, i: i64) -> i64
-  requires 0 <= i && i < len(s)
-  ensures -1 <= result && result <= 9
-  ensures result >= 0 ==> (result == s[i] - 48 && 48 <= s[i] && s[i] <= 57)
-{
-  let c: i64 = s[i];
-  if c < 48 || c > 57 { return -1; }
-  return c - 48;
-}
-
-// The text is exactly 24 ASCII bytes of a valid canonical UTC timestamp (year 0000 allowed, Gregorian rules).
 pub fn canonical_iso(s: str) -> bool
   ensures result ==> len(s) == 24
   ensures result ==> (s[4] == 45 && s[7] == 45 && s[10] == 84 && s[13] == 58 && s[16] == 58 && s[19] == 46 && s[23] == 90)
   ensures result ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= s[i] && s[i] <= 57)))
 {
   if len(s) != 24 { return false; }
-  let c4: i64 = s[4];
-  let c7: i64 = s[7];
-  let c10: i64 = s[10];
-  let c13: i64 = s[13];
-  let c16: i64 = s[16];
-  let c19: i64 = s[19];
-  let c23: i64 = s[23];
-  if c4 != 45 || c7 != 45 || c10 != 84 || c13 != 58 || c16 != 58 || c19 != 46 || c23 != 90 { return false; }
-  let y0: i64 = dig(s, 0);
-  let y1: i64 = dig(s, 1);
-  let y2: i64 = dig(s, 2);
-  let y3: i64 = dig(s, 3);
-  let m0: i64 = dig(s, 5);
-  let m1: i64 = dig(s, 6);
-  let d0: i64 = dig(s, 8);
-  let d1: i64 = dig(s, 9);
-  let h0: i64 = dig(s, 11);
-  let h1: i64 = dig(s, 12);
-  let n0: i64 = dig(s, 14);
-  let n1: i64 = dig(s, 15);
-  let s0: i64 = dig(s, 17);
-  let s1: i64 = dig(s, 18);
-  let f0: i64 = dig(s, 20);
-  let f1: i64 = dig(s, 21);
-  let f2: i64 = dig(s, 22);
-  if y0 < 0 || y1 < 0 || y2 < 0 || y3 < 0 || m0 < 0 || m1 < 0 || d0 < 0 || d1 < 0 { return false; }
-  if h0 < 0 || h1 < 0 || n0 < 0 || n1 < 0 || s0 < 0 || s1 < 0 || f0 < 0 || f1 < 0 || f2 < 0 { return false; }
-  let y: i64 = y0 * 1000 + y1 * 100 + y2 * 10 + y3;
-  let m: i64 = m0 * 10 + m1;
-  let d: i64 = d0 * 10 + d1;
-  if m < 1 || m > 12 { return false; }
-  if d < 1 || d > month_days(y, m) { return false; }
-  if h0 * 10 + h1 > 23 { return false; }
-  if n0 * 10 + n1 > 59 { return false; }
-  if s0 * 10 + s1 > 59 { return false; }
-  return true;
+  let b: ref [u8] = str_bytes(s);
+  return canonical_at(b, 0);
 }
 
-// Value of the ASCII digit at byte i of b, else -1.
-fn dig_at(b: [u8], i: i64) -> i64
-  requires 0 <= i && i < len(b)
-  ensures -1 <= result && result <= 9
-  ensures result >= 0 ==> (result == b[i] - 48 && 48 <= b[i] && b[i] <= 57)
-{
-  let c: i64 = b[i];
-  if c < 48 || c > 57 { return -1; }
-  return c - 48;
-}
-
-// canonical_iso of the 24 bytes b[p..p+24].
-fn canonical_at(b: [u8], p: i64) -> bool
+// hand canon: b[p..p+24] is a valid canonical UTC timestamp (year 0000 allowed, Gregorian rules). The shape is
+// checked byte by byte and the first mismatch returns; the fields are then read from the checked digits.
+// One function over bytes: from_string lends its `str` as a `[u8]` view (`str_bytes`).
+pub fn canonical_at(b: [u8], p: i64) -> bool
   requires 0 <= p && p + 24 <= len(b)
   ensures result ==> (b[p + 4] == 45 && b[p + 7] == 45 && b[p + 10] == 84 && b[p + 13] == 58 && b[p + 16] == 58 && b[p + 19] == 46 && b[p + 23] == 90)
   ensures result ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= b[p + i] && b[p + i] <= 57)))
 {
-  let c4: i64 = b[p + 4];
-  let c7: i64 = b[p + 7];
-  let c10: i64 = b[p + 10];
-  let c13: i64 = b[p + 13];
-  let c16: i64 = b[p + 16];
-  let c19: i64 = b[p + 19];
-  let c23: i64 = b[p + 23];
-  if c4 != 45 || c7 != 45 || c10 != 84 || c13 != 58 || c16 != 58 || c19 != 46 || c23 != 90 { return false; }
-  let y0: i64 = dig_at(b, p);
-  let y1: i64 = dig_at(b, p + 1);
-  let y2: i64 = dig_at(b, p + 2);
-  let y3: i64 = dig_at(b, p + 3);
-  let m0: i64 = dig_at(b, p + 5);
-  let m1: i64 = dig_at(b, p + 6);
-  let d0: i64 = dig_at(b, p + 8);
-  let d1: i64 = dig_at(b, p + 9);
-  let h0: i64 = dig_at(b, p + 11);
-  let h1: i64 = dig_at(b, p + 12);
-  let n0: i64 = dig_at(b, p + 14);
-  let n1: i64 = dig_at(b, p + 15);
-  let s0: i64 = dig_at(b, p + 17);
-  let s1: i64 = dig_at(b, p + 18);
-  let f0: i64 = dig_at(b, p + 20);
-  let f1: i64 = dig_at(b, p + 21);
-  let f2: i64 = dig_at(b, p + 22);
-  if y0 < 0 || y1 < 0 || y2 < 0 || y3 < 0 || m0 < 0 || m1 < 0 || d0 < 0 || d1 < 0 { return false; }
-  if h0 < 0 || h1 < 0 || n0 < 0 || n1 < 0 || s0 < 0 || s1 < 0 || f0 < 0 || f1 < 0 || f2 < 0 { return false; }
-  let y: i64 = y0 * 1000 + y1 * 100 + y2 * 10 + y3;
-  let m: i64 = m0 * 10 + m1;
-  let d: i64 = d0 * 10 + d1;
+  let mut i: i64 = 0;
+  while i < 24
+    invariant 0 <= i && i <= 24
+    invariant forall k in 0..i: ((k == 4 || k == 7) ==> b[p + k] == 45) && (k == 10 ==> b[p + k] == 84) && ((k == 13 || k == 16) ==> b[p + k] == 58) && (k == 19 ==> b[p + k] == 46) && (k == 23 ==> b[p + k] == 90)
+    invariant forall k in 0..i: (k == 4 || k == 7 || k == 10 || k == 13 || k == 16 || k == 19 || k == 23 || (48 <= b[p + k] && b[p + k] <= 57))
+    decreases 24 - i
+  {
+    let c: i64 = b[p + i];
+    let mut ok: bool = 48 <= c && c <= 57;
+    if i == 4 || i == 7 { ok = c == 45; }
+    if i == 10 { ok = c == 84; }
+    if i == 13 || i == 16 { ok = c == 58; }
+    if i == 19 { ok = c == 46; }
+    if i == 23 { ok = c == 90; }
+    if !ok { return false; }
+    i = i + 1;
+  }
+  let y: i64 = num(b, p, 4);
+  let m: i64 = num(b, p + 5, 2);
+  let d: i64 = num(b, p + 8, 2);
   if m < 1 || m > 12 { return false; }
-  if d < 1 || d > month_days(y, m) { return false; }
-  if h0 * 10 + h1 > 23 { return false; }
-  if n0 * 10 + n1 > 59 { return false; }
-  if s0 * 10 + s1 > 59 { return false; }
-  return true;
+  return d >= 1 && d <= month_days(y, m) && num(b, p + 11, 2) <= 23 && num(b, p + 14, 2) <= 59 && num(b, p + 17, 2) <= 59;
+}
+
+// Decimal value of the n checked ASCII digits b[a..a+n] (hand closure `n`).
+fn num(b: [u8], a: i64, n: i64) -> i64
+  requires 0 <= a && 0 <= n && n <= 4 && a + n <= len(b)
+  requires forall k in 0..n: 48 <= b[a + k] && b[a + k] <= 57
+  ensures 0 <= result && result <= 9999
+{
+  let mut v: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && 0 <= v && v <= 9999
+    invariant (k <= 0 ==> v == 0) && (k <= 1 ==> v <= 9) && (k <= 2 ==> v <= 99) && (k <= 3 ==> v <= 999)
+    decreases n - k
+  {
+    v = v * 10 + (b[a + k] - 48);
+    k = k + 1;
+  }
+  return v;
 }
 
 // Civil date of integer milliseconds (hand `civil`): year, month, day and the milliseconds into the day. The days
@@ -176,6 +134,7 @@ pub struct Civil { year: i64, month: i64, day: i64, rem: i64 }
 pub fn civil(ms: i64) -> Civil
   requires -62167219200000 <= ms && ms <= 8640000000000000
   ensures 0 <= result.rem && result.rem < 86400000
+  ensures 0 <= result.year && 1 <= result.month && result.month <= 12 && 1 <= result.day && result.day <= 31
 {
   let day: i64 = 86400000;
   // 5 cycles of 146097 days: 730485 days = 63113904000000 ms.
@@ -196,13 +155,12 @@ pub fn civil(ms: i64) -> Civil
   return Civil { year: y, month: m, day: d, rem: rem };
 }
 
-// 24-byte canonical text of integer milliseconds in the supported range. An empty array is returned only if
-// the (tested) calendar arithmetic left its guarded ranges; callers treat that as a defect.
+// Canonical text of an integer millisecond value in range.
 pub fn format_iso(ms: i64) -> [u8] ! alloc
   requires -62167219200000 <= ms && ms <= 253402300799999
-  ensures len(result) == 24 || len(result) == 0
-  ensures len(result) == 24 ==> (result[4] == 45 && result[7] == 45 && result[10] == 84 && result[13] == 58 && result[16] == 58 && result[19] == 46 && result[23] == 90)
-  ensures len(result) == 24 ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result[i] && result[i] <= 57)))
+  ensures len(result) == 24
+  ensures (result[4] == 45 && result[7] == 45 && result[10] == 84 && result[13] == 58 && result[16] == 58 && result[19] == 46 && result[23] == 90)
+  ensures (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result[i] && result[i] <= 57)))
 {
   let c: Civil = civil(ms);
   let y: i64 = c.year;
@@ -213,10 +171,6 @@ pub fn format_iso(ms: i64) -> [u8] ! alloc
   let mi: i64 = (rem / 60000) % 60;
   let sec: i64 = (rem / 1000) % 60;
   let f: i64 = rem % 1000;
-  if y < 0 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31 || rem < 0 || h < 0 || h > 23 {
-    let none: [u8] = alloc(0, 0);
-    return none;
-  }
   let mut out: [u8] = alloc(24, 0);
   out[0] = 48 + (y / 1000) % 10;
   out[1] = 48 + (y / 100) % 10;
@@ -273,18 +227,8 @@ fn bytes24(s: str) -> [u8] ! alloc
   ensures len(result) == 24
   ensures forall k in 0..24: result[k] == s[k]
 {
-  let mut out: [u8] = alloc(24, 0);
-  let mut j: i64 = 0;
-  while j < 24
-    invariant 0 <= j && j <= 24 && len(out) == 24 && len(s) == 24
-    invariant forall k in 0..j: out[k] == s[k]
-    decreases 24 - j
-  {
-    let b: i64 = s[j];
-    out[j] = b;
-    j = j + 1;
-  }
-  return out;
+  let b: ref [u8] = str_bytes(s);
+  return copy(b);
 }
 
 fn from_integer(v: i64) -> Iso ! alloc
@@ -293,20 +237,23 @@ fn from_integer(v: i64) -> Iso ! alloc
   ensures result.status == 0 ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result.text[i] && result.text[i] <= 57)))
   ensures result.status != 0 ==> len(result.text) == 0
 {
-  let ms: i64 = integer_time(v);
-  if ms == 9223372036854775807 { return absent(); }
-  let f: [u8] = format_iso(ms);
-  if len(f) != 24 { return defect(); }
-  return Iso { status: 0, text: move f };
+  match supported_ms(v) {
+    None => { return absent(); }
+    Some(ms) => {
+      let f: [u8] = format_iso(ms);
+      return Iso { status: 0, text: move f };
+    }
+  }
 }
 
-// All of t is ASCII digits (and t is nonempty): the value; -1 otherwise; -2 when digit-only but above 2^53-1.
+// All of t is ASCII digits (and t is nonempty): the value; -1 for a non-digit before the value passes 2^53-1;
+// -2 as soon as the digits read so far pass 2^53-1 (such a prefix is never a canonical ISO year, so from_string
+// answers absent either way).
 fn digit_value(t: str) -> i64
   ensures -2 <= result && result <= 9007199254740991
 {
   if len(t) == 0 { return -1; }
   let mut v: i64 = 0;
-  let mut over: bool = false;
   let mut i: i64 = 0;
   while i < len(t)
     invariant 0 <= i && i <= len(t)
@@ -316,11 +263,10 @@ fn digit_value(t: str) -> i64
     let c: i64 = t[i];
     if c < 48 || c > 57 { return -1; }
     let d: i64 = c - 48;
-    if v > (9007199254740991 - d) / 10 { over = true; }
-    else { v = v * 10 + d; }
+    if v > (9007199254740991 - d) / 10 { return -2; }
+    v = v * 10 + d;
     i = i + 1;
   }
-  if over { return -2; }
   return v;
 }
 
@@ -340,25 +286,6 @@ fn from_string(v: str) -> Iso ! alloc
   return absent();
 }
 
-// The 24 bytes of a canonical timestamp at b[p..p+24], or empty when b[p..p+24] is not canonical. A separate function keeps
-// the copy proof out of iso_of's larger context (the inline loop timed out for some module sets).
-fn copy_canonical(b: [u8], p: i64) -> [u8] ! alloc
-  requires 0 <= p && p + 24 <= len(b)
-  ensures len(result) == 0 || len(result) == 24
-  ensures len(result) == 24 ==> (result[4] == 45 && result[7] == 45 && result[10] == 84 && result[13] == 58 && result[16] == 58 && result[19] == 46 && result[23] == 90)
-  ensures len(result) == 24 ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result[i] && result[i] <= 57)))
-{
-  if !canonical_at(b, p) { let e: [u8] = alloc(0, 0); return e; }
-  let mut out: [u8] = alloc(24, 0);
-  let mut j: i64 = 0;
-  while j < 24
-    invariant 0 <= j && j <= 24 && len(out) == 24
-    invariant forall q in 0..j: out[q] == b[p + q]
-    decreases 24 - j
-  { out[j] = b[p + j]; j = j + 1; }
-  return out;
-}
-
 // tail.ts isoOf for the value with tape id `id` of doc.
 pub fn iso_of(doc: crate::json::JsonDocument, id: i64) -> Iso ! alloc
   ensures result.status == 0 ==> (len(result.text) == 24 && result.text[4] == 45 && result.text[7] == 45 && result.text[10] == 84 && result.text[13] == 58 && result.text[16] == 58 && result.text[19] == 46 && result.text[23] == 90)
@@ -375,11 +302,11 @@ pub fn iso_of(doc: crate::json::JsonDocument, id: i64) -> Iso ! alloc
     return from_integer(n.integer);
   }
   if k == 4 {
-    // A quoted canonical timestamp has no escapes, so its value is the 24 raw bytes: no decoding needed.
     let sp: crate::access::Span = crate::access::raw_span(doc, id);
-    if sp.status == 0 && sp.end - sp.start == 26 && 0 <= sp.start && sp.start + 26 <= len(doc.source) {
-      let c: [u8] = copy_canonical(doc.source, sp.start + 1);
-      if len(c) == 24 { return Iso { status: 0, text: move c }; }
+    if sp.status == 0 && sp.end - sp.start >= 2 && doc.tape[6 * id + 5] == 1 {
+      let content: ref [u8] = subview(doc.source, sp.start + 1, sp.end - 1);
+      if !utf8_valid(content) { return defect(); }
+      return from_string(subview(doc.source, sp.start + 1, sp.end - 1));
     }
     let t: crate::jstr::Text = crate::access::string_text_owned(doc, id);
     match t {
@@ -399,10 +326,10 @@ pub fn iso_raw(b: [u8], lo: i64, hi: i64) -> Iso ! alloc
   ensures result.status != 0 ==> len(result.text) == 0
 {
   if lo < hi && b[lo] == 34 {
-    // A quoted canonical timestamp has no escapes, so its value is the 24 raw bytes: no decoding needed.
-    if hi - lo == 26 {
-      let c: [u8] = copy_canonical(b, lo + 1);
-      if len(c) == 24 { return Iso { status: 0, text: move c }; }
+    if hi - lo >= 2 && find_byte(b, 92, lo + 1, hi - 1) == hi - 1 {
+      let content: ref [u8] = subview(b, lo + 1, hi - 1);
+      if !utf8_valid(content) { return defect(); }
+      return from_string(subview(b, lo + 1, hi - 1));
     }
     let t: crate::jstr::Text = crate::jstr::string_text_owned(b, lo, hi);
     match t {
@@ -417,22 +344,19 @@ pub fn iso_raw(b: [u8], lo: i64, hi: i64) -> Iso ! alloc
   if p < hi && b[p] == 45 { neg = true; p = p + 1; }
   let digits: i64 = p;
   let mut v: i64 = 0;
-  let mut exact: bool = true;
+  if digits == hi { return absent(); }
   while p < hi
     invariant lo <= p && p <= hi && hi <= len(b)
     invariant 0 <= v && v <= 9007199254740991
     decreases hi - p
   {
     let c: i64 = b[p];
-    if c < 48 || c > 57 { exact = false; } else {
-      let d: i64 = c - 48;
-      if v > (9007199254740991 - d) / 10 { exact = false; }
-      else { v = v * 10 + d; }
-    }
+    if c < 48 || c > 57 { return absent(); }
+    let d: i64 = c - 48;
+    if v > (9007199254740991 - d) / 10 { return absent(); }
+    v = v * 10 + d;
     p = p + 1;
   }
-  if digits == hi { exact = false; }
-  if !exact { return absent(); }
   if neg { v = -v; }
   return from_integer(v);
 }

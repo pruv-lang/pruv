@@ -9,44 +9,15 @@ pub fn limit_drop_head() -> i64 ensures result == 8192 { return 8192; }
 pub enum Frame { Entry(start: i64, end: i64, next: i64), Dropped(start: i64, prefix_end: i64, next: i64), Done }
 
 // The first range of a cut input is discarded through its first LF, even if the input starts on a line boundary.
-pub fn skip_first(data: [u8], cut: bool) -> i64
-  ensures 0 <= result && result <= len(data)
-  ensures !cut ==> result == 0
+pub fn skip_first(data: [u8], cut: bool) -> ref [u8] from(data)
+  ensures len(result) <= len(data)
+  ensures !cut ==> len(result) == len(data)
 {
-  if !cut { return 0; }
+  if !cut { return subview(data, 0, len(data)); }
   // hand: memchr for the first LF
   let i: i64 = find_byte(data, 10, 0, len(data));
-  if i < len(data) { return i + 1; }
-  return len(data);
-}
-
-// Edge lines never drop: NeedMore and Done both end the iteration.
-pub fn edge_next(data: [u8], offset: i64, is_final: bool) -> Frame
-  requires 0 <= offset && offset <= len(data)
-  ensures is_variant(result, Frame::Entry) ==> (offset <= variant_field(result, Frame::Entry, start) && variant_field(result, Frame::Entry, start) <= variant_field(result, Frame::Entry, end) && variant_field(result, Frame::Entry, end) <= variant_field(result, Frame::Entry, next) && variant_field(result, Frame::Entry, next) <= len(data) && offset < variant_field(result, Frame::Entry, next))
-  ensures is_variant(result, Frame::Entry) || is_variant(result, Frame::Done)
-{
-  let step: crate::lines::JsonlStep = crate::lines::jsonl_next(data, offset, is_final);
-  match step {
-    crate::lines::JsonlStep::Line(start, end, next) => { return Frame::Entry(start, end, next); }
-    crate::lines::JsonlStep::NeedMore => { return Frame::Done; }
-    crate::lines::JsonlStep::Done => { return Frame::Done; }
-  }
-}
-
-// The first at most 8192 bytes of an oversized line [start, line_end).
-pub fn drop_prefix(start: i64, line_end: i64) -> i64
-  requires 0 <= start && start <= line_end
-  ensures start <= result && result <= line_end
-  ensures result - start <= 8192
-  ensures line_end > start ==> result > start
-  ensures line_end - start >= 8192 ==> result == start + 8192
-  ensures line_end - start < 8192 ==> result == line_end
-{
-  let room: i64 = line_end - start;
-  let head: i64 = limit_drop_head();
-  if room > head { return start + head; }
-  return line_end;
+  if i < len(data) { return subview(data, i + 1, len(data)); }
+  return subview(data, len(data), len(data));
 }
 
 // One window frame from offset. The raw length before LF counts a CR. An oversized line gives exactly one
@@ -63,14 +34,14 @@ pub fn window_next(data: [u8], offset: i64) -> Frame
   let i: i64 = find_byte(data, 10, offset, len(data));
   if i < len(data) {
     if i - offset > limit {
-      return Frame::Dropped(offset, drop_prefix(offset, i), i + 1);
+      return Frame::Dropped(offset, offset + 8192, i + 1);
     }
     let mut end: i64 = i;
     if i > offset { if data[i - 1] == 13 { end = i - 1; } }
     return Frame::Entry(offset, end, i + 1);
   }
   if len(data) - offset > limit {
-    return Frame::Dropped(offset, drop_prefix(offset, len(data)), len(data));
+    return Frame::Dropped(offset, offset + 8192, len(data));
   }
   return Frame::Done;
 }
