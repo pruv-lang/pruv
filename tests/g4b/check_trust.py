@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # ---- completeness table (case 9): every trust construct must have a report case ---------------------------------
 TRUST_KINDS = {"trusted_rust_fn"}
 # catalog op prefix -> name of the case that must produce at least one op of that family
-CATALOG_FAMILIES = {"vec_": "collections", "map_": "collections", "string_": "collections",
+CATALOG_FAMILIES = {"vec_": "collections", "map_": "collections", "string_": "collections", "set_": "collections",
                     "file_": "file", "proc_": "process", "net_": "net", "ev_": "loop"}
 
 KINDS_SEEN = set()
@@ -61,7 +61,9 @@ COLLECTIONS = (
     "  return string_byte(s, 0);\n}\n"
     "fn maps(k: i64, a: i64) -> i64 ! alloc {\n  let mut m: HashMap<i64, i64> = map_new::<i64, i64>();\n"
     "  m = map_insert::<i64, i64>(move m, k, a);\n  let found: Option<i64> = map_get::<i64, i64>(m, k);\n"
-    "  match found {\n    Some(x) => { return x; }\n    None => { return a; }\n  }\n}\n")
+    "  match found {\n    Some(x) => { return x; }\n    None => { return a; }\n  }\n}\n"
+    "fn sets(k: i64) -> bool ! alloc {\n  let mut s: HashSet<i64> = set_new::<i64>();\n"
+    "  let first: bool = set_insert::<i64>(inout s, k);\n  return first && set_contains::<i64>(s, k);\n}\n")
 FILE = ("fn missing(path: str) -> bool ! fs {\n  let f: File = file_open_read(path);\n"
         "  let failed: bool = !file_ok(f) && !file_readable(f) && !file_writable(f) && file_size(f) == 0;\n"
         "  let closed: bool = file_close(move f);\n  return failed && !closed;\n}\n")
@@ -358,7 +360,7 @@ def case_trusted(h):
 
 def case_catalog(h):
     """2. one case per catalog family; ops of a dependency and of the program land in their own package"""
-    for case, fam, text, prefixes in (("collections", "collections", COLLECTIONS, ("vec_", "map_", "string_")),
+    for case, fam, text, prefixes in (("collections", "collections", COLLECTIONS, ("vec_", "map_", "string_", "set_")),
                                       ("file", "file", FILE, ("file_",)), ("process", "process", PROCESS, ("proc_",)),
                                       ("net", "net", NET, ("net_",)), ("loop", "loop", LOOP, ("ev_",))):
         d = h.project({"prog.pruv": text})
