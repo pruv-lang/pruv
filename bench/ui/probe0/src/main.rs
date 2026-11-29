@@ -40,6 +40,42 @@ fn epoch_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()
 }
 
+/// PTY options and the probe command line per OS. Unix: /bin/sh with a UTF-8 locale
+/// (UI0_LANG overrides). Windows: PowerShell through ConPTY (alacritty_terminal's Windows
+/// backend); ConPTY carries UTF-8 both ways, Enter is "\r".
+fn term_options() -> (tty::Options, &'static [u8]) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let default_lang = if cfg!(target_os = "linux") { "C.UTF-8" } else { "en_US.UTF-8" };
+        let lang = std::env::var("UI0_LANG").unwrap_or_else(|_| default_lang.to_string());
+        let opts = tty::Options {
+            shell: Some(tty::Shell::new("/bin/sh".into(), vec![])),
+            working_directory: None,
+            drain_on_exit: false,
+            env: [("PS1".to_string(), "ui0$ ".to_string()), ("LANG".to_string(), lang)].into_iter().collect(),
+        };
+        (opts, "echo UI0_TERM_OK $((6*7)) 한글\n".as_bytes())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let opts = tty::Options {
+            shell: Some(tty::Shell::new(
+                "powershell.exe".into(),
+                vec!["-NoLogo".into(), "-NoProfile".into(), "-NoExit".into()],
+            )),
+            working_directory: None,
+            drain_on_exit: false,
+            env: Default::default(),
+            escape_args: true,
+        };
+        (opts, "echo \"UI0_TERM_OK $(6*7) 한글\"\r".as_bytes())
+    }
+}
+
+fn native_enabled() -> bool {
+    std::env::var("UI1_NATIVE").as_deref() == Ok("1")
+}
+
 macro_rules! report {
     ($k:expr, $($arg:tt)*) => {{
         println!("UI0 {} {}", $k, format!($($arg)*));
@@ -110,6 +146,121 @@ enum UserEvent {
     Ipc(String),
     EvalResult(&'static str, String),
     Snapshot(Result<usize, String>),
+    /// UI1 native phase: a step that must run on the window thread, or "done".
+    Native(&'static str),
+}
+
+/// UI1 native input plan: OS-level clicks and key presses (SendInput on Windows,
+/// xdotool on X11), run on a plain thread so the event loop keeps pumping.
+#[derive(Debug, Clone)]
+enum Act {
+    Click(i32, i32),
+    Keys(Vec<&'static str>),
+    Main(&'static str),
+    Shot(&'static str),
+    Sleep(u64),
+}
+
+#[cfg(target_os = "windows")]
+fn native_click(x: i32, y: i32) -> String {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
+    let mk = |f| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } },
+    };
+    unsafe {
+        let _ = SetCursorPos(x, y);
+        std::thread::sleep(Duration::from_millis(50));
+        let n = SendInput(&[mk(MOUSEEVENTF_LEFTDOWN), mk(MOUSEEVENTF_LEFTUP)], std::mem::size_of::<INPUT>() as i32);
+        format!("sent={n}")
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn native_keys(keys: &[&str]) -> String {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut sent = 0;
+    for k in keys {
+        let vk: u16 = match *k {
+            "space" => 0x20,
+            "Hangul" => 0x15,
+            s if s.len() == 1 => s.as_bytes()[0].to_ascii_uppercase() as u16,
+            _ => continue,
+        };
+        let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16;
+        let mk = |up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    wScan: scan,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                    ..Default::default()
+                },
+            },
+        };
+        sent += unsafe { SendInput(&[mk(false), mk(true)], std::mem::size_of::<INPUT>() as i32) };
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    format!("sent={sent}")
+}
+
+#[cfg(target_os = "linux")]
+fn xdotool(args: &[String]) -> String {
+    match std::process::Command::new("xdotool").args(args).output() {
+        Ok(o) => format!("rc={:?}{}", o.status.code(), String::from_utf8_lossy(&o.stderr).trim()),
+        Err(e) => format!("spawn error {e}"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn native_click(x: i32, y: i32) -> String {
+    xdotool(&["mousemove".into(), "--sync".into(), x.to_string(), y.to_string(), "click".into(), "1".into()])
+}
+
+#[cfg(target_os = "linux")]
+fn native_keys(keys: &[&str]) -> String {
+    let mut a: Vec<String> = vec!["key".into(), "--delay".into(), "120".into()];
+    a.extend(keys.iter().map(|k| k.to_string()));
+    xdotool(&a)
+}
+
+#[cfg(target_os = "macos")]
+fn native_click(_x: i32, _y: i32) -> String {
+    "unsupported on macOS in this probe".into()
+}
+
+#[cfg(target_os = "macos")]
+fn native_keys(_keys: &[&str]) -> String {
+    "unsupported on macOS in this probe".into()
+}
+
+fn run_plan(plan: Vec<Act>, proxy: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        for a in plan {
+            match &a {
+                Act::Click(x, y) => report!("native_click", "{x} {y} {}", native_click(*x, *y)),
+                Act::Keys(k) => report!("native_keys", "{k:?} {}", native_keys(k)),
+                Act::Main(m) => {
+                    let _ = proxy.send_event(UserEvent::Native(m));
+                }
+                Act::Shot(name) => {
+                    // UI1_SHOT is a shell command template; "{}" becomes the shot name.
+                    if let Ok(t) = std::env::var("UI1_SHOT") {
+                        let cmd = t.replace("{}", name);
+                        #[cfg(not(target_os = "windows"))]
+                        let r = std::process::Command::new("sh").arg("-c").arg(&cmd).status();
+                        #[cfg(target_os = "windows")]
+                        let r = std::process::Command::new("cmd").arg("/C").arg(&cmd).status();
+                        report!("native_shot", "{name} {r:?}");
+                    }
+                }
+                Act::Sleep(ms) => std::thread::sleep(Duration::from_millis(*ms)),
+            }
+        }
+        let _ = proxy.send_event(UserEvent::Native("done"));
+    });
 }
 
 #[derive(Clone)]
@@ -136,6 +287,9 @@ struct Checks {
     snapshot: Option<Result<usize, String>>,
     ime_events: Vec<String>,
     term_ok: bool,
+    term_hangul: bool,
+    native_started: bool,
+    native_done: bool,
 }
 
 struct App {
@@ -164,8 +318,9 @@ impl App {
         let fonts = FontSystem::new();
         report!("font_system_ms", "{}", tf.elapsed().as_millis());
         let hold = std::env::var("UI0_HOLD_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
-        let snapshot_path =
-            std::env::var("UI0_SNAPSHOT").unwrap_or_else(|_| "/tmp/ui0_snapshot.png".to_string());
+        let snapshot_path = std::env::var("UI0_SNAPSHOT").unwrap_or_else(|_| {
+            std::env::temp_dir().join("ui0_snapshot.png").to_string_lossy().into_owned()
+        });
         App {
             t0,
             proxy,
@@ -198,12 +353,7 @@ impl App {
         let size = TermSize::new(48, 30);
         let term = Term::new(TermConfig::default(), &size, TermProxy(self.proxy.clone()));
         let term = Arc::new(FairMutex::new(term));
-        let opts = tty::Options {
-            shell: Some(tty::Shell::new("/bin/sh".into(), vec![])),
-            working_directory: None,
-            drain_on_exit: false,
-            env: [("PS1".to_string(), "ui0$ ".to_string()), ("LANG".to_string(), "en_US.UTF-8".to_string())].into_iter().collect(),
-        };
+        let (opts, cmd) = term_options();
         let ws = WindowSize { num_lines: 30, num_cols: 48, cell_width: 8, cell_height: 16 };
         let pty = match tty::new(&opts, ws, 0) {
             Ok(p) => p,
@@ -216,7 +366,7 @@ impl App {
             .expect("pty loop");
         let tx = lp.channel();
         lp.spawn();
-        let _ = tx.send(PtyMsg::Input(Cow::Borrowed(b"echo UI0_TERM_OK $((6*7))\n")));
+        let _ = tx.send(PtyMsg::Input(Cow::Borrowed(cmd)));
         self.terminal = Some(Terminal { term, tx });
     }
 
@@ -235,7 +385,9 @@ impl App {
                 }
                 last_line = Some(ind.point.line);
             }
-            cur.push(ind.cell.c);
+            if !ind.cell.flags.contains(alacritty_terminal::term::cell::Flags::WIDE_CHAR_SPACER) {
+                cur.push(ind.cell.c);
+            }
         }
         lines.push(cur.trim_end().to_string());
         lines
@@ -259,9 +411,9 @@ impl App {
         let html = r#"<!doctype html><html><head><meta charset="utf-8"><title>ui0 page</title></head>
           <body style="font-family:sans-serif;background:#f4f4f4">
           <h3 id="title">UI0 webview pane 웹뷰</h3>
-          <button id="btn" onclick="count.textContent=String(+count.textContent+1); window.ipc.postMessage('clicked')">click me</button>
+          <button id="btn" onclick="count.textContent=String(+count.textContent+1); window.ipc.postMessage('clicked trusted=' + event.isTrusted)">click me</button>
           <span id="count">0</span><br><br>
-          <input id="inp" oninput="echo.textContent=this.value" placeholder="type here"><div id="echo"></div>
+          <input id="inp" oninput="echo.textContent=this.value" onkeydown="window.ipc.postMessage('key ' + event.key + ' trusted=' + event.isTrusted)" placeholder="type here"><div id="echo"></div>
           <div style="height:300px;background:linear-gradient(#8cf,#fc8)"></div>
           <script>console.log('page-loaded-log');</script>
           </body></html>"#;
@@ -360,6 +512,249 @@ impl App {
             let _ = proxy.send_event(UserEvent::Snapshot(res));
         });
         unsafe { wk.takeSnapshotWithConfiguration_completionHandler(None, &block) };
+    }
+
+    /// WebView2: ICoreWebView2::CapturePreview into an in-memory IStream, then to a PNG file.
+    #[cfg(target_os = "windows")]
+    fn snapshot(&self) {
+        use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG;
+        use windows::Win32::System::Com::{STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET};
+        use windows::Win32::UI::Shell::SHCreateMemStream;
+        use wry::WebViewExtWindows;
+        let Some(wv) = &self.webview else { return };
+        let core = wv.webview();
+        let proxy = self.proxy.clone();
+        let path = self.snapshot_path.clone();
+        let Some(stream) = (unsafe { SHCreateMemStream(None) }) else {
+            let _ = proxy.send_event(UserEvent::Snapshot(Err("SHCreateMemStream failed".into())));
+            return;
+        };
+        let s2 = stream.clone();
+        let p2 = proxy.clone();
+        let handler = webview2_com::CapturePreviewCompletedHandler::create(Box::new(move |res| {
+            let out = (|| -> Result<usize, String> {
+                res.map_err(|e| e.to_string())?;
+                unsafe {
+                    s2.Seek(0, STREAM_SEEK_SET, None).map_err(|e| e.to_string())?;
+                    let mut st = STATSTG::default();
+                    s2.Stat(&mut st, STATFLAG_NONAME).map_err(|e| e.to_string())?;
+                    let mut buf = vec![0u8; st.cbSize as usize];
+                    let mut read = 0u32;
+                    s2.Read(buf.as_mut_ptr() as *mut _, buf.len() as u32, Some(&mut read))
+                        .ok()
+                        .map_err(|e| e.to_string())?;
+                    buf.truncate(read as usize);
+                    std::fs::write(&path, &buf).map_err(|e| e.to_string())?;
+                    Ok(buf.len())
+                }
+            })();
+            let _ = p2.send_event(UserEvent::Snapshot(out));
+            Ok(())
+        }));
+        if let Err(e) =
+            unsafe { core.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler) }
+        {
+            let _ = proxy.send_event(UserEvent::Snapshot(Err(e.to_string())));
+        }
+    }
+
+    /// WebKitGTK: webkit_web_view_get_snapshot -> cairo image surface -> PNG file.
+    #[cfg(target_os = "linux")]
+    fn snapshot(&self) {
+        use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
+        use wry::WebViewExtUnix;
+        let Some(wv) = &self.webview else { return };
+        let wk = wv.webview();
+        let proxy = self.proxy.clone();
+        let path = self.snapshot_path.clone();
+        wk.snapshot(
+            SnapshotRegion::Visible,
+            SnapshotOptions::NONE,
+            None::<&webkit2gtk::gio::Cancellable>,
+            move |res| {
+                let out = (|| -> Result<usize, String> {
+                    let surf = res.map_err(|e| e.to_string())?;
+                    let img = cairo::ImageSurface::try_from(surf).map_err(|_| "not an image surface".to_string())?;
+                    let mut f = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+                    img.write_to_png(&mut f).map_err(|e| e.to_string())?;
+                    Ok(std::fs::metadata(&path).map(|m| m.len() as usize).unwrap_or(0))
+                })();
+                let _ = proxy.send_event(UserEvent::Snapshot(out));
+            },
+        );
+    }
+
+    /// On Windows and Linux the IME is driven for real in the native phase (UI1_NATIVE=1).
+    #[cfg(not(target_os = "macos"))]
+    fn simulate_ime(&self) {}
+
+    /// UI1 native phase: find the button and input centres in screen pixels, then hand
+    /// a fixed plan to a thread (web click, web typing, text-pane focus, Hangul IME typing).
+    fn start_native(&mut self) {
+        self.checks.native_started = true;
+        self.eval(
+            "rects",
+            "(()=>{const c=e=>{const r=document.querySelector(e).getBoundingClientRect();\
+             return [r.left+r.width/2, r.top+r.height/2]};\
+             return [...c('#btn'),...c('#inp'),devicePixelRatio].join(',')})()",
+        );
+    }
+
+    fn native_plan(&mut self, rects: &str) {
+        let Some(w) = self.window.clone() else { return };
+        let v: Vec<f64> = rects.trim_matches('"').split(',').filter_map(|s| s.parse().ok()).collect();
+        if v.len() != 5 {
+            report!("native_error", "bad rects {rects}");
+            self.checks.native_done = true;
+            return;
+        }
+        let inner = w.inner_position().unwrap_or_default();
+        let scale = w.scale_factor();
+        let dpr = v[4];
+        let web = |x: f64, y: f64| {
+            (inner.x + (PANE_W * 2.0 * scale + x * dpr) as i32, inner.y + (y * dpr) as i32)
+        };
+        let (bx, by) = web(v[0], v[1]);
+        let (ix, iy) = web(v[2], v[3]);
+        let (tx, ty) = (inner.x + (100.0 * scale) as i32, inner.y + (300.0 * scale) as i32);
+        report!("native_targets", "btn={bx},{by} inp={ix},{iy} text={tx},{ty} scale={scale} dpr={dpr}");
+        let mut ime_keys: Vec<&'static str> = Vec::new();
+        if std::env::var("UI1_HANGUL_TOGGLE").as_deref() == Ok("1") {
+            ime_keys.push("Hangul");
+        }
+        ime_keys.extend(["g", "k", "s", "r", "m", "f"]);
+        // UI1_FOCUS_WEB=1: hand keyboard focus to the webview after the native click
+        // (on X11 the click alone leaves X input focus on the winit toplevel).
+        let focus_web = if std::env::var("UI1_FOCUS_WEB").as_deref() == Ok("1") {
+            Act::Main("focus_web")
+        } else {
+            Act::Sleep(0)
+        };
+        let plan = vec![
+            Act::Sleep(500),
+            Act::Click(bx, by),
+            Act::Sleep(400),
+            Act::Click(ix, iy),
+            focus_web,
+            Act::Sleep(300),
+            Act::Keys(vec!["a", "b"]),
+            Act::Sleep(400),
+            Act::Main("read_web"),
+            Act::Click(tx, ty),
+            Act::Sleep(300),
+            Act::Main("focus_main"),
+            Act::Sleep(300),
+            Act::Main("ime_prepare"),
+            Act::Sleep(500),
+            Act::Keys(ime_keys),
+            Act::Sleep(700),
+            Act::Main("ime_readback"),
+            Act::Shot("ime_preedit"),
+            Act::Keys(vec!["space"]),
+            Act::Sleep(700),
+            Act::Main("ime_readback"),
+        ];
+        run_plan(plan, self.proxy.clone());
+    }
+
+    fn native_main(&mut self, step: &'static str) {
+        match step {
+            "read_web" => self.eval(
+                "native_web",
+                "'count=' + document.querySelector('#count').textContent + ' echo=' + document.querySelector('#echo').textContent",
+            ),
+            "focus_web" => {
+                let r = self.webview.as_ref().map(|wv| wv.focus().is_ok());
+                report!("native_focus_web", "{r:?}");
+            }
+            "done" => {
+                self.checks.native_done = true;
+                report!("native_done_ms", "{}", self.t0.elapsed().as_millis());
+            }
+            _ => {
+                report!(
+                    "ime_text_now",
+                    "{step} committed={:?} preedit={:?}",
+                    self.text.committed,
+                    self.text.preedit
+                );
+                self.native_os_step(step);
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn native_os_step(&mut self, step: &str) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Input::Ime::*;
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Some(w) = &self.window else { return };
+        let Ok(h) = w.window_handle() else { return };
+        let RawWindowHandle::Win32(h) = h.as_raw() else { return };
+        let hwnd = HWND(h.hwnd.get() as *mut _);
+        unsafe {
+            match step {
+                "focus_main" => {
+                    let fg = SetForegroundWindow(hwnd);
+                    let f = SetFocus(Some(hwnd));
+                    report!("native_focus", "foreground={fg:?} setfocus={f:?}");
+                }
+                "ime_prepare" => {
+                    let hkl = LoadKeyboardLayoutW(windows::core::w!("00000412"), KLF_ACTIVATE);
+                    let cur = GetKeyboardLayout(0);
+                    let himc = ImmGetContext(hwnd);
+                    let open = ImmSetOpenStatus(himc, true);
+                    let mut conv = IME_CONVERSION_MODE(0);
+                    let mut sent = IME_SENTENCE_MODE(0);
+                    let _ = ImmGetConversionStatus(himc, Some(&mut conv), Some(&mut sent));
+                    let set = ImmSetConversionStatus(himc, conv | IME_CMODE_NATIVE, sent);
+                    let mut conv2 = IME_CONVERSION_MODE(0);
+                    let _ = ImmGetConversionStatus(himc, Some(&mut conv2), None);
+                    report!(
+                        "ime_prepare",
+                        "load={hkl:?} current_hkl={cur:?} himc={himc:?} open={open:?} conv_before={:#x} set={set:?} conv_after={:#x}",
+                        conv.0,
+                        conv2.0
+                    );
+                    let _ = ImmReleaseContext(hwnd, himc);
+                }
+                "ime_readback" => {
+                    let himc = ImmGetContext(hwnd);
+                    let mut cf = COMPOSITIONFORM::default();
+                    let a = ImmGetCompositionWindow(himc, &mut cf);
+                    let mut cand = CANDIDATEFORM::default();
+                    let b = ImmGetCandidateWindow(himc, 0, &mut cand);
+                    report!(
+                        "ime_windows",
+                        "composition ok={a:?} style={:#x} pos=({},{}) | candidate ok={b:?} style={:#x} pos=({},{}) area=({},{},{},{}) scale={}",
+                        cf.dwStyle,
+                        cf.ptCurrentPos.x,
+                        cf.ptCurrentPos.y,
+                        cand.dwStyle,
+                        cand.ptCurrentPos.x,
+                        cand.ptCurrentPos.y,
+                        cand.rcArea.left,
+                        cand.rcArea.top,
+                        cand.rcArea.right,
+                        cand.rcArea.bottom,
+                        w.scale_factor()
+                    );
+                    let _ = ImmReleaseContext(hwnd, himc);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn native_os_step(&mut self, step: &str) {
+        if step == "focus_main" {
+            if let Some(w) = &self.window {
+                w.focus_window();
+            }
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -515,6 +910,12 @@ impl App {
             && c.snapshot.is_some()
             && c.console.len() >= 3
             && c.term_ok;
+        if done && native_enabled() && !c.native_started {
+            report!("auto_checks_ms", "{}", self.t0.elapsed().as_millis());
+            self.start_native();
+            return;
+        }
+        let done = done && (!native_enabled() || self.checks.native_done);
         if done && self.finish_at.is_none() {
             report!("all_checks_ms", "{}", self.t0.elapsed().as_millis());
             self.finish_at = Some(Instant::now() + self.hold);
@@ -531,6 +932,7 @@ impl App {
         report!("ime_events", "{:?}", c.ime_events);
         report!("ime_text_state", "committed={:?} preedit={:?}", self.text.committed, self.text.preedit);
         report!("term_ok", "{}", c.term_ok);
+        report!("term_hangul", "{}", c.term_hangul);
         report!("term_lines", "{:?}", self.terminal_lines().iter().filter(|l| !l.is_empty()).collect::<Vec<_>>());
     }
 }
@@ -562,6 +964,12 @@ impl ApplicationHandler<UserEvent> for App {
                 window.scale_factor()
             );
         }
+        // WebKitGTK needs GTK initialised on this thread; wry's X11 child path then
+        // reparents a GTK window into the winit window. The loop is pumped in about_to_wait.
+        #[cfg(target_os = "linux")]
+        if let Err(e) = gtk::init() {
+            report!("gtk_init_error", "{e}");
+        }
         self.start_webview(&window);
         report!("webview_built_ms", "{}", self.t0.elapsed().as_millis());
         // floating tooltip/menu stand-in over the webview pane
@@ -585,11 +993,15 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, _el: &ActiveEventLoop, ev: UserEvent) {
         match ev {
             UserEvent::TermWakeup => {
-                if !self.checks.term_ok
-                    && self.terminal_lines().iter().any(|l| l.contains("UI0_TERM_OK 42"))
-                {
-                    self.checks.term_ok = true;
-                    report!("term_ok_ms", "{}", self.t0.elapsed().as_millis());
+                if !self.checks.term_hangul {
+                    let lines = self.terminal_lines();
+                    if !self.checks.term_ok && lines.iter().any(|l| l.contains("UI0_TERM_OK 42")) {
+                        self.checks.term_ok = true;
+                        report!("term_ok_ms", "{}", self.t0.elapsed().as_millis());
+                    }
+                    if lines.iter().any(|l| l.contains("UI0_TERM_OK 42 한글")) {
+                        self.checks.term_hangul = true;
+                    }
                 }
                 if let Some(w) = &self.window {
                     w.request_redraw();
@@ -613,9 +1025,12 @@ impl ApplicationHandler<UserEvent> for App {
                 "dom_read" => self.checks.dom_read = Some(r),
                 "click" => self.checks.click = Some(r),
                 "input" => self.checks.input = Some(r),
+                "rects" => self.native_plan(&r),
+                "native_web" => report!("native_web", "{r}"),
                 _ => {}
             },
             UserEvent::Snapshot(r) => self.checks.snapshot = Some(r),
+            UserEvent::Native(step) => self.native_main(step),
         }
         self.maybe_finish();
     }
@@ -656,6 +1071,13 @@ impl ApplicationHandler<UserEvent> for App {
         if el.exiting() {
             return; // about_to_wait runs again while the loop shuts down; report once
         }
+        #[cfg(target_os = "linux")]
+        while gtk::events_pending() {
+            gtk::main_iteration_do(false);
+        }
+        // Linux pumps GTK from here, so wake often there.
+        let tick = if cfg!(target_os = "linux") { 10 } else { 250 };
+        let limit = std::env::var("UI0_TIMEOUT_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(30);
         if let Some(at) = self.finish_at {
             if Instant::now() >= at {
                 self.final_report();
@@ -666,12 +1088,12 @@ impl ApplicationHandler<UserEvent> for App {
             } else {
                 el.set_control_flow(ControlFlow::WaitUntil(at));
             }
-        } else if self.t0.elapsed() > Duration::from_secs(30) {
-            report!("timeout", "checks incomplete after 30s");
+        } else if self.t0.elapsed() > Duration::from_secs(limit) {
+            report!("timeout", "checks incomplete after {limit}s");
             self.final_report();
             el.exit();
         } else {
-            el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(250)));
+            el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(tick)));
         }
     }
 }
@@ -703,20 +1125,15 @@ fn headless() {
 
     let t = Instant::now();
     let term = Arc::new(FairMutex::new(Term::new(TermConfig::default(), &TermSize::new(48, 30), NoopListener)));
-    let opts = tty::Options {
-        shell: Some(tty::Shell::new("/bin/sh".into(), vec![])),
-        working_directory: None,
-        drain_on_exit: false,
-        env: [("PS1".to_string(), "ui0$ ".to_string()), ("LANG".to_string(), "en_US.UTF-8".to_string())].into_iter().collect(),
-    };
+    let (opts, cmd) = term_options();
     let ws = WindowSize { num_lines: 30, num_cols: 48, cell_width: 8, cell_height: 16 };
     let pty = tty::new(&opts, ws, 0).expect("pty");
     let lp = PtyLoop::new(term.clone(), NoopListener, pty, false, false).expect("pty loop");
     let tx = lp.channel();
     let _join = lp.spawn();
-    let _ = tx.send(PtyMsg::Input(Cow::Borrowed("echo UI0_TERM_OK $((6*7)) 한글\n".as_bytes())));
+    let _ = tx.send(PtyMsg::Input(Cow::Borrowed(cmd)));
     let mut ok = false;
-    while t.elapsed() < Duration::from_secs(10) && !ok {
+    while t.elapsed() < Duration::from_secs(20) && !ok {
         std::thread::sleep(Duration::from_millis(20));
         let g = term.lock();
         let mut line = String::new();

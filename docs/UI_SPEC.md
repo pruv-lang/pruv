@@ -129,7 +129,7 @@ WebView2 / WebKitGTK), tree-sitter, and our adapter. Rules for keeping it thin:
 | Stage | Content | Exit |
 |---|---|---|
 | UI0 | Mac risk probe: text + IME wiring, terminal, webview automation, overlay, startup/RSS (bench/ui/probe0) | section 9 |
-| UI1 | the same probe on Windows (WebView2, menu occlusion) and Linux (X11 and Wayland, WebKitGTK), plus real Korean typing in the VMs | same table per OS |
+| UI1 | the same probe on Windows (WebView2, menu occlusion) and Linux (X11 and Wayland, WebKitGTK), plus real Korean typing in the VMs | section 10 |
 | UI2 | hand-Rust frame: app core, layout, glue on wgpu+vello, in the section 3 shape | a demo screen and the perf baseline |
 | UI3 | hand-Rust widgets and editor core; AccessKit tree | widget gallery, accessibility check |
 | UI4 | hand-Rust Lair screens on the frame next to Electron Lair | feature parity list, startup/memory numbers |
@@ -179,3 +179,89 @@ Carried to UI1:
 - Real Korean typing with the OS IME in the VMs, preedit placement through `set_ime_cursor_area`.
 - Native (OS-level) click and key delivery into the webview, if automation needs trusted events.
 - Font database load (215 ms here) is the largest cold-start item outside the webview; check it per OS.
+
+## 10. Probe 1 results
+
+Same probe (bench/ui/probe0) with OS glue behind `cfg`: WebView2 `CapturePreview` to PNG and IMM32 readback on Windows,
+`gtk::init` plus GTK event pumping and the WebKitGTK `snapshot` to PNG on Linux, a PowerShell ConPTY shell on Windows,
+a UTF-8 PTY locale on both. `UI1_NATIVE=1` adds an OS-level input plan after the in-process checks: click the page
+button and the input, type `a b`, click the text pane, type `g k s r m f` and `space` with the OS Korean IME
+(SendInput on Windows, `xdotool` on X11). Runs 2026-11-29 in Hyper-V VMs on the home PC, driven over SSH inside each
+VM's own logged-in session; evidence files stay in the bundle notes (work/ui1/).
+
+### 10.1 Windows
+
+VM LairLowSpec-B348-20261027: 2 vCPU capped at 50%, 4 GB, Windows NT 10.0.26300, WebView2 158.0.4370.45,
+1024x768 at scale 1. MSVC release build on the host PC, binary copied into the VM.
+
+| Item | Result | Method / measured value |
+|---|---|---|
+| Build (x86_64-pc-windows-msvc) | pass | 1 m 45 s cold release build; added `webview2-com 0.39`, `windows 0.62` (the versions wry 0.58.2 uses) |
+| Webview DOM read | pass | `"UI0 webview pane 웹뷰"` |
+| Webview click | pass | JS click: counter 1, `trusted=false` |
+| Webview input | pass | JS value + `input` event: `typed 한글 ok` |
+| Webview screenshot | pass | `ICoreWebView2::CapturePreview` (PNG) into an `SHCreateMemStream` stream, read back: 9,266 bytes |
+| Webview console collection | pass | same init-script hook as Mac: `log`, `warn`, `error` |
+| Overlay: parent drawing under the webview | hidden (as expected) | the red square never shows; WebView2 child HWND covers it |
+| Overlay: always-on-top window over the webview | visible (pass) | blue 100x80 popup drawn over WebView2 in the screen grab |
+| Startup, cold (first run after VM boot) | font DB 1359 ms, window 1462 ms; webview not ready in 60 s | WebView2 controller creation dominates; `msedgewebview2` starts 0.5-0.7 s after launch |
+| Startup, warm | font DB 172 ms, window 207 ms, webview 53.6 s, first frame 54.3 s, page loaded 55.4 s, all checks 56.0 s | 51-54 s in four runs; `--no-proxy-server` same (51.0 s); `--disable-gpu` worse (not ready in 90 s) |
+| RSS at all checks | 399.5 MiB, 10 processes | probe + 6 `msedgewebview2` + `powershell` + `conhost`; peak 426.1 MiB with the native plan |
+| Terminal (ConPTY, `powershell.exe -NoLogo -NoProfile`) | pass | `UI0_TERM_OK 42` in 2211 ms (window-free run, 97.5 MiB peak) |
+| Terminal Hangul | pass | `UI0_TERM_OK 42 한글` read from the grid; no code page setting needed with PowerShell on ConPTY |
+| Native click into the webview | pass | `SetCursorPos` + `SendInput`: page sees `clicked trusted=true`, counter 2 |
+| Native keys into the webview | pass | `SendInput` VK keys: `key a trusted=true`, `key b trusted=true`, echo ends with `ab` |
+| IME, real (Microsoft Korean IME) | pass | after adding ko-KR to the user language list: `Preedit ㅎ/하/한`, `Commit 한`, `Preedit ㄱ/그/글`, `Commit 글`; text state `한글 ` |
+| IME candidate placement | pass | IMM32 readback: candidate form `CFS_EXCLUDE` at (8,120), area (8,120)-(18,140) = `set_ime_cursor_area` (8,120, 10x20); composition form at (8,140) |
+
+The 50 s WebView2 start is a property of this low-spec VM right after boot (Defender scan, about 44% CPU load), not
+of the probe: it is not the proxy and not the GPU path. It needs a re-measure on a normal Windows machine before any
+startup target is judged.
+
+### 10.2 Linux
+
+VM LairLinuxStudio-20261009: Ubuntu 24.04, GNOME session on **Wayland** (gdm auto-login, Xwayland on demand), 1024x768
+at scale 1, WebKitGTK 2.52.6 (webkit2gtk-4.1), GTK 3.24.41, IBus with `ibus-hangul`. Release build inside the VM.
+"X11" below is the X11 protocol through Xwayland (`DISPLAY=:0`, `GDK_BACKEND=x11`); no Xorg session was started.
+
+| Item | X11 (Xwayland) | Wayland (native) |
+|---|---|---|
+| Build | pass, 83 s cold release build; added `gtk 0.19`, `webkit2gtk 3` (v2_38), `cairo-rs 0.22` (png); apt: `libwebkit2gtk-4.1-dev libgtk-3-dev build-essential pkg-config` | same binary |
+| Webview child | pass (`build_as_child` on the winit X11 window) | fail: `the window handle kind is not supported`; needs `build_gtk` with a GTK container |
+| Webview DOM read / click / input | pass / pass (JS, `trusted=false`) / pass | not run (no webview) |
+| Webview screenshot | pass, `webkit2gtk::WebView::snapshot` -> cairo `ImageSurface` -> PNG, 10,462 bytes | not run |
+| Webview console collection | pass (`log`, `warn`, `error`) | not run |
+| Overlay: parent drawing under the webview | hidden (as expected) in the window grab | not run |
+| Overlay: always-on-top window over the webview | not verified: root-window grab fails on rootless Xwayland, the window grab shows only the main window | not run |
+| Startup, cold (first run after build) | font DB 180 ms, window 194 ms, webview 391 ms, first frame 406 ms, page loaded 690 ms, all checks 716 ms | window 36 ms, first frame 113 ms (no webview) |
+| Startup, warm | font DB 6-7 ms, window 17 ms, webview 113-124 ms, first frame 128-161 ms, page loaded 292 ms | |
+| RSS at all checks | 470.9 MiB, 4 processes (probe + `WebKitWebProcess` + `WebKitNetworkProcess` + `sh`); peak 493 MiB | 64.8 MiB peak without a webview |
+| Terminal (`/bin/sh`, `LANG=C.UTF-8`) | pass, 21 ms window-free, 150-434 ms windowed | pass |
+| Terminal Hangul | pass | pass |
+| Native click into the webview | pass, `xdotool click` (XTEST works on Xwayland without a prompt): `clicked trusted=true`, counter 2 | not run: no XTEST; needs uinput (`ydotool`) or the RemoteDesktop portal with user consent |
+| Native keys into the webview | fail: keys after a native click do not reach the page, also after `WebView::focus()`; X input focus stays on the winit toplevel | not run |
+| IME, real (IBus Hangul over XIM) | pass with `XMODIFIERS=@im=ibus`, engine `hangul`, `Hangul` key: `Preedit ㅎ/하/한`, `Commit 한`, `Preedit ㄱ/그/글`, `Commit 글`; preedit `글` drawn in the text pane | not run (no key injection) |
+| IME candidate placement | not checkable here: IBus runs with `--panel disable` and Hangul input has no candidate window (only Hanja) | not run |
+
+### 10.3 Verdict and carried to UI2
+
+Verdict: pass with three platform gaps, none blocking UI2. Real Korean IME typing (the UI0 gap) works through winit
+on Windows and X11 with the same `Preedit`/`Commit` sequence as the simulated Mac run, and the Windows candidate window
+follows `set_ime_cursor_area`. Terminal and Hangul work on all three OSes. Gaps: (1) wry cannot embed a child webview
+in a winit window on Wayland; (2) native key delivery into the WebKitGTK child fails on X11; (3) WebView2 startup on
+the low-spec VM is about 50 s and is not yet measured on normal hardware.
+
+Carried to UI2:
+- Linux Wayland: the browser pane needs its own GTK path (`build_gtk` in a GTK container/window, or a GTK-owned
+  toplevel); decide whether the frame owns a GTK window on Linux or the webview lives in a separate surface.
+- Linux X11 keyboard focus: route key focus into the reparented GTK webview window (XSetInputFocus on its XID, or
+  forward key events) when the user clicks the browser pane; JS automation is unaffected.
+- WebView2 startup: re-measure on a normal Windows PC; create the controller early and in parallel with the frame,
+  and share one WebView2 environment/user-data folder per app.
+- Windows IME needs the Korean input language in the user list; the frame only calls `set_ime_allowed` and
+  `set_ime_cursor_area`. Candidate placement on Linux needs a visible IBus panel (or fcitx5) to check.
+- Overlays over a webview stay separate always-on-top windows on Windows; verify on Linux with a real screen grab.
+- Font database: 172 ms warm on the slow Windows VM, 7 ms warm on Linux, 215 ms on Mac cold; load it off the first
+  frame path.
+- RSS budget: webview helpers dominate (WebView2 about 400 MiB with 6 helpers, WebKitGTK about 470 MiB); the browser
+  pane should start lazily.
