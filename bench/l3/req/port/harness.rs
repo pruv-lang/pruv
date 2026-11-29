@@ -74,7 +74,21 @@ for n in 0..2500{let w=Box::leak(Box::new(random(&mut r)));let id=if r.n(8)==0{"
 let target=[None,Some(""),Some("default"),Some("unknown"),Some("known")][r.n(5)];
 for h in [Sources,List,Account]{install(w);let a=hand(h,w,id,target);let ta=take_trace();let b=pruv(h,id,target);let tb=take_trace();
 if a!=b||ta!=tb{panic!("seed={SEED} world={n} {h:?} source={id} target={target:?}\nhand={a:?} {ta:?}\npruv={b:?} {tb:?}")}}}
-for h in ["sources","list","account"]{println!("{h}: 2500 worlds ok")}}
+for h in ["sources","list","account"]{println!("{h}: 2500 worlds ok")}
+text_gates()}
+// group 2: title_of / basename / thread_slot on random text (spaces of every ECMAScript kind, multi-byte, pairs).
+fn text(r:&mut Rng)->String{const P:[&str;22]=["a","b"," ","  ","\t","\n","\r\n","\u{a0}","\u{1680}","\u{2000}","\u{200a}","\u{2028}","\u{2029}","\u{202f}","\u{205f}","\u{3000}","\u{feff}","\u{200b}","é","한","😀","/"];
+let n=match r.n(4){0=>r.n(4),1=>r.n(40),2=>70+r.n(20),_=>r.n(200)};(0..n).map(|_|P[r.n(22)]).collect()}
+fn text_gates(){const SEED:u64=0x7e57;let mut r=Rng(SEED);let engines=[Engine::Claude,Engine::Codex,Engine::Grok,Engine::Opencode,Engine::Qwen];
+for n in 0..20000{let title=if r.n(3)==0{String::new()}else{text(&mut r)};let has_turn=r.n(3)!=0;let prompt=text(&mut r);
+let folder=match r.n(4){0=>String::new(),1=>"/".repeat(r.n(3)),_=>text(&mut r)};
+let ext=External{title:title.clone(),model:None,turns:if has_turn{vec![ExternalTurn{prompt:prompt.clone(),reply:String::new(),created_at:None,completed_at:Field::Missing,tools:0.0,clipped:false}]}else{vec![]},omitted_before:false,last_plan:None};
+let a:Vec<i64>=title_of(&ext,&folder).into_iter().map(|u|u as i64).collect();let b=sol::rq_title_req(&title,has_turn,&prompt,&folder);
+if a!=b{panic!("seed={SEED} case={n} title_of title={title:?} has_turn={has_turn} prompt={prompt:?} folder={folder:?}\nhand={a:?}\npruv={b:?}")}
+let (a,b)=(basename(&folder).to_string(),sol::rq_basename_req(&folder));if a!=b{panic!("seed={SEED} case={n} basename {folder:?}: hand={a:?} pruv={b:?}")}
+let e=r.n(5);let acct=[None,Some(""),Some("acct"),Some(prompt.as_str())][r.n(4)];
+let (a,b)=(thread_slot(engines[e],acct),sol::rq_slot_req(e as i64,acct.unwrap_or("")));if a!=b{panic!("seed={SEED} case={n} thread_slot {e} {acct:?}: hand={a:?} pruv={b:?}")}}
+println!("title_of / basename / thread_slot: 20000 cases ok")}
 fn median(v:&mut [u128])->u128{v.sort_unstable();let n=v.len();(v[(n-1)/2]+v[n/2])/2}
 fn cell(h:Handler,w:World,name:String,s:usize,rounds:usize)->String{
 let w=Box::leak(Box::new(w));install(w);let target=w.grok.last().map(String::as_str);
