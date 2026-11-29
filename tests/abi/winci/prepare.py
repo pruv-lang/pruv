@@ -7,7 +7,7 @@ Usage:
     --check    do not write; only check that the regenerated output is the same as the committed copy in out/ (exit 1 if it differs)
     --skip-run skip the host link and run (.expected) (.expected is neither generated nor compared)
 
-Sources: tests/abi/gen/*.pruv + tests/abi/winci/src/*.pruv (including p12g_vec and p12g_str for their C callers). The call list is calls.json (file name -> list).
+Sources: tests/abi/gen/*.pruv + tests/abi/winci/src/*.pruv (including p12g_vec, p12g_str and p12g_svec for their C callers). The call list is calls.json (file name -> list).
   A call string "f(args)" is a Rust expression. The driver calls it as `sol::f(args)` and prints it with `{:?}`.
     (Structs and types must be written like `sol::Cell { .. }`.)
   {"repeat": "f", "args": "Rust argument expression (i: i64 is available)", "n": 100000} calls the same function n times
@@ -75,6 +75,8 @@ def driver(stem, calls):
 
 def pruvc(a, src, ll, rs, target):
     argv = [a.pruvc, str(src), "--backend", "llvm", "--emit", "ll", "-o", str(ll), "--rust-bindings", str(rs)]
+    if src.stem == "p12g_svec":
+        argv += ["--owned-header", str(ll.parent / "p12g_svec.h")]
     if target:
         argv += ["--target", target]
     rc, so, se = run(argv)

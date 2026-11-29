@@ -166,7 +166,7 @@ fn foreign_target_error(prog: &Program, g4: Option<&pruv_core::modules::G4>) -> 
     if let Some(e) = pruv_core::bindings::owned_collection_abi_error(prog, g4) {
         return Some(e);
     }
-    if (pruv_core::foreign::first_g6_use(prog).is_none() || pruv_core::foreign_shim::scalar_vec_only(prog)) && !pruv_core::foreign::uses_files(prog) {
+    if (pruv_core::foreign::first_g6_use(prog).is_none() || pruv_core::foreign_shim::native_collection_only(prog, g4)) && !pruv_core::foreign::uses_files(prog) {
         return None;
     }
     Some(PruvError::new(
@@ -461,6 +461,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             let (ir, bindings) = generate(a, gprog, plan.as_ref())?;
             // Same order as Python: IR first, then the bindings
             write_text(&a.out, &ir)?;
+            if let Some(path) = &a.owned_header { write_text(path, &pruv_core::bindings::owned_header(gprog))?; }
             match &a.bindings {
                 Some(b) => write_text(b, &bindings),
                 None => Err(Fail::Internal("missing bindings path".to_string())),
@@ -474,6 +475,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             let obj = tmp.path().join("out.o");
             pruvc::llvm::compile_ir_to_object(ir.as_bytes(), &a.input, target, &a.cpu, &obj).map_err(codegen_fail)?;
             std::fs::copy(&obj, &a.out).map_err(|e| Fail::Internal(pruv_core::pyio::io_error_message(Path::new(&a.out), &e)))?;
+            if let Some(path) = &a.owned_header { write_text(path, &pruv_core::bindings::owned_header(gprog))?; }
             match &a.bindings {
                 Some(b) => write_text(b, &bindings),
                 None => Ok(()),

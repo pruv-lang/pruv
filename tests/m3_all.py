@@ -72,6 +72,7 @@ STAGES = [
     ("abi_utf8", "tests/abi/check_utf8_repr.py", "pruvc", "--pruvc", [], []),
     ("abi_narrow", "tests/abi/check_narrow_host.py", "pruvc", "--pruvc", [], []),
     ("abi_owned_string", "tests/abi/check_owned_string.py", "pruvc", "--pruvc", [], []),
+    ("abi_owned_struct_vec", "tests/abi/check_owned_struct_vec.py", "pruvc", "--pruvc", [], []),
     ("abi_owned_vec", "tests/abi/check_owned_vec.py", "pruvc", "--pruvc", [], []),
     ("abi_owned", "tests/abi/check_owned_abi.py", "pruvc", "--pruvc", [], []),
     ("abi_tuple", "tests/abi/check_tuple_host.py", "pruvc", "--pruvc", [], []),

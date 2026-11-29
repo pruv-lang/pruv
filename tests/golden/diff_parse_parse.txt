@@ -1744,7 +1744,7 @@ must_reject|tests/must_reject/r6e_25_deque_second.pruv	1 case: ok 1	parse=9e77ce
 must_reject|tests/must_reject/r6e_25_deque_shift_index.pruv	1 case: ok 1	parse=dc94870b145d
 must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: ok 1	parse=a07eb94b89b8
 must_reject|tests/must_reject/r6p_13_result_string.pruv	1 case: ok 1	parse=d434a1ae65d4
-must_reject|tests/must_reject/r6p_8_llvm.pruv	1 case: ok 1	parse=058bd7bee492
+must_reject|tests/must_reject/r6p_14_struct_vec_inout.pruv	1 case: ok 1	parse=e7316f8f5a8d
 must_reject|tests/must_reject/r6p_8_raw_c.pruv	1 case: ok 1	parse=e3f875ff4060
 must_reject|tests/must_reject/r6p_8_scalar_inout.pruv	1 case: ok 1	parse=45aa391e25dd
 must_reject|tests/must_reject/r6p_8_state_invariant.pruv	1 case: ok 1	parse=eaec7dfc7b88
@@ -3385,7 +3385,7 @@ mutate|tests/must_reject/r6e_25_deque_second.pruv	6 cases: error parse/syntax 5,
 mutate|tests/must_reject/r6e_25_deque_shift_index.pruv	6 cases: error parse/syntax 5, error parse/generic_syntax 1	0/parse=98c1ded6c208	1/parse=f2f7c4cdffca	2/parse=bd1ceded11ab	3/parse=f1c2dad97137	4/parse=42a8d999bc55	5/parse=aed827900ca6
 mutate|tests/must_reject/r6e_25_deque_vec.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=7d077266ec7e	1/parse=4d897ff66bf9	2/parse=a07eb94b89b8	3/parse=c42797aeea9e	4/parse=09e23456baa5	5/parse=11bf0fddbe37
 mutate|tests/must_reject/r6p_13_result_string.pruv	6 cases: ok 3, error parse/syntax 2, error parse/bad_char 1	0/parse=c4ee178e642a	1/parse=9c2f442e1080	2/parse=5af5bab4965d	3/parse=82d31808b94b	4/parse=f3b3653455ff	5/parse=51db7a914dd2
-mutate|tests/must_reject/r6p_8_llvm.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, ok 1	0/parse=09aab633d599	1/parse=4582c546e7ab	2/parse=139476ea031d	3/parse=cbd45f14aba2	4/parse=8ebeba84ce8f	5/parse=148649e7fa88
+mutate|tests/must_reject/r6p_14_struct_vec_inout.pruv	6 cases: ok 3, error parse/reserved_name 2, error parse/syntax 1	0/parse=5dfc5191ae00	1/parse=91d82e538864	2/parse=1ba165e3c8ec	3/parse=c1689a19e180	4/parse=8ebeba84ce8f	5/parse=239cb8dc226f
 mutate|tests/must_reject/r6p_8_raw_c.pruv	6 cases: ok 3, error parse/syntax 2, error parse/reserved_name 1	0/parse=e5126e50be66	1/parse=a9d7afcc286b	2/parse=08f03b78cd55	3/parse=ee2352f9fd2c	4/parse=148649e7fa88	5/parse=d634d5588ed7
 mutate|tests/must_reject/r6p_8_scalar_inout.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=8e927412938c	1/parse=74676c5b97fb	2/parse=24e94f272ccc	3/parse=ee2352f9fd2c	4/parse=56c0aa7ad160	5/parse=ee2352f9fd2c
 mutate|tests/must_reject/r6p_8_state_invariant.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, ok 1	0/parse=ed13f6f91d15	1/parse=148649e7fa88	2/parse=ee2352f9fd2c	3/parse=4b75d2ce146d	4/parse=cb4f6dc39616	5/parse=c4475c57d84d

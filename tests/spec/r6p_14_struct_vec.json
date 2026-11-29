@@ -1,0 +1,1 @@
+{"backend":"llvm","gen_contains":["call void @pruv_owned_check_v1(ptr %a.v, i64 32, i64 8)","call void @pruv_owned_check_v1(ptr %field.v.1, i64 1, i64 1)"],"gen_absent":["pruv_g6_bridge_v1"]}

@@ -1734,7 +1734,7 @@ must_reject|must_reject/r6e_25_deque_second.pruv	2 cases: exit 2	llvm=142e92556e
 must_reject|must_reject/r6e_25_deque_shift_index.pruv	2 cases: exit 2	llvm=c855f05a3a4a	rust=c855f05a3a4a
 must_reject|must_reject/r6e_25_deque_vec.pruv	2 cases: exit 2	llvm=bfd6628e757e	rust=bfd6628e757e
 must_reject|must_reject/r6p_13_result_string.pruv	2 cases: exit 2	llvm=5834d759b5a8	rust=5834d759b5a8
-must_reject|must_reject/r6p_8_llvm.pruv	2 cases: exit 2	llvm=e23ab7f0727f	rust=50ddadaf4fd7
+must_reject|must_reject/r6p_14_struct_vec_inout.pruv	2 cases: exit 2	llvm=f674100f0164	rust=f674100f0164
 must_reject|must_reject/r6p_8_raw_c.pruv	2 cases: exit 2	llvm=655337591e1c	rust=edbda447cf1b
 must_reject|must_reject/r6p_8_scalar_inout.pruv	2 cases: exit 2	llvm=f98f76d2da9e	rust=f98f76d2da9e
 must_reject|must_reject/r6p_8_state_invariant.pruv	2 cases: exit 2	llvm=96f7e71e3eea	rust=96f7e71e3eea

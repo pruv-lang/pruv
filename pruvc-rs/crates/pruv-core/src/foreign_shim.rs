@@ -238,10 +238,16 @@ fn add_coll(colls: &mut Colls, key: &str, err: &mut Option<String>) {
 }
 
 /// Native scalar vector operations need no Rust host for an object or executable.
-pub fn scalar_vec_only(prog: &Program) -> bool {
+pub fn native_collection_only(prog: &Program, g4: Option<&crate::modules::G4>) -> bool {
+    let tt = crate::emit_common::make_type_table(prog);
+    let record_entry = prog.functions.iter().enumerate().any(|(i, f)|
+        g4.and_then(|g| g.fn_meta.get(i)).is_some_and(|mark| mark.host_entry)
+            && std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
+                .any(|t| crate::llvmgen::host_vec_struct(&tt, t).is_some()));
+
     !prog.functions.iter().any(|f| f.foreign.is_some())
         && !prog.types.iter().any(|d| d.all_fields().iter().any(|field| is_collection(&field.ty)))
-        && crate::llvmgen::recursive_vec_elements(prog).iter().any(|e| matches!(e.as_str(), "i64" | "bool" | "u8"))
+        && (record_entry || crate::llvmgen::recursive_vec_elements(prog).iter().any(|e| matches!(e.as_str(), "i64" | "bool" | "u8")))
         && collect(prog).is_ok_and(|(ops, handles, trusted, _)| ops.is_empty() && handles.is_empty() && trusted.is_empty())
 }
 
