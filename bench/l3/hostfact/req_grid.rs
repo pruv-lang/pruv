@@ -63,9 +63,9 @@ impl GridHost {
     }
 
     fn reset_pruv(&self) {
-        rg_reset(pack_sessions(&self.sessions), pack_items(&self.items), self.temp.clone(), self.read_turns as i64);
+        rg_reset(rg_sessions(&self.sessions), rg_items(&self.items), self.temp.clone(), self.read_turns as i64);
         if let Some((after, sessions)) = &self.switch {
-            set_rg_switch(*after, pack_sessions(sessions));
+            set_rg_switch(*after, rg_sessions(sessions));
         }
         set_rg_cancelled(self.cancel_after_read);
     }
@@ -186,45 +186,20 @@ impl Host for GridHost {
     }
 }
 
-fn pack_sessions(sessions: &[Session]) -> String {
-    let mut packed = String::from("0");
-    for session in sessions {
-        let cli_engine = session.terminal_cli.as_ref().is_some_and(|(engine, _)| engine.is_some());
-        let bits = u8::from(session.temporary) | (u8::from(session.external.is_some()) << 1)
-            | (u8::from(session.terminal_cli.is_some()) << 2) | (u8::from(cli_engine) << 3);
-        packed.push(char::from(64 + bits));
-        pack_field(&mut packed, &session.id);
-        pack_field(&mut packed, &session.title);
-        if let Some(ext) = &session.external {
-            pack_field(&mut packed, &ext.engine);
-            pack_field(&mut packed, &ext.thread);
-            pack_count(&mut packed, ext.forks.len());
-            for fork in &ext.forks {
-                pack_field(&mut packed, fork);
-            }
-        }
-        if let Some((engine, thread)) = &session.terminal_cli {
-            if let Some(engine) = engine {
-                pack_field(&mut packed, engine);
-            }
-            pack_field(&mut packed, thread);
-        }
-        pack_count(&mut packed, session.engine_threads.len());
-        for (slot, thread) in &session.engine_threads {
-            pack_field(&mut packed, slot);
-            pack_field(&mut packed, thread);
-        }
-    }
-    packed
+fn rg_sessions(sessions: &[Session]) -> Vec<RgSession> {
+    sessions.iter().map(|s| RgSession {
+        id: s.id.clone(),
+        title: s.title.clone(),
+        temporary: s.temporary,
+        ext: s.external.as_ref().map(|e| RgExt { engine: e.engine.clone(), thread: e.thread.clone(),
+            forks: e.forks.clone() }),
+        cli: s.terminal_cli.clone(),
+        slots: s.engine_threads.clone(),
+    }).collect()
 }
 
-fn pack_items(items: &[ListItem]) -> String {
-    let mut packed = String::from("0");
-    for item in items {
-        pack_field(&mut packed, &item.thread);
-        pack_field(&mut packed, &item.title);
-    }
-    packed
+fn rg_items(items: &[ListItem]) -> Vec<(String, String)> {
+    items.iter().map(|i| (i.thread.clone(), i.title.clone())).collect()
 }
 
 fn item(thread: impl Into<String>, title: impl Into<String>) -> ListItem {
@@ -563,14 +538,22 @@ fn order_gate() {
 }
 
 fn failure_gate() {
-    let items = pack_items(&[item("t0", "Item")]);
-    rg_reset("1".into(), items.clone(), vec![], 3);
+    let items = || rg_items(&[item("t0", "Item")]);
+    // every session observation fails
+    rg_reset(vec![], items(), vec![], 3);
+    set_rg_fail(true, false, None);
     assert_eq!(pruv_list(), -2);
     assert_eq!(pruv_open(), -2);
-    rg_reset("0".into(), "1".into(), vec![], 3);
+    // the item list fails
+    rg_reset(vec![], items(), vec![], 3);
+    set_rg_fail(false, true, None);
     assert_eq!(pruv_list(), -3);
-    rg_reset("0@\0\x03x".into(), items, vec![], 3);
+    // the first observation answers, a later one fails: the per-item lookup (list) and the race re-check (open)
+    rg_reset(vec![], items(), vec![], 3);
+    set_rg_fail(false, false, Some(1));
     assert_eq!(pruv_list(), -2);
+    rg_reset(vec![], items(), vec![], 3);
+    set_rg_fail(false, false, Some(1));
     assert_eq!(pruv_open(), -2);
     println!("GATE host_failure 5/5");
 }

@@ -1,0 +1,2 @@
+// spec: R-6p-19 reject
+trusted rust fn t(s: ref str) -> i64 ensures true = "::std::t";

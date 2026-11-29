@@ -1733,6 +1733,31 @@ must_reject|must_reject/r6e_25_deque_scalar.pruv	2 cases: exit 2	llvm=0b5348c712
 must_reject|must_reject/r6e_25_deque_second.pruv	2 cases: exit 2	llvm=142e92556e71	rust=142e92556e71
 must_reject|must_reject/r6e_25_deque_shift_index.pruv	2 cases: exit 2	llvm=c855f05a3a4a	rust=c855f05a3a4a
 must_reject|must_reject/r6e_25_deque_vec.pruv	2 cases: exit 2	llvm=bfd6628e757e	rust=bfd6628e757e
+must_reject|must_reject/r6p19_arg.pruv	2 cases: exit 2	llvm=5133f7d78c34	rust=5133f7d78c34
+must_reject|must_reject/r6p19_arg_order.pruv	2 cases: exit 2	llvm=4f3465d6e830	rust=4f3465d6e830
+must_reject|must_reject/r6p19_array_result.pruv	2 cases: exit 2	llvm=dd6d84cd8042	rust=dd6d84cd8042
+must_reject|must_reject/r6p19_bytes.pruv	2 cases: exit 2	llvm=dd6d84cd8042	rust=dd6d84cd8042
+must_reject|must_reject/r6p19_bytes_result.pruv	2 cases: exit 2	llvm=dd6d84cd8042	rust=dd6d84cd8042
+must_reject|must_reject/r6p19_char_param.pruv	2 cases: exit 2	llvm=2b75ecf1cf35	rust=2b75ecf1cf35
+must_reject|must_reject/r6p19_escape.pruv	2 cases: exit 2	llvm=6c6b160d8071	rust=6c6b160d8071
+must_reject|must_reject/r6p19_fixed_param.pruv	2 cases: exit 2	llvm=ea049467f66f	rust=ea049467f66f
+must_reject|must_reject/r6p19_host_name.pruv	2 cases: exit 2	llvm=adc9cfcfb358	rust=adc9cfcfb358
+must_reject|must_reject/r6p19_host_param.pruv	2 cases: exit 2	llvm=dd6d84cd8042	rust=dd6d84cd8042
+must_reject|must_reject/r6p19_index.pruv	2 cases: exit 2	llvm=437dca9f962a	rust=437dca9f962a
+must_reject|must_reject/r6p19_live_fact.pruv	2 cases: exit 2	llvm=5133f7d78c34	rust=5133f7d78c34
+must_reject|must_reject/r6p19_live_user.pruv	2 cases: exit 2	llvm=23d95c2ae69a	rust=23d95c2ae69a
+must_reject|must_reject/r6p19_nested.pruv	2 cases: exit 2	llvm=1d205259f6af	rust=1d205259f6af
+must_reject|must_reject/r6p19_no_io.pruv	2 cases: exit 2	llvm=dd6d84cd8042	rust=dd6d84cd8042
+must_reject|must_reject/r6p19_no_root.pruv	2 cases: exit 2	llvm=dd6d84cd8042	rust=dd6d84cd8042
+must_reject|must_reject/r6p19_param_root.pruv	2 cases: exit 2	llvm=dd6d84cd8042	rust=dd6d84cd8042
+must_reject|must_reject/r6p19_record_param.pruv	2 cases: exit 2	llvm=6b6e595246f2	rust=6b6e595246f2
+must_reject|must_reject/r6p19_record_result.pruv	2 cases: exit 2	llvm=6b6e595246f2	rust=6b6e595246f2
+must_reject|must_reject/r6p19_ref_param.pruv	2 cases: exit 2	llvm=adc9cfcfb358	rust=adc9cfcfb358
+must_reject|must_reject/r6p19_same_stmt.pruv	2 cases: exit 2	llvm=692f336a329e	rust=692f336a329e
+must_reject|must_reject/r6p19_store.pruv	2 cases: exit 2	llvm=1c305f89183f	rust=1c305f89183f
+must_reject|must_reject/r6p19_text.pruv	2 cases: exit 2	llvm=dd6d84cd8042	rust=dd6d84cd8042
+must_reject|must_reject/r6p19_u16_result.pruv	2 cases: exit 2	llvm=4503020e565c	rust=4503020e565c
+must_reject|must_reject/r6p19_user_root.pruv	2 cases: exit 2	llvm=adc9cfcfb358	rust=adc9cfcfb358
 must_reject|must_reject/r6p_13_result_string.pruv	2 cases: exit 2	llvm=5834d759b5a8	rust=5834d759b5a8
 must_reject|must_reject/r6p_14_struct_vec_inout.pruv	2 cases: exit 2	llvm=f674100f0164	rust=f674100f0164
 must_reject|must_reject/r6p_8_raw_c.pruv	2 cases: exit 2	llvm=655337591e1c	rust=edbda447cf1b
@@ -3220,6 +3245,8 @@ runtime|runtime/r6e_25_deque_nested [--no-verify]	2 cases: exit 2	llvm=e78bbd8f8
 runtime|runtime/r6e_25_deque_nested [default]	2 cases: exit 2	llvm=3d8e495f1086	rust=ae5ce63c7cc8
 runtime|runtime/r6e_25_deque_window [--no-verify]	2 cases: exit 2	llvm=8836b3a35275	rust=da4bf3b8874d
 runtime|runtime/r6e_25_deque_window [default]	2 cases: exit 2	llvm=b0270067e7ee	rust=3a81861180e0
+runtime|runtime/r6p19_view [--foreign-checks all]	2 cases: exit 2	llvm=c50521e002ff	rust=c50521e002ff
+runtime|runtime/r6p19_view [default]	2 cases: exit 2	llvm=c50521e002ff	rust=c50521e002ff
 runtime|runtime/refine_array_edges [--no-verify]	2 cases: exit 2	llvm=4277abb55a74	rust=4455053220da
 runtime|runtime/refine_array_edges [--trust-callers]	2 cases: exit 2	llvm=efe20ab9d1d8	rust=745f11a112f0
 runtime|runtime/refine_array_edges [default]	2 cases: exit 2	llvm=4277abb55a74	rust=3f8679839493

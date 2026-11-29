@@ -1,0 +1,2 @@
+// spec: R-6p-19 reject
+trusted rust fn view(host: i64) -> ref str from(host) ! io ensures true = "::std::view";

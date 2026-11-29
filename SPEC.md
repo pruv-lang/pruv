@@ -3237,8 +3237,21 @@ read by the checker, the verifier and both backends.
   After the length check, LLVM transfers `String` and `Vec<i64>` descriptors without copying, preserving spare capacity.
   Zero capacity uses a null pointer; capacity above 2^40 incurs one shrink. Narrow Option/Result payloads retain
   `parse/small_int_unsupported`, as does a direct `char` (stage `parse`). A tuple containing a struct, char, enum, Option, Result or
-  owned component retains `type/foreign_signature`. Borrowed results and take/inout parameters also retain
+  owned component retains `type/foreign_signature`. Except for R-6p-19, borrowed results and take/inout parameters also retain
   `type/foreign_signature`. Tests: [char](tests/spec/r6p_18_char.pruv), [direct char](tests/spec/r6p_18_direct_char.pruv), [result](tests/spec/r6p_18_result.pruv), [inout](tests/spec/r6p_18_inout.pruv), [option](tests/spec/r6p_18_option.pruv), [option_result](tests/spec/r6p_18_option_result.pruv), [string](tests/spec/r6p_18_string.pruv), [struct](tests/spec/r6p_18_struct.pruv), [take](tests/spec/r6p_18_take.pruv), [trusted](tests/spec/r6p_18_trusted.pruv), [both backends](tests/runtime/p12h_trusted.pruv), [requires](tests/runtime/p12h_requires.pruv), [capacity and allocation balance](tests/runtime/p12h_owned.pruv), [WinX64](tests/abi/winci/src/p12h_trusted.pruv).
+
+- R-6p-19 **Host views.** A `trusted rust fn f(i: i64) -> ref str from(host) ! io ensures E = "::path";`
+  takes only integer or bool parameters, none named `host`. Its result borrows the shared host root until
+  the next non-view io call (or `print`). A view live across or passed to that call yields `type/borrow_conflict`;
+  a view read in the same statement as the call counts as live, and so does an unnamed view in an earlier
+  operand (call argument, index base, binary left side) of an expression whose later operand makes the call.
+  Returning a view or storing it in a record yields `type/borrow_escape`. Other trusted borrowed results
+  yield `type/foreign_signature`; a trusted `ref str` parameter keeps `type/borrow_signature`. Earlier
+  parameter and result checks keep their codes and run first (`char` is `parse/small_int_unsupported`, `ref [u16]`
+  results `type/small_int_unsupported`, fixed arrays `type/fixed_array_position`). `host` is reserved: a user
+  from-list naming it yields `type/borrow_signature` even when a parameter is called `host`.
+  Rust returns `&'static str`, checks length <= 2^40, and binds an `&str` without copying.
+  LLVM yields `codegen/unsupported_type`. Tests: [generated Rust](tests/spec/r6p_19_accept.pruv), [LLVM](tests/spec/r6p_19_llvm.pruv), [view](tests/runtime/r6p19_view.pruv), [no_io](tests/must_reject/r6p19_no_io.pruv), [host_param](tests/must_reject/r6p19_host_param.pruv), [text](tests/must_reject/r6p19_text.pruv), [bytes](tests/must_reject/r6p19_bytes.pruv), [array_result](tests/must_reject/r6p19_array_result.pruv), [bytes_result](tests/must_reject/r6p19_bytes_result.pruv), [param_root](tests/must_reject/r6p19_param_root.pruv), [no_root](tests/must_reject/r6p19_no_root.pruv), [record_param](tests/must_reject/r6p19_record_param.pruv), [record_result](tests/must_reject/r6p19_record_result.pruv), [user_root](tests/must_reject/r6p19_user_root.pruv), [live_fact](tests/must_reject/r6p19_live_fact.pruv), [live_user](tests/must_reject/r6p19_live_user.pruv), [arg](tests/must_reject/r6p19_arg.pruv), [nested](tests/must_reject/r6p19_nested.pruv), [argument order](tests/must_reject/r6p19_arg_order.pruv), [escape](tests/must_reject/r6p19_escape.pruv), [store](tests/must_reject/r6p19_store.pruv), [index](tests/must_reject/r6p19_index.pruv), [same statement](tests/must_reject/r6p19_same_stmt.pruv), [host name](tests/must_reject/r6p19_host_name.pruv), [ref param](tests/must_reject/r6p19_ref_param.pruv), [char param](tests/must_reject/r6p19_char_param.pruv), [u16 result](tests/must_reject/r6p19_u16_result.pruv), [fixed param](tests/must_reject/r6p19_fixed_param.pruv).
 
 ## 6q. For loops (P4)
 ```

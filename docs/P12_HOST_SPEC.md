@@ -328,6 +328,47 @@ rejection that lets a wrong program reach codegen. Left:
 - Note: `let s: String = f()` goes through the `__str` adapter, whose `into_boxed_str()` drops spare capacity, so the
   zero-copy spare-capacity guarantee holds for the owned result path only (inherited P3 M5 behaviour).
 
+## REQ-SNAP host views (R-6p-19)
+
+REQ-SNAP removes the per-lookup copy of the P10H grid kernel. Before it, every fresh session observation was one
+packed `String` (flag char plus length-prefixed fields, REQ-G6R) cloned out of the host world, O(S) per lookup even when
+the first session matched; the nocopy control (`req_grid.rs` `list_nocopy` / `open_nocopy`) walks `&[Session]` in
+place and stops at the match. Three shapes were compared:
+
+| Option | Position | Rust shape | Generated binding | Lifetime / freshness rule | Proof obligations | Reject kept | Cost |
+|---|---|---|---|---|---|---|---|
+| (a) borrowed record list | trusted result `ref [Rec]` from the host | `&[Session]` with `String`, `Option<..>`, `Vec<(String,String)>` fields | none possible: the host crate cannot name a Pruv-generated `Rec`, and a Pruv record cannot hold `Option<String>` or nested tuple lists with the host layout | would need a host lifetime on a slice of records | layout equality of a host type and a Pruv record (new ABI) | - | O(1) observation, but a new record ABI per host type |
+| (b) streamed cursor (chosen) | `rg_observe() -> i64 ! io` (count) plus per-index facts: scalars `-> i64 ! io`, text views `-> ref str from(host) ! io` | `fn(i: i64, ..) -> &'static str` reading the host world in place | Rust helper returns `&'static str`; the Pruv local is `&str`; `string_from(v)` copies only where the hand clones | a view is valid until the next call of any `io` function that is not itself a view fact; the checker treats such a call as an exclusive access of the pseudo-root `host` | no new proof rule: a view result is a fresh `str` value constrained by its `ensures` (R-6g-11); index bounds are the host's (out-of-range index returns `""` / `0`) | `ref [T]`, borrowing structs, `from(param)` and `from(host)` without `! io` on trusted fns; `from(host)` on user fns; LLVM | O(1) per fact, 0 bytes copied per lookup; walk stops at the match |
+| (c) owned list | trusted result `Vec<Rec>` or packed `String` (today) | `Vec<Session>` clone | owned move (R-6d-1) | owned, no lifetime | none new | - | O(S) copy per lookup (the REQ-SNAP cost itself) |
+
+Chosen: (b). It is the only shape whose generated Rust matches the nocopy lane (index the host list in place, stop at
+the first match, copy only the returned id), and it keeps the fresh-query rule: each lookup starts with its own
+`rg_observe()` call, and no view survives it.
+
+- Declaration. `trusted rust fn NAME(p: i64, ..) -> ref str from(host) ! io ensures E = "::path";`. `host` is a
+  reserved provenance name here: a parameter called `host` in such a declaration is `type/foreign_signature`. The
+  parameters are integers or `bool` (no text, no aggregates), so a view never borrows a Pruv value.
+- Checker (borrowed.rs, R-6g-11 machinery). A call of a view fact has provenance `{host: shared}`. Every other call
+  of a function with the `io` effect (trusted or user, including a trusted fn returning a scalar) is a write access of
+  `host`. The existing exclusivity rule then rejects a live view across such a call (`type/borrow_conflict`), and a
+  view passed as an argument of an `io` call is rejected the same way, including a direct nested call
+  `f(view_fact(i))`. A view cannot be returned or stored in a record (`type/borrow_escape`; no user fn may declare
+  `from(host)`). Views may be read by non-`io` calls (`string_eq`, `str_len`, `map_get` keys, `string_from`). A
+  non-`io` function cannot call an `io` function (effect check), so passing a view to it is safe.
+- Host contract. The Rust path returns a `&str` into host-owned data that stays unchanged until the next non-view `io`
+  call on the same thread (the bench host returns it through a thread-local raw pointer). The wrapper checks
+  `len <= 2^40` (`pruv: invalid representation`), as for owned results.
+- LLVM. Not lowered in this bundle: a view fact on the LLVM backend is `codegen/unsupported_type` (row added to P17b/c).
+- Python pruvc (frozen) does not accept the declaration.
+
 ## Next bundle
 
-REQ-SNAP.
+req product port (REQ-PORT, `bench/l3/req/RESHAPE.md` §3). REQ-SNAP is done on the Rust backend (grid on R-6p-19
+views: all gates, 0.006x-0.214x hand, L3 appendix P10H.6b). Remaining blockers:
+
+1. LLVM: R-6p-19 views are `codegen/unsupported_type`; the port must pass both backends (P17b / P17c).
+2. Nocopy control cells above 1.0x at M/L after one fix (L3 §7.5 D116 `first` list cells 1.03-1.52x, D117 open
+   S=20000 none / last): titles-map build through by-value `map_insert` and per-view bounds / length tests.
+3. Language gap: a `String` field is not a `str` argument of a trusted fn, so the bound title row copies the title
+   once more (`string_to_str`, `grid.pruv` `rg_list`).
+4. REQ-PFX (constant prefix not ported) and REQ-W (world / packet adapters to remove) are part of the port itself.

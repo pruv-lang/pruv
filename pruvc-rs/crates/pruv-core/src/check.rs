@@ -340,6 +340,8 @@ struct Checker {
     cur_name: String,
     cur_ret: GType,
     borrowed_result: bool,
+    has_host_views: bool,
+    deferred_view_alias: Option<PruvError>,
     place_functions: crate::borrowed::PlaceFunctions,
     try_count: usize,
     used_effects: BTreeSet<String>,
@@ -515,6 +517,7 @@ pub fn check_explicit(
     c.host_entry = g4.fn_meta.iter().map(|m| m.host_entry).collect();
     c.run(prog)?;
     crate::borrowed::check(prog, &c.place_functions)?;
+    if let Some(e) = c.deferred_view_alias { return Err(e); }
     prog.contract_vec_slice = c.contract_vec_slice;
     // R-6o-5: an opaque pred stays for the verifier (its symbol, reveal and totality); opaque_inline removes it
     g4.remove_preds(&prog.functions, false);
@@ -542,6 +545,7 @@ pub fn check_with_externs(prog: &mut Program, externs: &[String]) -> Result<Type
     prog.uses_inout = Some(c.uses_inout); // G5 A0: lets the staging guard skip its walk for inout-free programs
     c.run(prog)?;
     crate::borrowed::check(prog, &c.place_functions)?;
+    if let Some(e) = c.deferred_view_alias { return Err(e); }
     prog.contract_vec_slice = c.contract_vec_slice;
     prog.functions.retain(|f| !f.pred || f.opaque); // R-6o-5: opaque_inline removes an opaque pred
     Ok(c.tt)
@@ -1557,6 +1561,8 @@ impl Checker {
             cur_name: String::new(),
             cur_ret: unitt(),
             borrowed_result: false,
+            has_host_views: prog.functions.iter().any(crate::foreign::host_view),
+            deferred_view_alias: None,
             place_functions: HashMap::new(),
             try_count: 0,
             used_effects: BTreeSet::new(),
@@ -6581,7 +6587,7 @@ impl Checker {
     }
 
     /// Arrays are moved or borrowed explicitly: a new array comes only from alloc/copy/a call.
-    fn array_source(&self, line: i64, col: i64, value: &Expr, scope: &Scope, allow_local_var: bool, ty: &GType) -> Res<()> {
+    fn array_source(&mut self, line: i64, col: i64, value: &Expr, scope: &Scope, allow_local_var: bool, ty: &GType) -> Res<()> {
         if let Expr::Var(v) = value {
             self.place_escape(&v.name, v.line, v.col, scope)?;
         }
@@ -6607,7 +6613,7 @@ impl Checker {
                 }
             }
         }
-        Err(terr(
+        let alias = terr(
             line,
             col,
             "array_alias",
@@ -6617,7 +6623,14 @@ impl Checker {
                 "an array value here must come from move, alloc(), copy() or a function call"
             },
             "write copy(x) to make an explicit copy (needs `! alloc`)",
-        ))
+        );
+        // Provenance distinguishes a host view escaping into owned storage from an ordinary alias.
+        if self.has_host_views && matches!(value, Expr::Var(v) if scope.get(&v.name).is_some_and(|x| x.kind == "ref_local")) {
+            self.deferred_view_alias.get_or_insert(alias);
+            Ok(())
+        } else {
+            Err(alias)
+        }
     }
 
     /// The argument must be an array of any element type (G2 B0: or a str). coll (G6): a Vec/HashMap/String is accepted too.

@@ -1,0 +1,9 @@
+{
+  "backend": "llvm",
+  "stage": "codegen",
+  "code": "unsupported_type",
+  "flags": [
+    "--rust-extern",
+    "snap=libsnap.rlib"
+  ]
+}

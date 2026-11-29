@@ -5642,7 +5642,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
             }
         }
         let args = join_map(&f.params, ", ", |p| p.name.clone());
-        let rt = rty(&f.ret, false);
+        let rt = if crate::foreign::host_view(f) { "&'static str".to_string() } else { rty(&f.ret, false) };
         let path = match &f.foreign {
             Some(i) => i.path.as_str(),
             None => return Err("'NoneType' object is not subscriptable".to_string()),
@@ -5661,7 +5661,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         body.push("let pruv_fg = pruv_ForeignGuard;".to_string());
         body.push(format!("let result: {} = {}({});", rt, path, args));
         body.push("::std::mem::forget(pruv_fg);".to_string());
-        if key_is_collection(&f.ret) {
+        if key_is_collection(&f.ret) || crate::foreign::host_view(f) {
             // G6b: an owned result's length fits the 2^40 model in every check mode
             body.push(format!(
                 "if (result.len() as u128) > (1u128 << 40) {{ pruv_g6_repr({}); }}",

@@ -1,4 +1,4 @@
-"""P10H runner: host rlib + root.pruv with gates, perf, and a Rust-only request grid.
+"""P10H runner: host rlib + root.pruv with gates, perf, and a Rust-only request grid (grid.pruv, R-6p-19 views).
 usage: run.py [--rounds N] [--only gates|perf|grid] [--max-s N]"""
 import sys
 sys.dont_write_bytecode = True
@@ -54,6 +54,7 @@ rlib = WORK / 'libhostfact_host.rlib'
 sh([g.RUSTC, '-O', '--edition', '2021', '--crate-type', 'rlib', '--crate-name', 'hostfact_host', HERE / 'host.rs', '-o', rlib])
 # flags as bench/l3/mcp/test_impl.py
 flags = ['--rust-extern', f'hostfact_host={rlib}', '--manifest', str(HERE / 'pruv.json')]
+grid_flags = ['--rust-extern', f'hostfact_host={rlib}', '--manifest', str(HERE / 'grid.json')]
 
 failed = False
 perf = {}
@@ -67,7 +68,10 @@ for compiler, backend in c.PAIRS:
         continue
     try:
         out = WORK / f'{compiler}_{backend}'; out.mkdir(exist_ok=True)
-        built = g.compile_pruv(compiler, str(HERE / 'root.pruv'), str(out), backend, flags)
+        if args.only == 'grid':
+            built = g.compile_pruv(compiler, str(HERE / 'grid.pruv'), str(out), backend, grid_flags)
+        else:
+            built = g.compile_pruv(compiler, str(HERE / 'root.pruv'), str(out), backend, flags)
         if built['rc']:
             raise RuntimeError('compile/verify failed: ' + str(built['errors'] or built['stderr']))
         print(f'{key}: verified and compiled', flush=True)
