@@ -99,7 +99,8 @@ fn open_hand(w:&'static World,id:&str,thread:&str,same:bool,target:Option<&str>)
 let mut f=FakeHost{w,timer:0};let mut r=Requests::default();
 r.open(&mut f,&OpenRequest{source:id.into(),folder:"/input".into(),thread:thread.into(),mode:if same{Mode::Same}else{Mode::Fork},target_account:target.map(String::from)}).map(Value::Open)}
 fn open_pruv(id:&str,thread:&str,same:bool,target:Option<&str>,hold:Option<&str>)->Result<Value,Fail>{
-let rc=sol::rq_open_req(id,"/input",thread,same,target.is_some(),target.unwrap_or(""),hold.is_some(),hold.unwrap_or(""));
+opening_reset(hold);let before=opening_len();let rc=sol::rq_open_req(id,"/input",thread,same,target.is_some(),target.unwrap_or(""));
+assert_eq!(opening_len(),before,"registry not back to its state");
 let o=output();if let Some(e)=o.fail{assert_eq!(rc,-1);return Err(e)}let v=o.open.unwrap();assert_eq!(rc,v.existing as i64);Ok(Value::Open(v))}
 fn open_gates(){const SEED:u64=0x09e2;let mut r=Rng(SEED);let (mut busy,mut created,mut existing,mut failed)=(0,0,0,0);
 for n in 0..20000{let thread=format!("t{}",r.n(6));let w:&'static World=Box::leak(Box::new(open_world(&mut r,&thread)));

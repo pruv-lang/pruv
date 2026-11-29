@@ -158,4 +158,10 @@ bound:EngineThread{thread_id:s.bound_thread,last_turn_id:s.has_last.then_some(s.
 match create_of(seed){Ok(id)=>{CREATED.replace(id);0},Err(m)=>{MESSAGE.replace(m);-9}}}
 pub fn rq_out_existing(i:i64){OUT.with_borrow_mut(|o|o.open=Some(OpenResult{session_id:sess(i).id.clone(),existing:true}))}
 pub fn rq_out_created(){OUT.with_borrow_mut(|o|o.open=Some(OpenResult{session_id:CREATED.take(),existing:false}))}
+// hand `Requests.opening`: the gate registry (untraced: the hand registry is private). `hold` seeds a held key.
+thread_local!{static OPENING:RefCell<HashSet<String>>=RefCell::default();}
+pub fn opening_reset(hold:Option<&str>){OPENING.with_borrow_mut(|o|{o.clear();if let Some(h)=hold{o.insert(h.to_string());}})}
+pub fn opening_len()->usize{OPENING.with_borrow(|o|o.len())}
+pub fn rq_opening_insert(key:&str)->bool{OPENING.with_borrow_mut(|o|o.insert(key.to_string()))}
+pub fn rq_opening_remove(key:&str){OPENING.with_borrow_mut(|o|{o.remove(key);})}
 pub fn rq_fail_cancel(){OUT.with_borrow_mut(|o|o.fail=Some(Fail::Cancel(REASON.take())))}

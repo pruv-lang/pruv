@@ -791,10 +791,16 @@ trusted rust fn rq_fail_cancel() -> () ! io
   ensures true
   = "::reqport_host::rq_fail_cancel";
 
-// hand `Requests` 403
-struct Requests {
-  opening: HashSet<String>,
-}
+// hand `Requests.opening` 403 (TS closure state `opening`, R:121): the registry is host-owned so concurrent requests
+// of one instance share it (a host entry cannot carry a struct with a HashSet, entry_signature). The facts are the
+// hand's `insert` (false = held: busy) and `remove`; the scenario host records `opening.has` / `opening.add` /
+// `opening.delete` as the TS trace does.
+trusted rust fn rq_opening_insert(key: str) -> bool ! io
+  ensures true
+  = "::reqport_host::rq_opening_insert";
+trusted rust fn rq_opening_remove(key: str) -> () ! io
+  ensures true
+  = "::reqport_host::rq_opening_remove";
 
 // hand `timed` 638 around the open read (external cancel): timer; when the cancel is already set the work is not run
 // (Abort); clear on both paths. The work is the closure body in hand `open_steps` (read_options with the binary,
@@ -938,11 +944,11 @@ fn open_body(si: i64, engine: i64, en: str, folder: str, thread: str, same: bool
 }
 
 // hand `Requests::open` 482. Returns 1 Ok existing, 0 Ok created, -1 after the failure effect.
-fn open(inout r: Requests, source: str, folder: str, thread: str, same: bool, has_target: bool, target: str) -> i64 ! alloc, io
+fn open(source: str, folder: str, thread: str, same: bool, has_target: bool, target: str) -> i64 ! alloc, io
   ensures -1 <= result && result <= 1
 {
   // generated-Rust text length bounds (2^39 here, known difference like the 2^40 guard of every pub entry)
-  if len(thread) > 549755813888 || len(target) > 549755813888 || len(r.opening) >= 1099511627776 {
+  if len(thread) > 549755813888 || len(target) > 549755813888 {
     rq_fail_pass();
     return -1;
   }
@@ -994,26 +1000,18 @@ fn open(inout r: Requests, source: str, folder: str, thread: str, same: bool, ha
   key = string_push_str(move key, en);
   key = string_push_str(move key, ":");
   key = string_push_str(move key, thread);
-  if !set_insert::<String>(inout r.opening, key) {
+  if !rq_opening_insert(key) {
     wire_fail("wireWork.engineImport.busy", "같은 터미널 대화를 이미 여는 중이야.");
     return -1;
   }
   // This call inserted the key: remove it on every exit below.
   let result: i64 = open_body(si, engine, en, real, thread, same, kind != 0, acct);
-  let removed: bool = set_remove::<String>(inout r.opening, key);
+  rq_opening_remove(key);
   return result;
 }
 
-// Test entry for the open gates (a host entry cannot carry the registry, so it lives for one call): a fresh
-// registry, optionally holding key `hold` first (the busy row); -2 when the registry did not return to that state.
-pub fn rq_open_req(source: str, folder: str, thread: str, same: bool, has_target: bool, target: str, held: bool, hold: str) -> i64 ! alloc, io
+// hand `Requests::open` entry (the registry is the host's, so no struct crosses the entry).
+pub fn rq_open_req(source: str, folder: str, thread: str, same: bool, has_target: bool, target: str) -> i64 ! alloc, io
 {
-  let mut r: Requests = Requests { opening: set_new::<String>() };
-  if held {
-    let h: bool = set_insert::<String>(inout r.opening, hold);
-  }
-  let before: i64 = len(r.opening);
-  let result: i64 = open(inout r, source, folder, thread, same, has_target, target);
-  if len(r.opening) != before { return -2; }
-  return result;
+  return open(source, folder, thread, same, has_target, target);
 }
