@@ -312,19 +312,33 @@ contracts on narrow integers are evaluated as `i128`, as for host entries (P12a)
 
 Both audit branches finished with no required finding. The codegen branch reproduced tuple ser/de word order on
 both backends (asymmetric nested tuples at min/max through `identity`/`max`/`min`) and found no removed parse/type
-rejection that lets a wrong program reach codegen. Left:
+rejection that lets a wrong program reach codegen.
 
-- Tests: a false `ensures` that fails only in `--foreign-checks all`; a returned length of exactly 2^40 and above it
-  (`invalid representation`), and spare capacity above 2^40 (one shrink); tuples with enum/`Option`/`Result`
-  components as parameter and result; a rejected tuple result; an `extern` declaration; `wrapping_*` calls; more
-  WinX64 cells (all widths, nested tuple argument, `[u16]` empty and `0xD800`).
-- Tests from the codegen audit: asymmetric nested tuple round trip (`((i64,bool),u8)`, `(u8,(i16,(bool,u64)))`);
-  `[u16]` with two or more elements (element count vs byte count); `ref [u16]` rejection; `--foreign-checks off`
-  skipping `requires`; allocation balance when a result with spare capacity is dropped or grown inside Pruv;
-  take-take with distinct buffers (exit 0) and two take `[i64]` arguments.
-- Diagnostics: the `type/foreign_signature` fix text (foreign.rs, parameter and result) still lists only the pre-P12h
-  types; check.rs says "[u16] in foreign signatures requires P12" for `ref [u16]`; SPEC R-6p-18 should say whether
-  "borrowed [u16]" includes `ref [u16]`.
+Closed in P12i (both backends unless noted, `tests/runtime/p12i_*`, `tests/must_reject/p12i_*`):
+
+- A false `ensures` that fails only in `--foreign-checks all` (`p12i_ensures_default`, `p12i_ensures_all`);
+  `--foreign-checks off` skips `requires` (`p12i_requires_off`).
+- Asymmetric nested tuple round trip `((i64,bool),u8)` / `(u8,(i16,(bool,u64)))` (`p12i_nested`); `[u16]` with
+  several elements, element count not byte count (`p12i_units`); `wrapping_*` calls (`p12i_wrapping`).
+- Allocation balance when a result with spare capacity is dropped or grown inside Pruv (`p12i_owned`, counting
+  allocator). On LLVM the runtime free cache (runtime.c, 4 parked blocks per size class up to 1 KiB) keeps the first
+  frees of a size class live, so the test warms it first; the count is bounded, not a leak.
+- Take-take with distinct buffers and two take `[i64]` arguments (`p12i_take_arrays`, Rust only: LLVM rejects a take
+  `[i64]` root entry with `codegen/unsupported_type`, `tests/spec/r6p_18_take_llvm`).
+- Rejects: enum / `Option` / `Result` tuple components as parameter and result (`type/foreign_signature`), `ref [u16]`
+  (`type/small_int_unsupported`), `extern` (`parse/reserved_name`).
+- WinX64 cells: all widths, nested tuple argument, `[u16]` empty and `0xD800` (`tests/abi/winci/src/p12h_trusted.pruv`).
+- Diagnostics: the `type/foreign_signature` fix texts list the post-P12h types; the `ref [u16]` message names the
+  plain `xs: [u16]` form; SPEC R-6p-18 says `ref [u16]` is not the borrowed form.
+
+Left (P12i-2):
+
+- Returned length of exactly 2^40 and above it (`invalid representation`), and spare capacity above 2^40: needs a
+  host that fakes the length without a 1 TiB allocation.
+- LLVM take `[i64]` as a root entry parameter (`p12i_take_arrays` LLVM cell).
+- Optional audit leftovers: `alloc_balance` on the r6p19 runtime tests, a non-identity host for `p12i_nested`, an
+  empty-view test that observes the `(NULL, 0)` pair, `isize`/`usize` in the `type/foreign_signature` fix texts.
+- WinX64 runs on a real Windows runner (cells are compiled and checked with `prepare.py --check --skip-run` only).
 - Note: `let s: String = f()` goes through the `__str` adapter, whose `into_boxed_str()` drops spare capacity, so the
   zero-copy spare-capacity guarantee holds for the owned result path only (inherited P3 M5 behaviour).
 
@@ -358,15 +372,45 @@ the first match, copy only the returned id), and it keeps the fresh-query rule: 
 - Host contract. The Rust path returns a `&str` into host-owned data that stays unchanged until the next non-view `io`
   call on the same thread (the bench host returns it through a thread-local raw pointer). The wrapper checks
   `len <= 2^40` (`pruv: invalid representation`), as for owned results.
-- LLVM. Not lowered in this bundle: a view fact on the LLVM backend is `codegen/unsupported_type` (row added to P17b/c).
+- LLVM. Lowered in P12i (below); REQ-SNAP itself left it as `codegen/unsupported_type`.
 - Python pruvc (frozen) does not accept the declaration.
+
+## P12i LLVM host views (R-6p-19)
+
+Design (written before the code):
+
+- ABI. The LLVM program calls the G6 shim `pruv_g6_v1_<name>(params.., const uint8_t **data, int64_t *len)` with
+  void return. Parameters keep the R-6p-18 encoding (integers width-matched, bool 0/1). The two out pointers are
+  entry-block allocas, so a view fact inside a loop does not grow the stack.
+- Adapter (foreign_shim.rs). It calls the same generated helper as the Rust backend, so the `&'static str` length
+  check (`len <= 2^40`, `pruv: invalid representation`) and the `requires`/`ensures` checks of `--foreign-checks` run
+  once, in one place. It writes `(as_ptr(), len)` without copying; an empty view writes `(NULL, 0)`, matching the
+  LLVM empty `str`. A null out pointer is `invalid representation` (cannot happen from generated code). A Rust panic
+  is caught by the usual `pruv_g6_guard`.
+- Value. The result is an LLVM `str` value `{ ptr, i64 }` marked borrowed. It owns nothing: no descriptor, no free,
+  no allocator call, and `let v: ref str` binds it through the borrowed-array slot that is never released.
+- Lifetime. Unchanged and backend-independent: the checker (borrowed.rs pseudo-root `host`) rejects a view live
+  across, or passed to, a non-view `io` call before codegen runs, so LLVM needs no runtime check that the host bytes
+  are still valid. The host contract (bytes stay put until the next non-view `io` call on the thread) is the same.
+- Cost. O(1) per fact, 0 bytes copied, like the Rust backend.
+- Not changed. Other borrowed trusted results stay `type/foreign_signature` (`ref [u16]` results
+  `type/small_int_unsupported`); the Python pruvc does not accept the
+  declaration. WinX64: the winci runners only call `::std` trusted paths (no `--rust-extern` crate), so a view
+  fact has no WinX64 cell yet (P12i-2).
+- Tests. `tests/runtime/r6p19_view` (both backends), `tests/spec/r6p_19_llvm` (IR shape: void shim call, no copy),
+  `tests/spec/r6p_19_llvm_live` (lifetime reject on LLVM). REQ-SNAP SHOULD tests: io call in a loop / `if` / `match`
+  after a view (`type/borrow_conflict`), `from(host, i)` and a view fact without `ensures` (`type/foreign_signature`),
+  a view assigned to a record field (`type/borrow_escape`), two live views, narrow-int and `bool` parameters, a view
+  live across another view fact, and the empty view (rejects `tests/must_reject/r6p19_p12i_*`, runs
+  `tests/runtime/r6p19_p12i_*`, both backends).
 
 ## Next bundle
 
 req product port (REQ-PORT, `bench/l3/req/RESHAPE.md` §3). REQ-SNAP is done on the Rust backend (grid on R-6p-19
 views: all gates, 0.006x-0.214x hand, L3 appendix P10H.6b). Remaining blockers:
 
-1. LLVM: R-6p-19 views are `codegen/unsupported_type`; the port must pass both backends (P17b / P17c).
+1. LLVM: R-6p-19 views lower on LLVM since P12i, but `grid.pruv` still stops at `codegen/unsupported_type` on the
+   `HashMap<String, Ttl>` titles map (`rg_list`, LLVM collections); the port must pass both backends (P17b / P17c).
 2. Nocopy control cells above 1.0x at M/L after one fix (L3 §7.5 D116 `first` list cells 1.03-1.52x, D117 open
    S=20000 none / last): titles-map build through by-value `map_insert` and per-view bounds / length tests.
 3. Language gap: a `String` field is not a `str` argument of a trusted fn, so the bound title row copies the title

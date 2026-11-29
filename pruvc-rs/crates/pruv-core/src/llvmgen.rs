@@ -7786,6 +7786,20 @@ impl<'a> FnGen<'a> {
             args.extend(self.trusted_arg(&p.ty, &v)?);
         }
         let sym = crate::foreign_shim::adapter_sym(&f.name);
+        if crate::foreign::host_view(f) {
+            // P12i (R-6p-19): a borrowed str { data, len } into host-owned bytes; it owns nothing and is never
+            // freed. The checker ends it before the next non-view io call, on every backend.
+            let dp = self.g6_out("ptr");
+            let lp = self.g6_out("i64");
+            args.push(("ptr".into(), dp.clone()));
+            args.push(("ptr".into(), lp.clone()));
+            self.g6_call(&sym, "void", &args)?;
+            let d = self.op(format!("load ptr, ptr {dp}"))?;
+            let l = self.op(format!("load i64, ptr {lp}"))?;
+            let mut rv = V::with_b(Kind::Arr, d, l);
+            rv.ty = Some(STR.to_string());
+            return Ok(rv);
+        }
         if crate::intwidth::is_narrow(&f.ret) {
             let ret = format!("{} {}", crate::abi::integer_extension(self.m.target, &f.ret), lty(&f.ret));
             let r = self.g6_call(&sym, ret.trim_start(), &args)?;
@@ -10323,7 +10337,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             }
             // G6b: catalog String and Vec<i64> results are boxed handles
             let owned = crate::gtype::GType::try_from_key(&f.ret).map(|t| crate::foreign::owned_result(&t)).unwrap_or(false);
-            let ok = (crate::foreign::trusted_value(&f.ret) || f.ret == "unit" || owned)
+            let ok = (crate::foreign::trusted_value(&f.ret) || f.ret == "unit" || owned || crate::foreign::host_view(f))
                 && f.params.iter().all(|p| {
                     (crate::foreign::trusted_value(&p.ty) || matches!(p.ty.as_str(), "array" | "array_u8" | "array_u16" | "array_bool" | "str")) && !p.take
                 });
@@ -10667,10 +10681,6 @@ pub fn gen_llvm_with_specializations(
     use crate::codegen::GenError;
     if !matches!(foreign_checks, "requires" | "all" | "off") {
         return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
-    }
-    if let Some(f) = prog.functions.iter().find(|f| crate::foreign::host_view(f)) {
-        return Err(GenError::Diag(crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type",
-            "host view facts (R-6p-19) are Rust-backend only; LLVM lowering is P17b/c in the llvm codegen layer", "use the Rust backend")));
     }
     let native_views = view_lists_to_native(prog);
     let prog = native_views.as_ref().unwrap_or(prog);

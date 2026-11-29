@@ -1,0 +1,12 @@
+{
+  "flags_matrix": [
+    [
+      "--no-verify",
+      "--foreign-checks",
+      "all"
+    ]
+  ],
+  "exit": 101,
+  "stdout_lines": [],
+  "stderr_contains": "pruv: foreign ensures violated:"
+}

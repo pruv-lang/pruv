@@ -762,7 +762,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String]) -> Res<()> {
             fc,
             "foreign_signature",
             format!("result type {} is not allowed on a trusted rust fn", format_type(&ret)),
-            "return i64, bool, (), Option<i64|bool>, Result<i64|bool>, String, Vec<i64> or Vec<String>; convert other results in a Rust adapter",
+            "return bool, a signed or unsigned integer (i8..i64, u8..u64), a value tuple of those, (), Option<i64|bool>, Result<i64|bool>, String, Vec<i64>, Vec<String> or a `ref str from(host)` view; convert other results in a Rust adapter",
         ));
     }
     for prm in &f.params {
@@ -792,7 +792,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String]) -> Res<()> {
                 fc,
                 "foreign_signature",
                 format!("collection parameter {} is not allowed on a trusted rust fn", prm.name),
-                "pass i64, bool, Option, Result, arrays or str; wrap collections in a Rust adapter",
+                "pass bool, integers, value tuples of those, Option<i64|bool>, Result<i64|bool>, [i64], [u8], [u16], [bool] or str; wrap collections in a Rust adapter",
             ));
         }
         if !allowed_param(&pt) {
@@ -801,7 +801,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String]) -> Res<()> {
                 fc,
                 "foreign_signature",
                 format!("parameter {} of type {} is not allowed on a trusted rust fn", prm.name, format_type(&pt)),
-                "use i64, bool, Option<i64|bool>, Result<i64|bool>, [i64], [u8], [bool] or str",
+                "use bool, a signed or unsigned integer (i8..i64, u8..u64), a value tuple of those, Option<i64|bool>, Result<i64|bool>, [i64], [u8], [u16], [bool] or str",
             ));
         }
     }

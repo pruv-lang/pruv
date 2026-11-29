@@ -855,6 +855,18 @@ fn trusted_adapter(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<String> {
     let call = format!("{}({})", f.name, args.join(", "));
     let s = adapter_sym(&f.name);
     let ps = params.join(", ");
+    if crate::foreign::host_view(f) {
+        // P12i (R-6p-19): a host view is written as (data, len) into host-owned bytes: no copy, no ownership
+        // transfer; the helper already checked len <= 2^40. An empty view is written as (NULL, 0).
+        let mut params = params;
+        params.push("data: *mut *const u8".into());
+        params.push("len: *mut i64".into());
+        return Ok(fn_text(&s, &params.join(", "), None, &format!(
+            "pruv_g6_guard(|| {{ if data.is_null() || len.is_null() {{ pruv_g6_repr(\"null output\") }} \
+             let pruv_v: &'static str = {call}; \
+             let pruv_p: *const u8 = if pruv_v.is_empty() {{ ::std::ptr::null() }} else {{ pruv_v.as_ptr() }}; \
+             unsafe {{ *data = pruv_p; *len = pruv_v.len() as i64; }} }})")));
+    }
     if crate::gtype::key_is_owned_descriptor(&f.ret) {
         let into_vec = if f.ret == "string" { ".into_bytes()" } else { "" };
         let mut params = params;

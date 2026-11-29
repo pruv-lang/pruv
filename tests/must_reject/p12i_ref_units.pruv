@@ -1,0 +1,1 @@
+trusted rust fn probe(s: ref [u16]) -> i64 ensures true = "::std::convert::identity";

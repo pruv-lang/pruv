@@ -476,7 +476,9 @@ fn check_u16_boundary(prog: &Program, host: impl Fn(usize) -> bool) -> Res<()> {
             && sig().any(|ty| ty != "array_u16" && !crate::gtype::is_tuple_name(ty) && contains(&GType::from_key(ty), &decls, &mut seen, |t| t.name == "array_u16"))
         {
             return Err(small_int_unsupported(
-                f.line, f.col, "[u16] in foreign signatures requires P12", "use a host-supported type",
+                f.line, f.col,
+                "a trusted rust fn takes [u16] only as a direct `[u16]` parameter (already a borrowed read); `ref [u16]` and [u16] inside another type are not allowed",
+                "write the parameter as `xs: [u16]`; convert other [u16] uses in a Rust adapter",
             ));
         }
         let mut seen = HashSet::new();

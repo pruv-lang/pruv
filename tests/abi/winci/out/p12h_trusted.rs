@@ -158,6 +158,10 @@ extern "C" {
     fn pruv_abi_max_isize(p0: isize, p1: isize) -> isize;
     fn pruv_abi_add_pair(p0: u8, p1: u8, p2: *mut i64);
     fn pruv_abi_sub_pair(p0: i32, p1: i32, p2: *mut i64);
+    fn pruv_abi_min_i64(p0: i64, p1: i64) -> i64;
+    fn pruv_abi_max_i64(p0: i64, p1: i64) -> i64;
+    fn pruv_abi_nested(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_same_units(p0: *const u16, p1: i64, p2: *const u16, p3: i64) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -303,6 +307,40 @@ pub fn sub_pair(a: i32, b: i32) -> (i32, bool) {
         (pruv__out[0] as i32, (pruv__out[1] != 0))
     }
 }
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn min_i64(a: i64, b: i64) -> i64 {
+    unsafe {
+        pruv_abi_min_i64(a, b)
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn max_i64(a: i64, b: i64) -> i64 {
+    unsafe {
+        pruv_abi_max_i64(a, b)
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn nested(x: ((i64, bool), u8)) -> ((i64, bool), u8) {
+    unsafe {
+        let mut pruv__w_x = [0i64; 3];
+        pruv__w_x[0] = x.0.0;
+        pruv__w_x[1] = (x.0.1) as i64;
+        pruv__w_x[2] = (x.1) as i64;
+        let mut pruv__out = [0i64; 3];
+        pruv_abi_nested(pruv__w_x.as_ptr(), pruv__out.as_mut_ptr());
+        ((pruv__out[0], (pruv__out[1] != 0)), pruv__out[2] as u8)
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn same_units(a: &[u16], b: &[u16]) -> bool {
+    unsafe {
+        pruv_abi_same_units(a.as_ptr(), a.len() as i64, b.as_ptr(), b.len() as i64) != 0
+    }
+}
 #[allow(dead_code, unused_imports, unused_variables, unused_mut, unused_parens, unused_unsafe, non_snake_case, non_camel_case_types, non_upper_case_globals, improper_ctypes_definitions, unreachable_code, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 mod pruv_g6_shim {
 ::std::thread_local! { static PRUV_CTX: ::std::cell::Cell<&'static str> = ::std::cell::Cell::new(""); }
@@ -431,9 +469,13 @@ fn pruv_g6_str<'a>(p: *const u8, n: i64) -> &'a str {
 fn pruv_g6_out(p: *mut i64) -> *mut i64 { if p.is_null() { pruv_g6_repr("null output") } p }
 
 #[inline]
+fn pruv_to_c__Pruv__tup_28_Pruv____tup__3__i64__4__bool_2_u8(v: ((i64, bool), u8)) -> ((i128, bool), i128) { (pruv_to_c__Pruv__tup_3_i64_4_bool(v.0), (v.1 as i128)) }
+#[inline]
 fn pruv_to_c__Pruv__tup_2_u8_4_bool(v: (u8, bool)) -> (i128, bool) { ((v.0 as i128), v.1) }
 #[inline]
 fn pruv_to_c__Pruv__tup_3_i32_4_bool(v: (i32, bool)) -> (i128, bool) { ((v.0 as i128), v.1) }
+#[inline]
+fn pruv_to_c__Pruv__tup_3_i64_4_bool(v: (i64, bool)) -> (i128, bool) { ((v.0 as i128), v.1) }
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
 fn pruv_m_f_1_11_rust_min_u8(a: u8, b: u8) -> u8 {
@@ -654,6 +696,50 @@ fn pruv_m_f_1_3_sub(a: i32, b: i32) -> (i32, bool) {
     result
 }
 
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn pruv_m_f_1_12_rust_min_i64(a: i64, b: i64) -> i64 {
+    struct pruv_ForeignGuard;
+    impl ::std::ops::Drop for pruv_ForeignGuard { #[cold] fn drop(&mut self) { let m: &str = "pruv: foreign panic: crate::rust_min_i64\u{a}"; #[cfg(unix)] { if let Ok(mut f) = ::std::fs::OpenOptions::new().append(true).open("/dev/stderr") { let _ = ::std::io::Write::write_all(&mut f, m.as_bytes()); return; } } let _ = ::std::io::Write::write_all(&mut ::std::io::stderr(), m.as_bytes()); } }
+    let pruv_fg = pruv_ForeignGuard;
+    let result: i64 = ::std::cmp::min(a, b);
+    ::std::mem::forget(pruv_fg);
+    result
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn pruv_m_f_1_12_rust_max_i64(a: i64, b: i64) -> i64 {
+    struct pruv_ForeignGuard;
+    impl ::std::ops::Drop for pruv_ForeignGuard { #[cold] fn drop(&mut self) { let m: &str = "pruv: foreign panic: crate::rust_max_i64\u{a}"; #[cfg(unix)] { if let Ok(mut f) = ::std::fs::OpenOptions::new().append(true).open("/dev/stderr") { let _ = ::std::io::Write::write_all(&mut f, m.as_bytes()); return; } } let _ = ::std::io::Write::write_all(&mut ::std::io::stderr(), m.as_bytes()); } }
+    let pruv_fg = pruv_ForeignGuard;
+    let result: i64 = ::std::cmp::max(a, b);
+    ::std::mem::forget(pruv_fg);
+    result
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn pruv_m_f_1_4_nest(x: ((i64, bool), u8)) -> ((i64, bool), u8) {
+    struct pruv_ForeignGuard;
+    impl ::std::ops::Drop for pruv_ForeignGuard { #[cold] fn drop(&mut self) { let m: &str = "pruv: foreign panic: crate::nest\u{a}"; #[cfg(unix)] { if let Ok(mut f) = ::std::fs::OpenOptions::new().append(true).open("/dev/stderr") { let _ = ::std::io::Write::write_all(&mut f, m.as_bytes()); return; } } let _ = ::std::io::Write::write_all(&mut ::std::io::stderr(), m.as_bytes()); } }
+    let pruv_fg = pruv_ForeignGuard;
+    let result: ((i64, bool), u8) = ::std::convert::identity(x);
+    ::std::mem::forget(pruv_fg);
+    result
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn pruv_m_f_1_11_equal_units(a: &[u16], b: &[u16]) -> bool {
+    struct pruv_ForeignGuard;
+    impl ::std::ops::Drop for pruv_ForeignGuard { #[cold] fn drop(&mut self) { let m: &str = "pruv: foreign panic: crate::equal_units\u{a}"; #[cfg(unix)] { if let Ok(mut f) = ::std::fs::OpenOptions::new().append(true).open("/dev/stderr") { let _ = ::std::io::Write::write_all(&mut f, m.as_bytes()); return; } } let _ = ::std::io::Write::write_all(&mut ::std::io::stderr(), m.as_bytes()); } }
+    let pruv_fg = pruv_ForeignGuard;
+    let result: bool = ::std::cmp::PartialEq::eq(a, b);
+    ::std::mem::forget(pruv_fg);
+    result
+}
+
 #[no_mangle]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_11_rust_min_u8(a0: u8, a1: u8) -> u8 {
     pruv_g6_guard(|| pruv_m_f_1_11_rust_min_u8(a0, a1))
@@ -752,6 +838,26 @@ pub extern "C" fn pruv_g6_v1_pruv_m_f_1_3_add(a0: u8, a1: u8, out: *mut i64) {
 #[no_mangle]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_3_sub(a0: i32, a1: i32, out: *mut i64) {
     pruv_g6_guard(|| { let result = pruv_m_f_1_3_sub(a0, a1); let mut words = [0i64; 2]; words[0] = (result.0) as i64; words[1] = (result.1) as i64; unsafe { out.cast::<[i64; 2]>().write(words); } })
+}
+
+#[no_mangle]
+pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_min_i64(a0: i64, a1: i64) -> i64 {
+    pruv_g6_guard(|| pruv_m_f_1_12_rust_min_i64(a0, a1))
+}
+
+#[no_mangle]
+pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_max_i64(a0: i64, a1: i64) -> i64 {
+    pruv_g6_guard(|| pruv_m_f_1_12_rust_max_i64(a0, a1))
+}
+
+#[no_mangle]
+pub extern "C" fn pruv_g6_v1_pruv_m_f_1_4_nest(a0: *const i64, out: *mut i64) {
+    pruv_g6_guard(|| { let result = pruv_m_f_1_4_nest({ let words = pruv_g6_slice(a0, 3); ((words[0], (words[1] != 0)), words[2] as u8) }); let mut words = [0i64; 3]; words[0] = result.0.0; words[1] = (result.0.1) as i64; words[2] = (result.1) as i64; unsafe { out.cast::<[i64; 3]>().write(words); } })
+}
+
+#[no_mangle]
+pub extern "C" fn pruv_g6_v1_pruv_m_f_1_11_equal_units(a0: *const u16, n0: i64, a1: *const u16, n1: i64) -> i64 {
+    pruv_g6_guard(|| { let pruv_r: bool = pruv_m_f_1_11_equal_units(pruv_g6_slice::<u16>(a0, n0), pruv_g6_slice::<u16>(a1, n1)); pruv_r as i64 })
 }
 
 }

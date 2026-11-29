@@ -95,3 +95,21 @@ pub fn add_pair(a: u8, b: u8) -> (u8, bool) { return add(a, b); }
 trusted rust fn sub(a: i32, b: i32) -> (i32, bool)
   ensures true = "::std::primitive::i32::overflowing_sub";
 pub fn sub_pair(a: i32, b: i32) -> (i32, bool) { return sub(a, b); }
+
+trusted rust fn rust_min_i64(a: i64, b: i64) -> i64
+  ensures result <= a && result <= b
+  = "::std::cmp::min";
+pub fn min_i64(a: i64, b: i64) -> i64 { return rust_min_i64(a, b); }
+
+trusted rust fn rust_max_i64(a: i64, b: i64) -> i64
+  ensures result >= a && result >= b
+  = "::std::cmp::max";
+pub fn max_i64(a: i64, b: i64) -> i64 { return rust_max_i64(a, b); }
+
+trusted rust fn nest(x: ((i64, bool), u8)) -> ((i64, bool), u8)
+  ensures true = "::std::convert::identity";
+pub fn nested(x: ((i64, bool), u8)) -> ((i64, bool), u8) { return nest(x); }
+
+trusted rust fn equal_units(a: [u16], b: [u16]) -> bool
+  ensures true = "::std::cmp::PartialEq::eq";
+pub fn same_units(a: [u16], b: [u16]) -> bool { return equal_units(a, b); }
