@@ -75,7 +75,7 @@ pub(crate) fn has_narrow_scalar_sig(f: &Function, tt: &TypeTable) -> bool {
 /// Scalar widths, struct integer fields and read/result u16 buffers have an LLVM host layout.
 pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool {
     fn unsupported(ty: &str, tt: &TypeTable, seen: &mut std::collections::HashSet<String>) -> bool {
-        if crate::llvmgen::host_vec_struct(tt, ty).is_some() || crate::llvmgen::host_enum(tt, ty).is_some() { return false; }
+        if crate::llvmgen::host_tuple(tt, ty).is_some() || crate::llvmgen::host_vec_struct(tt, ty).is_some() || crate::llvmgen::host_enum(tt, ty).is_some() { return false; }
         if let Some(width) = crate::intwidth::of(ty) {
             return width.is_char();
         }

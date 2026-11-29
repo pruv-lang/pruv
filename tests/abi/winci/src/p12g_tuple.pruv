@@ -1,0 +1,11 @@
+pub struct Row { valid: bool, label: String }
+pub fn keep_arrays(take p: ([i64], [u16])) -> ([i64], [u16]) { return move p; }
+pub fn keep_rows(take p: (Vec<Row>, Vec<bool>)) -> (Vec<Row>, Vec<bool>) { return move p; }
+pub fn read_rows(p: (Vec<Row>, Vec<bool>)) -> i64 { return len(p.0); }
+pub fn read_text(p: (String, i64)) -> i64 { return len(p.0); }
+pub fn keep_text(take p: (String, i64)) -> (String, i64) { return move p; }
+pub fn make_text() -> (String, i64) ! alloc { return (string_from("café"), 17); }
+pub fn read_pair(p: ([u8], Vec<i64>)) -> i64 { return len(p.1); }
+pub fn keep_pair(take p: ([u8], Vec<i64>), ok: bool) -> ([u8], Vec<i64>) requires ok { return move p; }
+pub fn overlap(inout b: [u8], p: ([u8], Vec<i64>)) -> i64 { return read_pair(p); }
+pub fn read_flag(p: (String, bool)) -> bool { return p.1; }

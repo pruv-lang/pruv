@@ -1,2 +1,2 @@
-// spec: R-6p-10 reject
+// spec: R-6p-10 R-6p-17 accept
 pub fn read_pair(p: (String, i64)) -> i64 { return p.1; }

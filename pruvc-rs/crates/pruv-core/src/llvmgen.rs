@@ -90,7 +90,7 @@ pub(crate) fn host_vec_struct<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a Str
 }
 
 pub(crate) fn host_state<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructDecl> {
-    p.mode_pos.and_then(|_| host_record(tt, &p.ty))
+    p.mode_pos.filter(|_| !crate::gtype::is_tuple_name(&p.ty)).and_then(|_| host_record(tt, &p.ty))
 }
 
 pub(crate) fn host_record<'a>(tt: &'a TypeTable, elem: &str) -> Option<&'a StructDecl> {
@@ -102,6 +102,27 @@ pub(crate) fn host_record<'a>(tt: &'a TypeTable, elem: &str) -> Option<&'a Struc
 
 pub(crate) fn host_descriptor(tt: &TypeTable, ty: &str) -> bool {
     crate::gtype::key_is_owned_descriptor(ty) || host_vec_struct(tt, ty).is_some()
+}
+
+pub(crate) fn tuple_descriptor(tt: &TypeTable, ty: &str) -> bool {
+    matches!(ty, "array_u8" | "array" | "array_u16") || crate::gtype::key_is_owned_descriptor(ty)
+        || host_vec_struct(tt, ty).is_some_and(|s| !crate::gtype::is_tuple_name(&s.name))
+}
+
+pub(crate) fn host_tuple<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
+    if !crate::gtype::is_tuple_name(ty) { return None; }
+    let TypeDecl::Struct(s) = tt.decl(ty)? else { return None };
+    fn value_field(tt: &TypeTable, ty: &str, seen: &mut HashSet<String>) -> bool {
+        if ty == "bool" || crate::intwidth::of(ty).is_some_and(|w| !w.is_char()) { return true; }
+        let Some(TypeDecl::Struct(s)) = tt.decl(ty) else { return false };
+        if !seen.insert(ty.to_string()) { return false; }
+        let valid = s.invariants.is_empty() && s.fields.iter().all(|f| !f.borrowed && value_field(tt,&f.ty,seen));
+        seen.remove(ty);
+        valid
+    }
+    (s.fields.iter().any(|f| tuple_descriptor(tt, &f.ty)) && s.fields.iter().all(|f|
+        tuple_descriptor(tt, &f.ty) || value_field(tt,&f.ty,&mut HashSet::new())))
+        .then_some(s)
 }
 
 /// Value-only enums retain their P11 word ABI.
@@ -1380,8 +1401,8 @@ pub fn has_ext_sig(f: &Function, tt: &TypeTable) -> bool {
 }
 
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
-    (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret) && host_enum(tt, &f.ret).is_none()) || f.params.iter().any(|p|
-        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none())
+    (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none()) || f.params.iter().any(|p|
+        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none())
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -1463,6 +1484,7 @@ fn field_index(tt: &TypeTable, ty: &str, variant: Option<&str>, i: usize, c: boo
 /// W(T): number of i64 words in the external (pruv_abi_*) form.  Memoized per type table (a nested generic value
 /// would otherwise recompute every subtree: quadratic).
 pub fn words(tt: &TypeTable, ty: &str) -> R<usize> {
+    if tuple_descriptor(tt, ty) { return Ok(3); }
     if crate::intwidth::is_narrow(ty) {
         return Ok(1);
     }
@@ -1652,6 +1674,7 @@ pub struct Mod {
     pub(crate) track_handoffs: bool,
     record_handoffs: BTreeSet<String>,
     enum_handoffs: bool,
+    tuple_handoffs: bool,
     /// G9 A3: types whose runtime-contract size / equality helpers are needed
     pub need_size: BTreeSet<String>,
     pub need_eq: BTreeSet<String>,
@@ -1722,6 +1745,7 @@ impl Mod {
             track_handoffs: false,
             record_handoffs: BTreeSet::new(),
             enum_handoffs: false,
+            tuple_handoffs: false,
             need_size: BTreeSet::new(),
             need_eq: BTreeSet::new(),
             bswap: BTreeSet::new(),
@@ -2454,7 +2478,8 @@ impl<'a> FnGen<'a> {
             // G9 A3: an extended temporary
             return self.drop_agg(v);
         }
-        if self.m.track_handoffs && v.ty.as_deref() == Some(STR) || self.m.enum_handoffs && v.ty.as_deref() == Some("array_u8") {
+        if self.m.track_handoffs && v.ty.as_deref() == Some(STR) || self.m.enum_handoffs && v.ty.as_deref() == Some(ARRAY_U8)
+            || self.m.tuple_handoffs && (v.ty.is_none() || v.ty.as_deref() == Some(ARRAY_U16)) {
             self.ins(format!("call void @pruv_handoff_update(ptr {}, ptr null, i64 0)", v.a))?;
         }
         let size = buffer_size(v);
@@ -10345,7 +10370,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         && !crate::emit_common::is_spec_fn(&f.name)
         && !is_coll_fn(f)
         && !host_unsupported_ext(f, tt)
-        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some()))
+        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some()))
         && !has_take_array(f)
         && !f.borrowed_result // A borrowed result never crosses the host boundary
         && (host || (!explicit && !crate::emit_common::has_llvm_unsupported_int_sig(f, tt)))
@@ -10611,7 +10636,7 @@ pub fn gen_llvm_with_specializations(
         // P12a: only a host entry or a foreign fn is a host boundary; a module `pub` function is internal
         // An owned Rust entry has no C layout even when a record also contains narrow fields.
         let owned_host = mark.is_some_and(|m| m.host_entry)
-            && (std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_enum(tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)), t).is_some())
+            && (std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| { let tt = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)); host_enum(tt,t).is_some() || host_tuple(tt,t).is_some() })
                 || crate::gtype::key_is_collection(&f.ret) || f.params.iter().any(|p|
                 crate::gtype::key_is_collection(&p.ty)
                     || p.mode_pos.is_some() && !crate::gtype::GType::from_key(&p.ty).is_array()));
@@ -10793,6 +10818,11 @@ fn gen_llvm_body(
     };
     m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
     for p in prog.functions.iter().zip(&hosts).filter(|(_,h)| **h).flat_map(|(f,_)| &f.params).filter(|p| p.take) {
+        if let Some(s) = host_tuple(&tt, &p.ty) {
+            m.tuple_handoffs = true;
+            m.enum_handoffs = true;
+            m.record_handoffs.extend(s.fields.iter().filter_map(|f| host_vec_struct(&tt, &f.ty)).map(|s| s.name.clone()));
+        }
         if let Some(e) = host_enum(&tt,&p.ty) {
             m.enum_handoffs = true;
             m.record_handoffs.extend(e.variants.iter().flat_map(|v| &v.fields)
@@ -10800,7 +10830,7 @@ fn gen_llvm_body(
         }
     }
     m.track_handoffs = !m.record_handoffs.is_empty() || prog.functions.iter().enumerate().any(|(i, f)|
-        f.params.iter().any(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || host_enum(&tt,&p.ty).is_some()))
+        f.params.iter().any(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()))
             && is_host_abi_fn(f, &tt, explicit, hosts.get(i).copied().unwrap_or(false)));
     if let Some(x) = &prog.explicit {
         for (f, mk) in prog.functions.iter().zip(x.fns.iter()) {
@@ -10907,7 +10937,7 @@ fn gen_llvm_body(
     }
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
     let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
-    let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some()));
+    let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()));
     let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol

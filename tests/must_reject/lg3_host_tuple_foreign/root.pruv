@@ -1,0 +1,1 @@
+trusted rust fn foreign_pair(p: (i64, bool)) -> i64 = "::example::foreign_pair";

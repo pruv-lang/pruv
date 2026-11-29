@@ -243,7 +243,7 @@ pub fn native_collection_only(prog: &Program, g4: Option<&crate::modules::G4>) -
     let record_entry = prog.functions.iter().enumerate().any(|(i, f)|
         g4.and_then(|g| g.fn_meta.get(i)).is_some_and(|mark| mark.host_entry)
             && std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
-                .any(|t| crate::llvmgen::host_vec_struct(&tt, t).is_some() || crate::llvmgen::host_enum(&tt,t).is_some()));
+                .any(|t| crate::llvmgen::host_vec_struct(&tt, t).is_some() || crate::llvmgen::host_enum(&tt,t).is_some() || crate::llvmgen::host_tuple(&tt,t).is_some()));
 
     !prog.functions.iter().any(|f| f.foreign.is_some())
         && !prog.types.iter().any(|d| d.all_fields().iter().any(|field| is_collection(&field.ty)))

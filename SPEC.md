@@ -804,7 +804,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   programs with `codegen/foreign_target`, and a `--no-verify` LLVM build cannot check a `requires` that uses `v[i]`, `s[i]`,
   `map_lookup` or `map_updated` (`codegen/unsupported_type`). Collection-bearing functions are internal except
   for the Rust entry results of section 6f, the Rust owned read / `take` / result positions of R-6p-8, and the LLVM root host entries of R-6p-12 (scalar `Vec`),
-  R-6p-13 (`String`), R-6p-14 (`Vec<S>` of records), R-6p-15 (first inout state with owned fields), and R-6p-16 (owned enum payloads).
+  R-6p-13 (`String`), R-6p-14 (`Vec<S>` of records), R-6p-15 (first inout state with owned fields), R-6p-16 (owned enum payloads), and R-6p-17 (owned tuple components).
 - **New error codes:** `foreign_syntax`, `foreign_path`, `foreign_signature`, `foreign_owned_type`, `foreign_move`,
   `foreign_borrow`, `foreign_loop_move`, `foreign_contract`, `foreign_export`, `foreign_target`.
 
@@ -1311,7 +1311,7 @@ fn tree_count(t: Tree) -> i64
   and growing a vector moves its elements without a copy. **Host ABI (V4).** On the Rust backend such values cross
   a call by Rust ownership (passed by value, the receiver owns and drops them; read parameters are borrows). On the
   LLVM backend a native vector or a §6d handle never crosses the C ABI, except the scalar vector, String and eligible record vector
-  positions of a root host entry, eligible enum payloads and owned fields of a first inout state (R-6p-12 through R-6p-16, as `pruv_owned_v1` descriptors); any other host entry whose signature has one is
+  positions of a root host entry, eligible tuple components, enum payloads and owned fields of a first inout state (R-6p-12 through R-6p-17, as `pruv_owned_v1` descriptors); any other host entry whose signature has one is
   rejected as under the Limits below (`type/entry_signature`, or `codegen/unsupported_type` at the LLVM layer). The
   allocator that made a block frees it: native vector buffers use the runtime node allocator
   (`pruv_node_alloc_v1` / `pruv_node_realloc_v1` / `pruv_node_free_v1`), §6d handles the shim's Rust allocator, and the two are never mixed.
@@ -3024,7 +3024,7 @@ read by the checker, the verifier and both backends.
   elements, scalar `inout`, and non-first state remain `type/entry_signature`; the state is a public
   non-generic struct. `inout String` and `inout str` are `type/inout_type`, `take str` is `type/foreign_move`,
   nested vectors (`Vec<Vec<i64>>`) are `type/foreign_owned_type`, and non-i64 integer vector elements
-  (`Vec<u16>`) are `parse/small_int_unsupported`. R-6p-12 admits direct scalar vectors on LLVM and R-6p-13 admits direct String. R-6p-14 admits eligible record vectors and R-6p-15 admits first inout flat state. Owned enum entries follow R-6p-16. Other newly admitted signatures have no LLVM, LLVM Rust bindings
+  (`Vec<u16>`) are `parse/small_int_unsupported`. R-6p-12 admits direct scalar vectors on LLVM and R-6p-13 admits direct String. R-6p-14 admits eligible record vectors and R-6p-15 admits first inout flat state. Owned enum and tuple entries follow R-6p-16 and R-6p-17. Other newly admitted signatures have no LLVM, LLVM Rust bindings
   or raw C ABI (`codegen/unsupported_type`).
   Tests: [ownership and state](tests/spec/r6p_8_owned.pruv), [requires](tests/spec/r6p_8_requires.pruv),
   [trusted callers](tests/spec/r6p_8_trust.pruv), [invariant state](tests/spec/r6p_8_reject_invariant.pruv),
@@ -3076,8 +3076,7 @@ read by the checker, the verifier and both backends.
   `Option`/`Result`/variant payload is the active one) other than 0 or 1 stops with `pruv: invalid representation:
   <word> (bool 0..=1)` (exit 101) before `requires` and the body, also under `--trust-callers`; `bool` fields of a
   struct outside any tuple keep the nonzero-is-`true` rule. Still rejected at an LLVM root host entry (an implicit entry
-  of a legacy file keeps its earlier acceptance and gets only the `bool` rule): a tuple with an owned component (`[u8]`,
-  `[i64]`, `[u16]`, `String`, `Vec<T>`), `codegen/tuple_llvm_owned` (P12g); a tuple with a `char`, enum, `Option` or
+  of a legacy file keeps its earlier acceptance and gets only the `bool` rule): an owned tuple outside R-6p-17, `codegen/tuple_llvm_owned`; a tuple with a `char`, enum, `Option` or
   `Result` component, `codegen/tuple_host_unsupported` (a fixed-array component is already `type/fixed_array_position`,
   a struct or enum component that is not a host type by itself `type/entry_signature`); an `inout` tuple keeps
   `codegen/unsupported_type` and a tuple in a trusted rust fn signature keeps `type/foreign_signature` (P12h). Cost:
@@ -3102,8 +3101,8 @@ read by the checker, the verifier and both backends.
   frees all taken inputs as handed off. Whether buffers allocated after handoff (growth of an empty taken input,
   a partially built result) are freed before the process exits is unspecified. Only a normal return transfers the
   result to the host.
-  R-6p-12 through R-6p-16 apply this ABI to scalar vectors, String, record vectors, flat inout state and owned enum payloads.
-  For signatures that pass type checking, other owned positions get `codegen/unsupported_type` and owned tuple components get `codegen/tuple_llvm_owned`,
+  R-6p-12 through R-6p-17 apply this ABI to scalar vectors, String, record vectors, flat inout state, owned enum payloads and owned tuple components.
+  For signatures that pass type checking, other owned positions get `codegen/unsupported_type` and owned tuples outside R-6p-17 get `codegen/tuple_llvm_owned`,
   except narrow integer elements outside R-6p-9 and R-6p-14 through R-6p-16 (`take [u16]` and the like), which keep `codegen/small_int_unsupported`.
   Cost: O(1) per descriptor check and handoff, no copy for an ABI allocation; partial cleanup is linear in the
   initialized prefix. `--rust-bindings` puts `PruvOwned<T>` and `PruvOwnedRaw` in a module `pruv_owned` (the
@@ -3204,6 +3203,25 @@ read by the checker, the verifier and both backends.
   [native layout](tests/abi/winci/c_caller_p12g_enum.c), [generic vector element](tests/must_reject/lg3_host_record_vec_generic/root.pruv),
   [invariant in a result payload](tests/must_reject/lg3_host_enum_result_invariant/root.pruv),
   [nested record vector rejection](tests/spec/r6f_3_enum_llvm.pruv).
+
+- R-6p-17 **Owned tuple entries on LLVM.** A root host entry can read, take and return a tuple of
+  R-6p-10 values and owned components. Each scalar occupies one R-6p-10 word. Each String, owned
+  buffer ([u8], [i64], [u16]) or eligible R-6p-12/R-6p-14 vector occupies three consecutive 64-bit words
+  (data pointer, length, capacity in elements). Component zero starts at word zero. Each following
+  component starts at the preceding offset plus the preceding width. Value structs and nested value tuples retain their flattened R-6p-10 widths. For example, the offsets
+  of `(String, i64)` are 0 and 3, and `([u8], Vec<i64>)` uses six words.
+  Read takes `const int64_t *words`, take uses `int64_t *words`, and a result uses a final
+  `int64_t *out_words` and void return. Rust bindings borrow or consume a native tuple of
+  scalars and `PruvOwned<T>` values. String uses the R-6p-13 UTF-8 conversions.
+  In every trust mode the wrapper validates descriptors, then representations (including bool
+  words, bool elements and UTF-8), then capacity ranges for overlap between owned components
+  and with inout storage. Failure before handoff exits 101 with no frees. After handoff a false
+  requires releases each taken component once. Results are serialized after the body returns;
+  partial construction follows R-6p-11. The generated C free helper releases each descriptor,
+  including initialized record elements, and clears it. Descriptor checks cost O(1) each.
+  Same-layout transfers copy zero buffer bytes; element checks are O(n). Overlap checks between two record vectors with owned fields compare their reachable ranges pairwise.
+  Tests: [entry](tests/spec/r6p_17_owned_tuple.pruv), [C and Rust callers](tests/abi/check_owned_tuple.py),
+  [WinX64](tests/abi/winci/c_caller_p12g_tuple.c), [unsupported buffer](tests/spec/r6p_17_unsupported.pruv).
 
 ## 6q. For loops (P4)
 ```
@@ -3359,7 +3377,7 @@ borrows.
   until `t.0` or `t` is assigned again. Each owned component is dropped once.
   An owned tuple is an Option/Result payload only where an owned struct is (`type/type_argument` otherwise). A
   tuple whose components LLVM stores like struct fields (arrays, `Vec<i64>`, `Vec<bool>`) runs on LLVM; one with a
-  `String` or another owned collection needs the Rust backend, and LLVM reports `codegen/tuple_llvm_owned` (P12). Tests:
+  `String` or another owned collection outside R-6p-17 needs the Rust backend, and LLVM reports `codegen/tuple_llvm_owned` (P12). Tests:
   [accept](tests/spec/r6s_3_accept.pruv), [reject](tests/spec/r6s_3_reject.pruv),
   [false contract](tests/spec/r6s_3_reject_contract.pruv), [runtime](tests/runtime/p6_rt_owned.pruv),
   [moved tuple](tests/must_reject/p6_moved_reuse.pruv), [partial move](tests/must_reject/p6_partial_move.pruv),
@@ -4689,7 +4707,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `codegen/foreign_target` | codegen | a program with foreign or file operations sent to native emission without the Rust host build |
 | `codegen/tuple_host_unsupported` | codegen | a tuple with a component outside the value set (`char`, enum, `Option`, `Result`) in a host-facing signature sent to the LLVM backend (R-6p-7, R-6p-10) |
 | `codegen/small_int_unsupported` | codegen | an integer type other than `i64`, or `[u16]`, in a type-checked signature outside the host positions supported by LLVM or its Rust bindings under R-6p-9 and R-6p-14 through R-6p-16 (R-6p-6, later P12 bundle) |
-| `codegen/tuple_llvm_owned` | codegen | a tuple with a `String` or owned-collection component LLVM cannot store as a struct field, sent to the LLVM backend (R-6s-3, P12) |
+| `codegen/tuple_llvm_owned` | codegen | a tuple with a `String` or owned-collection component outside the supported LLVM positions (R-6s-3, R-6p-17) |
 | `codegen/llvm_emit` | codegen | LLVM could not emit the object file (Rust compiler) |
 | `codegen/llvm_target` | codegen | LLVM has no target machine for the target (Rust compiler) |
 | `codegen/parallel_target` | codegen | native `--emit obj/exe` of a program with `par` |
@@ -4698,7 +4716,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `codegen/target_mismatch` | codegen | the object does not match the requested target (Rust compiler) |
 | `codegen/unsupported` | codegen | a native output this build cannot produce (Rust compiler) |
 | `codegen/unsupported_target` | codegen | a target that is not one of the four public targets (Rust compiler) |
-| `codegen/unsupported_type` | codegen | a construct the chosen backend does not implement yet, including an R-6p-8 owned signature on LLVM outside R-6p-12 through R-6p-16, or such a signature under Rust `raw_entries = "c"` |
+| `codegen/unsupported_type` | codegen | a construct the chosen backend does not implement yet, including an R-6p-8 owned signature on LLVM outside R-6p-12 through R-6p-17, or such a signature under Rust `raw_entries = "c"` |
 | `link/exe_entry` | link | `--emit exe` without `fn main() -> ()` |
 | `link/link_failed` | link | the linker failed; the message holds its first error line |
 | `link/linker_missing` | link | the linker could not be started |

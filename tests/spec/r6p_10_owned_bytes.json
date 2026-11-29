@@ -1,5 +1,1 @@
-{
-  "backend": "llvm",
-  "stage": "codegen",
-  "code": "tuple_llvm_owned"
-}
+{"backend":"llvm","gen_contains":["define i64 @pruv_abi_read_pair(ptr %a.p)","call void @pruv_owned_check_v1"]}

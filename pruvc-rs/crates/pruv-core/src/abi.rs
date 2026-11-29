@@ -114,6 +114,10 @@ impl<'a> Words<'a> {
     /// Reads a value of type ty from the words at ptr[off..]; returns the SSA name of type st(ty).
     /// `act` gates representation checks in inactive payloads. `in_tuple` enables strict bool words.
     pub fn de(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>, in_tuple: bool) -> R<String> {
+        if crate::llvmgen::tuple_descriptor(self.tt, ty) {
+            let slot = self.gep(ptr, off);
+            return Ok(self.op(format!("load {}, ptr {slot}", lty(ty))));
+        }
         if crate::intwidth::is_narrow(ty) || (in_tuple && ty == "bool") {
             return self.de_new(ty, ptr, off, act, in_tuple);
         }
@@ -440,6 +444,11 @@ impl<'a> Words<'a> {
     /// legacy ABI output stays byte-identical); a G3 application and everything nested in it goes through ser_new,
     /// also when it hangs below a legacy struct/enum (`act`: whether that legacy value is active).
     pub fn ser(&mut self, ty: &str, x: &str, ptr: &str, off: usize, act: Option<&str>) -> R<()> {
+        if crate::llvmgen::tuple_descriptor(self.tt, ty) {
+            let slot = self.gep(ptr, off);
+            self.lines.push(format!("store {} {x}, ptr {slot}", lty(ty)));
+            return Ok(());
+        }
         if crate::intwidth::is_narrow(ty) {
             return self.ser_new(ty, x, ptr, off, act);
         }
@@ -525,7 +534,7 @@ pub enum AbiTarget {
 /// All supported targets use 64-bit pointers and natural integer alignment.
 pub(crate) fn owned_layout(ty: &str, tt: &TypeTable) -> (usize, usize) {
     let Some(record) = crate::llvmgen::host_vec_struct(tt, ty) else {
-        return if ty == "vec<i64>" { (8, 8) } else { (1, 1) };
+        return if matches!(ty, "vec<i64>" | "array") { (8, 8) } else if ty == "array_u16" { (2, 2) } else { (1, 1) };
     };
     record_layout(record)
 }
@@ -598,6 +607,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut args: Vec<String> = Vec::new();
     let mut w = Words::new(tt);
     let mut descriptors = Vec::new();
+    let mut nested_descriptors = Vec::new();
     let mut state_regions = Vec::new();
     let mut nested_overlap = Vec::new();
     // Expand enum fields into the same descriptor checks used by direct inputs.
@@ -605,9 +615,26 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut tags = Vec::new();
     let mut inputs = Vec::new();
     let mut enum_regions = Vec::new();
+    let mut tuple_inputs = false;
     for p in &f.params {
         inputs.push((p.clone(), false));
         let q = mangle(&p.name);
+        if let Some(tuple) = crate::llvmgen::host_tuple(tt, &p.ty) {
+            tuple_inputs = true;
+            let mut off = 0;
+            for field in &tuple.fields {
+                if crate::llvmgen::tuple_descriptor(tt,&field.ty) {
+                    let mut input = p.clone();
+                    input.ty = field.ty.clone();
+                    input.name = format!("tuple.{q}.{off}");
+                    let name = mangle(&input.name);
+                    tags.push(format!("  %a.{name} = getelementptr i64, ptr %a.{q}, i64 {off}"));
+                    inputs.push((input,true));
+                }
+                off += words(tt,&field.ty)?;
+            }
+            continue;
+        }
         let Some(e) = crate::llvmgen::host_enum(tt, &p.ty) else { continue };
         let msg = m.string(&format!("enum {}", crate::emit_common::type_disp(&e.name)));
         m.uses_repr = true;
@@ -651,9 +678,36 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             }
         }
     }
+    // The top-level descriptors must all pass before following any record-vector pointer.
+    let mut owned_regions = Vec::new();
+    let mut region_loads = Vec::new();
+    if tuple_inputs {
+        for (p, field) in &inputs {
+            if !field && !crate::llvmgen::host_descriptor(tt,&p.ty) { continue; }
+            let q = mangle(&p.name);
+            region_loads.extend([
+                format!("  %owned.{q} = load {{ ptr, i64, i64 }}, ptr %a.{q}"),
+                format!("  %owned.{q}.data = extractvalue {{ ptr, i64, i64 }} %owned.{q}, 0"),
+                format!("  %owned.{q}.cap = extractvalue {{ ptr, i64, i64 }} %owned.{q}, 2"),
+            ]);
+            owned_regions.push((format!("%owned.{q}.data"), format!("%owned.{q}.cap"), owned_layout(&p.ty,tt).0));
+        }
+    }
     for (p, field) in &inputs {
         let q = mangle(&p.name);
-        if crate::llvmgen::host_enum(tt, &p.ty).is_some() {
+        if crate::llvmgen::host_tuple(tt,&p.ty).is_some() {
+            ext.push(format!("ptr %a.{q}"));
+            let ty = lty(&p.ty);
+            let value = w.de(&p.ty, &format!("%a.{q}"), 0, None, false)?;
+            pre.append(&mut w.lines);
+            if crate::llvmgen::is_ext_t(tt,&p.ty) {
+                pre.push(format!("%tuple.{q} = alloca {ty}"));
+                pre.push(format!("store {ty} {value}, ptr %tuple.{q}"));
+                args.push(format!("ptr %tuple.{q}"));
+            } else {
+                args.push(format!("{ty} {value}"));
+            }
+        } else if crate::llvmgen::host_enum(tt, &p.ty).is_some() {
             ext.push(format!("ptr %a.{q}"));
             args.push(format!("ptr %a.{q}"));
         } else if let Some(state) = crate::llvmgen::host_state(tt, p) {
@@ -698,7 +752,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                     let t = lty(&s.name);
                     // inout regions an element's String/[u8] buffer must not overlap (the outer buffer is in the
                     // straight-line overlap list below); checked per element after that field's descriptor check
-                    let mut inouts: Vec<(String, String, usize)> = Vec::new();
+                    let mut inouts = owned_regions.clone();
                     for o in f.params.iter().filter(|o| o.mode_pos.is_some()) {
                         let oq = mangle(&o.name);
                         if crate::llvmgen::host_state(tt, o).is_some() {
@@ -719,11 +773,14 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                         m.overlap = true;
                         Some((msg_fn, msg))
                     };
-                    for overlap_only in [false, true] {
+                    for pass in ["descriptors", "contents", "overlap"] {
+                        let descriptors_only = pass == "descriptors";
+                        if descriptors_only && !tuple_inputs { continue; }
+                        let overlap_only = pass == "overlap";
                         if overlap_only && (state_regions.is_empty() && tags.is_empty() || ov_msgs.is_none()) { continue; }
                         let mut scan = Vec::new();
                         let ov_msgs = ov_msgs.as_ref().filter(|_| state_regions.is_empty() && tags.is_empty() || overlap_only);
-                        let q = if overlap_only { format!("overlap.{q}") } else { q.clone() };
+                        let q = if descriptors_only || overlap_only { format!("{pass}.{q}") } else { q.clone() };
                         let arg = mangle(&p.name);
                         let latch = if ov_msgs.is_some() { "latch" } else { "item" };
                         scan.extend([
@@ -742,14 +799,46 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                             scan.push(format!("{ptr} = getelementptr {t}, ptr %d.{q}, i64 %i.{q}, i32 {i}"));
                             if !overlap_only {
                                 let (descriptor, contents) = record_field_checks(&ptr, &field.ty);
-                                scan.extend(descriptor);
-                                scan.extend(contents);
+                                if descriptors_only || !tuple_inputs { scan.extend(descriptor); }
+                                if !descriptors_only { scan.extend(contents); }
                             }
                             if field.ty != "bool" {
                                 if let Some((msg_fn, msg)) = &ov_msgs {
                                     scan.push(format!("{ptr}.ov = load {{ ptr, i64, i64 }}, ptr {ptr}"));
                                     scan.push(format!("{ptr}.od = extractvalue {{ ptr, i64, i64 }} {ptr}.ov, 0"));
                                     scan.push(format!("{ptr}.oc = extractvalue {{ ptr, i64, i64 }} {ptr}.ov, 2"));
+                                    // Compare nested buffers of different owned components. The outer
+                                    // record blocks and all inout regions are covered by the flat checks.
+                                    if tuple_inputs {
+                                        for (other, _) in &inputs {
+                                            if other.name == p.name { continue; }
+                                            let Some(record) = crate::llvmgen::host_vec_struct(tt,&other.ty) else { continue };
+                                            let other_arg = mangle(&other.name);
+                                            for (j,_) in record.fields.iter().enumerate().filter(|(_,f)| matches!(f.ty.as_str(),"string" | "array_u8")) {
+                                                let lb = format!("nested.{q}.{i}.{other_arg}.{j}");
+                                                let rt = lty(&record.name);
+                                                scan.extend([
+                                                    format!("%{lb}.base = load ptr, ptr %a.{other_arg}"),
+                                                    format!("%{lb}.np = getelementptr i64, ptr %a.{other_arg}, i64 1"),
+                                                    format!("%{lb}.n = load i64, ptr %{lb}.np"),
+                                                    format!("br label %{lb}.start"), format!("{lb}.start:"),
+                                                    format!("br label %{lb}.loop"), format!("{lb}.loop:"),
+                                                    format!("%{lb}.i = phi i64 [ 0, %{lb}.start ], [ %{lb}.next, %{lb}.ok ]"),
+                                                    format!("%{lb}.end = icmp eq i64 %{lb}.i, %{lb}.n"),
+                                                    format!("br i1 %{lb}.end, label %{lb}.done, label %{lb}.item"), format!("{lb}.item:"),
+                                                    format!("%{lb}.field = getelementptr {rt}, ptr %{lb}.base, i64 %{lb}.i, i32 {j}"),
+                                                    format!("%{lb}.data = load ptr, ptr %{lb}.field"),
+                                                    format!("%{lb}.cp = getelementptr i64, ptr %{lb}.field, i64 2"),
+                                                    format!("%{lb}.cap = load i64, ptr %{lb}.cp"),
+                                                    format!("%{lb}.hit = call i1 @pruv_overlap(ptr {ptr}.od, i64 {ptr}.oc, i64 1, ptr %{lb}.data, i64 %{lb}.cap, i64 1)"),
+                                                    format!("br i1 %{lb}.hit, label %{lb}.bad, label %{lb}.ok"), format!("{lb}.bad:"),
+                                                    format!("call void @pruv_panic_requires(ptr {msg_fn}, ptr {msg})"), "unreachable".into(),
+                                                    format!("{lb}.ok:"), format!("%{lb}.next = add i64 %{lb}.i, 1"),
+                                                    format!("br label %{lb}.loop"), format!("{lb}.done:"),
+                                                ]);
+                                            }
+                                        }
+                                    }
                                     for (k, (a, l, eb)) in inouts.iter().enumerate() {
                                         let lb = format!("ovf.{q}.{i}.{k}");
                                         scan.push(format!("%{lb} = call i1 @pruv_overlap(ptr {ptr}.od, i64 {ptr}.oc, i64 1, ptr {a}, i64 {l}, i64 {eb})"));
@@ -767,7 +856,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                             scan.extend([format!("br label %latch.{q}"), format!("latch.{q}:")]);
                         }
                         scan.extend([format!("%next.{q} = add i64 %i.{q}, 1"), format!("br label %scan.{q}"), format!("done.{q}:")]);
-                        if overlap_only { nested_overlap.extend(scan); } else { pre.extend(scan); }
+                        if descriptors_only { nested_descriptors.extend(scan); }
+                        else if overlap_only { nested_overlap.extend(scan); } else { pre.extend(scan); }
                     }
                 }
             } else if size == 1 && p.ty != "array_u8" {
@@ -829,8 +919,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             } else if is_array_name(&p.ty) || p.ty == "str" {
                 let eb = if p.ty == "array_u8" || p.ty == "array_bool" || p.ty == "str" { 1 } else if p.ty == "array_u16" { 2 } else { 8 };
                 ptrs.push((format!("%a.{}.a", q), format!("%a.{}.n", q), eb, io));
-            } else if crate::llvmgen::host_descriptor(tt, &p.ty) && crate::llvmgen::has_inout(f) {
+            } else if crate::llvmgen::host_descriptor(tt, &p.ty) && (crate::llvmgen::has_inout(f) || tuple_inputs) {
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
+                if tuple_inputs { continue; }
                 let sz = owned_layout(&p.ty, tt).0;
                 body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
                 body.push(format!("  %cap.ptr.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
@@ -843,8 +934,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 ptrs.push((format!("%a.{}", q), size.to_string(), 1, io));
             }
         }
-        if crate::llvmgen::has_inout(f) {
-            for (q, size) in &enum_regions {
+        if crate::llvmgen::has_inout(f) || tuple_inputs {
+            for (q, size) in enum_regions.iter().filter(|_| !tuple_inputs) {
                 body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
                 body.push(format!("  %cp.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
                 body.push(format!("  %cap.{q} = load i64, ptr %cp.{q}"));
@@ -868,10 +959,12 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 // one side: check it against the empty sentinel region (an empty region never overlaps)
                 ptrs.push(("null".to_string(), "0".to_string(), 1, false));
             }
+            let first_owned = ptrs.len();
+            ptrs.extend(owned_regions.into_iter().map(|(a, n, size)| (a, n, size, false)));
             let mut pairs: Vec<(usize, usize)> = Vec::new();
             for i in 0..ptrs.len() {
                 for j in (i + 1)..ptrs.len() {
-                    if ptrs[i].3 || ptrs[j].3 {
+                    if ptrs[i].3 || ptrs[j].3 || i >= first_owned {
                         pairs.push((i, j));
                     }
                 }
@@ -938,7 +1031,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push("len.ok:".to_string());
     }
     if tags.is_empty() && state_regions.is_empty() { body.append(&mut overlap); }
-    body.splice(0..0, tags.into_iter().chain(descriptors));
+    body.splice(0..0, tags.into_iter().chain(descriptors).chain(region_loads).chain(nested_descriptors.into_iter().map(|x| format!("  {x}"))));
     body.extend(pre.iter().map(|x| format!("  {}", x)));
     for (k, (okv, wv, message)) in w.checks.iter().enumerate() {
         // Reject invalid host words before requires and the body.
@@ -1043,7 +1136,14 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         ret = "{ i64, i64 }";
     } else if is_agg(rt) {
         ext.push("ptr %out".to_string());
-        body.push(format!("  %r = call {} {}({})", lty(rt), entry, argl));
+        if crate::llvmgen::is_ext_t(tt, rt) {
+            body.push(format!("  %result.buf = alloca {}", lty(rt)));
+            args.insert(0, "ptr %result.buf".into());
+            body.push(format!("  call void {entry}({})", args.join(", ")));
+            body.push(format!("  %r = load {}, ptr %result.buf", lty(rt)));
+        } else {
+            body.push(format!("  %r = call {} {}({})", lty(rt), entry, argl));
+        }
         w.ser(rt, "%r", "%out", 0, None)?;
         for x in &w.lines {
             body.push(format!("  {}", x));
@@ -1080,7 +1180,18 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         let tb: Vec<&str> = body
             .iter()
             .map(|x| x.as_str())
-            .filter(|x| !x.starts_with("  call void @pruv_check_bool(ptr %a.") && (!x.starts_with("  call void @pruv_check_utf8(") || x.starts_with("  call void @pruv_check_utf8(ptr %field.")))
+            .filter(|line| {
+                if tuple_inputs {
+                    return !f.params.iter().any(|p| {
+                        let q = mangle(&p.name);
+                        let check = match p.ty.as_str() {
+                            "str" => "pruv_check_utf8", "array_bool" => "pruv_check_bool", _ => return false,
+                        };
+                        *line == format!("  call void @{check}(ptr %a.{q}.a, i64 %a.{q}.n)")
+                    });
+                }
+                let x = line;
+                !x.starts_with("  call void @pruv_check_bool(ptr %a.") && (!x.starts_with("  call void @pruv_check_utf8(") || x.starts_with("  call void @pruv_check_utf8(ptr %field."))})
             .collect();
         out.push_str(&format!("\ndefine {} @pruv_abi_{}__typed({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n")));
     }

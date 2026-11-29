@@ -202,8 +202,7 @@ types), so the same tuple named from two modules has one layout.
   tuple keep the P12d rule (nonzero is `true`).
 - What is lifted. `codegen/tuple_host_unsupported` for value tuples in parameters, results and public struct fields of
   root host entries (and the implicit entries of legacy files). Consts and transparent aliases do not change layout.
-- What stays rejected. A tuple with an owned component (`[u8]`, `[i64]`, `[u16]`, `String`, `Vec<T>`) keeps
-  `codegen/tuple_llvm_owned` until P12g-3; a `char`, enum, `Option` or `Result` component is
+- What stays rejected. An owned tuple outside R-6p-17 keeps `codegen/tuple_llvm_owned`; a `char`, enum, `Option` or `Result` component is
   `codegen/tuple_host_unsupported`; a struct or enum component that is not a host type by itself (an owned field or
   payload) is already `type/entry_signature`; a fixed-array component is `type/fixed_array_position`; an `inout`
   tuple keeps `codegen/unsupported_type` and a tuple in a trusted rust fn signature `type/foreign_signature` (P12h). Standalone C bindings and `raw_entries="c"` gain the same
@@ -278,7 +277,7 @@ shim; G6 handles and native vectors still never cross the C ABI.
 | P12g-2a: `Vec<struct>` (done, R-6p-14) | read, take, result | native struct layout with inline owned descriptors | `PruvOwned<pruv_elements::S>` | flat public records without invariants | C and Rust callers, nested validation, prefix cleanup |
 | P12g-2b: state (done, R-6p-15) | first inout public flat record | pointer to native state | `&mut pruv_elements::State` | no effective invariant or nested vectors | field replacement, overlap and cleanup |
 | P12g-2c: owned enums (done, R-6p-16) | read, take and result | int64 tag and native payload union with inline descriptors | borrowed or owned repr(C, i64) enum | flat records and eligible vectors; P11 scalar limits | per-variant C/Rust round trips, active payload checks, overlap and handoff cleanup |
-| P12g-3: tuples with owned components | tuple components `String`, `[u8]`, `[i64]`, `[u16]`, `Vec<T>` of the steps above | the value words of R-6p-10 with each owned component replaced by its descriptor, in component order | native Rust tuple with `PruvOwned<T>` components | lift `tuple_llvm_owned` for these components; `char`/enum/`Option`/`Result` components keep `tuple_host_unsupported`, trusted rust fn tuples stay P12h | `(String, i64)` and `([u8], Vec<i64>)` round trip, a check failure in the second owned component frees nothing, a failure after the handoff frees every owned component once |
+| P12g-3: tuples with owned components (done, R-6p-17) | read, take and result with `String`, `[u8]`, `[i64]`, `[u16]` and eligible `Vec<T>` components | the value words of R-6p-10 with each owned component replaced by its descriptor, in component order | native Rust tuple with `PruvOwned<T>` components | lift `tuple_llvm_owned` for these components; `char`/enum/`Option`/`Result` components keep `tuple_host_unsupported`, trusted rust fn tuples stay P12h | `(String, i64)` and `([u8], Vec<i64>)` round trip, a check failure in the second owned component frees nothing, a failure after the handoff frees every owned component once |
 
 - Order inside a wrapper: descriptor checks of every input (O(1) each), element representation checks (`bool` 0/1, UTF-8:
   O(n) in the data), then inout overlap checks, then the handoff, then `requires`, then the body.
@@ -287,5 +286,4 @@ shim; G6 handles and native vectors still never cross the C ABI.
 
 ## Next bundle
 
-P12g-3 tuples with
-owned components, then P12h (trusted rust fn and foreign positions).
+P12h (trusted rust fn and foreign positions).
