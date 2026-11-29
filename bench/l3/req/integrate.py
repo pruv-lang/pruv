@@ -1,4 +1,4 @@
-"""L3-9 integration cases (spec 9.2): 12 cases, run through BOTH the Node oracle and work/dev/harness.
+"""L3-9 integration cases (spec 9.2): 12 cases, run through BOTH the Node oracle and the sync product work/port/product (port/run.py --only product).
 
 Part A, injected-reader integration (8 cases I01-I08): Codex, Grok, OpenCode, Qwen list and open. The piece's own built runner
 (bench/l3/<piece>/work/rs_rust/runner) runs once on an exact-domain fixture of that piece (same PICK choices as

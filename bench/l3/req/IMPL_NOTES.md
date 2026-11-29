@@ -290,3 +290,10 @@ The product is now the sync port: `port/port.pruv` compiled with `--rust-extern`
   (a `modelFor` dependency returning undefined cannot inhabit String; the model passed to `createImported` reads '').
 - Results with the P13 compiler: test_impl 160 runs, 0 unexplained (exact 150, hand-model 10); q 2000 cases,
   0 unexplained (exact 1215, hand-model 785); q_mutants M01-M16 killed, M17 not applicable (packet pool probe).
+
+REQ-W removed with REQ-PORT-3: root.pruv, req_*.pruv, host.rs, harness.rs, the packet part of host/ (now a
+dependency-only crate for serde_json), ABI.md, the packet tools (dev_build.sh, forge*, gen_wire.py) and the perf_req.py
+packet lane. The sections above that cite them describe the packet product; read them at commit 5af30c0a. REQ-D is
+closed: the only product is the port, whose `account_of` compares the host `rq_default_account()`. dev_compare.py and
+integrate.py now run work/port/product. bench/l3/perf/build_bc.sh and run_ab.py (outside this bundle's paths) still
+build the removed packet product.

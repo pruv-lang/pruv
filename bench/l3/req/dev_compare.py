@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dev loop: run the oracle and work/dev/harness on a fixture group (or ids) and compare COMPLETE observations.
+"""Dev loop: run the oracle and the sync product work/port/product on a fixture group (or ids) and compare COMPLETE observations.
 Usage: python3 dev_compare.py S            (whole group)      python3 dev_compare.py S S01 S05    (group + ids)
 Prints one line per case: ok, or the first differing JSON path with both values."""
 import sys
@@ -12,7 +12,7 @@ import common
 import oracle
 
 HERE = Path(__file__).resolve().parent
-HARNESS = HERE / 'work' / 'dev' / 'harness'
+HARNESS = HERE / 'work' / 'port' / 'product'  # the sync product (port/run.py --only product)
 
 
 def first_diff(a, b, path='$'):
