@@ -2972,3 +2972,77 @@ it, so the count may only be needed for the child count itself, not for containm
 The count facts were never needed by the `lines` and claude callers: they read children by skip links and keys by
 position, not by a proved child count. Moving the count proof between writers (attempts 1-8) only moved its cost;
 leaving the count to a run-time pass on the one caller that uses it removes the cost.
+
+## SHAPE-DIFF-2 per-function tables
+
+Each table matches every hand Rust function or block on the product path to its Pruv function and the generated
+Rust (`--emit rs --no-verify`), with one kind per row: `=` same, `E` an elided bounds check the generated body still
+has (range obligation), `FIX` a shape difference that a source change can remove, `GAP` a known language gap row,
+`NEW-GAP` a language limit not in the gap list yet, `HOST` outside the piece. Drafts by Codex; the full tables
+(Korean) were kept in the bundle work folder. Only `FIX` and `NEW-GAP` rows are carried here; all are open
+(SHAPE-DIFF-3).
+
+### lib accounts (entry op 5, `ent_accounts.pruv`)
+
+Counts: 17 rows; `=` 2, `E` 3, `FIX` 7, `GAP` 5, `NEW-GAP` 0.
+
+- FIX `valid_account_id` slot read -> `valid_account_id` (ent_accounts.pruv:6): reads tag, `slot_off` and `slot_bytes` separately and clamps; hand parses the three words once into `Value::Str(Span)`; use a once-parsed string view (VE).
+- FIX unit buffers of `valid_account_id`, `account_home`, `str_units` (ent_accounts.pruv:6,23, ent_value.pruv:250): `&[i64]`/`Vec<i64>` where hand has `&[u16]`/`Vec<u16>` (160 vs 40 bytes for a 20-unit id); gap U is merged, so narrow the shared decoder and path API.
+- FIX `decode_span` (ent_value.pruv:224): fills the whole output with zeros then overwrites by index; hand reserves and extends; `arr_reserve` then `arr_push` drops the zero pass.
+- FIX `str_units` (ent_value.pruv:250): decodes by offset and length with no tag check; hand returns empty for a non-string tag; pass the parsed string span (VE) so the precondition is stated.
+- FIX `account_home_begin` record start (ent_accounts.pruv:64): clamps `sec_start` to `0..2^25` again, then checked `+3`, `+6`; pass the proved start range and drop the second clamp.
+- FIX `encode_pool` (ent_value.pruv:837): counts the encoded length with `slot_len_of` first, zero-fills the words, then encodes; hand appends to a growing `PoolBuf` in one `decode_utf16` pass; append words as needed (PB form kept).
+- FIX `account_home_begin` pool finish -> `pool_put` (ent_accounts.pruv:71-73, ent_value.pruv:962): builds an empty pool and a temp pool, then `pool_cat` allocates a third and repacks byte by byte; hand writes two header words and copies the body once; use `encode_pool(home)` and `put_vs(.., 6, 0, nbytes(pool))` directly.
+
+### lib bound (`ent_bound.pruv`, `ent_canon.pruv`)
+
+Counts: 51 rows; `=` 1, `E` 4, `FIX` 7, `GAP` 38, `NEW-GAP` 1.
+
+- FIX `thrown`, `rethrow_answer` -> `throw_rec` (ent_bound.pruv:80), `rethrow_answer` (ent_canon.pruv:29): zero-fills four words then runs the `wr`/`put_range` space, copy and pad branches; build from a four-element literal and `rd`.
+- FIX `put_id` (ent_bound.pruv:90): clamps `p` to `2^32` again at a slot position the caller already proves; pass the bound.
+- FIX `temp_true` (ent_bound.pruv:101): clamps `p` again and goes through `tag_at -> rd`; read `rd(w, p+3)` directly with the caller's range.
+- FIX `excluded_from_bound` single row (ent_bound.pruv:160): starts from an empty vector and zero-fills four words before writing three; hand reserves three; use a reserve of 3 and `[0, rd(..), rd(..), rd(..)]`.
+- FIX `index_request` (ent_bound.pruv:264): `zeros(4)` and the first `wr` are the hand literal `[8,0,0,0]`.
+- FIX `index_complete` candidate limit (ent_bound.pruv:307): `to > 16777216` is an extra early fail kept only for the next `ses_pairs` length precondition; restate the running facts so only the common final limit `2796202` remains.
+- FIX `canonical` success and checkpoint branch (ent_canon.pruv:228,258): `real.to_vec()` is a real copy at the last use (use `move real`); `slot < 8` is implied by `ci < 3` under `cmp` and can be a precondition.
+- NEW-GAP shared index and vector operations (`add_pair`, `index_complete`, `slash_cat`, `list_recipe`): apart from range obligations, the generated bodies keep out-of-range arithmetic checks, division domain checks and the `2^40` push/reserve/append length limit, which hand Rust has no counterpart for.
+
+### lib sources (`ent_sources.pruv`)
+
+Counts: 30 rows; `=` 0, `E` 3, `FIX` 3, `GAP` 24, `NEW-GAP` 0.
+
+- FIX `rec0` (:38): the caller clamps to `2^25` again although `sec_start` already limits it; drop the clamp (not an index check).
+- FIX `codex_acct` (:162): same `cat`/width/add difference as claude, plus an `if` inside `Ok(host)` and a nested `match h` that rebuild two errors; merge the skip arms with literal, nested and or patterns and pass `Err(h)` (old MP).
+- FIX `phase_item` phase choice (:236): `get_ck` then compares 0..9 one by one where hand matches an integer; a literal `match` with `_` is possible, but the Rust lowering is still a compare chain, so the speed gain is unmeasured.
+
+### lib entry api (`ent_api.pruv`, `A`)
+
+Counts: 32 rows; `=` 2, `E` 6, `FIX` 11, `GAP` 13, `NEW-GAP` 0 (the draft lists 10 FIX lines).
+
+- FIX `bad_pkt` (A:4): `Reject::InputTooLarge` is the integer `2`; use `Reject` and a value `if`.
+- FIX `prefix_units` -> `prefix_pool_units` (ent_value.pruv:632, called at A:217): the caller computes `sec_start` and passes a borrowed slice; hand uses `Pool` and absolute `rd(w, s0)`; unify on a pool view API.
+- FIX `run_item` (A:11): independent `if`s over the five handlers; write an integer `match` (it still lowers to a compare chain).
+- FIX `entry_begin_with_env` checks (A:29): `Result<(), Reject>` is `0/1/2` and `Option<i64>` a negative sentinel; restore the shared check return types and `match` op 1, 5, 6 (old E, O, MP).
+- FIX `entry_step_at` checks (A:53): integer error codes, a negative completion sentinel and an op compare chain; use `Result`, `Option` and an integer `match`.
+- FIX `index_begin` (A:87): `wr` that ignores out-of-range writes in place of `first_mut`; turn the integer E/O check results into `Result`/`Option`.
+- FIX pool read in `index_begin_checked` (A:119): passes `(blob, pool start)` so `span_units` and others rebuild the view; build one borrowed pool view and pass it (old VE/API).
+- FIX await packet in `index_begin_checked` (A:161): zero-fills a stack `[i64; 14]` and sets seven positions; hand builds a 14-element `vec!`; build it from an array literal.
+- FIX repack branch in `index_step` (A:192): `input_check` `None` is `cut < 0`; an `Option<i64>` return gives the same single fail branch.
+- FIX completion check in `index_step_on` (A:210,215): envelope `Err` and completion `None` are tested as `ec != 0` and `hi0 < 0`; restore the E/O return types.
+
+### lib state (`ent_state.pruv` S, `ent_dispatch.pruv` D, `ent_value.pruv` V)
+
+Counts: 45 rows; `=` 1, `E` 4, `FIX` 12, `GAP` 28, `NEW-GAP` 0.
+
+- FIX `MAGIC` -> `magic` (S:34): a constant read is an `inline(always)` call returning a literal; write the constant at the use.
+- FIX `pool_starts_with` (V:794): checks both word counts, then 7-byte `eq_range` and a final partial word; hand compares byte by byte.
+- FIX `ent_value_pkt_size` -> `pkt_size` (V:657): the last section lookup and unit clamp moved into a `logical_pool_words` call; inline it.
+- FIX `pair_ok` (S:73): sequential `if`s for `match op`; use a literal `match`.
+- FIX `replay_ok`, `s0_of`, `canon_ck_ok` (S:440,424,366): the local closure of `canon_ck_ok` is unrolled four times; share the `rd`/clamp expression as a small function.
+- FIX `ck_ok` (S:395): `rd` range checks remain after the length-8 check, and the phase `match` became `ph > 8` plus five `if` groups; use proved indexes and one branch chain.
+- FIX `Ctx::set_done` -> `put_done` (S:506): the generated Rust copies pool, record and table with `to_vec()` and keeps an integer flag where hand moves `Output`; pass owned arguments with `take`/`move`.
+- FIX `slot`, `value`, `pool_of` -> `tag_at`, `pool_at`, `strict_eq` (V:5,60,278): callers re-read tag and fields from packet and offset; parse once at the use and pass it (old VE).
+- FIX `find_source` (D:6): runs every row with a `-1` sentinel and checks `found < 0` per match; hand stops at the first `position` hit; stop at the first match (current mutant M08 point).
+- FIX `route` (D:33): up to four `str_eq_lit` calls each look up pool and slot again; look them up once.
+- FIX `rethrow` (D:66): writes per-branch 4- and 10-word buffers and stores in each path, with message units as `i64`; the second `is_err` after `has_detail = is_err` and the unreachable `"undefined"` path exist for M12 and can be one branch.
+- FIX `list_recipe` pool write (D:133-168, V:687 `pool_finish`): zero-fills a pool of `nb + 601 * copies` bytes and copies kept pools by word; hand grows a `PoolBuf`; use a growing buffer (old PB).

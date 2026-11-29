@@ -482,3 +482,52 @@ Title and user content rows: 4.4m-TB, 4.4m-FB. See `pkgs/RESHAPE.md` §Step 4.4m
 - Tests (rs/rust and rs/llvm): test_a0..a4 272/2897/2443/134/270 passed; `q.py` 20270/20270 on both (the frozen `py`
   pairs do not build in this worktree; not part of the product); mutant 15 (`time.pruv`) still rejected (`--ids=15`).
   Not measured: other claude rows stay open.
+
+## SHAPE-DIFF-2 per-function table
+
+Kinds as in `bench/l3/lib/RESHAPE.md` "SHAPE-DIFF-2 per-function tables" (`=`, `E` range obligation, `FIX`,
+`GAP`, `NEW-GAP`, `HOST`). Draft by Codex against `hand` and the generated Rust; only `FIX` and `NEW-GAP` rows are
+carried here, all open (SHAPE-DIFF-3). Checked by hand: the `begin` reply row (`r[..0].to_vec()` in the generated
+body of `turns::begin` drops the reused reply block).
+
+Counts: 49 rows; `=` 1, `E` 4, `FIX` 36, `GAP` 6, `NEW-GAP` 2, `HOST` 0.
+
+- FIX `head_packet`, `tail_packet`, `window_packet` -> root:25,30,35 -> import:162,231,582: the public function turns the clip flag into a `bool` and calls again; merge the body into the public function.
+- FIX `skip_first` -> framing:12: returns an `i64` position in the source where hand returns the rest slice; pass the borrowed rest (no copy either way).
+- FIX `edge_lines` -> framing:24 `edge_next` -> lines:8 `jsonl_next`: a byte LF loop plus `JsonlStep -> Frame` where hand composes `split_inclusive`/`filter_map`; use `find_byte` as `window_next` does.
+- FIX `window_packet` long-line path -> framing:38 `drop_prefix`, 54 `window_next`: branches on `min(rest, 8192)` again and returns three positions; on the long path the end is `offset + 8192`.
+- FIX frame loop -> import:600,607 `read_window`: re-checks that `next` advanced and the 8192 cap on the dropped prefix, which `window_next` already ensures; drop the branches.
+- FIX `parse_line` -> entry:11 -> parse:719: checks a 16 MiB cap in two layers on lines already at most 1 MiB and reclassifies the error spot as `Skip/Defect`; drop the extra cap on the product path.
+- FIX `parse_line` `from_utf8` -> lex:10 `validate_utf8`, 73 `ascii_block`: finds the first error position and skips aligned ASCII blocks; the product only needs valid/invalid.
+- FIX `get_str`, `is_true`, `task_origin` -> entry:47,82,100,117,134: node ids, `-1..-4`, kind checks and `Field` for `Option<&str>`/`bool`; `field` scans all members and takes the last hit; use `plain_str` first where it applies.
+- FIX root field lookup -> entry:145 `root_keys` -> access:151 `fields`: compares every object member with all 13 keys into a stack `[i64; 13]`; hand looks up only the keys each mode needs; at least head and tail can use per-mode key sets.
+- FIX `is_es_ws`, `es_trim` -> text:10,32,63,79: returns two offsets and finds the leading space width again with `next`; use `lo += width`.
+- NEW-GAP `one_line` -> text:150 `char_step`, 176 `one_line`: hand pushes `chars()` scalars, Pruv finds the next boundary and `push_str`s the borrowed span; `out` is moved at the end, no per-char temp string.
+- FIX `clip_len` -> text:218: backs off with `pruv_str_boundary` where hand uses the continuation-byte mask; use the same mask.
+- FIX `is_human_text` -> entry:175, text:131 `eq_at`, 253, 265: own byte compare loop; use `eq_range`.
+- FIX `ws_len`, `skip_ws` -> text:286 `ws_at`, 308 `skip_ws`: may read the 2nd and 3rd byte whatever the lead byte; branch on the lead byte first.
+- FIX `tool_result_after`, `content_hit`, `dropped_user` -> text:386,405,424: position results tested `>= 0`; return a `bool` from `kv`.
+- FIX `human_text` string branch -> entry:256, 187, import:451: head decodes the whole content into owned bytes, then prints at most 120 UTF-16 units; finish classify and summary inside the `plain_str` branch.
+- FIX `human_text` user filter -> entry:270,289, import:379: when the string lookup fails, meta/sidechain/message/content are looked up a second time; classify string/array/missing once.
+- FIX `human_text` array branch -> entry:151 `block_of`, 203 `array_content`: owns every piece, plain ones too, and checks a 1e9 sum cap; keep the first node id and append plain pieces directly.
+- FIX `pick`, `RankedTitle::update` -> entry:338 `title_key`, `ranked`, `title_for_type`: an escaped `type` is compared with the source up to three times; decode once and branch.
+- FIX `RankedTitle::finish` -> import:274,615, text:176: the title is `Vec<u8>`, so the generated Rust runs `from_utf8` on the whole title; keep it as a UTF-8 string buffer.
+- FIX `is_leap`, `mdays` -> time:37,45: checks the 400-year rule first with `i64`; hand starts with the 4-year rule; match the order.
+- FIX `canon` -> time:60 `canonical_at`, 90 `num`: independent position conditions with `(buffer, start)`; make the position branches exclusive as in the hand `match`.
+- FIX `put_digits`, `format_iso` -> time:109,129: shifts the date by 2000 years and divides positive values where hand uses Euclidean div/rem; share one quotient/remainder path.
+- FIX `iso_of_int`, `iso_number` -> time:21,193,242, access:340: accumulates `exact` and value to the token end through `Number` and a max-`i64` sentinel; hand filters dot, exponent and length first. (Hand can overflow `x * 1000` on a very small negative; Pruv checks the lower bound first.)
+- FIX `iso_str`, `iso` -> time:205,227,242, import:291: on a failed 26-byte quoted fast path it decodes into owned bytes; pass the borrowed plain view on the fail path too.
+- FIX `iso_str` 24-byte copy -> time:175 `copy24`: a byte loop in the generated Rust; use one range copy.
+- FIX `head_packet` -> import:162 `read_head`: three empty strings plus three presence flags for `Option<String>`; use `Option`.
+- FIX `tail_packet` -> import:231 `tail_info`: checks the title state and length on every object and at the end; pass the input/decode length facts.
+- FIX `consume` -> import:519,539,368,560: returns `Effect::Done(model_id)/Defect` and then clears and appends the model; pass the model buffer into the consumer.
+- FIX `consume` string answer and blocks -> import:490 `answer_string`, 301 `answer_blocks`: re-checks `next`, parent id and tape size per element; pass the proved document walk facts.
+- NEW-GAP `Collector::new` -> turns:23 `new_collector`: `begun` and `used` are `i64` (hand `usize`) and the generated arithmetic is `checked_add/sub`.
+- FIX `Collector::begin` -> turns:51 `begin`, 38 `refill_text`: the reply becomes `r[..0].to_vec()` in the generated Rust and loses its block; truncate in place in a mutable local and move it.
+- FIX `Collector::tool` -> turns:104: a `tools < 10^15` saturation branch; use a window-size bound on the call count and add directly.
+- FIX `Collector::plan` -> turns:200 `plan`, 169 `stamp_len`: indexes back `min(begun, 200)` drafts with up to four lookups each and keeps `total`; borrow the draft once.
+- FIX turn write -> turns:238 `put_turns`, 180 `put_stamp`, 191 `put24`: indexes a draft repeatedly, reads stamp length and presence apart, adds a `shift` that is 0 in the product; handle each draft and stamp once.
+- FIX `put`, `put_optional`, `edge_packet` -> import:90,118,126, boundary:162: offsets by formula per mode and 0-byte appends for missing fields; tie field append and ref pair together.
+- FIX `window_packet` final assembly -> import:618, boundary:162: title/model/sum caps and empty-field appends only in Pruv; write only present fields.
+- FIX success return -> boundary:129 `check_output`, 24, 35, 56, 84, 98: re-checks mode, refs and flags and walks all turns twice (data checks, not range obligations); prove it at build time and drop the product re-check.
+- FIX failure return -> import:75, 84, boundary:172 `pair`: `pair` zero-fills two words then overwrites; build the two values directly.
