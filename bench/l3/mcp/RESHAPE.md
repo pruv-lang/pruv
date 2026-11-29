@@ -72,6 +72,7 @@ panic path, so the test is explicit; it is never taken on a well-formed tape); `
 | `field(0,"result")`, `field(r,"tools")` | `packet::field` twice, in root.pruv and `perf_root::core_new` | none | = |
 | kind 5 test, `stop > a && stop <= len/6`, `reserve = 2*(span bytes)` | same, at the top of `page` | none | = |
 | `Vec::with_capacity(p0.len()+reserve)` + `extend_from_slice(p0)` | `out = alloc(0,0)`, `arr_reserve(inout out, len(p)+reserve)`, `arr_append(inout out, p, 0, len(p))`, `p = move out` | none | = (was `arr_reserve(inout p, reserve)`: realloc growth of the input kept a second 16 KB page resident, measured) |
+| invalid `tools` array: `extend_from_slice(p0)` then return the copy | return before the copy; `p` is unchanged | none | E2 (SHAPE-DIFF review: `page` updates `p` in place, the hand returns a new `Vec`; same packet bytes) |
 | `while j < stop && seen < 1048576 && objects < 500` | same, plus `0 <= j` | `0 <= j` | E1 |
 | loop head: `cur`, `j = t[6j+3]`, `seen`, kind 6, `objects`, `count >= 500` | same | none | = |
 | name: `decode(.., 201)`, nonempty, `<= 200`, all `is_unit_ok`, else `truncate(at)` | same (`p = truncate(p, at)`, R-6g4-3) | `assert`s | = (P) |
