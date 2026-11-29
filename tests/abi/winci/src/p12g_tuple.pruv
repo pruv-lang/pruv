@@ -1,0 +1,28 @@
+pub struct Row { valid: bool, label: String }
+pub fn keep_arrays(take p: ([i64], [u16])) -> ([i64], [u16]) { return move p; }
+pub fn keep_rows(take p: (Vec<Row>, Vec<bool>)) -> (Vec<Row>, Vec<bool>) { return move p; }
+pub fn read_rows(p: (Vec<Row>, Vec<bool>)) -> i64 { return len(p.0); }
+pub fn read_text(p: (String, i64)) -> i64 { return len(p.0); }
+pub fn keep_text(take p: (String, i64)) -> (String, i64) { return move p; }
+pub fn make_text() -> (String, i64) ! alloc { return (string_from("café"), 17); }
+pub fn read_pair(p: ([u8], Vec<i64>)) -> i64 { return len(p.1); }
+pub fn keep_pair(take p: ([u8], Vec<i64>), ok: bool) -> ([u8], Vec<i64>) requires ok { return move p; }
+pub fn overlap(inout b: [u8], p: ([u8], Vec<i64>)) -> i64 { return read_pair(p); }
+pub fn read_flag(p: (String, bool)) -> bool { return p.1; }
+pub struct Coords { x: i64, y: i64 }
+pub fn inspect(p: (Coords, (i64, bool), String)) -> i64 {
+    if p.1.1 && p.0.x == 31 && p.0.y == -7 && p.1.0 == 23 { return len(p.2); }
+    return -1;
+}
+pub fn make_mixed() -> (Coords, (i64, bool), String) ! alloc {
+    return (Coords { x: -12, y: 44 }, (19, false), string_from("mix"));
+}
+pub fn cross(take p: ([u8], Vec<i64>), other: String) -> i64 { return len(other); }
+pub fn two_rows(take p: (Vec<Row>, Vec<Row>)) -> i64 { return len(p.0); }
+pub struct State { text: String }
+pub fn state_alias(inout s: State, p: (String, i64)) -> i64 { return len(p.0); }
+pub enum Payload { Empty, Text(s: String) }
+pub fn enum_alias(e: Payload, take p: (String, i64)) -> i64 { return len(p.0); }
+pub fn keep_mixed(take p: (Coords, (i64, bool), String)) -> (Coords, (i64, bool), String) {
+    return move p;
+}

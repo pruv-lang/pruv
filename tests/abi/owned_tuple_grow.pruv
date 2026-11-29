@@ -1,0 +1,5 @@
+pub fn grow(take p: ([i64], i64), k: i64) -> i64 ! alloc {
+    let mut a: [i64] = move p.0;
+    arr_push(inout a, 1);
+    return a[k];
+}

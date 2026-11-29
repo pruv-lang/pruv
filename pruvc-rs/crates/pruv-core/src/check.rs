@@ -2846,7 +2846,7 @@ impl Checker {
                     if ft.contains_collection()
                         && !(d.tparams().is_empty() && ((crate::gtype::key_is_owned_field(&f.ty)
                             && !crate::gtype::key_is_nested_collection_field(&f.ty) || nested_field)
-                            || crate::llvmgen::host_enum(&self.tt, d.name()).is_some() && crate::llvmgen::host_vec_struct(&self.tt, &f.ty).is_some()
+                            || (crate::llvmgen::host_enum(&self.tt, d.name()).is_some() || crate::llvmgen::host_tuple(&self.tt, d.name()).is_some()) && crate::llvmgen::host_vec_struct(&self.tt, &f.ty).is_some()
                             || matches!(d, TypeDecl::Struct(_)) && self.state_collection(&ft)
                             || self.vec_scc_edge(d.name(), &ft)))
                     {
@@ -3430,7 +3430,7 @@ impl Checker {
                 !(*i == 0 && self.explicit && p.mode_pos.is_some()
                     && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)))
                     || p.mode_pos.is_none() && (p.ty == "string" || host_vector(&p.ty))
-                    || p.mode_pos.is_none() && crate::llvmgen::host_enum(&self.tt, &p.ty).is_some()
+                    || p.mode_pos.is_none() && (crate::llvmgen::host_enum(&self.tt, &p.ty).is_some() || crate::llvmgen::host_tuple(&self.tt, &p.ty).is_some())
                     || !p.take && p.mode_pos.is_none() && rust_records.contains(&p.ty)
                     || p.mode_pos.is_none() && self.owned_aggregate(&GType::from_key(&p.ty)))
             }).map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str())).collect();
@@ -3440,7 +3440,7 @@ impl Checker {
                 return Err(terr(f.line, f.col, "entry_signature", format!("host entry {} must take inout state {} first", f.name, p.name), ""));
             }
             let ret = GType::from_key(&f.ret);
-            if f.ret != "string" && !host_vector(&f.ret) && !self.is_result_record(&ret) && !self.is_result_enum(&ret) && crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() {
+            if f.ret != "string" && !host_vector(&f.ret) && !self.is_result_record(&ret) && !self.is_result_enum(&ret) && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
                 sig.push(("the result".to_string(), f.ret.as_str()));
             }
             for (what, key) in sig {
@@ -3648,7 +3648,7 @@ impl Checker {
                 return Err(terr(f.line, f.col, "unit_param", format!("parameter {} cannot have type ()", p.name), ""));
             }
             if p.take && !pt.is_array() && !pt.is_collection_owner() && !self.owned_aggregate(&pt)
-                && !(host && crate::llvmgen::host_enum(&self.tt, &p.ty).is_some()) {
+                && !(host && (crate::llvmgen::host_enum(&self.tt, &p.ty).is_some() || crate::llvmgen::host_tuple(&self.tt, &p.ty).is_some())) {
                 return Err(terr(
                     f.line,
                     f.col,
@@ -3750,7 +3750,7 @@ impl Checker {
         let aggregates = self.decls.keys().filter(|n| {
             let ty = GType::from_key(n);
             self.owned_aggregate(&ty) || self.recursive_vec_element(&ty)
-                || host && f.params.iter().any(|p| p.ty == **n) && crate::llvmgen::host_enum(&self.tt,n).is_some()
+                || host && f.params.iter().any(|p| p.ty == **n) && (crate::llvmgen::host_enum(&self.tt,n).is_some() || crate::llvmgen::host_tuple(&self.tt,n).is_some())
         }).cloned().collect();
         // G-DB16-1 / G-R09-4: non-generic user enums and structs, tracked as owned locals so a binder move or a
         // consuming field move can consume them
