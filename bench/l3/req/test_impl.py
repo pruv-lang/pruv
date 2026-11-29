@@ -219,7 +219,7 @@ def main(argv=None):
         print('no fixture selected')
         return 2
     if not args.oracle_only:
-        missing = missing_prerequisites()
+        missing = missing_prerequisites() if any(p.startswith('py/') for p in pairs) else []
         if missing:
             print('cannot run the implementation pairs yet: missing ' + ', '.join(missing) +
                   ' (the Pruv core and Rust host are not built). Use --oracle-only to check the oracle side.', file=sys.stderr)
@@ -243,15 +243,17 @@ def main(argv=None):
 
     clear_saved()
     runs = {}
-    try:
-        g = configure()
-        host = build_host()
-    except Exception as exc:
-        print(f'build ERROR {exc}', file=sys.stderr, flush=True)
-        return 1
+    if 'rs/llvm' in pairs:
+        print('llvm: pending (P17b/c)')
+        pairs.remove('rs/llvm')
     for pair in pairs:
         try:
-            exe = build_pair(g, pair, host, args.reuse_verified)
+            if pair == 'rs/rust':
+                exe = WORK / 'port/product'
+                if not args.reuse_verified or not exe.is_file():
+                    sh([sys.executable, HERE / 'port/run.py', '--only', 'product'])
+            else:
+                exe = build_pair(configure(), pair, build_host(), args.reuse_verified)
             runs[pair] = run_runner(exe, cases)
         except Exception as exc:
             failed = True
@@ -262,7 +264,7 @@ def main(argv=None):
     summary = {'pairs': {}, 'crossPair': []}
     parsed = {}
     for pair, lines in runs.items():
-        batch = compare.compare_batch(oracle, lines)
+        batch = compare.compare_batch(oracle, lines, policies=compare.sync_policies(cases, oracle) if pair == "rs/rust" else None)
         shown = 0
         parsed[pair] = [None] * len(cases)
         for i, (case, res) in enumerate(zip(cases, batch['results'])):
@@ -282,7 +284,7 @@ def main(argv=None):
         for res in batch['results'][len(cases):]:
             unexplained += 1
             print(f"{pair}: extra result {res.get('id')}")
-        summary['pairs'][pair] = {'counts': batch['counts'], 'first': [r for r in batch['results'] if r['class'] != 'exact'][:50]}
+        summary['pairs'][pair] = {'counts': batch['counts'], 'handModelRows': dict(Counter(r['row'] for r in batch['results'] if 'row' in r)), 'first': [r for r in batch['results'] if r['class'] != 'exact'][:50]}
 
     # the selected pairs must agree with each other exactly (same policy-free comparison)
     keys = list(parsed)

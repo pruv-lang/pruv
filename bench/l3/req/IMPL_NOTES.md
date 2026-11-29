@@ -264,3 +264,29 @@ Run from `bench/l3/req` with `PATH="$HOME/.cargo/bin:$PATH"` and `GROK_TS_TRANSP
   picked tag 2, so the copy stayed on disk. `open_fail` tag 4 now refuses through `over_t` with tag 12 (rm first). Budget
   row B06 (R03 step 15, w9 = 999999) reproduced the missing rm before the fix and ends with listener removal, rm, opening
   delete and InputTooLarge after it.
+
+## REQ-PORT-3 scenario host (sync product)
+
+The product is now the sync port: `port/port.pruv` compiled with `--rust-extern` against the scenario host
+`port/scenario.rs` (crate `reqport_host`, built by `port/build_product.py`, linked by `port/product.rs`; `port/run.py
+--only product`). test_impl.py, q.py and q_mutants.py run this product.
+
+- One OS thread per started request (`sources`, `list`, `open`). Each `rq_*` fact is a blocking call: the thread sends
+  `Fact{name,args,awaited}` to the driver and waits on a Mutex/Condvar baton for its reply. Exactly one of the request
+  threads and the driver runs at a time, so the trace order is deterministic. Only the driver touches `leaf.rs`
+  (`effects::Scenario`), which records the oracle trace and builds the observation.
+- 72 fact sites: 60 answer at once (the driver replies in the same turn, the queue does not rotate) and 12 are awaits
+  (`check_folder`, `read`, `load_check`, `copy_stage`, `copy_finish`, ...). An await always ends the driver turn, even if
+  its value is ready, and is resumed from the ready queue, like the TS microtask order.
+- The script step loop is the leaf one (settle / advance / cancel / mutate / quiesce). A case that ends with a request
+  thread still blocked shuts the baton down; the thread unwinds with a private `Stop` payload and leaves no output.
+- G4 (P13, R-6y-8): `rq_copy_grok` takes the Pruv verify callback `timed(true, grok_load_check)` as
+  `&mut dyn FnMut(&str,&str,&str)->i64`. The hand `Result<(), ImportError>` is the i64 status 0 or -code (R-6p-18 has
+  no Result of an enum). A named callback fn with str params does not compile (only `__pruv_body` is emitted, rustc
+  E0425; work/reqport3 NOTES row), so the call site passes a closure literal.
+- Hand-model rows in compare.py (`hand-model` class, projection must equal the actual observation): REQ-X (oracle
+  rerun with neutralized deps), REQ-T (reader timed; and the G4 verify: TS runs `loadCheck` with an already aborted
+  signal and fails the copy, hand / Pruv return Abort without the call), REQ-L (lone UTF-16 units), and the new REQ-M
+  (a `modelFor` dependency returning undefined cannot inhabit String; the model passed to `createImported` reads '').
+- Results with the P13 compiler: test_impl 160 runs, 0 unexplained (exact 150, hand-model 10); q 2000 cases,
+  0 unexplained (exact 1215, hand-model 785); q_mutants M01-M16 killed, M17 not applicable (packet pool probe).

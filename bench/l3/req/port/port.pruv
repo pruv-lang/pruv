@@ -697,9 +697,10 @@ pub fn rq_slot_req(e: i64, account: str) -> String ! alloc
 
 // Open host facts. `rq_read_external` keeps the hand's owned `External` in the host until the next read and returns
 // its turn count or -code; the `rq_ext_*` views read it. `rq_grok_home_for` keeps the hand's `GrokTarget` local
-// (0, or -6 EngineMissing). `rq_copy_grok` is the hand `copy_grok` 610: the host runs `copy_grok_session` with the
-// verify callback `timed(grok_load_check)` (G4: no callback parameter in Pruv) and keeps the copied path for
-// `rq_take_copied`. `rq_take_*` move a host-made String out, like the hand's owned return.
+// (0, or -6 EngineMissing). `rq_copy_grok` is the hand `copy_grok` 610: the host runs `copy_grok_session` and
+// calls the Pruv verify callback `timed(true, grok_load_check)` (G4, R-6y-8) with its home; the
+// `Result<(), ImportError>` of hand and callback is the i64 status 0 or -code (R-6p-18). The host keeps the copied
+// path for `rq_take_copied`. `rq_take_*` move a host-made String out, like the hand's owned return.
 trusted rust fn rq_from_app_action() -> bool ! io
   ensures true
   = "::reqport_host::rq_from_app_action";
@@ -741,9 +742,14 @@ trusted rust fn rq_ext_clipped(k: i64) -> bool ! io
 trusted rust fn rq_grok_home_for(has_acct: bool, acct: str) -> i64 ! io
   ensures result == 0 || result == -6
   = "::reqport_host::rq_grok_home_for";
-trusted rust fn rq_copy_grok(si: i64, folder: str, thread: str) -> i64 ! io
+// hand `grok_load_check(target, home, folder, thread)`: 0, or -code
+trusted rust fn rq_grok_load_check(home: str, folder: str, thread: str) -> i64 ! io
+  ensures -9 <= result && result <= 0
+  = "::reqport_host::rq_grok_load_check";
+trusted rust fn rq_copy_grok(si: i64, folder: str, thread: str, verify: FnMut(str, str, str) -> i64) -> i64 ! io
   ensures -9 <= result && result <= 0
   = "::reqport_host::rq_copy_grok";
+
 trusted rust fn rq_take_copied() -> String ! alloc, io
   ensures true
   = "::reqport_host::rq_take_copied";
@@ -873,7 +879,13 @@ fn open_steps(si: i64, engine: i64, en: str, folder: str, thread: str, same: boo
   if engine == 2 {
     let g: i64 = rq_grok_home_for(has_acct, acct);
     if g < 0 { return g; }
-    let c: i64 = rq_copy_grok(si, folder, thread);
+    let c: i64 = rq_copy_grok(si, folder, thread, |home: str, f: str, t: str| -> i64 {
+      let timer: i64 = rq_timer_start(20000);
+      let mut r: i64 = -8;
+      if !rq_cancelled() { r = rq_grok_load_check(home, f, t); }
+      rq_timer_clear(timer);
+      return r;
+    });
     if c < 0 { return c; }
     copied.path = rq_take_copied();
   }

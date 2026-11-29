@@ -12,13 +12,18 @@ sys.path.insert(0, str(PORT.parents[1] / "supervisor"))
 import common
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--only", choices=["gates", "perf"])
+parser.add_argument("--only", choices=["gates", "perf", "product"])
 parser.add_argument("--rounds", type=int, default=7)
 parser.add_argument("--out", type=Path, default=WORK / "perf_cells.json")
 args = parser.parse_args()
 if args.rounds < 7:
     parser.error("--rounds must be >= 7")
 os.environ.setdefault("PRUVC_RS", "/Users/spica4345/Projects/pruv/pruvc-rs/target/release/pruvc")
+if args.only == 'product':
+    import build_product
+    g, run = common.configure(WORK / 'scenario')
+    build_product.build(g, run, build_product.dependencies(run, g.RUSTC), WORK/'scenario', WORK/'product')
+    sys.exit(0)
 g, run = common.configure(WORK)
 rlib = WORK / "libreqport_host.rlib"
 ext = f"reqport_host={rlib}"
