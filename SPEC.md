@@ -3093,8 +3093,9 @@ read by the checker, the verifier and both backends.
 - R-6p-11 **LLVM owned-buffer ABI v1 (P12f).** The runtime header `pruvc/pruv_owned.h` publishes
   `PRUV_OWNED_ABI_V1` and the matching version symbol. A descriptor holds a data pointer, length and capacity
   in elements. Allocate and free with the same capacity, element size and alignment. Size must be positive
-  and divisible by alignment (a power of two at most 16), or the runtime stops with
-  `pruv: arithmetic error: invalid element layout`. Check all taken descriptors before handoff and before
+  and divisible by alignment (a power of two at most 16), or allocate and check stop with
+  `pruv: arithmetic error: invalid element layout`; free does not diagnose layout, so passing the allocation's
+  valid layout is the caller's precondition. Check all taken descriptors before handoff and before
   `requires`, including under `--trust-callers`: length is nonnegative and at most capacity, capacity is in
   0..=2^40, and the byte size fits i64. Zero capacity requires null data; positive capacity requires non-null
   aligned data. Violations stop with `pruv: invalid representation: <value> (<field> of owned buffer)`
