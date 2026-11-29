@@ -1,0 +1,3 @@
+// spec: R-6p-16 reject
+pub enum E { Text(s: String), Empty }
+pub fn f(inout e: E) -> i64 { return 0; }

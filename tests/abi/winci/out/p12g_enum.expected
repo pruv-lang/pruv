@@ -1,0 +1,2 @@
+read(&sol::make(5)) = 1
+read(&sol::make(6)) = 4

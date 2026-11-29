@@ -107,7 +107,7 @@ def main():
         for stem, caller in (("args_0_1_5", "c_caller"), ("p12d_narrow", "c_caller_p12d"),
                              ("p12e_tuple", "c_caller_p12e"), ("p12g_vec", "c_caller_p12g"),
                              ("p12g_str", "c_caller_p12g_str"), ("p12g_svec", "c_caller_p12g_svec"),
-                             ("p12g_state", "c_caller_p12g_state")):
+                             ("p12g_state", "c_caller_p12g_state"), ("p12g_enum", "c_caller_p12g_enum")):
             if a.skip_c or stem not in stems:
                 continue
             gen_o = work / (stem + "_gen.obj")
@@ -132,6 +132,12 @@ def main():
                         for mode in ("invalid", "lone", "truncated", "second", "requires"):
                             rc, so, se = run([str(exe), mode])
                             reason = {"second": "len of owned buffer", "requires": "requires violated: crate::checked"}.get(mode, "str UTF-8, byte offset")
+                            rows.append((f"{caller}({mode})", "OK" if rc == 101 and not so and reason in se else "FAIL", tail(so, se)))
+                    if stem == "p12g_enum":
+                        for mode, reason in (("tag", "enum"), ("descriptor", "len of owned buffer"),
+                                             ("utf8", "str UTF-8"), ("bool", "bool 0..=1"), ("overlap", "overlaps"),
+                                             ("requires", "requires violated: crate::keep")):
+                            rc, so, se = run([str(exe), mode])
                             rows.append((f"{caller}({mode})", "OK" if rc == 101 and not so and reason in se else "FAIL", tail(so, se)))
                     if stem == "p12g_state":
                         for mode, reason in (("bool", "bool 0..=1"), ("utf8", "str UTF-8"), ("nested", "len of owned buffer"),

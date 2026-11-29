@@ -93,7 +93,7 @@ pub(crate) fn host_state<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructD
     p.mode_pos.and_then(|_| host_record(tt, &p.ty))
 }
 
-fn host_record<'a>(tt: &'a TypeTable, elem: &str) -> Option<&'a StructDecl> {
+pub(crate) fn host_record<'a>(tt: &'a TypeTable, elem: &str) -> Option<&'a StructDecl> {
     let TypeDecl::Struct(s) = tt.decl(elem)? else { return None };
     (s.tparams.is_empty() && !s.fields.is_empty() && s.invariants.is_empty() && s.fields.iter().all(|f|
         !f.borrowed && (matches!(f.ty.as_str(), "bool" | "array_u8" | "string")
@@ -102,6 +102,24 @@ fn host_record<'a>(tt: &'a TypeTable, elem: &str) -> Option<&'a StructDecl> {
 
 pub(crate) fn host_descriptor(tt: &TypeTable, ty: &str) -> bool {
     crate::gtype::key_is_owned_descriptor(ty) || host_vec_struct(tt, ty).is_some()
+}
+
+/// Value-only enums retain their P11 word ABI.
+pub(crate) fn host_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl> {
+    let TypeDecl::Enum(e) = tt.decl(ty)? else { return None };
+    if e.borrowing || !e.tparams.is_empty() { return None; }
+    let mut owned = false;
+    for f in e.variants.iter().flat_map(|v| &v.fields) {
+        if f.borrowed { return None; }
+        if host_descriptor(tt, &f.ty) || f.ty == "array_u8" {
+            owned = true;
+        } else if let Some(s) = host_record(tt, &f.ty) {
+            owned |= s.fields.iter().any(|x| matches!(x.ty.as_str(), "string" | "array_u8"));
+        } else if !matches!(f.ty.as_str(), "i64" | "bool") {
+            return None;
+        }
+    }
+    owned.then_some(e)
 }
 
 fn native_deque(t: &str) -> bool {
@@ -1202,6 +1220,15 @@ pub fn new_tt(prog: &Program) -> TypeTable {
         tt.g9_boxed = meta.boxed.iter().cloned().collect();
     }
     tt.union_words = enum_union_words(&tt, &abi_layout_types(prog, &tt));
+    for (f, mark) in prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns)) {
+        if !mark.host_entry { continue; }
+        for ty in std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)) {
+            if let Some(e) = host_enum(&tt, ty) {
+                let size = crate::abi::enum_size(&tt, e);
+                tt.union_words.insert(ty.clone(), size / 8 - 1);
+            }
+        }
+    }
     tt
 }
 
@@ -1353,8 +1380,8 @@ pub fn has_ext_sig(f: &Function, tt: &TypeTable) -> bool {
 }
 
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
-    (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret)) || f.params.iter().any(|p|
-        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none())
+    (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret) && host_enum(tt, &f.ret).is_none()) || f.params.iter().any(|p|
+        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none())
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -1624,6 +1651,7 @@ pub struct Mod {
     pub g6_bridge: bool,
     pub(crate) track_handoffs: bool,
     record_handoffs: BTreeSet<String>,
+    enum_handoffs: bool,
     /// G9 A3: types whose runtime-contract size / equality helpers are needed
     pub need_size: BTreeSet<String>,
     pub need_eq: BTreeSet<String>,
@@ -1693,6 +1721,7 @@ impl Mod {
             g6_bridge: false,
             track_handoffs: false,
             record_handoffs: BTreeSet::new(),
+            enum_handoffs: false,
             need_size: BTreeSet::new(),
             need_eq: BTreeSet::new(),
             bswap: BTreeSet::new(),
@@ -2425,7 +2454,7 @@ impl<'a> FnGen<'a> {
             // G9 A3: an extended temporary
             return self.drop_agg(v);
         }
-        if self.m.track_handoffs && v.ty.as_deref() == Some(STR) {
+        if self.m.track_handoffs && v.ty.as_deref() == Some(STR) || self.m.enum_handoffs && v.ty.as_deref() == Some("array_u8") {
             self.ins(format!("call void @pruv_handoff_update(ptr {}, ptr null, i64 0)", v.a))?;
         }
         let size = buffer_size(v);
@@ -10316,7 +10345,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         && !crate::emit_common::is_spec_fn(&f.name)
         && !is_coll_fn(f)
         && !host_unsupported_ext(f, tt)
-        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some()))
+        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some()))
         && !has_take_array(f)
         && !f.borrowed_result // A borrowed result never crosses the host boundary
         && (host || (!explicit && !crate::emit_common::has_llvm_unsupported_int_sig(f, tt)))
@@ -10432,7 +10461,7 @@ pub fn gen_llvm_any_ex_g4(
             crate::mono::MonoError::Limit(p) => GenError::Diag(p),
             crate::mono::MonoError::Internal(m) => GenError::Msg(m),
         })?;
-        if let Some(e) = crate::bindings::llvm_param_abi_error(prog, g4) {
+        if let Some(e) = crate::bindings::llvm_param_abi_error(prog, g4).or_else(|| crate::bindings::enum_specialization_error(prog, &plan.program, g4)) {
             return Err(GenError::Diag(e));
         }
         return gen_llvm_with_specializations(&plan.program, verified, trust_callers, budget, target, foreign_checks, &plan.args);
@@ -10582,7 +10611,8 @@ pub fn gen_llvm_with_specializations(
         // P12a: only a host entry or a foreign fn is a host boundary; a module `pub` function is internal
         // An owned Rust entry has no C layout even when a record also contains narrow fields.
         let owned_host = mark.is_some_and(|m| m.host_entry)
-            && (crate::gtype::key_is_collection(&f.ret) || f.params.iter().any(|p|
+            && (std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_enum(tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)), t).is_some())
+                || crate::gtype::key_is_collection(&f.ret) || f.params.iter().any(|p|
                 crate::gtype::key_is_collection(&p.ty)
                     || p.mode_pos.is_some() && !crate::gtype::GType::from_key(&p.ty).is_array()));
         if (public || f.foreign.is_some()) && host && !owned_host && {
@@ -10762,8 +10792,15 @@ fn gen_llvm_body(
         None => Vec::new(),
     };
     m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
+    for p in prog.functions.iter().zip(&hosts).filter(|(_,h)| **h).flat_map(|(f,_)| &f.params).filter(|p| p.take) {
+        if let Some(e) = host_enum(&tt,&p.ty) {
+            m.enum_handoffs = true;
+            m.record_handoffs.extend(e.variants.iter().flat_map(|v| &v.fields)
+                .filter_map(|f| host_vec_struct(&tt,&f.ty)).map(|s| s.name.clone()));
+        }
+    }
     m.track_handoffs = !m.record_handoffs.is_empty() || prog.functions.iter().enumerate().any(|(i, f)|
-        f.params.iter().any(|p| p.take && crate::gtype::key_is_owned_descriptor(&p.ty))
+        f.params.iter().any(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || host_enum(&tt,&p.ty).is_some()))
             && is_host_abi_fn(f, &tt, explicit, hosts.get(i).copied().unwrap_or(false)));
     if let Some(x) = &prog.explicit {
         for (f, mk) in prog.functions.iter().zip(x.fns.iter()) {
@@ -10870,7 +10907,8 @@ fn gen_llvm_body(
     }
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
     let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
-    let has_str = host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
+    let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some()));
+    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
     let mut g6decls = String::new();
@@ -10926,9 +10964,9 @@ fn gen_llvm_body(
             ""
         },
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
-        if host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
+        if enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
-        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some()))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
+        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some()))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",
             if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
             if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),

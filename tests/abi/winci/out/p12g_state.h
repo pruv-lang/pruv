@@ -17,14 +17,6 @@ static inline void pruv_element_State_free_fields(pruv_element_State *p) {
     pruv_owned_free_v1(p->f_bytes.data, p->f_bytes.cap, 1, 1);
     p->f_bytes = (pruv_owned_v1){0};
 }
-static inline void pruv_element_State_free(pruv_owned_v1 v) {
-    pruv_element_State *p = (pruv_element_State *)v.data;
-    for (int64_t i = 0; i < v.len; ++i) {
-        pruv_owned_free_v1(p[i].f_title.data, p[i].f_title.cap, 1, 1);
-        pruv_owned_free_v1(p[i].f_bytes.data, p[i].f_bytes.cap, 1, 1);
-    }
-    pruv_owned_free_v1(v.data, v.cap, 72, 8);
-}
 typedef struct {
     pruv_owned_v1 f_text;
 } pruv_element_Item;

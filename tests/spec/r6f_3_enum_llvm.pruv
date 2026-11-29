@@ -1,3 +1,4 @@
-// spec: R-6f-3 reject
-pub enum Reply { Empty, Ids(ids: Vec<i64>) }
+// spec: R-6f-3 R-6p-16 reject
+pub struct Payload { ids: Vec<i64> }
+pub enum Reply { Empty, Ids(data: Payload) }
 pub fn pick(n: i64) -> Reply { return Reply::Empty; }

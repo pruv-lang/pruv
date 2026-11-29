@@ -1,0 +1,14 @@
+// spec: R-6p-16 accept
+struct Row { title: String }
+enum Batch { Rows(items: Vec<Row>), Empty }
+fn count(batch: Batch) -> i64 {
+    match batch {
+        Batch::Rows(items) => { return len(items); }
+        Batch::Empty => { return 0; }
+    }
+}
+pub fn sample() -> i64 ! alloc {
+    let row: Row = Row { title: string_from("local") };
+    let batch: Batch = Batch::Rows(vec_push::<Row>(vec_new::<Row>(), move row));
+    return count(batch);
+}
