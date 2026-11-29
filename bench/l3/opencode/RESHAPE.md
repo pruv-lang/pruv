@@ -41,7 +41,7 @@ What went:
 | path join | two byte loops into `alloc(n+1)`, `truncate` | `arr_reserve` + `arr_append` + `arr_push(47)` | `format!` / `push_str` | 1 vs 1 |
 | path normalize | `2n + 4` scratch + push/pop helpers, second result buffer | (start, end) pairs of the pieces in one `[i64]` (push / `truncate` pop), one reserved result (4.4b) | `Vec<&str>` + `join("/")` | 1 + 1 vs 1 + 1; row 4.4b-NV |
 | path compare | byte loops in `contained`, `same_key` | `eq_range` on `[u8]` | slice `==`, `starts_with` | 0 vs 0 |
-| `key_eq`, `has_prefix`, `lit_eq` | byte loops on `str` | same | `==`, `starts_with` | row 4.3f-S |
+| `key_eq`, `has_prefix`, `lit_eq` | one `eq_range` on `str` (R-6b-4, SHAPE-DIFF) | same | `==`, `starts_with` | = (4.3f-S closed) |
 | folder key / dirname / spans | `alloc` + `copy_span` | `copy(subview(..))` | `to_owned()` of a slice | 1 vs 1 |
 | dirname of a `str` | `to_bytes` / `to_str` round trip | removed (no caller; 4.4b), `dirname_bytes` stays for `p100` | `rsplit_once('/')` | row 4.3g-K3 (`p100`) |
 | pool append (`cat_bytes`, `append_str`, `pool_*`) | zero-filled `alloc(a+b)` + two loops | one pool grown `inout` (`arr_reserve` + `arr_append`); helpers removed (4.3g rows step) | `extend_from_slice` on one `Vec` | 0 vs 0 |
@@ -65,7 +65,7 @@ What went:
 - 4.3g-SQ (language / host, new): no SQLite or file-system host API. Every open, query, mkdtemp, spawn, stat, read and
   remove is a step packet answered by the host; the hand calls rusqlite and `std::fs` directly.
 - VL (pkgs, open): the turns store is `st` / `sl` / `buf`; `feed` returns 1 to ask for a larger `buf`.
-- 4.3f-S (language): `eq_range` rejects `str`, so `convert::has_prefix`, `path::key_eq` and `sql::lit_eq` keep loops.
+- 4.3f-S: closed in SHAPE-DIFF; `convert::has_prefix`, `path::key_eq` and `sql::lit_eq` are one `eq_range` each (R-6b-4).
 - 4.3d-M (language): `copy(iso.text)` in `entry::iso_bytes` and `copy(at)` in `plan::fit` stay.
 - 4.3f-E (pkgs): `util::elements` builds the id array before the walk.
 

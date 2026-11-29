@@ -111,18 +111,8 @@ fn path_words(l: i64) -> [i64] ! alloc
 fn lit_eq(c: [u8], a: i64, l: i64, lit: str) -> bool
   requires 0 <= a && 0 <= l && l <= len(c) - a
 {
-  if l != len(lit) { return false; }
-  let mut i: i64 = 0;
-  while i < l
-    invariant 0 <= i && i <= l && l == len(lit) && 0 <= a && l <= len(c) - a
-    decreases l - i
-  {
-    let x: i64 = c[a + i];
-    let y: i64 = lit[i];
-    if x != y { return false; }
-    i = i + 1;
-  }
-  return true;
+  // hand `&c[a..a + l] == lit.as_bytes()` (R-6b-4, row 4.3f-S closed)
+  return l == len(lit) && eq_range(c, a, lit, 0, l);
 }
 
 // pragma_table_info result (one column `name`, R rows): 1 when some TEXT cell equals lit, 0 when none, -1 for a malformed payload.

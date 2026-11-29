@@ -159,18 +159,8 @@ pub fn same_key(a: [u8], b: [u8]) -> bool
 fn key_eq(t: [u8], s: i64, l: i64, lit: str) -> bool
   requires 0 <= s && 0 <= l && l <= len(t) - s
 {
-  if l != len(lit) { return false; }
-  let mut i: i64 = 0;
-  while i < l
-    invariant 0 <= i && i <= l && l == len(lit) && 0 <= s && l <= len(t) - s
-    decreases l - i
-  {
-    let x: i64 = t[s + i];
-    let y: i64 = lit[i];
-    if x != y { return false; }
-    i = i + 1;
-  }
-  return true;
+  // hand `&t[s..s + l] == lit.as_bytes()` (R-6b-4, row 4.3f-S closed)
+  return l == len(lit) && eq_range(t, s, lit, 0, l);
 }
 
 // value of the environment pair named `name` ("" when absent; absent and empty are the same for every caller)
