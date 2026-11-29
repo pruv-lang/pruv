@@ -194,23 +194,75 @@ types), so the same tuple named from two modules has one layout.
   classification (SysV register pairs, WinX64 by-reference rule) applies; SysV `zeroext`/`signext` stays limited to
   direct narrow scalars of P12d.
 - Bindings. `--rust-bindings` packs and unpacks the words into the native Rust tuple in the same order; the binding
-  declares the word count as a fixed array length (`[i64; N]`) so a short buffer is a Rust type error.
-- Reading host words. A `bool` word other than 0 or 1 stops with `pruv_panic_repr(word, "bool")` (exit 101) before
-  `requires` and the body, also under `--trust-callers`; integer words are truncated as for P12d struct fields.
+  keeps the words in a local `[i64; N]` array sized by the type and passes its pointer (`*const i64` in,
+  `*mut i64` out), so the word count cannot be wrong from safe Rust.
+- Reading host words. A `bool` word of a tuple (at any depth, also a `bool` field of a struct inside a tuple) other
+  than 0 or 1 stops with `pruv_panic_repr(word, "bool 0..=1")` (exit 101) before `requires` and the body, also under
+  `--trust-callers`; integer words are truncated as for P12d struct fields. `bool` fields of a struct outside any
+  tuple keep the P12d rule (nonzero is `true`).
 - What is lifted. `codegen/tuple_host_unsupported` for value tuples in parameters, results and public struct fields of
   root host entries (and the implicit entries of legacy files). Consts and transparent aliases do not change layout.
-- What stays rejected. A tuple with an owned component (`[u8]`, `[i64]`, `[u16]`, `String`, `Vec<T>`, owned enums)
-  keeps `codegen/tuple_llvm_owned` until P12g; a tuple holding a fixed array, `inout` tuples and tuples in trusted
-  rust/foreign signatures (P12h) keep their current codes. Standalone C bindings and `raw_entries="c"` gain the same
+- What stays rejected. A tuple with an owned component (`[u8]`, `[i64]`, `[u16]`, `String`, `Vec<T>`) keeps
+  `codegen/tuple_llvm_owned` until P12g; a `char`, enum, `Option` or `Result` component is
+  `codegen/tuple_host_unsupported`; a struct or enum component that is not a host type by itself (an owned field or
+  payload) is already `type/entry_signature`; a fixed-array component is `type/fixed_array_position`; an `inout`
+  tuple keeps `codegen/unsupported_type` and a tuple in a trusted rust fn signature `type/foreign_signature` (P12h). Standalone C bindings and `raw_entries="c"` gain the same
   word form only if they already accept structs.
 - Acceptance tests (new SPEC row, verified and `--no-verify`, LLVM through a direct C caller and the generated
   bindings, plus tests/abi/winci for WinX64): a cross-module tuple result `(crate::a::Pair, i64)` read in component
   order; `(i8, u64, bool)` with min/max, negative values and the top bit set; two same-typed components that must not be
   swapped; a nested tuple inside a struct field; a bool word of 2 from C stopping with exit 101 before the body;
-  rejections for `(String, i64)`, `([u8], i64)` and a tuple in a trusted rust fn signature. The existing
-  `p12b_host_tuple*_llvm` reject tests move to owned-component forms.
+  words with bits above the declared width (`((i8, u16), i32)`) read truncated and written extended;
+  rejections for `(String, i64)`, `([u8], i64)`, `(char, i64)` and a tuple in a trusted rust fn signature. The
+  existing `p12b_host_tuple*_llvm` reject tests keep a `char` component (`tuple_host_unsupported`).
 - Cost. O(words) per crossing, O(1) for a fixed-size tuple of scalars; no allocation and no host shim per tuple type.
+
+## P12f LLVM allocator and ownership ABI (design)
+
+P12f fixes the contract that the owned types of P12g use. It removes no user-type rejection: `unsupported_type` and
+`tuple_llvm_owned` still fire after it. Its deliverable is the runtime and wrapper support plus tests that call it from C.
+
+| Item | Contract (ABI version 1, `PRUV_OWNED_ABI_V1`) |
+|---|---|
+| owned buffer descriptor | `{ void *data; int64_t len; int64_t cap; }`, `len`/`cap` in elements; the existing array return rule (`{ data, len }`) stays for `[T]` results and is the `cap == len` case |
+| element layout | each element type has one `(size, align)` pair fixed by the compiler: 1/2/4/8 for integers and `bool` (1 byte in a buffer), 8 for words; a struct element is its LLVM layout, never the host word serialization |
+| canonical empty value | `data == NULL, len == 0, cap == 0`; a host never passes a dangling non-null pointer with `cap == 0`, and Pruv never returns one |
+| allocate / free | one pair per allocator: `pruv_owned_alloc_v1(cap, size, align)` and `pruv_owned_free_v1(data, cap, size, align)`, exported by the runtime; a block is freed by the allocator that made it, with the same `cap`, `size` and `align` (under `PRUV_RUST_ALLOCATOR` both forward to `std::alloc`) |
+| handoff | an input becomes owned by the callee when the wrapper has checked it (after the representation checks, before `requires`); a result becomes owned by the host when the wrapper returns normally, never on a stop |
+
+- Representation checks, before `requires` and the body, also under `--trust-callers`: `0 <= len <= cap`,
+  `cap <= 2^40`, `cap * size` within `int64_t` (out-of-range byte-size arithmetic is a check failure, not a
+  wrap), `data` non-null and `align`-aligned when `cap > 0`, `data == NULL` when `cap == 0`. A failure stops with
+  `pruv_panic_repr(value, "<field> of owned buffer")` (exit 101).
+- Failure after handoff. A taken input is owned by the callee once the checks pass. On a later recoverable failure
+  (a false `requires` under `--no-verify`, an allocation size failure in the body) the callee frees what it owns,
+  including the initialized prefix of a partly built result, before it reports; it does not free inputs that the
+  host still owns (read positions). Process aborts on a real allocator failure keep the V4 rule (no cleanup).
+- G6 handles and native vectors keep the V4 rule: they never cross the C ABI, and the shim allocator and the runtime
+  node allocator are never mixed. P12f adds no new shim.
+- Bindings. `--rust-bindings` gets a `PruvOwned<T>` type that takes over a returned descriptor and frees it with
+  `pruv_owned_free_v1` in `Drop`, and builds an input descriptor from a `Vec<T>` whose allocation came from
+  `pruv_owned_alloc_v1` (a `Vec` from Rust's global allocator is copied once, the cost the caller asks for).
+- Acceptance tests (new SPEC row, tests/abi C caller and winci, `-DPRUV_COUNT_ALLOCS`): allocate and free with the same
+  size and alignment (balance equal); `len > cap`, `cap = 2^40 + 1`, `cap * size` out of range, misaligned and
+  non-null-empty descriptors each stop with exit 101 before the body; a callee that fails after taking an input frees it
+  once; a partly built result is freed on failure and not published; a successful result is freed once by the host.
+- C declarations. `PRUV_OWNED_ABI_V1` is a macro (value 1) in the generated header and a linkable
+  `const int64_t pruv_owned_abi_version` symbol in the runtime, so a host checks the version at link and at load:
+  `void *pruv_owned_alloc_v1(int64_t cap, int64_t size, int64_t align)` returns `NULL` for `cap == 0` and never
+  `NULL` otherwise (an allocator failure aborts); `void pruv_owned_free_v1(void *data, int64_t cap, int64_t size,
+  int64_t align)` is a no-op for `data == NULL, cap == 0`.
+- Several taken inputs. All inputs are checked first; ownership of all of them passes at once after the last check.
+  A check failure on any input stops with every input still owned by the host (the callee frees nothing); after the
+  handoff a failure frees every taken input once.
+- Boundary tests add: negative `len`, `cap > 0` with `data == NULL`, a second taken input failing its check (no
+  free), the canonical empty value and `cap = 2^40` accepted. Until P12g no Pruv type uses the descriptor, so P12f
+  tests call the runtime check/handoff entry points from C directly (a test-only `pruv_owned_check_v1`).
+- Cost. Descriptor checks and handoff O(1); partial cleanup linear in the initialized elements; a descriptor from
+  `pruv_owned_alloc_v1` crosses with 0 bytes copied; a Rust `Vec` from the global allocator is copied once
+  (O(len)) by the bindings.
 
 ## Next bundle
 
-P12e (LLVM value tuples, design above), then P12f (allocator and ownership ABI), P12g (LLVM owned types), then P12h.
+P12f (allocator and ownership ABI, design above), then P12g (LLVM owned types: `String` and scalar `Vec<T>` first,
+then `Vec<struct>` and state, then tuples with owned components), then P12h (trusted rust fn and foreign positions).

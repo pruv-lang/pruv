@@ -1,0 +1,9 @@
+// spec: R-6p-10 accept
+pub struct Rec { p: (i64, bool) }
+pub fn mixed(p: (i8, u64, bool)) -> (i8, u64, bool) { return p; }
+pub fn swap(p: (i64, i64)) -> (i64, i64) { return (p.1, p.0); }
+pub fn sub_pair(p: (i64, i64)) -> i64
+  requires p.0 >= 0 && p.0 <= 100 && p.1 >= 0 && p.1 <= 100
+{ return p.0 - p.1; }
+pub fn record(r: Rec) -> Rec { return r; }
+pub fn nested(p: ((i16, u8), i64)) -> ((i16, u8), i64) { return p; }

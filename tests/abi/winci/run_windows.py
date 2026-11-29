@@ -103,7 +103,8 @@ def main():
             else:
                 rows.append((stem, "FAIL", "stdout differs - " + first_diff(got, want)))
 
-        for stem, caller in (("args_0_1_5", "c_caller"), ("p12d_narrow", "c_caller_p12d")):
+        for stem, caller in (("args_0_1_5", "c_caller"), ("p12d_narrow", "c_caller_p12d"),
+                             ("p12e_tuple", "c_caller_p12e")):
             if a.skip_c or stem not in stems:
                 continue
             gen_o = work / (stem + "_gen.obj")
@@ -122,6 +123,11 @@ def main():
                 else:
                     rc, so, se = run([str(exe)], timeout=120)
                     rows.append((caller, "OK" if rc == 0 else "FAIL", tail(so, se, n=600).replace("\n", " | ")))
+                    if stem == "p12e_tuple":
+                        for entry in ("direct", "nested", "opt"):
+                            rc, so, se = run([str(exe), entry])
+                            ok = rc == 101 and not so and "pruv: invalid representation: 2 (bool 0..=1)" in se
+                            rows.append((f"{caller}({entry})", "OK" if ok else "FAIL", tail(so, se)))
                     if stem == "p12d_narrow":
                         for entry in ("two", "one"):
                             for n in (-1, 2**40 + 1):

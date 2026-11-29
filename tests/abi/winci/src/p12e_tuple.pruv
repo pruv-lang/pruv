@@ -1,0 +1,15 @@
+pub struct Flag { ok: bool }
+pub fn pack(x: i8, y: u8, b: bool) -> (i8, u8, bool) { return (x, y, b); }
+pub fn direct(p: (i64, bool)) -> i64 ! io requires p.0 >= 0 {
+  print(123);
+  if p.1 { return p.0; } return 0;
+}
+pub fn nested(p: (i64, Flag)) -> i64 ! io {
+  print(123);
+  let (n, flag): (i64, Flag) = p;
+  if flag.ok { return n; } return 0;
+}
+pub fn widen(p: ((i8, u16), i32)) -> ((i8, u16), i32) { return p; }
+pub fn opt(p: Option<(i64, bool)>) -> i64 {
+  return match p { Some((n, b)) => if b { n } else { 0 }, None => -1 };
+}

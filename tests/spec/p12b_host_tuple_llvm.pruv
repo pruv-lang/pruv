@@ -1,2 +1,2 @@
 // spec: R-6p-7 reject
-pub fn pair(x: i64) -> (i64, u8) { return (x, 1); }
+pub fn pair(x: i64) -> (i64, char) { return (x, 'a'); }

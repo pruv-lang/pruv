@@ -1,2 +1,2 @@
 // spec: R-6p-7 reject
-pub fn f(x: i64) -> (i64, bool) { return (x, true); }
+pub fn f(x: i64) -> (i64, char) { return (x, 'a'); }

@@ -1,0 +1,5 @@
+{
+  "backend": "llvm",
+  "stage": "type",
+  "code": "foreign_signature"
+}

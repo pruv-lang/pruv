@@ -3001,8 +3001,8 @@ read by the checker, the verifier and both backends.
   in module `a` and `(crate::a::Pair, i64)` elsewhere are one type, and two modules' own `Pair` give two different
   tuples (`type/type_mismatch`). A module constant path inside a constant initializer or a fixed length `[T; N]` stays
   `type/const_expr`. Code: Rust prints module constants under encoded names, uses print aliases expanded, and tuples
-  are native Rust tuples, so a host entry `-> (i64, u8)` is that Rust tuple. On LLVM a host-facing signature with a
-  tuple is `codegen/tuple_host_unsupported` (bundle P12e); internal tuples follow R-6s-5. Tests:
+  are native Rust tuples, so a host entry `-> (i64, u8)` is that Rust tuple. On LLVM a host-facing value tuple
+  follows R-6p-10 (P12e); other host-facing tuples keep the codes listed there; internal tuples follow R-6s-5. Tests:
   [tuple](tests/spec/p12b_tuple_module/root.pruv), [constants](tests/spec/p12b_const_module/root.pruv),
   [aliases](tests/spec/p12b_alias_module/root.pruv), [tuple identity](tests/spec/p12b_tuple_identity/root.pruv),
   [LLVM internal](tests/spec/p12b_internal_llvm/root.pruv), [LLVM host](tests/spec/p12b_host_tuple_llvm.pruv),
@@ -3052,8 +3052,8 @@ read by the checker, the verifier and both backends.
   a G9 extended signature or a `raw_entries="c"` program, and the standalone binding generator of an explicit
   entry (`codegen/small_int_unsupported`); a trusted rust fn signature (`parse`, or `type` for a nested `[u16]`,
   R-6p-3); an owned general `Vec<T>` (`codegen/unsupported_type`); fixed arrays
-  (`type/fixed_array_position`); scalar `inout` (`type/entry_signature`); tuples (`codegen/tuple_host_unsupported`,
-  P12e). Cost: scalars, slice borrows and the result handoff O(1), no input element copied; struct conversion linear
+  (`type/fixed_array_position`); scalar `inout` (`type/entry_signature`); tuples other than the value tuples of
+  R-6p-10. Cost: scalars, slice borrows and the result handoff O(1), no input element copied; struct conversion linear
   in its words; at most one O(output) copy when the shrink reallocates.
   Tests: [accept](tests/spec/r6p_9_narrow.pruv), [legacy entry](tests/spec/r6p_9_legacy.pruv),
   [inout reject](tests/spec/r6p_9_inout.pruv), [owned Vec reject](tests/spec/r6p_9_owned_vec.pruv),
@@ -3061,6 +3061,34 @@ read by the checker, the verifier and both backends.
   [G9 extended reject](tests/spec/r6p_9_reject_ext.pruv), [char reject](tests/must_reject/g2a_scalar_i32.pruv),
   [trusted rust fn reject](tests/spec/r6p_6_host_reject_foreign.pruv), [raw entries reject](tests/must_reject/r6p_9_raw_u8.pruv),
   [C caller, lengths on the one- and two-buffer paths, x86-64 IR of every width](tests/abi/check_narrow_host.py), [WinX64](tests/abi/winci/src/p12d_narrow.pruv).
+
+- R-6p-10 **Value tuples at the LLVM host boundary (P12e).** On the LLVM backend a root host entry (and an implicit
+  entry of a legacy file) may take, return and hold in a public struct field, an `Option`/`Result` payload or an enum
+  variant field a value tuple: a tuple whose components, after alias expansion, are each `i64`, `bool`, `u8 u16 u32 u64
+  usize i8 i16 i32 isize`, a public struct that is a host type by itself (R-6p-9, so all its fields are word-serialized)
+  or a value tuple (tuple types have 2 to 8 components, so there is no unit tuple). Tuple identity is the R-6p-7 rule,
+  so `(crate::a::Pair, i64)` named from two modules has one layout. A tuple crosses in the aggregate word serialization
+  of R-6p-9 structs: components in order, one 64-bit word per scalar (`bool` as 0/1, narrow integers sign- or
+  zero-extended on write and truncated to the declared width on read), struct and tuple components flattened depth
+  first. A parameter is `const int64_t *`; a result is `void` plus a last `int64_t *out`; a tuple is never an LLVM
+  first-class aggregate at the boundary, so no target aggregate rule applies and SysV `zeroext`/`signext` stays on
+  direct narrow scalars only. `--rust-bindings` passes and returns the native Rust tuple in the same order. A `bool`
+  word inside a tuple (at any depth, also a `bool` field of a struct component, read only when its
+  `Option`/`Result`/variant payload is the active one) other than 0 or 1 stops with `pruv: invalid representation:
+  <word> (bool 0..=1)` (exit 101) before `requires` and the body, also under `--trust-callers`; `bool` fields of a
+  struct outside any tuple keep the nonzero-is-`true` rule. Still rejected at an LLVM root host entry (an implicit entry
+  of a legacy file keeps its earlier acceptance and gets only the `bool` rule): a tuple with an owned component (`[u8]`,
+  `[i64]`, `[u16]`, `String`, `Vec<T>`), `codegen/tuple_llvm_owned` (P12g); a tuple with a `char`, enum, `Option` or
+  `Result` component, `codegen/tuple_host_unsupported` (a fixed-array component is already `type/fixed_array_position`,
+  a struct or enum component that is not a host type by itself `type/entry_signature`); an `inout` tuple keeps
+  `codegen/unsupported_type` and a tuple in a trusted rust fn signature keeps `type/foreign_signature` (P12h). Cost:
+  O(words) per crossing, O(1) for a fixed-size tuple; no allocation and no host shim per tuple type.
+  Tests: [accept](tests/spec/r6p_10_tuple.pruv), [modules](tests/spec/r6p_10_tuple_module/root.pruv), [LLVM
+  host](tests/spec/p12b_host_tuple_llvm.pruv), [LLVM object](tests/must_reject/p12b_llvm_tuple.pruv), [C caller, bool
+  words, x86-64 IR](tests/abi/check_tuple_host.py), [WinX64](tests/abi/winci/src/p12e_tuple.pruv),
+  [char](tests/spec/r6p_10_char.pruv), [owned String](tests/spec/r6p_10_owned_string.pruv), [owned
+  bytes](tests/spec/r6p_10_owned_bytes.pruv), [trusted rust fn](tests/spec/r6p_10_foreign.pruv),
+  [Option](tests/spec/r6p_10_option.pruv).
 
 ## 6q. For loops (P4)
 ```
@@ -4544,7 +4572,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `verify/variant_domain` | verify | a `variant_field` lookup not guarded by its variant |
 | `verify/verify_unknown` | verify | the solver gave up on one obligation (see below) |
 | `codegen/foreign_target` | codegen | a program with foreign or file operations sent to native emission without the Rust host build |
-| `codegen/tuple_host_unsupported` | codegen | a tuple in a host-facing signature sent to the LLVM backend (R-6p-7, bundle P12e) |
+| `codegen/tuple_host_unsupported` | codegen | a tuple with a component outside the value set (`char`, enum, `Option`, `Result`) in a host-facing signature sent to the LLVM backend (R-6p-7, R-6p-10) |
 | `codegen/small_int_unsupported` | codegen | an integer type other than `i64`, or `[u16]`, in a host-facing signature sent to the LLVM backend or its Rust bindings (R-6p-6, later P12 bundle) |
 | `codegen/tuple_llvm_owned` | codegen | a tuple with a `String` or owned-collection component LLVM cannot store as a struct field, sent to the LLVM backend (R-6s-3, P12) |
 | `codegen/llvm_emit` | codegen | LLVM could not emit the object file (Rust compiler) |

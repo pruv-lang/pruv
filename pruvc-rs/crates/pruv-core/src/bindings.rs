@@ -356,19 +356,37 @@ fn take_array_abi_error_at(
 
 pub(crate) fn tuple_host_error(prog: &Program, g4: Option<&crate::modules::G4>) -> Option<crate::diagnostic::PruvError> {
     if !prog.types.iter().any(|d| crate::gtype::is_tuple_name(d.name())) { return None; }
-    fn contains(ty: &str, tt: &TypeTable, seen: &mut std::collections::HashSet<String>) -> bool {
-        crate::gtype::dependencies(&GType::from_key(ty)).iter().any(|n|
-            crate::gtype::is_tuple_name(n) || seen.insert(n.clone()) && tt.decl(n)
-                .is_some_and(|d| d.all_fields().iter().any(|f| contains(&f.ty, tt, seen))))
+    fn invalid(ty: &str, tt: &TypeTable, seen: &mut std::collections::HashSet<String>)
+        -> Option<(&'static str, String)> {
+        for name in crate::gtype::dependencies(&GType::from_key(ty)) {
+            if !seen.insert(name.clone()) { continue; }
+            let Some(d) = tt.decl(&name) else { continue; };
+            let tuple = crate::gtype::is_tuple_name(&name);
+            for field in d.all_fields() {
+                if tuple {
+                    let component = GType::from_key(&field.ty);
+                    if component.is_array() || component.is_collection() {
+                        return Some(("tuple_llvm_owned", format!("tuple component {} is owned", crate::gtype::format_type(&component))));
+                    }
+                    if field.ty != "bool" && !crate::intwidth::of(&field.ty).is_some_and(|w| !w.is_char())
+                        && !matches!(tt.decl(&field.ty), Some(TypeDecl::Struct(_))) {
+                        return Some(("tuple_host_unsupported", format!("tuple component {} is not a host value type", crate::gtype::format_type(&component))));
+                    }
+                }
+                if let Some(error) = invalid(&field.ty, tt, seen) { return Some(error); }
+            }
+        }
+        None
     }
     let tt = crate::emit_common::make_type_table(prog);
     for (i, f) in prog.functions.iter().enumerate() {
         if g4.and_then(|g| g.fn_meta.get(i)).is_some_and(|m| m.host_entry)
             || prog.explicit.as_ref().and_then(|g| g.fns.get(i)).is_some_and(|m| m.host_entry) {
             let mut seen = std::collections::HashSet::new();
-            if std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| contains(t, &tt, &mut seen)) {
-                return Some(crate::diagnostic::PruvError::new("codegen", f.line, f.col, "tuple_host_unsupported",
-                    "LLVM host tuple layout requires bundle P12e", "use the Rust backend"));
+            if let Some((code, message)) = std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
+                .find_map(|ty| invalid(ty, &tt, &mut seen)) {
+                return Some(crate::diagnostic::PruvError::new("codegen", f.line, f.col, code,
+                    message, "use the Rust backend"));
             }
         }
     }

@@ -1399,7 +1399,7 @@ must_reject|must_reject/lgaps9_views_subview_len.pruv	2 cases: exit 2	llvm=0b377
 must_reject|must_reject/lgaps9_views_subview_sum.pruv	2 cases: exit 2	llvm=27d244e74916	rust=27d244e74916
 must_reject|must_reject/p12a_inout_u8_entry.pruv	2 cases: exit 2	llvm=9dfab933044e	rust=9dfab933044e
 must_reject|must_reject/p12b_legacy_deferred.pruv	2 cases: exit 2	llvm=a4bddfb0b488	rust=a4bddfb0b488
-must_reject|must_reject/p12b_llvm_tuple.pruv	2 cases: exit 2	llvm=37d44418f7e6	rust=b3099f298c6e
+must_reject|must_reject/p12b_llvm_tuple.pruv	2 cases: exit 2	llvm=d5d0eb0bb0f9	rust=84d7425246f8
 must_reject|must_reject/p1_add_overflow.pruv	2 cases: exit 2	llvm=bbdc5f856ac9	rust=bbdc5f856ac9
 must_reject|must_reject/p1_bit_and.pruv	2 cases: exit 2	llvm=1fca1e362b66	rust=1fca1e362b66
 must_reject|must_reject/p1_cast_in_contract.pruv	2 cases: exit 2	llvm=214330cefe95	rust=214330cefe95
@@ -3113,8 +3113,8 @@ runtime|runtime/p9_rt_match_scrutinee [--no-verify]	2 cases: exit 2	llvm=0a063b6
 runtime|runtime/p9_rt_match_scrutinee [default]	2 cases: exit 2	llvm=aed580d697e8	rust=56e4f30a32a8
 runtime|runtime/p9_rt_match_take [--no-verify]	2 cases: exit 2	llvm=e1aeb78d37cd	rust=5287a3646e01
 runtime|runtime/p9_rt_match_take [default]	2 cases: exit 2	llvm=6703e438c4aa	rust=a3384d89d482
-runtime|runtime/p9_rt_match_tuple_slice [--no-verify]	2 cases: exit 2	llvm=ea8ad0128e80	rust=9076f5b5d86c
-runtime|runtime/p9_rt_match_tuple_slice [default]	2 cases: exit 2	llvm=1071424b300e	rust=35cf4dc75bd5
+runtime|runtime/p9_rt_match_tuple_slice [--no-verify]	2 cases: exit 2	llvm=76550587a3eb	rust=9076f5b5d86c
+runtime|runtime/p9_rt_match_tuple_slice [default]	2 cases: exit 2	llvm=63ea6b5a54aa	rust=35cf4dc75bd5
 runtime|runtime/p9_rt_match_unchecked [default]	2 cases: exit 2	llvm=e5b2c25010a1	rust=9b9b4bbfacb4
 runtime|runtime/p9_rt_match_value [--no-verify]	2 cases: exit 2	llvm=579a7adb49e6	rust=f362b942a3c5
 runtime|runtime/p9_rt_match_value [default]	2 cases: exit 2	llvm=de9dfc1719d7	rust=26395e2a772f

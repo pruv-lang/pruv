@@ -1,0 +1,2 @@
+// spec: R-6p-10 reject
+pub fn read_pair(p: (Option<i64>, i64)) -> i64 { return p.1; }

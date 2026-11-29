@@ -10,9 +10,9 @@ pub struct Words<'a> {
     tt: &'a TypeTable,
     pub lines: Vec<String>,
     pub n: usize,
-    /// G3: (valid i1, raw tag word, type name) of every enum ordinal that must be rejected if invalid
+    /// (valid i1, raw word, diagnostic message) checked before entering the function
     pub checks: Vec<(String, String, String)>,
-    /// caches: storage type text per type key, "is or contains a G3 application" per type key
+    /// caches: storage type text and whether payload activity matters for this type
     stm: HashMap<String, String>,
     hn: HashMap<String, bool>,
 }
@@ -41,13 +41,13 @@ impl<'a> Words<'a> {
         r
     }
 
-    /// Whether ty is, or contains by value, a G3 application (its words follow the G3 rules).
+    /// Whether a G3 application or tuple below this type needs the active-payload flag.
     fn has_new(&mut self, ty: &str) -> bool {
         if let Some(&r) = self.hn.get(ty) {
             return r;
         }
         let tt = self.tt;
-        let r = if is_new_app(ty) {
+        let r = if is_new_app(ty) || crate::gtype::is_tuple_name(ty) {
             true
         } else if !is_user_type(ty) {
             false
@@ -80,7 +80,7 @@ impl<'a> Words<'a> {
         r
     }
 
-    /// Whether any field of the variant is (or contains) a G3 application.
+    /// Whether reading a variant field needs the active-payload flag.
     fn variant_has_new(&mut self, v: &VariantDecl) -> bool {
         for f in &v.fields {
             if self.has_new(&f.ty) {
@@ -112,17 +112,15 @@ impl<'a> Words<'a> {
     }
 
     /// Reads a value of type ty from the words at ptr[off..]; returns the SSA name of type st(ty).
-    /// `act` is None ("true") or an i1 telling whether this legacy value is active: it only matters for a G3
-    /// application reached through legacy structs/enums, whose ordinal check happens only when its whole path is
-    /// active (an inactive one reads zero).
-    pub fn de(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>) -> R<String> {
-        if crate::intwidth::is_narrow(ty) {
-            return self.de_new(ty, ptr, off, act);
+    /// `act` gates representation checks in inactive payloads. `in_tuple` enables strict bool words.
+    pub fn de(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>, in_tuple: bool) -> R<String> {
+        if crate::intwidth::is_narrow(ty) || (in_tuple && ty == "bool") {
+            return self.de_new(ty, ptr, off, act, in_tuple);
         }
         let tt = self.tt;
         if is_new_app(ty) {
             // G3 application (new Option/Result, generated generic instance) and everything below it
-            return self.de_new(ty, ptr, off, act);
+            return self.de_new(ty, ptr, off, act, in_tuple);
         }
         match ty {
             "i64" => return Ok(self.rd(ptr, off)),
@@ -145,8 +143,9 @@ impl<'a> Words<'a> {
         match d {
             TypeDecl::Struct(sd) => {
                 let mut o = off;
+                let in_tuple = in_tuple || crate::gtype::is_tuple_name(ty);
                 for (i, f) in sd.fields.iter().enumerate() {
-                    let x = self.de(&f.ty, ptr, o, act)?;
+                    let x = self.de(&f.ty, ptr, o, act, in_tuple)?;
                     let fs = self.s_of(&f.ty);
                     acc = self.op(format!("insertvalue {} {}, {} {}, {}", tstr, acc, fs, x, i));
                     o += words(tt, &f.ty)?;
@@ -160,7 +159,7 @@ impl<'a> Words<'a> {
                 let mut idx = 1usize;
                 for (k, v) in ed.variants.iter().enumerate() {
                     let mut ak: Option<String> = act.map(|s| s.to_string());
-                    if self.variant_has_new(v) {
+                    if in_tuple || self.variant_has_new(v) {
                         // only then is the activity of this payload observable
                         let mut a = self.op(format!("icmp eq i64 {}, {}", tag, k));
                         if let Some(outer) = act {
@@ -169,7 +168,7 @@ impl<'a> Words<'a> {
                         ak = Some(a);
                     }
                     for f in &v.fields {
-                        let x = self.de(&f.ty, ptr, o, ak.as_deref())?;
+                        let x = self.de(&f.ty, ptr, o, ak.as_deref(), in_tuple)?;
                         let fs = self.s_of(&f.ty);
                         acc = self.op(format!("insertvalue {} {}, {} {}, {}", tstr, acc, fs, x, idx));
                         o += words(tt, &f.ty)?;
@@ -185,9 +184,9 @@ impl<'a> Words<'a> {
     /// whether this value is semantically active: inactive words are read as zero, bool/tag words normalize by
     /// nonzero-to-true, and the ordinal of every active nominal enum must be < the variant count (recorded in
     /// `checks`; the wrapper rejects before requires/body).
-    pub fn de_new(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>) -> R<String> {
+    pub fn de_new(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>, in_tuple: bool) -> R<String> {
         if crate::intwidth::is_narrow(ty) {
-            let word = self.de_new("i64", ptr, off, act)?;
+            let word = self.de_new("i64", ptr, off, act, in_tuple)?;
             let t = lty(ty);
             return Ok(if t == "i64" { word } else { self.op(format!("trunc i64 {} to {}", word, t)) });
         }
@@ -206,6 +205,14 @@ impl<'a> Words<'a> {
         }
         if ty == "bool" {
             let w = self.rd(ptr, off);
+            if in_tuple {
+                let checked = match act {
+                    Some(a) => self.op(format!("select i1 {}, i64 {}, i64 0", a, w)),
+                    None => w.clone(),
+                };
+                let ok = self.op(format!("icmp ule i64 {}, 1", checked));
+                self.checks.push((ok, w.clone(), "bool 0..=1".to_string()));
+            }
             let c = self.op(format!("icmp ne i64 {}, 0", w));
             return Ok(match act {
                 Some(a) => self.op(format!("and i1 {}, {}", a, c)),
@@ -220,7 +227,7 @@ impl<'a> Words<'a> {
             if let Some(a) = act {
                 t = self.op(format!("and i1 {}, {}", a, t));
             }
-            let xv = self.de_new(&x, ptr, off + 1, Some(&t))?;
+            let xv = self.de_new(&x, ptr, off + 1, Some(&t), in_tuple)?;
             let mut acc = self.op(format!("insertvalue {} zeroinitializer, i1 {}, 0", tstr, t));
             let xs = self.s_of(&x);
             acc = self.op(format!("insertvalue {} {}, {} {}, 1", tstr, acc, xs, xv));
@@ -238,7 +245,7 @@ impl<'a> Words<'a> {
                 if let Some(a) = act {
                     ea = self.op(format!("and i1 {}, {}", a, ea));
                 }
-                let e = self.de_new(et, ptr, off + 1 + words(tt, &x)?, Some(&ea))?;
+                let e = self.de_new(et, ptr, off + 1 + words(tt, &x)?, Some(&ea), in_tuple)?;
                 let es = self.s_of(et);
                 acc = self.op(format!("insertvalue {} {}, {} {}, 2", tstr, acc, es, e));
             }
@@ -265,8 +272,9 @@ impl<'a> Words<'a> {
         match d {
             TypeDecl::Struct(sd) => {
                 let mut o = off;
+                let in_tuple = in_tuple || crate::gtype::is_tuple_name(ty);
                 for (i, f) in sd.fields.iter().enumerate() {
-                    let x = self.de_new(&f.ty, ptr, o, act)?;
+                    let x = self.de_new(&f.ty, ptr, o, act, in_tuple)?;
                     let fs = self.s_of(&f.ty);
                     acc = self.op(format!("insertvalue {} {}, {} {}, {}", tstr, acc, fs, x, i));
                     o += words(tt, &f.ty)?;
@@ -281,7 +289,7 @@ impl<'a> Words<'a> {
                     ok = self.op(format!("or i1 {}, {}", na, ok));
                 }
                 // G4: source-qualified type identity in explicit mode (Python `getattr(d, "disp", ty.name)`)
-                self.checks.push((ok, w.clone(), crate::emit_common::type_disp(ty)));
+                self.checks.push((ok, w.clone(), format!("enum {}", crate::emit_common::type_disp(ty))));
                 let tag = match act {
                     Some(a) if on => self.op(format!("select i1 {}, i64 {}, i64 0", a, w)),
                     _ => w.clone(),
@@ -299,7 +307,7 @@ impl<'a> Words<'a> {
                         ak = Some(a);
                     }
                     for f in &v.fields {
-                        let x = self.de_new(&f.ty, ptr, o, ak.as_deref())?;
+                        let x = self.de_new(&f.ty, ptr, o, ak.as_deref(), in_tuple)?;
                         let fs = self.s_of(&f.ty);
                         acc = self.op(format!("insertvalue {} {}, {} {}, {}", tstr, acc, fs, x, idx));
                         o += words(tt, &f.ty)?;
@@ -555,7 +563,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             }
         } else if is_agg(&p.ty) {
             ext.push(format!("ptr %a.{}", q));
-            let x = w.de(&p.ty, &format!("%a.{}", q), 0, None)?;
+            let x = w.de(&p.ty, &format!("%a.{}", q), 0, None, false)?;
             args.push(format!("{} {}", lty(&p.ty), x));
             pre.extend(w.lines.drain(..));
         } else if let Some(width) = crate::intwidth::of(&p.ty) {
@@ -680,9 +688,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     }
     body.extend(overlap);
     body.extend(pre.iter().map(|x| format!("  {}", x)));
-    for (k, (okv, wv, tname)) in w.checks.iter().enumerate() {
-        // G3: an invalid nominal enum ordinal is rejected here, before the entry (requires) and the body run
-        let msg = m.string(&format!("enum {}", tname));
+    for (k, (okv, wv, message)) in w.checks.iter().enumerate() {
+        // Reject invalid host words before requires and the body.
+        let msg = m.string(message);
         m.uses_repr = true;
         body.push(format!("  br i1 {}, label %enum.ok{}, label %enum.bad{}", okv, k, k));
         body.push(format!("enum.bad{}:", k));
