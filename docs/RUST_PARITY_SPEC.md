@@ -329,7 +329,7 @@ place, so this is a code-size item, not a copy); host records on LLVM (needs a l
 {data, len} order; audit B repro passed on both backends).
 
 Gap rows from REQ-PORT-2 (bench/l3/req, hand bench/l3/req/hand/req.rs) and SHAPE-DIFF-2 (per-function shape tables),
-added in P13 step 0. Each row: hand line, missing feature, bundle that should take it.
+added in P13 step 0, plus SHAPE-DIFF-3 new rows (SD3-7..13; its rows 1-6 are SD2-1..6). Each row: hand line, missing feature, bundle that should take it.
 
 | Row | Hand line | Missing feature | Bundle |
 |---|---|---|---|
@@ -342,6 +342,13 @@ added in P13 step 0. Each row: hand line, missing feature, bundle that should ta
 | SD2-4 | opencode/hand/opencode.rs 264 `civil` | `pruv_div` needs a non-negative dividend; hand uses Euclidean division on negatives (Pruv shifts the date by 2000 years) | decide (Euclidean `div_euclid`/`rem_euclid` builtins, small; P10 or a std bundle) |
 | SD2-5 | opencode/hand/opencode.rs 277 `format_iso`, 283 `format_ext` | hand uses `format!`; Pruv writes by index/push | P17 (typed formatting builder) |
 | SD2-6 | opencode/hand/opencode.rs 900 `finish(c: Collector)` | `take` of a plain struct parameter is rejected (`take is only for array, collection or aggregate parameters`); kept as `finish(inout c)` draining into an owned vector | P10 (owned-struct `take` parameter, with P6-8 per-type struct ownership) |
+| SD3-7 | budget M12-11 (depends on M12-07) | the lane-wide `[u16]` key form needs `HashMap<[u16], i64>`: `parse/small_int_unsupported` "[: non-i64 integer and [u16] type arguments require P11" (`[u16]` parameters and views compile) | P11 (`[u16]` type arguments) |
+| SD3-8 | codex `finish` prompt/reply replay (4.3f-F remainder) | hand keeps owned strings and the clipped flag per turn; the lane keeps offsets in `ht: [i64]` and a held byte arena `hb` across pages with no contract for offset bounds or UTF-8 validity; dropping the re-check gives `index_oob` (`held_prompt`) and `utf8_invalid` (`held_text`) | decide (a typed held-turn record across pages, P12, or a contract on the arena; not a workaround) |
+| SD3-9 | jstr J1 `units` iterator | hand keeps a pending low surrogate `Option<u16>` and yields `Option<u16>`; both rejected: `parse/small_int_unsupported` "u16: ... require P11" (a borrowed cursor struct compiles; free decode helpers stay) | P11 (`u16` type arguments) |
+| SD3-10 | access A3 non-ASCII key | hand compares against `text.encode_utf16()` without a buffer; Pruv has no UTF-16 encoder iterator (`type/unknown_fn` "encode_utf16"), builds one `[u16]` key buffer | P15 (iterators; `encode_utf16` with `chars()`) |
+| SD3-11 | time Qwen `format_iso`/`put_digits` | the Grok caller assigns the shared function's result to `[u8]`: `type/fixed_array_operation` "a fixed-length array [u8; 24] is lent as [u8] only as a read argument of a Pruv function call" | P10 (lending a fixed array as `[u8]` beyond read arguments) |
+| SD3-12 | time shared `Iso` return type | `copy_range` into `[u8; 24]` gives `type/type_mismatch` "expected [i64], [u8] or [u16], found [u8; 24]"; `String` in the enum gives `type/foreign_owned_type` "String cannot be a type argument" | P10 (fixed array `copy_range`) and P11 (owned `String` type arguments) |
+| SD3-13 | OpenCode feed/export `Result<Option<String>,()>` | same `type/foreign_owned_type`; `str` gives `type/type_argument` "str is not a valid type argument" | P11 (owned `String` type arguments) |
 
 ## 10. P13 closures (design, 2026-11-30)
 

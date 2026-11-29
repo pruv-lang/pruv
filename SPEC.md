@@ -4748,7 +4748,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/closure_capture` | type | a closure capture is not allowed: a trusted fn callback with captures, or a capture without a declared type (R-6y-2, R-6y-8) |
 | `type/closure_kind` | type | a closure of a kind the parameter does not accept, or a callback whose signature differs (R-6y-2, R-6y-8) |
 | `type/closure_once` | type | an `FnOnce` parameter called more than once on a path (R-6y-6) |
-| `type/closure_param` | type | a `take` closure literal parameter, or an `inout`/`take` parameter of closure-kind type (R-6y-1) |
+| `type/closure_param` | type | a `take` closure literal parameter, a `take` parameter in a closure kind (`Fn(take T)`), or an `inout`/`take` parameter of closure-kind type (R-6y-1) |
 | `type/closure_position` | type | a closure-kind type or closure literal where it could escape, or a closure parameter used other than by a call (R-6y-3) |
 | `type/call_in_contract` | type | a contract calls a function that cannot be expanded there |
 | `type/contract_only` | type | a contract-only operation (`==>`, collection indexing, ...) used in code |
@@ -4789,7 +4789,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/impl_type` | type | an impl block of a name that is not a struct or enum of the program, or whose type parameter count differs from the type's (R-6x-1) |
 | `type/immutable` | type | an assignment to a binding that is not mutable |
 | `type/immutable_string` | type | a byte store into a `str` |
-| `type/inout_alias` | type | an `inout` argument also used elsewhere in the same call |
+| `type/inout_alias` | type | an `inout` argument also used elsewhere in the same call, or a shared capture moved by another argument of the same call (R-6y-4) |
 | `type/inout_argument` | type | an `inout` marker where the parameter is not `inout` |
 | `type/inout_context` | type | an `inout` call in a position forbidden by section 6g or by a builtin's statement-only rule |
 | `type/inout_type` | type | an `inout` parameter of a type that cannot be `inout` |
