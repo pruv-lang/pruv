@@ -308,6 +308,18 @@ contracts on narrow integers are evaluated as `i128`, as for host entries (P12a)
   freed twice (rc 133); the overlap check between arguments gains the take-take pair (`overlapping argument storage`,
   exit 101, nothing freed).
 
+### P12h follow-up (test gaps, no known wrong result)
+
+The bundle audit was cut short; the spec branch finished, the codegen branch confirmed narrow-int contracts, `[u16]`,
+zero-copy results with the allocator marker and the take-take overlap check before it stopped. Left:
+
+- Tests: a false `ensures` that fails only in `--foreign-checks all`; a returned length of exactly 2^40 and above it
+  (`invalid representation`), and spare capacity above 2^40 (one shrink); tuples with enum/`Option`/`Result`
+  components as parameter and result; a rejected tuple result; an `extern` declaration; `wrapping_*` calls; more
+  WinX64 cells (all widths, nested tuple argument, `[u16]` empty and `0xD800`).
+- Review: the codegen check of removed parse/type rejections (any wrong accepted program reaching codegen) and the
+  word order of tuple ser/de between llvmgen and the shim.
+
 ## Next bundle
 
 REQ-SNAP.
