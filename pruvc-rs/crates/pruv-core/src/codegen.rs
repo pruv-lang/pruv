@@ -2089,14 +2089,8 @@ impl<'a> Gen<'a> {
             if let TypeDecl::Struct(s) = d {
                 if crate::gtype::is_tuple_name(&s.name) {
                     // P6: the mirror of a tuple is the tuple of the component mirrors
-                    let mut inits: Vec<String> = Vec::new();
-                    for f in &s.fields {
-                        inits.push(try_conv(&f.ty, &format!("v.{}", f.name))?);
-                    }
                     out.push(attrs.to_string());
-                    out.push("#[inline]".to_string());
-                    out.push(format!("fn pruv_to_c__{}(v: {}) -> {} {{ ({}) }}",
-                        s.name, rty(&s.name, false), try_cty(&s.name)?, inits.join(", ")));
+                    out.push(tuple_contract_converter(s)?);
                     continue;
                 }
             }
@@ -6620,6 +6614,15 @@ pruv_hi <= (pruv_b.len() as i128) && \
             other => Err(format!("codegen: contract-only expression in code: {:?}", other)),
         }
     }
+}
+
+pub(crate) fn tuple_contract_converter(s: &StructDecl) -> R<String> {
+    let mut fields = Vec::new();
+    for f in &s.fields {
+        fields.push(try_conv(&f.ty, &format!("v.{}", f.name))?);
+    }
+    Ok(format!("#[inline]\nfn pruv_to_c__{}(v: {}) -> {} {{ ({}) }}",
+        s.name, rty(&s.name, false), try_cty(&s.name)?, fields.join(", ")))
 }
 
 /// G6 A3 (foreign_shim.py build_shim): the A2 boundary helpers of a concrete G6 program, discovered by generating every

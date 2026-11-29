@@ -1,0 +1,110 @@
+trusted rust fn rust_min_u8(a: u8, b: u8) -> u8
+  ensures result <= a && result <= b
+  = "::std::cmp::min";
+pub fn min_u8(a: u8, b: u8) -> u8 { return rust_min_u8(a, b); }
+
+trusted rust fn rust_max_u8(a: u8, b: u8) -> u8
+  ensures result >= a && result >= b
+  = "::std::cmp::max";
+pub fn max_u8(a: u8, b: u8) -> u8 { return rust_max_u8(a, b); }
+
+trusted rust fn rust_min_u16(a: u16, b: u16) -> u16
+  ensures result <= a && result <= b
+  = "::std::cmp::min";
+pub fn min_u16(a: u16, b: u16) -> u16 { return rust_min_u16(a, b); }
+
+trusted rust fn rust_max_u16(a: u16, b: u16) -> u16
+  ensures result >= a && result >= b
+  = "::std::cmp::max";
+pub fn max_u16(a: u16, b: u16) -> u16 { return rust_max_u16(a, b); }
+
+trusted rust fn rust_min_u32(a: u32, b: u32) -> u32
+  ensures result <= a && result <= b
+  = "::std::cmp::min";
+pub fn min_u32(a: u32, b: u32) -> u32 { return rust_min_u32(a, b); }
+
+trusted rust fn rust_max_u32(a: u32, b: u32) -> u32
+  ensures result >= a && result >= b
+  = "::std::cmp::max";
+pub fn max_u32(a: u32, b: u32) -> u32 { return rust_max_u32(a, b); }
+
+trusted rust fn rust_min_u64(a: u64, b: u64) -> u64
+  ensures result <= a && result <= b
+  = "::std::cmp::min";
+pub fn min_u64(a: u64, b: u64) -> u64 { return rust_min_u64(a, b); }
+
+trusted rust fn rust_max_u64(a: u64, b: u64) -> u64
+  ensures result >= a && result >= b
+  = "::std::cmp::max";
+pub fn max_u64(a: u64, b: u64) -> u64 { return rust_max_u64(a, b); }
+
+trusted rust fn rust_min_usize(a: usize, b: usize) -> usize
+  ensures result <= a && result <= b
+  = "::std::cmp::min";
+pub fn min_usize(a: usize, b: usize) -> usize { return rust_min_usize(a, b); }
+
+trusted rust fn rust_max_usize(a: usize, b: usize) -> usize
+  ensures result >= a && result >= b
+  = "::std::cmp::max";
+pub fn max_usize(a: usize, b: usize) -> usize { return rust_max_usize(a, b); }
+
+trusted rust fn rust_min_i8(a: i8, b: i8) -> i8
+  ensures result <= a && result <= b
+  = "::std::cmp::min";
+pub fn min_i8(a: i8, b: i8) -> i8 { return rust_min_i8(a, b); }
+
+trusted rust fn rust_max_i8(a: i8, b: i8) -> i8
+  ensures result >= a && result >= b
+  = "::std::cmp::max";
+pub fn max_i8(a: i8, b: i8) -> i8 { return rust_max_i8(a, b); }
+
+trusted rust fn rust_min_i16(a: i16, b: i16) -> i16
+  ensures result <= a && result <= b
+  = "::std::cmp::min";
+pub fn min_i16(a: i16, b: i16) -> i16 { return rust_min_i16(a, b); }
+
+trusted rust fn rust_max_i16(a: i16, b: i16) -> i16
+  ensures result >= a && result >= b
+  = "::std::cmp::max";
+pub fn max_i16(a: i16, b: i16) -> i16 { return rust_max_i16(a, b); }
+
+trusted rust fn rust_min_i32(a: i32, b: i32) -> i32
+  ensures result <= a && result <= b
+  = "::std::cmp::min";
+pub fn min_i32(a: i32, b: i32) -> i32 { return rust_min_i32(a, b); }
+
+trusted rust fn rust_max_i32(a: i32, b: i32) -> i32
+  ensures result >= a && result >= b
+  = "::std::cmp::max";
+pub fn max_i32(a: i32, b: i32) -> i32 { return rust_max_i32(a, b); }
+
+trusted rust fn rust_min_isize(a: isize, b: isize) -> isize
+  ensures result <= a && result <= b
+  = "::std::cmp::min";
+pub fn min_isize(a: isize, b: isize) -> isize { return rust_min_isize(a, b); }
+
+trusted rust fn rust_max_isize(a: isize, b: isize) -> isize
+  ensures result >= a && result >= b
+  = "::std::cmp::max";
+pub fn max_isize(a: isize, b: isize) -> isize { return rust_max_isize(a, b); }
+
+trusted rust fn add(a: u8, b: u8) -> (u8, bool)
+  ensures true = "::std::primitive::u8::overflowing_add";
+pub fn add_pair(a: u8, b: u8) -> (u8, bool) { return add(a, b); }
+
+trusted rust fn sub(a: i32, b: i32) -> (i32, bool)
+  ensures true = "::std::primitive::i32::overflowing_sub";
+pub fn sub_pair(a: i32, b: i32) -> (i32, bool) { return sub(a, b); }
+
+trusted rust fn flip(x: ((u16, u16), bool)) -> ((u16, u16), bool)
+  ensures result.0.0 == x.0.1 && result.0.1 == x.0.0
+  ensures result.1 != x.1 = "::p12h_adapter::flip";
+pub fn flip_pair(x: ((u16, u16), bool)) -> ((u16, u16), bool) { return flip(x); }
+
+trusted rust fn first_unit(s: [u16]) -> u16
+  ensures true = "::p12h_adapter::first_unit";
+pub fn first(s: [u16]) -> u16 { return first_unit(s); }
+
+trusted rust fn left(pair: (u16, u16)) -> u16
+  ensures true = "::p12h_adapter::left";
+pub fn left_of(pair: (u16, u16)) -> u16 { return left(pair); }

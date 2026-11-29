@@ -28,7 +28,7 @@ a UTF-8 check followed by one copy reads each byte twice and is still O(n)).
 | P12e: LLVM value tuples | P12b tuples on the existing aggregate word serialization, in component order. Consts and transparent aliases do not change layout. LLVM value part of P6-2. | Lift the value-tuple boundary rejection; keep `codegen/tuple_llvm_owned` for owned components. | Cross-module tuple results read through C bindings (order, sign, same-typed fields); `String` components still rejected. Linear in ABI words, O(1) for fixed size. |
 | P12f: LLVM allocator and ownership ABI | Versioned owned-buffer contract (LB3/V4): per-element `data,len,cap`, element layout, canonical empty value, per-allocator create/free, handoff point. Keeps the array ABI and G6 handle free rules. | No user-type rejection is removed here; `unsupported_type` and `tuple_llvm_owned` still fire. | Free with the same allocator, size and alignment; `0 <= len <= cap`, `cap <= 2^40` and out-of-range byte-size arithmetic checked before handoff; callee cleans up after handoff on recoverable failure; result ownership published only on success. Descriptor check/handoff O(1), partial cleanup linear in initialized elements. |
 | P12g: LLVM owned types | On P12f: (1) `String`, scalar `Vec<T>`, integer/bool Vec `for`; (2) `Vec<struct>`, state, owned enums; (3) tuples with owned components. P4-5, P6-3, owned part of P6-2, ABI/V4, D83. | Remove `unsupported_type`/`tuple_llvm_owned` per type only. P4-2 non-scalar loop binders stay `type/for_iterable`. | Empty/multi-element Vec, loop sum and order, `String` tuples, struct with `[u8]` field, owned enum payload, mid-way failure with single free. Same-layout handoff O(1); UTF-8 check, nested layout change and drop O(n) in total data. |
-| P12h: remaining boundary positions | Leftovers of P2-4/P3-5: narrow enum payloads (with P11), narrow ints and `[u16]` in trusted rust fn signatures, value tuples in foreign signatures (foreign part of P6-2). | Lift `small_int_unsupported`/`foreign_signature` only where implemented. P11 payloads, `char` validity and a separate `extern` syntax (`extern` is reserved) are not part of this row. | Both call directions: width min/max, returned length and foreign check mode, rejection of unsupported declarations. Direct values/borrows O(1), aggregate/return representation checks at most O(n). |
+| P12h: remaining boundary positions (done, R-6p-18) | Leftovers of P2-4/P3-5: narrow enum payloads (with P11), narrow ints and `[u16]` in trusted rust fn signatures, value tuples in foreign signatures (foreign part of P6-2). | Lift `small_int_unsupported`/`foreign_signature` only where implemented. P11 payloads, `char` validity and a separate `extern` syntax (`extern` is reserved) are not part of this row. | Both call directions: width min/max, returned length and foreign check mode, rejection of unsupported declarations. Direct values/borrows O(1), aggregate/return representation checks at most O(n). |
 
 ## P12a Rust API
 
@@ -205,7 +205,7 @@ types), so the same tuple named from two modules has one layout.
 - What stays rejected. An owned tuple outside R-6p-17 keeps `codegen/tuple_llvm_owned`; a `char`, enum, `Option` or `Result` component is
   `codegen/tuple_host_unsupported`; a struct or enum component that is not a host type by itself (an owned field or
   payload) is already `type/entry_signature`; a fixed-array component is `type/fixed_array_position`; an `inout`
-  tuple keeps `codegen/unsupported_type` and a tuple in a trusted rust fn signature `type/foreign_signature` (P12h). Standalone C bindings and `raw_entries="c"` gain the same
+  tuple keeps `codegen/unsupported_type` and R-6p-18 covers trusted value tuples. Standalone C bindings and `raw_entries="c"` gain the same
   word form only if they already accept structs.
 - Acceptance tests (new SPEC row, verified and `--no-verify`, LLVM through a direct C caller and the generated
   bindings, plus tests/abi/winci for WinX64): a cross-module tuple result `(crate::a::Pair, i64)` read in component
@@ -277,13 +277,57 @@ shim; G6 handles and native vectors still never cross the C ABI.
 | P12g-2a: `Vec<struct>` (done, R-6p-14) | read, take, result | native struct layout with inline owned descriptors | `PruvOwned<pruv_elements::S>` | flat public records without invariants | C and Rust callers, nested validation, prefix cleanup |
 | P12g-2b: state (done, R-6p-15) | first inout public flat record | pointer to native state | `&mut pruv_elements::State` | no effective invariant or nested vectors | field replacement, overlap and cleanup |
 | P12g-2c: owned enums (done, R-6p-16) | read, take and result | int64 tag and native payload union with inline descriptors | borrowed or owned repr(C, i64) enum | flat records and eligible vectors; P11 scalar limits | per-variant C/Rust round trips, active payload checks, overlap and handoff cleanup |
-| P12g-3: tuples with owned components (done, R-6p-17) | read, take and result with `String`, `[u8]`, `[i64]`, `[u16]` and eligible `Vec<T>` components | the value words of R-6p-10 with each owned component replaced by its descriptor, in component order | native Rust tuple with `PruvOwned<T>` components | lift `tuple_llvm_owned` for these components; `char`/enum/`Option`/`Result` components keep `tuple_host_unsupported`, trusted rust fn tuples stay P12h | `(String, i64)` and `([u8], Vec<i64>)` round trip, a check failure in the second owned component frees nothing, a failure after the handoff frees every owned component once |
+| P12g-3: tuples with owned components (done, R-6p-17) | read, take and result with `String`, `[u8]`, `[i64]`, `[u16]` and eligible `Vec<T>` components | the value words of R-6p-10 with each owned component replaced by its descriptor, in component order | native Rust tuple with `PruvOwned<T>` components | lift `tuple_llvm_owned` for these components; `char`/enum/`Option`/`Result` components keep `tuple_host_unsupported`, trusted value tuples follow R-6p-18 | `(String, i64)` and `([u8], Vec<i64>)` round trip, a check failure in the second owned component frees nothing, a failure after the handoff frees every owned component once |
 
 - Order inside a wrapper: descriptor checks of every input (O(1) each), element representation checks (`bool` 0/1, UTF-8:
   O(n) in the data), then inout overlap checks, then the handoff, then `requires`, then the body.
 - Cost. Same-layout handoff O(1); UTF-8 and `bool` checks, a nested layout change and the drop are O(n) in the total
   data; a host value that already came from `pruv_owned_alloc_v1` crosses with 0 bytes copied.
 
+## P12h trusted rust fn positions (R-6p-18)
+
+P12h opens the remaining positions of the opposite call direction: Pruv calls a `trusted rust fn` (arguments flow
+Pruv -> Rust, the result flows Rust -> Pruv). On the Rust backend the generated helper `fn NAME(..)` calls the Rust path
+directly; on the LLVM backend Pruv calls the shim adapter `pruv_g6_v1_NAME` (an `extern "C"` function in the generated
+Rust bindings) which calls the same helper. The helper keeps the contract checks of `--foreign-checks` (R-6d-2): with
+`requires` (default) and `all` the `requires` are checked before the Rust call, with `all` the `ensures` after it;
+contracts on narrow integers are evaluated as `i128`, as for host entries (P12a). No new host shim per type.
+
+| Step | Pruv position | Rust backend | LLVM C form (adapter) | Rejections lifted / kept | Acceptance tests | Cost |
+|---|---|---|---|---|---|---|
+| P12h-1: narrow ints and `[u16]` (done, R-6p-18) | parameter/result `u8 u16 u32 u64 usize i8 i16 i32 isize`; read parameter `[u16]` | the Rust integer of the same name, `&[u16]` | integer of the declared width (`uN`/`iN`, `usize`/`isize` as 64-bit); SysV call sites put `zeroext`/`signext` on 8/16-bit arguments and results (Rust `extern "C"` follows the C rule), WinX64 none; `[u16]` as `*const u16` plus `i64` element count, like `[u8]` | lift `parse`/`type` `small_int_unsupported` for these positions; keep `Option`/`Result` of narrow ints, `take`/`inout`, narrow `char` | min/max of every width through `::std::cmp::{min,max}` and `::std::primitive::*::wrapping_*` both backends, verified and `--no-verify`, `--foreign-checks all`; `[u16]` with `0xD800` and an empty slice through an extern test crate; a false `requires` on `u64::MAX` (exit 101 `foreign requires violated`); WinX64 through tests/abi/winci | scalars O(1), slice borrow O(1), 0 elements copied |
+| P12h-2: value tuples (done, R-6p-18) | parameter/result tuple whose components are `i64`, `bool`, P12h-1 integers or such tuples (2 to 8 components) | the native Rust tuple | parameter `*const i64` words, result `void` plus last `*mut i64` words (R-6p-10 word order); the adapter packs/unpacks, a `bool` component is written 0/1 and read `!= 0` (words come from compiled Pruv code) | lift `type/foreign_signature` for these tuples; struct, `char`, enum, `Option`/`Result` and owned components keep `foreign_signature` | `::std::primitive::u8::overflowing_add -> (u8, bool)` and `::std::primitive::i32::overflowing_sub` at min/max, a tuple argument through an extern test crate (two same-typed components not swapped), nested tuple, both backends, WinX64 through winci | O(words), O(1) per fixed tuple, no allocation |
+| P12h-3: owned results without copy (done, R-6p-18) | `String`, `Vec<i64>` results (R-6d-1) on LLVM | unchanged (moves already) | adapter takes over the Rust `Vec` buffer `{ptr, len, cap}` as the `pruv_owned_v1` descriptor (0 bytes copied); `cap == 0` becomes the canonical empty value; `cap > 2^40` is shrunk once; the adapter references `pruv_runtime_rust_allocator_v2` so a malloc runtime fails to link (the P3 M5 rule) | none | existing R-6d-1 / P3 M5 tests plus an alloc-balance test with an empty, a non-empty and a spare-capacity result | O(1), 0 bytes copied (one O(n) shrink only above 2^40 capacity) |
+| P12h-x: kept (later or other rows) | narrow `Option`/`Result`/enum payloads (P11), `char` validity, a separate `extern` syntax, structs and owned values as trusted parameters, `take`/`inout` trusted parameters | - | - | keep `small_int_unsupported`, `foreign_signature`, `foreign_owned_type`, `reserved_name` | existing reject tests plus one per kept position | - |
+
+- Order inside the adapter: unpack arguments (O(1) or O(words)), helper call (contract checks per `--foreign-checks`,
+  then the Rust call with the foreign panic guard), result checks (owned length `<= 2^40`, existing), result write.
+- Returned lengths. Owned results keep the R-6d-1 bound (`len <= 2^40`, `pruv: invalid representation`); P12h adds no
+  borrowed result (a trusted fn cannot return `[u16]` or `[T]`, `type/foreign_signature`).
+- Side fix (recorded in P12g-2c/3): two separate `take` arguments of a root host entry naming the same buffer were
+  freed twice (rc 133); the overlap check between arguments gains the take-take pair (`overlapping argument storage`,
+  exit 101, nothing freed).
+
+### P12h follow-up (test gaps, no known wrong result)
+
+Both audit branches finished with no required finding. The codegen branch reproduced tuple ser/de word order on
+both backends (asymmetric nested tuples at min/max through `identity`/`max`/`min`) and found no removed parse/type
+rejection that lets a wrong program reach codegen. Left:
+
+- Tests: a false `ensures` that fails only in `--foreign-checks all`; a returned length of exactly 2^40 and above it
+  (`invalid representation`), and spare capacity above 2^40 (one shrink); tuples with enum/`Option`/`Result`
+  components as parameter and result; a rejected tuple result; an `extern` declaration; `wrapping_*` calls; more
+  WinX64 cells (all widths, nested tuple argument, `[u16]` empty and `0xD800`).
+- Tests from the codegen audit: asymmetric nested tuple round trip (`((i64,bool),u8)`, `(u8,(i16,(bool,u64)))`);
+  `[u16]` with two or more elements (element count vs byte count); `ref [u16]` rejection; `--foreign-checks off`
+  skipping `requires`; allocation balance when a result with spare capacity is dropped or grown inside Pruv;
+  take-take with distinct buffers (exit 0) and two take `[i64]` arguments.
+- Diagnostics: the `type/foreign_signature` fix text (foreign.rs, parameter and result) still lists only the pre-P12h
+  types; check.rs says "[u16] in foreign signatures requires P12" for `ref [u16]`; SPEC R-6p-18 should say whether
+  "borrowed [u16]" includes `ref [u16]`.
+- Note: `let s: String = f()` goes through the `__str` adapter, whose `into_boxed_str()` drops spare capacity, so the
+  zero-copy spare-capacity guarantee holds for the owned result path only (inherited P3 M5 behaviour).
+
 ## Next bundle
 
-P12h (trusted rust fn and foreign positions).
+REQ-SNAP.

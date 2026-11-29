@@ -1,4 +1,4 @@
-// P12a: u64 in a trusted rust fn signature stays rejected (foreign signatures keep i64 only)
-trusted rust fn f(x: u64) -> i64
+// A narrow Option payload still requires P11 at the trusted boundary.
+trusted rust fn f(x: Option<u64>) -> i64
   ensures true
   = "::std::convert::identity";

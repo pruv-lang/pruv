@@ -751,15 +751,17 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
 - **Trust.** A `trusted rust fn` has no body; it names a Rust function by absolute path (`::std::...` or a crate given
   with `--rust-extern NAME=PATH`). The prover checks that callers satisfy its `requires` and then **assumes** its
   `ensures`; the Rust code itself is not proved. A wrong contract can make wrong code "verify", so the Rust backend lists the contracts in
-  `<out>.foreign.json` (the LLVM backend does not write this file yet). Signatures use `i64`, `bool`, `Option`/`Result` of those, read-only `[i64]`/`[u8]`/`[bool]`/`str`
-  parameters, and `i64`/`bool`/`()`/`Option`/`Result` results; at least one `ensures` (`ensures true` is allowed).
+  `<out>.foreign.json` (the LLVM backend does not write this file yet). Parameters and results admit
+  integers, bools, R-6p-18 value tuples, and Option/Result of i64 or bool. Parameters also admit read-only
+  `[i64]`, `[u8]`, `[u16]`, `[bool]` and `str`. Results also admit unit and the R-6d-1 owned types.
+  Each declaration has at least one `ensures` clause (`ensures true` is allowed).
 - R-6d-1 **Owned results.** A trusted function may return `String`, `Vec<i64>` or `Vec<String>` with
-  `! alloc`. The result moves into Pruv without copying. Its `ensures` may use `len(result)`; `result[i]`
+  `! alloc`. The result moves into Pruv. LLVM descriptor results retain the Rust allocation and capacity under R-6p-18. Its `ensures` may use `len(result)`; `result[i]`
   is allowed for `String` and `Vec<i64>`. A result longer than 2^40 is a run-time representation failure
   (section 7, length bound). A trusted `Vec<String>` result requires the Rust backend and the same
   length limit applies to each returned String.
   Other result types outside the trusted signature, such as `[i64]`, are `type/foreign_signature`.
-  The generated call is wrapped in `catch_unwind`. Tests:
+  A drop guard reports a panic while the foreign call unwinds. The LLVM adapter catches the unwind and exits 101. Tests:
   [accept](tests/spec/r6d_1_owned_results.pruv), [reject](tests/spec/r6d_1_array_result.pruv),
   [accept Vec<String>](tests/spec/r6d_1_vec_string_result.pruv),
   [reject element indexing](tests/spec/r6d_1_vec_string_index.pruv),
@@ -799,7 +801,8 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   both (only with verification). Failures exit 101 with `pruv: foreign requires violated:`, `pruv: foreign ensures
   violated:`, `pruv: foreign contract undefined:` or `pruv: foreign panic:`.
 - **Build.** The Rust backend supports all of the above. The LLVM backend supports collections of `i64`/`bool` and trusted
-  functions over `i64`/`bool`/arrays/`str` returning `i64`/`bool`/`()`, built by compiling the generated bindings
+  functions over integers/`bool`/value tuples/arrays/`[u16]`/`str` returning integers, `bool`, value tuples, `()`,
+  `String` or `Vec<i64>` (R-6d-1, R-6p-18), built by compiling the generated bindings
   (which then contain the Rust shim) with rustc together with the object; the Rust compiler's `--emit exe|obj` rejects such
   programs with `codegen/foreign_target`, and a `--no-verify` LLVM build cannot check a `requires` that uses `v[i]`, `s[i]`,
   `map_lookup` or `map_updated` (`codegen/unsupported_type`). Collection-bearing functions are internal except
@@ -2917,8 +2920,10 @@ read by the checker, the verifier and both backends.
   [reject](tests/spec/r6p_2_reject.pruv), [contract](tests/spec/r6p_2_reject_contract.pruv).
 - R-6p-3 **Not yet supported.** These are rejected with `small_int_unsupported` and a message naming the later
   bundle: `u8`/`u16` as a type argument (`Option<u8>`, `Vec<u16>`, generics; P11) or an enum payload (P11), stage
-  `parse` or `type`; any integer type other than `i64`, or `[u16]`, in the signature of a trusted rust (foreign)
-  function (P12, stage `parse`, or `type` for a `[u16]` nested in another type); and, on the LLVM backend, the host-facing positions
+  `parse` or `type`; in the signature of a trusted rust (foreign) function, a narrow integer or `[u16]` inside
+  `Option`/`Result` (stage `parse`, the type-argument rule above), a `[u16]` nested in a struct (stage `type`) and a
+  direct `char` (stage `parse`), while direct integers, borrowed `[u16]` parameters and value tuples of integers and
+  bools are accepted (R-6p-18); and, on the LLVM backend, the host-facing positions
   that R-6p-9 lists as still rejected with this code (stage `codegen`; fixed arrays, scalar `inout` and an owned
   `Vec<T>` keep their own codes there;
   a private function or a child-module `pub` function whose signature holds such a type, directly or inside a struct,
@@ -2978,16 +2983,15 @@ read by the checker, the verifier and both backends.
   rule. A `take` or `inout` `[u16]`/`[u8]` parameter follows the `[i64]` rules (`Vec<T>`, `&mut [T]` for `T` = `u8` or `u16`). An owned `[u16]` result (a `take` parameter returned with `move`, or `copy()`) is `Vec<u16>`. A scalar
   `inout` of any integer width at a host entry stays `type/entry_signature` (R-6g-4). A fixed-length array `[T; N]` at
   a host entry stays `type/fixed_array_position`. Still rejected with
-  `small_int_unsupported`: such a type in a trusted rust fn signature (stage
-  `parse`, or `type` for a nested `[u16]`) and, on the LLVM backend including its Rust bindings, the integer, `char` and `[u16]` positions R-6p-9
+  `small_int_unsupported`: a narrow Option or Result payload in a trusted signature (P11) and, on the LLVM backend including its Rust bindings, the integer, `char` and `[u16]` positions R-6p-9
   lists as still rejected (stage `codegen`; fixed arrays, scalar `inout` and owned `Vec<T>` keep the codes named there). A child-module `pub` function is not a host entry, so on
   LLVM it keeps such types like any internal function. Tests: [accept](tests/spec/r6p_6_host_accept.pruv),
   [requires](tests/spec/r6p_6_host_requires.pruv), [module](tests/spec/r6p_6_host_module/root.pruv),
   [requires reads an element](tests/spec/r6p_6_host_requires_elem.pruv), [trust callers](tests/spec/r6p_6_host_trust.pruv),
   [modes](tests/spec/r6p_6_host_modes.pruv), [LLVM module](tests/spec/r6p_6_host_module_llvm/root.pruv), [LLVM reject](tests/spec/r6p_6_host_reject_llvm.pruv),
   [owned result](tests/spec/r6p_6_host_owned.pruv), [LLVM struct field reject](tests/spec/r6p_6_host_reject_llvm_field.pruv),
-  [foreign reject](tests/spec/r6p_6_host_reject_foreign.pruv),
-  [foreign `[u16]` reject](tests/spec/r6p_6_host_reject_foreign_u16.pruv).
+  [foreign narrow Option reject](tests/spec/r6p_6_host_reject_foreign.pruv),
+  [foreign Option of `[u16]` reject](tests/spec/r6p_6_host_reject_foreign_u16.pruv).
 - R-6p-7 **Tuples, constants and aliases in module programs (P12b).** A module program (G4) may declare tuple types,
   `const`/`pub const` and `type`/`pub type` in any file. A constant and an alias belong to the module that declares
   them: inside it they are used by the bare name, elsewhere by `crate::m::NAME` / `crate::m::Alias<..>`; a constant's
@@ -3049,8 +3053,7 @@ read by the checker, the verifier and both backends.
   `pruv_shrink_v2(data, cap, len, 2, 2)` before the handoff; the C caller frees a non-empty result once. Still
   rejected: `take` and `inout` `[u16]`, a `[u16]` struct field and `char` at an LLVM host entry, a narrow integer outside R-6p-14 through R-6p-16 in
   a G9 extended signature or a `raw_entries="c"` program, and the standalone binding generator of an explicit
-  entry (`codegen/small_int_unsupported`); a trusted rust fn signature (`parse`, or `type` for a nested `[u16]`,
-  R-6p-3); an owned general `Vec<T>` outside R-6p-12 and R-6p-14 (`codegen/unsupported_type`); fixed arrays
+  entry (`codegen/small_int_unsupported`); a narrow Option or Result payload (R-6p-3); an owned general `Vec<T>` outside R-6p-12 and R-6p-14 (`codegen/unsupported_type`); fixed arrays
   (`type/fixed_array_position`); scalar `inout` (`type/entry_signature`); tuples other than the value tuples of
   R-6p-10. Direct String entries follow R-6p-13. Cost: scalars, slice borrows and the result handoff O(1), no input element copied; struct conversion linear
   in its words; at most one O(output) copy when the shrink reallocates.
@@ -3079,7 +3082,7 @@ read by the checker, the verifier and both backends.
   of a legacy file keeps its earlier acceptance and gets only the `bool` rule): an owned tuple outside R-6p-17, `codegen/tuple_llvm_owned`; a tuple with a `char`, enum, `Option` or
   `Result` component, `codegen/tuple_host_unsupported` (a fixed-array component is already `type/fixed_array_position`,
   a struct or enum component that is not a host type by itself `type/entry_signature`); an `inout` tuple keeps
-  `codegen/unsupported_type` and a tuple in a trusted rust fn signature keeps `type/foreign_signature` (P12h). Cost:
+  `codegen/unsupported_type` and trusted value tuples follow R-6p-18. Cost:
   O(words) per crossing, O(1) for a fixed-size tuple; no allocation and no host shim per tuple type.
   Tests: [accept](tests/spec/r6p_10_tuple.pruv), [modules](tests/spec/r6p_10_tuple_module/root.pruv), [LLVM
   host](tests/spec/p12b_host_tuple_llvm.pruv), [LLVM object](tests/must_reject/p12b_llvm_tuple.pruv), [C caller, bool
@@ -3216,13 +3219,26 @@ read by the checker, the verifier and both backends.
   In every trust mode the wrapper validates descriptors, then representations (including bool
   words, bool elements and UTF-8), then checks overlapping argument regions (using capacity for
   owned buffers) when at least one region is taken or inout. Read-only regions may overlap. In an entry with a tuple input an
-  overlap stops with `overlapping argument storage` (also when one side is an inout state, instead of the R-6p-15 message). Failure before handoff exits 101 with no frees. After handoff a false
+  overlap stops with `overlapping argument storage` (also when one side is an inout state, instead of the R-6p-15 message). Separate taken buffers also undergo the overlap check before handoff. Failure before handoff exits 101 with no frees. After handoff a false
   requires releases each taken component once. Results are serialized after the body returns;
   partial construction follows R-6p-11. The generated C free helper releases each descriptor,
   including initialized record elements, and clears it. Descriptor checks cost O(1) each.
   Same-layout transfers copy zero buffer bytes; element checks are O(n). Overlap checks between two record vectors with owned fields compare their reachable ranges pairwise.
   Tests: [entry](tests/spec/r6p_17_owned_tuple.pruv), [C and Rust callers](tests/abi/check_owned_tuple.py),
   [WinX64](tests/abi/winci/c_caller_p12g_tuple.c), [unsupported buffer](tests/spec/r6p_17_unsupported.pruv).
+
+- R-6p-18 **Trusted Rust function positions.** Both backends accept signed and unsigned Pruv integers as parameters
+  and results, borrowed `[u16]` parameters, and nested value tuples of integers and bools. Rust uses native types.
+  The LLVM adapter uses width-matched integers (SysV sign/zero extension on 8/16-bit arguments and results,
+  none on WinX64), a `const uint16_t *` and an `int64_t` element count, or R-6p-10 words in component order. A tuple parameter
+  is a `const int64_t *`; a tuple result uses a final `int64_t *` and void return. Bool words are 0/1.
+  The helper checks requires before the Rust call in default and all modes, and ensures afterwards in all mode.
+  Off skips both. Narrow integer predicates use i128. Scalars and borrows cost O(1); tuples cost O(words).
+  After the length check, LLVM transfers `String` and `Vec<i64>` descriptors without copying, preserving spare capacity.
+  Zero capacity uses a null pointer; capacity above 2^40 incurs one shrink. Narrow Option/Result payloads retain
+  `parse/small_int_unsupported`, as does a direct `char` (stage `parse`). A tuple containing a struct, char, enum, Option, Result or
+  owned component retains `type/foreign_signature`. Borrowed results and take/inout parameters also retain
+  `type/foreign_signature`. Tests: [char](tests/spec/r6p_18_char.pruv), [direct char](tests/spec/r6p_18_direct_char.pruv), [result](tests/spec/r6p_18_result.pruv), [inout](tests/spec/r6p_18_inout.pruv), [option](tests/spec/r6p_18_option.pruv), [option_result](tests/spec/r6p_18_option_result.pruv), [string](tests/spec/r6p_18_string.pruv), [struct](tests/spec/r6p_18_struct.pruv), [take](tests/spec/r6p_18_take.pruv), [trusted](tests/spec/r6p_18_trusted.pruv), [both backends](tests/runtime/p12h_trusted.pruv), [requires](tests/runtime/p12h_requires.pruv), [capacity and allocation balance](tests/runtime/p12h_owned.pruv), [WinX64](tests/abi/winci/src/p12h_trusted.pruv).
 
 ## 6q. For loops (P4)
 ```
@@ -4503,7 +4519,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `parse/refinement_position` | parse | a refinement `\| L..=U` outside a parameter, return or `let` type |
 | `parse/refinement_syntax` | parse | malformed refinement bounds |
 | `parse/reserved_name` | parse | a name reserved for the compiler (`pruv_` prefix, `__`, a Rust keyword) |
-| `parse/small_int_unsupported` | parse | a non-`i64` integer use that a later bundle adds: type argument, non-`i64` integer or `[u16]` in a foreign signature, array of a P3 width (R-6p-3, R-6p-5, R-6p-6) |
+| `parse/small_int_unsupported` | parse | a non-`i64` integer use that a later bundle adds: unsupported type argument, array of a P3 width (R-6p-3, R-6p-5, R-6p-6) |
 | `parse/std_import_location` | parse | `mod std;` outside the program root |
 | `parse/std_module_conflict` | parse | a local `std.pruv` conflicts with the bundled std module |
 | `parse/std_source` | parse | the bundled std module cannot be read |
@@ -4576,7 +4592,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/foreign_move` | type | an invalid collection move, missing move, or use after move |
 | `type/foreign_owned_type` | type | an owned collection in a position that cannot hold it |
 | `type/foreign_path` | type | an invalid Rust path in a `trusted rust fn` |
-| `type/foreign_signature` | type | a `trusted rust fn` signature the bridge does not support (R-6d-1) |
+| `type/foreign_signature` | type | a `trusted rust fn` signature the bridge does not support (R-6d-1, R-6p-18) |
 | `type/generic_bound` | type | an unknown bound, or a missing `Element` bound |
 | `type/generic_main` | type | `main` declares type parameters |
 | `type/generic_operation` | type | a field, variant or other concrete operation on an abstract type parameter |

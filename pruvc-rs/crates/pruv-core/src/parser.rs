@@ -2787,13 +2787,10 @@ impl Parser<'_> {
         self.fixed_ok = true; // P7-1 B: a fixed-length array result is returned by value
         let (ret, ret_refine) = self.type_r(true)?;
         if foreign.is_some() {
-            let signature = std::iter::once(&ret).chain(params.iter().map(|p| &p.ty))
-                .map(|k| self.shape(GType::from_key(k), kw.line, kw.col).map(|g| g.to_key())).collect::<R<Vec<_>>>()?;
-            if signature.iter().any(|ty| matches!(ty.as_str(), "array_u16" | "@ref<array_u16>")) {
-                return Err(self.small_int_unsupported(&kw, "[u16] in foreign signatures requires P12"));
-            }
-            if signature.iter().any(|ty| intwidth::is_narrow(ty)) {
-                return Err(self.small_int_unsupported(&kw, "non-i64 integers in foreign signatures require P12"));
+            for key in std::iter::once(&ret).chain(params.iter().map(|p| &p.ty)) {
+                if self.shape(GType::from_key(key), kw.line, kw.col)?.name == "char" {
+                    return Err(self.small_int_unsupported(&kw, "char in foreign signatures requires a validity check"));
+                }
             }
         }
         if kw.val == "extern" {

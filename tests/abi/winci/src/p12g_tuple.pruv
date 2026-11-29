@@ -26,3 +26,5 @@ pub fn enum_alias(e: Payload, take p: (String, i64)) -> i64 { return len(p.0); }
 pub fn keep_mixed(take p: (Coords, (i64, bool), String)) -> (Coords, (i64, bool), String) {
     return move p;
 }
+
+pub fn separate(take a: String, take b: String) -> i64 { return len(a) + len(b); }

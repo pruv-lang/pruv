@@ -181,5 +181,11 @@
     "nested((42, sol::Flag { ok: true }))",
     "widen(((-1, 2), -2147483648))",
     "opt(Some((9, true)))"
+  ],
+  "p12h_trusted.pruv": [
+    "max_u64(1, u64::MAX)",
+    "min_i16(i16::MIN, 0)",
+    "add_pair(255, 1)",
+    "sub_pair(i32::MIN, 1)"
   ]
 }

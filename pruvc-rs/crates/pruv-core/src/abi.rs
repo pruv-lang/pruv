@@ -582,6 +582,14 @@ fn record_field_checks(ptr: &str, ty: &str) -> (Option<String>, Vec<String>) {
     (Some(descriptor), contents)
 }
 
+pub(crate) fn integer_extension(target: AbiTarget, ty: &str) -> &'static str {
+    match (target, ty) {
+        (AbiTarget::SysV, "u8" | "u16") => "zeroext",
+        (AbiTarget::SysV, "i8" | "i16") => "signext",
+        _ => "",
+    }
+}
+
 pub fn abi_of(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mod) -> R<String> {
     abi_of_target(f, tt, target, m, "entry")
 }
@@ -596,11 +604,6 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     if crate::llvmgen::host_unsupported_ext(f, tt) || (crate::llvmgen::has_inout(f) && !m.explicit) {
         return Err(format!("llvmgen: {} has no host ABI wrapper (inout or extended signature)", f.name));
     }
-    let extension = |ty: &str| match (target, ty) {
-        (AbiTarget::SysV, "u8" | "u16") => "zeroext",
-        (AbiTarget::SysV, "i8" | "i16") => "signext",
-        _ => "",
-    };
     let n = mangle(&f.name);
     let mut ext: Vec<String> = Vec::new();
     let mut pre: Vec<String> = Vec::new();
@@ -615,6 +618,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut tags = Vec::new();
     let mut inputs = Vec::new();
     let mut enum_regions = Vec::new();
+    let multiple_takes = f.params.iter().filter(|p| p.take && (crate::llvmgen::host_descriptor(tt, &p.ty) || is_array_name(&p.ty) || p.ty == "str")).count() > 1;
     let mut tuple_inputs = false;
     for p in &f.params {
         inputs.push((p.clone(), false));
@@ -771,7 +775,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                     } else {
                         let disp = m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
                         let msg_fn = m.string(&disp);
-                        let msg = m.string(if tuple_inputs { "overlapping argument storage" } else { "inout argument overlaps another argument" });
+                        let msg = m.string(if tuple_inputs || multiple_takes { "overlapping argument storage" } else { "inout argument overlaps another argument" });
                         m.overlap = true;
                         Some((msg_fn, msg))
                     };
@@ -889,7 +893,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             pre.extend(w.lines.drain(..));
         } else if let Some(width) = crate::intwidth::of(&p.ty) {
             let arg = format!("{} %a.{}", width.llvm(), q);
-            let attr = extension(&p.ty);
+            let attr = integer_extension(target, &p.ty);
             ext.push(if attr.is_empty() { arg.clone() } else { format!("{} {} %a.{}", width.llvm(), attr, q) });
             args.push(arg);
         } else if p.ty == "bool" {
@@ -913,6 +917,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     {
         // pointer-carrying arguments in declaration order: (ptr, len, elem bytes, is inout); the result storage is last
         let mut ptrs: Vec<(String, String, usize, bool)> = Vec::new();
+        let mut taken = std::collections::HashSet::new();
         for p in &f.params {
             let q = mangle(&p.name);
             let io = p.mode_pos.is_some();
@@ -920,14 +925,16 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 ptrs.extend(state_regions.iter().cloned().map(|(a,l,e)| (a,l,e,true)));
             } else if is_array_name(&p.ty) || p.ty == "str" {
                 let eb = if p.ty == "array_u8" || p.ty == "array_bool" || p.ty == "str" { 1 } else if p.ty == "array_u16" { 2 } else { 8 };
+                if multiple_takes && p.take { taken.insert(ptrs.len()); }
                 ptrs.push((format!("%a.{}.a", q), format!("%a.{}.n", q), eb, io));
-            } else if crate::llvmgen::host_descriptor(tt, &p.ty) && (crate::llvmgen::has_inout(f) || tuple_inputs) {
+            } else if crate::llvmgen::host_descriptor(tt, &p.ty) && (crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes) {
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
                 if tuple_inputs { continue; }
                 let sz = owned_layout(&p.ty, tt).0;
                 body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
                 body.push(format!("  %cap.ptr.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
                 body.push(format!("  %cap.{q} = load i64, ptr %cap.ptr.{q}"));
+                if multiple_takes && p.take { taken.insert(ptrs.len()); }
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), sz, false));
             } else if is_agg(&p.ty) && !crate::llvmgen::host_descriptor(tt, &p.ty) {
                 let size = match crate::llvmgen::host_enum(tt, &p.ty) {
@@ -936,7 +943,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 ptrs.push((format!("%a.{}", q), size.to_string(), 1, io));
             }
         }
-        if crate::llvmgen::has_inout(f) || tuple_inputs {
+        if crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes {
             for (q, size) in enum_regions.iter().filter(|_| !tuple_inputs) {
                 body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
                 body.push(format!("  %cp.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
@@ -965,7 +972,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let mut pairs: Vec<(usize, usize)> = Vec::new();
             for i in 0..ptrs.len() {
                 for j in (i + 1)..ptrs.len() {
-                    if ptrs[i].3 || ptrs[j].3 {
+                    if ptrs[i].3 || ptrs[j].3 || taken.contains(&i) && taken.contains(&j) {
                         pairs.push((i, j));
                     }
                 }
@@ -974,7 +981,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 // strings interned in Python order: function identity first, then the message
                 let disp = m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
                 let msg_fn = m.string(&disp);
-                let msg = m.string(if tuple_inputs { "overlapping argument storage" } else { "inout argument overlaps another argument" });
+                let msg = m.string(if tuple_inputs || multiple_takes { "overlapping argument storage" } else { "inout argument overlaps another argument" });
                 m.overlap = true;
                 for (k, &(i, j)) in pairs.iter().enumerate() {
                     let (a, b) = (&ptrs[i], &ptrs[j]);
@@ -1164,7 +1171,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         let t = lty(rt);
         body.push(format!("  %r = call {} {}({})", t, entry, argl));
         body.push(format!("  ret {} %r", t));
-        scalar_ret = format!("{} {}", extension(rt), t);
+        scalar_ret = format!("{} {}", integer_extension(target, rt), t);
         ret = scalar_ret.trim_start();
     }
     if !takes.is_empty() {

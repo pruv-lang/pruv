@@ -64,8 +64,8 @@ pub fn is_user_key(t: &str) -> bool {
     !is_g3_key(t) && !crate::intwidth::is_narrow(t) && is_user_type(t)
 }
 
-pub(crate) const SMALL_INT_HOST_MESSAGE: &str = "unsupported host integer or buffer position (including take/inout [u16] and buffer fields); foreign widths await P12h and narrow payloads await P11";
-pub(crate) const SMALL_INT_HOST_ERROR: &str = "small_int_unsupported: unsupported host integer or buffer position (including take/inout [u16] and buffer fields); foreign widths await P12h and narrow payloads await P11";
+pub(crate) const SMALL_INT_HOST_MESSAGE: &str = "unsupported host integer or buffer position (including take/inout [u16] and buffer fields); narrow payloads await P11";
+pub(crate) const SMALL_INT_HOST_ERROR: &str = "small_int_unsupported: unsupported host integer or buffer position (including take/inout [u16] and buffer fields); narrow payloads await P11";
 
 /// A narrow integer or fixed-length array, directly in the signature or inside a nominal type.
 pub(crate) fn has_narrow_scalar_sig(f: &Function, tt: &TypeTable) -> bool {
