@@ -20,6 +20,8 @@ def check(work, compiler):
         check_process([exe], 0, "", "2 2")
         for mode in ("invalid", "lone", "truncated"):
             check_process([exe, mode], 101, "pruv: invalid representation: 0 (str UTF-8, byte offset)\n", "1 0")
+        for mode in ("overlong", "surrogate"):
+            check_process([exe, mode], 101, "pruv: invalid representation: 2 (str UTF-8, byte offset)\n", "1 0")
         check_process([exe, "second"], 101, "pruv: invalid representation: 1 (len of owned buffer)\n", "1 0")
         if flag == "--no-verify":
             child = subprocess.run([exe, "requires"], text=True, capture_output=True)

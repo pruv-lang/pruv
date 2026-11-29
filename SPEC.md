@@ -402,8 +402,9 @@ match e {                                  // statement; every variant exactly o
   parameter P" / "in the result") when S has an effective invariant (R-6p-8). Child `pub` and private functions may take or return it. In legacy single-file mode there is no
   host-entry signature check and the invariant-parameter rule below does not look inside `Vec`, so any function
   except `main` may take or return it; the Rust backend emits every such function as a private item (no host
-  caller), and the LLVM backend runs a `Vec` of a plain struct or enum as a native vector (R-6e-22; an element with
-  a `String` field stays `codegen/unsupported_type`). `main` with a collection parameter or result is `type/entry_main` in explicit mode and
+  caller), and the LLVM backend runs a `Vec` of a plain struct or enum as a native vector (R-6e-22, including
+  an element with a native `String` field; a root host entry with `Vec<S>` in its signature stays
+  `codegen/unsupported_type`). `main` with a collection parameter or result is `type/entry_main` in explicit mode and
   `type/foreign_export` in legacy mode.
   A failure is `verify/struct_invariant` ("invariant of S (line L) for parameter P of F", "... for result",
   "... for inout P at exit"); a partial operation in a clause proved at a handoff (index, `/`, `some_val`, ...) is
@@ -690,8 +691,8 @@ let o: Option<bool> = Some::<bool>(true);   // also None::<bool>, Ok::<bool>(x),
 - **Owned `String` errors (LG11 E2).** `E` may be an owned `String`. A `Result<T, String>` is owned like a `String`:
   `Err::<T, String>(s)` moves `s`, the `Err(e)` arm of a `match` moves the error into `e` (the matched local is used
   up), `?` moves it into the early return, and use after a move is `type/foreign_move`. In contracts `err_val(r)` is a
-  `String` (`len(err_val(result))`). The LLVM backend (LG12) lays out `Result<T, String>` as `{ i1, T, ptr }` with
-  the String handle null on Ok and after a move, and drops a live handle on every path; it supports every value
+  `String` (`len(err_val(result))`). The LLVM backend (LG12) lays out `Result<T, String>` as `{ i1, T, { ptr, i64, i64 } }`
+  with the native `String` buffer empty on Ok and after a move, and drops a live buffer on every path; it supports every value
   `T` (`i64`, `bool`, a value struct or enum, an `Option` of a value; LG13) for a local, parameter, result or
   temporary. In a runtime-checked `requires` and in a `cost` clause that is kept (`--no-verify`) it reads `is_ok`,
   `ok_val` (for `T` = `i64`, `bool`, LG15, or a struct, enum, `Option` or `Result` whose layout is not extended, read
@@ -803,7 +804,8 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   (which then contain the Rust shim) with rustc together with the object; the Rust compiler's `--emit exe|obj` rejects such
   programs with `codegen/foreign_target`, and a `--no-verify` LLVM build cannot check a `requires` that uses `v[i]`, `s[i]`,
   `map_lookup` or `map_updated` (`codegen/unsupported_type`). Collection-bearing functions are internal except
-  for the Rust entry results specified in section 6f.
+  for the Rust entry results specified in section 6f and the LLVM root host entries of R-6p-12 (scalar `Vec`) and
+  R-6p-13 (`String`).
 - **New error codes:** `foreign_syntax`, `foreign_path`, `foreign_signature`, `foreign_owned_type`, `foreign_move`,
   `foreign_borrow`, `foreign_loop_move`, `foreign_contract`, `foreign_export`, `foreign_target`.
 
@@ -861,9 +863,8 @@ fn tree_count(t: Tree) -> i64
   Rust uses `::std::vec::Vec<i64>`, `::std::vec::Vec<bool>` and `::std::string::String` for these fields.
   The aggregate derives `Clone` without `Copy`, and struct parameters remain borrowed (`&Rec` for `Rec`).
   Initializers that move a binding or use a call result store it directly without cloning.
-  LLVM keeps a `Vec<i64>` or `Vec<bool>` field as a shim handle (R-6e-21). LLVM rejects a struct or enum
-  with a `String` field as `codegen/unsupported_type`. The diagnostic names the aggregate and says owned
-  collection fields need the Rust backend.
+  LLVM keeps a `Vec<i64>` or `Vec<bool>` field as a native vector (R-6e-21) and a `String` field as a native
+  byte buffer (R-6p-13), dropped with the aggregate.
 - R-6e-2 **Moving a field into its replacement.** This rule permits `move p.f` as a direct `take` argument
   of a call whose result is assigned back to the same field, as in
   `p.f = vec_push::<i64>(move p.f, 5);`. The receiver `p` must be a `let mut` local, a struct `inout` parameter (R-6g-2) or
@@ -999,7 +1000,7 @@ fn tree_count(t: Tree) -> i64
   Other collection types stay `type/inout_type`. Rust emits `match P.get_mut(<usize as ::std::convert::TryFrom<i64>>::try_from(i).unwrap_or(usize::MAX))`, so no target truncates `i` (the qualified `TryFrom` path compiles in every Rust edition). The verifier selects `Some` when
   `0 <= i < len(P)` and writes the final binder back to that index with unchanged length.
   `map_remove` and the new map types require the Rust backend; `vec_at_mut` and `Vec<S>` run on LLVM for the
-  element types of R-6e-22 (an element with a `String` field is `codegen/unsupported_type` there).
+  element types of R-6e-22 (including an element with a `String` field).
 - R-6e-8 **Disjoint field borrows.** Inside the `Some` arm of `map_get_mut` or `vec_at_mut` on the field
   path `P = x.f1...fn`, the arm may use any other field path `x.g1...gm` of the same root that is
   disjoint from `P`: neither path is a prefix of the other. It may read and assign it, pass it as an
@@ -1185,8 +1186,8 @@ fn tree_count(t: Tree) -> i64
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
-  of `t`. Rust uses `t.to_string()` for the sole copy. LLVM calls the same helper through the
-  collection bridge and returns a fresh owned handle.
+  of `t`. Rust uses `t.to_string()` for the sole copy. LLVM allocates a native byte buffer
+  of length `len(t)` and copies `t` into it once.
   Tests cover [copying text](tests/spec/r6e_15_string_from.pruv),
   [missing effect](tests/spec/r6e_15_from_no_alloc.pruv), [non-text argument](tests/spec/r6e_15_from_non_text.pruv),
   [false postcondition](tests/spec/r6e_15_from_wrong_ensures.pruv), and [LLVM lowering](tests/spec/r6e_15_from_llvm.pruv).
@@ -1304,12 +1305,13 @@ fn tree_count(t: Tree) -> i64
   [accept quantified child size](tests/spec/r6e_20_forall_child.pruv).
 - R-6e-21 **Owned collections in values on LLVM, and across the host boundary (LB3).** On the LLVM backend a
   `Vec<S>` of R-6e-20 is a `{ ptr, i64, i64 }` (data, length, capacity) with the `S` values stored inline, and a
-  `Vec<i64>` / `Vec<bool>` field of a struct or enum payload is the §6d handle; the operations of R-6e-20 print the
+  `Vec<i64>` / `Vec<bool>` field of a struct or enum payload is the same native vector (R-6p-12); the operations of R-6e-20 print the
   same output as the Rust backend. Each owned value is created, overwritten, moved and dropped exactly once: an
   assignment builds the new value before it drops the old one, `move` leaves an empty place that drops to nothing,
   and growing a vector moves its elements without a copy. **Host ABI (V4).** On the Rust backend such values cross
   a call by Rust ownership (passed by value, the receiver owns and drops them; read parameters are borrows). On the
-  LLVM backend a native vector or a §6d handle never crosses the C ABI: a host entry whose signature has one is
+  LLVM backend a native vector or a §6d handle never crosses the C ABI, except the scalar `Vec` and `String`
+  positions of a root host entry (R-6p-12, R-6p-13, as `pruv_owned_v1` descriptors); any other host entry whose signature has one is
   rejected as under the Limits below (`type/entry_signature`, or `codegen/unsupported_type` at the LLVM layer). The
   allocator that made a block frees it: native vector buffers use the runtime node allocator
   (`pruv_node_alloc_v1` / `pruv_node_realloc_v1` / `pruv_node_free_v1`), §6d handles the shim's Rust allocator, and the two are never mixed.
@@ -1336,10 +1338,10 @@ fn tree_count(t: Tree) -> i64
   buffer to the result without copying, so it needs no `! alloc` (hand `let t: String = s;`). After the call `s` is dead until reassigned. The proof
   knows `len(result) == len(s)` and every byte (`result[i] == s[i]`), as for `string_to_str`. `string_to_str(s)`
   stays the borrowing copy; the copy-free form is chosen by writing `move`. Moving a borrowed parameter or using
-  `s` afterwards is `type/foreign_move`. Code: Rust passes the `String` itself; LLVM takes the boxed `String`'s
-  buffer and capacity through `pruv_g6_v1_string_take` (no `pruv_copy_v2`; a moved `String` local is never
-  unboxed). An empty `String` has no buffer to hand over: the take frees the empty box and the result is the empty
-  `str` (null buffer, length 0, capacity 0), still with no copy and no allocation. Tests: [accept](tests/spec/lg3_into_str.pruv), rejects
+  `s` afterwards is `type/foreign_move`. Code: Rust passes the `String` itself; LLVM moves the native `String`'s
+  buffer, length and capacity into the result (no `pruv_copy_v2`, no helper call; the moved local is left empty).
+  An empty `String` has no buffer to hand over: the result is the empty `str` (null buffer, length 0, capacity 0),
+  still with no copy and no allocation. Tests: [accept](tests/spec/lg3_into_str.pruv), rejects
   [borrowed parameter](tests/spec/lg3_into_str_borrowed.pruv),
   [use after the handover](tests/spec/lg3_into_str_use_after.pruv),
   [wrong length postcondition](tests/spec/lg3_into_str_ens.pruv).
@@ -2326,7 +2328,7 @@ borrowed value is live.
   `prepend_char` requires `c` to be a Unicode scalar value and `len(s) + 4 <= 2^40` as `string_push_char`
   (R-6g8-2); the result has length `len(s) + w` where `w` is the UTF-8 width of `c`, its first `w` bytes are the
   encoding of `c` and `result[w + k] == s[k]`. *Code.* Rust calls the hand methods in G6 helpers with the catalog's
-  run-time `requires` checks; LLVM goes through the same helpers in the G6 shim.
+  run-time `requires` checks; LLVM grows the native `String` buffer inline with the same checks (R-6p-13).
   - Tests: [capacity, reserve, front insert](tests/spec/lgaps6_str_reserve.pruv); rejects
     [wrong first byte](tests/spec/lgaps6_str_prepend_wrong.pruv), [capacity range](tests/spec/lgaps6_str_cap_range.pruv).
 - R-6g9-15 **Appending to a `[u8]` field of a list element (4.4h-FA, L-gaps 6).** `arr_append` and `arr_push`
@@ -2347,10 +2349,10 @@ borrowed value is live.
   every byte is known: byte `S(parts, k) + k * L + j` is `parts[k][j]` for `j < len(parts[k])`, followed by
   `sep[j]` for `j < L` when `k < n - 1`. It requires that length to be at most `2^40` (`verify/call_requires`). A
   `String` result is valid UTF-8 because its pieces are `str` views, so the Rust backend emits no run-time UTF-8
-  scan (the LLVM `string_push_str` helper still checks each piece, LG7-B2). *Code.*
+  scan and neither does LLVM. *Code.*
   Rust: `parts.join(&sep[..])` (with `--no-verify`, a result over `2^40` bytes fails with the requires message).
-  LLVM: one pass sums the lengths, then the result is allocated once (`[u8]`) or made with that capacity through
-  the G6 `string_with_capacity` helper (`String`) and the views and separators are copied in order; with the
+  LLVM: one pass sums the lengths, then the result buffer is allocated once (`[u8]` or the native `String`)
+  and the views and separators are copied in order; with the
   bound check on, the total is checked before allocating. Output and allocation balance match the Rust backend.
   - Tests: [`str` and `[u8]` joins, byte facts](tests/spec/lgaps7_join_bytes.pruv),
     [path normalizer with `out.join("/")`](tests/spec/lgaps7_join.pruv);
@@ -3138,7 +3140,8 @@ read by the checker, the verifier and both backends.
   return writes the output, which the host frees once. Descriptor validation and handoff cost
   O(1) with zero bytes copied. UTF-8 validation costs O(len). Bindings borrow or consume a
   `PruvOwned<u8>`. Tests: [entries](tests/spec/r6f_4_take_string_llvm.pruv),
-  [inout rejection](tests/spec/r6p_13_string_inout.pruv), [C caller](tests/abi/winci/c_caller_p12g_str.c),
+  [inout rejection](tests/spec/r6p_13_string_inout.pruv),
+  [`Result<i64, String>` result rejection](tests/must_reject/r6p_13_result_string.pruv), [C caller](tests/abi/winci/c_caller_p12g_str.c),
   [allocation counts and Rust bindings](tests/abi/check_owned_string.py).
 
 ## 6q. For loops (P4)
@@ -4634,7 +4637,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `codegen/target_mismatch` | codegen | the object does not match the requested target (Rust compiler) |
 | `codegen/unsupported` | codegen | a native output this build cannot produce (Rust compiler) |
 | `codegen/unsupported_target` | codegen | a target that is not one of the four public targets (Rust compiler) |
-| `codegen/unsupported_type` | codegen | a construct the chosen backend does not implement yet, including an R-6p-8 owned signature on LLVM outside R-6p-12 and R-6p-13, or raw C |
+| `codegen/unsupported_type` | codegen | a construct the chosen backend does not implement yet, including an R-6p-8 owned signature on LLVM outside R-6p-12 and R-6p-13, or a Rust `raw_entries = "c"` program |
 | `link/exe_entry` | link | `--emit exe` without `fn main() -> ()` |
 | `link/link_failed` | link | the linker failed; the message holds its first error line |
 | `link/linker_missing` | link | the linker could not be started |

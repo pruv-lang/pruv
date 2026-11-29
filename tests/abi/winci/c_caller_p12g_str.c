@@ -15,7 +15,15 @@ int main(int argc, char **argv) {
     memcpy(input.data, text, input.len);
     if (argc > 1) {
         const unsigned char invalid[][2] = {{0xc3, 0x28}, {0x80, 0}, {0xe2, 0x82}};
+        static const unsigned char overlong[] = "ab\xc0\xaf", surrogate[] = "ab\xed\xa0\x80";
         if (!strcmp(argv[1], "second")) empty.len = 1;
+        if (!strcmp(argv[1], "overlong") || !strcmp(argv[1], "surrogate")) {
+            const unsigned char *bad = argv[1][0] == 'o' ? overlong : surrogate;
+            pruv_owned_v1 other = {(void *)bad, strlen((const char *)bad), strlen((const char *)bad)};
+            input.len = 0;
+            pruv_abi_checked(&input, &other);
+            return 1;
+        }
         if (strcmp(argv[1], "requires")) {
             int index = !strcmp(argv[1], "lone") ? 1 : !strcmp(argv[1], "truncated") ? 2 : 0;
             memcpy(input.data, invalid[index], 2);
