@@ -197,6 +197,7 @@ Tightened after the debate (`0d3535db`):
   - `lair/db64-brief-budget-m12-typed-fcff` ends at `998a5f60`. Its perf gate failed on 18 of 74 cells (RSS 1.38x at M, 1.56x at L). The causes support this plan: a 96-byte `WireNode` because there is no value enum (G-DB64-3, gap V), `encode_key`/`words_array` allocations (G-DB64-7), `bud_vwords` needing an `inout` Vec API (G-DB64-8), and a node built per field in the R cell (G-DB64-9).
 - L3-1..L3-10 test suites, fixtures and hand Rust lanes stay. They are the oracle and baseline harness for the reset.
 - Status: SHAPE-DIFF: shape-fixable rows closed: opencode `dirname` 4.4t-RV and 4.3f-S helpers, claude `from_string` 4.4c-SV, codex 4.3f-S, grok `req_init` literal and history `part` SC. MCP stdio at 0 differences (review checked), measured rs/rust vs hand: perf gate PASS (24 cells, 2 S-only debt). Rest listed as SHAPE-DIFF-2 in the bundle notes.
+- Status: SHAPE-DIFF-2: time `iso_raw` unset without a scan (cd62bfd2); rows PB, TR, M12-11, jstr/access B and U classified (a8032a87); per-function tables for 13 pieces with FIX and NEW-GAP rows in each RESHAPE.md (6 new gaps); codex q mutants 11/11 killed; no piece at 0 differences, so nothing measured. Turns collector rewrite (T0-T10 but T5) done in a delegation copy, not yet applied. Rest listed as SHAPE-DIFF-3 in the bundle notes.
 
 ## 9. Toward replacing Lair
 
