@@ -139,6 +139,11 @@ let t=Instant::now();drop(black_box(pruv(h,"src0",target).unwrap()));b.push(t.el
 let hand=median(&mut a);let pruv=median(&mut b);let size=if s<=1000||hand.min(pruv)<1000000{"S"}else if s==5000{"M"}else{"L"};
 let kind=if matches!(h,List){"proportional"}else{"fixed"};
 let line=format!(r#"{{"name":"{name}","axis":"time","size":"{size}","kind":"{kind}","pruv":{pruv},"hand":{hand},"unit":"ns","runs":{rounds}}}"#);println!("{line}");line}
+fn open_cell(w:World,name:String,s:usize,rounds:usize)->String{let w:&'static World=Box::leak(Box::new(w));install(w);let mut a=vec![];let mut b=vec![];
+for _ in 0..rounds{install(w);let t=Instant::now();drop(black_box(open_hand(w,"src0","t0",false,None).unwrap()));a.push(t.elapsed().as_nanos());
+install(w);let t=Instant::now();drop(black_box(open_pruv("src0","t0",false,None,None).unwrap()));b.push(t.elapsed().as_nanos())}
+let hand=median(&mut a);let pruv=median(&mut b);let size=if s<=1000||hand.min(pruv)<1000000{"S"}else if s==5000{"M"}else{"L"};
+let line=format!(r#"{{"name":"{name}","axis":"time","size":"{size}","kind":"proportional","pruv":{pruv},"hand":{hand},"unit":"ns","runs":{rounds}}}"#);println!("{line}");line}
 fn perf(rounds:usize,out:&str){set_trace(false);let mut cells=vec![];
 for s in [1000,5000,20000]{for m in [1,10,50]{for p in ["none","first","last"]{
 let mut w=base();w.sessions=(0..s).map(|i|session(i,"claude")).collect();
@@ -146,5 +151,9 @@ if p!="none"{let base=if p=="first"{0}else{s-m};for j in 0..m{w.sessions[base+j]
 w.items=Ok((0..m).map(item).collect());cells.push(cell(List,w,format!("list/{s}/{m}/{p}"),s,rounds));}}}
 let mut w=base();w.sources=Ok((0..1000).map(|i|source(i,Engine::Claude)).collect());cells.push(cell(Sources,w,"sources/1000".into(),1000,rounds));
 let mut w=base();w.sources=Ok(vec![source(0,Engine::Grok)]);w.grok=(0..1000).map(|i|format!("account{i}")).collect();cells.push(cell(Account,w,"account/1000".into(),1000,rounds));
+for s in [1000,5000,20000]{for p in ["none","first","last"]{let mut w=base();w.sessions=(0..s).map(|i|session(i,"claude")).collect();
+if p!="none"{let i=if p=="first"{0}else{s-1};w.sessions[i].engine_threads[2].1="t0".into()}
+w.external=Ok(External{title:"Title".into(),model:None,turns:(0..3).map(|k|ExternalTurn{prompt:format!("p{k}"),reply:format!("r{k}"),created_at:None,completed_at:Field::Missing,tools:1.0,clipped:false}).collect(),omitted_before:false,last_plan:None});
+cells.push(open_cell(w,format!("open/{s}/{p}"),s,rounds))}}
 std::fs::write(out,format!("{{\"source\":\"bench/l3/req/port\",\"cells\":[{}]}}\n",cells.join(",\n"))).unwrap()}
 fn main(){let a:Vec<_>=std::env::args().collect();match a[1].as_str(){"gates"=>gates(),"perf"=>perf(a[2].parse().unwrap(),&a[3]),_=>panic!("unknown mode")}}
