@@ -1375,7 +1375,7 @@ must_reject|tests/must_reject/p3_lit_u64.pruv	1 case: obl=0 1	default=4e89b5453f
 must_reject|tests/must_reject/p3_mix.pruv	1 case: obl=0 1	default=a13decaad042
 must_reject|tests/must_reject/p3_mul_i8.pruv	1 case: obl=1 1	default=cb16c3158ce0
 must_reject|tests/must_reject/p3_neg_i32.pruv	1 case: obl=0 1	default=43c6dc337bf8
-must_reject|tests/must_reject/p3_pub_u64.pruv	1 case: obl=0 1	default=36cdea5de3cd
+must_reject|tests/must_reject/p3_pub_u64.pruv	1 case: obl=0 1	default=e4eee7554613
 must_reject|tests/must_reject/p3_sub_i16.pruv	1 case: obl=1 1	default=e159d559d42a
 must_reject|tests/must_reject/p3_sub_u64.pruv	1 case: obl=1 1	default=807cede67b11
 must_reject|tests/must_reject/p3_vec_idx.pruv	1 case: obl=0 1	default=4457a1c832df
@@ -2125,6 +2125,9 @@ runtime|tests/runtime/lgaps17_utf8_subspan.pruv	1 case: obl=77 1	default=fc9dc2b
 runtime|tests/runtime/lgaps18_word_mask.pruv	1 case: obl=78 1	default=588c0c04e59d
 runtime|tests/runtime/lgaps20_option_fixed.pruv	1 case: obl=30 1	default=1170d27bc048
 runtime|tests/runtime/lgaps9_str_bytes.pruv	1 case: obl=25 1	default=9714b8db38d7
+runtime|tests/runtime/p12h_owned.pruv	1 case: obl=0 1	default=81d2ede11bd3
+runtime|tests/runtime/p12h_requires.pruv	1 case: obl=1 1	default=82ccd473a953
+runtime|tests/runtime/p12h_trusted.pruv	1 case: obl=0 1	default=5800168507f8
 runtime|tests/runtime/p1_r_bounds.pruv	1 case: obl=9 1	default=755fd0bbf8f5
 runtime|tests/runtime/p1_r_cast_fail.pruv	1 case: obl=1 1	default=13a323fd211c
 runtime|tests/runtime/p1_r_overflow.pruv	1 case: obl=2 1	default=b433b6e47ab5

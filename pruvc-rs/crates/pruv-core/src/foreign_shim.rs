@@ -779,13 +779,13 @@ fn net_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
     Err(format!("foreign_shim: no adapter for catalog operation {}", op))
 }
 
-fn trusted_params(f: &Function) -> R<(Vec<String>, Vec<String>)> {
+fn trusted_params(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<(Vec<String>, Vec<String>)> {
     let mut params: Vec<String> = Vec::new();
     let mut args: Vec<String> = Vec::new();
     for (i, p) in f.params.iter().enumerate() {
         match p.ty.as_str() {
-            "i64" => {
-                params.push(format!("a{}: i64", i));
+            ty if crate::intwidth::of(ty).is_some() => {
+                params.push(format!("a{i}: {ty}"));
                 args.push(format!("a{}", i));
             }
             "bool" => {
@@ -802,15 +802,22 @@ fn trusted_params(f: &Function) -> R<(Vec<String>, Vec<String>)> {
                 params.push(format!("n{}: i64", i));
                 args.push(format!("pruv_g6_slice::<i64>(a{}, n{})", i, i));
             }
-            "array_u8" => {
-                params.push(format!("a{}: *const u8", i));
-                params.push(format!("n{}: i64", i));
-                args.push(format!("pruv_g6_slice::<u8>(a{}, n{})", i, i));
+            ty @ ("array_u8" | "array_u16") => {
+                let elem = &ty[6..];
+                params.push(format!("a{i}: *const {elem}"));
+                params.push(format!("n{i}: i64"));
+                args.push(format!("pruv_g6_slice::<{elem}>(a{i}, n{i})"));
             }
             "array_bool" => {
                 params.push(format!("a{}: *const u8", i));
                 params.push(format!("n{}: i64", i));
                 args.push(format!("pruv_g6_bools(a{}, n{})", i, i));
+            }
+            ty if crate::gtype::is_tuple_name(ty) => {
+                let n = crate::llvmgen::words(tt, ty)?;
+                params.push(format!("a{i}: *const i64"));
+                let expr = crate::bindings::rs_de(tt, ty, "words", 0)?;
+                args.push(format!("{{ let words = pruv_g6_slice(a{i}, {n}); {expr} }}"));
             }
             other => return Err(format!("foreign_shim: unsupported trusted parameter type {}", other)),
         }
@@ -821,8 +828,8 @@ fn trusted_params(f: &Function) -> R<(Vec<String>, Vec<String>)> {
 /// P3 M5: `let x: String = f(args)` kept as a plain owned str array: the String result is written as (data, len)
 /// with no box and no PRUV_G6_LIVE change; an empty String gives (NULL, 0). into_boxed_str makes the block layout
 /// exactly (len, 1), as in the take adapter.
-fn unbox_adapter(f: &Function) -> R<String> {
-    let (mut params, args) = trusted_params(f)?;
+fn unbox_adapter(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<String> {
+    let (mut params, args) = trusted_params(f, tt)?;
     params.push("data: *mut *mut u8".to_string());
     params.push("len: *mut i64".to_string());
     Ok(fn_text(
@@ -843,17 +850,30 @@ fn unbox_adapter(f: &Function) -> R<String> {
     ))
 }
 
-fn trusted_adapter(f: &Function) -> R<String> {
-    let (params, args) = trusted_params(f)?;
+fn trusted_adapter(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<String> {
+    let (params, args) = trusted_params(f, tt)?;
     let call = format!("{}({})", f.name, args.join(", "));
     let s = adapter_sym(&f.name);
     let ps = params.join(", ");
     if crate::gtype::key_is_owned_descriptor(&f.ret) {
-        let slice = if f.ret == "string" { "result.as_bytes()" } else { "&result" };
+        let into_vec = if f.ret == "string" { ".into_bytes()" } else { "" };
         let mut params = params;
         params.push("out: *mut super::pruv_owned::PruvOwnedRaw".into());
         return Ok(fn_text(&s, &params.join(", "), None, &format!(
-            "pruv_g6_guard(|| {{ pruv_g6_register(); let result = {call}; unsafe {{ out.write(super::pruv_owned::PruvOwned::from_slice({slice}).into_raw()); }} }})")));
+            "pruv_g6_guard(|| {{ pruv_g6_register(); let mut v = {call}{into_vec}; \
+             ::std::hint::black_box(pruv_g6_alloc::pruv_runtime_rust_allocator_v2 as unsafe extern \"C\" fn()); \
+             if v.capacity() > 1usize << 40 {{ v = v.into_boxed_slice().into_vec(); }} \
+             let mut v = ::std::mem::ManuallyDrop::new(v); \
+             let data = if v.capacity() == 0 {{ ::std::ptr::null_mut() }} else {{ v.as_mut_ptr().cast() }}; \
+             unsafe {{ out.write(super::pruv_owned::PruvOwnedRaw {{ data, len: v.len() as i64, cap: v.capacity() as i64 }}); }} }})")));
+    }
+    if crate::gtype::is_tuple_name(&f.ret) {
+        let mut params = params;
+        params.push("out: *mut i64".into());
+        let n = crate::llvmgen::words(tt, &f.ret)?;
+        let writes = crate::bindings::rs_ser(tt, &f.ret, "result", "words", 0, &mut 0)?.join(" ");
+        return Ok(fn_text(&s, &params.join(", "), None, &format!(
+            "pruv_g6_guard(|| {{ let result = {call}; let mut words = [0i64; {n}]; {writes} unsafe {{ out.cast::<[i64; {n}]>().write(words); }} }})")));
     }
     if is_collection(&f.ret) {
         // G6b: the helper checked the result; box it once, even when empty
@@ -870,7 +890,7 @@ fn trusted_adapter(f: &Function) -> R<String> {
             &format!("pruv_g6_guard(|| {{ let pruv_r: bool = {}; pruv_r as i64 }})", call),
         ));
     }
-    Ok(fn_text(&s, &ps, Some("i64"), &format!("pruv_g6_guard(|| {})", call)))
+    Ok(fn_text(&s, &ps, Some(&f.ret), &format!("pruv_g6_guard(|| {})", call)))
 }
 
 fn coll_adapters(t: &GType) -> R<String> {
@@ -963,8 +983,19 @@ pub fn build_shim(
     } else {
         out.push(BRIDGE_RUNTIME.replace(&format!("pub static {}", BRIDGE_SYM), &format!("pub static {}{}", pre, BRIDGE_SYM)));
     }
-    if !unbox.is_empty() {
+    if !unbox.is_empty() || trusted.values().any(|f| crate::gtype::key_is_owned_descriptor(&f.ret)) {
         out.push(TAKE_RUNTIME.to_string());
+    }
+    let tt = crate::emit_common::make_type_table(prog);
+    if trusted.values().any(|f| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
+        .any(|ty| crate::gtype::is_tuple_name(ty))) {
+        for decl in &prog.types {
+            if let TypeDecl::Struct(s) = decl {
+                if crate::gtype::is_tuple_name(&s.name) && crate::foreign::trusted_value(&s.name) {
+                    out.push(crate::codegen::tuple_contract_converter(s)?);
+                }
+            }
+        }
     }
     let mut adapters: Vec<String> = Vec::new();
     for (name, text) in &items {
@@ -975,7 +1006,7 @@ pub fn build_shim(
         if let Some((op, low)) = cats.get(name) {
             adapters.push(cat_adapter(name, op, low)?);
         } else if let Some(f) = trusted.get(name) {
-            adapters.push(trusted_adapter(f)?);
+            adapters.push(trusted_adapter(f, &tt)?);
         }
     }
     // The Rust backend emits reserve inline, so shim_helpers has no item for it.
@@ -988,7 +1019,7 @@ pub fn build_shim(
     }
     for name in unbox {
         if let Some(f) = trusted.get(name) {
-            adapters.push(unbox_adapter(f)?);
+            adapters.push(unbox_adapter(f, &tt)?);
         }
     }
     for t in colls.values() {

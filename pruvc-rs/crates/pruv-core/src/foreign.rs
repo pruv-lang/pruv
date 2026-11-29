@@ -704,13 +704,18 @@ pub fn owned_result(t: &GType) -> bool {
         && (*t == GType::new("string", vec![]) || matches!(t.to_key().as_str(), "vec<i64>" | "vec<string>"))
 }
 
+pub(crate) fn trusted_value(ty: &str) -> bool {
+    ty == "bool" || crate::intwidth::of(ty).is_some_and(|width| !width.is_char())
+        || crate::gtype::tuple_components(ty).is_some_and(|fields| fields.iter().all(|f| trusted_value(f)))
+}
+
 fn allowed_result(t: &GType) -> bool {
-    *t == GType::i64() || *t == GType::bool() || *t == GType::unit() || scalar_opt(t) || owned_result(t)
+    trusted_value(&t.to_key()) || *t == GType::unit() || scalar_opt(t) || owned_result(t)
 }
 
 fn allowed_param(t: &GType) -> bool {
-    *t == GType::i64()
-        || *t == GType::bool()
+    trusted_value(&t.to_key())
+        || t.to_key() == "array_u16"
         || *t == GType::array()
         || *t == GType::array_u8()
         || *t == GType::array_bool()
@@ -737,15 +742,6 @@ fn path_ok(path: &str) -> bool {
 /// signature (foreign_signature), then path (foreign_path) of a trusted rust fn
 pub fn check_foreign_decl(f: &Function, externs: &[String]) -> Res<()> {
     let (fl, fc) = (f.line, f.col);
-    if crate::intwidth::is_narrow(&f.ret) || f.params.iter().any(|p| crate::intwidth::is_narrow(&p.ty)) {
-        return Err(err(
-            fl,
-            fc,
-            "small_int_unsupported",
-            "non-i64 integers in foreign signatures require P12",
-            "use i64 in the host signature",
-        ));
-    }
     if !f.tparams.is_empty() {
         return Err(err(
             fl,

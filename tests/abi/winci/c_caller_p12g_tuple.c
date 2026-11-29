@@ -23,6 +23,8 @@ int64_t pruv_abi_enum_alias(const Payload *, Text *);
 int64_t pruv_abi_inspect(const int64_t *);
 void pruv_abi_make_mixed(int64_t *);
 
+int64_t pruv_abi_separate(pruv_owned_v1 *, pruv_owned_v1 *);
+
 static Pair out;
 static unsigned char marker[sizeof(out)];
 static void check_untouched(void) {
@@ -32,6 +34,12 @@ static void check_untouched(void) {
 int main(int argc, char **argv) {
     const char *mode = argc > 1 ? argv[1] : "";
     Text text, moved;
+    if (!strcmp(mode, "separate")) {
+        pruv_abi_make_text(&text);
+        pruv_owned_v1 second = text.f_0;
+        pruv_abi_separate(&text.f_0, &second);
+        return 1;
+    }
     if (!strcmp(mode, "mixed")) {
         int64_t words[] = {31, -7, 23, 1, (intptr_t)"test", 4, 4};
         assert(pruv_abi_inspect(words) == 4);

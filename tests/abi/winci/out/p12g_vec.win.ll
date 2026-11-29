@@ -7,8 +7,9 @@ target triple = "x86_64-pc-windows-msvc"
 @.str.3 = private unnamed_addr constant [19 x i8] c"i128 overflow in %\00"
 @.str.4 = private unnamed_addr constant [15 x i8] c"crate::checked\00"
 @.str.5 = private unnamed_addr constant [13 x i8] c"(len(a) > 0)\00"
-@.str.6 = private unnamed_addr constant [20 x i8] c"crate::checked_bits\00"
-@.str.7 = private unnamed_addr constant [14 x i8] c"(len(v) == 0)\00"
+@.str.6 = private unnamed_addr constant [29 x i8] c"overlapping argument storage\00"
+@.str.7 = private unnamed_addr constant [20 x i8] c"crate::checked_bits\00"
+@.str.8 = private unnamed_addr constant [14 x i8] c"(len(v) == 0)\00"
 
 declare noalias nonnull ptr @pruv_raw_alloc_v3(i64, i64, i64) nounwind memory(inaccessiblemem: readwrite)
 declare noalias nonnull ptr @pruv_raw_alloc_zeroed_v3(i64, i64, i64) nounwind memory(inaccessiblemem: readwrite)
@@ -96,6 +97,45 @@ declare void @pruv_runtime_nodes_v1() nounwind
 @pruv_nodes_marker = internal global ptr @pruv_runtime_nodes_v1
 @llvm.used = appending global [1 x ptr] [ptr @pruv_nodes_marker], section "llvm.metadata"
 declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
+declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
+define internal i1 @pruv_overlap(ptr %a, i64 %an, i64 %ae, ptr %b, i64 %bn, i64 %be) nounwind {
+entry:
+  %an.neg = icmp slt i64 %an, 0
+  %bn.neg = icmp slt i64 %bn, 0
+  %neg = or i1 %an.neg, %bn.neg
+  br i1 %neg, label %bad, label %len
+len:
+  %am = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %an, i64 %ae)
+  %ab = extractvalue { i64, i1 } %am, 0
+  %ao = extractvalue { i64, i1 } %am, 1
+  %bm = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %bn, i64 %be)
+  %bb = extractvalue { i64, i1 } %bm, 0
+  %bo = extractvalue { i64, i1 } %bm, 1
+  %a0 = ptrtoint ptr %a to i64
+  %b0 = ptrtoint ptr %b to i64
+  %ax = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %a0, i64 %ab)
+  %a1 = extractvalue { i64, i1 } %ax, 0
+  %axo = extractvalue { i64, i1 } %ax, 1
+  %bx = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %b0, i64 %bb)
+  %b1 = extractvalue { i64, i1 } %bx, 0
+  %bxo = extractvalue { i64, i1 } %bx, 1
+  %o1 = or i1 %ao, %bo
+  %o2 = or i1 %o1, %axo
+  %o3 = or i1 %o2, %bxo
+  br i1 %o3, label %bad, label %cmp
+cmp:
+  %az = icmp eq i64 %ab, 0
+  %bz = icmp eq i64 %bb, 0
+  %z = or i1 %az, %bz
+  %c1 = icmp ult i64 %a0, %b1
+  %c2 = icmp ult i64 %b0, %a1
+  %c = and i1 %c1, %c2
+  %nz = xor i1 %z, true
+  %r = and i1 %c, %nz
+  ret i1 %r
+bad:
+  ret i1 true
+}
 
 
 ; A nested call can stop inside the runtime, bypassing its caller's cleanup.
@@ -419,6 +459,18 @@ define i64 @pruv_abi_checked(ptr %a.a, ptr %a.b) {
 entry:
   call void @pruv_owned_check_v1(ptr %a.a, i64 8, i64 8)
   call void @pruv_owned_check_v1(ptr %a.b, i64 1, i64 1)
+  %buf.a = load ptr, ptr %a.a
+  %cap.ptr.a = getelementptr { ptr, i64, i64 }, ptr %a.a, i32 0, i32 2
+  %cap.a = load i64, ptr %cap.ptr.a
+  %buf.b = load ptr, ptr %a.b
+  %cap.ptr.b = getelementptr { ptr, i64, i64 }, ptr %a.b, i32 0, i32 2
+  %cap.b = load i64, ptr %cap.ptr.b
+  %ov.0 = call i1 @pruv_overlap(ptr %buf.a, i64 %cap.a, i64 8, ptr %buf.b, i64 %cap.b, i64 1)
+  br i1 %ov.0, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.4, ptr @.str.6)
+  unreachable
+ovl.ok:
   %v.b = load { ptr, i64, i64 }, ptr %a.b
   %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
   %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
@@ -559,7 +611,7 @@ start:
   br i1 %t4, label %ok.1, label %fail.2
 fail.2:
   call void @pruv_handoff_cleanup()
-  call void @pruv_panic_requires(ptr @.str.6, ptr @.str.7)
+  call void @pruv_panic_requires(ptr @.str.7, ptr @.str.8)
   unreachable
 ok.1:
   %t5 = call i64 @checked_bits__pruv_body(ptr %p.v)

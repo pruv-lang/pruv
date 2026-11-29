@@ -1,0 +1,6 @@
+trusted rust fn numbers(n: i64) -> Vec<i64> ! alloc
+  ensures true = "::p12h_adapter::numbers";
+pub fn returned(n: i64) -> Vec<i64> ! alloc { return numbers(n); }
+trusted rust fn text(n: i64) -> String ! alloc
+  ensures true = "::p12h_adapter::text";
+pub fn returned_text(n: i64) -> String ! alloc { return text(n); }

@@ -1646,6 +1646,7 @@ struct Scope {
 }
 
 pub struct Mod {
+    target: AbiTarget,
     owned_collection_fields: bool,
     pub(crate) vec_elems: BTreeSet<(String, bool)>,
     foreign_requires: bool,
@@ -1723,6 +1724,7 @@ pub struct Mod {
 impl Mod {
     pub fn new() -> Mod {
         Mod {
+            target: AbiTarget::SysV,
             owned_collection_fields: false,
             vec_elems: BTreeSet::new(),
             foreign_requires: false,
@@ -4849,9 +4851,9 @@ impl<'a> FnGen<'a> {
                 let Expr::Call(c) = &x.value else { return Err(IDX_ERR.to_string()) };
                 let f = self.funcs[&c.name];
                 let mut args: Vec<(String, String)> = Vec::new();
-                for a in &c.args {
+                for (a, p) in c.args.iter().zip(&f.params) {
                     let v = self.ev(a, false)?;
-                    args.extend(self.g6_arg(&v)?);
+                    args.extend(self.trusted_arg(&p.ty, &v)?);
                 }
                 let d = self.g6_out("ptr");
                 let l = self.g6_out("i64");
@@ -7760,13 +7762,46 @@ impl<'a> FnGen<'a> {
         Err(format!("llvmgen: unsupported catalog operation {}", n))
     }
 
+    fn trusted_arg(&mut self, ty: &str, v: &V) -> R<Vec<(String, String)>> {
+        if crate::intwidth::is_narrow(ty) {
+            let attr = crate::abi::integer_extension(self.m.target, ty);
+            return Ok(vec![(format!("{} {attr}", lty(ty)).trim_end().to_string(), v.a.clone())]);
+        }
+        if crate::gtype::is_tuple_name(ty) {
+            let slot = self.g6_out(&format!("[{} x i64]", words(self.tt, ty)?));
+            let mut w = crate::abi::Words::new(self.tt);
+            w.n = self.nt;
+            w.ser(ty, &v.a, &slot, 0, None)?;
+            self.nt = w.n;
+            for line in w.lines { self.ins(line)?; }
+            return Ok(vec![("ptr".into(), slot)]);
+        }
+        self.g6_arg(v)
+    }
+
     fn trusted_call(&mut self, f: &Function, e: &Call, owned: bool) -> R<V> {
         let mut args: Vec<(String, String)> = Vec::new();
-        for x in &e.args {
+        for (x, p) in e.args.iter().zip(&f.params) {
             let v = self.ev(x, false)?;
-            args.extend(self.g6_arg(&v)?);
+            args.extend(self.trusted_arg(&p.ty, &v)?);
         }
         let sym = crate::foreign_shim::adapter_sym(&f.name);
+        if crate::intwidth::is_narrow(&f.ret) {
+            let ret = format!("{} {}", crate::abi::integer_extension(self.m.target, &f.ret), lty(&f.ret));
+            let r = self.g6_call(&sym, ret.trim_start(), &args)?;
+            return Ok(V::new(vkind(&f.ret), r));
+        }
+        if crate::gtype::is_tuple_name(&f.ret) {
+            let slot = self.g6_out(&format!("[{} x i64]", words(self.tt, &f.ret)?));
+            args.push(("ptr".into(), slot.clone()));
+            self.g6_call(&sym, "void", &args)?;
+            let mut w = crate::abi::Words::new(self.tt);
+            w.n = self.nt;
+            let r = w.de(&f.ret, &slot, 0, None, false)?;
+            self.nt = w.n;
+            for line in w.lines { self.ins(line)?; }
+            return Ok(V::agg(r, &f.ret));
+        }
         if crate::gtype::key_is_owned_descriptor(&f.ret) {
             let p = self.new_out(&f.ret);
             args.push(("ptr".into(), p.clone()));
@@ -10288,9 +10323,9 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             }
             // G6b: catalog String and Vec<i64> results are boxed handles
             let owned = crate::gtype::GType::try_from_key(&f.ret).map(|t| crate::foreign::owned_result(&t)).unwrap_or(false);
-            let ok = (matches!(f.ret.as_str(), "i64" | "bool" | "unit") || owned)
+            let ok = (crate::foreign::trusted_value(&f.ret) || f.ret == "unit" || owned)
                 && f.params.iter().all(|p| {
-                    matches!(p.ty.as_str(), "i64" | "bool" | "array" | "array_u8" | "array_bool" | "str") && !p.take
+                    (crate::foreign::trusted_value(&p.ty) || matches!(p.ty.as_str(), "array" | "array_u8" | "array_u16" | "array_bool" | "str")) && !p.take
                 });
             if !ok {
                 return Some(err(f.line, f.col));
@@ -10652,12 +10687,12 @@ pub fn gen_llvm_with_specializations(
                 || crate::gtype::key_is_collection(&f.ret) || f.params.iter().any(|p|
                 crate::gtype::key_is_collection(&p.ty)
                     || p.mode_pos.is_some() && !crate::gtype::GType::from_key(&p.ty).is_array()));
-        if (public || f.foreign.is_some()) && host && !owned_host && {
+        if public && f.foreign.is_none() && host && !owned_host && {
             let table = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog));
             let extended = prog.g9.as_ref().is_some_and(|meta|
                 std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|ty| meta.extended.contains(ty)));
             crate::emit_common::has_llvm_unsupported_int_sig(f, table)
-                || (extended || prog.raw_entries.as_deref() == Some("c") || f.foreign.is_some())
+                || (extended || prog.raw_entries.as_deref() == Some("c"))
                     && crate::emit_common::has_int_sig(f, table, true)
         } {
             return Err(GenError::Diag(crate::diagnostic::PruvError::new(
@@ -10808,6 +10843,7 @@ fn gen_llvm_body(
     // G9: SCC-condensed order and the extended / boxed metadata (identical to TypeTable::new otherwise)
     let tt = new_tt(prog);
     let mut m = Mod::new();
+    m.target = target;
     let vec_elems = recursive_vec_elements(prog);
     m.owned_collection_fields = prog.types.iter().any(|d| {
         d.all_fields().iter().any(|field| crate::gtype::key_is_collection(&field.ty))

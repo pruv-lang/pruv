@@ -197,7 +197,7 @@ fn rust_ty(t: &str, param: bool) -> String {
 }
 
 /// Rust statements that write the value `expr` (Copy) into the word array `arr` at `off`.
-fn rs_ser(tt: &TypeTable, ty: &str, expr: &str, arr: &str, off: i64, ctr: &mut i64) -> Result<Vec<String>, String> {
+pub(crate) fn rs_ser(tt: &TypeTable, ty: &str, expr: &str, arr: &str, off: i64, ctr: &mut i64) -> Result<Vec<String>, String> {
     if crate::llvmgen::tuple_descriptor(tt,ty) {
         return Ok(vec![format!("{{ let raw = {expr}.as_raw(); {arr}[{off}..{off}+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }}")]);
     }
@@ -281,7 +281,7 @@ fn rs_ser(tt: &TypeTable, ty: &str, expr: &str, arr: &str, off: i64, ctr: &mut i
 }
 
 /// Rust expression that rebuilds a ty value from the word array `arr` at `off` (safe constructors only).
-fn rs_de(tt: &TypeTable, ty: &str, arr: &str, off: i64) -> Result<String, String> {
+pub(crate) fn rs_de(tt: &TypeTable, ty: &str, arr: &str, off: i64) -> Result<String, String> {
     if crate::llvmgen::tuple_descriptor(tt,ty) {
         return Ok(format!("pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw {{ data: {arr}[{off}] as *mut _, len: {arr}[{off}+1], cap: {arr}[{off}+2] }})"));
     }

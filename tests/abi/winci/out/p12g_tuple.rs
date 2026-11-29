@@ -209,6 +209,7 @@ extern "C" {
     fn pruv_abi_state_alias(p0: *mut ::std::ffi::c_void, p1: *const i64) -> i64;
     fn pruv_abi_enum_alias(p0: *const ::std::ffi::c_void, p1: *mut i64) -> i64;
     fn pruv_abi_keep_mixed(p0: *mut i64, p1: *mut i64);
+    fn pruv_abi_separate(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -400,5 +401,12 @@ pub fn keep_mixed(p: (Coords, (i64, bool), pruv_owned::PruvOwned<u8>)) -> (Coord
         let mut pruv__out = [0i64; 7];
         pruv_abi_keep_mixed(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
         (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+pub fn separate(a: pruv_owned::PruvOwned<u8>, b: pruv_owned::PruvOwned<u8>) -> i64 {
+    unsafe {
+        pruv_abi_separate(&mut a.into_raw(), &mut b.into_raw())
     }
 }

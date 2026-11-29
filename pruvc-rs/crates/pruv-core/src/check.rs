@@ -471,7 +471,7 @@ fn check_u16_boundary(prog: &Program, host: impl Fn(usize) -> bool) -> Res<()> {
         let sig = || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty));
         let mut seen = HashSet::new();
         if f.foreign.is_some()
-            && sig().any(|ty| contains(&GType::from_key(ty), &decls, &mut seen, |t| t.name == "array_u16"))
+            && sig().any(|ty| ty != "array_u16" && !crate::gtype::is_tuple_name(ty) && contains(&GType::from_key(ty), &decls, &mut seen, |t| t.name == "array_u16"))
         {
             return Err(small_int_unsupported(
                 f.line, f.col, "[u16] in foreign signatures requires P12", "use a host-supported type",
@@ -2868,9 +2868,6 @@ impl Checker {
         }
         for f in &prog.functions {
             self.enter(&fn_owner(&f.name), &f.tparams);
-            if f.foreign.is_some() && std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|ty| intwidth::is_narrow(ty)) {
-                return Err(small_int_unsupported(f.line, f.col, "non-i64 integers in foreign signatures require P12", "use i64"));
-            }
             for p in &f.params {
                 self.check_type(f.line, f.col, &GType::from_key(&p.ty))?;
             }
