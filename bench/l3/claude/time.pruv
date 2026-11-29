@@ -56,7 +56,7 @@ fn month_days(y: i64, m: i64) -> i64
 
 // hand canon: b[p..p+24] is a valid canonical UTC timestamp (year 0000 allowed, Gregorian rules). The shape is
 // checked byte by byte and the first mismatch returns; the fields are then read from the checked digits.
-// One function over bytes: a `str` value cannot be passed as a read-only `[u8]` view (from_string copies first).
+// One function over bytes: from_string lends its `str` as a `[u8]` view (`str_bytes`).
 pub fn canonical_at(b: [u8], p: i64) -> bool
   requires 0 <= p && p + 24 <= len(b)
   ensures result ==> (b[p + 4] == 45 && b[p + 7] == 45 && b[p + 10] == 84 && b[p + 13] == 58 && b[p + 16] == 58 && b[p + 19] == 46 && b[p + 23] == 90)
@@ -232,18 +232,10 @@ fn from_string(v: str) -> Iso ! alloc
   if n >= 0 { return from_integer(n); }
   if n == -2 { return absent(); }
   if len(v) != 24 { return absent(); }
-  let b: [u8] = bytes24(v);
+  // hand `canon(s.as_bytes())`: the bytes of `v` are lent as a view (R-6b-6), no copy (row 4.4c-SV closed).
+  let b: ref [u8] = str_bytes(v);
   if canonical_at(b, 0) { return Iso { status: 0, at: Some::<[u8; 24]>(copy24(b, 0)) }; }
   return absent();
-}
-
-fn bytes24(s: str) -> [u8] ! alloc
-  requires len(s) == 24
-  ensures len(result) == 24
-{
-  let mut out: [u8] = alloc(24, 0);
-  copy_range(inout out, 0, s, 0, 24);
-  return out;
 }
 
 // tail.ts isoOf for the value with tape id `id` of doc (hand iso).

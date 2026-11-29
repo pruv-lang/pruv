@@ -841,10 +841,7 @@ fn step(take l: Loop, inout ck: Check, inout st: crate::transport::Reader, inout
 
 // ---- requests ----
 
-pub fn req_init() -> [u8] ! alloc
-{
-  return crate::util::to_bytes("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false},\"clientInfo\":{\"name\":\"lair\",\"title\":\"Lair\",\"version\":\"0.1.0\"}}}\n");
-}
+// REQ_INIT is the literal passed to `transport::send` in `check` (R-6g4-5, as the hand's `rpc.send(REQ_INIT)`).
 
 // util::escaped(s) appended to out (quote, backslash, C0 as \u00xx), no intermediate buffer
 fn push_escaped(inout out: [u8], s: str) -> () ! alloc
@@ -1036,7 +1033,7 @@ pub fn load_check(binary: str, home: str, folder: str, thread: str, timeout_ms: 
   let mut buf: [u8] = alloc(0, 0);
   ck.stage = 25;
   l = before_send(move l, inout ck, inout st);
-  l = crate::transport::send(move l, ck.slot, req_init(), ck.budget);
+  l = crate::transport::send(move l, ck.slot, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false},\"clientInfo\":{\"name\":\"lair\",\"title\":\"Lair\",\"version\":\"0.1.0\"}}}\n", ck.budget);
   l = pump(move l, 1, inout ck, inout st, inout line, inout chunk, inout c, inout buf);
   if ck.fail == 0 {
     l = drain(move l, inout ck, inout st, inout line, inout chunk, inout c);

@@ -19,18 +19,8 @@ pub fn same(a: str, b: str) -> bool
 {
   let na: i64 = key_len(a);
   let nb: i64 = key_len(b);
-  if na != nb { return false; }
-  let mut i: i64 = 0;
-  while i < na
-    invariant 0 <= i && i <= na && na == nb && na <= len(a) && nb <= len(b)
-    decreases na - i
-  {
-    let x: i64 = a[i];
-    let y: i64 = b[i];
-    if x != y { return false; }
-    i = i + 1;
-  }
-  return true;
+  // hand `folder_key(c) == folder_key(folder)`: one byte-range compare (R-6b-4, row 4.3f-S closed)
+  return na == nb && eq_range(a, 0, b, 0, na);
 }
 
 // true when string value id holds a surrogate that is not part of a high-low pair, walked in place over its raw

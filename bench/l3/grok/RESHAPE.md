@@ -69,7 +69,7 @@ only. Hand lines are `perf/hand_rpc.rs`, Pruv lines `rpc.pruv` unless marked.
 | `line` :685 | `perf_root.pruv` `rpc_line` | = | trims, scans the view, `line_kind`, `not_handled_line`, `detail`/`compact`, `text_of` ×2; since the 4.3b review `compact` runs for any `code` in a line of up to 16 MiB (before, a `code` token over 8 MiB was skipped: an output difference against the hand) |
 | `rpc_lines` :738 | `perf_root.pruv` `grok_rpc_lines` | = | |
 | `Check`, `Fail` :772-788 | `Check` :777 | = / E2 | `fail` is an `i64` code (0 = None); `slot`, `timer`, `budget`, `ready`, `n` hold the loop handles the hand keeps in `Rpc` |
-| `REQ_INIT` :790 | `req_init` :843 | E2 | gap L: no borrowed `[u8]` of a literal for `send` |
+| `REQ_INIT` :790 | literal at the `send` in `check` | = | SHAPE-DIFF: the literal goes to `transport::send` as `[u8]` (R-6g4-5), as the hand's `rpc.send(REQ_INIT)` |
 | `push_escaped` :793 | `push_escaped` :849 | = | |
 | `req_load` :805 | `req_load` :868 | = | |
 | `Rpc::send` :834 | `transport::send` | E2 | the G10 transport takes the bytes owned and applies the overall budget as the write deadline; a write failure half-closes stdin in both |
@@ -86,7 +86,7 @@ only. Hand lines are `perf/hand_rpc.rs`, Pruv lines `rpc.pruv` unless marked.
 | difference | reason | row |
 |---|---|---|
 | the child is read on the host event loop, not by a reader thread over a channel | no threads or channels in the language | TH (open, `../lib/RESHAPE.md`) |
-| `transport::send` takes the request bytes owned (`req_init()` allocates the literal) | `send` and the loop API take `[u8]` by value; no borrowed `[u8]` of a `str` literal | L (open) |
+| (closed in SHAPE-DIFF) `transport::send` took the request bytes from `req_init()` | a literal is passed as `[u8]` since R-6g4-5 | L closed |
 | pump/drain loops carry event caps (`1000000`, `70000`) | no unbounded loop | UL (open) |
 | `load_check` returns the `[i64]` result packet | host boundary (§3 keep list) | — |
 | `failure` takes `ck.detail` by moving the field out and refilling it with an empty array on the next statement | no struct destructuring; a moved field must be reassigned at once (an empty Vec does not allocate) | none (same cost) |

@@ -76,10 +76,8 @@ pub fn build(d: crate::json::JsonDocument, rid: i64) -> [i64] ! alloc
         if crate::access::kind(d, of) == 4 {
           let o: str = crate::util::str_at(d, of);
           rows[b + 8] = 0;
-          if len(o) >= 4 {
-            let c0: i64 = o[0]; let c1: i64 = o[1]; let c2: i64 = o[2]; let c3: i64 = o[3];
-            if c0 == 108 && c1 == 97 && c2 == 105 && c3 == 114 { rows[b + 8] = 1; }
-          }
+          // hand `o.starts_with("lair")` (R-6b-4, row 4.3f-S closed)
+          if len(o) >= 4 && eq_range(o, 0, "lair", 0, 4) { rows[b + 8] = 1; }
         }
         count = count + 1;
       }

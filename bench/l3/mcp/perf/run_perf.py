@@ -130,7 +130,7 @@ def build(pruvc, want_new):
         return m.group(1)
     doc = one(r"pub struct (\w+_JsonDocument)\b", "JsonDocument")
     parse_t = one(r"pub enum (\w+_JsonParse)\b", "JsonParse")
-    parse = one(r"fn (pruv_m_f_\d+_\d+_parse)\(", "parse")
+    parse = one(r"fn (pruv_m_f_\d+_\d+_parse)(?:<'a>)?\(", "parse")
     core_old = one(r"fn (pruv_m_f_\d+_\d+_core_old(?:__pruv_body)?)\(", "core_old")
     if new:
         core_new = "%s(p, d, c, o)" % one(r"fn (pruv_m_f_\d+_\d+_core_new(?:__pruv_body)?)\(", "core_new")

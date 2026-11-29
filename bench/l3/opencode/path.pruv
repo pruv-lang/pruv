@@ -76,8 +76,8 @@ pub fn join(a: str, b: str) -> str ! alloc
 
 // path.posix.dirname of a str, borrowed (hand `dirname(&db)` -> `&str`, both following Node, row 4.4q-DN): "." for "",
 // "/" or "//" for rooted inputs, else the prefix before the last '/' that follows a non-'/' byte. One backward scan with
-// `break` and an `Option` cut, as the hand's `for i in (1..n).rev()` (no `rev` in `for`: a counting-down `while`, row
-// 4.4t-RV). The cut is at a '/' byte, so it is a char boundary (no run-time test).
+// `break` and an `Option` cut, as the hand's `for i in (1..n).rev()` (R-6q-1, row 4.4t-RV closed). The cut is at a
+// '/' byte, so it is a char boundary (no run-time test).
 pub fn dirname(p: str) -> ref str from(p)
   ensures len(result) <= len(p) + 1
 {
@@ -86,10 +86,8 @@ pub fn dirname(p: str) -> ref str from(p)
   let root: bool = p[0] == 47;
   let mut end: Option<i64> = None;
   let mut matched: bool = true;
-  let mut i: i64 = n - 1;
-  while i >= 1
-    invariant 0 <= i && i <= n - 1 && n == len(p) && end == None
-    decreases i
+  for i in (1..n).rev()
+    invariant 1 <= i && i <= n && n == len(p) && end == None
   {
     if p[i] == 47 {
       if !matched {
@@ -99,7 +97,6 @@ pub fn dirname(p: str) -> ref str from(p)
     } else {
       matched = false;
     }
-    i = i - 1;
   }
   match end {
     None => {
@@ -162,18 +159,8 @@ pub fn same_key(a: [u8], b: [u8]) -> bool
 fn key_eq(t: [u8], s: i64, l: i64, lit: str) -> bool
   requires 0 <= s && 0 <= l && l <= len(t) - s
 {
-  if l != len(lit) { return false; }
-  let mut i: i64 = 0;
-  while i < l
-    invariant 0 <= i && i <= l && l == len(lit) && 0 <= s && l <= len(t) - s
-    decreases l - i
-  {
-    let x: i64 = t[s + i];
-    let y: i64 = lit[i];
-    if x != y { return false; }
-    i = i + 1;
-  }
-  return true;
+  // hand `&t[s..s + l] == lit.as_bytes()` (R-6b-4, row 4.3f-S closed)
+  return l == len(lit) && eq_range(t, s, lit, 0, l);
 }
 
 // value of the environment pair named `name` ("" when absent; absent and empty are the same for every caller)

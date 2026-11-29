@@ -48,9 +48,11 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static GLOBAL: Counting = Counting;
 
-type Doc = @DOC@;
+// P11-db: the document borrows its source bytes, so the alias carries the lifetime; the timed pages keep their bytes
+// alive for the whole process (leaked outside every timed region).
+type Doc<'a> = @DOC@<'a>;
 
-fn parse_doc(b: &[u8]) -> Doc {
+fn parse_doc(b: &[u8]) -> Doc<'_> {
     match @PARSE@(b) {
         @PARSED@(d) => d,
         _ => panic!("parse failed"),
@@ -106,7 +108,7 @@ fn run_hand(d: &Doc, p: &[i64], c: i64, o: i64) -> (Vec<i64>, i64, i64) {
 }
 
 struct Page {
-    d: Doc,
+    d: Doc<'static>,
     c: i64,
     o: i64,
 }
@@ -118,8 +120,9 @@ fn load(chain: &str) -> Vec<Page> {
     let (mut c, mut o) = (0i64, 0i64);
     let files: Vec<&str> = chain.split(',').collect();
     for (i, f) in files.iter().enumerate() {
-        let bytes = std::fs::read(f).unwrap_or_else(|e| panic!("read {}: {}", f, e));
-        let d = parse_doc(&bytes);
+        let bytes: &'static [u8] =
+            Box::leak(std::fs::read(f).unwrap_or_else(|e| panic!("read {}: {}", f, e)).into_boxed_slice());
+        let d = parse_doc(bytes);
         // The last page needs no hand pass: (count, objects) only feed the next page. Skipping it keeps a freed
         // hand-sized packet out of every row's process, so peak RSS measures the row's own call (R00).
         if i + 1 == files.len() {

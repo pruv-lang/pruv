@@ -196,6 +196,7 @@ Tightened after the debate (`0d3535db`):
   - `lair/db63-brief-grok-rpc-lines-5778` has no commits of its own. Its uncommitted diff (grok `rpc.pruv`, `perf/hand_rpc.rs`, `perf/perf_root.pruv`, `perf/run_perf.py`) and notes are kept in the local work records, not in git.
   - `lair/db64-brief-budget-m12-typed-fcff` ends at `998a5f60`. Its perf gate failed on 18 of 74 cells (RSS 1.38x at M, 1.56x at L). The causes support this plan: a 96-byte `WireNode` because there is no value enum (G-DB64-3, gap V), `encode_key`/`words_array` allocations (G-DB64-7), `bud_vwords` needing an `inout` Vec API (G-DB64-8), and a node built per field in the R cell (G-DB64-9).
 - L3-1..L3-10 test suites, fixtures and hand Rust lanes stay. They are the oracle and baseline harness for the reset.
+- Status: SHAPE-DIFF: shape-fixable rows closed: opencode `dirname` 4.4t-RV and 4.3f-S helpers, claude `from_string` 4.4c-SV, codex 4.3f-S, grok `req_init` literal and history `part` SC. MCP stdio at 0 differences (review checked), measured rs/rust vs hand: perf gate PASS (24 cells, 2 S-only debt). Rest listed as SHAPE-DIFF-2 in the bundle notes.
 
 ## 9. Toward replacing Lair
 

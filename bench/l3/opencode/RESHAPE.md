@@ -41,7 +41,7 @@ What went:
 | path join | two byte loops into `alloc(n+1)`, `truncate` | `arr_reserve` + `arr_append` + `arr_push(47)` | `format!` / `push_str` | 1 vs 1 |
 | path normalize | `2n + 4` scratch + push/pop helpers, second result buffer | (start, end) pairs of the pieces in one `[i64]` (push / `truncate` pop), one reserved result (4.4b) | `Vec<&str>` + `join("/")` | 1 + 1 vs 1 + 1; row 4.4b-NV |
 | path compare | byte loops in `contained`, `same_key` | `eq_range` on `[u8]` | slice `==`, `starts_with` | 0 vs 0 |
-| `key_eq`, `has_prefix`, `lit_eq` | byte loops on `str` | same | `==`, `starts_with` | row 4.3f-S |
+| `key_eq`, `has_prefix`, `lit_eq` | one `eq_range` on `str` (R-6b-4, SHAPE-DIFF) | same | `==`, `starts_with` | = (4.3f-S closed) |
 | folder key / dirname / spans | `alloc` + `copy_span` | `copy(subview(..))` | `to_owned()` of a slice | 1 vs 1 |
 | dirname of a `str` | `to_bytes` / `to_str` round trip | removed (no caller; 4.4b), `dirname_bytes` stays for `p100` | `rsplit_once('/')` | row 4.3g-K3 (`p100`) |
 | pool append (`cat_bytes`, `append_str`, `pool_*`) | zero-filled `alloc(a+b)` + two loops | one pool grown `inout` (`arr_reserve` + `arr_append`); helpers removed (4.3g rows step) | `extend_from_slice` on one `Vec` | 0 vs 0 |
@@ -65,7 +65,7 @@ What went:
 - 4.3g-SQ (language / host, new): no SQLite or file-system host API. Every open, query, mkdtemp, spawn, stat, read and
   remove is a step packet answered by the host; the hand calls rusqlite and `std::fs` directly.
 - VL (pkgs, open): the turns store is `st` / `sl` / `buf`; `feed` returns 1 to ask for a larger `buf`.
-- 4.3f-S (language): `eq_range` rejects `str`, so `convert::has_prefix`, `path::key_eq` and `sql::lit_eq` keep loops.
+- 4.3f-S: closed in SHAPE-DIFF; `convert::has_prefix`, `path::key_eq` and `sql::lit_eq` are one `eq_range` each (R-6b-4).
 - 4.3d-M (language): `copy(iso.text)` in `entry::iso_bytes` and `copy(at)` in `plan::fit` stay.
 - 4.3f-E (pkgs): `util::elements` builds the id array before the walk.
 
@@ -492,7 +492,7 @@ Per-function structure (generated Rust `work/verify/rs_rust/root_gen.rs` vs hand
 |---|---|---|---|---|
 | `path::utility` mode 3 | one `utf8_valid`, `data_dir`, `to_bytes(d)` (second buffer + copy) | one `from_utf8(..).is_ok()`, `data_dir(..)`, `(d).into_bytes()` | `decode`, then `data_dir(&conf).into_bytes()` | none in the value path; the `> 1073741823` length test is the result packet protocol |
 | `export::start_export` | `Vec` with `reserve(tl + 10)`, two appends of config bytes and `"/opencode-"`, `normalize_bytes` (offset pairs, sizing loop, second buffer) | one `from_utf8(..).is_ok()` (fail ⇒ `(0,3,6)`), `root: &str = cfg_view(..)`, `join(root, "opencode-")` (the `normalize` of §10), `(joined).into_bytes()` as the request pool | `make_temp(conf.temp_root)`: `join(root, "opencode-")` | the pool goes to the host's mkdtemp request where the hand calls `DirBuilder` itself (step wire, 4.3g-SQ); the per-step UTF-8 check where the hand decodes once per run (same as `p100`, 4.4q-CU) |
-| `path::dirname` | `&str -> &str`; counting-down `while` with an `endp == -1` loop condition and an `i64` sentinel | `&str -> &str`; counting-down `while i >= 1`, `end = Some(i); break;`, `match end { None => "/" or ".", Some(e) => "//" or get_unchecked(0..e) }` | `&str -> &str`; `for i in (1..n).rev()`, `end = Some(i); break;`, `match end { None if root => "/", None => ".", Some(1) if root => "//", Some(i) => &p[..i] }` | `while` vs `for .. rev()` (row 4.4t-RV: no `rev` in `for`, R-6q-3); `i64` vs `usize` index (the language's index type); the slice is unchecked (proved from the break state), the hand's `&p[..i]` checks the char boundary |
+| `path::dirname` | `&str -> &str`; `for i in (1..n).rev()`, `end = Some(i); break;`, `match end { .. }` (SHAPE-DIFF) | `&str -> &str`; `for i in (1..n).rev()`, `end = Some(i); break;`, `match end { None => "/" or ".", Some(e) => "//" or get_unchecked(0..e) }` | `&str -> &str`; `for i in (1..n).rev()`, `end = Some(i); break;`, `match end { None if root => "/", None => ".", Some(1) if root => "//", Some(i) => &p[..i] }` | loop form now equal (4.4t-RV closed by R-6q-1); `i64` vs `usize` index (the language's index type); the slice is unchecked (proved from the break state), the hand's `&p[..i]` checks the char boundary |
 | `path::normalize_bytes` | byte `normalize` for the export root | removed | no counterpart | - |
 
 Behaviour:
@@ -518,7 +518,7 @@ no build of its own and the compiler was not changed):
 | `q_mutants.py --check` | all 16 markers present exactly once | | 16/16 |
 | hand `opencode.rs` (`cargo build --release`, serde_json + rusqlite bundled) | builds, no warnings | | builds |
 
-Not measured: structure not identical (4.4t-RV, the step wire, 4.4o-VP in `normalize`). No audit and no
+Not measured: structure not identical (the step wire, 4.4o-VP in `normalize`). No audit and no
 other-model comparison in this step: no new result meaning on any reachable input (the moved buffer holds the same
 bytes; the export prefix is `normalize(root + "/opencode-")` both before and after).
 
@@ -529,6 +529,6 @@ Rows:
 | 4.4o-SB | closed | `utility` mode 3 moves the `String` (`into_bytes`); `p100` was closed in 4.4q |
 | 4.4o-EB | closed | export root borrowed as `str`, `join` + `into_bytes`; `normalize_bytes` removed |
 | 4.4q-DN | closed | reference = pinned TypeScript (Node); the hand `dirname` follows it, same loop/`break`/`Option` shape as Pruv |
-| 4.4t-RV (new, language) | open | hand `for i in (1..n).rev()`; Pruv has no `rev` adapter (R-6q-3, `parse/for_iterable`), so `dirname` keeps a counting-down `while` |
+| 4.4t-RV (new, language) | closed (SHAPE-DIFF) | R-6q-1 `for i in (a..b).rev()`; `dirname` now uses the hand's reverse loop with `break` and an `Option` cut. Tests: verify both, 199/199 on rs/rust and rs/llvm, `q.py --cases 300` 499 cases 0 unexplained, 16 mutant markers |
 | 4.4o-VP (compiler) | open | `vec_push` of a view in `normalize` keeps the `2^40` length check; compiler work (pruvc-rs/ is not changed in this step) |
 | 4.4q-CU | open | unchanged meaning; `start_export` now has the same whole-text check |

@@ -19,18 +19,8 @@
 // lit is a prefix of s
 fn has_prefix(s: str, lit: str) -> bool
 {
-  if len(lit) > len(s) { return false; }
-  let mut k: i64 = 0;
-  while k < len(lit)
-    invariant 0 <= k && k <= len(lit) && len(lit) <= len(s)
-    decreases len(lit) - k
-  {
-    let a: i64 = s[k];
-    let b: i64 = lit[k];
-    if a != b { return false; }
-    k = k + 1;
-  }
-  return true;
+  // hand `s.starts_with(lit)` (R-6b-4, row 4.3f-S closed)
+  return len(lit) <= len(s) && eq_range(s, 0, lit, 0, len(lit));
 }
 
 // cleanTitle: empty for an empty string or a raw string starting exactly "New session - " / "Child session - " (tested before trimming);
