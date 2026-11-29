@@ -1,0 +1,502 @@
+// REQ-PORT group 1: the req handlers `engine-import-sources` and `engine-import-list` and their helpers in the hand
+// Rust shape (`bench/l3/req/hand/req.rs`) on synchronous host facts. Rust backend only (R-6p-19 host views are not
+// lowered on LLVM, P17b/c). Every decision is here; the host (`port/host.rs`, crate `reqport_host`) answers facts,
+// copies host-owned strings into the result it builds, and records each call.
+//
+// Observations: `rq_sources` (the hand's owned `import_sources()` Vec), `rq_list_external` (the item list) and
+// `rq_observe` (one `session_list()`) each keep their list in the host until the next call of the same fact; their
+// `ref str ... from(host)` views die at the next io call that is not a view fact. A source, item or session is named
+// by its index into the current list.
+//
+// Codes. Engine: 0 claude, 1 codex, 2 grok, 3 opencode, 4 qwen. A failing ImportError fact returns -code:
+// 1 NotFound, 2 CodexUnsupported, 3 GrokExists, 4 GrokLoadFailed, 5 Timeout, 6 EngineMissing, 7 ReadFailed,
+// 8 Abort, 9 Other (the host keeps the message). Results: the host builds the `Ok` value from the `rq_out_*` effects
+// and the `Err` from `rq_fail_*`; an entry returns >= 0 on Ok and -1 after a failure effect.
+
+// ---------------------------------------------------------------- host facts
+trusted rust fn rq_sources() -> i64 ! io
+  ensures result < 1099511627776
+  = "::reqport_host::rq_sources";
+trusted rust fn rq_src_id(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_src_id";
+trusted rust fn rq_src_engine(i: i64) -> i64 ! io
+  ensures 0 <= result && result < 5
+  = "::reqport_host::rq_src_engine";
+trusted rust fn rq_src_home(i: i64) -> bool ! io
+  ensures true
+  = "::reqport_host::rq_src_home";
+trusted rust fn rq_src_has_acct(i: i64) -> bool ! io
+  ensures true
+  = "::reqport_host::rq_src_has_acct";
+trusted rust fn rq_src_acct(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_src_acct";
+trusted rust fn rq_check_folder(path: str) -> i64 ! io
+  ensures 0 <= result && result <= 2
+  = "::reqport_host::rq_check_folder";
+trusted rust fn rq_folder() -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_folder";
+trusted rust fn rq_timer_start(ms: i64) -> i64 ! io
+  ensures true
+  = "::reqport_host::rq_timer_start";
+trusted rust fn rq_timer_clear(t: i64) -> () ! io
+  ensures true
+  = "::reqport_host::rq_timer_clear";
+trusted rust fn rq_cancelled() -> bool ! io
+  ensures true
+  = "::reqport_host::rq_cancelled";
+trusted rust fn rq_codex_deps(si: i64) -> i64 ! io
+  ensures -9 <= result && result <= 0
+  = "::reqport_host::rq_codex_deps";
+trusted rust fn rq_locate_opencode() -> i64 ! io
+  ensures -9 <= result && result <= 1
+  = "::reqport_host::rq_locate_opencode";
+trusted rust fn rq_oc_binary() -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_oc_binary";
+trusted rust fn rq_temp_root() -> i64 ! io
+  ensures -9 <= result && result <= 0
+  = "::reqport_host::rq_temp_root";
+trusted rust fn rq_list_external(si: i64, folder: str, codex: bool, oc: bool) -> i64 ! io
+  ensures -9 <= result && result < 1099511627776
+  = "::reqport_host::rq_list_external";
+trusted rust fn rq_item_thread(j: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_item_thread";
+trusted rust fn rq_item_title(j: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_item_title";
+trusted rust fn rq_default_account() -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_default_account";
+trusted rust fn rq_grok_accounts() -> i64 ! io
+  ensures 0 <= result && result < 1099511627776
+  = "::reqport_host::rq_grok_accounts";
+trusted rust fn rq_grok_account(k: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_grok_account";
+trusted rust fn rq_observe() -> i64 ! io
+  ensures 0 <= result && result < 1099511627776
+  = "::reqport_host::rq_observe";
+trusted rust fn rq_s_flags(i: i64) -> i64 ! io
+  ensures 0 <= result && result < 16
+  = "::reqport_host::rq_s_flags";
+trusted rust fn rq_is_temporary(i: i64) -> bool ! io
+  ensures true
+  = "::reqport_host::rq_is_temporary";
+trusted rust fn rq_s_id(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_s_id";
+trusted rust fn rq_s_title(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_s_title";
+trusted rust fn rq_ext_engine(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_ext_engine";
+trusted rust fn rq_ext_thread(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_ext_thread";
+trusted rust fn rq_fork_count(i: i64) -> i64 ! io
+  ensures true
+  = "::reqport_host::rq_fork_count";
+trusted rust fn rq_fork(i: i64, k: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_fork";
+trusted rust fn rq_cli_engine(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_cli_engine";
+trusted rust fn rq_cli_thread(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_cli_thread";
+trusted rust fn rq_slot_count(i: i64) -> i64 ! io
+  ensures true
+  = "::reqport_host::rq_slot_count";
+trusted rust fn rq_slot_key(i: i64, k: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_slot_key";
+trusted rust fn rq_slot_thread(i: i64, k: i64) -> ref str from(host) ! io
+  ensures true
+  = "::reqport_host::rq_slot_thread";
+
+// Result effects. `rq_out_source(i, acct, label)`: public source from source i (account copied when `acct`,
+// account name copied, or "" when absent, when `label`). `rq_out_row(j, i, item_title, title)`: list row from item j
+// (fields moved; the title is a clone of item j's title when `item_title`, else a copy of `title`), bound id copied
+// from session i (`i < 0` = none). `rq_out_account(kind, si, target)`: account_of result,
+// kind 0 None, 1 Some(account of source si), 2 Some(target).
+trusted rust fn rq_out_source(i: i64, acct: bool, label: bool) -> () ! io
+  ensures true
+  = "::reqport_host::rq_out_source";
+trusted rust fn rq_out_row(j: i64, i: i64, item_title: bool, title: str) -> () ! io
+  ensures true
+  = "::reqport_host::rq_out_row";
+trusted rust fn rq_out_account(kind: i64, si: i64, target: str) -> () ! io
+  ensures true
+  = "::reqport_host::rq_out_account";
+// Failures: `rq_fail_wire(key, msg)`; `rq_fail_wire_host(key)` with the host's message of the last failed fact
+// (checkFolder Error message); `rq_fail_pass()` passes the host's last thrown text through (Fail::Passthrough).
+trusted rust fn rq_fail_wire(key: str, msg: str) -> () ! io
+  ensures true
+  = "::reqport_host::rq_fail_wire";
+trusted rust fn rq_fail_wire_host(key: str) -> () ! io
+  ensures true
+  = "::reqport_host::rq_fail_wire_host";
+trusted rust fn rq_fail_pass() -> () ! io
+  ensures true
+  = "::reqport_host::rq_fail_pass";
+
+// ---------------------------------------------------------------- engine (hand `impl Requests` and free fns)
+
+// hand `Engine::name` 51
+fn engine_name(e: i64) -> str ! alloc
+{
+  if e == 0 { return "claude"; }
+  if e == 1 { return "codex"; }
+  if e == 2 { return "grok"; }
+  if e == 3 { return "opencode"; }
+  return "qwen";
+}
+
+// hand `wire_fail` 410: the host builds the WireError (key, message.to_string()).
+fn wire_fail(key: str, message: str) -> () ! alloc, io
+{
+  rq_fail_wire(key, message);
+}
+
+// hand `source_unknown` 414
+fn source_unknown() -> () ! alloc, io
+{
+  wire_fail("wireWork.engineImport.sourceUnknown", "고를 수 없는 출처야.");
+}
+
+// hand `import_failure` 618 (code = -result of an ImportError fact, 1..9). Abort and Timeout share the key.
+fn import_failure(code: i64) -> () ! alloc, io
+{
+  if code == 8 || code == 5 {
+    wire_fail("wireWork.engineImport.timeout", "터미널 대화를 읽는 데 시간이 너무 오래 걸렸어.");
+  } else if code == 1 {
+    wire_fail("wireWork.engineImport.notFound", "터미널 대화를 찾을 수 없어.");
+  } else if code == 2 {
+    wire_fail("wireWork.engineImport.codexUnsupported", "이 Codex 버전은 바깥 대화 읽기를 지원하지 않아.");
+  } else if code == 3 {
+    wire_fail("wireWork.engineImport.grokExists", "Lair 의 Grok 폴더에 같은 번호의 대화가 이미 있어.");
+  } else if code == 4 {
+    wire_fail("wireWork.engineImport.grokLoadFailed", "복사한 Grok 대화를 열지 못했어.");
+  } else if code == 6 {
+    wire_fail("wireWork.engineImport.engineMissing", "이 엔진을 찾을 수 없어.");
+  } else if code == 7 {
+    wire_fail("wireWork.engineImport.readFailed", "터미널 대화 기록을 읽지 못했어.");
+  } else {
+    rq_fail_pass();
+  }
+}
+
+// hand `source_of` 647: first match over the current sources observation; index or -1.
+fn source_of(n: i64, id: str) -> i64 ! io
+  ensures result >= -1
+{
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i
+    decreases n - i
+  {
+    let s: ref str = rq_src_id(i);
+    if string_eq(s, id) { return i; }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// hand `folder_of` 653: true with the real folder in `rq_folder()`, false after the failure effect.
+fn folder_of(folder: str) -> bool ! alloc, io
+{
+  let c: i64 = rq_check_folder(folder);
+  if c == 0 { return true; }
+  if c == 1 {
+    rq_fail_wire_host("wireWork.engineImport.folder");
+  } else {
+    wire_fail("wireWork.engineImport.folder", "이 폴더는 쓸 수 없어.");
+  }
+  return false;
+}
+
+// hand `read_options` 732 for the list call (`with_binary` false): the Codex deps only, opencode is None.
+// Returns 1 when the Codex deps were prepared, 0 when not, -code on failure. The `with_binary` (open) branch is
+// REQ-PORT-2.
+fn read_options_list(si: i64, engine: i64) -> i64 ! io
+  ensures -9 <= result && result <= 1
+{
+  if engine == 1 {
+    let r: i64 = rq_codex_deps(si);
+    if r < 0 { return r; }
+    return 1;
+  }
+  return 0;
+}
+
+// hand `timed` 638 around the list read (no external cancel): timer, work, clear on both paths. Returns the item
+// count or -code. The work is the closure body of the hand `list` (read_options, then list_external).
+fn timed_list(si: i64, engine: i64, folder: str) -> i64 ! io
+  ensures -9 <= result
+{
+  let timer: i64 = rq_timer_start(20000);
+  let mut result: i64 = read_options_list(si, engine);
+  if result >= 0 {
+    result = rq_list_external(si, folder, result == 1, false);
+  }
+  rq_timer_clear(timer);
+  return result;
+}
+
+// Slot key k: is the part before the first ':' equal to engine (hand `slot.split(':').next()`)?
+fn slot_is(k: str, engine: str) -> bool
+{
+  let n: i64 = len(k);
+  let mut p: i64 = 0;
+  while p < n
+    invariant 0 <= p && p <= n && n == len(k)
+    decreases n - p
+  {
+    if k[p] == 58 { break; }
+    p = p + 1;
+  }
+  if p != len(engine) { return false; }
+  return eq_range(k, 0, engine, 0, p);
+}
+
+// hand `session_threads` 684 for session i of the current observation with flag bits f (1 temporary, 2 external,
+// 4 terminal cli, 8 cli engine present): ext thread, forks, terminal cli (engine default "codex"), engine threads.
+fn session_threads(i: i64, f: i64, engine: str, thread: str) -> bool ! alloc, io
+  requires 0 <= f && f < 16
+{
+  if f % 4 >= 2 {
+    let ee: ref str = rq_ext_engine(i);
+    if string_eq(ee, engine) {
+      let et: ref str = rq_ext_thread(i);
+      if string_eq(et, thread) { return true; }
+      let nf: i64 = rq_fork_count(i);
+      let mut k: i64 = 0;
+      while k < nf
+        invariant 0 <= k
+        decreases nf - k
+      {
+        let fk: ref str = rq_fork(i, k);
+        if string_eq(fk, thread) { return true; }
+        k = k + 1;
+      }
+    }
+  }
+  if f % 8 >= 4 {
+    let mut ce: bool = false;
+    if f >= 8 {
+      let c: ref str = rq_cli_engine(i);
+      ce = string_eq(c, engine);
+    } else {
+      ce = string_eq(engine, "codex");
+    }
+    if ce {
+      let ct: ref str = rq_cli_thread(i);
+      if string_eq(ct, thread) { return true; }
+    }
+  }
+  let ns: i64 = rq_slot_count(i);
+  let mut k: i64 = 0;
+  while k < ns
+    invariant 0 <= k
+    decreases ns - k
+  {
+    let sk: ref str = rq_slot_key(i, k);
+    if slot_is(sk, engine) {
+      let st: ref str = rq_slot_thread(i, k);
+      if string_eq(st, thread) { return true; }
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// hand `bound_session_id` 664: one fresh observation; temporary flag, then the host's isTemporary, then the
+// candidates; first match. Returns the session index, or -1 for none (or a match with an empty id). Walks the
+// host list in place (the hand copies it first, REQ-B).
+fn bound_session_id(engine: str, thread: str) -> i64 ! alloc, io
+  ensures result >= -1
+{
+  let n: i64 = rq_observe();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i
+    decreases n - i
+  {
+    let f: i64 = rq_s_flags(i);
+    let mut skip: bool = f % 2 == 1;
+    if !skip { skip = rq_is_temporary(i); }
+    if !skip && session_threads(i, f, engine, thread) {
+      let id: ref str = rq_s_id(i);
+      if len(id) == 0 { return -1; }
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// hand `account_of` 711 for source si of the current sources observation: emits the account and returns true,
+// or emits accountUnknown and returns false.
+fn account_of(si: i64, engine: i64, has_target: bool, target: str) -> bool ! alloc, io
+{
+  if engine != 2 {
+    if rq_src_has_acct(si) {
+      rq_out_account(1, si, "");
+    } else {
+      rq_out_account(0, si, "");
+    }
+    return true;
+  }
+  if !has_target || len(target) == 0 {
+    rq_out_account(0, si, "");
+    return true;
+  }
+  let d: ref str = rq_default_account();
+  let is_default: bool = string_eq(target, d);
+  if is_default {
+    rq_out_account(0, si, "");
+    return true;
+  }
+  let na: i64 = rq_grok_accounts();
+  let mut known: bool = false;
+  let mut k: i64 = 0;
+  while k < na && !known
+    invariant 0 <= k && k <= na
+    decreases na - k
+  {
+    let a: ref str = rq_grok_account(k);
+    known = string_eq(a, target);
+    k = k + 1;
+  }
+  if !known {
+    wire_fail("wireWork.engineImport.accountUnknown", "고른 Grok 계정을 찾을 수 없어.");
+    return false;
+  }
+  rq_out_account(2, si, target);
+  return true;
+}
+
+// A title value of the titles map (R-6e-5 map values are owned aggregates; the hand map holds a bare String).
+struct Ttl {
+  t: String,
+}
+
+// ---------------------------------------------------------------- entries
+
+// hand `Requests::sources` 421. Returns the source count, -1 after the failure effect.
+pub fn rq_sources_req() -> i64 ! io
+{
+  let n: i64 = rq_sources();
+  if n < 0 {
+    rq_fail_pass();
+    return -1;
+  }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    let mut acct: bool = false;
+    if rq_src_has_acct(i) {
+      let a: ref str = rq_src_acct(i);
+      acct = len(a) > 0;
+    }
+    let label: bool = !rq_src_home(i);
+    rq_out_source(i, acct, label);
+    i = i + 1;
+  }
+  return n;
+}
+
+// hand `Requests::list` 439. Returns the row count, -1 after the failure effect.
+pub fn rq_list_req(source: str, folder: str) -> i64 ! alloc, io
+{
+  let ns: i64 = rq_sources();
+  if ns < 0 {
+    rq_fail_pass();
+    return -1;
+  }
+  let si: i64 = source_of(ns, source);
+  if si < 0 {
+    source_unknown();
+    return -1;
+  }
+  let engine: i64 = rq_src_engine(si);
+  if !folder_of(folder) { return -1; }
+  // The hand's owned `folder: String`, borrowed by list_external.
+  let real: str = string_into_str(string_from(rq_folder()));
+  let ni: i64 = timed_list(si, engine, real);
+  if ni < 0 {
+    import_failure(0 - ni);
+    return -1;
+  }
+  let en: str = engine_name(engine);
+  // One fresh observation after the read; last write wins per id, temporary sessions are not excluded.
+  let n: i64 = rq_observe();
+  let mut titles: HashMap<String, Ttl> = map_new::<String, Ttl>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(titles) <= i
+    decreases n - i
+  {
+    let id: ref str = rq_s_id(i);
+    let title: ref str = rq_s_title(i);
+    titles = map_insert::<String, Ttl>(move titles, string_from(id), Ttl { t: string_from(title) });
+    i = i + 1;
+  }
+  let mut j: i64 = 0;
+  while j < ni
+    invariant 0 <= j
+    decreases ni - j
+  {
+    // The hand borrows `item.thread` across bound_session_id; a view cannot cross its io calls, so one copy.
+    let thread: str = string_into_str(string_from(rq_item_thread(j)));
+    let b: i64 = bound_session_id(en, thread);
+    let mut use_session: bool = false;
+    if b >= 0 {
+      let id: ref str = rq_s_id(b);
+      match map_get::<String, Ttl>(titles, id) {
+        Some(t) => {
+          if len(t.t) > 0 {
+            // A String field is not a str argument of a trusted fn: one more copy (P12_HOST_SPEC Next bundle 3).
+            rq_out_row(j, b, false, string_to_str(t.t));
+            use_session = true;
+          }
+        }
+        None => {}
+      }
+    }
+    if !use_session {
+      // hand `item.title.clone()`: the host clones item j's own title.
+      rq_out_row(j, b, true, "");
+    }
+    j = j + 1;
+  }
+  return ni;
+}
+
+// hand `account_of` 711 behind its call site in `Requests::open` (sources, source_of, folder_of, then account_of).
+// Test entry for the account rows until `open` is ported (REQ-PORT-2). Returns 0 Ok, -1 after the failure effect.
+pub fn rq_account_req(source: str, folder: str, has_target: bool, target: str) -> i64 ! alloc, io
+{
+  let ns: i64 = rq_sources();
+  if ns < 0 {
+    rq_fail_pass();
+    return -1;
+  }
+  let si: i64 = source_of(ns, source);
+  if si < 0 {
+    source_unknown();
+    return -1;
+  }
+  let engine: i64 = rq_src_engine(si);
+  if !folder_of(folder) { return -1; }
+  if !account_of(si, engine, has_target, target) { return -1; }
+  return 0;
+}
