@@ -709,6 +709,10 @@ pub(crate) fn trusted_value(ty: &str) -> bool {
         || crate::gtype::tuple_components(ty).is_some_and(|fields| fields.iter().all(|f| trusted_value(f)))
 }
 
+pub(crate) fn host_view(f: &Function) -> bool {
+    f.foreign.is_some() && f.borrowed_result && f.ret == "str"
+}
+
 fn allowed_result(t: &GType) -> bool {
     trusted_value(&t.to_key()) || *t == GType::unit() || scalar_opt(t) || owned_result(t)
 }
@@ -752,7 +756,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String]) -> Res<()> {
         ));
     }
     let ret = GType::from_key(&f.ret);
-    if !allowed_result(&ret) {
+    if !host_view(f) && !allowed_result(&ret) {
         return Err(err(
             fl,
             fc,

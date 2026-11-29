@@ -1,0 +1,254 @@
+// ---------------------------------------------------------------- req list/open on synchronous facts (P10H grid)
+// Rust backend only (R-6p-19 host views are not lowered on LLVM, P17b/c), so this kernel is its own package
+// (grid.json) and root.pruv keeps the budget kernels that run on both backends.
+//
+// The host answers each sessionList observation with a count (`rg_observe`, < 0 = host failure) and keeps that list
+// unchanged until the next `io` call that is not a view fact. Per-index facts read the list in place: scalars
+// (`rg_s_flags`, counts) and `ref str ... from(host)` views (R-6p-19), which the checker kills at the next such call.
+// Every decision (skip temporary, candidate order, engine default, slot prefix, first match, title choice) is here.
+// Flag bits of `rg_s_flags`: 1 temporary, 2 external, 4 terminal cli, 8 cli engine present.
+trusted rust fn rg_observe() -> i64 ! io
+  ensures result < 1099511627776
+  = "::hostfact_host::rg_observe";
+trusted rust fn rg_s_flags(i: i64) -> i64 ! io
+  ensures 0 <= result && result < 16
+  = "::hostfact_host::rg_s_flags";
+trusted rust fn rg_is_temporary(i: i64) -> bool ! io
+  ensures true
+  = "::hostfact_host::rg_is_temporary";
+trusted rust fn rg_s_id(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::hostfact_host::rg_s_id";
+trusted rust fn rg_s_title(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::hostfact_host::rg_s_title";
+trusted rust fn rg_ext_engine(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::hostfact_host::rg_ext_engine";
+trusted rust fn rg_ext_thread(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::hostfact_host::rg_ext_thread";
+trusted rust fn rg_fork_count(i: i64) -> i64 ! io
+  ensures true
+  = "::hostfact_host::rg_fork_count";
+trusted rust fn rg_fork(i: i64, k: i64) -> ref str from(host) ! io
+  ensures true
+  = "::hostfact_host::rg_fork";
+trusted rust fn rg_cli_engine(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::hostfact_host::rg_cli_engine";
+trusted rust fn rg_cli_thread(i: i64) -> ref str from(host) ! io
+  ensures true
+  = "::hostfact_host::rg_cli_thread";
+trusted rust fn rg_slot_count(i: i64) -> i64 ! io
+  ensures true
+  = "::hostfact_host::rg_slot_count";
+trusted rust fn rg_slot_key(i: i64, k: i64) -> ref str from(host) ! io
+  ensures true
+  = "::hostfact_host::rg_slot_key";
+trusted rust fn rg_slot_thread(i: i64, k: i64) -> ref str from(host) ! io
+  ensures true
+  = "::hostfact_host::rg_slot_thread";
+// The item list (count, < 0 = failure) and its fields.
+trusted rust fn rg_items() -> i64 ! io
+  ensures true
+  = "::hostfact_host::rg_items";
+trusted rust fn rg_item_thread(j: i64) -> ref str from(host) ! io
+  ensures true
+  = "::hostfact_host::rg_item_thread";
+trusted rust fn rg_item_title(j: i64) -> ref str from(host) ! io
+  ensures true
+  = "::hostfact_host::rg_item_title";
+// Effects. `i` names a session of the current observation (the host copies its id, the hand's `id.clone()`);
+// `i < 0` is an unbound row.
+trusted rust fn rg_row(j: i64, i: i64, ttl: str) -> () ! io
+  ensures true
+  = "::hostfact_host::rg_row";
+trusted rust fn rg_read(thread: str) -> i64 ! io
+  ensures true
+  = "::hostfact_host::rg_read";
+trusted rust fn rg_cancelled() -> bool ! io
+  ensures true
+  = "::hostfact_host::rg_cancelled";
+trusted rust fn rg_existing(i: i64) -> () ! io
+  ensures true
+  = "::hostfact_host::rg_existing";
+trusted rust fn rg_create(thread: str, turns: i64) -> () ! io
+  ensures true
+  = "::hostfact_host::rg_create";
+
+// A title value of the titles map (R-6e-5 map values are owned aggregates).
+struct Ttl {
+  t: String,
+}
+
+// Slot key k: is the part before the first ':' equal to engine (hand `slot.split(':').next()`)?
+fn slot_is(k: str, engine: str) -> bool
+{
+  let n: i64 = len(k);
+  let mut p: i64 = 0;
+  while p < n
+    invariant 0 <= p && p <= n && n == len(k)
+    decreases n - p
+  {
+    if k[p] == 58 { break; }
+    p = p + 1;
+  }
+  if p != len(engine) { return false; }
+  return eq_range(k, 0, engine, 0, p);
+}
+
+// sessionThreads of session i with flag bits f (hand `session_threads`): ext thread, forks, terminal cli (engine
+// default "codex"), engine threads. Compared in place; each view dies before the next count fact.
+fn session_threads(i: i64, f: i64, engine: str, x: str) -> bool ! io
+  requires 0 <= f && f < 16
+{
+  if f % 4 >= 2 {
+    let ee: ref str = rg_ext_engine(i);
+    let eng: bool = string_eq(ee, engine);
+    if eng {
+      let et: ref str = rg_ext_thread(i);
+      if string_eq(et, x) { return true; }
+      let nf: i64 = rg_fork_count(i);
+      let mut k: i64 = 0;
+      while k < nf
+        invariant 0 <= k
+        decreases nf - k
+      {
+        let fk: ref str = rg_fork(i, k);
+        if string_eq(fk, x) { return true; }
+        k = k + 1;
+      }
+    }
+  }
+  if f % 8 >= 4 {
+    let mut ceng: bool = false;
+    if f >= 8 {
+      let ce: ref str = rg_cli_engine(i);
+      ceng = string_eq(ce, engine);
+    } else {
+      ceng = string_eq(engine, "codex");
+    }
+    if ceng {
+      let ct: ref str = rg_cli_thread(i);
+      if string_eq(ct, x) { return true; }
+    }
+  }
+  let ns: i64 = rg_slot_count(i);
+  let mut k: i64 = 0;
+  while k < ns
+    invariant 0 <= k
+    decreases ns - k
+  {
+    let sk: ref str = rg_slot_key(i, k);
+    if slot_is(sk, engine) {
+      let st: ref str = rg_slot_thread(i, k);
+      if string_eq(st, x) { return true; }
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// boundSessionId over one fresh observation: the first session that is not temporary (flag, then the host's
+// isTemporary, asked for every non-flagged session in order) and has a candidate equal to (engine, x). Walks the
+// host list in place and stops at the match. Returns that session's index (>= 0), -1 for none (or a match with an
+// empty id), -2 for a host failure.
+fn bound_in(engine: str, x: str) -> i64 ! io
+  ensures result >= -2
+{
+  let n: i64 = rg_observe();
+  if n < 0 { return -2; }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i
+    decreases n - i
+  {
+    let f: i64 = rg_s_flags(i);
+    let mut skip: bool = f % 2 == 1;
+    if !skip { skip = rg_is_temporary(i); }
+    if !skip && session_threads(i, f, engine, x) {
+      let id: ref str = rg_s_id(i);
+      if len(id) == 0 { return -1; }
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// engine-import-list after the read: one titles observation into a map (hand: id -> title, last write wins), then
+// per item a fresh boundSessionId and one row. Returns the row count, -2 for a failed session observation, -3 for a
+// failed item list.
+pub fn rg_list(engine: str) -> i64 ! alloc, io
+{
+  let ni: i64 = rg_items();
+  if ni < 0 { return -3; }
+  let n: i64 = rg_observe();
+  if n < 0 { return -2; }
+  let mut titles: HashMap<String, Ttl> = map_new::<String, Ttl>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(titles) <= i
+    decreases n - i
+  {
+    let id: ref str = rg_s_id(i);
+    let title: ref str = rg_s_title(i);
+    titles = map_insert::<String, Ttl>(move titles, string_from(id), Ttl { t: string_from(title) });
+    i = i + 1;
+  }
+  let mut j: i64 = 0;
+  while j < ni
+    invariant 0 <= j
+    decreases ni - j
+  {
+    // One copy of the item thread (the hand list owns cloned items); a view could not cross bound_in's io calls.
+    let thread: str = string_into_str(string_from(rg_item_thread(j)));
+    let b: i64 = bound_in(engine, thread);
+    if b == -2 { return -2; }
+    let mut use_session: bool = false;
+    if b >= 0 {
+      let id: ref str = rg_s_id(b);
+      match map_get::<String, Ttl>(titles, id) {
+        Some(t) => {
+          if len(t.t) > 0 {
+            // A String field is not a str argument of a trusted fn, so the title is copied once more here.
+            rg_row(j, b, string_to_str(t.t));
+            use_session = true;
+          }
+        }
+        None => {}
+      }
+    }
+    if !use_session {
+      let it: str = string_into_str(string_from(rg_item_title(j)));
+      rg_row(j, b, it);
+    }
+    j = j + 1;
+  }
+  return ni;
+}
+
+// engine-import-open after the account step: boundSessionId (hit -> existing), read, cancel check, race re-check
+// on a fresh observation (hit -> existing), then create. Returns 1 existing, 0 created, -2 failed session
+// observation, -4 cancelled, -5 read failure.
+pub fn rg_open(engine: str, thread: str) -> i64 ! alloc, io
+{
+  let b: i64 = bound_in(engine, thread);
+  if b == -2 { return -2; }
+  if b >= 0 {
+    rg_existing(b);
+    return 1;
+  }
+  let turns: i64 = rg_read(thread);
+  if turns < 0 { return -5; }
+  if rg_cancelled() { return -4; }
+  let b2: i64 = bound_in(engine, thread);
+  if b2 == -2 { return -2; }
+  if b2 >= 0 {
+    rg_existing(b2);
+    return 1;
+  }
+  rg_create(thread, turns);
+  return 0;
+}

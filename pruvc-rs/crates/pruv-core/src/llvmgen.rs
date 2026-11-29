@@ -10668,6 +10668,10 @@ pub fn gen_llvm_with_specializations(
     if !matches!(foreign_checks, "requires" | "all" | "off") {
         return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
     }
+    if let Some(f) = prog.functions.iter().find(|f| crate::foreign::host_view(f)) {
+        return Err(GenError::Diag(crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type",
+            "host view facts (R-6p-19) are Rust-backend only; LLVM lowering is P17b/c in the llvm codegen layer", "use the Rust backend")));
+    }
     let native_views = view_lists_to_native(prog);
     let prog = native_views.as_ref().unwrap_or(prog);
     if let Some(e) = crate::bindings::tuple_host_error(prog, None) { return Err(GenError::Diag(e)); }

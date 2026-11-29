@@ -3,6 +3,7 @@
 //! Test setup (`reset`, `set_*`, `take_trace`) is thread-local state; the facts append to a trace unless
 //! `set_trace(false)` (perf lanes: a plain call with no bookkeeping beyond one flag read).
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 /// One trace entry: (tag, a, b).
 pub type Event = (i64, i64, i64);
@@ -123,11 +124,14 @@ pub fn title_obs(s: i64) -> i64 {
 }
 
 // ---------------------------------------------------------------- req list/open grid (P10H)
-// World of the synchronous req facts: the packed session list (see root.pruv for the layout), the packed item list,
-// the host's isTemporary answers (by session index of the current list), and the recorded effects. A fresh
-// observation is a fresh copy of the current list; `set_rg_switch(k, list)` replaces the list after the k-th
-// observation (fresh-query gate). Counters always run; the trace only when on.
-pub const T_SL: i64 = 8; // rg_sessions (a = observation number, from 1)
+// World of the synchronous req facts (grid.pruv): the host's own session and item lists, the host's isTemporary
+// answers (by session index of the current list), and the recorded effects. `rg_observe` is one sessionList
+// observation: it answers the count of the current list, which then stays unchanged until the next observation.
+// Per-index facts read that list in place; the `ref str ... from(host)` views (R-6p-19) borrow its strings, and the
+// checker kills every view at the next io call that is not a view fact, which is the only place the list changes.
+// `set_rg_switch(k, list)` makes observation k + 1 and later see `list` (fresh-query gate). Counters always run;
+// the trace only when on.
+pub const T_SL: i64 = 8; // rg_observe (a = observation number, from 1)
 pub const T_RGTEMP: i64 = 9; // rg_is_temporary(i = a)
 pub const T_ITEMS: i64 = 10; // rg_items
 pub const T_ROW: i64 = 11; // rg_row(j = a, b = 1 bound / 0 none)
@@ -136,14 +140,39 @@ pub const T_CANCEL: i64 = 13; // rg_cancelled
 pub const T_EXIST: i64 = 14; // rg_existing
 pub const T_CREATE: i64 = 15; // rg_create(turns = a)
 
-#[derive(Default)]
+/// The external binding of a session: engine, thread, forks.
+#[derive(Clone, Debug, Default)]
+pub struct RgExt {
+    pub engine: String,
+    pub thread: String,
+    pub forks: Vec<String>,
+}
+
+/// One session as the host keeps it (the req `Session` shape).
+#[derive(Clone, Debug, Default)]
+pub struct RgSession {
+    pub id: String,
+    pub title: String,
+    pub temporary: bool,
+    pub ext: Option<RgExt>,
+    /// terminal cli: (engine, thread)
+    pub cli: Option<(Option<String>, String)>,
+    /// engine thread slots: (slot key, thread)
+    pub slots: Vec<(String, String)>,
+}
+
 pub struct RgWorld {
-    pub sessions: String,
-    pub switch_after: Option<(u64, String)>,
-    pub items: String,
+    pub sessions: Vec<RgSession>,
+    pub switch_after: Option<(u64, Vec<RgSession>)>,
+    /// (thread, title)
+    pub items: Vec<(String, String)>,
     pub temp: Vec<bool>,
     pub read_turns: i64,
     pub cancelled: bool,
+    pub sessions_fail: bool,
+    pub items_fail: bool,
+    /// observations after this number fail
+    pub fail_after: Option<u64>,
     pub sl_calls: u64,
     pub temp_calls: u64,
     /// (item index, bound session id, title)
@@ -152,41 +181,51 @@ pub struct RgWorld {
     pub created: Option<(String, i64)>,
 }
 
+impl RgWorld {
+    const EMPTY: RgWorld = RgWorld {
+        sessions: Vec::new(), switch_after: None, items: Vec::new(), temp: Vec::new(), read_turns: 0,
+        cancelled: false, sessions_fail: false, items_fail: false, fail_after: None, sl_calls: 0, temp_calls: 0,
+        rows: Vec::new(), existing: None, created: None,
+    };
+}
+
 thread_local! {
-    static RG: RefCell<RgWorld> = RefCell::new(RgWorld::default());
+    static RG: RefCell<RgWorld> = const { RefCell::new(RgWorld::EMPTY) };
     static RG_REENTER: Cell<Option<fn() -> i64>> = const { Cell::new(None) };
 }
 
-/// Appends a field (two length bytes, each < 128, then the bytes).
-pub fn pack_field(out: &mut String, s: &str) {
-    pack_count(out, s.len());
-    out.push_str(s);
-}
-/// Appends a count in the two-byte field-length encoding.
-pub fn pack_count(out: &mut String, n: usize) {
-    assert!(n < 16384, "packed field too long");
-    out.push(((n >> 7) as u8) as char);
-    out.push(((n & 127) as u8) as char);
-}
+// The grid runner is single-threaded. The view facts read the world through this cached address instead of a
+// thread-local lookup per view (macOS TLS access is a call), the way the control reads `&self`.
+static RG_PTR: AtomicPtr<RgWorld> = AtomicPtr::new(std::ptr::null_mut());
 
-pub fn rg_reset(sessions: String, items: String, temp: Vec<bool>, read_turns: i64) {
+pub fn rg_reset(sessions: Vec<RgSession>, items: Vec<(String, String)>, temp: Vec<bool>, read_turns: i64) {
     RG.with(|w| {
-        *w.borrow_mut() = RgWorld { sessions, items, temp, read_turns, ..RgWorld::default() };
+        *w.borrow_mut() = RgWorld { sessions, items, temp, read_turns, ..RgWorld::EMPTY };
+        RG_PTR.store(w.as_ptr(), Ordering::Relaxed);
     });
     RG_REENTER.with(|t| t.set(None));
 }
-pub fn set_rg_switch(after: u64, sessions: String) {
+pub fn set_rg_switch(after: u64, sessions: Vec<RgSession>) {
     RG.with(|w| w.borrow_mut().switch_after = Some((after, sessions)));
 }
 pub fn set_rg_cancelled(v: bool) {
     RG.with(|w| w.borrow_mut().cancelled = v);
 }
-/// Callback run (once, then cleared) inside the next rg_sessions; its return value is traced with T_REENTRY.
+/// Host failures: every observation, the item list, or every observation after the k-th.
+pub fn set_rg_fail(sessions: bool, items: bool, after: Option<u64>) {
+    RG.with(|w| {
+        let mut w = w.borrow_mut();
+        w.sessions_fail = sessions;
+        w.items_fail = items;
+        w.fail_after = after;
+    });
+}
+/// Callback run (once, then cleared) inside the next rg_observe; its return value is traced with T_REENTRY.
 pub fn set_rg_reenter(cb: Option<fn() -> i64>) {
     RG_REENTER.with(|t| t.set(cb));
 }
 pub fn rg_take() -> RgWorld {
-    RG.with(|w| std::mem::take(&mut *w.borrow_mut()))
+    RG.with(|w| std::mem::replace(&mut *w.borrow_mut(), RgWorld::EMPTY))
 }
 pub fn rg_counts() -> (u64, u64) {
     RG.with(|w| {
@@ -206,8 +245,24 @@ pub fn rg_clear_effects() {
     });
 }
 
+/// Read access to the world for the in-place facts. No RefCell borrow is held past the call: the facts that
+/// change the world (`rg_observe`, effects, test setup) are io calls that end every view first (R-6p-19).
+#[inline(always)]
+fn world() -> &'static RgWorld {
+    let p = RG_PTR.load(Ordering::Relaxed);
+    if p.is_null() { RG.with(|w| unsafe { &*w.as_ptr() }) } else { unsafe { &*p } }
+}
+#[inline(always)]
+fn session(i: i64) -> Option<&'static RgSession> {
+    world().sessions.get(i as usize)
+}
+#[inline(always)]
+fn view(s: Option<&'static String>) -> &'static str {
+    s.map_or("", |s| s.as_str())
+}
+
 #[inline(never)]
-pub fn rg_sessions() -> String {
+pub fn rg_observe() -> i64 {
     let n = RG.with(|w| {
         let mut w = w.borrow_mut();
         w.sl_calls += 1;
@@ -220,15 +275,68 @@ pub fn rg_sessions() -> String {
     }
     RG.with(|w| {
         let mut w = w.borrow_mut();
-        let out = w.sessions.clone();
-        if let Some((k, _)) = &w.switch_after {
-            if *k == n {
-                let (_, next) = w.switch_after.take().unwrap();
-                w.sessions = next;
-            }
+        if w.sessions_fail || w.fail_after.is_some_and(|k| n > k) {
+            return -1;
         }
-        out
+        if w.switch_after.as_ref().is_some_and(|(k, _)| n > *k) {
+            let (_, next) = w.switch_after.take().unwrap();
+            w.sessions = next;
+        }
+        w.sessions.len() as i64
     })
+}
+
+/// Bits: 1 temporary, 2 external, 4 terminal cli, 8 cli engine present.
+#[inline]
+pub fn rg_s_flags(i: i64) -> i64 {
+    session(i).map_or(0, |s| {
+        i64::from(s.temporary) | (i64::from(s.ext.is_some()) << 1) | (i64::from(s.cli.is_some()) << 2)
+            | (i64::from(s.cli.as_ref().is_some_and(|c| c.0.is_some())) << 3)
+    })
+}
+#[inline]
+pub fn rg_s_id(i: i64) -> &'static str {
+    view(session(i).map(|s| &s.id))
+}
+#[inline]
+pub fn rg_s_title(i: i64) -> &'static str {
+    view(session(i).map(|s| &s.title))
+}
+#[inline]
+pub fn rg_ext_engine(i: i64) -> &'static str {
+    view(session(i).and_then(|s| s.ext.as_ref()).map(|e| &e.engine))
+}
+#[inline]
+pub fn rg_ext_thread(i: i64) -> &'static str {
+    view(session(i).and_then(|s| s.ext.as_ref()).map(|e| &e.thread))
+}
+#[inline]
+pub fn rg_fork_count(i: i64) -> i64 {
+    session(i).and_then(|s| s.ext.as_ref()).map_or(0, |e| e.forks.len() as i64)
+}
+#[inline]
+pub fn rg_fork(i: i64, k: i64) -> &'static str {
+    view(session(i).and_then(|s| s.ext.as_ref()).and_then(|e| e.forks.get(k as usize)))
+}
+#[inline]
+pub fn rg_cli_engine(i: i64) -> &'static str {
+    view(session(i).and_then(|s| s.cli.as_ref()).and_then(|c| c.0.as_ref()))
+}
+#[inline]
+pub fn rg_cli_thread(i: i64) -> &'static str {
+    view(session(i).and_then(|s| s.cli.as_ref()).map(|c| &c.1))
+}
+#[inline]
+pub fn rg_slot_count(i: i64) -> i64 {
+    session(i).map_or(0, |s| s.slots.len() as i64)
+}
+#[inline]
+pub fn rg_slot_key(i: i64, k: i64) -> &'static str {
+    view(session(i).and_then(|s| s.slots.get(k as usize)).map(|p| &p.0))
+}
+#[inline]
+pub fn rg_slot_thread(i: i64, k: i64) -> &'static str {
+    view(session(i).and_then(|s| s.slots.get(k as usize)).map(|p| &p.1))
 }
 
 #[inline(never)]
@@ -242,16 +350,25 @@ pub fn rg_is_temporary(i: i64) -> bool {
 }
 
 #[inline(never)]
-pub fn rg_items() -> String {
+pub fn rg_items() -> i64 {
     log(T_ITEMS, 0, 0);
-    RG.with(|w| w.borrow().items.clone())
+    let w = world();
+    if w.items_fail { -1 } else { w.items.len() as i64 }
+}
+#[inline]
+pub fn rg_item_thread(j: i64) -> &'static str {
+    view(world().items.get(j as usize).map(|p| &p.0))
+}
+#[inline]
+pub fn rg_item_title(j: i64) -> &'static str {
+    view(world().items.get(j as usize).map(|p| &p.1))
 }
 
 #[inline(never)]
-pub fn rg_row(j: i64, sid: &str, so: i64, sl: i64, ttl: &str, to: i64, tl: i64) {
-    log(T_ROW, j, (sl >= 0) as i64);
-    let id = if sl < 0 { None } else { Some(sid[so as usize..(so + sl) as usize].to_string()) };
-    let title = ttl[to as usize..(to + tl) as usize].to_string();
+pub fn rg_row(j: i64, i: i64, ttl: &str) {
+    log(T_ROW, j, (i >= 0) as i64);
+    let id = if i < 0 { None } else { session(i).map(|s| s.id.clone()) };
+    let title = ttl.to_string();
     RG.with(|w| w.borrow_mut().rows.push((j, id, title)));
 }
 
@@ -268,10 +385,10 @@ pub fn rg_cancelled() -> bool {
 }
 
 #[inline(never)]
-pub fn rg_existing(sid: &str, so: i64, sl: i64) {
+pub fn rg_existing(i: i64) {
     log(T_EXIST, 0, 0);
-    let id = sid[so as usize..(so + sl) as usize].to_string();
-    RG.with(|w| w.borrow_mut().existing = Some(id));
+    let id = session(i).map(|s| s.id.clone());
+    RG.with(|w| w.borrow_mut().existing = id);
 }
 
 #[inline(never)]

@@ -75,15 +75,15 @@ Pruv functions with no hand counterpart (REQ-W, removed by the port; the synchro
 | REQ-W | world / packet / adapter / wire functions with no hand counterpart (§1 second table) | removed by REQ-PORT |
 | REQ-K | Pruv releases the opening key when it emits the failure `rm` (call 25, `R:557-566` via `emit_raw` `R:239`); TS / hand hold it through cleanup, cancel check and error mapping and release it once (`finally`) | `R:547 open_fail`, `R:74 done_ev` |
 | REQ-D | Pruv `acct_default` compares the literal `"default"`; TS / hand use the bound `DEFAULT_ACCOUNT` | `R:452` |
-| REQ-B | hand `bound_session_id` copies the whole session list (`to_vec`) because `session_list` borrows the host while `is_temporary` needs `&mut`; TS / Pruv walk one session at a time and stop at the first match. Needs a cursor or a separately borrowable view | `hand/req.rs:664` |
+| REQ-B | hand `bound_session_id` copies the whole session list (`to_vec`) because `session_list` borrows the host while `is_temporary` needs `&mut`; TS / Pruv walk one session at a time and stop at the first match. Stays a hand-model row (hand decisions unchanged); the Pruv grid kernel and the nocopy control walk in place since REQ-SNAP | `hand/req.rs:664` |
 | REQ-T | hand `timed` skips the work when the cancel is already set; TS links the parent signal, starts the 20 s timer and still runs the work with an aborted child signal; the timeout does not force a failure. No signal / env in `ReadOptions` | `hand/req.rs:638` |
 | REQ-X | hand host facts that can throw in TS (`session_list`, `is_temporary`, `grok_accounts`, `from_app_action`, `now_iso`, `uuid`, `model_for`) are infallible, and `create_imported` failures are all `Other(String)`; TS propagates them by site (raw / wire / cleanup then cancel) and R4-R8 drive those paths in Pruv (`R:635`, `R:698-714`, `leaf.rs:1357`) | `hand/req.rs:339-393` |
 | REQ-O | `open(&mut self)` serializes opens on one instance, so a second open cannot see `busy` for a key held by a running first open (tests insert the key); TS / Pruv allow overlap | `hand/req.rs:482` |
 | REQ-S | `Seed` is data, not the `fill` callback: `progress`, `status`, `usage`, nested `imported`, and keeping other `engineThreads` slots are the host adapter's job and are not checked here | `hand/req.rs` `Seed`, `turns_of` |
 | REQ-L | hand `title_of` collapses the whole candidate to UTF-16 and then cuts at 80; Pruv builds only the bounded prefix. Rust `String` input cannot hold a lone surrogate | `hand/req.rs:787`, `req_fill.pruv:105-178` |
-| REQ-G6R | P10H grid kernel: a trusted G6 fact cannot return a list of records, so the session list and the item list are packed `String`s (flag char + length-prefixed fields) that Pruv parses; the hand gets `&[Session]`. Needs record-list host returns | `hostfact/root.pruv` `rg_*`, `hostfact/host.rs` `rg_sessions` |
-| REQ-SNAP | each fresh session observation copies the whole packed list (one `String` clone per lookup, O(S) even when the first session matches); the nocopy control walks the host list in place and stops at the match, so it is 2.2x to 15x faster than Pruv on `first` cells with M >= 10 and on open `first`. Hand copies too (REQ-B). Needs a borrowed or streamed host observation (language / compiler) | `hostfact/host.rs` `rg_sessions`, `hostfact/req_grid.rs` `list_nocopy` |
-| REQ-TL | grid kernel `title_in` scans the titles observation linearly per bound item; hand builds a `HashMap` once. No map over a packed observation without a record list (REQ-G6R) | `hostfact/root.pruv` `title_in` |
+| REQ-G6R | closed 2026-11-30 by REQ-SNAP without record-list returns: the grid kernel (`hostfact/grid.pruv`) reads the host lists in place through scalar facts and `ref str from(host)` view facts (SPEC R-6p-19), no packed `String`. Was: a trusted G6 fact cannot return a list of records, so the lists were packed `String`s that Pruv parsed | `hostfact/grid.pruv`, `hostfact/host.rs` `rg_*` |
+| REQ-SNAP | closed 2026-11-30 on the Rust backend: R-6p-19 host views (pseudo-root `@host`, every other `io` call ends a view), `bound_in` walks the host list in place and stops at the match. Grid vs hand 0.006x-0.214x, vs nocopy none / last 0.81-1.00x, `first` 0.99-1.52x (was 2.2-15x); 8 M/L cells above nocopy after one fix are L3 §7.5 D116 / D117. LLVM rejects views (`codegen/unsupported_type`, P17b/c), so REQ-PORT still waits on LLVM | `hostfact/grid.pruv`, L3 appendix P10H.6b |
+| REQ-TL | closed 2026-11-30: `rg_list` builds `HashMap<String, Ttl>` once per call from the titles observation and looks it up with the borrowed `rg_s_id(b)` view, as the hand. Left: the bound row copies the title once more (`string_to_str`, a `String` field is not a trusted `str` argument; equal total allocation count, `work/reqsnap/structure.md`) | `hostfact/grid.pruv` `rg_list` |
 | REQ-PFX | grid kernel has only the bound-lookup / row / open decisions; the constant prefix (sources, folder, timers, account, opening key, seed / `title_of` / `turns_of`) is not ported and is added to Pruv from the `prefix` lane (hand with S=0, M=0). Part of REQ-PORT | `hostfact/req_grid.rs` lane `prefix` |
 
 ## 3b. Codex review (gpt-6.2-astra, high, one run)
@@ -102,7 +102,7 @@ Fixed in `hand/req.rs` (behavior differences from TS):
 5. `lastPlan`: was a string only; now `Plan` (text or raw object), included when truthy, never stringified.
 
 Kept as rows: REQ-K, REQ-D (Pruv side), REQ-B, REQ-T, REQ-X, REQ-O, REQ-S, REQ-L (hand-model limits or port work).
-P10H grid rows: REQ-G6R, REQ-SNAP, REQ-TL, REQ-PFX.
+P10H grid rows: REQ-PFX (REQ-G6R, REQ-SNAP, REQ-TL closed 2026-11-30).
 The review confirmed the list title priority and the `open` early-exit order match TS.
 
 ## 4. Results
@@ -127,3 +127,7 @@ differential 2000/2000 worlds, fresh query 1/1, order 2/2, host failure 5/5, re-
 PASS, (Pruv + prefix) / hand 0.009-0.152. Against the nocopy control (hand decisions without the `to_vec`, REQ-B)
 Pruv is 0.24-0.54 at M=1 but 0.89-1.90 on none/last cells with M >= 10 and 2.2-15x on `first` cells (REQ-SNAP).
 Full table and the §3.2 per-call budget: `docs/L3_RESTRUCTURE_SPEC.md` appendix P10H.6. LLVM: pending (P17b/c).
+
+REQ-SNAP rerun (2026-11-30, `--rounds 9`, perf lock): `hostfact/grid.pruv` on R-6p-19 host views, all gates pass.
+`tools/perf_gate.py` vs hand PASS (0.006x-0.214x); vs nocopy FAIL on 8 M/L cells (`first` list 1.03-1.52x, open S=20000
+none / last 1.00 / 1.27x) after one host-shim fix, recorded as L3 §7.5 D116 / D117. Table: L3 appendix P10H.6b.

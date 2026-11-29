@@ -375,7 +375,7 @@ Paths use the citation prefixes. Future edits only; C/P refer to §6.1. Each sub
 | P08 | RP/symbolic.rs,lib.rs: mirror P07 and agreement | C: obligation/acceptance agreement and solver CPU, not product Q substitutes. |
 | P09 | Both Rust codegens/bindings + private adapter: visibility, trust-callers and poison | C ABI: arbitrary-buffer safe access rejected, partial-write/alloc/host panic injection, no poisoned observation/reuse, normal clear and safe drop. P: narrow Q1/Q2 M4 trial after C passes. |
 | P10 | Both LLVM emitters/foreign bindings: single-pointer opaque adapter handle | C ABI/provenance/lifetime/no-unwind probes; fixed pointer count, no registry/SoA public entries. Measure poison and remaining overlap costs; preliminary boundary results pending P17c. |
-| P10H | Budget and req concrete G6 host-fact signatures and adapters | C existing-foreign ABI regression/signature gates; P query order/result validation, host failure/reentry refusal. Measure budget synchronous path before dependent operations; req fresh-query/420k-call complete grid must pass before req unblocks. No decision logic in Rust. Rust grid: pass (36/36 cells 0.009x-0.152x, all gates; P10H.6); LLVM pending P17b/c; req still blocked (REQ-SNAP). |
+| P10H | Budget and req concrete G6 host-fact signatures and adapters | C existing-foreign ABI regression/signature gates; P query order/result validation, host failure/reentry refusal. Measure budget synchronous path before dependent operations; req fresh-query/420k-call complete grid must pass before req unblocks. No decision logic in Rust. Rust grid: pass vs hand (36/36 cells 0.006x-0.214x, all gates; P10H.6b, REQ-SNAP on R-6p-19 host views); vs nocopy 28/36 at or below or S debt, 8 M/L cells 1.00-1.52x after one fix (D116, D117); LLVM rejects R-6p-19 views (P17b/c); req product port is REQ-PORT. |
 | P11 | B/bud_store.pruv,bud_map.pruv: import I0+I1 | P: malformed headers/offsets/links/keys, linear admission counts; I2 model tests separate from safety proof. |
 | P12 | Same: local I1 mutator frames and guard removal one accessor at a time | C proof negatives if verifier changed; P Q2/Q3 churn/stale handles. Keep total accessors/step budgets until each local bound proved. |
 | P13 | Same + B/host.rs: reserve/grow/failure | P Q2/Q3 growth, no replay of effects/queries, old state valid or terminal poison; byte/copy accounting. |
@@ -631,6 +631,8 @@ fixed in one package before R12.
 | D113 | Debt (P33, R-7-3 zero-site rule, re-applied under the rule 3 exception), M11 time vs base: interleaved pairs (15 rounds, `work/p33/m11ab.json`) were slower with the rule in R/100 15/15 (275.8 -> 288.9 ns/op, +4.7%), R/1000 14/15 (+5.8%), B/100 14/15 (+3.3%), B/1000 14/15 (+3.8%); H/100, H/1000, I/1000 +3.7-4.3% median. This gives back time already won (rule 3; `__text` -15.8% and rustc CPU -30% are not gate axes), so the rule was reverted | Same cause as D110: the M11 entries lose `#[inline(always)]` and are no longer copied into the harness closures. Next means: per-entry inline decision from host call-site information (P26c), measured against base on M10 and M11 time and H RSS. Closed (rejected); H code pages stay in P26c |
 | D114 | Gate RSS debt cells at d7c2240: M11 A/1000 (+16 KiB vs hand), H/1000 (+32 KiB, P26b.4), C/100 (run spread); M10 perf D10 / D50 / D100 fixed share above hand | M11 C/100 moves -32 / -32 KiB vs hand over base1 / base2 and spreads by up to three pages between runs. M10 fixed-share RSS is the open P13 debt. Next: P26c (M11) and the M10 fixed-share work. Open |
 | D115 | P32P perf (M12 typed direct, `work/p32p/m12_perf.txt`, 3 rounds, load average 8-10): T M 3.06x / L 4.05x (allocs 1.008 vs 0), S M 2.91x / L 4.98x (allocs 2.008 vs 1); D68b had marked these fixed on allocs | Not touched in P32P (fast mode, no further fix). Re-measure at lower load before R12; then line-by-line cause. Open |
+| D116 | REQ-SNAP grid (P10H.6, Rust), `first` list cells vs the nocopy control at M/L: S=5000 M=1/10/50 1.03 / 1.04 / 1.52x, S=20000 M=1/10/50 1.25 / 1.05 / 1.25x (9 rounds, `work/reqsnap/perf_cells.json`); 0.17-0.21x hand | One fix attempt (host shim: view facts read the world through a cached address instead of a thread-local lookup per view, `hostfact/host.rs` `RG_PTR`) moved S=5000 M=10 1.30 -> 1.04x but left the rest. `first` cells are the titles-map build (S inserts, one session visited per item). Generated `grid_gen.rs:482-487`: per session two view facts (`rg_s_id`, `rg_s_title`), each a `sessions.get(i)` bounds test plus a `len <= 2^40` test, and `map_insert` taking and returning the whole `HashMap` by value (`grid_gen.rs:268-272`) vs the control's `for session in host.session_list()` slice iterator with `titles.insert` in place. Allocation counts are equal (`work/reqsnap/structure.md`). Run-to-run spread on these cells is up to 25% (S=5000 M=10 first 1.30 / 1.04x in two runs) |
+| D117 | REQ-SNAP grid open S=20000 M=0 none / last vs nocopy 1.00 / 1.27x (first run 0.98 / 0.86x) | Walk of 20000 sessions in `bound_in` (`grid_gen.rs:451-460`): per session the inlined `rg_s_flags` fact, the out-of-line counted `rg_is_temporary` call (the control's `temp_at` is an inlined method) and the candidate views; the control reads fields of `&self.observed()[index]`. Same call counts (`calls` column); the cell moved 0.86 -> 1.27x between two runs with no code change on this path, so the residual is not attributed to one line |
 | D-R00-1 | RSS 50, 100, 250, 500 tools (1.004-1.017x, 16-48 KiB = 1-3 pages); S RSS 0, 1, 10 tools (one 16 KiB page, 0 tools has no plan so it is not the call) | `bench/l3/mcp/packet.pruv:331` `resize(p,want,0)` (gen.rs `with_capacity(want)` + `extend_from_slice` + `resize`) zero-fills the whole tail `want - len(p)`, so every page up to `want` is touched. Hand (`hand_packet.rs:198`) only reserves, and touches just the words it writes. The over-reserve `want - out_words` is 1500 words at 250 tools and 3000 at 500 (the zero-fill column minus the written payload), the same order as the RSS gap | G-R00-1 (an uninitialized reserve with a length invariant), or a tighter `plan[1]` Status: R04: over-reserve closed (zero-fill = payload); fixed page carried as D-R04-1. |
 | D-R00-2 | RSS 5x100 chain (1.138x, +1.8 MB) | Inferred, not isolated: on pages 2-5, `packet.pruv:331` copies the whole previous packet into a fresh `want`-sized vec and zero-fills it, while the previous packet stays live in `call()`. Hand also copies `p0` (`hand_packet.rs:199`), but it reserves without touching. The chain cells still run the hand pre-pass in `load()` for pages 1-4 in both rows' processes, so part of the gap may be the harness | Isolate with one RSS probe per page; G-R00-2 Status: R04: carried as D-R04-2. DB49: closed: carried as D-R04-2, closed in DB49 |
 | D-R10-1 | rs/llvm core, all 8 cells (1.20-1.51x) | `put_cp` (`btail.pruv:105`) is not inlined by clang -O2. The LLVM object keeps `_pruv_m_f_2_5_btail_6_put_cp__pruv_body` out of line, called once per code point from `dec_byte` (`btail.pruv:172,181,190,208`). The hand side inlines its push. One fix try (one call site) did not change the inlining, so it was reverted. Likely fix: inline hints or a cost change in the LLVM backend (`pruvc*`, outside the lane). Status: LG1: LLVM gets P33 `alwaysinline`, but `put_cp` (353x5=1765 > budget 1500) still not inlined; open until R12 debt bundle. LG2: D-R10-1 not done (not measured; needs an inline hint or a P33 budget change). DB1: partial. Core rs/llvm time was 1.20-1.51x and is now 0.94-1.06x. The one exception is L chunk=4/T=65536 at 1.253x (D-DB1-7). RSS is 1.001-1.012x. DB9: partial. `put_cp` is gone. ASCII is written inline in `push_dec` and longer code points go through `enc`. Core rs/llvm time is now 0.999-1.025x (was 1.20-1.51x in R10 and 0.94-1.25x in DB1). The rest is D-DB9-1. |
@@ -1822,6 +1824,62 @@ REQ-TL). The nocopy control is faster than Pruv on most M >= 10 cells (Pruv / no
 `first`, where Pruv still copies O(S) bytes for a match at session 0); cause: data representation, a language gap,
 not codegen. REQ-PORT stays blocked on (1) LLVM P17b / P17c and (2) REQ-SNAP: a borrowed or streamed host
 observation, after which the grid is gated against the nocopy hand. Rows: `bench/l3/req/RESHAPE.md` §3.
+
+#### P10H.6b REQ-SNAP: grid on host views (R-6p-19)
+
+The packed observation is gone. `bench/l3/hostfact/grid.pruv` (own package `grid.json`, Rust only) walks the host
+session list in place: `rg_observe()` is the fresh observation (count), scalar facts (`rg_s_flags`, counts) and
+`ref str from(host)` view facts (SPEC R-6p-19) read session i / item j, and the checker ends every view at the next
+io call that is not a view fact. `bound_in` stops at the first match like the nocopy control; `rg_list` builds the
+titles `HashMap` once per call like the hand (REQ-TL). `root.pruv` keeps the budget kernels (both backends).
+Structure table (function by function, unexplained difference 0): `work/reqsnap/structure.md` (not committed).
+
+Gates (rs/rust): equality 36/36, call counts 36/36, differential 2000/2000, fresh 1/1, order 2/2, host failure 5/5
+(sessions / items failing, failing after the first observation), re-entry 2/2. Timing: 9 rounds, median ns,
+2026-11-30 01:00 KST, `/tmp/pruv-perf.lock`, after one host-shim fix (D116). `tools/perf_gate.py` vs hand: PASS
+(36 cells, 0 fail, 0 debt, 0.006x-0.214x). Vs nocopy: FAIL, 24 at or below, 4 S debt (open `first` is the
+unported prefix, REQ-PFX), 8 M/L cells above (D116 `first` list cells 1.03-1.52x, D117 open S=20000 none / last).
+Every none / last list cell is 0.81-1.00x nocopy (was 0.89-1.90x), `first` cells moved from 2.2-15x to 0.99-1.52x.
+LLVM: `codegen/unsupported_type` (R-6p-19 views are Rust only, P17b/c).
+
+| cell | hand ns | nocopy ns | Pruv ns | prefix ns | Pruv+prefix / hand | Pruv+prefix / nocopy |
+|---|---:|---:|---:|---:|---:|---:|
+| list S=1000 M=1 none | 418834 | 91792 | 86250 | 167 | 0.206 | 0.94 |
+| list S=1000 M=1 first | 404459 | 73041 | 72459 | 125 | 0.179 | 0.99 |
+| list S=1000 M=1 last | 421125 | 92875 | 86958 | 125 | 0.207 | 0.94 |
+| list S=1000 M=10 none | 3497334 | 317083 | 256458 | 250 | 0.073 | 0.81 |
+| list S=1000 M=10 first | 3333708 | 71500 | 72375 | 167 | 0.022 | 1.01 |
+| list S=1000 M=10 last | 3606625 | 299500 | 250625 | 167 | 0.070 | 0.84 |
+| list S=1000 M=50 none | 17396334 | 1204959 | 973417 | 292 | 0.056 | 0.81 |
+| list S=1000 M=50 first | 16455875 | 108333 | 109708 | 209 | 0.007 | 1.01 |
+| list S=1000 M=50 last | 17532125 | 1144417 | 990542 | 292 | 0.057 | 0.87 |
+| open S=1000 M=0 none | 692833 | 44750 | 35584 | 1000 | 0.053 | 0.82 |
+| open S=1000 M=0 first | 323041 | 250 | 84 | 1083 | 0.004 | 4.67 |
+| open S=1000 M=0 last | 339541 | 22584 | 17917 | 958 | 0.056 | 0.84 |
+| list S=5000 M=1 none | 1997875 | 439625 | 411375 | 167 | 0.206 | 0.94 |
+| list S=5000 M=1 first | 1943208 | 323750 | 333708 | 209 | 0.172 | 1.03 |
+| list S=5000 M=1 last | 2059791 | 437667 | 414416 | 208 | 0.201 | 0.95 |
+| list S=5000 M=10 none | 17885458 | 1427917 | 1356750 | 458 | 0.076 | 0.95 |
+| list S=5000 M=10 first | 16763833 | 342125 | 354541 | 500 | 0.021 | 1.04 |
+| list S=5000 M=10 last | 17872042 | 1467333 | 1305500 | 416 | 0.073 | 0.89 |
+| list S=5000 M=50 none | 88326583 | 6194250 | 5191916 | 1000 | 0.059 | 0.84 |
+| list S=5000 M=50 first | 83350750 | 380667 | 579042 | 666 | 0.007 | 1.52 |
+| list S=5000 M=50 last | 88338417 | 5897083 | 5154958 | 917 | 0.058 | 0.87 |
+| open S=5000 M=0 none | 3490917 | 227459 | 192833 | 1500 | 0.056 | 0.85 |
+| open S=5000 M=0 first | 1631625 | 625 | 83 | 1125 | 0.001 | 1.93 |
+| open S=5000 M=0 last | 1739667 | 114584 | 94708 | 1167 | 0.055 | 0.84 |
+| list S=20000 M=1 none | 8607292 | 1838542 | 1837791 | 583 | 0.214 | 1.00 |
+| list S=20000 M=1 first | 8129792 | 1342417 | 1670875 | 500 | 0.206 | 1.25 |
+| list S=20000 M=1 last | 8695667 | 1859583 | 1839833 | 458 | 0.212 | 0.99 |
+| list S=20000 M=10 none | 74059875 | 6399209 | 5888625 | 1500 | 0.080 | 0.92 |
+| list S=20000 M=10 first | 67237625 | 1358500 | 1419958 | 709 | 0.021 | 1.05 |
+| list S=20000 M=10 last | 72281666 | 6067791 | 5942833 | 1333 | 0.082 | 0.98 |
+| list S=20000 M=50 none | 361520250 | 24698583 | 21542500 | 1750 | 0.060 | 0.87 |
+| list S=20000 M=50 first | 342689375 | 1510666 | 1891333 | 1250 | 0.006 | 1.25 |
+| list S=20000 M=50 last | 390913208 | 25964375 | 23253292 | 2166 | 0.059 | 0.90 |
+| open S=20000 M=0 none | 25296334 | 1694417 | 1696750 | 4916 | 0.067 | 1.00 |
+| open S=20000 M=0 first | 10752625 | 15000 | 1958 | 9625 | 0.001 | 0.77 |
+| open S=20000 M=0 last | 14970667 | 883458 | 1111458 | 8166 | 0.075 | 1.27 |
 
 ## Appendix P11 (import admission I0+I1, compiler list fix, writer preservation measured)
 

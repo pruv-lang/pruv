@@ -1,6 +1,6 @@
 # P10H host facts (budget + req)
 
-Concrete synchronous G6 host-fact signatures and adapters. Decision logic lives in Pruv (`root.pruv`); the host
+Concrete synchronous G6 host-fact signatures and adapters. Decision logic lives in Pruv (`root.pruv`, `grid.pruv`); the host
 (`host.rs`, crate `hostfact_host`) only answers facts or performs side effects, and appends each call to a trace.
 
 Run: `python bench/l3/hostfact/run.py [--rounds N] [--only gates|perf|grid] [--max-s N]` (work files in `work/`,
@@ -20,7 +20,7 @@ gitignored).
   round: `hand`, `nocopy` (control: the same decisions without the hand's `to_vec`), `pruv`, `prefix` (hand with S=0,
   M=0; added to Pruv as `pruv_adj` for the constant prefix the kernel does not port). Gates first: row / open equality
   and call counts on every cell, 2000 seeded differential worlds (list, open, cancelled, race), fresh query, call
-  order, host failure (bad status, truncated field) and re-entry refusal. Writes `work/<pair>/grid_cells.json` in
+  order, host failure (session observation, item list, a later observation) and re-entry refusal. Writes `work/<pair>/grid_cells.json` in
   `tools/perf_gate.py` format.
 
 ## Host signatures
@@ -32,12 +32,19 @@ gitignored).
 | `next_item` | `(s, m) -> i64 ! io` | fresh item id (`s*16+m+1` in the test host) |
 | `is_temporary` | `(item) -> i64 ! io` | 0 / 1 |
 | `title_obs` | `(s) -> i64 ! io` | one per session |
-| `rg_sessions` | `() -> String ! alloc, io` | fresh packed session list (layout in `root.pruv`) |
+| `rg_observe` | `() -> i64 ! io` | one sessionList observation: session count (< 0 = failure); the list is unchanged until the next non-view io call |
+| `rg_s_flags` | `(i) -> i64 ! io` | bits 1 temporary, 2 external, 4 terminal cli, 8 cli engine present |
 | `rg_is_temporary` | `(i) -> bool ! io` | host temporary answer for session `i` of the current list |
-| `rg_items` | `() -> String ! alloc, io` | packed item list |
-| `rg_row` | `(j, sid, so, sl, ttl, to, tl) ! io` | records row `j` (`sl < 0` = unbound) |
+| `rg_s_id` / `rg_s_title` / `rg_ext_engine` / `rg_ext_thread` / `rg_cli_engine` / `rg_cli_thread` | `(i) -> ref str from(host) ! io` | in-place views (R-6p-19) |
+| `rg_fork_count` / `rg_slot_count` | `(i) -> i64 ! io` | fork / engine-slot counts |
+| `rg_fork` / `rg_slot_key` / `rg_slot_thread` | `(i, k) -> ref str from(host) ! io` | in-place views |
+| `rg_items` | `() -> i64 ! io` | item count (< 0 = failure) |
+| `rg_item_thread` / `rg_item_title` | `(j) -> ref str from(host) ! io` | in-place views |
+| `rg_row` | `(j, i, ttl) ! io` | records row `j`; the host copies the id of session `i` (`i < 0` = unbound) |
 | `rg_read` / `rg_cancelled` | `(thread) -> i64` / `() -> bool` | read turn count (< 0 = failure) / cancel flag |
-| `rg_existing` / `rg_create` | `(sid, so, sl)` / `(thread, turns)` | open effects |
+| `rg_existing` / `rg_create` | `(i)` / `(thread, turns)` | open effects |
+
+The grid kernels are in `grid.pruv` (manifest `grid.json`), compiled for the Rust backend only.
 
 ## Pruv entries and refusal semantics
 | entry | returns |
@@ -56,7 +63,9 @@ stopMain, then stopDelegation per running id in order, duplicates included. The 
 
 ## Status
 The full request engine is not built; the grid kernels cover the bound lookup, list rows and open decisions
-(rows REQ-G6R, REQ-SNAP, REQ-TL, REQ-PFX in `req/RESHAPE.md`). P10H.6 in the spec has the grid result. Grid result (P10H, docs/L3_RESTRUCTURE_SPEC.md appendix P10H): `rq_find`
+(row REQ-PFX in `req/RESHAPE.md`; REQ-G6R, REQ-SNAP, REQ-TL closed by the R-6p-19 host views in `grid.pruv`).
+P10H.6b in the spec has the grid result: all gates, 0.006x-0.214x hand; vs the nocopy control 8 M/L cells stay
+above 1.0x (L3 §7.5 D116 / D117). Budget kernels (P10H, docs/L3_RESTRUCTURE_SPEC.md appendix P10H): `rq_find`
 passes on the Rust backend (Pruv / hand 0.90x to 1.07x at the median once trusted shims are inlined and carry no unused
 ctx guard); the LLVM backend does not (1.22x to 2.0x, the per-host-call C boundary, P17). req is unblocked on the Rust
 backend only. `bh_halt` passes on the Rust backend (0.94x to 0.98x once the non-I/O G6 builtins such as `vec_get` are

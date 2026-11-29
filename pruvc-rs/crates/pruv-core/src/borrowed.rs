@@ -220,6 +220,21 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         _ => None,
     }).collect();
     for (i, f) in prog.functions.iter_mut().enumerate() {
+        if f.foreign.is_some() && (f.borrow_from.is_some() || contains_borrow(&GType::from_key(&f.ret), &borrowing)) {
+            if f.ret != "@ref<str>" || !f.borrow_from.as_ref().is_some_and(|names| names == &["host"])
+                || !f.effects.iter().any(|e| e == "io")
+                || !f.params.iter().all(|p| p.name != "host" && (p.ty == "bool"
+                    || crate::intwidth::of(&p.ty).is_some_and(|w| !w.is_char())))
+            {
+                return Err(error(f.line, f.col, "foreign_signature", "a host view needs scalar parameters and ref str from(host) ! io"));
+            }
+            f.ret = "str".into();
+            f.borrowed_result = true;
+            continue;
+        }
+        if f.borrow_from.as_ref().is_some_and(|names| names.iter().any(|n| n == "host")) {
+            return Err(signature(f.line, f.col));
+        }
         let permitted = f.tparams.is_empty() && f.foreign.is_none() && !hosts.get(i).copied().unwrap_or(false);
         for p in &mut f.params {
             // A read-only ref [u16] parameter has the same lifetime as a plain read parameter.
@@ -384,7 +399,7 @@ fn moved_root(st: &Stmt, roots: &Roots) -> Option<(i64, i64)> {
 }
 
 /// `writes_only`: the operands have their own earlier point (P10 read-first stores).
-fn own_accesses(st: &Stmt, writes_only: bool, visit: &mut impl FnMut(&str, &[String], Access)) {
+fn own_accesses(functions: &HashMap<&str, &Function>, st: &Stmt, writes_only: bool, visit: &mut impl FnMut(&str, &[String], Access)) {
     let mut uses = Vec::new();
     let mut writes = Vec::new();
     walk_statement(st, &mut |e| uses.push(e), &mut |n, path, _, _| writes.push((n, path)), &mut |_| {});
@@ -393,7 +408,7 @@ fn own_accesses(st: &Stmt, writes_only: bool, visit: &mut impl FnMut(&str, &[Str
     }
     for e in uses {
         if !writes_only {
-            expr_accesses(e, visit);
+            expr_accesses(functions, e, visit);
         }
     }
 }
@@ -403,7 +418,18 @@ fn is_copy(e: &Expr) -> bool {
     expr_ty(e).as_deref().is_some_and(|t| matches!(t, "i64" | "bool") || crate::intwidth::of(t).is_some())
 }
 
-fn expr_accesses(e: &Expr, visit: &mut impl FnMut(&str, &[String], Access)) {
+const HOST_ROOT: &str = "@host";
+
+fn invalidates_host(f: &Function) -> bool {
+    f.effects.iter().any(|e| e == "io") && !crate::foreign::host_view(f)
+}
+
+fn expr_accesses(functions: &HashMap<&str, &Function>, e: &Expr, visit: &mut impl FnMut(&str, &[String], Access)) {
+    if let Expr::Call(c) = e {
+        if c.name == "print" || functions.get(c.name.as_str()).is_some_and(|f| invalidates_host(f)) {
+            visit(HOST_ROOT, &[], Access::Write);
+        }
+    }
     match e {
         Expr::Move(m) => visit(&m.name, &m.fields, Access::Write),
         Expr::InoutArg(arg) => {
@@ -417,7 +443,7 @@ fn expr_accesses(e: &Expr, visit: &mut impl FnMut(&str, &[String], Access)) {
                     visit(&v.name, &[], Access::Write);
                 }
             }
-            expr_accesses(&arg.expr, visit);
+            expr_accesses(functions, &arg.expr, visit);
         }
         _ => {
             let (root, path) = field_place(e);
@@ -426,7 +452,7 @@ fn expr_accesses(e: &Expr, visit: &mut impl FnMut(&str, &[String], Access)) {
                 return;
             }
             for child in crate::refine::kids(e) {
-                expr_accesses(child, visit);
+                expr_accesses(functions, child, visit);
             }
         }
     }
@@ -620,6 +646,7 @@ enum Origin {
 }
 
 struct Analysis<'a> {
+    has_host_views: bool,
     /// R-6g9-10: the provenance of each view list of the current function (the union over its pushes).
     lists: RefCell<HashMap<String, Roots>>,
     /// R-6g9-10: the names visible where each view list is declared (parameters and earlier locals of enclosing blocks).
@@ -756,6 +783,10 @@ impl Analysis<'_> {
                     let Some(f) = self.functions.get(c.name.as_str()) else {
                         return Err(signature(e.line(), e.col()));
                     };
+                    if crate::foreign::host_view(f) {
+                        merge(&mut roots, Source::direct(HOST_ROOT), Access::Read);
+                        return Ok(roots);
+                    }
                     let Some(from) = &f.borrow_from else {
                         return Err(signature(e.line(), e.col()));
                     };
@@ -810,6 +841,10 @@ impl Analysis<'_> {
         Ok(roots)
     }
 
+    fn holds_host(&self, e: &Expr, locals: &HashMap<String, Origin>) -> bool {
+        self.has_host_views && self.provenance(e, locals).is_ok_and(|roots| roots.contains_key(&Source::direct(HOST_ROOT)))
+    }
+
     fn owned(&self, e: &Expr, locals: &HashMap<String, Origin>) -> Res<()> {
         if self.is_view(e, locals) {
             return Err(error(e.line(), e.col(), "array_alias", "use copy to obtain an owned value from a borrowed view"));
@@ -833,6 +868,24 @@ impl Analysis<'_> {
             walk_expr(e, &mut |node| {
                 let Node::Expr(e) = node else { return };
                 if failure.is_some() { return; }
+                if self.has_host_views {
+                    // An unnamed view in an earlier operand (call argument, index base, binary left side)
+                    // lives until this node consumes it, so a later operand must not invalidate the host.
+                    let mut held = false;
+                    for kid in crate::refine::kids(e) {
+                        if held {
+                            let mut writes = false;
+                            expr_accesses(&self.functions, kid, &mut |root, _, access| {
+                                writes |= root == HOST_ROOT && access == Access::Write;
+                            });
+                            if writes {
+                                failure = Some(error(e.line(), e.col(), "borrow_conflict", "an earlier operand still borrows the host"));
+                                return;
+                            }
+                        }
+                        held |= !is_copy(kid) && self.holds_host(kid, locals);
+                    }
+                }
                 let result = match e {
                     Expr::Call(c) if c.name == "vec_push" && !self.functions.contains_key("vec_push")
                         && c.args.len() == 2 && self.list_name(&c.args[0]).is_some() =>
@@ -841,7 +894,15 @@ impl Analysis<'_> {
                     }
                     Expr::Call(c) if c.name == "str_bytes" => self.provenance(e, locals).map(|_| ()),
                     Expr::Call(c) => {
-                        if let Some(callee) = self.functions.get(c.name.as_str()) {
+                        let callee = self.functions.get(c.name.as_str());
+                        if self.has_host_views {
+                            let held = c.args.iter().any(|arg| self.holds_host(arg, locals));
+                            if held && callee.is_some_and(|f| invalidates_host(f)) {
+                                failure = Some(error(c.line, c.col, "borrow_conflict", "an io call invalidates its host view argument"));
+                                return;
+                            }
+                        }
+                        if let Some(callee) = callee {
                             if callee.borrow_from.is_some() {
                                 if let Err(error) = self.provenance(e, locals) {
                                     failure = Some(error);
@@ -856,6 +917,9 @@ impl Analysis<'_> {
                         }
                     }
                     Expr::StructLit(s) => s.fields.iter().try_for_each(|field| {
+                        if self.holds_host(&field.value, locals) {
+                            return Err(error(e.line(), e.col(), "borrow_escape", "a host view cannot be stored in a record"));
+                        }
                         if self.ref_field(e, &field.name) { self.provenance(&field.value, locals).map(|_| ()) }
                         else { self.owned(&field.value, locals) }
                     }),
@@ -897,8 +961,16 @@ impl Analysis<'_> {
             // R-6g9-18: the push already added the element's provenance to the list.
             Stmt::Assign(s) if self.doc_self_push(s) => {}
             Stmt::Assign(s) => return self.check_store(&s.name, &s.value, true, st.position(), locals),
-            Stmt::FieldAssign(s) => { self.check_store(&s.name, &s.value, s.ref_store, st.position(), locals)?; }
+            Stmt::FieldAssign(s) => {
+                if self.holds_host(&s.value, locals) {
+                    return Err(error(s.line, s.col, "borrow_escape", "a host view cannot be stored in a record"));
+                }
+                self.check_store(&s.name, &s.value, s.ref_store, st.position(), locals)?;
+            }
             Stmt::Return(s) => if let Some(value) = &s.value {
+                if self.holds_host(value, locals) {
+                    return Err(error(s.line, s.col, "borrow_escape", "a host view cannot be returned"));
+                }
                 if let Some(from) = &f.borrow_from {
                     let roots = self.provenance(value, locals)?;
                     // A bare parameter root is permitted only beside one of its lent field paths.
@@ -982,7 +1054,7 @@ impl Analysis<'_> {
                 let mut operands = Vec::new();
                 walk_statement(st, &mut |e| operands.push(e), &mut |_, _, _, _| {}, &mut |_| {});
                 for e in operands {
-                    expr_accesses(e, &mut |name, path, access| {
+                    expr_accesses(&self.functions, e, &mut |name, path, access| {
                         point.gen.extend(scope.get(name).copied());
                         point.uses.push((name.to_owned(), path.to_vec(), access));
                     });
@@ -1002,7 +1074,7 @@ impl Analysis<'_> {
                     point.kill = scope.get(s.name.as_str()).copied();
                 }
             }
-            own_accesses(st, read_first, &mut |name, path, access| {
+            own_accesses(&self.functions, st, read_first, &mut |name, path, access| {
                 if !(point.kill.is_some() && point.uses.is_empty()) {
                     point.gen.extend(scope.get(name).copied());
                 }
@@ -1139,6 +1211,7 @@ pub(crate) fn check(prog: &Program, place_functions: &PlaceFunctions) -> Res<()>
     let has_views = first_borrow(prog).is_some();
     if !has_views && place_functions.is_empty() { return Ok(()); }
     let analysis = Analysis {
+        has_host_views: prog.functions.iter().any(crate::foreign::host_view),
         lists: RefCell::default(),
         list_scope: RefCell::default(),
         visible: RefCell::default(),

@@ -1,0 +1,22 @@
+// spec: R-6p-19 accept
+trusted rust fn count() -> i64 ! io ensures result >= 0 = "::snap::count";
+trusted rust fn view(i: i64) -> ref str from(host) ! io requires i >= 0 ensures len(result) <= 1099511627776 = "::snap::view";
+trusted rust fn replace() -> () ! io ensures true = "::snap::replace";
+
+fn lookup(key: str) -> String ! io, alloc {
+  let n: i64 = count();
+  let mut i: i64 = 0;
+  while i < n invariant 0 <= i && i <= n decreases n - i {
+    let v: ref str = view(i);
+    if string_eq(v, key) { return string_from(v); }
+    i = i + 1;
+  }
+  return string_from("");
+}
+
+pub fn run() -> bool ! io, alloc {
+  let saved: String = lookup("match");
+  replace();
+  let fresh: String = lookup("new");
+  return string_eq(saved, "match") && string_eq(fresh, "new");
+}
