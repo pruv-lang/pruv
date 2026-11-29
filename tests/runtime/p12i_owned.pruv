@@ -1,0 +1,19 @@
+trusted rust fn numbers(n: i64) -> Vec<i64> ! alloc
+  ensures true = "::p12h_adapter::numbers";
+trusted rust fn text(n: i64) -> String ! alloc
+  ensures true = "::p12h_adapter::text";
+
+pub fn discard_numbers() -> () ! alloc {
+  let v: Vec<i64> = numbers(2);
+}
+pub fn discard_text() -> () ! alloc {
+  let s: String = text(2);
+}
+pub fn grow_numbers() -> Vec<i64> ! alloc {
+  let v: Vec<i64> = numbers(2);
+  return vec_push::<i64>(move v, 7);
+}
+pub fn grow_text() -> String ! alloc {
+  let s: String = text(2);
+  return string_push_str(move s, "yz");
+}

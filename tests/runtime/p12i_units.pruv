@@ -1,0 +1,3 @@
+trusted rust fn stats(s: [u16]) -> (i64, i64)
+  ensures true = "::p12i_adapter::stats";
+pub fn measure(s: [u16]) -> (i64, i64) { return stats(s); }

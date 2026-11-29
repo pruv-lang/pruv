@@ -6,4 +6,26 @@ fn main() {
     println!("{} = {:?}", "min_i16(i16::MIN, 0)", sol::min_i16(i16::MIN, 0));
     println!("{} = {:?}", "add_pair(255, 1)", sol::add_pair(255, 1));
     println!("{} = {:?}", "sub_pair(i32::MIN, 1)", sol::sub_pair(i32::MIN, 1));
+    println!("{} = {:?}", "min_u8(u8::MAX, u8::MIN)", sol::min_u8(u8::MAX, u8::MIN));
+    println!("{} = {:?}", "max_u8(u8::MAX, u8::MIN)", sol::max_u8(u8::MAX, u8::MIN));
+    println!("{} = {:?}", "min_u16(u16::MAX, u16::MIN)", sol::min_u16(u16::MAX, u16::MIN));
+    println!("{} = {:?}", "max_u16(u16::MAX, u16::MIN)", sol::max_u16(u16::MAX, u16::MIN));
+    println!("{} = {:?}", "min_u32(u32::MAX, u32::MIN)", sol::min_u32(u32::MAX, u32::MIN));
+    println!("{} = {:?}", "max_u32(u32::MAX, u32::MIN)", sol::max_u32(u32::MAX, u32::MIN));
+    println!("{} = {:?}", "min_u64(u64::MAX, u64::MIN)", sol::min_u64(u64::MAX, u64::MIN));
+    println!("{} = {:?}", "min_usize(usize::MAX, usize::MIN)", sol::min_usize(usize::MAX, usize::MIN));
+    println!("{} = {:?}", "max_usize(usize::MAX, usize::MIN)", sol::max_usize(usize::MAX, usize::MIN));
+    println!("{} = {:?}", "min_i8(i8::MAX, i8::MIN)", sol::min_i8(i8::MAX, i8::MIN));
+    println!("{} = {:?}", "max_i8(i8::MAX, i8::MIN)", sol::max_i8(i8::MAX, i8::MIN));
+    println!("{} = {:?}", "max_i16(i16::MAX, i16::MIN)", sol::max_i16(i16::MAX, i16::MIN));
+    println!("{} = {:?}", "min_i32(i32::MAX, i32::MIN)", sol::min_i32(i32::MAX, i32::MIN));
+    println!("{} = {:?}", "max_i32(i32::MAX, i32::MIN)", sol::max_i32(i32::MAX, i32::MIN));
+    println!("{} = {:?}", "min_i64(i64::MAX, i64::MIN)", sol::min_i64(i64::MAX, i64::MIN));
+    println!("{} = {:?}", "max_i64(i64::MAX, i64::MIN)", sol::max_i64(i64::MAX, i64::MIN));
+    println!("{} = {:?}", "min_isize(isize::MAX, isize::MIN)", sol::min_isize(isize::MAX, isize::MIN));
+    println!("{} = {:?}", "max_isize(isize::MAX, isize::MIN)", sol::max_isize(isize::MAX, isize::MIN));
+    println!("{} = {:?}", "nested(((i64::MIN, true), u8::MAX))", sol::nested(((i64::MIN, true), u8::MAX)));
+    println!("{} = {:?}", "same_units(&[], &[])", sol::same_units(&[], &[]));
+    println!("{} = {:?}", "same_units(&[0xD800], &[0xD800])", sol::same_units(&[0xD800], &[0xD800]));
+    println!("{} = {:?}", "same_units(&[0xD800], &[0xD801])", sol::same_units(&[0xD800], &[0xD801]));
 }

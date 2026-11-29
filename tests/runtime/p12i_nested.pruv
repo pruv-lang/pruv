@@ -1,0 +1,7 @@
+trusted rust fn left_id(x: ((i64, bool), u8)) -> ((i64, bool), u8)
+  ensures true = "::std::convert::identity";
+pub fn left(x: ((i64, bool), u8)) -> ((i64, bool), u8) { return left_id(x); }
+
+trusted rust fn right_id(x: (u8, (i16, (bool, u64)))) -> (u8, (i16, (bool, u64)))
+  ensures true = "::std::convert::identity";
+pub fn right(x: (u8, (i16, (bool, u64)))) -> (u8, (i16, (bool, u64))) { return right_id(x); }

@@ -1,0 +1,9 @@
+// spec: R-6p-19 accept
+trusted rust fn view(i: i64) -> ref str from(host) ! io ensures true = "::snap::view";
+
+pub fn run() -> bool ! io {
+  let a: ref str = view(0);
+  let b: ref str = view(1);
+  let equal: bool = string_eq(a, b);
+  return !equal && len(a) == 3 && len(b) == 4;
+}

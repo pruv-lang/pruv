@@ -1,7 +1,12 @@
 {
   "backend": "llvm",
-  "stage": "codegen",
-  "code": "unsupported_type",
+  "gen_contains": [
+    "declare void @pruv_g6_v1_text(i64, ptr, ptr)",
+    "call void @pruv_g6_v1_text(i64 0, ptr "
+  ],
+  "gen_absent": [
+    "call ptr @pruv_copy_v2("
+  ],
   "flags": [
     "--rust-extern",
     "snap=libsnap.rlib"
