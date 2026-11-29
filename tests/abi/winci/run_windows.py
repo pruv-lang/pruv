@@ -136,7 +136,8 @@ def main():
                             rows.append((f"{caller}({mode})", "OK" if rc == 101 and not so and reason in se else "FAIL", tail(so, se)))
                     if stem == "p12g_tuple":
                         for mode, reason in (("second", "len of owned buffer"), ("utf8", "str UTF-8"),
-                                             ("bool", "bool 0..=1"), ("same", "overlaps"), ("inout", "overlaps"),
+                                             ("bool", "bool 0..=1"), ("same", "overlapping argument storage"),
+                                             ("inout", "overlapping argument storage"),
                                              ("requires", "requires violated: crate::keep_pair")):
                             rc, so, se = run([str(exe), mode])
                             rows.append((f"{caller}({mode})", "OK" if rc == 101 and not so and reason in se else "FAIL", tail(so, se)))
