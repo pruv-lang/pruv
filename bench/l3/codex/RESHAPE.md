@@ -82,8 +82,8 @@ ABI packet words, `fold_reply`, `push_escaped`, `trim_span`, `id_is`, `start`, `
   test before `valid_thread` (which rejects empty ids) is gone (mutant `list-admission-bypassed` follows it).
 - `packet::wire_read` had no caller (`read::finish` uses `read_header`); removed.
 
-Tried and reverted: `folder::same` and the `"lair"` originator prefix as one `eq_range` (hand slice compare / `starts_with`);
-`eq_range` takes `[i64]` / `[u8]` / `[u16]` only and rejects `str` (`type_mismatch`). Row 4.3f-S.
+`folder::same` and the `"lair"` originator prefix are one `eq_range` each since SHAPE-DIFF (hand slice compare /
+`starts_with`; `eq_range` accepts `str` and literal operands since R-6b-4). Row 4.3f-S closed.
 
 Not applied (rows). Each needs more than the time cap allowed, a shared module change, or touches VL. Step 4.4e
 (§3b) closed A, O, N, K, L, T, R and part of P and D; B, E, F, S and the `Option<Plan>` part of P stay open:
@@ -102,7 +102,7 @@ Not applied (rows). Each needs more than the time cap allowed, a shared module c
 | 4.3f-P | plan state is `pl: [i64; 64]` + `pb: [u8; 18024]` allocated before any plan; `marker_end` returns -1 for "no marker" and checks an unreachable `m > n` | `plan`, `root` | `Option<Plan>` built on the first plan; `marker_end` returns 0 |
 | 4.3f-R | `child_args` copies each argument with `substr` before `proc_args_push` | `rpc::child_args` | passes `&str` |
 | 4.3f-D | `str_at` uses the general owned decoder and re-checks the length | `util::str_at` | `as_str()` on the parsed value (`access::string_text_scanned_owned` exists) |
-| 4.3f-S (language) | `eq_range` rejects `str` operands | `folder::same`, `list::build` originator | slice `==`, `starts_with` |
+| 4.3f-S (closed in SHAPE-DIFF) | `eq_range` on `str` (R-6b-4) | `folder::same`, `list::build` originator | slice `==`, `starts_with` |
 
 Accepted as is: request ids are written digit by digit into the request buffer (`push_int`); the hand makes a
 `to_string()` temporary, so Pruv allocates less. The turns cursor is resent as the raw token (`README.md` policy),
