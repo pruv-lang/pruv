@@ -42,7 +42,7 @@ def spec_headers():
 
 # ---------------------------------------------------------------- Rust compiler (default)
 
-def rs_main(work, binary):
+def rs_main(work, binary, update_golden=False):
     source_text = (ROOT / "stdlib/std.pruv").read_text()
     headers = spec_headers()
     # Text-level surface check (no parser): 12 public functions, headers exactly as approved, no escape hatches.
@@ -172,7 +172,9 @@ def rs_main(work, binary):
         "diagnostic": "fn f() -> i64 { return true; }",
     }
     (app / "child.pruv").write_text("pub fn f(x: i64) -> i64 { return x; }")
-    expected = json.loads((ROOT / "tests/g8/compatibility.json").read_text())
+    compatibility = ROOT / "tests/g8/compatibility.json"
+    expected = json.loads(compatibility.read_text())
+    rs_bindings = expected.setdefault("rs_bindings", {})
     for name, program in samples.items():
         root.write_text(program)
         for backend in ("rust", "llvm"):
@@ -187,7 +189,13 @@ def rs_main(work, binary):
                 got = {"exit": c.returncode, "stdout": c.stdout, "stderr": c.stderr,
                        "output": hashlib.sha256(out.read_bytes()).hexdigest() if out.exists() else None,
                        "bindings": hashlib.sha256(bindings.read_bytes()).hexdigest() if bindings.exists() else None}
-                assert got == expected[key], (key, got, expected[key])
+                want = expected[key].copy()
+                if update_golden and got["bindings"] is not None:
+                    rs_bindings[key] = got["bindings"]
+                want["bindings"] = rs_bindings.get(key, want["bindings"])
+                assert got == want, (key, got, want)
+    if update_golden:
+        compatibility.write_text(json.dumps(expected, indent=2) + "\n")
     print("rs: 12 text headers; relocated cwd; invalid-UTF-8/conflicting/broken bundles and labels; compatibility: OK")
 
 
@@ -330,6 +338,7 @@ def main(argv):
     ap = argparse.ArgumentParser(description="G8 bundle/resource checks on the Rust compiler")
     ap.add_argument("work", help="existing scratch directory")
     ap.add_argument("--rs", default=str(DEFAULT_RS), metavar="PATH", help="Rust compiler binary (default: release build)")
+    ap.add_argument("--update-golden", action="store_true", help="update Rust bindings hashes only")
     ap.add_argument("--vs-py", action="store_true",
                     help="opt-in, not CI: also run the old checks on the frozen Python distribution")
     try:
@@ -339,7 +348,7 @@ def main(argv):
     if not os.path.isfile(args.rs):
         print("Rust compiler not found: %s" % args.rs, file=sys.stderr)
         return 2
-    rs_main(args.work, args.rs)
+    rs_main(args.work, args.rs, args.update_golden)
     if args.vs_py:
         py_main(args.work)
     return 0

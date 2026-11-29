@@ -64,6 +64,82 @@ pub unsafe extern "C" fn pruv_host_realloc_v2(data: *mut u8, len: i64, m: i64, s
     p
 }
 #[allow(dead_code, non_snake_case, unused)]
+// P12f: in a module whose name starts with the reserved `pruv_` prefix, so no user type can collide with it.
+pub mod pruv_owned {
+    #[repr(C)]
+    pub struct PruvOwnedRaw { pub data: *mut u8, pub len: i64, pub cap: i64 }
+
+    #[allow(dead_code)]
+    extern "C" {
+        static pruv_owned_abi_version: i64;
+        fn pruv_owned_alloc_v1(cap: i64, size: i64, align: i64) -> *mut u8;
+        fn pruv_owned_free_v1(data: *mut u8, cap: i64, size: i64, align: i64);
+        fn pruv_owned_check_v1(d: *const PruvOwnedRaw, size: i64, align: i64);
+    }
+
+    #[allow(dead_code)]
+    pub struct PruvOwned<T: Copy> {
+        raw: PruvOwnedRaw,
+        element: ::std::marker::PhantomData<T>,
+    }
+
+    #[allow(dead_code)]
+    impl<T: Copy> PruvOwned<T> {
+        const SIZE: i64 = ::std::mem::size_of::<T>() as i64;
+        const ALIGN: i64 = ::std::mem::align_of::<T>() as i64;
+
+        pub fn with_capacity(cap: usize) -> Self {
+            assert_eq!(unsafe { pruv_owned_abi_version }, 1);
+            assert!(Self::SIZE > 0, "zero-sized elements are unsupported");
+            let cap = i64::try_from(cap).expect("capacity exceeds i64");
+            let data = unsafe { pruv_owned_alloc_v1(cap, Self::SIZE, Self::ALIGN) };
+            Self { raw: PruvOwnedRaw { data, len: 0, cap }, element: ::std::marker::PhantomData }
+        }
+
+        pub fn from_slice(src: &[T]) -> Self {
+            let mut result = Self::with_capacity(src.len());
+            if !src.is_empty() {
+                unsafe { src.as_ptr().copy_to_nonoverlapping(result.raw.data.cast(), src.len()) };
+                result.raw.len = src.len() as i64;
+            }
+            result
+        }
+
+        pub fn push(&mut self, value: T) {
+            assert!(self.len() < self.capacity(), "owned buffer is full");
+            unsafe { self.raw.data.cast::<T>().add(self.len()).write(value) };
+            self.raw.len += 1;
+        }
+
+        pub fn len(&self) -> usize { self.raw.len as usize }
+        pub fn capacity(&self) -> usize { self.raw.cap as usize }
+        pub fn as_slice(&self) -> &[T] {
+            if self.len() == 0 { return &[]; }
+            unsafe { ::std::slice::from_raw_parts(self.raw.data.cast(), self.len()) }
+        }
+
+        pub fn into_raw(self) -> PruvOwnedRaw {
+            let this = ::std::mem::ManuallyDrop::new(self);
+            PruvOwnedRaw { data: this.raw.data, len: this.raw.len, cap: this.raw.cap }
+        }
+
+        /// # Safety
+        /// Transfer exclusive ownership of an ABI allocation with T's layout
+        /// and a prefix of len initialized, valid T values.
+        pub unsafe fn from_raw(raw: PruvOwnedRaw) -> Self {
+            assert_eq!(unsafe { pruv_owned_abi_version }, 1);
+            unsafe { pruv_owned_check_v1(&raw, Self::SIZE, Self::ALIGN) };
+            Self { raw, element: ::std::marker::PhantomData }
+        }
+    }
+
+    impl<T: Copy> Drop for PruvOwned<T> {
+        fn drop(&mut self) {
+            unsafe { pruv_owned_free_v1(self.raw.data, self.raw.cap, Self::SIZE, Self::ALIGN) };
+        }
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
 extern "C" {
     fn pruv_abi_first_bool__typed(p0: *const u8, p1: i64) -> i64;
     fn pruv_abi_head_opt__typed(p0: *const u8, p1: i64, p2: *mut i64);

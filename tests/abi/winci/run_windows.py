@@ -64,7 +64,8 @@ def main():
     stems = sorted(p.name[: -len(".win.ll")] for p in OUT.glob("*.win.ll"))
     if a.only:
         stems = [s for s in stems if s in a.only]
-    if not stems:
+    owned = not a.skip_c and (not a.only or "c_caller_p12f" in a.only)
+    if not stems and not owned:
         print("no out/*.win.ll found (run prepare.py on the Mac and commit the output)")
         return 1
 
@@ -134,6 +135,19 @@ def main():
                                 rc, so, se = run([str(exe), entry, str(n)])
                                 ok = rc == 101 and not so and f"pruv: invalid representation: {n} (array length)" in se
                                 rows.append((f"{caller}({entry},{n})", "OK" if ok else "FAIL", tail(so, se)))
+        if owned:
+            sys.path.insert(0, str(HERE.parent))
+            from check_owned_abi import check_c_cases
+            exe = work / "c_caller_p12f.exe"
+            rc, so, se = run([clang] + C_FLAGS + ["-DPRUV_COUNT_ALLOCS", "-fuse-ld=lld",
+                              str(RUNTIME_C), str(HERE / "c_caller_p12f.c"), "-o", str(exe)])
+            try:
+                if rc:
+                    raise RuntimeError(tail(so, se))
+                check_c_cases(exe)
+                rows.append(("c_caller_p12f", "OK", "owned ABI cases passed"))
+            except (AssertionError, RuntimeError, OSError) as error:
+                rows.append(("c_caller_p12f", "FAIL", str(error)))
     finally:
         if not a.keep:
             shutil.rmtree(work, ignore_errors=True)

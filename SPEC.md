@@ -3090,6 +3090,29 @@ read by the checker, the verifier and both backends.
   bytes](tests/spec/r6p_10_owned_bytes.pruv), [trusted rust fn](tests/spec/r6p_10_foreign.pruv),
   [Option](tests/spec/r6p_10_option.pruv).
 
+- R-6p-11 **LLVM owned-buffer ABI v1 (P12f).** The runtime header `pruvc/pruv_owned.h` publishes
+  `PRUV_OWNED_ABI_V1` and the matching version symbol. A descriptor holds a data pointer, length and capacity
+  in elements. Allocate and free with the same capacity, element size and alignment. Size must be positive
+  and divisible by alignment (a power of two at most 16), or allocate and check stop with
+  `pruv: arithmetic error: invalid element layout`; free does not diagnose layout, so passing the allocation's
+  valid layout is the caller's precondition. Check all taken descriptors before handoff and before
+  `requires`, including under `--trust-callers`: length is nonnegative and at most capacity, capacity is in
+  0..=2^40, and the byte size fits i64. Zero capacity requires null data; positive capacity requires non-null
+  aligned data. Violations stop with `pruv: invalid representation: <value> (<field> of owned buffer)`
+  (len, cap, byte size or data; exit 101). Handoff occurs after the last check; a later recoverable failure
+  frees all taken inputs and any partially built result. Only a normal return transfers the result to the host.
+  Owned user types still get `codegen/unsupported_type` and owned tuple components `codegen/tuple_llvm_owned`.
+  Cost: O(1) per descriptor check and handoff, no copy for an ABI allocation; partial cleanup is linear in the
+  initialized prefix. `--rust-bindings` puts `PruvOwned<T>` and `PruvOwnedRaw` in a module `pruv_owned` (the
+  `pruv_` prefix is reserved, so no user type collides); `PruvOwned::from_slice` copies once in O(len).
+  P12f ships only the runtime entry points and the contract: no generated wrapper takes a descriptor yet, so the
+  check/handoff/cleanup order above is exercised by a C caller that follows it (tests/abi/owned_caller.c); the
+  generated wrappers apply it from P12g.
+  Existing array results retain their two-field data/length layout (capacity equals length).
+  Tests: [array result](tests/spec/r6p_11_array_result.pruv), [owned tuple](tests/spec/r6p_10_owned_bytes.pruv),
+  [C caller](tests/abi/owned_caller.c), [Rust bindings and allocation balances](tests/abi/check_owned_abi.py),
+  [WinX64](tests/abi/winci/c_caller_p12f.c).
+
 ## 6q. For loops (P4)
 ```
 fn sum(a: ref [u16], n: u32) -> u64
