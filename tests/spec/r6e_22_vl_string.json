@@ -1,1 +1,1 @@
-{"backend":"llvm","gen_contains":["@pruv_vdrop__u8"],"gen_absent":["@pruv_g6_v1_drop__string"]}
+{"backend":"llvm","gen_contains":["@pruv_vdrop__u8"],"gen_absent":["@pruv_g6_v1_drop__string"],"run":{"exit":0,"flags_matrix":[[],["--no-verify"]],"stdout_lines":["1"],"alloc_balance":true}}
