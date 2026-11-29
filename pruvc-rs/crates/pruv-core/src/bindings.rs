@@ -342,7 +342,7 @@ fn rs_de(tt: &TypeTable, ty: &str, arr: &str, off: i64) -> Result<String, String
     }
 }
 
-/// Non-array inout parameters have no host ABI. LLVM supports internal inout structs.
+/// Check non-array inout parameters for the selected host ABI.
 pub fn struct_inout_abi_error(
     prog: &Program, entries_only: bool, g4: Option<&crate::modules::G4>,
 ) -> Option<crate::diagnostic::PruvError> {
@@ -352,6 +352,7 @@ pub fn struct_inout_abi_error(
 fn struct_inout_abi_error_at(
     prog: &Program, entries_only: bool, g4: Option<&crate::modules::G4>,
 ) -> Option<(usize, crate::diagnostic::PruvError)> {
+    let tt = crate::emit_common::make_type_table(prog);
     for (i, f) in prog.functions.iter().enumerate() {
         let meta = prog.explicit.as_ref().and_then(|e| e.fns.get(i));
         let host = meta.is_some_and(|m| m.host_entry)
@@ -359,7 +360,8 @@ fn struct_inout_abi_error_at(
         if entries_only && !host {
             continue;
         }
-        if f.params.iter().any(|p| p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array()) {
+        if f.params.iter().enumerate().any(|(j,p)| p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array()
+            && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && j == 0 && crate::llvmgen::host_state(&tt, p).is_some())) {
             // before the plan, f.name already holds the source identity (crate::m::f), as Python's disp
             let name = meta.map_or(f.name.as_str(), |m| m.disp.as_str());
             let (message, fix) = if entries_only {
@@ -509,7 +511,7 @@ pub fn owned_collection_abi_error(
         if let Some(name) = name {
             if f.params.iter().any(|p| {
                 let ty = GType::from_key(&p.ty);
-                ty.owner.is_none() && prog.types.iter().any(|d| {
+                crate::llvmgen::host_state(&tt, p).is_none() && ty.owner.is_none() && prog.types.iter().any(|d| {
                     matches!(d, TypeDecl::Struct(d)
                         if d.name == ty.name && d.fields.iter().any(|f| f.ty == "array_u8"))
                 })
@@ -524,7 +526,7 @@ pub fn owned_collection_abi_error(
             {
                 return Some(err(f.line, f.col, format!("host entry {name} has a Result<_, String> in its signature, which has no C ABI")));
             }
-            let mut work: Vec<_> = std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
+            let mut work: Vec<_> = std::iter::once(&f.ret).chain(f.params.iter().filter(|p| crate::llvmgen::host_state(&tt, p).is_none()).map(|p| &p.ty))
                 .filter(|ty| prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_descriptor(&tt, ty))
                 .map(|ty| GType::from_key(ty)).collect();
             let mut seen = std::collections::HashSet::new();
@@ -544,6 +546,11 @@ pub fn owned_collection_abi_error(
     None
 }
 
+fn host_records<'a>(f: &'a Function, tt: &'a TypeTable) -> impl Iterator<Item=&'a StructDecl> {
+    std::iter::once(crate::llvmgen::host_vec_struct(tt, &f.ret)).chain(f.params.iter().map(|p|
+        crate::llvmgen::host_vec_struct(tt, &p.ty).or_else(|| crate::llvmgen::host_state(tt, p)))).flatten()
+}
+
 /// Native record element declarations for C consumers of the owned ABI.
 pub fn owned_header(prog: &Program) -> String {
     let tt = crate::llvmgen::new_tt(prog);
@@ -551,8 +558,7 @@ pub fn owned_header(prog: &Program) -> String {
     let mut emitted = std::collections::BTreeSet::new();
     for (i, f) in prog.functions.iter().enumerate() {
         if !prog.explicit.as_ref().is_some_and(|m| m.fns[i].host_entry) { continue; }
-        for ty in std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)) {
-            let Some(s) = crate::llvmgen::host_vec_struct(&tt, ty) else { continue };
+        for s in host_records(f, &tt) {
             if !emitted.insert(&s.name) { continue; }
             let name = format!("pruv_element_{}", s.name);
             out.push_str("typedef struct {\n");
@@ -564,8 +570,16 @@ pub fn owned_header(prog: &Program) -> String {
                 };
                 out.push_str(&format!("    {c} f_{};\n", f.name));
             }
-            let (size, align) = crate::abi::owned_layout(ty, &tt);
+            let (size, align) = crate::abi::record_layout(s);
             out.push_str(&format!("}} {name};\n_Static_assert(sizeof({name}) == {size} && _Alignof({name}) == {align}, \"element layout\");\n"));
+            if prog.functions.iter().enumerate().any(|(j, entry)| prog.explicit.as_ref().is_some_and(|m| m.fns[j].host_entry)
+                && entry.params.first().and_then(|p| crate::llvmgen::host_state(&tt, p)).is_some_and(|state| state.name == s.name)) {
+                out.push_str(&format!("static inline void {name}_free_fields({name} *p) {{\n    (void)p;\n"));
+                for f in s.fields.iter().filter(|f| matches!(f.ty.as_str(), "string" | "array_u8")) {
+                    out.push_str(&format!("    pruv_owned_free_v1(p->f_{0}.data, p->f_{0}.cap, 1, 1);\n    p->f_{0} = (pruv_owned_v1){{0}};\n", f.name));
+                }
+                out.push_str("}\n");
+            }
             out.push_str(&format!("static inline void {name}_free(pruv_owned_v1 v) {{\n"));
             if s.fields.iter().any(|f| matches!(f.ty.as_str(), "string" | "array_u8")) {
                 out.push_str(&format!("    {name} *p = ({name} *)v.data;\n    for (int64_t i = 0; i < v.len; ++i) {{\n"));
@@ -680,8 +694,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     o.push("#[repr(C)]\npub struct Pruv__Tagged { pub tag: i64, pub value: i64 }".to_string());
     let records: std::collections::BTreeSet<_> = prog.functions.iter().enumerate()
         .filter(|(i, _)| prog.explicit.as_ref().is_some_and(|m| m.fns[*i].host_entry))
-        .flat_map(|(_, f)| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)))
-        .filter_map(|ty| crate::llvmgen::host_vec_struct(&tt, ty).map(|s| s.name.as_str())).collect();
+        .flat_map(|(_, f)| host_records(f, &tt).map(|s| s.name.as_str())).collect();
     let element_type = |ty: &str| match crate::llvmgen::host_vec_struct(&tt, ty) {
         Some(s) => format!("pruv_elements::{}", s.name),
         None => crate::llvmgen::native_vec_elem(ty).unwrap().to_string(),
@@ -757,6 +770,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         for p in &f.params {
             if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
+            } else if crate::llvmgen::host_state(&tt, p).is_some() {
+                ps.push("*mut ::std::ffi::c_void");
             } else if p.mode_pos.is_some() && (p.ty == "array_u8" || p.ty == "array_bool") {
                 // inout [u8] / [bool]: *mut u8
                 ps.extend(["*mut u8", "i64"]);
@@ -829,6 +844,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             .map(|p| {
                 if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                     format!("{}: {}pruv_owned::PruvOwned<{}>", p.name, if p.take { "" } else { "&" }, element_type(&p.ty))
+                } else if crate::llvmgen::host_state(&tt, p).is_some() {
+                    format!("{}: &mut pruv_elements::{}", p.name, p.ty)
                 } else if p.mode_pos.is_some() {
                     // inout: a mutable slice (checked to be [i64] / [u8] / [bool])
                     let el = match p.ty.as_str() {
@@ -849,6 +866,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         for p in &f.params {
             if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                 args.push(if p.take { format!("&mut {}.into_raw()", p.name) } else { format!("{}.as_raw()", p.name) });
+            } else if crate::llvmgen::host_state(&tt, p).is_some() {
+                args.push(format!("({} as *mut pruv_elements::{}).cast()", p.name, p.ty));
             } else if p.mode_pos.is_some() && (p.ty == "array" || p.ty == "array_u8" || p.ty == "array_bool") {
                 // inout slice: mutable pointer + length, no copy
                 if p.ty == "array_bool" {

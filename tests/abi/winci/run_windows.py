@@ -106,7 +106,8 @@ def main():
 
         for stem, caller in (("args_0_1_5", "c_caller"), ("p12d_narrow", "c_caller_p12d"),
                              ("p12e_tuple", "c_caller_p12e"), ("p12g_vec", "c_caller_p12g"),
-                             ("p12g_str", "c_caller_p12g_str"), ("p12g_svec", "c_caller_p12g_svec")):
+                             ("p12g_str", "c_caller_p12g_str"), ("p12g_svec", "c_caller_p12g_svec"),
+                             ("p12g_state", "c_caller_p12g_state")):
             if a.skip_c or stem not in stems:
                 continue
             gen_o = work / (stem + "_gen.obj")
@@ -116,7 +117,9 @@ def main():
                 rows.append((caller, "FAIL", stem + " object missing"))
             else:
                 # Link the C caller with the default runtime (no host symbols needed), not the Rust allocator variant.
-                rc, so, se = run([clang] + C_FLAGS + ["-c", str(RUNTIME_C), "-o", str(rt_c)])
+                renames = (["-Dpruv_node_free_v1=runtime_node_free", "-Dpruv_owned_free_v1=runtime_owned_free"]
+                           if stem == "p12g_state" else [])
+                rc, so, se = run([clang] + C_FLAGS + renames + ["-c", str(RUNTIME_C), "-o", str(rt_c)])
                 if rc == 0:
                     rc, so, se = run([clang, "--target=" + TRIPLE, "-O1", "-fms-runtime-lib=dll", "-fuse-ld=lld",
                                       "-I" + str(OUT), "-I" + str(RUNTIME_C.parent), str(HERE / (caller + ".c")), str(gen_o), str(rt_c), "-o", str(exe)])
@@ -129,6 +132,12 @@ def main():
                         for mode in ("invalid", "lone", "truncated", "second", "requires"):
                             rc, so, se = run([str(exe), mode])
                             reason = {"second": "len of owned buffer", "requires": "requires violated: crate::checked"}.get(mode, "str UTF-8, byte offset")
+                            rows.append((f"{caller}({mode})", "OK" if rc == 101 and not so and reason in se else "FAIL", tail(so, se)))
+                    if stem == "p12g_state":
+                        for mode, reason in (("bool", "bool 0..=1"), ("utf8", "str UTF-8"), ("nested", "len of owned buffer"),
+                                             ("null", "data of owned buffer"), ("region", "overlaps"), ("spare", "overlaps"),
+                                             ("element", "overlaps"), ("requires", "requires violated: crate::checked")):
+                            rc, so, se = run([str(exe), mode])
                             rows.append((f"{caller}({mode})", "OK" if rc == 101 and not so and reason in se else "FAIL", tail(so, se)))
                     if stem == "p12g_svec":
                         for mode, reason in (("bool", "2 (bool 0..=1)"), ("nested", "2 (len of owned buffer)"),

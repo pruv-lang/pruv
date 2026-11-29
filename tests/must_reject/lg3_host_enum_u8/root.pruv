@@ -1,0 +1,3 @@
+// spec: R-6p-3 reject
+pub enum E { Byte(b: u8), Empty }
+pub fn entry(e: E) -> i64 { return 0; }
