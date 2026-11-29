@@ -1,5 +1,5 @@
-// spec: R-6e-22 reject
-// L-gaps VL: the element of a native Vec<S> on LLVM may own [u8] buffers but not a String field (R-6e-3 limit).
+// spec: R-6e-22 accept
+// String fields use the same native buffer inside a vector element.
 struct Rec { name: String, n: i64 }
 
 pub fn checksum() -> i64 ! alloc {

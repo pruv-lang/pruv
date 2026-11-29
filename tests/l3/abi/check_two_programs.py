@@ -153,8 +153,9 @@ def run_case(work, rs, py, check, run, tools):
     if not check("two programs: clang runtime object (one)", rc2 == 0, t2):
         return
     exe = d / "c_two"
-    rc, txt = run([tools["clang"], "-O1", "-Wall", "-std=c11", str(HERE / "c_two.c"), str(lib)] + [str(o) for o in objs] +
-                  [str(rt_o), "-o", str(exe)] + syslibs)
+    # the staticlib goes after every object that names it: GNU ld scans an archive once, at its place on the command line
+    rc, txt = run([tools["clang"], "-O1", "-Wall", "-std=c11", str(HERE / "c_two.c")] + [str(o) for o in objs] +
+                  [str(rt_o), str(lib), "-o", str(exe)] + syslibs)
     if not check("two programs: link ONE binary (no duplicate symbol)", rc == 0, txt):
         return
     rc, txt = run([exe], 120)

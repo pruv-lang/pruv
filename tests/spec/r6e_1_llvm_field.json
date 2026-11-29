@@ -1,1 +1,1 @@
-{"stage": "codegen", "code": "unsupported_type", "backend": "llvm", "out_contains": ["Rec", "owned collection fields", "Rust backend"]}
+{"backend":"llvm","gen_contains":["@pruv_vdrop__u8"],"gen_absent":["@pruv_g6_v1_drop__string"]}

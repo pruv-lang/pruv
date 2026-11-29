@@ -1,2 +1,2 @@
-// spec: R-6f-4 reject
+// spec: R-6f-4 R-6p-13 accept
 pub fn put(take key: String) -> i64 { return len(key); }
