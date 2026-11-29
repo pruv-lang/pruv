@@ -84,9 +84,9 @@
     "bindings": null
   },
   "rs_bindings": {
-    "legacy/llvm/default": "b549539ca0ea4021f4af567b11dadf206b08be6cf93e1da7a095fc02e929e7e9",
-    "legacy/llvm/safe": "b549539ca0ea4021f4af567b11dadf206b08be6cf93e1da7a095fc02e929e7e9",
-    "modules/llvm/default": "b549539ca0ea4021f4af567b11dadf206b08be6cf93e1da7a095fc02e929e7e9",
-    "modules/llvm/safe": "b549539ca0ea4021f4af567b11dadf206b08be6cf93e1da7a095fc02e929e7e9"
+    "legacy/llvm/default": "061b8903aa82d2f2835e6837fbf7dadbd8d678d2cb449aad9f189b496327f62d",
+    "legacy/llvm/safe": "061b8903aa82d2f2835e6837fbf7dadbd8d678d2cb449aad9f189b496327f62d",
+    "modules/llvm/default": "061b8903aa82d2f2835e6837fbf7dadbd8d678d2cb449aad9f189b496327f62d",
+    "modules/llvm/safe": "061b8903aa82d2f2835e6837fbf7dadbd8d678d2cb449aad9f189b496327f62d"
   }
 }

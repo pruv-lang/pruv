@@ -48,7 +48,7 @@ def check(work, compiler):
     subprocess.run(["clang", "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-DPRUV_COUNT_ALLOCS",
                     "-c", RUNTIME, "-o", work / "runtime.o"], check=True)
     (work / "main.rs").write_text("""mod sol;
-use sol::PruvOwned;
+use sol::pruv_owned::PruvOwned;
 fn main() {
     let source = vec![13_i64, 21];
     let copy = PruvOwned::from_slice(&source);

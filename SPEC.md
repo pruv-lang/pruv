@@ -3102,7 +3102,11 @@ read by the checker, the verifier and both backends.
   frees all taken inputs and any partially built result. Only a normal return transfers the result to the host.
   Owned user types still get `codegen/unsupported_type` and owned tuple components `codegen/tuple_llvm_owned`.
   Cost: O(1) per descriptor check and handoff, no copy for an ABI allocation; partial cleanup is linear in the
-  initialized prefix. Rust `PruvOwned::from_slice` copies once in O(len).
+  initialized prefix. `--rust-bindings` puts `PruvOwned<T>` and `PruvOwnedRaw` in a module `pruv_owned` (the
+  `pruv_` prefix is reserved, so no user type collides); `PruvOwned::from_slice` copies once in O(len).
+  P12f ships only the runtime entry points and the contract: no generated wrapper takes a descriptor yet, so the
+  check/handoff/cleanup order above is exercised by a C caller that follows it (tests/abi/owned_caller.c); the
+  generated wrappers apply it from P12g.
   Existing array results retain their two-field data/length layout (capacity equals length).
   Tests: [array result](tests/spec/r6p_11_array_result.pruv), [owned tuple](tests/spec/r6p_10_owned_bytes.pruv),
   [C caller](tests/abi/owned_caller.c), [Rust bindings and allocation balances](tests/abi/check_owned_abi.py),
