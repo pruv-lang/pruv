@@ -1,5 +1,6 @@
 """Build each synchronous decision mutant in isolation and run its killer fixture."""
 import argparse
+import importlib.util
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -71,11 +72,15 @@ def main():
     MUT.mkdir(parents=True, exist_ok=True)
     cases = [c for c in load_all() if c.get('killer') in ids]
     oracle = dict(zip((c['id'] for c in cases), run_oracle(cases)))
-    g = test_impl.configure()
-    deps = build_product.dependencies(test_impl.sh, g.RUSTC)
+    # the supervisor configure (port/run.py --only product); named so it does not shadow req/common.py
+    spec = importlib.util.spec_from_file_location('supervisor_common', HERE.parent / 'supervisor/common.py')
+    sup = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sup)
+    g, sh = sup.configure(MUT / 'build')
+    deps = build_product.dependencies(sh, g.RUSTC)
     # Run the pristine product on the very same fixture before crediting a kill.
     base = MUT/'baseline'
-    build_product.build(g, test_impl.sh, deps, base, base/'product')
+    build_product.build(g, sh, deps, base, base/'product')
     baseline = dict(zip((c['id'] for c in cases),test_impl.run_runner(base/'product', cases)))
 
     def run(mid):
@@ -100,7 +105,7 @@ def main():
                 shutil.copy(PORT/f, d/f)
             (d/path.name).write_text(src.replace(old,new))
             try:
-                build_product.build(g,test_impl.sh,deps,d,d/'product',d/'port.pruv',d/'scenario.rs')
+                build_product.build(g,sh,deps,d,d/'product',d/'port.pruv',d/'scenario.rs')
             except RuntimeError as e:
                 detail=str(e)
                 return finish('verification-rejected' if "'stage': 'verify'" in detail else 'build-error',detail[-500:])

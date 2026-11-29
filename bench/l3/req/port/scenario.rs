@@ -191,15 +191,16 @@ pub fn rq_ext_created(k:i64)->&'static str{view(fact("ext_created",json!([k]),fa
 pub fn rq_ext_tools_pos(k:i64)->bool{fact("ext_tools_pos",json!([k]),false).as_bool().unwrap()}
 pub fn rq_ext_clipped(k:i64)->bool{fact("ext_clipped",json!([k]),false).as_bool().unwrap()}
 pub fn rq_grok_home_for(has:bool,acct:&str)->i64{fact("grok_home_for",json!([has,acct]),true).as_i64().unwrap()}
-// G4: the verify callback (hand `timed(true, grok_load_check)`) is Pruv code; the copy side calls it with its home.
-pub fn rq_grok_load_check(_home:&str,folder:&str,thread:&str)->i64{fact("load_check",json!([folder,thread]),true).as_i64().unwrap()}
+// G4: the verify callback (hand `timed(true, grok_load_check)`) is Pruv code; the copy side calls it with its home,
+// and the load check refuses any other home (the callback must pass the home through unchanged).
+pub fn rq_grok_load_check(home:&str,folder:&str,thread:&str)->i64{fact("load_check",json!([folder,thread,home]),true).as_i64().unwrap()}
 pub fn rq_copy_grok(i:i64,folder:&str,thread:&str,verify:&mut dyn FnMut(&str,&str,&str)->i64)->i64{
     let stage = fact("copy_stage", json!([i,folder,thread]), true).as_i64().unwrap();
     if stage < 0 { return stage; }
     let mut status = 0;
     if stage == 1 {
-        fact("copy_verify", json!([]), false);
-        status = verify("", folder, thread);
+        let home = string(&fact("copy_verify", json!([]), false));
+        status = verify(&home, folder, thread);
     }
     fact("copy_finish", json!([status]), true).as_i64().unwrap()
 }
@@ -302,7 +303,7 @@ fn code(e:&Value,reader:bool)->i64{
 struct Request{
  id:String,instance:String,op:String,terminal:String,value:Value,rows:Vec<Value>,sources:Vec<Value>,
  folder:Value,error:Value,failure:Option<Value>,codex:Value,bin:Value,temp:Value,items:Vec<Value>,external:Value,
- copy_pid:i64,copy_verify:bool,copy_value:Value,copy_error:Value,
+ copy_pid:i64,copy_verify:bool,copy_value:Value,copy_error:Value,verify_home:String,
  accounts:Vec<Value>,snapshot:Vec<Value>,cursor:Option<usize>,list_call:i64,iterator_throw:Option<(Value,Option<i64>)>,bound:bool,
  slots:Vec<(Value,Value)>,window:Option<usize>,turns:Vec<Value>,created:Value
 }
@@ -648,8 +649,10 @@ impl Scenario{
  let entry=self.leaf.world_entry("copy").ok_or("unscripted copy")?;
  return self.script_effect(id,"copy","copy","copy",args,entry)
  }
- "copy_verify"=>{let home=&self.leaf.opens[&cur].ghome.as_ref().unwrap().0;self.event(cur,"copy.verify",json!({"home":parse(&json_units(home))}),None);Value::Null}
+ "copy_verify"=>{let home=self.leaf.opens[&cur].ghome.as_ref().unwrap().0.clone();self.event(cur,"copy.verify",json!({"home":parse(&json_units(&home))}),None);
+ let q=&mut self.requests[id];q.verify_home=format!("{}/verify",String::from_utf16_lossy(&home));json!(q.verify_home)}
  "load_check"=>{
+ if a[2].as_str()!=Some(q.verify_home.as_str()){return Err(format!("loadCheck home {} is not the copy side's {:?}",a[2],q.verify_home))}
  let (home,bin,env)=self.leaf.opens[&cur].ghome.as_ref().unwrap();
  let mut args=json!({"checkKeys":["binary","env"],"binary":parse(bin),"env":parse(env),"home":parse(&json_units(home)),"folder":a[0],"thread":a[1]});
  let win=q.window.ok_or("loadCheck without timer")?;args["signal"]=json!(format!("sig{}",self.leaf.win_sig(win)));args["aborted"]=json!(self.leaf.wins[win].aborted);
