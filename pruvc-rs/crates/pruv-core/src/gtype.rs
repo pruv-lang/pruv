@@ -487,6 +487,21 @@ fn expect_sep(b: &[u8], i: &mut usize, whole: &str) -> Result<(), String> {
 }
 
 fn parse_key(b: &[u8], i: &mut usize, whole: &str) -> Result<GType, String> {
+    // Closure signatures remain opaque until the first-order lowering pass.
+    if [b"Fn(".as_slice(), b"FnMut(", b"FnOnce("].iter().any(|p| b[*i..].starts_with(p)) {
+        let start = *i;
+        let mut depth = 0;
+        while *i < b.len() {
+            let ch = b[*i];
+            *i += 1;
+            if ch == b'(' { depth += 1; }
+            if ch == b')' { depth -= 1; if depth == 0 { break; } }
+        }
+        if !b[*i..].starts_with(b"->") { return Err(format!("missing closure result in {whole}")); }
+        *i += 2;
+        parse_key(b, i, whole)?;
+        return Ok(GType::new(&whole[start..*i], vec![]));
+    }
     if *i < b.len() && b[*i] == 1 {
         *i += 1;
         let owner = take_until(b, i, &|c| c == 1);

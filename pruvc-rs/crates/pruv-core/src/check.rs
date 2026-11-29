@@ -355,6 +355,7 @@ struct Checker {
     arg_decls: HashMap<String, usize>,
     /// G6: crate names given with --rust-extern
     externs: Vec<String>,
+    callback_functions: HashSet<String>,
     /// G6: function name -> `take` flags of its parameters (for the ownership checker)
     takes: Takes,
     /// Location of the field move allowed in the current field assignment.
@@ -550,6 +551,7 @@ fn check_host_structs(prog: &Program, externs: &[String]) -> Result<(), PruvErro
 
 pub fn check_with_externs(prog: &mut Program, externs: &[String]) -> Result<TypeTable, PruvError> {
     crate::methods::resolve(prog)?; // P9b: method calls become calls of the impl functions
+    crate::closures::lower(prog)?;
     let methods: HashSet<&str> = prog.methods.iter().map(|m| m.func.as_str()).collect();
     let public = |i: usize| {
         prog.explicit.as_ref().and_then(|e| e.fns.get(i)).is_some_and(|m| m.is_pub || m.host_entry)
@@ -1196,6 +1198,10 @@ fn resizing_params(prog: &Program, length_only: bool) -> HashSet<(String, usize)
             .map(|(i, p)| (p.name.as_str(), i))
             .collect();
         if params.is_empty() { continue; }
+        // Callback calls and capture havocs have no body from which to infer length framing.
+        if f.foreign.is_some() && !f.trusted() {
+            resizes.extend(params.values().map(|i| (f.name.clone(), *i)));
+        }
         walk_resize_uses(&f.body, &HashMap::new(), &mut |_, root, call| {
             let Some(index) = root.and_then(|name| params.get(name)) else { return; };
             let source = (f.name.clone(), *index);
@@ -1590,6 +1596,7 @@ impl Checker {
             elem_params: Vec::new(),
             arg_decls: HashMap::new(),
             externs: externs.to_vec(),
+            callback_functions: prog.closures.parameters.keys().map(|(name,_)|name.clone()).collect(),
             takes,
             field_move: None,
             array_replace: None,
@@ -3684,7 +3691,7 @@ impl Checker {
                     _ => None,
                 }
             }).collect();
-            check_foreign_decl(f, &self.externs, &hosts)?; // G6: signature, then path of a trusted rust fn
+            check_foreign_decl(f, &self.externs, &hosts, self.callback_functions.contains(&self.funcs[&f.name].src_name))?; // G6: signature, then path of a trusted rust fn
             if let Some(d) = &f.decreases {
                 // G9 A0: foreign termination is trusted
                 return Err(terr(
@@ -11296,7 +11303,7 @@ struct ParInfo {
 fn par_info(f: &Function, funcs: &HashMap<String, Rc<FuncInfo>>) -> ParInfo {
     let mut info = ParInfo {
         effects: ["io", "fs", "proc", "net", "async"].iter().filter(|e| f.effects.iter().any(|x| x == **e)).map(|e| e.to_string()).collect(),
-        foreign: f.foreign.as_ref().map(|_| f.name.clone()),
+        foreign: f.trusted().then(|| f.name.clone()),
         par: false,
         callees: Vec::new(),
     };

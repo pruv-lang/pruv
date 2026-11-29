@@ -61,7 +61,10 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P10 | B leftovers | last read inside a statement; whole-array place on LLVM; owned-field move out, `replace`/`swap`. P10 (2026-11-27): a copied-scalar store's operands are a liveness point before its write (G-B4-Q1, R-6g9-4); LLVM whole-array place bindings of a local or a buffer field (G-B5-R10, R-6g9-5); `return move d.f;` from an owned root and partial-move emission `d.f` for owned roots (G-B2-L1, R-6e-16); `replace`/`swap` on locals, fields and `inout` parameters (L-gaps 5, R-6g9-12); P6-8 remains (see P10 remaining) | G-B4-Q1, G-B5-R10, G-B2-L1 | medium |
 | P11 | Owned wrappers | `Option<owned>`, `Result<owned, E>` (types, proofs, layout, drop/move); recursive HashMap; limited generic recursion | V | high |
 | P12 | Host boundary | owned collections and typed state across the Rust host; LLVM allocator/ownership ABI design, then implementation per type family. Bundle plan: docs/P12_HOST_SPEC.md. Done: P12a (Rust narrow ints and `[u16]`, R-6p-6), P12b (Rust module tuples, consts, aliases, R-6p-7), P12c (Rust owned `Vec<T>`, `String`, `str` and `&mut State` at a host entry, R-6p-8), P12d (LLVM narrow ints and `[u16]` at a host entry, R-6p-9), P12e (LLVM value tuples at a host entry, R-6p-10), P12f (LLVM owned-buffer ABI v1: `pruv_owned_alloc_v1`/`pruv_owned_free_v1`/`pruv_owned_check_v1`, `pruv_owned_abi_version`, header `pruvc/pruv_owned.h`, `PruvOwned<T>` in `--rust-bindings`, R-6p-11; no user-type rejection lifted), P12g-1a (LLVM scalar `Vec<i64>`/`Vec<bool>` read/`take`/result at a root host entry on the P12f descriptor, native vector lowering, `for` over them, R-6p-12), P12g-1b (LLVM `String` read/`take`/result at a root host entry, native `u8` buffer lowering, UTF-8 check before `requires`, R-6p-13). Done: P12g-2a (`Vec<struct>`, R-6p-14); P12g-2b (state). Done: P12g-2 (owned enums, R-6p-16); Done: P12g (owned tuple components, R-6p-17); P12h (trusted integers, u16 slices, value tuples and owned result transfer, R-6p-18); Rust host text views (R-6p-19, LLVM deferred to P17b/c) | ABI, V4, D83 | high |
-| P13 | Closures | non-escaping closures: immutable capture, mutable capture, move/FnOnce (`edit_object` case); LG1 G4 design: callback argument of a trusted fn (section 9) | V, B | high |
+| P13 | Closures | non-escaping closures: immutable capture, mutable capture, move/FnOnce (`edit_object` case); LG1 G4 design: callback argument of a trusted fn (section 9). Done (2026-11-30, Rust back end, single file, SPEC 6y R-6y-1..8, design section 10): shared, mutable and move captures, `Fn`/`FnMut`/`FnOnce` parameters, FnOnce single use, borrows for the call, opaque proof model, G4 `FnMut` callback of a trusted fn. Remaining: P13-1, P13-2, P13-3 | V, B | high |
+| P13-1 | Closures on LLVM | lambda lifting with an environment pointer; LLVM rejects a closure today (`codegen/unsupported_type`, R-6y-7) | llvm_pending | medium |
+| P13-2 | Closure leftovers | closures in module mode; passing a closure parameter on; a closure bound by a local `let`; captures of `match`/`for` binders; facts of shared captures and of the body at the creation point (inline proof) | V | medium |
+| P13-3 | Closure body parity | hand Rust writes the closure body inline; generated code calls a lifted function from the closure (one extra call, usually inlined by rustc) | shape | low |
 | P14 | Traits | trait contracts and impl conformance (static dispatch only); `Eq`/`Ord` with proven laws | V, std | medium |
 | P15 | Iterators | slice/range iterators with `next`; `enumerate`/`zip`/`rev`; `map`/`filter`/`collect` (fused loops, allocation only in `collect`) | V, U | high |
 | P16 | Mutable traversal and collections | `iter_mut`/`split_at_mut`; `clone_from`/`retain`/`drain`; map `entry` | B, C, V, P31 | high |
@@ -307,6 +310,8 @@ Bundle LG1 (cap 2 hours) for REQ-PORT-2.
   the callback beyond its own contract, and every callback call is a call of the named Pruv fn (its `requires`
   must hold for any argument the host may pass, so the callback's `requires` must be `true` or a predicate the
   trusted fn's `requires` names). Mutable captures wait for P13. Not in LG1.
+  Done in P13 (R-6y-8, section 10.7): an `FnMut` parameter of a trusted fn, the argument a Pruv fn name or a
+  capture-free literal, the callback's `requires` must be `true`, Rust only.
 
 LG1-2 (done): G3 host records (R-6d-4, Rust); G1 narrow step (R-6g9-19, Rust); B5 LLVM `inout` String parameter or field as a trusted `str`
 argument does not reproduce at e8ef4ea4 (fixed with the LG1 A1 String-argument audit fix), now covered by a
@@ -316,7 +321,7 @@ boxed field (helper kept); deeper G2 contract tests (runtime both backends, two 
 LLVM unboxed-String-result `let` passes `{data, len}` for a String argument (was one `i64`); MI falls back to the
 helper when any field on the path is boxed; contract `set_contains` with a String key borrows `.as_str()`.
 
-LG1-3 (left): G1 owning-use split (static call results in fields, returns, collections) and G1 on LLVM; G4 after P13; HashSet on
+LG1-3 (left): G1 owning-use split (static call results in fields, returns, collections) and G1 on LLVM; G4 done in P13; HashSet on
 LLVM (P17b: the LLVM map lowering has no `String` keys; a set of `i64` could reuse the `i64`-key map, `String` keys wait for
 String-key maps on LLVM); MI on LLVM as a native in-place insert (P17c: today the handle helper already updates in
 place, so this is a code-size item, not a copy); host records on LLVM (needs a layout ABI with the Rust type);
@@ -403,7 +408,7 @@ when the receiving kind accepts it (`Fn` -> any, `FnMut` -> `FnMut`/`FnOnce`, `F
   since nothing writes them while the closure lives; that strengthening is P13-2.)
 - Caller: after the call, every mutable capture is any value of its type (the closure may have run 0..n times); shared
   captures keep their facts; move captures are dead. The callee's own `ensures` are assumed as for every call.
-- Effects: the effects of the closure body must be a subset of the callee's declared effects (`type/effect_missing`),
+- Effects: the effects of the closure body must be a subset of the callee's declared effects (`effect/missing_effect`),
   because the callee runs the body under its own effects.
 
 ### 10.6 Lowering and code generation

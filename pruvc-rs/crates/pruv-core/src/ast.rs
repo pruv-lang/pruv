@@ -778,6 +778,7 @@ pub struct Function {
 }
 
 impl Function {
+    pub fn trusted(&self) -> bool { self.foreign.as_ref().is_some_and(|f| f.path != "@closure") }
     pub(crate) fn has_places(&self) -> bool {
         fn block(body: &[Stmt]) -> bool {
             body.iter().any(|st| match st {
@@ -873,6 +874,7 @@ pub struct Explicit {
 /// explicit: G4 A2, Some only on the concrete program of an explicit visibility program (built by mono.rs).
 /// uses_inout: G5 A0, set by the checker (Python `Program.uses_inout`); None = not checked yet. Not emitted in the dump.
 pub struct Program {
+    pub closures: crate::closures::Closures,
     pub functions: Vec<Function>,
     pub types: Vec<TypeDecl>,
     pub refined: bool,

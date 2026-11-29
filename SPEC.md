@@ -4136,6 +4136,83 @@ fn run(k: i64) -> i64 requires k >= 0 && k <= 50 { let mut c: Counter = Counter:
   variant `crate::m::Enum::<A>::V(args)`).
   Tests: [runtime](tests/runtime/g4_p9b2_modules/root.pruv), [generic](tests/runtime/g4_p9b3_modules/root.pruv).
 
+## 6y. Closures (P13)
+
+A closure is a function literal passed as an argument. It cannot escape: it lives only for the call it is passed to. Design and encoding:
+docs/RUST_PARITY_SPEC.md section 10. Closures are single-file only (module mode is P13-2) and only on the Rust back end.
+
+- R-6y-1 **Syntax.** A closure-kind type is `Fn(T1, inout T2) -> R`, `FnMut(..) -> R` or `FnOnce(..) -> R`, where `-> R`
+  can be omitted for unit. Its parameters are read or `inout`. A closure literal is `|p: T, inout q: U| -> R { stmts }`,
+  `|p: T| { stmts }` (unit result) or `|| { stmts }`. Parameter types are required. `return` inside the body returns
+  from the closure. A `take` parameter of a literal, or an `inout`/`take` parameter of closure-kind type, is
+  `type/closure_param`. Test: [take parameter](tests/spec/p13_reject_take_param.pruv).
+- R-6y-2 **Captures and kinds.** The free names of the body that are parameters or locals of the enclosing function
+  are its captures. A capture used with `move x` is moved. A capture that is assigned (`x =`, `x.f =`, `x[i] =`) or
+  passed `inout` is mutable. Any other capture is shared. The closure's kind is `FnOnce` if it moves a capture,
+  otherwise `FnMut` if it mutates one, otherwise `Fn`. An `Fn` parameter takes an `Fn` closure, an `FnMut` parameter
+  takes `Fn` or `FnMut`, and an `FnOnce` parameter takes any kind. Other pairs are `type/closure_kind`. A capture
+  whose type is not declared (a `match` or `for` binder) is `type/closure_capture` (P13-2). Tests:
+  [shared](tests/spec/p13_shared_accept.pruv), [mutable](tests/spec/p13_mut_accept.pruv),
+  [move](tests/spec/p13_once_accept.pruv), [Fn given a mutating closure](tests/spec/p13_reject_kind_mut.pruv),
+  [FnMut given a moving closure](tests/spec/p13_reject_kind_move.pruv).
+- R-6y-3 **No escape.** A closure-kind type is allowed only as the type of a read parameter of a non-generic function.
+  A `trusted rust fn` allows only `FnMut` (R-6y-8). Inside its function, a closure parameter can only be called
+  (`f(args)`). It cannot be used as a value, passed on to another call (P13-2), or named in a contract. A literal is
+  allowed only as a whole argument at a closure-kind parameter of a call that is the top expression of a statement.
+  Everything else is `type/closure_position`. This includes a closure-kind result, `let` value, array element,
+  struct field, returned literal and nested literal. Tests: [let](tests/spec/p13_reject_let.pruv),
+  [return](tests/spec/p13_reject_return.pruv), [collection](tests/spec/p13_reject_collection.pruv),
+  [field](tests/spec/p13_reject_field.pruv), [passed on](tests/spec/p13_reject_param_use.pruv).
+- R-6y-4 **Borrows for the call.** A closure's mutable and moved captures are borrowed mutably for the whole call.
+  Its shared captures are borrowed shared. An `inout` argument rooted at any capture is `type/inout_alias`, and so
+  is any other argument of the same call that mentions a mutable or moved capture. Tests:
+  [mutable capture passed inout](tests/spec/p13_reject_alias_mut.pruv),
+  [shared capture passed inout](tests/spec/p13_reject_alias_read.pruv).
+- R-6y-5 **Proof model.**
+  - The callee proves its body for every closure. A call `f(args)` has no precondition, gives an arbitrary result
+    and may change its `inout` arguments to any values of their types, so an `ensures` that relies on the closure is
+    `verify/ensures`.
+  - The caller does not see the body either. After the call, mutable captures hold arbitrary values of their types
+    (`verify/assert` on an assumption) and moved captures are consumed.
+  - The body is verified as its own function with no precondition. Its range obligations and bounds proofs must hold
+    for all inputs (`verify/overflow`).
+  - The body's effects must be within the callee's effects (`effect/missing_effect`).
+  - Inline facts of the body are P13-2.
+  Tests: [callee assumes](tests/spec/p13_reject_callee_assumes.pruv),
+  [caller assumes](tests/spec/p13_reject_caller_assumes.pruv), [body](tests/spec/p13_reject_body.pruv),
+  [effect](tests/spec/p13_reject_effect.pruv).
+- R-6y-6 **FnOnce single use.** An `FnOnce` parameter is called at most once on every path of the callee body:
+  - a sequence adds its calls;
+  - `if` and `match` take the maximum of their branches;
+  - a call inside a loop counts as many;
+  - a `return` ends the path.
+  A path with more than one call is `type/closure_once`. Tests: [two calls](tests/spec/p13_reject_once_twice.pruv),
+  [call in a loop](tests/spec/p13_reject_once_loop.pruv), [one call per path](tests/spec/p13_once_accept.pruv).
+- R-6y-7 **Code.**
+  - The Rust back end prints a closure parameter as `f: impl Fn(A..) -> R`, `mut f: impl FnMut(..) -> R` or
+    `f: impl FnOnce(..)`, using the Rust types of user function parameters.
+  - A literal is lifted into a function of its parameters followed by its captures, and the argument is
+    `|p: A, ..| lifted(p, .., captures)`.
+  - A program without closures generates the same code as before.
+  - The LLVM back end rejects a closure with `codegen/unsupported_type` "a closure (P13) needs the Rust backend"
+    (parity row P13-1).
+  Test: [LLVM](tests/spec/p13_llvm_reject.pruv).
+- R-6y-8 **Callback of a trusted fn (G4).**
+  - A `trusted rust fn` may have one or more `FnMut` read parameters. The host receives them as
+    `&mut dyn FnMut(A..) -> R`, with `&mut T` for an `inout` parameter.
+  - The signature's types must be trusted parameter types (R-6d-1) or an `inout` host record (R-6d-4); otherwise
+    `type/foreign_signature`. A trusted fn with a callback may also take an `inout` host record itself (the host
+    receives `&mut T`, and the record is any value of its type after the call).
+  - The argument is a Pruv function name or a literal without captures. Captures are `type/closure_capture`.
+  - A named function must have no `requires` other than `requires true`, since the host calls it with any arguments
+    (`type/callback_contract`). Its parameters and result must equal the signature (`type/closure_kind`). Its
+    effects must be within the trusted fn's effects.
+  - The trusted fn's contract cannot name the callback (`type/closure_position`).
+  - The callback body is verified as an ordinary function.
+  Tests: [runtime](tests/spec/p13_g4_accept.pruv), [requires](tests/spec/p13_g4_reject_requires.pruv),
+  [capture](tests/spec/p13_g4_reject_capture.pruv), [contract names the callback](tests/spec/p13_g4_reject_ensures.pruv).
+  Must-reject copies of every reject test are in tests/must_reject/p13_*.
+
 ## 7. What the compiler proves (all must succeed)
 1. Every `a[i]` (read or write): `0 <= i < len(a)`.
 2. Every `+ - * unary-` in code: result within i64 range.
@@ -4655,6 +4732,12 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/place_binding` | type | a place binding `let d = inout P;` whose place is not allowed or overlaps another live place binding (R-6g9-5) |
 | `type/async_unconsumed` | type | a temporary `Loop` is never consumed |
 | `type/bad_trigger` | type | a quantifier trigger on an aggregate, not an array read, or not mentioning the binder (R-6-3) |
+| `type/callback_contract` | type | a function passed as a trusted fn callback has a `requires` other than `true` (R-6y-8) |
+| `type/closure_capture` | type | a closure capture is not allowed: a trusted fn callback with captures, or a capture without a declared type (R-6y-2, R-6y-8) |
+| `type/closure_kind` | type | a closure of a kind the parameter does not accept, or a callback whose signature differs (R-6y-2, R-6y-8) |
+| `type/closure_once` | type | an `FnOnce` parameter called more than once on a path (R-6y-6) |
+| `type/closure_param` | type | a `take` closure literal parameter, or an `inout`/`take` parameter of closure-kind type (R-6y-1) |
+| `type/closure_position` | type | a closure-kind type or closure literal where it could escape, or a closure parameter used other than by a call (R-6y-3) |
 | `type/call_in_contract` | type | a contract calls a function that cannot be expanded there |
 | `type/contract_only` | type | a contract-only operation (`==>`, collection indexing, ...) used in code |
 | `type/cost_expr` | type | a `cost` expression uses `spent`, `result` or `old` |

@@ -178,7 +178,7 @@ impl ForeignGen {
     pub fn manifest(&self, prog: &Program, externs: &[(String, String)]) -> String {
         let mut trusted: Vec<J> = Vec::new();
         for (fi, f) in prog.functions.iter().enumerate() {
-            let info = match &f.foreign {
+            let info = match f.foreign.as_ref().filter(|_| f.trusted()) {
                 Some(i) => i,
                 None => continue,
             };

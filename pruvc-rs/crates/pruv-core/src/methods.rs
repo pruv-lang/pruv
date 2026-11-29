@@ -20,6 +20,7 @@ fn terr(line: i64, col: i64, code: &str, msg: String, fix: &str) -> PruvError {
 type Scopes = Vec<HashMap<String, Option<String>>>;
 
 struct Resolver<'a> {
+    literals: std::cell::RefCell<&'a mut Vec<(Vec<Param>, String, Vec<Stmt>)>>,
     /// (owner, method name) -> (function, receiver, `pub`)
     methods: HashMap<(String, String), (String, Receiver, bool)>,
     /// struct name -> field name -> field type key (P9b-3: also of generic structs, written with the declaration's
@@ -98,7 +99,7 @@ pub fn resolve(prog: &mut Program) -> Result<(), PruvError> {
     }
     let fn_ret: HashMap<String, (usize, String)> =
         prog.functions.iter().map(|f| (f.name.clone(), (f.tparams.len(), f.ret.clone()))).collect();
-    let mut r = Resolver { methods, fields, arity, types: &types, fn_ret, variant_fields, cur_mod: String::new() };
+    let mut r = Resolver { literals: std::cell::RefCell::new(&mut prog.closures.literals), methods, fields, arity, types: &types, fn_ret, variant_fields, cur_mod: String::new() };
     for f in prog.functions.iter_mut() {
         r.cur_mod = module_of(&f.name).to_string();
         let mut scopes: Scopes = vec![f.params.iter().map(|p| (p.name.clone(), Some(p.ty.clone()))).collect()];
@@ -341,6 +342,15 @@ impl Resolver<'_> {
     fn expr(&self, e: &mut Expr, scopes: &mut Scopes) -> Result<(), PruvError> {
         match e {
             Expr::Call(c) => {
+                if c.name == "@closure" {
+                    let Some(Expr::IntLit(id)) = c.args.first() else { unreachable!() };
+                    let index: usize = id.value.parse().unwrap();
+                    let (params, _, mut body) = self.literals.borrow()[index].clone();
+                    scopes.push(params.into_iter().map(|p|(p.name,Some(p.ty))).collect());
+                    self.block(&mut body,scopes)?;
+                    scopes.pop();
+                    self.literals.borrow_mut()[index].2=body;
+                }
                 let value_match = crate::ast::ValueMatch::matches(c) && !c.args.is_empty();
                 let n = if value_match { 1 } else { c.args.len() };
                 for a in c.args[..n].iter_mut() {

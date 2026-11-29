@@ -10328,6 +10328,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     use crate::foreign_shim::{walk_stmts, Node};
     let backend = |line, col, what: &str| Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
         format!("{what} needs the Rust backend"), "use the Rust backend"));
+    if !prog.closures.parameters.is_empty() { return backend(1,1,"a closure (P13)"); }
     // R-6d-4: the layout of a host Rust struct is owned by rustc
     for d in &prog.types {
         if let crate::ast::TypeDecl::Struct(s) = d {
@@ -10898,7 +10899,7 @@ fn gen_llvm_body(
     });
     m.foreign_requires = foreign_checks != "off";
     m.foreign_budget = (foreign_checks == "all").then_some(budget);
-    m.vec_get_checked = !verified || foreign_checks == "all" || prog.functions.iter().any(|f| f.foreign.is_some());
+    m.vec_get_checked = !verified || foreign_checks == "all" || prog.functions.iter().any(|f| f.trusted());
     m.verified = verified;
     m.sym_pre = sym_prefix(prog.pkg_name.as_deref());
     m.resize_params = crate::check::resize_params(prog);
@@ -11243,7 +11244,7 @@ mod tests {
             uses_inout: None, contract_vec_slice: None,
             raw_entries: None,
             pkg_name: None,
-            consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(),
+            consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default(),
         }
     }
 

@@ -463,7 +463,7 @@ fn function(f: &Function) -> Json {
         fields.push(("ret_refine", refinement(r)));
     }
     tparams_extra(&mut fields, &f.tparams);
-    if let Some(fo) = &f.foreign {
+    if let Some(fo) = f.foreign.as_ref().filter(|_|f.trusted()) {
         // G6 A0, written only when present: {"path", "line", "col"} of the path string token (line/col are decimal strings)
         fields.push((
             "foreign",

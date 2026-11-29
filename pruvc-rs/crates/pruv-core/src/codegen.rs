@@ -2279,6 +2279,7 @@ impl<'a> Gen<'a> {
             }
         });
         let param_types: Vec<String> = f.params.iter().map(|p| {
+            if let Some(t)=self.closure_type(f,p){return t}
             let ty = if p.mode_pos.is_some() {
                 // G5 A2: resizable arrays borrow the Vec; other arrays borrow its slice
                 if self.resizable_inouts.contains(&p.name) {
@@ -2323,7 +2324,7 @@ impl<'a> Gen<'a> {
         self.field_moved = moved.clone();
         let ps = f.params.iter().zip(&param_types)
             .map(|(p, ty)| {
-                let m = if p.take && crate::typeinfo::is_user_type(&p.ty) && moved.contains(&p.name) { "mut " } else { "" };
+                let m = if ty.starts_with("impl FnMut(") { "mut " } else if p.take && crate::typeinfo::is_user_type(&p.ty) && moved.contains(&p.name) { "mut " } else { "" };
                 format!("{m}{}: {ty}", p.name)
             })
             .collect::<Vec<_>>().join(", ");
@@ -4620,6 +4621,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
     }
 
     fn stmt(&mut self, st: &Stmt, ind: usize) -> R<()> {
+        if matches!(st,Stmt::ExprStmt(s) if matches!(&s.expr,Expr::Call(c) if self.prog.closures.havocs.contains(&c.name))) {return Ok(())}
         match st {
             Stmt::Let(x) if x.is_place() => {
                 let Expr::InoutArg(arg) = &x.value else { unreachable!() };
@@ -5451,7 +5453,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
 
     fn unchecked_collections(&self) -> bool {
         self.verified && self.fg.as_ref().is_some_and(|fg| fg.mode != "all")
-            && !self.prog.functions.iter().any(|f| f.foreign.is_some())
+            && !self.prog.functions.iter().any(|f| f.trusted())
     }
 
     /// LG1 MI (R-6e-26): `P = map_insert::<K, V>(move P, k, v)` on one place emits `P.insert(k, v)` on the place
@@ -5765,6 +5767,19 @@ pruv_hi <= (pruv_b.len() as i128) && \
         Ok(())
     }
 
+    fn closure_arg_type(&self,p:&Param)->String {
+        if p.mode_pos.is_some() {
+            if is_array_name(&p.ty) { return format!("&mut {}", rty(&p.ty,false)); }
+            let t=self.rt(&p.ty,true);
+            format!("&mut {}",t.strip_prefix('&').unwrap_or(&t))
+        } else {self.rt(&p.ty,true)}
+    }
+    fn closure_type(&self,f:&Function,p:&Param)->Option<String>{
+        let s=self.prog.closures.parameters.get(&(f.name.clone(),p.name.clone()))?;
+        let prefix=if f.trusted(){"&mut dyn"}else{"impl"};
+        let ret=if s.ret=="unit"{String::new()}else{format!(" -> {}",self.rt(&s.ret,false))};
+        Some(format!("{prefix} {}({}){ret}",s.kind,s.params.iter().map(|p|self.closure_arg_type(p)).collect::<Vec<_>>().join(", ")))
+    }
     fn trusted_text(&mut self, f: &Function) -> R<String> {
         let (req, ens) = {
             let fg = self.fg_mut()?;
@@ -5827,7 +5842,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         // R-6d-4: a host record is lent as `&T` (the caller passes `&r`) or moved with `take`
         let host = |ty: &str| matches!(self.table.decl(ty), Some(TypeDecl::Struct(StructDecl { host: Some(_), .. })));
         let ps = join_map(&f.params, ", ", |p| {
-            if host(&p.ty) && !p.take { format!("{}: &{}", p.name, rty(&p.ty, true)) } else { format!("{}: {}", p.name, rty(&p.ty, true)) }
+            if let Some(t)=self.closure_type(f,p){format!("{}: {t}",p.name)} else if p.mode_pos.is_some(){format!("{}: &mut {}",p.name,rty(&p.ty,false))} else if host(&p.ty) && !p.take { format!("{}: &{}", p.name, rty(&p.ty, true)) } else { format!("{}: {}", p.name, rty(&p.ty, true)) }
         });
         let ret: Option<&str> = if f.ret == "unit" { None } else { Some(rt.as_str()) };
         Ok(self.fg_mut()?.fn_trusted(name, &ps, ret, &body, &disp, checks > 0))
@@ -6660,9 +6675,26 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     && matches!(a.first(), Some(Expr::InoutArg(_))) {
                     return self.mem_call(n, a); // R-6g9-12: std::mem::swap / std::mem::replace
                 }
+                if let Some(adapter)=self.prog.closures.values.get(n) {
+                    let prefix=if adapter.trusted{"&mut "}else{""};
+                    let mut args=Vec::new();
+                    let mut params=Vec::new();
+                    for (i,p) in adapter.params.iter().enumerate(){
+                        let arg=format!("pruv_arg_{i}");
+                        params.push(format!("{arg}: {}",self.closure_arg_type(p)));
+                        args.push(arg);
+                    }
+                    for p in &adapter.captures {
+                        let e=Expr::Var(Var{line:x.line,col:x.col,name:p.name.clone(),ty:Some(p.ty.clone())});
+                        args.push(if p.mode_pos.is_some(){self.mut_ref(&p.name)}else if p.take{p.name.clone()}
+                            else if key_is_collection_owner(&p.ty){self.cref(&e)?}else if self.is_ext(Some(&p.ty)){self.view(&e)?}
+                            else if is_array_name(&p.ty)||p.ty=="str"{self.arr_ref(&e)?}else{self.e(&e)?});
+                    }
+                    return Ok(format!("{prefix}|{}| {}({})",params.join(", "),adapter.target,args.join(", ")));
+                }
                 let callee: Option<&'a Function> = if self.g6 { self.fmap.get(n).copied() } else { None };
                 if let Some(cf) = callee {
-                    if cf.foreign.is_some() {
+                    if cf.trusted() {
                         if let Some(fg) = self.fg.as_mut() {
                             fg.called.insert(n.to_string());
                         }
@@ -6731,6 +6763,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         args.push(self.e(xa)?);
                     }
                 }
+                if let Some(p)=self.prog.closures.calls.get(n){return Ok(format!("{p}({})",args.join(", ")));}
                 let mut captured = Vec::new();
                 if self.cost && self.fmap.contains_key(n) {
                     for (i, arg) in args.iter().enumerate() {
@@ -7162,7 +7195,7 @@ fn gen_rust_concrete_core(
         };
         if let Some(fg) = g.fg.as_ref() {
             for (fi, f) in prog.functions.iter().enumerate() {
-                if f.foreign.is_none() {
+                if !f.trusted() {
                     continue;
                 }
                 let (item, pkg): (String, Option<String>) = match &prog.explicit {
@@ -7867,7 +7900,7 @@ mod tests {
             foreign: None,
             cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, attribute: None,
         };
-        Program { functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new() }
+        Program { functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
     }
 
     #[test]
@@ -7918,7 +7951,7 @@ mod tests {
             foreign: None,
             cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, attribute: None,
         };
-        Program { functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new() }
+        Program { functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
     }
 
     // L3-10: eq_range
@@ -8289,7 +8322,7 @@ mod tests {
                 Stmt::Return(Return { line: 1, col: 1, value: Some(call("len", vec![var("r", "array")], "i64")) }),
             ],
         );
-        Program { functions: vec![mk, g], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new() }
+        Program { functions: vec![mk, g], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
     }
 
     #[test]
