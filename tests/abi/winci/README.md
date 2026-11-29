@@ -24,6 +24,8 @@ The standalone `c_caller_p12f.c` links only the counted malloc runtime. The pare
 owned-buffer case in a fresh process and compares the exit status, diagnostic and allocation balance.
 Select it with `--only c_caller_p12f` or omit C callers with `--skip-c`.
 
+The `p12g_vec` case links `c_caller_p12g.c` against the generated WinX64 scalar vector entries. It checks borrowed reads, ownership transfer and rejection of invalid descriptors and boolean bytes.
+
 ## Design for staying within the free quota
 One runner (windows-latest), no matrix, cache, or install steps (it uses the runner's default LLVM and Rust), the compiler is not built (the artifacts made on the Mac are committed),
 `timeout-minutes: 20`, and the triggers are only `workflow_dispatch` and main pushes that change relevant paths. Expected 10–20 minutes per run.

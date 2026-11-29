@@ -1422,8 +1422,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
 - R-6f-1 **Vector entry results.** In explicit mode a root `pub` non-generic function may return `Vec<i64>` or
   `Vec<bool>`. The generated Rust module exposes it like any other host entry (`pub fn`, or `pub(crate) fn` under
   manifest `raw_entries`, section 7 Raw entries) returning `::std::vec::Vec<i64>` or `::std::vec::Vec<bool>`.
-  A vector-result entry has no C ABI. The LLVM backend and
-  `--rust-bindings` reject it with `codegen/unsupported_type` naming the entry. Outside R-6p-8, other collection and
+  LLVM and `--rust-bindings` expose scalar vector results through R-6p-12. Other vector results that pass the earlier parse and type checks are rejected at LLVM host entries with `codegen/unsupported_type` naming the entry. Outside R-6p-8, other collection and
   extended-type results remain `type/entry_signature`. Legacy mode is unchanged.
 - R-6f-2 **Typed resident state entries.** In explicit mode the first parameter of a root `pub` entry may be
   `inout st: S` for a non-generic struct `S`, including a state struct (R-6e-3). Only the Rust backend emits it,
@@ -3025,7 +3024,7 @@ read by the checker, the verifier and both backends.
   elements, scalar `inout`, and non-first state remain `type/entry_signature`; the state is a public
   non-generic struct. `inout String` and `inout str` are `type/inout_type`, `take str` is `type/foreign_move`,
   nested vectors (`Vec<Vec<i64>>`) are `type/foreign_owned_type`, and non-i64 integer vector elements
-  (`Vec<u16>`) are `parse/small_int_unsupported`. Newly admitted signatures have no LLVM, LLVM Rust bindings
+  (`Vec<u16>`) are `parse/small_int_unsupported`. R-6p-12 admits direct scalar vectors on LLVM. Other newly admitted signatures have no LLVM, LLVM Rust bindings
   or raw C ABI (`codegen/unsupported_type`).
   Tests: [ownership and state](tests/spec/r6p_8_owned.pruv), [requires](tests/spec/r6p_8_requires.pruv),
   [trusted callers](tests/spec/r6p_8_trust.pruv), [invariant state](tests/spec/r6p_8_reject_invariant.pruv),
@@ -3051,7 +3050,7 @@ read by the checker, the verifier and both backends.
   rejected: `take` and `inout` `[u16]`, a `[u16]` struct field and `char` at an LLVM host entry, a narrow integer in
   a G9 extended signature or a `raw_entries="c"` program, and the standalone binding generator of an explicit
   entry (`codegen/small_int_unsupported`); a trusted rust fn signature (`parse`, or `type` for a nested `[u16]`,
-  R-6p-3); an owned general `Vec<T>` (`codegen/unsupported_type`); fixed arrays
+  R-6p-3); an owned general `Vec<T>` outside R-6p-12 (`codegen/unsupported_type`); fixed arrays
   (`type/fixed_array_position`); scalar `inout` (`type/entry_signature`); tuples other than the value tuples of
   R-6p-10. Cost: scalars, slice borrows and the result handoff O(1), no input element copied; struct conversion linear
   in its words; at most one O(output) copy when the shrink reallocates.
@@ -3101,17 +3100,33 @@ read by the checker, the verifier and both backends.
   aligned data. Violations stop with `pruv: invalid representation: <value> (<field> of owned buffer)`
   (len, cap, byte size or data; exit 101). Handoff occurs after the last check; a later recoverable failure
   frees all taken inputs and any partially built result. Only a normal return transfers the result to the host.
-  Owned user types still get `codegen/unsupported_type` and owned tuple components `codegen/tuple_llvm_owned`.
+  P12f itself lifted no owned user type: apart from the scalar vectors of R-6p-12 they get `codegen/unsupported_type`
+  and owned tuple components `codegen/tuple_llvm_owned`.
   Cost: O(1) per descriptor check and handoff, no copy for an ABI allocation; partial cleanup is linear in the
   initialized prefix. `--rust-bindings` puts `PruvOwned<T>` and `PruvOwnedRaw` in a module `pruv_owned` (the
   `pruv_` prefix is reserved, so no user type collides); `PruvOwned::from_slice` copies once in O(len).
-  P12f ships only the runtime entry points and the contract: no generated wrapper takes a descriptor yet, so the
+  P12f shipped only the runtime entry points and the contract (the first generated wrappers that take a descriptor are
+  R-6p-12), so the
   check/handoff/cleanup order above is exercised by a C caller that follows it (tests/abi/owned_caller.c); the
   generated wrappers apply it from P12g.
   Existing array results retain their two-field data/length layout (capacity equals length).
   Tests: [array result](tests/spec/r6p_11_array_result.pruv), [owned tuple](tests/spec/r6p_10_owned_bytes.pruv),
   [C caller](tests/abi/owned_caller.c), [Rust bindings and allocation balances](tests/abi/check_owned_abi.py),
   [WinX64](tests/abi/winci/c_caller_p12f.c).
+- R-6p-12 **Scalar vector entries on LLVM.** Direct `Vec<i64>` and `Vec<bool>` inputs use
+  `const pruv_owned_v1 *` for read and `pruv_owned_v1 *` for take. A result uses a final
+  `pruv_owned_v1 *out` and a void return. Layout is (8,8) for i64 and (1,1) for bool.
+  Even with trusted callers, every descriptor passes R-6p-11 before any bool element check.
+  A byte outside 0..=1 stops with `pruv: invalid representation: <byte> (bool 0..=1)` (101).
+  Then all taken inputs transfer together before requires and the body. A recoverable stop frees
+  taken inputs once. Reads borrow in place. Normal return publishes the complete descriptor including
+  spare capacity, freed once by the host. Descriptor check and handoff cost O(1), with zero bytes
+  copied for ABI allocations. Bool validation costs O(len). Bindings use `&PruvOwned<T>` for read and
+  `PruvOwned<T>` for take and result. String, nominal vector elements, nested owned values, state
+  and inout vector positions retain their previous restrictions.
+  Tests: [entries](tests/spec/r6p_12_scalar_vec.pruv), [C and Rust callers](tests/abi/check_owned_vec.py),
+  [WinX64](tests/abi/winci/c_caller_p12g.c), [nested result](tests/spec/r6p_12_option_vec.pruv),
+  [inout](tests/must_reject/r6p_8_vec_inout.pruv).
 
 ## 6q. For loops (P4)
 ```
@@ -3164,7 +3179,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   builtins that write `P` (`store_be`, `copy_within`, `arr_push` and the like) are `type/recursive_borrow` too. Code:
   Rust emits `for &x in P.iter() { .. }` (with `let x = x as i64;` for `[u8]`/`[u16]` and for a refined array kept in
   a narrow storage layout), with no index or bound check; LLVM
-  emits the counted loop with unchecked element reads. `Vec` loops are Rust only until LLVM has `Vec` (G6).
+  emits the counted loop with unchecked element reads. A loop over `Vec<i64>` or `Vec<bool>` runs on both backends (native LLVM vectors, R-6p-12); other `Vec` loops are Rust only (P4-2 `type/for_iterable` for non-scalar binders).
   Tests: [accept](tests/spec/r6q_2_accept.pruv), [reject](tests/spec/r6q_2_reject.pruv),
   [false contract](tests/spec/r6q_2_reject_contract.pruv), [runtime](tests/runtime/p4_rt_for.pruv),
   [Vec runtime](tests/runtime/p4_rt_for_vec.pruv), [layout and sibling runtime](tests/runtime/p4_rt_for_layout.pruv),
@@ -4606,7 +4621,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `codegen/target_mismatch` | codegen | the object does not match the requested target (Rust compiler) |
 | `codegen/unsupported` | codegen | a native output this build cannot produce (Rust compiler) |
 | `codegen/unsupported_target` | codegen | a target that is not one of the four public targets (Rust compiler) |
-| `codegen/unsupported_type` | codegen | a construct the chosen backend does not implement yet, including an R-6p-8 owned signature on LLVM or raw C |
+| `codegen/unsupported_type` | codegen | a construct the chosen backend does not implement yet, including an R-6p-8 owned signature on LLVM outside R-6p-12, or raw C |
 | `link/exe_entry` | link | `--emit exe` without `fn main() -> ()` |
 | `link/link_failed` | link | the linker failed; the message holds its first error line |
 | `link/linker_missing` | link | the linker could not be started |

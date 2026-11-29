@@ -80,7 +80,7 @@ fn e2_diag(line: i64, col: i64, message: &str) -> String {
 /// Pruv's checked recursive vectors use an inline LLVM vector header.
 pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
     let elem = t.strip_prefix("vec<").or_else(|| t.strip_prefix("vecdeque<"))?.strip_suffix('>')?;
-    ((crate::emit_common::is_user_key(elem) && !elem.contains('<')) || elem == VIEW_ELEM).then_some(elem)
+    ((crate::emit_common::is_user_key(elem) && !elem.contains('<')) || elem == VIEW_ELEM || crate::gtype::key_is_scalar_vec(t)).then_some(elem)
 }
 
 fn native_deque(t: &str) -> bool {
@@ -269,7 +269,7 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
     let declared: BTreeSet<&str> = prog.types.iter().map(|d| d.name()).collect();
     let add = |t: &str, elems: &mut BTreeSet<String>| {
         if let Some(elem) = native_vec_elem(t) {
-            if declared.contains(elem) {
+            if declared.contains(elem) || g6_scalar(elem) {
                 elems.insert(elem.to_string());
             }
         }
@@ -1327,6 +1327,11 @@ pub fn has_ext_sig(f: &Function, tt: &TypeTable) -> bool {
     f.params.iter().any(|p| is_ext_t(tt, &p.ty)) || is_ext_t(tt, &f.ret)
 }
 
+pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
+    std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
+        .any(|t| is_ext_t(tt, t) && !crate::gtype::key_is_scalar_vec(t))
+}
+
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
 pub fn ir_ret(tt: &TypeTable, f: &Function) -> String {
     if is_ext_t(tt, &f.ret) || fixed_key(&f.ret).is_some() {
@@ -1592,6 +1597,7 @@ pub struct Mod {
     pub g6_unbox: BTreeSet<String>,
     /// G6 A3: some function references @pruv_g6_bridge_v1
     pub g6_bridge: bool,
+    pub(crate) track_handoffs: bool,
     /// G9 A3: types whose runtime-contract size / equality helpers are needed
     pub need_size: BTreeSet<String>,
     pub need_eq: BTreeSet<String>,
@@ -1658,6 +1664,7 @@ impl Mod {
             g6_take: false,
             g6_unbox: BTreeSet::new(),
             g6_bridge: false,
+            track_handoffs: false,
             need_size: BTreeSet::new(),
             need_eq: BTreeSet::new(),
             bswap: BTreeSet::new(),
@@ -2139,29 +2146,37 @@ impl<'a> FnGen<'a> {
     }
 
     fn run_fail(&mut self, f: &Fail) -> R<()> {
+        let params = &self.f.params;
+        for p in params.iter().filter(|p| p.take && crate::gtype::key_is_scalar_vec(&p.ty)) {
+            if self.cparams.contains(&p.name) {
+                self.drop_agg_slot(&p.ty, &format!("%p.{}", mangle(&p.name)))?;
+            }
+        }
+        if matches!(f, Fail::VecGet | Fail::RequiresFreed(..))
+            || params.iter().any(|p| p.take && crate::gtype::key_is_scalar_vec(&p.ty))
+        {
+            for region in self.temps.clone().iter().rev() {
+                for value in region.iter().rev() { self.free_val(value)?; }
+            }
+            for i in (0..self.scopes.len()).rev() {
+                self.free_scope(&self.scopes[i].arrays.clone())?;
+            }
+        }
+        if let Fail::VecPush { elem, deque, drop_element, .. } = f {
+            let tag = native_vec_tag(*deque);
+            self.ins(format!("call void @pruv_{tag}drop__{elem}(ptr %v)"))?;
+            if *drop_element {
+                self.ins(format!("call void @pruv_drop__{elem}(ptr %x)"))?;
+            }
+        }
+        // A stop does not return through enclosing entries. Release their live ABI blocks too.
+        if self.m.track_handoffs {
+            self.ins("call void @pruv_handoff_cleanup()".into())?;
+        }
         match f {
             Fail::Cost => self.cost_fail(),
-            Fail::VecPush { elem, deque, drop_element, panic } => {
-                let tag = native_vec_tag(*deque);
-                self.ins(format!("call void @pruv_{tag}drop__{elem}(ptr %v)"))?;
-                if *drop_element {
-                    self.ins(format!("call void @pruv_drop__{elem}(ptr %x)"))?;
-                }
-                self.ins((*panic).to_string())
-            }
-            Fail::VecGet | Fail::RequiresFreed(..) => {
-                for region in self.temps.clone().iter().rev() {
-                    for value in region.iter().rev() {
-                        self.free_val(value)?;
-                    }
-                }
-                for i in (0..self.scopes.len()).rev() {
-                    let owners = self.scopes[i].arrays.clone();
-                    self.free_scope(&owners)?;
-                }
-                if let Fail::RequiresFreed(a, b) = f {
-                    return self.ins(format!("call void @pruv_panic_requires(ptr {}, ptr {})", a, b));
-                }
+            Fail::VecPush { panic, .. } => self.ins((*panic).to_string()),
+            Fail::VecGet => {
                 let requires = if self.m.foreign_requires { "1" } else { "0" };
                 self.m.vec_get_used = true;
                 self.ins(format!("call void @pruv_panic_vec_get_v1(i64 {requires})"))
@@ -2173,7 +2188,7 @@ impl<'a> FnGen<'a> {
             Fail::Utf8(n) => self.ins(format!("call void @pruv_panic_utf8(i64 {})", n)),
             Fail::Substr(p, n, lo, hi) => self.ins(format!("call ptr @pruv_substr(ptr {}, i64 {}, i64 {}, i64 {})", p, n, lo, hi)),
             Fail::Oob(i, n) => self.ins(format!("call void @pruv_panic_oob(i64 {}, i64 {})", i, n)),
-            Fail::Requires(a, b) => self.ins(format!("call void @pruv_panic_requires(ptr {}, ptr {})", a, b)),
+            Fail::Requires(a, b) | Fail::RequiresFreed(a, b) => self.ins(format!("call void @pruv_panic_requires(ptr {}, ptr {})", a, b)),
             Fail::Elem(v, range) => {
                 let s = self.m.string(range);
                 self.ins(format!("call void @pruv_panic_elem(i64 {}, ptr {})", v, s))
@@ -2998,43 +3013,12 @@ impl<'a> FnGen<'a> {
     /// value, write it, and return the old value (an owned result, Rust `std::mem::replace`)
     /// L-gaps 14 (P10-M1): element places of one `Vec<i64>` / `Vec<bool>` shim handle: indexes, then the replace
     /// value, then (unverified) the bounds guards of the Rust `pruv_idx` order, then the shim's `swap` / `replace`.
-    fn vec_elem_mem(&mut self, e: &Call, a: &V, i: &V) -> R<V> {
-        let key = need_ty(&a.ty)?.to_string();
-        let is_bool = key == "vec<bool>";
-        // an unsigned index narrower than 64 bits is zero-extended to i64, as in `index_ptr`
-        let wide = |this: &mut Self, v: &V| -> R<String> {
-            match v.k {
-                Kind::Narrow(w) if w.bits < 64 => this.op(format!("zext {} {} to i64", w.llvm(), v.a)),
-                _ => Ok(v.a.clone()),
-            }
-        };
-        let mut ix = vec![wide(self, i)?];
-        if e.name == "swap" {
-            let Some(Expr::InoutArg(q)) = e.args.get(1) else { return Err("llvmgen: swap expects two element places".into()) };
-            let Expr::Index(qx) = &*q.expr else { return Err("llvmgen: swap expects two element places".into()) };
-            let j = self.ev(&qx.index, false)?;
-            ix.push(wide(self, &j)?);
-        }
-        let x = if e.name == "replace" { Some(self.ev(arg(&e.args, 1)?, false)?) } else { None };
-        if !self.verified {
-            let n = self.g6_call(&crate::foreign_shim::len_sym(&key)?, "i64", &[("ptr".to_string(), a.a.clone())])?;
-            for k in &ix {
-                let ok = self.op(format!("icmp ult i64 {}, {}", k, n))?;
-                self.guard(&ok, Fail::Oob(k.clone(), n.clone()), false)?;
-            }
-        }
-        if let Some(x) = x {
-            let xa = if is_bool { self.op(format!("zext i1 {} to i64", x.a))? } else { x.a };
-            let sym = crate::foreign_shim::vec_elem_mem_sym("vreplace", &key)?;
-            let r = self.g6_call(&sym, "i64", &[("ptr".to_string(), a.a.clone()), ("i64".to_string(), ix[0].clone()), ("i64".to_string(), xa)])?;
-            if is_bool {
-                return Ok(V::new(Kind::I1, self.op(format!("icmp ne i64 {}, 0", r))?));
-            }
-            return Ok(V::new(Kind::I64, r));
-        }
-        let sym = crate::foreign_shim::vec_elem_mem_sym("vswap", &key)?;
-        self.g6_call(&sym, "void", &[("ptr".to_string(), a.a.clone()), ("i64".to_string(), ix[0].clone()), ("i64".to_string(), ix[1].clone())])?;
-        Ok(V::unit())
+    fn scalar_vec_view(&mut self, value: V) -> R<V> {
+        if !value.ty.as_deref().is_some_and(crate::gtype::key_is_scalar_vec) { return Ok(value); }
+        let vec = NativeVec::unpack(self, &value.a, false)?;
+        let mut view = V::with_b(Kind::Arr, vec.data, vec.len);
+        if value.ty.as_deref() == Some("vec<bool>") { view.ty = Some(ARRAY_BOOL.into()); }
+        Ok(view)
     }
 
     fn mem_call(&mut self, e: &Call, owned: bool) -> R<V> {
@@ -3051,9 +3035,7 @@ impl<'a> FnGen<'a> {
             // `pruv_idx` / `pruv_get_*` / `pruv_set_*`), then the raw element moves.
             let a = self.ev(&px.array, false)?;
             let i = self.ev(&px.index, false)?;
-            if a.k == Kind::Coll {
-                return self.vec_elem_mem(e, &a, &i);
-            }
+            let a = self.scalar_vec_view(a)?;
             if e.name == "swap" {
                 let Expr::Index(qx) = place(1)? else { return Err("llvmgen: swap expects two element places".into()) };
                 let j = self.ev(&qx.index, false)?;
@@ -5994,6 +5976,7 @@ impl<'a> FnGen<'a> {
             }
             Expr::Index(x) => {
                 let a = self.ev(&x.array, false)?;
+                let a = self.scalar_vec_view(a)?;
                 let i = self.ev(&x.index, false)?;
                 let g = self.index_ptr(&a, &i)?;
                 if a.ty.as_deref() == Some(ARRAY_BOOL) {
@@ -7036,8 +7019,8 @@ impl<'a> FnGen<'a> {
     }
 
     fn native_vec_call(&mut self, e: &Call, elem: &str, owned: bool) -> R<V> {
-        if elem == VIEW_ELEM {
-            if let Some(v) = self.view_list_call(e, owned)? {
+        if elem == VIEW_ELEM || (g6_scalar(elem) && matches!(e.name.as_str(), "vec_clear" | "vec_reserve")) {
+            if let Some(v) = self.view_list_call(e, elem, owned)? {
                 return Ok(v);
             }
         }
@@ -7053,7 +7036,13 @@ impl<'a> FnGen<'a> {
                 self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(v.clone());
                 let x = self.ev(arg(&e.args, 1)?, true)?;
                 self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.remove(pending);
-                let xp = self.spill(&x)?;
+                let xp = if g6_scalar(elem) {
+                    let ty = if elem == "bool" { "i8" } else { "i64" };
+                    let val = if elem == "bool" { self.op(format!("zext i1 {} to i8", x.a))? } else { x.a };
+                    let slot = self.g6_out(ty);
+                    self.ins(format!("store {ty} {val}, ptr {slot}"))?;
+                    slot
+                } else { self.spill(&x)? };
                 let vp = self.spill(&v)?;
                 let ty = need_ty(&e.ty)?;
                 self.m.vec_elems.insert((elem.to_string(), deque));
@@ -7076,8 +7065,13 @@ impl<'a> FnGen<'a> {
                     let ok = self.op(format!("icmp ult i64 {}, {}", i.a, vec.len))?;
                     self.guard(&ok, Fail::VecGet, false)?;
                 }
-                let lt = lty(elem);
+                let lt = if elem == "bool" { "i8".into() } else { lty(elem) };
                 let p = vec.slot(self, &lt, &i.a)?;
+                if g6_scalar(elem) {
+                    let value = self.op(format!("load {lt}, ptr {p}"))?;
+                    return if elem == "bool" { Ok(V::new(Kind::I1, self.op(format!("icmp ne i8 {value}, 0"))?)) }
+                        else { Ok(V::new(Kind::I64, value)) };
+                }
                 let value = self.op(format!("load {lt}, ptr {p}"))?;
                 Ok(V::agg_p(value, elem, p))
             }
@@ -7088,7 +7082,7 @@ impl<'a> FnGen<'a> {
     /// R-6g9-10: the calls of a view list (`vec<str>`) that differ from a vector of owned elements. An element is a
     /// borrowed `{ ptr, len, 0 }` view (cap 0: it owns nothing, the list's drop frees only its buffer), `vec_get`
     /// gives the view back, `vec_clear` sets the length to 0 and `vec_reserve` grows the buffer once.
-    fn view_list_call(&mut self, e: &Call, owned: bool) -> R<Option<V>> {
+    fn view_list_call(&mut self, e: &Call, elem: &str, owned: bool) -> R<Option<V>> {
         let place = |e: &Call| -> R<Expr> {
             match arg(&e.args, 0)? {
                 Expr::InoutArg(p) => Ok((*p.expr).clone()),
@@ -7170,10 +7164,10 @@ impl<'a> FnGen<'a> {
             "vec_reserve" => {
                 let n = self.ev(arg(&e.args, 1)?, false)?;
                 let p = self.inout_place_ptr(&place(e)?)?;
-                self.m.vec_elems.insert((VIEW_ELEM.to_string(), false));
+                self.m.vec_elems.insert((elem.to_string(), false));
                 // the G6 shim's vec_reserve bound (the byte count below never wraps). LG12-RS (L-gaps 13): checked
                 // exactly when unverified, like the other LG7-B4 operations; verified code proves it
-                if !self.verified {
+                if !self.verified || (g6_scalar(elem) && self.m.vec_get_checked) {
                     let in_range = self.op(format!("icmp ule i64 {}, {}", n.a, 1u64 << 40))?;
                     let msg_fn = self.m.string("vec_reserve");
                     let msg_ex = self.m.string("0 <= n && n <= 2^40");
@@ -7191,9 +7185,17 @@ impl<'a> FnGen<'a> {
                 self.place(&grow);
                 // len + n <= 2^40 + n stays far below 2^63 / 24 under the reserve contract
                 let want = self.op(format!("add i64 {len}, {}", n.a))?;
-                let old = self.op(format!("mul i64 {cap}, 24"))?;
-                let bytes = self.op(format!("mul i64 {want}, 24"))?;
-                let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 8)"))?;
+                let (size, align) = match elem { "bool" => (1, 1), "i64" => (8, 8), _ => (24, 8) };
+                let want = if g6_scalar(elem) {
+                    let exceeds = self.op(format!("icmp ugt i64 {want}, {}", 1u64 << 40))?;
+                    self.op(format!("select i1 {exceeds}, i64 {}, i64 {want}", 1u64 << 40))?
+                } else { want };
+                let old = self.op(format!("mul i64 {cap}, {size}"))?;
+                let bytes = self.op(format!("mul i64 {want}, {size}"))?;
+                let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?;
+                if self.m.track_handoffs && g6_scalar(elem) {
+                    self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {bytes})"))?;
+                }
                 let a = self.op(format!("insertvalue {ARR} {value}, ptr {fresh}, 0"))?;
                 let b = self.op(format!("insertvalue {ARR} {a}, i64 {want}, 2"))?;
                 self.ins(format!("store {ARR} {b}, ptr {p}"))?;
@@ -7561,6 +7563,13 @@ impl<'a> FnGen<'a> {
             args.extend(self.g6_arg(&v)?);
         }
         let sym = crate::foreign_shim::adapter_sym(&f.name);
+        if crate::gtype::key_is_scalar_vec(&f.ret) {
+            let p = self.new_out(&f.ret);
+            args.push(("ptr".into(), p.clone()));
+            self.g6_call(&sym, "void", &args)?;
+            let header = self.op(format!("load {ARR}, ptr {p}"))?;
+            return self.fresh(V::agg_p(header, &f.ret, p), owned);
+        }
         if is_collection(&f.ret) {
             // G6b: a fresh boxed result; a temporary unless the caller takes it
             let r = self.g6_call(&sym, "ptr", &args)?;
@@ -7665,13 +7674,14 @@ impl<'a> FnGen<'a> {
                 let ty = need_ty(&x.ty)?.to_string();
                 self.spill(&V::agg(format!("%p.{}", n), &ty))
             }
-            Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(native_deque) => {
+            Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|ty| native_deque(ty) || crate::gtype::key_is_scalar_vec(ty)) => {
                 let ty = need_ty(expr_ty(&x.array))?;
                 let elem = native_vec_elem(ty).ok_or_else(|| IDX_ERR.to_string())?;
                 let ptr = self.cx(&x.array)?;
-                let header = native_vec_header(true);
+                let deque = native_deque(ty);
+                let header = native_vec_header(deque);
                 let value = self.op(format!("load {header}, ptr {ptr}"))?;
-                let vec = NativeVec::unpack(self, &value, true)?;
+                let vec = NativeVec::unpack(self, &value, deque)?;
                 let index = self.cev(&x.index)?;
                 let len = self.op(format!("zext i64 {} to i128", vec.len))?;
                 let ok = self.op(format!("icmp ult i128 {}, {len}", index.a))?;
@@ -8753,7 +8763,7 @@ impl<'a> FnGen<'a> {
             if let Some(sorted_arr) = crate::emit_common::match_sorted_requires(e) {
                 // G2 B2: if the matched array is a str, skip the fast path and take the general path
                 let is_str = self.cenv.get(&sorted_arr).map_or(false, |v| is_strv(&v.ty));
-                if !is_str {
+                if !is_str && !self.cenv.get(&sorted_arr).and_then(|v| v.ty.as_deref()).is_some_and(crate::gtype::key_is_scalar_vec) {
                     let q = self.nq;
                     self.nq += 1;
                     return self.csorted(&sorted_arr, q);
@@ -9379,7 +9389,7 @@ impl NativeVec {
 }
 
 fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Option<u64>) -> R<Vec<String>> {
-    let tl = lty(elem);
+    let tl = if elem == "bool" { "i8".into() } else { lty(elem) };
     let header = native_vec_header(deque);
     let tag = native_vec_tag(deque);
     let extended = is_ext_t(tt, elem);
@@ -9407,6 +9417,9 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         g.place(&free);
         let (size, align) = g9_node_layout(&mut g, &tl)?;
         let bytes = g.op(format!("mul i64 {cap}, {size}"))?;
+        if g.m.track_handoffs && g6_scalar(elem) {
+            g.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr null, i64 0)"))?;
+        }
         g.ins(format!("call void @pruv_node_free_v1(ptr {data}, i64 {bytes}, i64 {align})"))?;
         g.br(&done)?;
         g.place(&done);
@@ -9478,7 +9491,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let fail = |panic, drop_element| Fail::VecPush { elem: elem.to_string(), deque, drop_element, panic };
         const BUDGET_PANIC: &str = "call void @pruv_panic_vec_push_v1(i64 1)";
         // 4.4o-VP / LG7-B4: a view list's push guard is emitted only when unverified (the verifier proves it)
-        if g.m.foreign_requires && (elem != VIEW_ELEM || !g.m.verified) {
+        if g6_scalar(elem) || (g.m.foreign_requires && (elem != VIEW_ELEM || !g.m.verified)) {
             let bounded = g.op(format!("icmp ult i64 {len}, {}", 1u64 << 40))?;
             g.guard(&bounded, fail("call void @pruv_panic_vec_push_v1(i64 0)", extended), false)?;
         }
@@ -9498,6 +9511,10 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         g.place(&grow);
         let empty = g.op(format!("icmp eq i64 {cap}, 0"))?;
         let double = g.op(format!("mul i64 {cap}, 2"))?;
+        let double = if g6_scalar(elem) {
+            let exceeds = g.op(format!("icmp ugt i64 {double}, {}", 1u64 << 40))?;
+            g.op(format!("select i1 {exceeds}, i64 {}, i64 {double}", 1u64 << 40))?
+        } else { double };
         let ncap = g.op(format!("select i1 {empty}, i64 4, i64 {double}"))?;
         let (size, align) = g9_node_layout(&mut g, &tl)?;
         let prod = g.op(format!("call {{ i64, i1 }} @llvm.umul.with.overflow.i64(i64 {ncap}, i64 {size})"))?;
@@ -9527,6 +9544,9 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         } else {
             g.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?
         };
+        if g.m.track_handoffs && g6_scalar(elem) {
+            g.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"))?;
+        }
         let grown = g.cur.clone();
         g.ins(format!("store ptr {dst}, ptr %v"))?;
         let cp = g9_gep(&mut g, header, "%v", 2)?;
@@ -9577,6 +9597,7 @@ fn g9_walks(t: &str) -> bool {
 /// budget pointer the size helper charges.
 fn g9_weight(g: &mut FnGen, t: &str, p: &str, bud: &str) -> R<Option<String>> {
     if let Some(elem) = native_vec_elem(t) {
+        if g6_scalar(elem) { return Ok(None); }
         g.m.need_size.insert(elem.to_string());
         let deque = native_deque(t);
         let header = native_vec_header(deque);
@@ -9839,7 +9860,7 @@ fn g9_eq_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
 /// payload type of Option / Result (arrays, str and scalars contribute nothing)
 fn g9_nominals_in(t: &str) -> Vec<String> {
     if let Some(elem) = native_vec_elem(t) {
-        return vec![elem.to_string()];
+        return if g6_scalar(elem) { Vec::new() } else { vec![elem.to_string()] };
     }
     if is_gopt(t) {
         let mut names = g9_nominals_in(g_arg(t));
@@ -9983,8 +10004,9 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
     let elem = native_vec_elem(ty)?;
     match c.name.as_str() {
         "vec_new" | "vec_push" | "vec_get" => Some(elem),
-        "vec_at_mut" if elem != VIEW_ELEM => Some(elem),
-        "vec_clear" if native_deque(ty) || elem == VIEW_ELEM => Some(elem),
+        "vec_at_mut" if elem != VIEW_ELEM && !g6_scalar(elem) => Some(elem),
+        "vec_reserve" if g6_scalar(elem) => Some(elem),
+        "vec_clear" if native_deque(ty) || elem == VIEW_ELEM || g6_scalar(elem) => Some(elem),
         "vec_pop_front" if native_deque(ty) => Some(elem),
         "vec_reserve" | "vec_pop" | "vec_join" if elem == VIEW_ELEM => Some(elem),
         _ => None,
@@ -10144,7 +10166,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
     f.foreign.is_none()
         && !crate::emit_common::is_spec_fn(&f.name)
         && !is_coll_fn(f)
-        && !has_ext_sig(f, tt)
+        && !host_unsupported_ext(f, tt)
         && !has_take_array(f)
         && !f.borrowed_result // A borrowed result never crosses the host boundary
         && (host || (!explicit && !crate::emit_common::has_llvm_unsupported_int_sig(f, tt)))
@@ -10588,6 +10610,9 @@ fn gen_llvm_body(
         Some(x) => x.fns.iter().map(|mk| mk.host_entry).collect(),
         None => Vec::new(),
     };
+    m.track_handoffs = prog.functions.iter().enumerate().any(|(i, f)|
+        f.params.iter().any(|p| p.take && crate::gtype::key_is_scalar_vec(&p.ty))
+            && is_host_abi_fn(f, &tt, explicit, hosts.get(i).copied().unwrap_or(false)));
     if let Some(x) = &prog.explicit {
         for (f, mk) in prog.functions.iter().zip(x.fns.iter()) {
             m.fn_disp.entry(f.name.clone()).or_insert_with(|| mk.disp.clone());
@@ -10629,7 +10654,7 @@ fn gen_llvm_body(
         }
         // G6 A3: collection-bearing functions are internal (no ABI wrapper, no binding); G9 A3: so are functions with
         // an extended type in their signature
-        let coll = is_coll_fn(f) || is_internal_fn(f, &tt);
+        let coll = (is_coll_fn(f) || is_internal_fn(f, &tt)) && !is_host_abi_fn(f, &tt, false, false);
         let mut g = FnGen::new(&mut m, &tt, &funcs, f, verified);
         g.body()?;
         let params = ir_params(f, &tt, &g.m.resize_params);
@@ -10703,6 +10728,9 @@ fn gen_llvm_body(
             g6decls.push('\n');
         }
     }
+    if m.track_handoffs {
+        chunks.insert(0, include_str!("owned_handoff.ll").into());
+    }
     let alloc_narrow = narrowed || m.alloc_narrow;
     let memmove = chunks.iter().any(|chunk| chunk.contains("call void @llvm.memmove.p0.p0.i64("));
     let mut ir = format!(
@@ -10729,11 +10757,11 @@ fn gen_llvm_body(
             ""
         },
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
-        if uses_array_type(prog, "array_bool") { DECLS_BOOL } else { "" },
+        if uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
-        if m.uses_repr { DECLS_REPR } else { "" }, // G3
+        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().any(|f| f.params.iter().any(|p| crate::gtype::key_is_scalar_vec(&p.ty))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",
-            if !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
+            if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
             if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),
         // P2 batch 4: llvm.bswap declarations of the widths used, ascending
         m.bswap.iter().map(|w| format!("declare i{w} @llvm.bswap.i{w}(i{w})\n", w = w)).collect::<String>(),
@@ -10760,7 +10788,7 @@ fn gen_llvm_body(
     if m.vec_get_used {
         ir.push_str("declare void @pruv_panic_vec_get_v1(i64) noreturn cold nounwind\n");
     }
-    if !m.vec_elems.is_empty() && m.foreign_requires {
+    if !m.vec_elems.is_empty() && (m.foreign_requires || m.vec_elems.iter().any(|(elem, _)| g6_scalar(elem))) {
         ir.push_str("declare void @pruv_panic_vec_push_v1(i64) noreturn cold nounwind\n");
     }
     if m.uses_utf8_valid {

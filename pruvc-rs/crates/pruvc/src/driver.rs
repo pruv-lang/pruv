@@ -166,7 +166,7 @@ fn foreign_target_error(prog: &Program, g4: Option<&pruv_core::modules::G4>) -> 
     if let Some(e) = pruv_core::bindings::owned_collection_abi_error(prog, g4) {
         return Some(e);
     }
-    if pruv_core::foreign::first_g6_use(prog).is_none() && !pruv_core::foreign::uses_files(prog) {
+    if (pruv_core::foreign::first_g6_use(prog).is_none() || pruv_core::foreign_shim::scalar_vec_only(prog)) && !pruv_core::foreign::uses_files(prog) {
         return None;
     }
     Some(PruvError::new(
