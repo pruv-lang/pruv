@@ -1,0 +1,6 @@
+// spec: R-6p-16 accept
+pub enum Event { Empty, Text(s: String) }
+pub fn read(e: Event) -> i64 {
+    match e { Event::Empty => { return 0; } Event::Text(s) => { return len(s); } }
+}
+pub fn make() -> Event ! alloc { return Event::Text(string_from("ok")); }

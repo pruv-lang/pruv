@@ -1,0 +1,36 @@
+pub struct Item { flag: bool, title: String, code: u16 }
+pub enum Packet {
+    Empty, Text(s: String), Bytes(b: [u8]), Numbers(v: Vec<i64>),
+    Flags(v: Vec<bool>), Items(rows: Vec<Item>), Record(row: Item), Scalar(n: i64, flag: bool)
+}
+pub fn read(p: Packet) -> i64 {
+    match p {
+        Packet::Empty => { return 0; }
+        Packet::Text(s) => { return len(s); }
+        Packet::Bytes(b) => { return len(b); }
+        Packet::Numbers(v) => { return len(v); }
+        Packet::Flags(v) => { return len(v); }
+        Packet::Items(rows) => { return len(rows); }
+        Packet::Record(row) => { return len(row.title); }
+        Packet::Scalar(n, flag) => { if flag { return n; } return 0; }
+    }
+}
+pub fn overlap(inout b: [u8], p: Packet) -> i64 { return read(p); }
+pub fn make(k: i64) -> Packet ! alloc {
+    if k == 1 { return Packet::Text(string_from("ok")); }
+    if k == 2 {
+        let b: [u8] = alloc(2, 71);
+        return Packet::Bytes(move b);
+    }
+    if k == 3 { return Packet::Numbers(vec_push::<i64>(vec_new::<i64>(), 23)); }
+    if k == 4 { return Packet::Flags(vec_push::<bool>(vec_new::<bool>(), true)); }
+    if k == 5 {
+        let item: Item = Item { flag: true, title: string_from("row"), code: 511 };
+        return Packet::Items(vec_push::<Item>(vec_new::<Item>(), move item));
+    }
+    if k == 6 { return Packet::Record(Item { flag: false, title: string_from("item"), code: 513 }); }
+    if k == 7 { return Packet::Scalar(37, true); }
+    return Packet::Empty;
+}
+pub fn discard(take p: Packet) -> i64 { return read(p); }
+pub fn keep(take p: Packet, ok: bool) -> Packet requires ok { return move p; }

@@ -6880,8 +6880,9 @@ fn gen_rust_concrete_core(
             return Err(GenError::Diag(e));
         }
         if let Some(explicit) = &prog.explicit {
+            let tt = crate::emit_common::make_type_table(prog);
             for (f, mark) in prog.functions.iter().zip(&explicit.fns).filter(|(_, m)| m.host_entry) {
-                if key_is_collection(&f.ret) || f.params.iter().any(|p| key_is_collection(&p.ty)
+                if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || key_is_collection(&f.ret) || f.params.iter().any(|p| key_is_collection(&p.ty)
                     || prog.g9.as_ref().is_some_and(|g| g.extended.contains(&p.ty))) {
                     return Err(GenError::Diag(PruvError::new(
                         "codegen", f.line, f.col, "unsupported_type",
