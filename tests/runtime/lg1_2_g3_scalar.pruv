@@ -1,0 +1,18 @@
+trusted rust struct Pt { x: i64, ok: bool } = "::lg1_2_host::Pt";
+
+struct Holder { p: Pt, n: i64 }
+
+trusted rust fn pt_sum(p: Pt) -> i64
+  requires p.x >= 0 && p.x < 100
+  ensures result == p.x + 1 || result == p.x
+  = "::lg1_2_host::pt_sum";
+
+pub fn run(e: i64) -> i64
+  requires 0 <= e && e < 10
+{
+  let p: Pt = Pt { x: e, ok: true };
+  let a: i64 = pt_sum(p);
+  let h: Holder = Holder { p: move p, n: 3 };
+  let b: i64 = pt_sum(h.p);
+  return a * 10 + b + h.n;
+}

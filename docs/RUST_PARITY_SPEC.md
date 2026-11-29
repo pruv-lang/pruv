@@ -296,9 +296,10 @@ Bundle LG1 (cap 2 hours) for REQ-PORT-2.
 - G2 `String` place as a trusted `str` argument: done (R-6d-3), both backends, no copy.
 - MI `m.insert(k, v)` in place for `P = map_insert::<K, V>(move P, k, v)`: done (R-6e-26), Rust only (LLVM lowering
   unchanged); checked builds keep the length precondition inline, `--foreign-checks all` keeps the catalog helper.
-- G3 record `&T` argument of a trusted fn: design only, docs/P12_HOST_SPEC.md "LG1 host gaps" (host-declared record
-  recommended); `type/foreign_signature` kept.
-- G1 literal-only `str` result as `&'static str`: design only, same section.
+- G3 record `&T` argument of a trusted fn: done in LG1-2 (R-6d-4, `trusted rust struct`), Rust only; LLVM
+  `codegen/unsupported_type`.
+- G1 literal-only `str` result as `&'static str`: narrow step done in LG1-2 (R-6g9-19, borrow-only `let`), Rust
+  only; LLVM rejects (`codegen/unsupported_type`). Same section.
 - G4 callback argument of a trusted fn (P13). The hand importer passes
   `verify: &mut dyn FnMut(&mut Self, &str) -> Result<(), ImportError>` (bench/l3/req/hand/req.rs:388). Design: a
   trusted parameter `verify: fn(inout S, str) -> Result<(), E>` naming a Pruv fn (no captures, so no closure
@@ -307,11 +308,17 @@ Bundle LG1 (cap 2 hours) for REQ-PORT-2.
   must hold for any argument the host may pass, so the callback's `requires` must be `true` or a predicate the
   trusted fn's `requires` names). Mutable captures wait for P13. Not in LG1.
 
-LG1-2 (left): G3 and G1 implementation; G4 after P13; HashSet on LLVM; MI on LLVM (native map insert in place);
-`HashSet` iteration and sets in trusted signatures; must_reject tests for a moved String binding or field passed
-as a trusted `str`, and for set iteration, nesting, sets as map values and sets in trusted signatures; LLVM
-`inout` String parameter or field as a trusted `str` argument (now an internal compile error, not a wrong
-result); an MI accept test for a path whose boxed field is a prefix; deeper G2 contract tests; G3 note on host
-trait impls (field-wise copy and compare, destructuring assert). Audit fixes in LG1: LLVM unboxed-String-result
-`let` passes `{data, len}` for a String argument (was one `i64`); MI falls back to the helper when any field on
-the path is boxed; contract `set_contains` with a String key borrows `.as_str()`.
+LG1-2 (done): G3 host records (R-6d-4, Rust); G1 narrow step (R-6g9-19, Rust); B5 LLVM `inout` String parameter or field as a trusted `str`
+argument does not reproduce at e8ef4ea4 (fixed with the LG1 A1 String-argument audit fix), now covered by a
+both-backend runtime test; must_reject tests for a moved String binding or field passed as a trusted `str` (B4) and
+for set iteration, nesting, sets as map values and sets in trusted signatures (B8); MI accept test for a path with a
+boxed field (helper kept); deeper G2 contract tests (runtime both backends, two must_reject). Audit fixes in LG1:
+LLVM unboxed-String-result `let` passes `{data, len}` for a String argument (was one `i64`); MI falls back to the
+helper when any field on the path is boxed; contract `set_contains` with a String key borrows `.as_str()`.
+
+LG1-3 (left): G1 owning-use split (static call results in fields, returns, collections) and G1 on LLVM; G4 after P13; HashSet on
+LLVM (P17b: the LLVM map lowering has no `String` keys; a set of `i64` could reuse the `i64`-key map, `String` keys wait for
+String-key maps on LLVM); MI on LLVM as a native in-place insert (P17c: today the handle helper already updates in
+place, so this is a code-size item, not a copy); host records on LLVM (needs a layout ABI with the Rust type);
+`HashSet` iteration and sets in trusted signatures. A B5 test with two `str` arguments from mixed `inout` fields (catches a swapped
+{data, len} order; audit B repro passed on both backends).

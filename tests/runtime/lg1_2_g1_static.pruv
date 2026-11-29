@@ -1,0 +1,14 @@
+// LG1-2 G1 runtime (R-6g9-19): a literal-only str fn returns &'static str with no alloc; its result is lent
+fn name(e: i64) -> str
+  requires 0 <= e
+  ensures len(result) >= 4 && len(result) <= 5
+{
+  if e == 0 { return "zero"; }
+  return "other";
+}
+fn width(s: str) -> i64 requires len(s) < 100 ensures result == len(s) { return len(s); }
+pub fn run(e: i64) -> i64 requires 0 <= e && e < 10 {
+  let s: str = name(e);
+  let w: i64 = width(s);
+  return len(s) * 10 + w;
+}

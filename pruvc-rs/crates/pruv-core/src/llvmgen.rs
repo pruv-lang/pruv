@@ -10326,6 +10326,20 @@ fn g6_type_ok(t: &str, vec_elems: &BTreeSet<String>) -> bool {
 /// functions in order, the signature before the body, inside a body the earliest position.
 pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     use crate::foreign_shim::{walk_stmts, Node};
+    let backend = |line, col, what: &str| Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
+        format!("{what} needs the Rust backend"), "use the Rust backend"));
+    // R-6d-4: the layout of a host Rust struct is owned by rustc
+    for d in &prog.types {
+        if let crate::ast::TypeDecl::Struct(s) = d {
+            if s.host.is_some() {
+                return backend(s.line, s.col, "a trusted rust struct (R-6d-4)");
+            }
+        }
+    }
+    // R-6g9-19: the caller does not free a static text result
+    if let Some(f) = prog.functions.iter().find(|f| crate::codegen::static_str_fn(f)) {
+        return backend(f.line, f.col, "a static text result (R-6g9-19)");
+    }
     crate::foreign::first_g6_use(prog)?;
     let vec_elems = recursive_vec_elements(prog);
     let err = |line: i64, col: i64| {

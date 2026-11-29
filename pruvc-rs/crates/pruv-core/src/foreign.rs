@@ -762,7 +762,9 @@ fn path_ok(path: &str) -> bool {
 }
 
 /// signature (foreign_signature), then path (foreign_path) of a trusted rust fn
-pub fn check_foreign_decl(f: &Function, externs: &[String]) -> Res<()> {
+/// hosts: the names of the program's `trusted rust struct` records (R-6d-4); a parameter of such a type is passed
+/// as `&T` (or by value with `take`).
+pub fn check_foreign_decl(f: &Function, externs: &[String], hosts: &std::collections::HashSet<String>) -> Res<()> {
     let (fl, fc) = (f.line, f.col);
     if !f.tparams.is_empty() {
         return Err(err(
@@ -795,7 +797,8 @@ pub fn check_foreign_decl(f: &Function, externs: &[String]) -> Res<()> {
                 "remove `inout`; a foreign function only reads its arguments",
             ));
         }
-        if prm.take {
+        let host = pt.owner.is_none() && pt.args.is_empty() && hosts.contains(&pt.name);
+        if prm.take && !host {
             return Err(err(
                 fl,
                 fc,
@@ -803,6 +806,15 @@ pub fn check_foreign_decl(f: &Function, externs: &[String]) -> Res<()> {
                 format!("take parameter {} is not allowed on a trusted rust fn", prm.name),
                 "remove `take`; a foreign function only reads its arguments",
             ));
+        }
+        if host {
+            // R-6d-4: a host record, `&T` or (take) `T`; a taken record is gone after the call, so no ensures reads it
+            if prm.take && f.ensures.iter().any(|e| mentions(e, &prm.name)) {
+                return Err(err(fl, fc, "foreign_signature",
+                    format!("ensures of a trusted rust fn reads take parameter {}", prm.name),
+                    "state the fact in the requires, or lend the record (drop `take`)"));
+            }
+            continue;
         }
         if pt.contains_collection() {
             return Err(err(
@@ -836,8 +848,45 @@ pub fn check_foreign_decl(f: &Function, externs: &[String]) -> Res<()> {
         Some(i) => i,
         None => return Ok(()),
     };
-    let (al, ac) = (info.line, info.col);
-    let path = info.path.as_str();
+    check_rust_path(&info.path, info.line, info.col, externs)
+}
+
+/// the expression reads variable `name`
+fn mentions(e: &Expr, name: &str) -> bool {
+    if let Expr::Var(v) = e {
+        if v.name == name {
+            return true;
+        }
+    }
+    expr_kids(e).iter().any(|k| mentions(k, name))
+}
+
+/// R-6d-4 (LG1-2 G3): a `trusted rust struct` has no type parameters or invariants, fields of host-mirrored types
+/// only (integers, bool, String, Vec<i64>), and a Rust path like a trusted rust fn.
+pub fn check_host_struct(s: &StructDecl, externs: &[String]) -> Res<()> {
+    let (sl, sc) = (s.line, s.col);
+    if !s.tparams.is_empty() || !s.invariants.is_empty() {
+        return Err(err(sl, sc, "foreign_signature",
+            format!("trusted rust struct {} cannot have type parameters or invariants", s.name),
+            "declare a concrete record; state facts in the ensures of the trusted rust fns that read it"));
+    }
+    for fd in &s.fields {
+        let g = GType::from_key(&fd.ty);
+        // field keys are still in source spelling here (`String`, `Vec<i64>`) or already normalized
+        let k: String = g.to_key().chars().filter(|c| !c.is_whitespace()).collect();
+        // R-6d-4: exactly the listed field types (no tuples, no usize/isize)
+        let ok = g.owner.is_none() && matches!(k.as_str(), "bool" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
+            | "string" | "String" | "vec<i64>" | "Vec<i64>");
+        if fd.borrowed || !ok {
+            return Err(err(fd.line, fd.col, "foreign_signature",
+                format!("field {} of type {} is not allowed in a trusted rust struct", fd.name, format_type(&GType::from_key(&fd.ty))),
+                "use bool, a signed or unsigned integer (i8..i64, u8..u64), String or Vec<i64>"));
+        }
+    }
+    check_rust_path(s.host.as_deref().unwrap_or(""), sl, sc, externs)
+}
+
+fn check_rust_path(path: &str, al: i64, ac: i64, externs: &[String]) -> Res<()> {
     if !path_ok(path) {
         return Err(err(
             al,

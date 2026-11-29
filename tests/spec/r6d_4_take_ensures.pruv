@@ -1,0 +1,4 @@
+// spec: R-6d-4 reject
+trusted rust struct Seed { engine: i64, model: String, turns: Vec<i64>, ok: bool } = "::host::Seed";
+trusted rust fn store(take s: Seed) -> i64 ensures result == s.engine = "::host::store";
+pub fn f() -> i64 { return 0; }

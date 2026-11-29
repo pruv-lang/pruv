@@ -1,0 +1,5 @@
+// LG1-2 B8: a HashSet is not a Vec element
+fn f(v: Vec<HashSet<i64>>) -> i64
+{
+  return len(v);
+}

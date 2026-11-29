@@ -1,0 +1,11 @@
+// spec: R-6d-4 accept
+trusted rust struct Seed { engine: i64, model: String, turns: Vec<i64>, ok: bool } = "::host::Seed";
+trusted rust fn weigh(s: Seed) -> i64 requires s.engine >= 0 && s.engine < 100 ensures result >= s.engine = "::host::weigh";
+trusted rust fn store(take s: Seed) -> i64 ensures result >= 0 && result < 10 = "::host::store";
+pub fn run(e: i64) -> i64 ! alloc requires 0 <= e && e < 10 {
+  let s: Seed = Seed { engine: e, model: string_new(), turns: vec_new::<i64>(), ok: true };
+  let w: i64 = weigh(s);
+  assert w >= e;
+  let n: i64 = store(move s);
+  return n;
+}

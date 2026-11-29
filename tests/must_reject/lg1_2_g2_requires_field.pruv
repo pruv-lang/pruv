@@ -1,0 +1,12 @@
+// LG1-2 G2: a trusted requires on the lent String field must be proved at the call
+struct Item { title: String, n: i64 }
+
+trusted rust fn blen(s: str) -> i64
+  requires len(s) < 1000
+  ensures result == len(s)
+  = "::std::primitive::str::len";
+
+fn f(item: Item) -> i64
+{
+  return blen(item.title);
+}
