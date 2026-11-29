@@ -305,14 +305,10 @@ fn join_text(doc: crate::json::JsonDocument, c: i64, inout prompt: [u8]) -> bool
 }
 
 // hand Action::User: the joined prompt starts a turn when it is not blank, with iso(timestamp).
-fn user_entry(doc: crate::json::JsonDocument, inout st: [i64], inout sl: [i64], inout bk: crate::turns::Store, inout prompt: [u8]) -> bool ! alloc
-  requires len(st) == 4 && len(sl) == 1600 && len(bk.off) == 200 && len(bk.stamp) == 9600 && 0 <= bk.end && bk.end <= len(bk.data) && 0 <= st[0] && st[0] <= 4294967295 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1)
-  requires forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  requires forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+fn user_entry(doc: crate::json::JsonDocument, inout collector: crate::turns::Collector, inout prompt: [u8]) -> bool ! alloc
+  requires crate::turns::ok(collector) && collector.begun <= 4294967295
   requires utf8_valid(prompt)
-  ensures len(st) == 4 && len(sl) == 1600 && len(bk.off) == 200 && len(bk.stamp) == 9600 && 0 <= bk.end && bk.end <= len(bk.data) && old(st)[0] <= st[0] && st[0] <= old(st)[0] + 1 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1)
-  ensures forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  ensures forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+  ensures crate::turns::ok(collector) && old(collector).begun <= collector.begun && collector.begun <= old(collector).begun + 1
   ensures utf8_valid(prompt)
 {
   prompt = truncate(prompt, 0);
@@ -327,22 +323,18 @@ fn user_entry(doc: crate::json::JsonDocument, inout st: [i64], inout sl: [i64], 
   if created.status < 0 { return false; }
   let mut cn: i64 = 0;
   if created.status == 0 { cn = 24; }
-  crate::turns::begin2(inout st, inout sl, inout bk, subview(prompt, 0, len(prompt)), subview(created.text, 0, cn));
+  crate::turns::begin(inout collector, subview(prompt, 0, len(prompt)), subview(created.text, 0, cn));
   return true;
 }
 
 // hand Action::Assistant, attached turn: for each visible part, answer(text, at) or a functionCall tool.
-fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: str, inout st: [i64], inout sl: [i64], inout bk: crate::turns::Store, inout piece: [u8]) -> bool ! alloc
+fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: str, inout collector: crate::turns::Collector, inout piece: [u8]) -> bool ! alloc
   requires 0 <= c && c < len(doc.tape) / 6
   requires len(at) == 0 || len(at) == 24
-  requires len(st) == 4 && len(sl) == 1600 && len(bk.off) == 200 && len(bk.stamp) == 9600 && 0 <= bk.end && bk.end <= len(bk.data) && 0 <= st[0] && st[0] <= 4294967295 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1)
-  requires forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  requires forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+  requires crate::turns::ok(collector) && collector.begun <= 4294967295
   requires utf8_valid(piece)
-  ensures len(st) == 4 && len(sl) == 1600 && len(bk.off) == 200 && len(bk.stamp) == 9600 && 0 <= bk.end && bk.end <= len(bk.data)
-  ensures st[0] == old(st)[0] && st[1] == old(st)[1] && st[2] == old(st)[2] && st[3] == old(st)[3]
-  ensures forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  ensures forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+  ensures crate::turns::ok(collector)
+  ensures collector.begun == old(collector).begun
   ensures utf8_valid(piece)
 {
   if len(doc.tape) > 6291456 { return false; }
@@ -352,10 +344,8 @@ fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: str, inout st: [i64]
   while j < stop
     invariant 0 <= c && c < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= 6291456
     invariant utf8_valid(piece)
-    invariant len(st) == 4 && len(sl) == 1600 && len(bk.off) == 200 && len(bk.stamp) == 9600 && 0 <= bk.end && bk.end <= len(bk.data)
-    invariant st[0] == old(st)[0] && st[1] == old(st)[1] && st[2] == old(st)[2] && st[3] == old(st)[3]
-    invariant forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-    invariant forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+    invariant crate::turns::ok(collector)
+    invariant collector.begun == old(collector).begun
     decreases stop - j
   {
     let next: i64 = doc.tape[6 * j + 3];
@@ -372,11 +362,11 @@ fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: str, inout st: [i64]
         piece = truncate(piece, 0);
         crate::jstr::decode_append(inout piece, doc.source, s.start, s.end, false);
         if len(piece) > 100000000 { return false; }
-        crate::turns::answer2(inout st, inout sl, inout bk, subview(piece, 0, len(piece)), at);
+        crate::turns::answer(inout collector, subview(piece, 0, len(piece)), at);
       } else {
         let call: i64 = crate::entry::object_field(doc, j, "functionCall");
         if call < -1 { return false; }
-        if call >= 0 { crate::turns::tool(inout st, inout sl, 1); }
+        if call >= 0 { crate::turns::tool(inout collector, 1); }
       }
     }
     j = next;
@@ -387,15 +377,11 @@ fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: str, inout st: [i64]
 struct Replay { model: str, defect: i64 }
 
 // hand: the replay loop over the slots, with the selected entries' actions matched on the kept documents.
-fn replay(log: [i64], docs: Vec<crate::json::JsonDocument>, chain: crate::chain::Chain, selected: [u8], inout st: [i64], inout sl: [i64], inout bk: crate::turns::Store) -> Replay ! alloc
+fn replay(log: [i64], docs: Vec<crate::json::JsonDocument>, chain: crate::chain::Chain, selected: [u8], inout collector: crate::turns::Collector) -> Replay ! alloc
   requires len(log) <= 4294967295
-  requires len(st) == 4 && len(sl) == 1600 && len(bk.off) == 200 && len(bk.stamp) == 9600 && 0 <= bk.end && bk.end <= len(bk.data) && st[0] == 0 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1)
-  requires forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  requires forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
-  ensures len(st) == 4 && len(sl) == 1600 && len(bk.off) == 200 && len(bk.stamp) == 9600
-  ensures 0 <= st[0] && st[0] <= 4294967295
-  ensures forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  ensures forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+  requires crate::turns::ok(collector) && collector.begun == 0
+  ensures crate::turns::ok(collector)
+  ensures 0 <= collector.begun && collector.begun <= 4294967295
 {
   let mut pos: i64 = 0;
   let mut start: i64 = 0;
@@ -409,16 +395,14 @@ fn replay(log: [i64], docs: Vec<crate::json::JsonDocument>, chain: crate::chain:
   while pos + 4 <= len(log)
     invariant 0 <= pos && pos <= len(log) && len(log) <= 4294967295 && 0 <= start
     invariant utf8_valid(prompt) && utf8_valid(piece)
-    invariant len(st) == 4 && len(sl) == 1600 && len(bk.off) == 200 && len(bk.stamp) == 9600 && 0 <= bk.end && bk.end <= len(bk.data) && 0 <= st[0] && st[0] <= pos && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1)
-    invariant forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-    invariant forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+    invariant crate::turns::ok(collector) && collector.begun <= pos
     decreases len(log) - pos
   {
     let event: Event = read_event(log, pos);
     match event.kind {
       1 => {
         pending = true;
-        if started { crate::turns::skip_user(inout st); }
+        if started { crate::turns::skip_user(inout collector); }
       }
       9 => {
         if chosen { return Replay { model: move model, defect: start }; }
@@ -428,14 +412,14 @@ fn replay(log: [i64], docs: Vec<crate::json::JsonDocument>, chain: crate::chain:
         chosen = !chain.active || selected[event.a] == 1;
         start = event.b;
         if chosen {
-          if !started && pending { crate::turns::skip_user(inout st); }
+          if !started && pending { crate::turns::skip_user(inout collector); }
           started = true;
           if event.kind == 2 || event.kind == 3 {
             if event.c < 0 || event.c >= len(docs) { return Replay { model: move model, defect: 0 }; }
           }
           match event.kind {
             2 => {
-              if !user_entry(vec_get::<crate::json::JsonDocument>(docs, event.c), inout st, inout sl, inout bk, inout prompt) {
+              if !user_entry(vec_get::<crate::json::JsonDocument>(docs, event.c), inout collector, inout prompt) {
                 return Replay { model: move model, defect: start };
               }
             }
@@ -448,7 +432,7 @@ fn replay(log: [i64], docs: Vec<crate::json::JsonDocument>, chain: crate::chain:
                 crate::entry::Field::Defect(e) => { return Replay { model: move model, defect: start }; }
               }
               // hand: if collector.attached { let at = iso(timestamp); for part in visible_parts(parts) { .. } }
-              if st[1] == 1 {
+              if collector.active {
                 let at: crate::time::Iso = doc_stamp(vec_get::<crate::json::JsonDocument>(docs, event.c));
                 if at.status < 0 { return Replay { model: move model, defect: start }; }
                 let mut an: i64 = 0;
@@ -456,7 +440,7 @@ fn replay(log: [i64], docs: Vec<crate::json::JsonDocument>, chain: crate::chain:
                 let c: i64 = parts_of(vec_get::<crate::json::JsonDocument>(docs, event.c));
                 if c < -1 { return Replay { model: move model, defect: start }; }
                 if c >= 0 {
-                  if !answer_parts(vec_get::<crate::json::JsonDocument>(docs, event.c), c, subview(at.text, 0, an), inout st, inout sl, inout bk, inout piece) {
+                  if !answer_parts(vec_get::<crate::json::JsonDocument>(docs, event.c), c, subview(at.text, 0, an), inout collector, inout piece) {
                     return Replay { model: move model, defect: start };
                   }
                 }
@@ -552,11 +536,9 @@ pub fn window_wire(data: [u8], cut_before: bool) -> [u8] ! alloc
   let mut selected: [u8] = alloc(ordinal, 0);
   let chain: crate::chain::Chain = crate::chain::resolve(inout index, inout selected);
   if chain.bad { return wfail_zero(); }
-  let mut st: [i64] = crate::turns::new_state();
-  let mut sl: [i64] = crate::turns::new_slots();
-  let mut bk: crate::turns::Store = crate::turns::new_store();
+  let mut collector: crate::turns::Collector = crate::turns::new_collector();
   if len(log) > 4294967295 { return wfail_zero(); }
-  let result: Replay = replay(log, docs, chain, selected, inout st, inout sl, inout bk);
+  let result: Replay = replay(log, docs, chain, selected, inout collector);
   if result.defect >= 0 {
     return crate::boundary::wire_fail(crate::boundary::code_internal_invariant(), result.defect);
   }
@@ -567,13 +549,13 @@ pub fn window_wire(data: [u8], cut_before: bool) -> [u8] ! alloc
   let ml: i64 = len(result.model);
   if tl > 4096 || ml > 3145728 { return wfail_zero(); }
   let base: i64 = tl + ml;
-  let layout: crate::turns::Layout = crate::turns::text_layout(st, sl);
-  let nt: i64 = 10 * layout.kept;
-  let total: i64 = base + layout.text_len;
+  let col: crate::turns::Collected = crate::turns::packet(crate::turns::finish(inout collector), base, false);
+  if len(col.text) > 2106752 { return wfail_zero(); }
+  let nt: i64 = len(col.turns);
+  let total: i64 = base + len(col.text);
   let hl: i64 = 8 * (18 + nt);
-  let mut w: [u8] = alloc(hl + total, 0);
-  let col: crate::turns::Placed = crate::turns::finish_into(st, sl, bk, base, inout w, hl + base);
-  if !col.ok || col.kept != layout.kept || col.text_len != layout.text_len { return wfail_zero(); }
+  let mut w: [u8] = alloc(hl + base, 0);
+  arr_append(inout w, col.text, 0, len(col.text));
   let mut m: [i64] = meta_new(2);
   if cut_before || col.trimmed == 1 || chain.cut { m[2] = 1; }
   m[3] = col.kept;

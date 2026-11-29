@@ -328,21 +328,17 @@ pub fn advance(cfg: [i64], cfg_text: [u8], ctl: [i64], directory: [i64], rows: [
 
 // One line span (hand history_window loop body): a line that is not UTF-8 or not JSON is skipped; otherwise the reused
 // Entry is reset, scanned and fed. Returns feed's code: 0 handled, -1 a timestamp defect.
-fn line_step(line: [u8], inout e: crate::line::Entry, inout st: [i64], inout sl: [i64], inout bk: crate::turns::Store) -> i64 ! alloc
+fn line_step(line: [u8], inout e: crate::line::Entry, inout collector: crate::turns::Collector) -> i64 ! alloc
   requires len(line) <= 1048576
-  requires len(st) == 4 && len(sl) == 1600 && 0 <= st[0] && st[0] < 100000000 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && len(bk.off) == 200 && len(bk.stamp) == 9600 && 0 <= bk.end && bk.end <= len(bk.data)
-  requires forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  requires forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
-  ensures len(st) == 4 && len(sl) == 1600 && 0 <= st[0] && st[0] <= 100000000 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && len(bk.off) == 200 && len(bk.stamp) == 9600 && 0 <= bk.end && bk.end <= len(bk.data)
-  ensures st[0] == old(st)[0] || st[0] == old(st)[0] + 1
-  ensures forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  ensures forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+  requires crate::turns::ok(collector) && collector.begun < 100000000
+  ensures crate::turns::ok(collector) && collector.begun <= 100000000
+  ensures collector.begun == old(collector).begun || collector.begun == old(collector).begun + 1
 {
   if !utf8_valid(line) { return 0; }
   crate::line::reset(inout e);
   let mut i: i64 = 0;
   match crate::line::entry(line, inout i, inout e) {
-    Ok(()) => { return crate::entry::feed(line, e, inout st, inout sl, inout bk); }
+    Ok(()) => { return crate::entry::feed(line, e, inout collector); }
     Err(z) => { return 0; }
   }
 }
@@ -372,73 +368,21 @@ fn widen_str(inout p: [i64], s: str) -> () ! alloc
   { let v: i64 = s[k]; arr_push(inout p, v); k = k + 1; }
 }
 
-// The read packet of the finished Store (hand `Collector::packet`): text_layout picks the newest suffix (kept turns,
-// tl text bytes), the packet is reserved once at its final size, 28 header words go first, then the 10-word rows
-// oldest turn first, then the turn text (prompt, reply, created, completed per turn), the title and the model, and
-// last the header and meta words in place. The ring itself is the turns Store (row VL: no `Vec<Slot>` on LLVM), so
-// a draft whose Store offset is out of range, or a text length that does not add up to tl, gives the
-// InternalInvariant packet instead (hand: cannot happen).
-fn assemble_store(st: [i64], sl: [i64], bk: crate::turns::Store, title: str, model: str, omitted: bool) -> [i64] ! alloc
-  requires len(st) == 4 && len(sl) == 1600 && len(bk.off) == 200 && len(bk.stamp) == 9600
-  requires 0 <= st[0] && st[0] <= 1000000000000
-  requires forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
+fn assemble(col: crate::turns::Collected, title: str, model: str, omitted: bool) -> [i64] ! alloc
+  requires 0 <= col.kept && col.kept <= 200 && len(col.turns) == 10 * col.kept && len(col.text) <= 13116800
   requires len(title) <= 1000000 && len(model) <= 20000000
   ensures len(result) >= 28
 {
-  let lay: crate::turns::Layout = crate::turns::text_layout(st, sl);
-  let kept: i64 = lay.kept;
-  let tl: i64 = lay.text_len;
-  let b: i64 = st[0];
-  let dl: i64 = len(bk.data);
+  let kept: i64 = col.kept;
+  let tl: i64 = len(col.text);
   let tn: i64 = len(title);
   let mn: i64 = len(model);
   let nr: i64 = 10 * kept;
   let nx: i64 = tl + tn + mn;
-  let mut p: [i64] = alloc(0, 0);
-  arr_reserve(inout p, 28 + nr + nx);
-  arr_push(inout p, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-  arr_push(inout p, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-  let mut lo: i64 = 0;
-  let mut j: i64 = kept;
-  while j > 0
-    invariant 0 <= j && j <= kept && 0 <= kept && kept <= 200 && kept <= b && b <= 1000000000000 && len(sl) == 1600
-    invariant 0 <= lo && lo <= (kept - j) * 65584 && len(p) == 28 + 10 * (kept - j)
-    invariant forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-    decreases j
-  {
-    j = j - 1;
-    let w: i64 = (b - 1 - j) % 200;
-    let pl: i64 = sl[8 * w];
-    let rl: i64 = sl[8 * w + 1];
-    let cp: i64 = sl[8 * w + 5];
-    let dp: i64 = sl[8 * w + 6];
-    let c0: i64 = lo + pl + rl;
-    let d0: i64 = c0 + 24 * cp;
-    let mut cs: i64 = -1;
-    if cp == 1 { cs = c0; }
-    let mut ds: i64 = -1;
-    if dp == 1 { ds = d0; }
-    arr_push(inout p, lo, pl, lo + pl, rl, cs, 24 * cp, ds, 24 * dp, sl[8 * w + 3], sl[8 * w + 4]);
-    lo = d0 + 24 * dp;
-  }
-  let mut q: i64 = kept;
-  while q > 0
-    invariant 0 <= q && q <= kept && 0 <= kept && kept <= 200 && kept <= b && b <= 1000000000000 && len(sl) == 1600
-    invariant len(bk.off) == 200 && len(bk.stamp) == 9600 && len(bk.data) == dl && nr == 10 * kept
-    invariant 28 + nr <= len(p) && len(p) <= 28 + nr + (kept - q) * 65584
-    invariant forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-    decreases q
-  {
-    q = q - 1;
-    let w: i64 = (b - 1 - q) % 200;
-    let pl: i64 = sl[8 * w];
-    let rl: i64 = sl[8 * w + 1];
-    let o: i64 = bk.off[w];
-    if o < 0 || o > dl - pl - rl { return crate::packet::internal_packet(1); }
-    widen(inout p, bk.data, o, pl + rl);
-    if sl[8 * w + 5] == 1 { widen(inout p, bk.stamp, 48 * w, 24); }
-    if sl[8 * w + 6] == 1 { widen(inout p, bk.stamp, 48 * w + 24, 24); }
-  }
+  let mut p: [i64] = alloc(28, 0);
+  arr_reserve(inout p, nr + nx);
+  arr_append(inout p, col.turns, 0, nr);
+  widen(inout p, col.text, 0, tl);
   widen_str(inout p, title);
   widen_str(inout p, model);
   if len(p) != 28 + nr + nx { return crate::packet::internal_packet(1); }
@@ -450,7 +394,7 @@ fn assemble_store(st: [i64], sl: [i64], bk: crate::turns::Store, title: str, mod
   p[4 + 0] = 2;
   p[4 + 1] = 1;
   p[4 + 4] = -1; p[4 + 6] = -1; p[4 + 8] = -1; p[4 + 18] = -1; p[4 + 20] = -1; p[4 + 22] = -1;
-  if omitted || kept < b { p[4 + 2] = 1; }  // MUT:M12 => if omitted { p[4 + 2] = 1; }
+  if omitted || col.trimmed == 1 { p[4 + 2] = 1; }  // MUT:M12 => if omitted { p[4 + 2] = 1; }
   p[4 + 3] = kept;
   p[4 + 10] = 10;
   if tn > 0 {
@@ -465,23 +409,19 @@ fn assemble_store(st: [i64], sl: [i64], bk: crate::turns::Store, title: str, mod
 }
 
 // One framing event: 0 = consumed, 1 = a failed line (the caller reports InternalInvariant).
-fn event_step(win: [u8], kd: i64, lo: i64, hi: i64, inout e: crate::line::Entry, inout st: [i64], inout sl: [i64], inout bk: crate::turns::Store) -> i64 ! alloc
+fn event_step(win: [u8], kd: i64, lo: i64, hi: i64, inout e: crate::line::Entry, inout collector: crate::turns::Collector) -> i64 ! alloc
   requires (kd == 0 || kd == 1) && 0 <= lo && lo <= hi && hi <= len(win) && hi - lo <= 1048576
-  requires len(st) == 4 && len(sl) == 1600 && 0 <= st[0] && st[0] < 100000000 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && len(bk.off) == 200 && len(bk.stamp) == 9600 && 0 <= bk.end && bk.end <= len(bk.data)
-  requires forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  requires forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
-  ensures len(st) == 4 && len(sl) == 1600 && 0 <= st[0] && st[0] <= 100000000 && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && len(bk.off) == 200 && len(bk.stamp) == 9600 && 0 <= bk.end && bk.end <= len(bk.data)
-  ensures st[0] == old(st)[0] || st[0] == old(st)[0] + 1
-  ensures forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-  ensures forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+  requires crate::turns::ok(collector) && collector.begun < 100000000
+  ensures crate::turns::ok(collector) && collector.begun <= 100000000
+  ensures collector.begun == old(collector).begun || collector.begun == old(collector).begun + 1
 {
   if kd == 1 {
     // a dropped over-long line: a user line there detaches the draft and marks the next one clipped
     // (hand `dropped_user(&win[p..p + DROP_HEAD])`: the head is borrowed from the window, not copied)
-    if crate::framing::dropped_user(subview(win, lo, hi)) { crate::turns::skip_user(inout st); }  // MUT:M10 => if false { crate::turns::skip_user(inout st); }
+    if crate::framing::dropped_user(subview(win, lo, hi)) { crate::turns::skip_user(inout collector); }  // MUT:M10 => if false { crate::turns::skip_user(inout collector); }
     return 0;
   }
-  let r: i64 = line_step(subview(win, lo, hi), inout e, inout st, inout sl, inout bk);
+  let r: i64 = line_step(subview(win, lo, hi), inout e, inout collector);
   if r != 0 { return 1; }
   return 0;
 }
@@ -498,18 +438,13 @@ pub fn window(win: [u8], omitted: bool, title: str, model: str) -> [i64] ! alloc
   if len(win) > 8388608 { return crate::packet::simple_error(1, 12, 6, 1); }
   if len(title) > 1000000 || len(model) > 20000000 { return crate::packet::simple_error(1, 12, 6, 2); }
   let n: i64 = len(win);
-  let mut st: [i64] = crate::turns::new_state();
-  let mut sl: [i64] = crate::turns::new_slots();
-  // The window size is the Store's growth hint (DB53, G-DB51-2): big ord windows skip the 136 K - 561 K steps.
-  let mut bk: crate::turns::Store = crate::turns::new_store_hint(n);
+  let mut collector: crate::turns::Collector = crate::turns::new_collector();
   // One Entry reused for every line (hand `let mut entry = Entry::new()`).
   let mut entry: crate::line::Entry = crate::line::new_entry();
   let mut p: i64 = crate::framing::scan_start(win, omitted);
   while p < n
     invariant 0 <= p && p <= n && n == len(win) && n <= 8388608
-    invariant len(st) == 4 && len(sl) == 1600 && 0 <= st[0] && st[0] <= p && 0 <= st[3] && st[3] < 200 && (st[1] == 0 || st[1] == 1) && (st[2] == 0 || st[2] == 1) && len(bk.off) == 200 && len(bk.stamp) == 9600 && 0 <= bk.end && bk.end <= len(bk.data)
-    invariant forall s in 0..200: (0 <= sl[8 * s] && sl[8 * s] <= 32768 && 0 <= sl[8 * s + 1] && sl[8 * s + 1] <= sl[8 * s + 2] && sl[8 * s + 2] <= 32768 && 0 <= sl[8 * s + 3] && sl[8 * s + 3] <= 1000000000000000 && (sl[8 * s + 4] == 0 || sl[8 * s + 4] == 1) && (sl[8 * s + 5] == 0 || sl[8 * s + 5] == 1) && (sl[8 * s + 6] == 0 || sl[8 * s + 6] == 1))
-    invariant forall s in 0..200: ((st[0] <= s ==> sl[8 * s + 7] == -1) && (st[0] > s ==> (0 <= sl[8 * s + 7] && sl[8 * s + 7] < st[0] && st[0] - 200 <= sl[8 * s + 7] && sl[8 * s + 7] % 200 == s)))
+    invariant crate::turns::ok(collector) && collector.begun <= p
     decreases n - p
   {
     let q: i64 = crate::framing::find_lf(win, p);
@@ -531,8 +466,8 @@ pub fn window(win: [u8], omitted: bool, title: str, model: str) -> [i64] ! alloc
       p = q + 1;
     }
     if kd >= 0 {
-      if event_step(win, kd, lo, hi, inout entry, inout st, inout sl, inout bk) != 0 { return crate::packet::simple_error(1, 12, 6, 2); }
+      if event_step(win, kd, lo, hi, inout entry, inout collector) != 0 { return crate::packet::simple_error(1, 12, 6, 2); }
     }
   }
-  return assemble_store(st, sl, bk, title, model, omitted);
+  return assemble(crate::turns::packet(crate::turns::finish(inout collector), 0, false), title, model, omitted);
 }
