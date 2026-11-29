@@ -172,7 +172,7 @@ Rows still open (claude):
 | row | kind | finding | what the hand does |
 |---|---|---|---|
 | 4.3h-P (rest) | bench | `new_slots` fills 200 ordinals with -1 and `begin` writes one; every import contract carries the ordinal invariant and the A3 snapshot exports it | `VecDeque` order |
-| 4.4c-SV | language | a non-literal `str` cannot be lent as `[u8]`, so `time::from_string` copies the 24 bytes (`bytes24`) before `canonical_at` and the A2 probe keeps the `adapter_probe` length check | `s.as_bytes()` |
+| 4.4c-SV | product closed in SHAPE-DIFF | `time::from_string` lends `v` as `str_bytes(v)` (R-6b-6) to `canonical_at`, no `bytes24` copy; only the A2 test probe keeps the `adapter_probe` length check (test root, not product) | `s.as_bytes()` |
 | 4.4c-IS | language, closed in L-gaps 20 | `time::Iso` holds a heap `[u8]` (24 bytes per stamp, `copy(iso.text)` for `lastAt`, 4.3d-M); no fixed-size array value | `[u8; 24]` by value, `Option` |
 | 4.4c-TS | bench (with VL) | `completedAt` lives after the reply in the arena; each later answer moves it 24 bytes (`copy_within`) | two fixed fields in `Draft` |
 | 4.4c-DC | bench | `stamp_from` reports every non-absent timestamp defect as -4 (the packet only sees the failure) | `None` |
@@ -474,3 +474,11 @@ Title and user content rows: 4.4m-TB, 4.4m-FB. See `pkgs/RESHAPE.md` §Step 4.4m
   (hand `back_mut`), and `plan` / `put_turns` read draft `j` from the back as `len(drafts) - 1 - j`; the front
   index `begun % 200` is gone. `a3_root` keeps the oracle's slot number `(begun - 1) % 200`.
 - Tests (rs/rust and rs/llvm): test_a0..a4 272/2897/2443/134/270 passed. Not measured in this bundle.
+
+### SHAPE-DIFF (4.4c-SV)
+
+- `time::from_string` passes `str_bytes(v)` (a borrowed `[u8]` view, R-6b-6) to `canonical_at` and `copy24`, as the
+  hand's `canon(s.as_bytes())`; `bytes24` is removed. Row 4.4c-SV is closed for the product path.
+- Tests (rs/rust and rs/llvm): test_a0..a4 272/2897/2443/134/270 passed; `q.py` 20270/20270 on both (the frozen `py`
+  pairs do not build in this worktree; not part of the product); mutant 15 (`time.pruv`) still rejected (`--ids=15`).
+  Not measured: other claude rows stay open.
