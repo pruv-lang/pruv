@@ -386,10 +386,19 @@ P1 / P4 / P5 are the classes `q.py` already explains. No perf timing was run.
   - Text parts are decoded with `decode_append` into the reused `prompt` / `piece` buffers instead of borrowed
     `&str` values (4.3e-D / 4.4y class, buffers 4.4y-SB).
   - Defects are now found only on the walked path (selected user, attached assistant).
-  - Existing rows that this change does not touch: `iso_raw` scans a whole array or object `timestamp` token
-    before it gives "unset" (time package). An escaped custom title is made owned before its blank test
+  - Existing rows that this change does not touch: `iso_raw` scanned a whole array or object `timestamp` token
+    before it gave "unset" (time package; closed in SHAPE-DIFF-2: a token whose first byte is not `-` or a digit
+    returns unset at once, as hand `iso`'s `_ => None`). An escaped custom title is made owned before its blank test
     (4.3h-O class). The escaped serde private-number key is the known hand-baseline artefact (section 3,
     behaviour notes).
 - Checks after the change (L-gaps 16 compiler): `qwen/test_impl.py` PASS 27/27 on `rs/rust` and `rs/llvm`; `q.py`
   300 cases on both: same 317, P1 1, P4 4, P5 1, unexplained 0; list same 21, P4 1 (unchanged).
 - Not measured: the structure difference is not zero (4.4y-SB and the rows above are still open).
+
+## SHAPE-DIFF-2
+
+- `pkgs/time::iso_raw` now returns unset at once for a token that is not a number or a string (first byte not
+  `-`, a digit or `"`), as hand `iso` (`Number` / `String` / `_ => None`). Before, it scanned a whole array or object.
+- Checks: `test_impl.py` PASS 27/27 on `rs/rust` and `rs/llvm`; `q.py --count 300` (rs pairs) same 317, P1 1, P4 4,
+  P5 1, unexplained 0; list same 21, P4 1 (unchanged).
+- 4.4y-SB stays open: it waits for the turn store's `Vec<Draft>` form (pkgs `turns` T7/T9/T10).

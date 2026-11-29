@@ -410,6 +410,8 @@ pub fn iso_raw(b: [u8], lo: i64, hi: i64) -> Iso ! alloc
       crate::jstr::Text::Decoded(v) => { return from_string(v); }
     }
   }
+  // hand `_ => None`: a token that is not a number (object, array, true, false, null) is unset without a scan.
+  if lo < hi && b[lo] != 45 && (b[lo] < 48 || b[lo] > 57) { return absent(); }
   let mut p: i64 = lo;
   let mut neg: bool = false;
   if p < hi && b[p] == 45 { neg = true; p = p + 1; }
