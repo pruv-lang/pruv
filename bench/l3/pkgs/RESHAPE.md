@@ -1749,3 +1749,72 @@ direct hex read above. Structure is not zero (gaps above), so performance was no
 - turns T0/T6/T7/T9/T10 (arena and slot packets to `Vec<Draft>`): the precedent is `claude/turns.pruv`
   (`VecDeque<Draft>`, rs and llvm pass). The rewrite covers `turns.pruv` (951 lines) and 49 call sites in seven
   files of four pieces (qwen, grok, codex, opencode). Left for SHAPE-DIFF-3; qwen 4.4y-SB and codex 4.3f-F wait on it.
+
+## SHAPE-DIFF-2 per-function tables
+
+Kinds as in `bench/l3/lib/RESHAPE.md` "SHAPE-DIFF-2 per-function tables" (`=`, `E` range obligation, `FIX`,
+`GAP`, `NEW-GAP`, `HOST`). Codex drafts against the hand Rust and the generated Rust; only `FIX` and `NEW-GAP` rows
+are carried here, all open (SHAPE-DIFF-3). Two rows are value differences, not only shape: json slot 5 (oracle needs Pruv's value) and
+OpenCode `iso` at `9007199254740992` (Pruv follows policy P4). Both are hand-baseline differences.
+
+### json roots (A2, B)
+
+Counts: 33 rows; `=` 3, `E` 2, `FIX` 19, `GAP` 8, `NEW-GAP` 0, `HOST` 1.
+
+- FIX `parse_tape` failure -> a2_root:12: zero-fills three words then assigns three times; push the three values as hand `extend` does.
+- FIX `parse`, `string`, `utf8_width` -> lex:10,73 `validate_utf8/ascii_block`, parse:97: checks the whole input first with a negative success mark where hand checks inside string tokens and only the suffix after a syntax error; place the checks as hand does.
+- FIX `Parser`, `parse` -> parse:657,591 `scan_document/scan_records`: object branch is never taken on the two roots; split the object branch off on the root-only path.
+- FIX `parse` result, `query` -> parse:657,651, json:100: `Fault` -> `Failed(JsonError)` / `Parsed(JsonDocument)` with borrowed source and moved tape (no copy); build the root result directly.
+- FIX `string`, `record` -> parse:97,312: value differs: slot 5 of an unescaped string/key is `1` in Pruv, `0` in hand (`""`: `[4,0,2,1,-1,1]` vs `[4,0,2,1,-1,0]`); the A2 oracle needs `1`, so align the hand string record.
+- FIX `record` append / header -> parse:253,378,418: container entry and header update split, record number and base recomputed; pass the base.
+- FIX `container` -> parse:525,487,453 `container/member/child`: hand's loop body split into three functions, `child` reads tape length before/after, unreachable end error on `while pos <= end`; merge, carrying the proof facts along.
+- FIX `status` -> b_root:10 `one`: zero-init one word then overwrite; push one value.
+- FIX `query` -> b_root:185, access:6: four independent op compares plus a negative-result branch where hand uses `chunks_exact(2)` and `match`; make the op choice exclusive.
+- FIX `Document::record/value/span` -> access:7,15,19, b_root:39: status/start/end passed by value and re-read at `6*id`; reuse the borrowed record and span after the check.
+- FIX `array_at` -> b_root:15: only negatives are rejected first, then children are counted to `stop`, so a large positive miss costs the array length; check slot 5 first.
+- FIX `query` op 3 -> b_root:126,135 `is_ascii/field`: a non-ASCII key allocates an `i64` per key UTF-8 byte for UTF-16 units, bad id/kind found after; compare streaming.
+- FIX `query` ASCII key compare -> jstr:141 `ascii_equal`: falls back to a unit compare from the start on length mismatch, escape or non-ASCII; branch on borrowed body, length and escape as hand does.
+- FIX `query` modes 0, 2, 3 -> access:15,336, b_root:49: each accessor reads id and kind again; reuse one record across modes.
+- FIX `query` mode 5 -> access:221, jstr:69, b_root:206: `raw_span` re-checks the id and wraps `Units {status,units}`; pass the checked span (`copy(u.units)` is a move in the generated body).
+- FIX `utf8_segments`, `query` mode 6 -> access:372, jstr:312,285,232,180: both paths go through `String` then widen into the final array; write the final output directly.
+- FIX `query` mode 6 -> jstr:312,332, b_root:215: `from_utf8(&bytes).is_ok()` then `String::from_utf8(bytes)` (two checks) plus a 48 MiB cap; consume the bytes directly.
+- FIX `raw_output`, `query` mode 4 -> access:340, b_root:224: allocates output before the kind check and keeps reading after the result is known non-integer; move the kind check first and stop early.
+- FIX `raw_output` -> b_root:228-240: zero-fills the whole output then writes by index where hand reserves and `extend`s; reserve and push.
+
+### framing
+
+Counts: 14 rows; `=` 0, `E` 3, `FIX` 10, `GAP` 1, `NEW-GAP` 0, `HOST` 0.
+
+- FIX Claude `skip_first`, Qwen first-piece skip -> framing:12: maps `None` to `len` and returns an absolute start; return the rest view `ref [u8] from(data)` (0 bytes copied either way).
+- FIX Claude `edge_lines`, Qwen `head_import`/`tail_import` -> framing:24, lines:8 `jsonl_next`: explicit `while` with `pruv_get_u8`/`pruv_add` per byte; use `find_byte` as the window path does.
+- FIX Claude edge consumers, Qwen edge loops -> framing:29, claude/import:178,244, qwen/import:98,175: `JsonlStep::Line` repacked into `Frame::Entry`, callers match an impossible `Dropped`; consume `JsonlStep` directly.
+- FIX Qwen `head_import` -> qwen/import:93-100,130: hand splits all lines into `Vec<&[u8]>` first; Pruv stops when both fields are found; collect line ranges first to match hand.
+- FIX Qwen edge/window -> lines:19, framing:69, qwen/entry:9: Qwen hand keeps CR and filters empty lines before the parser; shared Pruv strips CR as Claude does and passes empty lines to `parse_line`; choose CR keep and empty-line skip on the Qwen path.
+- FIX Claude `window_packet`, Qwen `window_import` -> framing:54, claude/import:597, qwen/import:509: absolute position and `len` sentinel then three-int `Entry`/`Dropped`/`Done` matched again; branch in the consumer loop.
+- FIX `[..DROP]` -> framing:38,66,73 `drop_prefix`: re-checks `line_end-start > 8192` where both calls already know length > 1,048,576; use `start + 8192`.
+- FIX Claude consumer loop -> claude/import:600,607 `read_window`: re-checks `next > offset`, `next <= len` and prefix `<= 8192`; drop them by the `window_next` return facts.
+- FIX Grok `history_window` `lf` and start -> grok/framing:145,162: own byte loop with `-1`; use `find_byte` and branch once.
+- FIX Grok line/prefix handling -> grok/read:515-535,468: fills `kd=-1/0/1` and `lo,hi` then checks `kd>=0`; call the consumer inside the LF/length branch.
+
+### time
+
+Counts: 22 rows; `=` 1, `E` 3, `FIX` 15, `GAP` 1, `NEW-GAP` 2, `HOST` 0.
+
+- FIX Qwen `iso` user/assistant branch -> qwen/import:255,326,452 `doc_stamp`: looks up `timestamp` again at replay; pass the field kind found earlier.
+- FIX Qwen `iso` `_ => None` -> time:395,401,419 `iso_raw`: unquoted tokens go through the number loop to the end (`null`, booleans too); return absent when the first byte is not a digit or `-`. (Closed in cd62bfd2.)
+- FIX Qwen `iso_number` -> time:413: keeps accumulating after non-digit or over-SAFE is known; return there.
+- FIX OpenCode `iso` number branch -> time:368, access:340: value differs at `9007199254740992`: hand `Err(())`, Pruv absent (`has_integer=false`). Pruv follows oracle policy P4 (unsupported export time token reads no date, `opencode/oracle.py` `p4_edit`), so this is a hand-baseline difference, not a Pruv wrong result; align the hand to P4.
+- FIX Qwen/OpenCode `iso` string branch -> time:377,401: on a failed 26-byte fast path builds an owned string, checks UTF-8 and judges again; judge the plain view once.
+- FIX string-digit branch -> time:327,304 `from_string/digit_value`: SAFE accumulation per byte with `-1`/`-2`; return absent once the prefix is over.
+- FIX `canon`, `canonical_iso` -> time:72,128,61,117: reads 7 separators then all 17 digits before checking, `str` and byte-offset bodies duplicated; one byte view with position-order checks.
+- FIX `is_leap`, `mdays` -> time:40,48: `%400`, `%100`, `%4` order where hand starts with `%4`; match hand.
+- FIX `iso_of_int`, `from_integer` -> time:24,290,19: returns `i64::MAX` as a sentinel and callers branch again; use `Option<i64>` or branch at the call.
+- NEW-GAP `civil` -> time:176: generated `pruv_div` needs a non-negative dividend; hand uses Euclidean div/rem on negatives; Pruv adds five 400-year cycles and subtracts 2000 years.
+- FIX Qwen `format_iso`, `put_digits` -> time:201: zero-filled `Vec<u8>` 24 bytes with 24 single writes where hand uses a stack template and a reverse digit loop; `claude/time.pruv:109,129` already has the template form.
+- NEW-GAP OpenCode `format_iso`, `format_ext` -> time:201, opencode/rows:133: hand uses width/zero-pad `format!`; Pruv indexes 24 bytes or pushes 27 from `+`.
+- FIX format success path -> time:216,299, rows:147: re-checks fields, returns an empty vec, `from_integer` maps length != 24 to defect; use a formatter that guarantees the length.
+- FIX canonical string owning -> time:271,345 `bytes24/copy_canonical`: 24 single copies into a zero-filled vec; one range copy.
+- FIX `Option<[u8;24]>` / `Result<Option<String>,()>` -> time:17,248,255 `Iso/absent/defect`: status `0/1/-4` plus a vec; use a fixed-array option and a separate defect state as the Claude form does.
+- FIX OpenCode feed/export -> entry:79,99, plan:157: repacks status by length `0/1/24`, a 1-byte defect vec, eager `"x"` in `iso_str`; pass an explicit result variant to the consumer.
+- FIX Qwen `Collector::begin`, `answer` -> qwen/import:326,452: picks `0/24` length from the status and passes a byte view to the turn store; let the turn own the fixed stamp (turns rewrite).
+- FIX OpenCode `db_iso` -> opencode/rows:185: checks the `integer_time` sentinel and calls `format_iso`; share an explicit option.
