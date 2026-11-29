@@ -310,15 +310,23 @@ contracts on narrow integers are evaluated as `i128`, as for host entries (P12a)
 
 ### P12h follow-up (test gaps, no known wrong result)
 
-The bundle audit was cut short; the spec branch finished, the codegen branch confirmed narrow-int contracts, `[u16]`,
-zero-copy results with the allocator marker and the take-take overlap check before it stopped. Left:
+Both audit branches finished with no required finding. The codegen branch reproduced tuple ser/de word order on
+both backends (asymmetric nested tuples at min/max through `identity`/`max`/`min`) and found no removed parse/type
+rejection that lets a wrong program reach codegen. Left:
 
 - Tests: a false `ensures` that fails only in `--foreign-checks all`; a returned length of exactly 2^40 and above it
   (`invalid representation`), and spare capacity above 2^40 (one shrink); tuples with enum/`Option`/`Result`
   components as parameter and result; a rejected tuple result; an `extern` declaration; `wrapping_*` calls; more
   WinX64 cells (all widths, nested tuple argument, `[u16]` empty and `0xD800`).
-- Review: the codegen check of removed parse/type rejections (any wrong accepted program reaching codegen) and the
-  word order of tuple ser/de between llvmgen and the shim.
+- Tests from the codegen audit: asymmetric nested tuple round trip (`((i64,bool),u8)`, `(u8,(i16,(bool,u64)))`);
+  `[u16]` with two or more elements (element count vs byte count); `ref [u16]` rejection; `--foreign-checks off`
+  skipping `requires`; allocation balance when a result with spare capacity is dropped or grown inside Pruv;
+  take-take with distinct buffers (exit 0) and two take `[i64]` arguments.
+- Diagnostics: the `type/foreign_signature` fix text (foreign.rs, parameter and result) still lists only the pre-P12h
+  types; check.rs says "[u16] in foreign signatures requires P12" for `ref [u16]`; SPEC R-6p-18 should say whether
+  "borrowed [u16]" includes `ref [u16]`.
+- Note: `let s: String = f()` goes through the `__str` adapter, whose `into_boxed_str()` drops spare capacity, so the
+  zero-copy spare-capacity guarantee holds for the owned result path only (inherited P3 M5 behaviour).
 
 ## Next bundle
 
