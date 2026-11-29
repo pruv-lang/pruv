@@ -132,16 +132,16 @@ pub fn rq_ext_tools_pos(k:i64)->bool{turn(k).tools>0.0}
 pub fn rq_ext_clipped(k:i64)->bool{turn(k).clipped}
 pub fn rq_grok_home_for(has:bool,acct:&str)->i64{let account=has.then_some(acct);log(||format!("grok_home_for {account:?}"));
 match &w().grok_home{Ok(t)=>{TARGET.replace(Some(t.clone()));0},Err(_)=>-6}}
-// hand `copy_grok` 610 with the copy side of the world: the verify callback `timed(true, grok_load_check)` runs here
-// (G4: Pruv has no callback parameter).
-pub fn rq_copy_grok(i:i64,folder:&str,thread:&str)->i64{
-let target=TARGET.with_borrow(|t|t.clone().unwrap());let home=&target.home;
+// hand `copy_grok` 610 with the copy side of the world: the copy side calls the Pruv verify callback
+// `timed(true, grok_load_check)` (G4) with home + "/verify".
+pub fn rq_grok_load_check(home:&str,folder:&str,thread:&str)->i64{let target=TARGET.with_borrow(|t|t.clone().unwrap());
+log(||format!("grok_load_check {:?} {home:?} {folder:?} {thread:?}",target.binary));w().load_check.as_ref().err().map_or(0,status)}
+pub fn rq_copy_grok(i:i64,folder:&str,thread:&str,verify:&mut dyn FnMut(&str,&str,&str)->i64)->i64{
+let home=TARGET.with_borrow(|t|t.as_ref().unwrap().home.clone());
 log(||format!("copy_grok_session {i} {folder:?} {thread:?} {home:?}"));
-let r=match &w().copy{Err(e)=>Err(e.clone()),Ok(p)=>{
-let v=if w().copy_verify{let vh=format!("{home}/verify");let timer=rq_timer_start(20000);
-let r=if rq_cancelled(){Err(ImportError::Abort)}else{log(||format!("grok_load_check {:?} {vh:?} {folder:?} {thread:?}",target.binary));w().load_check.clone()};
-rq_timer_clear(timer);r}else{Ok(())};v.map(|_|p.clone())}};
-match r{Ok(p)=>{COPIED.replace(p);0},Err(e)=>status(&e)}}
+match &w().copy{Err(e)=>status(e),Ok(p)=>{
+let v=if w().copy_verify{verify(&format!("{home}/verify"),folder,thread)}else{0};
+if v==0{COPIED.replace(p.clone());}v}}}
 pub fn rq_take_copied()->String{COPIED.take()}
 pub fn rq_rm(path:&str){log(||format!("rm {path:?}"))}
 pub fn rq_now_iso()->String{log(||"now_iso".into());NOW.to_string()}
@@ -158,4 +158,10 @@ bound:EngineThread{thread_id:s.bound_thread,last_turn_id:s.has_last.then_some(s.
 match create_of(seed){Ok(id)=>{CREATED.replace(id);0},Err(m)=>{MESSAGE.replace(m);-9}}}
 pub fn rq_out_existing(i:i64){OUT.with_borrow_mut(|o|o.open=Some(OpenResult{session_id:sess(i).id.clone(),existing:true}))}
 pub fn rq_out_created(){OUT.with_borrow_mut(|o|o.open=Some(OpenResult{session_id:CREATED.take(),existing:false}))}
+// hand `Requests.opening`: the gate registry (untraced: the hand registry is private). `hold` seeds a held key.
+thread_local!{static OPENING:RefCell<HashSet<String>>=RefCell::default();}
+pub fn opening_reset(hold:Option<&str>){OPENING.with_borrow_mut(|o|{o.clear();if let Some(h)=hold{o.insert(h.to_string());}})}
+pub fn opening_len()->usize{OPENING.with_borrow(|o|o.len())}
+pub fn rq_opening_insert(key:&str)->bool{OPENING.with_borrow_mut(|o|o.insert(key.to_string()))}
+pub fn rq_opening_remove(key:&str){OPENING.with_borrow_mut(|o|{o.remove(key);})}
 pub fn rq_fail_cancel(){OUT.with_borrow_mut(|o|o.fail=Some(Fail::Cancel(REASON.take())))}

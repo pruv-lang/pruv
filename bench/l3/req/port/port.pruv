@@ -697,9 +697,10 @@ pub fn rq_slot_req(e: i64, account: str) -> String ! alloc
 
 // Open host facts. `rq_read_external` keeps the hand's owned `External` in the host until the next read and returns
 // its turn count or -code; the `rq_ext_*` views read it. `rq_grok_home_for` keeps the hand's `GrokTarget` local
-// (0, or -6 EngineMissing). `rq_copy_grok` is the hand `copy_grok` 610: the host runs `copy_grok_session` with the
-// verify callback `timed(grok_load_check)` (G4: no callback parameter in Pruv) and keeps the copied path for
-// `rq_take_copied`. `rq_take_*` move a host-made String out, like the hand's owned return.
+// (0, or -6 EngineMissing). `rq_copy_grok` is the hand `copy_grok` 610: the host runs `copy_grok_session` and
+// calls the Pruv verify callback `timed(true, grok_load_check)` (G4, R-6y-8) with its home; the
+// `Result<(), ImportError>` of hand and callback is the i64 status 0 or -code (R-6p-18). The host keeps the copied
+// path for `rq_take_copied`. `rq_take_*` move a host-made String out, like the hand's owned return.
 trusted rust fn rq_from_app_action() -> bool ! io
   ensures true
   = "::reqport_host::rq_from_app_action";
@@ -741,9 +742,14 @@ trusted rust fn rq_ext_clipped(k: i64) -> bool ! io
 trusted rust fn rq_grok_home_for(has_acct: bool, acct: str) -> i64 ! io
   ensures result == 0 || result == -6
   = "::reqport_host::rq_grok_home_for";
-trusted rust fn rq_copy_grok(si: i64, folder: str, thread: str) -> i64 ! io
+// hand `grok_load_check(target, home, folder, thread)`: 0, or -code
+trusted rust fn rq_grok_load_check(home: str, folder: str, thread: str) -> i64 ! io
+  ensures -9 <= result && result <= 0
+  = "::reqport_host::rq_grok_load_check";
+trusted rust fn rq_copy_grok(si: i64, folder: str, thread: str, verify: FnMut(str, str, str) -> i64) -> i64 ! io
   ensures -9 <= result && result <= 0
   = "::reqport_host::rq_copy_grok";
+
 trusted rust fn rq_take_copied() -> String ! alloc, io
   ensures true
   = "::reqport_host::rq_take_copied";
@@ -791,10 +797,16 @@ trusted rust fn rq_fail_cancel() -> () ! io
   ensures true
   = "::reqport_host::rq_fail_cancel";
 
-// hand `Requests` 403
-struct Requests {
-  opening: HashSet<String>,
-}
+// hand `Requests.opening` 403 (TS closure state `opening`, R:121): the registry is host-owned so concurrent requests
+// of one instance share it (a host entry cannot carry a struct with a HashSet, entry_signature). The facts are the
+// hand's `insert` (false = held: busy) and `remove`; the scenario host records `opening.has` / `opening.add` /
+// `opening.delete` as the TS trace does.
+trusted rust fn rq_opening_insert(key: str) -> bool ! io
+  ensures true
+  = "::reqport_host::rq_opening_insert";
+trusted rust fn rq_opening_remove(key: str) -> () ! io
+  ensures true
+  = "::reqport_host::rq_opening_remove";
 
 // hand `timed` 638 around the open read (external cancel): timer; when the cancel is already set the work is not run
 // (Abort); clear on both paths. The work is the closure body in hand `open_steps` (read_options with the binary,
@@ -867,7 +879,13 @@ fn open_steps(si: i64, engine: i64, en: str, folder: str, thread: str, same: boo
   if engine == 2 {
     let g: i64 = rq_grok_home_for(has_acct, acct);
     if g < 0 { return g; }
-    let c: i64 = rq_copy_grok(si, folder, thread);
+    let c: i64 = rq_copy_grok(si, folder, thread, |home: str, f: str, t: str| -> i64 {
+      let timer: i64 = rq_timer_start(20000);
+      let mut r: i64 = -8;
+      if !rq_cancelled() { r = rq_grok_load_check(home, f, t); }
+      rq_timer_clear(timer);
+      return r;
+    });
     if c < 0 { return c; }
     copied.path = rq_take_copied();
   }
@@ -938,11 +956,11 @@ fn open_body(si: i64, engine: i64, en: str, folder: str, thread: str, same: bool
 }
 
 // hand `Requests::open` 482. Returns 1 Ok existing, 0 Ok created, -1 after the failure effect.
-fn open(inout r: Requests, source: str, folder: str, thread: str, same: bool, has_target: bool, target: str) -> i64 ! alloc, io
+fn open(source: str, folder: str, thread: str, same: bool, has_target: bool, target: str) -> i64 ! alloc, io
   ensures -1 <= result && result <= 1
 {
   // generated-Rust text length bounds (2^39 here, known difference like the 2^40 guard of every pub entry)
-  if len(thread) > 549755813888 || len(target) > 549755813888 || len(r.opening) >= 1099511627776 {
+  if len(thread) > 549755813888 || len(target) > 549755813888 {
     rq_fail_pass();
     return -1;
   }
@@ -994,26 +1012,18 @@ fn open(inout r: Requests, source: str, folder: str, thread: str, same: bool, ha
   key = string_push_str(move key, en);
   key = string_push_str(move key, ":");
   key = string_push_str(move key, thread);
-  if !set_insert::<String>(inout r.opening, key) {
+  if !rq_opening_insert(key) {
     wire_fail("wireWork.engineImport.busy", "같은 터미널 대화를 이미 여는 중이야.");
     return -1;
   }
   // This call inserted the key: remove it on every exit below.
   let result: i64 = open_body(si, engine, en, real, thread, same, kind != 0, acct);
-  let removed: bool = set_remove::<String>(inout r.opening, key);
+  rq_opening_remove(key);
   return result;
 }
 
-// Test entry for the open gates (a host entry cannot carry the registry, so it lives for one call): a fresh
-// registry, optionally holding key `hold` first (the busy row); -2 when the registry did not return to that state.
-pub fn rq_open_req(source: str, folder: str, thread: str, same: bool, has_target: bool, target: str, held: bool, hold: str) -> i64 ! alloc, io
+// hand `Requests::open` entry (the registry is the host's, so no struct crosses the entry).
+pub fn rq_open_req(source: str, folder: str, thread: str, same: bool, has_target: bool, target: str) -> i64 ! alloc, io
 {
-  let mut r: Requests = Requests { opening: set_new::<String>() };
-  if held {
-    let h: bool = set_insert::<String>(inout r.opening, hold);
-  }
-  let before: i64 = len(r.opening);
-  let result: i64 = open(inout r, source, folder, thread, same, has_target, target);
-  if len(r.opening) != before { return -2; }
-  return result;
+  return open(source, folder, thread, same, has_target, target);
 }

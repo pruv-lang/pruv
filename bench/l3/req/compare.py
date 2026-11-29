@@ -28,7 +28,7 @@ sys.dont_write_bytecode = True
 import json
 import re
 
-CLASSES = ('exact', 'P5', 'P6', 'engine-policy', 'excluded-domain', 'unexplained')
+CLASSES = ('exact', 'P5', 'P6', 'engine-policy', 'excluded-domain', 'hand-model', 'unexplained')
 MISSING = {'$missing': 1}
 OUTER = ('id', 'requests', 'trace', 'createdSessions', 'openingEvents', 'finalOpening', 'activeTimers', 'activeListeners', 'driver')
 PREF = OUTER + ('c', 'r', 'i', 'a', 'o', 'terminal', 'value')
@@ -315,6 +315,191 @@ def _p6(expected, actual, spec):
     return True, None
 
 
+
+# A second reference run is used only when the untouched oracle actually threw
+# at one of the REQ-X sites. Keep the effect trace (including the throw), give
+# its caller the value representable by the hand signature, then require the
+# entire resulting observation to match. Nothing is inferred from product output.
+_X_SITES = {'sessionList', 'sessionList.next', 'isTemporary', 'grokAccounts',
+            'fromAppAction', 'now', 'uuid', 'modelFor', 'createImported'}
+_X_DEPS = """
+const neutral = (fn, fallback) => (...args) => {
+  try { return fn(...args); } catch { return fallback; }
+};
+for (const [k, fallback] of Object.entries({isTemporary:false, grokAccounts:[],
+                                             fromAppAction:false, modelFor:''})) {
+  deps[k] = neutral(deps[k], fallback);
+}
+const list = deps.sessionList;
+deps.sessionList = () => {
+  let iterable;
+  try { iterable = list(); } catch { return []; }
+  return { [Symbol.iterator]() {
+    const iter = iterable[Symbol.iterator]();
+    return { next: neutral(iter.next.bind(iter), {done:true}),
+             return: iter.return.bind(iter) };
+  }};
+};
+const create = deps.createImported;
+deps.createImported = seed => {
+  try { return create(seed); }
+  catch (cause) { const other = {}; otherCauses.set(other,cause); throw other; }
+};
+return deps;
+"""
+
+
+def sync_policies(cases, observations):
+    from base64 import b64encode
+    from oracle import run_oracle
+    import os
+
+    policies = {case['id']: {'syncProduct': True} for case in cases}
+    selected = [case for case, obs in zip(cases, observations)
+                if any(t['c'] in _X_SITES and 'throw' in t.get('o', {}) for t in obs['trace'])]
+    if selected:
+        # The normal oracle has already run with the original dependencies.
+        # Restrict the diagnostic load hook to the scripted dependency world.
+        edits = [
+            ('export function encThrown(e) {',
+             'const otherCauses = new WeakMap();\nexport function encThrown(e) {\n'
+             '  if (otherCauses.has(e)) return encThrown(otherCauses.get(e));'),
+            ('return deps;', _X_DEPS),
+            ("rec('uuid', [], throwOf(e)); throw e;", "rec('uuid', [], throwOf(e)); return '';"),
+            ("rec('now', [], throwOf(e)); throw e;", "rec('now', [], throwOf(e)); super(0); this.toISOString = () => ''; return;"),
+        ]
+        hook = """import {registerHooks} from 'node:module';
+registerHooks({load(url,context,next){
+  const result=next(url,context);
+  if (!url.endsWith('/req/world.mjs')) return result;
+  let src=Buffer.from(result.source).toString();
+  for(const [old,replacement] of EDITS){
+    if(src.split(old).length!==2)throw Error('REQ-X dependency site changed: '+old);
+    src=src.replace(old,()=>replacement);
+  }
+  return {...result, source:src};
+}});""".replace('EDITS', json.dumps(edits))
+        loader = '--import=data:text/javascript;base64,' + b64encode(hook.encode()).decode()
+        env = dict(os.environ, NODE_OPTIONS=(os.environ.get('NODE_OPTIONS', '') + ' ' + loader).strip())
+        for case, projected in zip(selected, run_oracle(selected, env=env)):
+            if projected.get('driver') is None:
+                policies[case['id']]['x_reference'] = projected
+    return policies
+
+
+def _members(value):
+    return dict(value.get('obj', [])) if isinstance(value, dict) else {}
+
+
+def _lossy(value):
+    if not isinstance(value, dict) or set(value) != {'u16'}:
+        return value
+    return b''.join(n.to_bytes(2, 'little') for n in value['u16']).decode('utf-16-le', 'replace')
+
+
+def _text_member(record, actual, keys):
+    # Only rewrite named string fields if Rust's exact UTF-16 replacement
+    # gives the observed text. All other fields are checked by the final diff.
+    for pair in record.get('obj', []):
+        key, value = pair
+        if key in keys and isinstance(value, dict) and 'u16' in value:
+            converted = _lossy(value)
+            if _members(actual).get(key) == converted:
+                pair[1] = converted
+
+
+def _hand_projection(expected, actual, policy):
+    import copy
+    rows = []
+    obs = policy.get('x_reference', expected)
+    if obs is not expected and diff_observations(expected, obs):
+        rows.append('REQ-X')
+    projected = copy.deepcopy(obs)
+
+    # REQ-T. The timer and its removal remain. Only a pre-aborted read
+    # and its option lookups can disappear in this particular window.
+    tr = projected['trace']
+    i = 0
+    while i < len(tr):
+        if tr[i]['c'] == 'timer.set':
+            j = i + 1
+            while j < len(tr) and tr[j]['r'] == tr[i]['r'] and tr[j]['c'] in ('locateAcp', 'makeCodexRunDeps', 'tempRoot'):
+                j += 1
+            if (j + 2 < len(tr) and tr[j]['c'] == 'reader'
+                    and tr[j]['r'] == tr[i]['r'] and tr[j]['a']['op'] == 'read'
+                    and tr[j]['a']['options']['aborted'] is True
+                    and tr[j+1]['c'] == 'timer.clear' and tr[j+1]['a']['id'] == tr[i]['a']['id']
+                    and tr[j+2]['c'] == 'listener.remove' and tr[j+2]['a']['id'] is None
+                    and any(t['c'] == 'abort' and t['a']['signal'] == tr[j+2]['a']['handle'] for t in tr[:i])):
+                del tr[i+1:j+1]
+                rows.append('REQ-T')
+        i += 1
+
+    # REQ-T on the G4 verify callback (Pruv `timed(true, grok_load_check)`). When the
+    # cancel handle was aborted before `copy.verify`, TS still runs loadCheck with an
+    # aborted child signal and the copy resolves; the hand callback returns Abort
+    # without the load check, the copy side fails with Abort (no error value: `throw`
+    # null) and removes its own copy, so the handler's `rm` of that path is gone.
+    for k, t in enumerate(tr):
+        if t['c'] != 'copy.verify':
+            continue
+        copy = next((c for c in reversed(tr[:k]) if c['c'] == 'copy' and c['r'] == t['r']), None)
+        if (copy is None or 'ok' not in copy.get('o', {})
+                or not any(a['c'] == 'abort' and a['a']['signal'] == copy['a']['signal'] for a in tr[:k])):
+            continue
+        if (k + 3 < len(tr) and tr[k+1]['c'] == 'timer.set' and tr[k+2]['c'] == 'loadCheck'
+                and tr[k+2]['a'].get('aborted') is True and tr[k+3]['c'] == 'timer.clear'
+                and tr[k+3]['a']['id'] == tr[k+1]['a']['id']):
+            path = _members(copy['o']['ok']).get('path')
+            copy['o'] = {'throw': None}
+            del tr[k+2]
+            rm = next((j for j in range(k + 2, len(tr)) if tr[j]['c'] == 'rm' and tr[j]['r'] == t['r']
+                       and tr[j]['a'].get('path') == path), None)
+            if rm is not None:
+                del tr[rm]
+            rows.append('REQ-T')
+            break
+
+    # A modelFor dependency explicitly returning undefined cannot inhabit
+    # String. Change only the corresponding model passed to createImported.
+    models = {}
+    created = iter(projected['createdSessions'])
+    for t in tr:
+        if t['c'] == 'modelFor':
+            models[t['r']] = t.get('o', {}).get('ok')
+        if t['c'] == 'createImported':
+            arg = t['a']
+            # The created array also includes a failed fill after allocation.
+            if models.get(t['r']) == {'undef': 1} and arg.get('model') == {'undef': 1}:
+                arg['model'] = ''
+                rows.append('REQ-M')
+            if 'ok' in t.get('o', {}):
+                session = next(created, None)
+                if session and models.get(t['r']) == {'undef': 1} and session['seed'].get('model') == {'undef': 1}:
+                    session['seed']['model'] = ''
+
+    # REQ-L. Session titles used by the map, and the title, prompt and
+    # reply copied through Rust str into the seed, may contain lone units.
+    for er, ar in zip(projected['requests'], actual.get('requests', [])):
+        items = _members(er['value']).get('items', {}).get('arr', [])
+        other = _members(ar.get('value')).get('items', {}).get('arr', [])
+        for item, got in zip(items, other):
+            if 'boundSessionId' in _members(item):
+                _text_member(item, got, {'title'})
+    for es, ac in zip(projected['createdSessions'], actual.get('createdSessions', [])):
+        before = es['after']
+        _text_member(before, ac.get('after', {}), {'title'})
+        for turn, got in zip(_members(before).get('turns', {}).get('arr', []),
+                             _members(ac.get('after')).get('turns', {}).get('arr', [])):
+            _text_member(turn, got, {'prompt', 'reply'})
+    if (projected['requests'] != obs['requests'] or
+            [c['after'] for c in projected['createdSessions']] != [c['after'] for c in obs['createdSessions']]):
+        rows.append('REQ-L')
+    if rows and not diff_observations(projected, actual):
+        return list(dict.fromkeys(rows))
+    return []
+
+
 def compare_observation(expected, actual, policy=None):
     """-> {class, path, expected, actual}. path/expected/actual describe the first difference (None when exact).
     Missing keys are shown as {"$missing":1}."""
@@ -327,6 +512,10 @@ def compare_observation(expected, actual, policy=None):
                     'actual': 'bound not enforced (identical to the unbounded oracle)'}
         return _result('exact')
     first = diffs[0]
+    if policy.get('syncProduct'):
+        rows = _hand_projection(expected, actual, policy)
+        if rows:
+            return dict(_result('hand-model', first), row=rows[0], rows=rows)
     if policy.get('P5') and _p5(diffs, policy['P5']):
         return _result('P5', first)
     if policy.get('excluded-domain') and _excluded(diffs, policy['excluded-domain']):

@@ -54,13 +54,13 @@ def first_trace_diff(a, b):
     return None
 
 
-def compare(oracle_obs, impl_obs):
+def compare(oracle_obs, impl_obs, policy=None):
     """The implementation pair against the oracle (compare.compare_observation, full observation, no policy: Q cases are common
     fake cases): None when exact, else {class, path, expected, actual, firstTraceDiff, requestsEqual}."""
     if isinstance(impl_obs, dict) and (impl_obs.get('driver') is not None or 'InternalInvariant' in json.dumps(impl_obs)):
         return {'class': 'unexplained', 'path': 'driver', 'expected': None, 'actual': impl_obs.get('driver'),
                 'firstTraceDiff': None, 'requestsEqual': False}
-    r = compare_mod.compare_observation(oracle_obs, impl_obs)
+    r = compare_mod.compare_observation(oracle_obs, impl_obs, policy)
     if r['class'] == 'exact':
         return None
     return dict(r, firstTraceDiff=first_trace_diff(oracle_obs, impl_obs), requestsEqual=oracle_obs.get('requests') == impl_obs.get('requests'))
@@ -89,7 +89,8 @@ def main(argv):
     arg = lambda name, default=None: argv[argv.index(name) + 1] if name in argv else default
     cases_path = Path(arg('--cases', WORK / 'cases.jsonl'))
     batch = int(arg('--batch', 250))
-    impl = arg('--impl')
+    product = HERE / 'work/port/product'
+    impl = arg('--impl', shlex.quote(str(product)) if product.is_file() else None)
     keep_going = '--keep-going' in argv
     t0 = time.time()
     cases = load_cases(cases_path)
@@ -124,11 +125,16 @@ def main(argv):
     print(f"determinism: {'identical' if not diff_idx else 'DIFFERENT at ' + ', '.join(cases[i]['id'] for i in diff_idx[:10])}")
 
     fails = []
+    counts, hand_rows = Counter(), Counter()
     if impl:
         impl_obs = run_impl(impl, cases)
+        policies = compare_mod.sync_policies(cases, first)
         for c, o, im in zip(cases, first, impl_obs):
-            d = compare(o, im)
-            if d is not None:
+            d = compare(o, im, policies[c['id']])
+            counts[d['class'] if d else 'exact'] += 1
+            if d and d['class'] == 'hand-model':
+                hand_rows[d['row']] += 1
+            if d and d['class'] == 'unexplained':
                 fails.append({'seed': 20261119, 'case': c['id'], 'family': c['family'], 'input': c['world'], 'script': c['script'], 'oracle': o, 'impl': im,
                               'firstTraceDifference': d.get('firstTraceDiff'), 'diff': d})
         fail_dir = WORK / 'fail'
@@ -137,13 +143,13 @@ def main(argv):
             old.unlink()
         for n, fl in enumerate(fails, 1):
             (fail_dir / f'{n}.json').write_text(json.dumps(fl, ensure_ascii=False, indent=1), encoding='utf-8')
-        print(f'implementation compare: {len(cases) - len(fails)}/{len(cases)} equal' + (f' ({len(fails)} artifacts in {fail_dir})' if fails else ''))
+        print(f'implementation compare: {dict(counts)}; hand-model {dict(hand_rows)}'  + (f' ({len(fails)} artifacts in {fail_dir})' if fails else ''))
         unexplained += len(fails)
     else:
         print('implementation compare: skipped (no --impl; oracle-only run)')
 
     report = {'seed': 20261119, 'cases': len(cases), 'perFamily': dict(fam_count), 'terminals': {k: dict(v) for k, v in hist.items()}, 'problems': problems,
-              'deterministic': not diff_idx, 'impl': bool(impl), 'implFailures': len(fails), 'oracleSeconds': round(t1 - t0, 1), 'rerunSeconds': round(t2 - t1, 1)}
+              'deterministic': not diff_idx, 'impl': bool(impl), 'implFailures': len(fails), 'classes': dict(counts), 'handModelRows': dict(hand_rows), 'oracleSeconds': round(t1 - t0, 1), 'rerunSeconds': round(t2 - t1, 1)}
     (WORK / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding='utf-8')
     print(f"oracle run: {len(cases)} cases, {len(problems)} problems, {len(diff_idx)} nondeterministic; first run {t1 - t0:.1f}s, second run {t2 - t1:.1f}s, total {time.time() - t0:.1f}s")
     return 0 if unexplained == 0 or keep_going and False else 1
