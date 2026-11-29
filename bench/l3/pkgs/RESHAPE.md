@@ -1730,3 +1730,18 @@ direct hex read above. Structure is not zero (gaps above), so performance was no
     fns whose hint the pass evaluates (an unhinted fn, an explicit `#[inline]` fn and a `#[cold]` fn are not nodes,
     so a cycle through one is not seen), and that a `__pruv_fp` twin of a generated triple counts its base name's
     call sites.
+
+## SHAPE-DIFF-2
+
+- `time::iso_raw`: a token whose first byte is not `-`, a digit or `"` returns unset at once (hand `iso`
+  `_ => None`); before, an array or object token was scanned to its end. Only caller `qwen/import.pruv`; qwen
+  `test_impl.py` 27/27 and `q.py` 300 (rs pairs) 0 unexplained.
+- Gaps **B** and **U** no longer reproduce with the 02:47 compiler: `struct Units { raw: ref [u8], pos: i64 }`
+  emits `pub struct Units<'a> { pub raw: &'a [u8], .. }`, and `fn f(k: [u16])` emits `fn f(k: &[u16])`; both
+  verify and build on the Rust and LLVM backends (probe programs, not product code). So J1 (a borrowed cursor
+  struct), J8, A2 and A3 (`[u16]` key and unit views) are now fixable rows, not gaps. They were not changed in this
+  bundle: J8/A2 change the unit type of every `jstr`/`access` consumer (codex, grok, json roots, mcp, budget), and
+  the codex mutant run used these package files while it ran. Left for SHAPE-DIFF-3.
+- turns T0/T6/T7/T9/T10 (arena and slot packets to `Vec<Draft>`): the precedent is `claude/turns.pruv`
+  (`VecDeque<Draft>`, rs and llvm pass). The rewrite covers `turns.pruv` (951 lines) and 49 call sites in seven
+  files of four pieces (qwen, grok, codex, opencode). Left for SHAPE-DIFF-3; qwen 4.4y-SB and codex 4.3f-F wait on it.

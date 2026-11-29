@@ -2364,6 +2364,11 @@ Changes `bench/l3/pkgs/transport`, `pkgs/turns`, `mcp`, `grok`, `codex` (no comp
   partial chunks included; the hand `step(true)` waits inside one call. Output differs only past a million steps.
 - New: 4.4v-TR (order, from the review): when a chunk and the overall timer are ready together, `receive` checks the
   timer first; the hand `recv_timeout` can take a chunk already queued. Only the race at the deadline differs.
+- SHAPE-DIFF-2: 4.4v-PB is gap **UL** (+ **TH**). The hand `step(ck, true)` is an unbounded `loop` that ends only by
+  the clock (`recv_timeout`) or a line; every Pruv loop needs a `decreases` measure, so the wait loop cannot move
+  into `step`, and counting only complete-line steps would need a second, hand-less bound on partial chunks.
+  4.4v-TR is gap **TH**: the hand's order comes from the reader thread and channel; the event loop checks the timer
+  inside `poll` before it reads. Both stay as rows, no workaround.
 - Still open: the rows listed before 4.4v.
 - Review: one structure review (Codex gpt-6.2-astra, generated vs hand Rust only). Its one in-scope output difference,
   the grok drain reading a next chunk after a partial line, is fixed here; the rest are the rows above or cost-only.
