@@ -1,0 +1,173 @@
+# Pruv native UI library: design (UI0)
+
+Status: design draft from bundle UI0 (2026-11-29). Probe code: bench/ui/probe0/.
+
+## 1. Goal and layer boundary
+
+The goal is a Lair desktop app without Electron whose screen code is written in Pruv, on a UI framework we own (no
+GPUI or other third-party app framework). The framework is written first in hand Rust in the exact shape Pruv can
+express, then ported to Pruv once the needed language bundles land.
+
+| Layer | Owner | Contents | Language |
+|---|---|---|---|
+| App core | us | state, `Msg` enums, `update`, `view`, screen (element) tree, focus, routing of input to widgets | hand Rust now, Pruv later |
+| Layout | us | box/flex/stack layout, sizes, scroll offsets, hit testing | hand Rust now, Pruv later (needs f64, P18) |
+| Widgets | us | button, text input, virtual-scroll list, tabs, split pane, menu, tooltip | hand Rust now, Pruv later |
+| Editor core | us | text buffer, cursor, selection, undo/redo, diff | hand Rust now, Pruv later |
+| Platform glue | borrowed crates plus a thin adapter | windows and input (winit), drawing (wgpu + vello), text shaping and IME (parley or cosmic-text), accessibility (AccessKit), terminal (alacritty_terminal), browser pane (wry), highlighting (tree-sitter) | Rust, stays Rust |
+
+The boundary rule: everything above the glue is plain data in, plain data out. The glue owns every OS handle, every
+callback and every crate type; the core never sees them.
+
+## 2. Packages and dependency direction
+
+| Package | Contents | May depend on |
+|---|---|---|
+| `pruv-ui` (public) | app core, layout, widgets, editor core, the draw-list and event types | the Pruv standard library only |
+| `lair-screens` (Lair only) | Lair's state, messages, screens (chat, files, terminal pane, browser pane, settings) | `pruv-ui` |
+| `pruv-ui-host` (platform glue, Rust) | the event loop, the renderer, text shaping, IME, AccessKit tree, terminal and webview hosts | the borrowed crates; calls `pruv-ui`/`lair-screens` entries through the P12 host ABI |
+
+Direction is one way: `lair-screens -> pruv-ui`, and `pruv-ui-host -> (pruv-ui, lair-screens)` through host entries.
+`pruv-ui` never names Lair, and neither Pruv package names a crate of the glue. `pruv-ui` is meant to be the first
+official Pruv UI library that other Pruv apps use, so nothing Lair-specific goes into it.
+
+## 3. API shape (Pruv side)
+
+Constraints: no stored closures, no globals, no `dyn`, no traits needed for the first version (P14 later adds
+`Widget`-style conformance as static dispatch only). Events are values.
+
+```
+pub struct State { ... }                      // whole app state, owned by the host between calls
+pub enum Msg { Key(KeyEv), Ime(ImeEv), Click(ElemId, Point), Scroll(ElemId, f64), Resize(Size),
+               Tick(u64), TermOutput(PaneId), WebEvent(PaneId, WebEv), ... }
+
+pub fn update(inout s: State, m: Msg) -> Vec<Cmd>   // pure state step; side effects come back as commands
+pub fn view(s: State) -> Frame                       // read-only; builds the element tree and the draw list
+```
+
+- `Cmd` is an enum of requests to the host: `SetImeArea(Rect)`, `WriteTerm(PaneId, String)`, `WebEval(PaneId, u64,
+  String)`, `WebNavigate(PaneId, String)`, `Clipboard(String)`, `RequestFrame`, `Quit`. Results come back as `Msg`
+  values tagged with the request id (`u64`), never as callbacks.
+- `Frame` is plain data: a flat element list (id, parent index, rect, role, label for AccessKit), a draw list
+  (`Rect`, `RoundRect`, `Text(run id, origin, color)`, `Clip`, `Image`) and native-pane slots (`TermPane(PaneId,
+  Rect)`, `WebPane(PaneId, Rect)`) that the host fills with real views. Text runs carry string and style; shaping
+  happens in the glue, and the glue returns measured sizes through a `Msg::TextMeasured` or a pre-measure host call.
+- Widgets are functions plus state structs, not objects: `button(id, label) -> Elem`, `list_view(ListState, rows)`,
+  `on_list_msg(inout ListState, ListMsg)`. A widget's messages are an enum nested in the app's `Msg`
+  (`Msg::Files(ListMsg)`), so routing is a `match`.
+- Hit testing and focus are core logic over `Frame`; the glue only reports raw pointer and key events.
+
+### How events cross the host boundary
+
+Per OS event the glue does: translate to `Msg` -> call `update(&mut State, msg)` -> run returned `Cmd`s -> if
+needed call `view(&State)` -> diff/upload the draw list. One crossing for update, one for view per frame.
+
+| Value | P12 position it needs | Bundle |
+|---|---|---|
+| `&mut State` held by the host | first `inout` parameter, public non-generic struct with no invariant (R-6p-8) | Rust: P12c (done); LLVM: P12g-2 |
+| `Msg` with payloads (`String`, nested enums) | owned enum parameter | value payloads cross today; owned payloads (`String`, `Vec`) as a parameter: Rust not yet listed (only owned enum results, R-6f-3), LLVM P12g-2 plus P12g-1b. Until then `Msg` payloads stay scalar and text goes as a separate `String`/`[u16]` argument |
+| `Vec<Cmd>` result | owned `Vec` of enum results | Rust: P12c; LLVM: P12g-2 |
+| `Frame` result (`Vec<Elem>`, `Vec<DrawOp>`) | `Vec<pub struct>` result on the P12f descriptor (`pruv_owned_v1`, element = LLVM layout) | Rust: P12c; LLVM: P12g-2 |
+| text in UTF-8 / UTF-16 offsets | `String`, `[u8]`, `[u16]` | P12a, P12d, P12g-1b |
+| tuples like `(PaneId, String)` | owned tuple components | P12g-3 |
+
+Call direction is host -> Pruv only: `trusted rust fn` (Pruv -> host) takes no user struct, enum or `inout` state, so the core never calls the glue; it returns `Cmd` values instead.
+
+State invariants: the host cannot build or hold state that carries an invariant (P12c keeps that rejected). The checks of section 4 therefore sit on widget state inside `State` that only Pruv code writes; the host-visible `State` stays invariant-free, or the invariant moves into a `requires` that the entry checks on every call.
+
+The first port targets the Rust backend (the glue is Rust, so the Rust-host entries of P12a–P12c are enough). The
+LLVM path uses the P12f owned-buffer ABI v1 descriptor `{data, len, cap}` and needs P12g-2/-3 for structs, enums and
+tuples. Cost target per crossing: O(1) descriptor handoff, zero copies of the draw list (the host reads it in place
+and frees it with `pruv_owned_free_v1`).
+
+## 4. Checks a proof can remove
+
+The hand-Rust frame keeps these as runtime checks; in Pruv each is a `requires`/invariant the prover discharges, so the
+check and its panic path disappear.
+
+| Check | Invariant | Where |
+|---|---|---|
+| cursor and selection in range | `0 <= anchor, head <= buf.len()`, and on a char boundary | editor core, text input |
+| undo stack index | `0 <= undo_pos <= undo.len()` | editor core |
+| layout size sums | children sizes plus gaps `<= parent size` (after clamping), no negative sizes | layout (needs P18 f64 facts; P18b for sums) |
+| list indices | `first_visible <= last_visible < rows.len()`, `selected < rows.len()` when set | virtual-scroll list, tabs |
+| element tree links | `parent index < own index` in the flat element list, ids unique | `Frame` |
+| draw-list clip stack balance | every `Clip` push has a pop | `view` |
+| split ratios | `0 <= ratio <= 1` and both panes `>= min size` | split pane |
+| message routing | widget id in a `Msg` refers to a live element | routing |
+
+## 5. Trusted base (platform glue)
+
+Trusted, unverified Rust: winit, wgpu, vello, parley or cosmic-text, AccessKit, alacritty_terminal, wry (WKWebView /
+WebView2 / WebKitGTK), tree-sitter, and our adapter. Rules for keeping it thin:
+
+- The adapter only translates: OS event -> `Msg`, `Cmd` -> crate call, `Frame` -> renderer calls. No app decisions,
+  no state beyond handles and caches keyed by ids from the core.
+- Callbacks (wry IPC, eval results, terminal wakeups, IME) are turned into `Msg` values on the event-loop proxy at once;
+  closures never escape into the core.
+- Each borrowed crate sits behind one small module with a fixed list of operations, so a crate can be swapped
+  (for example parley vs cosmic-text) without touching Pruv code.
+- Line count of the adapter is tracked as a number; growth needs a reason.
+
+## 6. What each language bundle unlocks
+
+| Bundle | Unlocks for the UI port |
+|---|---|
+| P12 finish (P12g-1b, P12g-2, P12g-3, P12h) | `String`, `Vec<struct>`, owned enums, state and tuples across the LLVM host boundary; Rust host already works (P12c) |
+| P16 mutable traversal | in-place updates of element lists, list rows and buffers (`iter_mut`, `retain`, `drain`, map `entry`) |
+| P17 text | number formatting and parsing for labels, sizes and status lines |
+| P18a f64 | layout, scroll, pointer coordinates, animations |
+| Minimum line for a first real Pruv screen | P12 finish + P16 + P17 + P18a |
+| P14 traits | widget conformance and `Eq`/`Ord` on ids, static dispatch only |
+| P15 iterators | `map`/`filter` over rows without hand loops |
+| P13 closures (non-escaping) | local helpers inside `view`; stored closures stay out by design |
+| P18b f64 range contracts | proving the layout size-sum invariants of section 4 |
+| P19 search and sort | sorted lists, binary search in virtual scrolling and line tables |
+
+## 7. Stage plan
+
+| Stage | Content | Exit |
+|---|---|---|
+| UI0 | Mac risk probe: text + IME wiring, terminal, webview automation, overlay, startup/RSS (bench/ui/probe0) | section 9 |
+| UI1 | the same probe on Windows (WebView2, menu occlusion) and Linux (X11 and Wayland, WebKitGTK), plus real Korean typing in the VMs | same table per OS |
+| UI2 | hand-Rust frame: app core, layout, glue on wgpu+vello, in the section 3 shape | a demo screen and the perf baseline |
+| UI3 | hand-Rust widgets and editor core; AccessKit tree | widget gallery, accessibility check |
+| UI4 | hand-Rust Lair screens on the frame next to Electron Lair | feature parity list, startup/memory numbers |
+| UI5 | Pruv port of `pruv-ui`, then `lair-screens`, once the minimum line of section 6 is done | 1.0x of the hand-Rust frame |
+
+## 8. Performance targets
+
+- Pruv `pruv-ui` and `lair-screens` run at 1.0x of the hand-Rust frame or better (update, view and frame time); the
+  project rule of 1.0x as the floor applies.
+- Against Electron Lair: time to first window at most 1/3 of Electron's, and total RSS of the app process tree at most
+  1/2 of Electron's with the same screens open, counting WebKit helper processes of the browser pane.
+- Frame budget: 60 fps (16.6 ms) on a 4K display for update + view + draw in steady scrolling.
+
+## 9. Probe 0 results
+
+Mac16,10, macOS 26.5, release build of bench/ui/probe0 (winit 0.30.13, softbuffer 0.4.8, cosmic-text 0.19.0,
+wry 0.58.2, alacritty_terminal 0.26.0, objc2 0.6). The windowed run (`ui0-probe`) was deferred: another conversation's
+screen test (a dev Electron Lair) owned the display for the whole bundle, and the screen rule forbids opening windows
+then. Window-free checks ran with `UI0_HEADLESS=1`.
+
+| Item | Result | Method / note |
+|---|---|---|
+| Build on macOS | pass | all five crates build together in one binary (wry on objc2 0.6, winit on objc2 0.5 coexist) |
+| Text core in the Pruv shape | pass | `Msg` sequence KeyText, ImePreedit x3, ImeCommit, ImePreedit x2, ImeCommit, Backspace gives `"ab 한"`, cursor on a char boundary; `view` renders preedit as its own run |
+| Terminal (alacritty_terminal + PTY, /bin/sh) | pass, 34 ms to output | `echo UI0_TERM_OK $((6*7)) 한글` read back from the grid; wide-char spacer cells must be skipped when reading text |
+| Terminal Hangul | pass only with `LANG=en_US.UTF-8` in the PTY env | without a UTF-8 locale the shell dropped the Hangul bytes; the glue must set the locale for the child shell |
+| Webview DOM read / click / input | deferred | coded: `evaluate_script_with_callback` returning JSON; click via `element.click()` in JS; input by setting `value` plus dispatching `input` |
+| Webview screenshot | deferred | coded: `WKWebView takeSnapshotWithConfiguration:completionHandler:` through `WebViewExtMacOS::webview()`, TIFF -> PNG |
+| Webview console collection | deferred | coded: initialization script wraps `console.*` and `error` and posts through `window.ipc.postMessage` to the IPC handler |
+| Overlay over the webview | deferred | coded: a red square in the parent surface under the webview (expected hidden: the WKWebView is a native child view) and a borderless always-on-top winit window (expected visible) |
+| Startup time and RSS | deferred | coded: `start_epoch_ms`, `window_created_ms`, `first_frame_ms`, `page_loaded_ms`; RSS to be read with `ps` for the probe plus its `com.apple.WebKit.*` helpers. Reference: installed Lair Preview app tree 12 processes, 1324.5 MiB RSS |
+| IME wiring | coded, run deferred | winit 0.30 macOS view implements `setMarkedText:` and `insertText:` and emits `Ime::Preedit`/`Ime::Commit` only after `Ime::Enabled` (needs `set_ime_allowed(true)`); the probe simulates composition by sending those selectors to the `NSView` from the raw window handle, never changing the system input source |
+
+Verdict: no blocker found; platform risks of the webview and IME remain unmeasured on the Mac.
+
+Carried to UI1 (and to a UI0 rerun when the display is free):
+- Run `ui0-probe` windowed on the Mac: the five webview automation items, overlay visibility, startup and RSS vs Electron Lair.
+- Windows: WebView2 automation (`ExecuteScriptAsync`, `CapturePreviewAsync`, `DevToolsProtocol` console), menu and tooltip occlusion over the WebView2 child (known airspace issue).
+- Linux: WebKitGTK on X11 and Wayland (child webview on Wayland needs a GTK container), IME via winit on both.
+- Real Korean typing with the OS IME in the VMs (preedit placement through `set_ime_cursor_area`).
+- PTY locale: set a UTF-8 locale (Unix) and check ConPTY code page on Windows.
