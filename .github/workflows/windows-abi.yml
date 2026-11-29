@@ -7,6 +7,9 @@ on:
     paths:
       - "tests/abi/winci/**"
       - "pruvc/runtime.c"
+      - "pruvc/pruv_owned.h"
+      - "tests/abi/owned_caller.c"
+      - "tests/abi/check_owned_abi.py"
       # LLVM IR and binding generation (llvmgen.rs uses most of pruv-core) and the driver. The committed out/*.win.ll
       # must match the compiler: ci.yml runs `tests/abi/winci/prepare.py --check --skip-run` on every push.
       - "pruvc-rs/crates/pruv-core/src/**"

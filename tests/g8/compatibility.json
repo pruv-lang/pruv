@@ -82,5 +82,11 @@
     "stderr": "",
     "output": null,
     "bindings": null
+  },
+  "rs_bindings": {
+    "legacy/llvm/default": "b549539ca0ea4021f4af567b11dadf206b08be6cf93e1da7a095fc02e929e7e9",
+    "legacy/llvm/safe": "b549539ca0ea4021f4af567b11dadf206b08be6cf93e1da7a095fc02e929e7e9",
+    "modules/llvm/default": "b549539ca0ea4021f4af567b11dadf206b08be6cf93e1da7a095fc02e929e7e9",
+    "modules/llvm/safe": "b549539ca0ea4021f4af567b11dadf206b08be6cf93e1da7a095fc02e929e7e9"
   }
 }

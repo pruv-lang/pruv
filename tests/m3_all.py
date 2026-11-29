@@ -71,6 +71,7 @@ STAGES = [
     ("abi_bool", "tests/abi/check_bool_repr.py", "pruvc", "--pruvc", [], []),
     ("abi_utf8", "tests/abi/check_utf8_repr.py", "pruvc", "--pruvc", [], []),
     ("abi_narrow", "tests/abi/check_narrow_host.py", "pruvc", "--pruvc", [], []),
+    ("abi_owned", "tests/abi/check_owned_abi.py", "pruvc", "--pruvc", [], []),
     ("abi_tuple", "tests/abi/check_tuple_host.py", "pruvc", "--pruvc", [], []),
 ]
 NAMES = [s[0] for s in STAGES]

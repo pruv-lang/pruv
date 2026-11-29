@@ -46,6 +46,9 @@
  *   pruv: invalid representation: <v> (<what>)
  * and exits 101; pruv_check_bool(data, len) (G2 A5) calls it for the first byte
  * of a [bool] array that is not 0 or 1 (raw ABI entry check).
+ * Owned ABI v1 (pruv_owned.h): check validates the descriptor without touching data.
+ * Alloc/free use the capacity in elements and identical layouts, bypass the cache,
+ * and count each nonempty allocation/free. Empty buffers have a null pointer.
  * G9 A3 (docs/G9_SPEC.md 7, 13): recursive-type nodes use a separate allocator pair,
  * pruv_node_alloc_v1(size, align) / pruv_node_free_v1(ptr, size, align), and the link
  * marker pruv_runtime_nodes_v1 (a no-op function the generated module references). The G2 v2
@@ -66,6 +69,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Mirror of pruvc/pruv_owned.h (kept inline so runtime.c builds on its own; tests/abi/check_owned_abi.py
+ * compiles a caller that includes the header against this file). */
+#define PRUV_OWNED_ABI_V1 1
+typedef struct { void *data; int64_t len; int64_t cap; } pruv_owned_v1;
 
 int64_t *pruv_alloc(int64_t len, int64_t value);
 int64_t *pruv_copy(const int64_t *src, int64_t len);
@@ -188,6 +196,64 @@ __attribute__((constructor)) static void pruv_register_balance(void) {
     atexit(pruv_report_balance);
 }
 #endif
+
+const int64_t pruv_owned_abi_version = PRUV_OWNED_ABI_V1;
+
+static void owned_layout(int64_t size, int64_t align) {
+    if (size < 1 || align < 1 || align > 16 || (align & (align - 1)) || size % align)
+        pruv_panic_arith("invalid element layout");
+}
+
+static void owned_capacity(int64_t cap) {
+    if (cap < 0 || cap > (INT64_C(1) << 40))
+        pruv_panic_repr(cap, "cap of owned buffer");
+}
+
+static void owned_bytes(int64_t cap, int64_t size) {
+    if (cap > INT64_MAX / size)
+        pruv_panic_repr(cap, "byte size of owned buffer");
+}
+
+void *pruv_owned_alloc_v1(int64_t cap, int64_t size, int64_t align) {
+    owned_layout(size, align);
+    owned_capacity(cap);
+    owned_bytes(cap, size);
+    if (!cap) return NULL;
+#ifdef PRUV_RUST_ALLOCATOR
+    void *p = pruv_host_alloc_v2(cap, size, align);
+#else
+    void *p = malloc((size_t)(cap * size));
+#endif
+    if (!p) pruv_panic_arith("allocation failed");
+#ifdef PRUV_COUNT_ALLOCS
+    __atomic_fetch_add(&pruv_n_allocs, 1, __ATOMIC_RELAXED);
+#endif
+    return p;
+}
+
+void pruv_owned_free_v1(void *data, int64_t cap, int64_t size, int64_t align) {
+    if (!data && !cap) return;
+#ifdef PRUV_RUST_ALLOCATOR
+    pruv_host_free_v2(data, cap, size, align);
+#else
+    (void)size;
+    (void)align;
+    free(data);
+#endif
+#ifdef PRUV_COUNT_ALLOCS
+    __atomic_fetch_add(&pruv_n_frees, 1, __ATOMIC_RELAXED);
+#endif
+}
+
+void pruv_owned_check_v1(const pruv_owned_v1 *d, int64_t size, int64_t align) {
+    owned_layout(size, align);
+    if (d->len < 0) pruv_panic_repr(d->len, "len of owned buffer");
+    owned_capacity(d->cap);
+    if (d->len > d->cap) pruv_panic_repr(d->len, "len of owned buffer");
+    owned_bytes(d->cap, size);
+    if ((!d->cap && d->data) || (d->cap && !d->data) || (uintptr_t)d->data % align)
+        pruv_panic_repr((int64_t)(intptr_t)d->data, "data of owned buffer");
+}
 
 static int64_t *pruv_raw_alloc(int64_t len, int zeroed) {
     /* len > 0 here */

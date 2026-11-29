@@ -20,6 +20,10 @@ python3 tests/abi/winci/prepare.py --check    # only checks that out/ matches th
 dynamic CRT), then rustc (MSVC) links `<name>_main.rs` with the two objects and runs it, comparing stdout with `.expected` (prints a table, exit 1 on mismatch).
 In addition, `c_caller.c` (a C caller) is linked with `args_0_1_5.win.obj` and run (can be skipped with `--skip-c`).
 
+The standalone `c_caller_p12f.c` links only the counted malloc runtime. The parent runs each
+owned-buffer case in a fresh process and compares the exit status, diagnostic and allocation balance.
+Select it with `--only c_caller_p12f` or omit C callers with `--skip-c`.
+
 ## Design for staying within the free quota
 One runner (windows-latest), no matrix, cache, or install steps (it uses the runner's default LLVM and Rust), the compiler is not built (the artifacts made on the Mac are committed),
 `timeout-minutes: 20`, and the triggers are only `workflow_dispatch` and main pushes that change relevant paths. Expected 10–20 minutes per run.
