@@ -308,4 +308,10 @@ Bundle LG1 (cap 2 hours) for REQ-PORT-2.
   trusted fn's `requires` names). Mutable captures wait for P13. Not in LG1.
 
 LG1-2 (left): G3 and G1 implementation; G4 after P13; HashSet on LLVM; MI on LLVM (native map insert in place);
-`HashSet` iteration and sets in trusted signatures.
+`HashSet` iteration and sets in trusted signatures; must_reject tests for a moved String binding or field passed
+as a trusted `str`, and for set iteration, nesting, sets as map values and sets in trusted signatures; LLVM
+`inout` String parameter or field as a trusted `str` argument (now an internal compile error, not a wrong
+result); an MI accept test for a path whose boxed field is a prefix; deeper G2 contract tests; G3 note on host
+trait impls (field-wise copy and compare, destructuring assert). Audit fixes in LG1: LLVM unboxed-String-result
+`let` passes `{data, len}` for a String argument (was one `i64`); MI falls back to the helper when any field on
+the path is boxed; contract `set_contains` with a String key borrows `.as_str()`.

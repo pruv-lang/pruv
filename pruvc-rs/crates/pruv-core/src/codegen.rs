@@ -3415,7 +3415,11 @@ impl<'a> Gen<'a> {
                     if crate::foreign_shim::inst_types(x).0[0] == GType::i64() {
                         return Ok(format!("i64::try_from({}).ok().is_some_and(|pruv_k| ({s}).contains(&pruv_k))", self.c(k)?));
                     }
-                    return Ok(format!("({s}).contains({})", self.borrowed_map_key(k)?));
+                    // contract text: the key renders with the contract printer, borrowed like map_lookup
+                    let key = self.carr(k)?;
+                    let borrowed = if expr_ty(k).as_deref() == Some("string")
+                        || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_)) { format!("{key}.as_str()") } else { key };
+                    return Ok(format!("({s}).contains({borrowed})"));
                 }
                 if n == "map_lookup" {
                     // G6: finite-map lookup, Option mirror of the stored value
@@ -5383,7 +5387,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         if self.cost || call.name != "map_insert" || call.args.len() != 3 || self.fmap.contains_key(&call.name)
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
             || !self.fg.as_ref().is_some_and(|fg| fg.mode != "all")
-            || (!fields.is_empty() && !self.boxed.is_empty() && self.path_boxed(name, fields))
+            || (!self.boxed.is_empty() && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
         {
             return Ok(false);
         }

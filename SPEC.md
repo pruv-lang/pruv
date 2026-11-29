@@ -1198,14 +1198,15 @@ fn tree_count(t: Tree) -> i64
   [incorrect postcondition](tests/must_reject/r6e_25_deque_ensures.pruv) and
   [out-of-range read](tests/must_reject/r6e_25_deque_index.pruv).
 - R-6e-26 **Inserting into a map in place (LG1 MI).** A statement `P = map_insert::<K, V>(move P, k, v)` whose
-  first argument moves the same place `P` it assigns (a local, or a field path not inside a boxed recursion
-  field) keeps the by-value semantics and the proof of R-6e-5: the length obligation `k in P || len(P) < 2^40`
+  first argument moves the same place `P` it assigns (a local, an `inout` parameter, or a field path with no
+  boxed recursion field anywhere on it) keeps the by-value semantics and the proof of R-6e-5: the length obligation `k in P || len(P) < 2^40`
   is proved at the call, and `P` afterwards maps `k` to `v`. The Rust backend emits the insertion on the place
   itself, `let _ = P.insert(k, v);`, with no helper call and no move of the map. When the build checks
   catalog preconditions at run time (R-6d-2 does not hold and checks are not `all`), the same length check
   runs inline before the insertion. `--foreign-checks all` keeps the checked helper, which also checks the
   postcondition against a snapshot. Any other `map_insert` (a different target, an expression position)
   still calls the helper. LLVM is unchanged. Tests cover [locals and fields](tests/spec/r6e_26_insert_in_place.pruv),
+  [an overwritten value at run time](tests/runtime/lg1_g5_set.pruv),
   [inline length check](tests/spec/r6e_26_insert_checked.pruv), [checks all](tests/spec/r6e_26_insert_checks_all.pruv)
   and [unproven length](tests/spec/r6e_26_insert_unbounded.pruv).
 - R-6e-27 **Hash sets (LG1 G5).** `HashSet<K>` with `K` `i64` or `String` (any other key is
@@ -1216,13 +1217,16 @@ fn tree_count(t: Tree) -> i64
   place under the rules of `map_remove` (R-6e-7): a `let mut` local, an `inout` parameter or a field path of
   either; a missing `inout` is `type/inout_argument`. The verifier models a set as a map from `K` to an
   unused value, with the same length and membership facts as R-6e-7. Rust uses `std::collections::HashSet`
-  with `P.insert(k)`, `P.remove(k)` and `s.contains(k)` (String keys borrowed as `&str`), no copy of the
-  set; when catalog preconditions are checked at run time the length check runs inline before the insert.
+  with `P.insert(k)`, `P.remove(k)` and `s.contains(k)`, no copy of the set. String keys are borrowed as
+  `&str` by `set_remove` and `set_contains`; `set_insert` stores an owned key, the moved `String` of a
+  `move` or call argument, else a copy of the borrowed key (`.to_owned()`); when catalog preconditions are checked at run time the length check runs inline before the insert.
   Sets cannot be iterated, nested, used as map values or appear in a trusted signature. The LLVM backend
   rejects any program with a set (`codegen/unsupported_type`, "HashSet needs the Rust backend"). Tests cover
   [i64 locals](tests/spec/r6e_27_i64.pruv), [String fields](tests/spec/r6e_27_field.pruv),
   [a false assert](tests/spec/r6e_27_assert.pruv), [missing alloc](tests/spec/r6e_27_alloc.pruv),
-  [missing inout](tests/spec/r6e_27_inout.pruv), [bool key](tests/spec/r6e_27_key.pruv) and
+  [missing inout](tests/spec/r6e_27_inout.pruv), [bool key](tests/spec/r6e_27_key.pruv),
+  [an inout parameter](tests/spec/r6e_27_inout_param.pruv), [unproven length](tests/spec/r6e_27_unbounded.pruv),
+  [run-time results](tests/runtime/lg1_g5_set.pruv) and
   [LLVM](tests/spec/r6e_27_llvm.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks

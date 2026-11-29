@@ -4852,8 +4852,7 @@ impl<'a> FnGen<'a> {
                 let f = self.funcs[&c.name];
                 let mut args: Vec<(String, String)> = Vec::new();
                 for (a, p) in c.args.iter().zip(&f.params) {
-                    let v = self.ev(a, false)?;
-                    args.extend(self.trusted_arg(&p.ty, &v)?);
+                    args.extend(self.trusted_call_arg(a, &p.ty)?);
                 }
                 let d = self.g6_out("ptr");
                 let l = self.g6_out("i64");
@@ -7779,21 +7778,24 @@ impl<'a> FnGen<'a> {
         self.g6_arg(v)
     }
 
+    /// one trusted-call argument; every trusted call path (plain, unboxed String result) goes through here
+    fn trusted_call_arg(&mut self, x: &Expr, ty: &str) -> R<Vec<(String, String)>> {
+        let v = self.ev(x, false)?;
+        if ty == STR && expr_ty(x).as_deref() == Some("string") {
+            // LG1 G2 (R-6d-3): a String place lent to a `str` parameter passes its { data, len }, no copy
+            if v.k != Kind::Agg {
+                return Err("llvmgen: internal error: a boxed String argument of a str parameter".to_string());
+            }
+            let (data, len) = self.string_bytes(v)?;
+            return Ok(vec![("ptr".into(), data), ("i64".into(), len)]);
+        }
+        self.trusted_arg(ty, &v)
+    }
+
     fn trusted_call(&mut self, f: &Function, e: &Call, owned: bool) -> R<V> {
         let mut args: Vec<(String, String)> = Vec::new();
         for (x, p) in e.args.iter().zip(&f.params) {
-            let v = self.ev(x, false)?;
-            if p.ty == STR && v.k == Kind::Agg && expr_ty(x).as_deref() == Some("string") {
-                // LG1 G2 (R-6d-3): a String place lent to a `str` parameter passes its { data, len }, no copy
-                let (data, len) = self.string_bytes(v)?;
-                args.push(("ptr".into(), data));
-                args.push(("i64".into(), len));
-                continue;
-            }
-            if p.ty == STR && expr_ty(x).as_deref() == Some("string") {
-                return Err(format!("llvmgen: internal error: a boxed String argument of str parameter {} of {}", p.name, f.name));
-            }
-            args.extend(self.trusted_arg(&p.ty, &v)?);
+            args.extend(self.trusted_call_arg(x, &p.ty)?);
         }
         let sym = crate::foreign_shim::adapter_sym(&f.name);
         if crate::foreign::host_view(f) {

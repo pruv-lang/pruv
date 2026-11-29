@@ -2089,7 +2089,8 @@ runtime|tests/runtime/lg17_str_move.pruv	1 case: obl=22 1	--infer=49e17af7b49a
 runtime|tests/runtime/lg18_ok_val_agg.pruv	1 case: obl=31 1	--infer=584a6b045595
 runtime|tests/runtime/lg18_try_owned_temps.pruv	1 case: obl=59 1	--infer=47c83d5c3312
 runtime|tests/runtime/lg19_try_plain_args.pruv	1 case: obl=48 1	--infer=131dcf4331e4
-runtime|tests/runtime/lg1_g2_string_str.pruv	1 case: obl=12 1	--infer=a20e153b7209
+runtime|tests/runtime/lg1_g2_string_str.pruv	1 case: obl=19 1	--infer=3788e1262aa0
+runtime|tests/runtime/lg1_g5_set.pruv	1 case: obl=85 1	--infer=0fe46ea7f800
 runtime|tests/runtime/lg20_try_value_call_args.pruv	1 case: obl=39 1	--infer=d5d4b5dc6d61
 runtime|tests/runtime/lg21_try_borrow_move_other.pruv	1 case: obl=16 1	--infer=b20733475b7d
 runtime|tests/runtime/lg21_try_len_and_inout_inside.pruv	1 case: obl=36 1	--infer=21ab96731931

@@ -2778,9 +2778,12 @@ runtime|runtime/lg18_try_owned_temps [default]	2 cases: exit 2	llvm=5d9d27569aca
 runtime|runtime/lg19_try_plain_args [--no-verify]	2 cases: exit 2	llvm=14629b627cd9	rust=5a1665b16ccc
 runtime|runtime/lg19_try_plain_args [--trust-callers]	2 cases: exit 2	llvm=d9fa931834cc	rust=2bac11b223c5
 runtime|runtime/lg19_try_plain_args [default]	2 cases: exit 2	llvm=c00982eb16a8	rust=48e838916019
-runtime|runtime/lg1_g2_string_str [--foreign-checks all]	2 cases: exit 2	llvm=8be852bc5a3b	rust=35af66c62926
-runtime|runtime/lg1_g2_string_str [--no-verify]	2 cases: exit 2	llvm=1c03b6f2908a	rust=4516b598299a
-runtime|runtime/lg1_g2_string_str [default]	2 cases: exit 2	llvm=f4f90a255741	rust=a2b32c877ede
+runtime|runtime/lg1_g2_string_str [--foreign-checks all]	2 cases: exit 2	llvm=2f676e2d83bf	rust=022c0cc27de2
+runtime|runtime/lg1_g2_string_str [--no-verify]	2 cases: exit 2	llvm=3d1f363ccf66	rust=4d456e6eda49
+runtime|runtime/lg1_g2_string_str [default]	2 cases: exit 2	llvm=c9b2fe2309ae	rust=ae35dbf2aada
+runtime|runtime/lg1_g5_set [--foreign-checks all]	2 cases: exit 2	llvm=d45c5661629c	rust=07507fe8c18c
+runtime|runtime/lg1_g5_set [--no-verify]	2 cases: exit 2	llvm=d45c5661629c	rust=8f68ac667a03
+runtime|runtime/lg1_g5_set [default]	2 cases: exit 2	llvm=d45c5661629c	rust=d1e5c7fd2cb4
 runtime|runtime/lg20_try_value_call_args [--no-verify]	2 cases: exit 2	llvm=4bcf38fe6907	rust=818276de25e4
 runtime|runtime/lg20_try_value_call_args [--trust-callers]	2 cases: exit 2	llvm=6ab98787586c	rust=4600befae7dc
 runtime|runtime/lg20_try_value_call_args [default]	2 cases: exit 2	llvm=1598a4ea93c3	rust=6b3a30ccfdac
