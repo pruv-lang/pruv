@@ -1,0 +1,4 @@
+// P14: an impl without one of its trait's methods.
+trait Show { fn show(self) -> i64; fn size(self) -> i64; }
+struct Key { k: i64 }
+impl Show for Key { fn show(self) -> i64 { return self.k; } }

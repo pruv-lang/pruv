@@ -419,6 +419,16 @@ impl<'a> FnVerifier<'a> {
         } else {
             (code2, msg, cex)
         };
+        // P14 (SPEC R-6z-3): a failure in a conformance function is the impl's, named by its trait method or law
+        let p14 = ["pruv_tc_", "pruv_tl_"].iter().find_map(|k| self.fname.find(k).map(|i| (k, i)));
+        let (code2, msg) = match p14 {
+            Some((k, i)) if code2 != "verify_unknown" => {
+                let ty = self.fname[..i].trim_end_matches(':').trim_end_matches('_');
+                let (c, kind) = if *k == "pruv_tc_" { ("trait_contract", "method") } else { ("trait_law", "law") };
+                (c.to_string(), format!("{msg} (impl for {ty} does not meet the trait's {kind} {})", &self.fname[i + 8..]))
+            }
+            _ => (code2, msg),
+        };
         self.errors.push(PruvError {
             stage: "verify".to_string(),
             line: self.err_line(node), // G4 A1: carries the file tag; the JSON prints it untagged with `file`

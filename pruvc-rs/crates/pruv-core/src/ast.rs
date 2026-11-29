@@ -778,7 +778,7 @@ pub struct Function {
 }
 
 impl Function {
-    pub fn trusted(&self) -> bool { self.foreign.as_ref().is_some_and(|f| f.path != "@closure") }
+    pub fn trusted(&self) -> bool { self.foreign.as_ref().is_some_and(|f| f.path != "@closure" && f.path != "@trait") }
     pub(crate) fn has_places(&self) -> bool {
         fn block(body: &[Stmt]) -> bool {
             body.iter().any(|st| match st {
@@ -896,6 +896,8 @@ pub struct Program {
     /// P9b: the owner type, line and column of every `impl` block (an empty block is checked like any other);
     /// P9b-3: and the number of its type parameters
     pub impls: Vec<(String, i64, i64, usize)>,
+    /// P14: the traits of a single-file program and its `impl Trait for Type` pairs. Not emitted in the dump.
+    pub traits: crate::traits::Traits,
 }
 
 /// P9b: how a method takes its receiver (`self`, `inout self`, `take self`), or none (an associated function).

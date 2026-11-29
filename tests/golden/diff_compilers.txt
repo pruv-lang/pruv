@@ -1445,6 +1445,17 @@ must_reject|must_reject/p13_reject_return.pruv	2 cases: exit 2	llvm=4de8715eb760
 must_reject|must_reject/p13_reject_shared_moved.pruv	2 cases: exit 2	llvm=fd47389bee40	rust=fd47389bee40
 must_reject|must_reject/p13_reject_shared_place.pruv	2 cases: exit 2	llvm=620f2f012846	rust=620f2f012846
 must_reject|must_reject/p13_reject_take_param.pruv	2 cases: exit 2	llvm=1fbcc389a629	rust=1fbcc389a629
+must_reject|must_reject/p14_reject_bound.pruv	2 cases: exit 2	llvm=0353d6f68aea	rust=0353d6f68aea
+must_reject|must_reject/p14_reject_bound_param.pruv	2 cases: exit 2	llvm=58e5a623cc25	rust=58e5a623cc25
+must_reject|must_reject/p14_reject_contract.pruv	2 cases: exit 2	llvm=adc4fb8facb7	rust=adc4fb8facb7
+must_reject|must_reject/p14_reject_dup.pruv	2 cases: exit 2	llvm=4eac69a654dc	rust=4eac69a654dc
+must_reject|must_reject/p14_reject_dyn.pruv	2 cases: exit 2	llvm=6c0fca71640c	rust=6c0fca71640c
+must_reject|must_reject/p14_reject_generic_ensures.pruv	2 cases: exit 2	llvm=ba0fddc2c317	rust=ba0fddc2c317
+must_reject|must_reject/p14_reject_inout.pruv	2 cases: exit 2	llvm=e69ae52df2e1	rust=e69ae52df2e1
+must_reject|must_reject/p14_reject_law.pruv	2 cases: exit 2	llvm=955c7356d8a0	rust=955c7356d8a0
+must_reject|must_reject/p14_reject_missing.pruv	2 cases: exit 2	llvm=99a07840ecdc	rust=99a07840ecdc
+must_reject|must_reject/p14_reject_requires.pruv	2 cases: exit 2	llvm=8aafe3965fae	rust=8aafe3965fae
+must_reject|must_reject/p14_reject_signature.pruv	2 cases: exit 2	llvm=9b436a22d90f	rust=9b436a22d90f
 must_reject|must_reject/p1_add_overflow.pruv	2 cases: exit 2	llvm=bbdc5f856ac9	rust=bbdc5f856ac9
 must_reject|must_reject/p1_bit_and.pruv	2 cases: exit 2	llvm=1fca1e362b66	rust=1fca1e362b66
 must_reject|must_reject/p1_cast_in_contract.pruv	2 cases: exit 2	llvm=214330cefe95	rust=214330cefe95

@@ -35,6 +35,10 @@ struct Resolver<'a> {
     variant_fields: HashMap<(String, String), Vec<String>>,
     /// P9b-2: module of the function being resolved (`crate::a` of `crate::a::f`; empty in a single-file program)
     cur_mod: String,
+    /// P14: the trait table and the bounds of the current function's type parameters (index -> trait)
+    traits: crate::traits::Traits,
+    bounds: HashMap<usize, String>,
+    cur_fn: String,
 }
 
 /// `crate::a` of the identity `crate::a::f` (empty for a single-file name)
@@ -99,9 +103,12 @@ pub fn resolve(prog: &mut Program) -> Result<(), PruvError> {
     }
     let fn_ret: HashMap<String, (usize, String)> =
         prog.functions.iter().map(|f| (f.name.clone(), (f.tparams.len(), f.ret.clone()))).collect();
-    let mut r = Resolver { literals: std::cell::RefCell::new(&mut prog.closures.literals), methods, fields, arity, types: &types, fn_ret, variant_fields, cur_mod: String::new() };
+    let mut r = Resolver { literals: std::cell::RefCell::new(&mut prog.closures.literals), methods, fields, arity, types: &types, fn_ret, variant_fields, cur_mod: String::new(),
+        traits: prog.traits.clone(), bounds: HashMap::new(), cur_fn: String::new() };
     for f in prog.functions.iter_mut() {
         r.cur_mod = module_of(&f.name).to_string();
+        r.cur_fn = f.name.clone();
+        r.bounds = f.tparams.iter().enumerate().filter_map(|(i, t)| t.bound.clone().filter(|b| r.traits.is_trait(b)).map(|b| (i, b))).collect();
         let mut scopes: Scopes = vec![f.params.iter().map(|p| (p.name.clone(), Some(p.ty.clone()))).collect()];
         for e in f.requires.iter_mut().chain(f.decreases.iter_mut()).chain(f.cost.iter_mut()) {
             r.expr(e, &mut scopes)?;
@@ -364,6 +371,28 @@ impl Resolver<'_> {
                             "bind the value with `let x: T = ..;` first"));
                     };
                     let owner = GType::from_key(&ty);
+                    // P14: a trait method on a bounded type parameter calls the trait's stub (mono picks the impl)
+                    if owner.owner.as_deref() == Some(format!("fn:{}", self.cur_fn).as_str()) {
+                        if let Some(tm) = self.bounds.get(&owner.index).and_then(|b| self.traits.method(b, &m).map(|x| (b.clone(), x.recv))) {
+                            let (tr, recv) = tm;
+                            if recv != Receiver::None {
+                                let r = c.args[0].clone();
+                                let (line, col) = (r.line(), r.col());
+                                if recv == Receiver::Inout {
+                                    c.args[0] = Expr::InoutArg(InoutArg { line, col, expr: Box::new(r), ty: None, post_refine: Vec::new() });
+                                } else if recv == Receiver::Take {
+                                    if let Expr::Var(v) = &r {
+                                        c.args[0] = Expr::Move(Move { line, col, name: v.name.clone(), fields: vec![], ty: None });
+                                    }
+                                }
+                                let stub = crate::traits::stub_name(&tr, &m);
+                                // explicit mode (one module, R-6z-1): the stub has its module's qualified name
+                                c.name = if self.cur_mod.is_empty() { stub } else { format!("{}::{}", self.cur_mod, stub) };
+                                c.targs = Some(vec![owner.clone()]);
+                                return Ok(());
+                            }
+                        }
+                    }
                     let found = if owner.owner.is_none() && self.types.contains_key(&owner.name) {
                         self.methods.get(&(owner.name.clone(), m.clone()))
                     } else {

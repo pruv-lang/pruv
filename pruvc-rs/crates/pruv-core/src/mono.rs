@@ -641,6 +641,12 @@ impl<'a> Mono<'a> {
                         }
                         new_inst = Some(Inst { decl: inst.decl.clone(), args: low, subst: Vec::new(), src_args: Some(src) });
                     }
+                } else if let (Some((_, m)), Some(inst)) = (crate::traits::stub_parts(&x.name), &x.inst) {
+                    // P14 (SPEC 6z): static dispatch: the stub's Self is concrete here, so the call goes to its impl
+                    let ty = inst.args.first().map(|a| substitute(a, &self.map))
+                        .ok_or_else(|| MonoError::Internal("specialization: trait call without Self".into()))?;
+                    let target = format!("{}__{}", ty.name, m);
+                    name = self.rfns.get(&target).cloned().unwrap_or(target);
                 } else if let Some(inst) = &x.inst {
                     self.pos = (x.line, x.col);
                     name = self.request_fn_inst(&x.name, &inst.args)?;
@@ -1168,6 +1174,7 @@ impl<'a> Mono<'a> {
             aliases: prog.aliases.clone(),
             methods,
             impls: prog.impls.iter().map(|(o, l, c, n)| (self.rtypes.get(o).cloned().unwrap_or_else(|| o.clone()), *l, *c, *n)).collect(),
+            traits: Default::default(),
         };
         let args = self.types.into_iter().map(|spec| (spec.stem, spec.args))
             .chain(self.fns.into_iter().map(|spec| (spec.stem, spec.args)))

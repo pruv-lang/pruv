@@ -1,0 +1,6 @@
+// spec: R-6z-2 reject
+// P14: a second impl of one trait for one type.
+trait Show { fn show(self) -> i64; }
+struct Key { k: i64 }
+impl Show for Key { fn show(self) -> i64 { return self.k; } }
+impl Show for Key { fn show(self) -> i64 { return 0; } }

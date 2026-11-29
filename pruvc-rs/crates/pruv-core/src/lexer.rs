@@ -188,7 +188,7 @@ fn g4_token(word: &str, src: &[char], end: usize, toks: &[Tok], depth: usize) ->
     if word == "extern" {
         return w == "fn";
     }
-    matches!(w.as_str(), "fn" | "struct" | "enum" | "mod" | "pub" | "const" | "trusted" | "rust" | "opaque" | "pred" | "extern" | "type" | "impl")
+    matches!(w.as_str(), "fn" | "struct" | "enum" | "mod" | "pub" | "const" | "trusted" | "rust" | "opaque" | "pred" | "extern" | "type" | "impl" | "trait")
 }
 
 /// The operator token starting at pos (regex order: 3 characters, 2 characters, 1 character).
@@ -420,10 +420,23 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
             // too (the parser renames it to the owner type). Outside an impl block both stay reserved.
             // `for` after `impl Name` and `const` / `type` items in the block are keyword tokens so the parser reports
             // parse/impl_syntax for them; `pub` on an item of the block is a keyword (P9b-2: `pub fn` methods).
-            if (v == "impl" && brace_depth == 0) || (matches!(v.as_str(), "self" | "Self") && in_impl) || (v == "for" && impl_kw)
+            // P14: `dyn Trait` is not available (static dispatch only)
+            if v == "dyn" && {
+                let mut q = pos;
+                while q < n && src[q].is_whitespace() {
+                    q += 1;
+                }
+                q < n && src[q].is_ascii_uppercase()
+            } {
+                return Err(PruvError::new("parse", line, col, "dyn_trait",
+                    "`dyn Trait` is not available: Pruv traits use static dispatch only",
+                    "take a type parameter `T: Trait` and call the function with an explicit type argument"));
+            }
+            // P14: `trait` at the top level starts a trait block (lexed like an impl block: `self`/`Self` inside)
+            if (matches!(v.as_str(), "impl" | "trait") && brace_depth == 0) || (matches!(v.as_str(), "self" | "Self") && in_impl) || (v == "for" && impl_kw)
                 || (matches!(v.as_str(), "const" | "type" | "pub") && in_impl && brace_depth == 1)
             {
-                impl_kw |= v == "impl";
+                impl_kw |= v == "impl" || v == "trait";
                 let end = col + (pos - start) as i64;
                 let kind = if v == "self" || v == "Self" { Kind::Id } else { Kind::Kw };
                 toks.push(Tok { kind, val: v, line, col, end });

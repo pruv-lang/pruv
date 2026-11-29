@@ -11221,7 +11221,7 @@ mod tests {
     }
 
     fn opt_prog() -> Program {
-        Program {
+        Program { traits: Default::default(),
             types: vec![],
             functions: vec![Function { borrow_from: None, borrowed_result: false,
                 line: 1,

@@ -351,6 +351,9 @@ struct Checker {
     ctx_names: HashSet<String>,
     ctx_generic: bool,
     elem_params: Vec<ParamId>,
+    /// P14: the trait table and the trait-bounded parameters of the current declaration
+    traits: crate::traits::Traits,
+    trait_params: Vec<(ParamId, String)>,
     /// type name -> number of type parameters (for gtype::check_arity / is_value)
     arg_decls: HashMap<String, usize>,
     /// G6: crate names given with --rust-extern
@@ -1596,6 +1599,8 @@ impl Checker {
             ctx_names: HashSet::new(),
             ctx_generic: false,
             elem_params: Vec::new(),
+            traits: prog.traits.clone(),
+            trait_params: Vec::new(),
             arg_decls: HashMap::new(),
             externs: externs.to_vec(),
             callback_functions: prog.closures.parameters.keys().map(|(name,_)|name.clone()).collect(),
@@ -2393,11 +2398,21 @@ impl Checker {
             .filter(|(_, t)| t.bound.as_deref() == Some("Element"))
             .map(|(i, _)| (owner.to_string(), i))
             .collect();
+        self.trait_params = tparams
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| t.bound.clone().filter(|b| self.traits.is_trait(b)).map(|b| ((owner.to_string(), i), b)))
+            .collect();
     }
 
     fn check_tparams(&self, prog: &Program) -> Res<()> {
         for d in &prog.types {
             self.tparam_list(&d.tparams())?;
+            if let Some(tp) = d.tparams().iter().find(|t| t.bound.as_deref().is_some_and(|b| self.traits.is_trait(b))) {
+                return Err(terr(tp.line, tp.col, "generic_bound",
+                    format!("a trait bound on type parameter {} of a struct or enum is not available (P14: function type parameters only)", tp.name),
+                    "put the bound on the type parameter of the function that calls the trait's methods"));
+            }
         }
         for f in &prog.functions {
             let tps = &f.tparams;
@@ -2447,7 +2462,7 @@ impl Checker {
             }
             seen.insert(&tp.name);
             if let Some(b) = &tp.bound {
-                if b != "Element" {
+                if b != "Element" && !self.traits.is_trait(b) {
                     return Err(terr(
                         tp.line,
                         tp.col,
@@ -2756,6 +2771,21 @@ impl Checker {
             ));
         }
         if let Some(tp) = tp {
+            if let Some(b) = tp.bound.as_deref().filter(|b| self.traits.is_trait(b)) {
+                let ok = match &a.owner {
+                    Some(o) => self.trait_params.iter().any(|((po, pi), pb)| po == o && *pi == a.index && pb == b),
+                    None => a.args.is_empty() && self.traits.has_impl(b, &a.name),
+                };
+                if !ok {
+                    return Err(terr(
+                        line,
+                        col,
+                        "trait_bound",
+                        format!("{} does not satisfy the bound {} of {}", tn(a), b, tp.name),
+                        format!("write `impl {} for {}`, or declare the type parameter `: {}`", b, tn(a), b),
+                    ));
+                }
+            }
             if tp.bound.as_deref() == Some("Element") && !is_element(a, &self.elem_params) {
                 return Err(terr(
                     line,
@@ -10367,7 +10397,8 @@ fn x_instantiate(tpl: &Expr, pnames: &[String], args: &[Expr], line: i64, col: i
 /// P13o (docs/L3_RESTRUCTURE_SPEC.md appendix P13o.1, check.py `opaque_inline`): after verification, every contract
 /// application of an opaque function becomes its expansion, so the code generators see what P06 would have produced
 /// (a run-time contract check evaluates the body). Idempotent: an inlined program has no opaque contract call left.
-pub fn opaque_inline(prog: &mut Program, g4: Option<&mut crate::modules::G4>) {
+pub fn opaque_inline(prog: &mut Program, mut g4: Option<&mut crate::modules::G4>) {
+    crate::traits::strip(prog, g4.as_deref_mut()); // P14 (SPEC 6z): conformance functions and trait stubs are proof-only
     if !prog.functions.iter().any(|f| f.opaque) {
         return;
     }

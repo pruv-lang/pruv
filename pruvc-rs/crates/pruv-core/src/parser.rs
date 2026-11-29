@@ -60,13 +60,15 @@ pub(crate) type ResolveShape<'a> = dyn Fn(&GType, i64, i64) -> R<GType> + 'a;
 /// Expose its declarations to the loader, then finish parsing once the module graph exists.
 pub(crate) fn parse_with_shapes(src: &str, tag: usize, shapes: Option<&ResolveShape>, loading: bool) -> R<ParsedFile> {
     let chars = normalized_chars(src);
+    let mut toks = lex_tagged(&chars, tag)?;
+    let traits = crate::traits::desugar(&mut toks)?;
     let mut p = Parser {
         closure_param_type: false,
         closures: Default::default(),
         shapes,
         positions: vec![],
         needs_shape: false,
-        t: lex_tagged(&chars, tag)?,
+        t: toks,
         i: 0,
         depth: 0,
         scope: HashMap::new(),
@@ -98,6 +100,8 @@ pub(crate) fn parse_with_shapes(src: &str, tag: usize, shapes: Option<&ResolveSh
         let mut prog = p.program()?;
         prog.consts = consts;
         prog.closures = std::mem::take(&mut p.closures);
+        prog.traits = traits;
+        crate::traits::finish(&mut prog)?;
         Ok(prog)
     })();
     let mut prog = match parsed {

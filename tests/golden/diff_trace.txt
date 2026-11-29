@@ -1363,6 +1363,17 @@ must_reject|tests/must_reject/p13_reject_return.pruv	1 case: obl=0 1	default=5d0
 must_reject|tests/must_reject/p13_reject_shared_moved.pruv	1 case: obl=0 1	default=06b815c143b4
 must_reject|tests/must_reject/p13_reject_shared_place.pruv	1 case: obl=0 1	default=41bda515613a
 must_reject|tests/must_reject/p13_reject_take_param.pruv	1 case: obl=0 1	default=6bbda97d0011
+must_reject|tests/must_reject/p14_reject_bound.pruv	1 case: obl=0 1	default=0c2138634aee
+must_reject|tests/must_reject/p14_reject_bound_param.pruv	1 case: obl=0 1	default=c22746ab5239
+must_reject|tests/must_reject/p14_reject_contract.pruv	1 case: obl=1 1	default=9de223b31968
+must_reject|tests/must_reject/p14_reject_dup.pruv	1 case: obl=0 1	default=feb1f23f730f
+must_reject|tests/must_reject/p14_reject_dyn.pruv	1 case: obl=0 1	default=3a151cfa6664
+must_reject|tests/must_reject/p14_reject_generic_ensures.pruv	1 case: obl=9 1	default=68c7481e7975
+must_reject|tests/must_reject/p14_reject_inout.pruv	1 case: obl=0 1	default=c1684562d800
+must_reject|tests/must_reject/p14_reject_law.pruv	1 case: obl=6 1	default=b89b7e98c3e9
+must_reject|tests/must_reject/p14_reject_missing.pruv	1 case: obl=0 1	default=187803f67962
+must_reject|tests/must_reject/p14_reject_requires.pruv	1 case: obl=1 1	default=86bb85be31af
+must_reject|tests/must_reject/p14_reject_signature.pruv	1 case: obl=0 1	default=d2d2374d521b
 must_reject|tests/must_reject/p1_add_overflow.pruv	1 case: obl=1 1	default=e1d17f5d2eac
 must_reject|tests/must_reject/p1_bit_and.pruv	1 case: obl=0 1	default=ce42aa03fda7
 must_reject|tests/must_reject/p1_cast_in_contract.pruv	1 case: obl=0 1	default=0403482cabf8

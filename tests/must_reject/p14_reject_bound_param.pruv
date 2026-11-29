@@ -1,0 +1,5 @@
+// P14: an unbounded type parameter passed on to a bounded one.
+struct Key { k: i64 }
+impl Ord for Key { fn cmp(self, o: Self) -> i64 ensures (self.k < o.k ==> result == -1) && (self.k == o.k ==> result == 0) && (self.k > o.k ==> result == 1) { if self.k < o.k { return -1; } if self.k > o.k { return 1; } return 0; } }
+fn max_of<T: Ord>(a: T, b: T) -> T { if a.cmp(b) >= 0 { return a; } return b; }
+fn wrap<U>(a: U, b: U) -> U { return max_of::<U>(a, b); }
