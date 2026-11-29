@@ -403,8 +403,7 @@ match e {                                  // statement; every variant exactly o
   host-entry signature check and the invariant-parameter rule below does not look inside `Vec`, so any function
   except `main` may take or return it; the Rust backend emits every such function as a private item (no host
   caller), and the LLVM backend runs a `Vec` of a plain struct or enum as a native vector (R-6e-22, including
-  an element with a native `String` field; a root host entry with `Vec<S>` in its signature stays
-  `codegen/unsupported_type`). `main` with a collection parameter or result is `type/entry_main` in explicit mode and
+  an element with a native `String` field). `main` with a collection parameter or result is `type/entry_main` in explicit mode and
   `type/foreign_export` in legacy mode.
   A failure is `verify/struct_invariant` ("invariant of S (line L) for parameter P of F", "... for result",
   "... for inout P at exit"); a partial operation in a clause proved at a handoff (index, `/`, `some_val`, ...) is
@@ -804,7 +803,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   (which then contain the Rust shim) with rustc together with the object; the Rust compiler's `--emit exe|obj` rejects such
   programs with `codegen/foreign_target`, and a `--no-verify` LLVM build cannot check a `requires` that uses `v[i]`, `s[i]`,
   `map_lookup` or `map_updated` (`codegen/unsupported_type`). Collection-bearing functions are internal except
-  for the Rust entry results specified in section 6f and the LLVM root host entries of R-6p-12 (scalar `Vec`) and
+  for the Rust entry results of section 6f, the Rust owned read / `take` / result positions of R-6p-8, and the LLVM root host entries of R-6p-12 (scalar `Vec`) and
   R-6p-13 (`String`).
 - **New error codes:** `foreign_syntax`, `foreign_path`, `foreign_signature`, `foreign_owned_type`, `foreign_move`,
   `foreign_borrow`, `foreign_loop_move`, `foreign_contract`, `foreign_export`, `foreign_target`.
@@ -1340,8 +1339,8 @@ fn tree_count(t: Tree) -> i64
   stays the borrowing copy; the copy-free form is chosen by writing `move`. Moving a borrowed parameter or using
   `s` afterwards is `type/foreign_move`. Code: Rust passes the `String` itself; LLVM moves the native `String`'s
   buffer, length and capacity into the result (no `pruv_copy_v2`, no helper call; the moved local is left empty).
-  An empty `String` has no buffer to hand over: the result is the empty `str` (null buffer, length 0, capacity 0),
-  still with no copy and no allocation. Tests: [accept](tests/spec/lg3_into_str.pruv), rejects
+  An empty `String` hands over whatever buffer it has (null with capacity 0, or a reserved block), still with no
+  copy and no allocation. Tests: [accept](tests/spec/lg3_into_str.pruv), rejects
   [borrowed parameter](tests/spec/lg3_into_str_borrowed.pruv),
   [use after the handover](tests/spec/lg3_into_str_use_after.pruv),
   [wrong length postcondition](tests/spec/lg3_into_str_ens.pruv).
@@ -4637,7 +4636,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `codegen/target_mismatch` | codegen | the object does not match the requested target (Rust compiler) |
 | `codegen/unsupported` | codegen | a native output this build cannot produce (Rust compiler) |
 | `codegen/unsupported_target` | codegen | a target that is not one of the four public targets (Rust compiler) |
-| `codegen/unsupported_type` | codegen | a construct the chosen backend does not implement yet, including an R-6p-8 owned signature on LLVM outside R-6p-12 and R-6p-13, or a Rust `raw_entries = "c"` program |
+| `codegen/unsupported_type` | codegen | a construct the chosen backend does not implement yet, including an R-6p-8 owned signature on LLVM outside R-6p-12 and R-6p-13, or such a signature under Rust `raw_entries = "c"` |
 | `link/exe_entry` | link | `--emit exe` without `fn main() -> ()` |
 | `link/link_failed` | link | the linker failed; the message holds its first error line |
 | `link/linker_missing` | link | the linker could not be started |
