@@ -15,7 +15,6 @@
     "stdout_lines": [
       "4763"
     ],
-    "alloc_balance": true,
-    "g6_drop_balance": true
+    "alloc_balance": true
   }
 }

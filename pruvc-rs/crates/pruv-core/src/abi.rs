@@ -549,8 +549,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut descriptors = Vec::new();
     for p in &f.params {
         let q = mangle(&p.name);
-        if crate::gtype::key_is_scalar_vec(&p.ty) {
-            let size = if p.ty == "vec<bool>" { 1 } else { 8 };
+        if crate::gtype::key_is_owned_descriptor(&p.ty) {
+            let size = if p.ty == "vec<i64>" { 8 } else { 1 };
             descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {size})"));
             ext.push(format!("ptr %a.{q}"));
             args.push(format!("ptr %a.{q}"));
@@ -558,7 +558,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 pre.push(format!("%v.{q} = load {{ ptr, i64, i64 }}, ptr %a.{q}"));
                 pre.push(format!("%d.{q} = extractvalue {{ ptr, i64, i64 }} %v.{q}, 0"));
                 pre.push(format!("%n.{q} = extractvalue {{ ptr, i64, i64 }} %v.{q}, 1"));
-                pre.push(format!("call void @pruv_check_bool(ptr %d.{q}, i64 %n.{q})"));
+                let check = if p.ty == "string" { "pruv_check_utf8" } else { "pruv_check_bool" };
+                pre.push(format!("call void @{check}(ptr %d.{q}, i64 %n.{q})"));
             }
         } else if is_array_name(&p.ty) || p.ty == "str" {
             ext.push(format!("ptr %a.{}.a", q));
@@ -610,21 +611,21 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             if is_array_name(&p.ty) || p.ty == "str" {
                 let eb = if p.ty == "array_u8" || p.ty == "array_bool" || p.ty == "str" { 1 } else if p.ty == "array_u16" { 2 } else { 8 };
                 ptrs.push((format!("%a.{}.a", q), format!("%a.{}.n", q), eb, io));
-            } else if crate::gtype::key_is_scalar_vec(&p.ty) && crate::llvmgen::has_inout(f) {
+            } else if crate::gtype::key_is_owned_descriptor(&p.ty) && crate::llvmgen::has_inout(f) {
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
-                let sz = if p.ty == "vec<bool>" { 1 } else { 8 };
+                let sz = if p.ty == "vec<i64>" { 8 } else { 1 };
                 body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
                 body.push(format!("  %cap.ptr.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
                 body.push(format!("  %cap.{q} = load i64, ptr %cap.ptr.{q}"));
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), sz, false));
-            } else if is_agg(&p.ty) && !crate::gtype::key_is_scalar_vec(&p.ty) {
+            } else if is_agg(&p.ty) && !crate::gtype::key_is_owned_descriptor(&p.ty) {
                 ptrs.push((format!("%a.{}", q), (words(tt, &p.ty)? * 8).to_string(), 1, io));
             }
         }
         if crate::llvmgen::has_inout(f) {
             if is_array_name(rt) || rt == "str" {
                 ptrs.push(("%out".to_string(), "16".to_string(), 1, false));
-            } else if crate::gtype::key_is_scalar_vec(rt) {
+            } else if crate::gtype::key_is_owned_descriptor(rt) {
                 ptrs.push(("%out".into(), "24".into(), 1, false));
             } else if is_agg(rt) {
                 ptrs.push(("%out".to_string(), (words(tt, rt)? * 8).to_string(), 1, false));
@@ -720,19 +721,19 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push("  unreachable".to_string());
         body.push(format!("enum.ok{}:", k));
     }
-    let takes: Vec<_> = f.params.iter().filter(|p| p.take && crate::gtype::key_is_scalar_vec(&p.ty)).collect();
+    let takes: Vec<_> = f.params.iter().filter(|p| p.take && crate::gtype::key_is_owned_descriptor(&p.ty)).collect();
     if !takes.is_empty() {
         body.push("  %handoff.prev = load ptr, ptr @pruv_handoffs".into());
         for p in &takes {
             let q = mangle(&p.name);
-            let size = if p.ty == "vec<bool>" { 1 } else { 8 };
+            let size = if p.ty == "vec<i64>" { 8 } else { 1 };
             body.push(format!("  %handoff.slot.{q} = alloca %pruv.handoff"));
             body.push(format!("  call void @pruv_handoff_begin(ptr %handoff.slot.{q}, ptr %a.{q}, i64 {size})"));
         }
     }
     let scalar_ret;
     let ret: &str;
-    if crate::gtype::key_is_scalar_vec(rt) {
+    if crate::gtype::key_is_owned_descriptor(rt) {
         ext.push("ptr %out".into());
         body.push("  %result.buf = alloca { ptr, i64, i64 }".into());
         args.insert(0, "ptr %result.buf".into());

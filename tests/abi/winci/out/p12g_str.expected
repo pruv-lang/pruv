@@ -1,0 +1,1 @@
+length(&sol::pruv_owned::PruvOwned::from_str("text")) = 4

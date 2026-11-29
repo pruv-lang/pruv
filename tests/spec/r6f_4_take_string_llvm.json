@@ -1,1 +1,1 @@
-{"backend":"llvm","stage":"codegen","code":"unsupported_type","out_contains":["takes an owned String"]}
+{"backend":"llvm","gen_contains":["@pruv_check_utf8","@pruv_owned_check_v1"],"gen_absent":["pruv_g6_bridge_v1"]}

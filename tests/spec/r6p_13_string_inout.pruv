@@ -1,0 +1,2 @@
+// spec: R-6p-13 R-6f-4 reject
+pub fn edit(inout s: String) -> i64 { return len(s); }

@@ -1,1 +1,1 @@
-{"backend": "llvm", "stage": "codegen", "code": "unsupported_type", "line": 3, "col": 1}
+{"backend":"llvm","gen_contains":["@pruv_vdrop__u8"],"gen_absent":["@pruv_g6_v1_drop__string"]}

@@ -1,4 +1,4 @@
-// spec: R-6e-1 reject
+// spec: R-6e-1 accept
 struct Rec { id: i64, name: String }
 
 fn pack(take s: String) -> Rec {

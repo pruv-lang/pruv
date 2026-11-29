@@ -317,6 +317,10 @@ pub(crate) fn key_is_collection_owner(key: &str) -> bool {
 }
 
 /// Concrete Vec results that can be exposed by a Rust host entry.
+pub(crate) fn key_is_owned_descriptor(key: &str) -> bool {
+    key == "string" || key_is_scalar_vec(key)
+}
+
 pub(crate) fn key_is_scalar_vec(key: &str) -> bool {
     matches!(key, "vec<i64>" | "vec<bool>")
 }

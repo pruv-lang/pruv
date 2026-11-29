@@ -1,0 +1,7 @@
+pub fn length(s: String) -> i64 { return len(s); }
+pub fn matches_text(s: String) -> bool { return string_eq(s, "héllo→"); }
+pub fn keep(take s: String) -> String { return move s; }
+pub fn made() -> String ! alloc { return string_push_str(string_new(), "héllo→"); }
+pub fn checked(take s: String, other: String) -> i64
+    requires len(s) == 0
+{ return len(other); }

@@ -4,8 +4,7 @@
 //! Rust host bindings of a G6 program. The module contains the contract/G6 preludes the helpers need, the bridge runtime,
 //! exactly the A2 boundary helpers the program uses (texts produced by `codegen::shim_helpers`, i.e. a Gen created for the
 //! same program and check mode), one `#[no_mangle] pub extern "C"` adapter per helper named `pruv_g6_v1_<helper name>`,
-//! one `pruv_g6_v1_drop__<C>` and `pruv_g6_v1_len__<C>` per collection type <C>, `pruv_g6_v1_string_bytes` (only when
-//! string_to_str is used) and `#[no_mangle] pub static pruv_g6_bridge_v1: u8 = 1;`.
+//! one `pruv_g6_v1_drop__<C>` and `pruv_g6_v1_len__<C>` per opaque collection type <C>, and `#[no_mangle] pub static pruv_g6_bridge_v1: u8 = 1;`.
 //! <C> is the G3 structural encoding of the collection type: vec__i, vec__b, hashmap__i__b, string.
 //! Output must be byte-identical to Python's.
 
@@ -16,7 +15,7 @@ use crate::codegen::{
 use crate::emit_common::rty_g;
 use crate::foreign::{is_catalog, is_catalog_contract_only, FILE_OBSERVERS, NET_OBSERVERS, PROC_OBSERVERS, ASYNC_OBSERVERS};
 use crate::gtype::{encode, GType};
-use crate::llvmgen::{expr_ty, is_collection, is_owned_result, native_vec_call_elem};
+use crate::llvmgen::{expr_ty, is_collection, native_vec_call_elem};
 use crate::typeinfo::{uses_array_type, uses_str};
 use std::collections::{BTreeMap, HashMap};
 
@@ -24,10 +23,6 @@ type R<T> = Result<T, String>;
 
 pub const PREFIX: &str = "pruv_g6_v1_";
 pub const BRIDGE_SYM: &str = "pruv_g6_bridge_v1";
-pub const STRING_BYTES_SYM: &str = "pruv_g6_v1_string_bytes";
-/// P3 M3: takes the buffer of a dying String (emitted only when used)
-pub const STRING_TAKE_SYM: &str = "pruv_g6_v1_string_take";
-
 /// the A2 helper name of a catalog instance (ForeignGen.catalog_helper)
 pub fn helper_name(op: &str, src: &[GType]) -> R<String> {
     let mut s = format!("pruv_g6_{}", op);
@@ -228,10 +223,6 @@ type Colls = BTreeMap<String, GType>;
 
 fn add_coll(colls: &mut Colls, key: &str, err: &mut Option<String>) {
     if !is_collection(key) {
-        if is_owned_result(key) {
-            // LG12 E2: the String error handle is dropped through drop__string
-            add_coll(colls, "string", err);
-        }
         return;
     }
     match parse_key(key).and_then(|g| cname(&g).map(|c| (c, g))) {
@@ -250,7 +241,7 @@ fn add_coll(colls: &mut Colls, key: &str, err: &mut Option<String>) {
 pub fn scalar_vec_only(prog: &Program) -> bool {
     !prog.functions.iter().any(|f| f.foreign.is_some())
         && !prog.types.iter().any(|d| d.all_fields().iter().any(|field| is_collection(&field.ty)))
-        && crate::llvmgen::recursive_vec_elements(prog).iter().any(|e| matches!(e.as_str(), "i64" | "bool"))
+        && crate::llvmgen::recursive_vec_elements(prog).iter().any(|e| matches!(e.as_str(), "i64" | "bool" | "u8"))
         && collect(prog).is_ok_and(|(ops, handles, trusted, _)| ops.is_empty() && handles.is_empty() && trusted.is_empty())
 }
 
@@ -284,7 +275,7 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
                 }
                 if let Expr::Call(c) = e {
                     if is_catalog(&c.name) && !is_catalog_contract_only(&c.name) {
-                        if native_vec_call_elem(c).is_some() && !fmap.contains_key(c.name.as_str()) {
+                        if (native_vec_call_elem(c).is_some() || c.name.starts_with("string_")) && !fmap.contains_key(c.name.as_str()) {
                             return;
                         }
                         let (low, src) = inst_types(c);
@@ -316,24 +307,6 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
                             Err(e2) => {
                                 if err.is_none() {
                                     err = Some(e2);
-                                }
-                            }
-                        }
-                    } else if c.name == "vec_join" && !fmap.contains_key("vec_join") && c.ty.as_deref() == Some("string") {
-                        // LG6-VJ (R-6g9-16): the LLVM join of a str view list builds its String with these adapters
-                        for op in ["string_with_capacity", "string_push_str"] {
-                            let h = format!("pruv_g6_{}", op);
-                            if !cats.contains_key(&h) {
-                                observers.push((op.to_string(), vec![])); // no call names the helper: request it
-                            }
-                            cats.entry(h).or_insert((op.to_string(), vec![]));
-                            for (caller, bound) in crate::shared_tables::shim_edges::SHIM_EDGES {
-                                if op == *caller {
-                                    let bh = format!("pruv_g6_{}", bound);
-                                    if !cats.contains_key(&bh) {
-                                        observers.push((bound.to_string(), vec![]));
-                                    }
-                                    cats.entry(bh).or_insert((bound.to_string(), vec![]));
                                 }
                             }
                         }
@@ -541,10 +514,10 @@ fn cat_adapter(helper: &str, op: &str, low: &[GType]) -> R<String> {
         v = Some(vv);
         c = rty_t(&GType::new("hashmap", vec![kk.clone(), vv.clone()]));
     } else {
-        c = "::std::string::String".to_string();
+        return Err(format!("foreign_shim: unsupported catalog operation {op}"));
     }
     match op {
-        "vec_new" | "map_new" | "string_new" => Ok(fn_text(
+        "vec_new" | "map_new" => Ok(fn_text(
             &s,
             "",
             Some("PruvH"),
@@ -620,46 +593,6 @@ fn cat_adapter(helper: &str, op: &str, low: &[GType]) -> R<String> {
                 ),
             ))
         }
-        "string_from" => Ok(fn_text(
-            &s,
-            "p: *const u8, n: i64",
-            Some("PruvH"),
-            &format!("pruv_g6_guard(|| pruv_g6_new({}(pruv_g6_str(p, n))))", helper),
-        )),
-        "string_push_str" => Ok(fn_text(
-            &s,
-            "s: PruvH, p: *const u8, n: i64",
-            Some("PruvH"),
-            &format!(
-                "pruv_g6_guard(|| {{ let pruv_t: &str = pruv_g6_str(p, n); \
-                 pruv_g6_upd::<{}, _>(s, |pruv_o| {}(pruv_o, pruv_t)) }})",
-                c, helper
-            ),
-        )),
-        "string_with_capacity" => Ok(fn_text(
-            &s,
-            "n: i64",
-            Some("PruvH"),
-            &format!("pruv_g6_guard(|| pruv_g6_new({}(n)))", helper),
-        )),
-        "string_reserve" => Ok(fn_text(
-            &s,
-            "s: PruvH, n: i64",
-            Some("PruvH"),
-            &format!("pruv_g6_guard(|| pruv_g6_upd::<{}, _>(s, |pruv_o| {}(pruv_o, n)))", c, helper),
-        )),
-        "string_prepend_char" | "string_push_char" => Ok(fn_text(
-            &s,
-            "s: PruvH, c: i64",
-            Some("PruvH"),
-            &format!("pruv_g6_guard(|| pruv_g6_upd::<{}, _>(s, |pruv_o| {}(pruv_o, c)))", c, helper),
-        )),
-        "string_byte" => Ok(fn_text(
-            &s,
-            "s: PruvH, i: i64",
-            Some("i64"),
-            &format!("pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(s), i))", helper, c),
-        )),
         _ => Err(format!("foreign_shim: no adapter for catalog operation {}", op)),
     }
 }
@@ -909,11 +842,12 @@ fn trusted_adapter(f: &Function) -> R<String> {
     let call = format!("{}({})", f.name, args.join(", "));
     let s = adapter_sym(&f.name);
     let ps = params.join(", ");
-    if crate::gtype::key_is_scalar_vec(&f.ret) {
+    if crate::gtype::key_is_owned_descriptor(&f.ret) {
+        let slice = if f.ret == "string" { "result.as_bytes()" } else { "&result" };
         let mut params = params;
         params.push("out: *mut super::pruv_owned::PruvOwnedRaw".into());
         return Ok(fn_text(&s, &params.join(", "), None, &format!(
-            "pruv_g6_guard(|| {{ pruv_g6_register(); let result = {call}; unsafe {{ out.write(super::pruv_owned::PruvOwned::from_slice(&result).into_raw()); }} }})")));
+            "pruv_g6_guard(|| {{ pruv_g6_register(); let result = {call}; unsafe {{ out.write(super::pruv_owned::PruvOwned::from_slice({slice}).into_raw()); }} }})")));
     }
     if is_collection(&f.ret) {
         // G6b: the helper checked the result; box it once, even when empty
@@ -955,40 +889,6 @@ fn coll_adapters(t: &GType) -> R<String> {
     Ok(out)
 }
 
-fn string_bytes_adapter() -> String {
-    fn_text(
-        STRING_BYTES_SYM,
-        "h: PruvH, data: *mut *const u8, len: *mut i64",
-        None,
-        "pruv_g6_guard(|| { let pruv_s: &::std::string::String = pruv_g6_ref::<::std::string::String>(h); \
-         if data.is_null() || len.is_null() { pruv_g6_repr(\"null output\") } \
-         unsafe { *data = pruv_s.as_ptr(); *len = pruv_s.len() as i64; } })",
-    )
-}
-
-/// P3 M3: consume the String box and hand its buffer to the caller as (data, len, cap); an empty String gives
-/// (NULL, 0, 0), like pruv_copy_v2 of length 0. The block layout is (cap, 1), which pruv_free_v2 frees with the
-/// cap, so no shrinking realloc is needed.
-fn string_take_adapter() -> String {
-    fn_text(
-        STRING_TAKE_SYM,
-        "h: PruvH, data: *mut *mut u8, len: *mut i64, cap: *mut i64",
-        None,
-        "pruv_g6_guard(|| { \
-         let _ = ::std::hint::black_box(pruv_g6_alloc::pruv_runtime_rust_allocator_v2 as unsafe extern \"C\" fn()); \
-         if data.is_null() || len.is_null() || cap.is_null() { pruv_g6_repr(\"null output\") } \
-         if h.is_null() { pruv_g6_repr(\"null handle\") } \
-         let pruv_b: ::std::boxed::Box<::std::string::String> = \
-         unsafe { ::std::boxed::Box::from_raw(h as *mut ::std::string::String) }; \
-         PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); \
-         let mut pruv_s = ::std::mem::ManuallyDrop::new(*pruv_b); \
-         let pruv_n: usize = pruv_s.len(); \
-         if pruv_n == 0 { unsafe { ::std::mem::ManuallyDrop::drop(&mut pruv_s); \
-         *data = ::std::ptr::null_mut(); *len = 0; *cap = 0; } } \
-         else { unsafe { *data = pruv_s.as_mut_ptr(); *len = pruv_n as i64; *cap = pruv_s.capacity() as i64; } } })",
-    )
-}
-
 // ---------------------------------------------------------------------------
 // the module
 // ---------------------------------------------------------------------------
@@ -1005,8 +905,7 @@ fn prefix_adapter(text: &str, pre: &str) -> String {
     text.replace(&key, &to)
 }
 
-/// text of `mod pruv_g6_shim` for the (concrete) program prog; deterministic. take: the LLVM lowering used
-/// pruv_g6_v1_string_take (P3 M3), so the take adapter and the allocator marker reference are emitted;
+/// text of `mod pruv_g6_shim` for the (concrete) program prog; deterministic.
 /// unbox: sorted names of the trusted String functions lowered unboxed (P3 M5), one `<f>__str` adapter each;
 /// pre: P10H symbol prefix (`<pkg>__`, or "" for a program without a package name) of every `pruv_g6_v1_*` adapter
 /// and of the `pruv_g6_bridge_v1` marker, as the .ll side references them
@@ -1016,7 +915,6 @@ pub fn build_shim(
     _trust_callers: bool,
     budget: u64,
     foreign_checks: &str,
-    take: bool,
     unbox: &[String],
     pre: &str,
 ) -> R<String> {
@@ -1059,16 +957,11 @@ pub fn build_shim(
     } else {
         out.push(BRIDGE_RUNTIME.replace(&format!("pub static {}", BRIDGE_SYM), &format!("pub static {}{}", pre, BRIDGE_SYM)));
     }
-    if take || !unbox.is_empty() {
+    if !unbox.is_empty() {
         out.push(TAKE_RUNTIME.to_string());
     }
     let mut adapters: Vec<String> = Vec::new();
     for (name, text) in &items {
-        if let Some((op, _)) = cats.get(name) {
-            if op == "string_to_str" || op == "string_into_str" {
-                continue; // replaced by the borrowed view pruv_g6_v1_string_bytes
-            }
-        }
         if !cats.contains_key(name) && !trusted.contains_key(name) {
             continue; // contract scans (map_updated) are not used by the LLVM entries
         }
@@ -1086,12 +979,6 @@ pub fn build_shim(
     }
     for (name, (_, low)) in cats.iter().filter(|(_, (op, _))| op == "vec_clear").collect::<BTreeMap<_, _>>() {
         adapters.push(vec_clear_adapter(name, low_at(low, 0)?));
-    }
-    if cats.values().any(|(op, _)| op == "string_to_str") {
-        adapters.push(string_bytes_adapter());
-    }
-    if take && cats.values().any(|(op, _)| op == "string_to_str" || op == "string_into_str") {
-        adapters.push(string_take_adapter());
     }
     for name in unbox {
         if let Some(f) = trusted.get(name) {

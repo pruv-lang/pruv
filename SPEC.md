@@ -1215,7 +1215,7 @@ fn tree_count(t: Tree) -> i64
   assigning the field or `d` again revives it. A restore in the
   next statement keeps the form above. `p.g = move p.f;` and moves from `inout` and plain roots keep
   the errors below. Rust emits the partial move `d.f` (P10: hand Rust; the root is declared `mut`, also for a
-  `take` parameter, so a restore can reassign the field). LLVM lowers buffer fields at any path as above; `String`/`Vec` fields need the Rust backend.
+  `take` parameter, so a restore can reassign the field). LLVM lowers buffer fields at any path as above, including native String and scalar vector fields.
   Tests: [take field](tests/runtime/lg9_rt_take_field_move.pruv), [field kinds](tests/runtime/lg9_rt_field_move_kinds.pruv),
   [take argument](tests/runtime/lg9_rt_field_move_arg.pruv), [use after](tests/must_reject/lg9_move_field_arg_use_after.pruv),
   [other argument](tests/must_reject/lg9_move_field_arg_other_mention.pruv),
@@ -1327,10 +1327,9 @@ fn tree_count(t: Tree) -> i64
   admits as a vector element (a plain value, or an owned aggregate with `[u8]`, `[u16]` or `[i64]` buffers or `Vec<i64>` / `Vec<bool>`
   handles); each element is dropped with its owned fields when the vector
   is dropped or replaced, and a field assignment through `vec_at_mut` drops the old field value. Output and the
-  allocation balance match the Rust backend. An element type with a `String` field stays a Rust-backend type
-  (`codegen/unsupported_type`, as in R-6e-3). Tests: [accept field, inout and vec_at_mut](tests/spec/r6e_22_vl_struct.pruv),
+  allocation balance match the Rust backend. An internal vector element can own a native String field. A root host entry with a nominal vector element remains restricted. Tests: [accept field, inout and vec_at_mut](tests/spec/r6e_22_vl_struct.pruv),
   [accept handle field, plain enum and copy struct](tests/spec/r6e_22_vl_plain.pruv),
-  [reject String element field](tests/spec/r6e_22_vl_string.pruv),
+  [accept String element field](tests/spec/r6e_22_vl_string.pruv),
   [accept read-only parameter and result in legacy mode, both backends](tests/spec/lg3_vec_struct.pruv).
 - R-6e-23 **Handing a String over as a str (L-gaps 3).** `string_into_str(move s) -> str` consumes the owned
   `String` `s` (a `take` argument: a `take` parameter, an owned local, or another `move` source) and gives its
@@ -1448,8 +1447,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   payloads stay `type/entry_signature` and the LLVM backend rejects `E` with `codegen/unsupported_type`.
 - R-6f-4 **Owned String entry parameters.** A Rust host entry, with or without a state
   parameter, may take an owned `String` using `take key: String`; the wrapper passes ownership
-  to the body without a copy, and LLVM and the C ABI reject the signature with
-  `codegen/unsupported_type`.
+  to the body without a copy. A direct LLVM host entry uses R-6p-13.
 - R-6f-6 **Owned aggregate entry parameters.** In explicit mode a Rust host entry may take a parameter
   `x: S` or `take x: S` of an owned aggregate `S` (R-6e-3), including one with `Vec<i64>`, `Vec<bool>`,
   `String` or `[u8]` fields. A borrowed `x: S` is `x: &S` in Rust and a `take x: S` is `x: S`, moved into the
@@ -3024,7 +3022,7 @@ read by the checker, the verifier and both backends.
   elements, scalar `inout`, and non-first state remain `type/entry_signature`; the state is a public
   non-generic struct. `inout String` and `inout str` are `type/inout_type`, `take str` is `type/foreign_move`,
   nested vectors (`Vec<Vec<i64>>`) are `type/foreign_owned_type`, and non-i64 integer vector elements
-  (`Vec<u16>`) are `parse/small_int_unsupported`. R-6p-12 admits direct scalar vectors on LLVM. Other newly admitted signatures have no LLVM, LLVM Rust bindings
+  (`Vec<u16>`) are `parse/small_int_unsupported`. R-6p-12 admits direct scalar vectors on LLVM and R-6p-13 admits direct String. Other newly admitted signatures have no LLVM, LLVM Rust bindings
   or raw C ABI (`codegen/unsupported_type`).
   Tests: [ownership and state](tests/spec/r6p_8_owned.pruv), [requires](tests/spec/r6p_8_requires.pruv),
   [trusted callers](tests/spec/r6p_8_trust.pruv), [invariant state](tests/spec/r6p_8_reject_invariant.pruv),
@@ -3052,7 +3050,7 @@ read by the checker, the verifier and both backends.
   entry (`codegen/small_int_unsupported`); a trusted rust fn signature (`parse`, or `type` for a nested `[u16]`,
   R-6p-3); an owned general `Vec<T>` outside R-6p-12 (`codegen/unsupported_type`); fixed arrays
   (`type/fixed_array_position`); scalar `inout` (`type/entry_signature`); tuples other than the value tuples of
-  R-6p-10. Cost: scalars, slice borrows and the result handoff O(1), no input element copied; struct conversion linear
+  R-6p-10. Direct String entries follow R-6p-13. Cost: scalars, slice borrows and the result handoff O(1), no input element copied; struct conversion linear
   in its words; at most one O(output) copy when the shrink reallocates.
   Tests: [accept](tests/spec/r6p_9_narrow.pruv), [legacy entry](tests/spec/r6p_9_legacy.pruv),
   [inout reject](tests/spec/r6p_9_inout.pruv), [owned Vec reject](tests/spec/r6p_9_owned_vec.pruv),
@@ -3102,7 +3100,7 @@ read by the checker, the verifier and both backends.
   frees all taken inputs as handed off. Whether buffers allocated after handoff (growth of an empty taken input,
   a partially built result) are freed before the process exits is unspecified. Only a normal return transfers the
   result to the host.
-  P12f itself lifted no owned user type: apart from the scalar vectors of R-6p-12 they get `codegen/unsupported_type`
+  P12f itself lifted no owned user type: apart from the scalar vectors of R-6p-12 and String of R-6p-13 they get `codegen/unsupported_type`
   and owned tuple components `codegen/tuple_llvm_owned`.
   Cost: O(1) per descriptor check and handoff, no copy for an ABI allocation; partial cleanup is linear in the
   initialized prefix. `--rust-bindings` puts `PruvOwned<T>` and `PruvOwnedRaw` in a module `pruv_owned` (the
@@ -3125,11 +3123,23 @@ read by the checker, the verifier and both backends.
   descriptor are unspecified. Reads borrow in place. Normal return publishes the complete descriptor including
   spare capacity, freed once by the host. Descriptor check and handoff cost O(1), with zero bytes
   copied for ABI allocations. Bool validation costs O(len). Bindings use `&PruvOwned<T>` for read and
-  `PruvOwned<T>` for take and result. String, nominal vector elements, nested owned values, state
+  `PruvOwned<T>` for take and result. Direct String follows R-6p-13. Nominal vector elements, nested owned values, state
   and inout vector positions retain their previous restrictions.
   Tests: [entries](tests/spec/r6p_12_scalar_vec.pruv), [C and Rust callers](tests/abi/check_owned_vec.py),
   [WinX64](tests/abi/winci/c_caller_p12g.c), [nested result](tests/spec/r6p_12_option_vec.pruv),
   [inout](tests/must_reject/r6p_8_vec_inout.pruv).
+
+- R-6p-13 **String entries on LLVM.** A root host entry reads a String through a borrowed
+  `const pruv_owned_v1 *`, takes it through `pruv_owned_v1 *`, and returns it through a final
+  `pruv_owned_v1 *out` with void return. Byte size and alignment are (1,1). Every descriptor
+  passes R-6p-11 before UTF-8 validation, including under `--trust-callers`. Invalid UTF-8
+  stops with exit 101 and the failing byte offset. Only after validation do all taken inputs
+  transfer, before requires. A subsequent failure releases each taken input once. Only a normal
+  return writes the output, which the host frees once. Descriptor validation and handoff cost
+  O(1) with zero bytes copied. UTF-8 validation costs O(len). Bindings borrow or consume a
+  `PruvOwned<u8>`. Tests: [entries](tests/spec/r6f_4_take_string_llvm.pruv),
+  [inout rejection](tests/spec/r6p_13_string_inout.pruv), [C caller](tests/abi/winci/c_caller_p12g_str.c),
+  [allocation counts and Rust bindings](tests/abi/check_owned_string.py).
 
 ## 6q. For loops (P4)
 ```
@@ -4624,7 +4634,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `codegen/target_mismatch` | codegen | the object does not match the requested target (Rust compiler) |
 | `codegen/unsupported` | codegen | a native output this build cannot produce (Rust compiler) |
 | `codegen/unsupported_target` | codegen | a target that is not one of the four public targets (Rust compiler) |
-| `codegen/unsupported_type` | codegen | a construct the chosen backend does not implement yet, including an R-6p-8 owned signature on LLVM outside R-6p-12, or raw C |
+| `codegen/unsupported_type` | codegen | a construct the chosen backend does not implement yet, including an R-6p-8 owned signature on LLVM outside R-6p-12 and R-6p-13, or raw C |
 | `link/exe_entry` | link | `--emit exe` without `fn main() -> ()` |
 | `link/link_failed` | link | the linker failed; the message holds its first error line |
 | `link/linker_missing` | link | the linker could not be started |
