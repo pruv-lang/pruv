@@ -163,3 +163,11 @@ Known differences (not fixed):
   UTF-16 units as `[i64]` everywhere (packed keys, field words). Changing only `reference` would add a widening copy
   at the boundary, not remove the unpacking difference; the row closes with a lane-wide `[u16]` key form
   (SHAPE-DIFF-3, with the jstr J8 / access A2 change).
+
+## SHAPE-DIFF-3
+
+- M12-11 stays open, now blocked by M12-07. The lane-wide `[u16]` key form needs `HashMap<[u16], i64>` (the hand's
+  session and card maps are keyed by UTF-16 units), and that type is still rejected:
+  `parse/small_int_unsupported` "[: non-i64 integer and [u16] type arguments require P11" (probe
+  `let m: HashMap<[u16], i64> = map_new();`, rs compiler of 2026-11-30). `[u16]` parameters and borrowed `[u16]` views
+  compile (gap U is gone), so M12-11 closes together with M12-07 once map type arguments accept `[u16]`.

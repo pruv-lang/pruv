@@ -20,19 +20,20 @@ pub fn build(d: crate::json::JsonDocument, rid: i64) -> [i64] ! alloc
   let empty: [u8] = alloc(0, 0);
   let mut data: i64 = crate::util::field(d, rid, "data");
   if crate::access::kind(d, data) != 5 { data = crate::util::field(d, rid, "threads"); }
-  let ids: [i64] = crate::util::elements(d, data);
-  let mut lim: i64 = len(ids);
-  if lim > 50 { lim = 50; }
+  let children: crate::util::Bounds = crate::util::children(d, data);
+  let mut child: i64 = children.lo;
   let mut rows: [i64] = alloc(450, 0);
   let mut tx: [u8] = alloc(0, 0);
   let mut count: i64 = 0;
   let mut k: i64 = 0;
-  while k < lim
-    invariant 0 <= k && k <= lim && lim <= 50 && lim <= len(ids) && 0 <= count && count <= k && len(rows) == 450
+  while child < children.hi && k < 50
+    invariant 0 <= k && k <= 50 && 0 <= count && count <= k && len(rows) == 450
     invariant len(tx) <= 100000000
-    decreases lim - k
+    invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6
+    decreases 50 - k
   {
-    let t: i64 = ids[k];
+    let t: i64 = child;
+    child = crate::util::sibling(d, child);
     k = k + 1;
     if crate::access::kind(d, t) == 6 {
       let idv: str = crate::util::str_at(d, crate::util::field(d, t, "id"));

@@ -548,3 +548,10 @@ Counts: 44 rows; `=` 1, `E` 4, `FIX` 7, `GAP` 31, `NEW-GAP` 0, `HOST` 1.
 - FIX `one_line` (H) -> text:153: Pruv appends scalars to one output with one held space and stops at the limit; hand collects word views, joins, clips and copies; the draft notes hand could write to one buffer too (shape follows Pruv here; recheck in SHAPE-DIFF-3).
 - FIX `canonical_iso` (H) -> time:72: fixed-index punctuation reads and a `dig` call per digit where hand loops over 23 positions and folds; use one position walk with field accumulation.
 - FIX `select` time hand-off (H) -> plan:158 `export_at`, `select`:174, `fit`:75: owned decode, `to_bytes` copy, then `at.to_vec()` in `fit`; hand moves the owned string into `Plan`; use `str_into_bytes(move s)` and a taken arg.
+
+## SHAPE-DIFF-3 hand change
+
+- Hand `iso` (hand/opencode.rs:295) aligned to the oracle: an integer token beyond 2^53-1 now returns `Ok(None)`
+  (absent, policy P4, as Pruv `time::iso_of` where `access::number` gives `has_integer=false`) instead of `Err(())`.
+  Pruv was already correct here; this closes the time row "OpenCode `iso` number branch ... 9007199254740992".
+  Check: the hand builds with `cargo check` (serde_json, rusqlite 0.40 bundled) with no warnings.

@@ -24,7 +24,7 @@ MUTANTS = [
     ('plan-counted-as-tool', 'item.pruv', '} else if crate::access::string_is(d, ty, "plan") == 1 {', '} else if crate::access::string_is(d, ty, "planx") == 1 {'),
     ('generic-tool-not-counted', 'item.pruv', '        tools = tools + 1;', '        tools = tools + 0;'),
     ('budget-omission-removed', 'root.pruv', 'crate::read::Absorbed::Full => { more = true; fin = true; }', 'crate::read::Absorbed::Full => { fin = true; }'),
-    ('reply-bytes-cap-off-by-one', 'item.pruv', 'if rbytes > 32768 { rbytes = 32768; }', 'if rbytes > 32767 { rbytes = 32767; }'),
+    ('reply-bytes-cap-off-by-one', 'read.pruv', 'if rb > 32768 { rb = 32768; }', 'if rb > 32767 { rb = 32767; }'),
     ('later-plan-replaces-first', 'read.pruv', 'if hs[3] == 0 && raw.has_plan {', 'if raw.has_plan {'),
     ('lone-cwd-accepted', 'root.pruv', ' || crate::folder::lone_at(d, cw)', ''),
     ('code-rounding-lost', 'rpc.pruv', 'let hi: str = "32601000000000001818989403545856475830078125";', 'let hi: str = "32601";'),

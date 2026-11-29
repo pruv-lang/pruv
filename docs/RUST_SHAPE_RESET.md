@@ -198,6 +198,7 @@ Tightened after the debate (`0d3535db`):
 - L3-1..L3-10 test suites, fixtures and hand Rust lanes stay. They are the oracle and baseline harness for the reset.
 - Status: SHAPE-DIFF: shape-fixable rows closed: opencode `dirname` 4.4t-RV and 4.3f-S helpers, claude `from_string` 4.4c-SV, codex 4.3f-S, grok `req_init` literal and history `part` SC. MCP stdio at 0 differences (review checked), measured rs/rust vs hand: perf gate PASS (24 cells, 2 S-only debt). Rest listed as SHAPE-DIFF-2 in the bundle notes.
 - Status: SHAPE-DIFF-2: time `iso_raw` unset without a scan (cd62bfd2); rows PB, TR, M12-11, jstr/access B and U classified (a8032a87); per-function tables for 13 pieces with FIX and NEW-GAP rows in each RESHAPE.md (6 new gaps); codex q mutants 11/11 killed; no piece at 0 differences, so nothing measured. Turns collector rewrite (T0-T10 but T5) done in a delegation copy, not yet applied. Rest listed as SHAPE-DIFF-3 in the bundle notes.
+- Status: SHAPE-DIFF-3: pkgs per-function tables (79bf1d6f); json and OpenCode hands aligned to the oracle, M12-11 blocked by M12-07 (f25550d7); codex 4.3f-E/F rows 1-5, 7, 8 closed (row 6 replay stays a gap), jstr J8 and access A2 on `[u16]` (J1, A3 gaps), time and framing 20 of 28 rows (03313f3a); 13 gap rows in the bundle notes; codex q mutants 16/16 killed; no piece at 0 differences, so nothing measured. Rest listed as SHAPE-DIFF-4 in the bundle notes.
 
 ## 9. Toward replacing Lair
 

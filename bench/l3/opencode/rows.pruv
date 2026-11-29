@@ -128,11 +128,10 @@ pub fn updated_number(kind: i64, a: i64, b: i64, qb: [u8]) -> i64 ! alloc
   return 0;
 }
 
-// "+YYYYYY-MM-DDTHH:mm:ss.sssZ" for 253402300800000 <= ms <= 8640000000000000 (years 10000..275760); empty only if the
-// calendar arithmetic left its guarded ranges.
+// "+YYYYYY-MM-DDTHH:mm:ss.sssZ" for 253402300800000 <= ms <= 8640000000000000 (years 10000..275760).
 fn format_ext(ms: i64) -> [u8] ! alloc
   requires 253402300800000 <= ms && ms <= 8640000000000000
-  ensures len(result) == 0 || len(result) == 27
+  ensures len(result) == 27
 {
   let c: crate::time::Civil = crate::time::civil(ms);
   let y: i64 = c.year;
@@ -143,10 +142,6 @@ fn format_ext(ms: i64) -> [u8] ! alloc
   let mi: i64 = (rem / 60000) % 60;
   let sec: i64 = (rem / 1000) % 60;
   let f: i64 = rem % 1000;
-  if y < 10000 || y > 275760 || m < 1 || m > 12 || d < 1 || d > 31 || rem < 0 || h < 0 || h > 23 {
-    let none: [u8] = alloc(0, 0);
-    return none;
-  }
   let mut out: [u8] = alloc(0, 0);
   arr_reserve(inout out, 27);
   arr_push(inout out, 43);
@@ -187,8 +182,10 @@ pub fn db_iso(v: i64) -> [u8] ! alloc
 {
   let empty: [u8] = alloc(0, 0);
   if v <= 0 { return empty; }
-  let t: i64 = crate::time::integer_time(v);
-  if t != crate::time::time_none() { return crate::time::format_iso(t); }
+  match crate::time::supported_ms(v) {
+    Some(ms) => { return crate::time::format_iso(ms); }
+    None => {}
+  }
   if v < 253402300800000 || v > 8640000000000000 { return empty; }
   return format_ext(v);
 }

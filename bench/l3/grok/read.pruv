@@ -408,24 +408,6 @@ fn assemble(col: crate::turns::Collected, title: str, model: str, omitted: bool)
   return p;
 }
 
-// One framing event: 0 = consumed, 1 = a failed line (the caller reports InternalInvariant).
-fn event_step(win: [u8], kd: i64, lo: i64, hi: i64, inout e: crate::line::Entry, inout collector: crate::turns::Collector) -> i64 ! alloc
-  requires (kd == 0 || kd == 1) && 0 <= lo && lo <= hi && hi <= len(win) && hi - lo <= 1048576
-  requires crate::turns::ok(collector) && collector.begun < 100000000
-  ensures crate::turns::ok(collector) && collector.begun <= 100000000
-  ensures collector.begun == old(collector).begun || collector.begun == old(collector).begun + 1
-{
-  if kd == 1 {
-    // a dropped over-long line: a user line there detaches the draft and marks the next one clipped
-    // (hand `dropped_user(&win[p..p + DROP_HEAD])`: the head is borrowed from the window, not copied)
-    if crate::framing::dropped_user(subview(win, lo, hi)) { crate::turns::skip_user(inout collector); }  // MUT:M10 => if false { crate::turns::skip_user(inout collector); }
-    return 0;
-  }
-  let r: i64 = line_step(subview(win, lo, hi), inout e, inout collector);
-  if r != 0 { return 1; }
-  return 0;
-}
-
 // The read packet (mode 1, row width 10) of a stored history window. omitted = the window does not start at the file start.
 // Framing (reference/tail.ts openLineWindow) walks the window once with a cursor; each event goes straight to the collector,
 // so no event array is built. Events in file order:
@@ -447,27 +429,14 @@ pub fn window(win: [u8], omitted: bool, title: str, model: str) -> [i64] ! alloc
     invariant crate::turns::ok(collector) && collector.begun <= p
     decreases n - p
   {
-    let q: i64 = crate::framing::find_lf(win, p);
-    let mut kd: i64 = -1;
-    let lo: i64 = p;
-    let mut hi: i64 = p;
-    if q < 0 {
-      if n - p > 1048576 { kd = 1; hi = p + 8192; }
-      p = n;
-    } else {
-      let ln: i64 = q - p;
-      if ln > 1048576 {
-        kd = 1;
-        hi = p + 8192;
-      } else if ln > 0 {
-        kd = 0;
-        hi = q;
-      }
-      p = q + 1;
+    let q: i64 = find_byte(win, 10, p, n);
+    if q - p > 1048576 {
+      if crate::framing::dropped_user(subview(win, p, p + 8192)) { crate::turns::skip_user(inout collector); }  // MUT:M10 => if false { crate::turns::skip_user(inout collector); }
+    } else if q < n && q > p {
+      if line_step(subview(win, p, q), inout entry, inout collector) != 0 { return crate::packet::simple_error(1, 12, 6, 2); }
     }
-    if kd >= 0 {
-      if event_step(win, kd, lo, hi, inout entry, inout collector) != 0 { return crate::packet::simple_error(1, 12, 6, 2); }
-    }
+    if q == n { break; }
+    p = q + 1;
   }
   return assemble(crate::turns::packet(crate::turns::finish(inout collector), 0, false), title, model, omitted);
 }

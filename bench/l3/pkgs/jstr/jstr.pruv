@@ -66,7 +66,7 @@ pub fn step(a: [u8], p: i64, end: i64) -> Step
   return Step { next: p + n, value: v };
 }
 
-pub fn string_units(source: [u8], start: i64, end: i64) -> [i64] ! alloc
+pub fn string_units(source: [u8], start: i64, end: i64) -> [u16] ! alloc
   requires 0 <= start && start <= end && end <= len(source) && end <= 16777216
   ensures len(result) <= end - start
   ensures forall i in 0..len(result): (0 <= result[i] && result[i] <= 65535)
@@ -87,7 +87,7 @@ pub fn string_units(source: [u8], start: i64, end: i64) -> [i64] ! alloc
     if s.value <= 65535 { count = count + 1; } else { count = count + 2; }
     p = s.next;
   }
-  let mut out: [i64] = alloc(0, 0);
+  let mut out: [u16] = alloc(0, 0);
   arr_reserve(inout out, count);
   p = first;
   while p < stop
@@ -109,7 +109,7 @@ pub fn string_units(source: [u8], start: i64, end: i64) -> [i64] ! alloc
 }
 
 // True iff string_units(source, start, end) equals key[0..klen]; no allocation.
-pub fn units_equal(source: [u8], start: i64, end: i64, key: [i64], klen: i64) -> bool
+pub fn units_equal(source: [u8], start: i64, end: i64, key: [u16], klen: i64) -> bool
   requires 0 <= start && start <= end && end <= len(source) && end <= 16777216 && 0 <= klen && klen <= len(key)
 {
   let mut p: i64 = start;

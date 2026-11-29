@@ -1,6 +1,6 @@
 // Grok history framing (reference/tail.ts openLineWindow + grok.ts droppedUser).
 //
-// read::window walks the window once with find_lf from scan_start and hands each event (line span or drop marker) straight to the
+// read::window walks the window once with find_byte from scan_start and hands each event (line span or drop marker) straight to the
 // collector; there is no event array (R06). The event rules are written next to read::window.
 //  - Empty LF-terminated lines (length 0) emit no event: they can never parse to an object.
 //  - The chunking of the TS stream (256 KiB) is not modelled: with the whole window in one buffer the event order is identical
@@ -141,30 +141,13 @@ pub fn dropped_user(head: [u8]) -> bool ! alloc
 
 // ---- cursor ----
 
-// Index of the first LF at or after `from`, or -1.
-pub fn find_lf(w: [u8], from: i64) -> i64
-  requires 0 <= from && from <= len(w)
-  ensures result == -1 || (from <= result && result < len(w))
-{
-  let mut i: i64 = from;
-  while i < len(w)
-    invariant from <= i && i <= len(w)
-    decreases len(w) - i
-  {
-    let c: i64 = w[i];
-    if c == 10 { return i; }
-    i = i + 1;
-  }
-  return -1;
-}
-
 // Where scanning starts: 0, or just past the first LF when the window starts inside the file (n when there is no LF).
 pub fn scan_start(window: [u8], omitted: bool) -> i64
   ensures 0 <= result && result <= len(window)
 {
   if omitted {
-    let q0: i64 = find_lf(window, 0);
-    if q0 < 0 { return len(window); }
+    let q0: i64 = find_byte(window, 10, 0, len(window));
+    if q0 == len(window) { return len(window); }
     return q0 + 1;
   }
   return 0;

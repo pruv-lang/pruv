@@ -110,16 +110,19 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn string(&mut self) -> ParseResult<()> {
+    /// Returns the plain bit: true when the string has no escape (tape slot 5 of a string or key record).
+    fn string(&mut self) -> ParseResult<bool> {
         self.pos += 1;
+        let mut plain = true;
         while let Some(byte) = self.peek() {
             match byte {
                 b'"' => {
                     self.pos += 1;
-                    return Ok(());
+                    return Ok(plain);
                 }
                 0..=31 => return Err((self.pos, 16)),
                 b'\\' => {
+                    plain = false;
                     self.pos += 1;
                     match self.required()? {
                         b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {}
@@ -159,12 +162,13 @@ impl Parser<'_> {
         if key && byte != b'"' {
             return Err((start, 7));
         }
+        let mut plain = 0;
         let kind = match byte {
             b'n' => { self.literal(b"null")?; 0 }
             b'f' => { self.literal(b"false")?; 1 }
             b't' => { self.literal(b"true")?; 2 }
             b'-' | b'0'..=b'9' => { self.number()?; 3 }
-            b'"' => { self.string()?; if key { 7 } else { 4 } }
+            b'"' => { plain = self.string()? as i64; if key { 7 } else { 4 } }
             b'[' => { self.pos += 1; 5 }
             b'{' => { self.pos += 1; 6 }
             _ => return Err((start, 6)),
@@ -180,7 +184,7 @@ impl Parser<'_> {
         // The tape grows inside the append (Vec doubling), the growth point the Pruv push has.
         let capacity = self.tape.capacity();
         self.tape.extend_from_slice(&[
-            kind, start as i64, self.pos as i64, (id + 1) as i64, parent, 0,
+            kind, start as i64, self.pos as i64, (id + 1) as i64, parent, plain,
         ]);
         if self.tape.capacity() != capacity {
             count(|c| c.allocations += 1);

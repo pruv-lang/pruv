@@ -11,24 +11,25 @@
 pub struct Ctl { fail: i64, stage: i64, slot: i64, overall: i64, got: bool, n: i64 }
 
 // child arguments: app-server --stdio, then the host's extra arguments
-fn child_args(argv: str, sp: [i64]) -> ProcessArgs ! alloc
-  requires len(sp) >= 2 && sp[0] == 0 && 0 <= sp[1] && sp[1] <= 1048576 && len(sp) == 2 + 2 * sp[1]
+fn child_args(argv: str) -> ProcessArgs ! alloc
+  requires len(argv) <= 1048576
+  requires forall k in 0..len(argv): argv[k] == 0 ==> is_char_boundary(argv, k + 1)
 {
+  let n: i64 = len(argv);
   let mut a: ProcessArgs = proc_args_new();
   a = proc_args_push(move a, "app-server");
   a = proc_args_push(move a, "--stdio");
-  let cnt: i64 = sp[1];
-  let mut k: i64 = 0;
-  while k < cnt
-    invariant 0 <= k && k <= cnt && proc_args_len(a) == k + 2
-    invariant sp[0] == 0 && len(sp) == 2 + 2 * cnt && cnt == sp[1]
-    decreases cnt - k
+  let mut start: i64 = 0;
+  while start < n
+    invariant 0 <= start && start <= n
+    invariant proc_args_len(a) <= start + 2
+    invariant is_char_boundary(argv, start)
+    decreases n - start
   {
-    let lo: i64 = sp[2 + 2 * k];
-    let hi: i64 = sp[3 + 2 * k];
-    if lo < 0 || hi < lo || hi > len(argv) || !is_char_boundary(argv, lo) || !is_char_boundary(argv, hi) { return move a; }
-    a = proc_args_push(move a, subview(argv, lo, hi));
-    k = k + 1;
+    let end: i64 = find_byte(argv, 0, start, n);
+    a = proc_args_push(move a, subview(argv, start, end));
+    if end == n { return move a; }
+    start = end + 1;
   }
   return move a;
 }
@@ -44,7 +45,7 @@ pub fn start(binary: str, argv: str, cwd: str, timeout_ms: i64, inout ctl: Ctl) 
 {
   let sp: [i64] = crate::args::arg_spans(argv);
   if sp[0] != 0 { ctl.fail = 2; let l0: Loop = ev_new(3); return move l0; }
-  let args: ProcessArgs = child_args(argv, sp);
+  let args: ProcessArgs = child_args(argv);
   ctl.stage = 1;
   let child: Process = proc_spawn_quiet(binary, args, cwd);
   if !proc_ok(child) {
@@ -306,17 +307,7 @@ fn head(d: crate::json::JsonDocument, m: i64, lower: bool) -> [u8] ! alloc
 fn lit_at(hay: [u8], i: i64, lit: str) -> bool
   requires 0 <= i && i <= len(hay) && len(lit) <= len(hay) - i
 {
-  let mut k: i64 = 0;
-  while k < len(lit)
-    invariant 0 <= k && k <= len(lit)
-    decreases len(lit) - k
-  {
-    let x: i64 = hay[i + k];
-    let y: i64 = lit[k];
-    if x != y { return false; }
-    k = k + 1;
-  }
-  return true;
+  return eq_range(hay, i, lit, 0, len(lit));
 }
 
 // hay.windows(len(lit)).any(|w| w == lit)

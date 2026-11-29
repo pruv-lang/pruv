@@ -9,17 +9,11 @@ pub fn jsonl_next(data: [u8], offset: i64, is_final: bool) -> JsonlStep
   requires 0 <= offset && offset <= len(data)
   ensures is_variant(result, JsonlStep::Line) ==> (offset <= variant_field(result, JsonlStep::Line, start) && variant_field(result, JsonlStep::Line, start) <= variant_field(result, JsonlStep::Line, end) && variant_field(result, JsonlStep::Line, end) <= variant_field(result, JsonlStep::Line, next) && variant_field(result, JsonlStep::Line, next) <= len(data) && offset < variant_field(result, JsonlStep::Line, next))
 {
-  let mut i: i64 = offset;
-  while i < len(data)
-    invariant offset <= i && i <= len(data)
-    decreases len(data) - i
-  {
-    if data[i] == 10 {
-      let mut end: i64 = i;
-      if i > offset { if data[i - 1] == 13 { end = i - 1; } }
-      return JsonlStep::Line(offset, end, i + 1);
-    }
-    i = i + 1;
+  let i: i64 = find_byte(data, 10, offset, len(data));
+  if i < len(data) {
+    let mut end: i64 = i;
+    if i > offset && data[i - 1] == 13 { end = i - 1; }
+    return JsonlStep::Line(offset, end, i + 1);
   }
   if !is_final { return JsonlStep::NeedMore; }
   if offset < len(data) { return JsonlStep::Line(offset, len(data), len(data)); }

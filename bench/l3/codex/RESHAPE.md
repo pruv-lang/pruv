@@ -95,9 +95,9 @@ Not applied (rows). Each needs more than the time cap allowed, a shared module c
 | 4.3f-N | `ctl.n = 0` after each parse is overwritten by the next `step`; `parse_line` takes `inout line` and an unread `st` | `rpc`, `root` | `parse_line(&[u8])` |
 | 4.3f-B | closed in 4.4v: the private `rpc::receive` copy is gone (`step` calls `transport::receive`); `line` and the held arena `hb` start empty with a reserve and grow by `arr_append` (`extend_from_slice`); `ByteBuffer` / `byte_buffer` / `grow_bytes` and the unread stderr tail removed (stderr is still read and dropped: row 4.4v-SN in `../lib/RESHAPE.md`) | `util`, `rpc`, `root`, `read::absorb`; `pkgs/transport` | empty `Vec` + `extend_from_slice`; stderr discarded |
 | 4.3f-K | `kind_of` looks up `method` when there is no `id`, and re-reads the number span with `raw_span` | `rpc::kind_of` | returns early on no `id` |
-| 4.3f-E | `util::elements` builds the whole id array, then consumers walk it again | `util`, `list`, `item`, `read` | iterates; stops at 50 / at the budget (needs a `pkgs/access` element cursor; run all consumers) |
+| 4.3f-E | Closed in SHAPE-DIFF-3. Each consumer follows sibling links directly | `util`, `list`, `item`, `read` | iterates; stops at 50 / at the budget |
 | 4.3f-L | `has_phrase` lowercases per comparison; `error_class` / `error_detail` decode the whole message before taking 300 units | `rpc` | lowercases 300 units once; `take(300)` on the iterator |
-| 4.3f-F | the reply byte budget is clipped in `read_turn` and again in `absorb`; `replay` re-validates UTF-8 and re-folds the already folded reply; `text_layout` + `finish_inplace` plan twice; `finish` copies rows by a loop; `bad` is a 1-slot array | `item`, `read`, `packet::assemble`; `pkgs/turns` | sums raw lengths, clips once on admission; one budget pass |
+| 4.3f-F | Partly closed in SHAPE-DIFF-3. Reply cost, kept count and row hand-off are closed. Replay still checks the packed spans and re-folds the reply. | `item`, `read`, `pkgs/turns` | Keeps typed turn fields and their final lengths and flags. |
 | 4.3f-T | `item_text` keeps `first` / `total` beside `out` | `item::item_text` | borrows the direct `text`, joins only content parts |
 | 4.3f-P | plan state is `pl: [i64; 64]` + `pb: [u8; 18024]` allocated before any plan; `marker_end` returns -1 for "no marker" and checks an unreachable `m > n` | `plan`, `root` | `Option<Plan>` built on the first plan; `marker_end` returns 0 |
 | 4.3f-R | `child_args` copies each argument with `substr` before `proc_args_push` | `rpc::child_args` | passes `&str` |
@@ -193,15 +193,29 @@ L-gaps 16 closed 4.4za-QE: a quiet child's stream 2 is at end of file from the s
 
 Kinds as in `bench/l3/lib/RESHAPE.md` "SHAPE-DIFF-2 per-function tables" (`=`, `E` range obligation, `FIX`,
 `GAP`, `NEW-GAP`, `HOST`). Draft by Codex against the hand Rust and the generated Rust; only `FIX` and `NEW-GAP` rows are
-carried here, all open (SHAPE-DIFF-3).
+carried here. SHAPE-DIFF-3 dispositions follow below.
 
 Counts: 44 rows; `=` 1, `E` 4, `FIX` 8, `GAP` 27, `NEW-GAP` 0, `HOST` 4.
 
-- FIX `child_args` -> rpc:14,41 `child_args/start`: builds a `(lo,hi)` word array from the NUL string and walks it again; runtime `proc_args_push` does `String::from(arg)` per arg; merge split and push as `args::build_args` does.
-- FIX `push_escaped` -> util:44,36 `push_escaped/hex`: branch and arithmetic twice where hand reads a 16-byte HEX table; read both digits from one constant table.
-- FIX `has_phrase` -> rpc:337,323,306: `windows` slice compare split into a position loop and a byte loop; make `lit_at` one `eq_range`.
-- FIX `list_rows`, `item_text`, `read_turn`, `absorb` array walks -> util:133 `elements`, list:23, item:44,80, read:26: 4.3f-E only partly closed; still fills a full `Vec<i64>(n)` then walks again; move the cursor into the consumer loop so the 50-item/budget stop applies on the first walk.
-- FIX `read_turn` -> `absorb` reply cost -> item:114, read:52: 4.3f-F open; saturates `rbytes` at 32,768 per piece then `min`s again on entry where hand sums and clips once; drop the per-piece saturation.
-- FIX `finish` prompt/reply -> read:133,125,99,106, turns:767,806 `begin_ref/answer_ref`: re-checks offsets/tags/counts in reverse, re-validates UTF-8 and recomputes budget/clipped with virtual padding 4; pass final length and flags (4.3f-F).
-- FIX `finish` kept count -> read:211,221, turns:635,861: two bodies call the same `turns::plan` and `replay` compares both; pass the first `Layout` (4.3f-F).
-- FIX `finish` row hand-off -> read:253,269: failure as `[i64;1]` and `10*kept` words copied one by one into new `rows`; use `inout bool` and move the row buffer then append the plan ref pair (4.3f-F).
+## SHAPE-DIFF-3
+
+| SHAPE-DIFF-2 FIX row | Status | Change and generated Rust, or remaining gap |
+|---|---|---|
+| 1. `child_args` | Closed | `rpc::start` keeps the `arg_spans` validation (size cap, trailing NUL, UTF-8 fact, gap U8), as `mcp_check` and `supervise`, and passes only `argv`. `child_args` pushes the two literals, then one `find_byte` NUL scan pushing `subview(argv, start, end)`, as `build_args`. No span reads in the callee. |
+| 2. `push_escaped` | Closed | One `&'static str` hex table. Both digits use `hex.as_bytes().get_unchecked(..)` in the same `extend_from_slice`. |
+| 3. `has_phrase` | Closed | `lit_at` emits a single borrowed byte-slice equality at each candidate position. |
+| 4. Array walks (4.3f-E) | Closed | List, content parts, turn items and page admission walk sibling links in their own loops. Rust reads `d.tape[6 * child + 3]` with a proved index. No element-id vector is built. |
+| 5. Reply cost (4.3f-F) | Closed | Rust sums `rbytes + x.len() as i64` for each admitted answer piece. Only admission caps that sum at 32768. The separate folded text still clips on whole scalars. |
+| 6. Prompt/reply replay (4.3f-F) | Open | The hand retains owned strings and the clipped flag. The caller in `root.pruv` retains offsets in `[i64]` and a separate byte arena across pages. Its contract carries neither the offset bounds nor UTF-8 validity. Direct range access in a compiler probe reports `index_oob` — “cannot prove subview range 0 <= lo <= hi <= len(hb) in held_prompt”. Even with proved bounds the borrowed text probe reports `utf8_invalid` — “cannot prove valid UTF-8 bytes in subview of b in held_text”. Replay retains validation and the padded answer call. |
+| 7. Kept count (4.3f-F) | Closed on entry | Generated Rust calls `plan(c)` once in `turns::finish`. It consumes that `Plan` for the kept count and byte size, and passes the resulting `Finished` to `packet`. The duplicate planner and `Layout` from the earlier table are gone. |
+| 8. Row hand-off (4.3f-F) | Closed | Replay takes `bad: &mut bool`. Finish moves `let mut rows = col.turns;` and appends each pair of plan offsets with `extend_from_slice`. |
+
+Verification with the designated release compiler:
+
+| Suite | rs/rust | rs/llvm |
+|---|---|---|
+| `python3 bench/l3/codex/test_impl.py` | 136/136 | 136/136 |
+| `q.py`, default 2000 random + 20 probes + 3 heavy | 1633 exact, 390 classified, 0 unexplained | 1633 exact, 390 classified, 0 unexplained |
+
+The fixed TS oracle passed 136/136. From this directory the rs-only differential command was
+`python3 -Bc 'import q; q.PAIRS = [("rs","rust"),("rs","llvm")]; q.main()'`.
