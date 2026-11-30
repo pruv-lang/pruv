@@ -2557,7 +2557,7 @@ runtime|tests/runtime/r6t_4c_narrow_elem.pruv	1 case: obl=16 1	default=a8c8de8c4
 runtime|tests/runtime/r6t_4d_fixed_inout.pruv	1 case: obl=17 1	default=0599b5eeaae2
 runtime|tests/runtime/r6t_4d_fixed_inout_param.pruv	1 case: obl=4 1	default=ae2229845569
 runtime|tests/runtime/r6t_4e_copy_fixed.pruv	1 case: obl=31 1	default=fdf027c0e91d
-runtime|tests/runtime/r6z1_from_bits.pruv	1 case: obl=5 1	default=d63ce570f2bb
+runtime|tests/runtime/r6z1_from_bits.pruv	1 case: obl=6 1	default=7b4b828bae2a
 runtime|tests/runtime/refine_array_edges.pruv	1 case: obl=1 1	default=2c2379f8d76c
 runtime|tests/runtime/refine_edges.pruv	1 case: obl=1 1	default=d2fdd45c333a
 runtime|tests/runtime/refine_elem_high.pruv	1 case: obl=1 1	default=2c2379f8d76c

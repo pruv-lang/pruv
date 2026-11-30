@@ -23,3 +23,10 @@ pub fn nan_bits() -> bool
 {
     return f64_is_nan(f64_from_bits(9221120237041090561));
 }
+
+pub fn pos_bits(x: u64) -> bool
+    requires f64_from_bits(x) >= 0.0
+    ensures result
+{
+    return f64_from_bits(x) >= 0.0;
+}

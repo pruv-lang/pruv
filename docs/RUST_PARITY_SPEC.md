@@ -1334,3 +1334,6 @@ writes `hi * 4294967296 + lo`. A `[u8; N]` result held as an owned `Vec<u8>` (`f
 | `copy(fmt(x))` with the call as the argument | `type/type_mismatch` | R-6t-4e for a call argument (today bind it to a local first) |
 | `Option` / `Result` `==` in code (g34c) | `type/eq_type` | R-6e-30 extended to the generic library enums; R-6e-29 on LLVM |
 | test gaps | open | the 19.5 list, end audit B repros, SD-LANG-1 OPTIONAL cases |
+| library builtin args in contracts | `map_updated::<i64, Option<bool>>(m, m0, 1, None)` is `type/type_mismatch` | the R-6e-30b expected-type rule for builtin arguments (today write `None::<bool>`) |
+| `f64` in a struct invariant on LLVM | accepted (invariants are proof-only, dropped before codegen) | nothing at runtime; reject it only if invariants ever get compiled |
+| SD-LANG-3 audit OPTIONAL | open | the `eq_type` message names the old rule; R-6e-30b tests use only `return`; runtime cases for a `bool` field diff, `-0.0`, `inf`; reject codes table gaps |

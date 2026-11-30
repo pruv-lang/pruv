@@ -4761,7 +4761,7 @@ mutate|tests/runtime/r6t_4c_narrow_elem.pruv	6 cases: error parse/syntax 4, erro
 mutate|tests/runtime/r6t_4d_fixed_inout.pruv	6 cases: error parse/syntax 6	0/check=aaf0219cc082	1/check=64aa071eb65a	2/check=8a414a2ebb8f	3/check=c5773272fca1	4/check=25daa15cfc14	5/check=884d8f7b66fc
 mutate|tests/runtime/r6t_4d_fixed_inout_param.pruv	6 cases: error parse/syntax 3, ok 2, error parse/char_literal 1	0/check=a4652e6cfab8	1/check=96481e170df7	2/check=af0e5a7c1cbb	3/check=fd914019f86a	4/check=8d2d9410c55a	5/check=cd8bf874edb3
 mutate|tests/runtime/r6t_4e_copy_fixed.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error parse/reserved_name	0/check=fbd390a97bc1	1/check=47a7b23e81ba	2/check=7779919a8b4d	3/check=2a2129141855	4/check=0582d4606345	5/check=2d4d8bc408bc
-mutate|tests/runtime/r6z1_from_bits.pruv	6 cases: error parse/reserved_name 3, ok 2, error parse/syntax 1	0/check=0cc619fca205	1/check=695d74f64ac7	2/check=c1d169e74696	3/check=ba5abdffcd79	4/check=2ff28c96f51a	5/check=794cdc05295f
+mutate|tests/runtime/r6z1_from_bits.pruv	6 cases: error parse/reserved_name 3, error parse/syntax 1, error type/type_mism	0/check=0c3e16b83bec	1/check=7b582d8aebb4	2/check=2bde51015850	3/check=fc6649ea62e2	4/check=6de3a0ca407a	5/check=3a55b3b1cd3c
 mutate|tests/runtime/refine_array_edges.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/refinement_sy	0/check=f8a5050135b1	1/check=e4add8d253cf	2/check=6e71765879a5	3/check=c5706a73ab1c	4/check=6c55d1089a79	5/check=a86ec62e8b43
 mutate|tests/runtime/refine_edges.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/refinement_sy	0/check=833251b01f87	1/check=05efb0430fe9	2/check=b9ff1f82e4a0	3/check=5f90d8124802	4/check=4fb0f3246ebf	5/check=fcafd136c35b
 mutate|tests/runtime/refine_elem_high.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error parse/refinement_sy	0/check=9a1361897c58	1/check=7c8e853ff29c	2/check=5a087eaf0b97	3/check=6242f263036b	4/check=369bd191062a	5/check=dcf586223a2b
@@ -5400,7 +5400,7 @@ runtime|tests/runtime/r6t_4c_narrow_elem.pruv	1 case: ok 1	check=183e978b70d4
 runtime|tests/runtime/r6t_4d_fixed_inout.pruv	1 case: ok 1	check=a8a6a16ab2a1
 runtime|tests/runtime/r6t_4d_fixed_inout_param.pruv	1 case: ok 1	check=5bb2a49cb8f4
 runtime|tests/runtime/r6t_4e_copy_fixed.pruv	1 case: ok 1	check=6b4d3f67fa00
-runtime|tests/runtime/r6z1_from_bits.pruv	1 case: ok 1	check=289cf5be4b9f
+runtime|tests/runtime/r6z1_from_bits.pruv	1 case: ok 1	check=64a68e9ed5d4
 runtime|tests/runtime/refine_array_edges.pruv	1 case: ok 1	check=3294c0a4715d
 runtime|tests/runtime/refine_edges.pruv	1 case: ok 1	check=b8980409d031
 runtime|tests/runtime/refine_elem_high.pruv	1 case: ok 1	check=3294c0a4715d

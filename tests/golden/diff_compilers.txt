@@ -3496,8 +3496,8 @@ runtime|runtime/r6t_4d_fixed_inout_param [--no-verify]	2 cases: exit 2	llvm=b4a1
 runtime|runtime/r6t_4d_fixed_inout_param [default]	2 cases: exit 2	llvm=c38b1f93f479	rust=eedca6c90ea1
 runtime|runtime/r6t_4e_copy_fixed [--no-verify]	2 cases: exit 2	llvm=cab622d6fda2	rust=72203da13f93
 runtime|runtime/r6t_4e_copy_fixed [default]	2 cases: exit 2	llvm=72e2df8af483	rust=0a5c9004727f
-runtime|runtime/r6z1_from_bits [--no-verify]	2 cases: exit 2	llvm=9a45bf281eef	rust=28a5b4856cbe
-runtime|runtime/r6z1_from_bits [default]	2 cases: exit 2	llvm=9a45bf281eef	rust=317d81153aa7
+runtime|runtime/r6z1_from_bits [--no-verify]	2 cases: exit 2	llvm=9a45bf281eef	rust=4729262cf031
+runtime|runtime/r6z1_from_bits [default]	2 cases: exit 2	llvm=9a45bf281eef	rust=16ef378a7db5
 runtime|runtime/refine_array_edges [--no-verify]	2 cases: exit 2	llvm=4277abb55a74	rust=4455053220da
 runtime|runtime/refine_array_edges [--trust-callers]	2 cases: exit 2	llvm=efe20ab9d1d8	rust=745f11a112f0
 runtime|runtime/refine_array_edges [default]	2 cases: exit 2	llvm=4277abb55a74	rust=3f8679839493

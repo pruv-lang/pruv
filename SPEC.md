@@ -1371,10 +1371,13 @@ fn tree_count(t: Tree) -> i64
   Tests: [accept](tests/spec/r6e_29c_some_val_contract.pruv), [integer use](tests/spec/r6e_29c_some_val_int.pruv),
   [runtime](tests/runtime/r6e_29c_some_val_contract.pruv).
 - R-6e-30 **Enum equality in code (SD-LANG-3, 2026-12-01).** `==` / `!=` in code compare two values of a
-  non-generic, non-recursive, non-borrowing user enum whose payload fields are integers, `bool` or such enums
+  non-generic, non-recursive, non-borrowing user enum whose payload fields are `i64`, `bool` or such enums (`i64` is
+  the only integer an enum payload field can declare; `u8` / `u64` / ... fields are `type/small_int_unsupported` at the
+  declaration)
   (unit-variant enums such as `enum Reject { InvalidPacket, InputTooLarge }` first), like hand Rust
   `#[derive(PartialEq)]`: equal tags, then the active variant's fields. Other types keep `type/eq_type`: recursive or
-  generic enums, enums with struct, `f64`, array, `str` or collection payloads, structs, `Option` / `Result` values
+  generic enums, enums with struct, `f64`, array, `str` or `Vec` payloads (a `HashMap` payload is already
+  `type/foreign_owned_type` at the declaration), structs, `Option` / `Result` values
   (`r == Ok(())`; match them or use `is_ok` / `is_err`). Proof story: the verifier already models enum values as
   datatypes, so the code `==` is the contract datatype equality (an `ensures` over it is proved or refuted as usual).
   Rust prints `a == b` on the derived `PartialEq`; LLVM compares the tags and, under the same tag, the variant's
@@ -1384,13 +1387,15 @@ fn tree_count(t: Tree) -> i64
   [struct payload](tests/spec/r6e_30_struct_payload.pruv), [Result ==](tests/spec/r6e_30_result_eq.pruv),
   [Option ==](tests/spec/r6e_30_option_eq.pruv), [runtime](tests/runtime/r6e_30_enum_eq.pruv).
 - R-6e-30b **Untyped constructors take the expected type arguments (SD-LANG-3, 2026-12-01).** Where a typed
-  `Option<X>` or `Result<X, E>` is expected (a `let` annotation, a `return`, an argument, a field, an assignment
-  target or an enclosing constructor's payload), an untyped `Some(x)` / `None` / `Ok(x)` / `Ok(())` / `Err(e)` takes
+  `Option<X>` or `Result<X, E>` is expected (a `let` annotation, a `return`, an argument of a program function, a field, an
+  assignment target or an enclosing constructor's payload), an untyped `Some(x)` / `None` / `Ok(x)` / `Ok(())` / `Err(e)` takes
   the expected type arguments, as Rust infers them: `return Err(Reject::InvalidPacket);` in a
   `fn f(..) -> Result<(), Reject>` is `Err::<(), Reject>(Reject::InvalidPacket)`, and the payload is checked against
   `X` / `E` (`Err(3)` there is `type/type_mismatch`). R-6e-29b (`String`) and R-6p-5d (`Option<u16>`) are the earlier
   cases of this row. The legacy `Option<i64>` / `Result<i64>` forms are unchanged. Proof story and LLVM: the same as
-  the typed constructor.
+  the typed constructor. Not covered: an argument of a library builtin in a contract (`map_updated::<i64, Option<bool>>(m,
+  m0, 1, None)` checks `None` before the expected type is known and stays `type/type_mismatch`; write `None::<bool>`;
+  SD-LANG-4).
   Tests: [accept](tests/spec/r6e_30b_untyped_ctor.pruv), [wrong payload](tests/spec/r6e_30b_wrong_payload.pruv),
   [runtime](tests/runtime/r6e_30_enum_eq.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
@@ -4745,7 +4750,11 @@ back end only (R-6z1-5).
 - R-6z1-11 **Bits to f64 (SD-LANG-3).** `f64_from_bits(b: u64) -> f64` is Rust `f64::from_bits(b)`: total, the IEEE 754
   binary64 value of the 64 bits (`-0.0` and the infinities included). Every NaN bit pattern is the one NaN of the
   proof sort; no builtin reads a NaN payload, and `f64::to_bits` stays out for that reason. The argument is checked
-  against `u64` (an `i64` value is `type/type_mismatch`). Rust backend only, like every `f64` (R-6z1-1). Tests:
+  against `u64` (an `i64` value is `type/type_mismatch`). In a contract the argument is an unbounded integer and
+  `f64_from_bits` reads its low 64 bits (the proof's `int2bv(64)`, the Rust `(x as u64)` of the runtime check), so
+  `f64_from_bits(x + 1)` at `x == u64::MAX` is `0.0`. Rust backend only, like every `f64` (R-6z1-1); a struct invariant
+  is proof-only (never compiled, R-6e LG16), so an `f64` there (`invariant f64_from_bits(0) == 0.0` over integer
+  fields) is not an `f64` position and LLVM accepts the program. Tests:
   [accept](tests/spec/r6z1_from_bits.pruv), [wrong ensures](tests/spec/r6z1_from_bits_wrong.pruv),
   [NaN possible](tests/spec/r6z1_from_bits_nan.pruv), [i64 argument](tests/spec/r6z1_from_bits_i64.pruv),
   [runtime](tests/runtime/r6z1_from_bits.pruv).

@@ -3450,6 +3450,10 @@ impl<'a> Gen<'a> {
                     for s in a {
                         xs.push(self.c(s)?);
                     }
+                    if n == "f64_from_bits" {
+                        // SD-LANG-3 audit: contract integers are i128; the low 64 bits, as the proof's int2bv(64)
+                        return Ok(format!("f64::from_bits(({}) as u64)", xs.first().cloned().unwrap_or_default()));
+                    }
                     return Ok(f64_method(n, &xs).unwrap_or_default());
                 }
                 if crate::intwidth::of(n).is_some() {
