@@ -316,22 +316,21 @@ fn canonical_iso(b: &[u8]) -> bool {
     if b.len() != 24 {
         return false;
     }
-    if b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' || b[19] != b'.' || b[23] != b'Z' {
-        return false;
-    }
-    let d = |i: usize| -> Option<u32> {
-        if b[i].is_ascii_digit() {
-            Some((b[i] - b'0') as u32)
-        } else {
-            None
+    for (i, &c) in b.iter().enumerate() {
+        let ok = match i {
+            4 | 7 => c == b'-',
+            10 => c == b'T',
+            13 | 16 => c == b':',
+            19 => c == b'.',
+            23 => c == b'Z',
+            _ => c.is_ascii_digit(),
+        };
+        if !ok {
+            return false;
         }
-    };
-    let two = |i: usize| -> Option<u32> { Some(d(i)? * 10 + d(i + 1)?) };
-    let Some(y) = (|| Some(d(0)? * 1000 + d(1)? * 100 + d(2)? * 10 + d(3)?))() else { return false };
-    let (Some(m), Some(day), Some(h), Some(mi), Some(s)) = (two(5), two(8), two(11), two(14), two(17)) else { return false };
-    if d(20).is_none() || d(21).is_none() || d(22).is_none() {
-        return false;
     }
+    let n = |a: usize, l: usize| -> u32 { b[a..a + l].iter().fold(0u32, |x, &c| x * 10 + (c - b'0') as u32) };
+    let (y, m, day, h, mi, s) = (n(0, 4), n(5, 2), n(8, 2), n(11, 2), n(14, 2), n(17, 2));
     if !(1..=12).contains(&m) {
         return false;
     }

@@ -1843,7 +1843,7 @@ Each rs backend passed the same fixture counts: JSON A0–A5 37/351/114/454/6344
 | OpenCode 9007199254740992 | Hand aligned to P4 by the main session (f25550d7). |
 | Qwen/OpenCode string | Closed. Content without escapes is checked as UTF-8 and judged once on the borrow; only escaped content calls the owned decoder. |
 | string number | Closed. The Rust accumulation loop returns as soon as the value passes SAFE. |
-| `canon` / `canonical_iso` | Closed. `str_bytes` lends the bytes to one function; Rust returns false at the first differing byte in a positional loop. |
+| `canon` / `canonical_iso` | Closed. `str_bytes` lends the bytes to one function; Rust returns false at the first differing byte in a positional loop. SHAPE-DIFF-8, policy: shared hand order (main): one function in the qwen `canon` order, the walk is now `match i` per position as the hand (was an `if` chain over a digit default); the grok, opencode and codex hands were aligned to the same walk (their RESHAPE.md). |
 | `is_leap` / `mdays` | Closed. Short-circuit remainders by 4, 100, 400. |
 | `iso_of_int` / `from_integer` | Closed. Qwen and OpenCode match `Option<i64>`; Grok keeps the public `integer_time` interface. |
 | `civil` | Closed (SHAPE-DIFF-7). Euclidean div/rem as the hand (SD-LANG-1 `div_euclid`/`rem_euclid`). |

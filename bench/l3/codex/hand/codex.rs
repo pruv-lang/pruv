@@ -165,18 +165,18 @@ fn put(out: &mut Vec<u8>, prefix: &str, s: &str) -> io::Result<()> {
 // Pruv: time::canonical_iso
 fn canonical_iso(s: &str) -> bool {
     let b = s.as_bytes();
-    if b.len() != 24 || b[23] != b'Z' {
+    if b.len() != 24 {
         return false;
     }
-    for (i, &c) in b[..23].iter().enumerate() {
-        let want = match i { 4 | 7 => b'-', 10 => b'T', 13 | 16 => b':', 19 => b'.', _ => 0 };
-        if want != 0 { if c != want { return false; } } else if !c.is_ascii_digit() { return false; }
+    for (i, &c) in b.iter().enumerate() {
+        let ok = match i { 4 | 7 => c == b'-', 10 => c == b'T', 13 | 16 => c == b':', 19 => c == b'.', 23 => c == b'Z', _ => c.is_ascii_digit() };
+        if !ok { return false; }
     }
     let num = |a: usize, n: usize| b[a..a + n].iter().fold(0u32, |v, &c| v * 10 + u32::from(c - b'0'));
-    let (year, month, day) = (num(0, 4), num(5, 2), num(8, 2));
+    let (year, month, day, h, mi, sec) = (num(0, 4), num(5, 2), num(8, 2), num(11, 2), num(14, 2), num(17, 2));
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
     let days = match month { 2 if leap => 29, 2 => 28, 4 | 6 | 9 | 11 => 30, _ => 31 };
-    (1..=12).contains(&month) && (1..=days).contains(&day) && num(11, 2) < 24 && num(14, 2) < 60 && num(17, 2) < 60
+    (1..=12).contains(&month) && day >= 1 && day <= days && h <= 23 && mi <= 59 && sec <= 59
 }
 
 // Pruv: time::format_iso (civil-from-days)
