@@ -1,0 +1,6 @@
+// spec: R-6z2-2 reject
+// P19: arr_binary_search rejects f64 elements
+fn f(v: Vec<f64>) -> i64 {
+  let r: Result<i64, i64> = arr_binary_search(v, 1);
+  return 0;
+}

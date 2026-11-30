@@ -1,0 +1,7 @@
+// P19: a search on an array not known to be sorted is rejected at the call
+fn f(a: [i64], x: i64) -> i64 {
+  match arr_binary_search(a, x) {
+    Ok(i) => { return i; }
+    Err(i) => { return 0; }
+  }
+}

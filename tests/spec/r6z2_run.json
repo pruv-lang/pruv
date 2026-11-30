@@ -1,0 +1,1 @@
+{"gen_contains": [".binary_search(&pruv_x)", ".binary_search(&(pruv_x as u8))", "sort_unstable()"], "run": {"backends": ["rust"], "exit": 0, "flags_matrix": [[], ["--no-verify"]], "stdout_lines": ["-100 -4 2 2 5 9 0 4 -100 -105 -103 1 4 0 18 0 0 255 3 -102 -103 -100 2 -1 "], "alloc_balance": true}}

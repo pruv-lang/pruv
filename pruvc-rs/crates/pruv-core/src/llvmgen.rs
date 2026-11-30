@@ -10371,6 +10371,33 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     None
 }
 
+/// P19 (R-6z2-4): the first sorted / arr_binary_search / arr_sort (contracts first, then the body) is
+/// codegen/unsupported_type: the search and sort forms are lowered by the Rust backend only.
+fn p19_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
+    use crate::foreign_shim::{walk_stmts, Node};
+    for f in &prog.functions {
+        let mut at: Option<(i64, i64)> = None;
+        let mut visit = |n: Node<'_>| {
+            if at.is_none() {
+                if let Node::Expr(Expr::Call(c)) = n {
+                    if matches!(c.name.as_str(), "sorted" | "arr_binary_search" | "arr_sort") {
+                        at = Some((c.line, c.col));
+                    }
+                }
+            }
+        };
+        for c in f.requires.iter().chain(f.ensures.iter()) {
+            crate::foreign_shim::walk_expr(c, &mut visit);
+        }
+        walk_stmts(&f.body, &mut visit);
+        if let Some((line, col)) = at {
+            return Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
+                "search and sort (P19) needs the Rust backend", "use the Rust backend"));
+        }
+    }
+    None
+}
+
 /// PruvError codegen/unsupported_type for the first G6 construct outside G6_SPEC 13.1, or None. Source order:
 /// functions in order, the signature before the body, inside a body the earliest position.
 pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
@@ -10818,6 +10845,9 @@ pub fn gen_llvm_with_specializations(
         return Err(GenError::Diag(e));
     }
     if let Some(e) = f64_llvm_error(prog) {
+        return Err(GenError::Diag(e));
+    }
+    if let Some(e) = p19_llvm_error(prog) {
         return Err(GenError::Diag(e));
     }
     if let Some(e) = g6_llvm_error(prog) {

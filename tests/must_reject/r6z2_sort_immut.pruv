@@ -1,0 +1,5 @@
+// P19: arr_sort needs a mutable array
+fn g() -> () ! alloc {
+  let a: [i64] = alloc(2, 0);
+  arr_sort(inout a);
+}

@@ -79,7 +79,9 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P18a-1 | f64 on LLVM | `double` lowering with plain IEEE ops, `fcmp`, `select`, `fptosi`/`sitofp` (15.7); today `codegen/unsupported_type` | llvm_pending | medium |
 | P18a-2 | f64, remaining forms | done (R-6z1-4 round trip, R-6z1-6..8, section 16): f64 in fields, enums, `Option`, tuples, `Vec`, user generic types, type arguments; `==` on a type holding f64 is `type/eq_type`, f64 keys `type/f64_key`; f64 in trusted, foreign and host-entry signatures and host records; `str_parse_f64`, `string_push_f64`; `i64(f64(m)) == m` for an i64 variable or literal with `\|m\| <= 2^53`; Pruv form of req `turns_of` tools decision (G6, 16.6). Rust back end only. Left as P18a-3: see 16.8 | P18a, P12, P17 | medium |
 | P18b | f64 range contracts | contracts over variable-by-variable arithmetic (lerp, midpoint, `a<=b => a+c<=b+c`) and mixed Int/FP invariants (sums, round trips); needs a redesign: sound interval facts from rounding monotonicity generated before the query; spike shows plain FP queries exceed rlimit 20M and 60s | P18a | high |
-| P19 | Search and sort | `lower_bound`/`binary_search` with a sorted precondition; sort proven sorted and a permutation (one algorithm and type first, then `Ord` generic) | G8, std | high |
+| P19 | Search and sort | `lower_bound`/`binary_search` with a sorted precondition; sort proven sorted and a permutation (one algorithm and type first, then `Ord` generic). Done (2026-11-30, Rust back end, SPEC R-6z2-1..3, design section 17): contract-only `sorted(a)` on `[i64]`/`[u8]`/`[u16]`; `arr_binary_search(a, x) -> Result<i64, i64>` with `sorted(a)` at the call, Ok/Err facts, Rust `binary_search`; `arr_sort(inout a)` proven sorted and a permutation (inverse index witnesses), Rust `sort_unstable`; f64 elements `type/sort_elem`; remaining in P19-1 and P19-2 | G8, std | high |
+| P19-1 | Search and sort on LLVM | LLVM lowering of `sorted` (runtime check), `arr_binary_search` and `arr_sort`; today `codegen/unsupported_type` (R-6z2-3) | P19, llvm_pending | medium |
+| P19-2 | Search and sort, remaining forms | `partition_point` with a predicate closure; `sort_by_key`/`sort_by` with a P13 closure (key and comparator typing, wrong-typed closure reject); `dedup`; `Vec<T>` and the other integer widths; an `Ord` generic form; a user-visible permutation predicate (design 17.5) | P19, P13 | medium |
 
 `i128`/`u128` are not scheduled until a Lair path needs them.
 
@@ -926,3 +928,72 @@ An `Option<f64>` field of a trusted host record stays the P12 optional-field row
   `i64(f64(m))` near `2^63` (`verify/cast_range`); tests for the `str_parse_f64` Some/None tags and its
   `call_requires`; more `eq_type` reject shapes (tuple, enum, `Result`, nested, `!=`); a confirm audit of the
   P18a-2 audit fixes was not run (2 h cap).
+
+## 17. P19 search and sort (design, 2026-11-30)
+
+SPEC section 6z2, rows R-6z2-1..3. Rust back end only; every form is `codegen/unsupported_type` on LLVM (an
+llvm_pending row, P19-2). Hand Rust (bench/l3) uses `binary_search(&x).is_ok()` once (a test harness), no
+`partition_point`, `sort_unstable`/`sort` on integer vectors, `sort_by_key`/`sort_unstable_by_key` with a field or
+lookup key, and no `dedup`; the first cut covers the integer array forms below.
+
+### 17.1 `sorted(a)` (R-6z2-1)
+
+- Type rule: contract-only `sorted(a) -> bool` for `a: [i64]`, `[u8]` or `[u16]` (a parameter, a local, a field
+  place, `old(a)`). Any other operand, `Vec<f64>` included, is `type/sort_elem` (f64 has no total order: NaN). In code
+  it is `type/contract_only`.
+- Proof term: one quantifier with two bound integers and the multipattern `{a[i], a[j]}`:
+  `forall i, j. 0 <= i && i <= j && j < len(a) ==> a[i] <= a[j]`. The bound names are fixed (`sorted!i`, `sorted!j`),
+  so `sorted(a)` written in a `requires`, an `ensures`, an invariant and the built-in pre- and postconditions below
+  is the same z3 term; a caller that knows `sorted(a)` proves a callee's `requires sorted(a)` by syntactic identity,
+  without instantiation.
+- Rust shape (runtime contract checks, `--no-verify` or kept contracts): `a.windows(2).all(|w| w[0] <= w[1])`.
+
+### 17.2 `arr_binary_search(a, x)` (R-6z2-2)
+
+- Type rule: `arr_binary_search(a, x) -> Result<i64, i64>` in code, `a: [i64]/[u8]/[u16]` read (not moved), `x` the
+  element type (`i64` for a narrow array, with the element range obligation `verify/elem_range`).
+- Call obligation (`verify/call_requires`): `sorted(a)`.
+- Result facts: `is_ok(r) ==> 0 <= ok_val(r) < len(a) && a[ok_val(r)] == x`;
+  `!is_ok(r) ==> 0 <= err_val(r) <= len(a) && (err_val(r) > 0 ==> a[err_val(r) - 1] < x) &&
+  (err_val(r) < len(a) ==> x < a[err_val(r)])`. With duplicates any matching index may come back (as in Rust).
+- Rust shape: `a.binary_search(&x).map(|i| i as i64).map_err(|i| i as i64)` (`&(x as u8)` for `[u8]`).
+  `partition_point` has no hand use and moves to P19-2.
+
+### 17.3 `arr_sort(inout a)` (R-6z2-3)
+
+- Type rule: a whole statement; `a` is an `inout` place of type `[i64]/[u8]/[u16]` (the rules of `copy_within`:
+  a `let mut` local, an inout parameter or a field place).
+- Proof term: a fresh array `a'` with `len(a') == len(a)`, `sorted(a')`, the narrow element domain, and a
+  permutation given by two fresh witness functions `p, q` (one pair per call):
+  `forall k {a'[k]}. 0 <= k < n ==> 0 <= p(k) < n && a'[k] == a[p(k)] && q(p(k)) == k` and
+  `forall k {a[k]}. 0 <= k < n ==> 0 <= q(k) < n && a[k] == a'[q(k)] && p(q(k)) == k`.
+  `p` and `q` are inverse bijections of `0..n`, so this is exactly "a' is a permutation of a"; there is no
+  multiset or count term. Every element fact over `a` reaches `a'` through `p`, and membership through `q`.
+- Rust shape: `a.sort_unstable()` (an integer sort is stable up to equal values, so `sort` is never needed).
+- Reject codes: as `copy_within` for the place; `type/sort_elem` for another element type.
+
+### 17.4 LLVM (in R-6z2-3)
+
+`sorted`, `arr_binary_search` and `arr_sort` anywhere in a program (code or contract) are `codegen/unsupported_type`
+"search and sort (P19) needs the Rust backend" on LLVM (a scan like the f64 one, before lowering).
+
+### 17.5 Left for P19-2
+
+`partition_point`; `sort_by_key`/`sort_by` with a P13 closure and `dedup`; `Vec<T>` receivers; an `Ord` generic
+form; a user-level permutation predicate in contracts. LLVM lowering of the three forms is P19-1.
+Why not in P19: a closure literal is allowed only at a closure-kind parameter of a user function (R-6y-3), so a
+builtin cannot take one yet, and under R-6y-5 a closure call returns an arbitrary value on each call, so "sorted by
+key" has no stable key to state. `sort_by_key` needs either closure arguments at builtins plus a pure-key fact
+(P13-2 inline facts) or a named key `fn`; `partition_point` needs the same for its predicate.
+
+### 17.6 Result (2026-11-30)
+
+- Storage: `sorted`, `arr_binary_search` and `arr_sort` pin their array argument to i64 storage (any builtin
+  outside the storage plan's list does), so a refined `[i64 | 0..=255]` keeps `Vec<i64>`. The search codegen
+  still handles a narrowed layout (an out-of-range value is `Err(0)` or `Err(len)` with no cast).
+- Proof cost (z3 rlimit-count per obligation, worst of each test): `sorted` 160 (r6z2_sorted_accept, 24
+  obligations, 0.16 s), search 242 (r6z2_search_ok, 0.08 s), sort 290 (r6z2_sort_caller, 0.05 s), the run sample
+  1888 (163 obligations, 1.0 s).
+- Generated Rust: `a.binary_search(&pruv_x).map(|pruv_i| pruv_i as i64).map_err(|pruv_i| pruv_i as i64)` and
+  `a.sort_unstable();`; hand Rust uses `binary_search` once (bench/l3/budget/harness.rs) and `sort_unstable` on
+  integer `Vec`s.

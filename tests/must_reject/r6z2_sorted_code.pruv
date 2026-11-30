@@ -1,0 +1,4 @@
+// P19: sorted is contract-only
+fn f(a: [i64]) -> bool {
+  return sorted(a);
+}

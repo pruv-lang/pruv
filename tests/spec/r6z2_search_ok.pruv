@@ -1,0 +1,17 @@
+// spec: R-6z2-2 accept
+// P19: the Ok index holds the value, the Err point splits the array; both ends of Err
+fn f(a: [i64], x: i64) -> i64
+  requires sorted(a)
+  ensures result == -1 || (0 <= result && result < len(a) && a[result] == x)
+{
+  match arr_binary_search(a, x) {
+    Ok(i) => { return i; }
+    Err(i) => {
+      assert forall k in 0..i: a[k] < x;
+      assert forall k in i..len(a): x < a[k];
+      if i == 0 && len(a) > 0 { assert x < a[0]; }
+      if i == len(a) && len(a) > 0 { assert a[len(a) - 1] < x; }
+      return -1;
+    }
+  }
+}

@@ -1,0 +1,32 @@
+// spec: R-6z2-1 accept
+// P19: sorted(a) in requires, ensures and a loop invariant, on [i64], [u8] and [u16]
+fn is_up(a: [i64]) -> bool
+  requires len(a) <= 1000
+  ensures !result || sorted(a)
+{
+  let mut i: i64 = 1;
+  while i < len(a)
+    invariant 1 <= i
+    invariant i <= len(a) || len(a) == 0
+    invariant forall p in 0..i: forall q in p..i: p >= len(a) || q >= len(a) || a[p] <= a[q]
+    decreases len(a) - i
+  {
+    if a[i - 1] > a[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+fn first_small(a: [u8]) -> i64
+  requires sorted(a)
+  requires len(a) >= 2
+  ensures result <= 255
+{
+  assert a[0] <= a[len(a) - 1];
+  return a[0];
+}
+fn top(a: [u16]) -> i64
+  requires sorted(a) && len(a) >= 1
+  ensures forall k in 0..len(a): a[k] <= result
+{
+  return a[len(a) - 1];
+}

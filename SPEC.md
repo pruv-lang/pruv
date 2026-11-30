@@ -4469,6 +4469,37 @@ back end only (R-6z1-5).
   [NaN length](tests/spec/r6z1_text_nan.pruv).
   Must-reject copies of the reject tests are in tests/must_reject/r6z1_*.
 
+## 6z2. Search and sort (P19)
+
+Search and sort work on integer arrays `[i64]`, `[u8]` and `[u16]` (refined element ranges allowed) on the Rust
+backend. Any other element type, `f64` included (it has no total order), is `type/sort_elem`. Design:
+docs/RUST_PARITY_SPEC.md section 17.
+
+- R-6z2-1 **sorted.** `sorted(a)` is a contract-only `bool`: `forall i, j: 0 <= i <= j < len(a) => a[i] <= a[j]`
+  (non-decreasing). In code it is `type/contract_only`; a runtime check of it is `a.windows(2).all(..)`.
+  `sorted`, `arr_binary_search` and `arr_sort` are reserved names (`type/reserved`). Tests:
+  [accept](tests/spec/r6z2_sorted_accept.pruv), [in code](tests/spec/r6z2_sorted_code.pruv),
+  [f64](tests/spec/r6z2_sorted_f64.pruv), [reserved](tests/spec/r6z2_reserved.pruv).
+- R-6z2-2 **Binary search.** `arr_binary_search(a, x) -> Result<i64, i64>` requires `sorted(a)` at the call
+  (`verify/call_requires`) and `x` in the element range of `a` (`verify/elem_range`). `Ok(i)` gives
+  `0 <= i < len(a)` and `a[i] == x`; with duplicates any matching index may come back. `Err(i)` gives
+  `0 <= i <= len(a)`, every element before `i` below `x` and every element from `i` on above `x` (`Err(0)` on an
+  empty array). The Rust form is `a.binary_search(&x)` with the indices as `i64`. Code only (`effect_in_contract`
+  in a contract). Tests: [run](tests/spec/r6z2_run.pruv), [Ok and Err facts](tests/spec/r6z2_search_ok.pruv),
+  [unsorted](tests/spec/r6z2_search_unsorted.pruv), [value range](tests/spec/r6z2_search_range.pruv),
+  [f64](tests/spec/r6z2_search_f64.pruv).
+- R-6z2-3 **In-place sort.** `arr_sort(inout a);` is a statement on a mutable array. After it `len(a)` is
+  unchanged, `sorted(a)` holds, and the new contents are a permutation of the old ones (each new element is an
+  old element and each old element is a new one, through a bijection on the indices); element ranges of a refined
+  array are kept. The order is non-decreasing, so equal elements stay equal and nothing is strict. The Rust form
+  is `a.sort_unstable()`. Tests: [run](tests/spec/r6z2_run.pruv), [caller proof](tests/spec/r6z2_sort_caller.pruv),
+  [not strict](tests/spec/r6z2_sort_wrong.pruv), [immutable](tests/spec/r6z2_sort_immut.pruv),
+  [f64](tests/spec/r6z2_sort_f64.pruv).
+  On the LLVM backend a program that uses `sorted`, `arr_binary_search` or `arr_sort` is
+  `codegen/unsupported_type` ("search and sort (P19) needs the Rust backend"): [LLVM](tests/spec/r6z2_llvm.pruv).
+  Must-reject copies of the reject tests are in tests/must_reject/r6z2_*. `partition_point`, `sort_by_key` and
+  `sort_by` with a closure, `dedup`, `Vec<T>` and an `Ord` generic form are P19-2.
+
 ## 7. What the compiler proves (all must succeed)
 1. Every `a[i]` (read or write): `0 <= i < len(a)`.
 2. Every `+ - * unary-` in code: result within i64 range.
@@ -5104,6 +5135,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/reveal_target` | type | `reveal` of something that is not an opaque function (R-6o-3) |
 | `type/shadow` | type | a name that is already defined is bound again |
 | `type/size_type` | type | `size` of a value that is not a non-generic struct or enum |
+| `type/sort_elem` | type | `sorted`, `arr_binary_search` or `arr_sort` on an array whose elements are not `i64`, `u8` or `u16` (R-6z2-1, R-6z2-2, R-6z2-3) |
 | `type/spent_context` | type | `spent` outside an invariant or assert of a cost function |
 | `type/struct_fields` | type | a struct literal with missing, extra or repeated fields |
 | `type/type_argument` | type | a type that cannot be a type argument or an array element |

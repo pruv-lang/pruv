@@ -1,0 +1,5 @@
+// spec: R-6z2-3 reject
+// P19: search and sort need the Rust backend
+fn g(inout a: [i64]) -> () {
+  arr_sort(inout a);
+}

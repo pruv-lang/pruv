@@ -1560,7 +1560,7 @@ fn struct_len_changes(prog: &ast::Program, resizes: &HashSet<(String, usize)>) -
                     changes.entry(key.clone()).or_default().insert(path);
                 }
             } else if !matches!(call.name.as_str(),
-                "copy_range" | "copy_within" | "store_be" | "store_le" | "vec_reserve" | "arr_reserve")
+                "copy_range" | "copy_within" | "arr_sort" | "store_be" | "store_le" | "vec_reserve" | "arr_reserve")
             {
                 changes.entry(key.clone()).or_default().insert(path);
             }
@@ -2738,6 +2738,16 @@ impl<'a> FnVerifier<'a> {
     }
 
     /// Every element at a valid index falls within the range of its storage type.
+    /// P19 (R-6z2-1): `forall i, j {a[i], a[j]}. 0 <= i <= j < n ==> a[i] <= a[j]`. The bound names are fixed so every
+    /// `sorted(a)` of the same array (a contract, the arr_binary_search precondition, the arr_sort fact) is one term.
+    fn sorted_fact(&self, a: &Ast, n: &Ast) -> Ast {
+        let i = self.z.int_const("sorted!i");
+        let j = self.z.int_const("sorted!j");
+        let rng = self.z.and(&[i.ge_i(0), i.le(&j), j.lt(n)]);
+        let body = a.select(&i).le(&a.select(&j));
+        self.z.forall_multi(&[i.clone(), j.clone()], &rng.implies(&body), &[a.select(&i), a.select(&j)])
+    }
+
     fn narrow_elem_domain(&self, a: &Ast, n: &Ast, width: &IntWidth) -> Ast {
         let k = self.z.int_const("elem!k");
         let rng = self.z.and(&[k.ge_i(0), k.lt(n)]);
@@ -3729,6 +3739,36 @@ impl<'a> FnVerifier<'a> {
                     other => other.try_arr()?.n.clone(),
                 }));
             }
+            "sorted" => {
+                // P19 (R-6z2-1): contract-only
+                let av = arg(0)?.try_arr()?;
+                return Ok(Val::Bool(self.sorted_fact(&av.a, &av.n)));
+            }
+            "arr_binary_search" => {
+                // P19 (R-6z2-2): obligations (element range, then sorted(a)), then a fresh Result r with
+                // Ok(i): a[i] == x; Err(i): the insertion point between a[i-1] < x and x < a[i]
+                let av = arg(0)?.try_arr()?.clone();
+                let xv = arg(1)?.try_ast()?.clone();
+                if code {
+                    self.prove_elem_range(st, g, pos(e), av.elem, &xv, "for the searched value");
+                    let ob = self.sorted_fact(&av.a, &av.n);
+                    self.prove_core(st, g, &ob, pos(e), "call_requires", "precondition of arr_binary_search: sorted(a)", None);
+                }
+                let r = self.fresh("arr_binary_search", &Ty::Res);
+                let (ra, _) = dt_arg(&r)?;
+                let ra = ra.clone();
+                let o = self.model.res(None)?;
+                let okv = o.oval.as_ref().ok_or("arr_binary_search result")?.apply1(&ra);
+                let errv = o.eval.apply1(&ra);
+                let is_ok = o.is_ok.apply1(&ra);
+                let hit = self.z.and(&[okv.ge_i(0), okv.lt(&av.n), av.a.select(&okv).eq(&xv)]);
+                let below = errv.gt_i(0).implies(&av.a.select(&errv.sub_i(1)).lt(&xv));
+                let above = errv.lt(&av.n).implies(&xv.lt(&av.a.select(&errv)));
+                let miss = self.z.and(&[errv.ge_i(0), errv.le(&av.n), below, above]);
+                let facts = self.z.and(&[is_ok.implies(&hit), is_ok.not().implies(&miss)]);
+                self.assume(st, g, facts);
+                return Ok(r);
+            }
             "size" => {
                 // G9 A1: contract-only structural size of a non-generic nominal value
                 let (a, sty) = match arg(0)? {
@@ -3938,6 +3978,43 @@ impl<'a> FnVerifier<'a> {
                 if let Some(width) = nv.elem.narrow_width() {
                     self.assume(st, g, self.narrow_elem_domain(&nv.a, &nv.n, width));
                 }
+                self.store_collection_place(&place.expr, st, Val::Arr(nv), g)?;
+                self.post_refine(e, &[0], st, g)?;
+                return Ok(Val::Unit);
+            }
+            "arr_sort" => {
+                // P19 (R-6z2-3): a fresh a' with len(a') == len(a), sorted(a') and a permutation of a through two
+                // fresh inverse witnesses p, q of 0..n (one pair per call)
+                let av = arg(0)?.try_arr()?.clone();
+                self.k += 1;
+                let id = self.k;
+                let nv0 = self.fresh(&format!("arr_sort!{id}"), &Ty::Array(av.elem));
+                let na = nv0.try_arr()?.a.clone();
+                let int = self.z.int_sort();
+                let p = self.z.func_decl(&format!("arr_sort!p{id}"), &[int.clone()], &int);
+                let q = self.z.func_decl(&format!("arr_sort!q{id}"), &[int.clone()], &int);
+                let n = av.n.clone();
+                let k = self.z.int_const("arr_sort!k");
+                let inr = |x: &Ast| self.z.and(&[x.ge_i(0), x.lt(&n)]);
+                let pk = p.apply1(&k);
+                let qk = q.apply1(&k);
+                let fwd = self.z.and(&[inr(&pk), na.select(&k).eq(&av.a.select(&pk)), q.apply1(&pk).eq(&k)]);
+                let bwd = self.z.and(&[inr(&qk), av.a.select(&k).eq(&na.select(&qk)), p.apply1(&qk).eq(&k)]);
+                let f1 = self.z.forall_multi(std::slice::from_ref(&k), &inr(&k).implies(&fwd), &[na.select(&k)]);
+                let f2 = self.z.forall_multi(std::slice::from_ref(&k), &inr(&k).implies(&bwd), &[av.a.select(&k)]);
+                let sorted = self.sorted_fact(&na, &n);
+                let Expr::InoutArg(place) = &x.args[0] else { return Err("arr_sort destination is not an inout place".into()); };
+                let name = match place.expr.as_ref() {
+                    Expr::Var(v) => &v.name,
+                    _ => &av.name,
+                };
+                let nv = av.like(na, n, name);
+                let mut facts = vec![f1, f2, sorted];
+                if let Some(width) = nv.elem.narrow_width() {
+                    facts.push(self.narrow_elem_domain(&nv.a, &nv.n, width));
+                }
+                let all = self.z.and(&facts);
+                self.assume(st, g, all);
                 self.store_collection_place(&place.expr, st, Val::Arr(nv), g)?;
                 self.post_refine(e, &[0], st, g)?;
                 return Ok(Val::Unit);

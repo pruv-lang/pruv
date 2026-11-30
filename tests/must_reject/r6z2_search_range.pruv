@@ -1,0 +1,9 @@
+// P19: the searched value must fit the element type
+fn f(a: [u8]) -> i64
+  requires sorted(a)
+{
+  match arr_binary_search(a, 300) {
+    Ok(i) => { return i; }
+    Err(i) => { return 0; }
+  }
+}
