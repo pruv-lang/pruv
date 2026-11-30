@@ -667,6 +667,9 @@ pub struct ForHead {
     pub rev: bool,
     /// P15: the iterator form of a slice loop (`P.iter()` and its one adapter); `Plain` for ranges and `for x in P`.
     pub kind: ForKind,
+    /// P16: `P.iter_mut()`: the parser rewrote `*x` / `*x = e` in the body to `P[K]` / `P[K] = e`; the element let
+    /// stays for the shared machinery and `P` is not held read-only.
+    pub mutable: bool,
 }
 /// P15: the iterator chain of a lowered slice loop. The body starts with the element lets: `x = P[K]` (`Rev`:
 /// `x = P[E - 1 - K]`), then for `Enumerate` the index `i = K` and for `Zip` the second element `y = Q[K]`.

@@ -1,0 +1,5 @@
+// P16: the slot binder has no fields to assign; `x.f = e` is a slot misuse
+fn f(inout a: [i64]) -> ()
+{
+  for x in a.iter_mut() { x.f = 1; }
+}

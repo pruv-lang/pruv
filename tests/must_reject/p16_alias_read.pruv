@@ -1,0 +1,8 @@
+// P16: no other read of the iterated collection while the slot is live
+fn f(inout a: [i64]) -> i64
+  requires len(a) >= 1
+{
+  let mut s: i64 = 0;
+  for x in a.iter_mut() { *x = 0; s = a[0]; }
+  return s;
+}

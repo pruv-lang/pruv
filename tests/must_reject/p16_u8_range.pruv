@@ -1,0 +1,5 @@
+// P16: a store through a u8 slot keeps the element range
+fn f(inout b: [u8]) -> ()
+{
+  for y in b.iter_mut() { *y = *y + 1; }
+}

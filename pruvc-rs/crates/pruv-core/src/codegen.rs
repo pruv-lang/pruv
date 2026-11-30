@@ -1619,6 +1619,9 @@ struct Gen<'a> {
     /// P2 batch 2: shifts used in code under --no-verify (pruv_shl / pruv_ushr helpers)
     need_shift: HashSet<String>,
     small_int_helpers: std::collections::BTreeSet<(&'static str, &'static str, &'static str)>,
+    /// P16: the live `iter_mut` slots: (place key `root.f..`, binder, stored element type, binder type). Inside
+    /// the body the rewritten `P[K]` reads `*x` and `P[K] = e` stores `*x = e`.
+    mut_slots: Vec<(String, String, String, String)>,
     /// P13a.10: print lowers to println!, which panics when stdout fails (raw_unwind_free).
     printed: bool,
     /// P2 batch 4: load_be used in a runtime contract (pruv_cload_be helper)
@@ -1806,6 +1809,7 @@ impl<'a> Gen<'a> {
             need_bits: HashSet::new(),
             need_shift: HashSet::new(),
             small_int_helpers: Default::default(),
+            mut_slots: Vec::new(),
             printed: false,
             need_load_be: false,
             need_load_le: false,
@@ -4167,11 +4171,20 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 } else if self.layout(place) != "i64" {
                     // a narrow storage layout (`[i64 | 0..=9]` kept as u8) yields its stored width, like the index read
                     self.layout(place).to_string()
+                } else if let Some((elem, _)) = base.fixed_parts() {
+                    // a fixed array `[T; N]` stores its elements at T
+                    rty_g(elem, false)
                 } else {
                     array_elem_name(&base.name).unwrap_or("i64").to_string()
                 };
                 let p = self.e(place)?;
                 self.vars.insert(binder.name.clone(), binder.ty.clone());
+                if k == 0 && head.mutable {
+                    // P16: the slot binder `x: &mut T`; the body's rewritten `P[K]` reads and stores go through it
+                    self.mut_slots.push((place_key(place), binder.name.clone(), stored.clone(), binder.ty.clone()));
+                    iters.push((binder.name.clone(), format!("{}.iter_mut()", p)));
+                    continue;
+                }
                 if stored != binder.ty {
                     casts.push(format!("let {} = {} as {};", binder.name, binder.name, binder.ty));
                 }
@@ -4211,9 +4224,17 @@ pruv_hi <= (pruv_b.len() as i128) && \
         }
         let r = self.block_in(inner, ind + 1, &[], true);
         self.vars = saved_vars;
+        if head.slice && head.mutable {
+            self.mut_slots.pop();
+        }
         r?;
         self.emit(ind, "}");
         Ok(())
+    }
+
+    /// P16: the live `iter_mut` slot of a place key (innermost first).
+    fn mut_slot(&self, key: &str) -> Option<(String, String, String)> {
+        self.mut_slots.iter().rev().find(|s| s.0 == key).map(|s| (s.1.clone(), s.2.clone(), s.3.clone()))
     }
 
     fn block_in(&mut self, stmts: &[Stmt], ind: usize, decls: &[String], lp: bool) -> R<()> {
@@ -4831,6 +4852,25 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 }
                 let v = self.own_e(&x.value)?;
                 self.emit(ind, &format!("{{ {}{}; {}.{} = {}; }}", decl, v, x.name, x.fields.join("."), stored));
+            }
+            Stmt::IndexAssign(x) if !self.mut_slots.is_empty()
+                && self.mut_slot(&std::iter::once(x.name.as_str()).chain(x.fields.iter().map(|f| f.as_str()))
+                    .collect::<Vec<_>>().join(".")).is_some() => {
+                // P16: the rewritten `*x = e` of an iter_mut body
+                let key = std::iter::once(x.name.as_str()).chain(x.fields.iter().map(|f| f.as_str())).collect::<Vec<_>>().join(".");
+                let (binder, stored, ty) = self.mut_slot(&key).unwrap();
+                let v = self.e(&x.value)?;
+                if stored != ty {
+                    // safe mode checks the element range like `pruv_set_u8` / `pruv_set_u16` of the index store
+                    let chk = if self.verified { String::new() } else { buffer_elem_check(&stored, "pruv_v") };
+                    if chk.is_empty() {
+                        self.emit(ind, &format!("*{binder} = ({v}) as {stored};"));
+                    } else {
+                        self.emit(ind, &format!("{{ let pruv_v: i64 = {v}; {chk}*{binder} = pruv_v as {stored}; }}"));
+                    }
+                } else {
+                    self.emit(ind, &format!("*{binder} = {v};"));
+                }
             }
             Stmt::IndexAssign(x) if !x.fields.is_empty() => {
                 // LG4: `p.a.b[i] = e` on the place `p.a.b` (auto-deref through `&mut S` and Box edges)
@@ -6041,6 +6081,14 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 let l = self.e(&x.left)?;
                 let r = self.e(&x.right)?;
                 Ok(format!("({} {} {})", l, x.op, r))
+            }
+            Expr::Index(x) if !self.mut_slots.is_empty() && self.mut_slot(&place_key(&x.array)).is_some() => {
+                // P16: the rewritten `*x` of an iter_mut body
+                let (binder, stored, ty) = self.mut_slot(&place_key(&x.array)).unwrap();
+                if stored != ty {
+                    return Ok(format!("((*{binder}) as {ty})"));
+                }
+                Ok(format!("(*{binder})"))
             }
             Expr::Index(x) if expr_ty(&x.array).as_deref() == Some("str") => {
                 // G2 B2: split before reaching elem_of
@@ -9148,5 +9196,17 @@ fn value_arm_pattern(a: &crate::ast::ValueArm) -> String {
         name
     } else {
         format!("{}({})", name, a.binders.join(", "))
+    }
+}
+
+/// P16: the key `root.f..` of a binding or field-path place (empty for other expressions).
+fn place_key(e: &Expr) -> String {
+    match e {
+        Expr::Var(v) => v.name.clone(),
+        Expr::FieldAccess(f) => {
+            let b = place_key(&f.base);
+            if b.is_empty() { b } else { format!("{b}.{}", f.field) }
+        }
+        _ => String::new(),
     }
 }

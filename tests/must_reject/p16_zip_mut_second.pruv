@@ -1,0 +1,5 @@
+// P16: only the first collection of a zip may be iter_mut
+fn f(inout a: [i64], inout b: [i64]) -> ()
+{
+  for (x, y) in a.iter().zip(b.iter_mut()) { *y = x; }
+}

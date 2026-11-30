@@ -1,0 +1,32 @@
+{
+  "gen_contains": [
+    "*x = ((*x) + 2u8);",
+    "*y = (((*y) * 3i32) + (i as i32));",
+    "*z = ((*z) - 10u16);",
+    "*v = (!(*v));"
+  ],
+  "gen_absent": [
+    "__pruv_for_"
+  ],
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "258",
+      "3250005",
+      "-14978",
+      "6552501007",
+      "11"
+    ],
+    "alloc_balance": true
+  }
+}

@@ -1,0 +1,8 @@
+// P16: a field path collection is borrowed as a whole place
+struct Ent { k: [i64], tag: i64 }
+fn f(inout e: Ent) -> i64
+{
+  let mut n: i64 = 0;
+  for x in e.k.iter_mut() { n = len(e.k); *x = 0; }
+  return n;
+}

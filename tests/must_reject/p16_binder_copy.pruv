@@ -1,0 +1,7 @@
+// P16: the slot binder is not a value
+fn f(inout a: [i64]) -> i64
+{
+  let mut s: i64 = 0;
+  for x in a.iter_mut() { let y: i64 = x; s = 1; }
+  return s;
+}

@@ -330,6 +330,157 @@ fn for_var_rewrite(e: &mut Expr, binder: &str, counter: &str) {
     }
 }
 
+/// P16 (RUST_PARITY_SPEC section 13): the body of `for x in P.iter_mut()` names the element slot `P[K]` only as
+/// `*x` (read) and `*x = e` (write). The pass turns them into the index read and store of the counted loop and
+/// rejects every other use of `x` and every mention of a place overlapping `P` while the binder is live.
+struct IterMut<'a> {
+    binder: &'a str,
+    root: &'a str,
+    path: &'a [String],
+    /// the element read `P[K]` (`rev`: `P[E - 1 - K]`)
+    read: &'a Expr,
+}
+
+impl IterMut<'_> {
+    fn overlaps(&self, root: &str, fields: &[String]) -> bool {
+        let n = fields.len().min(self.path.len());
+        root == self.root && fields[..n] == self.path[..n]
+    }
+
+    fn alias(&self, line: i64, col: i64) -> PruvError {
+        PruvError::new("parse", line, col, "iter_mut_alias",
+            format!("`{}` is borrowed by `{}` for the whole iter_mut body; read and write the element through `*{}`",
+                std::iter::once(self.root).chain(self.path.iter().map(|s| s.as_str())).collect::<Vec<_>>().join("."),
+                self.binder, self.binder),
+            "move other reads of the collection before or after the loop, or use an indexed while loop")
+    }
+
+    fn binder_use(&self, line: i64, col: i64) -> PruvError {
+        PruvError::new("parse", line, col, "iter_mut_binder",
+            format!("`{}` is a mutable element slot: read it as `*{}` and write it as `*{} = e`",
+                self.binder, self.binder, self.binder),
+            "the slot itself cannot be copied, passed or reassigned")
+    }
+
+    fn stmts(&self, stmts: &mut [Stmt]) -> R<()> {
+        stmts.iter_mut().try_for_each(|s| self.stmt(s))
+    }
+
+    fn stmt(&self, s: &mut Stmt) -> R<()> {
+        match s {
+            Stmt::Let(l) => self.expr(&mut l.value),
+            Stmt::Assign(a) if a.name == self.binder => {
+                if !a.deref {
+                    return Err(self.binder_use(a.line, a.col));
+                }
+                self.expr(&mut a.value)?;
+                let Expr::Index(read) = self.read else { unreachable!("iter_mut element read") };
+                *s = Stmt::IndexAssign(IndexAssign {
+                    line: a.line, col: a.col, name: self.root.to_string(), index: (*read.index).clone(),
+                    value: a.value.clone(), elem_refine: None, fields: self.path.to_vec(),
+                });
+                Ok(())
+            }
+            Stmt::Assign(a) => {
+                if a.name == self.root {
+                    return Err(self.alias(a.line, a.col));
+                }
+                self.expr(&mut a.value)
+            }
+            Stmt::IndexAssign(a) => {
+                if a.name == self.binder {
+                    return Err(self.binder_use(a.line, a.col));
+                }
+                if self.overlaps(&a.name, &a.fields) {
+                    return Err(self.alias(a.line, a.col));
+                }
+                self.expr(&mut a.index)?;
+                self.expr(&mut a.value)
+            }
+            Stmt::FieldAssign(a) => {
+                if a.name == self.binder {
+                    return Err(self.binder_use(a.line, a.col));
+                }
+                if self.overlaps(&a.name, &a.fields) {
+                    return Err(self.alias(a.line, a.col));
+                }
+                self.expr(&mut a.value)
+            }
+            Stmt::If(x) => {
+                self.expr(&mut x.cond)?;
+                self.stmts(&mut x.then)?;
+                self.stmts(&mut x.els)
+            }
+            Stmt::While(w) => {
+                self.expr(&mut w.cond)?;
+                w.invariants.iter_mut().try_for_each(|e| self.expr(e))?;
+                self.expr(&mut w.decreases)?;
+                self.stmts(&mut w.body)
+            }
+            Stmt::ForMap(w) => {
+                self.expr(&mut w.place)?;
+                w.invariants.iter_mut().try_for_each(|e| self.expr(e))?;
+                self.stmts(&mut w.body)
+            }
+            Stmt::Return(r) => r.value.as_mut().map_or(Ok(()), |v| self.expr(v)),
+            Stmt::Assert(a) => self.expr(&mut a.cond),
+            Stmt::Par(x) => x.calls.iter_mut().try_for_each(|e| self.expr(e)),
+            Stmt::ExprStmt(x) => self.expr(&mut x.expr),
+            Stmt::Match(m) => {
+                self.expr(&mut m.scrutinee)?;
+                m.arms.iter_mut().try_for_each(|a| self.stmts(&mut a.body))?;
+                self.stmts(&mut m.els)
+            }
+            Stmt::Break(_) | Stmt::Continue(_) => Ok(()),
+        }
+    }
+
+    fn expr(&self, e: &mut Expr) -> R<()> {
+        match e {
+            Expr::Unary(u) if u.op == "*" && matches!(&*u.operand, Expr::Var(v) if v.name == self.binder) => {
+                *e = self.read.clone();
+                Ok(())
+            }
+            Expr::Var(v) if v.name == self.binder => Err(self.binder_use(v.line, v.col)),
+            Expr::Var(v) if v.name == self.root => Err(self.alias(v.line, v.col)),
+            Expr::Move(m) if m.name == self.binder => Err(self.binder_use(m.line, m.col)),
+            Expr::Move(m) if self.overlaps(&m.name, &m.fields) => Err(self.alias(m.line, m.col)),
+            Expr::FieldAccess(f) => {
+                // a pure field chain on the root is checked as one place: a sibling field of `P` stays usable
+                let mut fields = vec![f.field.clone()];
+                let mut base = &*f.base;
+                while let Expr::FieldAccess(g) = base {
+                    fields.insert(0, g.field.clone());
+                    base = &g.base;
+                }
+                if let Expr::Var(v) = base {
+                    if v.name == self.root {
+                        return if self.overlaps(&v.name, &fields) { Err(self.alias(f.line, f.col)) } else { Ok(()) };
+                    }
+                }
+                self.expr(&mut f.base)
+            }
+            Expr::Unary(u) => self.expr(&mut u.operand),
+            Expr::Binary(b) => { self.expr(&mut b.left)?; self.expr(&mut b.right) }
+            Expr::Call(c) => c.args.iter_mut().try_for_each(|a| self.expr(a)),
+            Expr::Index(i) => { self.expr(&mut i.array)?; self.expr(&mut i.index) }
+            Expr::Ctor(c) => c.arg.as_mut().map_or(Ok(()), |a| self.expr(a)),
+            Expr::Quant(q) => {
+                self.expr(&mut q.lo)?;
+                self.expr(&mut q.hi)?;
+                self.expr(&mut q.body)?;
+                q.triggers.iter_mut().try_for_each(|t| self.expr(t))
+            }
+            Expr::StructLit(l) => l.fields.iter_mut().try_for_each(|f| self.expr(&mut f.value)),
+            Expr::EnumCtor(c) => c.args.iter_mut().try_for_each(|a| self.expr(a)),
+            Expr::IsVariant(v) => self.expr(&mut v.value),
+            Expr::VariantField(v) => self.expr(&mut v.value),
+            Expr::InoutArg(a) => self.expr(&mut a.expr),
+            Expr::Move(_) | Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) => Ok(()),
+        }
+    }
+}
+
 /// P7: the closed evaluator of module constants.
 struct ConstEval<'a> {
     decls: &'a [(Tok, &'static intwidth::IntWidth, Expr)],
@@ -3712,7 +3863,7 @@ impl Parser<'_> {
         };
         lets.push(Stmt::While(While {
             line: l, col: c, cond, invariants, decreases, body,
-            for_head: Some(ForHead { var: var.val, counter, slice: !range, rev, kind: ForKind::Plain }), label: None,
+            for_head: Some(ForHead { var: var.val, counter, slice: !range, rev, kind: ForKind::Plain, mutable: false }), label: None,
         }));
         Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
             then: lets, els: Vec::new() }))
@@ -3730,7 +3881,8 @@ impl Parser<'_> {
         }
         let mut k = 1;
         loop {
-            if self.at(".", b + k) && self.at_ident("iter", b + k + 1) && self.at("(", b + k + 2) && self.at(")", b + k + 3) {
+            if self.at(".", b + k) && (self.at_ident("iter", b + k + 1) || self.at_ident("iter_mut", b + k + 1))
+                && self.at("(", b + k + 2) && self.at(")", b + k + 3) {
                 return Some(k);
             }
             if self.at(".", b + k) && self.peek(b + k + 1).kind == Kind::Id && !self.at("(", b + k + 2) {
@@ -3741,8 +3893,9 @@ impl Parser<'_> {
         }
     }
 
-    /// P15: parses `P.iter()` (see `iter_place_len`) and returns the place `P`.
-    fn iter_place(&mut self) -> R<Expr> {
+    /// P15: parses `P.iter()` (P16: or `P.iter_mut()`, see `iter_place_len`) and returns the place `P` and whether
+    /// the iterator is `iter_mut`.
+    fn iter_place(&mut self) -> R<(Expr, bool)> {
         let Some(n) = self.iter_place_len() else {
             let t = self.peek(0);
             return Err(PruvError::new("parse", t.line, t.col, "for_iterable",
@@ -3758,10 +3911,11 @@ impl Parser<'_> {
             e = Expr::FieldAccess(FieldAccess { line: f.line, col: f.col, base: Box::new(e), field: f.val, ty: None });
             k += 2;
         }
-        for tok in [".", "iter", "(", ")"] {
-            if tok == "iter" { self.bump(); } else { self.expect_tok(tok)?; }
-        }
-        Ok(e)
+        self.expect_tok(".")?;
+        let mutable = self.next().val == "iter_mut";
+        self.expect_tok("(")?;
+        self.expect_tok(")")?;
+        Ok((e, mutable))
     }
 
     /// P15 (RUST_PARITY_SPEC section 12): a `for` over a slice/Vec iterator chain `P.iter()` with at most one adapter
@@ -3780,7 +3934,7 @@ impl Parser<'_> {
     /// }
     /// ```
     fn for_iter(&mut self, l: i64, c: i64, binders: Vec<Tok>) -> R<Stmt> {
-        let p = self.iter_place()?;
+        let (p, mutable) = self.iter_place()?;
         let mut q = None;
         let kind = if self.at(".", 0) && self.at_ident("rev", 1) && self.at("(", 2) && self.at(")", 3) {
             (0..4).for_each(|_| self.bump());
@@ -3790,7 +3944,14 @@ impl Parser<'_> {
             ForKind::Enumerate
         } else if self.at(".", 0) && self.at_ident("zip", 1) && self.at("(", 2) {
             (0..3).for_each(|_| self.bump());
-            q = Some(self.iter_place()?);
+            let (tl, tc) = (self.peek(0).line, self.peek(0).col);
+            let (qp, qmut) = self.iter_place()?;
+            if qmut {
+                return Err(PruvError::new("parse", tl, tc, "for_iterable",
+                    "the second collection of `zip` is read through `Q.iter()`",
+                    "only the first collection of a for loop may be `iter_mut()`: write `.zip(q.iter())`"));
+            }
+            q = Some(qp);
             self.expect_tok(")")?;
             ForKind::Zip
         } else {
@@ -3823,7 +3984,13 @@ impl Parser<'_> {
                 "a for loop takes `P.iter()` with at most one adapter: `.rev()`, `.enumerate()` or `.zip(Q.iter())`",
                 "map, filter and longer chains are not available yet (P15-2)"));
         }
+        let closures = self.closures.literals.len();
         let mut body = self.block()?;
+        if mutable && self.closures.literals.len() != closures {
+            return Err(PruvError::new("parse", l, c, "iter_mut_alias",
+                "a closure inside an iter_mut body is not available yet (P16-2)",
+                "move the closure before the loop or use an indexed while loop"));
+        }
         let var_ = |name: &str| Expr::Var(Var { line: l, col: c, name: name.to_string(), ty: None });
         let lit = |v: &str| Expr::IntLit(IntLit { line: l, col: c, value: v.to_string(), ty: None, kind: Default::default() });
         let bin = |op: &str, a: Expr, b: Expr| Expr::Binary(Binary {
@@ -3851,6 +4018,31 @@ impl Parser<'_> {
         } else {
             index(&p, var_(&counter))
         };
+        if mutable {
+            let mut fields = Vec::new();
+            let mut base = &p;
+            while let Expr::FieldAccess(f) = base {
+                fields.insert(0, f.field.clone());
+                base = &f.base;
+            }
+            let Expr::Var(root) = base else { unreachable!("iter place") };
+            let pass = IterMut { binder: &x.val, root: &root.name, path: &fields, read: &read };
+            if let Some(q) = &q {
+                // the zip partner `Q.iter()` is read for the whole loop, so it may not overlap the mutated P
+                let mut qfields = Vec::new();
+                let mut qbase = q;
+                while let Expr::FieldAccess(f) = qbase {
+                    qfields.insert(0, f.field.clone());
+                    qbase = &f.base;
+                }
+                if let Expr::Var(qroot) = qbase {
+                    if pass.overlaps(&qroot.name, &qfields) {
+                        return Err(pass.alias(qroot.line, qroot.col));
+                    }
+                }
+            }
+            pass.stmts(&mut body)?;
+        }
         let mut prefix = vec![let_(&x.val, false, read, x.line, x.col)];
         match (kind, &q) {
             (ForKind::Enumerate, _) => prefix.push(let_(&binders[0].val, false, var_(&counter), binders[0].line, binders[0].col)),
@@ -3882,7 +4074,7 @@ impl Parser<'_> {
         let decreases = bin("-", var_(&end), k());
         lets.push(Stmt::While(While {
             line: l, col: c, cond, invariants, decreases, body,
-            for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind }), label: None,
+            for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind, mutable }), label: None,
         }));
         Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
             then: lets, els: Vec::new() }))

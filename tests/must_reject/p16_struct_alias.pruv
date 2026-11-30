@@ -1,0 +1,9 @@
+// P16: the whole struct owning the iterated field is borrowed too
+struct Ent { k: [i64], tag: i64 }
+fn g(e: Ent) -> i64 { return e.tag; }
+fn f(inout e: Ent) -> i64
+{
+  let mut n: i64 = 0;
+  for x in e.k.iter_mut() { *x = 0; n = g(e); }
+  return n;
+}

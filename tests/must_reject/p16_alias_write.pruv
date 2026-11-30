@@ -1,0 +1,6 @@
+// P16: no indexed store into the iterated collection while the slot is live
+fn f(inout a: [i64]) -> ()
+  requires len(a) >= 1
+{
+  for x in a.iter_mut() { a[0] = 1; *x = 2; }
+}

@@ -1,0 +1,6 @@
+// P16: iter_mut takes a slice, fixed array or Vec place
+fn f(n: i64) -> ()
+{
+  let mut m: i64 = n;
+  for x in m.iter_mut() { *x = 0; }
+}

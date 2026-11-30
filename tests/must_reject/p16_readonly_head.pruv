@@ -1,0 +1,7 @@
+// P16: the iter_mut head itself needs a mutable place, even when the body only reads
+fn f(a: [i64]) -> i64
+{
+  let mut n: i64 = 0;
+  for x in a.iter_mut() invariant true { if *x == 0 { n = 1; } }
+  return n;
+}

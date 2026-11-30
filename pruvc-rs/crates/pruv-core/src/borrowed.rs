@@ -406,6 +406,16 @@ fn own_accesses(functions: &HashMap<&str, &Function>, st: &Stmt, writes_only: bo
     for (name, path) in writes {
         visit(name, path, Access::Write);
     }
+    if let Stmt::While(w) = st {
+        if w.for_head.as_ref().is_some_and(|h| h.mutable) {
+            // P16: `P.iter_mut()` borrows P mutably at the loop head, with or without a store in the body
+            let (place, _) = crate::check::for_element_read_at(&w.body, 0);
+            let (root, path) = field_place(place);
+            if let Expr::Var(root) = root {
+                visit(&root.name, &path, Access::Write);
+            }
+        }
+    }
     for e in uses {
         if !writes_only {
             expr_accesses(functions, e, visit);

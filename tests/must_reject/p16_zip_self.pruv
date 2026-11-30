@@ -1,0 +1,7 @@
+// P16: the zip partner may not overlap the mutated collection, even without a store
+fn f(inout a: [i64]) -> i64
+{
+  let mut n: i64 = 0;
+  for (x, y) in a.iter_mut().zip(a.iter()) invariant true { n = 0; }
+  return n;
+}

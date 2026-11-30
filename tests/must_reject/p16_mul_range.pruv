@@ -1,0 +1,5 @@
+// P16: arithmetic written through the slot keeps the i64 range obligation
+fn f(inout a: [i64]) -> ()
+{
+  for x in a.iter_mut() { *x = *x * 2; }
+}

@@ -1,0 +1,5 @@
+// P16: the length of the iterated collection is frozen while the slot is live
+fn f(inout a: [i64]) -> () ! alloc
+{
+  for x in a.iter_mut() { arr_push(inout a, 1); }
+}
