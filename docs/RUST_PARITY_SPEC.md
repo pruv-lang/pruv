@@ -77,7 +77,8 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P17-2 | Text, remaining forms | width-specific parse (`Option<u8>` etc., after P11), parse from `[u8]`, radix 16 parse and format, a `[u8]` buffer writer, digit values in the format proof; port of opencode `format_iso`/`format_ext` (SD2-5) in bench | P17, P11 | medium |
 | P18a | f64 (exact FP) | FP64 sort (RNE, NaN kept), literals, IEEE compare, classify (`is_nan`/`is_finite`), selection (if, clamp, `min`/`max` encoded as ite), arithmetic with constant coefficients, explicit casts with range obligations (`i64(f)`: finite and in [-2^63, 2^63), truncate toward zero); no overflow obligation on f64 arithmetic; NaN payload and sign bit unobservable (no `to_bits`/`copysign`/`is_sign_negative`); Rust/LLVM codegen with no fast-math and no FMA contraction; f64 parse/format. Done (2026-11-30, Rust backend, single file, SPEC 6z1 R-6z1-1..5, design section 15): `f64` locals, parameters and results of untrusted fns, literals, IEEE compare, `f64_is_nan`/`f64_is_finite`/`f64_is_infinite`, `f64_min`/`f64_max`/`f64_clamp`, `f64_abs`/`f64_fract`, constant-coefficient arithmetic, `f64(i)` and `i64(f)` with the range obligation; a contract whose proof exhausts the 20M budget on two-variable f64 arithmetic fails with `verify/verify_unknown` and the P18b hint. Remaining: P18a-1, P18a-2 | V, P27, ABI | high |
 | P18a-1 | f64 on LLVM | `double` lowering with plain IEEE ops, `fcmp`, `select`, `fptosi`/`sitofp` (15.7); today `codegen/unsupported_type` | llvm_pending | medium |
-| P18a-2 | f64, remaining forms | done (R-6z1-4 round trip, R-6z1-6..8, section 16): f64 in fields, enums, `Option`, tuples, `Vec`, user generic types, type arguments; `==` on a type holding f64 is `type/eq_type`, f64 keys `type/f64_key`; f64 in trusted, foreign and host-entry signatures and host records; `str_parse_f64`, `string_push_f64`; `i64(f64(m)) == m` for an i64 variable or literal with `\|m\| <= 2^53`; Pruv form of req `turns_of` tools decision (G6, 16.6). Rust back end only. Left as P18a-3: see 16.8 | P18a, P12, P17 | medium |
+| P18a-2 | f64, remaining forms | done (R-6z1-4 round trip, R-6z1-6..8, section 16): f64 in fields, enums, `Option`, tuples, `Vec`, user generic types, type arguments; `==` on a type holding f64 is `type/eq_type`, f64 keys `type/f64_key`; f64 in trusted, foreign and host-entry signatures and host records; `str_parse_f64`, `string_push_f64`; `i64(f64(m)) == m` for an i64 variable or literal with `\|m\| <= 2^53`; Pruv form of req `turns_of` tools decision (G6, 16.6). Rust back end only. Leftovers done in P18a-3 (16.8, 16.9) | P18a, P12, P17 | medium |
+| P18a-3 | f64, P18a-2 leftovers | done (R-6z1-6, R-6z1-7, 16.9): `Option<f64>` fields of trusted host records (R-6d-4); `[f64]` and `[f64; N]` arrays (read, index, `len`, `for`, P15 iterators, `inout` element write; proof `Elem::Abs` over FP64; `arr_sort`/`arr_contains`/`sorted` stay `type/sort_elem`, whole-array `==` `type/eq_type`); `map_updated` on a value holding f64 is `type/eq_type`; audit-leftover tests. Parse value and Display digits stay unspecified (measured cost, 16.9). Rust back end only. Left as P18a-4: see 16.10 | P18a-2 | medium |
 | P18b | f64 range contracts | contracts over variable-by-variable arithmetic (lerp, midpoint, `a<=b => a+c<=b+c`) and mixed Int/FP invariants (sums, round trips); needs a redesign: sound interval facts from rounding monotonicity generated before the query; spike shows plain FP queries exceed rlimit 20M and 60s | P18a | high |
 | P19 | Search and sort | `lower_bound`/`binary_search` with a sorted precondition; sort proven sorted and a permutation (one algorithm and type first, then `Ord` generic). Done (2026-11-30, Rust back end, SPEC R-6z2-1..3, design section 17): contract-only `sorted(a)` on `[i64]`/`[u8]`/`[u16]`; `arr_binary_search(a, x) -> Result<i64, i64>` with `sorted(a)` at the call, Ok/Err facts, Rust `binary_search`; `arr_sort(inout a)` proven sorted and a permutation (inverse index witnesses), Rust `sort_unstable`; f64 elements `type/sort_elem`; remaining in P19-1 and P19-2 | G8, std | high |
 | P19-1 | Search and sort on LLVM | LLVM lowering of `sorted` (runtime check), `arr_binary_search` and `arr_sort`; today `codegen/unsupported_type` (R-6z2-3) | P19, llvm_pending | medium |
@@ -343,7 +344,7 @@ added in P13 step 0, plus SHAPE-DIFF-3 new rows (SD3-7..13; its rows 1-6 are SD2
 
 | Row | Hand line | Missing feature | Bundle |
 |---|---|---|---|
-| G6 | req.rs 759 `turns_of`, 537 `open_steps` | f64 (`tools > 0` is decided by the host); `Vec` of host records; `Field` / `Option<Plan>` fields in host records (turns are pushed to the host one by one, `completed_at` / plan copied by the host) | f64: closed by P18a-2 (R-6z1-7, 16.6: `tools: f64` crosses the host and `tools > 0.0` is decided in Pruv; port edits listed there); host record collections and optional fields: P12 (host records, R-6d-4 follow-up) |
+| G6 | req.rs 759 `turns_of`, 537 `open_steps` | f64 (`tools > 0` is decided by the host); `Vec` of host records; `Field` / `Option<Plan>` fields in host records (turns are pushed to the host one by one, `completed_at` / plan copied by the host) | f64: closed by P18a-2 (R-6z1-7, 16.6: `tools: f64` crosses the host and `tools > 0.0` is decided in Pruv; port edits listed there); `Option<f64>` host field: P18a-3 (16.9); the req port edit is P18a-4 (16.10, needs scenario.rs); host record collections and optional fields: P12 (host records, R-6d-4 follow-up) |
 | G7 | req.rs 537 `open_steps`, 482 `open` | a `String` place as a `str` argument of a user fn (R-6d-3 covers trusted fns only): `now` kept as `str` and copied once for `imported_at`, the account kept as a `str` local | P10 (borrow of an owned place as a read view; same rule as R-6d-3 for Pruv callees) |
 | G8 | req.rs 537 `open_steps` | `[i64]` as a host record field, and moving an `[i64]` into a `Vec<i64>`: the title is a separate `[i64]` argument of `rq_create`, the host converts it (+1 alloc) | P12 (host record fields) and P11 (owned move `[T]` -> `Vec<T>`) |
 | SD2-1 | claude/handrust/src/lib.rs 41 `one_line` | hand pushes `chars()` scalars; Pruv finds the next char boundary (`text.pruv` 150 `char_step`, 176) and `push_str`s a borrowed span | P15-2 (`chars()` iterator, decided in section 12.5) with P7-5 (`char` push) |
@@ -923,11 +924,75 @@ An `Option<f64>` field of a trusted host record stays the P12 optional-field row
 - `Option<f64>` fields of trusted host records (with the P12 optional-field row) and applying 16.6 to the bench port.
 - Proof of the parsed value (decimal rounding) and of the Display digits; `inf`/`NaN`/exponent texts in the parse model.
 - Round trips through expressions other than a variable or literal (needs P18b interval facts).
-- `[f64]` arrays and fixed arrays of f64.
+- `[f64]` arrays and fixed arrays of f64 (done in P18a-3, 16.9).
 - Audit leftovers (optional findings, not required): a `Result<f64>` NaN case in r6z1_compound; a test for
   `i64(f64(m))` near `2^63` (`verify/cast_range`); tests for the `str_parse_f64` Some/None tags and its
   `call_requires`; more `eq_type` reject shapes (tuple, enum, `Result`, nested, `!=`); a confirm audit of the
-  P18a-2 audit fixes was not run (2 h cap).
+  P18a-2 audit fixes was not run (2 h cap). All done in P18a-3 (16.9), except the parse/Display proof and other
+  round trips (16.10).
+
+### 16.9 P18a-3 design (2026-11-30)
+
+Rust back end only; every form below is `codegen/unsupported_type` on LLVM (P18a-1, unchanged).
+
+**Option<f64> host record field (R-6z1-7, R-6d-4).**
+- Type rule: a `trusted rust struct` field may be `Option<f64>` (also `f64`, P18a-2). `Option` of any other payload
+  stays `type/foreign_signature` ("field n of type ..."): P12 has no optional-field row, and hand req only needs
+  `Turn.imported_tools: Option<f64>` (req.rs 198).
+- Proof term: the field is the ordinary `Option` datatype over the FP64 sort (as for any `Option<f64>`, 16.1), so a
+  `Some(NaN)` field reads back as NaN; no new axiom.
+- Rust shape and host ABI: the host type is used as is (`use ::crate::Path as Name;`), the field is
+  `pub imported_tools: Option<f64>` in the host crate, the same layout as hand req.rs; construction is
+  `Name { .., imported_tools: imported }` (tests/spec/r6z1_host_opt.pruv, `gen_contains`).
+- Reject: `Option<i64>` field `type/foreign_signature` (tests/spec/r6z1_host_opt_field.pruv). A trusted rust fn
+  still cannot return a host record (R-6d-4, unchanged).
+- Port (16.6): the req port cannot take `imported_tools: Option<f64>` in this bundle: bench/l3/req/port/scenario.rs
+  includes port/host.rs (line 8) and reads `TurnRec.tools` and the `ext_tools_pos` fact (lines 191, 212; fixture
+  facts 643, 678), and scenario.rs is outside the paths of this bundle, so bench/l3/req/test_impl.py could not pass
+  with the edit. The port edit moves to P18a-4 (16.10).
+
+**f64 arrays `[f64]` and `[f64; N]` (R-6z1-6, implemented).**
+- Type rule: `[f64]` is the generic array `array<f64>` (`mk_array`, as `[T]` for `T: Element`), `[f64; N]` a fixed
+  array of `f64`; read `a[i]`, `len(a)`, `for x in a`, the P15 iterators as for `[i64]`, and `inout` element write
+  `a[i] = x`, `alloc(n, v)`, fixed literals `[x, y, z]`. `==` on a whole array keeps its present reject
+  (`type/eq_type` for `[f64]`, `type/fixed_array_operation` for `[f64; N]`); `arr_sort`, `arr_contains` and the
+  contract `sorted` are `type/sort_elem` (R-6z2, no total order), so no sorted-array fact ever meets a NaN.
+- Proof term: `Elem::Abs` with element type `f64`, an `Array Int FP64` with the usual `len` (the Vec<f64> path,
+  16.1); index obligations unchanged (`0 <= i < len`); a written NaN stays NaN; no `Elem::I64` fallback (the
+  present `GArray` branch with an owner-less element falls to `Int`, which would be a wrong model, so every
+  `owner.is_some()` test that picks `Elem::Abs` must also take `f64`).
+- Rust shape: `&[f64]` parameter, `::std::vec::Vec<f64>` owned, `[f64; N]` fixed, element write `a[i] = x` with the
+  elided bounds check of the proved index as for `[i64]`; a `pub` entry takes `&[f64]` and its runtime `requires`
+  reads elements as `f64`. The shared prelude is unchanged (the `--no-verify` `alloc` of `f64` is inlined).
+  Generated (tests/spec/r6z1_arr.pruv): `for &x in a.iter() { s = (s + x); }` and
+  `{ let pruv_i: usize = (0i64) as usize; let pruv_x: f64 = (z / z); unsafe { *a.get_unchecked_mut(pruv_i) = pruv_x; } }`.
+- Tests: r6z1_arr (accept, three run modes, NaN write read back `!=` itself), r6z1_arr_index (`verify/index_oob`),
+  r6z1_arr_sort (`type/sort_elem`), r6z1_arr_llvm (`codegen/unsupported_type`).
+
+**Parse value and Display digits (R-6z1-8): stay unspecified.** A sound model of the parsed value as
+`to_fp RNE (to_real (str.to_int t))` over a symbolic digit text was measured with z3 at rlimit 20M: "the value
+is >= 0 and not NaN" for any digit text was `unknown` (canceled) after 8.99 s, and "the value is < 10000" for
+at most 4 digits was `unknown` after 26.65 s. Display digits would need the shortest round-trip digit search, a
+larger model. Both exceed the budget, so the value in `Some` stays an opaque `f64` and `string_push_f64` keeps its
+length facts only; `inf`, `NaN`, exponent and dot texts stay unknown.
+
+**Confirm audit of the P18a-2 audit fixes.** A1..A8 closed except two: the error table row of `type/f64_key`
+now names builtin types holding an `f64` (`Option<f64>`), and `map_updated` with a value type holding an `f64` is
+`type/eq_type` (its proof is identity, its `--no-verify` requires check Rust `==`; NaN and `-0.0` differ), also
+through a generic callee (tests r6z1_map_updated, r6z1_map_updated_generic).
+
+**Audit leftovers (tests only, no rule change).** `Result<f64>` NaN payload (r6z1_result_nan), `i64(f64(m))` with
+`m == i64::MAX` is `verify/cast_range` (r6z1_round_top), the decided `str_parse_f64` tags (r6z1_text_tags),
+`string_push_f64` `verify/call_requires` (r6z1_text_requires), `type/eq_type` on a tuple, enum, `Result`, nested
+struct and `!=` on `Option` (r6z1_eq_tuple, _enum, _result, _nested, r6z1_ne_option).
+
+### 16.10 Left (P18a-4)
+
+- f64 arrays on LLVM (P18a-1) and host-record fields of type `[f64]`.
+- The req port edit of 16.6 with `imported_tools: Option<f64>` decided in Pruv: needs bench/l3/req/port/scenario.rs
+  (lines 191, 212) and its fixture facts to change with port.pruv/host.rs, outside this bundle's paths.
+- `Option` payloads other than `f64` in host records (with a P12 optional-field row).
+- Parse value and Display digits (16.9 measured cost); round trips through other expressions (P18b).
 
 ## 17. P19 search and sort (design, 2026-11-30)
 

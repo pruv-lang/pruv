@@ -901,7 +901,7 @@ fn mentions(e: &Expr, name: &str) -> bool {
 }
 
 /// R-6d-4 (LG1-2 G3): a `trusted rust struct` has no type parameters or invariants, fields of host-mirrored types
-/// only (integers, bool, f64, String, Vec<i64>), and a Rust path like a trusted rust fn.
+/// only (integers, bool, f64, Option<f64>, String, Vec<i64>), and a Rust path like a trusted rust fn.
 pub fn check_host_struct(s: &StructDecl, externs: &[String]) -> Res<()> {
     let (sl, sc) = (s.line, s.col);
     if !s.tparams.is_empty() || !s.invariants.is_empty() {
@@ -913,13 +913,14 @@ pub fn check_host_struct(s: &StructDecl, externs: &[String]) -> Res<()> {
         let g = GType::from_key(&fd.ty);
         // field keys are still in source spelling here (`String`, `Vec<i64>`) or already normalized
         let k: String = g.to_key().chars().filter(|c| !c.is_whitespace()).collect();
-        // R-6d-4: exactly the listed field types (no tuples, no usize/isize); P18a-2 (RUST_PARITY §16.4): f64
+        // R-6d-4: exactly the listed field types (no tuples, no usize/isize); P18a-2 (RUST_PARITY §16.2): f64;
+        // P18a-3 (RUST_PARITY §16.9): Option<f64>, the hand `imported_tools: Option<f64>` (req.rs 198)
         let ok = g.owner.is_none() && matches!(k.as_str(), "bool" | "f64" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
-            | "string" | "String" | "vec<i64>" | "Vec<i64>");
+            | "string" | "String" | "vec<i64>" | "Vec<i64>" | "option<f64>" | "Option<f64>");
         if fd.borrowed || !ok {
             return Err(err(fd.line, fd.col, "foreign_signature",
                 format!("field {} of type {} is not allowed in a trusted rust struct", fd.name, format_type(&GType::from_key(&fd.ty))),
-                "use bool, f64, a signed or unsigned integer (i8..i64, u8..u64), String or Vec<i64>"));
+                "use bool, f64, Option<f64>, a signed or unsigned integer (i8..i64, u8..u64), String or Vec<i64>"));
         }
     }
     check_rust_path(s.host.as_deref().unwrap_or(""), sl, sc, externs)

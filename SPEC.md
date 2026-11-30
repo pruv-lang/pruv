@@ -790,7 +790,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   lent on both backends (an `inout` String parameter is `type/inout_type`) ([runtime](tests/runtime/lg1_2_b5_inout_str.pruv)).
 - R-6d-4 **Host records (LG1-2 G3).** A top-level item `trusted rust struct Name { f: T, .. } = "::crate::Path";`
   declares a record whose Rust type is owned by a `--rust-extern` crate (or `::std`, as for fn paths). Field types are limited to `bool`,
-  `i8`..`i64`, `u8`..`u64`, `String` and `Vec<i64>`; type parameters and invariants are rejected
+  `i8`..`i64`, `u8`..`u64`, `f64` (P18a-2), `Option<f64>` (P18a-3, R-6z1-7), `String` and `Vec<i64>`; type parameters and invariants are rejected
   (`type/foreign_signature`); the path follows the `trusted rust fn` path rules (`type/foreign_path`). Inside Pruv
   the record is an ordinary struct value for construction, field reads and proofs. The Rust backend emits
   `use ::crate::Path as Name;` and no struct item, so the host type must have the same `pub` fields and derive
@@ -4423,7 +4423,8 @@ back end only (R-6z1-5).
   variable or literal is `m` whenever `-2^53 <= m <= 2^53` (every such integer is an `f64`), and inside that range
   the `cast_range` obligation is discharged; outside it the ordinary `cast_range` obligation must still hold (so
   `i64(f64(m))` with `m` near `2^63` is `verify/cast_range`) and the value is the rounded one (`2^53 + 1` gives `2^53`).
-  Tests: [round trip](tests/spec/r6z1_round.pruv), [2^53 + 1](tests/spec/r6z1_round_over.pruv).
+  Tests: [round trip](tests/spec/r6z1_round.pruv), [2^53 + 1](tests/spec/r6z1_round_over.pruv),
+  [`i64::MAX` round trip](tests/spec/r6z1_round_top.pruv).
 - R-6z1-5 **Code.** The Rust back end prints `f64` as `f64`, literals with an `_f64` suffix, the operators as
   written, `f64_is_nan(x)` as `x.is_nan()` (likewise `is_infinite`, `is_finite`, `abs`, `fract`), `f64_min(a, b)` as
   `a.min(b)`, `f64_max` as `a.max(b)`, `f64_clamp(x, lo, hi)` as `x.clamp(lo, hi)`, `f64(i)` as `(i as f64)` and a
@@ -4453,14 +4454,29 @@ back end only (R-6z1-5).
   [Option key](tests/spec/r6z1_key_option.pruv), [contract constructor](tests/spec/r6z1_ctor.pruv),
   [contract == on Option](tests/spec/r6z1_ceq_option.pruv), [contract == on a struct](tests/spec/r6z1_ceq_struct.pruv),
   [generic ==](tests/spec/r6z1_ceq_generic.pruv), [code ==](tests/spec/r6z1_eq_code.pruv),
-  [map_updated](tests/spec/r6z1_map_updated.pruv), [map_updated through a generic](tests/spec/r6z1_map_updated_generic.pruv).
+  [tuple ==](tests/spec/r6z1_eq_tuple.pruv), [enum ==](tests/spec/r6z1_eq_enum.pruv),
+  [Result ==](tests/spec/r6z1_eq_result.pruv), [nested ==](tests/spec/r6z1_eq_nested.pruv),
+  [Option !=](tests/spec/r6z1_ne_option.pruv), [map_updated](tests/spec/r6z1_map_updated.pruv),
+  [map_updated through a generic](tests/spec/r6z1_map_updated_generic.pruv), [NaN Result payload](tests/spec/r6z1_result_nan.pruv).
+  **Arrays (P18a-3).** `[f64]` and `[f64; N]` hold `f64` (Rust `&[f64]` borrowed, `Vec<f64>` owned, `[f64; N]`): read
+  `a[i]`, `len(a)`, `for x in a`, the iterators of R-6z (as for `[i64]`), `alloc(n, v)`, fixed literals and the
+  `inout` element write `a[i] = x`, with the usual index obligations (`verify/index_oob`). The proof keeps each
+  element as the same IEEE value (a written NaN reads back as NaN). `==` on a whole array is `type/eq_type`
+  (`type/fixed_array_operation` for `[f64; N]`); `arr_sort`, `arr_contains` and `sorted` are `type/sort_elem`
+  (no total order, R-6z2). Rust back end only (LLVM `codegen/unsupported_type`). Tests:
+  [accept](tests/spec/r6z1_arr.pruv), [index](tests/spec/r6z1_arr_index.pruv), [sort](tests/spec/r6z1_arr_sort.pruv),
+  [LLVM](tests/spec/r6z1_arr_llvm.pruv).
 - R-6z1-7 **Host, trusted and foreign signatures (P18a-2).** A host entry takes and returns `f64`, records and enums
   holding `f64`, `Vec<f64>` (borrowed as `&Vec<f64>`, or `take` by value) and `inout` records with `f64` fields
   (`&mut`); the host ABI is the Rust type itself. A `trusted rust fn` and a foreign function may take and return
   `f64`. The Pruv form of req `turns_of`/`open_steps` (G6) takes the external tool count as `f64` and decides
-  `tools > 0.0` in Pruv (docs/RUST_PARITY_SPEC.md section 9, G6). Tests:
+  `tools > 0.0` in Pruv (docs/RUST_PARITY_SPEC.md section 9, G6). A host record (R-6d-4) field may be `f64` or
+  `Option<f64>` (P18a-3, docs/RUST_PARITY_SPEC.md section 16.9): the Rust field is the same type, the proof keeps the
+  payload as the same IEEE value (a `Some(NaN)` field reads back as NaN), and `Option` of any other payload in a
+  host record is still `type/foreign_signature` (no optional-field row in P12). Tests:
   [host and trusted](tests/spec/r6z1_host.pruv), [G6 turns](tests/spec/r6z1_g6_turns.pruv),
-  [LLVM host entry](tests/spec/r6z1_host_llvm.pruv).
+  [LLVM host entry](tests/spec/r6z1_host_llvm.pruv), [Option<f64> host field](tests/spec/r6z1_host_opt.pruv),
+  [Option<i64> host field](tests/spec/r6z1_host_opt_field.pruv).
 - R-6z1-8 **Parse and format (P18a-2).** `str_parse_f64(t)` is Rust `t.parse::<f64>().ok()`. The proof decides only
   `None` against `Some`: `None` for the empty text, a lone sign or a non-ASCII byte, `Some` for an optional sign and
   decimal digits; the value in `Some` is an opaque `f64` (rounding of the decimal text is not modelled), and other
@@ -4468,7 +4484,9 @@ back end only (R-6z1-5).
   `Display`, shortest round-trip digits, no exponent): requires `len(s) + 400 <= 2^40`, keeps `s` as a prefix and adds
   1 to 400 bytes, exactly 3 for NaN and `+inf` and 4 for `-inf`; effect `alloc`. `str_parse_f64` reads a text view
   (a `str` argument, never stored); `string_push_f64` takes the `String`. Tests: [accept](tests/spec/r6z1_text.pruv), [opaque value](tests/spec/r6z1_text_value.pruv),
-  [NaN length](tests/spec/r6z1_text_nan.pruv).
+  [NaN length](tests/spec/r6z1_text_nan.pruv), [decided tags](tests/spec/r6z1_text_tags.pruv),
+  [`string_push_f64` length requirement](tests/spec/r6z1_text_requires.pruv). The value in `Some` and the digits
+  written stay unspecified: a sound digit-text model measured past rlimit 20M (docs/RUST_PARITY_SPEC.md section 16.9).
   Must-reject copies of the reject tests are in tests/must_reject/r6z1_*.
 
 ## 6z2. Search and sort (P19)

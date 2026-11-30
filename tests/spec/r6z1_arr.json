@@ -1,0 +1,1 @@
+{"gen_contains": ["a: &[f64]", "::std::vec::Vec<f64>", "[f64; 3]"], "run": {"backends": ["rust"], "exit": 0, "flags_matrix": [[], ["--no-verify"], ["--foreign-checks", "all"]], "stdout_lines": ["1"]}}

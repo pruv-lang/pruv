@@ -2629,7 +2629,7 @@ impl Checker {
                         col,
                         "foreign_owned_type",
                         format!("an array cannot hold the collection type {}", tn(el)),
-                        "arrays hold i64, bool or an Element type parameter",
+                        "arrays hold i64, u8, u16, bool, f64 or an Element type parameter",
                     ));
                 }
                 if let Some(o) = &el.owner {
@@ -2642,13 +2642,13 @@ impl Checker {
                             format!("declare the parameter as <{}: Element>", el.name),
                         ));
                     }
-                } else {
+                } else if *el != GType::f64() {
                     return Err(terr(
                         line,
                         col,
                         "type_argument",
                         format!("{} cannot be an array element", tn(el)),
-                        "arrays hold i64, bool or an Element type parameter",
+                        "arrays hold i64, u8, u16, bool, f64 or an Element type parameter",
                     ));
                 }
             }
@@ -6957,9 +6957,9 @@ impl Checker {
                 }
                 lit.ty = Some("str".into());
             }
-        } else if el != boolt() && el.int_width().is_none() && !(n.owner.is_some() && is_element(&el, &self.elem_params)) {
+        } else if el != boolt() && el != GType::f64() && el.int_width().is_none() && !(n.owner.is_some() && is_element(&el, &self.elem_params)) {
             return Err(terr(call.line, call.col, "fixed_array_element",
-                format!("a fixed-length array holds scalar integers, char or bool, found {}", tn(&el)),
+                format!("a fixed-length array holds scalar integers, char, bool, str or f64, found {}", tn(&el)),
                 "use a buffer ([T]) or a Vec for other elements"));
         }
         if el != strt() {
@@ -9887,6 +9887,12 @@ impl Checker {
                     Rc::clone(f)
                 }
                 None => {
+                    if n == "arr_contains" && alen == 2 {
+                        let at = self.expr(&mut e.args[0], scope, c)?;
+                        if at.array_elem() == Some(GType::f64()) {
+                            return Err(sort_elem_err(e.args[0].line(), e.args[0].col(), &n, &at));
+                        }
+                    }
                     let fix = if matches!(n.as_str(), "sum" | "count" | "max" | "min") {
                         "aggregates use the form sum(k in 0..len(a): a[k])"
                     } else {

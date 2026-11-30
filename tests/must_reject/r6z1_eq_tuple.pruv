@@ -1,0 +1,2 @@
+// P18a-3: == on a tuple holding f64 is type/eq_type
+fn f(a: (f64, i64), b: (f64, i64)) -> bool { return a == b; }

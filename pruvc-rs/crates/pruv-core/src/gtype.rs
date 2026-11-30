@@ -66,6 +66,9 @@ impl GType {
     pub fn i64() -> GType {
         GType::new("i64", Vec::new())
     }
+    pub fn f64() -> GType {
+        GType::new("f64", Vec::new())
+    }
     pub fn bool() -> GType {
         GType::new("bool", Vec::new())
     }
@@ -253,7 +256,7 @@ impl GType {
     pub fn fixed_elem_bytes(elem: &GType) -> u64 {
         if *elem == Self::str() {
             16
-        } else if elem.owner.is_some() {
+        } else if *elem == Self::f64() || elem.owner.is_some() {
             // Element permits i64 and bool, so both layouts must fit.
             8
         } else {

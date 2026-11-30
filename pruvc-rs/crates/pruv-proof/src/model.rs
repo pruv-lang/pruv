@@ -163,7 +163,7 @@ impl Ty {
             return Ty::Param(g.clone());
         }
         if let Some(base) = g.view_base() {
-            return Ty::from_plain(&base.name);
+            return Ty::from_gtype(base);
         }
         if g.args.is_empty() {
             return Ty::from_plain(&g.name);
@@ -890,6 +890,7 @@ impl Model {
     pub fn is_buf(ty: &Ty) -> bool {
         match ty {
             Ty::Array(_) | Ty::Str => true,
+            Ty::GArray(e) => *e == GType::f64(),
             Ty::User(n) => n == "string",
             Ty::Inst(g) => g.is_vector() || g.is_fixed(),
             _ => false,
@@ -900,6 +901,7 @@ impl Model {
     pub fn buf_elem(ty: &Ty) -> Elem {
         match ty {
             Ty::Array(elem) => *elem,
+            Ty::GArray(e) if *e == GType::f64() => Elem::Abs,
             Ty::Str => Elem::U8,
             Ty::User(n) if n == "string" => Elem::U8,
             // Fixed arrays of str use Buf cells. Element parameters retain their abstract sorts.
@@ -907,7 +909,7 @@ impl Model {
                 let (elem, _) = g.fixed_shape().unwrap();
                 if *elem == GType::bool() {
                     Elem::Bool
-                } else if *elem == GType::str() || elem.owner.is_some() {
+                } else if *elem == GType::str() || *elem == GType::f64() || elem.owner.is_some() {
                     Elem::Abs
                 } else {
                     Elem::I64
@@ -925,7 +927,7 @@ impl Model {
         let (key, esort) = match Self::buf_elem(ty) {
             Elem::Bool => ("bool".to_string(), self.bool_sort.clone()),
             Elem::Abs => {
-                let elem = &ty.args()[0];
+                let elem = match ty { Ty::GArray(e) => e, _ => &ty.args()[0] };
                 let tag = if elem.owner.is_none() && elem.args.is_empty() {
                     format!("Type(name='{}', args=(), owner=None, index=-1)", elem.name)
                 } else {
@@ -1660,6 +1662,7 @@ impl Model {
             Ty::F64 => Ok(self.z.fp_sort()),
             // G9 A1: a buffer field of a struct/enum (checked before the Opt/Res cases, like verify.py sort_of)
             Ty::Array(_) | Ty::Str => self.bufsort(ty),
+            Ty::GArray(e) if *e == GType::f64() => self.bufsort(ty),
             Ty::Opt => Ok(self.opt_sort.clone()),
             Ty::Res => Ok(self.res_sort.clone()),
             Ty::Param(g) => Ok(self.abstract_sort(g)),

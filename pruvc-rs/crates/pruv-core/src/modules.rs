@@ -1348,7 +1348,7 @@ impl<'a> Rs<'a> {
         let resolved = GType::new(&name, args);
         if ty.args.first().is_some_and(|a| a.name.starts_with("crate::")) {
             if let Some((elem, len)) = resolved.fixed_shape() {
-                if !(elem.int_width().is_some() || elem == &GType::bool() || elem == &GType::str()) {
+                if !(elem.int_width().is_some() || elem == &GType::bool() || elem == &GType::f64() || elem == &GType::str()) {
                     return Err(err(line, col, "fixed_array_element", "a fixed array requires scalar elements", ""));
                 }
                 if let Some(n) = len.const_value() { crate::parser::fixed_size(line, col, elem, n)?; }
