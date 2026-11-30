@@ -1,0 +1,5 @@
+// SD-LANG 5 (R-6e-12c): a take of a struct holding collections needs an explicit move argument
+struct D { id: i64, notes: Vec<i64> }
+struct C { drafts: VecDeque<D>, begun: i64 }
+fn fin(take c: C) -> i64 { return c.begun; }
+fn g(take c: C) -> i64 { return fin(c); }

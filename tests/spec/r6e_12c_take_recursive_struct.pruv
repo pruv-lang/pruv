@@ -1,0 +1,4 @@
+// spec: R-6e-12c reject
+// SD-LANG 5: a recursive struct is not a plain collection struct, so `take` of it stays rejected
+struct Node { kids: Vec<Node>, v: i64 }
+fn fin(take n: Node) -> i64 { return n.v; }

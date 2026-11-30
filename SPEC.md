@@ -1156,6 +1156,21 @@ fn tree_count(t: Tree) -> i64
   Tests: [runtime](tests/runtime/lg9_rt_match_str_return.pruv),
   [parameter scrutinee](tests/must_reject/lg9_match_str_return_param.pruv),
   [named scrutinee](tests/must_reject/lg9_match_str_return_named.pruv).
+- R-6e-12c **`take` of a plain struct holding collections (SD-LANG 5, 2026-11-30).** A parameter `take c: S` is
+  accepted when `S` is a non-generic, non-recursive, non-host struct that holds a collection, array or `String`
+  somewhere in its fields (an extended struct that is not an R-6e-1 owned aggregate, for example
+  `struct Collector { drafts: VecDeque<D>, begun: usize }`). The ownership rules of R-6e-12 apply unchanged: the
+  argument is a constructor, a call result or `move x` of an owned local or `take` parameter (anything else,
+  including `move` of a borrowed parameter, is `type/foreign_move`), the source is dead afterwards (a later read is
+  `type/foreign_move` "use after move"), and the callee owns the value. Rust passes the struct by value
+  (`finish__pruv_body(c)`, no clone). LLVM uses the LG9 path: the caller passes a fresh spilled copy and zeroes the
+  moved slot, the callee drops the struct at exit unless it moved it on. The proof story is unchanged: a `take`
+  parameter is an ordinary immutable value parameter for the verifier, contracts read it as usual, and the move
+  costs zero units. Generic or recursive structs stay rejected (`type/foreign_move` "take is only for ...").
+  Tests: [accept](tests/spec/r6e_12c_take_collection_struct.pruv),
+  [reject recursive](tests/spec/r6e_12c_take_recursive_struct.pruv),
+  [runtime](tests/runtime/sdlang_5_take_struct.pruv), must_reject `sdlang_5_use_after_take`,
+  `sdlang_5_move_borrowed`, `sdlang_5_no_move`.
 - R-6e-13 **Read-only text-keyed map iteration.** The statement
   `for (k, v) in P invariant <bool>* { body }` iterates over a binding or field path `P` of type
   `HashMap<String, V>`, with `V` equal to `i64`, `bool` or an owned aggregate (including R-6e-6

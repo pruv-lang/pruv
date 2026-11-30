@@ -3286,6 +3286,25 @@ impl Checker {
                     })))
     }
 
+    /// SD-LANG 5 (R-6f-5): a plain non-generic, non-recursive, non-host struct that holds collections (extended)
+    /// Each field is an owned-aggregate field, a plain value, a `Vec<E>` / `VecDeque<E>` of an i64, bool or owned
+    /// aggregate element, or another such struct; `[bool]` / `str` fields and record maps stay out (R-6e-12, R-6e-6).
+    fn plain_collection_struct(&self, ty: &GType) -> bool {
+        self.is_extended(ty)
+            && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
+            && matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d)) if d.tparams.is_empty() && d.host.is_none()
+                && d.fields.iter().all(|f| {
+                    let t = GType::from_key(&f.ty);
+                    crate::gtype::key_is_owned_field(&f.ty)
+                        || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
+                        || (!t.contains_collection() && !t.is_array() && t != strt()
+                            && dependencies(&t).iter().all(|n| !self.extended.contains(n)))
+                        || matches!((t.name.as_str(), t.args.as_slice()), ("vec" | "vecdeque", [e])
+                            if *e == i64t() || *e == boolt() || self.owned_aggregate(e))
+                        || self.owned_aggregate(&t) || self.plain_collection_struct(&t)
+                }))
+    }
+
     fn record_map_field(&self, ty: &GType) -> bool {
         let Some(value) = ty.string_record_map_value() else { return false };
         matches!(self.decls.get(&value.name), Some(TypeDecl::Struct(d))
@@ -3851,6 +3870,7 @@ impl Checker {
                 return Err(terr(f.line, f.col, "unit_param", format!("parameter {} cannot have type ()", p.name), ""));
             }
             if p.take && !pt.is_array() && !pt.is_collection_owner() && !self.owned_aggregate(&pt)
+                && !self.plain_collection_struct(&pt)
                 && !(host && (crate::llvmgen::host_enum(&self.tt, &p.ty).is_some() || crate::llvmgen::host_tuple(&self.tt, &p.ty).is_some())) {
                 return Err(terr(
                     f.line,
@@ -3952,7 +3972,7 @@ impl Checker {
         }
         let aggregates = self.decls.keys().filter(|n| {
             let ty = GType::from_key(n);
-            self.owned_aggregate(&ty) || self.recursive_vec_element(&ty)
+            self.owned_aggregate(&ty) || self.recursive_vec_element(&ty) || self.plain_collection_struct(&ty)
                 || host && f.params.iter().any(|p| p.ty == **n) && (crate::llvmgen::host_enum(&self.tt,n).is_some() || crate::llvmgen::host_tuple(&self.tt,n).is_some())
         }).cloned().collect();
         // G-DB16-1 / G-R09-4: non-generic user enums and structs, tracked as owned locals so a binder move or a

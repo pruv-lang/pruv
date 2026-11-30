@@ -1,0 +1,18 @@
+// spec: R-6e-12c accept
+// SD-LANG 5: a plain struct holding collections is a `take` parameter; Rust passes it by value, no clone
+struct D { id: i64, notes: Vec<i64> }
+struct Collector { drafts: VecDeque<D>, begun: usize }
+
+fn finish(take c: Collector) -> usize {
+  return c.begun;
+}
+
+fn pass(take c: Collector) -> usize {
+  return finish(move c);
+}
+
+pub fn score(k: i64) -> i64 ! alloc {
+  let c: Collector = Collector { drafts: vec_new::<D>(), begun: 2 };
+  let n: usize = pass(move c);
+  return k;
+}

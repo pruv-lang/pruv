@@ -1,0 +1,1 @@
+{"gen_contains": ["fn finish__pruv_body(c: Collector) -> usize", "finish__pruv_body(c)", "pass__pruv_body(c)"], "gen_absent": [".clone()"]}

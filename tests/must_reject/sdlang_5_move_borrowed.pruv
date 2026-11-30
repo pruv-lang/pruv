@@ -1,0 +1,5 @@
+// SD-LANG 5 (R-6e-12c): a borrowed struct parameter holding collections cannot be moved into a take parameter
+struct D { id: i64, notes: Vec<i64> }
+struct C { drafts: VecDeque<D>, begun: i64 }
+fn fin(take c: C) -> i64 { return c.begun; }
+fn g(c: C) -> i64 { return fin(move c); }
