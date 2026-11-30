@@ -1298,3 +1298,9 @@ in a contract check.
 - Cheap cases from the SD-LANG-1 audit OPTIONAL list not done: `div_euclid` / `rem_euclid` runtime cases with an
   `i64::MIN` dividend and the `--no-verify` guard; narrowing runtime cases; `[u8]` into a `u16` place; a field place
   `p.d[i]`; spec tests for a `usize` literal argument and `inout` / `take` pred parameters.
+- SD-LANG-2 end audit test gaps: `Some::<u16>` / `None::<u16>` written in Pruv source; `some_val(o)` of an
+  `Option<u16>` proving `0..=65535` under `is_some`; untyped `Option<String>` constructors as a struct field
+  initializer and a field assignment; R-6e-29c in `ensures` and other string reads, and the `--no-verify` failure
+  for `None` / `Err` payloads; R-6t-4d separate rejects for a non-`mut` local, a fixed field, an element, a call and a
+  library callee, and an `ensures` pair (element facts kept vs assumed); rejects for an `Option<u16>` root LLVM host
+  parameter and `HashMap<i64, Option<u16>>`; the `Vec<u16>` reject line in `r6p_3_reject.json`.
