@@ -72,6 +72,30 @@ fn count_rev(v: Vec<bool>) -> i64
   return c;
 }
 
+fn first_rev(a: [i64]) -> i64
+  requires len(a) >= 1
+  ensures result == a[len(a) - 1]
+{
+  let mut c: i64 = 0;
+  let mut r: i64 = 0;
+  for x in a.iter().rev() invariant c == index(x) && (c >= 1 ==> r == a[len(a) - 1]) {
+    if c == 0 { r = x; }
+    c = c + 1;
+  }
+  return r;
+}
+
+fn fixed_local() -> i64
+  ensures 0 <= result && result <= 30
+{
+  let f: [i64; 3] = [4, 9, 2];
+  let mut m: i64 = 0;
+  for x in f.iter() invariant 0 <= m && m <= 10 * index(x) {
+    if 0 <= x && x <= 10 { m = m + x; }
+  }
+  return m;
+}
+
 pub fn run(k: i64) -> i64 ! alloc {
   let a: [u8; 4] = [1, 2, 250, 3];
   let n: [i64; 5] = [3, -1, 4, -5, 9];
@@ -100,5 +124,7 @@ pub fn run(k: i64) -> i64 ! alloc {
   if k == 5 { return digits_rev(d); }
   if k == 6 { return digits_rev(e); }
   if k == 7 { return bag_first(bag, v); }
+  if k == 9 { return fixed_local(); }
+  if k == 10 { return first_rev(n); }
   return count_rev(w);
 }

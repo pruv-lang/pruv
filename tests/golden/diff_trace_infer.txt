@@ -1392,8 +1392,12 @@ must_reject|tests/must_reject/p15_iter_nonslice.pruv	1 case: obl=0 1	--infer=fb3
 must_reject|tests/must_reject/p15_iter_pair_plain.pruv	1 case: obl=0 1	--infer=67a5f06e8568
 must_reject|tests/must_reject/p15_map_overflow.pruv	1 case: obl=21 1	--infer=2777c7f55841
 must_reject|tests/must_reject/p15_rev_empty.pruv	1 case: obl=24 1	--infer=e774107fc1fd
+must_reject|tests/must_reject/p15_rev_pair.pruv	1 case: obl=0 1	--infer=67a5f06e8568
+must_reject|tests/must_reject/p15_zip_left_mutate.pruv	1 case: obl=0 1	--infer=34539e1febaa
 must_reject|tests/must_reject/p15_zip_len.pruv	1 case: obl=38 1	--infer=fdc8d8902eec
 must_reject|tests/must_reject/p15_zip_mutate.pruv	1 case: obl=0 1	--infer=34539e1febaa
+must_reject|tests/must_reject/p15_zip_range.pruv	1 case: obl=0 1	--infer=3f4da9949217
+must_reject|tests/must_reject/p15_zip_single.pruv	1 case: obl=0 1	--infer=76c21fe721cf
 must_reject|tests/must_reject/p1_add_overflow.pruv	1 case: obl=1 1	--infer=188377af221c
 must_reject|tests/must_reject/p1_bit_and.pruv	1 case: obl=0 1	--infer=8211483d2318
 must_reject|tests/must_reject/p1_cast_in_contract.pruv	1 case: obl=0 1	--infer=1a9086e48014

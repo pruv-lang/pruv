@@ -1,0 +1,7 @@
+// P15: the left side of a zip is read-only inside the loop
+fn f(v: Vec<i64>, b: [i64]) -> () ! alloc
+{
+  let mut w: Vec<i64> = v;
+  for (x, y) in w.iter().zip(b.iter()) { w = vec_push::<i64>(move w, y); }
+  vec_free::<i64>(move w);
+}

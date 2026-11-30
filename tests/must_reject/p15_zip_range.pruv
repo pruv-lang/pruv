@@ -1,0 +1,5 @@
+// P15: `zip` takes a place iterator `Q.iter()`, not a range
+fn f(a: [i64]) -> ()
+{
+  for (x, y) in a.iter().zip(0..3) { }
+}

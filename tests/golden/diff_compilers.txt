@@ -1474,8 +1474,12 @@ must_reject|must_reject/p15_iter_nonslice.pruv	2 cases: exit 2	llvm=f94c0ee931db
 must_reject|must_reject/p15_iter_pair_plain.pruv	2 cases: exit 2	llvm=c8c859137e74	rust=c8c859137e74
 must_reject|must_reject/p15_map_overflow.pruv	2 cases: exit 2	llvm=abc2471db67e	rust=abc2471db67e
 must_reject|must_reject/p15_rev_empty.pruv	2 cases: exit 2	llvm=c8dc343bc9b7	rust=c8dc343bc9b7
+must_reject|must_reject/p15_rev_pair.pruv	2 cases: exit 2	llvm=c8c859137e74	rust=c8c859137e74
+must_reject|must_reject/p15_zip_left_mutate.pruv	2 cases: exit 2	llvm=9cfbe433ddc5	rust=9cfbe433ddc5
 must_reject|must_reject/p15_zip_len.pruv	2 cases: exit 2	llvm=c8dc343bc9b7	rust=c8dc343bc9b7
 must_reject|must_reject/p15_zip_mutate.pruv	2 cases: exit 2	llvm=9cfbe433ddc5	rust=9cfbe433ddc5
+must_reject|must_reject/p15_zip_range.pruv	2 cases: exit 2	llvm=21f25be36d53	rust=21f25be36d53
+must_reject|must_reject/p15_zip_single.pruv	2 cases: exit 2	llvm=3a78f1576b1c	rust=3a78f1576b1c
 must_reject|must_reject/p1_add_overflow.pruv	2 cases: exit 2	llvm=bbdc5f856ac9	rust=bbdc5f856ac9
 must_reject|must_reject/p1_bit_and.pruv	2 cases: exit 2	llvm=1fca1e362b66	rust=1fca1e362b66
 must_reject|must_reject/p1_cast_in_contract.pruv	2 cases: exit 2	llvm=214330cefe95	rust=214330cefe95

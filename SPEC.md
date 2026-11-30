@@ -3394,7 +3394,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `type/for_enumerate` (write `P.iter().enumerate()`, R-6q-4); inclusive ranges `a..=b`, `map`, `filter`,
   `take_while`, a second adapter (such as `.enumerate().rev()`), `zip` with anything but `Q.iter()`, and `rev` on
   anything but a half-open range or `P.iter()` are `parse/for_iterable` (P15-2); non-integer range bounds, `.iter()`
-  on a value that is not a slice or `Vec`, and `Vec` of other element types are `type/for_iterable`;
+  on a value that is not a slice, fixed array or `Vec`, and `Vec` of other element types are `type/for_iterable`;
   `break`/`continue` are R-6r. Map iteration stays R-6e-13.
   Tests: [reject](tests/spec/r6q_3_reject.pruv), [accept](tests/spec/r6q_3_accept.pruv), [adapter](tests/must_reject/p4_for_adapter.pruv),
   [inclusive](tests/must_reject/p4_for_inclusive.pruv), [Vec of String](tests/must_reject/p4_for_vec_string.pruv),
@@ -3410,14 +3410,17 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   invariant `index(x)` (and `index(y)`) is `k`. The body holds `P` and `Q` read-only (`type/recursive_borrow`).
   Code: Rust emits the hand chain without indexing: `for &x in P.iter().rev() {`, `for (i, &x) in
   P.iter().enumerate() { let i = i as i64; ..`, `for (&x, &y) in P.iter().zip(Q.iter()) {` (with the R-6q-2 widening
-  casts); LLVM emits the counted loop as for R-6q-2. Both backends run every form. Tests:
+  casts); LLVM emits the counted loop as for R-6q-2. Both backends run every form over the R-6q-2 element types
+  (`Vec` elements are `i64` or `bool`, since other `Vec` element types are P11). Tests:
   [accept and runtime](tests/spec/r6q_4_iter.pruv), [reject](tests/spec/r6q_4_reject.pruv),
   [false contract](tests/spec/r6q_4_reject_contract.pruv), [chain](tests/must_reject/p15_iter_chain.pruv),
   [binder](tests/must_reject/p15_iter_binder.pruv), [pair binder](tests/must_reject/p15_iter_pair_plain.pruv),
   [mutation](tests/must_reject/p15_iter_mutate.pruv), [zip mutation](tests/must_reject/p15_zip_mutate.pruv),
   [measure](tests/must_reject/p15_iter_decreases.pruv), [enumerate index](tests/must_reject/p15_enum_index.pruv),
   [element arithmetic](tests/must_reject/p15_map_overflow.pruv), [zip length](tests/must_reject/p15_zip_len.pruv),
-  [empty rev](tests/must_reject/p15_rev_empty.pruv).
+  [empty rev](tests/must_reject/p15_rev_empty.pruv), [zip single binder](tests/must_reject/p15_zip_single.pruv),
+  [rev pair binder](tests/must_reject/p15_rev_pair.pruv), [zip left mutation](tests/must_reject/p15_zip_left_mutate.pruv),
+  [zip over a range](tests/must_reject/p15_zip_range.pruv).
 
 ## 6r. Loop control (P5)
 ```
@@ -4762,7 +4765,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `parse/decreases_syntax` | parse | a malformed, empty or repeated `decreases` clause |
 | `parse/element_storage_type` | parse | `u8` used outside an array element type |
 | `parse/for_decreases` | parse | a `for` loop with a `decreases` clause; the measure is generated (R-6q-1) |
-| `parse/for_iterable` | parse | a `for` head other than `a..b`, `(a..b).rev()`, a slice/Vec place or an R-6q-4 iterator chain, such as `a..=b` or `a.iter().map(..)`, or a binder that does not match the adapter (R-6q-3, R-6q-4) |
+| `parse/for_iterable` | parse | a `for` head other than `a..b`, `(a..b).rev()`, a slice/fixed array/Vec place, a map (R-6e-13) or an R-6q-4 iterator chain, such as `a..=b` or `a.iter().map(..)`, or a binder that does not match the adapter (R-6q-3, R-6q-4) |
 | `parse/foreign_syntax` | parse | a malformed `trusted rust fn` or `trusted rust struct` declaration |
 | `parse/generic_syntax` | parse | a malformed type parameter list or type argument list, or type arguments of an impl function path in the wrong place (R-6x-1) |
 | `parse/impl_syntax` | parse | a malformed or unsupported impl block (a specialized generic impl, a repeated block type parameter, trait or path impl, a non-`fn` item, a function name starting with `_`, an unclosed block) or a typed receiver (R-6x-1, R-6x-2) |
@@ -4859,7 +4862,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/fixed_array_operation` | type | `==`/`!=` on fixed-length arrays, a fixed-length array used as a view `[T]` outside a call-duration lend, a literal or call as a `[T; N]` field of a constructor inside a contract (R-6t-4) |
 | `type/fixed_array_position` | type | `[T; N]` as a field of a generic struct or enum, tuple component, type argument other than the direct payload of `Option`, or nested array, or in the signature (struct fields included) of a host entry (non-generic root `pub` function, not `pred` or `impl`) or `trusted rust fn` (R-6t-4) |
 | `type/for_enumerate` | type | `for (i, x) in` over an array, view or `Vec` without an adapter; write `.iter().enumerate()` (R-6q-3, R-6q-4) |
-| `type/for_iterable` | type | a `for` range with non-integer bounds, or a `for` (or `.iter()`) over a value that is not a slice or a `Vec` of integer/bool elements (R-6q-3, R-6q-4) |
+| `type/for_iterable` | type | a `for` range with non-integer bounds, or a `for` (or `.iter()`) over a value that is not a slice, a fixed array or a `Vec` of integer/bool elements (R-6q-3, R-6q-4) |
 | `type/foreign_borrow` | type | one value is borrowed and moved in the same call |
 | `type/foreign_contract` | type | a catalog or foreign operation used against its contract rules |
 | `type/foreign_export` | type | `main` takes or returns a collection |
