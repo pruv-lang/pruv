@@ -73,11 +73,12 @@ MUTANTS = [
  (6, 'import.pruv', 'omit the skip_user call in the window loop (dropped user line)',
   'if crate::text::dropped_user(subview(rest, offset, offset + 8192)) { crate::turns::skip_user(inout col); }',
   'if crate::text::dropped_user(subview(rest, offset, offset + 8192)) {}'),
- (7, 'pkg_framing/framing.pruv', 'raw line cap does not count the CR before LF',
-  'if i - offset > limit {',
-  'let mut raw: i64 = i - offset;\n      if i > offset { if data[i - 1] == 13 { raw = raw - 1; } }\n      if raw > limit {'),
- (8, 'pkg_framing/framing.pruv', 'accept the short incomplete tail of a window as an entry',
-  '  }\n  return Frame::Done;\n}', '  }\n  return Frame::Entry(offset, len(data), len(data));\n}'),
+ (7, 'import.pruv', 'raw line cap does not count the CR before LF',
+  'if lf - offset > 1048576 {',
+  'let mut raw: i64 = lf - offset;\n    if lf < len(rest) && lf > offset && rest[lf - 1] == 13 { raw = raw - 1; }\n    if raw > 1048576 {'),
+ (8, 'import.pruv', 'accept the short incomplete tail of a window as an entry',
+  '} else if lf < len(rest) {\n      let start: i64 = offset;',
+  '} else {\n      let start: i64 = offset;'),
  (9, 'turns.pruv', 'remove the "\\n\\n" separator between reply pieces',
   'if len(d.reply) > 0 { sep = 2; }', 'if len(d.reply) > 0 { sep = 0; }'),
  (10, 'turns.pruv', 'use the actual reply length instead of the saturated reply budget',
@@ -107,7 +108,7 @@ MUTANTS = [
 ]
 
 # Notes only; the real outcome is always measured.
-EXPECTED = {4: 'proof-rejected', 19: 'proof-rejected', 20: 'proof-rejected', 7: 'proof-rejected', 8: 'proof-rejected', 9: 'proof-rejected', 11: 'proof-rejected',
+EXPECTED = {4: 'proof-rejected', 19: 'proof-rejected', 20: 'proof-rejected', 9: 'proof-rejected', 11: 'proof-rejected',
             13: 'proof-rejected', 15: 'proof-rejected', 16: 'proof-rejected', 17: 'proof-rejected'}
 # A mutant that is genuinely equivalent would be listed here as id -> one-line argument (none is assumed).
 EQUIVALENT = {}
@@ -148,16 +149,6 @@ def copy_sources(work):
     man = json.loads((HERE / 'a4_root.pruv.json').read_text(encoding='utf-8'))
     for name in man.get('dependencies', {}):
         (work / f'{name}.pruv').unlink(missing_ok=True)
-    # framing is a package shared with bench/l3/qwen (4.4i); mutants 7 and 8 edit a copy of it in work/pkg_framing.
-    pf = work / 'pkg_framing'
-    pf.mkdir(exist_ok=True)
-    for p in (HERE.parent / 'pkgs' / 'framing').iterdir():
-        shutil.copyfile(p, pf / p.name)
-    # the copy's own dependencies point back at the shared packages
-    pm = json.loads((pf / 'pruv.json').read_text(encoding='utf-8'))
-    for dep in pm.get('dependencies', {}).values():
-        dep['path'] = os.path.relpath((HERE.parent / 'pkgs' / 'framing' / dep['path']).resolve(), pf.resolve())
-    (pf / 'pruv.json').write_text(json.dumps(pm, indent=1) + '\n', encoding='utf-8')
 
 
 def write_manifest(work):
@@ -165,7 +156,6 @@ def write_manifest(work):
     man = json.loads((HERE / 'a4_root.pruv.json').read_text(encoding='utf-8'))
     for dep in man.get('dependencies', {}).values():
         dep['path'] = os.path.relpath((HERE / dep['path']).resolve(), work.resolve())
-    man['dependencies']['framing']['path'] = 'pkg_framing'
     (work / 'a4_root.pruv.json').write_text(json.dumps(man, indent=1) + '\n', encoding='utf-8')
     return ['--manifest', str(work / 'a4_root.pruv.json')]
 

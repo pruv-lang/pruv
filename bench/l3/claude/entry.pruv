@@ -65,8 +65,18 @@ pub fn string_field_of(doc: crate::json::JsonDocument, f: i64) -> Field ! alloc
 // 1 when the field is present, a string, and equal to lit; 0 when missing, another kind or another string;
 // negative on a corrupt tape (string_field's Defect). No decoding for ASCII literals.
 pub fn field_is(doc: crate::json::JsonDocument, id: i64, key: str, lit: str) -> i64 ! alloc
+  requires crate::json::doc_strings(doc)
 {
-  let f: i64 = string_id(doc, id, key);
+  let raw: i64 = crate::access::field(doc, id, key);
+  let plain: Option<ref str> = crate::access::plain_str(doc, raw);
+  match plain {
+    Some(v) => {
+      if len(v) == len(lit) && eq_range(v, 0, lit, 0, len(v)) { return 1; }
+      return 0;
+    }
+    None => {}
+  }
+  let f: i64 = string_of(doc, raw);
   if f == -1 { return 0; }
   if f < 0 { return f; }
   return crate::access::string_is(doc, f, lit);
@@ -127,11 +137,13 @@ pub fn true_of(doc: crate::json::JsonDocument, f: i64) -> i64
 // 1 when origin is an object whose kind is the string "task-notification", 0 otherwise, negative on a
 // corrupt tape.
 pub fn task_origin(doc: crate::json::JsonDocument, id: i64) -> i64 ! alloc
+  requires crate::json::doc_strings(doc)
 {
   return task_origin_of(doc, crate::access::field(doc, id, "origin"));
 }
 
 pub fn task_origin_of(doc: crate::json::JsonDocument, origin_raw: i64) -> i64 ! alloc
+  requires crate::json::doc_strings(doc)
 {
   let o: i64 = object_of(doc, origin_raw);
   if o == -1 { return 0; }
@@ -173,6 +185,7 @@ fn block_of(doc: crate::json::JsonDocument, j: i64) -> Block ! alloc
 // hand is_human_text: one trim; empty and the interrupt lines are not human text; the origin is read only when
 // both task tags match. 1 human, 0 not, negative on a corrupt tape.
 pub fn is_human_text(doc: crate::json::JsonDocument, origin: i64, text: str) -> i64 ! alloc
+  requires crate::json::doc_strings(doc)
 {
   let b: crate::text::Span = crate::text::trim_span(text);
   if b.lo == b.hi { return 0; }
@@ -185,6 +198,7 @@ pub fn is_human_text(doc: crate::json::JsonDocument, origin: i64, text: str) -> 
 
 // String content: untrimmed text unless blank or an engine line.
 pub fn string_content(doc: crate::json::JsonDocument, origin: i64, c: i64) -> Field ! alloc
+  requires crate::json::doc_strings(doc)
 {
   let t: crate::jstr::Text = crate::access::string_text_owned(doc, c);
   match t {
@@ -201,6 +215,7 @@ pub fn string_content(doc: crate::json::JsonDocument, origin: i64, c: i64) -> Fi
 // Array content: walk the children by their skip links; a tool_result object anywhere vetoes; text pieces
 // are joined with "\n\n"; the joined text is then tested for blankness and engine lines.
 fn array_content(doc: crate::json::JsonDocument, origin: i64, c: i64) -> Field ! alloc
+  requires crate::json::doc_strings(doc)
   requires 0 <= c && c < len(doc.tape) / 6
 {
   if len(doc.tape) > 6291456 { return Field::Defect(-4); }
@@ -250,11 +265,13 @@ fn array_content(doc: crate::json::JsonDocument, origin: i64, c: i64) -> Field !
 
 // claude.ts humanText for a root object: the human-written text (untrimmed) or Missing.
 pub fn human_text(doc: crate::json::JsonDocument) -> Field ! alloc
+  requires crate::json::doc_strings(doc)
 {
   return human_text_of(doc, root_keys(doc));
 }
 
 pub fn human_text_of(doc: crate::json::JsonDocument, k: [i64; 13]) -> Field ! alloc
+  requires crate::json::doc_strings(doc)
 {
   let ty: i64 = string_of(doc, k[0]);
   if ty == -1 { return Field::Missing; }
@@ -285,6 +302,7 @@ pub fn user_string_node(doc: crate::json::JsonDocument, k: [i64; 13]) -> i64 ! a
 
 // The caller has already classified the entry as a user message.
 pub fn user_text(doc: crate::json::JsonDocument, k: [i64; 13]) -> Field ! alloc
+  requires crate::json::doc_strings(doc)
 {
   let meta: i64 = true_of(doc, k[4]);
   if meta < 0 { return Field::Defect(meta); }
@@ -400,7 +418,7 @@ pub fn title_for_type(doc: crate::json::JsonDocument, ty: i64, k: [i64; 13], ino
   if ty == -1 { return 0; }
   if ty < 0 { return ty; }
   // 4.4n-TT: hand `match get_str(e, "type")` borrows `type` once and matches it; an unescaped `type` is read once
-  // through `plain_str` and its view compared. An escaped, non-string or corrupt node keeps the `string_is` checks.
+  // through `plain_str` and its view compared. Decode an escaped type once before matching it.
   let pv: Option<ref str> = crate::access::plain_str(doc, ty);
   match pv {
     Some(t) => {
@@ -411,14 +429,17 @@ pub fn title_for_type(doc: crate::json::JsonDocument, ty: i64, k: [i64; 13], ino
     }
     None => {}
   }
-  let a: i64 = crate::access::string_is(doc, ty, "custom-title");
-  if a < 0 { return a; }
-  if a == 1 { return ranked(doc, 3, k[10], k[9], inout st); }
-  let b: i64 = crate::access::string_is(doc, ty, "ai-title");
-  if b < 0 { return b; }
-  if b == 1 { return ranked(doc, 2, k[11], k[9], inout st); }
-  let c: i64 = crate::access::string_is(doc, ty, "summary");
-  if c < 0 { return c; }
-  if c == 1 { return ranked(doc, 1, k[12], k[9], inout st); }
-  return 0;
+  let decoded: crate::jstr::Text = crate::access::string_text_owned(doc, ty);
+  match decoded {
+    crate::jstr::Text::InternalInvariant(e) => {
+      if e == -2 { return 0; }
+      return e;
+    }
+    crate::jstr::Text::Decoded(t) => {
+      if len(t) == 12 && eq_range(t, 0, "custom-title", 0, 12) { return ranked(doc, 3, k[10], k[9], inout st); }
+      if len(t) == 8 && eq_range(t, 0, "ai-title", 0, 8) { return ranked(doc, 2, k[11], k[9], inout st); }
+      if len(t) == 7 && eq_range(t, 0, "summary", 0, 7) { return ranked(doc, 1, k[12], k[9], inout st); }
+      return 0;
+    }
+  }
 }

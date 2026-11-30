@@ -77,31 +77,30 @@ fn ses_pairs(w: [i64], starts: [i64], p0: i64, inout ep: [i64], inout el: [i64],
 
 // ---- helpers ----
 // the done record of a thrown answer: [1, E] with E the thrown value slot at p
-fn throw_rec(answer: [i64], p0: i64) -> [i64] ! alloc
+fn throw_rec(answer: [i64], p: i64) -> [i64] ! alloc
+  requires 0 <= p && p <= 4294967296
 {
-  let p: i64 = crate::ent_u16::clamp(p0, 4294967296);
-  let mut rec: [i64] = crate::ent_u16::zeros(4);
-  crate::ent_u16::wr(inout rec, 0, 1);
-  let a: i64 = crate::ent_u16::put_range(inout rec, 1, answer, p, 3);
+  let mut rec: [i64] = alloc(1, 1);
+  arr_push(inout rec, crate::ent_u16::rd(answer, p), crate::ent_u16::rd(answer, p + 1), crate::ent_u16::rd(answer, p + 2));
   return rec;
 }
 
 // the id slot at p of w as a request table row (an absent id is sent as undefined)
 fn put_id(inout tab: [i64], w: [i64], p: i64) -> () ! alloc
-  requires len(tab) <= 16777216
+  requires len(tab) <= 16777216 && 0 <= p && p <= 4294967296
   ensures len(tab) == len(old(tab)) + 3
 {
-  let q: i64 = crate::ent_u16::clamp(p, 4294967296);
-  let mut t: i64 = crate::ent_u16::rd(w, q);
+  let mut t: i64 = crate::ent_u16::rd(w, p);
   if t == 10 { t = 0; }
-  arr_push(inout tab, t, crate::ent_u16::rd(w, q + 1), crate::ent_u16::rd(w, q + 2));
+  arr_push(inout tab, t, crate::ent_u16::rd(w, p + 1), crate::ent_u16::rd(w, p + 2));
 }
 
 // the temporary slot is exactly true
 fn temp_true(w: [i64], p: i64) -> bool
+  requires 0 <= p && p <= 4294967296
 {
   // MUTANT M15: the check is truthiness instead of === true
-  return crate::ent_value::tag_at(w, crate::ent_u16::clamp(p, 4294967296) + 3) == 3;
+  return crate::ent_u16::rd(w, p + 3) == 3;
 }
 
 // ---- op 7 ----
@@ -158,6 +157,7 @@ pub fn excluded_from_bound(inout cx: crate::ent_state::Ctx) -> Result<(), crate:
     return Ok::<(), crate::ent_state::Halt>(());
   }
   let mut tab: [i64] = alloc(0, 0);
+  arr_reserve(inout tab, 3);
   put_id(inout tab, cx.blob, r0);
   let rq: [i64] = index_request(1);
   let pool: [i64] = copy(crate::ent_value::blob_pool(cx.blob));
@@ -170,8 +170,7 @@ pub fn excluded_from_bound(inout cx: crate::ent_state::Ctx) -> Result<(), crate:
   }
   let sec: i64 = crate::ent_u16::clamp(crate::ent_u16::rd(cx.ent, rp + 2), 1000000);
   let base: i64 = crate::ent_u16::clamp(crate::ent_packet::sec_start(cx.ent, sec), 33554432);
-  let mut rec: [i64] = crate::ent_u16::zeros(4);
-  let a: i64 = crate::ent_u16::put_range(inout rec, 1, cx.ent, base, 3);
+  let rec: [i64; 4] = [0, crate::ent_u16::rd(cx.ent, base), crate::ent_u16::rd(cx.ent, base + 1), crate::ent_u16::rd(cx.ent, base + 2)];
   let out: [i64] = copy(crate::ent_value::blob_pool(cx.ent));
   crate::ent_state::put_done(inout cx, out, rec, e, 0);
   return Ok::<(), crate::ent_state::Halt>(());

@@ -29,9 +29,7 @@ fn slash_cat(a: [i64], b: [i64]) -> [i64] ! alloc
 pub fn rethrow_answer(inout cx: crate::ent_state::Ctx) -> crate::ent_state::Halt ! alloc
 {
   let rp: i64 = crate::ent_u16::clamp(crate::ent_packet::sec_start(cx.ent, 1), 33554432);
-  let mut rec: [i64] = crate::ent_u16::zeros(4);
-  crate::ent_u16::wr(inout rec, 0, 1);
-  let a: i64 = crate::ent_u16::put_range(inout rec, 1, cx.ent, rp + 1, 3);
+  let rec: [i64; 4] = [1, crate::ent_u16::rd(cx.ent, rp + 1), crate::ent_u16::rd(cx.ent, rp + 2), crate::ent_u16::rd(cx.ent, rp + 3)];
   let e: ref [i64] = [];
   crate::ent_state::put_done(inout cx, e, rec, e, 0);
   return crate::ent_state::Halt::Done;
@@ -225,7 +223,7 @@ pub fn canonical(inout cx: crate::ent_state::Ctx, path: [i64]) -> Result<(), cra
     crate::ent_state::realpath(inout cx, current)?;
     if crate::ent_state::ent_r(cx, 0) == 0 {
       let real: [i64] = ent_str(cx, 1);
-      if nmiss == 0 { cx.opool = copy(real); } else { cx.opool = crate::ent_path::join_segs(real, jn); }
+      if nmiss == 0 { cx.opool = move real; } else { cx.opool = crate::ent_path::join_segs(real, jn); }
       return Ok::<(), crate::ent_state::Halt>(());
     }
     let rp: i64 = crate::ent_u16::clamp(crate::ent_packet::sec_start(cx.ent, 1), 33554432);
@@ -255,7 +253,7 @@ pub fn canonical(inout cx: crate::ent_state::Ctx, path: [i64]) -> Result<(), cra
     let parent: [i64] = crate::ent_path::dirname(current);
     if crate::ent_u16::eq(parent, current) { return resolve_cwd(inout cx, path); }
     // this level failed and the climb moves on: its entries are dropped and counted (R3)
-    if cmp && slot < 8 { crate::ent_state::drop_entries(inout cx, a0, slot, ne); }
+    if cmp { crate::ent_state::drop_entries(inout cx, a0, slot, ne); }
     let base: [i64] = crate::ent_path::basename(current);
     if nmiss == 0 {
       raw = copy(base);
