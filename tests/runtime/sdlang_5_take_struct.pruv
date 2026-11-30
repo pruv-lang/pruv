@@ -1,0 +1,42 @@
+// SD-LANG 5 runtime: `take` of a plain struct holding collections (a VecDeque of records with Vec fields); the
+// callee owns and drops it, a take parameter passes on with `move`, Rust passes the struct by value
+struct D { id: i64, notes: Vec<i64> }
+struct Collector { drafts: VecDeque<D>, begun: i64 }
+
+fn mk(id: i64) -> D ! alloc {
+  return D { id: id, notes: vec_push::<i64>(vec_new::<i64>(), id) };
+}
+
+fn finish(take c: Collector) -> i64
+  requires c.begun >= 0 && c.begun < 1000 && len(c.drafts) < 1000
+  ensures result == len(c.drafts) * 10 + c.begun
+{
+  return len(c.drafts) * 10 + c.begun;
+}
+
+fn pass(take c: Collector) -> i64
+  requires c.begun >= 0 && c.begun < 1000 && len(c.drafts) < 1000
+  ensures result == len(c.drafts) * 10 + c.begun + 1
+{
+  return finish(move c) + 1;
+}
+
+fn add(inout c: Collector, id: i64) -> i64 ! alloc
+  requires len(c.drafts) < 100
+  ensures len(c.drafts) == len(old(c.drafts)) + 1 && c.begun == old(c.begun)
+{
+  c.drafts = vec_push::<D>(move c.drafts, mk(id));
+  return 0;
+}
+
+pub fn score(k: i64) -> i64 ! alloc
+{
+  let mut c: Collector = Collector { drafts: vec_new::<D>(), begun: 3 };
+  let _a: i64 = add(inout c, 7);
+  if k == 0 { let _b: i64 = add(inout c, 8); }
+  let r: i64 = finish(move c);
+  let mut e: Collector = Collector { drafts: vec_new::<D>(), begun: 1 };
+  let _c: i64 = add(inout e, 9);
+  let q: i64 = pass(move e);
+  return r * 100 + q;
+}

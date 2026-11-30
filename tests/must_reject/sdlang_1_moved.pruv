@@ -1,0 +1,3 @@
+// SD-LANG 1 (R-6d-3b): a moved String binding is not lent to a Pruv str parameter
+fn n(s: str) -> i64 { return len(s); }
+fn g(take s: String) -> i64 ! alloc { let t: String = move s; return n(s); }

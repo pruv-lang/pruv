@@ -1,0 +1,7 @@
+struct Collector { drafts: Vec<i64>, begun: usize }
+fn first(c: Collector) -> i64 requires c.begun < len(c.drafts) {
+  return 0;
+}
+fn bad(c: Collector) -> i64 {
+  return first(c);
+}

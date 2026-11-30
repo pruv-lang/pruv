@@ -1,0 +1,17 @@
+// spec: R-6p-5a accept
+// SD-LANG 6: a usize field compared with an i64 length in a pred, requires, ensures and invariant
+struct Collector { drafts: Vec<i64>, begun: usize }
+
+pred fn ok(c: Collector) -> bool { return len(c.drafts) == c.begun && c.begun <= 200; }
+
+fn begun(c: Collector) -> usize requires ok(c) ensures result == len(c.drafts) && len(c.drafts) >= result {
+  return c.begun;
+}
+
+fn count(c: Collector) -> usize requires ok(c) ensures result == len(c.drafts) {
+  let mut k: usize = 0;
+  for i in 0..len(c.drafts) invariant k == i && i <= len(c.drafts) {
+    k = k + 1;
+  }
+  return k;
+}

@@ -1,0 +1,3 @@
+// SD-LANG 1 (R-6d-3b): the callee sees the lent text; a wrong claim about it is not proved
+fn n(s: str) -> i64 ensures result == len(s) { return len(s); }
+fn g(s: String) -> i64 ensures result == len(s) + 1 { return n(s); }

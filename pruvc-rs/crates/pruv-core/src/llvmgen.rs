@@ -6614,7 +6614,18 @@ impl<'a> FnGen<'a> {
                 Expr::InoutArg(ia) => ia.expr.as_ref(),
                 other => other,
             };
-            let dv = self.ev(target, false)?;
+            // SD-LANG 4 (R-6t-4a): a fixed `[T; N]` destination place copies into its own storage with the constant N
+            let fixed = expr_ty(target).as_deref().and_then(fixed_key).filter(|_| n == "copy_range").and_then(|f| {
+                f.fixed_parts().and_then(|(el, len)| crate::gtype::GType::array_of(el).map(|b| (b.to_key(), len)))
+            });
+            let dv = if let Some((bk, len)) = fixed {
+                let p = self.inout_place_ptr(target)?;
+                let mut v = V::with_b(Kind::Arr, p, len.to_string());
+                v.ty = Some(bk);
+                v
+            } else {
+                self.ev(target, false)?
+            };
             let iv = self.ev(arg(a, 1)?, false)?;
             let within = n == "copy_within";
             // LG5: a copy_range whose source is the destination place reuses its loaded view and copies by memmove
@@ -6962,6 +6973,14 @@ impl<'a> FnGen<'a> {
                 let p = self.fixed_ptr(x)?;
                 args.push(format!("ptr {}", p));
                 args.push(format!("i64 {}", n));
+                continue;
+            }
+            if prm.ty == STR && expr_ty(x).as_deref() == Some("string") {
+                // SD-LANG 1 (R-6d-3b): a String place lent to a Pruv `str` parameter passes its { data, len }, no copy
+                let v = self.ev(x, false)?;
+                let (data, len) = self.string_bytes(v)?;
+                args.push(format!("ptr {}", data));
+                args.push(format!("i64 {}", len));
                 continue;
             }
             let take = prm.take;

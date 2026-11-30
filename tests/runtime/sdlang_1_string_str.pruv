@@ -1,0 +1,33 @@
+// SD-LANG 1 runtime: String places (a local, a parameter, a struct field, a Vec<S> element field) lent to a Pruv
+// `str` parameter with no copy (Rust `s.as_str()`, LLVM the String's data and length)
+struct Turn { prompt: String, clipped: bool }
+struct Held { turns: Vec<Turn>, name: String }
+
+fn width(s: str) -> i64 ensures result == len(s) { return len(s); }
+
+fn at(s: str, k: i64) -> i64 requires 0 <= k && k < len(s) ensures result == s[k] { return s[k]; }
+
+fn total(h: Held) -> i64
+  requires len(h.turns) < 1000
+  ensures 0 <= result && result <= 1000 * 1099511627776
+{
+  let mut t: i64 = width(h.name);
+  for i in 0..len(h.turns) invariant 0 <= t && t <= (i + 1) * 1099511627776 {
+    t = t + width(vec_get::<Turn>(h.turns, i).prompt);
+  }
+  return t;
+}
+
+fn first(s: String) -> i64 requires len(s) == 6 ensures result == s[1] { return at(s, 1); }
+
+pub fn score(k: i64) -> i64 ! alloc
+{
+  let mut v: Vec<Turn> = vec_new::<Turn>();
+  v = vec_push::<Turn>(move v, Turn { prompt: string_from("héllo"), clipped: false });
+  if k == 0 { v = vec_push::<Turn>(move v, Turn { prompt: string_from("ab"), clipped: true }); }
+  let s: String = string_from("xyzxyz");
+  let h: Held = Held { turns: move v, name: string_from("n") };
+  let t: i64 = total(h);
+  if t > 1000000 { return -1; }
+  return t * 1000 + first(s);
+}

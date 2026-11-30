@@ -1,0 +1,4 @@
+// SD-LANG 1 (R-6d-3b): a lent Vec element field still needs the element index proved in range
+struct Turn { prompt: String, used: i64 }
+fn n(s: str) -> i64 { return len(s); }
+fn g(v: Vec<Turn>, i: i64) -> i64 { return n(vec_get::<Turn>(v, i).prompt); }

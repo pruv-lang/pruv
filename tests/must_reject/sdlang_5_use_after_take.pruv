@@ -1,0 +1,5 @@
+// SD-LANG 5 (R-6e-12c): a struct holding collections is dead after it is moved into a take parameter
+struct D { id: i64, notes: Vec<i64> }
+struct C { drafts: VecDeque<D>, begun: i64 }
+fn fin(take c: C) -> i64 { return c.begun; }
+fn g(take c: C) -> i64 { let a: i64 = fin(move c); return c.begun + a; }

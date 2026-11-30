@@ -1,0 +1,6 @@
+// spec: R-6p-5a reject
+// usize pred parameters are not part of R-6p-5a (SD-LANG-1): type/pred_signature
+struct Collector { begun: usize, used: usize }
+pred fn ok(c: Collector, k: usize) -> bool { return c.used <= c.begun && c.used < k; }
+fn bump(inout c: Collector, k: usize) -> () requires ok(c, k) && c.used + 1 < k ensures ok(c, k) { c.used = c.used + 1; }
+fn main() -> i64 { let mut c: Collector = Collector { begun: 3, used: 0 }; bump(inout c, 5); return 0; }

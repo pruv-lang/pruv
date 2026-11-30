@@ -1,0 +1,5 @@
+fn head(s: [u8]) -> i64 requires len(s) >= 3 ensures result == s[2] {
+  let mut a: [u8; 4] = [0; 4];
+  copy_range(inout a, 0, s, 1, 2);
+  return i64(a[0]);
+}

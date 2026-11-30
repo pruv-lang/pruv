@@ -1099,6 +1099,17 @@ pub(crate) fn place_root(e: &Expr) -> Option<&str> {
     }
 }
 
+/// SD-LANG 1: `vec_get::<S>(v, i).f...`, a field path of a borrowed Vec element
+pub(crate) fn vec_elem_field(e: &Expr) -> bool {
+    match e {
+        Expr::FieldAccess(f) => match &*f.base {
+            Expr::Call(c) => c.name == "vec_get" && c.args.first().is_some_and(|v| place_root(v).is_some()),
+            b => vec_elem_field(b),
+        },
+        _ => false,
+    }
+}
+
 pub(crate) fn field_place(mut e: &Expr) -> (&Expr, Vec<String>) {
     let mut path = Vec::new();
     while let Expr::FieldAccess(f) = e {
@@ -3275,6 +3286,25 @@ impl Checker {
                     })))
     }
 
+    /// SD-LANG 5 (R-6e-12c): a plain non-generic, non-recursive, non-host struct that holds collections (extended)
+    /// Each field is an owned-aggregate field, a plain value, a `Vec<E>` / `VecDeque<E>` of an i64, bool or owned
+    /// aggregate element, or another such struct; `[bool]` / `str` fields and record maps stay out (R-6e-12, R-6e-6).
+    fn plain_collection_struct(&self, ty: &GType) -> bool {
+        self.is_extended(ty)
+            && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
+            && matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d)) if d.tparams.is_empty() && d.host.is_none()
+                && d.fields.iter().all(|f| {
+                    let t = GType::from_key(&f.ty);
+                    crate::gtype::key_is_owned_field(&f.ty)
+                        || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
+                        || (!t.contains_collection() && !t.is_array() && t != strt()
+                            && dependencies(&t).iter().all(|n| !self.extended.contains(n)))
+                        || matches!((t.name.as_str(), t.args.as_slice()), ("vec" | "vecdeque", [e])
+                            if *e == i64t() || *e == boolt() || self.owned_aggregate(e))
+                        || self.owned_aggregate(&t) || self.plain_collection_struct(&t)
+                }))
+    }
+
     fn record_map_field(&self, ty: &GType) -> bool {
         let Some(value) = ty.string_record_map_value() else { return false };
         matches!(self.decls.get(&value.name), Some(TypeDecl::Struct(d))
@@ -3840,6 +3870,7 @@ impl Checker {
                 return Err(terr(f.line, f.col, "unit_param", format!("parameter {} cannot have type ()", p.name), ""));
             }
             if p.take && !pt.is_array() && !pt.is_collection_owner() && !self.owned_aggregate(&pt)
+                && !self.plain_collection_struct(&pt)
                 && !(host && (crate::llvmgen::host_enum(&self.tt, &p.ty).is_some() || crate::llvmgen::host_tuple(&self.tt, &p.ty).is_some())) {
                 return Err(terr(
                     f.line,
@@ -3941,7 +3972,7 @@ impl Checker {
         }
         let aggregates = self.decls.keys().filter(|n| {
             let ty = GType::from_key(n);
-            self.owned_aggregate(&ty) || self.recursive_vec_element(&ty)
+            self.owned_aggregate(&ty) || self.recursive_vec_element(&ty) || self.plain_collection_struct(&ty)
                 || host && f.params.iter().any(|p| p.ty == **n) && (crate::llvmgen::host_enum(&self.tt,n).is_some() || crate::llvmgen::host_tuple(&self.tt,n).is_some())
         }).cloned().collect();
         // G-DB16-1 / G-R09-4: non-generic user enums and structs, tracked as owned locals so a binder move or a
@@ -7075,6 +7106,30 @@ impl Checker {
         Ok(Some(ret))
     }
 
+    /// SD-LANG 6 (R-6p-5a): in a contract, a comparison may mix `usize` and `i64` operands (both are mathematical
+    /// integers in the proof). Only a non-literal right operand is typed on its own here; a literal keeps the left
+    /// operand's type. Returns true when the comparison was typed as such a mixed comparison.
+    fn contract_mixed_usize(&mut self, c: bool, lt: &GType, rt: Option<&GType>, right: &mut Expr, scope: &Scope) -> Res<bool> {
+        let usz = GType::new("usize", Vec::new());
+        let mixed = |a: &GType, b: &GType| (*a == usz && *b == i64t()) || (*a == i64t() && *b == usz);
+        if !c || (*lt != usz && *lt != i64t()) {
+            return Ok(false);
+        }
+        if let Some(rt) = rt {
+            return Ok(mixed(lt, rt));
+        }
+        if bare_lit(right) {
+            return Ok(false);
+        }
+        let saved = right.clone();
+        let rt = self.expr(right, scope, c)?;
+        if mixed(lt, &rt) {
+            return Ok(true);
+        }
+        *right = saved;
+        Ok(false)
+    }
+
     fn scalar_left(&mut self, left: &mut Expr, right: &mut Expr, scope: &Scope, c: bool) -> Res<(GType, Option<GType>)> {
         if bare_lit(left) && !bare_lit(right) {
             let rt = self.expr(right, scope, c)?;
@@ -7212,6 +7267,9 @@ impl Checker {
                             return Err(terr(x.line, x.col, "char_op", format!("operator `{}` is not defined on char", op),
                                 "convert to a number first: u32(c), and back with char(x)"));
                         }
+                        if ordering && self.contract_mixed_usize(c, &lt, rt.as_ref(), &mut x.right, scope)? {
+                            return Ok(boolt());
+                        }
                         if let Some(rt) = rt {
                             self.check_expected_type(&x.right, &lt, operation, rt)?;
                         } else {
@@ -7295,6 +7353,9 @@ impl Checker {
                         }
                         if lt.int_width().is_none() && lt != boolt() && !is_f64(&lt) && !c {
                             return Err(terr(x.line, x.col, "eq_type", "== only compares i64 or bool in code", "use match"));
+                        }
+                        if self.contract_mixed_usize(c, &lt, rt.as_ref(), &mut x.right, scope)? {
+                            return Ok(boolt());
                         }
                         if let Some(rt) = rt {
                             self.check_expected_type(&x.right, &lt, None, rt)?;
@@ -8871,6 +8932,7 @@ impl Checker {
         let name: String;
         let path: Vec<String>;
         let dty: GType;
+        let fixed_buf: Option<GType>;
         {
             let arg: &mut InoutArg = match &mut e.args[0] {
                 Expr::InoutArg(a) => a,
@@ -8927,7 +8989,13 @@ impl Checker {
                 ));
             }
             dty = if path.is_empty() { v.ty } else { self.expr(&mut arg.expr, scope, c)? };
+            // SD-LANG 4 (R-6t-4a): copy_range writes into a fixed `[T; N]` place like into a `[T]` buffer
+            fixed_buf = if builtin == "copy_range" {
+                dty.fixed_parts().and_then(|(el, _)| GType::array_of(el)).filter(is_concrete_int_buffer)
+            } else { None };
             self.check_inout_view(arg)?;
+            let place = dty.clone();
+            let dty = fixed_buf.clone().unwrap_or_else(|| dty.clone());
             if sort && !is_concrete_int_buffer(&dty) {
                 return Err(sort_elem_err(aline, acol, builtin, &dty));
             }
@@ -8954,9 +9022,11 @@ impl Checker {
                 // after the type and match checks, in the order of check.py
                 self.check_iteration_borrow(aline, acol, &name, &path)?;
             }
-            set_ty(&mut arg.expr, &dty);
-            arg.ty = Some(dty.to_key());
+            set_ty(&mut arg.expr, &place);
+            arg.ty = Some(place.to_key());
         }
+        let place_ty = dty.clone();
+        let dty = fixed_buf.clone().unwrap_or_else(|| place_ty.clone());
         // LB6 SB (R-6g5-1): a str (a literal lent statically) is the byte source of a [u8] copy
         let byte_src = |this: &mut Self, x: &mut Expr| -> Res<GType> {
             if dty == GType::array_u8() {
@@ -8988,7 +9058,10 @@ impl Checker {
                 self.expect(&mut e.args[2], &i64t(), scope, c, None)?;
             } else {
                 let got = byte_src(self, &mut e.args[2])?;
-                if got != dty {
+                // SD-LANG 4: the same fixed place is its own source (a copy_within shape)
+                let same_fixed = fixed_buf.is_some() && got == place_ty
+                    && matches!(&e.args[0], Expr::InoutArg(d) if same_place(&d.expr, &e.args[2]));
+                if got != dty && !same_fixed {
                     return Err(terr(e.args[2].line(), e.args[2].col(), "type_mismatch",
                         format!("expected {}, found {}", tn(&dty), tn(&got)), ""));
                 }
@@ -9971,8 +10044,8 @@ impl Checker {
                         self.check_text_key(arg, scope, c, None)?;
                     } else if cat.is_some() && is_text_view_op(&n) && want == strt() && matches!(arg, Expr::Call(x) if x.name == "subview") {
                         self.expect_user_arg(arg, &want, scope, c, true)?; // LB7 (R-6g6-3): a borrowed str range, no copy
-                    } else if cat.is_none() && f.foreign && want == strt() && !c
-                        && place_root(arg).is_some()
+                    } else if cat.is_none() && want == strt() && !c
+                        && (place_root(arg).is_some() || !f.foreign && vec_elem_field(arg))
                     {
                         // LG1 G2 (R-6d-3): a String local, parameter or field is lent to a trusted `str` parameter
                         // as `&str` (Rust `s.as_str()` / `&p.f`), with no copy
