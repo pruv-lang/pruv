@@ -2868,6 +2868,16 @@ impl<'a> Gen<'a> {
             Expr::Call(x) if matches!(x.name.as_str(), "some_val" | "ok_val")
                 && x.args.first().and_then(|arg| expr_ty(arg).as_deref())
                     .is_some_and(crate::borrowed::is_view_wrapper) => self.c(e),
+            // SD-LANG-2 R-6e-29c: the String payload of an owned `Option<String>` / `Result<String, E>` is borrowed
+            // (the contract must not move the parameter)
+            Expr::Call(x) if matches!(x.name.as_str(), "some_val" | "ok_val") && x.ty.as_deref() == Some("string") => {
+                let o = self.c(arg(&x.args, 0)?)?;
+                Ok(if x.name == "some_val" {
+                    format!("({o}).as_ref().map(|pruv_sv| pruv_sv.as_str()).unwrap_or_else(|| pruv_ud(\"some_val of None\"))")
+                } else {
+                    format!("({o}).as_ref().ok().map(|pruv_sv| pruv_sv.as_str()).unwrap_or_else(|| pruv_ud(\"ok_val of Err\"))")
+                })
+            }
             // R-6t-4: the payload of an `Option<[T; N]>` is a fixed-array value
             Expr::Call(x) if x.name == "some_val" && x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) => self.c(e),
             // G9: a buffer field of a real (extended) value

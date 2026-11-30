@@ -1,0 +1,15 @@
+// spec: R-6p-5d accept
+// Option<u16> as a struct field, parameter and result; untyped Some / None take the expected u16
+struct Units { pending: Option<u16> }
+fn next(inout u: Units) -> Option<u16> {
+  let p: Option<u16> = u.pending;
+  u.pending = None;
+  return p;
+}
+fn unit(x: Option<u16>) -> i64 ensures result <= 65535 {
+  match x { Some(v) => { return i64(v); } None => { return 0; } }
+}
+pub fn run() -> i64 {
+  let mut u: Units = Units { pending: Some(7) };
+  return unit(next(inout u));
+}

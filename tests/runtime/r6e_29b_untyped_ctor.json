@@ -1,0 +1,1 @@
+{"flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["2", "5", "0", "-4"], "gen_contains": ["Some::<::std::string::String>("]}

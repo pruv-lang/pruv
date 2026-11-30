@@ -1,0 +1,15 @@
+// SD-LANG-2 R-6e-29c: some_val / ok_val of an owned String payload in a requires (borrowed, not moved)
+fn first_len(take o: Option<String>) -> i64 requires is_some(o) && len(some_val(o)) > 1 {
+  match o { Some(s) => { return len(s); } None => { return 0; } }
+}
+fn ok_len(r: Result<String, i64>) -> i64 requires is_ok(r) && len(ok_val(r)) >= 2 {
+  return 7;
+}
+pub fn run(x: i64) -> i64 ! alloc {
+  let a: i64 = first_len(Some(string_from("hello")));
+  let r: Result<String, i64> = Ok(string_from("xy"));
+  let b: i64 = ok_len(r);
+  if a < 0 || a > 100 || b < 0 || b > 100 { return -1; }
+  if x > 0 { return a * 10 + b; }
+  return a;
+}
