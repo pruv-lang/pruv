@@ -10454,12 +10454,13 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
     if f.params.iter().any(|p| p.mode_pos.is_some() || p.take) {
         return Some("it has an inout or take parameter".into());
     }
-    let ok = [i64t(), boolt(), GType::array(), GType::array_u8(), GType::array_u16(), GType::array_bool()];
+    // R-6p-5b (SD-LANG-1): a `usize` parameter expands like an `i64` one (R-6p-5a compares mix the two in contracts)
+    let ok = [i64t(), boolt(), GType::from_key("usize"), GType::array(), GType::array_u8(), GType::array_u16(), GType::array_bool()];
     if f.params.iter().any(|p| {
         let ty = GType::from_key(&p.ty);
         !ok.contains(&ty) && !x_record(&ty, decls)
     }) {
-        return Some("its parameters are not all i64, bool, arrays of i64, u8 or bool, or structs".into());
+        return Some("its parameters are not all i64, usize, bool, arrays of i64, u8 or bool, or structs".into());
     }
     let ret = GType::from_key(&f.ret);
     if ret != i64t() && ret != boolt() {

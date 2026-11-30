@@ -3147,11 +3147,19 @@ read by the checker, the verifier and both backends.
   obligation arises. A bare integer literal operand still takes the other operand's type. Runtime `requires`
   checks evaluate both operands as `i128` with their own signedness on both backends. In code the mix stays
   `type/type_mismatch`, and arithmetic (`+`, `-`, `*`, ...) on mixed operands stays `type/type_mismatch` in
-  contracts too. A `pred` parameter of type `usize` stays `type/pred_signature` (SD-LANG-1).
+  contracts too. A `pred` parameter of type `usize` is R-6p-5b.
   Tests: [accept](tests/spec/r6p_5a_usize_i64_contract.pruv), [reject in code](tests/spec/r6p_5a_usize_i64_code.pruv),
-  [reject usize pred parameter](tests/spec/r6p_5a_usize_pred_param.pruv),
   [runtime](tests/runtime/sdlang_6_usize_pred.pruv), must_reject `sdlang_6_wrong_ensures`, `sdlang_6_arith`,
   `sdlang_6_requires`.
+- R-6p-5b **`usize` pred parameters (SD-LANG-1, 2026-12-01).** A `pred` (and any function expanded in a contract,
+  P06) may take `usize` parameters next to `i64`, `bool`, the plain arrays and structs. The expansion substitutes the
+  argument as for an `i64` parameter, so the parameter is the unbounded proof integer of the argument and its
+  `>= 0` range fact comes with the argument. An argument must have type `usize` (an `i64` argument, also in a
+  contract, is `type/type_mismatch`); a bare literal takes `usize`. Arithmetic mixing the `usize` parameter with
+  an `i64` stays `type/type_mismatch` (R-6p-5a). Both backends expand the pred; no Rust function is emitted for it.
+  Tests: [accept](tests/spec/r6p_5b_usize_pred.pruv), [wrong ensures](tests/spec/r6p_5b_usize_pred_ensures.pruv),
+  [mixed arithmetic](tests/spec/r6p_5b_usize_pred_mixed.pruv), [i64 argument](tests/spec/r6p_5b_usize_pred_i64_arg.pruv),
+  [runtime](tests/runtime/r6p_5b_usize_pred.pruv).
 - R-6p-6 **Narrow integers and `[u16]` at the Rust host boundary (P12a).** On the Rust backend a `pub` function (a
   host entry of a single-file or module program, or a `pub` function of a module) may take and return any integer
   type of R-6p-1 and R-6p-5 and take a borrowed `[u16]` (and `[u8]`, as before). Code: the Rust wrapper spells each

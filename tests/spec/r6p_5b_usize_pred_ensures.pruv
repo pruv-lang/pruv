@@ -1,0 +1,7 @@
+// spec: R-6p-5b reject
+struct Collector { begun: usize, used: usize }
+pred fn ok(c: Collector, k: usize) -> bool { return c.used <= c.begun && c.used < k; }
+fn bump(inout c: Collector, k: usize) -> ()
+  requires ok(c, k) && c.used + 1 < k
+  ensures ok(c, k)
+{ c.used = c.used + 1; }

@@ -1,0 +1,28 @@
+// R-6p-5b: a pred with usize parameters expands in contracts and runs as a Rust check
+struct Collector { begun: usize, used: usize }
+
+pred fn ok(c: Collector, k: usize) -> bool {
+  return c.used <= c.begun && c.used < k;
+}
+
+fn bump(inout c: Collector, k: usize) -> ()
+  requires ok(c, k) && c.used + 1 <= c.begun && c.used + 1 < k
+  ensures ok(c, k) && c.used == old(c.used) + 1 && c.begun == old(c.begun)
+{
+  c.used = c.used + 1;
+}
+
+pub fn run(begun: usize, k: usize) -> usize
+  requires begun < 100 && k < 100 && begun + 1 < k
+{
+  let mut c: Collector = Collector { begun: begun, used: 0 };
+  let mut i: usize = 0;
+  while i < begun
+    invariant i <= begun && c.used == i && c.begun == begun
+    decreases begun - i
+  {
+    bump(inout c, k);
+    i = i + 1;
+  }
+  return c.used;
+}
