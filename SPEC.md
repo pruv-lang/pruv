@@ -1161,10 +1161,11 @@ fn tree_count(t: Tree) -> i64
 - R-6e-12c **`take` of a plain struct holding collections (SD-LANG 5, 2026-11-30).** A parameter `take c: S` is
   accepted when `S` is a non-generic, non-recursive, non-host struct that holds a collection, array or `String`
   somewhere in its fields (an extended struct that is not an R-6e-1 owned aggregate, for example
-  `struct Collector { drafts: VecDeque<D>, begun: usize }`) and every field is one of: an owned field (`String`,
-  a declarable `Vec` / `VecDeque`), an `[i64]` / `[u8]` / `[u16]` array, a plain value with no extended part, a
-  `Vec` / `VecDeque` of `i64`, `bool` or an owned aggregate, an owned aggregate, or again such a struct. A struct
-  with any other field (for example `HashSet<i64>`, `[bool]`, `str`) is not a `take` parameter:
+  `struct Collector { drafts: VecDeque<D>, begun: usize }`) and every field is one of: an owned field of R-6e-1
+  (`String`, or a `Vec` / `VecDeque` / `HashMap` of plain value elements such as `HashMap<i64, bool>`), an
+  `[i64]` / `[u8]` / `[u16]` array, a plain value with no extended part, a `Vec` / `VecDeque` of `i64`, `bool` or an
+  owned aggregate, an owned aggregate, or again such a struct. A struct with any other field (for example
+  `HashSet<i64>`, `[bool]`, `str`, or a `Vec<E>` of a recursive enum `E`) is not a `take` parameter:
   `type/foreign_move` "take is only for ...". The ownership rules of R-6e-12 apply unchanged: the
   argument is a constructor, a call result or `move x` of an owned local or `take` parameter (anything else,
   including `move` of a borrowed parameter, is `type/foreign_move`), the source is dead afterwards (a later read is
@@ -1174,13 +1175,15 @@ fn tree_count(t: Tree) -> i64
   parameter is an ordinary immutable value parameter for the verifier, contracts read it as usual, and the move
   costs zero units. Recursive structs and instances of a generic struct that can be declared (for example
   `G<i64>` with plain fields) stay rejected at the `take` (`type/foreign_move` "take is only for ..."); a generic
-  struct with an array or collection field is already refused at its declaration (`type/field_type`,
-  `type/foreign_owned_type`). Moving a field out of a `take` struct parameter stays `type/foreign_move` ("a field
-  moved out must be reassigned by the next statement").
+  struct with an array, fixed array or collection field is already refused at its declaration (`type/field_type`,
+  `type/fixed_array_position`, `type/foreign_owned_type`). A field of a `take` struct parameter moves as a field of
+  an owned local: `let s: String = move c.name;` is accepted and marks the field moved, while `return move c.f`
+  stays `type/foreign_move` ("a field moved out must be reassigned by the next statement").
   Tests: [accept](tests/spec/r6e_12c_take_collection_struct.pruv),
   [reject recursive](tests/spec/r6e_12c_take_recursive_struct.pruv),
   [reject HashSet field](tests/spec/r6e_12c_take_hashset_struct.pruv),
   [reject generic](tests/spec/r6e_12c_take_generic_struct.pruv),
+  [reject Vec of a recursive enum](tests/spec/r6e_12c_take_recursive_enum_vec.pruv),
   [runtime](tests/runtime/sdlang_5_take_struct.pruv), must_reject `sdlang_5_use_after_take`,
   `sdlang_5_move_borrowed`, `sdlang_5_no_move`.
 - R-6e-13 **Read-only text-keyed map iteration.** The statement

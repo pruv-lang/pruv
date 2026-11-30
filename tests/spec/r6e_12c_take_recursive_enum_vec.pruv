@@ -1,0 +1,7 @@
+// spec: R-6e-12c reject
+// a Vec of a recursive enum is declarable but not a take field
+enum E { Leaf, Node(cs: Vec<E>) }
+struct C { v: Vec<E>, n: i64 }
+fn f(take c: C) -> i64 {
+  return c.n;
+}
