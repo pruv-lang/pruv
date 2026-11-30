@@ -3188,7 +3188,8 @@ read by the checker, the verifier and both backends.
 - R-6p-5c **Euclidean division `div_euclid` / `rem_euclid` (SD-LANG-1, 2026-12-01).** `div_euclid(a, b)` and
   `rem_euclid(a, b)` take two `i64` operands and return `i64`, with Rust's `i64::div_euclid` / `i64::rem_euclid`
   meaning: `a == b * q + r` with `0 <= r < |b|`. The proof obligation (code `verify/div`, message "divisor != 0 and
-  not i64::MIN / -1") is that `b != 0` and not `a == i64::MIN && b == -1`; the verifier's integer `div` / `mod` are
+  not i64::MIN / -1", fix text "prove divisor != 0 and not (dividend == i64::MIN && divisor == -1)" since SD-LANG-2; before it
+  repeated the plain `/` text "divisor > 0 and dividend >= 0") is that `b != 0` and not `a == i64::MIN && b == -1`; the verifier's integer `div` / `mod` are
   the same Euclidean operations, so the result is exact (for example `rem_euclid(z, 146097)` is in `0..146097`).
   They are code only: in a contract they are `type/effect_in_contract`, and in a `pred` body (or another
   function expanded in a contract) `type/pred_signature`; other operand types are
@@ -3866,7 +3867,7 @@ fn is_digit(c: char) -> bool
   `type/const_expr` and a `bool` (a literal, `!`, a comparison, `&&`/`||`) or `char` length `type/const_type`; whole-array `==`/`!=`, use as a view `[T]`
   outside the call-duration lend (a `[T]` or `ref [T]` local, a `take` argument, an argument of a `from` function or
   of a call inside a contract) are `type/fixed_array_operation`; a wrong element
-  count is `type/type_mismatch`, and an `inout [T]` parameter given a `[T; N]` is `type/inout_argument`; `copy(a)`
+  count is `type/type_mismatch`, and an `inout [T]` parameter given a `[T; N]` is `type/inout_argument` unless R-6t-4d allows the lend; `copy(a)`
   (it takes a view) is `type/type_mismatch`, `move a` `type/foreign_move` (a fixed array is a plain value) and a
   fixed array as a `par` branch argument `type/parallel_argument`. Fields of generic types, tuples, type
   arguments, nested arrays and a named rest in a slice pattern are parity row P7-8. The length bound `[T; <=N]`
@@ -3908,8 +3909,8 @@ variants (R-6u-5).
   `copy_within`); LLVM passes the place address and the constant `N` to the same memcpy / memmove path, with the
   same runtime checks under `--no-verify`. Unchanged: a `[bool; N]` destination, `copy_within` / `arr_push` on a
   fixed local and a source of another element type stay `type/type_mismatch`; `arr_sort` on a fixed place stays
-  `type/sort_elem`; `copy_within` on a fixed field and an immutable fixed local stay `type/inout_argument`; lending a fixed place as a mutable `[T]` parameter and binding a fixed result
-  as a `[T]` local stay as they are (SD-LANG-1). Tests: [accept](tests/spec/r6t_4a_copy_range_fixed.pruv),
+  `type/sort_elem`; `copy_within` on a fixed field and an immutable fixed local stay `type/inout_argument`; lending a fixed place as a mutable `[T]` parameter is R-6t-4d (SD-LANG-2); binding a fixed result
+  as a `[T]` local stays as it is (SD-LANG-3). Tests: [accept](tests/spec/r6t_4a_copy_range_fixed.pruv),
   [str source](tests/spec/r6t_4a_copy_range_fixed_str.pruv), [reject copy_within](tests/spec/r6t_4a_within_fixed.pruv),
   [runtime](tests/runtime/sdlang_4_copy_range_fixed.pruv), must_reject `sdlang_4_*`.
 - R-6t-4c **A `[u8]` / `[u16]` element read into a narrow place (SD-LANG-1 3, 2026-12-01).** A `[u8]` or
@@ -3920,10 +3921,24 @@ variants (R-6u-5).
   needs no extra `requires` (the `verify/cast_range` obligation of the cast is discharged by those facts); under `--no-verify` both backends keep the checked cast (`try_from`, panic "cast out
   of range"). Rust emits `(... as i64) as u8`; LLVM a `trunc`. Unchanged: any other expression (`s[i] + 1`), an
   `[i64]` source and a `u8` field place stay `type/type_mismatch`; binding a fixed `[u8; N]` result as a `[u8]`
-  local and lending a fixed place as a mutable `[u8]` parameter stay as they are (SD-LANG-2). Tests:
+  local stays as it is (SD-LANG-3); lending a fixed place as a mutable `[u8]` parameter is R-6t-4d. Tests:
   [accept](tests/spec/r6t_4c_narrow_elem.pruv), [reject i64 source](tests/spec/r6t_4c_narrow_i64.pruv),
   [reject expression](tests/spec/r6t_4c_narrow_expr.pruv), [reject ensures](tests/spec/r6t_4c_narrow_ensures.pruv),
   [runtime](tests/runtime/r6t_4c_narrow_elem.pruv).
+- R-6t-4d **A fixed place lent to an `inout [T]` parameter (SD-LANG-2 3, 2026-12-01).** A whole `[T; N]` local
+  declared `let mut` or an `inout [T; N]` parameter may be passed `inout` to an `inout [T]` parameter of a function
+  declared in the program when the element types are equal and that parameter is not in the resize set (R-6t-4a's
+  `resize_params`: the callee, or any function it forwards the parameter to, never grows, shrinks or reserves it).
+  The check runs after all bodies, so forwarding is followed. The callee sees `len(d) == N` for the call and the
+  caller keeps `len(a) == N` (a fixed array has no other length); element facts after the call come only from the
+  callee's `ensures`, as for any inout array. Rust lends `&mut a` (the unsized coercion `&mut [T; N]` to `&mut [T]`);
+  LLVM passes the fixed storage address and the constant `N` (the non-resizing `ptr, i64` ABI). Rejected, all
+  `type/inout_argument`: a parameter in the resize set (`arr_push`, `arr_reserve`, forwarded to such a function),
+  a builtin or library callee (only program functions are followed), another element type, a non-`mut` local, a
+  field, element or call place. Tests: [accept](tests/spec/r6t_4d_fixed_inout.pruv),
+  [reject push](tests/spec/r6t_4d_fixed_inout_push.pruv), [reject forwarded](tests/spec/r6t_4d_fixed_inout_fwd.pruv),
+  [reject reserve](tests/spec/r6t_4d_fixed_inout_reserve.pruv), [reject element type](tests/spec/r6t_4d_fixed_inout_elem.pruv),
+  [runtime](tests/runtime/r6t_4d_fixed_inout.pruv), [runtime param](tests/runtime/r6t_4d_fixed_inout_param.pruv).
 - R-6t-5 **Function length parameters and fixed arrays of string literals.** A function may declare
   `const N: i64` in its generic parameter list, alongside ordinary type parameters. Structs and enums
   cannot declare const parameters. In an array type `[T; N]` or repeat literal `[x; N]`, a length

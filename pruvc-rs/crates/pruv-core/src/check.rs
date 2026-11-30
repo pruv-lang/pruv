@@ -435,6 +435,8 @@ struct Checker {
     static_lit: bool,
     /// R-6g9-19: the function being checked is a static text fn (codegen::static_str_fn)
     static_fn: bool,
+    /// SD-LANG-2 R-6t-4d: (callee, parameter index, line, col) of each fixed `[T; N]` place lent to an inout `[T]`
+    fixed_inout_lends: Vec<(String, usize, i64, i64)>,
     map_roots: Vec<(String, Vec<String>, Vec<String>)>,
     map_iterations: Vec<(String, Vec<String>)>,
     /// P4: collections iterated by an enclosing `for x in v` (read-only while the loop runs).
@@ -1714,6 +1716,7 @@ impl Checker {
             empty_views: HashSet::new(),
             static_lit: false,
             static_fn: false,
+            fixed_inout_lends: Vec::new(),
             map_roots: Vec::new(),
             map_iterations: Vec::new(),
             for_holds: Vec::new(),
@@ -1838,6 +1841,17 @@ impl Checker {
             self.static_fn = crate::codegen::static_str_fn(f);
             self.fn_(f, self.host_entry.get(i) == Some(&true))?;
             self.reject_stray_empty_views(f)?;
+        }
+        if !self.fixed_inout_lends.is_empty() {
+            // SD-LANG-2 R-6t-4d: a fixed place has no growable storage
+            let resizes = resize_params(prog);
+            let declared: HashSet<&str> = prog.functions.iter().map(|f| f.name.as_str()).collect();
+            if let Some((callee, i, line, col)) = self.fixed_inout_lends.iter()
+                .find(|(f, i, _, _)| resizes.contains(&(f.clone(), *i)) || !declared.contains(f.as_str())) {
+                return Err(terr(*line, *col, "inout_argument",
+                    format!("a fixed-length array cannot be passed inout to parameter {} of {}: it may change the array length", i, callee),
+                    "copy into a `let mut` local `[T]` (copy), or keep the callee from resizing the parameter"));
+            }
         }
         self.check_fn_sccs(&prog.functions)?; // G9 A0: measures and stable type parameters of recursive call SCCs
         self.check_par_eligibility(&prog.functions)?; // G7 A0: effects, foreign calls, then nested groups
@@ -8573,7 +8587,14 @@ impl Checker {
             self.check_inout_view(arg)?;
             let deque_arg = i == 0 && !user_call && matches!(n.as_str(), "vec_at_mut" | "vec_clear")
                 && actual.owner.is_none() && actual.name == "vecdeque" && actual.args == want.args;
-            if actual != want && !deque_arg {
+            // SD-LANG-2 R-6t-4d: a whole fixed `[T; N]` place lent to an inout `[T]` of a user function whose storage
+            // the callee never resizes (checked after all bodies against resize_params)
+            let fixed_lend = user_call && path.is_empty() && matches!(&*arg.expr, Expr::Var(_))
+                && crate::gtype::key_is_fixed_borrow(&actual.to_key(), &want.to_key());
+            if fixed_lend {
+                self.fixed_inout_lends.push((n.clone(), i, aline, acol));
+            }
+            if actual != want && !deque_arg && !fixed_lend {
                 return Err(terr(
                     aline,
                     acol,

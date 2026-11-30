@@ -1583,7 +1583,7 @@ must_reject|tests/must_reject/p7_fixed_generic_eq_option.pruv	1 case: obl=0 1	--
 must_reject|tests/must_reject/p7_fixed_havoc_range.pruv	1 case: obl=19 1	--infer=8d1546628dbf
 must_reject|tests/must_reject/p7_fixed_inout_alias.pruv	1 case: obl=0 1	--infer=62b1fdd15c71
 must_reject|tests/must_reject/p7_fixed_inout_range.pruv	1 case: obl=2 1	--infer=c8e5005e23fe
-must_reject|tests/must_reject/p7_fixed_inout_view.pruv	1 case: obl=0 1	--infer=af320eb56c5d
+must_reject|tests/must_reject/p7_fixed_inout_view.pruv	1 case: obl=0 1	--infer=7f6ef8f3d40e
 must_reject|tests/must_reject/p7_fixed_large.pruv	1 case: obl=0 1	--infer=b335efae4cbd
 must_reject|tests/must_reject/p7_fixed_len_div0.pruv	1 case: obl=0 1	--infer=abd7334bae6e
 must_reject|tests/must_reject/p7_fixed_len_overflow.pruv	1 case: obl=0 1	--infer=bedf2a8fe76f
@@ -1796,6 +1796,7 @@ must_reject|tests/must_reject/r6p_8_vec_invariant.pruv	1 case: obl=0 1	--infer=a
 must_reject|tests/must_reject/r6p_8_vec_nested.pruv	1 case: obl=0 1	--infer=09877d1acbb6
 must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	--infer=c01fc2f74880
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	1 case: obl=0 1	--infer=f0b78cde8fe2
 must_reject|tests/must_reject/r6z1_arr_index.pruv	1 case: obl=1 1	--infer=479a8ab4d5bc
 must_reject|tests/must_reject/r6z1_arr_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/r6z1_arr_search.pruv	1 case: obl=0 1	--infer=bce46a7c0720
@@ -2544,6 +2545,8 @@ runtime|tests/runtime/r6p_5c_euclid.pruv	1 case: obl=8 1	--infer=26818faab632
 runtime|tests/runtime/r6p_5d_option_u16.pruv	1 case: obl=6 1	--infer=88e71c0131b3
 runtime|tests/runtime/r6p_5d_option_u16_enum.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/r6t_4c_narrow_elem.pruv	1 case: obl=24 1	--infer=84127aaac242
+runtime|tests/runtime/r6t_4d_fixed_inout.pruv	1 case: obl=17 1	--infer=5f932669b67d
+runtime|tests/runtime/r6t_4d_fixed_inout_param.pruv	1 case: obl=4 1	--infer=ef27aeb7d4bb
 runtime|tests/runtime/refine_array_edges.pruv	1 case: obl=1 1	--infer=112702481462
 runtime|tests/runtime/refine_edges.pruv	1 case: obl=1 1	--infer=ab57851dbdc5
 runtime|tests/runtime/refine_elem_high.pruv	1 case: obl=1 1	--infer=112702481462

@@ -1,0 +1,15 @@
+// SD-LANG-2 R-6t-4d: a fixed [u8; N] place lent to an inout [u8] parameter that never changes the length
+fn put(inout d: [u8], i: i64, x: i64) -> () requires 0 <= i && i < len(d) && 0 <= x && x <= 255 {
+  d[i] = x;
+}
+fn fill(inout d: [u8]) -> i64 requires len(d) >= 2 && len(d) <= 1000 ensures result == len(d) {
+  put(inout d, 0, 7);
+  d[1] = 9;
+  return len(d);
+}
+pub fn run(k: i64) -> i64 requires 0 <= k && k < 24 {
+  let mut a: [u8; 24] = [0; 24];
+  let n: i64 = fill(inout a);
+  a[k] = 3;
+  return n * 1000 + i64(a[0]) * 100 + i64(a[1]) * 10 + i64(a[23]);
+}
