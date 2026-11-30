@@ -335,20 +335,20 @@ The stderr drain is gone; like the hand, Pruv reads stdout only.
 
 Kinds as in `bench/l3/lib/RESHAPE.md` "SHAPE-DIFF-2 per-function tables" (`=`, `E` range obligation, `FIX`,
 `GAP`, `NEW-GAP`, `HOST`). Draft by Codex against the hand Rust and the generated Rust; only `FIX` and `NEW-GAP` rows are
-carried here, all open (SHAPE-DIFF-3).
+carried here. The W-D dispositions below update the original SHAPE-DIFF-3 inventory.
 
 Counts: 39 rows; `=` 5, `E` 5, `FIX` 14, `GAP` 13, `NEW-GAP` 0, `HOST` 2 (13 FIX lines in the draft).
 
 - FIX `history_window` title/model args -> util:28,41 `cfg_str/long_str` -> read:272 `p_finish`: copies each byte range into an owned string and returns `copy(x)`; the last copy on success can be `move x`.
-- FIX `history_window::lf`, first partial line -> framing:145,162 `find_lf/scan_start`: slice `position` done as a signed index loop with `-1`; use the end from `find_byte` in one search.
+- CLOSED W-D `history_window::lf` / first partial line: existing `scan_start` emits one slice `.iter().position(...)` when omitted, maps None to the window end, and advances only on a hit.
 - FIX `history_window` long/complete line branch -> read:495,468,331 `window/event_step/line_step`: builds `kd=-1/0/1`, `lo`, `hi` then branches again and passes failure as an integer twice; call directly from the LF branch.
 - FIX `space_len`, `skip_ws`, `is_blank`, `is_boundary`, `clip` -> text:10,48, framing:13,35, turns:99: duplicate `str` and byte versions where hand shares one byte whitespace function; share one byte check.
-- FIX `quoted_end`, `colon_value`, `synth_hit`, `dropped_user` -> framing:72,88,100,114, `lit_end`:52: `-1` instead of `Option<usize>`, and `lit_end` compares byte by byte; use `Option` and `eq_range`.
-- FIX `Entry::new`, `Entry::reset` -> line:39,49: role tag is `i64` where hand uses `u8`; buffer reuse is the same; express the role with the enum form already used.
-- FIX `P::part` scratch and result -> line:508,456 `part/part_members`: borrows the field directly and unpacks success to `bool` then rebuilds the result; merge only on the success path after `part_members(...)?`.
+- CLOSED W-D `quoted_end`, `colon_value`, `synth_hit`, `dropped_user`, `lit_end`: folded literal matching into `quoted_end` as in the hand; emitted Rust compares borrowed slices, returns `Option<i64>` positions, and rejects missing positions with `let Some(..) else`.
+- CLOSED W-D `Entry::new`, `Entry::reset`: generated `Entry.ty: u8` stores zero on creation/reset and the scanner writes 0/1/2 into that field.
+- CLOSED W-D `P::part` success path: generated `part_members(s, i, &mut e.scratch, &mut has)?` propagates failure; only successful nonempty text reaches the separator and scratch `extend_from_slice` calls.
 - FIX `canonical_iso` -> time:72,61,48: reads all 17 digits first and checks `-1` together where hand returns `None` on the first bad digit; move the check to return early.
 - FIX `P::stamp`, `Entry::at` numeric time -> line:379,402, entry:57, time:24,201: product spec NUM; hand treats numbers and digit strings as absent; the hand baseline needs NUM to compare the same inputs.
-- FIX `Collector::feed` content borrow -> entry:103: the generated body runs `from_utf8` over the whole `content` on both user and assistant paths; pass the byte slice to the text path.
-- FIX `Collector::feed` role/tool branch -> entry:103,141 `feed/user`: user branch in its own function and `at` returns `-1/-2/-3` for fail/buffer/absent; use a tagged result.
+- OPEN W-D `Collector::feed` content borrow: hand passes `&[u8]`; emitted user and assistant paths borrow all of `e.content` via `from_utf8_unchecked`. Passing `e.content` directly to `text::trim_span` gives `type/type_mismatch: expected str, found [u8]`. Shared `text::{trim_span,is_blank}` and `turns::{begin,answer}` take `str`; their signatures are outside W-D.
+- CLOSED W-D `Collector::feed` role/tool branch: generated Rust keeps both role arms in `feed`, returns a `TimeView` enum from `at`, tests `Defect` before begin/answer, and matches `Some(n)` for the single tool call.
 - FIX `Collector::packet` rows and meta -> read:381 `assemble_store`: two 14-word appends instead of one `resize(28,0)`; merge into one resize.
 - FIX `Collector::packet` final length -> read:381 `assemble_store`: re-checks `len(p)==28+nr+nx` and emits an error packet; pass the count/write loop length relation through the contract and drop it.

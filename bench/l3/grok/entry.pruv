@@ -1,7 +1,6 @@
 // Grok history entry -> TurnCollector calls (hand bench/l3/grok/perf/hand_history.rs Collector::feed, Entry::at).
 // Step 2.11: feed takes the Entry that line::entry scanned from one line (no Document, no tape). Step 4.4d: feed has the
-// hand order (filters first, the stamp only for an accepted entry, one begin / answer call); `user` is the hand user arm on
-// the borrowed content str.
+// hand order (filters first, the stamp only for an accepted entry, one begin / answer call).
 //  1. feed requires collector.begun < 100000000 (a window has at most 4194304 lines) and ensures collector.begun <= 100000000, so the owner can
 //     chain calls without carrying the 1e12 bound of turns::begin.
 //  2. the assistant arm adds the tool calls with one turns::tool(n) for any Some(n) (hand `tool(n)`; saturates at 1e15);
@@ -18,7 +17,7 @@ fn has_at(s: str, at: i64, lit: str) -> bool
 
 // hand query_range: trimmed = s[lo..hi). When it starts <user_query>, ends </user_query> and is at least 25 bytes (the tags may not
 // overlap), the inner bounds after removing exactly one leading \r?\n and then one trailing \r?\n; else lo == -1 (the hand None).
-// Both bounds follow or sit at an ASCII byte (`>`, `\n`, `<`, `\r`), so they are char boundaries (R-6b-5) and `user` borrows
+// Both bounds follow or sit at an ASCII byte (`>`, `\n`, `<`, `\r`), so they are char boundaries (R-6b-5) and the user arm borrows
 // the range with no run-time test (hand `&txt[a..b]`).
 fn query_range(s: str, lo: i64, hi: i64) -> crate::text::Span
   requires 0 <= lo && lo <= hi && hi <= len(s)
@@ -51,12 +50,13 @@ fn query_range(s: str, lo: i64, hi: i64) -> crate::text::Span
 }
 
 
-// hand Entry::at: isoOf(timestamp ?? created_at); a missing or null timestamp falls back to created_at. Called only for an
-// accepted user or assistant entry (hand order). Returns the offset of the 24 stamp bytes in line (Stamp::Canon, borrowed), -2 when
-// a numeric stamp was formatted into iso (reference behaviour; the hand inputs carry canonical strings only), -3 absent, -1 a defect.
-fn at(line: [u8], e: crate::line::Entry, inout iso: [u8]) -> i64 ! alloc
+enum TimeView { Defect, Absent, Formatted, Canon(at: i64) }
+
+// Resolve the selected timestamp after the role filters.
+fn at(line: [u8], e: crate::line::Entry, inout iso: [u8]) -> TimeView ! alloc
   requires utf8_valid(line) && len(iso) == 0
-  ensures result == -1 || result == -3 || (result == -2 && len(iso) == 24 && utf8_valid(iso)) || (0 < result && result < len(line) - 24 && line[result - 1] < 128 && line[result + 24] < 128)
+  ensures is_variant(result, TimeView::Formatted) ==> len(iso) == 24 && utf8_valid(iso)
+  ensures is_variant(result, TimeView::Canon) ==> (0 < variant_field(result, TimeView::Canon, at) && variant_field(result, TimeView::Canon, at) < len(line) - 24 && line[variant_field(result, TimeView::Canon, at) - 1] < 128 && line[variant_field(result, TimeView::Canon, at) + 24] < 128)
 {
   let mut sp: crate::line::Stamp = e.timestamp;
   match e.timestamp {
@@ -67,34 +67,36 @@ fn at(line: [u8], e: crate::line::Entry, inout iso: [u8]) -> i64 ! alloc
     crate::line::Stamp::Num(v) => {}
   }
   match sp {
-    crate::line::Stamp::Missing => { return -3; }
-    crate::line::Stamp::Null => { return -3; }
-    crate::line::Stamp::Other => { return -3; }
+    crate::line::Stamp::Missing => { return TimeView::Absent; }
+    crate::line::Stamp::Null => { return TimeView::Absent; }
+    crate::line::Stamp::Other => { return TimeView::Absent; }
     crate::line::Stamp::Canon(p) => {
       // proof guard: line::stamp found the 24 bytes between ASCII quotes
-      if 0 < p && p < len(line) - 24 && line[p - 1] < 128 && line[p + 24] < 128 { return p; }
-      return -1;
+      if 0 < p && p < len(line) - 24 && line[p - 1] < 128 && line[p + 24] < 128 { return TimeView::Canon(p); }
+      return TimeView::Defect;
     }
     crate::line::Stamp::Num(v) => {
-      if v < -9007199254740991 || v > 9007199254740991 { return -1; }
+      if v < -9007199254740991 || v > 9007199254740991 { return TimeView::Defect; }
       let ms: i64 = crate::time::integer_time(v);
-      if ms == 9223372036854775807 { return -3; }
+      if ms == 9223372036854775807 { return TimeView::Absent; }
       iso = crate::time::format_iso(ms);
-      if len(iso) != 24 || !utf8_valid(iso) { return -1; }
-      return -2;
+      if len(iso) != 24 || !utf8_valid(iso) { return TimeView::Defect; }
+      return TimeView::Formatted;
     }
   }
 }
 
-// The stamp chosen by `at` as one borrowed str: iso (k == -2), none (k == -3) or the 24 bytes of line at k.
-fn at_view(line: [u8], iso: [u8], k: i64) -> ref str from(line, iso)
+fn at_view(line: [u8], iso: [u8], stamp: TimeView) -> ref str from(line, iso)
   requires utf8_valid(line)
-  requires (k == -2 && len(iso) == 24 && utf8_valid(iso)) || k == -3 || (0 < k && k < len(line) - 24 && line[k - 1] < 128 && line[k + 24] < 128)
+  requires is_variant(stamp, TimeView::Formatted) ==> len(iso) == 24 && utf8_valid(iso)
+  requires is_variant(stamp, TimeView::Canon) ==> (0 < variant_field(stamp, TimeView::Canon, at) && variant_field(stamp, TimeView::Canon, at) < len(line) - 24 && line[variant_field(stamp, TimeView::Canon, at) - 1] < 128 && line[variant_field(stamp, TimeView::Canon, at) + 24] < 128)
   ensures len(result) == 0 || len(result) == 24
 {
-  if k == -2 { return subview(iso, 0, 24); }
-  if k == -3 { return subview(line, 0, 0); }
-  return subview(line, k, k + 24);
+  match stamp {
+    TimeView::Formatted => { return subview(iso, 0, 24); }
+    TimeView::Absent | TimeView::Defect => { return subview(line, 0, 0); }
+    TimeView::Canon(k) => { return subview(line, k, k + 24); }
+  }
 }
 
 // hand Collector::feed. A non-object line and other entry types do nothing; -1 = a timestamp defect (time::iso_of).
@@ -108,7 +110,7 @@ pub fn feed(line: [u8], e: crate::line::Entry, inout collector: crate::turns::Co
   ensures collector.begun == old(collector).begun || collector.begun == old(collector).begun + 1
 {
   if !e.is_obj { return 0; }
-  if e.ty == 1 {
+  if e.ty == u8(1) {
     // hand: return unless synthetic_reason is missing or null
     match e.synthetic {
       crate::line::Kind::Missing => {}
@@ -117,51 +119,39 @@ pub fn feed(line: [u8], e: crate::line::Entry, inout collector: crate::turns::Co
       crate::line::Kind::Str => { return 0; }
       crate::line::Kind::Arr => { return 0; }
     }
-    return user(line, e, subview(e.content, 0, len(e.content)), inout collector);
-  }
-  if e.ty == 2 {
+    let txt: ref str = subview(e.content, 0, len(e.content));
+    let tr: crate::text::Span = crate::text::trim_span(txt);
+    let q: crate::text::Span = query_range(txt, tr.lo, tr.hi);
+    let mut a: i64 = 0;
+    let mut b: i64 = len(txt);
+    if q.lo >= 0 {
+      a = q.lo; b = q.hi;  // MUT:M08 => let t2: crate::text::Span = crate::text::trim_span(subview(txt, q.lo, q.hi)); a = q.lo + t2.lo; b = q.lo + t2.hi;
+    } else {
+      // hand: prompt_index is read only when there is no query tag
+      let mut nopi: bool = false;
+      match e.prompt_index {
+        crate::line::Kind::Missing => { nopi = true; }
+        crate::line::Kind::Null => { nopi = true; }
+        crate::line::Kind::Other => {}
+        crate::line::Kind::Str => {}
+        crate::line::Kind::Arr => {}
+      }
+      if nopi && has_at(txt, tr.lo, "<user_info>") { return 0; }
+    }
+    if crate::text::is_blank(subview(txt, a, b)) { return 0; }
     let mut iso: [u8] = alloc(0, 0);
-    let k: i64 = at(line, e, inout iso);
-    if k == -1 { return -1; }
+    let k: TimeView = at(line, e, inout iso);
+    if let TimeView::Defect = k { return -1; }
+    crate::turns::begin(inout collector, subview(txt, a, b), at_view(line, iso, k));
+  } else if e.ty == u8(2) {
+    let mut iso: [u8] = alloc(0, 0);
+    let k: TimeView = at(line, e, inout iso);
+    if let TimeView::Defect = k { return -1; }
     crate::turns::answer(inout collector, subview(e.content, 0, len(e.content)), at_view(line, iso, k));
     match e.tool_calls {
       Some(n) => { crate::turns::tool(inout collector, n); }  // MUT:M11 => Some(n) => { crate::turns::tool(inout collector, 1); }
       None => {}
     }
   }
-  return 0;
-}
-
-// The hand user arm of Collector::feed on the borrowed content str: the prompt is the <user_query> interior or the whole text
-// (the <user_info> skip only when prompt_index is missing or null), then one begin with the stamp.
-fn user(line: [u8], e: crate::line::Entry, txt: str, inout collector: crate::turns::Collector) -> i64 ! alloc
-  requires utf8_valid(line) && len(txt) <= 100000000
-  requires crate::turns::ok(collector) && collector.begun < 100000000
-  ensures crate::turns::ok(collector) && collector.begun <= 100000000
-  ensures collector.begun == old(collector).begun || collector.begun == old(collector).begun + 1
-{
-  let tr: crate::text::Span = crate::text::trim_span(txt);
-  let q: crate::text::Span = query_range(txt, tr.lo, tr.hi);
-  let mut a: i64 = 0;
-  let mut b: i64 = len(txt);
-  if q.lo >= 0 {
-    a = q.lo; b = q.hi;  // MUT:M08 => let t2: crate::text::Span = crate::text::trim_span(subview(txt, q.lo, q.hi)); a = q.lo + t2.lo; b = q.lo + t2.hi;
-  } else {
-    // hand: prompt_index is read only when there is no query tag
-    let mut nopi: bool = false;
-    match e.prompt_index {
-      crate::line::Kind::Missing => { nopi = true; }
-      crate::line::Kind::Null => { nopi = true; }
-      crate::line::Kind::Other => {}
-      crate::line::Kind::Str => {}
-      crate::line::Kind::Arr => {}
-    }
-    if nopi && has_at(txt, tr.lo, "<user_info>") { return 0; }
-  }
-  if crate::text::is_blank(subview(txt, a, b)) { return 0; }
-  let mut iso: [u8] = alloc(0, 0);
-  let k: i64 = at(line, e, inout iso);
-  if k == -1 { return -1; }
-  crate::turns::begin(inout collector, subview(txt, a, b), at_view(line, iso, k));
   return 0;
 }

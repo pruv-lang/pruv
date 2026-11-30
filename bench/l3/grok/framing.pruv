@@ -48,62 +48,34 @@ fn skip_ws(head: [u8], p: i64) -> i64
   return q;
 }
 
-// End of the literal lit at p, or -1.
-fn lit_end(head: [u8], p: i64, lit: str) -> i64
+// End of a quoted literal, including its closing quote.
+fn quoted_end(head: [u8], p: i64, word: [u8]) -> Option<i64>
   requires 0 <= p
-  ensures result == -1 || (p <= result && result <= len(head))
+  ensures is_some(result) ==> (p < some_val(result) && some_val(result) <= len(head))
 {
-  if p > len(head) { return -1; }
-  if len(lit) > len(head) - p { return -1; }
-  let mut k: i64 = 0;
-  while k < len(lit)
-    invariant 0 <= k && k <= len(lit) && 0 <= p && p <= len(head) && len(lit) <= len(head) - p
-    decreases len(lit) - k
-  {
-    let a: i64 = head[p + k];
-    let b: i64 = lit[k];
-    if a != b { return -1; }
-    k = k + 1;
-  }
-  return p + len(lit);
+  if p >= len(head) || head[p] != 34 { return None::<i64>; }
+  let start: i64 = p + 1;
+  if len(word) > len(head) - start || !eq_range(head, start, word, 0, len(word)) { return None::<i64>; }
+  let e: i64 = start + len(word);
+  if e >= len(head) || head[e] != 34 { return None::<i64>; }
+  return Some(e + 1);
 }
 
-// End of "word" (with its quotes) at p, or -1.
-fn quoted_end(head: [u8], p: i64, word: str) -> i64
-  requires 0 <= p
-  ensures result == -1 || (p < result && result <= len(head))
-{
-  if p >= len(head) { return -1; }
-  let q: i64 = head[p];
-  if q != 34 { return -1; }
-  let e: i64 = lit_end(head, p + 1, word);
-  if e < 0 { return -1; }
-  if e >= len(head) { return -1; }
-  let r: i64 = head[e];
-  if r != 34 { return -1; }
-  return e + 1;
-}
-
-// After a key ending at e: \s* : \s*; returns the value start or -1.
-fn colon_value(head: [u8], e: i64) -> i64
+fn colon_value(head: [u8], e: i64) -> Option<i64>
   requires 0 <= e && e <= len(head)
-  ensures result == -1 || (e < result && result <= len(head))
+  ensures is_some(result) ==> (e < some_val(result) && some_val(result) <= len(head))
 {
   let a: i64 = skip_ws(head, e);
-  if a >= len(head) { return -1; }
-  let c: i64 = head[a];
-  if c != 58 { return -1; }
-  return skip_ws(head, a + 1);
+  if a >= len(head) || head[a] != 58 { return None::<i64>; }
+  return Some(skip_ws(head, a + 1));
 }
 
 // "synthetic_reason"\s*:\s*" starting at the quote at p.
 fn synth_hit(head: [u8], p: i64) -> bool ! alloc
   requires 0 <= p
 {
-  let e: i64 = quoted_end(head, p, "synthetic_reason");
-  if e < 0 { return false; }
-  let v: i64 = colon_value(head, e);
-  if v < 0 { return false; }
+  let Some(e) = quoted_end(head, p, "synthetic_reason") else { return false; };
+  let Some(v) = colon_value(head, e) else { return false; };
   if v >= len(head) { return false; }
   let c: i64 = head[v];
   return c == 34;
@@ -119,12 +91,9 @@ pub fn dropped_user(head: [u8]) -> bool ! alloc
   let c: i64 = head[a];
   if c != 123 { return false; }
   let b: i64 = skip_ws(head, a + 1);
-  let e: i64 = quoted_end(head, b, "type");
-  if e < 0 { return false; }
-  let v: i64 = colon_value(head, e);
-  if v < 0 { return false; }
-  let u: i64 = quoted_end(head, v, "user");
-  if u < 0 { return false; }
+  let Some(e) = quoted_end(head, b, "type") else { return false; };
+  let Some(v) = colon_value(head, e) else { return false; };
+  let Some(u) = quoted_end(head, v, "user") else { return false; };
   let mut p: i64 = 0;
   while p < n
     invariant 0 <= p && p <= n && n == len(head)
