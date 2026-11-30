@@ -1,0 +1,9 @@
+// spec: R-6q-5 reject
+// P16: the iterated collection is borrowed by the slot for the whole body
+fn f(inout a: [i64]) -> i64
+  requires len(a) >= 1
+{
+  let mut s: i64 = 0;
+  for x in a.iter_mut() { *x = 0; s = s + len(a); }
+  return s;
+}

@@ -1,0 +1,13 @@
+// spec: R-6q-5 reject
+// P16: a write through the slot changes the element; the old value is not kept
+fn f(inout a: [i64]) -> ()
+  requires forall k in 0..len(a): 0 <= a[k] && a[k] <= 10
+  ensures forall k in 0..len(a): a[k] == old(a)[k]
+{
+  for x in a.iter_mut()
+    invariant forall k in index(x)..len(a): a[k] == old(a)[k]
+    invariant forall k in 0..index(x): a[k] == old(a)[k] + 1
+  {
+    *x = *x + 1;
+  }
+}

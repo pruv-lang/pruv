@@ -63,14 +63,15 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P12 | Host boundary | owned collections and typed state across the Rust host; LLVM allocator/ownership ABI design, then implementation per type family. Bundle plan: docs/P12_HOST_SPEC.md. Done: P12a (Rust narrow ints and `[u16]`, R-6p-6), P12b (Rust module tuples, consts, aliases, R-6p-7), P12c (Rust owned `Vec<T>`, `String`, `str` and `&mut State` at a host entry, R-6p-8), P12d (LLVM narrow ints and `[u16]` at a host entry, R-6p-9), P12e (LLVM value tuples at a host entry, R-6p-10), P12f (LLVM owned-buffer ABI v1: `pruv_owned_alloc_v1`/`pruv_owned_free_v1`/`pruv_owned_check_v1`, `pruv_owned_abi_version`, header `pruvc/pruv_owned.h`, `PruvOwned<T>` in `--rust-bindings`, R-6p-11; no user-type rejection lifted), P12g-1a (LLVM scalar `Vec<i64>`/`Vec<bool>` read/`take`/result at a root host entry on the P12f descriptor, native vector lowering, `for` over them, R-6p-12), P12g-1b (LLVM `String` read/`take`/result at a root host entry, native `u8` buffer lowering, UTF-8 check before `requires`, R-6p-13). Done: P12g-2a (`Vec<struct>`, R-6p-14); P12g-2b (state). Done: P12g-2 (owned enums, R-6p-16); Done: P12g (owned tuple components, R-6p-17); P12h (trusted integers, u16 slices, value tuples and owned result transfer, R-6p-18); Rust host text views (R-6p-19, LLVM deferred to P17b/c) | ABI, V4, D83 | high |
 | P13 | Closures | non-escaping closures: immutable capture, mutable capture, move/FnOnce (`edit_object` case); LG1 G4 design: callback argument of a trusted fn (section 9). Done (2026-11-30, Rust back end, single file, SPEC 6y R-6y-1..8, design section 10): shared, mutable and move captures, `Fn`/`FnMut`/`FnOnce` parameters, FnOnce single use, borrows for the call, opaque proof model, G4 `FnMut` callback of a trusted fn. Remaining: P13-1, P13-2, P13-3 | V, B | high |
 | P13-1 | Closures on LLVM | lambda lifting with an environment pointer; LLVM rejects a closure today (`codegen/unsupported_type`, R-6y-7) | llvm_pending | medium |
-| P13-2 | Closure leftovers | a named `fn` with a `str` parameter passed as a trusted-fn callback was seen in the req port (REQ-PORT-3) to make the generated Rust call `f` with only `f__pruv_body` emitted (rustc E0425); P15 did not reproduce it in a single file (private, `pub`, with `ensures`, one to three `str` parameters, every flag: all emit and call the right function), so a minimal repro from the req source is still open; closures in module mode; passing a closure parameter on; a closure bound by a local `let`; captures of `match`/`for` binders; facts of shared captures and of the body at the creation point (inline proof) | V | medium |
+| P13-2 | Closure leftovers | a named `fn` with a `str` parameter passed as a trusted-fn callback was seen in the req port (REQ-PORT-3) to make the generated Rust call `f` with only `f__pruv_body` emitted (rustc E0425); P15 did not reproduce it in a single file (private, `pub`, with `ensures`, one to three `str` parameters, every flag: all emit and call the right function), and P16 (2026-11-30) did not reproduce it in the req port itself either (bench/l3/req/port/port.pruv with the `rq_copy_grok` closure literal replaced by a named `fn grok_verify(home: str, f: str, t: str) -> i64 ! io`, private and `pub`: the closure shim calls the emitted function and the product main type-checks with rustc), so this item is closed unless a new repro appears; closures in module mode; passing a closure parameter on; a closure bound by a local `let`; captures of `match`/`for` binders; facts of shared captures and of the body at the creation point (inline proof) | V | medium |
 | P13-3 | Closure body parity | hand Rust writes the closure body inline; generated code calls a lifted function from the closure (one extra call, usually inlined by rustc) | shape | low |
 | P14 | Traits | trait contracts and impl conformance (static dispatch only); `Eq`/`Ord` with proven laws. Done (2026-11-30, both back ends, single file, SPEC 6z R-6z-1..5, design section 11): trait declarations, `impl Trait for Type` conformance (methods, signature, weaker `requires` / stronger `ensures` proved), laws proved from the impl contracts, `T: Trait` bounds with dispatch by monomorphization, built-in `Eq`/`Ord` declarations, `dyn` rejected; SD3-7 and P2-2 stay open (they need P11 type arguments, section 11.4) | V, std | done |
 | P14-2 | Trait leftovers | built-in `Eq`/`Ord` impls for `i64`/`bool` (and `str`/`[u8]`/`[u16]` after P11, P2-2/SD3-7); laws assumed in generic proofs; `inout`/`take` receivers and parameters in trait methods (`parse/trait_syntax`; generics take no `inout T` and move no `T`); `dyn` followed by a comment is not `parse/dyn_trait`; a law of a trait without impls is not type-checked; traits in module mode; `Eq` supertrait for `Ord`; diagnostics name the internal stub (`pruv_trait_Ord__cmp`, a generic's `\x01fn:..` type name, `pruv_trait_..` in contract-call and precondition messages) instead of `Ord::cmp`; a user type named `PruvSelf` is `type/type_parameter`; one type implementing two traits with a method of one name is `type/dup_method` | V | medium |
 | P14-3 | Trait impl parity | generated Rust prints impl methods as inherent methods (`impl Key { pub fn cmp }`) where hand Rust writes `impl Ord for Key` | shape | low |
 | P15 | Iterators | slice/range iterators with `next`; `enumerate`/`zip`/`rev`; `map`/`filter`/`collect` (fused loops, allocation only in `collect`). Done (2026-11-30, both back ends, SPEC R-6q-4, design section 12): `for` over `P.iter()`, `P.iter().rev()`, `P.iter().enumerate()` and `P.iter().zip(Q.iter())` (slices, views, fixed arrays and scalar `Vec`s, labels, `break`/`continue`), one hidden counter in the proof, generated Rust is the hand chain without indexing. Remaining: P15-2 | V, U | done |
 | P15-2 | Iterator leftovers | `map`/`filter`/`collect` as fused loops (closure body inlined into the loop, allocation only in `collect`); `any`/`all`/`position`/`find`/`take_while` (P5-3); `loop { .. }` and `break` with a value (P5-1); two adapters (`.enumerate().rev()`, `.zip(..).enumerate()`) and `zip` of a range; `chars()` and `encode_utf16()` (SD2-1, SD3-10, with P7-5 `char`); explicit `next()`; owned-component and non-scalar `Vec` elements (P4-2, P6-5, with P16) | V, U | high |
-| P16 | Mutable traversal and collections | `iter_mut`/`split_at_mut`; `clone_from`/`retain`/`drain`; map `entry` | B, C, V, P31 | high |
+| P16 | Mutable traversal and collections | `iter_mut`/`split_at_mut`; `clone_from`/`retain`/`drain`; map `entry`. Done (2026-11-30, both back ends, SPEC R-6q-5, design section 13): `for x in P.iter_mut()`, `.iter_mut().rev()`, `.iter_mut().enumerate()` and `.iter_mut().zip(Q.iter())` over mutable slices, fixed arrays and their field paths (scalar elements), `*x` reads and `*x = e` stores rewritten to the element place, every other mention of `P` in the body rejected (`parse/iter_mut_alias`), stores keep their range obligations; generated Rust is the hand `iter_mut` chain with `*x` and no index. Remaining: P16-2 | B, C, V, P31 | done |
+| P16-2 | Mutable traversal leftovers | `split_at_mut` (two disjoint mutable views); `retain`/`drain` on `Vec` (design 13.4); map `entry` (13.5); `clone_from` (no hand use, 13.6); `iter_mut` over a `Vec` (needs `v[i] = e` on `Vec`) and over non-scalar elements (P4-2, P6-5); closures in an `iter_mut` body; `*x` inside a loop invariant (invariants are outside the rewrite and may name `P`; `*x` there is not accepted); moves out of owned tuple components (P6-9) | B, C, V | high |
 | P17 | Text | integer parse/format; typed formatting builder (no macros) | P27 | medium |
 | P18a | f64 (exact FP) | FP64 sort (RNE, NaN kept), literals, IEEE compare, classify (`is_nan`/`is_finite`), selection (if, clamp, `min`/`max` encoded as ite), arithmetic with constant coefficients, explicit casts with range obligations (`i64(f)`: finite and in [-2^63, 2^63), truncate toward zero); no overflow obligation on f64 arithmetic; NaN payload and sign bit unobservable (no `to_bits`/`copysign`/`is_sign_negative`); Rust/LLVM codegen with no fast-math and no FMA contraction; f64 parse/format | V, P27, ABI | high |
 | P18b | f64 range contracts | contracts over variable-by-variable arithmetic (lerp, midpoint, `a<=b => a+c<=b+c`) and mixed Int/FP invariants (sums, round trips); needs a redesign: sound interval facts from rounding monotonicity generated before the query; spike shows plain FP queries exceed rlimit 20M and 60s | P18a | high |
@@ -126,7 +127,7 @@ the B-bundle average (about 80 minutes per feature) and adjust bundle size.
 - P3-5: non-`i64` widths at the host boundary (pub/extern/foreign signatures) stay P12. Done: P12a (2026-11-29, R-6p-6): every P3 width in a `pub` signature runs on the Rust backend with its Rust type and no range check; trusted rust fn signatures and the LLVM host boundary keep `small_int_unsupported` (docs/P12_HOST_SPEC.md). Done: P12d (2026-11-29, R-6p-9), LLVM part: every fixed-width integer is a C integer of its width in LLVM host parameters, results and public struct fields (SysV `zeroext`/`signext` on 8/16-bit values, none on WinX64), also in `--rust-bindings`; P12h adds trusted scalar parameters and results (R-6p-18).
 - P3-6: a `u64` index above i64 max prints a negative value in the out-of-bounds message, and the overlap `uadd` declaration filter path has no test (P3 audit recommendations).
 - P4-1: closed in P15 for `.iter()`, `.enumerate()`, `.zip(Q.iter())` and `.rev()` on slices and Vecs (R-6q-4); `map`, `filter` and longer chains stay `parse/for_iterable` (P15-2).
-- P4-2: `for x in v` over `Vec<T>` with a non-scalar `T` (`Vec<str>`, `Vec<Vec<T>>`, structs) is rejected (`type/for_iterable`); the borrowed binder of an owned element joins P15-2/P16.
+- P4-2: `for x in v` over `Vec<T>` with a non-scalar `T` (`Vec<str>`, `Vec<Vec<T>>`, structs) is rejected (`type/for_iterable`); the borrowed binder of an owned element joins P15-2/P16. P16 (2026-11-30) added mutable slots over scalar elements only (R-6q-5); a borrowed or mutable binder of a non-scalar element is P16-2.
 - P4-3: inclusive ranges `a..=b` are rejected (`parse/for_iterable`); add them with an end-at-max rule when a workload needs one.
 - P4-4: the binder of `for x in a` over `[u8]`/`[u16]` is `i64` (the type of an index read today), so the Rust loop is `for &x in a.iter() { let x = x as i64; ... }`; hand Rust keeps `x: u8`. Same machine code after the widen; change it when element reads keep their width.
 - P4-5: `for x in v` over `Vec<T>` is Rust only until LLVM has `Vec` (`codegen/unsupported_type`, P12). Done for `Vec<i64>`/`Vec<bool>`: P12g-1a (2026-11-29, [R-6p-12](../SPEC.md)) lowers them to native vectors on LLVM and runs the loop there ([p4_rt_for_vec](../tests/runtime/p4_rt_for_vec.pruv) on both backends); loops over other element types stay Rust only (P4-2 `type/for_iterable` for non-scalar binders); `Vec<struct>` at a host entry is P12g-2, a separate question from the loop.
@@ -143,11 +144,11 @@ the B-bundle average (about 80 minutes per feature) and adjust bundle size.
 - P6-2: tuple types in programs with `pub` or `mod` items were `parse/tuple_module` until P12b (the synthetic tuple structs had no module identity); tuples at the pub/extern/foreign boundary join P12. Done (Rust part): P12b (2026-11-29, [R-6p-7](../SPEC.md)): tuples are allowed in module programs, one synthetic struct per resolved component identity, native Rust tuples at a Rust host entry; the LLVM host boundary is `codegen/tuple_host_unsupported` until P12e. P12c (2026-11-29, [R-6p-8](../SPEC.md)) adds the owned part on Rust: `Vec<T>` (T `i64`, `bool` or an eligible public struct), `String` and `str` read/`take`/result and a first `inout` state; vectors of tuples and nested vectors stay rejected at the host entry. Done (LLVM value part): P12e (2026-11-29, [R-6p-10](../SPEC.md)): a value tuple (components `i64`, `bool`, fixed-width integers, eligible public structs, value tuples) is a host parameter (`const int64_t *`), result (`void` plus a last `int64_t *out`) or public struct field on LLVM, in the word serialization in component order, also in `--rust-bindings` (native Rust tuples); a `bool` word of a tuple other than 0/1 stops with exit 101 before the body. Owned components outside R-6p-17 keep `codegen/tuple_llvm_owned`; `char`, enum, `Option` and `Result` components keep `codegen/tuple_host_unsupported` (fixed arrays stay `type/fixed_array_position`); trusted value tuples follow R-6p-18.
 - P6-3: tuples with a `String` (or another owned collection LLVM cannot store as a struct field) on LLVM are `codegen/tuple_llvm_owned` (P12); array, `Vec<i64>` and `Vec<bool>` components run on LLVM like struct fields.
 - P6-4: tuple structs `struct P(A, B);` are `parse/tuple_struct`; add them when a workload needs one.
-- P6-5: `for x in v` (and `v.iter()`) over `Vec<(A, B)>` with owned components stays `type/for_iterable`: P15 iterates scalar elements only; the borrowed binder is P15-2/P16 (same as P4-2).
+- P6-5: `for x in v` (and `v.iter()`) over `Vec<(A, B)>` with owned components stays `type/for_iterable`: P15 iterates scalar elements only; the borrowed binder is P15-2/P16 (same as P4-2). Not closed by P16 (scalar slots only, R-6q-5); carried to P16-2.
 - P6-6: tuple types inside generic declarations are `parse/tuple_generic`; `str` components cannot be moved out (not a field-movable type), use `String`.
 - P6-7: a projection move of a buffer component `let k = move t.0;` (t.0: String) emits `::std::mem::take(&mut t.0)` (the existing field-move shape) where hand Rust writes `let k = t.0;` (a tuple-typed component and destructuring temps use the partial move); a struct literal component prints with extra parentheses `((S { .. }), 4)`; counterexamples show the internal tuple struct name.
 - P6-8: destructuring decides moves by the component spelling: a named struct with an owned field is read through a clone (needs `! alloc`, and the fold back to `let (a, b) = t;` is lost), and a user type named `String`/`Vec` counts as owned; move them by name once struct ownership is tracked per type. Not done in P8a (2 h cap); P8b kept to slice patterns and `while let`, so this row is carried to P10b (the move bundle).
-- P6-9: components outside the field-move set cannot be moved out by destructuring: `Vec<String>`, `str` and array-holding tuples (`([i64], i64)`) are `type/foreign_move`, and such tuples as `Vec` elements are `type/foreign_owned_type`; not changed by P15 (no iterator needs a move out), carried to P16 with the owned-collection widening.
+- P6-9: components outside the field-move set cannot be moved out by destructuring: `Vec<String>`, `str` and array-holding tuples (`([i64], i64)`) are `type/foreign_move`, and such tuples as `Vec` elements are `type/foreign_owned_type`; not changed by P15 (no iterator needs a move out), carried to P16 with the owned-collection widening. P16 (2026-11-30) did not widen owned collections (no `drain`/`retain` landed, section 13.7); carried to P16-2.
 - P6-10: a view origin path `from(t.0)` is `parse/syntax` (only named fields); `t.0x1` and `t.1_` give `parse/syntax` and `parse/bad_int` instead of `parse/tuple_index`; a component-count mismatch against a known tuple type reports `type/tuple_needs_type`; `for x in v` over `Vec<(i64, bool)>` is `type/for_iterable` (only integer and bool elements iterate).
 - P6-11: `move t.1` of a tuple component behind an `inout` tuple parameter still lowers to `std::mem::take`, so generated Rust fails rustc (E0277) when the component type has no `Default` (e.g. a user enum or struct); a local tuple uses a partial move. Hand Rust would use `std::mem::replace` with the reassigned value; queued for the move-lowering bundle.
 - P8a-1: a tuple pattern in a match arm binds only integer, `bool` and `char` components (`type/tuple_pattern_owned`); owned components go through a destructuring `let` (R-6s-3). Lift with P6-8's per-type ownership.
@@ -568,3 +569,74 @@ runs on both back ends with no new LLVM code; `Vec<i64>`/`Vec<bool>` use the R-6
 - P4-1 closed for the four forms; P6-5 and P4-2 (non-scalar elements) need borrowed binders (P15-2/P16); P6-9 is a
   move rule, carried to P16.
 
+## 13. P16 mutable traversal and collections (design, 2026-11-30)
+
+### 13.1 Forms and hand uses
+
+| Form | Hand use | P16 |
+|---|---|---|
+| `for x in P.iter_mut()` | ent_state.rs:315/384 (`k.iter_mut().zip(ck)`), m10b hand_m10b.rs:342 | done |
+| `.iter_mut().rev()` | budget/m6_test/hand.rs:19 (`out[start..].iter_mut().rev()`) | done (whole place; a sub-slice place is P16-2 with `split_at_mut`) |
+| `.iter_mut().enumerate()` | m7 hand_m7_u16.rs:332 (`strs.iter_mut().enumerate()`, non-scalar) | done for scalar elements |
+| `.iter_mut().zip(Q.iter())` | ent_state.rs:315/384 | done |
+| `split_at_mut` | none in the hand sources read | P16-2 |
+| `retain`, `drain` | ent_state.rs:445, m12 hand.rs:786, m9, m8 | P16-2 (13.4) |
+| map `entry` | ent_bound.rs:283, hand_life:350, opencode host.rs | P16-2 (13.5) |
+| `clone_from` | none | P16-2 (13.6) |
+
+### 13.2 Model
+
+The loop is the R-6q-4 counted loop. The parser rewrites the body before the loop is built: `*x` becomes the element
+read `P[K]` (`rev`: `P[E - 1 - K]`) and `*x = e` becomes the element store `P[K] = e`. So the proof sees ordinary
+indexed reads and stores: the index obligation holds from the loop invariant, the store keeps its range obligation
+(`verify/elem_range` for narrow elements, `verify/overflow` for arithmetic), and there is no new proof rule. The binder
+`x` is only usable as `*x`; any other use is `parse/iter_mut_binder` (a copy `let y = x` or an assignment `x = e`
+would name the slot outside the rewrite). The element let `let x = P[K]` stays for the shared lowering and is not
+read by the body after the rewrite.
+
+Borrow rule: while the body runs, `P` is lent to the slot, so any mention of `P`, of a field path that is a prefix or
+extension of `P`, or a closure literal (which could capture `P`) is `parse/iter_mut_alias`. Disjoint sibling fields
+stay usable. This is what lets the generated Rust use `iter_mut()` (rustc's borrow check accepts exactly this shape)
+and keeps `len(P) == E` true without a new invariant. Closures in the body are P16-2 (capture sets are not computed
+at parse time).
+
+Frame: the `while` loop havocs `P`, as for any loop that stores into `P`. Facts about the visited part and the frame
+of the unvisited part are user invariants (`forall j in index(x)..len(P): P[j] == old(P)[j]`). A generated frame
+would be a new proof rule; it is not needed for the hand uses, which state the visited part only.
+
+### 13.3 Code shape
+
+| Form | Generated Rust | Hand Rust |
+|---|---|---|
+| plain | `for x in a.iter_mut() { *x = ((*x) * 2i64); }` | `for x in a.iter_mut() { *x *= 2; }` |
+| rev, `u8` | `for y in b.iter_mut().rev() { *y = ((((*y) as i64) + 1i64)) as u8; }` | `for byte in out.iter_mut().rev() { *byte += 1; }` |
+| enumerate | `for (i, x) in a.iter_mut().enumerate() { let i = i as i64; .. }` | `for (i, x) in a.iter_mut().enumerate() { .. }` |
+| zip | `for (d, &s) in e.k.iter_mut().zip(src.iter()) { *d = s; }` | `k.iter_mut().zip(ck).for_each(\|(d, &s)\| *d = s)` |
+
+No index and no bound check is emitted. Narrow elements widen on read and narrow on store, as in P4-4. LLVM keeps the
+counted loop with indexed loads and stores.
+
+### 13.4 `retain` and `drain` (P16-2)
+
+`vec_drain::<T>(inout v, a, b)` with `requires 0 <= a && a <= b && b <= len(v)`, `ensures len(v) == old(len(v)) - (b -
+a)` and the element facts `v[j] == old(v)[j]` for `j < a` and `v[j] == old(v)[j + b - a]` for `j >= a`; Rust
+`v.drain(a..b);`, LLVM a `memmove` and a length store. `retain` takes a closure and its result length is not a closed
+form; it needs the closure body inlined (P13-3, P15-2 `filter`) and a count fact. Both wait for the owned-element
+rules (P6-9).
+
+### 13.5 map `entry` (P16-2)
+
+`entry(k).or_insert(d)` is `map_get_mut` after `map_insert` when absent; the proof form is the existing
+`map_contains`/`map_get` facts. It needs a mutable reference result that outlives a statement, which Pruv has only
+as a `match` scrutinee today (R-6w-6); design with the P9a-8 accessor scrutinees.
+
+### 13.6 `clone_from` (P16-2)
+
+`a.clone_from(&b)` is `a = clone(b)` with buffer reuse; no hand use was found, so it waits for a workload.
+
+### 13.7 Decisions on the waiting rows
+
+- P4-2, P6-5 (non-scalar elements): not closed; the slot model above covers scalar elements, whose read is a value.
+  A non-scalar slot needs a borrowed place binder in the proof; P16-2.
+- P6-9 (moves out of owned components): not changed; no P16 form moves an element. P16-2 with `drain`.
+- From P15-2: only the iterator head parsing was reused; `map`/`filter`/`collect` stay P15-2. From P14-2: nothing.

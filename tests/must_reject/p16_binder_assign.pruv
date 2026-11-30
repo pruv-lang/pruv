@@ -1,0 +1,5 @@
+// P16: the slot binder is written as `*x = e`
+fn f(inout a: [i64]) -> ()
+{
+  for x in a.iter_mut() { x = 1; }
+}

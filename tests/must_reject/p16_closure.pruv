@@ -1,0 +1,6 @@
+// P16: closures inside an iter_mut body are P16-2
+fn apply(f: Fn(i64) -> i64) -> i64 { return f(1); }
+fn g(inout a: [i64]) -> ()
+{
+  for x in a.iter_mut() { *x = apply(|v: i64| -> i64 { return v + 1; }); }
+}

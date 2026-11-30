@@ -4666,13 +4666,16 @@ impl Checker {
             None => self.block(&mut s.body, &mut sc)?,
             Some(head) if head.slice => {
                 // P15: a `zip` holds both collections read-only
+                // P16: `iter_mut` does not hold its own collection (the parser already rejected other mentions of
+                // it); the body writes it through the rewritten `P[K] = e`
+                let first = usize::from(head.mutable);
                 let n = head.kind.element_lets();
-                for k in 0..n {
+                for k in first..n {
                     let (root, path) = for_collection(&s.body, k);
                     self.for_holds.push((root, path));
                 }
                 let r = self.block(&mut s.body, &mut sc);
-                self.for_holds.truncate(self.for_holds.len() - n);
+                self.for_holds.truncate(self.for_holds.len() - (n - first));
                 r?;
             }
             Some(head) => {
@@ -6494,6 +6497,11 @@ impl Checker {
         } else if let Some((el, _)) = base.fixed_shape() {
             // P7-1 B: a fixed array iterates its N elements like a slice
             el.clone()
+        } else if base.owner.is_none() && base.name == "vec" && k == 0
+            && w.for_head.as_ref().is_some_and(|h| h.mutable) {
+            return Err(terr(line, col, "for_iterable",
+                format!("`iter_mut` over {} is not available yet (P16-2): only slices and fixed arrays", tn(&ct)),
+                "iterate a slice or fixed array, or rebuild the Vec in an indexed loop"));
         } else if base.owner.is_none() && base.name == "vec" && base.args.len() == 1
             && (base.args[0].int_width().is_some() || base.args[0] == boolt()) {
             let elem = base.args[0].clone();

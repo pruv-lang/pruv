@@ -1,0 +1,6 @@
+// P16: an iter_mut loop over an empty collection proves nothing about a[0]
+fn f(inout a: [i64]) -> i64
+{
+  for x in a.iter_mut() { *x = 1; }
+  return a[0];
+}

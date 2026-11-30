@@ -1,0 +1,5 @@
+// P16: a by-value slice parameter is not mutable
+fn f(a: [i64]) -> ()
+{
+  for x in a.iter_mut() { *x = 0; }
+}
