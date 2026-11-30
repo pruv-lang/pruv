@@ -1257,7 +1257,7 @@ rule, reject codes, proof story, LLVM status.
 | 6 (row 4, SD2-4) | R-6p-5c | `div_euclid(a, b)` / `rem_euclid(a, b)` on `i64`, code only | `b == 0` or `i64::MIN / -1` (`verify/div`); in a contract `type/effect_in_contract`, in a pred body `type/pred_signature`; non-`i64` operands `type/type_mismatch`; the names are `type/reserved` | the verifier's integer `div` / `mod` are Euclidean, so the result is exact | done (`sdiv` / `srem` rounded with two selects; `--no-verify` domain guard) |
 | 3 (r12d part) | R-6t-4c | a bare `[u8]` / `[u16]` element read stored into a `u8` / `u16` fixed array element or bound by a `let` declared `u8` / `u16` becomes the cast `u8(s[i])` / `u16(s[i])` | other expressions, an `[i64]` source, a field place (`type/type_mismatch`); r11 binding a fixed result as `[u8]` and lending a fixed place as mutable `[u8]` are SD-LANG-2 | the `verify/cast_range` obligation of the cast is discharged by the element facts | done (`trunc`; checked cast under `--no-verify`) |
 
-### 19.3 SD-LANG-2 (left)
+### 19.3 SD-LANG-2 (left, as of SD-LANG-1; current state in 19.4 / 19.5)
 
 - Rows 7/9 (SD3-7, SD3-9, probes r7 / r9): `u16` / `[u16]` type arguments (`Option<u16>`, `HashMap<[u16], i64>`
   keys); 19.1 notes the LLVM layout.
@@ -1267,7 +1267,7 @@ rule, reject codes, proof story, LLVM status.
 - R-6e-29 on LLVM (`codegen/unsupported_type`, llvm_pending); untyped `Some(s)` / `Ok(s)` of a `String` still needs
   the explicit type arguments (probes r12c / r13); `Option<str>` (r13b) stays `type/type_argument`.
 - R-6p-5c: the `verify/div` fix text for `div_euclid` / `rem_euclid` still names the `/` domain.
-- End audit OPTIONAL: `some_val` in a contract over an `Option<String>` gives `codegen/internal_error`; runtime cases
+- End audit OPTIONAL: `some_val` in a contract over an `Option<String>` gives `internal/internal_error`; runtime cases
   for `div_euclid` / `rem_euclid` with an `i64::MIN` dividend and the `--no-verify` domain guard; narrowing runtime
   cases (`u16`, `let`, `inout` / `take` sources, nested index, `--no-verify`); `[u8]` read into a `u16` place
   (widening); a field place `p.d[i]`; spec tests for a `usize` literal argument and `inout` / `take` pred parameters.
@@ -1276,10 +1276,10 @@ rule, reject codes, proof story, LLVM status.
 
 | item | row | rule | reject codes | proof story | LLVM |
 |---|---|---|---|---|---|
-| 1 r9 | R-6p-5d | `u16` as a type argument of `Option` (fields, params, results, enum payloads); untyped `Some` / `None` take the expected `u16`; a literal outside 0..65535 is rejected | `type/small_int_unsupported` (`Vec<u16>`, `Result<u16, _>`; stage moved from `parse` to `type`), `type/type_argument` (generic args), `type/int_range` (literal range), `type/type_mismatch` (`i64` option); `Option<u8>` stays `parse/small_int_unsupported` | the payload is 0..65535 under `is_some` (well-formedness fact) | supported |
+| 1 r9 | R-6p-5d | `u16` as a type argument of `Option` (fields, params, results, enum payloads); untyped `Some` / `None` take the expected `u16`; a literal outside 0..65535 is rejected | `type/small_int_unsupported` (`Vec<u16>`, `Result<u16, _>`; stage moved from `parse` to `type`), `type/type_argument` (generic args), `type/int_range` (literal range), `type/type_mismatch` (`i64` option); `Option<u8>` stays `parse/small_int_unsupported` | the payload is 0..65535 under `is_some` (well-formedness fact) | supported, except an `Option<u16>` parameter of a root `pub` host entry (`codegen/small_int_unsupported`, R-6p-9) |
 | 4 r12c / r13 | R-6e-29b | untyped `Some(s)` / `Ok(s)` of a `String` take their type arguments from the expected type (let annotation, parameter, return), like Rust inference; the move of `s` is the R-6e-29 move | `type/foreign_move` (use after the move), `type/type_mismatch` (no expected type) | the same as the typed constructor | `codegen/unsupported_type` + llvm_pending (R-6e-29 family) |
 | 4 r13b | - | `Option<str>` stays `type/type_argument`: Rust needs a lifetime for `Option<&str>` in a result without a borrowed input (E0106), so there is no hand form with the same shape | - | - | - |
-| 6 | R-6e-29c | `some_val` / `ok_val` of an `Option<String>` / `Result<String, E>` in a contract is a borrowed `&str` (was `codegen/internal_error`) | `type/type_mismatch` (compared with an integer) | the contract reads the payload, no move | `codegen/unsupported_type` + llvm_pending |
+| 6 | R-6e-29c | `some_val` / `ok_val` of an `Option<String>` / `Result<String, E>` in a contract is a borrowed `&str` (was `internal/internal_error`) | `type/type_mismatch` (compared with an integer) | the contract reads the payload, no move | `codegen/unsupported_type` + llvm_pending |
 | 3B r11 | R-6t-4d | a whole `let mut` `[T; N]` local or `inout [T; N]` parameter lent `inout` to an `inout [T]` parameter of a program function outside `resize_params` (checked after all bodies, forwarding followed) | `type/inout_argument` (resizing / reserving / forwarded callee, builtin callee, other element type, non-mut local, field / element / call place) | callee sees `len(d) == N`, caller keeps `N`; element facts only from `ensures` | supported (fixed address + constant `N`) |
 | 5 | R-6p-5c | the `verify/div` fix text for `div_euclid` / `rem_euclid` names their own domain (divisor != 0, not `i64::MIN / -1`) | - | unchanged | - |
 
