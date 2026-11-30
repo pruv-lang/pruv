@@ -400,11 +400,12 @@ impl<'a> FnVerifier<'a> {
             }
             (code.to_string(), msg, Some(Json::Obj(cex)))
         } else {
-            (
-                "verify_unknown".to_string(),
-                format!("solver gave up proving {} in {} ({})", what, self.fname, sol.reason_unknown()),
-                None,
-            )
+            let mut msg = format!("solver gave up proving {} in {} ({})", what, self.fname, sol.reason_unknown());
+            if self.fp_var_arith {
+                // P18a (RUST_PARITY §15.5): the P18b boundary, never a reals model or a silent NaN exclusion
+                msg.push_str("; a contract over f64 arithmetic of two variables needs P18b: clamp the result or branch on f64_is_finite");
+            }
+            ("verify_unknown".to_string(), msg, None)
         };
         // LG16: a broken struct invariant reports its own text (verify.py prove)
         let (code2, msg, cex) = if code == "struct_invariant" {
@@ -693,6 +694,8 @@ impl<'a> FnVerifier<'a> {
             }
             Val::Int(a) => Some(Json::Num(m.eval(a)?.numeral_string()?)),
             Val::Bool(a) => Some(Json::Bool(m.eval(a)?.is_true())),
+            // P18a: the z3 Float64 numeral as written by z3 (fp triple, NaN, +oo, -zero)
+            Val::Fp(a) => Some(Json::Str(m.eval(a)?.sexpr())),
             // G3: an abstract value is the opaque dict at the top (a string `T:opaque#N` only inside a datatype)
             Val::Dt(a, _) => {
                 let mv = m.eval(a)?;

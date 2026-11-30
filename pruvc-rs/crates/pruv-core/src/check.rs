@@ -28,6 +28,9 @@ fn i64t() -> GType {
 fn boolt() -> GType {
     GType::bool()
 }
+fn f64t() -> GType {
+    GType::new("f64", Vec::new())
+}
 fn unitt() -> GType {
     GType::unit()
 }
@@ -69,6 +72,11 @@ pub(crate) fn word_width(e: &Expr) -> Option<i64> {
 pub(crate) use crate::ast::is_array_lit;
 
 /// P7: an integer literal without a type of its own (char/byte literals and constant uses carry theirs).
+/// P18a: the IEEE binary64 scalar
+pub(crate) fn is_f64(t: &GType) -> bool {
+    t.owner.is_none() && t.name == "f64" && t.args.is_empty()
+}
+
 fn bare_lit(e: &Expr) -> bool {
     matches!(e, Expr::IntLit(l) if l.kind == crate::ast::LitKind::Int)
 }
@@ -1432,6 +1440,12 @@ fn is_int_literal(e: &Expr) -> bool {
     }
 }
 
+/// P18a (RUST_PARITY §15.2): f64 is a scalar of locals, parameters, results and contracts only.
+pub(crate) fn f64_position(line: i64, col: i64) -> PruvError {
+    terr(line, col, "f64_position", "f64 is allowed only as a scalar local, parameter or result (P18a)",
+        "keep the f64 in a local; f64 inside other types, fields and host or foreign signatures needs P18a-2")
+}
+
 fn fixed_str_position(line: i64, col: i64) -> PruvError {
     terr(line, col, "fixed_array_position", "a fixed str array is a by-value parameter or immutable local", "")
 }
@@ -2495,6 +2509,9 @@ impl Checker {
         if ty.contains_fixed_str() {
             return Err(fixed_str_position(line, col));
         }
+        if ty.nests_f64() {
+            return Err(f64_position(line, col));
+        }
         if ty.view_base().is_none() && ty.args.iter().any(contains_unsupported_small_int_arg) {
             return Err(small_int_unsupported(line, col, "non-i64 integer and [u16] type arguments require P11", "use i64"));
         }
@@ -2904,6 +2921,9 @@ impl Checker {
                     let ft = GType::from_key(&f.ty);
                     if ft.contains_fixed_str() {
                         return Err(fixed_str_position(f.line, f.col));
+                    }
+                    if ft.name == "f64" || ft.nests_f64() {
+                        return Err(f64_position(f.line, f.col));
                     }
                     if matches!(d, TypeDecl::Enum(_)) && is_narrow(&ft) {
                         return Err(small_int_unsupported(f.line, f.col, "non-i64 integer enum payloads require P11", "use i64"));
@@ -3399,9 +3419,13 @@ impl Checker {
 
     /// Inout parameters are scalars, arrays, non-generic structs or supported collections.
     fn check_modes(&self, prog: &Program) -> Res<()> {
-        for f in &prog.functions {
+        for (i, f) in prog.functions.iter().enumerate() {
             if GType::from_key(&f.ret).contains_fixed_str() {
                 return Err(fixed_str_position(f.line, f.col));
+            }
+            // P18a: no f64 at a foreign or host boundary (P18a-2)
+            if (f.trusted() || self.host_entry.get(i) == Some(&true)) && (f.ret == "f64" || f.params.iter().any(|p| p.ty == "f64")) {
+                return Err(f64_position(f.line, f.col));
             }
             for p in &f.params {
                 let ty = GType::from_key(&p.ty);
@@ -6994,6 +7018,37 @@ impl Checker {
 
     // The right operand supplies a literal on the left with its width.
     // Return its type as well when it has already been checked.
+    /// P18a (RUST_PARITY §15.4, §15.6): `f64(i)` and the f64 builtins. None when `e` is not one of them.
+    fn f64_builtin(&mut self, e: &mut Call, scope: &Scope, c: bool) -> Res<Option<GType>> {
+        let n = e.name.clone();
+        let (args, ret): (usize, GType) = match n.as_str() {
+            "f64" => (1, f64t()),
+            "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" => (1, boolt()),
+            "f64_abs" | "f64_fract" => (1, f64t()),
+            "f64_min" | "f64_max" => (2, f64t()),
+            "f64_clamp" => (3, f64t()),
+            _ => return Ok(None),
+        };
+        if self.funcs.contains_key(&n) {
+            return Ok(None);
+        }
+        if e.args.len() != args {
+            return Err(terr(e.line, e.col, "arity", format!("{} takes {} argument(s), got {}", n, args, e.args.len()), ""));
+        }
+        if e.targs.is_some() {
+            return Err(terr(e.line, e.col, "type_arity", format!("{} takes no type arguments", n), ""));
+        }
+        let want = if n == "f64" { i64t() } else { f64t() };
+        for a in e.args.iter_mut() {
+            let t = self.expr(a, scope, c)?;
+            if t != want {
+                let fix = if n == "f64" { "convert the integer to i64 first: f64(i64(x))" } else { "write f64 literals with a dot: 1.0" };
+                return Err(terr(a.line(), a.col(), "type_mismatch", format!("{} expects {}, found {}", n, tn(&want), tn(&t)), fix));
+            }
+        }
+        Ok(Some(ret))
+    }
+
     fn scalar_left(&mut self, left: &mut Expr, right: &mut Expr, scope: &Scope, c: bool) -> Res<(GType, Option<GType>)> {
         if bare_lit(left) && !bare_lit(right) {
             let rt = self.expr(right, scope, c)?;
@@ -7088,6 +7143,9 @@ impl Checker {
                 if x.op == "-" {
                     if !bare_lit(&x.operand) {
                         let t = self.expr(&mut x.operand, scope, c)?;
+                        if t.name == "f64" && t.owner.is_none() {
+                            return Ok(t); // P18a: IEEE negation (sign flip, exact)
+                        }
                         if t.int_width().is_some_and(|w| w.is_char()) {
                             return Err(terr(x.line, x.col, "char_op", "operator `unary minus` is unsupported on char",
                                 "convert first: u32(c)"));
@@ -7113,6 +7171,12 @@ impl Checker {
                         let operation = Some(if ordering { "ordering" } else { "arithmetic" });
                         let (lt, rt) = self.scalar_left(&mut x.left, &mut x.right, scope, c)?;
                         let lt = if lt.int_width().is_some() {
+                            lt
+                        } else if is_f64(&lt) {
+                            if op == "%" {
+                                return Err(terr(x.line, x.col, "type_mismatch", "operator `%` is not defined on f64 (P18a)",
+                                    "use f64_fract for the fractional part"));
+                            }
                             lt
                         } else {
                             self.check_expected_type(&x.left, &i64t(), operation, lt)?
@@ -7196,7 +7260,7 @@ impl Checker {
                                 "runtime equality only compares i64 or bool; == on a type parameter works in contracts",
                             ));
                         }
-                        if lt.int_width().is_none() && lt != boolt() && !c {
+                        if lt.int_width().is_none() && lt != boolt() && !is_f64(&lt) && !c {
                             return Err(terr(x.line, x.col, "eq_type", "== only compares i64 or bool in code", "use match"));
                         }
                         if let Some(rt) = rt {
@@ -8102,6 +8166,9 @@ impl Checker {
         let x = targs[0].clone();
         if targs.iter().any(GType::contains_fixed_str) {
             return Err(fixed_str_position(e.line, e.col));
+        }
+        if targs.iter().any(|t| t.name == "f64" || t.nests_f64()) {
+            return Err(f64_position(e.line, e.col));
         }
         if targs.iter().any(GType::is_const_arg) {
             return Err(terr(e.line, e.col, "type_argument", "expected a type argument, found a const length", ""));
@@ -9305,6 +9372,18 @@ impl Checker {
             }
             let arg = &mut e.args[0];
             let source = self.expr(arg, scope, c)?;
+            if is_f64(&source) {
+                // P18a (RUST_PARITY §15.6): i64(f) truncates toward zero; f is finite and in [-2^63, 2^63)
+                if target.name != "i64" {
+                    return Err(terr(line, col, "type_mismatch", format!("no conversion from f64 to {}", target.name),
+                        format!("convert through i64: {}(i64(f))", target.name)));
+                }
+                if c {
+                    return Err(terr(line, col, "cast_range", "i64(f) of an f64 is unsupported in contracts",
+                        "compare the f64 itself, or convert before the contract expression"));
+                }
+                return Ok(i64t());
+            }
             let width = source.int_width().ok_or_else(|| terr(arg.line(), arg.col(), if target.is_char() { "char_cast" } else { "type_mismatch" },
                 format!("expected a scalar integer, found {}", tn(&source)), ""))?;
             // P7 (R-6t-2): `char` converts to the widths that hold every char and from `u8`/`u32` only
@@ -9321,6 +9400,9 @@ impl Checker {
                     "widen the other value or do the conversion before the contract expression"));
             }
             return Ok(GType::new(target.name, Vec::new()));
+        }
+        if let Some(t) = self.f64_builtin(e, scope, c)? {
+            return Ok(t);
         }
         if n == "subview" {
             return Err(Self::view_context(e));

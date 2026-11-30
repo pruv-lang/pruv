@@ -1879,6 +1879,18 @@ must_reject|must_reject/r6p_8_vec_invariant.pruv	2 cases: exit 2	llvm=7b3a86a922
 must_reject|must_reject/r6p_8_vec_nested.pruv	2 cases: exit 2	llvm=be65527a98ff	rust=be65527a98ff
 must_reject|must_reject/r6p_8_vec_u16.pruv	2 cases: exit 2	llvm=c2aeaf50b70b	rust=c2aeaf50b70b
 must_reject|must_reject/r6p_9_raw_u8.pruv	2 cases: exit 2	llvm=2d6c1b4fdb46	rust=0cc698c0d485
+must_reject|must_reject/r6z1_cast_contract.pruv	2 cases: exit 2	llvm=a1515a0708f8	rust=a1515a0708f8
+must_reject|must_reject/r6z1_cast_nan.pruv	2 cases: exit 2	llvm=249cf1d14404	rust=249cf1d14404
+must_reject|must_reject/r6z1_cast_narrow.pruv	2 cases: exit 2	llvm=705c3f966430	rust=705c3f966430
+must_reject|must_reject/r6z1_cast_top.pruv	2 cases: exit 2	llvm=d0c0ee1a604e	rust=d0c0ee1a604e
+must_reject|must_reject/r6z1_clamp_nan.pruv	2 cases: exit 2	llvm=71395061d634	rust=71395061d634
+must_reject|must_reject/r6z1_field.pruv	2 cases: exit 2	llvm=1fe49e0167b3	rust=1fe49e0167b3
+must_reject|must_reject/r6z1_literal_inf.pruv	2 cases: exit 2	llvm=d0ab0fa6e3fb	rust=d0ab0fa6e3fb
+must_reject|must_reject/r6z1_min_zero.pruv	2 cases: exit 2	llvm=d166ce14a9e2	rust=d166ce14a9e2
+must_reject|must_reject/r6z1_mix.pruv	2 cases: exit 2	llvm=8883ffc0c8ee	rust=8883ffc0c8ee
+must_reject|must_reject/r6z1_option.pruv	2 cases: exit 2	llvm=c492f270d3e5	rust=c492f270d3e5
+must_reject|must_reject/r6z1_p18b.pruv	2 cases: exit 2	llvm=252175ae207b	rust=252175ae207b
+must_reject|must_reject/r6z1_rem.pruv	2 cases: exit 2	llvm=ef8bf0a46145	rust=ef8bf0a46145
 must_reject|must_reject/refine_alloc_len.pruv	2 cases: exit 2	llvm=91183d4f0e90	rust=91183d4f0e90
 must_reject|must_reject/refine_base_bool.pruv	2 cases: exit 2	llvm=345aab8fdc3a	rust=345aab8fdc3a
 must_reject|must_reject/refine_bounds_i64.pruv	2 cases: exit 2	llvm=f53a5fc811dd	rust=f53a5fc811dd
@@ -1901,7 +1913,7 @@ must_reject|must_reject/refine_store_call_index.pruv	2 cases: exit 2	llvm=f04da9
 must_reject|must_reject/refine_store_len_index.pruv	2 cases: exit 2	llvm=25d4a48358fe	rust=25d4a48358fe
 must_reject|must_reject/refine_store_oob.pruv	2 cases: exit 2	llvm=9a2d9b1e139c	rust=9a2d9b1e139c
 must_reject|must_reject/refine_syntax_binop.pruv	2 cases: exit 2	llvm=8d1a37d80f80	rust=8d1a37d80f80
-must_reject|must_reject/refine_syntax_exp.pruv	2 cases: exit 2	llvm=7144831ad046	rust=7144831ad046
+must_reject|must_reject/refine_syntax_exp.pruv	2 cases: exit 2	llvm=c5c5452aa01d	rust=c5c5452aa01d
 must_reject|must_reject/refine_syntax_expr_bound.pruv	2 cases: exit 2	llvm=b03aeb29c925	rust=b03aeb29c925
 must_reject|must_reject/refine_syntax_halfopen.pruv	2 cases: exit 2	llvm=bab4092f7e17	rust=bab4092f7e17
 must_reject|must_reject/refine_syntax_len_noop.pruv	2 cases: exit 2	llvm=b23e785baa3c	rust=b23e785baa3c

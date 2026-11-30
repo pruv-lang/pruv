@@ -270,6 +270,28 @@ impl Z3 {
         Sort { z: self.clone(), raw: unsafe { nn(z::Z3_mk_array_sort(self.raw(), dom.raw, range.raw)) } }
     }
 
+    /// P18a: z3py `Float64()`, IEEE binary64 (FloatingPoint 11 53).
+    pub fn fp_sort(&self) -> Sort {
+        // SAFETY: S1 S2.
+        Sort { z: self.clone(), raw: unsafe { nn(z::Z3_mk_fpa_sort_64(self.raw())) } }
+    }
+    /// P18a: z3py `RNE()`, round to nearest, ties to even (the rounding of every f64 operation).
+    pub fn fp_rne(&self) -> Ast {
+        // SAFETY: S1 S2.
+        unsafe { self.wrap(nn(z::Z3_mk_fpa_rne(self.raw()))) }
+    }
+    /// P18a: z3py `RTZ()`, round toward zero (`as i64`, `fract`).
+    pub fn fp_rtz(&self) -> Ast {
+        // SAFETY: S1 S2.
+        unsafe { self.wrap(nn(z::Z3_mk_fpa_rtz(self.raw()))) }
+    }
+    /// P18a: z3py `FPVal(v, Float64())`, the exact binary64 value `v` (finite; a literal never rounds to infinity).
+    pub fn fp_val(&self, v: f64) -> Ast {
+        let s = self.fp_sort();
+        // SAFETY: S1 S2 — the sort belongs to this context.
+        unsafe { self.wrap(nn(z::Z3_mk_fpa_numeral_double(self.raw(), v, s.raw))) }
+    }
+
     // ---- constants ----
     /// z3py `z3.Const(name, sort)`.
     pub fn constant(&self, name: &str, sort: &Sort) -> Ast {
@@ -633,6 +655,62 @@ impl Ast {
     // P2 batch 4: z3py `Concat(a, b)` on two bit-vectors (`Z3_mk_concat`); z3py folds more arguments from the left.
     // Expands through `bin_ast!`, whose unsafe block carries the SAFETY comment (S1 S2, same-context debug_assert).
     bin_ast!(concat, Z3_mk_concat);
+
+    // P18a: IEEE comparisons (false when either side is NaN) and `fp.eq` (IEEE ==, so -0.0 == 0.0 and NaN != NaN).
+    bin_ast!(fp_lt, Z3_mk_fpa_lt);
+    bin_ast!(fp_le, Z3_mk_fpa_leq);
+    bin_ast!(fp_gt, Z3_mk_fpa_gt);
+    bin_ast!(fp_ge, Z3_mk_fpa_geq);
+    bin_ast!(fp_eq, Z3_mk_fpa_eq);
+    /// P18a: `fp.add` / `fp.sub` / `fp.mul` / `fp.div` under the rounding mode `rm` (one rounding per operation).
+    pub fn fp_arith(&self, op: &str, rm: &Ast, o: &Ast) -> Ast {
+        let f = match op {
+            "+" => z::Z3_mk_fpa_add,
+            "-" => z::Z3_mk_fpa_sub,
+            "*" => z::Z3_mk_fpa_mul,
+            _ => z::Z3_mk_fpa_div,
+        };
+        // SAFETY: S1 S2 — rm, self and o are ASTs of this context (rounding mode and two Float64 terms).
+        unsafe { self.z.wrap(nn(f(self.z.raw(), rm.raw, self.raw, o.raw))) }
+    }
+    /// P18a: `fp.neg` (sign flip, exact).
+    pub fn fp_neg(&self) -> Ast {
+        // SAFETY: S1 S2.
+        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_neg(self.z.raw(), self.raw))) }
+    }
+    /// P18a: `fp.abs` (clears the sign, exact).
+    pub fn fp_abs(&self) -> Ast {
+        // SAFETY: S1 S2.
+        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_abs(self.z.raw(), self.raw))) }
+    }
+    pub fn fp_is_nan(&self) -> Ast {
+        // SAFETY: S1 S2.
+        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_is_nan(self.z.raw(), self.raw))) }
+    }
+    pub fn fp_is_infinite(&self) -> Ast {
+        // SAFETY: S1 S2.
+        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_is_infinite(self.z.raw(), self.raw))) }
+    }
+    pub fn fp_is_zero(&self) -> Ast {
+        // SAFETY: S1 S2.
+        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_is_zero(self.z.raw(), self.raw))) }
+    }
+    /// P18a: `fp.roundToIntegral rm self`.
+    pub fn fp_round_integral(&self, rm: &Ast) -> Ast {
+        // SAFETY: S1 S2 — rm is a rounding-mode AST of this context.
+        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_round_to_integral(self.z.raw(), rm.raw, self.raw))) }
+    }
+    /// P18a: `(_ to_fp 11 53) rm self` for a signed bit-vector `self` (Rust `i as f64`, RNE).
+    pub fn fp_from_sbv(&self, rm: &Ast) -> Ast {
+        let s = self.z.fp_sort();
+        // SAFETY: S1 S2 — rm and the sort belong to this context; self is a bit-vector.
+        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_to_fp_signed(self.z.raw(), rm.raw, self.raw, s.raw))) }
+    }
+    /// P18a: `(_ fp.to_sbv bits) rm self` (defined only where the obligation holds: finite and in range).
+    pub fn fp_to_sbv(&self, rm: &Ast, bits: u32) -> Ast {
+        // SAFETY: S1 S2 — rm belongs to this context; self is a Float64 term.
+        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_to_sbv(self.z.raw(), rm.raw, self.raw, bits as c_uint))) }
+    }
 
     /// z3py `Int2BV(self, bits)`: `Z3_mk_int2bv(ctx, bits, a)`.
     pub fn int2bv(&self, bits: u32) -> Ast {

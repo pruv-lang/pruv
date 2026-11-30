@@ -33,6 +33,8 @@ pub enum Kind {
     Char,
     /// P7: a byte literal `b'a'`; val is the decimal byte value.
     Byte,
+    /// P18a: an `f64` literal; val is the source text without `_` (finite after rounding, checked by the lexer).
+    Float,
     Eof,
 }
 
@@ -51,7 +53,7 @@ impl Tok {
     /// Python repr(t.val): decimal for integers, None for eof, string repr for the rest.
     pub fn repr(&self) -> String {
         match self.kind {
-            Kind::Int | Kind::Char | Kind::Byte => self.val.clone(),
+            Kind::Int | Kind::Char | Kind::Byte | Kind::Float => self.val.clone(),
             Kind::Eof => "None".to_string(),
             _ => repr_str(&self.val),
         }
@@ -382,6 +384,40 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
             }
             if src[pos - 1] == '_' {
                 return Err(PruvError::new("parse", line, col, "bad_int", "integer literal ends with _", ""));
+            }
+            // P18a: `1.5`, `2.5e-3`, `1e3` are f64 literals; `t.0.1` (a tuple projection) and `0..n` stay integers
+            let after_dot = matches!(toks.last(), Some(t) if t.kind == Kind::Op && t.val == ".");
+            let mut is_float = false;
+            if !after_dot && pos + 1 < n && src[pos] == '.' && src[pos + 1].is_ascii_digit() {
+                is_float = true;
+                pos += 1;
+                while pos < n && (src[pos].is_ascii_digit() || src[pos] == '_') {
+                    pos += 1;
+                }
+            }
+            if !after_dot && pos < n && (src[pos] == 'e' || src[pos] == 'E') {
+                let mut q = pos + 1;
+                if q < n && (src[q] == '+' || src[q] == '-') {
+                    q += 1;
+                }
+                if q < n && src[q].is_ascii_digit() {
+                    is_float = true;
+                    pos = q;
+                    while pos < n && src[pos].is_ascii_digit() {
+                        pos += 1;
+                    }
+                }
+            }
+            if is_float {
+                let text: String = src[start..pos].iter().filter(|&&d| d != '_').collect();
+                let v: f64 = text.parse().map_err(|_| PruvError::new("parse", line, col, "float_literal", format!("bad f64 literal {}", text), ""))?;
+                if !v.is_finite() {
+                    return Err(PruvError::new("parse", line, col, "float_literal", format!("f64 literal {} rounds to infinity", text),
+                        "write a value below 1.7976931348623157e308; 1.0 / 0.0 gives infinity"));
+                }
+                let _ = v;
+                toks.push(Tok { kind: Kind::Float, val: text, line, col, end: col + (pos - start) as i64 });
+                continue;
             }
             let digits: String = src[start..pos].iter().filter(|&&d| d != '_').collect();
             let trimmed = digits.trim_start_matches('0');

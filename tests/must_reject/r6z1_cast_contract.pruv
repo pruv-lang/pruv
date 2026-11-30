@@ -1,0 +1,6 @@
+// P18a: a contract carries no cast obligation, so i64(f) is not allowed there
+fn f(x: f64) -> bool
+  requires i64(x) > 0
+{
+  return true;
+}

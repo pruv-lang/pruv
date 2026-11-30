@@ -1,0 +1,4 @@
+// P18a: `%` is not defined on f64
+fn f(x: f64) -> f64 {
+  return x % 2.0;
+}

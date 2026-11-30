@@ -112,6 +112,8 @@ pub enum Ty {
     /// A scalar integer type other than `i64` (P1/P3), described by the width table.
     Narrow(&'static pruv_core::intwidth::IntWidth),
     Bool,
+    /// P18a: IEEE binary64 (z3 Float64, RNE); a scalar only (RUST_PARITY §15.2).
+    F64,
     Unit,
     Array(Elem),
     Str,
@@ -140,6 +142,7 @@ impl Ty {
         match n {
             "i64" => Ty::I64,
             "bool" => Ty::Bool,
+            "f64" => Ty::F64,
             "unit" => Ty::Unit,
             "str" => Ty::Str,
             "option" => Ty::Opt,
@@ -176,6 +179,7 @@ impl Ty {
             Ty::I64 => GType::i64(),
             Ty::Narrow(w) => GType::new(w.name, Vec::new()),
             Ty::Bool => GType::bool(),
+            Ty::F64 => GType::new("f64", Vec::new()),
             Ty::Unit => GType::unit(),
             Ty::Str => GType::str(),
             Ty::Opt => GType::option(),
@@ -195,6 +199,7 @@ impl Ty {
             Ty::I64 => "i64",
             Ty::Narrow(w) => w.name,
             Ty::Bool => "bool",
+            Ty::F64 => "f64",
             Ty::Unit => "unit",
             Ty::Array(e) => pruv_core::typeinfo::array_of_elem_name(e.name()).unwrap_or("array"),
             Ty::Str => "str",
@@ -1652,6 +1657,7 @@ impl Model {
         match ty {
             Ty::I64 | Ty::Narrow(_) => Ok(self.int_sort.clone()),
             Ty::Bool => Ok(self.bool_sort.clone()),
+            Ty::F64 => Ok(self.z.fp_sort()),
             // G9 A1: a buffer field of a struct/enum (checked before the Opt/Res cases, like verify.py sort_of)
             Ty::Array(_) | Ty::Str => self.bufsort(ty),
             Ty::Opt => Ok(self.opt_sort.clone()),

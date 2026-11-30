@@ -1,0 +1,18 @@
+// spec: R-6z1-1 accept
+// P18a: f64 literals, negation and IEEE arithmetic with constants; the proof is over FloatingPoint(11, 53)
+fn f() -> bool
+  ensures result
+{
+  let a: f64 = 1.5;
+  let b: f64 = 2.5e-3;
+  let c: f64 = 1e3;
+  let d: f64 = -a;
+  assert a + 1.0 == 2.5 && c == 1000.0 && d < 0.0 && b > 0.0;
+  assert 0.1 + 0.2 != 0.3;
+  let z: f64 = 0.0;
+  let inf: f64 = 1.0 / z;
+  let nan: f64 = z / z;
+  assert f64_is_infinite(inf) && f64_is_nan(nan) && nan != nan && !(nan < 1.0) && !(nan >= 1.0);
+  assert z == -z;
+  return true;
+}

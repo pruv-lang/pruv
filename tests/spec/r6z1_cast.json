@@ -1,0 +1,1 @@
+{"gen_contains": ["(x as i64)", "as f64)", "(x).fract()", "(x).abs()"]}

@@ -72,6 +72,8 @@ pub enum LitKind {
     Byte,
     /// A use of the module constant of this name, replaced by its evaluated value (SPEC §6t).
     Const(String),
+    /// P18a: an `f64` literal; `value` is Rust `{:?}` text of the RNE-rounded value (`1.0`, `2.5e-7`).
+    Float,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoolLit { pub line: i64, pub col: i64, pub value: bool, pub ty: Ty }

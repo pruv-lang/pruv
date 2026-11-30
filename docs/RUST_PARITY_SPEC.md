@@ -75,7 +75,9 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P17 | Text | integer parse/format; typed formatting builder (no macros). Done (2026-11-30, section 14): `str_parse_i64`, `string_push_int`, `string_push_int_pad` on the Rust backend with a parse model exact up to 19 digits after the sign (longer: range of the `Some` value only) and length/prefix/digit-class facts (SPEC R-6e-28). Remaining: P17-1, P17-2 | P27 | medium |
 | P17-1 | Text on LLVM | LLVM lowering of the three P17 functions (digit loop into the native `u8` buffer, parse loop over the view); today `codegen/unsupported_type` | P17 | medium |
 | P17-2 | Text, remaining forms | width-specific parse (`Option<u8>` etc., after P11), parse from `[u8]`, radix 16 parse and format, a `[u8]` buffer writer, digit values in the format proof; port of opencode `format_iso`/`format_ext` (SD2-5) in bench | P17, P11 | medium |
-| P18a | f64 (exact FP) | FP64 sort (RNE, NaN kept), literals, IEEE compare, classify (`is_nan`/`is_finite`), selection (if, clamp, `min`/`max` encoded as ite), arithmetic with constant coefficients, explicit casts with range obligations (`i64(f)`: finite and in [-2^63, 2^63), truncate toward zero); no overflow obligation on f64 arithmetic; NaN payload and sign bit unobservable (no `to_bits`/`copysign`/`is_sign_negative`); Rust/LLVM codegen with no fast-math and no FMA contraction; f64 parse/format | V, P27, ABI | high |
+| P18a | f64 (exact FP) | FP64 sort (RNE, NaN kept), literals, IEEE compare, classify (`is_nan`/`is_finite`), selection (if, clamp, `min`/`max` encoded as ite), arithmetic with constant coefficients, explicit casts with range obligations (`i64(f)`: finite and in [-2^63, 2^63), truncate toward zero); no overflow obligation on f64 arithmetic; NaN payload and sign bit unobservable (no `to_bits`/`copysign`/`is_sign_negative`); Rust/LLVM codegen with no fast-math and no FMA contraction; f64 parse/format. Done (2026-11-30, Rust backend, single file, SPEC 6z1 R-6z1-1..5, design section 15): `f64` locals, parameters and results of untrusted fns, literals, IEEE compare, `f64_is_nan`/`f64_is_finite`/`f64_is_infinite`, `f64_min`/`f64_max`/`f64_clamp`, `f64_abs`/`f64_fract`, constant-coefficient arithmetic, `f64(i)` and `i64(f)` with the range obligation; variable-by-variable arithmetic in a contract fails with the P18b hint. Remaining: P18a-1, P18a-2 | V, P27, ABI | high |
+| P18a-1 | f64 on LLVM | `double` lowering with plain IEEE ops, `fcmp`, `select`, `fptosi`/`sitofp` (15.7); today `codegen/unsupported_type` | llvm_pending | medium |
+| P18a-2 | f64, remaining forms | f64 in struct fields, `Option<f64>`, collections, trusted and host-entry signatures (`type/f64_position`); f64 parse/format (`str_parse_f64`, `string_push_f64`); `i64(f64(n)) == n` round trips (int2bv/bv2int mix, unknown within 20M); port of req.rs `turns_of`/`open_steps` (G6) | P18a, P12, P17 | medium |
 | P18b | f64 range contracts | contracts over variable-by-variable arithmetic (lerp, midpoint, `a<=b => a+c<=b+c`) and mixed Int/FP invariants (sums, round trips); needs a redesign: sound interval facts from rounding monotonicity generated before the query; spike shows plain FP queries exceed rlimit 20M and 60s | P18a | high |
 | P19 | Search and sort | `lower_bound`/`binary_search` with a sorted precondition; sort proven sorted and a permutation (one algorithm and type first, then `Ord` generic) | G8, std | high |
 
@@ -339,7 +341,7 @@ added in P13 step 0, plus SHAPE-DIFF-3 new rows (SD3-7..13; its rows 1-6 are SD2
 
 | Row | Hand line | Missing feature | Bundle |
 |---|---|---|---|
-| G6 | req.rs 759 `turns_of`, 537 `open_steps` | f64 (`tools > 0` is decided by the host); `Vec` of host records; `Field` / `Option<Plan>` fields in host records (turns are pushed to the host one by one, `completed_at` / plan copied by the host) | f64: P18a; host record collections and optional fields: P12 (host records, R-6d-4 follow-up) |
+| G6 | req.rs 759 `turns_of`, 537 `open_steps` | f64 (`tools > 0` is decided by the host); `Vec` of host records; `Field` / `Option<Plan>` fields in host records (turns are pushed to the host one by one, `completed_at` / plan copied by the host) | f64: P18a done for locals and parameters (R-6z1), fields and host records P18a-2; host record collections and optional fields: P12 (host records, R-6d-4 follow-up) |
 | G7 | req.rs 537 `open_steps`, 482 `open` | a `String` place as a `str` argument of a user fn (R-6d-3 covers trusted fns only): `now` kept as `str` and copied once for `imported_at`, the account kept as a `str` local | P10 (borrow of an owned place as a read view; same rule as R-6d-3 for Pruv callees) |
 | G8 | req.rs 537 `open_steps` | `[i64]` as a host record field, and moving an `[i64]` into a `Vec<i64>`: the title is a separate `[i64]` argument of `rq_create`, the host converts it (+1 alloc) | P12 (host record fields) and P11 (owned move `[T]` -> `Vec<T>`) |
 | SD2-1 | claude/handrust/src/lib.rs 41 `one_line` | hand pushes `chars()` scalars; Pruv finds the next char boundary (`text.pruv` 150 `char_step`, 176) and `push_str`s a borrowed span | P15-2 (`chars()` iterator, decided in section 12.5) with P7-5 (`char` push) |
@@ -723,3 +725,96 @@ Rust only. P17-1 holds the LLVM lowering (digit loop into the `u8` buffer, parse
   unchanged (bench/ is read only here), so the row stays open pointing to a port change.
 - SD3-11, SD3-12 point to P10/P11, not P17; unchanged.
 - From P16-2, P15-2, P14-2, P13-2: nothing is needed by these forms; none taken.
+
+## 15. P18a f64: exact FP (design, 2026-11-30)
+
+### 15.1 Hand uses
+
+The float uses in hand product code (bench drivers and timing prints excluded) are few: a JS Number carried as an
+`f64` value or field (bench/l3/req/hand/req.rs 133, 152-153, 165-166, 180, 205; bench/l3/lib/hand/ent_value.rs 166),
+a sign test `item.tools > 0.0` (req.rs 772, the G6 row), and an integer test
+`x.fract() == 0.0 && x.abs() <= SAFE` followed by `x as i64` (ent_value.rs 235-237, opencode.rs 572 with
+`f.is_finite()` in front). `f64::from_bits` appears twice (ent_value.rs 186, m12 hand_life.rs 174) and stays out
+(sign bit and NaN payload are not observable in P18a). No hand use parses or formats an `f64`, calls
+`min`/`max`/`clamp`/`floor`/`ceil`/`round` on one, or passes an `f64` across a foreign boundary; bench drivers format
+timings with `{:.1}`, which is not product code.
+
+### 15.2 Type and literals
+
+- `f64` is a scalar type (IEEE binary64). Proof sort `FloatingPoint(11, 53)`, one rounding mode RNE, NaN is a value.
+  No real-number model and no NaN exclusion (section 5).
+- Literal: digits `.` digits with an optional exponent (`1.5`, `0.0`, `2.5e-3`, `1.0E10`), or digits with an exponent
+  (`1e3`). A literal is always `f64`; an integer literal is never `f64` (no implicit conversion). The value is the RNE
+  rounding of the decimal text (Rust's literal rule); a literal that rounds to infinity is `parse/float_literal`.
+  There is no NaN or infinity literal; `0.0 / 0.0` and `1.0 / 0.0` give them. `-x` is negation (`fp.neg`).
+- Positions in P18a: locals, parameters, results, `let mut` and assignment, conditions and contracts of a function.
+  `f64` inside another type (struct field, `Option`, tuple, array, `Vec`, map) and at a host entry or foreign
+  function is `type/f64_position` (P18a-2); this keeps the proof to scalar FP terms.
+
+### 15.3 Compare, classify, select
+
+- `< <= > >=` are `fp.lt/leq/gt/geq` (false when either side is NaN). `==` is IEEE `fp.eq` (NaN is not equal to
+  itself, `0.0 == -0.0`), `!=` is its negation, as in Rust. This is the only equality; z3's structural `=` never
+  reaches the surface. `f64` has no `Eq`/`Ord` impl and is not a map key.
+- `f64_is_nan(x)` = `fp.isNaN`, `f64_is_infinite(x)` = `fp.isInfinite`, `f64_is_finite(x)` = neither.
+- `if` on an `f64` condition result selects exactly (`ite`).
+- `f64_min(a, b)` / `f64_max(a, b)` follow Rust `f64::min`/`max`: NaN on one side gives the other, NaN on both gives
+  NaN, otherwise the smaller (larger) value, and when `a == b` (only `+0.0`/`-0.0` differ) either one, modelled by a
+  fresh boolean choice (the sign of a zero is observable through `1.0 / z`). Encoded as `ite`, never `fp.min/max`
+  (z3 leaves those unspecified on zeros in a different way).
+- `f64_clamp(x, lo, hi)` is Rust `f64::clamp`: the call obligation `lo <= hi` (false for a NaN bound, Rust panics
+  there) is `verify/call_requires`; the value is `t = (x < lo) ? lo : x; (t > hi) ? hi : t`, so a NaN `x` stays NaN.
+- `f64_abs(x)` = `fp.abs`, `f64_fract(x)` = `x - trunc(x)` (`fp.sub RNE x (fp.roundToIntegral RTZ x)`), Rust
+  `x.fract()`. These two are in because 15.1 found them; `floor`/`ceil`/`round`/`trunc` are not added.
+
+### 15.4 Arithmetic
+
+`+ - * /` on two `f64` are `fp.add/sub/mul/div RNE` with no obligation (IEEE has no trap; infinity and NaN are
+values). `%` on `f64` and any mix of `f64` with an integer or `bool` operand are `type/type_mismatch`. A
+constant-coefficient form (`x * 0.5`, `v * 0.9 + 0.05`) proves cheaply (spike 80-220 ms). Variable-by-variable
+arithmetic compiles and is modelled exactly, but a contract about its result (lerp, midpoint, monotonicity) is P18b:
+z3 returns unknown within rlimit 20M and the compiler reports `verify/unknown` with the hint "a contract over f64
+arithmetic of two variables needs P18b: clamp the result or branch on f64_is_finite". The result is never modelled
+as a real and never assumed non-NaN.
+
+### 15.5 Casts
+
+- `f64(i)` with `i: i64` is `fpSignedToFP(RNE, int2bv(i, 64))`, Rust `i as f64`. Other integer widths go through
+  `i64(..)` first (`type/type_mismatch`).
+- `i64(f)` with `f: f64` has the obligation `-2^63 <= f && f < 2^63` as FP comparisons with exact constants (false
+  for NaN and both infinities), `verify/cast_range`; the value is `fp.to_sbv RTZ` (truncation toward zero). The Rust
+  `as` saturation and NaN-to-0 are never relied on. In a contract `i64(f)` is `type/cast_range` (contracts do not
+  carry an obligation), and narrow integer casts from `f64` are `type/type_mismatch`.
+
+### 15.6 Parse and format
+
+No hand use (15.1), so `str_parse_f64` and `string_push_f64` are P18a-2 with this design: `str_parse_f64(t: str) ->
+Option<f64>` with the grammar of `str::parse::<f64>` (optional sign, decimal digits with optional `.` and exponent,
+`inf`/`infinity`/`nan` case-insensitive) and an opaque `Some` value; `string_push_f64(s: String, x: f64) -> String`
+appends Rust `Display` (shortest round trip; `NaN`, `inf`, `-inf`, `-0`) with length and prefix facts only. Both need
+`Option<f64>` (15.2 positions), so they wait for P18a-2.
+
+### 15.7 Code
+
+- Rust: the type is `f64`, literals print as Rust literals with an `_f64` suffix (`1.5_f64`, `2.5e-3` prints `0.0025_f64`),
+  operators print as written, `f64_is_nan(x)` prints `x.is_nan()`, `f64_min(a, b)` prints `a.min(b)`,
+  `f64_clamp(x, lo, hi)` prints `x.clamp(lo, hi)`, `f64_abs`/`f64_fract` print `.abs()`/`.fract()`, `f64(i)` prints
+  `(i as f64)` and `i64(f)` prints `(f as i64)` after its proof. rustc never contracts `a * b + c` into an FMA and has
+  no fast-math, so the generated code computes the modelled IEEE result. Same shape as hand Rust (15.1 shows the
+  `x.fract() == 0.0 && x.abs() <= SAFE` then `x as i64` chain).
+- LLVM: P18a-1. Every `f64` program is `codegen/unsupported_type` ("f64 (P18a) needs the Rust backend") with an
+  llvm_pending row. The lowering will be `double` with plain `fadd/fsub/fmul/fdiv/fneg` (no `fast`, `contract` or
+  other fast-math flags, no `llvm.fmuladd`), `fcmp oeq/olt/ole/ogt/oge` and `une` for `!=`, `select` chains for
+  min/max/clamp and `fptosi`/`sitofp` after the cast proof.
+
+### 15.8 Proof cost
+
+Every proved form is in the spike's cheap set (compare, classify, select, constant coefficients, cast range
+0.4-470 ms, rlimit at most 2.3M except the cast with a division chain, 8M). The rlimit stays 20M. A query over
+variable-by-variable arithmetic is reported as in 15.4 within that rlimit; it is never retried with a larger budget.
+
+### 15.9 Decisions on the waiting rows
+
+- G6 (req.rs `turns_of`/`open_steps`): `item.tools > 0.0` needs `f64` as a host record field, which is
+  `type/f64_position` until P18a-2; the host decision stays and G6 points to P18a-2 (with P12 host records).
+- From P17-2, P16-2, P15-2: nothing is needed; none taken.

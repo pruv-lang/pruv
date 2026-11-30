@@ -1,0 +1,15 @@
+// spec: R-6z1-3 accept
+// P18a: constant-coefficient arithmetic proves exactly (1.0 * 0.9 + 0.05 rounds above 0.95); no overflow obligation, infinity is a value
+fn blend(v: f64) -> f64
+  requires v >= 0.0 && v <= 1.0
+  ensures result >= 0.05 && result <= 0.9500000000000001
+  ensures result != 0.95 || v != 1.0
+{
+  return v * 0.9 + 0.05;
+}
+
+fn half(x: f64) -> f64
+  ensures f64_is_nan(x) == f64_is_nan(result)
+{
+  return x * 0.5;
+}

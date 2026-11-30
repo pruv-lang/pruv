@@ -10322,6 +10322,33 @@ fn g6_type_ok(t: &str, vec_elems: &BTreeSet<String>) -> bool {
     !contains_collection(t)
 }
 
+/// P18a-1 (R-6z1): the first f64 position in source order (a signature, a let or an expression), or None
+fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
+    use crate::foreign_shim::{walk_stmts, Node};
+    let diag = |line, col| Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
+        "f64 (P18a) needs the Rust backend", "use the Rust backend"));
+    for f in &prog.functions {
+        if f.ret == "f64" || f.params.iter().any(|p| p.ty == "f64") {
+            return diag(f.line, f.col);
+        }
+        let mut at: Option<(i64, i64)> = None;
+        walk_stmts(&f.body, &mut |n: Node<'_>| {
+            if at.is_some() {
+                return;
+            }
+            match n {
+                Node::Let(l) if l.ty == "f64" => at = Some((l.line, l.col)),
+                Node::Expr(e) if expr_ty(e).as_deref() == Some("f64") => at = Some((e.line(), e.col())),
+                _ => {}
+            }
+        });
+        if let Some((line, col)) = at {
+            return diag(line, col);
+        }
+    }
+    None
+}
+
 /// PruvError codegen/unsupported_type for the first G6 construct outside G6_SPEC 13.1, or None. Source order:
 /// functions in order, the signature before the body, inside a body the earliest position.
 pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
@@ -10763,6 +10790,9 @@ pub fn gen_llvm_with_specializations(
         )));
     }
     if let Some(e) = typed_result_llvm_error(prog, specialized) {
+        return Err(GenError::Diag(e));
+    }
+    if let Some(e) = f64_llvm_error(prog) {
         return Err(GenError::Diag(e));
     }
     if let Some(e) = g6_llvm_error(prog) {

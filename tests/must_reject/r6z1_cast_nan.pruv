@@ -1,0 +1,6 @@
+// P18a: i64(f) needs a finite value in range; NaN, infinity and 2^63 are outside
+fn f(x: f64) -> i64
+  requires x >= -10.0
+{
+  return i64(x);
+}

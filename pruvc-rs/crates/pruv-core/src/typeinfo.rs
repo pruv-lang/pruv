@@ -11,7 +11,8 @@ pub use crate::shared_tables::builtin_types::BUILTIN_TYPE_NAMES;
 
 /// Builtin internal type names that only the Rust compiler knows (the Python compiler is frozen,
 /// so they are not in the shared table): `array_u16` is `[u16]` (P2).
-pub const RS_ONLY_TYPE_NAMES: &[(&str, &str)] = &[("array_u16", "[u16]")];
+/// `f64` is the P18a IEEE binary64 scalar.
+pub const RS_ONLY_TYPE_NAMES: &[(&str, &str)] = &[("array_u16", "[u16]"), ("f64", "f64")];
 
 /// Whether `ty` is a builtin internal type name (shared table or Rust-only).
 pub fn is_builtin_type_name(ty: &str) -> bool {

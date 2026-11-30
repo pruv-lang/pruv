@@ -1,0 +1,27 @@
+// spec: R-6z1-4 accept
+// P18a: the hand integer test (finite, whole, bounded) before `as i64`; i64 -> f64 rounds to nearest even
+fn to_int(x: f64) -> i64
+  requires f64_is_finite(x) && f64_fract(x) == 0.0 && f64_abs(x) <= 9007199254740991.0
+  ensures -9007199254740991 <= result && result <= 9007199254740991
+{
+  return i64(x);
+}
+
+fn trunc_pos(x: f64) -> i64
+  requires x >= 0.0 && x < 100.0
+  ensures 0 <= result && result <= 99
+{
+  return i64(x);
+}
+
+fn trunc_neg() -> i64
+  ensures result == -2
+{
+  return i64(-2.75);
+}
+
+fn big() -> bool
+  ensures result
+{
+  return f64(9007199254740993) == 9007199254740992.0;
+}

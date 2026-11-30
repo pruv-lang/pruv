@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TRUST_KINDS = {"trusted_rust_fn"}
 # catalog op prefix -> name of the case that must produce at least one op of that family
 CATALOG_FAMILIES = {"vec_": "collections", "map_": "collections", "string_": "collections", "set_": "collections",
+                    "str_": "collections",
                     "file_": "file", "proc_": "process", "net_": "net", "ev_": "loop"}
 
 KINDS_SEEN = set()
@@ -59,6 +60,7 @@ COLLECTIONS = (
     "  return vec_get::<i64>(v, 0);\n}\n"
     "fn strs() -> i64 ! alloc {\n  let mut s: String = string_new();\n  s = string_push_str(move s, \"ab\");\n"
     "  return string_byte(s, 0);\n}\n"
+    "fn parsed(t: str) -> i64 {\n  match str_parse_i64(t) {\n    Some(x) => { return x; }\n    None => { return 0; }\n  }\n}\n"
     "fn maps(k: i64, a: i64) -> i64 ! alloc {\n  let mut m: HashMap<i64, i64> = map_new::<i64, i64>();\n"
     "  m = map_insert::<i64, i64>(move m, k, a);\n  let found: Option<i64> = map_get::<i64, i64>(m, k);\n"
     "  match found {\n    Some(x) => { return x; }\n    None => { return a; }\n  }\n}\n"
@@ -360,7 +362,7 @@ def case_trusted(h):
 
 def case_catalog(h):
     """2. one case per catalog family; ops of a dependency and of the program land in their own package"""
-    for case, fam, text, prefixes in (("collections", "collections", COLLECTIONS, ("vec_", "map_", "string_", "set_")),
+    for case, fam, text, prefixes in (("collections", "collections", COLLECTIONS, ("vec_", "map_", "string_", "set_", "str_")),
                                       ("file", "file", FILE, ("file_",)), ("process", "process", PROCESS, ("proc_",)),
                                       ("net", "net", NET, ("net_",)), ("loop", "loop", LOOP, ("ev_",))):
         d = h.project({"prog.pruv": text})
