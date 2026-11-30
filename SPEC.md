@@ -4444,14 +4444,16 @@ back end only (R-6z1-5).
   fields give `Clone, Copy, PartialEq`, a `String` field only `Clone, Debug`).
   `==`/`!=` on a type other than `f64` that holds an `f64` (a struct, enum, `Option`, tuple, at any depth) is
   `type/eq_type` in code and in contracts, and so is a type argument holding an `f64` (including `f64` itself) of a
-  generic callee that compares its type parameter with `==`: whole-value equality would be Rust `PartialEq` in code
+  generic callee that compares its type parameter with `==`, and a `map_updated` whose value type holds an `f64`
+  (it compares the stored value with `==`, also through a generic callee): whole-value equality would be Rust `PartialEq` in code
   and structural identity in the proof, and the two differ on NaN and on the zeros; compare the `f64` fields
   instead. A map key or set element that is `f64` or a builtin type holding one (`Option<f64>`) is
   `type/f64_key`; a user type holding an `f64` is `type/foreign_owned_type` (no `Eq` or `Hash`). Tests: [accept](tests/spec/r6z1_compound.pruv),
   [key](tests/spec/r6z1_key.pruv), [nested key](tests/spec/r6z1_key_nested.pruv),
   [Option key](tests/spec/r6z1_key_option.pruv), [contract constructor](tests/spec/r6z1_ctor.pruv),
   [contract == on Option](tests/spec/r6z1_ceq_option.pruv), [contract == on a struct](tests/spec/r6z1_ceq_struct.pruv),
-  [generic ==](tests/spec/r6z1_ceq_generic.pruv), [code ==](tests/spec/r6z1_eq_code.pruv).
+  [generic ==](tests/spec/r6z1_ceq_generic.pruv), [code ==](tests/spec/r6z1_eq_code.pruv),
+  [map_updated](tests/spec/r6z1_map_updated.pruv), [map_updated through a generic](tests/spec/r6z1_map_updated_generic.pruv).
 - R-6z1-7 **Host, trusted and foreign signatures (P18a-2).** A host entry takes and returns `f64`, records and enums
   holding `f64`, `Vec<f64>` (borrowed as `&Vec<f64>`, or `take` by value) and `inout` records with `f64` fields
   (`&mut`); the host ABI is the Rust type itself. A `trusted rust fn` and a foreign function may take and return
@@ -5051,7 +5053,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/entry_main` | type | the root `main` is not `pub fn main() -> ()` |
 | `type/entry_signature` | type | a host entry has a parameter or result type the host cannot pass (Rust owned collections and state follow R-6p-8) |
 | `type/eq_type` | type | `==` or `!=` on a type that does not support whole-value equality |
-| `type/f64_key` | type | an `f64` map key or set element (R-6z1-6) |
+| `type/f64_key` | type | an `f64` map key or set element, or a builtin type holding one such as `Option<f64>` (R-6z1-6) |
 | `type/field_type` | type | a field type that is not allowed (unit, an array in a generic type, ...) |
 | `type/field_name` | type | a field name does not start with a lower-case letter |
 | `type/fixed_array_element` | type | an unsupported fixed-length array element or a nonliteral element of a fixed `str` array (R-6t-4, R-6t-5) |

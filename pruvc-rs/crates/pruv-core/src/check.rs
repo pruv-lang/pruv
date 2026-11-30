@@ -8301,6 +8301,19 @@ impl Checker {
             got.push(self.expr(arg, scope, c)?);
         }
         let kidx = cf.params.iter().position(|p| p.name == "k").unwrap_or(0);
+        if e.name == "map_updated" {
+            // P18a-3 (RUST_PARITY §16.9): map_updated compares the stored value with ==; the proof uses identity and
+            // the --no-verify check Rust PartialEq, which differ on NaN and the zeros (as a contract == on V)
+            if let Some(v) = got.iter().find(|g| g.name == "hashmap" && g.owner.is_none()).and_then(|g| g.args.get(1)).cloned() {
+                if self.holds_f64(&v) {
+                    return Err(terr(e.line, e.col, "eq_type",
+                        format!("map_updated compares map values with ==, and {} {}", tn(&v),
+                            if is_f64(&v) { "is f64" } else { "holds an f64" }),
+                        "state the update with map_get and compare the f64 values with =="));
+                }
+                collect_tparams(&v, &mut self.eq_tparams);
+            }
+        }
         for g in &got {
             if g.name == "hashmap" && g.owner.is_none() {
                 if let (Some(k0), Some(kt)) = (g.args.first(), got.get(kidx)) {
