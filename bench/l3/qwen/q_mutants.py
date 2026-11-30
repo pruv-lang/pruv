@@ -5,14 +5,20 @@ import json, os, shutil
 from pathlib import Path
 import test_impl as t
 
+ASSISTANT_TEXT = ''' {
+      let tx: i64 = crate::entry::string_id(doc, j, "text");
+      if tx < -1 { return false; }
+      if tx >= 0 {
+        // hand answer'''
+
 MUTANTS=[
  ('human-role','entry.pruv','string_is(doc, ty, "user") != 1','string_is(doc, ty, "assistant") != 1'),
  ('provenance','entry.pruv','string_is(doc, provenance, "real_user")','string_is(doc, provenance, "tool")'),
  ('human-thought','entry.pruv','if thought == 1 { return Block::Ignore; }','if thought == 0 { return Block::Ignore; }'),
  ('custom-title','entry.pruv','"subtype", "custom_title"','"subtype", "other"'),
- ('assistant-thought','import.pruv','if thought != 1 {','if thought == 1 {'),
+ ('assistant-thought','import.pruv','if v == 1' + ASSISTANT_TEXT,'if v == 0 && crate::access::kind(doc, j) == 6' + ASSISTANT_TEXT),
  ('function-call','import.pruv','"functionCall"','"absentCall"'),
- ('model','import.pruv','root, "model"','root, "absentModel"'),
+ ('model','import.pruv','event.c), 0, "model"','event.c), 0, "absentModel"'),
  ('chain-cut','chain.pruv','lost = true; done = true;','lost = false; done = true;'),
  ('chain-filter','chain.pruv','return Chain { active: active, cut: lost, bad: false };','return Chain { active: false, cut: lost, bad: false };'),
  ('leaf-parent','chain.pruv','let active: bool = at >= 0;','if at >= 0 && index.slots[at + 2] >= 0 && index.slots[at + 3] >= 0 && index.slots[at + 3] <= len(index.arena) - index.slots[at + 2] { let w: i64 = newest(index.arena, index.slots[at + 2], index.slots[at + 3], index.heads, index.slots); if w >= 0 { at = w; } } let active: bool = at >= 0;'),
