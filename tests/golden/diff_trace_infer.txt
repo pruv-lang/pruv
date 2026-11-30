@@ -1449,7 +1449,7 @@ must_reject|tests/must_reject/p2_u16_index.pruv	1 case: obl=1 1	--infer=886be860
 must_reject|tests/must_reject/p2_u16_mixed_append.pruv	1 case: obl=0 1	--infer=027761f7a848
 must_reject|tests/must_reject/p2_u16_pub_sig.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/p2_u16_store_range.pruv	1 case: obl=2 1	--infer=4e519318c8d0
-must_reject|tests/must_reject/p2_u16_vec.pruv	1 case: obl=0 1	--infer=fe85745d9f64
+must_reject|tests/must_reject/p2_u16_vec.pruv	1 case: obl=0 1	--infer=5b9fbebc03fe
 must_reject|tests/must_reject/p2_word_index.pruv	1 case: obl=1 1	--infer=e5784b79be48
 must_reject|tests/must_reject/p2_word_literal.pruv	1 case: obl=0 1	--infer=5eccbdbda7b5
 must_reject|tests/must_reject/p2_word_refine.pruv	1 case: obl=9 1	--infer=a6a58783fb6d
@@ -1583,7 +1583,7 @@ must_reject|tests/must_reject/p7_fixed_generic_eq_option.pruv	1 case: obl=0 1	--
 must_reject|tests/must_reject/p7_fixed_havoc_range.pruv	1 case: obl=19 1	--infer=8d1546628dbf
 must_reject|tests/must_reject/p7_fixed_inout_alias.pruv	1 case: obl=0 1	--infer=62b1fdd15c71
 must_reject|tests/must_reject/p7_fixed_inout_range.pruv	1 case: obl=2 1	--infer=c8e5005e23fe
-must_reject|tests/must_reject/p7_fixed_inout_view.pruv	1 case: obl=0 1	--infer=af320eb56c5d
+must_reject|tests/must_reject/p7_fixed_inout_view.pruv	1 case: obl=0 1	--infer=7f6ef8f3d40e
 must_reject|tests/must_reject/p7_fixed_large.pruv	1 case: obl=0 1	--infer=b335efae4cbd
 must_reject|tests/must_reject/p7_fixed_len_div0.pruv	1 case: obl=0 1	--infer=abd7334bae6e
 must_reject|tests/must_reject/p7_fixed_len_overflow.pruv	1 case: obl=0 1	--infer=bedf2a8fe76f
@@ -1794,8 +1794,9 @@ must_reject|tests/must_reject/r6p_8_string_inout.pruv	1 case: obl=0 1	--infer=f9
 must_reject|tests/must_reject/r6p_8_vec_inout.pruv	1 case: obl=0 1	--infer=b725e6a49f62
 must_reject|tests/must_reject/r6p_8_vec_invariant.pruv	1 case: obl=0 1	--infer=a53f045f8575
 must_reject|tests/must_reject/r6p_8_vec_nested.pruv	1 case: obl=0 1	--infer=09877d1acbb6
-must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	--infer=10ab2fa8ea90
+must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	--infer=c01fc2f74880
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	1 case: obl=0 1	--infer=f0b78cde8fe2
 must_reject|tests/must_reject/r6z1_arr_index.pruv	1 case: obl=1 1	--infer=479a8ab4d5bc
 must_reject|tests/must_reject/r6z1_arr_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/r6z1_arr_search.pruv	1 case: obl=0 1	--infer=bce46a7c0720
@@ -2532,6 +2533,8 @@ runtime|tests/runtime/r6b_4_rt_eq_range_str.pruv	1 case: obl=29 1	--infer=852cee
 runtime|tests/runtime/r6e_25_deque_nested.pruv	1 case: obl=34 1	--infer=092716248525
 runtime|tests/runtime/r6e_25_deque_window.pruv	1 case: obl=37 1	--infer=9a4874c654ff
 runtime|tests/runtime/r6e_29_string_value.pruv	1 case: obl=2 1	--infer=149f2e2ffdd8
+runtime|tests/runtime/r6e_29b_untyped_ctor.pruv	1 case: obl=2 1	--infer=7b824c42ae98
+runtime|tests/runtime/r6e_29c_some_val_contract.pruv	1 case: obl=6 1	--infer=8e3b2f17cfe0
 runtime|tests/runtime/r6p19_p12i_across_view.pruv	1 case: obl=0 1	--infer=43426b20673e
 runtime|tests/runtime/r6p19_p12i_empty.pruv	1 case: obl=0 1	--infer=cec8bef5843e
 runtime|tests/runtime/r6p19_p12i_narrow.pruv	1 case: obl=0 1	--infer=522a2c3ee547
@@ -2539,7 +2542,12 @@ runtime|tests/runtime/r6p19_p12i_two_views.pruv	1 case: obl=0 1	--infer=42aab10f
 runtime|tests/runtime/r6p19_view.pruv	1 case: obl=0 1	--infer=886cfef21a2c
 runtime|tests/runtime/r6p_5b_usize_pred.pruv	1 case: obl=8 1	--infer=87b8f322576e
 runtime|tests/runtime/r6p_5c_euclid.pruv	1 case: obl=8 1	--infer=26818faab632
+runtime|tests/runtime/r6p_5c_euclid_guard.pruv	1 case: obl=1 1	--infer=cdbe9074b983
+runtime|tests/runtime/r6p_5d_option_u16.pruv	1 case: obl=6 1	--infer=88e71c0131b3
+runtime|tests/runtime/r6p_5d_option_u16_enum.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/r6t_4c_narrow_elem.pruv	1 case: obl=24 1	--infer=84127aaac242
+runtime|tests/runtime/r6t_4d_fixed_inout.pruv	1 case: obl=17 1	--infer=5f932669b67d
+runtime|tests/runtime/r6t_4d_fixed_inout_param.pruv	1 case: obl=4 1	--infer=ef27aeb7d4bb
 runtime|tests/runtime/refine_array_edges.pruv	1 case: obl=1 1	--infer=112702481462
 runtime|tests/runtime/refine_edges.pruv	1 case: obl=1 1	--infer=ab57851dbdc5
 runtime|tests/runtime/refine_elem_high.pruv	1 case: obl=1 1	--infer=112702481462

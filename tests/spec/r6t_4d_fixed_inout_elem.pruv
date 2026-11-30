@@ -1,0 +1,10 @@
+// spec: R-6t-4d reject
+// the element types must match exactly: a [u8; N] is not an inout [i64]
+fn fill(inout d: [i64]) -> () requires len(d) >= 1 {
+  d[0] = 1;
+}
+pub fn run() -> i64 {
+  let mut a: [u8; 4] = [0; 4];
+  fill(inout a);
+  return 0;
+}

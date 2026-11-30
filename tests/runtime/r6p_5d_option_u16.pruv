@@ -1,0 +1,28 @@
+// R-6p-5d: Option<u16> as a struct field, local, parameter and result; untyped Some / None take u16
+struct Units { pending: Option<u16> }
+
+fn next(inout u: Units) -> Option<u16> {
+  let p: Option<u16> = u.pending;
+  u.pending = None;
+  return p;
+}
+
+fn unit(x: Option<u16>) -> i64 ensures result <= 65535 && result >= -1 {
+  match x {
+    Some(v) => { return i64(v); }
+    None => { return -1; }
+  }
+}
+
+fn hi(n: u16) -> Option<u16> {
+  if n > 55295 { return Some(n); }
+  return None;
+}
+
+pub fn run(k: i64) -> i64 {
+  let mut u: Units = Units { pending: Some(65535) };
+  if k > 0 { u.pending = hi(56320); }
+  let a: i64 = unit(next(inout u));
+  let b: i64 = unit(next(inout u));
+  return a * 100000 + b;
+}

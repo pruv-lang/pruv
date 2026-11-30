@@ -1,0 +1,1 @@
+{"gen_regex": ["pending: ::std::option::Option<u16>", "-> ::std::option::Option<u16>", "Some::<u16>\\(7u16\\)", "None::<u16>"]}

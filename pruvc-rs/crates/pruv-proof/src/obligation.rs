@@ -382,7 +382,12 @@ impl<'a> FnVerifier<'a> {
             return;
         }
         self.seen.insert(key);
-        let fix = fix_for(code).to_string();
+        // SD-LANG-2 R-6p-5c: the Euclidean division obligation has its own domain (divisor != 0, not i64::MIN / -1)
+        let fix = if code == "div" && what.starts_with("divisor != 0") {
+            "prove divisor != 0 and not (dividend == i64::MIN && divisor == -1) (add an if or requires)".to_string()
+        } else {
+            fix_for(code).to_string()
+        };
         let (code2, msg, cex) = if r == Sat::Sat || relaxed.is_some() {
             let cex = if r == Sat::Sat {
                 self.cex(&sol.model(), &st.env)

@@ -1,0 +1,7 @@
+// spec: R-6e-29b reject
+// an untyped Some(s) of a String moves s like Some::<String>(s)
+fn g() -> i64 ! alloc {
+  let s: String = string_from("a");
+  let o: Option<String> = Some(s);
+  return len(s);
+}

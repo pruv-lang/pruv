@@ -295,7 +295,36 @@ fn unsupported_small_int_arg(ty: &GType) -> bool {
     is_narrow(ty) || ty.name == "array_u16"
 }
 
+/// SD-LANG-2 R-6p-5d: `Option<u16>` is the one narrow type argument (Rust `Option<u16>`).
+fn u16_option(ty: &GType) -> bool {
+    ty.owner.is_none() && ty.name == "option" && ty.args.len() == 1 && ty.args[0].owner.is_none() && ty.args[0].name == "u16"
+}
+
+/// SD-LANG-2 R-6e-29b / R-6p-5d: an untyped Some / None / Ok / Err where an `Option<String>`,
+/// `Result<String, E>`, `Result<Option<String>, E>` or `Option<u16>` is expected takes the expected type
+/// arguments (Rust infers them); other untyped constructors keep the legacy i64 meaning.
+fn fill_ctor_targs(e: &mut Expr, ty: &GType) {
+    if let Expr::Ctor(ctor) = e {
+        if ctor.targs.is_none() && ty.owner.is_none() && (ty.has_string_value() || u16_option(ty)) {
+            let fits = match ctor.name.as_str() {
+                "Some" | "None" => ty.name == "option",
+                _ => ty.name == "result",
+            };
+            if fits {
+                let mut targs = vec![ty.args[0].clone()];
+                if let Some(err) = ty.result_error().filter(|err| **err != i64t()) {
+                    targs.push(err.clone());
+                }
+                ctor.targs = Some(targs);
+            }
+        }
+    }
+}
+
 fn contains_unsupported_small_int_arg(ty: &GType) -> bool {
+    if u16_option(ty) {
+        return false;
+    }
     // L-gaps 20: `[T; N]` reaches a type argument only as `Option<[T; N]>` (the parser
     // gates the position), and its element is a value, not a type argument
     if ty.is_fixed() {
@@ -406,6 +435,8 @@ struct Checker {
     static_lit: bool,
     /// R-6g9-19: the function being checked is a static text fn (codegen::static_str_fn)
     static_fn: bool,
+    /// SD-LANG-2 R-6t-4d: (callee, parameter index, line, col) of each fixed `[T; N]` place lent to an inout `[T]`
+    fixed_inout_lends: Vec<(String, usize, i64, i64)>,
     map_roots: Vec<(String, Vec<String>, Vec<String>)>,
     map_iterations: Vec<(String, Vec<String>)>,
     /// P4: collections iterated by an enclosing `for x in v` (read-only while the loop runs).
@@ -1685,6 +1716,7 @@ impl Checker {
             empty_views: HashSet::new(),
             static_lit: false,
             static_fn: false,
+            fixed_inout_lends: Vec::new(),
             map_roots: Vec::new(),
             map_iterations: Vec::new(),
             for_holds: Vec::new(),
@@ -1809,6 +1841,17 @@ impl Checker {
             self.static_fn = crate::codegen::static_str_fn(f);
             self.fn_(f, self.host_entry.get(i) == Some(&true))?;
             self.reject_stray_empty_views(f)?;
+        }
+        if !self.fixed_inout_lends.is_empty() {
+            // SD-LANG-2 R-6t-4d: a fixed place has no growable storage
+            let resizes = resize_params(prog);
+            let declared: HashSet<&str> = prog.functions.iter().map(|f| f.name.as_str()).collect();
+            if let Some((callee, i, line, col)) = self.fixed_inout_lends.iter()
+                .find(|(f, i, _, _)| resizes.contains(&(f.clone(), *i)) || !declared.contains(f.as_str())) {
+                return Err(terr(*line, *col, "inout_argument",
+                    format!("a fixed-length array cannot be passed inout to parameter {} of {}: it may change the array length", i, callee),
+                    "copy into a `let mut` local `[T]` (copy), or keep the callee from resizing the parameter"));
+            }
         }
         self.check_fn_sccs(&prog.functions)?; // G9 A0: measures and stable type parameters of recursive call SCCs
         self.check_par_eligibility(&prog.functions)?; // G7 A0: effects, foreign calls, then nested groups
@@ -2554,7 +2597,7 @@ impl Checker {
         if ty.f64_key() {
             return Err(f64_key(line, col));
         }
-        if ty.view_base().is_none() && ty.args.iter().any(contains_unsupported_small_int_arg) {
+        if ty.view_base().is_none() && !u16_option(ty) && ty.args.iter().any(contains_unsupported_small_int_arg) {
             return Err(small_int_unsupported(line, col, "non-i64 integer and [u16] type arguments require P11", "use i64"));
         }
         if ty.view_payload().is_some() {
@@ -2587,6 +2630,7 @@ impl Checker {
                 if ty.has_string_value() {
                     // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position
                     self.check_type(line, col, a)?;
+                } else if u16_option(ty) {
                 } else if !(ty.name == "result" && *a == unitt()) {
                     self.check_arg(line, col, a, None)?;
                 }
@@ -6702,6 +6746,7 @@ impl Checker {
 
     /// `fixed`: the call's result cannot hold a borrow of its arguments, so a `[T; N]` may be lent as `[T]` (P7-1 B).
     fn expect_call_arg(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, borrow: bool, fixed: bool) -> Res<()> {
+        fill_ctor_targs(e, ty);
         if borrow && *ty == GType::array_u8() {
             if let Expr::StrLit(lit) = e {
                 lit.ty = Some(ty.to_key());
@@ -6991,6 +7036,7 @@ impl Checker {
                 return Ok(t);
             }
         }
+        fill_ctor_targs(e, ty);
         resolve_tuple_lit(e, ty);
         let t = self.expr(e, scope, contract)?;
         self.check_expected_type(e, ty, op, t)
@@ -8306,7 +8352,8 @@ impl Checker {
         }
         // R-6e-29: Some::<String>, Ok::<String, E> and Ok::<Option<String>, E> carry an owned String
         let string_value = if result { mk_result_with_error(x.clone(), i64t()) } else { mk_option(x.clone()) }.has_string_value();
-        if view.is_none() && !(result && x == unitt()) && !string_value {
+        let u16_value = !result && u16_option(&mk_option(x.clone())); // SD-LANG-2 R-6p-5d
+        if view.is_none() && !(result && x == unitt()) && !string_value && !u16_value {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)
             self.check_arg(e.line, e.col, &x, None)?;
             self.ext_misuse(e.line, e.col, &x, Some("arg"))?; // G9 A0
@@ -8540,7 +8587,14 @@ impl Checker {
             self.check_inout_view(arg)?;
             let deque_arg = i == 0 && !user_call && matches!(n.as_str(), "vec_at_mut" | "vec_clear")
                 && actual.owner.is_none() && actual.name == "vecdeque" && actual.args == want.args;
-            if actual != want && !deque_arg {
+            // SD-LANG-2 R-6t-4d: a whole fixed `[T; N]` place lent to an inout `[T]` of a user function whose storage
+            // the callee never resizes (checked after all bodies against resize_params)
+            let fixed_lend = user_call && path.is_empty() && matches!(&*arg.expr, Expr::Var(_))
+                && crate::gtype::key_is_fixed_borrow(&actual.to_key(), &want.to_key());
+            if fixed_lend {
+                self.fixed_inout_lends.push((n.clone(), i, aline, acol));
+            }
+            if actual != want && !deque_arg && !fixed_lend {
                 return Err(terr(
                     aline,
                     acol,

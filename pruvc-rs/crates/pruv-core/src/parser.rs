@@ -2409,7 +2409,8 @@ impl Parser<'_> {
             } else {
                 self.type_g(false)?.0
             };
-            if intwidth::is_narrow(&arg.name) || arg.name == "array_u16"
+            // SD-LANG-2 R-6p-5d: `Option<u16>` (the only narrow type argument); the checker gates the position
+            if (intwidth::is_narrow(&arg.name) && arg.name != "u16") || arg.name == "array_u16"
                 || arg.view_base().is_some_and(|base| base.name == "array_u16")
             {
                 return Err(self.small_int_unsupported(&at, "non-i64 integer and [u16] type arguments require P11"));

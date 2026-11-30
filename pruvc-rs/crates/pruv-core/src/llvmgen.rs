@@ -6967,6 +6967,12 @@ impl<'a> FnGen<'a> {
                 if self.is_ext(&prm.ty) || inout_slot_param(prm, self.m.resize_params.contains(&(f.name.clone(), i))) {
                     let p = self.inout_place_ptr(&ix.expr)?;
                     args.push(format!("ptr {}", p));
+                } else if let Some(n) = expr_ty(&ix.expr).as_deref().filter(|t| crate::gtype::key_is_fixed_borrow(t, &prm.ty))
+                    .and_then(fixed_key).and_then(|f| f.fixed_parts().map(|(_, n)| n)) {
+                    // SD-LANG-2 R-6t-4d: a fixed [T; N] place lent inout to a non-resizing [T]: its address and N
+                    let p = self.fixed_ptr(&ix.expr)?;
+                    args.push(format!("ptr {}", p));
+                    args.push(format!("i64 {}", n));
                 } else {
                     // The caller's array pointer and length stay borrowed.
                     let v = self.ev(&ix.expr, false)?;

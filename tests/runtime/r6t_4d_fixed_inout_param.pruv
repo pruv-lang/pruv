@@ -1,0 +1,12 @@
+// SD-LANG-2 R-6t-4d: a fixed inout parameter forwarded to an inout [u8] parameter
+fn fill(inout d: [u8]) -> () requires len(d) >= 1 {
+  d[0] = 5;
+}
+fn outer(inout a: [u8; 4]) -> () {
+  fill(inout a);
+}
+pub fn run() -> i64 {
+  let mut a: [u8; 4] = [0; 4];
+  outer(inout a);
+  return i64(a[0]);
+}

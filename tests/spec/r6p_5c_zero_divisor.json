@@ -1,1 +1,1 @@
-{"stage": "verify", "code": "div", "line": 2}
+{"stage": "verify", "code": "div", "line": 2, "out_contains": ["not (dividend == i64::MIN && divisor == -1)"]}

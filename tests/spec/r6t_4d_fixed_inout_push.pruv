@@ -1,0 +1,10 @@
+// spec: R-6t-4d reject
+// a callee that appends (arr_push) may change the length: a fixed place cannot be lent
+fn grow(inout d: [u8]) -> () ! alloc {
+  arr_push(inout d, 1);
+}
+pub fn run() -> i64 ! alloc {
+  let mut a: [u8; 4] = [0; 4];
+  grow(inout a);
+  return len(a);
+}
