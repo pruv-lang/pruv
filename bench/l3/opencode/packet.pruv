@@ -724,6 +724,10 @@ pub fn done_error(ctl: [i64], stage: i64, cls: i64, code: i64, native: i64, raw_
 // done packet with a text-free error (stage, class, code); out-of-range enums give InternalInvariant
 pub fn done_simple(ctl: [i64], stage: i64, cls: i64, code: i64) -> [i64] ! alloc
   requires len(ctl) == 64
+  requires 0 <= stage && stage <= 28 && 1 <= cls && cls <= 4 && 0 <= code && code <= 6
+  requires cls != 1 || (1 <= code && code <= 4)
+  requires cls != 3 || code == 5 || code == 6
+  requires (cls != 2 && cls != 4) || code == 0
   ensures len(result) >= 76
 {
   let mut p: [i64] = alloc(116, 0);
@@ -743,18 +747,12 @@ pub fn done_simple(ctl: [i64], stage: i64, cls: i64, code: i64) -> [i64] ! alloc
   p[78] = 1;
   p[79] = ctl_mode(ctl);
   p[86] = -1; p[88] = -1; p[90] = -1; p[92] = -1;
-  if stage < 0 || stage > 28 || cls < 1 || cls > 4 || code < 0 || code > 6 ||
-     (cls == 1 && (code < 1 || code > 4)) || (cls == 3 && code != 5 && code != 6) ||
-     ((cls == 2 || cls == 4) && code != 0) {
-    p[95] = 28; p[96] = 3; p[97] = 6;
-  } else {
-    p[95] = stage; p[96] = cls; p[97] = code;
-  }
+  p[95] = stage; p[96] = cls; p[97] = code;
   p[99] = -1; p[101] = -1; p[103] = -1;
   return p;
 }
 // CoreError / InternalInvariant at `stage`
 pub fn done_internal(ctl: [i64], stage: i64) -> [i64] ! alloc
-  requires len(ctl) == 64
+  requires len(ctl) == 64 && 0 <= stage && stage <= 28
   ensures len(result) >= 76
 { return done_simple(ctl, stage, 3, 6); }
