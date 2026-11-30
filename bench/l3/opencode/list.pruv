@@ -194,18 +194,16 @@ fn list_result(ctl: [i64], rows: [i64], text: [u8], now: i64) -> [i64] ! alloc
 {
   let n: i64 = ctl[21];
   if !crate::path::rows_ok(rows, n) || n > 100000000 { return crate::path::internal_at(ctl, 12); }
-  let ord: [i64] = sql_order(n);  // MUT:M07 => let ord: [i64] = by_updated_desc(rows, n);
   let mut out: [i64] = alloc(0, 0);
   arr_reserve(inout out, 10 * n);
   let mut pool: [u8] = alloc(0, 0);
   let mut i: i64 = 0;
   while i < n
-    invariant 0 <= i && i <= n && n <= 100000000 && 8 * n <= len(rows) && len(out) == 10 * i && len(text) <= 2147483647 && len(ord) == n
+    invariant 0 <= i && i <= n && n <= 100000000 && 8 * n <= len(rows) && len(out) == 10 * i && len(text) <= 2147483647
     invariant len(pool) <= 500000000 + 300000000
     decreases n - i
   {
-    let r: i64 = ord[i];
-    if r < 0 || r >= n { return crate::path::internal_at(ctl, 12); }
+    let r: i64 = i;  // MUT:M07 => let ord: [i64] = by_updated_desc(rows, n); let r: i64 = ord[i]; if r < 0 || r >= n { return crate::path::internal_at(ctl, 12); }
     let b: i64 = 7 * r;
     let ids: i64 = rows[b];
     let il: i64 = rows[b + 1];

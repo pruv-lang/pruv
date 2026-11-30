@@ -16,20 +16,16 @@ fn schema_sql() -> [u8] ! alloc
 fn select_sql(mode: i64, archived: bool) -> [u8] ! alloc
   ensures len(result) <= 2000
 {
-  let s0: str = "SELECT s.id AS id, s.directory AS directory, s.title AS title, s.time_updated AS updated FROM session s WHERE s.parent_id IS NULL";
-  let s1: str = " AND s.time_archived IS NULL";
-  let s2: str = " AND EXISTS (SELECT 1 FROM message m WHERE m.session_id = s.id)";  // MUT:M04 => let s2: str = "";
-  let s3: str = " AND s.id = ?";
-  let s4: str = " AND s.directory IN (?, ?) ORDER BY s.time_updated DESC LIMIT ?";  // MUT:M05 => let s4: str = " AND RTRIM(s.directory, '/') IN (?, ?) ORDER BY s.time_updated DESC LIMIT ?";
-  let mut b: [u8] = crate::util::to_bytes(s0);
-  if archived { arr_append(inout b, s1, 0, len(s1)); }
-  arr_append(inout b, s2, 0, len(s2));
+  let mut sql: String = string_from("SELECT s.id AS id, s.directory AS directory, s.title AS title, s.time_updated AS updated FROM session s WHERE s.parent_id IS NULL");
+  if archived { sql = string_push_str(move sql, " AND s.time_archived IS NULL"); }
+  sql = string_push_str(move sql, " AND EXISTS (SELECT 1 FROM message m WHERE m.session_id = s.id)");  // MUT:M04 => sql = string_push_str(move sql, "");
   match mode {
-    1 => { arr_append(inout b, s3, 0, len(s3)); }
-    0 => { arr_append(inout b, s4, 0, len(s4)); }
+    1 => { sql = string_push_str(move sql, " AND s.id = ?"); }
+    0 => { sql = string_push_str(move sql, " AND s.directory IN (?, ?) ORDER BY s.time_updated DESC LIMIT ?"); }  // MUT:M05 => 0 => { sql = string_push_str(move sql, " AND RTRIM(s.directory, '/') IN (?, ?) ORDER BY s.time_updated DESC LIMIT ?"); }
     _ => {}
   }
-  return b;
+  let query: str = string_into_str(move sql);
+  return str_into_bytes(move query);
 }
 
 // byte pool of the select parameters: list = base ++ base ++ "/" (base = folderKey(folder)); read = the thread; rows = empty.

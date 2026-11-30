@@ -371,7 +371,7 @@ fn widen_str(inout p: [i64], s: str) -> () ! alloc
 fn assemble(col: crate::turns::Collected, title: str, model: str, omitted: bool) -> [i64] ! alloc
   requires 0 <= col.kept && col.kept <= 200 && len(col.turns) == 10 * col.kept && len(col.text) <= 13116800
   requires len(title) <= 1000000 && len(model) <= 20000000
-  ensures len(result) >= 28
+  ensures len(result) == 28 + 10 * col.kept + len(col.text) + len(title) + len(model)
 {
   let kept: i64 = col.kept;
   let tl: i64 = len(col.text);
@@ -379,13 +379,13 @@ fn assemble(col: crate::turns::Collected, title: str, model: str, omitted: bool)
   let mn: i64 = len(model);
   let nr: i64 = 10 * kept;
   let nx: i64 = tl + tn + mn;
-  let mut p: [i64] = alloc(28, 0);
-  arr_reserve(inout p, nr + nx);
+  let mut p: [i64] = alloc(0, 0);
+  arr_reserve(inout p, 28 + nr + nx);
+  p = resize(p, 28, 0);
   arr_append(inout p, col.turns, 0, nr);
   widen(inout p, col.text, 0, tl);
   widen_str(inout p, title);
   widen_str(inout p, model);
-  if len(p) != 28 + nr + nx { return crate::packet::internal_packet(1); }
   p[0] = 0;
   p[1] = 24;
   p[2] = nr;

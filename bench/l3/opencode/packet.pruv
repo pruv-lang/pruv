@@ -28,17 +28,6 @@ pub fn ref_ok(s: i64, n: i64, total: i64) -> bool
 }
 
 // ---- small array helpers ----
-fn put_words(inout dst: [i64], at: i64, src: [i64]) -> ()
-  requires 0 <= at && at <= len(dst) && len(src) <= len(dst) - at
-  ensures len(dst) == len(old(dst))
-{
-  let n: i64 = len(src);
-  let mut i: i64 = 0;
-  while i < n
-    invariant 0 <= i && i <= n && n == len(src) && 0 <= at && at <= len(dst) && n <= len(dst) - at && len(dst) == len(old(dst))
-    decreases n - i
-  { dst[at + i] = src[i]; i = i + 1; }
-}
 pub fn cat_words(a: [i64], b: [i64]) -> [i64] ! alloc
   requires len(a) <= 1073741823 && len(b) <= 1073741823
   ensures len(result) == len(a) + len(b)
@@ -737,21 +726,13 @@ pub fn done_simple(ctl: [i64], stage: i64, cls: i64, code: i64) -> [i64] ! alloc
   requires len(ctl) == 64
   ensures len(result) >= 76
 {
-  if stage < 0 || stage > 28 || cls < 1 || cls > 4 || code < 0 || code > 6 { return invariant_step(ctl); }
-  // the result_shape class/code pairing rule; a bad pair takes the old checked path unchanged
-  if (cls == 1 && (code < 1 || code > 4)) || (cls == 3 && code != 5 && code != 6) || ((cls == 2 || cls == 4) && code != 0) {
-    return done_wrap(ctl, simple_error(ctl_mode(ctl), stage, cls, code));
-  }
-  // DB5 (D-R07-3): one allocation, the same 116 words as done_wrap(ctl, simple_error(ctl_mode(ctl), stage, cls, code)).
-  // That path always passes step_args_ok (action 1, no patches/requests, ctl_final terminal words, a 40-word status-1
-  // header with in-range enums), so the shape holds by construction and the runtime re-check is skipped.
   let mut p: [i64] = alloc(116, 0);
   p[0] = 1329812273;
   p[1] = 1;
   p[2] = 1;
   p[3] = 64;
   p[8] = 40;
-  put_words(inout p, 12, ctl);
+  copy_range(inout p, 12, ctl, 0, 64);
   p[12] = 1;
   p[14] = 999;
   p[16] = 0;
@@ -762,9 +743,13 @@ pub fn done_simple(ctl: [i64], stage: i64, cls: i64, code: i64) -> [i64] ! alloc
   p[78] = 1;
   p[79] = ctl_mode(ctl);
   p[86] = -1; p[88] = -1; p[90] = -1; p[92] = -1;
-  p[95] = stage;
-  p[96] = cls;
-  p[97] = code;
+  if stage < 0 || stage > 28 || cls < 1 || cls > 4 || code < 0 || code > 6 ||
+     (cls == 1 && (code < 1 || code > 4)) || (cls == 3 && code != 5 && code != 6) ||
+     ((cls == 2 || cls == 4) && code != 0) {
+    p[95] = 28; p[96] = 3; p[97] = 6;
+  } else {
+    p[95] = stage; p[96] = cls; p[97] = code;
+  }
   p[99] = -1; p[101] = -1; p[103] = -1;
   return p;
 }
