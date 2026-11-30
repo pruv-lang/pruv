@@ -9887,12 +9887,6 @@ impl Checker {
                     Rc::clone(f)
                 }
                 None => {
-                    if n == "arr_contains" && alen == 2 {
-                        let at = self.expr(&mut e.args[0], scope, c)?;
-                        if at.array_elem() == Some(GType::f64()) {
-                            return Err(sort_elem_err(e.args[0].line(), e.args[0].col(), &n, &at));
-                        }
-                    }
                     let fix = if matches!(n.as_str(), "sum" | "count" | "max" | "min") {
                         "aggregates use the form sum(k in 0..len(a): a[k])"
                     } else {

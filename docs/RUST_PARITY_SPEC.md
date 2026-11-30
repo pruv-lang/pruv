@@ -78,7 +78,7 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P18a | f64 (exact FP) | FP64 sort (RNE, NaN kept), literals, IEEE compare, classify (`is_nan`/`is_finite`), selection (if, clamp, `min`/`max` encoded as ite), arithmetic with constant coefficients, explicit casts with range obligations (`i64(f)`: finite and in [-2^63, 2^63), truncate toward zero); no overflow obligation on f64 arithmetic; NaN payload and sign bit unobservable (no `to_bits`/`copysign`/`is_sign_negative`); Rust/LLVM codegen with no fast-math and no FMA contraction; f64 parse/format. Done (2026-11-30, Rust backend, single file, SPEC 6z1 R-6z1-1..5, design section 15): `f64` locals, parameters and results of untrusted fns, literals, IEEE compare, `f64_is_nan`/`f64_is_finite`/`f64_is_infinite`, `f64_min`/`f64_max`/`f64_clamp`, `f64_abs`/`f64_fract`, constant-coefficient arithmetic, `f64(i)` and `i64(f)` with the range obligation; a contract whose proof exhausts the 20M budget on two-variable f64 arithmetic fails with `verify/verify_unknown` and the P18b hint. Remaining: P18a-1, P18a-2 | V, P27, ABI | high |
 | P18a-1 | f64 on LLVM | `double` lowering with plain IEEE ops, `fcmp`, `select`, `fptosi`/`sitofp` (15.7); today `codegen/unsupported_type` | llvm_pending | medium |
 | P18a-2 | f64, remaining forms | done (R-6z1-4 round trip, R-6z1-6..8, section 16): f64 in fields, enums, `Option`, tuples, `Vec`, user generic types, type arguments; `==` on a type holding f64 is `type/eq_type`, f64 keys `type/f64_key`; f64 in trusted, foreign and host-entry signatures and host records; `str_parse_f64`, `string_push_f64`; `i64(f64(m)) == m` for an i64 variable or literal with `\|m\| <= 2^53`; Pruv form of req `turns_of` tools decision (G6, 16.6). Rust back end only. Leftovers done in P18a-3 (16.8, 16.9) | P18a, P12, P17 | medium |
-| P18a-3 | f64, P18a-2 leftovers | done (R-6z1-6, R-6z1-7, 16.9): `Option<f64>` fields of trusted host records (R-6d-4); `[f64]` and `[f64; N]` arrays (read, index, `len`, `for`, P15 iterators, `inout` element write; proof `Elem::Abs` over FP64; `arr_sort`/`arr_contains`/`sorted` stay `type/sort_elem`, whole-array `==` `type/eq_type`); `map_updated` on a value holding f64 is `type/eq_type`; audit-leftover tests. Parse value and Display digits stay unspecified (measured cost, 16.9). Rust back end only. Left as P18a-4: see 16.10 | P18a-2 | medium |
+| P18a-3 | f64, P18a-2 leftovers | done (R-6z1-6, R-6z1-7, 16.9): `Option<f64>` fields of trusted host records (R-6d-4); `[f64]` and `[f64; N]` arrays (read, index, `len`, `for`, P15 iterators, `inout` element write; proof `Elem::Abs` over FP64; `arr_sort`/`arr_binary_search`/`sorted` stay `type/sort_elem`, whole-array `==` `type/eq_type` for `[f64]` and `type/fixed_array_operation` for `[f64; N]`); `map_updated` on a value holding f64 is `type/eq_type`; audit-leftover tests. Parse value and Display digits stay unspecified (measured cost, 16.9). Rust back end only. Left as P18a-4: see 16.10 | P18a-2 | medium |
 | P18b | f64 range contracts | contracts over variable-by-variable arithmetic (lerp, midpoint, `a<=b => a+c<=b+c`) and mixed Int/FP invariants (sums, round trips); needs a redesign: sound interval facts from rounding monotonicity generated before the query; spike shows plain FP queries exceed rlimit 20M and 60s | P18a | high |
 | P19 | Search and sort | `lower_bound`/`binary_search` with a sorted precondition; sort proven sorted and a permutation (one algorithm and type first, then `Ord` generic). Done (2026-11-30, Rust back end, SPEC R-6z2-1..3, design section 17): contract-only `sorted(a)` on `[i64]`/`[u8]`/`[u16]`; `arr_binary_search(a, x) -> Result<i64, i64>` with `sorted(a)` at the call, Ok/Err facts, Rust `binary_search`; `arr_sort(inout a)` proven sorted and a permutation (inverse index witnesses), Rust `sort_unstable`; f64 elements `type/sort_elem`; remaining in P19-1 and P19-2 | G8, std | high |
 | P19-1 | Search and sort on LLVM | LLVM lowering of `sorted` (runtime check), `arr_binary_search` and `arr_sort`; today `codegen/unsupported_type` (R-6z2-3) | P19, llvm_pending | medium |
@@ -928,8 +928,8 @@ An `Option<f64>` field of a trusted host record stays the P12 optional-field row
 - Audit leftovers (optional findings, not required): a `Result<f64>` NaN case in r6z1_compound; a test for
   `i64(f64(m))` near `2^63` (`verify/cast_range`); tests for the `str_parse_f64` Some/None tags and its
   `call_requires`; more `eq_type` reject shapes (tuple, enum, `Result`, nested, `!=`); a confirm audit of the
-  P18a-2 audit fixes was not run (2 h cap). All done in P18a-3 (16.9), except the parse/Display proof and other
-  round trips (16.10).
+  P18a-2 audit fixes was not run (2 h cap). All done in P18a-3 (16.9), except the parse/Display proof, other
+  round trips and the req port edit (16.10).
 
 ### 16.9 P18a-3 design (2026-11-30)
 
@@ -955,7 +955,7 @@ Rust back end only; every form below is `codegen/unsupported_type` on LLVM (P18a
 - Type rule: `[f64]` is the generic array `array<f64>` (`mk_array`, as `[T]` for `T: Element`), `[f64; N]` a fixed
   array of `f64`; read `a[i]`, `len(a)`, `for x in a`, the P15 iterators as for `[i64]`, and `inout` element write
   `a[i] = x`, `alloc(n, v)`, fixed literals `[x, y, z]`. `==` on a whole array keeps its present reject
-  (`type/eq_type` for `[f64]`, `type/fixed_array_operation` for `[f64; N]`); `arr_sort`, `arr_contains` and the
+  (`type/eq_type` for `[f64]`, `type/fixed_array_operation` for `[f64; N]`); `arr_sort`, `arr_binary_search` and the
   contract `sorted` are `type/sort_elem` (R-6z2, no total order), so no sorted-array fact ever meets a NaN.
 - Proof term: `Elem::Abs` with element type `f64`, an `Array Int FP64` with the usual `len` (the Vec<f64> path,
   16.1); index obligations unchanged (`0 <= i < len`); a written NaN stays NaN; no `Elem::I64` fallback (the
@@ -967,7 +967,14 @@ Rust back end only; every form below is `codegen/unsupported_type` on LLVM (P18a
   Generated (tests/spec/r6z1_arr.pruv): `for &x in a.iter() { s = (s + x); }` and
   `{ let pruv_i: usize = (0i64) as usize; let pruv_x: f64 = (z / z); unsafe { *a.get_unchecked_mut(pruv_i) = pruv_x; } }`.
 - Tests: r6z1_arr (accept, three run modes, NaN write read back `!=` itself), r6z1_arr_index (`verify/index_oob`),
-  r6z1_arr_sort (`type/sort_elem`), r6z1_arr_llvm (`codegen/unsupported_type`).
+  r6z1_arr_sort (`type/sort_elem`), r6z1_arr_llvm (`codegen/unsupported_type`); after the end audit:
+  r6z1_arr_more (`enumerate`, `zip`, `for` over `[f64; N]`, `[x; N]`, a loop that writes NaN under a quantified
+  invariant, a struct field write, a `[f64; N]` argument to a `[f64]` parameter), r6z1_arr_sorted and
+  r6z1_arr_search (`type/sort_elem`), r6z1_arr_alloc_neg (`--no-verify` negative length stops the program),
+  r6z1_map_updated_rec (`type/eq_type` for a struct value holding f64).
+- End audit fixes: the `[f64; N]` to `[f64]` borrow was `type/type_mismatch` (gtype.rs `key_is_fixed_borrow` took
+  only element-less legacy arrays), now allowed; a checker special case named a builtin `arr_contains` that does
+  not exist, removed (it is `type/unknown_fn` for every array).
 
 **Parse value and Display digits (R-6z1-8): stay unspecified.** A sound model of the parsed value as
 `to_fp RNE (to_real (str.to_int t))` over a symbolic digit text was measured with z3 at rlimit 20M: "the value

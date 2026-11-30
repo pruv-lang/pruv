@@ -1799,7 +1799,9 @@ must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	default=dab6ab2
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/r6z1_arr_index.pruv	1 case: obl=1 1	default=30e05ab18dd7
 must_reject|tests/must_reject/r6z1_arr_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/r6z1_arr_search.pruv	1 case: obl=0 1	default=d6bf3ee3bf32
 must_reject|tests/must_reject/r6z1_arr_sort.pruv	1 case: obl=0 1	default=4e6f11b697e9
+must_reject|tests/must_reject/r6z1_arr_sorted.pruv	1 case: obl=0 1	default=8fec4bc0ed0c
 must_reject|tests/must_reject/r6z1_cast_contract.pruv	1 case: obl=0 1	default=79cf4187af6e
 must_reject|tests/must_reject/r6z1_cast_nan.pruv	1 case: obl=1 1	default=cd45bd3c11cb
 must_reject|tests/must_reject/r6z1_cast_nan_direct.pruv	1 case: obl=1 1	default=d98a17d8d67d
@@ -1823,6 +1825,7 @@ must_reject|tests/must_reject/r6z1_key_option.pruv	1 case: obl=0 1	default=91e64
 must_reject|tests/must_reject/r6z1_literal_inf.pruv	1 case: obl=0 1	default=1c44f506b1e7
 must_reject|tests/must_reject/r6z1_map_updated.pruv	1 case: obl=0 1	default=fb3fd7a89777
 must_reject|tests/must_reject/r6z1_map_updated_generic.pruv	1 case: obl=0 1	default=1be53de7e0fb
+must_reject|tests/must_reject/r6z1_map_updated_rec.pruv	1 case: obl=0 1	default=ba3041c95d5c
 must_reject|tests/must_reject/r6z1_min_zero.pruv	1 case: obl=1 1	default=b747ebdac5c1
 must_reject|tests/must_reject/r6z1_mix.pruv	1 case: obl=0 1	default=e919a883d903
 must_reject|tests/must_reject/r6z1_ne_option.pruv	1 case: obl=0 1	default=74880fc6016c

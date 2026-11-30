@@ -349,7 +349,7 @@ pub(crate) fn key_is_scalar_vec(key: &str) -> bool {
 /// for the duration of one internal call.
 pub(crate) fn key_is_fixed_borrow(actual: &str, expected: &str) -> bool {
     let (a, e) = (GType::from_key(actual), GType::from_key(expected));
-    e.is_array() && e.args.is_empty() && a.fixed_shape().is_some_and(|(el, _)| Some(el.clone()) == e.array_elem())
+    e.is_array() && (e.args.is_empty() || e.array_elem() == Some(GType::f64())) && a.fixed_shape().is_some_and(|(el, _)| Some(el.clone()) == e.array_elem())
 }
 
 pub(crate) fn key_is_vec_slice_arg(actual: &str, expected: &str) -> bool {
