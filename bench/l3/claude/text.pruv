@@ -131,17 +131,7 @@ pub fn same(a: str, b: str) -> bool
 fn eq_at(s: str, at: i64, lit: str) -> bool
   requires 0 <= at && at <= len(s) && len(lit) <= len(s) - at
 {
-  let mut k: i64 = 0;
-  while k < len(lit)
-    invariant 0 <= k && k <= len(lit)
-    decreases len(lit) - k
-  {
-    let x: i64 = s[at + k];
-    let y: i64 = lit[k];
-    if x != y { return false; }
-    k = k + 1;
-  }
-  return true;
+  return eq_range(s, at, lit, 0, len(lit));
 }
 
 // One `chars()` step at boundary i: the end of that character and whether it is ECMAScript whitespace. Each
@@ -291,16 +281,33 @@ fn ws_at(head: [u8], p: i64) -> i64
   if p >= len(head) { return 0; }
   let b: i64 = head[p];
   if (9 <= b && b <= 13) || b == 32 { return 1; }
-  if p + 1 >= len(head) { return 0; }
-  let c: i64 = head[p + 1];
-  if b == 194 && c == 160 { return 2; }
-  if p + 2 >= len(head) { return 0; }
-  let d: i64 = head[p + 2];
-  if b == 225 && c == 154 && d == 128 { return 3; }
-  if b == 226 && c == 128 && ((128 <= d && d <= 138) || d == 168 || d == 169 || d == 175) { return 3; }
-  if b == 226 && c == 129 && d == 159 { return 3; }
-  if b == 227 && c == 128 && d == 128 { return 3; }
-  if b == 239 && c == 187 && d == 191 { return 3; }
+  if b == 194 {
+    if len(head) - p >= 2 && head[p + 1] == 160 { return 2; }
+    return 0;
+  }
+  if b == 225 {
+    if len(head) - p < 3 { return 0; }
+    if head[p + 1] == 154 && head[p + 2] == 128 { return 3; }
+    return 0;
+  }
+  if b == 226 {
+    if len(head) - p < 3 { return 0; }
+    let c: i64 = head[p + 1];
+    let d: i64 = head[p + 2];
+    if c == 128 && ((128 <= d && d <= 138) || d == 168 || d == 169 || d == 175) { return 3; }
+    if c == 129 && d == 159 { return 3; }
+    return 0;
+  }
+  if b == 227 {
+    if len(head) - p < 3 { return 0; }
+    if head[p + 1] == 128 && head[p + 2] == 128 { return 3; }
+    return 0;
+  }
+  if b == 239 {
+    if len(head) - p < 3 { return 0; }
+    if head[p + 1] == 187 && head[p + 2] == 191 { return 3; }
+    return 0;
+  }
   return 0;
 }
 
@@ -369,17 +376,16 @@ fn colon_value(head: [u8], e: i64) -> i64
   return skip_ws(head, a + 1);
 }
 
-// "key"\s*:\s*value at p (value quoted or bare); end of the match or -1.
-fn kv(head: [u8], p: i64, key: str, val: str, quote_val: bool) -> i64
+// "key"\s*:\s*value at p (value quoted or bare).
+fn kv(head: [u8], p: i64, key: str, val: str, quote_val: bool) -> bool
   requires 0 <= p
-  ensures result == -1 || (p <= result && result <= len(head))
 {
   let e: i64 = quoted_end(head, p, key);
-  if e < 0 { return -1; }
+  if e < 0 { return false; }
   let v: i64 = colon_value(head, e);
-  if v < 0 { return -1; }
-  if quote_val { return quoted_end(head, v, val); }
-  return lit_end(head, v, val);
+  if v < 0 { return false; }
+  if quote_val { return quoted_end(head, v, val) >= 0; }
+  return lit_end(head, v, val) >= 0;
 }
 
 // [^{}]* from r, then "type"\s*:\s*"tool_result": a brace ends the search.
@@ -394,7 +400,7 @@ fn tool_result_after(head: [u8], r: i64) -> bool ! alloc
     let c: i64 = head[t];
     if c == 123 || c == 125 { return false; }
     if c == 34 {
-      if kv(head, t, "type", "tool_result", true) >= 0 { return true; }
+      if kv(head, t, "type", "tool_result", true) { return true; }
     }
     t = t + 1;
   }
@@ -432,9 +438,9 @@ pub fn dropped_user(head: [u8]) -> bool ! alloc
   {
     let c: i64 = head[p];
     if c == 34 {
-      if kv(head, p, "type", "user", true) >= 0 { user = true; }
-      if kv(head, p, "isMeta", "true", false) >= 0 { return false; }
-      if kv(head, p, "isSidechain", "true", false) >= 0 { return false; }
+      if kv(head, p, "type", "user", true) { user = true; }
+      if kv(head, p, "isMeta", "true", false) { return false; }
+      if kv(head, p, "isSidechain", "true", false) { return false; }
       if content_hit(head, p) { return false; }
     }
     p = p + 1;

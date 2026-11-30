@@ -37,9 +37,7 @@ pub fn integer_time(v: i64) -> i64
 fn leap(y: i64) -> bool
   requires 0 <= y
 {
-  if y % 400 == 0 { return true; }
-  if y % 100 == 0 { return false; }
-  return y % 4 == 0;
+  return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
 }
 
 fn month_days(y: i64, m: i64) -> i64
@@ -70,12 +68,16 @@ pub fn canonical_at(b: [u8], p: i64) -> bool
     decreases 24 - i
   {
     let c: i64 = b[p + i];
-    let mut ok: bool = 48 <= c && c <= 57;
-    if i == 4 || i == 7 { ok = c == 45; }
-    if i == 10 { ok = c == 84; }
-    if i == 13 || i == 16 { ok = c == 58; }
-    if i == 19 { ok = c == 46; }
-    if i == 23 { ok = c == 90; }
+    let ok: bool = match i {
+      4 => c == 45,
+      7 => c == 45,
+      10 => c == 84,
+      13 => c == 58,
+      16 => c == 58,
+      19 => c == 46,
+      23 => c == 90,
+      _ => 48 <= c && c <= 57,
+    };
     if !ok { return false; }
     i = i + 1;
   }

@@ -204,19 +204,25 @@ across the host boundary on both backends). Rows below list what differs inside 
 | # | Pruv | Hand Rust | Types | Ownership | Loops | Allocations | Id and reason |
 |---|---|---|---|---|---|---|---|
 | T0 | Collector.drafts | VecDeque<Draft> | — | — | — | — | each draft owns its buffers |
-| T1 | new_collector | VecDeque::new | — | — | — | — | allocates no slot slabs |
-| T2 | begin, answer | extend_from_slice | — | — | — | — | append clipped UTF-8 to draft-local buffers |
+| T1 | new_collector | VecDeque::new | begun: i64 (hand: usize) | — | — | — | SD2-2 open; allocates no slot slabs |
+| T2 | begin, answer | extend_from_slice | used: i64 (hand: usize) | — | — | — | SD2-2 open; append clipped UTF-8 to draft-local buffers |
 | T3 | skip_user, tool | collector methods | — | — | — | — | detach or saturate the current tool count |
 | T4 | plan | newest suffix | — | — | — | — | 2 MiB prompt and reply budget |
-| T5 | finish | Vec<Turn> | — | — | — | — | moves retained drafts into Finished.turns |
+| T5 | finish | fn finish(c: Collector) | — | inout (hand: by value) | — | — | SD2-6 open; moves retained drafts into Finished.turns |
 | T6 | draft-local buffers | per-turn allocations | — | — | — | — | Store and compaction removed |
 | T7 | begin, answer | collector methods | — | — | — | — | one implementation for all callers |
 | T8 | clip_len | UTF-8 prefix | — | — | — | — | shared scalar-boundary clipping |
 | T9 | Codex replay | owned drafts | — | — | — | — | no offset-only collector |
 | T10 | finish, packet | finish then serialize | — | — | — | — | wire offsets exist only in serialized rows |
 
-The collector drains through `inout` and returns an owned vector with trim metadata. The compiler rejected
-`finish(take c: Collector)` with `take is only for array, collection or aggregate parameters`.
+**SHAPE-DIFF-4 W-A.** In the shared collector, the hand's `usize` counters require comparisons
+with `i64` lengths in `ok`. Comparing directly gives `type/type_mismatch: expected i64, found usize`.
+Converting the lengths gives `type/pred_signature: pred @turns::ok must expand in a contract: it calls usize`.
+The tool count is already `i64` in both implementations. For the actual collector containing
+`VecDeque<Draft>`, `finish(take c: Collector)` gives
+`type/foreign_move: take is only for array, collection or aggregate parameters`.
+The verified Codex Rust emits `c.begun = (c.begun + 1i64);`,
+`d.used = ((d.used + sep) + (text.len() as i64));` and a mutable collector reference for `finish`.
 Codex emits text newest first and indexes its rows oldest first. The other consumers emit both oldest first.
 
 ## transport (`transport/transport.pruv`)

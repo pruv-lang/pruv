@@ -21,7 +21,7 @@ pub enum Stamp { Missing, Null, Other, Canon(at: i64), Num(value: i64) }
 
 pub struct Entry {
   is_obj: bool,
-  ty: i64,
+  ty: u8,
   synthetic: Kind,
   prompt_index: Kind,
   content_kind: Kind,
@@ -41,7 +41,7 @@ pub fn new_entry() -> Entry ! alloc
 {
   let c: [u8] = alloc(0, 0);
   let t: [u8] = alloc(0, 0);
-  return Entry { is_obj: false, ty: 0, synthetic: Kind::Missing, prompt_index: Kind::Missing, content_kind: Kind::Missing,
+  return Entry { is_obj: false, ty: u8(0), synthetic: Kind::Missing, prompt_index: Kind::Missing, content_kind: Kind::Missing,
     content: move c, scratch: move t, timestamp: Stamp::Missing, created_at: Stamp::Missing, tool_calls: None };
 }
 
@@ -50,7 +50,7 @@ pub fn reset(inout e: Entry) -> () ! alloc
   ensures len(e.content) == 0 && !is_some(e.tool_calls)
 {
   e.is_obj = false;
-  e.ty = 0;
+  e.ty = u8(0);
   e.synthetic = Kind::Missing;
   e.prompt_index = Kind::Missing;
   e.content_kind = Kind::Missing;
@@ -515,18 +515,12 @@ fn part(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
   let mut has: bool = false;
   // hand: `let mut scratch = take(&mut e.scratch)` only to satisfy the borrow checker; disjoint field borrows need no take.
   // As the hand, the scratch is cleared only before a "text" decode (in part_members; row SC closed).
-  let r: Result<(), i64> = part_members(s, inout i, inout e.scratch, inout has);
-  let mut ok: bool = false;
-  match r {
-    Ok(()) => { ok = true; }
-    Err(z) => {}
-  }
-  if ok && has && len(e.scratch) > 0 {
+  part_members(s, inout i, inout e.scratch, inout has)?;
+  if has && len(e.scratch) > 0 {
     if len(e.content) > 0 { arr_append(inout e.content, "\n\n", 0, 2); }
     arr_append(inout e.content, e.scratch, 0, len(e.scratch));
   }
-  if ok { return Ok::<(), i64>(()); }
-  return Err::<(), i64>(1);
+  return Ok::<(), i64>(());
 }
 
 // hand P::content
@@ -611,12 +605,12 @@ fn fields(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
     if raw_is(s, k, "type") {
       if i < len(s) && s[i] == 34 {
         let r: Raw = skip_string(s, inout i)?;
-        if raw_is(s, r, "user") { e.ty = 1; }
-        else if raw_is(s, r, "assistant") { e.ty = 2; }
-        else { e.ty = 0; }
+        if raw_is(s, r, "user") { e.ty = u8(1); }
+        else if raw_is(s, r, "assistant") { e.ty = u8(2); }
+        else { e.ty = u8(0); }
       } else {
         let v: Kind = skip_value(s, inout i, 1)?;
-        e.ty = 0;
+        e.ty = u8(0);
       }
     } else if raw_is(s, k, "synthetic_reason") {
       let v: Kind = skip_value(s, inout i, 1)?;
