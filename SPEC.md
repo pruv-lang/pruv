@@ -3801,6 +3801,18 @@ enum or collection target prints the equivalent full `match`. Slice patterns low
 over the target (R-6u-4) and `while let` lowers to a loop whose head is a full `match` that breaks on the other
 variants (R-6u-5).
 
+- R-6t-4a **`copy_range` into a fixed array place (SD-LANG 4, 2026-11-30).** The destination of
+  `copy_range(inout d, i, src, j, n)` may be a mutable `[T; N]` place (a `let mut` local, an `inout` parameter or a
+  field of one) with `T` `i64`, `u8` or `u16`; the source is a `[T]` view (a string literal for `u8`) or the same
+  place (a `copy_within` shape). The obligations are those of a `[T]` destination with `len(d) == N`:
+  `i, j, n >= 0`, `i + n <= N`, `j + n <= len(src)`; afterwards `d[p]` is `src[j + p - i]` inside the range and
+  unchanged outside, and the length stays `N`. Rust copies into the array slice (`copy_from_slice` /
+  `copy_within`); LLVM passes the place address and the constant `N` to the same memcpy / memmove path, with the
+  same runtime checks under `--no-verify`. Unchanged: a `[bool; N]` destination, `copy_within` / `arr_push` /
+  `arr_sort` on a fixed place and a source of another element type stay `type/type_mismatch`; an immutable fixed
+  local stays `type/inout_argument`; lending a fixed place as a mutable `[T]` parameter and binding a fixed result
+  as a `[T]` local stay as they are (SD-LANG-1). Tests: [accept](tests/spec/r6t_4a_copy_range_fixed.pruv),
+  [runtime](tests/runtime/sdlang_4_copy_range_fixed.pruv), must_reject `sdlang_4_*`.
 - R-6t-5 **Function length parameters and fixed arrays of string literals.** A function may declare
   `const N: i64` in its generic parameter list, alongside ordinary type parameters. Structs and enums
   cannot declare const parameters. In an array type `[T; N]` or repeat literal `[x; N]`, a length

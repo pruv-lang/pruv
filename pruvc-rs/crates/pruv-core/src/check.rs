@@ -8932,6 +8932,7 @@ impl Checker {
         let name: String;
         let path: Vec<String>;
         let dty: GType;
+        let fixed_buf: Option<GType>;
         {
             let arg: &mut InoutArg = match &mut e.args[0] {
                 Expr::InoutArg(a) => a,
@@ -8988,7 +8989,13 @@ impl Checker {
                 ));
             }
             dty = if path.is_empty() { v.ty } else { self.expr(&mut arg.expr, scope, c)? };
+            // SD-LANG 4 (R-6t-4a): copy_range writes into a fixed `[T; N]` place like into a `[T]` buffer
+            fixed_buf = if builtin == "copy_range" {
+                dty.fixed_parts().and_then(|(el, _)| GType::array_of(el)).filter(is_concrete_int_buffer)
+            } else { None };
             self.check_inout_view(arg)?;
+            let place = dty.clone();
+            let dty = fixed_buf.clone().unwrap_or_else(|| dty.clone());
             if sort && !is_concrete_int_buffer(&dty) {
                 return Err(sort_elem_err(aline, acol, builtin, &dty));
             }
@@ -9015,9 +9022,11 @@ impl Checker {
                 // after the type and match checks, in the order of check.py
                 self.check_iteration_borrow(aline, acol, &name, &path)?;
             }
-            set_ty(&mut arg.expr, &dty);
-            arg.ty = Some(dty.to_key());
+            set_ty(&mut arg.expr, &place);
+            arg.ty = Some(place.to_key());
         }
+        let place_ty = dty.clone();
+        let dty = fixed_buf.clone().unwrap_or_else(|| place_ty.clone());
         // LB6 SB (R-6g5-1): a str (a literal lent statically) is the byte source of a [u8] copy
         let byte_src = |this: &mut Self, x: &mut Expr| -> Res<GType> {
             if dty == GType::array_u8() {
@@ -9049,7 +9058,10 @@ impl Checker {
                 self.expect(&mut e.args[2], &i64t(), scope, c, None)?;
             } else {
                 let got = byte_src(self, &mut e.args[2])?;
-                if got != dty {
+                // SD-LANG 4: the same fixed place is its own source (a copy_within shape)
+                let same_fixed = fixed_buf.is_some() && got == place_ty
+                    && matches!(&e.args[0], Expr::InoutArg(d) if same_place(&d.expr, &e.args[2]));
+                if got != dty && !same_fixed {
                     return Err(terr(e.args[2].line(), e.args[2].col(), "type_mismatch",
                         format!("expected {}, found {}", tn(&dty), tn(&got)), ""));
                 }

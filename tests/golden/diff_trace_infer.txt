@@ -1919,6 +1919,12 @@ must_reject|tests/must_reject/sdlang_1_inout_same_call.pruv	1 case: obl=0 1	--in
 must_reject|tests/must_reject/sdlang_1_moved.pruv	1 case: obl=0 1	--infer=4813f9f62bc0
 must_reject|tests/must_reject/sdlang_1_requires.pruv	1 case: obl=1 1	--infer=f61bbcf8c6c5
 must_reject|tests/must_reject/sdlang_1_vec_elem_bounds.pruv	1 case: obl=1 1	--infer=7dab176441dc
+must_reject|tests/must_reject/sdlang_4_bool_fixed.pruv	1 case: obl=0 1	--infer=8ac4ffb6ea97
+must_reject|tests/must_reject/sdlang_4_immutable.pruv	1 case: obl=0 1	--infer=ec75344ceacd
+must_reject|tests/must_reject/sdlang_4_past_end.pruv	1 case: obl=5 1	--infer=638b89ca9f5a
+must_reject|tests/must_reject/sdlang_4_within_fixed.pruv	1 case: obl=0 1	--infer=74754cd5b308
+must_reject|tests/must_reject/sdlang_4_wrong_byte.pruv	1 case: obl=8 1	--infer=da93de76a3b9
+must_reject|tests/must_reject/sdlang_4_wrong_elem.pruv	1 case: obl=0 1	--infer=79522a098e30
 must_reject|tests/must_reject/sdlang_5_move_borrowed.pruv	1 case: obl=0 1	--infer=44e768e50e32
 must_reject|tests/must_reject/sdlang_5_no_move.pruv	1 case: obl=0 1	--infer=204723fbf97e
 must_reject|tests/must_reject/sdlang_5_use_after_take.pruv	1 case: obl=0 1	--infer=1edcfb4e0bd7
@@ -2560,6 +2566,7 @@ runtime|tests/runtime/s5_recursive.pruv	1 case: obl=7 1	--infer=08a494a17102
 runtime|tests/runtime/s5_unbounded.pruv	1 case: obl=21 1	--infer=9ef9a71b5c8f
 runtime|tests/runtime/s5_undefined.pruv	1 case: obl=2 1	--infer=5c615c3f2009
 runtime|tests/runtime/sdlang_1_string_str.pruv	1 case: obl=42 1	--infer=01314f816f91
+runtime|tests/runtime/sdlang_4_copy_range_fixed.pruv	1 case: obl=27 1	--infer=11c6682fcb4b
 runtime|tests/runtime/sdlang_5_take_struct.pruv	1 case: obl=21 1	--infer=9d346b5f4e6f
 runtime|tests/runtime/sdlang_6_usize_pred.pruv	1 case: obl=14 1	--infer=0bc20bb18eac
 runtime|tests/runtime/sort_inversion.pruv	1 case: obl=1 1	--infer=20b7093af839

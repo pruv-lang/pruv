@@ -1,0 +1,18 @@
+// SD-LANG 4 runtime: copy_range writes into a fixed `[u8; N]` local and a fixed array record field; the
+// bytes outside the range keep their values and the length stays N
+struct Hdr { tag: [u8; 4], n: i64 }
+
+fn put(inout h: Hdr, s: [u8]) -> i64 requires len(s) >= 2 {
+  copy_range(inout h.tag, 1, s, 0, 2);
+  return 0;
+}
+
+pub fn score(k: i64) -> i64 ! alloc {
+  let mut a: [u8; 8] = [0; 8];
+  let n: i64 = if k == 0 { 4 } else { 3 };
+  copy_range(inout a, 2, "abcdef", 1, n);
+  let mut h: Hdr = Hdr { tag: [1; 4], n: 0 };
+  let _p: i64 = put(inout h, "wxyz");
+  copy_range(inout a, 0, a, 2, 2);
+  return i64(a[0]) * 100000 + i64(a[5]) * 1000 + i64(h.tag[1]) + i64(h.tag[3]) * 10 + len(a);
+}

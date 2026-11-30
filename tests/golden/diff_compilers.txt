@@ -2002,6 +2002,12 @@ must_reject|must_reject/sdlang_1_inout_same_call.pruv	2 cases: exit 2	llvm=85ceb
 must_reject|must_reject/sdlang_1_moved.pruv	2 cases: exit 2	llvm=003c5032db16	rust=003c5032db16
 must_reject|must_reject/sdlang_1_requires.pruv	2 cases: exit 2	llvm=e5909906c045	rust=e5909906c045
 must_reject|must_reject/sdlang_1_vec_elem_bounds.pruv	2 cases: exit 2	llvm=7c783e2eae8d	rust=7c783e2eae8d
+must_reject|must_reject/sdlang_4_bool_fixed.pruv	2 cases: exit 2	llvm=12d2500c8658	rust=12d2500c8658
+must_reject|must_reject/sdlang_4_immutable.pruv	2 cases: exit 2	llvm=1c26656d82c0	rust=1c26656d82c0
+must_reject|must_reject/sdlang_4_past_end.pruv	2 cases: exit 2	llvm=113c3668db7a	rust=113c3668db7a
+must_reject|must_reject/sdlang_4_within_fixed.pruv	2 cases: exit 2	llvm=9b22e4b03fda	rust=9b22e4b03fda
+must_reject|must_reject/sdlang_4_wrong_byte.pruv	2 cases: exit 2	llvm=5a8054d721c1	rust=5a8054d721c1
+must_reject|must_reject/sdlang_4_wrong_elem.pruv	2 cases: exit 2	llvm=1376ebcdf406	rust=1376ebcdf406
 must_reject|must_reject/sdlang_5_move_borrowed.pruv	2 cases: exit 2	llvm=12db3f67337d	rust=12db3f67337d
 must_reject|must_reject/sdlang_5_no_move.pruv	2 cases: exit 2	llvm=ea9f591d4f79	rust=ea9f591d4f79
 must_reject|must_reject/sdlang_5_use_after_take.pruv	2 cases: exit 2	llvm=176955d1aa57	rust=176955d1aa57
@@ -3529,6 +3535,8 @@ runtime|runtime/s5_undefined [--no-verify --trust-callers]	2 cases: exit 2	llvm=
 runtime|runtime/s5_undefined [--no-verify]	2 cases: exit 2	llvm=e8106b4012d1	rust=a503c04d57b9
 runtime|runtime/sdlang_1_string_str [--no-verify]	2 cases: exit 2	llvm=e1aaf963331d	rust=5ac5c6120762
 runtime|runtime/sdlang_1_string_str [default]	2 cases: exit 2	llvm=83c6c1cd46a1	rust=db6cae77b881
+runtime|runtime/sdlang_4_copy_range_fixed [--no-verify]	2 cases: exit 2	llvm=b616bee0fd1e	rust=2b8e884eeffc
+runtime|runtime/sdlang_4_copy_range_fixed [default]	2 cases: exit 2	llvm=b0ac4bd9e2cd	rust=11d4585020f2
 runtime|runtime/sdlang_5_take_struct [--no-verify]	2 cases: exit 2	llvm=f33181f927f2	rust=f94f52a1d468
 runtime|runtime/sdlang_5_take_struct [default]	2 cases: exit 2	llvm=6b6ddfd3b522	rust=7e9045b6c5b2
 runtime|runtime/sdlang_6_usize_pred [--no-verify]	2 cases: exit 2	llvm=de2313501ce3	rust=3db52682f7b4
