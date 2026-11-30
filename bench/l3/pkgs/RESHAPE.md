@@ -1767,17 +1767,17 @@ OpenCode `iso` at `9007199254740992` (Pruv follows policy P4). Both are hand-bas
 
 Counts: 33 rows; `=` 3, `E` 2, `FIX` 19, `GAP` 8, `NEW-GAP` 0, `HOST` 1.
 
-- FIX `parse_tape` failure -> a2_root:12: zero-fills three words then assigns three times; push the three values as hand `extend` does.
+- CLOSED (SHAPE-DIFF-7: push the three failure words together in ABI order). Was: FIX `parse_tape` failure -> a2_root:12: zero-fills three words then assigns three times; push the three values as hand `extend` does.
 - CLOSED (SHAPE-DIFF-6 WA: parse_object_line: one length cap, one UTF-8 validity check, then scan_document). Was: FIX `parse`, `string`, `utf8_width` -> lex:10,73 `validate_utf8/ascii_block`, parse:97: checks the whole input first with a negative success mark where hand checks inside string tokens and only the suffix after a syntax error; place the checks as hand does.
 - FIX `Parser`, `parse` -> parse:657,591 `scan_document/scan_records`: object branch is never taken on the two roots; split the object branch off on the root-only path.
 - FIX `parse` result, `query` -> parse:657,651, json:100: `Fault` -> `Failed(JsonError)` / `Parsed(JsonDocument)` with borrowed source and moved tape (no copy); build the root result directly.
 - CLOSED (hand aligned in f25550d7, see "json roots hand change" below; marked SHAPE-DIFF-6). Was: FIX `string`, `record` -> parse:97,312: value differs: slot 5 of an unescaped string/key is `1` in Pruv, `0` in hand (`""`: `[4,0,2,1,-1,1]` vs `[4,0,2,1,-1,0]`); the A2 oracle needs `1`, so align the hand string record.
 - FIX `record` append / header -> parse:253,378,418: container entry and header update split, record number and base recomputed; pass the base.
 - FIX `container` -> parse:525,487,453 `container/member/child`: hand's loop body split into three functions, `child` reads tape length before/after, unreachable end error on `while pos <= end`; merge, carrying the proof facts along.
-- FIX `status` -> b_root:10 `one`: zero-init one word then overwrite; push one value.
-- FIX `query` -> b_root:185, access:6: four independent op compares plus a negative-result branch where hand uses `chunks_exact(2)` and `match`; make the op choice exclusive.
+- CLOSED (SHAPE-DIFF-7: push the single status word). Was: FIX `status` -> b_root:10 `one`: zero-init one word then overwrite; push one value.
+- CLOSED (SHAPE-DIFF-7: dispatch each complete pair with an integer match and continue immediately on absolute ID). Was: FIX `query` -> b_root:185, access:6: four independent op compares plus a negative-result branch where hand uses `chunks_exact(2)` and `match`; make the op choice exclusive.
 - FIX `Document::record/value/span` -> access:7,15,19, b_root:39: status/start/end passed by value and re-read at `6*id`; reuse the borrowed record and span after the check.
-- FIX `array_at` -> b_root:15: only negatives are rejected first, then children are counted to `stop`, so a large positive miss costs the array length; check slot 5 first.
+- CLOSED (SHAPE-DIFF-7: reject indices outside slot 5 before walking any children). Was: FIX `array_at` -> b_root:15: only negatives are rejected first, then children are counted to `stop`, so a large positive miss costs the array length; check slot 5 first.
 - FIX `query` op 3 -> b_root:126,135 `is_ascii/field`: a non-ASCII key allocates an `i64` per key UTF-8 byte for UTF-16 units, bad id/kind found after; compare streaming.
 - FIX `query` ASCII key compare -> jstr:141 `ascii_equal`: falls back to a unit compare from the start on length mismatch, escape or non-ASCII; branch on borrowed body, length and escape as hand does.
 - FIX `query` modes 0, 2, 3 -> access:15,336, b_root:49: each accessor reads id and kind again; reuse one record across modes.
@@ -1785,7 +1785,7 @@ Counts: 33 rows; `=` 3, `E` 2, `FIX` 19, `GAP` 8, `NEW-GAP` 0, `HOST` 1.
 - FIX `utf8_segments`, `query` mode 6 -> access:372, jstr:312,285,232,180: both paths go through `String` then widen into the final array; write the final output directly.
 - FIX `query` mode 6 -> jstr:312,332, b_root:215: `from_utf8(&bytes).is_ok()` then `String::from_utf8(bytes)` (two checks) plus a 48 MiB cap; consume the bytes directly.
 - FIX `raw_output`, `query` mode 4 -> access:340, b_root:224: allocates output before the kind check and keeps reading after the result is known non-integer; move the kind check first and stop early.
-- FIX `raw_output` -> b_root:228-240: zero-fills the whole output then writes by index where hand reserves and `extend`s; reserve and push.
+- CLOSED (SHAPE-DIFF-7: check number status before reserving, then push the optional four-word header and the span bytes). Was: FIX `raw_output` -> b_root:228-240: zero-fills the whole output then writes by index where hand reserves and `extend`s; reserve and push.
 
 ### framing
 
@@ -1815,7 +1815,7 @@ Counts: 22 rows; `=` 1, `E` 3, `FIX` 15, `GAP` 1, `NEW-GAP` 2, `HOST` 0.
 - CLOSED (SHAPE-DIFF-3 W4, see "time and framing (W4)" below; marked SHAPE-DIFF-6). Was: FIX `canon`, `canonical_iso` -> time:72,128,61,117: reads 7 separators then all 17 digits before checking, `str` and byte-offset bodies duplicated; one byte view with position-order checks.
 - CLOSED (SHAPE-DIFF-3 W4, see "time and framing (W4)" below; marked SHAPE-DIFF-6). Was: FIX `is_leap`, `mdays` -> time:40,48: `%400`, `%100`, `%4` order where hand starts with `%4`; match hand.
 - CLOSED (SHAPE-DIFF-3 W4, see "time and framing (W4)" below; marked SHAPE-DIFF-6). Was: FIX `iso_of_int`, `from_integer` -> time:24,290,19: returns `i64::MAX` as a sentinel and callers branch again; use `Option<i64>` or branch at the call.
-- NEW-GAP `civil` -> time:176: generated `pruv_div` needs a non-negative dividend; hand uses Euclidean div/rem on negatives; Pruv adds five 400-year cycles and subtracts 2000 years.
+- CLOSED (SHAPE-DIFF-7: `civil` uses `div_euclid`/`rem_euclid` (SD-LANG-1 R-6p-5c) on days and eras as the hand; no cycle shift; tests in NOTES). Was: NEW-GAP `civil` -> time:176: generated `pruv_div` needs a non-negative dividend; hand uses Euclidean div/rem on negatives; Pruv adds five 400-year cycles and subtracts 2000 years.
 - OPEN (SHAPE-DIFF-3 W4, gaps_new 11: `type/fixed_array_operation`; marked SHAPE-DIFF-6). Was: FIX Qwen `format_iso`, `put_digits` -> time:201: zero-filled `Vec<u8>` 24 bytes with 24 single writes where hand uses a stack template and a reverse digit loop; `claude/time.pruv:109,129` already has the template form.
 - NEW-GAP OpenCode `format_iso`, `format_ext` -> time:201, opencode/rows:133: hand uses width/zero-pad `format!`; Pruv indexes 24 bytes or pushes 27 from `+`.
 - CLOSED (SHAPE-DIFF-3 W4, see "time and framing (W4)" below; marked SHAPE-DIFF-6). Was: FIX format success path -> time:216,299, rows:147: re-checks fields, returns an empty vec, `from_integer` maps length != 24 to defect; use a formatter that guarantees the length.
@@ -1846,7 +1846,7 @@ Each rs backend passed the same fixture counts: JSON A0–A5 37/351/114/454/6344
 | `canon` / `canonical_iso` | Closed. `str_bytes` lends the bytes to one function; Rust returns false at the first differing byte in a positional loop. |
 | `is_leap` / `mdays` | Closed. Short-circuit remainders by 4, 100, 400. |
 | `iso_of_int` / `from_integer` | Closed. Qwen and OpenCode match `Option<i64>`; Grok keeps the public `integer_time` interface. |
-| `civil` | Excluded. The Euclidean div/rem difference on negatives stays. |
+| `civil` | Closed (SHAPE-DIFF-7). Euclidean div/rem as the hand (SD-LANG-1 `div_euclid`/`rem_euclid`). |
 | Qwen `format_iso` / `put_digits` | Open. A fixed-array return compiles, but the shared function's Grok caller takes a Vec: `type/fixed_array_operation` "a fixed-length array [u8; 24] is lent as [u8] only as a read argument of a Pruv function call". |
 | OpenCode `format_iso` / `format_ext` | Excluded. Width `format!` difference stays (gap row 5). |
 | format success path | Closed. The `civil` result range is proved; plain and extended formats return 24 and 27 bytes and the re-check in `from_integer` is gone. |
