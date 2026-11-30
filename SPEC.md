@@ -4406,8 +4406,9 @@ back end only (R-6z1-5).
 - R-6z1-3 **Arithmetic.** `+ - * /` on two `f64` round to nearest even and carry no obligation (an overflow gives
   infinity, `0.0 / 0.0` gives NaN, also in a contract). `%` on `f64` is `type/type_mismatch`. Arithmetic with a constant operand proves
   as usual. A contract whose proof needs arithmetic of two non-constant `f64` operands may exhaust the solver budget
-  (rlimit 20M); the failure is `verify/verify_unknown` with the hint that this needs P18b; it is never retried with
-  a larger budget and never weakened to a real-number model.
+  (rlimit 20M) unless the P18b facts of R-6z1-9 prove it; the failure is `verify/verify_unknown` with the hint that
+  such a contract is proved from P18b facts only (operand ranges, a clamp or an `f64_is_finite` branch); it is never
+  retried with a larger budget and never weakened to a real-number model.
   Tests: [constant coefficients](tests/spec/r6z1_coeff.pruv), [P18b boundary](tests/spec/r6z1_p18b.pruv),
   [`%`](tests/spec/r6z1_rem.pruv), [division by zero in a contract](tests/spec/r6z1_contract_div.pruv).
 - R-6z1-4 **Casts.** `f64(i)` with `i: i64` is the nearest `f64` (Rust `i as f64`); other integer widths go through
@@ -4420,7 +4421,7 @@ back end only (R-6z1-5).
   [2^63](tests/spec/r6z1_cast_top.pruv), [in a contract](tests/spec/r6z1_cast_contract.pruv),
   [narrow target](tests/spec/r6z1_cast_narrow.pruv), [NaN operand](tests/spec/r6z1_cast_nan_direct.pruv),
   [wide operand in a contract](tests/spec/r6z1_cast_wide.pruv). The round trip `i64(f64(m))` with `m` an `i64`
-  variable or literal is `m` whenever `-2^53 <= m <= 2^53` (every such integer is an `f64`), and inside that range
+  variable or literal (any `i64` expression, R-6z1-10) is `m` whenever `-2^53 <= m <= 2^53` (every such integer is an `f64`), and inside that range
   the `cast_range` obligation is discharged; outside it the ordinary `cast_range` obligation must still hold (so
   `i64(f64(m))` with `m` near `2^63` is `verify/cast_range`) and the value is the rounded one (`2^53 + 1` gives `2^53`).
   Tests: [round trip](tests/spec/r6z1_round.pruv), [2^53 + 1](tests/spec/r6z1_round_over.pruv),
@@ -4497,6 +4498,27 @@ back end only (R-6z1-5).
   [`string_push_f64` length requirement](tests/spec/r6z1_text_requires.pruv). The value in `Some` and the digits
   written stay unspecified in the proof (the program still uses Rust `parse` and `Display`): a sound digit-text model measured past rlimit 20M (docs/RUST_PARITY_SPEC.md section 16.9).
   Must-reject copies of the reject tests are in tests/must_reject/r6z1_*.
+- R-6z1-9 **Range facts (P18b).** Each `+ - * /` of two non-constant `f64` operands, each midpoint
+  `(a + b) / 2.0` or `0.5 * (a + b)` (either side) of such a sum, and each `f64(i)` of a non-literal `i` adds facts that
+  hold for every IEEE input (NaN, both infinities, both zeros, subnormals, ties to even): NaN propagates; finite
+  operands (and a divisor that is not a zero) give no NaN; finite operands of magnitude at most 2^1022 (`+ -`) or
+  2^511 (`*`) give a finite result; a non-NaN `a + b` is on the side of `a` given by the sign of `b`, likewise
+  `a - b`, and `a >= b` gives `a - b >= 0.0`; non-NaN products of non-negative operands and quotients of a
+  non-negative by a positive operand are non-negative; `0.0 <= x <= 1.0` and `y >= 0.0` give `x * y <= y`; two terms of
+  the same operator over a shared operand term keep the order of the other operands (`*` needs the shared operand
+  `>= 0.0`, `/` a divisor `> 0.0`, and `c - a` reverses it); the midpoint of finite `a`, `b` with a finite sum lies
+  between them; `f64(i)` of an i64 is finite, keeps the sign of `i` and the order of two casts. A premise is read
+  from the path condition (requires, branches, invariants, clamps); without it there is no fact. The proof first tries
+  the obligation over these facts with each term abstracted (rlimit 4M); otherwise the R-6z1-3 query runs unchanged.
+  At most 64 pairwise facts per function. The lerp upper bound `a + t * (b - a) <= b` is false
+  (`t = 1.0`, `a = 1.0436096431476471e-14`, `b = 3.2483178991742583`); only the lower bound follows. Design:
+  docs/RUST_PARITY_SPEC.md section 18. Tests: [order and range](tests/spec/r6z1_facts.pruv),
+  [midpoint](tests/spec/r6z1_mid.pruv), [lerp](tests/spec/r6z1_lerp.pruv),
+  [midpoint without a finite sum](tests/spec/r6z1_mid_range.pruv), [lerp upper bound](tests/spec/r6z1_lerp_hi.pruv),
+  [divisor `>= 0.0`](tests/spec/r6z1_div_zero.pruv).
+- R-6z1-10 **Round trip of an expression (P18b).** `i64(f64(e))` for any `i64` expression `e`, directly or through
+  an `f64` value bound to the cast, is `e` whenever `-2^53 <= e <= 2^53` (with the R-6z1-4 rules outside); `e` is
+  evaluated once. Tests: [round trip](tests/spec/r6z1_round_expr.pruv), [2^53 + 1](tests/spec/r6z1_round_expr_over.pruv).
 
 ## 6z2. Search and sort (P19)
 

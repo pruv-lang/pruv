@@ -1,0 +1,7 @@
+// P18b: without a finite a + b the midpoint is no fact: a = b = -1.4222425261293931e308 gives a + b = -inf
+fn mid(a: f64, b: f64) -> f64
+  requires f64_is_finite(a) && f64_is_finite(b) && a <= b
+  ensures a <= result && result <= b
+{
+  return (a + b) / 2.0;
+}

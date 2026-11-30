@@ -79,7 +79,8 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P18a-1 | f64 on LLVM | `double` lowering with plain IEEE ops, `fcmp`, `select`, `fptosi`/`sitofp` (15.7); today `codegen/unsupported_type` | llvm_pending | medium |
 | P18a-2 | f64, remaining forms | done (R-6z1-4 round trip, R-6z1-6..8, section 16): f64 in fields, enums, `Option`, tuples, `Vec`, user generic types, type arguments; `==` on a type holding f64 is `type/eq_type`, f64 keys `type/f64_key`; f64 in trusted, foreign and host-entry signatures and host records; `str_parse_f64`, `string_push_f64`; `i64(f64(m)) == m` for an i64 variable or literal with `\|m\| <= 2^53`; Pruv form of req `turns_of` tools decision (G6, 16.6). Rust back end only. Leftovers done in P18a-3 (16.8, 16.9) | P18a, P12, P17 | medium |
 | P18a-3 | f64, P18a-2 leftovers | done (R-6z1-6, R-6z1-7, 16.9): `Option<f64>` fields of trusted host records (R-6d-4); `[f64]` and `[f64; N]` arrays (read, index, `len`, `for`, P15 iterators, `inout` element write; proof `Elem::Abs` over FP64; `arr_sort`/`arr_binary_search`/`sorted` stay `type/sort_elem`, whole-array `==` `type/eq_type` for `[f64]` and `type/fixed_array_operation` for `[f64; N]`); `map_updated` on a value holding f64 is `type/eq_type`; audit-leftover tests. Parse value and Display digits stay unspecified (measured cost, 16.9). Rust back end only. Left as P18a-4: see 16.10 | P18a-2 | medium |
-| P18b | f64 range contracts | contracts over variable-by-variable arithmetic (lerp, midpoint, `a<=b => a+c<=b+c`) and mixed Int/FP invariants (sums, round trips); needs a redesign: sound interval facts from rounding monotonicity generated before the query; spike shows plain FP queries exceed rlimit 20M and 60s | P18a | high |
+| P18b | f64 range contracts | done (2026-11-30, Rust back end, SPEC R-6z1-9, R-6z1-10, design section 18): front-end facts from rounding monotonicity (NaN propagation, finite results for bounded operands, order and sign of `+ - * /`, pairwise monotone facts over a shared operand, midpoint, `f64(i)` finite/sign/order) checked in an abstract attempt (rlimit 4M) before the unchanged exact query; lerp lower bound proved, upper bound false (counterexample); `i64(f64(e))` round trip for any i64 expression. Left in P18b-1 (18.10) | P18a | high |
+| P18b-1 | f64, P18b leftovers | f64 sums of i64 values in a loop (exact-integer FP domain); see 18.10 | P18b | medium |
 | P19 | Search and sort | `lower_bound`/`binary_search` with a sorted precondition; sort proven sorted and a permutation (one algorithm and type first, then `Ord` generic). Done (2026-11-30, Rust back end, SPEC R-6z2-1..3, design section 17): contract-only `sorted(a)` on `[i64]`/`[u8]`/`[u16]`; `arr_binary_search(a, x) -> Result<i64, i64>` with `sorted(a)` at the call, Ok/Err facts, Rust `binary_search`; `arr_sort(inout a)` proven sorted and a permutation (inverse index witnesses), Rust `sort_unstable`; f64 elements `type/sort_elem`; remaining in P19-1 and P19-2 | G8, std | high |
 | P19-1 | Search and sort on LLVM | LLVM lowering of `sorted` (runtime check), `arr_binary_search` and `arr_sort`; today `codegen/unsupported_type` (R-6z2-3) | P19, llvm_pending | medium |
 | P19-2 | Search and sort, remaining forms | `partition_point` with a predicate closure; `sort_by_key`/`sort_by` with a P13 closure (key and comparator typing, wrong-typed closure reject); `dedup`; `Vec<T>` and the other integer widths; an `Ord` generic form; a user-visible permutation predicate (design 17.5); audit follow-ups: tests for `[u16]` values above 255 in search and sort, duplicate counts after a sort, `sorted(old(a))`, `arr_sort` on a struct field and as a subexpression, and the unreached narrowed-layout branch of the search codegen (storage pins these arrays to i64) | P19, P13 | medium |
@@ -776,7 +777,8 @@ values). `%` on `f64` and any mix of `f64` with an integer or `bool` operand are
 constant-coefficient form (`x * 0.5`, `v * 0.9 + 0.05`) proves cheaply (spike 80-220 ms). Variable-by-variable
 arithmetic compiles and is modelled exactly, but a contract about its result (lerp, midpoint, monotonicity) is P18b:
 z3 returns unknown within rlimit 20M and the compiler reports `verify/verify_unknown` with the hint "a contract over f64
-arithmetic of two variables needs P18b: clamp the result or branch on f64_is_finite". The result is never modelled
+arithmetic of two variables needs P18b: clamp the result or branch on f64_is_finite" (P18b: the facts of section 18
+prove the forms listed there; the hint now reads as in 18.7). The result is never modelled
 as a real and never assumed non-NaN.
 
 ### 15.5 Casts
@@ -923,7 +925,7 @@ An `Option<f64>` field of a trusted host record stays the P12 optional-field row
 
 - `Option<f64>` fields of trusted host records (with the P12 optional-field row) and applying 16.6 to the bench port.
 - Proof of the parsed value (decimal rounding) and of the Display digits; `inf`/`NaN`/exponent texts in the parse model.
-- Round trips through expressions other than a variable or literal (needs P18b interval facts).
+- Round trips through expressions other than a variable or literal (done in P18b, R-6z1-10).
 - `[f64]` arrays and fixed arrays of f64 (done in P18a-3, 16.9).
 - Audit leftovers (optional findings, not required): a `Result<f64>` NaN case in r6z1_compound; a test for
   `i64(f64(m))` near `2^63` (`verify/cast_range`); tests for the `str_parse_f64` Some/None tags and its
@@ -999,7 +1001,8 @@ struct and `!=` on `Option` (r6z1_eq_tuple, _enum, _result, _nested, r6z1_ne_opt
 - The req port edit of 16.6 with `imported_tools: Option<f64>` decided in Pruv: needs bench/l3/req/port/scenario.rs
   (lines 191, 212) and its fixture facts to change with port.pruv/host.rs, outside this bundle's paths.
 - `Option` payloads other than `f64` in host records (with a P12 optional-field row).
-- Parse value and Display digits (16.9 measured cost); round trips through other expressions (P18b).
+- Parse value and Display digits (16.9 measured cost, unspecified, 18.6); round trips through other expressions are
+  done in P18b (R-6z1-10).
 
 ## 17. P19 search and sort (design, 2026-11-30)
 
@@ -1110,7 +1113,7 @@ Notation: `fin(x)` = not NaN and not infinite, `nn(x)` = not NaN, `<=`/`>=` are 
 | div_sign | `x >= 0`, `y > 0`, `nn(v)` | `v >= 0` | z3 Float64 unsat 0.8 s |
 | mono | two terms `v1 = fl(a op c)`, `v2 = fl(b op c)` with the same `c` term (or same left term `c` for `c - a`): `a <= b`, `nn(v1)`, `nn(v2)`; for `*` also `c >= 0`, for `/` `c > 0` (strict: `c = -0.0` reverses the order, z3 FP(3,4) cex `a = -inf`, `b = 0.1875`, `c = -0.0`) | `v1 <= v2` (`c - a` gives `v1 >= v2`); `+`, `*` also match the swapped operand | z3 FP(3,4)/(4,6) unsat, FP(5,11) unsat for + and -, `*`/`/` 120 s unknown at FP(5,11) |
 | midpoint | `m = fl(fl(a + b) / 2.0)` or `* 0.5`: `fin(a)`, `fin(b)`, `fin(a + b)` | `a <= b` gives `a <= m <= b`, `b <= a` gives `b <= m <= a` | z3 Float64 unsat 41.9 s |
-| cast | `f64(i)`, `i` in i64 range | `fin(v)`, `i >= 0` gives `v >= 0`, `i <= 0` gives `v <= 0`; two casts with both `i`, `j` in i64 range and `i <= j` give `v_i <= v_j` | z3 Float64 unsat (fin, sign); monotone: Float64 60 s unknown, sbv8/16/24/32 into FP(3,4)/(4,6)/(5,11)/(8,24) unsat |
+| cast | `f64(i)`, `i` in i64 range | `fin(v)`, `-2^63 <= v <= 2^63`, `i >= 0` gives `v >= 0`, `i <= 0` gives `v <= 0`; two casts with both `i`, `j` in i64 range and `i <= j` give `v_i <= v_j` | z3 Float64 unsat (fin, range, sign); monotone: Float64 60 s unknown, sbv8/16/24/32 into FP(3,4)/(4,6)/(5,11)/(8,24) unsat |
 
 The order and monotone rules are rounding monotonicity (`x <= y` in the reals gives `fl(x) <= fl(y)`, and `fl(z) = z`
 for a float `z`): the real result is on the claimed side of a float, so its rounding is too. Where z3 cannot finish on
@@ -1188,4 +1191,27 @@ Rejected:
   operands per function; the cap only drops facts (sound) and a back-trace pass is new machinery with no measured need.
 - Skipping the abstract attempt for obligations independent of the registered terms: values bound by `let` are the
   terms themselves, so a syntactic independence test misses most uses; the cost is measured instead (18.9).
+
+### 18.9 Measured (pruvc wall time, 2026-11-30, release build)
+
+| Form | Test | Before (P18a) | After (P18b) |
+|---|---|---|---|
+| mono `+ - * /`, range, sign, field branch | r6z1_facts | unknown, 15.9 s | proved, 0.06-0.09 s |
+| midpoint `/ 2.0`, `0.5 *`, bisection loop | r6z1_mid | unknown, 14.0 s | proved, 0.43 s |
+| lerp lower bound + clamp | r6z1_lerp | unknown, 3.0 s | proved, 0.19 s |
+| round trip of an expression, cast order | r6z1_round_expr | unknown, 11.3 s | proved, 0.05 s |
+| lerp upper bound (false) | r6z1_lerp_hi | verify_unknown, 1.1 s | verify_unknown, 2.4-2.7 s |
+| midpoint without finite sum (false) | r6z1_mid_range | - | `verify/ensures` with counterexample, 0.12 s |
+| `/` with divisor `>= 0.0` (false) | r6z1_div_zero | - | verify_unknown, 6.9 s |
+| 2^53 + 1 round trip (false) | r6z1_round_expr_over | - | `verify/ensures`, 0.8 s |
+| ratio contract (P18b boundary) | r6z1_p18b | verify_unknown, 5.1 s | verify_unknown, 5.9 s |
+
+The 66 R-6z1 tests that existed before P18b: 9.70 s in total before, 9.65 s after; none slower by more than 20%
+(r6z1_llvm was 0.42 -> 0.57 s until the cast range fact `-2^63 <= v <= 2^63` was added; now 0.04 s). A false
+contract pays the abstract attempt (rlimit 4M) on top of the unchanged exact stages.
+
+### 18.10 Left (P18b-1)
+
+- f64 sums of i64 values in a loop (18.5): needs an exact-integer FP domain fact.
+- Parse value and Display digits stay unspecified (18.6); no row unless a hand use appears.
 

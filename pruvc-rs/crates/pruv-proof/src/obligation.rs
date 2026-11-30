@@ -24,6 +24,10 @@ use std::collections::HashSet;
 use crate::symbolic::{Env, FnVerifier, Pos, State, Val};
 use crate::sys::{Ast, Sat, Solver, ZModel};
 
+/// P18b (RUST_PARITY 18.1): the `run_attempt` stage of the abstract attempt over registered FP terms and its rlimit.
+const FP_ABSTRACT: u8 = 9;
+const FP_ABSTRACT_RLIMIT: u32 = 4_000_000;
+
 /// verify.py `query_status`: verdict + `reason_unknown` → status for recording.
 pub fn query_status(result: Sat, reason: Option<&str>) -> &'static str {
     match result {
@@ -310,6 +314,11 @@ impl<'a> FnVerifier<'a> {
             self.probe_attempts(&st.pc, g, ob, code, cand.unwrap_or(""), idx);
             return;
         }
+        // P18b (RUST_PARITY 18.1): the abstract attempt over the registered FP terms; only its unsat counts, anything
+        // else runs the exact stages unchanged
+        if !self.fp_terms.is_empty() && self.run_attempt(&st.pc, g, ob, FP_ABSTRACT, idx).1 == Sat::Unsat {
+            return;
+        }
         let mut relaxed: Option<Vec<(String, Json)>> = None;
         let (mut sol, mut r);
         if self.agg_goal(ob, code, st) {
@@ -402,8 +411,8 @@ impl<'a> FnVerifier<'a> {
         } else {
             let mut msg = format!("solver gave up proving {} in {} ({})", what, self.fname, sol.reason_unknown());
             if self.fp_var_arith {
-                // P18a (RUST_PARITY §15.5): the P18b boundary, never a reals model or a silent NaN exclusion
-                msg.push_str("; a contract over f64 arithmetic of two variables needs P18b: clamp the result or branch on f64_is_finite");
+                // P18a (RUST_PARITY §15.5) / P18b (18.7): never a reals model or a silent NaN exclusion
+                msg.push_str("; a contract over f64 arithmetic of two variables is proved from P18b facts only (RUST_PARITY 18): require f64_is_finite and ranges of the operands, clamp the result or branch on f64_is_finite");
             }
             ("verify_unknown".to_string(), msg, None)
         };
@@ -449,6 +458,19 @@ impl<'a> FnVerifier<'a> {
     /// Python's z3.Z3Exception → status "error" branch is not ported: Rust's `Solver::check` does not throw exceptions.
     fn probe_attempts(&mut self, pc: &[Ast], g: &[Ast], ob: &Ast, code: &str, cand: &str, idx: Option<usize>) {
         let mut status = String::new();
+        // P18b: the abstract attempt first (its unsat is a proof), as in `prove_core_cand`
+        if !self.fp_terms.is_empty() {
+            let ok = match self.probe.as_mut() {
+                Some(p) => p.tick(),
+                None => return,
+            };
+            if !ok {
+                return;
+            }
+            if self.run_attempt(pc, g, ob, FP_ABSTRACT, idx).1 == Sat::Unsat {
+                return;
+            }
+        }
         // L-gaps 23: kept in the 0, 1, 2 order of `prove_core_cand` before L-gaps 23. In a search the order is not
         // neutral: a stage that hits the per-query timeout aborts the whole function, and each attempt spends the
         // shared budget (`Probe::tick`), so a lemma stage first could end a search the old order finishes.
@@ -523,15 +545,26 @@ impl<'a> FnVerifier<'a> {
 
     /// `stage`: 0 without lemmas, 1 with the aggregate lemmas, 2 with those and the count range split (verify.py
     /// `run(2)`); the trace records `lemmas` as `stage > 0`, as verify.py `bool(with_lemmas)`.
+    /// `FP_ABSTRACT` (P18b, RUST_PARITY 18.1): no lemmas, the FP facts added, every registered FP term replaced by its
+    /// fresh constant, rlimit at most `FP_ABSTRACT_RLIMIT`.
     fn run_attempt(&mut self, pc: &[Ast], g: &[Ast], ob: &Ast, stage: u8, idx: Option<usize>) -> (Solver, Sat) {
-        let with_lemmas = stage > 0;
+        let abs = stage == FP_ABSTRACT;
+        let with_lemmas = stage > 0 && !abs;
+        let rlimit = if abs { Some(self.qcfg.rlimit.map_or(FP_ABSTRACT_RLIMIT, |r| r.min(FP_ABSTRACT_RLIMIT))) } else { self.qcfg.rlimit };
         let q = &self.qcfg;
-        let mut sol = Solver::with_options(&self.z, q.timeout_ms, q.rlimit, q.seed);
+        let mut sol = Solver::with_options(&self.z, q.timeout_ms, rlimit, q.seed);
+        let (from, to): (Vec<Ast>, Vec<Ast>) = if abs { self.fp_terms.iter().rev().cloned().unzip() } else { (Vec::new(), Vec::new()) };
+        let tr = |a: &Ast| if abs { a.substitute(&from, &to) } else { a.clone() };
         for p in pc {
-            sol.add(p);
+            sol.add(&tr(p));
         }
         for p in g {
-            sol.add(p);
+            sol.add(&tr(p));
+        }
+        if abs {
+            for p in &self.fp_facts {
+                sol.add(&tr(p));
+            }
         }
         if with_lemmas {
             for p in &self.lemmas {
@@ -543,11 +576,11 @@ impl<'a> FnVerifier<'a> {
                 sol.add(p);
             }
         }
-        sol.add(&ob.not());
+        sol.add(&tr(&ob.not()));
         let cache = self.trace.cache.clone();
         let head = if self.trace.record || cache.is_some() {
             let mut head = format!("(set-option :timeout {})\n", q.timeout_ms);
-            if let Some(r) = q.rlimit {
+            if let Some(r) = rlimit {
                 head.push_str(&format!("(set-option :rlimit {})\n", r));
             }
             if let Some(s) = q.seed {
@@ -569,7 +602,7 @@ impl<'a> FnVerifier<'a> {
                     result: Sat::Unsat,
                     status: "proved".to_string(),
                     timeout_ms: q.timeout_ms,
-                    rlimit: q.rlimit,
+                    rlimit,
                     seed: q.seed,
                     reason_unknown: None,
                     cached: true,
@@ -593,7 +626,7 @@ impl<'a> FnVerifier<'a> {
             result,
             status,
             timeout_ms: q.timeout_ms,
-            rlimit: q.rlimit,
+            rlimit,
             seed: q.seed,
             reason_unknown: reason,
             cached: false,

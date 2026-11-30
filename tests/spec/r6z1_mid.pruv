@@ -1,0 +1,34 @@
+// spec: R-6z1-9 accept
+// P18b midpoint: fl(fl(a + b) / 2.0) and fl(0.5 * fl(a + b)) lie between finite a and b when a + b is finite
+fn mid(a: f64, b: f64) -> f64
+  requires f64_is_finite(a) && f64_is_finite(b) && a <= b && f64_is_finite(a + b)
+  ensures a <= result && result <= b
+{
+  return (a + b) / 2.0;
+}
+
+fn mid_half(a: f64, b: f64) -> f64
+  requires f64_is_finite(a) && f64_is_finite(b) && b <= a && f64_is_finite(a + b)
+  ensures b <= result && result <= a
+{
+  return 0.5 * (a + b);
+}
+
+// bisection: the invariant restores the range each iteration
+fn bisect(lo0: f64, hi0: f64, n: i64) -> f64
+  requires -1.0e300 <= lo0 && lo0 <= hi0 && hi0 <= 1.0e300 && 0 <= n && n <= 100
+  ensures lo0 <= result && result <= hi0
+{
+  let mut lo: f64 = lo0;
+  let mut hi: f64 = hi0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && lo0 <= lo && lo <= hi && hi <= hi0
+    decreases n - i
+  {
+    let m: f64 = (lo + hi) / 2.0;
+    if m * m > 2.0 { hi = m; } else { lo = m; }
+    i = i + 1;
+  }
+  return lo;
+}

@@ -1,0 +1,9 @@
+// spec: R-6z1-9 reject
+// P18b: the lerp upper bound is false (t = 1.0, a = 1.0436096431476471e-14, b = 3.2483178991742583 gives
+// 3.2483178991742587 > b); no fact proves it and the exact query gives up
+fn lerp(a: f64, b: f64, t: f64) -> f64
+  requires f64_is_finite(a) && f64_is_finite(b) && a <= b && 0.0 <= t && t <= 1.0 && f64_is_finite(b - a)
+  ensures result <= b
+{
+  return a + t * (b - a);
+}

@@ -1,0 +1,1 @@
+{"stage": "verify", "code": "verify_unknown", "out_contains": ["proved from P18b facts only"]}
