@@ -59,7 +59,8 @@ What went:
 
 ## 2. Differences that remain
 
-- VL (pkgs, open): held turns are the `hs` / `ht` / `hb` flat store, not `Vec<Turn>` of owned strings.
+- VL (SD3-8) **OPEN**. Hand Rust pushes each owned turn into `held.turns` and borrows its fields during output. Both backends accept a `Held.turns: Vec<Turn>` push with owned strings, fixed optional stamps and `usize` counters. Replay still needs a borrow from those strings (row 6). The release compiler reports `type/type_mismatch` — `expected str, found String`. The existing page store and its consumer remain paired.
+- VL stamps (P11, gap 13) **OPEN**. Hand Rust stores `Option<String>` in each timestamp field. The release compiler reports `type/foreign_owned_type` — `String cannot be a type argument`. The record probe used `Option<[u8; 24]>`.
 - TH (open): the hand reads lines on a thread into a `sync_channel`; Pruv runs the `pkgs/transport` event loop with
   explicit `step` / `receive` pumps. The pump loops in `root` (handshake, list pages, turns pages) are written out per
   request where the hand has one `call`; folding them needs a closure or a callback (row TH).
@@ -206,7 +207,7 @@ Counts: 44 rows; `=` 1, `E` 4, `FIX` 8, `GAP` 27, `NEW-GAP` 0, `HOST` 4.
 | 3. `has_phrase` | Closed | `lit_at` emits a single borrowed byte-slice equality at each candidate position. |
 | 4. Array walks (4.3f-E) | Closed | List, content parts, turn items and page admission walk sibling links in their own loops. Rust reads `d.tape[6 * child + 3]` with a proved index. No element-id vector is built. |
 | 5. Reply cost (4.3f-F) | Closed | Rust sums `rbytes + x.len() as i64` for each admitted answer piece. Only admission caps that sum at 32768. The separate folded text still clips on whole scalars. |
-| 6. Prompt/reply replay (4.3f-F) | Open | The hand retains owned strings and the clipped flag. The caller in `root.pruv` retains offsets in `[i64]` and a separate byte arena across pages. Its contract carries neither the offset bounds nor UTF-8 validity. Direct range access in a compiler probe reports `index_oob` — “cannot prove subview range 0 <= lo <= hi <= len(hb) in held_prompt”. Even with proved bounds the borrowed text probe reports `utf8_invalid` — “cannot prove valid UTF-8 bytes in subview of b in held_text”. Replay retains validation and the padded answer call. |
+| 6. Prompt/reply replay (4.3f-F) | OPEN | The hand borrows text from each retained turn. Given a borrowed `turn: Turn`, passing `turn.prompt` to an ordinary Pruv function taking `str` reports `type/type_mismatch` — `expected str, found String`. Passing `subview(turn.prompt, 0, len(turn.prompt))` reports the same error. This blocks the borrowed prompt argument to `turns::begin` and the corresponding reply argument to `turns::answer`. R-6d-3 covers trusted Rust functions. Replay keeps its existing offset and UTF-8 checks. |
 | 7. Kept count (4.3f-F) | Closed on entry | Generated Rust calls `plan(c)` once in `turns::finish`. It consumes that `Plan` for the kept count and byte size, and passes the resulting `Finished` to `packet`. The duplicate planner and `Layout` from the earlier table are gone. |
 | 8. Row hand-off (4.3f-F) | Closed | Replay takes `bad: &mut bool`. Finish moves `let mut rows = col.turns;` and appends each pair of plan offsets with `extend_from_slice`. |
 
