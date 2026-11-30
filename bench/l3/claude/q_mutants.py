@@ -61,10 +61,10 @@ TOOL_HEAD = 'let k: i64 = len(c.drafts) - 1;\n  match vec_at_mut::<Draft>(inout 
 
 MUTANTS = [
  (1, 'entry.pruv', 'invert the exact-true isMeta filter in user_text',
-  'let meta: i64 = is_true(doc, 0, "isMeta");\n  if meta < 0 { return Field::Defect(meta); }\n  if meta == 1 { return Field::Missing; }',
-  'let meta: i64 = is_true(doc, 0, "isMeta");\n  if meta < 0 { return Field::Defect(meta); }\n  if meta == 0 { return Field::Missing; }'),
+  'let meta: i64 = is_true(doc, 0, "isMeta");\n  if meta < 0 { return Content::Defect(meta); }\n  if meta == 1 { return Content::Missing; }',
+  'let meta: i64 = is_true(doc, 0, "isMeta");\n  if meta < 0 { return Content::Defect(meta); }\n  if meta == 0 { return Content::Missing; }'),
  (2, 'entry.pruv', 'remove the any-position tool_result veto (a tool_result block is just ignored)',
-  'Block::Veto => { return Field::Missing; }', 'Block::Veto => {}'),
+  'Block::Veto => { return Content::Missing; }', 'Block::Veto => {}'),
  (3, 'import.pruv', 'allow synthetic non-error replies (drop the isApiErrorMessage requirement)',
   'if api != 1 {', 'if api < 0 {'),
  (4, 'entry.pruv', 'title rank comparison >= changed to > (a tie no longer lets the later one win)',
@@ -82,7 +82,7 @@ MUTANTS = [
  (9, 'turns.pruv', 'remove the "\\n\\n" separator between reply pieces',
   'if len(d.reply) > 0 { sep = 2; }', 'if len(d.reply) > 0 { sep = 0; }'),
  (10, 'turns.pruv', 'use the actual reply length instead of the saturated reply budget',
-  'let room: i64 = 32768 - d.used;', 'let room: i64 = 32768 - len(d.reply);'),
+  'let room: i64 = 32768 - i64(d.used);', 'let room: i64 = 32768 - len(d.reply);'),
  (11, 'turns.pruv', 'block replies (and completedAt) after the prompt was clipped',
   ANSWER_HEAD,
   ANSWER_HEAD.replace('if !c.active {', 'if !c.active || vec_get::<Draft>(c.drafts, len(c.drafts) - 1).clipped {')),
@@ -91,7 +91,7 @@ MUTANTS = [
  (13, 'turns.pruv', 'plan uses >= at the inclusive 2097152 total cap',
   'if total + size > 2097152 {', 'if total + size >= 2097152 {'),
  (14, 'import.pruv', 'omittedBefore from oversize loss (lost_before) instead of cut_before || trimmed',
-  'if cut_before || plan.kept < col.begun { flag = 1; }', 'if col.lost || plan.kept < col.begun { flag = 1; }'),
+  'if cut_before || plan.kept < i64(col.begun) { flag = 1; }', 'if col.lost || plan.kept < i64(col.begun) { flag = 1; }'),
  (15, 'time.pruv', 'seconds/milliseconds threshold 1e11 moved to 1e10',
   'if v < 100000000000 {', 'if v < 10000000000 {'),
  (16, 'boundary.pruv', 'unsafe packet index: tiled reads the completedAt length one record too far',
@@ -104,7 +104,7 @@ MUTANTS = [
  (19, 'entry.pruv', 'parse_line always returns Skip (an accepted line is dropped)',
   'return Line::Object(document);', 'return Line::Skip;'),
  (20, 'pkgs/parse/parse.pruv', 'parse_line skips every line longer than `{}` (a plain user line is dropped)',
-  'if len(input) > 16777216 { return failure(0, 1); }', 'if len(input) > 2 { return failure(0, 1); }'),
+  'if len(input) > 16777216 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }', 'if len(input) > 2 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }'),
 ]
 
 # Notes only; the real outcome is always measured.

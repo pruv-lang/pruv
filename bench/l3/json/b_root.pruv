@@ -36,26 +36,6 @@ fn array_at(doc: crate::json::JsonDocument, id: i64, index: i64) -> i64
   return -1;
 }
 
-fn raw_span(doc: crate::json::JsonDocument, id: i64) -> crate::access::Span
-  requires crate::json::doc_shape(doc)
-  requires crate::json::doc_kinds(doc)
-  requires crate::json::doc_spans(doc)
-  ensures result.status == 0 || result.status == -3
-  ensures result.status == 0 ==> (0 <= result.start && result.start <= result.end && result.end <= len(doc.source) && result.end <= 16777216)
-{
-  if id < 0 || id >= len(doc.tape) / 6 || doc.tape[6 * id] == 7 { return crate::access::Span { status: -3, start: 0, end: 0 }; }
-  return crate::access::Span { status: 0, start: doc.tape[6 * id + 1], end: doc.tape[6 * id + 2] };
-}
-fn array_length(doc: crate::json::JsonDocument, id: i64) -> i64
-  requires crate::json::doc_shape(doc)
-  requires crate::json::doc_kinds(doc)
-  requires crate::json::doc_skips(doc)
-  requires crate::json::doc_array_counts(doc)
-{
-  if id < 0 || id >= len(doc.tape) / 6 || doc.tape[6 * id] == 7 { return -3; }
-  if doc.tape[6 * id] != 5 { return -2; }
-  return doc.tape[6 * id + 5];
-}
 // skip(v) for a node with an opaque index: the caller's v = j + 1 does not match the tape-fact trigger 6 * t + 3,
 // so the fact is instantiated here where v is a parameter. Compiles to one load.
 fn skip_of(doc: crate::json::JsonDocument, v: i64) -> i64
@@ -95,10 +75,65 @@ fn find(doc: crate::json::JsonDocument, id: i64, key: [u16], klen: i64) -> i64
   }
   return found;
 }
-// Member lookup. Proved from flat tape facts: object/value skip bounds (next > v, next <= stop), the key span
-// bounds, the kind range. Kept: "member j is a single-record key, its parent is id" and "a non-key value with parent id
-// follows inside the object" — key/value alternation and parent identity need the nested subtree and count facts (gaps G2, G3).
-fn find_ascii(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
+struct TextUnits { bytes: ref [u8], pos: i64, low: Option<u16> }
+
+fn next_text_unit(inout cur: TextUnits) -> Option<u16>
+  requires 0 <= cur.pos && cur.pos <= len(cur.bytes) && len(cur.bytes) <= 16777216
+  ensures 0 <= cur.pos && cur.pos <= len(cur.bytes) && len(cur.bytes) <= 16777216
+{
+  match cur.low {
+    Some(unit) => { cur.low = None::<u16>; return Some::<u16>(unit); }
+    None => {}
+  }
+  if cur.pos == len(cur.bytes) { return None::<u16>; }
+  // A backslash in the search text is a literal, never a JSON escape.
+  if cur.bytes[cur.pos] == 92 { cur.pos = cur.pos + 1; return Some::<u16>(92); }
+  let s: crate::jstr::Step = crate::jstr::step(cur.bytes, cur.pos, len(cur.bytes));
+  cur.pos = s.next;
+  if s.value <= 65535 { return Some::<u16>(u16(s.value)); }
+  let v: i64 = s.value - 65536;
+  cur.low = Some::<u16>(u16(56320 + v % 1024));
+  return Some::<u16>(u16(55296 + v / 1024));
+}
+
+fn unit_matches(inout cur: TextUnits, want: i64) -> bool
+  requires 0 <= cur.pos && cur.pos <= len(cur.bytes) && len(cur.bytes) <= 16777216
+  ensures 0 <= cur.pos && cur.pos <= len(cur.bytes) && len(cur.bytes) <= 16777216
+{
+  match next_text_unit(inout cur) {
+    Some(unit) => { return i64(unit) == want; }
+    None => { return false; }
+  }
+}
+
+fn text_equal(raw: [u8], text: str) -> bool
+  requires len(raw) <= 16777216 && len(text) <= 16777216
+{
+  let mut cur: TextUnits = TextUnits { bytes: str_bytes(text), pos: 0, low: None::<u16> };
+  let mut p: i64 = 1;
+  let stop: i64 = len(raw) - 1;
+  while p < stop
+    invariant 1 <= p && p <= len(raw) + 1
+    invariant 0 <= cur.pos && cur.pos <= len(cur.bytes) && len(cur.bytes) <= 16777216
+    decreases stop - p
+  {
+    let s: crate::jstr::Step = crate::jstr::step(raw, p, stop);
+    let v: i64 = s.value;
+    if v <= 65535 {
+      if !unit_matches(inout cur, v) { return false; }
+    } else {
+      if !unit_matches(inout cur, 55296 + (v - 65536) / 1024) { return false; }
+      if !unit_matches(inout cur, 56320 + (v - 65536) % 1024) { return false; }
+    }
+    p = s.next;
+  }
+  match next_text_unit(inout cur) {
+    Some(unit) => { return false; }
+    None => { return true; }
+  }
+}
+
+fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
   requires crate::json::doc_shape(doc)
   requires crate::json::doc_kinds(doc)
   requires crate::json::doc_spans(doc)
@@ -106,6 +141,7 @@ fn find_ascii(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
   requires crate::json::doc_parents(doc)
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 {
+  if len(key) > 16777216 { return -1; }
   if id < 0 || id >= len(doc.tape) / 6 || doc.tape[6 * id] == 7 { return -3; }
   if doc.tape[6 * id] != 6 { return -2; }
   let stop: i64 = doc.tape[6 * id + 3];
@@ -119,7 +155,10 @@ fn find_ascii(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
     let v: i64 = j + 1; if v >= stop || doc.tape[6 * v] == 7 || doc.tape[6 * v + 4] != id { return -4; }
     let next: i64 = skip_of(doc, v);
     let s: i64 = doc.tape[6 * j + 1]; let e: i64 = doc.tape[6 * j + 2];
-    if crate::jstr::ascii_equal(doc.source, s, e, key) { found = v; } j = next;
+    if is_ascii(key) {
+      if crate::jstr::ascii_equal(doc.source, s, e, key) { found = v; }
+    } else if text_equal(subview(doc.source, s, e), key) { found = v; }
+    j = next;
   }
   return found;
 }
@@ -132,46 +171,6 @@ fn is_ascii(key: str) -> bool
   { if key[i] >= 128 { return false; } i = i + 1; }
   return true;
 }
-fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64 ! alloc
-  requires crate::json::doc_shape(doc)
-  requires crate::json::doc_kinds(doc)
-  requires crate::json::doc_spans(doc)
-  requires crate::json::doc_skips(doc)
-  requires crate::json::doc_parents(doc)
-  ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
-{
-  if len(key) > 16777216 { return -1; }
-  if is_ascii(key) { return find_ascii(doc, id, key); }
-  let mut units: [u16] = alloc(len(key), 0); let mut p: i64 = 0; let mut used: i64 = 0;
-  while p < len(key)
-    invariant 0 <= used && used <= p && p <= len(key) && len(key) <= 16777216 && len(units) == len(key)
-    decreases len(key) - p
-  {
-    let c: i64 = key[p]; let mut n: i64 = 1; let mut v: i64 = c;
-    if 194 <= c && c <= 223 { n = 2; v = c - 192; }
-    if 224 <= c && c <= 239 { n = 3; v = c - 224; }
-    if 240 <= c && c <= 244 { n = 4; v = c - 240; }
-    if v < 0 || v > 255 || len(key) - p < n { return -4; }
-    let mut k: i64 = 1;
-    while k < n
-      invariant 1 <= k && k <= n && n <= 4 && n <= len(key) - p && 0 <= p
-      invariant 0 <= v && v <= 16777215
-      decreases n - k
-    {
-      v = v * 64 + key[p + k] % 64;
-      if v < 0 || v > 16777215 { return -4; } k = k + 1;
-    }
-    if v > 1114111 { return -4; }
-    if v <= 65535 { units[used] = v; used = used + 1; }
-    else {
-      if n < 2 { return -4; }
-      units[used] = 55296 + (v - 65536) / 1024;
-      units[used + 1] = 56320 + (v - 65536) % 1024; used = used + 2;
-    }
-    p = p + n;
-  }
-  return find(doc, id, units, used);
-}
 fn field_units(doc: crate::json::JsonDocument, id: i64, key: [u16]) -> i64
   requires crate::json::doc_shape(doc)
   requires crate::json::doc_kinds(doc)
@@ -180,6 +179,36 @@ fn field_units(doc: crate::json::JsonDocument, id: i64, key: [u16]) -> i64
   requires crate::json::doc_parents(doc)
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 { return find(doc, id, key, len(key)); }
+fn unit_words(raw: [u8]) -> [i64] ! alloc
+  requires len(raw) <= 16777216
+{
+  let stop: i64 = len(raw) - 1;
+  let mut count: i64 = 0;
+  let mut p: i64 = 1;
+  while p < stop
+    invariant 1 <= p && p <= len(raw) + 1 && count >= 0 && count <= p - 1
+    decreases stop - p
+  {
+    let s: crate::jstr::Step = crate::jstr::step(raw, p, stop);
+    if s.value <= 65535 { count = count + 1; } else { count = count + 2; }
+    p = s.next;
+  }
+  let mut words: [i64] = alloc(0, 0);
+  arr_reserve(inout words, count);
+  p = 1;
+  while p < stop
+    invariant 1 <= p && p <= len(raw) + 1 && len(words) <= p - 1
+    decreases stop - p
+  {
+    let s: crate::jstr::Step = crate::jstr::step(raw, p, stop);
+    let v: i64 = s.value;
+    if v <= 65535 { arr_push(inout words, v); }
+    else { arr_push(inout words, 55296 + (v - 65536) / 1024, 56320 + (v - 65536) % 1024); }
+    p = s.next;
+  }
+  return words;
+}
+
 // Path pairs: 0 absolute ID, 1 array index, 2 field units, 3 field str.
 // Modes: kind, raw bytes, length, boolean, number, units, text UTF-8 bytes.
 pub fn query(input: [u8], ops: [i64], key: [i64], text: str, mode: i64) -> [i64] ! alloc
@@ -218,53 +247,44 @@ pub fn query(input: [u8], ops: [i64], key: [i64], text: str, mode: i64) -> [i64]
         }
         if id < 0 { return one(id); }
       }
-      if mode == 0 { return one(crate::access::kind(d, id)); }
-      if mode == 2 { return one(array_length(d, id)); }
-      if mode == 3 { return one(crate::access::boolean(d, id)); }
-      if mode == 5 {
-        let u: crate::access::Units = crate::access::string_units(d, id);
-        if u.status != 0 { return one(u.status); }
-        let mut words: [i64] = alloc(len(u.units), 0);
-        for i in 0..len(u.units)
-          invariant len(words) == len(u.units)
-        { words[i] = u.units[i]; }
-        return words;
-      }
-      if mode == 6 {
-        let t: crate::jstr::Text = crate::access::string_text_owned(d, id);
-        match t {
-          crate::jstr::Text::InternalInvariant(k) => { return one(k); }
-          crate::jstr::Text::Decoded(s) => {
-            if len(s) > 50331648 { return one(-4); }
-            let mut out: [i64] = alloc(len(s), 0); let mut i: i64 = 0;
-            while i < len(s)
-              invariant 0 <= i && i <= len(s) && len(out) == len(s)
-              decreases len(s) - i
-            { out[i] = s[i]; i = i + 1; } return out;
+      match crate::access::value(d, id) {
+        Err(k) => { return one(k); }
+        Ok(rec) => {
+          let kind: i64 = rec[0];
+          if mode == 0 { return one(kind); }
+          if mode == 2 {
+            if kind != 5 { return one(-2); }
+            return one(rec[5]);
           }
+          if mode == 3 {
+            if kind != 1 && kind != 2 { return one(-2); }
+            return one(kind - 1);
+          }
+          if (mode == 4 && kind != 3) || ((mode == 5 || mode == 6) && kind != 4) { return one(-2); }
+          let raw: ref [u8] = crate::access::span(d, rec);
+          if mode == 5 { return unit_words(raw); }
+          if mode == 6 {
+            let bytes: [u8] = crate::jstr::string_utf8_scanned(raw, 0, len(raw));
+            if !utf8_valid(bytes) { return one(crate::json::err_internal_invariant()); }
+            let mut words: [i64] = alloc(0, 0);
+            arr_reserve(inout words, len(bytes));
+            arr_append(inout words, bytes, 0, len(bytes));
+            return words;
+          }
+          let mut out: [i64] = alloc(0, 0);
+          if mode == 4 {
+            arr_reserve(inout out, 4 + len(raw));
+            let mut nz: i64 = 0;
+            if crate::access::negative_zero(raw) { nz = 1; }
+            match crate::access::integer(raw) {
+              Some(v) => { arr_push(inout out, 0, 1, v, nz); }
+              None => { arr_push(inout out, 0, 0, 0, nz); }
+            }
+          } else { arr_reserve(inout out, len(raw)); }
+          arr_append(inout out, raw, 0, len(raw));
+          return out;
         }
       }
-      let mut out: [i64] = alloc(0, 0);
-      let mut start: i64 = 0; let mut end: i64 = 0;
-      if mode == 4 {
-        let n: crate::access::Number = crate::access::number(d, id);
-        if n.status != 0 { return one(n.status); }
-        start = n.start; end = n.end;
-        arr_reserve(inout out, 4 + (end - start));
-        let mut exact: i64 = 0; if n.has_integer { exact = 1; }
-        let mut nz: i64 = 0; if n.negative_zero { nz = 1; }
-        arr_push(inout out, 0, exact, n.integer, nz);
-      } else {
-        let span: crate::access::Span = raw_span(d, id);
-        if span.status != 0 { return one(span.status); }
-        start = span.start; end = span.end;
-        arr_reserve(inout out, end - start);
-      }
-      for i in start..end
-        invariant end <= len(d.source) && 0 <= start
-        invariant len(out) <= 4 + (i - start)
-      { arr_push(inout out, d.source[i]); }
-      return out;
     }
   }
 }
