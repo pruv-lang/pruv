@@ -1261,7 +1261,8 @@ fn tree_count(t: Tree) -> i64
   together with `string_push_str` and `string_push_char` (each call appends to the moved `String`, left to right).
   `string_push_int` appends the decimal text of `x` (`-` for a negative value, no `+`), `string_push_int_pad`
   appends `x` padded with leading zeros to at least `w` digits. `w` must be an integer literal from 1 to 19
-  (`type/int_text_width` otherwise; a missing width stays `type/arity`, a bool or text width `type/type_mismatch`); the call proves `x >= 0` for the padded form and `len(s) + 20 <= 2^40` for
+  (`type/int_text_width` otherwise; a missing width stays `type/arity` and a bool or text literal `type/type_mismatch`; any other
+  expression, a variable of any type included, is `type/int_text_width`); the call proves `x >= 0` for the padded form and `len(s) + 20 <= 2^40` for
   both (`verify/call_requires`). The verifier establishes that the prefix `s` is kept, the result length is
   `len(s)` plus the digit count (plus one for a sign, at least `w` for the padded form) and every appended byte is
   a digit or the leading `-`; digit values are not modelled. Rust uses `write!(s, "{}", x)` and
