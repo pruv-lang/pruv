@@ -1,0 +1,4 @@
+// P18a: f64 converts only to i64
+fn f(x: f64) -> u8 {
+  return u8(x);
+}

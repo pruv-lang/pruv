@@ -1,0 +1,4 @@
+// P18a: the f64 builtin names are reserved
+fn f64_abs(x: f64) -> f64 {
+  return x + 1.0;
+}

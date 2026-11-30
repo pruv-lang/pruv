@@ -4377,6 +4377,61 @@ monomorphization a trait call is an ordinary method call.
   prints them as inherent methods, not as `impl Trait for Type` (parity row P14-3). Test: [accept](tests/spec/p14_accept.pruv).
   Must-reject copies of every reject test are in tests/must_reject/p14_*.
 
+## 6z1. Floating point: f64 (P18a)
+
+`f64` is IEEE binary64 with exact semantics: the proof sort is `FloatingPoint(11, 53)` with round to nearest even,
+NaN and both infinities are values, and nothing is modelled as a real number or assumed non-NaN. No built-in reads
+the sign bit or a NaN payload; the sign of a zero shows only through arithmetic (`1.0 / z`), which is modelled exactly. Design: docs/RUST_PARITY_SPEC.md section 15. Rust
+back end only (R-6z1-5).
+
+- R-6z1-1 **Type and literals.** `f64` is a scalar type of locals, parameters, results, `let mut`, assignment,
+  conditions and contracts. `f64` inside another type (a struct or enum field, `Option`, `Result`, a tuple, an
+  array, `Vec`, a map, a type argument) or in the signature of a trusted, foreign or host entry function is
+  rejected (P18a-2): `type/f64_position`, or the earlier type error of that form (an array, view or explicit type
+  argument). A literal is digits `.` digits with an optional exponent (`1.5`, `2.5e-3`) or digits
+  with an exponent (`1e3`); it is always `f64` and its value is the round-to-nearest-even value of the decimal text.
+  A literal that rounds to infinity is `parse/float_literal`; there is no NaN or infinity literal (`0.0 / 0.0` and
+  `1.0 / 0.0` give them). An integer literal is never `f64`, and an `f64` operand mixed with an integer or `bool`
+  operand is `type/type_mismatch`. `-x` is IEEE negation.
+  Tests: [literals](tests/spec/r6z1_literal.pruv), [infinite literal](tests/spec/r6z1_literal_inf.pruv),
+  [field](tests/spec/r6z1_field.pruv), [type argument](tests/spec/r6z1_option.pruv),
+  [mixed operands](tests/spec/r6z1_mix.pruv), [value if](tests/spec/r6z1_value_if.pruv).
+- R-6z1-2 **Compare, classify, select.** `< <= > >=` are IEEE comparisons (false when either side is NaN), `==` is
+  IEEE equality (`NaN != NaN`, `0.0 == -0.0`) and `!=` its negation, as in Rust. `f64_is_nan(x)`,
+  `f64_is_infinite(x)` and `f64_is_finite(x)` (neither) return `bool`. `f64_min(a, b)` and `f64_max(a, b)` are Rust
+  `f64::min`/`max`: a NaN side gives the other side, two NaN give NaN, and for `+0.0` and `-0.0` the result is either
+  one. `f64_clamp(x, lo, hi)` is Rust `f64::clamp`: the call obligation `lo <= hi` (false for a NaN bound) is
+  `verify/call_requires` (in a contract `verify/contract_domain`), and a NaN `x` stays NaN. `f64_abs(x)` is the absolute value and `f64_fract(x)` is
+  `x - trunc(x)` (Rust `x.fract()`). These names and `f64` are reserved (`type/reserved` for a function of that name).
+  Tests: [accept](tests/spec/r6z1_classify.pruv), [NaN clamp bound](tests/spec/r6z1_clamp_nan.pruv),
+  [sign of a zero minimum](tests/spec/r6z1_min_zero.pruv), [clamp in a contract](tests/spec/r6z1_clamp_contract.pruv),
+  [reserved name](tests/spec/r6z1_reserved.pruv).
+- R-6z1-3 **Arithmetic.** `+ - * /` on two `f64` round to nearest even and carry no obligation (an overflow gives
+  infinity, `0.0 / 0.0` gives NaN, also in a contract). `%` on `f64` is `type/type_mismatch`. Arithmetic with a constant operand proves
+  as usual. A contract whose proof needs arithmetic of two non-constant `f64` operands may exhaust the solver budget
+  (rlimit 20M); the failure is `verify/verify_unknown` with the hint that this needs P18b; it is never retried with
+  a larger budget and never weakened to a real-number model.
+  Tests: [constant coefficients](tests/spec/r6z1_coeff.pruv), [P18b boundary](tests/spec/r6z1_p18b.pruv),
+  [`%`](tests/spec/r6z1_rem.pruv), [division by zero in a contract](tests/spec/r6z1_contract_div.pruv).
+- R-6z1-4 **Casts.** `f64(i)` with `i: i64` is the nearest `f64` (Rust `i as f64`); other integer widths go through
+  `i64(..)`. `i64(f)` with `f: f64` has the obligation that `f` is finite and `-2^63 <= f < 2^63`
+  (`verify/cast_range`), and the value truncates toward zero (Rust `f as i64`, whose saturation is never reached).
+  In a contract `i64(f)` is `type/cast_range`, `f64(i)` needs `i` in the i64 range (`verify/contract_domain`), and a cast from `f64` to any type other than `i64` is
+  `type/type_mismatch`. With `--no-verify` a failing `i64(f)` and a failing `f64_clamp` bound stop the program
+  through the overflow exit.
+  Tests: [accept](tests/spec/r6z1_cast.pruv), [NaN or infinity](tests/spec/r6z1_cast_nan.pruv),
+  [2^63](tests/spec/r6z1_cast_top.pruv), [in a contract](tests/spec/r6z1_cast_contract.pruv),
+  [narrow target](tests/spec/r6z1_cast_narrow.pruv), [NaN operand](tests/spec/r6z1_cast_nan_direct.pruv),
+  [wide operand in a contract](tests/spec/r6z1_cast_wide.pruv).
+- R-6z1-5 **Code.** The Rust back end prints `f64` as `f64`, literals with an `_f64` suffix, the operators as
+  written, `f64_is_nan(x)` as `x.is_nan()` (likewise `is_infinite`, `is_finite`, `abs`, `fract`), `f64_min(a, b)` as
+  `a.min(b)`, `f64_max` as `a.max(b)`, `f64_clamp(x, lo, hi)` as `x.clamp(lo, hi)`, `f64(i)` as `(i as f64)` and a
+  proved `i64(f)` as `(f as i64)`. rustc does not contract `a * b + c` into a fused multiply-add and has no
+  fast-math, so the program computes the modelled values. The LLVM back end rejects every program with an `f64`
+  as `codegen/unsupported_type` (P18a-1), also when the `f64` is only in a contract. Tests: [run](tests/spec/r6z1_run.pruv),
+  [LLVM](tests/spec/r6z1_llvm.pruv), [LLVM contract](tests/spec/r6z1_llvm_contract.pruv).
+  Must-reject copies of the reject tests are in tests/must_reject/r6z1_*.
+
 ## 7. What the compiler proves (all must succeed)
 1. Every `a[i]` (read or write): `0 <= i < len(a)`.
 2. Every `+ - * unary-` in code: result within i64 range.
@@ -4832,6 +4887,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `parse/cost_syntax` | parse | `cost` needs one expression and must be the last header clause |
 | `parse/decreases_syntax` | parse | a malformed, empty or repeated `decreases` clause |
 | `parse/element_storage_type` | parse | `u8` used outside an array element type |
+| `parse/float_literal` | parse | an `f64` literal that rounds to infinity (R-6z1-1, P18a) |
 | `parse/for_decreases` | parse | a `for` loop with a `decreases` clause; the measure is generated (R-6q-1) |
 | `parse/for_iterable` | parse | a `for` head other than `a..b`, `(a..b).rev()`, a slice/fixed array/Vec place, a map (R-6e-13), an R-6q-4 iterator chain or an R-6q-5 `P.iter_mut()` head (alone, `.rev()`, `.enumerate()`, `.zip(Q.iter())`), such as `a..=b` or `a.iter().map(..)`, or a binder that does not match the adapter, or `Q.iter_mut()` as a `zip` partner (R-6q-3, R-6q-4, R-6q-5) |
 | `parse/foreign_syntax` | parse | a malformed `trusted rust fn` or `trusted rust struct` declaration |
@@ -4925,6 +4981,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/entry_main` | type | the root `main` is not `pub fn main() -> ()` |
 | `type/entry_signature` | type | a host entry has a parameter or result type the host cannot pass (Rust owned collections and state follow R-6p-8) |
 | `type/eq_type` | type | `==` or `!=` on a type that does not support whole-value equality |
+| `type/f64_position` | type | `f64` inside another type or in a trusted, foreign or host entry signature (R-6z1-1, P18a-2) |
 | `type/field_type` | type | a field type that is not allowed (unit, an array in a generic type, ...) |
 | `type/field_name` | type | a field name does not start with a lower-case letter |
 | `type/fixed_array_element` | type | an unsupported fixed-length array element or a nonliteral element of a fixed `str` array (R-6t-4, R-6t-5) |

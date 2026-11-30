@@ -2611,6 +2611,15 @@ impl Parser<'_> {
             self.bump();
         }
         let n = self.peek(0).clone();
+        if n.kind == Kind::Float {
+            // P18a: `1e9` or `1.5` lexes as an f64 literal; a refinement bound stays a decimal integer
+            let fix = if n.val.contains(['e', 'E']) {
+                "exponent notation is not supported: write the full decimal number, e.g. 1_000_000_000 for 1e9"
+            } else {
+                "a refinement bound is an integer: write a decimal integer literal"
+            };
+            return Err(self.ref_syntax(&n, format!("refinement {} must be a decimal integer literal; `{}` is not one", what, n.val), fix));
+        }
         if n.kind != Kind::Int {
             let found = if n.kind == Kind::Eof { "end of file".to_string() } else { n.repr() };
             return Err(self.ref_syntax(&n, format!("refinement {} must be a decimal integer literal, found {}", what, found), ""));
@@ -4562,6 +4571,12 @@ impl Parser<'_> {
         if t.kind == Kind::Int {
             self.bump();
             return Ok(Expr::IntLit(IntLit { line, col, value: t.val, ty: None, kind: Default::default() }));
+        }
+        if t.kind == Kind::Float {
+            // P18a: an f64 literal; value is the shortest round-trip text of the RNE-rounded value
+            self.bump();
+            let v: f64 = t.val.parse().unwrap_or(0.0);
+            return Ok(Expr::IntLit(IntLit { line, col, value: format!("{:?}", v), ty: Some("f64".to_string()), kind: crate::ast::LitKind::Float }));
         }
         if t.kind == Kind::Char || t.kind == Kind::Byte {
             // P7: a char literal is a `char`, a byte literal a `u8`, whatever the context

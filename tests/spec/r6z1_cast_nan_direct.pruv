@@ -1,0 +1,6 @@
+// spec: R-6z1-4 reject
+// P18a: a NaN operand of i64(f) fails the cast obligation
+fn f() -> i64 {
+  let z: f64 = 0.0;
+  return i64(z / z);
+}

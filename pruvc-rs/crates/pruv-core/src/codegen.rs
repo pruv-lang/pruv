@@ -1344,6 +1344,23 @@ fn contract_bit_helper(n: &str, op: &str) -> String {
 
 // ---------- helpers ----------
 
+/// P18a (R-6z1): the f64 builtins as Rust f64 methods; `None` when `n` is not one of them
+fn f64_method(n: &str, a: &[String]) -> Option<String> {
+    let at = |i: usize| a.get(i).cloned().unwrap_or_default();
+    Some(match n {
+        "f64" => format!("(({}) as f64)", at(0)),
+        "f64_is_nan" => format!("({}).is_nan()", at(0)),
+        "f64_is_finite" => format!("({}).is_finite()", at(0)),
+        "f64_is_infinite" => format!("({}).is_infinite()", at(0)),
+        "f64_abs" => format!("({}).abs()", at(0)),
+        "f64_fract" => format!("({}).fract()", at(0)),
+        "f64_min" => format!("({}).min({})", at(0), at(1)),
+        "f64_max" => format!("({}).max({})", at(0), at(1)),
+        "f64_clamp" => format!("({}).clamp({}, {})", at(0), at(1), at(2)),
+        _ => return None,
+    })
+}
+
 fn expr_ty(e: &Expr) -> &Option<String> {
     match e {
         Expr::Spent(x) => &x.ty,
@@ -3115,6 +3132,7 @@ impl<'a> Gen<'a> {
     fn c(&mut self, e: &Expr) -> R<String> {
         match e {
             Expr::Spent(_) => Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into()),
+            Expr::IntLit(x) if x.kind == crate::ast::LitKind::Float => Ok(format!("({}_f64)", x.value)),
             Expr::IntLit(x) => Ok(if x.value.starts_with('-') {
                 format!("({}i128)", x.value)
             } else {
@@ -3157,6 +3175,8 @@ impl<'a> Gen<'a> {
             Expr::Unary(x) => {
                 if matches!(x.op.as_str(), "!" | "~") {
                     Ok(format!("(!{})", self.c(&x.operand)?))
+                } else if expr_ty(&x.operand).as_deref() == Some("f64") {
+                    Ok(format!("(-{})", self.c(&x.operand)?))
                 } else {
                     Ok(format!("pruv_cneg({})", self.c(&x.operand)?))
                 }
@@ -3180,6 +3200,10 @@ impl<'a> Gen<'a> {
                 }
                 let l = self.c(&x.left)?;
                 let r = self.c(&x.right)?;
+                if expr_ty(&x.left).as_deref() == Some("f64") {
+                    // P18a: IEEE f64 operators, no i128 widening and no overflow
+                    return Ok(format!("({} {} {})", l, op, r));
+                }
                 if let Some(name) = contract_op_name(op) {
                     self.need_bits.insert(op.to_string());
                     return Ok(format!("pruv_c{}_op({}, {})", name, l, r));
@@ -3391,6 +3415,13 @@ impl<'a> Gen<'a> {
             Expr::Call(x) => {
                 let n = x.name.as_str();
                 let a = &x.args;
+                if f64_method(n, &[]).is_some() {
+                    let mut xs = Vec::new();
+                    for s in a {
+                        xs.push(self.c(s)?);
+                    }
+                    return Ok(f64_method(n, &xs).unwrap_or_default());
+                }
                 if crate::intwidth::of(n).is_some() {
                     // Widening casts preserve the mathematical integer used in contracts.
                     return self.c(arg(a, 0)?);
@@ -6036,6 +6067,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     crate::ast::LitKind::Char => return Ok(rust_char_lit(&x.value, false)),
                     crate::ast::LitKind::Byte => return Ok(rust_char_lit(&x.value, true)),
                     crate::ast::LitKind::Const(name) => return Ok(name.clone()),
+                    crate::ast::LitKind::Float => return Ok(format!("{}_f64", x.value)),
                     crate::ast::LitKind::Int => {}
                 }
                 let width = x.ty.as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
@@ -6055,13 +6087,13 @@ pruv_hi <= (pruv_b.len() as i128) && \
             }
             Expr::Var(x) => Ok(x.name.clone()),
             Expr::Unary(x) => {
-                if !self.verified && x.op == "-" {
+                if !self.verified && x.op == "-" && expr_ty(&x.operand).as_deref() != Some("f64") {
                     return Ok(format!("pruv_neg({})", self.e(&x.operand)?));
                 }
                 Ok(format!("({}{})", if x.op == "~" { "!" } else { &x.op }, self.e(&x.operand)?))
             }
             Expr::Binary(x) => {
-                if !self.verified {
+                if !self.verified && expr_ty(&x.left).as_deref() != Some("f64") {
                     if let Some(f) = shift_safe(&x.op) {
                         let l = self.e(&x.left)?;
                         let r = self.e(&x.right)?;
@@ -6254,6 +6286,28 @@ pruv_hi <= (pruv_b.len() as i128) && \
             Expr::Call(x) => {
                 let n = x.name.as_str();
                 let a = &x.args;
+                if n == "i64" && expr_ty(arg(a, 0)?).as_deref() == Some("f64") {
+                    // P18a: Rust `as` saturates and maps NaN to 0; the proof rules both out, --no-verify panics instead
+                    let value = self.e(arg(a, 0)?)?;
+                    return Ok(if self.verified {
+                        format!("({value} as i64)")
+                    } else {
+                        format!("{{ let pruv_f: f64 = {value}; if pruv_f.is_finite() && pruv_f >= -9223372036854775808.0_f64 && pruv_f < 9223372036854775808.0_f64 {{ pruv_f as i64 }} else {{ pruv_ovf(\"cast out of range\") }} }}")
+                    });
+                }
+                if n == "f64_clamp" && !self.verified {
+                    // P18a: Rust clamp panics on lo > hi or a NaN bound; keep the pruv overflow exit instead
+                    let (v, lo, hi) = (self.e(arg(a, 0)?)?, self.e(arg(a, 1)?)?, self.e(arg(a, 2)?)?);
+                    // operands in source order, each once, then the bound check
+                    return Ok(format!("{{ let (pruv_x, pruv_lo, pruv_hi): (f64, f64, f64) = ({v}, {lo}, {hi}); if !(pruv_lo <= pruv_hi) {{ pruv_ovf(\"f64_clamp bounds\") }} pruv_x.clamp(pruv_lo, pruv_hi) }}"));
+                }
+                if f64_method(n, &[]).is_some() {
+                    let mut xs = Vec::new();
+                    for s in a {
+                        xs.push(self.e(s)?);
+                    }
+                    return Ok(f64_method(n, &xs).unwrap_or_default());
+                }
                 if let Some(target) = crate::intwidth::of(n) {
                     let src = arg(a, 0)?;
                     let source = expr_ty(src).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);

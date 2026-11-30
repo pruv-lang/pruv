@@ -1,0 +1,5 @@
+// spec: R-6z1-1 reject
+// P18a: no implicit conversion between an integer and f64
+fn f(x: f64) -> f64 {
+  return x + 1;
+}

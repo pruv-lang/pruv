@@ -230,6 +230,11 @@ impl GType {
         self.is_fixed() && self.args[0] == Self::str()
     }
 
+    /// P18a: `f64` nested inside another type (an argument of Option, Vec, an array, a tuple...)
+    pub fn nests_f64(&self) -> bool {
+        self.args.iter().any(|a| a.name == "f64" || a.nests_f64())
+    }
+
     pub fn contains_fixed_str(&self) -> bool {
         self.is_fixed_str() || self.args.iter().any(Self::contains_fixed_str)
     }

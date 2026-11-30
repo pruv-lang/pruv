@@ -1,0 +1,4 @@
+// P18a: Rust f64::clamp panics on a NaN bound; the call obligation lo <= hi is false for it
+fn f(x: f64, lo: f64) -> f64 {
+  return f64_clamp(x, lo, 1.0);
+}

@@ -1,0 +1,7 @@
+// P18a: a contract over variable-by-variable f64 arithmetic is P18b; the solver gives up within rlimit 20M
+fn f(a: f64, b: f64) -> f64
+  requires a >= 1.0 && a <= 1000.0 && b >= 1.0 && b <= 1000.0
+  ensures result * b <= a * 1.0000001 && result * b >= a * 0.9999999
+{
+  return a / b;
+}

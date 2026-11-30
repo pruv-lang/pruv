@@ -1,0 +1,60 @@
+// spec: R-6z1-5 accept
+// P18a: the generated Rust computes the modelled IEEE values (no FMA, no fast-math)
+fn whole(x: f64) -> i64 {
+  if f64_is_finite(x) && f64_fract(x) == 0.0 && f64_abs(x) <= 1000000.0 {
+    return i64(x);
+  }
+  return -1;
+}
+
+fn scaled(n: i64) -> i64
+  requires 0 <= n && n <= 1000
+{
+  let v: f64 = f64(n) * 0.5;
+  return i64(v);
+}
+
+fn put(take s: String, v: i64) -> String ! alloc
+  requires len(s) <= 1000
+  ensures len(result) <= len(s) + 21
+{
+  let mut r: String = string_push_int(move s, v);
+  r = string_push_char(move r, 32);
+  return move r;
+}
+
+fn fused(a: f64, b: f64, c: f64) -> i64 {
+  // 0.1 * 10.0 rounds to 1.0, so a * b + c is 0.0; a fused multiply-add would give 5.55e-17
+  let r: f64 = a * b + c;
+  if r == 0.0 {
+    return 1;
+  }
+  return 0;
+}
+
+pub fn report() -> String ! alloc {
+  let z: f64 = 0.0;
+  let nan: f64 = z / z;
+  let inf: f64 = 1.0 / z;
+  let mut s: String = string_new();
+  s = put(move s, whole(42.0));
+  s = put(move s, whole(-7.0));
+  s = put(move s, whole(2.5));
+  s = put(move s, whole(nan));
+  s = put(move s, whole(inf));
+  s = put(move s, scaled(10));
+  s = put(move s, scaled(1000));
+  s = put(move s, whole(f64_min(nan, 3.0)));
+  s = put(move s, whole(f64_max(2.0, nan)));
+  s = put(move s, whole(f64_clamp(-5.0, 0.0, 4.0)));
+  s = put(move s, whole(f64_clamp(50.0, 0.0, 4.0)));
+  s = put(move s, whole(f64_clamp(nan, 0.0, 4.0)));
+  s = put(move s, fused(0.1, 10.0, -1.0));
+  let t: f64 = 0.1 + 0.2;
+  if t == 0.3 {
+    s = put(move s, 1);
+  } else {
+    s = put(move s, 0);
+  }
+  return move s;
+}

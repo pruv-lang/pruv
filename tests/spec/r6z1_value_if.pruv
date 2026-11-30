@@ -1,0 +1,8 @@
+// spec: R-6z1-1 accept
+// P18a: an f64 is a copied scalar, so a value if may yield it
+fn pick(c: bool, a: f64, b: f64) -> f64
+  ensures c ==> result == a || f64_is_nan(a)
+{
+  let v: f64 = if c { a } else { b };
+  return v;
+}

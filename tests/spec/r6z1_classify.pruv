@@ -1,0 +1,35 @@
+// spec: R-6z1-2 accept
+// P18a: classification, min, max and clamp follow Rust f64 on NaN; min and max never drop a non-NaN side
+fn lo(a: f64, b: f64) -> f64
+  ensures (f64_is_nan(a) && f64_is_nan(b)) == f64_is_nan(result)
+  ensures !f64_is_nan(a) && !f64_is_nan(b) ==> result <= a && result <= b
+  ensures f64_is_nan(a) ==> result == b || f64_is_nan(b)
+{
+  return f64_min(a, b);
+}
+
+fn hi(a: f64, b: f64) -> f64
+  ensures !f64_is_nan(a) && !f64_is_nan(b) ==> result >= a && result >= b
+{
+  return f64_max(a, b);
+}
+
+fn unit(x: f64) -> f64
+  ensures f64_is_nan(x) == f64_is_nan(result)
+  ensures !f64_is_nan(x) ==> result >= 0.0 && result <= 1.0
+{
+  return f64_clamp(x, 0.0, 1.0);
+}
+
+fn kind(x: f64) -> i64
+  ensures 0 <= result && result <= 2
+{
+  if f64_is_nan(x) {
+    return 0;
+  }
+  if f64_is_infinite(x) {
+    return 1;
+  }
+  assert f64_is_finite(x) && x == x;
+  return 2;
+}

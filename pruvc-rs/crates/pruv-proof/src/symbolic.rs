@@ -287,6 +287,15 @@ fn lit_width(e: &Expr) -> i64 {
     }
 }
 
+/// P18a: an f64 literal or its negation (constant-coefficient arithmetic stays in P18a).
+fn fp_constant(e: &Expr) -> bool {
+    match e {
+        Expr::IntLit(l) => l.kind == ast::LitKind::Float,
+        Expr::Unary(u) => u.op == "-" && fp_constant(&u.operand),
+        _ => false,
+    }
+}
+
 fn bit_operator(op: &str) -> bool {
     matches!(op, "&" | "|" | "^" | "<<" | ">>")
 }
@@ -312,7 +321,7 @@ fn partial_here(e: &Expr, kind: PKind) -> bool {
         Expr::Binary(b) => b.op == "/" || b.op == "%" || bit_operator(&b.op),
         Expr::Call(c) => {
             is_tag_fn(&c.name) || c.name == "file_byte" || is_bit_z3(&c.name) || matches!(c.name.as_str(), "load_be" | "load_le") || is_proc_dom(&c.name)
-                || is_net_dom(&c.name) || is_async_dom(&c.name)
+                || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp")
         }
         Expr::Quant(q) => q.kind == "max" || q.kind == "min",
         _ => false,
@@ -751,6 +760,8 @@ pub enum Val {
     PArgs(Ast),
     Int(Ast),
     Bool(Ast),
+    /// P18a: an f64 value, a z3 Float64 term (NaN, infinities and both zeros included; never a real).
+    Fp(Ast),
     /// An Opt/Res/user struct/enum value and its Pruv type (= `Model.type_of`).
     Dt(Ast, Ty),
     Arr(Arr),
@@ -763,7 +774,7 @@ pub enum Val {
 impl Val {
     pub fn ast(&self) -> &Ast {
         match self {
-            Val::Int(a) | Val::Bool(a) | Val::Dt(a, _) => a,
+            Val::Int(a) | Val::Bool(a) | Val::Fp(a) | Val::Dt(a, _) => a,
             Val::Arr(_) | Val::Map(_) | Val::File(_) | Val::Proc(_) | Val::Sock(_) | Val::Lis(_) | Val::Loop(_) | Val::PArgs(_) | Val::Unit => {
                 panic!("value has no single ast")
             }
@@ -777,7 +788,7 @@ impl Val {
     }
     pub fn try_ast(&self) -> R<&Ast> {
         match self {
-            Val::Int(a) | Val::Bool(a) | Val::Dt(a, _) => Ok(a),
+            Val::Int(a) | Val::Bool(a) | Val::Fp(a) | Val::Dt(a, _) => Ok(a),
             Val::Arr(_) => Err("expected a z3 value, got an array".to_string()),
             Val::File(_) => Err("expected a z3 value, got a file".to_string()),
             Val::Proc(_) => Err("expected a z3 value, got a process".to_string()),
@@ -824,6 +835,7 @@ impl Val {
         match ty {
             Ty::I64 | Ty::Narrow(_) => Ok(Val::Int(a)),
             Ty::Bool => Ok(Val::Bool(a)),
+            Ty::F64 => Ok(Val::Fp(a)),
             Ty::Opt | Ty::Res | Ty::User(_) | Ty::Param(_) | Ty::Inst(_) => Ok(Val::Dt(a, ty.clone())),
             Ty::Array(_) | Ty::GArray(_) | Ty::Str | Ty::Unit => Err(format!("'{}'", ty.name())),
         }
@@ -1089,6 +1101,8 @@ pub struct FnVerifier<'a> {
     /// the loaded array elements). A bit builtin takes the pattern of such an operand directly, so a mask test over
     /// loaded words stays in bit-vectors instead of an Int2BV of a BV2Int (which the solver gives up on).
     bv_shadow: HashMap<u32, (Ast, Ast, Vec<Ast>)>,
+    /// P18a: an f64 `+ - * /` of two non-constant operands was encoded (an unknown result then names P18b).
+    pub(crate) fp_var_arith: bool,
     /// `s.aggs`: (kind, Tc.sexpr(), len(outer)) → F. Insertion order preserved (`len(aggs)` goes into the F name).
     pub(crate) aggs: Vec<((String, String, usize), FuncDecl)>,
     /// LG4 `s.agg_shapes`: (kind, F, body, shape, arity) for the aggregate frame lemma.
@@ -1640,6 +1654,7 @@ impl<'a> FnVerifier<'a> {
             view_sums: HashMap::new(),
             view_term_sums: HashMap::new(),
             bv_shadow: HashMap::new(),
+            fp_var_arith: false,
             aggs: Vec::new(),
             agg_shapes: Vec::new(),
             lemmas: Vec::new(),
@@ -1877,6 +1892,7 @@ impl<'a> FnVerifier<'a> {
         match ty {
             Ty::I64 | Ty::Narrow(_) => Ok(Val::Int(z.int_const(&n))),
             Ty::Bool => Ok(Val::Bool(z.bool_const(&n))),
+            Ty::F64 => Ok(Val::Fp(z.constant(&n, &z.fp_sort()))),
             Ty::Opt => Ok(Val::Dt(z.constant(&n, &self.prelude.opt.sort), ty.clone())),
             Ty::Res => Ok(Val::Dt(z.constant(&n, &self.prelude.res.sort), ty.clone())),
             Ty::Array(e) => {
@@ -2097,7 +2113,7 @@ impl<'a> FnVerifier<'a> {
             // G9 A1: a recursive type is the application of its wf_D definition, never a Python expansion
             Ty::User(n) if m.in_scc(n) => Some(m.wf_fn(n)?.apply1(v)),
             Ty::User(_) | Ty::Inst(_) => self.wf_step(ty, v)?,
-            Ty::Bool | Ty::Unit | Ty::Array(_) | Ty::GArray(_) | Ty::Str => None,
+            Ty::Bool | Ty::F64 | Ty::Unit | Ty::Array(_) | Ty::GArray(_) | Ty::Str => None,
         })
     }
 
@@ -2636,6 +2652,11 @@ impl<'a> FnVerifier<'a> {
                     let nv = self.try_fresh(n, &Ty::Bool)?;
                     h.env.set(n, nv);
                 }
+                // P18a: any Float64 value, NaN included
+                Val::Fp(_) => {
+                    let nv = self.try_fresh(n, &Ty::F64)?;
+                    h.env.set(n, nv);
+                }
                 Val::Dt(old_ast, ty) => {
                     // Set value: in `name!h{k}`, k uses the value before incrementing and is bumped afterwards (lines 701-702).
                     let nv = self.z.constant(&format!("{}!h{}", n, self.k), &old_ast.sort());
@@ -3030,6 +3051,27 @@ impl<'a> FnVerifier<'a> {
         Ok(v.try_ast()?.clone())
     }
 
+    /// P18a (RUST_PARITY §15.3, §15.5): IEEE binary64 operators. Arithmetic rounds once (RNE) and has no obligation;
+    /// comparisons are IEEE (false on NaN, -0.0 == 0.0). A non-constant product, quotient or sum of two variables is
+    /// recorded so that an unknown result names the P18b boundary.
+    fn fp_binary(&mut self, op: &str, l: &Ast, r: &Ast, le: &Expr, re: &Expr) -> Val {
+        let rne = self.z.fp_rne();
+        match op {
+            "==" => Val::Bool(l.fp_eq(r)),
+            "!=" => Val::Bool(l.fp_eq(r).not()),
+            "<" => Val::Bool(l.fp_lt(r)),
+            "<=" => Val::Bool(l.fp_le(r)),
+            ">" => Val::Bool(l.fp_gt(r)),
+            ">=" => Val::Bool(l.fp_ge(r)),
+            _ => {
+                if !fp_constant(le) && !fp_constant(re) {
+                    self.fp_var_arith = true;
+                }
+                Val::Fp(l.fp_arith(op, &rne, r))
+            }
+        }
+    }
+
     fn ev_ast(&mut self, e: &Expr, st: &mut State, g: &[Ast], code: bool, env: &Env) -> R<Ast> {
         let v = self.ev(e, st, g, code, env)?;
         Ok(v.try_ast()?.clone())
@@ -3040,6 +3082,8 @@ impl<'a> FnVerifier<'a> {
         let model: &'a Model = self.model;
         let value: R<Val> = match e {
             Expr::Spent(_) => Ok(st.env.get("spent").clone()),
+            // P18a: the exact binary64 value the lexer rounded to (RNE)
+            Expr::IntLit(x) if x.kind == ast::LitKind::Float => Ok(Val::Fp(self.z.fp_val(x.value.parse::<f64>().map_err(|_| format!("f64 literal {}", x.value))?))),
             Expr::IntLit(x) => Ok(Val::Int(self.z.int_str(&norm_int(&x.value)))),
             Expr::BoolLit(x) => Ok(Val::Bool(self.z.bool_val(x.value))),
             Expr::StrLit(x) => {
@@ -3072,7 +3116,11 @@ impl<'a> FnVerifier<'a> {
                 Ok(value)
             }
             Expr::Unary(x) => {
-                let v = self.ev_ast(&x.operand, st, g, code, env)?;
+                let v = self.ev(&x.operand, st, g, code, env)?;
+                if let Val::Fp(f) = &v {
+                    return Ok(Val::Fp(f.fp_neg())); // P18a: IEEE negation, exact, no obligation
+                }
+                let v = v.try_ast()?.clone();
                 if x.op == "!" {
                     return Ok(Val::Bool(v.not()));
                 }
@@ -3102,8 +3150,12 @@ impl<'a> FnVerifier<'a> {
                     };
                     return Ok(Val::Bool(res));
                 }
-                let l = self.ev_ast(&x.left, st, g, code, env)?;
+                let lv = self.ev(&x.left, st, g, code, env)?;
                 let r = self.ev_ast(&x.right, st, g, code, env)?;
+                if let Val::Fp(l) = &lv {
+                    return Ok(self.fp_binary(op, l, &r, &x.left, &x.right));
+                }
+                let l = lv.try_ast()?.clone();
                 if bit_operator(op) {
                     let shift = matches!(op, "<<" | ">>");
                     if code && shift {
@@ -3524,6 +3576,64 @@ impl<'a> FnVerifier<'a> {
         Ok(Val::Arr(arr))
     }
 
+    /// P18a (R-6z1): the f64 builtins. `None` when `n` is not one of them.
+    fn f64_call(&mut self, n: &str, args: &[Val], e: &Expr, st: &mut State, g: &[Ast], code: bool) -> R<Option<Val>> {
+        let fp = |i: usize| -> R<Ast> {
+            match args.get(i) {
+                Some(Val::Fp(a)) => Ok(a.clone()),
+                _ => Err(format!("{} expects an f64 argument", n)),
+            }
+        };
+        // Rust f64::min / f64::max: a NaN on one side yields the other side; both NaN yield NaN; on a == b (only
+        // +0.0 / -0.0 differ) either side, a fresh choice (RUST_PARITY 15.3)
+        let tie = if matches!(n, "f64_min" | "f64_max") { Some(self.fresh("f64_tie", &Ty::Bool).ast().clone()) } else { None };
+        let z = &self.z;
+        let rne = z.fp_rne();
+        let pick = |a: &Ast, b: &Ast, a_wins: Ast, b_wins: Ast| -> Ast {
+            let tie = tie.clone().unwrap_or_else(|| z.bool_val(true));
+            let order = z.ite(&a_wins, a, &z.ite(&b_wins, b, &z.ite(&tie, a, b)));
+            z.ite(&a.fp_is_nan(), b, &z.ite(&b.fp_is_nan(), a, &order))
+        };
+        let v = match n {
+            "f64" => match args.first() {
+                Some(Val::Int(i)) => Val::Fp(i.int2bv(64).fp_from_sbv(&rne)),
+                _ => return Err("f64 expects an i64 argument".to_string()),
+            },
+            "f64_is_nan" => Val::Bool(fp(0)?.fp_is_nan()),
+            "f64_is_infinite" => Val::Bool(fp(0)?.fp_is_infinite()),
+            "f64_is_finite" => {
+                let a = fp(0)?;
+                Val::Bool(z.and(&[a.fp_is_nan().not(), a.fp_is_infinite().not()]))
+            }
+            "f64_abs" => Val::Fp(fp(0)?.fp_abs()),
+            "f64_fract" => {
+                let a = fp(0)?;
+                Val::Fp(a.fp_arith("-", &rne, &a.fp_round_integral(&z.fp_rtz())))
+            }
+            "f64_min" => {
+                let (a, b) = (fp(0)?, fp(1)?);
+                Val::Fp(pick(&a, &b, a.fp_lt(&b), b.fp_lt(&a)))
+            }
+            "f64_max" => {
+                let (a, b) = (fp(0)?, fp(1)?);
+                Val::Fp(pick(&a, &b, a.fp_gt(&b), b.fp_gt(&a)))
+            }
+            "f64_clamp" => {
+                let (x, lo, hi) = (fp(0)?, fp(1)?, fp(2)?);
+                if code {
+                    // Rust f64::clamp panics unless lo <= hi; a NaN bound fails fp.leq
+                    let ob = lo.fp_le(&hi);
+                    self.prove_core(st, g, &ob, pos(e), "call_requires", "f64_clamp bounds lo <= hi, neither NaN", None);
+                    self.assume(st, g, ob);
+                }
+                let z = &self.z;
+                Val::Fp(z.ite(&x.fp_lt(&lo), &lo, &z.ite(&x.fp_gt(&hi), &hi, &x)))
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(v))
+    }
+
     fn call(&mut self, e: &Expr, x: &ast::Call, st: &mut State, g: &[Ast], code: bool, env: &Env) -> R<Val> {
         let n = x.name.as_str();
         if let Some((param, _)) = &x.old {
@@ -3540,6 +3650,25 @@ impl<'a> FnVerifier<'a> {
             args.push(self.ev(a, st, g, code, env)?);
         }
         let arg = |i: usize| -> R<&Val> { args.get(i).ok_or_else(|| "tuple index out of range".to_string()) };
+        // P18a (R-6z1): f64 builtins over FloatingPoint(11,53), RNE; NaN is a real value of the sort, never excluded
+        if n == "i64" {
+            if let Some(Val::Fp(f)) = args.first() {
+                let f = f.clone();
+                if code {
+                    let lo = self.z.fp_val(-9223372036854775808.0);
+                    let hi = self.z.fp_val(9223372036854775808.0);
+                    let ob = self.z.and(&[f.fp_is_nan().not(), f.fp_is_infinite().not(), f.fp_ge(&lo), f.fp_lt(&hi)]);
+                    self.prove_core(st, g, &ob, pos(e), "cast_range",
+                        "f64 value finite and within i64 range -2^63 <= x < 2^63", None);
+                    self.assume(st, g, ob);
+                }
+                let rtz = self.z.fp_rtz();
+                return Ok(Val::Int(f.fp_to_sbv(&rtz, 64).bv2int(true)));
+            }
+        }
+        if let Some(fv) = self.f64_call(n, &args, e, st, g, code)? {
+            return Ok(fv);
+        }
         if let Some(target) = intwidth::of(n) {
             let value = arg(0)?;
             let source = expr_int_width(crate::infer::expr_ty(&x.args[0]).map(String::as_str));
@@ -6084,7 +6213,10 @@ impl<'a> FnVerifier<'a> {
                 let mut parts = vec![dl, dr];
                 if wo && (x.op == "/" || x.op == "%") {
                     let r = self.ev_ast(&x.right, st, g, false, env)?;
-                    parts.push(Some(r.ne_i(0)));
+                    // P18a: f64 division by zero is an IEEE value (inf or NaN), not a domain error
+                    if r.sort().is_int() {
+                        parts.push(Some(r.ne_i(0)));
+                    }
                 }
                 if wo && bit_operator(&x.op) {
                     let l = self.ev_ast(&x.left, st, g, false, env)?;
@@ -6133,6 +6265,22 @@ impl<'a> FnVerifier<'a> {
                     let f = self.ev(&x.args[0], st, g, false, env)?;
                     let i = self.ev_ast(&x.args[1], st, g, false, env)?;
                     parts.push(Some(self.z.and(&[i.ge_i(0), i.lt(&f.try_file()?.buf.n)])));
+                }
+                if wo && matches!(x.name.as_str(), "f64" | "f64_clamp") && !x.args.is_empty() {
+                    // P18a (R-6z1-4): a contract cast or clamp has the code form's domain (i64 operand of f64(i), lo <= hi for
+                    // clamp; i64(f) is type/cast_range in a contract), so the proof and the printed Rust agree
+                    let a0 = self.ev(&x.args[0], st, g, false, env)?;
+                    match (x.name.as_str(), &a0) {
+                        ("f64", Val::Int(i)) => parts.push(Some(in_range(&self.z, i))),
+                        ("f64_clamp", Val::Fp(_)) if x.args.len() == 3 => {
+                            let lo = self.ev(&x.args[1], st, g, false, env)?;
+                            let hi = self.ev(&x.args[2], st, g, false, env)?;
+                            if let (Val::Fp(lo), Val::Fp(hi)) = (&lo, &hi) {
+                                parts.push(Some(lo.fp_le(hi)));
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 if wo && is_proc_dom(&x.name) {
                     // G10 proc A1 (4.9): a valid stream, and for proc_byte a valid index
@@ -6504,6 +6652,7 @@ impl<'a> FnVerifier<'a> {
             }),
             (Val::Int(a), Val::Int(b)) => Val::Int(ite(a, b)),
             (Val::Bool(a), Val::Bool(b)) => Val::Bool(ite(a, b)),
+            (Val::Fp(a), Val::Fp(b)) => Val::Fp(ite(a, b)),
             (Val::Dt(a, ty), Val::Dt(b, _)) => Val::Dt(ite(a, b), ty.clone()),
             (Val::File(a), Val::File(b)) => Val::File(FileV {
                 ok: ite(&a.ok, &b.ok),

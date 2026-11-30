@@ -1,0 +1,8 @@
+// spec: R-6z1-2 reject
+// P18a: min of +0.0 and -0.0 may be either; its sign is observable through a division
+fn f() -> f64
+  ensures result > 0.0
+{
+  let z: f64 = 0.0;
+  return 1.0 / f64_min(z, -z);
+}

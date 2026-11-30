@@ -1,0 +1,7 @@
+// spec: R-6z1-2 reject
+// P18a: f64_clamp in a contract has the bound obligation lo <= hi (Rust clamp panics otherwise)
+fn f(x: f64) -> bool
+  requires f64_clamp(x, 1.0, 0.0) == 1.0
+{
+  return true;
+}
