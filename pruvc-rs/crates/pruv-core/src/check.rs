@@ -1099,6 +1099,17 @@ pub(crate) fn place_root(e: &Expr) -> Option<&str> {
     }
 }
 
+/// SD-LANG 1: `vec_get::<S>(v, i).f...`, a field path of a borrowed Vec element
+pub(crate) fn vec_elem_field(e: &Expr) -> bool {
+    match e {
+        Expr::FieldAccess(f) => match &*f.base {
+            Expr::Call(c) => c.name == "vec_get" && c.args.first().is_some_and(|v| place_root(v).is_some()),
+            b => vec_elem_field(b),
+        },
+        _ => false,
+    }
+}
+
 pub(crate) fn field_place(mut e: &Expr) -> (&Expr, Vec<String>) {
     let mut path = Vec::new();
     while let Expr::FieldAccess(f) = e {
@@ -9971,8 +9982,8 @@ impl Checker {
                         self.check_text_key(arg, scope, c, None)?;
                     } else if cat.is_some() && is_text_view_op(&n) && want == strt() && matches!(arg, Expr::Call(x) if x.name == "subview") {
                         self.expect_user_arg(arg, &want, scope, c, true)?; // LB7 (R-6g6-3): a borrowed str range, no copy
-                    } else if cat.is_none() && f.foreign && want == strt() && !c
-                        && place_root(arg).is_some()
+                    } else if cat.is_none() && want == strt() && !c
+                        && (place_root(arg).is_some() || !f.foreign && vec_elem_field(arg))
                     {
                         // LG1 G2 (R-6d-3): a String local, parameter or field is lent to a trusted `str` parameter
                         // as `&str` (Rust `s.as_str()` / `&p.f`), with no copy

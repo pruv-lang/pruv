@@ -6964,6 +6964,14 @@ impl<'a> FnGen<'a> {
                 args.push(format!("i64 {}", n));
                 continue;
             }
+            if prm.ty == STR && expr_ty(x).as_deref() == Some("string") {
+                // SD-LANG 1 (R-6d-3b): a String place lent to a Pruv `str` parameter passes its { data, len }, no copy
+                let v = self.ev(x, false)?;
+                let (data, len) = self.string_bytes(v)?;
+                args.push(format!("ptr {}", data));
+                args.push(format!("i64 {}", len));
+                continue;
+            }
             let take = prm.take;
             let v = self.ev(x, take)?;
             match v.k {

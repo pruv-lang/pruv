@@ -1,0 +1,3 @@
+// SD-LANG 1 (R-6d-3b): the callee requires is checked against the lent String
+fn need(s: str) -> i64 requires len(s) > 3 { return len(s); }
+fn g(s: String) -> i64 { return need(s); }

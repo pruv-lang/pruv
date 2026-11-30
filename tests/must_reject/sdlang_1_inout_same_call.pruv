@@ -1,0 +1,4 @@
+// SD-LANG 1 (R-6d-3b): a call with an inout argument does not lend a String place to a str parameter
+struct Turn { prompt: String, used: i64 }
+fn h(inout t: Turn, s: str) -> () { t.used = len(s); }
+fn g(inout t: Turn) -> () { h(inout t, t.prompt); }

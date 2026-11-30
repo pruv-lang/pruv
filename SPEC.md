@@ -788,6 +788,20 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   ([runtime](tests/runtime/lg1_2_g2_contract.pruv), [wrong claim](tests/must_reject/lg1_2_g2_contract_wrong.pruv),
   [unproved requires](tests/must_reject/lg1_2_g2_requires_field.pruv)); String fields of an `inout` struct are
   lent on both backends (an `inout` String parameter is `type/inout_type`) ([runtime](tests/runtime/lg1_2_b5_inout_str.pruv)).
+- R-6d-3b **String places as Pruv `str` arguments (SD-LANG 1, 2026-11-30).** The R-6d-3 lending also applies to a
+  `str` parameter of a Pruv function: a `String` local, parameter or field path, or a field path of a borrowed
+  `Vec<S>` element (`vec_get::<S>(v, i).f`, R-6e-3), is lent for the call with no copy (Rust `s.as_str()` /
+  `(&v[i].f).as_str()`, the hand `&turn.prompt` deref; LLVM the String's data and length). The callee's `str`
+  parameter is the same text value for the prover, so its `requires` is checked and its `ensures` instantiated on
+  that value; the element index of a `vec_get` argument keeps its range obligation. A call that has an `inout`
+  argument keeps the old rule (`type/type_mismatch`), so the lent text never aliases a place the call changes; any
+  other `String` expression (a call result, a moved binding) is rejected as in R-6d-3.
+  Tests: [accept](tests/spec/r6d_3b_string_place_pruv_str.pruv), [reject non-place](tests/spec/r6d_3b_string_call_pruv_str.pruv),
+  [runtime both backends](tests/runtime/sdlang_1_string_str.pruv); also rejected: a wrong claim about the lent text
+  ([ensures](tests/must_reject/sdlang_1_contract_wrong.pruv)), an unproved callee requires
+  ([requires](tests/must_reject/sdlang_1_requires.pruv)), a [moved binding](tests/must_reject/sdlang_1_moved.pruv),
+  an [inout argument in the same call](tests/must_reject/sdlang_1_inout_same_call.pruv) and an unproved
+  [element index](tests/must_reject/sdlang_1_vec_elem_bounds.pruv).
 - R-6d-4 **Host records (LG1-2 G3).** A top-level item `trusted rust struct Name { f: T, .. } = "::crate::Path";`
   declares a record whose Rust type is owned by a `--rust-extern` crate (or `::std`, as for fn paths). Field types are limited to `bool`,
   `i8`..`i64`, `u8`..`u64`, `f64` (P18a-2), `Option<f64>` (P18a-3, R-6z1-7), `String` and `Vec<i64>`; type parameters and invariants are rejected
