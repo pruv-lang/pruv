@@ -1,0 +1,57 @@
+// spec: R-6z1-9 accept
+// P18b: order, sign, range and pairwise monotone facts of variable-by-variable f64 arithmetic (RUST_PARITY 18.2)
+fn add_mono(a: f64, b: f64, c: f64) -> bool
+  requires a <= b && -1000.0 <= a && b <= 1000.0 && -1000.0 <= c && c <= 1000.0
+  ensures result
+{
+  return a + c <= b + c;
+}
+
+fn sub_anti(a: f64, b: f64, c: f64) -> bool
+  requires a <= b && -1000.0 <= a && b <= 1000.0 && -1000.0 <= c && c <= 1000.0
+  ensures result
+{
+  return c - a >= c - b;
+}
+
+fn mul_mono(a: f64, b: f64, c: f64) -> bool
+  requires a <= b && 0.0 <= a && b <= 1000.0 && 0.0 <= c && c <= 1000.0
+  ensures result
+{
+  return a * c <= b * c;
+}
+
+// a strictly positive divisor: c = -0.0 would reverse the order
+fn div_mono(a: f64, b: f64, c: f64) -> bool
+  requires a <= b && 0.0 <= a && b <= 1000.0 && 0.5 <= c && c <= 1000.0
+  ensures result
+{
+  return a / c <= b / c;
+}
+
+// range: operands up to 2^1022 in magnitude give a finite sum
+fn sum_fin(a: f64, b: f64) -> f64
+  requires 0.0 <= a && a <= 1.0e300 && 0.0 <= b && b <= 1.0e300
+  ensures f64_is_finite(result) && result >= a && result >= b
+{
+  return a + b;
+}
+
+fn diff_sign(a: f64, b: f64) -> f64
+  requires f64_is_finite(a) && f64_is_finite(b) && b <= a
+  ensures result >= 0.0 && result <= a - b
+{
+  return a - b;
+}
+
+// a field read may be NaN: the branch gives the premise
+struct P { x: f64, y: f64 }
+
+fn dist(p: P) -> f64
+  ensures f64_is_nan(result) || result >= 0.0
+{
+  if f64_is_finite(p.x) && f64_is_finite(p.y) && p.x >= 0.0 && p.y >= 0.0 {
+    return p.x * p.y;
+  }
+  return -0.0;
+}

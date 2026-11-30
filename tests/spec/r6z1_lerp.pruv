@@ -1,0 +1,10 @@
+// spec: R-6z1-9 accept
+// P18b lerp: only the lower bound a <= a + t * (b - a) is a fact; the upper bound is a clamp (RUST_PARITY 18.2)
+fn lerp(a: f64, b: f64, t: f64) -> f64
+  requires f64_is_finite(a) && f64_is_finite(b) && a <= b && 0.0 <= t && t <= 1.0 && f64_is_finite(b - a)
+  ensures a <= result && result <= b
+{
+  let r: f64 = a + t * (b - a);
+  assert r >= a;
+  return f64_clamp(r, a, b);
+}

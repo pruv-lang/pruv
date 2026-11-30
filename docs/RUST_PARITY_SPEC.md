@@ -79,7 +79,8 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P18a-1 | f64 on LLVM | `double` lowering with plain IEEE ops, `fcmp`, `select`, `fptosi`/`sitofp` (15.7); today `codegen/unsupported_type` | llvm_pending | medium |
 | P18a-2 | f64, remaining forms | done (R-6z1-4 round trip, R-6z1-6..8, section 16): f64 in fields, enums, `Option`, tuples, `Vec`, user generic types, type arguments; `==` on a type holding f64 is `type/eq_type`, f64 keys `type/f64_key`; f64 in trusted, foreign and host-entry signatures and host records; `str_parse_f64`, `string_push_f64`; `i64(f64(m)) == m` for an i64 variable or literal with `\|m\| <= 2^53`; Pruv form of req `turns_of` tools decision (G6, 16.6). Rust back end only. Leftovers done in P18a-3 (16.8, 16.9) | P18a, P12, P17 | medium |
 | P18a-3 | f64, P18a-2 leftovers | done (R-6z1-6, R-6z1-7, 16.9): `Option<f64>` fields of trusted host records (R-6d-4); `[f64]` and `[f64; N]` arrays (read, index, `len`, `for`, P15 iterators, `inout` element write; proof `Elem::Abs` over FP64; `arr_sort`/`arr_binary_search`/`sorted` stay `type/sort_elem`, whole-array `==` `type/eq_type` for `[f64]` and `type/fixed_array_operation` for `[f64; N]`); `map_updated` on a value holding f64 is `type/eq_type`; audit-leftover tests. Parse value and Display digits stay unspecified (measured cost, 16.9). Rust back end only. Left as P18a-4: see 16.10 | P18a-2 | medium |
-| P18b | f64 range contracts | contracts over variable-by-variable arithmetic (lerp, midpoint, `a<=b => a+c<=b+c`) and mixed Int/FP invariants (sums, round trips); needs a redesign: sound interval facts from rounding monotonicity generated before the query; spike shows plain FP queries exceed rlimit 20M and 60s | P18a | high |
+| P18b | f64 range contracts | done (2026-11-30, Rust back end, SPEC R-6z1-9, R-6z1-10, design section 18): front-end facts from rounding monotonicity (NaN propagation, finite results for bounded operands, order and sign of `+ - * /`, pairwise monotone facts over a shared operand, midpoint, `f64(i)` finite/sign/order) checked in an abstract attempt (rlimit 4M) before the unchanged exact query; lerp lower bound proved, upper bound false (counterexample); `i64(f64(e))` round trip for any i64 expression. Left in P18b-1 (18.10) | P18a | high |
+| P18b-1 | f64, P18b leftovers | f64 sums of i64 values in a loop (exact-integer FP domain); see 18.10 | P18b | medium |
 | P19 | Search and sort | `lower_bound`/`binary_search` with a sorted precondition; sort proven sorted and a permutation (one algorithm and type first, then `Ord` generic). Done (2026-11-30, Rust back end, SPEC R-6z2-1..3, design section 17): contract-only `sorted(a)` on `[i64]`/`[u8]`/`[u16]`; `arr_binary_search(a, x) -> Result<i64, i64>` with `sorted(a)` at the call, Ok/Err facts, Rust `binary_search`; `arr_sort(inout a)` proven sorted and a permutation (inverse index witnesses), Rust `sort_unstable`; f64 elements `type/sort_elem`; remaining in P19-1 and P19-2 | G8, std | high |
 | P19-1 | Search and sort on LLVM | LLVM lowering of `sorted` (runtime check), `arr_binary_search` and `arr_sort`; today `codegen/unsupported_type` (R-6z2-3) | P19, llvm_pending | medium |
 | P19-2 | Search and sort, remaining forms | `partition_point` with a predicate closure; `sort_by_key`/`sort_by` with a P13 closure (key and comparator typing, wrong-typed closure reject); `dedup`; `Vec<T>` and the other integer widths; an `Ord` generic form; a user-visible permutation predicate (design 17.5); audit follow-ups: tests for `[u16]` values above 255 in search and sort, duplicate counts after a sort, `sorted(old(a))`, `arr_sort` on a struct field and as a subexpression, and the unreached narrowed-layout branch of the search codegen (storage pins these arrays to i64) | P19, P13 | medium |
@@ -776,7 +777,8 @@ values). `%` on `f64` and any mix of `f64` with an integer or `bool` operand are
 constant-coefficient form (`x * 0.5`, `v * 0.9 + 0.05`) proves cheaply (spike 80-220 ms). Variable-by-variable
 arithmetic compiles and is modelled exactly, but a contract about its result (lerp, midpoint, monotonicity) is P18b:
 z3 returns unknown within rlimit 20M and the compiler reports `verify/verify_unknown` with the hint "a contract over f64
-arithmetic of two variables needs P18b: clamp the result or branch on f64_is_finite". The result is never modelled
+arithmetic of two variables needs P18b: clamp the result or branch on f64_is_finite" (this was the P18a state; P18b
+proves the forms of section 18 and the hint reads as in 18.7). The result is never modelled
 as a real and never assumed non-NaN.
 
 ### 15.5 Casts
@@ -923,7 +925,7 @@ An `Option<f64>` field of a trusted host record stays the P12 optional-field row
 
 - `Option<f64>` fields of trusted host records (with the P12 optional-field row) and applying 16.6 to the bench port.
 - Proof of the parsed value (decimal rounding) and of the Display digits; `inf`/`NaN`/exponent texts in the parse model.
-- Round trips through expressions other than a variable or literal (needs P18b interval facts).
+- Round trips through expressions other than a variable or literal (done in P18b, R-6z1-10).
 - `[f64]` arrays and fixed arrays of f64 (done in P18a-3, 16.9).
 - Audit leftovers (optional findings, not required): a `Result<f64>` NaN case in r6z1_compound; a test for
   `i64(f64(m))` near `2^63` (`verify/cast_range`); tests for the `str_parse_f64` Some/None tags and its
@@ -999,7 +1001,8 @@ struct and `!=` on `Option` (r6z1_eq_tuple, _enum, _result, _nested, r6z1_ne_opt
 - The req port edit of 16.6 with `imported_tools: Option<f64>` decided in Pruv: needs bench/l3/req/port/scenario.rs
   (lines 191, 212) and its fixture facts to change with port.pruv/host.rs, outside this bundle's paths.
 - `Option` payloads other than `f64` in host records (with a P12 optional-field row).
-- Parse value and Display digits (16.9 measured cost); round trips through other expressions (P18b).
+- Parse value and Display digits (16.9 measured cost, unspecified, 18.6); round trips through other expressions are
+  done in P18b (R-6z1-10).
 
 ## 17. P19 search and sort (design, 2026-11-30)
 
@@ -1069,3 +1072,152 @@ key" has no stable key to state. `sort_by_key` needs either closure arguments at
 - Generated Rust: `a.binary_search(&pruv_x).map(|pruv_i| pruv_i as i64).map_err(|pruv_i| pruv_i as i64)` and
   `a.sort_unstable();`; hand Rust uses `binary_search` once (bench/l3/budget/harness.rs) and `sort_unstable` on
   integer `Vec`s.
+
+## 18. P18b f64 range contracts (design, 2026-11-30)
+
+SPEC R-6z1-9 (front-end FP facts), R-6z1-10 (round trip of an i64 expression). Rust back end only; every f64 program
+stays `codegen/unsupported_type` on LLVM (P18a-1, unchanged). Measured basis: work/p18_spike/REPORT.md (plain FP64
+queries over variable-by-variable arithmetic exceed rlimit 20M and 60 s under every tactic).
+
+### 18.1 Idea: abstract attempt with facts, then the exact query
+
+- Every f64 `+ - * /` whose two operands are both non-constant (the P18a `fp_var_arith` shape) and every `f64(i)` cast
+  whose evaluated integer term is not a z3 numeral is registered (a cast of a constant, including
+  a `let` bound to a literal, stays the exact constant) as a term `t` with a fresh FP64 constant `v_t`; a midpoint `fl(s / 2.0)`, `fl(s * 0.5)` or `fl(0.5 * s)` of a
+  registered sum `s` is registered too. The exact encoding is unchanged: values, path
+  conditions and obligations still carry the bit-level term `t`.
+- At each registration the front end adds facts about `t` (18.2). A fact is a closed implication over the term and its
+  operands; it holds for every IEEE input (NaN, both infinities, both zeros, subnormals, ties-to-even), so it is
+  implied by the exact definition of `t`.
+- A proof obligation in a function with registered terms first runs one abstract attempt: path condition, guards,
+  facts and `not ob`, with every registered `t` replaced by `v_t` (z3 `substitute`, outermost match first; nested terms
+  become nested constants). The attempt has its own rlimit 4M. `unsat` is a proof: any model of the exact query gives
+  a model of the abstract one (`v_t := t`, facts hold), so the abstraction only drops information.
+- Anything else (sat, unknown) falls back to the existing exact stages (0, 1, 2) with rlimit 20M, byte-identical to
+  P18a queries: a false contract still gets the exact counterexample or `verify/verify_unknown`; a model of the
+  abstract attempt is never reported (it may be spurious, spike `lerp2_range_lemma`).
+- Functions without registered terms run exactly as before (no extra attempt, same trace).
+
+### 18.2 Fact rules (each premise missing: no fact)
+
+Notation: `fin(x)` = not NaN and not infinite, `nn(x)` = not NaN, `<=`/`>=` are IEEE `fp.leq`/`fp.geq` (false on NaN,
+`-0.0 == 0.0`), `v = fl(x op y)` RNE.
+
+| Rule | Premise | Fact | Evidence |
+|---|---|---|---|
+| nan | `x` or `y` NaN | `v` NaN (+ - * /) | z3 Float64 unsat 0.01 s |
+| notnan | `fin(x)`, `fin(y)` (and `y != 0` for `/`) | `nn(v)` | z3 Float64 unsat <= 2.1 s |
+| range | `fin`, `abs <= 2^1022` both (+ -), `abs <= 2^511` both (*) | `fin(v)` | z3 Float64 (work/p18b/range_check.py) |
+| add_order | `y >= 0` (resp. `y <= 0`), `nn(v)` | `v >= x` (resp. `v <= x`); same with `x`, `y` swapped | z3 Float64 unsat 0.2 s |
+| sub_order | `y >= 0` (resp. `y <= 0`), `nn(v)` | `v <= x` (resp. `v >= x`); `x >= y`, `nn(v)` gives `v >= 0` | z3 Float64 unsat <= 0.7 s |
+| mul_sign | `x >= 0`, `y >= 0`, `nn(v)` | `v >= 0` | z3 Float64 unsat 0.05 s |
+| mul_unit | `0 <= x <= 1`, `y >= 0`, `nn(v)` | `v <= y` (and swapped) | z3 FP(3,4)/(4,6)/(5,11) unsat; Float64 > 60 s |
+| div_sign | `x >= 0`, `y > 0`, `nn(v)` | `v >= 0` | z3 Float64 unsat 0.8 s |
+| mono | two terms `v1 = fl(a op c)`, `v2 = fl(b op c)` with the same `c` term (or same left term `c` for `c - a`): `a <= b`, `nn(v1)`, `nn(v2)`; for `*` also `c >= 0`, for `/` `c > 0` (strict: `c = -0.0` reverses the order, z3 FP(3,4) cex `a = -inf`, `b = 0.1875`, `c = -0.0`) | `v1 <= v2` (`c - a` gives `v1 >= v2`); `+`, `*` also match the swapped operand | z3 FP(3,4)/(4,6) unsat, FP(5,11) unsat for + and -, `*`/`/` 120 s unknown at FP(5,11) |
+| midpoint | `m = fl(fl(a + b) / 2.0)` or `* 0.5`: `fin(a)`, `fin(b)`, `fin(a + b)` | `a <= b` gives `a <= m <= b`, `b <= a` gives `b <= m <= a` | z3 Float64 unsat 41.9 s |
+| cast | `f64(i)`, `i` in i64 range | `fin(v)`, `-2^63 <= v <= 2^63`, `i >= 0` gives `v >= 0`, `i <= 0` gives `v <= 0`; two casts with both `i`, `j` in i64 range and `i <= j` give `v_i <= v_j` | z3 Float64 unsat (fin, range, sign); monotone: Float64 60 s unknown, sbv8/16/24/32 into FP(3,4)/(4,6)/(5,11)/(8,24) unsat |
+
+The order and monotone rules are rounding monotonicity (`x <= y` in the reals gives `fl(x) <= fl(y)`, and `fl(z) = z`
+for a float `z`): the real result is on the claimed side of a float, so its rounding is too. Where z3 cannot finish on
+Float64 the rule is checked by bit-blasting on three smaller IEEE formats (work/p18b/facts_check.py); the argument is
+format-independent.
+
+Not facts (false; given as counterexamples, tests must reject):
+- midpoint without `fin(a + b)`: `a = b = -1.4222425261293931e308`, `a + b = -inf`, `(a + b) / 2.0 = -inf < a`.
+- lerp upper bound `a + t * (b - a) <= b` for finite `a <= b`, `t` in [0, 1]: `t = 1.0`, `a = 1.0436096431476471e-14`,
+  `b = 3.2483178991742583`: `b - a` rounds up and the result is `3.2483178991742587 > b`. Only the lower bound is
+  promised: `a <= a + t * (b - a)` when `fin(a)`, `fin(b)`, `a <= b`, `0 <= t <= 1` and `fin(b - a)` (derived from
+  sub_order, notnan, mul_sign, mul_unit, add_order; z3 Float64 checks the lower bound directly in 9.4 s). Users clamp
+  the result (`f64_clamp(r, a, b)`) for the upper bound, as hand Rust does.
+- `x / c` monotone for `c >= 0`: `c = -0.0` (counted as `>= 0`) flips the sign of both results.
+
+### 18.3 Where premises come from
+
+No separate analysis: premises are the path condition. `requires f64_is_finite(a)`, `requires 0.0 <= t && t <= 1.0`,
+an `if f64_is_finite(x)` branch, a `f64_clamp` result (exact `ite` over its bounds), loop invariants and earlier facts
+are all in the abstract query, so z3 chains implications over FP constants and comparisons only (no bit-level
+arithmetic). A fact whose premise does not hold in the query is inert.
+
+### 18.4 Query cost and limits
+
+- Abstract attempt: rlimit 4M per obligation (target under 0.5 s); the exact stages keep rlimit 20M (15.8). A proved
+  obligation costs one abstract attempt; an unproved one costs the abstract attempt plus the P18a exact stages.
+- Facts are generated per registration; the pairwise mono rule only for terms with the same op and a shared operand
+  term, at most 64 term pairs per function, shared by arithmetic and cast pairs, two implications each (later pairs are dropped; dropping facts is sound).
+- Measured per form in 18.7.
+
+### 18.5 Mixed Int/FP
+
+- `i64(f64(e))` for any i64 expression `e` (not only a variable or literal): folds to `e` under `-2^53 <= e <= 2^53`
+  (16.4 extended, R-6z1-10). The int term of `e` is taken from the `f64(..)` call that produced the FP value (no
+  second evaluation of `e`, so a call in `e` is not evaluated twice).
+- Cast facts (18.2 `cast`) let a contract compare an f64 of an i64 with other f64 values without `int2bv` in the
+  abstract attempt.
+- f64 sums of i64 values in a loop (`abs(s) <= f64(i) * max`, exact below 2^53): not provable from these facts (the
+  step needs exact integer arithmetic in FP: `fl(f64(i) * m) + m == fl(f64(i + 1) * m)` with an exact-integer domain).
+  P18b-1.
+
+### 18.6 Parse value and Display digits
+
+Stay unspecified (16.9 measured cost: 8.99 s and 26.65 s unknown at 20M). A fact form `parse(display(x)) == x` needs
+both functions' texts linked through the string model (the appended bytes of `string_push_f64` as the input of
+`str_parse_f64`), a new string-level axiom with no cheap check; the one-ulp interval of a parsed decimal needs the
+decimal value as a real, the measured cost. No hand use (15.1). Kept out; no P18b-1 row unless a hand use appears.
+
+### 18.7 Reject codes, hints, tests
+
+- No new codes. A contract the facts cannot prove keeps the P18a outcome: `verify/<code>` with the exact
+  counterexample when z3 finds one, else `verify/verify_unknown`. The hint becomes "a contract over f64 arithmetic of
+  two variables was not proved by the P18b facts or the exact query (RUST_PARITY 18): require f64_is_finite and
+  ranges of the operands, clamp the result or branch on f64_is_finite" (end audit: the earlier wording "proved from
+  P18b facts only" contradicted the exact fallback).
+
+### 18.8 Debate (Codex gpt-6.2-astra, high, 2026-11-30)
+
+Opposing review of 18.1-18.7 (work/p18b/debate.md). No counterexample to a rule under its stated premises (21
+boundary values: NaN, both infinities, both zeros, least subnormal, largest finite, rounding ties).
+
+Accepted:
+- `cast` pairwise rule: both integers must be in i64 range in the premise (`int2bv(64)` reads `2^63` as `-2^63`, so
+  `0 <= 2^63` alone would give a false fact). Applied in 18.2.
+- `notnan` for `/` excludes both zeros of the divisor (`not fp.isZero(y)`), not only `y != 0.0` by value.
+- Substitution soundness: only closed terms are registered (operands built from free constants); a term inside a
+  quantifier body carries bound variables and is not matched, so the `v_t := t` model extension argument holds.
+  Operands are matched by AST identity, never by `fp.eq` (`+0`/`-0` and NaN differ).
+- midpoint: the `* 0.5` form and the reversed end points (`b <= a`) are tested like `/ 2.0`.
+- Premises from `Vec<f64>`/struct fields and loop accumulators are not assumed: tests read a field and branch, and a
+  loop invariant restores the range each iteration; integer-exact sums stay P18b-1.
+- Record measured abstract/exact times per form (18.9) instead of the 0.5 s target only.
+
+Rejected:
+- Selecting monotone pairs by back-tracing the goal instead of the first 64: hand forms have at most a few shared
+  operands per function; the cap only drops facts (sound) and a back-trace pass is new machinery with no measured need.
+- Skipping the abstract attempt for obligations independent of the registered terms: values bound by `let` are the
+  terms themselves, so a syntactic independence test misses most uses; the cost is measured instead (18.9).
+
+### 18.9 Measured (pruvc wall time, 2026-11-30, release build)
+
+| Form | Test | Before (P18a) | After (P18b) |
+|---|---|---|---|
+| mono `+ - * /`, range, sign, field branch | r6z1_facts | unknown, 15.9 s | proved, 0.06-0.09 s |
+| midpoint `/ 2.0`, `0.5 *`, bisection loop | r6z1_mid | unknown, 14.0 s | proved, 0.43 s |
+| lerp lower bound + clamp | r6z1_lerp | unknown, 3.0 s | proved, 0.19 s |
+| round trip of an expression, cast order | r6z1_round_expr | unknown, 11.3 s | proved, 0.05 s |
+| lerp upper bound (false) | r6z1_lerp_hi | verify_unknown, 1.1 s | verify_unknown, 2.4-2.7 s |
+| midpoint without finite sum (false) | r6z1_mid_range | - | `verify/ensures` with counterexample, 0.12 s |
+| `/` with divisor `>= 0.0`, `a < 0 < b` (false) | r6z1_div_zero | - | `verify/ensures`, counterexample `c = -0.0`, 1.0 s |
+| 2^53 + 1 round trip (false) | r6z1_round_expr_over | - | `verify/ensures`, 0.8 s |
+| ratio contract (P18b boundary) | r6z1_p18b | verify_unknown, 5.1 s | verify_unknown, 5.9 s |
+
+The 66 R-6z1 tests that existed before P18b: 9.70 s in total before, 9.65 s after; none slower by more than 20%
+(r6z1_llvm was 0.42 -> 0.57 s until the cast range fact `-2^63 <= v <= 2^63` was added; now 0.04 s). A false
+contract pays the abstract attempt (rlimit 4M) on top of the unchanged exact stages.
+
+### 18.10 Left (P18b-1)
+
+- f64 sums of i64 values in a loop (18.5): needs an exact-integer FP domain fact.
+- Parse value and Display digits stay unspecified (18.6); no row unless a hand use appears.
+- End audit optional findings: abstract constants are named `fp_term!N` per function (sound because one query only
+  holds one function's assertions; switch to fresh constants if queries ever mix functions); the mono facts and the
+  swapped mul_unit fact have no direct Float64 proof (small formats plus the format-independent argument, 18.2).
+

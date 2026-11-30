@@ -288,6 +288,9 @@ fn lit_width(e: &Expr) -> i64 {
 }
 
 /// P18a: an f64 literal or its negation (constant-coefficient arithmetic stays in P18a).
+/// P18b: pairwise mono and cast facts per function (RUST_PARITY 18.4); later pairs are dropped (sound).
+const FP_PAIR_CAP: usize = 64;
+
 fn fp_constant(e: &Expr) -> bool {
     match e {
         Expr::IntLit(l) => l.kind == ast::LitKind::Float,
@@ -1107,6 +1110,17 @@ pub struct FnVerifier<'a> {
     bv_shadow: HashMap<u32, (Ast, Ast, Vec<Ast>)>,
     /// P18a: an f64 `+ - * /` of two non-constant operands was encoded (an unknown result then names P18b).
     pub(crate) fp_var_arith: bool,
+    /// P18b (RUST_PARITY 18): registered FP terms (bit-level term, fresh FP64 constant) in registration order; the
+    /// abstract attempt replaces each term by its constant.
+    pub(crate) fp_terms: Vec<(Ast, Ast)>,
+    /// P18b: facts over registered terms and their operands; each holds for every IEEE input (RUST_PARITY 18.2).
+    pub(crate) fp_facts: Vec<Ast>,
+    /// P18b: (op, left, right, term) of each registered variable-by-variable `+ - * /`, for the mono and midpoint rules.
+    fp_shapes: Vec<(String, Ast, Ast, Ast)>,
+    /// P18b: (FP term, Int term) of each `f64(i)` cast, for the cast mono rule and the `i64(f64(e))` round trip.
+    fp_casts: Vec<(Ast, Ast)>,
+    /// P18b: pairwise mono facts generated so far in this function (at most `FP_PAIR_CAP`).
+    fp_pairs: usize,
     /// `s.aggs`: (kind, Tc.sexpr(), len(outer)) → F. Insertion order preserved (`len(aggs)` goes into the F name).
     pub(crate) aggs: Vec<((String, String, usize), FuncDecl)>,
     /// LG4 `s.agg_shapes`: (kind, F, body, shape, arity) for the aggregate frame lemma.
@@ -1659,6 +1673,11 @@ impl<'a> FnVerifier<'a> {
             view_term_sums: HashMap::new(),
             bv_shadow: HashMap::new(),
             fp_var_arith: false,
+            fp_terms: Vec::new(),
+            fp_facts: Vec::new(),
+            fp_shapes: Vec::new(),
+            fp_casts: Vec::new(),
+            fp_pairs: 0,
             aggs: Vec::new(),
             agg_shapes: Vec::new(),
             lemmas: Vec::new(),
@@ -3084,12 +3103,176 @@ impl<'a> FnVerifier<'a> {
             ">" => Val::Bool(l.fp_gt(r)),
             ">=" => Val::Bool(l.fp_ge(r)),
             _ => {
+                let t = l.fp_arith(op, &rne, r);
                 if !fp_constant(le) && !fp_constant(re) {
                     self.fp_var_arith = true;
+                    self.fp_arith_facts(op, l, r, &t);
+                } else {
+                    self.fp_midpoint_facts(op, l, r, le, re, &t);
                 }
-                Val::Fp(l.fp_arith(op, &rne, r))
+                Val::Fp(t)
             }
         }
+    }
+
+    /// P18b: register `t` for the abstract attempt; false when it is already registered (its facts exist).
+    fn fp_register(&mut self, t: &Ast) -> bool {
+        if self.fp_terms.iter().any(|(u, _)| u.id() == t.id()) {
+            return false;
+        }
+        let v = self.z.constant(&format!("fp_term!{}", self.fp_terms.len()), &self.z.fp_sort());
+        self.fp_terms.push((t.clone(), v));
+        true
+    }
+
+    /// P18b (RUST_PARITY 18.2): the nan, notnan, range, order, sign, unit and mono facts of `t = fl(l op r)`.
+    fn fp_arith_facts(&mut self, op: &str, l: &Ast, r: &Ast, t: &Ast) {
+        if !matches!(op, "+" | "-" | "*" | "/") || !self.fp_register(t) {
+            return;
+        }
+        let z = &self.z;
+        let zero = z.fp_val(0.0);
+        let one = z.fp_val(1.0);
+        let nn = |x: &Ast| x.fp_is_nan().not();
+        let fin = |x: &Ast| z.and(&[x.fp_is_nan().not(), x.fp_is_infinite().not()]);
+        let mut f: Vec<Ast> = Vec::new();
+        // nan: NaN propagates through + - * /
+        f.push(z.or(&[l.fp_is_nan(), r.fp_is_nan()]).implies(&t.fp_is_nan()));
+        // notnan: finite operands (and a divisor of neither zero) give no NaN
+        let mut pre = vec![fin(l), fin(r)];
+        if op == "/" {
+            pre.push(r.fp_is_zero().not());
+        }
+        f.push(z.and(&pre).implies(&nn(t)));
+        // range: bounded finite operands give a finite result
+        if op != "/" {
+            let k = z.fp_val(if op == "*" { 2f64.powi(511) } else { 2f64.powi(1022) });
+            f.push(z.and(&[fin(l), fin(r), l.fp_abs().fp_le(&k), r.fp_abs().fp_le(&k)]).implies(&fin(t)));
+        }
+        match op {
+            "+" => {
+                for (x, y) in [(l, r), (r, l)] {
+                    f.push(z.and(&[y.fp_ge(&zero), nn(t)]).implies(&t.fp_ge(x)));
+                    f.push(z.and(&[y.fp_le(&zero), nn(t)]).implies(&t.fp_le(x)));
+                }
+            }
+            "-" => {
+                f.push(z.and(&[r.fp_ge(&zero), nn(t)]).implies(&t.fp_le(l)));
+                f.push(z.and(&[r.fp_le(&zero), nn(t)]).implies(&t.fp_ge(l)));
+                f.push(z.and(&[l.fp_ge(r), nn(t)]).implies(&t.fp_ge(&zero)));
+            }
+            "*" => {
+                f.push(z.and(&[l.fp_ge(&zero), r.fp_ge(&zero), nn(t)]).implies(&t.fp_ge(&zero)));
+                for (x, y) in [(l, r), (r, l)] {
+                    f.push(z.and(&[x.fp_ge(&zero), x.fp_le(&one), y.fp_ge(&zero), nn(t)]).implies(&t.fp_le(y)));
+                }
+            }
+            _ => f.push(z.and(&[l.fp_ge(&zero), r.fp_gt(&zero), nn(t)]).implies(&t.fp_ge(&zero))),
+        }
+        // mono: an earlier term of the same op over a shared operand term (AST identity, never fp.eq)
+        for (op2, l2, r2, t2) in &self.fp_shapes {
+            if self.fp_pairs >= FP_PAIR_CAP {
+                break;
+            }
+            if op2 != op {
+                continue;
+            }
+            // (a, b, c, increasing): t = fl(a op c), t2 = fl(b op c), or c - a / c - b (decreasing)
+            let pair = match op {
+                "+" | "*" => [(l, r), (r, l)]
+                    .into_iter()
+                    .flat_map(|(a, c)| [(l2, r2), (r2, l2)].into_iter().map(move |(b, c2)| (a, b, c, c2)))
+                    .find(|(_, _, c, c2)| c.id() == c2.id())
+                    .map(|(a, b, c, _)| (a, b, c, true)),
+                "-" if r.id() == r2.id() => Some((l, l2, r, true)),
+                "-" if l.id() == l2.id() => Some((r, r2, l, false)),
+                "/" if r.id() == r2.id() => Some((l, l2, r, true)),
+                _ => None,
+            };
+            let Some((a, b, c, inc)) = pair else { continue };
+            let mut base = vec![nn(t), nn(t2)];
+            match op {
+                "*" => base.push(c.fp_ge(&zero)),
+                "/" => base.push(c.fp_gt(&zero)),
+                _ => {}
+            }
+            let (lo_hi, hi_lo) = if inc { (t.fp_le(t2), t2.fp_le(t)) } else { (t.fp_ge(t2), t2.fp_ge(t)) };
+            let mut p1 = base.clone();
+            p1.push(a.fp_le(b));
+            let mut p2 = base;
+            p2.push(b.fp_le(a));
+            f.push(z.and(&p1).implies(&lo_hi));
+            f.push(z.and(&p2).implies(&hi_lo));
+            self.fp_pairs += 1;
+        }
+        self.fp_shapes.push((op.to_string(), l.clone(), r.clone(), t.clone()));
+        self.fp_facts.extend(f);
+    }
+
+    /// P18b midpoint (RUST_PARITY 18.2): `m = fl(s / 2.0)` or `fl(s * 0.5)` (either side) of a registered `s = fl(a + b)`
+    /// lies between `a` and `b` when `a`, `b` and `s` are finite.
+    fn fp_midpoint_facts(&mut self, op: &str, l: &Ast, r: &Ast, le: &Expr, re: &Expr, t: &Ast) {
+        let lit = |e: &Expr| match e {
+            Expr::IntLit(x) if x.kind == ast::LitKind::Float => x.value.parse::<f64>().ok(),
+            _ => None,
+        };
+        let s = match op {
+            "/" if lit(re) == Some(2.0) => l,
+            "*" if lit(re) == Some(0.5) => l,
+            "*" if lit(le) == Some(0.5) => r,
+            _ => return,
+        };
+        let Some((a, b)) =
+            self.fp_shapes.iter().find(|(o, _, _, u)| o == "+" && u.id() == s.id()).map(|(_, a, b, _)| (a.clone(), b.clone()))
+        else {
+            return;
+        };
+        if !self.fp_register(t) {
+            return;
+        }
+        let z = &self.z;
+        let fin = |x: &Ast| z.and(&[x.fp_is_nan().not(), x.fp_is_infinite().not()]);
+        let pre = [fin(&a), fin(&b), fin(s)];
+        let mut p1 = pre.to_vec();
+        p1.push(a.fp_le(&b));
+        let mut p2 = pre.to_vec();
+        p2.push(b.fp_le(&a));
+        let f1 = z.and(&p1).implies(&z.and(&[a.fp_le(t), t.fp_le(&b)]));
+        let f2 = z.and(&p2).implies(&z.and(&[b.fp_le(t), t.fp_le(&a)]));
+        self.fp_facts.push(f1);
+        self.fp_facts.push(f2);
+    }
+
+    /// P18b cast (RUST_PARITY 18.2): `t = f64(i)` for an i64-range `i` is finite, has the sign of `i`, and two casts
+    /// keep the order of their (both in range) integers.
+    fn fp_cast_facts(&mut self, i: &Ast, t: &Ast) {
+        if self.fp_casts.iter().any(|(u, _)| u.id() == t.id()) {
+            return;
+        }
+        if !i.is_numeral() && self.fp_register(t) {
+            let z = &self.z;
+            let zero = z.fp_val(0.0);
+            let inr = |x: &Ast| z.and(&[x.ge(&z.int_str("-9223372036854775808")), x.le(&z.int_str("9223372036854775807"))]);
+            let mut f = vec![
+                inr(i).implies(&z.and(&[t.fp_is_nan().not(), t.fp_is_infinite().not()])),
+                inr(i).implies(&z.and(&[t.fp_ge(&z.fp_val(-9223372036854775808.0)), t.fp_le(&z.fp_val(9223372036854775808.0))])),
+                z.and(&[inr(i), i.ge(&z.int(0))]).implies(&t.fp_ge(&zero)),
+                z.and(&[inr(i), i.le(&z.int(0))]).implies(&t.fp_le(&zero)),
+            ];
+            for (t2, j) in &self.fp_casts {
+                if self.fp_pairs >= FP_PAIR_CAP {
+                    break;
+                }
+                if j.is_numeral() {
+                    continue;
+                }
+                f.push(z.and(&[inr(i), inr(j), i.le(j)]).implies(&t.fp_le(t2)));
+                f.push(z.and(&[inr(i), inr(j), j.le(i)]).implies(&t2.fp_le(t)));
+                self.fp_pairs += 1;
+            }
+            self.fp_facts.extend(f);
+        }
+        self.fp_casts.push((t.clone(), i.clone()));
     }
 
     fn ev_ast(&mut self, e: &Expr, st: &mut State, g: &[Ast], code: bool, env: &Env) -> R<Ast> {
@@ -3617,7 +3800,11 @@ impl<'a> FnVerifier<'a> {
         };
         let v = match n {
             "f64" => match args.first() {
-                Some(Val::Int(i)) => Val::Fp(i.int2bv(64).fp_from_sbv(&rne)),
+                Some(Val::Int(i)) => {
+                    let (i, t) = (i.clone(), i.int2bv(64).fp_from_sbv(&rne));
+                    self.fp_cast_facts(&i, &t);
+                    Val::Fp(t)
+                }
                 _ => return Err("f64 expects an i64 argument".to_string()),
             },
             "f64_is_nan" => Val::Bool(fp(0)?.fp_is_nan()),
@@ -3677,17 +3864,9 @@ impl<'a> FnVerifier<'a> {
                 let f = f.clone();
                 // P18a-2 (RUST_PARITY §16.7): i64(f64(m)) with |m| <= 2^53 is m (every such integer is an f64), so the
                 // round trip is stated in integer terms and the FP cast terms only decide the other case
-                let exact = match x.args.first() {
-                    Some(Expr::Call(c)) if c.name == "f64" && c.args.len() == 1 && !self.funcs.contains_key("f64") =>
-                        match &c.args[0] {
-                            a @ (Expr::Var(_) | Expr::IntLit(_)) => match self.ev(a, st, g, code, env)? {
-                                Val::Int(m) => Some(m),
-                                _ => None,
-                            },
-                            _ => None,
-                        },
-                    _ => None,
-                };
+                // P18b (R-6z1-10): any i64 expression `e` cast by the f64 builtin; the Int term comes from the cast that
+                // produced `f`, so `e` is not evaluated a second time
+                let exact = self.fp_casts.iter().find(|(t, _)| t.id() == f.id()).map(|(_, m)| m.clone());
                 if let Some(m) = exact {
                     let small = self.z.and(&[m.ge(&self.z.int(-9007199254740992)), m.le(&self.z.int(9007199254740992))]);
                     let lo = self.z.fp_val(-9223372036854775808.0);

@@ -1,0 +1,7 @@
+// P18b: above 2^53 the round trip of an expression is the rounded value: e = 2^53 + 1 gives 2^53, not e
+fn rt(a: i64) -> i64
+  requires 0 <= a && a <= 1
+  ensures result == a + 9007199254740992
+{
+  return i64(f64(a + 9007199254740992));
+}

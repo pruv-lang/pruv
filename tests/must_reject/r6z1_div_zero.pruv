@@ -1,0 +1,7 @@
+// P18b: division is monotone only for a strictly positive divisor; c >= 0.0 admits -0.0, which reverses the order (a < 0 < b keeps both quotients non-NaN)
+fn div_mono(a: f64, b: f64, c: f64) -> bool
+  requires a < 0.0 && 0.0 < b && f64_is_finite(a) && f64_is_finite(b) && c >= 0.0 && c <= 1000.0
+  ensures result
+{
+  return a / c <= b / c;
+}

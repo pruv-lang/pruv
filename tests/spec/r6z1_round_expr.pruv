@@ -1,0 +1,23 @@
+// spec: R-6z1-10 accept
+// P18b: i64(f64(e)) is e for any i64 expression e with |e| <= 2^53, also through a let; f64 casts keep the order
+fn rt(a: i64, b: i64) -> i64
+  requires 0 <= a && a <= 1000000 && 0 <= b && b <= 1000000
+  ensures result == a * b + 1
+{
+  return i64(f64(a * b + 1));
+}
+
+fn rt_let(a: i64) -> i64
+  requires -1000 <= a && a <= 1000
+  ensures result == 2 * a
+{
+  let y: f64 = f64(a + a);
+  return i64(y);
+}
+
+fn cast_mono(i: i64, j: i64) -> bool
+  requires i <= j
+  ensures result
+{
+  return f64(i) <= f64(j);
+}
