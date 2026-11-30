@@ -1584,7 +1584,7 @@ impl Checker {
             if funcs.contains_key(&name) {
                 return Err(terr(f.line, f.col, "dup_fn", format!("function {} defined twice", name), ""));
             }
-            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes")
+            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid")
                 || intwidth::of(src_names.get(fi).map_or(name.as_str(), String::as_str)).is_some()
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
@@ -5433,7 +5433,7 @@ impl Checker {
                     format!("{} returns {}: a par branch must return ()", n, tn(&f.ret)),
                     "call a unit Pruv helper and pass results back through whole inout arrays"));
             }
-        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "str_from_utf8", "truncate", "eq_range", "find_byte", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes"].contains(&n.as_str())
+        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "str_from_utf8", "truncate", "eq_range", "find_byte", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes", "div_euclid", "rem_euclid"].contains(&n.as_str())
             || is_bit_builtin(n)
             || is_word_builtin(n)
             || crate::intwidth::of(n).is_some()
@@ -9562,7 +9562,7 @@ impl Checker {
                 }
             }
         }
-        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes")
+        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid")
             || is_bit_builtin(&n)
             || is_word_builtin(&n);
         let is_old = n == "old" && self.uses_inout && !self.funcs.contains_key(&n); // G5 A0: contextual builtin
@@ -9680,6 +9680,17 @@ impl Checker {
             }
             // P2: pure i64 bit operation, allowed in code and contracts
             _ if is_bit_builtin(&n) => {
+                arity(2)?;
+                self.expect(&mut e.args[0], &i64t(), scope, c, None)?;
+                self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
+                return Ok(i64t());
+            }
+            // R-6p-5c (SD-LANG-1): Euclidean division of i64 values, code only, needs divisor != 0 and not i64::MIN / -1
+            "div_euclid" | "rem_euclid" => {
+                if c {
+                    return Err(terr(line, col, "effect_in_contract", format!("{} is not allowed in contracts", n),
+                        "state the property with / and % over non-negative operands"));
+                }
                 arity(2)?;
                 self.expect(&mut e.args[0], &i64t(), scope, c, None)?;
                 self.expect(&mut e.args[1], &i64t(), scope, c, None)?;

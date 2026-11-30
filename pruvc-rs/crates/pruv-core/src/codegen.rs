@@ -6714,6 +6714,18 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     }
                     return Ok(format!("println!(\"{{}}\", {value})"));
                 }
+                if n == "div_euclid" || n == "rem_euclid" {
+                    // R-6p-5c (SD-LANG-1): Rust's own Euclidean operations; --no-verify checks the domain
+                    let a0 = self.e(arg(a, 0)?)?;
+                    let a1 = self.e(arg(a, 1)?)?;
+                    if self.verified {
+                        return Ok(format!("i64::{}({}, {})", n, a0, a1));
+                    }
+                    return Ok(format!(
+                        "match i64::checked_{}({}, {}) {{ Some(pruv_v) => pruv_v, None => pruv_ovf(\"{} outside domain: need divisor != 0 and not i64::MIN / -1\") }}",
+                        n, a0, a1, n
+                    ));
+                }
                 if n == "is_char_boundary" {
                     // G2 B2
                     let s0 = self.arr_ref(arg(a, 0)?)?;

@@ -6595,6 +6595,37 @@ impl<'a> FnGen<'a> {
             let c = self.op(format!("icmp ne i32 {}, 0", r))?;
             return Ok(V::new(Kind::I1, c));
         }
+        if n == "div_euclid" || n == "rem_euclid" {
+            // R-6p-5c (SD-LANG-1): sdiv / srem rounded to the Euclidean result; --no-verify checks the domain first
+            let x = self.ev(arg(a, 0)?, false)?;
+            let y = self.ev(arg(a, 1)?, false)?;
+            if !self.verified {
+                let nz = self.op(format!("icmp ne i64 {}, 0", y.a))?;
+                let xmin = self.op(format!("icmp eq i64 {}, -9223372036854775808", x.a))?;
+                let yneg1 = self.op(format!("icmp eq i64 {}, -1", y.a))?;
+                let bad = self.op(format!("and i1 {}, {}", xmin, yneg1))?;
+                let fine = self.op(format!("xor i1 {}, true", bad))?;
+                let ok = self.op(format!("and i1 {}, {}", nz, fine))?;
+                let what = format!("{} outside domain: need divisor != 0 and not i64::MIN / -1", n);
+                self.guard(&ok, Fail::Panic1("pruv_panic_arith", what), false)?;
+            }
+            let q = self.op(format!("sdiv i64 {}, {}", x.a, y.a))?;
+            let r = self.op(format!("srem i64 {}, {}", x.a, y.a))?;
+            let neg = self.op(format!("icmp slt i64 {}, 0", r))?;
+            let ypos = self.op(format!("icmp sgt i64 {}, 0", y.a))?;
+            let v = if n == "div_euclid" {
+                let step = self.op(format!("select i1 {}, i64 -1, i64 1", ypos))?;
+                let q2 = self.op(format!("add i64 {}, {}", q, step))?;
+                self.op(format!("select i1 {}, i64 {}, i64 {}", neg, q2, q))?
+            } else {
+                // |y| wraps for i64::MIN; r + |y| is then exact modulo 2^64 and in range
+                let ny = self.op(format!("sub i64 0, {}", y.a))?;
+                let ay = self.op(format!("select i1 {}, i64 {}, i64 {}", ypos, y.a, ny))?;
+                let r2 = self.op(format!("add i64 {}, {}", r, ay))?;
+                self.op(format!("select i1 {}, i64 {}, i64 {}", neg, r2, r))?
+            };
+            return Ok(V::new(Kind::I64, v));
+        }
         if let Some(ins) = bit_llvm(n) {
             // P2: no flags, same IR with and without --no-verify
             let x = self.ev(arg(a, 0)?, false)?;

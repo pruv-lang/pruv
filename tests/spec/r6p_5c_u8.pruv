@@ -1,0 +1,2 @@
+// spec: R-6p-5c reject
+fn g(a: u8) -> i64 { return div_euclid(a, 2); }

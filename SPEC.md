@@ -3160,6 +3160,20 @@ read by the checker, the verifier and both backends.
   Tests: [accept](tests/spec/r6p_5b_usize_pred.pruv), [wrong ensures](tests/spec/r6p_5b_usize_pred_ensures.pruv),
   [mixed arithmetic](tests/spec/r6p_5b_usize_pred_mixed.pruv), [i64 argument](tests/spec/r6p_5b_usize_pred_i64_arg.pruv),
   [runtime](tests/runtime/r6p_5b_usize_pred.pruv).
+- R-6p-5c **Euclidean division `div_euclid` / `rem_euclid` (SD-LANG-1, 2026-12-01).** `div_euclid(a, b)` and
+  `rem_euclid(a, b)` take two `i64` operands and return `i64`, with Rust's `i64::div_euclid` / `i64::rem_euclid`
+  meaning: `a == b * q + r` with `0 <= r < |b|`. The proof obligation (code `verify/div`, message "divisor != 0 and
+  not i64::MIN / -1") is that `b != 0` and not `a == i64::MIN && b == -1`; the verifier's integer `div` / `mod` are
+  the same Euclidean operations, so the result is exact (for example `rem_euclid(z, 146097)` is in `0..146097`).
+  They are code only: in a contract they are `type/effect_in_contract`; other operand types are
+  `type/type_mismatch`; the names are reserved (`type/reserved`). The Rust backend prints `i64::div_euclid(a, b)`
+  (with `--no-verify`, `i64::checked_div_euclid` and a panic outside the domain); the LLVM backend rounds
+  `sdiv` / `srem` to the Euclidean result and checks the domain first with `--no-verify`. The `verify/div` fix text
+  still names the `/` domain.
+  Tests: [accept](tests/spec/r6p_5c_euclid.pruv), [zero divisor](tests/spec/r6p_5c_zero_divisor.pruv),
+  [i64::MIN / -1](tests/spec/r6p_5c_min_neg_one.pruv), [in a contract](tests/spec/r6p_5c_in_contract.pruv),
+  [reserved name](tests/spec/r6p_5c_reserved.pruv), [u8 operand](tests/spec/r6p_5c_u8.pruv),
+  [wrong ensures](tests/spec/r6p_5c_wrong_ensures.pruv), [runtime](tests/runtime/r6p_5c_euclid.pruv).
 - R-6p-6 **Narrow integers and `[u16]` at the Rust host boundary (P12a).** On the Rust backend a `pub` function (a
   host entry of a single-file or module program, or a `pub` function of a module) may take and return any integer
   type of R-6p-1 and R-6p-5 and take a borrowed `[u16]` (and `[u8]`, as before). Code: the Rust wrapper spells each
