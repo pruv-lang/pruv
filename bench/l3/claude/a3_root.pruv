@@ -95,7 +95,7 @@ fn step(prog: [i64], pos: i64, inout col: crate::turns::Collector, inout snaps: 
     let nsn: i64 = snaps[0];
     if nsn >= 64 { return Step { next: -1 }; }
     let at: i64 = 1 + 12 * nsn;
-    snaps[at] = col.begun;
+    snaps[at] = i64(col.begun);
     snaps[at + 1] = 0;
     if col.active { snaps[at + 1] = 1; }
     snaps[at + 2] = 0;
@@ -106,7 +106,7 @@ fn step(prog: [i64], pos: i64, inout col: crate::turns::Collector, inout snaps: 
       k = crate::turns::current(col);
       f[0] = len(vec_get::<crate::turns::Draft>(col.drafts, k).prompt);
       f[1] = len(vec_get::<crate::turns::Draft>(col.drafts, k).reply);
-      f[2] = vec_get::<crate::turns::Draft>(col.drafts, k).used;
+      f[2] = i64(vec_get::<crate::turns::Draft>(col.drafts, k).used);
       f[3] = vec_get::<crate::turns::Draft>(col.drafts, k).tools;
       if vec_get::<crate::turns::Draft>(col.drafts, k).clipped { f[4] = 1; }
       match vec_get::<crate::turns::Draft>(col.drafts, k).created {
@@ -120,7 +120,7 @@ fn step(prog: [i64], pos: i64, inout col: crate::turns::Collector, inout snaps: 
     }
     // the fixture reports the ring slot of the oracle (begun - 1) % 200; the deque keeps the current draft at the back
     let mut slot: i64 = 0;
-    if col.begun >= 1 { slot = (col.begun - 1) % 200; }
+    if col.begun >= 1 { slot = (i64(col.begun) - 1) % 200; }
     snaps[at + 3] = slot;
     snaps[at + 4] = f[0];
     snaps[at + 5] = f[1];
@@ -129,7 +129,7 @@ fn step(prog: [i64], pos: i64, inout col: crate::turns::Collector, inout snaps: 
     snaps[at + 8] = f[4];
     snaps[at + 9] = f[5];
     snaps[at + 10] = f[6];
-    snaps[at + 11] = col.begun - 1;
+    snaps[at + 11] = i64(col.begun) - 1;
     snaps[0] = nsn + 1;
     return Step { next: pos + 1 };
   }
@@ -197,7 +197,7 @@ pub fn run(prog: [i64]) -> [i64] ! alloc
   arr_reserve(inout turns, 10 * plan.kept);
   crate::turns::put_turns(inout turns, inout text, base, col, plan.kept);
   let mut flag: i64 = 0;
-  if plan.kept < col.begun { flag = 1; }
+  if plan.kept < i64(col.begun) { flag = 1; }
   let mut out: [i64] = alloc(0, 0);
   arr_reserve(inout out, head + len(turns) + len(text));
   arr_push(inout out, 0, ns, plan.kept, flag, plan.total);

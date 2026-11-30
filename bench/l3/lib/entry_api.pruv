@@ -131,7 +131,7 @@ fn index_begin_checked(inout progress: [i64], blob: [i64], raw: i64) -> [i64] ! 
   if nt == 0 {
     return crate::ent_bound::index_complete(blob, 0, id, 0, crate::ent_u16::empty(), progress);
   }
-  let pool: i64 = crate::ent_packet::sec_start(blob, 0);
+  let pool: ref [i64] = crate::ent_value::pool_at(blob, crate::ent_packet::sec_start(blob, 0));
   let pl: i64 = crate::ent_value::logical_pool_words(blob);
   let lb: i64 = crate::ent_value::pkt_size(blob);
   let lt: i64 = len(tab);
@@ -146,8 +146,8 @@ fn index_begin_checked(inout progress: [i64], blob: [i64], raw: i64) -> [i64] ! 
     if tab[i] == 6 {
       let off: i64 = crate::ent_value::pstr_off(tab, i);
       let n: i64 = crate::ent_value::pstr_raw_len(tab, i);
-      if !crate::ent_value::span_ok(blob, pool, off, n) { return bad_pkt(blob, 1); }
-      let u: i64 = crate::ent_value::span_units(blob, pool, off, n);
+      if !crate::ent_value::span_ok(pool, off, n) { return bad_pkt(blob, 1); }
+      let u: i64 = crate::ent_value::units_in(pool, off, n);
       if u > pl { return bad_pkt(blob, 1); }
       units = units + u;
     }
@@ -165,8 +165,8 @@ fn index_begin_checked(inout progress: [i64], blob: [i64], raw: i64) -> [i64] ! 
     {
       if tab[j] == 6 {
         let off: i64 = crate::ent_u16::clamp(crate::ent_value::pstr_off(tab, crate::ent_u16::clamp(j, 4294967296)), 1073741823);
-        let nb: i64 = crate::ent_u16::clamp(crate::ent_value::slot_bytes(tab, j), crate::ent_u16::clamp(crate::ent_value::pool_bytes(blob, pool) - off, 1073741823));
-        let at: i64 = crate::ent_value::append_span(inout compact, 0, blob, pool, off, nb, crate::ent_value::span_units(blob, pool, off, nb));
+        let nb: i64 = crate::ent_u16::clamp(crate::ent_value::slot_bytes(tab, j), crate::ent_u16::clamp(crate::ent_value::nbytes(pool) - off, 1073741823));
+        let at: i64 = crate::ent_value::append_span(inout compact, 0, pool, off, nb, crate::ent_value::units_in(pool, off, nb));
         crate::ent_packet::put_vs(inout tab, j, 6, at, nb);
       }
       j = j + 3;

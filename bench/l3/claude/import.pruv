@@ -11,7 +11,7 @@
 // ---- selection helpers ----
 
 // A candidate of `rank` replaces the current best (0 = none yet) when its rank is >= (the A2 selection probe;
-// tail_info and read_window drop a lower rank in entry::ranked before reading its text).
+// tail_packet and read_window drop a lower rank in entry::ranked before reading its text).
 pub fn replaces(best: i64, rank: i64) -> bool
   requires 0 <= best && best <= 3 && 1 <= rank && rank <= 3
   ensures result ==> (best == 0 || rank >= best)
@@ -152,7 +152,7 @@ fn tail_result(title: str, has_title: bool, last: Option<[u8; 24]>) -> [i64] ! a
 // ---- head ----
 
 // claude.ts readHead over at most 65536 bytes read at offset 0; cut_after: the file extends beyond them.
-pub fn read_head(data: [u8], cut_after: bool) -> [i64] ! alloc
+pub fn head_packet(data: [u8], cut_after: i64) -> [i64] ! alloc
 {
   if len(data) > crate::boundary::limit_edge_bytes() {
     return crate::boundary::pair(crate::boundary::code_input_too_large(), 0);
@@ -168,7 +168,7 @@ pub fn read_head(data: [u8], cut_after: bool) -> [i64] ! alloc
     invariant 0 <= offset && offset <= len(data)
     decreases len(data) - offset
   {
-    let step: crate::lines::JsonlStep = crate::lines::jsonl_next(data, offset, !cut_after);
+    let step: crate::lines::JsonlStep = crate::lines::jsonl_next(data, offset, cut_after == 0);
     match step {
       crate::lines::JsonlStep::Line(start, end, next) => {
         let line: crate::entry::Line = crate::entry::parse_line(data, start, end);
@@ -191,7 +191,7 @@ pub fn read_head(data: [u8], cut_after: bool) -> [i64] ! alloc
               }
             }
             if !has_title {
-              let h: crate::entry::Field = crate::entry::human_text(d);
+              let h: crate::entry::Field = crate::entry::human_field(d);
               match h {
                 crate::entry::Field::Value(t) => {
                   if len(t) > 50331648 { return fail_at(start, end, 0); }
@@ -220,14 +220,14 @@ pub fn read_head(data: [u8], cut_after: bool) -> [i64] ! alloc
 
 // claude.ts tailInfo over at most 65536 bytes of the file tail; cut_before: the window starts after offset 0
 // (the first range through its first LF is then discarded). A final unterminated range is accepted.
-pub fn tail_info(data: [u8], cut_before: bool) -> [i64] ! alloc
+pub fn tail_packet(data: [u8], cut_before: i64) -> [i64] ! alloc
 {
   if len(data) > crate::boundary::limit_edge_bytes() {
     return crate::boundary::pair(crate::boundary::code_input_too_large(), 0);
   }
   let mut best: crate::entry::RankedTitle = crate::entry::new_title();
   let mut last: Option<[u8; 24]> = None::<[u8; 24]>;
-  let rest: ref [u8] = crate::framing::skip_first(data, cut_before);
+  let rest: ref [u8] = crate::framing::skip_first(data, cut_before != 0);
   let skipped: i64 = len(data) - len(rest);
   let mut offset: i64 = 0;
   while offset < len(rest)
@@ -359,27 +359,18 @@ fn consume_entry(doc: crate::json::JsonDocument, ty: i64, inout col: crate::turn
   // 1. human prompt
   if ty == -1 { return true; }
   if ty < 0 { return false; }
-  let user: i64 = crate::access::string_is(doc, ty, "user");
-  if user < 0 { return false; }
-  if user == 1 {
-    let sn: i64 = crate::entry::user_string_node(doc);
-    if sn >= 0 {
-      assert crate::json::doc_strings(doc);
-      assert crate::turns::ok(col);
-      return human_string(doc, sn, inout col);
+  let content: crate::entry::Content = crate::entry::human_text(doc, ty);
+  match content {
+    crate::entry::Content::ArrayText(p) => {
+      if len(p) > 50331648 { return false; }
+      let created: crate::time::Iso = stamp_from(doc, crate::access::field(doc, 0, "timestamp"));
+      if created.status < 0 { return false; }
+      crate::turns::begin(inout col, p, created.at);
+      return true;
     }
-    let h: crate::entry::Field = crate::entry::user_text(doc);
-    match h {
-      crate::entry::Field::Value(p) => {
-        if len(p) > 50331648 { return false; }
-        let created: crate::time::Iso = stamp_from(doc, crate::access::field(doc, 0, "timestamp"));
-        if created.status < 0 { return false; }
-        crate::turns::begin(inout col, p, created.at);
-        return true;
-      }
-      crate::entry::Field::Missing => { return true; }
-      crate::entry::Field::Defect(e) => { return false; }
-    }
+    crate::entry::Content::StringNode(c) => { return human_string(doc, c, inout col); }
+    crate::entry::Content::Missing => {}
+    crate::entry::Content::Defect(e) => { return false; }
   }
   // 2. assistant entries
   let asst: i64 = crate::access::string_is(doc, ty, "assistant");
@@ -430,7 +421,7 @@ fn consume_entry(doc: crate::json::JsonDocument, ty: i64, inout col: crate::turn
 
 // String content of a user entry (hand: the prompt is a borrowed `&str`): a plain node is lent as a view to
 // turns::begin; an escaped one takes the owned path (entry::string_content), as before. Same results and defect
-// order as user_text: content defects, then the length check, then the timestamp. Split out of consume_entry
+// order as the owned path: content defects, then the length check, then the timestamp. Split out of consume_entry
 // like answer_string (solver limits).
 fn human_string(doc: crate::json::JsonDocument, c: i64, inout col: crate::turns::Collector) -> bool ! alloc
   requires crate::json::doc_strings(doc)
@@ -598,7 +589,7 @@ pub fn read_window(data: [u8], cut_before: bool) -> [i64] ! alloc
   let nx: i64 = len(text);
   if nx > 5646080 { return fail_zero(); }
   let mut flag: i64 = 0;
-  if cut_before || plan.kept < col.begun { flag = 1; }
+  if cut_before || plan.kept < i64(col.begun) { flag = 1; }
   let mut out: [i64] = crate::boundary::new_packet(nt, nx);
   arr_push(inout out, 1, 2, flag, plan.kept, tr[0], tr[1], -1, 0, -1, 0, -1, 0, mr[0], mr[1]);
   arr_append(inout out, turns, 0, nt);

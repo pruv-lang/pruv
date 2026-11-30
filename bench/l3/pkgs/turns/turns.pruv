@@ -6,17 +6,17 @@
 
 pub struct Plan { kept: i64, total: i64, bytes: i64 }
 
-pub struct Draft { prompt: [u8], reply: [u8], used: i64, tools: i64, created: Option<[u8; 24]>, completed: Option<[u8; 24]>, clipped: bool }
+pub struct Draft { prompt: [u8], reply: [u8], used: usize, tools: i64, created: Option<[u8; 24]>, completed: Option<[u8; 24]>, clipped: bool }
 
-pub struct Collector { drafts: VecDeque<Draft>, begun: i64, active: bool, lost: bool }
+pub struct Collector { drafts: VecDeque<Draft>, begun: usize, active: bool, lost: bool }
 
 pub pred fn ok(c: Collector) -> bool {
-  return 0 <= c.begun && c.begun <= 1000000000000 && len(c.drafts) <= 200 &&
+  return c.begun <= 1000000000000 && len(c.drafts) <= 200 &&
     (c.begun <= 200 ==> len(c.drafts) == c.begun) && (c.begun > 200 ==> len(c.drafts) == 200) &&
     (c.active ==> c.begun >= 1) &&
     (forall i in 0..len(c.drafts): (
       len(c.drafts[i].prompt) <= 32768 &&
-      0 <= c.drafts[i].used && len(c.drafts[i].reply) <= c.drafts[i].used && c.drafts[i].used <= 32768 &&
+      len(c.drafts[i].reply) <= c.drafts[i].used && c.drafts[i].used <= 32768 &&
       0 <= c.drafts[i].tools && c.drafts[i].tools <= 1000000000000000));
 }
 
@@ -130,7 +130,7 @@ pub fn answer(inout c: Collector, text: str, at_text: str) -> () ! alloc
   ensures len(c.drafts) == len(old(c).drafts)
   ensures (c.active && len(at_text) == 24) ==> is_some(c.drafts[len(c.drafts) - 1].completed)
   ensures (c.active && len(text) > 0 && len(old(c).drafts[len(old(c).drafts) - 1].reply) > 0 &&
-    len(text) + 2 <= 32768 - old(c).drafts[len(old(c).drafts) - 1].used) ==>
+    len(text) + 2 <= 32768 - i64(old(c).drafts[len(old(c).drafts) - 1].used)) ==>
     len(c.drafts[len(c.drafts) - 1].reply) == len(old(c).drafts[len(old(c).drafts) - 1].reply) + 2 + len(text)
 {
   if !c.active { return; }
@@ -145,11 +145,11 @@ pub fn answer(inout c: Collector, text: str, at_text: str) -> () ! alloc
       if len(text) == 0 || d.used >= 32768 { return; }
       let mut sep: i64 = 0;
       if len(d.reply) > 0 { sep = 2; }
-      let room: i64 = 32768 - d.used;
+      let room: i64 = 32768 - i64(d.used);
       if sep + len(text) <= room {
         arr_append(inout d.reply, "\n\n", 0, sep);
         arr_append(inout d.reply, text, 0, len(text));
-        d.used = d.used + sep + len(text);
+        d.used = d.used + usize(sep + len(text));
       } else {
         if room <= sep {
           arr_append(inout d.reply, "\n\n", 0, room);
@@ -207,7 +207,7 @@ pub fn plan(c: Collector) -> Plan
     result.total + len(c.drafts[len(c.drafts) - 1 - result.kept].prompt) + len(c.drafts[len(c.drafts) - 1 - result.kept].reply) > 2097152
   ensures 0 <= result.bytes && result.bytes <= 2106752
 {
-  let b: i64 = c.begun;
+  let b: i64 = i64(c.begun);
   let mut avail: i64 = b;
   if avail > 200 { avail = 200; }
   let mut i: i64 = 0;
@@ -241,22 +241,23 @@ pub pred fn finished_ok(f: Finished) -> bool {
     (forall i in 0..len(f.turns): (len(f.turns[i].prompt) <= 32768 && len(f.turns[i].reply) <= 32768));
 }
 
-pub fn finish(inout c: Collector) -> Finished ! alloc
+pub fn finish(take c: Collector) -> Finished ! alloc
   requires ok(c)
   ensures finished_ok(result)
 {
-  let p: Plan = plan(c);
-  let trimmed: bool = p.kept < c.begun;
+  let mut owned: Collector = move c;
+  let p: Plan = plan(owned);
+  let trimmed: bool = p.kept < i64(owned.begun);
   let mut turns: Vec<Draft> = vec_new::<Draft>();
-  while len(c.drafts) > 0
-    invariant len(c.drafts) <= 200 && 0 <= p.kept && p.kept <= 200
-    invariant len(turns) + len(c.drafts) <= 200
-    invariant forall i in 0..len(c.drafts): (len(c.drafts[i].prompt) <= 32768 && len(c.drafts[i].reply) <= 32768)
+  while len(owned.drafts) > 0
+    invariant len(owned.drafts) <= 200 && 0 <= p.kept && p.kept <= 200
+    invariant len(turns) + len(owned.drafts) <= 200
+    invariant forall i in 0..len(owned.drafts): (len(owned.drafts[i].prompt) <= 32768 && len(owned.drafts[i].reply) <= 32768)
     invariant forall i in 0..len(turns): (len(turns[i].prompt) <= 32768 && len(turns[i].reply) <= 32768)
-    decreases len(c.drafts)
+    decreases len(owned.drafts)
   {
-    let keep: bool = len(c.drafts) <= p.kept;
-    match vec_pop_front::<Draft>(inout c.drafts) {
+    let keep: bool = len(owned.drafts) <= p.kept;
+    match vec_pop_front::<Draft>(inout owned.drafts) {
       Some(d) => { if keep { turns = vec_push::<Draft>(move turns, move d); } }
       None => {}
     }

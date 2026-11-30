@@ -220,3 +220,10 @@ Verification with the designated release compiler:
 
 The fixed TS oracle passed 136/136. From this directory the rs-only differential command was
 `python3 -Bc 'import q; q.PAIRS = [("rs","rust"),("rs","llvm")]; q.main()'`.
+
+## SHAPE-DIFF-8 hand change
+
+- Hand `canonical_iso` (hand/codex.rs) aligned to the one shared `time::canonical_at` order (main policy: shared hand order,
+  qwen `canon`): one walk over all 24 positions with `match i` (byte 23 `Z` checked inside the walk), then six `u32` field folds.
+  It used to check byte 23 first and walk 0..23. The function is a pure bool predicate; old and new hand agree on 181
+  boundary cases, so no output changes.

@@ -438,5 +438,5 @@ pub fn window(win: [u8], omitted: bool, title: str, model: str) -> [i64] ! alloc
     if q == n { break; }
     p = q + 1;
   }
-  return assemble(crate::turns::packet(crate::turns::finish(inout collector), 0, false), title, model, omitted);
+  return assemble(crate::turns::packet(crate::turns::finish(move collector), 0, false), title, model, omitted);
 }

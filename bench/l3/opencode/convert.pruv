@@ -198,7 +198,7 @@ fn convert_doc(doc: crate::json::JsonDocument, fallback: str) -> [i64] ! alloc
 
     if r != 0 { return crate::packet::simple_error(1, 26, 3, 6); }
   }
-  let col: crate::turns::Collected = crate::turns::packet(crate::turns::finish(inout collector), 0, false);
+  let col: crate::turns::Collected = crate::turns::packet(crate::turns::finish(move collector), 0, false);
   if len(col.text) > 2106752 { return crate::packet::simple_error(1, 26, 3, 6); }
   let mut title: str = export_title(doc, root);
   if len(title) == 0 { title = copy(fallback); }
