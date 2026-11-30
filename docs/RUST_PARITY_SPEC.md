@@ -1082,7 +1082,8 @@ queries over variable-by-variable arithmetic exceed rlimit 20M and 60 s under ev
 ### 18.1 Idea: abstract attempt with facts, then the exact query
 
 - Every f64 `+ - * /` whose two operands are both non-constant (the P18a `fp_var_arith` shape) and every `f64(i)` cast
-  of a non-literal `i` is registered (a cast of a literal stays the exact constant) as a term `t` with a fresh FP64 constant `v_t`; a midpoint `fl(s / 2.0)`, `fl(s * 0.5)` or `fl(0.5 * s)` of a
+  whose evaluated integer term is not a z3 numeral is registered (a cast of a constant, including
+  a `let` bound to a literal, stays the exact constant) as a term `t` with a fresh FP64 constant `v_t`; a midpoint `fl(s / 2.0)`, `fl(s * 0.5)` or `fl(0.5 * s)` of a
   registered sum `s` is registered too. The exact encoding is unchanged: values, path
   conditions and obligations still carry the bit-level term `t`.
 - At each registration the front end adds facts about `t` (18.2). A fact is a closed implication over the term and its

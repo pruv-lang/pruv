@@ -4499,7 +4499,7 @@ back end only (R-6z1-5).
   written stay unspecified in the proof (the program still uses Rust `parse` and `Display`): a sound digit-text model measured past rlimit 20M (docs/RUST_PARITY_SPEC.md section 16.9).
   Must-reject copies of the reject tests are in tests/must_reject/r6z1_*.
 - R-6z1-9 **Range facts (P18b).** Each `+ - * /` of two non-constant `f64` operands, each midpoint
-  `(a + b) / 2.0` or `0.5 * (a + b)` (either side) of such a sum, and each `f64(i)` of a non-literal `i` adds facts that
+  `(a + b) / 2.0` or `0.5 * (a + b)` (either side) of such a sum, and each `f64(i)` whose `i` is not a known constant adds facts that
   hold for every IEEE input (NaN, both infinities, both zeros, subnormals, ties to even): NaN propagates; finite
   operands (and a divisor that is not a zero) give no NaN; finite operands of magnitude at most 2^1022 (`+ -`) or
   2^511 (`*`) give a finite result; a non-NaN `a + b` is on the side of `a` given by the sign of `b`, likewise
