@@ -2542,6 +2542,7 @@ runtime|tests/runtime/r6p19_p12i_two_views.pruv	1 case: obl=0 1	--infer=42aab10f
 runtime|tests/runtime/r6p19_view.pruv	1 case: obl=0 1	--infer=886cfef21a2c
 runtime|tests/runtime/r6p_5b_usize_pred.pruv	1 case: obl=8 1	--infer=87b8f322576e
 runtime|tests/runtime/r6p_5c_euclid.pruv	1 case: obl=8 1	--infer=26818faab632
+runtime|tests/runtime/r6p_5c_euclid_guard.pruv	1 case: obl=1 1	--infer=cdbe9074b983
 runtime|tests/runtime/r6p_5d_option_u16.pruv	1 case: obl=6 1	--infer=88e71c0131b3
 runtime|tests/runtime/r6p_5d_option_u16_enum.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/r6t_4c_narrow_elem.pruv	1 case: obl=24 1	--infer=84127aaac242

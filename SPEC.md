@@ -3200,7 +3200,7 @@ read by the checker, the verifier and both backends.
   Tests: [pred body](tests/spec/r6p_5c_pred_body.pruv), [accept](tests/spec/r6p_5c_euclid.pruv), [zero divisor](tests/spec/r6p_5c_zero_divisor.pruv),
   [i64::MIN / -1](tests/spec/r6p_5c_min_neg_one.pruv), [in a contract](tests/spec/r6p_5c_in_contract.pruv),
   [reserved name](tests/spec/r6p_5c_reserved.pruv), [u8 operand](tests/spec/r6p_5c_u8.pruv),
-  [wrong ensures](tests/spec/r6p_5c_wrong_ensures.pruv), [runtime](tests/runtime/r6p_5c_euclid.pruv).
+  [wrong ensures](tests/spec/r6p_5c_wrong_ensures.pruv), [runtime](tests/runtime/r6p_5c_euclid.pruv), [runtime --no-verify guard](tests/runtime/r6p_5c_euclid_guard.pruv).
 - R-6p-5d **`Option<u16>` (SD-LANG-2, 2026-12-01).** `u16` is a type argument of `Option` only: `Option<u16>` is a
   type of a local, parameter, result, struct field and enum payload field, built with `Some::<u16>(x)` /
   `None::<u16>` or, where `Option<u16>` is expected, with untyped `Some(x)` / `None` (the payload is then checked

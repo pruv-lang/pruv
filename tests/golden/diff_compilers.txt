@@ -3475,6 +3475,7 @@ runtime|runtime/r6p_5b_usize_pred [--no-verify]	2 cases: exit 2	llvm=aa40b6926ec
 runtime|runtime/r6p_5b_usize_pred [default]	2 cases: exit 2	llvm=4f5a4d3a0484	rust=0b27eb0a39d3
 runtime|runtime/r6p_5c_euclid [--no-verify]	2 cases: exit 2	llvm=83978fc5491c	rust=06148977bda1
 runtime|runtime/r6p_5c_euclid [default]	2 cases: exit 2	llvm=258404e17fc7	rust=6aea7dde0f99
+runtime|runtime/r6p_5c_euclid_guard [--no-verify]	2 cases: exit 2	llvm=de527851b22f	rust=6de1baf06116
 runtime|runtime/r6p_5d_option_u16 [--no-verify]	2 cases: exit 2	llvm=5b6bf4a3dc24	rust=ccfad11aee3d
 runtime|runtime/r6p_5d_option_u16 [default]	2 cases: exit 2	llvm=237d77751325	rust=d5ccfd7094f8
 runtime|runtime/r6p_5d_option_u16_enum [--no-verify]	2 cases: exit 2	llvm=355eaf03a03a	rust=2997c5939616
