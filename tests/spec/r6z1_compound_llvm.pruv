@@ -1,0 +1,7 @@
+// spec: R-6z1-6 reject
+// P18a-2: f64 in a struct field is Rust-only (P18a-1)
+struct Turn { tools: f64 }
+fn f(t: Turn) -> bool
+{
+  return t.tools > 0.0;
+}

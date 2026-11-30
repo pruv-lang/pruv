@@ -2167,6 +2167,7 @@ impl<'a> Gen<'a> {
     fn contract_types(&self) -> R<String> {
         let attrs = "#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables)]";
         let mut out: Vec<String> = Vec::new();
+        let fp = crate::emit_common::f64_types(self.table.ordered());
         for d in self.table.ordered() {
             if self.ext.contains(d.name()) {
                 continue; // G9: extended values have no i128 mirror; contracts read them through references (cx)
@@ -2181,7 +2182,8 @@ impl<'a> Gen<'a> {
             }
             let cn = format!("pruv_contract__{}", d.name());
             out.push(attrs.to_string());
-            out.push("#[derive(Clone, Copy, PartialEq, Eq)]".to_string());
+            // P18a-2 (RUST_PARITY §16.3): a mirror holding an f64 has no Eq
+            out.push(if fp.contains(d.name()) { "#[derive(Clone, Copy, PartialEq)]" } else { "#[derive(Clone, Copy, PartialEq, Eq)]" }.to_string());
             match d {
                 TypeDecl::Struct(s) => {
                     let mut fs: Vec<String> = Vec::new();

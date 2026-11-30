@@ -661,6 +661,29 @@ impl ForeignGen {
                 // P17 (R-6e-28): `t.parse::<i64>().ok()` as hand Rust writes it
                 Ok(self.fn_text(name, "t: &str", Some("::std::option::Option<i64>"), &["t.parse::<i64>().ok()".to_string()]))
             }
+            "str_parse_f64" => {
+                // P18a-2 (RUST_PARITY §16.5): `t.parse::<f64>().ok()` as hand Rust writes it
+                Ok(self.fn_text(name, "t: &str", Some("::std::option::Option<f64>"), &["t.parse::<f64>().ok()".to_string()]))
+            }
+            "string_push_f64" => {
+                // P18a-2 (RUST_PARITY §16.5): `write!(s, "{}", x)`, Rust Display (shortest round trip, no exponent)
+                let mut body = self.req_line("(s.len() as u64) + 400 <= (1u64 << 40)", "len(s) + 400 <= 2^40");
+                body.extend(self.snap(STRING, "s"));
+                body.push("{ use ::std::fmt::Write as _; let _ = ::std::write!(s, \"{}\", x); }".to_string());
+                if self.ens {
+                    body.push("pruv_g6_charge(&mut pruv_budget, pruv_snap.len());".to_string());
+                }
+                body.extend(self.ens_line(
+                    "s.as_bytes()[..pruv_snap.len()] == pruv_snap.as_bytes()[..]",
+                    "result[..len(s)] == s",
+                ));
+                body.extend(self.ens_line(
+                    "s.len() >= pruv_snap.len() + 1 && s.len() <= pruv_snap.len() + 400",
+                    "len(s) + 1 <= len(result) <= len(s) + 400",
+                ));
+                body.push("s".to_string());
+                Ok(self.fn_text(name, &format!("mut s: {}, x: f64", STRING), Some(STRING), &body))
+            }
             "string_with_capacity" => {
                 let mut body = self.req_line("n >= 0 && n <= (1i64 << 40)", "0 <= n && n <= 2^40");
                 // unchecked build: a bad n is a representation fault, never a wild cast

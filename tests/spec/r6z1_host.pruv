@@ -1,0 +1,21 @@
+// spec: R-6z1-7 accept
+// P18a-2: f64 in host-entry signatures, a public record and enum with f64, and a trusted rust fn over f64
+pub struct ExternalTurn { id: i64, tools: f64, clipped: bool }
+pub enum Stamp { Num(v: f64), Text(n: i64) }
+trusted rust fn root(x: f64) -> f64
+  ensures true = "::std::primitive::f64::sqrt";
+pub fn tools_of(t: ExternalTurn) -> Option<f64> {
+  if t.tools > 0.0 { return Some::<f64>(t.tools); }
+  return None::<f64>;
+}
+pub fn scale(x: f64, k: f64) -> f64 { return x * k; }
+pub fn total(v: Vec<f64>) -> f64 {
+  let mut s: f64 = 0.0;
+  for x in v.iter() { s = s + x; }
+  return s;
+}
+pub fn keep(take v: Vec<f64>) -> Vec<f64> { return move v; }
+pub fn rows(v: Vec<ExternalTurn>) -> i64 { return len(v); }
+pub fn bump(inout t: ExternalTurn, d: f64) -> () { t.tools = t.tools + d; }
+pub fn r(x: f64) -> f64 { return root(x); }
+pub fn stamp(s: Stamp) -> f64 { match s { Stamp::Num(v) => { return v; } Stamp::Text(n) => { return 0.0; } } }

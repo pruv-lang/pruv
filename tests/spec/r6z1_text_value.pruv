@@ -1,0 +1,11 @@
+// spec: R-6z1-8 reject
+// P18a-2: the parsed value is opaque to the proof (rounding is not modelled), only Some/None is decided
+fn f() -> bool
+  ensures result
+{
+  let o: Option<f64> = str_parse_f64("1");
+  match o {
+    Some(x) => { return x == 1.0; }
+    None => { return false; }
+  }
+}

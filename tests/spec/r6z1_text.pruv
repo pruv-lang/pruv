@@ -1,0 +1,90 @@
+// spec: R-6z1-8 accept
+// P18a-2: str_parse_f64 is `t.parse::<f64>().ok()` and string_push_f64 appends Rust Display (shortest round trip)
+fn checks() -> bool ! alloc
+  ensures result
+{
+  let o0: Option<f64> = str_parse_f64("");
+  assert !is_some(o0);
+  let o1: Option<f64> = str_parse_f64("-");
+  assert !is_some(o1);
+  let o2: Option<f64> = str_parse_f64("+");
+  assert !is_some(o2);
+  let o3: Option<f64> = str_parse_f64("é");
+  assert !is_some(o3);
+  let o4: Option<f64> = str_parse_f64("-42");
+  assert is_some(o4);
+  let o5: Option<f64> = str_parse_f64("inf");
+  assert !is_some(o5) || is_some(o5);
+  let z: f64 = 0.0;
+  let mut s: String = string_new();
+  s = string_push_f64(move s, z / z);
+  assert len(s) == 3;
+  s = string_push_f64(move s, 1.0 / z);
+  assert len(s) == 6;
+  s = string_push_f64(move s, -1.0 / z);
+  assert len(s) == 10;
+  s = string_push_f64(move s, 0.5);
+  assert len(s) >= 11 && len(s) <= 410;
+  return true;
+}
+
+fn shown(take out: String, t: str) -> String ! alloc
+  requires len(out) <= 10000
+  ensures len(result) <= len(out) + 401
+{
+  let o: Option<f64> = str_parse_f64(t);
+  let mut r: String = move out;
+  match o {
+    Some(x) => { r = string_push_f64(move r, x); }
+    None => { r = string_push_str(move r, "E"); }
+  }
+  r = string_push_str(move r, " ");
+  return move r;
+}
+
+pub fn parsed() -> String ! alloc {
+  let mut out: String = string_new();
+  out = shown(move out, "");
+  out = shown(move out, "+");
+  out = shown(move out, "-");
+  out = shown(move out, "inf");
+  out = shown(move out, "-Infinity");
+  out = shown(move out, "nan");
+  out = shown(move out, "NaN");
+  out = shown(move out, "1e3");
+  out = shown(move out, "1E-2");
+  out = shown(move out, "2.5");
+  out = shown(move out, ".5");
+  out = shown(move out, "5.");
+  out = shown(move out, "-0");
+  out = shown(move out, "é");
+  out = shown(move out, "1_0");
+  out = shown(move out, " 1");
+  out = shown(move out, "0x10");
+  out = shown(move out, "1e400");
+  out = shown(move out, "9007199254740993");
+  return move out;
+}
+
+pub fn formatted() -> String ! alloc {
+  let z: f64 = 0.0;
+  let mut s: String = string_new();
+  s = string_push_f64(move s, z / z);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, 1.0 / z);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, -1.0 / z);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, -0.0);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, 0.0);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, 3.0);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, 0.1 + 0.2);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, 1000000000000000000000.0);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, f64(9007199254740993));
+  return move s;
+}

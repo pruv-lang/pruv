@@ -230,9 +230,20 @@ impl GType {
         self.is_fixed() && self.args[0] == Self::str()
     }
 
-    /// P18a: `f64` nested inside another type (an argument of Option, Vec, an array, a tuple...)
-    pub fn nests_f64(&self) -> bool {
-        self.args.iter().any(|a| a.name == "f64" || a.nests_f64())
+    /// P18a-2 (RUST_PARITY §16.1): `f64` in a position that needs `Eq`/`Hash` (a map key or a set element),
+    /// anywhere inside this type.
+    pub fn f64_key(&self) -> bool {
+        let here = self.owner.is_none()
+            && match (self.name.as_str(), self.args.first()) {
+                ("hashmap" | "hashset", Some(k)) => k.mentions_f64(),
+                _ => false,
+            };
+        here || self.args.iter().any(Self::f64_key)
+    }
+
+    /// `f64` anywhere in this type, the type itself included.
+    pub fn mentions_f64(&self) -> bool {
+        (self.owner.is_none() && self.name == "f64" && self.args.is_empty()) || self.args.iter().any(Self::mentions_f64)
     }
 
     pub fn contains_fixed_str(&self) -> bool {
@@ -769,7 +780,8 @@ pub fn nominal_fields(ty: &GType, decls: Decls) -> Result<Vec<GType>, TypeArityE
 // values, so checking the declared fields once with the parameters left abstract is equivalent to checking the
 // substituted fields, and it is linear: Box<Box<i64>> passes, Grow<T> { g: Grow<Option<T>> } is a cycle.
 fn is_value_seen(ty: &GType, decls: Decls, seen: &[String]) -> bool {
-    if ty.int_width().is_some() || *ty == GType::bool() || ty.owner.is_some() {
+    // P18a-2: f64 is a copied scalar value like i64 (RUST_PARITY §16.1)
+    if ty.int_width().is_some() || *ty == GType::bool() || ty.owner.is_some() || (ty.name == "f64" && ty.args.is_empty()) {
         return true;
     }
     if ty.view_payload().is_some() {
@@ -845,6 +857,10 @@ pub fn encode(ty: &GType) -> Result<String, String> {
     }
     if *ty == GType::bool() {
         return Ok("b".to_string());
+    }
+    // P18a-2 (RUST_PARITY §16.1): f64 as a type argument
+    if ty.owner.is_none() && ty.name == "f64" && ty.args.is_empty() {
+        return Ok("d".to_string());
     }
     if ty.owner.is_none() && (ty.name == "option" || ty.name == "result") {
         let prefix = if ty.name == "option" { "o" } else { "r" };

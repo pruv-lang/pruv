@@ -1,0 +1,57 @@
+// spec: R-6z1-7 accept
+// P18a-2 G6: hand req.rs `turns_of` 759 with `imported_tools: if item.tools > 0.0 { Some(item.tools) } else { None }`
+// decided in Pruv: the host hands the f64 over and the record carries it back with the decision (RUST_PARITY §16.6).
+// An `Option<f64>` field of a host record is the P12 optional-field row; the host builds `has_tools.then_some(tools)`.
+trusted rust struct TurnRec { id: i64, created_at: String, tools: f64, has_tools: bool, clipped: bool } = "::p18a2_host::TurnRec";
+trusted rust fn ext_count() -> i64 ! io
+  ensures 0 <= result && result <= 1000
+  = "::p18a2_host::ext_count";
+trusted rust fn ext_tools(k: i64) -> f64 ! io
+  ensures true
+  = "::p18a2_host::ext_tools";
+trusted rust fn push_turn(take t: TurnRec) -> () ! io
+  ensures true
+  = "::p18a2_host::push_turn";
+trusted rust fn show() -> () ! io
+  ensures true
+  = "::p18a2_host::show";
+
+// hand `if item.tools > 0.0 { Some(item.tools) } else { None }`: NaN, 0.0 and -0.0 give None
+fn imported_tools(tools: f64) -> Option<f64>
+  ensures is_some(result) == (tools > 0.0)
+  ensures is_some(result) ==> some_val(result) == tools
+{
+  if tools > 0.0 { return Some::<f64>(tools); }
+  return None::<f64>;
+}
+
+fn turns_of(n: i64, now: str) -> i64 ! alloc, io
+  requires 0 <= n
+  ensures 0 <= result && result <= n
+{
+  let mut kept: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && 0 <= kept && kept <= k
+    decreases n - k
+  {
+    let tools: f64 = ext_tools(k);
+    let o: Option<f64> = imported_tools(tools);
+    match o {
+      Some(x) => { assert x > 0.0 && x == tools; kept = kept + 1; }
+      None => { assert !(tools > 0.0); }
+    }
+    let t: TurnRec = TurnRec { id: k, created_at: string_from(now), tools: tools, has_tools: tools > 0.0, clipped: k == 3 };
+    push_turn(move t);
+    k = k + 1;
+  }
+  return kept;
+}
+
+pub fn run() -> i64 ! alloc, io
+{
+  let n: i64 = ext_count();
+  let kept: i64 = turns_of(n, "now");
+  show();
+  return kept;
+}

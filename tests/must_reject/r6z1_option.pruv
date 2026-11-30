@@ -1,2 +1,0 @@
-// P18a: f64 as a type argument is P18a-2
-fn f(o: Option<f64>) -> i64 { return 0; }

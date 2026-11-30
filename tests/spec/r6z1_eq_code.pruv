@@ -1,0 +1,4 @@
+// spec: R-6z1-6 reject
+// P18a-2: struct values are not compared with == in code (no derived Eq on f64 records)
+struct P { x: f64 }
+fn f(a: P, b: P) -> bool { return a == b; }

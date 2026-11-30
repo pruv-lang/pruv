@@ -1,0 +1,7 @@
+// P18a-2: a contract == on a struct holding f64 is rejected; compare the fields
+struct P { x: f64 }
+fn f(a: P) -> P
+  ensures result == a
+{
+  return a;
+}

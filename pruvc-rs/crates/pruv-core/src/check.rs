@@ -425,6 +425,8 @@ struct Checker {
     extended: HashSet<String>,
     /// declarations transitively containing a buffer (array/str) field
     buffered: HashSet<String>,
+    /// P18a-2 (RUST_PARITY §16.2): declarations holding an f64 directly or through nested declarations
+    floated: HashSet<String>,
     /// recursive function SCCs (names in function order)
     fn_sccs: Vec<Vec<String>>,
     /// (caller name, call line, call col, call targs, callee name) of every checked user call
@@ -1440,10 +1442,11 @@ fn is_int_literal(e: &Expr) -> bool {
     }
 }
 
-/// P18a (RUST_PARITY §15.2): f64 is a scalar of locals, parameters, results and contracts only.
-pub(crate) fn f64_position(line: i64, col: i64) -> PruvError {
-    terr(line, col, "f64_position", "f64 is allowed only as a scalar local, parameter or result (P18a)",
-        "keep the f64 in a local; f64 inside other types, fields and host or foreign signatures needs P18a-2")
+
+/// P18a-2 (RUST_PARITY §16.1): f64 has no `Eq`/`Hash`, so it is never a map key or a set element.
+pub(crate) fn f64_key(line: i64, col: i64) -> PruvError {
+    terr(line, col, "f64_key", "f64 is not a map key or a set element (no Eq or Hash: NaN != NaN)",
+        "key the map by an integer, for example i64(f) after a cast_range check")
 }
 
 fn fixed_str_position(line: i64, col: i64) -> PruvError {
@@ -1657,6 +1660,7 @@ impl Checker {
             boxed_decls: HashSet::new(),
             extended: HashSet::new(),
             buffered: HashSet::new(),
+            floated: HashSet::new(),
             fn_sccs: Vec::new(),
             call_log: Vec::new(),
             eq_tparams: HashSet::new(),
@@ -2511,8 +2515,8 @@ impl Checker {
         if ty.contains_fixed_str() {
             return Err(fixed_str_position(line, col));
         }
-        if ty.nests_f64() {
-            return Err(f64_position(line, col));
+        if ty.f64_key() {
+            return Err(f64_key(line, col));
         }
         if ty.view_base().is_none() && ty.args.iter().any(contains_unsupported_small_int_arg) {
             return Err(small_int_unsupported(line, col, "non-i64 integer and [u16] type arguments require P11", "use i64"));
@@ -2924,8 +2928,8 @@ impl Checker {
                     if ft.contains_fixed_str() {
                         return Err(fixed_str_position(f.line, f.col));
                     }
-                    if ft.name == "f64" || ft.nests_f64() {
-                        return Err(f64_position(f.line, f.col));
+                    if ft.f64_key() {
+                        return Err(f64_key(f.line, f.col));
                     }
                     if matches!(d, TypeDecl::Enum(_)) && is_narrow(&ft) {
                         return Err(small_int_unsupported(f.line, f.col, "non-i64 integer enum payloads require P11", "use i64"));
@@ -3216,7 +3220,13 @@ impl Checker {
                 rev.entry(n).or_default().push(d.name().to_string());
             }
         }
-        for marked in [&mut ext, &mut buf] {
+        let mut fl: HashSet<String> = HashSet::new();
+        for d in types {
+            if decl_fields(d).iter().any(|(_, fd)| GType::from_key(&fd.ty).mentions_f64()) {
+                fl.insert(d.name().to_string());
+            }
+        }
+        for marked in [&mut ext, &mut buf, &mut fl] {
             let mut queue: Vec<String> = marked.iter().cloned().collect();
             while let Some(n) = queue.pop() {
                 if let Some(ms) = rev.get(&n) {
@@ -3230,6 +3240,12 @@ impl Checker {
         }
         self.extended = ext;
         self.buffered = buf;
+        self.floated = fl;
+    }
+
+    /// P18a-2: `t` holds an f64 somewhere (itself, a type argument or a declaration's field)
+    fn holds_f64(&self, t: &GType) -> bool {
+        is_f64(t) || (t.owner.is_none() && self.floated.contains(&t.name)) || t.args.iter().any(|a| self.holds_f64(a))
     }
 
     fn is_extended(&self, ty: &GType) -> bool {
@@ -3421,13 +3437,9 @@ impl Checker {
 
     /// Inout parameters are scalars, arrays, non-generic structs or supported collections.
     fn check_modes(&self, prog: &Program) -> Res<()> {
-        for (i, f) in prog.functions.iter().enumerate() {
+        for f in prog.functions.iter() {
             if GType::from_key(&f.ret).contains_fixed_str() {
                 return Err(fixed_str_position(f.line, f.col));
-            }
-            // P18a: no f64 at a foreign or host boundary (P18a-2)
-            if (f.trusted() || self.host_entry.get(i) == Some(&true)) && (f.ret == "f64" || f.params.iter().any(|p| p.ty == "f64")) {
-                return Err(f64_position(f.line, f.col));
             }
             for p in &f.params {
                 let ty = GType::from_key(&p.ty);
@@ -3551,7 +3563,7 @@ impl Checker {
             let host_vector = |key: &str| {
                 let ty = GType::from_key(key);
                 matches!((ty.name.as_str(), ty.args.as_slice()), ("vec", [elem])
-                    if (*elem == i64t() || *elem == boolt()
+                    if (*elem == i64t() || *elem == boolt() || is_f64(elem)
                         || !crate::gtype::is_tuple_name(&elem.name) && self.owned_aggregate(elem))
                         && self.invariant_owner(&elem.to_key()).is_none())
             };
@@ -3612,6 +3624,13 @@ impl Checker {
         for (line, col, targs, callee) in &self.targ_log {
             let owner = fn_owner(callee);
             for (k, t) in targs.iter().enumerate() {
+                if self.eq_tparams.contains(&(owner.clone(), k)) && self.holds_f64(t) {
+                    // P18a-2: a contract == on a type parameter is identity, not IEEE equality (NaN, -0.0)
+                    return Err(terr(*line, *col, "eq_type",
+                        format!("{} compares its type parameter with == in a contract (directly or through a call), and {} {}",
+                            callee, tn(t), if is_f64(t) { "is f64" } else { "holds an f64" }),
+                        "compare the f64 values with == in a dedicated non-generic function"));
+                }
                 if self.eq_tparams.contains(&(owner.clone(), k)) && self.holds_fixed(t) {
                     return Err(terr(*line, *col, "eq_type",
                         format!("{} compares its type parameter with == in a contract (directly or through a call), and {} holds a fixed-length array",
@@ -6542,7 +6561,7 @@ impl Checker {
                 format!("`iter_mut` over {} is not available yet (P16-2): only slices and fixed arrays", tn(&ct)),
                 "iterate a slice or fixed array, or rebuild the Vec in an indexed loop"));
         } else if base.owner.is_none() && base.name == "vec" && base.args.len() == 1
-            && (base.args[0].int_width().is_some() || base.args[0] == boolt()) {
+            && (base.args[0].int_width().is_some() || base.args[0] == boolt() || is_f64(&base.args[0])) {
             let elem = base.args[0].clone();
             let Some(Stmt::Let(l)) = w.body.get_mut(k) else { unreachable!() };
             let Expr::Index(i) = std::mem::replace(&mut l.value, Expr::BoolLit(BoolLit { line, col, value: true, ty: None }))
@@ -6552,7 +6571,7 @@ impl Checker {
             elem
         } else if base.is_vector() {
             return Err(terr(line, col, "for_iterable",
-                format!("a for loop over {} is not available: only Vec elements of integer or bool type", tn(&ct)),
+                format!("a for loop over {} is not available: only Vec elements of integer, bool or f64 type", tn(&ct)),
                 "iterate the indexes with `for i in 0..len(v)` and read with vec_get (owned elements: P15-2/P16)"));
         } else {
             return Err(terr(line, col, "for_iterable",
@@ -7246,6 +7265,13 @@ impl Checker {
                                 format!("values of {} contain arrays or str and cannot be compared with ==", tn(&lt)),
                                 "compare tags, lengths and indexed contents instead",
                             ));
+                        }
+                        if !is_f64(&lt) && self.holds_f64(&lt) {
+                            // P18a-2 (RUST_PARITY §16.2): a contract == on a compound value is identity, Rust's
+                            // PartialEq is IEEE per field (NaN != NaN, 0.0 == -0.0)
+                            return Err(terr(x.line, x.col, "eq_type",
+                                format!("values of {} contain f64 and cannot be compared with ==", tn(&lt)),
+                                "match the value and compare the f64 fields with =="));
                         }
                         if c {
                             // P7-1 R1: an instantiation holding a [T; N] makes this == unsound (check_eq_targs)
@@ -8167,8 +8193,8 @@ impl Checker {
         if targs.iter().any(GType::contains_fixed_str) {
             return Err(fixed_str_position(e.line, e.col));
         }
-        if targs.iter().any(|t| t.name == "f64" || t.nests_f64()) {
-            return Err(f64_position(e.line, e.col));
+        if targs.iter().any(GType::f64_key) {
+            return Err(f64_key(e.line, e.col));
         }
         if targs.iter().any(GType::is_const_arg) {
             return Err(terr(e.line, e.col, "type_argument", "expected a type argument, found a const length", ""));
@@ -9868,7 +9894,7 @@ impl Checker {
                 return Err(terr(line, col, "foreign_owned_type", format!("{} cannot copy {}", n, tn(payload)), ""));
             }
         }
-        if cat.is_some() && n == "str_parse_i64" && matches!(e.args.first(), Some(Expr::StrLit(l)) if !l.empty) {
+        if cat.is_some() && matches!(n.as_str(), "str_parse_i64" | "str_parse_f64") && matches!(e.args.first(), Some(Expr::StrLit(l)) if !l.empty) {
             // P17 (R-6e-28): a literal is passed as a static &str, so parsing it allocates nothing
             self.static_lit = true;
         }
@@ -11613,7 +11639,7 @@ fn cost_calls(stmts: &[Stmt], out: &mut Vec<Call>) {
 
 /// LB7 (R-6g6-3), LB9 (R-6g8-1): catalog text operations whose text argument may be a str subview.
 fn is_text_view_op(n: &str) -> bool {
-    matches!(n, "string_push_str" | "string_from" | "proc_args_push" | "str_parse_i64")
+    matches!(n, "string_push_str" | "string_from" | "proc_args_push" | "str_parse_i64" | "str_parse_f64")
 }
 
 /// R-6g9-3: `[]` outside a `ref [T]` view position

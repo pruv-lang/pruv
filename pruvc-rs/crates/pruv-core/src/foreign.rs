@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 121] = [
+pub const CATALOG_NAMES: [&str; 123] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -68,6 +68,8 @@ pub const CATALOG_NAMES: [&str; 121] = [
     "string_push_int",
     "string_push_int_pad",
     "str_parse_i64",
+    "str_parse_f64",
+    "string_push_f64",
     "string_byte",
     "string_to_str",
     "string_into_str",
@@ -387,6 +389,19 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             params: vec![p("t", GType::str(), false)],
             ret: mk_option(GType::i64()),
             effects: vec![],
+            tparams: vec![],
+        },
+        // P18a-2 (RUST_PARITY §16.5): f64 text
+        "str_parse_f64" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("t", GType::str(), false)],
+            ret: mk_option(GType::new("f64", Vec::new())),
+            effects: vec![],
+            tparams: vec![],
+        },
+        "string_push_f64" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("s", string_t(), true), p("x", GType::new("f64", Vec::new()), false)],
+            ret: string_t(),
+            effects: alloc(),
             tparams: vec![],
         },
         "string_with_capacity" => CatFn { requires: vec![], ensures: vec![],
@@ -745,7 +760,8 @@ pub fn owned_result(t: &GType) -> bool {
 }
 
 pub(crate) fn trusted_value(ty: &str) -> bool {
-    ty == "bool" || crate::intwidth::of(ty).is_some_and(|width| !width.is_char())
+    // P18a-2 (RUST_PARITY §16.4): f64 crosses a trusted rust fn by value (Rust backend; LLVM rejects every f64)
+    ty == "bool" || ty == "f64" || crate::intwidth::of(ty).is_some_and(|width| !width.is_char())
         || crate::gtype::tuple_components(ty).is_some_and(|fields| fields.iter().all(|f| trusted_value(f)))
 }
 
@@ -805,7 +821,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], hosts: &std::collect
             fc,
             "foreign_signature",
             format!("result type {} is not allowed on a trusted rust fn", format_type(&ret)),
-            "return bool, a signed or unsigned integer (i8..i64, u8..u64), a value tuple of those, (), Option<i64|bool>, Result<i64|bool>, String, Vec<i64>, Vec<String> or a `ref str from(host)` view; convert other results in a Rust adapter",
+            "return bool, f64, a signed or unsigned integer (i8..i64, u8..u64), a value tuple of those, (), Option<i64|bool>, Result<i64|bool>, String, Vec<i64>, Vec<String> or a `ref str from(host)` view; convert other results in a Rust adapter",
         ));
     }
     for prm in &f.params {
@@ -854,7 +870,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], hosts: &std::collect
                 fc,
                 "foreign_signature",
                 format!("parameter {} of type {} is not allowed on a trusted rust fn", prm.name, format_type(&pt)),
-                "use bool, a signed or unsigned integer (i8..i64, u8..u64), a value tuple of those, Option<i64|bool>, Result<i64|bool>, [i64], [u8], [u16], [bool] or str",
+                "use bool, f64, a signed or unsigned integer (i8..i64, u8..u64), a value tuple of those, Option<i64|bool>, Result<i64|bool>, [i64], [u8], [u16], [bool] or str",
             ));
         }
     }
@@ -885,7 +901,7 @@ fn mentions(e: &Expr, name: &str) -> bool {
 }
 
 /// R-6d-4 (LG1-2 G3): a `trusted rust struct` has no type parameters or invariants, fields of host-mirrored types
-/// only (integers, bool, String, Vec<i64>), and a Rust path like a trusted rust fn.
+/// only (integers, bool, f64, String, Vec<i64>), and a Rust path like a trusted rust fn.
 pub fn check_host_struct(s: &StructDecl, externs: &[String]) -> Res<()> {
     let (sl, sc) = (s.line, s.col);
     if !s.tparams.is_empty() || !s.invariants.is_empty() {
@@ -897,13 +913,13 @@ pub fn check_host_struct(s: &StructDecl, externs: &[String]) -> Res<()> {
         let g = GType::from_key(&fd.ty);
         // field keys are still in source spelling here (`String`, `Vec<i64>`) or already normalized
         let k: String = g.to_key().chars().filter(|c| !c.is_whitespace()).collect();
-        // R-6d-4: exactly the listed field types (no tuples, no usize/isize)
-        let ok = g.owner.is_none() && matches!(k.as_str(), "bool" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
+        // R-6d-4: exactly the listed field types (no tuples, no usize/isize); P18a-2 (RUST_PARITY §16.4): f64
+        let ok = g.owner.is_none() && matches!(k.as_str(), "bool" | "f64" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
             | "string" | "String" | "vec<i64>" | "Vec<i64>");
         if fd.borrowed || !ok {
             return Err(err(fd.line, fd.col, "foreign_signature",
                 format!("field {} of type {} is not allowed in a trusted rust struct", fd.name, format_type(&GType::from_key(&fd.ty))),
-                "use bool, a signed or unsigned integer (i8..i64, u8..u64), String or Vec<i64>"));
+                "use bool, f64, a signed or unsigned integer (i8..i64, u8..u64), String or Vec<i64>"));
         }
     }
     check_rust_path(s.host.as_deref().unwrap_or(""), sl, sc, externs)
@@ -2128,7 +2144,7 @@ fn g6_expr(e: &Expr, out: &mut Cands) {
         Expr::Call(c) => {
             if let Some(t) = &c.ty {
                 // P17: str_parse_i64 returns a scalar Option, so its name marks the G6 use (like string_eq)
-                if key_contains_collection(t) || c.name == "string_eq" || c.name == "str_parse_i64" {
+                if key_contains_collection(t) || c.name == "string_eq" || c.name == "str_parse_i64" || c.name == "str_parse_f64" {
                     out.push((c.line, c.col));
                 }
             }
@@ -2657,7 +2673,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 121);
+        assert_eq!(CATALOG_NAMES.len(), 123);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }
