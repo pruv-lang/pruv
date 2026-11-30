@@ -591,7 +591,7 @@ let o: Option<bool> = Some::<bool>(true);   // also None::<bool>, Ok::<bool>(x),
 - **Explicit type arguments** are written at every generic call and constructor: `f::<T>(x)`, `Pair::<A, B> { .. }`,
   `Choice::<A, B>::Left(x)`, `Some::<T>(x)`, `None::<T>`, `Ok::<T>(x)`, `Err::<T>(code)`. There is no inference of
   type arguments. Unqualified `Some`, `None`, `Ok`, `Err` keep their old meaning (`Option<i64>`, `Result<i64>`),
-  except where the expected type is `Option<String>` / `Result<String, E>` / `Result<Option<String>, E>` (R-6e-29b) or `Option<u16>` (R-6p-5d):
+  except where a typed `Option<X>` / `Result<X, E>` is expected (R-6e-30b; R-6e-29b and R-6p-5d are its first cases):
   there they take the expected type arguments.
 - **On an abstract `T` you can** copy it, pass it, store it (locals, fields, payloads, `[T]` elements) and compare it
   with `==`/`!=` **in contracts only**. You cannot do arithmetic, ordering, run-time equality, field access, `match` or `print`
@@ -1370,6 +1370,34 @@ fn tree_count(t: Tree) -> i64
   LLVM: as R-6e-29 (llvm_pending).
   Tests: [accept](tests/spec/r6e_29c_some_val_contract.pruv), [integer use](tests/spec/r6e_29c_some_val_int.pruv),
   [runtime](tests/runtime/r6e_29c_some_val_contract.pruv).
+- R-6e-30 **Enum equality in code (SD-LANG-3, 2026-12-01).** `==` / `!=` in code compare two values of a
+  non-generic, non-recursive, non-borrowing user enum whose payload fields are `i64`, `bool` or such enums (`i64` is
+  the only integer an enum payload field can declare; `u8` / `u64` / ... fields are `type/small_int_unsupported` at the
+  declaration)
+  (unit-variant enums such as `enum Reject { InvalidPacket, InputTooLarge }` first), like hand Rust
+  `#[derive(PartialEq)]`: equal tags, then the active variant's fields. Other types keep `type/eq_type`: recursive or
+  generic enums, enums with struct, `f64`, array, `str` or `Vec` payloads (a `HashMap` payload is already
+  `type/foreign_owned_type` at the declaration), structs, `Option` / `Result` values
+  (`r == Ok(())`; match them or use `is_ok` / `is_err`). Proof story: the verifier already models enum values as
+  datatypes, so the code `==` is the contract datatype equality (an `ensures` over it is proved or refuted as usual).
+  Rust prints `a == b` on the derived `PartialEq`; LLVM compares the tags and, under the same tag, the variant's
+  fields (also in the union layout) (done, both backends at runtime).
+  Tests: [accept](tests/spec/r6e_30_enum_eq.pruv), [wrong ensures](tests/spec/r6e_30_wrong_ensures.pruv),
+  [recursive](tests/spec/r6e_30_recursive.pruv), [generic](tests/spec/r6e_30_generic.pruv),
+  [struct payload](tests/spec/r6e_30_struct_payload.pruv), [Result ==](tests/spec/r6e_30_result_eq.pruv),
+  [Option ==](tests/spec/r6e_30_option_eq.pruv), [runtime](tests/runtime/r6e_30_enum_eq.pruv).
+- R-6e-30b **Untyped constructors take the expected type arguments (SD-LANG-3, 2026-12-01).** Where a typed
+  `Option<X>` or `Result<X, E>` is expected (a `let` annotation, a `return`, an argument of a program function, a field, an
+  assignment target or an enclosing constructor's payload), an untyped `Some(x)` / `None` / `Ok(x)` / `Ok(())` / `Err(e)` takes
+  the expected type arguments, as Rust infers them: `return Err(Reject::InvalidPacket);` in a
+  `fn f(..) -> Result<(), Reject>` is `Err::<(), Reject>(Reject::InvalidPacket)`, and the payload is checked against
+  `X` / `E` (`Err(3)` there is `type/type_mismatch`). R-6e-29b (`String`) and R-6p-5d (`Option<u16>`) are the earlier
+  cases of this row. The legacy `Option<i64>` / `Result<i64>` forms are unchanged. Proof story and LLVM: the same as
+  the typed constructor. Not covered: an argument of a library builtin in a contract (`map_updated::<i64, Option<bool>>(m,
+  m0, 1, None)` checks `None` before the expected type is known and stays `type/type_mismatch`; write `None::<bool>`;
+  SD-LANG-4).
+  Tests: [accept](tests/spec/r6e_30b_untyped_ctor.pruv), [wrong payload](tests/spec/r6e_30b_wrong_payload.pruv),
+  [runtime](tests/runtime/r6e_30_enum_eq.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -3873,7 +3901,7 @@ fn is_digit(c: char) -> bool
   outside the call-duration lend (a `[T]` or `ref [T]` local, a `take` argument, an argument of a `from` function or
   of a call inside a contract) are `type/fixed_array_operation`; a wrong element
   count is `type/type_mismatch`, and an `inout [T]` parameter given a `[T; N]` is `type/inout_argument` unless R-6t-4d allows the lend; `copy(a)`
-  (it takes a view) is `type/type_mismatch`, `move a` `type/foreign_move` (a fixed array is a plain value) and a
+  of a fixed local is a new owned `[T]` (R-6t-4e, SD-LANG-3), `move a` `type/foreign_move` (a fixed array is a plain value) and a
   fixed array as a `par` branch argument `type/parallel_argument`. Fields of generic types, tuples, type
   arguments, nested arrays and a named rest in a slice pattern are parity row P7-8. The length bound `[T; <=N]`
   (section 7a) is unchanged. Tests: [accept](tests/spec/r6t_4_accept.pruv), [reject](tests/spec/r6t_4_reject.pruv),
@@ -3915,7 +3943,7 @@ variants (R-6u-5).
   same runtime checks under `--no-verify`. Unchanged: a `[bool; N]` destination, `copy_within` / `arr_push` on a
   fixed local and a source of another element type stay `type/type_mismatch`; `arr_sort` on a fixed place stays
   `type/sort_elem`; `copy_within` on a fixed field and an immutable fixed local stay `type/inout_argument`; lending a fixed place as a mutable `[T]` parameter is R-6t-4d (SD-LANG-2); binding a fixed result
-  as a `[T]` local stays as it is (SD-LANG-3). Tests: [accept](tests/spec/r6t_4a_copy_range_fixed.pruv),
+  as a `[T]` local directly stays as it is; `copy` it (R-6t-4e). Tests: [accept](tests/spec/r6t_4a_copy_range_fixed.pruv),
   [str source](tests/spec/r6t_4a_copy_range_fixed_str.pruv), [reject copy_within](tests/spec/r6t_4a_within_fixed.pruv),
   [runtime](tests/runtime/sdlang_4_copy_range_fixed.pruv), must_reject `sdlang_4_*`.
 - R-6t-4c **A `[u8]` / `[u16]` element read into a narrow place (SD-LANG-1 3, 2026-12-01).** A `[u8]` or
@@ -3926,7 +3954,7 @@ variants (R-6u-5).
   needs no extra `requires` (the `verify/cast_range` obligation of the cast is discharged by those facts); under `--no-verify` both backends keep the checked cast (`try_from`, panic "cast out
   of range"). Rust emits `(... as i64) as u8`; LLVM a `trunc`. Unchanged: any other expression (`s[i] + 1`), an
   `[i64]` source and a `u8` field place stay `type/type_mismatch`; binding a fixed `[u8; N]` result as a `[u8]`
-  local stays as it is (SD-LANG-3); lending a fixed place as a mutable `[u8]` parameter is R-6t-4d. Tests:
+  local directly stays as it is (`copy` it, R-6t-4e); lending a fixed place as a mutable `[u8]` parameter is R-6t-4d. Tests:
   [accept](tests/spec/r6t_4c_narrow_elem.pruv), [reject i64 source](tests/spec/r6t_4c_narrow_i64.pruv),
   [reject expression](tests/spec/r6t_4c_narrow_expr.pruv), [reject ensures](tests/spec/r6t_4c_narrow_ensures.pruv),
   [runtime](tests/runtime/r6t_4c_narrow_elem.pruv).
@@ -3948,6 +3976,18 @@ variants (R-6u-5).
   [reject push](tests/spec/r6t_4d_fixed_inout_push.pruv), [reject forwarded](tests/spec/r6t_4d_fixed_inout_fwd.pruv),
   [reject reserve](tests/spec/r6t_4d_fixed_inout_reserve.pruv), [reject element type](tests/spec/r6t_4d_fixed_inout_elem.pruv),
   [runtime](tests/runtime/r6t_4d_fixed_inout.pruv), [runtime param](tests/runtime/r6t_4d_fixed_inout_param.pruv).
+- R-6t-4e **`copy` of a fixed local is an owned `[T]` (SD-LANG-3 3, 2026-12-01).** `copy(a)` where `a` is a
+  `[T; N]` local or parameter (written as a bare name) has type `[T]`: a new owned array of length `N` holding the
+  elements of `a`; it is `! alloc`. Before SD-LANG-3 this was `type/type_mismatch`. `a` stays usable (a fixed array
+  is a plain value, no last-use move applies) and the two do not alias: writes to the copy leave `a` unchanged,
+  and the verifier knows `len(copy(a)) == N` and every element. Rust emits `a.to_vec()`; LLVM calls `pruv_copy` /
+  `pruv_copy_v2` on the fixed storage with the constant `N`, for elements `i64`, `u8`, `u16` and `bool`; other
+  element types are `codegen` "needs the Rust backend". Unchanged: a call written directly as the argument
+  (`copy(fmt(x))`) stays `type/type_mismatch` (bind it to a local first; SD-LANG-4), and the result keeps the element
+  type (`let v: [i64] = copy(a)` on a `[u8; N]` is `type/type_mismatch`). Tests:
+  [accept](tests/spec/r6t_4e_copy_fixed.pruv), [reject alias](tests/spec/r6t_4e_copy_fixed_alias.pruv),
+  [reject element type](tests/spec/r6t_4e_copy_fixed_elem.pruv), [runtime](tests/runtime/r6t_4e_copy_fixed.pruv),
+  must_reject `sdlang_3_*`.
 - R-6t-5 **Function length parameters and fixed arrays of string literals.** A function may declare
   `const N: i64` in its generic parameter list, alongside ordinary type parameters. Structs and enums
   cannot declare const parameters. In an array type `[T; N]` or repeat literal `[x; N]`, a length
@@ -4707,6 +4747,17 @@ back end only (R-6z1-5).
 - R-6z1-10 **Round trip of an expression (P18b).** `i64(f64(e))` for any `i64` expression `e`, directly or through
   an `f64` value bound to the cast, is `e` whenever `-2^53 <= e <= 2^53` (with the R-6z1-4 rules outside); `e` is
   evaluated once. Tests: [round trip](tests/spec/r6z1_round_expr.pruv), [2^53 + 1](tests/spec/r6z1_round_expr_over.pruv).
+- R-6z1-11 **Bits to f64 (SD-LANG-3).** `f64_from_bits(b: u64) -> f64` is Rust `f64::from_bits(b)`: total, the IEEE 754
+  binary64 value of the 64 bits (`-0.0` and the infinities included). Every NaN bit pattern is the one NaN of the
+  proof sort; no builtin reads a NaN payload, and `f64::to_bits` stays out for that reason. The argument is checked
+  against `u64` (an `i64` value is `type/type_mismatch`). In a contract the argument is an unbounded integer and
+  `f64_from_bits` reads its low 64 bits (the proof's `int2bv(64)`, the Rust `(x as u64)` of the runtime check), so
+  `f64_from_bits(x + 1)` at `x == u64::MAX` is `0.0`. Rust backend only, like every `f64` (R-6z1-1); a struct invariant
+  is proof-only (never compiled, R-6e LG16), so an `f64` there (`invariant f64_from_bits(0) == 0.0` over integer
+  fields) is not an `f64` position and LLVM accepts the program. Tests:
+  [accept](tests/spec/r6z1_from_bits.pruv), [wrong ensures](tests/spec/r6z1_from_bits_wrong.pruv),
+  [NaN possible](tests/spec/r6z1_from_bits_nan.pruv), [i64 argument](tests/spec/r6z1_from_bits_i64.pruv),
+  [runtime](tests/runtime/r6z1_from_bits.pruv).
 
 ## 6z2. Search and sort (P19)
 

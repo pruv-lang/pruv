@@ -1,0 +1,6 @@
+// SD-LANG-3: R-6z1-11 reject (see tests/spec/r6z1_from_bits_wrong.pruv)
+pub fn one() -> f64
+    ensures result == 2.0
+{
+    return f64_from_bits(4607182418800017408);
+}

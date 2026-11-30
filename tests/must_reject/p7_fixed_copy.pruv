@@ -1,2 +1,2 @@
-// P7-1 B: copy(a) takes a view [T]; a fixed array is already a value (use `let b: [T; N] = a`)
-fn f() -> i64 ! alloc { let a: [i64; 3] = [1, 2, 3]; let b: [i64] = copy(a); return len(b); }
+// P7-1 B / SD-LANG-3 (R-6t-4e): copy(a) of a fixed [T; N] is an owned [T] of the same element type, so a [u8] target is type/type_mismatch
+fn f() -> i64 ! alloc { let a: [i64; 3] = [1, 2, 3]; let b: [u8] = copy(a); return len(b); }

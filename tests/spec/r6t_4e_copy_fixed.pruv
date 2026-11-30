@@ -1,0 +1,9 @@
+// spec: R-6t-4e accept
+pub fn f(x: u8) -> i64 ! alloc
+    ensures result == 3 + i64(x)
+{
+    let a: [u8; 3] = [1, x, 3];
+    let mut v: [u8] = copy(a);
+    v[0] = 9;
+    return len(v) + i64(v[1]) + i64(a[0]) - 1;
+}

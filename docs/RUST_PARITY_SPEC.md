@@ -738,8 +738,8 @@ The float uses in hand product code (bench drivers and timing prints excluded) a
 `f64` value or field (bench/l3/req/hand/req.rs 133, 152-153, 165-166, 180, 205; bench/l3/lib/hand/ent_value.rs 166),
 a sign test `item.tools > 0.0` (req.rs 772, the G6 row), and an integer test
 `x.fract() == 0.0 && x.abs() <= SAFE` followed by `x as i64` (ent_value.rs 235-237, opencode.rs 572 with
-`f.is_finite()` in front). `f64::from_bits` appears twice (ent_value.rs 186, m12 hand_life.rs 174) and stays out
-(sign bit and NaN payload are not observable in P18a). No hand use parses or formats an `f64`, calls
+`f.is_finite()` in front). `f64::from_bits` appears twice (ent_value.rs 186, m12 hand_life.rs 174); it stayed out of
+P18a and came in with SD-LANG-3 (R-6z1-11, section 19.6); `f64::to_bits` stays out (a NaN payload is not observable). No hand use parses or formats an `f64`, calls
 `min`/`max`/`clamp`/`floor`/`ceil`/`round` on one, or passes an `f64` across a foreign boundary; bench drivers format
 timings with `{:.1}`, which is not product code.
 
@@ -1307,3 +1307,33 @@ in a contract check.
   End audit B cases (repros were in /tmp, rewrite as tests): R-6t-4d place binding of a field, aliasing push,
   mutual recursion, `swap`, closure forwarding, read-only parameter; R-6p-5d `v + 1` at 65535, `u16(n)`, out-of-range
   pattern literals, a tuple element; R-6e-29c nested `some_val(ok_val(r))`, a field `some_val(w.o)`, `some_val(o)[0]`.
+
+### 19.6 SD-LANG-3 (2026-12-01)
+
+| item | row | rule | reject codes | proof story | LLVM |
+|---|---|---|---|---|---|
+| 1 gap 34 | R-6e-30 | `==` / `!=` in code on a non-generic, non-recursive, non-borrowing, non-extended user enum whose payload fields are integers, `bool` or such enums (the Rust backend derives `PartialEq` on these, emit_common.rs) | `type/eq_type` (recursive, generic, `Option` / `Result` values, struct payload) | the contract structural equality (tag, then the payload of that variant), the same term as a contract `==` | supported: tag compare, then the variant payload read through the union layout |
+| 1 gap 34 | R-6e-30b | untyped `Some` / `None` / `Ok` / `Err` take the type arguments of any expected typed `Option<X>` / `Result<X, E>` (generalizes R-6e-29b / R-6p-5d), so `Result<(), E>` with `Err(E::V)` / `Ok(())` reads like Rust | `type/type_mismatch` (payload of another type) | the same as the typed constructor | the same as the typed constructor |
+| 3 fixed result as `[u8]` | R-6t-4e | `copy(a)` of a fixed `[T; N]` local or parameter (a bare name) is a new owned `[T]` of length `N`, `! alloc`; `a` stays usable | `type/type_mismatch` (call written as the argument, other element type) | `len == N` and every element of `a`; the copy does not alias `a` | supported for `i64`, `u8`, `u16`, `bool` elements: `pruv_copy` / `pruv_copy_v2` on the fixed storage with constant `N`; other elements `codegen` "needs the Rust backend" |
+| 5 gap 36 | R-6z1-11 | `f64_from_bits(b: u64) -> f64` is `f64::from_bits` (total) | `type/type_mismatch` (`i64` argument) | `(_ to_fp 11 53)` of the 64-bit vector; every NaN pattern is the one NaN of the sort; `to_bits` stays out | `codegen/unsupported_type` like every `f64` (R-6z1-1) |
+
+Rust shape: `#[derive(PartialEq)]` enum `==`, `Err(Reject::InvalidPacket)` into `Result<(), Reject>`,
+`f64::from_bits(x)`. The hand form `(b as u64) << 32 | a as u64` needs `u64` shifts (`type/small_int_op`); Pruv
+writes `hi * 4294967296 + lo`. A `[u8; N]` result held as an owned `Vec<u8>` (`fmt(x).to_vec()`) is written
+`let f = fmt(x); let v: [u8] = copy(f);` (`a.to_vec()`).
+
+### 19.7 SD-LANG-4 (left, as of SD-LANG-3)
+
+| item | probe today | what it needs |
+|---|---|---|
+| `chars()` / `encode_utf16` iteration | not started | a `for` iterable over `str` code points / UTF-16 units on both backends with element facts |
+| `HashMap<[u16], i64>` | not started | owned-array map keys (hash and equality of `[u16]`) |
+| gap 35 `Option<[i64]>` struct field | `type/type_argument` | owned arrays as `Option` type arguments in the struct layout on both backends |
+| gap 37 `[[u16]]` parameter | `parse/syntax` | nested arrays (P7-8) |
+| gap 36 `f64` `to_bits`, `u64` `<<` / `\|` | `to_bits` absent; `type/small_int_op` | a bit-exact NaN story for `to_bits`; u64 shifts for the hand form `(b as u64) << 32 \| a as u64` |
+| `copy(fmt(x))` with the call as the argument | `type/type_mismatch` | R-6t-4e for a call argument (today bind it to a local first) |
+| `Option` / `Result` `==` in code (g34c) | `type/eq_type` | R-6e-30 extended to the generic library enums; R-6e-29 on LLVM |
+| test gaps | open | the 19.5 list, end audit B repros, SD-LANG-1 OPTIONAL cases |
+| library builtin args in contracts | `map_updated::<i64, Option<bool>>(m, m0, 1, None)` is `type/type_mismatch` | the R-6e-30b expected-type rule for builtin arguments (today write `None::<bool>`) |
+| `f64` in a struct invariant on LLVM | accepted (invariants are proof-only, dropped before codegen) | nothing at runtime; reject it only if invariants ever get compiled |
+| SD-LANG-3 audit OPTIONAL | open | the `eq_type` message names the old rule; R-6e-30b tests use only `return`; runtime cases for a `bool` field diff, `-0.0`, `inf`; reject codes table gaps |

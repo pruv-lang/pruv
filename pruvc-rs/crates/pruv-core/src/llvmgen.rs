@@ -3763,17 +3763,21 @@ impl<'a> FnGen<'a> {
         }
     }
 
-    fn fields_eq(&mut self, l: &V, r: &V, ty: &str, fds: &[FieldDecl], variant: Option<&str>) -> R<String> {
+    fn fields_eq(&mut self, l: &V, r: &V, ty: &str, fds: &[FieldDecl], variant: Option<&str>, c: bool) -> R<String> {
         let tt = self.tt;
         let mut acc = "true".to_string();
         for (i, f) in fds.iter().enumerate() {
-            let j = match variant {
-                None => i,
-                Some(v) => flattened_payload_index(tt, ty, v, i)?,
+            let (lx, rx) = if c {
+                let j = match variant {
+                    None => i,
+                    Some(v) => flattened_payload_index(tt, ty, v, i)?,
+                };
+                (self.get(l, ty, j, &f.ty, c)?, self.get(r, ty, j, &f.ty, c)?)
+            } else {
+                // SD-LANG-3 R-6e-30: code values may use the union layout; read the field as `match` does
+                (self.getf(l, ty, i, f, variant, false)?, self.getf(r, ty, i, f, variant, false)?)
             };
-            let lx = self.get(l, ty, j, &f.ty, true)?;
-            let rx = self.get(r, ty, j, &f.ty, true)?;
-            let e = self.ceq(&lx, &rx, &f.ty)?;
+            let e = self.ceq_at(&lx, &rx, &f.ty, c)?;
             acc = if acc == "true" { e } else { self.op(format!("and i1 {}, {}", acc, e))? };
         }
         Ok(acc)
@@ -3781,7 +3785,19 @@ impl<'a> FnGen<'a> {
 
     /// Structural equality of two contract values -> i1 (SSA name or literal)
     pub fn ceq(&mut self, l: &V, r: &V, ty: &str) -> R<String> {
+        self.ceq_at(l, r, ty, true)
+    }
+
+    /// SD-LANG-3 R-6e-30: `c == false` compares two code values of an enum the checker admits for `==` in code
+    /// (integer, bool and such enum payloads): tag, then the active variant's fields (Rust `derive(PartialEq)`).
+    fn ceq_at(&mut self, l: &V, r: &V, ty: &str, c: bool) -> R<String> {
         let tt = self.tt;
+        if !c {
+            if crate::intwidth::of(ty).is_some() {
+                let w = l.k.int_width().unwrap_or(&crate::intwidth::I64).llvm();
+                return self.op(format!("icmp eq {} {}, {}", w, l.a, r.a));
+            }
+        }
         match ty {
             _ if crate::intwidth::of(ty).is_some() => return self.op(format!("icmp eq i128 {}, {}", l.a, r.a)),
             "bool" => return self.op(format!("icmp eq i1 {}, {}", l.a, r.a)),
@@ -3827,10 +3843,10 @@ impl<'a> FnGen<'a> {
         }
         let d = t_decl(tt, ty)?;
         match d {
-            TypeDecl::Struct(sd) => self.fields_eq(l, r, ty, &sd.fields, None),
+            TypeDecl::Struct(sd) => self.fields_eq(l, r, ty, &sd.fields, None, c),
             TypeDecl::Enum(ed) => {
-                let tl = self.tag_of(l, true)?;
-                let tr = self.tag_of(r, true)?;
+                let tl = self.tag_of(l, c)?;
+                let tr = self.tag_of(r, c)?;
                 let teq = self.op(format!("icmp eq i64 {}, {}", tl, tr))?;
                 let vs: Vec<&VariantDecl> = ed.variants.iter().filter(|v| !v.fields.is_empty()).collect();
                 if vs.is_empty() {
@@ -3857,7 +3873,7 @@ impl<'a> FnGen<'a> {
                 self.br(&end)?;
                 for (v, lb) in vs.iter().zip(&lbls) {
                     self.place(lb);
-                    let e = self.fields_eq(l, r, ty, &v.fields, Some(&v.name))?;
+                    let e = self.fields_eq(l, r, ty, &v.fields, Some(&v.name), c)?;
                     entries.push((e, self.cur.clone()));
                     self.br(&end)?;
                 }
@@ -6231,6 +6247,15 @@ impl<'a> FnGen<'a> {
             let v = self.op(format!("{} {ty} {}, {}", if op == "/" { "udiv" } else { "urem" }, l.a, r.a))?;
             return Ok(V::new(l.k, v));
         }
+        if (op == "==" || op == "!=") && l.k == Kind::Agg {
+            // SD-LANG-3 R-6e-30: enum equality in code (the checker admits plain-payload enums only)
+            let lty_ = need_ty(&l.ty)?.to_string();
+            let mut eq = self.ceq_at(&l, &r, &lty_, false)?;
+            if op == "!=" {
+                eq = self.op(format!("xor i1 {}, true", eq))?;
+            }
+            return Ok(V::new(Kind::I1, eq));
+        }
         let cmp = cmp_name(op, width.signed)?;
         let ty = if l.k == Kind::I1 { "i1" } else { ty };
         let v = self.op(format!("icmp {} {} {}, {}", cmp, ty, l.a, r.a))?;
@@ -6429,6 +6454,33 @@ impl<'a> FnGen<'a> {
             return self.temp_arr(rv, owned);
         }
         if n == "copy" {
+            // SD-LANG-3 (R-6t-4e): copy of a fixed local [T; N] is a new owned [T] of length N
+            let fixed_src = expr_ty(arg(a, 0)?).as_deref().and_then(fixed_key);
+            if let Some(f) = fixed_src {
+                {
+                    // a fixed array is plain storage: no last-use move applies, the copy reads the slot
+                    let src_e = arg(a, 0)?;
+                    let (el, n_len) = f.fixed_parts().map(|(e, n)| (e.clone(), n)).ok_or_else(|| "llvmgen: copy of a fixed array".to_string())?;
+                    let (ty, layout) = match el.name.as_str() {
+                        "u8" => (Some(ARRAY_U8.to_string()), "i64"),
+                        "bool" => (Some(ARRAY_BOOL.to_string()), "i64"),
+                        "u16" => (Some(ARRAY_U16.to_string()), "u16"),
+                        "i64" if el.args.is_empty() => (None, "i64"),
+                        _ => return Err(format!("llvmgen: copy of a fixed array of {} needs the Rust backend", el.name)),
+                    };
+                    let size = fixed_elem_bytes(&el);
+                    let sp = self.fixed_ptr(src_e)?;
+                    let p = if size == 8 {
+                        self.op(format!("call ptr @pruv_copy(ptr {sp}, i64 {n_len})"))?
+                    } else {
+                        self.op(format!("call ptr @pruv_copy_v2(ptr {sp}, i64 {n_len}, i64 {size}, i64 {size})"))?
+                    };
+                    let mut rv = V::with_b(Kind::Arr, p, n_len.to_string());
+                    rv.ty = ty;
+                    rv.layout = layout;
+                    return self.temp_arr(rv, owned);
+                }
+            }
             if let Some(mv) = self.copy_move(arg(a, 0)?)? {
                 return self.temp_arr(mv, owned);
             }

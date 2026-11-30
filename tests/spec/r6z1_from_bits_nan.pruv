@@ -1,0 +1,6 @@
+// spec: R-6z1-11 reject
+pub fn f(b: u64) -> f64
+    ensures !f64_is_nan(result)
+{
+    return f64_from_bits(b);
+}

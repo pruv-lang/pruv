@@ -1,0 +1,4 @@
+// SD-LANG-3: R-6z1-11 reject (see tests/spec/r6z1_from_bits_i64.pruv)
+pub fn f(x: i64) -> f64 {
+    return f64_from_bits(x);
+}

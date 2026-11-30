@@ -1,0 +1,6 @@
+// SD-LANG-3: R-6t-4e reject (see tests/spec/r6t_4e_copy_fixed_elem.pruv)
+pub fn f() -> i64 ! alloc {
+    let a: [u8; 3] = [1, 2, 3];
+    let v: [i64] = copy(a);
+    return len(v);
+}

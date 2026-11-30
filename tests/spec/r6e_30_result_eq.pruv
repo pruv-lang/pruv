@@ -1,0 +1,4 @@
+// spec: R-6e-30 reject
+// a Result<(), E> is matched (or is_ok / is_err), not compared with == in code
+enum Reject { InvalidPacket, InputTooLarge }
+fn f(r: Result<(), Reject>) -> bool { return r == Ok(()); }

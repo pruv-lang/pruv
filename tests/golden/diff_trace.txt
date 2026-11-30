@@ -1560,7 +1560,7 @@ must_reject|tests/must_reject/p7_fixed_contract.pruv	1 case: obl=2 1	default=379
 must_reject|tests/must_reject/p7_fixed_contract_ensures.pruv	1 case: obl=1 1	default=cfda170bd53c
 must_reject|tests/must_reject/p7_fixed_contract_enum_lit.pruv	1 case: obl=0 1	default=6e102885cb0d
 must_reject|tests/must_reject/p7_fixed_contract_struct_lit.pruv	1 case: obl=0 1	default=fd1416fb6616
-must_reject|tests/must_reject/p7_fixed_copy.pruv	1 case: obl=0 1	default=d6376a4616f6
+must_reject|tests/must_reject/p7_fixed_copy.pruv	1 case: obl=0 1	default=5a12123e57da
 must_reject|tests/must_reject/p7_fixed_count.pruv	1 case: obl=0 1	default=eac4e4636f57
 must_reject|tests/must_reject/p7_fixed_enum_eq.pruv	1 case: obl=0 1	default=c9d0249740dc
 must_reject|tests/must_reject/p7_fixed_enum_field_eq.pruv	1 case: obl=0 1	default=85c2c00fb446
@@ -1921,6 +1921,12 @@ must_reject|tests/must_reject/sdlang_1_inout_same_call.pruv	1 case: obl=0 1	defa
 must_reject|tests/must_reject/sdlang_1_moved.pruv	1 case: obl=0 1	default=3787be2c60db
 must_reject|tests/must_reject/sdlang_1_requires.pruv	1 case: obl=1 1	default=aa978e0f3b88
 must_reject|tests/must_reject/sdlang_1_vec_elem_bounds.pruv	1 case: obl=1 1	default=dc0e092b6fb5
+must_reject|tests/must_reject/sdlang_3_copy_fixed_alias.pruv	1 case: obl=3 1	default=101941640bdc
+must_reject|tests/must_reject/sdlang_3_copy_fixed_elem.pruv	1 case: obl=0 1	default=908c1d994f30
+must_reject|tests/must_reject/sdlang_3_ctor_payload.pruv	1 case: obl=0 1	default=5110cb45a7a0
+must_reject|tests/must_reject/sdlang_3_enum_eq_ensures.pruv	1 case: obl=2 1	default=2caa68979078
+must_reject|tests/must_reject/sdlang_3_from_bits_ensures.pruv	1 case: obl=1 1	default=ca9a394a3632
+must_reject|tests/must_reject/sdlang_3_from_bits_i64.pruv	1 case: obl=0 1	default=ec587c7041f0
 must_reject|tests/must_reject/sdlang_4_bool_fixed.pruv	1 case: obl=0 1	default=4c7e08d02935
 must_reject|tests/must_reject/sdlang_4_immutable.pruv	1 case: obl=0 1	default=080ec3fcd2bd
 must_reject|tests/must_reject/sdlang_4_past_end.pruv	1 case: obl=5 1	default=a7fa6fe26269
@@ -2536,6 +2542,7 @@ runtime|tests/runtime/r6e_25_deque_window.pruv	1 case: obl=37 1	default=1a57c5b7
 runtime|tests/runtime/r6e_29_string_value.pruv	1 case: obl=2 1	default=faad4bf6a897
 runtime|tests/runtime/r6e_29b_untyped_ctor.pruv	1 case: obl=2 1	default=05c9ef9594cf
 runtime|tests/runtime/r6e_29c_some_val_contract.pruv	1 case: obl=6 1	default=7f57c594b8bf
+runtime|tests/runtime/r6e_30_enum_eq.pruv	1 case: obl=14 1	default=85f4df32091b
 runtime|tests/runtime/r6p19_p12i_across_view.pruv	1 case: obl=0 1	default=1c623a4f290d
 runtime|tests/runtime/r6p19_p12i_empty.pruv	1 case: obl=0 1	default=39be65a3bc58
 runtime|tests/runtime/r6p19_p12i_narrow.pruv	1 case: obl=0 1	default=97acb3206efa
@@ -2549,6 +2556,8 @@ runtime|tests/runtime/r6p_5d_option_u16_enum.pruv	1 case: obl=0 1	default=c0f616
 runtime|tests/runtime/r6t_4c_narrow_elem.pruv	1 case: obl=16 1	default=a8c8de8c4ec4
 runtime|tests/runtime/r6t_4d_fixed_inout.pruv	1 case: obl=17 1	default=0599b5eeaae2
 runtime|tests/runtime/r6t_4d_fixed_inout_param.pruv	1 case: obl=4 1	default=ae2229845569
+runtime|tests/runtime/r6t_4e_copy_fixed.pruv	1 case: obl=31 1	default=fdf027c0e91d
+runtime|tests/runtime/r6z1_from_bits.pruv	1 case: obl=6 1	default=7b4b828bae2a
 runtime|tests/runtime/refine_array_edges.pruv	1 case: obl=1 1	default=2c2379f8d76c
 runtime|tests/runtime/refine_edges.pruv	1 case: obl=1 1	default=d2fdd45c333a
 runtime|tests/runtime/refine_elem_high.pruv	1 case: obl=1 1	default=2c2379f8d76c
