@@ -1249,6 +1249,41 @@ fn tree_count(t: Tree) -> i64
   [a Vec element](tests/must_reject/lg1_2_b8_set_nested.pruv), [a map value](tests/must_reject/lg1_2_b8_set_map_value.pruv),
   [a trusted parameter](tests/must_reject/lg1_2_b8_set_trusted_param.pruv) and
   [a trusted result](tests/must_reject/lg1_2_b8_set_trusted_result.pruv).
+- R-6e-28 **Integer text (P17).** Three catalog functions parse and format `i64` text without macros.
+  `str_parse_i64(t: str) -> Option<i64>` is pure (no effect, also for a literal argument) and gives the same result as Rust
+  `t.parse::<i64>().ok()`: an optional single `+` or `-`, then one or more ASCII digits `0`-`9` (leading zeros allowed),
+  nothing else; an empty text, a sign alone, any other byte (including non-ASCII UTF-8) or a value outside
+  `i64::MIN..=i64::MAX` gives `None`. The verifier knows the exact result for texts of at most 19 digits after the
+  sign (Horner value of the digit bytes, range checked); a longer digit run gives `None` or some `Some(v)` with `v`
+  in `i64` range, chosen per call (two parses of one long text are not related). A narrower width is parsed with a range-checked cast of the `Some` value (`u8(v)` proves
+  `0 <= v <= 255`, `verify/cast_range` otherwise). `t` may be `subview(t, lo, hi)` under R-6g6-3. `string_push_int(take s: String, x: i64) -> String` and
+  `string_push_int_pad(take s: String, x: i64, w: i64) -> String` need `! alloc` and form the formatting builder
+  together with `string_push_str` and `string_push_char` (each call appends to the moved `String`, left to right).
+  `string_push_int` appends the decimal text of `x` (`-` for a negative value, no `+`), `string_push_int_pad`
+  appends `x` padded with leading zeros to at least `w` digits. `w` must be an integer literal from 1 to 19
+  (`type/int_text_width` otherwise; a missing width stays `type/arity` and a bool or text literal `type/type_mismatch`; any other
+  expression, a variable of any type included, is `type/int_text_width`); the call proves `x >= 0` for the padded form and `len(s) + 20 <= 2^40` for
+  both (`verify/call_requires`). The verifier establishes that the prefix `s` is kept, the result length is
+  `len(s)` plus the digit count (plus one for a sign, at least `w` for the padded form) and every appended byte is
+  a digit or the leading `-`; digit values are not modelled. Rust uses `write!(s, "{}", x)` and
+  `write!(s, "{:0pruv_w$}", x, pruv_w = w as usize)` on the moved `String` (no intermediate `String`; with
+  `--foreign-checks all` the helper also keeps a copy of the input and rebuilds the suffix with `format!` to check the
+  postcondition) and
+  `t.parse::<i64>().ok()`. A wrong argument type is `type/type_mismatch`. The LLVM backend rejects the three
+  functions (`codegen/unsupported_type`, "integer text (P17) needs the Rust backend"). Tests cover
+  [parse results](tests/spec/r6e_28_parse.pruv), [the builder at run time](tests/spec/r6e_28_text.pruv),
+  [a narrow parse](tests/spec/r6e_28_narrow.pruv), [a str view](tests/spec/r6e_28_view.pruv),
+  [result lengths](tests/spec/r6e_28_length.pruv), [a literal with no effect](tests/spec/r6e_28_parse_literal.pruv); rejected uses: [a variable width](tests/spec/r6e_28_width_var.pruv),
+  [width 20](tests/spec/r6e_28_width_range.pruv), [width 0](tests/spec/r6e_28_width_zero.pruv),
+  [a negative padded value](tests/spec/r6e_28_pad_negative.pruv), [unproven room](tests/spec/r6e_28_room.pruv),
+  [a str argument](tests/spec/r6e_28_wrong_arg.pruv), [a bool argument](tests/spec/r6e_28_bool_arg.pruv),
+  [a wrong parse value](tests/spec/r6e_28_parse_wrong.pruv), [a sign alone](tests/spec/r6e_28_parse_plus_only.pruv),
+  [i64::MAX + 1](tests/spec/r6e_28_parse_max.pruv), [a narrow value out of range](tests/spec/r6e_28_narrow_reject.pruv),
+  [past 19 digits](tests/spec/r6e_28_parse_long.pruv), ["256" to u8](tests/spec/r6e_28_narrow_256.pruv),
+  [padded room](tests/spec/r6e_28_room_pad.pruv), [a missing width](tests/spec/r6e_28_width_arity.pruv),
+  [a bool width](tests/spec/r6e_28_width_bool.pruv), [missing alloc](tests/spec/r6e_28_effect.pruv),
+  [missing alloc, padded](tests/spec/r6e_28_effect_pad.pruv) and LLVM ([decimal](tests/spec/r6e_28_llvm.pruv),
+  [padded](tests/spec/r6e_28_llvm_pad.pruv), [parse with no String](tests/spec/r6e_28_llvm_parse.pruv)).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -1941,7 +1976,7 @@ borrowed value is live.
   [past the end](tests/spec/r6g6_2_prefix_past.pruv),
   [named ranges stay distinct](tests/spec/r6g6_2_prefix_name.pruv).
 - R-6g6-3 **Text ranges into String builders.** The text argument of the catalog operations
-  `string_push_str(move s, text)` and `string_from(text)` may be `subview(t, lo, hi)` directly, where `t` is a
+  `string_push_str(move s, text)` and `string_from(text)`, and of `str_parse_i64(text)` (R-6e-28), may be `subview(t, lo, hi)` directly, where `t` is a
   `str` or `[u8]` place. No temporary String is made: the range is borrowed for the call. For a `str` the
   range must satisfy `0 <= lo <= hi <= len(t)` (`verify/string_slice_range`) and both cuts must be
   character boundaries (`verify/utf8_boundary`); for a `[u8]` the range is `verify/index_oob` and the
@@ -4917,6 +4952,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/inout_argument` | type | an `inout` marker where the parameter is not `inout` |
 | `type/inout_context` | type | an `inout` call in a position forbidden by section 6g or by a builtin's statement-only rule |
 | `type/inout_type` | type | an `inout` parameter of a type that cannot be `inout` |
+| `type/int_text_width` | type | the width of `string_push_int_pad` is not an integer literal from 1 to 19 (R-6e-28, P17) |
 | `type/int_range` | type | an integer literal outside the range of its type (R-6p-1, R-6p-5) |
 | `type/internal` | type | an unknown statement or expression reached the checker |
 | `type/invariant_decl` | type | a struct invariant clause that is not bool, uses `old()` or `result`, sits on a generic struct, or a parameter `result` of that struct type |

@@ -624,6 +624,43 @@ impl ForeignGen {
                 body.push("s".to_string());
                 Ok(self.fn_text(name, &format!("mut s: {}, c: i64", STRING), Some(STRING), &body))
             }
+            "string_push_int" | "string_push_int_pad" => {
+                // P17 (R-6e-28): `write!(s, "{}", x)` / `write!(s, "{:0w$}", x)` as hand Rust writes it
+                let pad = op == "string_push_int_pad";
+                let mut body = Vec::new();
+                if pad {
+                    body.extend(self.req_line("x >= 0", "0 <= x"));
+                }
+                body.extend(self.req_line("(s.len() as u64) + 20 <= (1u64 << 40)", "len(s) + 20 <= 2^40"));
+                body.extend(self.snap(STRING, "s"));
+                if pad {
+                    body.push(
+                        "{ use ::std::fmt::Write as _; let _ = ::std::write!(s, \"{:0pruv_w$}\", x, pruv_w = w as usize); }"
+                            .to_string(),
+                    );
+                } else {
+                    body.push("{ use ::std::fmt::Write as _; let _ = ::std::write!(s, \"{}\", x); }".to_string());
+                }
+                if self.ens {
+                    body.push("pruv_g6_charge(&mut pruv_budget, pruv_snap.len());".to_string());
+                }
+                body.extend(self.ens_line(
+                    "s.as_bytes()[..pruv_snap.len()] == pruv_snap.as_bytes()[..]",
+                    "result[..len(s)] == s",
+                ));
+                let text = if pad { "::std::format!(\"{:0pruv_w$}\", x, pruv_w = w as usize)" } else { "x.to_string()" };
+                body.extend(self.ens_line(
+                    &format!("s.as_bytes()[pruv_snap.len()..] == {text}.as_bytes()[..]"),
+                    "result[len(s)..] is the decimal text of x",
+                ));
+                body.push("s".to_string());
+                let params = if pad { format!("mut s: {}, x: i64, w: i64", STRING) } else { format!("mut s: {}, x: i64", STRING) };
+                Ok(self.fn_text(name, &params, Some(STRING), &body))
+            }
+            "str_parse_i64" => {
+                // P17 (R-6e-28): `t.parse::<i64>().ok()` as hand Rust writes it
+                Ok(self.fn_text(name, "t: &str", Some("::std::option::Option<i64>"), &["t.parse::<i64>().ok()".to_string()]))
+            }
             "string_with_capacity" => {
                 let mut body = self.req_line("n >= 0 && n <= (1i64 << 40)", "0 <= n && n <= 2^40");
                 // unchecked build: a bad n is a representation fault, never a wild cast

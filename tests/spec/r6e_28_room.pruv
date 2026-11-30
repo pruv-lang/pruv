@@ -1,0 +1,5 @@
+// spec: R-6e-28 reject
+// P17: appending needs room for 20 bytes: len(s) + 20 <= 2^40 is not known for an unbounded s
+fn f(take s: String, x: i64) -> String ! alloc {
+  return string_push_int(move s, x);
+}

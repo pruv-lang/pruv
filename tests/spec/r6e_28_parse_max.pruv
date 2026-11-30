@@ -1,0 +1,9 @@
+// spec: R-6e-28 reject
+// P17: i64::MAX + 1 is out of range and gives None
+fn f() -> bool ! alloc
+  ensures result
+{
+  let o: Option<i64> = str_parse_i64("9223372036854775808");
+  assert is_some(o);
+  return true;
+}

@@ -1,0 +1,9 @@
+// spec: R-6e-28 reject
+// P17: a non-digit byte gives None, so claiming a value is a wrong accepted program
+fn f() -> bool ! alloc
+  ensures result
+{
+  let o: Option<i64> = str_parse_i64("12a");
+  assert is_some(o);
+  return true;
+}

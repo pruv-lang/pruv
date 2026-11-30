@@ -1,0 +1,7 @@
+// spec: R-6e-28 reject
+// P17: string_push_int grows the String, so the caller declares ! alloc
+fn f(take s: String, x: i64) -> String
+  requires len(s) <= 100
+{
+  return string_push_int(move s, x);
+}

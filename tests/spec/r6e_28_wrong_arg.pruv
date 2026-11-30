@@ -1,0 +1,6 @@
+// spec: R-6e-28 reject
+// P17: the builder is typed; a str is not an integer argument (no implicit conversion)
+fn f() -> String ! alloc {
+  let s: String = string_new();
+  return string_push_int(move s, "7");
+}

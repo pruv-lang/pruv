@@ -1,0 +1,6 @@
+// spec: R-6e-28 reject
+// P17: string_push_int_pad requires 0 <= x (hand Rust writes the sign itself, then pads the magnitude)
+fn f(x: i64) -> String ! alloc {
+  let s: String = string_new();
+  return string_push_int_pad(move s, x, 2);
+}

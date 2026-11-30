@@ -1,0 +1,11 @@
+// spec: R-6e-28 accept
+// P17: parsing a literal needs no effect: the literal is a static str and nothing is allocated
+fn f() -> i64
+  ensures result == 5
+{
+  let o: Option<i64> = str_parse_i64("5");
+  match o {
+    Some(v) => { return v; }
+    None => { return 0; }
+  }
+}
