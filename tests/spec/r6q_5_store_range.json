@@ -1,0 +1,19 @@
+{
+  "flags": [
+    "--no-verify"
+  ],
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 101,
+    "flags_matrix": [
+      [
+        "--no-verify"
+      ]
+    ],
+    "stderr_contains": "element out of range: 256",
+    "alloc_balance": true
+  }
+}

@@ -1409,11 +1409,16 @@ must_reject|tests/must_reject/p16_frame.pruv	1 case: obl=19 1	default=8361d0e22c
 must_reject|tests/must_reject/p16_len_change.pruv	1 case: obl=0 1	default=e914ca910776
 must_reject|tests/must_reject/p16_mul_range.pruv	1 case: obl=11 1	default=c9572c7f550f
 must_reject|tests/must_reject/p16_nonslice.pruv	1 case: obl=0 1	default=1ba7ed229140
+must_reject|tests/must_reject/p16_readonly_head.pruv	1 case: obl=0 1	default=f90fdee77215
+must_reject|tests/must_reject/p16_slot_field.pruv	1 case: obl=0 1	default=7021034f2a37
+must_reject|tests/must_reject/p16_slot_index.pruv	1 case: obl=0 1	default=7021034f2a37
 must_reject|tests/must_reject/p16_struct_alias.pruv	1 case: obl=0 1	default=048fed625488
 must_reject|tests/must_reject/p16_u8_range.pruv	1 case: obl=12 1	default=75bacbe72726
 must_reject|tests/must_reject/p16_vec.pruv	1 case: obl=0 1	default=ebbb6b67366e
-must_reject|tests/must_reject/p16_view_param.pruv	1 case: obl=0 1	default=dae653c08b00
+must_reject|tests/must_reject/p16_view_live.pruv	1 case: obl=0 1	default=f84c5edc6709
+must_reject|tests/must_reject/p16_view_param.pruv	1 case: obl=0 1	default=d419fe8053d1
 must_reject|tests/must_reject/p16_zip_mut_second.pruv	1 case: obl=0 1	default=11cd00c7dcab
+must_reject|tests/must_reject/p16_zip_self.pruv	1 case: obl=0 1	default=c2270a17e127
 must_reject|tests/must_reject/p1_add_overflow.pruv	1 case: obl=1 1	default=e1d17f5d2eac
 must_reject|tests/must_reject/p1_bit_and.pruv	1 case: obl=0 1	default=ce42aa03fda7
 must_reject|tests/must_reject/p1_cast_in_contract.pruv	1 case: obl=0 1	default=0403482cabf8

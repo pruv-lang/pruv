@@ -4171,6 +4171,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 } else if self.layout(place) != "i64" {
                     // a narrow storage layout (`[i64 | 0..=9]` kept as u8) yields its stored width, like the index read
                     self.layout(place).to_string()
+                } else if let Some((elem, _)) = base.fixed_parts() {
+                    // a fixed array `[T; N]` stores its elements at T
+                    rty_g(elem, false)
                 } else {
                     array_elem_name(&base.name).unwrap_or("i64").to_string()
                 };
@@ -4858,7 +4861,13 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 let (binder, stored, ty) = self.mut_slot(&key).unwrap();
                 let v = self.e(&x.value)?;
                 if stored != ty {
-                    self.emit(ind, &format!("*{binder} = ({v}) as {stored};"));
+                    // safe mode checks the element range like `pruv_set_u8` / `pruv_set_u16` of the index store
+                    let chk = if self.verified { String::new() } else { buffer_elem_check(&stored, "pruv_v") };
+                    if chk.is_empty() {
+                        self.emit(ind, &format!("*{binder} = ({v}) as {stored};"));
+                    } else {
+                        self.emit(ind, &format!("{{ let pruv_v: i64 = {v}; {chk}*{binder} = pruv_v as {stored}; }}"));
+                    }
                 } else {
                     self.emit(ind, &format!("*{binder} = {v};"));
                 }

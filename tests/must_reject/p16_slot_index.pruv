@@ -1,0 +1,5 @@
+// P16: the slot binder is not an array; `x[j] = e` is a slot misuse
+fn f(inout a: [i64]) -> ()
+{
+  for x in a.iter_mut() { x[0] = 1; }
+}

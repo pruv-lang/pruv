@@ -1,0 +1,30 @@
+// P16 (R-6q-5): iter_mut over fixed arrays of u8, u16, i32 and bool stores each element at its own type
+struct H { f: [u8; 3], g: [i32; 2], t: i64 }
+
+fn fx(inout h: H) -> i64
+  requires 0 <= h.t && h.t <= 10
+{
+  let mut s: i64 = 0;
+  for x in h.f.iter_mut().rev() invariant 0 <= s && s <= 300 * index(x) && 0 <= h.t && h.t <= 10 {
+    if *x < 200 { *x = *x + 2; }
+    s = s + i64(*x);
+  }
+  for (i, y) in h.g.iter_mut().enumerate() invariant 0 <= h.t && h.t <= 10 {
+    if *y < 1000 && *y > -1000 { *y = *y * 3 + i32(i); }
+  }
+  return s;
+}
+
+pub fn run(k: i64) -> i64 {
+  let mut w: [bool; 3] = [true, false, false];
+  for v in w.iter_mut() invariant true { *v = !*v; }
+  if k == 4 { let mut n: i64 = 0; if w[0] { n = n + 100; } if w[1] { n = n + 10; } if w[2] { n = n + 1; } return n; }
+  let mut loc: [u16; 2] = [65535, 7];
+  for z in loc.iter_mut() invariant true { if *z > 10 { *z = *z - 10; } else { *z = *z + 1000; } }
+  let mut h: H = H { f: [1, 250, 3], g: [-5, 7], t: 2 };
+  let s: i64 = fx(inout h);
+  if k == 0 { return s; }
+  if k == 1 { return i64(h.f[0]) * 1000000 + i64(h.f[1]) * 1000 + i64(h.f[2]); }
+  if k == 2 { return i64(h.g[0]) * 1000 + i64(h.g[1]); }
+  return i64(loc[0]) * 100000 + i64(loc[1]);
+}

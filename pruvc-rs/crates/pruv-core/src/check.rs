@@ -4670,6 +4670,19 @@ impl Checker {
                 // it); the body writes it through the rewritten `P[K] = e`
                 let first = usize::from(head.mutable);
                 let n = head.kind.element_lets();
+                if head.mutable {
+                    // P16: the head borrows P mutably for the whole body, with or without a store in it, so it is
+                    // checked as the element store `P[K] = P[K]` (a mutable place, no live view of P)
+                    let (place, index) = for_element_read_at(&s.body, 0);
+                    let Stmt::Let(read) = &s.body[0] else { unreachable!("lowered for element binder") };
+                    let (root, path) = field_place(place);
+                    let Expr::Var(root) = root else { unreachable!("parser checks the for place") };
+                    let mut store = Stmt::IndexAssign(IndexAssign {
+                        line: place.line(), col: place.col(), name: root.name.clone(), index: index.clone(),
+                        value: read.value.clone(), elem_refine: None, fields: path,
+                    });
+                    self.stmt(&mut store, &mut sc.clone(), None)?;
+                }
                 for k in first..n {
                     let (root, path) = for_collection(&s.body, k);
                     self.for_holds.push((root, path));

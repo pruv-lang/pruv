@@ -1,0 +1,9 @@
+// P16: a view of P that is live across the loop conflicts with the iter_mut head, even without a store
+fn f(inout a: [i64]) -> i64
+  requires len(a) >= 2
+{
+  let v: ref [i64] = subview(a, 0, 2);
+  let mut n: i64 = 0;
+  for x in a.iter_mut() invariant true { n = v[0]; }
+  return n;
+}

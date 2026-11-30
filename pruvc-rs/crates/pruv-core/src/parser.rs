@@ -388,6 +388,9 @@ impl IterMut<'_> {
                 self.expr(&mut a.value)
             }
             Stmt::IndexAssign(a) => {
+                if a.name == self.binder {
+                    return Err(self.binder_use(a.line, a.col));
+                }
                 if self.overlaps(&a.name, &a.fields) {
                     return Err(self.alias(a.line, a.col));
                 }
@@ -395,7 +398,10 @@ impl IterMut<'_> {
                 self.expr(&mut a.value)
             }
             Stmt::FieldAssign(a) => {
-                if self.overlaps(&a.name, &a.fields) || a.name == self.binder {
+                if a.name == self.binder {
+                    return Err(self.binder_use(a.line, a.col));
+                }
+                if self.overlaps(&a.name, &a.fields) {
                     return Err(self.alias(a.line, a.col));
                 }
                 self.expr(&mut a.value)
@@ -4020,7 +4026,22 @@ impl Parser<'_> {
                 base = &f.base;
             }
             let Expr::Var(root) = base else { unreachable!("iter place") };
-            IterMut { binder: &x.val, root: &root.name, path: &fields, read: &read }.stmts(&mut body)?;
+            let pass = IterMut { binder: &x.val, root: &root.name, path: &fields, read: &read };
+            if let Some(q) = &q {
+                // the zip partner `Q.iter()` is read for the whole loop, so it may not overlap the mutated P
+                let mut qfields = Vec::new();
+                let mut qbase = q;
+                while let Expr::FieldAccess(f) = qbase {
+                    qfields.insert(0, f.field.clone());
+                    qbase = &f.base;
+                }
+                if let Expr::Var(qroot) = qbase {
+                    if pass.overlaps(&qroot.name, &qfields) {
+                        return Err(pass.alias(qroot.line, qroot.col));
+                    }
+                }
+            }
+            pass.stmts(&mut body)?;
         }
         let mut prefix = vec![let_(&x.val, false, read, x.line, x.col)];
         match (kind, &q) {

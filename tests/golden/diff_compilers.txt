@@ -1491,11 +1491,16 @@ must_reject|must_reject/p16_frame.pruv	2 cases: exit 2	llvm=09274bfc3f91	rust=09
 must_reject|must_reject/p16_len_change.pruv	2 cases: exit 2	llvm=efd6efc7031c	rust=efd6efc7031c
 must_reject|must_reject/p16_mul_range.pruv	2 cases: exit 2	llvm=80ff886ff481	rust=80ff886ff481
 must_reject|must_reject/p16_nonslice.pruv	2 cases: exit 2	llvm=cb790fcab1f8	rust=cb790fcab1f8
+must_reject|must_reject/p16_readonly_head.pruv	2 cases: exit 2	llvm=0962434d1d93	rust=0962434d1d93
+must_reject|must_reject/p16_slot_field.pruv	2 cases: exit 2	llvm=58bb1aaa4fc3	rust=58bb1aaa4fc3
+must_reject|must_reject/p16_slot_index.pruv	2 cases: exit 2	llvm=58bb1aaa4fc3	rust=58bb1aaa4fc3
 must_reject|must_reject/p16_struct_alias.pruv	2 cases: exit 2	llvm=d67158b4a0c2	rust=d67158b4a0c2
 must_reject|must_reject/p16_u8_range.pruv	2 cases: exit 2	llvm=e230d6c57874	rust=e230d6c57874
 must_reject|must_reject/p16_vec.pruv	2 cases: exit 2	llvm=5f3bab1bda29	rust=5f3bab1bda29
-must_reject|must_reject/p16_view_param.pruv	2 cases: exit 2	llvm=a904ecbf36c6	rust=a904ecbf36c6
+must_reject|must_reject/p16_view_live.pruv	2 cases: exit 2	llvm=4cec553933be	rust=4cec553933be
+must_reject|must_reject/p16_view_param.pruv	2 cases: exit 2	llvm=0eb78b0597d5	rust=0eb78b0597d5
 must_reject|must_reject/p16_zip_mut_second.pruv	2 cases: exit 2	llvm=c00755a96fa5	rust=c00755a96fa5
+must_reject|must_reject/p16_zip_self.pruv	2 cases: exit 2	llvm=d948e2a5a97d	rust=d948e2a5a97d
 must_reject|must_reject/p1_add_overflow.pruv	2 cases: exit 2	llvm=bbdc5f856ac9	rust=bbdc5f856ac9
 must_reject|must_reject/p1_bit_and.pruv	2 cases: exit 2	llvm=1fca1e362b66	rust=1fca1e362b66
 must_reject|must_reject/p1_cast_in_contract.pruv	2 cases: exit 2	llvm=214330cefe95	rust=214330cefe95
@@ -3200,8 +3205,8 @@ runtime|runtime/p7_rt_fixed_field_inout [--no-verify]	2 cases: exit 2	llvm=43d30
 runtime|runtime/p7_rt_fixed_field_inout [default]	2 cases: exit 2	llvm=4a13570f940d	rust=52fe011d8718
 runtime|runtime/p7_rt_fixed_field_nested [--no-verify]	2 cases: exit 2	llvm=1e7f4125da51	rust=9367030b376b
 runtime|runtime/p7_rt_fixed_field_nested [default]	2 cases: exit 2	llvm=1042fa8ac8c1	rust=6db35cfb9874
-runtime|runtime/p7_rt_fixed_for [--no-verify]	2 cases: exit 2	llvm=8828b0ffac7c	rust=63c1e145f8a5
-runtime|runtime/p7_rt_fixed_for [default]	2 cases: exit 2	llvm=aa729b52d38f	rust=38a2f1ce590b
+runtime|runtime/p7_rt_fixed_for [--no-verify]	2 cases: exit 2	llvm=8828b0ffac7c	rust=874b423b5576
+runtime|runtime/p7_rt_fixed_for [default]	2 cases: exit 2	llvm=aa729b52d38f	rust=81894dcb1d92
 runtime|runtime/p7_rt_fixed_g9_ctor [--no-verify]	2 cases: exit 2	llvm=3634dd825d51	rust=c4a6b2497dcd
 runtime|runtime/p7_rt_fixed_g9_ctor [default]	2 cases: exit 2	llvm=4ff9f799acf1	rust=bc14a1853046
 runtime|runtime/p7_rt_fixed_generic_lend [--no-verify]	2 cases: exit 2	llvm=6b0e755da154	rust=84969fd4373e
