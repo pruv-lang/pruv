@@ -1221,3 +1221,29 @@ contract pays the abstract attempt (rlimit 4M) on top of the unchanged exact sta
   holds one function's assertions; switch to fresh constants if queries ever mix functions); the mono facts and the
   swapped mul_unit fact have no direct Float64 proof (small formats plus the format-independent argument, 18.2).
 
+
+## 19. SD-LANG (2026-11-30)
+
+Bundle SD-LANG closes language gaps that block the per-piece hand-Rust shape reset (SHAPE-DIFF-4 rows). Each item:
+rule, reject codes, proof story, LLVM status.
+
+| Item (rows) | SPEC row | Rule | Rejects kept | Proof story | LLVM |
+|---|---|---|---|---|---|
+| 1 (row 19) | R-6d-3b | a `String` place (local, field, field of a `Vec<T>` element) is lent to a Pruv `str` parameter like Rust `&s` | moving or mutating the place during the call as before | a read borrow for the call; the callee sees the bytes and length | done: passes `{data, len}`, no copy |
+| 5 (row 6b, SD2-6) | R-6e-12c | `take` of a non-generic, non-recursive struct whose fields are plain values, owned aggregates, `Vec`/`VecDeque` of `i64`/`bool`/owned aggregates, or such structs | use after `take`, moving a borrowed or read parameter (`type/foreign_move`); recursive / generic structs, `[bool]` / `str` fields and record maps stay rejected | the callee owns an immutable value; the move is zero-cost and the source is dead afterwards | done (LG9 take path) |
+| 6 (row 2b, SD2-2) | R-6p-5a | in contracts a comparison may mix `usize` and `i64` operands | in code, and arithmetic on mixed operands, `type/type_mismatch`; a `usize` pred parameter `type/pred_signature` | both are unbounded integers with range facts; runtime `requires` checks compare in `i128` (zext / sext) | done (same i128 path) |
+| 4 (rows 12, part of 11/18, SD3-12) | R-6t-4a | `copy_range` writes into a mutable `[T; N]` place (`T` `i64`/`u8`/`u16`) | `[bool; N]`, `copy_within` / `arr_push` / `arr_sort` on a fixed place, other element types `type/type_mismatch`; immutable local `type/inout_argument` | `len(d) == N`; same obligations and post-state as a `[T]` destination | done (place address + constant `N`, memcpy / memmove) |
+
+### 19.1 SD-LANG-1 (left)
+
+- Rows 13/15 (SD3-13): owned `String` as a type argument (`Option<String>`, `Result<Option<String>, ()>`); research
+  (Codex) mapped the payload move rules (`foreign.rs` consume_payload) and the LLVM `{i1, L(T), {ptr,i64,i64}}`
+  layout; not implemented in the cap.
+- Rows 7/9 (SD3-7, SD3-9): `u16` / `[u16]` type arguments (`Option<u16>` as `{i1, i16}` in LLVM with zext into
+  contracts; `HashMap<[u16], i64>` keys); the verifier already carries `wf` of a `Some` payload.
+- Rows 11/18 (SD3-11): lending a fixed `[u8; N]` place as a mutable `[u8]` parameter (only when the parameter is not
+  in `resize_params`) and binding a fixed result to a `[u8]` local (an owned copy, `alloc` effect).
+- Row 2b remainder: `usize` pred parameters (`type/pred_signature`).
+- Rows 1/10: `for ch in s.chars()`, `for u in s.encode_utf16()`.
+- Row 4 (SD2-4): `div_euclid` / `rem_euclid` on `i64` (divisor != 0, out-of-range arithmetic obligation for
+  `i64::MIN` / -1).
