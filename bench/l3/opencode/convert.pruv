@@ -121,7 +121,7 @@ fn valid_message(doc: crate::json::JsonDocument, m: i64) -> bool ! alloc
 }
 
 // The read result of a finished collector (mode 1, row width 10, N = kept turns).
-fn assemble(col: crate::turns::Collected, title: str, model: [u8], pv: crate::plan::PlanValue) -> [i64] ! alloc
+fn assemble(take col: crate::turns::Collected, title: str, model: [u8], pv: crate::plan::PlanValue) -> [i64] ! alloc
   requires 0 <= col.kept && col.kept <= 200 && len(col.turns) == 10 * col.kept && 0 <= len(col.text) && len(col.text) <= 2106752 && (col.trimmed == 0 || col.trimmed == 1)
   requires len(title) <= 50331648 && len(model) <= 100663298
   requires len(pv.at) <= 50331648 && len(pv.text) <= 24000 && len(pv.items) <= 90 && 0 <= pv.more && (pv.present == 0 || pv.present == 1)
@@ -138,9 +138,8 @@ fn assemble(col: crate::turns::Collected, title: str, model: [u8], pv: crate::pl
     lt = len(pv.text);
   }
   let base: i64 = nx + tl + ml;
-  let mut pool: [u8] = alloc(0, 0);
-  arr_reserve(inout pool, base + la + lt);
-  arr_append(inout pool, col.text, 0, nx);
+  let mut pool: [u8] = move col.text;
+  arr_reserve(inout pool, tl + ml + la + lt);
   arr_append(inout pool, title, 0, tl);
   arr_append(inout pool, model, 0, ml);
   let mut m: [i64] = crate::packet::meta_new(1);
@@ -179,19 +178,24 @@ fn convert_doc(doc: crate::json::JsonDocument, fallback: str) -> [i64] ! alloc
   if crate::access::kind(doc, root) != 6 { return shape_error(); }
   let msgs: i64 = crate::access::field(doc, root, "messages");
   if crate::access::kind(doc, msgs) != 5 { return shape_error(); }
-  let ids: [i64] = crate::util::elements(doc, msgs);
-  let n: i64 = len(ids);
-  if n > 1048576 || n != crate::access::array_length(doc, msgs) { return crate::packet::simple_error(1, 26, 3, 6); }
+  let n: i64 = crate::access::array_length(doc, msgs);
+  if n < 0 || n > 1048576 || msgs < 0 || msgs >= len(doc.tape) / 6 { return crate::packet::simple_error(1, 26, 3, 6); }
+  let mut ids: [i64] = alloc(0, 0);
+  arr_reserve(inout ids, n);
+  let mut child: i64 = msgs + 1;
   let mut collector: crate::turns::Collector = crate::turns::new_collector();
   let mut mt: crate::entry::Attach = crate::entry::Attach { open: false, model: crate::entry::Model::Absent };
   let mut j: i64 = 0;
   while j < n
-    invariant 0 <= j && j <= n && n <= 1048576 && n == len(ids)
+    invariant 0 <= j && j <= n && n <= 1048576 && j == len(ids)
     invariant crate::turns::ok(collector) && collector.begun <= j
     invariant is_variant(mt.model, crate::entry::Model::Pair) ==> (len(variant_field(mt.model, crate::entry::Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, crate::entry::Model::Pair, m)) <= 50331648)
     decreases n - j
   {
-    let m: i64 = ids[j];
+    let m: i64 = child;
+    child = crate::util::child_end(doc, msgs, m);
+    if child < 0 { return crate::packet::simple_error(1, 26, 3, 6); }
+    arr_push(inout ids, m);
     j = j + 1;
     if !valid_message(doc, m) { return shape_error(); }  // MUT:M12 => if !valid_message(doc, m) { continue; }
     let r: i64 = crate::entry::feed(doc, m, inout collector, inout mt);
@@ -203,9 +207,9 @@ fn convert_doc(doc: crate::json::JsonDocument, fallback: str) -> [i64] ! alloc
   let mut title: str = export_title(doc, root);
   if len(title) == 0 { title = copy(fallback); }
   let model: [u8] = model_bytes(mt.model);
-  let pv: crate::plan::PlanValue = crate::plan::select(doc, msgs, 0);
+  let pv: crate::plan::PlanValue = crate::plan::select(doc, msgs, ids, 0);
   if pv.status != 0 { return crate::packet::simple_error(1, 27, 3, 6); }
-  return assemble(col, title, model, pv);
+  return assemble(move col, title, model, pv);
 }
 
 // The read result for the export bytes (already read to EOF) and the nonempty-or-empty DB fallback title (cleanTitle already applied).

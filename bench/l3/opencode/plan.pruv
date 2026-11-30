@@ -81,18 +81,21 @@ pub fn fit(doc: crate::json::JsonDocument, todos: i64, take at: [u8]) -> PlanVal
   ensures len(result.items) <= 90 && len(result.items) % 3 == 0 && len(result.text) <= 24000 && len(result.at) <= 50331648 && 0 <= result.more
   ensures (result.present == 1 ==> len(result.items) >= 3) && (result.present == 0 ==> len(result.items) == 0)
 {
-  let ids: [i64] = crate::util::elements(doc, todos);
-  let n: i64 = len(ids);
+  let n: i64 = crate::access::array_length(doc, todos);
+  if n <= 0 || n > 1048576 || todos < 0 || todos >= len(doc.tape) / 6 { return empty_value(0); }
+  let mut child: i64 = todos + 1;
   let mut items: [i64] = alloc(0, 0);
   let mut pb: [u8] = alloc(0, 0);
   let mut cnt: i64 = 0;
   let mut k: i64 = 0;
   while k < n
-    invariant 0 <= k && k <= n && n == len(ids) && len(items) % 3 == 0 && len(items) <= 90
+    invariant 0 <= k && k <= n && len(items) % 3 == 0 && len(items) <= 90
     invariant len(pb) <= 24000 && 0 <= cnt && cnt <= k && len(items) <= 3 * cnt
     decreases n - k
   {
-    let todo: i64 = ids[k];
+    let todo: i64 = child;
+    child = crate::util::child_end(doc, todos, todo);
+    if child < 0 { return empty_value(0); }
     k = k + 1;
     if crate::access::kind(doc, todo) != 6 { continue; }
     let c: i64 = crate::access::field(doc, todo, "content");
@@ -143,18 +146,20 @@ fn candidate(doc: crate::json::JsonDocument, part: i64) -> i64 ! alloc
 fn find_todos(doc: crate::json::JsonDocument, parts: i64) -> i64 ! alloc
   ensures result >= -1
 {
-  let pids: [i64] = crate::util::elements(doc, parts);
-  let n: i64 = len(pids);
-  let mut j: i64 = n;
-  while j > 0
-    invariant 0 <= j && j <= n && n == len(pids)
-    decreases j
+  let n: i64 = crate::access::array_length(doc, parts);
+  if n <= 0 || n > 1048576 || parts < 0 || parts >= len(doc.tape) / 6 { return -1; }
+  let mut part: i64 = parts + 1;
+  let mut last: i64 = -1;
+  for k in 0..n
+    invariant last >= -1
   {
-    j = j - 1;
-    let td: i64 = candidate(doc, pids[j]);
-    if td >= 0 { return td; }
+    let end: i64 = crate::util::child_end(doc, parts, part);
+    if end < 0 { return -1; }
+    let td: i64 = candidate(doc, part);
+    if td >= 0 { last = td; }
+    part = end;
   }
-  return -1;
+  return last;
 }
 
 // Plan time of an export message: isoOf(completed), else isoOf(created). Empty = absent, 1 byte = defect.
@@ -174,7 +179,7 @@ fn fail_status(input_kind: i64) -> i64
   return 2;
 }
 
-pub fn select(doc: crate::json::JsonDocument, arr: i64, input_kind: i64) -> PlanValue ! alloc
+pub fn select(doc: crate::json::JsonDocument, arr: i64, ids: [i64], input_kind: i64) -> PlanValue ! alloc
   requires input_kind == 0 || input_kind == 1
   ensures 0 <= result.status && result.status <= 2 && (result.present == 0 || result.present == 1)
   ensures len(result.items) <= 90 && len(result.items) % 3 == 0 && len(result.text) <= 24000 && len(result.at) <= 50331648 && 0 <= result.more
@@ -182,7 +187,6 @@ pub fn select(doc: crate::json::JsonDocument, arr: i64, input_kind: i64) -> Plan
 {
   let bad: i64 = fail_status(input_kind);
   if crate::access::kind(doc, arr) != 5 { return empty_value(bad); }
-  let ids: [i64] = crate::util::elements(doc, arr);
   let n: i64 = len(ids);
   if n > 1048576 || n != crate::access::array_length(doc, arr) { return empty_value(2); }
   if input_kind == 1 {
@@ -297,7 +301,8 @@ fn direct_doc(doc: crate::json::JsonDocument) -> [i64] ! alloc
 {
   let root: i64 = crate::access::root(doc);
   if crate::access::kind(doc, root) != 5 { return err5(25, "shape"); }
-  let v: PlanValue = select(doc, root, 1);
+  let ids: [i64] = crate::util::elements(doc, root);
+  let v: PlanValue = select(doc, root, ids, 1);
   if v.status == 1 { return err5(25, "shape"); }
   if v.status != 0 { return crate::packet::simple_error(5, 27, 3, 6); }
   return plan_result(v);
