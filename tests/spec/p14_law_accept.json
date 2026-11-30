@@ -1,0 +1,1 @@
+{"gen_contains": ["total_1_n1_A_0", "total_1_n1_B_0"], "gen_absent": ["pruv_trait_", "pruv_tc_", "pruv_tl_"], "run": {"exit": 0, "flags_matrix": [[], ["--no-verify"]], "stdout_lines": ["4033"]}}

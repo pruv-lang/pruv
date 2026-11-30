@@ -4225,6 +4225,65 @@ docs/RUST_PARITY_SPEC.md section 10. Closures are single-file only (module mode 
   [capture](tests/spec/p13_g4_reject_capture.pruv), [contract names the callback](tests/spec/p13_g4_reject_ensures.pruv).
   Must-reject copies of every front-end reject test (all but the LLVM test) are in tests/must_reject/p13_*.
 
+## 6z. Traits (P14)
+
+A trait is a set of method signatures with contracts and laws. Dispatch is static: a bounded type parameter is
+replaced by its concrete type when the generic function is monomorphized. Design: docs/RUST_PARITY_SPEC.md section 11.
+Traits are single-file only (module mode is `parse/trait_syntax`, P14-2). Both back ends generate them, since after
+monomorphization a trait call is an ordinary method call.
+
+- R-6z-1 **Syntax.** `trait Name { items }` declares a trait. An item is a method signature `fn m(self, p: T) -> R
+  effects requires .. ensures ..;` (the receiver `self` is required, and `Self` names the implementing type) or a
+  law `law name(a: Self, ..) { bool expression }`, whose expression may have one top-level `==>`; `pub trait` is
+  allowed and makes nothing else public. `impl Name for Type { fns }` implements it for a non-generic struct or enum
+  of the file (a generic type named without arguments is `type/impl_type`). A malformed trait or impl (including
+  type arguments after the type, a method without `self` and a law without an expression), a trait in a program of
+  several modules (one explicit-mode file is allowed), two trait items of one name, a law with a nested or second
+  `==>`, and an `inout` or `take` parameter or receiver in a trait method (P14-2: a generic function cannot hold an
+  `inout T` or move a `T`) are `parse/trait_syntax`. A trait impl
+  item other than `fn` is `parse/impl_syntax` (R-6x-1). A law is checked with each impl (R-6z-3). `dyn Name` is
+  `parse/dyn_trait`: there is no dynamic dispatch.
+  Tests: [dyn](tests/spec/p14_reject_dyn.pruv), [inout receiver](tests/spec/p14_reject_inout.pruv),
+  [take receiver](tests/spec/p14_reject_take.pruv), [no receiver](tests/spec/p14_reject_receiver.pruv),
+  [empty law](tests/spec/p14_reject_law_empty.pruv), [nested `==>`](tests/spec/p14_reject_law_nested.pruv),
+  [repeated item](tests/spec/p14_reject_dup_item.pruv), [pub trait](tests/spec/p14_eq_accept.pruv),
+  [user law, two impls](tests/spec/p14_law_accept.pruv).
+- R-6z-2 **Conformance.** An impl defines every method of its trait once and nothing else, and a (trait, type) pair
+  has one impl. A missing, extra or repeated method and a second impl are `type/trait_impl`; an unknown trait is
+  `parse/impl_syntax`, as with no trait in the file (R-6x-1). Each
+  method's receiver mode, parameter modes and types, result and effects equal the trait's with `Self` = the type;
+  otherwise `type/trait_signature`. The impl's methods are ordinary methods of the type (6x), so one type cannot
+  implement two traits that both have a method of one name (`type/dup_method`, P14-2).
+  Tests: [missing method](tests/spec/p14_reject_missing.pruv), [duplicate impl](tests/spec/p14_reject_dup.pruv),
+  [signature](tests/spec/p14_reject_signature.pruv), [extra method](tests/spec/p14_reject_extra.pruv).
+- R-6z-3 **Contracts and laws.** An impl method may weaken the trait's `requires` and strengthen its `ensures`. For
+  each method the compiler proves that under the trait's `requires` the impl's `requires` holds and the impl's
+  `ensures` implies the trait's `ensures`; a failure is `verify/trait_contract`. For each law it proves the law for
+  all values of its parameters, with each method call known only by the impl's contract; a failure is
+  `verify/trait_law`. These proofs emit no code.
+  Tests: [weaker ensures](tests/spec/p14_reject_contract.pruv), [stronger requires](tests/spec/p14_reject_requires.pruv),
+  [stronger requires on a parameter](tests/spec/p14_reject_param_requires.pruv), [law](tests/spec/p14_reject_law.pruv),
+  [transitivity](tests/spec/p14_reject_trans.pruv), [user law](tests/spec/p14_law_accept.pruv).
+- R-6z-4 **Bounds.** A function type parameter may have one trait bound `T: Name`. A dot call `x.m(..)` on a value of
+  bounded type `T` calls the trait method and is checked and proved against the trait's signature and contract
+  (laws are not assumed, P14-2); type arguments on that call are `type/trait_signature`. A bound on a struct or enum type parameter is `type/generic_bound`. A type argument
+  for a bounded parameter must be a type with an impl of the trait or a type parameter with the same bound;
+  otherwise `type/trait_bound`. Tests: [accept](tests/spec/p14_accept.pruv), [unmet bound](tests/spec/p14_reject_bound.pruv),
+  [unbounded parameter passed on](tests/spec/p14_reject_bound_param.pruv),
+  [generic proof sees only the trait contract](tests/spec/p14_reject_generic_ensures.pruv),
+  [type arguments on a trait call](tests/spec/p14_reject_targs.pruv).
+- R-6z-5 **Built-in Eq and Ord.** A program that names `Eq` or `Ord` and declares no trait of that name gets
+  `trait Eq { fn eq(self, o: Self) -> bool; laws refl, sym, trans }` and
+  `trait Ord { fn cmp(self, o: Self) -> i64 ensures -1 <= result && result <= 1; laws refl (a.cmp(a) == 0),
+  antisym (a.cmp(b) == 0 - b.cmp(a)), trans (a.cmp(b) <= 0 && b.cmp(c) <= 0 ==> a.cmp(c) <= 0) }`.
+  Built-in impls for `i64`, `bool`, `str`, `[u8]` and `[u16]` are P14-2 (P11 for the slice types).
+  A type may implement both (their laws are named per trait).
+  Tests: [accept, Eq and Ord on one type](tests/spec/p14_accept.pruv), [Eq](tests/spec/p14_eq_accept.pruv), [law](tests/spec/p14_reject_law.pruv).
+- **Code** (part of R-6z-4). Monomorphization replaces a trait call by the impl method of the concrete type. The trait, its
+  stubs and the conformance proofs emit nothing, so the generated code is that of ordinary methods; the Rust back end
+  prints them as inherent methods, not as `impl Trait for Type` (parity row P14-3). Test: [accept](tests/spec/p14_accept.pruv).
+  Must-reject copies of every reject test are in tests/must_reject/p14_*.
+
 ## 7. What the compiler proves (all must succeed)
 1. Every `a[i]` (read or write): `0 <= i < len(a)`.
 2. Every `+ - * unary-` in code: result within i64 range.
@@ -4719,6 +4778,8 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `parse/tuple_needs_type` | parse | a destructuring `let` without its tuple type (R-6s-2) |
 | `parse/tuple_pattern_type` | parse | a destructuring pattern whose component count does not match its tuple type (R-6s-2) |
 | `parse/tuple_struct` | parse | a tuple struct declaration `struct P(A, B);` (R-6s-5) |
+| `parse/trait_syntax` | parse | a malformed trait or impl block (a missing receiver, a repeated item, a law without an expression or with a nested or second `==>`), a trait in a program of several modules, or an `inout` or `take` parameter in a trait method (R-6z-1) |
+| `parse/dyn_trait` | parse | `dyn Trait`: traits have static dispatch only (R-6z-1) |
 | `parse/unsupported_type` | parse | a type the parser knows but this compiler does not implement yet |
 | `parse/visibility_syntax` | parse | a misplaced or malformed `pub` |
 | `pkg/dependency_cycle` | pkg | the package dependencies form a cycle |
@@ -4750,6 +4811,9 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/closure_once` | type | an `FnOnce` parameter called more than once on a path (R-6y-6) |
 | `type/closure_param` | type | a `take` closure literal parameter, a `take` parameter in a closure kind (`Fn(take T)`), or an `inout`/`take` parameter of closure-kind type (R-6y-1) |
 | `type/closure_position` | type | a closure-kind type or closure literal where it could escape, or a closure parameter used other than by a call (R-6y-3) |
+| `type/trait_impl` | type | an impl with a missing, extra or repeated method, or a second impl of one trait for one type (R-6z-2) |
+| `type/trait_signature` | type | an impl method whose signature differs from the trait's (R-6z-2), or type arguments on a trait method call (R-6z-4) |
+| `type/trait_bound` | type | a type argument without an impl of the parameter's trait bound (R-6z-4) |
 | `type/call_in_contract` | type | a contract calls a function that cannot be expanded there |
 | `type/contract_only` | type | a contract-only operation (`==>`, collection indexing, ...) used in code |
 | `type/cost_expr` | type | a `cost` expression uses `spent`, `result` or `old` |
@@ -4893,6 +4957,8 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `verify/div` | verify | a divisor not proved non-zero (or `i64::MIN / -1` not excluded) |
 | `verify/elem_range` | verify | a `[u8]` store or fill not proved in `0..=255` |
 | `verify/ensures` | verify | an `ensures` not proved |
+| `verify/trait_contract` | verify | an impl method's contract does not meet the trait's (R-6z-3) |
+| `verify/trait_law` | verify | an impl does not satisfy a law of its trait (R-6z-3) |
 | `verify/index_oob` | verify | an index not proved in range |
 | `verify/inference_timeout` | verify | `--infer` hit its time limit for a function |
 | `verify/inout_alias` | verify | the two element places of a `swap(inout v[i], inout v[j])` not proved different |

@@ -65,7 +65,9 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P13-1 | Closures on LLVM | lambda lifting with an environment pointer; LLVM rejects a closure today (`codegen/unsupported_type`, R-6y-7) | llvm_pending | medium |
 | P13-2 | Closure leftovers | closures in module mode; passing a closure parameter on; a closure bound by a local `let`; captures of `match`/`for` binders; facts of shared captures and of the body at the creation point (inline proof) | V | medium |
 | P13-3 | Closure body parity | hand Rust writes the closure body inline; generated code calls a lifted function from the closure (one extra call, usually inlined by rustc) | shape | low |
-| P14 | Traits | trait contracts and impl conformance (static dispatch only); `Eq`/`Ord` with proven laws | V, std | medium |
+| P14 | Traits | trait contracts and impl conformance (static dispatch only); `Eq`/`Ord` with proven laws. Done (2026-11-30, both back ends, single file, SPEC 6z R-6z-1..5, design section 11): trait declarations, `impl Trait for Type` conformance (methods, signature, weaker `requires` / stronger `ensures` proved), laws proved from the impl contracts, `T: Trait` bounds with dispatch by monomorphization, built-in `Eq`/`Ord` declarations, `dyn` rejected; SD3-7 and P2-2 stay open (they need P11 type arguments, section 11.4) | V, std | done |
+| P14-2 | Trait leftovers | built-in `Eq`/`Ord` impls for `i64`/`bool` (and `str`/`[u8]`/`[u16]` after P11, P2-2/SD3-7); laws assumed in generic proofs; `inout`/`take` receivers and parameters in trait methods (`parse/trait_syntax`; generics take no `inout T` and move no `T`); `dyn` followed by a comment is not `parse/dyn_trait`; a law of a trait without impls is not type-checked; traits in module mode; `Eq` supertrait for `Ord`; diagnostics name the internal stub (`pruv_trait_Ord__cmp`, a generic's `\x01fn:..` type name, `pruv_trait_..` in contract-call and precondition messages) instead of `Ord::cmp`; a user type named `PruvSelf` is `type/type_parameter`; one type implementing two traits with a method of one name is `type/dup_method` | V | medium |
+| P14-3 | Trait impl parity | generated Rust prints impl methods as inherent methods (`impl Key { pub fn cmp }`) where hand Rust writes `impl Ord for Key` | shape | low |
 | P15 | Iterators | slice/range iterators with `next`; `enumerate`/`zip`/`rev`; `map`/`filter`/`collect` (fused loops, allocation only in `collect`) | V, U | high |
 | P16 | Mutable traversal and collections | `iter_mut`/`split_at_mut`; `clone_from`/`retain`/`drain`; map `entry` | B, C, V, P31 | high |
 | P17 | Text | integer parse/format; typed formatting builder (no macros) | P27 | medium |
@@ -110,7 +112,7 @@ the B-bundle average (about 80 minutes per feature) and adjust bundle size.
 - P1-2: the LLVM harness accepts a function in proof mode if it has a single `nuw`; check every elided-check site.
 - P1-3: closed in P3 (an unsigned index and any-width `decreases` measure, R-6p-5).
 - P2-1: `[u8]` <-> `[u16]` transcoding (UTF-8 <-> UTF-16) is not built in; add it as builtins when a workload needs it.
-- P2-2: built-in slice order and hash for `[u16]` (hand Rust `a.cmp(b)` / `Hash for [u16]`) and `[u16]` map keys; today they are Pruv loops over `ref [u16]` (P11/P14).
+- P2-2: built-in slice order and hash for `[u16]` (hand Rust `a.cmp(b)` / `Hash for [u16]`) and `[u16]` map keys; today they are Pruv loops over `ref [u16]` (P11/P14). P14 (2026-11-30) did not close it: `[u16]` cannot be a type argument, so a built-in `Ord for [u16]` waits for P11 (section 11.4).
 - P2-3: `Vec<u16>`, `Option<[u16]>` and other `u16` type arguments stay rejected (P11).
 - P2-4: `[u16]` in pub/extern/foreign signatures stays rejected (P12). Done: P12a (2026-11-29, R-6p-6): a borrowed `[u16]` in a `pub` signature runs on the Rust backend as `&[u16]`; trusted rust fn signatures and the LLVM host boundary keep `small_int_unsupported` (LLVM family (a) bundle, docs/P12_HOST_SPEC.md). Done: P12d (2026-11-29, R-6p-9): a read `[u16]` at an LLVM host entry is `const uint16_t *` plus an `int64_t` length (binding `&[u16]`) and an owned `[u16]` result uses the array return rule (`Vec<u16>`); `take`/`inout` `[u16]` and `[u16]` struct fields keep `small_int_unsupported`. P12h adds trusted read parameters (R-6p-18).
 - P2-5: `find` (memchr) on `[u16]` stays rejected (`type_mismatch`); add a u16 search when a workload needs it.
@@ -342,7 +344,7 @@ added in P13 step 0, plus SHAPE-DIFF-3 new rows (SD3-7..13; its rows 1-6 are SD2
 | SD2-4 | opencode/hand/opencode.rs 264 `civil` | `pruv_div` needs a non-negative dividend; hand uses Euclidean division on negatives (Pruv shifts the date by 2000 years) | decide (Euclidean `div_euclid`/`rem_euclid` builtins, small; P10 or a std bundle) |
 | SD2-5 | opencode/hand/opencode.rs 277 `format_iso`, 283 `format_ext` | hand uses `format!`; Pruv writes by index/push | P17 (typed formatting builder) |
 | SD2-6 | opencode/hand/opencode.rs 900 `finish(c: Collector)` | `take` of a plain struct parameter is rejected (`take is only for array, collection or aggregate parameters`); kept as `finish(inout c)` draining into an owned vector | P10 (owned-struct `take` parameter, with P6-8 per-type struct ownership) |
-| SD3-7 | budget M12-11 (depends on M12-07) | the lane-wide `[u16]` key form needs `HashMap<[u16], i64>`: `parse/small_int_unsupported` "[: non-i64 integer and [u16] type arguments require P11" (`[u16]` parameters and views compile) | P11 (`[u16]` type arguments) |
+| SD3-7 | budget M12-11 (depends on M12-07) | the lane-wide `[u16]` key form needs `HashMap<[u16], i64>`: `parse/small_int_unsupported` "[: non-i64 integer and [u16] type arguments require P11" (`[u16]` parameters and views compile) | P11 (`[u16]` type arguments); P14 assessed 2026-11-30: traits do not remove the need, no key-type hook in `HashMap` lowering (section 11.4) |
 | SD3-8 | codex `finish` prompt/reply replay (4.3f-F remainder) | hand keeps owned strings and the clipped flag per turn; the lane keeps offsets in `ht: [i64]` and a held byte arena `hb` across pages with no contract for offset bounds or UTF-8 validity; dropping the re-check gives `index_oob` (`held_prompt`) and `utf8_invalid` (`held_text`) | decide (a typed held-turn record across pages, P12, or a contract on the arena; not a workaround) |
 | SD3-9 | jstr J1 `units` iterator | hand keeps a pending low surrogate `Option<u16>` and yields `Option<u16>`; both rejected: `parse/small_int_unsupported` "u16: ... require P11" (a borrowed cursor struct compiles; free decode helpers stay) | P11 (`u16` type arguments) |
 | SD3-10 | access A3 non-ASCII key | hand compares against `text.encode_utf16()` without a buffer; Pruv has no UTF-16 encoder iterator (`type/unknown_fn` "encode_utf16"), builds one `[u16]` key buffer | P15 (iterators; `encode_utf16` with `chars()`) |
@@ -442,3 +444,66 @@ of a Pruv function (no captures) or a closure literal without captures (`type/cl
 the trusted fn's `ensures` cannot name the callback (it is not a value), so they assume nothing about its results. The
 callback's effects must be among the trusted fn's declared effects. Rust passes `&mut |s: &mut S, t: &str| f(s, t)` to the
 host's `&mut dyn FnMut(&mut S, &str) -> R` parameter. LLVM: rejected like 10.6.
+
+## 11. P14 traits (design, 2026-11-30)
+
+Smallest form that covers the hand uses: hand Rust declares traits only as host or test interfaces (`impl Host for
+FakeHost`), derives `PartialEq`/`Eq`, and compares keys with `cmp`. P14 gives user traits with contracts, static
+dispatch through type-parameter bounds, and the built-in traits `Eq` and `Ord` whose laws are proved for every impl.
+Single-file programs only (module mode is `parse/trait_syntax`, P14-2), like P13; a single file in explicit mode
+(`pub` items) is accepted. A trait method has the receiver `self` and takes no `inout`/`take` receiver or parameter (`parse/trait_syntax`, P14-2).
+
+### 11.1 Syntax (one way)
+
+```
+trait Ord {
+  fn cmp(self, o: Self) -> i64 ensures -1 <= result && result <= 1;
+  law refl(a: Self) { a.cmp(a) == 0 }
+  law trans(a: Self, b: Self, c: Self) { a.cmp(b) <= 0 && b.cmp(c) <= 0 ==> a.cmp(c) <= 0 }
+}
+impl Ord for Key { fn cmp(self, o: Self) -> i64 ensures .. { .. } }
+fn max_of<T: Ord>(a: T, b: T) -> T { if a.cmp(b) >= 0 { return a; } return b; }
+```
+- A trait holds method signatures (`fn` with a receiver, parameters, result, effects, `requires`, `ensures`, ended by
+  `;`) and laws (`law name(params) { bool expression }`; one top-level `==>` is allowed in a law). `Self` is the
+  implementing type. No associated types, no default bodies, no generic traits, no supertraits.
+- `impl Trait for Type` names a non-generic struct or enum of the file. It defines every trait method, no other
+  function, once per (trait, type) pair. Its functions are ordinary methods (`Type::m`, dot calls) as in 6x.
+- A bound `T: Trait` on a function type parameter allows dot calls `a.m(..)` of the trait's methods on a value of type
+  `T`. One bound per parameter (`Element` or one trait).
+- `dyn Trait` is rejected (`parse/dyn_trait`): static dispatch only.
+
+### 11.2 Conformance (checked)
+
+- Missing, extra or duplicated methods and a second impl of the same pair: `type/trait_impl`. Unknown trait:
+  `parse/impl_syntax` (as before P14). Signature (receiver mode, parameter modes and types with `Self` = Type, result, effects) must equal
+  the trait's: `type/trait_signature`.
+- Contracts: an impl may weaken `requires` and strengthen `ensures` only. For each method the compiler adds a proof
+  obligation `trait requires ==> impl requires` and `trait requires && impl ensures ==> trait ensures`, discharged by
+  a synthetic function with the trait's contract whose body calls the impl method (opaque call model, 6y style).
+  A failure is `verify/trait_contract`.
+- Laws: for each law the compiler proves, for all values of the law's parameters, that the law's expression holds,
+  with every method call modelled by the impl's contract (the bodies are opaque). A failure is `verify/trait_law`.
+  So an impl's `ensures` must say enough to prove the laws (`Ord` in practice needs `result` as a function of fields).
+- The synthetic functions are removed after verification; they emit no code.
+
+### 11.3 Bounds and dispatch
+
+- In a generic function, a dot call on a `T: Trait` value checks and proves against the trait's contract (the impl is
+  unknown). Laws are not assumed in generic proofs (P14-2).
+- At a generic call `f::<A>(..)` a bounded parameter needs `impl Trait for A` (`type/trait_bound`), or, for `Eq`/`Ord`,
+  a built-in impl (11.4). A bounded parameter passed on to another generic function needs the same bound.
+- Monomorphization (mono.rs, as P9b-3) replaces the trait call by the impl method of the concrete type, so Rust and
+  LLVM see only ordinary methods: no new back-end code, LLVM is free. The generated Rust prints the impl methods as
+  inherent methods (`impl Key { pub fn cmp(&self, ..) }`) where hand Rust writes `impl Ord for Key` (parity row P14-3).
+
+### 11.4 Built-in `Eq` and `Ord`
+
+- `Eq { fn eq(self, o: Self) -> bool; laws refl, sym, trans }` and `Ord { fn cmp(self, o: Self) -> i64 ensures
+  -1 <= result && result <= 1; laws refl (cmp(a,a) == 0), antisym (cmp(a,b) == -cmp(b,a)), trans (<= 0) }` are
+  declared by the compiler when a program names them and declares no trait of that name. Together refl, antisym and
+  trans make `cmp` a total preorder; `Ord` has no `Eq` supertrait, so `cmp == 0` is not tied to `eq` (P14-2).
+- Built-in impls for `i64` and `bool` (`bool`: `false < true`) are P14-2: type parameters range over `i64`, `bool`,
+  `Option`, `Result` and value structs/enums only (6c), and `str`, `[u8]`, `[u16]` cannot be type arguments (P11), so
+  built-in impls for them (P2-2, code-unit order for `[u16]`) and `HashMap<[u16], i64>` keys (SD3-7) wait for P11.
+  `HashMap`/sort lowering takes no key type parameter today, so there is no key-type hook to connect.

@@ -1,0 +1,5 @@
+// spec: R-6z-3 reject
+// P14: an impl method whose requires is stronger than the trait's.
+trait Pos { fn val(self) -> i64 requires true; }
+struct Key { k: i64 }
+impl Pos for Key { fn val(self) -> i64 requires self.k > 0 { return self.k; } }

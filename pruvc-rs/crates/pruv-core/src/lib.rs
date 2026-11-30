@@ -53,6 +53,7 @@ pub mod shared_tables;
 pub mod small;
 pub mod stack;
 pub mod storage;
+pub mod traits;
 pub mod typeinfo;
 
 /// Public entry: parses a source string (including newline normalization).

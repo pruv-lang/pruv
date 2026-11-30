@@ -1,0 +1,17 @@
+// spec: R-6z-1 R-6z-3 R-6z-4 accept
+// P14: a user trait with a law, implemented by two types; each impl's contract proves the law, and the generic
+// caller dispatches to the impl of the type it is instantiated with.
+trait Size {
+  fn size(self, k: i64) -> i64 requires k >= 0 && k < 1000 ensures result >= k && result < 20000;
+  law grows(a: Self, k: i64) { k >= 0 && k < 1000 ==> a.size(k) >= k }
+}
+struct A { v: i64 }
+struct B { v: i64 }
+impl Size for A { fn size(self, k: i64) -> i64 requires k >= 0 && k < 1000 ensures result >= k && result < 20000 { return k + 1; } }
+impl Size for B { fn size(self, k: i64) -> i64 requires k >= 0 && k < 1000 ensures result >= k && result < 20000 && result == k * 10 + k { return k * 10 + k; } }
+fn total<T: Size>(x: T, k: i64) -> i64 requires k >= 0 && k < 1000 ensures result >= k && result < 20000 { return x.size(k); }
+fn checksum() -> i64 {
+  let a: A = A { v: 1 };
+  let b: B = B { v: 2 };
+  return total::<A>(a, 3) * 1000 + total::<B>(b, 3);
+}

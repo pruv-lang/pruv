@@ -1,0 +1,5 @@
+// P14: type arguments written on a call of a trait method in a generic function.
+trait Size { fn size(self) -> i64; }
+struct P { a: i64 }
+impl Size for P { fn size(self) -> i64 { return 1; } }
+fn total<T: Size>(x: T) -> i64 { return x.size::<bool>(); }

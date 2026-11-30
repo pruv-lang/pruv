@@ -1,0 +1,4 @@
+// P14: a trait method without a self receiver.
+trait Size { fn size() -> i64; }
+struct P { a: i64 }
+impl Size for P { fn size() -> i64 { return 1; } }

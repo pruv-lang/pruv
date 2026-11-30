@@ -1,0 +1,7 @@
+// P14: an impl that defines a function the trait does not declare.
+trait Size { fn size(self) -> i64; }
+struct P { a: i64 }
+impl Size for P {
+  fn size(self) -> i64 { return 1; }
+  fn more(self) -> i64 { return 2; }
+}

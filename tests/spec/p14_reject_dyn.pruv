@@ -1,0 +1,4 @@
+// spec: R-6z-1 reject
+// P14: `dyn Trait`: traits have static dispatch only.
+trait Show { fn show(self) -> i64; }
+fn f(x: dyn Show) -> i64 { return 0; }

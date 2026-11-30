@@ -1,0 +1,2 @@
+// P14: an inout receiver in a trait method (a generic function cannot hold an inout T, P14-2).
+trait Bump { fn bump(inout self, d: i64) -> i64; }

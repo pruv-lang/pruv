@@ -1,0 +1,5 @@
+// P14: a law with `==>` inside parentheses (a law has at most one `==>`, at its top level).
+trait Tr {
+  fn v(self) -> i64;
+  law l(a: Self, b: Self) { (a.v() > 0 ==> b.v() > 0) }
+}

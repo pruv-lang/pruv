@@ -1,0 +1,5 @@
+// spec: R-6z-2 reject
+// P14: an impl method whose result type differs from the trait's.
+trait Show { fn show(self) -> i64; }
+struct Key { k: i64 }
+impl Show for Key { fn show(self) -> bool { return true; } }

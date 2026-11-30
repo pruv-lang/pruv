@@ -221,7 +221,12 @@ impl G4 {
     /// Keep item indices aligned with the checked program after predicate expansion.
     /// `opaque`: also remove opaque preds (R-6o-5: they stay through verification and go in check::opaque_inline).
     pub(crate) fn remove_preds(&mut self, functions: &[Function], opaque: bool) {
-        let gone = |f: &Function| f.pred && (opaque || !f.opaque);
+        self.remove_fns(functions, |f| f.pred && (opaque || !f.opaque));
+    }
+
+    /// Drops the metadata of the functions `gone` selects, before the caller drops the functions themselves.
+    pub(crate) fn remove_fns(&mut self, functions: &[Function], gone: impl Fn(&Function) -> bool) {
+        let gone = |f: &Function| gone(f);
         if !functions.iter().any(gone) {
             return;
         }
@@ -749,6 +754,14 @@ fn load_source_full(
     let mut ty_meta: Vec<ItemMeta> = Vec::new();
     for (mi, pf) in parsed.into_iter().enumerate() {
         let crate::parser::ParsedFile { prog: mut pp, mut items, mut fn_pub, ty_pub, .. } = pf;
+        if !pp.traits.traits.is_empty() {
+            // P14 (SPEC R-6z-1): one trait table per program; a single explicit-mode file carries its own
+            if modules.len() != 1 {
+                return Err(LoadError::Lang(PruvError::new("parse", tagged_line(1, mi + 1), 1,
+                    "trait_syntax", "traits in module mode are P14-2", "use a single-file program")));
+            }
+            prog.traits = std::mem::take(&mut pp.traits);
+        }
         if pp.closures.present() {
             if modules.len() != 1 {
                 return Err(LoadError::Lang(PruvError::new("type", tagged_line(1, mi + 1), 1,

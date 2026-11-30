@@ -1,0 +1,3 @@
+// P14: an Ord impl whose cmp meets the trait's range but not the law refl (cmp(a, a) == 0).
+struct Key { k: i64 }
+impl Ord for Key { fn cmp(self, o: Self) -> i64 ensures result == 1 { return 1; } }
