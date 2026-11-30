@@ -1280,7 +1280,7 @@ rule, reject codes, proof story, LLVM status.
 | 4 r12c / r13 | R-6e-29b | untyped `Some(s)` / `Ok(s)` of a `String` take their type arguments from the expected type (let annotation, parameter, return), like Rust inference; the move of `s` is the R-6e-29 move | `type/foreign_move` (use after the move), `type/type_mismatch` (no expected type) | the same as the typed constructor | `codegen/unsupported_type` + llvm_pending (R-6e-29 family) |
 | 4 r13b | - | `Option<str>` stays `type/type_argument`: Rust needs a lifetime for `Option<&str>` in a result without a borrowed input (E0106), so there is no hand form with the same shape | - | - | - |
 | 6 | R-6e-29c | `some_val` / `ok_val` of an `Option<String>` / `Result<String, E>` in a contract is a borrowed `&str` (was `internal/internal_error`) | `type/type_mismatch` (compared with an integer) | the contract reads the payload, no move | `codegen/unsupported_type` + llvm_pending |
-| 3B r11 | R-6t-4d | a whole `let mut` `[T; N]` local or `inout [T; N]` parameter lent `inout` to an `inout [T]` parameter of a program function outside `resize_params` (checked after all bodies, forwarding followed) | `type/inout_argument` (resizing / reserving / forwarded callee, builtin callee, other element type, non-mut local, field / element / call place) | callee sees `len(d) == N`, caller keeps `N`; element facts only from `ensures` | supported (fixed address + constant `N`) |
+| 3B r11 | R-6t-4d | a whole `let mut` `[T; N]` local or `inout [T; N]` parameter lent `inout` to an `inout [T]` parameter of a program function outside `resize_params` (checked after all bodies, forwarding followed) | `type/inout_argument` (resizing / reserving / forwarded callee, library callee, a callee whose closure writes the parameter, other element type, non-mut local, field / element / call place) | callee sees `len(d) == N`, caller keeps `N`; element facts only from `ensures` | supported (fixed address + constant `N`); a builtin called directly keeps its operand rule (`arr_push` on `[T; N]` is `type/type_mismatch`) |
 | 5 | R-6p-5c | the `verify/div` fix text for `div_euclid` / `rem_euclid` names their own domain (divisor != 0, not `i64::MIN / -1`) | - | unchanged | - |
 
 Rust shape: `Option<u16>`, `Some(s)` without turbofish, `&mut a` coerced to `&mut [u8]`, `o.as_ref().map(|s| s.as_str())`
@@ -1296,7 +1296,7 @@ in a contract check.
   needs an owned copy (`.to_vec()` / LLVM copy with an `alloc` effect) with `len(v) == N`, not a view of the temp slot.
 - R-6e-29 family on LLVM (owned `Option<String>` / `Result<String, E>`, R-6e-29b / R-6e-29c rows in llvm_pending).
 - Cheap cases from the SD-LANG-1 audit OPTIONAL list not done (the `--no-verify` `div_euclid` guard is done,
-  `tests/runtime/r6p_5c_euclid_guard.pruv`): `rem_euclid` runtime cases with an `i64::MIN` dividend; narrowing runtime cases; `[u8]` into a `u16` place; a field place
+  `tests/runtime/r6p_5c_euclid_guard.pruv`, and `i64::MIN` dividends are in `tests/runtime/r6p_5c_euclid.pruv`): narrowing runtime cases; `[u8]` into a `u16` place; a field place
   `p.d[i]`; spec tests for a `usize` literal argument and `inout` / `take` pred parameters.
 - SD-LANG-2 end audit test gaps: `Some::<u16>` / `None::<u16>` written in Pruv source; `some_val(o)` of an
   `Option<u16>` proving `0..=65535` under `is_some`; untyped `Option<String>` constructors as a struct field

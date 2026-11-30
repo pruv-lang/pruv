@@ -591,7 +591,7 @@ let o: Option<bool> = Some::<bool>(true);   // also None::<bool>, Ok::<bool>(x),
 - **Explicit type arguments** are written at every generic call and constructor: `f::<T>(x)`, `Pair::<A, B> { .. }`,
   `Choice::<A, B>::Left(x)`, `Some::<T>(x)`, `None::<T>`, `Ok::<T>(x)`, `Err::<T>(code)`. There is no inference of
   type arguments. Unqualified `Some`, `None`, `Ok`, `Err` keep their old meaning (`Option<i64>`, `Result<i64>`),
-  except where the expected type is `Option<String>` / `Result<String, E>` (R-6e-29b) or `Option<u16>` (R-6p-5d):
+  except where the expected type is `Option<String>` / `Result<String, E>` / `Result<Option<String>, E>` (R-6e-29b) or `Option<u16>` (R-6p-5d):
   there they take the expected type arguments.
 - **On an abstract `T` you can** copy it, pass it, store it (locals, fields, payloads, `[T]` elements) and compare it
   with `==`/`!=` **in contracts only**. You cannot do arithmetic, ordering, run-time equality, field access, `match` or `print`
@@ -3118,8 +3118,9 @@ read by the checker, the verifier and both backends.
 - R-6p-3 **Not yet supported.** These are rejected with `small_int_unsupported` and a message naming the later
   bundle: `u8`/`u16` as a type argument (`Option<u8>`, `Vec<u16>`, generics; P11; `Option<u16>` is R-6p-5d) or an enum payload (P11), stage
   `parse` or `type`; in the signature of a trusted rust (foreign) function, a narrow integer or `[u16]` inside
-  `Option`/`Result` (stage `type`: an `Option<u16>` parameter or result is `type/foreign_signature`, the other
-  narrow payloads such as `Result<u16, i64>` are `type/small_int_unsupported`), a `[u16]` nested in a struct (stage `type`) and a
+  `Option`/`Result` (an `Option<u16>` parameter or result is `type/foreign_signature`, `Result<u16, i64>` is
+  `type/small_int_unsupported`, and `Option<u8>`, `Result<u8, i64>` or `Option<[u16]>` stay
+  `parse/small_int_unsupported`), a `[u16]` nested in a struct (stage `type`) and a
   direct `char` (stage `parse`), while direct integers, borrowed `[u16]` parameters and value tuples of integers and
   bools are accepted (R-6p-18); and, on the LLVM backend, the host-facing positions
   that R-6p-9 lists as still rejected with this code (stage `codegen`; fixed arrays, scalar `inout` and an owned
@@ -3941,7 +3942,8 @@ variants (R-6u-5).
   a library callee (only program functions are followed), another element type, a non-`mut` local, a
   field, element or call place written as the argument (a place binding `let q = inout s.buf; f(inout q);` lends
   through the binding and is accepted; the verifier drops the element facts of `s.buf` as for any inout call).
-  A callee that captures the parameter in a closure is treated as resizing (conservative, `type/inout_argument`). A builtin called directly keeps its own operand rule (`arr_push(inout a, x)` on a
+  A callee whose closure writes to the captured parameter (an `FnMut` capture, no body to follow) is treated as
+  resizing (conservative, `type/inout_argument`); a closure that only reads it is accepted. A builtin called directly keeps its own operand rule (`arr_push(inout a, x)` on a
   `[T; N]` is `type/type_mismatch`). Tests: [accept](tests/spec/r6t_4d_fixed_inout.pruv),
   [reject push](tests/spec/r6t_4d_fixed_inout_push.pruv), [reject forwarded](tests/spec/r6t_4d_fixed_inout_fwd.pruv),
   [reject reserve](tests/spec/r6t_4d_fixed_inout_reserve.pruv), [reject element type](tests/spec/r6t_4d_fixed_inout_elem.pruv),
