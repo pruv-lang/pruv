@@ -9733,7 +9733,12 @@ impl Checker {
                         self.expect_array(&mut e.args[0], scope, c, false)?
                     }
                 } else {
-                    self.expect_array(&mut e.args[0], scope, c, false)?
+                    let t = self.expr(&mut e.args[0], scope, c)?;
+                    match t.fixed_parts().and_then(|(el, _)| GType::array_of(el)) {
+                        // SD-LANG-3 probe: copy of a fixed array is an owned [T]
+                        Some(a) => a,
+                        None => self.check_array_type(&e.args[0], false, t)?,
+                    }
                 };
                 self.used_effects.insert("alloc".to_string());
                 return Ok(at);

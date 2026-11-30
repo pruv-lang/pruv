@@ -1314,8 +1314,10 @@ in a contract check.
 |---|---|---|---|---|---|
 | 1 gap 34 | R-6e-30 | `==` / `!=` in code on a non-generic, non-recursive, non-borrowing, non-extended user enum whose payload fields are integers, `bool` or such enums (the Rust backend derives `PartialEq` on these, emit_common.rs) | `type/eq_type` (recursive, generic, `Option` / `Result` values, struct payload) | the contract structural equality (tag, then the payload of that variant), the same term as a contract `==` | supported: tag compare, then the variant payload read through the union layout |
 | 1 gap 34 | R-6e-30b | untyped `Some` / `None` / `Ok` / `Err` take the type arguments of any expected typed `Option<X>` / `Result<X, E>` (generalizes R-6e-29b / R-6p-5d), so `Result<(), E>` with `Err(E::V)` / `Ok(())` reads like Rust | `type/type_mismatch` (payload of another type) | the same as the typed constructor | the same as the typed constructor |
+| 3 fixed result as `[u8]` | R-6t-4e | `copy(a)` of a fixed `[T; N]` local or parameter (a bare name) is a new owned `[T]` of length `N`, `! alloc`; `a` stays usable | `type/type_mismatch` (call written as the argument, other element type) | `len == N` and every element of `a`; the copy does not alias `a` | supported for `i64`, `u8`, `u16`, `bool` elements: `pruv_copy` / `pruv_copy_v2` on the fixed storage with constant `N`; other elements `codegen` "needs the Rust backend" |
 | 5 gap 36 | R-6z1-11 | `f64_from_bits(b: u64) -> f64` is `f64::from_bits` (total) | `type/type_mismatch` (`i64` argument) | `(_ to_fp 11 53)` of the 64-bit vector; every NaN pattern is the one NaN of the sort; `to_bits` stays out | `codegen/unsupported_type` like every `f64` (R-6z1-1) |
 
 Rust shape: `#[derive(PartialEq)]` enum `==`, `Err(Reject::InvalidPacket)` into `Result<(), Reject>`,
 `f64::from_bits(x)`. The hand form `(b as u64) << 32 | a as u64` needs `u64` shifts (`type/small_int_op`); Pruv
-writes `hi * 4294967296 + lo`.
+writes `hi * 4294967296 + lo`. A `[u8; N]` result held as an owned `Vec<u8>` (`fmt(x).to_vec()`) is written
+`let f = fmt(x); let v: [u8] = copy(f);` (`a.to_vec()`).

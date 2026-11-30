@@ -1642,7 +1642,7 @@ must_reject|must_reject/p7_fixed_contract.pruv	2 cases: exit 2	llvm=ff1c60cac157
 must_reject|must_reject/p7_fixed_contract_ensures.pruv	2 cases: exit 2	llvm=bbf73ebc6f00	rust=bbf73ebc6f00
 must_reject|must_reject/p7_fixed_contract_enum_lit.pruv	2 cases: exit 2	llvm=e5bd72d8db79	rust=e5bd72d8db79
 must_reject|must_reject/p7_fixed_contract_struct_lit.pruv	2 cases: exit 2	llvm=06eec9d6d68c	rust=06eec9d6d68c
-must_reject|must_reject/p7_fixed_copy.pruv	2 cases: exit 2	llvm=f627ddbb7a00	rust=f627ddbb7a00
+must_reject|must_reject/p7_fixed_copy.pruv	2 cases: exit 2	llvm=5eda70f1ae2f	rust=5eda70f1ae2f
 must_reject|must_reject/p7_fixed_count.pruv	2 cases: exit 2	llvm=f874588a791c	rust=f874588a791c
 must_reject|must_reject/p7_fixed_enum_eq.pruv	2 cases: exit 2	llvm=31fecb83f765	rust=31fecb83f765
 must_reject|must_reject/p7_fixed_enum_field_eq.pruv	2 cases: exit 2	llvm=88d549e4d7e5	rust=88d549e4d7e5
@@ -2003,6 +2003,12 @@ must_reject|must_reject/sdlang_1_inout_same_call.pruv	2 cases: exit 2	llvm=85ceb
 must_reject|must_reject/sdlang_1_moved.pruv	2 cases: exit 2	llvm=003c5032db16	rust=003c5032db16
 must_reject|must_reject/sdlang_1_requires.pruv	2 cases: exit 2	llvm=e5909906c045	rust=e5909906c045
 must_reject|must_reject/sdlang_1_vec_elem_bounds.pruv	2 cases: exit 2	llvm=7c783e2eae8d	rust=7c783e2eae8d
+must_reject|must_reject/sdlang_3_copy_fixed_alias.pruv	2 cases: exit 2	llvm=26b3286966a8	rust=26b3286966a8
+must_reject|must_reject/sdlang_3_copy_fixed_elem.pruv	2 cases: exit 2	llvm=d530d0b7bdf2	rust=d530d0b7bdf2
+must_reject|must_reject/sdlang_3_ctor_payload.pruv	2 cases: exit 2	llvm=8ecb45cf944d	rust=8ecb45cf944d
+must_reject|must_reject/sdlang_3_enum_eq_ensures.pruv	2 cases: exit 2	llvm=bf6cd1f8496f	rust=bf6cd1f8496f
+must_reject|must_reject/sdlang_3_from_bits_ensures.pruv	2 cases: exit 2	llvm=edcd2a52b145	rust=edcd2a52b145
+must_reject|must_reject/sdlang_3_from_bits_i64.pruv	2 cases: exit 2	llvm=3f39f06f660f	rust=3f39f06f660f
 must_reject|must_reject/sdlang_4_bool_fixed.pruv	2 cases: exit 2	llvm=12d2500c8658	rust=12d2500c8658
 must_reject|must_reject/sdlang_4_immutable.pruv	2 cases: exit 2	llvm=1c26656d82c0	rust=1c26656d82c0
 must_reject|must_reject/sdlang_4_past_end.pruv	2 cases: exit 2	llvm=113c3668db7a	rust=113c3668db7a
@@ -3488,6 +3494,8 @@ runtime|runtime/r6t_4d_fixed_inout [--no-verify]	2 cases: exit 2	llvm=f08ea157e6
 runtime|runtime/r6t_4d_fixed_inout [default]	2 cases: exit 2	llvm=5b68a810cef6	rust=9d479c0d45dc
 runtime|runtime/r6t_4d_fixed_inout_param [--no-verify]	2 cases: exit 2	llvm=b4a1c1bb9cfd	rust=552d2d6b3034
 runtime|runtime/r6t_4d_fixed_inout_param [default]	2 cases: exit 2	llvm=c38b1f93f479	rust=eedca6c90ea1
+runtime|runtime/r6t_4e_copy_fixed [--no-verify]	2 cases: exit 2	llvm=cab622d6fda2	rust=72203da13f93
+runtime|runtime/r6t_4e_copy_fixed [default]	2 cases: exit 2	llvm=72e2df8af483	rust=0a5c9004727f
 runtime|runtime/r6z1_from_bits [--no-verify]	2 cases: exit 2	llvm=9a45bf281eef	rust=28a5b4856cbe
 runtime|runtime/r6z1_from_bits [default]	2 cases: exit 2	llvm=9a45bf281eef	rust=317d81153aa7
 runtime|runtime/refine_array_edges [--no-verify]	2 cases: exit 2	llvm=4277abb55a74	rust=4455053220da

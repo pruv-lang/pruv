@@ -1,0 +1,42 @@
+fn fmt(x: u8) -> [u8; 4]
+    ensures result[2] == x
+{
+    let a: [u8; 4] = [1, 2, x, 4];
+    return a;
+}
+
+pub fn run(x: u8) -> i64 ! alloc
+    ensures result == 4 + i64(x)
+{
+    let f: [u8; 4] = fmt(x);
+    let mut v: [u8] = copy(f);
+    v[0] = 9;
+    return len(v) + i64(v[2]) + i64(f[0]) - i64(f[0]);
+}
+
+pub fn first(x: u8) -> i64 ! alloc {
+    let f: [u8; 4] = fmt(x);
+    let mut v: [u8] = copy(f);
+    v[0] = 9;
+    return i64(f[0]) * 100 + i64(v[0]) * 10 + i64(v[3]);
+}
+
+pub fn w16() -> i64 ! alloc {
+    let a: [u16; 3] = [7, 300, 9];
+    let mut v: [u16] = copy(a);
+    v[1] = 5;
+    return i64(a[1]) * 10 + i64(v[1]) + len(v);
+}
+
+pub fn wi() -> i64 ! alloc {
+    let a: [i64; 2] = [-4, 6];
+    let mut v: [i64] = copy(a);
+    arr_push(inout v, 11);
+    return v[0] + v[2] + len(v) * 100;
+}
+
+pub fn wb() -> bool ! alloc {
+    let a: [bool; 2] = [true, false];
+    let v: [bool] = copy(a);
+    return v[0] && !v[1] && len(v) == 2;
+}

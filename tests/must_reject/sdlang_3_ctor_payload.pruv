@@ -1,0 +1,4 @@
+// SD-LANG-3: R-6e-30b reject (see tests/spec/r6e_30b_wrong_payload.pruv)
+// the payload is checked against the expected type argument
+enum Reject { InvalidPacket, InputTooLarge }
+fn f(n: i64) -> Result<(), Reject> { return Err(3); }

@@ -1,0 +1,7 @@
+// SD-LANG-3: R-6e-30 reject (see tests/spec/r6e_30_wrong_ensures.pruv)
+// the verifier tracks the compared value: a wrong ensures over an enum == is not proved
+enum Reject { InvalidPacket, InputTooLarge }
+fn code(r: Reject) -> i64 ensures result == 1 {
+  if r == Reject::InputTooLarge { return 1; }
+  return 0;
+}

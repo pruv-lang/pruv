@@ -6454,6 +6454,33 @@ impl<'a> FnGen<'a> {
             return self.temp_arr(rv, owned);
         }
         if n == "copy" {
+            // SD-LANG-3 (R-6t-4e): copy of a fixed local [T; N] is a new owned [T] of length N
+            let fixed_src = expr_ty(arg(a, 0)?).as_deref().and_then(fixed_key);
+            if let Some(f) = fixed_src {
+                {
+                    // a fixed array is plain storage: no last-use move applies, the copy reads the slot
+                    let src_e = arg(a, 0)?;
+                    let (el, n_len) = f.fixed_parts().map(|(e, n)| (e.clone(), n)).ok_or_else(|| "llvmgen: copy of a fixed array".to_string())?;
+                    let (ty, layout) = match el.name.as_str() {
+                        "u8" => (Some(ARRAY_U8.to_string()), "i64"),
+                        "bool" => (Some(ARRAY_BOOL.to_string()), "i64"),
+                        "u16" => (Some(ARRAY_U16.to_string()), "u16"),
+                        "i64" if el.args.is_empty() => (None, "i64"),
+                        _ => return Err(format!("llvmgen: copy of a fixed array of {} needs the Rust backend", el.name)),
+                    };
+                    let size = fixed_elem_bytes(&el);
+                    let sp = self.fixed_ptr(src_e)?;
+                    let p = if size == 8 {
+                        self.op(format!("call ptr @pruv_copy(ptr {sp}, i64 {n_len})"))?
+                    } else {
+                        self.op(format!("call ptr @pruv_copy_v2(ptr {sp}, i64 {n_len}, i64 {size}, i64 {size})"))?
+                    };
+                    let mut rv = V::with_b(Kind::Arr, p, n_len.to_string());
+                    rv.ty = ty;
+                    rv.layout = layout;
+                    return self.temp_arr(rv, owned);
+                }
+            }
             if let Some(mv) = self.copy_move(arg(a, 0)?)? {
                 return self.temp_arr(mv, owned);
             }
