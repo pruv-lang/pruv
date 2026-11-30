@@ -3019,16 +3019,16 @@ Counts: 30 rows; `=` 0, `E` 3, `FIX` 3, `GAP` 24, `NEW-GAP` 0.
 
 Counts: 32 rows; `=` 2, `E` 6, `FIX` 11, `GAP` 13, `NEW-GAP` 0 (the draft lists 10 FIX lines).
 
-- OPEN (SHAPE-DIFF-6 WB2: type/unknown_type "unknown type crate::ent_packet::Reject"; needs ent_packet::Reject. The value if is in place). Was: FIX `bad_pkt` (A:4): `Reject::InputTooLarge` is the integer `2`; use `Reject` and a value `if`.
+- OPEN (SHAPE-DIFF-7: type/eq_type "== only compares i64 or bool in code"). Was: FIX `bad_pkt` (A:4): `Reject::InputTooLarge` is the integer `2`; use `Reject` and a value `if`.
 - CLOSED (SHAPE-DIFF-6 WB2: the caller uses prefix_units(w, cut) over one borrowed pool view, units_in for a partial prefix). Was: FIX `prefix_units` -> `prefix_pool_units` (ent_value.pruv:632, called at A:217): the caller computes `sec_start` and passes a borrowed slice; hand uses `Pool` and absolute `rd(w, s0)`; unify on a pool view API.
 - CLOSED (SHAPE-DIFF-6 WB2: run_item dispatches the five handlers with one integer match). Was: FIX `run_item` (A:11): independent `if`s over the five handlers; write an integer `match` (it still lowers to a compare chain).
-- OPEN (SHAPE-DIFF-6 WB2: type/type_mismatch "expected Option<i64>, found i64"; needs ent_packet and entry/root.pruv. The op match is in place). Was: FIX `entry_begin_with_env` checks (A:29): `Result<(), Reject>` is `0/1/2` and `Option<i64>` a negative sentinel; restore the shared check return types and `match` op 1, 5, 6 (old E, O, MP).
-- OPEN (SHAPE-DIFF-6 WB2: type/type_mismatch "expected Option<i64>, found i64"; needs ent_packet. The op match is in place). Was: FIX `entry_step_at` checks (A:53): integer error codes, a negative completion sentinel and an op compare chain; use `Result`, `Option` and an integer `match`.
-- OPEN (SHAPE-DIFF-6 WB2: type/type_mismatch "expected Option<i64>, found i64"; needs ent_packet. The progress reset writes only when present). Was: FIX `index_begin` (A:87): `wr` that ignores out-of-range writes in place of `first_mut`; turn the integer E/O check results into `Result`/`Option`.
+- OPEN (SHAPE-DIFF-7: type/eq_type "== only compares i64 or bool in code"). Was: FIX `entry_begin_with_env` checks (A:29): `Result<(), Reject>` is `0/1/2` and `Option<i64>` a negative sentinel; restore the shared check return types and `match` op 1, 5, 6 (old E, O, MP).
+- OPEN (SHAPE-DIFF-7: type/eq_type "== only compares i64 or bool in code"). Was: FIX `entry_step_at` checks (A:53): integer error codes, a negative completion sentinel and an op compare chain; use `Result`, `Option` and an integer `match`.
+- OPEN (SHAPE-DIFF-7: type/eq_type "== only compares i64 or bool in code"). Was: FIX `index_begin` (A:87): `wr` that ignores out-of-range writes in place of `first_mut`; turn the integer E/O check results into `Result`/`Option`.
 - OPEN (SHAPE-DIFF-6 WB2: type/arity "crate::ent_value::span_ok takes 4 argument(s), got 3"; needs ent_value span_ok/units_in/append_span on one borrowed pool). Was: FIX pool read in `index_begin_checked` (A:119): passes `(blob, pool start)` so `span_units` and others rebuild the view; build one borrowed pool view and pass it (old VE/API).
 - CLOSED (SHAPE-DIFF-6 WB2: index_begin_checked lends one 14-word literal to mk_packet). Was: FIX await packet in `index_begin_checked` (A:161): zero-fills a stack `[i64; 14]` and sets seven positions; hand builds a 14-element `vec!`; build it from an array literal.
-- OPEN (SHAPE-DIFF-6 WB2: type/type_mismatch "expected Option<i64>, found i64"; needs ent_packet input_check returning Option). Was: FIX repack branch in `index_step` (A:192): `input_check` `None` is `cut < 0`; an `Option<i64>` return gives the same single fail branch.
-- OPEN (SHAPE-DIFF-6 WB2: type/type_mismatch "expected Option<i64>, found i64"; needs ent_packet env_check_wire Err / comp_check None). Was: FIX completion check in `index_step_on` (A:210,215): envelope `Err` and completion `None` are tested as `ec != 0` and `hi0 < 0`; restore the E/O return types.
+- CLOSED (SHAPE-DIFF-7: index_step matches input_check with a single None failure branch). Was: FIX repack branch in `index_step` (A:192): `input_check` `None` is `cut < 0`; an `Option<i64>` return gives the same single fail branch.
+- OPEN (SHAPE-DIFF-7: type/eq_type "== only compares i64 or bool in code"). Was: FIX completion check in `index_step_on` (A:210,215): envelope `Err` and completion `None` are tested as `ec != 0` and `hi0 < 0`; restore the E/O return types.
 
 ### lib state (`ent_state.pruv` S, `ent_dispatch.pruv` D, `ent_value.pruv` V)
 

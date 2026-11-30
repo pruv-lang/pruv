@@ -12,9 +12,10 @@
 pub struct PlanValue { status: i64, present: i64, at: [u8], items: [i64], text: [u8], more: i64 }
 
 // End of the character starting at boundary i.
-fn next(s: str, i: i64) -> i64
+pub fn next(s: str, i: i64) -> i64
   requires 0 <= i && i < len(s)
   ensures i < result && result <= len(s)
+  ensures is_char_boundary(s, result)
 {
   let mut j: i64 = i + 1;
   while j < len(s) && !is_char_boundary(s, j)
@@ -27,15 +28,17 @@ fn next(s: str, i: i64) -> i64
 }
 
 // Byte length of the longest prefix of s with at most max UTF-16 units, whole scalars only (P8: a split astral scalar is dropped).
-fn clip_units(s: str, max: i64) -> i64
+pub fn clip_units(s: str, max: i64) -> i64
   requires 0 <= max && max <= 1000
   ensures 0 <= result && result <= len(s)
+  ensures is_char_boundary(s, result)
 {
   let n: i64 = len(s);
   let mut i: i64 = 0;
   let mut u: i64 = 0;
   while i < n
     invariant 0 <= i && i <= n && 0 <= u && u <= max
+    invariant is_char_boundary(s, i)
     decreases n - i
   {
     let j: i64 = next(s, i);

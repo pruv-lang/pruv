@@ -9,8 +9,7 @@
 //
 // Scope of the baseline (the bench inputs stay inside it; the driver checks word-for-word equality with the Pruv packet):
 //  - object keys are compared by their raw spelling (no escaped keys);
-//  - a timestamp counts when it is a quoted canonical 24-byte ISO string; numbers and digit strings (which isoOf would
-//    convert) are treated as absent;
+//  - canonical timestamps and trimmed digit strings are compared by their raw spelling;
 //  - JSON nesting deeper than 128 makes the line a skipped line.
 
 const MAX_WIN: usize = 8388608;
@@ -205,6 +204,7 @@ enum Stamp {
     Null,
     Other,
     Canon([u8; 24]),
+    Num(i64),
 }
 
 struct Entry {
@@ -254,8 +254,57 @@ impl Entry {
         };
         match st {
             Stamp::Canon(b) => Some(b),
+            Stamp::Num(n) => iso_of_int(n),
             _ => None,
         }
+    }
+}
+
+fn numeric_stamp(bytes: &[u8]) -> Stamp {
+    match std::str::from_utf8(bytes).ok().and_then(|s| s.parse::<i64>().ok()) {
+        Some(n) if (-9_007_199_254_740_991..=9_007_199_254_740_991).contains(&n) => Stamp::Num(n),
+        _ => Stamp::Other,
+    }
+}
+
+fn put_digits(o: &mut [u8; 24], at: usize, n: usize, mut v: i64) {
+    for k in (0..n).rev() {
+        o[at + k] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+}
+
+/// `ms` within [MIN_MS, MAX_MS] -> "YYYY-MM-DDTHH:MM:SS.mmmZ".
+fn format_iso(ms: i64) -> [u8; 24] {
+    let days = ms.div_euclid(86_400_000);
+    let rem = ms.rem_euclid(86_400_000);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    let secs = rem / 1000;
+    let mut o = *b"0000-00-00T00:00:00.000Z";
+    put_digits(&mut o, 0, 4, y);
+    put_digits(&mut o, 5, 2, m);
+    put_digits(&mut o, 8, 2, d);
+    put_digits(&mut o, 11, 2, secs / 3600);
+    put_digits(&mut o, 14, 2, secs % 3600 / 60);
+    put_digits(&mut o, 17, 2, secs % 60);
+    put_digits(&mut o, 20, 3, rem % 1000);
+    o
+}
+
+fn iso_of_int(v: i64) -> Option<[u8; 24]> {
+    let ms = if v < 100_000_000_000 { v * 1000 } else { v };
+    if (-62_167_219_200_000..=253_402_300_799_999).contains(&ms) {
+        Some(format_iso(ms))
+    } else {
+        None
     }
 }
 
@@ -564,10 +613,18 @@ impl<'a> P<'a> {
                 t.copy_from_slice(&self.s[a..b]);
                 return Some(Stamp::Canon(t));
             }
+            let raw = &self.s[a..b];
+            let (lo, hi) = trim_span(raw);
+            let digits = &raw[lo..hi];
+            if !digits.is_empty() && digits.iter().all(u8::is_ascii_digit) {
+                return Some(numeric_stamp(digits));
+            }
             return Some(Stamp::Other);
         }
+        let start = self.i;
         Some(match self.skip_value(1)? {
             Kind::Null => Stamp::Null,
+            Kind::Other => numeric_stamp(&self.s[start..self.i]),
             _ => Stamp::Other,
         })
     }

@@ -330,8 +330,7 @@ pub fn import_step(prev: [i64], completion: [i64]) -> [i64] ! alloc
   let st: ref [i64] = subview(prev, crate::ent_u16::clamp(s2, s3), s3);
   let s: crate::ent_state::State = crate::ent_state::state_view(st);
   if !crate::ent_canon::state_ok_ie(st, s, 1, id) || !crate::ent_state::replay_ok(s, 1, seq) { return crate::ent_packet::boundary(1, id, 0); }
-  let hi: i64 = crate::ent_packet::comp_check(completion, s.code, s.aux);
-  if hi < 0 { return crate::ent_packet::boundary(1, id, 0); }
+  let Some(hi) = crate::ent_packet::comp_check(completion, s.code, s.aux) else { return crate::ent_packet::boundary(1, id, 0); };
   let lg: [i64] = crate::ent_state::log_append(s.log, s.code, s.aux, completion, hi);
   if crate::ent_state::log_words(lg) > 16777216 { return crate::ent_packet::boundary(1, id, 1); }
   let blob: [i64] = copy(s.blob);

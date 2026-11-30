@@ -8,8 +8,6 @@
 // Differences from the hand, recorded in bench/l3/pkgs/RESHAPE.md step 2.11:
 //   - Stamp::Canon holds the offset of the 24 bytes in the line (no `[u8; 24]` value type, P7-1); entry::feed borrows
 //     them from the line.
-//   - Stamp::Num(v) is the integer timestamp of time::iso_of (a number or a digit string), which the fixtures test and
-//     the hand leaves out of its scope.
 //   - No closures: the hand `members(f)` is written out in each caller (part_members, fields, the object arm of
 //     skip_value).
 //   - skip_string returns the struct Raw (no tuples in a module).

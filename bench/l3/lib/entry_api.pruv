@@ -50,8 +50,7 @@ pub fn entry_begin_with_env(input: [i64], ec: i64) -> [i64] ! alloc
     6 => { return crate::ent_canon::codex_folder_begin(input); }
     _ => {}
   }
-  let hi: i64 = crate::ent_packet::input_check(input);
-  if hi < 0 { return bad_pkt(input, 1); }
+  let Some(hi) = crate::ent_packet::input_check(input) else { return bad_pkt(input, 1); };
   // TM: a take parameter needs a named local (`move x`); the hand passes the call results directly.
   let blob: [i64] = crate::ent_state::repack(input, hi);
   let lg: [i64] = crate::ent_u16::empty();
@@ -89,8 +88,7 @@ pub fn entry_step_at(prev: [i64], completion: [i64], wire: bool) -> [i64] ! allo
   // One view of the state words (hand: State::parse(..).filter(replay_ok) -> Option<State>, row OR).
   let s: crate::ent_state::State = crate::ent_state::state_view(st);
   if !crate::ent_state::state_ok(st, s, op, id) || !crate::ent_state::replay_ok(s, op, seq) { return bad_pkt(prev, 1); }
-  let hi: i64 = crate::ent_packet::comp_check(completion, s.code, s.aux);
-  if hi < 0 { return bad_pkt(prev, 1); }
+  let Some(hi) = crate::ent_packet::comp_check(completion, s.code, s.aux) else { return bad_pkt(prev, 1); };
   let lg: [i64] = crate::ent_state::log_append(s.log, s.code, s.aux, completion, hi);
   if crate::ent_state::log_words(lg) > 16777216 { return bad_pkt(prev, 2); }
   let blob: [i64] = copy(s.blob);
@@ -110,8 +108,7 @@ pub fn index_begin(inout progress: [i64], input: [i64]) -> [i64] ! alloc
   if crate::ent_u16::rd(input, 1) != 0 || crate::ent_u16::rd(input, 3) != 0 || crate::ent_u16::rd(input, 5) != 9 {
     return bad_pkt(input, 1);
   }
-  let hi: i64 = crate::ent_packet::input_check(input);
-  if hi < 0 { return bad_pkt(input, 1); }
+  let Some(hi) = crate::ent_packet::input_check(input) else { return bad_pkt(input, 1); };
   let raw: i64 = crate::ent_value::pkt_size(input);
   if hi != crate::ent_value::pool_bytes(input, crate::ent_packet::sec_start(input, 0)) {
     let blob: [i64] = crate::ent_state::repack(input, hi);
@@ -201,8 +198,7 @@ pub fn index_step(inout progress: [i64], input: [i64], prev: [i64], emitted: [i6
   }
   let hi: i64 = emitted[st + 12];
   if hi != crate::ent_value::logical_pool_words(input) {
-    let cut: i64 = crate::ent_packet::input_check(input);
-    if cut < 0 { return bad_pkt(emitted, 1); }
+    let Some(cut) = crate::ent_packet::input_check(input) else { return bad_pkt(emitted, 1); };
     let blob: [i64] = crate::ent_state::repack(input, cut);
     if hi != crate::ent_value::logical_pool_words(blob) { return bad_pkt(emitted, 1); }
     return index_step_on(inout progress, blob, emitted, st, nt, completion);
@@ -224,8 +220,7 @@ fn index_step_on(inout progress: [i64], blob: [i64], emitted: [i64], st: i64, nt
   let id: i64 = crate::ent_u16::rd(emitted, 2);
   if crate::ent_u16::rd(completion, 1) != 2 || crate::ent_u16::rd(completion, 2) != id ||
      crate::ent_u16::rd(completion, 3) != 1 || crate::ent_u16::rd(completion, 5) != 9 { return bad_pkt(emitted, 1); }
-  let hi0: i64 = crate::ent_packet::comp_check(completion, 8, nt);
-  if hi0 < 0 { return bad_pkt(emitted, 1); }
+  let Some(hi0) = crate::ent_packet::comp_check(completion, 8, nt) else { return bad_pkt(emitted, 1); };
   let hi: i64 = prefix_units(completion, hi0);
   let l: i64 = crate::ent_u16::clamp(crate::ent_value::pkt_size(completion), 16777216);
   if l - crate::ent_value::logical_pool_words(completion) + hi + 3 > 16777216 { return bad_pkt(emitted, 2); }
