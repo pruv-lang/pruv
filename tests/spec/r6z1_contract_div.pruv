@@ -1,0 +1,8 @@
+// spec: R-6z1-3 accept
+// P18a: a division by zero in a contract is an IEEE value (infinity), not a domain error
+fn f(x: f64) -> bool
+  requires x == 0.0
+  ensures result == f64_is_infinite(1.0 / x)
+{
+  return true;
+}

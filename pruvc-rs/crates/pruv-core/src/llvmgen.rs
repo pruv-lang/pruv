@@ -10332,7 +10332,7 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             return diag(f.line, f.col);
         }
         let mut at: Option<(i64, i64)> = None;
-        walk_stmts(&f.body, &mut |n: Node<'_>| {
+        let mut visit = |n: Node<'_>| {
             if at.is_some() {
                 return;
             }
@@ -10341,7 +10341,12 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                 Node::Expr(e) if expr_ty(e).as_deref() == Some("f64") => at = Some((e.line(), e.col())),
                 _ => {}
             }
-        });
+        };
+        // contracts first (source order), then the body
+        for c in f.requires.iter().chain(f.ensures.iter()) {
+            crate::foreign_shim::walk_expr(c, &mut visit);
+        }
+        walk_stmts(&f.body, &mut visit);
         if let Some((line, col)) = at {
             return diag(line, col);
         }

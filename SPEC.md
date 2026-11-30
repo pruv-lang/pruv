@@ -4380,52 +4380,56 @@ monomorphization a trait call is an ordinary method call.
 ## 6z1. Floating point: f64 (P18a)
 
 `f64` is IEEE binary64 with exact semantics: the proof sort is `FloatingPoint(11, 53)` with round to nearest even,
-NaN and both infinities are values, and nothing is modelled as a real number or assumed non-NaN. The sign of a zero
-and a NaN payload are not observable through any built-in. Design: docs/RUST_PARITY_SPEC.md section 15. Rust
+NaN and both infinities are values, and nothing is modelled as a real number or assumed non-NaN. No built-in reads
+the sign bit or a NaN payload; the sign of a zero shows only through arithmetic (`1.0 / z`), which is modelled exactly. Design: docs/RUST_PARITY_SPEC.md section 15. Rust
 back end only (R-6z1-5).
 
 - R-6z1-1 **Type and literals.** `f64` is a scalar type of locals, parameters, results, `let mut`, assignment,
   conditions and contracts. `f64` inside another type (a struct or enum field, `Option`, `Result`, a tuple, an
   array, `Vec`, a map, a type argument) or in the signature of a trusted, foreign or host entry function is
-  `type/f64_position` (P18a-2). A literal is digits `.` digits with an optional exponent (`1.5`, `2.5e-3`) or digits
+  rejected (P18a-2): `type/f64_position`, or the earlier type error of that form (an array, view or explicit type
+  argument). A literal is digits `.` digits with an optional exponent (`1.5`, `2.5e-3`) or digits
   with an exponent (`1e3`); it is always `f64` and its value is the round-to-nearest-even value of the decimal text.
   A literal that rounds to infinity is `parse/float_literal`; there is no NaN or infinity literal (`0.0 / 0.0` and
   `1.0 / 0.0` give them). An integer literal is never `f64`, and an `f64` operand mixed with an integer or `bool`
   operand is `type/type_mismatch`. `-x` is IEEE negation.
   Tests: [literals](tests/spec/r6z1_literal.pruv), [infinite literal](tests/spec/r6z1_literal_inf.pruv),
   [field](tests/spec/r6z1_field.pruv), [type argument](tests/spec/r6z1_option.pruv),
-  [mixed operands](tests/spec/r6z1_mix.pruv).
+  [mixed operands](tests/spec/r6z1_mix.pruv), [value if](tests/spec/r6z1_value_if.pruv).
 - R-6z1-2 **Compare, classify, select.** `< <= > >=` are IEEE comparisons (false when either side is NaN), `==` is
   IEEE equality (`NaN != NaN`, `0.0 == -0.0`) and `!=` its negation, as in Rust. `f64_is_nan(x)`,
   `f64_is_infinite(x)` and `f64_is_finite(x)` (neither) return `bool`. `f64_min(a, b)` and `f64_max(a, b)` are Rust
   `f64::min`/`max`: a NaN side gives the other side, two NaN give NaN, and for `+0.0` and `-0.0` the result is either
   one. `f64_clamp(x, lo, hi)` is Rust `f64::clamp`: the call obligation `lo <= hi` (false for a NaN bound) is
-  `verify/call_requires`, and a NaN `x` stays NaN. `f64_abs(x)` is the absolute value and `f64_fract(x)` is
-  `x - trunc(x)` (Rust `x.fract()`).
+  `verify/call_requires` (in a contract `verify/contract_domain`), and a NaN `x` stays NaN. `f64_abs(x)` is the absolute value and `f64_fract(x)` is
+  `x - trunc(x)` (Rust `x.fract()`). These names and `f64` are reserved (`type/reserved` for a function of that name).
   Tests: [accept](tests/spec/r6z1_classify.pruv), [NaN clamp bound](tests/spec/r6z1_clamp_nan.pruv),
-  [sign of a zero minimum](tests/spec/r6z1_min_zero.pruv).
+  [sign of a zero minimum](tests/spec/r6z1_min_zero.pruv), [clamp in a contract](tests/spec/r6z1_clamp_contract.pruv),
+  [reserved name](tests/spec/r6z1_reserved.pruv).
 - R-6z1-3 **Arithmetic.** `+ - * /` on two `f64` round to nearest even and carry no obligation (an overflow gives
-  infinity, `0.0 / 0.0` gives NaN). `%` on `f64` is `type/type_mismatch`. Arithmetic with a constant operand proves
+  infinity, `0.0 / 0.0` gives NaN, also in a contract). `%` on `f64` is `type/type_mismatch`. Arithmetic with a constant operand proves
   as usual. A contract whose proof needs arithmetic of two non-constant `f64` operands may exhaust the solver budget
   (rlimit 20M); the failure is `verify/verify_unknown` with the hint that this needs P18b; it is never retried with
   a larger budget and never weakened to a real-number model.
   Tests: [constant coefficients](tests/spec/r6z1_coeff.pruv), [P18b boundary](tests/spec/r6z1_p18b.pruv),
-  [`%`](tests/spec/r6z1_rem.pruv).
+  [`%`](tests/spec/r6z1_rem.pruv), [division by zero in a contract](tests/spec/r6z1_contract_div.pruv).
 - R-6z1-4 **Casts.** `f64(i)` with `i: i64` is the nearest `f64` (Rust `i as f64`); other integer widths go through
   `i64(..)`. `i64(f)` with `f: f64` has the obligation that `f` is finite and `-2^63 <= f < 2^63`
   (`verify/cast_range`), and the value truncates toward zero (Rust `f as i64`, whose saturation is never reached).
-  In a contract `i64(f)` is `type/cast_range`, and a cast from `f64` to any type other than `i64` is
+  In a contract `i64(f)` is `type/cast_range`, `f64(i)` needs `i` in the i64 range (`verify/contract_domain`), and a cast from `f64` to any type other than `i64` is
   `type/type_mismatch`. With `--no-verify` a failing `i64(f)` and a failing `f64_clamp` bound stop the program
   through the overflow exit.
   Tests: [accept](tests/spec/r6z1_cast.pruv), [NaN or infinity](tests/spec/r6z1_cast_nan.pruv),
   [2^63](tests/spec/r6z1_cast_top.pruv), [in a contract](tests/spec/r6z1_cast_contract.pruv),
-  [narrow target](tests/spec/r6z1_cast_narrow.pruv).
+  [narrow target](tests/spec/r6z1_cast_narrow.pruv), [NaN operand](tests/spec/r6z1_cast_nan_direct.pruv),
+  [wide operand in a contract](tests/spec/r6z1_cast_wide.pruv).
 - R-6z1-5 **Code.** The Rust back end prints `f64` as `f64`, literals with an `_f64` suffix, the operators as
   written, `f64_is_nan(x)` as `x.is_nan()` (likewise `is_infinite`, `is_finite`, `abs`, `fract`), `f64_min(a, b)` as
   `a.min(b)`, `f64_max` as `a.max(b)`, `f64_clamp(x, lo, hi)` as `x.clamp(lo, hi)`, `f64(i)` as `(i as f64)` and a
   proved `i64(f)` as `(f as i64)`. rustc does not contract `a * b + c` into a fused multiply-add and has no
   fast-math, so the program computes the modelled values. The LLVM back end rejects every program with an `f64`
-  as `codegen/unsupported_type` (P18a-1). Tests: [run](tests/spec/r6z1_run.pruv), [LLVM](tests/spec/r6z1_llvm.pruv).
+  as `codegen/unsupported_type` (P18a-1), also when the `f64` is only in a contract. Tests: [run](tests/spec/r6z1_run.pruv),
+  [LLVM](tests/spec/r6z1_llvm.pruv), [LLVM contract](tests/spec/r6z1_llvm_contract.pruv).
   Must-reject copies of the reject tests are in tests/must_reject/r6z1_*.
 
 ## 7. What the compiler proves (all must succeed)

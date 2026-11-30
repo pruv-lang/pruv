@@ -321,7 +321,7 @@ fn partial_here(e: &Expr, kind: PKind) -> bool {
         Expr::Binary(b) => b.op == "/" || b.op == "%" || bit_operator(&b.op),
         Expr::Call(c) => {
             is_tag_fn(&c.name) || c.name == "file_byte" || is_bit_z3(&c.name) || matches!(c.name.as_str(), "load_be" | "load_le") || is_proc_dom(&c.name)
-                || is_net_dom(&c.name) || is_async_dom(&c.name)
+                || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp")
         }
         Expr::Quant(q) => q.kind == "max" || q.kind == "min",
         _ => false,
@@ -6213,7 +6213,10 @@ impl<'a> FnVerifier<'a> {
                 let mut parts = vec![dl, dr];
                 if wo && (x.op == "/" || x.op == "%") {
                     let r = self.ev_ast(&x.right, st, g, false, env)?;
-                    parts.push(Some(r.ne_i(0)));
+                    // P18a: f64 division by zero is an IEEE value (inf or NaN), not a domain error
+                    if r.sort().is_int() {
+                        parts.push(Some(r.ne_i(0)));
+                    }
                 }
                 if wo && bit_operator(&x.op) {
                     let l = self.ev_ast(&x.left, st, g, false, env)?;
@@ -6262,6 +6265,22 @@ impl<'a> FnVerifier<'a> {
                     let f = self.ev(&x.args[0], st, g, false, env)?;
                     let i = self.ev_ast(&x.args[1], st, g, false, env)?;
                     parts.push(Some(self.z.and(&[i.ge_i(0), i.lt(&f.try_file()?.buf.n)])));
+                }
+                if wo && matches!(x.name.as_str(), "f64" | "f64_clamp") && !x.args.is_empty() {
+                    // P18a (R-6z1-4): a contract cast or clamp has the code form's domain (i64 operand of f64(i), lo <= hi for
+                    // clamp; i64(f) is type/cast_range in a contract), so the proof and the printed Rust agree
+                    let a0 = self.ev(&x.args[0], st, g, false, env)?;
+                    match (x.name.as_str(), &a0) {
+                        ("f64", Val::Int(i)) => parts.push(Some(in_range(&self.z, i))),
+                        ("f64_clamp", Val::Fp(_)) if x.args.len() == 3 => {
+                            let lo = self.ev(&x.args[1], st, g, false, env)?;
+                            let hi = self.ev(&x.args[2], st, g, false, env)?;
+                            if let (Val::Fp(lo), Val::Fp(hi)) = (&lo, &hi) {
+                                parts.push(Some(lo.fp_le(hi)));
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 if wo && is_proc_dom(&x.name) {
                     // G10 proc A1 (4.9): a valid stream, and for proc_byte a valid index

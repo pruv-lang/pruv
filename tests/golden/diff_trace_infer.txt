@@ -1798,8 +1798,11 @@ must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	--infer=10ab2fa
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/r6z1_cast_contract.pruv	1 case: obl=0 1	--infer=c6f0d2f65b74
 must_reject|tests/must_reject/r6z1_cast_nan.pruv	1 case: obl=1 1	--infer=a317befdd8c1
+must_reject|tests/must_reject/r6z1_cast_nan_direct.pruv	1 case: obl=1 1	--infer=22bf3ca991c4
 must_reject|tests/must_reject/r6z1_cast_narrow.pruv	1 case: obl=0 1	--infer=1f61898ae9df
 must_reject|tests/must_reject/r6z1_cast_top.pruv	1 case: obl=1 1	--infer=a758c4839139
+must_reject|tests/must_reject/r6z1_cast_wide.pruv	1 case: obl=1 1	--infer=76489d64f182
+must_reject|tests/must_reject/r6z1_clamp_contract.pruv	1 case: obl=1 1	--infer=cc3b888b1e64
 must_reject|tests/must_reject/r6z1_clamp_nan.pruv	1 case: obl=1 1	--infer=8e57968ea591
 must_reject|tests/must_reject/r6z1_field.pruv	1 case: obl=0 1	--infer=8702e78a0215
 must_reject|tests/must_reject/r6z1_literal_inf.pruv	1 case: obl=0 1	--infer=025ca1c624f8
@@ -1808,6 +1811,7 @@ must_reject|tests/must_reject/r6z1_mix.pruv	1 case: obl=0 1	--infer=656b125045f9
 must_reject|tests/must_reject/r6z1_option.pruv	1 case: obl=0 1	--infer=96c7af18c898
 must_reject|tests/must_reject/r6z1_p18b.pruv	1 case: obl=1 1	--infer=83db15badf48
 must_reject|tests/must_reject/r6z1_rem.pruv	1 case: obl=0 1	--infer=69328dcf359d
+must_reject|tests/must_reject/r6z1_reserved.pruv	1 case: obl=0 1	--infer=17e7b62fdb17
 must_reject|tests/must_reject/refine_alloc_len.pruv	1 case: obl=4 1	--infer=cb1feac1781b
 must_reject|tests/must_reject/refine_base_bool.pruv	1 case: obl=0 1	--infer=df4b068e07a3
 must_reject|tests/must_reject/refine_bounds_i64.pruv	1 case: obl=0 1	--infer=7c3e5998f1e1

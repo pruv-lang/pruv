@@ -1567,6 +1567,8 @@ impl Checker {
                 || intwidth::of(src_names.get(fi).map_or(name.as_str(), String::as_str)).is_some()
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
+                // P18a (R-6z1): the f64 builtins are picked by name in the proof and both printers
+                || matches!(name.as_str(), "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_abs" | "f64_fract" | "f64_min" | "f64_max" | "f64_clamp")
                 || contract_only(&name).is_some()
                 || (is_catalog(&name) && !is_async_op(&name))
             {
@@ -7029,9 +7031,7 @@ impl Checker {
             "f64_clamp" => (3, f64t()),
             _ => return Ok(None),
         };
-        if self.funcs.contains_key(&n) {
-            return Ok(None);
-        }
+        // the proof and both printers pick the f64 builtin by name, so a user fn of the same name never shadows it
         if e.args.len() != args {
             return Err(terr(e.line, e.col, "arity", format!("{} takes {} argument(s), got {}", n, args, e.args.len()), ""));
         }
@@ -7954,7 +7954,7 @@ impl Checker {
         if crate::llvmgen::is_owned_result(&t.to_key()) || t.is_fixed() || t.view_base().is_some() || t.view_payload().is_some() {
             return None;
         }
-        if t.int_width().is_some() || *t == boolt() {
+        if t.int_width().is_some() || *t == boolt() || is_f64(t) {
             return Some(false);
         }
         if t.is_array() || *t == strt() || t.is_collection() || self.is_extended(t) {

@@ -1,0 +1,7 @@
+// spec: R-6z1-4 reject
+// P18a: in a contract f64(i) needs i in the i64 range, as in code (x + 1 can be 2^63 here)
+fn f(x: i64) -> i64
+  requires f64(x + 1) < 0.0
+{
+  return 1;
+}

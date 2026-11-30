@@ -6298,7 +6298,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 if n == "f64_clamp" && !self.verified {
                     // P18a: Rust clamp panics on lo > hi or a NaN bound; keep the pruv overflow exit instead
                     let (v, lo, hi) = (self.e(arg(a, 0)?)?, self.e(arg(a, 1)?)?, self.e(arg(a, 2)?)?);
-                    return Ok(format!("{{ let (pruv_lo, pruv_hi): (f64, f64) = ({lo}, {hi}); if !(pruv_lo <= pruv_hi) {{ pruv_ovf(\"f64_clamp bounds\") }} ({v}).clamp(pruv_lo, pruv_hi) }}"));
+                    // operands in source order, each once, then the bound check
+                    return Ok(format!("{{ let (pruv_x, pruv_lo, pruv_hi): (f64, f64, f64) = ({v}, {lo}, {hi}); if !(pruv_lo <= pruv_hi) {{ pruv_ovf(\"f64_clamp bounds\") }} pruv_x.clamp(pruv_lo, pruv_hi) }}"));
                 }
                 if f64_method(n, &[]).is_some() {
                     let mut xs = Vec::new();

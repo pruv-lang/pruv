@@ -23,6 +23,15 @@ fn put(take s: String, v: i64) -> String ! alloc
   return move r;
 }
 
+fn fused(a: f64, b: f64, c: f64) -> i64 {
+  // 0.1 * 10.0 rounds to 1.0, so a * b + c is 0.0; a fused multiply-add would give 5.55e-17
+  let r: f64 = a * b + c;
+  if r == 0.0 {
+    return 1;
+  }
+  return 0;
+}
+
 pub fn report() -> String ! alloc {
   let z: f64 = 0.0;
   let nan: f64 = z / z;
@@ -39,6 +48,8 @@ pub fn report() -> String ! alloc {
   s = put(move s, whole(f64_max(2.0, nan)));
   s = put(move s, whole(f64_clamp(-5.0, 0.0, 4.0)));
   s = put(move s, whole(f64_clamp(50.0, 0.0, 4.0)));
+  s = put(move s, whole(f64_clamp(nan, 0.0, 4.0)));
+  s = put(move s, fused(0.1, 10.0, -1.0));
   let t: f64 = 0.1 + 0.2;
   if t == 0.3 {
     s = put(move s, 1);

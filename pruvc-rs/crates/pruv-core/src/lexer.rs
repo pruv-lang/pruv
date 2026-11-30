@@ -394,6 +394,9 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
                 while pos < n && (src[pos].is_ascii_digit() || src[pos] == '_') {
                     pos += 1;
                 }
+                if src[pos - 1] == '_' {
+                    return Err(PruvError::new("parse", line, col, "float_literal", "f64 literal ends with _", ""));
+                }
             }
             if !after_dot && pos < n && (src[pos] == 'e' || src[pos] == 'E') {
                 let mut q = pos + 1;
