@@ -534,7 +534,7 @@ pub fn window_wire(data: [u8], cut_before: bool) -> [u8] ! alloc
   let ml: i64 = len(result.model);
   if tl > 4096 || ml > 3145728 { return wfail_zero(); }
   let base: i64 = tl + ml;
-  let col: crate::turns::Collected = crate::turns::packet(crate::turns::finish(inout collector), base, false);
+  let col: crate::turns::Collected = crate::turns::packet(crate::turns::finish(move collector), base, false);
   if len(col.text) > 2106752 { return wfail_zero(); }
   let nt: i64 = len(col.turns);
   let total: i64 = base + len(col.text);

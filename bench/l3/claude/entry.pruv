@@ -194,15 +194,17 @@ pub fn string_content(doc: crate::json::JsonDocument, c: i64) -> Field ! alloc
   }
 }
 
+pub enum Content { StringNode(id: i64), ArrayText(text: str), Missing, Defect(kind: i64) }
+
 // Array content: walk the children by their skip links; a tool_result object anywhere vetoes; text pieces
 // are joined with "\n\n"; the joined text is then tested for blankness and engine lines.
-fn array_content(doc: crate::json::JsonDocument, c: i64) -> Field ! alloc
+fn array_content(doc: crate::json::JsonDocument, c: i64) -> Content ! alloc
   requires crate::json::doc_strings(doc)
   requires 0 <= c && c < len(doc.tape) / 6
 {
-  if len(doc.tape) > 6291456 { return Field::Defect(-4); }
+  if len(doc.tape) > 6291456 { return Content::Defect(-4); }
   let stop: i64 = doc.tape[6 * c + 3];
-  if stop <= c || stop > len(doc.tape) / 6 { return Field::Defect(-4); }
+  if stop <= c || stop > len(doc.tape) / 6 { return Content::Defect(-4); }
   // hand human_text: the first piece is held as is; joining starts at the second piece.
   let mut first: str = "";
   let mut joined: String = string_new();
@@ -215,88 +217,75 @@ fn array_content(doc: crate::json::JsonDocument, c: i64) -> Field ! alloc
     decreases stop - j
   {
     let next: i64 = doc.tape[6 * j + 3];
-    if next <= j || next > stop || doc.tape[6 * j + 4] != c { return Field::Defect(-4); }
+    if next <= j || next > stop || doc.tape[6 * j + 4] != c { return Content::Defect(-4); }
     let b: Block = block_of(doc, j);
     match b {
       Block::Piece(x) => {
         if count == 0 {
-          if len(x) > 1000000000 - 2 { return Field::Defect(-4); }
+          if len(x) > 1000000000 - 2 { return Content::Defect(-4); }
           first = move x;
         } else {
           if count == 1 { joined = string_push_str(move joined, first); }
           let room: i64 = 1000000000 - len(joined);
-          if len(x) > room - 2 { return Field::Defect(-4); }
+          if len(x) > room - 2 { return Content::Defect(-4); }
           joined = string_push_str(move joined, "\n\n");
           joined = string_push_str(move joined, x);
         }
         count = count + 1;
       }
       Block::Ignore => {}
-      Block::Veto => { return Field::Missing; }
-      Block::Broken(e) => { return Field::Defect(e); }
+      Block::Veto => { return Content::Missing; }
+      Block::Broken(e) => { return Content::Defect(e); }
     }
     j = next;
   }
   let mut whole: str = move first;
   if count > 1 { whole = string_into_str(move joined); }
   let h: i64 = is_human_text(doc, whole);
-  if h < 0 { return Field::Defect(h); }
-  if h == 0 { return Field::Missing; }
-  return Field::Value(move whole);
+  if h < 0 { return Content::Defect(h); }
+  if h == 0 { return Content::Missing; }
+  return Content::ArrayText(move whole);
 }
 
-// claude.ts humanText for a root object: the human-written text (untrimmed) or Missing.
-pub fn human_text(doc: crate::json::JsonDocument) -> Field ! alloc
+// Classify a user prompt once. A string node can be borrowed by the consumer; array text is already joined and filtered.
+pub fn human_text(doc: crate::json::JsonDocument, ty: i64) -> Content ! alloc
   requires crate::json::doc_strings(doc)
 {
-  let ty: i64 = string_id(doc, 0, "type");
-  if ty == -1 { return Field::Missing; }
-  if ty < 0 { return Field::Defect(ty); }
+  if ty == -1 { return Content::Missing; }
+  if ty < 0 { return Content::Defect(ty); }
   let user: i64 = crate::access::string_is(doc, ty, "user");
-  if user < 0 { return Field::Defect(user); }
-  if user == 0 { return Field::Missing; }
-  return user_text(doc);
-}
-
-// The same checks as user_text up to the content node: its id when the content is a string node (kind 4), otherwise
-// -1 (not a string, missing, or a defect: the caller then runs user_text, which reports exactly that).
-pub fn user_string_node(doc: crate::json::JsonDocument) -> i64 ! alloc
-  ensures result >= 0 ==> result < len(doc.tape) / 6
-{
+  if user < 0 { return Content::Defect(user); }
+  if user == 0 { return Content::Missing; }
   let meta: i64 = is_true(doc, 0, "isMeta");
-  if meta != 0 { return -1; }
+  if meta < 0 { return Content::Defect(meta); }
+  if meta == 1 { return Content::Missing; }
   let side: i64 = is_true(doc, 0, "isSidechain");
-  if side != 0 { return -1; }
+  if side < 0 { return Content::Defect(side); }
+  if side == 1 { return Content::Missing; }
   let msg: i64 = object_field(doc, 0, "message");
-  if msg < 0 { return -1; }
+  if msg == -1 { return Content::Missing; }
+  if msg < 0 { return Content::Defect(msg); }
   let c: i64 = crate::access::field(doc, msg, "content");
-  if c < 0 { return -1; }
+  if c == -1 || c == -2 { return Content::Missing; }
+  if c < 0 { return Content::Defect(c); }
   let kc: i64 = crate::access::kind(doc, c);
-  if kc != 4 { return -1; }
-  return c;
+  if kc < 0 { return Content::Defect(kc); }
+  if kc == 4 { return Content::StringNode(c); }
+  if kc == 5 { return array_content(doc, c); }
+  return Content::Missing;
 }
 
-// The caller has already classified the entry as a user message.
-pub fn user_text(doc: crate::json::JsonDocument) -> Field ! alloc
+// Materialize the prompt for callers that need an owned field.
+pub fn human_field(doc: crate::json::JsonDocument) -> Field ! alloc
   requires crate::json::doc_strings(doc)
 {
-  let meta: i64 = is_true(doc, 0, "isMeta");
-  if meta < 0 { return Field::Defect(meta); }
-  if meta == 1 { return Field::Missing; }
-  let side: i64 = is_true(doc, 0, "isSidechain");
-  if side < 0 { return Field::Defect(side); }
-  if side == 1 { return Field::Missing; }
-  let msg: i64 = object_field(doc, 0, "message");
-  if msg == -1 { return Field::Missing; }
-  if msg < 0 { return Field::Defect(msg); }
-  let c: i64 = crate::access::field(doc, msg, "content");
-  if c == -1 || c == -2 { return Field::Missing; }
-  if c < 0 { return Field::Defect(c); }
-  let kc: i64 = crate::access::kind(doc, c);
-  if kc < 0 { return Field::Defect(kc); }
-  if kc == 4 { return string_content(doc, c); }
-  if kc == 5 { return array_content(doc, c); }
-  return Field::Missing;
+  let content: Content = human_text(doc, string_id(doc, 0, "type"));
+  match content {
+    Content::StringNode(c) => { return string_content(doc, c); }
+    Content::ArrayText(t) => { return Field::Value(move t); }
+    Content::Missing => { return Field::Missing; }
+    Content::Defect(e) => { return Field::Defect(e); }
+  }
 }
 
 // The held title (hand `RankedTitle { rank, text }`): `rank` 0 = none, `text` is one buffer reused across lines

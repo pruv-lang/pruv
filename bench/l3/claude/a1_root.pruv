@@ -211,7 +211,7 @@ pub fn human_text_w(line: [u8]) -> [i64] ! alloc
   let l: crate::entry::Line = crate::entry::parse_line(line, 0, len(line));
   match l {
     crate::entry::Line::Object(d) => {
-      let f: crate::entry::Field = crate::entry::human_text(d);
+      let f: crate::entry::Field = crate::entry::human_field(d);
       return pack_field(f);
     }
     crate::entry::Line::Skip => { return lead1(9); }

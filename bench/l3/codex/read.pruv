@@ -198,7 +198,7 @@ pub fn replay(ht: [i64], take held: [u8], used: i64, count: i64, base: i64, item
       fed = fed + 1;
     }
   }
-  let col: crate::turns::Collected = crate::turns::packet(crate::turns::finish(inout collector), base, true);
+  let col: crate::turns::Collected = crate::turns::packet(crate::turns::finish(move collector), base, true);
   wire = alloc(8 * (20 + len(col.turns) + 2 * items) + base, 0);
   arr_append(inout wire, col.text, 0, len(col.text));
   return col;

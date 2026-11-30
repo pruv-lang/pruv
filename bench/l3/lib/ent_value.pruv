@@ -87,10 +87,9 @@ fn cont(b: i64) -> bool { return b >= 128 && b < 192; }
 
 // A string span of the pool at word `pool` of w: inside the stream, on form boundaries, not covering the 0xFF
 // separator. The ensures carries the span range to the callers (ent_packet `vs` adds a + b).
-pub fn span_ok(w: [i64], pool: i64, off: i64, n: i64) -> bool
+pub fn span_ok(pv: [i64], off: i64, n: i64) -> bool
   ensures result ==> (0 <= off && 0 <= n && off + n <= 1073741823)
 {
-  let pv: ref [i64] = pool_at(w, pool);
   let nb: i64 = nbytes(pv);
   if off < 0 || n < 0 || off > nb || n > nb - off { return false; }
   let end: i64 = off + n;
@@ -576,7 +575,7 @@ pub fn append_slot(inout pool: [i64], start: i64, src: [i64], ps: i64, slots: [i
 {
   let off: i64 = slot_off(slots, p);
   let nb: i64 = crate::ent_u16::clamp(slot_bytes(slots, p), crate::ent_u16::clamp(pool_bytes(src, ps) - off, 1073741823));
-  let base: i64 = append_span(inout pool, start, src, ps, off, nb, span_units(src, ps, off, nb));
+  let base: i64 = append_span(inout pool, start, pool_at(src, ps), off, nb, span_units(src, ps, off, nb));
   crate::ent_packet::put_vs(inout out, at, 6, base, nb);
 }
 
@@ -600,7 +599,7 @@ fn write_prefix(inout pool: [i64], inout tab: [i64], at: i64, src: [i64], off: i
     crate::ent_packet::put_vs(inout tab, at, 6, off, nb);
     return;
   }
-  let base: i64 = append_span(inout pool, 0, src, 0, off, nb, nu);
+  let base: i64 = append_span(inout pool, 0, src, off, nb, nu);
   if split {
     let cp: i64 = form_code(src, off + nb, 4);
     let hi: i64 = 55296 + crate::ent_u16::clamp(cp - 65536, 1048575) / 1024;
@@ -766,11 +765,10 @@ pub fn ends_high(pool: [i64], end: i64) -> bool
 }
 
 // Append a range of complete encoded forms, preserving string boundaries.
-pub fn append_span(inout o: [i64], dest: i64, w: [i64], src: i64, off0: i64, n0: i64, units0: i64) -> i64
+pub fn append_span(inout o: [i64], dest: i64, sv: [i64], off0: i64, n0: i64, units0: i64) -> i64
   requires 0 <= dest && dest <= 2147483647
   ensures len(o) == len(old(o)) && 0 <= result && result <= 1073741824
 {
-  let sv: ref [i64] = pool_at(w, src);
   let dv: ref [i64] = pool_at(o, dest);
   let nb: i64 = nbytes(dv);
   let off: i64 = crate::ent_u16::clamp(off0, 1073741823);
@@ -978,7 +976,7 @@ pub fn pool_cat(a: [i64], b: [i64]) -> [i64] ! alloc
   let mut o: [i64] = alloc(pool_capacity(base + bn), 0);
   // Copy aligned words from the prefix, then add just the suffix bytes.
   let end: i64 = crate::ent_u16::put_range(inout o, 0, a, 0, pool_capacity(an));
-  let at: i64 = append_span(inout o, 0, b, 0, 0, bn, crate::ent_u16::rd(b, 0));
+  let at: i64 = append_span(inout o, 0, b, 0, bn, crate::ent_u16::rd(b, 0));
   return o;
 }
 
@@ -1294,5 +1292,5 @@ pub fn pslot_ok(pool: [i64], w: [i64], p: i64) -> bool
   if p + 3 > len(w) || tag_at(w, p) != 6 { return false; }
   let a: i64 = crate::ent_u16::rd(w, p + 1);
   let b: i64 = crate::ent_u16::rd(w, p + 2);
-  return span_ok(pool, 0, a, b);
+  return span_ok(pool, a, b);
 }

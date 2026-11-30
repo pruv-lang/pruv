@@ -404,7 +404,7 @@ pub fn index_complete(w: [i64], head: i64, id: i64, seq: i64, answer: [i64], pro
     if crate::ent_u16::rd(w, vp) == 6 {
       let va: i64 = crate::ent_value::pstr_off(w, vp);
       let vb: i64 = crate::ent_value::pstr_raw_len(w, vp);
-      if !crate::ent_value::span_ok(w, ps, va, vb) { return crate::ent_packet::boundary(9, id, 0); }
+      if !crate::ent_value::span_ok(crate::ent_value::pool_at(w, ps), va, vb) { return crate::ent_packet::boundary(9, id, 0); }
       let vu: i64 = crate::ent_value::span_units(w, ps, va, vb);
       if !full {
         if vu > pl - vsum { full = true; }
