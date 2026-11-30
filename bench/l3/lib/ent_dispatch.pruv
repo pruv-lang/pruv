@@ -9,21 +9,20 @@ pub fn find_source(inout cx: crate::ent_state::Ctx) -> () ! alloc
   let sec: i64 = crate::ent_u16::clamp(crate::ent_u16::rd(cx.blob, r0 + 4), 8);
   let cnt: i64 = crate::ent_u16::clamp(crate::ent_u16::rd(cx.blob, r0 + 5), 16777216);
   let base: i64 = crate::ent_u16::clamp(crate::ent_packet::sec_start(cx.blob, sec), 33554432);
-  let mut found: i64 = 0 - 1;
+  let mut found: Option<i64> = None::<i64>;
   let mut i: i64 = 0;
   while i < cnt
-    invariant 0 <= i && i <= cnt && cnt <= 16777216 && 0 <= base && base <= 33554432 && 0 - 1 <= found && found < i
+    invariant 0 <= i && i <= cnt && cnt <= 16777216 && 0 <= base && base <= 33554432
     decreases cnt - i
   {
     if crate::ent_value::strict_eq(cx.blob, r0, cx.blob, base + 3 * i) {
-      // MUTANT M08: if found < 0 { found = i; } becomes found = i; (the last match wins)
-      if found < 0 { found = i; }
+      found = Some::<i64>(i);
+      break;
     }
     i = i + 1;
   }
   let mut rec: [i64] = crate::ent_u16::zeros(4);
-  crate::ent_u16::wr(inout rec, 0, 0);
-  if found >= 0 { crate::ent_packet::put_vs(inout rec, 1, 4, found, 0); }
+  if let Some(index) = found { crate::ent_packet::put_vs(inout rec, 1, 4, index, 0); }
   let e: ref [i64] = [];
   crate::ent_state::put_done(inout cx, e, rec, e, 0);
 }
@@ -66,34 +65,32 @@ fn invoke(blob: [i64], read: bool) -> [i64] ! alloc
 pub fn rethrow(inout cx: crate::ent_state::Ctx) -> () ! alloc
 {
   let rp: i64 = crate::ent_u16::clamp(crate::ent_packet::sec_start(cx.ent, 1), 33554432);
+  let thrown: [i64; 3] = [crate::ent_u16::rd(cx.ent, rp + 1), crate::ent_u16::rd(cx.ent, rp + 2), crate::ent_u16::rd(cx.ent, rp + 3)];
   let is_eie: bool = crate::ent_value::tag_at(cx.ent, rp + 4) == 3;
   let is_err: bool = crate::ent_value::tag_at(cx.ent, rp + 7) == 3;
   // MUTANT M11: AbortError passes through on name === 'AbortError' only; the mutant also requires is_err
   let is_abort: bool = crate::ent_value::str_eq_lit(cx.ent, rp + 10, "AbortError");
   let e: ref [i64] = [];
   if is_eie || is_abort {
-    let mut rec: [i64] = crate::ent_u16::zeros(4);
-    crate::ent_u16::wr(inout rec, 0, 1);
-    let a: i64 = crate::ent_u16::put_range(inout rec, 1, cx.ent, rp + 1, 3);
+    let mut rec: [i64] = alloc(1, 1);
+    arr_push(inout rec, thrown[0], thrown[1], thrown[2]);
     crate::ent_state::put_done(inout cx, e, rec, e, 0);
     return;
   }
-  // MUTANT M12: has_detail is true (a non-Error detail is the stringified value "undefined")
-  let has_detail: bool = is_err;
   let mut pool: [i64] = crate::ent_value::pool_new();
-  let mut rec: [i64] = crate::ent_u16::zeros(10);
-  crate::ent_u16::wr(inout rec, 0, 2);
-  crate::ent_value::pool_put_lit(inout pool, inout rec, 1, "read-failed");
-  if has_detail {
-    if is_err {
-      crate::ent_value::pool_put(inout pool, inout rec, 4, crate::ent_value::str_units(cx.ent, rp + 13));
-    } else {
-      crate::ent_value::pool_put_lit(inout pool, inout rec, 4, "undefined");
-    }
+  let mut rec: [i64] = alloc(1, 2);
+  let at: i64 = crate::ent_value::pool_add(inout pool, crate::ent_u16::lit("read-failed"));
+  arr_push(inout rec, 6, at, crate::ent_value::pool_bytes(pool, 0) - at);
+  if is_err {
+    let msg: [i64] = if crate::ent_value::tag_at(cx.ent, rp + 13) == 6 {
+      crate::ent_value::str_units(cx.ent, rp + 13)
+    } else { crate::ent_u16::empty() };
+    let off: i64 = crate::ent_value::pool_add(inout pool, msg);
+    arr_push(inout rec, 6, off, crate::ent_value::pool_bytes(pool, 0) - off);
   } else {
-    crate::ent_packet::put_vs(inout rec, 4, 0, 0, 0);
+    arr_push(inout rec, 0, 0, 0);
   }
-  let c: i64 = crate::ent_u16::put_range(inout rec, 7, cx.ent, rp + 1, 3);
+  arr_push(inout rec, thrown[0], thrown[1], thrown[2]);
   crate::ent_state::put_done(inout cx, pool, rec, e, 0);
 }
 

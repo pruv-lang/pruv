@@ -38,7 +38,7 @@ fn ck_word(cx: crate::ent_state::Ctx, i: i64) -> i64
 fn rec0(cx: crate::ent_state::Ctx) -> i64
   ensures 0 <= result && result <= 33554432
 {
-  return crate::ent_u16::clamp(crate::ent_packet::sec_start(cx.blob, 1), 33554432);
+  return crate::ent_packet::sec_start(cx.blob, 1);
 }
 
 // trimmed env slot (empty for a non-string slot); slot k is at record offset 3k
@@ -172,19 +172,13 @@ fn codex_acct(inout cx: crate::ent_state::Ctx, inout rows: Rows) -> Result<(), c
   // everything needed from the account_at answer is taken before the body observes again
   let a: Account = account_of(cx);
   let expected: [i64] = crate::ent_accounts::account_home(crate::ent_value::str_units(cx.blob, rec0(cx)), crate::ent_u16::lit("codex"), a.id);
-  let r: Result<bool, crate::ent_state::Halt> = crate::ent_canon::is_codex_home(inout cx, expected);
-  match r {
-    Ok(host) => {
-      if host { advance(inout cx, 5, idx + 1, cnt); return Ok::<(), crate::ent_state::Halt>(()); }
+  match crate::ent_canon::is_codex_home(inout cx, expected) {
+    Ok(false) => {}
+    Ok(true) | Err(crate::ent_state::Halt::Done) => {
+      advance(inout cx, 5, idx + 1, cnt);
+      return Ok::<(), crate::ent_state::Halt>(());
     }
-    Err(h) => {
-      // a throw in the body (rethrown as a result that this item drops) skips the account
-      match h {
-        crate::ent_state::Halt::Done => { advance(inout cx, 5, idx + 1, cnt); return Ok::<(), crate::ent_state::Halt>(()); }
-        crate::ent_state::Halt::Stalled => { return Err::<(), crate::ent_state::Halt>(crate::ent_state::Halt::Stalled); }
-        crate::ent_state::Halt::Bad => { return Err::<(), crate::ent_state::Halt>(crate::ent_state::Halt::Bad); }
-      }
-    }
+    Err(h) => { return Err::<(), crate::ent_state::Halt>(h); }
   }
   // MUTANT M04: a Codex row whose id equals the previously emitted Codex id is skipped (deduplicated; id hash in ck6)
   account_row(inout rows, crate::ent_u16::cat(crate::ent_u16::lit("codex:"), a.id), "codex", a, expected);
@@ -235,22 +229,23 @@ fn qwen_item(inout cx: crate::ent_state::Ctx, inout rows: Rows) -> Result<(), cr
 
 fn phase_item(inout cx: crate::ent_state::Ctx, inout rows: Rows) -> Result<(), crate::ent_state::Halt> ! alloc
 {
-  let ph: i64 = crate::ent_state::get_ck(cx, 0);
-  if ph == 0 { return home_item(inout cx, inout rows, 1, ".claude", "claude:home", "claude", 1); }
-  if ph == 1 { return accounts_item(inout cx, 0, 2); }
-  if ph == 2 { return claude_acct(inout cx, inout rows); }
-  if ph == 3 { return codex_home_item(inout cx, inout rows); }
-  if ph == 4 { return accounts_item(inout cx, 1, 5); }
-  if ph == 5 { return codex_acct(inout cx, inout rows); }
-  if ph == 6 { return home_item(inout cx, inout rows, 2, ".grok", "grok:home", "grok", 7); }
-  if ph == 7 { return opencode_item(inout cx, inout rows); }
-  if ph == 8 { return qwen_item(inout cx, inout rows); }
-  if ph == 9 {
-    let e: ref [i64] = [];
-    crate::ent_state::put_done(inout cx, e, [0], e, 0);
-    return Err::<(), crate::ent_state::Halt>(crate::ent_state::Halt::Done);
+  match crate::ent_state::get_ck(cx, 0) {
+    0 => { return home_item(inout cx, inout rows, 1, ".claude", "claude:home", "claude", 1); }
+    1 => { return accounts_item(inout cx, 0, 2); }
+    2 => { return claude_acct(inout cx, inout rows); }
+    3 => { return codex_home_item(inout cx, inout rows); }
+    4 => { return accounts_item(inout cx, 1, 5); }
+    5 => { return codex_acct(inout cx, inout rows); }
+    6 => { return home_item(inout cx, inout rows, 2, ".grok", "grok:home", "grok", 7); }
+    7 => { return opencode_item(inout cx, inout rows); }
+    8 => { return qwen_item(inout cx, inout rows); }
+    9 => {
+      let e: ref [i64] = [];
+      crate::ent_state::put_done(inout cx, e, [0], e, 0);
+      return Err::<(), crate::ent_state::Halt>(crate::ent_state::Halt::Done);
+    }
+    _ => { return crate::ent_state::stop_fail(inout cx); }
   }
-  return crate::ent_state::stop_fail(inout cx);
 }
 
 // add to the pool offset of every string slot of the rows (3-word slots)
