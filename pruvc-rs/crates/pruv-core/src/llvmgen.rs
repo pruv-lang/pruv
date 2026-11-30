@@ -6595,6 +6595,37 @@ impl<'a> FnGen<'a> {
             let c = self.op(format!("icmp ne i32 {}, 0", r))?;
             return Ok(V::new(Kind::I1, c));
         }
+        if n == "div_euclid" || n == "rem_euclid" {
+            // R-6p-5c (SD-LANG-1): sdiv / srem rounded to the Euclidean result; --no-verify checks the domain first
+            let x = self.ev(arg(a, 0)?, false)?;
+            let y = self.ev(arg(a, 1)?, false)?;
+            if !self.verified {
+                let nz = self.op(format!("icmp ne i64 {}, 0", y.a))?;
+                let xmin = self.op(format!("icmp eq i64 {}, -9223372036854775808", x.a))?;
+                let yneg1 = self.op(format!("icmp eq i64 {}, -1", y.a))?;
+                let bad = self.op(format!("and i1 {}, {}", xmin, yneg1))?;
+                let fine = self.op(format!("xor i1 {}, true", bad))?;
+                let ok = self.op(format!("and i1 {}, {}", nz, fine))?;
+                let what = format!("{} outside domain: need divisor != 0 and not i64::MIN / -1", n);
+                self.guard(&ok, Fail::Panic1("pruv_panic_arith", what), false)?;
+            }
+            let q = self.op(format!("sdiv i64 {}, {}", x.a, y.a))?;
+            let r = self.op(format!("srem i64 {}, {}", x.a, y.a))?;
+            let neg = self.op(format!("icmp slt i64 {}, 0", r))?;
+            let ypos = self.op(format!("icmp sgt i64 {}, 0", y.a))?;
+            let v = if n == "div_euclid" {
+                let step = self.op(format!("select i1 {}, i64 -1, i64 1", ypos))?;
+                let q2 = self.op(format!("add i64 {}, {}", q, step))?;
+                self.op(format!("select i1 {}, i64 {}, i64 {}", neg, q2, q))?
+            } else {
+                // |y| wraps for i64::MIN; r + |y| is then exact modulo 2^64 and in range
+                let ny = self.op(format!("sub i64 0, {}", y.a))?;
+                let ay = self.op(format!("select i1 {}, i64 {}, i64 {}", ypos, y.a, ny))?;
+                let r2 = self.op(format!("add i64 {}, {}", r, ay))?;
+                self.op(format!("select i1 {}, i64 {}, i64 {}", neg, r2, r))?
+            };
+            return Ok(V::new(Kind::I64, v));
+        }
         if let Some(ins) = bit_llvm(n) {
             // P2: no flags, same IR with and without --no-verify
             let x = self.ev(arg(a, 0)?, false)?;
@@ -10732,6 +10763,10 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
     };
     let in_type = |ty: &GType, in_decl| {
         fn reject<'a>(ty: &'a GType, in_decl: bool, specialized: &'a HashMap<String, Vec<GType>>, decls: Decls) -> Option<&'a GType> {
+            if ty.has_string_value() {
+                // R-6e-29: an owned String in the Some / Ok position has no LLVM layout yet (llvm_pending)
+                return Some(ty);
+            }
             if ty.has_string_error() {
                 // LB8 R-6g7-1: Result<(), String> has an empty Ok slot, so only the error needs a drop path
                 if in_decl || !(ty.args[0].name == "unit" || is_value(&ty.args[0], decls)) {
@@ -10747,7 +10782,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
             };
             args.iter().find_map(|arg| reject(arg, in_decl, specialized, decls))
         }
-        reject(ty, in_decl, specialized, &decls).map(|hit| (format_type(hit), hit.has_string_error()))
+        reject(ty, in_decl, specialized, &decls).map(|hit| (format_type(hit), u8::from(hit.has_string_error()) + 2 * u8::from(hit.has_string_value())))
     };
     let in_key = |key: &str, in_decl| {
         if is_g3_key(key) || specialized.contains_key(key) {
@@ -10771,7 +10806,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
                 _ => None,
             })
     };
-    fn in_clause(e: &Expr, check: &impl Fn(&Expr) -> Option<(String, bool)>) -> Option<(String, bool)> {
+    fn in_clause(e: &Expr, check: &impl Fn(&Expr) -> Option<(String, u8)>) -> Option<(String, u8)> {
         check(e).or_else(|| crate::refine::kids(e).into_iter().find_map(|child| in_clause(child, check)))
     }
 
@@ -10801,7 +10836,9 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
         Some((f.line, f.col, name, ty))
     });
     let (line, col, name, (ty, owned)) = decls.chain(functions).min_by_key(|(line, col, _, _)| (*line, *col))?;
-    let detail = if owned {
+    let detail = if owned >= 2 {
+        "an Option or Result with an owned String in the Some / Ok position, which the llvm codegen layer does not support yet (R-6e-29)"
+    } else if owned == 1 {
         "an owned String error Result that the llvm codegen layer supports only with a value Ok type (i64, bool, a value struct or enum, or an Option of one), outside records and other generic types"
     } else {
         "a Result with a non-i64 error type, which the llvm codegen layer does not support yet"

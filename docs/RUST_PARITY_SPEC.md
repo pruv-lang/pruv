@@ -1247,3 +1247,27 @@ rule, reject codes, proof story, LLVM status.
 - Rows 1/10: `for ch in s.chars()`, `for u in s.encode_utf16()`.
 - Row 4 (SD2-4): `div_euclid` / `rem_euclid` on `i64` (divisor != 0, out-of-range arithmetic obligation for
   `i64::MIN` / -1).
+
+### 19.2 SD-LANG-1 (2026-12-01)
+
+| Item (rows) | SPEC row | Rule | Rejects kept | Proof story | LLVM |
+|---|---|---|---|---|---|
+| 1 (rows 13/15, SD3-13) | R-6e-29 | `Option<String>`, `Result<String, E>`, `Result<Option<String>, E>` as local, parameter and result types, and `Option<String>` as a non-generic struct field type (the record is then `Clone`, not `Copy`), built with explicit type arguments; owned like the LG11 E2 `Result<T, String>` (the constructor moves, `match` consumes and moves the payload into the binder) | use after a move, matching a read parameter (`type/foreign_move`); `Option<Option<String>>`, generic arguments, enum payloads (also named payload fields), `Result` struct fields, collection elements (`type/foreign_owned_type`); `Option<str>` (`type/type_argument`) | the verifier sees an Option / Result of a `String` value; the ownership pass rules out reuse | `codegen/unsupported_type` (llvm_pending) |
+| 4 (row 2b remainder) | R-6p-5b | `usize` parameters of a pred / contract-expanded function | an `i64` argument and mixed arithmetic (`type/type_mismatch`); `inout` / `take` parameters stay `type/pred_signature` | expansion substitutes the argument as written; a variable argument brings its `usize` range fact, an expression argument (`k - 1`) brings none, so callers prove it | done (expanded on both backends) |
+| 6 (row 4, SD2-4) | R-6p-5c | `div_euclid(a, b)` / `rem_euclid(a, b)` on `i64`, code only | `b == 0` or `i64::MIN / -1` (`verify/div`); in a contract `type/effect_in_contract`, in a pred body `type/pred_signature`; non-`i64` operands `type/type_mismatch`; the names are `type/reserved` | the verifier's integer `div` / `mod` are Euclidean, so the result is exact | done (`sdiv` / `srem` rounded with two selects; `--no-verify` domain guard) |
+| 3 (r12d part) | R-6t-4c | a bare `[u8]` / `[u16]` element read stored into a `u8` / `u16` fixed array element or bound by a `let` declared `u8` / `u16` becomes the cast `u8(s[i])` / `u16(s[i])` | other expressions, an `[i64]` source, a field place (`type/type_mismatch`); r11 binding a fixed result as `[u8]` and lending a fixed place as mutable `[u8]` are SD-LANG-2 | the `verify/cast_range` obligation of the cast is discharged by the element facts | done (`trunc`; checked cast under `--no-verify`) |
+
+### 19.3 SD-LANG-2 (left)
+
+- Rows 7/9 (SD3-7, SD3-9, probes r7 / r9): `u16` / `[u16]` type arguments (`Option<u16>`, `HashMap<[u16], i64>`
+  keys); 19.1 notes the LLVM layout.
+- Row 11 (probe r11): binding a fixed `[u8; N]` result as a `[u8]` local (`type/fixed_array_operation` today) and
+  lending a fixed place as a mutable `[u8]` parameter.
+- Rows 1/10 (probes r1, r1b, r1c, r10): `for ch in s.chars()`, `for u in s.encode_utf16()`.
+- R-6e-29 on LLVM (`codegen/unsupported_type`, llvm_pending); untyped `Some(s)` / `Ok(s)` of a `String` still needs
+  the explicit type arguments (probes r12c / r13); `Option<str>` (r13b) stays `type/type_argument`.
+- R-6p-5c: the `verify/div` fix text for `div_euclid` / `rem_euclid` still names the `/` domain.
+- End audit OPTIONAL: `some_val` in a contract over an `Option<String>` gives `codegen/internal_error`; runtime cases
+  for `div_euclid` / `rem_euclid` with an `i64::MIN` dividend and the `--no-verify` domain guard; narrowing runtime
+  cases (`u16`, `let`, `inout` / `take` sources, nested index, `--no-verify`); `[u8]` read into a `u16` place
+  (widening); a field place `p.d[i]`; spec tests for a `usize` literal argument and `inout` / `take` pred parameters.

@@ -4080,6 +4080,17 @@ impl<'a> FnVerifier<'a> {
                 self.assume(st, g, r_ast.eq(&fa));
                 return Ok(r);
             }
+            "div_euclid" | "rem_euclid" => {
+                // R-6p-5c (SD-LANG-1): z3 integer div / mod are Euclidean (0 <= r < |b|), as Rust div_euclid / rem_euclid
+                let l = arg(0)?.try_ast()?.clone();
+                let r = arg(1)?.try_ast()?.clone();
+                if code {
+                    let min_neg = self.z.and(&[l.raw_eq(&self.z.int_str("-9223372036854775808")), r.raw_eq(&self.z.int(-1))]);
+                    let ob = self.z.and(&[r.raw_eq(&self.z.int(0)).not(), min_neg.not()]);
+                    self.prove_core(&st, g, &ob, pos(e), "div", "divisor != 0 and not i64::MIN / -1", None);
+                }
+                return Ok(Val::Int(if n == "div_euclid" { l.div(&r) } else { l.modulo(&r) }));
+            }
             "find_byte" => {
                 // LB6 MC (R-6g5-3): bounds and byte obligations in order, then a fresh r with lo <= r <= hi,
                 // no b in a[lo..r], and r < hi ==> a[r] == b (verify.py)

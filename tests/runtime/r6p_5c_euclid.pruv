@@ -1,0 +1,28 @@
+// R-6p-5c: div_euclid / rem_euclid on i64, as Rust's i64::div_euclid / rem_euclid
+pub fn era(z: i64) -> i64
+  requires z > -1000000000 && z < 1000000000
+{
+  return div_euclid(z, 146097);
+}
+
+pub fn doe(z: i64) -> i64
+  requires z > -1000000000 && z < 1000000000
+  ensures result >= 0 && result < 146097
+{
+  let r: i64 = rem_euclid(z, 146097);
+  return r;
+}
+
+pub fn both(a: i64, b: i64) -> i64
+  requires b != 0 && a > -1000000 && a < 1000000 && b > -1000000 && b < 1000000
+{
+  let q: i64 = div_euclid(a, b);
+  let r: i64 = rem_euclid(a, b);
+  return q * 1000000 + r;
+}
+
+pub fn edge(a: i64, b: i64) -> i64
+  requires b != 0 && !(a == -9223372036854775807 - 1 && b == -1)
+{
+  return rem_euclid(a, b);
+}

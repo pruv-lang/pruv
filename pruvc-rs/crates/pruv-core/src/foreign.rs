@@ -1384,8 +1384,8 @@ impl<'a> Ownership<'a> {
                 Ok(Some(st))
             }
             Stmt::Match(m) => {
-                let owned_result = crate::llvmgen::expr_ty(&m.scrutinee).as_deref()
-                    .is_some_and(|t| GType::from_key(t).has_string_error());
+                let scrutinee_ty = crate::llvmgen::expr_ty(&m.scrutinee).as_deref().map(GType::from_key);
+                let owned_result = scrutinee_ty.as_ref().is_some_and(GType::owns_string);
                 if owned_result {
                     self.consume_payload(&m.scrutinee, &mut st)?;
                 } else {
@@ -1441,7 +1441,7 @@ impl<'a> Ownership<'a> {
                             arm_state.set(b, V::Live);
                         }
                     }
-                    let string_error = (owned_result && a.ctor == "Err").then(|| &a.binders[0]);
+                    let string_error = scrutinee_ty.as_ref().filter(|t| t.ctor_owns_string(&a.ctor)).and_then(|_| a.binders.first());
                     if let Some(binder) = string_error {
                         arm_state.set(binder, V::Live);
                         self.string_error_binders.insert(binder.clone());
@@ -1497,7 +1497,7 @@ impl<'a> Ownership<'a> {
             // LG8: a record or enum root consumed by a field or binder move is checked too
             if v.ty.as_deref().is_some_and(|t| key_is_array(t) || t == "str")
                 || (st.contains(&v.name)
-                    && v.ty.as_ref().is_some_and(|t| self.enums.contains(t) || GType::from_key(t).has_string_error()))
+                    && v.ty.as_ref().is_some_and(|t| self.enums.contains(t) || GType::from_key(t).owns_string()))
             {
                 self.use_(&v.name, v.line, v.col, st)?;
             }
@@ -1552,7 +1552,7 @@ impl<'a> Ownership<'a> {
             }
             Stmt::Match(m) => {
                 let owned_result = crate::llvmgen::expr_ty(&m.scrutinee).as_deref()
-                    .is_some_and(|t| GType::from_key(t).has_string_error());
+                    .is_some_and(|t| GType::from_key(t).owns_string());
                 self.dead_expr(&m.scrutinee, owned_result)?;
                 for a in &m.arms {
                     let n = self.push_arm(a);
@@ -1606,8 +1606,8 @@ impl<'a> Ownership<'a> {
             }
         } else {
             let owns_fields = matches!(e, Expr::StructLit(_) | Expr::EnumCtor(_))
-                || matches!(e, Expr::Ctor(x) if x.name == "Err" && x.ty.as_deref()
-                    .is_some_and(|t| GType::from_key(t).has_string_error()));
+                || matches!(e, Expr::Ctor(x) if x.ty.as_deref()
+                    .is_some_and(|t| GType::from_key(t).ctor_owns_string(&x.name)));
             for k in expr_kids(e) {
                 self.dead_expr(k, owns_fields)?;
             }
@@ -1878,7 +1878,7 @@ impl<'a> Ownership<'a> {
                 // remaining: a `Result<_, String>` scrutinee is consumed as by the statement form (a read parameter
                 // is `type/foreign_move`)
                 let owned_result = crate::llvmgen::expr_ty(&c.args[0]).as_deref()
-                    .is_some_and(|t| GType::from_key(t).has_string_error());
+                    .is_some_and(|t| GType::from_key(t).owns_string());
                 if owned_result {
                     self.consume_payload(&c.args[0], st)?;
                 } else {
@@ -1932,8 +1932,8 @@ impl<'a> Ownership<'a> {
                 }
                 Ok(())
             }
-            Expr::Ctor(x) if x.name == "Err" && x.ty.as_deref()
-                .is_some_and(|t| GType::from_key(t).has_string_error()) =>
+            Expr::Ctor(x) if x.ty.as_deref()
+                .is_some_and(|t| GType::from_key(t).ctor_owns_string(&x.name)) =>
             {
                 self.consume_payload(x.arg.as_deref().unwrap(), st)
             }

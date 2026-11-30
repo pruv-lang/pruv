@@ -1,0 +1,5 @@
+// spec: R-6e-29 reject
+// a match consumes its Option<String> scrutinee: a read parameter cannot be matched
+fn olen(o: Option<String>) -> i64 {
+  match o { Some(s) => { return len(s); } None => { return 0; } }
+}

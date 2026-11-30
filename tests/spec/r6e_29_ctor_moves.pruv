@@ -1,0 +1,7 @@
+// spec: R-6e-29 reject
+// Some::<String>(s) moves s
+fn g() -> i64 ! alloc {
+  let s: String = string_from("a");
+  let o: Option<String> = Some::<String>(s);
+  return len(s);
+}

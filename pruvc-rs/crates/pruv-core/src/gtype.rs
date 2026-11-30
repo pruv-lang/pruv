@@ -146,9 +146,35 @@ impl GType {
         self.result_error().is_some_and(|e| e.owner.is_none() && e.name == "string" && e.args.is_empty())
     }
 
-    /// A collection or a Result carrying an owned String.
+    /// R-6e-29 (SD-LANG-1): an Option or Result whose Some / Ok payload is an owned String, or (Result only) an
+    /// `Option<String>`.
+    pub(crate) fn has_string_value(&self) -> bool {
+        let plain_string = |t: &GType| t.owner.is_none() && t.name == "string" && t.args.is_empty();
+        match (self.owner.as_ref(), self.name.as_str(), self.args.first()) {
+            (None, "option", Some(a)) => plain_string(a),
+            (None, "result", Some(a)) => plain_string(a)
+                || (a.owner.is_none() && a.name == "option" && a.args.first().is_some_and(plain_string)),
+            _ => false,
+        }
+    }
+
+    /// An Option or Result that owns a String in some payload (LG11 E2 error or R-6e-29 value).
+    pub(crate) fn owns_string(&self) -> bool {
+        self.has_string_error() || self.has_string_value()
+    }
+
+    /// The payload of constructor `ctor` of this type owns a String (moved into the arm binder / out of the argument).
+    pub(crate) fn ctor_owns_string(&self, ctor: &str) -> bool {
+        match ctor {
+            "Err" => self.has_string_error(),
+            "Some" | "Ok" => self.has_string_value(),
+            _ => false,
+        }
+    }
+
+    /// A collection or an Option / Result carrying an owned String.
     pub(crate) fn is_collection_owner(&self) -> bool {
-        self.is_collection() || self.has_string_error()
+        self.is_collection() || self.owns_string()
     }
 
     /// G6 A0: this is a collection type or has one anywhere inside its type arguments.
@@ -362,7 +388,8 @@ pub(crate) fn key_is_nested_collection_field(key: &str) -> bool {
 
 /// Collection types permitted as owned fields of non-generic declarations.
 pub(crate) fn key_is_owned_field(key: &str) -> bool {
-    key_is_scalar_vec(key) || key == "string" || key_is_nested_collection_field(key)
+    // R-6e-29: an `Option<String>` field owns its String like a String field
+    key_is_scalar_vec(key) || key == "string" || key == "option<string>" || key_is_nested_collection_field(key)
 }
 
 // ---------- keys: the string form carried in the AST (ast.rs `Type = String`) ----------

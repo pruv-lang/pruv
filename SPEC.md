@@ -1328,6 +1328,24 @@ fn tree_count(t: Tree) -> i64
   [a bool width](tests/spec/r6e_28_width_bool.pruv), [missing alloc](tests/spec/r6e_28_effect.pruv),
   [missing alloc, padded](tests/spec/r6e_28_effect_pad.pruv) and LLVM ([decimal](tests/spec/r6e_28_llvm.pruv),
   [padded](tests/spec/r6e_28_llvm_pad.pruv), [parse with no String](tests/spec/r6e_28_llvm_parse.pruv)).
+- R-6e-29 **Owned `String` in the Some / Ok position (SD-LANG-1, 2026-12-01).** `Option<String>`,
+  `Result<String, E>` and `Result<Option<String>, E>` are types of a local, parameter and result; `Option<String>`
+  is also a non-generic struct field type (`created: Option<String>`; a `Result<String, E>` field is
+  `type/foreign_owned_type`). A struct with such a field, or with a field of such a struct, is not `Copy`: Rust
+  derives `Clone`, copies it with `clone` and lends it as `&T`, like a struct with a `String` field. They are built with explicit type arguments (`Some::<String>(s)`,
+  `None::<String>`, `Ok::<Option<String>, E>(o)`) and owned like the LG11 E2 `Result<T, String>`: the constructor
+  moves its argument, a `match` consumes the scrutinee and moves the payload into the `Some(s)` / `Ok(o)` binder,
+  a read parameter cannot be matched (`take o: Option<String>` can), and a use after a move is
+  `type/foreign_move`. Any other position stays rejected: `Option<Option<String>>`, a generic declaration
+  argument, an enum payload (also a named payload field) and a collection element (`Vec<Option<String>>`) are `type/foreign_owned_type`,
+  `Option<str>` is `type/type_argument`. Rust prints `Option<String>` / `Result<Option<String>, E>` and passes a
+  read parameter as `&Option<String>`. The proof story is the LG11 one: the verifier models the value as an
+  Option / Result of a `String` value, and the ownership pass (not the verifier) rules out a use after a move. The
+  LLVM backend has no layout for it yet: `codegen/unsupported_type` "... R-6e-29" (llvm_pending).
+  Tests: [enum payload](tests/spec/r6e_29_enum_payload.pruv), [Result field](tests/spec/r6e_29_result_field.pruv), [not Copy](tests/spec/r6e_29_record_not_copy.pruv), [runtime](tests/runtime/r6e_29_string_value.pruv), [accept](tests/spec/r6e_29_owned_value.pruv),
+  [rejects](tests/spec/r6e_29_reuse_after_match.pruv), [ctor move](tests/spec/r6e_29_ctor_moves.pruv),
+  [read param](tests/spec/r6e_29_read_param_match.pruv), [Vec element](tests/spec/r6e_29_vec_elem.pruv),
+  [nested Option](tests/spec/r6e_29_nested_option.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -3131,11 +3149,36 @@ read by the checker, the verifier and both backends.
   obligation arises. A bare integer literal operand still takes the other operand's type. Runtime `requires`
   checks evaluate both operands as `i128` with their own signedness on both backends. In code the mix stays
   `type/type_mismatch`, and arithmetic (`+`, `-`, `*`, ...) on mixed operands stays `type/type_mismatch` in
-  contracts too. A `pred` parameter of type `usize` stays `type/pred_signature` (SD-LANG-1).
+  contracts too. A `pred` parameter of type `usize` is R-6p-5b.
   Tests: [accept](tests/spec/r6p_5a_usize_i64_contract.pruv), [reject in code](tests/spec/r6p_5a_usize_i64_code.pruv),
-  [reject usize pred parameter](tests/spec/r6p_5a_usize_pred_param.pruv),
   [runtime](tests/runtime/sdlang_6_usize_pred.pruv), must_reject `sdlang_6_wrong_ensures`, `sdlang_6_arith`,
   `sdlang_6_requires`.
+- R-6p-5b **`usize` pred parameters (SD-LANG-1, 2026-12-01).** A `pred` (and any function expanded in a contract,
+  P06) may take `usize` parameters next to `i64`, `bool`, the plain arrays and structs. The expansion substitutes the
+  argument as written, as for an `i64` parameter, so the parameter is the unbounded proof integer of the argument.
+  No `>= 0` fact is assumed for the parameter: a `usize` variable argument carries its own range fact, while an
+  expression argument (`nonneg(k - 1)`) is taken as it is, so `requires nonneg(k - 1)` is a real obligation of
+  each caller. An argument must have type `usize` (an `i64` argument, also in a
+  contract, is `type/type_mismatch`); a bare literal takes `usize`. Arithmetic mixing the `usize` parameter with
+  an `i64` stays `type/type_mismatch` (R-6p-5a). Both backends expand the pred; no Rust function is emitted for it.
+  Tests: [expression argument](tests/spec/r6p_5b_usize_pred_expr_arg.pruv), [accept](tests/spec/r6p_5b_usize_pred.pruv), [wrong ensures](tests/spec/r6p_5b_usize_pred_ensures.pruv),
+  [mixed arithmetic](tests/spec/r6p_5b_usize_pred_mixed.pruv), [i64 argument](tests/spec/r6p_5b_usize_pred_i64_arg.pruv),
+  [runtime](tests/runtime/r6p_5b_usize_pred.pruv).
+- R-6p-5c **Euclidean division `div_euclid` / `rem_euclid` (SD-LANG-1, 2026-12-01).** `div_euclid(a, b)` and
+  `rem_euclid(a, b)` take two `i64` operands and return `i64`, with Rust's `i64::div_euclid` / `i64::rem_euclid`
+  meaning: `a == b * q + r` with `0 <= r < |b|`. The proof obligation (code `verify/div`, message "divisor != 0 and
+  not i64::MIN / -1") is that `b != 0` and not `a == i64::MIN && b == -1`; the verifier's integer `div` / `mod` are
+  the same Euclidean operations, so the result is exact (for example `rem_euclid(z, 146097)` is in `0..146097`).
+  They are code only: in a contract they are `type/effect_in_contract`, and in a `pred` body (or another
+  function expanded in a contract) `type/pred_signature`; other operand types are
+  `type/type_mismatch`; the names are reserved (`type/reserved`). The Rust backend prints `i64::div_euclid(a, b)`
+  (with `--no-verify`, `i64::checked_div_euclid` and a panic outside the domain); the LLVM backend rounds
+  `sdiv` / `srem` to the Euclidean result and checks the domain first with `--no-verify`. The `verify/div` fix text
+  still names the `/` domain.
+  Tests: [pred body](tests/spec/r6p_5c_pred_body.pruv), [accept](tests/spec/r6p_5c_euclid.pruv), [zero divisor](tests/spec/r6p_5c_zero_divisor.pruv),
+  [i64::MIN / -1](tests/spec/r6p_5c_min_neg_one.pruv), [in a contract](tests/spec/r6p_5c_in_contract.pruv),
+  [reserved name](tests/spec/r6p_5c_reserved.pruv), [u8 operand](tests/spec/r6p_5c_u8.pruv),
+  [wrong ensures](tests/spec/r6p_5c_wrong_ensures.pruv), [runtime](tests/runtime/r6p_5c_euclid.pruv).
 - R-6p-6 **Narrow integers and `[u16]` at the Rust host boundary (P12a).** On the Rust backend a `pub` function (a
   host entry of a single-file or module program, or a `pub` function of a module) may take and return any integer
   type of R-6p-1 and R-6p-5 and take a borrowed `[u16]` (and `[u8]`, as before). Code: the Rust wrapper spells each
@@ -3831,6 +3874,18 @@ variants (R-6u-5).
   as a `[T]` local stay as they are (SD-LANG-1). Tests: [accept](tests/spec/r6t_4a_copy_range_fixed.pruv),
   [str source](tests/spec/r6t_4a_copy_range_fixed_str.pruv), [reject copy_within](tests/spec/r6t_4a_within_fixed.pruv),
   [runtime](tests/runtime/sdlang_4_copy_range_fixed.pruv), must_reject `sdlang_4_*`.
+- R-6t-4c **A `[u8]` / `[u16]` element read into a narrow place (SD-LANG-1 3, 2026-12-01).** A `[u8]` or
+  `[u16]` element read `s[i]` is typed `i64` (R-6t-1). When that bare read (an `Index` of a `[u8]` / `[u16]`
+  variable, nothing around it) is the value of an element store into a `u8` / `u16` fixed array place
+  (`d[i] = s[i]` on `[u8; N]` / `[u16; N]`) or of a `let` declared `u8` / `u16`, the checker rewrites it to the
+  cast `u8(s[i])` / `u16(s[i])` (R-6t-3). The cast range follows from the element facts, so the verified program
+  needs no extra `requires` (the `verify/cast_range` obligation of the cast is discharged by those facts); under `--no-verify` both backends keep the checked cast (`try_from`, panic "cast out
+  of range"). Rust emits `(... as i64) as u8`; LLVM a `trunc`. Unchanged: any other expression (`s[i] + 1`), an
+  `[i64]` source and a `u8` field place stay `type/type_mismatch`; binding a fixed `[u8; N]` result as a `[u8]`
+  local and lending a fixed place as a mutable `[u8]` parameter stay as they are (SD-LANG-2). Tests:
+  [accept](tests/spec/r6t_4c_narrow_elem.pruv), [reject i64 source](tests/spec/r6t_4c_narrow_i64.pruv),
+  [reject expression](tests/spec/r6t_4c_narrow_expr.pruv), [reject ensures](tests/spec/r6t_4c_narrow_ensures.pruv),
+  [runtime](tests/runtime/r6t_4c_narrow_elem.pruv).
 - R-6t-5 **Function length parameters and fixed arrays of string literals.** A function may declare
   `const N: i64` in its generic parameter list, alongside ordinary type parameters. Structs and enums
   cannot declare const parameters. In an array type `[T; N]` or repeat literal `[x; N]`, a length

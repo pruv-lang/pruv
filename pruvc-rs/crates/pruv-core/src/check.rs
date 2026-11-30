@@ -1574,6 +1574,24 @@ fn elem_type(at: &GType) -> GType {
 }
 
 impl Checker {
+    /// R-6t-4c: a `[u8]` / `[u16]` element read is i64-typed; stored into a u8 / u16 place it is
+    /// rewritten to the cast `u8(a[i])` / `u16(a[i])`, whose range the element facts prove.
+    fn narrow_elem_read(value: &mut Expr, want: &GType, scope: &Scope) {
+        let arr = match want.to_key().as_str() { "u8" => "array_u8", "u16" => "array_u16", _ => return };
+        let Expr::Index(ix) = &*value else { return };
+        let Expr::Var(base) = &*ix.array else { return };
+        let Some(v) = scope.get(&base.name) else { return };
+        if v.ty.name != arr || !v.ty.args.is_empty() { return; }
+        let (line, col) = (ix.line, ix.col);
+        let inner = value.clone();
+        *value = Expr::Call(Call {
+            line, col, name: want.to_key(), args: vec![inner],
+            ty: None, targs: None, inst: None, old: None, opaque_c: false,
+        });
+    }
+}
+
+impl Checker {
     /// src_names: explicit mode only, the name of each function as written (Python `Function.src_name`); empty otherwise.
     fn new(prog: &Program, externs: &[String], src_names: &[String]) -> Res<Checker> {
         let mut funcs: HashMap<String, Rc<FuncInfo>> = HashMap::new();
@@ -1584,7 +1602,7 @@ impl Checker {
             if funcs.contains_key(&name) {
                 return Err(terr(f.line, f.col, "dup_fn", format!("function {} defined twice", name), ""));
             }
-            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes")
+            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid")
                 || intwidth::of(src_names.get(fi).map_or(name.as_str(), String::as_str)).is_some()
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
@@ -2566,7 +2584,10 @@ impl Checker {
         if ty.name == "option" || ty.name == "result" {
             if let Some(a) = ty.args.first() {
                 // LB8 R-6g7-1: Result<(), E>
-                if !(ty.name == "result" && *a == unitt()) {
+                if ty.has_string_value() {
+                    // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position
+                    self.check_type(line, col, a)?;
+                } else if !(ty.name == "result" && *a == unitt()) {
                     self.check_arg(line, col, a, None)?;
                 }
             }
@@ -2984,6 +3005,12 @@ impl Checker {
                         && crate::gtype::key_is_nested_collection_field(&f.ty)
                         && (!matches!(f.ty.as_str(), "hashmap<i64,i64>" | "hashmap<string,i64>")
                             || self.collection_records.borrow().contains(d.name()));
+                    if matches!(d, TypeDecl::Enum(_)) && ft.has_string_value() {
+                        // R-6e-29: an enum payload stays rejected
+                        return Err(terr(f.line, f.col, "foreign_owned_type",
+                            format!("field {} cannot have the type {} in an enum payload", f.name, tn(&ft)),
+                            "use a struct field or a String payload"));
+                    }
                     if ft.contains_collection()
                         && !(d.tparams().is_empty() && ((crate::gtype::key_is_owned_field(&f.ty)
                             && !crate::gtype::key_is_nested_collection_field(&f.ty) || nested_field)
@@ -3205,7 +3232,8 @@ impl Checker {
         for d in types {
             if decl_fields(d).iter().any(|(_, fd)| {
                 let t = GType::from_key(&fd.ty);
-                t.is_array() || t == strt() || t.is_collection()
+                // R-6e-29: an Option<String> field owns its String, so the record is not Copy
+                t.is_array() || t == strt() || t.is_collection() || t.has_string_value()
             }) {
                 direct.insert(d.name().to_string());
             }
@@ -4924,6 +4952,7 @@ impl Checker {
                 } else {
                     // R-6g9-3: a static text local is the literal's read-only global
                     self.static_lit = matches!(s.value, Expr::StrLit(_)) && self.static_lets.contains(&s.name);
+                    Self::narrow_elem_read(&mut s.value, &sty, scope);
                     let r = self.expect(&mut s.value, &sty, scope, false, None).map(|_| ());
                     self.static_lit = false;
                     r
@@ -5082,6 +5111,7 @@ impl Checker {
                 self.expect_index(&mut s.index, scope, false)?;
                                 // G2 A5: stored value is bool for a bool array; G3: exactly T for a [T]
                 let want_val = elem_type(&v.ty);
+                Self::narrow_elem_read(&mut s.value, &want_val, scope);
                 self.expect(&mut s.value, &want_val, scope, false, None)?;
                 if Self::is_iteration_binder(&s.value, scope) {
                     self.own(&s.value, scope)?;
@@ -5430,7 +5460,7 @@ impl Checker {
                     format!("{} returns {}: a par branch must return ()", n, tn(&f.ret)),
                     "call a unit Pruv helper and pass results back through whole inout arrays"));
             }
-        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "str_from_utf8", "truncate", "eq_range", "find_byte", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes"].contains(&n.as_str())
+        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "str_from_utf8", "truncate", "eq_range", "find_byte", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes", "div_euclid", "rem_euclid"].contains(&n.as_str())
             || is_bit_builtin(n)
             || is_word_builtin(n)
             || crate::intwidth::of(n).is_some()
@@ -8274,7 +8304,9 @@ impl Checker {
         if view.is_none() {
             self.check_type(e.line, e.col, &x)?;
         }
-        if view.is_none() && !(result && x == unitt()) {
+        // R-6e-29: Some::<String>, Ok::<String, E> and Ok::<Option<String>, E> carry an owned String
+        let string_value = if result { mk_result_with_error(x.clone(), i64t()) } else { mk_option(x.clone()) }.has_string_value();
+        if view.is_none() && !(result && x == unitt()) && !string_value {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)
             self.check_arg(e.line, e.col, &x, None)?;
             self.ext_misuse(e.line, e.col, &x, Some("arg"))?; // G9 A0
@@ -9557,7 +9589,7 @@ impl Checker {
                 }
             }
         }
-        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes")
+        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid")
             || is_bit_builtin(&n)
             || is_word_builtin(&n);
         let is_old = n == "old" && self.uses_inout && !self.funcs.contains_key(&n); // G5 A0: contextual builtin
@@ -9675,6 +9707,17 @@ impl Checker {
             }
             // P2: pure i64 bit operation, allowed in code and contracts
             _ if is_bit_builtin(&n) => {
+                arity(2)?;
+                self.expect(&mut e.args[0], &i64t(), scope, c, None)?;
+                self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
+                return Ok(i64t());
+            }
+            // R-6p-5c (SD-LANG-1): Euclidean division of i64 values, code only, needs divisor != 0 and not i64::MIN / -1
+            "div_euclid" | "rem_euclid" => {
+                if c {
+                    return Err(terr(line, col, "effect_in_contract", format!("{} is not allowed in contracts", n),
+                        "state the property with / and % over non-negative operands"));
+                }
                 arity(2)?;
                 self.expect(&mut e.args[0], &i64t(), scope, c, None)?;
                 self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
@@ -10449,12 +10492,13 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
     if f.params.iter().any(|p| p.mode_pos.is_some() || p.take) {
         return Some("it has an inout or take parameter".into());
     }
-    let ok = [i64t(), boolt(), GType::array(), GType::array_u8(), GType::array_u16(), GType::array_bool()];
+    // R-6p-5b (SD-LANG-1): a `usize` parameter expands like an `i64` one (R-6p-5a compares mix the two in contracts)
+    let ok = [i64t(), boolt(), GType::from_key("usize"), GType::array(), GType::array_u8(), GType::array_u16(), GType::array_bool()];
     if f.params.iter().any(|p| {
         let ty = GType::from_key(&p.ty);
         !ok.contains(&ty) && !x_record(&ty, decls)
     }) {
-        return Some("its parameters are not all i64, bool, arrays of i64, u8 or bool, or structs".into());
+        return Some("its parameters are not all i64, usize, bool, arrays of i64, u8 or bool, or structs".into());
     }
     let ret = GType::from_key(&f.ret);
     if ret != i64t() && ret != boolt() {

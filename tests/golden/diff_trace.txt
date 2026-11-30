@@ -825,7 +825,7 @@ must_reject|tests/must_reject/g6_owned_bad_key.pruv	1 case: obl=0 1	default=c588
 must_reject|tests/must_reject/g6_owned_field.pruv	1 case: obl=0 1	default=ecbbb2192ab3
 must_reject|tests/must_reject/g6_owned_map_str.pruv	1 case: obl=0 1	default=cfdacaa79023
 must_reject|tests/must_reject/g6_owned_nested_vec.pruv	1 case: obl=0 1	default=5f3eefce1800
-must_reject|tests/must_reject/g6_owned_option_string.pruv	1 case: obl=0 1	default=ad79da62e4ea
+must_reject|tests/must_reject/g6_owned_option_string.pruv	1 case: obl=0 1	default=5559702dba0b
 must_reject|tests/must_reject/g6_owned_refinement.pruv	1 case: obl=0 1	default=557e83fb9170
 must_reject|tests/must_reject/g6_owned_type_arg.pruv	1 case: obl=0 1	default=b279564faaae
 must_reject|tests/must_reject/g6_owned_vec_str.pruv	1 case: obl=0 1	default=bdc0b03cd202
@@ -850,7 +850,7 @@ must_reject|tests/must_reject/g6b_map_result.pruv	1 case: obl=0 1	default=befcdf
 must_reject|tests/must_reject/g6b_missing_alloc_caller.pruv	1 case: obl=0 1	default=b95efa5ab869
 must_reject|tests/must_reject/g6b_missing_alloc_decl.pruv	1 case: obl=0 1	default=66c1ec5dc6ff
 must_reject|tests/must_reject/g6b_nominal_string_result.pruv	1 case: obl=0 1	default=873f09ec92e5
-must_reject|tests/must_reject/g6b_option_string_result.pruv	1 case: obl=0 1	default=ad79da62e4ea
+must_reject|tests/must_reject/g6b_option_string_result.pruv	1 case: obl=0 1	default=c77901137b22
 must_reject|tests/must_reject/g6b_owned_with_collection_param.pruv	1 case: obl=0 1	default=6a2a57515913
 must_reject|tests/must_reject/g6b_owned_with_take.pruv	1 case: obl=0 1	default=3cf422c365ff
 must_reject|tests/must_reject/g6b_str_result.pruv	1 case: obl=0 1	default=51aef91a7fe6
@@ -1026,9 +1026,9 @@ must_reject|tests/must_reject/l3_cx_mutual.pruv	1 case: obl=0 1	default=593fbccc
 must_reject|tests/must_reject/l3_cx_nested_effect.pruv	1 case: obl=0 1	default=e9f6b5c55f1c
 must_reject|tests/must_reject/l3_cx_nested_reason.pruv	1 case: obl=0 1	default=fd1c0f0a20e6
 must_reject|tests/must_reject/l3_cx_option_let.pruv	1 case: obl=0 1	default=b39d672b9d02
-must_reject|tests/must_reject/l3_cx_param_option.pruv	1 case: obl=0 1	default=673ae0c8b43f
+must_reject|tests/must_reject/l3_cx_param_option.pruv	1 case: obl=0 1	default=7ce7c570ea0d
 must_reject|tests/must_reject/l3_cx_param_refine.pruv	1 case: obl=0 1	default=bb6510052449
-must_reject|tests/must_reject/l3_cx_param_struct.pruv	1 case: obl=0 1	default=3c635f32d486
+must_reject|tests/must_reject/l3_cx_param_struct.pruv	1 case: obl=0 1	default=ce5c4730ed70
 must_reject|tests/must_reject/l3_cx_refine_let.pruv	1 case: obl=0 1	default=b39d672b9d02
 must_reject|tests/must_reject/l3_cx_requires.pruv	1 case: obl=0 1	default=bb6510052449
 must_reject|tests/must_reject/l3_cx_ret_option.pruv	1 case: obl=0 1	default=a4137fcb46c9
@@ -2532,11 +2532,15 @@ runtime|tests/runtime/r34_eval_order.pruv	1 case: obl=19 1	default=741f7970893b
 runtime|tests/runtime/r6b_4_rt_eq_range_str.pruv	1 case: obl=29 1	default=dcd502eea74e
 runtime|tests/runtime/r6e_25_deque_nested.pruv	1 case: obl=34 1	default=80817c4fc477
 runtime|tests/runtime/r6e_25_deque_window.pruv	1 case: obl=37 1	default=1a57c5b7eca1
+runtime|tests/runtime/r6e_29_string_value.pruv	1 case: obl=2 1	default=faad4bf6a897
 runtime|tests/runtime/r6p19_p12i_across_view.pruv	1 case: obl=0 1	default=1c623a4f290d
 runtime|tests/runtime/r6p19_p12i_empty.pruv	1 case: obl=0 1	default=39be65a3bc58
 runtime|tests/runtime/r6p19_p12i_narrow.pruv	1 case: obl=0 1	default=97acb3206efa
 runtime|tests/runtime/r6p19_p12i_two_views.pruv	1 case: obl=0 1	default=550d4f3c9ddb
 runtime|tests/runtime/r6p19_view.pruv	1 case: obl=0 1	default=c1f7f7a53892
+runtime|tests/runtime/r6p_5b_usize_pred.pruv	1 case: obl=8 1	default=b1d60fc60fa9
+runtime|tests/runtime/r6p_5c_euclid.pruv	1 case: obl=8 1	default=abb14b532491
+runtime|tests/runtime/r6t_4c_narrow_elem.pruv	1 case: obl=16 1	default=a8c8de8c4ec4
 runtime|tests/runtime/refine_array_edges.pruv	1 case: obl=1 1	default=2c2379f8d76c
 runtime|tests/runtime/refine_edges.pruv	1 case: obl=1 1	default=d2fdd45c333a
 runtime|tests/runtime/refine_elem_high.pruv	1 case: obl=1 1	default=2c2379f8d76c
