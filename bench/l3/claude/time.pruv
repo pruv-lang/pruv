@@ -234,6 +234,7 @@ fn from_string(v: str) -> Iso ! alloc
 
 // tail.ts isoOf for the value with tape id `id` of doc (hand iso).
 pub fn iso_of(doc: crate::json::JsonDocument, id: i64) -> Iso ! alloc
+  requires crate::json::doc_strings(doc)
   ensures result.status == 0 || (result.status == -4 && !is_some(result.at))
 {
   let k: i64 = crate::access::kind(doc, id);
@@ -250,6 +251,10 @@ pub fn iso_of(doc: crate::json::JsonDocument, id: i64) -> Iso ! alloc
     let sp: crate::access::Span = crate::access::raw_span(doc, id);
     if sp.status == 0 && sp.end - sp.start == 26 && canonical_at(doc.source, sp.start + 1) {
       return Iso { status: 0, at: Some::<[u8; 24]>(copy24(doc.source, sp.start + 1)) };
+    }
+    match crate::access::plain_str(doc, id) {
+      Some(v) => { return from_string(v); }
+      None => {}
     }
     let t: crate::jstr::Text = crate::access::string_text_owned(doc, id);
     match t {

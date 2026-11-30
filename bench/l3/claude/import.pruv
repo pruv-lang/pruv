@@ -254,7 +254,6 @@ pub fn tail_packet(data: [u8], cut_before: i64) -> [i64] ! alloc
             }
             let t: i64 = crate::entry::title_of(d, inout best);
             if t != 0 && t != 1 { return fail_at(skipped + start, skipped + end, 0); }
-            if len(best.text) > 50331648 { return fail_at(skipped + start, skipped + end, 0); }
           }
           crate::entry::Line::Skip => {}
           crate::entry::Line::Defect(p) => { return fail_at(skipped + start, skipped + end, p); }
@@ -279,6 +278,7 @@ pub fn tail_packet(data: [u8], cut_before: i64) -> [i64] ! alloc
 // isoOf(entry.timestamp): status < 0 is a defect, otherwise at is the stamp, None when the field is missing or
 // unsupported (hand: Option<[u8; 24]>).
 fn stamp_from(doc: crate::json::JsonDocument, tf: i64) -> crate::time::Iso ! alloc
+  requires crate::json::doc_strings(doc)
 {
   if tf == -1 { return crate::time::absent(); }
   if tf < 0 { return crate::time::defect(); }
@@ -501,7 +501,6 @@ fn window_object(d: crate::json::JsonDocument, inout best: crate::entry::RankedT
   let ty: i64 = crate::entry::string_id(d, 0, "type");
   let t: i64 = crate::entry::title_for_type(d, ty, inout best);
   if t != 0 && t != 1 { return false; }
-  if len(best.text) > 50331648 { return false; }
   return consume_entry(d, ty, inout col, inout model);
 }
 

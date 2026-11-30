@@ -307,6 +307,7 @@ fn title_key(doc: crate::json::JsonDocument, i: i64, inout buf: [u8]) -> i64 ! a
   requires crate::json::doc_strings(doc)
   requires utf8_valid_span(buf, 0, len(buf))
   ensures utf8_valid_span(buf, 0, len(buf))
+  ensures len(old(buf)) <= 50331648 ==> len(buf) <= 50331648
 {
   let pv: Option<ref str> = crate::access::plain_str(doc, i);
   match pv {
@@ -337,6 +338,7 @@ pub fn pick_title(doc: crate::json::JsonDocument, id: i64, first: str, second: s
   requires crate::json::doc_strings(doc)
   requires utf8_valid_span(buf, 0, len(buf))
   ensures utf8_valid_span(buf, 0, len(buf))
+  ensures len(old(buf)) <= 50331648 ==> len(buf) <= 50331648
 {
   let a: i64 = title_key(doc, crate::access::field(doc, id, first), inout buf);
   if a != 0 { return a; }
@@ -351,6 +353,7 @@ fn ranked(doc: crate::json::JsonDocument, level: i64, first: str, inout st: Rank
   requires 0 <= st.rank && st.rank <= 3 && utf8_valid_span(st.text, 0, len(st.text))
   ensures 0 <= st.rank && st.rank <= 3 && utf8_valid_span(st.text, 0, len(st.text))
   ensures old(st).rank <= st.rank
+  ensures len(old(st).text) <= 50331648 ==> len(st.text) <= 50331648
 {
   if level < st.rank { return 0; }
   let f: i64 = pick_title(doc, 0, first, "title", inout st.text);
@@ -366,6 +369,7 @@ pub fn title_of(doc: crate::json::JsonDocument, inout st: RankedTitle) -> i64 ! 
   requires 0 <= st.rank && st.rank <= 3 && utf8_valid_span(st.text, 0, len(st.text))
   ensures 0 <= st.rank && st.rank <= 3 && utf8_valid_span(st.text, 0, len(st.text))
   ensures old(st).rank <= st.rank
+  ensures len(old(st).text) <= 50331648 ==> len(st.text) <= 50331648
 {
   return title_for_type(doc, string_id(doc, 0, "type"), inout st);
 }
@@ -376,6 +380,7 @@ pub fn title_for_type(doc: crate::json::JsonDocument, ty: i64, inout st: RankedT
   requires 0 <= st.rank && st.rank <= 3 && utf8_valid_span(st.text, 0, len(st.text))
   ensures 0 <= st.rank && st.rank <= 3 && utf8_valid_span(st.text, 0, len(st.text))
   ensures old(st).rank <= st.rank
+  ensures len(old(st).text) <= 50331648 ==> len(st.text) <= 50331648
 {
   if ty == -1 { return 0; }
   if ty < 0 { return ty; }
