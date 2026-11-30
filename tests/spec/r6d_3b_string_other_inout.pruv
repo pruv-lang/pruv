@@ -1,0 +1,12 @@
+// spec: R-6d-3b reject
+// any inout argument in the call (here of another place) turns the String lend off
+struct Turn { prompt: String, n: i64 }
+fn w(s: str) -> i64 {
+  return 1;
+}
+fn h(inout t: Turn, s: str) -> i64 {
+  return w(s);
+}
+fn g(inout t: Turn, u: Turn) -> i64 {
+  return h(inout t, u.prompt);
+}

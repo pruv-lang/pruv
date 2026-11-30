@@ -1,0 +1,6 @@
+// spec: R-6e-12c reject
+// a HashSet field is not a take field: the struct is neither an owned aggregate nor a plain collection struct
+struct Bag { ids: HashSet<i64>, n: i64 }
+fn fin(take b: Bag) -> i64 {
+  return b.n;
+}

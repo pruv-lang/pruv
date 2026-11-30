@@ -794,9 +794,11 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   `(&v[i].f).as_str()`, the hand `&turn.prompt` deref; LLVM the String's data and length). The callee's `str`
   parameter is the same text value for the prover, so its `requires` is checked and its `ensures` instantiated on
   that value; the element index of a `vec_get` argument keeps its range obligation. A call that has an `inout`
-  argument keeps the old rule (`type/type_mismatch`), so the lent text never aliases a place the call changes; any
+  argument, even of another place, keeps the old rule (`type/type_mismatch`), so the lent text never aliases a place
+  the call changes; any
   other `String` expression (a call result, a moved binding) is rejected as in R-6d-3.
   Tests: [accept](tests/spec/r6d_3b_string_place_pruv_str.pruv), [reject non-place](tests/spec/r6d_3b_string_call_pruv_str.pruv),
+  [reject with an inout of another place](tests/spec/r6d_3b_string_other_inout.pruv),
   [runtime both backends](tests/runtime/sdlang_1_string_str.pruv); also rejected: a wrong claim about the lent text
   ([ensures](tests/must_reject/sdlang_1_contract_wrong.pruv)), an unproved callee requires
   ([requires](tests/must_reject/sdlang_1_requires.pruv)), a [moved binding](tests/must_reject/sdlang_1_moved.pruv),
@@ -1159,16 +1161,26 @@ fn tree_count(t: Tree) -> i64
 - R-6e-12c **`take` of a plain struct holding collections (SD-LANG 5, 2026-11-30).** A parameter `take c: S` is
   accepted when `S` is a non-generic, non-recursive, non-host struct that holds a collection, array or `String`
   somewhere in its fields (an extended struct that is not an R-6e-1 owned aggregate, for example
-  `struct Collector { drafts: VecDeque<D>, begun: usize }`). The ownership rules of R-6e-12 apply unchanged: the
+  `struct Collector { drafts: VecDeque<D>, begun: usize }`) and every field is one of: an owned field (`String`,
+  a declarable `Vec` / `VecDeque`), an `[i64]` / `[u8]` / `[u16]` array, a plain value with no extended part, a
+  `Vec` / `VecDeque` of `i64`, `bool` or an owned aggregate, an owned aggregate, or again such a struct. A struct
+  with any other field (for example `HashSet<i64>`, `[bool]`, `str`) is not a `take` parameter:
+  `type/foreign_move` "take is only for ...". The ownership rules of R-6e-12 apply unchanged: the
   argument is a constructor, a call result or `move x` of an owned local or `take` parameter (anything else,
   including `move` of a borrowed parameter, is `type/foreign_move`), the source is dead afterwards (a later read is
   `type/foreign_move` "use after move"), and the callee owns the value. Rust passes the struct by value
   (`finish__pruv_body(c)`, no clone). LLVM uses the LG9 path: the caller passes a fresh spilled copy and zeroes the
   moved slot, the callee drops the struct at exit unless it moved it on. The proof story is unchanged: a `take`
   parameter is an ordinary immutable value parameter for the verifier, contracts read it as usual, and the move
-  costs zero units. Generic or recursive structs stay rejected (`type/foreign_move` "take is only for ...").
+  costs zero units. Recursive structs and instances of a generic struct that can be declared (for example
+  `G<i64>` with plain fields) stay rejected at the `take` (`type/foreign_move` "take is only for ..."); a generic
+  struct with an array or collection field is already refused at its declaration (`type/field_type`,
+  `type/foreign_owned_type`). Moving a field out of a `take` struct parameter stays `type/foreign_move` ("a field
+  moved out must be reassigned by the next statement").
   Tests: [accept](tests/spec/r6e_12c_take_collection_struct.pruv),
   [reject recursive](tests/spec/r6e_12c_take_recursive_struct.pruv),
+  [reject HashSet field](tests/spec/r6e_12c_take_hashset_struct.pruv),
+  [reject generic](tests/spec/r6e_12c_take_generic_struct.pruv),
   [runtime](tests/runtime/sdlang_5_take_struct.pruv), must_reject `sdlang_5_use_after_take`,
   `sdlang_5_move_borrowed`, `sdlang_5_no_move`.
 - R-6e-13 **Read-only text-keyed map iteration.** The statement
@@ -3118,6 +3130,7 @@ read by the checker, the verifier and both backends.
   `type/type_mismatch`, and arithmetic (`+`, `-`, `*`, ...) on mixed operands stays `type/type_mismatch` in
   contracts too. A `pred` parameter of type `usize` stays `type/pred_signature` (SD-LANG-1).
   Tests: [accept](tests/spec/r6p_5a_usize_i64_contract.pruv), [reject in code](tests/spec/r6p_5a_usize_i64_code.pruv),
+  [reject usize pred parameter](tests/spec/r6p_5a_usize_pred_param.pruv),
   [runtime](tests/runtime/sdlang_6_usize_pred.pruv), must_reject `sdlang_6_wrong_ensures`, `sdlang_6_arith`,
   `sdlang_6_requires`.
 - R-6p-6 **Narrow integers and `[u16]` at the Rust host boundary (P12a).** On the Rust backend a `pub` function (a
@@ -3803,15 +3816,17 @@ variants (R-6u-5).
 
 - R-6t-4a **`copy_range` into a fixed array place (SD-LANG 4, 2026-11-30).** The destination of
   `copy_range(inout d, i, src, j, n)` may be a mutable `[T; N]` place (a `let mut` local, an `inout` parameter or a
-  field of one) with `T` `i64`, `u8` or `u16`; the source is a `[T]` view (a string literal for `u8`) or the same
-  place (a `copy_within` shape). The obligations are those of a `[T]` destination with `len(d) == N`:
+  field of one) with `T` `i64`, `u8` or `u16`; the source is a `[T]` view (for `u8` also a `str` value under
+  R-6g5-1: a literal, a `str` parameter or local) or the same place (a `copy_within` shape). A const-generic
+  `[T; N]` parameter is not covered (`type/type_mismatch`). The obligations are those of a `[T]` destination with `len(d) == N`:
   `i, j, n >= 0`, `i + n <= N`, `j + n <= len(src)`; afterwards `d[p]` is `src[j + p - i]` inside the range and
   unchanged outside, and the length stays `N`. Rust copies into the array slice (`copy_from_slice` /
   `copy_within`); LLVM passes the place address and the constant `N` to the same memcpy / memmove path, with the
-  same runtime checks under `--no-verify`. Unchanged: a `[bool; N]` destination, `copy_within` / `arr_push` /
-  `arr_sort` on a fixed place and a source of another element type stay `type/type_mismatch`; an immutable fixed
-  local stays `type/inout_argument`; lending a fixed place as a mutable `[T]` parameter and binding a fixed result
+  same runtime checks under `--no-verify`. Unchanged: a `[bool; N]` destination, `copy_within` / `arr_push` on a
+  fixed local and a source of another element type stay `type/type_mismatch`; `arr_sort` on a fixed place stays
+  `type/sort_elem`; `copy_within` on a fixed field and an immutable fixed local stay `type/inout_argument`; lending a fixed place as a mutable `[T]` parameter and binding a fixed result
   as a `[T]` local stay as they are (SD-LANG-1). Tests: [accept](tests/spec/r6t_4a_copy_range_fixed.pruv),
+  [str source](tests/spec/r6t_4a_copy_range_fixed_str.pruv), [reject copy_within](tests/spec/r6t_4a_within_fixed.pruv),
   [runtime](tests/runtime/sdlang_4_copy_range_fixed.pruv), must_reject `sdlang_4_*`.
 - R-6t-5 **Function length parameters and fixed arrays of string literals.** A function may declare
   `const N: i64` in its generic parameter list, alongside ordinary type parameters. Structs and enums
