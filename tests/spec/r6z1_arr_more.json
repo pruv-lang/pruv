@@ -1,1 +1,1 @@
-{"gen_contains": ["for (i, x)", "[f64; 3]"], "run": {"backends": ["rust"], "exit": 0, "flags_matrix": [[], ["--no-verify"]], "stdout_lines": ["1"]}}
+{"gen_contains": ["for (i, &x)", "[f64; 3]"], "run": {"backends": ["rust"], "exit": 0, "flags_matrix": [[], ["--no-verify"]], "stdout_lines": ["1"]}}
