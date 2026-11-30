@@ -3215,8 +3215,8 @@ read by the checker, the verifier and both backends.
   `Option<i64>` and `Option<u16>` do not convert (`type/type_mismatch`). Proof story: the verifier models the
   payload as an integer with the `u16` well-formedness fact `0 <= v <= 65535` under `is_some`, so `some_val(x)` in a
   contract and the match binder carry that range. Rust prints `Option<u16>`; LLVM lowers it as the other narrow
-  Option payloads (done, both backends at runtime); a `pub` LLVM host entry with an `Option<u16>` parameter keeps
-  `codegen/small_int_unsupported` (R-6p-9). `HashMap<[u16], i64>` keys are SD-LANG-3.
+  Option payloads (done, both backends at runtime); a `pub` LLVM host entry with an `Option<u16>` parameter or result keeps
+  `codegen/small_int_unsupported` (R-6p-9). A tuple element of type `Option<u16>` works as the other positions. `HashMap<[u16], i64>` keys are SD-LANG-3.
   Tests: [accept](tests/spec/r6p_5d_option_u16.pruv), [Option<u8>](tests/spec/r6p_5d_option_u8.pruv),
   [Vec element](tests/spec/r6p_5d_vec_elem.pruv), [Result<u16, E>](tests/spec/r6p_5d_result_u16.pruv),
   [literal range](tests/spec/r6p_5d_literal_range.pruv), [Option<i64>](tests/spec/r6p_5d_i64_option.pruv),
@@ -3939,7 +3939,9 @@ variants (R-6u-5).
   LLVM passes the fixed storage address and the constant `N` (the non-resizing `ptr, i64` ABI). Rejected, all
   `type/inout_argument`: a parameter in the resize set (`arr_push`, `arr_reserve`, forwarded to such a function),
   a library callee (only program functions are followed), another element type, a non-`mut` local, a
-  field, element or call place. A builtin called directly keeps its own operand rule (`arr_push(inout a, x)` on a
+  field, element or call place written as the argument (a place binding `let q = inout s.buf; f(inout q);` lends
+  through the binding and is accepted; the verifier drops the element facts of `s.buf` as for any inout call).
+  A callee that captures the parameter in a closure is treated as resizing (conservative, `type/inout_argument`). A builtin called directly keeps its own operand rule (`arr_push(inout a, x)` on a
   `[T; N]` is `type/type_mismatch`). Tests: [accept](tests/spec/r6t_4d_fixed_inout.pruv),
   [reject push](tests/spec/r6t_4d_fixed_inout_push.pruv), [reject forwarded](tests/spec/r6t_4d_fixed_inout_fwd.pruv),
   [reject reserve](tests/spec/r6t_4d_fixed_inout_reserve.pruv), [reject element type](tests/spec/r6t_4d_fixed_inout_elem.pruv),

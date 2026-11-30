@@ -1276,7 +1276,7 @@ rule, reject codes, proof story, LLVM status.
 
 | item | row | rule | reject codes | proof story | LLVM |
 |---|---|---|---|---|---|
-| 1 r9 | R-6p-5d | `u16` as a type argument of `Option` (fields, params, results, enum payloads); untyped `Some` / `None` take the expected `u16`; a literal outside 0..65535 is rejected | `type/small_int_unsupported` (`Vec<u16>`, `Result<u16, _>`; stage moved from `parse` to `type`), `type/type_argument` (generic args), `type/int_range` (literal range), `type/type_mismatch` (`i64` option); `Option<u8>` stays `parse/small_int_unsupported` | the payload is 0..65535 under `is_some` (well-formedness fact) | supported, except an `Option<u16>` parameter of a root `pub` host entry (`codegen/small_int_unsupported`, R-6p-9) |
+| 1 r9 | R-6p-5d | `u16` as a type argument of `Option` (fields, params, results, enum payloads); untyped `Some` / `None` take the expected `u16`; a literal outside 0..65535 is rejected | `type/small_int_unsupported` (`Vec<u16>`, `Result<u16, _>`; stage moved from `parse` to `type`), `type/type_argument` (generic args), `type/int_range` (literal range), `type/type_mismatch` (`i64` option); `Option<u8>` stays `parse/small_int_unsupported` | the payload is 0..65535 under `is_some` (well-formedness fact) | supported, except an `Option<u16>` parameter of a root `pub` host entry (`codegen/small_int_unsupported`, R-6p-9; also a result) |
 | 4 r12c / r13 | R-6e-29b | untyped `Some(s)` / `Ok(s)` of a `String` take their type arguments from the expected type (let annotation, parameter, return), like Rust inference; the move of `s` is the R-6e-29 move | `type/foreign_move` (use after the move), `type/type_mismatch` (no expected type) | the same as the typed constructor | `codegen/unsupported_type` + llvm_pending (R-6e-29 family) |
 | 4 r13b | - | `Option<str>` stays `type/type_argument`: Rust needs a lifetime for `Option<&str>` in a result without a borrowed input (E0106), so there is no hand form with the same shape | - | - | - |
 | 6 | R-6e-29c | `some_val` / `ok_val` of an `Option<String>` / `Result<String, E>` in a contract is a borrowed `&str` (was `internal/internal_error`) | `type/type_mismatch` (compared with an integer) | the contract reads the payload, no move | `codegen/unsupported_type` + llvm_pending |
@@ -1295,8 +1295,8 @@ in a contract check.
 - Row 11 part A (probe r11): binding a fixed `[u8; N]` result as a `[u8]` local (`type/fixed_array_operation`):
   needs an owned copy (`.to_vec()` / LLVM copy with an `alloc` effect) with `len(v) == N`, not a view of the temp slot.
 - R-6e-29 family on LLVM (owned `Option<String>` / `Result<String, E>`, R-6e-29b / R-6e-29c rows in llvm_pending).
-- Cheap cases from the SD-LANG-1 audit OPTIONAL list not done: `div_euclid` / `rem_euclid` runtime cases with an
-  `i64::MIN` dividend and the `--no-verify` guard; narrowing runtime cases; `[u8]` into a `u16` place; a field place
+- Cheap cases from the SD-LANG-1 audit OPTIONAL list not done (the `--no-verify` `div_euclid` guard is done,
+  `tests/runtime/r6p_5c_euclid_guard.pruv`): `rem_euclid` runtime cases with an `i64::MIN` dividend; narrowing runtime cases; `[u8]` into a `u16` place; a field place
   `p.d[i]`; spec tests for a `usize` literal argument and `inout` / `take` pred parameters.
 - SD-LANG-2 end audit test gaps: `Some::<u16>` / `None::<u16>` written in Pruv source; `some_val(o)` of an
   `Option<u16>` proving `0..=65535` under `is_some`; untyped `Option<String>` constructors as a struct field
@@ -1304,3 +1304,6 @@ in a contract check.
   for `None` / `Err` payloads; R-6t-4d separate rejects for a non-`mut` local, a fixed field, an element, a call and a
   library callee, and an `ensures` pair (element facts kept vs assumed); rejects for an `Option<u16>` root LLVM host
   parameter and `HashMap<i64, Option<u16>>`; the `Vec<u16>` reject line in `r6p_3_reject.json`.
+  End audit B cases (repros were in /tmp, rewrite as tests): R-6t-4d place binding of a field, aliasing push,
+  mutual recursion, `swap`, closure forwarding, read-only parameter; R-6p-5d `v + 1` at 65535, `u16(n)`, out-of-range
+  pattern literals, a tuple element; R-6e-29c nested `some_val(ok_val(r))`, a field `some_val(w.o)`, `some_val(o)[0]`.
