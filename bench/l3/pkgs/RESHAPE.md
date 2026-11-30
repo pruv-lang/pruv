@@ -1768,7 +1768,7 @@ OpenCode `iso` at `9007199254740992` (Pruv follows policy P4). Both are hand-bas
 Counts: 33 rows; `=` 3, `E` 2, `FIX` 19, `GAP` 8, `NEW-GAP` 0, `HOST` 1.
 
 - FIX `parse_tape` failure -> a2_root:12: zero-fills three words then assigns three times; push the three values as hand `extend` does.
-- FIX `parse`, `string`, `utf8_width` -> lex:10,73 `validate_utf8/ascii_block`, parse:97: checks the whole input first with a negative success mark where hand checks inside string tokens and only the suffix after a syntax error; place the checks as hand does.
+- CLOSED (SHAPE-DIFF-6 WA: parse_object_line: one length cap, one UTF-8 validity check, then scan_document). Was: FIX `parse`, `string`, `utf8_width` -> lex:10,73 `validate_utf8/ascii_block`, parse:97: checks the whole input first with a negative success mark where hand checks inside string tokens and only the suffix after a syntax error; place the checks as hand does.
 - FIX `Parser`, `parse` -> parse:657,591 `scan_document/scan_records`: object branch is never taken on the two roots; split the object branch off on the root-only path.
 - FIX `parse` result, `query` -> parse:657,651, json:100: `Fault` -> `Failed(JsonError)` / `Parsed(JsonDocument)` with borrowed source and moved tape (no copy); build the root result directly.
 - CLOSED (hand aligned in f25550d7, see "json roots hand change" below; marked SHAPE-DIFF-6). Was: FIX `string`, `record` -> parse:97,312: value differs: slot 5 of an unescaped string/key is `1` in Pruv, `0` in hand (`""`: `[4,0,2,1,-1,1]` vs `[4,0,2,1,-1,0]`); the A2 oracle needs `1`, so align the hand string record.
