@@ -1383,6 +1383,17 @@ must_reject|tests/must_reject/p14_reject_signature.pruv	1 case: obl=0 1	--infer=
 must_reject|tests/must_reject/p14_reject_take.pruv	1 case: obl=0 1	--infer=41153ce156eb
 must_reject|tests/must_reject/p14_reject_targs.pruv	1 case: obl=0 1	--infer=a5300ff09efe
 must_reject|tests/must_reject/p14_reject_trans.pruv	1 case: obl=8 1	--infer=f377be79d907
+must_reject|tests/must_reject/p15_enum_index.pruv	1 case: obl=21 1	--infer=507b56487c15
+must_reject|tests/must_reject/p15_iter_binder.pruv	1 case: obl=0 1	--infer=76c21fe721cf
+must_reject|tests/must_reject/p15_iter_chain.pruv	1 case: obl=0 1	--infer=ff7c5256ae0a
+must_reject|tests/must_reject/p15_iter_decreases.pruv	1 case: obl=0 1	--infer=787a3abfd583
+must_reject|tests/must_reject/p15_iter_mutate.pruv	1 case: obl=0 1	--infer=a39f1449fa0f
+must_reject|tests/must_reject/p15_iter_nonslice.pruv	1 case: obl=0 1	--infer=fb3eaa32fe00
+must_reject|tests/must_reject/p15_iter_pair_plain.pruv	1 case: obl=0 1	--infer=67a5f06e8568
+must_reject|tests/must_reject/p15_map_overflow.pruv	1 case: obl=21 1	--infer=2777c7f55841
+must_reject|tests/must_reject/p15_rev_empty.pruv	1 case: obl=24 1	--infer=e774107fc1fd
+must_reject|tests/must_reject/p15_zip_len.pruv	1 case: obl=38 1	--infer=fdc8d8902eec
+must_reject|tests/must_reject/p15_zip_mutate.pruv	1 case: obl=0 1	--infer=34539e1febaa
 must_reject|tests/must_reject/p1_add_overflow.pruv	1 case: obl=1 1	--infer=188377af221c
 must_reject|tests/must_reject/p1_bit_and.pruv	1 case: obl=0 1	--infer=8211483d2318
 must_reject|tests/must_reject/p1_cast_in_contract.pruv	1 case: obl=0 1	--infer=1a9086e48014
@@ -1443,7 +1454,7 @@ must_reject|tests/must_reject/p3_pub_u64.pruv	1 case: obl=0 1	--infer=16b7d2075d
 must_reject|tests/must_reject/p3_sub_i16.pruv	1 case: obl=1 1	--infer=aa1b90b450d6
 must_reject|tests/must_reject/p3_sub_u64.pruv	1 case: obl=1 1	--infer=e0a143dc8f51
 must_reject|tests/must_reject/p3_vec_idx.pruv	1 case: obl=0 1	--infer=7ca9dc1436fa
-must_reject|tests/must_reject/p4_for_adapter.pruv	1 case: obl=0 1	--infer=356c8abac03f
+must_reject|tests/must_reject/p4_for_adapter.pruv	1 case: obl=0 1	--infer=b2ab9ab4ddd3
 must_reject|tests/must_reject/p4_for_bool_range.pruv	1 case: obl=0 1	--infer=89ef45116740
 must_reject|tests/must_reject/p4_for_decreases.pruv	1 case: obl=0 1	--infer=3d249a2c85e0
 must_reject|tests/must_reject/p4_for_inclusive.pruv	1 case: obl=0 1	--infer=158f369e3b7b
@@ -1452,7 +1463,7 @@ must_reject|tests/must_reject/p4_for_move.pruv	1 case: obl=0 1	--infer=62346dc9c
 must_reject|tests/must_reject/p4_for_place_bind.pruv	1 case: obl=0 1	--infer=d24106059373
 must_reject|tests/must_reject/p4_for_store_be.pruv	1 case: obl=0 1	--infer=94350f4b35d6
 must_reject|tests/must_reject/p4_for_u32_below.pruv	1 case: obl=6 1	--infer=d9ba9512a418
-must_reject|tests/must_reject/p4_for_vec_string.pruv	1 case: obl=0 1	--infer=7189c563044d
+must_reject|tests/must_reject/p4_for_vec_string.pruv	1 case: obl=0 1	--infer=9771e4cac430
 must_reject|tests/must_reject/p5_break_semicolon.pruv	1 case: obl=0 1	--infer=a1c9e2d29ca1
 must_reject|tests/must_reject/p5_continue_decreases.pruv	1 case: obl=25 1	--infer=f37ffbaf750e
 must_reject|tests/must_reject/p5_continue_value.pruv	1 case: obl=0 1	--infer=6ed7776bd254
@@ -1470,7 +1481,7 @@ must_reject|tests/must_reject/p6_arity.pruv	1 case: obl=0 1	--infer=0800d47a9816
 must_reject|tests/must_reject/p6_component.pruv	1 case: obl=0 1	--infer=316c03909f43
 must_reject|tests/must_reject/p6_enum_pattern.pruv	1 case: obl=0 1	--infer=f10f2e6de3b7
 must_reject|tests/must_reject/p6_field_range.pruv	1 case: obl=0 1	--infer=8e22901782c9
-must_reject|tests/must_reject/p6_for_owned.pruv	1 case: obl=0 1	--infer=6f1b9b44abd4
+must_reject|tests/must_reject/p6_for_owned.pruv	1 case: obl=0 1	--infer=a86ed57f6454
 must_reject|tests/must_reject/p6_generic.pruv	1 case: obl=0 1	--infer=97876c2919bf
 must_reject|tests/must_reject/p6_index.pruv	1 case: obl=0 1	--infer=8b0174252e19
 must_reject|tests/must_reject/p6_literal_untyped.pruv	1 case: obl=0 1	--infer=4531535ca0dc
@@ -1539,7 +1550,7 @@ must_reject|tests/must_reject/p7_fixed_field_keyword.pruv	1 case: obl=0 1	--infe
 must_reject|tests/must_reject/p7_fixed_field_oob.pruv	1 case: obl=1 1	--infer=41852a3019ee
 must_reject|tests/must_reject/p7_fixed_field_owned.pruv	1 case: obl=0 1	--infer=dc279c95cf77
 must_reject|tests/must_reject/p7_fixed_for_in.pruv	1 case: obl=0 1	--infer=d79063d98561
-must_reject|tests/must_reject/p7_fixed_for_literal.pruv	1 case: obl=0 1	--infer=bbc3cfe9de86
+must_reject|tests/must_reject/p7_fixed_for_literal.pruv	1 case: obl=0 1	--infer=26d8a9029cb5
 must_reject|tests/must_reject/p7_fixed_generic_eq.pruv	1 case: obl=0 1	--infer=8c73cd3dacb3
 must_reject|tests/must_reject/p7_fixed_generic_eq_chain.pruv	1 case: obl=0 1	--infer=93eb91600dd9
 must_reject|tests/must_reject/p7_fixed_generic_eq_cost.pruv	1 case: obl=0 1	--infer=988e567de5f0

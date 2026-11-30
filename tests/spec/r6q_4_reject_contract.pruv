@@ -1,0 +1,9 @@
+// spec: R-6q-4 reject
+// P15: zip stops at the shorter collection; the count is not len(b)
+fn f(a: [i64], b: [i64]) -> i64
+  ensures result == len(b)
+{
+  let mut n: i64 = 0;
+  for (x, y) in a.iter().zip(b.iter()) invariant n == index(x) { n = n + 1; }
+  return n;
+}

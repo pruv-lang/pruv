@@ -4153,22 +4153,43 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let head = w.for_head.as_ref().expect("for head");
         let saved_vars = self.vars.clone();
         let (header, inner, binder_cast) = if head.slice {
-            let (place, _) = crate::check::for_element_read(&w.body);
-            let Stmt::Let(binder) = &w.body[0] else { unreachable!("lowered for element binder") };
-            let place_ty = GType::from_key(expr_ty(place).as_deref().unwrap_or(""));
-            let base = place_ty.view_base().cloned().unwrap_or(place_ty);
-            let stored = if base.name == "vec" {
-                base.args[0].to_key()
-            } else if self.layout(place) != "i64" {
-                // a narrow storage layout (`[i64 | 0..=9]` kept as u8) yields its stored width, like the index read
-                self.layout(place).to_string()
-            } else {
-                array_elem_name(&base.name).unwrap_or("i64").to_string()
+            // P15: one iterated place per element let (`zip` has two); the header is the iterator chain hand Rust
+            // writes, so the element reads carry no index or bound check
+            let mut iters = Vec::new();
+            let mut casts = Vec::new();
+            for k in 0..head.kind.element_lets() {
+                let (place, _) = crate::check::for_element_read_at(&w.body, k);
+                let Stmt::Let(binder) = &w.body[k] else { unreachable!("lowered for element binder") };
+                let place_ty = GType::from_key(expr_ty(place).as_deref().unwrap_or(""));
+                let base = place_ty.view_base().cloned().unwrap_or(place_ty);
+                let stored = if base.name == "vec" {
+                    base.args[0].to_key()
+                } else if self.layout(place) != "i64" {
+                    // a narrow storage layout (`[i64 | 0..=9]` kept as u8) yields its stored width, like the index read
+                    self.layout(place).to_string()
+                } else {
+                    array_elem_name(&base.name).unwrap_or("i64").to_string()
+                };
+                let p = self.e(place)?;
+                self.vars.insert(binder.name.clone(), binder.ty.clone());
+                if stored != binder.ty {
+                    casts.push(format!("let {} = {} as {};", binder.name, binder.name, binder.ty));
+                }
+                iters.push((format!("&{}", binder.name), format!("{}.iter()", p)));
+            }
+            let header = match head.kind {
+                ForKind::Plain => format!("for {} in {} {{", iters[0].0, iters[0].1),
+                ForKind::Rev => format!("for {} in {}.rev() {{", iters[0].0, iters[0].1),
+                ForKind::Enumerate => {
+                    let Stmt::Let(i) = &w.body[1] else { unreachable!("lowered enumerate index") };
+                    self.vars.insert(i.name.clone(), i.ty.clone());
+                    casts.insert(0, format!("let {} = {} as i64;", i.name, i.name));
+                    format!("for ({}, {}) in {}.enumerate() {{", i.name, iters[0].0, iters[0].1)
+                }
+                ForKind::Zip => format!("for ({}, {}) in {}.zip({}) {{", iters[0].0, iters[1].0, iters[0].1, iters[1].1),
             };
-            let p = self.e(place)?;
-            self.vars.insert(binder.name.clone(), binder.ty.clone());
-            let cast = (stored != binder.ty).then(|| format!("let {} = {} as {};", binder.name, binder.name, binder.ty));
-            (format!("for &{} in {}.iter() {{", binder.name, p), &w.body[1..w.body.len() - 1], cast)
+            let cast = (!casts.is_empty()).then(|| casts.join(" "));
+            (header, &w.body[head.kind.binder_lets()..w.body.len() - 1], cast)
         } else {
             let (Stmt::Let(start), Stmt::Let(end)) = (&x.then[0], &x.then[1]) else { unreachable!("lowered for range") };
             let a = self.e(&start.value)?;

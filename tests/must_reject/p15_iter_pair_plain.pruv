@@ -1,0 +1,5 @@
+// P15: a pair binder over `.iter()` without enumerate or zip
+fn f(a: [i64]) -> ()
+{
+  for (i, x) in a.iter() { }
+}

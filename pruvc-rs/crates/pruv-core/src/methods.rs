@@ -159,13 +159,13 @@ impl Resolver<'_> {
                     self.expr(e, scopes)?;
                 }
                 self.expr(&mut w.decreases, scopes)?;
-                if w.for_head.as_ref().is_some_and(|h| h.slice) {
+                if let Some(n) = w.for_head.as_ref().filter(|h| h.slice).map(|h| h.kind.element_lets()) {
                     // P9b-2: the parser binds the element of `for x in v` with the placeholder type `i64` (the
                     // checker sets the real one), so the binder takes the element type of `v[i]` here
                     scopes.push(HashMap::new());
                     for (k, s) in w.body.iter_mut().enumerate() {
                         match s {
-                            Stmt::Let(l) if k == 0 => {
+                            Stmt::Let(l) if k < n => {
                                 self.expr(&mut l.value, scopes)?;
                                 let ty = self.value_type(&l.value, scopes);
                                 scopes.last_mut().unwrap().insert(l.name.clone(), ty);

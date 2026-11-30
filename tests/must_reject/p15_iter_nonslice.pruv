@@ -1,0 +1,5 @@
+// P15: an iterator loop takes a slice or Vec place; an integer is not iterable
+fn f(n: i64) -> ()
+{
+  for x in n.iter() { }
+}

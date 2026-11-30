@@ -1,0 +1,8 @@
+// P15: `.rev()` over an empty collection runs no step, so the body's effect is not guaranteed
+fn f(a: [i64]) -> i64
+  ensures result == 1
+{
+  let mut r: i64 = 0;
+  for x in a.iter().rev() { r = 1; }
+  return r;
+}

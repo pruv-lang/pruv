@@ -1,0 +1,8 @@
+// spec: R-6q-4 reject
+// P15: the zip partner is read-only inside the loop
+fn f(a: [i64], v: Vec<i64>) -> () ! alloc
+{
+  let mut w: Vec<i64> = v;
+  for (x, y) in a.iter().zip(w.iter()) { w = vec_push::<i64>(move w, x); }
+  vec_free::<i64>(move w);
+}

@@ -1,0 +1,5 @@
+// P15: a single binder over `.enumerate()` (it yields pairs)
+fn f(a: [i64]) -> ()
+{
+  for x in a.iter().enumerate() { }
+}
