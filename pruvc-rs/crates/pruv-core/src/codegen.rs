@@ -3447,6 +3447,10 @@ impl<'a> Gen<'a> {
                 if n == "len" {
                     return Ok(format!("({}.len() as i128)", self.carr(arg(a, 0)?)?));
                 }
+                if n == "sorted" {
+                    // P19 (R-6z2-1): a[i] <= a[j] for i <= j, checked on adjacent pairs
+                    return Ok(format!("({}.windows(2).all(|pruv_w| pruv_w[0] <= pruv_w[1]))", self.carr(arg(a, 0)?)?));
+                }
                 if n == "size" {
                     // G9: structural size on the real value, checked i128 additions, one budget unit per node visited
                     let a0 = arg(a, 0)?;
@@ -6432,6 +6436,30 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     let result = self.resize_expr(e, a, None)?;
                     return Ok(self.cost_buffer(result));
                 }
+                if n == "arr_binary_search" {
+                    // P19 (R-6z2-2): std binary_search; the indices come back as i64. A value outside the storage
+                    // layout of a narrowed [i64] cannot be an element: it is the insertion point 0 or len(a).
+                    let a0 = self.arr_ref(arg(a, 0)?)?;
+                    let x0 = self.e(arg(a, 1)?)?;
+                    let declared = expr_ty(arg(a, 0)?).as_deref().and_then(array_elem_name).unwrap_or("i64").to_string();
+                    let layout = if declared == "i64" { self.layout(arg(a, 0)?) } else { declared.as_str() }.to_string();
+                    let mut head = format!("{{ let pruv_a = {a0}; let pruv_x: i64 = {x0}; ");
+                    if !self.verified {
+                        head.push_str(&buffer_elem_check(&declared, "pruv_x"));
+                        head.push_str("if !pruv_a.windows(2).all(|pruv_w| pruv_w[0] <= pruv_w[1]) { panic!(\"pruv: arr_binary_search needs a sorted array\") } ");
+                    }
+                    let search = |x: &str| format!("pruv_a.binary_search(&{x}).map(|pruv_i| pruv_i as i64).map_err(|pruv_i| pruv_i as i64)");
+                    if layout == "i64" {
+                        return Ok(format!("{head}{} }}", search("pruv_x")));
+                    }
+                    if declared != "i64" {
+                        return Ok(format!("{head}{} }}", search(&format!("(pruv_x as {layout})"))));
+                    }
+                    return Ok(format!(
+                        "{head}if pruv_x < ({layout}::MIN as i64) {{ Err(0) }} else if pruv_x > ({layout}::MAX as i64) {{ Err(pruv_a.len() as i64) }} else {{ {} }} }}",
+                        search(&format!("(pruv_x as {layout})"))
+                    ));
+                }
                 if n == "find_byte" {
                     // LB6 MC (R-6g5-3): the first b in a[lo..hi], or hi; source order a, b, lo, hi (codegen.py)
                     let a0 = self.byte_bind("pruv_fa", arg(a, 0)?)?;
@@ -6544,6 +6572,14 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         check.push_str(&buffer_elem_check(declared, "pruv_v"));
                     }
                     return Ok(format!("{{ let pruv_v: {vty} = {value}; {check}{place}.push({elem}) }}"));
+                }
+                if n == "arr_sort" {
+                    // P19 (R-6z2-3): std sort_unstable in place
+                    let Expr::InoutArg(dst) = arg(a, 0)? else {
+                        return Err("codegen: expected an inout sort destination".into());
+                    };
+                    let name = self.e(&dst.expr)?;
+                    return Ok(format!("{name}.sort_unstable()"));
                 }
                 if matches!(n, "copy_range" | "copy_within") {
                     // L-copy-range: dst[i..i+n].copy_from_slice(&src[j..j+n]); i, src, j, n bound once in source order

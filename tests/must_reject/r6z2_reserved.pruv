@@ -1,0 +1,4 @@
+// P19: the search and sort builtin names are reserved
+fn arr_sort(x: i64) -> i64 {
+  return x;
+}

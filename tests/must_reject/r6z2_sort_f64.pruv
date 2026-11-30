@@ -1,0 +1,4 @@
+// P19: arr_sort rejects f64 elements
+fn f(inout v: Vec<f64>) -> () {
+  arr_sort(inout v);
+}

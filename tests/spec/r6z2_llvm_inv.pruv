@@ -1,0 +1,9 @@
+// spec: R-6z2-3 reject
+// P19: sorted in a struct invariant also needs the Rust backend
+struct S { a: [i64], invariant sorted(a) }
+
+fn g() -> i64 ! alloc {
+  let v: [i64] = alloc(0, 0);
+  let s: S = S { a: move v };
+  return len(s.a);
+}

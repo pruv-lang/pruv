@@ -90,6 +90,7 @@ pub(crate) fn contract_only(n: &str) -> Option<(&'static str, CRes)> {
         "ok_val" => Some(("result", CRes::Payload)),
         "err_val" => Some(("result", CRes::ErrorPayload)),
         "size" => Some(("size", CRes::I64)), // G9 A0: structural size of a non-generic nominal value
+        "sorted" => Some(("sorted", CRes::Bool)), // P19 (R-6z2-1): a[i] <= a[j] for all i <= j
         _ => None,
     }
 }
@@ -1396,6 +1397,12 @@ fn inst_of(decl: String, targs: &[GType], m: &Mapping) -> Inst {
     Inst { decl, args: targs.to_vec(), subst, src_args: None }
 }
 
+/// P19 (R-6z2-1..3): the operand of sorted, arr_sort or arr_binary_search is not an integer array.
+fn sort_elem_err(line: i64, col: i64, builtin: &str, t: &GType) -> PruvError {
+    terr(line, col, "sort_elem", format!("{builtin} takes [i64], [u8] or [u16], found {}", tn(t)),
+        "search and sort need integer array elements (f64 has no total order)")
+}
+
 fn is_concrete_int_buffer(ty: &GType) -> bool {
     ty.args.is_empty() && crate::typeinfo::array_elem_name(&ty.name).and_then(intwidth::of).is_some()
 }
@@ -1566,7 +1573,7 @@ impl Checker {
             if funcs.contains_key(&name) {
                 return Err(terr(f.line, f.col, "dup_fn", format!("function {} defined twice", name), ""));
             }
-            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "subview" | "str_into_bytes" | "str_bytes")
+            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes")
                 || intwidth::of(src_names.get(fi).map_or(name.as_str(), String::as_str)).is_some()
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
@@ -5392,7 +5399,7 @@ impl Checker {
                     format!("{} returns {}: a par branch must return ()", n, tn(&f.ret)),
                     "call a unit Pruv helper and pass results back through whole inout arrays"));
             }
-        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "str_from_utf8", "truncate", "eq_range", "find_byte", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "subview", "str_into_bytes", "str_bytes"].contains(&n.as_str())
+        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "str_from_utf8", "truncate", "eq_range", "find_byte", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes"].contains(&n.as_str())
             || is_bit_builtin(n)
             || is_word_builtin(n)
             || crate::intwidth::of(n).is_some()
@@ -8831,8 +8838,10 @@ impl Checker {
         let builtin = e.name.as_str();
         let grow = array_grow_builtin(builtin);
         let append = builtin == "arr_append";
+        // P19 (R-6z2-3): arr_sort(inout a) sorts in place, a statement like copy_within
+        let sort = builtin == "arr_sort";
         // LB6 SX (R-6g5-5): arr_push(inout a, v1, .., vk) appends k values in one step
-        let arity = if within || append { 4 } else if builtin == "arr_push" && (3..=ARR_PUSH_MAX + 1).contains(&e.args.len()) {
+        let arity = if sort { 1 } else if within || append { 4 } else if builtin == "arr_push" && (3..=ARR_PUSH_MAX + 1).contains(&e.args.len()) {
             e.args.len()
         } else if grow { 2 } else { 5 };
         if c {
@@ -8859,6 +8868,7 @@ impl Checker {
                         "inout_argument",
                         format!("the destination array of {builtin} needs the `inout` marker"),
                         if grow { "name a `let mut` local array or an inout parameter" }
+                        else if sort { "write `arr_sort(inout name);` with a `let mut` local array or an inout parameter" }
                         else if within { "write `copy_within(inout name, dst, src, n)` with a `let mut` local array or an inout parameter" }
                         else { "write `copy_range(inout name, i, src, j, n)` with a `let mut` local array or an inout parameter" },
                     ))
@@ -8905,6 +8915,9 @@ impl Checker {
             }
             dty = if path.is_empty() { v.ty } else { self.expr(&mut arg.expr, scope, c)? };
             self.check_inout_view(arg)?;
+            if sort && !is_concrete_int_buffer(&dty) {
+                return Err(sort_elem_err(aline, acol, builtin, &dty));
+            }
             if !(is_concrete_int_buffer(&dty) || grow && !append && dty == GType::array_bool()) {
                 return Err(terr(
                     aline,
@@ -8942,7 +8955,8 @@ impl Checker {
             let got = this.expr(x, scope, c)?;
             Ok(if dty == GType::array_u8() && got == strt() { GType::array_u8() } else { got })
         };
-        if append {
+        if sort {
+        } else if append {
             let src = byte_src(self, &mut e.args[1])?;
             if src != dty && !(dty == GType::array() && src == GType::array_u8()) {
                 return Err(terr(e.args[1].line(), e.args[1].col(), "type_mismatch",
@@ -8956,7 +8970,7 @@ impl Checker {
                 self.expect(&mut e.args[i], &value_ty, scope, c, None)?;
             }
         }
-        if !grow {
+        if !grow && !sort {
             if within {
                 self.expect(&mut e.args[2], &i64t(), scope, c, None)?;
             } else {
@@ -8999,7 +9013,8 @@ impl Checker {
                 col,
                 "inout_context",
                 format!("{builtin} must be a whole expression statement"),
-                if within { "write `copy_within(inout a, dst, src, n);` as a statement" }
+                if sort { "write `arr_sort(inout a);` as a statement" }
+                else if within { "write `copy_within(inout a, dst, src, n);` as a statement" }
                 else { "write `copy_range(inout dst, i, src, j, n);` as a statement" },
             ));
         }
@@ -9456,7 +9471,7 @@ impl Checker {
                 }
             }
         }
-        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "subview" | "str_into_bytes" | "str_bytes")
+        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes")
             || is_bit_builtin(&n)
             || is_word_builtin(&n);
         let is_old = n == "old" && self.uses_inout && !self.funcs.contains_key(&n); // G5 A0: contextual builtin
@@ -9582,7 +9597,20 @@ impl Checker {
             // P2 batch 4: load_be / store_be
             _ if is_word_builtin(&n) => return self.word_call(e, scope, c),
             // L-copy-range: copy_range(inout dst: [T], i, src: [T], j, n), a statement, T an integer element type
-            "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" => return self.array_stmt_call(e, scope, c),
+            "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" => return self.array_stmt_call(e, scope, c),
+            // P19 (R-6z2-2): arr_binary_search(a: [T], x) -> Result<i64, i64>, code only, requires sorted(a)
+            "arr_binary_search" => {
+                if c {
+                    return Err(terr(line, col, "effect_in_contract", "arr_binary_search is not allowed in contracts", ""));
+                }
+                arity(2)?;
+                let at = self.expr(&mut e.args[0], scope, c)?;
+                if !is_concrete_int_buffer(&at) {
+                    return Err(sort_elem_err(e.args[0].line(), e.args[0].col(), "arr_binary_search", &at));
+                }
+                self.expect(&mut e.args[1], &elem_type(&at), scope, c, None)?;
+                return Ok(GType::result());
+            }
             // L3-10: eq_range(a: [T], i, b: [T], j, n) -> bool, code only, T an integer element type
             "eq_range" => {
                 if c {
@@ -9723,11 +9751,17 @@ impl Checker {
                     col,
                     "contract_only",
                     format!("{} is only allowed in contracts", n),
-                    if n == "size" { "size is a contract measure; use len or a counter in code" } else { "use match in code" },
+                    if n == "size" { "size is a contract measure; use len or a counter in code" } else if n == "sorted" { "compare neighbouring elements in a loop in code" } else { "use match in code" },
                 ));
             }
             arity(1)?;
             let t = self.expr(&mut e.args[0], scope, c)?;
+            if n == "sorted" {
+                if !is_concrete_int_buffer(&t) {
+                    return Err(sort_elem_err(e.args[0].line(), e.args[0].col(), "sorted", &t));
+                }
+                return Ok(boolt());
+            }
             if n == "size" {
                 // G9 A0: a non-generic user struct/enum value
                 let generic = self.decls.get(&t.name).map(|d| !d.tparams().is_empty()).unwrap_or(false);

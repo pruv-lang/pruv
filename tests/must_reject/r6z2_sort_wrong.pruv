@@ -1,0 +1,7 @@
+// P19: arr_sort gives a non-decreasing order, not a strict one
+fn g(inout a: [i64]) -> ()
+  requires len(a) >= 2
+{
+  arr_sort(inout a);
+  assert a[0] < a[1];
+}

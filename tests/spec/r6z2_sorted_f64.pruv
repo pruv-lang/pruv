@@ -1,0 +1,7 @@
+// spec: R-6z2-1 reject
+// P19: f64 has no total order, so sorted rejects f64 elements
+fn f(v: Vec<f64>) -> i64
+  requires sorted(v)
+{
+  return 0;
+}
