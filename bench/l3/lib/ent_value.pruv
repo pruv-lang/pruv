@@ -63,7 +63,7 @@ pub fn pool_at(w: [i64], s: i64) -> ref [i64] from(w)
 }
 
 // The byte count of a pool view (hand `nbytes`).
-fn nbytes(pool: [i64]) -> i64
+pub fn nbytes(pool: [i64]) -> i64
   ensures 0 <= result && result <= 1073741823
 {
   return crate::ent_u16::clamp(crate::ent_u16::rd(pool, 1), 1073741823);
@@ -221,12 +221,40 @@ fn decode_into(pool: [i64], off0: i64, n0: i64, inout o: [i64], at: i64) -> i64
   return at + u;
 }
 
-pub fn decode_span(pool: [i64], off: i64, n: i64) -> [i64] ! alloc
+pub fn decode_span(pool: [i64], off0: i64, n0: i64) -> [i64] ! alloc
   ensures len(result) >= 0
 {
-  let mut o: [i64] = alloc(units_in(pool, off, n), 0);
-  let end: i64 = decode_into(pool, off, n, inout o, 0);
+  let off: i64 = crate::ent_u16::clamp(off0, 1073741823);
+  let n: i64 = crate::ent_u16::clamp(n0, crate::ent_u16::clamp(nbytes(pool) - off, 1073741823));
+  let mut k: i64 = 0;
+  let mut o: [i64] = alloc(0, 0);
+  arr_reserve(inout o, units_in(pool, off, n));
+  while k < n
+    invariant 0 <= k && k <= n && len(o) <= k && n <= 1073741823 && 0 <= off && off <= 1073741823
+    decreases n - k
+  {
+    let b: i64 = byte(pool, off + k);
+    let width: i64 = form_width(b);
+    if width > n - k { return o; }
+    let cp: i64 = form_code(pool, off + k, width);
+    if b == 255 {
+    } else if width == 4 {
+      let scalar: i64 = crate::ent_u16::clamp(cp - 65536, 1048575);
+      arr_push(inout o, 55296 + scalar / 1024, 56320 + scalar % 1024);
+    } else {
+      arr_push(inout o, cp);
+    }
+    k = k + width;
+  }
   return o;
+}
+
+pub struct Span { off: i64, size: i64 }
+
+pub fn string_span(w: [i64], p: i64) -> Option<Span>
+{
+  if p < 0 || p >= len(w) || w[p] != 6 { return None::<Span>; }
+  return Some::<Span>(Span { off: crate::ent_u16::rd(w, p + 1), size: crate::ent_u16::rd(w, p + 2) });
 }
 
 pub fn slot_off(w: [i64], p: i64) -> i64
@@ -250,7 +278,10 @@ pub fn str_len(w: [i64], p: i64) -> i64
 pub fn str_units(w: [i64], p: i64) -> [i64] ! alloc
   ensures len(result) >= 0
 {
-  return decode_span(pool_at(w, crate::ent_packet::sec_start(w, 0)), slot_off(w, p), slot_bytes(w, p));
+  match string_span(w, p) {
+    Some(s) => { return decode_span(pool_at(w, crate::ent_packet::sec_start(w, 0)), s.off, s.size); }
+    None => { return crate::ent_u16::empty(); }
+  }
 }
 
 pub fn str_eq_arr(w: [i64], p: i64, lit: [i64]) -> bool ! alloc
@@ -661,7 +692,7 @@ pub fn pkt_size(w: [i64]) -> i64
   if l0 < 2 || l0 > len(w) { return len(w); }
   let rest: i64 = len(w) - l0;
   if rest > 16777216 { return rest; }
-  return rest + logical_pool_words(w);
+  return rest + crate::ent_u16::clamp(crate::ent_u16::rd(w, crate::ent_packet::sec_start(w, 0)), 16777216);
 }
 
 pub fn pool_new() -> [i64] ! alloc
@@ -794,13 +825,7 @@ pub fn pool_head(w: [i64], src: i64, n0: i64, units: i64) -> [i64] ! alloc
 pub fn pool_starts_with(pool: [i64], prefix: [i64]) -> bool
 {
   let n: i64 = nbytes(prefix);
-  if n > nbytes(pool) { return false; }
-  let full: i64 = n / 7;
-  if 2 + full > len(pool) || 2 + full > len(prefix) || !eq_range(pool, 2, prefix, 2, full) { return false; }
-  let rest: i64 = n % 7;
-  if rest == 0 { return true; }
-  let shift: i64 = 8 * (7 - rest);
-  return (crate::ent_u16::rd(pool, 2 + full) >> shift) == (crate::ent_u16::rd(prefix, 2 + full) >> shift);
+  return n <= nbytes(pool) && span_eq(pool, 0, prefix, 0, n);
 }
 
 fn high(c: i64) -> bool { return 55296 <= c && c <= 56319; }
@@ -834,44 +859,51 @@ pub fn slot_len_of(s: [i64]) -> i64
   return crate::ent_u16::clamp(nb, 1073741823);
 }
 
+fn push_byte(inout o: [i64], k: i64, b: i64) -> () ! alloc
+  requires 0 <= k && k <= 2147483647 && 0 <= b && b <= 255 && len(o) <= 2147483649
+  ensures len(o) <= len(old(o)) + 1
+{
+  if 2 + k / 7 >= len(o) { arr_push(inout o, 0); }
+  emit(inout o, 0, k, b);
+}
+
 pub fn encode_pool(s: [i64]) -> [i64] ! alloc
   ensures len(result) >= 0
 {
   let n: i64 = crate::ent_u16::clamp(len(s), 357913941);
-  let nb: i64 = slot_len_of(s);
-  let mut o: [i64] = alloc(pool_capacity(nb), 0);
+  let mut o: [i64] = pool_new();
   let mut i: i64 = 0;
   let mut k: i64 = 0;
   while i < n
-    invariant 0 <= i && i <= n + 1 && n <= 357913941 && 0 <= k && k <= 3 * i
+    invariant 0 <= i && i <= n + 1 && n <= 357913941 && 0 <= k && k <= 3 * i && len(o) <= 2 + k
     decreases n - i
   {
     let c: i64 = crate::ent_u16::clamp(crate::ent_u16::rd(s, i), 65535);
     let width: i64 = unit_width(s, i, n);
-    if width == 1 { emit(inout o, 0, k, crate::ent_u16::clamp(c, 127)); }
+    if width == 1 { push_byte(inout o, k, crate::ent_u16::clamp(c, 127)); }
     if width == 2 {
-      emit(inout o, 0, k, 192 + (c / 64) % 32);
-      emit(inout o, 0, k + 1, 128 + c % 64);
+      push_byte(inout o, k, 192 + (c / 64) % 32);
+      push_byte(inout o, k + 1, 128 + c % 64);
     }
     if width == 3 {
-      emit(inout o, 0, k, 224 + c / 4096);
-      emit(inout o, 0, k + 1, 128 + (c / 64) % 64);
-      emit(inout o, 0, k + 2, 128 + c % 64);
+      push_byte(inout o, k, 224 + c / 4096);
+      push_byte(inout o, k + 1, 128 + (c / 64) % 64);
+      push_byte(inout o, k + 2, 128 + c % 64);
     }
     if width == 4 {
       let d: i64 = crate::ent_u16::clamp(crate::ent_u16::rd(s, i + 1), 65535);
       let cp: i64 = 65536 + crate::ent_u16::clamp(c - 55296, 1023) * 1024 + crate::ent_u16::clamp(d - 56320, 1023);
-      emit(inout o, 0, k, 240 + cp / 262144);
-      emit(inout o, 0, k + 1, 128 + (cp / 4096) % 64);
-      emit(inout o, 0, k + 2, 128 + (cp / 64) % 64);
-      emit(inout o, 0, k + 3, 128 + cp % 64);
+      push_byte(inout o, k, 240 + cp / 262144);
+      push_byte(inout o, k + 1, 128 + (cp / 4096) % 64);
+      push_byte(inout o, k + 2, 128 + (cp / 64) % 64);
+      push_byte(inout o, k + 3, 128 + cp % 64);
       i = i + 1;
     }
     i = i + 1;
     k = k + width;
   }
   crate::ent_u16::wr(inout o, 0, n);
-  crate::ent_u16::wr(inout o, 1, nb);
+  crate::ent_u16::wr(inout o, 1, k);
   return o;
 }
 
@@ -1012,9 +1044,14 @@ pub fn pstr_units(pool: [i64], w: [i64], p: i64) -> [i64] ! alloc
 pub fn pstr_eq_lit(pool: [i64], w: [i64], p: i64, s: str) -> bool
 {
   if tag_at(w, p) != 6 { return false; }
-  let n: i64 = slot_bytes(w, p);
-  if n != len(s) { return false; }
-  let off: i64 = slot_off(w, p);
+  return span_eq_lit(pool, Span { off: slot_off(w, p), size: slot_bytes(w, p) }, s);
+}
+
+pub fn span_eq_lit(pool: [i64], span: Span, s: str) -> bool
+{
+  let n: i64 = span.size;
+  if n != len(s) || n > 1073741823 { return false; }
+  let off: i64 = crate::ent_u16::clamp(span.off, 1073741823);
   let mut i: i64 = 0;
   while i < n
     invariant 0 <= i && i <= n && n == len(s) && n <= 1073741823 && 0 <= off && off <= 1073741823

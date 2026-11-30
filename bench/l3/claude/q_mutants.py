@@ -61,8 +61,8 @@ TOOL_HEAD = 'let k: i64 = len(c.drafts) - 1;\n  match vec_at_mut::<Draft>(inout 
 
 MUTANTS = [
  (1, 'entry.pruv', 'invert the exact-true isMeta filter in user_text',
-  'let meta: i64 = true_of(doc, k[4]);\n  if meta < 0 { return Field::Defect(meta); }\n  if meta == 1 { return Field::Missing; }',
-  'let meta: i64 = true_of(doc, k[4]);\n  if meta < 0 { return Field::Defect(meta); }\n  if meta == 0 { return Field::Missing; }'),
+  'let meta: i64 = is_true(doc, 0, "isMeta");\n  if meta < 0 { return Field::Defect(meta); }\n  if meta == 1 { return Field::Missing; }',
+  'let meta: i64 = is_true(doc, 0, "isMeta");\n  if meta < 0 { return Field::Defect(meta); }\n  if meta == 0 { return Field::Missing; }'),
  (2, 'entry.pruv', 'remove the any-position tool_result veto (a tool_result block is just ignored)',
   'Block::Veto => { return Field::Missing; }', 'Block::Veto => {}'),
  (3, 'import.pruv', 'allow synthetic non-error replies (drop the isApiErrorMessage requirement)',
@@ -103,8 +103,8 @@ MUTANTS = [
   ANSWER_HEAD.replace('if !c.active {', 'if !c.active || vec_get::<Draft>(c.drafts, len(c.drafts) - 1).used >= 32768 {')),
  (19, 'entry.pruv', 'parse_line always returns Skip (an accepted line is dropped)',
   'return Line::Object(document);', 'return Line::Skip;'),
- (20, 'entry.pruv', 'parse_line skips every line longer than `{}` (a plain user line is dropped)',
-  'if n > crate::json::limit_input_bytes() { return Line::Skip; }', 'if n > 2 { return Line::Skip; }'),
+ (20, 'pkgs/parse/parse.pruv', 'parse_line skips every line longer than `{}` (a plain user line is dropped)',
+  'if len(input) > 16777216 { return failure(0, 1); }', 'if len(input) > 2 { return failure(0, 1); }'),
 ]
 
 # Notes only; the real outcome is always measured.
@@ -151,11 +151,12 @@ def copy_sources(work):
         (work / f'{name}.pruv').unlink(missing_ok=True)
 
 
-def write_manifest(work):
+def write_manifest(work, local_parse=False):
     """Write a4_root.pruv.json into work with the package paths made relative to work; return the --manifest flags."""
     man = json.loads((HERE / 'a4_root.pruv.json').read_text(encoding='utf-8'))
     for dep in man.get('dependencies', {}).values():
-        dep['path'] = os.path.relpath((HERE / dep['path']).resolve(), work.resolve())
+        source = (HERE / dep['path']).resolve()
+        dep['path'] = str(Path('pkgs') / source.name) if local_parse else os.path.relpath(source, work.resolve())
     (work / 'a4_root.pruv.json').write_text(json.dumps(man, indent=1) + '\n', encoding='utf-8')
     return ['--manifest', str(work / 'a4_root.pruv.json')]
 
@@ -232,6 +233,11 @@ def main():
         entry = {'id': mid, 'file': fname, 'description': description}
         work = QM / f'm{mid:02d}'
         copy_sources(work)
+        local_parse = fname == 'pkgs/parse/parse.pruv'
+        if local_parse:
+            # Preserve transitive package paths so lines and the root see the same mutated parser.
+            shutil.copytree(HERE.parent / 'pkgs', work / 'pkgs', dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns('work', '*.md'))
         path = work / fname
         text = path.read_text()
         n = text.count(old)
@@ -242,7 +248,7 @@ def main():
             out = work / 'out'
             out.mkdir(exist_ok=True)
             try:
-                c = g2.compile_pruv('rs', str(work / 'a4_root.pruv'), str(out), 'rust', flags + write_manifest(work))
+                c = g2.compile_pruv('rs', str(work / 'a4_root.pruv'), str(out), 'rust', flags + write_manifest(work, local_parse))
                 if c['rc'] != 0:
                     diag = diagnostic(c)
                     note = '' if any(w in diag.lower() for w in PROOF_WORDS) else '[no proof keyword; check it is not a syntax error] '

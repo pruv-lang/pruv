@@ -90,7 +90,8 @@ pub fn iso_bytes(d: crate::json::JsonDocument, id: i64) -> [u8] ! alloc
     let flag: [u8] = alloc(1, 0);
     return flag;
   }
-  return copy(iso.text);
+  let bytes: [u8] = move iso.text;
+  return bytes;
 }
 
 // iso_bytes as str ("" absent, 24 bytes present, "x" defect)

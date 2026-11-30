@@ -25,9 +25,9 @@ fn has_prefix(s: str, lit: str) -> bool
 
 // cleanTitle: empty for an empty string or a raw string starting exactly "New session - " / "Child session - " (tested before trimming);
 // else collapse ECMAScript whitespace, trim, slice to 120 UTF-16 units.
-fn clean_title(t: str) -> str ! alloc
-  requires len(t) <= 50331648
-  ensures len(result) <= 50331648
+pub fn clean_title(t: str) -> str ! alloc
+  requires len(t) <= 2147483647
+  ensures len(result) <= len(t)
 {
   let none: str = "";
   if len(t) == 0 || has_prefix(t, "New session - ") || has_prefix(t, "Child session - ") { return copy(none); }

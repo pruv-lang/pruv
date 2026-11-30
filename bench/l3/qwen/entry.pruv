@@ -183,7 +183,7 @@ fn array_content(doc: crate::json::JsonDocument, c: i64) -> Field ! alloc
     }
     j = next;
   }
-  let whole: str = string_to_str(joined);
+  let whole: str = string_into_str(move joined);
   if crate::text::is_blank(whole) { return Field::Missing; }
   return Field::Value(move whole);
 }
@@ -273,14 +273,14 @@ fn title_key(doc: crate::json::JsonDocument, id: i64, key: str) -> Field ! alloc
     }
     None => {}
   }
-  let f: Field = string_field(doc, id, key);
-  match f {
-    Field::Value(v) => {
+  let t: crate::jstr::Text = crate::access::string_text_owned(doc, n);
+  match t {
+    crate::jstr::Text::Decoded(v) => {
+      if len(v) > 50331648 { return Field::Defect(-4); }
       if crate::text::is_blank(v) { return Field::Missing; }
       return Field::Value(move v);
     }
-    Field::Missing => { return Field::Missing; }
-    Field::Defect(e) => { return Field::Defect(e); }
+    crate::jstr::Text::InternalInvariant(e) => { return Field::Defect(e); }
   }
 }
 

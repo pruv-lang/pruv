@@ -3,22 +3,34 @@
 
 fn bad_pkt(w: [i64], code: i64) -> [i64] ! alloc
 {
-  let mut c: i64 = 0;
-  if code == 2 { c = 1; }
+  let c: i64 = if code == 2 { 1 } else { 0 };
   return crate::ent_packet::boundary(crate::ent_u16::rd(w, 5), crate::ent_u16::rd(w, 2), c);
+}
+
+fn prefix_units(w: [i64], cut0: i64) -> i64
+  ensures 0 <= result && result <= 1073741823
+{
+  let s0: i64 = crate::ent_packet::sec_start(w, 0);
+  let pool: ref [i64] = crate::ent_value::pool_at(w, s0);
+  let nb: i64 = crate::ent_u16::clamp(crate::ent_u16::rd(pool, 1), 1073741823);
+  let cut: i64 = crate::ent_u16::clamp(cut0, nb);
+  if cut == nb { return crate::ent_u16::clamp(crate::ent_u16::rd(w, s0), nb); }
+  return crate::ent_value::units_in(pool, 0, cut);
 }
 
 fn run_item(inout cx: crate::ent_state::Ctx) -> Result<(), crate::ent_state::Halt> ! alloc
 {
-  if cx.op == 2 {
-    crate::ent_dispatch::find_source(inout cx);
-    return Ok::<(), crate::ent_state::Halt>(());
+  match cx.op {
+    2 => {
+      crate::ent_dispatch::find_source(inout cx);
+      return Ok::<(), crate::ent_state::Halt>(());
+    }
+    3 => { return crate::ent_dispatch::list_external(inout cx); }
+    4 => { return crate::ent_dispatch::read_external(inout cx); }
+    7 => { return crate::ent_bound::session_threads(inout cx); }
+    8 => { return crate::ent_bound::excluded_from_bound(inout cx); }
+    _ => { return crate::ent_state::stop_fail(inout cx); }
   }
-  if cx.op == 3 { return crate::ent_dispatch::list_external(inout cx); }
-  if cx.op == 4 { return crate::ent_dispatch::read_external(inout cx); }
-  if cx.op == 7 { return crate::ent_bound::session_threads(inout cx); }
-  if cx.op == 8 { return crate::ent_bound::excluded_from_bound(inout cx); }
-  return crate::ent_state::stop_fail(inout cx);
 }
 
 pub fn entry_begin(input: [i64]) -> [i64] ! alloc
@@ -32,9 +44,12 @@ pub fn entry_begin_with_env(input: [i64], ec: i64) -> [i64] ! alloc
   let op: i64 = crate::ent_u16::rd(input, 5);
   let id: i64 = crate::ent_u16::rd(input, 2);
   if crate::ent_u16::rd(input, 1) != 0 || crate::ent_u16::rd(input, 3) != 0 || op == 9 { return bad_pkt(input, 1); }
-  if op == 1 { return crate::ent_sources::import_begin(input); }
-  if op == 5 { return crate::ent_accounts::account_home_begin(input); }
-  if op == 6 { return crate::ent_canon::codex_folder_begin(input); }
+  match op {
+    1 => { return crate::ent_sources::import_begin(input); }
+    5 => { return crate::ent_accounts::account_home_begin(input); }
+    6 => { return crate::ent_canon::codex_folder_begin(input); }
+    _ => {}
+  }
   let hi: i64 = crate::ent_packet::input_check(input);
   if hi < 0 { return bad_pkt(input, 1); }
   // TM: a take parameter needs a named local (`move x`); the hand passes the call results directly.
@@ -62,9 +77,12 @@ pub fn entry_step_at(prev: [i64], completion: [i64], wire: bool) -> [i64] ! allo
   if crate::ent_u16::rd(prev, 1) != 1 || crate::ent_u16::rd(completion, 1) != 2 { return bad_pkt(prev, 1); }
   if crate::ent_u16::rd(completion, 2) != id || crate::ent_u16::rd(completion, 3) != seq || crate::ent_u16::rd(completion, 5) != op ||
      seq >= 9007199254740992 { return bad_pkt(prev, 1); }
-  if op == 1 { return crate::ent_sources::import_step(prev, completion); }
-  if op == 6 { return crate::ent_canon::codex_folder_step(prev, completion); }
-  if op == 2 || op == 5 || op == 7 || op == 9 { return bad_pkt(prev, 1); }
+  match op {
+    1 => { return crate::ent_sources::import_step(prev, completion); }
+    6 => { return crate::ent_canon::codex_folder_step(prev, completion); }
+    2 | 5 | 7 | 9 => { return bad_pkt(prev, 1); }
+    _ => {}
+  }
   let s2: i64 = crate::ent_u16::clamp(crate::ent_packet::sec_start(prev, 2), 33554432);
   let s3: i64 = crate::ent_u16::clamp(s2 + crate::ent_u16::clamp(crate::ent_packet::sec_len(prev, 2), 16777216), len(prev));
   let st: ref [i64] = subview(prev, crate::ent_u16::clamp(s2, s3), s3);
@@ -86,7 +104,7 @@ pub fn entry_step_at(prev: [i64], completion: [i64], wire: bool) -> [i64] ! allo
 // The caller keeps input after the call and passes it to index_step (the await does not copy it).
 pub fn index_begin(inout progress: [i64], input: [i64]) -> [i64] ! alloc
 {
-  crate::ent_u16::wr(inout progress, 0, 0);
+  if len(progress) > 0 { progress[0] = 0; }
   let ec: i64 = crate::ent_packet::env_check_wire(input);
   if ec != 0 { return bad_pkt(input, ec); }
   if crate::ent_u16::rd(input, 1) != 0 || crate::ent_u16::rd(input, 3) != 0 || crate::ent_u16::rd(input, 5) != 9 {
@@ -158,14 +176,8 @@ fn index_begin_checked(inout progress: [i64], blob: [i64], raw: i64) -> [i64] ! 
     }
     strings = crate::ent_value::pool_finish(compact, 0);
   } else { strings = copy(crate::ent_value::blob_pool(blob)); }
-  let mut st: [i64] = alloc(14, 0);
-  st[0] = crate::ent_state::magic();
-  st[1] = 9;
-  st[2] = 8;
-  st[3] = nt;
-  st[4] = base + pl - crate::ent_packet::sec_len(blob, 0);
-  st[12] = pl;
-  st[13] = raw;
+  let st: [i64; 14] = [1162761298, 9, 8, nt, base + pl - crate::ent_packet::sec_len(blob, 0),
+                       0, 0, 0, 0, 0, 0, 0, pl, raw];
   let empty: [i64] = crate::ent_u16::empty();
   return crate::ent_packet::mk_packet(1, id, 1, 9, strings, crate::ent_bound::index_request(nt), st, empty, tab, 1);
 }
@@ -214,7 +226,7 @@ fn index_step_on(inout progress: [i64], blob: [i64], emitted: [i64], st: i64, nt
      crate::ent_u16::rd(completion, 3) != 1 || crate::ent_u16::rd(completion, 5) != 9 { return bad_pkt(emitted, 1); }
   let hi0: i64 = crate::ent_packet::comp_check(completion, 8, nt);
   if hi0 < 0 { return bad_pkt(emitted, 1); }
-  let hi: i64 = crate::ent_value::prefix_pool_units(completion, crate::ent_packet::sec_start(completion, 0), hi0);
+  let hi: i64 = prefix_units(completion, hi0);
   let l: i64 = crate::ent_u16::clamp(crate::ent_value::pkt_size(completion), 16777216);
   if l - crate::ent_value::logical_pool_words(completion) + hi + 3 > 16777216 { return bad_pkt(emitted, 2); }
   let done: [i64] = crate::ent_bound::index_complete(blob, 0, id, 1, completion, progress);

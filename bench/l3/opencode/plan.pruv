@@ -72,7 +72,7 @@ fn status_code(doc: crate::json::JsonDocument, todo: i64) -> i64 ! alloc
 // fit: todos is the tape id of the todos array. Object entries with a string content; ECMAScript trim, blanks dropped (internal whitespace
 // preserved), 200-UTF-16-unit scalar-safe prefix, status only pending/in_progress/completed. ALL surviving entries are counted, the first 30
 // stored, more = count - 30 when positive. Nothing surviving = no plan (present 0).
-pub fn fit(doc: crate::json::JsonDocument, todos: i64, at: [u8]) -> PlanValue ! alloc
+pub fn fit(doc: crate::json::JsonDocument, todos: i64, take at: [u8]) -> PlanValue ! alloc
   requires len(at) <= 50331648
   ensures 0 <= result.status && result.status <= 2 && (result.present == 0 || result.present == 1)
   ensures len(result.items) <= 90 && len(result.items) % 3 == 0 && len(result.text) <= 24000 && len(result.at) <= 50331648 && 0 <= result.more
@@ -111,7 +111,7 @@ pub fn fit(doc: crate::json::JsonDocument, todos: i64, at: [u8]) -> PlanValue ! 
   if len(items) == 0 { return empty_value(0); }
   let mut more: i64 = 0;
   if cnt > 30 { more = cnt - 30; }
-  return PlanValue { status: 0, present: 1, at: copy(at), items: move items, text: move pb, more: more };
+  return PlanValue { status: 0, present: 1, at: move at, items: move items, text: move pb, more: more };
 }
 
 // The todos array id of a candidate part (object, type "tool", tool "todowrite", object state whose status is not exactly "error",
@@ -222,13 +222,13 @@ pub fn select(doc: crate::json::JsonDocument, arr: i64, input_kind: i64) -> Plan
       let a: i64 = crate::access::field(doc, m, "at");
       if crate::access::kind(doc, a) == 4 {
         let s: str = crate::util::str_at(doc, a);
-        at = crate::util::to_bytes(s);
+        at = str_into_bytes(move s);
       }
     } else {
       at = export_at(doc, info);
       if len(at) == 1 { return empty_value(2); }
     }
-    return fit(doc, td, at);  // MUT:M15 => let fv: PlanValue = fit(doc, td, at); if fv.present == 1 || fv.status != 0 { return fv; }
+    return fit(doc, td, move at);  // MUT:M15 => let fv: PlanValue = fit(doc, td, move at); if fv.present == 1 || fv.status != 0 { return fv; }
   }
   return empty_value(0);
 }

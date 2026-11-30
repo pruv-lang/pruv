@@ -179,15 +179,7 @@ fn copy24(b: [u8], p: i64) -> [u8; 24]
   ensures forall k in 0..24: i64(result[k]) == b[p + k]
 {
   let mut o: [u8; 24] = [u8(0); 24];
-  let mut i: i64 = 0;
-  while i < 24
-    invariant 0 <= i && i <= 24
-    invariant forall k in 0..i: i64(o[k]) == b[p + k]
-    decreases 24 - i
-  {
-    o[i] = u8(b[p + i]);
-    i = i + 1;
-  }
+  copy_range(inout o, 0, b, p, 24);
   return o;
 }
 

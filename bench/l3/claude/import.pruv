@@ -174,9 +174,8 @@ pub fn read_head(data: [u8], cut_after: bool) -> [i64] ! alloc
         let line: crate::entry::Line = crate::entry::parse_line(data, start, end);
         match line {
           crate::entry::Line::Object(d) => {
-            let k: [i64; 13] = crate::entry::root_keys(d);
             if !has_cwd {
-              let f: crate::entry::Field = crate::entry::string_field_of(d, k[7]);
+              let f: crate::entry::Field = crate::entry::string_field(d, 0, "cwd");
               match f {
                 crate::entry::Field::Value(v) => { cwd = move v; has_cwd = true; }
                 crate::entry::Field::Missing => {}
@@ -184,7 +183,7 @@ pub fn read_head(data: [u8], cut_after: bool) -> [i64] ! alloc
               }
             }
             if !has_ep {
-              let g: crate::entry::Field = crate::entry::string_field_of(d, k[8]);
+              let g: crate::entry::Field = crate::entry::string_field(d, 0, "entrypoint");
               match g {
                 crate::entry::Field::Value(v) => { ep = move v; has_ep = true; }
                 crate::entry::Field::Missing => {}
@@ -192,7 +191,7 @@ pub fn read_head(data: [u8], cut_after: bool) -> [i64] ! alloc
               }
             }
             if !has_title {
-              let h: crate::entry::Field = crate::entry::human_text_of(d, k);
+              let h: crate::entry::Field = crate::entry::human_text(d);
               match h {
                 crate::entry::Field::Value(t) => {
                   if len(t) > 50331648 { return fail_at(start, end, 0); }
@@ -243,8 +242,7 @@ pub fn tail_info(data: [u8], cut_before: bool) -> [i64] ! alloc
         let line: crate::entry::Line = crate::entry::parse_line(rest, start, end);
         match line {
           crate::entry::Line::Object(d) => {
-            let k: [i64; 13] = crate::entry::root_keys(d);
-            let tf: i64 = k[1];
+            let tf: i64 = crate::access::field(d, 0, "timestamp");
             if tf < -1 { return fail_at(skipped + start, skipped + end, 0); }
             if tf >= 0 {
               let iso: crate::time::Iso = crate::time::iso_of(d, tf);
@@ -254,7 +252,7 @@ pub fn tail_info(data: [u8], cut_before: bool) -> [i64] ! alloc
                 None => {}
               }
             }
-            let t: i64 = crate::entry::title_for_type(d, crate::entry::string_of(d, k[0]), k, inout best);
+            let t: i64 = crate::entry::title_of(d, inout best);
             if t != 0 && t != 1 { return fail_at(skipped + start, skipped + end, 0); }
             if len(best.text) > 50331648 { return fail_at(skipped + start, skipped + end, 0); }
           }
@@ -351,9 +349,8 @@ fn answer_blocks(doc: crate::json::JsonDocument, c: i64, at: Option<[u8; 24]>, i
 //      is never reported; the last nonempty nonsynthetic string model wins even without content or draft;
 //      string content calls answer once (also for ""), array content goes block by block (answer_blocks).
 // The timestamp is read only where the hand reads it: at begin, and once before string or array content.
-// The root keys come from one walk (`entry::root_keys`, 4.4s); each slot is read in the branch that reads it (hand `get`). Collector state: at most one begin per
-// call, so begun grows by at most 1.
-fn consume_entry(doc: crate::json::JsonDocument, ty: i64, k: [i64; 13], inout col: crate::turns::Collector, inout model: [u8]) -> bool ! alloc
+// Collector state: at most one begin per call, so begun grows by at most 1.
+fn consume_entry(doc: crate::json::JsonDocument, ty: i64, inout col: crate::turns::Collector, inout model: [u8]) -> bool ! alloc
   requires crate::turns::ok(col) && col.begun < 1000000000000
   requires crate::json::doc_strings(doc)
   ensures crate::turns::ok(col)
@@ -365,17 +362,17 @@ fn consume_entry(doc: crate::json::JsonDocument, ty: i64, k: [i64; 13], inout co
   let user: i64 = crate::access::string_is(doc, ty, "user");
   if user < 0 { return false; }
   if user == 1 {
-    let sn: i64 = crate::entry::user_string_node(doc, k);
+    let sn: i64 = crate::entry::user_string_node(doc);
     if sn >= 0 {
       assert crate::json::doc_strings(doc);
       assert crate::turns::ok(col);
-      return human_string(doc, k, sn, inout col);
+      return human_string(doc, sn, inout col);
     }
-    let h: crate::entry::Field = crate::entry::user_text(doc, k);
+    let h: crate::entry::Field = crate::entry::user_text(doc);
     match h {
       crate::entry::Field::Value(p) => {
         if len(p) > 50331648 { return false; }
-        let created: crate::time::Iso = stamp_from(doc, k[1]);
+        let created: crate::time::Iso = stamp_from(doc, crate::access::field(doc, 0, "timestamp"));
         if created.status < 0 { return false; }
         crate::turns::begin(inout col, p, created.at);
         return true;
@@ -388,10 +385,10 @@ fn consume_entry(doc: crate::json::JsonDocument, ty: i64, k: [i64; 13], inout co
   let asst: i64 = crate::access::string_is(doc, ty, "assistant");
   if asst < 0 { return false; }
   if asst == 0 { return true; }
-  let side: i64 = crate::entry::true_of(doc, k[2]);
+  let side: i64 = crate::entry::is_true(doc, 0, "isSidechain");
   if side < 0 { return false; }
   if side == 1 { return true; }
-  let msg: i64 = crate::entry::object_of(doc, k[3]);
+  let msg: i64 = crate::entry::object_field(doc, 0, "message");
   if msg == -1 { return true; }
   if msg < 0 { return false; }
   let model_id: i64 = crate::entry::string_of(doc, crate::access::field(doc, msg, "model"));
@@ -400,7 +397,7 @@ fn consume_entry(doc: crate::json::JsonDocument, ty: i64, k: [i64; 13], inout co
     let synthetic: i64 = crate::access::string_is(doc, model_id, "<synthetic>");
     if synthetic < 0 { return false; }
     if synthetic == 1 {
-      let api: i64 = crate::entry::true_of(doc, k[5]);
+      let api: i64 = crate::entry::is_true(doc, 0, "isApiErrorMessage");
       if api < 0 { return false; }
       if api != 1 { return true; }
     } else {
@@ -421,7 +418,7 @@ fn consume_entry(doc: crate::json::JsonDocument, ty: i64, k: [i64; 13], inout co
   let kc: i64 = crate::access::kind(doc, c);
   if kc < 0 { return false; }
   if kc != 4 && kc != 5 { return true; }
-  let completed: crate::time::Iso = stamp_from(doc, k[1]);
+  let completed: crate::time::Iso = stamp_from(doc, crate::access::field(doc, 0, "timestamp"));
   if completed.status < 0 { return false; }
   if kc == 5 {
     return answer_blocks(doc, c, completed.at, inout col) == 0;
@@ -435,7 +432,7 @@ fn consume_entry(doc: crate::json::JsonDocument, ty: i64, k: [i64; 13], inout co
 // turns::begin; an escaped one takes the owned path (entry::string_content), as before. Same results and defect
 // order as user_text: content defects, then the length check, then the timestamp. Split out of consume_entry
 // like answer_string (solver limits).
-fn human_string(doc: crate::json::JsonDocument, k: [i64; 13], c: i64, inout col: crate::turns::Collector) -> bool ! alloc
+fn human_string(doc: crate::json::JsonDocument, c: i64, inout col: crate::turns::Collector) -> bool ! alloc
   requires crate::json::doc_strings(doc)
   requires crate::turns::ok(col) && col.begun < 1000000000000
   ensures crate::turns::ok(col)
@@ -444,20 +441,20 @@ fn human_string(doc: crate::json::JsonDocument, k: [i64; 13], c: i64, inout col:
   let pv: Option<ref str> = crate::access::plain_str(doc, c);
   match pv {
     Some(v) => {
-      let h: i64 = crate::entry::is_human_text(doc, k[6], v);
+      let h: i64 = crate::entry::is_human_text(doc, v);
       if h < 0 { return false; }
       if h == 0 { return true; }
-      let created: crate::time::Iso = stamp_from(doc, k[1]);
+      let created: crate::time::Iso = stamp_from(doc, crate::access::field(doc, 0, "timestamp"));
       if created.status < 0 { return false; }
       crate::turns::begin(inout col, v, created.at);
       return true;
     }
     None => {
-      let f: crate::entry::Field = crate::entry::string_content(doc, k[6], c);
+      let f: crate::entry::Field = crate::entry::string_content(doc, c);
       match f {
         crate::entry::Field::Value(p) => {
           if len(p) > 50331648 { return false; }
-          let created: crate::time::Iso = stamp_from(doc, k[1]);
+          let created: crate::time::Iso = stamp_from(doc, crate::access::field(doc, 0, "timestamp"));
           if created.status < 0 { return false; }
           crate::turns::begin(inout col, p, created.at);
           return true;
@@ -510,12 +507,11 @@ fn window_object(d: crate::json::JsonDocument, inout best: crate::entry::RankedT
   ensures crate::turns::ok(col)
   ensures old(col).begun <= col.begun && col.begun <= old(col).begun + 1
 {
-  let k: [i64; 13] = crate::entry::root_keys(d);
-  let ty: i64 = crate::entry::string_of(d, k[0]);
-  let t: i64 = crate::entry::title_for_type(d, ty, k, inout best);
+  let ty: i64 = crate::entry::string_id(d, 0, "type");
+  let t: i64 = crate::entry::title_for_type(d, ty, inout best);
   if t != 0 && t != 1 { return false; }
   if len(best.text) > 50331648 { return false; }
-  return consume_entry(d, ty, k, inout col, inout model);
+  return consume_entry(d, ty, inout col, inout model);
 }
 
 // One window line: parse, then window_object on an object (4.4s: split out of read_window, where the solver gave
