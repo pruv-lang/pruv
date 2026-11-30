@@ -460,7 +460,12 @@ impl ForeignGen {
                 if self.ens {
                     body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string()); // one visited element (G6_SPEC 12.3)
                 }
-                body.extend(self.ens_line("v.get(pruv_k).copied() == Some(pruv_r)", "result == v[i]"));
+                if owned_payload {
+                    // R-6z1-6: an f64 payload (NaN != NaN) is checked for presence only.
+                    body.extend(self.ens_line("v.get(pruv_k).is_some()", "result == v[i]"));
+                } else {
+                    body.extend(self.ens_line("v.get(pruv_k).copied() == Some(pruv_r)", "result == v[i]"));
+                }
                 body.push("pruv_r".to_string());
                 Ok(self.fn_text(name, &format!("v: &{}, i: i64", v), Some(t.as_str()), &body))
             }
@@ -483,7 +488,11 @@ impl ForeignGen {
                     body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string()); // one visited element (G6_SPEC 12.3)
                 }
                 body.extend(self.ens_line(
-                    &format!("m.contains_key({key}) == pruv_r.is_some() && m.get({key}).copied() == pruv_r"),
+                    &if owned_payload {
+                        format!("m.contains_key({key}) == pruv_r.is_some()")
+                    } else {
+                        format!("m.contains_key({key}) == pruv_r.is_some() && m.get({key}).copied() == pruv_r")
+                    },
                     "result == map_lookup(m, k)",
                 ));
                 body.push("pruv_r".to_string());

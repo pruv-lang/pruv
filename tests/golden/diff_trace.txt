@@ -1811,6 +1811,7 @@ must_reject|tests/must_reject/r6z1_clamp_nan.pruv	1 case: obl=1 1	default=afa1b8
 must_reject|tests/must_reject/r6z1_eq_code.pruv	1 case: obl=0 1	default=8d46af7b38a3
 must_reject|tests/must_reject/r6z1_key.pruv	1 case: obl=0 1	default=75c6f41dbca4
 must_reject|tests/must_reject/r6z1_key_nested.pruv	1 case: obl=0 1	default=3e08a9995c8b
+must_reject|tests/must_reject/r6z1_key_option.pruv	1 case: obl=0 1	default=91e64746c63e
 must_reject|tests/must_reject/r6z1_literal_inf.pruv	1 case: obl=0 1	default=1c44f506b1e7
 must_reject|tests/must_reject/r6z1_min_zero.pruv	1 case: obl=1 1	default=b747ebdac5c1
 must_reject|tests/must_reject/r6z1_mix.pruv	1 case: obl=0 1	default=e919a883d903

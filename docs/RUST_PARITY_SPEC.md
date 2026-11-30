@@ -77,7 +77,7 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P17-2 | Text, remaining forms | width-specific parse (`Option<u8>` etc., after P11), parse from `[u8]`, radix 16 parse and format, a `[u8]` buffer writer, digit values in the format proof; port of opencode `format_iso`/`format_ext` (SD2-5) in bench | P17, P11 | medium |
 | P18a | f64 (exact FP) | FP64 sort (RNE, NaN kept), literals, IEEE compare, classify (`is_nan`/`is_finite`), selection (if, clamp, `min`/`max` encoded as ite), arithmetic with constant coefficients, explicit casts with range obligations (`i64(f)`: finite and in [-2^63, 2^63), truncate toward zero); no overflow obligation on f64 arithmetic; NaN payload and sign bit unobservable (no `to_bits`/`copysign`/`is_sign_negative`); Rust/LLVM codegen with no fast-math and no FMA contraction; f64 parse/format. Done (2026-11-30, Rust backend, single file, SPEC 6z1 R-6z1-1..5, design section 15): `f64` locals, parameters and results of untrusted fns, literals, IEEE compare, `f64_is_nan`/`f64_is_finite`/`f64_is_infinite`, `f64_min`/`f64_max`/`f64_clamp`, `f64_abs`/`f64_fract`, constant-coefficient arithmetic, `f64(i)` and `i64(f)` with the range obligation; a contract whose proof exhausts the 20M budget on two-variable f64 arithmetic fails with `verify/verify_unknown` and the P18b hint. Remaining: P18a-1, P18a-2 | V, P27, ABI | high |
 | P18a-1 | f64 on LLVM | `double` lowering with plain IEEE ops, `fcmp`, `select`, `fptosi`/`sitofp` (15.7); today `codegen/unsupported_type` | llvm_pending | medium |
-| P18a-2 | f64, remaining forms | done (R-6z1-4 round trip, R-6z1-6..8, section 16): f64 in fields, enums, `Option`, tuples, `Vec`, `Box`, type arguments; `==` on a type holding f64 is `type/eq_type`, f64 keys `type/f64_key`; f64 in trusted, foreign and host-entry signatures and host records; `str_parse_f64`, `string_push_f64`; `i64(f64(m)) == m` for an i64 variable or literal with `\|m\| <= 2^53`; Pruv form of req `turns_of` tools decision (G6, 16.6). Rust back end only. Left as P18a-3: see 16.8 | P18a, P12, P17 | medium |
+| P18a-2 | f64, remaining forms | done (R-6z1-4 round trip, R-6z1-6..8, section 16): f64 in fields, enums, `Option`, tuples, `Vec`, user generic types, type arguments; `==` on a type holding f64 is `type/eq_type`, f64 keys `type/f64_key`; f64 in trusted, foreign and host-entry signatures and host records; `str_parse_f64`, `string_push_f64`; `i64(f64(m)) == m` for an i64 variable or literal with `\|m\| <= 2^53`; Pruv form of req `turns_of` tools decision (G6, 16.6). Rust back end only. Left as P18a-3: see 16.8 | P18a, P12, P17 | medium |
 | P18b | f64 range contracts | contracts over variable-by-variable arithmetic (lerp, midpoint, `a<=b => a+c<=b+c`) and mixed Int/FP invariants (sums, round trips); needs a redesign: sound interval facts from rounding monotonicity generated before the query; spike shows plain FP queries exceed rlimit 20M and 60s | P18a | high |
 | P19 | Search and sort | `lower_bound`/`binary_search` with a sorted precondition; sort proven sorted and a permutation (one algorithm and type first, then `Ord` generic) | G8, std | high |
 
@@ -825,18 +825,24 @@ SPEC R-6z1-4 (round trip), R-6z1-6, R-6z1-7, R-6z1-8. Rust back end only; every 
 
 ### 16.1 Compound positions
 
-- Type rule: `f64` is a struct or enum field, an `Option`/`Result` payload, a tuple component, a `Vec` element, a
-  `Box` payload and a type argument (generic specialization code `d`). Arrays `[f64]`/`[f64; N]` keep the earlier
+- Type rule: `f64` is a struct or enum field, an `Option`/`Result` payload, a tuple component, a `Vec` element, the
+  payload of a user generic type (no builtin `Box`; the test declares `Box<T>`) and a type argument (generic specialization code `d`). Arrays `[f64]`/`[f64; N]` keep the earlier
   array element rules.
 - Proof term: the same FP(11, 53) value inside the datatype; a `Vec<f64>` element is an abstract FP cell read back as
   an FP value, so a NaN stored in a field or a vector reads back as NaN.
-- Rust shape: the type as written (`Option<f64>`, `(f64, i64)`, `Vec<f64>`, `Box<f64>`); generic instances are
-  `pruv_g6_vec_push__d(mut v: Vec<f64>, x: f64)`. A public type holding f64 derives `Clone, Copy, Debug,
-  PartialEq`, a contract mirror `Clone, Copy, PartialEq`; never `Eq`/`Hash`.
+- Rust shape: the type as written (`Option<f64>`, `(f64, i64)`, `Vec<f64>`); generic instances are
+  `pruv_g6_vec_push__d(mut v: Vec<f64>, x: f64)`. A type holding f64 never derives `Eq`/`Hash`; the other
+  derives follow the remaining fields (all-`Copy`: `Clone, Copy, PartialEq`, plus `Debug` when public; a `String`
+  field: `Clone, Debug`). Under `--foreign-checks all` the G6 copy checks of `vec_push`, `vec_get`, `map_get` and
+  `map_insert` with a payload holding f64 check presence only (a NaN copy is not `==` to itself); tested by the
+  `--foreign-checks all` run of r6z1_compound. A contract constructor with an f64 field copies the value as is
+  (r6z1_ctor). LLVM reports a nested f64 (an unused struct field, an `Option<f64>` parameter) as
+  `codegen/unsupported_type` too (r6z1_llvm_field, r6z1_llvm_param).
 - Reject codes: `==`/`!=` on a non-`f64` type holding an f64 (any depth), in code and in contracts, is `type/eq_type`
   (Rust `PartialEq` in code, z3 structural `=` in the proof: they differ on NaN and on the two zeros). A generic
   callee that compares its type parameter with `==` instantiated with a type holding f64 (f64 itself included) is
-  `type/eq_type`. An f64 map key or set element is `type/f64_key`; a key holding an f64 is `type/foreign_owned_type`.
+  `type/eq_type`. An f64 map key or set element, or a builtin holder of one (`Option<f64>`, r6z1_key_option), is `type/f64_key`;
+  a user type holding an f64 is `type/foreign_owned_type`.
 
 ### 16.2 Trusted, foreign and host signatures, host records
 
@@ -855,12 +861,14 @@ SPEC R-6z1-4 (round trip), R-6z1-6, R-6z1-7, R-6z1-8. Rust back end only; every 
 - `string_push_f64(take s: String, x: f64) -> String ! alloc`: `write!(s, "{}", x)`. Proof: requires
   `len(s) + 400 <= 2^40`, `s` is a prefix of the result, 1 to 400 bytes are added, exactly 3 for NaN and `+inf`
   and 4 for `-inf` (Display has no exponent: `1e21` prints 22 digits, the longest finite output is about 330 bytes).
+- `str_parse_f64` reads a text view (`str`); `string_push_f64` takes the `String`.
 - Reject codes: a verify failure (`verify/ensures`) for claims about the parsed value or a wrong length.
 
 ### 16.4 Round trip
 
 - `i64(f64(m))` with `m` an i64 variable or literal folds to `m` under `-2^53 <= m <= 2^53` and to the old cast term
-  otherwise; the `cast_range` obligation becomes `small || old`. The plain query mixed int2bv/bv2int with FP and was
+  otherwise; the `cast_range` obligation becomes `small || old`, so inside the range it is discharged and outside
+  it the ordinary range check must still pass (`m` near `2^63` stays `verify/cast_range`). The plain query mixed int2bv/bv2int with FP and was
   `verify_unknown` at rlimit 20M (4.4 s); the fold proves in rlimit 56 (cast_range) and 89 (ensures). `2^53 + 1`
   keeps the rounded value (`2^53`) and refutes `result == n`.
 
@@ -868,7 +876,7 @@ SPEC R-6z1-4 (round trip), R-6z1-6, R-6z1-7, R-6z1-8. Rust back end only; every 
 
 | Program | Max rlimit | Time |
 |---|---|---|
-| r6z1_compound (831 obligations) | 213 | <= 0.05 s each, 4.5 s total |
+| r6z1_compound (889 obligations) | 213 | <= 0.05 s each, 4.5 s total |
 | r6z1_text | 1252 | <= 0.05 s each |
 | r6z1_host | 62 | <= 0.02 s each |
 | r6z1_round | 89 | 0.01 s |
@@ -914,3 +922,7 @@ An `Option<f64>` field of a trusted host record stays the P12 optional-field row
 - Proof of the parsed value (decimal rounding) and of the Display digits; `inf`/`NaN`/exponent texts in the parse model.
 - Round trips through expressions other than a variable or literal (needs P18b interval facts).
 - `[f64]` arrays and fixed arrays of f64.
+- Audit leftovers (optional findings, not required): a `Result<f64>` NaN case in r6z1_compound; a test for
+  `i64(f64(m))` near `2^63` (`verify/cast_range`); tests for the `str_parse_f64` Some/None tags and its
+  `call_requires`; more `eq_type` reject shapes (tuple, enum, `Result`, nested, `!=`); a confirm audit of the
+  P18a-2 audit fixes was not run (2 h cap).

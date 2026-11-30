@@ -1893,6 +1893,7 @@ must_reject|must_reject/r6z1_clamp_nan.pruv	2 cases: exit 2	llvm=71395061d634	ru
 must_reject|must_reject/r6z1_eq_code.pruv	2 cases: exit 2	llvm=b2ff26b9a360	rust=b2ff26b9a360
 must_reject|must_reject/r6z1_key.pruv	2 cases: exit 2	llvm=2720722b8b25	rust=2720722b8b25
 must_reject|must_reject/r6z1_key_nested.pruv	2 cases: exit 2	llvm=08494fd33ea5	rust=08494fd33ea5
+must_reject|must_reject/r6z1_key_option.pruv	2 cases: exit 2	llvm=7787355e1085	rust=7787355e1085
 must_reject|must_reject/r6z1_literal_inf.pruv	2 cases: exit 2	llvm=d0ab0fa6e3fb	rust=d0ab0fa6e3fb
 must_reject|must_reject/r6z1_min_zero.pruv	2 cases: exit 2	llvm=d166ce14a9e2	rust=d166ce14a9e2
 must_reject|must_reject/r6z1_mix.pruv	2 cases: exit 2	llvm=8883ffc0c8ee	rust=8883ffc0c8ee

@@ -1810,6 +1810,7 @@ must_reject|tests/must_reject/r6z1_clamp_nan.pruv	1 case: obl=1 1	--infer=8e5796
 must_reject|tests/must_reject/r6z1_eq_code.pruv	1 case: obl=0 1	--infer=c6406e36e343
 must_reject|tests/must_reject/r6z1_key.pruv	1 case: obl=0 1	--infer=a8e30df43c45
 must_reject|tests/must_reject/r6z1_key_nested.pruv	1 case: obl=0 1	--infer=2e21d7424891
+must_reject|tests/must_reject/r6z1_key_option.pruv	1 case: obl=0 1	--infer=f6180f50f493
 must_reject|tests/must_reject/r6z1_literal_inf.pruv	1 case: obl=0 1	--infer=025ca1c624f8
 must_reject|tests/must_reject/r6z1_min_zero.pruv	1 case: obl=1 1	--infer=c04c1e3dadfd
 must_reject|tests/must_reject/r6z1_mix.pruv	1 case: obl=0 1	--infer=656b125045f9

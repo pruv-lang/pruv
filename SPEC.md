@@ -4420,8 +4420,9 @@ back end only (R-6z1-5).
   [2^63](tests/spec/r6z1_cast_top.pruv), [in a contract](tests/spec/r6z1_cast_contract.pruv),
   [narrow target](tests/spec/r6z1_cast_narrow.pruv), [NaN operand](tests/spec/r6z1_cast_nan_direct.pruv),
   [wide operand in a contract](tests/spec/r6z1_cast_wide.pruv). The round trip `i64(f64(m))` with `m` an `i64`
-  variable or literal is `m` whenever `-2^53 <= m <= 2^53` (every such integer is an `f64`), and then carries no
-  `cast_range` obligation; outside that range the value is the rounded one (`2^53 + 1` gives `2^53`).
+  variable or literal is `m` whenever `-2^53 <= m <= 2^53` (every such integer is an `f64`), and inside that range
+  the `cast_range` obligation is discharged; outside it the ordinary `cast_range` obligation must still hold (so
+  `i64(f64(m))` with `m` near `2^63` is `verify/cast_range`) and the value is the rounded one (`2^53 + 1` gives `2^53`).
   Tests: [round trip](tests/spec/r6z1_round.pruv), [2^53 + 1](tests/spec/r6z1_round_over.pruv).
 - R-6z1-5 **Code.** The Rust back end prints `f64` as `f64`, literals with an `_f64` suffix, the operators as
   written, `f64_is_nan(x)` as `x.is_nan()` (likewise `is_infinite`, `is_finite`, `abs`, `fract`), `f64_min(a, b)` as
@@ -4431,19 +4432,24 @@ back end only (R-6z1-5).
   as `codegen/unsupported_type` (P18a-1), also when the `f64` is only in a contract, inside another type or in
   `str_parse_f64`/`string_push_f64`. Tests: [run](tests/spec/r6z1_run.pruv),
   [LLVM](tests/spec/r6z1_llvm.pruv), [LLVM contract](tests/spec/r6z1_llvm_contract.pruv),
-  [LLVM compound](tests/spec/r6z1_compound_llvm.pruv), [LLVM text](tests/spec/r6z1_text_llvm.pruv).
+  [LLVM compound](tests/spec/r6z1_compound_llvm.pruv), [LLVM text](tests/spec/r6z1_text_llvm.pruv),
+  [LLVM unused field](tests/spec/r6z1_llvm_field.pruv), [LLVM nested parameter](tests/spec/r6z1_llvm_param.pruv).
+  A type declaration's field or a signature is reported before any position in a contract or body.
 - R-6z1-6 **Compound positions (P18a-2).** `f64` is a struct or enum field, an `Option`/`Result` payload, a tuple
-  component, a `Vec` element (also `vec_get`, `.iter()`, `.iter().enumerate()`, `.iter().rev()`), a `Box` payload
-  and a type argument of a generic function or type; the proof keeps every such `f64` as the same IEEE value, so a
-  NaN field stays NaN. Rust prints the type as written (`Option<f64>`, `(f64, i64)`, `Vec<f64>`); a public or
-  contract type holding an `f64` derives `Clone, Copy, PartialEq` (and `Debug` when public) but never `Eq` or `Hash`.
+  component, a `Vec` element (also `vec_get`, `.iter()`, `.iter().enumerate()`, `.iter().rev()`), the payload of a
+  user generic type (the test declares its own `Box<T>`; there is no builtin `Box`) and a type argument of a generic
+  function or type; the proof keeps every such `f64` as the same IEEE value, so a
+  NaN field stays NaN. Rust prints the type as written (`Option<f64>`, `(f64, i64)`, `Vec<f64>`); a type holding
+  an `f64` never derives `Eq` or `Hash`; its other derives follow the remaining fields as for any type (all-`Copy`
+  fields give `Clone, Copy, PartialEq`, a `String` field only `Clone, Debug`).
   `==`/`!=` on a type other than `f64` that holds an `f64` (a struct, enum, `Option`, tuple, at any depth) is
   `type/eq_type` in code and in contracts, and so is a type argument holding an `f64` (including `f64` itself) of a
   generic callee that compares its type parameter with `==`: whole-value equality would be Rust `PartialEq` in code
   and structural identity in the proof, and the two differ on NaN and on the zeros; compare the `f64` fields
-  instead. A map key or set element that is `f64` is `type/f64_key`; one that holds an `f64` is
-  `type/foreign_owned_type` (no `Eq` or `Hash`). Tests: [accept](tests/spec/r6z1_compound.pruv),
+  instead. A map key or set element that is `f64` or a builtin type holding one (`Option<f64>`) is
+  `type/f64_key`; a user type holding an `f64` is `type/foreign_owned_type` (no `Eq` or `Hash`). Tests: [accept](tests/spec/r6z1_compound.pruv),
   [key](tests/spec/r6z1_key.pruv), [nested key](tests/spec/r6z1_key_nested.pruv),
+  [Option key](tests/spec/r6z1_key_option.pruv), [contract constructor](tests/spec/r6z1_ctor.pruv),
   [contract == on Option](tests/spec/r6z1_ceq_option.pruv), [contract == on a struct](tests/spec/r6z1_ceq_struct.pruv),
   [generic ==](tests/spec/r6z1_ceq_generic.pruv), [code ==](tests/spec/r6z1_eq_code.pruv).
 - R-6z1-7 **Host, trusted and foreign signatures (P18a-2).** A host entry takes and returns `f64`, records and enums
@@ -4458,8 +4464,8 @@ back end only (R-6z1-5).
   decimal digits; the value in `Some` is an opaque `f64` (rounding of the decimal text is not modelled), and other
   texts (`inf`, `NaN`, exponents, a dot) are unknown. `string_push_f64(take s, x)` is `write!(s, "{}", x)` (Rust
   `Display`, shortest round-trip digits, no exponent): requires `len(s) + 400 <= 2^40`, keeps `s` as a prefix and adds
-  1 to 400 bytes, exactly 3 for NaN and `+inf` and 4 for `-inf`; effect `alloc`. Both are text views (a `str`
-  argument, never stored). Tests: [accept](tests/spec/r6z1_text.pruv), [opaque value](tests/spec/r6z1_text_value.pruv),
+  1 to 400 bytes, exactly 3 for NaN and `+inf` and 4 for `-inf`; effect `alloc`. `str_parse_f64` reads a text view
+  (a `str` argument, never stored); `string_push_f64` takes the `String`. Tests: [accept](tests/spec/r6z1_text.pruv), [opaque value](tests/spec/r6z1_text_value.pruv),
   [NaN length](tests/spec/r6z1_text_nan.pruv).
   Must-reject copies of the reject tests are in tests/must_reject/r6z1_*.
 

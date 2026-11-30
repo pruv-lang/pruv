@@ -1,0 +1,14 @@
+// spec: R-6z1-6 accept
+// P18a-2: a contract constructs a struct with an f64 field (runtime contract check copies the f64 as is)
+pub struct S { x: f64 }
+
+fn pick(k: i64) -> i64
+  requires size(S { x: 1.5 }) == 1
+  ensures result == k
+{
+  return k;
+}
+
+pub fn run() -> i64 {
+  return pick(7);
+}
