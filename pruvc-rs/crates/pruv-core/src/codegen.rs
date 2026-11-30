@@ -2433,7 +2433,7 @@ impl<'a> Gen<'a> {
             let args = join_map(&f.params, ", ", |p| {
                 if self.take_arrays.contains(&p.name)
                     || self.take_ext.contains(&p.name)
-                    || p.take && (key_is_collection_owner(&p.ty) || GType::from_key(&p.ty).has_string_error())
+                    || p.take && key_is_collection_owner(&p.ty)
                 {
                     format!("&{}", p.name)
                 } else {
@@ -2546,7 +2546,7 @@ impl<'a> Gen<'a> {
     fn cost_call(&self, name: &str, args: &[String]) -> String {
         let args: Vec<_> = self.fmap[name].params.iter().zip(args).map(|(p, arg)| {
             if p.take && (is_array_name(&p.ty) || key_is_collection_owner(&p.ty)
-                || GType::from_key(&p.ty).has_string_error() || self.is_ext(Some(&p.ty)))
+                || self.is_ext(Some(&p.ty)))
             {
                 format!("&{arg}")
             } else {
@@ -3287,7 +3287,7 @@ impl<'a> Gen<'a> {
                         return Ok(format!("None::<{}>", cx));
                     }
                     let a = match &x.arg {
-                        Some(a) if x.name == "Err" && g.has_string_error() => format!("{}.clone()", self.c(a)?),
+                        Some(a) if g.ctor_owns_string(&x.name) => format!("{}.clone()", self.c(a)?),
                         Some(a) if x.name != "Err" && g.view_payload().is_some() => self.carr(a)?,
                         Some(a) => self.c(a)?,
                         None if x.name == "Ok" => "()".to_string(),
@@ -5176,7 +5176,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
             }
             Stmt::Match(x) => {
                 let scrutinee_ty = expr_ty(&x.scrutinee).as_deref().map(GType::from_key);
-                let owned_result = scrutinee_ty.as_ref().is_some_and(GType::has_string_error);
+                let owned_result = scrutinee_ty.as_ref().is_some_and(GType::owns_string);
                 let s = self.e(&x.scrutinee)?;
                 // P8: `if let` / `let ... else` print as written; arm 0 is the pattern, the other arms all carry a copy
                 // of the else block (check::expand_match_forms)
@@ -5195,7 +5195,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         None => a.ctor.clone(),
                         Some(en) => format!("{}::{}", en, a.ctor),
                     };
-                    let string_error_arm = owned_result && a.ctor == "Err";
+                    let string_error_arm = owned_result && scrutinee_ty.as_ref().is_some_and(|t| t.ctor_owns_string(&a.ctor));
                     let view_arm = matches!(a.ctor.as_str(), "Some" | "Ok") && scrutinee_ty.as_ref().and_then(GType::view_payload).is_some();
                     // P8: a tuple pattern of scalar components prints as written in place of its lowered lets
                     let fold = a.pat_lets > 0 && !string_error_arm && !view_arm;
@@ -5235,7 +5235,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     } else {
                         &a.body
                     };
-                    let string_error = (owned_result && a.ctor == "Err").then(|| &a.binders[0]);
+                    let string_error = a.binders.first().filter(|_| string_error_arm);
                     if let Some(binder) = string_error {
                         self.string_error_binders.insert(binder.clone());
                     }
@@ -7846,7 +7846,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     // Other public entries already check direct String parameters in len_guard.
     let mut lines: Vec<_> = f.params.iter().filter(|p| p.ty.starts_with("vec<")
         || p.ty == "string" && g.raw.as_deref() == Some("crate")
-        || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).has_string_error())
+        || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string())
         .flat_map(|p| visit(&GType::from_key(&p.ty), &p.name, g, &mut helpers)).collect();
     lines.extend(helpers.into_values());
     lines

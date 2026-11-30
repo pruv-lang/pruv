@@ -1328,6 +1328,22 @@ fn tree_count(t: Tree) -> i64
   [a bool width](tests/spec/r6e_28_width_bool.pruv), [missing alloc](tests/spec/r6e_28_effect.pruv),
   [missing alloc, padded](tests/spec/r6e_28_effect_pad.pruv) and LLVM ([decimal](tests/spec/r6e_28_llvm.pruv),
   [padded](tests/spec/r6e_28_llvm_pad.pruv), [parse with no String](tests/spec/r6e_28_llvm_parse.pruv)).
+- R-6e-29 **Owned `String` in the Some / Ok position (SD-LANG-1, 2026-12-01).** `Option<String>`,
+  `Result<String, E>` and `Result<Option<String>, E>` are types of a local, parameter, result and of a non-generic
+  struct field (`created: Option<String>`). They are built with explicit type arguments (`Some::<String>(s)`,
+  `None::<String>`, `Ok::<Option<String>, E>(o)`) and owned like the LG11 E2 `Result<T, String>`: the constructor
+  moves its argument, a `match` consumes the scrutinee and moves the payload into the `Some(s)` / `Ok(o)` binder,
+  a read parameter cannot be matched (`take o: Option<String>` can), and a use after a move is
+  `type/foreign_move`. Any other position stays rejected: `Option<Option<String>>`, a generic declaration
+  argument, an enum payload and a collection element (`Vec<Option<String>>`) are `type/foreign_owned_type`,
+  `Option<str>` is `type/type_argument`. Rust prints `Option<String>` / `Result<Option<String>, E>` and passes a
+  read parameter as `&Option<String>`. The proof story is the LG11 one: the verifier models the value as an
+  Option / Result of a `String` value, and the ownership pass (not the verifier) rules out a use after a move. The
+  LLVM backend has no layout for it yet: `codegen/unsupported_type` "... R-6e-29" (llvm_pending).
+  Tests: [runtime](tests/runtime/r6e_29_string_value.pruv), [accept](tests/spec/r6e_29_owned_value.pruv),
+  [rejects](tests/spec/r6e_29_reuse_after_match.pruv), [ctor move](tests/spec/r6e_29_ctor_moves.pruv),
+  [read param](tests/spec/r6e_29_read_param_match.pruv), [Vec element](tests/spec/r6e_29_vec_elem.pruv),
+  [nested Option](tests/spec/r6e_29_nested_option.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte

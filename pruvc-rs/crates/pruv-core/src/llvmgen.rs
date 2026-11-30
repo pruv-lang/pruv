@@ -10732,6 +10732,10 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
     };
     let in_type = |ty: &GType, in_decl| {
         fn reject<'a>(ty: &'a GType, in_decl: bool, specialized: &'a HashMap<String, Vec<GType>>, decls: Decls) -> Option<&'a GType> {
+            if ty.has_string_value() {
+                // R-6e-29: an owned String in the Some / Ok position has no LLVM layout yet (llvm_pending)
+                return Some(ty);
+            }
             if ty.has_string_error() {
                 // LB8 R-6g7-1: Result<(), String> has an empty Ok slot, so only the error needs a drop path
                 if in_decl || !(ty.args[0].name == "unit" || is_value(&ty.args[0], decls)) {
@@ -10747,7 +10751,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
             };
             args.iter().find_map(|arg| reject(arg, in_decl, specialized, decls))
         }
-        reject(ty, in_decl, specialized, &decls).map(|hit| (format_type(hit), hit.has_string_error()))
+        reject(ty, in_decl, specialized, &decls).map(|hit| (format_type(hit), u8::from(hit.has_string_error()) + 2 * u8::from(hit.has_string_value())))
     };
     let in_key = |key: &str, in_decl| {
         if is_g3_key(key) || specialized.contains_key(key) {
@@ -10771,7 +10775,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
                 _ => None,
             })
     };
-    fn in_clause(e: &Expr, check: &impl Fn(&Expr) -> Option<(String, bool)>) -> Option<(String, bool)> {
+    fn in_clause(e: &Expr, check: &impl Fn(&Expr) -> Option<(String, u8)>) -> Option<(String, u8)> {
         check(e).or_else(|| crate::refine::kids(e).into_iter().find_map(|child| in_clause(child, check)))
     }
 
@@ -10801,7 +10805,9 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
         Some((f.line, f.col, name, ty))
     });
     let (line, col, name, (ty, owned)) = decls.chain(functions).min_by_key(|(line, col, _, _)| (*line, *col))?;
-    let detail = if owned {
+    let detail = if owned >= 2 {
+        "an Option or Result with an owned String in the Some / Ok position, which the llvm codegen layer does not support yet (R-6e-29)"
+    } else if owned == 1 {
         "an owned String error Result that the llvm codegen layer supports only with a value Ok type (i64, bool, a value struct or enum, or an Option of one), outside records and other generic types"
     } else {
         "a Result with a non-i64 error type, which the llvm codegen layer does not support yet"

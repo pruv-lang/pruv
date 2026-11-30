@@ -1,4 +1,4 @@
-// foreign_owned_type: an owned type cannot be an Option payload
+// foreign_signature: a trusted rust fn cannot return Option<String> (R-6e-29 is Pruv-side only)
 trusted rust fn maybe_name() -> Option<String> ! alloc
   ensures true
   = "::std::option::Option::None";

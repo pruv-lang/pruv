@@ -2566,7 +2566,10 @@ impl Checker {
         if ty.name == "option" || ty.name == "result" {
             if let Some(a) = ty.args.first() {
                 // LB8 R-6g7-1: Result<(), E>
-                if !(ty.name == "result" && *a == unitt()) {
+                if ty.has_string_value() {
+                    // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position
+                    self.check_type(line, col, a)?;
+                } else if !(ty.name == "result" && *a == unitt()) {
                     self.check_arg(line, col, a, None)?;
                 }
             }
@@ -8274,7 +8277,9 @@ impl Checker {
         if view.is_none() {
             self.check_type(e.line, e.col, &x)?;
         }
-        if view.is_none() && !(result && x == unitt()) {
+        // R-6e-29: Some::<String>, Ok::<String, E> and Ok::<Option<String>, E> carry an owned String
+        let string_value = if result { mk_result_with_error(x.clone(), i64t()) } else { mk_option(x.clone()) }.has_string_value();
+        if view.is_none() && !(result && x == unitt()) && !string_value {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)
             self.check_arg(e.line, e.col, &x, None)?;
             self.ext_misuse(e.line, e.col, &x, Some("arg"))?; // G9 A0

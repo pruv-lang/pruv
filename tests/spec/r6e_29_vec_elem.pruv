@@ -1,0 +1,6 @@
+// spec: R-6e-29 reject
+// Option<String> is not a collection element
+fn g() -> i64 ! alloc {
+  let v: Vec<Option<String>> = vec_new::<Option<String>>();
+  return 0;
+}

@@ -146,11 +146,12 @@ pub fn rty_g(g: &GType, param: bool) -> String {
     if structured_builtin(g) {
         let x = rty_g(&g.args[0], false);
         if g.name == "option" {
-            return format!("::std::option::Option<{}>", x);
+            let option = format!("::std::option::Option<{}>", x);
+            return if param && g.owns_string() { format!("&{}", option) } else { option };
         }
         let e = result_error_rty(g);
         let result = format!("::std::result::Result<{}, {}>", x, e);
-        return if param && g.has_string_error() { format!("&{}", result) } else { result };
+        return if param && g.owns_string() { format!("&{}", result) } else { result };
     }
     // G6: owned collections; a borrowed parameter is a reference
     if g.owner.is_none() {
@@ -325,7 +326,7 @@ pub fn try_conv_g(g: &GType, x: &str) -> Result<String, String> {
         } else {
             try_conv_g(&g.args[0], "v")?
         };
-        let value = if g.has_string_error() { format!("{}.clone()", x) } else { x.to_string() };
+        let value = if g.owns_string() { format!("{}.clone()", x) } else { x.to_string() };
         let mapped = if inner == "v" { value } else { format!("{}.map(|v| {})", value, inner) };
         if g.name == "option" {
             return Ok(mapped);

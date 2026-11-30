@@ -1,0 +1,33 @@
+// R-6e-29: an owned String in the Some / Ok position: construction, read parameter, match move-out, struct field
+struct Turn { prompt: String, created: Option<String>, clipped: bool }
+
+fn mk(x: i64) -> Option<String> ! alloc {
+  if x > 0 { return Some::<String>(string_from("hello")); }
+  return None::<String>;
+}
+
+fn feed(x: i64) -> Result<Option<String>, i64> ! alloc {
+  if x >= 0 { return Ok::<Option<String>, i64>(mk(x)); }
+  return Err::<Option<String>, i64>(x);
+}
+
+fn olen(take o: Option<String>) -> i64 {
+  match o {
+    Some(s) => { return len(s); }
+    None => { return 0; }
+  }
+}
+
+
+fn run(x: i64) -> i64 ! alloc {
+  let r: Result<Option<String>, i64> = feed(x);
+  match r {
+    Ok(o) => { return olen(move o); }
+    Err(e) => { return e; }
+  }
+}
+
+fn field(x: i64) -> i64 ! alloc {
+  let t: Turn = Turn { prompt: string_from("p"), created: mk(x), clipped: false };
+  return len(t.prompt);
+}

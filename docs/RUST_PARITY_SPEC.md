@@ -1247,3 +1247,9 @@ rule, reject codes, proof story, LLVM status.
 - Rows 1/10: `for ch in s.chars()`, `for u in s.encode_utf16()`.
 - Row 4 (SD2-4): `div_euclid` / `rem_euclid` on `i64` (divisor != 0, out-of-range arithmetic obligation for
   `i64::MIN` / -1).
+
+### 19.2 SD-LANG-1 (2026-12-01)
+
+| Item (rows) | SPEC row | Rule | Rejects kept | Proof story | LLVM |
+|---|---|---|---|---|---|
+| 1 (rows 13/15, SD3-13) | R-6e-29 | `Option<String>`, `Result<String, E>`, `Result<Option<String>, E>` as local, parameter, result and non-generic struct field types, built with explicit type arguments; owned like the LG11 E2 `Result<T, String>` (the constructor moves, `match` consumes and moves the payload into the binder) | use after a move, matching a read parameter (`type/foreign_move`); `Option<Option<String>>`, generic arguments, enum payloads, collection elements (`type/foreign_owned_type`); `Option<str>` (`type/type_argument`) | the verifier sees an Option / Result of a `String` value; the ownership pass rules out reuse | `codegen/unsupported_type` (llvm_pending) |
