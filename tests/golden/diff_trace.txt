@@ -2536,6 +2536,7 @@ runtime|tests/runtime/r6e_25_deque_window.pruv	1 case: obl=37 1	default=1a57c5b7
 runtime|tests/runtime/r6e_29_string_value.pruv	1 case: obl=2 1	default=faad4bf6a897
 runtime|tests/runtime/r6e_29b_untyped_ctor.pruv	1 case: obl=2 1	default=05c9ef9594cf
 runtime|tests/runtime/r6e_29c_some_val_contract.pruv	1 case: obl=6 1	default=7f57c594b8bf
+runtime|tests/runtime/r6e_30_enum_eq.pruv	1 case: obl=14 1	default=85f4df32091b
 runtime|tests/runtime/r6p19_p12i_across_view.pruv	1 case: obl=0 1	default=1c623a4f290d
 runtime|tests/runtime/r6p19_p12i_empty.pruv	1 case: obl=0 1	default=39be65a3bc58
 runtime|tests/runtime/r6p19_p12i_narrow.pruv	1 case: obl=0 1	default=97acb3206efa
@@ -2549,6 +2550,7 @@ runtime|tests/runtime/r6p_5d_option_u16_enum.pruv	1 case: obl=0 1	default=c0f616
 runtime|tests/runtime/r6t_4c_narrow_elem.pruv	1 case: obl=16 1	default=a8c8de8c4ec4
 runtime|tests/runtime/r6t_4d_fixed_inout.pruv	1 case: obl=17 1	default=0599b5eeaae2
 runtime|tests/runtime/r6t_4d_fixed_inout_param.pruv	1 case: obl=4 1	default=ae2229845569
+runtime|tests/runtime/r6z1_from_bits.pruv	1 case: obl=5 1	default=d63ce570f2bb
 runtime|tests/runtime/refine_array_edges.pruv	1 case: obl=1 1	default=2c2379f8d76c
 runtime|tests/runtime/refine_edges.pruv	1 case: obl=1 1	default=d2fdd45c333a
 runtime|tests/runtime/refine_elem_high.pruv	1 case: obl=1 1	default=2c2379f8d76c

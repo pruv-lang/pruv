@@ -1,0 +1,25 @@
+pub fn num(hi: u64, lo: u64) -> f64
+    requires hi <= 4294967295
+    requires lo <= 4294967295
+{
+    return f64_from_bits(hi * 4294967296 + lo);
+}
+
+pub fn one() -> f64
+    ensures result == 1.0
+{
+    return f64_from_bits(4607182418800017408);
+}
+
+pub fn neg_zero_is_zero() -> bool
+    ensures result
+{
+    let z: f64 = f64_from_bits(9223372036854775808);
+    return z == 0.0;
+}
+
+pub fn nan_bits() -> bool
+    ensures result
+{
+    return f64_is_nan(f64_from_bits(9221120237041090561));
+}

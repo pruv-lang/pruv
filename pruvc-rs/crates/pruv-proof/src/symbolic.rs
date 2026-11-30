@@ -3807,6 +3807,12 @@ impl<'a> FnVerifier<'a> {
                 }
                 _ => return Err("f64 expects an i64 argument".to_string()),
             },
+            // SD-LANG-3 R-6z1-11: the IEEE 754 binary64 reading of the 64 bits; every NaN pattern is the one NaN of
+            // the sort, which is sound because no builtin observes a NaN payload
+            "f64_from_bits" => match args.first() {
+                Some(Val::Int(i)) => Val::Fp(i.int2bv(64).fp_from_bv()),
+                _ => return Err("f64_from_bits expects a u64 argument".to_string()),
+            },
             "f64_is_nan" => Val::Bool(fp(0)?.fp_is_nan()),
             "f64_is_infinite" => Val::Bool(fp(0)?.fp_is_infinite()),
             "f64_is_finite" => {

@@ -706,6 +706,12 @@ impl Ast {
         // SAFETY: S1 S2 — rm and the sort belong to this context; self is a bit-vector.
         unsafe { self.z.wrap(nn(z::Z3_mk_fpa_to_fp_signed(self.z.raw(), rm.raw, self.raw, s.raw))) }
     }
+    /// SD-LANG-3: `(_ to_fp 11 53) self` for a 64-bit vector `self` (Rust `f64::from_bits`).
+    pub fn fp_from_bv(&self) -> Ast {
+        let s = self.z.fp_sort();
+        // SAFETY: S1 S2 — the sort belongs to this context; self is a 64-bit bit-vector.
+        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_to_fp_bv(self.z.raw(), self.raw, s.raw))) }
+    }
     /// P18a: `(_ fp.to_sbv bits) rm self` (defined only where the obligation holds: finite and in range).
     pub fn fp_to_sbv(&self, rm: &Ast, bits: u32) -> Ast {
         // SAFETY: S1 S2 — rm belongs to this context; self is a Float64 term.

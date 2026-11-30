@@ -1,0 +1,4 @@
+// spec: R-6z1-11 reject
+pub fn f(x: i64) -> f64 {
+    return f64_from_bits(x);
+}

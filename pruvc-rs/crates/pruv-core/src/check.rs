@@ -300,12 +300,12 @@ fn u16_option(ty: &GType) -> bool {
     ty.owner.is_none() && ty.name == "option" && ty.args.len() == 1 && ty.args[0].owner.is_none() && ty.args[0].name == "u16"
 }
 
-/// SD-LANG-2 R-6e-29b / R-6p-5d: an untyped Some / None / Ok / Err where an `Option<String>`,
-/// `Result<String, E>`, `Result<Option<String>, E>` or `Option<u16>` is expected takes the expected type
-/// arguments (Rust infers them); other untyped constructors keep the legacy i64 meaning.
+/// SD-LANG-3 R-6e-30b (was R-6e-29b / R-6p-5d): an untyped Some / None / Ok / Err where a typed `Option<X>` /
+/// `Result<X, E>` is expected takes the expected type arguments (Rust infers them); other untyped constructors keep
+/// the legacy i64 meaning.
 fn fill_ctor_targs(e: &mut Expr, ty: &GType) {
     if let Expr::Ctor(ctor) = e {
-        if ctor.targs.is_none() && ty.owner.is_none() && (ty.has_string_value() || u16_option(ty)) {
+        if ctor.targs.is_none() && ty.owner.is_none() && !ty.args.is_empty() {
             let fits = match ctor.name.as_str() {
                 "Some" | "None" => ty.name == "option",
                 _ => ty.name == "result",
@@ -1638,7 +1638,7 @@ impl Checker {
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
                 // P18a (R-6z1): the f64 builtins are picked by name in the proof and both printers
-                || matches!(name.as_str(), "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_abs" | "f64_fract" | "f64_min" | "f64_max" | "f64_clamp")
+                || matches!(name.as_str(), "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_abs" | "f64_fract" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits")
                 || contract_only(&name).is_some()
                 || (is_catalog(&name) && !is_async_op(&name))
             {
@@ -4723,6 +4723,21 @@ impl Checker {
         t.owner.is_none() && self.tt.is_enum(&t.name)
     }
 
+    /// SD-LANG-3 R-6e-30: a non-generic, non-recursive, non-borrowing enum whose payload fields are integers, bool
+    /// or such enums compares with `==` / `!=` in code, like hand Rust `#[derive(PartialEq)]` (tag, then the active
+    /// variant's fields).
+    fn code_eq_enum(&self, t: &GType) -> bool {
+        self.is_enum(t)
+            && t.args.is_empty()
+            && !self.type_sccs.iter().any(|s| s.contains(&t.name))
+            && !self.is_extended(t)
+            && matches!(self.decls.get(&t.name), Some(TypeDecl::Enum(d)) if d.tparams.is_empty() && !d.borrowing
+                && d.variants.iter().all(|v| v.fields.iter().all(|f| {
+                    let ft = GType::from_key(&f.ty);
+                    ft.int_width().is_some() || ft == boolt() || self.code_eq_enum(&ft)
+                })))
+    }
+
     /// R-6g-1: the ordinary argument checks have already handled aliases within each call.
     fn check_inout_context(&self, exprs: &[&Expr], context: InoutContext<'_>) -> Res<()> {
         if !self.uses_inout {
@@ -7162,6 +7177,8 @@ impl Checker {
             "f64_abs" | "f64_fract" => (1, f64t()),
             "f64_min" | "f64_max" => (2, f64t()),
             "f64_clamp" => (3, f64t()),
+            // SD-LANG-3 R-6z1-11: Rust f64::from_bits over a u64 (total; NaN payloads are not observable)
+            "f64_from_bits" => (1, f64t()),
             _ => return Ok(None),
         };
         // the proof and both printers pick the f64 builtin by name, so a user fn of the same name never shadows it
@@ -7170,6 +7187,10 @@ impl Checker {
         }
         if e.targs.is_some() {
             return Err(terr(e.line, e.col, "type_arity", format!("{} takes no type arguments", n), ""));
+        }
+        if n == "f64_from_bits" {
+            self.expect(&mut e.args[0], &GType::new("u64", Vec::new()), scope, c, None)?;
+            return Ok(Some(ret));
         }
         let want = if n == "f64" { i64t() } else { f64t() };
         for a in e.args.iter_mut() {
@@ -7427,7 +7448,7 @@ impl Checker {
                                 "runtime equality only compares i64 or bool; == on a type parameter works in contracts",
                             ));
                         }
-                        if lt.int_width().is_none() && lt != boolt() && !is_f64(&lt) && !c {
+                        if lt.int_width().is_none() && lt != boolt() && !is_f64(&lt) && !c && !self.code_eq_enum(&lt) {
                             return Err(terr(x.line, x.col, "eq_type", "== only compares i64 or bool in code", "use match"));
                         }
                         if self.contract_mixed_usize(c, &lt, rt.as_ref(), &mut x.right, scope)? {

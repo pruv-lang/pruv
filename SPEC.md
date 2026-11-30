@@ -591,7 +591,7 @@ let o: Option<bool> = Some::<bool>(true);   // also None::<bool>, Ok::<bool>(x),
 - **Explicit type arguments** are written at every generic call and constructor: `f::<T>(x)`, `Pair::<A, B> { .. }`,
   `Choice::<A, B>::Left(x)`, `Some::<T>(x)`, `None::<T>`, `Ok::<T>(x)`, `Err::<T>(code)`. There is no inference of
   type arguments. Unqualified `Some`, `None`, `Ok`, `Err` keep their old meaning (`Option<i64>`, `Result<i64>`),
-  except where the expected type is `Option<String>` / `Result<String, E>` / `Result<Option<String>, E>` (R-6e-29b) or `Option<u16>` (R-6p-5d):
+  except where a typed `Option<X>` / `Result<X, E>` is expected (R-6e-30b; R-6e-29b and R-6p-5d are its first cases):
   there they take the expected type arguments.
 - **On an abstract `T` you can** copy it, pass it, store it (locals, fields, payloads, `[T]` elements) and compare it
   with `==`/`!=` **in contracts only**. You cannot do arithmetic, ordering, run-time equality, field access, `match` or `print`
@@ -1370,6 +1370,29 @@ fn tree_count(t: Tree) -> i64
   LLVM: as R-6e-29 (llvm_pending).
   Tests: [accept](tests/spec/r6e_29c_some_val_contract.pruv), [integer use](tests/spec/r6e_29c_some_val_int.pruv),
   [runtime](tests/runtime/r6e_29c_some_val_contract.pruv).
+- R-6e-30 **Enum equality in code (SD-LANG-3, 2026-12-01).** `==` / `!=` in code compare two values of a
+  non-generic, non-recursive, non-borrowing user enum whose payload fields are integers, `bool` or such enums
+  (unit-variant enums such as `enum Reject { InvalidPacket, InputTooLarge }` first), like hand Rust
+  `#[derive(PartialEq)]`: equal tags, then the active variant's fields. Other types keep `type/eq_type`: recursive or
+  generic enums, enums with struct, `f64`, array, `str` or collection payloads, structs, `Option` / `Result` values
+  (`r == Ok(())`; match them or use `is_ok` / `is_err`). Proof story: the verifier already models enum values as
+  datatypes, so the code `==` is the contract datatype equality (an `ensures` over it is proved or refuted as usual).
+  Rust prints `a == b` on the derived `PartialEq`; LLVM compares the tags and, under the same tag, the variant's
+  fields (also in the union layout) (done, both backends at runtime).
+  Tests: [accept](tests/spec/r6e_30_enum_eq.pruv), [wrong ensures](tests/spec/r6e_30_wrong_ensures.pruv),
+  [recursive](tests/spec/r6e_30_recursive.pruv), [generic](tests/spec/r6e_30_generic.pruv),
+  [struct payload](tests/spec/r6e_30_struct_payload.pruv), [Result ==](tests/spec/r6e_30_result_eq.pruv),
+  [Option ==](tests/spec/r6e_30_option_eq.pruv), [runtime](tests/runtime/r6e_30_enum_eq.pruv).
+- R-6e-30b **Untyped constructors take the expected type arguments (SD-LANG-3, 2026-12-01).** Where a typed
+  `Option<X>` or `Result<X, E>` is expected (a `let` annotation, a `return`, an argument, a field, an assignment
+  target or an enclosing constructor's payload), an untyped `Some(x)` / `None` / `Ok(x)` / `Ok(())` / `Err(e)` takes
+  the expected type arguments, as Rust infers them: `return Err(Reject::InvalidPacket);` in a
+  `fn f(..) -> Result<(), Reject>` is `Err::<(), Reject>(Reject::InvalidPacket)`, and the payload is checked against
+  `X` / `E` (`Err(3)` there is `type/type_mismatch`). R-6e-29b (`String`) and R-6p-5d (`Option<u16>`) are the earlier
+  cases of this row. The legacy `Option<i64>` / `Result<i64>` forms are unchanged. Proof story and LLVM: the same as
+  the typed constructor.
+  Tests: [accept](tests/spec/r6e_30b_untyped_ctor.pruv), [wrong payload](tests/spec/r6e_30b_wrong_payload.pruv),
+  [runtime](tests/runtime/r6e_30_enum_eq.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -4707,6 +4730,13 @@ back end only (R-6z1-5).
 - R-6z1-10 **Round trip of an expression (P18b).** `i64(f64(e))` for any `i64` expression `e`, directly or through
   an `f64` value bound to the cast, is `e` whenever `-2^53 <= e <= 2^53` (with the R-6z1-4 rules outside); `e` is
   evaluated once. Tests: [round trip](tests/spec/r6z1_round_expr.pruv), [2^53 + 1](tests/spec/r6z1_round_expr_over.pruv).
+- R-6z1-11 **Bits to f64 (SD-LANG-3).** `f64_from_bits(b: u64) -> f64` is Rust `f64::from_bits(b)`: total, the IEEE 754
+  binary64 value of the 64 bits (`-0.0` and the infinities included). Every NaN bit pattern is the one NaN of the
+  proof sort; no builtin reads a NaN payload, and `f64::to_bits` stays out for that reason. The argument is checked
+  against `u64` (an `i64` value is `type/type_mismatch`). Rust backend only, like every `f64` (R-6z1-1). Tests:
+  [accept](tests/spec/r6z1_from_bits.pruv), [wrong ensures](tests/spec/r6z1_from_bits_wrong.pruv),
+  [NaN possible](tests/spec/r6z1_from_bits_nan.pruv), [i64 argument](tests/spec/r6z1_from_bits_i64.pruv),
+  [runtime](tests/runtime/r6z1_from_bits.pruv).
 
 ## 6z2. Search and sort (P19)
 

@@ -1,0 +1,4 @@
+// spec: R-6e-30 reject
+// an Option of an enum stays outside the rule
+enum Reject { InvalidPacket, InputTooLarge }
+fn f(a: Option<Reject>, b: Option<Reject>) -> bool { return a == b; }

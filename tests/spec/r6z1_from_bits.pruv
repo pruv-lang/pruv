@@ -1,0 +1,10 @@
+// spec: R-6z1-11 accept
+pub fn f(b: u64) -> f64 {
+    return f64_from_bits(b);
+}
+
+pub fn half() -> f64
+    ensures result == 0.5
+{
+    return f64_from_bits(4602678819172646912);
+}

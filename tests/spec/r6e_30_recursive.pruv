@@ -1,0 +1,4 @@
+// spec: R-6e-30 reject
+// a recursive enum has no == in code
+enum L { Nil, Cons(h: i64, t: L) }
+fn f(a: L, b: L) -> bool { return a == b; }

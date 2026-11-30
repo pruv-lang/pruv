@@ -1358,6 +1358,7 @@ fn f64_method(n: &str, a: &[String]) -> Option<String> {
         "f64_min" => format!("({}).min({})", at(0), at(1)),
         "f64_max" => format!("({}).max({})", at(0), at(1)),
         "f64_clamp" => format!("({}).clamp({}, {})", at(0), at(1), at(2)),
+        "f64_from_bits" => format!("f64::from_bits({})", at(0)),
         _ => return None,
     })
 }
