@@ -1,0 +1,48 @@
+// spec: R-6e-28 accept
+// P17: the appended length is the sign plus the digit count (at least w for the padded form)
+fn n(x: i64) -> i64 ! alloc {
+  let s: String = string_new();
+  let r: String = string_push_int(move s, x);
+  return len(r);
+}
+
+fn p(x: i64) -> i64 ! alloc
+  requires 0 <= x
+{
+  let s: String = string_new();
+  let r: String = string_push_int_pad(move s, x, 4);
+  return len(r);
+}
+
+fn checks() -> bool ! alloc
+  ensures result
+{
+  let a: String = string_push_int(string_new(), 0);
+  let b: String = string_push_int(string_new(), -1);
+  let c: String = string_push_int(string_new(), 9);
+  let d: String = string_push_int(string_new(), 10);
+  let e: String = string_push_int(string_new(), -9223372036854775807 - 1);
+  let f: String = string_push_int(string_new(), 9223372036854775807);
+  let g: String = string_push_int_pad(string_new(), 7, 4);
+  let h: String = string_push_int_pad(string_new(), 123456, 4);
+  let i: String = string_push_int(string_new(), -45);
+  let j: String = string_push_int_pad(string_new(), 5, 1);
+  let k: String = string_push_int_pad(string_new(), 5, 19);
+  let p0: String = string_push_str(string_new(), "ab");
+  let p1: String = string_push_int(move p0, -3);
+  let q0: String = string_push_str(string_new(), "xy");
+  let q1: String = string_push_int_pad(move q0, 4, 3);
+  let m1: String = string_push_int(string_new(), 999999999999999999);
+  let m2: String = string_push_int(string_new(), 1000000000000000000);
+  let m3: String = string_push_int(string_new(), -1000000000000000000);
+  let m4: String = string_push_int(string_new(), 99);
+  let m5: String = string_push_int(string_new(), 100);
+  let m6: String = string_push_int_pad(string_new(), 0, 19);
+  let m7: String = string_push_int_pad(string_new(), 9223372036854775807, 1);
+  assert len(m1) == 18 && len(m2) == 19 && len(m3) == 20 && len(m4) == 2 && len(m5) == 3 && len(m6) == 19 && len(m7) == 19;
+  assert len(j) == 1 && len(k) == 19 && len(p1) == 4 && p1[0] == 97 && p1[1] == 98 && p1[2] == 45
+    && 48 <= p1[3] && p1[3] <= 57 && len(q1) == 5 && q1[0] == 120 && q1[1] == 121 && 48 <= q1[2] && q1[4] <= 57;
+  assert len(a) == 1 && len(b) == 2 && len(c) == 1 && len(d) == 2 && len(e) == 20 && len(f) == 19
+    && len(g) == 4 && len(h) == 6 && i[0] == 45 && 48 <= i[1] && i[1] <= 57;
+  return true;
+}

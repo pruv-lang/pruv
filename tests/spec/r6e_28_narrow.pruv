@@ -1,0 +1,34 @@
+// spec: R-6e-28 accept
+// P17: other widths parse to i64, then narrow after a range check ("256" is None here, as for hand u8 parse)
+fn byte(t: str) -> Option<i64>
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) <= 255
+{
+  let o: Option<i64> = str_parse_i64(t);
+  match o {
+    Some(v) => {
+      if v >= 0 && v <= 255 {
+        let b: u8 = u8(v);
+        return Some(i64(b));
+      }
+      return None;
+    }
+    None => { return None; }
+  }
+}
+
+fn checks() -> bool ! alloc
+  ensures result
+{
+  let o: Option<i64> = str_parse_i64("255");
+  match o {
+    Some(v) => {
+      if v >= 0 && v <= 255 {
+        let b: u8 = u8(v);
+        assert i64(b) == 255;
+        return true;
+      }
+      return false;
+    }
+    None => { return false; }
+  }
+}

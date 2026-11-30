@@ -1,0 +1,10 @@
+// spec: R-6e-28 accept
+// P17: the parsed text may be a str subview (no copy)
+fn checks() -> bool ! alloc
+  ensures result
+{
+  let t: str = "ab-12cd";
+  let o: Option<i64> = str_parse_i64(subview(t, 2, 5));
+  assert is_some(o) && some_val(o) == -12;
+  return true;
+}

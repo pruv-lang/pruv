@@ -1,0 +1,41 @@
+// spec: R-6e-28 accept
+// P17: str_parse_i64 is exact for up to 19 digits: sign, empty input, other bytes and both i64 edges
+fn checks() -> bool ! alloc
+  ensures result
+{
+  let o0: Option<i64> = str_parse_i64("42");
+  assert is_some(o0) && some_val(o0) == 42;
+  let o1: Option<i64> = str_parse_i64("-7");
+  assert is_some(o1) && some_val(o1) == -7;
+  let o2: Option<i64> = str_parse_i64("+5");
+  assert is_some(o2) && some_val(o2) == 5;
+  let o3: Option<i64> = str_parse_i64("-0");
+  assert is_some(o3) && some_val(o3) == 0;
+  let o4: Option<i64> = str_parse_i64("");
+  assert !is_some(o4);
+  let o5: Option<i64> = str_parse_i64("-");
+  assert !is_some(o5);
+  let o6: Option<i64> = str_parse_i64("+");
+  assert !is_some(o6);
+  let o7: Option<i64> = str_parse_i64("12a");
+  assert !is_some(o7);
+  let o8: Option<i64> = str_parse_i64(" 1");
+  assert !is_some(o8);
+  let o9: Option<i64> = str_parse_i64("--1");
+  assert !is_some(o9);
+  let o10: Option<i64> = str_parse_i64("9223372036854775807");
+  assert is_some(o10) && some_val(o10) == 9223372036854775807;
+  let o11: Option<i64> = str_parse_i64("9223372036854775808");
+  assert !is_some(o11);
+  let o12: Option<i64> = str_parse_i64("-9223372036854775808");
+  assert is_some(o12) && some_val(o12) == -9223372036854775807 - 1;
+  let o13: Option<i64> = str_parse_i64("-9223372036854775809");
+  assert !is_some(o13);
+  let o14: Option<i64> = str_parse_i64("é");
+  assert !is_some(o14);
+  let o15: Option<i64> = str_parse_i64("00000000000000000000042");
+  assert !is_some(o15) || some_val(o15) >= -9223372036854775807 - 1;
+  let o16: Option<i64> = str_parse_i64("0000000000000000000004a");
+  assert !is_some(o16);
+  return true;
+}

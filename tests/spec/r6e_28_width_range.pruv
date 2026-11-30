@@ -1,0 +1,8 @@
+// spec: R-6e-28 reject
+// P17: the pad width is 1..=19; 20 is out of range
+fn f(x: i64) -> String ! alloc
+  requires 0 <= x
+{
+  let s: String = string_new();
+  return string_push_int_pad(move s, x, 20);
+}

@@ -1,0 +1,9 @@
+// spec: R-6e-28 reject
+// P17: past 19 digits the verifier knows only the range of the Some value, not the value
+fn f() -> bool ! alloc
+  ensures result
+{
+  let o: Option<i64> = str_parse_i64("00000000000000000000042");
+  assert is_some(o) && some_val(o) == 42;
+  return true;
+}

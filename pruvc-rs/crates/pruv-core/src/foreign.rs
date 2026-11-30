@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 118] = [
+pub const CATALOG_NAMES: [&str; 121] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -65,6 +65,9 @@ pub const CATALOG_NAMES: [&str; 118] = [
     "string_from",
     "string_push_str",
     "string_push_char",
+    "string_push_int",
+    "string_push_int_pad",
+    "str_parse_i64",
     "string_byte",
     "string_to_str",
     "string_into_str",
@@ -365,6 +368,25 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             params: vec![p("s", string_t(), true), p("c", GType::i64(), false)],
             ret: string_t(),
             effects: alloc(),
+            tparams: vec![],
+        },
+        // P17 (R-6e-28): integer text
+        "string_push_int" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("s", string_t(), true), p("x", GType::i64(), false)],
+            ret: string_t(),
+            effects: alloc(),
+            tparams: vec![],
+        },
+        "string_push_int_pad" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("s", string_t(), true), p("x", GType::i64(), false), p("w", GType::i64(), false)],
+            ret: string_t(),
+            effects: alloc(),
+            tparams: vec![],
+        },
+        "str_parse_i64" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("t", GType::str(), false)],
+            ret: mk_option(GType::i64()),
+            effects: vec![],
             tparams: vec![],
         },
         "string_with_capacity" => CatFn { requires: vec![], ensures: vec![],
@@ -2105,7 +2127,8 @@ fn g6_expr(e: &Expr, out: &mut Cands) {
         Expr::Move(_) => {}
         Expr::Call(c) => {
             if let Some(t) = &c.ty {
-                if key_contains_collection(t) || c.name == "string_eq" {
+                // P17: str_parse_i64 returns a scalar Option, so its name marks the G6 use (like string_eq)
+                if key_contains_collection(t) || c.name == "string_eq" || c.name == "str_parse_i64" {
                     out.push((c.line, c.col));
                 }
             }
@@ -2634,7 +2657,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 118);
+        assert_eq!(CATALOG_NAMES.len(), 121);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

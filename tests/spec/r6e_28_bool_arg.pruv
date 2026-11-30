@@ -1,0 +1,6 @@
+// spec: R-6e-28 reject
+// P17: the builder is typed; a bool is not an integer argument
+fn f() -> String ! alloc {
+  let s: String = string_new();
+  return string_push_int(move s, true);
+}

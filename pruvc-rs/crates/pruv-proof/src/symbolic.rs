@@ -5626,6 +5626,74 @@ impl<'a> FnVerifier<'a> {
                 self.assume(st, g, f2);
                 Ok(Val::Arr(res))
             }
+            "str_parse_i64" => {
+                // P17 (R-6e-28): `t.parse::<i64>().ok()`; exact for up to 19 digits, range only beyond
+                let t = argv(0)?.try_arr()?.clone();
+                let o = self.model.opt(rty.as_ref())?;
+                let b0 = t.a.select(&z.int(0));
+                let signed = z.and(&[t.n.ge_i(1), z.or(&[b0.eq(&z.int(43)), b0.eq(&z.int(45))])]);
+                let neg = z.and(&[t.n.ge_i(1), b0.eq(&z.int(45))]);
+                let st0 = z.ite(&signed, &z.int(1), &z.int(0));
+                let m = t.n.sub(&st0);
+                let k = z.int_const(&format!("parse!k{}", self.k));
+                self.k += 1;
+                let tk = t.a.select(&k);
+                let digit = z.and(&[k.ge(&st0), k.lt(&t.n)]).implies(&z.and(&[tk.ge_i(48), tk.le_i(57)]));
+                let syn = z.and(&[m.ge_i(1), z.forall(std::slice::from_ref(&k), &digit, &[])]);
+                let mut p = z.int(0);
+                let mut mag = z.int(0);
+                for j in 1..=19i64 {
+                    let d = t.a.select(&st0.add_i(j - 1)).sub_i(48);
+                    p = p.mul(&z.int(10)).add(&d);
+                    mag = z.ite(&m.eq(&z.int(j)), &p, &mag);
+                }
+                let fits = z.ite(&neg, &mag.sub_i(1).le_i(i64::MAX), &mag.le_i(i64::MAX));
+                let exact = z.ite(&z.and(&[syn.clone(), fits]), &o.some.apply1(&z.ite(&neg, &mag.neg(), &mag)), &o.none);
+                let v = z.fresh_int_const("parse_value");
+                let hit = z.fresh_int_const("parse_hit");
+                let long = z.ite(&z.and(&[syn, hit.eq(&z.int(1))]), &o.some.apply1(&v), &o.none);
+                self.assume(st, g, z.and(&[v.ge_i(i64::MIN), v.le_i(i64::MAX)]));
+                let result = z.ite(&m.le_i(19), &exact, &long);
+                Ok(Val::Dt(result, rty.clone().unwrap_or(Ty::Opt)))
+            }
+            "string_push_int" | "string_push_int_pad" => {
+                // P17 (R-6e-28): append the decimal text of x; length and byte classes, digit values unmodelled
+                let pad = n == "string_push_int_pad";
+                let sv = argv(0)?.try_arr()?.clone();
+                let x = argv(1)?.try_ast()?.clone();
+                if code {
+                    if pad {
+                        self.prove_core(&st, g, &x.ge_i(0), pos(e), "call_requires", &what, None);
+                    }
+                    let room = sv.n.add_i(20).le_i(MAX_LEN);
+                    self.prove_core(&st, g, &room, pos(e), "call_requires", &what, None);
+                }
+                let mag = z.ite(&x.lt_i(0), &x.neg(), &x);
+                let mut digits = z.int(19);
+                let mut bound: i64 = 1_000_000_000_000_000_000;
+                for d in (1..=18i64).rev() {
+                    digits = z.ite(&mag.lt(&z.int(bound)), &z.int(d), &digits);
+                    bound /= 10;
+                }
+                let mut ext = z.ite(&x.lt_i(0), &digits.add_i(1), &digits);
+                if pad {
+                    let w = argv(2)?.try_ast()?.clone();
+                    ext = z.ite(&w.gt(&digits), &w, &digits);
+                }
+                let res_v = self.try_fresh(n, &Ty::User("string".to_string()))?;
+                let res = res_v.try_arr()?.clone();
+                self.assume(st, g, res.n.eq(&sv.n.add(&ext)));
+                let k = z.int_const("str!k");
+                let rng = z.and(&[k.ge_i(0), k.lt(&sv.n)]);
+                let keep = res.a.select(&k).eq(&sv.a.select(&k));
+                self.assume(st, g, z.forall(std::slice::from_ref(&k), &rng.implies(&keep), &[]));
+                let rk = res.a.select(&sv.n.add(&k));
+                let minus = z.and(&[k.eq(&z.int(0)), x.lt_i(0)]);
+                let class = z.ite(&minus, &rk.eq(&z.int(45)), &z.and(&[rk.ge_i(48), rk.le_i(57)]));
+                let rng2 = z.and(&[k.ge_i(0), k.lt(&ext)]);
+                self.assume(st, g, z.forall(std::slice::from_ref(&k), &rng2.implies(&class), &[]));
+                Ok(Val::Arr(res))
+            }
             "string_with_capacity" => {
                 // 4.4k-SR (R-6g9-14): an empty String with room reserved; capacity is not modelled
                 let nv = argv(0)?.try_ast()?.clone();

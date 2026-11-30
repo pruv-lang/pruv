@@ -1,0 +1,7 @@
+// spec: R-6e-28 reject
+// P17: a bool width is a type error, not a width error
+fn f(take s: String) -> String ! alloc
+  requires len(s) <= 100
+{
+  return string_push_int_pad(move s, 7, true);
+}

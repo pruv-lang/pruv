@@ -9668,6 +9668,17 @@ impl Checker {
         if cat.is_some() && matches!(n.as_str(), "map_take" | "vec_pop_front") && self.read_context != call_site {
             return Err(terr(line, col, "foreign_contract", format!("{n} is only allowed as a direct match scrutinee"), ""));
         }
+        if cat.is_some() && n == "string_push_int_pad" && e.args.len() == 3
+            && !matches!(e.args[2], Expr::BoolLit(_) | Expr::StrLit(_)) {
+            // P17 (R-6e-28): the pad width is an integer literal in 1..=19 (arity and literal kind are checked
+            // by the ordinary argument rules, so those keep type/arity and type/type_mismatch)
+            let ok = matches!(e.args.get(2), Some(Expr::IntLit(l)) if l.value.parse::<i64>().is_ok_and(|w| (1..=19).contains(&w)));
+            if !ok {
+                let (wl, wc) = e.args.get(2).map(|a| (a.line(), a.col())).unwrap_or((line, col));
+                return Err(terr(wl, wc, "int_text_width", "the width of string_push_int_pad must be an integer literal from 1 to 19",
+                    "write the width as a literal, for example string_push_int_pad(move s, x, 2)"));
+            }
+        }
         if cat.is_some() && matches!(n.as_str(), "vec_clear" | "vec_reserve" | "vec_extend_from_slice") && !c && self.statement_call != call_site {
             return Err(terr(line, col, "inout_context", format!("{n} must be a whole expression statement"), ""));
         }
@@ -9774,6 +9785,10 @@ impl Checker {
             if !string_element && self.is_extended(payload) {
                 return Err(terr(line, col, "foreign_owned_type", format!("{} cannot copy {}", n, tn(payload)), ""));
             }
+        }
+        if cat.is_some() && n == "str_parse_i64" && matches!(e.args.first(), Some(Expr::StrLit(l)) if !l.empty) {
+            // P17 (R-6e-28): a literal is passed as a static &str, so parsing it allocates nothing
+            self.static_lit = true;
         }
         match &cat {
             Some(_) if n == "string_eq" => {
@@ -11516,7 +11531,7 @@ fn cost_calls(stmts: &[Stmt], out: &mut Vec<Call>) {
 
 /// LB7 (R-6g6-3), LB9 (R-6g8-1): catalog text operations whose text argument may be a str subview.
 fn is_text_view_op(n: &str) -> bool {
-    matches!(n, "string_push_str" | "string_from" | "proc_args_push")
+    matches!(n, "string_push_str" | "string_from" | "proc_args_push" | "str_parse_i64")
 }
 
 /// R-6g9-3: `[]` outside a `ref [T]` view position

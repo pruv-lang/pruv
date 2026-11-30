@@ -72,7 +72,9 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P15-2 | Iterator leftovers | `map`/`filter`/`collect` as fused loops (closure body inlined into the loop, allocation only in `collect`); `any`/`all`/`position`/`find`/`take_while` (P5-3); `loop { .. }` and `break` with a value (P5-1); two adapters (`.enumerate().rev()`, `.zip(..).enumerate()`) and `zip` of a range; `chars()` and `encode_utf16()` (SD2-1, SD3-10, with P7-5 `char`); explicit `next()`; owned-component and non-scalar `Vec` elements (P4-2, P6-5, with P16) | V, U | high |
 | P16 | Mutable traversal and collections | `iter_mut`/`split_at_mut`; `clone_from`/`retain`/`drain`; map `entry`. Done (2026-11-30, both back ends, SPEC R-6q-5, design section 13): `for x in P.iter_mut()`, `.iter_mut().rev()`, `.iter_mut().enumerate()` and `.iter_mut().zip(Q.iter())` over mutable slices, fixed arrays and their field paths (scalar elements), `*x` reads and `*x = e` stores rewritten to the element place, every other mention of `P` in the body rejected (`parse/iter_mut_alias`), stores keep their range obligations; generated Rust is the hand `iter_mut` chain with `*x` and no index. Remaining: P16-2 | B, C, V, P31 | done |
 | P16-2 | Mutable traversal leftovers | `split_at_mut` (two disjoint mutable views); `retain`/`drain` on `Vec` (design 13.4); map `entry` (13.5); `clone_from` (no hand use, 13.6); `iter_mut` over a `Vec` (needs `v[i] = e` on `Vec`) and over non-scalar elements (P4-2, P6-5); closures in an `iter_mut` body; `*x` inside a loop invariant (invariants are outside the rewrite and may name `P`; `*x` there is not accepted); moves out of owned tuple components (P6-9) | B, C, V | high |
-| P17 | Text | integer parse/format; typed formatting builder (no macros) | P27 | medium |
+| P17 | Text | integer parse/format; typed formatting builder (no macros). Done (2026-11-30, section 14): `str_parse_i64`, `string_push_int`, `string_push_int_pad` on the Rust backend with a parse model exact up to 19 digits after the sign (longer: range of the `Some` value only) and length/prefix/digit-class facts (SPEC R-6e-28). Remaining: P17-1, P17-2 | P27 | medium |
+| P17-1 | Text on LLVM | LLVM lowering of the three P17 functions (digit loop into the native `u8` buffer, parse loop over the view); today `codegen/unsupported_type` | P17 | medium |
+| P17-2 | Text, remaining forms | width-specific parse (`Option<u8>` etc., after P11), parse from `[u8]`, radix 16 parse and format, a `[u8]` buffer writer, digit values in the format proof; port of opencode `format_iso`/`format_ext` (SD2-5) in bench | P17, P11 | medium |
 | P18a | f64 (exact FP) | FP64 sort (RNE, NaN kept), literals, IEEE compare, classify (`is_nan`/`is_finite`), selection (if, clamp, `min`/`max` encoded as ite), arithmetic with constant coefficients, explicit casts with range obligations (`i64(f)`: finite and in [-2^63, 2^63), truncate toward zero); no overflow obligation on f64 arithmetic; NaN payload and sign bit unobservable (no `to_bits`/`copysign`/`is_sign_negative`); Rust/LLVM codegen with no fast-math and no FMA contraction; f64 parse/format | V, P27, ABI | high |
 | P18b | f64 range contracts | contracts over variable-by-variable arithmetic (lerp, midpoint, `a<=b => a+c<=b+c`) and mixed Int/FP invariants (sums, round trips); needs a redesign: sound interval facts from rounding monotonicity generated before the query; spike shows plain FP queries exceed rlimit 20M and 60s | P18a | high |
 | P19 | Search and sort | `lower_bound`/`binary_search` with a sorted precondition; sort proven sorted and a permutation (one algorithm and type first, then `Ord` generic) | G8, std | high |
@@ -344,7 +346,7 @@ added in P13 step 0, plus SHAPE-DIFF-3 new rows (SD3-7..13; its rows 1-6 are SD2
 | SD2-2 | claude/handrust/src/lib.rs 645 `Collector` | `begun`/`used` are `i64` where hand has `usize`, so generated arithmetic is `checked_add`/`checked_sub` (`turns.pruv` 23 `Collector::new`) | P3 (usize fields and arithmetic in the bench rewrite; the language has `usize` since P3, decide whether the bench row adopts it) |
 | SD2-3 | lib shared ops (bench/l3/lib) | out-of-range arithmetic checks, division domain checks and the `2^40` push/reserve/append limit stay in the generated runtime where hand Rust has none | decide (proof-side: range obligations proven at call sites would remove them; the `2^40` cap is TIDY_SPEC §4.2-3) |
 | SD2-4 | opencode/hand/opencode.rs 264 `civil` | `pruv_div` needs a non-negative dividend; hand uses Euclidean division on negatives (Pruv shifts the date by 2000 years) | decide (Euclidean `div_euclid`/`rem_euclid` builtins, small; P10 or a std bundle) |
-| SD2-5 | opencode/hand/opencode.rs 277 `format_iso`, 283 `format_ext` | hand uses `format!`; Pruv writes by index/push | P17 (typed formatting builder) |
+| SD2-5 | opencode/hand/opencode.rs 277 `format_iso`, 283 `format_ext` | hand uses `format!`; Pruv writes by index/push | P17 builder done (R-6e-28: `string_push_int_pad` after the sign); the bench port remains, P17-2 |
 | SD2-6 | opencode/hand/opencode.rs 900 `finish(c: Collector)` | `take` of a plain struct parameter is rejected (`take is only for array, collection or aggregate parameters`); kept as `finish(inout c)` draining into an owned vector | P10 (owned-struct `take` parameter, with P6-8 per-type struct ownership) |
 | SD3-7 | budget M12-11 (depends on M12-07) | the lane-wide `[u16]` key form needs `HashMap<[u16], i64>`: `parse/small_int_unsupported` "[: non-i64 integer and [u16] type arguments require P11" (`[u16]` parameters and views compile) | P11 (`[u16]` type arguments); P14 assessed 2026-11-30: traits do not remove the need, no key-type hook in `HashMap` lowering (section 11.4) |
 | SD3-8 | codex `finish` prompt/reply replay (4.3f-F remainder) | hand keeps owned strings and the clipped flag per turn; the lane keeps offsets in `ht: [i64]` and a held byte arena `hb` across pages with no contract for offset bounds or UTF-8 validity; dropping the re-check gives `index_oob` (`held_prompt`) and `utf8_invalid` (`held_text`) | decide (a typed held-turn record across pages, P12, or a contract on the arena; not a workaround) |
@@ -640,3 +642,84 @@ as a `match` scrutinee today (R-6w-6); design with the P9a-8 accessor scrutinees
   A non-scalar slot needs a borrowed place binder in the proof; P16-2.
 - P6-9 (moves out of owned components): not changed; no P16 form moves an element. P16-2 with `drain`.
 - From P15-2: only the iterator head parsing was reused; `map`/`filter`/`collect` stay P15-2. From P14-2: nothing.
+
+## 14. P17 text: integer parse/format and formatting builder (design, 2026-11-30)
+
+### 14.1 Hand uses
+
+A sweep of the hand Rust in bench/ (49 files) found these text forms in product code (bench drivers excluded):
+
+| Form | Hand Rust | Where |
+|---|---|---|
+| parse decimal `i64` from a `&str` | `t.parse::<i64>().ok()` | claude/handrust lib.rs 175, 190; qwen lib.rs 457, 471; codex.rs 208; opencode.rs 305, 584; json hand_json.rs 410 |
+| parse hex digits | `u32::from_str_radix(d, 16)`, `c.to_digit(16)` | claude lib.rs 357; json 356; qwen 569 |
+| append decimal | `format!("{}", n)`, `write!(s, "{}", n)` | codex.rs (status lines), opencode.rs |
+| append zero-padded | `format!("{:02}", m)`, `{:04}`, `{:06}` of non-negative values, sign written first | m11/m12 `format_iso`, codex.rs 193, opencode.rs 279, 285 |
+
+`usize`/`u32` decimal parse and `{:08x}` appear only in bench drivers. Every formatted value is an integer, a string or
+a literal; no hand use formats a user type through `Display`.
+
+### 14.2 Forms
+
+Three catalog functions (G6, SPEC R-6e-28):
+
+- `str_parse_i64(t: str) -> Option<i64>`, no effect. Accepts what `str::parse::<i64>` accepts: an optional single `+`
+  or `-`, then one or more ASCII digits, value in `[-2^63, 2^63)`. Empty input, a sign alone, any other byte
+  (including a non-ASCII UTF-8 byte, a space, a second sign) and an out-of-range value give `None`. No panic, no
+  allocation. `t` may be `subview(t, lo, hi)` (R-6g6-3).
+- `string_push_int(s: String, x: i64) -> String ! alloc` appends the decimal text of `x` (`-` first when negative).
+- `string_push_int_pad(s: String, x: i64, w: i64) -> String ! alloc` appends `x` zero-padded to at least `w` digits;
+  `w` is an integer literal in `1..=19` (else `type/int_text_width`) and `0 <= x` is a call precondition (hand code
+  writes the sign itself, then pads the magnitude, 14.1).
+
+Other widths: parse to `i64`, then a range-checked cast of the `Some` value (`u8(v)` proves `0 <= v <= 255`,
+`verify/cast_range` otherwise). A width-specific parse
+needs narrow type arguments (`Option<u8>` is `parse/small_int_unsupported` until P11); one difference is recorded: hand
+`"-0".parse::<u8>()` is an error while the narrowing gives `0`. Width-specific parse, `[u8]` parse, radix 16 and the
+`[u8]` buffer writer are P17-2.
+
+### 14.3 Builder
+
+The formatting builder is the chain of string appends that already exists plus the two new ones:
+`s = string_push_str(move s, "t="); s = string_push_int(move s, t); s = string_push_char(move s, 10);`. It is typed by
+the catalog signatures: a wrong argument type is `type/type_mismatch`, there is no implicit conversion, and each step
+appends to the same buffer (no temporary `String`, no hidden allocation besides the growth of `s`; with `--foreign-checks all` the helper also
+copies the input and rebuilds the suffix with `format!` to check the postcondition). No macro and no
+`Display` trait: the hand uses format only integers, strings and literals, which these functions cover, and a trait
+would need P14-2 impls on built-in types and P11 for owned results. `bool` is a `push_str` of a literal.
+
+### 14.4 Proof
+
+`str_parse_i64`: with `n = len(t)`, `st = (n >= 1 && (t[0] == 43 || t[0] == 45)) ? 1 : 0`, `m = n - st` and
+`ok = m >= 1 && forall k in st..n: 48 <= t[k] <= 57`, the magnitude is the Horner value of the digits
+`p_j = 10 * p_(j-1) + (t[st + j - 1] - 48)`. For `m <= 19` the result is exactly
+`ok && mag <= (neg ? 2^63 : 2^63 - 1) ? Some(neg ? -mag : mag) : None`. For `m >= 20` (leading zeros) the verifier
+knows `Some(v) ==> ok` and the range of `v`, not its value. The model is a bounded `ite` chain of 19 terms, no
+quantified recursion.
+
+`string_push_int(_pad)`: requires `len(s) + 20 <= 2^40`; ensures `len(r) == len(s) + d` where `d` is the sign plus the
+digit count (an `ite` over `10^k`, `max(w, digits)` for the padded form), `r[j] == s[j]` for `j < len(s)`, and every
+appended byte is an ASCII digit except a leading `-` when `x < 0`. The digit values are not modelled (a division
+chain per byte would cost more than the uses need); run tests check the text.
+
+### 14.5 Code shape
+
+| Form | Generated Rust | Hand Rust |
+|---|---|---|
+| parse | `pruv_g6_str_parse_i64(t)` = `t.parse::<i64>().ok()` (inline helper) | `t.parse::<i64>().ok()` |
+| decimal | `pruv_g6_string_push_int(s, x)` = `write!(s, "{}", x)` | `write!(s, "{}", x)` / `format!` |
+| padded | `pruv_g6_string_push_int_pad(s, x, 6)` = `write!(s, "{:0pruv_w$}", x, pruv_w = w as usize)` | `write!(s, "{:06}", x)` |
+
+The helpers are `#[inline(always)]` with the catalog precondition check in front under `--foreign-checks` (SPEC run-time boundary checks), as for every G6
+shim; `str_parse_i64` has no precondition.
+
+LLVM: the three functions are rejected (`codegen/unsupported_type`, "integer text (P17) needs the Rust backend") and
+tested by tests/spec/r6e_28_llvm.pruv; the run test tests/spec/r6e_28_text.pruv runs on
+Rust only. P17-1 holds the LLVM lowering (digit loop into the `u8` buffer, parse loop).
+
+### 14.6 Decisions on the waiting rows
+
+- SD2-5 (opencode `format_iso`/`format_ext`): the builder now covers the hand shape; the Pruv port in bench/ is
+  unchanged (bench/ is read only here), so the row stays open pointing to a port change.
+- SD3-11, SD3-12 point to P10/P11, not P17; unchanged.
+- From P16-2, P15-2, P14-2, P13-2: nothing is needed by these forms; none taken.

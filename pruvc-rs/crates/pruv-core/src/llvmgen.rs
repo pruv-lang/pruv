@@ -10416,6 +10416,9 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     }
                     match c.name.as_str() {
                         "set_new" | "set_insert" | "set_remove" | "set_contains" if !funcs.contains_key(c.name.as_str()) => rust_only.push((c.line, c.col, "HashSet")),
+                        "string_push_int" | "string_push_int_pad" | "str_parse_i64" if !funcs.contains_key(c.name.as_str()) => {
+                            rust_only.push((c.line, c.col, "integer text (P17)"))
+                        }
                         "map_remove" => rust_only.push((c.line, c.col, "map_remove")),
                         "map_take" => rust_only.push((c.line, c.col, "map_take")),
                         "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),

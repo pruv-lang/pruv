@@ -1,0 +1,9 @@
+// spec: R-6e-28 reject
+// P17: "256" parses to 256, which has no u8 value
+fn f() -> u8 ! alloc {
+  let o: Option<i64> = str_parse_i64("256");
+  match o {
+    Some(v) => { return u8(v); }
+    None => { return u8(0); }
+  }
+}

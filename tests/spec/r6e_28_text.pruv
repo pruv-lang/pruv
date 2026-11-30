@@ -1,0 +1,66 @@
+// spec: R-6e-28 accept
+// P17: the formatting builder (push_str, push_char, push_int, push_int_pad) and parse, run on the Rust backend
+fn put(take s: String, t: str) -> String ! alloc
+  requires len(s) <= 1000 && len(t) <= 30
+  ensures len(result) <= len(s) + 52
+{
+  let mut r: String = string_push_str(move s, t);
+  r = string_push_char(move r, 61);
+  let o: Option<i64> = str_parse_i64(t);
+  match o {
+    Some(v) => { r = string_push_int(move r, v); }
+    None => { r = string_push_str(move r, "none"); }
+  }
+  r = string_push_char(move r, 32);
+  return move r;
+}
+
+fn iso(y: i64, mo: i64, d: i64) -> String ! alloc
+  requires -999999 <= y && y <= 999999 && 1 <= mo && mo <= 12 && 1 <= d && d <= 31
+  ensures len(result) == 13
+{
+  let mut s: String = string_new();
+  if y < 0 {
+    s = string_push_char(move s, 45);
+    s = string_push_int_pad(move s, 0 - y, 6);
+  } else {
+    s = string_push_char(move s, 43);
+    s = string_push_int_pad(move s, y, 6);
+  }
+  s = string_push_char(move s, 45);
+  s = string_push_int_pad(move s, mo, 2);
+  s = string_push_char(move s, 45);
+  s = string_push_int_pad(move s, d, 2);
+  return move s;
+}
+
+pub fn report() -> String ! alloc {
+  let mut s: String = string_new();
+  s = put(move s, "42");
+  s = put(move s, "-7");
+  s = put(move s, "+5");
+  s = put(move s, "-0");
+  s = put(move s, "");
+  s = put(move s, "-");
+  s = put(move s, "12a");
+  s = put(move s, "9223372036854775807");
+  s = put(move s, "9223372036854775808");
+  s = put(move s, "-9223372036854775808");
+  s = put(move s, "-9223372036854775809");
+  s = put(move s, "é");
+  s = put(move s, "0000000000000000000000042");
+  s = string_push_int(move s, 0);
+  s = string_push_char(move s, 32);
+  s = string_push_int(move s, -9223372036854775807 - 1);
+  s = string_push_char(move s, 32);
+  s = string_push_int_pad(move s, 0, 3);
+  s = string_push_char(move s, 32);
+  s = string_push_int_pad(move s, 12345, 2);
+  s = string_push_char(move s, 32);
+  let a: String = iso(2026, 11, 30);
+  s = string_push_str(move s, string_to_str(a));
+  s = string_push_char(move s, 32);
+  let b: String = iso(-44, 3, 5);
+  s = string_push_str(move s, string_to_str(b));
+  return move s;
+}
