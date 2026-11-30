@@ -1256,3 +1256,15 @@ rule, reject codes, proof story, LLVM status.
 | 4 (row 2b remainder) | R-6p-5b | `usize` parameters of a pred / contract-expanded function | an `i64` argument and mixed arithmetic (`type/type_mismatch`); `inout` / `take` parameters stay `type/pred_signature` | expansion substitutes the argument; its `usize` range fact comes along | done (expanded on both backends) |
 | 6 (row 4, SD2-4) | R-6p-5c | `div_euclid(a, b)` / `rem_euclid(a, b)` on `i64`, code only | `b == 0` or `i64::MIN / -1` (`verify/div`); in a contract `type/effect_in_contract`; non-`i64` operands `type/type_mismatch`; the names are `type/reserved` | the verifier's integer `div` / `mod` are Euclidean, so the result is exact | done (`sdiv` / `srem` rounded with two selects; `--no-verify` domain guard) |
 | 3 (r12d part) | R-6t-4c | a bare `[u8]` / `[u16]` element read stored into a `u8` / `u16` fixed array element or bound by a `let` declared `u8` / `u16` becomes the cast `u8(s[i])` / `u16(s[i])` | other expressions, an `[i64]` source, a field place (`type/type_mismatch`); r11 binding a fixed result as `[u8]` and lending a fixed place as mutable `[u8]` are SD-LANG-2 | the cast range follows from the element facts | done (`trunc`; checked cast under `--no-verify`) |
+
+### 19.3 SD-LANG-2 (left)
+
+- Rows 7/9 (SD3-7, SD3-9, probes r7 / r9): `u16` / `[u16]` type arguments (`Option<u16>`, `HashMap<[u16], i64>`
+  keys); 19.1 notes the LLVM layout.
+- Row 11 (probe r11): binding a fixed `[u8; N]` result as a `[u8]` local (`type/fixed_array_operation` today) and
+  lending a fixed place as a mutable `[u8]` parameter.
+- Rows 1/10 (probes r1, r1b, r1c, r10): `for ch in s.chars()`, `for u in s.encode_utf16()`.
+- R-6e-29 on LLVM (`codegen/unsupported_type`, llvm_pending); untyped `Some(s)` / `Ok(s)` of a `String` still needs
+  the explicit type arguments (probes r12c / r13); `Option<str>` (r13b) stays `type/type_argument`.
+- R-6p-5c: the `verify/div` fix text for `div_euclid` / `rem_euclid` still names the `/` domain.
+- Optional runtime cases from the SD-LANG audits (audit_a / audit_b) not added in the cap.
