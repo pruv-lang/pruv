@@ -3005,6 +3005,12 @@ impl Checker {
                         && crate::gtype::key_is_nested_collection_field(&f.ty)
                         && (!matches!(f.ty.as_str(), "hashmap<i64,i64>" | "hashmap<string,i64>")
                             || self.collection_records.borrow().contains(d.name()));
+                    if matches!(d, TypeDecl::Enum(_)) && ft.has_string_value() {
+                        // R-6e-29: an enum payload stays rejected
+                        return Err(terr(f.line, f.col, "foreign_owned_type",
+                            format!("field {} cannot have the type {} in an enum payload", f.name, tn(&ft)),
+                            "use a struct field or a String payload"));
+                    }
                     if ft.contains_collection()
                         && !(d.tparams().is_empty() && ((crate::gtype::key_is_owned_field(&f.ty)
                             && !crate::gtype::key_is_nested_collection_field(&f.ty) || nested_field)
@@ -3226,7 +3232,8 @@ impl Checker {
         for d in types {
             if decl_fields(d).iter().any(|(_, fd)| {
                 let t = GType::from_key(&fd.ty);
-                t.is_array() || t == strt() || t.is_collection()
+                // R-6e-29: an Option<String> field owns its String, so the record is not Copy
+                t.is_array() || t == strt() || t.is_collection() || t.has_string_value()
             }) {
                 direct.insert(d.name().to_string());
             }
