@@ -1574,6 +1574,24 @@ fn elem_type(at: &GType) -> GType {
 }
 
 impl Checker {
+    /// R-6t-4c: a `[u8]` / `[u16]` element read is i64-typed; stored into a u8 / u16 place it is
+    /// rewritten to the cast `u8(a[i])` / `u16(a[i])`, whose range the element facts prove.
+    fn narrow_elem_read(value: &mut Expr, want: &GType, scope: &Scope) {
+        let arr = match want.to_key().as_str() { "u8" => "array_u8", "u16" => "array_u16", _ => return };
+        let Expr::Index(ix) = &*value else { return };
+        let Expr::Var(base) = &*ix.array else { return };
+        let Some(v) = scope.get(&base.name) else { return };
+        if v.ty.name != arr || !v.ty.args.is_empty() { return; }
+        let (line, col) = (ix.line, ix.col);
+        let inner = value.clone();
+        *value = Expr::Call(Call {
+            line, col, name: want.to_key(), args: vec![inner],
+            ty: None, targs: None, inst: None, old: None, opaque_c: false,
+        });
+    }
+}
+
+impl Checker {
     /// src_names: explicit mode only, the name of each function as written (Python `Function.src_name`); empty otherwise.
     fn new(prog: &Program, externs: &[String], src_names: &[String]) -> Res<Checker> {
         let mut funcs: HashMap<String, Rc<FuncInfo>> = HashMap::new();
@@ -4927,6 +4945,7 @@ impl Checker {
                 } else {
                     // R-6g9-3: a static text local is the literal's read-only global
                     self.static_lit = matches!(s.value, Expr::StrLit(_)) && self.static_lets.contains(&s.name);
+                    Self::narrow_elem_read(&mut s.value, &sty, scope);
                     let r = self.expect(&mut s.value, &sty, scope, false, None).map(|_| ());
                     self.static_lit = false;
                     r
@@ -5085,6 +5104,7 @@ impl Checker {
                 self.expect_index(&mut s.index, scope, false)?;
                                 // G2 A5: stored value is bool for a bool array; G3: exactly T for a [T]
                 let want_val = elem_type(&v.ty);
+                Self::narrow_elem_read(&mut s.value, &want_val, scope);
                 self.expect(&mut s.value, &want_val, scope, false, None)?;
                 if Self::is_iteration_binder(&s.value, scope) {
                     self.own(&s.value, scope)?;

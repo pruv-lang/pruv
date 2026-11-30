@@ -1,0 +1,4 @@
+// spec: R-6t-4c accept
+fn put(s: [u8]) -> [u8; 4] requires len(s) >= 4 { let mut d: [u8; 4] = [0; 4]; for i in 0..4 { d[i] = s[i]; } return d; }
+fn first(s: [u8]) -> i64 requires len(s) >= 1 ensures result <= 255 { let x: u8 = s[0]; return i64(x); }
+fn wide(s: [u16]) -> i64 requires len(s) >= 1 ensures result <= 65535 { let y: u16 = s[0]; return i64(y); }

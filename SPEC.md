@@ -3869,6 +3869,18 @@ variants (R-6u-5).
   as a `[T]` local stay as they are (SD-LANG-1). Tests: [accept](tests/spec/r6t_4a_copy_range_fixed.pruv),
   [str source](tests/spec/r6t_4a_copy_range_fixed_str.pruv), [reject copy_within](tests/spec/r6t_4a_within_fixed.pruv),
   [runtime](tests/runtime/sdlang_4_copy_range_fixed.pruv), must_reject `sdlang_4_*`.
+- R-6t-4c **A `[u8]` / `[u16]` element read into a narrow place (SD-LANG-1 3, 2026-12-01).** A `[u8]` or
+  `[u16]` element read `s[i]` is typed `i64` (R-6t-1). When that bare read (an `Index` of a `[u8]` / `[u16]`
+  variable, nothing around it) is the value of an element store into a `u8` / `u16` fixed array place
+  (`d[i] = s[i]` on `[u8; N]` / `[u16; N]`) or of a `let` declared `u8` / `u16`, the checker rewrites it to the
+  cast `u8(s[i])` / `u16(s[i])` (R-6t-3). The cast range follows from the element facts, so the verified program
+  carries no new obligation; under `--no-verify` both backends keep the checked cast (`try_from`, panic "cast out
+  of range"). Rust emits `(... as i64) as u8`; LLVM a `trunc`. Unchanged: any other expression (`s[i] + 1`), an
+  `[i64]` source and a `u8` field place stay `type/type_mismatch`; binding a fixed `[u8; N]` result as a `[u8]`
+  local and lending a fixed place as a mutable `[u8]` parameter stay as they are (SD-LANG-2). Tests:
+  [accept](tests/spec/r6t_4c_narrow_elem.pruv), [reject i64 source](tests/spec/r6t_4c_narrow_i64.pruv),
+  [reject expression](tests/spec/r6t_4c_narrow_expr.pruv), [reject ensures](tests/spec/r6t_4c_narrow_ensures.pruv),
+  [runtime](tests/runtime/r6t_4c_narrow_elem.pruv).
 - R-6t-5 **Function length parameters and fixed arrays of string literals.** A function may declare
   `const N: i64` in its generic parameter list, alongside ordinary type parameters. Structs and enums
   cannot declare const parameters. In an array type `[T; N]` or repeat literal `[x; N]`, a length
