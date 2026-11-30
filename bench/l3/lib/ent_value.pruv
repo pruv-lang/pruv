@@ -1044,9 +1044,14 @@ pub fn pstr_units(pool: [i64], w: [i64], p: i64) -> [i64] ! alloc
 pub fn pstr_eq_lit(pool: [i64], w: [i64], p: i64, s: str) -> bool
 {
   if tag_at(w, p) != 6 { return false; }
-  let n: i64 = slot_bytes(w, p);
-  if n != len(s) { return false; }
-  let off: i64 = slot_off(w, p);
+  return span_eq_lit(pool, Span { off: slot_off(w, p), size: slot_bytes(w, p) }, s);
+}
+
+pub fn span_eq_lit(pool: [i64], span: Span, s: str) -> bool
+{
+  let n: i64 = span.size;
+  if n != len(s) || n > 1073741823 { return false; }
+  let off: i64 = crate::ent_u16::clamp(span.off, 1073741823);
   let mut i: i64 = 0;
   while i < n
     invariant 0 <= i && i <= n && n == len(s) && n <= 1073741823 && 0 <= off && off <= 1073741823
