@@ -11,3 +11,5 @@ tests/parse_edge/str_err_del.pruv -text
 bench/l0/data/index-euc-kr.txt -text
 # LG2: pruvc-rs include_str!s this file; Windows CRLF checkout would put \r into the Rust IR only
 pruvc/utf8_valid.ll text eol=lf
+# include_str! IR snippets: a CRLF checkout adds one byte per line to the emitted IR (nightly Windows llvm golden)
+pruvc-rs/crates/pruv-core/src/*.ll text eol=lf
