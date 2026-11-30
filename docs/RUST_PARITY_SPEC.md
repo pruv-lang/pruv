@@ -1271,3 +1271,30 @@ rule, reject codes, proof story, LLVM status.
   for `div_euclid` / `rem_euclid` with an `i64::MIN` dividend and the `--no-verify` domain guard; narrowing runtime
   cases (`u16`, `let`, `inout` / `take` sources, nested index, `--no-verify`); `[u8]` read into a `u16` place
   (widening); a field place `p.d[i]`; spec tests for a `usize` literal argument and `inout` / `take` pred parameters.
+
+### 19.4 SD-LANG-2 (2026-12-01)
+
+| item | row | rule | reject codes | proof story | LLVM |
+|---|---|---|---|---|---|
+| 1 r9 | R-6p-5d | `u16` as a type argument of `Option` (fields, params, results, enum payloads); untyped `Some` / `None` take the expected `u16`; a literal outside 0..65535 is rejected | `type/small_int_unsupported` (`Vec<u16>`, `Result<u16, _>`; stage moved from `parse` to `type`), `type/type_argument` (generic args), `type/int_range` (literal range), `type/type_mismatch` (`i64` option); `Option<u8>` stays `parse/small_int_unsupported` | the payload is 0..65535 under `is_some` (well-formedness fact) | supported |
+| 4 r12c / r13 | R-6e-29b | untyped `Some(s)` / `Ok(s)` of a `String` take their type arguments from the expected type (let annotation, parameter, return), like Rust inference; the move of `s` is the R-6e-29 move | `type/foreign_move` (use after the move), `type/type_mismatch` (no expected type) | the same as the typed constructor | `codegen/unsupported_type` + llvm_pending (R-6e-29 family) |
+| 4 r13b | - | `Option<str>` stays `type/type_argument`: Rust needs a lifetime for `Option<&str>` in a result without a borrowed input (E0106), so there is no hand form with the same shape | - | - | - |
+| 6 | R-6e-29c | `some_val` / `ok_val` of an `Option<String>` / `Result<String, E>` in a contract is a borrowed `&str` (was `codegen/internal_error`) | `type/type_mismatch` (compared with an integer) | the contract reads the payload, no move | `codegen/unsupported_type` + llvm_pending |
+| 3B r11 | R-6t-4d | a whole `let mut` `[T; N]` local or `inout [T; N]` parameter lent `inout` to an `inout [T]` parameter of a program function outside `resize_params` (checked after all bodies, forwarding followed) | `type/inout_argument` (resizing / reserving / forwarded callee, builtin callee, other element type, non-mut local, field / element / call place) | callee sees `len(d) == N`, caller keeps `N`; element facts only from `ensures` | supported (fixed address + constant `N`) |
+| 5 | R-6p-5c | the `verify/div` fix text for `div_euclid` / `rem_euclid` names their own domain (divisor != 0, not `i64::MIN / -1`) | - | unchanged | - |
+
+Rust shape: `Option<u16>`, `Some(s)` without turbofish, `&mut a` coerced to `&mut [u8]`, `o.as_ref().map(|s| s.as_str())`
+in a contract check.
+
+### 19.5 SD-LANG-3 (left)
+
+- Row 7 (probe r7): `HashMap<[u16], i64>` keys (needs the LLVM map key ABI and a prover key index for `[u16]`).
+- Rows 1/10 (probes r1, r1b, r1c, r10): `for ch in s.chars()` / `for u in s.encode_utf16()`: new decoder ops in both
+  runtimes, proof contracts for the code points / units and a termination measure (bytes left); `string_push_char`
+  takes an `i64` today (`i64(c)`).
+- Row 11 part A (probe r11): binding a fixed `[u8; N]` result as a `[u8]` local (`type/fixed_array_operation`):
+  needs an owned copy (`.to_vec()` / LLVM copy with an `alloc` effect) with `len(v) == N`, not a view of the temp slot.
+- R-6e-29 family on LLVM (owned `Option<String>` / `Result<String, E>`, R-6e-29b / R-6e-29c rows in llvm_pending).
+- Cheap cases from the SD-LANG-1 audit OPTIONAL list not done: `div_euclid` / `rem_euclid` runtime cases with an
+  `i64::MIN` dividend and the `--no-verify` guard; narrowing runtime cases; `[u8]` into a `u16` place; a field place
+  `p.d[i]`; spec tests for a `usize` literal argument and `inout` / `take` pred parameters.
