@@ -1,0 +1,4 @@
+fn f(a: [f64; 3]) -> bool {
+  let r: Result<i64> = arr_binary_search(a, 1.0);
+  return is_ok(r);
+}

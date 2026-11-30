@@ -139,6 +139,10 @@ pub fn rty_g(g: &GType, param: bool) -> String {
         let elem = if *elem == GType::str() { "&'static str".into() } else { rty_g(elem, false) };
         return format!("[{}; {}]", elem, n);
     }
+    if g.name == "array" && g.args.len() == 1 {
+        let elem = rty_g(&g.args[0], false);
+        return if param { format!("&[{elem}]") } else { format!("::std::vec::Vec<{elem}>") };
+    }
     if structured_builtin(g) {
         let x = rty_g(&g.args[0], false);
         if g.name == "option" {

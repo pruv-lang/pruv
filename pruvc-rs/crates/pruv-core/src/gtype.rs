@@ -66,6 +66,9 @@ impl GType {
     pub fn i64() -> GType {
         GType::new("i64", Vec::new())
     }
+    pub fn f64() -> GType {
+        GType::new("f64", Vec::new())
+    }
     pub fn bool() -> GType {
         GType::new("bool", Vec::new())
     }
@@ -253,7 +256,7 @@ impl GType {
     pub fn fixed_elem_bytes(elem: &GType) -> u64 {
         if *elem == Self::str() {
             16
-        } else if elem.owner.is_some() {
+        } else if *elem == Self::f64() || elem.owner.is_some() {
             // Element permits i64 and bool, so both layouts must fit.
             8
         } else {
@@ -346,7 +349,7 @@ pub(crate) fn key_is_scalar_vec(key: &str) -> bool {
 /// for the duration of one internal call.
 pub(crate) fn key_is_fixed_borrow(actual: &str, expected: &str) -> bool {
     let (a, e) = (GType::from_key(actual), GType::from_key(expected));
-    e.is_array() && e.args.is_empty() && a.fixed_shape().is_some_and(|(el, _)| Some(el.clone()) == e.array_elem())
+    e.is_array() && (e.args.is_empty() || e.array_elem() == Some(GType::f64())) && a.fixed_shape().is_some_and(|(el, _)| Some(el.clone()) == e.array_elem())
 }
 
 pub(crate) fn key_is_vec_slice_arg(actual: &str, expected: &str) -> bool {

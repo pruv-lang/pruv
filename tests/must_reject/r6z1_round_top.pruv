@@ -1,0 +1,6 @@
+// P18a-3: the round trip near 2^63 keeps the cast_range obligation (2^63 - 1 rounds up to 2^63)
+fn f(m: i64) -> i64
+  requires m == 9223372036854775807
+{
+  return i64(f64(m));
+}

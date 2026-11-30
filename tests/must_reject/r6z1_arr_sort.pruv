@@ -1,0 +1,3 @@
+fn f(inout a: [f64]) -> () {
+  arr_sort(inout a);
+}

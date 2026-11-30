@@ -790,7 +790,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   lent on both backends (an `inout` String parameter is `type/inout_type`) ([runtime](tests/runtime/lg1_2_b5_inout_str.pruv)).
 - R-6d-4 **Host records (LG1-2 G3).** A top-level item `trusted rust struct Name { f: T, .. } = "::crate::Path";`
   declares a record whose Rust type is owned by a `--rust-extern` crate (or `::std`, as for fn paths). Field types are limited to `bool`,
-  `i8`..`i64`, `u8`..`u64`, `String` and `Vec<i64>`; type parameters and invariants are rejected
+  `i8`..`i64`, `u8`..`u64`, `f64` (P18a-2), `Option<f64>` (P18a-3, R-6z1-7), `String` and `Vec<i64>`; type parameters and invariants are rejected
   (`type/foreign_signature`); the path follows the `trusted rust fn` path rules (`type/foreign_path`). Inside Pruv
   the record is an ordinary struct value for construction, field reads and proofs. The Rust backend emits
   `use ::crate::Path as Name;` and no struct item, so the host type must have the same `pub` fields and derive
@@ -3655,7 +3655,7 @@ fn is_digit(c: char) -> bool
   [for binder](tests/must_reject/p7_const_for_binder.pruv), [char from int](tests/must_reject/p7_const_char_int.pruv),
   [negative division](tests/must_reject/p7_const_neg_div.pruv).
 - R-6t-4 **Fixed-length arrays (values).** `[T; N]` is a local value type written in a `let` annotation;
-  `T` is a scalar integer of any width, `char` or `bool`, and `N` is a closed constant expression (literals,
+  `T` is a scalar integer of any width, `char`, `bool` or (Rust back end, R-6z1-6) `f64` (8 bytes), and `N` is a closed constant expression (literals,
   constants, `+ - * / %`, casts) evaluated in its own width, `>= 0`; `N = 0` is allowed. One array holds at most
   65536 bytes (element size times `N`, overflow included). The literals are `[a, b, c]` (all elements of one type; an
   annotation fixes it, otherwise the first element that is not a bare integer literal, otherwise `i64`) and `[x; N]`
@@ -4423,7 +4423,8 @@ back end only (R-6z1-5).
   variable or literal is `m` whenever `-2^53 <= m <= 2^53` (every such integer is an `f64`), and inside that range
   the `cast_range` obligation is discharged; outside it the ordinary `cast_range` obligation must still hold (so
   `i64(f64(m))` with `m` near `2^63` is `verify/cast_range`) and the value is the rounded one (`2^53 + 1` gives `2^53`).
-  Tests: [round trip](tests/spec/r6z1_round.pruv), [2^53 + 1](tests/spec/r6z1_round_over.pruv).
+  Tests: [round trip](tests/spec/r6z1_round.pruv), [2^53 + 1](tests/spec/r6z1_round_over.pruv),
+  [`i64::MAX` round trip](tests/spec/r6z1_round_top.pruv).
 - R-6z1-5 **Code.** The Rust back end prints `f64` as `f64`, literals with an `_f64` suffix, the operators as
   written, `f64_is_nan(x)` as `x.is_nan()` (likewise `is_infinite`, `is_finite`, `abs`, `fract`), `f64_min(a, b)` as
   `a.min(b)`, `f64_max` as `a.max(b)`, `f64_clamp(x, lo, hi)` as `x.clamp(lo, hi)`, `f64(i)` as `(i as f64)` and a
@@ -4444,21 +4445,47 @@ back end only (R-6z1-5).
   fields give `Clone, Copy, PartialEq`, a `String` field only `Clone, Debug`).
   `==`/`!=` on a type other than `f64` that holds an `f64` (a struct, enum, `Option`, tuple, at any depth) is
   `type/eq_type` in code and in contracts, and so is a type argument holding an `f64` (including `f64` itself) of a
-  generic callee that compares its type parameter with `==`: whole-value equality would be Rust `PartialEq` in code
+  generic callee that compares its type parameter with `==`, and a `map_updated` whose value type holds an `f64`
+  (it compares the stored value with `==`, also through a generic callee): whole-value equality would be Rust `PartialEq` in code
   and structural identity in the proof, and the two differ on NaN and on the zeros; compare the `f64` fields
   instead. A map key or set element that is `f64` or a builtin type holding one (`Option<f64>`) is
   `type/f64_key`; a user type holding an `f64` is `type/foreign_owned_type` (no `Eq` or `Hash`). Tests: [accept](tests/spec/r6z1_compound.pruv),
   [key](tests/spec/r6z1_key.pruv), [nested key](tests/spec/r6z1_key_nested.pruv),
   [Option key](tests/spec/r6z1_key_option.pruv), [contract constructor](tests/spec/r6z1_ctor.pruv),
   [contract == on Option](tests/spec/r6z1_ceq_option.pruv), [contract == on a struct](tests/spec/r6z1_ceq_struct.pruv),
-  [generic ==](tests/spec/r6z1_ceq_generic.pruv), [code ==](tests/spec/r6z1_eq_code.pruv).
+  [generic ==](tests/spec/r6z1_ceq_generic.pruv), [code ==](tests/spec/r6z1_eq_code.pruv),
+  [tuple ==](tests/spec/r6z1_eq_tuple.pruv), [enum ==](tests/spec/r6z1_eq_enum.pruv),
+  [Result ==](tests/spec/r6z1_eq_result.pruv), [nested ==](tests/spec/r6z1_eq_nested.pruv),
+  [Option !=](tests/spec/r6z1_ne_option.pruv), [map_updated](tests/spec/r6z1_map_updated.pruv),
+  [map_updated through a generic](tests/spec/r6z1_map_updated_generic.pruv),
+  [map_updated on a struct holding f64](tests/spec/r6z1_map_updated_rec.pruv) (accept control with a non-f64 value:
+  [generic put](tests/runtime/g6_m06_generic_put.pruv)), [NaN Result payload](tests/spec/r6z1_result_nan.pruv).
+  **Arrays (P18a-3).** `[f64]` and `[f64; N]` hold `f64` (Rust `&[f64]` borrowed, `Vec<f64>` owned, `[f64; N]`): read
+  `a[i]`, `len(a)`, `for x in a` and the loops of R-6q-2 and R-6q-4 (`iter`, `rev`, `enumerate`, `zip`, as for
+  `[i64]`; the binder is the element's IEEE value, and the facts `x == P[k]` there are read as "x is the same IEEE
+  value as `P[k]`", so a NaN element binds NaN), `alloc(n, v)`, fixed literals `[a, b, c]` and `[x; N]` (an `f64`
+  element is 8 bytes under the R-6t-4 size limit), element writes `a[i] = x` (also through a struct field and in
+  loops), with the usual index obligations (`verify/index_oob`). `alloc(n, v)` is `[f64]` when the expected type is
+  `[f64]` (a `let` annotation or a parameter), else `[i64]` as before. A `[f64; N]` argument is borrowed as a `[f64]`
+  parameter (R-6t-4). The proof keeps each element as the same IEEE value (a written NaN reads back as NaN). `==` and
+  `!=` on a whole array are `type/eq_type` for `[f64]` and `type/fixed_array_operation` for `[f64; N]`;
+  `arr_sort`, `arr_binary_search` and `sorted` on either are `type/sort_elem` (no total order, R-6z2). In
+  `--no-verify` code a negative `alloc` length stops the program. Rust back end only (LLVM
+  `codegen/unsupported_type`). Tests: [accept](tests/spec/r6z1_arr.pruv), [loops, fields, fixed borrow](tests/spec/r6z1_arr_more.pruv),
+  [index](tests/spec/r6z1_arr_index.pruv), [arr_sort](tests/spec/r6z1_arr_sort.pruv),
+  [sorted](tests/spec/r6z1_arr_sorted.pruv), [arr_binary_search on `[f64; N]`](tests/spec/r6z1_arr_search.pruv),
+  [negative alloc, `--no-verify`](tests/spec/r6z1_arr_alloc_neg.pruv), [LLVM](tests/spec/r6z1_arr_llvm.pruv).
 - R-6z1-7 **Host, trusted and foreign signatures (P18a-2).** A host entry takes and returns `f64`, records and enums
   holding `f64`, `Vec<f64>` (borrowed as `&Vec<f64>`, or `take` by value) and `inout` records with `f64` fields
   (`&mut`); the host ABI is the Rust type itself. A `trusted rust fn` and a foreign function may take and return
   `f64`. The Pruv form of req `turns_of`/`open_steps` (G6) takes the external tool count as `f64` and decides
-  `tools > 0.0` in Pruv (docs/RUST_PARITY_SPEC.md section 9, G6). Tests:
+  `tools > 0.0` in Pruv (docs/RUST_PARITY_SPEC.md section 9, G6). A host record (R-6d-4) field may be `f64` or
+  `Option<f64>` (P18a-3, docs/RUST_PARITY_SPEC.md section 16.9): the Rust field is the same type, the proof keeps the
+  payload as the same IEEE value (a `Some(NaN)` field reads back as NaN), and `Option` of any other payload in a
+  host record is still `type/foreign_signature` (no optional-field row in P12). Tests:
   [host and trusted](tests/spec/r6z1_host.pruv), [G6 turns](tests/spec/r6z1_g6_turns.pruv),
-  [LLVM host entry](tests/spec/r6z1_host_llvm.pruv).
+  [LLVM host entry](tests/spec/r6z1_host_llvm.pruv), [Option<f64> host field](tests/spec/r6z1_host_opt.pruv),
+  [Option<i64> host field](tests/spec/r6z1_host_opt_field.pruv).
 - R-6z1-8 **Parse and format (P18a-2).** `str_parse_f64(t)` is Rust `t.parse::<f64>().ok()`. The proof decides only
   `None` against `Some`: `None` for the empty text, a lone sign or a non-ASCII byte, `Some` for an optional sign and
   decimal digits; the value in `Some` is an opaque `f64` (rounding of the decimal text is not modelled), and other
@@ -4466,7 +4493,9 @@ back end only (R-6z1-5).
   `Display`, shortest round-trip digits, no exponent): requires `len(s) + 400 <= 2^40`, keeps `s` as a prefix and adds
   1 to 400 bytes, exactly 3 for NaN and `+inf` and 4 for `-inf`; effect `alloc`. `str_parse_f64` reads a text view
   (a `str` argument, never stored); `string_push_f64` takes the `String`. Tests: [accept](tests/spec/r6z1_text.pruv), [opaque value](tests/spec/r6z1_text_value.pruv),
-  [NaN length](tests/spec/r6z1_text_nan.pruv).
+  [NaN length](tests/spec/r6z1_text_nan.pruv), [decided tags](tests/spec/r6z1_text_tags.pruv),
+  [`string_push_f64` length requirement](tests/spec/r6z1_text_requires.pruv). The value in `Some` and the digits
+  written stay unspecified in the proof (the program still uses Rust `parse` and `Display`): a sound digit-text model measured past rlimit 20M (docs/RUST_PARITY_SPEC.md section 16.9).
   Must-reject copies of the reject tests are in tests/must_reject/r6z1_*.
 
 ## 6z2. Search and sort (P19)
@@ -5050,8 +5079,8 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/empty_enum` | type | an enum without variants |
 | `type/entry_main` | type | the root `main` is not `pub fn main() -> ()` |
 | `type/entry_signature` | type | a host entry has a parameter or result type the host cannot pass (Rust owned collections and state follow R-6p-8) |
-| `type/eq_type` | type | `==` or `!=` on a type that does not support whole-value equality |
-| `type/f64_key` | type | an `f64` map key or set element (R-6z1-6) |
+| `type/eq_type` | type | `==` or `!=` on a type that does not support whole-value equality, including `map_updated` whose value type holds `f64` (R-6z1-6) |
+| `type/f64_key` | type | an `f64` map key or set element, or a builtin type holding one such as `Option<f64>` (R-6z1-6) |
 | `type/field_type` | type | a field type that is not allowed (unit, an array in a generic type, ...) |
 | `type/field_name` | type | a field name does not start with a lower-case letter |
 | `type/fixed_array_element` | type | an unsupported fixed-length array element or a nonliteral element of a fixed `str` array (R-6t-4, R-6t-5) |

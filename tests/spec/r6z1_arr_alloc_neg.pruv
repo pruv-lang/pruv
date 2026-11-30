@@ -1,0 +1,7 @@
+// spec: R-6z1-6 accept
+// --no-verify: a negative f64 alloc length stops the program (the verified build proves 0 <= n)
+pub fn run() -> i64 ! alloc {
+  let n: i64 = 1 - 2;
+  let a: [f64] = alloc(n, 0.0);
+  return len(a);
+}

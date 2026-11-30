@@ -36,6 +36,7 @@ pub fn array_elem_name(n: &str) -> Option<&'static str> {
         "array_u8" => Some("u8"),
         "array_u16" => Some("u16"),
         "array_bool" => Some("bool"),
+        "array<f64>" => Some("f64"),
         _ => None,
     }
 }
@@ -270,7 +271,7 @@ fn g2_cand_stmts(stmts: &[Stmt], pick: &dyn Fn(&str) -> bool, lits: bool, ghost:
 /// and, if `str` is not in skip, the StrLit of every expression in requires/ensures/body).
 /// Internal names contained in `skip` are skipped.
 pub fn first_g2_unimplemented(prog: &Program, skip: &[&str]) -> Option<(i64, i64, String)> {
-    let pick = |t: &str| (t == "str" || (is_array_name(t) && t != "array")) && !skip.contains(&t);
+    let pick = |t: &str| matches!(t, "str" | "array_u8" | "array_u16" | "array_bool") && !skip.contains(&t);
     let lits = !skip.contains(&"str");
     for f in &prog.functions {
         for p in &f.params {

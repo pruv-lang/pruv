@@ -1,0 +1,5 @@
+// spec: R-6z1-8 reject
+// P18a-3: string_push_f64 needs len(s) + 400 <= 2^40 (verify/call_requires)
+fn f(take s: String, x: f64) -> String ! alloc {
+  return string_push_f64(move s, x);
+}

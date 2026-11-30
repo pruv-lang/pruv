@@ -1,0 +1,4 @@
+// spec: R-6z1-6 reject
+fn f(a: [f64]) -> i64
+  requires sorted(a)
+{ return 0; }

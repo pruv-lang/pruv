@@ -1,0 +1,2 @@
+// P18a-3: == on Result<f64> is type/eq_type
+fn f(a: Result<f64>, b: Result<f64>) -> bool { return a == b; }

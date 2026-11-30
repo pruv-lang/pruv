@@ -1,0 +1,1 @@
+{"stage": "type", "code": "foreign_signature", "line": 2, "flags": ["--rust-extern", "host=libhost.rlib"]}

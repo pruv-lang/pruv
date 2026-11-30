@@ -1,0 +1,6 @@
+// spec: R-6z1-6 reject
+// P18a-3: map_updated compares values with ==; an f64 value type is type/eq_type (NaN, -0.0)
+fn need(m: HashMap<i64, f64>, m0: HashMap<i64, f64>, z: f64) -> i64
+  requires map_updated::<i64, f64>(m, m0, 1, z)
+{ return 1; }
+pub fn run() -> i64 { return 0; }

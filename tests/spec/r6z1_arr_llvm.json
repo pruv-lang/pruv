@@ -1,0 +1,1 @@
+{"stage": "codegen", "code": "unsupported_type", "line": 2, "backend": "llvm", "out_contains": ["f64 (P18a) needs the Rust backend"]}

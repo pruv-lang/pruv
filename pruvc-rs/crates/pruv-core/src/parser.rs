@@ -605,7 +605,7 @@ fn is_bool_shaped(e: &Expr) -> bool {
 /// P7-1: an element type a fixed-length array cannot hold yet.
 fn fixed_element(line: i64, col: i64, what: &str) -> PruvError {
     PruvError::new("type", line, col, "fixed_array_element",
-        format!("a fixed-length array holds scalar integers, char or bool, found {}", what),
+        format!("a fixed-length array holds scalar integers, char, bool, str or f64, found {}", what),
         "use a buffer ([T]) or a Vec for other elements")
 }
 
@@ -1067,7 +1067,7 @@ impl Parser<'_> {
     fn fixed_array_type(&mut self, open: &Tok, e: &Tok, fixed_ok: bool) -> R<GType> {
         let elem = if let Some(t) = self.scope.get(&e.val).filter(|t| !t.is_const_arg()) {
             t.clone()
-        } else if e.val.starts_with("crate::") || matches!(e.val.as_str(), "bool" | "str") || intwidth::of(&e.val).is_some() {
+        } else if e.val.starts_with("crate::") || matches!(e.val.as_str(), "bool" | "str" | "f64") || intwidth::of(&e.val).is_some() {
             GType::new(&e.val, Vec::new())
         } else {
             return Err(fixed_element(e.line, e.col, &e.val));
@@ -2757,7 +2757,7 @@ impl Parser<'_> {
                 if self.at(";", 0) {
                     return Err(fixed_element(inner.line, inner.col, "a compound type"));
                 }
-                return Err(self.err("only [i64], [u8], [u16] and [bool] arrays exist", "use [i64], [u8], [u16] or [bool]", Some(&inner)));
+                return Err(self.err("only [i64], [u8], [u16], [bool] and [f64] arrays exist", "use [i64], [u8], [u16], [bool] or [f64]", Some(&inner)));
             }
             let mut e = if self.at("crate", 0) { self.type_path()? } else { self.ident()? }; // G4: a qualified element type
             let mut alias_elem: Option<GType> = None;
@@ -2794,6 +2794,8 @@ impl Parser<'_> {
                 GType::i64()
             } else if e.val == "u8" {
                 GType::u8()
+            } else if e.val == "f64" {
+                GType::f64()
             } else if e.val == "u16" {
                 GType::u16()
             } else if e.val == "bool" {
@@ -2801,12 +2803,12 @@ impl Parser<'_> {
             } else if crate::intwidth::is_narrow(&e.val) {
                 // P3: the other scalar widths have no buffer type yet (parity row P3-1)
                 return Err(self.small_int_unsupported(&e,
-                    "arrays of this width are not available yet (parity row P3-1); only [i64], [u8], [u16] and [bool] arrays exist"));
+                    "arrays of this width are not available yet (parity row P3-1); only [i64], [u8], [u16], [bool] and [f64] arrays exist"));
             } else if is_upper(&e.val) || e.val.starts_with("crate::") {
                 // G3: a type parameter (the checker: needs Element); other types: the checker rejects them
                 self.named_type(&e, false)?
             } else {
-                return Err(self.err("only [i64], [u8], [u16] and [bool] arrays exist", "use [i64], [u8], [u16] or [bool]", Some(&e)));
+                return Err(self.err("only [i64], [u8], [u16], [bool] and [f64] arrays exist", "use [i64], [u8], [u16], [bool] or [f64]", Some(&e)));
             };
             // Concrete arrays use their builtin type names.
             let arr_ty = mk_array(elem);

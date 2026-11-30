@@ -1,0 +1,1 @@
+{"gen_contains": ["imported_tools: imported"], "flags": ["--rust-extern", "p18a3_host=libp18a3_host.rlib"], "run": {"backends": ["rust"], "flags_matrix": [[], ["--foreign-checks", "all"], ["--no-verify"]], "rust_externs": {"p18a3_host": "tests/runtime/p18a3_host.rs"}, "exit": 0, "stdout_lines": ["0 Some(2.0)", "1 None", "2 None", "3 None", "4 Some(0.5)", "5 Some(inf)", "103"]}}

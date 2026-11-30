@@ -1,0 +1,4 @@
+// P18a-3: == on a struct whose field is a struct holding f64 (nested) is type/eq_type
+struct P { x: f64 }
+struct Q { p: P, n: i64 }
+fn f(a: Q, b: Q) -> bool { return a == b; }

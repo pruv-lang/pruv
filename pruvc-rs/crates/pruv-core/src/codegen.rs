@@ -1188,9 +1188,10 @@ fn fixed_key(t: &str) -> Option<GType> {
     GType::try_from_key(t).ok().filter(GType::is_fixed)
 }
 
-/// P7-1: the fixed-array type of an expression.
-fn fixed_of(e: &Expr) -> Option<GType> {
-    expr_ty(e).as_deref().and_then(fixed_key)
+/// Arrays whose slots are read and written directly at their declared Rust type.
+fn direct_elem(t: &str) -> Option<GType> {
+    if array_elem_name(t) == Some("f64") { return Some(GType::f64()); }
+    fixed_key(t)?.fixed_parts().map(|(e, _)| e.clone())
 }
 
 /// The array element type name of the expression ("i64" if it is not an array).
@@ -3252,9 +3253,9 @@ impl<'a> Gen<'a> {
                         try_conv(et, "pruv_x")?
                     ));
                 }
-                if let Some(et) = aty.and_then(|t| GType::from_key(t).fixed_parts().map(|(e, _)| e.clone())) {
+                if let Some(et) = aty.and_then(direct_elem) {
                     // P7-1 B: a fixed-length array read in a runtime contract, through a shared borrow
-                    let conv = if matches!(et.name.as_str(), "bool" | "str") { "" } else { " as i128" };
+                    let conv = if matches!(et.name.as_str(), "bool" | "str" | "f64") { "" } else { " as i128" };
                     return Ok(format!("{{ let pruv_a = &({}); let pruv_i: i128 = {}; if pruv_i >= 0 && pruv_i < pruv_a.len() as i128 {{ pruv_a[pruv_i as usize]{} }} else {{ pruv_ud(\"array index out of range\") }} }}", a, i, conv));
                 }
                 if aty == Some("string") {
@@ -4219,7 +4220,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 let Stmt::Let(binder) = &w.body[k] else { unreachable!("lowered for element binder") };
                 let place_ty = GType::from_key(expr_ty(place).as_deref().unwrap_or(""));
                 let base = place_ty.view_base().cloned().unwrap_or(place_ty);
-                let stored = if base.name == "vec" {
+                let stored = if base.name == "vec" || (base.name == "array" && !base.args.is_empty()) {
                     base.args[0].to_key()
                 } else if self.layout(place) != "i64" {
                     // a narrow storage layout (`[i64 | 0..=9]` kept as u8) yields its stored width, like the index read
@@ -4931,9 +4932,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 let v = self.e(&x.value)?;
                 let place = format!("{}.{}", x.name, x.fields.join("."));
                 let fty = self.field_path_ty(&x.name, &x.fields);
-                if let Some(f) = fty.as_deref().and_then(fixed_key) {
-                    // P7-1 B: an inline `[T; N]` field stores the element at its own type
-                    let elem = rty_g(f.fixed_parts().unwrap().0, false);
+                if let Some(elem) = fty.as_deref().and_then(direct_elem) {
+                    let elem = rty_g(&elem, false);
                     let text = if self.verified {
                         format!("{{ let pruv_i: i64 = {i}; let pruv_x: {elem} = {v}; unsafe {{ *{place}.get_unchecked_mut(pruv_i as usize) = pruv_x; }} }}")
                     } else {
@@ -4963,9 +4963,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 };
                 self.emit(ind, &text);
             }
-            Stmt::IndexAssign(x) if self.vars.get(&x.name).is_some_and(|t| fixed_key(t).is_some()) => {
+            Stmt::IndexAssign(x) if self.vars.get(&x.name).and_then(|t| direct_elem(t)).is_some() => {
                 // P7-1: index and value first, then the store (the value may read the array)
-                let elem = rty_g(fixed_key(&self.vars[&x.name]).unwrap().fixed_parts().unwrap().0, false);
+                let elem = rty_g(&direct_elem(&self.vars[&x.name]).unwrap(), false);
                 let v = |s: &mut Self| s.e(&x.value);
                 if self.verified {
                     let i = self.idx_usize(&x.index)?;
@@ -6155,8 +6155,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 let i = self.e(&x.index)?;
                 Ok(format!("((unsafe {{ *{}.as_bytes().get_unchecked(({}) as usize) }}) as i64)", a, i))
             }
-            Expr::Index(x) if fixed_of(&x.array).is_some() => {
-                // P7-1: a fixed array element is read at its own type (no widening)
+            Expr::Index(x) if expr_ty(&x.array).as_deref().and_then(direct_elem).is_some() => {
+                // A fixed array or f64 element is read at its own type (no widening)
                 let a = self.e(&x.array)?;
                 if !self.verified {
                     let i = self.idx_i64(&x.index)?;
@@ -6351,15 +6351,22 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     if !self.verified {
                         let n0 = self.e(arg(a, 0)?)?;
                         let v0 = self.e(arg(a, 1)?)?;
+                        if elem == "f64" {
+                            // P18a-3: inline, so the shared prelude (and every golden) stays unchanged
+                            return Ok(self.cost_buffer(format!(
+                                "{{ let pruv_n: i64 = {}; let pruv_v: f64 = {}; if pruv_n < 0 || pruv_n > (1i64 << 40) {{ pruv_ovf(\"alloc length outside 0..2^40\") }} vec![pruv_v; pruv_n as usize] }}",
+                                n0, v0
+                            )));
+                        }
                         let f = if elem == "i64" { "pruv_alloc".to_string() } else { format!("pruv_alloc_{elem}") };
                         return Ok(self.cost_buffer(format!("{}({}, {})", f, n0, v0)));
                     }
                     // Source order: n first, v later (vec![v; n] evaluates v first)
                     let n0 = self.e(arg(a, 0)?)?;
                     let v0 = self.e(arg(a, 1)?)?;
-                    if elem == "bool" {
+                    if matches!(elem, "bool" | "f64") {
                         return Ok(format!(
-                            "{{ let pruv_n: i64 = {}; let pruv_v: bool = {}; vec![pruv_v; pruv_n as usize] }}",
+                            "{{ let pruv_n: i64 = {}; let pruv_v: {elem} = {}; vec![pruv_v; pruv_n as usize] }}",
                             n0, v0
                         ));
                     }

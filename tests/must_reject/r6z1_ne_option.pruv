@@ -1,0 +1,2 @@
+// P18a-3: != on Option<f64> is type/eq_type as well
+fn f(a: Option<f64>, b: Option<f64>) -> bool { return a != b; }

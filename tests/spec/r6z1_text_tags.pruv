@@ -1,0 +1,19 @@
+// spec: R-6z1-8 accept
+// P18a-3: the decided str_parse_f64 tags (None for "", "-", "+", a non-ASCII byte; Some for digits with a sign)
+fn some(o: Option<f64>) -> bool
+  ensures result == is_some(o)
+{
+  match o { Some(v) => { return true; } None => { return false; } }
+}
+fn tags() -> bool
+  ensures result
+{
+  let a: Option<f64> = str_parse_f64("");
+  let b: Option<f64> = str_parse_f64("-");
+  let c: Option<f64> = str_parse_f64("+");
+  let d: Option<f64> = str_parse_f64("1é");
+  let e: Option<f64> = str_parse_f64("-12");
+  let g: Option<f64> = str_parse_f64("007");
+  return !some(a) && !some(b) && !some(c) && !some(d) && some(e) && some(g);
+}
+pub fn run() -> i64 { if tags() { return 1; } return 0; }

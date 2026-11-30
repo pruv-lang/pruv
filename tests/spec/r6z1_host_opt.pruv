@@ -1,0 +1,50 @@
+// spec: R-6z1-7 accept
+// P18a-3: an `Option<f64>` field of a host record (RUST_PARITY §16.9): hand req.rs 772
+// `imported_tools: if item.tools > 0.0 { Some(item.tools) } else { None }` decided in Pruv and stored in the record.
+trusted rust struct TurnRec { id: i64, tools: f64, imported_tools: Option<f64> } = "::p18a3_host::TurnRec";
+trusted rust fn ext_count() -> i64 ! io
+  ensures 0 <= result && result <= 1000
+  = "::p18a3_host::ext_count";
+trusted rust fn ext_tools(k: i64) -> f64 ! io
+  ensures true
+  = "::p18a3_host::ext_tools";
+trusted rust fn push_turn(take t: TurnRec) -> () ! io
+  ensures true
+  = "::p18a3_host::push_turn";
+trusted rust fn show() -> () ! io
+  ensures true
+  = "::p18a3_host::show";
+
+fn turn_of(k: i64, tools: f64) -> TurnRec
+  ensures is_some(result.imported_tools) == (tools > 0.0)
+  ensures is_some(result.imported_tools) ==> some_val(result.imported_tools) == tools
+{
+  let mut imported: Option<f64> = None::<f64>;
+  if tools > 0.0 { imported = Some::<f64>(tools); }
+  return TurnRec { id: k, tools: tools, imported_tools: imported };
+}
+
+pub fn run() -> i64 ! alloc, io
+{
+  let n: i64 = ext_count();
+  let mut kept: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && 0 <= kept && kept <= k
+    decreases n - k
+  {
+    let t: TurnRec = turn_of(k, ext_tools(k));
+    match t.imported_tools { Some(v) => { kept = kept + 1; } None => { } }
+    push_turn(move t);
+    k = k + 1;
+  }
+  // a NaN stored in the Option<f64> field reads back as NaN (not equal to itself)
+  let z: f64 = 0.0;
+  let x: TurnRec = TurnRec { id: 9, tools: z / z, imported_tools: Some::<f64>(z / z) };
+  match x.imported_tools {
+    Some(v) => { assert f64_is_nan(v); if !(v == v) { kept = kept + 100; } }
+    None => { }
+  }
+  show();
+  return kept;
+}

@@ -1950,7 +1950,7 @@ impl<'a> FnVerifier<'a> {
             Ty::GArray(e) => {
                 let int = z.int_sort();
                 let len = z.int_const(&format!("{}.len", n));
-                if e.owner.is_some() {
+                if e.owner.is_some() || *e == GType::f64() {
                     let esort = self.model.try_sort_of(&Ty::from_gtype(e))?;
                     let arr_sort = z.array_sort(&int, &esort);
                     Ok(Val::Arr(Arr::abs(z.constant(&n, &arr_sort), len, base.to_string(), e.clone())))
@@ -2223,6 +2223,8 @@ impl<'a> FnVerifier<'a> {
             let (a, n) = self.model.buf_parts(fty, &term)?;
             let arr = if let Some(Coll::Vec(elem)) = fty.coll() {
                 coll_arr(a, n, name, &elem)
+            } else if let Ty::GArray(e) = fty {
+                Arr::abs(a, n, name.to_string(), e.clone())
             } else if let Some(g) = match fty { Ty::Inst(g) if g.is_fixed() => Some(g.clone()), _ => None } {
                 // P7-1 B: a `[T; N]` field read back keeps its type and the constant length N
                 let (elem, len) = g.fixed_shape().unwrap();
@@ -2615,7 +2617,7 @@ impl<'a> FnVerifier<'a> {
                 Val::Arr(old_arr) => {
                     // G6 A1: an element type without a legacy array type (a Vec<X>, X not a parameter) is re-created as a Vec
                     let fty = match (&old_arr.elem, &old_arr.ety) {
-                        (Elem::Abs, Some(e)) if e.owner.is_none() => Ty::Inst(GType::new("vec", vec![e.clone()])),
+                        (Elem::Abs, Some(e)) if old_arr.fix.is_none() && e.owner.is_none() && *e != GType::f64() => Ty::Inst(GType::new("vec", vec![e.clone()])),
                         _ => old_arr.array_ty(),
                     };
                     let nv = self.try_fresh(n, &fty)?;
@@ -3578,6 +3580,7 @@ impl<'a> FnVerifier<'a> {
         let fill = match args.first() {
             Some(v) => pack(v)?,
             None if is_bool => self.z.bool_val(false),
+            None if *e == GType::f64() => self.z.fp_val(0.0),
             None => self.z.int(0),
         };
         let mut a = self.z.const_array(&int, &fill);
@@ -3795,7 +3798,7 @@ impl<'a> FnVerifier<'a> {
                 let mut aety: Option<GType> = None;
                 if let Some(Ty::GArray(el)) = self.t(x.ty.as_deref()) {
                     // G3: alloc of a [T]
-                    if el.owner.is_some() {
+                    if el.owner.is_some() || el == GType::f64() {
                         aelem = Elem::Abs;
                         aety = Some(el);
                     } else {
