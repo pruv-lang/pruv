@@ -665,6 +665,28 @@ pub struct ForHead {
     /// L-gaps 14 (4.4t-RV): `for i in (a..b).rev()`; the hidden counter runs down from `b` and the first body
     /// statement binds `i = counter - 1`.
     pub rev: bool,
+    /// P15: the iterator form of a slice loop (`P.iter()` and its one adapter); `Plain` for ranges and `for x in P`.
+    pub kind: ForKind,
+}
+/// P15: the iterator chain of a lowered slice loop. The body starts with the element lets: `x = P[K]` (`Rev`:
+/// `x = P[E - 1 - K]`), then for `Enumerate` the index `i = K` and for `Zip` the second element `y = Q[K]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ForKind {
+    #[default]
+    Plain,
+    Rev,
+    Enumerate,
+    Zip,
+}
+impl ForKind {
+    /// the number of leading body lets the header binds (element reads and the enumerate index)
+    pub fn binder_lets(self) -> usize {
+        match self { ForKind::Plain | ForKind::Rev => 1, ForKind::Enumerate | ForKind::Zip => 2 }
+    }
+    /// the number of leading body lets that read an element (typed by the checker)
+    pub fn element_lets(self) -> usize {
+        if self == ForKind::Zip { 2 } else { 1 }
+    }
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForMap {

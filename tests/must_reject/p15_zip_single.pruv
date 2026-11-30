@@ -1,0 +1,5 @@
+// P15: a single binder over `.zip(..)` (it yields pairs)
+fn f(a: [i64], b: [i64]) -> ()
+{
+  for x in a.iter().zip(b.iter()) { }
+}

@@ -3266,7 +3266,10 @@ impl Parser<'_> {
             let lab = self.next();
             self.expect(":")?;
             let name = lab.val[1..].to_string();
-            if !(self.at("while", 0) || (self.at("for", 0) && !self.at("(", 1))) {
+            // P15: a pair binder labels only an iterator loop `for (a, b) in P.iter()..` (not a map iteration)
+            let pair_iter = self.at("for", 0) && self.at("(", 1) && self.at(")", 5) && self.at("in", 6)
+                && self.iter_place_len_at(7).is_some();
+            if !(self.at("while", 0) || (self.at("for", 0) && !self.at("(", 1)) || pair_iter) {
                 return Err(PruvError::new("parse", lab.line, lab.col, "loop_label_target",
                     "a loop label must be followed by `while` or `for x in ...`",
                     "`loop` and labeled blocks are not available; label a while or for loop"));
@@ -3360,11 +3363,16 @@ impl Parser<'_> {
         if self.at("for", 0) && self.at("(", 1) {
             self.bump();
             self.expect("(")?;
-            let key = self.ident()?.val;
+            let key_tok = self.ident()?;
             self.expect(",")?;
-            let val = self.ident()?.val;
+            let val_tok = self.ident()?;
             self.expect(")")?;
             self.expect("in")?;
+            if self.iter_place_len().is_some() {
+                // P15: `for (i, x) in P.iter().enumerate()` / `for (x, y) in P.iter().zip(Q.iter())`
+                return self.for_iter(l, c, vec![key_tok, val_tok]);
+            }
+            let (key, val) = (key_tok.val, val_tok.val);
             let place = self.map_iteration_place()?;
             let mut invariants = Vec::new();
             while self.at("invariant", 0) {
@@ -3573,6 +3581,9 @@ impl Parser<'_> {
     /// bounds; the checker also makes `i` read-only in the body except for the synthesized step, holds `v` read-only,
     /// and turns a `Vec` element read into `vec_get`. The `if true` scope drops the hidden names after the loop.
     fn for_loop(&mut self, l: i64, c: i64, var: Tok) -> R<Stmt> {
+        if self.iter_place_len().is_some() {
+            return self.for_iter(l, c, vec![var]);
+        }
         let rev = self.for_rev_head();
         if rev {
             self.bump();
@@ -3582,7 +3593,7 @@ impl Parser<'_> {
         if rev && !range {
             return Err(PruvError::new("parse", l, c, "for_iterable",
                 "`.rev()` in a for loop takes a half-open range `(a..b).rev()`",
-                "iterator adapters over slices and Vecs are not available yet (bundle P15)"));
+                "reverse a slice or Vec with `v.iter().rev()` (R-6q-4)"));
         }
         let end = if range {
             self.bump();
@@ -3614,7 +3625,7 @@ impl Parser<'_> {
         if !self.at("{", 0) {
             return Err(PruvError::new("parse", l, c, "for_iterable",
                 "a for loop iterates a half-open range `a..b` or a slice/Vec place `v`",
-                "iterator adapters (iter, enumerate, zip, rev, map, filter) are not available yet (bundle P15)"));
+                "iterate `v.iter()` with one adapter: `.enumerate()`, `.zip(w.iter())` or `.rev()` (R-6q-4); map and filter are P15-2"));
         }
         let mut body = self.block()?;
         let var_ = |name: &str| Expr::Var(Var { line: l, col: c, name: name.to_string(), ty: None });
@@ -3656,7 +3667,7 @@ impl Parser<'_> {
                 if !matches!(place, Expr::Var(_)) {
                     return Err(PruvError::new("parse", first.line(), first.col(), "for_iterable",
                         "a for loop iterates a half-open range `a..b` or a slice/Vec place `v` (a binding or field path)",
-                        "bind the collection to a local first; iterator adapters are bundle P15"));
+                        "bind the collection to a local first, then `for x in v` or `for x in v.iter()` (R-6q-4)"));
                 }
                 let counter = format!("__pruv_for_i_{l}_{c}");
                 let len = Expr::Call(Call {
@@ -3701,7 +3712,177 @@ impl Parser<'_> {
         };
         lets.push(Stmt::While(While {
             line: l, col: c, cond, invariants, decreases, body,
-            for_head: Some(ForHead { var: var.val, counter, slice: !range, rev }), label: None,
+            for_head: Some(ForHead { var: var.val, counter, slice: !range, rev, kind: ForKind::Plain }), label: None,
+        }));
+        Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
+            then: lets, els: Vec::new() }))
+    }
+
+    /// P15: the head `P.iter()` with `P` a binding or field path: the number of tokens of `P` when the tokens from
+    /// here are `Id (. Id)* . iter ( )`.
+    fn iter_place_len(&self) -> Option<usize> {
+        self.iter_place_len_at(0)
+    }
+
+    fn iter_place_len_at(&self, b: usize) -> Option<usize> {
+        if self.peek(b).kind != Kind::Id {
+            return None;
+        }
+        let mut k = 1;
+        loop {
+            if self.at(".", b + k) && self.at_ident("iter", b + k + 1) && self.at("(", b + k + 2) && self.at(")", b + k + 3) {
+                return Some(k);
+            }
+            if self.at(".", b + k) && self.peek(b + k + 1).kind == Kind::Id && !self.at("(", b + k + 2) {
+                k += 2;
+                continue;
+            }
+            return None;
+        }
+    }
+
+    /// P15: parses `P.iter()` (see `iter_place_len`) and returns the place `P`.
+    fn iter_place(&mut self) -> R<Expr> {
+        let Some(n) = self.iter_place_len() else {
+            let t = self.peek(0);
+            return Err(PruvError::new("parse", t.line, t.col, "for_iterable",
+                "`zip` takes a slice or Vec place iterator `Q.iter()`",
+                "bind the collection to a local first and write `.zip(q.iter())`"));
+        };
+        let t = self.next();
+        let mut e = Expr::Var(Var { line: t.line, col: t.col, name: t.val, ty: None });
+        let mut k = 1;
+        while k < n {
+            self.bump();
+            let f = self.next();
+            e = Expr::FieldAccess(FieldAccess { line: f.line, col: f.col, base: Box::new(e), field: f.val, ty: None });
+            k += 2;
+        }
+        for tok in [".", "iter", "(", ")"] {
+            if tok == "iter" { self.bump(); } else { self.expect_tok(tok)?; }
+        }
+        Ok(e)
+    }
+
+    /// P15 (RUST_PARITY_SPEC section 12): a `for` over a slice/Vec iterator chain `P.iter()` with at most one adapter
+    /// `.rev()`, `.enumerate()` or `.zip(Q.iter())`, lowered like `for x in P` (one hidden index `K`, no iterator
+    /// object):
+    ///
+    /// ```text
+    /// if true {
+    ///   let E: i64 = len(P); [zip: let E2: i64 = len(Q);]
+    ///   let mut K: i64 = 0;
+    ///   while K < E [zip: && K < E2]
+    ///     invariant 0 <= K && K <= E   invariant len(P) == E   [zip: K <= E2, len(Q) == E2]
+    ///     invariant <user, index(x) and index(y) = K>
+    ///     decreases E - K
+    ///   { let x = P[K] (rev: P[E - 1 - K]); [enumerate: let i: i64 = K;] [zip: let y = Q[K];] body; K = K + 1; }
+    /// }
+    /// ```
+    fn for_iter(&mut self, l: i64, c: i64, binders: Vec<Tok>) -> R<Stmt> {
+        let p = self.iter_place()?;
+        let mut q = None;
+        let kind = if self.at(".", 0) && self.at_ident("rev", 1) && self.at("(", 2) && self.at(")", 3) {
+            (0..4).for_each(|_| self.bump());
+            ForKind::Rev
+        } else if self.at(".", 0) && self.at_ident("enumerate", 1) && self.at("(", 2) && self.at(")", 3) {
+            (0..4).for_each(|_| self.bump());
+            ForKind::Enumerate
+        } else if self.at(".", 0) && self.at_ident("zip", 1) && self.at("(", 2) {
+            (0..3).for_each(|_| self.bump());
+            q = Some(self.iter_place()?);
+            self.expect_tok(")")?;
+            ForKind::Zip
+        } else {
+            ForKind::Plain
+        };
+        if self.at(".", 0) {
+            let t = self.peek(0);
+            return Err(PruvError::new("parse", t.line, t.col, "for_iterable",
+                "a for loop takes `P.iter()` with at most one adapter: `.rev()`, `.enumerate()` or `.zip(Q.iter())`",
+                "map, filter, take_while and longer chains are not available yet (P15-2); write the loop body"));
+        }
+        let pair = matches!(kind, ForKind::Enumerate | ForKind::Zip);
+        if pair != (binders.len() == 2) {
+            return Err(PruvError::new("parse", l, c, "for_iterable",
+                if pair { "`.enumerate()` and `.zip(..)` bind a pair: write `for (a, b) in ..`" }
+                else { "a pair binder `for (a, b) in` takes `.enumerate()` or `.zip(Q.iter())`" },
+                "`for (i, x) in v.iter().enumerate()` or `for (x, y) in a.iter().zip(b.iter())`"));
+        }
+        let mut user_invs = Vec::new();
+        while self.at("invariant", 0) {
+            self.bump();
+            user_invs.push(self.expr()?);
+        }
+        if self.at("decreases", 0) {
+            return Err(PruvError::new("parse", l, c, "for_decreases",
+                "a for loop generates its own measure; remove the decreases clause", ""));
+        }
+        if !self.at("{", 0) {
+            return Err(PruvError::new("parse", l, c, "for_iterable",
+                "a for loop takes `P.iter()` with at most one adapter: `.rev()`, `.enumerate()` or `.zip(Q.iter())`",
+                "map, filter and longer chains are not available yet (P15-2)"));
+        }
+        let mut body = self.block()?;
+        let var_ = |name: &str| Expr::Var(Var { line: l, col: c, name: name.to_string(), ty: None });
+        let lit = |v: &str| Expr::IntLit(IntLit { line: l, col: c, value: v.to_string(), ty: None, kind: Default::default() });
+        let bin = |op: &str, a: Expr, b: Expr| Expr::Binary(Binary {
+            line: l, col: c, op: op.to_string(), left: Box::new(a), right: Box::new(b), ty: None,
+        });
+        let let_ = |name: &str, mutable: bool, value: Expr, line: i64, col: i64| Stmt::Let(Let {
+            borrowed: false, line, col, name: name.to_string(), mutable, ty: "i64".to_string(), value, refine: None,
+        });
+        let len = |e: &Expr| Expr::Call(Call {
+            line: l, col: c, name: "len".to_string(), args: vec![e.clone()], ty: None,
+            targs: None, inst: None, old: None, opaque_c: false,
+        });
+        let index = |a: &Expr, i: Expr| Expr::Index(Index { line: l, col: c, array: Box::new(a.clone()), index: Box::new(i), ty: None });
+        let counter = format!("__pruv_for_i_{l}_{c}");
+        let end = format!("__pruv_for_end_{l}_{c}");
+        let end2 = format!("__pruv_for_end2_{l}_{c}");
+        let mut lets = vec![let_(&end, false, len(&p), l, c)];
+        if let Some(q) = &q {
+            lets.push(let_(&end2, false, len(q), l, c));
+        }
+        lets.push(let_(&counter, true, lit("0"), l, c));
+        let x = &binders[binders.len() - if kind == ForKind::Zip { 2 } else { 1 }];
+        let read = if kind == ForKind::Rev {
+            index(&p, bin("-", bin("-", var_(&end), lit("1")), var_(&counter)))
+        } else {
+            index(&p, var_(&counter))
+        };
+        let mut prefix = vec![let_(&x.val, false, read, x.line, x.col)];
+        match (kind, &q) {
+            (ForKind::Enumerate, _) => prefix.push(let_(&binders[0].val, false, var_(&counter), binders[0].line, binders[0].col)),
+            (ForKind::Zip, Some(q)) => prefix.push(let_(&binders[1].val, false, index(q, var_(&counter)), binders[1].line, binders[1].col)),
+            _ => {}
+        }
+        body.splice(0..0, prefix);
+        body.push(Stmt::Assign(Assign {
+            line: l, col: c, name: counter.clone(), value: bin("+", var_(&counter), lit("1")), deref: false,
+        }));
+        let k = || var_(&counter);
+        let mut invariants = vec![
+            bin("&&", bin("<=", lit("0"), k()), bin("<=", k(), var_(&end))),
+            bin("==", len(&p), var_(&end)),
+        ];
+        let mut cond = bin("<", k(), var_(&end));
+        if let Some(q) = &q {
+            invariants.push(bin("<=", k(), var_(&end2)));
+            invariants.push(bin("==", len(q), var_(&end2)));
+            cond = bin("&&", cond, bin("<", k(), var_(&end2)));
+        }
+        for mut inv in user_invs {
+            for_index_rewrite(&mut inv, &x.val, &counter);
+            if kind == ForKind::Zip {
+                for_index_rewrite(&mut inv, &binders[1].val, &counter);
+            }
+            invariants.push(inv);
+        }
+        let decreases = bin("-", var_(&end), k());
+        lets.push(Stmt::While(While {
+            line: l, col: c, cond, invariants, decreases, body,
+            for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind }), label: None,
         }));
         Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
             then: lets, els: Vec::new() }))

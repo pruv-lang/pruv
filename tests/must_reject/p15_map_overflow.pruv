@@ -1,0 +1,7 @@
+// P15: arithmetic on an iterated element is range checked
+fn f(a: [i64]) -> i64
+{
+  let mut s: i64 = 0;
+  for x in a.iter() { s = s + x; }
+  return s;
+}

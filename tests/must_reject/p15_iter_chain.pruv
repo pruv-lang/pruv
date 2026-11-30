@@ -1,0 +1,5 @@
+// P15: at most one adapter; `.enumerate().rev()` is P15-2
+fn f(a: [i64]) -> ()
+{
+  for (i, x) in a.iter().enumerate().rev() { }
+}

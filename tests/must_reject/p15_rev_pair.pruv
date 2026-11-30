@@ -1,0 +1,5 @@
+// P15: a pair binder over `.iter().rev()` (it yields one element)
+fn f(a: [i64]) -> ()
+{
+  for (i, x) in a.iter().rev() { }
+}

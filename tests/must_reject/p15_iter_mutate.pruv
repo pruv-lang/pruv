@@ -1,0 +1,7 @@
+// P15: the iterated Vec is read-only inside the loop
+fn f(v: Vec<i64>) -> () ! alloc
+{
+  let mut w: Vec<i64> = v;
+  for x in w.iter() { w = vec_push::<i64>(move w, x); }
+  vec_free::<i64>(move w);
+}

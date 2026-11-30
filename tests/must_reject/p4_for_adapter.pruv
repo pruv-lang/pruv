@@ -1,5 +1,5 @@
-// P4: iterator adapters such as a.iter() are P15
+// P15: one adapter per iterator loop; map and filter chains are P15-2
 fn f(a: [i64]) -> ()
 {
-  for x in a.iter() { }
+  for x in a.iter().map(|v| v + 1) { }
 }

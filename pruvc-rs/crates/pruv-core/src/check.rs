@@ -1401,7 +1401,12 @@ pub(crate) fn for_loop_of(s: &If) -> Option<&While> {
 
 /// P4: the iterated place of a lowered slice `for`: its first body statement reads `v[K]` or `vec_get(v, K)`.
 pub(crate) fn for_element_read(body: &[Stmt]) -> (&Expr, &Expr) {
-    match body.first() {
+    for_element_read_at(body, 0)
+}
+
+/// P15: the place read by the `k`-th leading element let of a lowered slice `for` (`k = 1` is the `zip` partner).
+pub(crate) fn for_element_read_at(body: &[Stmt], k: usize) -> (&Expr, &Expr) {
+    match body.get(k) {
         Some(Stmt::Let(l)) => match &l.value {
             Expr::Index(i) => (&i.array, &i.index),
             Expr::Call(c) if c.args.len() == 2 => (&c.args[0], &c.args[1]),
@@ -1411,8 +1416,8 @@ pub(crate) fn for_element_read(body: &[Stmt]) -> (&Expr, &Expr) {
     }
 }
 
-fn for_collection(body: &[Stmt]) -> (String, Vec<String>) {
-    let (place, _) = for_element_read(body);
+fn for_collection(body: &[Stmt], k: usize) -> (String, Vec<String>) {
+    let (place, _) = for_element_read_at(body, k);
     let (root, path) = field_place(place);
     let Expr::Var(v) = root else { unreachable!("parser checks the for place") };
     (v.name.clone(), path)
@@ -4660,10 +4665,14 @@ impl Checker {
         match s.for_head.clone() {
             None => self.block(&mut s.body, &mut sc)?,
             Some(head) if head.slice => {
-                let (root, path) = for_collection(&s.body);
-                self.for_holds.push((root, path));
+                // P15: a `zip` holds both collections read-only
+                let n = head.kind.element_lets();
+                for k in 0..n {
+                    let (root, path) = for_collection(&s.body, k);
+                    self.for_holds.push((root, path));
+                }
                 let r = self.block(&mut s.body, &mut sc);
-                self.for_holds.pop();
+                self.for_holds.truncate(self.for_holds.len() - n);
                 r?;
             }
             Some(head) => {
@@ -6409,8 +6418,8 @@ impl Checker {
                 && (*v == i64t() || *v == boolt() || self.owned_aggregate(v)) => v.clone(),
             _ if ty.is_array() || ty.view_base().is_some() || ty.is_vector() =>
                 return Err(terr(st.line, st.col, "for_enumerate",
-                    format!("`for (i, x) in` over {} is not available yet (bundle P15)", tn(&ty)),
-                    "write `for i in 0..len(v)` and read the element by index")),
+                    format!("`for (i, x) in` over {} takes an iterator: `for (i, x) in v.iter().enumerate()`", tn(&ty)),
+                    "enumerate with `.iter().enumerate()` or pair two collections with `.iter().zip(w.iter())` (R-6q-4)")),
             _ => return Err(terr(st.place.line(), st.place.col(), "foreign_owned_type",
                 "map iteration requires HashMap<String, V> with scalar or owned aggregate values", "")),
         };
@@ -6465,7 +6474,16 @@ impl Checker {
             return Ok(());
         }
         let Some(Stmt::While(w)) = s.then.last_mut() else { unreachable!() };
-        let (place, _) = for_element_read(&w.body);
+        let n = w.for_head.as_ref().map_or(1, |h| h.kind.element_lets());
+        for k in 0..n {
+            self.for_element_type(w, k, scope)?;
+        }
+        Ok(())
+    }
+
+    /// P4/P15: types the `k`-th element let of a lowered slice `for` (see `for_types`).
+    fn for_element_type(&mut self, w: &mut While, k: usize, scope: &Scope) -> Res<()> {
+        let (place, _) = for_element_read_at(&w.body, k);
         let (line, col) = (place.line(), place.col());
         let ct = self.expr(&mut place.clone(), scope, false)?;
         let base = ct.view_base().cloned().unwrap_or_else(|| ct.clone());
@@ -6479,7 +6497,7 @@ impl Checker {
         } else if base.owner.is_none() && base.name == "vec" && base.args.len() == 1
             && (base.args[0].int_width().is_some() || base.args[0] == boolt()) {
             let elem = base.args[0].clone();
-            let Some(Stmt::Let(l)) = w.body.first_mut() else { unreachable!() };
+            let Some(Stmt::Let(l)) = w.body.get_mut(k) else { unreachable!() };
             let Expr::Index(i) = std::mem::replace(&mut l.value, Expr::BoolLit(BoolLit { line, col, value: true, ty: None }))
                 else { unreachable!() };
             l.value = Expr::Call(Call { line: i.line, col: i.col, name: "vec_get".into(), args: vec![*i.array, *i.index],
@@ -6488,13 +6506,13 @@ impl Checker {
         } else if base.is_vector() {
             return Err(terr(line, col, "for_iterable",
                 format!("a for loop over {} is not available: only Vec elements of integer or bool type", tn(&ct)),
-                "iterate the indexes with `for i in 0..len(v)` and read with vec_get (owned elements: bundle P15/P16)"));
+                "iterate the indexes with `for i in 0..len(v)` and read with vec_get (owned elements: P15-2/P16)"));
         } else {
             return Err(terr(line, col, "for_iterable",
                 format!("a for loop iterates a half-open range or a slice/Vec, found {}", tn(&ct)),
                 "write `for i in a..b`; map iteration is `for (k, v) in m`"));
         };
-        let Some(Stmt::Let(l)) = w.body.first_mut() else { unreachable!() };
+        let Some(Stmt::Let(l)) = w.body.get_mut(k) else { unreachable!() };
         l.ty = elem.to_key();
         Ok(())
     }

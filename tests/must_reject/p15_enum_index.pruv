@@ -1,0 +1,7 @@
+// P15: the enumerate index is below len(a), not below len(b)
+fn f(a: [i64], b: [i64]) -> i64
+{
+  let mut s: i64 = 0;
+  for (i, x) in a.iter().enumerate() { s = b[i]; }
+  return s;
+}
