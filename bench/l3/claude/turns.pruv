@@ -68,8 +68,7 @@ pub fn begin(inout c: Collector, prompt: str, created: Option<[u8; 24]>) -> () !
       Some(d) => {
         let p: [u8] = move d.prompt;
         d.prompt = refill_text(move p, prompt, n);
-        let r: [u8] = move d.reply;
-        d.reply = truncate(r, 0);
+        d.reply = truncate(d.reply, 0);
         d.created = created;
         d.completed = None::<[u8; 24]>;
         d.used = 0;

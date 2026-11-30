@@ -53,7 +53,7 @@ fn turn_ok(packet: [i64], n: i64, i: i64) -> bool
 }
 
 // Every turn is well formed and the actual prompt+reply total stays within 2097152.
-fn turns_ok(packet: [i64], n: i64, m: i64) -> bool
+pub fn turns_ok(packet: [i64], n: i64, m: i64) -> bool
   requires 0 <= m && m <= 200 && 18 + 10 * m <= len(packet) && 0 <= n && n <= 5646080
   ensures result ==> (forall i in 0..m: (0 <= packet[18 + 10 * i] && packet[18 + 10 * i] <= n && 0 <= packet[18 + 10 * i + 1] && packet[18 + 10 * i + 1] <= 32768 && packet[18 + 10 * i] + packet[18 + 10 * i + 1] <= n && 0 <= packet[18 + 10 * i + 2] && packet[18 + 10 * i + 2] <= n && 0 <= packet[18 + 10 * i + 3] && packet[18 + 10 * i + 3] <= 32768 && packet[18 + 10 * i + 2] + packet[18 + 10 * i + 3] <= n && packet[18 + 10 * i + 8] >= 0 && (packet[18 + 10 * i + 9] == 0 || packet[18 + 10 * i + 9] == 1)))
   ensures result ==> (forall i in 0..m: ((packet[18 + 10 * i + 5] == 0 || packet[18 + 10 * i + 5] == 24) && (packet[18 + 10 * i + 7] == 0 || packet[18 + 10 * i + 7] == 24)))
@@ -95,7 +95,7 @@ fn take(s: i64, l: i64, cur: i64) -> i64
 }
 
 // Runtime-only rule: present refs, in packing order, tile text exactly.
-fn tiled(packet: [i64], n: i64, m: i64) -> bool
+pub fn tiled(packet: [i64], n: i64, m: i64) -> bool
   requires 0 <= m && m <= 200 && 18 + 10 * m <= len(packet) && 0 <= n
 {
   let mut cur: i64 = take(packet[8], packet[9], 0);
@@ -161,7 +161,7 @@ pub fn check_output(packet: [i64], nt: i64, n: i64) -> bool
 // Callers push the rest of the header, then the turn records and the widened text.
 pub fn new_packet(nt: i64, nx: i64) -> [i64] ! alloc
   requires 0 <= nt && nt <= 2000 && 0 <= nx && nx <= 5646080
-  ensures len(result) == 4
+  ensures len(result) == 4 && result[0] == 0 && result[1] == 14 && result[2] == nt && result[3] == nx
 {
   let mut out: [i64] = alloc(0, 0);
   arr_reserve(inout out, 18 + nt + nx);
@@ -172,8 +172,8 @@ pub fn new_packet(nt: i64, nx: i64) -> [i64] ! alloc
 pub fn pair(a: i64, b: i64) -> [i64] ! alloc
   ensures len(result) == 2 && result[0] == a && result[1] == b
 {
-  let mut out: [i64] = alloc(2, 0);
-  out[0] = a; out[1] = b;
+  let mut out: [i64] = alloc(0, 0);
+  arr_push(inout out, a, b);
   return out;
 }
 
