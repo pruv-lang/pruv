@@ -1822,11 +1822,14 @@ must_reject|tests/must_reject/r6z1_round_over.pruv	1 case: obl=2 1	default=97168
 must_reject|tests/must_reject/r6z1_text_nan.pruv	1 case: obl=2 1	default=000a8671a1ee
 must_reject|tests/must_reject/r6z1_text_value.pruv	1 case: obl=2 1	default=cb3bda794e24
 must_reject|tests/must_reject/r6z2_reserved.pruv	1 case: obl=0 1	default=66f6f9b67bb9
+must_reject|tests/must_reject/r6z2_search_contract.pruv	1 case: obl=0 1	default=7c09ee251873
 must_reject|tests/must_reject/r6z2_search_f64.pruv	1 case: obl=0 1	default=096dff3b7fdb
 must_reject|tests/must_reject/r6z2_search_range.pruv	1 case: obl=2 1	default=68442d3e9c29
 must_reject|tests/must_reject/r6z2_search_unsorted.pruv	1 case: obl=1 1	default=b7b96e626fc2
+must_reject|tests/must_reject/r6z2_sort_bool.pruv	1 case: obl=0 1	default=0a03bdeddd70
 must_reject|tests/must_reject/r6z2_sort_f64.pruv	1 case: obl=0 1	default=ee7687657558
 must_reject|tests/must_reject/r6z2_sort_immut.pruv	1 case: obl=0 1	default=01f23619c225
+must_reject|tests/must_reject/r6z2_sort_noinout.pruv	1 case: obl=0 1	default=22784950a836
 must_reject|tests/must_reject/r6z2_sort_wrong.pruv	1 case: obl=2 1	default=049b9f4dbe20
 must_reject|tests/must_reject/r6z2_sorted_code.pruv	1 case: obl=0 1	default=bf900196115f
 must_reject|tests/must_reject/r6z2_sorted_f64.pruv	1 case: obl=0 1	default=4c2d9aa78b74

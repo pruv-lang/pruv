@@ -10371,10 +10371,31 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     None
 }
 
-/// P19 (R-6z2-4): the first sorted / arr_binary_search / arr_sort (contracts first, then the body) is
-/// codegen/unsupported_type: the search and sort forms are lowered by the Rust backend only.
+/// P19 (R-6z2-3): the first sorted / arr_binary_search / arr_sort (struct invariants, then each function's
+/// contracts and body) is codegen/unsupported_type: the search and sort forms are lowered by the Rust backend only.
 fn p19_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     use crate::foreign_shim::{walk_stmts, Node};
+    let err = |line: i64, col: i64| crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
+        "search and sort (P19) needs the Rust backend", "use the Rust backend");
+    for t in &prog.types {
+        let TypeDecl::Struct(s) = t else { continue };
+        let mut at: Option<(i64, i64)> = None;
+        let mut visit = |n: Node<'_>| {
+            if at.is_none() {
+                if let Node::Expr(Expr::Call(c)) = n {
+                    if c.name == "sorted" {
+                        at = Some((c.line, c.col));
+                    }
+                }
+            }
+        };
+        for e in &s.invariants {
+            crate::foreign_shim::walk_expr(e, &mut visit);
+        }
+        if let Some((line, col)) = at {
+            return Some(err(line, col));
+        }
+    }
     for f in &prog.functions {
         let mut at: Option<(i64, i64)> = None;
         let mut visit = |n: Node<'_>| {
@@ -10391,8 +10412,7 @@ fn p19_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
         }
         walk_stmts(&f.body, &mut visit);
         if let Some((line, col)) = at {
-            return Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
-                "search and sort (P19) needs the Rust backend", "use the Rust backend"));
+            return Some(err(line, col));
         }
     }
     None

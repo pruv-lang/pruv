@@ -4481,22 +4481,24 @@ docs/RUST_PARITY_SPEC.md section 17.
   [accept](tests/spec/r6z2_sorted_accept.pruv), [in code](tests/spec/r6z2_sorted_code.pruv),
   [f64](tests/spec/r6z2_sorted_f64.pruv), [reserved](tests/spec/r6z2_reserved.pruv).
 - R-6z2-2 **Binary search.** `arr_binary_search(a, x) -> Result<i64, i64>` requires `sorted(a)` at the call
-  (`verify/call_requires`) and `x` in the element range of `a` (`verify/elem_range`). `Ok(i)` gives
+  (`verify/call_requires`) and `x` in the range of the element type of `a` (0..=255 for `[u8]`, 0..=65535 for
+  `[u16]`, any `i64` for an `[i64]`, also a refined one) (`verify/elem_range`). `Ok(i)` gives
   `0 <= i < len(a)` and `a[i] == x`; with duplicates any matching index may come back. `Err(i)` gives
   `0 <= i <= len(a)`, every element before `i` below `x` and every element from `i` on above `x` (`Err(0)` on an
   empty array). The Rust form is `a.binary_search(&x)` with the indices as `i64`. Code only (`effect_in_contract`
   in a contract). Tests: [run](tests/spec/r6z2_run.pruv), [Ok and Err facts](tests/spec/r6z2_search_ok.pruv),
   [unsorted](tests/spec/r6z2_search_unsorted.pruv), [value range](tests/spec/r6z2_search_range.pruv),
-  [f64](tests/spec/r6z2_search_f64.pruv).
+  [f64](tests/spec/r6z2_search_f64.pruv), [in a contract](tests/spec/r6z2_search_contract.pruv).
 - R-6z2-3 **In-place sort.** `arr_sort(inout a);` is a statement on a mutable array. After it `len(a)` is
   unchanged, `sorted(a)` holds, and the new contents are a permutation of the old ones (each new element is an
   old element and each old element is a new one, through a bijection on the indices); element ranges of a refined
   array are kept. The order is non-decreasing, so equal elements stay equal and nothing is strict. The Rust form
-  is `a.sort_unstable()`. Tests: [run](tests/spec/r6z2_run.pruv), [caller proof](tests/spec/r6z2_sort_caller.pruv),
+  is `a.sort_unstable()`. Tests: [run](tests/spec/r6z2_run.pruv), [caller proof](tests/spec/r6z2_sort_caller.pruv), [Vec element](tests/spec/r6z2_sort_vec_elem.pruv),
   [not strict](tests/spec/r6z2_sort_wrong.pruv), [immutable](tests/spec/r6z2_sort_immut.pruv),
-  [f64](tests/spec/r6z2_sort_f64.pruv).
+  [no inout](tests/spec/r6z2_sort_noinout.pruv), [f64](tests/spec/r6z2_sort_f64.pruv), [bool](tests/spec/r6z2_sort_bool.pruv).
   On the LLVM backend a program that uses `sorted`, `arr_binary_search` or `arr_sort` is
-  `codegen/unsupported_type` ("search and sort (P19) needs the Rust backend"): [LLVM](tests/spec/r6z2_llvm.pruv).
+  `codegen/unsupported_type` ("search and sort (P19) needs the Rust backend"), also for `sorted` in a struct
+  invariant: [LLVM](tests/spec/r6z2_llvm.pruv), [invariant](tests/spec/r6z2_llvm_inv.pruv).
   Must-reject copies of the reject tests are in tests/must_reject/r6z2_*. `partition_point`, `sort_by_key` and
   `sort_by` with a closure, `dedup`, `Vec<T>` and an `Ord` generic form are P19-2.
 

@@ -8868,6 +8868,7 @@ impl Checker {
                         "inout_argument",
                         format!("the destination array of {builtin} needs the `inout` marker"),
                         if grow { "name a `let mut` local array or an inout parameter" }
+                        else if sort { "write `arr_sort(inout name);` with a `let mut` local array or an inout parameter" }
                         else if within { "write `copy_within(inout name, dst, src, n)` with a `let mut` local array or an inout parameter" }
                         else { "write `copy_range(inout name, i, src, j, n)` with a `let mut` local array or an inout parameter" },
                     ))

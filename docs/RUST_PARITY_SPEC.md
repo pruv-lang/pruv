@@ -81,7 +81,7 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P18b | f64 range contracts | contracts over variable-by-variable arithmetic (lerp, midpoint, `a<=b => a+c<=b+c`) and mixed Int/FP invariants (sums, round trips); needs a redesign: sound interval facts from rounding monotonicity generated before the query; spike shows plain FP queries exceed rlimit 20M and 60s | P18a | high |
 | P19 | Search and sort | `lower_bound`/`binary_search` with a sorted precondition; sort proven sorted and a permutation (one algorithm and type first, then `Ord` generic). Done (2026-11-30, Rust back end, SPEC R-6z2-1..3, design section 17): contract-only `sorted(a)` on `[i64]`/`[u8]`/`[u16]`; `arr_binary_search(a, x) -> Result<i64, i64>` with `sorted(a)` at the call, Ok/Err facts, Rust `binary_search`; `arr_sort(inout a)` proven sorted and a permutation (inverse index witnesses), Rust `sort_unstable`; f64 elements `type/sort_elem`; remaining in P19-1 and P19-2 | G8, std | high |
 | P19-1 | Search and sort on LLVM | LLVM lowering of `sorted` (runtime check), `arr_binary_search` and `arr_sort`; today `codegen/unsupported_type` (R-6z2-3) | P19, llvm_pending | medium |
-| P19-2 | Search and sort, remaining forms | `partition_point` with a predicate closure; `sort_by_key`/`sort_by` with a P13 closure (key and comparator typing, wrong-typed closure reject); `dedup`; `Vec<T>` and the other integer widths; an `Ord` generic form; a user-visible permutation predicate (design 17.5) | P19, P13 | medium |
+| P19-2 | Search and sort, remaining forms | `partition_point` with a predicate closure; `sort_by_key`/`sort_by` with a P13 closure (key and comparator typing, wrong-typed closure reject); `dedup`; `Vec<T>` and the other integer widths; an `Ord` generic form; a user-visible permutation predicate (design 17.5); audit follow-ups: tests for `[u16]` values above 255 in search and sort, duplicate counts after a sort, `sorted(old(a))`, `arr_sort` on a struct field and as a subexpression, and the unreached narrowed-layout branch of the search codegen (storage pins these arrays to i64) | P19, P13 | medium |
 
 `i128`/`u128` are not scheduled until a Lair path needs them.
 
@@ -932,7 +932,7 @@ An `Option<f64>` field of a trusted host record stays the P12 optional-field row
 ## 17. P19 search and sort (design, 2026-11-30)
 
 SPEC section 6z2, rows R-6z2-1..3. Rust back end only; every form is `codegen/unsupported_type` on LLVM (an
-llvm_pending row, P19-2). Hand Rust (bench/l3) uses `binary_search(&x).is_ok()` once (a test harness), no
+llvm_pending row, P19-1). Hand Rust (bench/l3) uses `binary_search(&x).is_ok()` once (a test harness), no
 `partition_point`, `sort_unstable`/`sort` on integer vectors, `sort_by_key`/`sort_unstable_by_key` with a field or
 lookup key, and no `dedup`; the first cut covers the integer array forms below.
 

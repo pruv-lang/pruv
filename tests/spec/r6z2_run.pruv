@@ -29,7 +29,7 @@ fn search_u8(a: [u8], x: i64) -> i64
   return code(arr_binary_search(a, x));
 }
 
-// the storage of a narrowed [i64] is u8: a value outside 0..=255 is an insertion point, never a cast
+// a narrowed [i64]: a value outside 0..=255 is an insertion point, never a cast (the call pins the storage to i64)
 fn search_narrow(a: [i64 | 0..=255], x: i64) -> i64
   requires sorted(a)
 {

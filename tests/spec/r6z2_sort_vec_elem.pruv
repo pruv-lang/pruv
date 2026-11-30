@@ -1,0 +1,27 @@
+// spec: R-6z2-3 accept
+// P19: arr_sort and arr_binary_search on a Vec element field (vec_at_mut place); lengths are kept
+struct Draft { reply: [u8], n: i64 }
+struct Coll { drafts: Vec<Draft>, total: i64 }
+fn s_at(inout c: Coll, i: i64) -> ()
+  requires 0 <= i && i + 1 < len(c.drafts)
+  ensures len(c.drafts[i + 1].reply) == len(old(c).drafts[i + 1].reply)
+  ensures len(c.drafts[i].reply) == len(old(c).drafts[i].reply)
+  ensures len(c.drafts) == len(old(c).drafts)
+{
+  match vec_at_mut::<Draft>(inout c.drafts, i) {
+    Some(d) => { arr_sort(inout d.reply); }
+    None => {}
+  }
+}
+
+fn s_find(inout v: Vec<Draft>, i: i64) -> i64
+  requires 0 <= i && i < len(v)
+  requires forall k in 0..len(v): sorted(v[k].reply)
+{
+  match vec_at_mut::<Draft>(inout v, i) {
+    Some(d) => { match arr_binary_search(d.reply, 3) { Ok(j) => { return j; } Err(j) => { return j; } } }
+    None => {}
+  }
+  return 0;
+}
+pub fn report() -> i64 { return 0; }

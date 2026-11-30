@@ -1,0 +1,8 @@
+// spec: R-6z2-2 reject
+// P19: arr_binary_search is code only
+fn f(a: [i64], x: i64) -> bool
+  requires sorted(a)
+  ensures arr_binary_search(a, x) == Ok(0)
+{
+  return true;
+}

@@ -7,6 +7,7 @@ fn f(a: [i64], x: i64) -> i64
   match arr_binary_search(a, x) {
     Ok(i) => { return i; }
     Err(i) => {
+      assert 0 <= i && i <= len(a);
       assert forall k in 0..i: a[k] < x;
       assert forall k in i..len(a): x < a[k];
       if i == 0 && len(a) > 0 { assert x < a[0]; }

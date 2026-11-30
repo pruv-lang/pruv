@@ -1904,11 +1904,14 @@ must_reject|must_reject/r6z1_round_over.pruv	2 cases: exit 2	llvm=4b0a1bb0fdcf	r
 must_reject|must_reject/r6z1_text_nan.pruv	2 cases: exit 2	llvm=c8dc343bc9b7	rust=c8dc343bc9b7
 must_reject|must_reject/r6z1_text_value.pruv	2 cases: exit 2	llvm=9ad934b4865b	rust=9ad934b4865b
 must_reject|must_reject/r6z2_reserved.pruv	2 cases: exit 2	llvm=734517e0d9a6	rust=734517e0d9a6
+must_reject|must_reject/r6z2_search_contract.pruv	2 cases: exit 2	llvm=34af7c189d69	rust=34af7c189d69
 must_reject|must_reject/r6z2_search_f64.pruv	2 cases: exit 2	llvm=81b6c2f7a7ff	rust=81b6c2f7a7ff
 must_reject|must_reject/r6z2_search_range.pruv	2 cases: exit 2	llvm=3bc87f68ab2e	rust=3bc87f68ab2e
 must_reject|must_reject/r6z2_search_unsorted.pruv	2 cases: exit 2	llvm=589e1443bb65	rust=589e1443bb65
+must_reject|must_reject/r6z2_sort_bool.pruv	2 cases: exit 2	llvm=7378295f924f	rust=7378295f924f
 must_reject|must_reject/r6z2_sort_f64.pruv	2 cases: exit 2	llvm=def9b0dc6e02	rust=def9b0dc6e02
 must_reject|must_reject/r6z2_sort_immut.pruv	2 cases: exit 2	llvm=b05a52487ac7	rust=b05a52487ac7
+must_reject|must_reject/r6z2_sort_noinout.pruv	2 cases: exit 2	llvm=ddbb97db8e2c	rust=ddbb97db8e2c
 must_reject|must_reject/r6z2_sort_wrong.pruv	2 cases: exit 2	llvm=9b5532fdfcfc	rust=9b5532fdfcfc
 must_reject|must_reject/r6z2_sorted_code.pruv	2 cases: exit 2	llvm=4993ed5d6066	rust=4993ed5d6066
 must_reject|must_reject/r6z2_sorted_f64.pruv	2 cases: exit 2	llvm=95e112111b31	rust=95e112111b31

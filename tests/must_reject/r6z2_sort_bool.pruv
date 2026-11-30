@@ -1,0 +1,4 @@
+// P19: arr_sort rejects bool elements
+fn f(inout v: [bool]) -> () {
+  arr_sort(inout v);
+}

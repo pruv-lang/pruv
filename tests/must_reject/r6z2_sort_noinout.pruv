@@ -1,0 +1,4 @@
+// P19: arr_sort needs the inout marker; the fix names arr_sort
+fn g(inout a: [i64]) -> () {
+  arr_sort(a);
+}

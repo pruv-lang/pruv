@@ -2745,7 +2745,11 @@ impl<'a> FnVerifier<'a> {
         let j = self.z.int_const("sorted!j");
         let rng = self.z.and(&[i.ge_i(0), i.le(&j), j.lt(n)]);
         let body = a.select(&i).le(&a.select(&j));
-        self.z.forall_multi(&[i.clone(), j.clone()], &rng.implies(&body), &[a.select(&i), a.select(&j)])
+        let f = rng.implies(&body);
+        if has_ite(a) {
+            return self.z.forall(&[i.clone(), j.clone()], &f, &[]);
+        }
+        self.z.forall_multi(&[i.clone(), j.clone()], &f, &[a.select(&i), a.select(&j)])
     }
 
     fn narrow_elem_domain(&self, a: &Ast, n: &Ast, width: &IntWidth) -> Ast {
@@ -4001,7 +4005,11 @@ impl<'a> FnVerifier<'a> {
                 let fwd = self.z.and(&[inr(&pk), na.select(&k).eq(&av.a.select(&pk)), q.apply1(&pk).eq(&k)]);
                 let bwd = self.z.and(&[inr(&qk), av.a.select(&k).eq(&na.select(&qk)), p.apply1(&qk).eq(&k)]);
                 let f1 = self.z.forall_multi(std::slice::from_ref(&k), &inr(&k).implies(&fwd), &[na.select(&k)]);
-                let f2 = self.z.forall_multi(std::slice::from_ref(&k), &inr(&k).implies(&bwd), &[av.a.select(&k)]);
+                let f2 = if has_ite(&av.a) {
+                    self.z.forall(std::slice::from_ref(&k), &inr(&k).implies(&bwd), &[])
+                } else {
+                    self.z.forall_multi(std::slice::from_ref(&k), &inr(&k).implies(&bwd), &[av.a.select(&k)])
+                };
                 let sorted = self.sorted_fact(&na, &n);
                 let Expr::InoutArg(place) = &x.args[0] else { return Err("arr_sort destination is not an inout place".into()); };
                 let name = match place.expr.as_ref() {
@@ -7754,4 +7762,10 @@ fn bind_params(general: &Ast, plain: &Ast, ps: &[Ast], k0: &Ast, out: &mut [Opti
 /// P7-1 B: the integer width of a fixed array's element type (None for bool and for other arrays)
 fn fixed_elem_width(a: &Arr) -> Option<&'static IntWidth> {
     a.fix.as_ref().and_then(|f| f.fixed_shape()).and_then(|(e, _)| intwidth::of(&e.name))
+}
+
+/// P19: an `ite` array term (a Vec element place from vec_at_mut) is not a valid z3 pattern; such a quantifier gets
+/// no explicit trigger and z3 picks its own.
+fn has_ite(a: &Ast) -> bool {
+    a.decl_name().as_deref() == Some("if") || a.children().iter().any(has_ite)
 }
