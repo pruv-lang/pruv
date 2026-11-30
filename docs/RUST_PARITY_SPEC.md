@@ -777,8 +777,8 @@ values). `%` on `f64` and any mix of `f64` with an integer or `bool` operand are
 constant-coefficient form (`x * 0.5`, `v * 0.9 + 0.05`) proves cheaply (spike 80-220 ms). Variable-by-variable
 arithmetic compiles and is modelled exactly, but a contract about its result (lerp, midpoint, monotonicity) is P18b:
 z3 returns unknown within rlimit 20M and the compiler reports `verify/verify_unknown` with the hint "a contract over f64
-arithmetic of two variables needs P18b: clamp the result or branch on f64_is_finite" (P18b: the facts of section 18
-prove the forms listed there; the hint now reads as in 18.7). The result is never modelled
+arithmetic of two variables needs P18b: clamp the result or branch on f64_is_finite" (this was the P18a state; P18b
+proves the forms of section 18 and the hint reads as in 18.7). The result is never modelled
 as a real and never assumed non-NaN.
 
 ### 15.5 Casts
@@ -1082,7 +1082,8 @@ queries over variable-by-variable arithmetic exceed rlimit 20M and 60 s under ev
 ### 18.1 Idea: abstract attempt with facts, then the exact query
 
 - Every f64 `+ - * /` whose two operands are both non-constant (the P18a `fp_var_arith` shape) and every `f64(i)` cast
-  is registered as a term `t` with a fresh FP64 constant `v_t`. The exact encoding is unchanged: values, path
+  of a non-literal `i` is registered (a cast of a literal stays the exact constant) as a term `t` with a fresh FP64 constant `v_t`; a midpoint `fl(s / 2.0)`, `fl(s * 0.5)` or `fl(0.5 * s)` of a
+  registered sum `s` is registered too. The exact encoding is unchanged: values, path
   conditions and obligations still carry the bit-level term `t`.
 - At each registration the front end adds facts about `t` (18.2). A fact is a closed implication over the term and its
   operands; it holds for every IEEE input (NaN, both infinities, both zeros, subnormals, ties-to-even), so it is
@@ -1141,7 +1142,7 @@ arithmetic). A fact whose premise does not hold in the query is inert.
 - Abstract attempt: rlimit 4M per obligation (target under 0.5 s); the exact stages keep rlimit 20M (15.8). A proved
   obligation costs one abstract attempt; an unproved one costs the abstract attempt plus the P18a exact stages.
 - Facts are generated per registration; the pairwise mono rule only for terms with the same op and a shared operand
-  term, at most 64 pairwise facts per function (later pairs are dropped; dropping facts is sound).
+  term, at most 64 term pairs per function, shared by arithmetic and cast pairs, two implications each (later pairs are dropped; dropping facts is sound).
 - Measured per form in 18.7.
 
 ### 18.5 Mixed Int/FP
@@ -1166,8 +1167,9 @@ decimal value as a real, the measured cost. No hand use (15.1). Kept out; no P18
 
 - No new codes. A contract the facts cannot prove keeps the P18a outcome: `verify/<code>` with the exact
   counterexample when z3 finds one, else `verify/verify_unknown`. The hint becomes "a contract over f64 arithmetic of
-  two variables is proved from P18b facts only (RUST_PARITY 18): require f64_is_finite and ranges of the operands,
-  clamp the result or branch on f64_is_finite".
+  two variables was not proved by the P18b facts or the exact query (RUST_PARITY 18): require f64_is_finite and
+  ranges of the operands, clamp the result or branch on f64_is_finite" (end audit: the earlier wording "proved from
+  P18b facts only" contradicted the exact fallback).
 
 ### 18.8 Debate (Codex gpt-6.2-astra, high, 2026-11-30)
 
@@ -1202,7 +1204,7 @@ Rejected:
 | round trip of an expression, cast order | r6z1_round_expr | unknown, 11.3 s | proved, 0.05 s |
 | lerp upper bound (false) | r6z1_lerp_hi | verify_unknown, 1.1 s | verify_unknown, 2.4-2.7 s |
 | midpoint without finite sum (false) | r6z1_mid_range | - | `verify/ensures` with counterexample, 0.12 s |
-| `/` with divisor `>= 0.0` (false) | r6z1_div_zero | - | verify_unknown, 6.9 s |
+| `/` with divisor `>= 0.0`, `a < 0 < b` (false) | r6z1_div_zero | - | `verify/ensures`, counterexample `c = -0.0`, 1.0 s |
 | 2^53 + 1 round trip (false) | r6z1_round_expr_over | - | `verify/ensures`, 0.8 s |
 | ratio contract (P18b boundary) | r6z1_p18b | verify_unknown, 5.1 s | verify_unknown, 5.9 s |
 
@@ -1214,4 +1216,7 @@ contract pays the abstract attempt (rlimit 4M) on top of the unchanged exact sta
 
 - f64 sums of i64 values in a loop (18.5): needs an exact-integer FP domain fact.
 - Parse value and Display digits stay unspecified (18.6); no row unless a hand use appears.
+- End audit optional findings: abstract constants are named `fp_term!N` per function (sound because one query only
+  holds one function's assertions; switch to fresh constants if queries ever mix functions); the mono facts and the
+  swapped mul_unit fact have no direct Float64 proof (small formats plus the format-independent argument, 18.2).
 

@@ -4407,7 +4407,7 @@ back end only (R-6z1-5).
   infinity, `0.0 / 0.0` gives NaN, also in a contract). `%` on `f64` is `type/type_mismatch`. Arithmetic with a constant operand proves
   as usual. A contract whose proof needs arithmetic of two non-constant `f64` operands may exhaust the solver budget
   (rlimit 20M) unless the P18b facts of R-6z1-9 prove it; the failure is `verify/verify_unknown` with the hint that
-  such a contract is proved from P18b facts only (operand ranges, a clamp or an `f64_is_finite` branch); it is never
+  such a contract was not proved by the P18b facts or the exact query (give operand ranges, a clamp or an `f64_is_finite` branch); it is never
   retried with a larger budget and never weakened to a real-number model.
   Tests: [constant coefficients](tests/spec/r6z1_coeff.pruv), [P18b boundary](tests/spec/r6z1_p18b.pruv),
   [`%`](tests/spec/r6z1_rem.pruv), [division by zero in a contract](tests/spec/r6z1_contract_div.pruv).
@@ -4504,14 +4504,15 @@ back end only (R-6z1-5).
   operands (and a divisor that is not a zero) give no NaN; finite operands of magnitude at most 2^1022 (`+ -`) or
   2^511 (`*`) give a finite result; a non-NaN `a + b` is on the side of `a` given by the sign of `b`, likewise
   `a - b`, and `a >= b` gives `a - b >= 0.0`; non-NaN products of non-negative operands and quotients of a
-  non-negative by a positive operand are non-negative; `0.0 <= x <= 1.0` and `y >= 0.0` give `x * y <= y`; two terms of
+  non-negative by a positive operand are non-negative; `0.0 <= x <= 1.0` and `y >= 0.0` give `x * y <= y` for a non-NaN product; two non-NaN terms of
   the same operator over a shared operand term keep the order of the other operands (`*` needs the shared operand
   `>= 0.0`, `/` a divisor `> 0.0`, and `c - a` reverses it); the midpoint of finite `a`, `b` with a finite sum lies
   between them; `f64(i)` of an i64 is finite, keeps the sign of `i` and the order of two casts. A premise is read
   from the path condition (requires, branches, invariants, clamps); without it there is no fact. The proof first tries
   the obligation over these facts with each term abstracted (rlimit 4M); otherwise the R-6z1-3 query runs unchanged.
-  At most 64 pairwise facts per function. The lerp upper bound `a + t * (b - a) <= b` is false
-  (`t = 1.0`, `a = 1.0436096431476471e-14`, `b = 3.2483178991742583`); only the lower bound follows. Design:
+  At most 64 term pairs per function (shared by arithmetic and casts, two implications each). The lerp upper bound `a + t * (b - a) <= b` is false
+  (`t = 1.0`, `a = 1.0436096431476471e-14`, `b = 3.2483178991742583`); only the lower bound `a <= a + t * (b - a)` follows, for finite `a`, `b` with `a <= b`,
+  `0.0 <= t <= 1.0` and a finite `b - a`. Design:
   docs/RUST_PARITY_SPEC.md section 18. Tests: [order and range](tests/spec/r6z1_facts.pruv),
   [midpoint](tests/spec/r6z1_mid.pruv), [lerp](tests/spec/r6z1_lerp.pruv),
   [midpoint without a finite sum](tests/spec/r6z1_mid_range.pruv), [lerp upper bound](tests/spec/r6z1_lerp_hi.pruv),

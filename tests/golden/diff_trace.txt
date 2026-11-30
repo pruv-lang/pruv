@@ -1813,7 +1813,7 @@ must_reject|tests/must_reject/r6z1_ceq_option.pruv	1 case: obl=0 1	default=517d9
 must_reject|tests/must_reject/r6z1_ceq_struct.pruv	1 case: obl=0 1	default=b5ad9e2e709b
 must_reject|tests/must_reject/r6z1_clamp_contract.pruv	1 case: obl=1 1	default=aaccc55e7fd7
 must_reject|tests/must_reject/r6z1_clamp_nan.pruv	1 case: obl=1 1	default=afa1b8a6c4c9
-must_reject|tests/must_reject/r6z1_div_zero.pruv	1 case: obl=1 1	default=461be3478a98
+must_reject|tests/must_reject/r6z1_div_zero.pruv	1 case: obl=1 1	default=3848f0285f74
 must_reject|tests/must_reject/r6z1_eq_code.pruv	1 case: obl=0 1	default=8d46af7b38a3
 must_reject|tests/must_reject/r6z1_eq_enum.pruv	1 case: obl=0 1	default=9b8bcc3447e4
 must_reject|tests/must_reject/r6z1_eq_nested.pruv	1 case: obl=0 1	default=71c2f8c5307d
@@ -1823,7 +1823,7 @@ must_reject|tests/must_reject/r6z1_host_opt_field.pruv	1 case: obl=0 1	default=7
 must_reject|tests/must_reject/r6z1_key.pruv	1 case: obl=0 1	default=75c6f41dbca4
 must_reject|tests/must_reject/r6z1_key_nested.pruv	1 case: obl=0 1	default=3e08a9995c8b
 must_reject|tests/must_reject/r6z1_key_option.pruv	1 case: obl=0 1	default=91e64746c63e
-must_reject|tests/must_reject/r6z1_lerp_hi.pruv	1 case: obl=1 1	default=4611ab0d7965
+must_reject|tests/must_reject/r6z1_lerp_hi.pruv	1 case: obl=1 1	default=a4c144206737
 must_reject|tests/must_reject/r6z1_literal_inf.pruv	1 case: obl=0 1	default=1c44f506b1e7
 must_reject|tests/must_reject/r6z1_map_updated.pruv	1 case: obl=0 1	default=fb3fd7a89777
 must_reject|tests/must_reject/r6z1_map_updated_generic.pruv	1 case: obl=0 1	default=1be53de7e0fb
@@ -1832,7 +1832,7 @@ must_reject|tests/must_reject/r6z1_mid_range.pruv	1 case: obl=1 1	default=2b6f0c
 must_reject|tests/must_reject/r6z1_min_zero.pruv	1 case: obl=1 1	default=b747ebdac5c1
 must_reject|tests/must_reject/r6z1_mix.pruv	1 case: obl=0 1	default=e919a883d903
 must_reject|tests/must_reject/r6z1_ne_option.pruv	1 case: obl=0 1	default=74880fc6016c
-must_reject|tests/must_reject/r6z1_p18b.pruv	1 case: obl=1 1	default=e11c526a98ff
+must_reject|tests/must_reject/r6z1_p18b.pruv	1 case: obl=1 1	default=8408939ba04b
 must_reject|tests/must_reject/r6z1_rem.pruv	1 case: obl=0 1	default=fa3832e58fe5
 must_reject|tests/must_reject/r6z1_reserved.pruv	1 case: obl=0 1	default=b5e4507bfeb5
 must_reject|tests/must_reject/r6z1_round_expr_over.pruv	1 case: obl=3 1	default=44992679509c

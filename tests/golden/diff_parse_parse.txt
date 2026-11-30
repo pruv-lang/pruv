@@ -1905,7 +1905,7 @@ must_reject|tests/must_reject/r6z1_ceq_option.pruv	1 case: ok 1	parse=2f42908a82
 must_reject|tests/must_reject/r6z1_ceq_struct.pruv	1 case: ok 1	parse=80110391122d
 must_reject|tests/must_reject/r6z1_clamp_contract.pruv	1 case: ok 1	parse=ff1b5d888ff3
 must_reject|tests/must_reject/r6z1_clamp_nan.pruv	1 case: ok 1	parse=a5105bffd633
-must_reject|tests/must_reject/r6z1_div_zero.pruv	1 case: ok 1	parse=07f5de9682c6
+must_reject|tests/must_reject/r6z1_div_zero.pruv	1 case: ok 1	parse=3b589a22a353
 must_reject|tests/must_reject/r6z1_eq_code.pruv	1 case: ok 1	parse=a07665347354
 must_reject|tests/must_reject/r6z1_eq_enum.pruv	1 case: ok 1	parse=aa652e9c6117
 must_reject|tests/must_reject/r6z1_eq_nested.pruv	1 case: ok 1	parse=622983260aef
@@ -3734,7 +3734,7 @@ mutate|tests/must_reject/r6z1_ceq_option.pruv	6 cases: error parse/syntax 3, ok 
 mutate|tests/must_reject/r6z1_ceq_struct.pruv	6 cases: error parse/syntax 3, ok 2, error parse/bad_char 1	0/parse=80110391122d	1/parse=80110391122d	2/parse=42a8d999bc55	3/parse=fda7201f8391	4/parse=26f57870c51b	5/parse=b733b52e3c50
 mutate|tests/must_reject/r6z1_clamp_contract.pruv	6 cases: ok 6	0/parse=ff1b5d888ff3	1/parse=ff1b5d888ff3	2/parse=ff1b5d888ff3	3/parse=ee2352f9fd2c	4/parse=ff1b5d888ff3	5/parse=ff1b5d888ff3
 mutate|tests/must_reject/r6z1_clamp_nan.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/parse=91336632c133	1/parse=c9db7d49b997	2/parse=95a9061929d3	3/parse=25713581260b	4/parse=a5105bffd633	5/parse=a0179efd7e52
-mutate|tests/must_reject/r6z1_div_zero.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=ee2352f9fd2c	1/parse=d8f73b3eb941	2/parse=be1b3d443645	3/parse=302e0a12c9c4	4/parse=6836e0a64fe0	5/parse=bbf973a0f370
+mutate|tests/must_reject/r6z1_div_zero.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=ee2352f9fd2c	1/parse=a9fe7fb1bb82	2/parse=c3e58d75f517	3/parse=f47c8083b06f	4/parse=deb2a01ba3cc	5/parse=fe94ca495285
 mutate|tests/must_reject/r6z1_eq_code.pruv	6 cases: ok 3, error parse/syntax 2, error parse/reserved_name 1	0/parse=a07665347354	1/parse=53cadb30f8f3	2/parse=875ba351d7b0	3/parse=0bfd316203c2	4/parse=a07665347354	5/parse=a07665347354
 mutate|tests/must_reject/r6z1_eq_enum.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=2fafd6ce6e0e	1/parse=c59138578681	2/parse=c59138578681	3/parse=0e80c56ed330	4/parse=aa652e9c6117	5/parse=aa652e9c6117
 mutate|tests/must_reject/r6z1_eq_nested.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=f331eda4ae5e	1/parse=0fdf006ebaea	2/parse=ef545dee1c19	3/parse=681accb23694	4/parse=a9e3e831bc36	5/parse=622983260aef

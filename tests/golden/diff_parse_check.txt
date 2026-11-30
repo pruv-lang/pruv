@@ -1967,7 +1967,7 @@ must_reject|tests/must_reject/r6z1_ceq_option.pruv	1 case: error type/eq_type 1	
 must_reject|tests/must_reject/r6z1_ceq_struct.pruv	1 case: error type/eq_type 1	check=d293364bf919
 must_reject|tests/must_reject/r6z1_clamp_contract.pruv	1 case: ok 1	check=1bcd63451e2f
 must_reject|tests/must_reject/r6z1_clamp_nan.pruv	1 case: ok 1	check=d15d03798bf8
-must_reject|tests/must_reject/r6z1_div_zero.pruv	1 case: ok 1	check=5e786010bcf9
+must_reject|tests/must_reject/r6z1_div_zero.pruv	1 case: ok 1	check=8c58ffdda337
 must_reject|tests/must_reject/r6z1_eq_code.pruv	1 case: error type/eq_type 1	check=a0ef2c3687f8
 must_reject|tests/must_reject/r6z1_eq_enum.pruv	1 case: error type/eq_type 1	check=ed9780a8f126
 must_reject|tests/must_reject/r6z1_eq_nested.pruv	1 case: error type/eq_type 1	check=c0c23961e3ec
@@ -3916,7 +3916,7 @@ mutate|tests/must_reject/r6z1_ceq_option.pruv	6 cases: error parse/syntax 3, err
 mutate|tests/must_reject/r6z1_ceq_struct.pruv	6 cases: error parse/syntax 3, error type/eq_type 2, error parse/bad_char 1	0/check=d293364bf919	1/check=d293364bf919	2/check=42a8d999bc55	3/check=fda7201f8391	4/check=26f57870c51b	5/check=b733b52e3c50
 mutate|tests/must_reject/r6z1_clamp_contract.pruv	6 cases: ok 6	0/check=1bcd63451e2f	1/check=1bcd63451e2f	2/check=1bcd63451e2f	3/check=fd914019f86a	4/check=1bcd63451e2f	5/check=1bcd63451e2f
 mutate|tests/must_reject/r6z1_clamp_nan.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/check=91336632c133	1/check=c9db7d49b997	2/check=95a9061929d3	3/check=25713581260b	4/check=d15d03798bf8	5/check=a0179efd7e52
-mutate|tests/must_reject/r6z1_div_zero.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/unknown_f	0/check=fd914019f86a	1/check=d8f73b3eb941	2/check=33b5e1710a9b	3/check=302e0a12c9c4	4/check=6836e0a64fe0	5/check=bbf973a0f370
+mutate|tests/must_reject/r6z1_div_zero.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/unknown_t	0/check=fd914019f86a	1/check=a9fe7fb1bb82	2/check=eba8934aea78	3/check=f47c8083b06f	4/check=deb2a01ba3cc	5/check=fe94ca495285
 mutate|tests/must_reject/r6z1_eq_code.pruv	6 cases: error type/eq_type 3, error parse/syntax 2, error parse/reserved_name 1	0/check=a0ef2c3687f8	1/check=53cadb30f8f3	2/check=875ba351d7b0	3/check=0bfd316203c2	4/check=a0ef2c3687f8	5/check=a0ef2c3687f8
 mutate|tests/must_reject/r6z1_eq_enum.pruv	6 cases: error parse/syntax 4, error type/eq_type 2	0/check=2fafd6ce6e0e	1/check=c59138578681	2/check=c59138578681	3/check=0e80c56ed330	4/check=ed9780a8f126	5/check=ed9780a8f126
 mutate|tests/must_reject/r6z1_eq_nested.pruv	6 cases: error parse/syntax 4, error type/eq_type 1, error type/unknown_type 1	0/check=74b2c4644258	1/check=0fdf006ebaea	2/check=ef545dee1c19	3/check=681accb23694	4/check=a9e3e831bc36	5/check=c0c23961e3ec

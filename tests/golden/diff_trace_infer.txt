@@ -1812,7 +1812,7 @@ must_reject|tests/must_reject/r6z1_ceq_option.pruv	1 case: obl=0 1	--infer=b84d0
 must_reject|tests/must_reject/r6z1_ceq_struct.pruv	1 case: obl=0 1	--infer=7922ccac4c6e
 must_reject|tests/must_reject/r6z1_clamp_contract.pruv	1 case: obl=1 1	--infer=cc3b888b1e64
 must_reject|tests/must_reject/r6z1_clamp_nan.pruv	1 case: obl=1 1	--infer=8e57968ea591
-must_reject|tests/must_reject/r6z1_div_zero.pruv	1 case: obl=1 1	--infer=f816ca15286b
+must_reject|tests/must_reject/r6z1_div_zero.pruv	1 case: obl=1 1	--infer=b6a9bcfce4a8
 must_reject|tests/must_reject/r6z1_eq_code.pruv	1 case: obl=0 1	--infer=c6406e36e343
 must_reject|tests/must_reject/r6z1_eq_enum.pruv	1 case: obl=0 1	--infer=b4db63635c2b
 must_reject|tests/must_reject/r6z1_eq_nested.pruv	1 case: obl=0 1	--infer=108223d43adc
@@ -1822,7 +1822,7 @@ must_reject|tests/must_reject/r6z1_host_opt_field.pruv	1 case: obl=0 1	--infer=2
 must_reject|tests/must_reject/r6z1_key.pruv	1 case: obl=0 1	--infer=a8e30df43c45
 must_reject|tests/must_reject/r6z1_key_nested.pruv	1 case: obl=0 1	--infer=2e21d7424891
 must_reject|tests/must_reject/r6z1_key_option.pruv	1 case: obl=0 1	--infer=f6180f50f493
-must_reject|tests/must_reject/r6z1_lerp_hi.pruv	1 case: obl=1 1	--infer=28b2c99bf15a
+must_reject|tests/must_reject/r6z1_lerp_hi.pruv	1 case: obl=1 1	--infer=d024763703f5
 must_reject|tests/must_reject/r6z1_literal_inf.pruv	1 case: obl=0 1	--infer=025ca1c624f8
 must_reject|tests/must_reject/r6z1_map_updated.pruv	1 case: obl=0 1	--infer=6630c46a7b62
 must_reject|tests/must_reject/r6z1_map_updated_generic.pruv	1 case: obl=0 1	--infer=bf686149e539
@@ -1831,7 +1831,7 @@ must_reject|tests/must_reject/r6z1_mid_range.pruv	1 case: obl=1 1	--infer=b5b19c
 must_reject|tests/must_reject/r6z1_min_zero.pruv	1 case: obl=1 1	--infer=c04c1e3dadfd
 must_reject|tests/must_reject/r6z1_mix.pruv	1 case: obl=0 1	--infer=656b125045f9
 must_reject|tests/must_reject/r6z1_ne_option.pruv	1 case: obl=0 1	--infer=ec8b73366d11
-must_reject|tests/must_reject/r6z1_p18b.pruv	1 case: obl=1 1	--infer=f01c06a50d3f
+must_reject|tests/must_reject/r6z1_p18b.pruv	1 case: obl=1 1	--infer=f589d1da241c
 must_reject|tests/must_reject/r6z1_rem.pruv	1 case: obl=0 1	--infer=69328dcf359d
 must_reject|tests/must_reject/r6z1_reserved.pruv	1 case: obl=0 1	--infer=17e7b62fdb17
 must_reject|tests/must_reject/r6z1_round_expr_over.pruv	1 case: obl=3 1	--infer=80f73db8f23f

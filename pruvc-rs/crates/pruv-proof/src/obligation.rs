@@ -412,7 +412,7 @@ impl<'a> FnVerifier<'a> {
             let mut msg = format!("solver gave up proving {} in {} ({})", what, self.fname, sol.reason_unknown());
             if self.fp_var_arith {
                 // P18a (RUST_PARITY §15.5) / P18b (18.7): never a reals model or a silent NaN exclusion
-                msg.push_str("; a contract over f64 arithmetic of two variables is proved from P18b facts only (RUST_PARITY 18): require f64_is_finite and ranges of the operands, clamp the result or branch on f64_is_finite");
+                msg.push_str("; a contract over f64 arithmetic of two variables was not proved by the P18b facts or the exact query (RUST_PARITY 18): require f64_is_finite and ranges of the operands, clamp the result or branch on f64_is_finite");
             }
             ("verify_unknown".to_string(), msg, None)
         };
