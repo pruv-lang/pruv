@@ -2468,7 +2468,7 @@ impl Checker {
                         tp.col,
                         "generic_bound",
                         format!("unknown bound {} on type parameter {}", b, tp.name),
-                        format!("the only bound is Element: <{}: Element>", tp.name),
+                        format!("use Element or a declared trait: <{}: Element> or <{}: Name> with `trait Name {{ .. }}`", tp.name, tp.name),
                     ));
                 }
             }
@@ -2782,7 +2782,7 @@ impl Checker {
                         col,
                         "trait_bound",
                         format!("{} does not satisfy the bound {} of {}", tn(a), b, tp.name),
-                        format!("write `impl {} for {}`, or declare the type parameter `: {}`", b, tn(a), b),
+                        format!("write `impl {} for {}` if {} is a struct or enum of this program (built-in types cannot implement a trait), or declare the type parameter `: {}`", b, tn(a), tn(a), b),
                     ));
                 }
             }

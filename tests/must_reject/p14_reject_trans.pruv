@@ -1,0 +1,13 @@
+// P14: an Ord impl that meets refl and antisym but not trans: a zero key compares equal to every key, so 1 ~ 0 ~ -5
+// while 1 > -5 (the premise of the law holds and its conclusion fails).
+struct Key { k: i64 }
+impl Ord for Key {
+  fn cmp(self, o: Self) -> i64
+    ensures (self.k == o.k || self.k == 0 || o.k == 0 ==> result == 0)
+      && (self.k != o.k && self.k != 0 && o.k != 0 && self.k < o.k ==> result == -1)
+      && (self.k != o.k && self.k != 0 && o.k != 0 && self.k > o.k ==> result == 1) {
+    if self.k == o.k || self.k == 0 || o.k == 0 { return 0; }
+    if self.k < o.k { return -1; }
+    return 1;
+  }
+}

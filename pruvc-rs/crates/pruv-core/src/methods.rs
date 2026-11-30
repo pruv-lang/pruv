@@ -376,6 +376,11 @@ impl Resolver<'_> {
                         if let Some(tm) = self.bounds.get(&owner.index).and_then(|b| self.traits.method(b, &m).map(|x| (b.clone(), x.recv))) {
                             let (tr, recv) = tm;
                             if recv != Receiver::None {
+                                if c.targs.is_some() {
+                                    return Err(terr(c.line, c.col, "trait_signature",
+                                        format!("trait method {}::{} takes no type arguments", tr, m),
+                                        "remove the `::<..>` after the method name"));
+                                }
                                 let r = c.args[0].clone();
                                 let (line, col) = (r.line(), r.col());
                                 if recv == Receiver::Inout {

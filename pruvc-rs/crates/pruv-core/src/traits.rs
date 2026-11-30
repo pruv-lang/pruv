@@ -114,11 +114,29 @@ fn parse_trait(t: &[Tok], i: usize) -> R<(Decl, usize)> {
         }
         let close = matching(t, k + 2).ok_or_else(|| syntax(x, "unclosed parameter list", "close it with `)`"))?;
         let params = t[k + 3..close].to_vec();
+        if items.iter().any(|it: &Item| it.name == n.val) {
+            return Err(syntax(n, &format!("trait {} has two items named '{}'", name.val, n.val), "give each fn and law its own name"));
+        }
         if law {
             if !t.get(close + 1).is_some_and(|y| is(y, "{")) {
                 return Err(syntax(&t[close + 1], "a law is `law name(params) { bool expression }`", "write the law's expression in braces"));
             }
             let e = matching(t, close + 1).filter(|&e| e <= end).ok_or_else(|| syntax(x, "unclosed law", "close it with `}`"))?;
+            if e == close + 2 {
+                return Err(syntax(x, "a law is `law name(params) { bool expression }`", "write the law's expression in braces"));
+            }
+            let mut d = 0i64;
+            let mut imp = 0;
+            for y in &t[close + 2..e] {
+                if y.kind == Kind::Op && matches!(y.val.as_str(), "(" | "[" | "{") { d += 1; }
+                if y.kind == Kind::Op && matches!(y.val.as_str(), ")" | "]" | "}") { d -= 1; }
+                if is(y, "==>") {
+                    imp += 1;
+                    if d != 0 || imp > 1 {
+                        return Err(syntax(y, "a law has at most one `==>`, at its top level", "write the law as `P ==> Q` with P and Q free of `==>`"));
+                    }
+                }
+            }
             items.push(Item { law: true, name: n.val.clone(), params, rest: t[close + 2..e].to_vec() });
             k = e + 1;
         } else {
@@ -206,14 +224,14 @@ fn impl_items(d: &Decl, l: i64, c: i64) -> Vec<Tok> {
     for it in &d.items {
         let params = relocate(&it.params, l, c);
         if it.law {
-            out.extend([tk(Kind::Kw, "fn", l, c), tk(Kind::Id, &format!("pruv_tl_{}", it.name), l, c), tk(Kind::Op, "(", l, c)]);
+            out.extend([tk(Kind::Kw, "fn", l, c), tk(Kind::Id, &format!("pruv_tl_{}__{}", d.name, it.name), l, c), tk(Kind::Op, "(", l, c)]);
             out.extend(params);
             out.extend([tk(Kind::Op, ")", l, c), tk(Kind::Op, "->", l, c), tk(Kind::Id, "bool", l, c),
                 tk(Kind::Kw, "ensures", l, c), tk(Kind::Id, "result", l, c), tk(Kind::Op, "{", l, c), tk(Kind::Kw, "return", l, c)]);
             out.extend(law_expr(&relocate(&it.rest, l, c), l, c));
             out.extend([tk(Kind::Op, ";", l, c), tk(Kind::Op, "}", l, c)]);
         } else {
-            out.extend([tk(Kind::Kw, "fn", l, c), tk(Kind::Id, &format!("pruv_tc_{}", it.name), l, c), tk(Kind::Op, "(", l, c)]);
+            out.extend([tk(Kind::Kw, "fn", l, c), tk(Kind::Id, &format!("pruv_tc_{}__{}", d.name, it.name), l, c), tk(Kind::Op, "(", l, c)]);
             out.extend(params.clone());
             out.push(tk(Kind::Op, ")", l, c));
             out.extend(relocate(&it.rest, l, c));
@@ -270,6 +288,7 @@ pub(crate) fn desugar(t: &mut Vec<Tok>) -> R<Traits> {
     while i < t.len() {
         if d == 0 && t[i].kind == Kind::Kw && t[i].val == "trait" {
             let (decl, end) = parse_trait(t, i)?;
+            if kept.last().is_some_and(|x| x.kind == Kind::Kw && x.val == "pub") { kept.pop(); }
             if decls.iter().any(|x| x.name == decl.name) {
                 return Err(impl_err(decl.line, decl.col, format!("trait {} is declared twice", decl.name)));
             }
@@ -298,10 +317,16 @@ pub(crate) fn desugar(t: &mut Vec<Tok>) -> R<Traits> {
     // a generic function cannot hold an `inout T` (R-6c), so a trait method cannot take one (P14-2)
     for x in &decls {
         for it in x.items.iter().filter(|i| !i.law) {
-            if split_params(&it.params).iter().any(|p| p.iter().any(|y| y.val == "inout")) {
+            let ps = split_params(&it.params);
+            if ps.iter().any(|p| p.iter().any(|y| y.val == "inout" || y.val == "take")) {
                 return Err(PruvError::new("parse", x.line, x.col, "trait_syntax",
-                    format!("trait {} method {}: an inout parameter or receiver in a trait is P14-2", x.name, it.name),
-                    "take the value and return the new one"));
+                    format!("trait {} method {}: an inout or take parameter or receiver in a trait is P14-2", x.name, it.name),
+                    "take the value by reading it and return the new one"));
+            }
+            if !ps.first().is_some_and(|p| p.len() == 1 && p[0].val == "self") {
+                return Err(PruvError::new("parse", x.line, x.col, "trait_syntax",
+                    format!("trait {} method {} has no `self` receiver (a trait method is called on a value)", x.name, it.name),
+                    "make `self` the first parameter"));
             }
         }
     }
@@ -334,7 +359,8 @@ pub(crate) fn desugar(t: &mut Vec<Tok>) -> R<Traits> {
                 }
                 let (tr, ty) = (t[i + 1].clone(), t[f + 1].clone());
                 let Some(decl) = decls.iter().find(|x| x.name == tr.val) else {
-                    return Err(impl_err(tr.line, tr.col, format!("unknown trait {}", tr.val)));
+                    // as with no trait in the file (R-6x-1): one diagnostic for an unknown trait
+                    return Err(PruvError::new("parse", tr.line, tr.col, "impl_syntax", format!("unknown trait {}", tr.val), "declare the trait, or write `impl Name { .. }`"));
                 };
                 if table.has_impl(&tr.val, &ty.val) {
                     return Err(impl_err(tr.line, tr.col, format!("a second impl of {} for {}", tr.val, ty.val)));
@@ -395,7 +421,7 @@ pub(crate) fn finish(p: &mut Program) -> R<()> {
         let info = p.traits.traits.iter().find(|x| x.name == tr).unwrap().clone();
         for m in &info.methods {
             let imp = p.functions.iter().find(|f| f.name == format!("{ty}__{}", m.name));
-            let syn = p.functions.iter().find(|f| f.name == format!("{ty}__pruv_tc_{}", m.name));
+            let syn = p.functions.iter().find(|f| f.name == format!("{ty}__pruv_tc_{tr}__{}", m.name));
             let (Some(a), Some(b)) = (imp, syn) else { continue };
             let ra = p.methods.iter().find(|x| x.func == a.name).map(|x| x.recv);
             let rb = p.methods.iter().find(|x| x.func == b.name).map(|x| x.recv);

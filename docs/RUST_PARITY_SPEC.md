@@ -65,8 +65,8 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P13-1 | Closures on LLVM | lambda lifting with an environment pointer; LLVM rejects a closure today (`codegen/unsupported_type`, R-6y-7) | llvm_pending | medium |
 | P13-2 | Closure leftovers | closures in module mode; passing a closure parameter on; a closure bound by a local `let`; captures of `match`/`for` binders; facts of shared captures and of the body at the creation point (inline proof) | V | medium |
 | P13-3 | Closure body parity | hand Rust writes the closure body inline; generated code calls a lifted function from the closure (one extra call, usually inlined by rustc) | shape | low |
-| P14 | Traits | trait contracts and impl conformance (static dispatch only); `Eq`/`Ord` with proven laws. Done (2026-11-30, both back ends, single file, SPEC 6z R-6z-1..6, design section 11): trait declarations, `impl Trait for Type` conformance (methods, signature, weaker `requires` / stronger `ensures` proved), laws proved from the impl contracts, `T: Trait` bounds with dispatch by monomorphization, built-in `Eq`/`Ord` declarations, `dyn` rejected; SD3-7 and P2-2 stay open (they need P11 type arguments, section 11.4) | V, std | done |
-| P14-2 | Trait leftovers | built-in `Eq`/`Ord` impls for `i64`/`bool` (and `str`/`[u8]`/`[u16]` after P11, P2-2/SD3-7); laws assumed in generic proofs; `inout` receivers and parameters in trait methods (`parse/trait_syntax`; generics take no `inout T`); traits in module mode; `Eq` supertrait for `Ord`; diagnostics name the internal stub (`pruv_trait_Ord__cmp`) instead of `Ord::cmp` | V | medium |
+| P14 | Traits | trait contracts and impl conformance (static dispatch only); `Eq`/`Ord` with proven laws. Done (2026-11-30, both back ends, single file, SPEC 6z R-6z-1..5, design section 11): trait declarations, `impl Trait for Type` conformance (methods, signature, weaker `requires` / stronger `ensures` proved), laws proved from the impl contracts, `T: Trait` bounds with dispatch by monomorphization, built-in `Eq`/`Ord` declarations, `dyn` rejected; SD3-7 and P2-2 stay open (they need P11 type arguments, section 11.4) | V, std | done |
+| P14-2 | Trait leftovers | built-in `Eq`/`Ord` impls for `i64`/`bool` (and `str`/`[u8]`/`[u16]` after P11, P2-2/SD3-7); laws assumed in generic proofs; `inout`/`take` receivers and parameters in trait methods (`parse/trait_syntax`; generics take no `inout T` and move no `T`); `dyn` followed by a comment is not `parse/dyn_trait`; a law of a trait without impls is not type-checked; traits in module mode; `Eq` supertrait for `Ord`; diagnostics name the internal stub (`pruv_trait_Ord__cmp`, a generic's `\x01fn:..` type name, `pruv_trait_..` in contract-call and precondition messages) instead of `Ord::cmp`; a user type named `PruvSelf` is `type/type_parameter`; one type implementing two traits with a method of one name is `type/dup_method` | V | medium |
 | P14-3 | Trait impl parity | generated Rust prints impl methods as inherent methods (`impl Key { pub fn cmp }`) where hand Rust writes `impl Ord for Key` | shape | low |
 | P15 | Iterators | slice/range iterators with `next`; `enumerate`/`zip`/`rev`; `map`/`filter`/`collect` (fused loops, allocation only in `collect`) | V, U | high |
 | P16 | Mutable traversal and collections | `iter_mut`/`split_at_mut`; `clone_from`/`retain`/`drain`; map `entry` | B, C, V, P31 | high |
@@ -451,7 +451,7 @@ Smallest form that covers the hand uses: hand Rust declares traits only as host 
 FakeHost`), derives `PartialEq`/`Eq`, and compares keys with `cmp`. P14 gives user traits with contracts, static
 dispatch through type-parameter bounds, and the built-in traits `Eq` and `Ord` whose laws are proved for every impl.
 Single-file programs only (module mode is `parse/trait_syntax`, P14-2), like P13; a single file in explicit mode
-(`pub` items) is accepted. A trait method takes no `inout` receiver or parameter (`parse/trait_syntax`, P14-2).
+(`pub` items) is accepted. A trait method has the receiver `self` and takes no `inout`/`take` receiver or parameter (`parse/trait_syntax`, P14-2).
 
 ### 11.1 Syntax (one way)
 
@@ -476,7 +476,7 @@ fn max_of<T: Ord>(a: T, b: T) -> T { if a.cmp(b) >= 0 { return a; } return b; }
 ### 11.2 Conformance (checked)
 
 - Missing, extra or duplicated methods and a second impl of the same pair: `type/trait_impl`. Unknown trait:
-  `type/trait_impl`. Signature (receiver mode, parameter modes and types with `Self` = Type, result, effects) must equal
+  `parse/impl_syntax` (as before P14). Signature (receiver mode, parameter modes and types with `Self` = Type, result, effects) must equal
   the trait's: `type/trait_signature`.
 - Contracts: an impl may weaken `requires` and strengthen `ensures` only. For each method the compiler adds a proof
   obligation `trait requires ==> impl requires` and `trait requires && impl ensures ==> trait ensures`, discharged by

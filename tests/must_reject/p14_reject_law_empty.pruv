@@ -1,0 +1,2 @@
+// P14: a law without an expression.
+trait Bad { fn f(self) -> i64; law broken(a: Self) { } }

@@ -1,0 +1,5 @@
+// spec: R-6z-1 reject
+// P14: a take receiver in a trait method is P14-2.
+trait Use { fn used(take self) -> i64; }
+struct P { a: i64 }
+impl Use for P { fn used(take self) -> i64 { return self.a; } }

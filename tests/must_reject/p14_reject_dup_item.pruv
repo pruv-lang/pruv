@@ -1,0 +1,2 @@
+// P14: a trait with two items of the same name.
+trait Tr { fn v(self) -> i64; fn v(self) -> bool; }

@@ -425,7 +425,7 @@ impl<'a> FnVerifier<'a> {
             Some((k, i)) if code2 != "verify_unknown" => {
                 let ty = self.fname[..i].trim_end_matches(':').trim_end_matches('_');
                 let (c, kind) = if *k == "pruv_tc_" { ("trait_contract", "method") } else { ("trait_law", "law") };
-                (c.to_string(), format!("{msg} (impl for {ty} does not meet the trait's {kind} {})", &self.fname[i + 8..]))
+                (c.to_string(), format!("{msg} (impl for {ty} does not meet the trait's {kind} {})", self.fname[i + 8..].replace("__", "::")))
             }
             _ => (code2, msg),
         };
