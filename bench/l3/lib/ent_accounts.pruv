@@ -5,18 +5,20 @@
 // /^acc_[a-f0-9]{16}$/ : exactly 20 units, so a trailing line terminator is rejected by the length
 pub fn valid_account_id(w: [i64], p: i64) -> bool ! alloc
 {
-  if crate::ent_value::tag_at(w, p) != 6 { return false; }
-  let pool: ref [i64] = crate::ent_value::pool_at(w, crate::ent_packet::sec_start(w, 0));
-  let off: i64 = crate::ent_value::slot_off(w, p);
-  let nb: i64 = crate::ent_value::slot_bytes(w, p);
-  if crate::ent_value::units_in(pool, off, nb) != 20 { return false; }
-  let id: [i64] = crate::ent_value::decode_span(pool, off, nb);
-  if crate::ent_u16::rd(id, 0) != 97 || crate::ent_u16::rd(id, 1) != 99 || crate::ent_u16::rd(id, 2) != 99 || crate::ent_u16::rd(id, 3) != 95 { return false; }
-  for i in 4..20 {
-    let u: i64 = crate::ent_u16::rd(id, i);
-    if !((u >= 48 && u <= 57) || (u >= 97 && u <= 102)) { return false; }
+  match crate::ent_value::string_span(w, p) {
+    Some(s) => {
+      let pool: ref [i64] = crate::ent_value::pool_at(w, crate::ent_packet::sec_start(w, 0));
+      if crate::ent_value::units_in(pool, s.off, s.size) != 20 { return false; }
+      let id: [i64] = crate::ent_value::decode_span(pool, s.off, s.size);
+      if crate::ent_u16::rd(id, 0) != 97 || crate::ent_u16::rd(id, 1) != 99 || crate::ent_u16::rd(id, 2) != 99 || crate::ent_u16::rd(id, 3) != 95 { return false; }
+      for i in 4..20 {
+        let u: i64 = crate::ent_u16::rd(id, i);
+        if !((u >= 48 && u <= 57) || (u >= 97 && u <= 102)) { return false; }
+      }
+      return true;
+    }
+    None => { return false; }
   }
-  return true;
 }
 
 // join(dataDir, 'engine-homes', engine, id) for a valid id
@@ -61,14 +63,14 @@ pub fn account_home_begin(input: [i64]) -> [i64] ! alloc
 {
   let id: i64 = crate::ent_u16::rd(input, 2);
   if io_check(input) < 0 { return crate::ent_packet::boundary(5, id, 0); }
-  let r0: i64 = crate::ent_u16::clamp(crate::ent_packet::sec_start(input, 1), 33554432);
+  let r0: i64 = crate::ent_packet::sec_start(input, 1);
   let e: ref [i64] = [];
   if !valid_account_id(input, r0 + 6) {
     return crate::ent_packet::mk_packet(3, id, 0, 5, e, [3, 0], e, e, e, 0);
   }
   let home: [i64] = account_home(crate::ent_value::str_units(input, r0), crate::ent_value::str_units(input, r0 + 3), crate::ent_value::str_units(input, r0 + 6));
   let mut rec: [i64] = crate::ent_u16::zeros(4);
-  let mut pool: [i64] = crate::ent_value::pool_new();
-  crate::ent_value::pool_put(inout pool, inout rec, 1, home);
+  let pool: [i64] = crate::ent_value::encode_pool(home);
+  crate::ent_packet::put_vs(inout rec, 1, 6, 0, crate::ent_value::nbytes(pool));
   return crate::ent_packet::mk_packet(3, id, 0, 5, pool, rec, e, e, e, 0);
 }

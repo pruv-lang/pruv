@@ -2986,13 +2986,13 @@ has (range obligation), `FIX` a shape difference that a source change can remove
 
 Counts: 17 rows; `=` 2, `E` 3, `FIX` 7, `GAP` 5, `NEW-GAP` 0.
 
-- FIX `valid_account_id` slot read -> `valid_account_id` (ent_accounts.pruv:6): reads tag, `slot_off` and `slot_bytes` separately and clamps; hand parses the three words once into `Value::Str(Span)`; use a once-parsed string view (VE).
-- FIX unit buffers of `valid_account_id`, `account_home`, `str_units` (ent_accounts.pruv:6,23, ent_value.pruv:250): `&[i64]`/`Vec<i64>` where hand has `&[u16]`/`Vec<u16>` (160 vs 40 bytes for a 20-unit id); gap U is merged, so narrow the shared decoder and path API.
-- FIX `decode_span` (ent_value.pruv:224): fills the whole output with zeros then overwrites by index; hand reserves and extends; `arr_reserve` then `arr_push` drops the zero pass.
-- FIX `str_units` (ent_value.pruv:250): decodes by offset and length with no tag check; hand returns empty for a non-string tag; pass the parsed string span (VE) so the precondition is stated.
-- FIX `account_home_begin` record start (ent_accounts.pruv:64): clamps `sec_start` to `0..2^25` again, then checked `+3`, `+6`; pass the proved start range and drop the second clamp.
-- FIX `encode_pool` (ent_value.pruv:837): counts the encoded length with `slot_len_of` first, zero-fills the words, then encodes; hand appends to a growing `PoolBuf` in one `decode_utf16` pass; append words as needed (PB form kept).
-- FIX `account_home_begin` pool finish -> `pool_put` (ent_accounts.pruv:71-73, ent_value.pruv:962): builds an empty pool and a temp pool, then `pool_cat` allocates a third and repacks byte by byte; hand writes two header words and copies the body once; use `encode_pool(home)` and `put_vs(.., 6, 0, nbytes(pool))` directly.
+- CLOSED (SHAPE-DIFF-6 WB1: valid_account_id reads a string slot once and reuses its Span for the unit count and decoding). Was: FIX `valid_account_id` slot read -> `valid_account_id` (ent_accounts.pruv:6): reads tag, `slot_off` and `slot_bytes` separately and clamps; hand parses the three words once into `Value::Str(Span)`; use a once-parsed string view (VE).
+- OPEN (SHAPE-DIFF-6 WB1, cross-file: type/type_mismatch "expected [u16], found [i64]" at ent_sources.pruv:155; needs ent_sources/ent_canon/ent_path/ent_u16 together). Was: FIX unit buffers of `valid_account_id`, `account_home`, `str_units` (ent_accounts.pruv:6,23, ent_value.pruv:250): `&[i64]`/`Vec<i64>` where hand has `&[u16]`/`Vec<u16>` (160 vs 40 bytes for a 20-unit id); gap U is merged, so narrow the shared decoder and path API.
+- CLOSED (SHAPE-DIFF-6 WB1: decode_span reserves the unit count and pushes decoded units, no zero-fill). Was: FIX `decode_span` (ent_value.pruv:224): fills the whole output with zeros then overwrites by index; hand reserves and extends; `arr_reserve` then `arr_push` drops the zero pass.
+- CLOSED (SHAPE-DIFF-6 WB1: str_units matches the parsed string span and returns an empty buffer for other tags). Was: FIX `str_units` (ent_value.pruv:250): decodes by offset and length with no tag check; hand returns empty for a non-string tag; pass the parsed string span (VE) so the precondition is stated.
+- CLOSED (SHAPE-DIFF-6 WB1: account_home_begin uses the sec_start postcondition directly for the record offsets). Was: FIX `account_home_begin` record start (ent_accounts.pruv:64): clamps `sec_start` to `0..2^25` again, then checked `+3`, `+6`; pass the proved start range and drop the second clamp.
+- CLOSED (SHAPE-DIFF-6 WB1: encode_pool grows its body as bytes are emitted and records the byte count, no length prepass). Was: FIX `encode_pool` (ent_value.pruv:837): counts the encoded length with `slot_len_of` first, zero-fills the words, then encodes; hand appends to a growing `PoolBuf` in one `decode_utf16` pass; append words as needed (PB form kept).
+- CLOSED (SHAPE-DIFF-6 WB1: account_home_begin encodes the home once and writes its byte count into the result slot). Was: FIX `account_home_begin` pool finish -> `pool_put` (ent_accounts.pruv:71-73, ent_value.pruv:962): builds an empty pool and a temp pool, then `pool_cat` allocates a third and repacks byte by byte; hand writes two header words and copies the body once; use `encode_pool(home)` and `put_vs(.., 6, 0, nbytes(pool))` directly.
 
 ### lib bound (`ent_bound.pruv`, `ent_canon.pruv`)
 
@@ -3035,13 +3035,13 @@ Counts: 32 rows; `=` 2, `E` 6, `FIX` 11, `GAP` 13, `NEW-GAP` 0 (the draft lists 
 Counts: 45 rows; `=` 1, `E` 4, `FIX` 12, `GAP` 28, `NEW-GAP` 0.
 
 - FIX `MAGIC` -> `magic` (S:34): a constant read is an `inline(always)` call returning a literal; write the constant at the use.
-- FIX `pool_starts_with` (V:794): checks both word counts, then 7-byte `eq_range` and a final partial word; hand compares byte by byte.
-- FIX `ent_value_pkt_size` -> `pkt_size` (V:657): the last section lookup and unit clamp moved into a `logical_pool_words` call; inline it.
+- CLOSED (SHAPE-DIFF-6 WB1: pool_starts_with compares prefix bytes in order and stops at the first mismatch). Was: FIX `pool_starts_with` (V:794): checks both word counts, then 7-byte `eq_range` and a final partial word; hand compares byte by byte.
+- CLOSED (SHAPE-DIFF-6 WB1: pkt_size reads and clamps the pool unit count inline). Was: FIX `ent_value_pkt_size` -> `pkt_size` (V:657): the last section lookup and unit clamp moved into a `logical_pool_words` call; inline it.
 - FIX `pair_ok` (S:73): sequential `if`s for `match op`; use a literal `match`.
 - FIX `replay_ok`, `s0_of`, `canon_ck_ok` (S:440,424,366): the local closure of `canon_ck_ok` is unrolled four times; share the `rd`/clamp expression as a small function.
 - FIX `ck_ok` (S:395): `rd` range checks remain after the length-8 check, and the phase `match` became `ph > 8` plus five `if` groups; use proved indexes and one branch chain.
 - FIX `Ctx::set_done` -> `put_done` (S:506): the generated Rust copies pool, record and table with `to_vec()` and keeps an integer flag where hand moves `Output`; pass owned arguments with `take`/`move`.
-- FIX `slot`, `value`, `pool_of` -> `tag_at`, `pool_at`, `strict_eq` (V:5,60,278): callers re-read tag and fields from packet and offset; parse once at the use and pass it (old VE).
+- OPEN (SHAPE-DIFF-6 WB1, cross-file: type/type_mismatch "expected crate::ent_value::Value, found i64" at ent_dispatch.pruv:18; needs ent_dispatch and ent_bound together). Was: FIX `slot`, `value`, `pool_of` -> `tag_at`, `pool_at`, `strict_eq` (V:5,60,278): callers re-read tag and fields from packet and offset; parse once at the use and pass it (old VE).
 - FIX `find_source` (D:6): runs every row with a `-1` sentinel and checks `found < 0` per match; hand stops at the first `position` hit; stop at the first match (current mutant M08 point).
 - FIX `route` (D:33): up to four `str_eq_lit` calls each look up pool and slot again; look them up once.
 - FIX `rethrow` (D:66): writes per-branch 4- and 10-word buffers and stores in each path, with message units as `i64`; the second `is_err` after `has_detail = is_err` and the unreachable `"undefined"` path exist for M12 and can be one branch.
