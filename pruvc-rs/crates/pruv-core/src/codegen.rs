@@ -1949,6 +1949,22 @@ impl<'a> Gen<'a> {
         self.emit(0, "");
     }
 
+    /// R-6z1-6: `t` holds an f64 somewhere (directly, in a type argument, or in a user type's fields); a NaN breaks
+    /// `==`, so the foreign-check copy comparisons of such payloads check presence only.
+    fn holds_f64_payload(&self, t: &GType, seen: &mut Vec<String>) -> bool {
+        if crate::check::is_f64(t) || t.args.iter().any(|a| self.holds_f64_payload(a, seen)) {
+            return true;
+        }
+        if t.owner.is_some() || seen.contains(&t.name) {
+            return false;
+        }
+        seen.push(t.name.clone());
+        self.prog.types.iter().any(|d| {
+            let name = match d { TypeDecl::Struct(s) => &s.name, TypeDecl::Enum(e) => &e.name };
+            name == &t.name && d.all_fields().iter().any(|f| self.holds_f64_payload(&GType::from_key(&f.ty), seen))
+        })
+    }
+
     /// G9: some struct field / enum payload has the internal type `name` (array_u8, array_bool, str)
     fn field_uses(&self, name: &str) -> bool {
         self.prog.types.iter().any(|d| d.all_fields().iter().any(|f| f.ty == name))
@@ -2167,6 +2183,7 @@ impl<'a> Gen<'a> {
     fn contract_types(&self) -> R<String> {
         let attrs = "#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables)]";
         let mut out: Vec<String> = Vec::new();
+        let fp = crate::emit_common::f64_types(self.table.ordered());
         for d in self.table.ordered() {
             if self.ext.contains(d.name()) {
                 continue; // G9: extended values have no i128 mirror; contracts read them through references (cx)
@@ -2181,7 +2198,8 @@ impl<'a> Gen<'a> {
             }
             let cn = format!("pruv_contract__{}", d.name());
             out.push(attrs.to_string());
-            out.push("#[derive(Clone, Copy, PartialEq, Eq)]".to_string());
+            // P18a-2 (RUST_PARITY §16.3): a mirror holding an f64 has no Eq
+            out.push(if fp.contains(d.name()) { "#[derive(Clone, Copy, PartialEq)]" } else { "#[derive(Clone, Copy, PartialEq, Eq)]" }.to_string());
             match d {
                 TypeDecl::Struct(s) => {
                     let mut fs: Vec<String> = Vec::new();
@@ -3050,7 +3068,7 @@ impl<'a> Gen<'a> {
             ));
         }
         let tk = tk.unwrap_or("i64");
-        if matches!(tk, "bool" | "string") {
+        if matches!(tk, "bool" | "string" | "f64") {
             return self.c(e);
         }
         if matches!(e, Expr::Var(_) | Expr::FieldAccess(_) | Expr::VariantField(_))
@@ -5787,7 +5805,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             return Ok(format!("::std::vec![{}]", self.e(arg(&x.args, 1)?)?));
         }
-        let owned_payload = low.last().is_some_and(|t| self.is_ext(Some(&t.to_key())));
+        let owned_payload = low.last().is_some_and(|t| self.is_ext(Some(&t.to_key()) ) || self.holds_f64_payload(t, &mut Vec::new()));
         let name = self.fg_mut()?.catalog_helper(&x.name, &low, &src, owned_payload, deque)?;
         // string_to_str of an owned local that the enclosing return moves: the String itself is the copy.
         if x.name == "string_to_str" && !self.cost {

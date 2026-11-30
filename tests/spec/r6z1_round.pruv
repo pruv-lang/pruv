@@ -1,0 +1,23 @@
+// spec: R-6z1-4 accept
+// P18a-2: i64(f64(m)) == m for |m| <= 2^53 (every such integer is an f64), both edges included
+fn rt(n: i64) -> i64
+  requires -9007199254740992 <= n && n <= 9007199254740992
+  ensures result == n
+{
+  return i64(f64(n));
+}
+
+fn top() -> i64
+  ensures result == 9007199254740992
+{
+  let n: i64 = 9007199254740992;
+  return i64(f64(n));
+}
+
+// 2^53 + 1 is not an f64: it rounds to 2^53 (ties to even)
+fn over(n: i64) -> i64
+  requires n == 9007199254740993
+  ensures result == 9007199254740992
+{
+  return i64(f64(n));
+}

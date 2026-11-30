@@ -1,0 +1,1 @@
+{"gen_contains": ["pub struct ExternalTurn { pub id: i64, pub tools: f64, pub clipped: bool }", "pub fn total(v: &::std::vec::Vec<f64>) -> f64", "pub fn bump(t: &mut ExternalTurn, d: f64)"], "run": {"backends": ["rust"], "exit": 0, "flags_matrix": [[], ["--no-verify"]], "stdout_lines": ["Some(2.5) None 3 4 3 -0 true", "3 1 true"]}}

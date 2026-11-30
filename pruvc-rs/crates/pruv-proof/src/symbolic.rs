@@ -830,6 +830,10 @@ impl Val {
             _ => Err("expected an array".to_string()),
         }
     }
+    /// P18a-2 (RUST_PARITY §16.2): an element read from an abstract-element array; an f64 element is an FP value.
+    pub fn abs_elem(a: Ast, ty: Ty) -> Val {
+        if ty == Ty::F64 { Val::Fp(a) } else { Val::Dt(a, ty) }
+    }
     /// The value tag of accessor result `a` whose field type is `ty` (the same classification as Python, which distinguishes by z3 sort).
     pub fn from_field(ty: &Ty, a: Ast) -> R<Val> {
         match ty {
@@ -3303,7 +3307,7 @@ impl<'a> FnVerifier<'a> {
                     if !code && model.has_vec_sums() {
                         self.observe_vec_element(st, g, &arr, &i)?;
                     }
-                    return Ok(Val::Dt(v, arr.elem_ty()));
+                    return Ok(Val::abs_elem(v, arr.elem_ty()));
                 }
                 if code {
                     // P7-1: a fixed array holds only values of its element type
@@ -3654,6 +3658,35 @@ impl<'a> FnVerifier<'a> {
         if n == "i64" {
             if let Some(Val::Fp(f)) = args.first() {
                 let f = f.clone();
+                // P18a-2 (RUST_PARITY §16.7): i64(f64(m)) with |m| <= 2^53 is m (every such integer is an f64), so the
+                // round trip is stated in integer terms and the FP cast terms only decide the other case
+                let exact = match x.args.first() {
+                    Some(Expr::Call(c)) if c.name == "f64" && c.args.len() == 1 && !self.funcs.contains_key("f64") =>
+                        match &c.args[0] {
+                            a @ (Expr::Var(_) | Expr::IntLit(_)) => match self.ev(a, st, g, code, env)? {
+                                Val::Int(m) => Some(m),
+                                _ => None,
+                            },
+                            _ => None,
+                        },
+                    _ => None,
+                };
+                if let Some(m) = exact {
+                    let small = self.z.and(&[m.ge(&self.z.int(-9007199254740992)), m.le(&self.z.int(9007199254740992))]);
+                    let lo = self.z.fp_val(-9223372036854775808.0);
+                    let hi = self.z.fp_val(9223372036854775808.0);
+                    let ob = self.z.and(&[f.fp_is_nan().not(), f.fp_is_infinite().not(), f.fp_ge(&lo), f.fp_lt(&hi)]);
+                    if code {
+                        self.prove_core(st, g, &self.z.or(&[small.clone(), ob.clone()]), pos(e), "cast_range",
+                            "f64 value finite and within i64 range -2^63 <= x < 2^63", None);
+                        self.assume(st, g, self.z.or(&[small.clone(), ob]));
+                    }
+                    let r = self.z.fresh_int_const("i64_of_f64");
+                    let rtz = self.z.fp_rtz();
+                    self.assume(st, g, small.implies(&r.eq(&m)));
+                    self.assume(st, g, small.not().implies(&r.eq(&f.fp_to_sbv(&rtz, 64).bv2int(true))));
+                    return Ok(Val::Int(r));
+                }
                 if code {
                     let lo = self.z.fp_val(-9223372036854775808.0);
                     let hi = self.z.fp_val(9223372036854775808.0);
@@ -5638,7 +5671,7 @@ impl<'a> FnVerifier<'a> {
                                 self.assume(st, g, wf);
                             }
                         }
-                        Ok(Val::Dt(r, ty))
+                        Ok(Val::abs_elem(r, ty))
                     },
                     Elem::I64 | Elem::U8 | Elem::U16 => {
                         // as an array read: an integer element is read as i64
@@ -5784,6 +5817,52 @@ impl<'a> FnVerifier<'a> {
                 self.assume(st, g, z.and(&[v.ge_i(i64::MIN), v.le_i(i64::MAX)]));
                 let result = z.ite(&m.le_i(19), &exact, &long);
                 Ok(Val::Dt(result, rty.clone().unwrap_or(Ty::Opt)))
+            }
+            "str_parse_f64" => {
+                // P18a-2 (RUST_PARITY §16.5): `t.parse::<f64>().ok()`. The grammar is modelled only where it decides:
+                // empty, a lone sign, a non-ASCII byte give None; optional sign + decimal digits give Some. The
+                // value is opaque (a long digit string is inf, rounding is not modelled).
+                let t = argv(0)?.try_arr()?.clone();
+                let o = self.model.opt(rty.as_ref())?;
+                let b0 = t.a.select(&z.int(0));
+                let sign = z.or(&[b0.eq(&z.int(43)), b0.eq(&z.int(45))]);
+                let st0 = z.ite(&z.and(&[t.n.ge_i(1), sign.clone()]), &z.int(1), &z.int(0));
+                let k = z.int_const(&format!("parsef!k{}", self.k));
+                let v = z.constant(&format!("parsef!v{}", self.k), &z.fp_sort());
+                let r = self.try_fresh(n, rty.as_ref().unwrap_or(&Ty::Opt))?;
+                let r = r.try_ast()?.clone();
+                self.k += 1;
+                let tk = t.a.select(&k);
+                let digit = z.and(&[k.ge(&st0), k.lt(&t.n)]).implies(&z.and(&[tk.ge_i(48), tk.le_i(57)]));
+                let plain = z.and(&[t.n.sub(&st0).ge_i(1), z.forall(std::slice::from_ref(&k), &digit, &[])]);
+                let wide = z.exists(std::slice::from_ref(&k), &z.and(&[k.ge_i(0), k.lt(&t.n), tk.ge_i(128)]), &[]);
+                let bad = z.or(&[t.n.eq(&z.int(0)), z.and(&[t.n.eq(&z.int(1)), sign]), wide]);
+                self.assume(st, g, bad.implies(&r.eq(&o.none)));
+                self.assume(st, g, plain.implies(&r.eq(&o.some.apply1(&v))));
+                Ok(Val::Dt(r, rty.clone().unwrap_or(Ty::Opt)))
+            }
+            "string_push_f64" => {
+                // P18a-2 (RUST_PARITY §16.5): append Rust Display of x; the prefix is kept, 1..=400 bytes are added,
+                // NaN and inf add 3 bytes and -inf 4; the bytes themselves are unmodelled
+                let sv = argv(0)?.try_arr()?.clone();
+                let x = argv(1)?.try_ast()?.clone();
+                if code {
+                    let room = sv.n.add_i(400).le_i(MAX_LEN);
+                    self.prove_core(&st, g, &room, pos(e), "call_requires", &what, None);
+                }
+                let res_v = self.try_fresh(n, &Ty::User("string".to_string()))?;
+                let res = res_v.try_arr()?.clone();
+                let add = res.n.sub(&sv.n);
+                self.assume(st, g, z.and(&[add.ge_i(1), add.le_i(400)]));
+                let neg_inf = z.and(&[x.fp_is_infinite(), x.fp_lt(&z.fp_val(0.0))]);
+                self.assume(st, g, x.fp_is_nan().implies(&add.eq(&z.int(3))));
+                self.assume(st, g, z.and(&[x.fp_is_infinite(), neg_inf.not()]).implies(&add.eq(&z.int(3))));
+                self.assume(st, g, neg_inf.implies(&add.eq(&z.int(4))));
+                let k = z.int_const("str!k");
+                let rng = z.and(&[k.ge_i(0), k.lt(&sv.n)]);
+                let keep = res.a.select(&k).eq(&sv.a.select(&k));
+                self.assume(st, g, z.forall(std::slice::from_ref(&k), &rng.implies(&keep), &[]));
+                Ok(Val::Arr(res))
             }
             "string_push_int" | "string_push_int_pad" => {
                 // P17 (R-6e-28): append the decimal text of x; length and byte classes, digit values unmodelled

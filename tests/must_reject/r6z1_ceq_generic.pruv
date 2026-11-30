@@ -1,0 +1,5 @@
+// P18a-2: a generic contract == instantiated with f64 is identity, not IEEE
+fn same<T>(a: T, b: T) -> bool
+  ensures result == (a == b)
+{ return true; }
+fn g(x: f64) -> bool { return same::<f64>(x, x); }

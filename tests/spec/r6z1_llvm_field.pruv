@@ -1,0 +1,7 @@
+// spec: R-6z1-5 reject
+// P18a-2: an unused struct with an f64 field still needs the Rust backend
+struct R { x: f64 }
+
+pub fn run() -> i64 {
+  return 1;
+}

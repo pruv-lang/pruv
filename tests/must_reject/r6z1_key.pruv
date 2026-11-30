@@ -1,0 +1,2 @@
+// P18a-2: f64 has no Eq or Hash in Rust, so it is never a map or set key
+fn f(m: HashMap<f64, i64>) -> i64 { return 0; }

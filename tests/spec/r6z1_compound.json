@@ -1,0 +1,1 @@
+{"gen_contains": ["::std::option::Option<f64>", "pruv_g6_vec_push__d(mut v: ::std::vec::Vec<f64>, x: f64)", "(f64, i64)"], "run": {"backends": ["rust"], "exit": 0, "flags_matrix": [[], ["--no-verify"], ["--foreign-checks", "all"]], "stdout_lines": ["111111111"]}}

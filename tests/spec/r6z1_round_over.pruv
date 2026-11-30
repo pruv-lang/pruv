@@ -1,0 +1,8 @@
+// spec: R-6z1-4 reject
+// P18a-2: 2^53 + 1 does not survive the round trip
+fn over(n: i64) -> i64
+  requires n == 9007199254740993
+  ensures result == n
+{
+  return i64(f64(n));
+}

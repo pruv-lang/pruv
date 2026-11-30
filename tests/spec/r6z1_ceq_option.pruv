@@ -1,0 +1,7 @@
+// spec: R-6z1-6 reject
+// P18a-2: a contract == on Option<f64> would be identity (Some(NaN) == Some(NaN)), Rust's PartialEq is IEEE
+fn f(t: f64) -> Option<f64>
+  ensures result == Some::<f64>(t)
+{
+  return Some::<f64>(t);
+}

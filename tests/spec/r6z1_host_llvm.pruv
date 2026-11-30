@@ -1,0 +1,5 @@
+// spec: R-6z1-7 reject
+// P18a-2: an f64 host-entry signature is Rust-only; the C host ABI has no f64 (P18a-1)
+pub fn scale(x: f64, k: f64) -> f64 {
+  return x * k;
+}

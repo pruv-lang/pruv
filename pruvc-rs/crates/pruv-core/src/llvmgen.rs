@@ -10327,17 +10327,34 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     use crate::foreign_shim::{walk_stmts, Node};
     let diag = |line, col| Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
         "f64 (P18a) needs the Rust backend", "use the Rust backend"));
-    for f in &prog.functions {
-        if f.ret == "f64" || f.params.iter().any(|p| p.ty == "f64") {
-            return diag(f.line, f.col);
+    // R-6z1-5: an f64 nested in a type (Option<f64>, a tuple, a user type's field) counts too
+    fn holds(t: &crate::gtype::GType) -> bool { crate::check::is_f64(t) || t.args.iter().any(holds) }
+    let key_f64 = |k: &str| holds(&crate::gtype::GType::from_key(k));
+    let mut first: Option<(i64, i64)> = None;
+    let mut note = |line: i64, col: i64| if first.map_or(true, |p| (line, col) < p) { first = Some((line, col)) };
+    for d in &prog.types {
+        for fd in d.all_fields() {
+            if key_f64(&fd.ty) {
+                note(fd.line, fd.col);
+            }
         }
+    }
+    for f in &prog.functions {
+        if key_f64(&f.ret) || f.params.iter().any(|p| key_f64(&p.ty)) {
+            note(f.line, f.col);
+        }
+    }
+    if let Some((line, col)) = first {
+        return diag(line, col);
+    }
+    for f in &prog.functions {
         let mut at: Option<(i64, i64)> = None;
         let mut visit = |n: Node<'_>| {
             if at.is_some() {
                 return;
             }
             match n {
-                Node::Let(l) if l.ty == "f64" => at = Some((l.line, l.col)),
+                Node::Let(l) if key_f64(&l.ty) => at = Some((l.line, l.col)),
                 Node::Expr(e) if expr_ty(e).as_deref() == Some("f64") => at = Some((e.line(), e.col())),
                 _ => {}
             }
@@ -10448,6 +10465,9 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     }
                     match c.name.as_str() {
                         "set_new" | "set_insert" | "set_remove" | "set_contains" if !funcs.contains_key(c.name.as_str()) => rust_only.push((c.line, c.col, "HashSet")),
+                        "str_parse_f64" | "string_push_f64" if !funcs.contains_key(c.name.as_str()) => {
+                            rust_only.push((c.line, c.col, "f64 (P18a)"))
+                        }
                         "string_push_int" | "string_push_int_pad" | "str_parse_i64" if !funcs.contains_key(c.name.as_str()) => {
                             rust_only.push((c.line, c.col, "integer text (P17)"))
                         }

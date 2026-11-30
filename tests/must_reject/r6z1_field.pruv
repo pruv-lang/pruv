@@ -1,3 +1,0 @@
-// P18a: f64 inside another type is P18a-2
-struct P { x: f64 }
-fn f() -> i64 { return 0; }

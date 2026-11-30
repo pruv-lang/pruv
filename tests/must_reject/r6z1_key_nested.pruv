@@ -1,0 +1,3 @@
+// P18a-2: a key type holding an f64 is rejected the same way
+struct K { x: f64 }
+fn f(m: HashMap<K, i64>) -> i64 { return 0; }

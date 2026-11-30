@@ -1,0 +1,9 @@
+// spec: R-6z1-8 reject
+// P18a-2: NaN displays as 3 bytes ("NaN"), so 4 is refuted
+fn f() -> bool ! alloc
+  ensures result
+{
+  let z: f64 = 0.0;
+  let s: String = string_push_f64(string_new(), z / z);
+  return len(s) == 4;
+}

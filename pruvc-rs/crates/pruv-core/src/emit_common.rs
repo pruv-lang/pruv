@@ -291,6 +291,8 @@ fn try_cty_name(t: &str) -> Result<String, String> {
     match t {
         _ if crate::intwidth::of(t).is_some() => Ok("i128".to_string()),
         "bool" => Ok("bool".to_string()),
+        // P18a-2 (RUST_PARITY §16.3): an f64 mirrors as itself (IEEE in the program and in the contract alike)
+        "f64" => Ok("f64".to_string()),
         "option" => Ok("::std::option::Option<i128>".to_string()),
         "result" => Ok("::std::result::Result<i128, i128>".to_string()),
         "string" => Ok("::std::string::String".to_string()),
@@ -349,7 +351,7 @@ pub fn try_conv(t: &str, x: &str) -> Result<String, String> {
 fn try_conv_name(t: &str, x: &str) -> Result<String, String> {
     match t {
         _ if crate::intwidth::of(t).is_some() => Ok(format!("({} as i128)", x)),
-        "bool" => Ok(x.to_string()),
+        "bool" | "f64" => Ok(x.to_string()),
         "option" => Ok(format!("{}.map(|v| v as i128)", x)),
         "result" => Ok(format!("{}.map(|v| v as i128).map_err(|v| v as i128)", x)),
         "string" => Ok(x.to_string()),
@@ -452,6 +454,29 @@ pub fn make_type_table(prog: &Program) -> TypeTable {
     tt
 }
 
+/// P18a-2 (RUST_PARITY §16.3): names of the declarations that hold an `f64` in a field or payload, directly or through
+/// another declaration (a generic parameter is not counted: its derive bound drops `Eq` for an f64 argument).
+pub fn f64_types<'a>(types: impl IntoIterator<Item = &'a TypeDecl>) -> std::collections::HashSet<&'a str> {
+    let types: Vec<&TypeDecl> = types.into_iter().collect();
+    let mut set: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    loop {
+        let before = set.len();
+        for d in types.iter().copied() {
+            if !set.contains(d.name())
+                && d.all_fields().iter().any(|f| {
+                    let g = GType::from_key(&f.ty);
+                    g.mentions_f64() || crate::gtype::dependencies(&g).iter().any(|n| set.contains(n.as_str()))
+                })
+            {
+                set.insert(d.name());
+            }
+        }
+        if set.len() == before {
+            return set;
+        }
+    }
+}
+
 /// A `pub struct`/`pub enum` per user type, dependencies first (TypeTable.order).
 pub fn emit_public_types(prog: &Program) -> String {
     emit_public_types_with(prog, &make_type_table(prog))
@@ -474,6 +499,7 @@ pub fn emit_public_types_with(prog: &Program, tt: &TypeTable) -> String {
         Some(x) => prog.types.iter().zip(x.type_pub.iter()).map(|(d, p)| (d.name(), *p)).collect(),
         None => Default::default(),
     };
+    let fp = f64_types(&prog.types);
     let mut out: Vec<String> = Vec::new();
     for d in tt.ordered() {
         if crate::gtype::is_tuple_name(d.name()) {
@@ -493,6 +519,9 @@ pub fn emit_public_types_with(prog: &Program, tt: &TypeTable) -> String {
         ));
         if ext.contains(d.name()) {
             out.push("#[derive(Clone, Debug)]".to_string());
+        } else if fp.contains(d.name()) {
+            // P18a-2 (RUST_PARITY §16.3): an f64 field has no `Eq`; hand Rust derives `PartialEq` only
+            out.push("#[derive(Clone, Copy, Debug, PartialEq)]".to_string());
         } else {
             out.push("#[derive(Clone, Copy, Debug, PartialEq, Eq)]".to_string());
         }
