@@ -743,7 +743,8 @@ fn run_child(conf: &Config, out: &File) -> Result<(), Fail> {
                 if status.success() {
                     return Ok(());
                 }
-                return Err(Fail { native: i64::from(status.code().unwrap_or(0)), ..fail(16, 1, 2) });
+                // nonzero close: native 0 as the TS envelope (reference.mjs:60); the exit code is only the uncompared diagnostic
+                return Err(fail(16, 1, 2));
             }
             Ok(None) => {}
         }

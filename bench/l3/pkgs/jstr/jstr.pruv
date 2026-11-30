@@ -145,18 +145,9 @@ pub fn ascii_equal(source: [u8], start: i64, end: i64, key: str) -> bool
   let mut p: i64 = start;
   let mut stop: i64 = start;
   if end - start >= 2 { p = start + 1; stop = end - 1; }
-  // Fast path: no escapes and no high bytes, so the units are the raw bytes.
-  if stop - p == klen {
-    let mut i: i64 = 0; let mut plain: bool = true;
-    while i < klen
-      invariant 0 <= i && i <= klen && klen == len(key) && p + klen == stop && stop <= end && end <= len(source) && start <= p
-      decreases klen - i
-    {
-      let c: i64 = source[p + i];
-      if c == 92 || c >= 128 { plain = false; i = klen; }
-      else { if c != key[i] { return false; } i = i + 1; }
-    }
-    if plain { return true; }
+  let body: ref [u8] = subview(source, p, stop);
+  if find_byte(body, 92, 0, len(body)) == len(body) {
+    return len(body) == klen && eq_range(body, 0, key, 0, klen);
   }
   let mut q: i64 = 0;
   while p < stop

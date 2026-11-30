@@ -188,28 +188,32 @@ pub fn str_at(d: crate::json::JsonDocument, id: i64) -> str ! alloc
   }
 }
 
-// One-pass child index: ids of the elements of array value c in order (empty for anything else, an empty array, a
-// corrupt tape, or more than 1048576 elements). Each tape record is visited at most once.
+// Return the next tape position, or -1 if this child link is malformed.
+pub fn child_end(d: crate::json::JsonDocument, parent: i64, child: i64) -> i64
+  ensures -1 <= result && result <= 1048576
+{
+  if parent < 0 || child <= parent || child >= len(d.tape) / 6 { return -1; }
+  let stop: i64 = d.tape[6 * parent + 3];
+  let end: i64 = d.tape[6 * child + 3];
+  if end <= child || end > stop || d.tape[6 * child + 4] != parent { return -1; }
+  return end;
+}
+
+// Message ids in forward order, also used for newest-first plan selection.
 pub fn elements(d: crate::json::JsonDocument, c: i64) -> [i64] ! alloc
 {
-  let empty: [i64] = alloc(0, 0);
+  let mut ids: [i64] = alloc(0, 0);
   let n: i64 = crate::access::array_length(d, c);
-  if n <= 0 || n > 1048576 { return empty; }
-  if len(d.tape) > 6291456 || c < 0 || c >= len(d.tape) / 6 { return empty; }
-  let stop: i64 = d.tape[6 * c + 3];
-  if stop <= c || stop > len(d.tape) / 6 { return empty; }
-  let mut ids: [i64] = alloc(n, 0);
-  let mut j: i64 = c + 1;
-  let mut k: i64 = 0;
-  while j < stop && k < n
-    invariant 0 <= c && c < j && j <= stop && stop <= len(d.tape) / 6 && len(d.tape) <= 6291456
-    invariant 0 <= k && k <= n && len(ids) == n
-    decreases stop - j
+  if n <= 0 || n > 1048576 || c < 0 || c >= len(d.tape) / 6 { return ids; }
+  arr_reserve(inout ids, n);
+  let mut child: i64 = c + 1;
+  for k in 0..n
+    invariant len(ids) == k
   {
-    let next: i64 = d.tape[6 * j + 3];
-    if next <= j || next > stop || d.tape[6 * j + 4] != c { return empty; }
-    ids[k] = j; k = k + 1; j = next;
+    let end: i64 = child_end(d, c, child);
+    if end < 0 { return alloc(0, 0); }
+    arr_push(inout ids, child);
+    child = end;
   }
-  if k != n { return empty; }
   return ids;
 }

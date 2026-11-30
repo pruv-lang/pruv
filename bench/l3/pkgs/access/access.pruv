@@ -4,6 +4,34 @@ mod jstr;
 // A4: >=0 success; -1 missing; -2 wrong kind; -3 bad ID; -4 corrupt tape.
 // Negative array indices are missing. Key records are not value IDs.
 pub fn root(doc: crate::json::JsonDocument) -> i64 ensures result == 0 { return 0; }
+fn record(doc: crate::json::JsonDocument, id: i64) -> ref [i64] from(doc.tape)
+  requires 0 <= id && id < len(doc.tape) / 6
+  ensures len(result) == 6
+  ensures forall i in 0..6: result[i] == doc.tape[6 * id + i]
+  ensures 0 <= result[1] && result[1] < result[2] && result[2] <= len(doc.source)
+{
+  return subview(doc.tape, 6 * id, 6 * id + 6);
+}
+
+pub fn value(doc: crate::json::JsonDocument, id: i64) -> Result<ref [i64]> from(doc.tape)
+  ensures is_ok(result) ==> (0 <= id && id < len(doc.tape) / 6)
+  ensures !is_ok(result) ==> err_val(result) == -3
+  ensures is_ok(result) ==> len(ok_val(result)) == 6
+  ensures is_ok(result) ==> (forall i in 0..6: ok_val(result)[i] == doc.tape[6 * id + i])
+  ensures is_ok(result) ==> (0 <= ok_val(result)[0] && ok_val(result)[0] <= 6)
+  ensures is_ok(result) ==> (0 <= ok_val(result)[1] && ok_val(result)[1] < ok_val(result)[2] && ok_val(result)[2] <= len(doc.source))
+{
+  if id < 0 || id >= len(doc.tape) / 6 { return Err::<ref [i64]>(-3); }
+  let rec: ref [i64] = record(doc, id);
+  if rec[0] == 7 { return Err::<ref [i64]>(-3); }
+  return Ok::<ref [i64]>(rec);
+}
+
+pub fn span(doc: crate::json::JsonDocument, rec: [i64]) -> ref [u8] from(doc)
+  requires len(rec) == 6 && 0 <= rec[1] && rec[1] <= rec[2] && rec[2] <= len(doc.source)
+  ensures len(result) == rec[2] - rec[1] && len(result) <= 16777216
+{ return subview(doc.source, rec[1], rec[2]); }
+
 fn valid(doc: crate::json::JsonDocument, id: i64) -> bool
   ensures result ==> (0 <= id && id < len(doc.tape) / 6 && len(doc.tape) <= 6291456)
   ensures result ==> (0 <= doc.tape[6 * id] && doc.tape[6 * id] <= 6)
@@ -14,16 +42,17 @@ fn valid(doc: crate::json::JsonDocument, id: i64) -> bool
 }
 pub fn kind(doc: crate::json::JsonDocument, id: i64) -> i64
   ensures result == -3 || (0 <= result && result <= 6)
-{ if !valid(doc, id) { return -3; } return doc.tape[6 * id]; }
+{ match value(doc, id) { Ok(rec) => { return rec[0]; } Err(k) => { return k; } } }
 pub struct Span { status: i64, start: i64, end: i64 }
 pub fn raw_span(doc: crate::json::JsonDocument, id: i64) -> Span
   ensures result.status == 0 || result.status == -3 || result.status == -4
   ensures result.status == 0 ==> (0 <= result.start && result.start <= result.end && result.end <= len(doc.source) && result.end <= 16777216)
   ensures result.status == 0 ==> (0 <= id && id < len(doc.tape) / 6 && result.start == doc.tape[6 * id + 1] && result.end == doc.tape[6 * id + 2])
 {
-  if !valid(doc, id) { return Span { status: -3, start: 0, end: 0 }; }
-  let s: i64 = doc.tape[6 * id + 1]; let e: i64 = doc.tape[6 * id + 2];
-  return Span { status: 0, start: s, end: e };
+  match value(doc, id) {
+    Err(k) => { return Span { status: k, start: 0, end: 0 }; }
+    Ok(rec) => { return Span { status: 0, start: rec[1], end: rec[2] }; }
+  }
 }
 pub fn array_length(doc: crate::json::JsonDocument, id: i64) -> i64
 {
@@ -341,30 +370,49 @@ pub fn number(doc: crate::json::JsonDocument, id: i64) -> Number
   ensures -9007199254740991 <= result.integer && result.integer <= 9007199254740991
   ensures result.status == 0 ==> (0 <= result.start && result.start <= result.end && result.end <= len(doc.source))
 {
-  let k: i64 = kind(doc, id); let mut status: i64 = -2; if k < 0 { status = k; }
-  if k != 3 { return Number { status: status, start: 0, end: 0, has_integer: false, integer: 0, negative_zero: false }; }
-  let s: Span = raw_span(doc, id);
-  if s.status != 0 { return Number { status: s.status, start: 0, end: 0, has_integer: false, integer: 0, negative_zero: false }; }
-  let mut p: i64 = s.start; let mut neg: bool = false;
-  if p < s.end && doc.source[p] == 45 { neg = true; p = p + 1; }
-  let digits: i64 = p; let mut v: i64 = 0; let mut exact: bool = true;
-  while p < s.end
-    invariant s.start <= p && p <= s.end && s.end <= len(doc.source)
-    invariant 0 <= v && v <= 9007199254740991
-    decreases s.end - p
-  {
-    let c: i64 = doc.source[p];
-    if c < 48 || c > 57 { exact = false; } else {
-      let d: i64 = c - 48;
-      if v > (9007199254740991 - d) / 10 { exact = false; }
-      else { v = v * 10 + d; }
+  match value(doc, id) {
+    Err(k) => { return Number { status: k, start: 0, end: 0, has_integer: false, integer: 0, negative_zero: false }; }
+    Ok(rec) => {
+      if rec[0] != 3 { return Number { status: -2, start: 0, end: 0, has_integer: false, integer: 0, negative_zero: false }; }
+      let raw: ref [u8] = span(doc, rec);
+      let nz: bool = negative_zero(raw);
+      match integer(raw) {
+        Some(v) => { return Number { status: 0, start: rec[1], end: rec[2], has_integer: true, integer: v, negative_zero: nz }; }
+        None => { return Number { status: 0, start: rec[1], end: rec[2], has_integer: false, integer: 0, negative_zero: nz }; }
+      }
     }
+  }
+}
+
+pub fn negative_zero(raw: [u8]) -> bool
+{
+  if len(raw) != 2 { return false; }
+  let neg: bool = raw[0] == 45;
+  let nz: bool = neg && raw[1] == 48;
+  return nz;
+}
+
+pub fn integer(raw: [u8]) -> Option<i64>
+  ensures is_some(result) ==> (-9007199254740991 <= some_val(result) && some_val(result) <= 9007199254740991)
+{
+  let mut p: i64 = 0; let mut neg: bool = false;
+  if p < len(raw) && raw[p] == 45 { neg = true; p = p + 1; }
+  let digits: i64 = p; let mut v: i64 = 0;
+  while p < len(raw)
+    invariant 0 <= p && p <= len(raw)
+    invariant 0 <= v && v <= 9007199254740991
+    decreases len(raw) - p
+  {
+    let c: i64 = raw[p];
+    if c < 48 || c > 57 { return None::<i64>; }
+    let d: i64 = c - 48;
+    if v > (9007199254740991 - d) / 10 { return None::<i64>; }
+    v = v * 10 + d;
     p = p + 1;
   }
-  if digits == s.end { exact = false; }
-  let nz: bool = neg && s.end - s.start == 2 && exact && v == 0;
-  if !exact { v = 0; } if neg { v = -v; }
-  return Number { status: 0, start: s.start, end: s.end, has_integer: exact, integer: v, negative_zero: nz };
+  if digits == len(raw) { return None::<i64>; }
+  if neg { return Some(-v); }
+  return Some(v);
 }
 
 // Hand get_str -> String: the decoded bytes are moved into the str (DB56, G-LG33-1). The copy variants

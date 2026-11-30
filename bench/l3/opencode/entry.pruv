@@ -18,20 +18,24 @@ pub enum Model { Absent, Pair(p: str, m: str) }
 // The hand's Collector.open / Collector.model.
 pub struct Attach { open: bool, model: Model }
 
-// The joined text of the object text parts of the part ids: nonblank text keeps the original string; with skip_marked, parts with
+// The joined text of the object text parts of the parts array: nonblank text keeps the original string; with skip_marked, parts with
 // synthetic === true or ignored === true are rejected; pieces are joined with two LF.
-pub fn text_of(d: crate::json::JsonDocument, ids: [i64], skip_marked: bool) -> str ! alloc
+pub fn text_of(d: crate::json::JsonDocument, parts: i64, skip_marked: bool) -> str ! alloc
   ensures len(result) <= 100000000
 {
-  let n: i64 = len(ids);
+  let n: i64 = crate::access::array_length(d, parts);
+  if n <= 0 || n > 1048576 || parts < 0 || parts >= len(d.tape) / 6 { return copy(""); }
+  let mut child: i64 = parts + 1;
   let mut out: String = string_new();
   let mut first: bool = true;
   let mut k: i64 = 0;
   while k < n && len(out) <= 40000000
-    invariant 0 <= k && k <= n && n == len(ids) && len(out) <= 90331650
+    invariant 0 <= k && k <= n && len(out) <= 90331650
     decreases n - k
   {
-    let part: i64 = ids[k];
+    let part: i64 = child;
+    child = crate::util::child_end(d, parts, part);
+    if child < 0 { return copy(""); }
     k = k + 1;
     if crate::access::kind(d, part) != 6 { continue; }
     let ty: i64 = crate::access::field(d, part, "type");
@@ -52,18 +56,22 @@ pub fn text_of(d: crate::json::JsonDocument, ids: [i64], skip_marked: bool) -> s
   return string_to_str(out);
 }
 
-// Number of object parts with type "tool" (at most len(ids)).
-fn count_tools(d: crate::json::JsonDocument, ids: [i64]) -> i64 ! alloc
-  ensures 0 <= result && result <= len(ids)
+// Number of object parts with type "tool" (bounded by the tape size).
+fn count_tools(d: crate::json::JsonDocument, parts: i64) -> i64 ! alloc
+  ensures 0 <= result && result <= 1048576
 {
-  let n: i64 = len(ids);
+  let n: i64 = crate::access::array_length(d, parts);
+  if n <= 0 || n > 1048576 || parts < 0 || parts >= len(d.tape) / 6 { return 0; }
+  let mut child: i64 = parts + 1;
   let mut c: i64 = 0;
   let mut k: i64 = 0;
   while k < n
-    invariant 0 <= k && k <= n && n == len(ids) && 0 <= c && c <= k
+    invariant 0 <= k && k <= n && 0 <= c && c <= k
     decreases n - k
   {
-    let p: i64 = ids[k];
+    let p: i64 = child;
+    child = crate::util::child_end(d, parts, p);
+    if child < 0 { return 0; }
     k = k + 1;
     if crate::access::kind(d, p) == 6 {
       let ty: i64 = crate::access::field(d, p, "type");
@@ -141,8 +149,7 @@ fn feed_user(d: crate::json::JsonDocument, info: i64, parts: i64, inout collecto
   ensures collector.begun == old(collector).begun || collector.begun == old(collector).begun + 1
   ensures result == 1 ==> collector.begun == old(collector).begun
 {
-  let ids: [i64] = crate::util::elements(d, parts);
-  let txt: str = text_of(d, ids, true);
+  let txt: str = text_of(d, parts, true);
   if crate::text::is_blank(txt) {
     mt.open = false;  // MUT:M13 => mt.open = mt.open;
     return 0;
@@ -172,12 +179,11 @@ fn feed_assistant(d: crate::json::JsonDocument, info: i64, parts: i64, inout col
     mt.model = Model::Pair(crate::util::str_at(d, pm), crate::util::str_at(d, mi));
   }
   if !mt.open { return 0; }
-  let ids: [i64] = crate::util::elements(d, parts);
-  let txt: str = text_of(d, ids, false);
+  let txt: str = text_of(d, parts, false);
   let at: str = iso_str(d, stamp(d, info, "completed"));
   if len(at) == 1 { return -1; }
   crate::turns::answer(inout collector, txt, at);
-  let tools: i64 = count_tools(d, ids);
+  let tools: i64 = count_tools(d, parts);
   crate::turns::tool(inout collector, tools);
   return 0;
 }

@@ -84,14 +84,14 @@ MUTANTS = [
  ('lex','leading_zero',1,'Accept a leading zero','if pos < end && input[pos] >= 48 && input[pos] <= 57 { return Err::<(), Fault>(Fault { position: pos, kind: 13 }); }','if pos < end && input[pos] >= 48 && input[pos] <= 57 { digits(input, inout pos, end)?; }'),
  ('lex','control_bound',1,'Allow raw U+001F','if c < 32 { return Err::<(), Fault>(Fault { position: pos, kind: 16 }); }','if c < 31 { return Err::<(), Fault>(Fault { position: pos, kind: 16 }); }'),
  ('lex','wrong_escape_kind',1,'Wrong escape error kind','return Err::<(), Fault>(Fault { position: pos, kind: 14 });','return Err::<(), Fault>(Fault { position: pos, kind: 15 });'),
- ('lex','wrong_literal_position',1,'Wrong literal error position','if input[pos] != literal[k] { return Err::<(), Fault>(Fault { position: pos, kind: 12 }); }','if input[pos] != literal[k] { return Err::<(), Fault>(Fault { position: pos - k, kind: 12 }); }'),
+ ('lex','wrong_literal_position',1,'Wrong literal error position','if input[pos] != expected { return Err::<(), Fault>(Fault { position: pos, kind: 12 }); }','if input[pos] != expected { return Err::<(), Fault>(Fault { position: pos - 1, kind: 12 }); }'),
  ('lex','utf8_comparison',1,'Reject valid UTF-8 boundary','if c == 237 && b >= 160','if c == 237 && b >= 159'),
  ('parse','trailing_comma',2,'Accept trailing commas','if pos < end && input[pos] == close { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 10 }); }','if pos < end && input[pos] == close { pos = pos + 1; return Ok::<i64, crate::lex::Fault>(children); }'),
- ('parse','record_bound',2,'Reject one record too early','if id == 1048576 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }','if id == 1048575 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }'),
- ('parse','depth_bound',2,'Move primary depth guard to 129','&& depth == 128 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 3 }); }','&& depth == 129 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 3 }); }'),
+ ('parse','record_bound',2,'Reject one record too early','if id == 1048576 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }\n  append_record(inout tape, id, kind, start, pos, parent, plain);','if id == 1048575 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }\n  append_record(inout tape, id, kind, start, pos, parent, plain);'),
+ ('parse','depth_bound',2,'Move primary depth guard to 129','if depth == 128 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 3 }); }','if depth == 129 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 3 }); }'),
  ('parse','skip_not_advanced',2,'Do not advance scalar skip','arr_push(inout tape, k, s, e, r + 1, parent, count);','arr_push(inout tape, k, s, e, r, parent, count);'),
- ('parse','wrong_colon_kind',2,'Wrong missing-colon error','if input[pos] != 58 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 8 }); }','if input[pos] != 58 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 9 }); }'),
- ('jstr','surrogate_combine',3,'Drop surrogate-pair combine','v = 65536 + (v - 55296) * 1024 + s2.value - 56320; np = s2.next;','v = 65533; np = s2.next;'),
+ ('parse','wrong_colon_kind',2,'Wrong missing-colon error','if input[pos] != 58 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 8 }); }','if input[pos] != 58 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 9 }); }'),
+ ('jstr','surrogate_combine',3,'Drop surrogate-pair combine','v = 65536 + (v - 55296) * 1024 + low - 56320; np = np + 6;','v = 65533; np = np + 6;'),
  ('jstr','replacement_bytes',3,'Wrong replacement scalar / UTF-8 bytes','if 55296 <= v && v <= 57343 { v = 65533; }','if 55296 <= v && v <= 57343 { v = 65532; }'),
  ('jstr','newline_decode',3,'Decode newline as CR','if e == 110 { v = 10; }','if e == 110 { v = 13; }'),
  ('jstr','hex_digit',3,'Wrong lowercase hex value','return c - 87;','return c - 86;'),
@@ -142,7 +142,8 @@ def main():
             entry = {'name':name,'module':module+'.pruv','description':description,'replacement':{'old':old,'new':new},'verification':{}}
             rejected = []
             compiled = None
-            for compiler in ('py','rs'):
+            # rs only: the Python compiler is frozen (PF) and rejects current roots with type/borrow_signature.
+            for compiler in ('rs',):
                 out = work/compiler; out.mkdir(exist_ok=True)
                 c = g2.compile_pruv(compiler,str(piece/f'a{batch}_root.pruv'),str(out),'rust',mutflags)
                 entry['verification'][compiler] = c
