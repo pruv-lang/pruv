@@ -1321,3 +1321,16 @@ Rust shape: `#[derive(PartialEq)]` enum `==`, `Err(Reject::InvalidPacket)` into 
 `f64::from_bits(x)`. The hand form `(b as u64) << 32 | a as u64` needs `u64` shifts (`type/small_int_op`); Pruv
 writes `hi * 4294967296 + lo`. A `[u8; N]` result held as an owned `Vec<u8>` (`fmt(x).to_vec()`) is written
 `let f = fmt(x); let v: [u8] = copy(f);` (`a.to_vec()`).
+
+### 19.7 SD-LANG-4 (left, as of SD-LANG-3)
+
+| item | probe today | what it needs |
+|---|---|---|
+| `chars()` / `encode_utf16` iteration | not started | a `for` iterable over `str` code points / UTF-16 units on both backends with element facts |
+| `HashMap<[u16], i64>` | not started | owned-array map keys (hash and equality of `[u16]`) |
+| gap 35 `Option<[i64]>` struct field | `type/type_argument` | owned arrays as `Option` type arguments in the struct layout on both backends |
+| gap 37 `[[u16]]` parameter | `parse/syntax` | nested arrays (P7-8) |
+| gap 36 `f64` `to_bits`, `u64` `<<` / `\|` | `to_bits` absent; `type/small_int_op` | a bit-exact NaN story for `to_bits`; u64 shifts for the hand form `(b as u64) << 32 \| a as u64` |
+| `copy(fmt(x))` with the call as the argument | `type/type_mismatch` | R-6t-4e for a call argument (today bind it to a local first) |
+| `Option` / `Result` `==` in code (g34c) | `type/eq_type` | R-6e-30 extended to the generic library enums; R-6e-29 on LLVM |
+| test gaps | open | the 19.5 list, end audit B repros, SD-LANG-1 OPTIONAL cases |
