@@ -1922,6 +1922,9 @@ must_reject|tests/must_reject/sdlang_1_vec_elem_bounds.pruv	1 case: obl=1 1	--in
 must_reject|tests/must_reject/sdlang_5_move_borrowed.pruv	1 case: obl=0 1	--infer=44e768e50e32
 must_reject|tests/must_reject/sdlang_5_no_move.pruv	1 case: obl=0 1	--infer=204723fbf97e
 must_reject|tests/must_reject/sdlang_5_use_after_take.pruv	1 case: obl=0 1	--infer=1edcfb4e0bd7
+must_reject|tests/must_reject/sdlang_6_arith.pruv	1 case: obl=0 1	--infer=3e42aa3a3203
+must_reject|tests/must_reject/sdlang_6_requires.pruv	1 case: obl=1 1	--infer=2ce2e8c6f088
+must_reject|tests/must_reject/sdlang_6_wrong_ensures.pruv	1 case: obl=2 1	--infer=de67e2606396
 must_reject|tests/must_reject/t01_nested_assign.pruv	1 case: obl=47 1	--infer=114d042aa6bd
 must_reject|tests/must_reject/t02_match_in_loop.pruv	1 case: obl=41 1	--infer=5e73305278e0
 must_reject|tests/must_reject/t03_array_len_loop.pruv	1 case: obl=21 1	--infer=a2c1f9446e70
@@ -2558,6 +2561,7 @@ runtime|tests/runtime/s5_unbounded.pruv	1 case: obl=21 1	--infer=9ef9a71b5c8f
 runtime|tests/runtime/s5_undefined.pruv	1 case: obl=2 1	--infer=5c615c3f2009
 runtime|tests/runtime/sdlang_1_string_str.pruv	1 case: obl=42 1	--infer=01314f816f91
 runtime|tests/runtime/sdlang_5_take_struct.pruv	1 case: obl=21 1	--infer=9d346b5f4e6f
+runtime|tests/runtime/sdlang_6_usize_pred.pruv	1 case: obl=14 1	--infer=0bc20bb18eac
 runtime|tests/runtime/sort_inversion.pruv	1 case: obl=1 1	--infer=20b7093af839
 runtime|tests/runtime/sort_inversion_first.pruv	1 case: obl=1 1	--infer=9e74b483994e
 runtime|tests/runtime/sort_inversion_last.pruv	1 case: obl=1 1	--infer=20b7093af839

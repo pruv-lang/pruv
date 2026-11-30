@@ -3286,7 +3286,7 @@ impl Checker {
                     })))
     }
 
-    /// SD-LANG 5 (R-6f-5): a plain non-generic, non-recursive, non-host struct that holds collections (extended)
+    /// SD-LANG 5 (R-6e-12c): a plain non-generic, non-recursive, non-host struct that holds collections (extended)
     /// Each field is an owned-aggregate field, a plain value, a `Vec<E>` / `VecDeque<E>` of an i64, bool or owned
     /// aggregate element, or another such struct; `[bool]` / `str` fields and record maps stay out (R-6e-12, R-6e-6).
     fn plain_collection_struct(&self, ty: &GType) -> bool {
@@ -7106,6 +7106,30 @@ impl Checker {
         Ok(Some(ret))
     }
 
+    /// SD-LANG 6 (R-6p-5a): in a contract, a comparison may mix `usize` and `i64` operands (both are mathematical
+    /// integers in the proof). Only a non-literal right operand is typed on its own here; a literal keeps the left
+    /// operand's type. Returns true when the comparison was typed as such a mixed comparison.
+    fn contract_mixed_usize(&mut self, c: bool, lt: &GType, rt: Option<&GType>, right: &mut Expr, scope: &Scope) -> Res<bool> {
+        let usz = GType::new("usize", Vec::new());
+        let mixed = |a: &GType, b: &GType| (*a == usz && *b == i64t()) || (*a == i64t() && *b == usz);
+        if !c || (*lt != usz && *lt != i64t()) {
+            return Ok(false);
+        }
+        if let Some(rt) = rt {
+            return Ok(mixed(lt, rt));
+        }
+        if bare_lit(right) {
+            return Ok(false);
+        }
+        let saved = right.clone();
+        let rt = self.expr(right, scope, c)?;
+        if mixed(lt, &rt) {
+            return Ok(true);
+        }
+        *right = saved;
+        Ok(false)
+    }
+
     fn scalar_left(&mut self, left: &mut Expr, right: &mut Expr, scope: &Scope, c: bool) -> Res<(GType, Option<GType>)> {
         if bare_lit(left) && !bare_lit(right) {
             let rt = self.expr(right, scope, c)?;
@@ -7243,6 +7267,9 @@ impl Checker {
                             return Err(terr(x.line, x.col, "char_op", format!("operator `{}` is not defined on char", op),
                                 "convert to a number first: u32(c), and back with char(x)"));
                         }
+                        if ordering && self.contract_mixed_usize(c, &lt, rt.as_ref(), &mut x.right, scope)? {
+                            return Ok(boolt());
+                        }
                         if let Some(rt) = rt {
                             self.check_expected_type(&x.right, &lt, operation, rt)?;
                         } else {
@@ -7326,6 +7353,9 @@ impl Checker {
                         }
                         if lt.int_width().is_none() && lt != boolt() && !is_f64(&lt) && !c {
                             return Err(terr(x.line, x.col, "eq_type", "== only compares i64 or bool in code", "use match"));
+                        }
+                        if self.contract_mixed_usize(c, &lt, rt.as_ref(), &mut x.right, scope)? {
+                            return Ok(boolt());
                         }
                         if let Some(rt) = rt {
                             self.check_expected_type(&x.right, &lt, None, rt)?;

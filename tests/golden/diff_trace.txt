@@ -1923,6 +1923,9 @@ must_reject|tests/must_reject/sdlang_1_vec_elem_bounds.pruv	1 case: obl=1 1	defa
 must_reject|tests/must_reject/sdlang_5_move_borrowed.pruv	1 case: obl=0 1	default=31578257ea23
 must_reject|tests/must_reject/sdlang_5_no_move.pruv	1 case: obl=0 1	default=d2a5cc3af1d5
 must_reject|tests/must_reject/sdlang_5_use_after_take.pruv	1 case: obl=0 1	default=af564c22526d
+must_reject|tests/must_reject/sdlang_6_arith.pruv	1 case: obl=0 1	default=f5b4030e93b7
+must_reject|tests/must_reject/sdlang_6_requires.pruv	1 case: obl=1 1	default=cc2ffc8468da
+must_reject|tests/must_reject/sdlang_6_wrong_ensures.pruv	1 case: obl=2 1	default=fd69abbaf1ad
 must_reject|tests/must_reject/t01_nested_assign.pruv	1 case: obl=9 1	default=04839cc25675
 must_reject|tests/must_reject/t02_match_in_loop.pruv	1 case: obl=10 1	default=4532a684d3df
 must_reject|tests/must_reject/t03_array_len_loop.pruv	1 case: obl=9 1	default=aa36274ba533
@@ -2559,6 +2562,7 @@ runtime|tests/runtime/s5_unbounded.pruv	1 case: obl=9 1	default=a593906c6b96
 runtime|tests/runtime/s5_undefined.pruv	1 case: obl=2 1	default=43236f56ba3b
 runtime|tests/runtime/sdlang_1_string_str.pruv	1 case: obl=34 1	default=b521acb2768f
 runtime|tests/runtime/sdlang_5_take_struct.pruv	1 case: obl=21 1	default=0a89b6a5c1e6
+runtime|tests/runtime/sdlang_6_usize_pred.pruv	1 case: obl=14 1	default=e6493b7e296d
 runtime|tests/runtime/sort_inversion.pruv	1 case: obl=1 1	default=f513b813d28a
 runtime|tests/runtime/sort_inversion_first.pruv	1 case: obl=1 1	default=1c56713e98db
 runtime|tests/runtime/sort_inversion_last.pruv	1 case: obl=1 1	default=f513b813d28a

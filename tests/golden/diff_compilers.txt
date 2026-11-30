@@ -2005,6 +2005,9 @@ must_reject|must_reject/sdlang_1_vec_elem_bounds.pruv	2 cases: exit 2	llvm=7c783
 must_reject|must_reject/sdlang_5_move_borrowed.pruv	2 cases: exit 2	llvm=12db3f67337d	rust=12db3f67337d
 must_reject|must_reject/sdlang_5_no_move.pruv	2 cases: exit 2	llvm=ea9f591d4f79	rust=ea9f591d4f79
 must_reject|must_reject/sdlang_5_use_after_take.pruv	2 cases: exit 2	llvm=176955d1aa57	rust=176955d1aa57
+must_reject|must_reject/sdlang_6_arith.pruv	2 cases: exit 2	llvm=d85b8701dd79	rust=d85b8701dd79
+must_reject|must_reject/sdlang_6_requires.pruv	2 cases: exit 2	llvm=7ed750b831c4	rust=7ed750b831c4
+must_reject|must_reject/sdlang_6_wrong_ensures.pruv	2 cases: exit 2	llvm=bbf51202d400	rust=bbf51202d400
 must_reject|must_reject/t01_nested_assign.pruv	2 cases: exit 2	llvm=96e4fe641389	rust=96e4fe641389
 must_reject|must_reject/t02_match_in_loop.pruv	2 cases: exit 2	llvm=ef5a430f7836	rust=ef5a430f7836
 must_reject|must_reject/t03_array_len_loop.pruv	2 cases: exit 2	llvm=72f6e0b43d3d	rust=72f6e0b43d3d
@@ -3528,6 +3531,8 @@ runtime|runtime/sdlang_1_string_str [--no-verify]	2 cases: exit 2	llvm=e1aaf9633
 runtime|runtime/sdlang_1_string_str [default]	2 cases: exit 2	llvm=83c6c1cd46a1	rust=db6cae77b881
 runtime|runtime/sdlang_5_take_struct [--no-verify]	2 cases: exit 2	llvm=f33181f927f2	rust=f94f52a1d468
 runtime|runtime/sdlang_5_take_struct [default]	2 cases: exit 2	llvm=6b6ddfd3b522	rust=7e9045b6c5b2
+runtime|runtime/sdlang_6_usize_pred [--no-verify]	2 cases: exit 2	llvm=de2313501ce3	rust=3db52682f7b4
+runtime|runtime/sdlang_6_usize_pred [default]	2 cases: exit 2	llvm=16692fa02d5e	rust=bc4a97d34248
 runtime|runtime/sort_inversion [--no-verify]	2 cases: exit 2	llvm=ab6762a6e642	rust=7470ba6dd79b
 runtime|runtime/sort_inversion [default]	2 cases: exit 2	llvm=ab6762a6e642	rust=1a7ef367f29a
 runtime|runtime/sort_inversion_first [--no-verify]	2 cases: exit 2	llvm=47ed5a7d6d99	rust=18abc21210ac

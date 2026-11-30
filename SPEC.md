@@ -3109,6 +3109,17 @@ read by the checker, the verifier and both backends.
   `pruv: arithmetic error: division outside domain: ...` (exit 101) on both backends; nothing wraps.
   Tests: [accept](tests/spec/r6p_5_accept.pruv), [reject](tests/spec/r6p_5_reject.pruv),
   [false contract](tests/spec/r6p_5_reject_contract.pruv).
+- R-6p-5a **`usize` and `i64` compared in contracts (SD-LANG 6, 2026-11-30).** In a contract (a `pred` body,
+  `requires`, `ensures`, loop `invariant` or `assert`) a comparison `==`, `!=`, `<`, `<=`, `>`, `>=` may have one
+  `usize` operand and one `i64` operand, as in `len(c.drafts) == c.begun` with a `usize` field. The comparison is
+  between the two unbounded integers of the proof model (R-6p-5), so nothing is cast or truncated and no range
+  obligation arises. A bare integer literal operand still takes the other operand's type. Runtime `requires`
+  checks evaluate both operands as `i128` with their own signedness on both backends. In code the mix stays
+  `type/type_mismatch`, and arithmetic (`+`, `-`, `*`, ...) on mixed operands stays `type/type_mismatch` in
+  contracts too. A `pred` parameter of type `usize` stays `type/pred_signature` (SD-LANG-1).
+  Tests: [accept](tests/spec/r6p_5a_usize_i64_contract.pruv), [reject in code](tests/spec/r6p_5a_usize_i64_code.pruv),
+  [runtime](tests/runtime/sdlang_6_usize_pred.pruv), must_reject `sdlang_6_wrong_ensures`, `sdlang_6_arith`,
+  `sdlang_6_requires`.
 - R-6p-6 **Narrow integers and `[u16]` at the Rust host boundary (P12a).** On the Rust backend a `pub` function (a
   host entry of a single-file or module program, or a `pub` function of a module) may take and return any integer
   type of R-6p-1 and R-6p-5 and take a borrowed `[u16]` (and `[u8]`, as before). Code: the Rust wrapper spells each
