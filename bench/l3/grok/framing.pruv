@@ -8,46 +8,6 @@
 //  - dropped_user is a byte scanner like text::dropped_user (whitespace = ECMAScript \s as UTF-8 sequences, every other byte
 //    is a non-space non-brace). The head passed in is at most 8192 bytes (read::window passes lo..lo+8192 of a drop).
 
-// ---- dropped_user helpers (local copies of the private text.pruv scanners) ----
-
-fn ws_at(head: [u8], p: i64) -> i64
-  requires 0 <= p && p <= len(head)
-  ensures 0 <= result && result <= 3
-  ensures result <= len(head) - p
-{
-  if p >= len(head) { return 0; }
-  let b: i64 = head[p];
-  if (9 <= b && b <= 13) || b == 32 { return 1; }
-  if p + 1 >= len(head) { return 0; }
-  let c: i64 = head[p + 1];
-  if b == 194 && c == 160 { return 2; }
-  if p + 2 >= len(head) { return 0; }
-  let d: i64 = head[p + 2];
-  if b == 225 && c == 154 && d == 128 { return 3; }
-  if b == 226 && c == 128 && ((128 <= d && d <= 138) || d == 168 || d == 169 || d == 175) { return 3; }
-  if b == 226 && c == 129 && d == 159 { return 3; }
-  if b == 227 && c == 128 && d == 128 { return 3; }
-  if b == 239 && c == 187 && d == 191 { return 3; }
-  return 0;
-}
-
-// Position after the whitespace run starting at p.
-fn skip_ws(head: [u8], p: i64) -> i64
-  requires 0 <= p && p <= len(head)
-  ensures p <= result && result <= len(head)
-{
-  let mut q: i64 = p;
-  while q < len(head)
-    invariant p <= q && q <= len(head)
-    decreases len(head) - q
-  {
-    let w: i64 = ws_at(head, q);
-    if w == 0 { return q; }
-    q = q + w;
-  }
-  return q;
-}
-
 // End of a quoted literal, including its closing quote.
 fn quoted_end(head: [u8], p: i64, word: [u8]) -> Option<i64>
   requires 0 <= p
@@ -65,9 +25,9 @@ fn colon_value(head: [u8], e: i64) -> Option<i64>
   requires 0 <= e && e <= len(head)
   ensures is_some(result) ==> (e < some_val(result) && some_val(result) <= len(head))
 {
-  let a: i64 = skip_ws(head, e);
+  let a: i64 = crate::text::skip_ws(head, e);
   if a >= len(head) || head[a] != 58 { return None::<i64>; }
-  return Some(skip_ws(head, a + 1));
+  return Some(crate::text::skip_ws(head, a + 1));
 }
 
 // "synthetic_reason"\s*:\s*" starting at the quote at p.
@@ -86,11 +46,11 @@ fn synth_hit(head: [u8], p: i64) -> bool ! alloc
 pub fn dropped_user(head: [u8]) -> bool ! alloc
 {
   let n: i64 = len(head);
-  let a: i64 = skip_ws(head, 0);
+  let a: i64 = crate::text::skip_ws(head, 0);
   if a >= n { return false; }
   let c: i64 = head[a];
   if c != 123 { return false; }
-  let b: i64 = skip_ws(head, a + 1);
+  let b: i64 = crate::text::skip_ws(head, a + 1);
   let Some(e) = quoted_end(head, b, "type") else { return false; };
   let Some(v) = colon_value(head, e) else { return false; };
   let Some(u) = quoted_end(head, v, "user") else { return false; };

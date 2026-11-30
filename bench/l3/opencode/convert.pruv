@@ -31,7 +31,37 @@ pub fn clean_title(t: str) -> str ! alloc
 {
   let none: str = "";
   if len(t) == 0 || has_prefix(t, "New session - ") || has_prefix(t, "Child session - ") { return copy(none); }
-  return crate::text::one_line(t, 120);
+  return one_line(t, 120);
+}
+
+// Hand `one_line`: split on ECMAScript whitespace, drop empty words, join them with one space, clip to max UTF-16
+// units and copy (hand `clip_units(&words.join(" "), max).to_owned()`).
+fn one_line(s: str, max: i64) -> str ! alloc
+  requires len(s) <= 2147483647
+  requires 0 <= max && max <= 1000
+  ensures len(result) <= len(s)
+{
+  let n: i64 = len(s);
+  let mut words: Vec<ref str> = vec_new::<ref str>();
+  let mut st: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= st && st <= i && i <= n
+    invariant is_char_boundary(s, st) && is_char_boundary(s, i)
+    invariant vec_views_len::<ref str>(words, len(words)) + len(words) <= st
+    decreases n - i
+  {
+    let j: i64 = crate::plan::next(s, i);
+    if crate::text::space_len(s, i) != 0 {
+      if st < i { vec_push::<ref str>(inout words, subview(s, st, i)); }
+      st = j;
+    }
+    i = j;
+  }
+  if st < n { vec_push::<ref str>(inout words, subview(s, st, n)); }
+  let joined: str = string_into_str(vec_join::<ref str>(words, " "));
+  let e: i64 = crate::plan::clip_units(joined, max);
+  return substr(joined, 0, e);
 }
 
 // cleanTitle(str(root.info.title))

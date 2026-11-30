@@ -12,20 +12,8 @@ pub fn space_len(s: str, i: i64) -> i64
   ensures 0 <= result && result <= 3
   ensures result <= len(s) - i
 {
-  if i >= len(s) { return 0; }
-  let b: i64 = s[i];
-  if (9 <= b && b <= 13) || b == 32 { return 1; }
-  if i + 1 >= len(s) { return 0; }
-  let c: i64 = s[i + 1];
-  if b == 194 && c == 160 { return 2; }
-  if i + 2 >= len(s) { return 0; }
-  let d: i64 = s[i + 2];
-  if b == 225 && c == 154 && d == 128 { return 3; }
-  if b == 226 && c == 128 && ((128 <= d && d <= 138) || d == 168 || d == 169 || d == 175) { return 3; }
-  if b == 226 && c == 129 && d == 159 { return 3; }
-  if b == 227 && c == 128 && d == 128 { return 3; }
-  if b == 239 && c == 187 && d == 191 { return 3; }
-  return 0;
+  let bytes: ref [u8] = str_bytes(s);
+  return ws_at(bytes, i);
 }
 
 // End of the character starting at boundary i.
@@ -243,21 +231,26 @@ fn ws_at(head: [u8], p: i64) -> i64
   if p >= len(head) { return 0; }
   let b: i64 = head[p];
   if (9 <= b && b <= 13) || b == 32 { return 1; }
-  if p + 1 >= len(head) { return 0; }
+  if b == 194 {
+    if p + 1 < len(head) && head[p + 1] == 160 { return 2; }
+    return 0;
+  }
+  if b != 225 && b != 226 && b != 227 && b != 239 { return 0; }
+  if len(head) - p < 3 { return 0; }
   let c: i64 = head[p + 1];
-  if b == 194 && c == 160 { return 2; }
-  if p + 2 >= len(head) { return 0; }
-  let d: i64 = head[p + 2];
-  if b == 225 && c == 154 && d == 128 { return 3; }
-  if b == 226 && c == 128 && ((128 <= d && d <= 138) || d == 168 || d == 169 || d == 175) { return 3; }
-  if b == 226 && c == 129 && d == 159 { return 3; }
-  if b == 227 && c == 128 && d == 128 { return 3; }
-  if b == 239 && c == 187 && d == 191 { return 3; }
+  if b == 225 && c == 154 && head[p + 2] == 128 { return 3; }
+  if b == 226 {
+    let d: i64 = head[p + 2];
+    if c == 128 && ((128 <= d && d <= 138) || d == 168 || d == 169 || d == 175) { return 3; }
+    if c == 129 && d == 159 { return 3; }
+  }
+  if b == 227 && c == 128 && head[p + 2] == 128 { return 3; }
+  if b == 239 && c == 187 && head[p + 2] == 191 { return 3; }
   return 0;
 }
 
 // Position after the whitespace run starting at p.
-fn skip_ws(head: [u8], p: i64) -> i64
+pub fn skip_ws(head: [u8], p: i64) -> i64
   requires 0 <= p && p <= len(head)
   ensures p <= result && result <= len(head)
 {
@@ -273,122 +266,45 @@ fn skip_ws(head: [u8], p: i64) -> i64
   return q;
 }
 
-// End of the literal lit at p, or -1.
-fn lit_end(head: [u8], p: i64, lit: str) -> i64
-  requires 0 <= p
-  ensures result == -1 || (p <= result && result <= len(head))
+// Find the next complete needle, skipping positions with a different first byte.
+fn find(head: [u8], needle: [u8], start: i64) -> Option<i64>
+  requires 0 <= start && start <= len(head) && len(needle) > 0
+  ensures is_some(result) ==> (start <= some_val(result) && some_val(result) + len(needle) <= len(head))
 {
-  if p > len(head) { return -1; }
-  if len(lit) > len(head) - p { return -1; }
-  let mut k: i64 = 0;
-  while k < len(lit)
-    invariant 0 <= k && k <= len(lit) && 0 <= p && p <= len(head) && len(lit) <= len(head) - p
-    decreases len(lit) - k
+  let end: i64 = len(head) - len(needle) + 1;
+  let mut p: i64 = start;
+  while p < end
+    invariant start <= p && p <= len(head)
+    decreases len(head) - p
   {
-    let a: i64 = head[p + k];
-    let b: i64 = lit[k];
-    if a != b { return -1; }
-    k = k + 1;
+    let q: i64 = find_byte(head, needle[0], p, end);
+    if q == end { return None::<i64>; }
+    if eq_range(head, q, needle, 0, len(needle)) { return Some(q); }
+    p = q + 1;
   }
-  return p + len(lit);
+  return None::<i64>;
 }
 
-// End of "word" (with its quotes) at p, or -1.
-fn quoted_end(head: [u8], p: i64, word: str) -> i64
-  requires 0 <= p
-  ensures result == -1 || (p < result && result <= len(head))
+fn key_colon_val(head: [u8], key: [u8], val: [u8]) -> bool
+  requires len(key) > 0
 {
-  if p >= len(head) { return -1; }
-  let q: i64 = head[p];
-  if q != 34 { return -1; }
-  let e: i64 = lit_end(head, p + 1, word);
-  if e < 0 { return -1; }
-  if e >= len(head) { return -1; }
-  let r: i64 = head[e];
-  if r != 34 { return -1; }
-  return e + 1;
-}
-
-// After a key ending at e: whitespace, a colon, whitespace; returns the value start or -1.
-fn colon_value(head: [u8], e: i64) -> i64
-  requires 0 <= e && e <= len(head)
-  ensures result == -1 || (e < result && result <= len(head))
-{
-  let a: i64 = skip_ws(head, e);
-  if a >= len(head) { return -1; }
-  let c: i64 = head[a];
-  if c != 58 { return -1; }
-  return skip_ws(head, a + 1);
-}
-
-// "key"\s*:\s*value at p (value quoted or bare); end of the match or -1.
-fn kv(head: [u8], p: i64, key: str, val: str, quote_val: bool) -> i64
-  requires 0 <= p
-  ensures result == -1 || (p <= result && result <= len(head))
-{
-  let e: i64 = quoted_end(head, p, key);
-  if e < 0 { return -1; }
-  let v: i64 = colon_value(head, e);
-  if v < 0 { return -1; }
-  if quote_val { return quoted_end(head, v, val); }
-  return lit_end(head, v, val);
-}
-
-// [^{}]* from r, then "type"\s*:\s*"tool_result": a brace ends the search.
-fn tool_result_after(head: [u8], r: i64) -> bool ! alloc
-  requires 0 <= r && r <= len(head)
-{
-  let mut t: i64 = r;
-  while t < len(head)
-    invariant r <= t && t <= len(head)
-    decreases len(head) - t
+  let mut start: i64 = 0;
+  while start < len(head)
+    invariant 0 <= start && start <= len(head)
+    decreases len(head) - start
   {
-    let c: i64 = head[t];
-    if c == 123 || c == 125 { return false; }
-    if c == 34 {
-      if kv(head, t, "type", "tool_result", true) >= 0 { return true; }
+    let Some(p) = find(head, key, start) else { return false; };
+    let colon: i64 = skip_ws(head, p + len(key));
+    if colon < len(head) && head[colon] == 58 {
+      let v: i64 = skip_ws(head, colon + 1);
+      if len(val) <= len(head) - v && eq_range(head, v, val, 0, len(val)) { return true; }
     }
-    t = t + 1;
+    start = p + 1;
   }
   return false;
 }
 
-// "content"\s*:\s*\[\s*\{ at p followed by a brace-free span up to a tool_result type.
-fn content_hit(head: [u8], p: i64) -> bool ! alloc
-  requires 0 <= p
-{
-  let e: i64 = quoted_end(head, p, "content");
-  if e < 0 { return false; }
-  let v: i64 = colon_value(head, e);
-  if v < 0 { return false; }
-  if v >= len(head) { return false; }
-  let c: i64 = head[v];
-  if c != 91 { return false; }
-  let w: i64 = skip_ws(head, v + 1);
-  if w >= len(head) { return false; }
-  let d: i64 = head[w];
-  if d != 123 { return false; }
-  return tool_result_after(head, w + 1);
-}
-
-// qwen.ts droppedUser: both type:user and provenance:real_user must occur.
-// Matching is unanchored and uses literal key spelling.
 pub fn dropped_user(head: [u8]) -> bool ! alloc
 {
-  let n: i64 = len(head);
-  let mut user: bool = false;
-  let mut real: bool = false;
-  let mut p: i64 = 0;
-  while p < n
-    invariant 0 <= p && p <= n
-    decreases n - p
-  {
-    let c: i64 = head[p];
-    if c == 34 {
-      if kv(head, p, "type", "user", true) >= 0 { user = true; }
-      if kv(head, p, "provenance", "real_user", true) >= 0 { real = true; }
-    }
-    p = p + 1;
-  }
-  return user && real;
+  return key_colon_val(head, "\"type\"", "\"user\"") && key_colon_val(head, "\"provenance\"", "\"real_user\"");
 }
