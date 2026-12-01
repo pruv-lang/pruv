@@ -3369,6 +3369,8 @@ impl<'a> FnVerifier<'a> {
                             &format!("shift count in 0..64 in `{}`", op), None);
                     }
                     let top = self.z.int_str("18446744073709551616");
+                    // a literal count is a product/quotient: in code the operand is a proven u64, in a contract the
+                    // u64 domain (dom) proves 0 <= operand < 2^64 and that `<<` keeps every bit
                     if let Some(factor) = shift_factor(&x.right).filter(|_| shift) {
                         let factor = self.z.int_str(&factor.to_string());
                         let value = if op == "<<" { l.mul(&factor) } else { l.div(&factor) };
@@ -6637,10 +6639,20 @@ impl<'a> FnVerifier<'a> {
                 if wo && bit_operator(&x.op) {
                     let l = self.ev_ast(&x.left, st, g, false, env)?;
                     let r = self.ev_ast(&x.right, st, g, false, env)?;
-                    parts.push(Some(in_range(&self.z, &l)));
+                    // SD-LANG-4 (R-6p-20): a u64 bit operation has the u64 domain, `<<` keeps every bit inside u64
+                    let wide = x.ty.as_deref() == Some("u64");
+                    let u64_range = |v: &Ast| {
+                        let z0 = self.z.int(0);
+                        self.z.and(&[v.ge(&z0), v.lt(&self.z.int_str("18446744073709551616"))])
+                    };
+                    parts.push(Some(if wide { u64_range(&l) } else { in_range(&self.z, &l) }));
                     if matches!(x.op.as_str(), "<<" | ">>") {
                         parts.push(Some(self.z.and(&[r.ge_i(0), r.lt_i(64)])));
-                        if x.op == "<<" {
+                        if x.op == "<<" && wide {
+                            let a = l.int2bv(64);
+                            let k = r.int2bv(64);
+                            parts.push(Some(a.bvshl(&k).bvlshr(&k).raw_eq(&a)));
+                        } else if x.op == "<<" {
                             let fits = if let Some(factor) = shift_factor(&x.right) {
                                 in_range(&self.z, &l.mul(&self.z.int_str(&factor.to_string())))
                             } else {
@@ -6651,7 +6663,7 @@ impl<'a> FnVerifier<'a> {
                             parts.push(Some(fits));
                         }
                     } else {
-                        parts.push(Some(in_range(&self.z, &r)));
+                        parts.push(Some(if wide { u64_range(&r) } else { in_range(&self.z, &r) }));
                     }
                 }
                 Ok(conj(&self.z, parts))

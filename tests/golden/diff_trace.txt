@@ -2592,7 +2592,7 @@ runtime|tests/runtime/s5_undefined.pruv	1 case: obl=2 1	default=43236f56ba3b
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	default=1a4fdef67b04
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=30 1	default=37f837918c58
 runtime|tests/runtime/sdl4_rt_to_bits.pruv	1 case: obl=2 1	default=b2cdf1b7cd6a
-runtime|tests/runtime/sdl4_rt_u64bits.pruv	1 case: obl=6 1	default=7d4df7941397
+runtime|tests/runtime/sdl4_rt_u64bits.pruv	1 case: obl=8 1	default=6f413c690c40
 runtime|tests/runtime/sdlang_1_string_str.pruv	1 case: obl=34 1	default=b521acb2768f
 runtime|tests/runtime/sdlang_4_copy_range_fixed.pruv	1 case: obl=27 1	default=3f7dc3e870ae
 runtime|tests/runtime/sdlang_5_take_struct.pruv	1 case: obl=21 1	default=0a89b6a5c1e6

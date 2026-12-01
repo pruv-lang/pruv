@@ -4798,7 +4798,7 @@ mutate|tests/runtime/s5_undefined.pruv	6 cases: error parse/syntax 4, error pars
 mutate|tests/runtime/sdl4_rt_copy_call.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/check=5eae3a135672	1/check=3b1bf67b7164	2/check=5d3827e47e72	3/check=ade12e5a856d	4/check=2317f11e4ff9	5/check=7b69c2c47006
 mutate|tests/runtime/sdl4_rt_loop.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error parse/loop_unsuppor	0/check=fd089c97c33f	1/check=dc85808a5807	2/check=454e27c006f7	3/check=babf9a6b6941	4/check=1201d18d9720	5/check=abf4d6af6d38
 mutate|tests/runtime/sdl4_rt_to_bits.pruv	6 cases: error parse/syntax 3, ok 2, error type/useless_expr 1	0/check=f2fbfa6adf06	1/check=18a32fe49a96	2/check=8f4699b7c123	3/check=52bedc3ec50e	4/check=7258050b78a9	5/check=c4cae0255e27
-mutate|tests/runtime/sdl4_rt_u64bits.pruv	6 cases: error parse/bad_char 2, error parse/syntax 2, error type/small_int_op 1	0/check=d2651519943a	1/check=fa44c587b4e1	2/check=eccf33f0e3f4	3/check=8e9a784189c8	4/check=5234cef41dc8	5/check=a5ff6093db6c
+mutate|tests/runtime/sdl4_rt_u64bits.pruv	6 cases: error parse/syntax 4, ok 2	0/check=f586191746d9	1/check=73f285a1c95d	2/check=4d49e9671156	3/check=2c0b4c2859a8	4/check=25cc1ae2d4b7	5/check=85ee06e5e4d2
 mutate|tests/runtime/sdlang_1_string_str.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/check=b005b03b1cea	1/check=e8d7b721c40b	2/check=aad244aebd9e	3/check=8fb34ba404c1	4/check=0f258424b5c9	5/check=79c399862f79
 mutate|tests/runtime/sdlang_4_copy_range_fixed.pruv	6 cases: error parse/syntax 4, ok 2	0/check=b45efbb88000	1/check=fd914019f86a	2/check=1cf84fb2340e	3/check=42136d044cd7	4/check=ecc2bac7de98	5/check=9a70940152fc
 mutate|tests/runtime/sdlang_5_take_struct.pruv	6 cases: ok 3, error parse/syntax 2, error parse/generic_syntax 1	0/check=c76bdb65bd8d	1/check=58291eff09a9	2/check=c8762074c7ef	3/check=5b08d6a3f785	4/check=fd914019f86a	5/check=d00dbe017f70
@@ -5441,7 +5441,7 @@ runtime|tests/runtime/s5_undefined.pruv	1 case: ok 1	check=66a249b25201
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: ok 1	check=53fb6b18c157
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: ok 1	check=b384c904d8b3
 runtime|tests/runtime/sdl4_rt_to_bits.pruv	1 case: ok 1	check=af45dc2ea45d
-runtime|tests/runtime/sdl4_rt_u64bits.pruv	1 case: ok 1	check=7a499649991f
+runtime|tests/runtime/sdl4_rt_u64bits.pruv	1 case: ok 1	check=3822a3876176
 runtime|tests/runtime/sdlang_1_string_str.pruv	1 case: ok 1	check=832092c9eb0f
 runtime|tests/runtime/sdlang_4_copy_range_fixed.pruv	1 case: ok 1	check=b22cc76637f1
 runtime|tests/runtime/sdlang_5_take_struct.pruv	1 case: ok 1	check=7cb4e82689d0

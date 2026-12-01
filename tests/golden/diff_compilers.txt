@@ -3575,8 +3575,8 @@ runtime|runtime/sdl4_rt_loop [--no-verify]	2 cases: exit 2	llvm=e61ccabc4aab	rus
 runtime|runtime/sdl4_rt_loop [default]	2 cases: exit 2	llvm=e2927603fa5a	rust=4001bae9ef1c
 runtime|runtime/sdl4_rt_to_bits [--no-verify]	2 cases: exit 2	llvm=f1fb9b8d6d59	rust=be148a6438af
 runtime|runtime/sdl4_rt_to_bits [default]	2 cases: exit 2	llvm=f1fb9b8d6d59	rust=6cbd1c81aeed
-runtime|runtime/sdl4_rt_u64bits [--no-verify]	2 cases: exit 2	llvm=ea17eced3f84	rust=e4a767a5d422
-runtime|runtime/sdl4_rt_u64bits [default]	2 cases: exit 2	llvm=6a144c054fa9	rust=2785e0b9b6b4
+runtime|runtime/sdl4_rt_u64bits [--no-verify]	2 cases: exit 2	llvm=1d1c9053af0d	rust=9043431a0270
+runtime|runtime/sdl4_rt_u64bits [default]	2 cases: exit 2	llvm=3789a5c63089	rust=29a9e62eaf48
 runtime|runtime/sdlang_1_string_str [--no-verify]	2 cases: exit 2	llvm=e1aaf963331d	rust=5ac5c6120762
 runtime|runtime/sdlang_1_string_str [default]	2 cases: exit 2	llvm=83c6c1cd46a1	rust=db6cae77b881
 runtime|runtime/sdlang_4_copy_range_fixed [--no-verify]	2 cases: exit 2	llvm=b616bee0fd1e	rust=2b8e884eeffc

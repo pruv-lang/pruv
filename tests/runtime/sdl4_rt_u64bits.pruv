@@ -22,3 +22,10 @@ pub fn mix(w: u64, k: i64) -> u64
   return (w >> k) ^ w;
 }
 
+
+pub fn down(w: u64, k: u64) -> u64
+  requires k < 64
+  ensures result <= w
+{
+  return w >> k;
+}
