@@ -97,8 +97,23 @@ fn take_segment(text: str, lo: i64, hi: i64, inout pl: [i64], inout pb: [u8]) ->
   }
 }
 
-pub fn codex_plan(text: str, at: [u8], inout pl: [i64], inout pb: [u8]) -> ()
-  requires len(pl) == 64 && len(pb) == 18024 && len(text) <= 100000000 && (len(at) == 0 || len(at) == 24)
+// The 24-byte plan time at pb[18000..18024]; pl[63] says it is present.
+fn put_at(at: str, inout pl: [i64], inout pb: [u8]) -> ()
+  requires len(pl) == 64 && len(pb) == 18024
+  ensures len(pl) == 64 && len(pb) == 18024
+  ensures forall q in 0..63: pl[q] == old(pl)[q]
+  ensures pl[63] == old(pl)[63] || pl[63] == 1
+{
+  if len(at) == 24 {
+    copy_range(inout pb, 18000, at, 0, 24);
+    pl[63] = 1;
+  }
+}
+
+// hand `codex_plan(text, turn.completed.as_ref().or(turn.created.as_ref()).cloned())`: the stamps are
+// borrowed (`as_deref`), the first present one is kept as the plan time.
+pub fn codex_plan(text: str, completed: Option<String>, created: Option<String>, inout pl: [i64], inout pb: [u8]) -> ()
+  requires len(pl) == 64 && len(pb) == 18024 && len(text) <= 100000000
   ensures len(pl) == 64 && len(pb) == 18024
   ensures -1 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000
   ensures pl[63] == 0 || pl[63] == 1
@@ -107,9 +122,14 @@ pub fn codex_plan(text: str, at: [u8], inout pl: [i64], inout pb: [u8]) -> ()
   pl[1] = 0;
   pl[62] = 0;
   pl[63] = 0;
-  if len(at) == 24 {
-    copy_range(inout pb, 18000, at, 0, 24);
-    pl[63] = 1;
+  match completed {
+    Some(at) => { put_at(at, inout pl, inout pb); }
+    None => {
+      match created {
+        Some(at) => { put_at(at, inout pl, inout pb); }
+        None => {}
+      }
+    }
   }
   // text.split('\n')
   let n: i64 = len(text);
