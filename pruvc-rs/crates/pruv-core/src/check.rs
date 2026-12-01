@@ -3035,8 +3035,8 @@ impl Checker {
                     if matches!(d, TypeDecl::Enum(_)) && is_narrow(&ft) {
                         return Err(small_int_unsupported(f.line, f.col, "non-i64 integer enum payloads require P11", "use i64"));
                     }
-                    if !d.tparams().is_empty() && (ft.is_array() || ft == strt()) {
-                        // G9 A0
+                    if !d.tparams().is_empty() && (ft.is_array() || ft == strt() || ft.has_buffer_value()) {
+                        // G9 A0; R-6e-31: an owned array / Vec payload field stays in non-generic declarations
                         return Err(terr(
                             f.line,
                             f.col,
@@ -8487,6 +8487,10 @@ impl Checker {
             } else {
                 self.expect(a, &want, scope, c, None)?;
                 if !c {
+                    // R-6e-31: an owned array payload follows the G2 buffer source rule of a struct field
+                    if want.is_array() {
+                        self.array_source(a.line(), a.col(), a, scope, false, &want)?;
+                    }
                     self.own(a, scope)?;
                 }
             }

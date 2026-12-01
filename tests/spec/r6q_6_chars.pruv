@@ -15,4 +15,10 @@ fn owned(t: String) -> i64 ensures 0 <= result {
   for c in t.chars() invariant 0 <= n && n <= index(c) { n = n + 1; }
   return n;
 }
+fn one_byte(s: str) -> i64 requires len(s) == 1 {
+  // a non-ASCII character needs two bytes, so the one character here is ASCII inside the body
+  let mut n: i64 = 0;
+  for c in s.chars() { n = 10 / (128 - i64(c)); }
+  return n;
+}
 pub fn main() -> () { return; }

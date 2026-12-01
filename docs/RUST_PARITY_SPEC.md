@@ -1411,6 +1411,8 @@ and the `contract_domain` fix text name the current rules.
 | g38d `Option<Plan>` (struct with an array / `Vec` / `String` field) | `type/type_argument` | R-6e-31 for owned structs: drop and move of every owned field of the active payload; not `Copy` |
 | `Option<[u16]>`, `Option<[f64]>`, `Option<Vec<T>>` for non-`i64` / non-`bool` `T` | `type/type_argument` / `small_int_unsupported` | R-6e-31 for the other element types (buffer facts per element width) |
 | LLVM for R-6e-31 and R-6q-6 | `codegen/unsupported_type` (llvm_pending) | the `{i1, ptr, len}` owned payload layout with drop of the active payload; a UTF-8 decode step (char at offset, width) in the LLVM runtime |
+| `p.0.chars()` (tuple field place) | `parse/for_iterable` | the iterator place search takes numeric tuple fields like the field parser |
+| a `--no-verify` contract reading an R-6e-31 payload (`len(some_val(o))`) | `internal/internal_error` "no contract representation" | Rust contract lowering of an owned buffer payload through `as_ref()` |
 | `encode_utf16()` iteration (r10) | `type/for_iterable` | R-6q-6 shape over UTF-16 units: unit at offset and step (a surrogate pair is two steps), element facts `0..=65535` |
 | a `char` argument to `string_push_char` (r1 as written) | `type/type_mismatch` "expected i64, found char" | `string_push_char` taking `char` (hand Rust `s.push(c)`); today write `i64(c)` |
 | `HashMap<[u16], i64>` (r7) | `small_int_unsupported` | owned-array map keys (hash and equality of `[u16]`, LLVM map key ABI, prover key index) |

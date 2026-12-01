@@ -1431,11 +1431,15 @@ fn tree_count(t: Tree) -> i64
 - R-6e-31 **Owned array or `Vec` in the Some position (SD-LANG-6, 2026-12-01).** `Option<[i64]>`, `Option<[u8]>`,
   `Option<Vec<i64>>` and `Option<Vec<bool>>` are types of a local, parameter, result and non-generic struct field, owned
   exactly like the R-6e-29 `Option<String>`: the constructor (typed `Some::<[i64]>(a)` / `None::<Vec<i64>>`, or untyped
-  under an expected type as in R-6e-29b) moves its argument, a `match` consumes the scrutinee and moves the payload into
-  the `Some(t)` binder, a read parameter cannot be matched (`take o: Option<[i64]>` can), a use after a move is
+  under an expected type as in R-6e-29b) moves its argument (an array argument follows the G2 buffer source rule of a
+  struct field: `move`, `alloc()`, `copy()` or a call; `Some(s.a)` straight from a field is `type/array_alias`), a `match` consumes the scrutinee and moves the payload into
+  the `Some(t)` binder (the binder is read-only: `t[0] = 5` is `type/immutable` and `move t` is `type/array_alias`;
+  copy it to own it), a read parameter cannot be matched (`take o: Option<[i64]>` can), a use after a move is
   `type/foreign_move`, and a struct holding such a field is not `Copy` (Rust derives `Clone`, copies with `clone`, lends
-  `&T`). Every other position stays rejected: `Option<Option<[i64]>>`, `Result<[i64], E>`, `Result<Option<[i64]>, E>`
-  and a generic declaration argument are `type/type_argument`; an enum payload and a collection element are
+  `&T`). A tuple component (`(i64, Option<[i64]>)`) is accepted as a value but its payload cannot be taken out
+  (`type/foreign_borrow`). A run-time checked contract (`--no-verify`) that reads the payload (`len(some_val(o))`)
+  has no Rust lowering yet and stops the build (SD-LANG-7). Every other position stays rejected: `Option<Option<[i64]>>`, `Result<[i64], E>`, `Result<Option<[i64]>, E>`
+  and a generic declaration argument are `type/type_argument`; a field of a generic declaration is `type/field_type`; an enum payload and a collection element are
   `type/foreign_owned_type`. `Option<[u16]>` waits on the `[u16]` type argument (`parse/small_int_unsupported`), and an
   `Option` of a struct that holds an array, `Vec` or `String` (`Option<Plan>`) is still `type/type_argument` (SD-LANG-7).
   Rust prints `Option<Vec<i64>>` for both payloads (a Pruv `[i64]` is a Rust `Vec<i64>`). Proof story: the verifier
@@ -1447,7 +1451,8 @@ fn tree_count(t: Tree) -> i64
   [read parameter](tests/spec/r6e_31_read_param_match.pruv), [enum payload](tests/spec/r6e_31_enum_payload.pruv),
   [nested Option](tests/spec/r6e_31_nested_option.pruv), [Ok position](tests/spec/r6e_31_result_ok.pruv),
   [Vec element](tests/spec/r6e_31_vec_elem.pruv), [wrong ensures](tests/must_reject/sdl6_option_buffer_wrong.pruv),
-  [index past the payload length](tests/must_reject/sdl6_option_buffer_oob.pruv).
+  [index past the payload length](tests/must_reject/sdl6_option_buffer_oob.pruv),
+  [field source](tests/spec/r6e_31_field_source.pruv), [generic field](tests/spec/r6e_31_generic_field.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -3735,7 +3740,8 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `String` is `type/for_iterable`. The verifier uses one hidden byte offset `k` from 0 with the invariants
   `0 <= k <= len(P)` and `len(P)` unchanged, and measure `len(P) - k`; each step adds the UTF-8 width `w` of `c`. The
   facts at each step: `c` is a scalar value (R-6t-4: `0..=0x10FFFF` without the surrogates), `1 <= w <= 4`,
-  `k + w <= len(P)`, and `P[k] < 128` exactly when `c < 128` and exactly when `w == 1`, with `c == P[k]` then. No
+  `k + w <= len(P)`, and `P[k] < 128` exactly when `c < 128` and exactly when `w == 1`, with `c == P[k]` then; a
+  non-ASCII `c` also gives `k + 2 <= len(P)` inside the body (before `w` is read at the step). No
   other relation between `c` and the bytes is known, so a character count is not `len(P)`. In an invariant `index(c)`
   is `k`, the bytes already visited. The body holds `P` read-only (`type/recursive_borrow`); `break` and `continue`
   are R-6r. Code: Rust emits `for c in P.chars() {`, with no offset or decode code; LLVM rejects the loop with
@@ -3743,7 +3749,8 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [runtime](tests/runtime/r6q_6_chars.pruv), [count](tests/spec/r6q_6_char_count.pruv),
   [non-ASCII lead](tests/spec/r6q_6_non_ascii.pruv), [mutation](tests/spec/r6q_6_mutate.pruv),
   [adapter](tests/spec/r6q_6_adapter.pruv), [not text](tests/spec/r6q_6_not_text.pruv),
-  [scalar bound](tests/must_reject/sdl6_chars_overflow.pruv), [zip](tests/must_reject/sdl6_chars_zip.pruv).
+  [scalar bound](tests/must_reject/sdl6_chars_overflow.pruv), [zip](tests/must_reject/sdl6_chars_zip.pruv),
+  [decreases](tests/spec/r6q_6_decreases.pruv), [pair binder](tests/spec/r6q_6_pair.pruv).
 
 ## 6r. Loop control (P5)
 ```
