@@ -83,23 +83,14 @@ pub fn item_text(d: crate::json::JsonDocument, it: i64) -> str ! alloc
   return string_to_str(out);
 }
 
-// The canonical 24 bytes as an owned String (hand `iso`: `Some(s.to_owned())`, one 24-byte copy).
-fn stamp_text(b: [u8]) -> String ! alloc
-  requires len(b) == 24 && (forall i in 0..24: 0 <= b[i] && b[i] < 128)
-{
-  return string_from(subview(b, 0, 24));
-}
-
-// Timestamp of the field `key` of turn t via isoOf (hand `iso(&raw[key])`).
+// Timestamp of the field `key` of turn t via isoOf (hand `iso(&raw[key])`): time::iso_text owns the stamp once
+// (hand `s.clone()` / `format_iso`), a defect reads as None like the hand.
 fn stamp(d: crate::json::JsonDocument, t: i64, key: str) -> Option<String> ! alloc
 {
   let f: i64 = crate::util::field(d, t, key);
   if f < 0 { return None::<String>; }
-  let iso: crate::time::Iso = crate::time::iso_of(d, f);
-  match iso.at {
-    Some(b) => { return Some::<String>(stamp_text(b)); }
-    None => { return None::<String>; }
-  }
+  let iso: crate::time::IsoText = crate::time::iso_text(d, f);
+  return move iso.at;
 }
 
 pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc

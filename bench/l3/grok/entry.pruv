@@ -50,15 +50,14 @@ fn query_range(s: [u8], lo: i64, hi: i64) -> crate::text::Span
 }
 
 
-enum TimeView { Defect, Absent, Formatted, Canon(at: i64) }
-
-// Resolve the selected timestamp after the role filters.
-fn at(line: [u8], e: crate::line::Entry, inout iso: [u8]) -> TimeView ! alloc
+// hand Entry::at: isoOf(timestamp ?? created_at). A canonical stamp is copied once from the line (hand
+// `Stamp::Canon([u8; 24])`), an integer time is formatted on the stack (hand iso_of_int); the stamp goes to the collector
+// as `Option<[u8; 24]>` with no heap copy or UTF-8 recheck (SHAPE-DIFF-20, grok H05).
+fn at(line: [u8], e: crate::line::Entry) -> Option<[u8; 24]>
   requires is_variant(e.timestamp, crate::line::Stamp::Canon) ==> crate::line::canon_span(line, variant_field(e.timestamp, crate::line::Stamp::Canon, at))
   requires is_variant(e.created_at, crate::line::Stamp::Canon) ==> crate::line::canon_span(line, variant_field(e.created_at, crate::line::Stamp::Canon, at))
-  requires utf8_valid(line) && len(iso) == 0
-  ensures is_variant(result, TimeView::Formatted) ==> len(iso) == 24 && utf8_valid(iso)
-  ensures is_variant(result, TimeView::Canon) ==> (0 < variant_field(result, TimeView::Canon, at) && variant_field(result, TimeView::Canon, at) < len(line) - 24 && line[variant_field(result, TimeView::Canon, at) - 1] < 128 && line[variant_field(result, TimeView::Canon, at) + 24] < 128)
+  requires is_variant(e.timestamp, crate::line::Stamp::Num) ==> (-9007199254740991 <= variant_field(e.timestamp, crate::line::Stamp::Num, value) && variant_field(e.timestamp, crate::line::Stamp::Num, value) <= 9007199254740991)
+  requires is_variant(e.created_at, crate::line::Stamp::Num) ==> (-9007199254740991 <= variant_field(e.created_at, crate::line::Stamp::Num, value) && variant_field(e.created_at, crate::line::Stamp::Num, value) <= 9007199254740991)
 {
   let mut sp: crate::line::Stamp = e.timestamp;
   match e.timestamp {
@@ -69,40 +68,32 @@ fn at(line: [u8], e: crate::line::Entry, inout iso: [u8]) -> TimeView ! alloc
     crate::line::Stamp::Num(v) => {}
   }
   match sp {
-    crate::line::Stamp::Missing => { return TimeView::Absent; }
-    crate::line::Stamp::Null => { return TimeView::Absent; }
-    crate::line::Stamp::Other => { return TimeView::Absent; }
-    crate::line::Stamp::Canon(p) => { return TimeView::Canon(p); }
-    crate::line::Stamp::Num(v) => {
-      if v < -9007199254740991 || v > 9007199254740991 { return TimeView::Defect; }
-      let ms: i64 = crate::time::integer_time(v);
-      if ms == 9223372036854775807 { return TimeView::Absent; }
-      iso = copy(crate::time::format_iso(ms));
-      if len(iso) != 24 || !utf8_valid(iso) { return TimeView::Defect; }
-      return TimeView::Formatted;
+    crate::line::Stamp::Canon(p) => {
+      let mut o: [u8; 24] = [u8(0); 24];
+      copy_range(inout o, 0, line, p, 24);
+      return Some::<[u8; 24]>(o);
     }
+    crate::line::Stamp::Num(v) => {
+      match crate::time::supported_ms(v) {
+        Some(ms) => { return Some::<[u8; 24]>(crate::time::format_iso(ms)); }
+        None => { return None::<[u8; 24]>; }
+      }
+    }
+    crate::line::Stamp::Missing => { return None::<[u8; 24]>; }
+    crate::line::Stamp::Null => { return None::<[u8; 24]>; }
+    crate::line::Stamp::Other => { return None::<[u8; 24]>; }
   }
 }
 
-fn at_view(line: [u8], iso: [u8], stamp: TimeView) -> ref str from(line, iso)
-  requires utf8_valid(line)
-  requires is_variant(stamp, TimeView::Formatted) ==> len(iso) == 24 && utf8_valid(iso)
-  requires is_variant(stamp, TimeView::Canon) ==> (0 < variant_field(stamp, TimeView::Canon, at) && variant_field(stamp, TimeView::Canon, at) < len(line) - 24 && line[variant_field(stamp, TimeView::Canon, at) - 1] < 128 && line[variant_field(stamp, TimeView::Canon, at) + 24] < 128)
-  ensures len(result) == 0 || len(result) == 24
-{
-  match stamp {
-    TimeView::Formatted => { return subview(iso, 0, 24); }
-    TimeView::Absent | TimeView::Defect => { return subview(line, 0, 0); }
-    TimeView::Canon(k) => { return subview(line, k, k + 24); }
-  }
-}
-
-// hand Collector::feed. A non-object line and other entry types do nothing; -1 = a timestamp defect (time::iso_of).
+// hand Collector::feed. A non-object line and other entry types do nothing. Returns 0 (the scanner proves every integer
+// stamp is a safe integer, so there is no timestamp defect).
 // line is the scanned line: a Stamp::Canon offset borrows its 24 bytes from it. The stamp is resolved only after the filters
 // (hand `e.at()` in the begin / answer call).
 pub fn feed(line: [u8], e: crate::line::Entry, inout collector: crate::turns::Collector) -> i64 ! alloc
   requires is_variant(e.timestamp, crate::line::Stamp::Canon) ==> crate::line::canon_span(line, variant_field(e.timestamp, crate::line::Stamp::Canon, at))
   requires is_variant(e.created_at, crate::line::Stamp::Canon) ==> crate::line::canon_span(line, variant_field(e.created_at, crate::line::Stamp::Canon, at))
+  requires is_variant(e.timestamp, crate::line::Stamp::Num) ==> (-9007199254740991 <= variant_field(e.timestamp, crate::line::Stamp::Num, value) && variant_field(e.timestamp, crate::line::Stamp::Num, value) <= 9007199254740991)
+  requires is_variant(e.created_at, crate::line::Stamp::Num) ==> (-9007199254740991 <= variant_field(e.created_at, crate::line::Stamp::Num, value) && variant_field(e.created_at, crate::line::Stamp::Num, value) <= 9007199254740991)
   requires utf8_valid(line) && len(line) <= 1048576 && utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= len(line)
   requires is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(line))
   requires crate::turns::ok(collector) && collector.begun < 100000000
@@ -141,15 +132,9 @@ pub fn feed(line: [u8], e: crate::line::Entry, inout collector: crate::turns::Co
       if nopi && has_at(e.content, tr.lo, "<user_info>") { return 0; }
     }
     if crate::text::is_blank_bytes(subview(e.content, a, b)) { return 0; }
-    let mut iso: [u8] = alloc(0, 0);
-    let k: TimeView = at(line, e, inout iso);
-    if let TimeView::Defect = k { return -1; }
-    crate::turns::begin_bytes(inout collector, subview(e.content, a, b), at_view(line, iso, k));
+    crate::turns::begin_bytes(inout collector, subview(e.content, a, b), at(line, e));
   } else if e.ty == u8(2) {
-    let mut iso: [u8] = alloc(0, 0);
-    let k: TimeView = at(line, e, inout iso);
-    if let TimeView::Defect = k { return -1; }
-    crate::turns::answer_bytes(inout collector, e.content, at_view(line, iso, k));
+    crate::turns::answer_bytes(inout collector, e.content, at(line, e));
     match e.tool_calls {
       Some(n) => { crate::turns::tool(inout collector, n); }  // MUT:M11 => Some(n) => { crate::turns::tool(inout collector, 1); }
       None => {}
