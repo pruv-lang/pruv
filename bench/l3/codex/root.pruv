@@ -165,10 +165,16 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
               if crate::access::kind(d, error) == 6 { return quit_wire(move l, slot, 3, 4, crate::rpc::error_detail(d, error)); }
               let tid: i64 = crate::util::field(d, crate::util::field(d, 0, "result"), "thread");
               let cw: i64 = crate::util::field(d, tid, "cwd");
-              // a cwd that is not a string, or one with a lone surrogate, is never the folder; decoded once
-              if crate::access::kind(d, cw) != 4 || crate::folder::lone_at(d, cw) || !crate::folder::same(crate::util::str_at(d, cw), folder) {
-                return quit0w(move l, slot, 3, 4);
+              // a cwd that is not a string, or one with a lone surrogate, is never the folder. A plain cwd is compared
+              // as a view (hand `as_str`); only an escaped one is walked for a lone surrogate and decoded once.
+              let mut cwd_ok: bool = false;
+              if crate::access::kind(d, cw) == 4 {
+                match crate::access::plain_str(d, cw) {
+                  Some(x) => { cwd_ok = crate::folder::same(x, folder); }
+                  None => { cwd_ok = !crate::folder::lone_at(d, cw) && crate::folder::same(crate::util::str_at(d, cw), folder); }
+                }
               }
+              if !cwd_ok { return quit0w(move l, slot, 3, 4); }
               let nm: i64 = crate::util::field(d, tid, "name");
               if crate::access::kind(d, nm) == 4 {
                 let nv: str = crate::util::str_at(d, nm);

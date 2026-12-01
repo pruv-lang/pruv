@@ -17,6 +17,7 @@ one repeats). Missing method -> error -32601. ACTION keys:
   pre / post          messages (objects or raw strings) sent before / after the response
   raw / rawhex        send this text / these bytes (+LF) instead of a response
   stall               never answer (keep reading stdin until EOF)
+  close_stdout        close stdout and stay alive without answering (keep reading stdin until EOF)
   exit                exit with this code before answering (stderr text from "stderr")
   oversize            write N bytes without a newline, then stall
   await               number of client lines to read and log after `pre`, before the response
@@ -147,6 +148,10 @@ def main():
             time.sleep(act['delay'])
         if act.get('exit') is not None:
             os._exit(act['exit'])
+        if act.get('close_stdout'):
+            sys.stdout.flush()
+            os.close(1)
+            return
         if act.get('stall'):
             return
         if 'oversize' in act:
