@@ -352,3 +352,28 @@ Counts: 39 rows; `=` 5, `E` 5, `FIX` 14, `GAP` 13, `NEW-GAP` 0, `HOST` 2 (13 FIX
 - CLOSED W-D `Collector::feed` role/tool branch: generated Rust keeps both role arms in `feed`, returns a `TimeView` enum from `at`, tests `Defect` before begin/answer, and matches `Some(n)` for the single tool call.
 - CLOSED (SHAPE-DIFF-6 WD: assemble reserves the full packet capacity and resizes the header to 28 zero words once). Was: FIX `Collector::packet` rows and meta -> read:381 `assemble_store`: two 14-word appends instead of one `resize(28,0)`; merge into one resize.
 - CLOSED (SHAPE-DIFF-6 WD: assemble uses the append and widening length contracts to guarantee the exact packet length without a runtime fallback). Was: FIX `Collector::packet` final length -> read:381 `assemble_store`: re-checks `len(p)==28+nr+nx` and emits an error packet; pass the count/write loop length relation through the contract and drop it.
+
+## SHAPE-DIFF-18 Codex structure review (generated `work/rs_rust/root_gen.rs` vs `perf/hand_history.rs`, `perf/hand_rpc.rs`)
+
+grok had 0 OPEN rows after 351; the review found 19 differences not recorded above. Line numbers are root_gen.rs / hand file
+at SHAPE-DIFF-18 (commit 027ad73e). Cost is the reviewer's source-level guess, not measured. All OPEN for SHAPE-DIFF-19.
+
+- H01 (SHAPE-DIFF-18 review) **OPEN**: `turns::put_turns` (5467) + `read::assemble` (11575) copy kept prompt, reply and stamps into an intermediate `Vec<u8>` and then widen it to `i64`; hand `Collector::packet` (905) writes the packet from the slots. Cost large.
+- H02 **OPEN**: `turns::finish` (5431) pops the whole deque and moves kept `Draft`s into a new `Vec`; hand (882) walks the ring in place. Cost small.
+- H03 **OPEN**: `turns::begin_bytes` (5272) resets a reused reply as `r[..0].to_vec()`, dropping its capacity; hand `Collector::begin` (781) `clear()`s it. Cost large (reallocations after turn 200).
+- H04 **OPEN**: `turns::new_collector` (5235) / `begin_bytes` (5266) grow an empty `VecDeque` and rotate the front slot; hand `Collector::new` (771) makes 200 slots once and overwrites in place. Cost small.
+- H05 **OPEN**: `entry::at` (10316) / `turns::stamp` (5528) copy a numeric stamp from `[u8; 24]` to a heap `Vec`, check UTF-8, and copy back to a fixed array; hand `iso_of_int` (305) passes the first array. Cost small. Same cause as codex ST.
+- H06 **OPEN**: `entry::at` (10303) rechecks the offset range and two ASCII neighbours of an already-classified ISO stamp; hand `Entry::at` (256) returns it. Cost small.
+- H07 **OPEN**: `line::stamp` (10899) searches for a backslash before the numeric test on a non-ISO string (one extra pass); hand `P::stamp` (615) does not. Cost large on long strings.
+- H08 **OPEN** (hand does more): hand `numeric_stamp` (264) re-runs `from_utf8` over a JSON object stamp; generated `line::number_stamp` (10873) stops at `{`. Cost large on the hand side; align the hand with the oracle.
+- H09 **OPEN**: `line::fields` (11065) / `line::raw_is` (10512) range-check the same key offset up to 7 times for an unknown key; hand `P::members` (594) / `P::entry` (706) slice once and `match`. Cost small.
+- H10 **OPEN** (hand does more): hand `space_len` (32) reads two more bytes on ASCII non-space; generated `text::ws_at` (4750) returns at the first byte. Cost small.
+- H11 **OPEN**: `text::byte_boundary` (4574) / `turns::byte_boundary` (5504) branch on 0/end/inside and compare two byte ranges; hand `is_boundary` (55) uses an end check and the `0xC0` mask. Two copies of the same function in text and turns. Cost small.
+- H12 **OPEN**: `turns::tool` (5310) adds under the caller contract; hand `Collector::tool` (801) adds then `min(TOOLS_MAX)`. Not reachable inside the window. Cost none.
+- H13 **OPEN**: `turns::plan` (5414) converts and looks up the same deque index four times; hand (868) keeps one slot reference. Cost small.
+- H14 **OPEN**: `read::assemble` (11573) calls `reserve_exact(28)` again right after reserving the full capacity. Cost none.
+- R01 **OPEN**: `rpc::not_handled_line` (13219) / `rpc::req_load` (13595) build fixed JSON pieces as 2 and 3 owned `String`s; hand `Rpc::on_line` (897) / `req_load` (805) append static byte slices. Cost small.
+- R02 **OPEN**: `rpc::bytes_are` (12810) compares literals and plain keys in a byte loop; hand `Sc::lit` (287) / `key_is` (456) use `starts_with` and slice equality. Cost small.
+- R03 **OPEN**: `rpc::object` (13108) / `rpc::on_reply` (13610) keep the capture in 22 `i64` fields and pass `Cap` by value; hand `Sc::object` (429) keeps 5 `Val` + 4 `bool` and passes `&Cap`. Cost small.
+- R04 **OPEN**: `rpc::num_end` (12757) checks the byte after a leading `0`; hand `Sc::number` (251) leaves it to the outer parser. Cost small.
+- R05 **OPEN**: `rpc::not_handled_line` (13223) checks the id length against 20,000,000 bytes (unreachable under the line cap); hand `Rpc::on_line` (896) uses the slice. Cost small.
