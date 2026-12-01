@@ -1,0 +1,7 @@
+// SD-LANG-9 (R-6q-7): the binder is the element value, with no range beyond its field types
+struct Ev { tag: i64, at: i64 }
+fn f(v: Vec<Ev>) -> i64 {
+  let mut n: i64 = 0;
+  for e in v.iter() { n = e.at + 1; }
+  return n;
+}

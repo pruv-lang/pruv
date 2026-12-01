@@ -3238,6 +3238,40 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
 [recursive](tests/spec/r6o_5_pred_recursive.pruv), [captured argument](tests/spec/r6o_5_pred_capture.pruv),
 [captured through a nested call](tests/spec/r6o_5_pred_capture_nested.pruv).
 
+- R-6o-7 **`lemma fn` (SD-LANG-9, gap 51).** `lemma fn name(params) -> () requires .. ensures .. [decreases ..] { body }`
+  (or `pub lemma fn` in a non-root module) declares a proof-only function. Its body is checked and verified like any
+  function body (`verify/ensures` when it does not prove its `ensures`), and a caller proves its `requires`
+  (`verify/call_requires`) and then assumes its `ensures`, as for any call. After verification the lemma and every call
+  of it are removed, so no code is emitted (Rust and LLVM). Removal does not change a verified run because:
+  the signature returns `()`, declares no effects (so the body cannot allocate, `effect/missing_effect`) and has no
+  `inout` or `take` parameter, no type parameter, cost clause or `opaque` marker, is not `main` and is not a root
+  `pub lemma fn` (a host entry): all `type/lemma_signature` (a signature that also breaks a general rule can report that
+  rule first, such as `type/foreign_move` for `take x: i64`; `opaque lemma fn` and `lemma opaque fn` are
+  `parse/syntax`); a lemma body calls only lemmas and builtins without effects (`type/lemma_call`), while its contracts
+  call what any contract may; a call of a lemma is a whole expression statement `name(..);` (in a contract, an
+  `assert`, a `par` block or a value position it is `type/lemma_call`, unless the value position already breaks a
+  general rule such as `type/unit_let` or `type/return_type`), and a lemma is never a callback value
+  (`type/lemma_call`; `type/closure_position` where the parameter has a closure type such as `FnMut`); its arguments are places, integer and bool literals, operators and `len(..)` only
+  (`type/lemma_argument`), so dropping them drops no call, and the verifier proves each of them free of faults
+  (`verify/index_oob`, `verify/div`, `verify/overflow`). Under `--no-verify` nothing is proved, so lemmas are not
+  removed: each call stays an ordinary call whose `requires` and arguments are checked at run time, and a lemma the
+  verifier would reject (such as a `while` whose `decreases` does not decrease) runs as written. In a verified run every lemma
+  terminates: a `while` carries its mandatory `decreases`, a `for` has its generated measure, and a recursive lemma
+  needs a `decreases` clause (`type/recursive_decreases`), which makes a
+  recursive lemma an induction proof. `lemma` stays an ordinary name elsewhere. Proof story: the call is the usual
+  call rule (assert `requires`, assume `ensures`); the assumed fact is sound because the body was proved for every
+  argument meeting `requires` and terminates. Tests: [runtime, both backends, no code](tests/runtime/r6o_7_lemma.pruv),
+  [runtime, `--no-verify` keeps the checked call](tests/runtime/r6o_7_lemma_nv.pruv), [pred in a contract](tests/spec/r6o_7_pred_contract.pruv),
+  [induction](tests/spec/r6o_7_lemma_induction.pruv), rejected: [assert](tests/spec/r6o_7_value_use.pruv),
+  [signature](tests/spec/r6o_7_signature.pruv), [call argument](tests/spec/r6o_7_argument.pruv), [result](tests/must_reject/sdl9_lemma_result.pruv),
+  [effect](tests/must_reject/sdl9_lemma_effect.pruv), [inout](tests/must_reject/sdl9_lemma_inout.pruv),
+  [allocation](tests/must_reject/sdl9_lemma_alloc.pruv), [host entry](tests/must_reject/sdl9_lemma_host.pruv),
+  [main](tests/must_reject/sdl9_lemma_main.pruv), [callback](tests/must_reject/sdl9_lemma_callback.pruv),
+  [contract](tests/must_reject/sdl9_lemma_contract.pruv), [par](tests/must_reject/sdl9_lemma_par.pruv),
+  [body call](tests/must_reject/sdl9_lemma_body_call.pruv), [argument](tests/must_reject/sdl9_lemma_argument.pruv),
+  [false ensures](tests/must_reject/sdl9_lemma_false.pruv), [recursion](tests/must_reject/sdl9_lemma_recursive.pruv),
+  [requires](tests/must_reject/sdl9_lemma_requires.pruv).
+
 ## 6p. Scalar integer widths (P1, P3)
 ```
 struct Pixel { r: u8, count: u16 }
@@ -3743,7 +3777,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   builtins that write `P` (`store_be`, `copy_within`, `arr_push` and the like) are `type/recursive_borrow` too. Code:
   Rust emits `for &x in P.iter() { .. }` (with `let x = x as i64;` for `[u8]`/`[u16]` and for a refined array kept in
   a narrow storage layout), with no index or bound check; LLVM
-  emits the counted loop with unchecked element reads. A loop over `Vec<i64>` or `Vec<bool>` runs on both backends (native LLVM vectors, R-6p-12); other `Vec` loops are Rust only (P4-2 `type/for_iterable` for non-scalar binders).
+  emits the counted loop with unchecked element reads. A loop over `Vec<i64>` or `Vec<bool>` runs on both backends (native LLVM vectors, R-6p-12); other `Vec` loops are Rust only (P4-2 `type/for_iterable` for non-scalar binders), except a `Vec` of a plain struct or enum (R-6q-7), which runs on both.
   Tests: [accept](tests/spec/r6q_2_accept.pruv), [reject](tests/spec/r6q_2_reject.pruv),
   [false contract](tests/spec/r6q_2_reject_contract.pruv), [runtime](tests/runtime/p4_rt_for.pruv),
   [Vec runtime](tests/runtime/p4_rt_for_vec.pruv), [layout and sibling runtime](tests/runtime/p4_rt_for_layout.pruv),
@@ -3752,7 +3786,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `type/for_enumerate` (write `P.iter().enumerate()`, R-6q-4); inclusive ranges `a..=b`, `map`, `filter`,
   `take_while`, a second adapter (such as `.enumerate().rev()`), `zip` with anything but `Q.iter()`, and `rev` on
   anything but a half-open range, `P.iter()` or `P.iter_mut()` (R-6q-5) are `parse/for_iterable` (P15-2); non-integer range bounds, `.iter()`
-  on a value that is not a slice, fixed array or `Vec`, and `Vec` of other element types are `type/for_iterable`;
+  on a value that is not a slice, fixed array or `Vec`, and `Vec` of other element types (owned structs and enums, `String`; plain records are R-6q-7) are `type/for_iterable`;
   `break`/`continue` are R-6r. Map iteration stays R-6e-13.
   Tests: [reject](tests/spec/r6q_3_reject.pruv), [accept](tests/spec/r6q_3_accept.pruv), [adapter](tests/must_reject/p4_for_adapter.pruv),
   [inclusive](tests/must_reject/p4_for_inclusive.pruv), [Vec of String](tests/must_reject/p4_for_vec_string.pruv),
@@ -3840,6 +3874,25 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [iter / iter_mut](tests/spec/r6q_6a_tuple_iter.pruv),
   rejected: [not text](tests/spec/r6q_6a_tuple_not_text.pruv), [count](tests/must_reject/sdl7_tuple_chars_count.pruv),
   [read iter_mut](tests/spec/r6q_6a_tuple_iter_read.pruv), [zip index](tests/spec/r6q_6a_zip_index.pruv).
+- R-6q-7 **Vec of plain records (SD-LANG-9, gap 50).** `for e in P` and `for e in P.iter()` (with every R-6q-4
+  adapter) also accept `Vec<T>` with `T` a plain non-generic struct or enum: one that is `Copy` (fields and payloads
+  are integers, `bool`, `f64`, fixed arrays, tuples, `Option`/`Result` and other plain records; no `String`, `Vec`, map
+  or other owned field, R-6e-31 extended types excluded). `e` is a read-only copy of the element, as
+  `vec_get::<T>(P, k)` gives in code, and every R-6q-2 and R-6q-4 rule and fact holds with the element at the adapter's
+  position (`k`, or `len(P) - 1 - k` under `.rev()`): `e` is that element (so `e.f` is `P[k].f` and a match on `e` sees
+  the variant of `P[k]`; a record with an `f64` or array field has no whole-record `==` (`type/eq_type`), and `e.x == e.x`
+  on an `f64` field is IEEE and fails on NaN), `index(e)` is the visit count `k` (R-6q-4, also under `.rev()`), and the body holds `P` read-only (`type/recursive_borrow`). A `Vec`
+  of a generic struct stays `type/for_iterable`; a `Vec` of an owned struct or enum (such as one with a `String` field,
+  or a field-less struct) is rejected where the `Vec` type is written (`type/foreign_owned_type`) or at the loop
+  (`type/for_iterable`); read an owned struct by index with the borrowed
+  `vec_get` forms. Code: Rust emits `for &e in P.iter() {` (the hand-Rust `for e in &events` loop with a `Copy`
+  element); LLVM emits the counted loop over the native vector and reads each element by value, so both backends run
+  it (a record with an `f64` field is Rust only, as any `f64` record: LLVM `codegen/unsupported_type`). Proof story: the
+  loop is the R-6q-2 `while k < len(P)` with `e` bound to the element at the position; the element value is the one the
+  verifier already tracks for `P[k]`. Tests: [runtime](tests/runtime/r6q_7_vec_struct.pruv),
+  [element fact](tests/spec/r6q_7_vec_struct_fact.pruv), [rev position](tests/spec/r6q_7_rev_position.pruv), rejected: [rev swapped](tests/spec/r6q_7_rev_swapped.pruv), [owned element](tests/spec/r6q_7_owned_element.pruv), [false contract](tests/spec/r6q_7_false_contract.pruv),
+  [owned element (must_reject)](tests/must_reject/sdl9_for_vec_owned.pruv),
+  [no range](tests/must_reject/sdl9_for_vec_struct_bound.pruv), [write](tests/must_reject/sdl9_for_vec_struct_write.pruv).
 
 ## 6r. Loop control (P5)
 ```
@@ -5571,7 +5624,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/fixed_array_operation` | type | `==`/`!=` on fixed-length arrays, a fixed-length array used as a view `[T]` outside a call-duration lend, a literal or call as a `[T; N]` field of a constructor inside a contract (R-6t-4) |
 | `type/fixed_array_position` | type | `[T; N]` as a field of a generic struct or enum, tuple component, type argument other than the direct payload of `Option`, or nested array, or in the signature (struct fields included) of a host entry (non-generic root `pub` function, not `pred` or `impl`) or `trusted rust fn` (R-6t-4) |
 | `type/for_enumerate` | type | `for (i, x) in` over an array, view or `Vec` without an adapter; write `.iter().enumerate()` (R-6q-3, R-6q-4) |
-| `type/for_iterable` | type | a `for` range with non-integer bounds, or a `for` (or `.iter()`) over a value that is not a slice, a fixed array or a `Vec` of integer/bool elements, or `iter_mut()` over a `Vec` (R-6q-3, R-6q-4, R-6q-5) |
+| `type/for_iterable` | type | a `for` range with non-integer bounds, or a `for` (or `.iter()`) over a value that is not a slice, a fixed array, a text-keyed map in the `for (k, v) in m` form only (R-6e-13; `m.iter()` is rejected), or a `Vec` of scalars, tuples or plain non-generic struct/enum elements (R-6q-7; `Vec<Option<T>>` is rejected), or `iter_mut()` over a `Vec` (R-6q-3, R-6q-4, R-6q-5); a small-int element type fails earlier with its own code |
 | `type/foreign_borrow` | type | one value is borrowed and moved in the same call |
 | `type/foreign_contract` | type | a catalog or foreign operation used against its contract rules |
 | `type/foreign_export` | type | `main` takes or returns a collection |
@@ -5607,6 +5660,9 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/match_type` | type | a match on a value that is not Option, Result or an enum (or an array place with slice arms); slice arms on a target that is not an array place, or mixed with other arms (R-6u-4); literal arms of a value `match` on a narrow-integer scrutinee that is not a place (R-6u-8); slice arms or a top tuple arm of a value `match` on a scrutinee that is not a place (R-6w-5); a constructor of another type in a payload pattern (R-6u-6); a value `match` that starts with a guard on a scrutinee that is not a place (R-6u-11) |
 | `type/method_name_clash` | type | an impl function named like a variant of its enum (R-6x-1) |
 | `type/method_receiver` | type | a method call whose receiver has no known static type, or an `inout self` method on a receiver that is not a place (R-6x-3) |
+| `type/lemma_argument` | type | an argument of a `lemma fn` call that is not a place, integer or bool literal, operator or `len(..)` (R-6o-7) |
+| `type/lemma_call` | type | a `lemma fn` called outside a whole expression statement (contract, `assert`, `par`, value) or passed as a callback to a `fn`-typed parameter (a closure-typed parameter gives `type/closure_position` first), or a lemma body calling a non-lemma function (R-6o-7) |
+| `type/lemma_signature` | type | a `lemma fn` that does not return `()`, has effects, `inout`/`take` parameters, type parameters or a cost clause, or is `main` or a host entry (R-6o-7) |
 | `type/missing_return` | type | a function may reach its end without returning |
 | `type/name_collision` | type | one name is both a type and a function |
 | `type/net_unconsumed` | type | a temporary `Socket` or `Listener` is never consumed |

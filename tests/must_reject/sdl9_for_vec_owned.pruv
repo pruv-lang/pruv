@@ -1,0 +1,6 @@
+// SD-LANG-9 (R-6q-7): a Vec loop over an owned struct element stays rejected
+struct Turn { name: String, n: i64 }
+fn f(v: Vec<Turn>) -> i64 {
+  for t in v.iter() { }
+  return 0;
+}

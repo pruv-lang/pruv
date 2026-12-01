@@ -1,0 +1,16 @@
+// spec: R-6o-7 accept
+// a recursive lemma with decreases is an induction proof; calls inside a loop body
+lemma fn tri(n: i64) -> ()
+  requires 0 <= n && n <= 1000
+  ensures 2 * sum(i in 0..n: i) == n * (n - 1)
+  decreases n
+{
+  if n > 0 { tri(n - 1); }
+}
+fn f(n: i64) -> i64 requires 0 <= n && n <= 1000 ensures 2 * result == n * (n - 1) {
+  let mut s: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n invariant 0 <= k && k <= n && s == sum(i in 0..k: i) decreases n - k { tri(k); s = s + k; k = k + 1; }
+  tri(n);
+  return s;
+}

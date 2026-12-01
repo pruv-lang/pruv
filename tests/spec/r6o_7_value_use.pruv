@@ -1,0 +1,4 @@
+// spec: R-6o-7 reject
+// a lemma is not a contract value
+lemma fn a(x: i64) -> () { }
+fn f(x: i64) -> i64 { assert a(x); return 0; }

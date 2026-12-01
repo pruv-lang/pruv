@@ -1,0 +1,41 @@
+// R-6q-7: `for e in v` and `for e in v.iter()` over a Vec of a plain struct and of a plain enum
+struct Ev { tag: i64, at: i64 }
+enum Slot { Empty, Full(x: i64) }
+
+fn count_tag(v: Vec<Ev>, t: i64) -> i64
+  ensures 0 <= result && result <= len(v)
+{
+  let mut n: i64 = 0;
+  for e in v invariant 0 <= n && n <= index(e) { if e.tag == t { n = n + 1; } }
+  return n;
+}
+
+fn last_at(v: Vec<Ev>) -> i64
+  ensures 0 <= result && result <= 100
+{
+  let mut r: i64 = 0;
+  for e in v.iter() invariant 0 <= r && r <= 100 { if 0 <= e.at && e.at <= 100 { r = e.at; } }
+  return r;
+}
+
+fn full_count(v: Vec<Slot>) -> i64
+  ensures 0 <= result && result <= len(v)
+{
+  let mut n: i64 = 0;
+  for s in v invariant 0 <= n && n <= index(s) {
+    match s { Slot::Full(x) => { n = n + 1; } Slot::Empty => { } }
+  }
+  return n;
+}
+
+fn run(k: i64) -> i64 ! alloc
+  requires 0 <= k && k <= 10
+{
+  let mut v: Vec<Ev> = vec_new::<Ev>();
+  let mut w: Vec<Slot> = vec_new::<Slot>();
+  for i in 0..k invariant len(v) == i && len(w) == i {
+    v = vec_push::<Ev>(move v, Ev { tag: i % 2, at: i });
+    if i % 3 == 0 { w = vec_push::<Slot>(move w, Slot::Full(i)); } else { w = vec_push::<Slot>(move w, Slot::Empty); }
+  }
+  return count_tag(v, 1) * 100 + last_at(v) * 10 + full_count(w);
+}

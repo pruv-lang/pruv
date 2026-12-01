@@ -1,0 +1,5 @@
+// spec: R-6o-7 reject
+// a removed call must not drop a function call in its arguments
+lemma fn a(x: i64) -> () { }
+fn g(x: i64) -> i64 { return x; }
+fn f(x: i64) -> i64 { a(g(x)); return 0; }

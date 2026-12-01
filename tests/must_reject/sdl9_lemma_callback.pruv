@@ -1,0 +1,4 @@
+// SD-LANG-9 (R-6o-7): a lemma has no code after verification, so it cannot be passed as a callback
+trusted rust fn visit(f: FnMut(i64) -> ()) -> () ensures true = "::std::mem::drop";
+lemma fn ghost(x: i64) -> () { }
+fn run() -> () { visit(ghost); }

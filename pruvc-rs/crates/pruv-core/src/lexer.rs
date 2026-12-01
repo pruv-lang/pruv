@@ -190,7 +190,7 @@ fn g4_token(word: &str, src: &[char], end: usize, toks: &[Tok], depth: usize) ->
     if word == "extern" {
         return w == "fn";
     }
-    matches!(w.as_str(), "fn" | "struct" | "enum" | "mod" | "pub" | "const" | "trusted" | "rust" | "opaque" | "pred" | "extern" | "type" | "impl" | "trait")
+    matches!(w.as_str(), "fn" | "struct" | "enum" | "mod" | "pub" | "const" | "trusted" | "rust" | "opaque" | "pred" | "lemma" | "extern" | "type" | "impl" | "trait")
 }
 
 /// The operator token starting at pos (regex order: 3 characters, 2 characters, 1 character).

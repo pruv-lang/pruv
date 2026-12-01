@@ -73,6 +73,7 @@ fn err(l: i64, c: i64, code: &str, msg: &str) -> PruvError {
             "callback_contract" => "remove the callback precondition",
             "missing_effect" => "declare the callback effects on the callee",
             "foreign_signature" => "use a supported trusted parameter type",
+            "lemma_call" => "pass a closure that calls the lemma as a statement, or call it before the call",
             _ =>
                 "use a closure only as a direct argument of a statement-level call",
         })
@@ -118,6 +119,7 @@ fn generated(base: &Function, name: String, params: Vec<Param>, ret: String,
         x_auto: None,
         opaque: false,
         pred: false,
+        lemma: false,
         attribute: None,
     }
 }
@@ -397,6 +399,11 @@ impl Lower<'_> {
                     let f = self.defs.get(&v.name).ok_or_else(kind)?;
                     if f.foreign.is_some() || !f.tparams.is_empty() {
                         return Err(kind())
+                    }
+                    // R-6o-7: a lemma has no code after verification, so it is never a callback value
+                    if f.lemma {
+                        return Err(err(l, c, "lemma_call",
+                                    "a lemma is not a value; call it as a statement"))
                     }
                     if f.requires.iter().any(|e|
                                     !matches!(e,Expr::BoolLit(b) if b.value)) ||

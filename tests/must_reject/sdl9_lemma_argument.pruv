@@ -1,0 +1,4 @@
+// SD-LANG-9 (R-6o-7): the call is removed, so its arguments must not run code
+lemma fn a(x: i64) -> () { }
+fn g(x: i64) -> i64 { return x; }
+fn f(x: i64) -> i64 { a(g(x)); return 0; }
