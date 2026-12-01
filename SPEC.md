@@ -3251,10 +3251,11 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   call what any contract may; a call of a lemma is a whole expression statement `name(..);` (in a contract, an
   `assert`, a `par` block or a value position it is `type/lemma_call`, unless the value position already breaks a
   general rule such as `type/unit_let` or `type/return_type`), and a lemma is never a callback value
-  (`type/lemma_call`); its arguments are places, integer and bool literals, operators and `len(..)` only
+  (`type/lemma_call`; `type/closure_position` where the parameter has a closure type such as `FnMut`); its arguments are places, integer and bool literals, operators and `len(..)` only
   (`type/lemma_argument`), so dropping them drops no call, and the verifier proves each of them free of faults
   (`verify/index_oob`, `verify/div`, `verify/overflow`). Under `--no-verify` nothing is proved, so lemmas are not
-  removed: each call stays an ordinary call whose `requires` and arguments are checked at run time. Every lemma
+  removed: each call stays an ordinary call whose `requires` and arguments are checked at run time, and a lemma the
+  verifier would reject (such as a `while` whose `decreases` does not decrease) runs as written. In a verified run every lemma
   terminates: a `while` carries its mandatory `decreases`, a `for` has its generated measure, and a recursive lemma
   needs a `decreases` clause (`type/recursive_decreases`), which makes a
   recursive lemma an induction proof. `lemma` stays an ordinary name elsewhere. Proof story: the call is the usual
@@ -3879,8 +3880,8 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   or other owned field, R-6e-31 extended types excluded). `e` is a read-only copy of the element, as
   `vec_get::<T>(P, k)` gives in code, and every R-6q-2 and R-6q-4 rule and fact holds with the element at the adapter's
   position (`k`, or `len(P) - 1 - k` under `.rev()`): `e` is that element (so `e.f` is `P[k].f` and a match on `e` sees
-  the variant of `P[k]`; with an `f64` field the source `==` is IEEE and fails on NaN, and a record with an array field
-  has no source `==`), `index(e)` is the position, and the body holds `P` read-only (`type/recursive_borrow`). A `Vec`
+  the variant of `P[k]`; a record with an `f64` or array field has no whole-record `==` (`type/eq_type`), and `e.x == e.x`
+  on an `f64` field is IEEE and fails on NaN), `index(e)` is the visit count `k` (R-6q-4, also under `.rev()`), and the body holds `P` read-only (`type/recursive_borrow`). A `Vec`
   of a generic struct stays `type/for_iterable`; a `Vec` of an owned struct or enum (such as one with a `String` field,
   or a field-less struct) is rejected where the `Vec` type is written (`type/foreign_owned_type`) or at the loop
   (`type/for_iterable`); read an owned struct by index with the borrowed
@@ -5623,7 +5624,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/fixed_array_operation` | type | `==`/`!=` on fixed-length arrays, a fixed-length array used as a view `[T]` outside a call-duration lend, a literal or call as a `[T; N]` field of a constructor inside a contract (R-6t-4) |
 | `type/fixed_array_position` | type | `[T; N]` as a field of a generic struct or enum, tuple component, type argument other than the direct payload of `Option`, or nested array, or in the signature (struct fields included) of a host entry (non-generic root `pub` function, not `pred` or `impl`) or `trusted rust fn` (R-6t-4) |
 | `type/for_enumerate` | type | `for (i, x) in` over an array, view or `Vec` without an adapter; write `.iter().enumerate()` (R-6q-3, R-6q-4) |
-| `type/for_iterable` | type | a `for` range with non-integer bounds, or a `for` (or `.iter()`) over a value that is not a slice, a fixed array, a text-keyed map (R-6e-13) or a `Vec` of `Copy` elements (scalars, tuples, plain non-generic struct/enum, R-6q-7), or `iter_mut()` over a `Vec` (R-6q-3, R-6q-4, R-6q-5); a small-int element type fails earlier with its own code |
+| `type/for_iterable` | type | a `for` range with non-integer bounds, or a `for` (or `.iter()`) over a value that is not a slice, a fixed array, a text-keyed map in the `for (k, v) in m` form only (R-6e-13; `m.iter()` is rejected), or a `Vec` of scalars, tuples or plain non-generic struct/enum elements (R-6q-7; `Vec<Option<T>>` is rejected), or `iter_mut()` over a `Vec` (R-6q-3, R-6q-4, R-6q-5); a small-int element type fails earlier with its own code |
 | `type/foreign_borrow` | type | one value is borrowed and moved in the same call |
 | `type/foreign_contract` | type | a catalog or foreign operation used against its contract rules |
 | `type/foreign_export` | type | `main` takes or returns a collection |
@@ -5660,7 +5661,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/method_name_clash` | type | an impl function named like a variant of its enum (R-6x-1) |
 | `type/method_receiver` | type | a method call whose receiver has no known static type, or an `inout self` method on a receiver that is not a place (R-6x-3) |
 | `type/lemma_argument` | type | an argument of a `lemma fn` call that is not a place, integer or bool literal, operator or `len(..)` (R-6o-7) |
-| `type/lemma_call` | type | a `lemma fn` called outside a whole expression statement (contract, `assert`, `par`, value) or passed as a callback, or a lemma body calling a non-lemma function (R-6o-7) |
+| `type/lemma_call` | type | a `lemma fn` called outside a whole expression statement (contract, `assert`, `par`, value) or passed as a callback to a `fn`-typed parameter (a closure-typed parameter gives `type/closure_position` first), or a lemma body calling a non-lemma function (R-6o-7) |
 | `type/lemma_signature` | type | a `lemma fn` that does not return `()`, has effects, `inout`/`take` parameters, type parameters or a cost clause, or is `main` or a host entry (R-6o-7) |
 | `type/missing_return` | type | a function may reach its end without returning |
 | `type/name_collision` | type | one name is both a type and a function |
