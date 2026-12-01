@@ -1998,6 +1998,10 @@ must_reject|must_reject/s5_v_nested_multiplier.pruv	2 cases: exit 2	llvm=3a8aae0
 must_reject|must_reject/s5_v_off_by_one.pruv	2 cases: exit 2	llvm=1a59d9931815	rust=1a59d9931815
 must_reject|must_reject/s5_v_par_sum.pruv	2 cases: exit 2	llvm=0398535e492c	rust=0398535e492c
 must_reject|must_reject/s5_v_recursive.pruv	2 cases: exit 2	llvm=8f593edb5b98	rust=8f593edb5b98
+must_reject|must_reject/sdl10_reveal_block_after.pruv	2 cases: exit 2	llvm=163f0f572dc1	rust=163f0f572dc1
+must_reject|must_reject/sdl10_reveal_block_let.pruv	2 cases: exit 2	llvm=3eb322b9b31d	rust=3eb322b9b31d
+must_reject|must_reject/sdl10_reveal_block_target.pruv	2 cases: exit 2	llvm=2e295118e6c4	rust=2e295118e6c4
+must_reject|must_reject/sdl10_reveal_list_no_block.pruv	2 cases: exit 2	llvm=8a751d436b7b	rust=8a751d436b7b
 must_reject|must_reject/sdl4_loop_decreases.pruv	2 cases: exit 2	llvm=450c5d3f5c6f	rust=450c5d3f5c6f
 must_reject|must_reject/sdl4_loop_labeled_exit.pruv	2 cases: exit 2	llvm=49b6759f1691	rust=49b6759f1691
 must_reject|must_reject/sdl5_loop_entry.pruv	2 cases: exit 2	llvm=93dd7a111ee4	rust=93dd7a111ee4
@@ -2044,9 +2048,9 @@ must_reject|must_reject/sdl9_lemma_callback.pruv	2 cases: exit 2	llvm=a73fde0c2b
 must_reject|must_reject/sdl9_lemma_contract.pruv	2 cases: exit 2	llvm=5342f57203b3	rust=5342f57203b3
 must_reject|must_reject/sdl9_lemma_effect.pruv	2 cases: exit 2	llvm=da826aefe4a0	rust=da826aefe4a0
 must_reject|must_reject/sdl9_lemma_false.pruv	2 cases: exit 2	llvm=0685ecc7c80d	rust=0685ecc7c80d
-must_reject|must_reject/sdl9_lemma_host.pruv	2 cases: exit 2	llvm=d2bfd4871a39	rust=d2bfd4871a39
+must_reject|must_reject/sdl9_lemma_host.pruv	2 cases: exit 2	llvm=a6be7a422f81	rust=a6be7a422f81
 must_reject|must_reject/sdl9_lemma_inout.pruv	2 cases: exit 2	llvm=e6d1ea7f63d6	rust=e6d1ea7f63d6
-must_reject|must_reject/sdl9_lemma_main.pruv	2 cases: exit 2	llvm=544bd93942fe	rust=544bd93942fe
+must_reject|must_reject/sdl9_lemma_main.pruv	2 cases: exit 2	llvm=a5e29fa5ea32	rust=a5e29fa5ea32
 must_reject|must_reject/sdl9_lemma_par.pruv	2 cases: exit 2	llvm=73329e93ab8e	rust=73329e93ab8e
 must_reject|must_reject/sdl9_lemma_recursive.pruv	2 cases: exit 2	llvm=a78a214d7402	rust=a78a214d7402
 must_reject|must_reject/sdl9_lemma_requires.pruv	2 cases: exit 2	llvm=4e67a657e139	rust=4e67a657e139
@@ -3538,6 +3542,7 @@ runtime|runtime/r6e_31f_more_elems [default]	2 cases: exit 2	llvm=f9ee1fe8b6c3	r
 runtime|runtime/r6o_7_lemma [--no-verify]	2 cases: exit 2	llvm=9d565513491c	rust=36b8d262275f
 runtime|runtime/r6o_7_lemma [default]	2 cases: exit 2	llvm=811caad804e5	rust=f61df348c156
 runtime|runtime/r6o_7_lemma_nv [--no-verify]	2 cases: exit 2	llvm=b00428e81fb7	rust=c3c5222954e7
+runtime|runtime/r6o_8_reveal_block [default]	2 cases: exit 2	llvm=76ee124cd7b4	rust=63069ac31e95
 runtime|runtime/r6p19_p12i_across_view [--foreign-checks all]	2 cases: exit 2	llvm=cddcb0e9e5bc	rust=cddcb0e9e5bc
 runtime|runtime/r6p19_p12i_across_view [default]	2 cases: exit 2	llvm=cddcb0e9e5bc	rust=cddcb0e9e5bc
 runtime|runtime/r6p19_p12i_empty [--foreign-checks all]	2 cases: exit 2	llvm=d91c10c68f4b	rust=d91c10c68f4b

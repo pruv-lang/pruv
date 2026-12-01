@@ -3271,6 +3271,22 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   [body call](tests/must_reject/sdl9_lemma_body_call.pruv), [argument](tests/must_reject/sdl9_lemma_argument.pruv),
   [false ensures](tests/must_reject/sdl9_lemma_false.pruv), [recursion](tests/must_reject/sdl9_lemma_recursive.pruv),
   [requires](tests/must_reject/sdl9_lemma_requires.pruv).
+- R-6o-8 **block-scoped reveal (SD-LANG-10, gap 52).** `reveal F, G in { .. }` reveals each named opaque function
+  (R-6o-3; a name that is not an opaque function is `type/reveal_target`) only up to the block's closing `}`: inside
+  the block applications of `F` equal its body as after `reveal F;`, and at the block's end, on every path that
+  reaches it, the verifier drops the equations (and the facts their evaluation added) of the functions the block
+  revealed, so later obligations see `F` as a symbol again. Facts proved inside the block (an `assert`, a call's
+  `ensures`, an assignment) stay. A function already revealed when the block starts stays revealed after it; in nested
+  blocks only the block that revealed a function hides it. A path that leaves the block by `return`, `?`, `break` or
+  `continue` keeps the equations on that path (they are true equations, R-6o-4, so keeping them is sound). The block
+  is proof-only: Rust and LLVM emit its statements in place with no block of their own, so a `let` (or `let .. else`)
+  directly in it is `parse/syntax` (the binding would outlive the block); statements nested in an `if`, `match` or
+  loop inside it are ordinary. `reveal F, G;` without `in { }` is `parse/syntax` (one name per plain `reveal`).
+  Proof story: dropping hypotheses only weakens a path, and each fact kept was proved while the equations held.
+  Tests: [accept](tests/spec/r6o_8_reveal_block.pruv), [runtime, both backends, no code](tests/runtime/r6o_8_reveal_block.pruv),
+  rejected: [scope end](tests/spec/r6o_8_scope_end.pruv), [scope end on an `if` path](tests/must_reject/sdl10_reveal_block_after.pruv),
+  [let in the block](tests/must_reject/sdl10_reveal_block_let.pruv), [target](tests/must_reject/sdl10_reveal_block_target.pruv),
+  [several names without a block](tests/must_reject/sdl10_reveal_list_no_block.pruv).
 
 ## 6p. Scalar integer widths (P1, P3)
 ```
@@ -5662,7 +5678,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/method_receiver` | type | a method call whose receiver has no known static type, or an `inout self` method on a receiver that is not a place (R-6x-3) |
 | `type/lemma_argument` | type | an argument of a `lemma fn` call that is not a place, integer or bool literal, operator or `len(..)` (R-6o-7) |
 | `type/lemma_call` | type | a `lemma fn` called outside a whole expression statement (contract, `assert`, `par`, value) or passed as a callback to a `fn`-typed parameter (a closure-typed parameter gives `type/closure_position` first), or a lemma body calling a non-lemma function (R-6o-7) |
-| `type/lemma_signature` | type | a `lemma fn` that does not return `()`, has effects, `inout`/`take` parameters, type parameters or a cost clause, or is `main` or a host entry (R-6o-7) |
+| `type/lemma_signature` | type | a `lemma fn` that does not return `()`, has effects, `inout`/`take` parameters, type parameters or a cost clause, or is `main` or a host entry (R-6o-7; the fix text then suggests a new lemma name) |
 | `type/missing_return` | type | a function may reach its end without returning |
 | `type/name_collision` | type | one name is both a type and a function |
 | `type/net_unconsumed` | type | a temporary `Socket` or `Listener` is never consumed |
@@ -5702,7 +5718,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/try_error_type` | type | a `?` whose error type differs from the function's error type (section 6c) |
 | `type/result_scope` | type | `result` used outside `ensures` where it is not a declared name (R-1-1) |
 | `type/return_type` | type | a `return` that does not match the result type |
-| `type/reveal_target` | type | `reveal` of something that is not an opaque function (R-6o-3) |
+| `type/reveal_target` | type | `reveal` of something that is not an opaque function (R-6o-3, also a name of a `reveal .. in { }` block, R-6o-8) |
 | `type/shadow` | type | a name that is already defined is bound again |
 | `type/size_type` | type | `size` of a value that is not a non-generic struct or enum |
 | `type/sort_elem` | type | `sorted`, `arr_binary_search` or `arr_sort` on an array whose elements are not `i64`, `u8` or `u16` (R-6z2-1, R-6z2-2, R-6z2-3) |

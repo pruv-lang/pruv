@@ -3584,7 +3584,7 @@ impl Parser<'_> {
             self.bump();
             let v = self.expr()?;
             self.expect(";")?;
-            return Ok(Stmt::Assert(Assert { line: l, col: c, cond: v, origin_code: None, origin_what: None, reveal: None }));
+            return Ok(Stmt::Assert(Assert { line: l, col: c, cond: v, origin_code: None, origin_what: None, reveal: None, reveal_scope: None }));
         }
         if self.peek(0).kind == Kind::Id
             && self.peek(0).val == "reveal"
@@ -3592,22 +3592,56 @@ impl Parser<'_> {
         {
             // P13o: `reveal F;` is a proof-only statement (an assert of true that carries the revealed function)
             self.bump();
-            let nt = self.peek(0).clone();
-            let name = if self.at("crate", 0) {
-                let (_, segs) = self.crate_path(false)?;
-                format!("crate::{}", segs.join("::"))
-            } else {
-                self.ident()?.val
-            };
-            self.expect(";")?;
-            return Ok(Stmt::Assert(Assert {
-                line: l,
-                col: c,
-                cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
-                origin_code: None,
-                origin_what: None,
-                reveal: Some((name, nt.line, nt.col)),
-            }));
+            let mut names = Vec::new();
+            loop {
+                let nt = self.peek(0).clone();
+                let name = if self.at("crate", 0) {
+                    let (_, segs) = self.crate_path(false)?;
+                    format!("crate::{}", segs.join("::"))
+                } else {
+                    self.ident()?.val
+                };
+                names.push((name, nt.line, nt.col));
+                if !self.at(",", 0) {
+                    break;
+                }
+                self.bump();
+            }
+            let truth = Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None });
+            if !self.at("in", 0) {
+                if names.len() > 1 {
+                    return Err(self.err("a reveal statement names one function; several names need a block",
+                        "write `reveal F; reveal G;` or `reveal F, G in { .. }`", None));
+                }
+                self.expect(";")?;
+                return Ok(Stmt::Assert(Assert { line: l, col: c, cond: truth, origin_code: None, origin_what: None,
+                    reveal: names.pop(), reveal_scope: None }));
+            }
+            // R-6o-8: `reveal F, G in { .. }` holds the equations only inside the block. It lowers to the scoped
+            // reveals, the block's statements and an end marker; the block has no code of its own, so a `let`
+            // directly in it (whose scope would end at the block) is rejected.
+            self.bump();
+            let body = self.block()?;
+            for st in &body {
+                if matches!(st, Stmt::Let(_)) || matches!(st, Stmt::Match(m) if m.form == MatchForm::LetElse) {
+                    let (sl, sc) = st.position();
+                    let t = Tok { line: sl, col: sc, ..self.peek(0).clone() };
+                    return Err(self.err("a `let` cannot stand directly in a `reveal .. in { }` block: the block emits no code, so the binding would outlive it",
+                        "declare the binding before the block, or put the statements that need it in an inner `if` / loop", Some(&t)));
+                }
+            }
+            let scope = Some((l, c));
+            let mut out: Vec<Stmt> = names.into_iter().map(|n| Stmt::Assert(Assert { line: l, col: c, cond: truth.clone(),
+                origin_code: None, origin_what: None, reveal: Some(n), reveal_scope: scope })).collect();
+            out.extend(body);
+            let (el, ec) = (self.peek(0).line, self.peek(0).col);
+            out.push(Stmt::Assert(Assert { line: el, col: ec, cond: Expr::BoolLit(BoolLit { line: el, col: ec, value: true, ty: None }),
+                origin_code: None, origin_what: None, reveal: None, reveal_scope: scope }));
+            let first = out.remove(0);
+            let mut rest = out;
+            rest.append(&mut self.pending);
+            self.pending = rest;
+            return Ok(first);
         }
         if self.at("match", 0) {
             self.bump();

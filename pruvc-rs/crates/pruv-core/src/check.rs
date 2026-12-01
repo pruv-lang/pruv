@@ -4049,8 +4049,15 @@ impl Checker {
                 None
             };
             if let Some(why) = bad {
-                return Err(terr(f.line, f.col, "lemma_signature", format!("lemma {} must {}", f.name, why),
-                    format!("write `lemma fn {}(..) -> () requires .. ensures .. {{ .. }}`", f.name.rsplit("::").next().unwrap_or(&f.name))));
+                let short = f.name.rsplit("::").next().unwrap_or(&f.name);
+                // SD-LANG-10: a lemma cannot be the entry point or a host entry, so the hint names a new lemma
+                // instead of repeating the entry's name
+                let fix = if host || f.name == "main" {
+                    format!("rename the lemma (for example `lemma fn {}_lemma(..) -> ()`) and keep `{}` an ordinary fn that calls it", short, short)
+                } else {
+                    format!("write `lemma fn {}(..) -> () requires .. ensures .. {{ .. }}`", short)
+                };
+                return Err(terr(f.line, f.col, "lemma_signature", format!("lemma {} must {}", f.name, why), fix));
             }
         }
         self.used_effects = BTreeSet::new();

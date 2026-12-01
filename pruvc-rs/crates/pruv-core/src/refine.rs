@@ -423,7 +423,7 @@ fn parts(r: &Refinement, name: &str, kname: &str) -> Vec<(&'static str, Expr)> {
 }
 
 fn synth_assert(r: &Refinement, expr: Expr, code: &str, what: String) -> Stmt {
-    Stmt::Assert(Assert { line: r.line, col: r.col, cond: expr, origin_code: Some(code.to_string()), origin_what: Some(what), reveal: None })
+    Stmt::Assert(Assert { line: r.line, col: r.col, cond: expr, origin_code: Some(code.to_string()), origin_what: Some(what), reveal: None, reveal_scope: None })
 }
 
 /// A scope that preserves declaration order (Python dict). Re-inserting the same name keeps its position and only replaces the value.
@@ -541,6 +541,7 @@ impl Expander {
                                         origin_code: Some("refinement_assign".to_string()),
                                         origin_what: Some(what),
                                         reveal: None,
+                                    reveal_scope: None,
                                     }];
                                 }
                             }
@@ -568,6 +569,7 @@ impl Expander {
                                     origin_code: Some("refinement_assign".to_string()),
                                     origin_what: Some(what),
                                     reveal: None,
+                                    reveal_scope: None,
                                 });
                             }
                             ia.post_refine = posts;

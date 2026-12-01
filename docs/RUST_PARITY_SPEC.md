@@ -1497,3 +1497,11 @@ and the `contract_domain` fix text name the current rules.
 | gap 37 `[[u16]]` | `parse/syntax` | design note as 19.15: rows are owned `[u16]` buffers (R-6e-31d), `len(a[i])` facts per row need a forall over rows; Rust `Vec<Vec<u16>>`, LLVM a buffer of `{ptr, len}` rows |
 | gap 40 closures | `parse/syntax` | design note as 19.15: non-capturing closures passed to a known higher-order builtin, lowered to a named local function whose contract is the closure's `ensures`; capturing closures wait for an ownership rule for captured places |
 | 19.7 leftovers | open | builtin args in contracts (expected-type rule), SD-LANG-3 audit OPTIONAL items; `f64_to_bits` in a contract |
+
+### 19.20 SD-LANG-10 (2026-12-01)
+
+| item | rule | rejects | proof story | LLVM |
+|---|---|---|---|---|
+| gap 52: block-scoped reveal (pkgs parse `container` merged loop, grok / opencode roots `verify_unknown` after 58.7 s) | R-6o-8: `reveal F, G in { .. }` reveals each opaque function up to the block's `}`; at the end, on every path, the equations the block added (and the facts their evaluation pushed) leave the path condition and the functions are opaque again; facts proved inside stay; a function revealed before the block stays revealed; no code (the block's statements are emitted in place) | `type/reveal_target` (a name that is not opaque), `parse/syntax` (a `let` directly in the block; `reveal F, G;` without a block), proofs after the block that need the body fail with the obligation's code (`verify/assert`, `verify/index_oob`, ..) | dropping hypotheses only weakens a path; each kept fact was proved while the true equations held (R-6o-4) | no code (proof-only); runtime test on both backends |
+| `lemma fn main` hint (SD-LANG-9 audit OPTIONAL) | the `type/lemma_signature` fix text for `main` / a host entry suggests a new lemma name (`main_lemma`) and keeping the entry an ordinary fn | unchanged code | none | none |
+
