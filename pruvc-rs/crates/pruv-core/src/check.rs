@@ -10438,7 +10438,9 @@ impl Checker {
             if let Some(Expr::Call(x)) = e.args.first() {
                 // R-6e-23b: a value branch (its arms may be literals or views) or a call whose result borrows an
                 // argument is not an owned str
-                if x.name.starts_with('@') || self.funcs.get(&x.name).is_some_and(|f| f.holds_args) {
+                if ValueIf::matches(x) || ValueMatch::matches(x) || PlaceIf::matches(x)
+                    || self.funcs.get(&x.name).is_some_and(|f| f.holds_args)
+                {
                     return Err(terr(x.line, x.col, "foreign_move", "str_into_string needs an owned str",
                         "copy it with string_from (needs `! alloc`)"));
                 }
