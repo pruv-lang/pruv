@@ -2684,6 +2684,7 @@ runtime|tests/runtime/r6e_31f_more_elems.pruv	1 case: obl=33 1	default=65df9a742
 runtime|tests/runtime/r6e_31g_option_struct.pruv	1 case: obl=20 1	default=940eb3ec178f
 runtime|tests/runtime/r6g4_6a_fixed_src.pruv	1 case: obl=31 1	default=bfe8200f6ef0
 runtime|tests/runtime/r6g8_2d_boundary_string.pruv	1 case: obl=2 1	default=48d05464433a
+runtime|tests/runtime/r6g8_2d_boundary_take.pruv	1 case: obl=2 1	default=5223800caadb
 runtime|tests/runtime/r6g8_2d_string_truncate.pruv	1 case: obl=20 1	default=241623c4db43
 runtime|tests/runtime/r6g8_2d_string_truncate_nv.pruv	1 case: obl=20 1	default=8a75a68bd296
 runtime|tests/runtime/r6g9_21_ref_struct.pruv	1 case: obl=80 1	default=9729ca90b6cd

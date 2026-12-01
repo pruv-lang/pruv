@@ -2508,7 +2508,8 @@ borrowed value is live.
   [inside a char](tests/spec/r6g8_2d_truncate_boundary.pruv), [past the end](tests/spec/r6g8_2d_truncate_range.pruv),
   [runtime](tests/runtime/r6g8_2d_string_truncate.pruv), [runtime `--no-verify`](tests/runtime/r6g8_2d_string_truncate_nv.pruv),
   [missing move, must_reject](tests/must_reject/sdl16_truncate_no_move.pruv). `is_char_boundary(s, i)` of a `String` in
-  code reads `s.as_str()` in Rust ([runtime](tests/runtime/r6g8_2d_boundary_string.pruv)).
+  code reads `s.as_str()` in Rust ([runtime](tests/runtime/r6g8_2d_boundary_string.pruv)), and the runtime check of a
+  contract borrows it (`take s: String`, [runtime](tests/runtime/r6g8_2d_boundary_take.pruv)).
 - R-6g8-3 **Static text locals.** An immutable `let x: str = "lit";` whose every read is a borrow (a `str`
   parameter of a catalog or user call, `len(x)`, `x[i]`, or the source of `subview` / `substr`) and whose name is
   bound once in the function is emitted by the Rust backend as `let x: &'static str = "lit";`, as hand Rust

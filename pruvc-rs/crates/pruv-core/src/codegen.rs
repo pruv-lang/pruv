@@ -3658,7 +3658,8 @@ impl<'a> Gen<'a> {
                     // G2 B2
                     let s0 = self.carr(arg(a, 0)?)?;
                     let i0 = self.c(arg(a, 1)?)?;
-                    return Ok(format!("pruv_cboundary({}, {})", s0, i0));
+                    // `&` lets an owned `String` (a take parameter) and a `&str` both reach `&str`
+                    return Ok(format!("pruv_cboundary(&({}), {})", s0, i0));
                 }
                 if matches!(n, "load_be" | "load_le") {
                     if n == "load_le" {
