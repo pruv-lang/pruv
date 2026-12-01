@@ -83,12 +83,12 @@ fn rpc_line(raw: [u8], inout acc: [i64], inout c: crate::rpc::Cap, inout buf: [u
     acc[8] = fold_bytes(acc[8], nh);
   } else if k == 2 {
     acc[4] = bump(acc[4], 1);
-    if c.err == 6 {
+    if c.err_obj {
       crate::rpc::detail(t, c, inout out);
       acc[9] = bump(acc[9], len(out));
       acc[10] = fold_bytes(acc[10], out);
-      if c.c_k != -1 && 0 <= c.c_s && c.c_s <= c.c_e && c.c_e <= len(t) {
-        crate::rpc::compact(t, c.c_s, c.c_e, inout out, inout buf);
+      if c.code.kind != 0 && c.code.s <= c.code.e && c.code.e <= usize(len(t)) {
+        crate::rpc::compact(t, i64(c.code.s), i64(c.code.e), inout out, inout buf);
         acc[11] = bump(acc[11], len(out));
         acc[12] = fold_bytes(acc[12], out);
       }
