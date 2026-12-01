@@ -1,0 +1,2 @@
+// SD-LANG-8 (R-6e-31f): Result<[f64], E> stays rejected
+fn f(o: Result<[f64], i64>) -> i64 { return 0; }

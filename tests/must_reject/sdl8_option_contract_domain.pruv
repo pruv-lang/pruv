@@ -1,0 +1,2 @@
+// SD-LANG-8 (R-6e-31f): a contract index into the payload needs a proved length
+fn f(o: Option<Vec<f64>>) -> i64 requires is_some(o) && some_val(o)[0] > 1.0 { return 1; }

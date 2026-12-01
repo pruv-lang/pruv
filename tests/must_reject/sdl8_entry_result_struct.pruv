@@ -1,0 +1,3 @@
+// SD-LANG-8 (R-6e-31a): a root entry result struct holding an owned-payload option
+pub struct S { o: Option<[f64]> }
+pub fn f() -> S { return S { o: None }; }

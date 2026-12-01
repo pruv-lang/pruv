@@ -1,0 +1,7 @@
+// spec: R-6e-31e reject
+struct Turn { plan: Option<String>, n: i64 }
+fn none_s() -> Option<String> { return None; }
+fn f(t: Turn) -> i64 {
+  let p: Option<String> = move t.plan;
+  return 0;
+}

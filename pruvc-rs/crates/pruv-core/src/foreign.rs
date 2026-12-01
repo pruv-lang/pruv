@@ -1386,7 +1386,9 @@ impl<'a> Ownership<'a> {
             Stmt::Match(m) => {
                 let scrutinee_ty = crate::llvmgen::expr_ty(&m.scrutinee).as_deref().map(GType::from_key);
                 let owned_result = scrutinee_ty.as_ref().is_some_and(GType::owns_string);
-                let owned_field = field_root(&m.scrutinee).filter(|(v, _)| owned_result
+                // a tuple component (`match t.1`) stays a borrow (R-6e-31: its payload cannot be taken out)
+                let owned_field = field_root(&m.scrutinee).filter(|(v, fs)| owned_result
+                    && !fs.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit()))
                     && matches!(st.get(&v.name), Some(V::Live))
                     && !self.bor.contains(&v.name) && !self.arm_bor.contains(&v.name));
                 if let Some((v, fields)) = owned_field {
