@@ -1360,8 +1360,9 @@ fn tree_count(t: Tree) -> i64
   argument, an enum payload (also a named payload field) and a collection element (`Vec<Option<String>>`) are `type/foreign_owned_type`,
   `Option<str>` is `type/type_argument`. Rust prints `Option<String>` / `Result<Option<String>, E>` and passes a
   read parameter as `&Option<String>`. The proof story is the LG11 one: the verifier models the value as an
-  Option / Result of a `String` value, and the ownership pass (not the verifier) rules out a use after a move. The
-  LLVM backend has no layout for it yet: `codegen/unsupported_type` "... R-6e-29" (llvm_pending).
+  Option / Result of a `String` value, and the ownership pass (not the verifier) rules out a use after a move. LLVM
+  (SD-LANG-10): the option is its tag followed by the inline `String` owner; clone, drop, the constructor move, contracts
+  over `some_val` and the owned `match` / `if let` run, so the R-6e-29 runtime samples run on both backends.
   Tests: [enum payload](tests/spec/r6e_29_enum_payload.pruv), [Result field](tests/spec/r6e_29_result_field.pruv), [not Copy](tests/spec/r6e_29_record_not_copy.pruv), [runtime](tests/runtime/r6e_29_string_value.pruv), [accept](tests/spec/r6e_29_owned_value.pruv),
   [rejects](tests/spec/r6e_29_reuse_after_match.pruv), [ctor move](tests/spec/r6e_29_ctor_moves.pruv),
   [read param](tests/spec/r6e_29_read_param_match.pruv), [Vec element](tests/spec/r6e_29_vec_elem.pruv),
@@ -1439,12 +1440,14 @@ fn tree_count(t: Tree) -> i64
   (`type/foreign_borrow`). A contract over such an option is R-6e-31a. Every other position stays rejected: `Option<Option<[i64]>>`, `Result<[i64], E>`, `Result<Option<[i64]>, E>`
   and a generic declaration argument are `type/type_argument` (`W<Option<Vec<i64>>>` is `type/foreign_owned_type`); a field of a generic declaration is `type/field_type`; an enum payload and a collection element are
   `type/foreign_owned_type`. `Option<[u16]>` is R-6e-31d, and an
-  `Option` of a struct that holds an array, `Vec` or `String` (`Option<Plan>`) is still `type/type_argument` (SD-LANG-9).
+  `Option` of a plain collection struct (`Option<Plan>`) is R-6e-31g; of a struct with a view field it stays `type/type_argument`.
   `[f64]`, `Vec<f64>` and `Vec<String>` payloads are R-6e-31f.
   Rust prints `Option<Vec<i64>>` for both payloads (a Pruv `[i64]` is a Rust `Vec<i64>`). Proof story: the verifier
   models the payload as the same buffer value (length and element array) as an array or `Vec` local, so `len(t)` and
   `t[i]` of the `Some(t)` binder carry the facts of the value that was moved in; the ownership pass rules out a use after
-  a move. LLVM: `codegen/unsupported_type` "... R-6e-29, R-6e-31" (llvm_pending).
+  a move. LLVM (SD-LANG-10): `[i64]` / `Vec<i64>` / `[u16]` payloads use the R-6e-29 inline-owner layout and run
+  (R-6e-31a contracts, R-6e-31d, R-6e-31e field match included, [if let](tests/runtime/sdl10_llvm_owned_if_let.pruv));
+  the R-6e-31f payloads (`[f64]`, `Vec<f64>`, `Vec<String>`) stay `codegen/unsupported_type` (llvm_pending).
   Tests: [accept](tests/spec/r6e_31_owned_buffer.pruv), [not Copy](tests/spec/r6e_31_record_not_copy.pruv),
   [runtime](tests/runtime/r6e_31_owned_buffer.pruv), rejected: [use after move](tests/spec/r6e_31_reuse_after_move.pruv),
   [read parameter](tests/spec/r6e_31_read_param_match.pruv), [enum payload](tests/spec/r6e_31_enum_payload.pruv),
@@ -1537,17 +1540,23 @@ fn tree_count(t: Tree) -> i64
   collection structs, or (this row) `Option<P2>` of one); a field that is a view (`str`, `[T]` borrowed) or generic keeps
   `P` out. `Option<P>` is then an owned payload type in a parameter, a return, a local and a struct field, `Some(p)` moves
   `p`, `match o { Some(p) => .., None => .. }` binds the owned record, and a record field of type `Option<P>` follows
-  R-6e-31e. Copying the option (`let b = o` after which `o` is read again) or passing it to a read parameter clones /
-  borrows it exactly like `P` (Rust `o.clone()` / `&Option<P>`); a second use after a `take` or a field move is
-  `type/foreign_move`. Rejected positions stay those of R-6e-31: `Result<P, E>` and a user generic argument are
-  `type/type_argument`, a collection element (`Vec<Option<P>>`) is `type/foreign_owned_type`, and `Option<V>` of a struct
-  with a view field is `type/type_argument`. Rust `Option<P>`. Proof story: the payload is the record value with its
+  R-6e-31e. A `match` on an owned local (or a field path of one) moves the payload into the binder, so a later use of
+  the option, a second `match` or a `match` in a loop body is `type/foreign_move` / `type/foreign_loop_move`; a `match`
+  on a read parameter borrows. Copying the option (`let b = o` after which `o` is read again) or passing it to a read
+  parameter clones / borrows it exactly like `P` (Rust `o.clone()` / `&Option<P>`); the clone needs `! alloc`
+  (`effect/missing_effect`). A use after `Some(p)`, a `move` or a field move is `type/foreign_move`. A `take o: Option<P>`
+  parameter is not accepted yet (`type/foreign_move`, SD-LANG-11). Rejected positions stay those of R-6e-31:
+  `Result<P, E>` and a user generic argument are `type/type_argument`, a collection element (`Vec<Option<P>>`) and an
+  enum payload are `type/foreign_owned_type`, and `Option<V>` of a struct with a view field is `type/type_argument`. Rust `Option<P>`. Proof story: the payload is the record value with its
   R-6e-31 buffers; the binder's fields carry their existing length/element facts, so reads need the usual index and range
   obligations. LLVM: runs (the payload is the existing owned-record layout behind the option tag).
   Tests: [accept](tests/spec/r6e_31g_option_struct.pruv), [runtime](tests/runtime/r6e_31g_option_struct.pruv),
   rejected: [use after move](tests/spec/r6e_31g_moved.pruv), [use after move, must_reject](tests/must_reject/sdl10_opt_struct_moved.pruv),
   [Ok position](tests/must_reject/sdl10_opt_struct_result.pruv), [Vec element](tests/must_reject/sdl10_opt_struct_vec.pruv),
-  [view field](tests/must_reject/g9_ext_in_option.pruv).
+  [view field](tests/must_reject/g9_ext_in_option.pruv), [Some(p) reuse](tests/must_reject/sdl10_opt_struct_some_reuse.pruv),
+  [match twice](tests/must_reject/sdl10_opt_struct_match_twice.pruv), [match in a loop](tests/must_reject/sdl10_opt_struct_match_loop.pruv),
+  [field match then whole](tests/must_reject/sdl10_opt_struct_field_then_whole.pruv),
+  [enum payload](tests/must_reject/sdl10_opt_struct_enum_payload.pruv), [clone without alloc](tests/must_reject/sdl10_opt_struct_copy_alloc.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -3889,8 +3898,8 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   non-ASCII `c` also gives `k + 2 <= len(P)` inside the body (before `w` is read at the step). No
   other relation between `c` and the bytes is known, so a character count is not `len(P)`. In an invariant `index(c)`
   is `k`, the bytes already visited. The body holds `P` read-only (`type/recursive_borrow`); `break` and `continue`
-  are R-6r. Code: Rust emits `for c in P.chars() {`, with no offset or decode code; LLVM rejects the loop with
-  `codegen/unsupported_type` (llvm_pending). Tests: [accept](tests/spec/r6q_6_chars.pruv),
+  are R-6r. Code: Rust emits `for c in P.chars() {`, with no offset or decode code; LLVM (SD-LANG-10) walks the bytes with the
+  offset and decodes each scalar with its UTF-8 width, so the runtime sample runs on both backends. Tests: [accept](tests/spec/r6q_6_chars.pruv),
   [runtime](tests/runtime/r6q_6_chars.pruv), [count](tests/spec/r6q_6_char_count.pruv),
   [non-ASCII lead](tests/spec/r6q_6_non_ascii.pruv), [mutation](tests/spec/r6q_6_mutate.pruv),
   [adapter](tests/spec/r6q_6_adapter.pruv), [not text](tests/spec/r6q_6_not_text.pruv),

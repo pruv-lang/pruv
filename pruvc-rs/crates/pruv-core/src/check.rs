@@ -3074,7 +3074,13 @@ impl Checker {
                         && crate::gtype::key_is_nested_collection_field(&f.ty)
                         && (!matches!(f.ty.as_str(), "hashmap<i64,i64>" | "hashmap<string,i64>")
                             || self.collection_records.borrow().contains(d.name()));
-                    if matches!(d, TypeDecl::Enum(_)) && ft.has_owned_value() {
+                    if matches!(d, TypeDecl::Enum(_)) && (ft.has_owned_value()
+                        // R-6e-31g: nor an Option over a plain collection struct
+                        || matches!((ft.name.as_str(), ft.args.as_slice()), ("option", [x]) if x.owner.is_none()
+                            && matches!(self.decls.get(&x.name), Some(TypeDecl::Struct(sd)) if sd.fields.iter().any(|sf| {
+                                let st = GType::from_key(&sf.ty);
+                                st.is_array() || st == strt() || st.contains_collection() || st.owns_string()
+                            })))) {
                         // R-6e-29: an enum payload stays rejected
                         return Err(terr(f.line, f.col, "foreign_owned_type",
                             format!("field {} cannot have the type {} in an enum payload", f.name, tn(&ft)),
@@ -4137,7 +4143,9 @@ impl Checker {
         // without `move` would copy a non-Copy Rust value)
         let mut aggregates: HashSet<String> = aggregates;
         let opts: Vec<String> = aggregates.iter()
-            .filter(|n| { let t = GType::from_key(n); self.owned_aggregate(&t) || self.plain_collection_struct(&t) })
+            .filter(|n| { let t = GType::from_key(n);
+                // a Copy record (no extended field, e.g. only `[i64; 2]`) stays a plain value inside the option
+                self.is_extended(&t) && (self.owned_aggregate(&t) || self.plain_collection_struct(&t)) })
             .map(|n| mk_option(GType::from_key(n)).to_key()).collect();
         aggregates.extend(opts);
         // G-DB16-1 / G-R09-4: non-generic user enums and structs, tracked as owned locals so a binder move or a
@@ -6648,6 +6656,11 @@ impl Checker {
                 if !copies_only_refs {
                     self.used_effects.insert("alloc".to_string());
                 }
+            }
+            // R-6e-31g: copying an Option over an extended struct clones the payload
+            if matches!((t.name.as_str(), t.args.as_slice()), ("option", [x]) if t.owner.is_none() && self.is_extended(x))
+                && !matches!(value, Expr::Ctor(_) | Expr::Call(_) | Expr::Move(_)) {
+                self.used_effects.insert("alloc".to_string());
             }
         }
         Ok(())

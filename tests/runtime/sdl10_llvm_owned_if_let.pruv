@@ -1,0 +1,19 @@
+struct Reply { body: Option<String>, label: String }
+
+fn reply(x: i64) -> Reply ! alloc {
+  if x > 0 {
+    let text: String = string_from("yes");
+    let body: Option<String> = Some(text);
+    return Reply { body: move body, label: string_from("ok") };
+  }
+  return Reply { body: None, label: string_from("empty") };
+}
+
+fn duplicate(r: Reply) -> Reply ! alloc { return r; }
+
+pub fn run(x: i64) -> i64 ! alloc {
+  let r: Reply = reply(x);
+  let copy: Reply = duplicate(r);
+  if let Some(s) = copy.body { return len(s); }
+  return len(r.label);
+}

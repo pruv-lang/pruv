@@ -1,0 +1,8 @@
+// R-6e-31g (SD-LANG-10 audit): Some(p) of a tracked owned record moves p
+struct Item { text: String, status: i64 }
+struct Plan { items: Vec<Item>, more: i64, at: String }
+pub fn run(x: i64) -> i64 ! alloc {
+  let p: Plan = Plan { items: vec_new::<Item>(), more: 1, at: string_from("a") };
+  let o: Option<Plan> = Some(p);
+  return p.more + len(p.at);
+}
