@@ -17,6 +17,8 @@ measured only for a package whose table shows zero differences.
 
 ## Status
 
+SHAPE-DIFF-18: grok borrows entry bytes through `text::{trim_span_bytes,is_blank_bytes}` and `turns::{begin_bytes,answer_bytes}`; the existing `str` entry points remain available.
+
 | Package | Differences left | Measured |
 |---|---|---|
 | json | 2 (B-LLVM source copy, D32 publication checks; root tape move reshaped in step 2.8) | no |

@@ -41,7 +41,7 @@ pub fn current(c: Collector) -> i64
 }
 
 // b emptied, keeping its block where the backend can (hand: clear), then t[0..n) appended (hand: extend).
-fn refill_text(take b: [u8], t: str, n: i64) -> [u8] ! alloc
+fn refill_text(take b: [u8], t: [u8], n: i64) -> [u8] ! alloc
   requires 0 <= n && n <= len(t) && n <= 32768
   ensures len(result) == n
 {
@@ -62,6 +62,23 @@ pub fn begin(inout c: Collector, prompt: str, created_text: str) -> () ! alloc
   ensures len(c.drafts[len(c.drafts) - 1].prompt) <= len(prompt) && is_char_boundary(prompt, len(c.drafts[len(c.drafts) - 1].prompt))
   ensures len(prompt) <= 32768 ==> len(c.drafts[len(c.drafts) - 1].prompt) == len(prompt)
   ensures len(c.drafts[len(c.drafts) - 1].prompt) == len(prompt) || (forall t in len(c.drafts[len(c.drafts) - 1].prompt) + 1..32769: !is_char_boundary(prompt, t))
+  ensures c.drafts[len(c.drafts) - 1].clipped == (len(prompt) > 32768 || old(c).lost)
+  ensures len(c.drafts[len(c.drafts) - 1].reply) == 0 && c.drafts[len(c.drafts) - 1].used == 0 && c.drafts[len(c.drafts) - 1].tools == 0 && !is_some(c.drafts[len(c.drafts) - 1].completed)
+  ensures is_some(c.drafts[len(c.drafts) - 1].created) == (len(created_text) == 24)
+{
+  let bytes: ref [u8] = str_bytes(prompt);
+  begin_bytes(inout c, bytes, created_text);
+}
+
+pub fn begin_bytes(inout c: Collector, prompt: [u8], created_text: str) -> () ! alloc
+  requires ok(c) && c.begun < 1000000000000
+  requires utf8_valid_span(prompt, 0, len(prompt))
+  requires len(prompt) <= 100000000
+  ensures ok(c)
+  ensures c.begun == old(c).begun + 1 && c.active && !c.lost
+  ensures len(c.drafts[len(c.drafts) - 1].prompt) <= len(prompt) && byte_boundary(prompt, len(c.drafts[len(c.drafts) - 1].prompt))
+  ensures len(prompt) <= 32768 ==> len(c.drafts[len(c.drafts) - 1].prompt) == len(prompt)
+  ensures len(c.drafts[len(c.drafts) - 1].prompt) == len(prompt) || (forall t in len(c.drafts[len(c.drafts) - 1].prompt) + 1..32769: !byte_boundary(prompt, t))
   ensures c.drafts[len(c.drafts) - 1].clipped == (len(prompt) > 32768 || old(c).lost)
   ensures len(c.drafts[len(c.drafts) - 1].reply) == 0 && c.drafts[len(c.drafts) - 1].used == 0 && c.drafts[len(c.drafts) - 1].tools == 0 && !is_some(c.drafts[len(c.drafts) - 1].completed)
   ensures is_some(c.drafts[len(c.drafts) - 1].created) == (len(created_text) == 24)
@@ -133,6 +150,22 @@ pub fn tool(inout c: Collector, n: i64) -> ()
 // leaves unused bytes that later calls must not fill).
 pub fn answer(inout c: Collector, text: str, at_text: str) -> () ! alloc
   requires ok(c)
+  requires len(text) <= 100000000
+  ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
+  ensures len(c.drafts) == len(old(c).drafts)
+  ensures (c.active && len(at_text) == 24) ==> is_some(c.drafts[len(c.drafts) - 1].completed)
+  ensures (c.active && len(text) > 0 && len(old(c).drafts[len(old(c).drafts) - 1].reply) > 0 &&
+    len(text) + 2 <= 32768 - i64(old(c).drafts[len(old(c).drafts) - 1].used)) ==>
+    len(c.drafts[len(c.drafts) - 1].reply) == len(old(c).drafts[len(old(c).drafts) - 1].reply) + 2 + len(text)
+  ensures c.active ==> c.drafts[len(c.drafts) - 1].tools == old(c).drafts[len(old(c).drafts) - 1].tools
+{
+  let bytes: ref [u8] = str_bytes(text);
+  answer_bytes(inout c, bytes, at_text);
+}
+
+pub fn answer_bytes(inout c: Collector, text: [u8], at_text: str) -> () ! alloc
+  requires ok(c)
+  requires utf8_valid_span(text, 0, len(text))
   requires len(text) <= 100000000
   ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
   ensures len(c.drafts) == len(old(c).drafts)
@@ -329,20 +362,25 @@ fn put_turns(inout turns: [i64], inout text: [u8], shift: i64, f: Finished, newe
     left = j;
   }
 }
-fn clip_len(s: str, max: i64) -> i64
+pub fn byte_boundary(s: [u8], i: i64) -> bool
+{
+  return i == 0 || i == len(s) || (0 < i && i < len(s) && (s[i] < 128 || s[i] >= 192));
+}
+
+fn clip_len(s: [u8], max: i64) -> i64
   requires 0 <= max && max <= 100_000_000
   requires len(s) <= 100_000_000
   ensures result <= max
   ensures result <= len(s)
-  ensures is_char_boundary(s, result)
-  ensures result == len(s) || (forall t in result+1..max+1: !is_char_boundary(s, t))
+  ensures byte_boundary(s, result)
+  ensures result == len(s) || (forall t in result+1..max+1: !byte_boundary(s, t))
   ensures len(s) <= max ==> result == len(s)
 {
   let mut i: i64 = max;
   if i > len(s) { i = len(s); }
-  while i > 0 && !is_char_boundary(s, i)
+  while i > 0 && !byte_boundary(s, i)
     invariant 0 <= i && i <= len(s) && i <= max
-    invariant forall t in i+1..max+1: !is_char_boundary(s, t)
+    invariant forall t in i+1..max+1: !byte_boundary(s, t)
     decreases i
   {
     i = i - 1;
