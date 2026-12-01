@@ -386,6 +386,9 @@ struct Checker {
     place_functions: crate::borrowed::PlaceFunctions,
     try_count: usize,
     used_effects: BTreeSet<String>,
+    /// SD-LANG-15: the first bare name an owning position cloned (`return o` of an owned `Option<P>`), named in a
+    /// missing `alloc` so the fix offers `move`
+    clone_name: Option<String>,
     /// Expected array type, turned on only when the right-hand expression of a let/reassignment/return is itself an alloc call (alloc takes it right away).
     alloc_want: Option<GType>,
     // G3: type-parameter context of the declaration being checked
@@ -1716,6 +1719,7 @@ impl Checker {
             place_functions: HashMap::new(),
             try_count: 0,
             used_effects: BTreeSet::new(),
+            clone_name: None,
             alloc_want: None,
             ctx_names: HashSet::new(),
             ctx_generic: false,
@@ -4110,6 +4114,7 @@ impl Checker {
             }
         }
         self.used_effects = BTreeSet::new();
+        self.clone_name = None;
         self.ckind = "requires";
         for r in f.requires.iter_mut() {
             self.expect(r, &boolt(), &scope, true, None)?;
@@ -4171,7 +4176,10 @@ impl Checker {
                     f.col,
                     "missing_effect",
                     format!("function {} uses effect `{}` but does not declare it", fname, e),
-                    format!("add `! {}` after the return type", joined),
+                    match (&self.clone_name, e.as_str()) {
+                        (Some(n), "alloc") => format!("add `! {}` after the return type, or write `move {}` to hand it over without a copy", joined, n),
+                        _ => format!("add `! {}` after the return type", joined),
+                    },
                 ));
                 break;
             }
@@ -6687,6 +6695,17 @@ impl Checker {
         Ok(())
     }
 
+    /// SD-LANG-15: remember the first owned local or `take` parameter a bare name clones (a `move` would not)
+    fn note_clone(&mut self, value: &Expr, scope: &Scope) {
+        if self.clone_name.is_none() {
+            if let Expr::Var(v) = value {
+                if scope.get(&v.name).is_some_and(|e| e.kind == "local" || e.kind == "take") {
+                    self.clone_name = Some(v.name.clone());
+                }
+            }
+        }
+    }
+
     /// `value` (already typed) is moved into an owning position (let, assignment, constructor field, return):
     /// a non-fresh extended value is cloned, which needs `alloc`; constructors, literals and calls are fresh.
     fn own(&mut self, value: &Expr, scope: &Scope) -> Res<()> {
@@ -6721,12 +6740,14 @@ impl Checker {
                 });
                 if !copies_only_refs {
                     self.used_effects.insert("alloc".to_string());
+                    self.note_clone(value, scope);
                 }
             }
             // R-6e-31g: copying an Option over an extended struct clones the payload
             if matches!((t.name.as_str(), t.args.as_slice()), ("option", [x]) if t.owner.is_none() && self.is_extended(x))
                 && !matches!(value, Expr::Ctor(_) | Expr::Call(_) | Expr::Move(_)) {
                 self.used_effects.insert("alloc".to_string());
+                self.note_clone(value, scope);
             }
         }
         Ok(())

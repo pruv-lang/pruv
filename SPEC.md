@@ -1660,6 +1660,16 @@ fn tree_count(t: Tree) -> i64
   [use after Some](tests/must_reject/sdl14_some_take_use.pruv),
   [read parameter](tests/must_reject/sdl14_some_read_param.pruv), [field write after Some](tests/must_reject/sdl14_some_field_write.pruv),
   [field write after move](tests/must_reject/sdl14_move_field_write.pruv).
+- R-6e-31k **Handing an owned `Option<P>` on (SD-LANG-15, 2026-12-02).** For an owned `Option<P>` local `o` (P an
+  R-6e-31g collection struct), `return move o` hands it back as Rust `return o` does: no clone, no `alloc`. A bare
+  `return o` keeps the copy rule of R-6e-31j (a clone, so it needs `alloc`); without `alloc` it is
+  `effect/missing_effect`, and the fix names `move o`. In `match o { Some(q) => .. }` on such a local that no arm
+  names again, `move q` takes the payload: LLVM binds `q` to the payload storage of `o`, loads it and zeroes it, so
+  the local frees nothing twice; `Some(P { .. })` and `Some(call())` build the payload in an owning position (no
+  temporary drop). Proof story: nothing new. Tests: [accept](tests/spec/r6e_31k_return_move.pruv),
+  [runtime, both backends](tests/runtime/sdl15_opt_move_binder.pruv), rejected:
+  [bare return without alloc](tests/spec/r6e_31k_return_clone.pruv),
+  [bare return without alloc](tests/must_reject/sdl15_return_option_clone.pruv).
 - R-6e-32 **Draining a range of a vector (SD-LANG-13, 2026-12-02).** `vec_drain::<T>(inout P, a: i64, b: i64) -> ()`
   removes the elements `[a, b)` of a `Vec<T>` or `VecDeque<T>` place and is a whole statement; it needs no `alloc`.
   The place follows R-6e-10 (an owned mutable local, an inout parameter or a mutable field, a deque place as for

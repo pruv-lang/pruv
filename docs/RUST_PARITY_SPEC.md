@@ -1598,7 +1598,7 @@ Item 2 status: closing grok row 20 needs byte forms of `text::trim_span`, `turns
 | `Some(p)` of a take / owned binding (SD-LANG-13 audit A) | R-6e-31j: `Some::<P>(p)` of an owned local or `take` parameter moves `p` (no `alloc`), as Rust `Some(p)` does | a later use (`type/foreign_move` "use after move"), a read parameter (`type/foreign_move`) | none | both backends (runtime tests `sdl14_some_take`, `sdl14_some_take_content`; LLVM zeroes the source slot, SD-LANG-14 end audit) |
 | SD-LANG-13 audit B missing tests | tests only: R-6g8-2c wrapper kept under `--no-verify` (covers cost mode), with a trusted function and on a boxed field path; R-6e-32 run-time stop under `--no-verify`; R-6e-31i argument shapes (call result, `Some(p)`, forwarded take) | unchanged | unchanged | unchanged |
 
-### 19.29 SD-LANG-15 (open, from SD-LANG-14)
+### 19.29 SD-LANG-15 (from SD-LANG-14; done rows in 19.30, open rows in 19.31)
 
 | item | design | rejects today | proof story | LLVM |
 |---|---|---|---|---|
@@ -1610,3 +1610,22 @@ Item 2 status: closing grok row 20 needs byte forms of `text::trim_span`, `turns
 | grok gap 20 source change | SHAPE-DIFF-18 work | none | unchanged | n/a |
 | LLVM move of an `Option<P>` record binder (SD-LANG-14 end audit B, older than SD-LANG-14) | `match o { Some(q) => keepp(move q) }` on an owned `Option<P>` emits `load %P, ptr %tN` where `%tN` is an aggregate value; clang rejects the IR | none (pruvc ok, clang fails) | none | invalid IR |
 | R-6e-31h direct tests (SD-LANG-14 end audit A, optional) | `while let` view, map view field scrutinee, nested `vec_get` exclusion, borrowed field plain copy: no direct test each | none | as R-6e-31h | as R-6e-31h |
+
+### 19.30 SD-LANG-15 (2026-12-02)
+
+| item | rule | rejects | proof story | LLVM |
+|---|---|---|---|---|
+| gap 54: `chars()` step width | R-6q-6b: the step width of `for c in s.chars()` is the push width of `c` (`str_char_at!(s, k)` names the char, so `string_push_char(out, c)` grows `out` by the same width); copy-by-chars loops prove `len(out) == len(s)` | a loop that pushes another char (`verify/invariant_preserved`) | an uninterpreted `str_char_at!` per string and index; width = ite on the code point | both backends (runtime test `sdl15_push_width`) |
+| gap 55: owned `str` into `String` | R-6e-23b: `str_into_string(take s: str) -> String`, Rust a no-op move (`let u: String = s;`) | a literal, a bare name without `move`, a read parameter or borrowed binder (`type/foreign_move`, `type/array_alias`) | as `string_from` (same length and bytes) | both backends; LLVM copies (copy-free path open in 19.31) |
+| `return o` of an owned `Option<P>` local | R-6e-31k: `return move o` hands it back without a clone or `alloc`; a bare `return o` keeps the R-6e-31j copy rule (Rust elides that clone at a last use) and the `effect/missing_effect` fix now names `move o` | `effect/missing_effect` without `alloc` | none | both backends |
+| LLVM move of an `Option<P>` record binder | R-6e-31k: `match o { Some(q) => keepp(move q) }` on an owned `Option<P>` local binds `q` to the payload storage of `o`, so the move loads and zeroes it (was invalid IR); `Some(P { .. })` no longer drops the payload temporary it just stored (the option kept freed buffers) | unchanged | none | both backends (runtime test `sdl15_opt_move_binder`) |
+
+### 19.31 SD-LANG-16 (open, from SD-LANG-15)
+
+| item | design | rejects today | proof story | LLVM |
+|---|---|---|---|---|
+| copy-free LLVM `str_into_string` | LLVM copies the bytes today; an owned local / binder source could hand its buffer over (needs the str capacity) | none | as R-6e-23b | copies |
+| LLVM `Option<P>` drop | an `Option<P>` local over an R-6e-31g record is not in the LLVM scope drop list (`is_ext_t` false), so its payload buffers are not freed at scope end (no wrong result, a leak) | none | none | leak |
+| b18 owned binders, R-6o-8 A2/A3, `Option<str>` view local, R-6e-31h direct tests, SD-LANG-14 audit tests | unchanged from 19.29 (not started in SD-LANG-15, time) | as 19.29 | as 19.29 | as 19.29 |
+| r10 `encode_utf16()`, r7 `HashMap<[u16], i64>`, f64 / `Vec<f64>` / `Vec<String>` LLVM payload layout, LLVM `take o: Option<P>`, LLVM `vec_drain` | unchanged from 19.29 | as 19.29 | as 19.29 | rust_only today |
+| grok gap 20 source change | SHAPE-DIFF-18 work | none | unchanged | n/a |

@@ -3743,6 +3743,9 @@ impl<'a> FnGen<'a> {
                     self.ev(a, true)?
                 }
             }
+            // SD-LANG-15: an extended-record payload built in place (`Some(P { .. })`, a call) is an owning position;
+            // a borrowed evaluation would drop the temporary right after the Option took its buffers
+            None if !c && (e.name == "Some" || e.name == "Ok") && self.is_ext(g_arg(&ty)) => self.ev(a, true)?,
             None => self.evf(a, c, false)?,
         };
         if e.name == "Some" || e.name == "Ok" {
@@ -3753,6 +3756,31 @@ impl<'a> FnGen<'a> {
         // Err: tag false (zero), error payload in slot 2
         let r = self.put("zeroinitializer", &ty, 2, &x, g_error(&ty), c)?;
         Ok(V::agg(r, &ty))
+    }
+
+    /// SD-LANG-15: the owned slot of a `match o` scrutinee whose Some/Ok payload `x` is an extended record that an arm
+    /// may move out of (`o` an owned local no arm names again); None keeps the payload a by-value view
+    fn gmatch_owner(&self, st_: &Match, x: &str) -> R<Option<Slot>> {
+        if self.cost || !self.is_ext(x) {
+            return Ok(None);
+        }
+        let Expr::Var(scv) = &st_.scrutinee else { return Ok(None) };
+        let Bind::Slot(sl) = self.lookup(&scv.name)? else { return Ok(None) };
+        // an `Option<P>` local is not in the scope drop list (only g9_ext types are), so its slot is a plain local
+        // whose payload a move may empty; an owned (dropped) slot is fine too
+        let local = self.owned_slot(&sl) || (!self.is_ext_opt(&sl.ty) && self.scopes.iter().skip(1).any(|sc| sc.names.get(&scv.name).is_some()));
+        if sl.k != Kind::Agg || !local || self.pinned.contains(&scv.name) {
+            return Ok(None);
+        }
+        let mut named = HashSet::new();
+        for a in &st_.arms {
+            named.extend(a.binders.iter().cloned());
+            crate::refine::stmt_names(&a.body, &mut named);
+        }
+        if named.contains(&scv.name) {
+            return Ok(None);
+        }
+        Ok(Some(sl))
     }
 
     /// match on a new Option<X>/Result<X>: branch on the tag, bind the active payload only inside its arm
@@ -3780,9 +3808,17 @@ impl<'a> FnGen<'a> {
             let mut bind: Vec<(String, Bind)> = Vec::new();
             if let Some(b0) = arm.binders.first() {
                 if arm.ctor == "Some" || arm.ctor == "Ok" {
+                    if let Some(slot) = self.gmatch_owner(st_, &x)? {
+                        // SD-LANG-15: the `Some(q)` binder of an owned `Option<P>` local (P an extended record) that no
+                        // arm names again is the payload storage of that local, so `move q` takes the value and zeroes
+                        // the payload (the local's drop then frees nothing twice)
+                        let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
+                        bind.push((b0.clone(), Bind::Slot(V::agg(gp, &x))));
+                    } else {
                     let v = self.get(sv, &ty, 1, &x, false)?;
                     // L-gaps 20: an `Option<[T; N]>` payload is unpacked into fresh storage the binder owns
                     bind.push((b0.clone(), if fixed_key(&x).is_some() { Bind::Slot(v) } else { Bind::Ssa(v) }));
+                    }
                 } else {
                     let v = self.get(sv, &ty, 2, g_error(&ty), false)?;
                     bind.push((b0.clone(), Bind::Ssa(v)));
