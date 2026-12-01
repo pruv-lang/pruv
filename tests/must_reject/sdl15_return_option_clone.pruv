@@ -1,0 +1,5 @@
+// SD-LANG-15 R-6e-31k: `return o` of an owned `Option<P>` local is a clone (it allocates); without `! alloc` it is
+// rejected and the fix names `move o`
+struct P { s: String, n: i64 }
+fn wrap(take p: P) -> Option<P> { let o: Option<P> = Some::<P>(move p); return o; }
+pub fn main() -> () { return; }

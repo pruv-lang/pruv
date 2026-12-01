@@ -5913,6 +5913,12 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 }
             }
         }
+        // R-6e-23b (SD-LANG-15): str_into_string hands the owned str (a Rust String) over as is, hand `v`
+        if x.name == "str_into_string" && !self.cost {
+            if let Some(a) = x.args.first() {
+                return self.e(a);
+            }
+        }
         let mut args: Vec<String> = Vec::new();
         for (p, xa) in cat.params.iter().zip(x.args.iter()) {
             if let Expr::InoutArg(arg) = xa {
@@ -5934,6 +5940,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 } else {
                     args.push(self.cref(xa)?);
                 }
+            } else if p.ty == GType::str() && p.take {
+                args.push(self.e(xa)?); // R-6e-23b: an owned str moved into the call
             } else if p.ty == GType::str() || ((x.name == "file_write_bytes" || x.name == "proc_write_bytes" || x.name == "net_write_bytes" || x.name == "ev_write" || x.name == "ev_proc_write" || x.name == "ev_proc_write_for") && p.ty == GType::new("array_u8", vec![])) {
                 args.push(self.arr_ref(xa)?);
             } else if p.name == "c" && is_char_key(expr_ty(xa).as_deref()) {

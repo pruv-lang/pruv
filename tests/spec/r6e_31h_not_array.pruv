@@ -1,0 +1,6 @@
+// spec: R-6e-31h reject
+// SD-LANG-15 (SD-LANG-14 audit): the Some binder of a borrowed Option<Vec<i64>> field is a Vec view, not an array to index-assign
+struct H { at: Option<Vec<i64>> }
+fn f(h: H) -> i64 {
+  match h.at { Some(v) => { v[0] = 1; return 1; } None => { return 0; } }
+}

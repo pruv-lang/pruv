@@ -1,0 +1,48 @@
+// spec: R-6q-6b accept
+// the step width of `for c in s.chars()` is the UTF-8 width string_push_char adds for c, so a copy is no longer than s
+fn copy_chars(s: str) -> String ! alloc
+  requires len(s) <= 1000
+  ensures len(result) <= len(s)
+{
+  let mut out: String = string_new();
+  for c in s.chars()
+    invariant len(out) <= index(c)
+  {
+    out = string_push_char(move out, c);
+  }
+  return move out;
+}
+
+// the exact length: every character is copied
+fn copy_exact(s: str) -> String ! alloc
+  requires len(s) <= 1000
+  ensures len(result) == len(s)
+{
+  let mut out: String = string_new();
+  for c in s.chars()
+    invariant len(out) == index(c)
+  {
+    out = string_push_char(move out, i64(c));
+  }
+  return move out;
+}
+
+// pkgs text one_line shape: whitespace runs fold to one space, the copy stays within len(s)
+fn is_ws(c: char) -> bool { let v: i64 = i64(c); return v == 32 || (9 <= v && v <= 13) || v == 12288; }
+pub fn one_line(s: str) -> str ! alloc
+  requires len(s) <= 100_000_000_000
+  ensures len(result) <= len(s)
+{
+  let mut out: String = string_new();
+  let mut pending: bool = false;
+  for c in s.chars()
+    invariant len(out) <= index(c) && (!pending || len(out) + 1 <= index(c))
+  {
+    if is_ws(c) { pending = true; continue; }
+    if pending && len(out) > 0 { out = string_push_char(move out, ' '); }
+    pending = false;
+    out = string_push_char(move out, c);
+  }
+  return string_to_str(out);
+}
+pub fn main() -> () { return; }

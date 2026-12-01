@@ -1,0 +1,13 @@
+// spec: R-6e-31k accept
+// `return move o` hands an owned Option<P> local back without a clone (no alloc); a Some(q) binder of an owned
+// Option<P> local moves into a take parameter
+pub struct P { name: String, n: i64 }
+fn wrap(take p: P) -> Option<P> {
+  let o: Option<P> = Some::<P>(move p);
+  return move o;
+}
+fn keep(take q: P) -> i64 { return q.n; }
+fn first(take p: P) -> i64 {
+  let o: Option<P> = wrap(move p);
+  match o { Some(q) => { return keep(move q); } None => { return 0; } }
+}

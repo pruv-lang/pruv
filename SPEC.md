@@ -837,7 +837,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   error of a `Result<T, String>` (LG11 E2). R-6e-1, R-6e-3 and R-6e-6
   describe collection fields and the permitted nesting. Operations (`vec_*` and `map_*` take explicit type arguments, `string_*` and `len` take none): `vec_new`, `vec_push`,
   `vec_get`, `map_new`, `map_insert`, `map_get` (returns `Option<V>`), `string_new`, `string_push_str`, `string_push_char`, `string_byte`,
-  `string_to_str` (copies into a `str`), `string_into_str` (consumes the `String`; no copy, R-6e-23), `string_from` (copies a `str` into a new `String`), `vec_clear`, `string_eq`, and `len`.
+  `string_to_str` (copies into a `str`), `string_into_str` (consumes the `String`; no copy, R-6e-23), `string_from` (copies a `str` into a new `String`), `str_into_string` (consumes an owned `str`; no copy, R-6e-23b), `vec_clear`, `string_eq`, and `len`.
   Allocating operations need `! alloc`. In contracts only: `v[i]`, `s[i]`,
   `map_lookup::<K, V>(m, k)` and `map_updated::<K, V>(after, before, k, v)` (the whole new map: k set, size, others kept).
   A map whose values grow in a loop (counters, histograms) needs either a saturating update (`if c < LIMIT { c + 1 }`)
@@ -1624,7 +1624,9 @@ fn tree_count(t: Tree) -> i64
   [read record field](tests/spec/r6e_31h_field_read.pruv), [array field](tests/spec/r6e_31h_array_field.pruv), [runtime](tests/runtime/sdl12_opt_borrowed_payload.pruv),
   [hand turns shape, VecDeque element fields (SD-LANG-13, pkgs 1820)](tests/runtime/sdl13_turns_shape.pruv),
   [value match on String and array places (SD-LANG-14)](tests/spec/r6e_31h_value_accept.pruv), [runtime value match](tests/runtime/sdl14_opt_value_view.pruv),
-  [runtime `Option<Vec<T>>`](tests/runtime/sdl14_opt_vec_view.pruv), [`Option<Vec<T>>` accept](tests/spec/r6e_31h_vec_view.pruv), rejected:
+  [runtime `Option<Vec<T>>`](tests/runtime/sdl14_opt_vec_view.pruv), [`Option<Vec<T>>` accept](tests/spec/r6e_31h_vec_view.pruv), [tuple component of a read parameter](tests/spec/r6e_31h_tuple_param.pruv), rejected:
+  [str view bytes written](tests/spec/r6e_31h_immutable_string.pruv), [Vec view index-assigned](tests/spec/r6e_31h_not_array.pruv),
+  [value match arm hands an `[i64]` view out](tests/spec/r6e_31h_value_branch_owned.pruv),
   [binder given away](tests/spec/r6e_31h_binder_move.pruv), [value match arm gives the view away](tests/spec/r6e_31h_value_match.pruv),
   [value match: vector mutated in an arm](tests/must_reject/sdl14_value_view_vec_mutate.pruv),
   [value match: array binder moved](tests/must_reject/sdl14_value_view_array_move.pruv),
@@ -1654,12 +1656,25 @@ fn tree_count(t: Tree) -> i64
   Writing a field of a record moved whole (`Some(q)` then `q.n = 5`, or `keep(move q)` then `q.n = 5`) is
   `type/foreign_move` ("use after move", Rust E0382); reassigning the whole record restores it. Rust `Some::<P>(p)`
   (hand shape); LLVM loads the record and zeroes the source slot, so its drop at scope end frees nothing. Proof story: nothing new; the option value is the R-6e-31g
-  value. Tests: [accept](tests/spec/r6e_31j_some_move.pruv), [runtime](tests/runtime/sdl14_some_take.pruv),
+  value. Tests: [accept](tests/spec/r6e_31j_some_move.pruv), [whole reassignment after Some](tests/spec/r6e_31j_reassign_after_some.pruv), [runtime, `Some(move q)` of an owned enum local's binder](tests/runtime/sdl15_some_binder_move.pruv), [runtime](tests/runtime/sdl14_some_take.pruv),
   [runtime, payload contents after the move](tests/runtime/sdl14_some_take_content.pruv),
   rejected: [read parameter](tests/spec/r6e_31j_read_param.pruv), [field write after Some](tests/spec/r6e_31j_field_write.pruv),
   [use after Some](tests/must_reject/sdl14_some_take_use.pruv),
   [read parameter](tests/must_reject/sdl14_some_read_param.pruv), [field write after Some](tests/must_reject/sdl14_some_field_write.pruv),
   [field write after move](tests/must_reject/sdl14_move_field_write.pruv).
+- R-6e-31k **Handing an owned `Option<P>` on (SD-LANG-15, 2026-12-02).** For an owned `Option<P>` local `o` (P an
+  R-6e-31g collection struct), `return move o` hands it back as Rust `return o` does: no clone, no `alloc`. A bare
+  `return o` keeps the copy rule of R-6e-31j (a clone, so it needs `alloc`); without `alloc` it is
+  `effect/missing_effect`, and the fix names `move o` when that clone is the only one in the function (with more
+  clones it only asks for `alloc`). In `match o { Some(q) => .. }` on such a local that no arm
+  names again, `move q` takes the payload: LLVM binds `q` to the payload storage of `o`, loads it and zeroes it, so
+  the local frees nothing twice; `Some(P { .. })` and `Some(call())` build the payload in an owning position (no
+  temporary drop); a function with a `cost` clause does the same. Proof story: nothing new. Tests:
+  [accept](tests/spec/r6e_31k_return_move.pruv), [runtime, both backends](tests/runtime/sdl15_opt_move_binder.pruv),
+  [runtime with a cost clause](tests/runtime/sdl15_opt_move_cost.pruv), rejected:
+  [two clones](tests/spec/r6e_31k_two_clones.pruv),
+  [bare return without alloc](tests/spec/r6e_31k_return_clone.pruv),
+  [bare return without alloc](tests/must_reject/sdl15_return_option_clone.pruv).
 - R-6e-32 **Draining a range of a vector (SD-LANG-13, 2026-12-02).** `vec_drain::<T>(inout P, a: i64, b: i64) -> ()`
   removes the elements `[a, b)` of a `Vec<T>` or `VecDeque<T>` place and is a whole statement; it needs no `alloc`.
   The place follows R-6e-10 (an owned mutable local, an inout parameter or a mutable field, a deque place as for
@@ -1838,6 +1853,25 @@ fn tree_count(t: Tree) -> i64
   [borrowed parameter](tests/spec/lg3_into_str_borrowed.pruv),
   [use after the handover](tests/spec/lg3_into_str_use_after.pruv),
   [wrong length postcondition](tests/spec/lg3_into_str_ens.pruv).
+- R-6e-23b **Handing an owned str over as a String (SD-LANG-15, gap 55).** `str_into_string(move v) -> String` is the
+  inverse of R-6e-23: it consumes an owned `str` (an owned local, the payload binder of an owned `match` scrutinee, a
+  field moved under the R-6e-23 field rules, or a call result) and gives its buffer to the `String` without copying, so it
+  needs no `! alloc` (hand Rust `let u: String = v;` / `Some(v)`, since a `str` value is a Rust `String`). This keeps a
+  decoded `str` payload (`Field::Value(text: str)`) on the hand single copy when it is stored as `Option<String>`;
+  `Option<str>` stays `type/type_argument` (the `String` form is the type argument). After the call `v` is dead until
+  reassigned. The proof knows `len(result) == len(v)` and every byte, as for `string_from`, with the same requires
+  `len(v) <= 2^40` (`verify/call_requires`). Rejected: a bare name without `move` (`type/foreign_move` "missing move in a
+  consuming argument"), a later use (`type/foreign_move` "use after move"), a read parameter or the payload binder of a
+  read parameter (`type/foreign_move` / `type/array_alias`, Rust `&str`; the fix is a `string_from` copy, since a `take`
+  str parameter is itself rejected), and any other argument such as a literal, a field read, a value `if` / `match`, or a
+  call whose result borrows an argument (`ref str from(s)`) (`type/foreign_move` "str_into_string needs an owned str";
+  copy it with `string_from`). A field `move h.t` follows the R-6e-23 field rules (an owned local is then partly moved;
+  restoring the field in the next statement is not a field rule, as for a `String` field). Code: Rust emits the argument
+  itself (no helper call); LLVM hands the buffer, length and capacity of the moved local, binder or field over (the
+  `move` already emptied the source; no `pruv_copy_v2`), so no buffer is copied or left without an owner. Tests: [accept](tests/spec/r6e_23b_str_into_string.pruv),
+  [runtime](tests/runtime/sdl15_str_into_string.pruv), rejected: [missing move](tests/spec/r6e_23b_missing_move.pruv),
+  [not owned](tests/spec/r6e_23b_literal.pruv), [read parameter binder](tests/spec/r6e_23b_read_param_binder.pruv),
+  [use after](tests/must_reject/sdl15_str_into_string_use.pruv), [read parameter](tests/must_reject/sdl15_str_into_string_param.pruv), [borrowed call result](tests/spec/r6e_23b_borrowed_call.pruv), [value if](tests/spec/r6e_23b_value_if.pruv), [module call accepted](tests/spec/r6e_23b_module_call/root.pruv), [runtime field move](tests/runtime/sdl15_str_field_move.pruv).
 - R-6e-24 **Return inside a mutable element arm (L-gaps 15).** A `return` (with or without a value) may stand inside
   the `Some` arm of `map_get_mut` or `vec_at_mut` (R-6e-4, R-6e-7), also inside arms nested on disjoint fields
   (R-6e-8); it ends the borrow like hand Rust `return` inside `if let Some(d) = v.get_mut(i)`. The verifier first
@@ -4060,6 +4094,16 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [adapter](tests/spec/r6q_6_adapter.pruv), [not text](tests/spec/r6q_6_not_text.pruv),
   [scalar bound](tests/must_reject/sdl6_chars_overflow.pruv), [zip](tests/must_reject/sdl6_chars_zip.pruv),
   [decreases](tests/spec/r6q_6_decreases.pruv), [pair binder](tests/spec/r6q_6_pair.pruv).
+- R-6q-6b **Step width is the push width (SD-LANG-15, gap 54).** In a `for c in P.chars()` body the step width `w`
+  of R-6q-6 is the UTF-8 width of `c`: 1, 2, 3 or 4 for `c` below `0x80`, `0x800`, `0x10000` or above, the same `w`
+  `string_push_char(out, c)` adds (R-6g8-2). So a loop that pushes each `c` once keeps `len(out) <= index(c)` (or
+  `len(out) == index(c)`), and the pkgs text `one_line` hand shape proves `len(result) <= len(s)`. Proof story: the
+  verifier reads `c` as one uninterpreted function of the bytes and the offset, `c == char_at(P, k)`, and the width at
+  the step as the UTF-8 width of that same term; `chars()` decodes valid UTF-8, whose shortest-form encoding of a
+  scalar value has exactly that width. Pushing another character or `c` twice still needs its own bound
+  (`verify/invariant_preserved`). Code is unchanged (Rust `for c in s.chars() { out.push(c); }`, LLVM as R-6q-6).
+  Tests: [accept](tests/spec/r6q_6b_push_width.pruv), [runtime](tests/runtime/sdl15_push_width.pruv),
+  rejected: [other character](tests/spec/r6q_6b_other_char.pruv), [pushed twice](tests/must_reject/sdl15_chars_push_twice.pruv).
 - R-6q-6a **Tuple field places (SD-LANG-7).** The place `P` of `P.chars()` (and of `P.iter()` / `P.iter_mut()`) may
   step through a tuple index like a named field (`p.0.chars()`, `w.q.1.chars()`); every R-6q-6 rule and fact holds, and
   for `chars()` a component that is not text is `type/for_iterable`; `iter_mut()` needs a mutable root (`inout p`, else

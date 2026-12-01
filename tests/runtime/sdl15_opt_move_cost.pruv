@@ -1,0 +1,13 @@
+// SD-LANG-15 R-6e-31k: the `Some(q)` binder move of an owned `Option<P>` local inside a function with a cost clause
+// (LLVM binds q to the payload slot there too; it was a record value loaded as a pointer)
+pub struct P { s: String, n: i64 }
+fn keepp(take q: P) -> i64 cost 1 { if q.n < 0 || q.n > 1000 { return 0; } return q.n * 10 + len(q.s); }
+fn use2(take p: P) -> i64 cost 10 {
+  let o: Option<P> = Some::<P>(move p);
+  match o { Some(q) => { return keepp(move q); } None => { return -1; } }
+}
+pub fn run(n: i64) -> i64 ! alloc {
+  if n < 0 || n > 1000 { return 0; }
+  return use2(P { s: string_from("abc"), n: n });
+}
+pub fn main() -> () { return; }

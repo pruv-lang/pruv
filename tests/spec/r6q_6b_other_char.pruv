@@ -1,0 +1,15 @@
+// spec: R-6q-6b reject
+// the width fact is about c itself: pushing a two-byte character for each one-byte c does not stay within len(s)
+fn widen(s: str) -> String ! alloc
+  requires len(s) <= 1000
+  ensures len(result) <= len(s)
+{
+  let mut out: String = string_new();
+  for c in s.chars()
+    invariant len(out) <= index(c)
+  {
+    out = string_push_char(move out, 233);
+  }
+  return move out;
+}
+pub fn main() -> () { return; }

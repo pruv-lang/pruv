@@ -1,0 +1,18 @@
+// spec: R-6e-23b accept
+// an owned str payload moves into a String with no copy (Rust `Some(v)`)
+enum Field { Value(text: str), Missing }
+fn mk() -> Field ! alloc { return Field::Value(string_into_str(string_from("ab"))); }
+fn pick() -> Option<String> ! alloc {
+  let f: Field = mk();
+  let mut cwd: Option<String> = None::<String>;
+  match f { Field::Value(v) => { cwd = Some::<String>(str_into_string(move v)); } Field::Missing => {} }
+  return move cwd;
+}
+fn same(n: i64) -> String ! alloc
+  requires 0 <= n && n <= 100
+  ensures len(result) == 3
+{
+  let s: str = string_into_str(string_from("abc"));
+  return str_into_string(move s);
+}
+pub fn main() -> () { return; }

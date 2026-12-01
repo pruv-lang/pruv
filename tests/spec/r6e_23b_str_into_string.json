@@ -1,0 +1,1 @@
+{"gen_contains": ["cwd = Some::<::std::string::String>(v);"], "gen_absent": ["str_into_string(&"]}

@@ -1,0 +1,18 @@
+// SD-LANG-15 R-6e-31k: an owned `Option<P>` local (P owns a String) built in place, its `Some(q)` binder moved
+// into a `take` parameter, and the whole local handed back with `return move o` (no clone, no alloc for the return)
+struct P { s: String, n: i64 }
+fn keepp(take q: P) -> i64 { if q.n < 0 || q.n > 1000 { return 0; } return q.n * 10 + len(q.s); }
+fn wrap(take p: P) -> Option<P> { let o: Option<P> = Some::<P>(move p); return move o; }
+fn mk(n: i64) -> Option<P> ! alloc {
+  if n < 0 { return None::<P>; }
+  return wrap(P { s: string_from("abc"), n: n });
+}
+pub fn use1(n: i64) -> i64 ! alloc {
+  let o: Option<P> = mk(n);
+  match o { Some(q) => { return keepp(move q); } None => { return -1; } }
+}
+pub fn use2() -> i64 ! alloc {
+  let o: Option<P> = Some::<P>(P { s: string_from("hello"), n: 4 });
+  match o { Some(q) => { return keepp(move q); } None => { return -1; } }
+}
+pub fn main() -> () { return; }

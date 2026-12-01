@@ -1,0 +1,7 @@
+// spec: R-6e-23b accept
+// an owned str result of a child module's function is handed over as a String (a module call is not a value branch)
+mod mk;
+pub fn run() -> i64 ! alloc {
+  let u: String = str_into_string(crate::mk::make());
+  return len(u);
+}

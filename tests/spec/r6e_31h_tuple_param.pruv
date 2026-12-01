@@ -1,0 +1,5 @@
+// spec: R-6e-31h accept
+// SD-LANG-15 (SD-LANG-14 audit): match on a tuple component of a read parameter is a view (Rust t.1.as_deref())
+fn f(t: (i64, Option<String>)) -> i64 {
+  match t.1 { Some(a) => { return len(a); } None => { return 0; } }
+}

@@ -1,0 +1,9 @@
+// spec: R-6e-23b reject
+// the payload binder of a read parameter is borrowed (Rust `&str`), so it cannot be handed over
+enum Field { Value(text: str), Missing }
+fn pick(f: Field) -> Option<String> {
+  let mut cwd: Option<String> = None::<String>;
+  match f { Field::Value(v) => { cwd = Some::<String>(str_into_string(move v)); } Field::Missing => {} }
+  return cwd;
+}
+pub fn main() -> () { return; }

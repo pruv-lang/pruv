@@ -1,0 +1,6 @@
+// spec: R-6e-31h reject
+// SD-LANG-15 (SD-LANG-14 audit): a value match over a borrowed Option<[i64]> yields an [i64] view; an owned-typed arm must be a new value
+fn f(o: Option<[i64]>) -> [i64] ! alloc {
+  let s: [i64] = match o { Some(a) => a, None => alloc(0, 0) };
+  return s;
+}
