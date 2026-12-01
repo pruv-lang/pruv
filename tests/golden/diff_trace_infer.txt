@@ -1917,8 +1917,14 @@ must_reject|tests/must_reject/s5_v_par_sum.pruv	1 case: obl=2 1	--infer=0025b63f
 must_reject|tests/must_reject/s5_v_recursive.pruv	1 case: obl=7 1	--infer=a79b8197fa60
 must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=13 1	--infer=7b9b893bf926
 must_reject|tests/must_reject/sdl4_loop_labeled_exit.pruv	1 case: obl=0 1	--infer=5aa1a102b123
+must_reject|tests/must_reject/sdl5_option_eq_struct.pruv	1 case: obl=0 1	--infer=7be1fa4eb653
+must_reject|tests/must_reject/sdl5_option_eq_wrong.pruv	1 case: obl=1 1	--infer=552ccc26f8fd
+must_reject|tests/must_reject/sdl5_string_inout_vec_alias.pruv	1 case: obl=0 1	--infer=6c93bee014fc
+must_reject|tests/must_reject/sdl5_string_inout_wrong.pruv	1 case: obl=2 1	--infer=9c9d7651044f
+must_reject|tests/must_reject/sdl5_value_if_result_string.pruv	1 case: obl=0 1	--infer=e0040ae80ff6
+must_reject|tests/must_reject/sdl5_value_if_result_wrong.pruv	1 case: obl=3 1	--infer=fe45b070db50
 must_reject|tests/must_reject/sdlang_1_contract_wrong.pruv	1 case: obl=2 1	--infer=1895e11c3372
-must_reject|tests/must_reject/sdlang_1_inout_same_call.pruv	1 case: obl=0 1	--infer=c311758a42f3
+must_reject|tests/must_reject/sdlang_1_inout_same_call.pruv	1 case: obl=0 1	--infer=14d0fc0953ce
 must_reject|tests/must_reject/sdlang_1_moved.pruv	1 case: obl=0 1	--infer=4813f9f62bc0
 must_reject|tests/must_reject/sdlang_1_requires.pruv	1 case: obl=1 1	--infer=f61bbcf8c6c5
 must_reject|tests/must_reject/sdlang_1_vec_elem_bounds.pruv	1 case: obl=1 1	--infer=7dab176441dc
@@ -2593,6 +2599,10 @@ runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	--infer=7b0bc505e
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=64 1	--infer=8fb1138aa0e7
 runtime|tests/runtime/sdl4_rt_to_bits.pruv	1 case: obl=2 1	--infer=1dc9fa7ca149
 runtime|tests/runtime/sdl4_rt_u64bits.pruv	1 case: obl=8 1	--infer=4eeab17bd935
+runtime|tests/runtime/sdl5_rt_option_eq.pruv	1 case: obl=23 1	--infer=3e6509593f8a
+runtime|tests/runtime/sdl5_rt_parse_i64.pruv	1 case: obl=29 1	--infer=8c9c7009d21c
+runtime|tests/runtime/sdl5_rt_string_inout.pruv	1 case: obl=41 1	--infer=953ee48d4377
+runtime|tests/runtime/sdl5_rt_value_if_result.pruv	1 case: obl=13 1	--infer=724ecac54554
 runtime|tests/runtime/sdlang_1_string_str.pruv	1 case: obl=42 1	--infer=01314f816f91
 runtime|tests/runtime/sdlang_4_copy_range_fixed.pruv	1 case: obl=27 1	--infer=11c6682fcb4b
 runtime|tests/runtime/sdlang_5_take_struct.pruv	1 case: obl=21 1	--infer=9d346b5f4e6f

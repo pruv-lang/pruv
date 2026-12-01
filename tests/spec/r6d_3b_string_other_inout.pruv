@@ -1,5 +1,5 @@
-// spec: R-6d-3b reject
-// any inout argument in the call (here of another place) turns the String lend off
+// spec: R-6d-3c reject
+// a String field lent next to an inout argument of the same place overlaps it (Rust E0502)
 struct Turn { prompt: String, n: i64 }
 fn w(s: str) -> i64 {
   return 1;
@@ -8,5 +8,5 @@ fn h(inout t: Turn, s: str) -> i64 {
   return w(s);
 }
 fn g(inout t: Turn, u: Turn) -> i64 {
-  return h(inout t, u.prompt);
+  return h(inout t, t.prompt);
 }

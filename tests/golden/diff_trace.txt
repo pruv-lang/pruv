@@ -1918,8 +1918,14 @@ must_reject|tests/must_reject/s5_v_par_sum.pruv	1 case: obl=2 1	default=2926e00c
 must_reject|tests/must_reject/s5_v_recursive.pruv	1 case: obl=7 1	default=cd2ce4e57b8c
 must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=5 1	default=8794618ea5f4
 must_reject|tests/must_reject/sdl4_loop_labeled_exit.pruv	1 case: obl=0 1	default=6c6728e52c02
+must_reject|tests/must_reject/sdl5_option_eq_struct.pruv	1 case: obl=0 1	default=2ade734f6854
+must_reject|tests/must_reject/sdl5_option_eq_wrong.pruv	1 case: obl=1 1	default=df90746c68b3
+must_reject|tests/must_reject/sdl5_string_inout_vec_alias.pruv	1 case: obl=0 1	default=b97dd6c2c57c
+must_reject|tests/must_reject/sdl5_string_inout_wrong.pruv	1 case: obl=2 1	default=616eaea4ca09
+must_reject|tests/must_reject/sdl5_value_if_result_string.pruv	1 case: obl=0 1	default=3e37d543e9cc
+must_reject|tests/must_reject/sdl5_value_if_result_wrong.pruv	1 case: obl=3 1	default=0fd644bb7af7
 must_reject|tests/must_reject/sdlang_1_contract_wrong.pruv	1 case: obl=2 1	default=91d9f953d149
-must_reject|tests/must_reject/sdlang_1_inout_same_call.pruv	1 case: obl=0 1	default=748e2cbf822b
+must_reject|tests/must_reject/sdlang_1_inout_same_call.pruv	1 case: obl=0 1	default=71e6a28da69b
 must_reject|tests/must_reject/sdlang_1_moved.pruv	1 case: obl=0 1	default=3787be2c60db
 must_reject|tests/must_reject/sdlang_1_requires.pruv	1 case: obl=1 1	default=aa978e0f3b88
 must_reject|tests/must_reject/sdlang_1_vec_elem_bounds.pruv	1 case: obl=1 1	default=dc0e092b6fb5
@@ -2594,6 +2600,10 @@ runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	default=fba9b2f54
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=30 1	default=37f837918c58
 runtime|tests/runtime/sdl4_rt_to_bits.pruv	1 case: obl=2 1	default=b2cdf1b7cd6a
 runtime|tests/runtime/sdl4_rt_u64bits.pruv	1 case: obl=8 1	default=6f413c690c40
+runtime|tests/runtime/sdl5_rt_option_eq.pruv	1 case: obl=23 1	default=e5953c4dcb9e
+runtime|tests/runtime/sdl5_rt_parse_i64.pruv	1 case: obl=29 1	default=e9aa397ea1af
+runtime|tests/runtime/sdl5_rt_string_inout.pruv	1 case: obl=25 1	default=f60b7e9fb193
+runtime|tests/runtime/sdl5_rt_value_if_result.pruv	1 case: obl=13 1	default=7ff34a25cd56
 runtime|tests/runtime/sdlang_1_string_str.pruv	1 case: obl=34 1	default=b521acb2768f
 runtime|tests/runtime/sdlang_4_copy_range_fixed.pruv	1 case: obl=27 1	default=3f7dc3e870ae
 runtime|tests/runtime/sdlang_5_take_struct.pruv	1 case: obl=21 1	default=0a89b6a5c1e6

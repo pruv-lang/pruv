@@ -1,0 +1,33 @@
+// spec: R-6d-3c accept
+// a String place (field, Vec element field, local) lent to a `str` parameter in a call with an inout argument
+// of another place: Rust `begin(&mut c, &turn.prompt)`
+struct Turn { prompt: String, n: i64 }
+struct Col { total: i64, last: i64 }
+struct Pair { col: Col, prompt: String }
+
+fn begin(inout c: Col, p: str) -> ()
+  requires c.total >= 0 && c.total < 1000000
+  ensures c.total == old(c.total) + 1 && c.last == len(p)
+{
+  c.total = c.total + 1;
+  c.last = len(p);
+}
+
+fn g(t: Turn, v: Vec<Turn>, s: String) -> i64 ! alloc
+  requires len(v) == 1
+  ensures result == len(t.prompt) + len(s)
+{
+  let mut col: Col = Col { total: 0, last: 0 };
+  begin(inout col, t.prompt);
+  let a: i64 = col.last;
+  begin(inout col, vec_get::<Turn>(v, 0).prompt);
+  begin(inout col, s);
+  return a + col.last;
+}
+
+fn disjoint(inout p: Pair) -> ()
+  requires p.col.total >= 0 && p.col.total < 1000000
+  ensures p.col.last == len(p.prompt)
+{
+  begin(inout p.col, p.prompt);
+}

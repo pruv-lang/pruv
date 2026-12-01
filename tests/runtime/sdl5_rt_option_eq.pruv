@@ -1,0 +1,38 @@
+// SD-LANG-5 runtime (R-6e-30c, g34c): Option / Result == in code on both backends
+enum Reject { InvalidPacket, InputTooLarge }
+
+fn env_check(n: i64) -> Result<(), Reject> {
+  if n < 0 { return Err(Reject::InvalidPacket); }
+  if n > 100 { return Err(Reject::InputTooLarge); }
+  return Ok(());
+}
+
+fn ok_code(n: i64) -> i64 ensures result >= 0 && result <= 2 {
+  let r: Result<(), Reject> = env_check(n);
+  if r == Ok(()) { return 0; }
+  if r == Err(Reject::InputTooLarge) { return 2; }
+  return 1;
+}
+
+fn half(n: i64) -> Option<i64> {
+  if n >= 0 && n <= 1000 && n % 2 == 0 { return Some(n / 2); }
+  return None;
+}
+
+fn opt_code(n: i64) -> i64 ensures result >= 0 && result <= 3 {
+  let o: Option<i64> = half(n);
+  let p: Option<i64> = Some(7);
+  if o == p { return 3; }
+  if o != None { return 2; }
+  if o == None { return 1; }
+  return 0;
+}
+
+fn flag(b: bool) -> Option<bool> ensures result == Some(b) { return Some(b); }
+
+pub fn check() -> i64 {
+  let a: i64 = ok_code(5) * 1000 + ok_code(-1) * 100 + ok_code(500) * 10;
+  let b: i64 = opt_code(14) * 100 + opt_code(4) * 10 + opt_code(3);
+  let c: i64 = if flag(true) == Some(true) && flag(false) != Some(true) { 1 } else { 0 };
+  return a * 10000 + b * 10 + c;
+}

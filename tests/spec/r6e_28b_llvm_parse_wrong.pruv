@@ -1,0 +1,8 @@
+// spec: R-6e-28b reject
+// SD-LANG-5: the LLVM lowering keeps the R-6e-28 proof story; a parsed value is any i64 ("-5" parses)
+fn g(t: str) -> i64 ensures result >= 0 {
+  match str_parse_i64(subview(t, 0, len(t))) {
+    Some(n) => { return n; }
+    None => { return 0; }
+  }
+}

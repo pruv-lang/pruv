@@ -1367,3 +1367,15 @@ Rust shape: `loop { .. }` (rustc treats a `loop` with no `break` as diverging, w
 | gap 19c a `String` field of a `Vec` element as a `str` argument (`turns::begin(turn.prompt)`) | `type/type_mismatch` "expected str, found String" | the field-place-to-`str` borrow of R-6e for an element of a `Vec` |
 | gap 36b u64 shift / `f64_from_bits(u64)` | closed: u64 shifts by R-6p-20 (SD-LANG-4), `f64_from_bits` takes `u64` by R-6z1-11 (SD-LANG-3) | - |
 | gap 11b `copy(stamp)` without `.to_vec()` when a struct with `[u8]` exists | closed in SD-LANG-4 (R-6t-4e, runtime `sdl4_rt_copy_moved`) | - |
+
+### 19.10 SD-LANG-5 (2026-12-01)
+
+| item | row | rule | reject codes | proof story | LLVM |
+|---|---|---|---|---|---|
+| 1 gap 19c | R-6d-3c | a `String` place (local, parameter, field path, `vec_get::<S>(v, i).f`) lent to a `str` parameter also in a call with `inout` arguments (`turns::begin(inout col, turn.prompt)`) | `type/inout_alias` (the lent place overlaps an `inout` place: prefix, or the same Vec), `type/type_mismatch` (a non-place `String`, R-6d-3) | the callee's `str` parameter is the lent text value (R-6d-3b); the call changes only the `inout` places, which are disjoint from it | supported: data and length of the String |
+| 2 gap 42 | R-6r-5 | `()` is a value payload, so a value `if` / `match` chooses a `Result<(), E>` (and `Option<E>`, `Result<P, E>` of values) | `type/value_branch_type` (a bare `unit`, a `Result` with a `String` payload) | each arm under its path condition (R-6w-3) | supported: the chosen `{i1, payload}` pair |
+| 4 g34c | R-6e-30c | `==` / `!=` in code on `Option` / `Result` of integers, `bool`, `()`, plain enums (nested too) | `type/eq_type` (struct, `f64`, array, `str` payload; String / collection payloads "collections cannot be compared") | the contract datatype equality (R-6e-30) | supported: tag, then the active payload (built-in `Option<i64>` pair and generic layout) |
+| 3 gap 43 | R-6e-28b | `str_parse_i64` on LLVM, on a `str` parameter, a String place or a `subview` | none new (R-6e-28 codes) | unchanged (R-6e-28: `Some` of any i64 or `None`) | supported: `@pruv_parse_i64` helper over the bytes, Rust `str::parse::<i64>` text rule (sign, digits, i64 range via an i128 magnitude), no copy |
+
+Rust shape: `begin(&mut col, t.prompt.as_str())`, `(if wire { env_check_wire(n) } else { env_check(n) })`,
+`t.parse::<i64>().ok()`.

@@ -1,0 +1,36 @@
+// SD-LANG-5 runtime (R-6d-3c, gap 19c): a String place lent to a `str` parameter next to an inout argument
+struct Turn { prompt: String, n: i64 }
+struct Col { total: i64, sum: i64 }
+
+fn begin(inout c: Col, p: str) -> ()
+  requires c.total >= 0 && c.total < 1000 && c.sum >= 0 && c.sum < 1000000 && len(p) < 1000
+  ensures c.total == old(c.total) + 1 && c.sum == old(c.sum) + len(p)
+{
+  c.total = c.total + 1;
+  c.sum = c.sum + len(p);
+}
+
+fn mk(n: i64) -> String ! alloc requires n >= 0 && n < 100 ensures len(result) == n {
+  let mut s: String = string_new();
+  let mut i: i64 = 0;
+  while i < n invariant i >= 0 && i <= n && len(s) == i decreases n - i {
+    s = string_push_str(move s, "a");
+    i = i + 1;
+  }
+  return move s;
+}
+
+pub fn check() -> i64 ! alloc {
+  let mut v: Vec<Turn> = vec_new::<Turn>();
+  v = vec_push::<Turn>(move v, Turn { prompt: mk(3), n: 0 });
+  v = vec_push::<Turn>(move v, Turn { prompt: mk(5), n: 1 });
+  let t: Turn = Turn { prompt: mk(7), n: 2 };
+  let mut col: Col = Col { total: 0, sum: 0 };
+  let mut i: i64 = 0;
+  while i < len(v) invariant i >= 0 && i <= len(v) && col.total == i && col.sum >= 0 && col.sum <= 5 * i decreases len(v) - i {
+    begin(inout col, vec_get::<Turn>(v, i).prompt);
+    i = i + 1;
+  }
+  begin(inout col, t.prompt);
+  return col.total * 100 + col.sum;
+}

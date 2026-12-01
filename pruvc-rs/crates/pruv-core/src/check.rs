@@ -4755,6 +4755,17 @@ impl Checker {
                 })))
     }
 
+    /// SD-LANG-5 (R-6e-30c): `Option` / `Result` whose payloads are integers, `bool`, `()` or code-comparable enums
+    /// (or such `Option` / `Result` again) compare with `==` in code: equal tags and equal payloads, Rust's derived
+    /// `PartialEq`.
+    fn code_eq_option(&self, t: &GType) -> bool {
+        t.owner.is_none()
+            // a bare `option` is the built-in `Option<i64>`
+            && (t.name == "option" && t.args.len() <= 1 || t.name == "result" && t.args.len() == 2)
+            && t.args.iter().all(|a| a.int_width().is_some() || *a == boolt() || *a == unitt()
+                || self.code_eq_enum(a) || self.code_eq_option(a))
+    }
+
     /// R-6g-1: the ordinary argument checks have already handled aliases within each call.
     fn check_inout_context(&self, exprs: &[&Expr], context: InoutContext<'_>) -> Res<()> {
         if !self.uses_inout {
@@ -7487,7 +7498,7 @@ impl Checker {
                                 "runtime equality only compares i64 or bool; == on a type parameter works in contracts",
                             ));
                         }
-                        if lt.int_width().is_none() && lt != boolt() && !is_f64(&lt) && !c && !self.code_eq_enum(&lt) {
+                        if lt.int_width().is_none() && lt != boolt() && !is_f64(&lt) && !c && !self.code_eq_enum(&lt) && !self.code_eq_option(&lt) {
                             return Err(terr(x.line, x.col, "eq_type", "== only compares i64 or bool in code", "use match"));
                         }
                         if self.contract_mixed_usize(c, &lt, rt.as_ref(), &mut x.right, scope)? {
@@ -8184,7 +8195,8 @@ impl Checker {
         if crate::llvmgen::is_owned_result(&t.to_key()) || t.is_fixed() || t.view_base().is_some() || t.view_payload().is_some() {
             return None;
         }
-        if t.int_width().is_some() || *t == boolt() || is_f64(t) {
+        // SD-LANG-5 (R-6r-5): `()` is a value, so `Result<(), E>` of a value `E` is a value too
+        if t.int_width().is_some() || *t == boolt() || is_f64(t) || *t == unitt() {
             return Some(false);
         }
         if t.is_array() || *t == strt() || t.is_collection() || self.is_extended(t) {
@@ -8572,6 +8584,16 @@ impl Checker {
                     self.expect(&mut e.args[i], &want, scope, c, None)?;
                 } else if collection_place && want.to_key() == "string" {
                     self.check_text_key(&mut e.args[i], scope, c, None)?;
+                } else if user_call && !c && want == strt() && self.funcs.contains_key(&n)
+                    && (place_root(&e.args[i]).is_some() || !f.foreign && vec_elem_field(&e.args[i]))
+                {
+                    // SD-LANG-5 (R-6d-3c): a String place lent to a `str` parameter next to inout arguments, like
+                    // Rust `f(&mut c, &t.prompt)`; the inout_alias check below rejects a lent place that overlaps
+                    // an inout place
+                    let got = self.text_expr(&mut e.args[i], scope, c)?;
+                    if got.to_key() != "string" {
+                        self.check_expected_type(&e.args[i], &want, None, got)?;
+                    }
                 } else if user_call {
                     self.expect_call_arg(&mut e.args[i], &want, scope, c, !f.foreign && !self.takes[&n][i], !f.holds_args)?;
                 } else {

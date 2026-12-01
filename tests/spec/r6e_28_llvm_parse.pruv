@@ -1,9 +1,0 @@
-// spec: R-6e-28 reject
-// P17: parsing is Rust-only for now (P17-1), also in a program with no String
-fn f(t: str) -> i64 {
-  let o: Option<i64> = str_parse_i64(t);
-  match o {
-    Some(v) => { return v; }
-    None => { return 0; }
-  }
-}

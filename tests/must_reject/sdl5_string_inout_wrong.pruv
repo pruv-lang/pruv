@@ -1,0 +1,8 @@
+struct Turn { prompt: String, n: i64 }
+struct Col { last: i64 }
+fn begin(inout c: Col, p: str) -> () ensures c.last == len(p) { c.last = len(p); }
+fn g(t: Turn, u: Turn) -> i64 ensures result == len(u.prompt) {
+  let mut col: Col = Col { last: 0 };
+  begin(inout col, t.prompt);
+  return col.last;
+}

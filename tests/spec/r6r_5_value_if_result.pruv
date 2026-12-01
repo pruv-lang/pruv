@@ -1,0 +1,37 @@
+// spec: R-6r-5 accept
+// a value `if` choosing a `Result<(), E>` (and `Option` / `Result` of value payloads), like Rust
+// `let e1 = if wire { env_check_wire(p) } else { env_check(p) };`
+enum Reject { InvalidPacket, InputTooLarge }
+struct P { a: i64, b: bool }
+
+fn env_check(n: i64) -> Result<(), Reject> ensures (n < 0) == !is_ok(result) {
+  if n < 0 { return Err(Reject::InvalidPacket); }
+  return Ok(());
+}
+
+fn env_check_wire(n: i64) -> Result<(), Reject> ensures (n > 100) == !is_ok(result) {
+  if n > 100 { return Err(Reject::InputTooLarge); }
+  return Ok(());
+}
+
+fn step(n: i64, wire: bool) -> Result<(), Reject>
+  ensures (wire && n > 100) ==> !is_ok(result)
+  ensures (!wire && n >= 0) ==> is_ok(result)
+{
+  let e1: Result<(), Reject> = if wire { env_check_wire(n) } else { env_check(n) };
+  return e1;
+}
+
+fn pick(w: bool) -> Result<(), Reject> ensures w == is_ok(result) {
+  return if w { Ok(()) } else { Err(Reject::InputTooLarge) };
+}
+
+fn opt(w: bool) -> Option<Reject> ensures w == is_some(result) {
+  let x: Option<Reject> = if w { Some(Reject::InvalidPacket) } else { None };
+  return x;
+}
+
+fn rec(w: bool) -> Result<P, Reject> ensures w ==> is_ok(result) && ok_val(result).a == 1 {
+  let x: Result<P, Reject> = if w { Ok(P { a: 1, b: true }) } else { Err(Reject::InvalidPacket) };
+  return x;
+}

@@ -795,17 +795,27 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   `Vec<S>` element (`vec_get::<S>(v, i).f`, R-6e-3), is lent for the call with no copy (Rust `s.as_str()` /
   `(&v[i].f).as_str()`, the hand `&turn.prompt` deref; LLVM the String's data and length). The callee's `str`
   parameter is the same text value for the prover, so its `requires` is checked and its `ensures` instantiated on
-  that value; the element index of a `vec_get` argument keeps its range obligation. A call that has an `inout`
-  argument, even of another place, keeps the old rule (`type/type_mismatch`), so the lent text never aliases a place
-  the call changes; any
+  that value; the element index of a `vec_get` argument keeps its range obligation. A call that also has an `inout`
+  argument follows R-6d-3c; any
   other `String` expression (a call result, a moved binding) is rejected as in R-6d-3.
   Tests: [accept](tests/spec/r6d_3b_string_place_pruv_str.pruv), [reject non-place](tests/spec/r6d_3b_string_call_pruv_str.pruv),
-  [reject with an inout of another place](tests/spec/r6d_3b_string_other_inout.pruv),
   [runtime both backends](tests/runtime/sdlang_1_string_str.pruv); also rejected: a wrong claim about the lent text
   ([ensures](tests/must_reject/sdlang_1_contract_wrong.pruv)), an unproved callee requires
   ([requires](tests/must_reject/sdlang_1_requires.pruv)), a [moved binding](tests/must_reject/sdlang_1_moved.pruv),
   an [inout argument in the same call](tests/must_reject/sdlang_1_inout_same_call.pruv) and an unproved
   [element index](tests/must_reject/sdlang_1_vec_elem_bounds.pruv).
+- R-6d-3c **String places lent next to `inout` arguments (SD-LANG-5, 2026-12-01).** A call with `inout` arguments
+  also lends a `String` place (a local, parameter or field path, or `vec_get::<S>(v, i).f`) to a `str` parameter,
+  like Rust `begin(&mut col, &turn.prompt)`. The lent place must not overlap any `inout` place of the same call
+  (`type/inout_alias`, the R-6d-1 rule: one is a prefix of the other, or both name the same Vec), so the lent text is
+  never a place the call changes; disjoint fields of one struct (`begin(inout p.col, p.prompt)`) are allowed. The
+  prover sees the text value at the call (R-6d-3b). Code: Rust `begin(&mut col, t.prompt.as_str())`; LLVM passes
+  the String's data and length. Tests: [accept](tests/spec/r6d_3c_string_inout_call.pruv),
+  [reject an overlapping place](tests/spec/r6d_3b_string_other_inout.pruv),
+  [runtime both backends](tests/runtime/sdl5_rt_string_inout.pruv); also rejected: the
+  [same struct](tests/must_reject/sdlang_1_inout_same_call.pruv), an element of the
+  [inout Vec](tests/must_reject/sdl5_string_inout_vec_alias.pruv) and a
+  [wrong ensures](tests/must_reject/sdl5_string_inout_wrong.pruv).
 - R-6d-4 **Host records (LG1-2 G3).** A top-level item `trusted rust struct Name { f: T, .. } = "::crate::Path";`
   declares a record whose Rust type is owned by a `--rust-extern` crate (or `::std`, as for fn paths). Field types are limited to `bool`,
   `i8`..`i64`, `u8`..`u64`, `f64` (P18a-2), `Option<f64>` (P18a-3, R-6z1-7), `String` and `Vec<i64>`; type parameters and invariants are rejected
@@ -1315,8 +1325,8 @@ fn tree_count(t: Tree) -> i64
   `write!(s, "{:0pruv_w$}", x, pruv_w = w as usize)` on the moved `String` (no intermediate `String`; with
   `--foreign-checks all` the helper also keeps a copy of the input and rebuilds the suffix with `format!` to check the
   postcondition) and
-  `t.parse::<i64>().ok()`. A wrong argument type is `type/type_mismatch`. The LLVM backend rejects the three
-  functions (`codegen/unsupported_type`, "integer text (P17) needs the Rust backend"). Tests cover
+  `t.parse::<i64>().ok()`. A wrong argument type is `type/type_mismatch`. The LLVM backend rejects the two
+  builders (`codegen/unsupported_type`, "integer text (P17) needs the Rust backend"); `str_parse_i64` is R-6e-28b. Tests cover
   [parse results](tests/spec/r6e_28_parse.pruv), [the builder at run time](tests/spec/r6e_28_text.pruv),
   [a narrow parse](tests/spec/r6e_28_narrow.pruv), [a str view](tests/spec/r6e_28_view.pruv),
   [result lengths](tests/spec/r6e_28_length.pruv), [a literal with no effect](tests/spec/r6e_28_parse_literal.pruv); rejected uses: [a variable width](tests/spec/r6e_28_width_var.pruv),
@@ -1329,7 +1339,15 @@ fn tree_count(t: Tree) -> i64
   [padded room](tests/spec/r6e_28_room_pad.pruv), [a missing width](tests/spec/r6e_28_width_arity.pruv),
   [a bool width](tests/spec/r6e_28_width_bool.pruv), [missing alloc](tests/spec/r6e_28_effect.pruv),
   [missing alloc, padded](tests/spec/r6e_28_effect_pad.pruv) and LLVM ([decimal](tests/spec/r6e_28_llvm.pruv),
-  [padded](tests/spec/r6e_28_llvm_pad.pruv), [parse with no String](tests/spec/r6e_28_llvm_parse.pruv)).
+  [padded](tests/spec/r6e_28_llvm_pad.pruv)).
+- R-6e-28b **`str_parse_i64` on LLVM (SD-LANG-5, 2026-12-01).** The LLVM backend lowers `str_parse_i64(t)` to an
+  internal helper `@pruv_parse_i64(data, len) -> {i1, i64}` over the bytes of the `str` (a parameter, a String
+  place or a `subview`), with no copy and no allocation. It follows Rust `str::parse::<i64>`: an optional leading
+  `+` or `-`, then one or more ASCII digits and nothing else; the empty text, a sign alone, any other byte and a
+  value outside i64 give `None` (the magnitude is accumulated in i128 and stops above 2^63, so `-9223372036854775808`
+  parses). The proof story is R-6e-28 unchanged. Tests: [accept](tests/spec/r6e_28b_llvm_parse.pruv),
+  [runtime both backends with edge texts](tests/runtime/sdl5_rt_parse_i64.pruv), rejected:
+  [a parsed value claimed non-negative](tests/spec/r6e_28b_llvm_parse_wrong.pruv).
 - R-6e-29 **Owned `String` in the Some / Ok position (SD-LANG-1, 2026-12-01).** `Option<String>`,
   `Result<String, E>` and `Result<Option<String>, E>` are types of a local, parameter and result; `Option<String>`
   is also a non-generic struct field type (`created: Option<String>`; a `Result<String, E>` field is
@@ -1377,15 +1395,25 @@ fn tree_count(t: Tree) -> i64
   (unit-variant enums such as `enum Reject { InvalidPacket, InputTooLarge }` first), like hand Rust
   `#[derive(PartialEq)]`: equal tags, then the active variant's fields. Other types keep `type/eq_type`: recursive or
   generic enums, enums with struct, `f64`, array, `str` or `Vec` payloads (a `HashMap` payload is already
-  `type/foreign_owned_type` at the declaration), structs, `Option` / `Result` values
-  (`r == Ok(())`; match them or use `is_ok` / `is_err`). Proof story: the verifier already models enum values as
+  `type/foreign_owned_type` at the declaration) and structs; `Option` / `Result` values are R-6e-30c. Proof story: the verifier already models enum values as
   datatypes, so the code `==` is the contract datatype equality (an `ensures` over it is proved or refuted as usual).
   Rust prints `a == b` on the derived `PartialEq`; LLVM compares the tags and, under the same tag, the variant's
   fields (also in the union layout) (done, both backends at runtime).
   Tests: [accept](tests/spec/r6e_30_enum_eq.pruv), [wrong ensures](tests/spec/r6e_30_wrong_ensures.pruv),
   [recursive](tests/spec/r6e_30_recursive.pruv), [generic](tests/spec/r6e_30_generic.pruv),
-  [struct payload](tests/spec/r6e_30_struct_payload.pruv), [Result ==](tests/spec/r6e_30_result_eq.pruv),
-  [Option ==](tests/spec/r6e_30_option_eq.pruv), [runtime](tests/runtime/r6e_30_enum_eq.pruv).
+  [struct payload](tests/spec/r6e_30_struct_payload.pruv), [runtime](tests/runtime/r6e_30_enum_eq.pruv).
+- R-6e-30c **`Option` / `Result` equality in code (SD-LANG-5, 2026-12-01).** `==` / `!=` in code also compare two
+  `Option<T>` or `Result<T, E>` values whose payloads are integers, `bool`, `()`, R-6e-30 enums or such `Option` /
+  `Result` again (`env_check(n) == Ok(())`, `o == p` for `Option<i64>`), like Rust's derived `PartialEq`: equal tags,
+  then the active payload (a `None` payload is not compared). An untyped constructor on the right takes the left
+  type (R-6e-30b). Other payloads keep `type/eq_type` (a struct, `f64`, an array or `str`; a `String` or collection
+  payload is "collections cannot be compared"). Proof story: the code `==` is the contract datatype equality, as in
+  R-6e-30. Code: Rust `(r == Ok::<(), Reject>(()))`; LLVM compares the tag and, under `Some` / the same tag, the
+  payload (the built-in `Option<i64>` pair and the generic layout). Tests: [accept](tests/spec/r6e_30c_option_eq.pruv),
+  [Result<(), E>](tests/spec/r6e_30c_result_eq.pruv), [Option of an enum](tests/spec/r6e_30c_option_enum_eq.pruv),
+  [String payload](tests/spec/r6e_30c_option_string.pruv), [runtime both backends](tests/runtime/sdl5_rt_option_eq.pruv),
+  rejected: [a struct payload](tests/must_reject/sdl5_option_eq_struct.pruv), a
+  [wrong ensures](tests/must_reject/sdl5_option_eq_wrong.pruv).
 - R-6e-30b **Untyped constructors take the expected type arguments (SD-LANG-3, 2026-12-01).** Where a typed
   `Option<X>` or `Result<X, E>` is expected (a `let` annotation, a `return`, an argument of a program function, a field, an
   assignment target or an enclosing constructor's payload), an untyped `Some(x)` / `None` / `Ok(x)` / `Ok(())` / `Err(e)` takes
@@ -3742,6 +3770,16 @@ fn pair(n: i64) -> i64
   [break exit](tests/spec/r6r_4_break_exit.pruv), [false contract](tests/spec/r6r_4_wrong_ensures.pruv),
   [runtime](tests/runtime/sdl4_rt_loop.pruv), [labeled exit](tests/must_reject/sdl4_loop_labeled_exit.pruv),
   [measure](tests/must_reject/sdl4_loop_decreases.pruv), [no measure](tests/must_reject/p5_loop.pruv).
+- R-6r-5 **Value `if` of `Result<(), E>` (SD-LANG-5, 2026-12-01).** `()` counts as a value payload, so a value `if`
+  or `match` may choose a `Result<(), E>` (and `Option<E>`, `Result<P, E>`) when `E` and `P` are values (R-6w-2), as in
+  hand Rust `let e = if wire { env_check_wire(n) } else { env_check(n) };`. Each arm is proved under its path
+  condition (R-6w-3) and the callee's `ensures` hold for the chosen arm. A bare `unit` result and a `Result` with a
+  `String` payload stay `type/value_branch_type`. Code: Rust `(if c { a } else { b })`, `Ok::<(), E>(())` for a
+  literal arm; LLVM the `{i1, payload}` pair of the chosen arm. Tests: [accept](tests/spec/r6r_5_value_if_result.pruv),
+  [runtime both backends](tests/runtime/sdl5_rt_value_if_result.pruv), rejected:
+  [wrong ensures](tests/must_reject/sdl5_value_if_result_wrong.pruv),
+  [String payload](tests/must_reject/sdl5_value_if_result_string.pruv),
+  [String payload, spec](tests/spec/r6r_5_string_reject.pruv).
 
 ## 6s. Tuples (P6)
 ```
@@ -4301,7 +4339,7 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   type is an integer, `bool`, `char`, a non-borrowing struct or enum, an `Option`/`Result` of these, a tuple, an array,
   a `String`/`str`, a collection, an extended struct or a type parameter (P9a-8: every type argument is a value,
   R-6p, and each application is proved and compiled with its own type). A fixed array, a view, a borrowing struct,
-  `unit`, a handle and a `Result` with a `String` error are `type/value_branch_type`. For an owned type (arrays,
+  `unit`, a handle and a `Result` with a `String` error are `type/value_branch_type` (R-6r-5: a `Result<(), E>` is a value). For an owned type (arrays,
   strings, collections, extended structs and tuples with an owned component) every arm is a new value: a call (not one whose
   result borrows an argument through `from` or `ref`), a literal, a constructor or a bare `move x` (`type/value_branch_owned`; write `move x` or `copy(x)`); a `move x` arm
   stands only where the result is consumed (a `let`, a `return`, an owned argument), and a string literal arm makes a
