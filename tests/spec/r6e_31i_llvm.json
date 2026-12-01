@@ -1,1 +1,1 @@
-{"backend": "llvm", "stage": "codegen", "code": "unsupported_type", "out_contains": ["a take Option<P> parameter needs the Rust backend"]}
+{"backend": "llvm", "stage": "codegen", "code": "unsupported_type", "out_contains": ["a take Option<P> parameter needs the Rust backend"], "line": 4}

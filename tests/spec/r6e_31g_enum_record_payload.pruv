@@ -1,0 +1,9 @@
+// spec: R-6e-31g accept
+// an enum payload record that holds an Option<P> field (Rust enum E { A(H) })
+pub struct P { t: String, n: i64 }
+pub struct H { o: Option<P>, k: i64 }
+pub enum E { A(h: H), B }
+pub fn run() -> i64 {
+  let e: E = E::A(H { o: None::<P>, k: 3 });
+  match e { E::A(h) => { return h.k; } E::B => { return 0; } }
+}
