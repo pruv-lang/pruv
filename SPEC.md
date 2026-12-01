@@ -1624,7 +1624,9 @@ fn tree_count(t: Tree) -> i64
   [read record field](tests/spec/r6e_31h_field_read.pruv), [array field](tests/spec/r6e_31h_array_field.pruv), [runtime](tests/runtime/sdl12_opt_borrowed_payload.pruv),
   [hand turns shape, VecDeque element fields (SD-LANG-13, pkgs 1820)](tests/runtime/sdl13_turns_shape.pruv),
   [value match on String and array places (SD-LANG-14)](tests/spec/r6e_31h_value_accept.pruv), [runtime value match](tests/runtime/sdl14_opt_value_view.pruv),
-  [runtime `Option<Vec<T>>`](tests/runtime/sdl14_opt_vec_view.pruv), [`Option<Vec<T>>` accept](tests/spec/r6e_31h_vec_view.pruv), rejected:
+  [runtime `Option<Vec<T>>`](tests/runtime/sdl14_opt_vec_view.pruv), [`Option<Vec<T>>` accept](tests/spec/r6e_31h_vec_view.pruv), [tuple component of a read parameter](tests/spec/r6e_31h_tuple_param.pruv), rejected:
+  [str view bytes written](tests/spec/r6e_31h_immutable_string.pruv), [Vec view index-assigned](tests/spec/r6e_31h_not_array.pruv),
+  [value match arm hands an `[i64]` view out](tests/spec/r6e_31h_value_branch_owned.pruv),
   [binder given away](tests/spec/r6e_31h_binder_move.pruv), [value match arm gives the view away](tests/spec/r6e_31h_value_match.pruv),
   [value match: vector mutated in an arm](tests/must_reject/sdl14_value_view_vec_mutate.pruv),
   [value match: array binder moved](tests/must_reject/sdl14_value_view_array_move.pruv),
@@ -1654,7 +1656,7 @@ fn tree_count(t: Tree) -> i64
   Writing a field of a record moved whole (`Some(q)` then `q.n = 5`, or `keep(move q)` then `q.n = 5`) is
   `type/foreign_move` ("use after move", Rust E0382); reassigning the whole record restores it. Rust `Some::<P>(p)`
   (hand shape); LLVM loads the record and zeroes the source slot, so its drop at scope end frees nothing. Proof story: nothing new; the option value is the R-6e-31g
-  value. Tests: [accept](tests/spec/r6e_31j_some_move.pruv), [runtime](tests/runtime/sdl14_some_take.pruv),
+  value. Tests: [accept](tests/spec/r6e_31j_some_move.pruv), [whole reassignment after Some](tests/spec/r6e_31j_reassign_after_some.pruv), [runtime, `Some(move q)` of an owned enum local's binder](tests/runtime/sdl15_some_binder_move.pruv), [runtime](tests/runtime/sdl14_some_take.pruv),
   [runtime, payload contents after the move](tests/runtime/sdl14_some_take_content.pruv),
   rejected: [read parameter](tests/spec/r6e_31j_read_param.pruv), [field write after Some](tests/spec/r6e_31j_field_write.pruv),
   [use after Some](tests/must_reject/sdl14_some_take_use.pruv),

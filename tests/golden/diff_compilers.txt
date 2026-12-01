@@ -3741,6 +3741,7 @@ runtime|runtime/sdl14_take_opt_shapes [--no-verify]	2 cases: exit 2	llvm=6c9bbf7
 runtime|runtime/sdl14_take_opt_shapes [default]	2 cases: exit 2	llvm=6c9bbf754125	rust=415eaee616f9
 runtime|runtime/sdl15_opt_move_binder	2 cases: exit 2	llvm=179b192f7fb8	rust=dcf7a117fbc3
 runtime|runtime/sdl15_push_width	2 cases: exit 2	llvm=94dc37533406	rust=6a0953d166a6
+runtime|runtime/sdl15_some_binder_move	2 cases: exit 2	llvm=b1bfe471022e	rust=d9086597c8a0
 runtime|runtime/sdl15_str_into_string	2 cases: exit 2	llvm=9b7116e8b136	rust=1833935ceabb
 runtime|runtime/sdl4_rt_copy_call [--no-verify]	2 cases: exit 2	llvm=8374b39f950f	rust=f3dd818def41
 runtime|runtime/sdl4_rt_copy_call [default]	2 cases: exit 2	llvm=57afb028a5bc	rust=c38665da374a

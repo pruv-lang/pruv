@@ -2732,6 +2732,7 @@ runtime|tests/runtime/sdl14_some_take_content.pruv	1 case: obl=9 1	default=5e559
 runtime|tests/runtime/sdl14_take_opt_shapes.pruv	1 case: obl=10 1	default=9f58466712ec
 runtime|tests/runtime/sdl15_opt_move_binder.pruv	1 case: obl=4 1	default=60c4513cd3cc
 runtime|tests/runtime/sdl15_push_width.pruv	1 case: obl=13 1	default=ce086fb39029
+runtime|tests/runtime/sdl15_some_binder_move.pruv	1 case: obl=9 1	default=78825fbe9fb2
 runtime|tests/runtime/sdl15_str_into_string.pruv	1 case: obl=9 1	default=4a7677e7ba39
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	default=1a4fdef67b04
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	default=fba9b2f544eb
