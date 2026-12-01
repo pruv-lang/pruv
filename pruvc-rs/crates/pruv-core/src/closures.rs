@@ -118,6 +118,7 @@ fn generated(base: &Function, name: String, params: Vec<Param>, ret: String,
         x_auto: None,
         opaque: false,
         pred: false,
+        lemma: false,
         attribute: None,
     }
 }

@@ -807,6 +807,9 @@ pub struct Function {
     pub opaque: bool,
     /// R-6-2: a named predicate, expanded in contracts and omitted after checking.
     pub pred: bool,
+    /// SD-LANG-9 (R-6o-7): a proof-only `lemma fn`: verified like a function, then removed with its call
+    /// statements before code generation. Omitted from the AST dump.
+    pub lemma: bool,
     /// Source attribute, kept by specialization and omitted from the AST dump.
     pub attribute: Option<FnAttribute>,
 }

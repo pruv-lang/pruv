@@ -1,0 +1,11 @@
+// spec: R-6q-7 reject
+// the element fact gives e.tag == 1, so the result is 9, not at most 8
+struct Ev { tag: i64, at: i64 }
+fn f(v: Vec<Ev>) -> i64
+  requires forall k in 0..len(v): v[k].tag == 1
+  ensures result <= 8
+{
+  let mut r: i64 = 0;
+  for e in v invariant r <= 9 { r = e.tag + 8; }
+  return r;
+}

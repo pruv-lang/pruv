@@ -1,0 +1,2 @@
+// SD-LANG-9 (R-6o-7): a lemma changes nothing its caller sees
+lemma fn a(inout x: i64) -> () { x = 1; }

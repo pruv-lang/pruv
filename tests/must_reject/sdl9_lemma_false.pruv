@@ -1,0 +1,3 @@
+// SD-LANG-9 (R-6o-7): a lemma body is verified like any function body
+lemma fn a(x: i64) -> () requires 0 <= x ensures x > 0 { }
+fn f(x: i64) -> i64 requires 0 <= x ensures result > 0 { a(x); return x; }

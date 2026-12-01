@@ -368,6 +368,8 @@ struct FuncInfo {
     /// P13o: an `opaque fn` (a contract call stays an uninterpreted application until `reveal`)
     opaque: bool,
     pred: bool,
+    /// SD-LANG-9 (R-6o-7): a proof-only `lemma fn`
+    lemma: bool,
     /// P7-1 B: the result may borrow from the arguments (`from`), so no argument is a call-duration `[T; N]` borrow
     holds_args: bool,
 }
@@ -475,6 +477,8 @@ struct Checker {
     /// R-6e-8: (root, field path) of enclosing matches on extended places of inout roots
     match_paths: Vec<(String, Vec<String>)>,
     cur_cost: bool,
+    /// SD-LANG-9 (R-6o-7): the function being checked is a `lemma fn`
+    cur_lemma: bool,
     s5_errors: Vec<(String, PruvError)>,
     par_groups: Vec<Vec<Expr>>,
     /// G4 A0: explicit visibility mode (the declaration names are resolved identities)
@@ -1688,6 +1692,7 @@ impl Checker {
                     foreign: f.foreign.is_some(),
                     opaque: f.opaque,
                     pred: f.pred,
+                    lemma: f.lemma,
                     holds_args: f.borrow_from.is_some() || f.borrowed_result,
                 }),
             );
@@ -1755,6 +1760,7 @@ impl Checker {
             map_read_paths: Vec::new(),
             match_paths: Vec::new(),
             cur_cost: false,
+            cur_lemma: false,
             s5_errors: Vec::new(),
             par_groups: Vec::new(),
             in_view: false,
@@ -4024,6 +4030,28 @@ impl Checker {
             return Err(terr(f.line, f.col, "pred_signature",
                 format!("pred {} must return bool with no effects, contracts or type parameters and a body of one `return <expr>;`", f.name),
                 format!("write `pred fn {}(..) -> bool {{ return <contract expression>; }}`", f.name)));
+        }
+        self.cur_lemma = f.lemma;
+        if f.lemma {
+            // SD-LANG-9 (R-6o-7): a lemma returns nothing, has no effects and changes nothing its caller sees, so
+            // removing it and its call statements leaves the run unchanged; loops already carry `decreases`
+            let bad = if ret != unitt() {
+                Some("return ()")
+            } else if !f.effects.is_empty() {
+                Some("have no effects")
+            } else if f.params.iter().any(|p| p.mode_pos.is_some() || p.take) {
+                Some("take no inout or take parameters")
+            } else if !f.tparams.is_empty() || f.cost.is_some() || f.opaque {
+                Some("have no type parameters, cost clause or opaque marker")
+            } else if host {
+                Some("not be a host entry")
+            } else {
+                None
+            };
+            if let Some(why) = bad {
+                return Err(terr(f.line, f.col, "lemma_signature", format!("lemma {} must {}", f.name, why),
+                    format!("write `lemma fn {}(..) -> () requires .. ensures .. {{ .. }}`", f.name.rsplit("::").next().unwrap_or(&f.name))));
+            }
         }
         self.used_effects = BTreeSet::new();
         self.ckind = "requires";
@@ -6767,7 +6795,9 @@ impl Checker {
                 format!("`iter_mut` over {} is not available yet (P16-2): only slices and fixed arrays", tn(&ct)),
                 "iterate a slice or fixed array, or rebuild the Vec in an indexed loop"));
         } else if base.owner.is_none() && base.name == "vec" && base.args.len() == 1
-            && (base.args[0].int_width().is_some() || base.args[0] == boolt() || is_f64(&base.args[0])) {
+            && (base.args[0].int_width().is_some() || base.args[0] == boolt() || is_f64(&base.args[0])
+                // R-6q-7 (gap 50): a plain (Copy) struct or enum element is read like `vec_get::<T>`
+                || self.is_plain_nominal(&base.args[0]) && !self.is_extended(&base.args[0])) {
             let elem = base.args[0].clone();
             let Some(Stmt::Let(l)) = w.body.get_mut(k) else { unreachable!() };
             let Expr::Index(i) = std::mem::replace(&mut l.value, Expr::BoolLit(BoolLit { line, col, value: true, ty: None }))
@@ -6777,7 +6807,7 @@ impl Checker {
             elem
         } else if base.is_vector() {
             return Err(terr(line, col, "for_iterable",
-                format!("a for loop over {} is not available: only Vec elements of integer, bool or f64 type", tn(&ct)),
+                format!("a for loop over {} is not available: only Vec elements of integer, bool, f64 or plain struct / enum type", tn(&ct)),
                 "iterate the indexes with `for i in 0..len(v)` and read with vec_get (owned elements: P15-2/P16)"));
         } else {
             return Err(terr(line, col, "for_iterable",
@@ -8861,6 +8891,7 @@ impl Checker {
             foreign: false,
             opaque: false,
             pred: false,
+            lemma: false,
             holds_args: true,
         };
         self.inout_args(e, &f, &Mapping::default(), scope, c)?;
@@ -10194,6 +10225,7 @@ impl Checker {
                 foreign: false,
                 opaque: false,
                 pred: false,
+                lemma: false,
                 holds_args: true,
             })
         } else {
@@ -10418,6 +10450,27 @@ impl Checker {
         if !c && f.pred {
             return Err(terr(line, col, "pred_in_code", format!("pred {} is only allowed in contracts", n),
                 "use it in requires, ensures, invariant or assert, or write a fn for code"));
+        }
+        // SD-LANG-9 (R-6o-7): a lemma call is a whole statement in code, removed before code generation, so its
+        // arguments must have nothing to run (places, literals, operators and `len`)
+        if cat.is_none() && f.lemma {
+            if c {
+                return Err(terr(line, col, "lemma_call", format!("lemma {} is not a contract value", n),
+                    format!("call it as a statement `{}(..);` before the code that needs its ensures", n)));
+            }
+            if self.statement_call != call_site {
+                return Err(terr(line, col, "lemma_call", format!("lemma {} must be a whole expression statement", n),
+                    format!("write `{}(..);` on its own", n)));
+            }
+            if let Some(a) = e.args.iter().find(|a| !lemma_arg(a)) {
+                return Err(terr(a.line(), a.col(), "lemma_argument",
+                    format!("an argument of lemma {} must be a place, literal, operator or len(..) expression", n),
+                    "bind the value with let first; a lemma call is removed from the emitted code"));
+            }
+        }
+        if cat.is_none() && self.cur_lemma && !f.lemma {
+            return Err(terr(line, col, "lemma_call", format!("lemma {} calls the function {}", self.cur_name, n),
+                "a lemma body calls only lemmas and catalog builtins without effects"));
         }
         if c && !f.effects.is_empty() {
             return Err(terr(
@@ -10933,6 +10986,7 @@ fn x_instantiate(tpl: &Expr, pnames: &[String], args: &[Expr], line: i64, col: i
 /// (a run-time contract check evaluates the body). Idempotent: an inlined program has no opaque contract call left.
 pub fn opaque_inline(prog: &mut Program, mut g4: Option<&mut crate::modules::G4>) {
     crate::traits::strip(prog, g4.as_deref_mut()); // P14 (SPEC 6z): conformance functions and trait stubs are proof-only
+    strip_lemmas(prog, g4.as_deref_mut());
     if !prog.functions.iter().any(|f| f.opaque) {
         return;
     }
@@ -10943,6 +10997,37 @@ pub fn opaque_inline(prog: &mut Program, mut g4: Option<&mut crate::modules::G4>
             g.remove_preds(&prog.functions, true);
         }
         prog.functions.retain(|f| !f.pred);
+    }
+}
+
+/// SD-LANG-9 (R-6o-7): after verification a `lemma fn` and every call statement of one are proof-only, so no code
+/// generator sees them (the checker made each call a whole statement whose arguments run nothing).
+fn strip_lemmas(prog: &mut Program, g4: Option<&mut crate::modules::G4>) {
+    if !prog.functions.iter().any(|f| f.lemma) {
+        return;
+    }
+    let names: HashSet<String> = prog.functions.iter().filter(|f| f.lemma).map(|f| f.name.clone()).collect();
+    if let Some(g) = g4 {
+        g.remove_fns(&prog.functions, |f| f.lemma);
+    }
+    prog.functions.retain(|f| !f.lemma);
+    fn block(b: &mut Vec<Stmt>, names: &HashSet<String>) {
+        b.retain(|st| !matches!(st, Stmt::ExprStmt(x) if matches!(&x.expr, Expr::Call(c) if names.contains(&c.name))));
+        for st in b.iter_mut() {
+            match st {
+                Stmt::If(s) => {
+                    block(&mut s.then, names);
+                    block(&mut s.els, names);
+                }
+                Stmt::While(s) => block(&mut s.body, names),
+                Stmt::ForMap(s) => block(&mut s.body, names),
+                Stmt::Match(s) => s.arms.iter_mut().for_each(|arm| block(&mut arm.body, names)),
+                _ => {}
+            }
+        }
+    }
+    for f in prog.functions.iter_mut() {
+        block(&mut f.body, &names);
     }
 }
 
@@ -11115,6 +11200,19 @@ enum PNode {
 }
 
 /// A local, a parameter or a field path rooted at one: reading it again has no effect and gives the same value.
+/// SD-LANG-9 (R-6o-7): an argument a removed lemma call may drop: nothing in it runs code, moves or lends `inout`.
+fn lemma_arg(e: &Expr) -> bool {
+    match e {
+        Expr::Var(_) | Expr::IntLit(_) | Expr::BoolLit(_) => true,
+        Expr::FieldAccess(x) => lemma_arg(&x.base),
+        Expr::Index(x) => lemma_arg(&x.array) && lemma_arg(&x.index),
+        Expr::Unary(x) => lemma_arg(&x.operand),
+        Expr::Binary(x) => lemma_arg(&x.left) && lemma_arg(&x.right),
+        Expr::Call(x) => x.name == "len" && x.args.len() == 1 && lemma_arg(&x.args[0]),
+        _ => false,
+    }
+}
+
 fn is_plain_place(e: &Expr) -> bool {
     matches!(e, Expr::Var(_) | Expr::FieldAccess(_)) && place_root(e).is_some()
 }

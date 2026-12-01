@@ -1,0 +1,6 @@
+// SD-LANG-9 (R-6o-7): a lemma call checks the lemma's requires
+lemma fn a(x: i64) -> () requires 0 <= x && x <= 10 ensures x * x <= 100 {
+  let mut k: i64 = 0;
+  while k < x invariant 0 <= k && k <= x && k * k <= k * x decreases x - k { k = k + 1; }
+}
+fn f(x: i64) -> i64 requires 0 <= x { a(x); return 0; }
