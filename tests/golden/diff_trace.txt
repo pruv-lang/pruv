@@ -2590,6 +2590,7 @@ runtime|tests/runtime/s5_recursive.pruv	1 case: obl=7 1	default=994729ad8fb3
 runtime|tests/runtime/s5_unbounded.pruv	1 case: obl=9 1	default=a593906c6b96
 runtime|tests/runtime/s5_undefined.pruv	1 case: obl=2 1	default=43236f56ba3b
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	default=1a4fdef67b04
+runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	default=fba9b2f544eb
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=30 1	default=37f837918c58
 runtime|tests/runtime/sdl4_rt_to_bits.pruv	1 case: obl=2 1	default=b2cdf1b7cd6a
 runtime|tests/runtime/sdl4_rt_u64bits.pruv	1 case: obl=8 1	default=6f413c690c40

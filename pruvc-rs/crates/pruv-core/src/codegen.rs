@@ -6427,14 +6427,17 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     // copy of an owned local that the enclosing return moves: the local itself is the copy.
                     if !self.cost {
                         if let a0 @ Expr::Var(v) = arg(a, 0)? {
-                            // a borrowed binder (a viewing match arm) is not the copy (P9a-6 remaining)
-                            if self.moving.contains(&v.name) && !self.refs.contains(&v.name) {
+                            // a borrowed binder (a viewing match arm) is not the copy (P9a-6 remaining); a fixed array
+                            // `[T; N]` is a plain value, its copy is a new `Vec` (R-6t-4e, gap 11b)
+                            if self.moving.contains(&v.name) && !self.refs.contains(&v.name)
+                                && !v.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) {
                                 return self.e(a0);
                             }
                         }
                         if let a0 @ Expr::FieldAccess(x) = arg(a, 0)? {
                             if let Expr::Var(v) = &*x.base {
-                                if self.moving.contains(&v.name) && !self.field_boxed(&v.ty, &x.field) && !self.is_ref_value(a0) {
+                                if self.moving.contains(&v.name) && !self.field_boxed(&v.ty, &x.field) && !self.is_ref_value(a0)
+                                    && !x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) {
                                     return self.e(a0);
                                 }
                             }

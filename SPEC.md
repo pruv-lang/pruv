@@ -4019,7 +4019,10 @@ variants (R-6u-5).
   [accept](tests/spec/r6t_4e_copy_fixed.pruv), [reject alias](tests/spec/r6t_4e_copy_fixed_alias.pruv),
   [reject element type](tests/spec/r6t_4e_copy_fixed_elem.pruv), [runtime](tests/runtime/r6t_4e_copy_fixed.pruv),
   must_reject `sdlang_3_*`, [call argument](tests/spec/r6t_4e_copy_call.pruv),
-  [call argument, wrong ensures](tests/spec/r6t_4e_copy_call_wrong.pruv), [call argument runtime](tests/runtime/sdl4_rt_copy_call.pruv).
+  [call argument, wrong ensures](tests/spec/r6t_4e_copy_call_wrong.pruv), [call argument runtime](tests/runtime/sdl4_rt_copy_call.pruv),
+  [moved local / field runtime](tests/runtime/sdl4_rt_copy_moved.pruv). A `copy` of a fixed local or fixed field that the
+  enclosing return moves is still a new `Vec` (`stamp.to_vec()`): the move shortcut of an owned array local does not
+  apply to a plain fixed value (gap 11b).
 - R-6t-5 **Function length parameters and fixed arrays of string literals.** A function may declare
   `const N: i64` in its generic parameter list, alongside ordinary type parameters. Structs and enums
   cannot declare const parameters. In an array type `[T; N]` or repeat literal `[x; N]`, a length

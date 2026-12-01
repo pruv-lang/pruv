@@ -1362,3 +1362,8 @@ Rust shape: `loop { .. }` (rustc treats a `loop` with no `break` as diverging, w
 | `--no-verify` lost-bit `<<` on LLVM at run time | no runtime test | a runtime sample that exits through `pruv_ovf` on both backends |
 | audit OPTIONAL | open | `loop` invariant-entry / preserved and negative-measure tests; `f64_to_bits` in a contract; the `contract_domain` message lists only partial operations (not bit operations) |
 | 19.7 leftovers | open | test gaps, builtin args in contracts (expected-type rule), SD-LANG-3 audit OPTIONAL |
+| gap 42 `if` as an expression choosing a `Result<(), E>` | open (SHAPE-DIFF-11) | value `if` over `Result` payloads on both backends |
+| gap 43 `str_parse_i64` on a borrowed `str` view | LLVM codegen cannot lower it | LLVM lowering of the parse builtin for a view argument |
+| gap 19c a `String` field of a `Vec` element as a `str` argument (`turns::begin(turn.prompt)`) | `type/type_mismatch` "expected str, found String" | the field-place-to-`str` borrow of R-6e for an element of a `Vec` |
+| gap 36b u64 shift / `f64_from_bits(u64)` | closed: u64 shifts by R-6p-20 (SD-LANG-4), `f64_from_bits` takes `u64` by R-6z1-11 (SD-LANG-3) | - |
+| gap 11b `copy(stamp)` without `.to_vec()` when a struct with `[u8]` exists | closed in SD-LANG-4 (R-6t-4e, runtime `sdl4_rt_copy_moved`) | - |

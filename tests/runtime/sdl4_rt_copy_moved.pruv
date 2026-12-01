@@ -1,0 +1,27 @@
+// SD-LANG-4 runtime (R-6t-4e, gap 11b): `copy` of a fixed local or a fixed field that the return moves is a new
+// owned array (`.to_vec()`), also when a struct with an owned `[u8]` field exists
+struct Buffer { bytes: [u8] }
+struct Rec { tag: [u8; 4], n: i64 }
+
+fn fmt() -> [u8; 24] { return [u8(48); 24]; }
+
+fn run() -> [u8] ! alloc
+  ensures len(result) == 24
+{
+  let stamp: [u8; 24] = fmt();
+  let bytes: [u8] = copy(stamp);
+  return bytes;
+}
+
+fn tag() -> [u8] ! alloc
+  ensures len(result) == 4
+{
+  let r: Rec = Rec { tag: [u8(65); 4], n: 1 };
+  return copy(r.tag);
+}
+
+pub fn check() -> i64 ! alloc {
+  let a: [u8] = run();
+  let t: [u8] = tag();
+  return len(a) * 1000 + i64(a[23]) * 10 + len(t) * 100000 + i64(t[3]);
+}

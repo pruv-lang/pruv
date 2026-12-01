@@ -3571,6 +3571,8 @@ runtime|runtime/s5_undefined [--no-verify --trust-callers]	2 cases: exit 2	llvm=
 runtime|runtime/s5_undefined [--no-verify]	2 cases: exit 2	llvm=e8106b4012d1	rust=a503c04d57b9
 runtime|runtime/sdl4_rt_copy_call [--no-verify]	2 cases: exit 2	llvm=8374b39f950f	rust=f3dd818def41
 runtime|runtime/sdl4_rt_copy_call [default]	2 cases: exit 2	llvm=57afb028a5bc	rust=c38665da374a
+runtime|runtime/sdl4_rt_copy_moved [--no-verify]	2 cases: exit 2	llvm=a42e4eb5f236	rust=1f371e885ff5
+runtime|runtime/sdl4_rt_copy_moved [default]	2 cases: exit 2	llvm=2ef3f3c96031	rust=4b808fe66d29
 runtime|runtime/sdl4_rt_loop [--no-verify]	2 cases: exit 2	llvm=e61ccabc4aab	rust=570b33094673
 runtime|runtime/sdl4_rt_loop [default]	2 cases: exit 2	llvm=e2927603fa5a	rust=4001bae9ef1c
 runtime|runtime/sdl4_rt_to_bits [--no-verify]	2 cases: exit 2	llvm=f1fb9b8d6d59	rust=be148a6438af
