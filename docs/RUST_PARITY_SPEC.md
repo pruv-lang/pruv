@@ -1577,7 +1577,7 @@ Item 2 status: closing grok row 20 needs byte forms of `text::trim_span`, `turns
 | enum payload wording | R-6e-31g states the `Option<P>` enum payload ban as a design limit; a payload record holding an `Option<P>` field is accepted (`match h.o` on the binder is `type/foreign_borrow`; the whole binder can be moved) | `type/foreign_owned_type` (unchanged); moving the binder's option field `type/foreign_borrow` | none | n/a |
 | `take o: Option<P>` | R-6e-31i: a take parameter of type `Option<P>` (P an owned record) is hand `o: Option<P>`; the argument must be `Some(..)`, `None`, a call result or `move x` | a read parameter or plain place argument, a use after the match moved it (`type/foreign_move`) | ownership only | `codegen/unsupported_type` "a take Option<P> parameter needs the Rust backend" |
 
-### 19.27 SD-LANG-14 (open, from SD-LANG-13)
+### 19.27 SD-LANG-14 (open, from SD-LANG-13; closed rows in 19.28)
 
 | item | design | rejects today | proof story | LLVM |
 |---|---|---|---|---|
@@ -1587,4 +1587,24 @@ Item 2 status: closing grok row 20 needs byte forms of `text::trim_span`, `turns
 | old-row condition wording R-6e-29 / R-6e-31 / R-6e-31e (SD-LANG-12 audit A) | the audit text was not found in the SD-LANG-13 inputs; recover it from the SD-LANG-12 audit files and rewrite | none | none | n/a |
 | r10 `encode_utf16()`, r7 `HashMap<[u16], i64>`, f64 / `Vec<f64>` / `Vec<String>` LLVM payload layout, LLVM `take o: Option<P>`, LLVM `vec_drain` | unchanged from 19.21 / new rust_only rows | as 19.21; `codegen/unsupported_type` | as 19.21 | rust_only today |
 | `Some(p)` of a `take` / owned binding (SD-LANG-13 end audit A) | the effect check counts a bare owned binding in `Some(p)` as a copy, though Rust moves it (`Some(move p)` works); count it as a move when the ownership pass marks `p` moved | `effect/missing_effect` (false reject) | none | n/a |
+| grok gap 20 source change | SHAPE-DIFF-18 work | none | unchanged | n/a |
+
+### 19.28 SD-LANG-14 (2026-12-02)
+
+| item | rule | rejects | proof story | LLVM |
+|---|---|---|---|---|
+| gap 53: value-form `match` on a borrowed place | R-6e-31h: a value-form `match` (an expression) on a borrowed `Option<String>` / `Option<[T]>` place (read parameter, its field, a `vec_get` element field, a map view) is a view (`@value_match@view`, Rust `x.as_deref()`); probe r63b_borrowed_stamp closes in that spelling (r63b_value), the `let c: Option<String> = t.at` copy stays rejected (it would be a hidden clone) | an arm that hands the view out as `String` (`type/type_mismatch`), moving the binder (`type/foreign_move` / `type/array_alias`), mutating the source (`type/recursive_borrow`) | as R-6e-31h | both backends (runtime tests `sdl14_opt_value_view`) |
+| gap 53: `Option<Vec<T>>` view | R-6e-31h: a borrowed `Option<Vec<T>>` place is a view, Rust `x.as_ref()`, binder a borrowed `Vec<T>`; the old R-6e-31 / R-6e-31b reject tests now reject moving or returning the binder | `type/foreign_move`, `type/foreign_borrow`, `type/inout_argument`, `type/recursive_borrow` | as R-6e-31h | both backends (runtime test `sdl14_opt_vec_view`) |
+| `Some(p)` of a take / owned binding (SD-LANG-13 audit A) | R-6e-31j: `Some::<P>(p)` of an owned local or `take` parameter moves `p` (no `alloc`), as Rust `Some(p)` does | a later use (`type/foreign_move` "use after move"), a read parameter (`type/foreign_move`) | none | both backends (runtime test `sdl14_some_take`) |
+| SD-LANG-13 audit B missing tests | tests only: R-6g8-2c wrapper kept under `--no-verify` (covers cost mode), with a trusted function and on a boxed field path; R-6e-32 run-time stop under `--no-verify`; R-6e-31i argument shapes (call result, `Some(p)`, forwarded take) | unchanged | unchanged | unchanged |
+
+### 19.29 SD-LANG-15 (open, from SD-LANG-14)
+
+| item | design | rejects today | proof story | LLVM |
+|---|---|---|---|---|
+| b18 owned binders (SD-LANG-11 end audit) | `match h.o` on a user-enum arm binder of an owned scrutinee, or on the `Some(h)` binder of a call result: codegen emits `match e` (by value) only when `e` is not used later and `match &e` otherwise, so the ownership pass must follow the same choice before such binders can be owned | `type/foreign_borrow` "borrowed alias" (false reject) | ownership only | n/a |
+| R-6o-8 incompleteness (SD-LANG-11 end audit A2, A3) | unchanged from 19.23 | as 19.23 | as 19.23 | as 19.23 |
+| `return o` of an owned `Option<P>` local | the effect check counts it as a copy (`alloc`) though Rust moves it (`let q = o` does clone) | `effect/missing_effect` (false reject) | none | n/a |
+| `Option<str>` view local | `let c: ref Option<String> = t.at` has no type form today (parse error); the value-form match on the place covers the r63b hand shape | parse error | as R-6e-31h | n/a |
+| r10 `encode_utf16()`, r7 `HashMap<[u16], i64>`, f64 / `Vec<f64>` / `Vec<String>` LLVM payload layout, LLVM `take o: Option<P>`, LLVM `vec_drain` | unchanged from 19.27 (not started in SD-LANG-14, time) | `type/for_iterable`, `type/small_int_unsupported`, `codegen/unsupported_type` | as 19.21 | rust_only today |
 | grok gap 20 source change | SHAPE-DIFF-18 work | none | unchanged | n/a |
