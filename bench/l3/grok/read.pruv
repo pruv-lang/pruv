@@ -328,13 +328,13 @@ pub fn advance(cfg: [i64], cfg_text: [u8], ctl: [i64], directory: [i64], rows: [
 
 // One line span (hand history_window loop body): a line that is not UTF-8 or not JSON is skipped; otherwise the reused
 // Entry is reset, scanned and fed. Returns feed's code: 0 handled, -1 a timestamp defect.
-fn line_step(line: [u8], inout e: crate::line::Entry, inout collector: crate::turns::Collector) -> i64 ! alloc
+fn line_step(line: [u8], inout e: crate::line::Entry, inout collector: crate::collector::Collector) -> i64 ! alloc
   requires len(line) <= 1048576
-  requires crate::turns::ok(collector) && collector.begun < 100000000
-  requires crate::turns::tools_within(collector, 1000000000000000 - len(line))
-  ensures crate::turns::ok(collector) && collector.begun <= 100000000
-  ensures (collector.active && !old(collector).active) ==> collector.drafts[len(collector.drafts) - 1].tools <= len(line)
-  ensures (collector.active && old(collector).active) ==> collector.drafts[len(collector.drafts) - 1].tools <= old(collector).drafts[len(old(collector).drafts) - 1].tools + len(line)
+  requires crate::collector::ok(collector) && collector.begun < 100000000
+  requires crate::collector::tools_within(collector, 1000000000000000 - len(line))
+  ensures crate::collector::ok(collector) && collector.begun <= 100000000
+  ensures (collector.current && !old(collector).current) ==> collector.slots[i64(collector.newest)].tools <= len(line)
+  ensures (collector.current && old(collector).current) ==> collector.slots[i64(collector.newest)].tools <= old(collector).slots[i64(old(collector).newest)].tools + len(line)
   ensures collector.begun == old(collector).begun || collector.begun == old(collector).begun + 1
 {
   if !utf8_valid(line) { return 0; }
@@ -344,71 +344,6 @@ fn line_step(line: [u8], inout e: crate::line::Entry, inout collector: crate::tu
     Ok(()) => { return crate::entry::feed(line, e, inout collector); }
     Err(z) => { return 0; }
   }
-}
-
-// p ++= src[lo..lo+n), each byte widened to a word (hand `p.extend(s.iter().map(|&b| b as i64))`).
-fn widen(inout p: [i64], src: [u8], lo: i64, n: i64) -> () ! alloc
-  requires 0 <= n && 0 <= lo && n <= len(src) - lo && len(p) + n <= 1000000000
-  ensures len(p) == len(old(p)) + n
-{
-  let mut k: i64 = 0;
-  while k < n
-    invariant 0 <= k && k <= n && 0 <= lo && n <= len(src) - lo && len(p) == len(old(p)) + k && len(old(p)) + n <= 1000000000
-    decreases n - k
-  { arr_push(inout p, src[lo + k]); k = k + 1; }
-}
-
-// p ++= the bytes of s, each widened to a word (hand `p.extend(s.bytes().map(|b| b as i64))`).
-fn widen_str(inout p: [i64], s: str) -> () ! alloc
-  requires len(p) + len(s) <= 1000000000
-  ensures len(p) == len(old(p)) + len(s)
-{
-  let n: i64 = len(s);
-  let mut k: i64 = 0;
-  while k < n
-    invariant 0 <= k && k <= n && n == len(s) && len(p) == len(old(p)) + k && len(old(p)) + n <= 1000000000
-    decreases n - k
-  { let v: i64 = s[k]; arr_push(inout p, v); k = k + 1; }
-}
-
-fn assemble(col: crate::turns::Collected, title: str, model: str, omitted: bool) -> [i64] ! alloc
-  requires 0 <= col.kept && col.kept <= 200 && len(col.turns) == 10 * col.kept && len(col.text) <= 13116800
-  requires len(title) <= 1000000 && len(model) <= 20000000
-  ensures len(result) == 28 + 10 * col.kept + len(col.text) + len(title) + len(model)
-{
-  let kept: i64 = col.kept;
-  let tl: i64 = len(col.text);
-  let tn: i64 = len(title);
-  let mn: i64 = len(model);
-  let nr: i64 = 10 * kept;
-  let nx: i64 = tl + tn + mn;
-  let mut p: [i64] = alloc(0, 0);
-  arr_reserve(inout p, 28 + nr + nx);
-  p = resize(p, 28, 0);
-  arr_append(inout p, col.turns, 0, nr);
-  widen(inout p, col.text, 0, tl);
-  widen_str(inout p, title);
-  widen_str(inout p, model);
-  p[0] = 0;
-  p[1] = 24;
-  p[2] = nr;
-  p[3] = nx;
-  // meta = p[4..28] (packet::meta_new(1) and the history edits)
-  p[4 + 0] = 2;
-  p[4 + 1] = 1;
-  p[4 + 4] = -1; p[4 + 6] = -1; p[4 + 8] = -1; p[4 + 18] = -1; p[4 + 20] = -1; p[4 + 22] = -1;
-  if omitted || col.trimmed == 1 { p[4 + 2] = 1; }  // MUT:M12 => if omitted { p[4 + 2] = 1; }
-  p[4 + 3] = kept;
-  p[4 + 10] = 10;
-  if tn > 0 {
-    p[4 + 4] = tl;
-    p[4 + 5] = tn;
-  }
-  if mn > 0 {
-    p[4 + 6] = tl + tn;
-    p[4 + 7] = mn;
-  }
-  return p;
 }
 
 // The read packet (mode 1, row width 10) of a stored history window. omitted = the window does not start at the file start.
@@ -423,24 +358,24 @@ pub fn window(win: [u8], omitted: bool, title: str, model: str) -> [i64] ! alloc
   if len(win) > 8388608 { return crate::packet::simple_error(1, 12, 6, 1); }
   if len(title) > 1000000 || len(model) > 20000000 { return crate::packet::simple_error(1, 12, 6, 2); }
   let n: i64 = len(win);
-  let mut collector: crate::turns::Collector = crate::turns::new_collector();
+  let mut collector: crate::collector::Collector = crate::collector::new_collector();
   // One Entry reused for every line (hand `let mut entry = Entry::new()`).
   let mut entry: crate::line::Entry = crate::line::new_entry();
   let mut p: i64 = crate::framing::scan_start(win, omitted);
   while p < n
     invariant 0 <= p && p <= n && n == len(win) && n <= 8388608
-    invariant crate::turns::ok(collector) && collector.begun <= p
-    invariant crate::turns::tools_within(collector, p)
+    invariant crate::collector::ok(collector) && collector.begun <= p
+    invariant crate::collector::tools_within(collector, p)
     decreases n - p
   {
     let q: i64 = find_byte(win, 10, p, n);
     if q - p > 1048576 {
-      if crate::framing::dropped_user(subview(win, p, p + 8192)) { crate::turns::skip_user(inout collector); }  // MUT:M10 => if false { crate::turns::skip_user(inout collector); }
+      if crate::framing::dropped_user(subview(win, p, p + 8192)) { crate::collector::skip_user(inout collector); }  // MUT:M10 => if false { crate::collector::skip_user(inout collector); }
     } else if q < n && q > p {
       if line_step(subview(win, p, q), inout entry, inout collector) != 0 { return crate::packet::simple_error(1, 12, 6, 2); }
     }
     if q == n { break; }
     p = q + 1;
   }
-  return assemble(crate::turns::packet(crate::turns::finish(move collector), 0, false), title, model, omitted);
+  return crate::collector::packet(collector, omitted, title, model);
 }

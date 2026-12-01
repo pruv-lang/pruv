@@ -69,7 +69,7 @@ MUTANTS = [
     dict(id='M11', name='tool-count-one', file='entry.pruv',
          bug='an assistant tool_calls array adds one tool instead of its length',
          variants=[[('marker',)]]),
-    dict(id='M12', name='omit-budget-flag', file='read.pruv',
+    dict(id='M12', name='omit-budget-flag', file='collector.pruv',
          bug='omittedBefore ignores the collector trimmed flag (only the window cut sets it)',
          variants=[[('marker',)]]),
     dict(id='M13', name='allow-all-files', file='copy.pruv',

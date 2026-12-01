@@ -1,0 +1,257 @@
+// Grok history keeps the last 200 begun turns in the slots of hand_history.rs.
+pub struct Slot {
+  prompt: [u8], reply: [u8], budget: usize, tools: i64, clipped: bool,
+  created: Option<[u8; 24]>, completed: Option<[u8; 24]>
+}
+
+pub struct Collector { slots: Vec<Slot>, begun: usize, current: bool, lost_before: bool, newest: usize }
+
+pub pred fn ok(c: Collector) -> bool {
+  return len(c.slots) == 200 && c.begun <= 1000000000000 && c.newest < 200 &&
+    (c.current ==> c.begun >= 1) && (c.begun > 0 ==> c.newest == (c.begun - 1) % 200) &&
+    (forall i in 0..200: (
+      len(c.slots[i].prompt) <= 32768 && len(c.slots[i].reply) <= c.slots[i].budget &&
+      c.slots[i].budget <= 32768 && 0 <= c.slots[i].tools && c.slots[i].tools <= 1000000000000000));
+}
+
+pub pred fn tools_within(c: Collector, limit: i64) -> bool {
+  return !c.current || (forall i in 0..200: (i == c.newest ==> c.slots[i].tools <= limit));
+}
+
+pub fn new_collector() -> Collector ! alloc
+  ensures ok(result) && result.begun == 0 && !result.current && !result.lost_before && result.newest == 0
+{
+  let mut slots: Vec<Slot> = vec_new::<Slot>();
+  while len(slots) < 200
+    invariant len(slots) <= 200
+    invariant forall i in 0..len(slots): (len(slots[i].prompt) == 0 && len(slots[i].reply) == 0 && slots[i].budget == 0 && slots[i].tools == 0)
+    decreases 200 - len(slots)
+  {
+    let prompt: [u8] = alloc(0, 0);
+    let reply: [u8] = alloc(0, 0);
+    slots = vec_push::<Slot>(move slots, Slot { prompt: move prompt, reply: move reply, budget: 0, tools: 0,
+      clipped: false, created: None::<[u8; 24]>, completed: None::<[u8; 24]> });
+  }
+  return Collector { slots: move slots, begun: 0, current: false, lost_before: false, newest: 0 };
+}
+
+// The longest whole-scalar prefix that fits the remaining byte budget.
+fn clip(s: [u8], max: i64) -> i64
+  requires 0 <= max && max <= 32768
+  ensures 0 <= result && result <= len(s) && result <= max && crate::text::byte_boundary(s, result)
+  ensures len(s) <= max ==> result == len(s)
+  ensures result == len(s) || (forall t in result+1..max+1: !crate::text::byte_boundary(s, t))
+{
+  let mut n: i64 = max;
+  if n > len(s) { n = len(s); }
+  while n > 0 && !crate::text::byte_boundary(s, n)
+    invariant 0 <= n && n <= len(s) && n <= max
+    invariant forall t in n+1..max+1: !crate::text::byte_boundary(s, t)
+    decreases n
+  { n = n - 1; }
+  return n;
+}
+
+pub fn begin(inout c: Collector, prompt: [u8], created: Option<[u8; 24]>) -> () ! alloc
+  requires ok(c) && c.begun < 1000000000000 && len(prompt) <= 100000000
+  ensures ok(c) && c.begun == old(c).begun + 1 && c.current && !c.lost_before
+  ensures c.slots[i64(c.newest)].tools == 0 && c.slots[i64(c.newest)].budget == 0 && len(c.slots[i64(c.newest)].reply) == 0
+  ensures c.slots[i64(c.newest)].clipped == (len(prompt) > 32768 || old(c).lost_before)
+  ensures is_some(c.slots[i64(c.newest)].created) == is_some(created) && !is_some(c.slots[i64(c.newest)].completed)
+{
+  let w: usize = c.begun % 200;
+  let n: i64 = clip(prompt, 32768);
+  let clipped: bool = len(prompt) > 32768 || c.lost_before;
+  match vec_at_mut::<Slot>(inout c.slots, i64(w)) {
+    Some(s) => {
+      s.prompt = truncate(s.prompt, 0);
+      arr_append(inout s.prompt, prompt, 0, n);
+      s.reply = truncate(s.reply, 0);
+      s.budget = 0;
+      s.tools = 0;
+      s.clipped = clipped;
+      s.created = created;
+      s.completed = None::<[u8; 24]>;
+    }
+    None => {}
+  }
+  c.begun = c.begun + 1;
+  c.current = true;
+  c.lost_before = false;
+  c.newest = w;
+}
+
+pub fn skip_user(inout c: Collector) -> ()
+  requires ok(c)
+  ensures ok(c) && c.begun == old(c).begun && !c.current && c.lost_before
+{
+  c.current = false;
+  c.lost_before = true;
+}
+
+pub fn tool(inout c: Collector, n: i64) -> ()
+  requires ok(c) && 0 <= n && n <= 1000000000000000 && tools_within(c, 1000000000000000 - n)
+  ensures ok(c) && c.begun == old(c).begun && c.newest == old(c).newest
+  ensures c.current == old(c).current && c.lost_before == old(c).lost_before
+  ensures c.current ==> c.slots[i64(c.newest)].tools == old(c).slots[i64(old(c).newest)].tools + n
+{
+  if !c.current { return; }
+  let w: i64 = i64(c.newest);
+  match vec_at_mut::<Slot>(inout c.slots, w) {
+    Some(s) => { s.tools = s.tools + n; }
+    None => {}
+  }
+}
+
+// The timestamp advances even for empty text and exhausted budgets. A partial
+// UTF-8 scalar consumes the last budget bytes without entering the reply.
+pub fn answer(inout c: Collector, text: [u8], at: Option<[u8; 24]>) -> () ! alloc
+  requires ok(c) && len(text) <= 100000000
+  ensures ok(c) && c.begun == old(c).begun && c.newest == old(c).newest
+  ensures c.current == old(c).current && c.lost_before == old(c).lost_before
+  ensures c.current ==> c.slots[i64(c.newest)].tools == old(c).slots[i64(old(c).newest)].tools
+  ensures (c.current && is_some(at)) ==> is_some(c.slots[i64(c.newest)].completed)
+{
+  if !c.current { return; }
+  let w: i64 = i64(c.newest);
+  match vec_at_mut::<Slot>(inout c.slots, w) {
+    Some(s) => {
+      match at {
+        Some(stamp) => { s.completed = at; }
+        None => {}
+      }
+      if len(text) == 0 || s.budget >= 32768 { return; }
+      let room: i64 = 32768 - i64(s.budget);
+      let mut sep: i64 = 0;
+      if len(s.reply) > 0 { sep = 2; }
+      if sep + len(text) <= room {
+        arr_append(inout s.reply, "\n\n", 0, sep);
+        arr_append(inout s.reply, text, 0, len(text));
+        s.budget = s.budget + usize(sep + len(text));
+      } else {
+        let mut cut: i64 = 0;
+        if room < sep { sep = room; }
+        else { cut = clip(text, room - sep); }
+        arr_append(inout s.reply, "\n\n", 0, sep);
+        arr_append(inout s.reply, text, 0, cut);
+        s.budget = 32768;
+        s.clipped = true;
+      }
+    }
+    None => {}
+  }
+}
+
+fn stamp_len(s: Option<[u8; 24]>) -> i64
+  ensures result == 0 || result == 24
+{
+  match s {
+    Some(b) => { return len(b); }
+    None => { return 0; }
+  }
+}
+
+fn push_bytes(inout p: [i64], bytes: [u8]) -> () ! alloc
+  requires len(p) + len(bytes) <= 1000000000
+  ensures len(p) == len(old(p)) + len(bytes)
+{
+  for k in 0..len(bytes)
+    invariant len(p) == len(old(p)) + k
+  { arr_push(inout p, bytes[k]); }
+}
+
+fn push_stamp(inout p: [i64], s: Option<[u8; 24]>) -> () ! alloc
+  requires len(p) <= 100000000
+  ensures len(old(p)) <= len(p) && len(p) <= len(old(p)) + 24
+{
+  match s {
+    Some(b) => { push_bytes(inout p, b); }
+    None => {}
+  }
+}
+
+// Each row refers to its prompt, reply and optional stamps in the following text pool.
+fn push_row(inout p: [i64], s: Slot, lo: i64) -> i64 ! alloc
+  requires len(p) <= 2028 && 0 <= lo && lo <= 13116800
+  requires len(s.prompt) <= 32768 && len(s.reply) <= 32768
+  ensures len(p) == len(old(p)) + 10 && lo <= result && result <= lo + 65584
+{
+  let pl: i64 = len(s.prompt);
+  let rl: i64 = len(s.reply);
+  let cn: i64 = stamp_len(s.created);
+  let dn: i64 = stamp_len(s.completed);
+  let c0: i64 = lo + pl + rl;
+  let d0: i64 = c0 + cn;
+  arr_push(inout p, lo);
+  arr_push(inout p, pl);
+  arr_push(inout p, lo + pl);
+  arr_push(inout p, rl);
+  arr_push(inout p, if cn > 0 { c0 } else { -1 });
+  arr_push(inout p, cn);
+  arr_push(inout p, if dn > 0 { d0 } else { -1 });
+  arr_push(inout p, dn);
+  arr_push(inout p, s.tools);
+  arr_push(inout p, if s.clipped { 1 } else { 0 });
+  return d0 + dn;
+}
+
+// The newest suffix within the 200-turn and 2 MiB limits, returned oldest first.
+pub fn packet(c: Collector, omitted: bool, title: str, model: str) -> [i64] ! alloc
+  requires ok(c) && len(title) <= 1000000 && len(model) <= 20000000
+  ensures len(result) >= 28
+{
+  let begun: i64 = i64(c.begun);
+  let avail: i64 = if begun > 200 { 200 } else { begun };
+  let mut kept: i64 = 0;
+  let mut total: i64 = 0;
+  let mut tl: i64 = 0;
+  while kept < avail
+    invariant 0 <= kept && kept <= avail && avail <= 200 && avail <= begun
+    invariant 0 <= total && total <= 2097152 && 0 <= tl && tl <= total + 48 * kept
+    decreases avail - kept
+  {
+    let w: i64 = (begun - 1 - kept) % 200;
+    let size: i64 = len(vec_get::<Slot>(c.slots, w).prompt) + len(vec_get::<Slot>(c.slots, w).reply);
+    if total + size > 2097152 { break; }
+    total = total + size;
+    tl = tl + size + stamp_len(vec_get::<Slot>(c.slots, w).created) + stamp_len(vec_get::<Slot>(c.slots, w).completed);
+    kept = kept + 1;
+  }
+  let nr: i64 = 10 * kept;
+  let nx: i64 = tl + len(title) + len(model);
+  let mut p: [i64] = alloc(0, 0);
+  arr_reserve(inout p, 28 + nr + nx);
+  p = resize(p, 28, 0);
+
+  let mut lo: i64 = 0;
+  for i in 0..kept
+    invariant len(p) == 28 + 10 * i && 0 <= lo && lo <= 65584 * i
+  {
+    let w: i64 = (begun - kept + i) % 200;
+    lo = push_row(inout p, vec_get::<Slot>(c.slots, w), lo);
+  }
+  for i in 0..kept
+    invariant 28 + nr <= len(p) && len(p) <= 28 + nr + 65584 * i
+  {
+    let w: i64 = (begun - kept + i) % 200;
+    push_bytes(inout p, vec_get::<Slot>(c.slots, w).prompt);
+    push_bytes(inout p, vec_get::<Slot>(c.slots, w).reply);
+    push_stamp(inout p, vec_get::<Slot>(c.slots, w).created);
+    push_stamp(inout p, vec_get::<Slot>(c.slots, w).completed);
+  }
+  push_bytes(inout p, str_bytes(title));
+  push_bytes(inout p, str_bytes(model));
+
+  p[1] = 24;
+  p[2] = nr;
+  p[3] = nx;
+  p[4] = 2;
+  p[5] = 1;
+  p[8] = -1; p[10] = -1; p[12] = -1; p[22] = -1; p[24] = -1; p[26] = -1;
+  if omitted || kept < begun { p[6] = 1; }  // MUT:M12 => if omitted { p[6] = 1; }
+  p[7] = kept;
+  p[14] = 10;
+  if len(title) > 0 { p[8] = tl; p[9] = len(title); }
+  if len(model) > 0 { p[10] = tl + len(title); p[11] = len(model); }
+  return p;
+}
