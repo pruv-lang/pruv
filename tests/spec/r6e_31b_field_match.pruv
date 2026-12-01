@@ -1,0 +1,6 @@
+// spec: R-6e-31b reject
+// the payload of an option field cannot be taken by a match
+struct S { n: i64, o: Option<[i64]> }
+fn f(s: S) -> i64 {
+  match s.o { Some(t) => { return len(t); } None => { return 0; } }
+}

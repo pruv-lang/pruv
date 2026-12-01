@@ -1,0 +1,1 @@
+{"flags": ["--no-verify"], "gen_regex": ["o\\.as_deref\\(\\)", "o\\.as_ref\\(\\)", "some_val of None"]}

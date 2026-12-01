@@ -1,0 +1,7 @@
+// a character count over p.0 is not len(p.0) (R-6q-6a)
+fn count(p: (String, i64)) -> i64 ensures result == len(p.0) {
+  let mut n: i64 = 0;
+  for c in p.0.chars() invariant 0 <= n && n <= index(c) { n = n + 1; }
+  return n;
+}
+pub fn main() -> () { return; }

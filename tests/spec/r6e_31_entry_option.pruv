@@ -1,0 +1,4 @@
+// spec: R-6e-31a reject
+// a root host entry cannot take an Option<[i64]> (no host ABI for the owned payload)
+pub fn f(o: Option<[i64]>) -> i64 requires is_some(o) { return 0; }
+pub fn main() -> () { }

@@ -2880,6 +2880,14 @@ impl<'a> Gen<'a> {
                     format!("({o}).as_ref().ok().map(|pruv_sv| pruv_sv.as_str()).unwrap_or_else(|| pruv_ud(\"ok_val of Err\"))")
                 })
             }
+            // R-6e-31 (SD-LANG-7): the array / Vec payload of an owned `Option<[T]>` / `Option<Vec<T>>` is borrowed; the
+            // contract mirror of the option is already `Option<&[T]>` / `Option<&Vec<T>>`
+            Expr::Call(x) if x.name == "some_val"
+                && x.args.first().and_then(|arg| expr_ty(arg).as_deref())
+                    .is_some_and(|t| GType::try_from_key(t).is_ok_and(|g| g.has_buffer_value())) => {
+                let o = self.c(arg(&x.args, 0)?)?;
+                Ok(format!("({o}).unwrap_or_else(|| pruv_ud(\"some_val of None\"))"))
+            }
             // R-6t-4: the payload of an `Option<[T; N]>` is a fixed-array value
             Expr::Call(x) if x.name == "some_val" && x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) => self.c(e),
             // G9: a buffer field of a real (extended) value
@@ -3299,6 +3307,18 @@ impl<'a> Gen<'a> {
                 Ok(format!("pruv_cidx({}, {})", a, i))
             }
             Expr::Ctor(x) => {
+                if let Some(g) = ctor_type(&x.ty).filter(|g| g.has_buffer_value()) {
+                    // R-6e-31a (SD-LANG-7): an owned-buffer option built in a contract borrows its payload like the
+                    // option mirror (`Option<&[T]>` / `Option<&Vec<T>>`); a typed `let` coerces `&X` through derefs
+                    let oty = try_cty_g(&g)?;
+                    if x.name == "None" {
+                        return Ok(format!("{{ let pruv_n: {oty} = ::std::option::Option::None; pruv_n }}"));
+                    }
+                    let a = self.c(x.arg.as_deref().ok_or_else(|| "codegen: Some without payload".to_string())?)?;
+                    let inner = oty.strip_prefix("::std::option::Option<").and_then(|t| t.strip_suffix('>'))
+                        .ok_or_else(|| "codegen: owned buffer option mirror".to_string())?.to_string();
+                    return Ok(format!("{{ let pruv_p: {inner} = &{a}; ::std::option::Option::Some(pruv_p) }}"));
+                }
                 if let Some(g) = ctor_type(&x.ty) {
                     // LB8: the Ok payload of Result<(), E> mirrors to ()
                     let cx = if g.args[0].name == "unit" && g.args[0].owner.is_none() { "()".to_string() } else { try_cty_g(&g.args[0])? };

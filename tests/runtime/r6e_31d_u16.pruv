@@ -1,0 +1,16 @@
+// SD-LANG-7 R-6e-31d: Option<[u16]> payload, field and contract
+struct Key { n: i64, k: Option<[u16]> }
+fn unit_sum(take o: Option<[u16]>) -> i64 requires is_some(o) && len(some_val(o)) == 2 ensures result >= 0 && result <= 131070 {
+  match o { Some(t) => { return t[0] + t[1]; } None => { return 0; } }
+}
+fn make(take a: [u16]) -> Key { return Key { n: 1, k: Some(move a) }; }
+fn keylen(k: Key) -> i64 { return k.n; }
+pub fn run(x: i64) -> i64 ! alloc {
+  let a: [u16] = alloc(2, 7);
+  let s: i64 = unit_sum(Some(move a));
+  let b: [u16] = alloc(1, 3);
+  let k: Key = make(move b);
+  let n: i64 = keylen(k);
+  if n > 100 { return 0; }
+  return s * 10 + n;
+}

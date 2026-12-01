@@ -1,0 +1,4 @@
+// spec: R-6e-31d reject
+// a user generic does not take [u16]
+struct W<T> { x: T }
+fn f(take w: W<[u16]>) -> i64 { return 0; }

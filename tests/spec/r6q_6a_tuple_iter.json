@@ -1,0 +1,1 @@
+{"gen_regex": ["for &x in p\\.0\\.iter\\(\\) \\{", "for x in p\\.0\\.iter_mut\\(\\) \\{"]}
