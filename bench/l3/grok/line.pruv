@@ -30,6 +30,11 @@ pub struct Entry {
   tool_calls: Option<i64>,
 }
 
+// A canonical stamp borrows the 24 bytes between the scanned line's ASCII quotes.
+pub pred fn canon_span(s: [u8], at: i64) -> bool {
+  return 0 < at && at < len(s) - 24 && s[at - 1] < 128 && s[at + 24] < 128;
+}
+
 // The raw range between the quotes of a string (hand `(usize, usize)`).
 pub struct Raw { lo: i64, hi: i64 }
 
@@ -46,6 +51,7 @@ pub fn new_entry() -> Entry ! alloc
 // hand Entry::reset: everything but the scratch buffer.
 pub fn reset(inout e: Entry) -> () ! alloc
   ensures len(e.content) == 0 && !is_some(e.tool_calls)
+  ensures is_variant(e.timestamp, Stamp::Missing) && is_variant(e.created_at, Stamp::Missing)
 {
   e.is_obj = false;
   e.ty = u8(0);
@@ -107,14 +113,6 @@ fn lit(s: [u8], inout i: i64, w: [u8]) -> Result<(), i64>
   if !eq_range(s, i, w, 0, len(w)) { return Err::<(), i64>(1); }
   i = i + len(w);
   return Ok::<(), i64>(());
-}
-
-// The hand `key == b"..."` on a raw range (no slice `==` on a range of s; eq_range compares the bytes).
-fn raw_is(s: [u8], r: Raw, w: [u8]) -> bool
-{
-  if r.lo < 0 || r.hi > len(s) || r.hi < r.lo { return false; }
-  if r.hi - r.lo != len(w) { return false; }
-  return eq_range(s, r.lo, w, 0, len(w));
 }
 
 // hand P::skip_string: a string at i (the opening quote); the raw range between the quotes.
@@ -375,6 +373,7 @@ fn skip_array(s: [u8], inout i: i64, depth: i64) -> Result<i64, i64>
 
 // time::iso_of on a string with no escapes, beyond the canonical form: a trimmed all-digit text is an integer time.
 fn digit_stamp(t: str) -> Stamp
+  ensures !is_variant(result, Stamp::Canon)
 {
   let sp: crate::text::Span = crate::text::trim_span(t);
   let lo: i64 = sp.lo;
@@ -399,6 +398,7 @@ fn digit_stamp(t: str) -> Stamp
 // time::iso_of on a number s[lo..hi): only `-?digits` with |v| <= 2^53 - 1 is an integer time.
 fn number_stamp(s: [u8], lo: i64, hi: i64) -> Stamp
   requires 0 <= lo && lo <= hi && hi <= len(s)
+  ensures !is_variant(result, Stamp::Canon)
 {
   let mut k: i64 = lo;
   let mut neg: bool = false;
@@ -425,6 +425,7 @@ fn stamp(s: [u8], inout i: i64) -> Result<Stamp, i64> ! alloc
   requires utf8_valid(s) && 0 <= i && i <= len(s)
   ensures old(i) <= i && i <= len(s)
   ensures is_ok(result) ==> old(i) < i
+  ensures is_ok(result) ==> (is_variant(ok_val(result), Stamp::Canon) ==> canon_span(s, variant_field(ok_val(result), Stamp::Canon, at)))
 {
   if i < len(s) && s[i] == 34 {
     let r: Raw = skip_string(s, inout i)?;
@@ -432,7 +433,6 @@ fn stamp(s: [u8], inout i: i64) -> Result<Stamp, i64> ! alloc
     if r.hi - r.lo == 24 && crate::time::canonical_iso(subview(s, r.lo, r.hi)) {
       return Ok::<Stamp, i64>(Stamp::Canon(r.lo));
     }
-    if find_byte(s, 92, r.lo, r.hi) < r.hi { return Ok::<Stamp, i64>(Stamp::Other); }
     let d: Stamp = digit_stamp(subview(s, r.lo, r.hi));
     return Ok::<Stamp, i64>(d);
   }
@@ -478,7 +478,8 @@ fn part_members(s: [u8], inout i: i64, inout scratch: [u8], inout has: bool) -> 
     if s[i] != 58 { return Err::<(), i64>(1); }
     i = i + 1;
     ws(s, inout i);
-    let is_text: bool = raw_is(s, k, "text");
+    let key: ref str = subview(s, k.lo, k.hi);
+    let is_text: bool = string_eq(key, "text");
     if is_text && i < len(s) && s[i] == 34 {
       scratch = truncate(scratch, 0);
       decode_string(s, inout i, inout scratch)?;
@@ -509,6 +510,10 @@ fn part(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
   ensures old(i) <= i && i <= len(s)
   ensures is_ok(result) ==> old(i) < i
   ensures utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i && (is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s)))
+  requires is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  requires is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+  ensures is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  ensures is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
 {
   let mut has: bool = false;
   // hand: `let mut scratch = take(&mut e.scratch)` only to satisfy the borrow checker; disjoint field borrows need no take.
@@ -527,6 +532,10 @@ fn content(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
   ensures old(i) <= i && i <= len(s)
   ensures is_ok(result) ==> old(i) < i
   ensures utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i && (is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s)))
+  requires is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  requires is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+  ensures is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  ensures is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
 {
   e.content = truncate(e.content, 0);
   if i >= len(s) { return Err::<(), i64>(1); }
@@ -546,6 +555,8 @@ fn content(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
       invariant old(i) < i && i <= len(s)
       invariant utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i
       invariant is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s))
+      invariant is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+      invariant is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
       decreases len(s) - i
     {
       ws(s, inout i);
@@ -580,6 +591,10 @@ fn fields(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
   requires utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i && (is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s)))
   ensures old(i) <= i && i <= len(s)
   ensures utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i && (is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s)))
+  requires is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  requires is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+  ensures is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  ensures is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
 {
   i = i + 1;
   ws(s, inout i);
@@ -591,6 +606,8 @@ fn fields(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
     invariant old(i) < i && i <= len(s)
     invariant utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i
     invariant is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s))
+    invariant is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+    invariant is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
     decreases len(s) - i
   {
     ws(s, inout i);
@@ -600,31 +617,33 @@ fn fields(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
     if s[i] != 58 { return Err::<(), i64>(1); }
     i = i + 1;
     ws(s, inout i);
-    if raw_is(s, k, "type") {
+    let key: ref str = subview(s, k.lo, k.hi);
+    if string_eq(key, "type") {
       if i < len(s) && s[i] == 34 {
         let r: Raw = skip_string(s, inout i)?;
-        if raw_is(s, r, "user") { e.ty = u8(1); }
-        else if raw_is(s, r, "assistant") { e.ty = u8(2); }
+        let role: ref str = subview(s, r.lo, r.hi);
+        if string_eq(role, "user") { e.ty = u8(1); }
+        else if string_eq(role, "assistant") { e.ty = u8(2); }
         else { e.ty = u8(0); }
       } else {
         let v: Kind = skip_value(s, inout i, 1)?;
         e.ty = u8(0);
       }
-    } else if raw_is(s, k, "synthetic_reason") {
+    } else if string_eq(key, "synthetic_reason") {
       let v: Kind = skip_value(s, inout i, 1)?;
       e.synthetic = v;
-    } else if raw_is(s, k, "prompt_index") {
+    } else if string_eq(key, "prompt_index") {
       let v: Kind = skip_value(s, inout i, 1)?;
       e.prompt_index = v;
-    } else if raw_is(s, k, "content") {
+    } else if string_eq(key, "content") {
       content(s, inout i, inout e)?;
-    } else if raw_is(s, k, "timestamp") {
+    } else if string_eq(key, "timestamp") {
       let t: Stamp = stamp(s, inout i)?;
       e.timestamp = t;
-    } else if raw_is(s, k, "created_at") {
+    } else if string_eq(key, "created_at") {
       let t: Stamp = stamp(s, inout i)?;
       e.created_at = t;
-    } else if raw_is(s, k, "tool_calls") {
+    } else if string_eq(key, "tool_calls") {
       if i < len(s) && s[i] == 91 {
         let n: i64 = skip_array(s, inout i, 1)?;
         e.tool_calls = Some(n);
@@ -656,6 +675,10 @@ pub fn entry(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
   requires utf8_valid(s) && len(s) <= 1073741824 && 0 <= i && i <= len(s)
   requires utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i && (is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s)))
   ensures utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= len(s) && (is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s)))
+  requires is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  requires is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+  ensures is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  ensures is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
 {
   ws(s, inout i);
   if i < len(s) && s[i] == 123 {

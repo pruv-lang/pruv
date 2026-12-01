@@ -1,11 +1,11 @@
 // readTurn and itemText (codex.ts). One turn object of a thread/turns/list page becomes a RawTurn.
 // The replies of a turn are folded as they are met with exactly the arithmetic of TurnCollector.answer
 // (budget counter `used` saturating at 32768, whole-scalar clipping, separators) into the turn's own reply buffer.
-// Invariant len(reply) <= used <= 32768. The fold is replayed into the real collector by read.pruv (one answer per
-// turn, with a padding scalar when clipped).
+// The held turn keeps the folded reply and its clipping flag.
 
 pub struct Turn {
   prompt: String,
+  prompt_end: i64,
   reply: String,
   replies: i64,
   tools: i64,

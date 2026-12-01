@@ -65,13 +65,17 @@ What went:
   `Option<[u8; 24]>` (`copy24`, generated `copy_from_slice`) and `item::stamp_text` copies them again into the `String`;
   hand `iso` validates and owns once (`s.to_owned()`). Fix: a pkgs time form that returns the validated tape span, so
   `stamp` makes the one copy (pkgs time change, all `iso_of` users).
-- CL (SHAPE-DIFF-18 review) **OPEN**: a clipped reply is copied whole by `read::padded_reply` (`string_from` + the 4-byte
-  pad) so that `turns::answer` cuts it again and records the clip; hand passes the held reply and its `clipped` flag.
-  Fix: a clip flag on `turns::answer` (pkgs turns, all turns users).
-- PR (SHAPE-DIFF-18 review) **OPEN**: replay lends the held prompt/reply and the collector copies them into its drafts;
-  hand `finish` consumes `Held` and truncates the prompt in place (pkgs turns collector owns its text).
-- WR (SHAPE-DIFF-18 review) **OPEN**: the turn texts are gathered in `col.text` and copied again into `wire`
-  (`arr_append`, read.pruv:129); hand writes each field once into the output `Vec<u8>` (row ABI packet layout).
+- CL **CLOSED** (SHAPE-DIFF-19): `read::finish` uses the held reply and its `clipped` flag as they are (hand); `padded_reply`
+  and the second clip in `turns::answer` are gone. Was: **OPEN** (SHAPE-DIFF-18 review, padded reply copy).
+- PR **CLOSED** (SHAPE-DIFF-19): `finish` takes `Held`, counts the kept newest turns under the byte budget and passes each
+  held turn by reference (no collector, no drafts). Hand `turn.prompt.truncate(end)` on the `String` field is
+  `type/type_mismatch` "expected [i64], found String" (gap 59), so `absorb` stores the UTF-8 end `prompt_end`
+  (`text::clip_bytes` view, no copy) beside the owned prompt and `put_turn` writes only that prefix; same allocations
+  and copies as the hand. `clipped` also records a clipped prompt (hand `turn.clipped |= len > MAX_FIELD`).
+- WR **CLOSED** (SHAPE-DIFF-19): `put_turn` writes each field once into the final `wire` (texts newest first, rows at the
+  reversed slot, the existing packet layout); `col.text` and its copy are gone.
+  Tests: test_impl.py EXIT 0, rs/rust and rs/llvm verified, 136/136 each; q.py 300: 0 unexplained differences on both
+  pairs (EXIT 1 only for the missing py runners); q_mutants 16/16 differential-killed (worker run, rerun in NOTES).
 - IT (SHAPE-DIFF-18 review) **OPEN**: `item::item_text` decodes a direct `text` into an owned `str`; hand borrows it
   (`Cow::Borrowed`) and joins borrowed `content` parts (`Vec` + `join`); Pruv appends each decoded part (row J tape).
 - Stale in section 1 (review): `spawn`/line framing (hand 65536-byte chunks + `trim_bytes`), `not_handled`/request owned

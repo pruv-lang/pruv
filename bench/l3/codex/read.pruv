@@ -3,7 +3,9 @@ pub struct Held { turns: Vec<crate::item::Turn>, bytes: i64, plan_seen: bool, pl
 
 pub pred fn ok(h: Held) -> bool {
   return len(h.turns) <= 200 && 0 <= h.bytes && h.bytes <= 2097152 &&
-    (forall i in 0..len(h.turns): 0 <= h.turns[i].tools && h.turns[i].tools <= 1000000000000000) &&
+    (forall i in 0..len(h.turns): 0 <= h.turns[i].tools && h.turns[i].tools <= 1000000000000000 &&
+      0 <= h.turns[i].prompt_end && h.turns[i].prompt_end <= 32768 && h.turns[i].prompt_end <= len(h.turns[i].prompt) &&
+      len(h.turns[i].reply) <= 32768) &&
     len(h.pl) == 64 && len(h.pb) == 18024 &&
     -1 <= h.pl[0] && h.pl[0] <= 30 && 0 <= h.pl[1] && h.pl[1] <= 100000000 &&
     0 <= h.pl[62] && h.pl[62] <= 18000 && (h.pl[63] == 0 || h.pl[63] == 1);
@@ -47,13 +49,17 @@ pub fn absorb(d: crate::json::JsonDocument, rid: i64, inout h: Held) -> Absorbed
         if rb > 32768 { rb = 32768; }
         if len(h.turns) >= 200 || len(raw.prompt) > 2097152 - h.bytes - rb { return Absorbed::Full; }
         h.bytes = h.bytes + len(raw.prompt) + rb;
+        // Keep the UTF-8 end next to the owned prompt. Both finish passes then use the clipped length.
+        if raw.replies > 0 && raw.clipped && len(raw.reply) <= 32764 { return Absorbed::Broken; }
+        let prompt_end: i64 = len(crate::text::clip_bytes(raw.prompt, 32768));
+        let clipped: bool = raw.clipped || len(raw.prompt) > 32768;
         let prompt: String = move raw.prompt;
         let reply: String = move raw.reply;
         let created: Option<String> = move raw.created;
         let completed: Option<String> = move raw.completed;
         let turn: crate::item::Turn = crate::item::Turn {
-          prompt: move prompt, reply: move reply, replies: raw.replies, tools: raw.tools,
-          clipped: raw.clipped, created: move created, completed: move completed
+          prompt: move prompt, prompt_end: prompt_end, reply: move reply, replies: raw.replies, tools: raw.tools,
+          clipped: clipped, created: move created, completed: move completed
         };
         h.turns = vec_push::<crate::item::Turn>(move h.turns, move turn);
       }
@@ -62,76 +68,59 @@ pub fn absorb(d: crate::json::JsonDocument, rid: i64, inout h: Held) -> Absorbed
   return Absorbed::Open;
 }
 
-fn padded_reply(text: str) -> String ! alloc
-  requires len(text) <= 32768
-  ensures len(result) == len(text) + 4
+fn put_text(inout wire: [u8], text: str, end: i64) -> () ! alloc
+  requires 0 <= end && end <= len(text) && end <= 32768 && len(wire) <= 100100000
+  ensures len(wire) == len(old(wire)) + end
 {
-  let out: String = string_from(text);
-  return string_push_str(move out, "😀");
+  arr_append(inout wire, text, 0, end);
 }
 
-fn answer(inout collector: crate::turns::Collector, turn: crate::item::Turn, at: str) -> () ! alloc
-  requires crate::turns::ok(collector)
-  requires len(turn.reply) <= 32768 && (!turn.clipped || len(turn.reply) > 32764)
-  ensures crate::turns::ok(collector) && collector.begun == old(collector).begun
-  ensures collector.active == old(collector).active && collector.lost == old(collector).lost
-  ensures len(collector.drafts) == len(old(collector).drafts)
-  ensures collector.active ==> collector.drafts[len(collector.drafts) - 1].tools == old(collector).drafts[len(old(collector).drafts) - 1].tools
+// The packet stores turns' text newest first and their ten-word rows oldest first.
+fn put_turn(turn: crate::item::Turn, inout rows: [i64], row: i64, inout wire: [u8], header: i64) -> () ! alloc
+  requires 0 <= row && row <= len(rows) - 10
+  requires 0 <= header && header <= len(wire) && len(wire) <= 100000000
+  requires 0 <= turn.prompt_end && turn.prompt_end <= len(turn.prompt) && turn.prompt_end <= 32768 && len(turn.reply) <= 32768
+  ensures len(rows) == len(old(rows)) && len(old(wire)) <= len(wire) && len(wire) <= len(old(wire)) + 65584
 {
-  if turn.clipped {
-    let padded: String = padded_reply(turn.reply);
-    crate::turns::answer(inout collector, padded, at);
-  } else {
-    crate::turns::answer(inout collector, turn.reply, at);
-  }
-}
-
-// A clipped fold leaves at most three free bytes. The collector drops the four-byte
-// scalar and records the clip, including when the fold kept exactly 32768 bytes.
-fn feed(inout collector: crate::turns::Collector, turn: crate::item::Turn) -> bool ! alloc
-  requires crate::turns::ok(collector) && collector.begun < 200
-  requires turn.tools <= 1000000000000000
-  ensures crate::turns::ok(collector) && collector.begun <= old(collector).begun + 1
-{
-  if len(turn.prompt) > 2097152 || len(turn.reply) > 32768 || turn.tools < 0 { return false; }
-  // hand `turn.created.as_deref()`: the stamp is lent, an absent one is the empty text.
+  let plen: i64 = turn.prompt_end;
+  let rlen: i64 = len(turn.reply);
+  let at: i64 = len(wire) - header;
+  rows[row] = at;
+  rows[row + 1] = plen;
+  rows[row + 2] = at + plen;
+  rows[row + 3] = rlen;
+  put_text(inout wire, turn.prompt, plen);
+  put_text(inout wire, turn.reply, rlen);
+  rows[row + 4] = -1;
+  rows[row + 6] = -1;
   match turn.created {
-    Some(at) => { crate::turns::begin(inout collector, turn.prompt, at); }
-    None => { crate::turns::begin(inout collector, turn.prompt, ""); }
+    Some(s) => {
+      if len(s) == 24 {
+        rows[row + 4] = len(wire) - header;
+        rows[row + 5] = 24;
+        arr_append(inout wire, s, 0, 24);
+      }
+    }
+    None => {}
   }
   if turn.replies > 0 {
-    if turn.clipped && len(turn.reply) <= 32764 { return false; }
     match turn.completed {
-      Some(at) => { answer(inout collector, turn, at); }
-      None => { answer(inout collector, turn, ""); }
+      Some(s) => {
+        if len(s) == 24 {
+          rows[row + 6] = len(wire) - header;
+          rows[row + 7] = 24;
+          arr_append(inout wire, s, 0, 24);
+        }
+      }
+      None => {}
     }
   }
-  crate::turns::tool(inout collector, turn.tools);
-  return true;
-}
-
-pub fn replay(h: Held, base: i64, items: i64, inout wire: [u8], inout bad: bool) -> crate::turns::Collected ! alloc
-  requires ok(h) && 0 <= base && base <= 3500000 && 0 <= items && items <= 30
-{
-  let mut collector: crate::turns::Collector = crate::turns::new_collector();
-  let count: i64 = len(h.turns);
-  let mut j: i64 = count;
-  while j > 0
-    invariant 0 <= j && j <= count && count == len(h.turns) && count <= 200
-    invariant crate::turns::ok(collector) && collector.begun <= count - j
-    decreases j
-  {
-    j = j - 1;
-    if !feed(inout collector, vec_get::<crate::item::Turn>(h.turns, j)) { bad = true; }
-  }
-  let col: crate::turns::Collected = crate::turns::packet(crate::turns::finish(move collector), base, true);
-  wire = alloc(8 * (20 + len(col.turns) + 2 * items) + base, 0);
-  arr_append(inout wire, col.text, 0, len(col.text));
-  return col;
+  rows[row + 8] = turn.tools;
+  if turn.clipped { rows[row + 9] = 1; }
 }
 
 // The result packet of a finished read. Text layout: title, model, lastPlan at (24), plan item blob, then the turn texts.
-pub fn finish(h: Held, title: str, model: str, more: bool) -> [u8] ! alloc
+pub fn finish(take h: Held, title: str, model: str, more: bool) -> [u8] ! alloc
   requires ok(h)
   ensures len(result) >= 24
 {
@@ -151,36 +140,58 @@ pub fn finish(h: Held, title: str, model: str, more: bool) -> [u8] ! alloc
     if h.pl[63] == 1 { alen = 24; }
   }
   let base: i64 = tl + ml + alen + blob;
-  let mut bad: bool = false;
-  let mut wire: [u8] = alloc(0, 0);
-  let col: crate::turns::Collected = replay(h, base, pitems, inout wire, inout bad);
-  let nt: i64 = len(col.turns);
-  let nx: i64 = len(col.text);
-  if bad || nt < 0 || nt > 2000 || nx < 0 || nx > 2106752 || col.kept < 0 || col.kept > 200 || nt != 10 * col.kept {
-    return crate::packet::wire_fail(2, 6, empty);
+  let count: i64 = len(h.turns);
+  let mut kept: i64 = 0;
+  let mut bytes: i64 = 0;
+  while kept < count
+    invariant 0 <= kept && kept <= count && count == len(h.turns) && count <= 200
+    invariant 0 <= bytes && bytes <= 2097152 && ok(h)
+    decreases count - kept
+  {
+    let plen: i64 = vec_get::<crate::item::Turn>(h.turns, kept).prompt_end;
+    let rlen: i64 = len(vec_get::<crate::item::Turn>(h.turns, kept).reply);
+    if bytes + plen + rlen > 2097152 { break; }
+    bytes = bytes + plen + rlen;
+    kept = kept + 1;
   }
-  let total: i64 = base + nx;
+  let nt: i64 = 10 * kept;
+  let rl: i64 = nt + 2 * pitems;
+  let header: i64 = 8 * (20 + rl);
+  let mut wire: [u8] = alloc(0, 0);
+  arr_reserve(inout wire, header + base + bytes + 48 * kept);
+  wire = resize(wire, header + base, 0);
+  let mut rows: [i64] = alloc(rl, 0);
+  let mut j: i64 = 0;
+  while j < kept
+    invariant 0 <= j && j <= kept && kept <= count && count == len(h.turns) && count <= 200 && ok(h)
+    invariant len(rows) == rl && rl >= 10 * kept
+    invariant 0 <= header && 0 <= base && header + base <= 100000 && header + base <= len(wire) && len(wire) <= header + base + 65584 * j
+    decreases kept - j
+  {
+    put_turn(vec_get::<crate::item::Turn>(h.turns, j), inout rows, 10 * (kept - 1 - j), inout wire, header);
+    j = j + 1;
+  }
+  let total: i64 = len(wire) - header;
+  if total - base > 2106752 { return crate::packet::wire_fail(2, 6, empty); }
   let mut m: [i64] = crate::packet::meta_new(1);
-  if more || col.trimmed == 1 { m[2] = 1; }
-  m[3] = col.kept;
+  if more || kept < count { m[2] = 1; }
+  m[3] = kept;
   if tl > 0 { m[4] = 0; m[5] = tl; }
   if ml > 0 { m[6] = tl; m[7] = ml; }
   if alen == 24 { m[8] = tl + ml; m[9] = 24; }
   if pitems > 0 { m[11] = pitems; m[12] = pmore; }
-  let rl: i64 = nt + 2 * pitems;
-  let mut rows: [i64] = move col.turns;
   let mut q: i64 = 0;
   while q < pitems
-    invariant 0 <= q && q <= pitems && pitems <= 30 && 0 <= tl && tl <= 1000 && 0 <= ml && ml <= 1000 && 0 <= alen && alen <= 24 && len(rows) == nt + 2 * q && 0 <= nt && nt <= 2000 && len(h.pl) == 64
+    invariant 0 <= q && q <= pitems && pitems <= 30 && 0 <= tl && tl <= 1000 && 0 <= ml && ml <= 1000 && 0 <= alen && alen <= 24 && len(rows) == nt + 2 * pitems && 0 <= nt && nt <= 2000 && len(h.pl) == 64
     decreases pitems - q
   {
     let o: i64 = h.pl[2 + 2 * q];
     if o < 0 || o > 18000 { return crate::packet::wire_fail(2, 6, empty); }
-    arr_push(inout rows, tl + ml + alen + o, h.pl[3 + 2 * q]);
+    rows[nt + 2 * q] = tl + ml + alen + o;
+    rows[nt + 2 * q + 1] = h.pl[3 + 2 * q];
     q = q + 1;
   }
-  let header: i64 = 8 * (20 + rl);
-  if len(wire) != header + total { return crate::packet::wire_fail(2, 6, empty); }
+
   if !crate::packet::read_header(m, rows, total, inout wire) { return crate::packet::wire_fail(2, 6, empty); }
   copy_range(inout wire, header, title, 0, tl);
   copy_range(inout wire, header + tl, model, 0, ml);
