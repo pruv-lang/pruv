@@ -1,0 +1,6 @@
+// spec: R-6e-31h accept
+// a match of an Option<[i64]> field of a read parameter record views the payload (R-6e-31b rejected it before SD-LANG-12)
+struct S { n: i64, o: Option<[i64]> }
+fn f(s: S) -> i64 {
+  match s.o { Some(t) => { return len(t); } None => { return 0; } }
+}

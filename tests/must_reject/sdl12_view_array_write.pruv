@@ -1,0 +1,5 @@
+// R-6e-31h: the [T] binder of a borrowed Option<[T]> match is read-only
+fn f(o: Option<[i64]>) -> i64 {
+  if let Some(a) = o { if len(a) > 0 { a[0] = 1; } }
+  return 0;
+}

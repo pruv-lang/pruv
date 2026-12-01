@@ -1,5 +1,5 @@
-// spec: R-6e-29 reject
-// a match consumes its Option<String> scrutinee: a read parameter cannot be matched
+// spec: R-6e-29 R-6e-31h accept
+// a match on a read parameter Option<String> views the payload and moves nothing (Rust `o.as_deref()`)
 fn olen(o: Option<String>) -> i64 {
   match o { Some(s) => { return len(s); } None => { return 0; } }
 }

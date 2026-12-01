@@ -5244,8 +5244,10 @@ pruv_hi <= (pruv_b.len() as i128) && \
             }
             Stmt::Match(x) => {
                 let scrutinee_ty = expr_ty(&x.scrutinee).as_deref().map(GType::from_key);
-                let owned_result = scrutinee_ty.as_ref().is_some_and(GType::owns_string);
+                let owned_result = !x.borrow && scrutinee_ty.as_ref().is_some_and(GType::owns_string);
                 let s = self.e(&x.scrutinee)?;
+                // R-6e-31h (SD-LANG-12): a borrowed read views the payload (`&str` / `&[T]`) and moves nothing
+                let s = if x.borrow { format!("{}.as_deref()", s) } else { s };
                 // P8: `if let` / `let ... else` print as written; arm 0 is the pattern, the other arms all carry a copy
                 // of the else block (check::expand_match_forms)
                 let form = if x.arms.len() >= 2 { x.form } else { MatchForm::Match };
@@ -5308,7 +5310,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         self.string_error_binders.insert(binder.clone());
                     }
                     let view_binder = a.binders.first().filter(|_| matches!(a.ctor.as_str(), "Some" | "Ok")
-                        && scrutinee_ty.as_ref().and_then(GType::view_payload).is_some());
+                        && (x.borrow || scrutinee_ty.as_ref().and_then(GType::view_payload).is_some()));
                     if let Some(binder) = view_binder {
                         self.refs.insert(binder.clone());
                     }
@@ -6363,8 +6365,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
                             key_is_collection(ty) || GType::from_key(ty).is_array()
                         }) {
                             format!("(unsafe {{ &{} }})", field)
-                        } else if self.is_ext(expr_ty(e).as_deref()) {
-                            // an extended field stays a place so a read view borrows it in place (no move out of the Vec)
+                        } else if self.is_ext(expr_ty(e).as_deref()) || expr_ty(e).as_deref().is_some_and(|ty| {
+                            let t = GType::from_key(ty);
+                            t.owns_string() || t.has_buffer_value()
+                        }) {
+                            // an extended field (R-6e-31h: or an owned Option<String> / Option<[T]>) stays a place so a read view borrows it in place (no move out of the Vec)
                             format!("(*unsafe {{ ({}).get_unchecked(({}) as usize) }}).{}", v, i, path.join("."))
                         } else {
                             format!("(unsafe {{ {} }})", field)

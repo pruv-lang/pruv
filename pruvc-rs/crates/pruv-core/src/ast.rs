@@ -390,7 +390,7 @@ impl ValueMatch {
             }) })],
             pats: Vec::new(), pat_lets: 0,
         }).collect();
-        Match { line: call.line, col: call.col, scrutinee: call.args[0].clone(), arms, form: MatchForm::Match, els: Vec::new() }
+        Match { line: call.line, col: call.col, scrutinee: call.args[0].clone(), arms, form: MatchForm::Match, els: Vec::new(), borrow: false }
     }
 
     pub fn is_yield(call: &Call) -> bool {
@@ -735,7 +735,10 @@ pub struct FieldAssign {
 pub struct Match { pub line: i64, pub col: i64, pub scrutinee: Expr, pub arms: Vec<MatchArm>,
     /// P8: source form; for `IfLet`/`LetElse` before checking, `arms` holds only the written pattern and `els` the
     /// else block, which the checker copies into the complement arms (then `els` is emptied).
-    pub form: MatchForm, pub els: Vec<Stmt> }
+    pub form: MatchForm, pub els: Vec<Stmt>,
+    /// R-6e-31h (SD-LANG-12): set by the checker when the scrutinee is a borrowed `Option<String>` / `Option<[T]>`
+    /// place; the Some binder is a read view of the payload and nothing moves (Rust `x.as_deref()`).
+    pub borrow: bool }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Par { pub line: i64, pub col: i64, pub calls: Vec<Expr> }

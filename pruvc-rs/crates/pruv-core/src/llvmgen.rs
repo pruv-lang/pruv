@@ -3110,8 +3110,11 @@ impl<'a> FnGen<'a> {
         let scrutinee = &m.scrutinee;
         let ty = need_ty(expr_ty(scrutinee))?;
         self.begin_temps();
-        // Consume just the selected place; the remaining record fields stay live.
-        let value = if matches!(scrutinee, Expr::Var(_) | Expr::FieldAccess(_)) {
+        // R-6e-31h (SD-LANG-12): a borrowed scrutinee is read in place; the Some binder views the payload storage
+        // and nothing moves or is freed. Otherwise consume just the selected place; the remaining record fields stay live.
+        let value = if m.borrow {
+            self.ev(scrutinee, false)?
+        } else if matches!(scrutinee, Expr::Var(_) | Expr::FieldAccess(_)) {
             let slot = self.inout_place_ptr(scrutinee).map_err(|_| e2_diag(m.line, m.col,
                 &format!("a match on the borrowed {ty} needs the Rust backend")))?;
             let v = self.op(format!("load {}, ptr {slot}", lty(ty)))?;
@@ -3133,7 +3136,7 @@ impl<'a> FnGen<'a> {
             let (idx, payload) = if positive { (1, g_arg(ty)) } else { (2, g_error(ty)) };
             let mut bind = Vec::new();
             let mut own = None;
-            let owns = if positive { owns_positive(ty) } else { is_owned_result(ty) };
+            let owns = !m.borrow && if positive { owns_positive(ty) } else { is_owned_result(ty) };
             if arm.ctor != "None" && payload != "unit" && (owns || !arm.binders.is_empty()) {
                 let v = self.get(&value, ty, idx, payload, false)?;
                 if let Some(name) = arm.binders.first() {

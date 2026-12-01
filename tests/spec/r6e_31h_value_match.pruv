@@ -1,0 +1,6 @@
+// spec: R-6e-31h reject
+// a value-form match cannot view a borrowed String payload (statement match / if let only)
+fn f(o: Option<String>) -> i64 {
+  let n: i64 = match o { Some(a) => len(a), None => 0 };
+  return n;
+}

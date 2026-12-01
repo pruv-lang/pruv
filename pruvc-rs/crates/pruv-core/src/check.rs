@@ -4696,7 +4696,7 @@ impl Checker {
         let ret = Expr::Ctor(Ctor {
             line, col, name: "Err".into(), arg: Some(Box::new(var(&err))), ty: None, targs: Some(targs), inst: None,
         });
-        let mut lowered = Match { line, col, scrutinee, form: MatchForm::Match, els: Vec::new(), arms: vec![
+        let mut lowered = Match { line, col, scrutinee, form: MatchForm::Match, els: Vec::new(), borrow: false, arms: vec![
             MatchArm { line, col, enum_name: None, ctor: "Ok".into(), binders: if unit { vec![] } else { vec![ok] }, body: rest,
                 pats: Vec::new(), pat_lets: 0 },
             MatchArm { line, col, enum_name: None, ctor: "Err".into(), binders: vec![err],
@@ -6405,7 +6405,20 @@ impl Checker {
         });
         let mpath = self.match_inout_path(&m.scrutinee, &t, scope);
         let vec_read = self.rec_vec_get(field_place(&m.scrutinee).0);
-        let root = if let Some(mut call) = vec_read {
+        // R-6e-31h (SD-LANG-12): an owned String / array payload read through a borrowed place (a read parameter,
+        // a field of a borrowed record or of a `vec_get` element) is viewed, not moved: Rust `match x.as_deref()`
+        let elem_read = match field_place(&m.scrutinee) {
+            (Expr::Call(c), path) if c.name == "vec_get" && !path.is_empty() && !self.funcs.contains_key(&c.name)
+                && !c.args.is_empty() => place_root(&c.args[0]).map(str::to_string),
+            _ => None,
+        };
+        let view_payload_ok = t.owner.is_none() && t.name == "option"
+            && (t.has_string_value() || t.args.first().is_some_and(|a| a.owner.is_none() && a.is_array()));
+        m.borrow = m.borrow || view_payload_ok && (elem_read.is_some() || place_root(&m.scrutinee)
+            .and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local" | "map_view")));
+        let root = if m.borrow {
+            elem_read.or_else(|| place_root(&m.scrutinee).map(str::to_string))
+        } else if let Some(mut call) = vec_read {
             // a nested borrowed element read borrows the outermost vector
             while let Some(inner) = self.rec_vec_get(field_place(&call.args[0]).0) {
                 call = inner;
@@ -6499,6 +6512,7 @@ impl Checker {
         }
         let groups = or_groups(&m.arms.iter().map(|a| a.body.as_slice()).collect::<Vec<_>>());
         let mut alt_names: Vec<Option<Vec<(String, GType)>>> = vec![None; m.arms.len()];
+        let view = m.borrow;
         for (ai, a) in m.arms.iter_mut().enumerate() {
             let mut sc = scope.clone();
             let (nl, nc) = if user { (a.line, a.col) } else { (line, col) };
@@ -6522,6 +6536,8 @@ impl Checker {
             } else {
                 let payload = if a.ctor == "Err" { t.result_error() } else { t.view_payload().or_else(|| t.args.first()) };
                 let payload = payload.cloned().unwrap_or_else(i64t);
+                // R-6e-31h: the Some binder of a borrowed read views the String payload as `str`
+                let payload = if view && a.ctor == "Some" && payload.name == "string" { strt() } else { payload };
                 if a.ctor == "Ok" && payload == unitt() && a.binders.len() == 1 && a.binders[0].starts_with("pruv_else_") {
                     a.binders.clear(); // P8: the synthesized complement of `Err(e)` for Result<(), E>
                 }
@@ -6561,7 +6577,7 @@ impl Checker {
                     return Err(terr(nl, nc, "shadow", format!("{} is already defined", b), "use a new name"));
                 }
                 // G9 A0: a buffer payload is a read view (like a parameter): returning it needs copy()
-                let kind = if a.ctor != "Err" && t.view_payload().is_some() { "ref_local" }
+                let kind = if a.ctor != "Err" && t.view_payload().is_some() || view { "ref_local" }
                     else if map_mut { "map_inout" } else if map_borrow { "map_view" }
                     else if bt.is_array() || *bt == strt() { "param" } else { "local" };
                 sc.insert(b.clone(), Entry { ty: bt.clone(), mutable: map_take, kind });
@@ -6593,7 +6609,7 @@ impl Checker {
                     }
                 }
             }
-            if !user && a.ctor == "Some" && t.has_buffer_value() {
+            if !user && !view && a.ctor == "Some" && t.has_buffer_value() {
                 // R-6e-31b (SD-LANG-7): the match consumed the owned option, so the Some binder owns the payload;
                 // an array binder moves on like a `Vec` binder (Rust `Some(t) => keep(t)`), it stays read-only
                 for (b, bt) in a.binders.iter().zip(ftypes.iter()) {
@@ -8135,6 +8151,11 @@ impl Checker {
         let r = self.match_arms(&mut m, &mut sc, st);
         let (t, mut deferred, _) = self.value_arms.pop().expect("value arm frame");
         r?;
+        if m.borrow {
+            // R-6e-31h covers the statement forms only (match, if let, let else, while let)
+            return Err(terr(line, col, "foreign_move", "a value `match` cannot view a borrowed String or array payload",
+                "write a `match` or `if let` statement, whose Some binder views the payload"));
+        }
         let Expr::Call(call) = e else { unreachable!("value match") };
         call.args[0] = m.scrutinee;
         for (k, a) in m.arms.into_iter().enumerate() {
@@ -8251,7 +8272,7 @@ impl Checker {
         }
         let fixed = t.fixed_parts().map(|(el, n)| (el.clone(), n));
         // the coverage rules are those of the statement form: check them on the equivalent statement match
-        let m = Match { line, col, scrutinee: s.clone(), form: MatchForm::Match, els: Vec::new(),
+        let m = Match { line, col, scrutinee: s.clone(), form: MatchForm::Match, els: Vec::new(), borrow: false,
             arms: varms.iter().zip(&vals).map(|(a, v)| MatchArm { line: v.line(), col: v.col(), enum_name: None,
                 ctor: a.ctor.clone(), binders: a.binders.clone(), body: Vec::new(), pats: Vec::new(), pat_lets: 0 }).collect() };
         match &fixed {
@@ -11421,7 +11442,7 @@ fn pat_stmts(node: &PNode, scrut: &Expr, bodies: &[Vec<Stmt>], tuples: &[Vec<(St
                     body: pat_stmts(child, scrut, bodies, tuples, guards, line, col)?, pats: Vec::new(), pat_lets: 0 });
             }
             let scrutinee = if v.is_empty() { scrut.clone() } else { pat_var(line, col, v) };
-            vec![Stmt::Match(Match { line, col, scrutinee, arms: ms, form: MatchForm::Match, els: Vec::new() })]
+            vec![Stmt::Match(Match { line, col, scrutinee, arms: ms, form: MatchForm::Match, els: Vec::new(), borrow: false })]
         }
         PNode::Test(v, lit, a, b) => {
             // `""` is the scrutinee itself (row VP: a literal arm over an integer or `bool`)
