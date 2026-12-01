@@ -216,7 +216,6 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
     invariant crate::read::ok(held)
     decreases 40 - page
   {
-    ctl.stage = 5;
     l = crate::rpc::closed(move l, slot, overall, inout ctl, inout st);
     if ctl.fail != 0 { return quit0w(move l, slot, ctl.fail, 5); }
     let id: i64 = page + 3;
