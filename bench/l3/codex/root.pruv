@@ -66,12 +66,14 @@ pub fn codex_list(binary: str, argv: str, cwd: str, folder: str, timeout_ms: i64
   arr_reserve(inout line, 4096);
   let mut chunk: [u8] = alloc(65536, 0);
   l = crate::rpc::open(move l, inout ctl, inout st, inout line, inout chunk, timeout_ms);
+  // hand `rpc.call(..)`: the request is built, then Rpc::send finds stdin closed (SHAPE-DIFF-22 R06 order)
+  let rq: [u8] = crate::rpc::req_list(2, folder);
   if ctl.fail == 0 {
     ctl.stage = 3;
     l = crate::rpc::closed(move l, slot, overall, inout ctl, inout st);
   }
   if ctl.fail != 0 { return quit0(move l, slot, ctl.fail, ctl.stage); }
-  l = crate::transport::send(move l, slot, crate::rpc::req_list(2, folder), timeout_ms);
+  l = crate::transport::send(move l, slot, rq, timeout_ms);
   let mut events: i64 = 0;
   while events < 1000000
     invariant 0 <= events && events <= 1000000
@@ -119,7 +121,6 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
   ensures len(result) >= 24
 {
   // an invalid thread never spawns
-  if len(thread) > 1000000 { let none: [u8] = alloc(0, 0); return crate::packet::wire_fail(3, 0, none); }
   if !crate::names::valid_thread(thread) { let none: [u8] = alloc(0, 0); return crate::packet::wire_fail(3, 0, none); }
   if len(folder) > 1000000 { let none: [u8] = alloc(0, 0); return crate::packet::wire_fail(1, 0, none); }
   let mut ctl: crate::rpc::Ctl = crate::rpc::ctl_new();
@@ -133,12 +134,13 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
   let mut chunk: [u8] = alloc(65536, 0);
   l = crate::rpc::open(move l, inout ctl, inout st, inout line, inout chunk, timeout_ms);
   // thread/read: any error response is not-found; the conversation's cwd must be the chosen folder
+  let rq: [u8] = crate::rpc::req_read(2, thread);
   if ctl.fail == 0 {
     ctl.stage = 4;
     l = crate::rpc::closed(move l, slot, overall, inout ctl, inout st);
   }
   if ctl.fail != 0 { return quit0w(move l, slot, ctl.fail, ctl.stage); }
-  l = crate::transport::send(move l, slot, crate::rpc::req_read(2, thread), timeout_ms);
+  l = crate::transport::send(move l, slot, rq, timeout_ms);
   let mut title: str = "";
   let mut model: str = "";
   let mut done: bool = false;
@@ -222,10 +224,11 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
     invariant crate::read::ok(held)
     decreases 40 - page
   {
+    let id: i64 = page + 3;
+    let rt: [u8] = crate::rpc::req_turns(id, thread, cursor);
     l = crate::rpc::closed(move l, slot, overall, inout ctl, inout st);
     if ctl.fail != 0 { return quit0w(move l, slot, ctl.fail, 5); }
-    let id: i64 = page + 3;
-    l = crate::transport::send(move l, slot, crate::rpc::req_turns(id, thread, cursor), timeout_ms);
+    l = crate::transport::send(move l, slot, rt, timeout_ms);
     let mut got: bool = false;
     let mut waits: i64 = 0;
     while !got && waits < 1000000

@@ -304,3 +304,30 @@ Hand aligned to the oracle (Pruv and the TypeScript already agree):
 Open: SRC R01 (gap 61), R04-R06, R10, R11, R13-R19; R20 kept (Pruv allocates less); GAP R25 (no `f64` parse on
 the llvm backend), R26 (in-place owned `String` / struct `Vec` field update); RT R27-R33 (runtime / host); BEH R34
 (tape record cap, spec allowed), R35 (`1e400` server request id); SD21-G1 (stdout EOF with a live child, above).
+
+## SHAPE-DIFF-22
+
+Closed in Pruv source:
+- R04 `root::codex_read_wire`: the 1,000,000-byte thread check before `names::valid_thread` is gone; `valid_thread`
+  (pkgs names) drops its `len(s) <= 1e11` requires and exports `result ==> 1 <= len(s) <= 128`, which `read` uses.
+  The same redundant guards went from grok `path::valid` and the qwen `valid_thread` roots.
+- R10 `item::read_turn`: the item `type` is found and classified once (`item_type`: a plain view compared in place, an
+  escaped one decoded once, then `type_of` = hand `match item["type"].as_str()`), not up to four `access::string_is`
+  calls each with its own span lookup and backslash scan.
+- R13 `rpc::start`: the argv blob is checked by the new `args::blob_ok` (bool, facts as ensures), no `arg_spans`
+  2 + 2n span table; the one boundary scan stays (gap U8, work/shapediff22 gaps_new SD22-U8b).
+- R05/R17 (time half): pkgs `time::from_digits` parses the trimmed digits with `str_parse_i64` directly (hand
+  `t.parse::<i64>()`), no leading-zero scan; `iso_of` / `iso_text` drop the integer range branch that
+  `access::number` already ensures. R17's plain-string UTF-8 re-check stays open (needs `doc_strings` at build/stamp).
+- R06 `root`: `req_list` / `req_read` / `req_turns` are built before `rpc::closed`, as the hand builds the request
+  before `Rpc::send` finds stdin closed.
+- List date copy `list::build`: the 24 stamp bytes are lent to `put24` and appended, no `copy(sb)` temporary.
+- `rpc::kind_of`: a number `id` is matched from its raw span (`kind == 3`, `raw_span`, `id_is`), no `access::number`
+  decode whose value was dropped.
+- `packet::put_word` / `get_word`: one `store_le` / `load_le` (as qwen boundary), no 8-step divide loop / 7 multiplies.
+
+Classified:
+- R11 `plan::take_segment`: the boundary re-checks are gap U8 (SD22-U8a); no change.
+- SD21-G1: traced to the runtime: `ev_proc_wait_for` half-closes stdin before it waits, so a child that exits on stdin
+  EOF is reported as exited (-4 read-failed); the oracle and hand keep stdin open. No Loop op polls the exit without
+  closing stdin, so this is a runtime/language row (gaps_new SD21-G1), not a pkgs fix; the trial case stays out.

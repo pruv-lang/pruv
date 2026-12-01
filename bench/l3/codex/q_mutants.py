@@ -21,7 +21,7 @@ MUTANTS = [
     ('stop-after-first-page', 'root.pruv', 'more = page + 1 == 40;\n', 'more = page + 1 == 40;\n                      if page >= 0 { fin = true; }\n'),
     ('newest-first-feeding', 'read.pruv', 'vec_get::<crate::item::Turn>(h.turns, j)', 'vec_get::<crate::item::Turn>(h.turns, count - 1 - j)'),
     ('commentary-admitted', 'item.pruv', 'if crate::access::string_is(d, crate::util::field(d, it, "phase"), "commentary") != 1 {', 'if true {'),
-    ('plan-counted-as-tool', 'item.pruv', '} else if crate::access::string_is(d, ty, "plan") == 1 {', '} else if crate::access::string_is(d, ty, "planx") == 1 {'),
+    ('plan-counted-as-tool', 'item.pruv', 'if n == 4 && eq_range(v, 0, "plan", 0, 4) { return 3; }', 'if n == 4 && eq_range(v, 0, "plax", 0, 4) { return 3; }'),
     ('generic-tool-not-counted', 'item.pruv', '        tools = tools + 1;', '        tools = tools + 0;'),
     ('budget-omission-removed', 'root.pruv', 'crate::read::Absorbed::Full => { more = true; fin = true; }', 'crate::read::Absorbed::Full => { fin = true; }'),
     ('reply-bytes-cap-off-by-one', 'read.pruv', 'if rb > 32768 { rb = 32768; }', 'if rb > 32767 { rb = 32767; }'),

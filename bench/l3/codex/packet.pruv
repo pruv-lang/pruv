@@ -156,30 +156,15 @@ fn put_word(inout wire: [u8], at: i64, v: i64) -> bool
   ensures len(wire) == len(old(wire))
 {
   if v < -1 || v > 72057594037927934 { return false; }
-  let mut u: i64 = v + 1;
-  let mut i: i64 = 0;
-  while i < 8
-    invariant 0 <= i && i <= 8 && 0 <= u && 0 <= at && at <= len(wire) - 8 && len(wire) == len(old(wire))
-    decreases 8 - i
-  {
-    wire[at + i] = u % 256;
-    u = u / 256;
-    i = i + 1;
-  }
+  // hand: (v + 1).to_le_bytes() (SHAPE-DIFF-22: one little-endian store, as qwen boundary::put_word)
+  store_le(inout wire, at, v + 1, 8);
   return true;
 }
 
 fn get_word(wire: [u8], at: i64) -> i64
   requires 0 <= at && at <= len(wire) - 8
 {
-  let mut u: i64 = wire[at + 6];
-  u = u * 256 + wire[at + 5];
-  u = u * 256 + wire[at + 4];
-  u = u * 256 + wire[at + 3];
-  u = u * 256 + wire[at + 2];
-  u = u * 256 + wire[at + 1];
-  u = u * 256 + wire[at];
-  return u - 1;
+  return load_le(wire, at, 7) - 1;
 }
 
 pub fn wire_fail(code: i64, stage: i64, detail: [u8]) -> [u8] ! alloc

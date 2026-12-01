@@ -36,7 +36,7 @@ pub fn project_name(data: [u8]) -> [u8] ! alloc
 
 // Rust shape: s.bytes().skip(1).all(|x| alnum(x) || x == b'_' || x == b'-') after the length and first-byte checks.
 pub fn valid_thread(s: str) -> bool
-  requires len(s) <= 100000000000
+  ensures result ==> 1 <= len(s) && len(s) <= 128
 {
   let n: i64 = len(s);
   if n < 1 || n > 128 { return false; }

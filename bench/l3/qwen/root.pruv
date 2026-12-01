@@ -40,7 +40,6 @@ mod chain;
 mod names;
 pub fn valid_thread(data: [u8]) -> i64 ! alloc {
  let s: str = crate::jstr::adapter_probe(data);
- if len(s) > 100000000000 { return 0; }
  if crate::names::valid_thread(s) { return 1; }
  return 0;
 }

@@ -19,7 +19,7 @@
 //  7. A realpath result of 0 bytes counts as absent (JS: '' is falsy), more than 1000000 bytes is InputTooLarge (stage 1).
 //  8. Not verified: the byte-array arithmetic in normalize/push_seg (capacity invariant u <= 2*st), to_str's runtime cap fallback ("" on
 //     the impossible overflow), loop invariants. Exceeding any cap silently returns "" / empty rather than failing.
-//  9. valid() relies on names::valid_thread (len <= 128 guarded before the call).
+//  9. valid() is names::valid_thread (its length check proves len <= 128).
 
 // ---- encodeURIComponent ----
 fn hexd(d: i64) -> i64
@@ -268,7 +268,6 @@ pub fn inside(home: str, path: str) -> bool
 // /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 pub fn valid(thread: str) -> bool
 {
-  if len(thread) > 128 { return false; }
   return crate::names::valid_thread(thread);
 }
 

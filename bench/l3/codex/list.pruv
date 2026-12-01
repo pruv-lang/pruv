@@ -14,6 +14,14 @@ fn title(d: crate::json::JsonDocument, t: i64) -> str ! alloc
   return crate::text::one_line(tp, 120);
 }
 
+// The 24 stamp bytes lent for the call and appended (hand `render_rows` writes the String bytes; no temporary copy).
+fn put24(inout tx: [u8], b: [u8]) -> () ! alloc
+  requires len(tx) <= 100000000 && len(b) <= 24
+  ensures len(tx) == len(old(tx)) + len(b)
+{
+  arr_append(inout tx, b, 0, len(b));
+}
+
 pub fn build(d: crate::json::JsonDocument, rid: i64) -> [i64] ! alloc
   ensures len(result) >= 3
 {
@@ -58,8 +66,7 @@ pub fn build(d: crate::json::JsonDocument, rid: i64) -> [i64] ! alloc
               rows[b + 4] = len(tx);
               rows[b + 5] = 24;
               if 24 > 100000000 - len(tx) { return crate::packet::fail(2, 6, empty); }
-              let st: [u8] = copy(sb);
-              arr_append(inout tx, st, 0, 24);
+              put24(inout tx, sb);
             }
             None => {}
           }
