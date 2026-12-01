@@ -18,15 +18,6 @@ pub fn empty_held() -> Held ! alloc
   return Held { turns: vec_new::<crate::item::Turn>(), bytes: 0, plan_seen: false, pl: move pl, pb: move pb };
 }
 
-fn stamp_bytes(s: Option<[u8; 24]>) -> [u8] ! alloc
-  ensures len(result) == 0 || len(result) == 24
-{
-  match s {
-    Some(b) => { return copy(b); }
-    None => { let empty: [u8] = alloc(0, 0); return empty; }
-  }
-}
-
 pub enum Absorbed { Open, Full, Broken }
 
 pub fn absorb(d: crate::json::JsonDocument, rid: i64, inout h: Held) -> Absorbed ! alloc
@@ -46,13 +37,8 @@ pub fn absorb(d: crate::json::JsonDocument, rid: i64, inout h: Held) -> Absorbed
       let raw: crate::item::RawTurn = crate::item::read_turn(d, t);
       if !h.plan_seen && raw.has_plan {
         h.plan_seen = true;
-        let mut at: Option<[u8; 24]> = raw.completed;
-        match at {
-          Some(b) => {}
-          None => { at = raw.created; }
-        }
         if len(raw.plan) <= 100000000 {
-          crate::plan::codex_plan(raw.plan, stamp_bytes(at), inout h.pl, inout h.pb);
+          crate::plan::codex_plan(raw.plan, raw.completed, raw.created, inout h.pl, inout h.pb);
         }
       }
       if len(raw.prompt) > 0 || raw.replies > 0 {
@@ -63,9 +49,11 @@ pub fn absorb(d: crate::json::JsonDocument, rid: i64, inout h: Held) -> Absorbed
         h.bytes = h.bytes + len(raw.prompt) + rb;
         let prompt: String = move raw.prompt;
         let reply: String = move raw.reply;
+        let created: Option<String> = move raw.created;
+        let completed: Option<String> = move raw.completed;
         let turn: crate::item::Turn = crate::item::Turn {
           prompt: move prompt, reply: move reply, replies: raw.replies, tools: raw.tools,
-          clipped: raw.clipped, created: raw.created, completed: raw.completed
+          clipped: raw.clipped, created: move created, completed: move completed
         };
         h.turns = vec_push::<crate::item::Turn>(move h.turns, move turn);
       }
@@ -82,6 +70,22 @@ fn padded_reply(text: str) -> String ! alloc
   return string_push_str(move out, "😀");
 }
 
+fn answer(inout collector: crate::turns::Collector, turn: crate::item::Turn, at: str) -> () ! alloc
+  requires crate::turns::ok(collector)
+  requires len(turn.reply) <= 32768 && (!turn.clipped || len(turn.reply) > 32764)
+  ensures crate::turns::ok(collector) && collector.begun == old(collector).begun
+  ensures collector.active == old(collector).active && collector.lost == old(collector).lost
+  ensures len(collector.drafts) == len(old(collector).drafts)
+  ensures collector.active ==> collector.drafts[len(collector.drafts) - 1].tools == old(collector).drafts[len(old(collector).drafts) - 1].tools
+{
+  if turn.clipped {
+    let padded: String = padded_reply(turn.reply);
+    crate::turns::answer(inout collector, padded, at);
+  } else {
+    crate::turns::answer(inout collector, turn.reply, at);
+  }
+}
+
 // A clipped fold leaves at most three free bytes. The collector drops the four-byte
 // scalar and records the clip, including when the fold kept exactly 32768 bytes.
 fn feed(inout collector: crate::turns::Collector, turn: crate::item::Turn) -> bool ! alloc
@@ -90,18 +94,16 @@ fn feed(inout collector: crate::turns::Collector, turn: crate::item::Turn) -> bo
   ensures crate::turns::ok(collector) && collector.begun <= old(collector).begun + 1
 {
   if len(turn.prompt) > 2097152 || len(turn.reply) > 32768 || turn.tools < 0 { return false; }
-  let created_bytes: [u8] = stamp_bytes(turn.created);
-  let created: str = crate::jstr::owned_text(move created_bytes);
-  crate::turns::begin(inout collector, turn.prompt, created);
+  // hand `turn.created.as_deref()`: the stamp is lent, an absent one is the empty text.
+  match turn.created {
+    Some(at) => { crate::turns::begin(inout collector, turn.prompt, at); }
+    None => { crate::turns::begin(inout collector, turn.prompt, ""); }
+  }
   if turn.replies > 0 {
-    let completed_bytes: [u8] = stamp_bytes(turn.completed);
-    let completed: str = crate::jstr::owned_text(move completed_bytes);
-    if turn.clipped {
-      if len(turn.reply) <= 32764 { return false; }
-      let padded: String = padded_reply(turn.reply);
-      crate::turns::answer(inout collector, padded, completed);
-    } else {
-      crate::turns::answer(inout collector, turn.reply, completed);
+    if turn.clipped && len(turn.reply) <= 32764 { return false; }
+    match turn.completed {
+      Some(at) => { answer(inout collector, turn, at); }
+      None => { answer(inout collector, turn, ""); }
     }
   }
   crate::turns::tool(inout collector, turn.tools);
