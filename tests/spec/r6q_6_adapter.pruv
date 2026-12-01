@@ -1,0 +1,4 @@
+// spec: R-6q-6 reject
+// `chars()` takes no adapter
+fn f(s: str) -> i64 { let mut n: i64 = 0; for c in s.chars().rev() { n = 1; } return n; }
+pub fn main() -> () { return; }

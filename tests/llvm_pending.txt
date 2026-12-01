@@ -11,3 +11,4 @@ tests/runtime/r6e_29_string_value.pruv
 tests/runtime/r6e_29b_untyped_ctor.pruv
 tests/runtime/r6e_29c_some_val_contract.pruv
 tests/runtime/r6e_31_owned_buffer.pruv
+tests/runtime/r6q_6_chars.pruv

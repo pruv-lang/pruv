@@ -1330,6 +1330,7 @@ writes `hi * 4294967296 + lo`. A `[u8; N]` result held as an owned `Vec<u8>` (`f
 | `chars()` / `encode_utf16` iteration | not started | a `for` iterable over `str` code points / UTF-16 units on both backends with element facts |
 | `HashMap<[u16], i64>` | not started | owned-array map keys (hash and equality of `[u16]`) |
 | gap 35 `Option<[i64]>` struct field | `type/type_argument` | owned arrays as `Option` type arguments in the struct layout on both backends |
+| `for c in s.chars()` (r1, r1d) | R-6q-6: `str` / `String` place, binder `char`, hidden byte offset with `index(c)` in invariants; Rust `for c in s.chars()` | adapter, pair binder, `zip` partner `parse/for_iterable`; non-text place `type/for_iterable`; mutating the place `type/recursive_borrow` | scalar value, width 1..=4 inside the text, ASCII lead byte iff ASCII char (then equal); a char count is not `len(s)` | `codegen/unsupported_type` (llvm_pending) |
 | gap 37 `[[u16]]` parameter | `parse/syntax` | nested arrays (P7-8) |
 | gap 36 `f64` `to_bits`, `u64` `<<` / `\|` | `to_bits` absent; `type/small_int_op` | a bit-exact NaN story for `to_bits`; u64 shifts for the hand form `(b as u64) << 32 \| a as u64` |
 | `copy(fmt(x))` with the call as the argument | `type/type_mismatch` | R-6t-4e for a call argument (today bind it to a local first) |

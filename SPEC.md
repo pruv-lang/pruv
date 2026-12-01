@@ -3728,6 +3728,22 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [unverified store range](tests/spec/r6q_5_store_range.pruv), [read-only head](tests/must_reject/p16_readonly_head.pruv),
   [live view](tests/must_reject/p16_view_live.pruv), [zip self](tests/must_reject/p16_zip_self.pruv),
   [slot index store](tests/must_reject/p16_slot_index.pruv), [slot field store](tests/must_reject/p16_slot_field.pruv).
+- R-6q-6 **Character loops (SD-LANG-6).** `for c in P.chars()` iterates the Unicode scalar values of a `str` or
+  `String` place `P` (a binding or field path) with one binder `c: char`, zero or more invariants and no `decreases`
+  clause (`parse/for_decreases`); a label is allowed. An adapter after `chars()` (`.rev()`, `.enumerate()`, ...), a pair
+  binder, and `chars()` as a `zip` partner are `parse/for_iterable`; `chars()` on a value that is not a `str` or
+  `String` is `type/for_iterable`. The verifier uses one hidden byte offset `k` from 0 with the invariants
+  `0 <= k <= len(P)` and `len(P)` unchanged, and measure `len(P) - k`; each step adds the UTF-8 width `w` of `c`. The
+  facts at each step: `c` is a scalar value (R-6t-4: `0..=0x10FFFF` without the surrogates), `1 <= w <= 4`,
+  `k + w <= len(P)`, and `P[k] < 128` exactly when `c < 128` and exactly when `w == 1`, with `c == P[k]` then. No
+  other relation between `c` and the bytes is known, so a character count is not `len(P)`. In an invariant `index(c)`
+  is `k`, the bytes already visited. The body holds `P` read-only (`type/recursive_borrow`); `break` and `continue`
+  are R-6r. Code: Rust emits `for c in P.chars() {`, with no offset or decode code; LLVM rejects the loop with
+  `codegen/unsupported_type` (llvm_pending). Tests: [accept](tests/spec/r6q_6_chars.pruv),
+  [runtime](tests/runtime/r6q_6_chars.pruv), [count](tests/spec/r6q_6_char_count.pruv),
+  [non-ASCII lead](tests/spec/r6q_6_non_ascii.pruv), [mutation](tests/spec/r6q_6_mutate.pruv),
+  [adapter](tests/spec/r6q_6_adapter.pruv), [not text](tests/spec/r6q_6_not_text.pruv),
+  [scalar bound](tests/must_reject/sdl6_chars_overflow.pruv), [zip](tests/must_reject/sdl6_chars_zip.pruv).
 
 ## 6r. Loop control (P5)
 ```

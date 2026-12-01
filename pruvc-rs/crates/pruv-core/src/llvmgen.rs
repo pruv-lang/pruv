@@ -10662,6 +10662,22 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     if let Some(f) = prog.functions.iter().find(|f| crate::codegen::static_str_fn(f)) {
         return backend(f.line, f.col, "a static text result (R-6g9-19)");
     }
+    // R-6q-6 (SD-LANG-6): `for c in s.chars()` (the hidden character read) is Rust-only for now (llvm_pending)
+    for f in &prog.functions {
+        let mut at = None;
+        walk_stmts(&f.body, &mut |n: Node<'_>| {
+            if let Node::Expr(Expr::Call(c)) = n {
+                if c.name == "pruv_str_char" && at.is_none() {
+                    at = Some((c.line, c.col));
+                }
+            }
+        });
+        if let Some((line, col)) = at {
+            return Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
+                "a `for c in s.chars()` loop is not implemented by the llvm codegen layer yet (R-6q-6)",
+                "use the Rust backend"));
+        }
+    }
     crate::foreign::first_g6_use(prog)?;
     let vec_elems = recursive_vec_elements(prog);
     let err = |line: i64, col: i64| {

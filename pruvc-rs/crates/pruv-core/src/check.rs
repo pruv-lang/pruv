@@ -6702,6 +6702,18 @@ impl Checker {
     fn for_element_type(&mut self, w: &mut While, k: usize, scope: &Scope) -> Res<()> {
         let (place, _) = for_element_read_at(&w.body, k);
         let (line, col) = (place.line(), place.col());
+        if w.for_head.as_ref().is_some_and(|h| h.kind == crate::ast::ForKind::Chars) {
+            // R-6q-6: `for c in P.chars()` reads the characters of a str / String place
+            let ct = self.text_expr(&mut place.clone(), scope, false)?;
+            let base = ct.view_base().cloned().unwrap_or_else(|| ct.clone());
+            if base != strt() && base.to_key() != "string" {
+                return Err(terr(line, col, "for_iterable",
+                    format!("`chars()` iterates a str or String, found {}", tn(&ct)), "iterate an array with `v.iter()`"));
+            }
+            let Some(Stmt::Let(l)) = w.body.get_mut(k) else { unreachable!() };
+            l.ty = "char".to_string();
+            return Ok(());
+        }
         let ct = self.expr(&mut place.clone(), scope, false)?;
         let base = ct.view_base().cloned().unwrap_or_else(|| ct.clone());
         let elem = if base.is_fixed_str() {
@@ -9840,6 +9852,18 @@ impl Checker {
                 self.expect(&mut e.args[2], &elem_type(&at), scope, c, None)?;
                 self.used_effects.insert("alloc".to_string());
                 return Ok(at);
+            }
+            // R-6q-6 (SD-LANG-6): the hidden reads of a lowered `for c in s.chars()` (a user name cannot start with
+            // `pruv_`): the character at byte offset i and its UTF-8 width
+            "pruv_str_char" | "pruv_str_char_width" => {
+                arity(2)?;
+                let t = self.text_expr(&mut e.args[0], scope, c)?;
+                let base = t.view_base().cloned().unwrap_or(t);
+                if base != strt() && base.to_key() != "string" {
+                    return Err(terr(line, col, "type_mismatch", format!("expected str, found {}", tn(&base)), ""));
+                }
+                self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
+                return Ok(if n == "pruv_str_char" { GType::new("char", Vec::new()) } else { i64t() });
             }
             "is_char_boundary" => {
                 arity(2)?;
