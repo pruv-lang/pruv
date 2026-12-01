@@ -40,17 +40,6 @@ pub fn current(c: Collector) -> i64
   return len(c.drafts) - 1;
 }
 
-// b emptied, keeping its block where the backend can (hand: clear), then t[0..n) appended (hand: extend).
-fn refill_text(take b: [u8], t: [u8], n: i64) -> [u8] ! alloc
-  requires 0 <= n && n <= len(t) && n <= 32768
-  ensures len(result) == n
-{
-  let mut x: [u8] = move b;
-  x = truncate(x, 0);
-  arr_append(inout x, t, 0, n);
-  return move x;
-}
-
 // begin: new current draft (evicting the oldest once 200 exist), prompt clipped to 32768 bytes (longest
 // whole-scalar prefix), clipped set when the original exceeded the cap or lost was set, lost cleared,
 // reply/budget/tools/completedAt reset, optional createdAt stored.
@@ -88,12 +77,12 @@ pub fn begin_bytes(inout c: Collector, prompt: [u8], created_text: str) -> () ! 
   let cl: bool = len(prompt) > 32768 || c.lost;
   if len(c.drafts) >= 200 {
     // hand: `let mut d = self.drafts.pop_front().unwrap(); d.prompt.clear(); d.reply.clear();` then refilled
+    // (in-place truncate keeps both blocks, grok H03)
     match vec_pop_front::<Draft>(inout c.drafts) {
       Some(d) => {
-        let p: [u8] = move d.prompt;
-        d.prompt = refill_text(move p, prompt, n);
-        let r: [u8] = move d.reply;
-        d.reply = truncate(r, 0);
+        d.prompt = truncate(d.prompt, 0);
+        arr_append(inout d.prompt, prompt, 0, n);
+        d.reply = truncate(d.reply, 0);
         d.created = created;
         d.completed = None::<[u8; 24]>;
         d.used = 0;
@@ -104,8 +93,8 @@ pub fn begin_bytes(inout c: Collector, prompt: [u8], created_text: str) -> () ! 
       None => {}
     }
   } else {
-    let p0: [u8] = alloc(0, 0);
-    let p: [u8] = refill_text(move p0, prompt, n);
+    let mut p: [u8] = alloc(0, 0);
+    arr_append(inout p, prompt, 0, n);
     let r: [u8] = alloc(0, 0);
     c.drafts = vec_push::<Draft>(move c.drafts, Draft { prompt: move p, reply: move r, used: 0, tools: 0, created: created, completed: None::<[u8; 24]>, clipped: cl });
   }
