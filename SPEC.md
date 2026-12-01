@@ -1635,7 +1635,8 @@ fn tree_count(t: Tree) -> i64
   `type/foreign_move` ("a take Option<P> argument needs Some(..), None, a call result or move"). Rust `o: Option<P>`
   (hand shape, passed by value). Proof story: the parameter is the R-6e-31g option value; nothing new is assumed.
   LLVM: `codegen/unsupported_type` ("a take Option<P> parameter needs the Rust backend"; llvm_pending).
-  Tests: [accept](tests/spec/r6e_31i_take_opt.pruv), [runtime](tests/runtime/sdl13_take_opt_struct.pruv), rejected:
+  Tests: [accept](tests/spec/r6e_31i_take_opt.pruv), [runtime](tests/runtime/sdl13_take_opt_struct.pruv),
+  [argument shapes: call result, `Some(p)`, forwarded take](tests/runtime/sdl14_take_opt_shapes.pruv), rejected:
   [read argument](tests/spec/r6e_31i_read_arg.pruv), [use after match](tests/spec/r6e_31i_after_match.pruv),
   [LLVM](tests/spec/r6e_31i_llvm.pruv), [read argument, must_reject](tests/must_reject/sdl13_take_opt_read_arg.pruv),
   [moved twice](tests/must_reject/sdl13_take_opt_twice.pruv).
@@ -1659,6 +1660,7 @@ fn tree_count(t: Tree) -> i64
   catalog runs unchecked (R-6e-18); otherwise it first checks the range and fails as a foreign `requires`
   violation. LLVM rejects it as `codegen/unsupported_type` (native paths llvm_pending, SD-LANG-14).
   Tests: [accept](tests/spec/r6e_32_vec_drain.pruv), [run-time range check](tests/spec/r6e_32_drain_guard.pruv),
+  [run-time stop under `--no-verify`](tests/runtime/sdl14_drain_guard_stop.pruv),
   [runtime](tests/runtime/sdl13_vec_drain.pruv), rejected: [range not proved](tests/spec/r6e_32_drain_range.pruv),
   [tail fact](tests/spec/r6e_32_drain_tail.pruv), [read-only vector](tests/spec/r6e_32_drain_borrowed.pruv),
   [view list](tests/spec/r6e_32_drain_view_list.pruv), [LLVM](tests/spec/r6e_32_drain_llvm.pruv),
@@ -2431,6 +2433,8 @@ borrowed value is live.
   to another place (`let t = string_push_char(move s, 'x')`) keeps the wrapper with `(c as i64)`. LLVM is unchanged
   (the R-6g8-2b encoder). Tests: [accept](tests/spec/r6g8_2c_field_prepend.pruv),
   [runtime](tests/runtime/sdl13_push_char_field.pruv), [wrapper under `--foreign-checks all`](tests/spec/r6g8_2c_field_all.pruv),
+  [wrapper under `--no-verify`](tests/spec/r6g8_2c_field_noverify.pruv), [wrapper with a trusted function](tests/spec/r6g8_2c_field_trusted.pruv),
+  [wrapper on a boxed field path](tests/spec/r6g8_2c_field_boxed.pruv) (cost mode needs `--no-verify`, so the `--no-verify` test covers it),
   [field `u8`](tests/spec/r6g8_2c_field_u8.pruv), [field `u8`, must_reject](tests/must_reject/sdl13_push_field_u8.pruv).
 - R-6g8-3 **Static text locals.** An immutable `let x: str = "lit";` whose every read is a borrow (a `str`
   parameter of a catalog or user call, `len(x)`, `x[i]`, or the source of `subview` / `substr`) and whose name is

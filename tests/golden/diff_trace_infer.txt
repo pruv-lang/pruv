@@ -2717,9 +2717,11 @@ runtime|tests/runtime/sdl13_push_char_field.pruv	1 case: obl=194 1	--infer=99b53
 runtime|tests/runtime/sdl13_take_opt_struct.pruv	1 case: obl=9 1	--infer=0d511eae3d7e
 runtime|tests/runtime/sdl13_turns_shape.pruv	1 case: obl=53 1	--infer=3fe5130cd8d6
 runtime|tests/runtime/sdl13_vec_drain.pruv	1 case: obl=96 1	--infer=00b7ffdda861
+runtime|tests/runtime/sdl14_drain_guard_stop.pruv	1 case: obl=3 1	--infer=665099f8c17d
 runtime|tests/runtime/sdl14_opt_value_view.pruv	1 case: obl=28 1	--infer=0bf1c52649d8
 runtime|tests/runtime/sdl14_opt_vec_view.pruv	1 case: obl=23 1	--infer=afb34c67fda7
 runtime|tests/runtime/sdl14_some_take.pruv	1 case: obl=3 1	--infer=4f3c48c0f14f
+runtime|tests/runtime/sdl14_take_opt_shapes.pruv	1 case: obl=10 1	--infer=b5fa47e937c4
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	--infer=e9e8575ca6ba
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	--infer=7b0bc505ec99
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=64 1	--infer=8fb1138aa0e7
