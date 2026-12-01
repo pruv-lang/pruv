@@ -304,3 +304,53 @@ Hand aligned to the oracle (Pruv and the TypeScript already agree):
 Open: SRC R01 (gap 61), R04-R06, R10, R11, R13-R19; R20 kept (Pruv allocates less); GAP R25 (no `f64` parse on
 the llvm backend), R26 (in-place owned `String` / struct `Vec` field update); RT R27-R33 (runtime / host); BEH R34
 (tape record cap, spec allowed), R35 (`1e400` server request id); SD21-G1 (stdout EOF with a live child, above).
+
+## SHAPE-DIFF-22
+
+Closed in Pruv source:
+- R04 `root::codex_read_wire`: the 1,000,000-byte thread check before `names::valid_thread` is gone; `valid_thread`
+  (pkgs names) drops its `len(s) <= 1e11` requires and exports `result ==> 1 <= len(s) <= 128`, which `read` uses.
+  The same redundant guards went from grok `path::valid` and the qwen `valid_thread` roots.
+- R10 `item::read_turn`: the item `type` is found and classified once (`item_type`: a plain view compared in place, an
+  escaped one decoded once, then `type_of` = hand `match item["type"].as_str()`), not up to four `access::string_is`
+  calls each with its own span lookup and backslash scan.
+- R13 `rpc::start`: the argv blob is checked by the new `args::blob_ok` (bool, facts as ensures), no `arg_spans`
+  2 + 2n span table; the one boundary scan stays (gap U8, work/shapediff22 gaps_new SD22-U8b).
+- R05/R17 (time half): pkgs `iso_of` / `iso_text` drop the integer range branch that `access::number` already
+  ensures. R05 itself (leading-zero scan in `time::from_digits`) is a shared-hand disagreement, not a Pruv row: the
+  codex and opencode hands call `t.parse::<i64>()`, the qwen and claude hands `trim_start_matches('0')` + 16-digit cut
+  (same results); pkgs `from_digits` is shared with qwen and keeps the qwen shape until main picks one hand form.
+  R17's plain-string UTF-8 re-check stays open (needs `doc_strings` at build/stamp).
+- R06 `root`: `req_list` / `req_read` / `req_turns` are built before `rpc::closed`, as the hand builds the request
+  before `Rpc::send` finds stdin closed.
+- List date copy `list::build`: the 24 stamp bytes are lent to `put24` and appended, no `copy(sb)` temporary.
+- `rpc::kind_of`: a number `id` is matched from its raw span (`kind == 3`, `raw_span`, `id_is`), no `access::number`
+  decode whose value was dropped.
+- `packet::put_word` / `get_word`: one `store_le` / `load_le` (as qwen boundary), no 8-step divide loop / 7 multiplies.
+- R14 (half) `read::absorb`: `item::read_turn` ensures `result.rbytes >= 0`, so the `rb < 0` Broken branch is gone.
+  The clipped-length branch stays (gap U8 SD22-U8c: no lower bound on `text::clip_bytes`).
+- R15 `item::read_turn`: `RawTurn` keeps the tape id of the last nonblank plan candidate (`plan_id`, -1 none), blankness
+  tested on the `plain_str` view, only escaped candidates decoded; `absorb` decodes the chosen one for `codex_plan`.
+- R19 (list half) `list::build`: rows start empty and grow 9 words per kept entry (`arr_push`, `len(rows) == 9 * count`);
+  the reference facts are loop invariants (`packet::list_row` pred) and `list_ok`'s requires, so `check_list` is gone.
+- R18 `read::finish` / `put_turn`: no intermediate `rows = alloc(rl, 0)`; each turn's ten words and the plan item refs
+  are stored straight into their final wire slots (`packet::put_ref` / `row_word`), as the hand writes the kept turns.
+- R19 (read half): `packet::check_read` is gone; the reference facts are proved where written (`put_turn` ensures,
+  `finish` invariants, `plan::items_ok`) and carried to `read_header`'s requires. `finish` now sets the absent meta
+  refs explicitly (-1, 0) so the requires see them (meta_new has no ensures on them).
+- 4.3f-P `read::empty_held`: the plan arrays start empty and are allocated when the first plan candidate is parsed
+  (hand `Option<Plan>`); `ok` covers both states, `plan_seen` keeps the first-candidate rule.
+- List field ownership `list::title` / `build`: id, name, preview, path and originator are read on the `plain_str` view
+  (`put_string`, `title_field`, `origin`), only escaped strings go through `util::str_at`.
+
+Classified:
+- R11 `plan::take_segment`: the boundary re-checks are gap U8 (SD22-U8a); no change.
+- R14 rest: the clipped-reply Broken branch is gap U8 (SD22-U8c, `cannot prove assertion in crate::item::fold_reply`).
+- RT R27-R33 (runtime proc/event loop vs hand threads): stderr collector thread, 8 KiB pipe reads + queue copy,
+  1 MiB back-pressure vs 16 lines, writer thread copies, per-write deadline (Pruv safer), R32 = SD21-G1, thread joins
+  on finish. Runtime rows, not codex source.
+- BEH R34 (parser tape-record limit, spec-allowed) and R35 (`id:1e400` request: Pruv echoes the raw token, hand skips,
+  TS answers `id:null`); R35 can be matched to TS in source, open for SHAPE-DIFF-23.
+- SD21-G1: traced to the runtime: `ev_proc_wait_for` half-closes stdin before it waits, so a child that exits on stdin
+  EOF is reported as exited (-4 read-failed); the oracle and hand keep stdin open. No Loop op polls the exit without
+  closing stdin, so this is a runtime/language row (gaps_new SD21-G1), not a pkgs fix; the trial case stays out.

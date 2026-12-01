@@ -44,33 +44,16 @@ pub fn meta_new(mode: i64) -> [i64] ! alloc
   return m;
 }
 
-// A ref (s,l) is absent (-1,0) or inside a text of n bytes.
-fn ref_ok(s: i64, l: i64, n: i64) -> bool
-  requires 0 <= n
-{
-  if s == -1 { return l == 0; }
-  if s < 0 || s > n { return false; }
-  if l < 0 || l > n - s { return false; }
-  return true;
+pred fn list_ref(start: i64, size: i64, n: i64) -> bool {
+  return (start == -1 && size == 0) || (0 <= start && 0 <= size && size <= n - start);
 }
 
-fn check_list(rows: [i64], count: i64, n: i64) -> bool
-  requires 0 <= n && 0 <= count && count <= 50 && len(rows) == 450
-{
-  let mut i: i64 = 0;
-  while i < count
-    invariant 0 <= i && i <= count && count <= 50 && len(rows) == 450 && 0 <= n
-    decreases count - i
-  {
-    let b: i64 = 9 * i;
-    if !ref_ok(rows[b], rows[b + 1], n) { return false; }
-    if !ref_ok(rows[b + 2], rows[b + 3], n) { return false; }
-    if !ref_ok(rows[b + 4], rows[b + 5], n) { return false; }
-    if !ref_ok(rows[b + 6], rows[b + 7], n) { return false; }
-    if rows[b + 8] < -1 || rows[b + 8] > 1 { return false; }
-    i = i + 1;
-  }
-  return true;
+pub pred fn list_row(rows: [i64], i: i64, n: i64) -> bool {
+  return list_ref(rows[9 * i], rows[9 * i + 1], n)
+      && list_ref(rows[9 * i + 2], rows[9 * i + 3], n)
+      && list_ref(rows[9 * i + 4], rows[9 * i + 5], n)
+      && list_ref(rows[9 * i + 6], rows[9 * i + 7], n)
+      && -1 <= rows[9 * i + 8] && rows[9 * i + 8] <= 1;
 }
 
 fn assemble(meta: [i64], rows: [i64], rw: i64, text: [u8]) -> [i64] ! alloc
@@ -100,52 +83,15 @@ fn assemble(meta: [i64], rows: [i64], rw: i64, text: [u8]) -> [i64] ! alloc
   return p;
 }
 
-// rows holds 9 words per row for `count` rows (rows has room for 50)
+// rows holds 9 words per row for `count` rows
 pub fn list_ok(rows: [i64], count: i64, text: [u8]) -> [i64] ! alloc
-  requires len(rows) == 450 && 0 <= count && count <= 50 && len(text) <= 100000000
+  requires 0 <= count && count <= 50 && len(rows) == 9 * count && len(text) <= 100000000
+  requires forall i in 0..count: list_row(rows, i, len(text))
   ensures len(result) >= 3
 {
-  let empty: [u8] = alloc(0, 0);
-  if !check_list(rows, count, len(text)) { return fail(2, 6, empty); }
   let mut m: [i64] = meta_new(0);
   m[3] = count;
   return assemble(m, rows, 9 * count, text);
-}
-
-// meta from meta_new(1); rows = 10 words per turn (kept = meta[3]) then 2 words per plan item (items = meta[11])
-fn check_read(meta: [i64], rows: [i64], n: i64) -> bool
-  requires len(meta) == 16 && 0 <= n
-{
-  let kept: i64 = meta[3];
-  let mut items: i64 = meta[11];
-  if items < 0 { items = 0; }
-  if kept < 0 || kept > 200 || items > 30 || len(rows) != 10 * kept + 2 * items { return false; }
-  if !ref_ok(meta[4], meta[5], n) || !ref_ok(meta[6], meta[7], n) || !ref_ok(meta[8], meta[9], n) { return false; }
-  let mut i: i64 = 0;
-  while i < kept
-    invariant 0 <= i && i <= kept && kept <= 200 && 0 <= items && items <= 30 && len(rows) == 10 * kept + 2 * items && 0 <= n
-    decreases kept - i
-  {
-    let b: i64 = 10 * i;
-    if !ref_ok(rows[b], rows[b + 1], n) { return false; }
-    if !ref_ok(rows[b + 2], rows[b + 3], n) { return false; }
-    if !ref_ok(rows[b + 4], rows[b + 5], n) { return false; }
-    if !ref_ok(rows[b + 6], rows[b + 7], n) { return false; }
-    if rows[b + 8] < 0 { return false; }
-    if rows[b + 9] != 0 && rows[b + 9] != 1 { return false; }
-    i = i + 1;
-  }
-  let mut j: i64 = 0;
-  while j < items
-    invariant 0 <= j && j <= items && items <= 30 && 0 <= kept && kept <= 200 && len(rows) == 10 * kept + 2 * items && 0 <= n
-    decreases items - j
-  {
-    let b: i64 = 10 * kept + 2 * j;
-    if !ref_ok(rows[b], rows[b + 1], n) { return false; }
-    if rows[b] < 0 { return false; }
-    j = j + 1;
-  }
-  return true;
 }
 
 // Read wire: 8-byte little-endian words of v + 1 (so -1 encodes as zero; the top byte is zero).
@@ -156,30 +102,15 @@ fn put_word(inout wire: [u8], at: i64, v: i64) -> bool
   ensures len(wire) == len(old(wire))
 {
   if v < -1 || v > 72057594037927934 { return false; }
-  let mut u: i64 = v + 1;
-  let mut i: i64 = 0;
-  while i < 8
-    invariant 0 <= i && i <= 8 && 0 <= u && 0 <= at && at <= len(wire) - 8 && len(wire) == len(old(wire))
-    decreases 8 - i
-  {
-    wire[at + i] = u % 256;
-    u = u / 256;
-    i = i + 1;
-  }
+  // hand: (v + 1).to_le_bytes() (SHAPE-DIFF-22: one little-endian store, as qwen boundary::put_word)
+  store_le(inout wire, at, v + 1, 8);
   return true;
 }
 
 fn get_word(wire: [u8], at: i64) -> i64
   requires 0 <= at && at <= len(wire) - 8
 {
-  let mut u: i64 = wire[at + 6];
-  u = u * 256 + wire[at + 5];
-  u = u * 256 + wire[at + 4];
-  u = u * 256 + wire[at + 3];
-  u = u * 256 + wire[at + 2];
-  u = u * 256 + wire[at + 1];
-  u = u * 256 + wire[at];
-  return u - 1;
+  return load_le(wire, at, 7) - 1;
 }
 
 pub fn wire_fail(code: i64, stage: i64, detail: [u8]) -> [u8] ! alloc
@@ -198,15 +129,46 @@ pub fn wire_fail(code: i64, stage: i64, detail: [u8]) -> [u8] ! alloc
   return wire;
 }
 
-// The read header on a wire that is already sized (the turn texts are written first, during replay):
-// validate the read shape and write the words; false means the caller fails the read.
-pub fn read_header(meta: [i64], rows: [i64], n: i64, inout wire: [u8]) -> bool
-  requires len(meta) == 16 && len(rows) <= 2060 && 0 <= n && n <= 100000000
-  requires len(wire) == 8 * (20 + len(rows)) + n
+pub pred fn read_ref(start: i64, size: i64, n: i64) -> bool {
+  return (start == -1 && size == 0) || (0 <= start && 0 <= size && size <= n - start);
+}
+
+// Final slots use the same biased little-endian encoding as the packet prefix.
+pub fn row_word(inout wire: [u8], at: i64, value: i64) -> ()
+  requires 0 <= at && at <= len(wire) - 8 && -1 <= value && value <= 72057594037927934
+  ensures len(wire) == len(old(wire))
+  ensures forall k in 0..len(wire): (k < at || at + 8 <= k) ==> wire[k] == old(wire)[k]
+{
+  store_le(inout wire, at, value + 1, 8);
+}
+
+pub fn put_ref(inout wire: [u8], at: i64, start: i64, size: i64, header: i64) -> ()
+  requires 0 <= at && at + 16 <= header && header <= len(wire) && len(wire) <= 200000000
+  requires read_ref(start, size, len(wire) - header)
+  ensures len(wire) == len(old(wire))
+  ensures forall k in 0..len(wire): (k < at || at + 16 <= k) ==> wire[k] == old(wire)[k]
+{
+  row_word(inout wire, at, start);
+  row_word(inout wire, at + 8, size);
+}
+
+// put_ref bounds each pair against the bytes already appended. The turn payload
+// only grows; its final size includes exactly the fields and stamps written.
+// Plan item offsets are relative to the blob ending at base.
+pub fn read_header(meta: [i64], h: crate::read::Held, items: i64, base: i64, n: i64, inout wire: [u8]) -> bool
+  requires len(meta) == 16 && 0 <= meta[3] && meta[3] <= 200 && 0 <= items && items <= 30
+  requires (meta[11] == -1 && items == 0) || meta[11] == items
+  requires 0 <= n && n <= 100000000 && len(wire) == 8 * (20 + 10 * meta[3] + 2 * items) + n
+  requires read_ref(meta[4], meta[5], n) && read_ref(meta[6], meta[7], n) && read_ref(meta[8], meta[9], n)
+  requires meta[3] <= len(h.turns) && 0 <= base && base <= n
+  requires crate::read::ok(h)
+  requires forall r in 0..meta[3]: base + sum(i in 0..(r + 1): h.turns[i].prompt_end + len(h.turns[i].reply)) +
+      24 * count(i in 0..(r + 1): is_some(h.turns[i].created) && len(some_val(h.turns[i].created)) == 24) +
+      24 * count(i in 0..(r + 1): h.turns[i].replies > 0 && is_some(h.turns[i].completed) && len(some_val(h.turns[i].completed)) == 24) <= n
+  requires items > 0 ==> crate::plan::items_ok(h.pl) && h.pl[0] == items && h.pl[62] <= base
   ensures len(wire) == len(old(wire))
 {
-  if !check_read(meta, rows, n) { return false; }
-  let rw: i64 = len(rows);
+  let rw: i64 = 10 * meta[3] + 2 * items;
   let a: bool = put_word(inout wire, 0, 0);
   let b: bool = put_word(inout wire, 8, 16);
   let c: bool = put_word(inout wire, 16, rw);
@@ -218,14 +180,6 @@ pub fn read_header(meta: [i64], rows: [i64], n: i64, inout wire: [u8]) -> bool
   {
     if !put_word(inout wire, 8 * (4 + i), meta[i]) { return false; }
     i = i + 1;
-  }
-  let mut j: i64 = 0;
-  while j < rw
-    invariant 0 <= j && j <= rw && rw == len(rows) && len(wire) == 8 * (20 + rw) + n && len(wire) == len(old(wire)) && 0 <= n
-    decreases rw - j
-  {
-    if !put_word(inout wire, 8 * (20 + j), rows[j]) { return false; }
-    j = j + 1;
   }
   return true;
 }

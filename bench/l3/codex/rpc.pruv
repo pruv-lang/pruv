@@ -43,8 +43,7 @@ pub fn start(binary: str, argv: str, cwd: str, timeout_ms: i64, inout ctl: Ctl) 
   requires ctl.fail == 0 && ctl.n == 0
   ensures ctl.n == 0
 {
-  let sp: [i64] = crate::args::arg_spans(argv);
-  if sp[0] != 0 { ctl.fail = 2; let l0: Loop = ev_new(3); return move l0; }
+  if !crate::args::blob_ok(argv) { ctl.fail = 2; let l0: Loop = ev_new(3); return move l0; }
   let args: ProcessArgs = child_args(argv);
   ctl.stage = 1;
   let child: Process = proc_spawn_quiet(binary, args, cwd);
@@ -135,8 +134,11 @@ pub fn kind_of(d: crate::json::JsonDocument, id: i64) -> Kind ! alloc
   let mid: i64 = crate::util::field(d, 0, "id");
   if mid < 0 { return Kind::Ignore; }
   if crate::access::kind(d, crate::util::field(d, 0, "method")) == 4 { return Kind::Server; }
-  let number: crate::access::Number = crate::access::number(d, mid);
-  if number.status == 0 && crate::util::id_is(d.source, number.start, number.end, id) { return Kind::Response; }
+  // hand `Value::Number(n) if n.as_u64() == Some(id)`: a number token whose text is exactly the decimal id (P6: `2.0`
+  // is not id 2); the token is read once from its span (SHAPE-DIFF-22: no number decode).
+  if crate::access::kind(d, mid) != 3 { return Kind::Ignore; }
+  let sp: crate::access::Span = crate::access::raw_span(d, mid);
+  if sp.status == 0 && crate::util::id_is(d.source, sp.start, sp.end, id) { return Kind::Response; }
   return Kind::Ignore;
 }
 

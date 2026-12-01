@@ -283,6 +283,7 @@ fn from_number(b: [u8], lo: i64, hi: i64) -> Iso
 }
 
 // hand iso_str digit branch: an all-digit trimmed text t drops its leading zeros, more than 16 digits is unset, then parse.
+// (qwen / claude hand shape; codex / opencode hands call `t.parse::<i64>()` directly: shared-hand disagreement, SD-22 R05.)
 fn from_digits(t: str) -> Iso
   requires len(t) > 0 && (forall k in 0..len(t): 48 <= t[k] && t[k] <= 57)
   ensures result.status == 0
@@ -335,7 +336,6 @@ pub fn iso_of(doc: crate::json::JsonDocument, id: i64) -> Iso ! alloc
     let n: crate::access::Number = crate::access::number(doc, id);
     if n.status != 0 { return defect(); }
     if !n.has_integer { return absent(); }
-    if n.integer < -9007199254740991 || n.integer > 9007199254740991 { return defect(); }
     return from_integer(n.integer);
   }
   if k == 4 {
@@ -398,7 +398,6 @@ pub fn iso_text(doc: crate::json::JsonDocument, id: i64) -> IsoText ! alloc
     let n: crate::access::Number = crate::access::number(doc, id);
     if n.status != 0 { return IsoText { status: -4, at: None::<String> }; }
     if !n.has_integer { return IsoText { status: 0, at: None::<String> }; }
-    if n.integer < -9007199254740991 || n.integer > 9007199254740991 { return IsoText { status: -4, at: None::<String> }; }
     return owned(from_integer(n.integer));
   }
   if k == 4 {

@@ -1872,3 +1872,17 @@ W4 tests on its copy (rs/rust and rs/llvm): Qwen 27/27, OpenCode 199/199, Grok 2
 
 `hand_json.rs` `string()` now returns the plain bit and `record` writes it to tape slot 5, as `json/json.pruv` (f25550d7).
 
+
+## SHAPE-DIFF-22
+
+- `names::valid_thread`: no `len(s) <= 1e11` requires (the length test is the first check, nothing overflows), and
+  `ensures result ==> 1 <= len(s) && len(s) <= 128` so callers drop their own length guards (codex R04, grok
+  `path::valid`, qwen `valid_thread` roots). Consumers: codex, grok, qwen, opencode.
+- `args::blob_ok` (new): the size cap, trailing NUL and boundary-after-NUL checks of `arg_spans` returned as a bool
+  with the facts as ensures, no span table (codex R13; the hand allocates nothing here). The boundary scan is gap U8.
+  `arg_spans` stays for mcp and supervisor (unchanged).
+- `transport::fill` unchanged: SD21-G1 is the runtime `ev_proc_wait_for` closing stdin before it waits (no exit poll
+  that keeps stdin open); row in work/shapediff22/gaps_new.md.
+- `time::iso_of` / `iso_text`: no integer range branch (`access::number` ensures it). Consumers: codex, grok,
+  opencode, qwen. `from_digits` unchanged: codex/opencode hands parse the digits directly, qwen/claude hands drop
+  leading zeros and cut at 16 digits (same results); the shared function keeps the qwen form (decision for main).
