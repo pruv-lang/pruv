@@ -3858,7 +3858,9 @@ impl<'a> FnGen<'a> {
             "bool" => return self.op(format!("icmp eq i1 {}, {}", l.a, r.a)),
             "option" | "result" => {
                 let te = self.op(format!("icmp eq i1 {}, {}", l.a, r.a))?;
-                let mut pe = self.op(format!("icmp eq i128 {}, {}", l.b, r.b))?;
+                // the payload is i128 in contracts and i64 in code (SD-LANG-5, a nested `Option<i64>` payload)
+                let pw = if c { "i128" } else { "i64" };
+                let mut pe = self.op(format!("icmp eq {} {}, {}", pw, l.b, r.b))?;
                 if ty == "option" {
                     // The payload of None is not compared
                     let nt = self.op(format!("xor i1 {}, true", l.a))?;

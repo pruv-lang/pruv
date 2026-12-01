@@ -7499,7 +7499,9 @@ impl Checker {
                             ));
                         }
                         if lt.int_width().is_none() && lt != boolt() && !is_f64(&lt) && !c && !self.code_eq_enum(&lt) && !self.code_eq_option(&lt) {
-                            return Err(terr(x.line, x.col, "eq_type", "== only compares i64 or bool in code", "use match"));
+                            return Err(terr(x.line, x.col, "eq_type",
+                                "== in code compares integers, bool, plain enums and Option/Result of those (R-6e-30, R-6e-30c)",
+                                "use match"));
                         }
                         if self.contract_mixed_usize(c, &lt, rt.as_ref(), &mut x.right, scope)? {
                             return Ok(boolt());

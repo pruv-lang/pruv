@@ -1,0 +1,21 @@
+// SD-LANG-5 runtime (R-6e-30c): Result<i64, enum> and nested Option == / != in code, None from different paths
+enum E { A, B }
+fn r(n: i64) -> Result<i64, E> {
+  if n < 0 { return Err(E::A); }
+  if n > 9 { return Err(E::B); }
+  return Ok(n);
+}
+fn nest(n: i64) -> Option<Option<i64>> {
+  if n < 0 { return None; }
+  if n == 0 { return Some(None); }
+  return Some(Some(n));
+}
+pub fn check() -> i64 {
+  let a: i64 = if r(3) == Ok(3) { 1 } else { 0 };
+  let b: i64 = if r(-1) == Err(E::A) { 1 } else { 0 };
+  let c: i64 = if r(20) != Err(E::A) { 1 } else { 0 };
+  let d: i64 = if nest(0) == Some(None) { 1 } else { 0 };
+  let e: i64 = if nest(-5) == nest(-7) { 1 } else { 0 };
+  let f: i64 = if nest(4) != Some(Some(5)) { 1 } else { 0 };
+  return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000;
+}

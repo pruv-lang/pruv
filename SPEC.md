@@ -1412,6 +1412,7 @@ fn tree_count(t: Tree) -> i64
   payload (the built-in `Option<i64>` pair and the generic layout). Tests: [accept](tests/spec/r6e_30c_option_eq.pruv),
   [Result<(), E>](tests/spec/r6e_30c_result_eq.pruv), [Option of an enum](tests/spec/r6e_30c_option_enum_eq.pruv),
   [String payload](tests/spec/r6e_30c_option_string.pruv), [runtime both backends](tests/runtime/sdl5_rt_option_eq.pruv),
+  [nested Option and Result<i64, E> at run time](tests/runtime/sdl5_rt_option_eq_nested.pruv),
   rejected: [a struct payload](tests/must_reject/sdl5_option_eq_struct.pruv), a
   [wrong ensures](tests/must_reject/sdl5_option_eq_wrong.pruv).
 - R-6e-30b **Untyped constructors take the expected type arguments (SD-LANG-3, 2026-12-01).** Where a typed
@@ -3583,6 +3584,7 @@ read by the checker, the verifier and both backends.
   [shift count](tests/spec/r6p_20_shift_count.pruv), [mixed widths](tests/spec/r6p_20_mixed.pruv),
   [u32](tests/spec/r6p_20_narrow.pruv), [u32 right operand](tests/spec/r6p_20_narrow_right.pruv),
   [contracts](tests/spec/r6p_20_contract_bits.pruv), [contract domain](tests/spec/r6p_20_contract_wrap.pruv),
+  [`--no-verify` lost-bit stop on both backends](tests/runtime/sdl5_rt_lost_bits.pruv),
   [runtime, u64 count](tests/runtime/sdl4_rt_u64bits.pruv).
 
 ## 6q. For loops (P4)
@@ -3769,7 +3771,9 @@ fn pair(n: i64) -> i64
   `while true` keeps the old rule (it needs a trailing return). Tests: [accept](tests/spec/r6r_4_loop.pruv),
   [break exit](tests/spec/r6r_4_break_exit.pruv), [false contract](tests/spec/r6r_4_wrong_ensures.pruv),
   [runtime](tests/runtime/sdl4_rt_loop.pruv), [labeled exit](tests/must_reject/sdl4_loop_labeled_exit.pruv),
-  [measure](tests/must_reject/sdl4_loop_decreases.pruv), [no measure](tests/must_reject/p5_loop.pruv).
+  [measure](tests/must_reject/sdl4_loop_decreases.pruv), [no measure](tests/must_reject/p5_loop.pruv),
+  [invariant on entry](tests/must_reject/sdl5_loop_entry.pruv), [invariant kept](tests/must_reject/sdl5_loop_kept.pruv),
+  [measure may be negative](tests/must_reject/sdl5_loop_neg.pruv).
 - R-6r-5 **Value `if` of `Result<(), E>` (SD-LANG-5, 2026-12-01).** `()` counts as a value payload, so a value `if`
   or `match` may choose a `Result<(), E>` (and `Option<E>`, `Result<P, E>`) when `E` and `P` are values (R-6w-2), as in
   hand Rust `let e = if wire { env_check_wire(n) } else { env_check(n) };`. Each arm is proved under its path
