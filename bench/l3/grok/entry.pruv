@@ -104,9 +104,12 @@ fn at_view(line: [u8], iso: [u8], stamp: TimeView) -> ref str from(line, iso)
 // (hand `e.at()` in the begin / answer call).
 pub fn feed(line: [u8], e: crate::line::Entry, inout collector: crate::turns::Collector) -> i64 ! alloc
   requires utf8_valid(line) && len(line) <= 1048576 && utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= len(line)
-  requires is_some(e.tool_calls) ==> some_val(e.tool_calls) >= 0
+  requires is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(line))
   requires crate::turns::ok(collector) && collector.begun < 100000000
+  requires crate::turns::tools_within(collector, 1000000000000000 - len(line))
   ensures crate::turns::ok(collector) && collector.begun <= 100000000
+  ensures (collector.active && !old(collector).active) ==> collector.drafts[len(collector.drafts) - 1].tools <= len(line)
+  ensures (collector.active && old(collector).active) ==> collector.drafts[len(collector.drafts) - 1].tools <= old(collector).drafts[len(old(collector).drafts) - 1].tools + len(line)
   ensures collector.begun == old(collector).begun || collector.begun == old(collector).begun + 1
 {
   if !e.is_obj { return 0; }
