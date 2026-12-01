@@ -288,6 +288,8 @@ fn user_entry(doc: crate::json::JsonDocument, tf: i64, inout collector: crate::t
   requires crate::json::doc_strings(doc)
   requires crate::turns::ok(collector) && collector.begun <= 4294967295
   ensures crate::turns::ok(collector) && old(collector).begun <= collector.begun && collector.begun <= old(collector).begun + 1
+  ensures (collector.active && !old(collector).active) ==> collector.drafts[len(collector.drafts) - 1].tools == 0
+  ensures (collector.active && old(collector).active) ==> collector.drafts[len(collector.drafts) - 1].tools <= old(collector).drafts[len(old(collector).drafts) - 1].tools
 {
   let field: crate::entry::Field = crate::entry::user_text(doc);
   match field {
@@ -310,8 +312,10 @@ fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: str, inout collector
   requires 0 <= c && c < len(doc.tape) / 6
   requires len(at) == 0 || len(at) == 24
   requires crate::turns::ok(collector) && collector.begun <= 4294967295
+  requires collector.active && crate::turns::tools_within(collector, 1000000000000000 - 1048576)
   ensures crate::turns::ok(collector)
   ensures collector.begun == old(collector).begun
+  ensures collector.active && collector.drafts[len(collector.drafts) - 1].tools <= old(collector).drafts[len(old(collector).drafts) - 1].tools + 1048576
 {
   if len(doc.tape) > 6291456 { return false; }
   let stop: i64 = doc.tape[6 * c + 3];
@@ -321,6 +325,7 @@ fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: str, inout collector
     invariant 0 <= c && c < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= 6291456
     invariant crate::turns::ok(collector)
     invariant collector.begun == old(collector).begun
+    invariant collector.active && collector.drafts[len(collector.drafts) - 1].tools <= old(collector).drafts[len(old(collector).drafts) - 1].tools + (j - c - 1)
     decreases stop - j
   {
     let next: i64 = doc.tape[6 * j + 3];
@@ -379,6 +384,7 @@ fn replay(events: Vec<Event>, docs: Vec<crate::json::JsonDocument>, chain: crate
     invariant 0 <= start
     invariant forall i in 0..len(docs): crate::json::doc_strings(docs[i])
     invariant crate::turns::ok(collector) && collector.begun <= index(event)
+    invariant crate::turns::tools_within(collector, index(event) * 1048576)
   {
     match event.kind {
       1 => {
