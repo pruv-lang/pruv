@@ -69,10 +69,10 @@ pub fn entry_step(prev: [i64], completion: [i64]) -> [i64] ! alloc
 
 pub fn entry_step_at(prev: [i64], completion: [i64], wire: bool) -> [i64] ! alloc
 {
-  let e1: i64 = if wire { reject_code(crate::ent_packet::env_check_wire(prev)) } else { reject_code(crate::ent_packet::env_check(prev)) };
-  if e1 != 0 { return bad_pkt(prev, if e1 == 2 { crate::ent_packet::Reject::InputTooLarge } else { crate::ent_packet::Reject::InvalidPacket }); }
-  let e2: i64 = if wire { reject_code(crate::ent_packet::env_check_wire(completion)) } else { reject_code(crate::ent_packet::env_check(completion)) };
-  if e2 != 0 { return bad_pkt(prev, if e2 == 2 { crate::ent_packet::Reject::InputTooLarge } else { crate::ent_packet::Reject::InvalidPacket }); }
+  let e1: Result<(), crate::ent_packet::Reject> = if wire { crate::ent_packet::env_check_wire(prev) } else { crate::ent_packet::env_check(prev) };
+  if let Err(e) = e1 { return bad_pkt(prev, e); }
+  let e2: Result<(), crate::ent_packet::Reject> = if wire { crate::ent_packet::env_check_wire(completion) } else { crate::ent_packet::env_check(completion) };
+  if let Err(e) = e2 { return bad_pkt(prev, e); }
   let op: i64 = crate::ent_u16::rd(prev, 5);
   let id: i64 = crate::ent_u16::rd(prev, 2);
   let seq: i64 = crate::ent_u16::rd(prev, 3);
@@ -238,10 +238,3 @@ fn index_step_on(inout progress: [i64], blob: [i64], emitted: [i64], st: i64, nt
   return done;
 }
 
-// The wire selector in entry_step_at still requires its original integer result.
-fn reject_code(ec: Result<(), crate::ent_packet::Reject>) -> i64 {
-  match ec {
-    Ok(_) => { return 0; }
-    Err(e) => { return if (e == crate::ent_packet::Reject::InputTooLarge) { 2 } else { 1 }; }
-  }
-}

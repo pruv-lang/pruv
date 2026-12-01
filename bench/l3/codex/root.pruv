@@ -201,15 +201,7 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
     }
   }
   if !done { return quit0w(move l, slot, 6, 4); }
-  // the read stores, allocated once the thread is known to be in the folder
-  let mut hs: [i64] = alloc(8, 0);
-  let mut ht: [i64] = alloc(2000, 0);
-  // held turns start at 0; read::replay shifts them right once past the wire header + base, then moves them left in place
-  let mut hb: [u8] = alloc(0, 0);
-  arr_reserve(inout hb, 65536);
-  let mut pl: [i64] = alloc(64, 0);
-  pl[0] = -1;
-  let mut pb: [u8] = alloc(18024, 0);
+  let mut held: crate::read::Held = crate::read::empty_held();
   // thread/turns/list: newest first, at most 40 pages, request ids 3..42
   let mut cursor: [u8] = alloc(0, 0);
   let mut more: bool = false;
@@ -221,9 +213,7 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
     invariant 0 <= ctl.n
     invariant 0 <= st.at && st.at <= st.end && 0 <= st.end && st.end <= 65536 && len(chunk) == 65536
     invariant len(line) <= 8388608
-    invariant len(hs) == 8 && len(ht) == 2000 && len(hb) <= 8700000 && len(pl) == 64 && len(pb) == 18024
-    invariant 0 <= hs[0] && hs[0] <= 200 && hs[1] == len(hb) && 0 <= hs[2] && hs[2] <= 2097152
-    invariant -1 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000 && (pl[63] == 0 || pl[63] == 1)
+    invariant crate::read::ok(held)
     decreases 40 - page
   {
     ctl.stage = 5;
@@ -240,9 +230,7 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
       invariant len(line) <= 8388608
       invariant 0 <= page && page < 40 && id == page + 3
       invariant len(cursor) <= 16777216
-      invariant len(hs) == 8 && len(ht) == 2000 && len(hb) <= 8700000 && len(pl) == 64 && len(pb) == 18024
-      invariant 0 <= hs[0] && hs[0] <= 200 && hs[1] == len(hb) && 0 <= hs[2] && hs[2] <= 2097152
-      invariant -1 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000 && (pl[63] == 0 || pl[63] == 1)
+      invariant crate::read::ok(held)
       decreases 1000000 - waits
     {
       waits = waits + 1;
@@ -268,7 +256,7 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
                   return quit_wire(move l, slot, code, 5, crate::rpc::error_detail(d, error));
                 }
                 let res: i64 = crate::util::field(d, 0, "result");
-                match crate::read::absorb(d, res, inout hs, inout ht, inout hb, inout pl, inout pb) {
+                match crate::read::absorb(d, res, inout held) {
                   crate::read::Absorbed::Broken => { return quit0w(move l, slot, 2, 5); }
                   crate::read::Absorbed::Full => { more = true; fin = true; }
                   crate::read::Absorbed::Open => {
@@ -293,7 +281,7 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
     if !got { return quit0w(move l, slot, 6, 5); }
     page = page + 1;
   }
-  let wire: [u8] = crate::read::finish(hs, ht, move hb, pl, pb, title, model, more);
+  let wire: [u8] = crate::read::finish(held, title, model, more);
   crate::transport::close(move l, slot);
   return wire;
 }

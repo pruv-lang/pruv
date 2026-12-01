@@ -193,6 +193,40 @@ fn from_integer(v: i64) -> Iso
   return Iso { status: 0, at: Some::<[u8; 24]>(format_iso(ms)) };
 }
 
+// hand iso_number: the raw number text b[lo..hi]; a fraction or exponent, more than 17 digits after the leading '-'s,
+// a failed parse or a value beyond 2^53-1 is absent. The scan also stops at a non-ASCII byte (never in a number token),
+// which gives the UTF-8 fact of the parsed range.
+fn from_number(b: [u8], lo: i64, hi: i64) -> Iso ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(b)
+  ensures result.status == 0
+{
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    invariant forall k in lo..i: b[k] < 128
+    decreases hi - i
+  {
+    let c: i64 = b[i];
+    if c == 46 || c == 101 || c == 69 || c >= 128 { return absent(); }
+    i = i + 1;
+  }
+  let mut s: i64 = lo;
+  while s < hi && b[s] == 45
+    invariant lo <= s && s <= hi
+    decreases hi - s
+  {
+    s = s + 1;
+  }
+  if hi - s > 17 { return absent(); }
+  match str_parse_i64(subview(b, lo, hi)) {
+    Some(n) => {
+      if n < -9007199254740991 || n > 9007199254740991 { return absent(); }
+      return from_integer(n);
+    }
+    None => { return absent(); }
+  }
+}
+
 // All of t is ASCII digits (and t is nonempty): the value; -1 for a non-digit before the value passes 2^53-1;
 // -2 as soon as the digits read so far pass 2^53-1 (such a prefix is never a canonical ISO year, so from_string
 // answers absent either way).
@@ -240,11 +274,9 @@ pub fn iso_of(doc: crate::json::JsonDocument, id: i64) -> Iso ! alloc
   let k: i64 = crate::access::kind(doc, id);
   if k < 0 { return defect(); }
   if k == 3 {
-    let n: crate::access::Number = crate::access::number(doc, id);
-    if n.status != 0 { return defect(); }
-    if !n.has_integer { return absent(); }
-    if n.integer < -9007199254740991 || n.integer > 9007199254740991 { return defect(); }
-    return from_integer(n.integer);
+    let sp: crate::access::Span = crate::access::raw_span(doc, id);
+    if sp.status != 0 { return defect(); }
+    return from_number(doc.source, sp.start, sp.end);
   }
   if k == 4 {
     // A quoted canonical timestamp has no escapes, so its value is the 24 raw bytes: no decoding needed.

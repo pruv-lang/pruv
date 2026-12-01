@@ -90,16 +90,16 @@ pub fn iso_bytes(d: crate::json::JsonDocument, id: i64) -> [u8] ! alloc
     return none;
   }
   let iso: crate::time::Iso = crate::time::iso_of(d, id);
-  if iso.status == 1 {
-    let none2: [u8] = alloc(0, 0);
-    return none2;
-  }
-  if iso.status != 0 || len(iso.text) != 24 {
+  if iso.status != 0 {
     let flag: [u8] = alloc(1, 0);
     return flag;
   }
-  let bytes: [u8] = move iso.text;
-  return bytes;
+  match iso.at {
+    Some(b) => { return copy(b); }
+    None => {}
+  }
+  let none2: [u8] = alloc(0, 0);
+  return none2;
 }
 
 // iso_bytes as str ("" absent, 24 bytes present, "x" defect)

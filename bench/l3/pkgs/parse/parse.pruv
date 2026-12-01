@@ -769,12 +769,19 @@ pub fn parse(input: [u8], object: bool) -> crate::json::JsonParse from(input) ! 
 pub fn parse_object_line(input: [u8]) -> crate::json::JsonParse from(input) ! alloc
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_local(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_parents(variant_field(result, crate::json::JsonParse::Parsed, document))
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6: (forall j in t + 1..variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 3]: (j < len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6 && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * j + 1] >= variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * j + 2] <= variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * j + 3] <= variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 3] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * j + 4] >= t)))
   ensures (len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_variant(result, crate::json::JsonParse::Parsed)
   ensures (len(input) == 15 && crate::lex::ascii15(input, 0) && input[0] == 123 && member4(input, 1) && input[14] == 125) ==> is_variant(result, crate::json::JsonParse::Parsed)
 {
   if len(input) > 16777216 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }
   if !utf8_valid(input) { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 4 }); }
-  return scan_document(input, true);
+  let wrapped: crate::json::JsonParse = scan_document(input, true);
+  // SHAPE-DIFF-12 (claude row 524): publish the scanner's parent order (doc_parents) so consumers walk the tape
+  // with no per-element parent re-check.
+  reveal contained;
+  reveal tree_ok;
+  return wrapped;
 }
 
 // L-gaps 29 (4.4l-CT): `parse` plus the run-time json::check_subtrees pass, for a caller that needs the child-count

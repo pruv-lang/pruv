@@ -12,8 +12,9 @@ mod text;
 // Civil calendar: Euclidean div/rem on days and eras (hand `civil`), then the March-based civil-from-days walk.
 // The shape of the 24-byte text is proved; the calendar arithmetic itself is guarded and tested.
 
-// Result: status 0 present (text is the 24 timestamp bytes), 1 absent, -4 defect; text empty otherwise.
-pub struct Iso { status: i64, text: [u8] }
+// hand `Option<[u8; 24]>` plus the decoder status: status 0 (at is the stamp, None when absent) or -4 defect
+// (at None). SHAPE-DIFF-12 (pkgs row 1817, qwen 429): the Claude form; no sentinel status or empty vec.
+pub struct Iso { status: i64, at: Option<[u8; 24]> }
 
 pub fn time_none() -> i64 ensures result == 9223372036854775807 { return 9223372036854775807; }
 pub fn time_min_ms() -> i64 ensures result == -62167219200000 { return -62167219200000; }
@@ -155,141 +156,170 @@ pub fn civil(ms: i64) -> Civil
 }
 
 // Canonical text of an integer millisecond value in range.
-pub fn format_iso(ms: i64) -> [u8] ! alloc
+pub fn format_iso(ms: i64) -> [u8; 24]
   requires -62167219200000 <= ms && ms <= 253402300799999
-  ensures len(result) == 24
   ensures (result[4] == 45 && result[7] == 45 && result[10] == 84 && result[13] == 58 && result[16] == 58 && result[19] == 46 && result[23] == 90)
   ensures (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result[i] && result[i] <= 57)))
 {
+  // SHAPE-DIFF-12 (pkgs row 1813, qwen 429): the hand's stack template plus put_digits; consumers copy the stamp
+  // where they own it (SD-LANG-4 copy of a fixed call result).
   let c: Civil = civil(ms);
-  let y: i64 = c.year;
-  let m: i64 = c.month;
-  let d: i64 = c.day;
   let rem: i64 = c.rem;
-  let h: i64 = rem / 3600000;
-  let mi: i64 = (rem / 60000) % 60;
-  let sec: i64 = (rem / 1000) % 60;
-  let f: i64 = rem % 1000;
-  let mut out: [u8] = alloc(24, 0);
-  out[0] = 48 + (y / 1000) % 10;
-  out[1] = 48 + (y / 100) % 10;
-  out[2] = 48 + (y / 10) % 10;
-  out[3] = 48 + y % 10;
-  out[4] = 45;
-  out[5] = 48 + (m / 10) % 10;
-  out[6] = 48 + m % 10;
-  out[7] = 45;
-  out[8] = 48 + (d / 10) % 10;
-  out[9] = 48 + d % 10;
-  out[10] = 84;
-  out[11] = 48 + (h / 10) % 10;
-  out[12] = 48 + h % 10;
-  out[13] = 58;
-  out[14] = 48 + (mi / 10) % 10;
-  out[15] = 48 + mi % 10;
-  out[16] = 58;
-  out[17] = 48 + (sec / 10) % 10;
-  out[18] = 48 + sec % 10;
-  out[19] = 46;
-  out[20] = 48 + (f / 100) % 10;
-  out[21] = 48 + (f / 10) % 10;
-  out[22] = 48 + f % 10;
-  out[23] = 90;
-  return out;
+  let mut o: [u8; 24] = [48, 48, 48, 48, 45, 48, 48, 45, 48, 48, 84, 48, 48, 58, 48, 48, 58, 48, 48, 46, 48, 48, 48, 90];
+  put_digits(inout o, 0, 4, c.year);
+  put_digits(inout o, 5, 2, c.month);
+  put_digits(inout o, 8, 2, c.day);
+  put_digits(inout o, 11, 2, rem / 3600000);
+  put_digits(inout o, 14, 2, (rem / 60000) % 60);
+  put_digits(inout o, 17, 2, (rem / 1000) % 60);
+  put_digits(inout o, 20, 3, rem % 1000);
+  return o;
 }
 
-fn absent() -> Iso ! alloc
-  ensures result.status == 1 && len(result.text) == 0
+// hand put_digits: v as n decimal digits ending at o[at + n - 1].
+fn put_digits(inout o: [u8; 24], at: i64, n: i64, v0: i64) -> ()
+  requires 0 <= at && 0 <= n && at + n <= 24 && 0 <= v0
+  ensures forall q in 0..24: (q < at || q >= at + n) ==> o[q] == old(o)[q]
+  ensures forall q in at..at + n: 48 <= o[q] && o[q] <= 57
 {
-  let e: [u8] = alloc(0, 0);
-  return Iso { status: 1, text: move e };
+  let mut v: i64 = v0;
+  let mut k: i64 = n;
+  while k > 0
+    invariant 0 <= k && k <= n && 0 <= v
+    invariant forall q in 0..24: (q < at + k || q >= at + n) ==> o[q] == old(o)[q]
+    invariant forall q in at + k..at + n: 48 <= o[q] && o[q] <= 57
+    decreases k
+  {
+    k = k - 1;
+    o[at + k] = u8(48 + v % 10);
+    v = v / 10;
+  }
 }
 
-fn defect() -> Iso ! alloc
-  ensures result.status == -4 && len(result.text) == 0
+fn absent() -> Iso
+  ensures result.status == 0 && !is_some(result.at)
 {
-  let e: [u8] = alloc(0, 0);
-  return Iso { status: -4, text: move e };
+  return Iso { status: 0, at: None::<[u8; 24]> };
 }
 
-fn present(t: [u8]) -> Iso ! alloc
-  requires len(t) == 24 && t[4] == 45 && t[7] == 45 && t[10] == 84 && t[13] == 58 && t[16] == 58 && t[19] == 46 && t[23] == 90
-  requires forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= t[i] && t[i] <= 57))
-  ensures result.status == 0 && len(result.text) == 24 && result.text[4] == 45 && result.text[7] == 45 && result.text[10] == 84 && result.text[13] == 58 && result.text[16] == 58 && result.text[19] == 46 && result.text[23] == 90
-  ensures forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result.text[i] && result.text[i] <= 57))
+fn defect() -> Iso
+  ensures result.status == -4 && !is_some(result.at)
 {
-  return Iso { status: 0, text: copy(t) };
+  return Iso { status: -4, at: None::<[u8; 24]> };
 }
 
-fn bytes24(s: str) -> [u8] ! alloc
-  requires len(s) == 24
-  ensures len(result) == 24
-  ensures forall k in 0..24: result[k] == s[k]
+// hand `o.copy_from_slice(..)`: the 24 bytes b[p..p+24].
+fn copy24(b: [u8], p: i64) -> [u8; 24]
+  requires 0 <= p && p + 24 <= len(b)
+  ensures forall k in 0..24: i64(result[k]) == b[p + k]
 {
-  let b: ref [u8] = str_bytes(s);
-  return copy(b);
+  let mut o: [u8; 24] = [u8(0); 24];
+  copy_range(inout o, 0, b, p, 24);
+  return o;
 }
 
-fn from_integer(v: i64) -> Iso ! alloc
+// hand iso_of_int
+fn from_integer(v: i64) -> Iso
   requires -9007199254740991 <= v && v <= 9007199254740991
-  ensures result.status == 0 ==> (len(result.text) == 24 && result.text[4] == 45 && result.text[7] == 45 && result.text[10] == 84 && result.text[13] == 58 && result.text[16] == 58 && result.text[19] == 46 && result.text[23] == 90)
-  ensures result.status == 0 ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result.text[i] && result.text[i] <= 57)))
-  ensures result.status != 0 ==> len(result.text) == 0
+  ensures result.status == 0
+  ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
+  ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
 {
   match supported_ms(v) {
     None => { return absent(); }
-    Some(ms) => {
-      let f: [u8] = format_iso(ms);
-      return Iso { status: 0, text: move f };
-    }
+    Some(ms) => { return Iso { status: 0, at: Some::<[u8; 24]>(format_iso(ms)) }; }
   }
 }
 
-// All of t is ASCII digits (and t is nonempty): the value; -1 for a non-digit before the value passes 2^53-1;
-// -2 as soon as the digits read so far pass 2^53-1 (such a prefix is never a canonical ISO year, so from_string
-// answers absent either way).
-fn digit_value(t: str) -> i64
-  ensures -2 <= result && result <= 9007199254740991
+// hand `t.bytes().all(|c| c.is_ascii_digit())`.
+fn ascii_digits(t: str) -> bool
+  ensures result ==> (forall k in 0..len(t): 48 <= t[k] && t[k] <= 57)
 {
-  if len(t) == 0 { return -1; }
-  let mut v: i64 = 0;
   let mut i: i64 = 0;
   while i < len(t)
     invariant 0 <= i && i <= len(t)
-    invariant 0 <= v && v <= 9007199254740991
+    invariant forall k in 0..i: 48 <= t[k] && t[k] <= 57
     decreases len(t) - i
   {
-    let c: i64 = t[i];
-    if c < 48 || c > 57 { return -1; }
-    let d: i64 = c - 48;
-    if v > (9007199254740991 - d) / 10 { return -2; }
-    v = v * 10 + d;
+    if t[i] < 48 || t[i] > 57 { return false; }
     i = i + 1;
   }
-  return v;
+  return true;
 }
 
-fn from_string(v: str) -> Iso ! alloc
-  ensures result.status == 0 ==> (len(result.text) == 24 && result.text[4] == 45 && result.text[7] == 45 && result.text[10] == 84 && result.text[13] == 58 && result.text[16] == 58 && result.text[19] == 46 && result.text[23] == 90)
-  ensures result.status == 0 ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result.text[i] && result.text[i] <= 57)))
-  ensures result.status != 0 ==> len(result.text) == 0
+// hand iso_number over the number token b[lo..hi]: a dot or exponent is unset, more than 17 digits after the
+// leading '-' is unset, then `parse::<i64>()` on the borrowed text and the 2^53-1 bound.
+fn from_number(b: [u8], lo: i64, hi: i64) -> Iso
+  requires 0 <= lo && lo <= hi && hi <= len(b)
+  ensures result.status == 0
+  ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
+  ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
 {
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    invariant forall k in lo..i: b[k] < 128
+    decreases hi - i
+  {
+    let c: i64 = b[i];
+    if c == 46 || c == 101 || c == 69 || c >= 128 { return absent(); }
+    i = i + 1;
+  }
+  let mut s: i64 = lo;
+  while s < hi && b[s] == 45
+    invariant lo <= s && s <= hi
+    decreases hi - s
+  {
+    s = s + 1;
+  }
+  if hi - s > 17 { return absent(); }
+  match str_parse_i64(subview(b, lo, hi)) {
+    Some(n) => {
+      if n < -9007199254740991 || n > 9007199254740991 { return absent(); }
+      return from_integer(n);
+    }
+    None => { return absent(); }
+  }
+}
+
+fn from_string(v: str) -> Iso
+  ensures result.status == 0
+  ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
+  ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
+{
+  // hand iso_str: an all-digit trimmed text drops its leading zeros, more than 16 digits is unset, then parse.
   let t: ref str = crate::text::trim(v);
-  let n: i64 = digit_value(t);
-  if n >= 0 { return from_integer(n); }
-  if n == -2 { return absent(); }
+  if len(t) > 0 && ascii_digits(t) {
+    let mut z: i64 = 0;
+    while z < len(t) && t[z] == 48
+      invariant 0 <= z && z <= len(t)
+      decreases len(t) - z
+    {
+      z = z + 1;
+    }
+    if len(t) - z > 16 { return absent(); }
+    if z == len(t) { return from_integer(0); }
+    match str_parse_i64(subview(t, z, len(t))) {
+      Some(n) => {
+        if n < -9007199254740991 || n > 9007199254740991 { return absent(); }
+        return from_integer(n);
+      }
+      None => { return absent(); }
+    }
+  }
   if canonical_iso(v) {
-    let b: [u8] = bytes24(v);
-    return Iso { status: 0, text: move b };
+    // hand `canon(s.as_bytes())` then `copy_from_slice`: the bytes of `v` are lent as a view.
+    let b: ref [u8] = str_bytes(v);
+    return Iso { status: 0, at: Some::<[u8; 24]>(copy24(b, 0)) };
   }
   return absent();
 }
 
 // tail.ts isoOf for the value with tape id `id` of doc.
 pub fn iso_of(doc: crate::json::JsonDocument, id: i64) -> Iso ! alloc
-  ensures result.status == 0 ==> (len(result.text) == 24 && result.text[4] == 45 && result.text[7] == 45 && result.text[10] == 84 && result.text[13] == 58 && result.text[16] == 58 && result.text[19] == 46 && result.text[23] == 90)
-  ensures result.status == 0 ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result.text[i] && result.text[i] <= 57)))
-  ensures result.status != 0 ==> len(result.text) == 0
+  ensures result.status == 0 || (result.status == -4 && !is_some(result.at))
+  ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
+  ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
 {
   let k: i64 = crate::access::kind(doc, id);
   if k < 0 { return defect(); }
@@ -320,9 +350,9 @@ pub fn iso_of(doc: crate::json::JsonDocument, id: i64) -> Iso ! alloc
 // (hand `iso_str`), anything else a number token (hand `iso_number`). The caller keeps only the byte range, not a document.
 pub fn iso_raw(b: [u8], lo: i64, hi: i64) -> Iso ! alloc
   requires 0 <= lo && lo <= hi && hi <= len(b) && hi <= 16777216
-  ensures result.status == 0 ==> (len(result.text) == 24 && result.text[4] == 45 && result.text[7] == 45 && result.text[10] == 84 && result.text[13] == 58 && result.text[16] == 58 && result.text[19] == 46 && result.text[23] == 90)
-  ensures result.status == 0 ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result.text[i] && result.text[i] <= 57)))
-  ensures result.status != 0 ==> len(result.text) == 0
+  ensures result.status == 0 || (result.status == -4 && !is_some(result.at))
+  ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
+  ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
 {
   if lo < hi && b[lo] == 34 {
     if hi - lo >= 2 && find_byte(b, 92, lo + 1, hi - 1) == hi - 1 {
@@ -338,24 +368,5 @@ pub fn iso_raw(b: [u8], lo: i64, hi: i64) -> Iso ! alloc
   }
   // hand `_ => None`: a token that is not a number (object, array, true, false, null) is unset without a scan.
   if lo < hi && b[lo] != 45 && (b[lo] < 48 || b[lo] > 57) { return absent(); }
-  let mut p: i64 = lo;
-  let mut neg: bool = false;
-  if p < hi && b[p] == 45 { neg = true; p = p + 1; }
-  let digits: i64 = p;
-  let mut v: i64 = 0;
-  if digits == hi { return absent(); }
-  while p < hi
-    invariant lo <= p && p <= hi && hi <= len(b)
-    invariant 0 <= v && v <= 9007199254740991
-    decreases hi - p
-  {
-    let c: i64 = b[p];
-    if c < 48 || c > 57 { return absent(); }
-    let d: i64 = c - 48;
-    if v > (9007199254740991 - d) / 10 { return absent(); }
-    v = v * 10 + d;
-    p = p + 1;
-  }
-  if neg { v = -v; }
-  return from_integer(v);
+  return from_number(b, lo, hi);
 }

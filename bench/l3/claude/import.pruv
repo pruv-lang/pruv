@@ -289,6 +289,7 @@ fn stamp_from(doc: crate::json::JsonDocument, tf: i64) -> crate::time::Iso ! all
 // call tool (whatever their name/id), everything else is ignored. 0 on success, -4 on a defect. The collector
 // keeps its begun count; answer/tool only update the current draft.
 fn answer_blocks(doc: crate::json::JsonDocument, c: i64, at: Option<[u8; 24]>, inout col: crate::turns::Collector) -> i64 ! alloc
+  requires crate::json::doc_parents(doc) && crate::entry::doc_tree(doc)
   requires 0 <= c && c < len(doc.tape) / 6
   requires crate::json::doc_strings(doc)
   requires crate::turns::ok(col)
@@ -304,10 +305,15 @@ fn answer_blocks(doc: crate::json::JsonDocument, c: i64, at: Option<[u8; 24]>, i
     invariant crate::turns::ok(col) && col.begun == old(col).begun
     invariant crate::turns::tools_within(col, (1000000000000000 - 1048576) + j - c - 1)
     invariant col.active == old(col).active && (col.active ==> col.drafts[len(col.drafts) - 1].tools <= old(col).drafts[len(old(col).drafts) - 1].tools + j - c - 1)
+    // SHAPE-DIFF-12 (row 524): every earlier element's subtree ends by j, so j is a direct child of c (doc_parents +
+    // doc_tree) and its subtree ends by stop: the hand walks the elements with no next/parent re-check.
+    invariant forall p in c + 1..j: doc.tape[6 * p + 3] <= j
     decreases stop - j
   {
     let next: i64 = doc.tape[6 * j + 3];
-    if next > stop || doc.tape[6 * j + 4] != c { return -4; }
+    assert doc.tape[6 * j + 4] >= c;
+    assert doc.tape[6 * j + 4] == c;
+    assert j < next && next <= stop;
     let bk: i64 = crate::access::kind(doc, j);
     if bk < 0 { return -4; }
     if bk == 6 {
@@ -356,6 +362,7 @@ fn answer_blocks(doc: crate::json::JsonDocument, c: i64, at: Option<[u8; 24]>, i
 // The timestamp is read only where the hand reads it: at begin, and once before string or array content.
 // Collector state: at most one begin per call, so begun grows by at most 1.
 fn consume_entry(doc: crate::json::JsonDocument, ty: i64, inout col: crate::turns::Collector, inout model: [u8]) -> bool ! alloc
+  requires crate::json::doc_parents(doc) && crate::entry::doc_tree(doc)
   requires crate::turns::ok(col) && col.begun < 1000000000000
   requires crate::json::doc_strings(doc)
   requires crate::turns::tools_within(col, (1000000000000000 - 1048576))
@@ -501,6 +508,7 @@ fn answer_string(doc: crate::json::JsonDocument, c: i64, at: Option<[u8; 24]>, i
 // is updated in place (hand `st.title.update(e)`, 4.4r); false = the caller reports the line as malformed
 // (fail_at(start, end, 0)).
 fn window_object(d: crate::json::JsonDocument, inout best: crate::entry::RankedTitle, inout model: [u8], inout col: crate::turns::Collector) -> bool ! alloc
+  requires crate::json::doc_parents(d) && crate::entry::doc_tree(d)
   requires crate::json::doc_strings(d)
   requires len(best.text) <= 50331648
   requires 0 <= best.rank && best.rank <= 3 && utf8_valid_span(best.text, 0, len(best.text))

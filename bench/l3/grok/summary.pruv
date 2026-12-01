@@ -237,10 +237,10 @@ fn summary_from(d: crate::json::JsonDocument, folder: str, thread: str) -> [i64]
   let ua: i64 = crate::access::field(d, 0, "updated_at");
   if ua >= 0 {
     let r: crate::time::Iso = crate::time::iso_of(d, ua);
-    if r.status == 0 && len(r.text) == 24 {
-      iso = copy(r.text);
-    } else if r.status != 1 {
-      return crate::packet::simple_error(0, 13, 6, 2);
+    if r.status != 0 { return crate::packet::simple_error(0, 13, 6, 2); }
+    match r.at {
+      Some(b) => { iso = copy(b); }
+      None => {}
     }
   }
   if len(title) > 4096 || len(model) > 20000000 || len(msg) > 32 { return crate::packet::simple_error(0, 13, 6, 2); }
