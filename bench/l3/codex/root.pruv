@@ -255,15 +255,16 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
                   return quit_wire(move l, slot, code, 5, crate::rpc::error_detail(d, error));
                 }
                 let res: i64 = crate::util::field(d, 0, "result");
-                match crate::read::absorb(d, res, inout held) {
+                let data: i64 = crate::util::field(d, res, "data");
+                match crate::read::absorb(d, data, inout held) {
                   crate::read::Absorbed::Broken => { return quit0w(move l, slot, 2, 5); }
                   crate::read::Absorbed::Full => { more = true; fin = true; }
                   crate::read::Absorbed::Open => {
                     // a non-empty string cursor and a non-empty page go on; the cursor is resent as its raw token
                     let nxt: i64 = crate::util::field(d, res, "nextCursor");
                     let cs: crate::access::Span = crate::access::raw_span(d, nxt);
-                    if crate::access::kind(d, nxt) == 4 && cs.status == 0 && cs.end - cs.start > 2 && crate::access::array_length(d, crate::util::field(d, res, "data")) > 0 {
-                      cursor = crate::util::raw(d, nxt);
+                    if crate::access::kind(d, nxt) == 4 && cs.status == 0 && cs.end - cs.start > 2 && crate::access::array_length(d, data) > 0 {
+                      cursor = copy(subview(d.source, cs.start, cs.end));
                       more = page + 1 == 40;
                     } else { fin = true; }
                   }
