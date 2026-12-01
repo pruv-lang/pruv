@@ -217,24 +217,11 @@ pub fn tail_info(data: [u8], cut_before: bool) -> crate::boundary::ImportResult 
 }
 
 
-// One record per slot (hand: the slot vector). Skip frames and non-user drops are no-ops. A record is five words:
-// tag, ordinal, line start document index and timestamp field id. Tags: 0 an object without an action, 1 a dropped real user, 2 a real
-// user, 3 an assistant, 9 a defect of the object before it. A user or assistant record names its parsed document
-// in `docs` (hand Action::User / Action::Assistant keep the parts, timestamp and model); the rest is -1.
+// One record per slot (hand: the slot vector `slots: Vec<Slot>`). Skip frames and non-user drops are no-ops. Fields:
+// kind, ordinal, line start, document index and timestamp field id. Kinds: 0 an object without an action, 1 a dropped
+// real user, 2 a real user, 3 an assistant, 9 a defect of the object before it. A user or assistant event names its
+// parsed document in `docs` (hand Action::User / Action::Assistant keep the parts, timestamp and model); the rest is -1.
 struct Event { kind: i64, a: i64, b: i64, c: i64, timestamp: i64 }
-
-fn write_event(inout log: [i64], event: Event) -> bool ! alloc
-{
-  if len(log) > 4294967290 { return false; }
-  arr_push(inout log, event.kind, event.a, event.b, event.c, event.timestamp);
-  return true;
-}
-
-fn read_event(records: [i64], pos: i64) -> Event
-  requires 0 <= pos && pos + 5 <= len(records)
-{
-  return Event { kind: records[pos], a: records[pos + 1], b: records[pos + 2], c: records[pos + 3], timestamp: records[pos + 4] };
-}
 
 // hand take_parts: message.parts when it is an array. -1 when there are none, -2 for a defect.
 fn parts_of(doc: crate::json::JsonDocument) -> i64 ! alloc
@@ -376,26 +363,23 @@ fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: str, inout collector
 struct Replay { model: str, defect: i64 }
 
 // hand: the replay loop over the slots, with the selected entries' actions matched on the kept documents.
-fn replay(log: [i64], docs: Vec<crate::json::JsonDocument>, chain: crate::chain::Chain, selected: [u8], inout collector: crate::turns::Collector) -> Replay ! alloc
+fn replay(events: Vec<Event>, docs: Vec<crate::json::JsonDocument>, chain: crate::chain::Chain, selected: [u8], inout collector: crate::turns::Collector) -> Replay ! alloc
   requires forall i in 0..len(docs): crate::json::doc_strings(docs[i])
-  requires len(log) <= 4294967295
+  requires len(events) <= 8388608
   requires crate::turns::ok(collector) && collector.begun == 0
   ensures crate::turns::ok(collector)
   ensures 0 <= collector.begun && collector.begun <= 4294967295
 {
-  let mut pos: i64 = 0;
   let mut start: i64 = 0;
   let mut chosen: bool = false;
   let mut started: bool = false;
   let mut pending: bool = false;
   let mut model: str = "";
-  while pos + 5 <= len(log)
-    invariant 0 <= pos && pos <= len(log) && len(log) <= 4294967295 && 0 <= start
+  for event in events.iter()
+    invariant 0 <= start
     invariant forall i in 0..len(docs): crate::json::doc_strings(docs[i])
-    invariant crate::turns::ok(collector) && collector.begun <= pos
-    decreases len(log) - pos
+    invariant crate::turns::ok(collector) && collector.begun <= index(event)
   {
-    let event: Event = read_event(log, pos);
     match event.kind {
       1 => {
         pending = true;
@@ -448,7 +432,6 @@ fn replay(log: [i64], docs: Vec<crate::json::JsonDocument>, chain: crate::chain:
         pending = false;
       }
     }
-    pos = pos + 5;
   }
   return Replay { model: move model, defect: -1 };
 }
@@ -474,7 +457,7 @@ pub fn window_wire(data: [u8], cut_before: bool) -> [u8] ! alloc
     return crate::boundary::wire_fail(crate::boundary::code_input_too_large(), 0);
   }
   let mut index: crate::chain::Index = crate::chain::new_index();
-  let mut log: [i64] = alloc(0, 0);
+  let mut events: Vec<Event> = vec_new::<Event>();
   let mut docs: Vec<crate::json::JsonDocument> = vec_new::<crate::json::JsonDocument>();
   let mut title: str = "";
   let mut ordinal: i64 = 0;
@@ -483,7 +466,7 @@ pub fn window_wire(data: [u8], cut_before: bool) -> [u8] ! alloc
   let mut offset: i64 = 0;
   while offset < len(rest)
     invariant forall i in 0..len(docs): crate::json::doc_strings(docs[i])
-    invariant 0 <= ordinal && ordinal <= offset && len(docs) <= ordinal
+    invariant 0 <= ordinal && ordinal <= offset && len(docs) <= ordinal && len(events) <= offset
     invariant 0 <= offset && offset <= len(rest) && len(rest) <= 8388608
     invariant len(index.arena) <= 8388608 && len(index.slots) <= 50331655
     invariant len(title) <= 50331648
@@ -494,7 +477,7 @@ pub fn window_wire(data: [u8], cut_before: bool) -> [u8] ! alloc
     if lf == len(rest) { offset = lf; } else { offset = lf + 1; }
     if lf - start > 1048576 {
       if crate::text::dropped_user(subview(rest, start, start + 8192)) {
-        if !write_event(inout log, Event { kind: 1, a: 0, b: 0, c: -1, timestamp: -1 }) { return wfail_zero(); }
+        events = vec_push::<Event>(move events, Event { kind: 1, a: 0, b: 0, c: -1, timestamp: -1 });
       }
     } else if lf < len(rest) && lf > start {
       let end: i64 = lf;
@@ -520,9 +503,9 @@ pub fn window_wire(data: [u8], cut_before: bool) -> [u8] ! alloc
             di = len(docs);
             tf = crate::access::field(d, 0, "timestamp");
           }
-          if !write_event(inout log, Event { kind: kind, a: ordinal, b: skipped + start, c: di, timestamp: tf }) { return wfail_zero(); }
+          events = vec_push::<Event>(move events, Event { kind: kind, a: ordinal, b: skipped + start, c: di, timestamp: tf });
           if role < 0 {
-            if !write_event(inout log, Event { kind: 9, a: 0, b: 0, c: -1, timestamp: -1 }) { return wfail_zero(); }
+            events = vec_push::<Event>(move events, Event { kind: 9, a: 0, b: 0, c: -1, timestamp: -1 });
           }
           if role == 1 || role == 2 { docs = vec_push::<crate::json::JsonDocument>(move docs, move d); }
           // hand: only parsed objects become entries
@@ -538,8 +521,7 @@ pub fn window_wire(data: [u8], cut_before: bool) -> [u8] ! alloc
   let chain: crate::chain::Chain = crate::chain::resolve(inout index, inout selected);
   if chain.bad { return wfail_zero(); }
   let mut collector: crate::turns::Collector = crate::turns::new_collector();
-  if len(log) > 4294967295 { return wfail_zero(); }
-  let result: Replay = replay(log, docs, chain, selected, inout collector);
+  let result: Replay = replay(events, docs, chain, selected, inout collector);
   if result.defect >= 0 {
     return crate::boundary::wire_fail(crate::boundary::code_internal_invariant(), result.defect);
   }
