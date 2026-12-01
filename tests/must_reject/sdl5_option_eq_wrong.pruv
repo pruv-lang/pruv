@@ -1,0 +1,2 @@
+// SD-LANG-5 (R-6e-30c): == of two Option<i64> is not a claim that both are Some
+fn same(o: Option<i64>, p: Option<i64>) -> bool ensures result ==> is_some(o) { return o == p; }

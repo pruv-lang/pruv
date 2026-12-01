@@ -1,1 +1,1 @@
-{"stage": "type", "code": "type_mismatch", "line": 11}
+{"stage": "type", "code": "inout_alias", "line": 11}

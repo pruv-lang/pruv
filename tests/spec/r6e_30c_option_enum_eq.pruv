@@ -1,4 +1,4 @@
-// spec: R-6e-30 reject
-// an Option of an enum stays outside the rule
+// spec: R-6e-30c accept
+// SD-LANG-5: an Option of a plain enum compares with == in code (it was R-6e-30 reject)
 enum Reject { InvalidPacket, InputTooLarge }
 fn f(a: Option<Reject>, b: Option<Reject>) -> bool { return a == b; }

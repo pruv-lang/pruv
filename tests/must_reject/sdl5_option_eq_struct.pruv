@@ -1,0 +1,3 @@
+// SD-LANG-5 (R-6e-30c): an Option of a struct has no == in code (only integers, bool, () and plain enums)
+struct P { x: i64 }
+fn same(o: Option<P>, p: Option<P>) -> bool { return o == p; }

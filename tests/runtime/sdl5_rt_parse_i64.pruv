@@ -1,0 +1,26 @@
+// SD-LANG-5 runtime (R-6e-28b, gap 43): str_parse_i64 on a borrowed str view, the same text rule on both backends
+fn classify(s: str) -> i64 ensures result >= 0 && result <= 99 {
+  match str_parse_i64(subview(s, 0, len(s))) {
+    Some(v) => {
+      if v == 9223372036854775807 { return 1; }
+      if v == -9223372036854775807 - 1 { return 2; }
+      if v > -40 && v < 50 { return v + 50; }
+      return 3;
+    }
+    None => { return 0; }
+  }
+}
+
+fn hit(s: str, want: i64) -> i64 ensures result >= 0 && result <= 1 {
+  if classify(s) == want { return 1; }
+  return 0;
+}
+
+pub fn check() -> i64 ! alloc {
+  let t: String = string_from("-23");
+  let a: i64 = hit("42", 92) + hit("-17", 33) + hit("+7", 57) + hit("", 0) + hit("-", 0) + hit("+", 0);
+  let b: i64 = hit("9223372036854775807", 1) + hit("9223372036854775808", 0) + hit("-9223372036854775808", 2);
+  let c: i64 = hit("-9223372036854775809", 0) + hit(" 5", 0) + hit("5x", 0) + hit("007", 57) + hit("-0", 50);
+  let d: i64 = hit("99999999999999999999999", 0) + hit("+-3", 0) + hit("1000", 3) + hit(t, 27);
+  return a + b + c + d;
+}

@@ -1,0 +1,24 @@
+// spec: R-6e-30c accept
+// SD-LANG-5: Option / Result of integers, bool, () and plain enums compare with == in code (Rust derived PartialEq)
+enum Reject { InvalidPacket, InputTooLarge }
+
+fn env_check(n: i64) -> Result<(), Reject> ensures is_ok(result) == (n >= 0) {
+  if n < 0 { return Err(Reject::InvalidPacket); }
+  return Ok(());
+}
+
+fn passed(n: i64) -> bool ensures result == (n >= 0) {
+  return env_check(n) == Ok(());
+}
+
+fn same(o: Option<i64>, p: Option<i64>) -> bool ensures result == (o == p) { return o == p; }
+
+fn kind(r: Result<i64, Reject>) -> i64 ensures result >= 0 && result <= 2 {
+  if r == Ok(3) { return 1; }
+  if r != Err(Reject::InputTooLarge) { return 0; }
+  return 2;
+}
+
+fn opt_enum(o: Option<Reject>) -> bool { return o == Some(Reject::InvalidPacket); }
+
+fn nested(o: Option<Option<bool>>) -> bool { return o == Some(None); }

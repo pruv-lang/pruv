@@ -1,0 +1,29 @@
+// SD-LANG-5 runtime (R-6r-5, gap 42): a value `if` choosing a `Result<(), E>` and `Option<E>`
+enum Reject { InvalidPacket, InputTooLarge }
+
+fn env_check(n: i64) -> Result<(), Reject> {
+  if n < 0 { return Err(Reject::InvalidPacket); }
+  return Ok(());
+}
+
+fn env_check_wire(n: i64) -> Result<(), Reject> {
+  if n > 100 { return Err(Reject::InputTooLarge); }
+  return Ok(());
+}
+
+fn code(n: i64, wire: bool) -> i64 ensures result >= 0 && result <= 2 {
+  let e1: Result<(), Reject> = if wire { env_check_wire(n) } else { env_check(n) };
+  match e1 {
+    Ok(()) => { return 0; }
+    Err(r) => { match r { Reject::InvalidPacket => { return 1; } Reject::InputTooLarge => { return 2; } } }
+  }
+}
+
+fn first(w: bool) -> i64 ensures result >= 5 && result <= 6 {
+  let o: Option<Reject> = if w { Some(Reject::InputTooLarge) } else { None };
+  match o { Some(r) => { return 5; } None => { return 6; } }
+}
+
+pub fn check() -> i64 {
+  return code(-1, false) * 10000 + code(200, true) * 1000 + code(200, false) * 100 + first(true) * 10 + first(false);
+}

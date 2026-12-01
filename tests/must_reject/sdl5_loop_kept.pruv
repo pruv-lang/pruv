@@ -1,0 +1,8 @@
+// SD-LANG-5 (R-6r-4, SD-LANG-4 audit OPTIONAL): a bare `loop` whose body breaks its invariant is rejected
+fn f(n: i64) -> i64 requires n >= 0 && n <= 100 {
+  let mut i: i64 = 0;
+  loop invariant 0 <= i && i <= n decreases n - i {
+    if i == n { return i; }
+    i = i + 2;
+  }
+}

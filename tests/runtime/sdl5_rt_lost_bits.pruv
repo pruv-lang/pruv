@@ -1,0 +1,2 @@
+// SD-LANG-5 runtime (R-6p-20): under --no-verify a `<<` that loses bits stops with "overflow in <<" on both backends
+pub fn up(w: u64, k: i64) -> u64 { return w << k; }

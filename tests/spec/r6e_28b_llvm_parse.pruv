@@ -1,0 +1,14 @@
+// spec: R-6e-28b accept
+// SD-LANG-5: str_parse_i64 has an LLVM lowering (@pruv_parse_i64 over the bytes of the str, no copy),
+// also in a program with no String and on a borrowed subview
+fn f(t: str) -> i64 {
+  let o: Option<i64> = str_parse_i64(t);
+  match o {
+    Some(v) => { return v; }
+    None => { return 0; }
+  }
+}
+
+fn g(t: str) -> i64 ensures result >= -1 && result < 1000 {
+  match str_parse_i64(subview(t, 0, len(t))) { Some(n) => { if n >= 0 && n < 1000 { return n; } return 0; } None => { return -1; } }
+}

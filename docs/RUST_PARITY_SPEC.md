@@ -73,7 +73,7 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 | P16 | Mutable traversal and collections | `iter_mut`/`split_at_mut`; `clone_from`/`retain`/`drain`; map `entry`. Done (2026-11-30, both back ends, SPEC R-6q-5, design section 13): `for x in P.iter_mut()`, `.iter_mut().rev()`, `.iter_mut().enumerate()` and `.iter_mut().zip(Q.iter())` over mutable slices, fixed arrays and their field paths (scalar elements), `*x` reads and `*x = e` stores rewritten to the element place, every other mention of `P` in the body rejected (`parse/iter_mut_alias`), stores keep their range obligations; generated Rust is the hand `iter_mut` chain with `*x` and no index. Remaining: P16-2 | B, C, V, P31 | done |
 | P16-2 | Mutable traversal leftovers | `split_at_mut` (two disjoint mutable views); `retain`/`drain` on `Vec` (design 13.4); map `entry` (13.5); `clone_from` (no hand use, 13.6); `iter_mut` over a `Vec` (needs `v[i] = e` on `Vec`) and over non-scalar elements (P4-2, P6-5); closures in an `iter_mut` body; `*x` inside a loop invariant (invariants are outside the rewrite and may name `P`; `*x` there is not accepted); moves out of owned tuple components (P6-9) | B, C, V | high |
 | P17 | Text | integer parse/format; typed formatting builder (no macros). Done (2026-11-30, section 14): `str_parse_i64`, `string_push_int`, `string_push_int_pad` on the Rust backend with a parse model exact up to 19 digits after the sign (longer: range of the `Some` value only) and length/prefix/digit-class facts (SPEC R-6e-28). Remaining: P17-1, P17-2 | P27 | medium |
-| P17-1 | Text on LLVM | LLVM lowering of the three P17 functions (digit loop into the native `u8` buffer, parse loop over the view); today `codegen/unsupported_type` | P17 | medium |
+| P17-1 | Text on LLVM | LLVM lowering of the three P17 functions (digit loop into the native `u8` buffer, parse loop over the view); `str_parse_i64` done (SD-LANG-5, R-6e-28b), the two builders are still `codegen/unsupported_type` | P17 | medium |
 | P17-2 | Text, remaining forms | width-specific parse (`Option<u8>` etc., after P11), parse from `[u8]`, radix 16 parse and format, a `[u8]` buffer writer, digit values in the format proof; port of opencode `format_iso`/`format_ext` (SD2-5) in bench | P17, P11 | medium |
 | P18a | f64 (exact FP) | FP64 sort (RNE, NaN kept), literals, IEEE compare, classify (`is_nan`/`is_finite`), selection (if, clamp, `min`/`max` encoded as ite), arithmetic with constant coefficients, explicit casts with range obligations (`i64(f)`: finite and in [-2^63, 2^63), truncate toward zero); no overflow obligation on f64 arithmetic; NaN payload and sign bit unobservable (no `to_bits`/`copysign`/`is_sign_negative`); Rust/LLVM codegen with no fast-math and no FMA contraction; f64 parse/format. Done (2026-11-30, Rust backend, single file, SPEC 6z1 R-6z1-1..5, design section 15): `f64` locals, parameters and results of untrusted fns, literals, IEEE compare, `f64_is_nan`/`f64_is_finite`/`f64_is_infinite`, `f64_min`/`f64_max`/`f64_clamp`, `f64_abs`/`f64_fract`, constant-coefficient arithmetic, `f64(i)` and `i64(f)` with the range obligation; a contract whose proof exhausts the 20M budget on two-variable f64 arithmetic fails with `verify/verify_unknown` and the P18b hint. Remaining: P18a-1, P18a-2 | V, P27, ABI | high |
 | P18a-1 | f64 on LLVM | `double` lowering with plain IEEE ops, `fcmp`, `select`, `fptosi`/`sitofp` (15.7); today `codegen/unsupported_type` | llvm_pending | medium |
@@ -719,9 +719,10 @@ chain per byte would cost more than the uses need); run tests check the text.
 The helpers are `#[inline(always)]` with the catalog precondition check in front under `--foreign-checks` (SPEC run-time boundary checks), as for every G6
 shim; `str_parse_i64` has no precondition.
 
-LLVM: the three functions are rejected (`codegen/unsupported_type`, "integer text (P17) needs the Rust backend") and
+LLVM: the two builders are rejected (`codegen/unsupported_type`, "integer text (P17) needs the Rust backend") and
 tested by tests/spec/r6e_28_llvm.pruv; the run test tests/spec/r6e_28_text.pruv runs on
-Rust only. P17-1 holds the LLVM lowering (digit loop into the `u8` buffer, parse loop).
+Rust only. `str_parse_i64` is lowered since SD-LANG-5 (R-6e-28b, a parse loop over the view; runtime
+tests/runtime/sdl5_rt_parse_i64.pruv on both backends). P17-1 holds the builders (digit loop into the `u8` buffer).
 
 ### 14.6 Decisions on the waiting rows
 
@@ -1367,3 +1368,31 @@ Rust shape: `loop { .. }` (rustc treats a `loop` with no `break` as diverging, w
 | gap 19c a `String` field of a `Vec` element as a `str` argument (`turns::begin(turn.prompt)`) | `type/type_mismatch` "expected str, found String" | the field-place-to-`str` borrow of R-6e for an element of a `Vec` |
 | gap 36b u64 shift / `f64_from_bits(u64)` | closed: u64 shifts by R-6p-20 (SD-LANG-4), `f64_from_bits` takes `u64` by R-6z1-11 (SD-LANG-3) | - |
 | gap 11b `copy(stamp)` without `.to_vec()` when a struct with `[u8]` exists | closed in SD-LANG-4 (R-6t-4e, runtime `sdl4_rt_copy_moved`) | - |
+
+### 19.10 SD-LANG-5 (2026-12-01)
+
+| item | row | rule | reject codes | proof story | LLVM |
+|---|---|---|---|---|---|
+| 1 gap 19c | R-6d-3c | a `String` place (local, parameter, field path, `vec_get::<S>(v, i).f`) lent to a `str` parameter also in a call with `inout` arguments (`turns::begin(inout col, turn.prompt)`) | `type/inout_alias` (the lent place overlaps an `inout` place: prefix, or the same Vec), `type/type_mismatch` (a non-place `String`, R-6d-3) | the callee's `str` parameter is the lent text value (R-6d-3b); the call changes only the `inout` places, which are disjoint from it | supported: data and length of the String |
+| 2 gap 42 | R-6r-5 | `()` is a value payload, so a value `if` / `match` chooses a `Result<(), E>` (and `Option<E>`, `Result<P, E>` of values) | `type/value_branch_type` (a bare `unit`, a `Result` with a `String` payload) | each arm under its path condition (R-6w-3) | supported: the chosen `{i1, payload}` pair |
+| 4 g34c | R-6e-30c | `==` / `!=` in code on `Option` / `Result` of integers, `bool`, `()`, plain enums (nested too) | `type/eq_type` (struct, `f64`, array, `str` payload; String / collection payloads "collections cannot be compared") | the contract datatype equality (R-6e-30) | supported: tag, then the active payload (built-in `Option<i64>` pair and generic layout) |
+| 3 gap 43 | R-6e-28b | `str_parse_i64` on LLVM, on a `str` parameter, a String place or a `subview` | none new (R-6e-28 codes) | unchanged (R-6e-28: `Some` of any i64 or `None`) | supported: `@pruv_parse_i64` helper over the bytes, Rust `str::parse::<i64>` text rule (sign, digits, i64 range via an i128 magnitude), no copy |
+
+Rust shape: `begin(&mut col, t.prompt.as_str())`, `(if wire { env_check_wire(n) } else { env_check(n) })`,
+`t.parse::<i64>().ok()`.
+
+Also in SD-LANG-5: the `--no-verify` lost-bit `<<` stop on both backends (runtime `sdl5_rt_lost_bits`, R-6p-20) and the
+SD-LANG-4 audit OPTIONAL `loop` tests (must_reject `sdl5_loop_entry` / `_kept` / `_neg`, R-6r-4); the `eq_type` message
+and the `contract_domain` fix text name the current rules.
+
+### 19.11 SD-LANG-6 (left, as of SD-LANG-5)
+
+| item | probe today | what it needs |
+|---|---|---|
+| gap 35 `Option<[i64]>`, `Option<Vec<T>>`, `Option<StructWithArray>` fields (g35, g35b, g38d) | `type/type_argument`, `foreign_owned_type` | owned payloads in `Option` fields on both backends, following R-6e-29 (`Option<String>`): constructor moves the payload in, `match` / `take` moves it out, drop of the active payload only, `len` facts of the payload under `is_some`; LLVM layout `{i1, ptr, len}` like the `Option<String>` pair |
+| `chars()` / `encode_utf16()` iteration (r1, r10, r1d) | `type/for_iterable` | a `for` iterable over code points / UTF-16 units with element facts (research notes in the SD-LANG-4 work notes) |
+| `HashMap<[u16], i64>` (r7) | `small_int_unsupported` | owned-array map keys |
+| gap 37 `[[u16]]` | `parse/syntax` | design note: a nested array is a `Vec` of owned `[u16]` rows; needs gap 35's owned-payload drop/move first, then `len(a[i])` facts per row (forall over rows); Rust `Vec<Vec<u16>>`, LLVM a buffer of `{ptr, len}` rows |
+| gap 40 closures | `parse/syntax` | design note: start with non-capturing closures passed to a known higher-order builtin (`sort_by_key`, `map` over a slice) lowered to a named local function, with the callee contract as the closure's `ensures`; capturing closures wait for an ownership rule for captured places |
+| SD-LANG-5 audit B OPTIONAL | open | `Result<i64, i64>` / `Result<T, i64>` `==` in code is `type/eq_type` (legacy integer-result key, R-6e-30c); a value `if` of `Result<(), E>` written directly as a call argument is `type/type_mismatch` (read as the legacy `Result<i64>`; works through `let`) |
+| 19.7 leftovers | open | builtin args in contracts (expected-type rule), SD-LANG-3 audit OPTIONAL items; `f64_to_bits` in a contract |

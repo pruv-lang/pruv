@@ -895,6 +895,58 @@ pub const DECLS_RESIZE_NARROW: &str = concat!(
 pub const DECLS_BOOL: &str = "declare void @pruv_check_bool(ptr nocapture readonly, i64) nounwind\n";
 
 /// G2 B2: declarations appended only for programs that use `str` (after DECLS_U8 and after DECLS_BOOL).
+/// SD-LANG-5 (R-6e-28b): `str_parse_i64` on LLVM, the same text rule as Rust `str::parse::<i64>`: an optional
+/// leading `+` or `-`, then one or more ASCII digits and nothing else; a value outside i64 is None. The magnitude is
+/// accumulated in i128 and stops above 2^63, so no step leaves i128.
+pub const DECLS_PARSE_I64: &str = concat!(
+    "define internal { i1, i64 } @pruv_parse_i64(ptr nocapture readonly %s, i64 %n) nounwind willreturn memory(argmem: read) {\n",
+    "entry:\n",
+    "  %e = icmp sle i64 %n, 0\n",
+    "  br i1 %e, label %bad, label %first\n",
+    "first:\n",
+    "  %c0 = load i8, ptr %s\n",
+    "  %neg = icmp eq i8 %c0, 45\n",
+    "  %pos = icmp eq i8 %c0, 43\n",
+    "  %sg = or i1 %neg, %pos\n",
+    "  %st = zext i1 %sg to i64\n",
+    "  %only = icmp eq i64 %st, %n\n",
+    "  br i1 %only, label %bad, label %loop\n",
+    "loop:\n",
+    "  %i = phi i64 [ %st, %first ], [ %i1, %next ]\n",
+    "  %acc = phi i128 [ 0, %first ], [ %acc1, %next ]\n",
+    "  %p = getelementptr inbounds i8, ptr %s, i64 %i\n",
+    "  %c = load i8, ptr %p\n",
+    "  %d8 = sub i8 %c, 48\n",
+    "  %isd = icmp ult i8 %d8, 10\n",
+    "  br i1 %isd, label %dig, label %bad\n",
+    "dig:\n",
+    "  %d = zext i8 %d8 to i128\n",
+    "  %m = mul nuw nsw i128 %acc, 10\n",
+    "  %acc1 = add nuw nsw i128 %m, %d\n",
+    "  %big = icmp ugt i128 %acc1, 9223372036854775808\n",
+    "  br i1 %big, label %bad, label %next\n",
+    "next:\n",
+    "  %i1 = add nuw nsw i64 %i, 1\n",
+    "  %end = icmp eq i64 %i1, %n\n",
+    "  br i1 %end, label %done, label %loop\n",
+    "done:\n",
+    "  %top = icmp eq i128 %acc1, 9223372036854775808\n",
+    "  %posbig = and i1 %top, %pos\n",
+    "  %plain = xor i1 %sg, true\n",
+    "  %plainbig = and i1 %top, %plain\n",
+    "  %over = or i1 %posbig, %plainbig\n",
+    "  br i1 %over, label %bad, label %ok\n",
+    "ok:\n",
+    "  %mag = trunc i128 %acc1 to i64\n",
+    "  %negv = sub i64 0, %mag\n",
+    "  %v = select i1 %neg, i64 %negv, i64 %mag\n",
+    "  %r0 = insertvalue { i1, i64 } { i1 true, i64 0 }, i64 %v, 1\n",
+    "  ret { i1, i64 } %r0\n",
+    "bad:\n",
+    "  ret { i1, i64 } { i1 false, i64 0 }\n",
+    "}\n",
+);
+
 pub const DECLS_STR: &str = concat!(
     "declare i32 @pruv_str_boundary(ptr nocapture readonly, i64, i64) nounwind willreturn memory(argmem: read)\n",
     "declare noalias ptr @pruv_substr(ptr nocapture readonly, i64, i64, i64) nounwind\n",
@@ -1684,6 +1736,8 @@ pub struct Mod {
     narrow_overflow_decls: BTreeSet<(&'static str, &'static str, &'static str)>,
     /// P3: some `print` of a u64/usize value calls @pruv_print_u64 (declared only then)
     print_u64: bool,
+    /// SD-LANG-5 (R-6e-28b): some `str_parse_i64` calls @pruv_parse_i64 (DECLS_PARSE_I64, defined only then)
+    parse_i64: bool,
     pub uses_utf8_valid: bool,
     pub uses_utf8_panic: bool,
     /// P3: some external array-return wrapper normalizes cap to len with @pruv_shrink_v2
@@ -1753,6 +1807,7 @@ impl Mod {
             bswap: BTreeSet::new(),
             narrow_overflow_decls: BTreeSet::new(),
             print_u64: false,
+            parse_i64: false,
             uses_utf8_valid: false,
             uses_utf8_panic: false,
             shrink: false,
@@ -3803,7 +3858,9 @@ impl<'a> FnGen<'a> {
             "bool" => return self.op(format!("icmp eq i1 {}, {}", l.a, r.a)),
             "option" | "result" => {
                 let te = self.op(format!("icmp eq i1 {}, {}", l.a, r.a))?;
-                let mut pe = self.op(format!("icmp eq i128 {}, {}", l.b, r.b))?;
+                // the payload is i128 in contracts and i64 in code (SD-LANG-5, a nested `Option<i64>` payload)
+                let pw = if c { "i128" } else { "i64" };
+                let mut pe = self.op(format!("icmp eq {} {}, {}", pw, l.b, r.b))?;
                 if ty == "option" {
                     // The payload of None is not compared
                     let nt = self.op(format!("xor i1 {}, true", l.a))?;
@@ -3815,17 +3872,18 @@ impl<'a> FnGen<'a> {
         }
         if is_gopt(ty) {
             // G3: only the active payload is compared
+            // SD-LANG-5 (R-6e-30c): `c == false` compares two code values (`Option` / `Result` `==` in code)
             let xt = g_arg(ty).to_string();
-            let tc = st(ty, true);
+            let tc = st(ty, c);
             let tl = self.op(format!("extractvalue {} {}, 0", tc, l.a))?;
             let tr = self.op(format!("extractvalue {} {}, 0", tc, r.a))?;
             let te = self.op(format!("icmp eq i1 {}, {}", tl, tr))?;
             let pe = if xt == "unit" {
                 "true".to_string() // LB8
             } else {
-                let lx = self.get(l, ty, 1, &xt, true)?;
-                let rx = self.get(r, ty, 1, &xt, true)?;
-                self.ceq(&lx, &rx, &xt)?
+                let lx = self.get(l, ty, 1, &xt, c)?;
+                let rx = self.get(r, ty, 1, &xt, c)?;
+                self.ceq_at(&lx, &rx, &xt, c)?
             };
             let nt = self.op(format!("xor i1 {}, true", tl))?;
             if ty.starts_with("option<") {
@@ -3833,9 +3891,9 @@ impl<'a> FnGen<'a> {
                 return self.op(format!("and i1 {}, {}", te, o));
             }
             let et = g_error(ty);
-            let el = self.get(l, ty, 2, et, true)?;
-            let er = self.get(r, ty, 2, et, true)?;
-            let ee = self.ceq(&el, &er, et)?;
+            let el = self.get(l, ty, 2, et, c)?;
+            let er = self.get(r, ty, 2, et, c)?;
+            let ee = self.ceq_at(&el, &er, et, c)?;
             let a1 = self.op(format!("and i1 {}, {}", tl, pe))?;
             let a2 = self.op(format!("and i1 {}, {}", nt, ee))?;
             let act = self.op(format!("or i1 {}, {}", a1, a2))?;
@@ -6266,6 +6324,21 @@ impl<'a> FnGen<'a> {
             let v = self.op(format!("{} {ty} {}, {}", if op == "/" { "udiv" } else { "urem" }, l.a, r.a))?;
             return Ok(V::new(l.k, v));
         }
+        if (op == "==" || op == "!=") && l.k == Kind::Opt {
+            // SD-LANG-5 (R-6e-30c): the built-in `Option<i64>` / `Result` pair in code, equal tags and equal
+            // payloads (the payload of None is not compared)
+            let te = self.op(format!("icmp eq i1 {}, {}", l.a, r.a))?;
+            let mut pe = self.op(format!("icmp eq i64 {}, {}", l.b, r.b))?;
+            if expr_ty(&e.left).as_deref() == Some("option") {
+                let nt = self.op(format!("xor i1 {}, true", l.a))?;
+                pe = self.op(format!("or i1 {}, {}", nt, pe))?;
+            }
+            let mut eq = self.op(format!("and i1 {}, {}", te, pe))?;
+            if op == "!=" {
+                eq = self.op(format!("xor i1 {}, true", eq))?;
+            }
+            return Ok(V::new(Kind::I1, eq));
+        }
         if (op == "==" || op == "!=") && l.k == Kind::Agg {
             // SD-LANG-3 R-6e-30: enum equality in code (the checker admits plain-payload enums only)
             let lty_ = need_ty(&l.ty)?.to_string();
@@ -6398,6 +6471,16 @@ impl<'a> FnGen<'a> {
                     }
                 }
             }
+        }
+        if n == "str_parse_i64" && !self.funcs.contains_key(n) {
+            // SD-LANG-5 (R-6e-28b): parse the bytes of a str view or String in place (DECLS_PARSE_I64)
+            let x = self.ev(arg(&e.args, 0)?, false)?;
+            let (data, len) = self.string_bytes(x)?;
+            self.m.parse_i64 = true;
+            let r = self.op(format!("call {{ i1, i64 }} @pruv_parse_i64(ptr {data}, i64 {len})"))?;
+            let t = self.op(format!("extractvalue {{ i1, i64 }} {r}, 0"))?;
+            let v = self.op(format!("extractvalue {{ i1, i64 }} {r}, 1"))?;
+            return Ok(V::with_b(Kind::Opt, t, v));
         }
         if n.starts_with("string_") && crate::foreign::is_catalog(n) && !self.funcs.contains_key(n) {
             return self.native_string(e, owned);
@@ -10657,7 +10740,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         "str_parse_f64" | "string_push_f64" if !funcs.contains_key(c.name.as_str()) => {
                             rust_only.push((c.line, c.col, "f64 (P18a)"))
                         }
-                        "string_push_int" | "string_push_int_pad" | "str_parse_i64" if !funcs.contains_key(c.name.as_str()) => {
+                        "string_push_int" | "string_push_int_pad" if !funcs.contains_key(c.name.as_str()) => {
                             rust_only.push((c.line, c.col, "integer text (P17)"))
                         }
                         "map_remove" => rust_only.push((c.line, c.col, "map_remove")),
@@ -11334,7 +11417,8 @@ fn gen_llvm_body(
             && ((*name == "mul" && (!m.vec_elems.is_empty() || m.overlap)) || (*name == "add" && m.overlap))))
             .map(|(ty, prefix, name)| format!(
             "declare {{ {ty}, i1 }} @llvm.{prefix}{name}.with.overflow.{ty}({ty}, {ty})\n"
-        )).collect::<String>() + if m.print_u64 { "declare void @pruv_print_u64(i64) nounwind\n" } else { "" }),
+        )).collect::<String>() + if m.print_u64 { "declare void @pruv_print_u64(i64) nounwind\n" } else { "" }
+            + if m.parse_i64 { DECLS_PARSE_I64 } else { "" }),
         // G2 A5: DECLS_U8 if u8 or bool is used, and DECLS_BOOL after it if bool is used
         // G2 B2: DECLS_U8 if u8, bool or str is used, and DECLS_STR at the very end if str is used
         // G6 A3: DECLS_U8 also when string_to_str copies through pruv_copy_v2

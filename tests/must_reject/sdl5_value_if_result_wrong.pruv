@@ -1,0 +1,9 @@
+enum Reject { InvalidPacket, InputTooLarge }
+fn env_check(n: i64) -> Result<(), Reject> ensures (n < 0) == !is_ok(result) {
+  if n < 0 { return Err(Reject::InvalidPacket); }
+  return Ok(());
+}
+fn step(n: i64, wire: bool) -> Result<(), Reject> ensures is_ok(result) {
+  let e1: Result<(), Reject> = if wire { Ok(()) } else { env_check(n) };
+  return e1;
+}
