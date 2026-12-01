@@ -865,7 +865,7 @@ pub fn req_load(thread: str, folder: str) -> [u8] ! alloc
 // The response to the outstanding request arrived (scanned into c): an object error rejects (fail 3, detail and the compact
 // error.code into ck); otherwise the initialize response must carry an object agentCapabilities whose loadSession is exactly true
 // (else fail 4).
-fn on_reply(t: [u8], c: Cap, id: i64, inout ck: Check, inout buf: [u8]) -> () ! alloc
+fn on_reply(t: [u8], c: ref Cap, id: i64, inout ck: Check, inout buf: [u8]) -> () ! alloc
   requires len(t) <= 8388608
 {
   if c.err_obj {

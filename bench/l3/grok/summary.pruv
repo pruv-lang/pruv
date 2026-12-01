@@ -225,6 +225,7 @@ fn build_summary(thread: str, title: str, iso: [u8], msg: [u8], model: str, titl
 
 // purpose 1 on a parsed document
 fn summary_from(d: crate::json::JsonDocument, folder: str, thread: str) -> [i64] ! alloc
+  requires crate::json::doc_strings(d)
   requires len(thread) <= 128
   ensures len(result) >= 28
 {

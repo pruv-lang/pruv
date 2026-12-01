@@ -354,3 +354,7 @@ Classified:
 - SD21-G1: traced to the runtime: `ev_proc_wait_for` half-closes stdin before it waits, so a child that exits on stdin
   EOF is reported as exited (-4 read-failed); the oracle and hand keep stdin open. No Loop op polls the exit without
   closing stdin, so this is a runtime/language row (gaps_new SD21-G1), not a pkgs fix; the trial case stays out.
+
+## SHAPE-DIFF-23
+
+- R17 closed: `time::iso_of` and `time::iso_text` borrow unescaped strings through `access::plain_str`. The parser proves `doc_strings` for list building and turn stamps, so neither path re-scans UTF-8. Escaped strings still use `string_text_owned`.

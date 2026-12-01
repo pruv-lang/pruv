@@ -1886,3 +1886,5 @@ W4 tests on its copy (rs/rust and rs/llvm): Qwen 27/27, OpenCode 199/199, Grok 2
 - `time::iso_of` / `iso_text`: no integer range branch (`access::number` ensures it). Consumers: codex, grok,
   opencode, qwen. `from_digits` unchanged: codex/opencode hands parse the digits directly, qwen/claude hands drop
   leading zeros and cut at 16 digits (same results); the shared function keeps the qwen form (decision for main).
+
+- SHAPE-DIFF-23 (codex R17): `time::iso_of` and `iso_text` require `doc_strings` and borrow plain strings without a UTF-8 re-scan in codex, grok, opencode and qwen.

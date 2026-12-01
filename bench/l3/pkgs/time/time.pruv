@@ -326,6 +326,7 @@ fn from_string(v: str) -> Iso
 
 // tail.ts isoOf for the value with tape id `id` of doc.
 pub fn iso_of(doc: crate::json::JsonDocument, id: i64) -> Iso ! alloc
+  requires crate::json::doc_strings(doc)
   ensures result.status == 0 || (result.status == -4 && !is_some(result.at))
   ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
   ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
@@ -339,11 +340,9 @@ pub fn iso_of(doc: crate::json::JsonDocument, id: i64) -> Iso ! alloc
     return from_integer(n.integer);
   }
   if k == 4 {
-    let sp: crate::access::Span = crate::access::raw_span(doc, id);
-    if sp.status == 0 && sp.end - sp.start >= 2 && doc.tape[6 * id + 5] == 1 {
-      let content: ref [u8] = subview(doc.source, sp.start + 1, sp.end - 1);
-      if !utf8_valid(content) { return defect(); }
-      return from_string(subview(doc.source, sp.start + 1, sp.end - 1));
+    match crate::access::plain_str(doc, id) {
+      Some(v) => { return from_string(v); }
+      None => {}
     }
     let t: crate::jstr::Text = crate::access::string_text_owned(doc, id);
     match t {
@@ -390,6 +389,7 @@ fn text_string(v: str) -> IsoText ! alloc
 
 // time::iso_of with the stamp as an owned String (codex `item::stamp`).
 pub fn iso_text(doc: crate::json::JsonDocument, id: i64) -> IsoText ! alloc
+  requires crate::json::doc_strings(doc)
   ensures result.status == 0 || (result.status == -4 && !is_some(result.at))
 {
   let k: i64 = crate::access::kind(doc, id);
@@ -401,11 +401,9 @@ pub fn iso_text(doc: crate::json::JsonDocument, id: i64) -> IsoText ! alloc
     return owned(from_integer(n.integer));
   }
   if k == 4 {
-    let sp: crate::access::Span = crate::access::raw_span(doc, id);
-    if sp.status == 0 && sp.end - sp.start >= 2 && doc.tape[6 * id + 5] == 1 {
-      let content: ref [u8] = subview(doc.source, sp.start + 1, sp.end - 1);
-      if !utf8_valid(content) { return IsoText { status: -4, at: None::<String> }; }
-      return text_string(subview(doc.source, sp.start + 1, sp.end - 1));
+    match crate::access::plain_str(doc, id) {
+      Some(v) => { return text_string(v); }
+      None => {}
     }
     let t: crate::jstr::Text = crate::access::string_text_owned(doc, id);
     match t {

@@ -4107,6 +4107,22 @@
     ],
     "omittedBefore": false
    }
+  },
+  {
+   "name": "list_updated_negative_zero",
+   "mode": "list",
+   "list_actions": [
+    {
+     "raw": "{\"id\":2,\"result\":{\"data\":[{\"id\":\"z1\",\"updatedAt\":-0}]}}"
+    }
+   ],
+   "expected": [
+    {
+     "thread": "z1",
+     "title": "",
+     "updatedAt": "1970-01-01T00:00:00.000Z"
+    }
+   ]
   }
  ]
 }
