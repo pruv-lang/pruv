@@ -164,6 +164,7 @@ pub fn not_handled(d: crate::json::JsonDocument) -> [u8] ! alloc
 pub fn open(take l: Loop, inout ctl: Ctl, inout st: crate::transport::Reader, inout line: [u8], inout chunk: [u8], ms: i64) -> Loop ! async, proc, alloc
   requires 0 <= st.at && st.at <= st.end && 0 <= st.end && st.end <= 65536 && len(chunk) == 65536
   requires len(line) <= 8388608
+  requires 0 <= ctl.n
   ensures 0 <= ctl.n
   ensures 0 <= st.at && st.at <= st.end && 0 <= st.end && st.end <= 65536 && len(chunk) == 65536
   ensures len(line) <= 8388608
@@ -171,10 +172,7 @@ pub fn open(take l: Loop, inout ctl: Ctl, inout st: crate::transport::Reader, in
   let slot: i64 = ctl.slot;
   let overall: i64 = ctl.overall;
   ctl.stage = 2;
-  ctl.got = false;
-  ctl.n = 0;
-  let req: [u8] = crate::util::to_bytes("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"lair\",\"title\":\"Lair\",\"version\":\"0.0.1\"},\"capabilities\":{\"experimentalApi\":true,\"requestAttestation\":false}}}\n");
-  let mut q: Loop = crate::transport::send(move l, slot, req, ms);
+  let mut q: Loop = crate::transport::send(move l, slot, "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"lair\",\"title\":\"Lair\",\"version\":\"0.0.1\"},\"capabilities\":{\"experimentalApi\":true,\"requestAttestation\":false}}}\n", ms);
   let mut done: bool = false;
   let mut events: i64 = 0;
   while ctl.fail == 0 && !done && events < 1000000
@@ -200,7 +198,7 @@ pub fn open(take l: Loop, inout ctl: Ctl, inout st: crate::transport::Reader, in
                 q = crate::transport::expired(move q, overall, inout st);
                 if st.status == -1 { ctl.fail = 5; } else { ctl.fail = 6; }
               }
-              else { q = crate::transport::send(move q, slot, crate::util::to_bytes("{\"method\":\"initialized\",\"params\":{}}\n"), ms); }
+              else { q = crate::transport::send(move q, slot, "{\"method\":\"initialized\",\"params\":{}}\n", ms); }
             }
             Kind::Ignore => { }
           }

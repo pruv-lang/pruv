@@ -1,6 +1,6 @@
 // Grok perf root: two pub entries, grok_history_window over read::window (bench/l3/grok/read.pruv) and grok_rpc_lines over the
 // ACP line path of rpc.pruv (parse_line, kind_of, not_handled, error_detail, the jstr decodes). run_perf.py copies this file next
-// to a verbatim copy of the grok modules they reach (util, packet, path, framing, entry, line, read, rpc) into perf/work/ and
+// to a verbatim copy of the grok modules they reach (util, packet, path, framing, collector, entry, line, read, rpc) into perf/work/ and
 // compiles it with the manifest it writes (the deps are the packages grok/pruv.json lists, minus `args`, which nothing here reaches).
 // The module list below mirrors grok/root.pruv for those modules.
 mod json;
@@ -13,7 +13,7 @@ mod bytes;
 mod text;
 mod time;
 mod names;
-mod turns;
+mod collector;
 mod transport;
 mod util;
 mod packet;

@@ -201,7 +201,8 @@ fn iso(value: &Value) -> Option<String> {
         (-62_167_219_200_000..=253_402_300_799_999).contains(&ms).then(|| format_iso(ms))
     };
     match value {
-        Value::Number(n) => n.as_i64().filter(|n| n.abs() <= SAFE).and_then(from_integer),
+        // serde reads the token `-0` as the float -0.0; the oracle's -0 is the epoch (Number.isInteger(-0))
+        Value::Number(n) => n.as_i64().or_else(|| (n.as_f64() == Some(0.0)).then_some(0)).filter(|n| (-SAFE..=SAFE).contains(n)).and_then(from_integer),
         Value::String(s) => {
             let t = trim(s);
             if !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit()) {
@@ -221,6 +222,7 @@ fn child_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
 }
 
 struct Rpc {
+    child: Child,
     stdin: Option<ChildStdin>,
     rx: Receiver<Vec<u8>>,
     deadline: Instant,
@@ -257,7 +259,7 @@ fn read_lines(mut stdout: ChildStdout, tx: SyncSender<Vec<u8>>) {
 }
 
 // Pruv: rpc::start (spawn failure is engine-missing; one overall deadline replaces the timer slot)
-fn start(binary: &str, args: &[&str], cwd: &str, ms: u64) -> Result<(Child, Rpc), Fail> {
+fn start(binary: &str, args: &[&str], cwd: &str, ms: u64) -> Result<Rpc, Fail> {
     let mut command = Command::new(binary);
     command.args(child_args(args)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     if !cwd.is_empty() {
@@ -272,12 +274,39 @@ fn start(binary: &str, args: &[&str], cwd: &str, ms: u64) -> Result<(Child, Rpc)
     let (tx, rx) = sync_channel(16);
     std::thread::spawn(move || read_lines(stdout, tx));
     let deadline = Instant::now() + Duration::from_millis(ms);
-    Ok((child, Rpc { stdin: Some(stdin), rx, deadline, line: Vec::new() }))
+    Ok(Rpc { child, stdin: Some(stdin), rx, deadline, line: Vec::new() })
 }
 
-// Pruv: rpc::parse_line (invalid UTF-8 or bad JSON: the line is skipped)
+// Pruv: rpc::parse_line (invalid UTF-8 or bad JSON: the line is skipped). serde_json rejects a lone surrogate escape
+// that JSON.parse keeps; such a line is read again with each lone escape as U+0000 (no path holds NUL, see same_folder).
 fn parse_line(line: &[u8]) -> Option<Value> {
-    serde_json::from_slice(trim_bytes(line)).ok()
+    let line = trim_bytes(line);
+    serde_json::from_slice(line).ok().or_else(|| serde_json::from_slice(&lone_as_nul(line)?).ok())
+}
+
+// Pruv: folder::lone_at (None when the line has no lone surrogate escape)
+fn lone_as_nul(line: &[u8]) -> Option<Vec<u8>> {
+    let unit = |i: usize| line.get(i..i + 6).filter(|e| e.starts_with(b"\\u"))
+        .and_then(|e| std::str::from_utf8(&e[2..]).ok()).and_then(|h| u16::from_str_radix(h, 16).ok());
+    let (mut out, mut i, mut lone) = (Vec::with_capacity(line.len()), 0, false);
+    while i < line.len() {
+        if line[i] == b'\\' {
+            let u = unit(i).unwrap_or(0);
+            let paired = (0xD800..0xDC00).contains(&u) && unit(i + 6).map_or(false, |v| (0xDC00..0xE000).contains(&v));
+            if (0xD800..0xE000).contains(&u) && !paired {
+                out.extend_from_slice(b"\\u0000");
+                (i, lone) = (i + 6, true);
+                continue;
+            }
+            let n = if paired { 12 } else { 2 };
+            out.extend_from_slice(&line[i..(i + n).min(line.len())]);
+            i += n;
+            continue;
+        }
+        out.push(line[i]);
+        i += 1;
+    }
+    lone.then_some(out)
 }
 
 // Pruv: rpc::kind_of (a server request has a string `method` and an `id` member; a response has the id token of `id`)
@@ -320,7 +349,17 @@ impl Rpc {
                 Ok(())
             }
             Err(RecvTimeoutError::Timeout) => Err("timeout"),
-            Err(RecvTimeoutError::Disconnected) => Err("read-failed"),
+            // stdout ended: the oracle waits for the child (10 ms polls) up to the deadline; an exit is read-failed,
+            // a child still alive at the deadline is a timeout
+            Err(RecvTimeoutError::Disconnected) => loop {
+                if !matches!(self.child.try_wait(), Ok(None)) {
+                    return Err("read-failed");
+                }
+                if Instant::now() >= self.deadline {
+                    return Err("timeout");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            },
         }
     }
 
@@ -447,7 +486,7 @@ fn folder_key(s: &str) -> &str {
 
 // Pruv: folder::same (a cwd that is not a string, as one with a lone surrogate, is never the folder)
 fn same_folder(cwd: &Value, folder: &str) -> bool {
-    cwd.as_str().map_or(false, |c| folder_key(c) == folder_key(folder))
+    cwd.as_str().map_or(false, |c| !c.contains('\0') && folder_key(c) == folder_key(folder))
 }
 
 // Pruv: plan::marker_end (byte length of a leading '-', '*' or digits+'.' followed by whitespace, else 0)
@@ -591,16 +630,17 @@ fn read_turn(raw: &Value) -> (Turn, usize, Option<&str>) {
                     turn.prompt.push_str(&text);
                 }
             }
-            Some("agentMessage") => {
+            // the oracle checks the phase before it reads the text (a commentary item is not joined)
+            Some("agentMessage") if item["phase"] != "commentary" => {
                 let text = item_text(item);
-                if item["phase"] != "commentary" && !is_blank(&text) {
+                if !is_blank(&text) {
                     turn.replies += 1;
                     reply_bytes += text.len();
                     fold_reply(&mut turn, &mut used, &text);
                 }
             }
             Some("plan") => plan = item["text"].as_str().filter(|text| !is_blank(text)).or(plan),
-            Some("reasoning") => {}
+            Some("agentMessage" | "reasoning") => {}
             _ => turn.tools += 1,
         }
     }
@@ -748,11 +788,11 @@ fn run(request: &Value) -> Result<Vec<u8>, Fail> {
     }
     let args: Vec<&str> = request["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     let ms = request["timeout"].as_i64().unwrap_or(20_000).clamp(0, 86_400_000) as u64;
-    let (mut child, mut rpc) = start(text("binary"), &args, text("cwd"), ms)?;
+    let mut rpc = start(text("binary"), &args, text("cwd"), ms)?;
     let result = open(&mut rpc).and_then(|()| if list { codex_list(&mut rpc, folder) } else { codex_read(&mut rpc, folder, thread) });
-    drop(rpc);
-    let _ = child.kill();
-    let _ = child.wait();
+    rpc.stdin = None;
+    let _ = rpc.child.kill();
+    let _ = rpc.child.wait();
     result
 }
 

@@ -22,11 +22,11 @@ pub fn empty_held() -> Held ! alloc
 
 pub enum Absorbed { Open, Full, Broken }
 
-pub fn absorb(d: crate::json::JsonDocument, rid: i64, inout h: Held) -> Absorbed ! alloc
+pub fn absorb(d: crate::json::JsonDocument, data: i64, inout h: Held) -> Absorbed ! alloc
   requires ok(h) && crate::json::doc_strings(d)
   ensures ok(h)
 {
-  let children: crate::util::Bounds = crate::util::children(d, crate::util::field(d, rid, "data"));
+  let children: crate::util::Bounds = crate::util::children(d, data);
   let mut child: i64 = children.lo;
   while child < children.hi
     invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6

@@ -253,3 +253,54 @@ The fixed TS oracle passed 136/136. From this directory the rs-only differential
   qwen `canon`): one walk over all 24 positions with `match i` (byte 23 `Z` checked inside the walk), then six `u32` field folds.
   It used to check byte 23 first and walk 0..23. The function is a pure bool predicate; old and new hand agree on 181
   boundary cases, so no output changes.
+
+## SHAPE-DIFF-21 hand changes and perf lane
+
+`test_impl.py` now also builds `hand/codex.rs` and runs it against every fixture (compared with the expected JSON, the
+pinned TypeScript and the recorded requests), so a pass means the generated and the hand Rust agree. The first run found
+four hand-vs-oracle differences where Pruv already matched the oracle; the hand was aligned:
+
+- `read_code_past_tie`, `read_code_below_low`: serde_json's default float parser is not correctly rounded, so a code
+  one unit past the binary64 tie parsed as -32601 (codex-unsupported). `host/Cargo.toml` enables serde_json
+  `float_roundtrip` (the host crate does not parse JSON; only the hand uses it), so `is_minus_32601` is JS `===` on the
+  correctly rounded number, as the comment already claimed.
+- `read_cwd_lone_surrogate`, `read_cwd_lone_low_surrogate`: serde_json rejects a line with a lone surrogate escape
+  that JSON.parse keeps, so the hand dropped the thread/read reply and timed out. `parse_line` reads such a line again
+  with each lone escape as U+0000 (`lone_as_nul`, the hand form of `folder::lone_at`), and `same_folder` rejects a cwd
+  holding NUL (no path holds NUL). Other lines are parsed once, as before.
+
+`measure_r09.py` times `hand/codex.rs` (the per-function baseline) instead of the older `hand/reader.rs`
+(`--old-hand` keeps it), on the rs pairs by default (`--vs-py` adds the frozen py pairs); host rlibs are picked by
+newest mtime (a feature change leaves two serde_json rlibs in the target dir).
+
+### SHAPE-DIFF-21 codex review (per-function, root_gen.rs vs hand/codex.rs)
+
+A new review (35 rows R01-R35: SRC 20, HAND 4, GAP 2, RT 7, BEH 2) replaced the lost SHAPE-DIFF-20 review rows.
+
+Closed in Pruv source:
+- R02 `root::codex_read_wire`: the next cursor is copied from the span already checked (`util::raw` looked it up again).
+- R03 `rpc::open`: the `initialize` / `initialized` literals go straight to `transport::send` (generated `.as_bytes()`,
+  no `to_bytes` vector), as the hand sends static slices.
+- R07 `read::absorb` takes the `result.data` id from the caller, which reuses it for the empty-page check.
+- R09 `item::read_turn` finds the item's `text` field once for `direct_text` and `owned_text`.
+- R08 `root::codex_read_wire`: the `cwd` check reads the field kind and the plain string once (`cwd_ok`), the
+  escaped fallback only when there is no plain view (mutant `lone-cwd-accepted` anchored on the new line).
+- R12 dead stores removed: `open` no longer resets `ctl.got` / `ctl.n` before the first `step` (now `requires 0 <= ctl.n`),
+  the page loop no longer stores `ctl.stage = 5` (never read; the error paths pass 5).
+
+Hand aligned to the oracle (Pruv and the TypeScript already agree):
+- R21 `read_turn`: a `commentary` agentMessage is skipped before its text is read (oracle `readTurn` checks the phase
+  first); it still does not count as a tool.
+- R22 `iso`: the token `-0` (serde float -0.0) is the epoch, as Pruv `integer` and `Number.isInteger(-0)`.
+- R23 `iso`: the safe-integer test is `(-SAFE..=SAFE).contains(n)` (`i64::MIN.abs()` wrapped to a date).
+- R24 (old row 02) `Rpc::step`: when stdout ends the hand waits for the child (10 ms polls, as `transport::fill`) up to
+  the deadline: an exit is read-failed, a child still alive at the deadline is a timeout. `Rpc` now owns the child.
+  Measured with a trial case (`q_server.py` action `close_stdout`: stdout closed, child alive, init stage, 400 ms):
+  ts/oracle and hand give `timeout`, rs/rust and rs/llvm give `read-failed`. So Pruv does NOT yet match the oracle
+  here; the case is kept out of `fixtures/cases.json` and the difference is gap row SD21-G1 (work/shapediff21/gaps_new.md,
+  `transport::fill` path after stdout EOF). The hand keeps the oracle behaviour (the review's claim that Pruv waits was
+  wrong; recorded as an exception to "hand changes only where Pruv already matches").
+
+Open: SRC R01 (gap 61), R04-R06, R10, R11, R13-R19; R20 kept (Pruv allocates less); GAP R25 (no `f64` parse on
+the llvm backend), R26 (in-place owned `String` / struct `Vec` field update); RT R27-R33 (runtime / host); BEH R34
+(tape record cap, spec allowed), R35 (`1e400` server request id); SD21-G1 (stdout EOF with a live child, above).

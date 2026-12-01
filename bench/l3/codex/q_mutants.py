@@ -14,7 +14,7 @@ from common import HERE, WORK, fake_binary, request_for, read_log, run_lines, ch
 
 MUTANTS = [
     ('wrong-id-accepted', 'rpc.pruv', 'if number.status == 0 && crate::util::id_is(d.source, number.start, number.end, id) {', 'if number.status == 0 {'),
-    ('initialized-omitted', 'rpc.pruv', 'else { q = crate::transport::send(move q, slot, crate::util::to_bytes("{\\"method\\":\\"initialized\\",\\"params\\":{}}\\n"), ms); }', 'else { }'),
+    ('initialized-omitted', 'rpc.pruv', 'else { q = crate::transport::send(move q, slot, "{\\"method\\":\\"initialized\\",\\"params\\":{}}\\n", ms); }', 'else { }'),
     ('unsupported-mapping-lost', 'root.pruv', '1 => { code = 4; }', '1 => { code = 6; }'),
     ('not-found-alternative-dropped', 'rpc.pruv', 'contains(hay, "no rollout")', 'contains(hay, "no rollout!")'),
     ('list-admission-bypassed', 'list.pruv', 'if crate::names::valid_thread(idv) {', 'if len(idv) > 0 {'),
@@ -26,7 +26,7 @@ MUTANTS = [
     ('budget-omission-removed', 'root.pruv', 'crate::read::Absorbed::Full => { more = true; fin = true; }', 'crate::read::Absorbed::Full => { fin = true; }'),
     ('reply-bytes-cap-off-by-one', 'read.pruv', 'if rb > 32768 { rb = 32768; }', 'if rb > 32767 { rb = 32767; }'),
     ('later-plan-replaces-first', 'read.pruv', 'if !h.plan_seen && raw.has_plan {', 'if raw.has_plan {'),
-    ('lone-cwd-accepted', 'root.pruv', ' || crate::folder::lone_at(d, cw)', ''),
+    ('lone-cwd-accepted', 'root.pruv', 'cwd_ok = !crate::folder::lone_at(d, cw) && ', 'cwd_ok = '),
     ('code-rounding-lost', 'rpc.pruv', 'let hi: str = "32601000000000001818989403545856475830078125";', 'let hi: str = "32601";'),
     ('code-low-prefix-accepted', 'rpc.pruv', 'if sig < 5 || (on_lo && sig < len(lo)) { return false; }', 'if sig < 5 { return false; }'),
 ]

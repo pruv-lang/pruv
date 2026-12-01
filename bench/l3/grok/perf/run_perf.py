@@ -4,8 +4,8 @@
   python3 bench/l3/grok/perf/run_perf.py [check|all] [--rounds 5] [--time-ms 400] [--rows hist-ord-64k,...] [--pruvc PATH] [--pair PAIR]
 
 Build (everything under perf/work/, scratch, never committed): the grok modules perf_root.pruv reaches (util, packet, path, framing,
-entry, line, read, rpc) are copied verbatim next to perf_root.pruv together with a manifest (packages json parse access jstr lines
-tail bytes text time names turns transport), pruvc compiles it (verified mode, str adapter rlib), and gen.rs + hand_history.rs +
+collector, entry, line, read, rpc) are copied verbatim next to perf_root.pruv together with a manifest (packages json parse access jstr lines
+tail bytes text time names transport), pruvc compiles it (verified mode, str adapter rlib), and gen.rs + hand_history.rs +
 hand_rpc.rs + perf_driver.rs become one main.rs built with rustc -C opt-level=3 --edition 2021.
 
 Rows (generated deterministically here, written to work/rows/*.bin only so the driver can read them; nothing is committed):
@@ -36,8 +36,8 @@ ENV = dict(os.environ, PATH=CARGO_BIN + os.pathsep + os.environ.get("PATH", ""))
 HEADER = ('#![allow(dead_code, unused_imports, unused_variables, unused_mut, non_snake_case, unused_parens, '
           'unused_assignments, non_camel_case_types, private_interfaces)]\n')
 RUSTC_FLAGS = ["-C", "opt-level=3", "--edition", "2021"]
-GROK_MODULES = ["util", "packet", "path", "framing", "entry", "line", "read", "rpc"]
-DEPS = ["json", "parse", "access", "jstr", "lines", "tail", "bytes", "text", "time", "names", "turns", "transport"]
+GROK_MODULES = ["util", "packet", "path", "framing", "collector", "entry", "line", "read", "rpc"]
+DEPS = ["json", "parse", "access", "jstr", "lines", "tail", "bytes", "text", "time", "names", "transport"]
 IMPLS = ["pruv", "hand"]
 # (name, size class, window bytes, shape)
 ROWS = [("hist-ord-64k", "S", 64 * 1024, "ord"), ("hist-ord-2m", "M", 2 << 20, "ord"), ("hist-ord-8m", "L", 8 << 20, "ord"),
@@ -331,7 +331,7 @@ def run_check(exe, rows):
         print("check: MISMATCH between pruv and hand (see above)")
         return 1
     for ln in r.stdout.splitlines():
-        t = ln.split()
+        t = ln.rsplit(maxsplit=2)
         print("check %-14s packet words %-9s fold %s  pruv == hand" % (os.path.basename(t[0])[:-4], t[1], t[2]))
     return 0
 

@@ -1,5 +1,5 @@
 """L3-5 Codex import: builds the verified pairs (default rs/rust, rs/llvm; --vs-py adds the frozen py/rust, py/llvm) and runs the fixed fixtures
-against the scripted fake app-server, comparing each pair with the checked-in expected JSON, with the pinned TypeScript
+against the scripted fake app-server (and the hand Rust baseline hand/codex.rs on the same fixtures), comparing each pair with the checked-in expected JSON, with the pinned TypeScript
 (Node, reference.mjs) and with the requests the fake recorded. Only this piece is built; no repository-wide suites.
 
     PATH="$HOME/.cargo/bin:$PATH" python3 bench/l3/codex/test_impl.py [--verify-only] [--reuse-verified] [--only SUBSTRING] [--vs-py]
@@ -21,8 +21,8 @@ def build_host(g, run):
     """Host renderer crate (cargo, offline) and the string adapter; returns the extern flags and rustc extras."""
     run([str(Path.home() / '.cargo/bin/cargo'), 'build', '--offline', '--manifest-path', HERE / 'host/Cargo.toml', '--target-dir', WORK / 'host'])
     deps = WORK / 'host/debug/deps'
-    lib = next(deps.glob('libcodex_host-*.rlib'))
-    serde = next(deps.glob('libserde_json-*.rlib'))
+    lib = max(deps.glob('libcodex_host-*.rlib'), key=lambda p: p.stat().st_mtime)
+    serde = max(deps.glob('libserde_json-*.rlib'), key=lambda p: p.stat().st_mtime)
     adapter = WORK / 'libpruv_str.rlib'
     run([g.RUSTC, '--crate-name', 'pruv_str', '--crate-type', 'rlib', HERE / 'str_adapter.rs', '-o', adapter])
     return deps, lib, serde, adapter
@@ -78,6 +78,21 @@ def main():
             passed += 1
     if ts_results:
         print(f'ts/oracle: {passed}/{len(cases)} passed (pinned TypeScript against the expected JSON)', flush=True)
+        # hand Rust baseline (hand/codex.rs) on the same fixtures: a pass means the generated and the hand Rust agree
+        deps, _, serde, _ = host
+        hand = WORK / 'hand_codex'
+        run([g.RUSTC, '-O', '--edition', '2021', HERE / 'hand/codex.rs', '-o', hand, '--extern', f'serde_json={serde}',
+             '-L', f'dependency={deps}'])
+        hand_results = run_lines([hand], [request_for(case, 'hand', i, binary) for i, case in enumerate(cases)])
+        passed = 0
+        for i, case in enumerate(cases):
+            problems = check_case(case, hand_results[i], read_log(i, 'hand'), ts_results[i], ts_logs[i])
+            if problems:
+                failures.append(('hand', 'rust', case['name'], '; '.join(problems)))
+                print(f'hand/rust: FAIL {case["name"]}: {problems[0]}', flush=True)
+            else:
+                passed += 1
+        print(f'hand/rust: {passed}/{len(cases)} passed (hand/codex.rs against the same fixtures)', flush=True)
     # PF: default rs pairs only; --vs-py adds the frozen py reference pairs (c.ALL_PAIRS)
     for compiler, backend in (c.ALL_PAIRS if '--vs-py' in sys.argv else c.PAIRS):
         key = f'{compiler}/{backend}'

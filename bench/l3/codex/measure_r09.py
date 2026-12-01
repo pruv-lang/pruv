@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Measure Codex read throughput and peak RSS against hand Rust on macOS."""
+"""Measure Codex read throughput and peak RSS against hand Rust on macOS.
+
+The hand lane is hand/codex.rs (the per-function structure baseline, also run against cases.json by test_impl.py);
+--old-hand times the older hand/reader.rs instead. Default pairs are the rs pairs; --vs-py adds the frozen py pairs."""
 
 import argparse
 import json
@@ -15,13 +18,14 @@ from time import perf_counter_ns
 
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work' / 'r09'
-PAIRS = ('py_rust', 'py_llvm', 'rs_rust', 'rs_llvm')
+PAIRS = ('rs_rust', 'rs_llvm')
+PY_PAIRS = ('py_rust', 'py_llvm')
 BATCH = 20
 THREAD = 'r09-thread'
 FOLDER = '/work/r09'
 
 
-def build_hand():
+def build_hand(pairs=PAIRS):
     cargo_bin = Path.home() / '.cargo/bin'
     rustc = shutil.which('rustc') or cargo_bin / 'rustc'
     cargo_target = WORK / 'cargo'
@@ -30,19 +34,19 @@ def build_hand():
                     '--manifest-path', HERE / 'host/Cargo.toml', '--target-dir', cargo_target],
                    env=env, check=True)
     deps = cargo_target / 'release/deps'
-    serde = next(deps.glob('libserde_json-*.rlib'))
-    for name in ('reader', 'replay'):
+    serde = max(deps.glob('libserde_json-*.rlib'), key=lambda p: p.stat().st_mtime)
+    for name in ('codex', 'reader', 'replay'):
         subprocess.run([rustc, '-O', '--edition', '2021', HERE / f'hand/{name}.rs',
                         '--extern', f'serde_json={serde}', '-L', f'dependency={deps}',
                         '-o', WORK / name], env=env, check=True)
     # Pruv runners: relink the test_impl harness (main.rs, already verified Pruv emission) against the same release
     # codex_host and serde_json as the hand side, so both lanes use one dependency profile.
-    host = next(deps.glob('libcodex_host-*.rlib'))
+    host = max(deps.glob('libcodex_host-*.rlib'), key=lambda p: p.stat().st_mtime)
     adapter = WORK / 'libpruv_str.rlib'
     subprocess.run([rustc, '-O', '--crate-name', 'pruv_str', '--crate-type', 'rlib', HERE / 'str_adapter.rs',
                     '-o', adapter], env=env, check=True)
     runners = {}
-    for pair in PAIRS:
+    for pair in pairs:
         src = HERE / 'work' / pair
         main_rs = src / 'main.rs'
         # The emission (and LLVM objects) must be newer than every Pruv source of this fragment and its packages.
@@ -253,6 +257,8 @@ def main():
     parser.add_argument('--rounds', type=int, default=7, help='alternating rounds (default 7)')
     parser.add_argument('--save', help='copy the Pruv runners into this directory (a base for --base)')
     parser.add_argument('--base', help='also time the runners saved in this directory by --save')
+    parser.add_argument('--old-hand', action='store_true', help='time hand/reader.rs instead of hand/codex.rs')
+    parser.add_argument('--vs-py', action='store_true', help='also time the frozen py pairs')
     parser.add_argument('--probe', type=int, metavar='ROUNDS',
                         help='only run the one-read fixed-share probe (G-DB38-3) for this many rounds')
     args = parser.parse_args()
@@ -260,8 +266,8 @@ def main():
         parser.error('--probe needs at least one round')
     quick = args.quick
     WORK.mkdir(parents=True, exist_ok=True)
-    runners = build_hand()
-    hand = WORK / 'reader'
+    runners = build_hand(PAIRS + PY_PAIRS if args.vs_py else PAIRS)
+    hand = WORK / ('reader' if args.old_hand else 'codex')
     if args.save:
         Path(args.save).mkdir(parents=True, exist_ok=True)
         for pair, runner in runners.items():
