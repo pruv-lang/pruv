@@ -1,0 +1,29 @@
+// R-6e-31e (SD-LANG-8): an Option<String> field of an owned local record is taken apart by `match t.plan`
+// (Rust partial move); the other fields stay readable
+struct Turn { plan: Option<String>, n: i64 }
+
+fn read_turn(x: i64) -> Turn ! alloc {
+  if x > 0 { return Turn { plan: Some(string_from("plan!")), n: 7 }; }
+  return Turn { plan: None, n: 3 };
+}
+
+fn plan_len(x: i64) -> i64 ! alloc {
+  let t: Turn = read_turn(x);
+  match t.plan {
+    Some(s) => { return len(s); }
+    None => { return t.n; }
+  }
+}
+
+fn plan_of(x: i64) -> String ! alloc {
+  let t: Turn = read_turn(x);
+  match t.plan {
+    Some(s) => { return move s; }
+    None => { return string_new(); }
+  }
+}
+
+fn moved_len(x: i64) -> i64 ! alloc {
+  let s: String = plan_of(x);
+  return len(s);
+}

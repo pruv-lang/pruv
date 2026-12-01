@@ -1,0 +1,4 @@
+// spec: R-6e-31a reject
+// SD-LANG-8: an owned-payload option inside a tuple parameter of a root host entry has no host form
+pub fn f(p: (i64, Option<[i64]>)) -> i64 { return p.0; }
+pub fn main() -> () { }

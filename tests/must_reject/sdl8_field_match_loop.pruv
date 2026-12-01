@@ -1,0 +1,9 @@
+// SD-LANG-8 (R-6e-31e): a field moved out in a loop body is gone on the next iteration
+struct Turn { plan: Option<String>, n: i64 }
+fn read_turn(x: i64) -> Turn ! alloc { if x > 0 { return Turn { plan: Some(string_from("plan")), n: 7 }; } return Turn { plan: None, n: 0 }; }
+fn f(x: i64) -> i64 ! alloc {
+  let t: Turn = read_turn(x);
+  let mut k: i64 = 0;
+  while k < 2 decreases 2 - k { match t.plan { Some(s) => { } None => { } } k = k + 1; }
+  return k;
+}

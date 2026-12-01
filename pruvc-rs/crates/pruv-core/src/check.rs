@@ -3644,6 +3644,18 @@ impl Checker {
             })
     }
 
+    /// R-6e-31a (SD-LANG-8): `ty` is, or holds as a type argument, tuple component or declaration field, an
+    /// Option / Result with an owned String, array or Vec payload.
+    fn holds_owned_option(&self, ty: &GType, seen: &mut HashSet<String>) -> bool {
+        ty.has_owned_value()
+            || ty.args.iter().any(|a| self.holds_owned_option(a, seen))
+            || crate::gtype::tuple_components(&ty.name)
+                .is_some_and(|cs| cs.iter().any(|c| self.holds_owned_option(&GType::from_key(c), seen)))
+            || ty.is_user_type() && seen.insert(ty.name.clone())
+                && self.decls.get(&ty.name).is_some_and(|d| decl_fields(d).iter()
+                    .any(|(_, fd)| self.holds_owned_option(&GType::from_key(&fd.ty), seen)))
+    }
+
     /// Host entries allow plain signatures, scalar vectors and eligible record and enum results.
     fn check_entries(&self, prog: &Program) -> Res<()> {
         fn new_collection(ty: &GType) -> bool {
@@ -3707,6 +3719,20 @@ impl Checker {
                 .find(|p| p.mode_pos.is_some() && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_))))
             {
                 return Err(terr(f.line, f.col, "entry_signature", format!("host entry {} must take inout state {} first", f.name, p.name), ""));
+            }
+            // R-6e-31a (SD-LANG-8): an owned-payload option (R-6e-29 / R-6e-31) has no host form, also when it is
+            // a tuple component or a (nested) struct / enum field of a parameter or of the result.
+            let state_first = |j: usize, p: &crate::ast::Param| j == 0 && self.explicit && p.mode_pos.is_some()
+                && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)));
+            let mut seen = HashSet::new();
+            let owned_option = f.params.iter().enumerate().filter(|(j, p)| !state_first(*j, p))
+                .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
+                .chain(std::iter::once(("the result".to_string(), f.ret.as_str())))
+                .find(|(_, key)| self.holds_owned_option(&GType::from_key(key), &mut seen));
+            if let Some((what, key)) = owned_option {
+                return Err(terr(f.line, f.col, "entry_signature",
+                    format!("host entry {} cannot have the type {} in {}: it holds an Option with an owned String, array or Vec payload", f.name, tn(&GType::from_key(key)), what),
+                    "keep it Pruv-callable (child `pub` or private) and expose a scalar/value wrapper at the root"));
             }
             let ret = GType::from_key(&f.ret);
             if f.ret != "string" && !host_vector(&f.ret) && !self.is_result_record(&ret) && !self.is_result_enum(&ret) && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
@@ -4646,7 +4672,8 @@ impl Checker {
         }
         let typed = matches!(ty.to_key().as_str(), "string" | "vec<i64>" | "vec<bool>")
             || (ty.args.is_empty() && crate::typeinfo::is_array_name(&ty.name))
-            || crate::gtype::is_tuple_name(&ty.name); // P6: a tuple component moves like a buffer field
+            || crate::gtype::is_tuple_name(&ty.name) // P6: a tuple component moves like a buffer field
+            || ty.has_owned_value(); // R-6e-31e (SD-LANG-8): an owned-payload option field moves like a String field
         Ok(typed.then_some((m.line, m.col)))
     }
 
@@ -4673,7 +4700,8 @@ impl Checker {
         }
         let typed = matches!(ty.to_key().as_str(), "string" | "vec<i64>" | "vec<bool>")
             || (ty.args.is_empty() && crate::typeinfo::is_array_name(&ty.name))
-            || crate::gtype::is_tuple_name(&ty.name); // P6: a tuple component moves like a buffer field
+            || crate::gtype::is_tuple_name(&ty.name) // P6: a tuple component moves like a buffer field
+            || ty.has_owned_value(); // R-6e-31e (SD-LANG-8): an owned-payload option field moves like a String field
         let restored = matches!(next, Some(Stmt::FieldAssign(r)) if r.name == m.name && r.fields == m.fields);
         if typed
             && !restored

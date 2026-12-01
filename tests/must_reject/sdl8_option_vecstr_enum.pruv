@@ -1,0 +1,2 @@
+// SD-LANG-8 (R-6e-31f): an Option<Vec<String>> is not an enum payload
+enum E { A(v: Option<Vec<String>>), B }

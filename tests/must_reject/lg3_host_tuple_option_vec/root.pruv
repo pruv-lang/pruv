@@ -1,2 +1,2 @@
-// R-6e-31 admits Option<Vec<i64>> in a tuple like Option<String>; a Vec<String> payload stays foreign_owned_type
+// R-6e-31f admits Option<Vec<String>> in a tuple; a root host entry still cannot take it (R-6e-31a entry walk)
 pub fn host(p: (Option<Vec<String>>, i64)) -> i64 { return p.1; }

@@ -1,0 +1,5 @@
+// spec: R-6e-31f reject
+// SD-LANG-8 (R-6e-31f): the payload length of an Option<[f64]> is not known without a contract
+fn first(take o: Option<[f64]>) -> f64 requires is_some(o) {
+  match o { Some(t) => { return t[0]; } None => { return 0.0; } }
+}

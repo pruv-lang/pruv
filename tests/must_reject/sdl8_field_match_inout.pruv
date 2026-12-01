@@ -1,0 +1,6 @@
+// SD-LANG-8 (R-6e-31e): an inout record cannot give its field away
+struct Turn { plan: Option<String>, n: i64 }
+fn read_turn(x: i64) -> Turn ! alloc { if x > 0 { return Turn { plan: Some(string_from("plan")), n: 7 }; } return Turn { plan: None, n: 0 }; }
+fn f(inout t: Turn) -> i64 {
+  match t.plan { Some(s) => { return len(s); } None => { return 0; } }
+}

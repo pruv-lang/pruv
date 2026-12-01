@@ -1,0 +1,5 @@
+// SD-LANG-8 (R-6e-31f): the Option<Vec<String>> is consumed by the match
+fn count(take o: Option<Vec<String>>) -> i64 {
+  match o { Some(v) => { } None => { } }
+  match o { Some(v) => { return 1; } None => { return 0; } }
+}

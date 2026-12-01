@@ -1386,7 +1386,16 @@ impl<'a> Ownership<'a> {
             Stmt::Match(m) => {
                 let scrutinee_ty = crate::llvmgen::expr_ty(&m.scrutinee).as_deref().map(GType::from_key);
                 let owned_result = scrutinee_ty.as_ref().is_some_and(GType::owns_string);
-                if owned_result {
+                let owned_field = field_root(&m.scrutinee).filter(|(v, _)| owned_result
+                    && matches!(st.get(&v.name), Some(V::Live))
+                    && !self.bor.contains(&v.name) && !self.arm_bor.contains(&v.name));
+                if let Some((v, fields)) = owned_field {
+                    // R-6e-31e (SD-LANG-8): Rust `match t.plan { Some(s) => .. }` on an owned local or take record
+                    // moves the field out (a partial move, R-6g8-5); the record's other fields stay usable
+                    self.partial = true;
+                    self.use_path(&v.name, &fields, m.scrutinee.line(), m.scrutinee.col(), &st, false)?;
+                    st.set(&format!("{}.{}", v.name, fields.join(".")), V::Dead);
+                } else if owned_result {
                     self.consume_payload(&m.scrutinee, &mut st)?;
                 } else {
                     self.expr(&m.scrutinee, &mut st)?;

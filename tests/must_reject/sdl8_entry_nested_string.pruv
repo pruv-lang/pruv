@@ -1,0 +1,4 @@
+// SD-LANG-8 (R-6e-31a): a root host entry whose struct parameter holds, two levels down, an Option<String> field
+pub struct In { o: Option<String>, k: i64 }
+pub struct Out { n: i64, inner: In }
+pub fn f(s: Out) -> i64 { return s.n; }

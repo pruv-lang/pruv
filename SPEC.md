@@ -1439,7 +1439,8 @@ fn tree_count(t: Tree) -> i64
   (`type/foreign_borrow`). A contract over such an option is R-6e-31a. Every other position stays rejected: `Option<Option<[i64]>>`, `Result<[i64], E>`, `Result<Option<[i64]>, E>`
   and a generic declaration argument are `type/type_argument` (`W<Option<Vec<i64>>>` is `type/foreign_owned_type`); a field of a generic declaration is `type/field_type`; an enum payload and a collection element are
   `type/foreign_owned_type`. `Option<[u16]>` is R-6e-31d, and an
-  `Option` of a struct that holds an array, `Vec` or `String` (`Option<Plan>`) is still `type/type_argument` (SD-LANG-8).
+  `Option` of a struct that holds an array, `Vec` or `String` (`Option<Plan>`) is still `type/type_argument` (SD-LANG-9).
+  `[f64]`, `Vec<f64>` and `Vec<String>` payloads are R-6e-31f.
   Rust prints `Option<Vec<i64>>` for both payloads (a Pruv `[i64]` is a Rust `Vec<i64>`). Proof story: the verifier
   models the payload as the same buffer value (length and element array) as an array or `Vec` local, so `len(t)` and
   `t[i]` of the `Some(t)` binder carry the facts of the value that was moved in; the ownership pass rules out a use after
@@ -1457,13 +1458,18 @@ fn tree_count(t: Tree) -> i64
   (`o.as_deref()`) for an array payload and `Option<&Vec<T>>` (`o.as_ref()`) for a `Vec` payload, and `some_val` of
   `None` stops with "some_val of None", so the contract never moves or copies the buffer. A root host entry cannot take
   or return such an option as a parameter or result type (`type/entry_signature`, as `Option<Vec<i64>>` already was;
-  an option nested in a tuple or struct parameter is not checked yet, SD-LANG-8). A constructor in a contract
+  since SD-LANG-8 the walk descends into type arguments, tuple components and struct fields, so a parameter
+  `(i64, Option<[i64]>)` or a struct holding an R-6e-29 / R-6e-31 option field is `type/entry_signature` too; an
+  explicit first `inout` state struct is exempt as before). A constructor in a contract
   (`Some::<[T]>(a)`, `None::<[T]>`) builds the same borrowed mirror. Proof story: the same buffer
   value as R-6e-31 (length and elements of the moved-in payload); a caller must prove the precondition
   (`verify/call_requires`). LLVM: `codegen/unsupported_type` (llvm_pending, like R-6e-31).
   Tests: [accept](tests/spec/r6e_31a_contract_ok.pruv), [runtime](tests/runtime/r6e_31a_contract.pruv),
   [constructors](tests/runtime/r6e_31a_ctor.pruv), [None stop](tests/runtime/r6e_31a_none.pruv),
+  [nested non-entry parameter](tests/spec/r6e_31a_entry_inner_ok.pruv),
   rejected: [root entry](tests/spec/r6e_31_entry_option.pruv), [root result](tests/spec/r6e_31a_root_result.pruv),
+  [tuple parameter](tests/spec/r6e_31a_entry_nested.pruv), [struct parameter](tests/must_reject/sdl8_entry_struct_option.pruv),
+  [nested struct with Option<String>](tests/must_reject/sdl8_entry_nested_string.pruv),
   [unproved payload length](tests/must_reject/sdl7_option_buffer_requires.pruv).
 - R-6e-31b **Moving the Some binder of an owned buffer (SD-LANG-7).** The `match` of R-6e-31 consumes the option, so the
   `Some(t)` binder owns the payload for both payload kinds: an array binder moves on with `move t` like a `Vec` binder
@@ -1490,6 +1496,28 @@ fn tree_count(t: Tree) -> i64
   [index past the payload length](tests/must_reject/sdl7_option_u16_oob.pruv), [Vec element](tests/spec/r6e_31d_vec_elem.pruv),
   [user generic](tests/spec/r6e_31d_generic.pruv), [nested option](tests/spec/r6e_31d_nested.pruv),
   [collection element](tests/spec/r6e_31d_collection.pruv), [trusted parameter](tests/spec/r6p_6_host_reject_foreign_u16.pruv).
+- R-6e-31e **Moving an owned option field out of an owned record (SD-LANG-8, 2026-12-01).** `match t.plan { .. }`
+  and `let p: Option<String> = move t.plan;` on an R-6e-29 / R-6e-31 option field of a record held by value (a local or a
+  `take` parameter) move the field out as a partial move (R-6g8-5): the record's other fields stay readable, a second
+  use of the field, a use of the whole record (pass, return, copy) and a move inside a loop are `type/foreign_move` /
+  `type/foreign_loop_move`; on a read or `inout` parameter the field is borrowed and stays `type/foreign_borrow`
+  ("borrowed alias"). Rust `match t.plan { Some(s) => .. }` (a Rust partial move, no clone).
+  Proof story: the field's value is the same option value the verifier already tracks for the record field; the
+  ownership pass marks the path `t.plan` dead, as for a moved `String` field. LLVM: as R-6e-29 (llvm_pending).
+  Tests: [accept](tests/spec/r6e_31e_field_match.pruv), [runtime](tests/runtime/r6e_31e_field_match.pruv), rejected:
+  [field reuse](tests/spec/r6e_31e_field_reuse.pruv), [whole record after the move](tests/must_reject/sdl8_field_match_whole.pruv),
+  [read parameter](tests/must_reject/sdl8_field_match_read_param.pruv), [inout parameter](tests/must_reject/sdl8_field_match_inout.pruv),
+  [move in a loop](tests/must_reject/sdl8_field_match_loop.pruv).
+- R-6e-31f **`Option<[f64]>`, `Option<Vec<f64>>`, `Option<Vec<String>>` (SD-LANG-8, 2026-12-01).** These payloads are R-6e-31
+  owned buffers with every R-6e-31 / 31a / 31b / 31c rule and the same rejected positions (nested option, enum payload,
+  collection element, generic argument). Elements of a `Vec<String>` payload cannot be read (the existing
+  `type/foreign_owned_type` rule for `Vec<String>`); `len` can. Rust `Option<Vec<f64>>` / `Option<Vec<String>>`, contract
+  mirrors `o.as_deref()` / `o.as_ref()`. Proof story: the payload is the R-6e-31 buffer value; `[f64]` / `Vec<f64>`
+  elements are the existing f64 element values (P18a), so `some_val(o)[i]` needs the same proved index bound.
+  LLVM: `codegen/unsupported_type` (f64 and owned payloads are Rust-only, llvm_pending).
+  Tests: [accept](tests/spec/r6e_31f_more_elems.pruv), [runtime](tests/runtime/r6e_31f_more_elems.pruv), rejected: [index past the payload length](tests/spec/r6e_31f_f64_oob.pruv),
+  [use after move](tests/must_reject/sdl8_option_vecstr_reuse.pruv), [nested option](tests/must_reject/sdl8_option_vecf64_nested.pruv),
+  [Vec element](tests/must_reject/sdl8_option_f64_elem.pruv), [enum payload](tests/must_reject/sdl8_option_vecstr_enum.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte

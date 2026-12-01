@@ -1,0 +1,22 @@
+// spec: R-6e-31e accept
+// SD-LANG-8: match of an owned-payload option field of an owned local / take record moves the field out
+struct Turn { plan: Option<String>, n: i64 }
+fn read_turn(x: i64) -> Turn ! alloc { if x > 0 { return Turn { plan: Some(string_from("plan")), n: 7 }; } return Turn { plan: None, n: 0 }; }
+fn plan_of(x: i64) -> String ! alloc {
+  let t: Turn = read_turn(x);
+  match t.plan {
+    Some(s) => { return move s; }
+    None => { return string_new(); }
+  }
+}
+fn rest(take t: Turn) -> i64 {
+  let n: i64 = t.n;
+  match t.plan { Some(s) => { return len(s); } None => { return n; } }
+}
+fn moved(x: i64) -> i64 ! alloc {
+  let t: Turn = read_turn(x);
+  let p: Option<String> = move t.plan;
+  let n: i64 = t.n;
+  match p { Some(s) => { return len(s); } None => { return n; } }
+}
+pub fn main() -> () { }

@@ -1,0 +1,9 @@
+// SD-LANG-8 (R-6e-31e): after the field is moved out the record cannot be used whole
+struct Turn { plan: Option<String>, n: i64 }
+fn read_turn(x: i64) -> Turn ! alloc { if x > 0 { return Turn { plan: Some(string_from("plan")), n: 7 }; } return Turn { plan: None, n: 0 }; }
+fn keep(take t: Turn) -> i64 { return t.n; }
+fn f(x: i64) -> i64 ! alloc {
+  let t: Turn = read_turn(x);
+  match t.plan { Some(s) => { let k: i64 = len(s); } None => { } }
+  return keep(move t);
+}
