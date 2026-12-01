@@ -18,7 +18,6 @@ const DROP_HEAD: usize = 8192;
 const RING: usize = 200;
 const CAP: usize = 32768;
 const KEEP_BYTES: usize = 2097152;
-const TOOLS_MAX: i64 = 1_000_000_000_000_000;
 
 // ---------------------------------------------------------------- text helpers (text.pruv)
 fn space_len(s: &[u8], i: usize) -> usize {
@@ -809,7 +808,8 @@ impl Collector {
     fn tool(&mut self, n: i64) {
         if self.current {
             let s = &mut self.slots[self.newest];
-            s.tools = (s.tools + n).min(TOOLS_MAX);
+            // tail.ts `tools += count`: a window of at most 4194304 lines keeps the sum far below 1e15
+            s.tools += n;
         }
     }
 

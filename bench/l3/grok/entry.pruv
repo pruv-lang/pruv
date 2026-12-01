@@ -3,7 +3,8 @@
 // hand order (filters first, the stamp only for an accepted entry, one begin / answer call).
 //  1. feed requires collector.begun < 100000000 (a window has at most 4194304 lines) and ensures collector.begun <= 100000000, so the owner can
 //     chain calls without carrying the 1e12 bound of turns::begin.
-//  2. the assistant arm adds the tool calls with one turns::tool(n) for any Some(n) (hand `tool(n)`; saturates at 1e15);
+//  2. the assistant arm adds the tool calls with one turns::tool(n) for any Some(n) (hand `tool(n)`, tail.ts `tools += count`; the line
+//     bound keeps the sum below 1e15);
 //     line::entry ensures the count is non-negative (row 4.4d-T0).
 
 // lit occurs in s at byte position at (hand `s[at..].starts_with(lit)`).
