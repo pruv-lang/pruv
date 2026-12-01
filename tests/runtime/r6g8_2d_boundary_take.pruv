@@ -1,0 +1,4 @@
+// R-6g8-2d (SD-LANG-16 confirm audit): `is_char_boundary` of a `take` String in a requires; under --no-verify the
+// runtime check reads the String as `&str` (it was passed by value and did not compile)
+fn f(take s: String, m: i64) -> i64 requires 0 <= m && m <= len(s) && is_char_boundary(s, m) { return m; }
+pub fn run(k: i64) -> i64 ! alloc requires 0 <= k && k <= 1 { let s: String = string_from("ab"); return f(move s, k); }

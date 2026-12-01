@@ -6394,6 +6394,18 @@ impl<'a> FnVerifier<'a> {
                 }
                 Ok(Val::Arr(sv.like(sv.a.clone(), sv.n.clone(), n)))
             }
+            "string_truncate" => {
+                // SD-LANG-16 (R-6g8-2d, gap 59): the prefix of s up to a char boundary m
+                let sv = argv(0)?.try_arr()?.clone();
+                let m = argv(1)?.try_ast()?.clone();
+                if code {
+                    let range = z.and(&[m.ge_i(0), m.le(&sv.n)]);
+                    self.prove_core(&st, g, &range, pos(e), "call_requires", &what, None);
+                    let at = self.str_boundary(&sv, &m);
+                    self.prove_core(&st, g, &at, pos(e), "call_requires", &what, None);
+                }
+                Ok(Val::Arr(sv.like(sv.a.clone(), m, n)))
+            }
             "string_push_char" | "string_prepend_char" => {
                 // LB9 (R-6g8-2): append the UTF-8 encoding of one Unicode scalar value
                 let sv = argv(0)?.try_arr()?.clone();

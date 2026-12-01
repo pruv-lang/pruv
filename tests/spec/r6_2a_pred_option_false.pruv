@@ -1,0 +1,19 @@
+// spec: R-6-2a reject
+// the expanded pred is checked at every call like the written requires: nothing about ok(c) is assumed
+struct D { n: i64, created: Option<String> }
+struct C { drafts: VecDeque<D> }
+pred fn ok(c: C) -> bool {
+  return forall i in 0..len(c.drafts): (is_some(c.drafts[i].created) ==> len(some_val(c.drafts[i].created)) == 24);
+}
+fn add(inout c: C, s: str) -> () ! alloc
+  requires len(c.drafts) < 100 && ok(c)
+  ensures ok(c)
+{
+  if len(s) != 24 { return; }
+  c.drafts = vec_push::<D>(move c.drafts, D { n: 0, created: Some::<String>(string_from(s)) });
+}
+fn caller(inout c: C) -> () ! alloc
+  requires len(c.drafts) < 100
+{
+  add(inout c, "2026-01-01T00:00:00.000Z");
+}

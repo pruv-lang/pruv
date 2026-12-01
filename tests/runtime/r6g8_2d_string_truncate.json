@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "alloc_balance": true, "flags_matrix": [[]], "exit": 0, "stdout_lines": ["130", "234", "-2", "434", "534"], "gen_contains": ["t.prompt.truncate((end) as usize);", "u.truncate((end) as usize);"]}

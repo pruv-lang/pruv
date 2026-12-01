@@ -1,0 +1,9 @@
+// SD-LANG-16 end audit (R-6g9-21): a ref struct local reads its place, so borrowing a moved record is a use after move
+struct D { p: [u8], n: i64 }
+fn eat(take d: D) -> i64 requires 0 <= d.n && d.n < 10 { return d.n; }
+fn f(take d0: D) -> i64 requires 0 <= d0.n && d0.n < 10 {
+  let r: i64 = eat(move d0);
+  let x: ref D = d0;
+  return x.n;
+}
+fn main() -> i64 ! alloc { return 0; }

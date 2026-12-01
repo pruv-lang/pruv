@@ -1,0 +1,21 @@
+// R-6g9-21 (SD-LANG-16 end audit): a `ref S` local of a value parameter, a take parameter and a value local borrows
+// it (`&c`), and a `ref S` local ends with its block (a later match or for binder of the same name is a plain value)
+struct V { s: i64, e: i64 }
+fn h(v: V) -> i64 requires 0 <= v.s && v.s <= 100 ensures result == v.s { return v.s; }
+fn f(c: V) -> i64 requires 0 <= c.s && c.s <= 100 ensures result == c.s { let x: ref V = c; return x.s; }
+fn g(take c: V) -> i64 requires 0 <= c.e && c.e <= 100 ensures result == c.e { let x: ref V = c; return x.e; }
+fn walk(o: Option<V>, k: i64) -> i64
+  requires 0 <= k && k <= 10 && (is_some(o) ==> (0 <= some_val(o).s && some_val(o).s <= 100))
+  ensures 0 <= result && result <= 300
+{
+  let c: V = V { s: k, e: 2 };
+  let mut t: i64 = 0;
+  if k > 0 { let x: ref V = c; t = x.s; }
+  match o { Some(x) => { t = t + h(x); } None => {} }
+  if k > 0 { let i: ref V = c; t = t + i.e; }
+  for i in 0..3 invariant 0 <= t && t <= 200 + i * 3 { t = t + i; }
+  return t;
+}
+pub fn run(k: i64) -> i64 requires 0 <= k && k <= 10 {
+  return f(V { s: k, e: 0 }) * 10000 + g(V { s: 0, e: k }) * 100 + walk(Some::<V>(V { s: 10, e: 0 }), k);
+}

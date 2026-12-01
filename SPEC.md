@@ -290,6 +290,10 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert`:
     [effects and statements](tests/spec/r6_2_pred_effect.pruv),
     [effect call](tests/spec/r6_2_pred_effect_call.pruv), [nested binder](tests/spec/r6_2_pred_nested_binder.pruv),
     [pub pred](tests/spec/r6_2_pred_pub.pruv).
+  - R-6-2a **Option observers in a pred** (SD-LANG-16, gap 56): a pred body (and any body expanded in a contract) may
+    call the contract-only `is_some(o)` and `some_val(o)` (section 6, with the same `is_some` need of `some_val`); the expansion means exactly what the same
+    expression written in the contract means, and `is_ok`/`ok_val`/`err_val` stay `type/pred_signature`. Tests:
+    [accept](tests/spec/r6_2a_pred_option.pruv), [unproved requires](tests/spec/r6_2a_pred_option_false.pruv).
   - R-6-3 **Quantifier triggers** (L3 R03D, G3): `forall i in lo..hi trigger t1, ..., tn: e` (and `exists`) names the
     terms that let the verifier use the quantified fact: the verifier instantiates it only for an `i` where all of
     `t1..tn` appear as terms (one multi-pattern). Each `t` is an array read `a[x]` that mentions `i`. Triggers never
@@ -2309,6 +2313,11 @@ borrowed value is live.
   when needed. Existing capacity sufficient for `n` is retained.
   Tests: [exact reserve before resize](tests/spec/r6g4_4_resize_exact.pruv),
   [length below the existing length](tests/spec/r6g4_4_resize_shrink.pruv).
+  - R-6g4-4a **Resize into reserved room** (SD-LANG-16, gap 60): when an earlier `arr_reserve(inout x, ..)` of the
+    same function reserved the place `x`, the Rust in-place resize is `x.resize(n, v)` with no second
+    `reserve_exact` (hand Rust reserves once, then writes). Only capacity can differ (`Vec::resize` grows by its own
+    rule if the reserve was smaller); length and elements are unchanged, and LLVM is unchanged.
+    Tests: [accept](tests/spec/r6g4_4a_resize_reserved.pruv), [below the length](tests/spec/r6g4_4a_resize_shrink.pruv).
 - R-6g4-5 **Lend literal UTF-8 bytes.** A string literal passed directly to a non-`inout`, non-`take`
   `[u8]` parameter of a Pruv function is a static read-only byte view and requires no `! alloc`.
   Its length and elements are the literal's UTF-8 bytes, including when proving a callee's
@@ -2339,6 +2348,13 @@ borrowed value is live.
   [loop framing](tests/spec/r6g4_6_append_loop_frame.pruv), [loop length bound](tests/spec/r6g4_6_append_loop_bound.pruv),
   [nested call](tests/spec/r6g4_6_append_statement.pruv), [reserved name](tests/spec/r6g4_6_append_reserved.pruv),
   [element type](tests/spec/r6g4_6_append_type.pruv).
+  - R-6g4-6a **A fixed array source** (SD-LANG-16, gap 61): the source of `arr_append` may be a fixed
+    `[T; N]` value whose element buffer `[T]` is a permitted source for the destination (so `[u8; N]` appends to
+    `[u8]` or, widened, to `[i64]`; `[i64; N]` appends to `[i64]`). The requires, result and framing are those of
+    R-6g4-6 with `len(src) == N`. Rust borrows the array in place (`let pruv_src = &sb;`, then
+    `extend_from_slice`); LLVM copies from the array's own storage. Other element pairs stay `type/type_mismatch`.
+    Tests: [accept](tests/spec/r6g4_6a_fixed_src.pruv), [count](tests/spec/r6g4_6a_fixed_count.pruv),
+    [element type](tests/spec/r6g4_6a_fixed_type.pruv), [runtime](tests/runtime/r6g4_6a_fixed_src.pruv).
 
 ## 6g5. Byte and field buffers (LB6)
 
@@ -2481,6 +2497,19 @@ borrowed value is live.
   [wrapper under `--no-verify`](tests/spec/r6g8_2c_field_noverify.pruv), [wrapper with a trusted function](tests/spec/r6g8_2c_field_trusted.pruv),
   [wrapper on a boxed field path](tests/spec/r6g8_2c_field_boxed.pruv) (cost mode needs `--no-verify`, so the `--no-verify` test covers it),
   [field `u8`](tests/spec/r6g8_2c_field_u8.pruv), [field `u8`, must_reject](tests/must_reject/sdl13_push_field_u8.pruv).
+- R-6g8-2d **Truncate a `String` (SD-LANG-16, gap 59).** `string_truncate(move s, m) -> String` keeps the first `m`
+  bytes of `s` (catalog, no effect). It requires `0 <= m && m <= len(s) && is_char_boundary(s, m)`
+  (`verify/call_requires`); the result has length `m` and the bytes `s[0..m]`. `is_char_boundary` also reads a `String`
+  (code and contracts). `x = string_truncate(move x, m)` and `P.f = string_truncate(move P.f, m)` in verified code are
+  hand `x.truncate(m as usize);` / `P.f.truncate(m as usize);` (the R-6g8-2c in-place rule: `--no-verify`,
+  `--foreign-checks all`, a trusted function, cost mode and a boxed field path keep the checking wrapper, which panics
+  like the requires). LLVM keeps the buffer and capacity and stores the new length after a boundary check. A missing
+  `move` is `type/foreign_move`. Tests: [accept](tests/spec/r6g8_2d_truncate.pruv),
+  [inside a char](tests/spec/r6g8_2d_truncate_boundary.pruv), [past the end](tests/spec/r6g8_2d_truncate_range.pruv),
+  [runtime](tests/runtime/r6g8_2d_string_truncate.pruv), [runtime `--no-verify`](tests/runtime/r6g8_2d_string_truncate_nv.pruv),
+  [missing move, must_reject](tests/must_reject/sdl16_truncate_no_move.pruv). `is_char_boundary(s, i)` of a `String` in
+  code reads `s.as_str()` in Rust ([runtime](tests/runtime/r6g8_2d_boundary_string.pruv)), and the runtime check of a
+  contract borrows it (`take s: String`, [runtime](tests/runtime/r6g8_2d_boundary_take.pruv)).
 - R-6g8-3 **Static text locals.** An immutable `let x: str = "lit";` whose every read is a borrow (a `str`
   parameter of a catalog or user call, `len(x)`, `x[i]`, or the source of `subview` / `substr`) and whose name is
   bound once in the function is emitted by the Rust backend as `let x: &'static str = "lit";`, as hand Rust
@@ -2971,6 +3000,29 @@ borrowed value is live.
   [owning use](tests/spec/r6g9_19_owning.pruv), [empty literal](tests/spec/r6g9_19_empty.pruv),
   [no `pub` items](tests/spec/r6g9_19_legacy.pruv), [direct call argument](tests/spec/r6g9_19_direct.pruv),
   [LLVM](tests/spec/r6g9_19_llvm.pruv), [host entry](tests/spec/r6g9_19_entry.pruv), [runtime, Rust](tests/runtime/lg1_2_g1_static.pruv).
+- R-6g9-21 **Read borrows of a record (SD-LANG-16, gaps 58/62).** `ref S` with `S` a non-generic user struct that
+  holds no borrowed field is a read borrow of a record. A parameter `c: ref S` of a non-generic function is a read
+  parameter (no `inout`, no `take`): the checker and the verifier see an `S` value, exactly as for `c: S`. Rust takes
+  `c: &S` for every such `S` (a plain struct too, where `c: S` stays a by-value copy); a call passes `&x` (a `ref S`
+  name passes on as is), a field read is `c.f` and a whole value use is `*c` (hand Rust). A local
+  `let d: ref S = P;` (immutable, in a non-generic function) borrows the place `P`: a local or parameter, a field
+  path of one, or `vec_get::<S>(v, i)` of a place `v` (the element in place, no copy and no `! alloc`, where
+  R-6e-31 asks a copy of an owned element); Rust binds `let d: &S = &P;`. The LB2 rules of R-6g9-1 hold: while `d`
+  is live, its source cannot be assigned, passed `inout`, moved or regrown (`type/borrow_conflict`); `move d` is
+  `type/foreign_move`; a `ref S` value of a call, `let mut d: ref S`, an `inout`/`take` or generic `ref S`
+  parameter, a `ref S` result or field are `type/borrow_signature`; `ref` of a scalar or a generic type is
+  `parse/syntax`. Returning `d` or passing it to an owning position copies the record (with `! alloc` when `S`
+  holds a buffer), as for a read parameter. LLVM: a `ref S` parameter passes the record like `c: S`, and a `ref S`
+  local reads the source's fields in place and is never released by its scope. Tests: [accept](tests/spec/r6g9_21_accept.pruv),
+  [vec_get local](tests/spec/r6g9_21_local.pruv), [LLVM](tests/spec/r6g9_21_llvm.pruv), [mutable local](tests/spec/r6g9_21_mut.pruv),
+  [inout parameter](tests/spec/r6g9_21_inout.pruv), [conflict](tests/spec/r6g9_21_conflict.pruv), [move](tests/spec/r6g9_21_move.pruv),
+  [call value](tests/spec/r6g9_21_value.pruv), [scalar](tests/spec/r6g9_21_scalar.pruv), [runtime](tests/runtime/r6g9_21_ref_struct.pruv).
+  End audit: any other source (a literal, a call, an operator) is `type/borrow_signature`; `d` of a field path keeps
+  the whole owner borrowed (assigning another path of the owner is still `type/borrow_conflict`); borrowing a moved
+  place is `type/foreign_move` (use after move); a `ref S` local of a by-value or `take` parameter or a value local
+  is `&c` in Rust, and the name is a plain value again after its block. Tests:
+  [value sources, runtime](tests/runtime/r6g9_21_ref_value.pruv), [field reborrow](tests/must_reject/sdl16_ref_local_reborrow_field.pruv),
+  [moved source](tests/must_reject/sdl16_ref_local_moved.pruv), [temporary source](tests/must_reject/sdl16_ref_local_temp.pruv).
 ## 6h. Files (G10)
 
 `fs` is the file-system effect, independent of `io` (stdout) and `alloc`. Direct and transitive calls

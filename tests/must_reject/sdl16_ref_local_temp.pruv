@@ -1,0 +1,3 @@
+// SD-LANG-16 end audit (R-6g9-21): a ref struct local borrows a name, a field path or a vec_get element, not a temporary
+struct V { s: i64, e: i64 }
+fn main() -> i64 { let d: ref V = V { s: 1, e: 2 }; return d.s; }

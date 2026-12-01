@@ -1,0 +1,88 @@
+// R-6g9-21: a read `ref S` parameter (Rust `&S`) and a `ref S` local bound to a record place (no copy, nothing freed)
+struct Val { s: i64, e: i64, kind: u8, plain: bool }
+struct Cap { a: Val, b: Val, ok: bool }
+struct D { prompt: [u8], reply: [u8], n: i64 }
+struct C { drafts: Vec<D> }
+
+fn width(v: Val) -> i64
+  requires 0 <= v.s && v.s <= 1000 && 0 <= v.e && v.e <= 1000
+  ensures -1000 <= result && result <= 1000
+{
+  return v.e - v.s;
+}
+
+fn span(c: ref Cap) -> i64
+  requires 0 <= c.a.s && c.a.s <= 1000 && 0 <= c.b.e && c.b.e <= 1000
+  ensures -1000 <= result && result <= 1000
+{
+  if c.ok { return c.b.e - c.a.s; }
+  return 0;
+}
+
+fn on_reply(c: ref Cap) -> i64
+  requires 0 <= c.a.s && c.a.s <= 1000 && 0 <= c.a.e && c.a.e <= 1000 && 0 <= c.b.e && c.b.e <= 1000
+  ensures -1001000 <= result && result <= 1001000
+{
+  let a: ref Val = c.a;
+  return span(c) * 1000 + width(a);
+}
+
+fn whole(c: ref Cap) -> Cap
+  ensures result == c
+{
+  return c;
+}
+
+fn total(c: ref C) -> i64
+  ensures 0 <= result && result <= 3000
+  requires len(c.drafts) <= 10
+{
+  let mut i: i64 = 0;
+  let mut t: i64 = 0;
+  while i < len(c.drafts)
+    invariant 0 <= i && i <= len(c.drafts) && 0 <= t && t <= 300 * i
+    decreases len(c.drafts) - i
+  {
+    let d: ref D = vec_get::<D>(c.drafts, i);
+    if len(d.prompt) <= 100 && len(d.reply) <= 100 && 0 <= d.n && d.n <= 100 { t = t + len(d.prompt) + len(d.reply) + d.n; }
+    i = i + 1;
+  }
+  return t;
+}
+
+fn first(c: ref C) -> D ! alloc
+  requires len(c.drafts) > 0
+{
+  let d: ref D = vec_get::<D>(c.drafts, 0);
+  return d;
+}
+
+fn same(c: ref Cap) -> Cap
+  ensures result == c
+{
+  let a: ref Cap = c;
+  return a;
+}
+
+fn run(k: i64) -> i64 ! alloc
+  requires 0 <= k && k <= 10
+{
+  let c: Cap = Cap { a: Val { s: k, e: k + 5, kind: 0, plain: true }, b: Val { s: 0, e: 20, kind: 1, plain: false }, ok: k % 2 == 0 };
+  let w: Cap = whole(c);
+  let mut v: Vec<D> = vec_new::<D>();
+  for i in 0..k invariant len(v) == i && forall j in 0..i: (len(v[j].prompt) <= 1 && len(v[j].reply) == 0 && 0 <= v[j].n && v[j].n <= 10) {
+    let e: str = copy("");
+    let f: str = copy("");
+    let mut p: [u8] = str_into_bytes(move e);
+    if i % 2 == 0 { arr_push(inout p, 7); }
+    v = vec_push::<D>(move v, D { prompt: move p, reply: str_into_bytes(move f), n: i });
+  }
+  let cc: C = C { drafts: move v };
+  let mut extra: i64 = 0;
+  if len(cc.drafts) > 0 {
+    let d: D = first(cc);
+    if len(d.prompt) <= 1 { extra = len(d.prompt) * 10000000; }
+  }
+  let s: Cap = same(w);
+  return on_reply(s) * 1000 + total(cc) + extra;
+}

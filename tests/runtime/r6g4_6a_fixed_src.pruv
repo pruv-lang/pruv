@@ -1,0 +1,31 @@
+// SD-LANG-16 (R-6g4-6a, gap 61): a fixed [T; N] is an arr_append source
+fn build(sb: [u8; 4], w: [i64; 3], k: i64) -> [i64] ! alloc
+  requires 0 <= k && k <= 2
+  ensures len(result) == 9 - k
+{
+  let mut tx: [u8] = alloc(0, 0);
+  arr_append(inout tx, sb, k, 4 - k);
+  let mut wide: [i64] = alloc(0, 0);
+  arr_append(inout wide, sb, 0, 2);
+  arr_append(inout wide, w, 0, 3);
+  let mut i: i64 = 0;
+  while i < len(tx) invariant 0 <= i && i <= len(tx) && len(tx) == 4 - k && len(wide) == 5 + i decreases len(tx) - i {
+    arr_push(inout wide, tx[i]);
+    i = i + 1;
+  }
+  return wide;
+}
+
+pub fn run(k: i64) -> i64 ! alloc {
+  if k < 0 || k > 2 { return 0 - 1; }
+  let sb: [u8; 4] = [7, 8, 9, 250];
+  let w: [i64; 3] = [1000, 2000, 3000];
+  let v: [i64] = build(sb, w, k);
+  let mut acc: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v) invariant 0 <= i && i <= len(v) && 0 <= acc && acc <= i * 10000 decreases len(v) - i {
+    if v[i] >= 0 && v[i] <= 3000 { acc = acc + v[i]; }
+    i = i + 1;
+  }
+  return acc * 10 + len(v);
+}

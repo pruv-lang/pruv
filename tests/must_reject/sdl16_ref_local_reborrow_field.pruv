@@ -1,0 +1,11 @@
+// SD-LANG-16 end audit (R-6g9-21): a field of a ref struct local lives in the place it borrows, so a ref of it keeps the owner borrowed
+struct V { s: i64, e: i64 }
+struct C { a: V, k: i64 }
+fn f() -> i64 {
+  let mut c: C = C { a: V { s: 1, e: 2 }, k: 0 };
+  let a: ref C = c;
+  let b: ref V = a.a;
+  c.a.s = 9;
+  return b.s;
+}
+fn main() -> i64 { return f(); }

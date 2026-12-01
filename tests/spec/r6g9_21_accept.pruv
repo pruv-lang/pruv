@@ -1,0 +1,18 @@
+// spec: R-6g9-21 accept
+// a read `ref S` parameter of a plain struct is `&S`; a field read stays `c.f`, a whole value use is `*c`
+struct Val { s: i64, e: i64 }
+struct Cap { a: Val, b: Val, ok: bool }
+fn width(v: Val) -> i64 requires 0 <= v.s && v.s <= 9 && 0 <= v.e && v.e <= 9 ensures -9 <= result && result <= 9 { return v.e - v.s; }
+fn span(c: ref Cap) -> i64 requires 0 <= c.a.s && c.a.s <= 9 && 0 <= c.b.e && c.b.e <= 9 ensures -9 <= result && result <= 9 { if c.ok { return c.b.e - c.a.s; } return 0; }
+fn on_reply(c: ref Cap) -> i64
+  requires 0 <= c.a.s && c.a.s <= 9 && 0 <= c.a.e && c.a.e <= 9 && 0 <= c.b.e && c.b.e <= 9
+{
+  let a: ref Val = c.a;
+  return span(c) + width(a);
+}
+fn whole(c: ref Cap) -> Cap ensures result == c { return c; }
+fn run() -> i64 {
+  let c: Cap = Cap { a: Val { s: 1, e: 2 }, b: Val { s: 3, e: 4 }, ok: true };
+  let w: Cap = whole(c);
+  return on_reply(w);
+}

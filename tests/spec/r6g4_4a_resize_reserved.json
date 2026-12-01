@@ -1,0 +1,12 @@
+{
+  "gen_contains": [
+    "p.reserve_exact((pruv_n) as usize) };",
+    "let pruv_v: i64 = 7i64; p.resize(pruv_n as usize, pruv_v); }"
+  ],
+  "run": {
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["3109"],
+    "alloc_balance": true
+  }
+}
