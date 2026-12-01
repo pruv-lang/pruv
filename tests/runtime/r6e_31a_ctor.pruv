@@ -1,0 +1,14 @@
+// SD-LANG-7 R-6e-31a: an owned-buffer option built by a typed constructor inside a contract borrows its payload
+fn vfirst(take v: Vec<i64>) -> i64 requires len(some_val(Some::<Vec<i64>>(v))) > 0 { return len(v); }
+fn afirst(take a: [i64]) -> i64 requires len(some_val(Some::<[i64]>(a))) > 1 && some_val(Some::<[i64]>(a))[1] == 4 {
+  return a[1];
+}
+pub fn run(x: i64) -> i64 ! alloc {
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, 1);
+  let n: i64 = vfirst(move v);
+  let a: [i64] = alloc(2, 4);
+  let k: i64 = afirst(move a);
+  if n < 0 || n > 100 || k < 0 || k > 100 { return 0; }
+  return n * 100 + k * 10 + 1;
+}

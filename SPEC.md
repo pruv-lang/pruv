@@ -1456,29 +1456,40 @@ fn tree_count(t: Tree) -> i64
   verifier leaves to the runtime) reads the payload through a shared borrow: the option mirrors to `Option<&[T]>`
   (`o.as_deref()`) for an array payload and `Option<&Vec<T>>` (`o.as_ref()`) for a `Vec` payload, and `some_val` of
   `None` stops with "some_val of None", so the contract never moves or copies the buffer. A root host entry cannot take
-  or return such an option (`type/entry_signature`, as `Option<Vec<i64>>` already was). Proof story: the same buffer
+  or return such an option as a parameter or result type (`type/entry_signature`, as `Option<Vec<i64>>` already was;
+  an option nested in a tuple or struct parameter is not checked yet, SD-LANG-8). A constructor in a contract
+  (`Some::<[T]>(a)`, `None::<[T]>`) builds the same borrowed mirror. Proof story: the same buffer
   value as R-6e-31 (length and elements of the moved-in payload); a caller must prove the precondition
   (`verify/call_requires`). LLVM: `codegen/unsupported_type` (llvm_pending, like R-6e-31).
-  Tests: [accept](tests/spec/r6e_31a_contract_ok.pruv), [runtime](tests/runtime/r6e_31a_contract.pruv), rejected: [root entry](tests/spec/r6e_31_entry_option.pruv),
+  Tests: [accept](tests/spec/r6e_31a_contract_ok.pruv), [runtime](tests/runtime/r6e_31a_contract.pruv),
+  [constructors](tests/runtime/r6e_31a_ctor.pruv), [None stop](tests/runtime/r6e_31a_none.pruv),
+  rejected: [root entry](tests/spec/r6e_31_entry_option.pruv), [root result](tests/spec/r6e_31a_root_result.pruv),
   [unproved payload length](tests/must_reject/sdl7_option_buffer_requires.pruv).
 - R-6e-31b **Moving the Some binder of an owned buffer (SD-LANG-7).** The `match` of R-6e-31 consumes the option, so the
   `Some(t)` binder owns the payload for both payload kinds: an array binder moves on with `move t` like a `Vec` binder
   (Rust `Some(t) => keep(t)`, no copy); it stays read-only (`t[0] = 5` is `type/immutable`), and a use after the move is
   `type/foreign_move`. Proof story: the moved value carries the payload's buffer facts. LLVM: as R-6e-31.
-  Tests: [accept](tests/spec/r6e_31b_binder_move.pruv), [runtime](tests/runtime/r6e_31a_contract.pruv), rejected: [use after move](tests/spec/r6e_31_binder_reuse.pruv).
+  The option must be a parameter or local: `match s.o` on an option field of a borrowed struct is `type/foreign_borrow`.
+  Tests: [accept](tests/spec/r6e_31b_binder_move.pruv), [runtime](tests/runtime/r6e_31a_contract.pruv), rejected: [use after move](tests/spec/r6e_31_binder_reuse.pruv),
+  [move in one branch](tests/spec/r6e_31b_branch_move.pruv), [binder write](tests/spec/r6e_31b_binder_write.pruv),
+  [field match](tests/spec/r6e_31b_field_match.pruv).
 - R-6e-31c **Copy effect of an owned payload field (SD-LANG-7).** A copy of a borrowing struct (one with `ref` fields)
   that also holds an R-6e-29 `Option<String>` or R-6e-31 `Option<[T]>` / `Option<Vec<T>>` field clones the payload
   buffer, so it needs `! alloc` like an owned `String` / array field (`effect/missing_effect` without it); before
   SD-LANG-7 only `Result<T, String>` fields counted.
   Tests: [accept](tests/spec/r6e_31_copy_alloc_ok.pruv), rejected: [array payload](tests/spec/r6e_31_copy_alloc.pruv),
-  [String payload](tests/spec/r6e_29_copy_alloc.pruv).
+  [String payload](tests/spec/r6e_29_copy_alloc.pruv), [Vec payload](tests/spec/r6e_31c_vec_copy.pruv).
 - R-6e-31d **`Option<[u16]>` (SD-LANG-7).** `[u16]` is accepted as the payload of `Option` (only there: `Result<[u16], E>`,
   `Vec<[u16]>` and generics stay `parse/small_int_unsupported`, and a trusted rust fn parameter is
-  `type/small_int_unsupported`), with every R-6e-31 / R-6e-31a / R-6e-31b rule; Rust prints `Option<Vec<u16>>`.
+  `type/small_int_unsupported`), with every R-6e-31 / R-6e-31a / R-6e-31b rule, including the positions R-6e-31 rejects
+  (`Option<Option<[u16]>>` is `type/type_argument`, `Vec<Option<[u16]>>` is `type/foreign_owned_type`); a turbofish
+  constructor `Some::<[u16]>` / `None::<[u16]>` is accepted too. Rust prints `Option<Vec<u16>>`.
   Proof story: the payload is the R-6e-31 buffer value whose elements carry the `[u16]` range `0..=65535`.
   LLVM: as R-6e-31 (llvm_pending). Tests: [accept](tests/spec/r6e_31d_u16.pruv),
   [runtime](tests/runtime/r6e_31d_u16.pruv), rejected: [Ok position](tests/spec/r6e_31d_u16_result.pruv),
-  [index past the payload length](tests/must_reject/sdl7_option_u16_oob.pruv).
+  [index past the payload length](tests/must_reject/sdl7_option_u16_oob.pruv), [Vec element](tests/spec/r6e_31d_vec_elem.pruv),
+  [user generic](tests/spec/r6e_31d_generic.pruv), [nested option](tests/spec/r6e_31d_nested.pruv),
+  [collection element](tests/spec/r6e_31d_collection.pruv), [trusted parameter](tests/spec/r6p_6_host_reject_foreign_u16.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -3779,11 +3790,14 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [decreases](tests/spec/r6q_6_decreases.pruv), [pair binder](tests/spec/r6q_6_pair.pruv).
 - R-6q-6a **Tuple field places (SD-LANG-7).** The place `P` of `P.chars()` (and of `P.iter()` / `P.iter_mut()`) may
   step through a tuple index like a named field (`p.0.chars()`, `w.q.1.chars()`); every R-6q-6 rule and fact holds, and
-  a component that is not text is `type/for_iterable`. Rust emits `for c in p.0.chars() {`. Proof story: the place is
+  for `chars()` a component that is not text is `type/for_iterable`; `iter_mut()` needs a mutable root (`inout p`, else
+  `type/immutable`), and a malformed index such as `p.00` is `parse/tuple_index`, also in a `zip` partner. Rust emits `for c in p.0.chars() {`. Proof story: the place is
   the same field path the R-6q-6 offset and its invariants range over. LLVM: as R-6q-6 (an owned tuple such as
   `(String, i64)` is `codegen/tuple_llvm_owned` first, so the runtime sample runs on Rust only).
   Tests: [accept](tests/spec/r6q_6a_tuple_chars.pruv), [runtime](tests/runtime/r6q_6a_tuple_chars.pruv),
-  rejected: [not text](tests/spec/r6q_6a_tuple_not_text.pruv), [count](tests/must_reject/sdl7_tuple_chars_count.pruv).
+  [iter / iter_mut](tests/spec/r6q_6a_tuple_iter.pruv),
+  rejected: [not text](tests/spec/r6q_6a_tuple_not_text.pruv), [count](tests/must_reject/sdl7_tuple_chars_count.pruv),
+  [read iter_mut](tests/spec/r6q_6a_tuple_iter_read.pruv), [zip index](tests/spec/r6q_6a_zip_index.pruv).
 
 ## 6r. Loop control (P5)
 ```

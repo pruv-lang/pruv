@@ -1,3 +1,4 @@
+// SD-LANG-7 R-6e-31d: an index past the [u16] payload length
 fn second(take o: Option<[u16]>) -> i64 requires is_some(o) && len(some_val(o)) == 1 {
   match o { Some(t) => { return t[1]; } None => { return 0; } }
 }

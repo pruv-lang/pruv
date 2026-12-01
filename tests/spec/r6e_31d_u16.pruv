@@ -3,3 +3,5 @@ struct Key { n: i64, k: Option<[u16]> }
 fn unit_sum(take o: Option<[u16]>) -> i64 requires is_some(o) && len(some_val(o)) == 2 ensures result >= 0 && result <= 131070 {
   match o { Some(t) => { return t[0] + t[1]; } None => { return 0; } }
 }
+fn make(take a: [u16]) -> Option<[u16]> { return Some::<[u16]>(move a); }
+fn none() -> Option<[u16]> { return None::<[u16]>; }

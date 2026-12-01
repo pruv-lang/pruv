@@ -1,0 +1,5 @@
+// spec: R-6q-6a reject
+// iter_mut on a tuple index place of a read parameter
+fn zero(p: ([i64], i64)) -> () {
+  for x in p.0.iter_mut() { *x = 0; }
+}

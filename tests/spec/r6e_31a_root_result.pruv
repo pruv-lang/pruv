@@ -1,0 +1,4 @@
+// spec: R-6e-31a reject
+// a root host entry cannot return an owned-buffer option
+pub fn f() -> Option<[i64]> { return None; }
+pub fn main() -> () { return; }

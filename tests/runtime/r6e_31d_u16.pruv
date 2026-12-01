@@ -1,3 +1,4 @@
+// SD-LANG-7 R-6e-31d: Option<[u16]> payload, field and contract
 struct Key { n: i64, k: Option<[u16]> }
 fn unit_sum(take o: Option<[u16]>) -> i64 requires is_some(o) && len(some_val(o)) == 2 ensures result >= 0 && result <= 131070 {
   match o { Some(t) => { return t[0] + t[1]; } None => { return 0; } }
