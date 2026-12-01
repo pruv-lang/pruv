@@ -3370,8 +3370,8 @@ runtime|runtime/p7_rt_fixed_place [default]	2 cases: exit 2	llvm=2a6d87e44d28	ru
 runtime|runtime/p7_rt_fixed_place_if [--no-verify]	2 cases: exit 2	llvm=ee9e94b49314	rust=c2fb8fb180dd
 runtime|runtime/p7_rt_fixed_place_if [default]	2 cases: exit 2	llvm=46951703729b	rust=94e312c95198
 runtime|runtime/p7_rt_fixed_proven [default]	2 cases: exit 2	llvm=2392122412a7	rust=c1a350b9e4cc
-runtime|runtime/p7_rt_fixed_r1 [--no-verify]	2 cases: exit 2	llvm=1ab79582f802	rust=1ab79582f802
-runtime|runtime/p7_rt_fixed_r1 [default]	2 cases: exit 2	llvm=1ab79582f802	rust=1ab79582f802
+runtime|runtime/p7_rt_fixed_r1 [--no-verify]	2 cases: exit 2	llvm=60cc218f9758	rust=49927eed7988
+runtime|runtime/p7_rt_fixed_r1 [default]	2 cases: exit 2	llvm=33e39afeab86	rust=6248df3fcfc2
 runtime|runtime/p7_rt_fixed_range [--no-verify]	2 cases: exit 2	llvm=d12433650e6a	rust=170d5bdc2498
 runtime|runtime/p7_rt_fixed_range [default]	2 cases: exit 2	llvm=1b4b8c097299	rust=8cdb16e4e91f
 runtime|runtime/p7_rt_fixed_slice_pattern [--no-verify]	2 cases: exit 2	llvm=a0cdf0a0f045	rust=33f6f90fa6ee

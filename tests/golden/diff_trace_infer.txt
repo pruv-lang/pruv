@@ -2505,7 +2505,7 @@ runtime|tests/runtime/p7_rt_fixed_param.pruv	1 case: obl=44 1	--infer=4ce4ce86c1
 runtime|tests/runtime/p7_rt_fixed_place.pruv	1 case: obl=14 1	--infer=40b791529121
 runtime|tests/runtime/p7_rt_fixed_place_if.pruv	1 case: obl=24 1	--infer=93d48111f615
 runtime|tests/runtime/p7_rt_fixed_proven.pruv	1 case: obl=17 1	--infer=917f2c1ced00
-runtime|tests/runtime/p7_rt_fixed_r1.pruv	1 case: obl=0 1	--infer=4b30ce99a502
+runtime|tests/runtime/p7_rt_fixed_r1.pruv	1 case: obl=30 1	--infer=d075d4ce8bea
 runtime|tests/runtime/p7_rt_fixed_range.pruv	1 case: obl=18 1	--infer=59cfafce3238
 runtime|tests/runtime/p7_rt_fixed_slice_pattern.pruv	1 case: obl=62 1	--infer=64c54be127a3
 runtime|tests/runtime/p8_rt_if_let.pruv	1 case: obl=51 1	--infer=ef05923a9246

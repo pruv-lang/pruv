@@ -4776,7 +4776,7 @@ mutate|tests/runtime/p7_rt_fixed_param.pruv	6 cases: error parse/syntax 6	0/chec
 mutate|tests/runtime/p7_rt_fixed_place.pruv	6 cases: error parse/syntax 3, ok 3	0/check=fe3298b9e5a4	1/check=b20fea86c78a	2/check=71af6927a823	3/check=4d80b4d55bc0	4/check=4d80b4d55bc0	5/check=4d80b4d55bc0
 mutate|tests/runtime/p7_rt_fixed_place_if.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/check=6c61817598a4	1/check=1a50807fa746	2/check=ca11205116c4	3/check=67c240b9c4b0	4/check=adbd24c6f28c	5/check=70a137187072
 mutate|tests/runtime/p7_rt_fixed_proven.pruv	6 cases: error parse/syntax 5, ok 1	0/check=54eb1336eb8c	1/check=4f226e8467fc	2/check=112ab8e7710d	3/check=e6867e3707d9	4/check=d1ea20ce4d52	5/check=1c57ee843284
-mutate|tests/runtime/p7_rt_fixed_r1.pruv	6 cases: error parse/syntax 4, error type/foreign_move 2	0/check=aaf1b587647f	1/check=3034e57bbe4c	2/check=aaf1b587647f	3/check=3a817cd32b33	4/check=36ec32bc1fe4	5/check=c17b6cad0206
+mutate|tests/runtime/p7_rt_fixed_r1.pruv	6 cases: error parse/syntax 4, ok 2	0/check=66cdc29ab8ee	1/check=3034e57bbe4c	2/check=9792495c728f	3/check=3a817cd32b33	4/check=36ec32bc1fe4	5/check=c17b6cad0206
 mutate|tests/runtime/p7_rt_fixed_range.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error parse/reserved_name	0/check=77f9a813ca1f	1/check=4ea41b643793	2/check=a163b6635759	3/check=c02c1e5206f8	4/check=1c7cb8741206	5/check=02e7fea9be45
 mutate|tests/runtime/p7_rt_fixed_slice_pattern.pruv	6 cases: error parse/syntax 2, ok 2, error parse/reserved_name 1, error type/mat	0/check=1c81ba7b7113	1/check=f72198c82dbd	2/check=e61cfbe7ebad	3/check=1e7a942696c4	4/check=2a0edf339fbb	5/check=004b9dd955e4
 mutate|tests/runtime/p8_rt_if_let.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/check=fe6e44e12ab8	1/check=ddc42ddbca67	2/check=bc059a8e3aa2	3/check=5775a6964a07	4/check=08e428ae2af4	5/check=308a8697a59a
@@ -5441,7 +5441,7 @@ runtime|tests/runtime/p7_rt_fixed_param.pruv	1 case: ok 1	check=fe5150e81c3a
 runtime|tests/runtime/p7_rt_fixed_place.pruv	1 case: ok 1	check=4d80b4d55bc0
 runtime|tests/runtime/p7_rt_fixed_place_if.pruv	1 case: ok 1	check=70a137187072
 runtime|tests/runtime/p7_rt_fixed_proven.pruv	1 case: ok 1	check=54eb1336eb8c
-runtime|tests/runtime/p7_rt_fixed_r1.pruv	1 case: error type/foreign_move 1	check=aaf1b587647f
+runtime|tests/runtime/p7_rt_fixed_r1.pruv	1 case: ok 1	check=9792495c728f
 runtime|tests/runtime/p7_rt_fixed_range.pruv	1 case: ok 1	check=66457b67cae8
 runtime|tests/runtime/p7_rt_fixed_slice_pattern.pruv	1 case: ok 1	check=f72198c82dbd
 runtime|tests/runtime/p8_rt_if_let.pruv	1 case: ok 1	check=cb2ab2cb084d
