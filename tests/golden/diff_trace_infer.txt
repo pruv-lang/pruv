@@ -2698,6 +2698,7 @@ runtime|tests/runtime/sdl12_opt_borrowed_payload.pruv	1 case: obl=60 1	--infer=8
 runtime|tests/runtime/sdl12_opt_borrowed_str_arg.pruv	1 case: obl=17 1	--infer=415844e85781
 runtime|tests/runtime/sdl12_opt_borrowed_str_use.pruv	1 case: obl=34 1	--infer=f02af67a93f0
 runtime|tests/runtime/sdl12_push_char.pruv	1 case: obl=86 1	--infer=b77f5f5744e2
+runtime|tests/runtime/sdl12_push_char_all.pruv	1 case: obl=86 1	--infer=9b3e157ab1c2
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	--infer=e9e8575ca6ba
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	--infer=7b0bc505ec99
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=64 1	--infer=8fb1138aa0e7

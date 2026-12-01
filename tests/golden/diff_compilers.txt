@@ -3697,6 +3697,7 @@ runtime|runtime/sdl12_opt_borrowed_str_use [default]	2 cases: exit 2	llvm=9a922a
 runtime|runtime/sdl12_push_char [--foreign-checks all]	2 cases: exit 2	llvm=3ccdf41ef443	rust=cd681dc09eb0
 runtime|runtime/sdl12_push_char [--no-verify]	2 cases: exit 2	llvm=9f8bb748fff4	rust=0c35b7d7f294
 runtime|runtime/sdl12_push_char [default]	2 cases: exit 2	llvm=52668f41c3ff	rust=06ace4af7128
+runtime|runtime/sdl12_push_char_all [--foreign-checks all]	2 cases: exit 2	llvm=86c746560434	rust=cd681dc09eb0
 runtime|runtime/sdl4_rt_copy_call [--no-verify]	2 cases: exit 2	llvm=8374b39f950f	rust=f3dd818def41
 runtime|runtime/sdl4_rt_copy_call [default]	2 cases: exit 2	llvm=57afb028a5bc	rust=c38665da374a
 runtime|runtime/sdl4_rt_copy_moved [--no-verify]	2 cases: exit 2	llvm=a42e4eb5f236	rust=1f371e885ff5
