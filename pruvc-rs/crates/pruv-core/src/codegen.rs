@@ -4905,6 +4905,10 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         self.moving.clear();
                         return Ok(());
                     }
+                    if self.push_char_in_place(ind, &x.name, call)? {
+                        self.moving.clear();
+                        return Ok(());
+                    }
                 }
                 let v = self.own_e(&x.value);
                 self.moving.clear();
@@ -5912,11 +5916,35 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 }
             } else if p.ty == GType::str() || ((x.name == "file_write_bytes" || x.name == "proc_write_bytes" || x.name == "net_write_bytes" || x.name == "ev_write" || x.name == "ev_proc_write" || x.name == "ev_proc_write_for") && p.ty == GType::new("array_u8", vec![])) {
                 args.push(self.arr_ref(xa)?);
+            } else if p.name == "c" && is_char_key(expr_ty(xa).as_deref()) {
+                args.push(format!("(({}) as i64)", self.e(xa)?)); // R-6g8-2b: a char code point for the i64 shim
             } else {
                 args.push(self.e(xa)?);
             }
         }
         Ok(format!("{}({})", name, args.join(", ")))
+    }
+
+    /// R-6g8-2b (r1): `x = string_push_char(move x, c)` with a `char` c is hand `x.push(c);`. The char is a
+    /// scalar value by type; verified code proved `len(x) + 4 <= 2^40`, other code checks it first.
+    fn push_char_in_place(&mut self, ind: usize, name: &str, call: &Call) -> R<bool> {
+        if call.name != "string_push_char" || self.fmap.contains_key(&call.name) || self.cost
+            || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields.is_empty())
+            || !call.args.get(1).is_some_and(|c| is_char_key(expr_ty(c).as_deref()))
+        {
+            return Ok(false);
+        }
+        let (_, src) = crate::foreign_shim::inst_types(call);
+        self.fg_mut()?.record_inline_catalog(&call.name, &src);
+        let c = self.e(&call.args[1])?;
+        if self.verified {
+            self.emit(ind, &format!("{name}.push({c});"));
+        } else {
+            self.emit(ind, &format!(
+                r#"{{ if ({name}.len() as u64) + 4 > (1u64 << 40) {{ pruv_g6_req("string_push_char", "len(s) + 4 <= 2^40"); }} {name}.push({c}); }}"#
+            ));
+        }
+        Ok(true)
     }
 
     /// private helper `NAME` of a `trusted rust fn`: selected requires, a cold drop guard around the Rust call, selected
@@ -9423,4 +9451,9 @@ fn place_key(e: &Expr) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// R-6g8-2b: a `char`-typed expression
+fn is_char_key(ty: Option<&str>) -> bool {
+    ty == Some("char")
 }

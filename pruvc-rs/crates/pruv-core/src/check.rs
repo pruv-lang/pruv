@@ -10438,6 +10438,15 @@ impl Checker {
                         }
                     } else if i == 0 && want_deque && n == "vec_push" {
                         self.expect(arg, &GType::new("vecdeque", want.args), scope, c, None)?;
+                    } else if i == 1 && matches!(n.as_str(), "string_push_char" | "string_prepend_char")
+                        && !matches!(arg, Expr::IntLit(l) if l.kind == crate::ast::LitKind::Int)
+                    {
+                        // R-6g8-2b (r1): a `char` value is taken as is (it is a scalar value by its type);
+                        // any other type must be the i64 code point
+                        let got = self.expr(arg, scope, c)?;
+                        if !got.int_width().is_some_and(|w| w.is_char()) {
+                            self.check_expected_type(arg, &want, None, got)?;
+                        }
                     } else if i == 0 && matches!(n.as_str(), "vec_push" | "vec_get") {
                         let got = self.expr(arg, scope, c)?;
                         if !(got.owner.is_none() && got.name == "vecdeque" && got.args == want.args) {

@@ -1947,6 +1947,8 @@ must_reject|tests/must_reject/sdl11_opt_value_match_twice.pruv	1 case: obl=0 1	-
 must_reject|tests/must_reject/sdl11_reveal_block_branch_leak.pruv	1 case: obl=4 1	--infer=a20b1dbad36d
 must_reject|tests/must_reject/sdl11_reveal_block_break_scope.pruv	1 case: obl=6 1	--infer=2fcacf3bf287
 must_reject|tests/must_reject/sdl11_reveal_block_jump_then_stmt.pruv	1 case: obl=0 1	--infer=049d6f9882a0
+must_reject|tests/must_reject/sdl12_push_char_text.pruv	1 case: obl=0 1	--infer=cf109c371c9e
+must_reject|tests/must_reject/sdl12_push_u8.pruv	1 case: obl=0 1	--infer=bc804ac24f76
 must_reject|tests/must_reject/sdl12_view_array_move.pruv	1 case: obl=0 1	--infer=923c9c0f6472
 must_reject|tests/must_reject/sdl12_view_array_write.pruv	1 case: obl=0 1	--infer=4413a7ba6b04
 must_reject|tests/must_reject/sdl12_view_vec_mutate.pruv	1 case: obl=0 1	--infer=900dbd28a6cc
@@ -2693,6 +2695,7 @@ runtime|tests/runtime/sdl11_opt_partial_moves.pruv	1 case: obl=18 1	--infer=dd8e
 runtime|tests/runtime/sdl11_reveal_block_tail.pruv	1 case: obl=52 1	--infer=9d1940e15594
 runtime|tests/runtime/sdl11_reveal_let_else.pruv	1 case: obl=7 1	--infer=74dca34037b6
 runtime|tests/runtime/sdl12_opt_borrowed_payload.pruv	1 case: obl=60 1	--infer=824908a1245e
+runtime|tests/runtime/sdl12_push_char.pruv	1 case: obl=86 1	--infer=b77f5f5744e2
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	--infer=e9e8575ca6ba
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	--infer=7b0bc505ec99
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=64 1	--infer=8fb1138aa0e7

@@ -2345,6 +2345,16 @@ borrowed value is live.
   failure, when checks are off); LLVM calls the same wrapper through the shim.
   Tests: [push](tests/spec/r6g8_2_push_char.pruv), [surrogate](tests/spec/r6g8_2_push_surrogate.pruv),
   [width](tests/spec/r6g8_2_push_width.pruv).
+- R-6g8-2b **A `char` pushed as is.** The scalar argument `c` of `string_push_char` and `string_prepend_char`
+  may also be a `char` value (a `chars()` binder, a `char` parameter or local, a char literal); its code point is
+  the `c` of R-6g8-2, so the scalar-value requires holds by the type and only `len(s) + 4 <= 2^40` is left to
+  prove. An integer literal or any other non-`char` type must still be `i64` (`type/type_mismatch`, for example
+  a `u8`), and `string_push_str` does not take a `char`. The statement `x = string_push_char(move x, c)` on a
+  local `x` with a `char` `c` is emitted by the Rust backend as hand `x.push(c);` (unverified code checks the
+  length bound first); other forms pass `(c as i64)` to the R-6g8-2 wrapper. LLVM widens the `char` code point
+  to `i64` and uses the same encoder. Tests: [runtime](tests/runtime/sdl12_push_char.pruv),
+  [accept](tests/spec/r6g8_2b_char_arg.pruv), [width](tests/spec/r6g8_2b_char_len.pruv),
+  [u8](tests/must_reject/sdl12_push_u8.pruv), [push_str](tests/must_reject/sdl12_push_char_text.pruv).
 - R-6g8-3 **Static text locals.** An immutable `let x: str = "lit";` whose every read is a borrow (a `str`
   parameter of a catalog or user call, `len(x)`, `x[i]`, or the source of `subview` / `substr`) and whose name is
   bound once in the function is emitted by the Rust backend as `let x: &'static str = "lit";`, as hand Rust

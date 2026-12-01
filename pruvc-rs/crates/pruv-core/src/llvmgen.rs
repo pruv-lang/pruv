@@ -7470,7 +7470,13 @@ impl<'a> FnGen<'a> {
         }
         let pending = self.temps.last().map_or(0, |temps| temps.len());
         if update { self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(x.clone()); }
-        let y = if capacity { x } else { self.ev(arg(&e.args, 1)?, false)? };
+        let mut y = if capacity { x } else { self.ev(arg(&e.args, 1)?, false)? };
+        if let Kind::Narrow(w) = y.k {
+            if w.is_char() {
+                // R-6g8-2b: a char argument is its code point (u32), widened to the i64 shim value
+                y = V::new(Kind::I64, self.op(format!("zext i32 {} to i64", y.a))?);
+            }
+        }
         let (data, len, cap) = (buf.data, buf.len, buf.cap);
         if n == "string_byte" {
             let ok = self.op(format!("icmp ult i64 {}, {len}", y.a))?;

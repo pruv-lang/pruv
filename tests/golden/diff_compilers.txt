@@ -2030,6 +2030,8 @@ must_reject|must_reject/sdl11_opt_value_match_twice.pruv	2 cases: exit 2	llvm=1e
 must_reject|must_reject/sdl11_reveal_block_branch_leak.pruv	2 cases: exit 2	llvm=96e4efd0ec00	rust=96e4efd0ec00
 must_reject|must_reject/sdl11_reveal_block_break_scope.pruv	2 cases: exit 2	llvm=31fc7b5cd43b	rust=31fc7b5cd43b
 must_reject|must_reject/sdl11_reveal_block_jump_then_stmt.pruv	2 cases: exit 2	llvm=fa56e86ca14e	rust=fa56e86ca14e
+must_reject|must_reject/sdl12_push_char_text.pruv	2 cases: exit 2	llvm=eb29041e1d47	rust=eb29041e1d47
+must_reject|must_reject/sdl12_push_u8.pruv	2 cases: exit 2	llvm=0eee0b282af2	rust=0eee0b282af2
 must_reject|must_reject/sdl12_view_array_move.pruv	2 cases: exit 2	llvm=96f3bf92fa72	rust=96f3bf92fa72
 must_reject|must_reject/sdl12_view_array_write.pruv	2 cases: exit 2	llvm=288c3e49d2c6	rust=288c3e49d2c6
 must_reject|must_reject/sdl12_view_vec_mutate.pruv	2 cases: exit 2	llvm=1f79a7b8a906	rust=1f79a7b8a906
@@ -3688,6 +3690,8 @@ runtime|runtime/sdl11_reveal_block_tail [default]	2 cases: exit 2	llvm=434f88fba
 runtime|runtime/sdl11_reveal_let_else [default]	2 cases: exit 2	llvm=e91b1ab22f8b	rust=8e6b1c408ac4
 runtime|runtime/sdl12_opt_borrowed_payload [--no-verify]	2 cases: exit 2	llvm=bf65e4863ac0	rust=91b397461932
 runtime|runtime/sdl12_opt_borrowed_payload [default]	2 cases: exit 2	llvm=c1ce36c6b18e	rust=e5f246717732
+runtime|runtime/sdl12_push_char [--no-verify]	2 cases: exit 2	llvm=9f8bb748fff4	rust=7e6d8ea2dfc4
+runtime|runtime/sdl12_push_char [default]	2 cases: exit 2	llvm=52668f41c3ff	rust=06ace4af7128
 runtime|runtime/sdl4_rt_copy_call [--no-verify]	2 cases: exit 2	llvm=8374b39f950f	rust=f3dd818def41
 runtime|runtime/sdl4_rt_copy_call [default]	2 cases: exit 2	llvm=57afb028a5bc	rust=c38665da374a
 runtime|runtime/sdl4_rt_copy_moved [--no-verify]	2 cases: exit 2	llvm=a42e4eb5f236	rust=1f371e885ff5

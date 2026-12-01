@@ -1948,6 +1948,8 @@ must_reject|tests/must_reject/sdl11_opt_value_match_twice.pruv	1 case: obl=0 1	d
 must_reject|tests/must_reject/sdl11_reveal_block_branch_leak.pruv	1 case: obl=4 1	default=1a8b62cdde52
 must_reject|tests/must_reject/sdl11_reveal_block_break_scope.pruv	1 case: obl=6 1	default=93083b42ea7d
 must_reject|tests/must_reject/sdl11_reveal_block_jump_then_stmt.pruv	1 case: obl=0 1	default=98600c405fc1
+must_reject|tests/must_reject/sdl12_push_char_text.pruv	1 case: obl=0 1	default=dd4eedb86406
+must_reject|tests/must_reject/sdl12_push_u8.pruv	1 case: obl=0 1	default=53a5ce5e3208
 must_reject|tests/must_reject/sdl12_view_array_move.pruv	1 case: obl=0 1	default=c657e3dd2bd0
 must_reject|tests/must_reject/sdl12_view_array_write.pruv	1 case: obl=0 1	default=11e024a8d9e9
 must_reject|tests/must_reject/sdl12_view_vec_mutate.pruv	1 case: obl=0 1	default=8792783970b2
@@ -2694,6 +2696,7 @@ runtime|tests/runtime/sdl11_opt_partial_moves.pruv	1 case: obl=18 1	default=e4da
 runtime|tests/runtime/sdl11_reveal_block_tail.pruv	1 case: obl=34 1	default=7797c6f6fd49
 runtime|tests/runtime/sdl11_reveal_let_else.pruv	1 case: obl=7 1	default=101a997a7fb5
 runtime|tests/runtime/sdl12_opt_borrowed_payload.pruv	1 case: obl=60 1	default=6d39eacf38cc
+runtime|tests/runtime/sdl12_push_char.pruv	1 case: obl=57 1	default=32adfd38c0e5
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	default=1a4fdef67b04
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	default=fba9b2f544eb
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=30 1	default=37f837918c58

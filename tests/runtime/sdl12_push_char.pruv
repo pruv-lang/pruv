@@ -1,0 +1,11 @@
+// R-6g8-2b (r1): a `char` goes to string_push_char / string_prepend_char as is; the self-update statement
+// `out = string_push_char(move out, c)` is hand `out.push(c);`
+pub fn copy_text(s: str) -> i64 ! alloc requires len(s) <= 1000 {
+  let mut out: String = string_new();
+  for c in s.chars() invariant len(out) <= 4 * index(c) { out = string_push_char(move out, c); }
+  out = string_push_char(move out, 'z');
+  out = string_prepend_char(move out, '<');
+  let mut n: i64 = 0;
+  for c in out.chars() invariant 0 <= n && n <= index(c) { if i64(c) >= 128 { n = n + 1; } }
+  return n * 1000 + len(out);
+}

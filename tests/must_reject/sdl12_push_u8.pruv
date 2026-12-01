@@ -1,0 +1,5 @@
+pub fn tag(b: u8) -> i64 ! alloc {
+  let mut out: String = string_new();
+  out = string_push_char(move out, b);
+  return len(out);
+}
