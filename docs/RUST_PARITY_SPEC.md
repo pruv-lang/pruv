@@ -1337,3 +1337,15 @@ writes `hi * 4294967296 + lo`. A `[u8; N]` result held as an owned `Vec<u8>` (`f
 | library builtin args in contracts | `map_updated::<i64, Option<bool>>(m, m0, 1, None)` is `type/type_mismatch` | the R-6e-30b expected-type rule for builtin arguments (today write `None::<bool>`) |
 | `f64` in a struct invariant on LLVM | accepted (invariants are proof-only, dropped before codegen) | nothing at runtime; reject it only if invariants ever get compiled |
 | SD-LANG-3 audit OPTIONAL | open | the `eq_type` message names the old rule; R-6e-30b tests use only `return`; runtime cases for a `bool` field diff, `-0.0`, `inf`; reject codes table gaps |
+
+### 19.8 SD-LANG-4 (2026-12-01)
+
+| item | row | rule | reject codes | proof story | LLVM |
+|---|---|---|---|---|---|
+| 2 gap 39 | R-6r-4 | a statement `loop invariant .. decreases m { }` (optionally `'name: loop`) is `while true` with the same invariant, measure and `break` rules; a bare `loop` that no `break` leaves (an unlabeled `break` at its own depth or a `break 'name` to its label) ends the block like a `return` | `parse/loop_unsupported` (no `decreases`; `loop` as an expression), `type/missing_return` (a `break` leaves and nothing returns after), `verify/decreases_decrease` | the `while true` proof: the measure decreases each iteration, so a loop that never leaves is proved to return | supported: the same blocks as `while true`; after a loop with no leaving `break` the exit block is `unreachable` |
+| 3 gap 36 | R-6p-20 | `&` `\|` `^` on two `u64`, `<<` / `>>` on a `u64` with an `i64` or `u64` count; `>>` is logical | `type/type_mismatch` (other right type), `type/small_int_op` (`u8` `u16` `u32` `usize`), `verify/shift_range`, `verify/overflow` (`<<` drops a set bit) | 64-bit vectors read back as an unsigned integer in `0..2^64`; `<<` proves `(x << k) >> k == x`; order facts for `&` `\|` `^` `>>` | supported: `and`/`or`/`xor`/`shl`/`lshr`, same `--no-verify` guards as Rust |
+| 3 gap 36 | R-6z1-12 | `f64_to_bits(x: f64) -> u64` is `f64::to_bits` | `type/type_mismatch` (non-`f64` argument) | `fp.to_ieee_bv` for a non-NaN; for a NaN an unknown `u64` whose pattern decodes to NaN, so no NaN payload is proved | `codegen/unsupported_type` like every `f64` (R-6z1-1) |
+| 5 `copy(fmt(x))` | R-6t-4e | `copy` of a call whose result is `[T; N]` is an owned `[T]`, as for a fixed local | `type/type_mismatch` (other element type) | the call result's facts (its `ensures`), `len == N` | supported: `pruv_copy` / `pruv_copy_v2` from the caller's result slot |
+
+Rust shape: `loop { .. }` (rustc treats a `loop` with no `break` as diverging, which matches the checker),
+`((b as u64) << 32) | (a as u64)`, `w >> 32`, `x.to_bits()`. Pruv still needs the measure: `loop decreases n - i { }`.

@@ -3432,10 +3432,10 @@ impl Parser<'_> {
             // P15: a pair binder labels only an iterator loop `for (a, b) in P.iter()..` (not a map iteration)
             let pair_iter = self.at("for", 0) && self.at("(", 1) && self.at(")", 5) && self.at("in", 6)
                 && self.iter_place_len_at(7).is_some();
-            if !(self.at("while", 0) || (self.at("for", 0) && !self.at("(", 1)) || pair_iter) {
+            if !(self.at("while", 0) || self.at("loop", 0) || (self.at("for", 0) && !self.at("(", 1)) || pair_iter) {
                 return Err(PruvError::new("parse", lab.line, lab.col, "loop_label_target",
-                    "a loop label must be followed by `while` or `for x in ...`",
-                    "`loop` and labeled blocks are not available; label a while or for loop"));
+                    "a loop label must be followed by `while`, `loop` or `for x in ...`",
+                    "labeled blocks are not available; label a while, loop or for loop"));
             }
             let mut st = self.stmt()?;
             let w = match &mut st {
@@ -3472,15 +3472,11 @@ impl Parser<'_> {
             let j = Jump { line: l, col: c, label };
             return Ok(if k.val == "break" { Stmt::Break(j) } else { Stmt::Continue(j) });
         }
-        if self.at("loop", 0) {
-            return Err(PruvError::new("parse", l, c, "loop_unsupported",
-                "`loop { }` is not available: every loop needs a measure",
-                "write `while cond decreases m { }` with a `break` inside"));
-        }
-        if self.at("while", 0) {
-            self.bump();
+        if self.at("while", 0) || self.at("loop", 0) {
+            // SD-LANG-4 (R-6r-4): `loop invariant .. decreases m { }` is `while true` with the bare mark
+            let bare = self.next().val == "loop";
             // P8b: `while let P = e` is the loop `while true` whose body is the head match (MatchForm::WhileLet)
-            let head = if self.at("let", 0) {
+            let head = if !bare && self.at("let", 0) {
                 self.bump();
                 let arms = self.let_arms()?;
                 self.expect("=")?;
@@ -3489,6 +3485,7 @@ impl Parser<'_> {
                 None
             };
             let cond = match head {
+                _ if bare => Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
                 Some(_) => Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
                 None => self.head_expr()?,
             };
@@ -3508,6 +3505,11 @@ impl Parser<'_> {
             let dec = match dec {
                 Some(d) => d,
                 None => {
+                    if bare {
+                        return Err(PruvError::new("parse", l, c, "loop_unsupported",
+                            "`loop { }` needs a `decreases <expr>` clause: every loop needs a measure",
+                            "write `loop invariant .. decreases m { }` with a `break` or `return` inside"));
+                    }
                     return Err(self.err(
                         "while loop needs a `decreases <expr>` clause",
                         "add `decreases n - i` before '{'",
@@ -3521,7 +3523,7 @@ impl Parser<'_> {
                 body = vec![Stmt::Match(Match { line: l, col: c, scrutinee, arms, form: MatchForm::WhileLet,
                     els: vec![Stmt::Break(Jump { line: l, col: c, label: None })] })];
             }
-            return Ok(Stmt::While(While { line: l, col: c, cond, invariants: invs, decreases: dec, body, for_head: None, label: None }));
+            return Ok(Stmt::While(While { line: l, col: c, cond, invariants: invs, decreases: dec, body, for_head: None, label: None, bare }));
         }
         if self.at("for", 0) && self.at("(", 1) {
             self.bump();
@@ -3875,7 +3877,7 @@ impl Parser<'_> {
         };
         lets.push(Stmt::While(While {
             line: l, col: c, cond, invariants, decreases, body,
-            for_head: Some(ForHead { var: var.val, counter, slice: !range, rev, kind: ForKind::Plain, mutable: false }), label: None,
+            for_head: Some(ForHead { var: var.val, counter, slice: !range, rev, kind: ForKind::Plain, mutable: false }), label: None, bare: false,
         }));
         Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
             then: lets, els: Vec::new() }))
@@ -4086,7 +4088,7 @@ impl Parser<'_> {
         let decreases = bin("-", var_(&end), k());
         lets.push(Stmt::While(While {
             line: l, col: c, cond, invariants, decreases, body,
-            for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind, mutable }), label: None,
+            for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind, mutable }), label: None, bare: false,
         }));
         Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
             then: lets, els: Vec::new() }))
@@ -4562,8 +4564,8 @@ impl Parser<'_> {
         if t.kind == Kind::Kw && t.val == "loop" {
             // P5: `loop` as an expression (`let x = loop { .. }`) gets the same code as the statement form.
             return Err(PruvError::new("parse", line, col, "loop_unsupported",
-                "`loop { }` is not available: every loop needs a measure",
-                "write `while cond decreases m { }` with a `break` inside"));
+                "`loop` is not available as an expression: every loop needs a measure",
+                "write a `loop decreases m { }` statement or a `while` with a result local"));
         }
         if t.kind == Kind::Kw && t.val == "if" && !self.at("let", 1) {
             return self.value_if();

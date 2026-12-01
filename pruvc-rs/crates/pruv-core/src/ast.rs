@@ -618,6 +618,9 @@ pub struct While {
     pub for_head: Option<ForHead>,
     /// P5: the Rust-style loop label `'name` (without the quote), on `'name: while` or `'name: for`.
     pub label: Option<String>,
+    /// SD-LANG-4 (R-6r-4): the parser read the bare `loop invariant .. decreases m { }`; cond is the literal `true`.
+    /// A bare loop with no `break` that leaves it ends the function like a `return` (check `ends_in_return`).
+    pub bare: bool,
 }
 impl While {
     /// P8b: the head match of a `while let` loop (see `MatchForm::WhileLet`).
@@ -644,6 +647,7 @@ impl While {
             body: vec![Stmt::Break(Jump { line, col, label: None })],
             for_head: None,
             label: None,
+            bare: false,
         });
         // after the lowered tuple-pattern lets, which the Rust backend folds back into the pattern
         let at = m.arms[0].pat_lets;

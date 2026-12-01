@@ -803,8 +803,25 @@ fn ends_in_return(stmts: &[Stmt]) -> bool {
         Some(Stmt::Return(_)) => true,
         Some(Stmt::If(i)) => ends_in_return(&i.then) && ends_in_return(&i.els),
         Some(Stmt::Match(m)) => m.arms.iter().all(|a| ends_in_return(&a.body)),
+        Some(Stmt::While(w)) => w.bare && !leaves_loop(&w.body, w.label.as_deref(), 0),
         Some(_) => false,
     }
+}
+
+/// SD-LANG-4 (R-6r-4): stmts (the body of a loop labeled `label`, `depth` loops deep inside it) hold a `break` that
+/// leaves that loop: an unlabeled `break` at depth 0 or `break 'label`.
+pub(crate) fn leaves_loop(stmts: &[Stmt], label: Option<&str>, depth: usize) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::Break(j) => match &j.label {
+            None => depth == 0,
+            Some(l) => Some(l.as_str()) == label,
+        },
+        Stmt::If(i) => leaves_loop(&i.then, label, depth) || leaves_loop(&i.els, label, depth),
+        Stmt::Match(m) => m.arms.iter().any(|a| leaves_loop(&a.body, label, depth)) || leaves_loop(&m.els, label, depth),
+        Stmt::While(w) => leaves_loop(&w.body, label, depth + 1),
+        Stmt::ForMap(f) => leaves_loop(&f.body, label, depth + 1),
+        _ => false,
+    })
 }
 
 /// LG13/LG14: the kid-index path (crate::refine::kids order) of the first `?` of e in evaluation order (operands left
@@ -1638,7 +1655,7 @@ impl Checker {
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
                 // P18a (R-6z1): the f64 builtins are picked by name in the proof and both printers
-                || matches!(name.as_str(), "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_abs" | "f64_fract" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits")
+                || matches!(name.as_str(), "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_abs" | "f64_fract" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits" | "f64_to_bits")
                 || contract_only(&name).is_some()
                 || (is_catalog(&name) && !is_async_op(&name))
             {
@@ -7179,6 +7196,8 @@ impl Checker {
             "f64_clamp" => (3, f64t()),
             // SD-LANG-3 R-6z1-11: Rust f64::from_bits over a u64 (total; NaN payloads are not observable)
             "f64_from_bits" => (1, f64t()),
+            // SD-LANG-4 R-6z1-12: Rust f64::to_bits (a NaN gives some NaN pattern)
+            "f64_to_bits" => (1, GType::new("u64", Vec::new())),
             _ => return Ok(None),
         };
         // the proof and both printers pick the f64 builtin by name, so a user fn of the same name never shadows it
@@ -7375,7 +7394,27 @@ impl Checker {
                         Ok(if ordering { boolt() } else { lt })
                     }
                     "&" | "|" | "^" | "<<" | ">>" => {
-                        self.expect(&mut x.left, &i64t(), scope, c, Some(&op))?;
+                        // SD-LANG-4 (R-6p-20): u64 bit operations (hand Rust `(b as u64) << 32 | a as u64`); the left
+                        // operand decides: `&` `|` `^` take two u64, a shift count is i64 or u64
+                        let u64t = GType::new("u64", Vec::new());
+                        let lt = if bare_lit(&x.left) { None } else { Some(self.expr(&mut x.left, scope, c)?) };
+                        if lt.as_ref() == Some(&u64t) {
+                            if matches!(op.as_str(), "<<" | ">>") {
+                                let rt = if bare_lit(&x.right) { self.expect(&mut x.right, &i64t(), scope, c, None)? }
+                                    else { self.expr(&mut x.right, scope, c)? };
+                                if rt != i64t() && rt != u64t {
+                                    return Err(terr(x.right.line(), x.right.col(), "type_mismatch",
+                                        format!("a u64 shift count is i64 or u64, found {}", tn(&rt)), "write i64(k)"));
+                                }
+                            } else {
+                                self.expect(&mut x.right, &u64t, scope, c, Some(&op))?;
+                            }
+                            return Ok(u64t);
+                        }
+                        match lt {
+                            Some(lt) => { self.check_expected_type(&x.left, &i64t(), Some(&op), lt)?; }
+                            None => { self.expect(&mut x.left, &i64t(), scope, c, Some(&op))?; }
+                        }
                         self.expect(&mut x.right, &i64t(), scope, c, Some(&op))?;
                         Ok(i64t())
                     }
@@ -9726,18 +9765,16 @@ impl Checker {
                     return Err(terr(line, col, "effect_in_contract", "copy not allowed in contracts", ""));
                 }
                 arity(1)?;
-                let at = if let Expr::Call(x) = &mut e.args[0] {
-                    if x.name == "subview" {
-                        self.copy_subview_arg(x, scope, c)? // LG8
-                    } else {
-                        self.expect_array(&mut e.args[0], scope, c, false)?
-                    }
-                } else {
-                    let t = self.expr(&mut e.args[0], scope, c)?;
-                    match t.fixed_parts().and_then(|(el, _)| GType::array_of(el)) {
-                        // SD-LANG-3 probe: copy of a fixed array is an owned [T]
-                        Some(a) => a,
-                        None => self.check_array_type(&e.args[0], false, t)?,
+                let at = match &mut e.args[0] {
+                    Expr::Call(x) if x.name == "subview" => self.copy_subview_arg(x, scope, c)?, // LG8
+                    _ => {
+                        let t = self.expr(&mut e.args[0], scope, c)?;
+                        match t.fixed_parts().and_then(|(el, _)| GType::array_of(el)) {
+                            // SD-LANG-3 (R-6t-4e): copy of a fixed array is an owned [T]; SD-LANG-4: the
+                            // argument may also be a call with a fixed result (`copy(fmt(x))`)
+                            Some(a) => a,
+                            None => self.check_array_type(&e.args[0], false, t)?,
+                        }
                     }
                 };
                 self.used_effects.insert("alloc".to_string());

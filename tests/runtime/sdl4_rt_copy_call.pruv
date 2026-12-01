@@ -1,0 +1,12 @@
+fn fmt(x: u8) -> [u8; 4] requires x <= 9 ensures result[0] == 48 + x {
+    let mut a: [u8; 4] = [48, 49, 50, 51];
+    a[0] = 48 + x;
+    return a;
+}
+fn take(v: [u8]) -> i64 requires len(v) == 4 { return len(v) * 100 + v[0]; }
+pub fn first(x: u8) -> i64 ! alloc requires x <= 9 ensures result == 48 + i64(x) {
+    let mut v: [u8] = copy(fmt(x));
+    v[1] = 0;
+    return v[0];
+}
+pub fn two() -> i64 ! alloc { return take(copy(fmt(3))); }

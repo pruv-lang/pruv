@@ -712,6 +712,11 @@ impl Ast {
         // SAFETY: S1 S2 — the sort belongs to this context; self is a 64-bit bit-vector.
         unsafe { self.z.wrap(nn(z::Z3_mk_fpa_to_fp_bv(self.z.raw(), self.raw, s.raw))) }
     }
+    /// SD-LANG-4: `fp.to_ieee_bv self`, the 64-bit pattern of a Float64 term (unspecified for NaN; callers guard it).
+    pub fn fp_to_ieee_bv(&self) -> Ast {
+        // SAFETY: S1 S2 — self is a Float64 term of this context.
+        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_to_ieee_bv(self.z.raw(), self.raw))) }
+    }
     /// P18a: `(_ fp.to_sbv bits) rm self` (defined only where the obligation holds: finite and in range).
     pub fn fp_to_sbv(&self, rm: &Ast, bits: u32) -> Ast {
         // SAFETY: S1 S2 — rm belongs to this context; self is a Float64 term.

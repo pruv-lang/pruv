@@ -1,0 +1,24 @@
+// SD-LANG-4 runtime (R-6p-20): u64 `<<` `|` `>>` `&` `^` (hand Rust `(b as u64) << 32 | a as u64`) and
+// verified and unverified
+pub fn join(a: u32, b: u32) -> u64 {
+  return (u64(b) << 32) | u64(a);
+}
+
+pub fn hi(w: u64) -> u64
+  ensures result <= w
+{
+  return w >> 32;
+}
+
+pub fn lo(w: u64) -> u64
+  ensures result <= 4294967295
+{
+  return w & 4294967295;
+}
+
+pub fn mix(w: u64, k: i64) -> u64
+  requires 0 <= k && k < 64
+{
+  return (w >> k) ^ w;
+}
+

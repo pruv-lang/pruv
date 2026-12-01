@@ -1359,6 +1359,7 @@ fn f64_method(n: &str, a: &[String]) -> Option<String> {
         "f64_max" => format!("({}).max({})", at(0), at(1)),
         "f64_clamp" => format!("({}).clamp({}, {})", at(0), at(1), at(2)),
         "f64_from_bits" => format!("f64::from_bits({})", at(0)),
+        "f64_to_bits" => format!("({}).to_bits()", at(0)),
         _ => return None,
     })
 }
@@ -3234,6 +3235,13 @@ impl<'a> Gen<'a> {
                     // P18a: IEEE f64 operators, no i128 widening and no overflow
                     return Ok(format!("({} {} {})", l, op, r));
                 }
+                if contract_op_name(op).is_some() && x.ty.as_deref() == Some("u64") {
+                    // SD-LANG-4 (R-6p-20): the low 64 bits as the proof's int2bv(64); `<<` drops high bits as bvshl
+                    if matches!(op, "<<" | ">>") {
+                        return Ok(format!("{{ let pruv_k: i128 = {r}; if pruv_k < 0 || pruv_k >= 64 {{ pruv_ud(\"shift count outside 0..64 in {op}\") }} ((({l}) as u64) {op} (pruv_k as u32)) as i128 }}"));
+                    }
+                    return Ok(format!("((({l}) as u64) {op} (({r}) as u64)) as i128"));
+                }
                 if let Some(name) = contract_op_name(op) {
                     self.need_bits.insert(op.to_string());
                     return Ok(format!("pruv_c{}_op({}, {})", name, l, r));
@@ -3449,6 +3457,10 @@ impl<'a> Gen<'a> {
                     let mut xs = Vec::new();
                     for s in a {
                         xs.push(self.c(s)?);
+                    }
+                    if n == "f64_to_bits" {
+                        // SD-LANG-4: the u64 pattern as a contract integer
+                        return Ok(format!("(({}).to_bits() as i128)", xs.first().cloned().unwrap_or_default()));
                     }
                     if n == "f64_from_bits" {
                         // SD-LANG-3 audit: contract integers are i128; the low 64 bits, as the proof's int2bv(64)
@@ -5094,8 +5106,13 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 r?;
             }
             Stmt::While(x) => {
-                let c = self.e(&x.cond)?;
-                self.emit(ind, &format!("{}while {} {{", loop_label(&x.label), c));
+                if x.bare {
+                    // SD-LANG-4 (R-6r-4): rustc sees a `loop` with no `break` as diverging, as the checker does
+                    self.emit(ind, &format!("{}loop {{", loop_label(&x.label)));
+                } else {
+                    let c = self.e(&x.cond)?;
+                    self.emit(ind, &format!("{}while {} {{", loop_label(&x.label), c));
+                }
                 let tick = !std::mem::take(&mut self.let_tick);
                 if self.cost && tick {
                     self.emit(ind + 1, &Self::cost_add("1"));
@@ -6128,6 +6145,17 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     return Ok(format!("pruv_neg({})", self.e(&x.operand)?));
                 }
                 Ok(format!("({}{})", if x.op == "~" { "!" } else { &x.op }, self.e(&x.operand)?))
+            }
+            Expr::Binary(x) if x.ty.as_deref() == Some("u64") && matches!(x.op.as_str(), "&" | "|" | "^" | "<<" | ">>") => {
+                // SD-LANG-4 (R-6p-20): u64 bit operations are Rust's; without verification a shift checks its count and
+                // `<<` checks that no bit is lost (the proof obligations)
+                let l = self.e(&x.left)?;
+                let r = self.e(&x.right)?;
+                if self.verified || !matches!(x.op.as_str(), "<<" | ">>") {
+                    return Ok(format!("({} {} {})", l, x.op, r));
+                }
+                let lost = if x.op == "<<" { " if (pruv_r >> pruv_k) != pruv_a { pruv_ovf(\"overflow in <<\") }" } else { "" };
+                Ok(format!("{{ let (pruv_a, pruv_k): (u64, i64) = ({l}, ({r}) as i64); if pruv_k < 0 || pruv_k >= 64 {{ pruv_ovf(\"shift count outside 0..64\") }} let pruv_r: u64 = pruv_a {} pruv_k;{lost} pruv_r }}", x.op))
             }
             Expr::Binary(x) => {
                 if !self.verified && expr_ty(&x.left).as_deref() != Some("f64") {
