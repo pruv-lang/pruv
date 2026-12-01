@@ -1,0 +1,16 @@
+// spec: R-6e-31h accept
+// value-form match on borrowed Option<String> / Option<[T]> places (SD-LANG-14): read parameter, read record
+// field, vec_get element field; Rust `match o.as_deref() { .. }` as an expression
+struct Turn { p: String, at: Option<String> }
+struct D { done: Option<[i64]> }
+fn slen(o: Option<String>) -> i64 {
+  let n: i64 = match o { Some(a) => len(a), None => 0 };
+  return n;
+}
+fn first(d: D) -> i64 {
+  return match d.done { Some(a) => len(a), None => -1 };
+}
+fn stamp(v: Vec<Turn>) -> i64 {
+  if len(v) == 0 { return 0; }
+  return match vec_get::<Turn>(v, 0).at { Some(s) => len(s), None => 0 };
+}

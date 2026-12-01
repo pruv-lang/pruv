@@ -1,0 +1,33 @@
+// R-6e-31h (SD-LANG-14): a match / if let / value match on a borrowed Option<Vec<T>> place views the payload as
+// the borrowed Vec<T> and moves nothing; Rust `match o.as_ref() { Some(a) => .. }` (a: &Vec<T>)
+struct R { v: Option<Vec<i64>> }
+
+fn cap(n: i64) -> i64 ensures 0 <= result && result <= 9 {
+  if n < 0 { return 0; }
+  if n > 9 { return 9; }
+  return n;
+}
+
+fn count(v: Vec<i64>) -> i64 ensures 0 <= result && result <= 9 { return cap(len(v)); }
+
+fn f(r: R) -> i64 ensures 0 <= result && result <= 9 {
+  match r.v { Some(a) => { return count(a); } None => { return 0; } }
+}
+
+fn g(o: Option<Vec<i64>>) -> i64 ensures 0 <= result && result <= 9 {
+  if let Some(a) = o { if len(a) > 0 { return cap(vec_get::<i64>(a, 0)); } }
+  return 0;
+}
+
+fn h(r: R) -> i64 ensures 0 <= result && result <= 9 {
+  return match r.v { Some(a) => cap(len(a)), None => 0 };
+}
+
+fn run(x: i64) -> i64 ! alloc requires 0 <= x && x <= 9 {
+  let mut w: Vec<i64> = vec_new::<i64>();
+  w = vec_push::<i64>(move w, x);
+  w = vec_push::<i64>(move w, 4);
+  let r: R = R { v: Some::<Vec<i64>>(move w) };
+  let e: R = R { v: None::<Vec<i64>> };
+  return f(r) + 10 * h(r) + 100 * g(r.v) + 1000 * h(e) + 10000 * g(None::<Vec<i64>>) + 100000 * f(r);
+}

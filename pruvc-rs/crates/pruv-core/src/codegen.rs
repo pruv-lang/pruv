@@ -5254,7 +5254,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 let owned_result = !x.borrow && scrutinee_ty.as_ref().is_some_and(GType::owns_string);
                 let s = self.e(&x.scrutinee)?;
                 // R-6e-31h (SD-LANG-12): a borrowed read views the payload (`&str` / `&[T]`) and moves nothing
-                let s = if x.borrow { format!("{}.as_deref()", s) } else { s };
+                // (SD-LANG-14: an `Option<Vec<T>>` payload is viewed as `&Vec<T>`, `as_ref()`)
+                let vec_view = scrutinee_ty.as_ref().and_then(|t| t.args.first()).is_some_and(|a| a.owner.is_none() && a.name == "vec");
+                let s = if x.borrow { format!("{}.{}()", s, if vec_view { "as_ref" } else { "as_deref" }) } else { s };
                 // P8: `if let` / `let ... else` print as written; arm 0 is the pattern, the other arms all carry a copy
                 // of the else block (check::expand_match_forms)
                 let form = if x.arms.len() >= 2 { x.form } else { MatchForm::Match };

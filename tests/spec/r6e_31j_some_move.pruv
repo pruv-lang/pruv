@@ -1,0 +1,11 @@
+// spec: R-6e-31j accept
+// Some(p) of a take parameter or owned local moves it: no alloc, no clone
+pub struct P { name: String, n: i64 }
+fn wrap(take p: P) -> Option<P> {
+  return Some::<P>(p);
+}
+pub fn wrap_local(take p: P) -> i64 {
+  let q: P = move p;
+  let o: Option<P> = Some::<P>(q);
+  return match o { Some(x) => x.n, None => 0 };
+}

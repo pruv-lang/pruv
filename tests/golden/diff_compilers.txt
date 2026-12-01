@@ -2042,6 +2042,13 @@ must_reject|must_reject/sdl13_push_field_u8.pruv	2 cases: exit 2	llvm=e8e6d1b9cc
 must_reject|must_reject/sdl13_some_read_no_alloc.pruv	2 cases: exit 2	llvm=f3aad7838ff4	rust=f3aad7838ff4
 must_reject|must_reject/sdl13_take_opt_read_arg.pruv	2 cases: exit 2	llvm=4390586c2e20	rust=4390586c2e20
 must_reject|must_reject/sdl13_take_opt_twice.pruv	2 cases: exit 2	llvm=0c5f9b573165	rust=0c5f9b573165
+must_reject|must_reject/sdl14_some_read_param.pruv	2 cases: exit 2	llvm=3907d02a83bd	rust=3907d02a83bd
+must_reject|must_reject/sdl14_some_take_use.pruv	2 cases: exit 2	llvm=67d755c735a7	rust=67d755c735a7
+must_reject|must_reject/sdl14_value_view_array_move.pruv	2 cases: exit 2	llvm=fb1f626e7522	rust=fb1f626e7522
+must_reject|must_reject/sdl14_value_view_param_move.pruv	2 cases: exit 2	llvm=207591563d7a	rust=207591563d7a
+must_reject|must_reject/sdl14_value_view_vec_mutate.pruv	2 cases: exit 2	llvm=cd9566d8f7e0	rust=cd9566d8f7e0
+must_reject|must_reject/sdl14_vec_view_inout.pruv	2 cases: exit 2	llvm=72b07d48da95	rust=72b07d48da95
+must_reject|must_reject/sdl14_vec_view_move.pruv	2 cases: exit 2	llvm=acdbbf1fc985	rust=acdbbf1fc985
 must_reject|must_reject/sdl4_loop_decreases.pruv	2 cases: exit 2	llvm=450c5d3f5c6f	rust=450c5d3f5c6f
 must_reject|must_reject/sdl4_loop_labeled_exit.pruv	2 cases: exit 2	llvm=49b6759f1691	rust=49b6759f1691
 must_reject|must_reject/sdl5_loop_entry.pruv	2 cases: exit 2	llvm=93dd7a111ee4	rust=93dd7a111ee4
@@ -3715,6 +3722,12 @@ runtime|runtime/sdl13_turns_shape [default]	2 cases: exit 2	llvm=a84891cd6878	ru
 runtime|runtime/sdl13_vec_drain [--foreign-checks all]	2 cases: exit 2	llvm=3720f1515ae5	rust=5add2df06db3
 runtime|runtime/sdl13_vec_drain [--no-verify]	2 cases: exit 2	llvm=3720f1515ae5	rust=be2f7ee4da5a
 runtime|runtime/sdl13_vec_drain [default]	2 cases: exit 2	llvm=3720f1515ae5	rust=d57412a3567f
+runtime|runtime/sdl14_opt_value_view [--no-verify]	2 cases: exit 2	llvm=147405119b8e	rust=0a400d5f80a8
+runtime|runtime/sdl14_opt_value_view [default]	2 cases: exit 2	llvm=2fdc27527f88	rust=93bcf5ba1105
+runtime|runtime/sdl14_opt_vec_view [--no-verify]	2 cases: exit 2	llvm=9737ffc83519	rust=ded9a8c4797a
+runtime|runtime/sdl14_opt_vec_view [default]	2 cases: exit 2	llvm=709a6ec6701a	rust=f705f674202c
+runtime|runtime/sdl14_some_take [--no-verify]	2 cases: exit 2	llvm=43ad7be5dd7b	rust=33f1d5bd9684
+runtime|runtime/sdl14_some_take [default]	2 cases: exit 2	llvm=7d0f982e2f0b	rust=59a15578e608
 runtime|runtime/sdl4_rt_copy_call [--no-verify]	2 cases: exit 2	llvm=8374b39f950f	rust=f3dd818def41
 runtime|runtime/sdl4_rt_copy_call [default]	2 cases: exit 2	llvm=57afb028a5bc	rust=c38665da374a
 runtime|runtime/sdl4_rt_copy_moved [--no-verify]	2 cases: exit 2	llvm=a42e4eb5f236	rust=1f371e885ff5

@@ -1,0 +1,6 @@
+// R-6e-31h (SD-LANG-14): a value match views a read parameter; moving the parameter afterwards is still rejected
+fn f(o: Option<String>) -> i64 ! alloc {
+  let n: i64 = match o { Some(a) => len(a), None => 0 };
+  let t: Option<String> = move o;
+  return n;
+}

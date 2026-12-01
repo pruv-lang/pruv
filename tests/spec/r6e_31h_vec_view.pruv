@@ -1,0 +1,10 @@
+// spec: R-6e-31h accept
+// SD-LANG-14: a borrowed Option<Vec<T>> place is viewed; the Some binder is the borrowed Vec<T> (Rust `as_ref()`)
+struct R { v: Option<Vec<i64>> }
+fn count(v: Vec<i64>) -> i64 { return len(v); }
+fn f(r: R) -> i64 {
+  match r.v { Some(a) => { return count(a); } None => { return 0; } }
+}
+fn g(o: Option<Vec<i64>>) -> i64 {
+  return match o { Some(a) => len(a), None => 0 };
+}

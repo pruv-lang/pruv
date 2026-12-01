@@ -1,0 +1,4 @@
+// R-6e-31h (SD-LANG-14): the Some binder of a borrowed Option<Vec<T>> is read-only; passing it inout is rejected
+fn f(o: Option<Vec<i64>>) -> i64 ! alloc {
+  match o { Some(a) => { vec_clear::<i64>(inout a); return len(a); } None => { return 0; } }
+}

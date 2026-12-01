@@ -1,0 +1,4 @@
+// R-6e-31h (SD-LANG-14): the array binder of a value match on a borrowed place is a view; moving it is rejected
+fn f(o: Option<[i64]>) -> [i64] ! alloc {
+  return match o { Some(a) => move a, None => alloc(0, 0) };
+}

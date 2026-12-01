@@ -1,0 +1,9 @@
+// R-6e-31j: Some(p) of a read parameter would move a borrowed value
+struct P { name: String, n: i64 }
+fn wrap(p: P) -> Option<P> {
+  return Some::<P>(p);
+}
+pub fn run(x: i64) -> i64 ! alloc {
+  let p: P = P { name: string_from("a"), n: x };
+  return match wrap(p) { Some(q) => q.n, None => 0 };
+}

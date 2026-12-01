@@ -1961,8 +1961,10 @@ impl<'a> Ownership<'a> {
                 // remaining: a `Result<_, String>` scrutinee is consumed as by the statement form (a read parameter
                 // is `type/foreign_move`). SD-LANG-11: so is an owned `Option<P>` local or field (R-6e-31g)
                 let sty = crate::llvmgen::expr_ty(&c.args[0]).as_deref().map(GType::from_key);
-                let owned_result = sty.as_ref().is_some_and(GType::owns_string)
-                    || self.owned_option_payload(sty.as_ref()).is_some() && self.tracked_root(&c.args[0], st);
+                // R-6e-31h (SD-LANG-14): a value match marked as a borrowed view reads the payload in place
+                let view = crate::ast::ValueMatch::is_view(c);
+                let owned_result = !view && (sty.as_ref().is_some_and(GType::owns_string)
+                    || self.owned_option_payload(sty.as_ref()).is_some() && self.tracked_root(&c.args[0], st));
                 if owned_result && !sty.as_ref().is_some_and(GType::owns_string) {
                     tuple_component_borrow(&c.args[0])?;
                 }

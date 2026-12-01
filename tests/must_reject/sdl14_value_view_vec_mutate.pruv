@@ -1,0 +1,6 @@
+// R-6e-31h (SD-LANG-14): the vector stays borrowed while a value match views its element field
+struct T { at: Option<String> }
+fn bump(inout v: Vec<T>) -> i64 { return 0; }
+fn f(inout v: Vec<T>) -> i64 requires len(v) > 0 {
+  return match vec_get::<T>(v, 0).at { Some(s) => len(s) + bump(inout v), None => 0 };
+}

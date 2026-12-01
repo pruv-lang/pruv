@@ -1434,7 +1434,7 @@ fn tree_count(t: Tree) -> i64
   exactly like the R-6e-29 `Option<String>`: the constructor (typed `Some::<[i64]>(a)` / `None::<Vec<i64>>`, or untyped
   under an expected type as in R-6e-29b) moves its argument (an array argument follows the G2 buffer source rule of a
   struct field: `move`, `alloc()`, `copy()` or a call; `Some(s.a)` straight from a field is `type/array_alias`), a `match` consumes the scrutinee and moves the payload into
-  the `Some(t)` binder (an array binder is read-only: `t[0] = 5` is `type/immutable`; R-6e-31b below moves it on), a read parameter is matched as a borrowed view (R-6e-31h; `take o: Option<[i64]>` is consumed), a use after a move is
+  the `Some(t)` binder (an array binder is read-only: `t[0] = 5` is `type/immutable`; R-6e-31b below moves it on), a read parameter is matched as a borrowed view (R-6e-31h, `Option<Vec<T>>` since SD-LANG-14; the binder cannot be returned or moved; `take o: Option<[i64]>` is consumed), a use after a move is
   `type/foreign_move`, and a struct holding such a field is not `Copy` (Rust derives `Clone`, copies with `clone`, lends
   `&T`; copying such a struct out of a borrowing struct needs `! alloc`, see R-6e-31c). A tuple component (`(i64, Option<[i64]>)`) is accepted as a value but its payload cannot be taken out
   (`type/foreign_borrow`). A contract over such an option is R-6e-31a. Every other position stays rejected: `Option<Option<[i64]>>`, `Result<[i64], E>`, `Result<Option<[i64]>, E>`
@@ -1478,8 +1478,9 @@ fn tree_count(t: Tree) -> i64
   `Some(t)` binder owns the payload for both payload kinds: an array binder moves on with `move t` like a `Vec` binder
   (Rust `Some(t) => keep(t)`, no copy); it stays read-only (`t[0] = 5` is `type/immutable`), and a use after the move is
   `type/foreign_move`. Proof story: the moved value carries the payload's buffer facts. LLVM: as R-6e-31.
-  The option must be a parameter, a local or (R-6e-31e) a field of a record held by value: `match s.o` on an option field
-  of a borrowed struct is `type/foreign_borrow`.
+  The option must be a parameter, a local or (R-6e-31e) a field of a record held by value to be consumed: `match s.o` on
+  an option field of a borrowed struct is an R-6e-31h view (SD-LANG-14 for `Vec<T>` payloads), whose binder cannot be
+  moved on (`type/foreign_move`).
   Tests: [accept](tests/spec/r6e_31b_binder_move.pruv), [runtime](tests/runtime/r6e_31a_contract.pruv), rejected: [use after move](tests/spec/r6e_31_binder_reuse.pruv),
   [move in one branch](tests/spec/r6e_31b_branch_move.pruv), [binder write](tests/spec/r6e_31b_binder_write.pruv),
   [field match](tests/spec/r6e_31b_field_match.pruv).
@@ -1599,10 +1600,16 @@ fn tree_count(t: Tree) -> i64
   owned use of it is usually `type/type_mismatch`, a move or owned return of an array binder `type/array_alias`, a
   write `type/immutable`); the
   scrutinee root (the vector for a `vec_get` element) stays borrowed for the arms, so an `inout` use of it inside an
-  arm is `type/recursive_borrow` (an `inout` use of a read parameter root is `type/inout_argument`, as anywhere). A
-  value-form `match` on such a place is `type/foreign_move` (write a statement match).
+  arm is `type/recursive_borrow` (an `inout` use of a read parameter root is `type/inout_argument`, as anywhere).
+  SD-LANG-14: a value-form `match` on such a place views the payload the same way (Rust `match o.as_deref() { .. }`
+  as an expression); an arm cannot give the view away (`Some(a) => a` for a `String` result is `type/type_mismatch`,
+  `move a` of an array binder `type/array_alias`). SD-LANG-14: an `Option<Vec<T>>` place is viewed too; its Some
+  binder is the borrowed `Vec<T>` (read-only like a read parameter: `move a`, a whole-binding alias or a return of it
+  is `type/foreign_move` / `type/foreign_borrow`, an `inout a` is `type/inout_argument`, a write `type/immutable`);
+  Rust `match o.as_ref() { Some(a) => .. }` (`a: &Vec<T>`).
   An owned place (a local, a `take` parameter, an owned record field under R-6e-31e) keeps the consuming R-6e-29 match;
-  an `inout` parameter field stays R-6e-31e, and an `Option<Vec<T>>` payload (no `str` / `[T]` view type) stays consuming. Rust `match o.as_deref() { Some(s) => .. }` (hand Rust shape; a `vec_get`
+  an `inout` parameter field stays R-6e-31e. A `let c: Option<String> = t.at` copy of a borrowed place stays
+  `type/foreign_borrow` (it would be a hidden clone; match the place instead). Rust `match o.as_deref() { Some(s) => .. }` (hand Rust shape; a `vec_get`
   element field stays a place inside the Vec). Proof story: the verifier models the scrutinee as the same option value
   (the binder is `some_val(o)`); the ownership pass skips the move because the payload is only read. LLVM: the option
   slot is read in place, the binder is the payload's `{ptr, len}` storage, nothing is zeroed or freed; an option
@@ -1610,7 +1617,13 @@ fn tree_count(t: Tree) -> i64
   Tests: [accept](tests/spec/r6e_31h_accept.pruv), [lent to a str parameter](tests/runtime/sdl12_opt_borrowed_str_arg.pruv), [used as a str value](tests/runtime/sdl12_opt_borrowed_str_use.pruv), [read parameter](tests/spec/r6e_29_read_param_match.pruv),
   [read record field](tests/spec/r6e_31h_field_read.pruv), [array field](tests/spec/r6e_31h_array_field.pruv), [runtime](tests/runtime/sdl12_opt_borrowed_payload.pruv),
   [hand turns shape, VecDeque element fields (SD-LANG-13, pkgs 1820)](tests/runtime/sdl13_turns_shape.pruv), rejected:
-  [binder given away](tests/spec/r6e_31h_binder_move.pruv), [value match](tests/spec/r6e_31h_value_match.pruv),
+  [value match and `Option<Vec<T>>` (SD-LANG-14)](tests/spec/r6e_31h_value_accept.pruv), [runtime value match](tests/runtime/sdl14_opt_value_view.pruv),
+  [runtime `Option<Vec<T>>`](tests/runtime/sdl14_opt_vec_view.pruv), [`Option<Vec<T>>` accept](tests/spec/r6e_31h_vec_view.pruv),
+  [binder given away](tests/spec/r6e_31h_binder_move.pruv), [value match arm gives the view away](tests/spec/r6e_31h_value_match.pruv),
+  [value match: vector mutated in an arm](tests/must_reject/sdl14_value_view_vec_mutate.pruv),
+  [value match: array binder moved](tests/must_reject/sdl14_value_view_array_move.pruv),
+  [value match: parameter moved after](tests/must_reject/sdl14_value_view_param_move.pruv),
+  [`Option<Vec<T>>` binder moved](tests/must_reject/sdl14_vec_view_move.pruv), [`Option<Vec<T>>` binder passed inout](tests/must_reject/sdl14_vec_view_inout.pruv),
   [vector mutated in the arm](tests/must_reject/sdl12_view_vec_mutate.pruv), [array binder moved](tests/must_reject/sdl12_view_array_move.pruv),
   [array binder written](tests/must_reject/sdl12_view_array_write.pruv).
 - R-6e-31i **`take o: Option<P>` (SD-LANG-13, 2026-12-02).** A `take` parameter may have the type `Option<P>` of an
@@ -1626,6 +1639,15 @@ fn tree_count(t: Tree) -> i64
   [read argument](tests/spec/r6e_31i_read_arg.pruv), [use after match](tests/spec/r6e_31i_after_match.pruv),
   [LLVM](tests/spec/r6e_31i_llvm.pruv), [read argument, must_reject](tests/must_reject/sdl13_take_opt_read_arg.pruv),
   [moved twice](tests/must_reject/sdl13_take_opt_twice.pruv).
+- R-6e-31j **`Some(p)` of an owned record moves it (SD-LANG-14, 2026-12-02).** `Some::<P>(p)` where `p` is an
+  owned local or a `take` parameter of an R-6e-31g collection struct `P` moves `p` into the option, as Rust
+  `Some(p)` does; it is not a copy, so it needs no `alloc`. A later use of `p` is `type/foreign_move` ("use after
+  move"); `Some(p)` of a read parameter is `type/foreign_move` ("moving a borrowed parameter"). Other owning
+  positions keep their copy rule (`let q: P = p` and `return p` clone and need `alloc`). Rust `Some::<P>(p)`
+  (hand shape); LLVM moves the record the same way. Proof story: nothing new; the option value is the R-6e-31g
+  value. Tests: [accept](tests/spec/r6e_31j_some_move.pruv), [runtime](tests/runtime/sdl14_some_take.pruv),
+  rejected: [read parameter](tests/spec/r6e_31j_read_param.pruv), [use after Some](tests/must_reject/sdl14_some_take_use.pruv),
+  [read parameter](tests/must_reject/sdl14_some_read_param.pruv).
 - R-6e-32 **Draining a range of a vector (SD-LANG-13, 2026-12-02).** `vec_drain::<T>(inout P, a: i64, b: i64) -> ()`
   removes the elements `[a, b)` of a `Vec<T>` or `VecDeque<T>` place and is a whole statement; it needs no `alloc`.
   The place follows R-6e-10 (an owned mutable local, an inout parameter or a mutable field, a deque place as for

@@ -1,0 +1,9 @@
+struct P { name: String, n: i64 }
+fn wrap(take p: P) -> Option<P> {
+  return Some::<P>(p);
+}
+pub fn run(x: i64) -> i64 ! alloc requires 0 <= x && x <= 1000 {
+  let p: P = P { name: string_from("abcd"), n: x };
+  let o: Option<P> = wrap(move p);
+  return match o { Some(q) => if q.n == x { x * 100 + len(q.name) } else { 0 }, None => 0 };
+}

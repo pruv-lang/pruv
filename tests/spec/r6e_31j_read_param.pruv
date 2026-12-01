@@ -1,0 +1,6 @@
+// spec: R-6e-31j reject
+// Some(p) of a read parameter would move a borrowed record
+struct P { name: String, n: i64 }
+fn wrap(p: P) -> Option<P> {
+  return Some::<P>(p);
+}

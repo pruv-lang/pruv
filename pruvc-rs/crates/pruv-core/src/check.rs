@@ -6424,8 +6424,9 @@ impl Checker {
                 && !c.args.is_empty() => place_root(&c.args[0]).map(str::to_string),
             _ => None,
         };
+        // SD-LANG-14: an `Option<Vec<T>>` place is viewed too; its Some binder is the borrowed `Vec<T>` (Rust `as_ref()`)
         let view_payload_ok = t.owner.is_none() && t.name == "option"
-            && (t.has_string_value() || t.args.first().is_some_and(|a| a.owner.is_none() && a.is_array()));
+            && (t.has_string_value() || t.args.first().is_some_and(|a| a.owner.is_none() && (a.is_array() || a.name == "vec")));
         m.borrow = m.borrow || view_payload_ok && (elem_read.is_some() || place_root(&m.scrutinee)
             .and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local" | "map_view")));
         let root = if m.borrow {
@@ -8163,12 +8164,11 @@ impl Checker {
         let r = self.match_arms(&mut m, &mut sc, st);
         let (t, mut deferred, _) = self.value_arms.pop().expect("value arm frame");
         r?;
-        if m.borrow {
-            // R-6e-31h covers the statement forms only (match, if let, let else, while let)
-            return Err(terr(line, col, "foreign_move", "a value `match` cannot view a borrowed String or array payload",
-                "write a `match` or `if let` statement, whose Some binder views the payload"));
-        }
         let Expr::Call(call) = e else { unreachable!("value match") };
+        if m.borrow {
+            // R-6e-31h (SD-LANG-14): a value match on a borrowed place views the payload as the statement form does
+            crate::ast::ValueMatch::set_view(call);
+        }
         call.args[0] = m.scrutinee;
         for (k, a) in m.arms.into_iter().enumerate() {
             let Some(Stmt::ExprStmt(ExprStmt { expr: Expr::Call(mut y), .. })) = a.body.into_iter().last() else {
@@ -8665,7 +8665,14 @@ impl Checker {
                     if want.is_array() {
                         self.array_source(a.line(), a.col(), a, scope, false, &want)?;
                     }
-                    self.own(a, scope)?;
+                    // SD-LANG-14: `Some(p)` of an owned record binding (a local or `take` parameter) moves it, as Rust
+                    // `Some(p)` does (the ownership pass reports a later use); it is not a clone, so no `alloc`
+                    let moved = name == "Some" && self.is_extended(&want) && matches!(&**a, Expr::Var(v)
+                        if scope.get(&v.name).is_some_and(|e| matches!(e.kind, "local" | "take"))
+                            && !self.arm_binders.contains(&v.name));
+                    if !moved {
+                        self.own(a, scope)?;
+                    }
                 }
             }
         }
