@@ -54,6 +54,8 @@ enum TimeView { Defect, Absent, Formatted, Canon(at: i64) }
 
 // Resolve the selected timestamp after the role filters.
 fn at(line: [u8], e: crate::line::Entry, inout iso: [u8]) -> TimeView ! alloc
+  requires is_variant(e.timestamp, crate::line::Stamp::Canon) ==> crate::line::canon_span(line, variant_field(e.timestamp, crate::line::Stamp::Canon, at))
+  requires is_variant(e.created_at, crate::line::Stamp::Canon) ==> crate::line::canon_span(line, variant_field(e.created_at, crate::line::Stamp::Canon, at))
   requires utf8_valid(line) && len(iso) == 0
   ensures is_variant(result, TimeView::Formatted) ==> len(iso) == 24 && utf8_valid(iso)
   ensures is_variant(result, TimeView::Canon) ==> (0 < variant_field(result, TimeView::Canon, at) && variant_field(result, TimeView::Canon, at) < len(line) - 24 && line[variant_field(result, TimeView::Canon, at) - 1] < 128 && line[variant_field(result, TimeView::Canon, at) + 24] < 128)
@@ -70,11 +72,7 @@ fn at(line: [u8], e: crate::line::Entry, inout iso: [u8]) -> TimeView ! alloc
     crate::line::Stamp::Missing => { return TimeView::Absent; }
     crate::line::Stamp::Null => { return TimeView::Absent; }
     crate::line::Stamp::Other => { return TimeView::Absent; }
-    crate::line::Stamp::Canon(p) => {
-      // proof guard: line::stamp found the 24 bytes between ASCII quotes
-      if 0 < p && p < len(line) - 24 && line[p - 1] < 128 && line[p + 24] < 128 { return TimeView::Canon(p); }
-      return TimeView::Defect;
-    }
+    crate::line::Stamp::Canon(p) => { return TimeView::Canon(p); }
     crate::line::Stamp::Num(v) => {
       if v < -9007199254740991 || v > 9007199254740991 { return TimeView::Defect; }
       let ms: i64 = crate::time::integer_time(v);
@@ -103,6 +101,8 @@ fn at_view(line: [u8], iso: [u8], stamp: TimeView) -> ref str from(line, iso)
 // line is the scanned line: a Stamp::Canon offset borrows its 24 bytes from it. The stamp is resolved only after the filters
 // (hand `e.at()` in the begin / answer call).
 pub fn feed(line: [u8], e: crate::line::Entry, inout collector: crate::turns::Collector) -> i64 ! alloc
+  requires is_variant(e.timestamp, crate::line::Stamp::Canon) ==> crate::line::canon_span(line, variant_field(e.timestamp, crate::line::Stamp::Canon, at))
+  requires is_variant(e.created_at, crate::line::Stamp::Canon) ==> crate::line::canon_span(line, variant_field(e.created_at, crate::line::Stamp::Canon, at))
   requires utf8_valid(line) && len(line) <= 1048576 && utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= len(line)
   requires is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(line))
   requires crate::turns::ok(collector) && collector.begun < 100000000

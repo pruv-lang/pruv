@@ -302,17 +302,7 @@ fn bytes_are(b: [u8], lo: i64, hi: i64, lit: str) -> bool
   requires 0 <= lo && lo <= hi && hi <= len(b)
 {
   if hi - lo != len(lit) { return false; }
-  let mut k: i64 = 0;
-  while k < len(lit)
-    invariant 0 <= k && k <= len(lit) && len(lit) == hi - lo && 0 <= lo && hi <= len(b)
-    decreases len(lit) - k
-  {
-    let x: i64 = b[lo + k];
-    let y: i64 = lit[k];
-    if x != y { return false; }
-    k = k + 1;
-  }
-  return true;
+  return eq_range(b, lo, lit, 0, len(lit));
 }
 
 // Literal lit at p: its end, or -1.
