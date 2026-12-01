@@ -1627,6 +1627,7 @@ Item 2 status: closing grok row 20 needs byte forms of `text::trim_span`, `turns
 | item | design | rejects today | proof story | LLVM |
 |---|---|---|---|---|
 | `str_into_string` length requires under `--no-verify` (Rust) | LLVM checks `len(v) <= 2^40` at run time; the Rust backend emits the argument with no check (a `str` that long cannot be built, but the two backends differ) | none | as R-6e-23b | LLVM checks |
+| SD-LANG-15 audit optional tests | an independent UTF-8 width proof for `chars()` (compare `i64(c)` with 128 / 2048 / 65536), a `str_into_string` accept checking the bytes, a `Some(call())` payload byte check; the LLVM `is_ext` vs checker `aggregates` range is unchecked | none | as R-6q-6b / R-6e-23b / R-6e-31k | tests only |
 | LLVM `Option<P>` drop | an `Option<P>` local over an R-6e-31g record is not in the LLVM scope drop list (`is_ext_t` false), so its payload buffers are not freed at scope end (no wrong result, a leak) | none | none | leak |
 | b18 owned binders | unchanged from 19.29; also a bare `Some::<P>(q)` of a binder of an owned enum local is `type/foreign_move` ("moving a borrowed parameter") though Rust moves it; `Some::<P>(move q)` works (runtime test `sdl15_some_binder_move`) | `type/foreign_move` (false reject) | ownership only | n/a |
 | R-6o-8 A2/A3, `Option<str>` view local, remaining R-6e-31h direct tests (`while let` view, map view field scrutinee, nested `vec_get` exclusion) | unchanged from 19.29 (not started in SD-LANG-15, time); SD-LANG-14 audit tests done in 19.30 | as 19.29 | as 19.29 | as 19.29 |
