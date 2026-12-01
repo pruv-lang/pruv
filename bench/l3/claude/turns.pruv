@@ -20,6 +20,10 @@ pub pred fn ok(c: Collector) -> bool {
       0 <= c.drafts[i].tools && c.drafts[i].tools <= 1000000000000000));
 }
 
+pub pred fn tools_within(c: Collector, limit: i64) -> bool {
+  return !c.active || c.drafts[len(c.drafts) - 1].tools <= limit;
+}
+
 pub fn new_collector() -> Collector ! alloc
   ensures ok(result) && result.begun == 0 && !result.active && !result.lost
 {
@@ -98,20 +102,21 @@ pub fn skip_user(inout c: Collector) -> ()
   c.lost = true;
 }
 
-// tool: one increment of the current draft's tool count (saturating); no timestamp update; nothing without a
+// tool: one increment of the current draft's tool count; no timestamp update; nothing without a
 // current draft.
 pub fn tool(inout c: Collector) -> ()
   requires ok(c)
+  requires tools_within(c, 1000000000000000 - 1)
   ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
   ensures len(c.drafts) == len(old(c).drafts)
-  ensures (c.active && old(c).drafts[len(old(c).drafts) - 1].tools < 1000000000000000) ==>
+  ensures c.active ==>
     c.drafts[len(c.drafts) - 1].tools == old(c).drafts[len(old(c).drafts) - 1].tools + 1
 {
   if !c.active { return; }
   let k: i64 = len(c.drafts) - 1;
   match vec_at_mut::<Draft>(inout c.drafts, k) {
     Some(d) => {
-      if d.tools < 1000000000000000 { d.tools = d.tools + 1; }
+      d.tools = d.tools + 1;
     }
     None => {}
   }
@@ -131,6 +136,7 @@ pub fn answer(inout c: Collector, text: str, at: Option<[u8; 24]>) -> () ! alloc
   ensures (c.active && len(text) > 0 && len(old(c).drafts[len(old(c).drafts) - 1].reply) > 0 &&
     len(text) + 2 <= 32768 - i64(old(c).drafts[len(old(c).drafts) - 1].used)) ==>
     len(c.drafts[len(c.drafts) - 1].reply) == len(old(c).drafts[len(old(c).drafts) - 1].reply) + 2 + len(text)
+  ensures c.active ==> c.drafts[len(c.drafts) - 1].tools == old(c).drafts[len(old(c).drafts) - 1].tools
 {
   if !c.active { return; }
   let k: i64 = len(c.drafts) - 1;
