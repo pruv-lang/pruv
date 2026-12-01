@@ -102,7 +102,7 @@ fn owned_text(d: crate::json::JsonDocument, it: i64) -> str ! alloc
       }
     }
   }
-  return string_to_str(out);
+  return string_into_str(move out);
 }
 
 // a user message: prompt parts joined by a blank line (hand `if !text.trim().is_empty() { push "\n\n" + text }`)
