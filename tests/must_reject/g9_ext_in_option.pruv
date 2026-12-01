@@ -1,5 +1,6 @@
-// type/type_argument: an extended (buffer-bearing) type inside Option
-struct Buf { items: [i64] }
+// type/type_argument: an extended type holding a str view inside Option (R-6e-31g admits only plain collection
+// structs, whose fields are all owned)
+struct Buf { items: [i64], name: str }
 
 fn f(o: Option<Buf>) -> i64 {
   return 0;

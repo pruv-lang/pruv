@@ -9,7 +9,7 @@
 //! the semantics are the same. The counterexample (`cex`) reads `st.env`.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
 use pruv_core::intwidth::{self, IntWidth};
@@ -941,6 +941,9 @@ pub struct State {
     pub apps: std::rc::Rc<Vec<(String, Ast, Vec<Val>, Vec<Ast>, Vec<Ast>)>>,
     /// LG30 (G-LG29-1): (application id, guard ids) of every occurrence in `apps`.
     pub app_ids: std::rc::Rc<HashSet<(u32, Vec<u32>)>>,
+    /// R-6o-8: the functions revealed by a `reveal .. in { }` block still open on this path: name -> (the block's
+    /// position, ids of the pc facts its equations pushed). The block's end drops those facts and the reveal.
+    pub rev_scoped: std::rc::Rc<BTreeMap<String, ((i64, i64), Vec<u32>)>>,
 }
 
 impl State {
@@ -955,6 +958,7 @@ impl State {
             rev: std::rc::Rc::new(BTreeSet::new()),
             apps: std::rc::Rc::new(Vec::new()),
             app_ids: std::rc::Rc::new(HashSet::new()),
+            rev_scoped: std::rc::Rc::new(BTreeMap::new()),
         }
     }
 
@@ -991,6 +995,7 @@ impl State {
             rev: std::rc::Rc::clone(&self.rev),
             apps: std::rc::Rc::clone(&self.apps),
             app_ids: std::rc::Rc::clone(&self.app_ids),
+            rev_scoped: std::rc::Rc::clone(&self.rev_scoped),
         }
     }
 }
@@ -4779,6 +4784,7 @@ impl<'a> FnVerifier<'a> {
     /// over a bound variable stays quantified on a later `reveal` (the arguments never mention them).
     #[allow(clippy::too_many_arguments)]
     fn opq_occ(&mut self, f: &'a ast::Function, app: &Ast, args: &[Val], st: &mut State, g: &[Ast], qs: &[Ast], first: bool) -> R<()> {
+        let n0 = st.pc.len();
         let outer = std::mem::replace(&mut self.qstack, qs.to_vec());
         let b = self.opq_body(f, args, st, g);
         self.qstack = outer;
@@ -4791,6 +4797,12 @@ impl<'a> FnVerifier<'a> {
                 }
             }
             st.pc.push(app.eq(&b));
+        }
+        if st.rev_scoped.contains_key(&f.name) && st.pc.len() > n0 {
+            let ids: Vec<u32> = st.pc[n0..].iter().map(|a| a.id()).collect();
+            if let Some((_, v)) = std::rc::Rc::make_mut(&mut st.rev_scoped).get_mut(&f.name) {
+                v.extend(ids);
+            }
         }
         Ok(())
     }
@@ -4808,12 +4820,17 @@ impl<'a> FnVerifier<'a> {
 
     /// P13o: `reveal F;` makes F transparent on the rest of this path: the equation of every application already
     /// met, in the order met; later applications add theirs when met (`opq`).
-    fn reveal(&mut self, name: &str, st: &State) -> R<State> {
+    /// R-6o-8: with a block scope, a function not yet revealed on the path is revealed up to the block's end
+    /// (`unreveal`); one already revealed stays revealed.
+    fn reveal(&mut self, name: &str, st: &State, scope: Option<(i64, i64)>) -> R<State> {
         let mut st = st.fork(None);
         if st.rev.contains(name) {
             return Ok(st);
         }
         std::rc::Rc::make_mut(&mut st.rev).insert(name.to_string());
+        if let Some(sc) = scope {
+            std::rc::Rc::make_mut(&mut st.rev_scoped).insert(name.to_string(), (sc, Vec::new()));
+        }
         let apps = std::rc::Rc::clone(&st.apps);
         let mut seen: HashSet<u32> = HashSet::new();
         for (fname, app, args, g, qs) in apps.iter() {
@@ -4825,6 +4842,26 @@ impl<'a> FnVerifier<'a> {
             }
         }
         Ok(st)
+    }
+
+    /// R-6o-8: the end of the `reveal .. in { }` block at `scope`: the functions it revealed are hidden again and the
+    /// facts their equations pushed leave pc (dropping hypotheses only weakens the path); facts proved inside the block
+    /// (`assert`) stay.
+    fn unreveal(&self, scope: (i64, i64), st: &State) -> State {
+        let mut st = st.fork(None);
+        let names: Vec<String> = st.rev_scoped.iter().filter(|(_, (sc, _))| *sc == scope).map(|(n, _)| n.clone()).collect();
+        if names.is_empty() {
+            return st;
+        }
+        let mut drop: HashSet<u32> = HashSet::new();
+        for n in &names {
+            if let Some((_, ids)) = std::rc::Rc::make_mut(&mut st.rev_scoped).remove(n) {
+                drop.extend(ids);
+            }
+            std::rc::Rc::make_mut(&mut st.rev).remove(n);
+        }
+        st.pc.retain(|a| !drop.contains(&a.id()));
+        st
     }
 
     /// P13o: the opaque functions applied on this path and not revealed, sorted.
@@ -7531,7 +7568,11 @@ impl<'a> FnVerifier<'a> {
             }
             Stmt::Assert(s) if s.reveal.is_some() => {
                 // P13o: proof-only, no query
-                Ok(vec![self.reveal(&s.reveal.as_ref().unwrap().0, &st)?])
+                Ok(vec![self.reveal(&s.reveal.as_ref().unwrap().0, &st, s.reveal_scope)?])
+            }
+            Stmt::Assert(s) if s.reveal_scope.is_some() => {
+                // R-6o-8: the end of a `reveal .. in { }` block
+                Ok(vec![self.unreveal(s.reveal_scope.unwrap(), &st)])
             }
             Stmt::Assert(s) => {
                 let mut st = st;

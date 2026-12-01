@@ -1,0 +1,5 @@
+// R-6e-31g (SD-LANG-10): Option<Plan> of a plain collection struct is an owned payload;
+struct Item { text: String, status: i64 }
+struct Plan { items: Vec<Item>, more: i64, at: String }
+// an Option of it is not a Vec element (foreign_owned_type)
+fn f(x: i64) -> i64 ! alloc { let v: Vec<Option<Plan>> = vec_new::<Option<Plan>>(); return 0; }

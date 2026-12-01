@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[]], "exit": 0, "stdout_lines": ["0", "12", "40"], "gen_absent": ["sorted_to", "bounded", "reveal"]}

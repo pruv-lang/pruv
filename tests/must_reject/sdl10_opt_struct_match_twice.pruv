@@ -1,0 +1,11 @@
+// R-6e-31g (SD-LANG-10 audit): a match on an owned Option<Plan> local moves it
+struct Item { text: String, status: i64 }
+struct Plan { items: Vec<Item>, more: i64, at: String }
+fn mk(x: i64) -> Option<Plan> ! alloc { if x < 0 { return None; } return Some(Plan { items: vec_new::<Item>(), more: 1, at: string_from("a") }); }
+pub fn run(x: i64) -> i64 ! alloc {
+  let o: Option<Plan> = mk(x);
+  let mut s: i64 = 0;
+  match o { Some(r) => { s = 1; } None => { s = 2; } }
+  match o { Some(r) => { s = s + 10; } None => { s = s + 20; } }
+  return s;
+}

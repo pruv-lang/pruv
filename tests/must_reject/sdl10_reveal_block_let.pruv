@@ -1,0 +1,8 @@
+// SD-LANG-10 (R-6o-8): a reveal block emits no code, so a `let` directly in it is rejected
+pub opaque pred fn p(x: i64) -> bool { return x > 0; }
+pub fn f(x: i64) -> i64 requires p(x) {
+  reveal p in {
+    let y: i64 = x;
+  }
+  return x;
+}

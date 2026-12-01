@@ -73,6 +73,21 @@ pub(crate) fn is_owned_result(t: &str) -> bool {
     t.starts_with("result<") && g_error(t) == "string"
 }
 
+/// Supported inline owners in the Some / Ok slot.
+fn owns_positive(t: &str) -> bool {
+    if !is_gopt(t) { return false; }
+    let (value, error) = g_args(t);
+    if t.starts_with("result<") {
+        return error == "i64" && matches!(value, "string" | "option<string>");
+    }
+    matches!(value, "string" | "array" | "array_u8" | "array_u16")
+        || crate::gtype::key_is_scalar_vec(value)
+}
+
+fn owned_sum(t: &str) -> bool {
+    is_owned_result(t) || owns_positive(t)
+}
+
 fn e2_diag(line: i64, col: i64, message: &str) -> String {
     format!("{E2_DIAG_TAG}{line}:{col}:{message}")
 }
@@ -328,7 +343,12 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
     // occurs: a type field, a signature, a let, or a vec_* call. The element keeps its own drop (owned fields).
     let declared: BTreeSet<&str> = prog.types.iter().map(|d| d.name()).collect();
     let add = |t: &str, elems: &mut BTreeSet<String>| {
-        if is_owned_result(t) { elems.insert("u8".into()); }
+        if is_owned_result(t) || owns_positive(t) && matches!(g_arg(t), "string" | "option<string>") {
+            elems.insert("u8".into());
+        }
+        if owns_positive(t) {
+            if let Some(elem) = native_vec_elem(g_arg(t)) { elems.insert(elem.into()); }
+        }
         if let Some(elem) = native_vec_elem(t) {
             if elem == "u8" || declared.contains(elem) || g6_scalar(elem) {
                 elems.insert(elem.to_string());
@@ -1428,7 +1448,7 @@ fn enum_union_words(tt: &TypeTable, abi_types: &HashSet<String>) -> HashMap<Stri
 
 /// t is an extended user type (G9): recursive, or holding a buffer or an extended type
 pub fn is_ext_t(tt: &TypeTable, t: &str) -> bool {
-    native_vec_elem(t).is_some() || is_owned_result(t) || tt.g9_ext.contains(t)
+    native_vec_elem(t).is_some() || owned_sum(t) || tt.g9_ext.contains(t)
 }
 
 /// G5 A3: some parameter has the inout mode (a mutable borrow of caller storage)
@@ -2981,6 +3001,31 @@ impl<'a> FnGen<'a> {
         let src = self.spill(v)?;
         let ty = need_ty(&v.ty)?.to_string();
         let dst = self.new_out(&ty);
+        if owns_positive(&ty) {
+            let original = self.load(&V::agg(src, &ty))?;
+            self.ins(format!("store {} {}, ptr {dst}", lty(&ty), original.a))?;
+            let active = self.tag_of(&original, false)?;
+            let copy = self.label("clonepayload");
+            let done = self.label("cloned");
+            self.condbr(&active, &copy, &done)?;
+            self.place(&copy);
+            let payload = g_arg(&ty);
+            let value = self.get(&original, &ty, 1, payload, false)?;
+            let owned = if is_arr_name(payload) {
+                self.m.g6_v2 = true;
+                let size = buffer_size(&value);
+                let data = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 {size}, i64 {size})", value.a, value.b))?;
+                V { a: data, c: Some(value.b.clone()), ..value }
+            } else {
+                self.clone_val(&value)?
+            };
+            let field = g9_gep(self, &lty(&ty), &dst, 1)?;
+            let packed = self.pack(&owned, payload, false)?;
+            self.ins(format!("store {} {packed}, ptr {field}", lty(payload)))?;
+            self.br(&done)?;
+            self.place(&done);
+            return self.load(&V::agg(dst, &ty));
+        }
         let sym = if let Some(elem) = native_vec_elem(&ty) {
             let deque = native_deque(&ty);
             self.m.vec_elems.insert((elem.to_string(), deque));
@@ -3000,6 +3045,26 @@ impl<'a> FnGen<'a> {
     }
 
     fn drop_agg_slot(&mut self, ty: &str, p: &str) -> R<()> {
+        if owns_positive(ty) {
+            let active = self.op(format!("load i1, ptr {p}"))?;
+            let release = self.label("release");
+            let done = self.label("released");
+            self.condbr(&active, &release, &done)?;
+            self.place(&release);
+            let slot = g9_gep(self, &lty(ty), p, 1)?;
+            let payload = g_arg(ty);
+            if is_arr_name(payload) {
+                if payload != "array" { self.m.g6_v2 = true; }
+                let header = self.op(format!("load {ARR}, ptr {slot}"))?;
+                let v = self.unpack(&header, payload, false)?;
+                self.free_val(&v)?;
+            } else {
+                self.drop_agg_slot(payload, &slot)?;
+            }
+            self.br(&done)?;
+            self.place(&done);
+            return Ok(());
+        }
         if is_owned_result(ty) {
             let slot = g9_gep(self, &lty(ty), p, 2)?;
             return self.drop_agg_slot("string", &slot);
@@ -3044,50 +3109,46 @@ impl<'a> FnGen<'a> {
     fn owned_match(&mut self, m: &Match) -> R<()> {
         let scrutinee = &m.scrutinee;
         let ty = need_ty(expr_ty(scrutinee))?;
-        if let Expr::Var(var) = scrutinee {
-            if !matches!(self.lookup(&var.name)?, Bind::Slot(_)) {
-                return Err(e2_diag(m.line, m.col, &format!(
-                    "a match on the borrowed Result<_, String> {} needs the Rust backend", var.name)));
-            }
-        }
         self.begin_temps();
-        let value = self.ev(scrutinee, false)?;
-        for temp in self.temps.pop().ok_or_else(|| IDX_ERR.to_string())?.iter().rev() {
-            if temp.k != value.k || temp.a != value.a {
-                self.free_val(temp)?;
-            }
-        }
-        let layout = lty(ty);
-        let tag = self.op(format!("extractvalue {layout} {}, 0", value.a))?;
-        // LB8 R-6g7-1: Result<(), String> has no Ok payload to read
-        let ok = if g_arg(ty) == "unit" { None } else { Some(self.get(&value, ty, 1, g_arg(ty), false)?) };
-        let handle = self.op(format!("extractvalue {layout} {}, 2", value.a))?;
-        if matches!(scrutinee, Expr::Var(_)) {
-            let slot = g9_gep(self, &layout, value.p.as_deref().ok_or_else(|| IDX_ERR.to_string())?, 2)?;
-            self.ins(format!("store {ARR} zeroinitializer, ptr {slot}"))?;
-        }
+        // Consume just the selected place; the remaining record fields stay live.
+        let value = if matches!(scrutinee, Expr::Var(_) | Expr::FieldAccess(_)) {
+            let slot = self.inout_place_ptr(scrutinee).map_err(|_| e2_diag(m.line, m.col,
+                &format!("a match on the borrowed {ty} needs the Rust backend")))?;
+            let v = self.op(format!("load {}, ptr {slot}", lty(ty)))?;
+            self.ins(format!("store {} zeroinitializer, ptr {slot}", lty(ty)))?;
+            V::agg(v, ty)
+        } else {
+            self.ev(scrutinee, true)?
+        };
+        self.end_temps()?;
+        let tag = self.tag_of(&value, false)?;
         let yes = self.label("armT");
         let no = self.label("armF");
         let end = self.label("endmatch");
         self.condbr(&tag, &yes, &no)?;
         let mut reach = false;
-        for (ctor, label) in [("Ok", yes), ("Err", no)] {
-            let arm = m.arms.iter().find(|arm| arm.ctor == ctor).ok_or_else(|| IDX_ERR.to_string())?;
-            self.place(&label);
+        for arm in &m.arms {
+            let positive = matches!(arm.ctor.as_str(), "Some" | "Ok");
+            self.place(if positive { &yes } else { &no });
+            let (idx, payload) = if positive { (1, g_arg(ty)) } else { (2, g_error(ty)) };
             let mut bind = Vec::new();
             let mut own = None;
-            if let Some(name) = arm.binders.first() {
-                let binding = if ctor == "Ok" {
-                    Bind::Ssa(ok.clone().ok_or_else(|| IDX_ERR.to_string())?)
+            let owns = if positive { owns_positive(ty) } else { is_owned_result(ty) };
+            if arm.ctor != "None" && payload != "unit" && (owns || !arm.binders.is_empty()) {
+                let v = self.get(&value, ty, idx, payload, false)?;
+                if let Some(name) = arm.binders.first() {
+                    let binding = if owns {
+                        let slot = self.new_slot(name, payload)?;
+                        self.store(&slot, &v)?;
+                        own = Some(slot.clone());
+                        Bind::Slot(slot)
+                    } else {
+                        Bind::Ssa(v)
+                    };
+                    bind.push((name.clone(), binding));
                 } else {
-                    let slot = self.new_slot(name, "string")?;
-                    self.ins(format!("store {ARR} {handle}, ptr {}", slot.a))?;
-                    own = Some(slot.clone());
-                    Bind::Slot(slot)
-                };
-                bind.push((name.clone(), binding));
-            } else if ctor == "Err" {
-                self.drop_agg(&V::agg(&handle, "string"))?;
+                    self.free_val(&v)?;
+                }
             }
             if self.run_block_with_owner(&arm.body, bind, false, own)? {
                 self.br(&end)?;
@@ -3650,6 +3711,16 @@ impl<'a> FnGen<'a> {
         let x = match expr_ty(a).as_deref().filter(|t| fixed_key(t).is_some()) {
             // L-gaps 20: an `Option<[T; N]>` payload copies from the array's storage (as a fixed variant field)
             Some(t) => V::agg(if c { self.cfixed_ptr(a)? } else { self.fixed_ptr(a)? }, t),
+            None if !c && owns_positive(&ty) && e.name != "Err" => {
+                // consume_payload also treats a bare local as a move in this position.
+                if let Expr::Var(v) = a.as_ref() {
+                    let moved = Expr::Move(Move { line: v.line, col: v.col, name: v.name.clone(),
+                        fields: Vec::new(), ty: v.ty.clone() });
+                    self.ev(&moved, true)?
+                } else {
+                    self.ev(a, true)?
+                }
+            }
             None => self.evf(a, c, false)?,
         };
         if e.name == "Some" || e.name == "Ok" {
@@ -5313,7 +5384,7 @@ impl<'a> FnGen<'a> {
                 && !self.funcs.contains_key(&c.name) && native_vec_call_elem(c).is_some()) => {
                 self.native_vec_match(x)
             }
-            Stmt::Match(x) if expr_ty(&x.scrutinee).as_deref().is_some_and(is_owned_result) => self.owned_match(x),
+            Stmt::Match(x) if expr_ty(&x.scrutinee).as_deref().is_some_and(owned_sum) => self.owned_match(x),
             Stmt::Match(x) if self.is_ext_opt(expr_ty(&x.scrutinee)) => {
                 // G9 A3: the scrutinee is borrowed, never consumed; every temporary it created (a fresh scrutinee, a
                 // fresh base of a field path, a fresh argument) is moved into owner slots of a scope that spans all
@@ -6031,10 +6102,10 @@ impl<'a> FnGen<'a> {
                         return Ok(v);
                     }
                     let ty = need_ty(&v.ty)?;
-                    if is_owned_result(ty) {
+                    if owned_sum(ty) {
                         let Bind::Slot(slot) = &bd else {
                             return Err(e2_diag(x.line, x.col, &format!(
-                                "moving the borrowed Result<_, String> {} needs the Rust backend", x.name)));
+                                "moving the borrowed {ty} {} needs the Rust backend", x.name)));
                         };
                         self.ins(format!("store {} zeroinitializer, ptr {}", lty(ty), slot.a))?;
                         v.p = None;
@@ -6168,7 +6239,8 @@ impl<'a> FnGen<'a> {
                     return self.fresh(value, owned);
                 }
                 if x.ty.as_deref().map_or(false, is_gopt) {
-                    return self.mk_gctor(x, false); // G3
+                    let v = self.mk_gctor(x, false)?;
+                    return if owns_positive(need_ty(&x.ty)?) { self.fresh(v, owned) } else { Ok(v) };
                 }
                 if x.name == "None" {
                     return Ok(V::with_b(Kind::Opt, "false", "0"));
@@ -6421,6 +6493,13 @@ impl<'a> FnGen<'a> {
         let a = &e.args;
         if let Some(target) = crate::intwidth::of(n) {
             return self.ev_cast(arg(a, 0)?, target);
+        }
+        if matches!(n, "pruv_str_char" | "pruv_str_char_width") {
+            let text = self.ev(arg(a, 0)?, false)?;
+            let (data, _) = self.string_bytes(text)?;
+            let index = self.ev(arg(a, 1)?, false)?;
+            let ptr = self.op(format!("getelementptr inbounds i8, ptr {data}, i64 {}", index.a))?;
+            return self.utf8_char(&ptr, n == "pruv_str_char_width");
         }
         if n == "len" {
             if let Some(f) = expr_ty(arg(a, 0)?).as_deref().and_then(fixed_key) {
@@ -7460,6 +7539,43 @@ impl<'a> FnGen<'a> {
         self.string_value(&dst, &required, &cap, owned)
     }
 
+    /// The chars loop advances by this width from a character boundary in a valid str.
+    fn utf8_char(&mut self, ptr: &str, width_only: bool) -> R<V> {
+        let lead = self.op(format!("load i8, ptr {ptr}"))?;
+        let done = self.label("decoded");
+        let mut arms = Vec::new();
+        let kind = if width_only { Kind::I64 } else { vkind("char") };
+        for (width, limit, mask) in [(1, 128, 127), (2, 224, 31), (3, 240, 15), (4, 0, 7)] {
+            let next = self.label("longer");
+            if width < 4 {
+                let fits = self.op(format!("icmp ult i8 {lead}, {limit}"))?;
+                let read = self.label("readchar");
+                self.condbr(&fits, &read, &next)?;
+                self.place(&read);
+            }
+            let value = if width_only {
+                width.to_string()
+            } else {
+                let bits = self.op(format!("and i8 {lead}, {mask}"))?;
+                let mut code = self.op(format!("zext i8 {bits} to i32"))?;
+                for offset in 1..width {
+                    let p = self.op(format!("getelementptr inbounds i8, ptr {ptr}, i64 {offset}"))?;
+                    let byte = self.op(format!("load i8, ptr {p}"))?;
+                    let low = self.op(format!("and i8 {byte}, 63"))?;
+                    let low = self.op(format!("zext i8 {low} to i32"))?;
+                    let shifted = self.op(format!("shl i32 {code}, 6"))?;
+                    code = self.op(format!("or i32 {shifted}, {low}"))?;
+                }
+                code
+            };
+            arms.push(format!("[{value}, %{}]", self.cur));
+            self.br(&done)?;
+            if width < 4 { self.place(&next); }
+        }
+        self.place(&done);
+        Ok(V::new(kind, self.op(format!("phi {} {}", kind.name(), arms.join(", ")))?))
+    }
+
     fn encode_char(&mut self, scalar: &str) -> R<(String, String)> {
         let bytes = self.g6_out("[4 x i8]");
         let done = self.label("encoded");
@@ -8149,7 +8265,25 @@ impl<'a> FnGen<'a> {
                 let ty = need_ty(&x.ty)?.to_string();
                 self.spill(&V::agg(format!("%p.{}", n), &ty))
             }
-            Expr::Call(c) if c.name == "err_val" && expr_ty(e).as_deref() == Some("string") => {
+            // Contract constructors borrow the descriptor for the duration of the check.
+            Expr::Ctor(c) if c.ty.as_deref().is_some_and(owns_positive) => {
+                let ty = need_ty(&c.ty)?;
+                let mut raw = "zeroinitializer".to_string();
+                if let Some(arg) = c.arg.as_deref() {
+                    let pos = c.name != "Err";
+                    let (idx, payload) = if pos { (1, g_arg(ty)) } else { (2, g_error(ty)) };
+                    let v = if self.is_ext(payload) {
+                        let p = self.cx(arg)?;
+                        self.load(&V::agg(p, payload))?
+                    } else {
+                        if payload == "i64" { self.g9_real(arg, Some(payload))? } else { self.cev(arg)? }
+                    };
+                    if pos { raw = self.op(format!("insertvalue {} {raw}, i1 true, 0", lty(ty)))?; }
+                    raw = self.put(&raw, ty, idx, &v, payload, false)?;
+                }
+                self.spill(&V::agg(raw, ty))
+            }
+            Expr::Call(c) if matches!(c.name.as_str(), "some_val" | "ok_val" | "err_val") && self.is_ext_opt(expr_ty(e)) => {
                 let value = self.cev(e)?;
                 self.spill(&value)
             }
@@ -8942,6 +9076,24 @@ impl<'a> FnGen<'a> {
                     }
                     let r = self.op(format!("{} i128 {}, {}", ins, x.a, y.a))?;
                     return Ok(V::new(Kind::I128, r));
+                }
+                if matches!(n, "is_some" | "is_ok" | "some_val" | "ok_val" | "err_val")
+                    && expr_ty(arg(a, 0)?).as_deref().is_some_and(owns_positive)
+                {
+                    let operand = arg(a, 0)?;
+                    let ty = need_ty(expr_ty(operand))?;
+                    let ptr = self.cx(operand)?;
+                    let tag = self.op(format!("load i1, ptr {ptr}"))?;
+                    if matches!(n, "is_some" | "is_ok") { return Ok(V::new(Kind::I1, tag)); }
+                    let err = n == "err_val";
+                    let msg = match n { "some_val" => "some_val of None", "ok_val" => "ok_val of Err", _ => "err_val of Ok" };
+                    self.guard(&tag, und(msg.into()), err)?;
+                    let (idx, payload) = if err { (2, g_error(ty)) } else { (1, g_arg(ty)) };
+                    let p = g9_gep(self, &lty(ty), &ptr, idx)?;
+                    let raw = self.op(format!("load {}, ptr {p}", lty(payload)))?;
+                    if self.is_ext(payload) { return Ok(V::agg_p(raw, payload, p)); }
+                    let v = self.unpack(&raw, payload, false)?;
+                    return if is_arr_name(payload) { Ok(v) } else { self.to_c(&v, payload) };
                 }
                 if matches!(n, "is_some" | "is_ok" | "some_val" | "ok_val" | "err_val")
                     && expr_ty(arg(a, 0)?).as_deref().is_some_and(is_owned_result)
@@ -9751,6 +9903,10 @@ fn g9_clone_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
                 let a1 = g.op(format!("insertvalue {} {}, ptr {}, 0", ARR, x, np))?;
                 let a2 = g.op(format!("insertvalue {} {}, i64 {}, 2", ARR, a1, n))?; // P3: the new block holds exactly len elements
                 g.ins(format!("store {} {}, ptr {}", ARR, a2, gd))?;
+            } else if owns_positive(ft) {
+                let v = g.load(&V::agg(gs, ft))?;
+                let copy = g.clone_val(&v)?;
+                g.ins(format!("store {} {}, ptr {gd}", lty(ft), copy.a))?;
             } else if let Some(elem) = native_vec_elem(ft) {
                 let deque = native_deque(ft);
                 g.m.vec_elems.insert((elem.to_string(), deque));
@@ -10152,7 +10308,7 @@ fn g9_weight(g: &mut FnGen, t: &str, p: &str, bud: &str) -> R<Option<String>> {
         let end = g.label("gwe");
         g.condbr(&tag, &yes, &end)?;
         g.place(&yes);
-        let w = g9_weight(g, x, &pl, bud)?.unwrap_or_else(|| "None".to_string());
+        let w = g9_weight(g, x, &pl, bud)?.unwrap_or_else(|| "0".to_string());
         let wcur = g.cur.clone();
         g.br(&end)?;
         g.place(&end);
@@ -10540,6 +10696,7 @@ fn g6_type_ok(t: &str, vec_elems: &BTreeSet<String>) -> bool {
     if is_collection(t) {
         return g6_coll_ok(t);
     }
+    if owns_positive(t) { return true; }
     if is_owned_result(t) {
         // The typed Result check already requires a value Ok payload.
         return !contains_collection(g_arg(t));
@@ -10661,22 +10818,6 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     // R-6g9-19: the caller does not free a static text result
     if let Some(f) = prog.functions.iter().find(|f| crate::codegen::static_str_fn(f)) {
         return backend(f.line, f.col, "a static text result (R-6g9-19)");
-    }
-    // R-6q-6 (SD-LANG-6): `for c in s.chars()` (the hidden character read) is Rust-only for now (llvm_pending)
-    for f in &prog.functions {
-        let mut at = None;
-        walk_stmts(&f.body, &mut |n: Node<'_>| {
-            if let Node::Expr(Expr::Call(c)) = n {
-                if c.name == "pruv_str_char" && at.is_none() {
-                    at = Some((c.line, c.col));
-                }
-            }
-        });
-        if let Some((line, col)) = at {
-            return Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
-                "a `for c in s.chars()` loop is not implemented by the llvm codegen layer yet (R-6q-6)",
-                "use the Rust backend"));
-        }
     }
     crate::foreign::first_g6_use(prog)?;
     let vec_elems = recursive_vec_elements(prog);
@@ -10954,8 +11095,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
     };
     let in_type = |ty: &GType, in_decl| {
         fn reject<'a>(ty: &'a GType, in_decl: bool, specialized: &'a HashMap<String, Vec<GType>>, decls: Decls) -> Option<&'a GType> {
-            if ty.has_owned_value() {
-                // R-6e-29 / R-6e-31: an owned String or buffer in the Some / Ok position has no LLVM layout yet (llvm_pending)
+            if ty.has_owned_value() && !owns_positive(&ty.to_key()) {
                 return Some(ty);
             }
             if ty.has_string_error() {
@@ -11028,7 +11168,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
     });
     let (line, col, name, (ty, owned)) = decls.chain(functions).min_by_key(|(line, col, _, _)| (*line, *col))?;
     let detail = if owned >= 2 {
-        "an Option or Result with an owned String, array or Vec in the Some / Ok position, which the llvm codegen layer does not support yet (R-6e-29, R-6e-31)"
+        "an owned payload combination that the llvm codegen layer does not support (Option of [f64], Vec<f64> or Vec<String>, or an owned Ok payload with a non-i64 error)"
     } else if owned == 1 {
         "an owned String error Result that the llvm codegen layer supports only with a value Ok type (i64, bool, a value struct or enum, or an Option of one), outside records and other generic types"
     } else {

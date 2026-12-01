@@ -1360,8 +1360,9 @@ fn tree_count(t: Tree) -> i64
   argument, an enum payload (also a named payload field) and a collection element (`Vec<Option<String>>`) are `type/foreign_owned_type`,
   `Option<str>` is `type/type_argument`. Rust prints `Option<String>` / `Result<Option<String>, E>` and passes a
   read parameter as `&Option<String>`. The proof story is the LG11 one: the verifier models the value as an
-  Option / Result of a `String` value, and the ownership pass (not the verifier) rules out a use after a move. The
-  LLVM backend has no layout for it yet: `codegen/unsupported_type` "... R-6e-29" (llvm_pending).
+  Option / Result of a `String` value, and the ownership pass (not the verifier) rules out a use after a move. LLVM
+  (SD-LANG-10): the option is its tag followed by the inline `String` owner; clone, drop, the constructor move, contracts
+  over `some_val` and the owned `match` / `if let` run, so the R-6e-29 runtime samples run on both backends.
   Tests: [enum payload](tests/spec/r6e_29_enum_payload.pruv), [Result field](tests/spec/r6e_29_result_field.pruv), [not Copy](tests/spec/r6e_29_record_not_copy.pruv), [runtime](tests/runtime/r6e_29_string_value.pruv), [accept](tests/spec/r6e_29_owned_value.pruv),
   [rejects](tests/spec/r6e_29_reuse_after_match.pruv), [ctor move](tests/spec/r6e_29_ctor_moves.pruv),
   [read param](tests/spec/r6e_29_read_param_match.pruv), [Vec element](tests/spec/r6e_29_vec_elem.pruv),
@@ -1439,12 +1440,14 @@ fn tree_count(t: Tree) -> i64
   (`type/foreign_borrow`). A contract over such an option is R-6e-31a. Every other position stays rejected: `Option<Option<[i64]>>`, `Result<[i64], E>`, `Result<Option<[i64]>, E>`
   and a generic declaration argument are `type/type_argument` (`W<Option<Vec<i64>>>` is `type/foreign_owned_type`); a field of a generic declaration is `type/field_type`; an enum payload and a collection element are
   `type/foreign_owned_type`. `Option<[u16]>` is R-6e-31d, and an
-  `Option` of a struct that holds an array, `Vec` or `String` (`Option<Plan>`) is still `type/type_argument` (SD-LANG-9).
+  `Option` of a plain collection struct (`Option<Plan>`) is R-6e-31g; of a struct with a view field it stays `type/type_argument`.
   `[f64]`, `Vec<f64>` and `Vec<String>` payloads are R-6e-31f.
   Rust prints `Option<Vec<i64>>` for both payloads (a Pruv `[i64]` is a Rust `Vec<i64>`). Proof story: the verifier
   models the payload as the same buffer value (length and element array) as an array or `Vec` local, so `len(t)` and
   `t[i]` of the `Some(t)` binder carry the facts of the value that was moved in; the ownership pass rules out a use after
-  a move. LLVM: `codegen/unsupported_type` "... R-6e-29, R-6e-31" (llvm_pending).
+  a move. LLVM (SD-LANG-10): `[i64]` / `Vec<i64>` / `[u16]` payloads use the R-6e-29 inline-owner layout and run
+  (R-6e-31a contracts, R-6e-31d, R-6e-31e field match included, [if let](tests/runtime/sdl10_llvm_owned_if_let.pruv));
+  the R-6e-31f payloads (`[f64]`, `Vec<f64>`, `Vec<String>`) stay `codegen/unsupported_type` (llvm_pending).
   Tests: [accept](tests/spec/r6e_31_owned_buffer.pruv), [not Copy](tests/spec/r6e_31_record_not_copy.pruv),
   [runtime](tests/runtime/r6e_31_owned_buffer.pruv), rejected: [use after move](tests/spec/r6e_31_reuse_after_move.pruv),
   [read parameter](tests/spec/r6e_31_read_param_match.pruv), [enum payload](tests/spec/r6e_31_enum_payload.pruv),
@@ -1532,6 +1535,28 @@ fn tree_count(t: Tree) -> i64
   [generic field](tests/must_reject/sdl8_option_f64_generic_field.pruv), [nested option parameter](tests/must_reject/sdl8_option_f64_nested_opt.pruv),
   [use after move](tests/must_reject/sdl8_option_vecstr_reuse.pruv), [nested option](tests/must_reject/sdl8_option_vecf64_nested.pruv),
   [Vec element](tests/must_reject/sdl8_option_f64_elem.pruv), [enum payload](tests/must_reject/sdl8_option_vecstr_enum.pruv).
+- R-6e-31g **`Option<P>` of a plain collection struct (SD-LANG-10, 2026-12-01).** `P` is a non-generic, non-recursive
+  struct whose fields are all owned (`String`, owned arrays, `Vec` of `i64` / `bool` / owned aggregates, nested plain
+  collection structs, or (this row) `Option<P2>` of one); a field that is a view (`str`, `[T]` borrowed) or generic keeps
+  `P` out. `Option<P>` is then an owned payload type in a parameter, a return, a local and a struct field, `Some(p)` moves
+  `p`, `match o { Some(p) => .., None => .. }` binds the owned record, and a record field of type `Option<P>` follows
+  R-6e-31e. A `match` on an owned local (or a field path of one) moves the payload into the binder, so a later use of
+  the option, a second `match` or a `match` in a loop body is `type/foreign_move` / `type/foreign_loop_move`; a `match`
+  on a read parameter borrows. Copying the option (`let b = o` after which `o` is read again) or passing it to a read
+  parameter clones / borrows it exactly like `P` (Rust `o.clone()` / `&Option<P>`); the clone needs `! alloc`
+  (`effect/missing_effect`). A use after `Some(p)`, a `move` or a field move is `type/foreign_move`. A `take o: Option<P>`
+  parameter is not accepted yet (`type/foreign_move`, SD-LANG-11). Rejected positions stay those of R-6e-31:
+  `Result<P, E>` and a user generic argument are `type/type_argument`, a collection element (`Vec<Option<P>>`) and an
+  enum payload are `type/foreign_owned_type`, and `Option<V>` of a struct with a view field is `type/type_argument`. Rust `Option<P>`. Proof story: the payload is the record value with its
+  R-6e-31 buffers; the binder's fields carry their existing length/element facts, so reads need the usual index and range
+  obligations. LLVM: runs (the payload is the existing owned-record layout behind the option tag).
+  Tests: [accept](tests/spec/r6e_31g_option_struct.pruv), [runtime](tests/runtime/r6e_31g_option_struct.pruv),
+  rejected: [use after move](tests/spec/r6e_31g_moved.pruv), [use after move, must_reject](tests/must_reject/sdl10_opt_struct_moved.pruv),
+  [Ok position](tests/must_reject/sdl10_opt_struct_result.pruv), [Vec element](tests/must_reject/sdl10_opt_struct_vec.pruv),
+  [view field](tests/must_reject/g9_ext_in_option.pruv), [Some(p) reuse](tests/must_reject/sdl10_opt_struct_some_reuse.pruv),
+  [match twice](tests/must_reject/sdl10_opt_struct_match_twice.pruv), [match in a loop](tests/must_reject/sdl10_opt_struct_match_loop.pruv),
+  [field match then whole](tests/must_reject/sdl10_opt_struct_field_then_whole.pruv),
+  [enum payload](tests/must_reject/sdl10_opt_struct_enum_payload.pruv), [clone without alloc](tests/must_reject/sdl10_opt_struct_copy_alloc.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -3271,6 +3296,22 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   [body call](tests/must_reject/sdl9_lemma_body_call.pruv), [argument](tests/must_reject/sdl9_lemma_argument.pruv),
   [false ensures](tests/must_reject/sdl9_lemma_false.pruv), [recursion](tests/must_reject/sdl9_lemma_recursive.pruv),
   [requires](tests/must_reject/sdl9_lemma_requires.pruv).
+- R-6o-8 **block-scoped reveal (SD-LANG-10, gap 52).** `reveal F, G in { .. }` reveals each named opaque function
+  (R-6o-3; a name that is not an opaque function is `type/reveal_target`) only up to the block's closing `}`: inside
+  the block applications of `F` equal its body as after `reveal F;`, and at the block's end, on every path that
+  reaches it, the verifier drops the equations (and the facts their evaluation added) of the functions the block
+  revealed, so later obligations see `F` as a symbol again. Facts proved inside the block (an `assert`, a call's
+  `ensures`, an assignment) stay. A function already revealed when the block starts stays revealed after it; in nested
+  blocks only the block that revealed a function hides it. A path that leaves the block by `return`, `?`, `break` or
+  `continue` keeps the equations on that path (they are true equations, R-6o-4, so keeping them is sound). The block
+  is proof-only: Rust and LLVM emit its statements in place with no block of their own, so a `let` (or `let .. else`)
+  directly in it is `parse/syntax` (the binding would outlive the block); statements nested in an `if`, `match` or
+  loop inside it are ordinary. `reveal F, G;` without `in { }` is `parse/syntax` (one name per plain `reveal`).
+  Proof story: dropping hypotheses only weakens a path, and each fact kept was proved while the equations held.
+  Tests: [accept](tests/spec/r6o_8_reveal_block.pruv), [runtime, both backends, no code](tests/runtime/r6o_8_reveal_block.pruv),
+  rejected: [scope end](tests/spec/r6o_8_scope_end.pruv), [scope end on an `if` path](tests/must_reject/sdl10_reveal_block_after.pruv),
+  [let in the block](tests/must_reject/sdl10_reveal_block_let.pruv), [target](tests/must_reject/sdl10_reveal_block_target.pruv),
+  [several names without a block](tests/must_reject/sdl10_reveal_list_no_block.pruv).
 
 ## 6p. Scalar integer widths (P1, P3)
 ```
@@ -3857,8 +3898,8 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   non-ASCII `c` also gives `k + 2 <= len(P)` inside the body (before `w` is read at the step). No
   other relation between `c` and the bytes is known, so a character count is not `len(P)`. In an invariant `index(c)`
   is `k`, the bytes already visited. The body holds `P` read-only (`type/recursive_borrow`); `break` and `continue`
-  are R-6r. Code: Rust emits `for c in P.chars() {`, with no offset or decode code; LLVM rejects the loop with
-  `codegen/unsupported_type` (llvm_pending). Tests: [accept](tests/spec/r6q_6_chars.pruv),
+  are R-6r. Code: Rust emits `for c in P.chars() {`, with no offset or decode code; LLVM (SD-LANG-10) walks the bytes with the
+  offset and decodes each scalar with its UTF-8 width, so the runtime sample runs on both backends. Tests: [accept](tests/spec/r6q_6_chars.pruv),
   [runtime](tests/runtime/r6q_6_chars.pruv), [count](tests/spec/r6q_6_char_count.pruv),
   [non-ASCII lead](tests/spec/r6q_6_non_ascii.pruv), [mutation](tests/spec/r6q_6_mutate.pruv),
   [adapter](tests/spec/r6q_6_adapter.pruv), [not text](tests/spec/r6q_6_not_text.pruv),
@@ -5662,7 +5703,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/method_receiver` | type | a method call whose receiver has no known static type, or an `inout self` method on a receiver that is not a place (R-6x-3) |
 | `type/lemma_argument` | type | an argument of a `lemma fn` call that is not a place, integer or bool literal, operator or `len(..)` (R-6o-7) |
 | `type/lemma_call` | type | a `lemma fn` called outside a whole expression statement (contract, `assert`, `par`, value) or passed as a callback to a `fn`-typed parameter (a closure-typed parameter gives `type/closure_position` first), or a lemma body calling a non-lemma function (R-6o-7) |
-| `type/lemma_signature` | type | a `lemma fn` that does not return `()`, has effects, `inout`/`take` parameters, type parameters or a cost clause, or is `main` or a host entry (R-6o-7) |
+| `type/lemma_signature` | type | a `lemma fn` that does not return `()`, has effects, `inout`/`take` parameters, type parameters or a cost clause, or is `main` or a host entry (R-6o-7; the fix text then suggests a new lemma name) |
 | `type/missing_return` | type | a function may reach its end without returning |
 | `type/name_collision` | type | one name is both a type and a function |
 | `type/net_unconsumed` | type | a temporary `Socket` or `Listener` is never consumed |
@@ -5702,7 +5743,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/try_error_type` | type | a `?` whose error type differs from the function's error type (section 6c) |
 | `type/result_scope` | type | `result` used outside `ensures` where it is not a declared name (R-1-1) |
 | `type/return_type` | type | a `return` that does not match the result type |
-| `type/reveal_target` | type | `reveal` of something that is not an opaque function (R-6o-3) |
+| `type/reveal_target` | type | `reveal` of something that is not an opaque function (R-6o-3, also a name of a `reveal .. in { }` block, R-6o-8) |
 | `type/shadow` | type | a name that is already defined is bound again |
 | `type/size_type` | type | `size` of a value that is not a non-generic struct or enum |
 | `type/sort_elem` | type | `sorted`, `arr_binary_search` or `arr_sort` on an array whose elements are not `i64`, `u8` or `u16` (R-6z2-1, R-6z2-2, R-6z2-3) |

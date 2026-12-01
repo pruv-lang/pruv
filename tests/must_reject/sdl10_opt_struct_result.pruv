@@ -1,0 +1,5 @@
+// R-6e-31g (SD-LANG-10): Option<Plan> of a plain collection struct is an owned payload;
+struct Item { text: String, status: i64 }
+struct Plan { items: Vec<Item>, more: i64, at: String }
+// a Result Ok payload of such a struct stays type/type_argument
+fn f(x: i64) -> Result<Plan, i64> ! alloc { let v: Vec<Item> = vec_new::<Item>(); return Ok(Plan { items: move v, more: 0, at: string_new() }); }

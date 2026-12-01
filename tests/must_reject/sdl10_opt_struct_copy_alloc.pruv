@@ -1,0 +1,7 @@
+// R-6e-31g (SD-LANG-10 audit): copying an Option<Plan> clones the payload and needs ! alloc
+struct Item { text: String, status: i64 }
+struct Plan { items: Vec<Item>, more: i64, at: String }
+fn cp(o: Option<Plan>) -> i64 {
+  let b: Option<Plan> = o;
+  match b { Some(p) => { return p.more; } None => { return 0; } }
+}

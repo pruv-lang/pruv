@@ -1,0 +1,12 @@
+// R-6e-31g (SD-LANG-10 audit): match w.plan moves the field; w whole is then partly moved
+struct Item { text: String, status: i64 }
+struct Plan { items: Vec<Item>, more: i64, at: String }
+struct Window { trimmed: bool, plan: Option<Plan> }
+fn mk(x: i64) -> Option<Plan> ! alloc { if x < 0 { return None; } return Some(Plan { items: vec_new::<Item>(), more: 1, at: string_from("a") }); }
+fn eat(take w: Window) -> i64 { if w.trimmed { return 1; } return 0; }
+pub fn run(x: i64) -> i64 ! alloc {
+  let w: Window = Window { trimmed: true, plan: mk(x) };
+  let mut s: i64 = 0;
+  match w.plan { Some(r) => { s = 1; } None => { s = 2; } }
+  return s + eat(move w);
+}

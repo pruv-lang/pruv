@@ -1,0 +1,41 @@
+// spec: R-6o-8 accept
+// a block-scoped reveal: the equations hold inside the block, the facts its asserts prove stay after it
+pub opaque pred fn pos_at(a: [i64], i: i64) -> bool { return 0 <= i && i < len(a) && a[i] > 0; }
+pub opaque pred fn small(a: [i64], i: i64) -> bool { return 0 <= i && i < len(a) && a[i] < 100; }
+
+pub fn read(a: [i64], i: i64) -> i64
+  requires pos_at(a, i) && small(a, i)
+  ensures result > 0 && result < 100
+{
+  reveal pos_at, small in {
+    assert 0 <= i && i < len(a);
+    assert a[i] > 0 && a[i] < 100;
+  }
+  return a[i];
+}
+
+// a function already revealed before the block stays revealed after it
+pub fn keep(a: [i64], i: i64) -> i64
+  requires pos_at(a, i)
+  ensures result > 0
+{
+  reveal pos_at;
+  reveal pos_at in {
+    assert 0 <= i;
+  }
+  return a[i];
+}
+
+// nested blocks: the inner end does not hide what the outer block revealed
+pub fn nest(a: [i64], i: i64) -> i64
+  requires pos_at(a, i) && small(a, i)
+  ensures result > 0
+{
+  reveal pos_at in {
+    reveal small, pos_at in {
+      assert a[i] < 100;
+    }
+    assert 0 <= i && i < len(a) && a[i] > 0;
+  }
+  return a[i];
+}
