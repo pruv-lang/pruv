@@ -14,7 +14,7 @@
 //   path::db_error/internal_at/toobig_at/columns_at -> db_fail, fail, Fail
 
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -73,7 +73,8 @@ struct Draft {
 
 #[derive(Default)]
 struct Collector {
-    drafts: Vec<Draft>,
+    drafts: VecDeque<Draft>, // only the newest MAX_TURNS can ever be kept (shared pkgs turns layout, SHAPE-DIFF-21 H04)
+    dropped: bool,
     open: bool,
     model: Option<(String, String)>,
 }
@@ -823,12 +824,16 @@ fn count_tools(parts: &[Value]) -> i64 {
 // Pruv: turns::begin (the prompt clipped to 32768 bytes on a scalar boundary)
 fn begin(c: &mut Collector, prompt: &str, at: Option<String>) {
     let turn = Turn { clipped: prompt.len() > MAX_FIELD, prompt: clip_bytes(prompt, MAX_FIELD).to_owned(), created: at, ..Turn::default() };
-    c.drafts.push(Draft { turn, used: 0 });
+    if c.drafts.len() == MAX_TURNS {
+        c.drafts.pop_front();
+        c.dropped = true;
+    }
+    c.drafts.push_back(Draft { turn, used: 0 });
 }
 
 // Pruv: turns::answer (the reply budget `used`, "\n\n" separators, whole-scalar clip)
 fn answer(c: &mut Collector, text: &str, at: Option<String>) {
-    let Some(Draft { turn, used }) = c.drafts.last_mut() else { return };
+    let Some(Draft { turn, used }) = c.drafts.back_mut() else { return };
     if at.is_some() {
         turn.completed = at;
     }
@@ -852,7 +857,7 @@ fn answer(c: &mut Collector, text: &str, at: Option<String>) {
 
 // Pruv: turns::tool
 fn tool(c: &mut Collector, n: i64) {
-    if let Some(d) = c.drafts.last_mut() {
+    if let Some(d) = c.drafts.back_mut() {
         d.turn.tools = (d.turn.tools + n).min(1_000_000_000_000_000);
     }
 }
@@ -898,19 +903,16 @@ fn feed(c: &mut Collector, msg: &Value) -> Result<(), ()> {
     }
 }
 
-// Pruv: turns::finish (the last 200 drafts, the newest suffix within 2 MiB, written oldest first)
+// Pruv: turns::finish (the newest suffix of the last 200 drafts within 2 MiB, written oldest first)
 fn finish(c: Collector) -> (Vec<Turn>, bool) {
-    let mut turns: Vec<Turn> = c.drafts.into_iter().map(|d| d.turn).collect();
-    let begun = turns.len();
-    turns.reverse();
     let mut total = 0;
-    let kept = turns.iter().take(MAX_TURNS).take_while(|t| {
-        total += t.prompt.len() + t.reply.len();
+    let kept = c.drafts.iter().rev().take_while(|d| {
+        total += d.turn.prompt.len() + d.turn.reply.len();
         total <= MAX_BYTES
     }).count();
-    turns.truncate(kept);
-    turns.reverse();
-    (turns, kept < begun)
+    let remove = c.drafts.len() - kept;
+    let turns: Vec<Turn> = c.drafts.into_iter().skip(remove).map(|d| d.turn).collect();
+    (turns, c.dropped || remove > 0)
 }
 
 // ---- plan ----

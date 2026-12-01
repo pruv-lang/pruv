@@ -597,3 +597,12 @@ SHAPE-DIFF-8: the 31 GAP rows are carried below (2 CLOSED, 29 OPEN; SHAPE-DIFF-8
   `fail(16, 1, 2)` (native 0) as the TS envelope does (grok/reference/opencode.ts:205-208, reference.mjs:60,
   oracle.py:506-508 compares native and omits the `exit N` diagnostic). Pruv `on_observe` (export.pruv) already gave
   native 0; no Pruv change.
+
+## SHAPE-DIFF-21 hand change (grok H04 layout decision)
+
+The three hand turn-collector layouts were timed on each piece's inputs (`work/shapediff21/h04_bench.rs` in the main
+notes): the qwen `VecDeque<Turn>` layout is no slower than this hand's `Vec<Draft>` on opencode inputs (64 KiB 3.8 vs
+3.9 us, 2 MiB 73.9 vs 73.6 us, 16 MiB 485 vs 658 us) and on qwen inputs, so qwen and opencode share it (pkgs turns
+already is that layout). Hand `Collector.drafts` is now a `VecDeque<Draft>` capped at 200 (`pop_front` sets `dropped`);
+`finish` keeps the newest suffix within 2 MiB and reports trimmed as `dropped || remove > 0`, the same result as the
+old `kept < begun` over all drafts. Pruv source unchanged (it already used pkgs turns); hand builds (release, no warnings).
