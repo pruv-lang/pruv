@@ -1,6 +1,6 @@
 // Codex conversation import (listCodex / readCodex). See docs/CODEX_IMPORT_SPEC.md.
 // Pruv owns the whole conversation with `codex app-server --stdio`: spawn, framing, request ids, response matching,
-// error mapping, paging, list filtering, turn classification, budgets, collector, last plan and the result packet.
+// error mapping, paging, list filtering, turn classification, budgets, last plan and the result packet.
 mod json;
 mod access;
 mod jstr;
@@ -281,7 +281,7 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
     if !got { return quit0w(move l, slot, 6, 5); }
     page = page + 1;
   }
-  let wire: [u8] = crate::read::finish(held, title, model, more);
+  let wire: [u8] = crate::read::finish(move held, title, model, more);
   crate::transport::close(move l, slot);
   return wire;
 }

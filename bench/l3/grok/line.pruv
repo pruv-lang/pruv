@@ -432,7 +432,6 @@ fn stamp(s: [u8], inout i: i64) -> Result<Stamp, i64> ! alloc
     if r.hi - r.lo == 24 && crate::time::canonical_iso(subview(s, r.lo, r.hi)) {
       return Ok::<Stamp, i64>(Stamp::Canon(r.lo));
     }
-    if find_byte(s, 92, r.lo, r.hi) < r.hi { return Ok::<Stamp, i64>(Stamp::Other); }
     let d: Stamp = digit_stamp(subview(s, r.lo, r.hi));
     return Ok::<Stamp, i64>(d);
   }

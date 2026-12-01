@@ -29,16 +29,13 @@ fn space_len(s: &[u8], i: usize) -> usize {
     if (9..=13).contains(&b) || b == 32 {
         return 1;
     }
-    if i + 1 >= s.len() {
+    if b == 194 {
+        return if s.get(i + 1) == Some(&160) { 2 } else { 0 };
+    }
+    if !matches!(b, 225 | 226 | 227 | 239) || i + 2 >= s.len() {
         return 0;
     }
     let c = s[i + 1];
-    if b == 194 && c == 160 {
-        return 2;
-    }
-    if i + 2 >= s.len() {
-        return 0;
-    }
     let d = s[i + 2];
     if (b == 225 && c == 154 && d == 128)
         || (b == 226 && c == 128 && ((128..=138).contains(&d) || d == 168 || d == 169 || d == 175))
@@ -261,10 +258,24 @@ impl Entry {
 }
 
 fn numeric_stamp(bytes: &[u8]) -> Stamp {
-    match std::str::from_utf8(bytes).ok().and_then(|s| s.parse::<i64>().ok()) {
-        Some(n) if (-9_007_199_254_740_991..=9_007_199_254_740_991).contains(&n) => Stamp::Num(n),
-        _ => Stamp::Other,
+    let (negative, digits) = match bytes.strip_prefix(b"-") {
+        Some(rest) => (true, rest),
+        None => (false, bytes),
+    };
+    if digits.is_empty() {
+        return Stamp::Other;
     }
+    let mut value = 0i64;
+    for &b in digits {
+        if !b.is_ascii_digit() {
+            return Stamp::Other;
+        }
+        value = value * 10 + i64::from(b - b'0');
+        if value > 9_007_199_254_740_991 {
+            return Stamp::Other;
+        }
+    }
+    Stamp::Num(if negative { -value } else { value })
 }
 
 fn put_digits(o: &mut [u8; 24], at: usize, n: usize, mut v: i64) {

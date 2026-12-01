@@ -271,12 +271,7 @@ fn num_end(b: [u8], p: i64) -> i64
   let c: i64 = b[i];
   if c < 48 || c > 57 { return -1; }
   i = i + 1;
-  if c == 48 {
-    if i < len(b) {
-      let d: i64 = b[i];
-      if d >= 48 && d <= 57 { return -1; }
-    }
-  } else { i = digits(b, i); }
+  if c != 48 { i = digits(b, i); }
   if i < len(b) {
     if b[i] == 46 {
       i = i + 1;
@@ -549,12 +544,13 @@ pub fn line_kind(t: [u8], c: Cap, id: i64) -> i64
 // not_handled on a scanned server request t (hand NH_HEAD, id, NH_TAIL): one exact-size reservation, three appends, the raw id
 // token copied from the line once.
 pub fn not_handled_line(t: [u8], c: Cap) -> [u8] ! alloc
+  requires len(t) <= 16777216
 {
-  let head: str = "{\"jsonrpc\":\"2.0\",\"id\":";
-  let tail: str = ",\"error\":{\"code\":-32601,\"message\":\"not handled\"}}\n";
+  let head: ref str = "{\"jsonrpc\":\"2.0\",\"id\":";
+  let tail: ref str = ",\"error\":{\"code\":-32601,\"message\":\"not handled\"}}\n";
   let s: i64 = c.id_s;
   let e: i64 = c.id_e;
-  if s < 0 || s > e || e > len(t) || e - s > 20000000 { let z: [u8] = alloc(0, 0); return z; }
+  if s < 0 || s > e || e > len(t) { let z: [u8] = alloc(0, 0); return z; }
   let mut o: [u8] = alloc(0, 0);
   arr_reserve(inout o, len(head) + (e - s) + len(tail));
   arr_append(inout o, head, 0, len(head));
@@ -866,9 +862,9 @@ fn push_escaped(inout out: [u8], s: str) -> () ! alloc
 pub fn req_load(thread: str, folder: str) -> [u8] ! alloc
   requires len(thread) <= 1000000 && len(folder) <= 1000000
 {
-  let a: str = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/load\",\"params\":{\"sessionId\":\"";
-  let b: str = "\",\"cwd\":\"";
-  let z: str = "\",\"mcpServers\":[]}}\n";
+  let a: ref str = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/load\",\"params\":{\"sessionId\":\"";
+  let b: ref str = "\",\"cwd\":\"";
+  let z: ref str = "\",\"mcpServers\":[]}}\n";
   let mut out: [u8] = alloc(0, 0);
   arr_reserve(inout out, len(a) + len(b) + len(z) + 6 * len(thread) + 6 * len(folder));
   arr_append(inout out, a, 0, len(a));

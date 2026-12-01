@@ -63,7 +63,7 @@
    "acp": {"initialize": {"id": 99, "result": {"agentCapabilities": {"loadSession": true}}, "also_correct": true}},
    "expected": {"status": "ok"}},
   {"name": "acp-malformed-and-blank-lines", "mode": "load",
-   "acp": {"initialize": {"result": {"agentCapabilities": {"loadSession": true}}, "pre": ["", "garbage", "[1,2]", "   ", "null", "\"s\"", "{\"x\":", "\t{\"method\":\"n\"}  "]}},
+   "acp": {"initialize": {"result": {"agentCapabilities": {"loadSession": true}}, "pre": ["", "garbage", "{\"method\":\"bad\",\"id\":01}", "{\"method\":\"bad\",\"id\":[-01]}", "[1,2]", "   ", "null", "\"s\"", "{\"x\":", "\t{\"method\":\"n\"}  "]}},
    "expected": {"status": "ok"}},
   {"name": "acp-crlf-and-padded-response", "mode": "load",
    "acp": {"initialize": {"raw": "  {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\r"}},
