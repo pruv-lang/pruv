@@ -944,6 +944,9 @@ pub struct State {
     /// R-6o-8: the functions revealed by a `reveal .. in { }` block still open on this path: name -> (the block's
     /// position, ids of the pc facts its equations pushed). The block's end drops those facts and the reveal.
     pub rev_scoped: std::rc::Rc<BTreeMap<String, ((i64, i64), Vec<u32>)>>,
+    /// R-6o-8 (SD-LANG-11): ids of the facts this path pushed for functions revealed outside any open block; a
+    /// block's end keeps them (per path, so a plain `reveal` on another branch does not keep a block's fact)
+    pub unscoped: std::rc::Rc<HashSet<u32>>,
 }
 
 impl State {
@@ -959,6 +962,7 @@ impl State {
             apps: std::rc::Rc::new(Vec::new()),
             app_ids: std::rc::Rc::new(HashSet::new()),
             rev_scoped: std::rc::Rc::new(BTreeMap::new()),
+            unscoped: std::rc::Rc::new(HashSet::new()),
         }
     }
 
@@ -996,6 +1000,7 @@ impl State {
             apps: std::rc::Rc::clone(&self.apps),
             app_ids: std::rc::Rc::clone(&self.app_ids),
             rev_scoped: std::rc::Rc::clone(&self.rev_scoped),
+            unscoped: std::rc::Rc::clone(&self.unscoped),
         }
     }
 }
@@ -1192,7 +1197,6 @@ pub struct FnVerifier<'a> {
     /// every scope opened after that (the jump leaves those blocks).
     jump_scopes: Vec<BTreeSet<(i64, i64)>>,
     /// R-6o-8: ids of the facts pushed by the equations of functions revealed outside a `reveal .. in { }` block
-    unscoped_facts: HashSet<u32>,
     /// G4b-3 (verify.py `s._kmemo`): AST id -> key piece of that assertion (digest, fresh names; obligation.rs
     /// `key_text`).
     pub(crate) kmemo: HashMap<u32, (String, Vec<String>)>,
@@ -1719,7 +1723,6 @@ impl<'a> FnVerifier<'a> {
             mut_arms: Vec::new(),
             jumps: Vec::new(),
             jump_scopes: Vec::new(),
-            unscoped_facts: HashSet::new(),
             kmemo: HashMap::new(),
             inv_decls: HashMap::new(),
         }
@@ -4808,9 +4811,12 @@ impl<'a> FnVerifier<'a> {
         if !st.rev_scoped.contains_key(&f.name) {
             // R-6o-8: the facts of a function revealed outside any open block (they may be pushed while a scoped
             // function's body is evaluated) stay at that block's end
-            self.unscoped_facts.extend(st.pc[n0..].iter().map(|a| a.id()));
+            if st.pc.len() > n0 {
+                let ids: Vec<u32> = st.pc[n0..].iter().map(|a| a.id()).collect();
+                std::rc::Rc::make_mut(&mut st.unscoped).extend(ids);
+            }
         } else if st.pc.len() > n0 {
-            let ids: Vec<u32> = st.pc[n0..].iter().map(|a| a.id()).filter(|i| !self.unscoped_facts.contains(i)).collect();
+            let ids: Vec<u32> = st.pc[n0..].iter().map(|a| a.id()).filter(|i| !st.unscoped.contains(i)).collect();
             if let Some((_, v)) = std::rc::Rc::make_mut(&mut st.rev_scoped).get_mut(&f.name) {
                 v.extend(ids);
             }

@@ -702,7 +702,8 @@ fn is_else_arm(m: &Match, a: &MatchArm) -> bool {
 
 /// Whether control never leaves the end of the block (P8 `let ... else`).
 fn diverges(stmts: &[Stmt]) -> bool {
-    match stmts.last() {
+    // R-6o-8 (SD-LANG-11): a reveal block's end marker runs no code, so a block ending in a jump diverges
+    match stmts.iter().rev().find(|s| !is_reveal_end(s)) {
         Some(Stmt::Return(_) | Stmt::Break(_) | Stmt::Continue(_)) => true,
         Some(Stmt::If(i)) => diverges(&i.then) && diverges(&i.els),
         // an expanded `if let`/`let else` holds its else block in the complement arms and has an empty els
@@ -3383,8 +3384,9 @@ impl Checker {
 
     /// An extended type may not be a type argument (type_argument) or a G6 collection payload (foreign_owned_type).
     /// SD-LANG-11: the struct ty holds, at any depth of struct / Option fields, a String, an array or a collection.
+    /// A chain of distinct structs is at most the number of declarations long, so that bound only cuts a cycle.
     fn struct_holds_owned(&self, ty: &GType, depth: usize) -> bool {
-        depth < 16 && matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d)) if d.fields.iter().any(|f| {
+        depth <= self.decls.len() && matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d)) if d.fields.iter().any(|f| {
             let t = GType::from_key(&f.ty);
             t.is_array() || t == strt() || t.contains_collection() || t.owns_string() || t.has_owned_value()
                 || self.struct_holds_owned(&t, depth + 1)
@@ -3534,6 +3536,19 @@ impl Checker {
                     "foreign_owned_type",
                     format!("{} cannot be a Vec or HashMap element: it is recursive or holds an array/str", tn(ty)),
                     "keep extended values in their own bindings",
+                ));
+            }
+            if inside == Some("arg") && self.plain_collection_struct(ty) {
+                // SD-LANG-11 (19.21 O4): an owned record is an Option payload only directly (R-6e-31g)
+                let name = tn(ty);
+                return Err(terr(
+                    line,
+                    col,
+                    "type_argument",
+                    format!(
+                        "{name} holds an owned value: it is a type argument only as the payload of an Option<{name}> local, field, parameter or return type (R-6e-31g), not inside another type argument or payload"
+                    ),
+                    format!("keep the Option<{name}> in its own binding or field, or use a dedicated non-generic enum"),
                 ));
             }
             if inside == Some("arg") {

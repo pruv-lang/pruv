@@ -1392,6 +1392,7 @@ impl<'a> Ownership<'a> {
                 if owned_payload.is_some() {
                     tuple_component_borrow(&m.scrutinee)?;
                 }
+                self.borrowed_option_field(scrutinee_ty.as_ref(), &m.scrutinee, &st)?;
                 // a tuple component (`match t.1`) stays a borrow (R-6e-31: its payload cannot be taken out)
                 let owned_field = field_root(&m.scrutinee).filter(|(v, fs)| owned_result
                     && !fs.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit()))
@@ -1880,6 +1881,25 @@ impl<'a> Ownership<'a> {
         }.is_some_and(|v| !self.bor.contains(&v.name) && !self.arm_bor.contains(&v.name))
     }
 
+    /// SD-LANG-11: a field path whose root this function does not own (a read or inout parameter, an arm binder of
+    /// a borrowed match, a tuple component): its owned payload cannot be moved out (Rust E0507 / E0382)
+    fn borrowed_field(&self, e: &Expr, st: &St) -> bool {
+        field_root(e).is_some_and(|(v, fs)| !fs.is_empty() && (!st.contains(&v.name) || self.bor.contains(&v.name)
+            || self.arm_bor.contains(&v.name) || self.value_bor.contains(&v.name)
+            || fs.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit()))))
+    }
+
+    /// R-6e-31g: an owned option field of a borrowed record is matched by value only through a borrow
+    fn borrowed_option_field(&self, ty: Option<&GType>, e: &Expr, st: &St) -> Res<()> {
+        if self.owned_option_payload(ty).is_some() && self.borrowed_field(e, st) {
+            tuple_component_borrow(e)?;
+            let root = field_root(e).map(|(v, _)| v.name.clone()).unwrap_or_default();
+            return Err(err(e.line(), e.col(), "foreign_borrow", "an owned option field of a borrowed record cannot be moved out",
+                format!("{root} is borrowed here; take ownership of the record (`take {root}` or an owned local) before matching the field")));
+        }
+        Ok(())
+    }
+
     /// R-6e-31g: the payload key of an `Option` over a tracked owned record (`Option<P>` -> `P`)
     fn owned_option_payload(&self, ty: Option<&GType>) -> Option<String> {
         let t = ty?;
@@ -1939,6 +1959,7 @@ impl<'a> Ownership<'a> {
                 if owned_result && !sty.as_ref().is_some_and(GType::owns_string) {
                     tuple_component_borrow(&c.args[0])?;
                 }
+                self.borrowed_option_field(sty.as_ref(), &c.args[0], st)?;
                 if owned_result {
                     self.consume_payload(&c.args[0], st)?;
                 } else {
@@ -1995,12 +2016,15 @@ impl<'a> Ownership<'a> {
             // SD-LANG-11: `Some(p)` of a read parameter (or a field of one) cannot move the borrowed record
             Expr::Ctor(x) if x.name == "Some" && x.ty.as_ref().is_some_and(|t| self.aggregates.contains(t))
                 && x.arg.as_deref().and_then(|a| match a { Expr::Var(v) => Some(v), e => field_root(e).map(|(v, _)| v) })
-                    .is_some_and(|v| self.bor.contains(&v.name) || self.arm_bor.contains(&v.name)) =>
+                    .is_some_and(|v| self.bor.contains(&v.name) || self.arm_bor.contains(&v.name))
+                || x.name == "Some" && x.ty.as_ref().is_some_and(|t| self.aggregates.contains(t))
+                    && x.arg.as_deref().is_some_and(|a| self.borrowed_field(a, st)) =>
             {
                 let a = x.arg.as_deref().unwrap();
                 let root = match a { Expr::Var(v) => v.name.clone(), e => field_root(e).map(|(v, _)| v.name.clone()).unwrap_or_default() };
+                tuple_component_borrow(a)?;
                 Err(err(a.line(), a.col(), "foreign_move", "moving a borrowed parameter",
-                    format!("{root} is a read parameter, so Some(..) cannot take the record; declare it `take {root}: ...` \
+                    format!("{root} is borrowed (a read parameter or a binder of a borrowed value), so Some(..) cannot take the record; declare it `take {root}: ...` \
                              or build the option from an owned value")))
             }
             Expr::Ctor(x) if x.ty.as_deref()
@@ -2933,8 +2957,8 @@ pub fn first_async_use(prog: &Program) -> Option<(i64, i64)> {
 fn tuple_component_borrow(e: &Expr) -> Res<()> {
     match field_root(e) {
         Some((_, fs)) if fs.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit())) => Err(err(e.line(), e.col(),
-            "foreign_borrow", "an owned option in a tuple component cannot be moved out",
-            "keep the option in a struct field or a local, then match that")),
+            "foreign_borrow", "an owned value in a tuple component cannot be moved out",
+            "keep the value in a struct field or a local, then move or match that")),
         _ => Ok(()),
     }
 }

@@ -1571,6 +1571,16 @@ fn tree_count(t: Tree) -> i64
   [tuple component](tests/must_reject/sdl11_opt_tuple_field_twice.pruv), [wrapped enum payload](tests/must_reject/sdl11_opt_enum_payload_wrapped.pruv),
   [clone of a holder without alloc](tests/must_reject/sdl11_opt_clone_ref_alloc.pruv), [arm binder field then whole](tests/must_reject/sdl11_opt_arm_field_then_whole.pruv),
   [arm binder String field then whole](tests/must_reject/sdl11_opt_arm_strfield_then_whole.pruv).
+  End audit: an `Option<P>` field of a record this function does not own (a read or `inout` parameter, the binder of a
+  borrowed option, enum value or call result) is matched only through a borrow, so a statement or value match, or
+  `Some(w.p)`, on it is `type/foreign_borrow` / `type/foreign_move` (rustc E0507); a record in a tuple component cannot
+  be moved into `Some` (`type/foreign_borrow`); the enum payload ban has no depth cut. Rejected:
+  [read parameter field](tests/must_reject/sdl11_opt_readparam_field_match.pruv), [inout field](tests/must_reject/sdl11_opt_inout_field_match.pruv),
+  [Some of a borrowed binder field](tests/must_reject/sdl11_opt_borrowed_binder_some.pruv), [tuple Some](tests/must_reject/sdl11_opt_tuple_some.pruv),
+  [17-deep wrapper](tests/must_reject/sdl11_opt_enum_payload_deep.pruv).
+  `Option<P>` of an owned record nested in another type argument or payload (`Result<Option<P>, E>`, `Option<Option<P>>`)
+  stays `type/type_argument`; the message names the owned value and R-6e-31g
+  ([nested payload](tests/must_reject/sdl11_opt_nested_payload.pruv)).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -3321,8 +3331,9 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   loop's exit and next iteration see them as symbols. The end drops one occurrence of each fact the block's equations
   pushed: an equal fact from before the block (a `requires`) and the equation of a function revealed before the block
   (even when met while evaluating a scoped function's body) stay. A `return`, `break` or `continue` may be the block's
-  last statement (it ends the enclosing statements as if written in place); a statement after a block that ends with a
-  jump is `type/loop_jump_unreachable`. The block
+  last statement (it ends the enclosing statements as if written in place; a `let .. else` block ending so diverges); a
+  statement after a block that ends with `break` / `continue` is `type/loop_jump_unreachable` (after `return` it is
+  accepted, as after a plain `return`). The block
   is proof-only: Rust and LLVM emit its statements in place with no block of their own, so a `let` (or `let .. else`)
   directly in it is `parse/syntax` (the binding would outlive the block); statements nested in an `if`, `match` or
   loop inside it are ordinary. `reveal F, G;` without `in { }` is `parse/syntax` (one name per plain `reveal`).
@@ -3332,8 +3343,10 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   [let in the block](tests/must_reject/sdl10_reveal_block_let.pruv), [target](tests/must_reject/sdl10_reveal_block_target.pruv),
   [several names without a block](tests/must_reject/sdl10_reveal_list_no_block.pruv),
   [statement after a block ending in break](tests/must_reject/sdl11_reveal_block_jump_then_stmt.pruv),
-  [break leaves the scope](tests/must_reject/sdl11_reveal_block_break_scope.pruv);
-  accepted tail jumps and kept facts: [runtime, both backends](tests/runtime/sdl11_reveal_block_tail.pruv).
+  [break leaves the scope](tests/must_reject/sdl11_reveal_block_break_scope.pruv),
+  [plain reveal on another path](tests/must_reject/sdl11_reveal_block_branch_leak.pruv) (the kept facts are per path);
+  accepted tail jumps and kept facts: [runtime, both backends](tests/runtime/sdl11_reveal_block_tail.pruv),
+  [let .. else](tests/runtime/sdl11_reveal_let_else.pruv).
 
 ## 6p. Scalar integer widths (P1, P3)
 ```
