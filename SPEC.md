@@ -1428,6 +1428,26 @@ fn tree_count(t: Tree) -> i64
   SD-LANG-4).
   Tests: [accept](tests/spec/r6e_30b_untyped_ctor.pruv), [wrong payload](tests/spec/r6e_30b_wrong_payload.pruv),
   [runtime](tests/runtime/r6e_30_enum_eq.pruv).
+- R-6e-31 **Owned array or `Vec` in the Some position (SD-LANG-6, 2026-12-01).** `Option<[i64]>`, `Option<[u8]>`,
+  `Option<Vec<i64>>` and `Option<Vec<bool>>` are types of a local, parameter, result and non-generic struct field, owned
+  exactly like the R-6e-29 `Option<String>`: the constructor (typed `Some::<[i64]>(a)` / `None::<Vec<i64>>`, or untyped
+  under an expected type as in R-6e-29b) moves its argument, a `match` consumes the scrutinee and moves the payload into
+  the `Some(t)` binder, a read parameter cannot be matched (`take o: Option<[i64]>` can), a use after a move is
+  `type/foreign_move`, and a struct holding such a field is not `Copy` (Rust derives `Clone`, copies with `clone`, lends
+  `&T`). Every other position stays rejected: `Option<Option<[i64]>>`, `Result<[i64], E>`, `Result<Option<[i64]>, E>`
+  and a generic declaration argument are `type/type_argument`; an enum payload and a collection element are
+  `type/foreign_owned_type`. `Option<[u16]>` waits on the `[u16]` type argument (`parse/small_int_unsupported`), and an
+  `Option` of a struct that holds an array, `Vec` or `String` (`Option<Plan>`) is still `type/type_argument` (SD-LANG-7).
+  Rust prints `Option<Vec<i64>>` for both payloads (a Pruv `[i64]` is a Rust `Vec<i64>`). Proof story: the verifier
+  models the payload as the same buffer value (length and element array) as an array or `Vec` local, so `len(t)` and
+  `t[i]` of the `Some(t)` binder carry the facts of the value that was moved in; the ownership pass rules out a use after
+  a move. LLVM: `codegen/unsupported_type` "... R-6e-29, R-6e-31" (llvm_pending).
+  Tests: [accept](tests/spec/r6e_31_owned_buffer.pruv), [not Copy](tests/spec/r6e_31_record_not_copy.pruv),
+  [runtime](tests/runtime/r6e_31_owned_buffer.pruv), rejected: [use after move](tests/spec/r6e_31_reuse_after_move.pruv),
+  [read parameter](tests/spec/r6e_31_read_param_match.pruv), [enum payload](tests/spec/r6e_31_enum_payload.pruv),
+  [nested Option](tests/spec/r6e_31_nested_option.pruv), [Ok position](tests/spec/r6e_31_result_ok.pruv),
+  [Vec element](tests/spec/r6e_31_vec_elem.pruv), [wrong ensures](tests/must_reject/sdl6_option_buffer_wrong.pruv),
+  [index past the payload length](tests/must_reject/sdl6_option_buffer_oob.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte

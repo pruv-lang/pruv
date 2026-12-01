@@ -1670,6 +1670,8 @@ impl Model {
             Ty::User(n) => self.sorts.get(n).cloned().ok_or_else(|| nokey(n)),
             // L-gaps 20: `[T; N]` as the payload of `Option<[T; N]>` is a buffer like a `[T; N]` field
             Ty::Inst(g) if g.is_fixed() => self.bufsort(ty),
+            // R-6e-31: a `Vec<T>` as the payload of `Option<Vec<T>>` is a buffer like a `Vec<T>` field
+            Ty::Inst(g) if g.is_vector() => self.bufsort(ty),
             Ty::Inst(g) => self.instance(g),
             Ty::Unit | Ty::GArray(_) => Err(nokey(ty.name())),
         }

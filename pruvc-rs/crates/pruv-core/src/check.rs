@@ -2644,8 +2644,9 @@ impl Checker {
         if ty.name == "option" || ty.name == "result" {
             if let Some(a) = ty.args.first() {
                 // LB8 R-6g7-1: Result<(), E>
-                if ty.has_string_value() {
-                    // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position
+                if ty.has_owned_value() {
+                    // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position;
+                    // R-6e-31: an owned `[T]` / `Vec<T>` in the Some position
                     self.check_type(line, col, a)?;
                 } else if u16_option(ty) {
                 } else if !(ty.name == "result" && *a == unitt()) {
@@ -3066,7 +3067,7 @@ impl Checker {
                         && crate::gtype::key_is_nested_collection_field(&f.ty)
                         && (!matches!(f.ty.as_str(), "hashmap<i64,i64>" | "hashmap<string,i64>")
                             || self.collection_records.borrow().contains(d.name()));
-                    if matches!(d, TypeDecl::Enum(_)) && ft.has_string_value() {
+                    if matches!(d, TypeDecl::Enum(_)) && ft.has_owned_value() {
                         // R-6e-29: an enum payload stays rejected
                         return Err(terr(f.line, f.col, "foreign_owned_type",
                             format!("field {} cannot have the type {} in an enum payload", f.name, tn(&ft)),
@@ -3294,7 +3295,7 @@ impl Checker {
             if decl_fields(d).iter().any(|(_, fd)| {
                 let t = GType::from_key(&fd.ty);
                 // R-6e-29: an Option<String> field owns its String, so the record is not Copy
-                t.is_array() || t == strt() || t.is_collection() || t.has_string_value()
+                t.is_array() || t == strt() || t.is_collection() || t.has_owned_value()
             }) {
                 direct.insert(d.name().to_string());
             }
@@ -8425,7 +8426,7 @@ impl Checker {
             self.check_type(e.line, e.col, &x)?;
         }
         // R-6e-29: Some::<String>, Ok::<String, E> and Ok::<Option<String>, E> carry an owned String
-        let string_value = if result { mk_result_with_error(x.clone(), i64t()) } else { mk_option(x.clone()) }.has_string_value();
+        let string_value = if result { mk_result_with_error(x.clone(), i64t()) } else { mk_option(x.clone()) }.has_owned_value();
         let u16_value = !result && u16_option(&mk_option(x.clone())); // SD-LANG-2 R-6p-5d
         if view.is_none() && !(result && x == unitt()) && !string_value && !u16_value {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)

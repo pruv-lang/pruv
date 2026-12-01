@@ -1,0 +1,42 @@
+// R-6e-31: an owned array or Vec in the Some position: construction, take parameter, match move-out, struct field
+struct Output { n: i64, tab: Option<[i64]> }
+struct Bag { k: i64, items: Option<Vec<i64>> }
+
+fn make(k: i64) -> Option<[i64]> ! alloc requires k < 1000 {
+  if k > 0 {
+    let mut t: [i64] = alloc(0, 0);
+    arr_push(inout t, k);
+    arr_push(inout t, k + 1);
+    return Some::<[i64]>(move t);
+  }
+  return None::<[i64]>;
+}
+
+fn first(take o: Option<[i64]>) -> i64 {
+  match o {
+    Some(t) => { if len(t) > 1 { if t[1] > t[0] { return 1; } return 2; } return 0 - 1; }
+    None => { return 0; }
+  }
+}
+
+fn mkv(k: i64) -> Option<Vec<i64>> ! alloc {
+  let v: Vec<i64> = vec_new::<i64>();
+  let w: Vec<i64> = vec_push::<i64>(move v, k);
+  return Some::<Vec<i64>>(move w);
+}
+
+fn vlen(take o: Option<Vec<i64>>) -> i64 {
+  match o { Some(v) => { return len(v); } None => { return 0; } }
+}
+
+fn run(x: i64) -> i64 ! alloc requires x < 1000 {
+  let a: Option<[i64]> = make(x);
+  return first(move a);
+}
+
+fn field(x: i64) -> i64 ! alloc requires x < 1000 {
+  let o: Output = Output { n: 3, tab: make(x) };
+  let b: Bag = Bag { k: 2, items: mkv(x) };
+  if vlen(mkv(x)) == 1 { return o.n + b.k + 1; }
+  return 0;
+}

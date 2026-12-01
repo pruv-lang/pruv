@@ -10938,8 +10938,8 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
     };
     let in_type = |ty: &GType, in_decl| {
         fn reject<'a>(ty: &'a GType, in_decl: bool, specialized: &'a HashMap<String, Vec<GType>>, decls: Decls) -> Option<&'a GType> {
-            if ty.has_string_value() {
-                // R-6e-29: an owned String in the Some / Ok position has no LLVM layout yet (llvm_pending)
+            if ty.has_owned_value() {
+                // R-6e-29 / R-6e-31: an owned String or buffer in the Some / Ok position has no LLVM layout yet (llvm_pending)
                 return Some(ty);
             }
             if ty.has_string_error() {
@@ -10957,7 +10957,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
             };
             args.iter().find_map(|arg| reject(arg, in_decl, specialized, decls))
         }
-        reject(ty, in_decl, specialized, &decls).map(|hit| (format_type(hit), u8::from(hit.has_string_error()) + 2 * u8::from(hit.has_string_value())))
+        reject(ty, in_decl, specialized, &decls).map(|hit| (format_type(hit), u8::from(hit.has_string_error()) + 2 * u8::from(hit.has_owned_value())))
     };
     let in_key = |key: &str, in_decl| {
         if is_g3_key(key) || specialized.contains_key(key) {
@@ -11012,7 +11012,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
     });
     let (line, col, name, (ty, owned)) = decls.chain(functions).min_by_key(|(line, col, _, _)| (*line, *col))?;
     let detail = if owned >= 2 {
-        "an Option or Result with an owned String in the Some / Ok position, which the llvm codegen layer does not support yet (R-6e-29)"
+        "an Option or Result with an owned String, array or Vec in the Some / Ok position, which the llvm codegen layer does not support yet (R-6e-29, R-6e-31)"
     } else if owned == 1 {
         "an owned String error Result that the llvm codegen layer supports only with a value Ok type (i64, bool, a value struct or enum, or an Option of one), outside records and other generic types"
     } else {

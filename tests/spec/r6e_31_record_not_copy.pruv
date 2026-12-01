@@ -1,0 +1,5 @@
+// spec: R-6e-31 accept
+// a struct with an Option<[i64]> field is not Copy: a copy clones and a read parameter is lent as &S
+struct S { a: Option<[i64]>, k: i64 }
+fn h(s: S) -> bool { return s.k > 0; }
+fn g(take s: S) -> bool ! alloc { let t: S = s; return h(s) && h(t); }

@@ -1396,3 +1396,9 @@ and the `contract_domain` fix text name the current rules.
 | gap 40 closures | `parse/syntax` | design note: start with non-capturing closures passed to a known higher-order builtin (`sort_by_key`, `map` over a slice) lowered to a named local function, with the callee contract as the closure's `ensures`; capturing closures wait for an ownership rule for captured places |
 | SD-LANG-5 audit B OPTIONAL | open | `Result<i64, i64>` / `Result<T, i64>` `==` in code is `type/eq_type` (legacy integer-result key, R-6e-30c); a value `if` of `Result<(), E>` written directly as a call argument is `type/type_mismatch` (read as the legacy `Result<i64>`; works through `let`) |
 | 19.7 leftovers | open | builtin args in contracts (expected-type rule), SD-LANG-3 audit OPTIONAL items; `f64_to_bits` in a contract |
+
+### 19.12 SD-LANG-6 (2026-12-01)
+
+| item | rule | rejects | proof story | LLVM |
+|---|---|---|---|---|
+| gap 35 `Option<[i64]>` / `Option<[u8]>` / `Option<Vec<i64>>` / `Option<Vec<bool>>` (g35, g35b) | R-6e-31: owned like the R-6e-29 `Option<String>` (constructor moves in, `match` moves the payload to the binder, `take` to match, struct not `Copy`) | `Option<Option<[i64]>>`, `Result<[i64], E>`, generic declaration argument `type/type_argument`; enum payload, collection element `type/foreign_owned_type`; read-parameter match, use after move `type/foreign_move` | the payload is the same buffer value (length, element array) as an array / `Vec` local, so `len(t)` / `t[i]` of the binder keep the moved-in facts | `codegen/unsupported_type` (llvm_pending) |
