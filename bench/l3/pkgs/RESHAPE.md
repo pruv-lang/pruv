@@ -1883,6 +1883,6 @@ W4 tests on its copy (rs/rust and rs/llvm): Qwen 27/27, OpenCode 199/199, Grok 2
   `arg_spans` stays for mcp and supervisor (unchanged).
 - `transport::fill` unchanged: SD21-G1 is the runtime `ev_proc_wait_for` closing stdin before it waits (no exit poll
   that keeps stdin open); row in work/shapediff22/gaps_new.md.
-- `time::from_digits`: `str_parse_i64(t)` on the all-digit text (Rust parse: leading zeros read, past i64 is None),
-  no leading-zero loop or 16-digit cut (same results: 17+ significant digits exceed 2^53 - 1). `iso_of` / `iso_text`:
-  no integer range branch (`access::number` ensures it). Consumers: codex, grok, opencode, qwen.
+- `time::iso_of` / `iso_text`: no integer range branch (`access::number` ensures it). Consumers: codex, grok,
+  opencode, qwen. `from_digits` unchanged: codex/opencode hands parse the digits directly, qwen/claude hands drop
+  leading zeros and cut at 16 digits (same results); the shared function keeps the qwen form (decision for main).

@@ -282,15 +282,24 @@ fn from_number(b: [u8], lo: i64, hi: i64) -> Iso
   }
 }
 
-// hand iso_str digit branch: `t.parse::<i64>().ok().filter(|&n| n <= SAFE)` (str_parse_i64 is Rust's parse: leading
-// zeros read, a value past i64 is None). SHAPE-DIFF-22 R05: no leading-zero scan.
+// hand iso_str digit branch: an all-digit trimmed text t drops its leading zeros, more than 16 digits is unset, then parse.
+// (qwen / claude hand shape; codex / opencode hands call `t.parse::<i64>()` directly: shared-hand disagreement, SD-22 R05.)
 fn from_digits(t: str) -> Iso
   requires len(t) > 0 && (forall k in 0..len(t): 48 <= t[k] && t[k] <= 57)
   ensures result.status == 0
   ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
   ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
 {
-  match str_parse_i64(t) {
+  let mut z: i64 = 0;
+  while z < len(t) && t[z] == 48
+    invariant 0 <= z && z <= len(t)
+    decreases len(t) - z
+  {
+    z = z + 1;
+  }
+  if len(t) - z > 16 { return absent(); }
+  if z == len(t) { return from_integer(0); }
+  match str_parse_i64(subview(t, z, len(t))) {
     Some(n) => {
       if n < -9007199254740991 || n > 9007199254740991 { return absent(); }
       return from_integer(n);

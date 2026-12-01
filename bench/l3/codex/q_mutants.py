@@ -13,7 +13,7 @@ import shutil
 from common import HERE, WORK, fake_binary, request_for, read_log, run_lines, check_case, load_cases
 
 MUTANTS = [
-    ('wrong-id-accepted', 'rpc.pruv', 'if number.status == 0 && crate::util::id_is(d.source, number.start, number.end, id) {', 'if number.status == 0 {'),
+    ('wrong-id-accepted', 'rpc.pruv', 'if sp.status == 0 && crate::util::id_is(d.source, sp.start, sp.end, id) {', 'if sp.status == 0 {'),
     ('initialized-omitted', 'rpc.pruv', 'else { q = crate::transport::send(move q, slot, "{\\"method\\":\\"initialized\\",\\"params\\":{}}\\n", ms); }', 'else { }'),
     ('unsupported-mapping-lost', 'root.pruv', '1 => { code = 4; }', '1 => { code = 6; }'),
     ('not-found-alternative-dropped', 'rpc.pruv', 'contains(hay, "no rollout")', 'contains(hay, "no rollout!")'),

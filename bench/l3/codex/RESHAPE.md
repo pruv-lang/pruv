@@ -316,9 +316,11 @@ Closed in Pruv source:
   calls each with its own span lookup and backslash scan.
 - R13 `rpc::start`: the argv blob is checked by the new `args::blob_ok` (bool, facts as ensures), no `arg_spans`
   2 + 2n span table; the one boundary scan stays (gap U8, work/shapediff22 gaps_new SD22-U8b).
-- R05/R17 (time half): pkgs `time::from_digits` parses the trimmed digits with `str_parse_i64` directly (hand
-  `t.parse::<i64>()`), no leading-zero scan; `iso_of` / `iso_text` drop the integer range branch that
-  `access::number` already ensures. R17's plain-string UTF-8 re-check stays open (needs `doc_strings` at build/stamp).
+- R05/R17 (time half): pkgs `iso_of` / `iso_text` drop the integer range branch that `access::number` already
+  ensures. R05 itself (leading-zero scan in `time::from_digits`) is a shared-hand disagreement, not a Pruv row: the
+  codex and opencode hands call `t.parse::<i64>()`, the qwen and claude hands `trim_start_matches('0')` + 16-digit cut
+  (same results); pkgs `from_digits` is shared with qwen and keeps the qwen shape until main picks one hand form.
+  R17's plain-string UTF-8 re-check stays open (needs `doc_strings` at build/stamp).
 - R06 `root`: `req_list` / `req_read` / `req_turns` are built before `rpc::closed`, as the hand builds the request
   before `Rpc::send` finds stdin closed.
 - List date copy `list::build`: the 24 stamp bytes are lent to `put24` and appended, no `copy(sb)` temporary.
