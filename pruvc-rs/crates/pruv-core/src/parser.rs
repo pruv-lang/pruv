@@ -3895,7 +3895,8 @@ impl Parser<'_> {
         }
         let mut k = 1;
         loop {
-            if self.at(".", b + k) && (self.at_ident("iter", b + k + 1) || self.at_ident("iter_mut", b + k + 1))
+            if self.at(".", b + k) && (self.at_ident("iter", b + k + 1) || self.at_ident("iter_mut", b + k + 1)
+                    || self.at_ident("chars", b + k + 1))
                 && self.at("(", b + k + 2) && self.at(")", b + k + 3) {
                 return Some(k);
             }
@@ -3907,9 +3908,9 @@ impl Parser<'_> {
         }
     }
 
-    /// P15: parses `P.iter()` (P16: or `P.iter_mut()`, see `iter_place_len`) and returns the place `P` and whether
-    /// the iterator is `iter_mut`.
-    fn iter_place(&mut self) -> R<(Expr, bool)> {
+    /// P15: parses `P.iter()` (P16: or `P.iter_mut()`, R-6q-6: or `P.chars()`, see `iter_place_len`) and returns the
+    /// place `P` and the iterator method.
+    fn iter_place(&mut self) -> R<(Expr, String)> {
         let Some(n) = self.iter_place_len() else {
             let t = self.peek(0);
             return Err(PruvError::new("parse", t.line, t.col, "for_iterable",
@@ -3926,10 +3927,10 @@ impl Parser<'_> {
             k += 2;
         }
         self.expect_tok(".")?;
-        let mutable = self.next().val == "iter_mut";
+        let method = self.next().val;
         self.expect_tok("(")?;
         self.expect_tok(")")?;
-        Ok((e, mutable))
+        Ok((e, method))
     }
 
     /// P15 (RUST_PARITY_SPEC section 12): a `for` over a slice/Vec iterator chain `P.iter()` with at most one adapter
@@ -3948,7 +3949,11 @@ impl Parser<'_> {
     /// }
     /// ```
     fn for_iter(&mut self, l: i64, c: i64, binders: Vec<Tok>) -> R<Stmt> {
-        let (p, mutable) = self.iter_place()?;
+        let (p, method) = self.iter_place()?;
+        let mutable = method == "iter_mut";
+        if method == "chars" {
+            return self.for_chars(l, c, binders, p);
+        }
         let mut q = None;
         let kind = if self.at(".", 0) && self.at_ident("rev", 1) && self.at("(", 2) && self.at(")", 3) {
             (0..4).for_each(|_| self.bump());
@@ -3959,8 +3964,13 @@ impl Parser<'_> {
         } else if self.at(".", 0) && self.at_ident("zip", 1) && self.at("(", 2) {
             (0..3).for_each(|_| self.bump());
             let (tl, tc) = (self.peek(0).line, self.peek(0).col);
-            let (qp, qmut) = self.iter_place()?;
-            if qmut {
+            let (qp, qmethod) = self.iter_place()?;
+            if qmethod == "chars" {
+                return Err(PruvError::new("parse", tl, tc, "for_iterable",
+                    "`zip` takes a slice or Vec place iterator `Q.iter()`",
+                    "iterate `s.chars()` in its own loop"));
+            }
+            if qmethod == "iter_mut" {
                 return Err(PruvError::new("parse", tl, tc, "for_iterable",
                     "the second collection of `zip` is read through `Q.iter()`",
                     "only the first collection of a for loop may be `iter_mut()`: write `.zip(q.iter())`"));
@@ -4089,6 +4099,90 @@ impl Parser<'_> {
         lets.push(Stmt::While(While {
             line: l, col: c, cond, invariants, decreases, body,
             for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind, mutable }), label: None, bare: false,
+        }));
+        Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
+            then: lets, els: Vec::new() }))
+    }
+
+    /// R-6q-6 (SD-LANG-6): `for c in P.chars() { body }` over a `str` / `String` place, lowered with a hidden byte
+    /// offset `K` (no iterator object):
+    ///
+    /// ```text
+    /// if true {
+    ///   let E: i64 = len(P);
+    ///   let mut K: i64 = 0;
+    ///   while K < E invariant 0 <= K && K <= E   invariant len(P) == E   invariant <user>   decreases E - K
+    ///   { let c: char = pruv_str_char(P, K); body; K = K + pruv_str_char_width(P, K); }
+    /// }
+    /// ```
+    ///
+    /// In an invariant `index(c)` is `K`, the bytes already visited.
+    /// `pruv_str_char` / `pruv_str_char_width` are hidden builtins (a user name cannot start with `pruv_`): the
+    /// scalar value and the UTF-8 width (1..=4, `K + w <= E`) of the character at byte offset `K`. Rust emits
+    /// `for c in P.chars()`.
+    fn for_chars(&mut self, l: i64, c: i64, binders: Vec<Tok>, p: Expr) -> R<Stmt> {
+        if self.at(".", 0) {
+            let t = self.peek(0);
+            return Err(PruvError::new("parse", t.line, t.col, "for_iterable",
+                "a for loop over `s.chars()` takes no adapter",
+                "count with a local, or iterate `s.chars()` and track the index yourself"));
+        }
+        if binders.len() != 1 {
+            return Err(PruvError::new("parse", l, c, "for_iterable",
+                "`s.chars()` binds one character: write `for c in s.chars()`", ""));
+        }
+        let mut invariants_user = Vec::new();
+        while self.at("invariant", 0) {
+            self.bump();
+            invariants_user.push(self.expr()?);
+        }
+        if self.at("decreases", 0) {
+            return Err(PruvError::new("parse", l, c, "for_decreases",
+                "a for loop generates its own measure; remove the decreases clause", ""));
+        }
+        if !self.at("{", 0) {
+            return Err(PruvError::new("parse", l, c, "for_iterable",
+                "a for loop over `s.chars()` takes no adapter", ""));
+        }
+        let mut body = self.block()?;
+        let var_ = |name: &str| Expr::Var(Var { line: l, col: c, name: name.to_string(), ty: None });
+        let lit = |v: &str| Expr::IntLit(IntLit { line: l, col: c, value: v.to_string(), ty: None, kind: Default::default() });
+        let bin = |op: &str, a: Expr, b: Expr| Expr::Binary(Binary {
+            line: l, col: c, op: op.to_string(), left: Box::new(a), right: Box::new(b), ty: None,
+        });
+        let let_ = |name: &str, mutable: bool, ty: &str, value: Expr, line: i64, col: i64| Stmt::Let(Let {
+            borrowed: false, line, col, name: name.to_string(), mutable, ty: ty.to_string(), value, refine: None,
+        });
+        let call = |name: &str, args: Vec<Expr>| Expr::Call(Call {
+            line: l, col: c, name: name.to_string(), args, ty: None, targs: None, inst: None, old: None, opaque_c: false,
+        });
+        let counter = format!("__pruv_for_i_{l}_{c}");
+        let end = format!("__pruv_for_end_{l}_{c}");
+        let x = &binders[0];
+        let lets = vec![
+            let_(&end, false, "i64", call("len", vec![p.clone()]), l, c),
+            let_(&counter, true, "i64", lit("0"), l, c),
+        ];
+        body.insert(0, let_(&x.val, false, "char", call("pruv_str_char", vec![p.clone(), var_(&counter)]), x.line, x.col));
+        body.push(Stmt::Assign(Assign {
+            line: l, col: c, name: counter.clone(),
+            value: bin("+", var_(&counter), call("pruv_str_char_width", vec![p.clone(), var_(&counter)])), deref: false,
+        }));
+        let k = || var_(&counter);
+        let mut invariants = vec![
+            bin("&&", bin("<=", lit("0"), k()), bin("<=", k(), var_(&end))),
+            bin("==", call("len", vec![p.clone()]), var_(&end)),
+        ];
+        // `index(c)` in an invariant is the byte offset of the next character (the bytes already visited)
+        for mut e in invariants_user {
+            for_index_rewrite(&mut e, &x.val, &counter);
+            invariants.push(e);
+        }
+        let mut lets = lets;
+        lets.push(Stmt::While(While {
+            line: l, col: c, cond: bin("<", k(), var_(&end)), invariants, decreases: bin("-", var_(&end), k()), body,
+            for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind: ForKind::Chars, mutable: false }),
+            label: None, bare: false,
         }));
         Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
             then: lets, els: Vec::new() }))

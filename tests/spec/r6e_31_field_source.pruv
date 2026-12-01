@@ -1,0 +1,7 @@
+// spec: R-6e-31 reject
+// an array payload comes from move, alloc(), copy() or a call, not straight from a field of a borrowed struct
+struct S { n: i64, a: [i64] }
+fn f(s: S) -> Option<[i64]> {
+  return Some(s.a);
+}
+pub fn main() -> () { return; }

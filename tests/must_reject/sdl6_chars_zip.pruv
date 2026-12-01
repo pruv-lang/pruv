@@ -1,0 +1,3 @@
+// R-6q-6: `zip` takes only a slice or Vec iterator, not `chars()`
+fn f(a: [i64], s: str) -> i64 { let mut n: i64 = 0; for (x, c) in a.iter().zip(s.chars()) { n = x; } return n; }
+pub fn main() -> () { return; }

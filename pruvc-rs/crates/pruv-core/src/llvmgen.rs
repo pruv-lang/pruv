@@ -10662,6 +10662,22 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     if let Some(f) = prog.functions.iter().find(|f| crate::codegen::static_str_fn(f)) {
         return backend(f.line, f.col, "a static text result (R-6g9-19)");
     }
+    // R-6q-6 (SD-LANG-6): `for c in s.chars()` (the hidden character read) is Rust-only for now (llvm_pending)
+    for f in &prog.functions {
+        let mut at = None;
+        walk_stmts(&f.body, &mut |n: Node<'_>| {
+            if let Node::Expr(Expr::Call(c)) = n {
+                if c.name == "pruv_str_char" && at.is_none() {
+                    at = Some((c.line, c.col));
+                }
+            }
+        });
+        if let Some((line, col)) = at {
+            return Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
+                "a `for c in s.chars()` loop is not implemented by the llvm codegen layer yet (R-6q-6)",
+                "use the Rust backend"));
+        }
+    }
     crate::foreign::first_g6_use(prog)?;
     let vec_elems = recursive_vec_elements(prog);
     let err = |line: i64, col: i64| {
@@ -10938,8 +10954,8 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
     };
     let in_type = |ty: &GType, in_decl| {
         fn reject<'a>(ty: &'a GType, in_decl: bool, specialized: &'a HashMap<String, Vec<GType>>, decls: Decls) -> Option<&'a GType> {
-            if ty.has_string_value() {
-                // R-6e-29: an owned String in the Some / Ok position has no LLVM layout yet (llvm_pending)
+            if ty.has_owned_value() {
+                // R-6e-29 / R-6e-31: an owned String or buffer in the Some / Ok position has no LLVM layout yet (llvm_pending)
                 return Some(ty);
             }
             if ty.has_string_error() {
@@ -10957,7 +10973,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
             };
             args.iter().find_map(|arg| reject(arg, in_decl, specialized, decls))
         }
-        reject(ty, in_decl, specialized, &decls).map(|hit| (format_type(hit), u8::from(hit.has_string_error()) + 2 * u8::from(hit.has_string_value())))
+        reject(ty, in_decl, specialized, &decls).map(|hit| (format_type(hit), u8::from(hit.has_string_error()) + 2 * u8::from(hit.has_owned_value())))
     };
     let in_key = |key: &str, in_decl| {
         if is_g3_key(key) || specialized.contains_key(key) {
@@ -11012,7 +11028,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
     });
     let (line, col, name, (ty, owned)) = decls.chain(functions).min_by_key(|(line, col, _, _)| (*line, *col))?;
     let detail = if owned >= 2 {
-        "an Option or Result with an owned String in the Some / Ok position, which the llvm codegen layer does not support yet (R-6e-29)"
+        "an Option or Result with an owned String, array or Vec in the Some / Ok position, which the llvm codegen layer does not support yet (R-6e-29, R-6e-31)"
     } else if owned == 1 {
         "an owned String error Result that the llvm codegen layer supports only with a value Ok type (i64, bool, a value struct or enum, or an Option of one), outside records and other generic types"
     } else {

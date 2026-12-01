@@ -1,0 +1,4 @@
+// spec: R-6q-6 reject
+// a character loop has one binder
+fn f(s: str) -> i64 { let mut n: i64 = 0; for (i, c) in s.chars() { n = i; } return n; }
+pub fn main() -> () { return; }

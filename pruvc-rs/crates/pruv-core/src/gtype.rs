@@ -158,16 +158,30 @@ impl GType {
         }
     }
 
-    /// An Option or Result that owns a String in some payload (LG11 E2 error or R-6e-29 value).
-    pub(crate) fn owns_string(&self) -> bool {
-        self.has_string_error() || self.has_string_value()
+    /// R-6e-31 (SD-LANG-6, gap 35): an `Option` whose `Some` payload is an owned array `[i64]` / `[u8]` / `[u16]`
+    /// or a `Vec<i64>` / `Vec<bool>` (the payload is moved in by the constructor and out by `match`, like R-6e-29).
+    pub(crate) fn has_buffer_value(&self) -> bool {
+        self.owner.is_none() && self.name == "option" && self.args.first().is_some_and(|a| {
+            a.owner.is_none() && (matches!(a.to_key().as_str(), "array" | "array_u8" | "array_u16")
+                || key_is_scalar_vec(&a.to_key()))
+        })
     }
 
-    /// The payload of constructor `ctor` of this type owns a String (moved into the arm binder / out of the argument).
+    /// An Option / Result whose Some / Ok payload is owned: an R-6e-29 String value or an R-6e-31 buffer.
+    pub(crate) fn has_owned_value(&self) -> bool {
+        self.has_string_value() || self.has_buffer_value()
+    }
+
+    /// An Option or Result that owns a heap payload (LG11 E2 String error, R-6e-29 String value, R-6e-31 buffer).
+    pub(crate) fn owns_string(&self) -> bool {
+        self.has_string_error() || self.has_owned_value()
+    }
+
+    /// The payload of constructor `ctor` of this type is owned (moved into the arm binder / out of the argument).
     pub(crate) fn ctor_owns_string(&self, ctor: &str) -> bool {
         match ctor {
             "Err" => self.has_string_error(),
-            "Some" | "Ok" => self.has_string_value(),
+            "Some" | "Ok" => self.has_owned_value(),
             _ => false,
         }
     }
@@ -389,7 +403,9 @@ pub(crate) fn key_is_nested_collection_field(key: &str) -> bool {
 /// Collection types permitted as owned fields of non-generic declarations.
 pub(crate) fn key_is_owned_field(key: &str) -> bool {
     // R-6e-29: an `Option<String>` field owns its String like a String field
+    // R-6e-31: an `Option<[i64]>` / `Option<Vec<i64>>` field owns its buffer the same way
     key_is_scalar_vec(key) || key == "string" || key == "option<string>" || key_is_nested_collection_field(key)
+        || GType::try_from_key(key).is_ok_and(|t| t.has_buffer_value())
 }
 
 // ---------- keys: the string form carried in the AST (ast.rs `Type = String`) ----------

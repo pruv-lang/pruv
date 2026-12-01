@@ -1,0 +1,5 @@
+// SD-LANG-6 (R-6e-31): the Some(t) binder has the length of the array moved in; t[1] of a one-element array is out of bounds
+fn second(take a: [i64]) -> i64 requires len(a) == 1 {
+  let o: Option<[i64]> = Some(move a);
+  match o { Some(t) => { return t[1]; } None => { return 0; } }
+}

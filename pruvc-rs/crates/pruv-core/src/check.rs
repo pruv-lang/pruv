@@ -2644,8 +2644,9 @@ impl Checker {
         if ty.name == "option" || ty.name == "result" {
             if let Some(a) = ty.args.first() {
                 // LB8 R-6g7-1: Result<(), E>
-                if ty.has_string_value() {
-                    // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position
+                if ty.has_owned_value() {
+                    // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position;
+                    // R-6e-31: an owned `[T]` / `Vec<T>` in the Some position
                     self.check_type(line, col, a)?;
                 } else if u16_option(ty) {
                 } else if !(ty.name == "result" && *a == unitt()) {
@@ -3034,8 +3035,8 @@ impl Checker {
                     if matches!(d, TypeDecl::Enum(_)) && is_narrow(&ft) {
                         return Err(small_int_unsupported(f.line, f.col, "non-i64 integer enum payloads require P11", "use i64"));
                     }
-                    if !d.tparams().is_empty() && (ft.is_array() || ft == strt()) {
-                        // G9 A0
+                    if !d.tparams().is_empty() && (ft.is_array() || ft == strt() || ft.has_buffer_value()) {
+                        // G9 A0; R-6e-31: an owned array / Vec payload field stays in non-generic declarations
                         return Err(terr(
                             f.line,
                             f.col,
@@ -3066,7 +3067,7 @@ impl Checker {
                         && crate::gtype::key_is_nested_collection_field(&f.ty)
                         && (!matches!(f.ty.as_str(), "hashmap<i64,i64>" | "hashmap<string,i64>")
                             || self.collection_records.borrow().contains(d.name()));
-                    if matches!(d, TypeDecl::Enum(_)) && ft.has_string_value() {
+                    if matches!(d, TypeDecl::Enum(_)) && ft.has_owned_value() {
                         // R-6e-29: an enum payload stays rejected
                         return Err(terr(f.line, f.col, "foreign_owned_type",
                             format!("field {} cannot have the type {} in an enum payload", f.name, tn(&ft)),
@@ -3294,7 +3295,7 @@ impl Checker {
             if decl_fields(d).iter().any(|(_, fd)| {
                 let t = GType::from_key(&fd.ty);
                 // R-6e-29: an Option<String> field owns its String, so the record is not Copy
-                t.is_array() || t == strt() || t.is_collection() || t.has_string_value()
+                t.is_array() || t == strt() || t.is_collection() || t.has_owned_value()
             }) {
                 direct.insert(d.name().to_string());
             }
@@ -6701,6 +6702,18 @@ impl Checker {
     fn for_element_type(&mut self, w: &mut While, k: usize, scope: &Scope) -> Res<()> {
         let (place, _) = for_element_read_at(&w.body, k);
         let (line, col) = (place.line(), place.col());
+        if w.for_head.as_ref().is_some_and(|h| h.kind == crate::ast::ForKind::Chars) {
+            // R-6q-6: `for c in P.chars()` reads the characters of a str / String place
+            let ct = self.text_expr(&mut place.clone(), scope, false)?;
+            let base = ct.view_base().cloned().unwrap_or_else(|| ct.clone());
+            if base != strt() && base.to_key() != "string" {
+                return Err(terr(line, col, "for_iterable",
+                    format!("`chars()` iterates a str or String, found {}", tn(&ct)), "iterate an array with `v.iter()`"));
+            }
+            let Some(Stmt::Let(l)) = w.body.get_mut(k) else { unreachable!() };
+            l.ty = "char".to_string();
+            return Ok(());
+        }
         let ct = self.expr(&mut place.clone(), scope, false)?;
         let base = ct.view_base().cloned().unwrap_or_else(|| ct.clone());
         let elem = if base.is_fixed_str() {
@@ -8425,7 +8438,7 @@ impl Checker {
             self.check_type(e.line, e.col, &x)?;
         }
         // R-6e-29: Some::<String>, Ok::<String, E> and Ok::<Option<String>, E> carry an owned String
-        let string_value = if result { mk_result_with_error(x.clone(), i64t()) } else { mk_option(x.clone()) }.has_string_value();
+        let string_value = if result { mk_result_with_error(x.clone(), i64t()) } else { mk_option(x.clone()) }.has_owned_value();
         let u16_value = !result && u16_option(&mk_option(x.clone())); // SD-LANG-2 R-6p-5d
         if view.is_none() && !(result && x == unitt()) && !string_value && !u16_value {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)
@@ -8474,6 +8487,10 @@ impl Checker {
             } else {
                 self.expect(a, &want, scope, c, None)?;
                 if !c {
+                    // R-6e-31: an owned array payload follows the G2 buffer source rule of a struct field
+                    if want.is_array() {
+                        self.array_source(a.line(), a.col(), a, scope, false, &want)?;
+                    }
                     self.own(a, scope)?;
                 }
             }
@@ -9839,6 +9856,18 @@ impl Checker {
                 self.expect(&mut e.args[2], &elem_type(&at), scope, c, None)?;
                 self.used_effects.insert("alloc".to_string());
                 return Ok(at);
+            }
+            // R-6q-6 (SD-LANG-6): the hidden reads of a lowered `for c in s.chars()` (a user name cannot start with
+            // `pruv_`): the character at byte offset i and its UTF-8 width
+            "pruv_str_char" | "pruv_str_char_width" => {
+                arity(2)?;
+                let t = self.text_expr(&mut e.args[0], scope, c)?;
+                let base = t.view_base().cloned().unwrap_or(t);
+                if base != strt() && base.to_key() != "string" {
+                    return Err(terr(line, col, "type_mismatch", format!("expected str, found {}", tn(&base)), ""));
+                }
+                self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
+                return Ok(if n == "pruv_str_char" { GType::new("char", Vec::new()) } else { i64t() });
             }
             "is_char_boundary" => {
                 arity(2)?;

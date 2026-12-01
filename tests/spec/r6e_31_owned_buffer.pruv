@@ -1,0 +1,24 @@
+// spec: R-6e-31 accept
+// Option<[i64]> and Option<Vec<i64>>: struct fields, results, take parameters, typed and untyped Some
+struct Output { n: i64, tab: Option<[i64]> }
+struct Bag { k: i64, items: Option<Vec<i64>> }
+fn wrap(take a: [i64]) -> Option<[i64]> { return Some(move a); }
+fn wrapv(take v: Vec<i64>) -> Option<Vec<i64>> { return Some::<Vec<i64>>(move v); }
+fn second(take o: Option<[i64]>) -> i64 {
+  match o { Some(t) => { if len(t) > 1 { return t[1]; } return 0; } None => { return 0; } }
+}
+fn vlen(take o: Option<Vec<i64>>) -> i64 {
+  match o { Some(v) => { return len(v); } None => { return 0; } }
+}
+pub fn run(take a: [i64], take v: Vec<i64>) -> i64 ! alloc {
+  let o: Output = Output { n: 1, tab: wrap(move a) };
+  let b: Bag = Bag { k: 2, items: None::<Vec<i64>> };
+  let w: Option<Vec<i64>> = wrapv(move v);
+  if vlen(move w) > 3 { return o.n + b.k; }
+  return 0;
+}
+fn keep(take a: [i64]) -> Option<[i64]> requires len(a) == 2 ensures is_some(result) && len(some_val(result)) == 2 {
+  return Some(move a);
+}
+fn bytes(take t: [u8]) -> Option<[u8]> { return Some::<[u8]>(move t); }
+fn flags(take v: Vec<bool>) -> Option<Vec<bool>> { return Some(move v); }

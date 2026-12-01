@@ -314,6 +314,8 @@ impl Resolver<'_> {
             Expr::Call(c) if c.name == "vec_get" && !self.fn_ret.contains_key("vec_get") => {
                 c.targs.as_ref().and_then(|t| t.first()).map(GType::to_key)
             }
+            // R-6q-6: the hidden character read of `for c in s.chars()`
+            Expr::Call(c) if c.name == "pruv_str_char" => Some("char".to_string()),
             Expr::Call(c) if !c.name.starts_with('@') => {
                 // P9b-3: also the result of a generic function at its written type arguments
                 let (n, ret) = self.fn_ret.get(&c.name)?;

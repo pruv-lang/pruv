@@ -1,1 +1,2 @@
-pub fn host(p: (Option<Vec<i64>>, i64)) -> i64 { return p.1; }
+// R-6e-31 admits Option<Vec<i64>> in a tuple like Option<String>; a Vec<String> payload stays foreign_owned_type
+pub fn host(p: (Option<Vec<String>>, i64)) -> i64 { return p.1; }

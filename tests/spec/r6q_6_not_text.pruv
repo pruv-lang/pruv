@@ -1,0 +1,4 @@
+// spec: R-6q-6 reject
+// `chars()` iterates a str or String
+fn f(v: [i64]) -> i64 { let mut n: i64 = 0; for c in v.chars() { n = 1; } return n; }
+pub fn main() -> () { return; }

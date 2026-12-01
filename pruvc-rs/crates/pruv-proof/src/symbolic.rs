@@ -4106,6 +4106,29 @@ impl<'a> FnVerifier<'a> {
                 let lam = self.z.lambda(&[k], &body);
                 return Ok(Val::Arr(av.like(lam, m, "resize")));
             }
+            "pruv_str_char" | "pruv_str_char_width" => {
+                // R-6q-6 (SD-LANG-6): the hidden reads of a lowered `for c in s.chars()`, called only at a byte offset
+                // 0 <= K < len(s) reached from 0 by these widths (a char boundary of valid UTF-8). A fresh value with
+                // the facts that hold there: the lead byte is ASCII exactly when the character is (and then equals it), else k + 2 <= len(s);
+                // the width is 1..=4, 1 exactly for ASCII, and stays inside the text.
+                let sv = arg(0)?.try_arr()?.clone();
+                let k = arg(1)?.try_ast()?.clone();
+                let b0 = sv.a.select(&k);
+                let ascii = b0.lt_i(0x80);
+                if n == "pruv_str_char" {
+                    let c = self.z.fresh_int_const("str_char");
+                    self.assume(st, g, in_int_range(&self.z, &c, &intwidth::CHAR));
+                    self.assume(st, g, ascii.eq(&c.lt_i(0x80)));
+                    self.assume(st, g, ascii.implies(&c.eq(&b0)));
+                    // a non-ASCII character takes at least two bytes, so the body already knows the width bound
+                    self.assume(st, g, ascii.not().implies(&k.add_i(2).le(&sv.n)));
+                    return Ok(Val::Int(c));
+                }
+                let w = self.z.fresh_int_const("str_char_width");
+                self.assume(st, g, self.z.and(&[w.ge_i(1), w.le_i(4), k.add(&w).le(&sv.n)]));
+                self.assume(st, g, ascii.eq(&w.eq(&self.z.int(1))));
+                return Ok(Val::Int(w));
+            }
             "is_char_boundary" => {
                 // G2 B1: no obligations or assumptions.
                 let sv = arg(0)?.try_arr()?;

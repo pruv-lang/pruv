@@ -1,2 +1,3 @@
 // spec: R-6p-12 reject
+// Option<Vec<i64>> is a type since R-6e-31; a root host entry still cannot return it
 pub fn none() -> Option<Vec<i64>> { return None; }

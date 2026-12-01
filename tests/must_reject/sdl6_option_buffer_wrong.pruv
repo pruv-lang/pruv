@@ -1,0 +1,4 @@
+// SD-LANG-6 (R-6e-31): the Some payload keeps the length of the array moved in, so a wrong length claim fails
+fn f(take a: [i64]) -> Option<[i64]> requires len(a) == 2 ensures is_some(result) && len(some_val(result)) == 3 {
+  return Some(move a);
+}
