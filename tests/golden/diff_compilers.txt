@@ -3688,9 +3688,14 @@ runtime|runtime/sdl11_opt_partial_moves [--no-verify]	2 cases: exit 2	llvm=8ffb7
 runtime|runtime/sdl11_opt_partial_moves [default]	2 cases: exit 2	llvm=047fd17a2217	rust=affa797ebea5
 runtime|runtime/sdl11_reveal_block_tail [default]	2 cases: exit 2	llvm=434f88fba8fe	rust=53741acc1d16
 runtime|runtime/sdl11_reveal_let_else [default]	2 cases: exit 2	llvm=e91b1ab22f8b	rust=8e6b1c408ac4
-runtime|runtime/sdl12_opt_borrowed_payload [--no-verify]	2 cases: exit 2	llvm=bf65e4863ac0	rust=91b397461932
-runtime|runtime/sdl12_opt_borrowed_payload [default]	2 cases: exit 2	llvm=c1ce36c6b18e	rust=e5f246717732
-runtime|runtime/sdl12_push_char [--no-verify]	2 cases: exit 2	llvm=9f8bb748fff4	rust=7e6d8ea2dfc4
+runtime|runtime/sdl12_opt_borrowed_payload [--no-verify]	2 cases: exit 2	llvm=de2c2e3c88b4	rust=91b397461932
+runtime|runtime/sdl12_opt_borrowed_payload [default]	2 cases: exit 2	llvm=29d5cddaf8ca	rust=e5f246717732
+runtime|runtime/sdl12_opt_borrowed_str_arg [--no-verify]	2 cases: exit 2	llvm=f600de4ca442	rust=a674960f8282
+runtime|runtime/sdl12_opt_borrowed_str_arg [default]	2 cases: exit 2	llvm=c851bfbb1145	rust=7bf58bb9ab9e
+runtime|runtime/sdl12_opt_borrowed_str_use [--no-verify]	2 cases: exit 2	llvm=09b09d915e74	rust=6bf7a0840ba0
+runtime|runtime/sdl12_opt_borrowed_str_use [default]	2 cases: exit 2	llvm=9a922aad137b	rust=0b5dd55ae620
+runtime|runtime/sdl12_push_char [--foreign-checks all]	2 cases: exit 2	llvm=3ccdf41ef443	rust=cd681dc09eb0
+runtime|runtime/sdl12_push_char [--no-verify]	2 cases: exit 2	llvm=9f8bb748fff4	rust=0c35b7d7f294
 runtime|runtime/sdl12_push_char [default]	2 cases: exit 2	llvm=52668f41c3ff	rust=06ace4af7128
 runtime|runtime/sdl4_rt_copy_call [--no-verify]	2 cases: exit 2	llvm=8374b39f950f	rust=f3dd818def41
 runtime|runtime/sdl4_rt_copy_call [default]	2 cases: exit 2	llvm=57afb028a5bc	rust=c38665da374a

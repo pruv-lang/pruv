@@ -3138,7 +3138,14 @@ impl<'a> FnGen<'a> {
             let mut own = None;
             let owns = !m.borrow && if positive { owns_positive(ty) } else { is_owned_result(ty) };
             if arm.ctor != "None" && payload != "unit" && (owns || !arm.binders.is_empty()) {
-                let v = self.get(&value, ty, idx, payload, false)?;
+                // R-6e-31h: the checker types a borrowed String payload binder `str`; read the { data, len, cap }
+                // payload as that view so str operations find its data and length
+                let v = if m.borrow && payload == "string" {
+                    let x = self.op(format!("extractvalue {} {}, {idx}", st(ty, false), value.a))?;
+                    self.unpack(&x, STR, false)?
+                } else {
+                    self.get(&value, ty, idx, payload, false)?
+                };
                 if let Some(name) = arm.binders.first() {
                     let binding = if owns {
                         let slot = self.new_slot(name, payload)?;

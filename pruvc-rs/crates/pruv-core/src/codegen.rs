@@ -5926,9 +5926,12 @@ pruv_hi <= (pruv_b.len() as i128) && \
     }
 
     /// R-6g8-2b (r1): `x = string_push_char(move x, c)` with a `char` c is hand `x.push(c);`. The char is a
-    /// scalar value by type; verified code proved `len(x) + 4 <= 2^40`, other code checks it first.
+    /// scalar value by type and verified code proved `len(x) + 4 <= 2^40`. Like LG1 MI, other code (unverified,
+    /// `--foreign-checks all`, a trusted function in the program, cost mode) keeps the R-6g8-2 wrapper, which
+    /// checks the requires and postconditions and charges the budget.
     fn push_char_in_place(&mut self, ind: usize, name: &str, call: &Call) -> R<bool> {
         if call.name != "string_push_char" || self.fmap.contains_key(&call.name) || self.cost
+            || !self.unchecked_collections()
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields.is_empty())
             || !call.args.get(1).is_some_and(|c| is_char_key(expr_ty(c).as_deref()))
         {
@@ -5937,13 +5940,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let (_, src) = crate::foreign_shim::inst_types(call);
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
         let c = self.e(&call.args[1])?;
-        if self.verified {
-            self.emit(ind, &format!("{name}.push({c});"));
-        } else {
-            self.emit(ind, &format!(
-                r#"{{ if ({name}.len() as u64) + 4 > (1u64 << 40) {{ pruv_g6_req("string_push_char", "len(s) + 4 <= 2^40"); }} {name}.push({c}); }}"#
-            ));
-        }
+        self.emit(ind, &format!("{name}.push({c});"));
         Ok(true)
     }
 

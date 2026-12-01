@@ -1584,17 +1584,21 @@ fn tree_count(t: Tree) -> i64
 - R-6e-31h **Borrowed read of an owned String / buffer payload (SD-LANG-12, 2026-12-01).** A statement `match`, `if let`
   or `let else` whose scrutinee is a borrowed place of type `Option<String>` or `Option<[T]>` (an R-6e-29 / R-6e-31
   buffer payload) views the payload and moves nothing. A borrowed place is a read parameter, a field path of a read
-  parameter record or of a `ref` / map view binding, or a field path of a `vec_get` element. The Some binder has the
+  parameter record or of a map view binding, or a field path of a single `vec_get` element (a nested
+  `vec_get(vec_get(..).f, j).g` path keeps the R-6e-29 / R-6e-31e rule). The Some binder has the
   view type (`str` for `String`, `[T]` for `[T]`), is read-only and cannot be moved or returned as an owned value (an
-  owned use of it is `type/type_mismatch`, a move of an array binder `type/array_alias`, a write `type/immutable`); the
+  owned use of it is usually `type/type_mismatch`, a move or owned return of an array binder `type/array_alias`, a
+  write `type/immutable`); the
   scrutinee root (the vector for a `vec_get` element) stays borrowed for the arms, so an `inout` use of it inside an
-  arm is `type/recursive_borrow`. A value-form `match` on such a place is `type/foreign_move` (write a statement match).
+  arm is `type/recursive_borrow` (an `inout` use of a read parameter root is `type/inout_argument`, as anywhere). A
+  value-form `match` on such a place is `type/foreign_move` (write a statement match).
   An owned place (a local, a `take` parameter, an owned record field under R-6e-31e) keeps the consuming R-6e-29 match;
   an `inout` parameter field stays R-6e-31e, and an `Option<Vec<T>>` payload (no `str` / `[T]` view type) stays consuming. Rust `match o.as_deref() { Some(s) => .. }` (hand Rust shape; a `vec_get`
   element field stays a place inside the Vec). Proof story: the verifier models the scrutinee as the same option value
   (the binder is `some_val(o)`); the ownership pass skips the move because the payload is only read. LLVM: the option
-  slot is read in place, the binder is the payload's `{ptr, len}` storage, nothing is zeroed or freed.
-  Tests: [accept](tests/spec/r6e_31h_accept.pruv), [read parameter](tests/spec/r6e_29_read_param_match.pruv),
+  slot is read in place, the binder is the payload's `{ptr, len}` storage, nothing is zeroed or freed; an option
+  payload LLVM does not store inline (for example `Option<[f64]>`) stays `codegen/unsupported_type` there.
+  Tests: [accept](tests/spec/r6e_31h_accept.pruv), [lent to a str parameter](tests/runtime/sdl12_opt_borrowed_str_arg.pruv), [used as a str value](tests/runtime/sdl12_opt_borrowed_str_use.pruv), [read parameter](tests/spec/r6e_29_read_param_match.pruv),
   [read record field](tests/spec/r6e_31h_field_read.pruv), [array field](tests/spec/r6e_31h_array_field.pruv), [runtime](tests/runtime/sdl12_opt_borrowed_payload.pruv), rejected:
   [binder given away](tests/spec/r6e_31h_binder_move.pruv), [value match](tests/spec/r6e_31h_value_match.pruv),
   [vector mutated in the arm](tests/must_reject/sdl12_view_vec_mutate.pruv), [array binder moved](tests/must_reject/sdl12_view_array_move.pruv),
@@ -2350,8 +2354,9 @@ borrowed value is live.
   the `c` of R-6g8-2, so the scalar-value requires holds by the type and only `len(s) + 4 <= 2^40` is left to
   prove. An integer literal or any other non-`char` type must still be `i64` (`type/type_mismatch`, for example
   a `u8`), and `string_push_str` does not take a `char`. The statement `x = string_push_char(move x, c)` on a
-  local `x` with a `char` `c` is emitted by the Rust backend as hand `x.push(c);` (unverified code checks the
-  length bound first); other forms pass `(c as i64)` to the R-6g8-2 wrapper. LLVM widens the `char` code point
+  local `x` with a `char` `c` is emitted by the Rust backend as hand `x.push(c);` in verified code (as LG1 MI,
+  not with `--foreign-checks all`, a trusted function or cost mode, which keep the checking wrapper); other
+  forms pass `(c as i64)` to the R-6g8-2 wrapper. LLVM widens the `char` code point
   to `i64` and uses the same encoder. Tests: [runtime](tests/runtime/sdl12_push_char.pruv),
   [accept](tests/spec/r6g8_2b_char_arg.pruv), [width](tests/spec/r6g8_2b_char_len.pruv),
   [u8](tests/must_reject/sdl12_push_u8.pruv), [push_str](tests/must_reject/sdl12_push_char_text.pruv).

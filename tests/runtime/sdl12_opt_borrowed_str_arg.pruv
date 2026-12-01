@@ -1,0 +1,13 @@
+// R-6e-31h (end audit A): a borrowed Option<String> payload binder lent to a user `str` parameter (both backends)
+fn second(s: str) -> i64 requires len(s) >= 2 ensures 0 <= result && result <= 255 { return i64(s[1]); }
+fn first(o: Option<String>) -> i64 ensures 0 <= result && result <= 255 {
+  if let Some(s) = o { if len(s) >= 2 { return second(s); } }
+  match o { Some(u) => { if len(u) >= 2 { return second(u); } return 0; } None => { return 0; } }
+}
+pub fn run(x: i64) -> i64 ! alloc requires 0 <= x && x <= 9 {
+  let mut t: String = string_new();
+  t = string_push_char(move t, 'a');
+  t = string_push_char(move t, 'b');
+  let o: Option<String> = Some(move t);
+  return first(o) + x;
+}

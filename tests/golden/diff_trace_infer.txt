@@ -2695,6 +2695,8 @@ runtime|tests/runtime/sdl11_opt_partial_moves.pruv	1 case: obl=18 1	--infer=dd8e
 runtime|tests/runtime/sdl11_reveal_block_tail.pruv	1 case: obl=52 1	--infer=9d1940e15594
 runtime|tests/runtime/sdl11_reveal_let_else.pruv	1 case: obl=7 1	--infer=74dca34037b6
 runtime|tests/runtime/sdl12_opt_borrowed_payload.pruv	1 case: obl=60 1	--infer=824908a1245e
+runtime|tests/runtime/sdl12_opt_borrowed_str_arg.pruv	1 case: obl=17 1	--infer=415844e85781
+runtime|tests/runtime/sdl12_opt_borrowed_str_use.pruv	1 case: obl=34 1	--infer=f02af67a93f0
 runtime|tests/runtime/sdl12_push_char.pruv	1 case: obl=86 1	--infer=b77f5f5744e2
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	--infer=e9e8575ca6ba
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	--infer=7b0bc505ec99
