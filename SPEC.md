@@ -3181,7 +3181,7 @@ read by the checker, the verifier and both backends.
   (`i64`, `u64`, `usize`, `isize`), since contract values are unbounded integers and nothing is truncated; other
   narrowing casts in a contract stay `type/cast_range`. Signed `/` and `%` need a proven non-negative dividend and a
   positive divisor (`verify/div`), so Pruv never depends on truncating versus flooring division. Unary `-`, `!`,
-  bitwise operators and shifts on any width other than `i64` stay `type/small_int_op`. **Indexes:** an array index
+  bitwise operators and shifts on any width other than `i64` and `u64` (R-6p-20) stay `type/small_int_op`. **Indexes:** an array index
   (`a[i]` read or write on `[i64]`, `[u8]`, `[u16]` or `[bool]`) may be `i64` or any unsigned width
   (`u8 u16 u32 u64 usize`); the verifier proves `0 <= i < len(a)` as for `i64`. `len(a)` stays `i64` and keeps the
   2^40 cap (TIDY_SPEC 4.2-3); write `usize(len(a))` to compare it with a `usize`. A signed index other than `i64`, and
@@ -3539,6 +3539,23 @@ read by the checker, the verifier and both backends.
   Rust returns `&'static str`, checks length <= 2^40, and binds an `&str` without copying.
   LLVM passes the adapter two out slots; after the same helper check it writes the pointer to the host-owned bytes and
   the length into them (an empty view writes a null pointer), and the view is a borrowed `str` that is never copied or freed. Tests: [generated Rust](tests/spec/r6p_19_accept.pruv), [LLVM](tests/spec/r6p_19_llvm.pruv), [LLVM live](tests/spec/r6p_19_llvm_live.pruv), [view](tests/runtime/r6p19_view.pruv), [no_io](tests/must_reject/r6p19_no_io.pruv), [host_param](tests/must_reject/r6p19_host_param.pruv), [text](tests/must_reject/r6p19_text.pruv), [bytes](tests/must_reject/r6p19_bytes.pruv), [array_result](tests/must_reject/r6p19_array_result.pruv), [bytes_result](tests/must_reject/r6p19_bytes_result.pruv), [param_root](tests/must_reject/r6p19_param_root.pruv), [no_root](tests/must_reject/r6p19_no_root.pruv), [record_param](tests/must_reject/r6p19_record_param.pruv), [record_result](tests/must_reject/r6p19_record_result.pruv), [user_root](tests/must_reject/r6p19_user_root.pruv), [live_fact](tests/must_reject/r6p19_live_fact.pruv), [live_user](tests/must_reject/r6p19_live_user.pruv), [arg](tests/must_reject/r6p19_arg.pruv), [nested](tests/must_reject/r6p19_nested.pruv), [argument order](tests/must_reject/r6p19_arg_order.pruv), [escape](tests/must_reject/r6p19_escape.pruv), [store](tests/must_reject/r6p19_store.pruv), [index](tests/must_reject/r6p19_index.pruv), [same statement](tests/must_reject/r6p19_same_stmt.pruv), [host name](tests/must_reject/r6p19_host_name.pruv), [ref param](tests/must_reject/r6p19_ref_param.pruv), [char param](tests/must_reject/r6p19_char_param.pruv), [u16 result](tests/must_reject/r6p19_u16_result.pruv), [fixed param](tests/must_reject/r6p19_fixed_param.pruv), [while](tests/must_reject/r6p19_p12i_while.pruv), [if](tests/must_reject/r6p19_p12i_if.pruv), [match](tests/must_reject/r6p19_p12i_match.pruv), [from(host, i)](tests/must_reject/r6p19_p12i_mixed_roots.pruv), [field assign](tests/must_reject/r6p19_p12i_field_assign.pruv), [no ensures](tests/must_reject/r6p19_p12i_no_ensures.pruv), [two views](tests/runtime/r6p19_p12i_two_views.pruv), [narrow params](tests/runtime/r6p19_p12i_narrow.pruv), [across a view fact](tests/runtime/r6p19_p12i_across_view.pruv), [empty view](tests/runtime/r6p19_p12i_empty.pruv).
+- R-6p-20 **u64 bit operations (SD-LANG-4, 2026-12-01).** On a `u64` left operand that is not a literal, `&`, `|`
+  and `^` take a `u64` right operand and give `u64`; `<<` and `>>` take an `i64` or `u64` count (a literal count is
+  `i64`) and give `u64`; `>>` is a logical shift. A narrower integer right operand of `&`, `|`, `^` (`u64 | u32`) is
+  `type/small_int_op` (write `u64(b)`); any other right type is `type/type_mismatch`. The verifier proves the
+  count is in `0..64` (`verify/shift_range`) and that `<<` loses no set bit (`verify/overflow`: the result is below
+  2^64, so `x << k` is `x * 2^k`). The result is the unsigned 64-bit value; the proof keeps `a & b <= a, b`,
+  `a | b >= a, b`, `a | b, a ^ b <= a + b` and `a >> k <= a`. In a contract (requires, ensures, invariant, assert) the
+  operands are unbounded integers, so the verifier proves each operand is in `0..2^64`, the count is in `0..64` and
+  `<<` loses no set bit (`verify/contract_domain`); `(w - x) >> 1` with a possibly negative `w - x` is rejected.
+  Bit operators on `u8`, `u16`, `u32` and `usize` stay
+  `type/small_int_op`. Rust emits the operator on `u64` (under `--no-verify` the count and lost-bit checks run and
+  call `pruv_ovf`); LLVM emits `and`/`or`/`xor`/`shl`/`lshr` on i64 with the same guards. Tests:
+  [accept](tests/spec/r6p_20_u64_bits.pruv), [lost bits](tests/spec/r6p_20_lost_bits.pruv),
+  [shift count](tests/spec/r6p_20_shift_count.pruv), [mixed widths](tests/spec/r6p_20_mixed.pruv),
+  [u32](tests/spec/r6p_20_narrow.pruv), [u32 right operand](tests/spec/r6p_20_narrow_right.pruv),
+  [contracts](tests/spec/r6p_20_contract_bits.pruv), [contract domain](tests/spec/r6p_20_contract_wrap.pruv),
+  [runtime, u64 count](tests/runtime/sdl4_rt_u64bits.pruv).
 
 ## 6q. For loops (P4)
 ```
@@ -3696,7 +3713,7 @@ fn pair(n: i64) -> i64
   [exit edges runtime](tests/runtime/p5_rt_exit.pruv), [decreases](tests/must_reject/p5_continue_decreases.pruv),
   [outside](tests/must_reject/p5_jump_outside.pruv), [unreachable](tests/must_reject/p5_jump_unreachable.pruv),
   [map](tests/must_reject/p5_jump_map.pruv).
-- R-6r-2 **Labels.** `'name: while` and `'name: for` label a loop; `break 'name;` and `continue 'name;` target it
+- R-6r-2 **Labels.** `'name: while`, `'name: loop` and `'name: for` label a loop; `break 'name;` and `continue 'name;` target it
   from any depth of nested loops. A label names a loop only (`parse/loop_label_target`); `'static`, `'_` and keyword
   labels such as `'fn`, `'loop` or `'ref` (Rust rejects them) are `parse/loop_label_name`; a label already used by an enclosing loop is `type/loop_label_duplicate`; a jump to a
   label no enclosing loop has is `type/loop_label_unknown`. The verifier rules of R-6r-1 apply to the targeted loop:
@@ -3705,13 +3722,26 @@ fn pair(n: i64) -> i64
   [reject](tests/spec/r6r_2_reject.pruv), [false contract](tests/spec/r6r_2_reject_contract.pruv),
   [duplicate](tests/must_reject/p5_label_duplicate.pruv), [target](tests/must_reject/p5_label_target.pruv),
   [reserved name](tests/must_reject/p5_label_static.pruv), [keyword](tests/must_reject/p5_label_keyword.pruv), [ref](tests/must_reject/p5_label_ref.pruv).
-- R-6r-3 **Not yet supported.** `break` followed by a value is `parse/break_value`; `loop { .. }`, as a statement or
-  as an expression, is `parse/loop_unsupported` (write a `while` with a measure); a `continue` followed by anything
+- R-6r-3 **Not yet supported.** `break` followed by a value is `parse/break_value`; `loop` as an expression, and a
+  `loop` statement without a `decreases` clause (R-6r-4), are `parse/loop_unsupported`; a `continue` followed by anything
   but an optional label and `;`, and a `break` missing its `;` before `}`, are `parse/loop_jump_syntax`;
   adapters beyond R-6q-4 stay `parse/for_iterable` (P15-2). Tests: [reject](tests/spec/r6r_3_reject.pruv),
   [accept](tests/spec/r6r_3_accept.pruv), [loop](tests/must_reject/p5_loop.pruv),
   [loop expression](tests/must_reject/p5_loop_expr.pruv), [continue value](tests/must_reject/p5_continue_value.pruv),
   [missing semicolon](tests/must_reject/p5_break_semicolon.pruv).
+- R-6r-4 **Measured `loop` (SD-LANG-4, 2026-12-01).** `['name:] loop invariant I.. decreases m { B }` is the loop
+  `while true invariant I.. decreases m { B }`: the same verifier rules (R-6r-1; invariants hold on entry and on every
+  back edge, `m` is non-negative and strictly decreases on every back edge, a `break` joins the exit state). The
+  `decreases` clause is required (`parse/loop_unsupported`); a second `decreases` on a loop is `parse/syntax`
+  (as on `while`). A bare `loop` whose body has no `break` that leaves it (an
+  unlabeled `break` outside any nested loop, or `break 'name` to its own label) never ends normally, so as the last
+  statement of a function body (or of a branch that must return) it counts as a return: the function needs no trailing
+  `return` (otherwise `type/missing_return`). Code: Rust `['name:] loop { .. }` (rustc treats it as diverging); LLVM
+  branches on the constant condition and ends the exit block with `unreachable` when no `break` leaves the loop.
+  `while true` keeps the old rule (it needs a trailing return). Tests: [accept](tests/spec/r6r_4_loop.pruv),
+  [break exit](tests/spec/r6r_4_break_exit.pruv), [false contract](tests/spec/r6r_4_wrong_ensures.pruv),
+  [runtime](tests/runtime/sdl4_rt_loop.pruv), [labeled exit](tests/must_reject/sdl4_loop_labeled_exit.pruv),
+  [measure](tests/must_reject/sdl4_loop_decreases.pruv), [no measure](tests/must_reject/p5_loop.pruv).
 
 ## 6s. Tuples (P6)
 ```
@@ -3981,13 +4011,18 @@ variants (R-6u-5).
   elements of `a`; it is `! alloc`. Before SD-LANG-3 this was `type/type_mismatch`. `a` stays usable (a fixed array
   is a plain value, no last-use move applies) and the two do not alias: writes to the copy leave `a` unchanged,
   and the verifier knows `len(copy(a)) == N` and every element. Rust emits `a.to_vec()`; LLVM calls `pruv_copy` /
-  `pruv_copy_v2` on the fixed storage with the constant `N`, for elements `i64`, `u8`, `u16` and `bool`; other
-  element types are `codegen` "needs the Rust backend". Unchanged: a call written directly as the argument
-  (`copy(fmt(x))`) stays `type/type_mismatch` (bind it to a local first; SD-LANG-4), and the result keeps the element
+  `pruv_copy_v2` on the fixed storage with the constant `N`. The element type is `i64`, `u8`, `u16` or `bool`; a
+  fixed array of any other element is `type/type_mismatch` before codegen. SD-LANG-4: the argument may also be a call whose result is a
+  fixed array (`copy(fmt(x))`, Rust `fmt(x).to_vec()`); the callee's `ensures` facts hold for the copy, and LLVM copies
+  from the caller's result slot, which needs no free. The result keeps the element
   type (`let v: [i64] = copy(a)` on a `[u8; N]` is `type/type_mismatch`). Tests:
   [accept](tests/spec/r6t_4e_copy_fixed.pruv), [reject alias](tests/spec/r6t_4e_copy_fixed_alias.pruv),
   [reject element type](tests/spec/r6t_4e_copy_fixed_elem.pruv), [runtime](tests/runtime/r6t_4e_copy_fixed.pruv),
-  must_reject `sdlang_3_*`.
+  must_reject `sdlang_3_*`, [call argument](tests/spec/r6t_4e_copy_call.pruv),
+  [call argument, wrong ensures](tests/spec/r6t_4e_copy_call_wrong.pruv), [call argument runtime](tests/runtime/sdl4_rt_copy_call.pruv),
+  [moved local / field runtime](tests/runtime/sdl4_rt_copy_moved.pruv). A `copy` of a fixed local or fixed field that the
+  enclosing return moves is still a new `Vec` (`stamp.to_vec()`): the move shortcut of an owned array local does not
+  apply to a plain fixed value (gap 11b).
 - R-6t-5 **Function length parameters and fixed arrays of string literals.** A function may declare
   `const N: i64` in its generic parameter list, alongside ordinary type parameters. Structs and enums
   cannot declare const parameters. In an array type `[T; N]` or repeat literal `[x; N]`, a length
@@ -4749,7 +4784,7 @@ back end only (R-6z1-5).
   evaluated once. Tests: [round trip](tests/spec/r6z1_round_expr.pruv), [2^53 + 1](tests/spec/r6z1_round_expr_over.pruv).
 - R-6z1-11 **Bits to f64 (SD-LANG-3).** `f64_from_bits(b: u64) -> f64` is Rust `f64::from_bits(b)`: total, the IEEE 754
   binary64 value of the 64 bits (`-0.0` and the infinities included). Every NaN bit pattern is the one NaN of the
-  proof sort; no builtin reads a NaN payload, and `f64::to_bits` stays out for that reason. The argument is checked
+  proof sort; no builtin reads a NaN payload; `f64_to_bits` (R-6z1-12) gives a NaN an unknown pattern. The argument is checked
   against `u64` (an `i64` value is `type/type_mismatch`). In a contract the argument is an unbounded integer and
   `f64_from_bits` reads its low 64 bits (the proof's `int2bv(64)`, the Rust `(x as u64)` of the runtime check), so
   `f64_from_bits(x + 1)` at `x == u64::MAX` is `0.0`. Rust backend only, like every `f64` (R-6z1-1); a struct invariant
@@ -4758,6 +4793,15 @@ back end only (R-6z1-5).
   [accept](tests/spec/r6z1_from_bits.pruv), [wrong ensures](tests/spec/r6z1_from_bits_wrong.pruv),
   [NaN possible](tests/spec/r6z1_from_bits_nan.pruv), [i64 argument](tests/spec/r6z1_from_bits_i64.pruv),
   [runtime](tests/runtime/r6z1_from_bits.pruv).
+- R-6z1-12 **f64 to bits (SD-LANG-4, 2026-12-01).** `f64_to_bits(x: f64) -> u64` is Rust `f64::to_bits(x)`. For a
+  non-NaN `x` the proof value is the IEEE 754 binary64 pattern of `x` (`fp.to_ieee_bv`), so `-0.0` and `0.0` differ.
+  For a NaN the proof value is an unknown `u64` that decodes to a NaN: the proof sort has one NaN while Rust keeps the
+  payload, so no NaN payload is ever proved. The argument must be one `f64` (`type/type_mismatch`, `type/arity`); a
+  type argument is `type/type_arity` and a function named `f64_to_bits` is `type/reserved`. In a contract the
+  result is an integer in `0..2^64`. Rust backend only (R-6z1-1). Tests: [accept](tests/spec/r6z1_to_bits.pruv),
+  [NaN payload](tests/spec/r6z1_to_bits_nan.pruv), [i64 argument](tests/spec/r6z1_to_bits_type.pruv),
+  [two arguments](tests/spec/r6z1_to_bits_arity.pruv),
+  [runtime](tests/runtime/sdl4_rt_to_bits.pruv).
 
 ## 6z2. Search and sort (P19)
 
@@ -5245,7 +5289,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `parse/const_name` | parse | a constant name that is not upper case (R-6t-3) |
 | `parse/const_shadow` | parse | a name declared again where a constant of that name exists, or a constant declared twice (R-6t-3) |
 | `parse/cost_syntax` | parse | `cost` needs one expression and must be the last header clause |
-| `parse/decreases_syntax` | parse | a malformed, empty or repeated `decreases` clause |
+| `parse/decreases_syntax` | parse | a malformed, empty or repeated function `decreases` clause (a repeated loop `decreases` is `parse/syntax`) |
 | `parse/element_storage_type` | parse | `u8` used outside an array element type |
 | `parse/float_literal` | parse | an `f64` literal that rounds to infinity (R-6z1-1, P18a) |
 | `parse/for_decreases` | parse | a `for` loop with a `decreases` clause; the measure is generated (R-6q-1) |
@@ -5263,8 +5307,8 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `parse/lib_module_conflict` | parse | a module is found both in the program and in a library path |
 | `parse/loop_jump_syntax` | parse | a `continue` followed by anything but an optional label and `;`, or a `break` whose `;` is missing before `}` (R-6r-3) |
 | `parse/loop_label_name` | parse | a reserved loop label: `'static`, `'_` or a keyword such as `'fn` (R-6r-2) |
-| `parse/loop_label_target` | parse | a loop label not followed by `while` or `for` (R-6r-2) |
-| `parse/loop_unsupported` | parse | `loop { .. }` as a statement or an expression; write a `while` with a `decreases` measure (R-6r-3) |
+| `parse/loop_label_target` | parse | a loop label not followed by `while`, `loop` or `for` (R-6r-2) |
+| `parse/loop_unsupported` | parse | `loop` as an expression, or a `loop` statement without `decreases` (R-6r-3, R-6r-4) |
 | `parse/module_alias` | parse | one file is loaded as two modules |
 | `parse/module_file` | parse | a module's file is missing, unreadable or not UTF-8 |
 | `parse/module_syntax` | parse | a malformed `mod` declaration |
@@ -5416,7 +5460,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/refinement_bounds` | type | refinement bounds outside i64, or an empty range |
 | `type/reserved` | type | a function named like a builtin |
 | `type/result_error_type` | type | a `Result<T, E>` error type `E` that E1/E2 do not support (section 6c) |
-| `type/small_int_op` | type | a bitwise operator, shift, unary `-` or `!` on an integer type other than `i64` (R-6p-1, R-6p-5) |
+| `type/small_int_op` | type | a bitwise operator, shift, unary `-` or `!` on an integer type other than `i64` (a `u64` bit operator or shift is R-6p-20) (R-6p-1, R-6p-5) |
 | `type/small_int_unsupported` | type | a narrow enum payload (including direct `u8` or `u16` variant fields at an LLVM host entry), signature, signed index, or `Vec`/`str`/map index that a later bundle adds (R-6p-3, R-6p-5) |
 | `type/try_position` | type | a `?` outside the value of a let, a local assignment, a return, an expression statement or an if condition, in a quantifier, in the right operand of `==>`, in the right operand of `&&` / `\|\|` when the statement passes `inout` or the operator has a quantifier or `subview`, moves a name used outside it, mentions one moved outside it or mentions a non-value binding used again (LG15) or a `pred fn` return, after an operand evaluated before it that cannot be bound to a temporary (it has a quantifier or `subview`, moves a name used again, mentions a non-value binding that the same call mentions again other than as a borrowed user-function argument, or is not of a value type other than an owned call result or `move` passed directly to a user function's `take` parameter of the same type, LG14/LG18, or whose arguments are not plain, LG19/LG20; in a statement that passes `inout`, also when it or any `?` operand mentions an inout root or has an effect call, or it passes `inout`, LG18), or with an `inout` argument in its operand while the statement reads a local outside it (section 6c) |
 | `type/try_operand` | type | a `?` operand that is not a `Result` (section 6c) |

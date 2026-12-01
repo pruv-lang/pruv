@@ -1,0 +1,15 @@
+// spec: R-6p-20 accept
+// u64 bit operations in contracts have the u64 domain (values up to 2^64 - 1)
+fn even_hi(w: u64) -> u64
+  requires (w & 1) == 0
+  ensures result == w >> 32
+{
+  return w >> 32;
+}
+
+fn top(w: u64) -> u64
+  requires w >= 9223372036854775808
+  ensures (result & 1) == 1
+{
+  return (w >> 63) | 1;
+}

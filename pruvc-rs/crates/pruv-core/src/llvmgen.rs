@@ -5143,6 +5143,10 @@ impl<'a> FnGen<'a> {
                     self.br(&cl)?;
                 }
                 self.place(&el);
+                if x.bare && !crate::check::leaves_loop(&x.body, x.label.as_deref(), 0) {
+                    // SD-LANG-4 (R-6r-4): a bare `loop` no `break` leaves ends the block like a `return`
+                    self.term("unreachable".to_string())?;
+                }
                 Ok(())
             }
             Stmt::Break(j) | Stmt::Continue(j) => {
@@ -6195,6 +6199,21 @@ impl<'a> FnGen<'a> {
         }
         let l = self.ev(&e.left, false)?;
         let r = self.ev(&e.right, false)?;
+        if let (Some(ins), Some("u64")) = (bit_operator_llvm(op), e.ty.as_deref()) {
+            // SD-LANG-4 (R-6p-20): u64 bit operations; `>>` is the logical shift, `<<` keeps every bit (proved, or
+            // checked without verification)
+            if !self.verified && matches!(op, "<<" | ">>") {
+                self.guard_shift_count(&r.a)?;
+            }
+            let ins = if op == ">>" { "lshr" } else { ins };
+            let v = self.op(format!("{} i64 {}, {}", ins, l.a, r.a))?;
+            if !self.verified && op == "<<" {
+                let back = self.op(format!("lshr i64 {}, {}", v, r.a))?;
+                let lost = self.op(format!("icmp ne i64 {}, {}", back, l.a))?;
+                self.guard(&lost, Fail::Panic1("pruv_panic_arith", "overflow in <<".to_string()), true)?;
+            }
+            return Ok(V::new(l.k, v));
+        }
         if let Some(ins) = bit_operator_llvm(op) {
             if !self.verified && matches!(op, "<<" | ">>") {
                 self.guard_shift_count(&r.a)?;
@@ -8374,6 +8393,21 @@ impl<'a> FnGen<'a> {
                 }
                 let l = self.cev(&x.left)?;
                 let r = self.cev(&x.right)?;
+                if let (Some(ins), Some("u64")) = (bit_operator_llvm(op), x.ty.as_deref()) {
+                    // SD-LANG-4 (R-6p-20): a u64 bit operation on the low 64 bits (the proof's int2bv(64)); `<<` drops
+                    // high bits in a contract as the proof's bvshl does
+                    let shift = matches!(op, "<<" | ">>");
+                    if shift {
+                        let ok = self.op(format!("icmp ult i128 {}, 64", r.a))?;
+                        self.guard(&ok, Fail::Panic1("pruv_panic_undefined", format!("shift count outside 0..64 in {}", op)), false)?;
+                    }
+                    let a = self.op(format!("trunc i128 {} to i64", l.a))?;
+                    let b = self.op(format!("trunc i128 {} to i64", r.a))?;
+                    let ins = if op == ">>" { "lshr" } else { ins };
+                    let w = self.op(format!("{} i64 {}, {}", ins, a, b))?;
+                    let v = self.op(format!("zext i64 {} to i128", w))?;
+                    return Ok(V::new(Kind::I128, v));
+                }
                 if let Some(ins) = bit_operator_llvm(op) {
                     let shift = matches!(op, "<<" | ">>");
                     let args = [&l, &r];

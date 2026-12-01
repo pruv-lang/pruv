@@ -1337,3 +1337,33 @@ writes `hi * 4294967296 + lo`. A `[u8; N]` result held as an owned `Vec<u8>` (`f
 | library builtin args in contracts | `map_updated::<i64, Option<bool>>(m, m0, 1, None)` is `type/type_mismatch` | the R-6e-30b expected-type rule for builtin arguments (today write `None::<bool>`) |
 | `f64` in a struct invariant on LLVM | accepted (invariants are proof-only, dropped before codegen) | nothing at runtime; reject it only if invariants ever get compiled |
 | SD-LANG-3 audit OPTIONAL | open | the `eq_type` message names the old rule; R-6e-30b tests use only `return`; runtime cases for a `bool` field diff, `-0.0`, `inf`; reject codes table gaps |
+
+### 19.8 SD-LANG-4 (2026-12-01)
+
+| item | row | rule | reject codes | proof story | LLVM |
+|---|---|---|---|---|---|
+| 2 gap 39 | R-6r-4 | a statement `loop invariant .. decreases m { }` (optionally `'name: loop`) is `while true` with the same invariant, measure and `break` rules; a bare `loop` that no `break` leaves (an unlabeled `break` at its own depth or a `break 'name` to its label) ends the block like a `return` | `parse/loop_unsupported` (no `decreases`; `loop` as an expression), `type/missing_return` (a `break` leaves and nothing returns after), `verify/decreases_decrease` | the `while true` proof: the measure decreases each iteration, so a loop that never leaves is proved to return | supported: the same blocks as `while true`; after a loop with no leaving `break` the exit block is `unreachable` |
+| 3 gap 36 | R-6p-20 | `&` `\|` `^` on two `u64`, `<<` / `>>` on a `u64` with an `i64` or `u64` count; `>>` is logical | `type/type_mismatch` (other right type), `type/small_int_op` (`u8` `u16` `u32` `usize`, or a narrower right operand), `verify/shift_range`, `verify/overflow` (`<<` drops a set bit), `verify/contract_domain` (a contract operand outside `0..2^64`) | 64-bit vectors read back as an unsigned integer in `0..2^64`; `<<` proves `(x << k) >> k == x`; order facts for `&` `\|` `^` `>>` | supported: `and`/`or`/`xor`/`shl`/`lshr`, same `--no-verify` guards as Rust |
+| 3 gap 36 | R-6z1-12 | `f64_to_bits(x: f64) -> u64` is `f64::to_bits` | `type/type_mismatch` (non-`f64` argument), `type/arity`, `type/type_arity`, `type/reserved` | `fp.to_ieee_bv` for a non-NaN; for a NaN an unknown `u64` whose pattern decodes to NaN, so no NaN payload is proved | `codegen/unsupported_type` like every `f64` (R-6z1-1) |
+| 5 `copy(fmt(x))` | R-6t-4e | `copy` of a call whose result is `[T; N]` is an owned `[T]`, as for a fixed local | `type/type_mismatch` (other element type) | the call result's facts (its `ensures`), `len == N` | supported: `pruv_copy` / `pruv_copy_v2` from the caller's result slot |
+
+Rust shape: `loop { .. }` (rustc treats a `loop` with no `break` as diverging, which matches the checker),
+`((b as u64) << 32) | (a as u64)`, `w >> 32`, `x.to_bits()`. Pruv still needs the measure: `loop decreases n - i { }`.
+
+### 19.9 SD-LANG-5 (left, as of SD-LANG-4)
+
+| item | probe today | what it needs |
+|---|---|---|
+| `chars()` / `encode_utf16()` iteration (r1, r10, r1d) | `type/for_iterable` | a `for` iterable over code points / UTF-16 units on both backends with element facts (research notes in the SD-LANG-4 work notes) |
+| gap 35 `Option<[i64]>`, `Option<Vec<T>>`, `Option<StructWithArray>` (g35, g35b, g38d) | `type/type_argument`, `foreign_owned_type` | owned payloads in `Option` fields: layout, drop and move on both backends |
+| `Option` / `Result` `==` in code (g34c) | `type/eq_type` | R-6e-30 for the generic library enums; R-6e-29 on LLVM |
+| `HashMap<[u16], i64>` (r7) | `small_int_unsupported` | owned-array map keys |
+| gap 37 `[[u16]]`, gap 40 closures | `parse/syntax` | design notes only |
+| `--no-verify` lost-bit `<<` on LLVM at run time | no runtime test | a runtime sample that exits through `pruv_ovf` on both backends |
+| audit OPTIONAL | open | `loop` invariant-entry / preserved and negative-measure tests; `f64_to_bits` in a contract; the `contract_domain` message lists only partial operations (not bit operations) |
+| 19.7 leftovers | open | test gaps, builtin args in contracts (expected-type rule), SD-LANG-3 audit OPTIONAL |
+| gap 42 `if` as an expression choosing a `Result<(), E>` | open (SHAPE-DIFF-11) | value `if` over `Result` payloads on both backends |
+| gap 43 `str_parse_i64` on a borrowed `str` view | LLVM codegen cannot lower it | LLVM lowering of the parse builtin for a view argument |
+| gap 19c a `String` field of a `Vec` element as a `str` argument (`turns::begin(turn.prompt)`) | `type/type_mismatch` "expected str, found String" | the field-place-to-`str` borrow of R-6e for an element of a `Vec` |
+| gap 36b u64 shift / `f64_from_bits(u64)` | closed: u64 shifts by R-6p-20 (SD-LANG-4), `f64_from_bits` takes `u64` by R-6z1-11 (SD-LANG-3) | - |
+| gap 11b `copy(stamp)` without `.to_vec()` when a struct with `[u8]` exists | closed in SD-LANG-4 (R-6t-4e, runtime `sdl4_rt_copy_moved`) | - |

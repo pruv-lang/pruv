@@ -1499,9 +1499,9 @@ must_reject|tests/must_reject/p5_label_duplicate.pruv	1 case: obl=0 1	--infer=56
 must_reject|tests/must_reject/p5_label_keyword.pruv	1 case: obl=0 1	--infer=d2af38340559
 must_reject|tests/must_reject/p5_label_ref.pruv	1 case: obl=0 1	--infer=68762e9f4e40
 must_reject|tests/must_reject/p5_label_static.pruv	1 case: obl=0 1	--infer=03cd757c5733
-must_reject|tests/must_reject/p5_label_target.pruv	1 case: obl=0 1	--infer=be0e0a53c967
-must_reject|tests/must_reject/p5_loop.pruv	1 case: obl=0 1	--infer=1f668fb6d750
-must_reject|tests/must_reject/p5_loop_expr.pruv	1 case: obl=0 1	--infer=835054836093
+must_reject|tests/must_reject/p5_label_target.pruv	1 case: obl=0 1	--infer=2f6c997d1fce
+must_reject|tests/must_reject/p5_loop.pruv	1 case: obl=0 1	--infer=0d1962516fe7
+must_reject|tests/must_reject/p5_loop_expr.pruv	1 case: obl=0 1	--infer=410e7393132c
 must_reject|tests/must_reject/p6_arity.pruv	1 case: obl=0 1	--infer=0800d47a9816
 must_reject|tests/must_reject/p6_component.pruv	1 case: obl=0 1	--infer=316c03909f43
 must_reject|tests/must_reject/p6_enum_pattern.pruv	1 case: obl=0 1	--infer=f10f2e6de3b7
@@ -1915,6 +1915,8 @@ must_reject|tests/must_reject/s5_v_nested_multiplier.pruv	1 case: obl=32 1	--inf
 must_reject|tests/must_reject/s5_v_off_by_one.pruv	1 case: obl=21 1	--infer=ef4614733c88
 must_reject|tests/must_reject/s5_v_par_sum.pruv	1 case: obl=2 1	--infer=0025b63f139e
 must_reject|tests/must_reject/s5_v_recursive.pruv	1 case: obl=7 1	--infer=a79b8197fa60
+must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=13 1	--infer=7b9b893bf926
+must_reject|tests/must_reject/sdl4_loop_labeled_exit.pruv	1 case: obl=0 1	--infer=5aa1a102b123
 must_reject|tests/must_reject/sdlang_1_contract_wrong.pruv	1 case: obl=2 1	--infer=1895e11c3372
 must_reject|tests/must_reject/sdlang_1_inout_same_call.pruv	1 case: obl=0 1	--infer=c311758a42f3
 must_reject|tests/must_reject/sdlang_1_moved.pruv	1 case: obl=0 1	--infer=4813f9f62bc0
@@ -2586,6 +2588,11 @@ runtime|tests/runtime/s5_par_exceeded.pruv	1 case: obl=2 1	--infer=ffe766c50d1c
 runtime|tests/runtime/s5_recursive.pruv	1 case: obl=7 1	--infer=08a494a17102
 runtime|tests/runtime/s5_unbounded.pruv	1 case: obl=21 1	--infer=9ef9a71b5c8f
 runtime|tests/runtime/s5_undefined.pruv	1 case: obl=2 1	--infer=5c615c3f2009
+runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	--infer=e9e8575ca6ba
+runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	--infer=7b0bc505ec99
+runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=64 1	--infer=8fb1138aa0e7
+runtime|tests/runtime/sdl4_rt_to_bits.pruv	1 case: obl=2 1	--infer=1dc9fa7ca149
+runtime|tests/runtime/sdl4_rt_u64bits.pruv	1 case: obl=8 1	--infer=4eeab17bd935
 runtime|tests/runtime/sdlang_1_string_str.pruv	1 case: obl=42 1	--infer=01314f816f91
 runtime|tests/runtime/sdlang_4_copy_range_fixed.pruv	1 case: obl=27 1	--infer=11c6682fcb4b
 runtime|tests/runtime/sdlang_5_take_struct.pruv	1 case: obl=21 1	--infer=9d346b5f4e6f

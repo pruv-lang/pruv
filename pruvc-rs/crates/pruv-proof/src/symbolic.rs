@@ -3359,6 +3359,51 @@ impl<'a> FnVerifier<'a> {
                     return Ok(self.fp_binary(op, l, &r, &x.left, &x.right));
                 }
                 let l = lv.try_ast()?.clone();
+                if bit_operator(op) && x.ty.as_deref() == Some("u64") {
+                    // SD-LANG-4 (R-6p-20): u64 bit operations on the unsigned 64-bit pattern; a shift count is in
+                    // 0..64 and `<<` keeps every bit (the result is the product by 2^k inside u64)
+                    let shift = matches!(op, "<<" | ">>");
+                    if code && shift {
+                        let ob = self.z.and(&[r.ge_i(0), r.lt_i(64)]);
+                        self.prove_core(st, g, &ob, pos(e), "shift_range",
+                            &format!("shift count in 0..64 in `{}`", op), None);
+                    }
+                    let top = self.z.int_str("18446744073709551616");
+                    // a literal count is a product/quotient: in code the operand is a proven u64, in a contract the
+                    // u64 domain (dom) proves 0 <= operand < 2^64 and that `<<` keeps every bit
+                    if let Some(factor) = shift_factor(&x.right).filter(|_| shift) {
+                        let factor = self.z.int_str(&factor.to_string());
+                        let value = if op == "<<" { l.mul(&factor) } else { l.div(&factor) };
+                        if code && op == "<<" {
+                            self.prove_core(st, g, &value.lt(&top), pos(e), "overflow", "no u64 overflow in `<<`", None);
+                        }
+                        return Ok(Val::Int(value));
+                    }
+                    let (a, k) = (l.int2bv(64), r.int2bv(64));
+                    let word = match op {
+                        "&" => a.bvand(&k),
+                        "|" => a.bvor(&k),
+                        "^" => a.bvxor(&k),
+                        "<<" => a.bvshl(&k),
+                        _ => a.bvlshr(&k),
+                    };
+                    if code && op == "<<" {
+                        self.prove_core(st, g, &word.bvlshr(&k).raw_eq(&a), pos(e), "overflow", "no u64 overflow in `<<`", None);
+                    }
+                    let value = word.bv2int(false);
+                    if code {
+                        let z0 = self.z.int(0);
+                        self.assume(st, g, self.z.and(&[value.ge(&z0), value.lt(&top)]));
+                        match op {
+                            "&" => self.assume(st, g, self.z.and(&[value.le(&l), value.le(&r)])),
+                            "|" => self.assume(st, g, self.z.and(&[value.le(&l.add(&r)), value.ge(&l), value.ge(&r)])),
+                            "^" => self.assume(st, g, value.le(&l.add(&r))),
+                            ">>" => self.assume(st, g, value.le(&l)),
+                            _ => {}
+                        }
+                    }
+                    return Ok(Val::Int(value));
+                }
                 if bit_operator(op) {
                     let shift = matches!(op, "<<" | ">>");
                     if code && shift {
@@ -3791,6 +3836,7 @@ impl<'a> FnVerifier<'a> {
         // Rust f64::min / f64::max: a NaN on one side yields the other side; both NaN yield NaN; on a == b (only
         // +0.0 / -0.0 differ) either side, a fresh choice (RUST_PARITY 15.3)
         let tie = if matches!(n, "f64_min" | "f64_max") { Some(self.fresh("f64_tie", &Ty::Bool).ast().clone()) } else { None };
+        let nan_bits = (n == "f64_to_bits").then(|| self.fresh_int("f64_nan_bits"));
         let z = &self.z;
         let rne = z.fp_rne();
         let pick = |a: &Ast, b: &Ast, a_wins: Ast, b_wins: Ast| -> Ast {
@@ -3813,6 +3859,15 @@ impl<'a> FnVerifier<'a> {
                 Some(Val::Int(i)) => Val::Fp(i.int2bv(64).fp_from_bv()),
                 _ => return Err("f64_from_bits expects a u64 argument".to_string()),
             },
+            // SD-LANG-4 R-6z1-12: Rust f64::to_bits. A non-NaN value has its one IEEE 754 pattern; a NaN gives some u64
+            // that reads back as NaN (the payload is not fixed: hardware and constant folding may pick any quiet NaN)
+            "f64_to_bits" => {
+                let a = fp(0)?;
+                let nb = nan_bits.clone().ok_or("f64_to_bits fresh")?;
+                let top = z.int_str("18446744073709551616");
+                self.assume(st, g, z.and(&[nb.ge_i(0), nb.lt(&top), nb.int2bv(64).fp_from_bv().fp_is_nan()]));
+                Val::Int(z.ite(&a.fp_is_nan(), &nb, &a.fp_to_ieee_bv().bv2int(false)))
+            }
             "f64_is_nan" => Val::Bool(fp(0)?.fp_is_nan()),
             "f64_is_infinite" => Val::Bool(fp(0)?.fp_is_infinite()),
             "f64_is_finite" => {
@@ -6584,10 +6639,20 @@ impl<'a> FnVerifier<'a> {
                 if wo && bit_operator(&x.op) {
                     let l = self.ev_ast(&x.left, st, g, false, env)?;
                     let r = self.ev_ast(&x.right, st, g, false, env)?;
-                    parts.push(Some(in_range(&self.z, &l)));
+                    // SD-LANG-4 (R-6p-20): a u64 bit operation has the u64 domain, `<<` keeps every bit inside u64
+                    let wide = x.ty.as_deref() == Some("u64");
+                    let u64_range = |v: &Ast| {
+                        let z0 = self.z.int(0);
+                        self.z.and(&[v.ge(&z0), v.lt(&self.z.int_str("18446744073709551616"))])
+                    };
+                    parts.push(Some(if wide { u64_range(&l) } else { in_range(&self.z, &l) }));
                     if matches!(x.op.as_str(), "<<" | ">>") {
                         parts.push(Some(self.z.and(&[r.ge_i(0), r.lt_i(64)])));
-                        if x.op == "<<" {
+                        if x.op == "<<" && wide {
+                            let a = l.int2bv(64);
+                            let k = r.int2bv(64);
+                            parts.push(Some(a.bvshl(&k).bvlshr(&k).raw_eq(&a)));
+                        } else if x.op == "<<" {
                             let fits = if let Some(factor) = shift_factor(&x.right) {
                                 in_range(&self.z, &l.mul(&self.z.int_str(&factor.to_string())))
                             } else {
@@ -6598,7 +6663,7 @@ impl<'a> FnVerifier<'a> {
                             parts.push(Some(fits));
                         }
                     } else {
-                        parts.push(Some(in_range(&self.z, &r)));
+                        parts.push(Some(if wide { u64_range(&r) } else { in_range(&self.z, &r) }));
                     }
                 }
                 Ok(conj(&self.z, parts))

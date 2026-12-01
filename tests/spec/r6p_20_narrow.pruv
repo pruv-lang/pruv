@@ -1,0 +1,5 @@
+// spec: R-6p-20 reject
+// other narrow integers keep small_int_op (only u64 has the bit operators)
+fn f(a: u32, b: u32) -> u32 {
+  return a | b;
+}

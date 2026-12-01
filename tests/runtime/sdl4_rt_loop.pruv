@@ -1,0 +1,36 @@
+// SD-LANG-4 runtime (R-6r-4): bare `loop` with returns only, a labeled loop left by `continue 'l` and a nested
+// `while` whose `break` stays inside it; verified and unverified
+fn first_neg(a: [i64]) -> i64
+  ensures -1 <= result && result < len(a)
+{
+  let mut i: i64 = 0;
+  loop invariant 0 <= i && i <= len(a) decreases len(a) - i {
+    if i == len(a) { return -1; }
+    if a[i] < 0 { return i; }
+    i = i + 1;
+  }
+}
+
+fn first_dup(a: [i64]) -> i64
+  ensures -1 <= result && result < len(a)
+{
+  let mut i: i64 = 0;
+  'scan: loop invariant 0 <= i && i <= len(a) decreases len(a) - i {
+    if i == len(a) { return -1; }
+    let mut j: i64 = i + 1;
+    while j < len(a) invariant i < j && j <= len(a) decreases len(a) - j {
+      if a[i] == a[j] { break; }
+      j = j + 1;
+    }
+    if j < len(a) { return i; }
+    i = i + 1;
+    continue 'scan;
+  }
+}
+
+pub fn run(k: i64) -> i64
+  requires 0 <= k && k <= 10
+{
+  let a: [i64; 4] = [k, 2, -k, 2];
+  return first_neg(a) * 10 + first_dup(a);
+}

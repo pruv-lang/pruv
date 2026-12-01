@@ -1,0 +1,5 @@
+// spec: R-6p-20 reject
+// both operands of `& | ^` are u64: a narrower right operand is a small-int operation (write `u64(b)`)
+fn mix(a: u64, b: u32) -> u64 {
+  return a | b;
+}
