@@ -4,12 +4,11 @@
 // assistants count, plan time = isoOf(completed) ?? isoOf(created)); 1 = direct opencodePlan input {parts, at?} (at is a string or absent).
 // Messages newest first, parts last first; the FIRST candidate ends the search even when nothing survives (empty fit = no plan).
 // PlanValue: status 0 ok / 1 shape defect (direct input only) / 2 internal (corrupt tape or timestamp defect); present 0/1;
-// at = plan time bytes (empty = absent; 24 bytes for export input); items = 3 words per stored item [textStart, textLen, status 0..3]
-// with textStart relative to `text`; more = count of surviving entries beyond the 30 stored (0 = omitted).
-// UNSURE: item text pool is a fixed 24000 bytes (30 items x at most 600 bytes: 200 UTF-16 units are at most 600 UTF-8 bytes); an item that
-// would not fit is dropped (unreachable). Refs/enum domains are re-checked at runtime by packet::result_shape.
-
-pub struct PlanValue { status: i64, present: i64, at: [u8], items: [i64], text: [u8], more: i64 }
+// at = plan time bytes (empty = absent); more counts surviving entries after the first 30.
+pub struct Item { text: [u8], status: i64 }
+pub struct PlanValue { status: i64, present: i64, at: [u8], items: Vec<crate::plan::Item>, more: i64,
+  invariant forall i in 0..len(items): len(items[i].text) <= 24000
+}
 
 // End of the character starting at boundary i.
 pub fn next(s: str, i: i64) -> i64
@@ -53,12 +52,11 @@ pub fn clip_units(s: str, max: i64) -> i64
 
 fn empty_value(status: i64) -> PlanValue ! alloc
   requires 0 <= status && status <= 2
-  ensures result.status == status && result.present == 0 && len(result.items) == 0 && len(result.text) == 0 && len(result.at) == 0 && result.more == 0
+  ensures result.status == status && result.present == 0 && len(result.items) == 0 && len(result.at) == 0 && result.more == 0
 {
   let a: [u8] = alloc(0, 0);
-  let i: [i64] = alloc(0, 0);
-  let t: [u8] = alloc(0, 0);
-  return PlanValue { status: status, present: 0, at: move a, items: move i, text: move t, more: 0 };
+  let i: Vec<crate::plan::Item> = vec_new::<crate::plan::Item>();
+  return PlanValue { status: status, present: 0, at: move a, items: move i, more: 0 };
 }
 
 // 1 pending, 2 in_progress, 3 completed, 0 anything else (also a missing or nonstring status)
@@ -78,19 +76,20 @@ fn status_code(doc: crate::json::JsonDocument, todo: i64) -> i64 ! alloc
 pub fn fit(doc: crate::json::JsonDocument, todos: i64, take at: [u8]) -> PlanValue ! alloc
   requires len(at) <= 50331648
   ensures 0 <= result.status && result.status <= 2 && (result.present == 0 || result.present == 1)
-  ensures len(result.items) <= 90 && len(result.items) % 3 == 0 && len(result.text) <= 24000 && len(result.at) <= 50331648 && 0 <= result.more
-  ensures (result.present == 1 ==> len(result.items) >= 3) && (result.present == 0 ==> len(result.items) == 0)
+  ensures len(result.items) <= 30 && len(result.at) <= 50331648 && 0 <= result.more
+  ensures (result.present == 1 ==> len(result.items) > 0) && (result.present == 0 ==> len(result.items) == 0)
 {
   let n: i64 = crate::access::array_length(doc, todos);
   if n <= 0 || n > 1048576 || todos < 0 || todos >= len(doc.tape) / 6 { return empty_value(0); }
   let mut child: i64 = todos + 1;
-  let mut items: [i64] = alloc(0, 0);
-  let mut pb: [u8] = alloc(0, 0);
+  let mut items: Vec<crate::plan::Item> = vec_new::<crate::plan::Item>();
+  let mut pool_bytes: i64 = 0;
   let mut cnt: i64 = 0;
   let mut k: i64 = 0;
   while k < n
-    invariant 0 <= k && k <= n && len(items) % 3 == 0 && len(items) <= 90
-    invariant len(pb) <= 24000 && 0 <= cnt && cnt <= k && len(items) <= 3 * cnt
+    invariant 0 <= k && k <= n && len(items) <= 30
+    invariant 0 <= pool_bytes && pool_bytes <= 24000 && 0 <= cnt && cnt <= k && len(items) <= cnt
+    invariant forall i in 0..len(items): len(items[i].text) <= 24000
     decreases n - k
   {
     let todo: i64 = child;
@@ -104,20 +103,19 @@ pub fn fit(doc: crate::json::JsonDocument, todos: i64, take at: [u8]) -> PlanVal
     let t: ref str = crate::text::trim(x);
     if len(t) == 0 { continue; }
     cnt = cnt + 1;
-    if len(items) < 90 {
+    if len(items) < 30 {
       let w: i64 = clip_units(t, 200);
-      if len(pb) + w <= 24000 {
-        arr_push(inout items, len(pb));
-        arr_push(inout items, w);
-        arr_push(inout items, status_code(doc, todo));
-        arr_append(inout pb, t, 0, w);
+      if w <= 24000 - pool_bytes {
+        pool_bytes = pool_bytes + w;
+        let text: [u8] = crate::util::to_bytes(subview(t, 0, w));
+        items = vec_push::<crate::plan::Item>(move items, Item { text: move text, status: status_code(doc, todo) });
       }
     }
   }
   if len(items) == 0 { return empty_value(0); }
   let mut more: i64 = 0;
   if cnt > 30 { more = cnt - 30; }
-  return PlanValue { status: 0, present: 1, at: move at, items: move items, text: move pb, more: more };
+  return PlanValue { status: 0, present: 1, at: move at, items: move items, more: more };
 }
 
 // The todos array id of a candidate part (object, type "tool", tool "todowrite", object state whose status is not exactly "error",
@@ -182,8 +180,8 @@ fn fail_status(input_kind: i64) -> i64
 pub fn select(doc: crate::json::JsonDocument, arr: i64, ids: [i64], input_kind: i64) -> PlanValue ! alloc
   requires input_kind == 0 || input_kind == 1
   ensures 0 <= result.status && result.status <= 2 && (result.present == 0 || result.present == 1)
-  ensures len(result.items) <= 90 && len(result.items) % 3 == 0 && len(result.text) <= 24000 && len(result.at) <= 50331648 && 0 <= result.more
-  ensures (result.present == 1 ==> len(result.items) >= 3) && (result.present == 0 ==> len(result.items) == 0)
+  ensures len(result.items) <= 30 && len(result.at) <= 50331648 && 0 <= result.more
+  ensures (result.present == 1 ==> len(result.items) > 0) && (result.present == 0 ==> len(result.items) == 0)
 {
   let bad: i64 = fail_status(input_kind);
   if crate::access::kind(doc, arr) != 5 { return empty_value(bad); }
@@ -250,49 +248,40 @@ fn err5(stage: i64, detail: [u8]) -> [i64] ! alloc
   return crate::packet::error(5, stage, 1, 2, 0, eb, "", detail);
 }
 
-// The plan item words with every textStart moved into a pool where the plan's `at ++ text` begins at `base`.
-pub fn items_at(v: PlanValue, base: i64) -> [i64] ! alloc
-  requires len(v.items) <= 90 && len(v.at) <= 50331648 && 0 <= base && base <= 1000000000
-  ensures len(result) <= len(v.items)
+// Append the timestamp and each owned item directly to the final packet pool.
+pub fn put_plan(inout m: [i64], inout pool: [u8], v: PlanValue) -> [i64] ! alloc
+  requires len(m) == 40 && len(pool) <= 200000000 && len(v.at) <= 50331648 && len(v.items) <= 30
+  ensures len(m) == 40 && len(pool) <= 251051648 && len(result) == 3 * len(v.items)
 {
-  let n: i64 = len(v.items);
-  let shift: i64 = base + len(v.at);
-  let cnt: i64 = n / 3;
-  let mut o: [i64] = alloc(0, 0);
-  arr_reserve(inout o, n);
-  let mut k: i64 = 0;
-  while k < cnt
-    invariant 0 <= k && k <= cnt && cnt == n / 3 && 3 * cnt <= n && n == len(v.items) && len(o) == 3 * k && 0 <= shift && shift <= 1050331648
-    decreases cnt - k
-  {
-    let mut s: i64 = v.items[3 * k];
-    if s < 0 || s > 24000 { s = 0; }
-    arr_push(inout o, shift + s, v.items[3 * k + 1], v.items[3 * k + 2]);
-    k = k + 1;
-  }
-  return o;
-}
-
-fn plan_result(v: PlanValue) -> [i64] ! alloc
-  requires len(v.items) <= 90 && len(v.at) <= 50331648 && len(v.text) <= 24000 && 0 <= v.more && (v.present == 0 || v.present == 1)
-  ensures len(result) >= 40
-{
-  if v.present != 1 || len(v.items) < 3 { return crate::packet::ok_plan_absent(); }
-  let mut m: [i64] = crate::packet::meta_new(5);
   m[9] = 1;
   m[18] = v.more;
   if len(v.at) > 0 {
-    m[16] = 0;
+    m[16] = len(pool);
     m[17] = len(v.at);
+    arr_append(inout pool, v.at, 0, len(v.at));
   }
+  let mut items: [i64] = alloc(0, 0);
+  arr_reserve(inout items, 3 * len(v.items));
+  for k in 0..len(v.items)
+    invariant len(items) == 3 * k && len(pool) <= 250331648 + 24000 * k
+  {
+    let start: i64 = len(pool);
+    let n: i64 = len(vec_get::<crate::plan::Item>(v.items, k).text);
+    arr_append(inout pool, vec_get::<crate::plan::Item>(v.items, k).text, 0, n);
+    arr_push(inout items, start, n, vec_get::<crate::plan::Item>(v.items, k).status);
+  }
+  return items;
+}
+
+fn plan_result(v: PlanValue) -> [i64] ! alloc
+  requires len(v.items) <= 30 && len(v.at) <= 50331648
+  ensures len(result) >= 40
+{
+  if v.present != 1 || len(v.items) == 0 { return crate::packet::ok_plan_absent(); }
+  let mut m: [i64] = crate::packet::meta_new(5);
   let rows: [i64] = alloc(0, 0);
-  let items: [i64] = items_at(v, 0);
-  let la: i64 = len(v.at);
-  let lt: i64 = len(v.text);
   let mut pool: [u8] = alloc(0, 0);
-  arr_reserve(inout pool, la + lt);
-  arr_append(inout pool, v.at, 0, la);
-  arr_append(inout pool, v.text, 0, lt);
+  let items: [i64] = put_plan(inout m, inout pool, v);
   return crate::packet::ok_result(m, rows, items, pool);
 }
 

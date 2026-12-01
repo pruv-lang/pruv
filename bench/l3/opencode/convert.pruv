@@ -124,22 +124,14 @@ fn valid_message(doc: crate::json::JsonDocument, m: i64) -> bool ! alloc
 fn assemble(take col: crate::turns::Collected, title: str, model: [u8], pv: crate::plan::PlanValue) -> [i64] ! alloc
   requires 0 <= col.kept && col.kept <= 200 && len(col.turns) == 10 * col.kept && 0 <= len(col.text) && len(col.text) <= 2106752 && (col.trimmed == 0 || col.trimmed == 1)
   requires len(title) <= 50331648 && len(model) <= 100663298
-  requires len(pv.at) <= 50331648 && len(pv.text) <= 24000 && len(pv.items) <= 90 && 0 <= pv.more && (pv.present == 0 || pv.present == 1)
+  requires len(pv.at) <= 50331648 && len(pv.items) <= 30 && 0 <= pv.more && (pv.present == 0 || pv.present == 1)
   ensures len(result) >= 40
 {
   let nx: i64 = len(col.text);
   let tl: i64 = len(title);
   let ml: i64 = len(model);
-  let usep: bool = pv.present == 1 && len(pv.items) >= 3;
-  let mut la: i64 = 0;
-  let mut lt: i64 = 0;
-  if usep {
-    la = len(pv.at);
-    lt = len(pv.text);
-  }
-  let base: i64 = nx + tl + ml;
   let mut pool: [u8] = move col.text;
-  arr_reserve(inout pool, tl + ml + la + lt);
+  arr_reserve(inout pool, tl + ml);
   arr_append(inout pool, title, 0, tl);
   arr_append(inout pool, model, 0, ml);
   let mut m: [i64] = crate::packet::meta_new(1);
@@ -155,16 +147,8 @@ fn assemble(take col: crate::turns::Collected, title: str, model: [u8], pv: crat
     m[13] = ml;
   }
   let mut items: [i64] = alloc(0, 0);
-  if usep {
-    arr_append(inout pool, pv.at, 0, la);
-    arr_append(inout pool, pv.text, 0, lt);
-    m[9] = 1;
-    m[18] = pv.more;
-    if la > 0 {
-      m[16] = base;
-      m[17] = la;
-    }
-    items = crate::plan::items_at(pv, base);
+  if pv.present == 1 && len(pv.items) > 0 {
+    items = crate::plan::put_plan(inout m, inout pool, pv);
   }
   return crate::packet::ok_result(m, col.turns, items, pool);
 }
