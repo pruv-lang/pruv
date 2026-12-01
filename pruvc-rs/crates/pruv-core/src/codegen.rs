@@ -4905,6 +4905,10 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         self.moving.clear();
                         return Ok(());
                     }
+                    if self.push_char_in_place(ind, &x.name, call)? {
+                        self.moving.clear();
+                        return Ok(());
+                    }
                 }
                 let v = self.own_e(&x.value);
                 self.moving.clear();
@@ -5244,8 +5248,10 @@ pruv_hi <= (pruv_b.len() as i128) && \
             }
             Stmt::Match(x) => {
                 let scrutinee_ty = expr_ty(&x.scrutinee).as_deref().map(GType::from_key);
-                let owned_result = scrutinee_ty.as_ref().is_some_and(GType::owns_string);
+                let owned_result = !x.borrow && scrutinee_ty.as_ref().is_some_and(GType::owns_string);
                 let s = self.e(&x.scrutinee)?;
+                // R-6e-31h (SD-LANG-12): a borrowed read views the payload (`&str` / `&[T]`) and moves nothing
+                let s = if x.borrow { format!("{}.as_deref()", s) } else { s };
                 // P8: `if let` / `let ... else` print as written; arm 0 is the pattern, the other arms all carry a copy
                 // of the else block (check::expand_match_forms)
                 let form = if x.arms.len() >= 2 { x.form } else { MatchForm::Match };
@@ -5308,7 +5314,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         self.string_error_binders.insert(binder.clone());
                     }
                     let view_binder = a.binders.first().filter(|_| matches!(a.ctor.as_str(), "Some" | "Ok")
-                        && scrutinee_ty.as_ref().and_then(GType::view_payload).is_some());
+                        && (x.borrow || scrutinee_ty.as_ref().and_then(GType::view_payload).is_some()));
                     if let Some(binder) = view_binder {
                         self.refs.insert(binder.clone());
                     }
@@ -5910,11 +5916,32 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 }
             } else if p.ty == GType::str() || ((x.name == "file_write_bytes" || x.name == "proc_write_bytes" || x.name == "net_write_bytes" || x.name == "ev_write" || x.name == "ev_proc_write" || x.name == "ev_proc_write_for") && p.ty == GType::new("array_u8", vec![])) {
                 args.push(self.arr_ref(xa)?);
+            } else if p.name == "c" && is_char_key(expr_ty(xa).as_deref()) {
+                args.push(format!("(({}) as i64)", self.e(xa)?)); // R-6g8-2b: a char code point for the i64 shim
             } else {
                 args.push(self.e(xa)?);
             }
         }
         Ok(format!("{}({})", name, args.join(", ")))
+    }
+
+    /// R-6g8-2b (r1): `x = string_push_char(move x, c)` with a `char` c is hand `x.push(c);`. The char is a
+    /// scalar value by type and verified code proved `len(x) + 4 <= 2^40`. Like LG1 MI, other code (unverified,
+    /// `--foreign-checks all`, a trusted function in the program, cost mode) keeps the R-6g8-2 wrapper, which
+    /// checks the requires and postconditions and charges the budget.
+    fn push_char_in_place(&mut self, ind: usize, name: &str, call: &Call) -> R<bool> {
+        if call.name != "string_push_char" || self.fmap.contains_key(&call.name) || self.cost
+            || !self.unchecked_collections()
+            || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields.is_empty())
+            || !call.args.get(1).is_some_and(|c| is_char_key(expr_ty(c).as_deref()))
+        {
+            return Ok(false);
+        }
+        let (_, src) = crate::foreign_shim::inst_types(call);
+        self.fg_mut()?.record_inline_catalog(&call.name, &src);
+        let c = self.e(&call.args[1])?;
+        self.emit(ind, &format!("{name}.push({c});"));
+        Ok(true)
     }
 
     /// private helper `NAME` of a `trusted rust fn`: selected requires, a cold drop guard around the Rust call, selected
@@ -6363,8 +6390,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
                             key_is_collection(ty) || GType::from_key(ty).is_array()
                         }) {
                             format!("(unsafe {{ &{} }})", field)
-                        } else if self.is_ext(expr_ty(e).as_deref()) {
-                            // an extended field stays a place so a read view borrows it in place (no move out of the Vec)
+                        } else if self.is_ext(expr_ty(e).as_deref()) || expr_ty(e).as_deref().is_some_and(|ty| {
+                            let t = GType::from_key(ty);
+                            t.owns_string() || t.has_buffer_value()
+                        }) {
+                            // an extended field (R-6e-31h: or an owned Option<String> / Option<[T]>) stays a place so a read view borrows it in place (no move out of the Vec)
                             format!("(*unsafe {{ ({}).get_unchecked(({}) as usize) }}).{}", v, i, path.join("."))
                         } else {
                             format!("(unsafe {{ {} }})", field)
@@ -9418,4 +9448,9 @@ fn place_key(e: &Expr) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// R-6g8-2b: a `char`-typed expression
+fn is_char_key(ty: Option<&str>) -> bool {
+    ty == Some("char")
 }

@@ -1388,7 +1388,8 @@ impl<'a> Ownership<'a> {
                 // R-6e-31g: an Option over a tracked owned record moves its payload into the arm binder
                 let owned_payload = self.owned_option_payload(scrutinee_ty.as_ref())
                     .filter(|_| self.tracked_root(&m.scrutinee, &st));
-                let owned_result = scrutinee_ty.as_ref().is_some_and(GType::owns_string) || owned_payload.is_some();
+                // R-6e-31h (SD-LANG-12): a borrowed read of a String / array payload views it and moves nothing
+                let owned_result = !m.borrow && (scrutinee_ty.as_ref().is_some_and(GType::owns_string) || owned_payload.is_some());
                 if owned_payload.is_some() {
                     tuple_component_borrow(&m.scrutinee)?;
                 }
@@ -1467,7 +1468,7 @@ impl<'a> Ownership<'a> {
                             srcs.push(b.clone());
                         }
                     }
-                    let string_error = scrutinee_ty.as_ref().filter(|t| t.ctor_owns_string(&a.ctor)).and_then(|_| a.binders.first());
+                    let string_error = scrutinee_ty.as_ref().filter(|t| !m.borrow && t.ctor_owns_string(&a.ctor)).and_then(|_| a.binders.first());
                     if let Some(binder) = string_error {
                         arm_state.set(binder, V::Live);
                         self.string_error_binders.insert(binder.clone());
@@ -1577,7 +1578,7 @@ impl<'a> Ownership<'a> {
                 }
             }
             Stmt::Match(m) => {
-                let owned_result = crate::llvmgen::expr_ty(&m.scrutinee).as_deref()
+                let owned_result = !m.borrow && crate::llvmgen::expr_ty(&m.scrutinee).as_deref()
                     .is_some_and(|t| GType::from_key(t).owns_string());
                 self.dead_expr(&m.scrutinee, owned_result)?;
                 for a in &m.arms {

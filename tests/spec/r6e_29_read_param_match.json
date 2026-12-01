@@ -1,1 +1,1 @@
-{"stage": "type", "code": "foreign_move", "line": 4}
+{"gen_contains": ["match o.as_deref()"]}

@@ -1,0 +1,6 @@
+// spec: R-6e-31h reject
+// the Some binder of a borrowed match is a str view: it cannot be given away as a String
+fn keep(take s: String) -> i64 { return len(s); }
+fn f(o: Option<String>) -> i64 {
+  match o { Some(a) => { return keep(a); } None => { return 0; } }
+}

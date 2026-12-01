@@ -1,0 +1,6 @@
+// spec: R-6g8-2b reject
+pub fn tag(c: char) -> i64 ! alloc ensures result == 1 {
+  let mut out: String = string_new();
+  out = string_push_char(move out, c);
+  return len(out);
+}

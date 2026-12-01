@@ -1,0 +1,49 @@
+// R-6e-31h (SD-LANG-12, gap 53): a match / if let / let else on a borrowed Option<String> or Option<[T]> place
+// (a read parameter, a field of a read record, a field of a vec_get element) views the payload and moves nothing;
+// Rust `match o.as_deref() { Some(s) => .. }`
+struct Turn { p: String, at: Option<String> }
+struct D { created: Option<String>, done: Option<[i64]> }
+
+fn cap(n: i64) -> i64 ensures 0 <= result && result <= 9 {
+  if n < 0 { return 0; }
+  if n > 9 { return 9; }
+  return n;
+}
+
+fn slen(s: Option<String>) -> i64 ensures 0 <= result && result <= 9 {
+  match s { Some(a) => { return cap(len(a)); } None => { return 0; } }
+}
+
+fn first(o: Option<[i64]>) -> i64 ensures 0 <= result && result <= 9 {
+  if let Some(a) = o { if len(a) > 0 { return cap(a[0]); } }
+  return 0;
+}
+
+fn at_len(t: Turn) -> i64 ensures 0 <= result && result <= 9 {
+  let Some(s) = t.at else { return 0; };
+  return cap(len(s));
+}
+
+fn put(inout acc: i64, s: Option<String>) -> ()
+  requires 0 <= acc && acc <= 9
+  ensures 0 <= acc && acc <= 18
+{
+  match s {
+    Some(a) => { acc = acc + cap(len(a)); }
+    None => {}
+  }
+}
+
+fn run(x: i64) -> i64 ! alloc requires 0 <= x && x <= 9 {
+  let d: D = D { created: Some::<String>(string_from("abc")), done: Some::<[i64]>(alloc(2, x)) };
+  let mut v: Vec<Turn> = vec_new::<Turn>();
+  v = vec_push::<Turn>(move v, Turn { p: string_from("ab"), at: Some::<String>(string_from("2026")) });
+  v = vec_push::<Turn>(move v, Turn { p: string_from("cd"), at: None::<String> });
+  let mut n: i64 = slen(d.created) + slen(d.created) + first(d.done);
+  if let Some(s) = vec_get::<Turn>(v, 0).at { n = n + 10 * cap(len(s)); }
+  n = n + 100 * at_len(vec_get::<Turn>(v, 0)) + 1000 * at_len(vec_get::<Turn>(v, 1));
+  let mut acc: i64 = 0;
+  put(inout acc, d.created);
+  if acc <= 9 { put(inout acc, vec_get::<Turn>(v, 0).at); }
+  return n + 10000 * acc + cap(len(vec_get::<Turn>(v, 1).p));
+}
