@@ -1,0 +1,2 @@
+// SD-LANG-9 (R-6o-7): `lemma fn main` would leave a program with no entry
+lemma fn main() -> () ensures true { }

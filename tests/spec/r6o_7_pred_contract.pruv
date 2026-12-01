@@ -1,0 +1,5 @@
+// spec: R-6o-7 accept
+// a lemma contract may call a pred like any contract; only the lemma body is limited to lemmas and builtins
+pred fn pos(x: i64) -> bool { return x > 0; }
+lemma fn keep(x: i64) -> () requires pos(x) ensures pos(x + 0) { }
+fn f(x: i64) -> i64 requires pos(x) ensures result > 0 { keep(x); return x; }

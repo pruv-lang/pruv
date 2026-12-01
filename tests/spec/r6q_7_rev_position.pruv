@@ -1,0 +1,15 @@
+// spec: R-6q-7 accept
+// under .rev() the element is the one at len(v) - 1 - k, so a per-position fact tells the positions apart
+struct E { x: i64 }
+fn f(v: Vec<E>) -> i64
+  requires len(v) == 2 && v[0].x == 1 && v[1].x == 2
+  ensures result == 21
+{
+  let mut r: i64 = 0;
+  let mut k: i64 = 0;
+  for e in v.iter().rev() invariant k == index(e) invariant (k == 0 && r == 0) || (k == 1 && r == 20) || (k == 2 && r == 21) {
+    if k == 0 { assert e.x == 2; r = r + 20; } else { assert e.x == 1; r = r + 1; }
+    k = k + 1;
+  }
+  return r;
+}

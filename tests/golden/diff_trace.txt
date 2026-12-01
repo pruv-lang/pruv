@@ -1958,11 +1958,13 @@ must_reject|tests/must_reject/sdl9_for_vec_struct_write.pruv	1 case: obl=0 1	def
 must_reject|tests/must_reject/sdl9_lemma_alloc.pruv	1 case: obl=0 1	default=4bd4f5ed5e4a
 must_reject|tests/must_reject/sdl9_lemma_argument.pruv	1 case: obl=0 1	default=243a6a41bd6c
 must_reject|tests/must_reject/sdl9_lemma_body_call.pruv	1 case: obl=0 1	default=4c21ef8bbe08
+must_reject|tests/must_reject/sdl9_lemma_callback.pruv	1 case: obl=0 1	default=d83adf393f67
 must_reject|tests/must_reject/sdl9_lemma_contract.pruv	1 case: obl=0 1	default=177a4585ddee
 must_reject|tests/must_reject/sdl9_lemma_effect.pruv	1 case: obl=0 1	default=2e14abb2209c
 must_reject|tests/must_reject/sdl9_lemma_false.pruv	1 case: obl=3 1	default=03c7b63836c1
-must_reject|tests/must_reject/sdl9_lemma_host.pruv	1 case: obl=0 1	default=4111f0d60440
+must_reject|tests/must_reject/sdl9_lemma_host.pruv	1 case: obl=0 1	default=7e0946adcd63
 must_reject|tests/must_reject/sdl9_lemma_inout.pruv	1 case: obl=0 1	default=a6ad49dff355
+must_reject|tests/must_reject/sdl9_lemma_main.pruv	1 case: obl=0 1	default=39b769c8bea3
 must_reject|tests/must_reject/sdl9_lemma_par.pruv	1 case: obl=0 1	default=17582564173a
 must_reject|tests/must_reject/sdl9_lemma_recursive.pruv	1 case: obl=0 1	default=502abe163356
 must_reject|tests/must_reject/sdl9_lemma_requires.pruv	1 case: obl=7 1	default=4bc70e924a20
@@ -2602,6 +2604,7 @@ runtime|tests/runtime/r6e_31d_u16.pruv	1 case: obl=12 1	default=6f9260aace9b
 runtime|tests/runtime/r6e_31e_field_match.pruv	1 case: obl=1 1	default=b4bb037720ad
 runtime|tests/runtime/r6e_31f_more_elems.pruv	1 case: obl=33 1	default=65df9a7423a7
 runtime|tests/runtime/r6o_7_lemma.pruv	1 case: obl=31 1	default=4eee51aeddc8
+runtime|tests/runtime/r6o_7_lemma_nv.pruv	1 case: obl=2 1	default=99b627f0eda6
 runtime|tests/runtime/r6p19_p12i_across_view.pruv	1 case: obl=0 1	default=1c623a4f290d
 runtime|tests/runtime/r6p19_p12i_empty.pruv	1 case: obl=0 1	default=39be65a3bc58
 runtime|tests/runtime/r6p19_p12i_narrow.pruv	1 case: obl=0 1	default=97acb3206efa

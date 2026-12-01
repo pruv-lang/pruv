@@ -4043,8 +4043,8 @@ impl Checker {
                 Some("take no inout or take parameters")
             } else if !f.tparams.is_empty() || f.cost.is_some() || f.opaque {
                 Some("have no type parameters, cost clause or opaque marker")
-            } else if host {
-                Some("not be a host entry")
+            } else if host || f.name == "main" {
+                Some("not be a host entry or main")
             } else {
                 None
             };
@@ -10468,7 +10468,7 @@ impl Checker {
                     "bind the value with let first; a lemma call is removed from the emitted code"));
             }
         }
-        if cat.is_none() && self.cur_lemma && !f.lemma {
+        if cat.is_none() && !c && self.cur_lemma && !f.lemma {
             return Err(terr(line, col, "lemma_call", format!("lemma {} calls the function {}", self.cur_name, n),
                 "a lemma body calls only lemmas and catalog builtins without effects"));
         }
@@ -10984,9 +10984,12 @@ fn x_instantiate(tpl: &Expr, pnames: &[String], args: &[Expr], line: i64, col: i
 /// P13o (docs/L3_RESTRUCTURE_SPEC.md appendix P13o.1, check.py `opaque_inline`): after verification, every contract
 /// application of an opaque function becomes its expansion, so the code generators see what P06 would have produced
 /// (a run-time contract check evaluates the body). Idempotent: an inlined program has no opaque contract call left.
-pub fn opaque_inline(prog: &mut Program, mut g4: Option<&mut crate::modules::G4>) {
+/// `verified` is false under `--no-verify`: no lemma was proved, so lemmas stay ordinary checked calls (R-6o-7).
+pub fn opaque_inline(prog: &mut Program, mut g4: Option<&mut crate::modules::G4>, verified: bool) {
     crate::traits::strip(prog, g4.as_deref_mut()); // P14 (SPEC 6z): conformance functions and trait stubs are proof-only
-    strip_lemmas(prog, g4.as_deref_mut());
+    if verified {
+        strip_lemmas(prog, g4.as_deref_mut());
+    }
     if !prog.functions.iter().any(|f| f.opaque) {
         return;
     }
