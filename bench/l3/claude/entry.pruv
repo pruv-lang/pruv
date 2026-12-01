@@ -7,12 +7,19 @@ pub enum Line { Object(doc: crate::json::JsonDocument), Skip, Defect(position: i
 pub enum Field { Value(text: str), Missing, Defect(kind: i64) }
 enum Block { Piece(text: str), Ignore, Veto, Broken(kind: i64) }
 
+// SHAPE-DIFF-12 (row 524): the subtree fact of parse::parse_object_line: a record inside t's subtree has its parent
+// at or after t and its subtree end within t's.
+pub pred fn doc_tree(d: crate::json::JsonDocument) -> bool {
+  return forall t in 0..len(d.tape) / 6: (forall j in t + 1..d.tape[6 * t + 3]: (j < len(d.tape) / 6 && d.tape[6 * j + 3] <= d.tape[6 * t + 3] && d.tape[6 * j + 4] >= t));
+}
+
 // Object roots only; malformed, empty and non-object lines are Skip; only InternalInvariant is a defect.
 pub fn parse_line(data: [u8], start: i64, end: i64) -> Line from(data) ! alloc
   requires 0 <= start && start <= end && end <= len(data)
   ensures is_variant(result, Line::Object) ==> crate::json::doc_local(variant_field(result, Line::Object, doc))
   ensures is_variant(result, Line::Object) ==> crate::json::doc_strings(variant_field(result, Line::Object, doc))
   ensures is_variant(result, Line::Object) ==> crate::json::doc_parents(variant_field(result, Line::Object, doc))
+  ensures is_variant(result, Line::Object) ==> doc_tree(variant_field(result, Line::Object, doc))
   ensures (end - start == 2 && data[start] == 123 && data[start + 1] == 125) ==> is_variant(result, Line::Object)
   ensures (end - start == 15 && data[start] == 123 && data[start + 1] == 34 && data[start + 2] == 116 && data[start + 3] == 121 && data[start + 4] == 112 && data[start + 5] == 101 && data[start + 6] == 34 && data[start + 7] == 58 && data[start + 8] == 34 && data[start + 9] == 117 && data[start + 10] == 115 && data[start + 11] == 101 && data[start + 12] == 114 && data[start + 13] == 34 && data[start + 14] == 125) ==> is_variant(result, Line::Object)
 {
