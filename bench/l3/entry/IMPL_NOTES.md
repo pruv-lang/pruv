@@ -183,7 +183,7 @@ Multi-entry log replay (log with more than one entry) is untested: each of my op
 - M09 dispatch.pruv route: unknown engine `return 4` becomes `return 1` (codex).
 - M10 dispatch.pruv list_recipe: title cut backs off a trailing high surrogate (199 units when unit 199 is a high surrogate).
 - M11 dispatch.pruv rethrow: AbortError passes through on `name === 'AbortError'` only; the mutant also requires the thrown value to be an Error.
-- M12 dispatch.pruv rethrow: `has_detail` is true, so a non-Error detail is the stringified value "undefined".
+- M12 dispatch.pruv rethrow: `has_detail` is true, so a non-Error detail is the stringified value "undefined". SHAPE-DIFF-14: the q_mutants.py edit is this again (the non-Error branch pushes the detail "undefined", killed by R09); the `if is_err` -> `if true` form it had was equivalent under the packet checker (a non-Error throw has an undefined message slot, so it pushed an empty detail, rendered like none).
 - M13 bound.pruv ses_pairs: engine fallback uses `||` (falsy engines give codex) instead of `??`.
 - M14 bound.pruv colon_at: prefix ends before the LAST colon instead of the first.
 - M15 bound.pruv temp_true: truthiness instead of `=== true`.
