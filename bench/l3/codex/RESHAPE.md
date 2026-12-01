@@ -253,3 +253,22 @@ The fixed TS oracle passed 136/136. From this directory the rs-only differential
   qwen `canon`): one walk over all 24 positions with `match i` (byte 23 `Z` checked inside the walk), then six `u32` field folds.
   It used to check byte 23 first and walk 0..23. The function is a pure bool predicate; old and new hand agree on 181
   boundary cases, so no output changes.
+
+## SHAPE-DIFF-21 hand changes and perf lane
+
+`test_impl.py` now also builds `hand/codex.rs` and runs it against every fixture (compared with the expected JSON, the
+pinned TypeScript and the recorded requests), so a pass means the generated and the hand Rust agree. The first run found
+four hand-vs-oracle differences where Pruv already matched the oracle; the hand was aligned:
+
+- `read_code_past_tie`, `read_code_below_low`: serde_json's default float parser is not correctly rounded, so a code
+  one unit past the binary64 tie parsed as -32601 (codex-unsupported). `host/Cargo.toml` enables serde_json
+  `float_roundtrip` (the host crate does not parse JSON; only the hand uses it), so `is_minus_32601` is JS `===` on the
+  correctly rounded number, as the comment already claimed.
+- `read_cwd_lone_surrogate`, `read_cwd_lone_low_surrogate`: serde_json rejects a line with a lone surrogate escape
+  that JSON.parse keeps, so the hand dropped the thread/read reply and timed out. `parse_line` reads such a line again
+  with each lone escape as U+0000 (`lone_as_nul`, the hand form of `folder::lone_at`), and `same_folder` rejects a cwd
+  holding NUL (no path holds NUL). Other lines are parsed once, as before.
+
+`measure_r09.py` times `hand/codex.rs` (the per-function baseline) instead of the older `hand/reader.rs`
+(`--old-hand` keeps it), on the rs pairs by default (`--vs-py` adds the frozen py pairs); host rlibs are picked by
+newest mtime (a feature change leaves two serde_json rlibs in the target dir).

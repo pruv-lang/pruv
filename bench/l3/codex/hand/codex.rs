@@ -275,9 +275,36 @@ fn start(binary: &str, args: &[&str], cwd: &str, ms: u64) -> Result<(Child, Rpc)
     Ok((child, Rpc { stdin: Some(stdin), rx, deadline, line: Vec::new() }))
 }
 
-// Pruv: rpc::parse_line (invalid UTF-8 or bad JSON: the line is skipped)
+// Pruv: rpc::parse_line (invalid UTF-8 or bad JSON: the line is skipped). serde_json rejects a lone surrogate escape
+// that JSON.parse keeps; such a line is read again with each lone escape as U+0000 (no path holds NUL, see same_folder).
 fn parse_line(line: &[u8]) -> Option<Value> {
-    serde_json::from_slice(trim_bytes(line)).ok()
+    let line = trim_bytes(line);
+    serde_json::from_slice(line).ok().or_else(|| serde_json::from_slice(&lone_as_nul(line)?).ok())
+}
+
+// Pruv: folder::lone_at (None when the line has no lone surrogate escape)
+fn lone_as_nul(line: &[u8]) -> Option<Vec<u8>> {
+    let unit = |i: usize| line.get(i..i + 6).filter(|e| e.starts_with(b"\\u"))
+        .and_then(|e| std::str::from_utf8(&e[2..]).ok()).and_then(|h| u16::from_str_radix(h, 16).ok());
+    let (mut out, mut i, mut lone) = (Vec::with_capacity(line.len()), 0, false);
+    while i < line.len() {
+        if line[i] == b'\\' {
+            let u = unit(i).unwrap_or(0);
+            let paired = (0xD800..0xDC00).contains(&u) && unit(i + 6).map_or(false, |v| (0xDC00..0xE000).contains(&v));
+            if (0xD800..0xE000).contains(&u) && !paired {
+                out.extend_from_slice(b"\\u0000");
+                (i, lone) = (i + 6, true);
+                continue;
+            }
+            let n = if paired { 12 } else { 2 };
+            out.extend_from_slice(&line[i..(i + n).min(line.len())]);
+            i += n;
+            continue;
+        }
+        out.push(line[i]);
+        i += 1;
+    }
+    lone.then_some(out)
 }
 
 // Pruv: rpc::kind_of (a server request has a string `method` and an `id` member; a response has the id token of `id`)
@@ -447,7 +474,7 @@ fn folder_key(s: &str) -> &str {
 
 // Pruv: folder::same (a cwd that is not a string, as one with a lone surrogate, is never the folder)
 fn same_folder(cwd: &Value, folder: &str) -> bool {
-    cwd.as_str().map_or(false, |c| folder_key(c) == folder_key(folder))
+    cwd.as_str().map_or(false, |c| !c.contains('\0') && folder_key(c) == folder_key(folder))
 }
 
 // Pruv: plan::marker_end (byte length of a leading '-', '*' or digits+'.' followed by whitespace, else 0)
