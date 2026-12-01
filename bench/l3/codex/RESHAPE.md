@@ -79,7 +79,10 @@ What went:
   reversed slot, the existing packet layout); `col.text` and its copy are gone.
   Tests: test_impl.py EXIT 0, rs/rust and rs/llvm verified, 136/136 each; q.py 300: 0 unexplained differences on both
   pairs (EXIT 1 only for the missing py runners); q_mutants 16/16 differential-killed (worker run, rerun in NOTES).
-- IT (SHAPE-DIFF-18 review) **OPEN**: `item::item_text` decodes a direct `text` into an owned `str`; hand borrows it
+- IT (SHAPE-DIFF-18 review) **CLOSED** (SHAPE-DIFF-20: `item::direct_text` lends a plain direct `text` as a view of
+  the document (hand `Cow::Borrowed`, `access::plain_str` under `json::doc_strings`, which `rpc::parse_line` now
+  ensures); `owned_text` is the `Cow::Owned` arm: an escaped direct text is decoded, plain content parts are appended
+  from their views and only escaped parts are decoded first; codex 136/136 on rs/rust and rs/llvm). Was: **OPEN**: `item::item_text` decodes a direct `text` into an owned `str`; hand borrows it
   (`Cow::Borrowed`) and joins borrowed `content` parts (`Vec` + `join`); Pruv appends each decoded part (row J tape).
 - Stale in section 1 (review): `spawn`/line framing (hand 65536-byte chunks + `trim_bytes`), `not_handled`/request owned
   strings, `list_ok` borrows `&tx`, and the collector stamp is a length check + 24-byte copy, not `stamp_ok`.

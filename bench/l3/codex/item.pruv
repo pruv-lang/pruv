@@ -53,8 +53,20 @@ fn fold_reply(take reply: String, inout used: i64, inout clipped: bool, text: st
   return move out;
 }
 
-// itemText: item.text when a string; else the nonempty string `text` fields of the content parts joined by a blank line.
-pub fn item_text(d: crate::json::JsonDocument, it: i64) -> str ! alloc
+// itemText (hand `item_text -> Cow<str>`): item.text when a string; else the nonempty string `text` fields of the content
+// parts joined by a blank line. `direct_text` is the `Cow::Borrowed` arm: a plain direct text is a view of the document.
+// `owned_text` is the `Cow::Owned` arm: an escaped direct text is decoded, else the parts are joined into one buffer
+// (a plain part is appended from its view, an escaped part is decoded first; hand `filter_map(as_str)` + `join`).
+fn direct_text(d: crate::json::JsonDocument, it: i64) -> Option<ref str> from(d) ! alloc
+  requires crate::json::doc_strings(d)
+  ensures is_some(result) ==> len(some_val(result)) <= 16777216
+{
+  let tf: i64 = crate::util::field(d, it, "text");
+  return crate::access::plain_str(d, tf);
+}
+
+fn owned_text(d: crate::json::JsonDocument, it: i64) -> str ! alloc
+  requires crate::json::doc_strings(d)
   ensures len(result) <= 120000000
 {
   let none: str = "";
@@ -72,15 +84,36 @@ pub fn item_text(d: crate::json::JsonDocument, it: i64) -> str ! alloc
   {
     let pt: i64 = crate::util::field(d, child, "text");
     child = crate::util::sibling(d, child);
-    if crate::access::kind(d, pt) == 4 {
-      let x: str = crate::util::str_at(d, pt);
-      if len(x) > 0 {
-        if len(out) > 0 { out = string_push_str(move out, "\n\n"); }
-        out = string_push_str(move out, x);
+    match crate::access::plain_str(d, pt) {
+      Some(x) => {
+        if len(x) > 0 {
+          if len(out) > 0 { out = string_push_str(move out, "\n\n"); }
+          out = string_push_str(move out, x);
+        }
+      }
+      None => {
+        if crate::access::kind(d, pt) == 4 {
+          let x: str = crate::util::str_at(d, pt);
+          if len(x) > 0 {
+            if len(out) > 0 { out = string_push_str(move out, "\n\n"); }
+            out = string_push_str(move out, x);
+          }
+        }
       }
     }
   }
   return string_to_str(out);
+}
+
+// a user message: prompt parts joined by a blank line (hand `if !text.trim().is_empty() { push "\n\n" + text }`)
+fn add_prompt(take prompt: String, x: str) -> String ! alloc
+  requires len(prompt) <= 300000000
+  ensures len(result) <= 300000000
+{
+  if crate::text::is_blank(x) || len(x) > 290000000 - len(prompt) { return move prompt; }
+  let mut out: String = move prompt;
+  if len(out) > 0 { out = string_push_str(move out, "\n\n"); }
+  return string_push_str(move out, x);
 }
 
 // Timestamp of the field `key` of turn t via isoOf (hand `iso(&raw[key])`): time::iso_text owns the stamp once
@@ -94,6 +127,7 @@ fn stamp(d: crate::json::JsonDocument, t: i64, key: str) -> Option<String> ! all
 }
 
 pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
+  requires crate::json::doc_strings(d)
   ensures len(result.reply) <= 32768
   ensures 0 <= result.tools && result.tools <= len(d.tape) / 6
 {
@@ -119,19 +153,33 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
     if crate::access::kind(d, it) == 6 {
       let ty: i64 = crate::util::field(d, it, "type");
       if crate::access::string_is(d, ty, "userMessage") == 1 {
-        let x: str = item_text(d, it);
-        if !crate::text::is_blank(x) && len(x) <= 290000000 - len(prompt) {
-          if len(prompt) > 0 { prompt = string_push_str(move prompt, "\n\n"); }
-          prompt = string_push_str(move prompt, x);
+        match direct_text(d, it) {
+          Some(x) => { prompt = add_prompt(move prompt, x); }
+          None => {
+            let x: str = owned_text(d, it);
+            prompt = add_prompt(move prompt, x);
+          }
         }
       } else if crate::access::string_is(d, ty, "agentMessage") == 1 {
         // commentary is not an answer
-        let mut x: str = "";
-        if crate::access::string_is(d, crate::util::field(d, it, "phase"), "commentary") != 1 { x = item_text(d, it); }
-        if !crate::text::is_blank(x) && len(x) <= 100000000 {
-          nreply = nreply + 1;
-          rbytes = rbytes + len(x);
-          reply = fold_reply(move reply, inout used, inout clipped, x);
+        if crate::access::string_is(d, crate::util::field(d, it, "phase"), "commentary") != 1 {
+          match direct_text(d, it) {
+            Some(x) => {
+              if !crate::text::is_blank(x) {
+                nreply = nreply + 1;
+                rbytes = rbytes + len(x);
+                reply = fold_reply(move reply, inout used, inout clipped, x);
+              }
+            }
+            None => {
+              let x: str = owned_text(d, it);
+              if !crate::text::is_blank(x) && len(x) <= 100000000 {
+                nreply = nreply + 1;
+                rbytes = rbytes + len(x);
+                reply = fold_reply(move reply, inout used, inout clipped, x);
+              }
+            }
+          }
         }
       } else if crate::access::string_is(d, ty, "plan") == 1 {
         // a plan item is not a tool; the last nonblank text of the turn wins
