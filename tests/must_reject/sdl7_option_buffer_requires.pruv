@@ -1,0 +1,5 @@
+// SD-LANG-7 (R-6e-31a): a requires over the payload of an Option<[i64]> parameter binds the caller
+fn second(take o: Option<[i64]>) -> i64 requires is_some(o) && len(some_val(o)) > 1 {
+  match o { Some(t) => { return t[1]; } None => { return 0; } }
+}
+fn run() -> i64 ! alloc { let a: [i64] = alloc(1, 7); return second(Some(move a)); }

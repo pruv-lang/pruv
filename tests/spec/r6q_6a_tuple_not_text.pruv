@@ -1,0 +1,8 @@
+// spec: R-6q-6a reject
+// a tuple index place must still be text
+fn f(p: (String, i64)) -> i64 {
+  let mut n: i64 = 0;
+  for c in p.1.chars() { n = 1; }
+  return n;
+}
+pub fn main() -> () { return; }

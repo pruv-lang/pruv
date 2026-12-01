@@ -1,0 +1,14 @@
+// spec: R-6q-6a accept
+// a tuple field place `p.0` iterates like a named field path
+struct W { q: (i64, String) }
+fn first(p: (String, i64)) -> i64 ensures 0 <= result {
+  let mut n: i64 = 0;
+  for c in p.0.chars() invariant 0 <= n && n <= index(c) { n = n + 1; }
+  return n;
+}
+fn deep(w: W) -> i64 {
+  let mut n: i64 = 0;
+  for c in w.q.1.chars() { if c == 'a' { n = 1; } }
+  return n;
+}
+pub fn main() -> () { return; }

@@ -2013,6 +2013,9 @@ must_reject|must_reject/sdl6_chars_overflow.pruv	2 cases: exit 2	llvm=76198b2d86
 must_reject|must_reject/sdl6_chars_zip.pruv	2 cases: exit 2	llvm=78a71268bdc2	rust=78a71268bdc2
 must_reject|must_reject/sdl6_option_buffer_oob.pruv	2 cases: exit 2	llvm=4f751cd82692	rust=4f751cd82692
 must_reject|must_reject/sdl6_option_buffer_wrong.pruv	2 cases: exit 2	llvm=6429ecf6f579	rust=6429ecf6f579
+must_reject|must_reject/sdl7_option_buffer_requires.pruv	2 cases: exit 2	llvm=60a1b3ca95c9	rust=60a1b3ca95c9
+must_reject|must_reject/sdl7_option_u16_oob.pruv	2 cases: exit 2	llvm=79266ad27c03	rust=79266ad27c03
+must_reject|must_reject/sdl7_tuple_chars_count.pruv	2 cases: exit 2	llvm=87004270f989	rust=87004270f989
 must_reject|must_reject/sdlang_1_contract_wrong.pruv	2 cases: exit 2	llvm=f0377a42283f	rust=f0377a42283f
 must_reject|must_reject/sdlang_1_inout_same_call.pruv	2 cases: exit 2	llvm=425e24d912c9	rust=425e24d912c9
 must_reject|must_reject/sdlang_1_moved.pruv	2 cases: exit 2	llvm=003c5032db16	rust=003c5032db16
@@ -3486,6 +3489,10 @@ runtime|runtime/r6e_30_enum_eq [--no-verify]	2 cases: exit 2	llvm=e95e127d5ac6	r
 runtime|runtime/r6e_30_enum_eq [default]	2 cases: exit 2	llvm=de21e9c120fd	rust=013a5de42e55
 runtime|runtime/r6e_31_owned_buffer [--no-verify]	2 cases: exit 2	llvm=5543b7c64687	rust=a63998593555
 runtime|runtime/r6e_31_owned_buffer [default]	2 cases: exit 2	llvm=5543b7c64687	rust=06ad10ea63aa
+runtime|runtime/r6e_31a_contract [--no-verify]	2 cases: exit 2	llvm=238f4a94d753	rust=c40be127d7f9
+runtime|runtime/r6e_31a_contract [default]	2 cases: exit 2	llvm=238f4a94d753	rust=0d34e60db9b0
+runtime|runtime/r6e_31d_u16 [--no-verify]	2 cases: exit 2	llvm=74cef873f368	rust=2bb698b20457
+runtime|runtime/r6e_31d_u16 [default]	2 cases: exit 2	llvm=74cef873f368	rust=3054d8ba58c5
 runtime|runtime/r6p19_p12i_across_view [--foreign-checks all]	2 cases: exit 2	llvm=cddcb0e9e5bc	rust=cddcb0e9e5bc
 runtime|runtime/r6p19_p12i_across_view [default]	2 cases: exit 2	llvm=cddcb0e9e5bc	rust=cddcb0e9e5bc
 runtime|runtime/r6p19_p12i_empty [--foreign-checks all]	2 cases: exit 2	llvm=d91c10c68f4b	rust=d91c10c68f4b
@@ -3507,6 +3514,8 @@ runtime|runtime/r6p_5d_option_u16_enum [--no-verify]	2 cases: exit 2	llvm=355eaf
 runtime|runtime/r6p_5d_option_u16_enum [default]	2 cases: exit 2	llvm=355eaf03a03a	rust=4134420d8b24
 runtime|runtime/r6q_6_chars [--no-verify]	2 cases: exit 2	llvm=cc4ec0697371	rust=abdf2e728c0d
 runtime|runtime/r6q_6_chars [default]	2 cases: exit 2	llvm=cc4ec0697371	rust=ab5668845dd5
+runtime|runtime/r6q_6a_tuple_chars [--no-verify]	2 cases: exit 2	llvm=c1fae79c9c64	rust=73e46550710e
+runtime|runtime/r6q_6a_tuple_chars [default]	2 cases: exit 2	llvm=c1fae79c9c64	rust=972f88f69a8a
 runtime|runtime/r6t_4c_narrow_elem [--no-verify]	2 cases: exit 2	llvm=fd989a79cfb9	rust=c27a51c20dfc
 runtime|runtime/r6t_4c_narrow_elem [default]	2 cases: exit 2	llvm=b3657361101d	rust=ede68b93db8c
 runtime|runtime/r6t_4d_fixed_inout [--no-verify]	2 cases: exit 2	llvm=f08ea157e6b0	rust=d72951a30d0e

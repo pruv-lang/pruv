@@ -1,0 +1,2 @@
+// spec: R-6e-31d reject
+fn f(take o: Option<[u16]>) -> Result<[u16], i64> { return Err(1); }

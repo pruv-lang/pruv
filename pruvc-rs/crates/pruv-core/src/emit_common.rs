@@ -262,6 +262,11 @@ pub fn try_cty_g(g: &GType) -> Result<String, String> {
     if let Some(base) = g.view_base() {
         return Ok(rty_g(base, true));
     }
+    if g.has_buffer_value() {
+        // R-6e-31 (SD-LANG-7): an owned array / Vec payload is read in a contract through a shared borrow
+        // (`as_deref()` / `as_ref()` of the runtime `Option<Vec<T>>`), never copied
+        return Ok(format!("::std::option::Option<{}>", rty_g(&g.args[0], true)));
+    }
     if structured_builtin(g) {
         // LB8: the Ok payload of Result<(), E> mirrors to ()
         let x = if g.name == "result" && g.args[0].name == "unit" && g.args[0].owner.is_none() {
@@ -319,6 +324,10 @@ pub fn try_conv_g(g: &GType, x: &str) -> Result<String, String> {
     }
     if g.view_base().is_some() {
         return Ok(x.to_string());
+    }
+    if g.has_buffer_value() {
+        let borrow = if g.args[0].is_array() { "as_deref" } else { "as_ref" };
+        return Ok(format!("{}.{}()", x, borrow));
     }
     if structured_builtin(g) {
         let inner = if g.name == "result" && g.args[0].name == "unit" && g.args[0].owner.is_none() {

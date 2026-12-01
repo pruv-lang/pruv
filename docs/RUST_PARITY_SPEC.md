@@ -1422,3 +1422,28 @@ and the `contract_domain` fix text name the current rules.
 | gap 37 `[[u16]]` | `parse/syntax` | design note: rows are owned `[u16]` buffers, so R-6e-31's move / drop of an owned buffer value is the base; `len(a[i])` facts per row need a forall over rows; Rust `Vec<Vec<u16>>`, LLVM a buffer of `{ptr, len}` rows |
 | gap 40 closures | `parse/syntax` | design note: non-capturing closures passed to a known higher-order builtin, lowered to a named local function whose contract is the closure's `ensures`; capturing closures wait for an ownership rule for captured places |
 | 19.7 leftovers | open | builtin args in contracts (expected-type rule), SD-LANG-3 audit OPTIONAL items; `f64_to_bits` in a contract |
+
+### 19.14 SD-LANG-7 (2026-12-01)
+
+| item | rule | rejects | proof story | LLVM |
+|---|---|---|---|---|
+| copy effect of a struct with an owned-payload option field | R-6e-31c: copying a borrowing struct that holds `Option<String>` / `Option<[T]>` / `Option<Vec<T>>` clones the payload, so it needs `! alloc` (the copy walk uses `owns_string()`, which counts owned values as well as `Result<T, String>`) | `effect/missing_effect` | no new facts; the effect walk only | no change |
+| Rust-checked contracts over an R-6e-31 option | R-6e-31a: the contract mirror of `Option<[T]>` is `Option<&[T]>` (`as_deref()`), of `Option<Vec<T>>` is `Option<&Vec<T>>` (`as_ref()`); `some_val` of `None` stops with "some_val of None"; a root host entry with such an option is rejected | `type/entry_signature` (root entry), `verify/call_requires` (unproved payload facts) | same buffer value as R-6e-31 | `codegen/unsupported_type` (llvm_pending) |
+| `Some` binder move rule | R-6e-31b: one rule for both payload kinds; the `Some(t)` binder owns the payload and moves on with `move t` (no copy); the array binder stays read-only | `type/foreign_move` (use after the move), `type/immutable` (array binder write), `type/foreign_borrow` (match of a field) | the moved value carries the payload's buffer facts | as R-6e-31 |
+| `Option<[u16]>` | R-6e-31d: `[u16]` only as the `Option` payload; all R-6e-31 / 31a / 31b rules; Rust `Option<Vec<u16>>` | `Result<[u16], E>`, `Vec<[u16]>`, generics `parse/small_int_unsupported`; trusted rust fn parameter `type/small_int_unsupported` (was stage parse) | buffer value whose elements carry `0..=65535` | as R-6e-31 |
+| `p.0.chars()` | R-6q-6a: the place of `P.chars()` / `P.iter()` / `P.iter_mut()` may step through tuple indexes | non-text component `type/for_iterable` | the R-6q-6 offset over the same field path | as R-6q-6; an owned tuple is `codegen/tuple_llvm_owned` first |
+
+### 19.15 SD-LANG-8 (left, as of SD-LANG-7)
+
+| item | probe today | what it needs |
+|---|---|---|
+| g38d `Option<Plan>` (struct with an array / `Vec` / `String` field) | `type/type_argument` | R-6e-31 for owned structs: drop and move of every owned field of the active payload; not `Copy`; contract mirror `Option<&Plan>` |
+| `Option<[f64]>`, `Option<Vec<T>>` for `T` other than `i64` / `bool` (`Vec<String>`, `Vec<f64>`) | `type/type_argument` / `type/foreign_owned_type` | R-6e-31 per element type: `[f64]` buffer facts, owned `String` elements need drop of each element |
+| LLVM for R-6e-31 (31a/b/d) and R-6q-6 (6a) | `codegen/unsupported_type` (llvm_pending) | the `{i1, ptr, len}` owned payload layout with drop of the active payload; a UTF-8 decode step in the LLVM runtime |
+| `encode_utf16()` iteration (r10) | `type/for_iterable` | R-6q-6 shape over UTF-16 units: unit at offset and step (a surrogate pair is two steps), element facts `0..=65535` |
+| a `char` argument to `string_push_char` (r1 as written) | `type/type_mismatch` "expected i64, found char" | a `char` overload whose Rust is `s.push(c)` with no range check (a `char` is already a scalar value), in checker, shim, prover and LLVM |
+| `HashMap<[u16], i64>` (r7) | `small_int_unsupported` | owned-array map keys (hash and equality of `[u16]`, LLVM map key ABI, prover key index) |
+| SD-LANG-5 audit B OPTIONAL | open | `Result<i64, i64>` `==` in code (legacy integer-result key); a value `if` of `Result<(), E>` written directly as a call argument |
+| gap 37 `[[u16]]` | `parse/syntax` | design note: rows are owned `[u16]` buffers (R-6e-31d gives the `[u16]` buffer as an owned value), so R-6e-31's move / drop is the base; `len(a[i])` facts per row need a forall over rows; Rust `Vec<Vec<u16>>`, LLVM a buffer of `{ptr, len}` rows |
+| gap 40 closures | `parse/syntax` | design note: non-capturing closures passed to a known higher-order builtin, lowered to a named local function whose contract is the closure's `ensures`; capturing closures wait for an ownership rule for captured places |
+| 19.7 leftovers | open | builtin args in contracts (expected-type rule), SD-LANG-3 audit OPTIONAL items; `f64_to_bits` in a contract |

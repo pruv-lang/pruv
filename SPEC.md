@@ -1433,15 +1433,13 @@ fn tree_count(t: Tree) -> i64
   exactly like the R-6e-29 `Option<String>`: the constructor (typed `Some::<[i64]>(a)` / `None::<Vec<i64>>`, or untyped
   under an expected type as in R-6e-29b) moves its argument (an array argument follows the G2 buffer source rule of a
   struct field: `move`, `alloc()`, `copy()` or a call; `Some(s.a)` straight from a field is `type/array_alias`), a `match` consumes the scrutinee and moves the payload into
-  the `Some(t)` binder (an array binder is read-only: `t[0] = 5` is `type/immutable` and `move t` is `type/array_alias`;
-  copy it to own it; a `Vec` binder can be moved on with `move t`), a read parameter cannot be matched (`take o: Option<[i64]>` can), a use after a move is
+  the `Some(t)` binder (an array binder is read-only: `t[0] = 5` is `type/immutable`; R-6e-31b below moves it on), a read parameter cannot be matched (`take o: Option<[i64]>` can), a use after a move is
   `type/foreign_move`, and a struct holding such a field is not `Copy` (Rust derives `Clone`, copies with `clone`, lends
-  `&T`). A tuple component (`(i64, Option<[i64]>)`) is accepted as a value but its payload cannot be taken out
-  (`type/foreign_borrow`). A Rust-checked contract over such an option (a `pub fn` precondition such as `is_some(o)` in the default
-  mode, or `len(some_val(o))` under `--no-verify`) has no Rust lowering yet and stops the build (SD-LANG-7). Every other position stays rejected: `Option<Option<[i64]>>`, `Result<[i64], E>`, `Result<Option<[i64]>, E>`
+  `&T`; copying such a struct out of a borrowing struct needs `! alloc`, see R-6e-31c). A tuple component (`(i64, Option<[i64]>)`) is accepted as a value but its payload cannot be taken out
+  (`type/foreign_borrow`). A contract over such an option is R-6e-31a. Every other position stays rejected: `Option<Option<[i64]>>`, `Result<[i64], E>`, `Result<Option<[i64]>, E>`
   and a generic declaration argument are `type/type_argument` (`W<Option<Vec<i64>>>` is `type/foreign_owned_type`); a field of a generic declaration is `type/field_type`; an enum payload and a collection element are
-  `type/foreign_owned_type`. `Option<[u16]>` waits on the `[u16]` type argument (`parse/small_int_unsupported`), and an
-  `Option` of a struct that holds an array, `Vec` or `String` (`Option<Plan>`) is still `type/type_argument` (SD-LANG-7).
+  `type/foreign_owned_type`. `Option<[u16]>` is R-6e-31d, and an
+  `Option` of a struct that holds an array, `Vec` or `String` (`Option<Plan>`) is still `type/type_argument` (SD-LANG-8).
   Rust prints `Option<Vec<i64>>` for both payloads (a Pruv `[i64]` is a Rust `Vec<i64>`). Proof story: the verifier
   models the payload as the same buffer value (length and element array) as an array or `Vec` local, so `len(t)` and
   `t[i]` of the `Some(t)` binder carry the facts of the value that was moved in; the ownership pass rules out a use after
@@ -1453,6 +1451,34 @@ fn tree_count(t: Tree) -> i64
   [Vec element](tests/spec/r6e_31_vec_elem.pruv), [wrong ensures](tests/must_reject/sdl6_option_buffer_wrong.pruv),
   [index past the payload length](tests/must_reject/sdl6_option_buffer_oob.pruv),
   [field source](tests/spec/r6e_31_field_source.pruv), [generic field](tests/spec/r6e_31_generic_field.pruv).
+- R-6e-31a **Contracts over an owned array / `Vec` payload (SD-LANG-7, 2026-12-01).** `is_some(o)`, `len(some_val(o))`
+  and `some_val(o)[i]` of an R-6e-31 option are contract terms. A Rust-checked contract (`--no-verify`, or a clause the
+  verifier leaves to the runtime) reads the payload through a shared borrow: the option mirrors to `Option<&[T]>`
+  (`o.as_deref()`) for an array payload and `Option<&Vec<T>>` (`o.as_ref()`) for a `Vec` payload, and `some_val` of
+  `None` stops with "some_val of None", so the contract never moves or copies the buffer. A root host entry cannot take
+  or return such an option (`type/entry_signature`, as `Option<Vec<i64>>` already was). Proof story: the same buffer
+  value as R-6e-31 (length and elements of the moved-in payload); a caller must prove the precondition
+  (`verify/call_requires`). LLVM: `codegen/unsupported_type` (llvm_pending, like R-6e-31).
+  Tests: [accept](tests/spec/r6e_31a_contract_ok.pruv), [runtime](tests/runtime/r6e_31a_contract.pruv), rejected: [root entry](tests/spec/r6e_31_entry_option.pruv),
+  [unproved payload length](tests/must_reject/sdl7_option_buffer_requires.pruv).
+- R-6e-31b **Moving the Some binder of an owned buffer (SD-LANG-7).** The `match` of R-6e-31 consumes the option, so the
+  `Some(t)` binder owns the payload for both payload kinds: an array binder moves on with `move t` like a `Vec` binder
+  (Rust `Some(t) => keep(t)`, no copy); it stays read-only (`t[0] = 5` is `type/immutable`), and a use after the move is
+  `type/foreign_move`. Proof story: the moved value carries the payload's buffer facts. LLVM: as R-6e-31.
+  Tests: [accept](tests/spec/r6e_31b_binder_move.pruv), [runtime](tests/runtime/r6e_31a_contract.pruv), rejected: [use after move](tests/spec/r6e_31_binder_reuse.pruv).
+- R-6e-31c **Copy effect of an owned payload field (SD-LANG-7).** A copy of a borrowing struct (one with `ref` fields)
+  that also holds an R-6e-29 `Option<String>` or R-6e-31 `Option<[T]>` / `Option<Vec<T>>` field clones the payload
+  buffer, so it needs `! alloc` like an owned `String` / array field (`effect/missing_effect` without it); before
+  SD-LANG-7 only `Result<T, String>` fields counted.
+  Tests: [accept](tests/spec/r6e_31_copy_alloc_ok.pruv), rejected: [array payload](tests/spec/r6e_31_copy_alloc.pruv),
+  [String payload](tests/spec/r6e_29_copy_alloc.pruv).
+- R-6e-31d **`Option<[u16]>` (SD-LANG-7).** `[u16]` is accepted as the payload of `Option` (only there: `Result<[u16], E>`,
+  `Vec<[u16]>` and generics stay `parse/small_int_unsupported`, and a trusted rust fn parameter is
+  `type/small_int_unsupported`), with every R-6e-31 / R-6e-31a / R-6e-31b rule; Rust prints `Option<Vec<u16>>`.
+  Proof story: the payload is the R-6e-31 buffer value whose elements carry the `[u16]` range `0..=65535`.
+  LLVM: as R-6e-31 (llvm_pending). Tests: [accept](tests/spec/r6e_31d_u16.pruv),
+  [runtime](tests/runtime/r6e_31d_u16.pruv), rejected: [Ok position](tests/spec/r6e_31d_u16_result.pruv),
+  [index past the payload length](tests/must_reject/sdl7_option_u16_oob.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -3202,8 +3228,8 @@ read by the checker, the verifier and both backends.
   bundle: `u8`/`u16` as a type argument (`Option<u8>`, `Vec<u16>`, generics; P11; `Option<u16>` is R-6p-5d) or an enum payload (P11), stage
   `parse` or `type`; in the signature of a trusted rust (foreign) function, a narrow integer or `[u16]` inside
   `Option`/`Result` (an `Option<u16>` parameter or result is `type/foreign_signature`, `Result<u16, i64>` is
-  `type/small_int_unsupported`, and `Option<u8>`, `Result<u8, i64>` or `Option<[u16]>` stay
-  `parse/small_int_unsupported`), a `[u16]` nested in a struct (stage `type`) and a
+  `type/small_int_unsupported`, `Option<u8>` or `Result<u8, i64>` stay
+  `parse/small_int_unsupported`, and `Option<[u16]>` is `type/small_int_unsupported` since R-6e-31d), a `[u16]` nested in a struct (stage `type`) and a
   direct `char` (stage `parse`), while direct integers, borrowed `[u16]` parameters and value tuples of integers and
   bools are accepted (R-6p-18); and, on the LLVM backend, the host-facing positions
   that R-6p-9 lists as still rejected with this code (stage `codegen`; fixed arrays, scalar `inout` and an owned
@@ -3751,6 +3777,13 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [adapter](tests/spec/r6q_6_adapter.pruv), [not text](tests/spec/r6q_6_not_text.pruv),
   [scalar bound](tests/must_reject/sdl6_chars_overflow.pruv), [zip](tests/must_reject/sdl6_chars_zip.pruv),
   [decreases](tests/spec/r6q_6_decreases.pruv), [pair binder](tests/spec/r6q_6_pair.pruv).
+- R-6q-6a **Tuple field places (SD-LANG-7).** The place `P` of `P.chars()` (and of `P.iter()` / `P.iter_mut()`) may
+  step through a tuple index like a named field (`p.0.chars()`, `w.q.1.chars()`); every R-6q-6 rule and fact holds, and
+  a component that is not text is `type/for_iterable`. Rust emits `for c in p.0.chars() {`. Proof story: the place is
+  the same field path the R-6q-6 offset and its invariants range over. LLVM: as R-6q-6 (an owned tuple such as
+  `(String, i64)` is `codegen/tuple_llvm_owned` first, so the runtime sample runs on Rust only).
+  Tests: [accept](tests/spec/r6q_6a_tuple_chars.pruv), [runtime](tests/runtime/r6q_6a_tuple_chars.pruv),
+  rejected: [not text](tests/spec/r6q_6a_tuple_not_text.pruv), [count](tests/must_reject/sdl7_tuple_chars_count.pruv).
 
 ## 6r. Loop control (P5)
 ```

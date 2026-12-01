@@ -1,0 +1,1 @@
+{"flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["2"], "gen_regex": ["for c in p\\.0\\.chars\\(\\) \\{"], "backends": ["rust"]}

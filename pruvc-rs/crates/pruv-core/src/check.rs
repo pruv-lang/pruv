@@ -297,7 +297,8 @@ fn unsupported_small_int_arg(ty: &GType) -> bool {
 
 /// SD-LANG-2 R-6p-5d: `Option<u16>` is the one narrow type argument (Rust `Option<u16>`).
 fn u16_option(ty: &GType) -> bool {
-    ty.owner.is_none() && ty.name == "option" && ty.args.len() == 1 && ty.args[0].owner.is_none() && ty.args[0].name == "u16"
+    ty.owner.is_none() && ty.name == "option" && ty.args.len() == 1 && ty.args[0].owner.is_none()
+        && (ty.args[0].name == "u16" || ty.args[0].name == "array_u16") // SD-LANG-7 R-6e-31d: `Option<[u16]>`
 }
 
 /// SD-LANG-3 R-6e-30b (was R-6e-29b / R-6p-5d): an untyped Some / None / Ok / Err where a typed `Option<X>` /
@@ -3713,7 +3714,7 @@ impl Checker {
             }
             for (what, key) in sig {
                 let ty = GType::from_key(key);
-                if ty.contains_collection() || dependencies(&ty).iter().any(|n| self.extended.contains(n)) {
+                if ty.contains_collection() || ty.has_buffer_value() || dependencies(&ty).iter().any(|n| self.extended.contains(n)) {
                     return Err(terr(
                         f.line,
                         f.col,
@@ -6474,6 +6475,15 @@ impl Checker {
                     }
                 }
             }
+            if !user && a.ctor == "Some" && t.has_buffer_value() {
+                // R-6e-31b (SD-LANG-7): the match consumed the owned option, so the Some binder owns the payload;
+                // an array binder moves on like a `Vec` binder (Rust `Some(t) => keep(t)`), it stays read-only
+                for (b, bt) in a.binders.iter().zip(ftypes.iter()) {
+                    if bt.is_array() {
+                        self.match_movable.insert(b.clone());
+                    }
+                }
+            }
             let active = root.as_ref().filter(|_| !map_borrow || a.ctor == "Some");
             let borrowed = mutable_place.as_ref().filter(|_| a.ctor == "Some");
             let arm_path = mpath.as_ref().or(nested_map_path.as_ref().filter(|_| a.ctor == "Some"));
@@ -6556,7 +6566,7 @@ impl Checker {
                     crate::borrowed::borrowing_struct(decl) && decl.all_fields().iter().all(|field| {
                         let ty = GType::from_key(&field.ty);
                         field.borrowed || !(ty.is_array() || ty == strt() || ty.is_collection()
-                            || ty.has_string_error() || self.is_extended(&ty))
+                            || ty.owns_string() || self.is_extended(&ty))
                     })
                 });
                 if !copies_only_refs {

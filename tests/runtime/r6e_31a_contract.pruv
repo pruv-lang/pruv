@@ -1,0 +1,32 @@
+// SD-LANG-7 R-6e-31a / R-6e-31b: contracts over an owned Option<[T]> / Option<Vec<T>> payload (borrowed through
+// as_deref / as_ref), and an array Some binder moved on like a Vec binder
+fn keep(take a: [i64]) -> i64 requires len(a) < 100 { return len(a); }
+fn second(take o: Option<[i64]>) -> i64 requires is_some(o) && len(some_val(o)) > 1 && some_val(o)[1] > 0 {
+  match o { Some(t) => { return t[1]; } None => { return 0; } }
+}
+fn vlen(take o: Option<Vec<i64>>) -> i64 requires is_some(o) && len(some_val(o)) < 100 {
+  match o { Some(v) => { return len(v); } None => { return 0; } }
+}
+fn bytes(take o: Option<[u8]>) -> i64 requires is_some(o) && len(some_val(o)) == 2 && some_val(o)[0] == 104 {
+  match o { Some(t) => { return len(t) + 0; } None => { return 0; } }
+}
+fn moved(take o: Option<[i64]>) -> i64 {
+  match o { Some(t) => { if len(t) < 100 { return keep(move t); } return 0; } None => { return 0 - 1; } }
+}
+pub fn run(x: i64) -> i64 ! alloc {
+  let mut a: [i64] = alloc(0, 0);
+  arr_push(inout a, 5);
+  arr_push(inout a, 9);
+  let s: i64 = second(Some(move a));
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, 1);
+  let n: i64 = vlen(Some(move v));
+  let b: [u8] = alloc(2, 104);
+  let k: i64 = bytes(Some(move b));
+  let c: [i64] = alloc(3, 0);
+  let m: i64 = moved(Some(move c));
+  let z: i64 = moved(None);
+  if s < 0 || s > 100 || n < 0 || n > 100 || k < 0 || k > 100 || m < 0 || m > 100 || z < 0 - 1 || z > 100 { return 0 - 7; }
+  if x > 0 { return s * 1000 + n * 100 + k * 10 + m + z; }
+  return s;
+}

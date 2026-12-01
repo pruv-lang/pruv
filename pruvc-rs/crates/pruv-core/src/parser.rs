@@ -83,6 +83,7 @@ pub(crate) fn parse_with_shapes(src: &str, tag: usize, shapes: Option<&ResolveSh
         consts: HashMap::new(),
         in_head: false,
         fixed_ok: false,
+        u16_buffer_ok: false,
         aliases: HashMap::new(),
         alias_busy: Vec::new(),
         alias_generic: Vec::new(),
@@ -666,6 +667,8 @@ struct Parser<'a> {
     in_head: bool,
     /// P7-1: the next `type_g` may read a fixed-length array (only a local `let` annotation for now, P7-1 A)
     fixed_ok: bool,
+    /// SD-LANG-7 R-6e-31d: the next type argument list is the one argument of `Option<..>` (may be `[u16]`)
+    u16_buffer_ok: bool,
     // ---- P9 type aliases ----
     /// `type Name<P..> = T;` by name; a use in a type position parses the right side again with the arguments bound
     aliases: HashMap<String, AliasDef>,
@@ -2388,6 +2391,7 @@ impl Parser<'_> {
     /// Type arguments after an already consumed `<`, through the closing `>`. expr: expression position,
     /// where a malformed list is a generic_syntax error.
     fn type_arg_list(&mut self, expr: bool) -> R<Vec<GType>> {
+        let u16_buffer_ok = std::mem::take(&mut self.u16_buffer_ok);
         let mut out: Vec<GType> = Vec::new();
         loop {
             if self.at(">", 0) || self.at(",", 0) {
@@ -2410,7 +2414,8 @@ impl Parser<'_> {
                 self.type_g(false)?.0
             };
             // SD-LANG-2 R-6p-5d: `Option<u16>` (the only narrow type argument); the checker gates the position
-            if (intwidth::is_narrow(&arg.name) && arg.name != "u16") || arg.name == "array_u16"
+            // SD-LANG-7 R-6e-31d: `Option<[u16]>` (an owned UTF-16 buffer payload); the checker gates the position
+            if (intwidth::is_narrow(&arg.name) && arg.name != "u16") || (arg.name == "array_u16" && !u16_buffer_ok)
                 || arg.view_base().is_some_and(|base| base.name == "array_u16")
             {
                 return Err(self.small_int_unsupported(&at, "non-i64 integer and [u16] type arguments require P11"));
@@ -2461,6 +2466,7 @@ impl Parser<'_> {
             let result = n.val == "Result";
             // L-gaps 20 (4.4c-IS): `Option<[T; N]>` holds a fixed-length array value where `[T; N]` itself may stand
             self.fixed_ok = fixed_ok && n.val == "Option";
+            self.u16_buffer_ok = n.val == "Option";
             let mut args = self.type_arg_list(false)?;
             self.fixed_ok = false;
             if result && args.len() == 2 {
@@ -3900,7 +3906,10 @@ impl Parser<'_> {
                 && self.at("(", b + k + 2) && self.at(")", b + k + 3) {
                 return Some(k);
             }
-            if self.at(".", b + k) && self.peek(b + k + 1).kind == Kind::Id && !self.at("(", b + k + 2) {
+            // R-6q-6a (SD-LANG-7): a tuple index `p.0` is a field step like a named field
+            let step = self.peek(b + k + 1);
+            let tuple_ix = step.kind == Kind::Int && step.end - step.col == step.val.len() as i64;
+            if self.at(".", b + k) && (step.kind == Kind::Id || tuple_ix) && !self.at("(", b + k + 2) {
                 k += 2;
                 continue;
             }
@@ -3922,7 +3931,7 @@ impl Parser<'_> {
         let mut k = 1;
         while k < n {
             self.bump();
-            let f = self.next();
+            let f = self.field_ident()?;
             e = Expr::FieldAccess(FieldAccess { line: f.line, col: f.col, base: Box::new(e), field: f.val, ty: None });
             k += 2;
         }
