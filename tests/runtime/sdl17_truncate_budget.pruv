@@ -1,0 +1,9 @@
+// SD-LANG-17 (R-6g8-2d, A7): under --foreign-checks all the string_truncate check charges the snapshot (len(s)) and
+// the prefix comparison (len(result)) to the contract budget: 10 + 8 bytes do not fit a budget of 12
+pub fn run(m: i64) -> i64 ! alloc
+  requires 0 <= m && m <= 10
+{
+  let mut s: String = string_from("abcdefghij");
+  s = string_truncate(move s, m);
+  return len(s);
+}

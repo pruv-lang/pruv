@@ -1,0 +1,23 @@
+// SD-LANG-17 (RUST_PARITY 19.31): under `--no-verify` the Rust backend keeps the wrapper that checks len(v) <= 2^40, as LLVM does
+// R-6e-23b: an owned str payload (a match binder, an owned local, a call result) handed over as a String, no copy
+enum Field { Value(text: str), Missing }
+fn mk(n: i64) -> Field ! alloc {
+  if n == 0 { return Field::Missing; }
+  let mut s: String = string_from("ab");
+  s = string_push_char(move s, '\u{e9}');
+  return Field::Value(string_into_str(move s));
+}
+pub fn head(n: i64) -> i64 ! alloc {
+  let mut cwd: Option<String> = None::<String>;
+  let f: Field = mk(n);
+  match f { Field::Value(v) => { cwd = Some::<String>(str_into_string(move v)); } Field::Missing => {} }
+  match cwd { Some(c) => { return len(c); } None => { return -1; } }
+}
+pub fn grow() -> i64 ! alloc {
+  let s: str = string_into_str(string_from("xyz"));
+  let u: String = str_into_string(move s);
+  let u2: String = string_push_char(move u, 'q');
+  let w: String = str_into_string(string_into_str(move u2));
+  return len(w);
+}
+pub fn main() -> () { return; }

@@ -1,1 +1,1 @@
-{"flags_matrix": [["--no-verify"]], "backends": ["rust"], "exit": 101, "stdout_lines": [], "stderr_contains": "vec_drain"}
+{"flags_matrix": [["--no-verify"]], "exit": 101, "stdout_lines": [], "stderr_contains": "vec_drain"}

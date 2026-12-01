@@ -294,6 +294,9 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert`:
     call the contract-only `is_some(o)` and `some_val(o)` (section 6, with the same `is_some` need of `some_val`); the expansion means exactly what the same
     expression written in the contract means, and `is_ok`/`ok_val`/`err_val` stay `type/pred_signature`. Tests:
     [accept](tests/spec/r6_2a_pred_option.pruv), [unproved requires](tests/spec/r6_2a_pred_option_false.pruv).
+    `some_val(o)` in a pred body with no `is_some(o)` guard is `verify/contract_domain`
+    ([reject](tests/spec/r6_2a_pred_some_unguarded.pruv)); a Result observer in a pred is `type/pred_signature`
+    ([reject](tests/spec/r6_2a_pred_result.pruv)) (SD-LANG-17).
   - R-6-3 **Quantifier triggers** (L3 R03D, G3): `forall i in lo..hi trigger t1, ..., tn: e` (and `exists`) names the
     terms that let the verifier use the quantified fact: the verifier instantiates it only for an `i` where all of
     `t1..tn` appear as terms (one multi-pattern). Each `t` is an array read `a[x]` that mentions `i`. Triggers never
@@ -1679,6 +1682,15 @@ fn tree_count(t: Tree) -> i64
   [two clones](tests/spec/r6e_31k_two_clones.pruv),
   [bare return without alloc](tests/spec/r6e_31k_return_clone.pruv),
   [bare return without alloc](tests/must_reject/sdl15_return_option_clone.pruv).
+  SD-LANG-17: a bare `Some(q)` of a record binder (P holding buffers) of a user-enum `match` on an owned local moves
+  `q` exactly as `Some(move q)` does (Rust moves it out of the by-value `match`): the `match` takes the local, so a
+  later use of `q` or of the local is `type/foreign_move` "use after move", and on a read parameter or a borrowed value
+  it stays `type/foreign_move` "moving a borrowed parameter". LLVM frees an `Option<P>` local at scope end and the old
+  payload on reassignment (a moved-out local is zero, so nothing is freed twice). `Some(call())` keeps the payload
+  facts of the call. Tests: [runtime](tests/runtime/sdl17_some_binder_bare.pruv), [drop, runtime](tests/runtime/sdl17_opt_drop.pruv),
+  [payload bytes](tests/spec/r6e_31k_some_call_bytes.pruv), rejected: [wrong byte](tests/spec/r6e_31k_some_call_bytes_wrong.pruv),
+  [binder used after](tests/must_reject/sdl17_some_binder_used.pruv), [local used after](tests/must_reject/sdl17_some_binder_scrut_live.pruv),
+  [read parameter](tests/must_reject/sdl17_some_binder_borrowed.pruv).
 - R-6e-32 **Draining a range of a vector (SD-LANG-13, 2026-12-02).** `vec_drain::<T>(inout P, a: i64, b: i64) -> ()`
   removes the elements `[a, b)` of a `Vec<T>` or `VecDeque<T>` place and is a whole statement; it needs no `alloc`.
   The place follows R-6e-10 (an owned mutable local, an inout parameter or a mutable field, a deque place as for
@@ -1688,12 +1700,17 @@ fn tree_count(t: Tree) -> i64
   `P[k] == old(P)[k + (b - a)]` for `a <= k`, preserving sibling fields. The removed elements are dropped once.
   Rust emits hand `P.drain(a as usize..b as usize);` (`P.drain(..b as usize);` for a literal `0` start) when the
   catalog runs unchecked (R-6e-18); otherwise it first checks the range and fails as a foreign `requires`
-  violation. LLVM rejects it as `codegen/unsupported_type` (native paths llvm_pending, SD-LANG-14).
+  violation. LLVM (SD-LANG-17, gap 32b) drains a native vector or deque in place with the same range check in
+  the same modes: the removed elements are dropped once, a `Vec` moves its tail down with one memmove, a
+  `VecDeque` moves its shorter side like Rust (the front side moves up and the head advances, so a prefix drain
+  `0..k` drops k elements and moves none); other element kinds stay `codegen/unsupported_type` (rust_only).
   Tests: [accept](tests/spec/r6e_32_vec_drain.pruv), [run-time range check](tests/spec/r6e_32_drain_guard.pruv),
-  [run-time stop under `--no-verify`](tests/runtime/sdl14_drain_guard_stop.pruv),
-  [runtime](tests/runtime/sdl13_vec_drain.pruv), rejected: [range not proved](tests/spec/r6e_32_drain_range.pruv),
+  [run-time stop under `--no-verify`](tests/runtime/sdl14_drain_guard_stop.pruv) (both backends),
+  [runtime](tests/runtime/sdl13_vec_drain.pruv) (both backends), [LLVM accept](tests/spec/r6e_32_drain_llvm.pruv),
+  [wrapped deque ring and records](tests/runtime/sdl17_drain_ring.pruv),
+  rejected: [range not proved](tests/spec/r6e_32_drain_range.pruv),
   [tail fact](tests/spec/r6e_32_drain_tail.pruv), [read-only vector](tests/spec/r6e_32_drain_borrowed.pruv),
-  [view list](tests/spec/r6e_32_drain_view_list.pruv), [LLVM](tests/spec/r6e_32_drain_llvm.pruv),
+  [view list](tests/spec/r6e_32_drain_view_list.pruv),
   [statement only](tests/must_reject/sdl13_drain_value.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
@@ -1876,6 +1893,10 @@ fn tree_count(t: Tree) -> i64
   [runtime](tests/runtime/sdl15_str_into_string.pruv), rejected: [missing move](tests/spec/r6e_23b_missing_move.pruv),
   [not owned](tests/spec/r6e_23b_literal.pruv), [read parameter binder](tests/spec/r6e_23b_read_param_binder.pruv),
   [use after](tests/must_reject/sdl15_str_into_string_use.pruv), [read parameter](tests/must_reject/sdl15_str_into_string_param.pruv), [borrowed call result](tests/spec/r6e_23b_borrowed_call.pruv), [value if](tests/spec/r6e_23b_value_if.pruv), [module call accepted](tests/spec/r6e_23b_module_call/root.pruv), [runtime field move](tests/runtime/sdl15_str_field_move.pruv).
+  SD-LANG-17: the hand form (the argument itself) is for verified code only; `--no-verify`, `--foreign-checks all` and
+  a program with a trusted function keep the wrapper, which checks `len(v) <= 2^40` like LLVM. The String keeps every
+  byte. Tests: [`--no-verify`, runtime](tests/runtime/sdl17_str_into_string_nv.pruv), [bytes](tests/spec/r6e_23b_bytes.pruv),
+  [wrong byte](tests/spec/r6e_23b_bytes_wrong.pruv).
 - R-6e-24 **Return inside a mutable element arm (L-gaps 15).** A `return` (with or without a value) may stand inside
   the `Some` arm of `map_get_mut` or `vec_at_mut` (R-6e-4, R-6e-7), also inside arms nested on disjoint fields
   (R-6e-8); it ends the borrow like hand Rust `return` inside `if let Some(d) = v.get_mut(i)`. The verifier first
@@ -2318,6 +2339,8 @@ borrowed value is live.
     `reserve_exact` (hand Rust reserves once, then writes). Only capacity can differ (`Vec::resize` grows by its own
     rule if the reserve was smaller); length and elements are unchanged, and LLVM is unchanged.
     Tests: [accept](tests/spec/r6g4_4a_resize_reserved.pruv), [below the length](tests/spec/r6g4_4a_resize_shrink.pruv).
+    A reserve inside a nested block (a branch or loop body) does not count for a resize after that block; that resize
+    keeps its own `reserve_exact` (SD-LANG-17, [branch](tests/spec/r6g4_4a_resize_branch.pruv)).
 - R-6g4-5 **Lend literal UTF-8 bytes.** A string literal passed directly to a non-`inout`, non-`take`
   `[u8]` parameter of a Pruv function is a static read-only byte view and requires no `! alloc`.
   Its length and elements are the literal's UTF-8 bytes, including when proving a callee's
@@ -2355,6 +2378,9 @@ borrowed value is live.
     `extend_from_slice`); LLVM copies from the array's own storage. Other element pairs stay `type/type_mismatch`.
     Tests: [accept](tests/spec/r6g4_6a_fixed_src.pruv), [count](tests/spec/r6g4_6a_fixed_count.pruv),
     [element type](tests/spec/r6g4_6a_fixed_type.pruv), [runtime](tests/runtime/r6g4_6a_fixed_src.pruv).
+    SD-LANG-17: the source may also be a const-generic `[T; N]` parameter (`len(a)` is `N`), and `[u16; N]` appends to
+    `[u16]`; in LLVM a fixed field of a local record is read at its own address
+    ([accept](tests/spec/r6g4_6a_fixed_u16.pruv), [runtime](tests/runtime/sdl17_append_sources.pruv)).
 
 ## 6g5. Byte and field buffers (LB6)
 
@@ -2510,6 +2536,9 @@ borrowed value is live.
   [missing move, must_reject](tests/must_reject/sdl16_truncate_no_move.pruv). `is_char_boundary(s, i)` of a `String` in
   code reads `s.as_str()` in Rust ([runtime](tests/runtime/r6g8_2d_boundary_string.pruv)), and the runtime check of a
   contract borrows it (`take s: String`, [runtime](tests/runtime/r6g8_2d_boundary_take.pruv)).
+  The checking wrapper charges the contract budget for the prefix comparison of its ensures (`len(result)` bytes) and
+  panics under `--no-verify` at a cut inside a char on both backends (SD-LANG-17,
+  [budget](tests/runtime/sdl17_truncate_budget.pruv), [`--no-verify`](tests/runtime/sdl17_truncate_nv_reject.pruv)).
 - R-6g8-3 **Static text locals.** An immutable `let x: str = "lit";` whose every read is a borrow (a `str`
   parameter of a catalog or user call, `len(x)`, `x[i]`, or the source of `subview` / `substr`) and whose name is
   bound once in the function is emitted by the Rust backend as `let x: &'static str = "lit";`, as hand Rust
@@ -3023,6 +3052,9 @@ borrowed value is live.
   is `&c` in Rust, and the name is a plain value again after its block. Tests:
   [value sources, runtime](tests/runtime/r6g9_21_ref_value.pruv), [field reborrow](tests/must_reject/sdl16_ref_local_reborrow_field.pruv),
   [moved source](tests/must_reject/sdl16_ref_local_moved.pruv), [temporary source](tests/must_reject/sdl16_ref_local_temp.pruv).
+  The LLVM shallow copy of a `ref S` local is sound because no write to the source (a field, a nested field, a
+  buffer push, an `inout` pass) is accepted while `d` is live (SD-LANG-17, [field write](tests/must_reject/sdl17_ref_local_field_write.pruv),
+  [buffer push](tests/must_reject/sdl17_ref_local_buf_push.pruv), [runtime](tests/runtime/sdl17_ref_local_buf.pruv)).
 ## 6h. Files (G10)
 
 `fs` is the file-system effect, independent of `io` (stdout) and `alloc`. Direct and transitive calls
@@ -4156,6 +4188,8 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   (`verify/invariant_preserved`). Code is unchanged (Rust `for c in s.chars() { out.push(c); }`, LLVM as R-6q-6).
   Tests: [accept](tests/spec/r6q_6b_push_width.pruv), [runtime](tests/runtime/sdl15_push_width.pruv),
   rejected: [other character](tests/spec/r6q_6b_other_char.pruv), [pushed twice](tests/must_reject/sdl15_chars_push_twice.pruv).
+  SD-LANG-17: the width also agrees with a width computed from `i64(c)` against 128 / 2048 / 65536
+  ([accept](tests/spec/r6q_6b_width_explicit.pruv), [wrong width](tests/spec/r6q_6b_width_wrong.pruv)).
 - R-6q-6a **Tuple field places (SD-LANG-7).** The place `P` of `P.chars()` (and of `P.iter()` / `P.iter_mut()`) may
   step through a tuple index like a named field (`p.0.chars()`, `w.q.1.chars()`); every R-6q-6 rule and fact holds, and
   for `chars()` a component that is not text is `type/for_iterable`; `iter_mut()` needs a mutable root (`inout p`, else

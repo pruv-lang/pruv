@@ -1,6 +1,6 @@
 // SD-LANG-15 (SD-LANG-14 audit): `Some(move q)` of a match binder of an owned local: LLVM takes the payload and zeroes
 // the field of the local (its drop frees nothing twice); the option's payload stays readable after the match.
-// A bare `Some(q)` of such a binder is still rejected (b18, RUST_PARITY 19.31)
+// A bare `Some(q)` of such a binder moves it too since SD-LANG-17 (runtime test sdl17_some_binder_bare)
 struct P { s: String, n: i64 }
 enum E { Has(p: P), Empty }
 fn mk(n: i64) -> E ! alloc {

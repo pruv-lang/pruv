@@ -22,15 +22,31 @@ use std::collections::{HashMap, HashSet};
 /// G-DB16-1: an arm of the user-enum match `x` moves one of its own binders (`move tape`; the checker only admits that
 /// for an array binder of a plain owned scrutinee that no arm names): the match consumes its scrutinee
 pub(crate) fn match_moves_binder(x: &Match) -> bool {
+    match_moves_binder_with(x, &|_| false)
+}
+
+/// match_moves_binder, where a bare `Some(b)` of a binder `b` whose type `owns` (a record holding buffers) also moves
+/// it (SD-LANG-17, b18: Rust moves the binder out of a by-value match, as for `Some(move b)`)
+pub(crate) fn match_moves_binder_with(x: &Match, owns: &dyn Fn(&str) -> bool) -> bool {
     x.arms.iter().any(|a| {
         let mut found = false;
         if a.enum_name.is_some() && !a.binders.is_empty() {
             crate::foreign_shim::walk_stmts(&a.body, &mut |node| {
-                if let crate::foreign_shim::Node::Expr(Expr::Move(m)) = node {
-                    // LB9 (R-6g8-4): `move b.f` of a struct binder too
-                    if a.binders.iter().any(|b| *b == m.name) {
-                        found = true;
+                match node {
+                    crate::foreign_shim::Node::Expr(Expr::Move(m)) => {
+                        // LB9 (R-6g8-4): `move b.f` of a struct binder too
+                        if a.binders.iter().any(|b| *b == m.name) {
+                            found = true;
+                        }
                     }
+                    crate::foreign_shim::Node::Expr(Expr::Ctor(c)) if c.name == "Some" => {
+                        if let Some(Expr::Var(v)) = c.arg.as_deref() {
+                            if a.binders.iter().any(|b| *b == v.name) && v.ty.as_deref().is_some_and(|t| owns(t)) {
+                                found = true;
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             });
         }
@@ -4377,6 +4393,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let saved_refs = self.refs.clone();
         let saved_inouts = self.inouts.clone();
         let saved_struct_refs = self.struct_refs.clone();
+        // SD-LANG-17 (A10): a reserve inside this block does not reach a resize after it
+        let saved_reserved = self.reserved.clone();
         let mut later: Vec<HashSet<String>> = vec![HashSet::new(); stmts.len() + 1];
         for i in (0..stmts.len()).rev() {
             let mut n = later[i + 1].clone();
@@ -4422,6 +4440,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         self.refs = saved_refs;
         self.inouts = saved_inouts;
         self.struct_refs = saved_struct_refs; // SD-LANG-16 (R-6g9-21): a `ref S` local ends with its block
+        self.reserved = saved_reserved;
         Ok(())
     }
 
@@ -4659,7 +4678,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         // that local's last use, so it is matched by value and payloads bind as owned values a return or copy moves.
         let mut consume = match &x.scrutinee {
             // G-DB16-1: an arm that moves an array binder consumes the scrutinee, also under cost metering
-            Expr::Var(v) => match_moves_binder(x) || (!self.cost && !self.view_wrappers && !self.value_view && self.dead_after(&v.name)),
+            Expr::Var(v) => match_moves_binder_with(x, &|t| self.is_ext(Some(t))) || (!self.cost && !self.view_wrappers && !self.value_view && self.dead_after(&v.name)),
             _ => false,
         };
         if consume {
@@ -5953,7 +5972,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
             }
         }
         // R-6e-23b (SD-LANG-15): str_into_string hands the owned str (a Rust String) over as is, hand `v`
-        if x.name == "str_into_string" && !self.cost {
+        // SD-LANG-17 (19.31): only in verified code, which proved `len(v) <= 2^40`; `--no-verify`, `--foreign-checks
+        // all` and a trusted function keep the wrapper, which checks the requires as LLVM does
+        if x.name == "str_into_string" && !self.cost && self.unchecked_collections() {
             if let Some(a) = x.args.first() {
                 return self.e(a);
             }
@@ -6750,7 +6771,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         // SD-LANG-16 (R-6g4-6a, gap 61): a fixed `[T; N]` source copies like the `[T]` buffer of T
                         let src_ty = src_ty.clone().map(|t| {
                             let g = crate::gtype::GType::from_key(&t);
-                            g.fixed_parts().and_then(|(el, _)| crate::gtype::GType::array_of(el)).map_or(t, |b| b.to_key())
+                            g.fixed_shape().and_then(|(el, _)| crate::gtype::GType::array_of(el)).map_or(t, |b| b.to_key())
                         });
                         if dest.ty.as_deref() == src_ty.as_deref() || src_ty.as_deref() == Some("str") {   // LB6 SB
                             return Ok(format!("{head}{place}.extend_from_slice({tail}) }}"));

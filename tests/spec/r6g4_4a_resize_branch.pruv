@@ -1,0 +1,17 @@
+// spec: R-6g4-4a accept
+// SD-LANG-17 (A10): a reserve on one branch does not reach the resize after the branch, which keeps its reserve_exact
+fn asm(n: i64, c: bool) -> [i64] ! alloc
+  requires 0 <= n && n <= 1000
+  ensures len(result) == 28
+{
+  let mut p: [i64] = alloc(0, 0);
+  if c { arr_reserve(inout p, 28 + n); }
+  p = resize(p, 28, 7);
+  return p;
+}
+
+pub fn checksum() -> i64 ! alloc {
+  let a: [i64] = asm(3, true);
+  let b: [i64] = asm(3, false);
+  return len(a) * 100 + len(b);
+}

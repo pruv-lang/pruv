@@ -1,0 +1,15 @@
+// spec: R-6g4-6a accept
+// SD-LANG-17: a [u16; 2] source appends to a [u16] buffer; a const-generic [u8; N] parameter is a source (A8)
+fn units(w: [u16; 2]) -> [u16] ! alloc
+  ensures len(result) == 2
+{
+  let mut v: [u16] = alloc(0, 0);
+  arr_append(inout v, w, 0, 2);
+  return v;
+}
+fn put<const N: i64>(inout v: [u8], a: [u8; N]) -> () ! alloc
+  requires len(v) + len(a) <= 1000
+  ensures len(v) == old(len(v)) + len(a)
+{
+  arr_append(inout v, a, 0, len(a));
+}

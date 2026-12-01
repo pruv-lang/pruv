@@ -1,0 +1,14 @@
+// SD-LANG-17 (R-6g9-21, A5): a ref local of a record with a buffer field reads it in place; the source changes only
+// after the last use of the ref local, and the buffer is freed once (alloc balance)
+struct D { p: [u8], n: i64 }
+pub fn run(k: i64) -> i64 ! alloc
+  requires 0 <= k && k <= 100
+{
+  let p0: [u8] = alloc(3, 1);
+  let mut d: D = D { p: move p0, n: k };
+  let a: ref D = d;
+  let t: i64 = len(a.p) * 1000 + a.n;
+  d.n = 7;
+  arr_push(inout d.p, 4);
+  return t * 10 + len(d.p) + d.n;
+}

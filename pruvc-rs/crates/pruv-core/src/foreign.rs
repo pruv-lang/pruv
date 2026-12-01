@@ -1449,7 +1449,7 @@ impl<'a> Ownership<'a> {
                     if matches!(c.name.as_str(), "map_take" | "vec_pop_front") && !self.funcs.contains_key(&c.name));
                 let consuming = match &m.scrutinee {
                     Expr::Var(sv) if st.contains(&sv.name) && !self.bor.contains(&sv.name)
-                        && crate::codegen::match_moves_binder(m) => Some(sv.name.clone()),
+                        && crate::codegen::match_moves_binder_with(m, &|t| self.aggregates.contains(t)) => Some(sv.name.clone()),
                     _ => None,
                 };
                 for a in &m.arms {
@@ -2047,9 +2047,12 @@ impl<'a> Ownership<'a> {
                 Ok(())
             }
             // SD-LANG-11: `Some(p)` of a read parameter (or a field of one) cannot move the borrowed record
+            // SD-LANG-17 (b18): a bare binder of a consuming arm that this function owns (tracked live, as for
+            // `move q`) is moved like `Some(move q)` (Rust moves it out of the by-value `match`)
             Expr::Ctor(x) if x.name == "Some" && x.ty.as_ref().is_some_and(|t| self.aggregates.contains(t))
                 && x.arg.as_deref().and_then(|a| match a { Expr::Var(v) => Some(v), e => field_root(e).map(|(v, _)| v) })
-                    .is_some_and(|v| self.bor.contains(&v.name) || self.arm_bor.contains(&v.name))
+                    .is_some_and(|v| self.bor.contains(&v.name) || self.arm_bor.contains(&v.name)
+                        && !(matches!(x.arg.as_deref(), Some(Expr::Var(_))) && st.contains(&v.name)))
                 || x.name == "Some" && x.ty.as_ref().is_some_and(|t| self.aggregates.contains(t))
                     && x.arg.as_deref().is_some_and(|a| self.borrowed_field(a, st)) =>
             {
@@ -2068,7 +2071,8 @@ impl<'a> Ownership<'a> {
                             Some(Expr::Var(v)) => Some(v),
                             Some(e) => field_root(e).map(|(v, _)| v),
                             None => None,
-                        }.is_some_and(|v| self.bor.contains(&v.name) || self.arm_bor.contains(&v.name))) =>
+                        }.is_some_and(|v| self.bor.contains(&v.name) || self.arm_bor.contains(&v.name)
+                            && !(matches!(x.arg.as_deref(), Some(Expr::Var(_))) && st.contains(&v.name)))) =>
 
             {
                 self.consume_payload(x.arg.as_deref().unwrap(), st)

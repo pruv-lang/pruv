@@ -9432,7 +9432,8 @@ impl Checker {
             let src = byte_src(self, &mut e.args[1])?;
             // SD-LANG-16 (R-6g4-6a, gap 61): a fixed `[T; N]` is a source like the `[T]` buffer of its element
             let shown = src.clone();
-            let src = src.fixed_parts().and_then(|(el, _)| GType::array_of(el)).unwrap_or(src);
+            // SD-LANG-17 (A8): a const-generic `[T; N]` parameter too
+            let src = src.fixed_shape().and_then(|(el, _)| GType::array_of(el)).unwrap_or(src);
             if src != dty && !(dty == GType::array() && src == GType::array_u8()) {
                 return Err(terr(e.args[1].line(), e.args[1].col(), "type_mismatch",
                     format!("arr_append cannot append {} to {}", tn(&shown), tn(&dty)), ""));

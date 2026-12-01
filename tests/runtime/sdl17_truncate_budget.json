@@ -1,0 +1,1 @@
+{"backends": ["rust"], "contract_budget": 12, "flags_matrix": [["--foreign-checks", "all"]], "exit": 101, "stdout_lines": ["1"], "stderr_contains": "budget"}

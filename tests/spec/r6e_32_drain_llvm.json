@@ -1,1 +1,1 @@
-{"backend": "llvm", "stage": "codegen", "code": "unsupported_type", "out_contains": ["vec_drain needs the Rust backend"], "line": 5}
+{"backend": "llvm", "gen_contains": ["@llvm.memmove.p0.p0.i64"]}

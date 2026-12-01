@@ -1994,6 +1994,11 @@ must_reject|tests/must_reject/sdl16_ref_scalar.pruv	1 case: obl=0 1	default=9def
 must_reject|tests/must_reject/sdl16_ref_struct_field_type.pruv	1 case: obl=0 1	default=600192a79cec
 must_reject|tests/must_reject/sdl16_ref_struct_return_type.pruv	1 case: obl=0 1	default=2d2f1d2d04fa
 must_reject|tests/must_reject/sdl16_truncate_no_move.pruv	1 case: obl=0 1	default=bf2fe2094c06
+must_reject|tests/must_reject/sdl17_ref_local_buf_push.pruv	1 case: obl=0 1	default=f59cf8e068d3
+must_reject|tests/must_reject/sdl17_ref_local_field_write.pruv	1 case: obl=0 1	default=b7385ea87c9a
+must_reject|tests/must_reject/sdl17_some_binder_borrowed.pruv	1 case: obl=0 1	default=859beecfb7fa
+must_reject|tests/must_reject/sdl17_some_binder_scrut_live.pruv	1 case: obl=0 1	default=2e3922110079
+must_reject|tests/must_reject/sdl17_some_binder_used.pruv	1 case: obl=0 1	default=384b1316ae85
 must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=5 1	default=8794618ea5f4
 must_reject|tests/must_reject/sdl4_loop_labeled_exit.pruv	1 case: obl=0 1	default=6c6728e52c02
 must_reject|tests/must_reject/sdl5_loop_entry.pruv	1 case: obl=5 1	default=9b71f2b240f6
@@ -2764,6 +2769,14 @@ runtime|tests/runtime/sdl15_push_width.pruv	1 case: obl=13 1	default=ce086fb3902
 runtime|tests/runtime/sdl15_some_binder_move.pruv	1 case: obl=9 1	default=78825fbe9fb2
 runtime|tests/runtime/sdl15_str_field_move.pruv	1 case: obl=3 1	default=323f8f029bab
 runtime|tests/runtime/sdl15_str_into_string.pruv	1 case: obl=9 1	default=4a7677e7ba39
+runtime|tests/runtime/sdl17_append_sources.pruv	1 case: obl=21 1	default=18cba29ae2c0
+runtime|tests/runtime/sdl17_drain_ring.pruv	1 case: obl=52 1	default=1a04006699bd
+runtime|tests/runtime/sdl17_opt_drop.pruv	1 case: obl=8 1	default=6f0f3a35f510
+runtime|tests/runtime/sdl17_ref_local_buf.pruv	1 case: obl=9 1	default=cbbdd616f76e
+runtime|tests/runtime/sdl17_some_binder_bare.pruv	1 case: obl=9 1	default=b3bb20fe9e75
+runtime|tests/runtime/sdl17_str_into_string_nv.pruv	1 case: obl=9 1	default=10c3f0b9fd7c
+runtime|tests/runtime/sdl17_truncate_budget.pruv	1 case: obl=3 1	default=e065c726f299
+runtime|tests/runtime/sdl17_truncate_nv_reject.pruv	1 case: obl=3 1	default=2ebbe2ce9173
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	default=1a4fdef67b04
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	default=fba9b2f544eb
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=30 1	default=37f837918c58

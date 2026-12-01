@@ -1,0 +1,6 @@
+// SD-LANG-17 (b18): a binder of a match on a read parameter borrows; a bare `Some(q)` cannot take it
+struct P { s: String, n: i64 }
+enum E { Has(p: P), Empty }
+fn f(e: E) -> Option<P> ! alloc {
+  match e { E::Has(q) => { return Some::<P>(q); } E::Empty => { return None::<P>; } }
+}

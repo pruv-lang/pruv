@@ -3044,8 +3044,13 @@ impl<'a> FnGen<'a> {
         self.drop_agg_slot(&ty, &p)
     }
 
+    /// SD-LANG-17 (19.31): `Option<P>` over an extended record P (R-6e-31g), an owner released by its scope
+    fn ext_option(&self, t: &str) -> bool {
+        t.starts_with("option<") && is_gopt(t) && self.is_ext(g_arg(t))
+    }
+
     fn drop_agg_slot(&mut self, ty: &str, p: &str) -> R<()> {
-        if owns_positive(ty) {
+        if owns_positive(ty) || self.ext_option(ty) {
             let active = self.op(format!("load i1, ptr {p}"))?;
             let release = self.label("release");
             let done = self.label("released");
@@ -3735,7 +3740,10 @@ impl<'a> FnGen<'a> {
             // becomes zero, so its drop frees nothing); any other named extended value is cloned (G9 A3)
             None if !c && e.name == "Some" && matches!(a.as_ref(), Expr::Var(_)) && self.is_ext(g_arg(&ty)) => {
                 let Expr::Var(v) = a.as_ref() else { unreachable!() };
-                if matches!(self.lookup(&v.name)?, Bind::Slot(_)) {
+                // SD-LANG-17 (b18): a binder of a match on a dead owned local is moved out (its field of the owner is
+                // zeroed), as for `Some(move q)`; Rust moves it out of the by-value match
+                let dead_binder = matches!(self.lookup(&v.name)?, Bind::Ssa(b) if b.k == Kind::Agg && b.mv.as_ref().is_some_and(|m| m.3));
+                if dead_binder || matches!(self.lookup(&v.name)?, Bind::Slot(_)) {
                     let moved = Expr::Move(Move { line: v.line, col: v.col, name: v.name.clone(),
                         fields: Vec::new(), ty: v.ty.clone() });
                     self.ev(&moved, true)?
@@ -4456,7 +4464,18 @@ impl<'a> FnGen<'a> {
         };
         // SD-LANG-16 (R-6g4-6a, gap 61): a fixed `[T; N]` source is read in place from its storage
         let value = if let Some((key, n, wide)) = fixed_src {
-            let ptr = self.fixed_ptr(&c.args[1])?;
+            // SD-LANG-17 (A9): a field of a record in a slot is read at its own address, not spilled whole
+            let slot_field = match crate::check::field_place(&c.args[1]) {
+                (Expr::Var(r), path) if !path.is_empty() => match self.lookup(&r.name)? {
+                    Bind::Slot(sl) => Some(self.field_ptr_ty(&sl, &path)?.0),
+                    Bind::Ssa(_) => None,
+                },
+                _ => None,
+            };
+            let ptr = match slot_field {
+                Some(p) => p,
+                None => self.fixed_ptr(&c.args[1])?,
+            };
             let mut v = src.clone();
             v.a = ptr;
             v.b = n.to_string();
@@ -5121,7 +5140,9 @@ impl<'a> FnGen<'a> {
                 let sl = self.new_slot(&x.name, &x.ty)?;
                 self.store(&sl, &v)?;
                 // an owner released when the scope ends (G9 A3: also an extended local)
-                let owner = sl.k == Kind::Arr || sl.k == Kind::Coll || (sl.k == Kind::Agg && self.is_ext_opt(&sl.ty));
+                let owner = sl.k == Kind::Arr || sl.k == Kind::Coll || (sl.k == Kind::Agg && self.is_ext_opt(&sl.ty))
+                    // SD-LANG-17 (19.31): an `Option<P>` local frees its payload's buffers at scope end
+                    || sl.k == Kind::Agg && sl.ty.as_deref().is_some_and(|t| self.ext_option(t));
                 let sc = self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?;
                 sc.names.insert(x.name.clone(), Bind::Slot(sl.clone()));
                 if owner {
@@ -5166,8 +5187,8 @@ impl<'a> FnGen<'a> {
                 } else if sl.k == Kind::Coll {
                     // G6 A3: drop the old value (null when moved out) after the right side
                     self.drop_slot(&sl)?;
-                } else if sl.k == Kind::Agg && self.is_ext_opt(&sl.ty) {
-                    // G9 A3
+                } else if sl.k == Kind::Agg && (self.is_ext_opt(&sl.ty) || sl.ty.as_deref().is_some_and(|t| self.ext_option(t))) {
+                    // G9 A3; SD-LANG-17 (19.31): the old payload of an `Option<P>` local too
                     self.drop_agg_slot(need_ty(&sl.ty)?, &sl.a)?;
                 }
                 self.store(&sl, &v)?;
@@ -5556,7 +5577,7 @@ impl<'a> FnGen<'a> {
         // P3: payload binders of a match on an owned extended local that no arm names again may move out on a return
         let mut own: Option<Slot> = None;
         // G-DB16-1: a binder move also needs the owner under cost metering
-        if let (Expr::Var(scv), true) = (&st.scrutinee, !self.cost || crate::codegen::match_moves_binder(st)) {
+        if let (Expr::Var(scv), true) = (&st.scrutinee, !self.cost || crate::codegen::match_moves_binder_with(st, &|t| self.is_ext(t))) {
             let bd = self.lookup(&scv.name)?;
             let mut named = HashSet::new();
             for a in &st.arms {
@@ -6266,7 +6287,8 @@ impl<'a> FnGen<'a> {
                     // LG9 (G-LG8-5): an extended record owns every buffer field; the whole slot becomes zero (its drop
                     // then frees nothing) and the moved value is no longer backed by the emptied slot
                     let lt = lty(need_ty(&sl.ty)?);
-                    if self.is_ext_opt(&sl.ty) {
+                    // SD-LANG-17 (19.31): an `Option<P>` local is an owner too (zero: None, its drop frees nothing)
+                    if self.is_ext_opt(&sl.ty) || sl.ty.as_deref().is_some_and(|t| self.ext_option(t)) {
                         self.ins(format!("store {} zeroinitializer, ptr {}", lt, sl.a))?;
                     }
                     v.p = None;
@@ -7779,6 +7801,86 @@ impl<'a> FnGen<'a> {
                 let ptr = self.inout_place_ptr(&place.expr)?;
                 self.m.vec_elems.insert((elem.to_string(), deque));
                 self.ins(format!("call void @pruv_{tag}clear__{elem}(ptr {ptr})"))?;
+                Ok(V::unit())
+            }
+            "vec_drain" => {
+                // SD-LANG-17 (R-6e-32, gap 32b): `v.drain(a..b);` in place. The removed range is dropped once
+                // (owned elements), then a Vec moves its tail down with one memmove; a VecDeque moves its shorter
+                // side like Rust's `VecDeque::drain` (the front side moves up and the head advances, so the qwen
+                // prefix drain `..k` costs k drops and no moves).
+                let Expr::InoutArg(place) = arg(&e.args, 0)? else { return Err(IDX_ERR.to_string()) };
+                let a = self.ev(arg(&e.args, 1)?, false)?.a;
+                let b = self.ev(arg(&e.args, 2)?, false)?.a;
+                let ptr = self.inout_place_ptr(&place.expr)?;
+                let value = self.op(format!("load {header}, ptr {ptr}"))?;
+                let vec = NativeVec::unpack(self, &value, deque)?;
+                if self.m.vec_get_checked {
+                    // the Rust guard of unchecked code: `0 <= a && a <= b && b <= len(v)`
+                    let lo = self.op(format!("icmp sle i64 0, {a}"))?;
+                    let mid = self.op(format!("icmp sle i64 {a}, {b}"))?;
+                    let hi = self.op(format!("icmp sle i64 {b}, {}", vec.len))?;
+                    let ok = self.op(format!("and i1 {lo}, {mid}"))?;
+                    let ok = self.op(format!("and i1 {ok}, {hi}"))?;
+                    let msg_fn = self.m.string("vec_drain");
+                    let msg_ex = self.m.string("0 <= a && a <= b && b <= len(v)");
+                    self.guard(&ok, Fail::RequiresFreed(msg_fn, msg_ex), false)?;
+                }
+                let lt = if elem == "bool" { "i8".to_string() } else { lty(elem) };
+                let gone = self.op(format!("sub i64 {b}, {a}"))?;
+                if self.is_ext(elem) {
+                    g9_range_each(self, &a, &b, &mut |g, i| {
+                        let p = vec.slot(g, &lt, i)?;
+                        g.ins(format!("call void @pruv_drop__{elem}(ptr {p})"))
+                    })?;
+                }
+                let tail = self.op(format!("sub i64 {}, {b}", vec.len))?;
+                if !deque {
+                    let (size, _) = g9_node_layout(self, &lt)?;
+                    let dst = self.op(format!("getelementptr inbounds {lt}, ptr {}, i64 {a}", vec.data))?;
+                    let src = self.op(format!("getelementptr inbounds {lt}, ptr {}, i64 {b}", vec.data))?;
+                    let bytes = self.op(format!("mul i64 {tail}, {size}"))?;
+                    self.ins(format!("call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"))?;
+                } else {
+                    let front = self.op(format!("icmp ule i64 {a}, {tail}"))?;
+                    let up = self.label("dfront");
+                    let down = self.label("dback");
+                    let done = self.label("ddone");
+                    self.condbr(&front, &up, &down)?;
+                    self.place(&up);
+                    // slots a-1 .. 0 move up by `gone` (highest first), then the head advances by `gone`
+                    let last = self.op(format!("sub i64 {a}, 1"))?;
+                    g9_range_each(self, "0", &a, &mut |g, k| {
+                        let i = g.op(format!("sub i64 {last}, {k}"))?;
+                        let to = g.op(format!("add i64 {i}, {gone}"))?;
+                        let sp = vec.slot(g, &lt, &i)?;
+                        let dp = vec.slot(g, &lt, &to)?;
+                        let x = g.op(format!("load {lt}, ptr {sp}"))?;
+                        g.ins(format!("store {lt} {x}, ptr {dp}"))
+                    })?;
+                    // an empty deque may have capacity 0 (then gone is 0 too)
+                    let head = vec.head.clone().ok_or_else(|| IDX_ERR.to_string())?;
+                    let none = self.op(format!("icmp eq i64 {}, 0", vec.cap))?;
+                    let cap = self.op(format!("select i1 {none}, i64 1, i64 {}", vec.cap))?;
+                    let sum = self.op(format!("add i64 {head}, {gone}"))?;
+                    let moved = self.op(format!("urem i64 {sum}, {cap}"))?;
+                    let hp = g9_gep(self, header, &ptr, 3)?;
+                    self.ins(format!("store i64 {moved}, ptr {hp}"))?;
+                    self.br(&done)?;
+                    self.place(&down);
+                    // slots b .. len move down by `gone` (lowest first)
+                    g9_range_each(self, &b, &vec.len, &mut |g, i| {
+                        let to = g.op(format!("sub i64 {i}, {gone}"))?;
+                        let sp = vec.slot(g, &lt, i)?;
+                        let dp = vec.slot(g, &lt, &to)?;
+                        let x = g.op(format!("load {lt}, ptr {sp}"))?;
+                        g.ins(format!("store {lt} {x}, ptr {dp}"))
+                    })?;
+                    self.br(&done)?;
+                    self.place(&done);
+                }
+                let left = self.op(format!("sub i64 {}, {gone}", vec.len))?;
+                let lp = g9_gep(self, header, &ptr, 1)?;
+                self.ins(format!("store i64 {left}, ptr {lp}"))?;
                 Ok(V::unit())
             }
             "vec_get" => {
@@ -10131,6 +10233,16 @@ fn g9_vec_each(
     len: &str,
     visit: &mut impl FnMut(&mut FnGen, &str) -> R<()>,
 ) -> R<()> {
+    g9_range_each(g, "0", len, visit)
+}
+
+/// Visit the indexes `from..to` (unsigned, `from <= to`) in increasing order.
+fn g9_range_each(
+    g: &mut FnGen,
+    from: &str,
+    len: &str,
+    visit: &mut impl FnMut(&mut FnGen, &str) -> R<()>,
+) -> R<()> {
     let start = g.cur.clone();
     let head = g.label("vloop");
     let body = g.label("vbody");
@@ -10139,7 +10251,7 @@ fn g9_vec_each(
     g.br(&head)?;
     g.place(&head);
     let next = g.tmp();
-    let i = g.op(format!("phi i64 [ 0, %{start} ], [ {next}, %{latch} ]"))?;
+    let i = g.op(format!("phi i64 [ {from}, %{start} ], [ {next}, %{latch} ]"))?;
     let more = g.op(format!("icmp ult i64 {i}, {len}"))?;
     g.condbr(&more, &body, &done)?;
     g.place(&body);
@@ -10806,6 +10918,8 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         "vec_reserve" if g6_scalar(elem) => Some(elem),
         "vec_clear" if native_deque(ty) || elem == VIEW_ELEM || g6_scalar(elem) => Some(elem),
         "vec_pop_front" if native_deque(ty) => Some(elem),
+        // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
+        "vec_drain" if elem != VIEW_ELEM && ty != "string" => Some(elem),
         "vec_reserve" | "vec_pop" | "vec_join" if elem == VIEW_ELEM => Some(elem),
         _ => None,
     }
@@ -11053,8 +11167,9 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                             rust_only.push((c.line, c.col, "vec_clear"));
                         }
                         "vec_extend_from_slice" => rust_only.push((c.line, c.col, "vec_extend_from_slice")),
-                        // SD-LANG-13: native paths for vec_drain are llvm_pending
-                        "vec_drain" => rust_only.push((c.line, c.col, "vec_drain")),
+                        // SD-LANG-17 (gap 32b): native vectors and deques drain on LLVM; other element kinds stay
+                        // rust_only
+                        "vec_drain" if native_vec_call_elem(c).is_none() => rust_only.push((c.line, c.col, "vec_drain")),
                         "map_get_mut" => bad.push((c.line, c.col)),
                         "vec_reserve"
                             if !c.inst.as_ref().and_then(|i| i.args.first()).is_some_and(|a| {

@@ -723,6 +723,10 @@ impl ForeignGen {
                 );
                 body.extend(self.snap(STRING, "s"));
                 body.push("if m >= 0 { s.truncate(m as usize); }".to_string());
+                if self.ens {
+                    // SD-LANG-17 (A7): the prefix comparison reads len(result) bytes
+                    body.push("pruv_g6_charge(&mut pruv_budget, s.len());".to_string());
+                }
                 body.extend(self.ens_line("(s.len() as i64) == m", "len(result) == m"));
                 body.extend(self.ens_line("s.as_bytes() == &pruv_snap.as_bytes()[..s.len()]", "bytes of result are a prefix of s"));
                 body.push("s".to_string());
@@ -775,9 +779,16 @@ impl ForeignGen {
                 body.push("pruv_r".to_string());
                 Ok(self.fn_text(name, &format!("s: &{}, i: i64", STRING), Some("i64"), &body))
             }
-            "string_into_str" | "str_into_string" => {
-                // L-gaps 3 / R-6e-23b: both String and str are a Rust String, so the handover is the value itself
+            "string_into_str" => {
+                // L-gaps 3: both String and str are a Rust String, so the handover is the value itself
                 Ok(self.fn_text(name, &format!("s: {}", STRING), Some(STRING), &["s".to_string()]))
+            }
+            "str_into_string" => {
+                // R-6e-23b: the handover is the value itself; SD-LANG-17 (19.31): checked code checks the requires
+                // `len(v) <= 2^40` as LLVM does
+                let mut body = self.req_line("(s.len() as u64) <= (1u64 << 40)", "len(v) <= 2^40");
+                body.push("s".to_string());
+                Ok(self.fn_text(name, &format!("s: {}", STRING), Some(STRING), &body))
             }
             "string_to_str" => {
                 let mut body: Vec<String> = Vec::new();
