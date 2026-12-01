@@ -3,6 +3,7 @@ pub struct Held { turns: Vec<crate::item::Turn>, bytes: i64, plan_seen: bool, pl
 
 pub pred fn ok(h: Held) -> bool {
   return len(h.turns) <= 200 && 0 <= h.bytes && h.bytes <= 2097152 &&
+    (forall i in 0..len(h.turns): 0 <= h.turns[i].tools && h.turns[i].tools <= 1000000000000000) &&
     len(h.pl) == 64 && len(h.pb) == 18024 &&
     -1 <= h.pl[0] && h.pl[0] <= 30 && 0 <= h.pl[1] && h.pl[1] <= 100000000 &&
     0 <= h.pl[62] && h.pl[62] <= 18000 && (h.pl[63] == 0 || h.pl[63] == 1);
@@ -85,6 +86,7 @@ fn padded_reply(text: str) -> String ! alloc
 // scalar and records the clip, including when the fold kept exactly 32768 bytes.
 fn feed(inout collector: crate::turns::Collector, turn: crate::item::Turn) -> bool ! alloc
   requires crate::turns::ok(collector) && collector.begun < 200
+  requires turn.tools <= 1000000000000000
   ensures crate::turns::ok(collector) && collector.begun <= old(collector).begun + 1
 {
   if len(turn.prompt) > 2097152 || len(turn.reply) > 32768 || turn.tools < 0 { return false; }
