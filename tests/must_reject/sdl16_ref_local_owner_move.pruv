@@ -1,0 +1,9 @@
+// SD-LANG-16 (R-6g9-21): c is still borrowed by a live view
+struct Val { s: i64, e: i64 }
+struct Cap { a: Val, ok: bool }
+struct D { p: [u8], n: i64 }
+fn mkv() -> Val { return Val { s: 1, e: 2 }; }
+fn keep(d: D) -> i64 { return d.n; }
+fn bump(inout c: Cap) -> i64 { c.ok = true; return 0; }
+struct E { d: D, k: i64 }
+fn f(take c: E) -> i64 ! alloc { let a: ref D = c.d; let e: E = move c; return a.n + e.k; }

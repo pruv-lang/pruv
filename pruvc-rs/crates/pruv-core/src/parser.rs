@@ -2714,7 +2714,7 @@ impl Parser<'_> {
             while !self.at(")",0) {
                 let mode_pos = self.closure_mode()?;
                 let ty = self.type_()?;
-                params.push(Param { name: format!("p{}",params.len()), ty, mode_pos, take:false, refine:None });
+                params.push(Param { by_ref: false, name: format!("p{}",params.len()), ty, mode_pos, take:false, refine:None });
                 if !self.at(",",0) { break; }
                 self.bump();
             }
@@ -2730,6 +2730,16 @@ impl Parser<'_> {
             let (base, refinement) = self.type_g(allow)?;
             if !(base.is_array() || base == GType::str() || base.name.starts_with("crate::")) {
                 return Err(self.err("`ref` takes an array or str type", "write ref [T] or ref str", Some(&rt)));
+            }
+            return Ok((GType::new("@ref", vec![base]), refinement));
+        }
+        // SD-LANG-16 (R-6g9-21): `ref S` of a user struct (a read parameter or an immutable local); `prepare`
+        // keeps it only where a struct borrow is allowed
+        if self.at_ident(crate::lexer::REF_IDENT, 0) && self.peek(1).kind == Kind::Id {
+            let rt = self.next();
+            let (base, refinement) = self.type_g(allow)?;
+            if !base.args.is_empty() || base.owner.is_some() || crate::typeinfo::is_builtin_type_name(&base.name) || base.name.starts_with('@') {
+                return Err(self.err("`ref` takes an array, str or struct type", "write ref [T], ref str or ref S", Some(&rt)));
             }
             return Ok((GType::new("@ref", vec![base]), refinement));
         }
@@ -2955,7 +2965,7 @@ impl Parser<'_> {
                 }
                 let recv = if !moded { Receiver::Read } else if t0.val == "inout" { Receiver::Inout } else { Receiver::Take };
                 self.last_recv = recv;
-                params.push(Param { name: "self".to_string(), ty: owner, refine: None, take: recv == Receiver::Take,
+                params.push(Param { by_ref: false, name: "self".to_string(), ty: owner, refine: None, take: recv == Receiver::Take,
                     mode_pos: if recv == Receiver::Inout { Some((t0.line, t0.col)) } else { None } });
                 if !self.at(")", 0) {
                     self.expect(",")?;
@@ -3002,7 +3012,7 @@ impl Parser<'_> {
             self.expect(":")?;
             self.fixed_ok = true; // P7-1 B: a fixed-length array parameter is passed by value
             let (ty, refine) = self.type_r(true)?;
-            params.push(Param { name: pn, ty, refine, take, mode_pos: mode_tok.map(|t| (t.line, t.col)) });
+            params.push(Param { by_ref: false, name: pn, ty, refine, take, mode_pos: mode_tok.map(|t| (t.line, t.col)) });
             if !self.at(")", 0) {
                 self.expect(",")?;
             }
@@ -4684,7 +4694,7 @@ impl Parser<'_> {
                     self.closure_param_type = true;
                     let ty = self.type_()?;
                     self.closure_param_type = false;
-                    params.push(Param { name, mode_pos, ty, take: false, refine: None });
+                    params.push(Param { by_ref: false, name, mode_pos, ty, take: false, refine: None });
                     if !self.at(",",0) {break}
                     self.bump();
                 }

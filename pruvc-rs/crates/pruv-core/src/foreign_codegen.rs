@@ -715,6 +715,19 @@ impl ForeignGen {
                 body.push("s".to_string());
                 Ok(self.fn_text(name, &format!("mut s: {}, n: i64", STRING), Some(STRING), &body))
             }
+            "string_truncate" => {
+                // SD-LANG-16 (R-6g8-2d): `s.truncate(m)` as hand Rust writes it
+                let mut body = self.req_line(
+                    "m >= 0 && (m as u64) <= (s.len() as u64) && s.is_char_boundary(m as usize)",
+                    "0 <= m && m <= len(s) && is_char_boundary(s, m)",
+                );
+                body.extend(self.snap(STRING, "s"));
+                body.push("if m >= 0 { s.truncate(m as usize); }".to_string());
+                body.extend(self.ens_line("(s.len() as i64) == m", "len(result) == m"));
+                body.extend(self.ens_line("s.as_bytes() == &pruv_snap.as_bytes()[..s.len()]", "bytes of result are a prefix of s"));
+                body.push("s".to_string());
+                Ok(self.fn_text(name, &format!("mut s: {}, m: i64", STRING), Some(STRING), &body))
+            }
             "string_prepend_char" => {
                 // `s.insert(0, c)` as hand Rust writes it
                 let mut body = self.req_line(

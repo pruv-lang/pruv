@@ -1,0 +1,6 @@
+// spec: R-6g4-6a reject
+fn build(sb: [u8; 4]) -> [u8] ! alloc {
+  let mut tx: [u8] = alloc(0, 0);
+  arr_append(inout tx, sb, 1, 4);
+  return tx;
+}

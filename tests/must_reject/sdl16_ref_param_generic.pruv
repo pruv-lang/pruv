@@ -1,0 +1,10 @@
+// SD-LANG-16 (R-6g9-21): a ref struct parameter is a read parameter of a non-generic function
+struct Val { s: i64, e: i64 }
+struct Cap { a: Val, ok: bool }
+struct D { p: [u8], n: i64 }
+fn mkv() -> Val { return Val { s: 1, e: 2 }; }
+fn keep(d: D) -> i64 { return d.n; }
+fn bump(inout c: Cap) -> i64 { c.ok = true; return 0; }
+//  c.ok = true; }
+
+fn f<T>(c: ref Cap, t: T) -> i64 { return 0; }

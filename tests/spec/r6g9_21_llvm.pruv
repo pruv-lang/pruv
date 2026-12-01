@@ -1,0 +1,15 @@
+// spec: R-6g9-21 accept
+// the ref local reads the element in place and is never released by its scope
+struct D { prompt: [u8], reply: [u8] }
+fn total(v: Vec<D>) -> i64
+  requires len(v) <= 10
+{
+  let mut i: i64 = 0;
+  let mut t: i64 = 0;
+  while i < len(v) invariant 0 <= i && i <= len(v) && 0 <= t && t <= 200 * i decreases len(v) - i {
+    let d: ref D = vec_get::<D>(v, i);
+    if len(d.prompt) <= 100 && len(d.reply) <= 100 { t = t + len(d.prompt) + len(d.reply); }
+    i = i + 1;
+  }
+  return t;
+}

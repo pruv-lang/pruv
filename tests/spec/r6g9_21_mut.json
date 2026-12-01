@@ -1,0 +1,1 @@
+{"stage": "type", "code": "borrow_signature", "out_contains": ["a ref struct local is an immutable local of a non-generic function"]}

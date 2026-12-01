@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "alloc_balance": true, "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["20005000", "10005005", "26005008"], "gen_contains": ["fn on_reply__pruv_body(c: &Cap) -> i64 {", "let a: &Val = &c.a;", "(&w)"]}

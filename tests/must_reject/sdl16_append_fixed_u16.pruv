@@ -1,0 +1,5 @@
+fn build(w: [u16; 2]) -> [u8] ! alloc {
+  let mut tx: [u8] = alloc(0, 0);
+  arr_append(inout tx, w, 0, 2);
+  return tx;
+}

@@ -1609,6 +1609,11 @@ struct Gen<'a> {
     boxed: HashSet<String>,
     /// G9 A2: names bound to a Rust reference (extended parameters, match payload views, buffer payload views)
     refs: HashSet<String>,
+    /// SD-LANG-16 (R-6g9-21): plain (Copy) struct names bound to `&S` (read `ref S` parameters and locals): a value
+    /// use reads `(*name)`, a field read stays `name.f`
+    struct_refs: HashSet<String>,
+    /// SD-LANG-16 (R-6g4-4a, gap 60): array places an earlier `arr_reserve` of this function reserved
+    reserved: HashSet<String>,
     /// LB9 SL (R-6g8-3): `str` literal locals emitted as `&'static str`
     static_strs: HashSet<String>,
     /// LB9 (R-6g8-4): struct binders of a consuming match in the current arm (`move b.f` is the partial move `b.f`)
@@ -1811,6 +1816,8 @@ impl<'a> Gen<'a> {
             ext: prog.g9.as_ref().map(|m| m.extended.iter().cloned().collect()).unwrap_or_default(),
             boxed: prog.g9.as_ref().map(|m| m.boxed.iter().cloned().collect()).unwrap_or_default(),
             refs: HashSet::new(),
+            struct_refs: HashSet::new(),
+            reserved: HashSet::new(),
             static_strs: HashSet::new(),
             owned_binders: HashSet::new(),
             map_views: HashSet::new(),
@@ -1983,6 +1990,11 @@ impl<'a> Gen<'a> {
     /// an extended declaration name (not an Option over one)
     fn is_ext_decl(&self, t: Option<&str>) -> bool {
         !self.ext.is_empty() && t.map_or(false, |t| !is_g3_key(t) && self.ext.contains(t))
+    }
+
+    /// SD-LANG-16 (R-6g9-21): a plain (Copy) user struct, the type a `ref S` local or parameter binds as `&S`
+    fn plain_record(&self, t: &str) -> bool {
+        !self.is_ext(Some(t)) && self.table.is_struct(t) && !self.table.decl(t).is_some_and(crate::borrowed::borrowing_decl)
     }
 
     fn is_ext(&self, t: Option<&str>) -> bool {
@@ -2314,6 +2326,9 @@ impl<'a> Gen<'a> {
         self.borrowed =
             f.params.iter().filter(|p| key_is_collection_owner(&p.ty) && !p.take).map(|p| p.name.clone()).collect();
         self.refs = f.params.iter().filter(|p| !p.take && self.is_ext(Some(&p.ty))).map(|p| p.name.clone()).collect();
+        self.reserved.clear();
+        self.struct_refs = f.params.iter().filter(|p| p.by_ref && !self.is_ext(Some(&p.ty))).map(|p| p.name.clone()).collect();
+        self.refs.extend(self.struct_refs.iter().cloned());
         self.resizable_inouts = f.params.iter().enumerate()
             .filter(|(i, p)| is_array_name(&p.ty) && self.resize_params.contains(&(f.name.clone(), *i)))
             .map(|(_, p)| p.name.clone()).collect();
@@ -2342,6 +2357,8 @@ impl<'a> Gen<'a> {
                 } else {
                     format!("&mut {}", rty(&p.ty, false))
                 }
+            } else if p.by_ref && !self.is_ext(Some(&p.ty)) {
+                format!("&{}", rty(&p.ty, false)) // SD-LANG-16 (R-6g9-21): a read `ref S` of a plain struct
             } else {
                 self.rt_width(&p.ty, !p.take, self.storage.layout_of(p))
             };
@@ -2625,7 +2642,7 @@ impl<'a> Gen<'a> {
         let mut conversions = Vec::new();
         for p in &f.params {
             if let Some(ty) = used.get(&p.name) {
-                let operand = if p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array() {
+                let operand = if (p.mode_pos.is_some() || p.by_ref && !self.is_ext(Some(&p.ty))) && !GType::from_key(&p.ty).is_array() {
                     format!("*{}", p.name)
                 } else {
                     p.name.clone()
@@ -4868,7 +4885,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 let mut binding = format!("{}{}", if mutable { "mut " } else { "" }, x.name);
                 if !matches!(&x.value, Expr::Move(m) if !m.fields.is_empty()) {
                     binding.push_str(": ");
-                    binding.push_str(&self.rt_width(&x.ty, x.borrowed, self.storage.layout_of(x)));
+                    if x.borrowed && self.plain_record(&x.ty) {
+                        binding.push_str(&format!("&{}", rty(&x.ty, false))); // R-6g9-21: a `ref S` local of a plain struct
+                    } else {
+                        binding.push_str(&self.rt_width(&x.ty, x.borrowed, self.storage.layout_of(x)));
+                    }
                 }
                 self.emit(ind, &format!("let {binding} = {v};"));
                 self.vars.insert(x.name.clone(), x.ty.clone());
@@ -4876,6 +4897,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     self.refs.insert(x.name.clone());
                 } else {
                     self.refs.remove(&x.name);
+                }
+                if x.borrowed && self.plain_record(&x.ty) {
+                    self.struct_refs.insert(x.name.clone());
+                } else {
+                    self.struct_refs.remove(&x.name);
                 }
             }
             Stmt::Assign(x) => {
@@ -5560,6 +5586,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
             }
             return Ok(lit_str(&x.value));
         }
+        if let Expr::Var(v) = e {
+            if self.struct_refs.contains(&v.name) {
+                return Ok(v.name.clone()); // R-6g9-21: a `ref S` name is already `&S`
+            }
+        }
         self.arr_ref(e)
     }
 
@@ -5963,12 +5994,13 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let method = match call.name.as_str() {
             "string_push_char" => "push",
             "string_prepend_char" => "insert",
+            "string_truncate" => "truncate",
             _ => return Ok(false),
         };
         if self.fmap.contains_key(&call.name) || self.cost
             || !self.unchecked_collections()
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
-            || !call.args.get(1).is_some_and(|c| is_char_key(expr_ty(c).as_deref()))
+            || !call.args.get(1).is_some_and(|c| method == "truncate" || is_char_key(expr_ty(c).as_deref()))
             || (!self.boxed.is_empty() && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
         {
             return Ok(false);
@@ -5977,7 +6009,12 @@ pruv_hi <= (pruv_b.len() as i128) && \
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
         let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
         let c = self.e(&call.args[1])?;
-        let args = if method == "insert" { format!("0, {c}") } else { c };
+        let args = match method {
+            "insert" => format!("0, {c}"),
+            // SD-LANG-16 (R-6g8-2d): verified code proved 0 <= m <= len at a char boundary
+            "truncate" => format!("({c}) as usize"),
+            _ => c,
+        };
         self.emit(ind, &format!("{place}.{method}({args});"));
         Ok(true)
     }
@@ -6131,8 +6168,13 @@ pruv_hi <= (pruv_b.len() as i128) && \
             let n = self.e(arg(args, 1)?)?;
             let v = self.e(arg(args, 2)?)?;
             let chk = chk.replace("pruv_a.len()", &format!("{place}.len()"));
+            // SD-LANG-16 (R-6g4-4a, gap 60): a place this function already reserved resizes into that capacity
+            // (hand `p.reserve_exact(..)` once, then `p.resize(..)`), with no second exact reserve
+            let exact = if self.reserved.contains(place) { String::new() } else {
+                format!("{place}.reserve_exact((pruv_n as usize).saturating_sub({place}.len())); ")
+            };
             return Ok(format!(
-                "{{ let pruv_n: i64 = {n}; let pruv_v: {vty} = {v}; {chk}{place}.reserve_exact((pruv_n as usize).saturating_sub({place}.len())); {place}.resize(pruv_n as usize, {fill}); }}"
+                "{{ let pruv_n: i64 = {n}; let pruv_v: {vty} = {v}; {chk}{exact}{place}.resize(pruv_n as usize, {fill}); }}"
             ));
         }
         // source order: a, n, v
@@ -6240,6 +6282,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
             {
                 Ok(format!("(*{})", x.name))
             }
+            Expr::Var(x) if self.struct_refs.contains(&x.name) => Ok(format!("(*{})", x.name)),
             Expr::Var(x) => Ok(x.name.clone()),
             Expr::Unary(x) => {
                 if !self.verified && x.op == "-" && expr_ty(&x.operand).as_deref() != Some("f64") {
@@ -6437,6 +6480,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         } else {
                             format!("(unsafe {{ {} }})", field)
                         });
+                    }
+                }
+                if let Expr::Var(v) = x.base.as_ref() {
+                    if self.struct_refs.contains(&v.name) {
+                        return Ok(format!("{}.{}", v.name, x.field)); // R-6g9-21: auto-deref of a `&S`
                     }
                 }
                 Ok(format!("{}.{}", self.e(&x.base)?, x.field))
@@ -6667,7 +6715,13 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     let Expr::InoutArg(dest) = arg(a, 0)? else { return Err("missing inout place".into()); };
                     if n == "arr_append" {
                         let place = self.e(&dest.expr)?;
-                        let src = self.byte_bind("pruv_src", arg(a, 1)?)?;
+                        let fixed_src = crate::check::expr_ty(arg(a, 1)?).as_deref().is_some_and(|t| crate::gtype::GType::from_key(t).is_fixed());
+                        let src = if fixed_src {
+                            // a fixed `[T; N]` source is borrowed in place, not copied
+                            format!("let pruv_src = &{}; ", self.e(arg(a, 1)?)?)
+                        } else {
+                            self.byte_bind("pruv_src", arg(a, 1)?)?
+                        };
                         let start = self.e(arg(a, 2)?)?;
                         let cnt = self.e(arg(a, 3)?)?;
                         let mut head = format!("{{ {src}let pruv_s: i64 = {start}; let pruv_n: i64 = {cnt}; ");
@@ -6685,6 +6739,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
                             format!("&pruv_src[{span}]")
                         };
                         let src_ty = crate::check::expr_ty(arg(a, 1)?);
+                        // SD-LANG-16 (R-6g4-6a, gap 61): a fixed `[T; N]` source copies like the `[T]` buffer of T
+                        let src_ty = src_ty.clone().map(|t| {
+                            let g = crate::gtype::GType::from_key(&t);
+                            g.fixed_parts().and_then(|(el, _)| crate::gtype::GType::array_of(el)).map_or(t, |b| b.to_key())
+                        });
                         if dest.ty.as_deref() == src_ty.as_deref() || src_ty.as_deref() == Some("str") {   // LB6 SB
                             return Ok(format!("{head}{place}.extend_from_slice({tail}) }}"));
                         }
@@ -6696,6 +6755,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         let check = if self.verified { "" } else {
                             "if pruv_n < 0 || pruv_n > (1i64 << 40) { pruv_ovf(\"arr_reserve length outside 0..2^40\") } "
                         };
+                        self.reserved.insert(place.clone());
                         return Ok(format!("{{ let pruv_n: i64 = {value}; {check}{place}.reserve_exact((pruv_n) as usize) }}"));
                     }
                     let declared = dest.ty.as_deref().and_then(array_elem_name).unwrap_or("i64");
@@ -7094,6 +7154,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         }
                     } else if callee.is_some_and(|f| f.params.get(i).is_some_and(|p| p.take)) {
                         args.push(self.own_e(xa)?);
+                    } else if self.fmap.get(n).is_some_and(|f| f.params.get(i).is_some_and(|p| p.by_ref)) {
+                        args.push(self.view(xa)?); // SD-LANG-16 (R-6g9-21): a `ref S` parameter borrows the argument
                     } else if !self.ext.is_empty() && self.is_ext(expr_ty(xa).as_deref()) {
                         args.push(self.view(xa)?); // G9: an extended argument is a read view; a fresh temporary lives through the call
                     } else if expr_ty(xa).as_deref().map_or(false, |t| is_array_name(t) || t == "str") {
@@ -8235,7 +8297,7 @@ mod tests {
             line: 1,
             col: 1,
             name: "f".into(),
-            params: vec![Param { name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
             ret: "i64".into(),
             effects: vec![],
             requires,
@@ -8286,7 +8348,7 @@ mod tests {
             line: 1,
             col: 1,
             name: "g".into(),
-            params: vec![Param { name: "a".into(), ty: aty.into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { by_ref: false, name: "a".into(), ty: aty.into(), refine: None, take: false, mode_pos: None }],
             ret: "i64".into(),
             effects: vec![],
             requires: vec![],
@@ -8520,7 +8582,7 @@ mod tests {
             line: 1,
             col: 1,
             name: name.into(),
-            params: vec![Param { name: "n".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { by_ref: false, name: "n".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
             ret: ret.into(),
             effects: vec![],
             requires: vec![],

@@ -4446,7 +4446,29 @@ impl<'a> FnGen<'a> {
             self.array_slot(ptr, need_ty(&dest.ty)?)?
         };
         let src = self.load(&slot)?;
-        let value = self.ev(&c.args[1], false)?;
+        let fixed_src = if c.name == "arr_append" {
+            expr_ty(&c.args[1]).as_ref().and_then(|t| {
+                let t = crate::gtype::GType::from_key(t);
+                t.fixed_parts().and_then(|(el, n)| crate::gtype::GType::array_of(el).map(|b| (b.to_key(), n, *el == crate::gtype::GType::i64())))
+            })
+        } else {
+            None
+        };
+        // SD-LANG-16 (R-6g4-6a, gap 61): a fixed `[T; N]` source is read in place from its storage
+        let value = if let Some((key, n, wide)) = fixed_src {
+            let ptr = self.fixed_ptr(&c.args[1])?;
+            let mut v = src.clone();
+            v.a = ptr;
+            v.b = n.to_string();
+            v.ty = Some(key);
+            v.rng = None;
+            if wide {
+                v.layout = "i64";
+            }
+            v
+        } else {
+            self.ev(&c.args[1], false)?
+        };
         let push = c.name == "arr_push";
         // LB6 SX (R-6g5-5): arr_push stores k values in order
         let mut values = Vec::new();
@@ -4984,6 +5006,18 @@ impl<'a> FnGen<'a> {
                 self.begin_temps();
                 let v = self.ev(&x.value, false)?;
                 let sl = self.view_slot(&x.name, &x.ty);
+                self.store(&sl, &v)?;
+                let sc = self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?;
+                sc.names.insert(x.name.clone(), Bind::Slot(sl));
+                self.end_temps()
+            }
+            Stmt::Let(x) if x.borrowed && matches!(self.tt.decl(&x.ty), Some(TypeDecl::Struct(_))) => {
+                // SD-LANG-16 (R-6g9-21): a `ref S` local reads the record in place: a shallow copy of the source's
+                // fields that owns nothing (never in the scope's owner list), and no last-use take may move the source
+                self.views = true;
+                self.begin_temps();
+                let v = self.ev(&x.value, false)?;
+                let sl = self.new_slot(&x.name, &x.ty)?;
                 self.store(&sl, &v)?;
                 let sc = self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?;
                 sc.names.insert(x.name.clone(), Bind::Slot(sl));
@@ -6881,8 +6915,10 @@ impl<'a> FnGen<'a> {
         if n == "is_char_boundary" {
             // G2 B2: argument order s -> i
             let s = self.ev(arg(a, 0)?, false)?;
+            // SD-LANG-16 (R-6g8-2d): a String is read through its bytes
+            let (sa, sb) = self.string_bytes(s)?;
             let i = self.ev(arg(a, 1)?, false)?;
-            let r = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", s.a, s.b, i.a))?;
+            let r = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", sa, sb, i.a))?;
             let c = self.op(format!("icmp ne i32 {}, 0", r))?;
             return Ok(V::new(Kind::I1, c));
         }
@@ -7475,7 +7511,7 @@ impl<'a> FnGen<'a> {
         let n = e.name.as_str();
         if n != "string_eq" { self.m.vec_elems.insert(("u8".into(), false)); }
         if n == "string_new" { return Ok(V::agg("zeroinitializer", "string")); }
-        let update = matches!(n, "string_push_str" | "string_push_char" | "string_prepend_char" | "string_reserve");
+        let update = matches!(n, "string_push_str" | "string_push_char" | "string_prepend_char" | "string_reserve" | "string_truncate");
         let x = self.ev(arg(&e.args, 0)?, update || n == "string_into_str" || n == "str_into_string" && matches!(e.args.first(), Some(Expr::Move(_))))?;
         if n == "string_eq" {
             let (a, al) = self.string_bytes(x)?;
@@ -7534,6 +7570,27 @@ impl<'a> FnGen<'a> {
             view.ty = Some(STR.into());
             if take { view.c = Some(buf.cap); }
             return self.temp_arr(view, owned);
+        }
+        if n == "string_truncate" {
+            // SD-LANG-16 (R-6g8-2d, gap 59): keep the buffer and capacity, set the length (`s.truncate(m)`);
+            // m must be <= len and not land inside a UTF-8 sequence
+            let m = self.ev(arg(&e.args, 1)?, false)?.a;
+            let at_end = self.op(format!("icmp eq i64 {m}, {}", buf.len))?;
+            let inside = self.op(format!("icmp ult i64 {m}, {}", buf.len))?;
+            let pre = self.cur.clone();
+            let chk = self.label("strcut");
+            let done = self.label("strcutok");
+            self.condbr(&inside, &chk, &done)?;
+            self.place(&chk);
+            let p = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {m}", buf.data))?;
+            let byte = self.op(format!("load i8, ptr {p}"))?;
+            let top = self.op(format!("and i8 {byte}, -64"))?;
+            let lead = self.op(format!("icmp ne i8 {top}, -128"))?;
+            self.br(&done)?;
+            self.place(&done);
+            let ok = self.op(format!("phi i1 [{at_end}, %{pre}], [{lead}, %{chk}]"))?;
+            self.string_guard(&ok, n, "0 <= m && m <= len(s) && is_char_boundary(s, m)")?;
+            return self.string_value(&buf.data, &m, &buf.cap, owned);
         }
         let pending = self.temps.last().map_or(0, |temps| temps.len());
         if update { self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(x.clone()); }
@@ -9102,12 +9159,19 @@ impl<'a> FnGen<'a> {
                 if n == "is_char_boundary" {
                     // G2 B2
                     let s = self.cev(arg(a, 0)?)?;
+                    // SD-LANG-16 (R-6g8-2d): a String place read in a contract is the address of its header
+                    let s = if expr_ty(arg(a, 0)?).as_deref() == Some("string") && s.k != Kind::Agg {
+                        V::agg(self.op(format!("load {ARR}, ptr {}", s.a))?, "string")
+                    } else {
+                        s
+                    };
+                    let (sa, sb) = self.string_bytes(s)?;
                     let i = self.cev(arg(a, 1)?)?;
-                    let ln = self.op(format!("zext i64 {} to i128", s.b))?;
+                    let ln = self.op(format!("zext i64 {} to i128", sb))?;
                     let ok = self.op(format!("icmp ule i128 {}, {}", i.a, ln))?;
                     let t = self.op(format!("trunc i128 {} to i64", i.a))?;
                     let u = self.op(format!("select i1 {}, i64 {}, i64 -1", ok, t))?;
-                    let r = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", s.a, s.b, u))?;
+                    let r = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", sa, sb, u))?;
                     let c = self.op(format!("icmp ne i32 {}, 0", r))?;
                     return Ok(V::new(Kind::I1, c));
                 }

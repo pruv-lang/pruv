@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 125] = [
+pub const CATALOG_NAMES: [&str; 126] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -167,6 +167,7 @@ pub const CATALOG_NAMES: [&str; 125] = [
     "string_reserve",
     "string_prepend_char",
     "vec_drain",
+    "string_truncate",
 ];
 
 /// CATALOG_CONTRACT_ONLY of foreign.py.
@@ -421,6 +422,13 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             params: vec![p("s", string_t(), true), p("n", GType::i64(), false)],
             ret: string_t(),
             effects: alloc(),
+            tparams: vec![],
+        },
+        // SD-LANG-16 (R-6g8-2d, gap 59): `s.truncate(m)` at a char boundary
+        "string_truncate" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("s", string_t(), true), p("m", GType::i64(), false)],
+            ret: string_t(),
+            effects: vec![],
             tparams: vec![],
         },
         "string_prepend_char" => CatFn { requires: vec![], ensures: vec![],
@@ -1258,7 +1266,14 @@ impl<'a> Ownership<'a> {
                 }
                 Ok(Some(st))
             }
+            Stmt::Let(l) if l.borrowed && !key_is_array(&l.ty) && l.ty != "str" => {
+                // SD-LANG-16 (R-6g9-21): a `ref S` local reads a record place (LB2 checks the place and its liveness):
+                // nothing is consumed, and the local is a borrowed name like a read parameter (no move out of it)
+                self.bor.insert(l.name.clone());
+                Ok(Some(st))
+            }
             Stmt::Let(l) => {
+                self.bor.remove(&l.name);
                 self.consume(&l.value, &mut st, "let")?;
                 self.consumed_field = None;
                 st.pop_partials(&l.name);
@@ -2804,7 +2819,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 125);
+        assert_eq!(CATALOG_NAMES.len(), 126);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

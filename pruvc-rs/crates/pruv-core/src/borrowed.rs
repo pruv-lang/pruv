@@ -130,9 +130,33 @@ fn annotation(ty: &mut String, line: i64, col: i64, permitted: bool, wrapper: bo
     }
 }
 
-fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, enums: &HashSet<String>) -> Res<()> {
+/// SD-LANG-16 (R-6g9-21): a plain user type key (a struct a `ref S` local may borrow)
+fn struct_key(ty: &str) -> bool {
+    let parsed = GType::from_key(ty);
+    parsed.args.is_empty() && parsed.owner.is_none() && crate::typeinfo::is_user_type(&parsed.name)
+}
+
+/// SD-LANG-16 (R-6g9-21): the struct of a `ref S` type key when S is a non-generic, non-borrowing user struct.
+fn struct_ref(ty: &str, records: &HashSet<String>) -> Option<String> {
+    let parsed = GType::from_key(ty);
+    match parsed.args.as_slice() {
+        [base] if parsed.name == "@ref" && parsed.owner.is_none() && base.args.is_empty() && base.owner.is_none()
+            && records.contains(&base.name) => Some(base.name.clone()),
+        _ => None,
+    }
+}
+
+fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, enums: &HashSet<String>, records: &HashSet<String>) -> Res<()> {
     for st in body {
         match st {
+            // SD-LANG-16 (R-6g9-21): `let d: ref S = <place>` borrows a struct place read-only (Rust `&S`)
+            Stmt::Let(s) if !s.is_place() && struct_ref(&s.ty, records).is_some() => {
+                if !permitted || s.mutable {
+                    return Err(error(s.line, s.col, "borrow_signature", "a ref struct local is an immutable local of a non-generic function"));
+                }
+                s.ty = struct_ref(&s.ty, records).unwrap();
+                s.borrowed = true;
+            }
             // R-6g9-10: a local `Vec<ref str>` is a view list: `vec<string>` to the checker and the verifier (they see the
             // text of its elements), `Vec<&str>` in Rust; `borrowed` marks it.
             Stmt::Let(s) if permitted && !s.is_place() && view_list_type_base(&s.ty).is_some() => {
@@ -156,12 +180,12 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
                 }
             }
             Stmt::If(s) => {
-                prepare_block(&mut s.then, permitted, structs, enums)?;
-                prepare_block(&mut s.els, permitted, structs, enums)?;
+                prepare_block(&mut s.then, permitted, structs, enums, records)?;
+                prepare_block(&mut s.els, permitted, structs, enums, records)?;
             }
-            Stmt::While(s) => prepare_block(&mut s.body, permitted, structs, enums)?,
-            Stmt::ForMap(s) => prepare_block(&mut s.body, permitted, structs, enums)?,
-            Stmt::Match(s) => for a in &mut s.arms { prepare_block(&mut a.body, permitted, structs, enums)?; },
+            Stmt::While(s) => prepare_block(&mut s.body, permitted, structs, enums, records)?,
+            Stmt::ForMap(s) => prepare_block(&mut s.body, permitted, structs, enums, records)?,
+            Stmt::Match(s) => for a in &mut s.arms { prepare_block(&mut a.body, permitted, structs, enums, records)?; },
             _ => {}
         }
     }
@@ -195,6 +219,11 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         _ => None,
     }).collect();
     let borrowing = structs.union(&enums).cloned().collect();
+    // SD-LANG-16 (R-6g9-21): the user structs a `ref S` parameter or local may borrow
+    let records: HashSet<String> = prog.types.iter().filter_map(|d| match d {
+        TypeDecl::Struct(s) if s.tparams.is_empty() && !structs.contains(&s.name) => Some(s.name.clone()),
+        _ => None,
+    }).collect();
     for d in &mut prog.types {
         match d {
             TypeDecl::Struct(s) => {
@@ -237,6 +266,16 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         }
         let permitted = f.tparams.is_empty() && f.foreign.is_none() && !hosts.get(i).copied().unwrap_or(false);
         for p in &mut f.params {
+            // SD-LANG-16 (R-6g9-21): a read `ref S` parameter of a plain user struct is a read parameter that Rust
+            // passes as `&S`; the checker and the verifier see `S`.
+            if let Some(base) = struct_ref(&p.ty, &records) {
+                if !permitted || p.take || p.mode_pos.is_some() {
+                    return Err(error(f.line, f.col, "borrow_signature", "a ref struct parameter is a read parameter of a non-generic function"));
+                }
+                p.ty = base;
+                p.by_ref = true;
+                continue;
+            }
             // A read-only ref [u16] parameter has the same lifetime as a plain read parameter.
             let read_u16_view = permitted && !p.take && p.mode_pos.is_none() && p.ty == "@ref<array_u16>";
             // R-6g9-6: borrowing structs may be inout parameters.
@@ -283,7 +322,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             None if !borrowed_result => {}
             _ => return Err(signature(f.line, f.col)),
         }
-        prepare_block(&mut f.body, f.tparams.is_empty(), &borrowing, &enums)?;
+        prepare_block(&mut f.body, f.tparams.is_empty(), &borrowing, &enums, &records)?;
     }
     Ok(())
 }
@@ -789,6 +828,9 @@ impl Analysis<'_> {
                     }
                 }
                 Expr::Call(c) if matches!(c.name.as_str(), "subview" | "str_bytes") => return self.provenance(&c.args[0], locals),
+                // SD-LANG-16 (R-6g9-21): `let d: ref S = vec_get::<S>(P, i)` borrows the element of the list place P
+                Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && !self.functions.contains_key("vec_get")
+                    && expr_ty(e).as_deref().is_some_and(struct_key) => return self.provenance(&c.args[0], locals),
                 Expr::Call(c) => {
                     let Some(f) = self.functions.get(c.name.as_str()) else {
                         return Err(signature(e.line(), e.col()));

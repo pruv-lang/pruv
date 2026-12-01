@@ -1,0 +1,29 @@
+// SD-LANG-16 (R-6g8-2d, gap 59): truncate a String (local or field) at a char boundary
+struct T { prompt: String, n: i64 }
+
+fn cut(inout t: T, end: i64) -> ()
+  requires 0 <= end && end <= len(t.prompt) && is_char_boundary(t.prompt, end)
+  ensures len(t.prompt) == end
+{
+  t.prompt = string_truncate(move t.prompt, end);
+}
+
+fn first(s: str, end: i64) -> String ! alloc
+  requires 0 <= end && end <= len(s) && is_char_boundary(s, end)
+  ensures len(result) == end
+{
+  let mut u: String = string_from(s);
+  u = string_truncate(move u, end);
+  return move u;
+}
+
+pub fn run(k: i64) -> i64 ! alloc {
+  // "hé!" is 104 195 169 33 (4 bytes, a 2-byte char at 1..3)
+  let mut t: T = T { prompt: string_from("hé!"), n: 0 };
+  if k < 0 || k > 4 { return 0 - 1; }
+  if !is_char_boundary(t.prompt, k) { return 0 - 2; }
+  cut(inout t, k);
+  t.prompt = string_push_char(move t.prompt, 'x');
+  let u: String = first("añb", 3);
+  return len(t.prompt) * 100 + len(u) * 10 + string_byte(t.prompt, 0) % 10;
+}

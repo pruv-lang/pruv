@@ -9430,9 +9430,12 @@ impl Checker {
         if sort {
         } else if append {
             let src = byte_src(self, &mut e.args[1])?;
+            // SD-LANG-16 (R-6g4-6a, gap 61): a fixed `[T; N]` is a source like the `[T]` buffer of its element
+            let shown = src.clone();
+            let src = src.fixed_parts().and_then(|(el, _)| GType::array_of(el)).unwrap_or(src);
             if src != dty && !(dty == GType::array() && src == GType::array_u8()) {
                 return Err(terr(e.args[1].line(), e.args[1].col(), "type_mismatch",
-                    format!("arr_append cannot append {} to {}", tn(&src), tn(&dty)), ""));
+                    format!("arr_append cannot append {} to {}", tn(&shown), tn(&dty)), ""));
             }
             self.expect(&mut e.args[2], &i64t(), scope, c, None)?;
             self.expect(&mut e.args[3], &i64t(), scope, c, None)?;
@@ -10073,7 +10076,12 @@ impl Checker {
             }
             "is_char_boundary" => {
                 arity(2)?;
-                self.expect(&mut e.args[0], &strt(), scope, c, None)?;
+                // SD-LANG-16 (R-6g8-2d): a String is read like its str (the boundary `string_truncate` needs)
+                let sty = self.expr(&mut e.args[0], scope, c)?;
+                if sty != strt() && sty != GType::new("string", vec![]) {
+                    return Err(terr(e.args[0].line(), e.args[0].col(), "type_mismatch",
+                        format!("expected str, found {}", tn(&sty)), ""));
+                }
                 self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
                 return Ok(boolt());
             }
@@ -10985,7 +10993,9 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
         Expr::Call(c) if ValueIf::matches(c) => Some("it uses a value `if`".into()),
         Expr::Call(c) if crate::ast::ValueMatch::matches(c) => Some("it uses a value `match`".into()),
         Expr::Call(c) => {
-            if checker.funcs.contains_key(&c.name) || c.name == "len" || is_bit_builtin(&c.name) || matches!(c.name.as_str(), "load_be" | "load_le" | "utf8_valid" | "utf8_valid_span") {
+            // R-6-2a (SD-LANG-16, gap 56): the contract-only option observers expand like the contract that holds them
+            if checker.funcs.contains_key(&c.name) || c.name == "len" || is_bit_builtin(&c.name)
+                || matches!(c.name.as_str(), "load_be" | "load_le" | "utf8_valid" | "utf8_valid_span" | "is_some" | "some_val") {
                 c.args.iter().enumerate().find_map(|(i, a)| {
                     let literal_bytes = matches!(a, Expr::StrLit(_)) && checker.funcs.get(&c.name).is_some_and(|f| {
                         !f.foreign && f.params.get(i) == Some(&GType::array_u8()) && !f.inout[i] && !checker.takes[&c.name][i]
