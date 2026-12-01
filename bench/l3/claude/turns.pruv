@@ -238,6 +238,64 @@ pub fn plan(c: Collector) -> Plan
   return Plan { kept: i, total: total, bytes: bytes };
 }
 
+// The reply follows the prompt; present stamps follow the reply in created/completed order.
+pred fn record(a: [i64], b: i64, first: i64, end: i64) -> bool {
+  return first <= a[b] && 0 <= a[b+1] && a[b+1] <= 32768 &&
+    a[b+2] == a[b] + a[b+1] && 0 <= a[b+3] && a[b+3] <= 32768 &&
+    ((a[b+5] == 0 && a[b+4] == -1) || (a[b+5] == 24 && a[b+4] == a[b+2] + a[b+3])) &&
+    ((a[b+7] == 0 && a[b+6] == -1) || (a[b+7] == 24 && a[b+6] == a[b+2] + a[b+3] + a[b+5])) &&
+    a[b+2] + a[b+3] + a[b+5] + a[b+7] <= end &&
+    0 <= a[b+8] && (a[b+9] == 0 || a[b+9] == 1);
+}
+
+pred fn ends_at(a: [i64], b: i64, end: i64) -> bool {
+  return a[b+2] + a[b+3] + a[b+5] + a[b+7] == end;
+}
+
+pub pred fn packed(a: [i64], t: i64, n: i64, first: i64, end: i64) -> bool {
+  return (n == 0 ==> first == end) &&
+    (n > 0 ==> (a[t] == first && ends_at(a, t + 10*(n-1), end))) &&
+    (forall i in 0..n: record(a, t + 10*i, first, end)) &&
+    (forall i in 1..n: ends_at(a, t + 10*(i-1), a[t + 10*i]));
+}
+
+fn stamp_offset(at: i64, size: i64) -> i64
+  ensures (size > 0 ==> result == at) && (size <= 0 ==> result == -1)
+{
+  if size > 0 { return at; }
+  return -1;
+}
+
+fn clipped_word(clipped: bool) -> i64
+  ensures (clipped ==> result == 1) && (!clipped ==> result == 0)
+{
+  if clipped { return 1; }
+  return 0;
+}
+
+// Prefix induction on the finished, immutable records. The loop body only advances k.
+fn packed_sizes(a: [i64], t: i64, first: i64, end: i64, c: Collector, kept: i64) -> ()
+  requires 0 <= t && 0 <= kept && kept <= 200 && kept <= len(c.drafts) && t + 10*kept <= len(a)
+  requires 0 <= first && first <= end && end <= 30000000
+  requires packed(a, t, kept, first, end)
+  requires forall i in 0..kept: (a[t + 10*i + 1] == len(c.drafts[len(c.drafts)-kept+i].prompt) &&
+    a[t + 10*i + 3] == len(c.drafts[len(c.drafts)-kept+i].reply))
+  ensures sum(i in 0..kept: a[t + 10*i + 1] + a[t + 10*i + 3]) == sum(j in 0..kept: len(c.drafts[len(c.drafts) - 1 - j].prompt) + len(c.drafts[len(c.drafts) - 1 - j].reply))
+  ensures end - first == sum(i in 0..kept: a[t + 10*i + 1] + a[t + 10*i + 3] + a[t + 10*i + 5] + a[t + 10*i + 7])
+  ensures end - first <= sum(j in 0..kept: len(c.drafts[len(c.drafts) - 1 - j].prompt) + len(c.drafts[len(c.drafts) - 1 - j].reply)) + 48*kept
+{
+  let mut k: i64 = 0;
+  while k < kept
+    invariant 0 <= k && k <= kept
+    invariant sum(i in 0..k: a[t + 10*i + 1] + a[t + 10*i + 3]) == sum(j in 0..kept: len(c.drafts[len(c.drafts) - 1 - j].prompt) + len(c.drafts[len(c.drafts) - 1 - j].reply)) - sum(j in 0..(kept-k): len(c.drafts[len(c.drafts) - 1 - j].prompt) + len(c.drafts[len(c.drafts) - 1 - j].reply))
+    invariant sum(i in 0..k: a[t + 10*i + 1] + a[t + 10*i + 3] + a[t + 10*i + 5] + a[t + 10*i + 7]) <= sum(i in 0..k: a[t + 10*i + 1] + a[t + 10*i + 3]) + 48*k
+    invariant k > 0 ==> ends_at(a, t + 10*(k-1), first + sum(i in 0..k: a[t + 10*i + 1] + a[t + 10*i + 3] + a[t + 10*i + 5] + a[t + 10*i + 7]))
+    decreases kept-k
+  {
+    k = k + 1;
+  }
+}
+
 // Append the kept records to turns and their text to text, oldest first (hand window_packet loop
 // over put). Each text ref is shift + its offset in text; the A3 fixture passes the omitted prefix.
 pub fn put_turns(inout turns: [i64], inout text: [u8], shift: i64, c: Collector, kept: i64) -> () ! alloc
@@ -246,6 +304,16 @@ pub fn put_turns(inout turns: [i64], inout text: [u8], shift: i64, c: Collector,
   requires 0 <= shift && shift <= 3500000 && len(turns) <= 2000 && len(text) <= 10000000
   ensures len(turns) == len(old(turns)) + 10 * kept
   ensures len(old(text)) <= len(text) && len(text) <= len(old(text)) + 65584 * kept
+  ensures packed(turns, len(old(turns)), kept, shift + len(old(text)), shift + len(text))
+  ensures forall i in 0..kept: (turns[len(old(turns)) + 10*i + 1] == len(c.drafts[len(c.drafts) - kept + i].prompt) &&
+      turns[len(old(turns)) + 10*i + 3] == len(c.drafts[len(c.drafts) - kept + i].reply) &&
+      ((turns[len(old(turns)) + 10*i + 5] == 24) == is_some(c.drafts[len(c.drafts) - kept + i].created)) &&
+      ((turns[len(old(turns)) + 10*i + 7] == 24) == is_some(c.drafts[len(c.drafts) - kept + i].completed)) &&
+      turns[len(old(turns)) + 10*i + 8] == c.drafts[len(c.drafts) - kept + i].tools &&
+      ((turns[len(old(turns)) + 10*i + 9] == 1) == c.drafts[len(c.drafts) - kept + i].clipped))
+  ensures len(text) == len(old(text)) + sum(i in 0..kept: turns[len(old(turns)) + 10*i + 1] + turns[len(old(turns)) + 10*i + 3] + turns[len(old(turns)) + 10*i + 5] + turns[len(old(turns)) + 10*i + 7])
+  ensures len(text) <= len(old(text)) + sum(j in 0..kept: len(c.drafts[len(c.drafts)-1-j].prompt) + len(c.drafts[len(c.drafts)-1-j].reply)) + 48 * kept
+  ensures sum(i in 0..kept: turns[len(old(turns)) + 10*i + 1] + turns[len(old(turns)) + 10*i + 3]) == sum(j in 0..kept: len(c.drafts[len(c.drafts)-1-j].prompt) + len(c.drafts[len(c.drafts)-1-j].reply))
 {
   let b: i64 = i64(c.begun);
   let t0: i64 = len(turns);
@@ -257,6 +325,13 @@ pub fn put_turns(inout turns: [i64], inout text: [u8], shift: i64, c: Collector,
     invariant 0 <= shift && shift <= 3500000 && 0 <= t0 && t0 <= 2000 && 0 <= x0 && x0 <= 10000000
     invariant len(turns) == t0 + 10 * (kept - left)
     invariant x0 <= len(text) && len(text) <= x0 + 65584 * (kept - left)
+    invariant packed(turns, t0, kept-left, shift+x0, shift+len(text))
+    invariant forall i in 0..(kept-left): (turns[t0 + 10*i + 1] == len(c.drafts[len(c.drafts) - kept + i].prompt) &&
+      turns[t0 + 10*i + 3] == len(c.drafts[len(c.drafts) - kept + i].reply) &&
+      ((turns[t0 + 10*i + 5] == 24) == is_some(c.drafts[len(c.drafts) - kept + i].created)) &&
+      ((turns[t0 + 10*i + 7] == 24) == is_some(c.drafts[len(c.drafts) - kept + i].completed)) &&
+      turns[t0 + 10*i + 8] == c.drafts[len(c.drafts) - kept + i].tools &&
+      ((turns[t0 + 10*i + 9] == 1) == c.drafts[len(c.drafts) - kept + i].clipped))
     decreases left
   {
     let j: i64 = left - 1;
@@ -270,13 +345,13 @@ pub fn put_turns(inout turns: [i64], inout text: [u8], shift: i64, c: Collector,
     arr_append(inout text, vec_get::<Draft>(c.drafts, w).reply, 0, rlen);
     put_stamp(inout text, vec_get::<Draft>(c.drafts, w).created);
     put_stamp(inout text, vec_get::<Draft>(c.drafts, w).completed);
-    let mut ca: i64 = -1;
-    if cn > 0 { ca = at + plen + rlen; }
-    let mut da: i64 = -1;
-    if dn > 0 { da = at + plen + rlen + cn; }
-    let mut cl: i64 = 0;
-    if vec_get::<Draft>(c.drafts, w).clipped { cl = 1; }
+    let ca: i64 = stamp_offset(at + plen + rlen, cn);
+    let da: i64 = stamp_offset(at + plen + rlen + cn, dn);
+    let cl: i64 = clipped_word(vec_get::<Draft>(c.drafts, w).clipped);
     arr_push(inout turns, at, plen, at + plen, rlen, ca, cn, da, dn, vec_get::<Draft>(c.drafts, w).tools, cl);
+    assert record(turns, t0 + 10*(kept-left), shift+x0, shift+len(text));
+    assert ends_at(turns, t0 + 10*(kept-left), shift+len(text));
     left = j;
   }
+  packed_sizes(turns, t0, shift + x0, shift + len(text), c, kept);
 }

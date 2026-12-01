@@ -76,6 +76,11 @@ pub pred fn doc_spans(d: JsonDocument) -> bool {
 pub pred fn doc_skips(d: JsonDocument) -> bool {
   return forall t in 0..len(d.tape) / 6: (t < d.tape[6 * t + 3] && d.tape[6 * t + 3] <= len(d.tape) / 6);
 }
+// Records following a complete subtree begin after its source span.
+pub pred fn doc_ordered(d: JsonDocument) -> bool {
+  return forall t in 0..len(d.tape) / 6: (forall j in t + 1..len(d.tape) / 6:
+    (d.tape[6 * t + 3] <= j ==> d.tape[6 * t + 2] <= d.tape[6 * j + 1]));
+}
 pub pred fn doc_parents(d: JsonDocument) -> bool {
   return forall t in 0..len(d.tape) / 6: (t > 0 ==> (0 <= d.tape[6 * t + 4] && d.tape[6 * t + 4] < t && (d.tape[6 * d.tape[6 * t + 4]] == 5 || d.tape[6 * d.tape[6 * t + 4]] == 6) && t < d.tape[6 * d.tape[6 * t + 4] + 3] && d.tape[6 * t + 3] <= d.tape[6 * d.tape[6 * t + 4] + 3] && d.tape[6 * d.tape[6 * t + 4] + 1] <= d.tape[6 * t + 1] && d.tape[6 * t + 2] <= d.tape[6 * d.tape[6 * t + 4] + 2]));
 }

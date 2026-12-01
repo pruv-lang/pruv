@@ -7,10 +7,10 @@ pub enum Line { Object(doc: crate::json::JsonDocument), Skip, Defect(position: i
 pub enum Field { Value(text: str), Missing, Defect(kind: i64) }
 enum Block { Piece(text: str), Ignore, Veto, Broken(kind: i64) }
 
-// SHAPE-DIFF-12 (row 524): the subtree fact of parse::parse_object_line: a record inside t's subtree has its parent
-// at or after t and its subtree end within t's.
+// The root has no parent. Descendants stay within their subtree and later subtrees start after its span.
 pub pred fn doc_tree(d: crate::json::JsonDocument) -> bool {
-  return forall t in 0..len(d.tape) / 6: (forall j in t + 1..d.tape[6 * t + 3]: (j < len(d.tape) / 6 && d.tape[6 * j + 3] <= d.tape[6 * t + 3] && d.tape[6 * j + 4] >= t));
+  return d.tape[4] == -1 && crate::json::doc_ordered(d) &&
+    (forall t in 0..len(d.tape) / 6: (forall j in t + 1..d.tape[6 * t + 3]: (j < len(d.tape) / 6 && d.tape[6 * j + 3] <= d.tape[6 * t + 3] && d.tape[6 * j + 4] >= t)));
 }
 
 // Object roots only; malformed, empty and non-object lines are Skip; only InternalInvariant is a defect.
@@ -44,6 +44,7 @@ pub fn string_field(doc: crate::json::JsonDocument, id: i64, key: str) -> Field 
 
 pub fn string_field_of(doc: crate::json::JsonDocument, f: i64) -> Field ! alloc
   ensures is_variant(result, Field::Value) ==> len(variant_field(result, Field::Value, text)) <= 50331648
+  ensures is_variant(result, Field::Value) ==> (0 <= f && f < len(doc.tape) / 6 && len(variant_field(result, Field::Value, text)) <= 3 * (doc.tape[6 * f + 2] - doc.tape[6 * f + 1]))
 {
   if f == -1 || f == -2 { return Field::Missing; }
   if f < 0 { return Field::Defect(f); }
@@ -151,6 +152,9 @@ pub fn task_origin_of(doc: crate::json::JsonDocument, origin_raw: i64) -> i64 ! 
 
 // A block of a content array: a text piece, an ignorable block, the tool_result veto, or a defect.
 fn block_of(doc: crate::json::JsonDocument, j: i64) -> Block ! alloc
+  requires 0 <= j && j < len(doc.tape) / 6 && doc.tape[4] == -1
+  requires crate::json::doc_parents(doc)
+  ensures is_variant(result, Block::Piece) ==> len(variant_field(result, Block::Piece, text)) <= 3 * (doc.tape[6 * j + 2] - doc.tape[6 * j + 1])
 {
   let k: i64 = crate::access::kind(doc, j);
   if k < 0 { return Block::Broken(k); }
@@ -164,9 +168,14 @@ fn block_of(doc: crate::json::JsonDocument, j: i64) -> Block ! alloc
   let txt: i64 = crate::access::string_is(doc, ty, "text");
   if txt < 0 { return Block::Broken(txt); }
   if txt == 0 { return Block::Ignore; }
-  let tx: Field = string_field_of(doc, crate::access::field(doc, j, "text"));
+  let f: i64 = crate::access::field(doc, j, "text");
+  let tx: Field = string_field_of(doc, f);
   match tx {
-    Field::Value(x) => { return Block::Piece(move x); }
+    Field::Value(x) => {
+      assert 0 < f && doc.tape[6 * f + 4] == j;
+      assert doc.tape[6 * j + 1] <= doc.tape[6 * f + 1] && doc.tape[6 * f + 2] <= doc.tape[6 * j + 2];
+      return Block::Piece(move x);
+    }
     Field::Missing => { return Block::Ignore; }
     Field::Defect(e) => { return Block::Broken(e); }
   }
@@ -208,38 +217,45 @@ pub enum Content { StringNode(id: i64), ArrayText(text: str), Missing, Defect(ki
 // are joined with "\n\n"; the joined text is then tested for blankness and engine lines.
 fn array_content(doc: crate::json::JsonDocument, c: i64) -> Content ! alloc
   requires crate::json::doc_strings(doc)
+  requires crate::json::doc_parents(doc) && doc_tree(doc)
   requires 0 <= c && c < len(doc.tape) / 6
 {
-  if len(doc.tape) > 6291456 { return Content::Defect(-4); }
   let stop: i64 = doc.tape[6 * c + 3];
-  if stop <= c || stop > len(doc.tape) / 6 { return Content::Defect(-4); }
   // hand human_text: the first piece is held as is; joining starts at the second piece.
   let mut first: str = "";
   let mut joined: String = string_new();
   let mut count: i64 = 0;
+  // Each piece is charged to its block's disjoint source span.
+  let mut pos: i64 = 0;
   let mut j: i64 = c + 1;
   while j < stop
     invariant 0 <= c && c < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= 6291456
     invariant 0 <= count && count <= j
-    invariant len(first) <= 1000000000 && len(joined) <= 1000000000
+    invariant forall p in c + 1..j: doc.tape[6 * p + 3] <= j
+    invariant 0 <= pos && pos <= len(doc.source)
+    invariant count == 0 ==> pos == 0
+    invariant count > 0 && j < stop ==> pos <= doc.tape[6 * j + 1]
+    invariant len(first) <= 3 * pos && len(joined) <= 3 * pos + 2 * count
+    invariant count <= 1 ==> len(joined) == 0
     decreases stop - j
   {
     let next: i64 = doc.tape[6 * j + 3];
-    if next <= j || next > stop || doc.tape[6 * j + 4] != c { return Content::Defect(-4); }
+    assert doc.tape[6 * j + 4] >= c;
+    assert doc.tape[6 * j + 4] == c;
+    assert j < next && next <= stop;
+    assert next < stop ==> doc.tape[6 * j + 2] <= doc.tape[6 * next + 1];
     let b: Block = block_of(doc, j);
     match b {
       Block::Piece(x) => {
         if count == 0 {
-          if len(x) > 1000000000 - 2 { return Content::Defect(-4); }
           first = move x;
         } else {
           if count == 1 { joined = string_push_str(move joined, first); }
-          let room: i64 = 1000000000 - len(joined);
-          if len(x) > room - 2 { return Content::Defect(-4); }
           joined = string_push_str(move joined, "\n\n");
           joined = string_push_str(move joined, x);
         }
         count = count + 1;
+        pos = doc.tape[6 * j + 2];
       }
       Block::Ignore => {}
       Block::Veto => { return Content::Missing; }
@@ -258,6 +274,7 @@ fn array_content(doc: crate::json::JsonDocument, c: i64) -> Content ! alloc
 // Classify a user prompt once. A string node can be borrowed by the consumer; array text is already joined and filtered.
 pub fn human_text(doc: crate::json::JsonDocument, ty: i64) -> Content ! alloc
   requires crate::json::doc_strings(doc)
+  requires crate::json::doc_parents(doc) && doc_tree(doc)
 {
   if ty == -1 { return Content::Missing; }
   if ty < 0 { return Content::Defect(ty); }
@@ -286,6 +303,7 @@ pub fn human_text(doc: crate::json::JsonDocument, ty: i64) -> Content ! alloc
 // Materialize the prompt for callers that need an owned field.
 pub fn human_field(doc: crate::json::JsonDocument) -> Field ! alloc
   requires crate::json::doc_strings(doc)
+  requires crate::json::doc_parents(doc) && doc_tree(doc)
 {
   let content: Content = human_text(doc, string_id(doc, 0, "type"));
   match content {

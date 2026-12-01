@@ -555,6 +555,52 @@ fn window_line(data: [u8], start: i64, end: i64, inout best: crate::entry::Ranke
   return -1;
 }
 
+// Induction on the number of copied records. Only the proof reads the two arrays.
+fn copied_payload(out: [i64], turns: [i64], start: i64, n: i64) -> ()
+  requires 0 <= n && n <= 200 && 0 <= start && len(turns) == start + 10*n && 18 + 10*n <= len(out)
+  requires forall i in 0..n: (out[18 + 10*i + 1] == turns[start + 10*i + 1] && out[18 + 10*i + 3] == turns[start + 10*i + 3])
+  ensures sum(i in 0..n: out[18 + 10*i + 1] + out[18 + 10*i + 3]) == sum(i in 0..n: turns[start + 10*i + 1] + turns[start + 10*i + 3])
+{
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant sum(i in 0..k: out[18 + 10*i + 1] + out[18 + 10*i + 3]) == sum(i in 0..k: turns[start + 10*i + 1] + turns[start + 10*i + 3])
+    decreases n-k
+  {
+    k = k + 1;
+  }
+}
+
+// Publish the packed records after the 18-word window header.
+fn window_result(turns: [i64], text: [u8], start: i64, kept: i64, total: i64,
+                 tr: [i64; 2], mr: [i64; 2], flag: i64) -> [i64] ! alloc
+  requires start == 0 && 0 <= kept && kept <= 200 && len(turns) == 10 * kept
+  requires 0 <= total && total <= 2097152 && len(text) <= 5646080 && 0 <= flag && flag <= 1
+  requires 0 <= tr[1] && 0 <= mr[1] && tr[1] + mr[1] <= len(text)
+  requires (tr[1] == 0 && tr[0] == -1) || (tr[1] > 0 && tr[0] == 0)
+  requires (mr[1] == 0 && mr[0] == -1) || (mr[1] > 0 && mr[0] == tr[1])
+  requires crate::turns::packed(turns, start, kept, tr[1] + mr[1], len(text))
+  requires sum(i in 0..kept: turns[start + 10*i + 1] + turns[start + 10*i + 3]) == total
+  ensures crate::turns::packed(result, 18, kept, tr[1] + mr[1], len(text))
+  ensures sum(i in 0..kept: result[18 + 10*i + 1] + result[18 + 10*i + 3]) == total
+{
+  let nt: i64 = len(turns);
+  let nx: i64 = len(text);
+  let tl: i64 = tr[1];
+  let ml: i64 = mr[1];
+  let mut out: [i64] = crate::boundary::new_packet(nt, nx);
+  arr_push(inout out, 1, 2, flag, kept, tr[0], tr[1], -1, 0, -1, 0, -1, 0, mr[0], mr[1]);
+  arr_append(inout out, turns, 0, nt);
+  arr_append(inout out, text, 0, nx);
+  assert out[4] == 1 && out[5] == 2 && (out[6] == 0 || out[6] == 1) && out[7] == kept && nt == 10 * out[7];
+  assert out[10] == -1 && out[11] == 0 && out[12] == -1 && out[13] == 0 && out[14] == -1 && out[15] == 0;
+  assert out[9] == tl && out[17] == ml && tl + ml <= nx;
+  assert (tl > 0 ==> (out[8] == 0)) && (!(tl > 0) ==> (out[8] == -1));
+  assert (ml > 0 ==> (out[16] == tl)) && (!(ml > 0) ==> (out[16] == -1));
+  copied_payload(out, turns, start, kept);
+  return out;
+}
+
 // claude.ts readClaude over at most 8388608 bytes of the file end; cut_before: the window starts after offset 0.
 // The first range through its first LF is then discarded; only LF-terminated lines are processed (a short
 // unterminated tail is ignored); a line over 1048576 raw bytes is never parsed: one Dropped event, and when its
@@ -610,23 +656,15 @@ pub fn read_window(data: [u8], cut_before: bool) -> [i64] ! alloc
   let mut mr: [i64; 2] = [-1, 0];
   if tl > 0 { tr = put(inout text, str_bytes(title)); }
   if ml > 0 { mr = put(inout text, model); }
+  assert tr[1] == tl && mr[1] == ml;
   let mut turns: [i64] = alloc(0, 0);
   arr_reserve(inout turns, nt);
+  let start: i64 = len(turns);
   crate::turns::put_turns(inout turns, inout text, 0, col, plan.kept);
+  assert sum(i in 0..plan.kept: turns[start + 10*i + 1] + turns[start + 10*i + 3]) == plan.total;
   let nx: i64 = len(text);
-  if nx > 5646080 { return fail_zero(); }
+  assert nx <= 5646080;
   let mut flag: i64 = 0;
   if cut_before || plan.kept < i64(col.begun) { flag = 1; }
-  let mut out: [i64] = crate::boundary::new_packet(nt, nx);
-  arr_push(inout out, 1, 2, flag, plan.kept, tr[0], tr[1], -1, 0, -1, 0, -1, 0, mr[0], mr[1]);
-  arr_append(inout out, turns, 0, nt);
-  arr_append(inout out, text, 0, nx);
-  assert out[4] == 1 && out[5] == 2 && (out[6] == 0 || out[6] == 1) && out[7] == plan.kept && nt == 10 * out[7];
-  assert out[10] == -1 && out[11] == 0 && out[12] == -1 && out[13] == 0 && out[14] == -1 && out[15] == 0;
-  assert out[9] == tl && out[17] == ml && tl + ml <= nx;
-  assert (tl > 0 ==> (out[8] == 0)) && (!(tl > 0) ==> (out[8] == -1));
-  assert (ml > 0 ==> (out[16] == tl)) && (!(ml > 0) ==> (out[16] == -1));
-  if !crate::boundary::turns_ok(out, nx, plan.kept) { return fail_zero(); }
-  if !crate::boundary::tiled(out, nx, plan.kept) { return fail_zero(); }
-  return out;
+  return window_result(turns, text, start, plan.kept, plan.total, tr, mr, flag);
 }
