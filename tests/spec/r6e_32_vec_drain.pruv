@@ -1,0 +1,36 @@
+// spec: R-6e-32 accept
+struct D { a: [u8], t: i64 }
+struct Window { turns: VecDeque<D>, trimmed: bool }
+
+fn cut(x: [i64], a: i64, b: i64) -> i64 ! alloc
+  requires len(x) == 6 && 0 <= a && a <= b && b <= 6
+{
+  let mut v: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < 6 invariant 0 <= i && i <= 6 && len(v) == i && forall k in 0..i: v[k] == x[k] decreases 6 - i {
+    v = vec_push::<i64>(move v, x[i]);
+    i = i + 1;
+  }
+  vec_drain::<i64>(inout v, a, b);
+  assert len(v) == 6 - (b - a);
+  assert forall k in 0..a: v[k] == x[k];
+  assert forall k in a..len(v): v[k] == x[k + (b - a)];
+  return len(v);
+}
+
+fn keep(take v: Vec<D>, k: i64) -> Vec<D> ! alloc
+  requires 0 <= k && k <= len(v)
+  ensures len(result) == len(v) - k
+{
+  let mut w: Vec<D> = move v;
+  vec_drain::<D>(inout w, 0, k);
+  return move w;
+}
+
+fn finish(inout w: Window, remove: i64) -> ()
+  requires 0 <= remove && remove <= len(w.turns)
+  ensures len(w.turns) == len(old(w).turns) - remove
+{
+  vec_drain::<D>(inout w.turns, 0, remove);
+  w.trimmed = w.trimmed || remove > 0;
+}

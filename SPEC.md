@@ -1539,17 +1539,19 @@ fn tree_count(t: Tree) -> i64
   struct whose fields are all owned (`String`, owned arrays, `Vec` of `i64` / `bool` / owned aggregates, nested plain
   collection structs, or (this row) `Option<P2>` of one); a field that is a view (`str`, `[T]` borrowed) or generic keeps
   `P` out. `Option<P>` is then an owned payload type in a parameter, a return, a local and a struct field, `Some(p)` moves
-  `p`, `match o { Some(p) => .., None => .. }` binds the owned record, and a record field of type `Option<P>` follows
+  `p` (the effect check still counts a bare owned binding in `Some(p)` as a copy, so `! alloc` or `Some(move p)` is
+  needed; SD-LANG-13 end audit, open in SD-LANG-14), `match o { Some(p) => .., None => .. }` binds the owned record, and a record field of type `Option<P>` follows
   R-6e-31e. A `match` on an owned local (or a field path of one) moves the payload into the binder, so a later use of
   the option, a second `match` or a `match` in a loop body is `type/foreign_move` / `type/foreign_loop_move`; a `match`
   on a read parameter borrows. Copying the option (`let b = o` after which `o` is read again) or passing it to a read
   parameter clones / borrows it exactly like `P` (Rust `o.clone()` / `&Option<P>`); the clone needs `! alloc`
   (`effect/missing_effect`). A use after `Some(p)`, a `move` or a field move is `type/foreign_move`. A `take o: Option<P>`
-  parameter is not accepted yet (`type/foreign_move`, SD-LANG-11). Rejected positions stay those of R-6e-31:
+  parameter consumes the option (SD-LANG-13, R-6e-31i below). Rejected positions stay those of R-6e-31:
   `Result<P, E>` and a user generic argument are `type/type_argument`, a collection element (`Vec<Option<P>>`) and an
   enum payload are `type/foreign_owned_type`, and `Option<V>` of a struct with a view field is `type/type_argument`. Rust `Option<P>`. Proof story: the payload is the record value with its
   R-6e-31 buffers; the binder's fields carry their existing length/element facts, so reads need the usual index and range
-  obligations. LLVM: runs (the payload is the existing owned-record layout behind the option tag).
+  obligations. LLVM: runs (the payload is the existing owned-record layout behind the option tag), except a `take`
+  parameter of type `Option<P>` (R-6e-31i, `codegen/unsupported_type`).
   Tests: [accept](tests/spec/r6e_31g_option_struct.pruv), [runtime](tests/runtime/r6e_31g_option_struct.pruv),
   rejected: [use after move](tests/spec/r6e_31g_moved.pruv), [use after move, must_reject](tests/must_reject/sdl10_opt_struct_moved.pruv),
   [Ok position](tests/must_reject/sdl10_opt_struct_result.pruv), [Vec element](tests/must_reject/sdl10_opt_struct_vec.pruv),
@@ -1560,10 +1562,17 @@ fn tree_count(t: Tree) -> i64
   SD-LANG-11 (2026-12-01): a field path of an owned local moves only that field, as the emitted Rust partial move does:
   `Some(w.p)` and a value-form `match h.o { .. }` mark the path moved, so a later use of the field or of the whole record
   is `type/foreign_move` (in a loop body `type/foreign_loop_move`); `Some(p)` of a read parameter (or a field of one) is
-  `type/foreign_move`. The `Some(p)` binder of a consumed owned option owns the record, so `match p.inner { .. }` inside
+  `type/foreign_move`, also in a function without `! alloc`: the ownership reason is reported before a missing effect
+  (SD-LANG-13, A10; [reason order](tests/spec/r6e_31g_some_read_no_alloc.pruv), [must_reject](tests/must_reject/sdl13_some_read_no_alloc.pruv)). The `Some(p)` binder of a consumed owned option owns the record, so `match p.inner { .. }` inside
   the arm moves `p.inner` and a later whole use of `p` is `type/foreign_move` (also for a `String` field). An owned option
   in a tuple component (`match t.1`) cannot be moved out (`type/foreign_borrow`, R-6e-31). The enum payload ban holds at
-  any depth (`Option<W>` with `struct W { p: P }` is `type/foreign_owned_type`), and copying a record that holds an owned
+  any depth (`Option<W>` with `struct W { p: P }` is `type/foreign_owned_type`). This ban is a design limit, not a
+  Rust rule (SD-LANG-13 decision): the ownership pass tracks partial moves only through struct fields and locals, not
+  through enum payload fields. A payload of a record type that holds an `Option<P>` field (Pruv `enum E { A(h: H) }`,
+  Rust `enum E { A(H) }`) is accepted: a `match` directly on the binder's option field (`match h.o`) is
+  `type/foreign_borrow`, while the whole binder of a consumed owned enum can be moved (`let a: H = move h`, then
+  `match a.o`), and a field move `move h.o` is `type/foreign_move` ([accept](tests/spec/r6e_31g_enum_record_payload.pruv),
+  [move out](tests/spec/r6e_31g_enum_record_move.pruv)); and copying a record that holds an owned
   `Option<P>` field needs `! alloc` (`effect/missing_effect`).
   Tests: [runtime](tests/runtime/sdl11_opt_partial_moves.pruv), rejected: [Some(field) then whole](tests/must_reject/sdl11_opt_some_field.pruv),
   [Some(read parameter)](tests/must_reject/sdl11_opt_some_param.pruv), [value match twice](tests/must_reject/sdl11_opt_value_match_twice.pruv),
@@ -1599,10 +1608,39 @@ fn tree_count(t: Tree) -> i64
   slot is read in place, the binder is the payload's `{ptr, len}` storage, nothing is zeroed or freed; an option
   payload LLVM does not store inline (for example `Option<[f64]>`) stays `codegen/unsupported_type` there.
   Tests: [accept](tests/spec/r6e_31h_accept.pruv), [lent to a str parameter](tests/runtime/sdl12_opt_borrowed_str_arg.pruv), [used as a str value](tests/runtime/sdl12_opt_borrowed_str_use.pruv), [read parameter](tests/spec/r6e_29_read_param_match.pruv),
-  [read record field](tests/spec/r6e_31h_field_read.pruv), [array field](tests/spec/r6e_31h_array_field.pruv), [runtime](tests/runtime/sdl12_opt_borrowed_payload.pruv), rejected:
+  [read record field](tests/spec/r6e_31h_field_read.pruv), [array field](tests/spec/r6e_31h_array_field.pruv), [runtime](tests/runtime/sdl12_opt_borrowed_payload.pruv),
+  [hand turns shape, VecDeque element fields (SD-LANG-13, pkgs 1820)](tests/runtime/sdl13_turns_shape.pruv), rejected:
   [binder given away](tests/spec/r6e_31h_binder_move.pruv), [value match](tests/spec/r6e_31h_value_match.pruv),
   [vector mutated in the arm](tests/must_reject/sdl12_view_vec_mutate.pruv), [array binder moved](tests/must_reject/sdl12_view_array_move.pruv),
   [array binder written](tests/must_reject/sdl12_view_array_write.pruv).
+- R-6e-31i **`take o: Option<P>` (SD-LANG-13, 2026-12-02).** A `take` parameter may have the type `Option<P>` of an
+  R-6e-31g plain collection struct `P`. The callee owns the option: a `match o` moves the payload into the binder, a
+  `move o` gives it away, and a use after either is `type/foreign_move` (also a second use in the same loop body; a
+  move in a loop body that the next iteration would repeat is `type/foreign_loop_move` at the loop head, or at an
+  explicit `continue` that reaches the next iteration), as for an owned local. The argument is a `move` of an owned local or `take` parameter, a call result, `Some(..)` or `None`;
+  a plain read of an option (a read parameter or a local without `move`) would be a hidden clone and is
+  `type/foreign_move` ("a take Option<P> argument needs Some(..), None, a call result or move"). Rust `o: Option<P>`
+  (hand shape, passed by value). Proof story: the parameter is the R-6e-31g option value; nothing new is assumed.
+  LLVM: `codegen/unsupported_type` ("a take Option<P> parameter needs the Rust backend"; llvm_pending).
+  Tests: [accept](tests/spec/r6e_31i_take_opt.pruv), [runtime](tests/runtime/sdl13_take_opt_struct.pruv), rejected:
+  [read argument](tests/spec/r6e_31i_read_arg.pruv), [use after match](tests/spec/r6e_31i_after_match.pruv),
+  [LLVM](tests/spec/r6e_31i_llvm.pruv), [read argument, must_reject](tests/must_reject/sdl13_take_opt_read_arg.pruv),
+  [moved twice](tests/must_reject/sdl13_take_opt_twice.pruv).
+- R-6e-32 **Draining a range of a vector (SD-LANG-13, 2026-12-02).** `vec_drain::<T>(inout P, a: i64, b: i64) -> ()`
+  removes the elements `[a, b)` of a `Vec<T>` or `VecDeque<T>` place and is a whole statement; it needs no `alloc`.
+  The place follows R-6e-10 (an owned mutable local, an inout parameter or a mutable field, a deque place as for
+  `vec_clear`); a read-only place is `type/inout_argument`, and a `Vec<ref str>` view list does not support it
+  (`type/borrow_signature`). The verifier proves `0 <= a && a <= b && b <= len(P)` (`verify/call_requires`), then
+  sets the length to `len(old P) - (b - a)`, keeps `P[k] == old(P)[k]` for `k < a` and moves the tail down,
+  `P[k] == old(P)[k + (b - a)]` for `a <= k`, preserving sibling fields. The removed elements are dropped once.
+  Rust emits hand `P.drain(a as usize..b as usize);` (`P.drain(..b as usize);` for a literal `0` start) when the
+  catalog runs unchecked (R-6e-18); otherwise it first checks the range and fails as a foreign `requires`
+  violation. LLVM rejects it as `codegen/unsupported_type` (native paths llvm_pending, SD-LANG-14).
+  Tests: [accept](tests/spec/r6e_32_vec_drain.pruv), [run-time range check](tests/spec/r6e_32_drain_guard.pruv),
+  [runtime](tests/runtime/sdl13_vec_drain.pruv), rejected: [range not proved](tests/spec/r6e_32_drain_range.pruv),
+  [tail fact](tests/spec/r6e_32_drain_tail.pruv), [read-only vector](tests/spec/r6e_32_drain_borrowed.pruv),
+  [view list](tests/spec/r6e_32_drain_view_list.pruv), [LLVM](tests/spec/r6e_32_drain_llvm.pruv),
+  [statement only](tests/must_reject/sdl13_drain_value.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -2355,11 +2393,23 @@ borrowed value is live.
   prove. An integer literal or any other non-`char` type must still be `i64` (`type/type_mismatch`, for example
   a `u8`), and `string_push_str` does not take a `char`. The statement `x = string_push_char(move x, c)` on a
   local `x` with a `char` `c` is emitted by the Rust backend as hand `x.push(c);` in verified code (as LG1 MI,
-  not with `--foreign-checks all`, a trusted function or cost mode, which keep the checking wrapper); other
-  forms pass `(c as i64)` to the R-6g8-2 wrapper. LLVM widens the `char` code point
+  not with `--foreign-checks all`, a trusted function or cost mode, which keep the checking wrapper), and
+  `x = string_prepend_char(move x, c)` is hand `x.insert(0, c);` under the same conditions (SD-LANG-13; field places
+  in R-6g8-2c); other forms pass `(c as i64)` to the R-6g8-2 wrapper. LLVM widens the `char` code point
   to `i64` and uses the same encoder. Tests: [runtime](tests/runtime/sdl12_push_char.pruv), [wrapper kept under `--foreign-checks all`](tests/runtime/sdl12_push_char_all.pruv),
   [accept](tests/spec/r6g8_2b_char_arg.pruv), [width](tests/spec/r6g8_2b_char_len.pruv),
   [u8](tests/must_reject/sdl12_push_u8.pruv), [push_str](tests/must_reject/sdl12_push_char_text.pruv).
+- R-6g8-2c **A `char` pushed into a field, prepended in place (SD-LANG-13, 2026-12-02).** The R-6g8-2b hand form
+  also covers a field place and the prepend: `P.f = string_push_char(move P.f, c)` is `P.f.push(c);` and
+  `x = string_prepend_char(move x, c)` / `P.f = string_prepend_char(move P.f, c)` is `x.insert(0, c);` /
+  `P.f.insert(0, c);`, under the same conditions (verified code, a `char` `c`, the moved source is the assigned place;
+  `--no-verify`, `--foreign-checks all`, a trusted function, cost mode and a boxed (recursive) field path keep the
+  checking wrapper). Rust `String::insert(0, c)` gives the same string as the wrapper, the code point first, and the
+  proof is the R-6g8-2 one (`len(s) + 4 <= 2^40`, the encoding at 0, `s` shifted by its width). A form whose result goes
+  to another place (`let t = string_push_char(move s, 'x')`) keeps the wrapper with `(c as i64)`. LLVM is unchanged
+  (the R-6g8-2b encoder). Tests: [accept](tests/spec/r6g8_2c_field_prepend.pruv),
+  [runtime](tests/runtime/sdl13_push_char_field.pruv), [wrapper under `--foreign-checks all`](tests/spec/r6g8_2c_field_all.pruv),
+  [field `u8`](tests/spec/r6g8_2c_field_u8.pruv), [field `u8`, must_reject](tests/must_reject/sdl13_push_field_u8.pruv).
 - R-6g8-3 **Static text locals.** An immutable `let x: str = "lit";` whose every read is a borrow (a `str`
   parameter of a catalog or user call, `len(x)`, `x[i]`, or the source of `subview` / `substr`) and whose name is
   bound once in the function is emitted by the Rust backend as `let x: &'static str = "lit";`, as hand Rust

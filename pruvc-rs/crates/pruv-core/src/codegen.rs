@@ -4905,7 +4905,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         self.moving.clear();
                         return Ok(());
                     }
-                    if self.push_char_in_place(ind, &x.name, call)? {
+                    if self.push_char_in_place(ind, &x.name, &[], call)? {
                         self.moving.clear();
                         return Ok(());
                     }
@@ -4926,6 +4926,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 if let Expr::Call(call) = &x.value {
                     // LG1 MI: `P.f = map_insert::<K, V>(move P.f, k, v)` inserts in place on the field
                     if self.map_insert_in_place(ind, &x.name, &x.fields, call)? {
+                        return Ok(());
+                    }
+                    if self.push_char_in_place(ind, &x.name, &x.fields, call)? {
                         return Ok(());
                     }
                     if call.name == "vec_push" && !self.fmap.contains_key(&call.name)
@@ -5790,6 +5793,21 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 return Ok(format!("{}.clear()", self.e(&place.expr)?));
             }
         }
+        if x.name == "vec_drain" {
+            // SD-LANG-13 (qwen gap 32): hand `v.drain(a..b);`, `..b` for a literal 0 start
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            if let Expr::InoutArg(place) = &x.args[0] {
+                let (p, a, b) = (self.e(&place.expr)?, self.e(&x.args[1])?, self.e(&x.args[2])?);
+                let zero = matches!(&x.args[1], Expr::IntLit(l) if l.value == "0");
+                if self.unchecked_collections() {
+                    let start = if zero { String::new() } else { format!("({a}) as usize") };
+                    return Ok(format!("{p}.drain({start}..({b}) as usize)"));
+                }
+                return Ok(format!(
+                    "{{ let pruv_a: i64 = {a}; let pruv_b: i64 = {b}; if pruv_a < 0 || pruv_a > pruv_b || pruv_b > ({p}.len() as i64) {{ pruv_g6_req(\"vec_drain\", \"0 <= a && a <= b && b <= len(v)\"); }} {p}.drain((pruv_a as usize)..(pruv_b as usize)); }}"
+                ));
+            }
+        }
         if x.name == "vec_reserve" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             if let Expr::InoutArg(place) = &x.args[0] {
@@ -5929,18 +5947,28 @@ pruv_hi <= (pruv_b.len() as i128) && \
     /// scalar value by type and verified code proved `len(x) + 4 <= 2^40`. Like LG1 MI, other code (unverified,
     /// `--foreign-checks all`, a trusted function in the program, cost mode) keeps the R-6g8-2 wrapper, which
     /// checks the requires and postconditions and charges the budget.
-    fn push_char_in_place(&mut self, ind: usize, name: &str, call: &Call) -> R<bool> {
-        if call.name != "string_push_char" || self.fmap.contains_key(&call.name) || self.cost
+    /// SD-LANG-13: a field place `P.f = string_push_char(move P.f, c)` is `P.f.push(c);` and
+    /// `string_prepend_char` is `P.insert(0, c);` (same requires `len + 4 <= 2^40`, same result string).
+    fn push_char_in_place(&mut self, ind: usize, name: &str, fields: &[String], call: &Call) -> R<bool> {
+        let method = match call.name.as_str() {
+            "string_push_char" => "push",
+            "string_prepend_char" => "insert",
+            _ => return Ok(false),
+        };
+        if self.fmap.contains_key(&call.name) || self.cost
             || !self.unchecked_collections()
-            || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields.is_empty())
+            || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
             || !call.args.get(1).is_some_and(|c| is_char_key(expr_ty(c).as_deref()))
+            || (!self.boxed.is_empty() && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
         {
             return Ok(false);
         }
         let (_, src) = crate::foreign_shim::inst_types(call);
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
+        let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
         let c = self.e(&call.args[1])?;
-        self.emit(ind, &format!("{name}.push({c});"));
+        let args = if method == "insert" { format!("0, {c}") } else { c };
+        self.emit(ind, &format!("{place}.{method}({args});"));
         Ok(true)
     }
 

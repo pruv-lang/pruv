@@ -1,0 +1,5 @@
+{
+  "gen_contains": [
+    "eat(o: ::std::option::Option<P>) -> i64"
+  ]
+}

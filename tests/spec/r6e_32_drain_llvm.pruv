@@ -1,0 +1,6 @@
+// spec: R-6e-32 reject
+fn f(inout v: Vec<i64>, k: i64) -> ()
+  requires 0 <= k && k <= len(v)
+{
+  vec_drain::<i64>(inout v, 0, k);
+}

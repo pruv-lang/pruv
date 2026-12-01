@@ -1952,6 +1952,13 @@ must_reject|tests/must_reject/sdl12_push_u8.pruv	1 case: obl=0 1	--infer=bc804ac
 must_reject|tests/must_reject/sdl12_view_array_move.pruv	1 case: obl=0 1	--infer=923c9c0f6472
 must_reject|tests/must_reject/sdl12_view_array_write.pruv	1 case: obl=0 1	--infer=4413a7ba6b04
 must_reject|tests/must_reject/sdl12_view_vec_mutate.pruv	1 case: obl=0 1	--infer=900dbd28a6cc
+must_reject|tests/must_reject/sdl13_drain_alias.pruv	1 case: obl=0 1	--infer=e2db40cb185d
+must_reject|tests/must_reject/sdl13_drain_deque_read.pruv	1 case: obl=0 1	--infer=3dc500bc2efe
+must_reject|tests/must_reject/sdl13_drain_value.pruv	1 case: obl=0 1	--infer=224030f0ea18
+must_reject|tests/must_reject/sdl13_push_field_u8.pruv	1 case: obl=0 1	--infer=d64172e6c834
+must_reject|tests/must_reject/sdl13_some_read_no_alloc.pruv	1 case: obl=0 1	--infer=2684a38b1eef
+must_reject|tests/must_reject/sdl13_take_opt_read_arg.pruv	1 case: obl=0 1	--infer=f4411c0128e2
+must_reject|tests/must_reject/sdl13_take_opt_twice.pruv	1 case: obl=0 1	--infer=9155c8d5baac
 must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=13 1	--infer=7b9b893bf926
 must_reject|tests/must_reject/sdl4_loop_labeled_exit.pruv	1 case: obl=0 1	--infer=5aa1a102b123
 must_reject|tests/must_reject/sdl5_loop_entry.pruv	1 case: obl=13 1	--infer=714f326f94d2
@@ -2699,6 +2706,10 @@ runtime|tests/runtime/sdl12_opt_borrowed_str_arg.pruv	1 case: obl=17 1	--infer=4
 runtime|tests/runtime/sdl12_opt_borrowed_str_use.pruv	1 case: obl=34 1	--infer=f02af67a93f0
 runtime|tests/runtime/sdl12_push_char.pruv	1 case: obl=86 1	--infer=b77f5f5744e2
 runtime|tests/runtime/sdl12_push_char_all.pruv	1 case: obl=86 1	--infer=9b3e157ab1c2
+runtime|tests/runtime/sdl13_push_char_field.pruv	1 case: obl=194 1	--infer=99b53d5c1ee8
+runtime|tests/runtime/sdl13_take_opt_struct.pruv	1 case: obl=9 1	--infer=0d511eae3d7e
+runtime|tests/runtime/sdl13_turns_shape.pruv	1 case: obl=53 1	--infer=3fe5130cd8d6
+runtime|tests/runtime/sdl13_vec_drain.pruv	1 case: obl=96 1	--infer=00b7ffdda861
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	--infer=e9e8575ca6ba
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	--infer=7b0bc505ec99
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=64 1	--infer=8fb1138aa0e7

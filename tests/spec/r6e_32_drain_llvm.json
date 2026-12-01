@@ -1,0 +1,1 @@
+{"backend": "llvm", "stage": "codegen", "code": "unsupported_type", "out_contains": ["vec_drain needs the Rust backend"], "line": 5}

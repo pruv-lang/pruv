@@ -1,0 +1,25 @@
+// R-6g8-2c (SD-LANG-13, r1 leftovers): a char pushed into a record field is `P.f.push(c);`, a prepend is
+// `x.insert(0, c);` / `P.f.insert(0, c);`; the string is the same as the R-6g8-2 wrapper's
+struct Doc { title: String, n: i64 }
+
+fn wrap(inout d: Doc, c: char) -> () ! alloc
+  requires len(d.title) <= 4000
+  ensures len(d.title) <= len(old(d).title) + 8
+{
+  d.title = string_prepend_char(move d.title, c);
+  d.title = string_push_char(move d.title, c);
+}
+
+pub fn run(s: str) -> i64 ! alloc requires len(s) <= 1000 {
+  let mut d: Doc = Doc { title: string_new(), n: 0 };
+  let mut rev: String = string_new();
+  for c in s.chars() invariant len(d.title) <= 4 * index(c) && len(rev) <= 4 * index(c) {
+    d.title = string_push_char(move d.title, c);
+    rev = string_prepend_char(move rev, c);
+  }
+  wrap(inout d, '|');
+  let mut h: i64 = 0;
+  for c in d.title.chars() invariant 0 <= h && h <= 1000000007 { h = (h * 31 + i64(c)) % 1000000007; }
+  for c in rev.chars() invariant 0 <= h && h <= 1000000007 { h = (h * 31 + i64(c)) % 1000000007; }
+  return h * 10000 + len(d.title) * 100 + len(rev);
+}

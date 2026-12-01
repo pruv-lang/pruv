@@ -1,0 +1,7 @@
+// spec: R-6e-32 reject
+fn f(s: str) -> i64 ! alloc {
+  let mut l: Vec<ref str> = vec_new::<ref str>();
+  vec_push::<ref str>(inout l, s);
+  vec_drain::<ref str>(inout l, 0, 1);
+  return len(l);
+}

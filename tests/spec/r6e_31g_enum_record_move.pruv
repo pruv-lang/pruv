@@ -1,0 +1,15 @@
+// spec: R-6e-31g reject
+// the variant binder borrows: its Option<P> field cannot be moved out
+pub struct P { t: String, n: i64 }
+pub struct H { o: Option<P>, k: i64 }
+pub enum E { A(h: H), B }
+pub fn run() -> i64 ! alloc {
+  let e: E = E::A(H { o: Some::<P>(P { t: string_from("ab"), n: 1 }), k: 3 });
+  match e {
+    E::A(h) => {
+      match h.o { Some(p) => { let a: i64 = p.n; } None => { } }
+      match h.o { Some(q) => { return q.n; } None => { return 0; } }
+    }
+    E::B => { return 0; }
+  }
+}

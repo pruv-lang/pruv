@@ -1,0 +1,36 @@
+// R-6e-32 (qwen gap 32): `vec_drain` removes `[a, b)` in place; a VecDeque prefix drain is hand `turns.drain(..k);`
+struct D { a: [u8], t: i64 }
+struct Window { turns: VecDeque<D>, trimmed: bool }
+
+pub fn run(k: i64, a: i64, b: i64) -> i64 ! alloc
+  requires 0 <= k && k <= 5 && 0 <= a && a <= b && b <= 5
+{
+  let mut w: Window = Window { turns: vec_new::<D>(), trimmed: false };
+  let mut v: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < 5 invariant 0 <= i && i <= 5 && len(w.turns) == i && len(v) == i decreases 5 - i {
+    let p: [u8] = alloc(i, 0);
+    w.turns = vec_push::<D>(move w.turns, D { a: move p, t: i * 10 });
+    v = vec_push::<i64>(move v, i + 1);
+    i = i + 1;
+  }
+  vec_drain::<D>(inout w.turns, 0, k);
+  w.trimmed = k > 0;
+  vec_drain::<i64>(inout v, a, b);
+  let mut s: i64 = 0;
+  let mut j: i64 = 0;
+  while j < len(w.turns) invariant 0 <= j && j <= len(w.turns) && 0 <= s && s <= j * 100 decreases len(w.turns) - j {
+    let t: i64 = vec_get::<D>(w.turns, j).t;
+    let n: i64 = len(vec_get::<D>(w.turns, j).a);
+    if t >= 0 && t <= 40 && n <= 50 { s = s + t + n; }
+    j = j + 1;
+  }
+  let mut q: i64 = 0;
+  let mut m: i64 = 0;
+  while m < len(v) invariant 0 <= m && m <= len(v) && 0 <= q && q <= 999999 decreases len(v) - m {
+    let x: i64 = vec_get::<i64>(v, m);
+    if x >= 0 && x <= 9 && q <= 99999 { q = q * 10 + x; }
+    m = m + 1;
+  }
+  return s * 1000000 + q;
+}

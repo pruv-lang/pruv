@@ -1,0 +1,6 @@
+// R-6e-32: a VecDeque place in a borrowed record cannot be drained
+struct D { a: [u8] }
+struct W { turns: VecDeque<D> }
+fn f(w: W) -> () {
+  vec_drain::<D>(inout w.turns, 0, 0);
+}

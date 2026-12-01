@@ -6031,6 +6031,34 @@ impl<'a> FnVerifier<'a> {
                 self.store_collection_place(&place.expr, st, Val::Arr(empty), g)?;
                 Ok(Val::Unit)
             }
+            "vec_drain" => {
+                // SD-LANG-13 (qwen gap 32): removes `[a, b)`; requires `0 <= a <= b <= len(v)`; the prefix stays,
+                // the tail moves down by `b - a`
+                let v = argv(0)?.try_arr()?.clone();
+                let lo = argv(1)?.try_ast()?.clone();
+                let hi = argv(2)?.try_ast()?.clone();
+                if code {
+                    let ob = z.and(&[lo.ge_i(0), lo.le(&hi), hi.le(&v.n)]);
+                    self.prove_core(&st, g, &ob, pos(e), "call_requires", "vec_drain: 0 <= a && a <= b && b <= len(v)", None);
+                }
+                let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()); };
+                let ty = self.t(place.ty.as_deref()).ok_or("missing collection place type")?;
+                let fresh = self.try_fresh(n, &ty)?;
+                let a = &fresh.try_arr()?.a;
+                let gap = hi.sub(&lo);
+                let len = v.n.sub(&gap);
+                let k = z.int_const(&format!("vec_drain!q{}", self.k));
+                self.k += 1;
+                let prefix = z.and(&[k.ge_i(0), k.lt(&lo)])
+                    .implies(&a.select(&k).eq(&v.a.select(&k)));
+                let suffix = z.and(&[k.ge(&lo), k.lt(&len)])
+                    .implies(&a.select(&k).eq(&v.a.select(&k.add(&gap))));
+                self.assume(st, g, z.forall(&[k.clone()], &prefix, &[]));
+                self.assume(st, g, z.forall(&[k], &suffix, &[]));
+                let out = v.like(a.clone(), len, &v.name);
+                self.store_collection_place(&place.expr, st, Val::Arr(out), g)?;
+                Ok(Val::Unit)
+            }
             "vec_reserve" => {
                 let cnt = argv(1)?.try_ast()?;
                 if code {

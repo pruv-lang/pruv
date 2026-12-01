@@ -1,0 +1,10 @@
+struct P { name: String, n: i64 }
+fn eat(take o: Option<P>) -> i64 {
+  match o { Some(p) => { return len(p.name); } None => { return 0; } }
+}
+fn twice(take o: Option<P>) -> i64 {
+  let a: i64 = eat(move o);
+  let b: i64 = eat(move o);
+  return 0;
+}
+fn main() -> i64 { return 0; }
