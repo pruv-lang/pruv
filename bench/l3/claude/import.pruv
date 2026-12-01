@@ -556,7 +556,7 @@ fn window_line(data: [u8], start: i64, end: i64, inout best: crate::entry::Ranke
 }
 
 // Induction on the number of copied records. Only the proof reads the two arrays.
-fn copied_payload(out: [i64], turns: [i64], start: i64, n: i64) -> ()
+lemma fn copied_payload(out: [i64], turns: [i64], start: i64, n: i64) -> ()
   requires 0 <= n && n <= 200 && 0 <= start && len(turns) == start + 10*n && 18 + 10*n <= len(out)
   requires forall i in 0..n: (out[18 + 10*i + 1] == turns[start + 10*i + 1] && out[18 + 10*i + 3] == turns[start + 10*i + 3])
   ensures sum(i in 0..n: out[18 + 10*i + 1] + out[18 + 10*i + 3]) == sum(i in 0..n: turns[start + 10*i + 1] + turns[start + 10*i + 3])

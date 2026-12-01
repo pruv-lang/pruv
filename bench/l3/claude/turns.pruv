@@ -274,7 +274,7 @@ fn clipped_word(clipped: bool) -> i64
 }
 
 // Prefix induction on the finished, immutable records. The loop body only advances k.
-fn packed_sizes(a: [i64], t: i64, first: i64, end: i64, c: Collector, kept: i64) -> ()
+lemma fn packed_sizes(a: [i64], t: i64, first: i64, end: i64, c: Collector, kept: i64) -> ()
   requires 0 <= t && 0 <= kept && kept <= 200 && kept <= len(c.drafts) && t + 10*kept <= len(a)
   requires 0 <= first && first <= end && end <= 30000000
   requires packed(a, t, kept, first, end)

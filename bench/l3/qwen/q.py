@@ -7,7 +7,8 @@ from oracle import normalize
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work' / 'q'
 NODE = '/opt/homebrew/bin/node'
-PAIRS = ['py/rust', 'py/llvm', 'rs/rust', 'rs/llvm']
+# PF: the py compiler is frozen and test_impl.py builds rs pairs only; `--vs-py` adds the py pairs (test_impl.py --vs-py first).
+PAIRS = ['rs/rust', 'rs/llvm']
 
 def run(cmd):
     p = subprocess.run([str(x) for x in cmd], capture_output=True, text=True, timeout=1800)
@@ -64,7 +65,8 @@ def reference(items,name):
     return run([NODE,'--experimental-strip-types',HERE/'reference.mjs',manifest])
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--count',type=int,default=20000);ap.add_argument('--seed',type=int,default=20261116);a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--count',type=int,default=20000);ap.add_argument('--seed',type=int,default=20261116);ap.add_argument('--vs-py',action='store_true');a=ap.parse_args()
+    pairs=(['py/rust','py/llvm'] if a.vs_py else [])+PAIRS
     items,normal=prepare(a.count,a.seed)
     expected=reference(items,'manifest');norm=dict(zip([x['thread'] for x in normal],reference(normal,'normalized')))
     # Compare real list entries as well as head/tail/read; fixed edges include large files.
@@ -77,7 +79,7 @@ def main():
     listed.append(dict(home=str(home),folder='/project',thread='list-cap',list=True,policy=None))
     expected_lists=reference(listed,'lists')
     report={'seed':a.seed,'transcripts':len(items),'list_scenarios':len(listed),'pairs':{}}
-    for pair in PAIRS:
+    for pair in pairs:
         exe=HERE/'work'/pair.replace('/','_')/'runner';stats={'same':0,'P1':0,'P4':0,'P5':0,'unexplained':0,'list_same':0,'list_P4':0};bad=[]
         for start in range(0,len(items),100):
             batch=items[start:start+100];got=run([exe]+[x['path'] for x in batch])
