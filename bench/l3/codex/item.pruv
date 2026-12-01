@@ -4,32 +4,53 @@
 // Invariant len(reply) <= used <= 32768. The fold is replayed into the real collector by read.pruv (one answer per
 // turn, with a padding scalar when clipped).
 
-pub struct RawTurn { prompt: [u8], reply: [u8], nreply: i64, rbytes: i64, rclipped: bool, tools: i64, has_plan: bool, plan: str, created: [u8], completed: [u8] }
+pub struct Turn {
+  prompt: String,
+  reply: String,
+  replies: i64,
+  tools: i64,
+  clipped: bool,
+  created: Option<[u8; 24]>,
+  completed: Option<[u8; 24]>
+}
 
-fn fold_reply(inout reply: [u8], inout used: i64, inout clipped: bool, text: str) -> () ! alloc
+pub struct RawTurn {
+  prompt: String,
+  reply: String,
+  replies: i64,
+  tools: i64,
+  clipped: bool,
+  created: Option<[u8; 24]>,
+  completed: Option<[u8; 24]>,
+  rbytes: i64,
+  has_plan: bool,
+  plan: str
+}
+
+fn fold_reply(take reply: String, inout used: i64, inout clipped: bool, text: str) -> String ! alloc
   requires len(reply) <= used && used <= 32768 && len(text) <= 100000000
-  ensures len(reply) <= used && used <= 32768
+  ensures len(result) <= used && used <= 32768
 {
-  if len(text) == 0 { return; }
-  if used >= 32768 { return; }
+  if len(text) == 0 || used >= 32768 { return move reply; }
   let room: i64 = 32768 - used;
   let mut sep: i64 = 0;
   if len(reply) > 0 { sep = 2; }
+  let mut out: String = move reply;
   if sep + len(text) <= room {
-    arr_append(inout reply, "\n\n", 0, sep);
-    arr_append(inout reply, text, 0, len(text));
+    if sep == 2 { out = string_push_str(move out, "\n\n"); }
     used = used + sep + len(text);
-    return;
+    return string_push_str(move out, text);
   }
   if sep == 2 && room < 2 {
-    arr_append(inout reply, "\n\n", 0, room);
+    out = string_push_str(move out, "\n");
   } else {
     let cp: ref str = crate::text::clip_bytes(text, room - sep);
-    arr_append(inout reply, "\n\n", 0, sep);
-    arr_append(inout reply, cp, 0, len(cp));
+    if sep == 2 { out = string_push_str(move out, "\n\n"); }
+    out = string_push_str(move out, cp);
   }
   used = 32768;
   clipped = true;
+  return move out;
 }
 
 // itemText: item.text when a string; else the nonempty string `text` fields of the content parts joined by a blank line.
@@ -62,18 +83,13 @@ pub fn item_text(d: crate::json::JsonDocument, it: i64) -> str ! alloc
   return string_to_str(out);
 }
 
-// 24-byte timestamp of the field `key` of turn t via isoOf, else an empty array.
-fn stamp(d: crate::json::JsonDocument, t: i64, key: str) -> [u8] ! alloc
+// 24-byte timestamp of the field `key` of turn t via isoOf.
+fn stamp(d: crate::json::JsonDocument, t: i64, key: str) -> Option<[u8; 24]> ! alloc
 {
-  let empty: [u8] = alloc(0, 0);
   let f: i64 = crate::util::field(d, t, key);
-  if f < 0 { return empty; }
+  if f < 0 { return None::<[u8; 24]>; }
   let iso: crate::time::Iso = crate::time::iso_of(d, f);
-  match iso.at {
-    Some(b) => { return copy(b); }
-    None => {}
-  }
-  return empty;
+  return iso.at;
 }
 
 pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
@@ -81,10 +97,10 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
 {
   let children: crate::util::Bounds = crate::util::children(d, crate::util::field(d, t, "items"));
   let mut child: i64 = children.lo;
-  let mut prompt: [u8] = alloc(0, 0);
+  let mut prompt: String = string_new();
   let mut nreply: i64 = 0;
   let mut rbytes: i64 = 0;
-  let mut reply: [u8] = alloc(0, 0);
+  let mut reply: String = string_new();
   let mut used: i64 = 0;
   let mut clipped: bool = false;
   let mut tools: i64 = 0;
@@ -103,8 +119,8 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
       if crate::access::string_is(d, ty, "userMessage") == 1 {
         let x: str = item_text(d, it);
         if !crate::text::is_blank(x) && len(x) <= 290000000 - len(prompt) {
-          if len(prompt) > 0 { arr_append(inout prompt, "\n\n", 0, 2); }
-          arr_append(inout prompt, x, 0, len(x));
+          if len(prompt) > 0 { prompt = string_push_str(move prompt, "\n\n"); }
+          prompt = string_push_str(move prompt, x);
         }
       } else if crate::access::string_is(d, ty, "agentMessage") == 1 {
         // commentary is not an answer
@@ -113,7 +129,7 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
         if !crate::text::is_blank(x) && len(x) <= 100000000 {
           nreply = nreply + 1;
           rbytes = rbytes + len(x);
-          fold_reply(inout reply, inout used, inout clipped, x);
+          reply = fold_reply(move reply, inout used, inout clipped, x);
         }
       } else if crate::access::string_is(d, ty, "plan") == 1 {
         // a plan item is not a tool; the last nonblank text of the turn wins
@@ -127,5 +143,9 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
       }
     }
   }
-  return RawTurn { prompt: move prompt, reply: move reply, nreply: nreply, rbytes: rbytes, rclipped: clipped, tools: tools, has_plan: has_plan, plan: move plan, created: stamp(d, t, "startedAt"), completed: stamp(d, t, "completedAt") };
+  return RawTurn {
+    prompt: move prompt, reply: move reply, replies: nreply, tools: tools, clipped: clipped,
+    created: stamp(d, t, "startedAt"), completed: stamp(d, t, "completedAt"),
+    rbytes: rbytes, has_plan: has_plan, plan: move plan
+  };
 }

@@ -1,202 +1,124 @@
-// readCodex page handling, held turns and the final packet.
-// Held-turn state (caller owned, see root.pruv):
-//   hs [8]      0 held count (<= 200), 1 arena bytes used, 2 budget bytes (prompt + capped reply sizes, <= 2097152),
-//               3 plan seen (0/1), 4 full (0/1)
-//   ht [2000]   10 words per held turn, newest first: 0 prompt off, 1 prompt len, 2 reply off, 3 reply len (folded, <= 32768),
-//               4 reply count, 5 reply clipped, 6 tools, 7 createdAt off (-1 none), 8 completedAt off (-1 none), 9 unused
-//   hb byte arena (up to 8700000 bytes): 2097152 prompt bytes + 200 * 32768 folded replies + 200 * 48 stamps fit
-// Held turns keep their reply already folded exactly as TurnCollector.answer folds it (item.pruv). The replay feeds
-// begin; one answer with the folded text (plus one padding scalar when the fold was clipped, so that the
-// collector sets clipped and saturates its budget without changing the kept bytes); tool x count. Folded replies of a
-// clipped turn are at least 32765 bytes long, so the 4-byte padding scalar always overflows and is cut off again.
+// Turns arrive newest first. Admission counts the prompt and capped reply bytes.
+pub struct Held { turns: Vec<crate::item::Turn>, bytes: i64, plan_seen: bool, pl: [i64], pb: [u8] }
 
-// One page of thread/turns/list: classify every object of result.data newest first, keep the last-plan, apply the
-// budgets. Open when the page fit, Full when the turn or byte budget is full (hand `absorb` returns true), Broken
-// when a bound that cannot happen was exceeded.
+pub pred fn ok(h: Held) -> bool {
+  return len(h.turns) <= 200 && 0 <= h.bytes && h.bytes <= 2097152 &&
+    len(h.pl) == 64 && len(h.pb) == 18024 &&
+    -1 <= h.pl[0] && h.pl[0] <= 30 && 0 <= h.pl[1] && h.pl[1] <= 100000000 &&
+    0 <= h.pl[62] && h.pl[62] <= 18000 && (h.pl[63] == 0 || h.pl[63] == 1);
+}
+
+pub fn empty_held() -> Held ! alloc
+  ensures ok(result)
+{
+  let mut pl: [i64] = alloc(64, 0);
+  pl[0] = -1;
+  let pb: [u8] = alloc(18024, 0);
+  return Held { turns: vec_new::<crate::item::Turn>(), bytes: 0, plan_seen: false, pl: move pl, pb: move pb };
+}
+
+fn stamp_bytes(s: Option<[u8; 24]>) -> [u8] ! alloc
+  ensures len(result) == 0 || len(result) == 24
+{
+  match s {
+    Some(b) => { return copy(b); }
+    None => { let empty: [u8] = alloc(0, 0); return empty; }
+  }
+}
+
 pub enum Absorbed { Open, Full, Broken }
 
-pub fn absorb(d: crate::json::JsonDocument, rid: i64, inout hs: [i64], inout ht: [i64], inout hb: [u8], inout pl: [i64], inout pb: [u8]) -> Absorbed ! alloc
-  requires len(hs) == 8 && len(ht) == 2000 && len(hb) <= 8700000 && len(pl) == 64 && len(pb) == 18024
-  requires 0 <= hs[0] && hs[0] <= 200 && hs[1] == len(hb) && 0 <= hs[2] && hs[2] <= 2097152
-  requires -1 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000 && (pl[63] == 0 || pl[63] == 1)
-  ensures len(hs) == 8 && len(ht) == 2000 && len(hb) <= 8700000 && len(pl) == 64 && len(pb) == 18024
-  ensures 0 <= hs[0] && hs[0] <= 200 && hs[1] == len(hb) && 0 <= hs[2] && hs[2] <= 2097152
-  ensures -1 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000 && (pl[63] == 0 || pl[63] == 1)
+pub fn absorb(d: crate::json::JsonDocument, rid: i64, inout h: Held) -> Absorbed ! alloc
+  requires ok(h)
+  ensures ok(h)
 {
   let children: crate::util::Bounds = crate::util::children(d, crate::util::field(d, rid, "data"));
   let mut child: i64 = children.lo;
   while child < children.hi
     invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6
-    invariant len(hs) == 8 && len(ht) == 2000 && len(hb) <= 8700000 && len(pl) == 64 && len(pb) == 18024
-    invariant 0 <= hs[0] && hs[0] <= 200 && hs[1] == len(hb) && 0 <= hs[2] && hs[2] <= 2097152
-    invariant -1 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000 && (pl[63] == 0 || pl[63] == 1)
+    invariant ok(h)
     decreases len(d.tape) / 6 - child
   {
     let t: i64 = child;
     child = crate::util::sibling(d, child);
     if crate::access::kind(d, t) == 6 {
       let raw: crate::item::RawTurn = crate::item::read_turn(d, t);
-      // the first plan met (newest first) is the last plan; later turns never replace it, even when it yields none
-      if hs[3] == 0 && raw.has_plan {
-        hs[3] = 1;
-        let mut at: [u8] = alloc(0, 0);
-        if len(raw.completed) == 24 { at = copy(raw.completed); }
-        else if len(raw.created) == 24 { at = copy(raw.created); }
-        if len(raw.plan) <= 100000000 && (len(at) == 0 || len(at) == 24) {
-          crate::plan::codex_plan(raw.plan, at, inout pl, inout pb);
+      if !h.plan_seen && raw.has_plan {
+        h.plan_seen = true;
+        let mut at: Option<[u8; 24]> = raw.completed;
+        match at {
+          Some(b) => {}
+          None => { at = raw.created; }
+        }
+        if len(raw.plan) <= 100000000 {
+          crate::plan::codex_plan(raw.plan, stamp_bytes(at), inout h.pl, inout h.pb);
         }
       }
-      let plen: i64 = len(raw.prompt);
-      let rlen: i64 = len(raw.reply);
-      if raw.rbytes < 0 { return Absorbed::Broken; }
-      if plen > 0 || raw.nreply > 0 {
+      if len(raw.prompt) > 0 || raw.replies > 0 {
         let mut rb: i64 = raw.rbytes;
+        if rb < 0 { return Absorbed::Broken; }
         if rb > 32768 { rb = 32768; }
-        let size: i64 = plen + rb;
-        if hs[0] >= 200 || hs[2] + size > 2097152 { return Absorbed::Full; }
-        let needed: i64 = hs[1] + plen + rlen + 48;
-        if needed > 8700000 { return Absorbed::Broken; }
-        if rlen > 32768 || raw.tools < 0 || raw.nreply < 0 { return Absorbed::Broken; }
-        let h: i64 = hs[0];
-        let b: i64 = 10 * h;
-        let mut u: i64 = hs[1];
-        ht[b] = u;
-        ht[b + 1] = plen;
-        arr_append(inout hb, raw.prompt, 0, plen);
-        u = u + plen;
-        ht[b + 2] = u;
-        ht[b + 3] = rlen;
-        arr_append(inout hb, raw.reply, 0, rlen);
-        u = u + rlen;
-        ht[b + 4] = raw.nreply;
-        ht[b + 5] = 0;
-        if raw.rclipped { ht[b + 5] = 1; }
-        ht[b + 6] = raw.tools;
-        ht[b + 7] = -1;
-        if len(raw.created) == 24 {
-          ht[b + 7] = u;
-          arr_append(inout hb, raw.created, 0, 24);
-          u = u + 24;
-        }
-        ht[b + 8] = -1;
-        if len(raw.completed) == 24 {
-          ht[b + 8] = u;
-          arr_append(inout hb, raw.completed, 0, 24);
-          u = u + 24;
-        }
-        ht[b + 9] = 0;
-        hs[0] = h + 1;
-        hs[1] = u;
-        hs[2] = hs[2] + size;
+        if len(h.turns) >= 200 || len(raw.prompt) > 2097152 - h.bytes - rb { return Absorbed::Full; }
+        h.bytes = h.bytes + len(raw.prompt) + rb;
+        let prompt: String = move raw.prompt;
+        let reply: String = move raw.reply;
+        let turn: crate::item::Turn = crate::item::Turn {
+          prompt: move prompt, reply: move reply, replies: raw.replies, tools: raw.tools,
+          clipped: raw.clipped, created: raw.created, completed: raw.completed
+        };
+        h.turns = vec_push::<crate::item::Turn>(move h.turns, move turn);
       }
     }
   }
   return Absorbed::Open;
 }
 
-// A 24-byte stamp of the arena is present at o and valid UTF-8 (no copy).
-fn stamp_ok(hb: [u8], o: i64) -> bool
+fn padded_reply(text: str) -> String ! alloc
+  requires len(text) <= 32768
+  ensures len(result) == len(text) + 4
 {
-  if o < 0 || o > len(hb) - 24 { return false; }
-  return span_ok(subview(hb, o, o + 24));
+  let out: String = string_from(text);
+  return string_push_str(move out, "😀");
 }
 
-fn view(hb: [u8], start: i64, n: i64) -> ref str from(hb)
-  requires n >= 0 && (start < 0 || start <= len(hb) - n)
-  ensures len(result) <= n
-{
-  if start >= 0 {
-    if span_ok(subview(hb, start, start + n)) { return subview(hb, start, start + n); }
-  }
-  return subview(hb, 0, 0);
-}
-
-// One held turn into the collector: begin, the folded reply when present, then its tool items.
-fn feed(inout collector: crate::turns::Collector, hb: [u8], po: i64, pn: i64, co: i64, ans: bool, ro: i64, rn: i64, pad: i64, dc: i64, tools: i64) -> bool ! alloc
+// A clipped fold leaves at most three free bytes. The collector drops the four-byte
+// scalar and records the clip, including when the fold kept exactly 32768 bytes.
+fn feed(inout collector: crate::turns::Collector, turn: crate::item::Turn) -> bool ! alloc
   requires crate::turns::ok(collector) && collector.begun < 200
-  requires 0 <= po && 0 <= pn && pn <= len(hb) - po && pn <= 100000000 && 0 <= ro && 0 <= rn && rn <= len(hb) - ro && rn <= 99999996 && (pad == 0 || pad == 4)
-  requires (co == -1 || (0 <= co && co <= len(hb) - 24)) && (dc == -1 || (0 <= dc && dc <= len(hb) - 24)) && 0 <= tools && tools <= 100000000
-  ensures crate::turns::ok(collector) && collector.begun == old(collector).begun + 1
+  ensures crate::turns::ok(collector) && collector.begun <= old(collector).begun + 1
 {
-  crate::turns::begin(inout collector, view(hb, po, pn), view(hb, co, 24));
-  if ans {
-    if pad == 4 {
-      if rn <= 32764 { return false; }
-      let mut padded: [u8] = alloc(0, 0);
-      arr_append(inout padded, hb, ro, rn);
-      arr_append(inout padded, "😀", 0, 4);
-      crate::turns::answer(inout collector, view(padded, 0, len(padded)), view(hb, dc, 24));
+  if len(turn.prompt) > 2097152 || len(turn.reply) > 32768 || turn.tools < 0 { return false; }
+  let created_bytes: [u8] = stamp_bytes(turn.created);
+  let created: str = crate::jstr::owned_text(move created_bytes);
+  crate::turns::begin(inout collector, turn.prompt, created);
+  if turn.replies > 0 {
+    let completed_bytes: [u8] = stamp_bytes(turn.completed);
+    let completed: str = crate::jstr::owned_text(move completed_bytes);
+    if turn.clipped {
+      if len(turn.reply) <= 32764 { return false; }
+      let padded: String = padded_reply(turn.reply);
+      crate::turns::answer(inout collector, padded, completed);
     } else {
-      crate::turns::answer(inout collector, view(hb, ro, rn), view(hb, dc, 24));
+      crate::turns::answer(inout collector, turn.reply, completed);
     }
   }
-  crate::turns::tool(inout collector, tools);
+  crate::turns::tool(inout collector, turn.tools);
   return true;
 }
 
-// The bytes are valid UTF-8 (the check decoding did).
-fn span_ok(b: [u8]) -> bool
-  ensures result == utf8_valid(b)
+pub fn replay(h: Held, base: i64, items: i64, inout wire: [u8], inout bad: bool) -> crate::turns::Collected ! alloc
+  requires ok(h) && 0 <= base && base <= 3500000 && 0 <= items && items <= 30
 {
-  return utf8_valid(b);
-}
-
-// Replay oldest first. The wire stores turn text newest first and indexes rows oldest first.
-pub fn replay(ht: [i64], take held: [u8], used: i64, count: i64, base: i64, items: i64, inout wire: [u8], inout bad: bool) -> crate::turns::Collected ! alloc
-  requires len(ht) == 2000 && len(held) <= 8700000 && 0 <= count && count <= 200 && 0 <= base && base <= 3500000
-  requires 0 <= items && items <= 30
-{
-  let hb: [u8] = move held;
-  let mut lim: i64 = len(hb);
-  if used < 0 || used > lim { bad = true; } else { lim = used; }
   let mut collector: crate::turns::Collector = crate::turns::new_collector();
-  let mut fed: i64 = 0;
+  let count: i64 = len(h.turns);
   let mut j: i64 = count;
   while j > 0
-    invariant 0 <= j && j <= count && count <= 200 && len(ht) == 2000 && len(hb) <= 12300000 && 0 <= lim && lim <= len(hb)
-    invariant 0 <= fed && fed <= count && fed + j <= count
-    invariant crate::turns::ok(collector) && collector.begun == fed
+    invariant 0 <= j && j <= count && count == len(h.turns) && count <= 200
+    invariant crate::turns::ok(collector) && collector.begun <= count - j
     decreases j
   {
     j = j - 1;
-    let b: i64 = 10 * j;
-    let pn: i64 = ht[b + 1];
-    let rn: i64 = ht[b + 3];
-    let nrep: i64 = ht[b + 4];
-    let rcl: i64 = ht[b + 5];
-    let tools: i64 = ht[b + 6];
-    let mut po: i64 = -1;
-    let mut ro: i64 = -1;
-    let mut co: i64 = -2;
-    let mut dof: i64 = -2;
-    if ht[b] >= 0 && ht[b] <= 8700000 { po = ht[b]; }
-    if ht[b + 2] >= 0 && ht[b + 2] <= 8700000 { ro = ht[b + 2]; }
-    if ht[b + 7] == -1 { co = -1; } else if ht[b + 7] >= 0 && ht[b + 7] <= 8700000 { co = ht[b + 7]; }
-    if ht[b + 8] == -1 { dof = -1; } else if ht[b + 8] >= 0 && ht[b + 8] <= 8700000 { dof = ht[b + 8]; }
-    if po < 0 || pn < 0 || pn > 2097152 || po > lim - pn || ro < 0 || rn < 0 || rn > 32768 || ro > lim - rn || nrep < 0 || tools < 0 || tools > 100000000 || (rcl != 0 && rcl != 1) || co < -1 || (co >= 0 && co > lim - 24) || dof < -1 || (dof >= 0 && dof > lim - 24) {
-      bad = true;
-    } else {
-      // the spans of hb are passed as they are (no copy, D-DB28-1); a span that is not valid UTF-8 counts as empty,
-      // as decoding it did before
-      let mut pl: i64 = 0;
-      if span_ok(subview(hb, po, po + pn)) { pl = pn; }
-      let mut rl: i64 = 0;
-      let mut pd: i64 = 0;
-      if nrep > 0 {
-        if span_ok(subview(hb, ro, ro + rn)) {
-          rl = rn;
-          if rcl == 1 { pd = 4; }
-        }
-      }
-      let mut created: i64 = -1;
-      if stamp_ok(hb, co) { created = co; }
-      let mut completed: i64 = -1;
-      if stamp_ok(hb, dof) { completed = dof; }
-      if !feed(inout collector, hb, po, pl, created, nrep > 0, ro, rl, pd, completed, tools) {
-        bad = true;
-      }
-      fed = fed + 1;
-    }
+    if !feed(inout collector, vec_get::<crate::item::Turn>(h.turns, j)) { bad = true; }
   }
   let col: crate::turns::Collected = crate::turns::packet(crate::turns::finish(move collector), base, true);
   wire = alloc(8 * (20 + len(col.turns) + 2 * items) + base, 0);
@@ -205,31 +127,29 @@ pub fn replay(ht: [i64], take held: [u8], used: i64, count: i64, base: i64, item
 }
 
 // The result packet of a finished read. Text layout: title, model, lastPlan at (24), plan item blob, then the turn texts.
-pub fn finish(hs: [i64], ht: [i64], take hb: [u8], pl: [i64], pb: [u8], title: str, model: str, more: bool) -> [u8] ! alloc
-  requires len(hs) == 8 && len(ht) == 2000 && len(hb) <= 8700000 && len(pl) == 64 && len(pb) == 18024
-  requires 0 <= hs[0] && hs[0] <= 200
-  requires -1 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000 && (pl[63] == 0 || pl[63] == 1)
+pub fn finish(h: Held, title: str, model: str, more: bool) -> [u8] ! alloc
+  requires ok(h)
   ensures len(result) >= 24
 {
   let empty: [u8] = alloc(0, 0);
   let tl: i64 = len(title);
   let ml: i64 = len(model);
   if tl > 1000 || ml > 1000 { return crate::packet::wire_fail(2, 6, empty); }
-  let items: i64 = pl[0];
+  let items: i64 = h.pl[0];
   let mut pitems: i64 = 0;
   let mut alen: i64 = 0;
   let mut blob: i64 = 0;
   let mut pmore: i64 = 0;
   if items > 0 {
     pitems = items;
-    blob = pl[62];
-    pmore = pl[1];
-    if pl[63] == 1 { alen = 24; }
+    blob = h.pl[62];
+    pmore = h.pl[1];
+    if h.pl[63] == 1 { alen = 24; }
   }
   let base: i64 = tl + ml + alen + blob;
   let mut bad: bool = false;
   let mut wire: [u8] = alloc(0, 0);
-  let col: crate::turns::Collected = replay(ht, move hb, hs[1], hs[0], base, pitems, inout wire, inout bad);
+  let col: crate::turns::Collected = replay(h, base, pitems, inout wire, inout bad);
   let nt: i64 = len(col.turns);
   let nx: i64 = len(col.text);
   if bad || nt < 0 || nt > 2000 || nx < 0 || nx > 2106752 || col.kept < 0 || col.kept > 200 || nt != 10 * col.kept {
@@ -247,12 +167,12 @@ pub fn finish(hs: [i64], ht: [i64], take hb: [u8], pl: [i64], pb: [u8], title: s
   let mut rows: [i64] = move col.turns;
   let mut q: i64 = 0;
   while q < pitems
-    invariant 0 <= q && q <= pitems && pitems <= 30 && 0 <= tl && tl <= 1000 && 0 <= ml && ml <= 1000 && 0 <= alen && alen <= 24 && len(rows) == nt + 2 * q && 0 <= nt && nt <= 2000 && len(pl) == 64
+    invariant 0 <= q && q <= pitems && pitems <= 30 && 0 <= tl && tl <= 1000 && 0 <= ml && ml <= 1000 && 0 <= alen && alen <= 24 && len(rows) == nt + 2 * q && 0 <= nt && nt <= 2000 && len(h.pl) == 64
     decreases pitems - q
   {
-    let o: i64 = pl[2 + 2 * q];
+    let o: i64 = h.pl[2 + 2 * q];
     if o < 0 || o > 18000 { return crate::packet::wire_fail(2, 6, empty); }
-    arr_push(inout rows, tl + ml + alen + o, pl[3 + 2 * q]);
+    arr_push(inout rows, tl + ml + alen + o, h.pl[3 + 2 * q]);
     q = q + 1;
   }
   let header: i64 = 8 * (20 + rl);
@@ -260,7 +180,7 @@ pub fn finish(hs: [i64], ht: [i64], take hb: [u8], pl: [i64], pb: [u8], title: s
   if !crate::packet::read_header(m, rows, total, inout wire) { return crate::packet::wire_fail(2, 6, empty); }
   copy_range(inout wire, header, title, 0, tl);
   copy_range(inout wire, header + tl, model, 0, ml);
-  if alen == 24 { crate::bytes::copy_span(inout wire, header + tl + ml, pb, 18000, 18024); }
-  if blob > 0 { crate::bytes::copy_span(inout wire, header + tl + ml + alen, pb, 0, blob); }
+  if alen == 24 { crate::bytes::copy_span(inout wire, header + tl + ml, h.pb, 18000, 18024); }
+  if blob > 0 { crate::bytes::copy_span(inout wire, header + tl + ml + alen, h.pb, 0, blob); }
   return wire;
 }
