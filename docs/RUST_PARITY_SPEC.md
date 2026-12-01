@@ -1330,7 +1330,6 @@ writes `hi * 4294967296 + lo`. A `[u8; N]` result held as an owned `Vec<u8>` (`f
 | `chars()` / `encode_utf16` iteration | not started | a `for` iterable over `str` code points / UTF-16 units on both backends with element facts |
 | `HashMap<[u16], i64>` | not started | owned-array map keys (hash and equality of `[u16]`) |
 | gap 35 `Option<[i64]>` struct field | `type/type_argument` | owned arrays as `Option` type arguments in the struct layout on both backends |
-| `for c in s.chars()` (r1, r1d) | R-6q-6: `str` / `String` place, binder `char`, hidden byte offset with `index(c)` in invariants; Rust `for c in s.chars()` | adapter, pair binder, `zip` partner `parse/for_iterable`; non-text place `type/for_iterable`; mutating the place `type/recursive_borrow` | scalar value, width 1..=4 inside the text, ASCII lead byte iff ASCII char (then equal); a char count is not `len(s)` | `codegen/unsupported_type` (llvm_pending) |
 | gap 37 `[[u16]]` parameter | `parse/syntax` | nested arrays (P7-8) |
 | gap 36 `f64` `to_bits`, `u64` `<<` / `\|` | `to_bits` absent; `type/small_int_op` | a bit-exact NaN story for `to_bits`; u64 shifts for the hand form `(b as u64) << 32 \| a as u64` |
 | `copy(fmt(x))` with the call as the argument | `type/type_mismatch` | R-6t-4e for a call argument (today bind it to a local first) |
@@ -1403,3 +1402,19 @@ and the `contract_domain` fix text name the current rules.
 | item | rule | rejects | proof story | LLVM |
 |---|---|---|---|---|
 | gap 35 `Option<[i64]>` / `Option<[u8]>` / `Option<Vec<i64>>` / `Option<Vec<bool>>` (g35, g35b) | R-6e-31: owned like the R-6e-29 `Option<String>` (constructor moves in, `match` moves the payload to the binder, `take` to match, struct not `Copy`) | `Option<Option<[i64]>>`, `Result<[i64], E>`, generic declaration argument `type/type_argument`; enum payload, collection element `type/foreign_owned_type`; read-parameter match, use after move `type/foreign_move` | the payload is the same buffer value (length, element array) as an array / `Vec` local, so `len(t)` / `t[i]` of the binder keep the moved-in facts | `codegen/unsupported_type` (llvm_pending) |
+| `for c in s.chars()` (r1, r1d) | R-6q-6: `str` / `String` place, binder `char`, hidden byte offset with `index(c)` in invariants; Rust `for c in s.chars()` | adapter, pair binder, `zip` partner `parse/for_iterable`; non-text place `type/for_iterable`; mutating the place `type/recursive_borrow` | scalar value, width 1..=4 inside the text, ASCII lead byte iff ASCII char (then equal); a char count is not `len(s)` | `codegen/unsupported_type` (llvm_pending) |
+
+### 19.13 SD-LANG-7 (left, as of SD-LANG-6)
+
+| item | probe today | what it needs |
+|---|---|---|
+| g38d `Option<Plan>` (struct with an array / `Vec` / `String` field) | `type/type_argument` | R-6e-31 for owned structs: drop and move of every owned field of the active payload; not `Copy` |
+| `Option<[u16]>`, `Option<[f64]>`, `Option<Vec<T>>` for non-`i64` / non-`bool` `T` | `type/type_argument` / `small_int_unsupported` | R-6e-31 for the other element types (buffer facts per element width) |
+| LLVM for R-6e-31 and R-6q-6 | `codegen/unsupported_type` (llvm_pending) | the `{i1, ptr, len}` owned payload layout with drop of the active payload; a UTF-8 decode step (char at offset, width) in the LLVM runtime |
+| `encode_utf16()` iteration (r10) | `type/for_iterable` | R-6q-6 shape over UTF-16 units: unit at offset and step (a surrogate pair is two steps), element facts `0..=65535` |
+| a `char` argument to `string_push_char` (r1 as written) | `type/type_mismatch` "expected i64, found char" | `string_push_char` taking `char` (hand Rust `s.push(c)`); today write `i64(c)` |
+| `HashMap<[u16], i64>` (r7) | `small_int_unsupported` | owned-array map keys (hash and equality of `[u16]`, LLVM map key ABI, prover key index) |
+| SD-LANG-5 audit B OPTIONAL | open | `Result<i64, i64>` `==` in code (legacy integer-result key); a value `if` of `Result<(), E>` written directly as a call argument |
+| gap 37 `[[u16]]` | `parse/syntax` | design note: rows are owned `[u16]` buffers, so R-6e-31's move / drop of an owned buffer value is the base; `len(a[i])` facts per row need a forall over rows; Rust `Vec<Vec<u16>>`, LLVM a buffer of `{ptr, len}` rows |
+| gap 40 closures | `parse/syntax` | design note: non-capturing closures passed to a known higher-order builtin, lowered to a named local function whose contract is the closure's `ensures`; capturing closures wait for an ownership rule for captured places |
+| 19.7 leftovers | open | builtin args in contracts (expected-type rule), SD-LANG-3 audit OPTIONAL items; `f64_to_bits` in a contract |
