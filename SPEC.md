@@ -1433,13 +1433,13 @@ fn tree_count(t: Tree) -> i64
   exactly like the R-6e-29 `Option<String>`: the constructor (typed `Some::<[i64]>(a)` / `None::<Vec<i64>>`, or untyped
   under an expected type as in R-6e-29b) moves its argument (an array argument follows the G2 buffer source rule of a
   struct field: `move`, `alloc()`, `copy()` or a call; `Some(s.a)` straight from a field is `type/array_alias`), a `match` consumes the scrutinee and moves the payload into
-  the `Some(t)` binder (the binder is read-only: `t[0] = 5` is `type/immutable` and `move t` is `type/array_alias`;
-  copy it to own it), a read parameter cannot be matched (`take o: Option<[i64]>` can), a use after a move is
+  the `Some(t)` binder (an array binder is read-only: `t[0] = 5` is `type/immutable` and `move t` is `type/array_alias`;
+  copy it to own it; a `Vec` binder can be moved on with `move t`), a read parameter cannot be matched (`take o: Option<[i64]>` can), a use after a move is
   `type/foreign_move`, and a struct holding such a field is not `Copy` (Rust derives `Clone`, copies with `clone`, lends
   `&T`). A tuple component (`(i64, Option<[i64]>)`) is accepted as a value but its payload cannot be taken out
-  (`type/foreign_borrow`). A run-time checked contract (`--no-verify`) that reads the payload (`len(some_val(o))`)
-  has no Rust lowering yet and stops the build (SD-LANG-7). Every other position stays rejected: `Option<Option<[i64]>>`, `Result<[i64], E>`, `Result<Option<[i64]>, E>`
-  and a generic declaration argument are `type/type_argument`; a field of a generic declaration is `type/field_type`; an enum payload and a collection element are
+  (`type/foreign_borrow`). A Rust-checked contract over such an option (a `pub fn` precondition such as `is_some(o)` in the default
+  mode, or `len(some_val(o))` under `--no-verify`) has no Rust lowering yet and stops the build (SD-LANG-7). Every other position stays rejected: `Option<Option<[i64]>>`, `Result<[i64], E>`, `Result<Option<[i64]>, E>`
+  and a generic declaration argument are `type/type_argument` (`W<Option<Vec<i64>>>` is `type/foreign_owned_type`); a field of a generic declaration is `type/field_type`; an enum payload and a collection element are
   `type/foreign_owned_type`. `Option<[u16]>` waits on the `[u16]` type argument (`parse/small_int_unsupported`), and an
   `Option` of a struct that holds an array, `Vec` or `String` (`Option<Plan>`) is still `type/type_argument` (SD-LANG-7).
   Rust prints `Option<Vec<i64>>` for both payloads (a Pruv `[i64]` is a Rust `Vec<i64>`). Proof story: the verifier

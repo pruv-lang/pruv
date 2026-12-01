@@ -1412,7 +1412,9 @@ and the `contract_domain` fix text name the current rules.
 | `Option<[u16]>`, `Option<[f64]>`, `Option<Vec<T>>` for non-`i64` / non-`bool` `T` | `type/type_argument` / `small_int_unsupported` | R-6e-31 for the other element types (buffer facts per element width) |
 | LLVM for R-6e-31 and R-6q-6 | `codegen/unsupported_type` (llvm_pending) | the `{i1, ptr, len}` owned payload layout with drop of the active payload; a UTF-8 decode step (char at offset, width) in the LLVM runtime |
 | `p.0.chars()` (tuple field place) | `parse/for_iterable` | the iterator place search takes numeric tuple fields like the field parser |
-| a `--no-verify` contract reading an R-6e-31 payload (`len(some_val(o))`) | `internal/internal_error` "no contract representation" | Rust contract lowering of an owned buffer payload through `as_ref()` |
+| a Rust-checked contract over an R-6e-31 option (`pub fn` with `requires is_some(o)` in the default mode; `len(some_val(o))` under `--no-verify`) | `internal/internal_error` "no contract representation" | Rust contract lowering of an owned buffer payload through `as_ref()` |
+| copy effect of a struct with an R-6e-31 field (`struct S { src: ref [u8], o: Option<[i64]> } fn f(s: S) -> S from(s) { return s; }`) | accepted without `! alloc`; Rust clones the payload buffer | the copy effect walk counts `Option<[T]>` / `Option<Vec<T>>` fields as allocations (check.rs copy effect branch) |
+| `Some` binder move rule: array binder `move t` is `type/array_alias`, `Vec` binder `move v` is accepted | accepted (spec text now says so) | decide one rule for both payload kinds |
 | `encode_utf16()` iteration (r10) | `type/for_iterable` | R-6q-6 shape over UTF-16 units: unit at offset and step (a surrogate pair is two steps), element facts `0..=65535` |
 | a `char` argument to `string_push_char` (r1 as written) | `type/type_mismatch` "expected i64, found char" | `string_push_char` taking `char` (hand Rust `s.push(c)`); today write `i64(c)` |
 | `HashMap<[u16], i64>` (r7) | `small_int_unsupported` | owned-array map keys (hash and equality of `[u16]`, LLVM map key ABI, prover key index) |
