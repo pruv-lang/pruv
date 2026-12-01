@@ -373,6 +373,7 @@ fn skip_array(s: [u8], inout i: i64, depth: i64) -> Result<i64, i64>
 
 // time::iso_of on a string with no escapes, beyond the canonical form: a trimmed all-digit text is an integer time.
 fn digit_stamp(t: str) -> Stamp
+  ensures is_variant(result, Stamp::Num) ==> (-9007199254740991 <= variant_field(result, Stamp::Num, value) && variant_field(result, Stamp::Num, value) <= 9007199254740991)
   ensures !is_variant(result, Stamp::Canon)
 {
   let sp: crate::text::Span = crate::text::trim_span(t);
@@ -398,6 +399,7 @@ fn digit_stamp(t: str) -> Stamp
 // time::iso_of on a number s[lo..hi): only `-?digits` with |v| <= 2^53 - 1 is an integer time.
 fn number_stamp(s: [u8], lo: i64, hi: i64) -> Stamp
   requires 0 <= lo && lo <= hi && hi <= len(s)
+  ensures is_variant(result, Stamp::Num) ==> (-9007199254740991 <= variant_field(result, Stamp::Num, value) && variant_field(result, Stamp::Num, value) <= 9007199254740991)
   ensures !is_variant(result, Stamp::Canon)
 {
   let mut k: i64 = lo;
@@ -426,6 +428,7 @@ fn stamp(s: [u8], inout i: i64) -> Result<Stamp, i64> ! alloc
   ensures old(i) <= i && i <= len(s)
   ensures is_ok(result) ==> old(i) < i
   ensures is_ok(result) ==> (is_variant(ok_val(result), Stamp::Canon) ==> canon_span(s, variant_field(ok_val(result), Stamp::Canon, at)))
+  ensures is_ok(result) ==> (is_variant(ok_val(result), Stamp::Num) ==> (-9007199254740991 <= variant_field(ok_val(result), Stamp::Num, value) && variant_field(ok_val(result), Stamp::Num, value) <= 9007199254740991))
 {
   if i < len(s) && s[i] == 34 {
     let r: Raw = skip_string(s, inout i)?;
@@ -511,9 +514,13 @@ fn part(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
   ensures is_ok(result) ==> old(i) < i
   ensures utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i && (is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s)))
   requires is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  requires is_variant(e.timestamp, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.timestamp, Stamp::Num, value) && variant_field(e.timestamp, Stamp::Num, value) <= 9007199254740991)
   requires is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+  requires is_variant(e.created_at, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.created_at, Stamp::Num, value) && variant_field(e.created_at, Stamp::Num, value) <= 9007199254740991)
   ensures is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  ensures is_variant(e.timestamp, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.timestamp, Stamp::Num, value) && variant_field(e.timestamp, Stamp::Num, value) <= 9007199254740991)
   ensures is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+  ensures is_variant(e.created_at, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.created_at, Stamp::Num, value) && variant_field(e.created_at, Stamp::Num, value) <= 9007199254740991)
 {
   let mut has: bool = false;
   // hand: `let mut scratch = take(&mut e.scratch)` only to satisfy the borrow checker; disjoint field borrows need no take.
@@ -533,9 +540,13 @@ fn content(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
   ensures is_ok(result) ==> old(i) < i
   ensures utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i && (is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s)))
   requires is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  requires is_variant(e.timestamp, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.timestamp, Stamp::Num, value) && variant_field(e.timestamp, Stamp::Num, value) <= 9007199254740991)
   requires is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+  requires is_variant(e.created_at, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.created_at, Stamp::Num, value) && variant_field(e.created_at, Stamp::Num, value) <= 9007199254740991)
   ensures is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  ensures is_variant(e.timestamp, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.timestamp, Stamp::Num, value) && variant_field(e.timestamp, Stamp::Num, value) <= 9007199254740991)
   ensures is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+  ensures is_variant(e.created_at, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.created_at, Stamp::Num, value) && variant_field(e.created_at, Stamp::Num, value) <= 9007199254740991)
 {
   e.content = truncate(e.content, 0);
   if i >= len(s) { return Err::<(), i64>(1); }
@@ -556,7 +567,9 @@ fn content(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
       invariant utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i
       invariant is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s))
       invariant is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+      invariant is_variant(e.timestamp, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.timestamp, Stamp::Num, value) && variant_field(e.timestamp, Stamp::Num, value) <= 9007199254740991)
       invariant is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+      invariant is_variant(e.created_at, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.created_at, Stamp::Num, value) && variant_field(e.created_at, Stamp::Num, value) <= 9007199254740991)
       decreases len(s) - i
     {
       ws(s, inout i);
@@ -592,9 +605,13 @@ fn fields(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
   ensures old(i) <= i && i <= len(s)
   ensures utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i && (is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s)))
   requires is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  requires is_variant(e.timestamp, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.timestamp, Stamp::Num, value) && variant_field(e.timestamp, Stamp::Num, value) <= 9007199254740991)
   requires is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+  requires is_variant(e.created_at, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.created_at, Stamp::Num, value) && variant_field(e.created_at, Stamp::Num, value) <= 9007199254740991)
   ensures is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  ensures is_variant(e.timestamp, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.timestamp, Stamp::Num, value) && variant_field(e.timestamp, Stamp::Num, value) <= 9007199254740991)
   ensures is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+  ensures is_variant(e.created_at, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.created_at, Stamp::Num, value) && variant_field(e.created_at, Stamp::Num, value) <= 9007199254740991)
 {
   i = i + 1;
   ws(s, inout i);
@@ -607,7 +624,9 @@ fn fields(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
     invariant utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i
     invariant is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s))
     invariant is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+    invariant is_variant(e.timestamp, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.timestamp, Stamp::Num, value) && variant_field(e.timestamp, Stamp::Num, value) <= 9007199254740991)
     invariant is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+    invariant is_variant(e.created_at, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.created_at, Stamp::Num, value) && variant_field(e.created_at, Stamp::Num, value) <= 9007199254740991)
     decreases len(s) - i
   {
     ws(s, inout i);
@@ -676,9 +695,13 @@ pub fn entry(s: [u8], inout i: i64, inout e: Entry) -> Result<(), i64> ! alloc
   requires utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= i && (is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s)))
   ensures utf8_valid_span(e.content, 0, len(e.content)) && len(e.content) <= len(s) && (is_some(e.tool_calls) ==> (0 <= some_val(e.tool_calls) && some_val(e.tool_calls) <= len(s)))
   requires is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  requires is_variant(e.timestamp, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.timestamp, Stamp::Num, value) && variant_field(e.timestamp, Stamp::Num, value) <= 9007199254740991)
   requires is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+  requires is_variant(e.created_at, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.created_at, Stamp::Num, value) && variant_field(e.created_at, Stamp::Num, value) <= 9007199254740991)
   ensures is_variant(e.timestamp, Stamp::Canon) ==> canon_span(s, variant_field(e.timestamp, Stamp::Canon, at))
+  ensures is_variant(e.timestamp, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.timestamp, Stamp::Num, value) && variant_field(e.timestamp, Stamp::Num, value) <= 9007199254740991)
   ensures is_variant(e.created_at, Stamp::Canon) ==> canon_span(s, variant_field(e.created_at, Stamp::Canon, at))
+  ensures is_variant(e.created_at, Stamp::Num) ==> (-9007199254740991 <= variant_field(e.created_at, Stamp::Num, value) && variant_field(e.created_at, Stamp::Num, value) <= 9007199254740991)
 {
   ws(s, inout i);
   if i < len(s) && s[i] == 123 {

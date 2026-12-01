@@ -56,10 +56,12 @@ pub fn begin(inout c: Collector, prompt: str, created_text: str) -> () ! alloc
   ensures is_some(c.drafts[len(c.drafts) - 1].created) == (len(created_text) == 24)
 {
   let bytes: ref [u8] = str_bytes(prompt);
-  begin_bytes(inout c, bytes, created_text);
+  let created: Option<[u8; 24]> = stamp(created_text);
+  begin_bytes(inout c, bytes, created);
 }
 
-pub fn begin_bytes(inout c: Collector, prompt: [u8], created_text: str) -> () ! alloc
+// hand `Collector::begin(&mut self, prompt: &[u8], created: Option<[u8; 24]>)`: the caller's stamp is stored as is.
+pub fn begin_bytes(inout c: Collector, prompt: [u8], created: Option<[u8; 24]>) -> () ! alloc
   requires ok(c) && c.begun < 1000000000000
   requires utf8_valid_span(prompt, 0, len(prompt))
   requires len(prompt) <= 100000000
@@ -70,10 +72,9 @@ pub fn begin_bytes(inout c: Collector, prompt: [u8], created_text: str) -> () ! 
   ensures len(c.drafts[len(c.drafts) - 1].prompt) == len(prompt) || (forall t in len(c.drafts[len(c.drafts) - 1].prompt) + 1..32769: !byte_boundary(prompt, t))
   ensures c.drafts[len(c.drafts) - 1].clipped == (len(prompt) > 32768 || old(c).lost)
   ensures len(c.drafts[len(c.drafts) - 1].reply) == 0 && c.drafts[len(c.drafts) - 1].used == 0 && c.drafts[len(c.drafts) - 1].tools == 0 && !is_some(c.drafts[len(c.drafts) - 1].completed)
-  ensures is_some(c.drafts[len(c.drafts) - 1].created) == (len(created_text) == 24)
+  ensures is_some(c.drafts[len(c.drafts) - 1].created) == is_some(created)
 {
   let n: i64 = clip_len(prompt, 32768);
-  let created: Option<[u8; 24]> = stamp(created_text);
   let cl: bool = len(prompt) > 32768 || c.lost;
   if len(c.drafts) >= 200 {
     // hand: `let mut d = self.drafts.pop_front().unwrap(); d.prompt.clear(); d.reply.clear();` then refilled
@@ -149,16 +150,18 @@ pub fn answer(inout c: Collector, text: str, at_text: str) -> () ! alloc
   ensures c.active ==> c.drafts[len(c.drafts) - 1].tools == old(c).drafts[len(old(c).drafts) - 1].tools
 {
   let bytes: ref [u8] = str_bytes(text);
-  answer_bytes(inout c, bytes, at_text);
+  let at: Option<[u8; 24]> = stamp(at_text);
+  answer_bytes(inout c, bytes, at);
 }
 
-pub fn answer_bytes(inout c: Collector, text: [u8], at_text: str) -> () ! alloc
+// hand `Collector::answer(&mut self, text: &[u8], at: Option<[u8; 24]>)`
+pub fn answer_bytes(inout c: Collector, text: [u8], at: Option<[u8; 24]>) -> () ! alloc
   requires ok(c)
   requires utf8_valid_span(text, 0, len(text))
   requires len(text) <= 100000000
   ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
   ensures len(c.drafts) == len(old(c).drafts)
-  ensures (c.active && len(at_text) == 24) ==> is_some(c.drafts[len(c.drafts) - 1].completed)
+  ensures (c.active && is_some(at)) ==> is_some(c.drafts[len(c.drafts) - 1].completed)
   ensures (c.active && len(text) > 0 && len(old(c).drafts[len(old(c).drafts) - 1].reply) > 0 &&
     len(text) + 2 <= 32768 - i64(old(c).drafts[len(old(c).drafts) - 1].used)) ==>
     len(c.drafts[len(c.drafts) - 1].reply) == len(old(c).drafts[len(old(c).drafts) - 1].reply) + 2 + len(text)
@@ -168,7 +171,6 @@ pub fn answer_bytes(inout c: Collector, text: [u8], at_text: str) -> () ! alloc
   let k: i64 = len(c.drafts) - 1;
   match vec_at_mut::<Draft>(inout c.drafts, k) {
     Some(d) => {
-      let at: Option<[u8; 24]> = stamp(at_text);
       match at {
         Some(x) => { d.completed = at; }
         None => {}

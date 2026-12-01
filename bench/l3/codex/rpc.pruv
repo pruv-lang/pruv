@@ -79,6 +79,7 @@ pub fn start(binary: str, argv: str, cwd: str, timeout_ms: i64, inout ctl: Ctl) 
 pub fn parse_line(line: [u8], n: i64) -> crate::json::JsonParse from(line) ! alloc
   requires 0 <= n && n <= len(line)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_local(variant_field(result, crate::json::JsonParse::Parsed, document))
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
 {
   let t: crate::util::Bounds = crate::util::trim_span(line, n);
   return crate::lines::parse_range(line, t.lo, t.hi);

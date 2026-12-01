@@ -8,7 +8,7 @@
 //  2. The RpcResponseError detail (300 units) and the compact error.code JSON live in Check (detail, raw); a code over 8388608 bytes
 //     is an internal invariant.
 //  3. Kinds -1 absent, 0 null, 1 bool, 3 number, 4 string, 5 array, 6 object. "loadSession === true" is the literal `true` as the
-//     value of loadSession in an object agentCapabilities of an object result (Cap.ls 1).
+//     value of loadSession in an object agentCapabilities of an object result (Cap.load_true).
 //  4. A non-object `error` (string, number, ...) does NOT reject (TS: record(error) is undefined => resolve(result)); the line is
 //     then a normal response whose result is `result` (missing/null allowed for session/load, not enough for initialize).
 //  5. `timeout_ms == 0` means the host default 20000 (IMPL_NOTES leaves the meaning of 0 to load_check). Capped at 86400000 like Codex.
@@ -98,31 +98,27 @@ pub fn trim_bounds(b: [u8]) -> Bounds
 
 // ---- DB65 line path in the hand_rpc.rs shape (bench/l3/grok/RESHAPE_LINE.md) ----
 // One pass over the trimmed line view t = line[lo..hi) (a borrowed subview, nothing copied) records the spans the loop needs, the
-// way hand_rpc.rs line()/member() does. Spans are positions in t. Kinds are the access kinds (-1 absent, 0 null, 1 bool, 3 number,
-// 4 string, 5 array, 6 object). Duplicate keys: the last one wins (access::field), so a tracked key resets what it owns.
+// way hand_rpc.rs line()/member() does. Spans are positions in t. Kinds match the hand scanner (0 absent, 1 string, 2 number, 3 object,
+// 4 other). Duplicate keys: the last one wins (access::field), so a tracked key resets what it owns.
 // Escaped keys are compared decoded (key_is, as access::field compares decoded keys); an object `error` records its message and code
 // spans (hand member() T_ERROR), so no line goes back to a JSON tape.
+pub struct Val { s: usize, e: usize, kind: u8, plain: bool }
+
 pub struct Cap {
-  id_s: i64, id_e: i64, id_k: i64,
-  m_s: i64, m_e: i64, m_k: i64, m_p: i64,
-  x_s: i64, x_e: i64, x_k: i64, x_p: i64,
-  e_s: i64, e_e: i64, e_k: i64, e_p: i64,
-  c_s: i64, c_e: i64, c_k: i64,
-  err: i64, res: i64, caps: i64, ls: i64
+  id: Val, method: Val, text: Val, msg: Val, code: Val,
+  err_obj: bool, res_obj: bool, caps_obj: bool, load_true: bool
 }
 
-// a scanned value: start s (first byte), end e (one past, -1 on a parse failure), kind k, p = 1 when a string has no escape
-struct Val { s: i64, e: i64, k: i64, p: i64 }
+fn absent() -> Val
+  ensures result.kind == 0
+{ return Val { s: 0, e: 0, kind: 0, plain: false }; }
 
 pub fn cap_new() -> Cap
 {
-  return Cap { id_s: 0, id_e: 0, id_k: -1, m_s: 0, m_e: 0, m_k: -1, m_p: 1, x_s: 0, x_e: 0, x_k: -1, x_p: 1,
-               e_s: 0, e_e: 0, e_k: -1, e_p: 1, c_s: 0, c_e: 0, c_k: -1, err: -1, res: -1, caps: -1, ls: 0 };
+  let v: Val = absent();
+  return Cap { id: v, method: v, text: v, msg: v, code: v,
+               err_obj: false, res_obj: false, caps_obj: false, load_true: false };
 }
-
-fn bad() -> Val
-  ensures result.e == -1
-{ return Val { s: 0, e: -1, k: -1, p: 1 }; }
 
 // JSON whitespace run from p.
 fn ws(b: [u8], p: i64) -> i64
@@ -206,41 +202,41 @@ fn utf8_width(b: [u8], i: i64) -> i64
   return n;
 }
 
-// p is just after an opening quote: e = the closing quote, or -1 (control byte, bad escape, bad UTF-8, unterminated). Non-ASCII
+// p is just after an opening quote: e = the closing quote, or kind 0 (control byte, bad escape, bad UTF-8, unterminated). Non-ASCII
 // bytes are checked per sequence (hand string()), so no whole-line UTF-8 pass is needed: outside strings a byte >= 128 fails anyway.
 fn sstr(b: [u8], p: i64) -> Val
   requires 0 <= p && p <= len(b)
-  ensures result.e == -1 || (p <= result.e && result.e < len(b))
+  ensures result.kind == 0 || (p <= result.e && result.e < len(b))
 {
   let mut q: i64 = p;
-  let mut plain: i64 = 1;
+  let mut plain: bool = true;
   while q < len(b)
     invariant p <= q && q <= len(b)
     decreases len(b) - q
   {
     let e: i64 = stop(b, q);
-    if e >= len(b) { return bad(); }
+    if e >= len(b) { return absent(); }
     let c: i64 = b[e];
-    if c == 34 { return Val { s: p, e: e, k: 4, p: plain }; }
+    if c == 34 { return Val { s: usize(p), e: usize(e), kind: 1, plain: plain }; }
     if c >= 128 {
       let w: i64 = utf8_width(b, e);
-      if w == 0 { return bad(); }
+      if w == 0 { return absent(); }
       q = e + w;
     } else {
-      if c != 92 || e + 1 >= len(b) { return bad(); }
+      if c != 92 || e + 1 >= len(b) { return absent(); }
       let x: i64 = b[e + 1];
-      plain = 0;
+      plain = false;
       if x == 117 {
-        if e + 6 > len(b) { return bad(); }
-        if hexv(b[e + 2]) < 0 || hexv(b[e + 3]) < 0 || hexv(b[e + 4]) < 0 || hexv(b[e + 5]) < 0 { return bad(); }
+        if e + 6 > len(b) { return absent(); }
+        if hexv(b[e + 2]) < 0 || hexv(b[e + 3]) < 0 || hexv(b[e + 4]) < 0 || hexv(b[e + 5]) < 0 { return absent(); }
         q = e + 6;
       } else {
-        if x != 34 && x != 92 && x != 47 && x != 98 && x != 102 && x != 110 && x != 114 && x != 116 { return bad(); }
+        if x != 34 && x != 92 && x != 47 && x != 98 && x != 102 && x != 110 && x != 114 && x != 116 { return absent(); }
         q = e + 2;
       }
     }
   }
-  return bad();
+  return absent();
 }
 
 fn digits(b: [u8], p: i64) -> i64
@@ -317,10 +313,10 @@ fn lit_end(b: [u8], p: i64, lit: str) -> i64
 
 // The key body b[lo..hi) (plain: no escape) equals the ASCII literal lit after JSON unescaping (access::field compares decoded keys;
 // hand key_is). A \u escape is one code unit; a surrogate never equals an ASCII byte.
-fn key_is(b: [u8], lo: i64, hi: i64, plain: i64, lit: str) -> bool
+fn key_is(b: [u8], lo: i64, hi: i64, plain: bool, lit: str) -> bool
   requires 0 <= lo && lo <= hi && hi <= len(b)
 {
-  if plain == 1 { return bytes_are(b, lo, hi, lit); }
+  if plain { return bytes_are(b, lo, hi, lit); }
   let mut q: i64 = lo;
   let mut k: i64 = 0;
   while q < hi
@@ -358,7 +354,7 @@ fn key_is(b: [u8], lo: i64, hi: i64, plain: i64, lit: str) -> bool
 // Tracks (hand member()): 0 none, 1 root, 2 params, 3 update, 4 content, 5 error, 6 result, 7 agentCapabilities.
 // Slot of the key b[lo..hi) under track: 1 id, 2 method, 3 params, 4 error, 5 result, 6 update, 7 content, 8 text,
 // 9 agentCapabilities, 10 loadSession, 11 message, 12 code, 0 none.
-fn key_slot(b: [u8], lo: i64, hi: i64, plain: i64, track: i64) -> i64
+fn key_slot(b: [u8], lo: i64, hi: i64, plain: bool, track: i64) -> i64
   requires 0 <= lo && lo <= hi && hi <= len(b)
 {
   if track == 1 {
@@ -387,43 +383,43 @@ fn key_slot(b: [u8], lo: i64, hi: i64, plain: i64, track: i64) -> i64
 // loops (hand object()/array()); tracked object members fill c.
 fn value(b: [u8], p: i64, d: i64, track: i64, inout rec: i64, inout c: Cap) -> Val ! alloc
   requires 0 <= p && p <= len(b) && 0 <= d
-  ensures result.e == -1 || (p <= result.s && result.s < result.e && result.e <= len(b))
+  ensures result.kind == 0 || (p <= result.s && result.s < result.e && result.e <= len(b))
   decreases 2 * d + 1
 {
   let q0: i64 = ws(b, p);
-  if q0 >= len(b) || rec < 0 || rec >= 1048576 { return bad(); }
+  if q0 >= len(b) || rec < 0 || rec >= 1048576 { return absent(); }
   rec = rec + 1;
   let ch: i64 = b[q0];
   if ch == 34 {
     let s: Val = sstr(b, q0 + 1);
-    if s.e < 0 { return bad(); }
-    return Val { s: q0, e: s.e + 1, k: 4, p: s.p };
+    if s.kind == 0 { return absent(); }
+    return Val { s: usize(q0), e: s.e + 1, kind: 1, plain: s.plain };
   } else if ch == 123 {
-    if d == 0 { return bad(); }
+    if d == 0 { return absent(); }
     let eo: i64 = object(b, q0 + 1, d - 1, track, inout rec, inout c);
-    if eo < 0 { return bad(); }
-    return Val { s: q0, e: eo, k: 6, p: 1 };
+    if eo < 0 { return absent(); }
+    return Val { s: usize(q0), e: usize(eo), kind: 3, plain: false };
   } else if ch == 91 {
-    if d == 0 { return bad(); }
+    if d == 0 { return absent(); }
     let ea: i64 = array(b, q0 + 1, d - 1, inout rec, inout c);
-    if ea < 0 { return bad(); }
-    return Val { s: q0, e: ea, k: 5, p: 1 };
+    if ea < 0 { return absent(); }
+    return Val { s: usize(q0), e: usize(ea), kind: 4, plain: false };
   } else if ch == 116 {
     let e1: i64 = lit_end(b, q0, "true");
-    if e1 < 0 { return bad(); }
-    return Val { s: q0, e: e1, k: 1, p: 1 };
+    if e1 < 0 { return absent(); }
+    return Val { s: usize(q0), e: usize(e1), kind: 4, plain: false };
   } else if ch == 102 {
     let e2: i64 = lit_end(b, q0, "false");
-    if e2 < 0 { return bad(); }
-    return Val { s: q0, e: e2, k: 1, p: 1 };
+    if e2 < 0 { return absent(); }
+    return Val { s: usize(q0), e: usize(e2), kind: 4, plain: false };
   } else if ch == 110 {
     let e0: i64 = lit_end(b, q0, "null");
-    if e0 < 0 { return bad(); }
-    return Val { s: q0, e: e0, k: 0, p: 1 };
+    if e0 < 0 { return absent(); }
+    return Val { s: usize(q0), e: usize(e0), kind: 4, plain: false };
   }
   let e3: i64 = num_end(b, q0);
-  if e3 < 0 { return bad(); }
-  return Val { s: q0, e: e3, k: 3, p: 1 };
+  if e3 < 0 { return absent(); }
+  return Val { s: usize(q0), e: usize(e3), kind: 2, plain: false };
 }
 
 // p is just after '[' (hand array()): the end just after ']', or -1. Elements are untracked.
@@ -441,8 +437,8 @@ fn array(b: [u8], p: i64, d: i64, inout rec: i64, inout c: Cap) -> i64 ! alloc
     decreases len(b) - q
   {
     let v: Val = value(b, q, d, 0, inout rec, inout c);
-    if v.e < 0 { return -1; }
-    q = ws(b, v.e);
+    if v.kind == 0 { return -1; }
+    q = ws(b, i64(v.e));
     if q >= len(b) { return -1; }
     let t: i64 = b[q];
     if t == 93 { return q + 1; }
@@ -470,34 +466,36 @@ fn object(b: [u8], p: i64, d: i64, track: i64, inout rec: i64, inout c: Cap) -> 
     if b[q] != 34 || rec < 0 || rec >= 1048576 { return -1; }
     rec = rec + 1;
     let k: Val = sstr(b, q + 1);
-    if k.e < 0 { return -1; }
+    if k.kind == 0 { return -1; }
     let ks: i64 = q + 1;
-    q = ws(b, k.e + 1);
+    q = ws(b, i64(k.e) + 1);
     if q >= len(b) { return -1; }
     if b[q] != 58 { return -1; }
     let mut slot: i64 = 0;
     let mut sub: i64 = 0;
     if track != 0 {
-      slot = key_slot(b, ks, k.e, k.p, track);
-      if slot == 3 { sub = 2; c.x_k = -1; }
-      else if slot == 6 { sub = 3; c.x_k = -1; }
-      else if slot == 7 { sub = 4; c.x_k = -1; }
-      else if slot == 4 { sub = 5; c.e_k = -1; c.c_k = -1; }
-      else if slot == 5 { sub = 6; c.caps = -1; c.ls = 0; }
-      else if slot == 9 { sub = 7; c.ls = 0; }
+      slot = key_slot(b, ks, i64(k.e), k.plain, track);
+      if slot == 3 { sub = 2; c.text = absent(); }
+      else if slot == 6 { sub = 3; c.text = absent(); }
+      else if slot == 7 { sub = 4; c.text = absent(); }
+      else if slot == 4 { sub = 5; c.msg = absent(); c.code = absent(); }
+      else if slot == 5 { sub = 6; c.caps_obj = false; c.load_true = false; }
+      else if slot == 9 { sub = 7; c.load_true = false; }
     }
     let v: Val = value(b, q + 1, d, sub, inout rec, inout c);
-    if v.e < 0 { return -1; }
-    if slot == 1 { c.id_s = v.s; c.id_e = v.e; c.id_k = v.k; }
-    else if slot == 2 { c.m_s = v.s + 1; c.m_e = v.e - 1; c.m_k = v.k; c.m_p = v.p; }
-    else if slot == 4 { c.err = v.k; }
-    else if slot == 5 { c.res = v.k; }
-    else if slot == 8 { c.x_s = v.s + 1; c.x_e = v.e - 1; c.x_k = v.k; c.x_p = v.p; }
-    else if slot == 9 { c.caps = v.k; }
-    else if slot == 10 { c.ls = 2; if v.k == 1 && b[v.s] == 116 { c.ls = 1; } }
-    else if slot == 11 { c.e_s = v.s + 1; c.e_e = v.e - 1; c.e_k = v.k; c.e_p = v.p; }
-    else if slot == 12 { c.c_s = v.s; c.c_e = v.e; c.c_k = v.k; }
-    q = ws(b, v.e);
+    if v.kind == 0 { return -1; }
+    if slot == 1 { c.id = v; }
+    else if slot == 2 { c.method = v; }
+    else if slot == 4 { c.err_obj = v.kind == 3; }
+    else if slot == 5 { c.res_obj = v.kind == 3; }
+    else if slot == 8 { c.text = v; }
+    else if slot == 9 { c.caps_obj = v.kind == 3; }
+    else if slot == 10 {
+      c.load_true = v.kind == 4 && b[v.s] == 116;  // MUT:M16 => c.load_true = true;
+    }
+    else if slot == 11 { c.msg = v; }
+    else if slot == 12 { c.code = v; }
+    q = ws(b, i64(v.e));
     if q >= len(b) { return -1; }
     let t: i64 = b[q];
     if t == 125 { return q + 1; }
@@ -511,22 +509,20 @@ fn object(b: [u8], p: i64, d: i64, track: i64, inout rec: i64, inout c: Cap) -> 
 // object (only an object root has tracked members), so the kind tests need no separate root kind. Spans are positions in t.
 pub fn scan(t: [u8], inout c: Cap) -> bool ! alloc
 {
-  c.id_s = 0; c.id_e = 0; c.id_k = -1; c.m_s = 0; c.m_e = 0; c.m_k = -1; c.m_p = 1;
-  c.x_s = 0; c.x_e = 0; c.x_k = -1; c.x_p = 1; c.e_s = 0; c.e_e = 0; c.e_k = -1; c.e_p = 1; c.c_s = 0; c.c_e = 0; c.c_k = -1;
-  c.err = -1; c.res = -1; c.caps = -1; c.ls = 0;
+  c = cap_new();
   let mut rec: i64 = 0;
   let v: Val = value(t, 0, 128, 1, inout rec, inout c);
-  if v.e < 0 { return false; }
-  return ws(t, v.e) == len(t);
+  if v.kind == 0 { return false; }
+  return ws(t, i64(v.e)) == len(t);
 }
 
 // kind_of on a scanned line t (same answers): 1 server request, 2 the response to `id`, 0 anything else.
 pub fn line_kind(t: [u8], c: Cap, id: i64) -> i64
   requires 1 <= id && id <= 99
 {
-  if c.id_k != -1 && c.m_k == 4 { return 1; }
-  if id != 99 && c.id_k == 3 && 0 <= c.id_s && c.id_s <= c.id_e && c.id_e <= len(t) {
-    if id_is(subview(t, c.id_s, c.id_e), id) { return 2; }
+  if c.id.kind != 0 && c.method.kind == 1 { return 1; }
+  if id != 99 && c.id.kind == 2 && c.id.s <= c.id.e && c.id.e <= usize(len(t)) {
+    if id_is(subview(t, i64(c.id.s), i64(c.id.e)), id) { return 2; }
   }
   return 0;
 }
@@ -538,9 +534,9 @@ pub fn not_handled_line(t: [u8], c: Cap) -> [u8] ! alloc
 {
   let head: ref str = "{\"jsonrpc\":\"2.0\",\"id\":";
   let tail: ref str = ",\"error\":{\"code\":-32601,\"message\":\"not handled\"}}\n";
-  let s: i64 = c.id_s;
-  let e: i64 = c.id_e;
-  if s < 0 || s > e || e > len(t) { let z: [u8] = alloc(0, 0); return z; }
+  if c.id.s > c.id.e || c.id.e > usize(len(t)) { let z: [u8] = alloc(0, 0); return z; }
+  let s: i64 = i64(c.id.s);
+  let e: i64 = i64(c.id.e);
   let mut o: [u8] = alloc(0, 0);
   arr_reserve(inout o, len(head) + (e - s) + len(tail));
   arr_append(inout o, head, 0, len(head));
@@ -614,31 +610,30 @@ fn dec(b: [u8], s: i64, e: i64, inout out: [u8]) -> () ! alloc
 pub fn text_of(t: [u8], c: Cap, which: i64, inout buf: [u8]) -> ref [u8] from(t, buf) ! alloc
   requires len(t) <= 16777216
 {
-  let mut s: i64 = c.m_s;
-  let mut e: i64 = c.m_e;
-  let mut k: i64 = c.m_k;
-  let mut p: i64 = c.m_p;
-  if which == 1 { s = c.x_s; e = c.x_e; k = c.x_k; p = c.x_p; }
-  if k != 4 || s < 0 || s > e || e > len(t) { return subview(t, 0, 0); }
-  if p == 1 { return subview(t, s, e); }
+  let mut v: Val = c.method;
+  if which == 1 { v = c.text; }
+  if v.kind != 1 || v.e < 2 || v.e > usize(len(t)) || v.s > v.e - 2 { return subview(t, 0, 0); }
+  let s: i64 = i64(v.s) + 1;
+  let e: i64 = i64(v.e) - 1;
+  if v.plain { return subview(t, s, e); }
   buf = truncate(buf, 0);
   dec(t, s, e, inout buf);
   return subview(buf, 0, len(buf));
 }
 
-// hand detail(): the error message folded from its source span t[e_s..e_e) into out (cleared first): the first 300 UTF-16 units,
+// hand detail(): the error message folded from inside its quotes into out (cleared first): the first 300 UTF-16 units,
 // 32..126 as themselves, every other unit '?', "rejected" when the message is missing or not a string. A \u escape is one unit (a
 // surrogate pair two, as the decoded string has), a 2 or 3 byte UTF-8 sequence one, a 4 byte one two; none of those is printable ASCII.
 pub fn detail(t: [u8], c: Cap, inout out: [u8]) -> () ! alloc
   ensures len(out) <= 300
 {
   out = truncate(out, 0);
-  if c.e_k != 4 || c.e_s < 0 || c.e_s > c.e_e || c.e_e > len(t) {
+  if c.msg.kind != 1 || c.msg.e < 2 || c.msg.e > usize(len(t)) || c.msg.s > c.msg.e - 2 {
     arr_append(inout out, "rejected", 0, 8);
     return;
   }
-  let e: i64 = c.e_e;
-  let mut i: i64 = c.e_s;
+  let e: i64 = i64(c.msg.e) - 1;
+  let mut i: i64 = i64(c.msg.s) + 1;
   while i < e && len(out) < 300
     invariant 0 <= i && e <= len(t) && len(out) <= 300
     decreases e - i
@@ -869,23 +864,19 @@ pub fn req_load(thread: str, folder: str) -> [u8] ! alloc
 
 // The response to the outstanding request arrived (scanned into c): an object error rejects (fail 3, detail and the compact
 // error.code into ck); otherwise the initialize response must carry an object agentCapabilities whose loadSession is exactly true
-// (else fail 4). c.ls: 0 absent, 1 the literal true, 2 anything else.
+// (else fail 4).
 fn on_reply(t: [u8], c: Cap, id: i64, inout ck: Check, inout buf: [u8]) -> () ! alloc
   requires len(t) <= 8388608
 {
-  if c.err == 6 {
+  if c.err_obj {
     ck.fail = 3;
     detail(t, c, inout ck.detail);
-    if c.c_k != -1 && 0 <= c.c_s && c.c_s <= c.c_e && c.c_e <= len(t) {
-      compact(t, c.c_s, c.c_e, inout ck.raw, inout buf);
+    if c.code.kind != 0 && c.code.s <= c.code.e && c.code.e <= usize(len(t)) {
+      compact(t, i64(c.code.s), i64(c.code.e), inout ck.raw, inout buf);
       if len(ck.raw) == 0 || len(ck.raw) > 8388608 { ck.fail = 2; }
     }
-  } else if id == 1 {
-    let mut ok: bool = false;
-    if c.res == 6 && c.caps == 6 {
-      if c.ls == 1 { ok = true; }  // MUT:M16 => if c.ls > 0 { ok = true; }
-    }
-    if !ok { ck.fail = 4; }
+  } else if id == 1 && !(c.res_obj && c.caps_obj && c.load_true) {
+    ck.fail = 4;
   }
 }
 

@@ -20,7 +20,7 @@ MUTANTS = [
     ('list-admission-bypassed', 'list.pruv', 'if crate::names::valid_thread(idv) {', 'if len(idv) > 0 {'),
     ('stop-after-first-page', 'root.pruv', 'more = page + 1 == 40;\n', 'more = page + 1 == 40;\n                      if page >= 0 { fin = true; }\n'),
     ('newest-first-feeding', 'read.pruv', 'vec_get::<crate::item::Turn>(h.turns, j)', 'vec_get::<crate::item::Turn>(h.turns, count - 1 - j)'),
-    ('commentary-admitted', 'item.pruv', 'if crate::access::string_is(d, crate::util::field(d, it, "phase"), "commentary") != 1 { x = item_text(d, it); }', 'if true { x = item_text(d, it); }'),
+    ('commentary-admitted', 'item.pruv', 'if crate::access::string_is(d, crate::util::field(d, it, "phase"), "commentary") != 1 {', 'if true {'),
     ('plan-counted-as-tool', 'item.pruv', '} else if crate::access::string_is(d, ty, "plan") == 1 {', '} else if crate::access::string_is(d, ty, "planx") == 1 {'),
     ('generic-tool-not-counted', 'item.pruv', '        tools = tools + 1;', '        tools = tools + 0;'),
     ('budget-omission-removed', 'root.pruv', 'crate::read::Absorbed::Full => { more = true; fin = true; }', 'crate::read::Absorbed::Full => { fin = true; }'),
