@@ -624,7 +624,7 @@ impl<'a> Mono<'a> {
                             a.enum_name = Some(r);
                         }
                     }
-                    name = crate::ast::ValueMatch::rename(&arms);
+                    name = crate::ast::ValueMatch::rename(x, &arms);
                 } else if is_catalog(&x.name) {
                     // G6: the name stays; `args` = lowered concrete type arguments, `src_args` = concrete but not
                     // lowered (source-level spelling and the structural encoding of helper names)

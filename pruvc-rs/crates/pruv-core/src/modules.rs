@@ -1558,7 +1558,7 @@ impl<'a> Rs<'a> {
                     let (l, c) = (call.line, call.col);
                     crate::ast::SubPat::map_slots(&mut a.binders, &mut |en| self.local_or_path_type(en, l, c))?;
                 }
-                call.name = crate::ast::ValueMatch::rename(&arms);
+                call.name = crate::ast::ValueMatch::rename(call, &arms);
                 return call.args.iter_mut().try_for_each(|arg| self.rexpr(arg));
             }
         }

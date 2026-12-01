@@ -1,0 +1,6 @@
+// R-6e-31j: Some(p) moves the take parameter; a later read is a use after move
+struct P { name: String, n: i64 }
+fn wrap(take p: P) -> i64 {
+  let o: Option<P> = Some::<P>(p);
+  return p.n;
+}

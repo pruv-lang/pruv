@@ -1,0 +1,1 @@
+{"gen_contains": ["pub kid: ::std::boxed::Box<B>", "a.kid.title = pruv_g6_string_push_char(", "a.kid.title = pruv_g6_string_prepend_char("], "gen_absent": ["a.kid.title.push(c);", "a.kid.title.insert(0, c);"]}

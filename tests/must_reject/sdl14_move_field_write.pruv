@@ -1,0 +1,8 @@
+struct P { name: String, n: i64 }
+fn keep(take q: P) -> i64 { return q.n; }
+fn f(take p: P) -> i64 ! alloc {
+  let mut q: P = move p;
+  let k: i64 = keep(move q);
+  q.n = 5;
+  return k;
+}

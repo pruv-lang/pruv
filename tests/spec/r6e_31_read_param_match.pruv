@@ -1,5 +1,5 @@
 // spec: R-6e-31 reject
-// a read parameter cannot be matched: the match moves the Vec payload out
-fn f(o: Option<Vec<i64>>) -> i64 {
-  match o { Some(v) => { return len(v); } None => { return 0; } }
+// a read parameter's Vec payload is only a view (R-6e-31h): moving the binder out is rejected
+fn f(o: Option<Vec<i64>>) -> Vec<i64> {
+  match o { Some(v) => { return v; } None => { return vec_new::<i64>(); } }
 }

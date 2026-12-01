@@ -1,0 +1,5 @@
+// R-6e-31h (SD-LANG-14): the Some binder of a borrowed Option<Vec<T>> is a borrowed Vec; it cannot be moved
+fn keep(take v: Vec<i64>) -> i64 { return len(v); }
+fn f(o: Option<Vec<i64>>) -> i64 {
+  match o { Some(a) => { return keep(move a); } None => { return 0; } }
+}

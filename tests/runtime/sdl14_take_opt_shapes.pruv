@@ -1,0 +1,31 @@
+// R-6e-31i / R-6e-31j: more argument shapes of a `take o: Option<P>` parameter: a call result, Some(p) of an
+// owned local and a forwarded take parameter
+struct P { name: String, n: i64 }
+
+fn eat(take o: Option<P>) -> i64
+  ensures result >= 0 && result <= 1001000
+{
+  match o {
+    Some(p) => { if p.n < 0 || p.n > 1000 || len(p.name) > 1000 { return 0; } return p.n * 1000 + len(p.name); }
+    None => { return 7; }
+  }
+}
+
+fn keep(take o: Option<P>) -> Option<P> {
+  return move o;
+}
+
+fn fwd(take o: Option<P>) -> i64
+  ensures result >= 0 && result <= 1001000
+{
+  return eat(move o);
+}
+
+pub fn run(k: i64) -> i64 ! alloc requires k >= 0 && k <= 100 {
+  let a: Option<P> = Some::<P>(P { name: string_from("abc"), n: k });
+  let x: i64 = eat(keep(move a));
+  let p: P = P { name: string_from("de"), n: 1 };
+  let y: i64 = eat(Some::<P>(p));
+  let z: i64 = fwd(None::<P>);
+  return x + y + z;
+}

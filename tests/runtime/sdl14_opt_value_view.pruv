@@ -1,0 +1,33 @@
+// R-6e-31h (SD-LANG-14, gap 53): a value-form match on a borrowed Option<String> / Option<[T]> place (a read
+// parameter, a field of a read record, a field of a vec_get element) views the payload and moves nothing;
+// Rust `match o.as_deref() { Some(s) => .., None => .. }` as an expression
+struct Turn { p: String, at: Option<String> }
+struct D { created: Option<String>, done: Option<[i64]> }
+
+fn cap(n: i64) -> i64 ensures 0 <= result && result <= 9 {
+  if n < 0 { return 0; }
+  if n > 9 { return 9; }
+  return n;
+}
+
+fn slen(s: Option<String>) -> i64 ensures 0 <= result && result <= 9 {
+  let n: i64 = match s { Some(a) => cap(len(a)), None => 0 };
+  return n;
+}
+
+fn first(d: D) -> i64 ensures 0 <= result && result <= 9 {
+  return match d.done { Some(a) => cap(len(a)), None => 0 };
+}
+
+fn stamp(v: Vec<Turn>, i: i64) -> i64 requires 0 <= i && i < len(v) ensures 0 <= result && result <= 10 {
+  return match vec_get::<Turn>(v, i).at { Some(s) => cap(len(s)) + 1, None => 0 };
+}
+
+fn run(x: i64) -> i64 ! alloc requires 0 <= x && x <= 9 {
+  let d: D = D { created: Some::<String>(string_from("abc")), done: Some::<[i64]>(alloc(2, x)) };
+  let mut v: Vec<Turn> = vec_new::<Turn>();
+  v = vec_push::<Turn>(move v, Turn { p: string_from("ab"), at: Some::<String>(string_from("2026")) });
+  v = vec_push::<Turn>(move v, Turn { p: string_from("cd"), at: None::<String> });
+  let n: i64 = slen(d.created) + slen(d.created) + first(d) + 10 * stamp(v, 0) + 1000 * stamp(v, 1);
+  return n + 10000 * slen(None::<String>) + 100000 * cap(len(vec_get::<Turn>(v, 1).p));
+}

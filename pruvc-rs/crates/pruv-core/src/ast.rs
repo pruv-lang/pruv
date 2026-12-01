@@ -325,6 +325,9 @@ impl ValueMatch {
     /// The marker statement `@arm_value(e)` an arm body holds when a value match is checked or lowered through the
     /// statement `match` machinery.
     pub const YIELD: &str = "@arm_value";
+    /// R-6e-31h (SD-LANG-14): the name prefix of a value match whose scrutinee is a borrowed `Option<String>` /
+    /// `Option<[T]>` place; the checker sets it, and `as_match` gives the statement form `borrow: true`.
+    pub const VIEW: &str = "@value_match@view";
 
     pub fn expr(line: i64, col: i64, scrutinee: Expr, arms: Vec<(ValueArm, Expr)>) -> Expr {
         let mut name = Self::NAME.to_string();
@@ -349,12 +352,22 @@ impl ValueMatch {
 
     pub fn matches(call: &Call) -> bool {
         // an empty value match (`match e {}`) carries no `|`; it is still a value match (rejected as type/match_arms)
-        call.name == Self::NAME || call.name.starts_with("@value_match|")
+        call.name == Self::NAME || call.name.starts_with("@value_match|") || Self::is_view(call)
     }
 
-    /// The call name for these arms (after the arm enum names were resolved).
-    pub fn rename(arms: &[ValueArm]) -> String {
-        let mut name = Self::NAME.to_string();
+    /// R-6e-31h: the value match views a borrowed payload (see `VIEW`).
+    pub fn is_view(call: &Call) -> bool {
+        call.name == Self::VIEW || call.name.starts_with("@value_match@view|")
+    }
+
+    /// Mark a checked value match as a borrowed view (R-6e-31h).
+    pub fn set_view(call: &mut Call) {
+        call.name = format!("{}{}", Self::VIEW, &call.name[Self::NAME.len()..]);
+    }
+
+    /// The call name for these arms (after the arm enum names were resolved); `old` keeps its view marker.
+    pub fn rename(old: &Call, arms: &[ValueArm]) -> String {
+        let mut name = if Self::is_view(old) { Self::VIEW } else { Self::NAME }.to_string();
         for a in arms {
             name.push('|');
             name.push_str(&Self::encode(a));
@@ -390,7 +403,7 @@ impl ValueMatch {
             }) })],
             pats: Vec::new(), pat_lets: 0,
         }).collect();
-        Match { line: call.line, col: call.col, scrutinee: call.args[0].clone(), arms, form: MatchForm::Match, els: Vec::new(), borrow: false }
+        Match { line: call.line, col: call.col, scrutinee: call.args[0].clone(), arms, form: MatchForm::Match, els: Vec::new(), borrow: Self::is_view(call) }
     }
 
     pub fn is_yield(call: &Call) -> bool {
