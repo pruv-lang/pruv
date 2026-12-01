@@ -1,0 +1,9 @@
+// R-6o-8 (SD-LANG-11 end audit): a plain `reveal p;` on another path does not keep the block's equation after its end
+opaque fn p(x: i64) -> bool { return x > 0; }
+fn m(x: i64, c: bool) -> i64 requires p(x) ensures result >= 0 {
+  if c { reveal p; return 0; }
+  reveal p in { assert p(x); }
+  assert x > 0;
+  return 0;
+}
+fn main() -> i64 { return 0; }

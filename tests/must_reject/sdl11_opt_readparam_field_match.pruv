@@ -1,0 +1,8 @@
+// R-6e-31g (SD-LANG-11 end audit): a value-form match on an Option<P> field of a read parameter would move the
+// payload out from behind a reference (rustc E0507); it is a borrow
+struct P { t: String, n: i64 }
+struct W { p: P, k: i64 }
+struct H { o: Option<P>, k: i64 }
+fn mk() -> P ! alloc { return P { t: string_from("a"), n: 1 }; }
+fn f(h: H) -> i64 { return match h.o { Some(r) => r.n, None => 0 }; }
+fn main() -> i64 { return 0; }

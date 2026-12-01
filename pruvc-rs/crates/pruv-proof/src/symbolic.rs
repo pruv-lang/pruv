@@ -944,6 +944,9 @@ pub struct State {
     /// R-6o-8: the functions revealed by a `reveal .. in { }` block still open on this path: name -> (the block's
     /// position, ids of the pc facts its equations pushed). The block's end drops those facts and the reveal.
     pub rev_scoped: std::rc::Rc<BTreeMap<String, ((i64, i64), Vec<u32>)>>,
+    /// R-6o-8 (SD-LANG-11): ids of the facts this path pushed for functions revealed outside any open block; a
+    /// block's end keeps them (per path, so a plain `reveal` on another branch does not keep a block's fact)
+    pub unscoped: std::rc::Rc<HashSet<u32>>,
 }
 
 impl State {
@@ -959,6 +962,7 @@ impl State {
             apps: std::rc::Rc::new(Vec::new()),
             app_ids: std::rc::Rc::new(HashSet::new()),
             rev_scoped: std::rc::Rc::new(BTreeMap::new()),
+            unscoped: std::rc::Rc::new(HashSet::new()),
         }
     }
 
@@ -996,6 +1000,7 @@ impl State {
             apps: std::rc::Rc::clone(&self.apps),
             app_ids: std::rc::Rc::clone(&self.app_ids),
             rev_scoped: std::rc::Rc::clone(&self.rev_scoped),
+            unscoped: std::rc::Rc::clone(&self.unscoped),
         }
     }
 }
@@ -1188,6 +1193,10 @@ pub struct FnVerifier<'a> {
     mut_arms: Vec<(Expr, Val, Ast, String)>,
     /// P5: one frame per enclosing while loop: (label, break states, continue states).
     jumps: Vec<(Option<String>, Vec<State>, Vec<State>)>,
+    /// R-6o-8: per frame of `jumps`, the `reveal .. in { }` scopes already open when its loop body began; a jump closes
+    /// every scope opened after that (the jump leaves those blocks).
+    jump_scopes: Vec<BTreeSet<(i64, i64)>>,
+    /// R-6o-8: ids of the facts pushed by the equations of functions revealed outside a `reveal .. in { }` block
     /// G4b-3 (verify.py `s._kmemo`): AST id -> key piece of that assertion (digest, fresh names; obligation.rs
     /// `key_text`).
     pub(crate) kmemo: HashMap<u32, (String, Vec<String>)>,
@@ -1713,6 +1722,7 @@ impl<'a> FnVerifier<'a> {
             iter_places: Vec::new(),
             mut_arms: Vec::new(),
             jumps: Vec::new(),
+            jump_scopes: Vec::new(),
             kmemo: HashMap::new(),
             inv_decls: HashMap::new(),
         }
@@ -4798,8 +4808,15 @@ impl<'a> FnVerifier<'a> {
             }
             st.pc.push(app.eq(&b));
         }
-        if st.rev_scoped.contains_key(&f.name) && st.pc.len() > n0 {
-            let ids: Vec<u32> = st.pc[n0..].iter().map(|a| a.id()).collect();
+        if !st.rev_scoped.contains_key(&f.name) {
+            // R-6o-8: the facts of a function revealed outside any open block (they may be pushed while a scoped
+            // function's body is evaluated) stay at that block's end
+            if st.pc.len() > n0 {
+                let ids: Vec<u32> = st.pc[n0..].iter().map(|a| a.id()).collect();
+                std::rc::Rc::make_mut(&mut st.unscoped).extend(ids);
+            }
+        } else if st.pc.len() > n0 {
+            let ids: Vec<u32> = st.pc[n0..].iter().map(|a| a.id()).filter(|i| !st.unscoped.contains(i)).collect();
             if let Some((_, v)) = std::rc::Rc::make_mut(&mut st.rev_scoped).get_mut(&f.name) {
                 v.extend(ids);
             }
@@ -4853,14 +4870,29 @@ impl<'a> FnVerifier<'a> {
         if names.is_empty() {
             return st;
         }
-        let mut drop: HashSet<u32> = HashSet::new();
+        let mut drop: HashMap<u32, usize> = HashMap::new();
         for n in &names {
             if let Some((_, ids)) = std::rc::Rc::make_mut(&mut st.rev_scoped).remove(n) {
-                drop.extend(ids);
+                for i in ids {
+                    *drop.entry(i).or_insert(0) += 1;
+                }
             }
             std::rc::Rc::make_mut(&mut st.rev).remove(n);
         }
-        st.pc.retain(|a| !drop.contains(&a.id()));
+        // one pc occurrence per recorded push, the latest first: an equal fact pushed outside the block (before it, or
+        // proved inside it) keeps its own occurrence
+        let mut drop = drop;
+        let mut i = st.pc.len();
+        while i > 0 && !drop.is_empty() {
+            i -= 1;
+            if let Some(c) = drop.get_mut(&st.pc[i].id()) {
+                *c -= 1;
+                if *c == 0 {
+                    drop.remove(&st.pc[i].id());
+                }
+                st.pc.remove(i);
+            }
+        }
         st
     }
 
@@ -7591,9 +7623,15 @@ impl<'a> FnVerifier<'a> {
             }
             Stmt::Break(j) | Stmt::Continue(j) => {
                 // P5: the state at the jump flows to its loop (the checker resolved the target, so it exists).
-                let frame = self.jumps.iter_mut().rev()
-                    .find(|f| j.label.is_none() || f.0 == j.label)
+                let k = self.jumps.iter().rposition(|f| j.label.is_none() || f.0 == j.label)
                     .ok_or_else(|| "break/continue outside a loop".to_string())?;
+                // R-6o-8: the jump leaves every `reveal .. in { }` block opened inside the target loop's body
+                let mut st = st;
+                let open: BTreeSet<(i64, i64)> = st.rev_scoped.values().map(|(sc, _)| *sc).collect();
+                for sc in open.difference(&self.jump_scopes[k]) {
+                    st = self.unreveal(*sc, &st);
+                }
+                let frame = &mut self.jumps[k];
                 if matches!(stmt, Stmt::Break(_)) { frame.1.push(st) } else { frame.2.push(st) }
                 Ok(Vec::new())
             }
@@ -7743,7 +7781,11 @@ impl<'a> FnVerifier<'a> {
         }
         let (body_places, body_widths) = (b.places.clone(), b.narrow_bindings.clone());
         let label = match head {
-            Loop::While(w) => { self.jumps.push((w.label.clone(), Vec::new(), Vec::new())); Some(w) }
+            Loop::While(w) => {
+                self.jumps.push((w.label.clone(), Vec::new(), Vec::new()));
+                self.jump_scopes.push(b.rev_scoped.values().map(|(sc, _)| *sc).collect());
+                Some(w)
+            }
             Loop::Map(_) => None,
         };
         let ran = self.exec_block(body, b);
@@ -7751,7 +7793,7 @@ impl<'a> FnVerifier<'a> {
             self.while_heads.remove(&(m as *const ast::Match as usize));
         }
         let (breaks, continues) = match label {
-            Some(_) => { let f = self.jumps.pop().unwrap(); (f.1, f.2) }
+            Some(_) => { self.jump_scopes.pop(); let f = self.jumps.pop().unwrap(); (f.1, f.2) }
             None => (Vec::new(), Vec::new()),
         };
         let mut ends = ran?;

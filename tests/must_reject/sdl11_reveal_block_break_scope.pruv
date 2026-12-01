@@ -1,0 +1,10 @@
+// SD-LANG-11 (R-6o-8): a `break` that leaves a reveal block ends its reveal too, so the loop's exit has no equation
+pub opaque pred fn p(x: i64) -> bool { return x > 0; }
+pub fn m(x: i64) -> i64 requires p(x) ensures result >= 0 {
+  let mut i: i64 = 0;
+  loop invariant 0 <= i && i <= 10 decreases 10 - i {
+    reveal p in { break; }
+  }
+  assert x > 0;
+  return i;
+}

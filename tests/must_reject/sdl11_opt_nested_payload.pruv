@@ -1,0 +1,5 @@
+// R-6e-31g (SD-LANG-11, 19.21 O4): Option<P> of an owned record is a payload only directly; nested in a Result it
+// is rejected, and the message names the owned value (P holds a String, not an array or str)
+struct P { t: String, n: i64 }
+fn f(x: i64) -> Result<Option<P>, i64> { return Err(x); }
+fn main() -> i64 { return 0; }

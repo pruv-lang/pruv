@@ -1,0 +1,11 @@
+// SD-LANG-11 (R-6o-8): a statement after a reveal block that ends with `break` never runs
+pub opaque pred fn p(x: i64) -> bool { return x > 0; }
+pub fn g(x: i64) -> i64 requires p(x) ensures result >= 0 {
+  let mut i: i64 = 0;
+  while i < 10 invariant 0 <= i && i <= 10 decreases 10 - i {
+    i = i + 1;
+    reveal p in { break; }
+    i = 3;
+  }
+  return i;
+}

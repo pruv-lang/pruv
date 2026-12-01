@@ -702,7 +702,8 @@ fn is_else_arm(m: &Match, a: &MatchArm) -> bool {
 
 /// Whether control never leaves the end of the block (P8 `let ... else`).
 fn diverges(stmts: &[Stmt]) -> bool {
-    match stmts.last() {
+    // R-6o-8 (SD-LANG-11): a reveal block's end marker runs no code, so a block ending in a jump diverges
+    match stmts.iter().rev().find(|s| !is_reveal_end(s)) {
         Some(Stmt::Return(_) | Stmt::Break(_) | Stmt::Continue(_)) => true,
         Some(Stmt::If(i)) => diverges(&i.then) && diverges(&i.els),
         // an expanded `if let`/`let else` holds its else block in the complement arms and has an empty els
@@ -802,8 +803,14 @@ fn expand_forms_block(
     Ok(())
 }
 
+/// R-6o-8: the end marker of a `reveal .. in { }` block (proof-only, no code).
+pub(crate) fn is_reveal_end(s: &Stmt) -> bool {
+    matches!(s, Stmt::Assert(a) if a.reveal.is_none() && a.reveal_scope.is_some())
+}
+
 fn ends_in_return(stmts: &[Stmt]) -> bool {
-    match stmts.last() {
+    // R-6o-8: a `return` at the end of a reveal block ends the block's enclosing statements too
+    match stmts.iter().rev().find(|s| !is_reveal_end(s)) {
         None => false,
         Some(Stmt::Return(_)) => true,
         Some(Stmt::If(i)) => ends_in_return(&i.then) && ends_in_return(&i.els),
@@ -3076,11 +3083,13 @@ impl Checker {
                             || self.collection_records.borrow().contains(d.name()));
                     if matches!(d, TypeDecl::Enum(_)) && (ft.has_owned_value()
                         // R-6e-31g: nor an Option over a plain collection struct
+                        // (SD-LANG-11: at any depth, e.g. `Option<W>` with `struct W { p: P }`)
                         || matches!((ft.name.as_str(), ft.args.as_slice()), ("option", [x]) if x.owner.is_none()
-                            && matches!(self.decls.get(&x.name), Some(TypeDecl::Struct(sd)) if sd.fields.iter().any(|sf| {
-                                let st = GType::from_key(&sf.ty);
-                                st.is_array() || st == strt() || st.contains_collection() || st.owns_string()
-                            })))) {
+                            && (self.plain_collection_struct(x) || self.owned_aggregate(x) && self.struct_holds_owned(x, 0)
+                                || matches!(self.decls.get(&x.name), Some(TypeDecl::Struct(sd)) if sd.fields.iter().any(|sf| {
+                                    let st = GType::from_key(&sf.ty);
+                                    st.is_array() || st == strt() || st.contains_collection() || st.owns_string()
+                                }))))) {
                         // R-6e-29: an enum payload stays rejected
                         return Err(terr(f.line, f.col, "foreign_owned_type",
                             format!("field {} cannot have the type {} in an enum payload", f.name, tn(&ft)),
@@ -3374,6 +3383,17 @@ impl Checker {
     }
 
     /// An extended type may not be a type argument (type_argument) or a G6 collection payload (foreign_owned_type).
+    /// SD-LANG-11: the struct ty holds, at any depth of struct / Option fields, a String, an array or a collection.
+    /// A chain of distinct structs is at most the number of declarations long, so that bound only cuts a cycle.
+    fn struct_holds_owned(&self, ty: &GType, depth: usize) -> bool {
+        depth <= self.decls.len() && matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d)) if d.fields.iter().any(|f| {
+            let t = GType::from_key(&f.ty);
+            t.is_array() || t == strt() || t.contains_collection() || t.owns_string() || t.has_owned_value()
+                || self.struct_holds_owned(&t, depth + 1)
+                || matches!((t.name.as_str(), t.args.as_slice()), ("option", [p]) if self.struct_holds_owned(p, depth + 1))
+        }))
+    }
+
     fn owned_aggregate(&self, ty: &GType) -> bool {
         ty.owner.is_none() && ty.args.is_empty()
             && (self.holder_records.contains(&ty.name)
@@ -3516,6 +3536,19 @@ impl Checker {
                     "foreign_owned_type",
                     format!("{} cannot be a Vec or HashMap element: it is recursive or holds an array/str", tn(ty)),
                     "keep extended values in their own bindings",
+                ));
+            }
+            if inside == Some("arg") && self.plain_collection_struct(ty) {
+                // SD-LANG-11 (19.21 O4): an owned record is an Option payload only directly (R-6e-31g)
+                let name = tn(ty);
+                return Err(terr(
+                    line,
+                    col,
+                    "type_argument",
+                    format!(
+                        "{name} holds an owned value: it is a type argument only as the payload of an Option<{name}> local, field, parameter or return type (R-6e-31g), not inside another type argument or payload"
+                    ),
+                    format!("keep the Option<{name}> in its own binding or field, or use a dedicated non-generic enum"),
                 ));
             }
             if inside == Some("arg") {
@@ -4303,7 +4336,8 @@ impl Checker {
                 break;
             }
             let (prefix, tail) = stmts.split_at_mut(i + 1);
-            self.stmt(&mut prefix[i], scope, tail.first())?;
+            // R-6o-8: a reveal block's end marker runs no code, so the statement after a jump is the one past it
+            self.stmt(&mut prefix[i], scope, tail.iter().find(|s| !is_reveal_end(s)))?;
             i += 1;
         }
         Ok(())
@@ -6650,7 +6684,10 @@ impl Checker {
                     crate::borrowed::borrowing_struct(decl) && decl.all_fields().iter().all(|field| {
                         let ty = GType::from_key(&field.ty);
                         field.borrowed || !(ty.is_array() || ty == strt() || ty.is_collection()
-                            || ty.owns_string() || self.is_extended(&ty))
+                            || ty.owns_string() || self.is_extended(&ty)
+                            // SD-LANG-11: an owned `Option<P>` field (R-6e-31g) is cloned too
+                            || ty.has_owned_value()
+                            || matches!((ty.name.as_str(), ty.args.as_slice()), ("option", [x]) if self.is_extended(x)))
                     })
                 });
                 if !copies_only_refs {

@@ -1,0 +1,7 @@
+// R-6e-31g (SD-LANG-11 end audit): a statement match on an Option<P> field of an inout parameter (rustc E0507)
+struct P { t: String, n: i64 }
+struct W { p: P, k: i64 }
+struct H { o: Option<P>, k: i64 }
+fn mk() -> P ! alloc { return P { t: string_from("a"), n: 1 }; }
+fn f(inout h: H) -> i64 { let mut s: i64 = 0; match h.o { Some(r) => { s = r.n; } None => { s = 0; } } return s; }
+fn main() -> i64 { return 0; }

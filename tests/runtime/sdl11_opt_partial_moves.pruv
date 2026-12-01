@@ -1,0 +1,33 @@
+// R-6e-31g (SD-LANG-11 item 0): Some(w.p) and a value-form match on a field move only that field;
+// the record's other fields stay readable, and a Some(p) binder whose field is matched keeps its other fields
+struct P { t: String, n: i64 }
+struct W { p: P, k: i64 }
+struct H { o: Option<P>, k: i64 }
+struct Q { inner: Option<P>, k: i64 }
+fn mk(x: i64) -> P ! alloc { return P { t: string_from("ab"), n: x }; }
+
+fn some_field(x: i64) -> i64 ! alloc requires 0 <= x && x <= 100 ensures 0 <= result && result <= 9 {
+  let w: W = W { p: mk(x), k: 7 };
+  let o: Option<P> = Some(w.p);
+  let a: i64 = match o { Some(r) => 2, None => 0 };
+  return w.k + a;
+}
+
+fn value_field(x: i64) -> i64 ! alloc requires 0 <= x && x <= 100 ensures 0 <= result && result <= 11 {
+  let h: H = H { o: Some(mk(x)), k: 5 };
+  let a: i64 = match h.o { Some(r) => 1, None => 0 };
+  let b: i64 = 5;
+  return h.k + a + b;
+}
+
+fn arm_field(x: i64) -> i64 ! alloc requires 0 <= x && x <= 100 ensures 0 <= result && result <= 5 {
+  let o: Option<Q> = Some(Q { inner: Some(mk(x)), k: 4 });
+  match o {
+    Some(q) => { let mut s: i64 = 0; match q.inner { Some(p) => { s = 1; } None => { s = 0; } } return q.k + s; }
+    None => { return 0; }
+  }
+}
+
+pub fn run(x: i64) -> i64 ! alloc requires 0 <= x && x <= 100 {
+  return some_field(x) * 100 + value_field(x) * 10 + arm_field(x);
+}

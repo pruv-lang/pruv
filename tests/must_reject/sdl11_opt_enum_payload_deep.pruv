@@ -1,0 +1,21 @@
+// R-6e-31g (SD-LANG-11 end audit): the enum payload ban holds through 17 wrapper structs (the depth-16 cut is gone)
+struct P { t: String, n: i64 }
+struct W1 { a: P }
+struct W2 { a: W1 }
+struct W3 { a: W2 }
+struct W4 { a: W3 }
+struct W5 { a: W4 }
+struct W6 { a: W5 }
+struct W7 { a: W6 }
+struct W8 { a: W7 }
+struct W9 { a: W8 }
+struct W10 { a: W9 }
+struct W11 { a: W10 }
+struct W12 { a: W11 }
+struct W13 { a: W12 }
+struct W14 { a: W13 }
+struct W15 { a: W14 }
+struct W16 { a: W15 }
+struct W17 { a: W16 }
+enum E { A(o: Option<W17>), B }
+fn main() -> i64 { return 0; }

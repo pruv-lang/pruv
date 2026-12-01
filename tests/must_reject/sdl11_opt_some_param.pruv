@@ -1,0 +1,10 @@
+// R-6e-31g (SD-LANG-11 item 0): Some(p) of a read parameter cannot take the borrowed record
+struct P { t: String, n: i64 }
+fn mk() -> P ! alloc { return P { t: string_from("a"), n: 1 }; }
+fn opt() -> Option<P> ! alloc { return Some(mk()); }
+fn rp(p: P) -> i64 { return p.n; }
+fn eat(take h: H) -> i64 { return 1; }
+struct W { p: P }
+struct H { o: Option<P>, k: i64 }
+fn run2(p: P) -> Option<P> ! alloc { return Some(p); }
+pub fn run() -> i64 ! alloc { let p: P = mk(); let o: Option<P> = run2(p); return 1; }

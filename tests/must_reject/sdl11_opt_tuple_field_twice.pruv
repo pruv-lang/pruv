@@ -1,0 +1,15 @@
+// R-6e-31 (SD-LANG-11 item 0): an owned Option<P> in a tuple component cannot be moved out by `match t.1` (the Rust would move it twice)
+struct P { t: String, n: i64 }
+fn mk() -> P ! alloc { return P { t: string_from("a"), n: 1 }; }
+fn opt() -> Option<P> ! alloc { return Some(mk()); }
+fn rp(p: P) -> i64 { return p.n; }
+fn eat(take h: H) -> i64 { return 1; }
+struct W { p: P }
+struct H { o: Option<P>, k: i64 }
+pub fn run() -> i64 ! alloc {
+  let t: (i64, Option<P>) = (1, opt());
+  let mut s: i64 = 0;
+  match t.1 { Some(r) => { s = 1; } None => { s = 0; } }
+  match t.1 { Some(r) => { s = 2; } None => { s = 3; } }
+  return s;
+}
