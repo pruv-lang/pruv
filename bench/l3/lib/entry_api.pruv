@@ -1,9 +1,9 @@
 // L3-8 entry API (shared lib module): packet layer and the simple ops. See ent_state.pruv for the replay architecture.
 // The root (bench/l3/entry/root.pruv) forwards entry_begin / entry_step here.
 
-fn bad_pkt(w: [i64], code: i64) -> [i64] ! alloc
+fn bad_pkt(w: [i64], code: crate::ent_packet::Reject) -> [i64] ! alloc
 {
-  let c: i64 = if code == 2 { 1 } else { 0 };
+  let c: i64 = if (code == crate::ent_packet::Reject::InputTooLarge) { 1 } else { 0 };
   return crate::ent_packet::boundary(crate::ent_u16::rd(w, 5), crate::ent_u16::rd(w, 2), c);
 }
 
@@ -38,19 +38,22 @@ pub fn entry_begin(input: [i64]) -> [i64] ! alloc
   return entry_begin_with_env(input, crate::ent_packet::env_check(input));
 }
 
-pub fn entry_begin_with_env(input: [i64], ec: i64) -> [i64] ! alloc
+pub fn entry_begin_with_env(input: [i64], ec: Result<(), crate::ent_packet::Reject>) -> [i64] ! alloc
 {
-  if ec != 0 { return bad_pkt(input, ec); }
+  match ec {
+    Err(e) => { return bad_pkt(input, e); }
+    Ok(_) => {}
+  }
   let op: i64 = crate::ent_u16::rd(input, 5);
   let id: i64 = crate::ent_u16::rd(input, 2);
-  if crate::ent_u16::rd(input, 1) != 0 || crate::ent_u16::rd(input, 3) != 0 || op == 9 { return bad_pkt(input, 1); }
+  if crate::ent_u16::rd(input, 1) != 0 || crate::ent_u16::rd(input, 3) != 0 || op == 9 { return bad_pkt(input, crate::ent_packet::Reject::InvalidPacket); }
   match op {
     1 => { return crate::ent_sources::import_begin(input); }
     5 => { return crate::ent_accounts::account_home_begin(input); }
     6 => { return crate::ent_canon::codex_folder_begin(input); }
     _ => {}
   }
-  let Some(hi) = crate::ent_packet::input_check(input) else { return bad_pkt(input, 1); };
+  let Some(hi) = crate::ent_packet::input_check(input) else { return bad_pkt(input, crate::ent_packet::Reject::InvalidPacket); };
   // TM: a take parameter needs a named local (`move x`); the hand passes the call results directly.
   let blob: [i64] = crate::ent_state::repack(input, hi);
   let lg: [i64] = crate::ent_u16::empty();
@@ -66,20 +69,20 @@ pub fn entry_step(prev: [i64], completion: [i64]) -> [i64] ! alloc
 
 pub fn entry_step_at(prev: [i64], completion: [i64], wire: bool) -> [i64] ! alloc
 {
-  let e1: i64 = if wire { crate::ent_packet::env_check_wire(prev) } else { crate::ent_packet::env_check(prev) };
-  if e1 != 0 { return bad_pkt(prev, e1); }
-  let e2: i64 = if wire { crate::ent_packet::env_check_wire(completion) } else { crate::ent_packet::env_check(completion) };
-  if e2 != 0 { return bad_pkt(prev, e2); }
+  let e1: i64 = if wire { reject_code(crate::ent_packet::env_check_wire(prev)) } else { reject_code(crate::ent_packet::env_check(prev)) };
+  if e1 != 0 { return bad_pkt(prev, if e1 == 2 { crate::ent_packet::Reject::InputTooLarge } else { crate::ent_packet::Reject::InvalidPacket }); }
+  let e2: i64 = if wire { reject_code(crate::ent_packet::env_check_wire(completion)) } else { reject_code(crate::ent_packet::env_check(completion)) };
+  if e2 != 0 { return bad_pkt(prev, if e2 == 2 { crate::ent_packet::Reject::InputTooLarge } else { crate::ent_packet::Reject::InvalidPacket }); }
   let op: i64 = crate::ent_u16::rd(prev, 5);
   let id: i64 = crate::ent_u16::rd(prev, 2);
   let seq: i64 = crate::ent_u16::rd(prev, 3);
-  if crate::ent_u16::rd(prev, 1) != 1 || crate::ent_u16::rd(completion, 1) != 2 { return bad_pkt(prev, 1); }
+  if crate::ent_u16::rd(prev, 1) != 1 || crate::ent_u16::rd(completion, 1) != 2 { return bad_pkt(prev, crate::ent_packet::Reject::InvalidPacket); }
   if crate::ent_u16::rd(completion, 2) != id || crate::ent_u16::rd(completion, 3) != seq || crate::ent_u16::rd(completion, 5) != op ||
-     seq >= 9007199254740992 { return bad_pkt(prev, 1); }
+     seq >= 9007199254740992 { return bad_pkt(prev, crate::ent_packet::Reject::InvalidPacket); }
   match op {
     1 => { return crate::ent_sources::import_step(prev, completion); }
     6 => { return crate::ent_canon::codex_folder_step(prev, completion); }
-    2 | 5 | 7 | 9 => { return bad_pkt(prev, 1); }
+    2 | 5 | 7 | 9 => { return bad_pkt(prev, crate::ent_packet::Reject::InvalidPacket); }
     _ => {}
   }
   let s2: i64 = crate::ent_u16::clamp(crate::ent_packet::sec_start(prev, 2), 33554432);
@@ -87,10 +90,10 @@ pub fn entry_step_at(prev: [i64], completion: [i64], wire: bool) -> [i64] ! allo
   let st: ref [i64] = subview(prev, crate::ent_u16::clamp(s2, s3), s3);
   // One view of the state words (hand: State::parse(..).filter(replay_ok) -> Option<State>, row OR).
   let s: crate::ent_state::State = crate::ent_state::state_view(st);
-  if !crate::ent_state::state_ok(st, s, op, id) || !crate::ent_state::replay_ok(s, op, seq) { return bad_pkt(prev, 1); }
-  let Some(hi) = crate::ent_packet::comp_check(completion, s.code, s.aux) else { return bad_pkt(prev, 1); };
+  if !crate::ent_state::state_ok(st, s, op, id) || !crate::ent_state::replay_ok(s, op, seq) { return bad_pkt(prev, crate::ent_packet::Reject::InvalidPacket); }
+  let Some(hi) = crate::ent_packet::comp_check(completion, s.code, s.aux) else { return bad_pkt(prev, crate::ent_packet::Reject::InvalidPacket); };
   let lg: [i64] = crate::ent_state::log_append(s.log, s.code, s.aux, completion, hi);
-  if crate::ent_state::log_words(lg) > 16777216 { return bad_pkt(prev, 2); }
+  if crate::ent_state::log_words(lg) > 16777216 { return bad_pkt(prev, crate::ent_packet::Reject::InputTooLarge); }
   let blob: [i64] = copy(s.blob);
   let mut cx: crate::ent_state::Ctx = crate::ent_state::ctx_new(op, id, move blob, move lg, s.ck);
   crate::ent_state::use_prev(inout cx, prev, true);
@@ -103,12 +106,15 @@ pub fn entry_step_at(prev: [i64], completion: [i64], wire: bool) -> [i64] ! allo
 pub fn index_begin(inout progress: [i64], input: [i64]) -> [i64] ! alloc
 {
   if len(progress) > 0 { progress[0] = 0; }
-  let ec: i64 = crate::ent_packet::env_check_wire(input);
-  if ec != 0 { return bad_pkt(input, ec); }
-  if crate::ent_u16::rd(input, 1) != 0 || crate::ent_u16::rd(input, 3) != 0 || crate::ent_u16::rd(input, 5) != 9 {
-    return bad_pkt(input, 1);
+  let ec: Result<(), crate::ent_packet::Reject> = crate::ent_packet::env_check_wire(input);
+  match ec {
+    Err(e) => { return bad_pkt(input, e); }
+    Ok(_) => {}
   }
-  let Some(hi) = crate::ent_packet::input_check(input) else { return bad_pkt(input, 1); };
+  if crate::ent_u16::rd(input, 1) != 0 || crate::ent_u16::rd(input, 3) != 0 || crate::ent_u16::rd(input, 5) != 9 {
+    return bad_pkt(input, crate::ent_packet::Reject::InvalidPacket);
+  }
+  let Some(hi) = crate::ent_packet::input_check(input) else { return bad_pkt(input, crate::ent_packet::Reject::InvalidPacket); };
   let raw: i64 = crate::ent_value::pkt_size(input);
   if hi != crate::ent_value::pool_bytes(input, crate::ent_packet::sec_start(input, 0)) {
     let blob: [i64] = crate::ent_state::repack(input, hi);
@@ -123,7 +129,7 @@ fn index_begin_checked(inout progress: [i64], blob: [i64], raw: i64) -> [i64] ! 
   let rec: i64 = crate::ent_packet::sec_start(blob, 1);
   let sec: i64 = crate::ent_u16::rd(blob, rec + 1);
   let ns: i64 = crate::ent_u16::clamp(crate::ent_u16::rd(blob, rec + 2), 559240);
-  if len(progress) <= ns { return bad_pkt(blob, 1); }
+  if len(progress) <= ns { return bad_pkt(blob, crate::ent_packet::Reject::InvalidPacket); }
   let base: i64 = crate::ent_packet::sec_start(blob, sec);
   let mut tab: [i64] = crate::ent_bound::index_collect(blob, base, ns, inout progress);
   let nt: i64 = crate::ent_u16::rd(progress, 0);
@@ -135,7 +141,7 @@ fn index_begin_checked(inout progress: [i64], blob: [i64], raw: i64) -> [i64] ! 
   let pl: i64 = crate::ent_value::logical_pool_words(blob);
   let lb: i64 = crate::ent_value::pkt_size(blob);
   let lt: i64 = len(tab);
-  if lb > 16777216 || lt > 16777216 || 30 + pl + lb + lt > 16777216 { return bad_pkt(blob, 2); }
+  if lb > 16777216 || lt > 16777216 || 30 + pl + lb + lt > 16777216 { return bad_pkt(blob, crate::ent_packet::Reject::InputTooLarge); }
   // Keep the compact/full choice in UTF-16 units.
   let mut units: i64 = 0;
   let mut i: i64 = 0;
@@ -146,9 +152,9 @@ fn index_begin_checked(inout progress: [i64], blob: [i64], raw: i64) -> [i64] ! 
     if tab[i] == 6 {
       let off: i64 = crate::ent_value::pstr_off(tab, i);
       let n: i64 = crate::ent_value::pstr_raw_len(tab, i);
-      if !crate::ent_value::span_ok(pool, off, n) { return bad_pkt(blob, 1); }
+      if !crate::ent_value::span_ok(pool, off, n) { return bad_pkt(blob, crate::ent_packet::Reject::InvalidPacket); }
       let u: i64 = crate::ent_value::units_in(pool, off, n);
-      if u > pl { return bad_pkt(blob, 1); }
+      if u > pl { return bad_pkt(blob, crate::ent_packet::Reject::InvalidPacket); }
       units = units + u;
     }
     i = i + 3;
@@ -186,21 +192,21 @@ pub fn index_step(inout progress: [i64], input: [i64], prev: [i64], emitted: [i6
   let nt: i64 = crate::ent_u16::rd(progress, 0);
   let n: i64 = len(emitted);
   if nt <= 0 || nt > 559240 || nt >= len(progress) ||
-     !crate::ent_wire::same_packet(prev, emitted) { return bad_pkt(emitted, 1); }
-  if n < 30 || crate::ent_value::pkt_size(emitted) > 16777216 || emitted[6] != 5 { return bad_pkt(emitted, 1); }
+     !crate::ent_wire::same_packet(prev, emitted) { return bad_pkt(emitted, crate::ent_packet::Reject::InvalidPacket); }
+  if n < 30 || crate::ent_value::pkt_size(emitted) > 16777216 || emitted[6] != 5 { return bad_pkt(emitted, crate::ent_packet::Reject::InvalidPacket); }
   let st: i64 = crate::ent_packet::sec_start(emitted, 2);
   let ls: i64 = crate::ent_packet::sec_len(emitted, 2);
-  if ls != 14 || st > 16777216 || st + ls > n { return bad_pkt(emitted, 1); }
+  if ls != 14 || st > 16777216 || st + ls > n { return bad_pkt(emitted, crate::ent_packet::Reject::InvalidPacket); }
   let raw: i64 = crate::ent_value::pkt_size(input);
-  if raw > 16777216 || emitted[st + 13] != raw { return bad_pkt(emitted, 1); }
+  if raw > 16777216 || emitted[st + 13] != raw { return bad_pkt(emitted, crate::ent_packet::Reject::InvalidPacket); }
   if emitted[8] != 4 || crate::ent_u16::rd(emitted, st - 1) != nt || emitted[11] != 3 * nt {
-    return bad_pkt(emitted, 1);
+    return bad_pkt(emitted, crate::ent_packet::Reject::InvalidPacket);
   }
   let hi: i64 = emitted[st + 12];
   if hi != crate::ent_value::logical_pool_words(input) {
-    let Some(cut) = crate::ent_packet::input_check(input) else { return bad_pkt(emitted, 1); };
+    let Some(cut) = crate::ent_packet::input_check(input) else { return bad_pkt(emitted, crate::ent_packet::Reject::InvalidPacket); };
     let blob: [i64] = crate::ent_state::repack(input, cut);
-    if hi != crate::ent_value::logical_pool_words(blob) { return bad_pkt(emitted, 1); }
+    if hi != crate::ent_value::logical_pool_words(blob) { return bad_pkt(emitted, crate::ent_packet::Reject::InvalidPacket); }
     return index_step_on(inout progress, blob, emitted, st, nt, completion);
   }
   return index_step_on(inout progress, input, emitted, st, nt, completion);
@@ -210,21 +216,32 @@ fn index_step_on(inout progress: [i64], blob: [i64], emitted: [i64], st: i64, nt
   requires 0 < nt && nt <= 559240 && 0 <= st && st <= 16777216
 {
   let lb: i64 = crate::ent_value::pkt_size(blob);
-  if lb > 16777216 { return bad_pkt(emitted, 1); }
+  if lb > 16777216 { return bad_pkt(emitted, crate::ent_packet::Reject::InvalidPacket); }
   let base: i64 = crate::ent_u16::rd(emitted, st + 4);
   if !crate::ent_bound::index_progress_ok(blob, 0, lb, base, progress, nt) {
-    return bad_pkt(emitted, 1);
+    return bad_pkt(emitted, crate::ent_packet::Reject::InvalidPacket);
   }
-  let ec: i64 = crate::ent_packet::env_check_wire(completion);
-  if ec != 0 { return bad_pkt(emitted, ec); }
+  let ec: Result<(), crate::ent_packet::Reject> = crate::ent_packet::env_check_wire(completion);
+  match ec {
+    Err(e) => { return bad_pkt(emitted, e); }
+    Ok(_) => {}
+  }
   let id: i64 = crate::ent_u16::rd(emitted, 2);
   if crate::ent_u16::rd(completion, 1) != 2 || crate::ent_u16::rd(completion, 2) != id ||
-     crate::ent_u16::rd(completion, 3) != 1 || crate::ent_u16::rd(completion, 5) != 9 { return bad_pkt(emitted, 1); }
-  let Some(hi0) = crate::ent_packet::comp_check(completion, 8, nt) else { return bad_pkt(emitted, 1); };
+     crate::ent_u16::rd(completion, 3) != 1 || crate::ent_u16::rd(completion, 5) != 9 { return bad_pkt(emitted, crate::ent_packet::Reject::InvalidPacket); }
+  let Some(hi0) = crate::ent_packet::comp_check(completion, 8, nt) else { return bad_pkt(emitted, crate::ent_packet::Reject::InvalidPacket); };
   let hi: i64 = prefix_units(completion, hi0);
   let l: i64 = crate::ent_u16::clamp(crate::ent_value::pkt_size(completion), 16777216);
-  if l - crate::ent_value::logical_pool_words(completion) + hi + 3 > 16777216 { return bad_pkt(emitted, 2); }
+  if l - crate::ent_value::logical_pool_words(completion) + hi + 3 > 16777216 { return bad_pkt(emitted, crate::ent_packet::Reject::InputTooLarge); }
   let done: [i64] = crate::ent_bound::index_complete(blob, 0, id, 1, completion, progress);
   crate::ent_u16::wr(inout progress, 0, 0);
   return done;
+}
+
+// The wire selector in entry_step_at still requires its original integer result.
+fn reject_code(ec: Result<(), crate::ent_packet::Reject>) -> i64 {
+  match ec {
+    Ok(_) => { return 0; }
+    Err(e) => { return if (e == crate::ent_packet::Reject::InputTooLarge) { 2 } else { 1 }; }
+  }
 }

@@ -57,7 +57,7 @@ M5_NEW = '''Some(b) => {
 
 # Mutants 11 and 18 guard answer (not tool, which starts the same way) on the current (last) draft.
 ANSWER_HEAD = '  if !c.active { return; }\n  let k: i64 = len(c.drafts) - 1;\n  match vec_at_mut::<Draft>(inout c.drafts, k) {\n    Some(d) => {\n      match at'
-TOOL_HEAD = 'let k: i64 = len(c.drafts) - 1;\n  match vec_at_mut::<Draft>(inout c.drafts, k) {\n    Some(d) => {\n      if d.tools'
+TOOL_HEAD = 'let k: i64 = len(c.drafts) - 1;\n  match vec_at_mut::<Draft>(inout c.drafts, k) {\n    Some(d) => {\n      d.tools = d.tools + 1;'
 
 MUTANTS = [
  (1, 'entry.pruv', 'invert the exact-true isMeta filter in user_text',

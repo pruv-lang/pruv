@@ -77,10 +77,12 @@ fn step(prog: [i64], pos: i64, inout col: crate::turns::Collector, inout snaps: 
   requires 0 <= pos && pos < len(prog) && len(prog) <= 100000000
   requires crate::turns::ok(col) && col.begun <= pos && len(snaps) == 769
   requires 0 <= snaps[0] && snaps[0] <= 64
+  requires crate::turns::tools_within(col, pos)
   ensures crate::turns::ok(col) && len(snaps) == 769
   ensures result.next == -1 || (pos < result.next && result.next <= len(prog))
   ensures result.next == -1 || col.begun <= result.next
   ensures 0 <= snaps[0] && snaps[0] <= 64
+  ensures result.next >= 0 ==> crate::turns::tools_within(col, result.next)
 {
   let op: i64 = prog[pos];
   if op == 2 {
@@ -179,6 +181,7 @@ pub fn run(prog: [i64]) -> [i64] ! alloc
   let mut pos: i64 = 1;
   while pos < len(prog)
     invariant 1 <= pos && pos <= len(prog) && len(prog) <= 100000000 && 0 <= base && base <= 3500000
+    invariant crate::turns::tools_within(col, pos)
     invariant crate::turns::ok(col) && col.begun <= pos && len(snaps) == 769
     invariant 0 <= snaps[0] && snaps[0] <= 64
     decreases len(prog) - pos
