@@ -61,6 +61,21 @@ What went:
 
 - VL (SD3-8) **CLOSED** (SHAPE-DIFF-12 after SD-LANG-5: `read::Held` owns `Vec<item::Turn>` with `String` prompt/reply and `Option<[u8; 24]>` stamps; replay feeds `turn.prompt`/`turn.reply` to `turns::begin`/`answer` as `str`, no arena or UTF-8 recheck; codex 136/136 on rs/rust and rs/llvm). Was: **OPEN** (SHAPE-DIFF-11: `type/type_mismatch` "expected str, found String" at `work/module/read.pruv:119`). Was: pushing owned turns succeeded, but replay could not borrow their text. The Codex module probe still rejects the prompt in `turns::begin`, so the existing page store and replay stay paired.
 - VL stamps (P11, gaps 13 and 53) **CLOSED** (SHAPE-DIFF-18 after SD-LANG-12 R-6e-31h: `Turn`/`RawTurn` stamps are `Option<String>` like the hand; `item::stamp` makes the one 24-byte copy (`stamp_text`, hand `s.to_owned()`), `absorb` moves the stamps into the held `Turn`, `plan::codex_plan` borrows `completed`/`created` (hand `.as_ref().or(..).cloned()`, one copy into the plan buffer) and `read::feed` matches the borrowed stamps (generated `.as_deref()`); `read::stamp_bytes` is gone; codex 136/136 on rs/rust and rs/llvm). Was: **OPEN** (SHAPE-DIFF-17: `Turn`/`RawTurn` stamps as `Option<String>` and the move from `RawTurn` into `Turn` (`let at: Option<String> = move raw.created;`) type-check on both backends (work/shapediff17/probes/r63a_field_move.pruv), but `read::replay` lends each held turn (`vec_get` of the read `Held`) to `feed`, which must read its stamp as `str` for `turns::begin`/`answer` (hand `turn.created.as_deref()`): `let c: Option<String> = t.at;` is `type/foreign_borrow` "borrowed alias", a `match` is `type/foreign_move` (r63b_borrowed_stamp.pruv, gap 53, no row yet). Stamps stay `Option<[u8; 24]>` until gap 53 lands.) Was: **OPEN** (SHAPE-DIFF-16 after SD-LANG-10 R-6e-31g: a probe `struct Turn { prompt: String, at: Option<String> }` in `Vec<Turn>` verifies and compiles on rs/rust and rs/llvm (work/shapediff16/probes/r13.pruv), so the row is unblocked; not changed yet, SHAPE-DIFF-17). Hand Rust stores `Option<String>` in each timestamp field. The release compiler reports `type/foreign_owned_type` — `String cannot be a type argument`. The record probe used `Option<[u8; 24]>`.
+- ST (SHAPE-DIFF-18 review) **OPEN**: a canonical stamp is copied twice: `time::iso_of` copies the 24 bytes into
+  `Option<[u8; 24]>` (`copy24`, generated `copy_from_slice`) and `item::stamp_text` copies them again into the `String`;
+  hand `iso` validates and owns once (`s.to_owned()`). Fix: a pkgs time form that returns the validated tape span, so
+  `stamp` makes the one copy (pkgs time change, all `iso_of` users).
+- CL (SHAPE-DIFF-18 review) **OPEN**: a clipped reply is copied whole by `read::padded_reply` (`string_from` + the 4-byte
+  pad) so that `turns::answer` cuts it again and records the clip; hand passes the held reply and its `clipped` flag.
+  Fix: a clip flag on `turns::answer` (pkgs turns, all turns users).
+- PR (SHAPE-DIFF-18 review) **OPEN**: replay lends the held prompt/reply and the collector copies them into its drafts;
+  hand `finish` consumes `Held` and truncates the prompt in place (pkgs turns collector owns its text).
+- WR (SHAPE-DIFF-18 review) **OPEN**: the turn texts are gathered in `col.text` and copied again into `wire`
+  (`arr_append`, read.pruv:129); hand writes each field once into the output `Vec<u8>` (row ABI packet layout).
+- IT (SHAPE-DIFF-18 review) **OPEN**: `item::item_text` decodes a direct `text` into an owned `str`; hand borrows it
+  (`Cow::Borrowed`) and joins borrowed `content` parts (`Vec` + `join`); Pruv appends each decoded part (row J tape).
+- Stale in section 1 (review): `spawn`/line framing (hand 65536-byte chunks + `trim_bytes`), `not_handled`/request owned
+  strings, `list_ok` borrows `&tx`, and the collector stamp is a length check + 24-byte copy, not `stamp_ok`.
 - TH (open): the hand reads lines on a thread into a `sync_channel`; Pruv runs the `pkgs/transport` event loop with
   explicit `step` / `receive` pumps. The pump loops in `root` (handshake, list pages, turns pages) are written out per
   request where the hand has one `call`; folding them needs a closure or a callback (row TH).
