@@ -3731,6 +3731,18 @@ impl<'a> FnGen<'a> {
                     self.ev(a, true)?
                 }
             }
+            // SD-LANG-14 R-6e-31j: `Some(p)` of an owned extended-record local or `take` param moves it (the slot
+            // becomes zero, so its drop frees nothing); any other named extended value is cloned (G9 A3)
+            None if !c && e.name == "Some" && matches!(a.as_ref(), Expr::Var(_)) && self.is_ext(g_arg(&ty)) => {
+                let Expr::Var(v) = a.as_ref() else { unreachable!() };
+                if matches!(self.lookup(&v.name)?, Bind::Slot(_)) {
+                    let moved = Expr::Move(Move { line: v.line, col: v.col, name: v.name.clone(),
+                        fields: Vec::new(), ty: v.ty.clone() });
+                    self.ev(&moved, true)?
+                } else {
+                    self.ev(a, true)?
+                }
+            }
             None => self.evf(a, c, false)?,
         };
         if e.name == "Some" || e.name == "Ok" {

@@ -1960,6 +1960,8 @@ must_reject|tests/must_reject/sdl13_push_field_u8.pruv	1 case: obl=0 1	default=2
 must_reject|tests/must_reject/sdl13_some_read_no_alloc.pruv	1 case: obl=0 1	default=76383430ce5c
 must_reject|tests/must_reject/sdl13_take_opt_read_arg.pruv	1 case: obl=0 1	default=93895b5b4d86
 must_reject|tests/must_reject/sdl13_take_opt_twice.pruv	1 case: obl=0 1	default=3a01aac7585a
+must_reject|tests/must_reject/sdl14_move_field_write.pruv	1 case: obl=0 1	default=1b31d06c6d4b
+must_reject|tests/must_reject/sdl14_some_field_write.pruv	1 case: obl=0 1	default=f7fa5561c84a
 must_reject|tests/must_reject/sdl14_some_read_param.pruv	1 case: obl=0 1	default=3ec0e30efaf5
 must_reject|tests/must_reject/sdl14_some_take_use.pruv	1 case: obl=0 1	default=248747808804
 must_reject|tests/must_reject/sdl14_value_view_array_move.pruv	1 case: obl=0 1	default=241063b8878f
@@ -2722,6 +2724,7 @@ runtime|tests/runtime/sdl14_drain_guard_stop.pruv	1 case: obl=3 1	default=614b88
 runtime|tests/runtime/sdl14_opt_value_view.pruv	1 case: obl=28 1	default=3dedee707b47
 runtime|tests/runtime/sdl14_opt_vec_view.pruv	1 case: obl=23 1	default=e78554b97a63
 runtime|tests/runtime/sdl14_some_take.pruv	1 case: obl=3 1	default=98db8f45a82f
+runtime|tests/runtime/sdl14_some_take_content.pruv	1 case: obl=9 1	default=5e55980ee9d1
 runtime|tests/runtime/sdl14_take_opt_shapes.pruv	1 case: obl=10 1	default=9f58466712ec
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	default=1a4fdef67b04
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	default=fba9b2f544eb

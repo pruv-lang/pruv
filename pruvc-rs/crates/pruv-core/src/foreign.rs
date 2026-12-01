@@ -1694,14 +1694,13 @@ impl<'a> Ownership<'a> {
     /// L-gaps M (R-6g8-5): a use of `name.fields` conflicts with a moved field on the same path: a prefix of it
     /// (the read is inside the moved value) or, unless `write`, an extension of it (the read contains the hole)
     fn use_path(&self, name: &str, fields: &[String], line: i64, col: i64, st: &St, write: bool) -> Res<()> {
+        // SD-LANG-14: a path under a record moved whole (`keep(move q)`, `Some(q)`) is a use of the moved value,
+        // also for a write (Rust E0382), with or without partial-move keys
+        if !fields.is_empty() && matches!(st.get(name), Some(V::Dead | V::Maybe)) {
+            return self.use_(name, line, col, st);
+        }
         if !self.partial {
             return Ok(());
-        }
-        if !fields.is_empty() {
-            if let Some(v @ (V::Dead | V::Maybe)) = st.get(name) {
-                let _ = v;
-                return self.use_(name, line, col, st);
-            }
         }
         let pre = format!("{name}.");
         for (k, v) in st.iter() {
