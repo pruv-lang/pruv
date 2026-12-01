@@ -172,6 +172,7 @@ fn convert_doc(doc: crate::json::JsonDocument, fallback: str) -> [i64] ! alloc
   let mut j: i64 = 0;
   while j < n
     invariant 0 <= j && j <= n && n <= 1048576 && j == len(ids)
+    invariant crate::turns::tools_within(collector, j * 1048576)
     invariant crate::turns::ok(collector) && collector.begun <= j
     invariant is_variant(mt.model, crate::entry::Model::Pair) ==> (len(variant_field(mt.model, crate::entry::Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, crate::entry::Model::Pair, m)) <= 50331648)
     decreases n - j

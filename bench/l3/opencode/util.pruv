@@ -190,6 +190,7 @@ pub fn str_at(d: crate::json::JsonDocument, id: i64) -> str ! alloc
 
 // Return the next tape position, or -1 if this child link is malformed.
 pub fn child_end(d: crate::json::JsonDocument, parent: i64, child: i64) -> i64
+  ensures result >= 0 ==> child < result && result <= len(d.tape) / 6
   ensures -1 <= result && result <= 1048576
 {
   if parent < 0 || child <= parent || child >= len(d.tape) / 6 { return -1; }
