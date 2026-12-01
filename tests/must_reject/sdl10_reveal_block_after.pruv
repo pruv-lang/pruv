@@ -1,0 +1,10 @@
+// SD-LANG-10 (R-6o-8): the equations end with the block, also on a path through an `if` inside it
+pub opaque pred fn p(x: i64) -> bool { return x > 0; }
+pub fn f(x: i64, c: bool) -> i64 requires p(x) ensures result > 0 {
+  let mut y: i64 = 0;
+  reveal p in {
+    if c { y = 1; }
+  }
+  assert x > 0;
+  return x + y;
+}

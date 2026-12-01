@@ -1980,8 +1980,16 @@ impl<'a> Gen<'a> {
         })
     }
 
-    fn is_ext(&self, t: Option<&str>) -> bool {
+    /// an extended declaration name (not an Option over one)
+    fn is_ext_decl(&self, t: Option<&str>) -> bool {
         !self.ext.is_empty() && t.map_or(false, |t| !is_g3_key(t) && self.ext.contains(t))
+    }
+
+    fn is_ext(&self, t: Option<&str>) -> bool {
+        !self.ext.is_empty() && t.map_or(false, |t| !is_g3_key(t) && self.ext.contains(t)
+            // R-6e-31g: an Option over an extended struct is copied (cloned) and borrowed like the struct
+            || key_name(t) == "option" && GType::try_from_key(t).is_ok_and(|g| g.owner.is_none() && g.args.len() == 1
+                && g.args[0].args.is_empty() && g.args[0].owner.is_none() && self.ext.contains(&g.args[0].to_key())))
     }
 
     /// rty, except that an extended parameter is a shared reference `&Name` (read view)
@@ -5228,7 +5236,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
             Stmt::Match(x) if self.map_match_call(x).is_some() => {
                 self.match_map(x, ind)?;
             }
-            Stmt::Match(x) if self.is_ext(expr_ty(&x.scrutinee).as_deref()) => {
+            Stmt::Match(x) if self.is_ext_decl(expr_ty(&x.scrutinee).as_deref()) => {
                 self.match_ext(x, ind)?;
             }
             Stmt::Match(x) if self.try_match(x) => {

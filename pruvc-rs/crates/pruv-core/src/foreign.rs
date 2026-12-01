@@ -1385,7 +1385,13 @@ impl<'a> Ownership<'a> {
             }
             Stmt::Match(m) => {
                 let scrutinee_ty = crate::llvmgen::expr_ty(&m.scrutinee).as_deref().map(GType::from_key);
-                let owned_result = scrutinee_ty.as_ref().is_some_and(GType::owns_string);
+                let owned_result = scrutinee_ty.as_ref().is_some_and(GType::owns_string)
+                    // R-6e-31g: an Option over a tracked owned record moves its payload into the arm binder
+                    || scrutinee_ty.as_ref().is_some_and(|t| t.owner.is_none() && t.name == "option" && self.aggregates.contains(&t.to_key()))
+                        && match &m.scrutinee {
+                            Expr::Var(v) => Some(v),
+                            e => field_root(e).map(|(v, _)| v),
+                        }.is_some_and(|v| !self.bor.contains(&v.name) && !self.arm_bor.contains(&v.name));
                 // a tuple component (`match t.1`) stays a borrow (R-6e-31: its payload cannot be taken out)
                 let owned_field = field_root(&m.scrutinee).filter(|(v, fs)| owned_result
                     && !fs.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit()))
@@ -1944,7 +1950,15 @@ impl<'a> Ownership<'a> {
                 Ok(())
             }
             Expr::Ctor(x) if x.ty.as_deref()
-                .is_some_and(|t| GType::from_key(t).ctor_owns_string(&x.name)) =>
+                .is_some_and(|t| GType::from_key(t).ctor_owns_string(&x.name)
+                    // R-6e-31g: Some(p) of a tracked owned record moves p
+                    || x.name == "Some" && self.aggregates.contains(t)
+                        && !match x.arg.as_deref() {
+                            Some(Expr::Var(v)) => Some(v),
+                            Some(e) => field_root(e).map(|(v, _)| v),
+                            None => None,
+                        }.is_some_and(|v| self.bor.contains(&v.name) || self.arm_bor.contains(&v.name))) =>
+
             {
                 self.consume_payload(x.arg.as_deref().unwrap(), st)
             }

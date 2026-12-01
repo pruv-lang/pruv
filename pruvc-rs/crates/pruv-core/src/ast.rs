@@ -714,6 +714,10 @@ pub struct Assert {
     pub origin_code: Option<String>, pub origin_what: Option<String>,
     /// P13o: `reveal F;` (Python `Assert.reveal`): the opaque function name, with its position; cond is `true`.
     pub reveal: Option<(String, i64, i64)>,
+    /// R-6o-8: a block-scoped `reveal F, G in { .. }` (position of its `reveal` keyword). On a reveal (`reveal` is
+    /// Some) it marks the reveal as held only up to the block's end; with `reveal` None it is the block's end marker,
+    /// which drops the equations of the reveals marked with the same position. Proof-only, no code.
+    pub reveal_scope: Option<(i64, i64)>,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExprStmt { pub line: i64, pub col: i64, pub expr: Expr }

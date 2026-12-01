@@ -3074,7 +3074,13 @@ impl Checker {
                         && crate::gtype::key_is_nested_collection_field(&f.ty)
                         && (!matches!(f.ty.as_str(), "hashmap<i64,i64>" | "hashmap<string,i64>")
                             || self.collection_records.borrow().contains(d.name()));
-                    if matches!(d, TypeDecl::Enum(_)) && ft.has_owned_value() {
+                    if matches!(d, TypeDecl::Enum(_)) && (ft.has_owned_value()
+                        // R-6e-31g: nor an Option over a plain collection struct
+                        || matches!((ft.name.as_str(), ft.args.as_slice()), ("option", [x]) if x.owner.is_none()
+                            && matches!(self.decls.get(&x.name), Some(TypeDecl::Struct(sd)) if sd.fields.iter().any(|sf| {
+                                let st = GType::from_key(&sf.ty);
+                                st.is_array() || st == strt() || st.contains_collection() || st.owns_string()
+                            })))) {
                         // R-6e-29: an enum payload stays rejected
                         return Err(terr(f.line, f.col, "foreign_owned_type",
                             format!("field {} cannot have the type {} in an enum payload", f.name, tn(&ft)),
@@ -3399,6 +3405,8 @@ impl Checker {
                         || matches!((t.name.as_str(), t.args.as_slice()), ("vec" | "vecdeque", [e])
                             if *e == i64t() || *e == boolt() || self.owned_aggregate(e))
                         || self.owned_aggregate(&t) || self.plain_collection_struct(&t)
+                        // R-6e-31g: an Option field over a plain collection struct
+                        || matches!((t.name.as_str(), t.args.as_slice()), ("option", [p]) if self.plain_collection_struct(p))
                 }))
     }
 
@@ -3526,6 +3534,10 @@ impl Checker {
         }
         let next = if matches!(inside, Some("coll" | "coll_nested")) { "coll_nested" } else { "arg" };
         for a in &ty.args {
+            // R-6e-31g: an Option payload may be a plain collection struct (owned fields only, no views)
+            if ty.name == "option" && inside.is_none() && self.plain_collection_struct(a) {
+                continue;
+            }
             self.ext_misuse(line, col, a, Some(next))?;
         }
         Ok(())
@@ -4049,8 +4061,15 @@ impl Checker {
                 None
             };
             if let Some(why) = bad {
-                return Err(terr(f.line, f.col, "lemma_signature", format!("lemma {} must {}", f.name, why),
-                    format!("write `lemma fn {}(..) -> () requires .. ensures .. {{ .. }}`", f.name.rsplit("::").next().unwrap_or(&f.name))));
+                let short = f.name.rsplit("::").next().unwrap_or(&f.name);
+                // SD-LANG-10: a lemma cannot be the entry point or a host entry, so the hint names a new lemma
+                // instead of repeating the entry's name
+                let fix = if host || f.name == "main" {
+                    format!("rename the lemma (for example `lemma fn {}_lemma(..) -> ()`) and keep `{}` an ordinary fn that calls it", short, short)
+                } else {
+                    format!("write `lemma fn {}(..) -> () requires .. ensures .. {{ .. }}`", short)
+                };
+                return Err(terr(f.line, f.col, "lemma_signature", format!("lemma {} must {}", f.name, why), fix));
             }
         }
         self.used_effects = BTreeSet::new();
@@ -4120,6 +4139,15 @@ impl Checker {
             self.owned_aggregate(&ty) || self.recursive_vec_element(&ty) || self.plain_collection_struct(&ty)
                 || host && f.params.iter().any(|p| p.ty == **n) && (crate::llvmgen::host_enum(&self.tt,n).is_some() || crate::llvmgen::host_tuple(&self.tt,n).is_some())
         }).cloned().collect();
+        // R-6e-31g: an Option over an owned aggregate or plain collection struct is an owned local too (an alias
+        // without `move` would copy a non-Copy Rust value)
+        let mut aggregates: HashSet<String> = aggregates;
+        let opts: Vec<String> = aggregates.iter()
+            .filter(|n| { let t = GType::from_key(n);
+                // a Copy record (no extended field, e.g. only `[i64; 2]`) stays a plain value inside the option
+                self.is_extended(&t) && (self.owned_aggregate(&t) || self.plain_collection_struct(&t)) })
+            .map(|n| mk_option(GType::from_key(n)).to_key()).collect();
+        aggregates.extend(opts);
         // G-DB16-1 / G-R09-4: non-generic user enums and structs, tracked as owned locals so a binder move or a
         // consuming field move can consume them
         let enums: HashSet<String> = self
@@ -6629,6 +6657,11 @@ impl Checker {
                     self.used_effects.insert("alloc".to_string());
                 }
             }
+            // R-6e-31g: copying an Option over an extended struct clones the payload
+            if matches!((t.name.as_str(), t.args.as_slice()), ("option", [x]) if t.owner.is_none() && self.is_extended(x))
+                && !matches!(value, Expr::Ctor(_) | Expr::Call(_) | Expr::Move(_)) {
+                self.used_effects.insert("alloc".to_string());
+            }
         }
         Ok(())
     }
@@ -8511,7 +8544,10 @@ impl Checker {
         if view.is_none() && !(result && x == unitt()) && !string_value && !u16_value {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)
             self.check_arg(e.line, e.col, &x, None)?;
-            self.ext_misuse(e.line, e.col, &x, Some("arg"))?; // G9 A0
+            if result || !self.plain_collection_struct(&x) {
+                // R-6e-31g: Some(p) of a plain collection struct is an owned payload
+                self.ext_misuse(e.line, e.col, &x, Some("arg"))?; // G9 A0
+            }
         }
         let err = targs.get(1).cloned().unwrap_or_else(i64t);
         if targs.len() == 2 {

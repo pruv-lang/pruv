@@ -1,0 +1,7 @@
+// SD-LANG-10 (R-6o-8): several names need the block form
+pub opaque pred fn p(x: i64) -> bool { return x > 0; }
+pub opaque pred fn q(x: i64) -> bool { return x > 1; }
+pub fn f(x: i64) -> i64 requires p(x) && q(x) {
+  reveal p, q;
+  return x;
+}

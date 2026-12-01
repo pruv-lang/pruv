@@ -1,0 +1,5 @@
+// R-6e-31g (SD-LANG-10 audit): an Option over a plain collection struct is not an enum payload
+struct Item { text: String, status: i64 }
+struct Plan { items: Vec<Item>, more: i64, at: String }
+enum E { A(o: Option<Plan>), B }
+fn f(x: i64) -> i64 { return x; }

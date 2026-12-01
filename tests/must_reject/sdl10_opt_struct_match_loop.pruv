@@ -1,0 +1,14 @@
+// R-6e-31g (SD-LANG-10 audit): matching an owned Option<Plan> in a loop body moves it each pass
+struct Item { text: String, status: i64 }
+struct Plan { items: Vec<Item>, more: i64, at: String }
+pub fn run(x: i64) -> i64 ! alloc {
+  let p: Plan = Plan { items: vec_new::<Item>(), more: 1, at: string_from("a") };
+  let o: Option<Plan> = Some(p);
+  let mut i: i64 = 0;
+  let mut s: i64 = 0;
+  while i < 2 invariant 0 <= i && i <= 2 decreases 2 - i {
+    match o { Some(r) => { s = 1; } None => { s = 2; } }
+    i = i + 1;
+  }
+  return s;
+}

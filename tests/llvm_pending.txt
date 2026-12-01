@@ -7,14 +7,4 @@
 tests/runtime/g6_a02_option_find.pruv
 tests/runtime/g6_a03_result_half.pruv
 tests/runtime/g6_v05_option_elems.pruv
-tests/runtime/r6e_29_string_value.pruv
-tests/runtime/r6e_29b_untyped_ctor.pruv
-tests/runtime/r6e_29c_some_val_contract.pruv
-tests/runtime/r6e_31_owned_buffer.pruv
-tests/runtime/r6q_6_chars.pruv
-tests/runtime/r6e_31a_contract.pruv
-tests/runtime/r6e_31d_u16.pruv
-tests/runtime/r6e_31a_ctor.pruv
-tests/runtime/r6e_31a_none.pruv
-tests/runtime/r6e_31e_field_match.pruv
 tests/runtime/r6e_31f_more_elems.pruv
