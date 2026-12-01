@@ -327,9 +327,23 @@ Closed in Pruv source:
 - `rpc::kind_of`: a number `id` is matched from its raw span (`kind == 3`, `raw_span`, `id_is`), no `access::number`
   decode whose value was dropped.
 - `packet::put_word` / `get_word`: one `store_le` / `load_le` (as qwen boundary), no 8-step divide loop / 7 multiplies.
+- R14 (half) `read::absorb`: `item::read_turn` ensures `result.rbytes >= 0`, so the `rb < 0` Broken branch is gone.
+  The clipped-length branch stays (gap U8 SD22-U8c: no lower bound on `text::clip_bytes`).
+- R15 `item::read_turn`: `RawTurn` keeps the tape id of the last nonblank plan candidate (`plan_id`, -1 none), blankness
+  tested on the `plain_str` view, only escaped candidates decoded; `absorb` decodes the chosen one for `codex_plan`.
+- R19 (list half) `list::build`: rows start empty and grow 9 words per kept entry (`arr_push`, `len(rows) == 9 * count`);
+  the reference facts are loop invariants (`packet::list_row` pred) and `list_ok`'s requires, so `check_list` is gone.
+- List field ownership `list::title` / `build`: id, name, preview, path and originator are read on the `plain_str` view
+  (`put_string`, `title_field`, `origin`), only escaped strings go through `util::str_at`.
 
 Classified:
 - R11 `plan::take_segment`: the boundary re-checks are gap U8 (SD22-U8a); no change.
+- R14 rest: the clipped-reply Broken branch is gap U8 (SD22-U8c, `cannot prove assertion in crate::item::fold_reply`).
+- RT R27-R33 (runtime proc/event loop vs hand threads): stderr collector thread, 8 KiB pipe reads + queue copy,
+  1 MiB back-pressure vs 16 lines, writer thread copies, per-write deadline (Pruv safer), R32 = SD21-G1, thread joins
+  on finish. Runtime rows, not codex source.
+- BEH R34 (parser tape-record limit, spec-allowed) and R35 (`id:1e400` request: Pruv echoes the raw token, hand skips,
+  TS answers `id:null`); R35 can be matched to TS in source, open for SHAPE-DIFF-23.
 - SD21-G1: traced to the runtime: `ev_proc_wait_for` half-closes stdin before it waits, so a child that exits on stdin
   EOF is reported as exited (-4 read-failed); the oracle and hand keep stdin open. No Loop op polls the exit without
   closing stdin, so this is a runtime/language row (gaps_new SD21-G1), not a pkgs fix; the trial case stays out.

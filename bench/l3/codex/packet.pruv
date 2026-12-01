@@ -54,23 +54,16 @@ fn ref_ok(s: i64, l: i64, n: i64) -> bool
   return true;
 }
 
-fn check_list(rows: [i64], count: i64, n: i64) -> bool
-  requires 0 <= n && 0 <= count && count <= 50 && len(rows) == 450
-{
-  let mut i: i64 = 0;
-  while i < count
-    invariant 0 <= i && i <= count && count <= 50 && len(rows) == 450 && 0 <= n
-    decreases count - i
-  {
-    let b: i64 = 9 * i;
-    if !ref_ok(rows[b], rows[b + 1], n) { return false; }
-    if !ref_ok(rows[b + 2], rows[b + 3], n) { return false; }
-    if !ref_ok(rows[b + 4], rows[b + 5], n) { return false; }
-    if !ref_ok(rows[b + 6], rows[b + 7], n) { return false; }
-    if rows[b + 8] < -1 || rows[b + 8] > 1 { return false; }
-    i = i + 1;
-  }
-  return true;
+pred fn list_ref(start: i64, size: i64, n: i64) -> bool {
+  return (start == -1 && size == 0) || (0 <= start && 0 <= size && size <= n - start);
+}
+
+pub pred fn list_row(rows: [i64], i: i64, n: i64) -> bool {
+  return list_ref(rows[9 * i], rows[9 * i + 1], n)
+      && list_ref(rows[9 * i + 2], rows[9 * i + 3], n)
+      && list_ref(rows[9 * i + 4], rows[9 * i + 5], n)
+      && list_ref(rows[9 * i + 6], rows[9 * i + 7], n)
+      && -1 <= rows[9 * i + 8] && rows[9 * i + 8] <= 1;
 }
 
 fn assemble(meta: [i64], rows: [i64], rw: i64, text: [u8]) -> [i64] ! alloc
@@ -100,13 +93,12 @@ fn assemble(meta: [i64], rows: [i64], rw: i64, text: [u8]) -> [i64] ! alloc
   return p;
 }
 
-// rows holds 9 words per row for `count` rows (rows has room for 50)
+// rows holds 9 words per row for `count` rows
 pub fn list_ok(rows: [i64], count: i64, text: [u8]) -> [i64] ! alloc
-  requires len(rows) == 450 && 0 <= count && count <= 50 && len(text) <= 100000000
+  requires 0 <= count && count <= 50 && len(rows) == 9 * count && len(text) <= 100000000
+  requires forall i in 0..count: list_row(rows, i, len(text))
   ensures len(result) >= 3
 {
-  let empty: [u8] = alloc(0, 0);
-  if !check_list(rows, count, len(text)) { return fail(2, 6, empty); }
   let mut m: [i64] = meta_new(0);
   m[3] = count;
   return assemble(m, rows, 9 * count, text);

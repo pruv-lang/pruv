@@ -37,15 +37,13 @@ pub fn absorb(d: crate::json::JsonDocument, data: i64, inout h: Held) -> Absorbe
     child = crate::util::sibling(d, child);
     if crate::access::kind(d, t) == 6 {
       let raw: crate::item::RawTurn = crate::item::read_turn(d, t);
-      if !h.plan_seen && raw.has_plan {
+      if !h.plan_seen && raw.plan_id >= 0 {
         h.plan_seen = true;
-        if len(raw.plan) <= 100000000 {
-          crate::plan::codex_plan(raw.plan, raw.completed, raw.created, inout h.pl, inout h.pb);
-        }
+        let plan: str = crate::util::str_at(d, raw.plan_id);
+        crate::plan::codex_plan(plan, raw.completed, raw.created, inout h.pl, inout h.pb);
       }
       if len(raw.prompt) > 0 || raw.replies > 0 {
         let mut rb: i64 = raw.rbytes;
-        if rb < 0 { return Absorbed::Broken; }
         if rb > 32768 { rb = 32768; }
         if len(h.turns) >= 200 || len(raw.prompt) > 2097152 - h.bytes - rb { return Absorbed::Full; }
         h.bytes = h.bytes + len(raw.prompt) + rb;

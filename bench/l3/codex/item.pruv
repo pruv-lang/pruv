@@ -23,8 +23,7 @@ pub struct RawTurn {
   created: Option<String>,
   completed: Option<String>,
   rbytes: i64,
-  has_plan: bool,
-  plan: str
+  plan_id: i64
 }
 
 fn fold_reply(take reply: String, inout used: i64, inout clipped: bool, text: str) -> String ! alloc
@@ -154,6 +153,7 @@ fn item_type(d: crate::json::JsonDocument, ty: i64) -> i64 ! alloc
 pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
   requires crate::json::doc_strings(d)
   ensures len(result.reply) <= 32768
+  ensures result.rbytes >= 0
   ensures 0 <= result.tools && result.tools <= len(d.tape) / 6
 {
   let children: crate::util::Bounds = crate::util::children(d, crate::util::field(d, t, "items"));
@@ -165,8 +165,7 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
   let mut used: i64 = 0;
   let mut clipped: bool = false;
   let mut tools: i64 = 0;
-  let mut has_plan: bool = false;
-  let mut plan: str = "";
+  let mut plan_id: i64 = -1;
   while child < children.hi
     invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6 && 0 <= nreply && 0 <= rbytes && 0 <= tools
     invariant nreply <= child && tools <= child && rbytes <= 100000000 * child && len(prompt) <= 300000000
@@ -211,9 +210,14 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
       } else if code == 3 {
         // a plan item is not a tool; the last nonblank text of the turn wins
         let tf: i64 = crate::util::field(d, it, "text");
-        if crate::access::kind(d, tf) == 4 {
-          let x: str = crate::util::str_at(d, tf);
-          if !crate::text::is_blank(x) { has_plan = true; plan = move x; }
+        match crate::access::plain_str(d, tf) {
+          Some(x) => { if !crate::text::is_blank(x) { plan_id = tf; } }
+          None => {
+            if crate::access::kind(d, tf) == 4 {
+              let x: str = crate::util::str_at(d, tf);
+              if !crate::text::is_blank(x) { plan_id = tf; }
+            }
+          }
         }
       } else if code != 4 {
         tools = tools + 1;
@@ -223,6 +227,6 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
   return RawTurn {
     prompt: move prompt, reply: move reply, replies: nreply, tools: tools, clipped: clipped,
     created: stamp(d, t, "startedAt"), completed: stamp(d, t, "completedAt"),
-    rbytes: rbytes, has_plan: has_plan, plan: move plan
+    rbytes: rbytes, plan_id: plan_id
   };
 }
