@@ -16,3 +16,5 @@ tests/runtime/r6e_31a_contract.pruv
 tests/runtime/r6e_31d_u16.pruv
 tests/runtime/r6e_31a_ctor.pruv
 tests/runtime/r6e_31a_none.pruv
+tests/runtime/r6e_31e_field_match.pruv
+tests/runtime/r6e_31f_more_elems.pruv

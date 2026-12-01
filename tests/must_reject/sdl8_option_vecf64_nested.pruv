@@ -1,0 +1,2 @@
+// SD-LANG-8 (R-6e-31f): Option<Option<Vec<f64>>> stays rejected like the other R-6e-31 payloads
+struct S { o: Option<Option<Vec<f64>>> }

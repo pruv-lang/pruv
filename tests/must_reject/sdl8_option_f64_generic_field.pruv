@@ -1,0 +1,2 @@
+// SD-LANG-8 (R-6e-31f): a generic declaration cannot hold an Option<[f64]> field
+struct W<T> { o: Option<[f64]>, x: T }

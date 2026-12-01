@@ -1,0 +1,2 @@
+// SD-LANG-8 (R-6e-31f): Option<Option<[f64]>> stays rejected
+fn f(o: Option<Option<[f64]>>) -> i64 { return 0; }

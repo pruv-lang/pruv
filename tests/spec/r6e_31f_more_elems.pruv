@@ -1,0 +1,52 @@
+// spec: R-6e-31f accept
+// R-6e-31f (SD-LANG-8): Option<[f64]>, Option<Vec<f64>> and Option<Vec<String>> are owned buffer options like R-6e-31
+struct Out { n: i64, tab: Option<[f64]>, names: Option<Vec<String>>, ws: Option<Vec<f64>> }
+
+fn tab(n: i64) -> Option<[f64]> ! alloc ensures n > 0 ==> is_some(result) && len(some_val(result)) == 3 {
+  let a: [f64] = alloc(3, 1.5);
+  if n > 0 { return Some(move a); }
+  return None;
+}
+
+fn names(n: i64) -> Option<Vec<String>> ! alloc {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("ab"));
+  v = vec_push::<String>(move v, string_from("cde"));
+  if n > 0 { return Some(move v); }
+  return None;
+}
+
+fn wts(n: i64) -> Option<Vec<f64>> ! alloc ensures n > 0 ==> is_some(result) && len(some_val(result)) == 1 {
+  let mut v: Vec<f64> = vec_new::<f64>();
+  v = vec_push::<f64>(move v, 2.5);
+  if n > 0 { return Some(move v); }
+  return None;
+}
+
+fn first(take o: Option<[f64]>) -> f64 requires is_some(o) && len(some_val(o)) > 0 {
+  match o { Some(t) => { return t[0]; } None => { return 0.0; } }
+}
+
+fn count(take o: Option<Vec<String>>) -> i64 ensures result >= 0 && result < 1000 {
+  match o {
+    Some(v) => { if len(v) < 1000 { return len(v); } return 0; }
+    None => { return 0; }
+  }
+}
+
+fn wcount(take o: Option<Vec<f64>>) -> i64 ensures result >= 0 && result < 1000 {
+  match o {
+    Some(v) => { if len(v) < 1000 { return len(v); } return 0; }
+    None => { return 0; }
+  }
+}
+
+fn run(n: i64) -> i64 ! alloc {
+  let o: Out = Out { n: n, tab: tab(n), names: names(n), ws: wts(n) };
+  let a: i64 = count(names(n));
+  let b: i64 = wcount(wts(n));
+  let mut c: i64 = 0;
+  if n > 0 { let x: f64 = first(tab(n)); if x > 1.0 { c = 100; } }
+  if o.n > 0 { c = c + 1; }
+  return a + b + c;
+}

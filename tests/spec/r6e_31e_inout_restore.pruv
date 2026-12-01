@@ -1,0 +1,8 @@
+// spec: R-6e-31e accept
+struct Turn { plan: Option<String>, n: i64 }
+fn none_s() -> Option<String> { return None; }
+fn f(inout t: Turn) -> i64 {
+  let p: Option<String> = move t.plan;
+  t.plan = none_s();
+  match p { Some(s) => { return 1; } None => { return 0; } }
+}

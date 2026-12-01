@@ -2016,6 +2016,24 @@ must_reject|must_reject/sdl6_option_buffer_wrong.pruv	2 cases: exit 2	llvm=6429e
 must_reject|must_reject/sdl7_option_buffer_requires.pruv	2 cases: exit 2	llvm=60a1b3ca95c9	rust=60a1b3ca95c9
 must_reject|must_reject/sdl7_option_u16_oob.pruv	2 cases: exit 2	llvm=204040dbfcd1	rust=204040dbfcd1
 must_reject|must_reject/sdl7_tuple_chars_count.pruv	2 cases: exit 2	llvm=87004270f989	rust=87004270f989
+must_reject|must_reject/sdl8_entry_nested_string.pruv	2 cases: exit 2	llvm=f95478419009	rust=f95478419009
+must_reject|must_reject/sdl8_entry_result_struct.pruv	2 cases: exit 2	llvm=4983fa81c5f9	rust=4983fa81c5f9
+must_reject|must_reject/sdl8_entry_struct_option.pruv	2 cases: exit 2	llvm=e7068d057efa	rust=e7068d057efa
+must_reject|must_reject/sdl8_field_match_inout.pruv	2 cases: exit 2	llvm=098f89b6d771	rust=098f89b6d771
+must_reject|must_reject/sdl8_field_match_loop.pruv	2 cases: exit 2	llvm=d3b2a2149071	rust=d3b2a2149071
+must_reject|must_reject/sdl8_field_match_read_param.pruv	2 cases: exit 2	llvm=098f89b6d771	rust=098f89b6d771
+must_reject|must_reject/sdl8_field_match_reuse.pruv	2 cases: exit 2	llvm=9d6c55199182	rust=9d6c55199182
+must_reject|must_reject/sdl8_field_match_whole.pruv	2 cases: exit 2	llvm=f04a2671e242	rust=f04a2671e242
+must_reject|must_reject/sdl8_option_contract_domain.pruv	2 cases: exit 2	llvm=c78d808abdcc	rust=c78d808abdcc
+must_reject|must_reject/sdl8_option_f64_elem.pruv	2 cases: exit 2	llvm=9854e8d20e8a	rust=9854e8d20e8a
+must_reject|must_reject/sdl8_option_f64_generic_arg.pruv	2 cases: exit 2	llvm=c7a1cd1e63cd	rust=c7a1cd1e63cd
+must_reject|must_reject/sdl8_option_f64_generic_field.pruv	2 cases: exit 2	llvm=1646e2c8603e	rust=1646e2c8603e
+must_reject|must_reject/sdl8_option_f64_nested_opt.pruv	2 cases: exit 2	llvm=36b5836d3e37	rust=36b5836d3e37
+must_reject|must_reject/sdl8_option_f64_oob.pruv	2 cases: exit 2	llvm=c6e7e97c9caf	rust=c6e7e97c9caf
+must_reject|must_reject/sdl8_option_f64_result.pruv	2 cases: exit 2	llvm=a21a863c4745	rust=a21a863c4745
+must_reject|must_reject/sdl8_option_vecf64_nested.pruv	2 cases: exit 2	llvm=d79e552d0393	rust=d79e552d0393
+must_reject|must_reject/sdl8_option_vecstr_enum.pruv	2 cases: exit 2	llvm=0463eb33a92f	rust=0463eb33a92f
+must_reject|must_reject/sdl8_option_vecstr_reuse.pruv	2 cases: exit 2	llvm=3568f1a6454c	rust=3568f1a6454c
 must_reject|must_reject/sdlang_1_contract_wrong.pruv	2 cases: exit 2	llvm=f0377a42283f	rust=f0377a42283f
 must_reject|must_reject/sdlang_1_inout_same_call.pruv	2 cases: exit 2	llvm=425e24d912c9	rust=425e24d912c9
 must_reject|must_reject/sdlang_1_moved.pruv	2 cases: exit 2	llvm=003c5032db16	rust=003c5032db16
@@ -3496,6 +3514,10 @@ runtime|runtime/r6e_31a_ctor [default]	2 cases: exit 2	llvm=1b3540556dab	rust=11
 runtime|runtime/r6e_31a_none [--no-verify]	2 cases: exit 2	llvm=3a9b3afd9df3	rust=4a1bc6116049
 runtime|runtime/r6e_31d_u16 [--no-verify]	2 cases: exit 2	llvm=f358d498b697	rust=2bb698b20457
 runtime|runtime/r6e_31d_u16 [default]	2 cases: exit 2	llvm=f358d498b697	rust=3054d8ba58c5
+runtime|runtime/r6e_31e_field_match [--no-verify]	2 cases: exit 2	llvm=76ac95c04137	rust=7f3d4c61a2e0
+runtime|runtime/r6e_31e_field_match [default]	2 cases: exit 2	llvm=76ac95c04137	rust=7324bbdee3e3
+runtime|runtime/r6e_31f_more_elems [--no-verify]	2 cases: exit 2	llvm=f9ee1fe8b6c3	rust=5a16eb6af786
+runtime|runtime/r6e_31f_more_elems [default]	2 cases: exit 2	llvm=f9ee1fe8b6c3	rust=d1c75085217a
 runtime|runtime/r6p19_p12i_across_view [--foreign-checks all]	2 cases: exit 2	llvm=cddcb0e9e5bc	rust=cddcb0e9e5bc
 runtime|runtime/r6p19_p12i_across_view [default]	2 cases: exit 2	llvm=cddcb0e9e5bc	rust=cddcb0e9e5bc
 runtime|runtime/r6p19_p12i_empty [--foreign-checks all]	2 cases: exit 2	llvm=d91c10c68f4b	rust=d91c10c68f4b

@@ -162,7 +162,8 @@ impl GType {
     /// or a `Vec<i64>` / `Vec<bool>` (the payload is moved in by the constructor and out by `match`, like R-6e-29).
     pub(crate) fn has_buffer_value(&self) -> bool {
         self.owner.is_none() && self.name == "option" && self.args.first().is_some_and(|a| {
-            a.owner.is_none() && (matches!(a.to_key().as_str(), "array" | "array_u8" | "array_u16")
+            a.owner.is_none() && (matches!(a.to_key().as_str(), "array" | "array_u8" | "array_u16" | "array<f64>"
+                | "vec<f64>" | "vec<string>") // SD-LANG-8 R-6e-31f
                 || key_is_scalar_vec(&a.to_key()))
         })
     }

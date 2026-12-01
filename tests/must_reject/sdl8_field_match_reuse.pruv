@@ -1,0 +1,8 @@
+// SD-LANG-8 (R-6e-31e): the matched field is moved out; reading it again is a use after move
+struct Turn { plan: Option<String>, n: i64 }
+fn read_turn(x: i64) -> Turn ! alloc { if x > 0 { return Turn { plan: Some(string_from("plan")), n: 7 }; } return Turn { plan: None, n: 0 }; }
+fn f(x: i64) -> i64 ! alloc {
+  let t: Turn = read_turn(x);
+  match t.plan { Some(s) => { let k: i64 = len(s); } None => { } }
+  match t.plan { Some(s) => { return len(s); } None => { return 0; } }
+}

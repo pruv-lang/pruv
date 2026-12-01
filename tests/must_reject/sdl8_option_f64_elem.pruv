@@ -1,0 +1,2 @@
+// SD-LANG-8 (R-6e-31f): an Option<[f64]> is not a collection element
+fn f() -> i64 ! alloc { let v: Vec<Option<[f64]>> = vec_new::<Option<[f64]>>(); return 0; }

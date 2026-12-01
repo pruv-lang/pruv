@@ -1,0 +1,3 @@
+// SD-LANG-8 (R-6e-31a): a root host entry whose struct parameter holds an Option<[i64]> field
+pub struct S { n: i64, o: Option<[i64]> }
+pub fn f(s: S) -> i64 { return s.n; }
