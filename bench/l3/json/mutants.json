@@ -726,8 +726,8 @@
       "module": "parse.pruv",
       "description": "Wrong missing-colon error",
       "replacement": {
-        "old": "if input[pos] != 58 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 8 }); }",
-        "new": "if input[pos] != 58 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 9 }); }"
+        "old": "if input[pos] != 58 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 8 }); }",
+        "new": "if input[pos] != 58 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 9 }); }"
       },
       "verification": {
         "rs": {
