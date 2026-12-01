@@ -4177,7 +4177,7 @@ impl Checker {
                     "missing_effect",
                     format!("function {} uses effect `{}` but does not declare it", fname, e),
                     match (&self.clone_name, e.as_str()) {
-                        (Some(n), "alloc") => format!("add `! {}` after the return type, or write `move {}` to hand it over without a copy", joined, n),
+                        (Some(n), "alloc") if !n.is_empty() => format!("add `! {}` after the return type, or write `move {}` to hand it over without a copy", joined, n),
                         _ => format!("add `! {}` after the return type", joined),
                     },
                 ));
@@ -4780,7 +4780,7 @@ impl Checker {
             }
             ty = self.field_type(m.line, m.col, &ty, field)?;
         }
-        let typed = matches!(ty.to_key().as_str(), "string" | "vec<i64>" | "vec<bool>")
+        let typed = matches!(ty.to_key().as_str(), "string" | "str" | "vec<i64>" | "vec<bool>")
             || (ty.args.is_empty() && crate::typeinfo::is_array_name(&ty.name))
             || crate::gtype::is_tuple_name(&ty.name) // P6: a tuple component moves like a buffer field
             || ty.has_owned_value(); // R-6e-31e (SD-LANG-8): an owned-payload option field moves like a String field
@@ -4808,7 +4808,7 @@ impl Checker {
         if self.ref_path(&source.ty, &m.fields) {
             return Err(terr(m.line, m.col, "array_alias", "a borrowed view cannot be moved", ""));
         }
-        let typed = matches!(ty.to_key().as_str(), "string" | "vec<i64>" | "vec<bool>")
+        let typed = matches!(ty.to_key().as_str(), "string" | "str" | "vec<i64>" | "vec<bool>")
             || (ty.args.is_empty() && crate::typeinfo::is_array_name(&ty.name))
             || crate::gtype::is_tuple_name(&ty.name) // P6: a tuple component moves like a buffer field
             || ty.has_owned_value(); // R-6e-31e (SD-LANG-8): an owned-payload option field moves like a String field
@@ -6695,15 +6695,14 @@ impl Checker {
         Ok(())
     }
 
-    /// SD-LANG-15: remember the first owned local or `take` parameter a bare name clones (a `move` would not)
+    /// SD-LANG-15: remember the owned local or `take` parameter a bare name clones (a `move` would not); a second
+    /// clone, or a clone of anything else, leaves an empty name so the `move` hint is only given for a single clone
     fn note_clone(&mut self, value: &Expr, scope: &Scope) {
-        if self.clone_name.is_none() {
-            if let Expr::Var(v) = value {
-                if scope.get(&v.name).is_some_and(|e| e.kind == "local" || e.kind == "take") {
-                    self.clone_name = Some(v.name.clone());
-                }
-            }
-        }
+        let name = match value {
+            Expr::Var(v) if self.clone_name.is_none() && scope.get(&v.name).is_some_and(|e| e.kind == "local" || e.kind == "take") => v.name.clone(),
+            _ => String::new(),
+        };
+        self.clone_name = Some(name);
     }
 
     /// `value` (already typed) is moved into an owning position (let, assignment, constructor field, return):
@@ -10434,6 +10433,16 @@ impl Checker {
         if cat.is_some() && matches!(n.as_str(), "str_parse_i64" | "str_parse_f64") && matches!(e.args.first(), Some(Expr::StrLit(l)) if !l.empty) {
             // P17 (R-6e-28): a literal is passed as a static &str, so parsing it allocates nothing
             self.static_lit = true;
+        }
+        if cat.is_some() && n == "str_into_string" {
+            if let Some(Expr::Call(x)) = e.args.first() {
+                // R-6e-23b: a value branch (its arms may be literals or views) or a call whose result borrows an
+                // argument is not an owned str
+                if x.name.starts_with('@') || self.funcs.get(&x.name).is_some_and(|f| f.holds_args) {
+                    return Err(terr(x.line, x.col, "foreign_move", "str_into_string needs an owned str",
+                        "copy it with string_from (needs `! alloc`)"));
+                }
+            }
         }
         match &cat {
             Some(_) if n == "string_eq" => {

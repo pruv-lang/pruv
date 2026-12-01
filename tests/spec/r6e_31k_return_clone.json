@@ -1,1 +1,1 @@
-{"stage": "effect", "code": "missing_effect", "line": 4}
+{"stage": "effect", "code": "missing_effect", "line": 4, "out_contains": ["write `move o`"]}

@@ -1,1 +1,1 @@
-{"stage": "type", "code": "foreign_move"}
+{"stage": "type", "code": "foreign_move", "out_contains": ["string_from(s)"]}

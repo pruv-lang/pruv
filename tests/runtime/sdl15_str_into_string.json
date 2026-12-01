@@ -1,1 +1,1 @@
-{"exit": 0, "stdout_lines": ["4", "-1", "4"], "gen_contains": ["cwd = Some::<::std::string::String>(v);", "let u: ::std::string::String = s;"], "gen_absent": ["str_into_string(&"]}
+{"exit": 0, "alloc_balance": true, "stdout_lines": ["4", "-1", "4"], "gen_contains": ["cwd = Some::<::std::string::String>(v);", "let u: ::std::string::String = s;"], "gen_absent": ["str_into_string(&"]}

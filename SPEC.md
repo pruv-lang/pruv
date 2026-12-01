@@ -1665,11 +1665,14 @@ fn tree_count(t: Tree) -> i64
 - R-6e-31k **Handing an owned `Option<P>` on (SD-LANG-15, 2026-12-02).** For an owned `Option<P>` local `o` (P an
   R-6e-31g collection struct), `return move o` hands it back as Rust `return o` does: no clone, no `alloc`. A bare
   `return o` keeps the copy rule of R-6e-31j (a clone, so it needs `alloc`); without `alloc` it is
-  `effect/missing_effect`, and the fix names `move o`. In `match o { Some(q) => .. }` on such a local that no arm
+  `effect/missing_effect`, and the fix names `move o` when that clone is the only one in the function (with more
+  clones it only asks for `alloc`). In `match o { Some(q) => .. }` on such a local that no arm
   names again, `move q` takes the payload: LLVM binds `q` to the payload storage of `o`, loads it and zeroes it, so
   the local frees nothing twice; `Some(P { .. })` and `Some(call())` build the payload in an owning position (no
-  temporary drop). Proof story: nothing new. Tests: [accept](tests/spec/r6e_31k_return_move.pruv),
-  [runtime, both backends](tests/runtime/sdl15_opt_move_binder.pruv), rejected:
+  temporary drop); a function with a `cost` clause does the same. Proof story: nothing new. Tests:
+  [accept](tests/spec/r6e_31k_return_move.pruv), [runtime, both backends](tests/runtime/sdl15_opt_move_binder.pruv),
+  [runtime with a cost clause](tests/runtime/sdl15_opt_move_cost.pruv), rejected:
+  [two clones](tests/spec/r6e_31k_two_clones.pruv),
   [bare return without alloc](tests/spec/r6e_31k_return_clone.pruv),
   [bare return without alloc](tests/must_reject/sdl15_return_option_clone.pruv).
 - R-6e-32 **Draining a range of a vector (SD-LANG-13, 2026-12-02).** `vec_drain::<T>(inout P, a: i64, b: i64) -> ()`
@@ -1859,14 +1862,16 @@ fn tree_count(t: Tree) -> i64
   reassigned. The proof knows `len(result) == len(v)` and every byte, as for `string_from`, with the same requires
   `len(v) <= 2^40` (`verify/call_requires`). Rejected: a bare name without `move` (`type/foreign_move` "missing move in a
   consuming argument"), a later use (`type/foreign_move` "use after move"), a read parameter or the payload binder of a
-  read parameter (`type/foreign_move` / `type/array_alias`, Rust `&str`), and any other argument such as a literal or a
-  field read (`type/foreign_move` "str_into_string needs an owned str"; copy it with `string_from`). Code: Rust emits the
-  argument itself (no helper call); LLVM moves the buffer, length and capacity of a `take` local and copies any other
-  source as `string_from` does (`pruv_copy_v2`), so the LLVM result is the same string with one copy (a copy-free LLVM path for a match binder or a plain owned
-  local is open, docs/RUST_PARITY_SPEC.md 19.31). Tests: [accept](tests/spec/r6e_23b_str_into_string.pruv),
+  read parameter (`type/foreign_move` / `type/array_alias`, Rust `&str`; the fix is a `string_from` copy, since a `take`
+  str parameter is itself rejected), and any other argument such as a literal, a field read, a value `if` / `match`, or a
+  call whose result borrows an argument (`ref str from(s)`) (`type/foreign_move` "str_into_string needs an owned str";
+  copy it with `string_from`). A field `move h.t` follows the R-6e-23 field rules (an owned local is then partly moved;
+  restoring the field in the next statement is not a field rule, as for a `String` field). Code: Rust emits the argument
+  itself (no helper call); LLVM hands the buffer, length and capacity of the moved local, binder or field over (the
+  `move` already emptied the source; no `pruv_copy_v2`), so no buffer is copied or left without an owner. Tests: [accept](tests/spec/r6e_23b_str_into_string.pruv),
   [runtime](tests/runtime/sdl15_str_into_string.pruv), rejected: [missing move](tests/spec/r6e_23b_missing_move.pruv),
   [not owned](tests/spec/r6e_23b_literal.pruv), [read parameter binder](tests/spec/r6e_23b_read_param_binder.pruv),
-  [use after](tests/must_reject/sdl15_str_into_string_use.pruv), [read parameter](tests/must_reject/sdl15_str_into_string_param.pruv).
+  [use after](tests/must_reject/sdl15_str_into_string_use.pruv), [read parameter](tests/must_reject/sdl15_str_into_string_param.pruv), [borrowed call result](tests/spec/r6e_23b_borrowed_call.pruv), [value if](tests/spec/r6e_23b_value_if.pruv), [runtime field move](tests/runtime/sdl15_str_field_move.pruv).
 - R-6e-24 **Return inside a mutable element arm (L-gaps 15).** A `return` (with or without a value) may stand inside
   the `Some` arm of `map_get_mut` or `vec_at_mut` (R-6e-4, R-6e-7), also inside arms nested on disjoint fields
   (R-6e-8); it ends the borrow like hand Rust `return` inside `if let Some(d) = v.get_mut(i)`. The verifier first

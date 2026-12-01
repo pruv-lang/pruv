@@ -2161,7 +2161,12 @@ impl<'a> Ownership<'a> {
                                 v.col,
                                 "foreign_move",
                                 "moving a borrowed parameter",
-                                format!("{} is a read parameter; declare it `take {}: ...` to consume it", v.name, v.name),
+                                if e.name == "str_into_string" {
+                                    // a `take` str parameter is itself rejected (R-6p-8), so the way out is a copy
+                                    format!("{} is a read parameter; copy it with string_from({}) (needs `! alloc`)", v.name, v.name)
+                                } else {
+                                    format!("{} is a read parameter; declare it `take {}: ...` to consume it", v.name, v.name)
+                                },
                             ));
                         }
                         return Err(err(

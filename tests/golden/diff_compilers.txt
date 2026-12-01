@@ -2053,7 +2053,7 @@ must_reject|must_reject/sdl14_vec_view_inout.pruv	2 cases: exit 2	llvm=72b07d48d
 must_reject|must_reject/sdl14_vec_view_move.pruv	2 cases: exit 2	llvm=acdbbf1fc985	rust=acdbbf1fc985
 must_reject|must_reject/sdl15_chars_push_twice.pruv	2 cases: exit 2	llvm=79f508d19d68	rust=79f508d19d68
 must_reject|must_reject/sdl15_return_option_clone.pruv	2 cases: exit 2	llvm=fc62c122974f	rust=fc62c122974f
-must_reject|must_reject/sdl15_str_into_string_param.pruv	2 cases: exit 2	llvm=c92f3c366ee8	rust=c92f3c366ee8
+must_reject|must_reject/sdl15_str_into_string_param.pruv	2 cases: exit 2	llvm=af319f73ce30	rust=af319f73ce30
 must_reject|must_reject/sdl15_str_into_string_use.pruv	2 cases: exit 2	llvm=00fe2954c0bf	rust=00fe2954c0bf
 must_reject|must_reject/sdl4_loop_decreases.pruv	2 cases: exit 2	llvm=450c5d3f5c6f	rust=450c5d3f5c6f
 must_reject|must_reject/sdl4_loop_labeled_exit.pruv	2 cases: exit 2	llvm=49b6759f1691	rust=49b6759f1691
@@ -3740,9 +3740,12 @@ runtime|runtime/sdl14_some_take_content [default]	2 cases: exit 2	llvm=f90afd635
 runtime|runtime/sdl14_take_opt_shapes [--no-verify]	2 cases: exit 2	llvm=6c9bbf754125	rust=f6918fc7d3a0
 runtime|runtime/sdl14_take_opt_shapes [default]	2 cases: exit 2	llvm=6c9bbf754125	rust=415eaee616f9
 runtime|runtime/sdl15_opt_move_binder	2 cases: exit 2	llvm=179b192f7fb8	rust=dcf7a117fbc3
+runtime|runtime/sdl15_opt_move_cost [--no-verify]	2 cases: exit 2	llvm=ae6839011fb9	rust=ae70354b51c8
+runtime|runtime/sdl15_opt_move_cost [default]	2 cases: exit 2	llvm=315557e6f43c	rust=d721366b8994
 runtime|runtime/sdl15_push_width	2 cases: exit 2	llvm=94dc37533406	rust=6a0953d166a6
 runtime|runtime/sdl15_some_binder_move	2 cases: exit 2	llvm=b1bfe471022e	rust=d9086597c8a0
-runtime|runtime/sdl15_str_into_string	2 cases: exit 2	llvm=9b7116e8b136	rust=1833935ceabb
+runtime|runtime/sdl15_str_field_move	2 cases: exit 2	llvm=94ddd6a934f3	rust=07df2de70307
+runtime|runtime/sdl15_str_into_string	2 cases: exit 2	llvm=0a09bf8ae04f	rust=1833935ceabb
 runtime|runtime/sdl4_rt_copy_call [--no-verify]	2 cases: exit 2	llvm=8374b39f950f	rust=f3dd818def41
 runtime|runtime/sdl4_rt_copy_call [default]	2 cases: exit 2	llvm=57afb028a5bc	rust=c38665da374a
 runtime|runtime/sdl4_rt_copy_moved [--no-verify]	2 cases: exit 2	llvm=a42e4eb5f236	rust=1f371e885ff5

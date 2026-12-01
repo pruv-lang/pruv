@@ -1,0 +1,8 @@
+// spec: R-6e-31k reject
+// two clones need `alloc`; the fix does not name one `move` (moving `p` alone would leave `return o` cloning)
+struct P { name: String, n: i64 }
+fn wrap(take p: P) -> Option<P> {
+  let r: P = p;
+  let o: Option<P> = Some::<P>(move p);
+  return o;
+}

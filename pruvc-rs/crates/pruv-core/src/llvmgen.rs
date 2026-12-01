@@ -3761,7 +3761,7 @@ impl<'a> FnGen<'a> {
     /// SD-LANG-15: the owned slot of a `match o` scrutinee whose Some/Ok payload `x` is an extended record that an arm
     /// may move out of (`o` an owned local no arm names again); None keeps the payload a by-value view
     fn gmatch_owner(&self, st_: &Match, x: &str) -> R<Option<Slot>> {
-        if self.cost || !self.is_ext(x) {
+        if !self.is_ext(x) {
             return Ok(None);
         }
         let Expr::Var(scv) = &st_.scrutinee else { return Ok(None) };
@@ -7476,7 +7476,7 @@ impl<'a> FnGen<'a> {
         if n != "string_eq" { self.m.vec_elems.insert(("u8".into(), false)); }
         if n == "string_new" { return Ok(V::agg("zeroinitializer", "string")); }
         let update = matches!(n, "string_push_str" | "string_push_char" | "string_prepend_char" | "string_reserve");
-        let x = self.ev(arg(&e.args, 0)?, update || n == "string_into_str")?;
+        let x = self.ev(arg(&e.args, 0)?, update || n == "string_into_str" || n == "str_into_string" && matches!(e.args.first(), Some(Expr::Move(_))))?;
         if n == "string_eq" {
             let (a, al) = self.string_bytes(x)?;
             let rhs = self.ev(arg(&e.args, 1)?, false)?;
@@ -7500,12 +7500,9 @@ impl<'a> FnGen<'a> {
             // String (the moved slot is left empty); any other source is copied as string_from does
             let bounded = self.op(format!("icmp ule i64 {}, 1099511627776", x.b))?;
             self.string_guard(&bounded, n, "len(text) <= 2^40")?;
-            if let Some(Expr::Var(var)) = e.args.first() {
-                if !self.cost && (self.ret_take.contains(&var.name) || self.take_let.contains(&var.name)) {
-                    let slot = self.lookup(&var.name)?.val().clone();
-                    self.ins(format!("store {ARR} zeroinitializer, ptr {}", slot.a))?;
-                    return self.string_value(&x.a, &x.b, &capof(&x), owned);
-                }
+            if let Some(Expr::Move(_)) = e.args.first() {
+                // `move v` / `move h.f` already emptied the source and gave its buffer to x, so x is handed over
+                return self.string_value(&x.a, &x.b, &capof(&x), owned);
             }
             let data = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", x.a, x.b))?;
             return self.string_value(&data, &x.b, &x.b, owned);

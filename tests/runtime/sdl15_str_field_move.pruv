@@ -1,0 +1,9 @@
+// SD-LANG-15 R-6e-23b: an owned str field moved out of an owned local (`move h.t`, the record is then partly moved)
+// and handed over as a String; LLVM hands the buffer over without a copy
+struct H { t: str, n: i64 }
+pub fn run() -> i64 ! alloc {
+  let h: H = H { t: string_into_str(string_from("ab")), n: 1 };
+  let u: String = str_into_string(move h.t);
+  return len(u) + h.n;
+}
+pub fn main() -> () { return; }
