@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 124] = [
+pub const CATALOG_NAMES: [&str; 125] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -73,6 +73,7 @@ pub const CATALOG_NAMES: [&str; 124] = [
     "string_byte",
     "string_to_str",
     "string_into_str",
+    "str_into_string",
     "file_open_read",
     "file_create",
     "file_read_all",
@@ -444,6 +445,13 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         "string_into_str" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("s", string_t(), true)],
             ret: GType::str(),
+            effects: vec![],
+            tparams: vec![],
+        },
+        // R-6e-23b (SD-LANG-15, gap 55): the inverse, consume an owned str and hand its buffer over as the String
+        "str_into_string" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("s", GType::str(), true)],
+            ret: string_t(),
             effects: vec![],
             tparams: vec![],
         },
@@ -2137,9 +2145,15 @@ impl<'a> Ownership<'a> {
             if e.name == "string_to_str" && matches!(arg, Expr::Var(v) if self.string_error_binders.contains(&v.name)) {
                 self.consume_payload(arg, st)?;
             } else if *take {
+                if e.name == "str_into_string" && !matches!(arg, Expr::Move(_) | Expr::Var(_) | Expr::Call(_)) {
+                    // R-6e-23b: only an owned name (`move x`, `move x.f`) or a call result is handed over without a copy
+                    return Err(err(arg.line(), arg.col(), "foreign_move", "str_into_string needs an owned str",
+                        "write `move x` for an owned local or field, or copy with string_from".to_string()));
+                }
                 match arg {
                     Expr::Move(m) => self.mv(m, st, true, true)?,
-                    Expr::Var(v) if is_coll(&v.ty) => {
+                    // R-6e-23b: str_into_string consumes its owned str, so a bare name needs `move` as a collection does
+                    Expr::Var(v) if is_coll(&v.ty) || e.name == "str_into_string" => {
                         self.use_(&v.name, v.line, v.col, st)?;
                         if self.bor.contains(&v.name) || !st.contains(&v.name) {
                             return Err(err(
@@ -2785,7 +2799,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 124);
+        assert_eq!(CATALOG_NAMES.len(), 125);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

@@ -1,0 +1,14 @@
+// R-6q-6b: a character copy proved no longer than its source (exact length on mixed widths)
+pub fn copy_len(s: str) -> i64 ! alloc
+  requires len(s) <= 1000
+  ensures result == len(s)
+{
+  let mut out: String = string_new();
+  for c in s.chars()
+    invariant len(out) == index(c)
+  {
+    out = string_push_char(move out, c);
+  }
+  return len(out);
+}
+pub fn main() -> () { return; }

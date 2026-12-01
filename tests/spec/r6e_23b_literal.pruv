@@ -1,0 +1,5 @@
+// spec: R-6e-23b reject
+// a literal or a borrowed field is not an owned str: copy it with string_from instead
+struct H { t: str, n: i64 }
+fn f(h: H) -> i64 { let u: String = str_into_string(h.t); return len(u); }
+pub fn main() -> () { return; }

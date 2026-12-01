@@ -1,0 +1,7 @@
+// R-6e-23b: str_into_string consumes the owned str, so a later use is a use after move
+fn f() -> i64 ! alloc {
+  let s: str = string_into_str(string_from("ab"));
+  let u: String = str_into_string(move s);
+  return len(u) + len(s);
+}
+pub fn main() -> () { return; }

@@ -1,0 +1,1 @@
+{"exit": 0, "stdout_lines": ["10", "0"], "gen_contains": [".chars() {", "out.push(c);"]}

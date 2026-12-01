@@ -4130,8 +4130,11 @@ impl<'a> FnVerifier<'a> {
                 let k = arg(1)?.try_ast()?.clone();
                 let b0 = sv.a.select(&k);
                 let ascii = b0.lt_i(0x80);
+                // R-6q-6b (SD-LANG-15, gap 54): the character is one function of the bytes and the offset, so the
+                // width read at the step is the UTF-8 width of the same `c` (the bytes `string_push_char` adds for it)
+                let at = self.z.func_decl("str_char_at!", &[sv.a.sort(), self.z.int_sort()], &self.z.int_sort());
+                let c = at.apply(&[sv.a.clone(), k.clone()]);
                 if n == "pruv_str_char" {
-                    let c = self.z.fresh_int_const("str_char");
                     self.assume(st, g, in_int_range(&self.z, &c, &intwidth::CHAR));
                     self.assume(st, g, ascii.eq(&c.lt_i(0x80)));
                     self.assume(st, g, ascii.implies(&c.eq(&b0)));
@@ -4142,6 +4145,13 @@ impl<'a> FnVerifier<'a> {
                 let w = self.z.fresh_int_const("str_char_width");
                 self.assume(st, g, self.z.and(&[w.ge_i(1), w.le_i(4), k.add(&w).le(&sv.n)]));
                 self.assume(st, g, ascii.eq(&w.eq(&self.z.int(1))));
+                let z = &self.z;
+                let cw = z.ite(
+                    &c.lt_i(0x80),
+                    &z.int(1),
+                    &z.ite(&c.lt_i(0x800), &z.int(2), &z.ite(&c.lt_i(0x10000), &z.int(3), &z.int(4))),
+                );
+                self.assume(st, g, w.eq(&cw));
                 return Ok(Val::Int(w));
             }
             "is_char_boundary" => {
@@ -6210,7 +6220,8 @@ impl<'a> FnVerifier<'a> {
                 let c3 = z.forall(std::slice::from_ref(&j), &body, &[]);
                 Ok(Val::Bool(z.and(&[c1, c2, c3])))
             }
-            "string_from" => {
+            "string_from" | "str_into_string" => {
+                // R-6e-23b: str_into_string has the string_from facts without the copy
                 let t = argv(0)?.try_arr()?;
                 if code {
                     let ob = t.n.le_i(MAX_LEN);

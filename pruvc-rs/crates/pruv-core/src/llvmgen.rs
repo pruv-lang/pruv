@@ -6583,7 +6583,7 @@ impl<'a> FnGen<'a> {
             let v = self.op(format!("extractvalue {{ i1, i64 }} {r}, 1"))?;
             return Ok(V::with_b(Kind::Opt, t, v));
         }
-        if n.starts_with("string_") && crate::foreign::is_catalog(n) && !self.funcs.contains_key(n) {
+        if (n.starts_with("string_") || n == "str_into_string") && crate::foreign::is_catalog(n) && !self.funcs.contains_key(n) {
             return self.native_string(e, owned);
         }
         if crate::foreign::is_catalog(n) && !crate::foreign::is_catalog_contract_only(n) && !self.funcs.contains_key(n) {
@@ -7459,6 +7459,21 @@ impl<'a> FnGen<'a> {
             return Ok(V::new(Kind::I1, self.op(format!("phi i1 [{equal}, %{start}], [{same}, %{cmp}]"))?));
         }
         self.m.g6_v2 = true;
+        if n == "str_into_string" {
+            // R-6e-23b (SD-LANG-15): an owned str local / take parameter hands its buffer, length and capacity to the
+            // String (the moved slot is left empty); any other source is copied as string_from does
+            let bounded = self.op(format!("icmp ule i64 {}, 1099511627776", x.b))?;
+            self.string_guard(&bounded, n, "len(text) <= 2^40")?;
+            if let Some(Expr::Var(var)) = e.args.first() {
+                if !self.cost && (self.ret_take.contains(&var.name) || self.take_let.contains(&var.name)) {
+                    let slot = self.lookup(&var.name)?.val().clone();
+                    self.ins(format!("store {ARR} zeroinitializer, ptr {}", slot.a))?;
+                    return self.string_value(&x.a, &x.b, &capof(&x), owned);
+                }
+            }
+            let data = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", x.a, x.b))?;
+            return self.string_value(&data, &x.b, &x.b, owned);
+        }
         if n == "string_from" {
             let bounded = self.op(format!("icmp ule i64 {}, 1099511627776", x.b))?;
             self.string_guard(&bounded, n, "len(text) <= 2^40")?;
