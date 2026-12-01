@@ -333,6 +333,13 @@ Closed in Pruv source:
   tested on the `plain_str` view, only escaped candidates decoded; `absorb` decodes the chosen one for `codex_plan`.
 - R19 (list half) `list::build`: rows start empty and grow 9 words per kept entry (`arr_push`, `len(rows) == 9 * count`);
   the reference facts are loop invariants (`packet::list_row` pred) and `list_ok`'s requires, so `check_list` is gone.
+- R18 `read::finish` / `put_turn`: no intermediate `rows = alloc(rl, 0)`; each turn's ten words and the plan item refs
+  are stored straight into their final wire slots (`packet::put_ref` / `row_word`), as the hand writes the kept turns.
+- R19 (read half): `packet::check_read` is gone; the reference facts are proved where written (`put_turn` ensures,
+  `finish` invariants, `plan::items_ok`) and carried to `read_header`'s requires. `finish` now sets the absent meta
+  refs explicitly (-1, 0) so the requires see them (meta_new has no ensures on them).
+- 4.3f-P `read::empty_held`: the plan arrays start empty and are allocated when the first plan candidate is parsed
+  (hand `Option<Plan>`); `ok` covers both states, `plan_seen` keeps the first-candidate rule.
 - List field ownership `list::title` / `build`: id, name, preview, path and originator are read on the `plain_str` view
   (`put_string`, `title_field`, `origin`), only escaped strings go through `util::str_at`.
 

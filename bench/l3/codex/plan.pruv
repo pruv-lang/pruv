@@ -5,6 +5,11 @@
 //   pb [18024]  items blob at 0..18000, the 24-byte `at` stamp at 18000..18024
 // P8: the 200-unit slice drops a split surrogate pair as a whole scalar (a Pruv str cannot hold a lone surrogate).
 
+pub pred fn items_ok(pl: [i64]) -> bool {
+  return len(pl) == 64 && pl[0] <= 30 && (forall q in 0..pl[0]:
+    0 <= pl[2 + 2 * q] && 0 <= pl[3 + 2 * q] && pl[2 + 2 * q] + pl[3 + 2 * q] <= pl[62]);
+}
+
 // End of the character starting at boundary i (as text.pruv next).
 fn next(s: str, i: i64) -> i64
   requires 0 <= i && i < len(s)
@@ -69,9 +74,11 @@ fn marker_end(t: str) -> i64
 fn take_segment(text: str, lo: i64, hi: i64, inout pl: [i64], inout pb: [u8]) -> ()
   requires 0 <= lo && lo <= hi && hi <= len(text) && len(pl) == 64 && len(pb) == 18024
   requires 0 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000
+  requires items_ok(pl)
   requires pl[63] == 0 || pl[63] == 1
   ensures len(pl) == 64 && len(pb) == 18024
   ensures 0 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000
+  ensures items_ok(pl)
   ensures pl[63] == 0 || pl[63] == 1
 {
   if !is_char_boundary(text, lo) || !is_char_boundary(text, hi) { return; }
@@ -116,6 +123,7 @@ pub fn codex_plan(text: str, completed: Option<String>, created: Option<String>,
   requires len(pl) == 64 && len(pb) == 18024 && len(text) <= 100000000
   ensures len(pl) == 64 && len(pb) == 18024
   ensures -1 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000
+  ensures items_ok(pl)
   ensures pl[63] == 0 || pl[63] == 1
 {
   pl[0] = 0;
@@ -138,6 +146,7 @@ pub fn codex_plan(text: str, completed: Option<String>, created: Option<String>,
     invariant 0 <= start && start <= n + 1 && n == len(text)
     invariant len(pl) == 64 && len(pb) == 18024
     invariant 0 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000
+    invariant items_ok(pl)
     invariant pl[63] == 0 || pl[63] == 1
     decreases n + 1 - start
   {
