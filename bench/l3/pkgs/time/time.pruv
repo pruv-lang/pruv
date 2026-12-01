@@ -155,47 +155,44 @@ pub fn civil(ms: i64) -> Civil
 }
 
 // Canonical text of an integer millisecond value in range.
-pub fn format_iso(ms: i64) -> [u8] ! alloc
+pub fn format_iso(ms: i64) -> [u8; 24]
   requires -62167219200000 <= ms && ms <= 253402300799999
-  ensures len(result) == 24
   ensures (result[4] == 45 && result[7] == 45 && result[10] == 84 && result[13] == 58 && result[16] == 58 && result[19] == 46 && result[23] == 90)
   ensures (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result[i] && result[i] <= 57)))
 {
+  // SHAPE-DIFF-12 (pkgs row 1813, qwen 429): the hand's stack template plus put_digits; consumers copy the stamp
+  // where they own it (SD-LANG-4 copy of a fixed call result).
   let c: Civil = civil(ms);
-  let y: i64 = c.year;
-  let m: i64 = c.month;
-  let d: i64 = c.day;
   let rem: i64 = c.rem;
-  let h: i64 = rem / 3600000;
-  let mi: i64 = (rem / 60000) % 60;
-  let sec: i64 = (rem / 1000) % 60;
-  let f: i64 = rem % 1000;
-  let mut out: [u8] = alloc(24, 0);
-  out[0] = 48 + (y / 1000) % 10;
-  out[1] = 48 + (y / 100) % 10;
-  out[2] = 48 + (y / 10) % 10;
-  out[3] = 48 + y % 10;
-  out[4] = 45;
-  out[5] = 48 + (m / 10) % 10;
-  out[6] = 48 + m % 10;
-  out[7] = 45;
-  out[8] = 48 + (d / 10) % 10;
-  out[9] = 48 + d % 10;
-  out[10] = 84;
-  out[11] = 48 + (h / 10) % 10;
-  out[12] = 48 + h % 10;
-  out[13] = 58;
-  out[14] = 48 + (mi / 10) % 10;
-  out[15] = 48 + mi % 10;
-  out[16] = 58;
-  out[17] = 48 + (sec / 10) % 10;
-  out[18] = 48 + sec % 10;
-  out[19] = 46;
-  out[20] = 48 + (f / 100) % 10;
-  out[21] = 48 + (f / 10) % 10;
-  out[22] = 48 + f % 10;
-  out[23] = 90;
-  return out;
+  let mut o: [u8; 24] = [48, 48, 48, 48, 45, 48, 48, 45, 48, 48, 84, 48, 48, 58, 48, 48, 58, 48, 48, 46, 48, 48, 48, 90];
+  put_digits(inout o, 0, 4, c.year);
+  put_digits(inout o, 5, 2, c.month);
+  put_digits(inout o, 8, 2, c.day);
+  put_digits(inout o, 11, 2, rem / 3600000);
+  put_digits(inout o, 14, 2, (rem / 60000) % 60);
+  put_digits(inout o, 17, 2, (rem / 1000) % 60);
+  put_digits(inout o, 20, 3, rem % 1000);
+  return o;
+}
+
+// hand put_digits: v as n decimal digits ending at o[at + n - 1].
+fn put_digits(inout o: [u8; 24], at: i64, n: i64, v0: i64) -> ()
+  requires 0 <= at && 0 <= n && at + n <= 24 && 0 <= v0
+  ensures forall q in 0..24: (q < at || q >= at + n) ==> o[q] == old(o)[q]
+  ensures forall q in at..at + n: 48 <= o[q] && o[q] <= 57
+{
+  let mut v: i64 = v0;
+  let mut k: i64 = n;
+  while k > 0
+    invariant 0 <= k && k <= n && 0 <= v
+    invariant forall q in 0..24: (q < at + k || q >= at + n) ==> o[q] == old(o)[q]
+    invariant forall q in at + k..at + n: 48 <= o[q] && o[q] <= 57
+    decreases k
+  {
+    k = k - 1;
+    o[at + k] = u8(48 + v % 10);
+    v = v / 10;
+  }
 }
 
 fn absent() -> Iso ! alloc
@@ -239,7 +236,7 @@ fn from_integer(v: i64) -> Iso ! alloc
   match supported_ms(v) {
     None => { return absent(); }
     Some(ms) => {
-      let f: [u8] = format_iso(ms);
+      let f: [u8] = copy(format_iso(ms));
       return Iso { status: 0, text: move f };
     }
   }

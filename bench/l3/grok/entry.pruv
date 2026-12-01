@@ -79,7 +79,7 @@ fn at(line: [u8], e: crate::line::Entry, inout iso: [u8]) -> TimeView ! alloc
       if v < -9007199254740991 || v > 9007199254740991 { return TimeView::Defect; }
       let ms: i64 = crate::time::integer_time(v);
       if ms == 9223372036854775807 { return TimeView::Absent; }
-      iso = crate::time::format_iso(ms);
+      iso = copy(crate::time::format_iso(ms));
       if len(iso) != 24 || !utf8_valid(iso) { return TimeView::Defect; }
       return TimeView::Formatted;
     }
