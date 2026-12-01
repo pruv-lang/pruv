@@ -69,7 +69,10 @@ fn stamp(d: crate::json::JsonDocument, t: i64, key: str) -> [u8] ! alloc
   let f: i64 = crate::util::field(d, t, key);
   if f < 0 { return empty; }
   let iso: crate::time::Iso = crate::time::iso_of(d, f);
-  if iso.status == 0 && len(iso.text) == 24 { return copy(iso.text); }
+  match iso.at {
+    Some(b) => { return copy(b); }
+    None => {}
+  }
   return empty;
 }
 
