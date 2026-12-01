@@ -1385,13 +1385,13 @@ impl<'a> Ownership<'a> {
             }
             Stmt::Match(m) => {
                 let scrutinee_ty = crate::llvmgen::expr_ty(&m.scrutinee).as_deref().map(GType::from_key);
-                let owned_result = scrutinee_ty.as_ref().is_some_and(GType::owns_string)
-                    // R-6e-31g: an Option over a tracked owned record moves its payload into the arm binder
-                    || scrutinee_ty.as_ref().is_some_and(|t| t.owner.is_none() && t.name == "option" && self.aggregates.contains(&t.to_key()))
-                        && match &m.scrutinee {
-                            Expr::Var(v) => Some(v),
-                            e => field_root(e).map(|(v, _)| v),
-                        }.is_some_and(|v| !self.bor.contains(&v.name) && !self.arm_bor.contains(&v.name));
+                // R-6e-31g: an Option over a tracked owned record moves its payload into the arm binder
+                let owned_payload = self.owned_option_payload(scrutinee_ty.as_ref())
+                    .filter(|_| self.tracked_root(&m.scrutinee, &st));
+                let owned_result = scrutinee_ty.as_ref().is_some_and(GType::owns_string) || owned_payload.is_some();
+                if owned_payload.is_some() {
+                    tuple_component_borrow(&m.scrutinee)?;
+                }
                 // a tuple component (`match t.1`) stays a borrow (R-6e-31: its payload cannot be taken out)
                 let owned_field = field_root(&m.scrutinee).filter(|(v, fs)| owned_result
                     && !fs.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit()))
@@ -1456,6 +1456,14 @@ impl<'a> Ownership<'a> {
                             .map(|(b, _)| b.clone()).collect();
                         for b in &srcs {
                             arm_state.set(b, V::Live);
+                        }
+                    }
+                    // SD-LANG-11 (R-6e-31g): the `Some(p)` binder of a consumed owned option owns the record, so a
+                    // field moved out of it (`match p.inner`) makes a later whole use of `p` a use after move
+                    if owned_payload.as_ref().is_some_and(|pk| self.aggregates.contains(pk)) && a.ctor == "Some" {
+                        for b in &a.binders {
+                            arm_state.set(b, V::Live);
+                            srcs.push(b.clone());
                         }
                     }
                     let string_error = scrutinee_ty.as_ref().filter(|t| t.ctor_owns_string(&a.ctor)).and_then(|_| a.binders.first());
@@ -1844,8 +1852,39 @@ impl<'a> Ownership<'a> {
             Expr::Var(v) => self.mv(&Move {
                 line: v.line, col: v.col, name: v.name.clone(), fields: Vec::new(), ty: v.ty.clone(),
             }, st, true, true),
-            _ => self.consume(e, st, "field"),
+            _ => match field_root(e) {
+                // SD-LANG-11 (R-6e-31g): a field path of a tracked owned local (`Some(w.p)`, a value-form
+                // `match h.o`) moves the field out, as the emitted Rust does (a partial move); a tuple component
+                // (`match t.1`) stays a borrow (R-6e-31)
+                Some((v, fields)) if st.contains(&v.name) && !self.bor.contains(&v.name) && !self.arm_bor.contains(&v.name)
+                    && !fields.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit())) => {
+                    self.partial = true;
+                    self.use_path(&v.name, &fields, e.line(), e.col(), st, false)?;
+                    if matches!(st.get(&v.name), Some(V::Dead | V::Maybe)) {
+                        self.use_(&v.name, e.line(), e.col(), st)?;
+                    }
+                    st.set(&format!("{}.{}", v.name, fields.join(".")), V::Dead);
+                    Ok(())
+                }
+                _ => self.consume(e, st, "field"),
+            },
         }
+    }
+
+    /// the scrutinee is a local or a field path of one that this function owns (not a read parameter or a
+    /// user-enum arm binder, which only borrow)
+    fn tracked_root(&self, e: &Expr, _st: &St) -> bool {
+        match e {
+            Expr::Var(v) => Some(v),
+            e => field_root(e).map(|(v, _)| v),
+        }.is_some_and(|v| !self.bor.contains(&v.name) && !self.arm_bor.contains(&v.name))
+    }
+
+    /// R-6e-31g: the payload key of an `Option` over a tracked owned record (`Option<P>` -> `P`)
+    fn owned_option_payload(&self, ty: Option<&GType>) -> Option<String> {
+        let t = ty?;
+        (t.owner.is_none() && t.name == "option" && self.aggregates.contains(&t.to_key()))
+            .then(|| t.args.first().map(GType::to_key)).flatten()
     }
 
     // ---- expressions ----
@@ -1893,9 +1932,13 @@ impl<'a> Ownership<'a> {
             Expr::Call(c) if crate::ast::ValueMatch::matches(c) => {
                 // P9a-5: only one arm runs, and a value moved on one arm is maybe-moved after the join. P9a-6
                 // remaining: a `Result<_, String>` scrutinee is consumed as by the statement form (a read parameter
-                // is `type/foreign_move`)
-                let owned_result = crate::llvmgen::expr_ty(&c.args[0]).as_deref()
-                    .is_some_and(|t| GType::from_key(t).owns_string());
+                // is `type/foreign_move`). SD-LANG-11: so is an owned `Option<P>` local or field (R-6e-31g)
+                let sty = crate::llvmgen::expr_ty(&c.args[0]).as_deref().map(GType::from_key);
+                let owned_result = sty.as_ref().is_some_and(GType::owns_string)
+                    || self.owned_option_payload(sty.as_ref()).is_some() && self.tracked_root(&c.args[0], st);
+                if owned_result && !sty.as_ref().is_some_and(GType::owns_string) {
+                    tuple_component_borrow(&c.args[0])?;
+                }
                 if owned_result {
                     self.consume_payload(&c.args[0], st)?;
                 } else {
@@ -1948,6 +1991,17 @@ impl<'a> Ownership<'a> {
                     self.consume(arg, st, "field")?;
                 }
                 Ok(())
+            }
+            // SD-LANG-11: `Some(p)` of a read parameter (or a field of one) cannot move the borrowed record
+            Expr::Ctor(x) if x.name == "Some" && x.ty.as_ref().is_some_and(|t| self.aggregates.contains(t))
+                && x.arg.as_deref().and_then(|a| match a { Expr::Var(v) => Some(v), e => field_root(e).map(|(v, _)| v) })
+                    .is_some_and(|v| self.bor.contains(&v.name) || self.arm_bor.contains(&v.name)) =>
+            {
+                let a = x.arg.as_deref().unwrap();
+                let root = match a { Expr::Var(v) => v.name.clone(), e => field_root(e).map(|(v, _)| v.name.clone()).unwrap_or_default() };
+                Err(err(a.line(), a.col(), "foreign_move", "moving a borrowed parameter",
+                    format!("{root} is a read parameter, so Some(..) cannot take the record; declare it `take {root}: ...` \
+                             or build the option from an owned value")))
             }
             Expr::Ctor(x) if x.ty.as_deref()
                 .is_some_and(|t| GType::from_key(t).ctor_owns_string(&x.name)
@@ -2875,3 +2929,12 @@ pub fn first_async_use(prog: &Program) -> Option<(i64, i64)> {
     None
 }
 
+/// R-6e-31 (SD-LANG-11): an owned option in a tuple component (`match t.1`) cannot be taken out of the tuple
+fn tuple_component_borrow(e: &Expr) -> Res<()> {
+    match field_root(e) {
+        Some((_, fs)) if fs.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit())) => Err(err(e.line(), e.col(),
+            "foreign_borrow", "an owned option in a tuple component cannot be moved out",
+            "keep the option in a struct field or a local, then match that")),
+        _ => Ok(()),
+    }
+}

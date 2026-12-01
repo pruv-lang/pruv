@@ -1557,6 +1557,20 @@ fn tree_count(t: Tree) -> i64
   [match twice](tests/must_reject/sdl10_opt_struct_match_twice.pruv), [match in a loop](tests/must_reject/sdl10_opt_struct_match_loop.pruv),
   [field match then whole](tests/must_reject/sdl10_opt_struct_field_then_whole.pruv),
   [enum payload](tests/must_reject/sdl10_opt_struct_enum_payload.pruv), [clone without alloc](tests/must_reject/sdl10_opt_struct_copy_alloc.pruv).
+  SD-LANG-11 (2026-12-01): a field path of an owned local moves only that field, as the emitted Rust partial move does:
+  `Some(w.p)` and a value-form `match h.o { .. }` mark the path moved, so a later use of the field or of the whole record
+  is `type/foreign_move` (in a loop body `type/foreign_loop_move`); `Some(p)` of a read parameter (or a field of one) is
+  `type/foreign_move`. The `Some(p)` binder of a consumed owned option owns the record, so `match p.inner { .. }` inside
+  the arm moves `p.inner` and a later whole use of `p` is `type/foreign_move` (also for a `String` field). An owned option
+  in a tuple component (`match t.1`) cannot be moved out (`type/foreign_borrow`, R-6e-31). The enum payload ban holds at
+  any depth (`Option<W>` with `struct W { p: P }` is `type/foreign_owned_type`), and copying a record that holds an owned
+  `Option<P>` field needs `! alloc` (`effect/missing_effect`).
+  Tests: [runtime](tests/runtime/sdl11_opt_partial_moves.pruv), rejected: [Some(field) then whole](tests/must_reject/sdl11_opt_some_field.pruv),
+  [Some(read parameter)](tests/must_reject/sdl11_opt_some_param.pruv), [value match twice](tests/must_reject/sdl11_opt_value_match_twice.pruv),
+  [value match in a loop](tests/must_reject/sdl11_opt_value_match_loop.pruv), [value match field then whole](tests/must_reject/sdl11_opt_value_field_then_whole.pruv),
+  [tuple component](tests/must_reject/sdl11_opt_tuple_field_twice.pruv), [wrapped enum payload](tests/must_reject/sdl11_opt_enum_payload_wrapped.pruv),
+  [clone of a holder without alloc](tests/must_reject/sdl11_opt_clone_ref_alloc.pruv), [arm binder field then whole](tests/must_reject/sdl11_opt_arm_field_then_whole.pruv),
+  [arm binder String field then whole](tests/must_reject/sdl11_opt_arm_strfield_then_whole.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -3302,8 +3316,13 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   reaches it, the verifier drops the equations (and the facts their evaluation added) of the functions the block
   revealed, so later obligations see `F` as a symbol again. Facts proved inside the block (an `assert`, a call's
   `ensures`, an assignment) stay. A function already revealed when the block starts stays revealed after it; in nested
-  blocks only the block that revealed a function hides it. A path that leaves the block by `return`, `?`, `break` or
-  `continue` keeps the equations on that path (they are true equations, R-6o-4, so keeping them is sound). The block
+  blocks only the block that revealed a function hides it. A path that leaves the block by `return` or `?` ends there;
+  a `break` / `continue` that leaves the block hides the functions it revealed on that edge too (SD-LANG-11), so the
+  loop's exit and next iteration see them as symbols. The end drops one occurrence of each fact the block's equations
+  pushed: an equal fact from before the block (a `requires`) and the equation of a function revealed before the block
+  (even when met while evaluating a scoped function's body) stay. A `return`, `break` or `continue` may be the block's
+  last statement (it ends the enclosing statements as if written in place); a statement after a block that ends with a
+  jump is `type/loop_jump_unreachable`. The block
   is proof-only: Rust and LLVM emit its statements in place with no block of their own, so a `let` (or `let .. else`)
   directly in it is `parse/syntax` (the binding would outlive the block); statements nested in an `if`, `match` or
   loop inside it are ordinary. `reveal F, G;` without `in { }` is `parse/syntax` (one name per plain `reveal`).
@@ -3311,7 +3330,10 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   Tests: [accept](tests/spec/r6o_8_reveal_block.pruv), [runtime, both backends, no code](tests/runtime/r6o_8_reveal_block.pruv),
   rejected: [scope end](tests/spec/r6o_8_scope_end.pruv), [scope end on an `if` path](tests/must_reject/sdl10_reveal_block_after.pruv),
   [let in the block](tests/must_reject/sdl10_reveal_block_let.pruv), [target](tests/must_reject/sdl10_reveal_block_target.pruv),
-  [several names without a block](tests/must_reject/sdl10_reveal_list_no_block.pruv).
+  [several names without a block](tests/must_reject/sdl10_reveal_list_no_block.pruv),
+  [statement after a block ending in break](tests/must_reject/sdl11_reveal_block_jump_then_stmt.pruv),
+  [break leaves the scope](tests/must_reject/sdl11_reveal_block_break_scope.pruv);
+  accepted tail jumps and kept facts: [runtime, both backends](tests/runtime/sdl11_reveal_block_tail.pruv).
 
 ## 6p. Scalar integer widths (P1, P3)
 ```

@@ -1,0 +1,19 @@
+// R-6e-31g (SD-LANG-11 item 0): a value-form match in a loop body consumes the outer option
+struct P { t: String, n: i64 }
+fn mk() -> P ! alloc { return P { t: string_from("a"), n: 1 }; }
+fn opt() -> Option<P> ! alloc { return Some(mk()); }
+fn rp(p: P) -> i64 { return p.n; }
+fn eat(take h: H) -> i64 { return 1; }
+struct W { p: P }
+struct H { o: Option<P>, k: i64 }
+pub fn run() -> i64 ! alloc {
+  let o: Option<P> = opt();
+  let mut i: i64 = 0;
+  let mut s: i64 = 0;
+  while i < 3 invariant i >= 0 && i <= 3 && s >= 0 && s <= 3 decreases 3 - i {
+    let a: i64 = match o { Some(r) => 1, None => 0 };
+
+    i = i + 1;
+  }
+  return s;
+}

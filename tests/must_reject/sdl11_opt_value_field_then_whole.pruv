@@ -1,0 +1,13 @@
+// R-6e-31g (SD-LANG-11 item 0): a value-form match h.o moves the field; move h after it is a use after move
+struct P { t: String, n: i64 }
+fn mk() -> P ! alloc { return P { t: string_from("a"), n: 1 }; }
+fn opt() -> Option<P> ! alloc { return Some(mk()); }
+fn rp(p: P) -> i64 { return p.n; }
+fn eat(take h: H) -> i64 { return 1; }
+struct W { p: P }
+struct H { o: Option<P>, k: i64 }
+pub fn run() -> i64 ! alloc {
+  let h: H = H { o: opt(), k: 1 };
+  let a: i64 = match h.o { Some(r) => r.n, None => 0 };
+  return eat(move h);
+}

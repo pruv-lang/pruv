@@ -1,0 +1,49 @@
+// SD-LANG-11 (R-6o-8): a reveal block may end with `return` / `break` / `continue`; its end drops only the facts its
+// equations pushed (an equal fact from the requires stays) and keeps the equation of a function revealed before it
+pub opaque pred fn p(x: i64) -> bool { return x > 0; }
+pub opaque pred fn q(x: i64) -> bool { return p(x) && x < 100; }
+
+fn tail_ret(x: i64) -> i64 requires p(x) ensures result > 0 && result == x {
+  reveal p in { return x; }
+}
+
+fn tail_break(x: i64) -> i64 requires p(x) ensures result >= 1 && result <= 10 {
+  let mut i: i64 = 0;
+  while i < 10 invariant 0 <= i && i <= 10 decreases 10 - i {
+    i = i + 1;
+    reveal p in { assert x > 0; break; }
+  }
+  if i < 1 { i = 1; }
+  return i;
+}
+
+fn tail_continue(x: i64) -> i64 requires p(x) ensures result == 10 {
+  let mut i: i64 = 0;
+  while i < 10 invariant 0 <= i && i <= 10 decreases 10 - i {
+    i = i + 1;
+    reveal p in { assert x > 0; continue; }
+  }
+  return i;
+}
+
+fn equal_fact(x: i64) -> i64 requires p(x) == (x > 0) && p(x) ensures result > 0 && result == x {
+  reveal p in { assert x > 0; }
+  assert p(x) == (x > 0);
+  assert x > 0;
+  return x;
+}
+
+fn outer_eq(x: i64) -> i64 requires q(x) ensures result > 0 && result == x {
+  reveal p;
+  reveal q in { assert p(x); }
+  assert x > 0;
+  return x;
+}
+
+pub fn run(x: i64) -> i64
+  requires 1 <= x && x <= 50
+{
+  reveal p;
+  reveal q;
+  return tail_ret(x) + tail_break(x) * 1000 + tail_continue(x) * 10000 + equal_fact(x) + outer_eq(x);
+}

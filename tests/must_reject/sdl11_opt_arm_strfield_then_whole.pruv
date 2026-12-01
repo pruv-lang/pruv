@@ -1,0 +1,8 @@
+// R-6e-29/31g (SD-LANG-11 item 0): the same with an Option<String> field
+struct Q { inner: Option<String>, k: i64 }
+fn mkq() -> Option<Q> ! alloc { return Some(Q { inner: Some(string_from("a")), k: 1 }); }
+fn rq(q: Q) -> i64 { return q.k; }
+pub fn run() -> i64 ! alloc {
+  let o: Option<Q> = mkq();
+  match o { Some(p) => { let mut s: i64 = 0; match p.inner { Some(x) => { s = 1; } None => { s = 0; } } return rq(p); } None => { return 1; } }
+}
