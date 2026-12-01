@@ -4375,6 +4375,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let saved = self.vars.clone();
         let saved_refs = self.refs.clone();
         let saved_inouts = self.inouts.clone();
+        let saved_struct_refs = self.struct_refs.clone();
         let mut later: Vec<HashSet<String>> = vec![HashSet::new(); stmts.len() + 1];
         for i in (0..stmts.len()).rev() {
             let mut n = later[i + 1].clone();
@@ -4419,6 +4420,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         self.vars = saved;
         self.refs = saved_refs;
         self.inouts = saved_inouts;
+        self.struct_refs = saved_struct_refs; // SD-LANG-16 (R-6g9-21): a `ref S` local ends with its block
         Ok(())
     }
 
@@ -5589,6 +5591,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
         if let Expr::Var(v) = e {
             if self.struct_refs.contains(&v.name) {
                 return Ok(v.name.clone()); // R-6g9-21: a `ref S` name is already `&S`
+            }
+            if self.vars.get(&v.name).is_some_and(|t| self.plain_record(t)) {
+                // R-6g9-21: a struct held by value (a value parameter or local) is borrowed with `&`; a struct read
+                // parameter Rust passes as `&S` coerces from `&&S`
+                return Ok(format!("&{}", v.name));
             }
         }
         self.arr_ref(e)
@@ -6938,7 +6945,12 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 }
                 if n == "is_char_boundary" {
                     // G2 B2
-                    let s0 = self.arr_ref(arg(a, 0)?)?;
+                    // SD-LANG-16 (R-6g8-2d): a `String` argument is read as its `&str`
+                    let s0 = if crate::check::expr_ty(arg(a, 0)?).as_deref() == Some("string") {
+                        format!("({}).as_str()", self.e(arg(a, 0)?)?)
+                    } else {
+                        self.arr_ref(arg(a, 0)?)?
+                    };
                     let i0 = self.e(arg(a, 1)?)?;
                     return Ok(format!("pruv_str_boundary({}, {})", s0, i0));
                 }

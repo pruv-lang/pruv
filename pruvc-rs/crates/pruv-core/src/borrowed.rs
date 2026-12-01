@@ -154,6 +154,11 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
                 if !permitted || s.mutable {
                     return Err(error(s.line, s.col, "borrow_signature", "a ref struct local is an immutable local of a non-generic function"));
                 }
+                // the source is a place (a name or a field path) or a `vec_get` element; a temporary has no owner
+                let place = |e: &Expr| crate::check::place_root(e).is_some();
+                if !(place(&s.value) || matches!(&s.value, Expr::Call(c) if c.name == "vec_get" && c.args.first().is_some_and(place))) {
+                    return Err(error(s.line, s.col, "borrow_signature", "a ref struct local borrows a name, a field path or a vec_get element"));
+                }
                 s.ty = struct_ref(&s.ty, records).unwrap();
                 s.borrowed = true;
             }
@@ -713,6 +718,16 @@ struct Analysis<'a> {
 }
 
 impl Analysis<'_> {
+    /// SD-LANG-16 (R-6g9-21): the root of the place `e` is a `ref S` local of a plain struct (no borrowed field)
+    fn struct_borrow(&self, e: &Expr) -> bool {
+        let mut root = e;
+        while let Expr::FieldAccess(f) = root {
+            root = &f.base;
+        }
+        matches!(root, Expr::Var(_)) && expr_ty(root).as_deref().is_some_and(|t| struct_key(t)
+            && self.records.get(t).is_none_or(|s| s.fields.iter().all(|f| !f.borrowed && !self.records.get(f.ty.as_str()).is_some_and(|r| r.fields.iter().any(|g| g.borrowed)))))
+    }
+
     fn ref_field(&self, base: &Expr, name: &str) -> bool {
         expr_ty(base).as_deref().and_then(|ty| self.records.get(ty))
             .is_some_and(|s| s.fields.iter().any(|f| f.name == name && (f.borrowed || self.records.contains_key(f.ty.as_str()))))
@@ -789,8 +804,9 @@ impl Analysis<'_> {
             match locals.get(root) {
                 Some(Origin::Place(source)) => merge(&mut roots, source.clone(), Access::Read),
                 Some(Origin::View(origin)) => {
-                    // An owned field lives in the record's storage and carries nothing the record borrows.
-                    if matches!(e, Expr::FieldAccess(x) if !self.ref_field(&x.base, &x.field)) {
+                    // An owned field lives in the record's storage and carries nothing the record borrows; a `ref S`
+                    // local (R-6g9-21) owns no storage, so its fields live in the place it borrows.
+                    if matches!(e, Expr::FieldAccess(x) if !self.ref_field(&x.base, &x.field)) && !self.struct_borrow(e) {
                         merge(&mut roots, Source::direct(root), Access::Read);
                     } else {
                         roots = origin.clone();

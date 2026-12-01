@@ -1633,3 +1633,23 @@ Item 2 status: closing grok row 20 needs byte forms of `text::trim_span`, `turns
 | R-6o-8 A2/A3, `Option<str>` view local, remaining R-6e-31h direct tests (`while let` view, map view field scrutinee, nested `vec_get` exclusion) | unchanged from 19.29 (not started in SD-LANG-15, time); SD-LANG-14 audit tests done in 19.30 | as 19.29 | as 19.29 | as 19.29 |
 | r10 `encode_utf16()`, r7 `HashMap<[u16], i64>`, f64 / `Vec<f64>` / `Vec<String>` LLVM payload layout, LLVM `take o: Option<P>`, LLVM `vec_drain` | unchanged from 19.29 | as 19.29 | as 19.29 | rust_only today |
 | grok gap 20 source change | SHAPE-DIFF-18 work | none | unchanged | n/a |
+
+### 19.32 SD-LANG-16 (2026-12-02)
+
+| item | rule | rejects | proof story | LLVM |
+|---|---|---|---|---|
+| gaps 62/58: `ref S` of a user struct | R-6g9-21: `ref S` of a plain (non-generic, non-borrowing) user struct is a read parameter or an immutable local of a non-generic function; Rust passes and binds `&S`, the checker and verifier see `S` | `mut`, `inout`, `take`, generic, field assign, move of the borrow, whole `inout`/move/reassign of the owner while borrowed (`type/borrow_signature`, `type/borrow_conflict`, `type/immutable`, `type/foreign_move`) | as a read parameter | both backends; LLVM reads the record in place without owning it (runtime test `r6g9_21_ref_struct`) |
+| gap 56: `Option` reads in a `pred` | R-6-2a: a pred body may call `is_some` and `some_val` (same `is_some` need of `some_val` as section 6) | a call whose argument does not meet the expanded pred (`verify/call_requires`) | the pred expands into the contract like a written `requires` | n/a (contracts) |
+| gap 61: fixed array append source | R-6g4-6a: `arr_append` takes a `[T; N]` source of the same element type | another element type (`type/type_mismatch`), a count past the room (`verify/call_requires`) | as a slice source of length N | both backends (runtime test `r6g4_6a_fixed_src`) |
+| gap 59: truncate a `String` | R-6g8-2d: `string_truncate(take s: String, m: i64) -> String` needs `0 <= m <= len(s)` and `is_char_boundary(s, m)`; `x = string_truncate(move x, m)` is `x.truncate(m)` in Rust; `is_char_boundary` takes a `String` | a bare name without `move` (`type/foreign_move`), a range or boundary miss (`verify/call_requires`) | same first m bytes | both backends (runtime tests `r6g8_2d_string_truncate`, `_nv`) |
+| gap 60: resize into reserved room | R-6g4-4a: a `vec_resize`/`arr_resize` after `vec_reserve` on the same place in a function emits no second `reserve_exact` | a shrink below the length (`verify/index_oob`) | unchanged | both backends (Rust shape change; `p2_r_u16_buf` golden) |
+
+### 19.33 SD-LANG-17 (open, from SD-LANG-16)
+
+| item | design | rejects today | proof story | LLVM |
+|---|---|---|---|---|
+| gap 57: `Vec::from(deque)` | `vec_from_deque(take d: VecDeque<T>) -> Vec<T>` (Rust `Vec::from(d)`, same elements in order) | `type/unknown_fn` | same length and elements | not started |
+| gap 32b LLVM `vec_drain` | as 19.27 | `codegen/unsupported_type` | as 19.27 | rust_only today |
+| 19.31 rows | `str_into_string` --no-verify length check on Rust, SD-LANG-15 optional tests, LLVM `Option<P>` drop leak, b18 bare `Some(q)` binder false reject, R-6o-8 A2/A3, `Option<str>` view local, remaining R-6e-31h tests, r10/r7/f64 payload rows, grok gap 20 | unchanged (not started in SD-LANG-16, time) | as 19.31 | as 19.31 |
+| SD-LANG-16 end audit, open | A5 LLVM `ref S` local copies the record shallowly (owns nothing, never released; check it against a field write of the source in scope); A7 `string_truncate` contract budget under `--foreign-checks all --contract-budget 1`; A8 const-generic `[T; N]` source of `arr_append` rejected; A9 LLVM copies a whole fixed field for `arr_append`; A10 a reserve on another branch skips `reserve_exact` (capacity only) | unchanged | as the rows | A5/A9 LLVM only |
+| SD-LANG-16 missing tests | `[u16; 2]` append source, truncate wrapper reject under `--no-verify`, unguarded `some_val` in a predicate (reject), `Result` observers in a predicate | n/a | n/a | n/a |

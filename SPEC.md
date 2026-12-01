@@ -2507,7 +2507,8 @@ borrowed value is live.
   `move` is `type/foreign_move`. Tests: [accept](tests/spec/r6g8_2d_truncate.pruv),
   [inside a char](tests/spec/r6g8_2d_truncate_boundary.pruv), [past the end](tests/spec/r6g8_2d_truncate_range.pruv),
   [runtime](tests/runtime/r6g8_2d_string_truncate.pruv), [runtime `--no-verify`](tests/runtime/r6g8_2d_string_truncate_nv.pruv),
-  [missing move, must_reject](tests/must_reject/sdl16_truncate_no_move.pruv).
+  [missing move, must_reject](tests/must_reject/sdl16_truncate_no_move.pruv). `is_char_boundary(s, i)` of a `String` in
+  code reads `s.as_str()` in Rust ([runtime](tests/runtime/r6g8_2d_boundary_string.pruv)).
 - R-6g8-3 **Static text locals.** An immutable `let x: str = "lit";` whose every read is a borrow (a `str`
   parameter of a catalog or user call, `len(x)`, `x[i]`, or the source of `subview` / `substr`) and whose name is
   bound once in the function is emitted by the Rust backend as `let x: &'static str = "lit";`, as hand Rust
@@ -3015,6 +3016,12 @@ borrowed value is live.
   [vec_get local](tests/spec/r6g9_21_local.pruv), [LLVM](tests/spec/r6g9_21_llvm.pruv), [mutable local](tests/spec/r6g9_21_mut.pruv),
   [inout parameter](tests/spec/r6g9_21_inout.pruv), [conflict](tests/spec/r6g9_21_conflict.pruv), [move](tests/spec/r6g9_21_move.pruv),
   [call value](tests/spec/r6g9_21_value.pruv), [scalar](tests/spec/r6g9_21_scalar.pruv), [runtime](tests/runtime/r6g9_21_ref_struct.pruv).
+  End audit: any other source (a literal, a call, an operator) is `type/borrow_signature`; `d` of a field path keeps
+  the whole owner borrowed (assigning another path of the owner is still `type/borrow_conflict`); borrowing a moved
+  place is `type/foreign_move` (use after move); a `ref S` local of a by-value or `take` parameter or a value local
+  is `&c` in Rust, and the name is a plain value again after its block. Tests:
+  [value sources, runtime](tests/runtime/r6g9_21_ref_value.pruv), [field reborrow](tests/must_reject/sdl16_ref_local_reborrow_field.pruv),
+  [moved source](tests/must_reject/sdl16_ref_local_moved.pruv), [temporary source](tests/must_reject/sdl16_ref_local_temp.pruv).
 ## 6h. Files (G10)
 
 `fs` is the file-system effect, independent of `io` (stdout) and `alloc`. Direct and transitive calls

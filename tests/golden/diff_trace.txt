@@ -1974,11 +1974,14 @@ must_reject|tests/must_reject/sdl15_return_option_clone.pruv	1 case: obl=0 1	def
 must_reject|tests/must_reject/sdl15_str_into_string_param.pruv	1 case: obl=0 1	default=3f923f513a19
 must_reject|tests/must_reject/sdl15_str_into_string_use.pruv	1 case: obl=0 1	default=a8fbf9a95512
 must_reject|tests/must_reject/sdl16_append_fixed_u16.pruv	1 case: obl=0 1	default=b70cafb2ace0
-must_reject|tests/must_reject/sdl16_ref_local_call_value.pruv	1 case: obl=0 1	default=c7e1fa7b0003
+must_reject|tests/must_reject/sdl16_ref_local_call_value.pruv	1 case: obl=0 1	default=7f46abd9bb6a
 must_reject|tests/must_reject/sdl16_ref_local_field_assign.pruv	1 case: obl=0 1	default=626873e9e514
 must_reject|tests/must_reject/sdl16_ref_local_move.pruv	1 case: obl=0 1	default=7960b972e5bc
+must_reject|tests/must_reject/sdl16_ref_local_moved.pruv	1 case: obl=0 1	default=618a7995ad4c
 must_reject|tests/must_reject/sdl16_ref_local_mut.pruv	1 case: obl=0 1	default=499c7198a065
 must_reject|tests/must_reject/sdl16_ref_local_owner_move.pruv	1 case: obl=0 1	default=596abebcaa78
+must_reject|tests/must_reject/sdl16_ref_local_reborrow_field.pruv	1 case: obl=0 1	default=bb49c9bd8d92
+must_reject|tests/must_reject/sdl16_ref_local_temp.pruv	1 case: obl=0 1	default=5263184ba61a
 must_reject|tests/must_reject/sdl16_ref_local_vec_move.pruv	1 case: obl=0 1	default=45052c0879a9
 must_reject|tests/must_reject/sdl16_ref_local_vec_reassign.pruv	1 case: obl=0 1	default=c05f7133a7cb
 must_reject|tests/must_reject/sdl16_ref_local_whole_inout.pruv	1 case: obl=0 1	default=6942783e8cf2
@@ -2680,9 +2683,11 @@ runtime|tests/runtime/r6e_31e_field_match.pruv	1 case: obl=1 1	default=b4bb03772
 runtime|tests/runtime/r6e_31f_more_elems.pruv	1 case: obl=33 1	default=65df9a7423a7
 runtime|tests/runtime/r6e_31g_option_struct.pruv	1 case: obl=20 1	default=940eb3ec178f
 runtime|tests/runtime/r6g4_6a_fixed_src.pruv	1 case: obl=31 1	default=bfe8200f6ef0
+runtime|tests/runtime/r6g8_2d_boundary_string.pruv	1 case: obl=2 1	default=48d05464433a
 runtime|tests/runtime/r6g8_2d_string_truncate.pruv	1 case: obl=20 1	default=241623c4db43
 runtime|tests/runtime/r6g8_2d_string_truncate_nv.pruv	1 case: obl=20 1	default=8a75a68bd296
 runtime|tests/runtime/r6g9_21_ref_struct.pruv	1 case: obl=80 1	default=9729ca90b6cd
+runtime|tests/runtime/r6g9_21_ref_value.pruv	1 case: obl=99 1	default=056704581a90
 runtime|tests/runtime/r6o_7_lemma.pruv	1 case: obl=31 1	default=4eee51aeddc8
 runtime|tests/runtime/r6o_7_lemma_nv.pruv	1 case: obl=2 1	default=99b627f0eda6
 runtime|tests/runtime/r6o_8_reveal_block.pruv	1 case: obl=29 1	default=ba0c43ba65f1

@@ -1268,7 +1268,9 @@ impl<'a> Ownership<'a> {
             }
             Stmt::Let(l) if l.borrowed && !key_is_array(&l.ty) && l.ty != "str" => {
                 // SD-LANG-16 (R-6g9-21): a `ref S` local reads a record place (LB2 checks the place and its liveness):
-                // nothing is consumed, and the local is a borrowed name like a read parameter (no move out of it)
+                // nothing is consumed, and the local is a borrowed name like a read parameter (no move out of it);
+                // the place is read, so a moved place is a use after move
+                self.expr(&l.value, &mut st)?;
                 self.bor.insert(l.name.clone());
                 Ok(Some(st))
             }
