@@ -57,20 +57,19 @@ fn fold_reply(take reply: String, inout used: i64, inout clipped: bool, text: st
 // parts joined by a blank line. `direct_text` is the `Cow::Borrowed` arm: a plain direct text is a view of the document.
 // `owned_text` is the `Cow::Owned` arm: an escaped direct text is decoded, else the parts are joined into one buffer
 // (a plain part is appended from its view, an escaped part is decoded first; hand `filter_map(as_str)` + `join`).
-fn direct_text(d: crate::json::JsonDocument, it: i64) -> Option<ref str> from(d) ! alloc
+// The caller finds the item's `text` field `tf` once for both arms (hand `item["text"]`).
+fn direct_text(d: crate::json::JsonDocument, tf: i64) -> Option<ref str> from(d) ! alloc
   requires crate::json::doc_strings(d)
   ensures is_some(result) ==> len(some_val(result)) <= 16777216
 {
-  let tf: i64 = crate::util::field(d, it, "text");
   return crate::access::plain_str(d, tf);
 }
 
-fn owned_text(d: crate::json::JsonDocument, it: i64) -> str ! alloc
+fn owned_text(d: crate::json::JsonDocument, it: i64, tf: i64) -> str ! alloc
   requires crate::json::doc_strings(d)
   ensures len(result) <= 120000000
 {
   let none: str = "";
-  let tf: i64 = crate::util::field(d, it, "text");
   if crate::access::kind(d, tf) == 4 { return crate::util::str_at(d, tf); }
   let c: i64 = crate::util::field(d, it, "content");
   if crate::access::kind(d, c) != 5 { return copy(none); }
@@ -153,17 +152,19 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
     if crate::access::kind(d, it) == 6 {
       let ty: i64 = crate::util::field(d, it, "type");
       if crate::access::string_is(d, ty, "userMessage") == 1 {
-        match direct_text(d, it) {
+        let tf: i64 = crate::util::field(d, it, "text");
+        match direct_text(d, tf) {
           Some(x) => { prompt = add_prompt(move prompt, x); }
           None => {
-            let x: str = owned_text(d, it);
+            let x: str = owned_text(d, it, tf);
             prompt = add_prompt(move prompt, x);
           }
         }
       } else if crate::access::string_is(d, ty, "agentMessage") == 1 {
         // commentary is not an answer
         if crate::access::string_is(d, crate::util::field(d, it, "phase"), "commentary") != 1 {
-          match direct_text(d, it) {
+          let tf: i64 = crate::util::field(d, it, "text");
+          match direct_text(d, tf) {
             Some(x) => {
               if !crate::text::is_blank(x) {
                 nreply = nreply + 1;
@@ -172,7 +173,7 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
               }
             }
             None => {
-              let x: str = owned_text(d, it);
+              let x: str = owned_text(d, it, tf);
               if !crate::text::is_blank(x) && len(x) <= 100000000 {
                 nreply = nreply + 1;
                 rbytes = rbytes + len(x);
