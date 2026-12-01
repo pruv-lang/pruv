@@ -20,6 +20,12 @@ pub pred fn ok(c: Collector) -> bool {
       0 <= c.drafts[i].tools && c.drafts[i].tools <= 1000000000000000));
 }
 
+// The current draft's tool count is at most limit (always true without a current draft). Each consumer bounds
+// its calls by the input it has read, so `tool` adds without the 10^15 saturation.
+pub pred fn tools_within(c: Collector, limit: i64) -> bool {
+  return !c.active || c.drafts[len(c.drafts) - 1].tools <= limit;
+}
+
 pub fn new_collector() -> Collector ! alloc
   ensures ok(result) && result.begun == 0 && !result.active && !result.lost
 {
@@ -100,19 +106,21 @@ pub fn skip_user(inout c: Collector) -> ()
   c.lost = true;
 }
 
-// tool: one increment of the current draft's tool count (saturating); no timestamp update; nothing without a
-// current draft.
+// tool: n added to the current draft's tool count (hand `tools += n`; the caller's input bound keeps it within
+// 10^15, so there is no saturation); no timestamp update; nothing without a current draft.
 pub fn tool(inout c: Collector, n: i64) -> ()
   requires ok(c)
+  requires 0 <= n && n <= 1000000000000000 && tools_within(c, 1000000000000000 - n)
   ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
   ensures len(c.drafts) == len(old(c).drafts)
-  requires 0 <= n
+  ensures c.active ==>
+    c.drafts[len(c.drafts) - 1].tools == old(c).drafts[len(old(c).drafts) - 1].tools + n
 {
   if !c.active { return; }
   let k: i64 = len(c.drafts) - 1;
   match vec_at_mut::<Draft>(inout c.drafts, k) {
     Some(d) => {
-      if n < 1000000000000000 - d.tools { d.tools = d.tools + n; } else { d.tools = 1000000000000000; }
+      d.tools = d.tools + n;
     }
     None => {}
   }
@@ -132,6 +140,7 @@ pub fn answer(inout c: Collector, text: str, at_text: str) -> () ! alloc
   ensures (c.active && len(text) > 0 && len(old(c).drafts[len(old(c).drafts) - 1].reply) > 0 &&
     len(text) + 2 <= 32768 - i64(old(c).drafts[len(old(c).drafts) - 1].used)) ==>
     len(c.drafts[len(c.drafts) - 1].reply) == len(old(c).drafts[len(old(c).drafts) - 1].reply) + 2 + len(text)
+  ensures c.active ==> c.drafts[len(c.drafts) - 1].tools == old(c).drafts[len(old(c).drafts) - 1].tools
 {
   if !c.active { return; }
   let k: i64 = len(c.drafts) - 1;

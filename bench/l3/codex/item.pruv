@@ -94,6 +94,7 @@ fn stamp(d: crate::json::JsonDocument, t: i64, key: str) -> Option<[u8; 24]> ! a
 
 pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
   ensures len(result.reply) <= 32768
+  ensures 0 <= result.tools && result.tools <= len(d.tape) / 6
 {
   let children: crate::util::Bounds = crate::util::children(d, crate::util::field(d, t, "items"));
   let mut child: i64 = children.lo;

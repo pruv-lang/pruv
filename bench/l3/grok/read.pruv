@@ -331,7 +331,10 @@ pub fn advance(cfg: [i64], cfg_text: [u8], ctl: [i64], directory: [i64], rows: [
 fn line_step(line: [u8], inout e: crate::line::Entry, inout collector: crate::turns::Collector) -> i64 ! alloc
   requires len(line) <= 1048576
   requires crate::turns::ok(collector) && collector.begun < 100000000
+  requires crate::turns::tools_within(collector, 1000000000000000 - len(line))
   ensures crate::turns::ok(collector) && collector.begun <= 100000000
+  ensures (collector.active && !old(collector).active) ==> collector.drafts[len(collector.drafts) - 1].tools <= len(line)
+  ensures (collector.active && old(collector).active) ==> collector.drafts[len(collector.drafts) - 1].tools <= old(collector).drafts[len(old(collector).drafts) - 1].tools + len(line)
   ensures collector.begun == old(collector).begun || collector.begun == old(collector).begun + 1
 {
   if !utf8_valid(line) { return 0; }
@@ -427,6 +430,7 @@ pub fn window(win: [u8], omitted: bool, title: str, model: str) -> [i64] ! alloc
   while p < n
     invariant 0 <= p && p <= n && n == len(win) && n <= 8388608
     invariant crate::turns::ok(collector) && collector.begun <= p
+    invariant crate::turns::tools_within(collector, p)
     decreases n - p
   {
     let q: i64 = find_byte(win, 10, p, n);

@@ -60,7 +60,7 @@ What went:
 ## 2. Differences that remain
 
 - VL (SD3-8) **CLOSED** (SHAPE-DIFF-12 after SD-LANG-5: `read::Held` owns `Vec<item::Turn>` with `String` prompt/reply and `Option<[u8; 24]>` stamps; replay feeds `turn.prompt`/`turn.reply` to `turns::begin`/`answer` as `str`, no arena or UTF-8 recheck; codex 136/136 on rs/rust and rs/llvm). Was: **OPEN** (SHAPE-DIFF-11: `type/type_mismatch` "expected str, found String" at `work/module/read.pruv:119`). Was: pushing owned turns succeeded, but replay could not borrow their text. The Codex module probe still rejects the prompt in `turns::begin`, so the existing page store and replay stay paired.
-- VL stamps (P11, gap 13) **OPEN**. Hand Rust stores `Option<String>` in each timestamp field. The release compiler reports `type/foreign_owned_type` — `String cannot be a type argument`. The record probe used `Option<[u8; 24]>`.
+- VL stamps (P11, gap 13) **OPEN** (SHAPE-DIFF-16 after SD-LANG-10 R-6e-31g: a probe `struct Turn { prompt: String, at: Option<String> }` in `Vec<Turn>` verifies and compiles on rs/rust and rs/llvm (work/shapediff16/probes/r13.pruv), so the row is unblocked; not changed yet, SHAPE-DIFF-17). Hand Rust stores `Option<String>` in each timestamp field. The release compiler reports `type/foreign_owned_type` — `String cannot be a type argument`. The record probe used `Option<[u8; 24]>`.
 - TH (open): the hand reads lines on a thread into a `sync_channel`; Pruv runs the `pkgs/transport` event loop with
   explicit `step` / `receive` pumps. The pump loops in `root` (handshake, list pages, turns pages) are written out per
   request where the hand has one `call`; folding them needs a closure or a callback (row TH).
