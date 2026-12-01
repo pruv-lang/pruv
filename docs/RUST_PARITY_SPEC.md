@@ -1565,3 +1565,25 @@ Item 2 status: closing grok row 20 needs byte forms of `text::trim_span`, `turns
 | `Some(p)` of a read parameter (SD-LANG-11 A10) | the effect stage runs before the ownership check, so `effect/missing_effect` is reported before `type/foreign_move`; report the ownership reason first (with `! alloc` declared the reject is `type/foreign_move`) | `effect/missing_effect` (correct reject, wrong first reason) | none | n/a |
 | R-6o-8 incompleteness (SD-LANG-11 A2, A3), b18 conservative rejects, enum payload wording | unchanged from 19.23 | as 19.23 | as 19.23 | as 19.23 |
 | grok gap 20 source change; r10, r7, `take o: Option<P>`, f64 / `Vec<f64>` / `Vec<String>` payload layout | unchanged from 19.23 / 19.21 | as 19.21 | as 19.21 | as 19.21 |
+
+### 19.26 SD-LANG-13 (2026-12-02)
+
+| item | rule | rejects | proof story | LLVM |
+|---|---|---|---|---|
+| qwen gap 32: `vec_drain::<T>(inout v, a, b)` | R-6e-32: statement-only catalog call on a `Vec` / `VecDeque` place (local, inout parameter, field); verified code is hand `P.drain(a as usize..b as usize);` (`..b` for a literal 0), other code a `pruv_g6_req` guard; probes r422a-c (r422a with the type argument, which is never inferred) | a read place (`type/inout_argument`), `a` / `b` naming the drained place (`type/inout_alias`), a value use (`type/inout_context`), no type argument (`type/type_arity`), a range outside `0..=len` (`verify/call_requires`), a view list `Vec<ref str>` (`type/borrow_signature`) | requires `0 <= a <= b <= len(v)`; after: a fresh array with the prefix kept, the tail shifted by `b - a`, `len(v) == old(len(v)) - (b - a)` | `codegen/unsupported_type` "vec_drain needs the Rust backend" (rust_only; runtime test `backends: [rust]`) |
+| gap 53 leftovers: pkgs 1820 hand turns shape (`Draft.created: Option<String>`) | no new rule: probe r1820c's rejects were probe spelling (`old()` of a take parameter, `Vec` vs `VecDeque`, `is_some` in code, missing invariants); the hand shape compiles under R-6e-31h, locked in as `tests/runtime/sdl13_turns_shape` | unchanged | as R-6e-31h | both backends (runtime test) |
+| r1 leftovers: field place and prepend | R-6g8-2c: `x.f = string_push_char(move x.f, c)` is hand `x.f.push(c);` and `string_prepend_char` is hand `insert(0, c)` on a local or field place in verified code (boxed field paths, `--no-verify`, `--foreign-checks all` keep the wrapper) | a non-`char` scalar stays `type/type_mismatch` | as R-6g8-2b | as R-6g8-2b (runtime test on both backends) |
+| A10 reason order | R-6e-31g: `Some(p)` of a read struct parameter reports `type/foreign_move` also in a function without `! alloc` (the effect error is held until the ownership check ran) | `type/foreign_move` | none | n/a |
+| enum payload wording | R-6e-31g states the enum payload ban as a design limit | `type/foreign_owned_type` (unchanged) | none | n/a |
+| `take o: Option<P>` | R-6e-31i: a take parameter of type `Option<P>` (P an owned record) is hand `o: Option<P>`; the argument must be `Some(..)`, `None`, a call result or `move x` | a read parameter or plain place argument, a use after the match moved it (`type/foreign_move`) | ownership only | `codegen/unsupported_type` "a take Option<P> parameter needs the Rust backend" |
+
+### 19.27 SD-LANG-14 (open, from SD-LANG-13)
+
+| item | design | rejects today | proof story | LLVM |
+|---|---|---|---|---|
+| gap 53 leftovers | value-form `match` on a borrowed `Option<String>` / `Option<[T]>` place; `Option<Vec<T>>` view (`as_deref`); probe r63b_borrowed_stamp | `type/foreign_move`, `type/foreign_borrow` | as R-6e-31h | as R-6e-31h |
+| r1 leftover | a char literal argument outside the statement form keeps the wrapper with `(('x') as i64)` (kept by design unless a row needs it) | none | unchanged | unchanged |
+| R-6o-8 incompleteness (SD-LANG-11 A2, A3), b18 owned binders | unchanged from 19.23 | as 19.23 | as 19.23 | as 19.23 |
+| old-row condition wording R-6e-29 / R-6e-31 / R-6e-31e (SD-LANG-12 audit A) | the audit text was not found in the SD-LANG-13 inputs; recover it from the SD-LANG-12 audit files and rewrite | none | none | n/a |
+| r10 `encode_utf16()`, r7 `HashMap<[u16], i64>`, f64 / `Vec<f64>` / `Vec<String>` LLVM payload layout, LLVM `take o: Option<P>`, LLVM `vec_drain` | unchanged from 19.21 / new rust_only rows | as 19.21; `codegen/unsupported_type` | as 19.21 | rust_only today |
+| grok gap 20 source change | SHAPE-DIFF-18 work | none | unchanged | n/a |

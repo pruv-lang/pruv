@@ -1953,6 +1953,13 @@ must_reject|tests/must_reject/sdl12_push_u8.pruv	1 case: obl=0 1	default=53a5ce5
 must_reject|tests/must_reject/sdl12_view_array_move.pruv	1 case: obl=0 1	default=c657e3dd2bd0
 must_reject|tests/must_reject/sdl12_view_array_write.pruv	1 case: obl=0 1	default=11e024a8d9e9
 must_reject|tests/must_reject/sdl12_view_vec_mutate.pruv	1 case: obl=0 1	default=8792783970b2
+must_reject|tests/must_reject/sdl13_drain_alias.pruv	1 case: obl=0 1	default=532707adf735
+must_reject|tests/must_reject/sdl13_drain_deque_read.pruv	1 case: obl=0 1	default=58b8b2875822
+must_reject|tests/must_reject/sdl13_drain_value.pruv	1 case: obl=0 1	default=23008f56ddf8
+must_reject|tests/must_reject/sdl13_push_field_u8.pruv	1 case: obl=0 1	default=2e73aca4a1c5
+must_reject|tests/must_reject/sdl13_some_read_no_alloc.pruv	1 case: obl=0 1	default=76383430ce5c
+must_reject|tests/must_reject/sdl13_take_opt_read_arg.pruv	1 case: obl=0 1	default=93895b5b4d86
+must_reject|tests/must_reject/sdl13_take_opt_twice.pruv	1 case: obl=0 1	default=3a01aac7585a
 must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=5 1	default=8794618ea5f4
 must_reject|tests/must_reject/sdl4_loop_labeled_exit.pruv	1 case: obl=0 1	default=6c6728e52c02
 must_reject|tests/must_reject/sdl5_loop_entry.pruv	1 case: obl=5 1	default=9b71f2b240f6
@@ -2700,6 +2707,10 @@ runtime|tests/runtime/sdl12_opt_borrowed_str_arg.pruv	1 case: obl=17 1	default=7
 runtime|tests/runtime/sdl12_opt_borrowed_str_use.pruv	1 case: obl=34 1	default=afddafefa01f
 runtime|tests/runtime/sdl12_push_char.pruv	1 case: obl=57 1	default=32adfd38c0e5
 runtime|tests/runtime/sdl12_push_char_all.pruv	1 case: obl=57 1	default=6ceb55dbfeb2
+runtime|tests/runtime/sdl13_push_char_field.pruv	1 case: obl=124 1	default=aa04acbd25ea
+runtime|tests/runtime/sdl13_take_opt_struct.pruv	1 case: obl=9 1	default=b4d7d9b79cb1
+runtime|tests/runtime/sdl13_turns_shape.pruv	1 case: obl=39 1	default=5c59d0d4ba43
+runtime|tests/runtime/sdl13_vec_drain.pruv	1 case: obl=38 1	default=76f86d8277d9
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	default=1a4fdef67b04
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	default=fba9b2f544eb
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=30 1	default=37f837918c58

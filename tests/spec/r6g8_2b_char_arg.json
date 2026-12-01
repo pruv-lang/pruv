@@ -1,1 +1,1 @@
-{"gen_contains": ["out.push(c);", "pruv_g6_string_prepend_char(out, ((d) as i64))"]}
+{"gen_contains": ["out.push(c);", "out.insert(0, d);", "pruv_g6_string_push_char(out, (('x') as i64))"]}

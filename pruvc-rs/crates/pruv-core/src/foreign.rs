@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 123] = [
+pub const CATALOG_NAMES: [&str; 124] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -165,6 +165,7 @@ pub const CATALOG_NAMES: [&str; 123] = [
     "string_with_capacity",
     "string_reserve",
     "string_prepend_char",
+    "vec_drain",
 ];
 
 /// CATALOG_CONTRACT_ONLY of foreign.py.
@@ -326,6 +327,11 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         "vec_clear" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("v", vec_of(t()), false)], ret: GType::unit(),
             effects: vec![], tparams: tp_t(),
+        },
+        // SD-LANG-13 (qwen gap 32): `vec_drain(inout v, a, b)` removes `[a, b)` in place (statement only)
+        "vec_drain" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("v", vec_of(t()), false), p("a", GType::i64(), false), p("b", GType::i64(), false)],
+            ret: GType::unit(), effects: vec![], tparams: tp_t(),
         },
         "vec_reserve" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("v", vec_of(t()), false), p("n", GType::i64(), false)],
@@ -2778,7 +2784,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 123);
+        assert_eq!(CATALOG_NAMES.len(), 124);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

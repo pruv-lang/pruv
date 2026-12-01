@@ -1,0 +1,5 @@
+struct P { name: String, n: i64 }
+fn wrap(p: P) -> Option<P> {
+  return Some::<P>(p);
+}
+fn main() -> i64 { return 0; }

@@ -1,0 +1,6 @@
+// R-6e-32: the drained place cannot also be read in the range arguments
+fn f(inout v: Vec<i64>) -> i64 {
+  vec_drain::<i64>(inout v, 0, len(v) + 0);
+  vec_drain::<i64>(inout v, 0, 1);
+  return 0;
+}

@@ -1,0 +1,9 @@
+// spec: R-6e-31i accept
+// take o: Option<P> is hand Rust o: Option<P>
+pub struct P { name: String, n: i64 }
+fn eat(take o: Option<P>) -> i64 {
+  match o { Some(p) => { if len(p.name) > 100 { return 0; } return len(p.name); } None => { return 0; } }
+}
+pub fn run() -> i64 ! alloc {
+  return eat(Some::<P>(P { name: string_from("ab"), n: 1 }));
+}

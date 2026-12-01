@@ -1,0 +1,81 @@
+// R-6e-31h (SD-LANG-13, gap 53, pkgs 1820 r1820c): the hand turns shape. Draft.created / completed are Option<String>
+// fields of VecDeque elements; a take Option<String> moves into a popped element, if let moves a take payload into a
+// vec_at_mut element field, and vec_get element fields are read as borrowed views (Rust as_deref).
+struct D { prompt: [u8], used: i64, created: Option<String>, completed: Option<String> }
+struct C { drafts: VecDeque<D>, active: bool }
+
+fn slen(s: Option<String>) -> i64
+  ensures result >= 0 && result <= 1099511627776
+{
+  match s {
+    Some(a) => { return len(a); }
+    None => { return 0; }
+  }
+}
+
+fn put(inout text: [u8], s: Option<String>) -> () ! alloc
+  requires len(text) <= 100000000
+  ensures len(text) <= len(old(text)) + 100
+{
+  match s {
+    Some(a) => { if len(a) <= 100 { arr_append(inout text, a, 0, len(a)); } }
+    None => {}
+  }
+}
+
+fn begin(inout c: C, take created: Option<String>) -> () ! alloc
+  requires len(c.drafts) < 1000
+  ensures len(c.drafts) <= len(old(c).drafts) + 1
+{
+  if len(c.drafts) >= 2 {
+    match vec_pop_front::<D>(inout c.drafts) {
+      Some(d) => {
+        d.created = move created;
+        d.completed = None::<String>;
+        c.drafts = vec_push::<D>(move c.drafts, move d);
+      }
+      None => {}
+    }
+  } else {
+    let p: [u8] = alloc(0, 0);
+    c.drafts = vec_push::<D>(move c.drafts, D { prompt: move p, used: 0, created: move created, completed: None::<String> });
+  }
+  c.active = true;
+}
+
+fn answer(inout c: C, take at: Option<String>) -> () ! alloc
+  ensures len(c.drafts) == len(old(c).drafts)
+{
+  if !c.active || len(c.drafts) == 0 { return; }
+  let k: i64 = len(c.drafts) - 1;
+  match vec_at_mut::<D>(inout c.drafts, k) {
+    Some(d) => {
+      if let Some(s) = at { d.completed = Some::<String>(move s); }
+    }
+    None => {}
+  }
+}
+
+pub fn run(seed: i64) -> i64 ! alloc
+  requires seed >= 0 && seed <= 1000
+{
+  let mut c: C = C { drafts: vec_new::<D>(), active: false };
+  begin(inout c, Some::<String>(string_from("2026-01-01T00:00:00.000Z")));
+  answer(inout c, None::<String>);
+  begin(inout c, None::<String>);
+  answer(inout c, Some::<String>(string_from("2026-01-02T00:00:00.000Z")));
+  begin(inout c, None::<String>);
+  let mut text: [u8] = alloc(0, 0);
+  let mut w: i64 = 0;
+  let mut n: i64 = 0;
+  while w < len(c.drafts)
+    invariant 0 <= w && w <= len(c.drafts) && len(text) <= 1000 * w && n >= 0 && n <= w * 2199023255552
+    decreases len(c.drafts) - w
+  {
+    n = n + slen(vec_get::<D>(c.drafts, w).created) + slen(vec_get::<D>(c.drafts, w).completed);
+    put(inout text, vec_get::<D>(c.drafts, w).completed);
+    w = w + 1;
+  }
+  if n > 1000000 { return 0; }
+  return n * 1000 + len(text) + seed;
+}

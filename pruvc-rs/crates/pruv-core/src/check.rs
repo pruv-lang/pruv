@@ -1148,7 +1148,7 @@ fn set_ty(e: &mut Expr, t: &GType) {
 /// G5: does the full syntax of e (every operand, reachable or not) mention the binding `name`?
 fn collection_catalog(name: &str) -> bool {
     matches!(name, "set_new" | "set_contains" | "vec_new" | "vec_push" | "vec_get" | "map_new" | "map_insert"
-        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_at_mut" | "vec_clear" | "vec_reserve" | "vec_extend_from_slice")
+        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_at_mut" | "vec_clear" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")
 }
 
 pub(crate) fn place_root(e: &Expr) -> Option<&str> {
@@ -1209,7 +1209,7 @@ pub fn walk_assignments(stmts: &[Stmt], visit: &mut impl FnMut(&str, &[String]))
 }
 
 pub fn vec_resize_builtin(name: &str) -> bool {
-    matches!(name, "vec_push" | "vec_pop" | "vec_pop_front" | "vec_clear" | "vec_extend_from_slice")
+    matches!(name, "vec_push" | "vec_pop" | "vec_pop_front" | "vec_clear" | "vec_drain" | "vec_extend_from_slice")
 }
 
 pub fn array_grow_builtin(name: &str) -> bool {
@@ -4037,8 +4037,12 @@ impl Checker {
             if pt == unitt() {
                 return Err(terr(f.line, f.col, "unit_param", format!("parameter {} cannot have type ()", p.name), ""));
             }
+            // SD-LANG-13: `take o: Option<P>` of an R-6e-31g plain collection struct `P` is an owned option
+            let opt_struct = pt.owner.is_none() && pt.name == "option" && pt.args.len() == 1
+                && self.is_extended(&pt.args[0])
+                && (self.owned_aggregate(&pt.args[0]) || self.plain_collection_struct(&pt.args[0]));
             if p.take && !pt.is_array() && !pt.is_collection_owner() && !self.owned_aggregate(&pt)
-                && !self.plain_collection_struct(&pt)
+                && !self.plain_collection_struct(&pt) && !opt_struct
                 && !(host && (crate::llvmgen::host_enum(&self.tt, &p.ty).is_some() || crate::llvmgen::host_tuple(&self.tt, &p.ty).is_some())) {
                 return Err(terr(
                     f.line,
@@ -4152,12 +4156,16 @@ impl Checker {
                 "end every path with `return ...;`",
             ));
         }
+        // SD-LANG-13 (A10): a missing effect is reported after the ownership check, so a program that is wrong
+        // for both reasons names the ownership reason first (`Some(p)` of a read parameter is `type/foreign_move`,
+        // whether or not the copy it implies would allocate)
+        let mut missing_effect: Option<PruvError> = None;
         for e in &self.used_effects {
             if !f.effects.contains(e) {
                 let mut all: BTreeSet<String> = f.effects.iter().cloned().collect();
                 all.extend(self.used_effects.iter().cloned());
                 let joined = all.into_iter().collect::<Vec<_>>().join(", ");
-                return Err(PruvError::new(
+                missing_effect = Some(PruvError::new(
                     "effect",
                     f.line,
                     f.col,
@@ -4165,6 +4173,7 @@ impl Checker {
                     format!("function {} uses effect `{}` but does not declare it", fname, e),
                     format!("add `! {}` after the return type", joined),
                 ));
+                break;
             }
         }
         let aggregates = self.decls.keys().filter(|n| {
@@ -4223,7 +4232,10 @@ impl Checker {
         } else {
             check_ownership(f, &self.takes, &aggregates, &enums, &variants)?;
         }
-        Ok(())
+        match missing_effect {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     // ---- statements ----
@@ -4906,7 +4918,7 @@ impl Checker {
         for (call, conditional) in calls {
             let f = self.funcs.get(&call.name);
             if f.is_some() || array_grow_builtin(&call.name)
-                || matches!(call.name.as_str(), "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_clear" | "vec_reserve" | "vec_extend_from_slice" | "ev_read_into" | "ev_proc_read_into" | "swap" | "replace") {
+                || matches!(call.name.as_str(), "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_clear" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice" | "ev_read_into" | "ev_proc_read_into" | "swap" | "replace") {
                 let marked: Vec<&crate::ast::InoutArg> = call
                     .args
                     .iter()
@@ -8746,7 +8758,7 @@ impl Checker {
     fn inout_args(&mut self, e: &mut Call, f: &FuncInfo, m: &Mapping, scope: &Scope, c: bool) -> Res<()> {
         let n = e.name.clone();
         let user_call = self.funcs.contains_key(&n) || f.src_name == "pruv::mem";
-        let collection_place = !user_call && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_clear" | "vec_reserve" | "vec_extend_from_slice");
+        let collection_place = !user_call && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_clear" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice");
         let mut marked = Vec::new();
         for i in 0..e.args.len().min(f.params.len()) {
             let want = substitute(&f.params[i], m);
@@ -8848,7 +8860,7 @@ impl Checker {
             }
             let actual = if matches!(&*arg.expr, Expr::Var(_)) { v.ty } else { self.expr(&mut arg.expr, scope, c)? };
             self.check_inout_view(arg)?;
-            let deque_arg = i == 0 && !user_call && matches!(n.as_str(), "vec_at_mut" | "vec_clear")
+            let deque_arg = i == 0 && !user_call && matches!(n.as_str(), "vec_at_mut" | "vec_clear" | "vec_drain")
                 && actual.owner.is_none() && actual.name == "vecdeque" && actual.args == want.args;
             // SD-LANG-2 R-6t-4d: a whole fixed `[T; N]` place lent to an inout `[T]` of a user function whose storage
             // the callee never resizes (checked after all bodies against resize_params)
@@ -10283,7 +10295,7 @@ impl Checker {
                     "write the width as a literal, for example string_push_int_pad(move s, x, 2)"));
             }
         }
-        if cat.is_some() && matches!(n.as_str(), "vec_clear" | "vec_reserve" | "vec_extend_from_slice") && !c && self.statement_call != call_site {
+        if cat.is_some() && matches!(n.as_str(), "vec_clear" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice") && !c && self.statement_call != call_site {
             return Err(terr(line, col, "inout_context", format!("{n} must be a whole expression statement"), ""));
         }
         let f: Rc<FuncInfo> = if let Some(cf) = &cat {
@@ -10312,7 +10324,7 @@ impl Checker {
                 col: 0,
                 params: cf.params.iter().map(|p| p.ty.clone()).collect(),
                 pnames: cf.params.iter().map(|p| p.name.to_string()).collect(),
-                inout: cf.params.iter().enumerate().map(|(i, p)| p.inout || i == 0 && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "map_remove" | "map_take" | "vec_clear" | "vec_reserve" | "vec_extend_from_slice")).collect(),
+                inout: cf.params.iter().enumerate().map(|(i, p)| p.inout || i == 0 && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "map_remove" | "map_take" | "vec_clear" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")).collect(),
                 ret: cf.ret.clone(),
                 effects: cf.effects.clone(),
                 tparams: cf.tparams.clone(),
@@ -10458,7 +10470,7 @@ impl Checker {
                 }
             }
         }
-        let deque = cat.is_some() && (want_deque || matches!(n.as_str(), "vec_push" | "vec_get" | "vec_at_mut" | "vec_clear")
+        let deque = cat.is_some() && (want_deque || matches!(n.as_str(), "vec_push" | "vec_get" | "vec_at_mut" | "vec_clear" | "vec_drain")
             && e.args.first().and_then(|arg| expr_ty(arg).as_deref()).is_some_and(|ty| ty.starts_with("vecdeque<")));
         if deque {
             self.check_deque_element(line, col, &targs.as_ref().unwrap()[0])?;
@@ -10530,6 +10542,14 @@ impl Checker {
                         _ => "bind the array to a local, then move it".into(),
                     };
                     return Err(terr(arg.line(), arg.col(), "foreign_move", "missing move in a consuming argument", fix));
+                }
+                // SD-LANG-13: a `take o: Option<P>` argument is a move, a call result or a constructor, as for a
+                // take struct; a plain read would be a hidden clone (Rust `o.clone()`)
+                if *take && pt.owner.is_none() && pt.name == "option" && pt.args.first().is_some_and(|a| self.is_struct(a))
+                    && matches!(arg, Expr::Var(_) | Expr::FieldAccess(_))
+                {
+                    return Err(terr(arg.line(), arg.col(), "foreign_move",
+                        "a take Option<P> argument needs Some(..), None, a call result or move", ""));
                 }
                 if !*take || !self.is_struct(&pt) {
                     continue;

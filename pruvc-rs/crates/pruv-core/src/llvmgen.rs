@@ -10874,6 +10874,12 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             continue;
         }
         if set_type(&f.ret) || f.params.iter().any(|p| set_type(&p.ty)) { return Some(rust_error(f.line, f.col, "HashSet")); }
+        // SD-LANG-13: a consuming `take o: Option<P>` parameter (R-6e-31g) has no LLVM owner slot yet
+        if f.params.iter().any(|p| p.take && p.ty.starts_with("option<")
+            && crate::gtype::GType::try_from_key(&p.ty).is_ok_and(|t| t.name == "option" && t.args.first().is_some_and(|a| a.is_user_type())))
+        {
+            return Some(rust_error(f.line, f.col, "a take Option<P> parameter"));
+        }
         if f.params.iter().any(|p| rust_type(&p.ty)) || rust_type(&f.ret) {
             return Some(rust_error(f.line, f.col, "this collection type"));
         }
@@ -10923,6 +10929,8 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                             rust_only.push((c.line, c.col, "vec_clear"));
                         }
                         "vec_extend_from_slice" => rust_only.push((c.line, c.col, "vec_extend_from_slice")),
+                        // SD-LANG-13: native paths for vec_drain are llvm_pending
+                        "vec_drain" => rust_only.push((c.line, c.col, "vec_drain")),
                         "map_get_mut" => bad.push((c.line, c.col)),
                         "vec_reserve"
                             if !c.inst.as_ref().and_then(|i| i.args.first()).is_some_and(|a| {

@@ -1,0 +1,29 @@
+// R-6e-31i (SD-LANG-13): a `take o: Option<P>` parameter of a plain collection struct is hand Rust `o: Option<P>`
+struct P { name: String, n: i64 }
+
+fn eat(take o: Option<P>) -> i64
+  ensures result >= 0 && result <= 1001000
+{
+  match o {
+    Some(p) => { if p.n < 0 || p.n > 1000 || len(p.name) > 1000 { return 0; } return p.n * 1000 + len(p.name); }
+    None => { return 7; }
+  }
+}
+
+fn keep(take o: Option<P>) -> Option<P> {
+  return move o;
+}
+
+fn rename(take o: Option<P>) -> Option<P> ! alloc {
+  match o {
+    Some(p) => { return Some::<P>(P { name: string_from("renamed"), n: p.n }); }
+    None => { return None::<P>; }
+  }
+}
+
+pub fn run(k: i64) -> i64 ! alloc requires k >= 0 && k <= 100 {
+  let a: Option<P> = Some::<P>(P { name: string_from("abc"), n: k });
+  let b: Option<P> = keep(move a);
+  let c: Option<P> = rename(move b);
+  return eat(move c) * 10 + eat(None::<P>);
+}
