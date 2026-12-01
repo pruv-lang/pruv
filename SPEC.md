@@ -1532,6 +1532,22 @@ fn tree_count(t: Tree) -> i64
   [generic field](tests/must_reject/sdl8_option_f64_generic_field.pruv), [nested option parameter](tests/must_reject/sdl8_option_f64_nested_opt.pruv),
   [use after move](tests/must_reject/sdl8_option_vecstr_reuse.pruv), [nested option](tests/must_reject/sdl8_option_vecf64_nested.pruv),
   [Vec element](tests/must_reject/sdl8_option_f64_elem.pruv), [enum payload](tests/must_reject/sdl8_option_vecstr_enum.pruv).
+- R-6e-31g **`Option<P>` of a plain collection struct (SD-LANG-10, 2026-12-01).** `P` is a non-generic, non-recursive
+  struct whose fields are all owned (`String`, owned arrays, `Vec` of `i64` / `bool` / owned aggregates, nested plain
+  collection structs, or (this row) `Option<P2>` of one); a field that is a view (`str`, `[T]` borrowed) or generic keeps
+  `P` out. `Option<P>` is then an owned payload type in a parameter, a return, a local and a struct field, `Some(p)` moves
+  `p`, `match o { Some(p) => .., None => .. }` binds the owned record, and a record field of type `Option<P>` follows
+  R-6e-31e. Copying the option (`let b = o` after which `o` is read again) or passing it to a read parameter clones /
+  borrows it exactly like `P` (Rust `o.clone()` / `&Option<P>`); a second use after a `take` or a field move is
+  `type/foreign_move`. Rejected positions stay those of R-6e-31: `Result<P, E>` and a user generic argument are
+  `type/type_argument`, a collection element (`Vec<Option<P>>`) is `type/foreign_owned_type`, and `Option<V>` of a struct
+  with a view field is `type/type_argument`. Rust `Option<P>`. Proof story: the payload is the record value with its
+  R-6e-31 buffers; the binder's fields carry their existing length/element facts, so reads need the usual index and range
+  obligations. LLVM: runs (the payload is the existing owned-record layout behind the option tag).
+  Tests: [accept](tests/spec/r6e_31g_option_struct.pruv), [runtime](tests/runtime/r6e_31g_option_struct.pruv),
+  rejected: [use after move](tests/spec/r6e_31g_moved.pruv), [use after move, must_reject](tests/must_reject/sdl10_opt_struct_moved.pruv),
+  [Ok position](tests/must_reject/sdl10_opt_struct_result.pruv), [Vec element](tests/must_reject/sdl10_opt_struct_vec.pruv),
+  [view field](tests/must_reject/g9_ext_in_option.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte

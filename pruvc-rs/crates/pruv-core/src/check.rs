@@ -3399,6 +3399,8 @@ impl Checker {
                         || matches!((t.name.as_str(), t.args.as_slice()), ("vec" | "vecdeque", [e])
                             if *e == i64t() || *e == boolt() || self.owned_aggregate(e))
                         || self.owned_aggregate(&t) || self.plain_collection_struct(&t)
+                        // R-6e-31g: an Option field over a plain collection struct
+                        || matches!((t.name.as_str(), t.args.as_slice()), ("option", [p]) if self.plain_collection_struct(p))
                 }))
     }
 
@@ -3526,6 +3528,10 @@ impl Checker {
         }
         let next = if matches!(inside, Some("coll" | "coll_nested")) { "coll_nested" } else { "arg" };
         for a in &ty.args {
+            // R-6e-31g: an Option payload may be a plain collection struct (owned fields only, no views)
+            if ty.name == "option" && inside.is_none() && self.plain_collection_struct(a) {
+                continue;
+            }
             self.ext_misuse(line, col, a, Some(next))?;
         }
         Ok(())
@@ -4127,6 +4133,13 @@ impl Checker {
             self.owned_aggregate(&ty) || self.recursive_vec_element(&ty) || self.plain_collection_struct(&ty)
                 || host && f.params.iter().any(|p| p.ty == **n) && (crate::llvmgen::host_enum(&self.tt,n).is_some() || crate::llvmgen::host_tuple(&self.tt,n).is_some())
         }).cloned().collect();
+        // R-6e-31g: an Option over an owned aggregate or plain collection struct is an owned local too (an alias
+        // without `move` would copy a non-Copy Rust value)
+        let mut aggregates: HashSet<String> = aggregates;
+        let opts: Vec<String> = aggregates.iter()
+            .filter(|n| { let t = GType::from_key(n); self.owned_aggregate(&t) || self.plain_collection_struct(&t) })
+            .map(|n| mk_option(GType::from_key(n)).to_key()).collect();
+        aggregates.extend(opts);
         // G-DB16-1 / G-R09-4: non-generic user enums and structs, tracked as owned locals so a binder move or a
         // consuming field move can consume them
         let enums: HashSet<String> = self
@@ -8518,7 +8531,10 @@ impl Checker {
         if view.is_none() && !(result && x == unitt()) && !string_value && !u16_value {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)
             self.check_arg(e.line, e.col, &x, None)?;
-            self.ext_misuse(e.line, e.col, &x, Some("arg"))?; // G9 A0
+            if result || !self.plain_collection_struct(&x) {
+                // R-6e-31g: Some(p) of a plain collection struct is an owned payload
+                self.ext_misuse(e.line, e.col, &x, Some("arg"))?; // G9 A0
+            }
         }
         let err = targs.get(1).cloned().unwrap_or_else(i64t);
         if targs.len() == 2 {

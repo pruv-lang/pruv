@@ -932,7 +932,7 @@ must_reject|tests/must_reject/g9_dec_tuple_paren.pruv	1 case: obl=0 1	default=89
 must_reject|tests/must_reject/g9_eq_buffer_struct.pruv	1 case: obl=0 1	default=1742df4edc07
 must_reject|tests/must_reject/g9_ext_generic_arg.pruv	1 case: obl=0 1	default=b41ad917b4f4
 must_reject|tests/must_reject/g9_ext_in_map.pruv	1 case: obl=0 1	default=8eaf0b4c65cb
-must_reject|tests/must_reject/g9_ext_in_option.pruv	1 case: obl=0 1	default=502851d4516e
+must_reject|tests/must_reject/g9_ext_in_option.pruv	1 case: obl=0 1	default=b90083ffb68d
 must_reject|tests/must_reject/g9_ext_in_result.pruv	1 case: obl=0 1	default=0d0d6c68f22d
 must_reject|tests/must_reject/g9_ext_in_vec.pruv	1 case: obl=0 1	default=806b99d3456f
 must_reject|tests/must_reject/g9_generic_array_field.pruv	1 case: obl=0 1	default=e2e138f30876
@@ -1916,6 +1916,9 @@ must_reject|tests/must_reject/s5_v_nested_multiplier.pruv	1 case: obl=16 1	defau
 must_reject|tests/must_reject/s5_v_off_by_one.pruv	1 case: obl=9 1	default=287f0f42e02d
 must_reject|tests/must_reject/s5_v_par_sum.pruv	1 case: obl=2 1	default=2926e00ca2f9
 must_reject|tests/must_reject/s5_v_recursive.pruv	1 case: obl=7 1	default=cd2ce4e57b8c
+must_reject|tests/must_reject/sdl10_opt_struct_moved.pruv	1 case: obl=0 1	default=389975b870a1
+must_reject|tests/must_reject/sdl10_opt_struct_result.pruv	1 case: obl=0 1	default=c11fd414ad3d
+must_reject|tests/must_reject/sdl10_opt_struct_vec.pruv	1 case: obl=0 1	default=fda13d4dbaee
 must_reject|tests/must_reject/sdl10_reveal_block_after.pruv	1 case: obl=6 1	default=34e0b34de214
 must_reject|tests/must_reject/sdl10_reveal_block_let.pruv	1 case: obl=0 1	default=f104c04f6658
 must_reject|tests/must_reject/sdl10_reveal_block_target.pruv	1 case: obl=0 1	default=86259bd09ea3
@@ -2607,6 +2610,7 @@ runtime|tests/runtime/r6e_31a_none.pruv	1 case: obl=2 1	default=beffb97d67fc
 runtime|tests/runtime/r6e_31d_u16.pruv	1 case: obl=12 1	default=6f9260aace9b
 runtime|tests/runtime/r6e_31e_field_match.pruv	1 case: obl=1 1	default=b4bb037720ad
 runtime|tests/runtime/r6e_31f_more_elems.pruv	1 case: obl=33 1	default=65df9a7423a7
+runtime|tests/runtime/r6e_31g_option_struct.pruv	1 case: obl=20 1	default=940eb3ec178f
 runtime|tests/runtime/r6o_7_lemma.pruv	1 case: obl=31 1	default=4eee51aeddc8
 runtime|tests/runtime/r6o_7_lemma_nv.pruv	1 case: obl=2 1	default=99b627f0eda6
 runtime|tests/runtime/r6o_8_reveal_block.pruv	1 case: obl=29 1	default=ba0c43ba65f1

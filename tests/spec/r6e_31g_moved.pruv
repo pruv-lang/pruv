@@ -1,0 +1,7 @@
+// spec: R-6e-31g reject
+// R-6e-31g (SD-LANG-10): Option<Plan> of a plain collection struct is an owned payload;
+struct Item { text: String, status: i64 }
+struct Plan { items: Vec<Item>, more: i64, at: String }
+// it is tracked as an owned local: a use after move is foreign_move
+fn mk() -> Option<Plan> ! alloc { return None; }
+fn f(x: i64) -> i64 ! alloc { let o: Option<Plan> = mk(); let a: Option<Plan> = move o; match o { Some(p) => { return p.more; } None => { return 0; } } }
