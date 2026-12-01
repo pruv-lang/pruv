@@ -1569,8 +1569,9 @@ fn tree_count(t: Tree) -> i64
   any depth (`Option<W>` with `struct W { p: P }` is `type/foreign_owned_type`). This ban is a design limit, not a
   Rust rule (SD-LANG-13 decision): the ownership pass tracks partial moves only through struct fields and locals, not
   through enum payload fields. A payload of a record type that holds an `Option<P>` field (Pruv `enum E { A(h: H) }`,
-  Rust `enum E { A(H) }`) is accepted: the variant binder borrows, so moving its option field out is
-  `type/foreign_borrow` ([accept](tests/spec/r6e_31g_enum_record_payload.pruv),
+  Rust `enum E { A(H) }`) is accepted: a `match` directly on the binder's option field (`match h.o`) is
+  `type/foreign_borrow`, while the whole binder of a consumed owned enum can be moved (`let a: H = move h`, then
+  `match a.o`), and a field move `move h.o` is `type/foreign_move` ([accept](tests/spec/r6e_31g_enum_record_payload.pruv),
   [move out](tests/spec/r6e_31g_enum_record_move.pruv)); and copying a record that holds an owned
   `Option<P>` field needs `! alloc` (`effect/missing_effect`).
   Tests: [runtime](tests/runtime/sdl11_opt_partial_moves.pruv), rejected: [Some(field) then whole](tests/must_reject/sdl11_opt_some_field.pruv),
@@ -1615,7 +1616,8 @@ fn tree_count(t: Tree) -> i64
 - R-6e-31i **`take o: Option<P>` (SD-LANG-13, 2026-12-02).** A `take` parameter may have the type `Option<P>` of an
   R-6e-31g plain collection struct `P`. The callee owns the option: a `match o` moves the payload into the binder, a
   `move o` gives it away, and a use after either is `type/foreign_move` (also a second use in the same loop body; a
-  move in a loop body that the next iteration would repeat is `type/foreign_loop_move` at the loop), as for an owned local. The argument is a `move` of an owned local or `take` parameter, a call result, `Some(..)` or `None`;
+  move in a loop body that the next iteration would repeat is `type/foreign_loop_move` at the loop head, or at an
+  explicit `continue` that reaches the next iteration), as for an owned local. The argument is a `move` of an owned local or `take` parameter, a call result, `Some(..)` or `None`;
   a plain read of an option (a read parameter or a local without `move`) would be a hidden clone and is
   `type/foreign_move` ("a take Option<P> argument needs Some(..), None, a call result or move"). Rust `o: Option<P>`
   (hand shape, passed by value). Proof story: the parameter is the R-6e-31g option value; nothing new is assumed.
