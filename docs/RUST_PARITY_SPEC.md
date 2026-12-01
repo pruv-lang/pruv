@@ -1394,4 +1394,5 @@ and the `contract_domain` fix text name the current rules.
 | `HashMap<[u16], i64>` (r7) | `small_int_unsupported` | owned-array map keys |
 | gap 37 `[[u16]]` | `parse/syntax` | design note: a nested array is a `Vec` of owned `[u16]` rows; needs gap 35's owned-payload drop/move first, then `len(a[i])` facts per row (forall over rows); Rust `Vec<Vec<u16>>`, LLVM a buffer of `{ptr, len}` rows |
 | gap 40 closures | `parse/syntax` | design note: start with non-capturing closures passed to a known higher-order builtin (`sort_by_key`, `map` over a slice) lowered to a named local function, with the callee contract as the closure's `ensures`; capturing closures wait for an ownership rule for captured places |
+| SD-LANG-5 audit B OPTIONAL | open | `Result<i64, i64>` / `Result<T, i64>` `==` in code is `type/eq_type` (legacy integer-result key, R-6e-30c); a value `if` of `Result<(), E>` written directly as a call argument is `type/type_mismatch` (read as the legacy `Result<i64>`; works through `let`) |
 | 19.7 leftovers | open | builtin args in contracts (expected-type rule), SD-LANG-3 audit OPTIONAL items; `f64_to_bits` in a contract |

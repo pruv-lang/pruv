@@ -1407,7 +1407,8 @@ fn tree_count(t: Tree) -> i64
   `Result` again (`env_check(n) == Ok(())`, `o == p` for `Option<i64>`), like Rust's derived `PartialEq`: equal tags,
   then the active payload (a `None` payload is not compared). An untyped constructor on the right takes the left
   type (R-6e-30b). Other payloads keep `type/eq_type` (a struct, `f64`, an array or `str`; a `String` or collection
-  payload is "collections cannot be compared"). Proof story: the code `==` is the contract datatype equality, as in
+  payload is "collections cannot be compared"); `Result<i64, i64>` and `Result<T, i64>` still take the legacy
+  integer-result path and are `type/eq_type` (SD-LANG-6). Proof story: the code `==` is the contract datatype equality, as in
   R-6e-30. Code: Rust `(r == Ok::<(), Reject>(()))`; LLVM compares the tag and, under `Some` / the same tag, the
   payload (the built-in `Option<i64>` pair and the generic layout). Tests: [accept](tests/spec/r6e_30c_option_eq.pruv),
   [Result<(), E>](tests/spec/r6e_30c_result_eq.pruv), [Option of an enum](tests/spec/r6e_30c_option_enum_eq.pruv),
@@ -3777,8 +3778,10 @@ fn pair(n: i64) -> i64
 - R-6r-5 **Value `if` of `Result<(), E>` (SD-LANG-5, 2026-12-01).** `()` counts as a value payload, so a value `if`
   or `match` may choose a `Result<(), E>` (and `Option<E>`, `Result<P, E>`) when `E` and `P` are values (R-6w-2), as in
   hand Rust `let e = if wire { env_check_wire(n) } else { env_check(n) };`. Each arm is proved under its path
-  condition (R-6w-3) and the callee's `ensures` hold for the chosen arm. A bare `unit` result and a `Result` with a
-  `String` payload stay `type/value_branch_type`. Code: Rust `(if c { a } else { b })`, `Ok::<(), E>(())` for a
+  condition (R-6w-3) and the callee's `ensures` hold for the chosen arm. A `Result` with a `String` payload stays
+  `type/value_branch_type`; a bare `unit` value `if` is rejected before that (`type/unit_let` for `let u: () = ..`,
+  `type/return_type` for a returned `()`). A value `if` written directly as a call argument is not R-6r-5 yet (bind it
+  with `let` first; SD-LANG-6). Code: Rust `(if c { a } else { b })`, `Ok::<(), E>(())` for a
   literal arm; LLVM the `{i1, payload}` pair of the chosen arm. Tests: [accept](tests/spec/r6r_5_value_if_result.pruv),
   [runtime both backends](tests/runtime/sdl5_rt_value_if_result.pruv), rejected:
   [wrong ensures](tests/must_reject/sdl5_value_if_result_wrong.pruv),
@@ -4343,7 +4346,8 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   type is an integer, `bool`, `char`, a non-borrowing struct or enum, an `Option`/`Result` of these, a tuple, an array,
   a `String`/`str`, a collection, an extended struct or a type parameter (P9a-8: every type argument is a value,
   R-6p, and each application is proved and compiled with its own type). A fixed array, a view, a borrowing struct,
-  `unit`, a handle and a `Result` with a `String` error are `type/value_branch_type` (R-6r-5: a `Result<(), E>` is a value). For an owned type (arrays,
+  a handle and a `Result` with a `String` error are `type/value_branch_type` (a `unit` value `if` is `type/unit_let` or
+  `type/return_type` earlier) (R-6r-5: a `Result<(), E>` is a value). For an owned type (arrays,
   strings, collections, extended structs and tuples with an owned component) every arm is a new value: a call (not one whose
   result borrows an argument through `from` or `ref`), a literal, a constructor or a bare `move x` (`type/value_branch_owned`; write `move x` or `copy(x)`); a `move x` arm
   stands only where the result is consumed (a `let`, a `return`, an owned argument), and a string literal arm makes a
