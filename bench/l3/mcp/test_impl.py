@@ -1,12 +1,12 @@
 """Only L3-3 builds and fixtures; no repository-wide suites."""
 import sys
 sys.dont_write_bytecode = True
-import importlib.util,json,os,subprocess
+import importlib.util,json,os,shutil,subprocess
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 WORK=HERE/'work'
 os.environ['MCP_FINGERPRINT_SCRIPT']=str(HERE/'fingerprint.cjs')
-os.environ['MCP_NODE']=os.environ.get('MCP_NODE','/opt/homebrew/bin/node')
+os.environ['MCP_NODE']=os.environ.get('MCP_NODE',shutil.which('node') or '/opt/homebrew/bin/node')
 spec=importlib.util.spec_from_file_location('super_common',HERE.parent/'supervisor/common.py')
 c=importlib.util.module_from_spec(spec);spec.loader.exec_module(c)
 g,run=c.configure(WORK)

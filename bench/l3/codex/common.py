@@ -11,7 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-NODE = os.environ.get('CODEX_NODE', os.environ.get('MCP_NODE', '/opt/homebrew/bin/node'))
+NODE = os.environ.get('CODEX_NODE', os.environ.get('MCP_NODE', shutil.which('node') or '/opt/homebrew/bin/node'))
 sys.path.insert(0, str(HERE))
 from q_server import expand  # noqa: E402  (macro expansion shared with the fake server)
 from oracle import classify  # noqa: E402  (the spec policies, shared with q.py)

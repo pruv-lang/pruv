@@ -1,12 +1,12 @@
 """Default Q corpus. Run test_impl.py first to build all verified pairs; no network."""
 import sys
 sys.dont_write_bytecode = True
-import argparse, json, os, random, subprocess
+import argparse, json, os, random, shutil, subprocess
 from pathlib import Path
 from oracle import normalize
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work' / 'q'
-NODE = '/opt/homebrew/bin/node'
+NODE = shutil.which('node') or '/opt/homebrew/bin/node'
 # PF: the py compiler is frozen and test_impl.py builds rs pairs only; `--vs-py` adds the py pairs (test_impl.py --vs-py first).
 PAIRS = ['rs/rust', 'rs/llvm']
 

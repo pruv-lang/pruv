@@ -1,11 +1,11 @@
 """Real-child differential, four pairs; only total wall time is measured."""
 import sys
 sys.dont_write_bytecode=True
-import collections,json,os,subprocess,time
+import collections,json,os,shutil,subprocess,time
 from pathlib import Path
 from oracle import classify
 HERE=Path(__file__).resolve().parent;WORK=HERE/'work'
-os.environ['MCP_NODE']=os.environ.get('MCP_NODE','/opt/homebrew/bin/node')
+os.environ['MCP_NODE']=os.environ.get('MCP_NODE',shutil.which('node') or '/opt/homebrew/bin/node')
 os.environ['MCP_FINGERPRINT_SCRIPT']=str(HERE/'fingerprint.cjs')
 os.environ['TMPDIR']=str(WORK)
 FIXED='normal pages many_pages ping fallback reject exit long hang missing bad_names noise cap cut flags fingerprint numeric_id list_hang list_error late_exit flood stderr_space'.split()

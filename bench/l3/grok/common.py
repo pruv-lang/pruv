@@ -22,7 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-NODE = os.environ.get('GROK_NODE', '/opt/homebrew/bin/node')
+NODE = os.environ.get('GROK_NODE', shutil.which('node') or '/opt/homebrew/bin/node')
 sys.path.insert(0, str(HERE))
 from q_server import Num, expand, load_raw  # noqa: E402  (macro expansion and raw-token numbers shared with the fake)
 
