@@ -9,7 +9,8 @@ fn main(){
  // single round is the bound, so a loaded machine does not fail it. A round also pays a child spawn and kill, which
  // takes about 1 ms on CI runners, so the bound is on the round minus the fastest bare spawn-and-reap of the same child
  // (900 us: the condvar wake costs about 0.35 ms over the spawn, a 1 ms poll at least 1 ms). The writer thread is
- // joined, not left: no loop thread is alive when the close returns.
+ // joined, not left: no loop thread is alive when the close returns. On unix (R-6l-5d) the write runs on the caller
+ // thread and there is no writer to wait for: the same bounds hold with nothing to join.
  let mut spawn=std::time::Duration::from_secs(100);
  for _ in 0..60 {
   let t0=std::time::Instant::now();

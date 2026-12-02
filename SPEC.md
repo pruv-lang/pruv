@@ -3446,7 +3446,8 @@ whatever a descendant holds (R-6l-5).
   ends is still joined without waiting, so its panic stays code 8 (end audit). Values and the verifier contract do
   not change. Tests: [zero-time wait after a write timeout](tests/runtime/g10a_sdl19_write_timeout_wait.pruv) (the
   child exits 5, a grandchild holds only stdin; both backends), [panic of a left writer](tests/runtime/g10a_sdl19_left_writer_panic.pruv)
-  (test hook `writer_left_panic`).
+  (test hook `writer_left_panic`). Since SD-LANG-23 this rule applies only where the writer thread exists (not on
+  unix, R-6l-5d).
 - R-6l-5c **An end of a process slot waits for its stdin writer without a sleep poll (SD-LANG-22, R33 join poll).**
   When a slot that started a stdin writer thread (`ev_proc_write_for`) ends (`ev_proc_wait`, `ev_proc_wait_for` when
   it ends the slot, `ev_remove`, `ev_close`, the drop of the loop), the end tells the writer to stop, reaps the child as
@@ -3464,6 +3465,24 @@ whatever a descendant holds (R-6l-5).
   [writer past the grace](tests/runtime/g10a_sdl22_close_past_grace.pruv) (hook `writer_past_grace`: the writer ends
   300 ms after the stop; the close returns after at least 50 ms and under 250 ms with the writer thread still alive),
   [accept](tests/spec/r6l_5c_write_then_remove.pruv), [reject](tests/spec/r6l_5c_remove_keeps_exit.pruv).
+  Since SD-LANG-23 a slot has a writer thread only off unix (R-6l-5d); on unix the end has no writer to wait for.
+- R-6l-5d **`ev_proc_write_for` writes on the caller thread on unix (SD-LANG-23, R30 / R31).** The hand writes the
+  borrowed request with one `write_all` on its own thread. On unix the runtime does the same with a deadline: the
+  child's stdin is switched to non-blocking for the call (`fcntl` `O_NONBLOCK`, the old flags restored after),
+  `write` takes what the pipe accepts and `poll(POLLOUT)` waits for room until the deadline. The request is not
+  copied (before: `data.to_vec()` into the writer job and a `to_vec` of every 4096-byte piece) and no thread is
+  started; on a deadline or a write error stdin is dropped at once (the half-close of G10-ASYNC-DEADLINE rule 5), so
+  nothing of the request outlives the call and no writer is left (SD-LANG-22 reverted R30 because a timed-out write
+  kept the request alive in the writer). The bytes the pipe took before the deadline reach the child (before: at most
+  the piece being written). `ev_proc_write` / `ev_proc_close_stdin` act on stdin directly. Other targets keep the
+  writer thread of rule 6, with R-6l-5b and R-6l-5c. Values, error codes and the verifier contract do not change;
+  LLVM uses the same Rust runtime through the §6d shim. Code: `pruv_ev_write_direct`, `pruv_ev_sys`,
+  `pruv_ev_write_for`. Tests: [deadline keeps no copy](tests/runtime/g10a_sdl23_write_deadline_memory.pruv) (8 MiB
+  to stdin a grandchild never reads: the heap peak grows by under 1 MiB, nothing stays alive, no thread; the writer
+  build grows by 8 MiB; both backends), the unix branches of [writer panic](tests/runtime/g10a_r26_writer_panic.pruv),
+  [left writer panic](tests/runtime/g10a_sdl19_left_writer_panic.pruv) and
+  [writer past the grace](tests/runtime/g10a_sdl22_close_past_grace.pruv) (no thread, no code 8, no grace),
+  [accept](tests/spec/r6l_5d_write_for_then_wait.pruv), [reject](tests/spec/r6l_5d_close_after_half.pruv).
 - R-6l-6 **Received bytes move as whole read buffers (SD-LANG-19, R28 / R29).** A loop reader thread (process
   stream or socket) reads into a 64 KiB buffer and queues that buffer itself (a read of under 16 KiB is copied into
   a fitting one instead, so a short read does not hold 64 KiB); `ev_read` / `ev_proc_read` / the read-into forms copy
