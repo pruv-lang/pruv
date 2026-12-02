@@ -225,8 +225,8 @@ Not changed:
 | 4.4d-RC | closed in 4.4v: on -3 `transport::take` leaves `st.at` at the piece start | `Rpc::step` leaves the cursor at the piece start | done |
 | 4.4d-PO | closed in 4.4v: `transport::receive` scans `chunk[at..end)` first and polls only when no line is complete; a fresh chunk is scanned in the same call | `Rpc::step` consumes the buffer, waits only when no line is complete | done |
 | 4.4v-DR | closed in 4.4v (review): `drain` calls `transport::scan` (buffered bytes only), so a partial line ends it without a read or a poll | `drain` calls `step(false)` | done |
-| 4.4v-PB | `pump` counts every `step` (partial chunks too) against 1000000 | `step(true)` waits inside one call | open; differs only past a million steps |
-| 4.4v-TR | a ready chunk and the overall timer: `receive` sees the timer first | `recv_timeout` can take a queued chunk | open; only the race at the deadline |
+| 4.4v-PB | `pump` counts every `step` (partial chunks too) against 1000000 | `step(true)` waits inside one call | open, language gap SD34-PB (SHAPE-DIFF-34: a loop needs `decreases`, no measure from the overall timer); differs only past a million steps |
+| 4.4v-TR | a ready chunk and the overall timer: `receive` sees the timer first | `recv_timeout` can take a queued chunk | open, transport row SD34-TR (SHAPE-DIFF-34, after SD-LANG-25: a complete line in a chunk is taken past the deadline as in the hand; left: after a partial chunk with the timer expired `transport::fill` gives timeout, hand `recv_timeout(0)` takes a queued chunk; nothing on the grok side) |
 | 4.4d-T0 | closed in 4.4zd: `line::entry` ensures a `Some` tool count is `>= 0`; `feed` calls `turns::tool(n)` for any `Some(n)` | `self.tool(n)` for any `Some(n)` | done |
 
 Codex structure comparison (one, gpt-6.2-astra high, Codex 2 account; the default account was at its limit). Applied:

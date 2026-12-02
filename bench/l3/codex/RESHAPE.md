@@ -598,3 +598,12 @@ consumers' tests). `fixtures/pending_sd28.json` keeps the case.
   its length guard. Next try: reveal `doc_members` in `item_fields` and use `doc_nested` only at `add_prompt`.
 - R27-4 (b): stays (not started, 2-hour cap).
 - test_impl 160/160 with the json parse entry change (pkgs/parse `validated` flag; codex keeps `parse::parse`).
+
+## SHAPE-DIFF-34
+
+- R6 (c): stays. The SD-33 next try (reveal `doc_members` in `item_fields`, `json::doc_nested` ensured by
+  `lines::parse_range` and used only at `add_prompt`) gives `@pkg/lines/lines.pruv:65:7 verify/verify_unknown`
+  "solver gave up proving postcondition (line 34) in @lines::parse_range (canceled)" and `item.pruv:266:15
+  verify/verify_unknown` "solver gave up proving assertion in crate::item::read_turn (canceled)". Missing fact:
+  `owned_text`'s joined length bounded by the item's byte span plus separators (today only the 120000000 bound).
+  `add_prompt` keeps its length guard. Not applied.
