@@ -1950,4 +1950,6 @@ json review rows from SHAPE-DIFF-29 (harness roots `json/a2_root.pruv`, `json/a4
 
 json rss cell `a4_root.pruv/query_chain1/L` (+16400 bytes in SHAPE-DIFF-29): not a code difference. 20 `/usr/bin/time -l`
 runs per lane give 45039616 bytes for both lanes (peak footprint 44450152 both); one hand run gave +49152. The measure
-took one RSS run per lane; `json/run_r03_measure.py` now takes 7 interleaved runs per lane and gates on the median.
+took one RSS run per lane; `json/run_r03_measure.py` now takes 31 interleaved runs per lane and gates on the median
+(7 runs still let the medians land one 16 KiB page apart: hand 4 of 7 at 45023232, pruv 7 of 7 at 45039616; 31 runs give
+45039616 in both lanes over the same pages). perf_gate after the Q rows: PASS 36/36, time 0.80-0.84x, rss and allocs 1.000x.
