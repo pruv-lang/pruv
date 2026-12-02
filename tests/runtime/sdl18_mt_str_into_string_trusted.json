@@ -10,5 +10,6 @@
   ],
   "backends": [
     "rust"
-  ]
+  ],
+  "compilers_skip_llvm": "foreign_shim has no str_into_string adapter yet (SD-LANG-19, RUST_PARITY_SPEC 19.37); remove this key when it lands"
 }

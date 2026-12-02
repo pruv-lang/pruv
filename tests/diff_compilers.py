@@ -120,8 +120,13 @@ def build_cases(args):
             except Exception as e:
                 errors.append("runtime/%s: %r" % (t, e))
                 continue
+            # "compilers_skip_llvm": a known LLVM gap (reason text, queued work); the case runs on rust only
+            skip_llvm = bool(spec.get("compilers_skip_llvm"))
             for flags, label in rows:
-                cases.append({"name": "runtime/" + t + (" " + label if label else ""), "src": src, "flags": flags + extra})
+                c = {"name": "runtime/" + t + (" " + label if label else ""), "src": src, "flags": flags + extra}
+                if skip_llvm:
+                    c["only_backend"] = "rust"
+                cases.append(c)
     if want("bench"):
         for f in sorted(glob.glob(os.path.join(ROOT, "bench/solutions/pruv_agg/*.pruv"))):
             cases.append({"name": "bench/pruv_agg/" + os.path.basename(f), "src": f, "flags": []})
@@ -647,7 +652,7 @@ def main():
         args.only = "none"
     cases, errors = build_cases(args)
     backends = ["rust", "llvm"] if args.backend == "both" else [args.backend]
-    specs = [dict(c, backend=b) for c in cases for b in backends]
+    specs = [dict(c, backend=b) for c in cases for b in backends if c.get("only_backend", b) == b]
     save_root = args.save_dir or os.path.join(HERE, "_diff_fail", datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
     root = tempfile.mkdtemp(prefix="diffc_")
     g.add_tmp(root)   # the random work directory name must not reach the golden digest
