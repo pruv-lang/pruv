@@ -1,0 +1,15 @@
+// spec: R-6l-5e accept
+// SD-LANG-24: on unix ev_proc_read_into reads the pipe on the caller thread into dst; its contract does not change:
+// the loop stays ok, the slot stays a process slot, dst keeps its length and 0 <= n <= len(dst)
+fn check(take l: Loop, a: i64, inout dst: [u8], inout n: i64) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l)
+  requires 0 <= a && a < ev_cap(l)
+  requires ev_kind(l, a) == 3
+  requires len(dst) == 4096
+  ensures ev_ok(result) && ev_kind(result, a) == 3
+  ensures len(dst) == 4096 && 0 <= n && n <= 4096
+{
+  let mut q: Loop = ev_wait(move l, 100);
+  q = ev_proc_read_into(move q, a, 1, inout dst, inout n);
+  return move q;
+}

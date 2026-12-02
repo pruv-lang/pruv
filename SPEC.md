@@ -3487,15 +3487,56 @@ whatever a descendant holds (R-6l-5).
   [left writer panic](tests/runtime/g10a_sdl19_left_writer_panic.pruv) and
   [writer past the grace](tests/runtime/g10a_sdl22_close_past_grace.pruv) (no thread, no code 8, no grace),
   [accept](tests/spec/r6l_5d_write_for_then_wait.pruv), [reject](tests/spec/r6l_5d_close_after_half.pruv).
+- R-6l-5e **A loop process slot is read on the caller thread on unix (SD-LANG-24, R28 / R29).** The hand reads the
+  child's stdout into its own buffer and wakes once per batch. On unix the runtime does the same: `ev_add_process`
+  switches the child's output pipes to non-blocking (`fcntl` `O_NONBLOCK`) and starts no reader thread; `ev_wait`
+  waits in `poll(POLLIN)` on them until its deadline or the next timer; `ev_proc_read_into` with nothing queued reads
+  the pipe straight into `dst` (one `read`, no queue, no chunk allocation; before: a reader thread read a 64 KiB chunk,
+  queued it under the mutex, woke the caller through the condvar, and the call copied it out again), and
+  `ev_proc_read` reads at most 64 KiB into the shared buffer when nothing is queued (queued bytes are copied out as
+  before, up to `max`). A read with nothing ready gives 0 bytes, as an empty queue did. The queue still takes bytes in four cases, each up to the 1 MiB cap per stream (`PRUV_EV_READ_CAP`):
+  a hang-up is read once to tell data from end of file; a stream `ev_wait` reported ready twice with no read of it in between (a caller may
+  poll once more before it reads; or one with bytes queued ahead) is read into the queue, so a stream left unread holds
+  its child only at the cap, as the reader thread did; and bytes read while `ev_proc_wait_for` or a stdin write
+  (`ev_proc_write`, `ev_proc_write_for`, R-6l-5d) waits. A read under 16 KiB is queued at its size (as
+  `pruv_ev_chunk` did for the reader thread). A queue at the cap is still polled and reads one more byte (so a queue holds at
+  most the cap plus one byte), so an end of file right at the cap is seen (the reader thread reported it with a full
+  queue too). The end-of-slot drain (R-6l-5) stops at its 50 ms
+  bound also while a descendant keeps writing. Queued bytes are always read before the pipe, so order,
+  end of file (published only after queued bytes are drained), error code 7 and event kinds do not change. Reader
+  threads stay where they are needed: off unix, on a target with no claimed `O_NONBLOCK` constant (below), for a
+  stream with a test hook (`read1` / `read2` / `proc_io`), for a process read outside a loop (`proc_read`,
+  `proc_read_all`, `proc_write` start them on first use), and in a loop that also has a socket, a listener or a
+  thread-fed process (the next `ev_wait` starts the threads of its direct slots, so one condvar wait serves all
+  slots). The rest of a direct pipe when the slot ends is read and dropped on the caller thread until the reap
+  deadline, then (still held by a descendant) by a discard thread, as R-6l-5 drained it. The verifier contract does
+  not change; LLVM uses the same Rust runtime through the §6d shim. Code: `pruv_ev_pipe_read`, `pruv_ev_pipe_fill`,
+  `pruv_ev_probe`, `pruv_ev_read_queue`, `pruv_ev_wait`, `pruv_ev_direct_mixed`, `pruv_proc_start`,
+  `pruv_proc_drain`. Tests: [values and order](tests/runtime/g10a_sdl24_direct_read.pruv) (end of file, a deadline
+  with nothing more, a line written in two pieces 300 ms apart and a last line without a newline, the cap: 512 KiB
+  per stream with stderr left unread arrives whole; 1.5 MiB holds stdout until stderr is read; exactly 1 MiB on both streams then exit frees the slot through
+  `ev_proc_wait_for`; both backends), [drain bound](tests/runtime/g10a_sdl24_drain_busy.pruv) (hook `drain_busy`: every drain read returns
+  bytes while a grandchild holds the outputs 3 s; `ev_close` ends within 1.5 s, the old drain took 3 s),
+  [deadline keeps no copy](tests/runtime/g10a_sdl24_read_deadline_memory.pruv) (2 x 4 MiB read until a wait hits
+  its deadline: the heap peak grows by under 112 KiB with a 64 KiB caller buffer, no thread; the reader-thread build
+  grows by 350-400 KiB), [accept](tests/spec/r6l_5e_read_until_end.pruv),
+  [reject](tests/spec/r6l_5e_read_after_close.pruv).
+  **Unix `O_NONBLOCK` per target (SD-LANG-24, SD-LANG-23 audit B).** The runtime's `fcntl` flag is a
+  per-target constant, not the Linux value everywhere: Linux and Android `0o4000` (MIPS `0o200`, SPARC `0x4000`),
+  the Apple and BSD targets `4`, Solaris and illumos `0x80`. On any other unix target the constant is 0, which means
+  not claimed: `ev_proc_write_for` keeps the writer thread (R-6l-5b) and the output pipes keep their reader threads,
+  so no wrong flag is ever set. Code: `pruv_ev_sys::O_NONBLOCK`. Tests: the R-6l-5d / R-6l-5e tests on the host
+  target, `cargo test --release` (`async_prelude_nonblock_targets`).
 - R-6l-6 **Received bytes move as whole read buffers (SD-LANG-19, R28 / R29).** A loop reader thread (process
   stream or socket) reads into a 64 KiB buffer and queues that buffer itself (a read of under 16 KiB is copied into
   a fitting one instead, so a short read does not hold 64 KiB); `ev_read` / `ev_proc_read` / the read-into forms copy
   from the queued chunks into the caller's buffer, and a collector `recv` takes a whole chunk. So a byte of a full
   read is copied once after the read, as the hand `BufReader` + `extend_from_slice` does; a byte of a short read
   (under 16 KiB) is copied twice. The 1 MiB in-flight cap (`PRUV_EV_READ_CAP`) counts bytes per output stream of a
-  process slot, as before (at most 16 full chunks of one stream); a queue a collector gathered before the slot is
+  process slot, as before (at most 16 full chunks of one stream, plus one byte on a direct pipe, R-6l-5e); a queue a collector gathered before the slot is
   attached is handed over whole and may already hold more. Values, event order and the verifier contract
   do not change; the runtime g10a / g10n / g10p groups and the proc consumers' piece tests are the tests.
+  Since SD-LANG-24 a unix loop process slot has no reader thread (R-6l-5e); sockets and the other cases keep this path.
 
 ```
 pub fn version(program: str, cwd: str) -> Result<i64> ! proc, alloc
@@ -3607,8 +3648,8 @@ consume it with `ev_close` or transfer it to another owner. Observers read snaps
 later updates and close. Reads publish EOF only after queued bytes are drained; size zero alone means nothing yet.
 The `*_read_into` operations copy up to `len(dst)` queued bytes into `dst[0..n)`, leaving the rest of
 `dst`, its length, and the shared public buffer unchanged on a valid call. They set `n` to the number
-copied and guarantee `0 <= n <= len(dst)`. An empty queue, an empty destination, or a failed slot
-produces zero bytes. On a drained stream they publish EOF or a pending read error as the corresponding
+copied and guarantee `0 <= n <= len(dst)`. An empty queue (on unix a direct process pipe with nothing ready,
+R-6l-5e), an empty destination, or a failed slot produces zero bytes. On a drained stream they publish EOF or a pending read error as the corresponding
 `ev_read` or `ev_proc_read` does. Check `ev_eof` for EOF, which for a process requires both streams
 to have been observed drained at end of stream. A return count of zero alone does not indicate EOF.
 Wait scans round-robin, reports one event, and frees fired timers. End and error events are reported once.
