@@ -3447,6 +3447,19 @@ whatever a descendant holds (R-6l-5).
   not change. Tests: [zero-time wait after a write timeout](tests/runtime/g10a_sdl19_write_timeout_wait.pruv) (the
   child exits 5, a grandchild holds only stdin; both backends), [panic of a left writer](tests/runtime/g10a_sdl19_left_writer_panic.pruv)
   (test hook `writer_left_panic`).
+- R-6l-5c **An end of a process slot waits for its stdin writer without a sleep poll (SD-LANG-22, R33 join poll).**
+  When a slot that started a stdin writer thread (`ev_proc_write_for`) ends (`ev_proc_wait`, `ev_proc_wait_for` when
+  it ends the slot, `ev_remove`, `ev_close`, the drop of the loop), the end tells the writer to stop, reaps the child as
+  in R-6l-5 and then waits on the writer job's condvar until the writer marks itself done (its last step, also on a
+  panic), at most the 50 ms grace (0 ms for a writer left by R-6l-5b), and joins it. The writer releases the child's
+  stdin before it marks done. The hand drops the child's stdin and joins / waits without a sleep loop; the former
+  form polled `is_finished` with `thread::sleep(1 ms)` and paid a 1 ms quantum on every close whose writer had not
+  ended yet (34% of the codex runner samples in SHAPE-DIFF-27). Order, error codes (a writer panic is still code 8)
+  and the verifier contract do not change. Code: `PruvEvJob.done`, `PruvEvWriterDone` (drop guard in
+  `pruv_ev_writer`), `pruv_ev_end`; LLVM uses the same Rust runtime through the §6d shim. Tests:
+  [close after a finished write](tests/runtime/g10a_sdl22_close_after_write.pruv) (test hook `slow_writer_end`: the
+  writer ends 300 us after the stop; the fastest close stays under 1 ms, a sleep poll fails it; both backends),
+  [accept](tests/spec/r6l_5c_write_then_remove.pruv), [reject](tests/spec/r6l_5c_remove_keeps_exit.pruv).
 - R-6l-6 **Received bytes move as whole read buffers (SD-LANG-19, R28 / R29).** A loop reader thread (process
   stream or socket) reads into a 64 KiB buffer and queues that buffer itself (a read of under 16 KiB is copied into
   a fitting one instead, so a short read does not hold 64 KiB); `ev_read` / `ev_proc_read` / the read-into forms copy

@@ -1,0 +1,14 @@
+// spec: R-6l-5c reject
+// SD-LANG-22: waiting for the writer with a condvar does not make ev_remove a waiting end: it kills the child and
+// publishes no exit status, so a claim that ev_exit changed to the child's status is not provable
+fn check(take l: Loop, a: i64, data: [u8]) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l)
+  requires 0 <= a && a < ev_cap(l)
+  requires ev_kind(l, a) == 3 && ev_write_open(l, a)
+  requires 1 <= len(data) && len(data) <= 1048576
+  requires ev_exit(l) == 7
+  ensures ev_ok(result) ==> ev_exit(result) == 0
+{
+  let q: Loop = ev_proc_write_for(move l, a, data, 5000);
+  return ev_remove(move q, a);
+}

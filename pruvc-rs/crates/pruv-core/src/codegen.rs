@@ -8892,7 +8892,11 @@ struct PruvEvShared { state: ::std::sync::Mutex<Vec<PruvEvQueue>>, cv: ::std::sy
 enum PruvEvResource { Free, Socket(::std::net::TcpStream, Option<::std::thread::JoinHandle<()>>), Listener(::std::net::SocketAddr, Option<::std::thread::JoinHandle<()>>, ::std::net::TcpListener), Process(pruv_Process), Timer(::std::time::Instant) }
 #[allow(non_camel_case_types)]
 struct pruv_Loop { shared: ::std::sync::Arc<PruvEvShared>, slots: Vec<PruvEvResource>, public: Vec<PruvEvPublic>, error: i64, first_err: i64, last: i64, event_slot: i64, event_kind: i64, cursor: usize, buf: Vec<u8>, exit: i64, writers: Vec<Option<PruvEvWriter>> }
-struct PruvEvJob { data: Vec<u8>, off: usize, busy: bool, err: bool, stop: bool }
+struct PruvEvJob { data: Vec<u8>, off: usize, busy: bool, err: bool, stop: bool, done: bool }
+// R33: the writer marks `done` and wakes the job condvar as its last step (also when it panics), so a close waits on
+// the condvar and then joins, with no sleep poll
+struct PruvEvWriterDone<'a>(&'a (::std::sync::Mutex<PruvEvJob>, ::std::sync::Condvar));
+impl Drop for PruvEvWriterDone<'_> { fn drop(&mut self) { let (m,cv)=self.0; m.lock().unwrap_or_else(|e| e.into_inner()).done=true; cv.notify_all(); } }
 type PruvEvJobRef = ::std::sync::Arc<(::std::sync::Mutex<PruvEvJob>, ::std::sync::Condvar)>;
 struct PruvEvWriter { job: PruvEvJobRef, h: Option<::std::thread::JoinHandle<()>>, left: bool }
 pub static PRUV_ASYNC_THREADS: ::std::sync::atomic::AtomicUsize = ::std::sync::atomic::AtomicUsize::new(0);
@@ -8935,8 +8939,10 @@ fn pruv_ev_reader(mut s: ::std::net::TcpStream, sh: ::std::sync::Arc<PruvEvShare
     if result.is_err() { sh.state.lock().unwrap()[i].err=3; sh.cv.notify_all(); }
 }
 // G10-ASYNC-DEADLINE: the stdin writer of a process slot; it writes 4096-byte pieces and checks stop between them
-fn pruv_ev_writer(mut s: ::std::process::ChildStdin, job: PruvEvJobRef) {
+fn pruv_ev_writer(s: ::std::process::ChildStdin, job: PruvEvJobRef) {
     let (m,cv)=&*job;
+    // declared before the stdin handle so the handle is released first and `done` is the very last step
+    let _done=PruvEvWriterDone(&*job); let mut s=s;
     let result=::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
         //@hook write_for { let mut j=m.lock().unwrap(); j.err=true; j.busy=false; cv.notify_all(); return; }
         //@hook writer_panic panic!("pruv test hook: writer_panic");
@@ -8944,6 +8950,7 @@ fn pruv_ev_writer(mut s: ::std::process::ChildStdin, job: PruvEvJobRef) {
         loop {
             let mut j=m.lock().unwrap_or_else(|e| e.into_inner());
             while !j.busy && !j.stop { j=cv.wait(j).unwrap_or_else(|e| e.into_inner()); }
+            //@hook slow_writer_end if j.stop { j.data=Vec::new(); drop(j); ::std::thread::sleep(::std::time::Duration::from_micros(300)); return; }
             if j.stop { j.data=Vec::new(); return; }
             let a=j.off; let b=(a+4096).min(j.data.len()); let piece=j.data[a..b].to_vec(); drop(j);
             let r=::std::io::Write::write_all(&mut s,&piece);
@@ -8957,7 +8964,7 @@ fn pruv_ev_writer_start(l: &mut pruv_Loop, i: usize) -> bool {
     if l.writers[i].is_some() { return true; }
     let s=match &mut l.slots[i] { PruvEvResource::Process(p)=>p.stdin.take(), _=>None };
     let s=match s { Some(s)=>s, None=>return false };
-    let job: PruvEvJobRef=::std::sync::Arc::new((::std::sync::Mutex::new(PruvEvJob { data: Vec::new(), off: 0, busy: false, err: false, stop: false }), ::std::sync::Condvar::new()));
+    let job: PruvEvJobRef=::std::sync::Arc::new((::std::sync::Mutex::new(PruvEvJob { data: Vec::new(), off: 0, busy: false, err: false, stop: false, done: false }), ::std::sync::Condvar::new()));
     let j2=job.clone();
     match pruv_ev_spawn(move || pruv_ev_writer(s,j2)) { Some(h)=>{ l.writers[i]=Some(PruvEvWriter { job, h: Some(h), left: false }); true }, None=>false }
 }
@@ -9127,8 +9134,9 @@ fn pruv_ev_end(l: &mut pruv_Loop, i: usize, wait: bool) {
         PruvEvResource::Process(p)=>{pruv_ev_writer_stop(l,i);let w=l.writers[i].take();let kill=!wait || l.public[i].failed;let r=pruv_proc_finish(p,kill);match r {Ok(n)=>if wait{l.exit=n;},Err(_)=>{code=8;if wait{l.exit=0;}}}
             // R33: a writer still blocked on a pipe a descendant holds past the grace is left to end on its own
             if let Some(mut w)=w {if let Some(h)=w.h.take() {let until=::std::time::Instant::now()+::std::time::Duration::from_millis(if w.left {0} else {PRUV_PROC_GRACE_MS});
-                while !h.is_finished() && ::std::time::Instant::now()<until {::std::thread::sleep(::std::time::Duration::from_millis(1));}
-                if h.is_finished() && h.join().is_err(){code=8;}}}
+                let (m,cv)=&*w.job; let mut j=m.lock().unwrap_or_else(|e| e.into_inner());
+                while !j.done { let now=::std::time::Instant::now(); if now>=until {break;} j=cv.wait_timeout(j,until-now).unwrap_or_else(|e| e.into_inner()).0; }
+                let done=j.done; drop(j); if done && h.join().is_err(){code=8;}}}
             //@hook reap code=8;
         },_=>{}
     }
