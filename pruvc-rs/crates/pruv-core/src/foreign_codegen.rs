@@ -414,6 +414,27 @@ impl ForeignGen {
         let g = |i: usize| low.get(i).ok_or_else(idx_err);
         let vector = if deque { "vecdeque" } else { "vec" };
         match op {
+            // SD-LANG-17 (R-6e-32b, gap 57): preserve length and front-to-back order across the move.
+            "vec_from_deque" => {
+                let elem = g(0)?;
+                let d = rty_g(&GType::new("vecdeque", vec![elem.clone()]), false);
+                let v = rty_g(&GType::new("vec", vec![elem.clone()]), false);
+                let mut body = Vec::new();
+                if self.ens {
+                    body.push("let pruv_len = d.len();".to_string());
+                    if !owned_payload {
+                        body.extend(self.snap(&d, "d"));
+                    }
+                }
+                body.push("let pruv_r = ::std::vec::Vec::from(d);".to_string());
+                body.extend(self.ens_line("pruv_r.len() == pruv_len", "len(result) == len(d)"));
+                if self.ens && !owned_payload {
+                    body.push("pruv_g6_charge(&mut pruv_budget, pruv_len);".to_string());
+                    body.extend(self.ens_line("pruv_r.iter().eq(pruv_snap.iter())", "result elements equal d in order"));
+                }
+                body.push("pruv_r".to_string());
+                Ok(self.fn_text(name, &format!("d: {d}"), Some(&v), &body))
+            }
             "vec_new" => {
                 let v = rty_g(&GType::new(vector, vec![g(0)?.clone()]), false);
                 let init = if deque { format!("<{v}>::new()") } else {

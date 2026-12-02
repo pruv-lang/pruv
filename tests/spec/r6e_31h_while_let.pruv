@@ -1,0 +1,13 @@
+// spec: R-6e-31h accept
+// SD-LANG-17 (19.31 direct test): a while let on an Option<String> field of a read parameter record views the payload
+struct Turn { plan: Option<String>, n: i64 }
+fn f(t: Turn) -> i64 {
+  let mut k: i64 = 3;
+  let mut s: i64 = 0;
+  while let Some(p) = t.plan invariant 0 <= k && k <= 3 && 0 <= s && s <= (3 - k) * 1000 decreases k {
+    if k == 0 { break; }
+    if len(p) <= 1000 { s = s + len(p); }
+    k = k - 1;
+  }
+  return s;
+}

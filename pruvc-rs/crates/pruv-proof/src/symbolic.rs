@@ -6031,6 +6031,11 @@ impl<'a> FnVerifier<'a> {
                 self.store_collection_place(&place.expr, st, Val::Arr(rest), g)?;
                 Ok(Val::Dt(result, rty.clone().unwrap_or(Ty::Opt)))
             }
+            "vec_from_deque" => {
+                // SD-LANG-17 (R-6e-32b, gap 57): the deque's array is already indexed from the front.
+                let v = argv(0)?.try_arr()?;
+                Ok(Val::Arr(v.like(v.a.clone(), v.n.clone(), n)))
+            }
             "vec_clear" => {
                 let v = argv(0)?.try_arr()?;
                 let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()); };

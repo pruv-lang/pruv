@@ -1,0 +1,22 @@
+// spec: R-6e-32b accept
+// SD-LANG-17 (R-6e-32b, gap 57): the result has the deque's length and logical element order.
+struct D { prompt: [u8], n: i64 }
+struct F { turns: Vec<D> }
+
+fn fin(take q: VecDeque<D>) -> F ! alloc {
+  let t: Vec<D> = vec_from_deque::<D>(move q);
+  return F { turns: move t };
+}
+
+fn convert(take q: VecDeque<D>) -> Vec<D> ! alloc
+  ensures len(result) == len(q)
+  ensures forall i in 0..len(result): result[i].n == q[i].n
+{
+  return vec_from_deque::<D>(move q);
+}
+
+fn main() -> i64 ! alloc {
+  let q: VecDeque<D> = vec_new::<D>();
+  let f: F = fin(move q);
+  return len(f.turns);
+}

@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 126] = [
+pub const CATALOG_NAMES: [&str; 127] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -60,6 +60,7 @@ pub const CATALOG_NAMES: [&str; 126] = [
     "string_eq",
     "vec_at_mut",
     "vec_pop_front",
+    "vec_from_deque",
     "map_insert",
     "string_new",
     "string_from",
@@ -350,6 +351,11 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         "vec_pop_front" => CatFn { requires: vec![], ensures: vec![],
             params: vec![inout("v", GType::new("vecdeque", vec![t()]))],
             ret: mk_option(t()), effects: vec![], tparams: tp_t(),
+        },
+        // SD-LANG-17 (R-6e-32b, gap 57): consume the deque and keep its logical order.
+        "vec_from_deque" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("d", GType::new("vecdeque", vec![t()]), true)],
+            ret: vec_of(t()), effects: alloc(), tparams: tp_t(),
         },
         "vec_at_mut" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("v", vec_of(t()), false), p("i", GType::i64(), false)],
@@ -2825,7 +2831,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 126);
+        assert_eq!(CATALOG_NAMES.len(), 127);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

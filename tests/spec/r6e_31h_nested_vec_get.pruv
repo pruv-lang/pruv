@@ -1,0 +1,9 @@
+// spec: R-6e-31h reject
+// SD-LANG-17 (19.31 direct test): the nested vec_get(vec_get(..).f, j).g path is excluded; its outer element type cannot hold a Vec of records
+struct Turn { plan: Option<String>, n: i64 }
+struct W { ts: Vec<Turn> }
+fn f(ws: Vec<W>) -> i64
+  requires len(ws) > 0 && len(vec_get::<W>(ws, 0).ts) > 0
+{
+  match vec_get::<Turn>(vec_get::<W>(ws, 0).ts, 0).plan { Some(s) => { return len(s); } None => { return 0; } }
+}

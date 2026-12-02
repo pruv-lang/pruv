@@ -3001,7 +3001,8 @@ impl<'a> FnGen<'a> {
         let src = self.spill(v)?;
         let ty = need_ty(&v.ty)?.to_string();
         let dst = self.new_out(&ty);
-        if owns_positive(&ty) {
+        // SD-LANG-17 end audit: an `Option<P>` (P an extended record) clones its active payload the same way
+        if owns_positive(&ty) || self.ext_option(&ty) {
             let original = self.load(&V::agg(src, &ty))?;
             self.ins(format!("store {} {}, ptr {dst}", lty(&ty), original.a))?;
             let active = self.tag_of(&original, false)?;
@@ -3814,6 +3815,7 @@ impl<'a> FnGen<'a> {
         for (arm, lbl) in [(pos, &pl), (neg, &nl)] {
             self.place(lbl);
             let mut bind: Vec<(String, Bind)> = Vec::new();
+            let mut owner = None;
             if let Some(b0) = arm.binders.first() {
                 if arm.ctor == "Some" || arm.ctor == "Ok" {
                     if let Some(slot) = self.gmatch_owner(st_, &x)? {
@@ -3822,6 +3824,18 @@ impl<'a> FnGen<'a> {
                         // the payload (the local's drop then frees nothing twice)
                         let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
                         bind.push((b0.clone(), Bind::Slot(V::agg(gp, &x))));
+                    } else if let Some(slot) = self.gmatch_reassigned(st_, &ty, &arm.body)? {
+                        // SD-LANG-17 end audit (B): the arm reassigns the owned `Option<P>` scrutinee, whose
+                        // assignment drops the old payload; as in Rust the payload moves into the binder first (the
+                        // scrutinee keeps its tag with an empty payload) and the binder is dropped with its arm
+                        let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
+                        let payload = self.op(format!("load {}, ptr {gp}", lty(&x)))?;
+                        self.ins(format!("store {} zeroinitializer, ptr {gp}", lty(&x)))?;
+                        let dst = self.new_out(&x);
+                        self.ins(format!("store {} {payload}, ptr {dst}", lty(&x)))?;
+                        let own = V::agg(dst, &x);
+                        bind.push((b0.clone(), Bind::Slot(own.clone())));
+                        owner = Some(own);
                     } else {
                     let v = self.get(sv, &ty, 1, &x, false)?;
                     // L-gaps 20: an `Option<[T; N]>` payload is unpacked into fresh storage the binder owns
@@ -3832,7 +3846,7 @@ impl<'a> FnGen<'a> {
                     bind.push((b0.clone(), Bind::Ssa(v)));
                 }
             }
-            if self.run_block(&arm.body, bind)? {
+            if self.run_block_with_owner(&arm.body, bind, false, owner)? {
                 self.br(&end)?;
                 reach = true;
             }
@@ -3843,6 +3857,19 @@ impl<'a> FnGen<'a> {
             self.dead = true;
         }
         Ok(())
+    }
+
+    /// SD-LANG-17 end audit (B): the owned `Option<P>` local slot a match scrutinizes when the arm body assigns it
+    fn gmatch_reassigned(&self, st_: &Match, ty: &str, body: &[Stmt]) -> R<Option<Slot>> {
+        if !self.ext_option(ty) {
+            return Ok(None);
+        }
+        let Expr::Var(scv) = &st_.scrutinee else { return Ok(None) };
+        let Bind::Slot(sl) = self.lookup(&scv.name)? else { return Ok(None) };
+        if sl.k != Kind::Agg || !self.owned_slot(&sl) || !crate::refine::assigned_names(body).contains(&scv.name) {
+            return Ok(None);
+        }
+        Ok(Some(sl))
     }
 
     /// The aggregate `base` (code form) with the nested struct field `path` replaced by v
@@ -6227,6 +6254,19 @@ impl<'a> FnGen<'a> {
                     // G9 A3: a named extended value in an owning position
                     return self.clone_val(&v);
                 }
+                // SD-LANG-17 end audit (A, B): a plain name of an `Option<P>` local in an owning position moves it when
+                // no later statement names it (the slot becomes None, its scope drop frees nothing the new owner
+                // holds) and is cloned otherwise, as the Rust backend does
+                if owned && v.k == Kind::Agg && v.ty.as_deref().is_some_and(|t| self.ext_option(t)) {
+                    if let Bind::Slot(slot) = &bd {
+                        if self.dead_after(&x.name) && self.owned_slot(slot) {
+                            self.ins(format!("store {} zeroinitializer, ptr {}", lty(need_ty(&v.ty)?), slot.a))?;
+                            v.p = None;
+                            return Ok(v);
+                        }
+                    }
+                    return self.clone_val(&v);
+                }
                 Ok(v)
             }
             Expr::Move(x) if !x.fields.is_empty() => {
@@ -7612,6 +7652,11 @@ impl<'a> FnGen<'a> {
             self.place(&done);
             let ok = self.op(format!("phi i1 [{at_end}, %{pre}], [{lead}, %{chk}]"))?;
             self.string_guard(&ok, n, "0 <= m && m <= len(s) && is_char_boundary(s, m)")?;
+            // SD-LANG-17 end audit (A): as the Rust wrapper, charge the snapshot (len(s)) and the prefix compare (m)
+            if self.m.foreign_budget.is_some() {
+                let cost = self.op(format!("add i64 {}, {m}", buf.len))?;
+                self.string_charge(n, &cost)?;
+            }
             return self.string_value(&buf.data, &m, &buf.cap, owned);
         }
         let pending = self.temps.last().map_or(0, |temps| temps.len());
@@ -7775,6 +7820,38 @@ impl<'a> FnGen<'a> {
         let tag = native_vec_tag(deque);
         match e.name.as_str() {
             "vec_new" => Ok(V::agg("zeroinitializer", need_ty(&e.ty)?)),
+            // SD-LANG-17 (R-6e-32b, gap 57): transfer the backing allocation when the elements already start at zero.
+            "vec_from_deque" => {
+                let v = self.ev(arg(&e.args, 0)?, true)?;
+                let ring = NativeVec::unpack(self, &v.a, true)?;
+                let (data, len, cap) = (&ring.data, &ring.len, &ring.cap);
+                let head = ring.head.as_ref().ok_or_else(|| IDX_ERR.to_string())?;
+                let shifted = self.op(format!("icmp ne i64 {head}, 0"))?;
+                let nonempty = self.op(format!("icmp ne i64 {len}, 0"))?;
+                let reorder = self.op(format!("and i1 {shifted}, {nonempty}"))?;
+                let start = self.cur.clone();
+                let copy = self.label("dequecopy");
+                let done = self.label("dequeconverted");
+                self.condbr(&reorder, &copy, &done)?;
+                self.place(&copy);
+                let lt = lty(elem);
+                let (size, align) = g9_node_layout(self, &lt)?;
+                let bytes = self.op(format!("mul i64 {cap}, {size}"))?;
+                let dst = self.op(format!("call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"))?;
+                ring.move_into(self, &lt, &dst)?;
+                if self.m.track_handoffs && (g6_scalar(elem) || self.m.record_handoffs.contains(elem)) {
+                    self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"))?;
+                }
+                self.ins(format!("call void @pruv_node_free_v1(ptr {data}, i64 {bytes}, i64 {align})"))?;
+                let copied = self.cur.clone();
+                self.br(&done)?;
+                self.place(&done);
+                let ptr = self.op(format!("phi ptr [ {data}, %{start} ], [ {dst}, %{copied} ]"))?;
+                let a = self.op(format!("insertvalue {ARR} zeroinitializer, ptr {ptr}, 0"))?;
+                let b = self.op(format!("insertvalue {ARR} {a}, i64 {len}, 1"))?;
+                let vec = self.op(format!("insertvalue {ARR} {b}, i64 {cap}, 2"))?;
+                self.fresh(V::agg(vec, need_ty(&e.ty)?), owned)
+            }
             "vec_push" => {
                 let v = self.ev(arg(&e.args, 0)?, true)?;
                 // The moved vector is owned while the element is evaluated, so a failure there drops it.
@@ -10292,6 +10369,16 @@ impl NativeVec {
         let offset = self.offset(g, index)?;
         g.op(format!("getelementptr inbounds {lt}, ptr {}, i64 {offset}", self.data))
     }
+
+    // SD-LANG-17 (R-6e-32b, gap 57): move the initialized elements in logical order during growth or conversion.
+    fn move_into(&self, g: &mut FnGen, lt: &str, dst: &str) -> R<()> {
+        g9_vec_each(g, &self.len, &mut |g, i| {
+            let src = self.slot(g, lt, i)?;
+            let dest = g.op(format!("getelementptr inbounds {lt}, ptr {dst}, i64 {i}"))?;
+            let value = g.op(format!("load {lt}, ptr {src}"))?;
+            g.ins(format!("store {lt} {value}, ptr {dest}"))
+        })
+    }
 }
 
 fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Option<u64>) -> R<Vec<String>> {
@@ -10431,13 +10518,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let old = g.op(format!("mul i64 {cap}, {size}"))?;
         let dst = if deque {
             let dst = g.op(format!("call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"))?;
-            // Move older elements into logical order before releasing the old buffer.
-            g9_vec_each(&mut g, len, &mut |g, i| {
-                let src = vec.slot(g, &tl, i)?;
-                let dest = g.op(format!("getelementptr inbounds {tl}, ptr {dst}, i64 {i}"))?;
-                let value = g.op(format!("load {tl}, ptr {src}"))?;
-                g.ins(format!("store {tl} {value}, ptr {dest}"))
-            })?;
+            vec.move_into(&mut g, &tl, &dst)?;
             let free = g.label("vfreeold");
             let done = g.label("vready");
             g.condbr(&empty, &done, &free)?;
@@ -10917,7 +10998,7 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         "vec_at_mut" if elem != VIEW_ELEM && !g6_scalar(elem) => Some(elem),
         "vec_reserve" if g6_scalar(elem) => Some(elem),
         "vec_clear" if native_deque(ty) || elem == VIEW_ELEM || g6_scalar(elem) => Some(elem),
-        "vec_pop_front" if native_deque(ty) => Some(elem),
+        "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
         "vec_drain" if elem != VIEW_ELEM && ty != "string" => Some(elem),
         "vec_reserve" | "vec_pop" | "vec_join" if elem == VIEW_ELEM => Some(elem),
@@ -11167,6 +11248,8 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                             rust_only.push((c.line, c.col, "vec_clear"));
                         }
                         "vec_extend_from_slice" => rust_only.push((c.line, c.col, "vec_extend_from_slice")),
+                        // SD-LANG-17 (R-6e-32b, gap 57): only the native deque layout can transfer its elements.
+                        "vec_from_deque" if !funcs.contains_key(c.name.as_str()) => rust_only.push((c.line, c.col, "vec_from_deque")),
                         // SD-LANG-17 (gap 32b): native vectors and deques drain on LLVM; other element kinds stay
                         // rust_only
                         "vec_drain" if native_vec_call_elem(c).is_none() => rust_only.push((c.line, c.col, "vec_drain")),

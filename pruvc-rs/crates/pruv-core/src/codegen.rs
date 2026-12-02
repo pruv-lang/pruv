@@ -5776,6 +5776,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
         }
         let cat = catalog_fn(&x.name).ok_or_else(|| repr_str(&x.name))?;
         let (low, src) = crate::foreign_shim::inst_types(x);
+        // SD-LANG-17 (R-6e-32b, gap 57): hand the deque to Vec::from unless the checked wrapper is needed.
+        if x.name == "vec_from_deque" && !self.cost && !self.fg_mut()?.ens {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            return Ok(format!("::std::vec::Vec::from({})", self.e(arg(&x.args, 0)?)?));
+        }
         if x.name == "set_new" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             return Ok(format!("::std::collections::HashSet::<{}>::new()", rty_g(&low[0], false)));

@@ -1151,7 +1151,7 @@ fn set_ty(e: &mut Expr, t: &GType) {
 /// G5: does the full syntax of e (every operand, reachable or not) mention the binding `name`?
 fn collection_catalog(name: &str) -> bool {
     matches!(name, "set_new" | "set_contains" | "vec_new" | "vec_push" | "vec_get" | "map_new" | "map_insert"
-        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_at_mut" | "vec_clear" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")
+        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")
 }
 
 pub(crate) fn place_root(e: &Expr) -> Option<&str> {
@@ -3002,7 +3002,7 @@ impl Checker {
                 return Err(terr(line, col, "foreign_owned_type", "vec_extend_from_slice requires i64 or bool elements", ""));
             }
             let ty = match name {
-                "vec_pop_front" => "vecdeque",
+                "vec_pop_front" | "vec_from_deque" => "vecdeque",
                 n if n.starts_with("vec_") => "vec",
                 n if n.starts_with("set_") => "hashset",
                 _ => "hashmap",
@@ -10514,6 +10514,14 @@ impl Checker {
                         }
                     } else {
                         self.expect(arg, &want, scope, c, None)?;
+                        // SD-LANG-17 (R-6e-32b, gap 57): only hand over an owned deque.
+                        if n == "vec_from_deque" && !matches!(arg, Expr::Move(_) | Expr::Var(_))
+                            && !matches!(arg, Expr::Call(x) if !PlaceIf::matches(x)
+                                && !self.funcs.get(&x.name).is_some_and(|f| f.holds_args))
+                        {
+                            return Err(terr(arg.line(), arg.col(), "foreign_move", "vec_from_deque needs an owned VecDeque",
+                                "move an owned deque or pass a call returning one"));
+                        }
                     }
                 }
             }

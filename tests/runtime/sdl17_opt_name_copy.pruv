@@ -1,0 +1,18 @@
+// SD-LANG-17 end audit (A, B): a plain name of an Option<P> local in an owning position moves it when it is not used
+// later and clones it otherwise (no shared buffer, no double free)
+struct P { s: String, n: i64 }
+fn mk(n: i64) -> Option<P> ! alloc {
+  let o: Option<P> = Some::<P>(P { s: string_from("abcd"), n: n });
+  return o;
+}
+fn plen(o: Option<P>) -> i64 ensures 0 <= result && result <= 100 {
+  match o { Some(q) => { if len(q.s) > 100 { return 0; } return len(q.s); } None => { return 0; } }
+}
+pub fn run(n: i64) -> i64 ! alloc {
+  let o: Option<P> = mk(n);
+  let c: Option<P> = o;
+  let d: Option<P> = mk(n);
+  let e: Option<P> = d;
+  let k: i64 = plen(d);
+  return plen(c) * 10 + plen(e) + k * 100;
+}

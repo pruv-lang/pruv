@@ -2076,6 +2076,7 @@ must_reject|must_reject/sdl16_ref_scalar.pruv	2 cases: exit 2	llvm=2fafdaa7d9af	
 must_reject|must_reject/sdl16_ref_struct_field_type.pruv	2 cases: exit 2	llvm=2e5e4d360aff	rust=2e5e4d360aff
 must_reject|must_reject/sdl16_ref_struct_return_type.pruv	2 cases: exit 2	llvm=0c3bd2aec613	rust=0c3bd2aec613
 must_reject|must_reject/sdl16_truncate_no_move.pruv	2 cases: exit 2	llvm=c3c79970a980	rust=c3c79970a980
+must_reject|must_reject/sdl17_opt_arm_read.pruv	2 cases: exit 2	llvm=fb7809c5f4c3	rust=fb7809c5f4c3
 must_reject|must_reject/sdl17_ref_local_buf_push.pruv	2 cases: exit 2	llvm=24ba3e9b141b	rust=24ba3e9b141b
 must_reject|must_reject/sdl17_ref_local_field_write.pruv	2 cases: exit 2	llvm=354bbd093b5c	rust=354bbd093b5c
 must_reject|must_reject/sdl17_some_binder_borrowed.pruv	2 cases: exit 2	llvm=8c337028b389	rust=8c337028b389
@@ -3618,8 +3619,10 @@ runtime|runtime/r6e_31e_field_match [--no-verify]	2 cases: exit 2	llvm=7631be93c
 runtime|runtime/r6e_31e_field_match [default]	2 cases: exit 2	llvm=6adab90ec9ae	rust=7324bbdee3e3
 runtime|runtime/r6e_31f_more_elems [--no-verify]	2 cases: exit 2	llvm=9d10786013ed	rust=5a16eb6af786
 runtime|runtime/r6e_31f_more_elems [default]	2 cases: exit 2	llvm=9d10786013ed	rust=d1c75085217a
-runtime|runtime/r6e_31g_option_struct [--no-verify]	2 cases: exit 2	llvm=18be4507b07e	rust=eefb403ae6e9
-runtime|runtime/r6e_31g_option_struct [default]	2 cases: exit 2	llvm=fe020a45b4d2	rust=1bcb697cf6b3
+runtime|runtime/r6e_31g_option_struct [--no-verify]	2 cases: exit 2	llvm=dd24e209063f	rust=eefb403ae6e9
+runtime|runtime/r6e_31g_option_struct [default]	2 cases: exit 2	llvm=12ccbb5a3899	rust=1bcb697cf6b3
+runtime|runtime/r6e_32b_from_deque [--foreign-checks all]	2 cases: exit 2	llvm=fa567eea7ffc	rust=e924c7cd706d
+runtime|runtime/r6e_32b_from_deque [default]	2 cases: exit 2	llvm=2b098e579563	rust=ee2aae6c44da
 runtime|runtime/r6g4_6a_fixed_src [--no-verify]	2 cases: exit 2	llvm=cca56e3533cb	rust=b8692ca98a41
 runtime|runtime/r6g4_6a_fixed_src [default]	2 cases: exit 2	llvm=c4e52b660dbd	rust=013702e57475
 runtime|runtime/r6g8_2d_boundary_string [--no-verify]	2 cases: exit 2	llvm=eb0ad56786dc	rust=497d871897dc
@@ -3788,13 +3791,17 @@ runtime|runtime/sdl17_append_sources [--no-verify]	2 cases: exit 2	llvm=1e2ee72a
 runtime|runtime/sdl17_append_sources [default]	2 cases: exit 2	llvm=ac549f3a1359	rust=bd4f05681dcf
 runtime|runtime/sdl17_drain_ring [--no-verify]	2 cases: exit 2	llvm=1a3b285b3eb2	rust=ccfa86fcef8f
 runtime|runtime/sdl17_drain_ring [default]	2 cases: exit 2	llvm=8800f90d924f	rust=94e9ba2d74e5
+runtime|runtime/sdl17_opt_arm_reassign [--no-verify]	2 cases: exit 2	llvm=21793401484d	rust=02abb84ec582
+runtime|runtime/sdl17_opt_arm_reassign [default]	2 cases: exit 2	llvm=285bb012a9b0	rust=f79ec604efa9
 runtime|runtime/sdl17_opt_drop	2 cases: exit 2	llvm=05d4f174869a	rust=23449885b84f
+runtime|runtime/sdl17_opt_name_copy [--no-verify]	2 cases: exit 2	llvm=ef9f9cc10ade	rust=3e6e5f41d5ef
+runtime|runtime/sdl17_opt_name_copy [default]	2 cases: exit 2	llvm=680c58eb808b	rust=33078335f0fa
 runtime|runtime/sdl17_ref_local_buf [--no-verify]	2 cases: exit 2	llvm=e03921bc00c7	rust=b8450b8a74de
 runtime|runtime/sdl17_ref_local_buf [default]	2 cases: exit 2	llvm=560820fc3d3e	rust=d53270d05327
 runtime|runtime/sdl17_some_binder_bare	2 cases: exit 2	llvm=103d19d5b865	rust=d9086597c8a0
 runtime|runtime/sdl17_str_into_string_nv [--foreign-checks all]	2 cases: exit 2	llvm=9c6e5a4e6935	rust=5606e1158bdd
 runtime|runtime/sdl17_str_into_string_nv [--no-verify]	2 cases: exit 2	llvm=0a09bf8ae04f	rust=d653cc492b68
-runtime|runtime/sdl17_truncate_budget [--foreign-checks all]	2 cases: exit 2	llvm=2d5ebb761cab	rust=87daf16d38b1
+runtime|runtime/sdl17_truncate_budget [--foreign-checks all]	2 cases: exit 2	llvm=a00c8e8265ad	rust=87daf16d38b1
 runtime|runtime/sdl17_truncate_nv_reject [--no-verify]	2 cases: exit 2	llvm=282f758798c6	rust=905ba0b0b684
 runtime|runtime/sdl4_rt_copy_call [--no-verify]	2 cases: exit 2	llvm=8374b39f950f	rust=f3dd818def41
 runtime|runtime/sdl4_rt_copy_call [default]	2 cases: exit 2	llvm=57afb028a5bc	rust=c38665da374a
