@@ -524,3 +524,14 @@ and Vec truncate/reverse, J, ABI, 4.3f-*, R26, R28-R33, R35, R27-3..5) and named
 
 After the SD28-R2/R10 fixes: test_impl ts/oracle, hand/rust, rs/rust, rs/llvm 157/157 each. q_mutants at fe613e7d: 16/16 killed
 by fixture differences, 0 survived.
+
+## SHAPE-DIFF-28 perf (c26717c7, 7 rounds, load1 3.9-4.5, /tmp/pruv-perf.lock)
+
+perf_gate FAIL 7/8 (work/shapediff28/perf_cells.json in the main checkout): read M time 1.788x (rs/rust) / 1.635x
+(rs/llvm), L 1.449x / 1.371x, rss 1.085-1.118x; L rss rs/llvm 0.907x. Same shape as SHAPE-DIFF-27 (1.68x/1.65x M).
+macOS `sample` of the M request x150 (rs/rust runner vs hand): Pruv main thread 27/288 samples in `nanosleep` under
+`pruv_ev_end` (R33 writer-join poll, 9%), 111/288 waiting in `pruv_g6_ev_wait` during `rpc::open`; 149 threads seen
+in 4 s against 52 for the hand (per-process reader/writer threads of the event runtime, R28-R31). Hand main thread:
+92/167 waiting in `Rpc::call` recv. Causes: R33 and R28-R31 (pruvc-rs runtime); the LLVM re-box does not apply to the
+rs/rust cells, and the rs/llvm ratios follow rs/rust. Not worked around (bench may not change pruvc-rs).
+q_mutants rerun on c26717c7 (after R2/R10): 16/16 killed by fixture differences, 0 survived.
