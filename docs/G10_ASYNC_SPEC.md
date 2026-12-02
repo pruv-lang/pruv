@@ -390,7 +390,8 @@ are the known limits of this slice:
   after the reap the streams get a 50 ms grace, then a stream still open is left to its reader thread, which discards
   what it reads, and counts as ended (SPEC R-6l-5, `PRUV_PROC_GRACE_MS`; the hand `kill()` + `wait()` returns at the
   reap the same way). The stdin writer of `ev_proc_write_for` gets the same 50 ms grace, except a writer that already
-  missed its deadline, which gets none (DEADLINE rule 7, SPEC R-6l-5b).
+  missed its deadline, which gets none (DEADLINE rule 7, SPEC R-6l-5b); on unix there is no writer thread
+  (SPEC R-6l-5d).
 - **A wait on a loop that can never produce an event blocks forever** when `timeout_ms == -1`, for example an
   empty loop or a loop whose only slots already reported their one-time events. Programs pass a timeout or keep
   a timer slot. This is documented, not solved by a requires.
@@ -1261,7 +1262,7 @@ Rules:
 5. **Half-close is not an error.** `ev_proc_write_for` does not record its deadline or write error anywhere: it
    is not remembered for `ev_close`, and `ev_error`, the event and the buffer are unchanged. A program cannot tell
    a deadline from a closed pipe (later work: a per-slot cause observer, §9). The child sees end of input once the
-   piece being written (rule 6) completes or the child exits.
+   piece being written (rule 6) completes or the child exits; on unix (no writer thread) at once.
 6. **Writer thread.** The first `ev_proc_write_for` on a slot moves the stdin endpoint into one writer thread for
    that slot (counted with the other loop threads). The thread writes a request in pieces of at most 4096 bytes
    and checks a stop flag between pieces. On a deadline the call sets the flag and returns at once: at most the
@@ -1276,7 +1277,9 @@ Rules:
    call. The first write is always tried; a later one (after a partial write, an interrupted call or a poll return)
    only before the deadline, so a write never succeeds past it. If the fd flags cannot be restored the call counts
    as a write error (half-close), so no non-blocking stdin is left behind. `ev_proc_write` and
-   `ev_proc_close_stdin` then act on stdin directly. Rules 7 and 8 apply only where the writer thread exists
+   `ev_proc_close_stdin` then act on stdin directly. With `timeout_ms == 0` the first write still runs, so a
+   request the pipe takes at once succeeds and keeps stdin open (the writer thread off unix half-closes on 0).
+   Rules 7 and 8 apply only where the writer thread exists
    (Windows); of the hooks in rule 11, `write_for` also covers the unix direct write, `writer_panic` does not.
 7. **Ending the slot.** `ev_proc_wait`, `ev_proc_wait_for` (when it frees), `ev_remove` and `ev_close` stop the
    writer first, then end the process as before, then join the writer. A writer blocked in a piece is released

@@ -11,6 +11,12 @@ fn main(){
  assert_eq!(sol::run(&child,"count","0",3,&big,&[1,2,3,4,5],20000),3001048581);
  // An empty write returns at once and keeps stdin open.
  assert_eq!(sol::run(&child,"count","0",4,&[],&[1,2,3,4,5],50),4000);
+ // SD-LANG-23 (R-6l-5d): after a 1 MiB write_for the fd flags are restored, so a plain 1 MiB write that fills the
+ // pipe blocks instead of failing the slot (code 7): 1 MiB + 1 MiB counted.
+ assert_eq!(sol::run(&child,"count","0",3,&big,&big,20000),3002097152);
+ // timeout_ms == 0: on unix the first write runs, a 3-byte request fits the pipe and stdin stays open (3 + 2 bytes);
+ // the writer thread off unix sees the deadline first and half-closes (the tail write is not reached).
+ #[cfg(unix)] assert_eq!(sol::run(&child,"count","0",3,&[1,2,3],&[4,5],0),3000000005);
  assert_eq!(sol::PRUV_ASYNC_THREADS.load(std::sync::atomic::Ordering::SeqCst),0);
  println!("async runtime ok");
 }
