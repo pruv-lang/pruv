@@ -1,0 +1,62 @@
+pub fn literal(inout out: [u8], s: str) -> () ! alloc
+  requires len(out) + len(s) <= 1099511627776
+  ensures len(out) == old(len(out)) + len(s)
+{
+  arr_append(inout out, s, 0, len(s));
+}
+
+// The hand's put writes the prefix followed by serde_json's quoted UTF-8 string.
+pub fn put(inout out: [u8], prefix: str, source: [u8], lo: i64, hi: i64) -> () ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(source)
+  requires len(out) + len(prefix) + 2 + 6 * (hi - lo) <= 1099511627776
+  ensures old(len(out)) + len(prefix) + 2 + hi - lo <= len(out)
+  ensures len(out) <= old(len(out)) + len(prefix) + 2 + 6 * (hi - lo)
+{
+  literal(inout out, prefix);
+  arr_push(inout out, 34);
+  let base: i64 = len(out);
+  let hex: str = "0123456789abcdef";
+  let mut run: i64 = lo;
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= run && run <= i && i <= hi
+    invariant base + run - lo <= len(out) && len(out) <= base + 6 * (run - lo)
+    decreases hi - i
+  {
+    let c: i64 = source[i];
+    if c < 32 || c == 34 || c == 92 {
+      arr_append(inout out, source, run, i - run);
+      if c == 34 || c == 92 { arr_push(inout out, 92, c); }
+      else if c == 8 { arr_push(inout out, 92, 98); }
+      else if c == 9 { arr_push(inout out, 92, 116); }
+      else if c == 10 { arr_push(inout out, 92, 110); }
+      else if c == 12 { arr_push(inout out, 92, 102); }
+      else if c == 13 { arr_push(inout out, 92, 114); }
+      else { arr_push(inout out, 92, 117, 48, 48, hex[c / 16], hex[c % 16]); }
+      run = i + 1;
+    }
+    i = i + 1;
+  }
+  arr_append(inout out, source, run, hi - run);
+  arr_push(inout out, 34);
+}
+
+pub fn natural(inout out: [u8], n: i64) -> () ! alloc
+  requires 0 <= n && len(out) + 19 <= 1099511627776
+  ensures old(len(out)) < len(out) && len(out) <= old(len(out)) + 19
+{
+  // A nonnegative i64 has at most 19 decimal digits.
+  let mut digits: [u8; 19] = [0; 19];
+  let mut v: i64 = n;
+  let mut i: i64 = 19;
+  while i > 0
+    invariant 0 <= i && i <= 19 && 0 <= v
+    decreases i
+  {
+    i = i - 1;
+    digits[i] = u8(48 + v % 10);
+    v = v / 10;
+    if v == 0 { break; }
+  }
+  arr_append(inout out, digits, i, 19 - i);
+}

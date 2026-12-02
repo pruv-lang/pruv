@@ -5,7 +5,9 @@ pub pred fn ok(h: Held) -> bool {
   return len(h.turns) <= 200 && 0 <= h.bytes && h.bytes <= 2097152 &&
     (forall i in 0..len(h.turns): 0 <= h.turns[i].tools && h.turns[i].tools <= 1000000000000000 &&
       len(h.turns[i].prompt) <= 32768 &&
-      len(h.turns[i].reply) <= 32768) &&
+      len(h.turns[i].reply) <= 32768 &&
+      (is_some(h.turns[i].created) ==> len(some_val(h.turns[i].created)) == 24) &&
+      (is_some(h.turns[i].completed) ==> len(some_val(h.turns[i].completed)) == 24)) &&
     ((!h.plan_seen && len(h.pl) == 0 && len(h.pb) == 0) ||
     (h.plan_seen && crate::plan::items_ok(h.pl) && len(h.pl) == 64 && len(h.pb) == 18024 &&
     -1 <= h.pl[0] && h.pl[0] <= 30 && 0 <= h.pl[1] && h.pl[1] <= 100000000 &&
@@ -20,7 +22,7 @@ pub fn empty_held() -> Held ! alloc
   return Held { turns: vec_new::<crate::item::Turn>(), bytes: 0, plan_seen: false, pl: move pl, pb: move pb };
 }
 
-pub enum Absorbed { Open, Full, Broken }
+pub enum Absorbed { Open, Full }
 
 pub fn absorb(d: crate::json::JsonDocument, data: i64, inout h: Held) -> Absorbed ! alloc
   requires ok(h) && crate::json::doc_strings(d)
@@ -49,7 +51,6 @@ pub fn absorb(d: crate::json::JsonDocument, data: i64, inout h: Held) -> Absorbe
         if rb > 32768 { rb = 32768; }
         if len(h.turns) >= 200 || len(raw.prompt) > 2097152 - h.bytes - rb { return Absorbed::Full; }
         h.bytes = h.bytes + len(raw.prompt) + rb;
-        if raw.replies > 0 && raw.clipped && len(raw.reply) <= 32764 { return Absorbed::Broken; }
         let clipped: bool = raw.clipped || len(raw.prompt) > 32768;
         let mut prompt: String = move raw.prompt;
         let end: i64 = len(crate::text::clip_bytes(prompt, 32768));
@@ -68,88 +69,43 @@ pub fn absorb(d: crate::json::JsonDocument, data: i64, inout h: Held) -> Absorbe
   return Absorbed::Open;
 }
 
-fn put_text(inout wire: [u8], text: str, end: i64) -> () ! alloc
-  requires 0 <= end && end <= len(text) && end <= 32768 && len(wire) <= 100100000
-  ensures len(wire) == len(old(wire)) + end
-  ensures forall k in 0..len(old(wire)): wire[k] == old(wire)[k]
+fn put_str(inout out: [u8], prefix: str, s: str) -> () ! alloc
+  requires len(out) <= 2000000000 && len(s) <= 100000000 && len(prefix) <= 32
+  ensures len(old(out)) <= len(out) && len(out) <= len(old(out)) + len(prefix) + 2 + 6 * len(s)
 {
-  arr_append(inout wire, text, 0, end);
+  crate::output::put(inout out, prefix, str_bytes(s), 0, len(s));
 }
 
-// The packet stores turns' text newest first and their ten-word rows oldest first.
-fn put_turn(turn: crate::item::Turn, row: i64, inout wire: [u8], header: i64) -> () ! alloc
-  requires 0 <= row && row < 200 && 8 * (30 + 10 * row) <= header
-  requires 0 <= turn.tools && turn.tools <= 1000000000000000
-  requires 0 <= header && header <= len(wire) && len(wire) <= 100000000
-  requires len(turn.prompt) <= 32768 && len(turn.reply) <= 32768
-  ensures len(old(wire)) <= len(wire) && len(wire) <= len(old(wire)) + 65584
-  ensures len(wire) == len(old(wire)) + len(turn.prompt) + len(turn.reply) +
-    24 * count(i in 0..1: is_some(turn.created) && len(some_val(turn.created)) == 24) +
-    24 * count(i in 0..1: turn.replies > 0 && is_some(turn.completed) && len(some_val(turn.completed)) == 24)
-  ensures forall k in 0..len(old(wire)): (k < 160 + 80 * row || 240 + 80 * row <= k) ==> wire[k] == old(wire)[k]
+fn put_turn(inout out: [u8], turn: crate::item::Turn) -> () ! alloc
+  requires len(out) <= 100000000 && len(turn.prompt) <= 32768 && len(turn.reply) <= 32768
+  requires turn.tools >= 0
+  requires is_some(turn.created) ==> len(some_val(turn.created)) == 24
+  requires is_some(turn.completed) ==> len(some_val(turn.completed)) == 24
+  ensures len(old(out)) <= len(out) && len(out) <= len(old(out)) + 394000
 {
-  let plen: i64 = len(turn.prompt);
-  let rlen: i64 = len(turn.reply);
-  let at: i64 = len(wire) - header;
-  put_text(inout wire, turn.prompt, plen);
-  put_text(inout wire, turn.reply, rlen);
-  let mut created: i64 = -1;
-  let mut clen: i64 = 0;
-  let mut completed: i64 = -1;
-  let mut elen: i64 = 0;
+  put_str(inout out, "{\"prompt\":", turn.prompt);
+  put_str(inout out, ",\"reply\":", turn.reply);
+  crate::output::literal(inout out, ",\"tools\":");
+  crate::output::natural(inout out, turn.tools);
   match turn.created {
-    Some(s) => {
-      if len(s) == 24 {
-        created = len(wire) - header;
-        clen = 24;
-        arr_append(inout wire, s, 0, 24);
-      }
-    }
+    Some(s) => { put_str(inout out, ",\"createdAt\":", s); }
     None => {}
   }
   if turn.replies > 0 {
     match turn.completed {
-      Some(s) => {
-        if len(s) == 24 {
-          completed = len(wire) - header;
-          elen = 24;
-          arr_append(inout wire, s, 0, 24);
-        }
-      }
+      Some(s) => { put_str(inout out, ",\"completedAt\":", s); }
       None => {}
     }
   }
-  let slot: i64 = 8 * (20 + 10 * row);
-  crate::packet::put_ref(inout wire, slot, at, plen, header);
-  crate::packet::put_ref(inout wire, slot + 16, at + plen, rlen, header);
-  crate::packet::put_ref(inout wire, slot + 32, created, clen, header);
-  crate::packet::put_ref(inout wire, slot + 48, completed, elen, header);
-  crate::packet::row_word(inout wire, slot + 64, turn.tools);
-  let mut clipped: i64 = 0;
-  if turn.clipped { clipped = 1; }
-  crate::packet::row_word(inout wire, slot + 72, clipped);
+  if turn.clipped { crate::output::literal(inout out, ",\"clipped\":true"); }
+  crate::output::literal(inout out, "}");
 }
 
-// The result packet of a finished read. Text layout: title, model, lastPlan at (24), plan item blob, then the turn texts.
+// Kept turns arrive newest first. Render the admitted prefix in chronological order.
 pub fn finish(take h: Held, title: str, model: str, more: bool) -> [u8] ! alloc
-  requires ok(h)
+  requires ok(h) && len(title) <= 100000000 && len(model) <= 100000000
   ensures len(result) >= 24
 {
-  let empty: [u8] = alloc(0, 0);
-  let tl: i64 = len(title);
-  let ml: i64 = len(model);
-  if tl > 1000 || ml > 1000 { return crate::packet::wire_fail(2, 6, empty); }
-  let mut pitems: i64 = 0;
-  let mut alen: i64 = 0;
-  let mut blob: i64 = 0;
-  let mut pmore: i64 = 0;
-  if h.plan_seen && h.pl[0] > 0 {
-    pitems = h.pl[0];
-    blob = h.pl[62];
-    pmore = h.pl[1];
-    if h.pl[63] == 1 { alen = 24; }
-  }
-  let base: i64 = tl + ml + alen + blob;
   let count: i64 = len(h.turns);
   let mut kept: i64 = 0;
   let mut bytes: i64 = 0;
@@ -164,53 +120,49 @@ pub fn finish(take h: Held, title: str, model: str, more: bool) -> [u8] ! alloc
     bytes = bytes + plen + rlen;
     kept = kept + 1;
   }
-  let nt: i64 = 10 * kept;
-  let rl: i64 = nt + 2 * pitems;
-  let header: i64 = 8 * (20 + rl);
-  let mut wire: [u8] = alloc(0, 0);
-  arr_reserve(inout wire, header + base + bytes + 48 * kept);
-  wire = resize(wire, header + base, 0);
+  let mut out: [u8] = alloc(0, 0);
+  crate::output::literal(inout out, "{\"turns\":[");
   let mut j: i64 = 0;
   while j < kept
     invariant 0 <= j && j <= kept && kept <= count && count == len(h.turns) && count <= 200 && ok(h)
-    invariant header == 8 * (20 + rl) && rl >= 10 * kept
-    invariant 0 <= header && 0 <= base && header + base <= 100000 && header + base <= len(wire) && len(wire) <= header + base + 65584 * j
-    invariant len(wire) - header == base + sum(i in 0..j: len(h.turns[i].prompt) + len(h.turns[i].reply)) +
-      24 * count(i in 0..j: is_some(h.turns[i].created) && len(some_val(h.turns[i].created)) == 24) +
-      24 * count(i in 0..j: h.turns[i].replies > 0 && is_some(h.turns[i].completed) && len(some_val(h.turns[i].completed)) == 24)
-    invariant forall r in 0..j: base + sum(i in 0..(r + 1): len(h.turns[i].prompt) + len(h.turns[i].reply)) +
-      24 * count(i in 0..(r + 1): is_some(h.turns[i].created) && len(some_val(h.turns[i].created)) == 24) +
-      24 * count(i in 0..(r + 1): h.turns[i].replies > 0 && is_some(h.turns[i].completed) && len(some_val(h.turns[i].completed)) == 24) <= len(wire) - header
+    invariant 10 <= len(out) && len(out) <= 10 + 394001 * j
     decreases kept - j
   {
-    put_turn(vec_get::<crate::item::Turn>(h.turns, j), kept - 1 - j, inout wire, header);
+    if j > 0 { crate::output::literal(inout out, ","); }
+    put_turn(inout out, vec_get::<crate::item::Turn>(h.turns, kept - 1 - j));
     j = j + 1;
   }
-  let total: i64 = len(wire) - header;
-  if total - base > 2106752 { return crate::packet::wire_fail(2, 6, empty); }
-  let mut m: [i64] = crate::packet::meta_new(1);
-  if more || kept < count { m[2] = 1; }
-  m[3] = kept;
-  if tl > 0 { m[4] = 0; m[5] = tl; } else { m[4] = -1; m[5] = 0; }
-  if ml > 0 { m[6] = tl; m[7] = ml; } else { m[6] = -1; m[7] = 0; }
-  if alen == 24 { m[8] = tl + ml; m[9] = 24; } else { m[8] = -1; m[9] = 0; }
-  if pitems > 0 { m[11] = pitems; m[12] = pmore; } else { m[11] = -1; }
-  let mut q: i64 = 0;
-  while q < pitems
-    invariant 0 <= q && q <= pitems && pitems <= 30 && 0 <= tl && tl <= 1000 && 0 <= ml && ml <= 1000 && 0 <= alen && alen <= 24 && 0 <= nt && nt <= 2000
-    invariant pitems > 0 ==> len(h.pl) == 64 && h.pl[0] == pitems && crate::plan::items_ok(h.pl) && blob == h.pl[62]
-    invariant header == 8 * (20 + nt + 2 * pitems) && total == len(wire) - header && tl + ml + alen + blob <= total && total <= 100000000
-    decreases pitems - q
-  {
-    let o: i64 = h.pl[2 + 2 * q];
-    crate::packet::put_ref(inout wire, 8 * (20 + nt + 2 * q), tl + ml + alen + o, h.pl[3 + 2 * q], header);
-    q = q + 1;
+  crate::output::literal(inout out, "],\"omittedBefore\":");
+  if more || kept < count { crate::output::literal(inout out, "true"); }
+  else { crate::output::literal(inout out, "false"); }
+  if len(model) > 0 { put_str(inout out, ",\"model\":", model); }
+  if len(title) > 0 { put_str(inout out, ",\"title\":", title); }
+  if h.plan_seen && h.pl[0] > 0 {
+    crate::output::literal(inout out, ",\"lastPlan\":{");
+    if h.pl[63] == 1 {
+      crate::output::put(inout out, "\"at\":", h.pb, 18000, 18024);
+      crate::output::literal(inout out, ",");
+    }
+    crate::output::literal(inout out, "\"items\":[");
+    let mut i: i64 = 0;
+    while i < h.pl[0]
+      invariant 0 <= i && i <= h.pl[0] && h.plan_seen && ok(h)
+      invariant 24 <= len(out) && len(out) <= 1300000000 + 108012 * i
+      decreases h.pl[0] - i
+    {
+      if i > 0 { crate::output::literal(inout out, ","); }
+      let start: i64 = h.pl[2 + 2 * i];
+      crate::output::put(inout out, "{\"text\":", h.pb, start, start + h.pl[3 + 2 * i]);
+      crate::output::literal(inout out, "}");
+      i = i + 1;
+    }
+    crate::output::literal(inout out, "]");
+    if h.pl[1] > 0 {
+      crate::output::literal(inout out, ",\"more\":");
+      crate::output::natural(inout out, h.pl[1]);
+    }
+    crate::output::literal(inout out, "}");
   }
-
-  if !crate::packet::read_header(m, h, pitems, base, total, inout wire) { return crate::packet::wire_fail(2, 6, empty); }
-  copy_range(inout wire, header, title, 0, tl);
-  copy_range(inout wire, header + tl, model, 0, ml);
-  if alen == 24 { crate::bytes::copy_span(inout wire, header + tl + ml, h.pb, 18000, 18024); }
-  if blob > 0 { crate::bytes::copy_span(inout wire, header + tl + ml + alen, h.pb, 0, blob); }
-  return wire;
+  crate::output::literal(inout out, "}");
+  return out;
 }

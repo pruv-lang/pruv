@@ -170,3 +170,10 @@ Surviving mutants rechecked (Codex research, read-only, against supervise.pruv 2
   original `[0,1,0,0,1,1,0,2,1,2,0,2,65,66]`, mutant `[0,1,0,0,1,1,0,2,1,1,0,1,65]`. Not built in SHAPE-DIFF-26 (the
   driver must run inside the compiled program to swap the signal handler, which today's Python A3 runner cannot do);
   carried to SHAPE-DIFF-27.
+
+## SHAPE-DIFF-27
+
+- 'no drain on stop' fixture: not built. The delegated write worker's sandbox refuses `bind(127.0.0.1:0)` (EPERM), so
+  test_a3.py ran 0/35 and mutants.py could not start there; this is a limit of that sandbox, not of the fixture design
+  above. The in-process driver must be built and run outside such a sandbox; carried to SHAPE-DIFF-28.
+- 'no draining after end' stays gap row SD26-END (needs the test-only host hook).

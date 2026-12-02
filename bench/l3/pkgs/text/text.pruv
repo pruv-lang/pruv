@@ -1,8 +1,7 @@
 // L3-1 A1 text helpers (mirror of src claude.ts/tail.ts): ECMAScript whitespace, trim, one_line, clip_bytes,
 // engine_line and the raw-prefix dropped_user scanner.
-// one_line and clip_bytes are local copies of bench/l0/one_line.pruv and bench/l0/clip_bytes.pruv (same
-// algorithms and documented differences); clip_bytes preconditions are widened to 100_000_000 bytes and it
-// keeps genuine U+FFFD (policy P3: no trailing-U+FFFD stripping).
+// one_line follows bench/l0/one_line.pruv. clip_bytes accepts up to 100_000_000 bytes and keeps genuine U+FFFD
+// (policy P3: no trailing-U+FFFD stripping).
 // ECMAScript whitespace: TAB LF VT FF CR SPACE U+00A0 U+1680 U+2000..U+200A U+2028 U+2029 U+202F U+205F
 // U+3000 U+FEFF (not U+180E, U+200B, U+0085).
 
@@ -250,17 +249,9 @@ pub fn clip_bytes(s: str, max: i64) -> ref str from(s)
   ensures forall t in 0..len(result): result[t] == s[t]
   ensures len(result) == len(s) || (forall t in len(result)+1..max+1: !is_char_boundary(s, t))
   ensures len(s) <= max ==> len(result) == len(s)
+  ensures len(result) + 3 >= max || len(result) + 3 >= len(s)
 {
-  let mut i: i64 = max;
-  if i > len(s) { i = len(s); }
-  while i > 0 && !is_char_boundary(s, i)
-    invariant 0 <= i && i <= len(s) && i <= max
-    invariant forall t in i+1..max+1: !is_char_boundary(s, t)
-    decreases i
-  {
-    i = i - 1;
-  }
-  return subview(s, 0, i);
+  return subview(s, 0, floor_char_boundary(s, max));
 }
 
 // claude.ts engineLine: trimmed text is one of the two interrupt lines, or (only for a task-notification

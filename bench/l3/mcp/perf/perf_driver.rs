@@ -5,9 +5,8 @@
 // order, each page continuing the (packet, count, objects) of the previous one, starting from the 5010-word packet.
 // Parsing happens once up front, outside every timed region.
 //
-//   perf_driver check <chain>...        run old, new (when wired), hand on every chain, compare the full packet of every
-//                                       stage word for word; prints `chain len sum` once per chain (the hand packet);
-//                                       exit 1 on any mismatch
+//   perf_driver check <new|hand> <seed file> <word count> <count> <objects> <page>...
+//       Emit each page's length, count, objects and full packet as native i64 words for the local Python oracle.
 //   perf_driver time <row> <chain> <ms> per-call ns (median/min/max over calls for ~<ms> ms) + checksum of the output
 //   perf_driver instr <row> <chain> <reps>   reps bare calls (nothing else timed or folded): for /usr/bin/time -l
 //   perf_driver counters <row> <chain>  allocation calls / bytes of one call (counting global allocator) + output size
@@ -168,55 +167,44 @@ fn call(row: Row, pages: &[Page], start: &[i64], mut cur: Vec<i64>) -> Vec<i64> 
     cur
 }
 
-fn check(chains: &[String]) -> i32 {
-    // a check that compares nothing must not pass: no pages given, or the NEW row not wired (pruvc retry without it)
-    if chains.is_empty() || !HAS_NEW {
-        eprintln!("check: nothing to compare (chains {}, NEW row wired {})", chains.len(), HAS_NEW);
-        return 1;
+fn check(args: &[String]) {
+    use std::io::{BufWriter, Write};
+
+    assert!(HAS_NEW && args.len() >= 6, "check requires the NEW row and at least one page");
+    let row = row_of(&args[0]);
+    assert!(row == Row::New || row == Row::Hand);
+    let seed = std::fs::read(&args[1]).unwrap();
+    let words: usize = args[2].parse().unwrap();
+    assert!(seed.len() % 8 == 0 && seed.len() / 8 <= words);
+    let mut p = vec![0; words];
+    for (slot, chunk) in p.iter_mut().zip(seed.chunks_exact(8)) {
+        *slot = i64::from_ne_bytes(chunk.try_into().unwrap());
     }
-    let mut bad = 0;
-    for chain in chains {
-        let mut pl = Vec::new();
-        let mut packets: [Vec<i64>; 3] = [start_packet(), start_packet(), start_packet()];
-        let (mut c, mut o) = (0i64, 0i64);
-        let mut stage = 0;
-        for f in chain.split(',') {
-            let bytes = std::fs::read(f).unwrap();
-            let d = parse_doc(&bytes);
-            let (hp, nc, no) = run_hand(&d, packets[2].clone(), c, o);
-            let op = run_old(&packets[0], &d, c, o);
-            let (np, nnc, nno) = if HAS_NEW { run_new(packets[1].clone(), &d, c, o) } else { (hp.clone(), nc, no) };
-            // the new row's own counters (not the hand's) must agree; the next page still starts from the hand's
-            if (nnc, nno) != (nc, no) {
-                eprintln!("MISMATCH {} stage {}: new counters ({}, {}) vs hand ({}, {})", chain, stage, nnc, nno, nc, no);
-                bad += 1;
-            }
-            for (name, got) in [("old", &op), ("new", &np)] {
-                if name == "new" && !HAS_NEW {
-                    continue;
-                }
-                if got.len() != hp.len() {
-                    eprintln!("MISMATCH {} stage {}: {} len {} vs hand {}", chain, stage, name, got.len(), hp.len());
-                    bad += 1;
-                } else if let Some(i) = (0..hp.len()).find(|&i| got[i] != hp[i]) {
-                    eprintln!("MISMATCH {} stage {}: {} word {} = {} vs hand {}", chain, stage, name, i, got[i], hp[i]);
-                    bad += 1;
-                }
-            }
-            // each row continues from its own packet only while it agrees; on a mismatch fall back to hand's
-            packets = [if op == hp { op } else { hp.clone() }, if HAS_NEW && np == hp { np } else { hp.clone() }, hp];
-            c = nc;
-            o = no;
-            stage += 1;
-            pl.push(f.to_string());
+    let mut c: i64 = args[3].parse().unwrap();
+    let mut o: i64 = args[4].parse().unwrap();
+    // OLD has a different name admission rule at the cap. Keep its comparison on the other fixtures.
+    let mut old = (row == Row::Hand && words < 100_000_000).then(|| p.clone());
+    let mut out = BufWriter::new(std::io::stdout().lock());
+    for f in &args[5..] {
+        assert!((5010..=100_000_000).contains(&p.len()) && (0..=500).contains(&c) && (0..=500).contains(&o));
+        let bytes = std::fs::read(f).unwrap();
+        let d = parse_doc(&bytes);
+        if let Some(op) = &mut old {
+            *op = run_old(op, &d, c, o);
         }
-        println!("{} {} {} {} {}", chain, packets[2].len(), fold(&packets[2]), c, o);
+        (p, c, o) = match row {
+            Row::New => run_new(p, &d, c, o),
+            Row::Hand => run_hand(&d, p, c, o),
+            Row::Old => unreachable!(),
+        };
+        if let Some(op) = &old {
+            assert!(op == &p, "OLD packet mismatch on {}", f);
+        }
+        for word in [p.len() as i64, c, o].iter().chain(&p) {
+            out.write_all(&word.to_ne_bytes()).unwrap();
+        }
     }
-    if bad > 0 {
-        1
-    } else {
-        0
-    }
+    out.flush().unwrap();
 }
 
 // Current resident size (proc_pid_rusage RUSAGE_INFO_V2: uuid, then u64 user, system, pkg_idle, interrupt, pageins,
@@ -263,7 +251,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let mode = a.get(1).map(|s| s.as_str()).unwrap_or("");
     match mode {
-        "check" => std::process::exit(check(&a[2..])),
+        "check" => check(&a[2..]),
         "time" => {
             let row = row_of(&a[2]);
             let pages = load(&a[3]);

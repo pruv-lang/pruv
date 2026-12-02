@@ -1,6 +1,77 @@
 {
  "cases": [
   {
+   "name": "read_json_string_bytes",
+   "mode": "read",
+   "pages": [
+    {
+     "data": [
+      {
+       "items": [
+        {
+         "type": "userMessage",
+         "text": "all \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f \"\\/\u007f \ud55c\ud83d\ude00\u2028\u2029 end"
+        },
+        {
+         "type": "agentMessage",
+         "text": "all \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f \"\\/\u007f \ud55c\ud83d\ude00\u2028\u2029 end"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "turns": [
+     {
+      "prompt": "all \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f \"\\/\u007f \ud55c\ud83d\ude00\u2028\u2029 end",
+      "reply": "all \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f \"\\/\u007f \ud55c\ud83d\ude00\u2028\u2029 end",
+      "tools": 0
+     }
+    ],
+    "omittedBefore": false
+   }
+  },
+  {
+   "name": "list_duplicate_escaped_members",
+   "mode": "list",
+   "list_actions": [
+    {
+     "raw": "{\"id\":2,\"result\":{\"data\":[],\"d\\u0061ta\":[{\"id\":\"a\",\"name\":\"old\",\"n\\u0061me\":\"last\",\"extra\":{\"id\":\"nested\",\"name\":\"nested\"}}]}}"
+    }
+   ],
+   "expected": [
+    {
+     "thread": "a",
+     "title": "last"
+    }
+   ]
+  },
+  {
+   "name": "read_duplicate_escaped_members",
+   "mode": "read",
+   "read_actions": [
+    {
+     "raw": "{\"id\":2,\"result\":{\"thread\":{\"cwd\":\"wrong\",\"c\\u0077d\":\"/work/proj\"}}}"
+    }
+   ],
+   "pages_actions": [
+    {
+     "raw": "{\"id\":99,\"\\u0069d\":3,\"result\":{\"data\":[{\"items\":[],\"\\u0069tems\":[{\"type\":\"plan\",\"t\\u0079pe\":\"userMessage\",\"text\":\"old\",\"te\\u0078t\":\"hi\",\"extra\":[{\"text\":\"nested\"}]},{\"type\":\"agentMessage\",\"text\":\"yo\"}]}]}}"
+    }
+   ],
+   "expected": {
+    "turns": [
+     {
+      "prompt": "hi",
+      "reply": "yo",
+      "tools": 0
+     }
+    ],
+    "omittedBefore": false
+   }
+  },
+  {
    "name": "list_basic",
    "mode": "list",
    "list": {
@@ -4215,6 +4286,7 @@
     ],
     "omittedBefore": false
    },
+   "pruv_read_line": "{\"turns\":[{\"prompt\":\"a\ufffdb\",\"reply\":\"r\",\"tools\":0}],\"omittedBefore\":false}",
    "hand_expected": {
     "turns": [
      {

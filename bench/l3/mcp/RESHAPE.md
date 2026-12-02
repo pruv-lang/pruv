@@ -405,3 +405,13 @@ Zero-diff leftovers of the SHAPE-DIFF-25 audit:
   and the outer oracle compares only final length, checksum and counters.
 - perf (run_perf.py perf, 5 rounds, lock, load1 ~4-5): perf_gate PASS, 24 cells, 0 fail, 0 debt; time NEW/HAND <= 1.0x,
   rss 1.000x, allocs equal.
+
+## SHAPE-DIFF-27
+
+| Review row | Result |
+|---|---|
+| Packet start states | Closed. Alongside the empty 5010-word header, the check seeds a 5023-word packet with one saved tool (count 1, objects 2) and continues it for two pages. The page contract requires all 5010 header words. A separate fixture starts at exactly 100,000,000 words: NEW and HAND append the valid name, then omit the title, description and raw bytes for lack of room. OLD retains its historical name guard and is compared only on the other fixtures. |
+| Outer oracle | Closed. NEW and HAND each carry their own packet and counters across pages. Python reads every output word, checks each page's SHA-256 digest, length and counters against both rows and its own JSON oracle, and rejects missing, truncated or extra output and zero comparisons. The cap fixture is streamed without writing an 800 MB packet to disk. |
+
+`python3 bench/l3/mcp/perf/run_perf.py check`: 20 cases, 29 page comparisons, 0 mismatches.
+`python3 bench/l3/mcp/test_impl.py`: rs/rust 24/24, rs/llvm 24/24.

@@ -406,3 +406,58 @@ L rss 1.053x. Attribution (Codex research, read-only; per-row shares not measura
 - Small: R14 `clipped` length test (needs a UTF-8 length proof), R26 `mem::take` round trip (no copy).
 J and ABI are bench-side redesigns (tape walk vs one parse; packet vs direct render), not line fixes; carried to
 SHAPE-DIFF-27 with R28-R31 for the language side.
+
+## SHAPE-DIFF-27 J
+
+Each reader records the value tape ID for each requested member. The ID locates the value's original token span. Key comparisons include escapes, value subtrees are skipped, and the last duplicate key wins.
+
+| Function | Pruv before | Pruv after | Hand Rust | Walks per object now vs hand |
+| --- | --- | --- | --- | --- |
+| RPC classification and reply handling | Separate id, method, error and result lookups; classification and detail each find message | Share envelope slots through reply handling; collect error code and message together | `Rpc::call`, `error_class` and `error_detail` index the parsed object | 1 tape walk after parse per envelope or error vs 0 after serde builds its map |
+| List and thread metadata | Separate data/threads lookups and up to six field walks per row; read cwd, name and model separately | Collect list result, row or metadata slots once per object | `list_rows`, `list_title` and `codex_read` index the map | 1 after parse vs 0 |
+| Page, turn and item readers | Separate walks for data/cursor, items/timestamps and type/phase/text/content | Collect page, turn and item slots once each; content parts need only text | `codex_read`, `read_turn` and `item_text` index the map | 1 after parse vs 0 |
+
+J closed for member traversal. `test_impl.py` passed 141/141 on each backend before the change and 143/143 after it. The two added raw-response fixtures exercise escaped duplicate keys and nested objects with colliding field names. The SHAPE-DIFF-26 timing ratios predate this change.
+
+## SHAPE-DIFF-27 ABI
+
+| Row | Generated vs hand before this change | Plan implemented | Status |
+| --- | --- | --- | --- |
+| ABI | Pruv wrote ten words per turn for the host to decode. Hand finish wrote JSON directly. | Render read success JSON from the kept turns in Pruv. Pass its bytes through the host and retain the distinct read failure packet. | closed |
+| U8c | Pruv checked a Broken case at runtime. Hand clipped at a character boundary. | Use `floor_char_boundary`, prove the clip loses at most three bytes and a clipped reply has at least 32,765 bytes, and remove Broken. | closed |
+
+## SHAPE-DIFF-27 perf
+
+measure_r09 --rounds 7 (work/shapediff27/perf_cells.json, main 69fadaff compiler, load1 4.5-5.4, lock): perf_gate FAIL,
+8 of 8 cells above hand. rs/rust M time 1.678x, M rss 1.079x, L time 1.342x, L rss 1.079x; rs/llvm M time 1.647x,
+M rss 1.091x, L time 1.181x, L rss 1.050x. A repeat gave the same (M 1.75x, L 1.40x).
+A/B at the J-only commit 6924d196 (same load, same harness): rs/rust M time 1.079x, L 1.267x; rs/llvm M 1.090x,
+L 1.130x. So J helped (M 1.104x -> 1.079x) and the ABI commit added about 1.4 ms per M read while its CPU time is
+unchanged (100 M reads: user 0.14 s vs 0.15 s, wall 0.22 s vs 0.36 s).
+Cause (macOS `sample` of the rs/rust runner, 400 M reads): 34% of samples sit in the runtime's `pruv_ev_end`
+(root_gen.rs ~912) in `thread::sleep(1 ms)` while it waits for the child's stdin writer thread to finish (the R33
+grace loop `while !h.is_finished() && now < until { sleep(1 ms) }`); at the J-only commit the same loop takes 9%.
+The JSON render is cheap (`output::put` 12 of 751 samples). Rendering in Pruv makes `finish` return sooner, so
+`transport::close` now reaches the writer join before that thread has finished and pays a 1 ms sleep quantum per
+read. The hand drops the child's stdin and waits without a sleep loop. This is a pruvc-rs runtime row (R33 join
+poll), not a bench row; per cell: M/L time on both backends = R33 join poll + R28-R31 (queue copies, 4 KiB send
+pieces with a condvar deadline) + LLVM handle re-box (rs/llvm only); rss cells = R28 receive queue next to the
+64 KiB bench buffer. No bench change works around it.
+
+## SHAPE-DIFF-27 review (Codex, generated root_gen.rs vs hand, no verdict asked)
+
+Open rows (carried to SHAPE-DIFF-28; none was introduced by J/ABI except where noted):
+- R27-1 list ABI: `list::build` still writes 9 words per row plus a text buffer that the host re-assembles
+  (host/src/lib.rs `render`); the hand writes each Row straight to the output. Same redesign as the read ABI.
+- R27-2 finish shape: generated clips the prompt and checks the 200-turn cap at admission and outputs by reverse
+  index; the hand clips in `finish`, then `take(200)`, `truncate`, `reverse` (hand/codex.rs 675-681).
+- R27-3 numbers: a member holding `1e400` (or `updatedAt: 0.0` / `0e0` / `-0.0`) is read by the tape without a
+  float conversion; the hand's serde_json skips the line (1e400) or prints the epoch (0.0). Pre-existing number policy.
+- R27-4 limits order: folder over 1,000,000 bytes gives `input-too-large` before `engine-missing` (hand: reverse);
+  a valid line over the record cap but under 8 MiB is dropped (timeout) where hand/TS answer `[]`.
+- R27-5 NUL folder: folder and cwd both `x\u0000y` give an empty read in generated/TS, `not-found` in hand.
+- R27-6 oracle: a 2 MiB trim case where TS drops 3 more bytes at a U+FFFD reply end keeps 65 turns in TS and 64
+  in both Rust (P3 normalization does not apply when the turn count differs); a 120-unit title cut through a
+  surrogate pair is `unexplained` in oracle.classify.
+Missing fixtures: duplicate `error.code/message`, `nextCursor`, `phase/content` (last wins); non-ASCII title cut;
+4-byte character cut and genuine U+FFFD at the clipped reply end; separator bytes deciding the 2 MiB trim.

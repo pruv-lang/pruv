@@ -16,6 +16,7 @@ pub pred fn doc_tree(d: crate::json::JsonDocument) -> bool {
 // Object roots only; malformed, empty and non-object lines are Skip; only InternalInvariant is a defect.
 pub fn parse_line(data: [u8], start: i64, end: i64) -> Line from(data) ! alloc
   requires 0 <= start && start <= end && end <= len(data)
+  ensures is_variant(result, Line::Object) ==> len(variant_field(result, Line::Object, doc).source) == end - start
   ensures is_variant(result, Line::Object) ==> crate::json::doc_local(variant_field(result, Line::Object, doc))
   ensures is_variant(result, Line::Object) ==> crate::json::doc_strings(variant_field(result, Line::Object, doc))
   ensures is_variant(result, Line::Object) ==> crate::json::doc_parents(variant_field(result, Line::Object, doc))

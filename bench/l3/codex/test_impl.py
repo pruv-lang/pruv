@@ -84,7 +84,8 @@ def main():
         hand = WORK / 'hand_codex'
         run([g.RUSTC, '-O', '--edition', '2021', HERE / 'hand/codex.rs', '-o', hand, '--extern', f'serde_json={serde}',
              '-L', f'dependency={deps}'])
-        hand_results = run_lines([hand], [request_for(case, 'hand', i, binary) for i, case in enumerate(cases)])
+        hand_lines = []
+        hand_results = run_lines([hand], [request_for(case, 'hand', i, binary) for i, case in enumerate(cases)], raw_lines=hand_lines)
         passed = 0
         for i, case in enumerate(cases):
             problems = check_case(case, hand_results[i], read_log(i, 'hand'), ts_results[i], ts_logs[i], side='hand')
@@ -101,11 +102,14 @@ def main():
         if '--verify-only' in sys.argv:
             continue
         requests = [request_for(case, f'{compiler}_{backend}', i, binary) for i, case in enumerate(cases)]
-        results = run_lines([exe], requests)
+        raw_lines = []
+        results = run_lines([exe], requests, raw_lines=raw_lines)
         passed = 0
         for i, case in enumerate(cases):
             problems = check_case(case, results[i], read_log(i, f'{compiler}_{backend}'), ts_results[i], ts_logs[i],
                                   policies=seen.setdefault(case['name'], set()))
+            if case["mode"] == "read" and raw_lines[i] != case.get("pruv_read_line", hand_lines[i]):
+                problems.append("read JSON bytes differ from the expected wire output")
             if problems:
                 failures.append((compiler, backend, case['name'], '; '.join(problems)))
                 print(f'{key}: FAIL {case["name"]}: {problems[0]}', flush=True)
