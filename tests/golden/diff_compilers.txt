@@ -2095,9 +2095,10 @@ must_reject|must_reject/sdl26_ghost_ref_inout.pruv	2 cases: exit 2	llvm=d0f5f03f
 must_reject|must_reject/sdl26_ghost_runtime_use.pruv	2 cases: exit 2	llvm=7a496c94c7e9	rust=7a496c94c7e9
 must_reject|must_reject/sdl26_ghost_trusted.pruv	2 cases: exit 2	llvm=39bdb5f3fbee	rust=39bdb5f3fbee
 must_reject|must_reject/sdl26_ghost_type.pruv	2 cases: exit 2	llvm=c6cd4d947898	rust=c6cd4d947898
-must_reject|must_reject/sdl27_ghost_arm_effect.pruv	2 cases: exit 2	llvm=ec7659e728a5	rust=ec7659e728a5
+must_reject|must_reject/sdl27_ghost_arm_effect.pruv	2 cases: exit 2	llvm=7081eac0de4c	rust=7081eac0de4c
 must_reject|must_reject/sdl27_ghost_arm_mut.pruv	2 cases: exit 2	llvm=4baf124c70db	rust=4baf124c70db
 must_reject|must_reject/sdl27_ghost_closure_use.pruv	2 cases: exit 2	llvm=50fbec3a54d8	rust=50fbec3a54d8
+must_reject|must_reject/sdl27_ghost_loop_type.pruv	2 cases: exit 2	llvm=a86189f81af7	rust=a86189f81af7
 must_reject|must_reject/sdl27_ghost_loop_use.pruv	2 cases: exit 2	llvm=d466be9b6784	rust=d466be9b6784
 must_reject|must_reject/sdl27_wait_for_effect.pruv	2 cases: exit 2	llvm=8ed0da4ebe21	rust=8ed0da4ebe21
 must_reject|must_reject/sdl4_loop_decreases.pruv	2 cases: exit 2	llvm=450c5d3f5c6f	rust=450c5d3f5c6f

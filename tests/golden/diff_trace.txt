@@ -2013,9 +2013,10 @@ must_reject|tests/must_reject/sdl26_ghost_ref_inout.pruv	1 case: obl=0 1	default
 must_reject|tests/must_reject/sdl26_ghost_runtime_use.pruv	1 case: obl=0 1	default=6ed24ed624ca
 must_reject|tests/must_reject/sdl26_ghost_trusted.pruv	1 case: obl=0 1	default=f5e2d69d6ca8
 must_reject|tests/must_reject/sdl26_ghost_type.pruv	1 case: obl=0 1	default=cb38326fb76f
-must_reject|tests/must_reject/sdl27_ghost_arm_effect.pruv	1 case: obl=0 1	default=e02596406bd5
+must_reject|tests/must_reject/sdl27_ghost_arm_effect.pruv	1 case: obl=0 1	default=5d69646d7abd
 must_reject|tests/must_reject/sdl27_ghost_arm_mut.pruv	1 case: obl=0 1	default=cbaca4fba95a
 must_reject|tests/must_reject/sdl27_ghost_closure_use.pruv	1 case: obl=0 1	default=a0630fb4bc22
+must_reject|tests/must_reject/sdl27_ghost_loop_type.pruv	1 case: obl=0 1	default=77714a3d0847
 must_reject|tests/must_reject/sdl27_ghost_loop_use.pruv	1 case: obl=0 1	default=db5edbec29f9
 must_reject|tests/must_reject/sdl27_wait_for_effect.pruv	1 case: obl=0 1	default=0dc20a3a8ccb
 must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=5 1	default=8794618ea5f4

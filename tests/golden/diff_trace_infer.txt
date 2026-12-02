@@ -2012,9 +2012,10 @@ must_reject|tests/must_reject/sdl26_ghost_ref_inout.pruv	1 case: obl=0 1	--infer
 must_reject|tests/must_reject/sdl26_ghost_runtime_use.pruv	1 case: obl=0 1	--infer=3ea7daa5eafc
 must_reject|tests/must_reject/sdl26_ghost_trusted.pruv	1 case: obl=0 1	--infer=8de675c49ef7
 must_reject|tests/must_reject/sdl26_ghost_type.pruv	1 case: obl=0 1	--infer=487c16335997
-must_reject|tests/must_reject/sdl27_ghost_arm_effect.pruv	1 case: obl=0 1	--infer=9de72ae63972
+must_reject|tests/must_reject/sdl27_ghost_arm_effect.pruv	1 case: obl=0 1	--infer=12247d6e6342
 must_reject|tests/must_reject/sdl27_ghost_arm_mut.pruv	1 case: obl=0 1	--infer=2e98a1c3b824
 must_reject|tests/must_reject/sdl27_ghost_closure_use.pruv	1 case: obl=0 1	--infer=9e0bdd3f295f
+must_reject|tests/must_reject/sdl27_ghost_loop_type.pruv	1 case: obl=0 1	--infer=baf8dbce90b2
 must_reject|tests/must_reject/sdl27_ghost_loop_use.pruv	1 case: obl=0 1	--infer=bae8e9a575f6
 must_reject|tests/must_reject/sdl27_wait_for_effect.pruv	1 case: obl=0 1	--infer=0e79e680c585
 must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=13 1	--infer=7b9b893bf926
