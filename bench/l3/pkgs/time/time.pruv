@@ -361,6 +361,7 @@ pub struct IsoText { status: i64, at: Option<String> }
 // The 24 checked ASCII bytes as an owned String (one copy).
 fn stamp_string(b: [u8]) -> String ! alloc
   requires len(b) == 24 && (forall i in 0..24: 0 <= b[i] && b[i] < 128)
+  ensures len(result) == 24
 {
   return string_from(subview(b, 0, 24));
 }
@@ -370,6 +371,7 @@ fn owned(i: Iso) -> IsoText ! alloc
   requires is_some(i.at) ==> (some_val(i.at)[4] == 45 && some_val(i.at)[7] == 45 && some_val(i.at)[10] == 84 && some_val(i.at)[13] == 58 && some_val(i.at)[16] == 58 && some_val(i.at)[19] == 46 && some_val(i.at)[23] == 90)
   requires is_some(i.at) ==> (forall k in 0..24: (k == 4 || k == 7 || k == 10 || k == 13 || k == 16 || k == 19 || k == 23 || (48 <= some_val(i.at)[k] && some_val(i.at)[k] <= 57)))
   ensures result.status == 0
+  ensures is_some(result.at) ==> len(some_val(result.at)) == 24
 {
   match i.at {
     Some(a) => { return IsoText { status: 0, at: Some::<String>(stamp_string(a)) }; }
@@ -380,6 +382,7 @@ fn owned(i: Iso) -> IsoText ! alloc
 // hand iso_str over a string value: the digit branch, then `canonical_iso(s).then(|| s.clone())`.
 fn text_string(v: str) -> IsoText ! alloc
   ensures result.status == 0
+  ensures is_some(result.at) ==> len(some_val(result.at)) == 24
 {
   let t: ref str = crate::text::trim(v);
   if len(t) > 0 && ascii_digits(t) { return owned(from_digits(t)); }
@@ -391,6 +394,7 @@ fn text_string(v: str) -> IsoText ! alloc
 pub fn iso_text(doc: crate::json::JsonDocument, id: i64) -> IsoText ! alloc
   requires crate::json::doc_strings(doc)
   ensures result.status == 0 || (result.status == -4 && !is_some(result.at))
+  ensures is_some(result.at) ==> len(some_val(result.at)) == 24
 {
   let k: i64 = crate::access::kind(doc, id);
   if k < 0 { return IsoText { status: -4, at: None::<String> }; }

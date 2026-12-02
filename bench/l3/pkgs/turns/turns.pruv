@@ -1,12 +1,12 @@
 // L3-1 turn collector, hand `Collector` (VecDeque<Draft>) and `Draft` (handrust/src/lib.rs).
 // drafts holds at most 200 drafts, oldest at the front and the current one at the back (len - 1), as the hand
 // VecDeque (4.4h-VD): a begin with 200 drafts pops the oldest, clears it and refills it, then every begin pushes
-// its draft at the back. Each draft owns its prompt and reply bytes; createdAt and completedAt are hand `Stamp`
-// values (Option<[u8; 24]>, 4.4h-ST), assigned whole.
+// its draft at the back. Each draft owns its prompt and reply bytes; createdAt and completedAt are owned optional
+// 24-byte timestamp strings.
 
 pub struct Plan { kept: i64, total: i64, bytes: i64 }
 
-pub struct Draft { prompt: [u8], reply: [u8], used: usize, tools: i64, created: Option<[u8; 24]>, completed: Option<[u8; 24]>, clipped: bool }
+pub struct Draft { prompt: [u8], reply: [u8], used: usize, tools: i64, created: Option<String>, completed: Option<String>, clipped: bool }
 
 pub struct Collector { drafts: VecDeque<Draft>, begun: usize, active: bool, lost: bool }
 
@@ -15,6 +15,7 @@ pub pred fn ok(c: Collector) -> bool {
     (c.begun <= 200 ==> len(c.drafts) == c.begun) && (c.begun > 200 ==> len(c.drafts) == 200) &&
     (c.active ==> c.begun >= 1) &&
     (forall i in 0..len(c.drafts): (
+      (is_some(c.drafts[i].created) ==> len(some_val(c.drafts[i].created)) == 24) && (is_some(c.drafts[i].completed) ==> len(some_val(c.drafts[i].completed)) == 24) &&
       len(c.drafts[i].prompt) <= 32768 &&
       len(c.drafts[i].reply) <= c.drafts[i].used && c.drafts[i].used <= 32768 &&
       0 <= c.drafts[i].tools && c.drafts[i].tools <= 1000000000000000));
@@ -43,8 +44,9 @@ pub fn current(c: Collector) -> i64
 // begin: new current draft (evicting the oldest once 200 exist), prompt clipped to 32768 bytes (longest
 // whole-scalar prefix), clipped set when the original exceeded the cap or lost was set, lost cleared,
 // reply/budget/tools/completedAt reset, optional createdAt stored.
-pub fn begin(inout c: Collector, prompt: str, created_text: str) -> () ! alloc
+pub fn begin(inout c: Collector, prompt: str, take created: Option<String>) -> () ! alloc
   requires ok(c) && c.begun < 1000000000000
+  requires is_some(created) ==> len(some_val(created)) == 24
   requires len(prompt) <= 100000000
   ensures ok(c)
   ensures c.begun == old(c).begun + 1 && c.active && !c.lost
@@ -53,17 +55,17 @@ pub fn begin(inout c: Collector, prompt: str, created_text: str) -> () ! alloc
   ensures len(c.drafts[len(c.drafts) - 1].prompt) == len(prompt) || (forall t in len(c.drafts[len(c.drafts) - 1].prompt) + 1..32769: !is_char_boundary(prompt, t))
   ensures c.drafts[len(c.drafts) - 1].clipped == (len(prompt) > 32768 || old(c).lost)
   ensures len(c.drafts[len(c.drafts) - 1].reply) == 0 && c.drafts[len(c.drafts) - 1].used == 0 && c.drafts[len(c.drafts) - 1].tools == 0 && !is_some(c.drafts[len(c.drafts) - 1].completed)
-  ensures is_some(c.drafts[len(c.drafts) - 1].created) == (len(created_text) == 24)
+  ensures is_some(c.drafts[len(c.drafts) - 1].created) == is_some(created)
 {
   let bytes: ref [u8] = str_bytes(prompt);
-  let created: Option<[u8; 24]> = stamp(created_text);
-  begin_bytes(inout c, bytes, created);
+  begin_bytes(inout c, bytes, move created);
 }
 
-// hand `Collector::begin(&mut self, prompt: &[u8], created: Option<[u8; 24]>)`: the caller's stamp is stored as is.
-pub fn begin_bytes(inout c: Collector, prompt: [u8], created: Option<[u8; 24]>) -> () ! alloc
+// hand `Collector::begin(&mut self, prompt: &[u8], created: Option<String>)`: the caller's stamp is stored as is.
+pub fn begin_bytes(inout c: Collector, prompt: [u8], take created: Option<String>) -> () ! alloc
   requires ok(c) && c.begun < 1000000000000
   requires utf8_valid_span(prompt, 0, len(prompt))
+  requires is_some(created) ==> len(some_val(created)) == 24
   requires len(prompt) <= 100000000
   ensures ok(c)
   ensures c.begun == old(c).begun + 1 && c.active && !c.lost
@@ -84,8 +86,8 @@ pub fn begin_bytes(inout c: Collector, prompt: [u8], created: Option<[u8; 24]>) 
         d.prompt = truncate(d.prompt, 0);
         arr_append(inout d.prompt, prompt, 0, n);
         d.reply = truncate(d.reply, 0);
-        d.created = created;
-        d.completed = None::<[u8; 24]>;
+        d.created = move created;
+        d.completed = None::<String>;
         d.used = 0;
         d.tools = 0;
         d.clipped = cl;
@@ -97,7 +99,7 @@ pub fn begin_bytes(inout c: Collector, prompt: [u8], created: Option<[u8; 24]>) 
     let mut p: [u8] = alloc(0, 0);
     arr_append(inout p, prompt, 0, n);
     let r: [u8] = alloc(0, 0);
-    c.drafts = vec_push::<Draft>(move c.drafts, Draft { prompt: move p, reply: move r, used: 0, tools: 0, created: created, completed: None::<[u8; 24]>, clipped: cl });
+    c.drafts = vec_push::<Draft>(move c.drafts, Draft { prompt: move p, reply: move r, used: 0, tools: 0, created: move created, completed: None::<String>, clipped: cl });
   }
   c.begun = c.begun + 1;
   c.active = true;
@@ -138,26 +140,27 @@ pub fn tool(inout c: Collector, n: i64) -> ()
 // when it fits the remaining budget, else its longest whole-scalar prefix is appended, the budget counter
 // saturates at 32768 and clipped is set. The counter is separate from the actual reply length (a multibyte cut
 // leaves unused bytes that later calls must not fill).
-pub fn answer(inout c: Collector, text: str, at_text: str) -> () ! alloc
+pub fn answer(inout c: Collector, text: str, take at: Option<String>) -> () ! alloc
   requires ok(c)
+  requires is_some(at) ==> len(some_val(at)) == 24
   requires len(text) <= 100000000
   ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
   ensures len(c.drafts) == len(old(c).drafts)
-  ensures (c.active && len(at_text) == 24) ==> is_some(c.drafts[len(c.drafts) - 1].completed)
+  ensures (c.active && is_some(at)) ==> is_some(c.drafts[len(c.drafts) - 1].completed)
   ensures (c.active && len(text) > 0 && len(old(c).drafts[len(old(c).drafts) - 1].reply) > 0 &&
     len(text) + 2 <= 32768 - i64(old(c).drafts[len(old(c).drafts) - 1].used)) ==>
     len(c.drafts[len(c.drafts) - 1].reply) == len(old(c).drafts[len(old(c).drafts) - 1].reply) + 2 + len(text)
   ensures c.active ==> c.drafts[len(c.drafts) - 1].tools == old(c).drafts[len(old(c).drafts) - 1].tools
 {
   let bytes: ref [u8] = str_bytes(text);
-  let at: Option<[u8; 24]> = stamp(at_text);
-  answer_bytes(inout c, bytes, at);
+  answer_bytes(inout c, bytes, move at);
 }
 
-// hand `Collector::answer(&mut self, text: &[u8], at: Option<[u8; 24]>)`
-pub fn answer_bytes(inout c: Collector, text: [u8], at: Option<[u8; 24]>) -> () ! alloc
+// hand `Collector::answer(&mut self, text: &[u8], at: Option<String>)`
+pub fn answer_bytes(inout c: Collector, text: [u8], take at: Option<String>) -> () ! alloc
   requires ok(c)
   requires utf8_valid_span(text, 0, len(text))
+  requires is_some(at) ==> len(some_val(at)) == 24
   requires len(text) <= 100000000
   ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
   ensures len(c.drafts) == len(old(c).drafts)
@@ -171,10 +174,7 @@ pub fn answer_bytes(inout c: Collector, text: [u8], at: Option<[u8; 24]>) -> () 
   let k: i64 = len(c.drafts) - 1;
   match vec_at_mut::<Draft>(inout c.drafts, k) {
     Some(d) => {
-      match at {
-        Some(x) => { d.completed = at; }
-        None => {}
-      }
+      if let Some(x) = at { d.completed = Some::<String>(move x); }
       if len(text) == 0 || d.used >= 32768 { return; }
       let mut sep: i64 = 0;
       if len(d.reply) > 0 { sep = 2; }
@@ -200,7 +200,8 @@ pub fn answer_bytes(inout c: Collector, text: [u8], at: Option<[u8; 24]>) -> () 
 }
 
 // hand `s.map_or(0, |s| s.len())`
-fn stamp_len(s: Option<[u8; 24]>) -> i64
+fn stamp_len(s: Option<String>) -> i64
+  requires is_some(s) ==> len(some_val(s)) == 24
   ensures result == 0 || result == 24
   ensures is_some(s) == (result == 24)
 {
@@ -211,22 +212,16 @@ fn stamp_len(s: Option<[u8; 24]>) -> i64
 }
 
 // The stamp's bytes appended when present (hand `put` on `Some(b)`).
-fn put_stamp(inout text: [u8], s: Option<[u8; 24]>) -> () ! alloc
+fn put_stamp(inout text: [u8], s: Option<String>) -> () ! alloc
   requires len(text) <= 100000000
+  requires is_some(s) ==> len(some_val(s)) == 24
   ensures is_some(s) ==> len(text) == len(old(text)) + 24
   ensures !is_some(s) ==> len(text) == len(old(text))
 {
   match s {
-    Some(a) => { put24(inout text, a); }
+    Some(a) => { arr_append(inout text, a, 0, len(a)); }
     None => {}
   }
-}
-
-fn put24(inout text: [u8], b: [u8]) -> () ! alloc
-  requires len(text) <= 100000000 && len(b) <= 24
-  ensures len(text) == len(old(text)) + len(b)
-{
-  arr_append(inout text, b, 0, len(b));
 }
 
 // Count the newest kept turns, counting only prompt and reply bytes toward the trim cap (hand
@@ -271,7 +266,7 @@ pub struct Finished { turns: Vec<Draft>, trimmed: bool, bytes: i64 }
 
 pub pred fn finished_ok(f: Finished) -> bool {
   return len(f.turns) <= 200 && 0 <= f.bytes && f.bytes <= 2106752 &&
-    (forall i in 0..len(f.turns): (len(f.turns[i].prompt) <= 32768 && len(f.turns[i].reply) <= 32768));
+    (forall i in 0..len(f.turns): ((is_some(f.turns[i].created) ==> len(some_val(f.turns[i].created)) == 24) && (is_some(f.turns[i].completed) ==> len(some_val(f.turns[i].completed)) == 24) && len(f.turns[i].prompt) <= 32768 && len(f.turns[i].reply) <= 32768));
 }
 
 pub fn finish(take c: Collector) -> Finished ! alloc
@@ -285,8 +280,8 @@ pub fn finish(take c: Collector) -> Finished ! alloc
   while len(owned.drafts) > 0
     invariant len(owned.drafts) <= 200 && 0 <= p.kept && p.kept <= 200
     invariant len(turns) + len(owned.drafts) <= 200
-    invariant forall i in 0..len(owned.drafts): (len(owned.drafts[i].prompt) <= 32768 && len(owned.drafts[i].reply) <= 32768)
-    invariant forall i in 0..len(turns): (len(turns[i].prompt) <= 32768 && len(turns[i].reply) <= 32768)
+    invariant forall i in 0..len(owned.drafts): ((is_some(owned.drafts[i].created) ==> len(some_val(owned.drafts[i].created)) == 24) && (is_some(owned.drafts[i].completed) ==> len(some_val(owned.drafts[i].completed)) == 24) && len(owned.drafts[i].prompt) <= 32768 && len(owned.drafts[i].reply) <= 32768)
+    invariant forall i in 0..len(turns): ((is_some(turns[i].created) ==> len(some_val(turns[i].created)) == 24) && (is_some(turns[i].completed) ==> len(some_val(turns[i].completed)) == 24) && len(turns[i].prompt) <= 32768 && len(turns[i].reply) <= 32768)
     decreases len(owned.drafts)
   {
     let keep: bool = len(owned.drafts) <= p.kept;
@@ -379,19 +374,6 @@ fn clip_len(s: [u8], max: i64) -> i64
   return i;
 }
 
-
-fn stamp(s: str) -> Option<[u8; 24]>
-  ensures is_some(result) == (len(s) == 24)
-{
-  if len(s) != 24 { return None::<[u8; 24]>; }
-  let mut a: [u8; 24] = [u8(0); 24];
-  let mut i: i64 = 0;
-  while i < 24
-    invariant 0 <= i && i <= 24 && len(s) == 24
-    decreases 24 - i
-  { a[i] = u8(s[i]); i = i + 1; }
-  return Some::<[u8; 24]>(a);
-}
 
 pub struct Collected { turns: [i64], text: [u8], kept: i64, trimmed: i64 }
 pub fn packet(f: Finished, base: i64, newest: bool) -> Collected ! alloc

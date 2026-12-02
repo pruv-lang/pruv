@@ -104,19 +104,13 @@ pub fn iso_bytes(d: crate::json::JsonDocument, id: i64) -> [u8] ! alloc
   return none2;
 }
 
-// iso_bytes as str ("" absent, 24 bytes present, "x" defect)
-fn iso_str(d: crate::json::JsonDocument, id: i64) -> str ! alloc
+// A missing timestamp is absent.
+fn iso_str(d: crate::json::JsonDocument, id: i64) -> crate::time::IsoText ! alloc
   requires crate::json::doc_strings(d)
-  ensures len(result) == 0 || len(result) == 1 || len(result) == 24
+  ensures is_some(result.at) ==> len(some_val(result.at)) == 24
 {
-  let none: str = "";
-  let flag: str = "x";
-  let b: [u8] = iso_bytes(d, id);
-  if len(b) == 0 { return copy(none); }
-  if len(b) != 24 { return copy(flag); }
-  let s: str = crate::jstr::owned_text(move b);
-  if len(s) != 24 { return copy(flag); }
-  return move s;
+  if id < 0 { return crate::time::IsoText { status: 0, at: None::<String> }; }
+  return crate::time::iso_text(d, id);
 }
 
 // Tape id of info.time.<key> when info.time is an object and the key exists, else -1 (record(info.time)?.key).
@@ -160,9 +154,9 @@ fn feed_user(d: crate::json::JsonDocument, info: i64, parts: i64, inout collecto
     mt.open = false;  // MUT:M13 => mt.open = mt.open;
     return 0;
   }
-  let at: str = iso_str(d, stamp(d, info, "created"));
-  if len(at) == 1 { return -1; }
-  crate::turns::begin(inout collector, txt, at);
+  let at: crate::time::IsoText = iso_str(d, stamp(d, info, "created"));
+  if at.status != 0 { return -1; }
+  crate::turns::begin(inout collector, txt, move at.at);
   mt.open = true;
   return 0;
 }
@@ -190,9 +184,9 @@ fn feed_assistant(d: crate::json::JsonDocument, info: i64, parts: i64, inout col
   }
   if !mt.open { return 0; }
   let txt: str = text_of(d, parts, false);
-  let at: str = iso_str(d, stamp(d, info, "completed"));
-  if len(at) == 1 { return -1; }
-  crate::turns::answer(inout collector, txt, at);
+  let at: crate::time::IsoText = iso_str(d, stamp(d, info, "completed"));
+  if at.status != 0 { return -1; }
+  crate::turns::answer(inout collector, txt, move at.at);
   let tools: i64 = count_tools(d, parts);
   crate::turns::tool(inout collector, tools);
   return 0;

@@ -253,34 +253,25 @@ fn visible(doc: crate::json::JsonDocument, j: i64) -> i64 ! alloc
   return 1;
 }
 
-// hand iso(timestamp): a missing field is Value::Null (None), the raw token is formatted by iso_raw; -4 is a defect.
-fn doc_stamp(doc: crate::json::JsonDocument, tf: i64) -> crate::time::Iso ! alloc
+// A missing timestamp is absent. Preserve the decoder status for a present value.
+fn doc_stamp(doc: crate::json::JsonDocument, tf: i64) -> crate::time::IsoText ! alloc
+  requires crate::json::doc_strings(doc)
   ensures result.status == 0 || result.status == -4
-  ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
-  ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
+  ensures is_some(result.at) ==> len(some_val(result.at)) == 24
 {
-  if tf == -1 { return crate::time::Iso { status: 0, at: None::<[u8; 24]> }; }
-  let s: crate::access::Span = crate::access::raw_span(doc, tf);
-  if tf >= 0 && s.status == 0 { return crate::time::iso_raw(doc.source, s.start, s.end); }
-  return crate::time::Iso { status: -4, at: None::<[u8; 24]> };
+  if tf == -1 { return crate::time::IsoText { status: 0, at: None::<String> }; }
+  return crate::time::iso_text(doc, tf);
 }
 
-// hand `iso(..).unwrap_or_default()`-style text of a stamp: the owned 24 bytes (hand `to_vec`), or empty when absent.
-fn stamp_text(i: crate::time::Iso) -> [u8] ! alloc
-  requires is_some(i.at) ==> (forall k in 0..24: (k == 4 || k == 7 || k == 10 || k == 13 || k == 16 || k == 19 || k == 23 || (48 <= some_val(i.at)[k] && some_val(i.at)[k] <= 57)))
-  requires is_some(i.at) ==> (some_val(i.at)[4] == 45 && some_val(i.at)[7] == 45 && some_val(i.at)[10] == 84 && some_val(i.at)[13] == 58 && some_val(i.at)[16] == 58 && some_val(i.at)[19] == 46 && some_val(i.at)[23] == 90)
-  ensures utf8_valid(result)
-  ensures len(result) == 0 || len(result) == 24
+// Each visible answer part gives the collector its own copy of the event timestamp.
+fn stamp_text(at: Option<String>) -> Option<String> ! alloc
+  requires is_some(at) ==> len(some_val(at)) == 24
+  ensures is_some(result) ==> len(some_val(result)) == 24
 {
-  match i.at {
-    Some(b) => {
-      let v: [u8] = copy(b);
-      return v;
-    }
-    None => {}
+  match at {
+    Some(s) => { return Some::<String>(string_from(s)); }
+    None => { return None::<String>; }
   }
-  let e: [u8] = alloc(0, 0);
-  return e;
 }
 
 // hand Action::User: the joined prompt starts a turn when it is not blank, with iso(timestamp).
@@ -297,20 +288,19 @@ fn user_entry(doc: crate::json::JsonDocument, tf: i64, inout collector: crate::t
     crate::entry::Field::Defect(e) => { return false; }
     crate::entry::Field::Value(prompt) => {
       if len(prompt) > 100000000 { return false; }
-      let created: crate::time::Iso = doc_stamp(doc, tf);
+      let created: crate::time::IsoText = doc_stamp(doc, tf);
       if created.status < 0 { return false; }
-      let ct: [u8] = stamp_text(created);
-      crate::turns::begin(inout collector, prompt, subview(ct, 0, len(ct)));
+      crate::turns::begin(inout collector, prompt, move created.at);
       return true;
     }
   }
 }
 
 // hand Action::Assistant, attached turn: for each visible part, answer(text, at) or a functionCall tool.
-fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: str, inout collector: crate::turns::Collector) -> bool ! alloc
+fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: Option<String>, inout collector: crate::turns::Collector) -> bool ! alloc
   requires crate::json::doc_strings(doc)
   requires 0 <= c && c < len(doc.tape) / 6
-  requires len(at) == 0 || len(at) == 24
+  requires is_some(at) ==> len(some_val(at)) == 24
   requires crate::turns::ok(collector) && collector.begun <= 4294967295
   requires collector.active && crate::turns::tools_within(collector, 1000000000000000 - 1048576)
   ensures crate::turns::ok(collector)
@@ -341,7 +331,7 @@ fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: str, inout collector
         match plain {
           Some(text) => {
             if len(text) > 100000000 { return false; }
-            crate::turns::answer(inout collector, text, at);
+            crate::turns::answer(inout collector, text, stamp_text(at));
           }
           None => {
             let t: crate::jstr::Text = crate::access::string_text_scanned_owned(doc, tx);
@@ -349,7 +339,7 @@ fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: str, inout collector
               crate::jstr::Text::InternalInvariant(e) => { return false; }
               crate::jstr::Text::Decoded(text) => {
                 if len(text) > 100000000 { return false; }
-                crate::turns::answer(inout collector, text, at);
+                crate::turns::answer(inout collector, text, stamp_text(at));
               }
             }
           }
@@ -420,13 +410,12 @@ fn replay(events: Vec<Event>, docs: Vec<crate::json::JsonDocument>, chain: crate
               }
               // hand: if collector.attached { let at = iso(timestamp); for part in visible_parts(parts) { .. } }
               if collector.active {
-                let at: crate::time::Iso = doc_stamp(vec_get::<crate::json::JsonDocument>(docs, event.c), event.timestamp);
+                let at: crate::time::IsoText = doc_stamp(vec_get::<crate::json::JsonDocument>(docs, event.c), event.timestamp);
                 if at.status < 0 { return Replay { model: move model, defect: start }; }
-                let atx: [u8] = stamp_text(at);
                 let c: i64 = parts_of(vec_get::<crate::json::JsonDocument>(docs, event.c));
                 if c < -1 { return Replay { model: move model, defect: start }; }
                 if c >= 0 {
-                  if !answer_parts(vec_get::<crate::json::JsonDocument>(docs, event.c), c, subview(atx, 0, len(atx)), inout collector) {
+                  if !answer_parts(vec_get::<crate::json::JsonDocument>(docs, event.c), c, at.at, inout collector) {
                     return Replay { model: move model, defect: start };
                   }
                 }
