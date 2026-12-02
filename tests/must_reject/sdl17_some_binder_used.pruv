@@ -1,0 +1,11 @@
+// SD-LANG-17 (b18): a binder moved by a bare `Some(q)` is dead after it
+struct P { s: String, n: i64 }
+enum E { Has(p: P), Empty }
+fn mk() -> E ! alloc { return E::Has(P { s: string_from("ab"), n: 1 }); }
+fn f() -> i64 ! alloc {
+  let e: E = mk();
+  let mut o: Option<P> = None::<P>;
+  let mut k: i64 = 0;
+  match e { E::Has(q) => { o = Some::<P>(q); k = len(q.s); } E::Empty => {} }
+  return k;
+}

@@ -1,0 +1,15 @@
+// spec: R-6e-31k accept
+// SD-LANG-17 (SD-LANG-15 audit): `Some(call())` keeps the call's payload bytes for the proof
+struct P { s: String, n: i64 }
+fn mk() -> P ! alloc
+  ensures len(result.s) == 2 && result.s[0] == 104 && result.s[1] == 105
+{
+  return P { s: string_from("hi"), n: 1 };
+}
+fn first() -> i64 ! alloc
+  ensures result == 105
+{
+  let o: Option<P> = Some::<P>(mk());
+  match o { Some(q) => { if len(q.s) != 2 { return 0; } return string_byte(q.s, 1); } None => { return 0; } }
+}
+pub fn main() -> () { return; }

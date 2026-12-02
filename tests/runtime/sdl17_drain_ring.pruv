@@ -1,0 +1,62 @@
+// R-6e-32 (gap 32b): vec_drain of a wrapped VecDeque ring (front side and back side moves) and of a Vec of records
+struct D { a: [u8], t: i64 }
+
+fn mk(t: i64) -> D ! alloc
+  requires 0 <= t && t <= 9
+{
+  let p: [u8] = alloc(t, 0);
+  return D { a: move p, t: t };
+}
+
+fn digits(q: VecDeque<D>) -> i64
+  ensures 0 <= result && result <= 99999999
+{
+  let mut s: i64 = 0;
+  let mut j: i64 = 0;
+  while j < len(q) invariant 0 <= j && j <= len(q) && 0 <= s && s <= 99999999 decreases len(q) - j {
+    let t: i64 = vec_get::<D>(q, j).t;
+    let n: i64 = len(vec_get::<D>(q, j).a);
+    if t >= 0 && t <= 9 && n == t && s <= 9999999 { s = s * 10 + t; }
+    j = j + 1;
+  }
+  return s;
+}
+
+fn digitsv(v: Vec<D>) -> i64
+  ensures 0 <= result && result <= 99999999
+{
+  let mut s: i64 = 0;
+  let mut j: i64 = 0;
+  while j < len(v) invariant 0 <= j && j <= len(v) && 0 <= s && s <= 99999999 decreases len(v) - j {
+    let t: i64 = vec_get::<D>(v, j).t;
+    let n: i64 = len(vec_get::<D>(v, j).a);
+    if t >= 0 && t <= 9 && n == t && s <= 9999999 { s = s * 10 + t; }
+    j = j + 1;
+  }
+  return s;
+}
+
+pub fn run(a: i64, b: i64) -> i64 ! alloc
+  requires 0 <= a && a <= b && b <= 8
+{
+  let mut q: VecDeque<D> = vec_new::<D>();
+  let mut v: Vec<D> = vec_new::<D>();
+  let mut i: i64 = 0;
+  while i < 8 invariant 0 <= i && i <= 8 && len(q) == i && len(v) == i decreases 8 - i {
+    q = vec_push::<D>(move q, mk(i));
+    v = vec_push::<D>(move v, mk(i));
+    i = i + 1;
+  }
+  // pop six from the front and push six: the ring head moves to 6 and the live slots wrap
+  let mut k: i64 = 0;
+  while k < 6 invariant 0 <= k && k <= 6 && len(q) == 8 && len(v) == 8 decreases 6 - k {
+    match vec_pop_front::<D>(inout q) {
+      Some(d) => { q = vec_push::<D>(move q, mk(9 - k)); }
+      None => { }
+    }
+    k = k + 1;
+  }
+  vec_drain::<D>(inout q, a, b);
+  vec_drain::<D>(inout v, a, b);
+  return digits(q) * 1000000000 + digitsv(v);
+}

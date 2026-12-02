@@ -1,0 +1,15 @@
+// SD-LANG-17 (RUST_PARITY 19.31): an `Option<P>` local (P owns a String) frees its payload at scope end in LLVM, a
+// reassignment frees the old payload, and a read-only `match` leaves it to that drop
+struct P { s: String, n: i64 }
+fn mk(n: i64) -> P ! alloc { return P { s: string_from("abcd"), n: n }; }
+pub fn run(n: i64) -> i64 ! alloc {
+  if n < 0 || n > 1000 { return 0; }
+  let mut o: Option<P> = Some::<P>(mk(n));
+  let mut t: i64 = 0;
+  match o { Some(q) => { if q.n < 0 || q.n > 1000 || len(q.s) > 1000 { return 0; } t = q.n + len(q.s); } None => {} }
+  o = Some::<P>(mk(n + 1));
+  match o { Some(q) => { if q.n < 0 || q.n > 1000 || t > 10000 { return 0; } t = t * 100 + q.n; } None => {} }
+  o = None::<P>;
+  return t;
+}
+pub fn main() -> () { return; }

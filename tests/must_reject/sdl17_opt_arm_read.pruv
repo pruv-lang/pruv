@@ -1,0 +1,16 @@
+// SD-LANG-17 end audit (B): the arm of a consuming match on an Option<P> local cannot read the local before reassigning it
+struct P { s: String, n: i64 }
+pub fn run(n: i64) -> i64 ! alloc {
+  let mut o: Option<P> = Some::<P>(P { s: string_from("abcd"), n: n });
+  let mut t: i64 = 0;
+  match o {
+    Some(q) => {
+      let c: Option<P> = o;
+      o = None::<P>;
+      match c { Some(r) => { if len(r.s) <= 100 { t = len(r.s); } } None => {} }
+      if len(q.s) <= 100 { t = t + len(q.s); }
+    }
+    None => { }
+  }
+  return t;
+}

@@ -1,0 +1,30 @@
+// SD-LANG-17 (R-6g4-6a): arr_append from a [u16; 2], from a const-generic [u8; N] parameter (A8) and from a fixed
+// field of a record local, which LLVM reads at its own address (A9)
+struct B { buf: [u8; 8], n: i64 }
+fn put<const N: i64>(inout v: [u8], a: [u8; N]) -> () ! alloc
+  requires len(v) + len(a) <= 1000
+  ensures len(v) == old(len(v)) + len(a)
+{
+  arr_append(inout v, a, 0, len(a));
+}
+pub fn run(k: i64) -> i64 ! alloc
+  requires 0 <= k && k <= 100
+{
+  let mut w: [u16] = alloc(0, 0);
+  let units: [u16; 2] = [1, 60000];
+  arr_append(inout w, units, 0, 2);
+  let mut v: [u8] = alloc(0, 0);
+  let a: [u8; 3] = [4, 5, 6];
+  put::<3>(inout v, a);
+  let mut b: B = B { buf: [3; 8], n: 1 };
+  b.buf[1] = 9;
+  b.buf[2] = 200;
+  arr_append(inout v, b.buf, 1, 2);
+  let mut acc: i64 = i64(w[1]) + len(w) + k;
+  let mut i: i64 = 0;
+  while i < len(v) invariant 0 <= i && i <= len(v) && len(v) == 5 && 0 <= acc && acc <= 61000 + 255 * i decreases len(v) - i {
+    acc = acc + i64(v[i]);
+    i = i + 1;
+  }
+  return acc;
+}

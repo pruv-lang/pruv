@@ -1,0 +1,4 @@
+// SD-LANG-17 (R-6g9-21, A5): a field write of the source while a ref local reads it is rejected, so the LLVM shallow
+// record copy of the ref local is never observed
+struct D { p: [u8], n: i64 }
+fn f() -> i64 ! alloc { let p0: [u8] = alloc(3, 1); let mut d: D = D { p: move p0, n: 2 }; let a: ref D = d; d.n = 7; return a.n; }

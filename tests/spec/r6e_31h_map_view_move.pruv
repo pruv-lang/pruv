@@ -1,0 +1,11 @@
+// spec: R-6e-31h reject
+// SD-LANG-17 (19.31 direct test): the binder of a map view field match is a str view and cannot be returned as an owned String
+struct Turn { plan: Option<String>, n: i64 }
+fn f(m: HashMap<i64, Turn>) -> String {
+  match map_get::<i64, Turn>(m, 1) {
+    Some(t) => {
+      match t.plan { Some(s) => { return s; } None => { return string_from("x"); } }
+    }
+    None => { return string_from("y"); }
+  }
+}

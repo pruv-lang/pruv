@@ -1,0 +1,11 @@
+// spec: R-6e-31h accept
+// SD-LANG-17 (19.31 direct test): a match of an Option<String> field of a map view binding views the payload
+struct Turn { plan: Option<String>, n: i64 }
+fn f(m: HashMap<i64, Turn>) -> i64 {
+  match map_get::<i64, Turn>(m, 1) {
+    Some(t) => {
+      match t.plan { Some(s) => { return len(s); } None => { return 0; } }
+    }
+    None => { return -1; }
+  }
+}

@@ -1,0 +1,5 @@
+// spec: R-6-2a reject
+// SD-LANG-17: the Result observers stay out of a pred body
+struct W { r: Result<i64, i64>, n: i64 }
+pred fn good(w: W) -> bool { return is_ok(w.r) && ok_val(w.r) > 0; }
+fn f(w: W) -> i64 requires good(w) { return 1; }

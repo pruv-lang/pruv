@@ -1,0 +1,5 @@
+// spec: R-6e-32b reject
+struct D { n: i64 }
+fn convert(take q: VecDeque<D>) -> Vec<D> ! alloc {
+  return vec_from_deque::<D>(q);
+}

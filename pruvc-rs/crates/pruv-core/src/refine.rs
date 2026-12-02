@@ -319,6 +319,13 @@ fn place_root(place: &Expr) -> Option<&str> {
     }
 }
 
+/// The names a statement list assigns (directly, by index, or as an inout operand), nested blocks included.
+pub(crate) fn assigned_names(stmts: &[Stmt]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    assigned(stmts, &mut out, &[]);
+    out
+}
+
 fn assigned<'a>(stmts: &'a [Stmt], out: &mut HashSet<String>, aliases: &[(&'a str, &'a str)]) {
     let mut aliases = aliases.to_vec();
     for st in stmts {

@@ -1,0 +1,5 @@
+// spec: R-6-2a reject
+// SD-LANG-17: some_val in a pred needs is_some where the pred expands, as in a written requires
+struct W { o: Option<i64>, n: i64 }
+pred fn pos(w: W) -> bool { return some_val(w.o) > 0; }
+fn f(w: W) -> i64 requires pos(w) { return 1; }

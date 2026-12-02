@@ -1,0 +1,9 @@
+// spec: R-6e-23b accept
+// SD-LANG-17 (SD-LANG-15 audit): the String keeps every byte of the moved str
+fn bytes() -> String ! alloc
+  ensures len(result) == 3 && result[0] == 97 && result[1] == 98 && result[2] == 99
+{
+  let s: str = string_into_str(string_from("abc"));
+  return str_into_string(move s);
+}
+pub fn main() -> () { return; }

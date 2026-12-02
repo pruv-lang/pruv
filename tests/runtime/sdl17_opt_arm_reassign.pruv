@@ -1,0 +1,16 @@
+// SD-LANG-17 end audit (B): reassigning the scrutinee inside the arm keeps the binder's buffer alive
+struct P { s: String, n: i64 }
+pub fn run(n: i64) -> i64 ! alloc {
+  let mut o: Option<P> = Some::<P>(P { s: string_from("abcd"), n: n });
+  let mut t: i64 = 0;
+  match o {
+    Some(q) => {
+      o = None::<P>;
+      let z: String = string_from("wxyz");
+      if string_eq(q.s, "abcd") { t = 1; }
+      if len(z) == 4 { t = t + 10; }
+    }
+    None => { }
+  }
+  return t;
+}

@@ -1,0 +1,11 @@
+// SD-LANG-17 (b18): a bare `Some(q)` of a record binder moves the scrutinee as `Some(move q)` does, so a later use of it is a use after move
+struct P { s: String, n: i64 }
+enum E { Has(p: P), Empty }
+fn mk() -> E ! alloc { return E::Has(P { s: string_from("ab"), n: 1 }); }
+fn g(e: E) -> i64 { return 1; }
+fn f() -> i64 ! alloc {
+  let e: E = mk();
+  let mut o: Option<P> = None::<P>;
+  match e { E::Has(q) => { o = Some::<P>(q); } E::Empty => {} }
+  return g(e);
+}

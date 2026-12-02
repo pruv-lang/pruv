@@ -1,1 +1,1 @@
-{"flags_matrix": [[], ["--no-verify"], ["--foreign-checks", "all"]], "backends": ["rust"], "exit": 0, "stdout_lines": ["99000145", "110012345", "0"]}
+{"flags_matrix": [[], ["--no-verify"], ["--foreign-checks", "all"]], "exit": 0, "stdout_lines": ["99000145", "110012345", "0"], "alloc_balance": true}

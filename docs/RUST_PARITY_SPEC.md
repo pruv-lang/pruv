@@ -1653,3 +1653,35 @@ Item 2 status: closing grok row 20 needs byte forms of `text::trim_span`, `turns
 | 19.31 rows | `str_into_string` --no-verify length check on Rust, SD-LANG-15 optional tests, LLVM `Option<P>` drop leak, b18 bare `Some(q)` binder false reject, R-6o-8 A2/A3, `Option<str>` view local, remaining R-6e-31h tests, r10/r7/f64 payload rows, grok gap 20 | unchanged (not started in SD-LANG-16, time) | as 19.31 | as 19.31 |
 | SD-LANG-16 end audit, open | A5 LLVM `ref S` local copies the record shallowly (owns nothing, never released; check it against a field write of the source in scope); A7 `string_truncate` contract budget under `--foreign-checks all --contract-budget 1`; A8 const-generic `[T; N]` source of `arr_append` rejected; A9 LLVM copies a whole fixed field for `arr_append`; A10 a reserve on another branch skips `reserve_exact` (capacity only) | unchanged | as the rows | A5/A9 LLVM only |
 | SD-LANG-16 missing tests | `[u16; 2]` append source, truncate wrapper reject under `--no-verify`, unguarded `some_val` in a predicate (reject), `Result` observers in a predicate | n/a | n/a | n/a |
+
+### 19.34 SD-LANG-17 (2026-12-02)
+
+| item | design | rejects | proof story | LLVM |
+|---|---|---|---|---|
+| SD-LANG-16 audit A5 | R-6g9-21: the LLVM shallow copy of a `ref S` local is sound because every write to the source while the borrow is live is rejected | field / nested field write, buffer push, `inout` of the source (`type/borrow_conflict`) | unchanged | tests `sdl17_ref_local_field_write`, `_buf_push`, runtime `sdl17_ref_local_buf` |
+| SD-LANG-16 audit A7 | R-6g8-2d: the `string_truncate` wrapper charges the contract budget for its ensures prefix compare | a budget too small (`budget` stop) | unchanged | both: LLVM charges `len + m` in `string_truncate` when a budget is set (runtime `sdl17_truncate_budget`) |
+| SD-LANG-16 audit A8/A9 | R-6g4-6a: a const-generic `[T; N]` source of `arr_append`; LLVM reads a fixed field source of a local record in place | another element type (`type/type_mismatch`) | as a slice of length N | both backends (runtime `sdl17_append_sources`) |
+| SD-LANG-16 audit A10 | R-6g4-4a: a reserve inside a nested block does not skip the later resize's `reserve_exact` | n/a | unchanged | both (spec `r6g4_4a_resize_branch`) |
+| SD-LANG-16 missing tests | `[u16; N]` append source, truncate under `--no-verify`, unguarded `some_val` in a pred (`verify/contract_domain`), `Result` observers in a pred (`type/pred_signature`) | as listed | n/a | n/a |
+| b18 bare `Some(q)` | R-6e-31k: `o = Some(q)` of a record match binder moves the binder (the match consumes its scrutinee) | binder used after, scrutinee used after, a read parameter scrutinee (`type/foreign_move`) | unchanged | both (runtime `sdl17_some_binder_bare`) |
+| LLVM `Option<P>` drop | R-6e-31k: an `Option<P>` local drops its payload at scope end, a whole move zeroes it, an assignment drops the old payload | n/a | n/a | runtime `sdl17_opt_drop` (alloc balance) |
+| `str_into_string` --no-verify | R-6e-23b: the hand form only in verified code; the wrapper checks `len <= 2^40` | n/a | unchanged | runtime `sdl17_str_into_string_nv` |
+| SD-LANG-15 optional tests | R-6q-6b explicit width, R-6e-23b bytes, R-6e-31k `Some(call())` payload facts | `verify/invariant_preserved`, `verify/ensures` | as the rows | n/a |
+| gap 32b LLVM `vec_drain` | R-6e-32: native Vec one memmove of the tail, VecDeque moves its shorter side (prefix drain advances the head); same range check as Rust in unchecked modes | other element kinds stay `codegen/unsupported_type` | as 19.27 | both (runtime `sdl13_vec_drain`, `sdl14_drain_guard_stop`, `sdl17_drain_ring`; spec `r6e_32_drain_llvm` now accept) |
+| gap 57 `vec_from_deque` | R-6e-32b: `vec_from_deque(take d: VecDeque<T>) -> Vec<T> ! alloc` keeps the front-to-back order | a borrowed / read deque (`type/foreign_move`), another argument type | `result` equals the deque's elements in order, same length | both: buffer handed over when the head is 0, else reordered into a new buffer (runtime `r6e_32b_from_deque`) |
+| R-6e-31h direct tests | `while let Some(p) = t.plan.as_deref()`, a map view field read | moving out of the view (`type/type_mismatch`), a nested Vec of records (`type/foreign_owned_type`) | n/a | Rust (no LLVM HashMap) |
+| end audit bug 1 (A and B) | R-6e-31k: a plain name of an `Option<P>` local in an owning position moves when no later statement names it, clones otherwise; LLVM shared the buffer (double free) | n/a | n/a | fixed (runtime `sdl17_opt_name_copy`) |
+| end audit bug 2 (B) | R-6e-31k: an arm that reassigns its scrutinee moves the payload into the binder, dropped by the arm; LLVM freed the binder's buffer on the reassign | an arm read of the scrutinee before it (`type/foreign_move`, `sdl17_opt_arm_read`) | n/a | fixed (runtime `sdl17_opt_arm_reassign`) |
+| confirm audit (bug 1 follow-up) | R-6e-31k: the move happens only when the name is the whole value of `let`, `=` or `return`; a struct literal `W { a: o, k: plen(o) }` read `o` after moving it (LLVM 40, not 44) | a take argument of a bare name stays `type/foreign_move` | n/a | fixed (runtime `sdl17_opt_name_stmt`, no alloc balance: the `Option<P>` field leak is 19.35) |
+| end audit SPEC wording | R-6-2a: unguarded `some_val` is rejected only when the guard is not proved where the pred is expanded; R-6g9-21: LLVM copies the `ref S` record shallowly | n/a | n/a | n/a |
+
+### 19.35 SD-LANG-18 (open, from SD-LANG-17)
+
+| item | design | rejects | proof story | LLVM |
+|---|---|---|---|---|
+| LLVM `Option<P>` leaks (audit B) | an `Option<P>` struct field, a temporary, and a `take` parameter are not dropped on LLVM (pre-existing) | n/a | n/a | LLVM only |
+| LLVM `Some(q)` hidden copy (audit A) | when the scrutinee is reassigned after the match, LLVM copies the payload instead of moving it (performance only) | n/a | n/a | LLVM only |
+| LLVM `str_into_string` of an owned call result (audit A) | R-6e-23b says hand-off; LLVM copies with `pruv_copy_v2` | n/a | n/a | LLVM only |
+| `string_reserve` budget | the wrapper's compare is not charged to the contract budget (same as the A7 truncate fix) | n/a | n/a | both |
+| missing tests (audit A) | LLVM drain range guard present / absent by mode (IR check); R-6g4-6a field address IR check; R-6g4-4a reserve in a loop that runs zero times; R-6e-23b call-site wrapper under `--no-verify` / `--foreign-checks all` / trusted; R-6-2a per-observer rejects for `ok_val` / `err_val` | as listed | n/a | n/a |
+| from 19.31, not started | R-6o-8 A2/A3, `Option<str>` view local, r10/r7/f64 payload rows, grok gap 20 | as 19.31 | as 19.31 | as 19.31 |

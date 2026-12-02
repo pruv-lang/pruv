@@ -1,0 +1,27 @@
+// SD-LANG-17 (R-6e-32b, gap 57): convert a wrapped deque of records owning byte buffers.
+struct D { prompt: [u8], n: i64 }
+
+fn make(n: i64) -> D ! alloc ensures result.n == n {
+  let p: [u8] = alloc(1, 0);
+  return D { prompt: move p, n: n };
+}
+
+pub fn checksum() -> i64 ! alloc {
+  let mut q: VecDeque<D> = vec_new::<D>();
+  q = vec_push::<D>(move q, make(1));
+  q = vec_push::<D>(move q, make(2));
+  q = vec_push::<D>(move q, make(3));
+  match vec_pop_front::<D>(inout q) {
+    Some(d) => { if d.n != 1 { return -1; } }
+    None => { return -2; }
+  }
+  q = vec_push::<D>(move q, make(4));
+  q = vec_push::<D>(move q, make(5));
+  let v: Vec<D> = vec_from_deque::<D>(move q);
+  if len(v) != 4 { return -3; }
+  let a: i64 = vec_get::<D>(v, 0).n;
+  let b: i64 = vec_get::<D>(v, 1).n;
+  let c: i64 = vec_get::<D>(v, 2).n;
+  let d: i64 = vec_get::<D>(v, 3).n;
+  return 1000 * a + 100 * b + 10 * c + d;
+}
