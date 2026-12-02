@@ -5,6 +5,7 @@
 
 use pruv_proof::model::reset_model_seq;
 use pruv_proof::obligation::Trace;
+use pruv_proof::sys::Sat;
 use pruv_proof::verify_program;
 
 const F: &str = "struct Doc { a: i64, low: Option<i64> }
@@ -91,6 +92,21 @@ const LET_RETRY: &str = include_str!("../../../../tests/spec/r8_3_let_trigger.pr
 
 /// `queries`, loading the source as a file the way pruvc does (a single-file program checked with its entry rules).
 fn file_queries(src: &str, file: &str, name: &str) -> Vec<String> {
+    let (qs, errs) = rejected_file_queries(src, file, name);
+    assert!(errs.is_empty(), "verification failed: {errs:?}");
+    qs
+}
+
+#[test]
+fn let_retry_queries_ignore_unrelated_declarations() {
+    let alone = file_queries(LET_RETRY, "r83_alone.pruv", "field");
+    assert!(alone.iter().any(|q| q.contains("!let")), "the retry with the named let is recorded ({} queries)", alone.len());
+    let with = file_queries(&format!("{UNRELATED}\n{LET_RETRY}"), "r83_with.pruv", "field");
+    assert_eq!(alone, with, "unrelated declarations changed a query of field");
+}
+
+/// The obligations of `name` and the rejection messages of the program loaded as a file.
+fn file_obligations(src: &str, file: &str, name: &str) -> (Vec<pruv_proof::obligation::Obligation>, Vec<String>) {
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(file);
     std::fs::write(&path, src).expect("write");
     reset_model_seq();
@@ -105,14 +121,33 @@ fn file_queries(src: &str, file: &str, name: &str) -> Vec<String> {
     .expect("check");
     let mut trace = Trace::adapter();
     let errs = verify_program(&prog, &tt, Some(&mut trace)).expect("verify");
-    assert!(errs.is_empty(), "verification failed: {:?}", errs.iter().map(|e| e.to_string()).collect::<Vec<_>>());
-    trace.obligations.iter().filter(|o| o.fn_name == name || o.fn_name.ends_with(&format!("::{name}"))).flat_map(|o| o.attempts.iter().map(|a| a.smt2.clone())).collect()
+    let obs = trace.obligations.into_iter().filter(|o| o.fn_name == name || o.fn_name.ends_with(&format!("::{name}"))).collect();
+    (obs, errs.iter().map(|e| e.to_string()).collect())
 }
 
+/// The queries of `name` and the rejection messages of the program loaded as a file.
+fn rejected_file_queries(src: &str, file: &str, name: &str) -> (Vec<String>, Vec<String>) {
+    let (obs, errs) = file_obligations(src, file, name);
+    (obs.iter().flat_map(|o| o.attempts.iter().map(|a| a.smt2.clone())).collect(), errs)
+}
+
+/// SD-LANG-22 (19.43): a rejected program whose first check gives up with no model reaches the R-8-3 retry, and the
+/// retried query names both lets of the path; its verdict is not unsat, so the program stays rejected.
+const TWO_LETS_RETRY_REJECT: &str = include_str!("../../../../tests/spec/r8_3_two_lets_retry_reject.pruv");
+
 #[test]
-fn let_retry_queries_ignore_unrelated_declarations() {
-    let alone = file_queries(LET_RETRY, "r83_alone.pruv", "field");
-    assert!(alone.iter().any(|q| q.contains("!let")), "the retry with the named let is recorded ({} queries)", alone.len());
-    let with = file_queries(&format!("{UNRELATED}\n{LET_RETRY}"), "r83_with.pruv", "field");
-    assert_eq!(alone, with, "unrelated declarations changed a query of field");
+fn two_lets_reject_reaches_the_retry() {
+    let (obs, errs) = file_obligations(TWO_LETS_RETRY_REJECT, "r83_two_lets_reject.pruv", "field");
+    assert!(errs.iter().any(|e| e.contains("loop invariant preserved")), "the invariant at line 18 is rejected: {errs:?}");
+    // the rejected obligation itself (the invariant `j <= stop` kept by the body, line 18): its first attempt gives up,
+    // and a later attempt names both lets and gives up too, so the first verdict stands
+    let ob = obs
+        .iter()
+        .find(|o| o.line == 18 && o.attempts.first().is_some_and(|a| a.result == Sat::Unknown) && o.attempts.len() > 1)
+        .unwrap_or_else(|| panic!("no line-18 obligation that gave up and was retried ({} obligations)", obs.len()));
+    let retry = ob.attempts[1..]
+        .iter()
+        .find(|a| a.smt2.contains("v!let") && a.smt2.contains("w!let"))
+        .expect("the retry of the line-18 obligation names both lets");
+    assert_eq!(retry.result, Sat::Unknown, "the retry of a false invariant is not unsat");
 }

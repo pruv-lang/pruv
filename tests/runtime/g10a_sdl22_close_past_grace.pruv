@@ -1,0 +1,45 @@
+// SD-LANG-22 (SPEC R-6l-5c, R33 join poll): closing a process slot right after a finished ev_proc_write_for waits for
+// the stdin writer thread with a condvar wake and a join, not a sleep poll. `n` rounds: spawn an `echo` child, write a
+// small request through the writer thread, then free the slot (`ev_close` kills, `ev_proc_wait` waits).
+// Returns the number of finished rounds, or -k on a failed step.
+pub fn close_past_grace(program: str, n: i64, data: [u8], wait: bool) -> i64 ! async, net, proc, alloc
+{
+  let mut done: i64 = 0;
+  let mut left: i64 = n;
+  while left > 0 decreases left {
+    let mut args: ProcessArgs = proc_args_new();
+    args = proc_args_push(move args, "echo");
+    let p: Process = proc_spawn(program, args, "");
+    if !proc_ok(p) {
+      let r0: Result<i64> = proc_wait(move p);
+      return -1;
+    }
+    let mut l: Loop = ev_new(1);
+    l = ev_add_process(move l, move p);
+    if !ev_ok(l) {
+      let r1: Result<i64> = ev_close(move l);
+      return -2;
+    }
+    let ps: i64 = ev_last(l);
+    l = ev_proc_write_for(move l, ps, data, 5000);
+    if !ev_ok(l) || !ev_write_open(l, ps) {
+      let r2: Result<i64> = ev_close(move l);
+      return -3;
+    }
+    if wait {
+      l = ev_proc_close_stdin(move l, ps);
+      l = ev_proc_wait(move l, ps);
+      if !ev_ok(l) || ev_exit(l) != 0 {
+        let r3: Result<i64> = ev_close(move l);
+        return -4;
+      }
+    }
+    let r: Result<i64> = ev_close(move l);
+    match r {
+      Ok(k) => { done = done + 1; }
+      Err(e) => { return -10 - e; }
+    }
+    left = left - 1;
+  }
+  return done;
+}
