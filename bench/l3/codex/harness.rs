@@ -3,6 +3,7 @@ use std::io::{BufRead,Write};
 // One JSON request per stdin line: {"mode":"list"|"read","binary","args":[...],"cwd","folder","thread","timeout"}.
 // One JSON result per stdout line (list items, ExternalRecord, or {"error":"<code>"}).
 fn main(){
+ let mut out=std::io::BufWriter::new(std::io::stdout().lock());
  for line in std::io::stdin().lock().lines(){
   let v:serde_json::Value=serde_json::from_str(&line.unwrap()).unwrap();
   let mode=v["mode"].as_str().unwrap();
@@ -17,7 +18,6 @@ fn main(){
   } else {
    sol::codex_read_wire(binary, &args, cwd, folder, thread, ms)
   };
-  let mut out=std::io::BufWriter::new(std::io::stdout().lock());
   codex_host::render_wire_to(&wire, &mut out).unwrap();
   out.write_all(b"\n").unwrap();
   out.flush().unwrap();

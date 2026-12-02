@@ -503,3 +503,24 @@ Hand changes (SHAPE-DIFF-28, both align the hand with the TS oracle where Pruv a
 `repair_line` / `overflowing_number` (hand/codex.rs:281-354) read an overflowing JSON number as null instead of
 skipping the line (R27-3); `parse_line` re-reads a repaired line with a second stand-in so a real NUL in `cwd` is
 kept and only a lone surrogate becomes null, and `same_folder` (:532) no longer refuses a NUL (R27-5).
+
+## SHAPE-DIFF-28 review (Codex, generated root_gen.rs at fe613e7d vs hand, no verdict asked)
+
+The review matched every list/read difference it found to an existing row (R27-1 fused list / B, R27-2 iter_mut P16-2
+and Vec truncate/reverse, J, ABI, 4.3f-*, R26, R28-R33, R35, R27-3..5) and named 10 new rows:
+
+| row | generated | hand | difference | kind | decision |
+|---|---|---|---|---|---|
+| SD28-R1 | `title` / `text::one_line` | `list_title` / `one_line` | hand builds a word Vec and a joined String, then re-owns the cut; Pruv collapses and cuts in one pass | extra alloc (hand) | row: the hand is the heavier side; hand changes only align with the oracle |
+| SD28-R2 | `codex_list` / `codex_read_wire` after `rpc::open` | `run` (`open(..).and_then(..)`) | Pruv builds the next request before returning an `open` failure | extra alloc | fixed: the `open` failure returns before `req_list`/`req_read` (the R06 order after a good handshake is kept) |
+| SD28-R3 | `quit_wire` / host | `fail_from`, `run` | hand writes code and detail to stderr before the child exits; the host prints only the code | effect order (stderr, not compared) | row: stderr is outside the compared output (common.py) |
+| SD28-R4 | `output::put`, `natural` | `put` (serde_json::to_writer), `write!` | span copies between escapes, natural number from a 19-byte stack array | loop shape | row: serde_json's writer vs Pruv's; same bytes (test_impl compares raw list and read bytes) |
+| SD28-R5 | `vec_push`, `string_push_str`, entry arguments | none | representation checks (`len < 2^40`) left after the 200-turn admission | extra check | row: compiler runtime check, not changeable in the bench |
+| SD28-R6 | `item::owned_text` (60000000), `add_prompt` (290000000), `read_turn` (100000000) | `item_text`, `read_turn` | three length checks the hand does not have | extra check | row for SHAPE-DIFF-29: needs the 8 MiB line bound threaded into `item` to prove them away |
+| SD28-R7 | `rpc::error_class` / `access::number` | `error_class`, `is_minus_32601` | Pruv computes `negative_zero` and the integer before the digit test | extra check | row (digit test itself is R25) |
+| SD28-R8 | `transport::take` (line over 8 MiB) | `read_lines` thread end | Pruv answers `read-failed` at once; hand waits for the child (timeout while it lives) | behavior | row, no fixture yet (SHAPE-DIFF-29) |
+| SD28-R9 | harness `args` | `run` | a non-string arg panics in the harness, the hand skips it | harness input | row: test boundary only, fixtures pass strings |
+| SD28-R10 | harness `main` | `main` | harness made one stdout lock and BufWriter per request | extra alloc | fixed: one BufWriter for the whole input loop, as the hand |
+
+After the SD28-R2/R10 fixes: test_impl ts/oracle, hand/rust, rs/rust, rs/llvm 157/157 each. q_mutants at fe613e7d: 16/16 killed
+by fixture differences, 0 survived.
