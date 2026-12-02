@@ -935,7 +935,7 @@ the user API.
 | `reap` | reaping or killing a child fails | code 8 |
 | `write_for` | the stdin writer thread of `ev_proc_write_for` (unix: the direct write) reports a write error | half-close, no code (§8b) |
 | `writer_panic` | the stdin writer thread of `ev_proc_write_for` panics (writer thread only, not on unix) | half-close, then code 8 when the slot ends (§8b) |
-| `queue_len` | not a failure: the first stream read records the queue length it finds (`PRUV_HOOK_QUEUED`, re-exported for the LLVM host driver) and process reader threads read 3000 bytes at a time (SPEC R-6l-5f) | none |
+| `queue_len` | not a failure: `ev_proc_wait`, `ev_proc_wait_for` (ending the slot) and `ev_proc_write_for` record the longest stream queue under the loop lock where they return (`PRUV_HOOK_QUEUED`); process reader threads send fixed 3000-byte batches and the first cap split records its remainder length (`PRUV_HOOK_SPLIT`); both re-exported for the LLVM host driver (SPEC R-6l-5f) | none |
 
 The test build also keeps a counter of live loop threads that the Rust host driver can read, so thread leaks are
 testable. Neither is a user API.

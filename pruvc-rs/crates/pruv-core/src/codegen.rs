@@ -8942,6 +8942,9 @@ struct PruvEvWriter { job: PruvEvJobRef, h: Option<::std::thread::JoinHandle<()>
 pub static PRUV_ASYNC_THREADS: ::std::sync::atomic::AtomicUsize = ::std::sync::atomic::AtomicUsize::new(0);
 // test hook: the queue length the first read of a stream finds (usize::MAX until a read records it; the driver resets it)
 //@hook queue_len pub static PRUV_HOOK_QUEUED: ::std::sync::atomic::AtomicUsize = ::std::sync::atomic::AtomicUsize::new(usize::MAX);
+//@hook queue_len pub static PRUV_HOOK_SPLIT: ::std::sync::atomic::AtomicUsize = ::std::sync::atomic::AtomicUsize::new(usize::MAX);
+// test hook: the longest stream queue of the loop, read under the loop lock where ev_proc_wait / ev_proc_wait_for / ev_proc_write_for return
+//@hook queue_len fn pruv_hook_queued(l: &pruv_Loop) { let q=l.shared.state.lock().unwrap(); let m=q.iter().map(|s| s.bytes[0].len().max(s.bytes[1].len())).max().unwrap_or(0); PRUV_HOOK_QUEUED.store(m, ::std::sync::atomic::Ordering::SeqCst); }
 struct PruvEvThread;
 impl PruvEvThread { fn new() -> Self { PRUV_ASYNC_THREADS.fetch_add(1, ::std::sync::atomic::Ordering::SeqCst); Self } }
 impl Drop for PruvEvThread { fn drop(&mut self) { PRUV_ASYNC_THREADS.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); } }
@@ -9125,7 +9128,6 @@ fn pruv_ev_read_queue(mut l: pruv_Loop, slot: i64, stream: i64, max: usize, proc
     if l.public[i].failed { return (l, 0); }
     let sh = l.shared.clone();
     let mut q = sh.state.lock().unwrap();
-    //@hook queue_len { let _ = PRUV_HOOK_QUEUED.compare_exchange(usize::MAX, q[i].bytes[k].len(), ::std::sync::atomic::Ordering::SeqCst, ::std::sync::atomic::Ordering::SeqCst); }
     let bytes = &mut q[i].bytes[k];
     let n = max.min(bytes.len());
     if n > 0 {
@@ -9280,6 +9282,7 @@ fn pruv_ev_write_for(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_
     let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64);
     let r=pruv_ev_write_slot(&mut l,i,data,Some(deadline));
     if r!=0 { pruv_ev_half(&mut l,i); }
+    //@hook queue_len pruv_hook_queued(&l);
     l
 }
 #[cfg(unix)]
@@ -9446,6 +9449,7 @@ fn pruv_ev_write_for_thread(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -
     // does not grant it the R33 grace (R-6l-5b); one that already ended by then still reports a panic (code 8)
     if timed { if let Some(w)=l.writers[i].as_mut() { w.left=true; } }
     //@hook writer_left_panic if timed { if let Some(h)=l.writers[i].as_ref().and_then(|w| w.h.as_ref()) { while !h.is_finished() { ::std::thread::yield_now(); } } }
+    //@hook queue_len pruv_hook_queued(&l);
     l
 }
 fn pruv_ev_wait_for(mut l: pruv_Loop, slot: i64, ms: i64) -> pruv_Loop {
@@ -9501,6 +9505,7 @@ fn pruv_ev_end(l: &mut pruv_Loop, i: usize, wait: bool) {
         },_=>{}
     }
     l.public[i]=PruvEvPublic::default();l.shared.state.lock().unwrap()[i]=PruvEvQueue::default();if code!=0{pruv_ev_remember(l,code);if code==2 {pruv_ev_fail(l,2);}}
+    //@hook queue_len if wait { pruv_hook_queued(l); }
 }
 fn pruv_ev_remove(mut l: pruv_Loop, slot: i64, wait: bool) -> pruv_Loop {l.last=-1;if !pruv_ev_valid(&l,slot,if wait{3}else{0}) || l.public[slot as usize].kind==0 {pruv_ev_fail(&mut l,1);return l;}pruv_ev_end(&mut l,slot as usize,wait);l}
 fn pruv_ev_close(mut l: pruv_Loop) -> Result<i64,i64> {let n=pruv_ev_count(&l);for i in 0..l.slots.len(){if l.public[i].kind!=0{pruv_ev_end(&mut l,i,false);}}if l.first_err!=0 {Err(l.first_err)}else{Ok(n)}}
@@ -9536,7 +9541,12 @@ impl PruvEvTx {
                     // cap, as the direct read and the socket reader do) and keeps the rest in the reader until there is room.
                     if *attached && q[*i].bytes[*k].len() + bytes.len() > PRUV_EV_READ_CAP {
                         let room = PRUV_EV_READ_CAP.saturating_sub(q[*i].bytes[*k].len());
-                        if room > 0 { let rest = bytes.split_off(room); q[*i].bytes[*k].push(::std::mem::replace(bytes, rest)); sh.cv.notify_all(); }
+                        if room > 0 {
+                            let rest = bytes.split_off(room);
+                            // test hook: the length of the first remainder kept back by a split
+                            //@hook queue_len { let _ = PRUV_HOOK_SPLIT.compare_exchange(usize::MAX, rest.len(), ::std::sync::atomic::Ordering::SeqCst, ::std::sync::atomic::Ordering::SeqCst); }
+                            q[*i].bytes[*k].push(::std::mem::replace(bytes, rest)); sh.cv.notify_all();
+                        }
                         drop(route);
                         drop(sh.cv.wait_timeout(q, ::std::time::Duration::from_millis(10)).unwrap());
                         continue;
@@ -9689,8 +9699,9 @@ fn pruv_proc_fail(p: &mut pruv_Process, code: i64) {
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_reader<R: ::std::io::Read>(mut r: R, tx: PruvEvTx, stream: i64) {
     let mut buf: ::std::vec::Vec<u8> = vec![0u8; PRUV_EV_CHUNK];
-    // test hook: 3000-byte reads, so a batch crosses the 1 MiB queue cap (R-6l-5f split) whatever the load
-    //@async_hook queue_len let mut buf: ::std::vec::Vec<u8> = vec![0u8; 3000];
+    // test hook: fixed 3000-byte batches (reads until 3000 bytes or end of file), so the batch that reaches the 1 MiB
+    // queue cap is split (1048576 = 349 * 3000 + 1576: 1576 bytes queued, 1424 kept back; R-6l-5f) whatever the load
+    //@async_hook queue_len { let mut buf=[0u8; 3000]; loop { let mut n=0; while n<buf.len() { match ::std::io::Read::read(&mut r,&mut buf[n..]) { Ok(0)=>break, Ok(m)=>n+=m, Err(e) if e.kind()==::std::io::ErrorKind::Interrupted=>{}, Err(_)=>{ tx.send(Err(())); return; } } } if n>0 { tx.send(Ok(Some(buf[..n].to_vec()))); } if n<buf.len() { tx.send(Ok(None)); return; } } }
     //@hook read1 if stream == 1 { tx.send(Err(())); while let Ok(n) = ::std::io::Read::read(&mut r, &mut buf) { if n == 0 { break; } } return; }
     //@hook read2 if stream == 2 { tx.send(Err(())); while let Ok(n) = ::std::io::Read::read(&mut r, &mut buf) { if n == 0 { break; } } return; }
     //@async_hook proc_io { tx.send(Err(())); return; }

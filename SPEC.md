@@ -3600,10 +3600,16 @@ whatever a descendant holds (R-6l-5).
   (an exception to R-6l-6's one copy, only at the cap). Before, it kept the whole batch, so a stream whose child wrote at least 1 MiB stopped one batch short of the cap
   (for example 1044480 = cap - 4096) and a read with no wait after `ev_proc_wait_for` saw less than the cap. Tests:
   `tests/runtime/g10a_sdl25_direct_more` (all three ways reach the full 1 MiB again). It runs with the test-only async
-  hook `queue_len` (SD-LANG-28; no code without it): the first read of a stream records the queue length it finds, so the
-  bar counts the bytes queued when the step returned (not bytes a reader queued while the reads made room), and process
-  reader threads read 3000 bytes at a time, so a batch crosses the cap at any load; every byte read is checked against the
-  child's byte at that offset, so the split batch keeps its order (with the old whole-batch wait the test fails).
+  hook `queue_len` (SD-LANG-28, SD-LANG-29; no code without it): `ev_proc_wait`, `ev_proc_wait_for` (when it ends the
+  slot) and `ev_proc_write_for` record the longest stream queue of the loop under the loop lock where they return
+  (`PRUV_HOOK_QUEUED`), so the bar counts the bytes queued when the step returned, not bytes a reader queued while
+  later reads made room (SD-LANG-28 recorded it at the first read). Process reader threads send fixed 3000-byte batches
+  (they read until 3000 bytes or end of file), so with 1048576 = 349 * 3000 + 1576 the batch that reaches the cap is
+  split at any load: 1576 bytes are queued and the 1424-byte remainder is kept; the first split records the remainder's
+  length (`PRUV_HOOK_SPLIT`) and the test asserts 1424 after `ev_proc_wait`. The test then reads both streams to end of
+  file (stderr is read and dropped) and checks that stdout gives exactly the child's 2 MiB with every byte equal to the
+  child's byte at that offset, so the remainder arrives once and in order after the cap was read. With the old
+  whole-batch wait the test fails (the queue stops at 349 * 3000 = 1047000).
   **Ordering hook for the transport exit window (SD-LANG-27, test only).** The compile-time async hook `exit_timer`
   (PRUV_ASYNC_TEST_HOOK, spec field `"async_hook"`) makes the loop's earliest timer due (with every timer due within
   1 s of it, so tests put their timers at least 1 s apart; which of two such close timers reports first is not
