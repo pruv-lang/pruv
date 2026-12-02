@@ -4196,7 +4196,7 @@
    ]
   },
   {
-   "name": "list_updated_float_zero",
+   "name": "R27-3_list_updated_float_zero",
    "mode": "list",
    "policies": [
     "P4-timestamp"
@@ -4215,7 +4215,7 @@
    ]
   },
   {
-   "name": "list_updated_exp_zero",
+   "name": "R27-3_list_updated_exp_zero",
    "mode": "list",
    "policies": [
     "P4-timestamp"
@@ -4234,7 +4234,7 @@
    ]
   },
   {
-   "name": "list_updated_float_negative_zero",
+   "name": "R27-3_list_updated_float_negative_zero",
    "mode": "list",
    "policies": [
     "P4-timestamp"
@@ -4296,6 +4296,550 @@
      }
     ],
     "omittedBefore": false
+   }
+  },
+  {
+   "name": "R27-4_list_folder_limit_before_missing_engine",
+   "mode": "list",
+   "folder": {
+    "$str": "x",
+    "n": 1000001
+   },
+   "binary": "/nonexistent/codex-q",
+   "expected": {
+    "error": "engine-missing"
+   },
+   "policies": [
+    "P5-folder-limit"
+   ],
+   "expect_no_spawn": true
+  },
+  {
+   "name": "R27-4_read_folder_limit_before_missing_engine",
+   "mode": "read",
+   "folder": {
+    "$str": "x",
+    "n": 1000001
+   },
+   "binary": "/nonexistent/codex-q",
+   "expected": {
+    "error": "engine-missing"
+   },
+   "policies": [
+    "P5-folder-limit"
+   ],
+   "expect_no_spawn": true,
+   "pruv_read_line": "{\"error\":\"input-too-large\"}"
+  },
+  {
+   "name": "read_duplicate_error_code_message",
+   "mode": "read",
+   "pages_actions": [
+    {
+     "raw": "{\"id\":3,\"error\":{\"code\":-32601,\"c\\u006fde\":-1,\"message\":\"rejected\",\"mess\\u0061ge\":\"unknown thread\"}}"
+    }
+   ],
+   "expected": {
+    "error": "not-found"
+   }
+  },
+  {
+   "name": "read_duplicate_next_cursor",
+   "mode": "read",
+   "pages_actions": [
+    {
+     "raw": "{\"id\":3,\"result\":{\"data\":[{}],\"nextCursor\":\"first\",\"nextC\\u0075rsor\":\"last\"}}"
+    },
+    {
+     "result": {
+      "data": []
+     }
+    }
+   ],
+   "expect_calls": [
+    {
+     "method": "thread/read"
+    },
+    {
+     "method": "thread/turns/list"
+    },
+    {
+     "method": "thread/turns/list",
+     "params": {
+      "cursor": "last"
+     }
+    }
+   ],
+   "expected": {
+    "turns": [],
+    "omittedBefore": false
+   }
+  },
+  {
+   "name": "read_duplicate_phase_content",
+   "mode": "read",
+   "pages_actions": [
+    {
+     "raw": "{\"id\":3,\"result\":{\"data\":[{\"items\":[{\"type\":\"userMessage\",\"content\":[{\"text\":\"old\"}],\"cont\\u0065nt\":[{\"text\":\"new prompt\"}]},{\"type\":\"agentMessage\",\"phase\":\"commentary\",\"ph\\u0061se\":\"final_answer\",\"text\":\"reply\"}]}]}}"
+    }
+   ],
+   "expected": {
+    "turns": [
+     {
+      "prompt": "new prompt",
+      "reply": "reply",
+      "tools": 0
+     }
+    ],
+    "omittedBefore": false
+   }
+  },
+  {
+   "name": "R27-6_read_budget_separator_trim",
+   "mode": "read",
+   "pages": [
+    {
+     "data": {
+      "$concat": [
+       {
+        "$list": {
+         "items": [
+          {
+           "type": "agentMessage",
+           "text": {
+            "$str": "r",
+            "n": 32768
+           }
+          }
+         ]
+        },
+        "n": 63
+       },
+       [
+        {
+         "items": [
+          {
+           "type": "agentMessage",
+           "text": {
+            "$str": "a",
+            "n": 32765
+           }
+          },
+          {
+           "type": "agentMessage",
+           "text": "b"
+          }
+         ]
+        },
+        {
+         "items": [
+          {
+           "type": "agentMessage",
+           "text": "xy"
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     "nextCursor": "finish"
+    },
+    {
+     "data": []
+    }
+   ],
+   "expected": {
+    "turns": {
+     "$concat": [
+      [
+       {
+        "prompt": "",
+        "reply": {
+         "$cat": [
+          {
+           "$str": "a",
+           "n": 32765
+          },
+          "\n\nb"
+         ]
+        },
+        "tools": 0
+       }
+      ],
+      {
+       "$list": {
+        "prompt": "",
+        "reply": {
+         "$str": "r",
+         "n": 32768
+        },
+        "tools": 0
+       },
+       "n": 63
+      }
+     ]
+    },
+    "omittedBefore": true
+   },
+   "expect_count": {
+    "thread/turns/list": 2
+   }
+  },
+  {
+   "name": "R27-6_read_budget_p3_fffd_trim",
+   "mode": "read",
+   "policies": [
+    "P3-trailing-fffd"
+   ],
+   "pages": [
+    {
+     "data": {
+      "$concat": [
+       {
+        "$list": {
+         "items": [
+          {
+           "type": "agentMessage",
+           "text": {
+            "$str": "r",
+            "n": 32768
+           }
+          }
+         ]
+        },
+        "n": 62
+       },
+       [
+        {
+         "items": [
+          {
+           "type": "agentMessage",
+           "text": {
+            "$str": "s",
+            "n": 32762
+           }
+          },
+          {
+           "type": "agentMessage",
+           "text": "b"
+          },
+          {
+           "type": "agentMessage",
+           "text": "c"
+          }
+         ]
+        },
+        {
+         "items": [
+          {
+           "type": "agentMessage",
+           "text": {
+            "$cat": [
+             {
+              "$str": "a",
+              "n": 32764
+             },
+             "�😀"
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "items": [
+          {
+           "type": "agentMessage",
+           "text": "old!"
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    }
+   ],
+   "expected": {
+    "turns": {
+     "$concat": [
+      [
+       {
+        "prompt": "",
+        "reply": "old!",
+        "tools": 0
+       },
+       {
+        "prompt": "",
+        "reply": {
+         "$str": "a",
+         "n": 32764
+        },
+        "tools": 0,
+        "clipped": true
+       },
+       {
+        "prompt": "",
+        "reply": {
+         "$cat": [
+          {
+           "$str": "s",
+           "n": 32762
+          },
+          "\n\nb\n\nc"
+         ]
+        },
+        "tools": 0
+       }
+      ],
+      {
+       "$list": {
+        "prompt": "",
+        "reply": {
+         "$str": "r",
+         "n": 32768
+        },
+        "tools": 0
+       },
+       "n": 62
+      }
+     ]
+    },
+    "omittedBefore": false
+   },
+   "hand_expected": {
+    "turns": {
+     "$concat": [
+      [
+       {
+        "prompt": "",
+        "reply": {
+         "$cat": [
+          {
+           "$str": "a",
+           "n": 32764
+          },
+          "�"
+         ]
+        },
+        "tools": 0,
+        "clipped": true
+       },
+       {
+        "prompt": "",
+        "reply": {
+         "$cat": [
+          {
+           "$str": "s",
+           "n": 32762
+          },
+          "\n\nb\n\nc"
+         ]
+        },
+        "tools": 0
+       }
+      ],
+      {
+       "$list": {
+        "prompt": "",
+        "reply": {
+         "$str": "r",
+         "n": 32768
+        },
+        "tools": 0
+       },
+       "n": 62
+      }
+     ]
+    },
+    "omittedBefore": true
+   }
+  },
+  {
+   "name": "R27-6_read_reply_p3_fffd_four_byte_cut",
+   "mode": "read",
+   "policies": [
+    "P3-trailing-fffd"
+   ],
+   "pages": [
+    {
+     "data": [
+      {
+       "items": [
+        {
+         "type": "agentMessage",
+         "text": {
+          "$cat": [
+           {
+            "$str": "a",
+            "n": 32762
+           },
+           "�😀"
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "turns": [
+     {
+      "prompt": "",
+      "reply": {
+       "$str": "a",
+       "n": 32762
+      },
+      "tools": 0,
+      "clipped": true
+     }
+    ],
+    "omittedBefore": false
+   },
+   "hand_expected": {
+    "turns": [
+     {
+      "prompt": "",
+      "reply": {
+       "$cat": [
+        {
+         "$str": "a",
+         "n": 32762
+        },
+        "�"
+       ]
+      },
+      "tools": 0,
+      "clipped": true
+     }
+    ],
+    "omittedBefore": false
+   }
+  },
+  {
+   "name": "R27-6_list_nonascii_title_cut",
+   "mode": "list",
+   "list": {
+    "data": [
+     {
+      "id": "fit",
+      "name": {
+       "$cat": [
+        {
+         "$str": "界",
+         "n": 118
+        },
+        "😀x"
+       ]
+      }
+     }
+    ]
+   },
+   "expected": [
+    {
+     "thread": "fit",
+     "title": {
+      "$cat": [
+       {
+        "$str": "界",
+        "n": 118
+       },
+       "😀"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "R27-6_read_surrogate_title_cut",
+   "mode": "read",
+   "meta": {
+    "cwd": "/work/proj",
+    "name": {
+     "$cat": [
+      {
+       "$str": "界",
+       "n": 119
+      },
+      "😀x"
+     ]
+    }
+   },
+   "pages": [
+    {
+     "data": []
+    }
+   ],
+   "expected": {
+    "turns": [],
+    "omittedBefore": false,
+    "title": {
+     "$cat": [
+      {
+       "$str": "界",
+       "n": 119
+      },
+      "\ud83d"
+     ]
+    }
+   },
+   "hand_expected": {
+    "turns": [],
+    "omittedBefore": false,
+    "title": {
+     "$str": "界",
+     "n": 119
+    }
+   },
+   "policies": [
+    "P2-title-cut"
+   ]
+  },
+  {
+   "name": "R27-3_list_overflow_member",
+   "mode": "list",
+   "list_actions": [
+    {
+     "pre": [
+      "{\"id\":2,\"result\":{\"data\":[{\"id\":\"malformed\",\"updatedAt\":1.e400}]}}"
+     ],
+     "raw": "{\"id\":2,\"result\":{\"data\":[{\"id\":\"overflow\",\"name\":\"keeps 1e400\",\"updatedAt\":1e400}]}}"
+    }
+   ],
+   "expected": [
+    {
+     "thread": "overflow",
+     "title": "keeps 1e400"
+    }
+   ]
+  },
+  {
+   "name": "R27-5_read_matching_nul_folder",
+   "mode": "read",
+   "folder": "x\u0000y",
+   "meta": {
+    "id": "t-1",
+    "cwd": "x\u0000y"
+   },
+   "pages": [
+    {
+     "data": []
+    }
+   ],
+   "expected": {
+    "turns": [],
+    "omittedBefore": false
+   }
+  },
+  {
+   "name": "R27-5_read_nul_vs_lone_surrogate",
+   "mode": "read",
+   "folder": "x\u0000y",
+   "meta": {
+    "id": "t-1",
+    "cwd": "x\ud800y"
+   },
+   "expected": {
+    "error": "not-found"
    }
   }
  ]
