@@ -1,0 +1,12 @@
+// SD-LANG-19 audit A: a failing substr check (inside UTF-8 'é') frees the take Option still owned here.
+struct P { s: String }
+
+fn cut(take live: Option<P>, s: str) -> i64 ! alloc {
+  let t: str = substr(s, 0, 1);
+  return len(t);
+}
+
+pub fn run() -> i64 ! alloc {
+  let live: Option<P> = Some::<P>(P { s: string_from("live") });
+  return cut(move live, "é");
+}

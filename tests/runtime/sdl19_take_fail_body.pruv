@@ -1,0 +1,15 @@
+// SD-LANG-19: the body check drops the Option still owned here. The callee has already dropped the other one.
+struct P { s: String }
+
+fn consume(take o: Option<P>) -> () {}
+
+fn checked(take live: Option<P>, take sent: Option<P>, divisor: i64) -> i64 {
+  consume(move sent);
+  return 1 / divisor;
+}
+
+pub fn run() -> i64 ! alloc {
+  let live: Option<P> = Some::<P>(P { s: string_from("live") });
+  let sent: Option<P> = Some::<P>(P { s: string_from("sent") });
+  return checked(move live, move sent, 0);
+}

@@ -1,0 +1,17 @@
+// spec: R-6o-8 reject
+// SD-LANG-19: the inner block's end still drops g's own equation: after it, only what the block asserted (g(a, i))
+// is known, and f(a, i), which only g's body gives, is not, though the outer block keeps f revealed.
+pub opaque pred fn f(a: [i64], i: i64) -> bool { return 0 <= i && i < len(a) && a[i] > 0; }
+pub opaque pred fn g(a: [i64], i: i64) -> bool { return 0 <= i && i < len(a) && f(a, i) && a[i] < 100; }
+
+pub fn read(a: [i64], i: i64) -> bool
+  requires g(a, i)
+{
+  reveal f in {
+    reveal g in {
+      assert g(a, i);
+    }
+    assert f(a, i);
+  }
+  return true;
+}

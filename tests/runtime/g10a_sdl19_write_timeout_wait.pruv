@@ -1,0 +1,40 @@
+// SD-LANG-19 (SPEC R-6l-5b): a stdin writer that missed its ev_proc_write_for deadline is left at once, so the
+// ev_proc_wait_for(.., 0) that frees the slot after the child exits gets no 50 ms grace for it. The child exits 5
+// while a grandchild holds only stdin and never reads it. Returns the exit status, or -k on a failed step.
+pub fn write_then_wait(program: str, ms: str, data: [u8]) -> i64 ! async, net, proc, alloc
+{
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, "orphan_in");
+  args = proc_args_push(move args, ms);
+  let p: Process = proc_spawn(program, args, "");
+  if !proc_ok(p) {
+    let r0: Result<i64> = proc_wait(move p);
+    return -1;
+  }
+  let mut l: Loop = ev_new(2);
+  l = ev_add_process(move l, move p);
+  if !ev_ok(l) {
+    let r1: Result<i64> = ev_close(move l);
+    return -2;
+  }
+  let ps: i64 = ev_last(l);
+  l = ev_proc_write_for(move l, ps, data, 30);
+  if !ev_ok(l) || ev_write_open(l, ps) {
+    let r2: Result<i64> = ev_close(move l);
+    return -3;
+  }
+  // poll with zero-time waits until the exited child is reaped and the slot is freed
+  let mut tries: i64 = 400;
+  while ev_ok(l) && ev_kind(l, ps) == 3 && tries > 0 decreases tries {
+    l = ev_proc_wait_for(move l, ps, 0);
+    if ev_ok(l) && ev_kind(l, ps) == 3 { l = ev_wait(move l, 5); }
+    tries = tries - 1;
+  }
+  let mut out: i64 = -4;
+  if ev_ok(l) && ev_kind(l, ps) == 0 { out = ev_exit(l); }
+  let r: Result<i64> = ev_close(move l);
+  match r {
+    Ok(n) => { return out; }
+    Err(e) => { return out - 10000 * e; }
+  }
+}

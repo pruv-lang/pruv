@@ -1,0 +1,16 @@
+// spec: R-6o-8 reject
+// SD-LANG-19 audit B: h stays revealed; its body, met inside the first block, pushes f's equation. The second block's
+// end must drop that equation again, so f(a, i) is not known after it.
+pub opaque pred fn f(a: [i64], i: i64) -> bool { return 0 <= i && i < len(a) && a[i] > 0; }
+pub opaque pred fn h(a: [i64], i: i64) -> bool { return f(a, i); }
+
+pub fn chk(a: [i64], i: i64) -> bool
+  requires 0 <= i && i < len(a) && a[i] > 0
+{
+  reveal h;
+  reveal f in { assert h(a, i) || !h(a, i); }
+  reveal f in { assert true; }
+  assert f(a, i);
+  return true;
+}
+pub fn main() -> () { return; }

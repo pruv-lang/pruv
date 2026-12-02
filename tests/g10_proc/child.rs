@@ -206,6 +206,13 @@ fn main() {
             let _ = std::process::Command::new(me).args(["nap", &num(2).to_string()]).stdin(std::process::Stdio::null()).spawn();
             std::process::exit(5);
         }
+        "orphan_in" => {
+            // SD-LANG-19 (R-6l-5b): a grandchild inherits only stdin and never reads it; the child exits 5 at once
+            let me = std::env::current_exe().unwrap();
+            let _ = std::process::Command::new(me).args(["nap", &num(2).to_string()])
+                .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+            std::process::exit(5);
+        }
         "nap" => {
             sleep_ms(num(2));
         }

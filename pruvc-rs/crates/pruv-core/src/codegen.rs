@@ -8836,15 +8836,50 @@ mod tests {
 
 pub const ASYNC_PRELUDE: &str = r###"#[derive(Clone, Default)]
 struct PruvEvPublic { kind: i64, open: bool, eof: bool, failed: bool, ends: [bool;2] }
+// R28 (SD-LANG-19): received bytes are kept as the reader's own read buffers (whole chunks, moved, not copied);
+// the only copy is chunk -> caller buffer, as the hand's `pending.extend_from_slice` of a received line
 #[derive(Default)]
-struct PruvEvQueue { bytes: [::std::collections::VecDeque<u8>;2], ended: [bool;2], err: i64, closing: bool, accepting: bool, reported: bool, pending: ::std::collections::VecDeque<::std::net::TcpStream> }
+struct PruvEvBuf { chunks: ::std::collections::VecDeque<Vec<u8>>, off: usize, len: usize }
+impl PruvEvBuf {
+    fn len(&self) -> usize { self.len }
+    fn is_empty(&self) -> bool { self.len == 0 }
+    fn push(&mut self, v: Vec<u8>) { if !v.is_empty() { self.len += v.len(); self.chunks.push_back(v); } }
+    fn push_front(&mut self, v: Vec<u8>) { if !v.is_empty() { if self.off > 0 { if let Some(f) = self.chunks.front_mut() { f.drain(..self.off); } self.off = 0; } self.len += v.len(); self.chunks.push_front(v); } }
+    fn copy_out(&mut self, dst: &mut [u8]) -> usize {
+        let mut n = 0;
+        while n < dst.len() {
+            let Some(f) = self.chunks.front() else { break };
+            let flen = f.len();
+            let m = (flen - self.off).min(dst.len() - n);
+            dst[n..n + m].copy_from_slice(&f[self.off..self.off + m]);
+            n += m; self.off += m;
+            if self.off == flen { self.chunks.pop_front(); self.off = 0; }
+        }
+        self.len -= n; n
+    }
+    fn take_front(&mut self) -> Vec<u8> {
+        let Some(mut f) = self.chunks.pop_front() else { return Vec::new() };
+        if self.off > 0 { f.drain(..self.off); self.off = 0; }
+        self.len -= f.len(); f
+    }
+    fn clear(&mut self) { self.chunks.clear(); self.off = 0; self.len = 0; }
+}
+// R28: a reader reads up to 64 KiB into its buffer; a large read moves the buffer itself into the queue (a new one
+// takes its place), a small one is copied out at its size so a short line never holds a 64 KiB allocation
+const PRUV_EV_CHUNK: usize = 65536;
+fn pruv_ev_chunk(buf: &mut Vec<u8>, n: usize) -> Vec<u8> {
+    if n * 4 < PRUV_EV_CHUNK { return buf[..n].to_vec(); }
+    let mut v = ::std::mem::replace(buf, vec![0u8; PRUV_EV_CHUNK]); v.truncate(n); v
+}
+#[derive(Default)]
+struct PruvEvQueue { bytes: [PruvEvBuf;2], ended: [bool;2], err: i64, closing: bool, accepting: bool, reported: bool, pending: ::std::collections::VecDeque<::std::net::TcpStream> }
 struct PruvEvShared { state: ::std::sync::Mutex<Vec<PruvEvQueue>>, cv: ::std::sync::Condvar }
 enum PruvEvResource { Free, Socket(::std::net::TcpStream, Option<::std::thread::JoinHandle<()>>), Listener(::std::net::SocketAddr, Option<::std::thread::JoinHandle<()>>, ::std::net::TcpListener), Process(pruv_Process), Timer(::std::time::Instant) }
 #[allow(non_camel_case_types)]
 struct pruv_Loop { shared: ::std::sync::Arc<PruvEvShared>, slots: Vec<PruvEvResource>, public: Vec<PruvEvPublic>, error: i64, first_err: i64, last: i64, event_slot: i64, event_kind: i64, cursor: usize, buf: Vec<u8>, exit: i64, writers: Vec<Option<PruvEvWriter>> }
 struct PruvEvJob { data: Vec<u8>, off: usize, busy: bool, err: bool, stop: bool }
 type PruvEvJobRef = ::std::sync::Arc<(::std::sync::Mutex<PruvEvJob>, ::std::sync::Condvar)>;
-struct PruvEvWriter { job: PruvEvJobRef, h: Option<::std::thread::JoinHandle<()>> }
+struct PruvEvWriter { job: PruvEvJobRef, h: Option<::std::thread::JoinHandle<()>>, left: bool }
 pub static PRUV_ASYNC_THREADS: ::std::sync::atomic::AtomicUsize = ::std::sync::atomic::AtomicUsize::new(0);
 struct PruvEvThread;
 impl PruvEvThread { fn new() -> Self { PRUV_ASYNC_THREADS.fetch_add(1, ::std::sync::atomic::Ordering::SeqCst); Self } }
@@ -8869,7 +8904,7 @@ const PRUV_EV_READ_CAP: usize = 1048576;
 fn pruv_ev_reader(mut s: ::std::net::TcpStream, sh: ::std::sync::Arc<PruvEvShared>, i: usize) {
     let result=::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
         //@hook read { let mut q=sh.state.lock().unwrap(); q[i].err=3; sh.cv.notify_all(); return; }
-        let mut b = vec![0u8; 65536];
+        let mut b = vec![0u8; PRUV_EV_CHUNK];
         loop {
             let mut q=sh.state.lock().unwrap();
             while q[i].bytes[0].len()>=PRUV_EV_READ_CAP && !q[i].closing { q=sh.cv.wait(q).unwrap(); }
@@ -8878,7 +8913,7 @@ fn pruv_ev_reader(mut s: ::std::net::TcpStream, sh: ::std::sync::Arc<PruvEvShare
             drop(q);
             let r = ::std::io::Read::read(&mut s, &mut b[..limit]);
             let mut q=sh.state.lock().unwrap(); if q[i].closing { return; }
-            match r { Ok(0)=>q[i].ended[0]=true, Ok(n)=>q[i].bytes[0].extend(&b[..n]), Err(e) if e.kind()==::std::io::ErrorKind::Interrupted=>continue, Err(_)=>q[i].err=3 }
+            match r { Ok(0)=>q[i].ended[0]=true, Ok(n)=>{let c=pruv_ev_chunk(&mut b,n);q[i].bytes[0].push(c);}, Err(e) if e.kind()==::std::io::ErrorKind::Interrupted=>continue, Err(_)=>q[i].err=3 }
             sh.cv.notify_all(); if q[i].ended[0] || q[i].err!=0 { return; }
         }
     }));
@@ -8890,6 +8925,7 @@ fn pruv_ev_writer(mut s: ::std::process::ChildStdin, job: PruvEvJobRef) {
     let result=::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
         //@hook write_for { let mut j=m.lock().unwrap(); j.err=true; j.busy=false; cv.notify_all(); return; }
         //@hook writer_panic panic!("pruv test hook: writer_panic");
+        //@hook writer_left_panic { let mut j=m.lock().unwrap(); while !j.stop { j=cv.wait(j).unwrap(); } drop(j); panic!("pruv test hook: writer_left_panic"); }
         loop {
             let mut j=m.lock().unwrap_or_else(|e| e.into_inner());
             while !j.busy && !j.stop { j=cv.wait(j).unwrap_or_else(|e| e.into_inner()); }
@@ -8908,7 +8944,7 @@ fn pruv_ev_writer_start(l: &mut pruv_Loop, i: usize) -> bool {
     let s=match s { Some(s)=>s, None=>return false };
     let job: PruvEvJobRef=::std::sync::Arc::new((::std::sync::Mutex::new(PruvEvJob { data: Vec::new(), off: 0, busy: false, err: false, stop: false }), ::std::sync::Condvar::new()));
     let j2=job.clone();
-    match pruv_ev_spawn(move || pruv_ev_writer(s,j2)) { Some(h)=>{ l.writers[i]=Some(PruvEvWriter { job, h: Some(h) }); true }, None=>false }
+    match pruv_ev_spawn(move || pruv_ev_writer(s,j2)) { Some(h)=>{ l.writers[i]=Some(PruvEvWriter { job, h: Some(h), left: false }); true }, None=>false }
 }
 fn pruv_ev_writer_stop(l: &mut pruv_Loop, i: usize) { if let Some(w)=&l.writers[i] { let (m,cv)=&*w.job; m.lock().unwrap_or_else(|e| e.into_inner()).stop=true; cv.notify_all(); } }
 // half-close: the slot keeps running and is not failed; stdin is released (by the writer after its current piece)
@@ -8948,7 +8984,7 @@ fn pruv_ev_process(mut l: pruv_Loop, mut p: pruv_Process) -> pruv_Loop {
     //@hook spawn forced=true;
     if forced {let _=pruv_proc_finish(p,true);pruv_ev_fail(&mut l,2);return l;}
     l.shared.state.lock().unwrap()[i]=PruvEvQueue::default();
-    for (k,q) in [&mut p.outq,&mut p.errq].into_iter().enumerate() { if let Some(q)=q { q.rx.attach(l.shared.clone(),i,k); if q.off<q.rest.len(){let mut state=l.shared.state.lock().unwrap(); let mut front: ::std::collections::VecDeque<u8>=q.rest[q.off..].iter().copied().collect(); front.append(&mut state[i].bytes[k]);state[i].bytes[k]=front;q.rest.clear();q.off=0;} } }
+    for (k,q) in [&mut p.outq,&mut p.errq].into_iter().enumerate() { if let Some(q)=q { q.rx.attach(l.shared.clone(),i,k); if q.off<q.rest.len(){let mut state=l.shared.state.lock().unwrap(); let tail=if q.off==0 {::std::mem::take(&mut q.rest)} else {q.rest[q.off..].to_vec()}; state[i].bytes[k].push_front(tail);q.rest.clear();q.off=0;} } }
     // a quiet child's stream 2 is the null device: it counts as observed at end of file from the start (R-6l-3),
     // in the queue too, so the exit event does not wait for the stderr reader thread to run
     if p.quiet {l.shared.state.lock().unwrap()[i].ended[1]=true;}
@@ -8997,17 +9033,11 @@ fn pruv_ev_read_queue(mut l: pruv_Loop, slot: i64, stream: i64, max: usize, proc
     let n = max.min(bytes.len());
     if n > 0 {
         if let Some(dst) = dst {
-            let (front, back) = bytes.as_slices();
-            let first = n.min(front.len());
-            dst[..first].copy_from_slice(&front[..first]);
-            dst[first..n].copy_from_slice(&back[..n - first]);
-            drop(bytes.drain(..n));
+            bytes.copy_out(&mut dst[..n]);
         } else {
-            let (front, back) = bytes.as_slices();
-            let first = n.min(front.len());
-            l.buf.extend_from_slice(&front[..first]);
-            l.buf.extend_from_slice(&back[..n - first]);
-            drop(bytes.drain(..n));
+            let start = l.buf.len();
+            l.buf.resize(start + n, 0);
+            bytes.copy_out(&mut l.buf[start..]);
         }
         sh.cv.notify_all();
     } else if bytes.is_empty() {
@@ -9041,16 +9071,21 @@ fn pruv_ev_write(mut l: pruv_Loop, slot: i64, data: &[u8], action: i64) -> pruv_
 fn pruv_ev_write_for(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_Loop {
     l.last=-1; if !pruv_ev_valid(&l,slot,3) || !l.public[slot as usize].open || !(0..=86400000).contains(&ms) {pruv_ev_fail(&mut l,1);return l;}
     let i=slot as usize; if data.is_empty() {return l;}
-    let mut ok=pruv_ev_writer_start(&mut l,i);
+    let mut ok=pruv_ev_writer_start(&mut l,i); let mut timed=false;
     if ok {
         let job=l.writers[i].as_ref().unwrap().job.clone(); let (m,cv)=&*job; let mut j=m.lock().unwrap_or_else(|e| e.into_inner());
         if j.err { ok=false; } else {
             j.data=data.to_vec(); j.off=0; j.busy=true; cv.notify_all();
             let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64);
-            loop { if j.err {ok=false;break;} if !j.busy {break;} let now=::std::time::Instant::now(); if now>=deadline {ok=false;j.stop=true;j.data=Vec::new();cv.notify_all();break;} j=cv.wait_timeout(j,deadline-now).unwrap_or_else(|e| e.into_inner()).0; }
+            loop { if j.err {ok=false;break;} if !j.busy {break;} let now=::std::time::Instant::now(); if now>=deadline {ok=false;timed=true;j.stop=true;j.data=Vec::new();cv.notify_all();break;} j=cv.wait_timeout(j,deadline-now).unwrap_or_else(|e| e.into_inner()).0; }
         }
     }
-    if !ok { pruv_ev_half(&mut l,i); } l
+    if !ok { pruv_ev_half(&mut l,i); }
+    // a writer still blocked after the deadline is left to end on its own: a later finish (also `ev_proc_wait_for(.., 0)`)
+    // does not grant it the R33 grace (R-6l-5b); one that already ended by then still reports a panic (code 8)
+    if timed { if let Some(w)=l.writers[i].as_mut() { w.left=true; } }
+    //@hook writer_left_panic if timed { if let Some(h)=l.writers[i].as_ref().and_then(|w| w.h.as_ref()) { while !h.is_finished() { ::std::thread::yield_now(); } } }
+    l
 }
 fn pruv_ev_wait_for(mut l: pruv_Loop, slot: i64, ms: i64) -> pruv_Loop {
     l.last=-1; if !pruv_ev_valid(&l,slot,3) || !(0..=86400000).contains(&ms) {pruv_ev_fail(&mut l,1);return l;}
@@ -9076,7 +9111,7 @@ fn pruv_ev_end(l: &mut pruv_Loop, i: usize, wait: bool) {
         PruvEvResource::Listener(mut a,h,own)=>{if a.ip().is_unspecified(){a.set_ip(if a.is_ipv4(){"127.0.0.1".parse().unwrap()}else{"::1".parse().unwrap()});}if accepting && ::std::net::TcpStream::connect_timeout(&a,::std::time::Duration::from_secs(1)).is_err(){code=2;}else if h.map_or(false,|h|h.join().is_err()){code=6;}drop(own);},
         PruvEvResource::Process(p)=>{pruv_ev_writer_stop(l,i);let w=l.writers[i].take();let kill=!wait || l.public[i].failed;let r=pruv_proc_finish(p,kill);match r {Ok(n)=>if wait{l.exit=n;},Err(_)=>{code=8;if wait{l.exit=0;}}}
             // R33: a writer still blocked on a pipe a descendant holds past the grace is left to end on its own
-            if let Some(mut w)=w {if let Some(h)=w.h.take() {let until=::std::time::Instant::now()+::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
+            if let Some(mut w)=w {if let Some(h)=w.h.take() {let until=::std::time::Instant::now()+::std::time::Duration::from_millis(if w.left {0} else {PRUV_PROC_GRACE_MS});
                 while !h.is_finished() && ::std::time::Instant::now()<until {::std::thread::sleep(::std::time::Duration::from_millis(1));}
                 if h.is_finished() && h.join().is_err(){code=8;}}}
             //@hook reap code=8;
@@ -9105,13 +9140,13 @@ type PruvEvRoute = ::std::sync::Arc<::std::sync::Mutex<(::std::sync::Arc<PruvEvS
 struct PruvEvRx { route: PruvEvRoute }
 struct PruvEvTx { route: PruvEvRoute, discard: ::std::sync::Arc<::std::sync::atomic::AtomicBool> }
 impl PruvEvTx {
-    fn send(&self, msg: Result<Option<&[u8]>, ()>) {
+    fn send(&self, msg: Result<Option<Vec<u8>>, ()>) {
         loop {
             let route = self.route.lock().unwrap();
             let (sh, i, k, attached) = &*route;
             let sh = sh.clone();
             let mut q = sh.state.lock().unwrap();
-            match msg {
+            match &msg {
                 Ok(Some(bytes)) => {
                     if self.discard.load(::std::sync::atomic::Ordering::SeqCst) || q[*i].closing { return; }
                     // Keep the in-flight batch in the reader buffer until there is room for it.
@@ -9120,7 +9155,7 @@ impl PruvEvTx {
                         drop(sh.cv.wait_timeout(q, ::std::time::Duration::from_millis(10)).unwrap());
                         continue;
                     }
-                    q[*i].bytes[*k].extend(bytes);
+                    if let Ok(Some(bytes)) = msg { q[*i].bytes[*k].push(bytes); }
                 }
                 Ok(None) => q[*i].ended[*k] = true,
                 Err(()) => q[*i].err = 7,
@@ -9151,7 +9186,7 @@ impl PruvEvRx {
     fn detach(&self) { let mut route=self.route.lock().unwrap(); *route=(pruv_ev_new(1).shared.clone(),0,0,false); }
     fn recv_until(&self, until: ::std::time::Instant) -> Result<Option<PruvProcMsg>,()> {
         loop {let route=self.route.lock().unwrap();let (shared,i,k,_)=&*route;let sh=shared.clone();let mut q=sh.state.lock().unwrap();
-            if !q[*i].bytes[*k].is_empty(){let n=q[*i].bytes[*k].len();drop(q[*i].bytes[*k].drain(..n));sh.cv.notify_all();return Ok(Some(PruvProcMsg::Chunk(Vec::new())));}
+            if !q[*i].bytes[*k].is_empty(){q[*i].bytes[*k].clear();sh.cv.notify_all();return Ok(Some(PruvProcMsg::Chunk(Vec::new())));}
             if q[*i].err!=0{return Ok(Some(PruvProcMsg::Err));}if q[*i].ended[*k]{return Ok(Some(PruvProcMsg::Eof));}
             let now=::std::time::Instant::now(); if now>=until {return Ok(None);}
             let sh=sh.clone();drop(route);q=sh.cv.wait_timeout(q,until-now).unwrap().0;drop(q);
@@ -9159,7 +9194,7 @@ impl PruvEvRx {
     }
     fn recv(&self) -> Result<PruvProcMsg,()> {
         loop {let route=self.route.lock().unwrap();let (shared,i,k,attached)=&*route;let sh=shared.clone();let mut q=sh.state.lock().unwrap();
-            if !q[*i].bytes[*k].is_empty(){let n=q[*i].bytes[*k].len().min(8192);let b=q[*i].bytes[*k].drain(..n).collect();sh.cv.notify_all();return Ok(PruvProcMsg::Chunk(b));}
+            if !q[*i].bytes[*k].is_empty(){let b=q[*i].bytes[*k].take_front();sh.cv.notify_all();return Ok(PruvProcMsg::Chunk(b));}
             if q[*i].err!=0{return Ok(PruvProcMsg::Err);}if q[*i].ended[*k]{return Ok(PruvProcMsg::Eof);}
             let sh=sh.clone();drop(route);q=sh.cv.wait(q).unwrap();drop(q);
         }
@@ -9262,14 +9297,14 @@ fn pruv_proc_fail(p: &mut pruv_Process, code: i64) {
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_reader<R: ::std::io::Read>(mut r: R, tx: PruvEvTx, stream: i64) {
-    let mut buf: ::std::vec::Vec<u8> = vec![0u8; 8192];
+    let mut buf: ::std::vec::Vec<u8> = vec![0u8; PRUV_EV_CHUNK];
     //@hook read1 if stream == 1 { tx.send(Err(())); while let Ok(n) = ::std::io::Read::read(&mut r, &mut buf) { if n == 0 { break; } } return; }
     //@hook read2 if stream == 2 { tx.send(Err(())); while let Ok(n) = ::std::io::Read::read(&mut r, &mut buf) { if n == 0 { break; } } return; }
     //@async_hook proc_io { tx.send(Err(())); return; }
     loop {
         match ::std::io::Read::read(&mut r, &mut buf) {
             Ok(0) => { tx.send(Ok(None)); return; }
-            Ok(n) => tx.send(Ok(Some(&buf[..n]))),
+            Ok(n) => { let c = pruv_ev_chunk(&mut buf, n); tx.send(Ok(Some(c))) }
             Err(e) => {
                 if e.kind() == ::std::io::ErrorKind::Interrupted { continue; }
                 tx.send(Err(()));
