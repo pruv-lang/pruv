@@ -156,13 +156,13 @@ fn key_eq(src: [u8], s: i64, e: i64, key: [u8]) -> bool ! alloc
   return true;
 }
 // hand `field`: the LAST member named key of object obj (its value id), -1 when obj is not an object or has no such
-// member. The JsonDocument invariant gives `stop <= len(tape)/6`, the member key span and `next > v` (hand: indexing
+// member; obj is a valid record (callers: hand indexing `t[6*obj]`). The JsonDocument invariant gives `stop <= len(tape)/6`, the member key span and `next > v` (hand: indexing
 // panics and span()); `v < stop` is the bound check of hand's `t[6*(j+1)+3]` (a key is followed by its value).
 pub fn field(d: crate::json::JsonDocument, obj: i64, key: [u8]) -> i64 ! alloc
-  requires len(key) <= 64
+  requires len(key) <= 64 && 0 <= obj && obj < len(d.tape)/6
   ensures result == -1 || (0 <= result && result < len(d.tape)/6)
 {
-  if obj < 0 || obj >= len(d.tape)/6 || d.tape[6*obj] != 6 { return -1; }
+  if d.tape[6*obj] != 6 { return -1; }
   let stop: i64 = d.tape[6*obj+3];
   let mut j: i64 = obj+1; let mut found: i64 = -1;
   while j < stop
@@ -174,10 +174,9 @@ pub fn field(d: crate::json::JsonDocument, obj: i64, key: [u8]) -> i64 ! alloc
     if v >= stop { j=stop; }
     else {
       // proof hint (no code): the JsonDocument skip-link invariant at v, so `next > v` (hand: no check).
-      assert forall t in v..v+1: t < d.tape[6*t+3];
-      let next: i64 = d.tape[6*v+3];
       if key_eq(d.source,d.tape[6*j+1],d.tape[6*j+2],key) { found=v; }
-      j = next;
+      assert forall t in v..v+1: t < d.tape[6*t+3];
+      j = d.tape[6*v+3];
     }
   }
   return found;
@@ -205,13 +204,14 @@ fn tok_eq(src: [u8], p: i64, q: i64, plain: bool, u: [i64], key: [u8]) -> bool
 pub struct Hits { a: i64, b: i64, c: i64, e: i64 }
 fn fields4(d: crate::json::JsonDocument, obj: i64, k0: [u8], k1: [u8], k2: [u8], k3: [u8]) -> Hits ! alloc
   requires len(k0) <= 15 && len(k1) <= 15 && len(k2) <= 15 && len(k3) <= 15
+  requires 0 <= obj && obj < len(d.tape)/6
   ensures result.a == -1 || (0 <= result.a && result.a < len(d.tape)/6)
   ensures result.b == -1 || (0 <= result.b && result.b < len(d.tape)/6)
   ensures result.c == -1 || (0 <= result.c && result.c < len(d.tape)/6)
   ensures result.e == -1 || (0 <= result.e && result.e < len(d.tape)/6)
 {
   let mut h0: i64 = -1; let mut h1: i64 = -1; let mut h2: i64 = -1; let mut h3: i64 = -1;
-  if obj < 0 || obj >= len(d.tape)/6 || d.tape[6*obj] != 6 { return Hits { a: h0, b: h1, c: h2, e: h3 }; }
+  if d.tape[6*obj] != 6 { return Hits { a: h0, b: h1, c: h2, e: h3 }; }
   let stop: i64 = d.tape[6*obj+3];
   let mut j: i64 = obj+1;
   let mut u: [i64] = alloc(0,0);
@@ -241,8 +241,7 @@ fn fields4(d: crate::json::JsonDocument, obj: i64, k0: [u8], k1: [u8], k2: [u8],
       if tok_eq(d.source,p,q,plain,u,k3) { h3=v; }
       // proof hint (no code): the JsonDocument skip-link invariant at v, so `next > v` (hand: no check).
       assert forall t in v..v+1: t < d.tape[6*t+3];
-      let next: i64 = d.tape[6*v+3];
-      j = next;
+      j = d.tape[6*v+3];
     }
   }
   return Hits { a: h0, b: h1, c: h2, e: h3 };
@@ -316,21 +315,19 @@ pub fn page(inout p: [i64], d: crate::json::JsonDocument, tools: i64, count: i64
   if tools < 0 || tools >= len(d.tape)/6 || d.tape[6*tools] != 5 { return Counts { count: count, objects: objects, end: len(p) }; }
   let stop: i64 = d.tape[6*tools+3];
   if stop <= tools || stop > len(d.tape)/6 { return Counts { count: count, objects: objects, end: len(p) }; }
-  let mut reserve: i64 = 0;
-  let a: crate::access::Span = crate::access::raw_span(d,tools);
-  if a.status == 0 { reserve = 2*(a.end-a.start); }
+  // hand: `span(src,t,a)`; the tape invariant gives its range checks, so the reserve reads the span directly.
+  let reserve: i64 = 2*(d.tape[6*tools+2]-d.tape[6*tools+1]);
   // hand: `Vec::with_capacity(p0.len() + reserve)` then `extend_from_slice(p0)` (a fresh buffer, not a regrown one).
   let mut out: [i64] = alloc(0,0);
   arr_reserve(inout out,len(p)+reserve);
   arr_append(inout out,p,0,len(p));
   p = move out;
-  let lp: i64 = len(p);
   let mut j: i64 = tools+1; let mut seen: i64 = 0;
   let mut obj: i64 = objects; let mut cnt: i64 = count;
   while j < stop && seen < 1048576 && obj < 500
     invariant tools < j && stop <= len(d.tape)/6
     invariant 0 <= seen && seen <= 1048576 && objects <= obj && obj <= 500 && count <= cnt && cnt <= 500
-    invariant 5010 <= lp && lp <= len(p) && len(p) <= 100000000 + 200*cnt
+    invariant 5010 <= len(p) && len(p) <= 100000000 + 200*cnt
     decreases 1048576-seen
   {
     let cur: i64 = j; j = d.tape[6*j+3]; seen=seen+1;
@@ -359,10 +356,9 @@ pub fn page(inout p: [i64], d: crate::json::JsonDocument, tools: i64, count: i64
             if ah.a >= 0 { if d.tape[6*ah.a] == 2 { p[base+6]=1; } }
             if ah.b >= 0 { match d.tape[6*ah.b] { 1 => { p[base+7]=0; } 2 => { p[base+7]=1; } _ => {} } }
           }
-          // raw JSON of the tool object, widened one byte per word; an invalid span reads as empty.
-          let rs: crate::access::Span = crate::access::raw_span(d,cur);
-          let mut rstart: i64 = 0; let mut rl: i64 = 0;
-          if rs.status == 0 { rstart=rs.start; rl=rs.end-rs.start; }
+          // raw JSON of the tool object, widened one byte per word.
+          // hand `span(src,t,cur)`: the tape invariant gives its range checks (the None arm is unreachable).
+          let rstart: i64 = d.tape[6*cur+1]; let rl: i64 = d.tape[6*cur+2]-rstart;
           if rl <= 16000000 && len(p) <= 100000000-rl {
             p[base+8]=len(p); p[base+9]=rl;
             arr_append(inout p,d.source,rstart,rl);

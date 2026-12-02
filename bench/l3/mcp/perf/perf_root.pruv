@@ -46,17 +46,20 @@ fn core_old(p0: [i64], d: crate::json::JsonDocument, count0: i64, objects0: i64)
 // NEW-BEGIN
 // Thin wrapper over the single-pass page writer (packet::page, inout, grows p in place as root.pruv does).
 // The packet is taken and grown in place, as root.pruv does with its `p`; the driver hands over its packet.
-fn core_new(take p0: [i64], d: crate::json::JsonDocument, count0: i64, objects0: i64) -> [i64] ! alloc
+// The page's own (count, objects) come back with the packet (hand `core_hand` returns `(out, count, objects)`), so the
+// check compares Pruv's counters with the hand's instead of feeding the hand's to both rows.
+pub struct NewOut { p: [i64], count: i64, objects: i64 }
+fn core_new(take p0: [i64], d: crate::json::JsonDocument, count0: i64, objects0: i64) -> NewOut ! alloc
   requires 5010 <= len(p0) && len(p0) <= 100000000 && 0 <= count0 && count0 <= 500 && 0 <= objects0 && objects0 <= 500
-  ensures 5010 <= len(result) && len(result) <= 100100000
+  ensures 5010 <= len(result.p) && len(result.p) <= 100100000
 {
   let mut p: [i64] = move p0;
   // hand: `field(src,t,0,"result").and_then(|r| field(src,t,r,"tools"))`, the lookup the page loop uses (as root.pruv).
   let result_id: i64 = crate::packet::field(d,0,"result");
   let mut tools: i64 = -1; if result_id >= 0 { tools = crate::packet::field(d,result_id,"tools"); }
   let c: crate::packet::Counts = crate::packet::page(inout p,d,tools,count0,objects0);
-  // hand 391 returns `out` as is: `page` leaves p at its logical end (c.end == len(p)).
-  return p;
+  // hand 393 returns `(out, count, objects)` as is: `page` leaves p at its logical end (c.end == len(p)).
+  return NewOut { p: move p, count: c.count, objects: c.objects };
 }
 // NEW-END
 pub fn keep_old(b: [u8], p: [i64]) -> i64 ! alloc
@@ -70,6 +73,6 @@ pub fn keep_new(b: [u8], p: [i64]) -> i64 ! alloc
   requires 5010 <= len(p) && len(p) <= 100000000
 {
   match parse(b) { crate::json::JsonParse::Failed(e) => { return -1; }
-    crate::json::JsonParse::Parsed(d) => { let p1: [i64] = copy(p); let q: [i64] = core_new(move p1,d,0,0); return len(q); } }
+    crate::json::JsonParse::Parsed(d) => { let p1: [i64] = copy(p); let q: NewOut = core_new(move p1,d,0,0); return len(q.p); } }
 }
 // NEW-END

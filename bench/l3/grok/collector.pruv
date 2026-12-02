@@ -36,23 +36,23 @@ pub fn new_collector() -> Collector ! alloc
 }
 
 // The longest whole-scalar prefix that fits the remaining byte budget.
-fn clip(s: [u8], max: i64) -> i64
+fn clip(s: str, max: i64) -> i64
   requires 0 <= max && max <= 32768
-  ensures 0 <= result && result <= len(s) && result <= max && crate::text::byte_boundary(s, result)
+  ensures 0 <= result && result <= len(s) && result <= max && is_char_boundary(s, result)
   ensures len(s) <= max ==> result == len(s)
-  ensures result == len(s) || (forall t in result+1..max+1: !crate::text::byte_boundary(s, t))
+  ensures result == len(s) || (forall t in result+1..max+1: !is_char_boundary(s, t))
 {
   let mut n: i64 = max;
   if n > len(s) { n = len(s); }
   while n > 0 && !crate::text::byte_boundary(s, n)
     invariant 0 <= n && n <= len(s) && n <= max
-    invariant forall t in n+1..max+1: !crate::text::byte_boundary(s, t)
+    invariant forall t in n+1..max+1: !is_char_boundary(s, t)
     decreases n
   { n = n - 1; }
   return n;
 }
 
-pub fn begin(inout c: Collector, prompt: [u8], created: Option<[u8; 24]>) -> () ! alloc
+pub fn begin(inout c: Collector, prompt: str, created: Option<[u8; 24]>) -> () ! alloc
   requires ok(c) && c.begun < 1000000000000 && len(prompt) <= 100000000
   ensures ok(c) && c.begun == old(c).begun + 1 && c.current && !c.lost_before
   ensures c.slots[i64(c.newest)].tools == 0 && c.slots[i64(c.newest)].budget == 0 && len(c.slots[i64(c.newest)].reply) == 0
@@ -65,7 +65,7 @@ pub fn begin(inout c: Collector, prompt: [u8], created: Option<[u8; 24]>) -> () 
   match vec_at_mut::<Slot>(inout c.slots, i64(w)) {
     Some(s) => {
       s.prompt = truncate(s.prompt, 0);
-      arr_append(inout s.prompt, prompt, 0, n);
+      arr_append(inout s.prompt, str_bytes(prompt), 0, n);
       s.reply = truncate(s.reply, 0);
       s.budget = 0;
       s.tools = 0;
@@ -105,7 +105,7 @@ pub fn tool(inout c: Collector, n: i64) -> ()
 
 // The timestamp advances even for empty text and exhausted budgets. A partial
 // UTF-8 scalar consumes the last budget bytes without entering the reply.
-pub fn answer(inout c: Collector, text: [u8], at: Option<[u8; 24]>) -> () ! alloc
+pub fn answer(inout c: Collector, text: str, at: Option<[u8; 24]>) -> () ! alloc
   requires ok(c) && len(text) <= 100000000
   ensures ok(c) && c.begun == old(c).begun && c.newest == old(c).newest
   ensures c.current == old(c).current && c.lost_before == old(c).lost_before
@@ -126,14 +126,14 @@ pub fn answer(inout c: Collector, text: [u8], at: Option<[u8; 24]>) -> () ! allo
       if len(s.reply) > 0 { sep = 2; }
       if sep + len(text) <= room {
         arr_append(inout s.reply, "\n\n", 0, sep);
-        arr_append(inout s.reply, text, 0, len(text));
+        arr_append(inout s.reply, str_bytes(text), 0, len(text));
         s.budget = s.budget + usize(sep + len(text));
       } else {
         let mut cut: i64 = 0;
         if room < sep { sep = room; }
         else { cut = clip(text, room - sep); }
         arr_append(inout s.reply, "\n\n", 0, sep);
-        arr_append(inout s.reply, text, 0, cut);
+        arr_append(inout s.reply, str_bytes(text), 0, cut);
         s.budget = 32768;
         s.clipped = true;
       }

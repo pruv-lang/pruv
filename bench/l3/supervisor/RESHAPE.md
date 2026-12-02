@@ -153,3 +153,20 @@ Mutants (`mutants.py`):
   host-independent defence (SPEC §6n does not state the order for every host); recorded, no fixture can kill it.
 - 'no drain on stop' differs only by timing (bytes queued in the same `ev_wait` scan as the stop byte); the harness
   controller has no sync channel with the child, so no exact-packet fixture can pin it. Recorded as race-only.
+
+## SHAPE-DIFF-26
+
+Surviving mutants rechecked (Codex research, read-only, against supervise.pruv 244-298, 328-357 and the pruvc-rs host):
+- 'no draining after end' stays equivalent on the current host: `ev_wait` returns kind 3 only after both queues are
+  empty and both readers ended, and the pump in the same round reads the empty stream, publishes EOF and sets `ended`.
+  Killing it needs a test-only host hook (gap row SD26-END in work/shapediff26/gaps_new.md): a SPEC §6n test hook
+  `defer_end_eof_once(slot, stream)` that makes the first empty read after kind 3 return n=0 without publishing EOF once.
+  With `python -c 'pass'` and the control socket open, the next call is then a stdout re-read (original) vs
+  `ev_wait(-1)` (mutant). No bench-only fixture can reach this; no code change.
+- 'no drain on stop' can be pinned without a compiler change, but only with a POSIX A3 driver mode that pauses the
+  supervisor inside a write: `out` is a FIFO whose reader is closed, the child is gated by a second FIFO, and a test
+  SIGPIPE handler (installed after the runtime's SIG_IGN, once `PRUV_ASYNC_THREADS` reaches 3) blocks the supervisor in
+  the `A` write until the harness has released `B` and the stop byte `01` and all readers have exited. Expected packets:
+  original `[0,1,0,0,1,1,0,2,1,2,0,2,65,66]`, mutant `[0,1,0,0,1,1,0,2,1,1,0,1,65]`. Not built in SHAPE-DIFF-26 (the
+  driver must run inside the compiled program to swap the signal handler, which today's Python A3 runner cannot do);
+  carried to SHAPE-DIFF-27.

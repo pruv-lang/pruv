@@ -105,25 +105,27 @@ pub fn trim_span(s: str) -> Span
   return Span { lo: lo, hi: hi };
 }
 
-pub fn byte_boundary(s: [u8], i: i64) -> bool
+pub fn byte_boundary(s: str, i: i64) -> bool
+  requires 0 <= i && i <= len(s)
+  ensures result == is_char_boundary(s, i)
 {
-  return i == 0 || i == len(s) || (0 < i && i < len(s) && (s[i] < 128 || s[i] >= 192));
+  if i == len(s) { return true; }
+  return (s[i] & 192) != 128;
 }
 
-pub fn trim_span_bytes(s: [u8]) -> Span
-  requires utf8_valid_span(s, 0, len(s))
+pub fn trim_span_bytes(s: str) -> Span
   ensures 0 <= result.lo && result.lo <= result.hi && result.hi <= len(s)
-  ensures byte_boundary(s, result.lo) && byte_boundary(s, result.hi)
+  ensures is_char_boundary(s, result.lo) && is_char_boundary(s, result.hi)
 {
   let n: i64 = len(s);
   let mut i: i64 = 0;
   let mut lo: i64 = n;
   while i < n
-    invariant 0 <= i && i <= n && byte_boundary(s, i)
-    invariant 0 <= lo && lo <= n && byte_boundary(s, lo)
+    invariant 0 <= i && i <= n && is_char_boundary(s, i)
+    invariant 0 <= lo && lo <= n && is_char_boundary(s, lo)
     decreases n - i
   {
-    if ws_at(s, i) == 0 { lo = i; break; }
+    if space_len(s, i) == 0 { lo = i; break; }
     let mut j: i64 = i + 1;
     while j < n && !byte_boundary(s, j)
       invariant i < j && j <= n
@@ -134,8 +136,8 @@ pub fn trim_span_bytes(s: [u8]) -> Span
   let mut k: i64 = n;
   let mut hi: i64 = n;
   while k > lo
-    invariant lo <= k && k <= n && byte_boundary(s, k)
-    invariant lo <= hi && hi <= n && byte_boundary(s, hi)
+    invariant lo <= k && k <= n && is_char_boundary(s, k)
+    invariant lo <= hi && hi <= n && is_char_boundary(s, hi)
     decreases k
   {
     let mut j: i64 = k - 1;
@@ -143,7 +145,7 @@ pub fn trim_span_bytes(s: [u8]) -> Span
       invariant lo <= j && j < k
       decreases j
     { j = j - 1; }
-    if ws_at(s, j) == k - j { k = j; hi = j; } else { hi = k; k = lo; }
+    if space_len(s, j) == k - j { k = j; hi = j; } else { hi = k; k = lo; }
   }
   return Span { lo: lo, hi: hi };
 }

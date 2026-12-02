@@ -377,3 +377,31 @@ no hand spawn to follow. `receive_tail` now starts with the shared `transport::b
   is not caught there.
 - Perf (`perf/run_perf.py perf`, 5 rounds, lock): perf_gate PASS, 24 cells, 0 fail; time NEW/HAND 0.93-1.00x,
   rss and allocs equal. The load rose from 5.5 to 8.3 during the run (another job).
+
+## SHAPE-DIFF-26
+
+Zero-diff leftovers of the SHAPE-DIFF-25 audit:
+- `field` / `fields4`: the id range test is a precondition (`requires 0 <= obj && obj < len(d.tape)/6`; callers hold it:
+  root/perf_root pass 0 or a found value id, `page` passes `cur` inside the array walk or `h.e >= 0` from `fields4`).
+  Only the object-kind test stays (hand `if t[6*obj] != 6`). The hand's range test is its indexing bound check.
+- `field` compares the key before it reads the value's next link (hand order); the skip-link hint stays (SD25-G2).
+- `page`: no `access::raw_span` (it re-checked the id range and kind 7 after the kind 5/6 test). The array reserve and
+  the tool's raw JSON read the tape span directly; hand `span(src,t,id)` range tests are the JsonDocument invariant
+  (its `None` arm is unreachable).
+- `page`: the proof-only `lp` local is gone (invariant `5010 <= len(p)`).
+- Perf check: `perf/perf_root.pruv` `core_new` returns `NewOut { p, count, objects }` (hand `core_hand` returns
+  `(out, count, objects)`); `perf_driver.rs` `check` compares Pruv's own counters with the hand's on every page
+  (before, the hand's counters fed both rows, so a counter-only regression passed).
+- Tests: test_impl 24/24 rs/rust and rs/llvm; `perf/run_perf.py check` 18 cases, 0 mismatches.
+
+### SHAPE-DIFF-26 zero-diff review and perf
+- Codex review (generated perf_root Rust vs perf/hand_packet.rs, no conclusion given): no input found where NEW and HAND
+  give different packets or counters. Remaining differences are already documented: the `v >= stop` link bound in
+  field/fields4 (E1), the hand re-checking `span` per key and per raw object (hand does more, safe-slice bounds), result
+  types (-1 / Span.status vs Option), and `page` returning `end` that core_new does not use. The OLD row differs from
+  both at a start packet of exactly 100_000_000 words (name space test; known, rows 86-88 / 181-182).
+- perf check now fails when it compares nothing (no pages given, or the NEW row not wired after a pruvc retry);
+  run_perf check: 18 cases, 0 mismatches. Not covered (SHAPE-DIFF-27): a start state other than the 5010-word packet,
+  and the outer oracle compares only final length, checksum and counters.
+- perf (run_perf.py perf, 5 rounds, lock, load1 ~4-5): perf_gate PASS, 24 cells, 0 fail, 0 debt; time NEW/HAND <= 1.0x,
+  rss 1.000x, allocs equal.

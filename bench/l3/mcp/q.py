@@ -26,12 +26,14 @@ def run(command,requests):
  rows=[json.loads(s) for s in p.stdout.splitlines()];assert len(rows)==len(requests),(len(rows),len(requests))
  return rows,time.monotonic()-started
 if __name__=='__main__':
- requests=cases(int(sys.argv[1]) if len(sys.argv)>1 else 2000)
+ args=[a for a in sys.argv[1:] if not a.startswith('--')]
+ requests=cases(int(args[0]) if args else 2000)
  (WORK/'cases.json').write_text(json.dumps(requests))
  reference,seconds=run([os.environ['MCP_NODE'],'--experimental-strip-types',HERE/'reference.mjs'],requests)
  (WORK/'reference.json').write_text(json.dumps(reference));print('reference',len(reference),round(seconds,2),flush=True)
  report={}
- for compiler in ('py','rs'):
+ # PF: rs pairs by default (as test_impl.py); --vs-py adds the frozen py pairs
+ for compiler in (('py','rs') if '--vs-py' in sys.argv else ('rs',)):
   for backend in ('rust','llvm'):
    actual,seconds=run([WORK/f'{compiler}_{backend}'/'runner'],requests)
    classes=collections.Counter(classify(k,a,e) for (k,_),a,e in zip(requests,actual,reference))
