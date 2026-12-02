@@ -3592,7 +3592,11 @@ whatever a descendant holds (R-6l-5).
   do. The kept part is split off into its own buffer, so a byte of a batch that crosses the cap is copied once more
   (an exception to R-6l-6's one copy, only at the cap). Before, it kept the whole batch, so a stream whose child wrote at least 1 MiB stopped one batch short of the cap
   (for example 1044480 = cap - 4096) and a read with no wait after `ev_proc_wait_for` saw less than the cap. Tests:
-  `tests/runtime/g10a_sdl25_direct_more` (all three ways reach the full 1 MiB again).
+  `tests/runtime/g10a_sdl25_direct_more` (all three ways reach the full 1 MiB again). It runs with the test-only async
+  hook `queue_len` (SD-LANG-28; no code without it): the first read of a stream records the queue length it finds, so the
+  bar counts the bytes queued when the step returned (not bytes a reader queued while the reads made room), and process
+  reader threads read 3000 bytes at a time, so a batch crosses the cap at any load; every byte read is checked against the
+  child's byte at that offset, so the split batch keeps its order (with the old whole-batch wait the test fails).
   **Ordering hook for the transport exit window (SD-LANG-27, test only).** The compile-time async hook `exit_timer`
   (PRUV_ASYNC_TEST_HOOK, spec field `"async_hook"`) makes the loop's earliest timer due (with every timer due within
   1 s of it, so tests put their timers at least 1 s apart; which of two such close timers reports first is not

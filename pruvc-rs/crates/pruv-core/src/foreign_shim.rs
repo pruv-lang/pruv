@@ -1041,6 +1041,8 @@ pub fn build_shim(
     out.extend(adapters.iter().map(|a| prefix_adapter(a, pre)));
     out.push("}".to_string());
     if crate::foreign::first_async_use(prog).is_some() { out.push("pub use self::pruv_g6_shim::PRUV_ASYNC_THREADS;".to_string()); }
+    // the test-only `queue_len` hook's counter is in the shim only under that hook (PRUV_ASYNC_TEST_HOOK, as the prelude)
+    if crate::foreign::first_async_use(prog).is_some() && std::env::var("PRUV_ASYNC_TEST_HOOK").map_or(false, |h| h == "queue_len") { out.push("pub use self::pruv_g6_shim::PRUV_HOOK_QUEUED;".to_string()); }
     let mut s = out.join("\n");
     s.push('\n');
     Ok(s)

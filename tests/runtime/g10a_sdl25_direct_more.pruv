@@ -5,7 +5,8 @@
 // queued: the stdout bytes slot 0 gives at once (ev_proc_read_into with no ev_wait) after a step on slot 1 of `how`
 // (1: ev_proc_wait_for on a `nap 400` child, 2: a 300 ms stdin write to a `sleep` child that never reads, 3: ev_proc_wait
 // on a `nap 400` child). Slot 0 is
-// `flood 2097152 0` with stdin closed. -k on a failed step.
+// `flood 2097152 0` with stdin closed. -k on a failed step, -5 when a byte read is not the child's byte at that offset
+// (SD-LANG-28: the bytes of a batch split at the cap keep their order).
 pub fn queued(program: str, how: i64, data: [u8]) -> i64 ! async, net, proc, alloc
 {
   let mut a0: ProcessArgs = proc_args_new();
@@ -54,10 +55,20 @@ pub fn queued(program: str, how: i64, data: [u8]) -> i64 ! async, net, proc, all
   let mut n: i64 = 1;
   let mut total: i64 = 0;
   let mut rounds: i64 = 1000;
+  let mut order: bool = true;
   while n > 0 && ev_ok(l) && rounds > 0 decreases rounds {
     l = ev_proc_read_into(move l, 0, 1, inout chunk, inout n);
+    let mut j: i64 = 0;
+    while j < n decreases n - j {
+      if i64(chunk[j]) != ((total + j) * 31 + 12) % 251 { order = false; }
+      j = j + 1;
+    }
     total = total + n;
     rounds = rounds - 1;
+  }
+  if !order {
+    let r5: Result<i64> = ev_close(move l);
+    return -5;
   }
   let r: Result<i64> = ev_close(move l);
   match r {

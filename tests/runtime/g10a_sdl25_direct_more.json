@@ -13,6 +13,7 @@
       "all"
     ]
   ],
+  "async_hook": "queue_len",
   "exit": 0,
   "stdout_contains": "async runtime ok",
   "g6_drop_balance": true
