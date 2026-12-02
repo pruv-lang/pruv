@@ -38,6 +38,7 @@ fn bucket(arena: [u8], off: i64, n: i64, mask: i64) -> i64
 // (hand: the parsed string moved into the entry; no owned copy first). The caller takes the length from the arena.
 // Result: 0 appended, -1 Missing, -2 Defect (string_field's Field::Defect), -3 no room (arena unchanged).
 fn put_field(doc: crate::json::JsonDocument, id: i64, key: str, inout arena: [u8]) -> i64 ! alloc
+  requires crate::json::doc_members(doc)
   requires len(arena) <= 8388608
   ensures len(arena) <= 8388608
   ensures -3 <= result && result <= 0
@@ -73,6 +74,7 @@ pub fn new_index() -> Index ! alloc
 
 // hand: Entry::new takes uuid and parentUuid; `role` is the entry's action other than Action::Other.
 pub fn note(inout index: Index, doc: crate::json::JsonDocument, ordinal: i64, role: bool) -> bool ! alloc
+  requires crate::json::doc_members(doc)
   requires len(index.arena) <= 8388608 && len(index.slots) <= 50331655
   ensures len(index.arena) <= 8388608 && len(index.slots) <= 50331655
 {

@@ -61,6 +61,7 @@ fn empty_value(status: i64) -> PlanValue ! alloc
 
 // 1 pending, 2 in_progress, 3 completed, 0 anything else (also a missing or nonstring status)
 fn status_code(doc: crate::json::JsonDocument, todo: i64) -> i64 ! alloc
+  requires crate::json::doc_members(doc)
   ensures 0 <= result && result <= 3
 {
   let st: i64 = crate::access::field(doc, todo, "status");
@@ -74,6 +75,7 @@ fn status_code(doc: crate::json::JsonDocument, todo: i64) -> i64 ! alloc
 // preserved), 200-UTF-16-unit scalar-safe prefix, status only pending/in_progress/completed. ALL surviving entries are counted, the first 30
 // stored, more = count - 30 when positive. Nothing surviving = no plan (present 0).
 pub fn fit(doc: crate::json::JsonDocument, todos: i64, take at: [u8]) -> PlanValue ! alloc
+  requires crate::json::doc_members(doc)
   requires len(at) <= 50331648
   ensures 0 <= result.status && result.status <= 2 && (result.present == 0 || result.present == 1)
   ensures len(result.items) <= 30 && len(result.at) <= 50331648 && 0 <= result.more
@@ -121,6 +123,7 @@ pub fn fit(doc: crate::json::JsonDocument, todos: i64, take at: [u8]) -> PlanVal
 // The todos array id of a candidate part (object, type "tool", tool "todowrite", object state whose status is not exactly "error",
 // object state.input with an array todos), else -1.
 fn candidate(doc: crate::json::JsonDocument, part: i64) -> i64 ! alloc
+  requires crate::json::doc_members(doc)
   ensures result >= -1
 {
   if crate::access::kind(doc, part) != 6 { return -1; }
@@ -142,6 +145,7 @@ fn candidate(doc: crate::json::JsonDocument, part: i64) -> i64 ! alloc
 
 // The first candidate's todos id scanning parts last to first, else -1.
 fn find_todos(doc: crate::json::JsonDocument, parts: i64) -> i64 ! alloc
+  requires crate::json::doc_members(doc)
   ensures result >= -1
 {
   let n: i64 = crate::access::array_length(doc, parts);
@@ -162,6 +166,7 @@ fn find_todos(doc: crate::json::JsonDocument, parts: i64) -> i64 ! alloc
 
 // Plan time of an export message: isoOf(completed), else isoOf(created). Empty = absent, 1 byte = defect.
 fn export_at(doc: crate::json::JsonDocument, info: i64) -> [u8] ! alloc
+  requires crate::json::doc_members(doc)
   requires crate::json::doc_strings(doc)
   ensures len(result) == 0 || len(result) == 1 || len(result) == 24
 {
@@ -179,6 +184,7 @@ fn fail_status(input_kind: i64) -> i64
 }
 
 pub fn select(doc: crate::json::JsonDocument, arr: i64, ids: [i64], input_kind: i64) -> PlanValue ! alloc
+  requires crate::json::doc_members(doc)
   requires crate::json::doc_strings(doc)
   requires input_kind == 0 || input_kind == 1
   ensures 0 <= result.status && result.status <= 2 && (result.present == 0 || result.present == 1)
@@ -288,6 +294,7 @@ fn plan_result(v: PlanValue) -> [i64] ! alloc
 }
 
 fn direct_doc(doc: crate::json::JsonDocument) -> [i64] ! alloc
+  requires crate::json::doc_members(doc)
   requires crate::json::doc_strings(doc)
   ensures len(result) >= 40
 {

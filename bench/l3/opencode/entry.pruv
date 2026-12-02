@@ -21,6 +21,7 @@ pub struct Attach { open: bool, model: Model }
 // The joined text of the object text parts of the parts array: nonblank text keeps the original string; with skip_marked, parts with
 // synthetic === true or ignored === true are rejected; pieces are joined with two LF.
 pub fn text_of(d: crate::json::JsonDocument, parts: i64, skip_marked: bool) -> str ! alloc
+  requires crate::json::doc_members(d)
   ensures len(result) <= 100000000
 {
   let n: i64 = crate::access::array_length(d, parts);
@@ -58,6 +59,7 @@ pub fn text_of(d: crate::json::JsonDocument, parts: i64, skip_marked: bool) -> s
 
 // Number of object parts with type "tool" (bounded by the tape size).
 fn count_tools(d: crate::json::JsonDocument, parts: i64) -> i64 ! alloc
+  requires crate::json::doc_members(d)
   ensures 0 <= result && result <= len(d.tape) / 6
 {
   let n: i64 = crate::access::array_length(d, parts);
@@ -115,6 +117,7 @@ fn iso_str(d: crate::json::JsonDocument, id: i64) -> crate::time::IsoText ! allo
 
 // Tape id of info.time.<key> when info.time is an object and the key exists, else -1 (record(info.time)?.key).
 pub fn stamp(d: crate::json::JsonDocument, info: i64, key: str) -> i64 ! alloc
+  requires crate::json::doc_members(d)
   ensures result >= -1
 {
   let t: i64 = crate::access::field(d, info, "time");
@@ -138,6 +141,7 @@ fn nonempty_string(d: crate::json::JsonDocument, id: i64) -> bool
 // role "user": open = nonblank human text (synthetic/ignored parts rejected); a nonblank one begins a turn at isoOf(created); a blank one
 // only clears open (no skip_user).
 fn feed_user(d: crate::json::JsonDocument, info: i64, parts: i64, inout collector: crate::turns::Collector, inout mt: Attach) -> i64 ! alloc
+  requires crate::json::doc_members(d)
   requires crate::json::doc_strings(d)
   requires crate::turns::ok(collector) && collector.begun < 100000000
   requires (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
@@ -164,6 +168,7 @@ fn feed_user(d: crate::json::JsonDocument, info: i64, parts: i64, inout collecto
 // role "assistant": a summary assistant contributes nothing; otherwise the model pair is updated whether or not a turn is open; while
 // open, answer(textOf(parts, false), isoOf(completed)) even for empty text, then one tool call per object tool part.
 fn feed_assistant(d: crate::json::JsonDocument, info: i64, parts: i64, inout collector: crate::turns::Collector, inout mt: Attach) -> i64 ! alloc
+  requires crate::json::doc_members(d)
   requires crate::json::doc_strings(d)
   requires crate::turns::ok(collector) && collector.begun < 100000000
   requires (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
@@ -194,6 +199,7 @@ fn feed_assistant(d: crate::json::JsonDocument, info: i64, parts: i64, inout col
 
 // One validated message object of messages[]. Unknown roles change nothing.
 pub fn feed(d: crate::json::JsonDocument, msg: i64, inout collector: crate::turns::Collector, inout mt: Attach) -> i64 ! alloc
+  requires crate::json::doc_members(d)
   requires crate::json::doc_strings(d)
   requires crate::turns::ok(collector) && collector.begun < 100000000
   requires (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))

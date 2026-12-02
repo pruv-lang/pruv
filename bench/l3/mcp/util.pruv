@@ -1,4 +1,6 @@
-pub fn field(d: crate::json::JsonDocument, id: i64, key: str) -> i64 ! alloc { return crate::access::field(d,id,key); }
+pub fn field(d: crate::json::JsonDocument, id: i64, key: str) -> i64 ! alloc
+  requires crate::json::doc_members(d)
+{ return crate::access::field(d,id,key); }
 // Exact decimal equality to the small positive request IDs (no host f64 adapter).
 // The number token is src[s..e) (a borrowed span of the document, no copy).
 pub fn id_matches(src: [u8], s: i64, e: i64, id: i64) -> bool

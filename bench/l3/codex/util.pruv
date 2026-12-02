@@ -1,5 +1,6 @@
 // Codex import helpers (mirror of bench/l3/mcp/util.pruv plus request building and tape iteration).
 pub fn field(d: crate::json::JsonDocument, id: i64, key: str) -> i64 ! alloc
+  requires crate::json::doc_members(d)
   ensures result >= 0 ==> (result < len(d.tape) / 6 && d.tape[6 * result + 4] == id)
 { return crate::access::field(d,id,key); }
 // The raw JSON token of value id (its source bytes), empty for a bad id: one copy of the source range.

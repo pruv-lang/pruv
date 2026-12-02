@@ -84,6 +84,23 @@ pub pred fn doc_ordered(d: JsonDocument) -> bool {
 pub pred fn doc_parents(d: JsonDocument) -> bool {
   return forall t in 0..len(d.tape) / 6: (t > 0 ==> (0 <= d.tape[6 * t + 4] && d.tape[6 * t + 4] < t && (d.tape[6 * d.tape[6 * t + 4]] == 5 || d.tape[6 * d.tape[6 * t + 4]] == 6) && t < d.tape[6 * d.tape[6 * t + 4] + 3] && d.tape[6 * t + 3] <= d.tape[6 * d.tape[6 * t + 4] + 3] && d.tape[6 * d.tape[6 * t + 4] + 1] <= d.tape[6 * t + 1] && d.tape[6 * t + 2] <= d.tape[6 * d.tape[6 * t + 4] + 2]));
 }
+pub opaque pred fn doc_members(d: JsonDocument) -> bool {
+  return (forall t in 1..len(d.tape) / 6:
+    (0 <= d.tape[6 * t + 4] && d.tape[6 * t + 4] < t && d.tape[6 * t + 3] <= d.tape[6 * d.tape[6 * t + 4] + 3] &&
+      (d.tape[6 * t + 3] < d.tape[6 * d.tape[6 * t + 4] + 3] ==>
+       t < d.tape[6 * t + 3] && d.tape[6 * t + 3] < len(d.tape) / 6 && d.tape[6 * d.tape[6 * t + 3] + 4] == d.tape[6 * t + 4]))) &&
+    (forall t in 0..len(d.tape) / 6:
+    ((d.tape[6 * t] == 5 || d.tape[6 * t] == 6) && t + 1 < d.tape[6 * t + 3] ==>
+      t + 1 < len(d.tape) / 6 && d.tape[6 * (t + 1) + 4] == t)) &&
+    (forall t in 0..len(d.tape) / 6:
+    (d.tape[6 * t] == 6 && t + 1 < d.tape[6 * t + 3] ==> t + 1 < len(d.tape) / 6 && d.tape[6 * (t + 1)] == 7)) &&
+    (forall t in 1..len(d.tape) / 6:
+    (d.tape[6 * t] == 7 ==> t + 1 < len(d.tape) / 6 && t + 1 < d.tape[6 * d.tape[6 * t + 4] + 3] &&
+      d.tape[6 * (t + 1) + 4] == d.tape[6 * t + 4] && d.tape[6 * (t + 1)] != 7)) &&
+    (forall t in 1..len(d.tape) / 6:
+    (d.tape[6 * d.tape[6 * t + 4]] == 6 && d.tape[6 * t] != 7 && d.tape[6 * t + 3] < d.tape[6 * d.tape[6 * t + 4] + 3] ==>
+      d.tape[6 * d.tape[6 * t + 3]] == 7));
+}
 // The JsonDocument invariant as a predicate, for builders that hand a document over inside a JsonParse payload
 // (a payload is a nested position: the invariant is neither assumed nor proved there, so the builder ensures this).
 pub pred fn doc_local(d: JsonDocument) -> bool {

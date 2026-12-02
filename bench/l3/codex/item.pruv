@@ -58,6 +58,7 @@ fn fold_reply(take reply: String, inout used: i64, inout clipped: bool, text: st
 struct TurnFields { items: i64, started: i64, completed: i64 }
 
 fn turn_fields(d: crate::json::JsonDocument, obj: i64) -> TurnFields
+  requires crate::json::doc_members(d)
 {
   let mut fields: TurnFields = TurnFields { items: -1, started: -1, completed: -1 };
   let end: i64 = crate::access::members_end(d, obj);
@@ -65,10 +66,11 @@ fn turn_fields(d: crate::json::JsonDocument, obj: i64) -> TurnFields
   let mut key: i64 = obj + 1;
   while key < end
     invariant 0 <= obj && obj < key && key <= end && end <= len(d.tape) / 6
+    invariant end == d.tape[6 * obj + 3] && d.tape[6 * obj] == 6
+    invariant crate::access::member_at(d, obj, key, end)
     decreases end - key
   {
     let next: i64 = crate::access::member_next(d, obj, key, end);
-    if next < 0 { return TurnFields { items: -1, started: -1, completed: -1 }; }
     if crate::access::key_is(d, key, "items") { fields.items = key + 1; }
     else if crate::access::key_is(d, key, "startedAt") { fields.started = key + 1; }
     else if crate::access::key_is(d, key, "completedAt") { fields.completed = key + 1; }
@@ -80,6 +82,7 @@ fn turn_fields(d: crate::json::JsonDocument, obj: i64) -> TurnFields
 struct ItemFields { ty: i64, phase: i64, text: i64, content: i64 }
 
 fn item_fields(d: crate::json::JsonDocument, obj: i64) -> ItemFields
+  requires crate::json::doc_members(d)
 {
   let mut fields: ItemFields = ItemFields { ty: -1, phase: -1, text: -1, content: -1 };
   let end: i64 = crate::access::members_end(d, obj);
@@ -87,10 +90,11 @@ fn item_fields(d: crate::json::JsonDocument, obj: i64) -> ItemFields
   let mut key: i64 = obj + 1;
   while key < end
     invariant 0 <= obj && obj < key && key <= end && end <= len(d.tape) / 6
+    invariant end == d.tape[6 * obj + 3] && d.tape[6 * obj] == 6
+    invariant crate::access::member_at(d, obj, key, end)
     decreases end - key
   {
     let next: i64 = crate::access::member_next(d, obj, key, end);
-    if next < 0 { return ItemFields { ty: -1, phase: -1, text: -1, content: -1 }; }
     if crate::access::key_is(d, key, "type") { fields.ty = key + 1; }
     else if crate::access::key_is(d, key, "phase") { fields.phase = key + 1; }
     else if crate::access::key_is(d, key, "text") { fields.text = key + 1; }
@@ -113,6 +117,7 @@ fn direct_text(d: crate::json::JsonDocument, tf: i64) -> Option<ref str> from(d)
 }
 
 fn owned_text(d: crate::json::JsonDocument, c: i64, tf: i64) -> str ! alloc
+  requires crate::json::doc_members(d)
   requires crate::json::doc_strings(d)
   requires crate::json::doc_ordered(d) && crate::json::doc_parents(d)
   ensures len(result) <= 120000000
@@ -206,6 +211,7 @@ fn item_type(d: crate::json::JsonDocument, ty: i64) -> i64 ! alloc
 }
 
 pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
+  requires crate::json::doc_members(d)
   requires crate::json::doc_strings(d)
   requires crate::json::doc_ordered(d) && crate::json::doc_parents(d)
   ensures len(result.reply) <= 32768

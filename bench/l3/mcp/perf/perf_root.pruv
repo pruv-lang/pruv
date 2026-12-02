@@ -18,9 +18,11 @@ mod packet;
 // the same Rust module as the generated code (include!), so it calls the emitted bodies directly. The `keep_*`
 // pub entries only make sure that the emitter keeps them. parse runs OUTSIDE the timed region.
 fn parse(b: [u8]) -> crate::json::JsonParse from(b) ! alloc
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
 { return crate::lines::parse_range(b,0,len(b)); }
 
 fn core_old(p0: [i64], d: crate::json::JsonDocument, count0: i64, objects0: i64) -> [i64] ! alloc
+  requires crate::json::doc_members(d)
   requires 5010 <= len(p0) && len(p0) <= 100000000 && 0 <= count0 && count0 <= 500 && 0 <= objects0 && objects0 <= 500
   ensures 5010 <= len(result) && len(result) <= 100000000
 {

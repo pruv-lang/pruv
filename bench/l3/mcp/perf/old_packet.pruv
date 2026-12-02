@@ -28,6 +28,7 @@ pub fn cut(u: [u16], cap: i64) -> i64
   return n;
 }
 pub fn tool(input: [i64], d: crate::json::JsonDocument, tool: i64, count: i64) -> [i64] ! alloc
+  requires crate::json::doc_members(d)
   requires 5010 <= len(input) && len(input) <= 100000000 && 0 <= count && count < 500
   ensures 5010 <= len(result) && len(result) <= 100000000
 {

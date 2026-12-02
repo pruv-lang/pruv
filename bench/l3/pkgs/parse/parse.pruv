@@ -810,6 +810,7 @@ fn scan_document(input: [u8], object: bool) -> crate::json::JsonParse from(input
   ensures (object && len(input) == 15 && input[0] == 123 && member4(input, 1) && input[14] == 125) ==> is_variant(result, crate::json::JsonParse::Parsed)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> first_child(variant_field(result, crate::json::JsonParse::Parsed, document).tape)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> sibling_chain(variant_field(result, crate::json::JsonParse::Parsed, document).tape)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
 {
   let mut tape: [i64] = alloc(0, 0);
   let mut root: Result<(), crate::lex::Fault> = Ok::<(), crate::lex::Fault>(());
@@ -818,6 +819,11 @@ fn scan_document(input: [u8], object: bool) -> crate::json::JsonParse from(input
   match root {
     Err(fault) => { return crate::json::JsonParse::Failed(crate::json::JsonError { position: fault.position, kind: fault.kind }); }
     Ok(()) => {
+      reveal crate::json::doc_members;
+      reveal sibling_chain;
+      reveal first_child;
+      reveal object_members;
+      reveal contained;
       return crate::json::JsonParse::Parsed(crate::json::JsonDocument { source: input, tape: move tape });
     }
   }
@@ -877,6 +883,7 @@ pub fn parse(input: [u8], object: bool) -> crate::json::JsonParse from(input) ! 
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> first_child(variant_field(result, crate::json::JsonParse::Parsed, document).tape)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> sibling_chain(variant_field(result, crate::json::JsonParse::Parsed, document).tape)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> object_members(variant_field(result, crate::json::JsonParse::Parsed, document).tape, 0, len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
 {
   let n: i64 = len(input);
   if n > 16777216 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }
@@ -904,6 +911,7 @@ pub fn parse_object_line(input: [u8]) -> crate::json::JsonParse from(input) ! al
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6: (forall j in t + 1..variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 3]: (j < len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6 && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * j + 1] >= variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * j + 2] <= variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * j + 3] <= variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 3] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * j + 4] >= t)))
   ensures (len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_variant(result, crate::json::JsonParse::Parsed)
   ensures (len(input) == 15 && crate::lex::ascii15(input, 0) && input[0] == 123 && member4(input, 1) && input[14] == 125) ==> is_variant(result, crate::json::JsonParse::Parsed)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
 {
   if len(input) > 16777216 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }
   if !utf8_valid(input) { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 4 }); }
@@ -936,6 +944,7 @@ pub fn parse_counted(input: [u8], object: bool) -> crate::json::JsonParse from(i
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6: (variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t] == 5 ==> (variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 3] <= len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6 && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 5] == count(k in t + 1..variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 3]: variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * k + 4] == t))))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6: (variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t] == 6 ==> (variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 3] <= len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6 && 2 * variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 5] == count(k in t + 1..variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 3]: variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * k + 4] == t))))
   ensures (is_variant(result, crate::json::JsonParse::Parsed) && object) ==> variant_field(result, crate::json::JsonParse::Parsed, document).tape[0] == 6
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
 {
   let n: i64 = len(input);
   if n > 16777216 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }

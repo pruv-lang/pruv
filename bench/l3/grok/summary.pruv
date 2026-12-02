@@ -141,6 +141,7 @@ fn trimmed_string(d: crate::json::JsonDocument, id: i64) -> str ! alloc
 
 // trim(generated_title) || trim(session_summary) || ''
 fn first_title(d: crate::json::JsonDocument) -> str ! alloc
+  requires crate::json::doc_members(d)
   ensures len(result) <= 50331648
 {
   let g: str = trimmed_string(d, crate::access::field(d, 0, "generated_title"));
@@ -159,6 +160,7 @@ fn messages_token(d: crate::json::JsonDocument, id: i64) -> [u8] ! alloc
 
 // readSummary: object root, object info, string id == thread, string cwd with the same folderKey as the folder
 fn summary_ok(d: crate::json::JsonDocument, thread: str, folder: str) -> bool ! alloc
+  requires crate::json::doc_members(d)
 {
   if crate::access::kind(d, 0) != 6 { return false; }
   let info: i64 = crate::access::field(d, 0, "info");
@@ -225,6 +227,7 @@ fn build_summary(thread: str, title: str, iso: [u8], msg: [u8], model: str, titl
 
 // purpose 1 on a parsed document
 fn summary_from(d: crate::json::JsonDocument, folder: str, thread: str) -> [i64] ! alloc
+  requires crate::json::doc_members(d)
   requires crate::json::doc_strings(d)
   requires len(thread) <= 128
   ensures len(result) >= 28
@@ -277,6 +280,7 @@ pub fn decode(data: [u8], purpose: i64, folder: str, thread: str) -> [i64] ! all
 // ---- active_sessions.json ----
 // entry is a string, else the first string among id, sessionId, session_id (an empty string wins and is then ignored by the caller)
 fn entry_id(d: crate::json::JsonDocument, e: i64) -> str ! alloc
+  requires crate::json::doc_members(d)
   ensures len(result) <= 50331648
 {
   let none: str = "";
@@ -345,6 +349,7 @@ pub fn active(data: [u8], threads: [i64], text: [u8]) -> [i64] ! alloc
       let ids: [i64] = crate::util::elements(d, 0);
       let mut k: i64 = 0;
       while k < len(ids)
+        invariant crate::json::doc_members(d)
         invariant 0 <= k && k <= len(ids) && len(flags) == n && n == len(threads) / 2
         decreases len(ids) - k
       {
