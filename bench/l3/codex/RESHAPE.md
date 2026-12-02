@@ -588,3 +588,13 @@ consumers' tests). `fixtures/pending_sd28.json` keeps the case.
   `verify/ensures` "cannot prove postcondition (line 81) in crate::rpc::parse_line" (rpc.pruv 85:3).
 - R27-4 (b): stays (SHAPE-DIFF-30 entry; needs the cap parameter and the wider tape invariant, SHAPE-DIFF-32).
 - test_impl 160/160 on ts/oracle, hand/rust, rs/rust, rs/llvm; q_mutants 16/16 differential-killed (worker run).
+
+## SHAPE-DIFF-33
+
+- R6 (c): stays. An opaque `json::doc_nested(d)` (every record inside t's skip range lies in t's span) ensured by
+  `lines::parse_range` and carried through `parse_line` / `absorb` / `read_turn` gives, in item.pruv,
+  `verify/invariant_preserved` at 97:32 in `item_fields` (opaque `@json::doc_members` not revealed there) and
+  `verify/verify_unknown` (canceled) at 98:35, 145:35 and 146:24 in `item_fields` / `owned_text`. `add_prompt` keeps
+  its length guard. Next try: reveal `doc_members` in `item_fields` and use `doc_nested` only at `add_prompt`.
+- R27-4 (b): stays (not started, 2-hour cap).
+- test_impl 160/160 with the json parse entry change (pkgs/parse `validated` flag; codex keeps `parse::parse`).

@@ -1989,3 +1989,24 @@ took one RSS run per lane; `json/run_r03_measure.py` now takes 31 interleaved ru
   opencode 16, qwen 25 (`string_id` drops its `-4` path; the kept documents in `Vec<JsonDocument>` carry
   `forall i: doc_members(docs[i])` in `window_wire` / `replay`), json roots.
 - SD29-Q3 (`array_at` count check) stays: F4 (array child count) does not prove in `@parse::container`.
+
+## SHAPE-DIFF-33
+
+- SD29-P1, P2, P5 fixed (P4 with them). `parse::parse_json(input)` is the json entry in the hand order: size check
+  (`n > 16777216` gives kind 1 before any allocation), `scan_records` reserves the tape and descends, strings are
+  checked for UTF-8 inside the string scan (`string_token`, no whole-input check first), and on a grammar failure
+  (kind != 4) `lex::validate_utf8(input, fault.position, n)` reports invalid UTF-8 in the rest of the input first,
+  as `hand_json.rs::parse` does. json a2, a3, a4 and q roots call it; `parse::parse` (prevalidated input, used by
+  the other pieces and `b_root`) is unchanged.
+- New difference SD33-PV: `record` / `open_container` / `container` / `scan_records` carry a `validated: bool`
+  argument and `record` branches between `string_token_valid` and `string_token` per string, because one scanner
+  serves both entries; the json hand has one string path. Open (needs a second scanner copy or a generic over the
+  string check; the shared scanner was kept, SHAPE-DIFF-34).
+- SD29-P3 (tape cell type) stays.
+- SD29-Q3 (`array_at` count check) stays: F4 written as `children == count(k in id+1..len(tape)/6: tape[6k+4] == id)`
+  with an induction lemma still fails: `opaque_total` on the `doc_members` body (json.pruv 87), `verify/assert` in
+  `set_header` (parse.pruv 569) and `verify_unknown` (timeout) in `container` (parse.pruv 699).
+- Tests: json a0-a5, q (20213 cases, 0 mismatches), r03_equal (0 mismatches), q mutants 25/25 killed (11 by the
+  verifier, 14 by output); mcp 24/24, qwen 27/27, codex 160/160, claude a0-a4, opencode 199/199, grok 254/254.
+  json perf_gate PASS 36/36 (time 0.77-0.87x, rss 1.000x, allocs 1.000x; an earlier run under load 36 had one
+  M rss cell at 1.002x, re-run at load 5.1 passed).
