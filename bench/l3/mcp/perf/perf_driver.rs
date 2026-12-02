@@ -103,7 +103,7 @@ fn run_new(p: Vec<i64>, d: &Doc, c: i64, o: i64) -> Vec<i64> {
     @CORE_NEW@
 }
 #[inline(never)]
-fn run_hand(d: &Doc, p: &[i64], c: i64, o: i64) -> (Vec<i64>, i64, i64) {
+fn run_hand(d: &Doc, p: Vec<i64>, c: i64, o: i64) -> (Vec<i64>, i64, i64) {
     hand::core_hand(&d.source, &d.tape, p, c, o)
 }
 
@@ -129,7 +129,7 @@ fn load(chain: &str) -> Vec<Page> {
             pages.push(Page { d, c, o });
             break;
         }
-        let (np, nc, no) = run_hand(&d, &p, c, o);
+        let (np, nc, no) = run_hand(&d, std::mem::take(&mut p), c, o);
         pages.push(Page { d, c, o });
         p = np;
         c = nc;
@@ -139,7 +139,7 @@ fn load(chain: &str) -> Vec<Page> {
 }
 
 // The new and hand rows replace the packet: they start from an owned copy of `start` made by own() outside the timed
-// call, and the old packet is freed inside it on every page (new: `p = move out` in packet::page; hand: `*cur = next`).
+// call, and the old packet is freed inside it on every page (new: `p = move out` in packet::page; hand: `drop(p0)` in core_hand, or the packet itself is returned when there is no tools array).
 // LB5b: before, hand borrowed `start` on page 0 and never freed its input there, while new freed it.
 fn own(row: Row, start: &[i64]) -> Vec<i64> {
     if row == Row::Old {
@@ -149,12 +149,12 @@ fn own(row: Row, start: &[i64]) -> Vec<i64> {
     }
 }
 
-// One page of a row: the new row takes `cur`, hand borrows `cur` (both start from own()), old borrows `start` on page 0.
+// One page of a row: the new and hand rows take `cur` (both start from own()), old borrows `start` on page 0.
 fn step(row: Row, i: usize, pg: &Page, start: &[i64], cur: &mut Vec<i64>) {
     let next = match row {
         Row::Old => run_old(if i == 0 { start } else { cur }, &pg.d, pg.c, pg.o),
         Row::New => run_new(std::mem::take(cur), &pg.d, pg.c, pg.o),
-        Row::Hand => run_hand(&pg.d, cur, pg.c, pg.o).0,
+        Row::Hand => run_hand(&pg.d, std::mem::take(cur), pg.c, pg.o).0,
     };
     *cur = next;
 }
@@ -178,7 +178,7 @@ fn check(chains: &[String]) -> i32 {
         for f in chain.split(',') {
             let bytes = std::fs::read(f).unwrap();
             let d = parse_doc(&bytes);
-            let (hp, nc, no) = run_hand(&d, &packets[2], c, o);
+            let (hp, nc, no) = run_hand(&d, packets[2].clone(), c, o);
             let op = run_old(&packets[0], &d, c, o);
             let np = if HAS_NEW { run_new(packets[1].clone(), &d, c, o) } else { hp.clone() };
             for (name, got) in [("old", &op), ("new", &np)] {

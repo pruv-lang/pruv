@@ -33,11 +33,11 @@ counterpart. Nothing else in the hand changed.
 | result / state | `Vec<i64>` of 12, slots written in place, then extended | `[i64]` of 12 (`alloc(12,0)`), slots written in place, then `arr_append` (widening) | = (the `[i64]` packet is the host boundary on both sides) |
 | file handle | `Option<File>`; `None` after a failed write | `File` threaded as `take f -> File`; "Some" is `file_writable(f)` (a failed write leaves it not writable) | gap FO |
 | chunk write | `write_all(&bytes[..n])`, no copy | `write_all(move f, subview(bytes, 0, n))` through a one-line Pruv wrapper, no copy | gap FV (wrapper) |
-| file close | `drop(file)` (errors ignored) | `capfile::close`: `file_close`, failed close sets p[7] = 2 when no error yet | E2 (spec P4) |
+| file close | `finish_file(file, &mut packet)`: final `flush`, failure sets packet[7] = 2 when no error yet (SD-25) | `capfile::close`: `file_close`, failed close sets p[7] = 2 when no error yet | = (spec P4) |
 | tail | `Tail` struct, `push(stream, &bytes)`, `finish(self)` | `pkgs/tail::Tail`, `push(inout tl, stream, bytes)`, `finish(take tl)` | = (package rows CW, BV, U8, P7-1 stay with `pkgs/tail`) |
 | arguments | `command.args(argv.split_terminator('\0'))` | `build_args(argv)`: `find_byte`, `proc_args_push(move a, subview(..))` | = (pkgs/args) |
 | pipe reading | two `scope.spawn` reader threads, `[0; 65536]` stack buffer each, `buf[..n].to_vec()` per chunk, `sync_channel(2)`, `recv_timeout(2 ms)` | one `Loop` with the process and the socket; `ev_wait(-1)`, then `ev_proc_read_into` into two reused 64 KiB buffers and a view per chunk (no per-chunk allocation) | gap TH |
-| stop / disconnect | `stopped()` polls a nonblocking 1-byte read each turn, `child.kill()`, keeps receiving until both pipes close, `try_wait` | socket readiness event, one 1-byte `ev_read_into`; then a drain loop until a pump step reads nothing, `ev_remove` (kill + reap); after both pipes close the socket is still polled (`ended`) | gap TH (same results; ordering is the event model's) |
+| stop / disconnect | `stopped()` polls a nonblocking 1-byte read each turn; then receives what is pending without waiting (10^7 bound), then `kill` + `wait` (SD-25; readers detached) | socket readiness event, one 1-byte `ev_read_into`; then a drain loop until a pump step reads nothing, `ev_remove` (kill + reap); after both pipes close the socket is still polled (`ended`) | gap TH (same results; ordering is the event model's) |
 | spawn | `Command` + `Stdio::null()` stdin | `proc_spawn` (piped stdin) + `proc_close_stdin` | host API (no stdin mode on `proc_spawn`), E2 path to kind 3 |
 | fallible setup | thread spawn cannot fail softly | `ev_new`, `ev_add_process`, `ev_add_socket` can fail: each ends in `failed` (kind 3) | gap TH |
 | allocations per run | packet 12, `Tail` bytes `6t+4`, 2×64 KiB stack, one `Vec` per chunk, packet growth once | packet 12, `Tail` bytes, 2×64 KiB + 1 byte heap buffers (once), packet growth once | Pruv fewer (no per-chunk `to_vec`) |
@@ -53,7 +53,7 @@ counterpart. Nothing else in the hand changed.
 | `TcpStream::connect` fail → `packet[1] = 4` | `net_connect`; fail → `close_sock`, `p[1] = 4` | must-consume close of the failed handle | E2 (owned handle rule) |
 | `File::create(out).ok()`, `packet[7] = is_none`, `packet[8] = is_some` | `file_create`, `if file_writable(f) { p[8] = 1 } else { p[7] = 1 }` | none | = |
 | `Command::new(shell)`, `args`, `current_dir`, `spawn` | `build_args`, `proc_spawn(shell, a, cwd)` | cwd empty is handled by the host | = |
-| spawn error → `packet[1] = 2`, `packet[2] = 1/3/2` | `proc_error` → `p[1] = 2`, `p[2] = code` (1..6, else 2), `proc_wait` + `close_sock` + `capfile::close` | the failed Process and the socket are must-consume; P4 close; codes are the spec's | E2 |
+| spawn error → `packet[1] = 2`, `packet[2] = 1` (empty shell, NUL) else `2` (SD-25), `finish_file` | `proc_error` → `p[1] = 2`, `p[2] = code` (1..6, else 2), `proc_wait` + `close_sock` + `capfile::close` | the failed Process and the socket are must-consume; P4 close; codes are the spec's | E2 |
 | `packet[1] = 1` | same, right after the spawn | none | = |
 | (none: `Stdio::null()`) | `proc_close_stdin`; fail → kill, `failed` | host API | E2 |
 | `write_all(&[1])` + `set_nonblocking` fail → `packet[4] = 2`, kill, `packet[5] = wait ok` | `net_write_bytes(started)` fail → `p[4] = 2`, `p[5] = kill_proc(..)` (kill + reap result), `close_sock`, `capfile::close` | P4 close | E2 |
@@ -64,7 +64,7 @@ counterpart. Nothing else in the hand changed.
 | `Ok(Err(_))` → `packet[1] = 3`, kill, break | `ev_ok(l)` false → `broken` → `failed` | event model | TH |
 | `Disconnected` → `try_wait`; `Some(status)` → `packet[5] = 1`, exit code or `-signal`, `packet[3] = 1`, break; `None` → `sleep(2 ms)` | `proc_state == 2` → `ended`; `try_wait`: `ev_proc_wait_for(l, pslot, 2)`, slot freed → `ev_exit` in i32 range → `p[2]`, `p[3] = 1`; `p[5] = 1` → tag 1; else poll again | exit range test; `try_wait` is split out of the loop body (the inline form took the verifier past 10 minutes) | E1, P, TH |
 | (stop path continues receiving until the pipes close) | drain loop (`more`, `n < 10000000`), `ev_remove`; ok → `p[5] = 1`; `ev_close` `Err(8)` → `p[5] = 0` | event model; `n` cap | TH, UL |
-| `drop(file)` | `capfile::close(move f, inout p)` | P4 | E2 |
+| `finish_file(file, &mut packet)` (SD-25) | `capfile::close(move f, inout p)` | none | = |
 | `packet[1] == 3` → `wait`, zero [4], [9], [10] | `failed`: close (P4), `p[1] = 3`, zero [2], [3], [4], [5], [9], [10] | P4 close; [2], [3], [5] because a failed `ev_close` comes after the reap recorded them | E2, TH |
 | `tail.finish()`, `packet[11] = len`, `packet.extend(bytes.map(i64::from))` | `tail::finish(move tl)`, `p[11] = len(bytes)`, `arr_append(inout p, bytes, 0, len(bytes))` | none | = |
 | `write`: `if let Some(output) = file` | `capfile::write`: `if !file_writable(f) { return move f; }` | `Option<File>` vs threaded handle | FO |
@@ -126,3 +126,30 @@ Performance was not remeasured in this step (§6 step 4 asks for shape first).
   chunk of at most 65536 bytes (one read into a 64 KiB buffer) and ensures `p[9] == old(p)[9] + len(bytes)` (hand
   `packet[9] += bytes.len()`); the event loop and the drain loop carry `p[9] <= 131072 * steps` and the 65536-byte
   buffer lengths as invariants.
+
+## SHAPE-DIFF-25
+
+Hand changes (to match the spec / TS oracle; the hand is not run by the tests, it compiles clean with `rustc
+--edition 2021 --crate-type lib`):
+
+- S36 / F67 (spec P4): the final close was `drop(file)` (errors ignored on every path). Now `finish_file` flushes and
+  sets packet[7] = 2 when no error is recorded yet, as Pruv `capfile::close`; it also runs on the spawn-failure and
+  start-byte-failure returns.
+- S40 (spec P1/P7): on stop / disconnect the hand killed the child first and then waited for both pipes to close, so
+  a descendant holding a pipe kept the run open and later output was counted. Now the reader threads are detached
+  (`thread::spawn`, no `thread::scope`), pending chunks are received with a zero timeout (bound 10^7, then kind 3 as
+  Pruv F66), and the first empty receive kills and reaps the direct child (`packet[5]` = wait ok), as Pruv's drain loop.
+- F56 (spec P1): a spawn failure of an existing but non-executable program reported `packet[2] = 3` (3 is a read
+  error). Now 1 for bad input (empty shell, NUL in shell or cwd), else 2.
+- F68 unchanged: the hand's [2], [3], [5] start at 0 and the reap path breaks at once; no observable difference.
+
+Mutants (`mutants.py`):
+
+- 'stop byte as disconnect' was equivalent: after the loop `tag` is only read as `== 0`, `== 1`, `!= 1`, so 2 and 3
+  took the same branches; stop vs disconnect lives in p[4]. tag 3 is folded into 2 (invariant `tag <= 2`) and the
+  mutant is removed.
+- 'no draining after end' is equivalent on this host: kind 3 (end) is published only once both queues are empty and
+  both streams ended, so the pump that follows always sets `ended`, and `draining && !ended` is never true. Kept as
+  host-independent defence (SPEC §6n does not state the order for every host); recorded, no fixture can kill it.
+- 'no drain on stop' differs only by timing (bytes queued in the same `ev_wait` scan as the stop byte); the harness
+  controller has no sync channel with the child, so no exact-packet fixture can pin it. Recorded as race-only.

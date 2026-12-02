@@ -5,11 +5,6 @@
   "detail": "stop, stop quiet, stop truncated"
  },
  {
-  "mutant": "stop byte as disconnect",
-  "result": "SURVIVED",
-  "detail": ""
- },
- {
   "mutant": "no draining after end",
   "result": "SURVIVED",
   "detail": ""

@@ -34,13 +34,21 @@ for compiler,backend in (c.ALL_PAIRS if '--vs-py' in sys.argv else c.PAIRS):
  exe=out/'runner'
  run([g.RUSTC,'-O','--edition','2021',harness,'-o',exe,'--extern',f'mcp_host={lib}','--extern',f'pruv_str={adapter}','--extern',f'serde_json={serde}','-L',f'dependency={deps}',*extra])
  if '--verify-only' in sys.argv: continue
- cases=['normal','pages','many_pages','ping','fallback','reject','exit','long','hang','missing','bad_names','noise','cap','cut','flags','fingerprint','numeric_id','list_hang','list_error','late_exit','flood','stderr_space']
+ cases=['normal','pages','many_pages','ping','fallback','reject','exit','long','hang','missing','bad_names','noise','cap','cut','flags','fingerprint','numeric_id','list_hang','list_error','late_exit','flood','stderr_space','blob_no_nul','blob_over_cap']
  passed=0
  for case in cases:
   try:
    cmd='/missing/mcp-command' if case=='missing' else sys.executable
    inp={'command':cmd,'args':[str(HERE/'fixtures/server.py'),case],'cwd':str(HERE),'timeout':300 if case in ('hang','list_hang','flood') else 5000}
+   # raw argument blobs (harness passes raw_args as is): args::blob_ok rejects a blob without its trailing NUL and one
+   # over the 1 MiB cap before any spawn (hand supervise_hand.rs `!argv.is_empty()` + cap). Without the NUL test the
+   # server would start with an argument "x"; the over-cap blob uses a missing command, so a spawn reports "not found".
+   if case=='blob_no_nul': inp['raw_args']=str(HERE/'fixtures/server.py')+'\0normal'
+   if case=='blob_over_cap': inp['command']='/missing/mcp-command'; inp['raw_args']='x'*1048576+'\0'
    got=json.loads(run([exe],json.dumps(inp)+'\n'))
+   if case in ('blob_no_nul','blob_over_cap'):
+    assert got=={'ok':False,'stage':'start','message':'명령을 시작하지 못했어: '+inp['command'],'tools':[]},(case,got)
+    passed+=1; continue
    if case in ['reject','exit','long','hang','missing','list_hang','list_error','late_exit','flood','stderr_space']:
     assert not got['ok'],(case,got)
     assert got['stage']==('start' if case=='missing' else 'list' if case in ('list_hang','list_error','late_exit') else 'connect'),(case,got)

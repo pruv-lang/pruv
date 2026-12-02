@@ -347,3 +347,33 @@ no hand spawn to follow. `receive_tail` now starts with the shared `transport::b
     copies the borrowed `p0` into a new Vec (same value, one more allocation; see the ownership row above).
   - Missing fixtures: no run-time case rejects a raw blob `"x"` (no trailing NUL) or `"x" * 1048576 + "\0"` (over the
     cap); `test_impl.py` passes short argument arrays and `harness.rs` appends the NULs.
+
+## SHAPE-DIFF-25
+
+- CLOSED A2: `field`/`fields4` drop the `stop > len(tape)/6` test, the member key span range test and the
+  `next <= j` stop; `page` drops `0 <= j` (invariant `tools < j`). The JsonDocument invariants give all three. The
+  `v < stop` test stays: it is the bound check of the hand's `t[6*(j+1)+3]`. The skip-link fact at `v` needs a
+  proof-only hint, `assert forall t in v..v+1: t < d.tape[6*t+3];` (no code): with `v = j+1` the term
+  `d.tape[6*v+3]` does not match the invariant's trigger (gaps_new SD25-G2).
+- CLOSED A3: `str_span` tests the id and the string kind on the tape once and returns the tape span (hand `span`);
+  no `kind` + `raw_span` double `value` walk.
+- CLOSED A4: the description cap is the constant 65536 (no `desc_cap()`); `destructiveHint` is one `match` on the
+  tape kind (hand `match`).
+- CLOSED A5: `perf/perf_root.pruv` no longer calls `shorten` (`c.end == len(p)` already); `shorten` is removed.
+- HAND A6 (RESHAPE rule: hand changed to the oracle's ownership): `core_hand` takes `p0: Vec<i64>` (owned, as Pruv
+  `inout p`) and returns it unchanged when there is no `tools` array; the copy into a new Vec happens only on the
+  page path, then `p0` is dropped. `perf_driver.rs` passes the Vec.
+- Fixtures: `test_impl.py` cases `blob_no_nul` (raw blob without its trailing NUL) and `blob_over_cap`
+  (`"x" * 1048576 + "\0"`) reach `args::blob_ok` through `harness.rs` `raw_args`; both end at stage `start` before
+  any spawn. test_impl 24/24 on rs/rust and rs/llvm; `perf/run_perf.py --check` 0 mismatches.
+- q (2000 cases): rs/rust and rs/llvm 2027 exact, the rest in the explained policy classes, 0 unexplained.
+  q_mutants: mutants adjusted to the new text (`65536,false`, the `match` arms); 12/12 killed (2 verifier-rejected:
+  page-contract, tool-contract; 10 differential-killed). A run at load ~14 reported false verifier rejections: the
+  untouched `@lines::parse_range` postcondition timed out (solver canceled), so only the low-load run counts.
+- Zero-diff audit (Codex, generated Rust vs `perf/hand_packet.rs`): not 0-diff. No hand fix, no wrong result. Open
+  shape differences for SHAPE-DIFF-26: `field`/`fields4` re-check ids and kinds that the call path already holds;
+  `raw_span` re-checks both id ends and kind 7 after kind 5/6 was checked; the proof-only `lp = len(p)` stays as an
+  unused local. The perf check compares packets only (hand counters feed both sides), so a counter-only regression
+  is not caught there.
+- Perf (`perf/run_perf.py perf`, 5 rounds, lock): perf_gate PASS, 24 cells, 0 fail; time NEW/HAND 0.93-1.00x,
+  rss and allocs equal. The load rose from 5.5 to 8.3 during the run (another job).

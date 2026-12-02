@@ -213,7 +213,8 @@ pub fn supervise(shell: str, argv: str, cwd: str, out: str, file_limit: i64, tai
     return failed(move f, move p);
   }
 
-  // tag: 0 running, 1 exited, 2 stop, 3 disconnect. After the shell's end event, pump without waiting until
+  // tag: 0 running, 1 exited, 2 stop or disconnect (p[4] tells the two apart, as the hand's packet[4]).
+  // After the shell's end event, pump without waiting until
   // both streams have published EOF. Then, as the hand's `try_wait` on a disconnected channel, wait 2 ms for the
   // exit and keep polling the control socket while the child runs (`ended`). The event count bounds the loop
   // (gap UL: a `while` needs a `decreases` measure; the hand's `loop` has none).
@@ -228,7 +229,7 @@ pub fn supervise(shell: str, argv: str, cwd: str, out: str, file_limit: i64, tai
   let mut events: i64 = 0;
   while tag == 0 && !broken && events < 10000000
     invariant 0 <= events && events <= 10000000
-    invariant 0 <= tag && tag <= 3
+    invariant 0 <= tag && tag <= 2
     invariant broken || ev_ok(l)
     invariant len(p) == 12
     invariant 0 <= p[10] && p[10] <= file_limit
@@ -250,10 +251,10 @@ pub fn supervise(shell: str, argv: str, cwd: str, out: str, file_limit: i64, tai
         let es: i64 = ev_event_slot(l);
         if es == sslot && (ek == 1 || ek == 3 || ek == 5) {
           if ek == 5 {
-            tag = 3;
+            tag = 2;
             p[4] = 2;
           } else if sock_state(l, sslot) != 1 {
-            tag = 3;
+            tag = 2;
             p[4] = 2;
           } else {
             let mut ns: i64 = 0;
@@ -263,7 +264,7 @@ pub fn supervise(shell: str, argv: str, cwd: str, out: str, file_limit: i64, tai
                 tag = 2;
                 p[4] = 1;
               } else if sock_state(l, sslot) != 1 || ek == 3 {
-                tag = 3;
+                tag = 2;
                 p[4] = 2;
               }
             }

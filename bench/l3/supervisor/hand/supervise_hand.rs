@@ -60,6 +60,16 @@ fn write(file: &mut Option<File>, packet: &mut [i64], file_limit: i64, bytes: &[
     }
 }
 
+// The final close: a failed flush sets packet[7] = 2 when no error is recorded yet (spec P4; Pruv
+// `capfile::close`, whose `file_close` checks the same final flush).
+fn finish_file(file: Option<File>, packet: &mut [i64]) {
+    if let Some(mut f) = file {
+        if f.flush().is_err() && packet[7] == 0 {
+            packet[7] = 2;
+        }
+    }
+}
+
 pub fn supervise(
     shell: &str, argv: &str, cwd: &str, out: &str,
     file_limit: i64, tail_chars: i64, ctl: i64,
@@ -90,13 +100,11 @@ pub fn supervise(
     }
     let mut child = match command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(child) => child,
-        Err(err) => {
+        Err(_) => {
+            // Spawn codes are bad input (1) and an OS launch failure (2); 3 is a read error (spec P1).
             packet[1] = 2;
-            packet[2] = match err.kind() {
-                _ if shell.is_empty() || err.kind() == io::ErrorKind::InvalidInput => 1,
-                io::ErrorKind::PermissionDenied => 3,
-                _ => 2,
-            };
+            packet[2] = if shell.is_empty() || shell.contains('\0') || cwd.contains('\0') { 1 } else { 2 };
+            finish_file(file, &mut packet);
             return packet;
         }
     };
@@ -105,6 +113,7 @@ pub fn supervise(
         packet[4] = 2;
         let _ = child.kill();
         packet[5] = i64::from(child.wait().is_ok());
+        finish_file(file, &mut packet);
         return packet;
     }
 
@@ -112,28 +121,44 @@ pub fn supervise(
     let stderr = child.stderr.take().unwrap();
     let mut tail = Tail::new(tail_chars as usize);
     let interval = Duration::from_millis(2);
-    thread::scope(|scope| {
+    {
         let (sender, receiver) = mpsc::sync_channel(2);
         let stdout_sender = sender.clone();
-        scope.spawn(move || read_pipe(stdout, 0, stdout_sender));
-        scope.spawn(move || read_pipe(stderr, 1, sender));
+        // Detached readers: after a stop the child is killed without waiting for a descendant that
+        // holds a pipe open (spec P1/P7).
+        thread::spawn(move || read_pipe(stdout, 0, stdout_sender));
+        thread::spawn(move || read_pipe(stderr, 1, sender));
+        let mut drained = 0;
 
         loop {
             if packet[4] == 0 {
                 packet[4] = stopped(&mut socket);
-                if packet[4] != 0 {
-                    let _ = child.kill();
-                }
             }
-            match receiver.recv_timeout(interval) {
+            // On stop / disconnect the output already pending is consumed first, then the direct
+            // child is killed and reaped (spec P1/P7; Pruv's drain loop).
+            let stopping = packet[4] != 0;
+            match receiver.recv_timeout(if stopping { Duration::ZERO } else { interval }) {
                 Ok(Ok((stream, bytes))) => {
                     packet[9] += bytes.len() as i64;
                     write(&mut file, &mut packet, file_limit, &bytes);
                     tail.push(stream, &bytes);
+                    if stopping {
+                        drained += 1;
+                    }
+                    if drained == 10_000_000 {
+                        packet[1] = 3;
+                        let _ = child.kill();
+                        break;
+                    }
                 }
                 Ok(Err(_)) => {
                     packet[1] = 3;
                     let _ = child.kill();
+                    break;
+                }
+                Err(_) if stopping => {
+                    let _ = child.kill();
+                    packet[5] = i64::from(child.wait().is_ok());
                     break;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
@@ -158,8 +183,8 @@ pub fn supervise(
                 }
             }
         }
-    });
-    drop(file);
+    }
+    finish_file(file, &mut packet);
     if packet[1] == 3 {
         let _ = child.wait();
         packet[4] = 0;
