@@ -9230,7 +9230,7 @@ mod pruv_ev_sys {
             if ::std::io::Error::last_os_error().kind() != ::std::io::ErrorKind::Interrupted { return false; }
         }
     }
-    extern "C" { pub fn fcntl(fd: i32, cmd: i32, ...) -> i32; pub fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32; }
+    extern "C" { pub fn fcntl(fd: i32, cmd: i32, ...) -> i32; pub fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32; pub fn read(fd: i32, buf: *mut u8, n: usize) -> isize; }
 }
 // 0: all written, 1: write error, 2: deadline passed with bytes left
 #[cfg(unix)]
@@ -9288,8 +9288,9 @@ fn pruv_ev_write_slot(l: &mut pruv_Loop, i: usize, data: &[u8], deadline: Option
             let pruv_Process { stdin, outq, errq, .. } = p;
             // the other direct process slots are read while the write waits too, as their reader threads would
             match stdin.as_mut() { Some(s)=>{ let mut rd=|fds: &mut Vec<pruv_ev_sys::PollFd>, after: bool| {
-                pruv_ev_pipe_rd([&mut *outq,&mut *errq],&sh,i,fds,after);
-                for (j,r) in head.iter_mut().enumerate().chain(tail.iter_mut().enumerate().map(|(t,r)| (i+1+t,r))) { if public[j].failed { continue; } if let PruvEvResource::Process(o)=r { pruv_ev_pipe_rd([&mut o.outq,&mut o.errq],&sh,j,fds,after); } }
+                let mut cur=1usize;
+                pruv_ev_pipe_rd([&mut *outq,&mut *errq],&sh,i,fds,after,&mut cur);
+                for (j,r) in head.iter_mut().enumerate().chain(tail.iter_mut().enumerate().map(|(t,r)| (i+1+t,r))) { if public[j].failed { continue; } if let PruvEvResource::Process(o)=r { pruv_ev_pipe_rd([&mut o.outq,&mut o.errq],&sh,j,fds,after,&mut cur); } }
             }; pruv_ev_write_direct(s,data,deadline,&mut rd) }, None=>1 }
         }
         _=>1
@@ -9326,22 +9327,50 @@ fn pruv_ev_pipe_fill(st: &mut Option<PruvProcStream>, qi: &mut PruvEvQueue, k: u
     // at the cap one more byte is read, so an end of file right at the cap is still seen (the reader thread reports it
     // with a full queue too); a small read is queued at its size (pruv_ev_chunk), not in a 64 KiB allocation
     // (the read goes to a stack buffer, so a read that finds nothing allocates nothing; the queue gets the bytes read)
-    let mut b=[0u8; PRUV_EV_CHUNK];
+    // (on unix the stack buffer is not zero-filled: the raw read writes it and only the n bytes read are copied out)
     let room=(PRUV_EV_READ_CAP-qi.bytes[k].len()).clamp(1,PRUV_EV_CHUNK);
-    match pruv_ev_pipe_read(st,&mut b[..room]) {
+    #[cfg(unix)]
+    let mut b=::std::mem::MaybeUninit::<[u8; PRUV_EV_CHUNK]>::uninit();
+    #[cfg(unix)]
+    let r=pruv_ev_pipe_read_raw(st,b.as_mut_ptr() as *mut u8,room);
+    #[cfg(not(unix))]
+    let mut b=[0u8; PRUV_EV_CHUNK];
+    #[cfg(not(unix))]
+    let r=pruv_ev_pipe_read(st,&mut b[..room]);
+    match r {
         Ok(Some(0))=>{ qi.ended[k]=true; true }
-        Ok(Some(n))=>{ qi.bytes[k].push(b[..n].to_vec()); true }
+        // SAFETY (unix): the read initialised b[..n], n <= room <= PRUV_EV_CHUNK
+        Ok(Some(n))=>{ qi.bytes[k].push(unsafe { ::std::slice::from_raw_parts(b.as_ptr() as *const u8,n) }.to_vec()); true }
         Ok(None)=>false,
         Err(())=>{ qi.err=7; true }
     }
 }
+// pruv_ev_pipe_read into an uninitialised buffer of len bytes (no zero-fill): the same results and pipe release
 #[cfg(unix)]
-fn pruv_ev_pipe_rd(st: [&mut Option<PruvProcStream>;2], sh: &PruvEvShared, i: usize, fds: &mut Vec<pruv_ev_sys::PollFd>, after: bool) {
+fn pruv_ev_pipe_read_raw(st: &mut Option<PruvProcStream>, dst: *mut u8, len: usize) -> Result<Option<usize>,()> {
+    let Some(q)=st.as_mut() else { return Ok(None) };
+    let Some(f)=q.pipe.as_ref() else { return Ok(None) };
+    let fd=::std::os::unix::io::AsRawFd::as_raw_fd(f);
+    loop {
+        let n=unsafe { pruv_ev_sys::read(fd,dst,len) };
+        if n>0 { return Ok(Some(n as usize)); }
+        if n==0 { q.pipe=None; return Ok(Some(0)); }
+        match ::std::io::Error::last_os_error().kind() {
+            ::std::io::ErrorKind::Interrupted=>{},
+            ::std::io::ErrorKind::WouldBlock=>return Ok(None),
+            _=>{ q.pipe=None; return Err(()); }
+        }
+    }
+}
+#[cfg(unix)]
+// before the poll (after=false) a stream's fd is pushed; after it, the same calls in the same order walk the array with
+// the cursor `cur` (fds[0] is the caller's own fd), so each stream finds its entry in O(1)
+fn pruv_ev_pipe_rd(st: [&mut Option<PruvProcStream>;2], sh: &PruvEvShared, i: usize, fds: &mut Vec<pruv_ev_sys::PollFd>, after: bool, cur: &mut usize) {
     let mut q=sh.state.lock().unwrap();
     for (k,s) in st.into_iter().enumerate() {
         let Some(fd)=pruv_ev_pipe_of(s).map(|f| ::std::os::unix::io::AsRawFd::as_raw_fd(f)) else { continue };
         if !after { if !q[i].ended[k] && q[i].err==0 && q[i].bytes[k].len()<=PRUV_EV_READ_CAP { fds.push(pruv_ev_sys::PollFd { fd, events: pruv_ev_sys::POLLIN, revents: 0 }); } }
-        else if fds.iter().skip(1).any(|p| p.fd==fd && p.revents!=0) { if pruv_ev_pipe_fill(s,&mut q[i],k) { sh.cv.notify_all(); } }
+        else if *cur<fds.len() && fds[*cur].fd==fd { let r=fds[*cur].revents; *cur+=1; if r!=0 && pruv_ev_pipe_fill(s,&mut q[i],k) { sh.cv.notify_all(); } }
     }
 }
 // ev_wait's look at a direct process slot: a poll with no wait. A readable pipe (writer still open) is reported as data
