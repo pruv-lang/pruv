@@ -4,7 +4,7 @@ pub struct Held { turns: Vec<crate::item::Turn>, bytes: i64, plan_seen: bool, pl
 pub pred fn ok(h: Held) -> bool {
   return len(h.turns) <= 200 && 0 <= h.bytes && h.bytes <= 2097152 &&
     (forall i in 0..len(h.turns): 0 <= h.turns[i].tools && h.turns[i].tools <= 1000000000000000 &&
-      0 <= h.turns[i].prompt_end && h.turns[i].prompt_end <= 32768 && h.turns[i].prompt_end <= len(h.turns[i].prompt) &&
+      len(h.turns[i].prompt) <= 32768 &&
       len(h.turns[i].reply) <= 32768) &&
     ((!h.plan_seen && len(h.pl) == 0 && len(h.pb) == 0) ||
     (h.plan_seen && crate::plan::items_ok(h.pl) && len(h.pl) == 64 && len(h.pb) == 18024 &&
@@ -49,16 +49,16 @@ pub fn absorb(d: crate::json::JsonDocument, data: i64, inout h: Held) -> Absorbe
         if rb > 32768 { rb = 32768; }
         if len(h.turns) >= 200 || len(raw.prompt) > 2097152 - h.bytes - rb { return Absorbed::Full; }
         h.bytes = h.bytes + len(raw.prompt) + rb;
-        // Keep the UTF-8 end next to the owned prompt. Both finish passes then use the clipped length.
         if raw.replies > 0 && raw.clipped && len(raw.reply) <= 32764 { return Absorbed::Broken; }
-        let prompt_end: i64 = len(crate::text::clip_bytes(raw.prompt, 32768));
         let clipped: bool = raw.clipped || len(raw.prompt) > 32768;
-        let prompt: String = move raw.prompt;
+        let mut prompt: String = move raw.prompt;
+        let end: i64 = len(crate::text::clip_bytes(prompt, 32768));
+        prompt = string_truncate(move prompt, end);
         let reply: String = move raw.reply;
         let created: Option<String> = move raw.created;
         let completed: Option<String> = move raw.completed;
         let turn: crate::item::Turn = crate::item::Turn {
-          prompt: move prompt, prompt_end: prompt_end, reply: move reply, replies: raw.replies, tools: raw.tools,
+          prompt: move prompt, reply: move reply, replies: raw.replies, tools: raw.tools,
           clipped: clipped, created: move created, completed: move completed
         };
         h.turns = vec_push::<crate::item::Turn>(move h.turns, move turn);
@@ -81,14 +81,14 @@ fn put_turn(turn: crate::item::Turn, row: i64, inout wire: [u8], header: i64) ->
   requires 0 <= row && row < 200 && 8 * (30 + 10 * row) <= header
   requires 0 <= turn.tools && turn.tools <= 1000000000000000
   requires 0 <= header && header <= len(wire) && len(wire) <= 100000000
-  requires 0 <= turn.prompt_end && turn.prompt_end <= len(turn.prompt) && turn.prompt_end <= 32768 && len(turn.reply) <= 32768
+  requires len(turn.prompt) <= 32768 && len(turn.reply) <= 32768
   ensures len(old(wire)) <= len(wire) && len(wire) <= len(old(wire)) + 65584
-  ensures len(wire) == len(old(wire)) + turn.prompt_end + len(turn.reply) +
+  ensures len(wire) == len(old(wire)) + len(turn.prompt) + len(turn.reply) +
     24 * count(i in 0..1: is_some(turn.created) && len(some_val(turn.created)) == 24) +
     24 * count(i in 0..1: turn.replies > 0 && is_some(turn.completed) && len(some_val(turn.completed)) == 24)
   ensures forall k in 0..len(old(wire)): (k < 160 + 80 * row || 240 + 80 * row <= k) ==> wire[k] == old(wire)[k]
 {
-  let plen: i64 = turn.prompt_end;
+  let plen: i64 = len(turn.prompt);
   let rlen: i64 = len(turn.reply);
   let at: i64 = len(wire) - header;
   put_text(inout wire, turn.prompt, plen);
@@ -158,7 +158,7 @@ pub fn finish(take h: Held, title: str, model: str, more: bool) -> [u8] ! alloc
     invariant 0 <= bytes && bytes <= 2097152 && ok(h)
     decreases count - kept
   {
-    let plen: i64 = vec_get::<crate::item::Turn>(h.turns, kept).prompt_end;
+    let plen: i64 = len(vec_get::<crate::item::Turn>(h.turns, kept).prompt);
     let rlen: i64 = len(vec_get::<crate::item::Turn>(h.turns, kept).reply);
     if bytes + plen + rlen > 2097152 { break; }
     bytes = bytes + plen + rlen;
@@ -175,10 +175,10 @@ pub fn finish(take h: Held, title: str, model: str, more: bool) -> [u8] ! alloc
     invariant 0 <= j && j <= kept && kept <= count && count == len(h.turns) && count <= 200 && ok(h)
     invariant header == 8 * (20 + rl) && rl >= 10 * kept
     invariant 0 <= header && 0 <= base && header + base <= 100000 && header + base <= len(wire) && len(wire) <= header + base + 65584 * j
-    invariant len(wire) - header == base + sum(i in 0..j: h.turns[i].prompt_end + len(h.turns[i].reply)) +
+    invariant len(wire) - header == base + sum(i in 0..j: len(h.turns[i].prompt) + len(h.turns[i].reply)) +
       24 * count(i in 0..j: is_some(h.turns[i].created) && len(some_val(h.turns[i].created)) == 24) +
       24 * count(i in 0..j: h.turns[i].replies > 0 && is_some(h.turns[i].completed) && len(some_val(h.turns[i].completed)) == 24)
-    invariant forall r in 0..j: base + sum(i in 0..(r + 1): h.turns[i].prompt_end + len(h.turns[i].reply)) +
+    invariant forall r in 0..j: base + sum(i in 0..(r + 1): len(h.turns[i].prompt) + len(h.turns[i].reply)) +
       24 * count(i in 0..(r + 1): is_some(h.turns[i].created) && len(some_val(h.turns[i].created)) == 24) +
       24 * count(i in 0..(r + 1): h.turns[i].replies > 0 && is_some(h.turns[i].completed) && len(some_val(h.turns[i].completed)) == 24) <= len(wire) - header
     decreases kept - j

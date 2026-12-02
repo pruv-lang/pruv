@@ -5,7 +5,6 @@
 
 pub struct Turn {
   prompt: String,
-  prompt_end: i64,
   reply: String,
   replies: i64,
   tools: i64,
