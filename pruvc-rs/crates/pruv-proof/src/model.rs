@@ -1251,9 +1251,12 @@ impl Model {
         if let Some(s) = self.g.borrow().ginst.get(g) {
             return Ok(s.clone());
         }
-        // SD-LANG-21 (SD25-G3): named by the instance type itself (in `dtname`), not by a program-wide first-use number
-        let tag = format!("{}g!", self.pre_tag);
-        let dtname = format!("{}{}", tag, gtype::format_type(g));
+        // SD-LANG-21 (SD25-G3): named by the instance type itself, not by a program-wide first-use number. The
+        // structural key keeps two instances apart (a type parameter keeps its owner, unlike `format_type`), and the
+        // constructors carry it too, so the printed text never has two `None`s of one name (it is read back, R-8-2).
+        let key = g.to_key().replace('\u{1}', "#");
+        let dtname = format!("{}g!{}", self.pre_tag, key);
+        let tag = format!("{}!", dtname);
         let ty = Ty::from_gtype(g);
         let sort: Sort;
         if g.name == "option" {

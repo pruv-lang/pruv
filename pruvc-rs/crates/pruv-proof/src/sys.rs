@@ -149,6 +149,30 @@ extern "C" fn on_z3_error(c: RawCtx, e: z::ErrorCode) {
 /// z3 error handler used while reading text back: the caller reads the error code (see `Solver::check`).
 extern "C" fn on_z3_error_quiet(_c: RawCtx, _e: z::ErrorCode) {}
 
+/// Reads SMT-LIB text into the live solver `ts` of `tz`; false on a parse error (reported through the error code while
+/// parsing instead of aborting).
+fn read_back(tz: &Z3, ts: RawSolver, text: &CString) -> bool {
+    // SAFETY: S1 — `ts` is a live solver of `tz`; the text is NUL-terminated.
+    unsafe {
+        z::Z3_set_error_handler(tz.raw(), Some(on_z3_error_quiet));
+        z::Z3_solver_from_string(tz.raw(), ts, text.as_ptr());
+        let ok = z::Z3_get_error_code(tz.raw()) == z::ErrorCode::Ok;
+        z::Z3_set_error_handler(tz.raw(), Some(on_z3_error));
+        ok
+    }
+}
+
+/// Whether a printed query reads back in a fresh context, as the capped retry reads it (R-8-2); for tests.
+pub fn smt2_reads_back(smt: &str) -> bool {
+    let text = CString::new(smt).expect("smt2 text has no NUL");
+    let tz = Z3::new();
+    let ts = mk_solver_raw(&tz, 0, None, None);
+    let ok = read_back(&tz, ts, &text);
+    // SAFETY: S1 S5 — pairs with the inc_ref in `mk_solver_raw`.
+    unsafe { z::Z3_solver_dec_ref(tz.raw(), ts) };
+    ok
+}
+
 /// Whether the printed query declares a name of the form `a!N`, the form z3's SMT-LIB printer gives its `let` aliases.
 fn declares_printer_alias(smt: &str) -> bool {
     smt.lines().any(|l| {
@@ -1215,16 +1239,7 @@ impl Solver {
             let text = CString::new(smt).expect("smt2 text has no NUL");
             let tz = Z3::new();
             let ts = mk_solver_raw(&tz, t, r, sd);
-            // SAFETY: S1 — `ts` is a live solver of `tz`; the text is a NUL-terminated string printed by z3 itself.
-            // While parsing, `tz` reports errors through its error code instead of aborting.
-            let parsed = unsafe {
-                z::Z3_set_error_handler(tz.raw(), Some(on_z3_error_quiet));
-                z::Z3_solver_from_string(tz.raw(), ts, text.as_ptr());
-                let ok = z::Z3_get_error_code(tz.raw()) == z::ErrorCode::Ok;
-                z::Z3_set_error_handler(tz.raw(), Some(on_z3_error));
-                ok
-            };
-            if parsed {
+            if read_back(&tz, ts, &text) {
                 // SAFETY: S1 — as above.
                 let tr = unsafe { z::Z3_solver_check(tz.raw(), ts) } as i32;
                 if tr != LBOOL_TRUE {

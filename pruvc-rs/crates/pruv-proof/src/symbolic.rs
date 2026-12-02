@@ -7542,14 +7542,14 @@ impl<'a> FnVerifier<'a> {
             Stmt::Let(s) if !s.mutable && intwidth::of(&s.ty).is_some() => {
                 // SD-LANG-21 (SD25-G2, R-8-3): the local stays the expanded term (every query is unchanged); an
                 // arithmetic value is also remembered with a named constant for the retry of a query the solver gives
-                // up on (`State.lets`). The name carries the term's id, so it needs no fresh counter.
+                // up on (`State.lets`). The name carries its place in that list, never a context-wide id (R-8-2).
                 let mut st = st;
                 st.record_binding_type(&s.name, &s.ty);
                 let mut out = self.exec_bind(&s.name, &s.value, st)?;
                 for st in out.iter_mut() {
                     if let Some(Val::Int(a)) = st.env.try_get(&s.name) {
                         if a.decl_name().is_some_and(|d| matches!(d.as_str(), "+" | "-" | "*" | "div" | "mod")) {
-                            let c = self.z.int_const(&format!("{}!let{}", s.name, a.id()));
+                            let c = self.z.int_const(&format!("{}!let{}", s.name, st.lets.len()));
                             let a = a.clone();
                             std::rc::Rc::make_mut(&mut st.lets).push((a, c));
                         }
