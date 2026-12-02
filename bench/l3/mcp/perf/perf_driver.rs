@@ -169,6 +169,11 @@ fn call(row: Row, pages: &[Page], start: &[i64], mut cur: Vec<i64>) -> Vec<i64> 
 }
 
 fn check(chains: &[String]) -> i32 {
+    // a check that compares nothing must not pass: no pages given, or the NEW row not wired (pruvc retry without it)
+    if chains.is_empty() || !HAS_NEW {
+        eprintln!("check: nothing to compare (chains {}, NEW row wired {})", chains.len(), HAS_NEW);
+        return 1;
+    }
     let mut bad = 0;
     for chain in chains {
         let mut pl = Vec::new();

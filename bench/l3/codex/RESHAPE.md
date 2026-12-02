@@ -388,3 +388,21 @@ Classified:
 
 Open: SRC R01 (gap 61), R14 rest (U8c) and the SRC rows still open after SHAPE-DIFF-22/23; GAP R25, R26; RT R27-R33 (SD-LANG-18); BEH R34,
 R35 (f64 parse still has no LLVM lowering, P18a-2); SD21-G1.
+
+## SHAPE-DIFF-26 perf
+
+measure_r09 --rounds 7 at main 9b108744 compilers (SD-LANG-19), load1 3.46, lock: perf_gate FAIL, 7 of 8 cells above hand:
+rs/rust M time 1.104x, M rss 1.045x, L time 1.076x (L rss 0.894x); rs/llvm M time 1.218x, M rss 1.145x, L time 1.144x,
+L rss 1.053x. Attribution (Codex research, read-only; per-row shares not measurable from the driver, estimates):
+- J (bench): generated code checks UTF-8 then walks the tape siblings per field (root_gen.rs 3304-3308, 2454-2469); hand
+  parses once with serde_json and looks fields up (hand/codex.rs 282-284, 622-625). LLVM tape grows six i64 per record.
+- ABI (bench): 10 words per turn written to the wire (read.pruv 167-172, 186), host re-reads words and renders JSON
+  (host/src/lib.rs 75-80, 96-106); hand renders from the kept turns (hand 689-696). Also the separate 64 KiB receive
+  buffer next to the runtime queue (root.pruv 132-135).
+- R28/R29 (pruvc-rs): reads under 16 KiB are copied into the queue and copied again to the caller buffer; 1 MiB cap.
+- R30/R31 (pruvc-rs): each of 40 page sends copies the request, splits it into 4 KiB pieces and waits on a condvar with a
+  deadline (codegen.rs 8933-8947, 9074-9080); hand calls write_all + flush.
+- LLVM only: the host boundary takes the Loop handle out and boxes it again per call (rs_llvm root_gen.rs 1552, 1275).
+- Small: R14 `clipped` length test (needs a UTF-8 length proof), R26 `mem::take` round trip (no copy).
+J and ABI are bench-side redesigns (tape walk vs one parse; packet vs direct render), not line fixes; carried to
+SHAPE-DIFF-27 with R28-R31 for the language side.

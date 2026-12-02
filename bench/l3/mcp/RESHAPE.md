@@ -393,3 +393,15 @@ Zero-diff leftovers of the SHAPE-DIFF-25 audit:
   `(out, count, objects)`); `perf_driver.rs` `check` compares Pruv's own counters with the hand's on every page
   (before, the hand's counters fed both rows, so a counter-only regression passed).
 - Tests: test_impl 24/24 rs/rust and rs/llvm; `perf/run_perf.py check` 18 cases, 0 mismatches.
+
+### SHAPE-DIFF-26 zero-diff review and perf
+- Codex review (generated perf_root Rust vs perf/hand_packet.rs, no conclusion given): no input found where NEW and HAND
+  give different packets or counters. Remaining differences are already documented: the `v >= stop` link bound in
+  field/fields4 (E1), the hand re-checking `span` per key and per raw object (hand does more, safe-slice bounds), result
+  types (-1 / Span.status vs Option), and `page` returning `end` that core_new does not use. The OLD row differs from
+  both at a start packet of exactly 100_000_000 words (name space test; known, rows 86-88 / 181-182).
+- perf check now fails when it compares nothing (no pages given, or the NEW row not wired after a pruvc retry);
+  run_perf check: 18 cases, 0 mismatches. Not covered (SHAPE-DIFF-27): a start state other than the 5010-word packet,
+  and the outer oracle compares only final length, checksum and counters.
+- perf (run_perf.py perf, 5 rounds, lock, load1 ~4-5): perf_gate PASS, 24 cells, 0 fail, 0 debt; time NEW/HAND <= 1.0x,
+  rss 1.000x, allocs equal.
