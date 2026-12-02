@@ -4941,23 +4941,37 @@ impl<'a> FnVerifier<'a> {
         }
         // one pc occurrence per recorded push, the latest first: an equal fact pushed outside the block (before it, or
         // proved inside it) keeps its own occurrence
+        // one backward pass marks the removed positions, one retain removes them: O(P + D) per block end
         let mut drop = drop;
         let mut dropped: HashSet<u32> = HashSet::new();
+        let mut gone = vec![false; st.pc.len()];
         let mut i = st.pc.len();
         while i > 0 && !drop.is_empty() {
             i -= 1;
-            if let Some(c) = drop.get_mut(&st.pc[i].id()) {
+            let id = st.pc[i].id();
+            if let Some(c) = drop.get_mut(&id) {
                 *c -= 1;
                 if *c == 0 {
-                    drop.remove(&st.pc[i].id());
+                    drop.remove(&id);
                 }
-                dropped.insert(st.pc[i].id());
-                st.pc.remove(i);
+                dropped.insert(id);
+                gone[i] = true;
             }
+        }
+        if !dropped.is_empty() {
+            let mut k = 0;
+            st.pc.retain(|_| {
+                k += 1;
+                !gone[k - 1]
+            });
         }
         // SD-LANG-20 (R-6o-8): a fact that left pc is no longer deduplicated (`obs`), so a later read adds it again
         // (the W of a str field first read in the block's opaque body)
-        dropped.retain(|i| !st.pc.iter().any(|a| a.id() == *i));
+        if !dropped.is_empty() {
+            for a in st.pc.iter() {
+                dropped.remove(&a.id());
+            }
+        }
         if !dropped.is_empty() {
             std::rc::Rc::make_mut(&mut st.obs).retain(|i| !dropped.contains(i));
         }

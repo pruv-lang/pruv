@@ -7005,7 +7005,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     let i0 = self.e(arg(a, 1)?)?;
                     let chk = if self.verified { "" } else { "if pruv_fi < 0 { pruv_oob(pruv_fi, pruv_fs.len()) } " };
                     return Ok(format!(
-                        "{{ let pruv_fs: &str = {}; let pruv_fi: i64 = {}; {}pruv_fs.floor_char_boundary(pruv_fi as usize) as i64 }}",
+                        // match scrutinee: a temporary String argument lives to the end of the match (no E0716)
+                        "(match ({}, ({}) as i64) {{ (pruv_fs, pruv_fi) => {{ let pruv_fs: &str = pruv_fs; {}pruv_fs.floor_char_boundary(pruv_fi as usize) as i64 }} }})",
                         s0, i0, chk
                     ));
                 }
