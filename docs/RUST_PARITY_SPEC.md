@@ -1795,3 +1795,25 @@ after `unreveal`, and the `fail_args` `_ => vec![]` default arm (SD-LANG-20 conf
 | fresh constant names in read-back text | not reproduced (end audit B): z3 fresh names (`parse_value!N`, `base!k`) could print alike in one query; a clash would now fall back to the translated copy (no abort), but the R-8-2 read-back would be lost for that query | n/a | R-8-2 | n/a |
 | R-8-3 reject test that reaches the retry | confirm audit A: r8_3_two_lets_reject is rejected by a counterexample on the first check, so no reject test runs the retry with two `!let` constants | n/a | R-8-3 | n/a |
 | mcp hint removal | without the proof-only `assert forall t in v..v+1` hints in bench/l3/mcp/packet.pruv the mcp build did not finish in 13 minutes (with them: ok); R-8-3 closes the reduced repro only, so the hints stay until the retry also covers that shape | n/a | R-8-3 | n/a |
+
+### 19.44 SD-LANG-22 (2026-12-02)
+
+| item | rule | change | tests | LLVM |
+|---|---|---|---|---|
+| R33 runtime join poll (codex perf FAIL, 34% of samples in `pruv_ev_end` sleep) | R-6l-5c | a process slot end waited for its stdin writer with a `thread::sleep(1 ms)` loop up to the grace; the writer now sets `done` and wakes the job condvar as its last step (a drop guard, so also on a panic), and the end waits on the condvar until `done` or the grace, then joins. Order, grace, left writers (R-6l-5b) and code 8 unchanged | `tests/runtime/g10a_sdl22_close_after_write` (hook `slow_writer_end`: the writer ends 300 us after the stop; the fastest of 60 kill-path rounds must be under 1 ms: the poll build takes 1.69 ms), `tests/spec/r6l_5c_*` | both (shared runtime through the shim) |
+| R30 send path per-piece copy | G10-ASYNC-DEADLINE rule 6 | the writer wrote each 4096-byte piece from a `to_vec` copy; it now takes the request bytes out of the job while it writes the piece and puts them back after (dropped if a stop came meanwhile) | g10a runtime rows (deadline, writer panic, left writer), 138/138 both | both |
+| R-8-3 reject test that reaches the retry (19.43) | R-8-3 | `tests/spec/r8_3_two_lets_retry_reject`: the first check of `j <= stop` after `j = tape[6 * v + 3]` gives up with no model, the retry names `v!let` and `w!let` and is not unsat, `verify_unknown` stands. The older reject tests (`r8_3_let_trigger_reject`, `r8_3_two_lets_reject`) are rejected with a counterexample before any retry | cargo `unrelated_decls.rs` `two_lets_reject_reaches_the_retry` (a retry query names both lets) | n/a (verifier) |
+
+### 19.45 SD-LANG-23 (open, from SD-LANG-22)
+
+All 19.43 rows except the retry-reaching reject test carry over (R-8-3 retry scope, fresh constant names in read-back
+text, mcp hint removal), and so do the 19.41 rows listed there (P18a-2 LLVM f64, 19.31 rest, W for `String` arguments of
+`is_char_boundary` / `floor_char_boundary`, writer panic after the slot end test, optional audit tests, R-6e-31i owners
+outside the failing function's scopes and its test gaps, the string literal argument as a static `&str`, R-6o-8, the
+`fail_args` default arm). New:
+
+| item | design | rejects today | proof story | LLVM |
+|---|---|---|---|---|
+| R28/R29 receive path | a read under 16 KiB is copied into a fitting buffer for the queue and copied again into the caller buffer (the hand also copies twice: line split, then `extend_from_slice`). Reading into the caller buffer needs the reader thread to hand its stream back (or a non-blocking read on the caller thread when the caller waits and the queue is empty); the reader-thread design (one thread per socket / pipe, 1 MiB cap, chunk queue) has to change, which did not fit the cap | n/a | unchanged (runtime only) | both |
+| R30/R31 send path, rest | `ev_proc_write_for` still copies the request once into the job (`data.to_vec()`), and a write waits on the writer thread. Hand shape: one direct write of the borrowed bytes on the caller thread; with the R31 deadline that is a non-blocking write plus `poll(POLLOUT)` until the deadline on unix (fcntl O_NONBLOCK, restored after), the writer thread kept for Windows. The writer test hooks (`write_for`, `writer_panic`, `writer_left_panic`, `slow_writer_end`) and their rows must move to the new path | n/a | unchanged | both |
+| codex perf after R33 | not measured in SD-LANG-22: the machine load stayed at 9-23 for the whole bundle (the rule is load < 6); `work/sdlang22/perf_run.sh` measures before (main build) and after (this build) with 7 rounds | n/a | n/a | n/a |
