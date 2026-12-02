@@ -1,0 +1,5 @@
+// SD-LANG-26 (R-6-5b): a ref struct ghost local bound to inout is a ghost type error, not a borrow error.
+struct S { v: i64 }
+fn f(inout s: S) -> () {
+  ghost let g: ref S = inout s;
+}

@@ -7542,21 +7542,16 @@ impl<'a> FnVerifier<'a> {
                 }));
                 Ok(vec![st])
             }
-            Stmt::Let(s) if s.ghost => {
-                let mut st = st;
-                st.record_binding_type(&s.name, &s.ty);
-                self.in_ghost = true;
-                let out = self.exec_bind(&s.name, &s.value, st);
-                self.in_ghost = false;
-                out
-            }
             Stmt::Let(s) if !s.mutable && intwidth::of(&s.ty).is_some() => {
                 // SD-LANG-21 (SD25-G2, R-8-3): the local stays the expanded term (every query is unchanged); an
                 // arithmetic value is also remembered with a named constant for the retry of a query the solver gives
                 // up on (`State.lets`). The name carries its place in that list, never a context-wide id (R-8-2).
                 let mut st = st;
                 st.record_binding_type(&s.name, &s.ty);
-                let mut out = self.exec_bind(&s.name, &s.value, st)?;
+                self.in_ghost = s.ghost;
+                let out = self.exec_bind(&s.name, &s.value, st);
+                self.in_ghost = false;
+                let mut out = out?;
                 for st in out.iter_mut() {
                     if let Some(Val::Int(a)) = st.env.try_get(&s.name) {
                         if a.decl_name().is_some_and(|d| matches!(d.as_str(), "+" | "-" | "*" | "div" | "mod")) {
@@ -7571,7 +7566,10 @@ impl<'a> FnVerifier<'a> {
             Stmt::Let(s) => {
                 let mut st = st;
                 st.record_binding_type(&s.name, &s.ty);
-                self.exec_bind(&s.name, &s.value, st)
+                self.in_ghost = s.ghost;
+                let out = self.exec_bind(&s.name, &s.value, st);
+                self.in_ghost = false;
+                out
             }
             Stmt::Assign(s) => {
                 let scratch = matches!(&s.value, Expr::Call(c) if c.name == "resize"

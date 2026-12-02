@@ -5685,8 +5685,19 @@ impl Checker {
             Expr::Unary(u) => u.op == "?",
             Expr::Call(c) => {
                 if let Some(f) = self.funcs.get(&c.name) {
-                    // a trusted rust fn (or a closure parameter stub) may run code that erasing would skip
-                    f.lemma || f.foreign || !f.effects.is_empty() || f.inout.contains(&true)
+                    // a trusted rust fn or a closure parameter call may run code that erasing would skip, and a
+                    // closure literal may write its captures (its havoc stub `pruv_clh_n` takes them inout); a
+                    // trait method stub has only the trait's signature effects
+                    let (path, base) = c.name.rsplit_once("::").map_or(("", c.name.as_str()), |(p, b)| (p, b));
+                    let runs_unseen = match base.strip_prefix("pruv_clv_") {
+                        Some(n) => {
+                            let h = if path.is_empty() { format!("pruv_clh_{n}") } else { format!("{path}::pruv_clh_{n}") };
+                            self.funcs.get(&h).is_some_and(|h| h.inout.contains(&true))
+                                || self.takes.get(&h).is_some_and(|t| t.contains(&true))
+                        }
+                        None => f.foreign && crate::traits::stub_parts(&c.name).is_none(),
+                    };
+                    f.lemma || runs_unseen || !f.effects.is_empty() || f.inout.contains(&true)
                         || self.takes.get(&c.name).is_some_and(|takes| takes.contains(&true))
                 } else {
                     matches!(c.name.as_str(), "alloc" | "copy" | "resize" | "truncate" | "str_from_utf8" | "substr" | "print")

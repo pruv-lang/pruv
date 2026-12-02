@@ -229,9 +229,9 @@ it can never be silently dropped.
   tokens, so whitespace cannot separate them. Nested type arguments can still close with adjacent `>` tokens.
 
 ## 6. Contract-only expressions
-Allowed only in `requires`, `ensures`, `invariant`, `assert`:
+Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, ghost initializers, R-6-5b):
 - `result` (in ensures): the return value.
-- `old(a)` (in ensures, invariant, assert): the entry contents of an `inout` parameter `a` (array or struct, also `old(x.f)`, `old(a[i])`, `old(len(a))`) of the enclosing function (section 6g).
+- `old(a)` (in ensures, invariant, assert, ghost initializers): the entry contents of an `inout` parameter `a` (array or struct, also `old(x.f)`, `old(a[i])`, `old(len(a))`) of the enclosing function (section 6g).
 - `forall i in lo..hi: e` / `exists i in lo..hi: e` (i ranges over lo <= i < hi).
 - `a ==> b` (implication).
 - `is_some(o)`, `some_val(o)`, `is_ok(r)`, `ok_val(r)`, `err_val(r)`.
@@ -351,7 +351,7 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert`:
     function's entry state. A call with effects, allocation, an `inout` or `take` argument (including
     `inout p` as the whole initializer), a `move`, a call of a `trusted rust fn` or of a closure parameter
     (their bodies are not checked, and `--foreign-checks` would test their `ensures` at run time), a
-    lemma call or early return with `?` is `ghost/effect`. Calls in an initializer add nothing to a `cost`
+    closure literal that writes a capture, a lemma call or early return with `?` is `ghost/effect`. Calls in an initializer add nothing to a `cost`
     bound and are not `par` branch callees, since they never run. Under `--no-verify` the initializer is
     erased unchecked, so a fault it would have (an index out of range, a division by zero) does not trap.
     Tests:
@@ -6343,7 +6343,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `effect/missing_effect` | effect | a function uses an effect it does not declare |
 | `effect/parallel_effect` | effect | a `par` branch reaches a function with an effect |
 | `ghost/type` | ghost | a ghost local whose type is neither an integer nor bool (R-6-5a) |
-| `ghost/effect` | ghost | allocation, a call with effects, an inout or take argument, a move, a trusted rust fn or closure parameter call, a lemma call or early return in a ghost initializer (R-6-5b) |
+| `ghost/effect` | ghost | allocation, a call with effects, an inout or take argument, a move, a trusted rust fn or closure parameter call, a closure literal writing a capture, a lemma call or early return in a ghost initializer (R-6-5b) |
 | `ghost/runtime_use` | ghost | a ghost local read in a runtime position (R-6-5c) |
 | `ghost/mut` | ghost | a mutable ghost declaration or an assignment to a ghost local (R-6-5d) |
 | `verify/alloc_negative` | verify | an allocation length not proved in `0..=2^40` |
