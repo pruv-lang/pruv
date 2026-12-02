@@ -64,8 +64,7 @@ pub fn mcp_check(command: str, argv: str, cwd: str, timeout_ms: i64) -> [i64] ! 
   ensures len(result) >= 5010
 {
   let mut p: [i64] = alloc(5010,0); p[1]=1; p[4]=-1; p[6]=-1;
-  let sp: [i64] = crate::args::arg_spans(argv);
-  if sp[0] != 0 { p[1]=0; p[2]=2; return p; }
+  if !crate::args::blob_ok(argv) { p[1]=0; p[2]=2; return p; }
   let args: ProcessArgs = crate::args::build_args(argv);
   let child: Process = proc_spawn(command,args,cwd);
   if !proc_ok(child) {
@@ -143,7 +142,9 @@ pub fn mcp_check(command: str, argv: str, cwd: str, timeout_ms: i64) -> [i64] ! 
                   ready=true; p[1]=2; l=crate::transport::send(move l,slot,"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",ms);
                   if id < 7 { id=id+1; l=request(move l,slot,id,false,false,empty,0,0,ms); }
                 } else {
-                  let result_id: i64 = crate::packet::field(d,0,"result"); let tools: i64 = crate::packet::field(d,result_id,"tools");
+                  let result_id: i64 = crate::packet::field(d,0,"result");
+                  // hand `.and_then(|r| field(src,t,r,"tools"))`: the second lookup runs only when `result` exists.
+                  let mut tools: i64 = -1; if result_id >= 0 { tools = crate::packet::field(d,result_id,"tools"); }
                   let c: crate::packet::Counts = crate::packet::page(inout p,d,tools,count,objects);
                   count=c.count; objects=c.objects;
                   if page < 5 { page=page+1; }

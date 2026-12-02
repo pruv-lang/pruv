@@ -50,6 +50,7 @@ fn clip_units(s: str, max: i64) -> i64
 // Index just after a leading list marker ("-", "*" or digits followed by ".") that is followed by whitespace, else 0.
 fn marker_end(t: str) -> i64
   ensures 0 <= result && result <= len(t)
+  ensures result == 0 || t[result - 1] < 128
 {
   let n: i64 = len(t);
   if n == 0 { return 0; }
@@ -73,6 +74,7 @@ fn marker_end(t: str) -> i64
 // One raw line text[lo..hi) (borrowed, no copy): trim, strip one marker, trim, drop when empty, slice to 200 units.
 fn take_segment(text: str, lo: i64, hi: i64, inout pl: [i64], inout pb: [u8]) -> ()
   requires 0 <= lo && lo <= hi && hi <= len(text) && len(pl) == 64 && len(pb) == 18024
+  requires is_char_boundary(text, lo) && is_char_boundary(text, hi)
   requires 0 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000
   requires items_ok(pl)
   requires pl[63] == 0 || pl[63] == 1
@@ -81,12 +83,9 @@ fn take_segment(text: str, lo: i64, hi: i64, inout pl: [i64], inout pb: [u8]) ->
   ensures items_ok(pl)
   ensures pl[63] == 0 || pl[63] == 1
 {
-  if !is_char_boundary(text, lo) || !is_char_boundary(text, hi) { return; }
   let t: ref str = crate::text::trim(subview(text, lo, hi));
   let m: i64 = marker_end(t);
-  let mut start: i64 = 0;
-  if is_char_boundary(t, m) && is_char_boundary(t, len(t)) { start = m; }
-  let u: ref str = crate::text::trim(subview(t, start, len(t)));
+  let u: ref str = crate::text::trim(subview(t, m, len(t)));
   if len(u) == 0 { return; }
   let k: i64 = clip_units(u, 200);
   if pl[0] < 30 {
@@ -144,6 +143,7 @@ pub fn codex_plan(text: str, completed: Option<String>, created: Option<String>,
   let mut start: i64 = 0;
   while start <= n
     invariant 0 <= start && start <= n + 1 && n == len(text)
+    invariant start == 0 || (start <= n && text[start - 1] == 10) || start == n + 1
     invariant len(pl) == 64 && len(pb) == 18024
     invariant 0 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000
     invariant items_ok(pl)

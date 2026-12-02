@@ -325,3 +325,25 @@ delegations.
 
 MCP keeps `proc_spawn` and `transport::receive_tail`: the child's last stderr line is part of the result (TS), and there is
 no hand spawn to follow. `receive_tail` now starts with the shared `transport::begin` (no behaviour change).
+
+## SHAPE-DIFF-24
+
+- Row 52/U8 for this piece: `mcp_check` calls `args::blob_ok` (size cap + trailing NUL; the empty blob is accepted as
+  in `supervisor/hand/supervise_hand.rs:71-72,86-87` `!argv.is_empty()`), no span table.
+- Zero-diff audit (Codex gpt-6.2-astra ultra, research 67540cc2) against `perf/hand_packet.rs` reopens this piece.
+  The earlier "zero" meant no unexplained result difference; per-function structure still differs:
+  - CLOSED A1 `root.pruv:145`, `perf/perf_root.pruv:55`: the `tools` lookup runs only when `result` exists
+    (`if result_id >= 0`), as hand `field(..).and_then(|r| field(.., r, b"tools"))` (hand 318).
+  - OPEN FIX A2 `packet.pruv:165-180,214-246,337`: explicit id/`stop`/next-record checks in `field`/`fields4` and
+    `0 <= j` in `page` (hand 182-196, 214-244, 338-340); the `stop` bound and the index advance follow from the
+    tape invariants; dropping `v < stop` needs a "a key is followed by a value" contract (pkgs/json/json.pruv:55-61).
+  - OPEN FIX A3 `packet.pruv:19-20,327,370`: `str_span` calls `value` twice (via `kind` and `raw_span`); hand `span`
+    checks the byte range once (hand 33-39, 253-258, 328, 380).
+  - OPEN FIX A4 `packet.pruv:14,360,367`: description cap is a call (hand constant); `destructiveHint` re-indexes
+    the tape in a second `if` (hand one `match`, 361, 372-375).
+  - OPEN FIX A5 `perf/perf_root.pruv:56-57`: the perf wrapper calls `shorten` (`c.end == len(p)` already); hand 391
+    has no call. Product path unaffected.
+  - HAND A6 `packet.pruv:323-333` vs hand 321-336: with no `tools` array Pruv returns the packet it owns, the hand
+    copies the borrowed `p0` into a new Vec (same value, one more allocation; see the ownership row above).
+  - Missing fixtures: no run-time case rejects a raw blob `"x"` (no trailing NUL) or `"x" * 1048576 + "\0"` (over the
+    cap); `test_impl.py` passes short argument arrays and `harness.rs` appends the NULs.

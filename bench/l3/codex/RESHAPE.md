@@ -361,3 +361,30 @@ Classified:
 ## SHAPE-DIFF-23
 
 - R17 closed: `time::iso_of` and `time::iso_text` borrow unescaped strings through `access::plain_str`. The parser proves `doc_strings` for list building and turn stamps, so neither path re-scans UTF-8. Escaped strings still use `string_text_owned`.
+
+## SHAPE-DIFF-24
+
+- R05 closed: `time::from_digits` (leading-zero scan) gives the same results as the codex hand's `t.parse::<i64>()`
+  and the other hand forms; the five oracles, the hand and Pruv agree on the six digit-string inputs checked
+  (leading zeros, 16+ digits, blank, signs). Not a shape row.
+- R11 closed (SD22-U8a was not a language gap: SPEC R-6b-5 proves a boundary after or at an ASCII byte of a `str`):
+  `plan::marker_end` ensures `result == 0 || t[result - 1] < 128`, `take_segment` requires the two boundaries
+  (the caller loop carries `text[start - 1] == 10`), and the run-time `is_char_boundary` re-checks are gone. The
+  generated Rust is the hand `trim(&line[marker_end(line)..])`.
+- R13 closed (SD22-U8b, R-6b-5): `args::blob_ok` is the size cap and trailing NUL only, as the hand
+  `argv.len() > 1048576 || !ends_with('\0')`; no per-NUL boundary scan.
+- R14 rest stays gap U8c (no UTF-8 width fact; `clip` lower bound unprovable, work/shapediff24 gaps_new).
+- SD23-B1/B2 policy mechanism (Pruv keeps P4 and P2, hand unchanged): `common.check_case` takes `side` and lets a
+  Pruv result that differs from `expected` / TS pass only when `oracle.classify` names spec policies the case lists in
+  its `policies`; each policy explains its own field or form and every other byte is compared. TS and hand sides are
+  exact (a case may pin the hand's own output in `hand_expected`). `test_impl` prints the policies observed.
+  `oracle.source_isos` now reads only server data (raw lines parsed, `expected` skipped): before, the ISO strings of
+  `expected` counted as stamps Pruv could produce and made every P4 omission unexplained.
+  New fixtures: `list_updated_float_zero` (0.0), `list_updated_exp_zero` (0e0), `list_updated_float_negative_zero`
+  (-0.0) with [P4-timestamp]; `read_prompt_lone_surrogate` ("a\ud800b") with [P2-surrogate]; the hand writes the
+  lone surrogate as U+0000 (`hand/codex.rs` `lone_as_nul`, unchanged: Pruv does not match the oracle there either),
+  pinned in `hand_expected`. A wrong title, a
+  different stamp, an omitted stamp of an integer -0, or an unlisted policy still fails (work/shapediff24/policy_demo.txt).
+
+Open: SRC R01 (gap 61), R14 rest (U8c) and the SRC rows still open after SHAPE-DIFF-22/23; GAP R25, R26; RT R27-R33 (SD-LANG-18); BEH R34,
+R35 (f64 parse still has no LLVM lowering, P18a-2); SD21-G1.
