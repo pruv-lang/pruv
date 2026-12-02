@@ -1,0 +1,48 @@
+// SD-LANG-27 (RUST_PARITY 19.52 A10, 19.53 transport timing tests): bench/l3/pkgs/transport `receive` after the child's
+// end of file, when its exit and a timer land in the same 10 ms `ev_proc_wait_for`. The compile-time async hook
+// `exit_timer` orders the two events: inside every `ev_proc_wait_for` the earliest timer expires and the waited child
+// exits before the wait looks at them. The exit wins (status -4, hand `Rpc::step`: with stdout ended `try_wait` is looked
+// at before the deadline), then the next poll still reports the timer (so the two events really were both there).
+// order: `exit 3` child. ready = true, overall 30 s < init 60 s: the overall
+// timer (-1 if it won); ready = false, init 30 s < overall 60 s: the MCP initialize window (bench/l3/mcp mcp_check, -2
+// if the init timer won). Returns
+// [status, exit, the status of a poll right after it (-1 overall, -2 init, -6 none)], or [-9, 0, 0] on a setup failure.
+mod transport;
+pub fn order(program: str, ready: bool, overall_ms: i64, init_ms: i64) -> [i64] ! async, net, proc, alloc
+ requires 0 <= overall_ms && overall_ms <= 86400000 && 0 <= init_ms && init_ms <= 86400000
+ ensures len(result) == 3
+{
+  let mut r: [i64] = alloc(3, 0); r[0] = -9;
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, "exit");
+  args = proc_args_push(move args, "3");
+  let p: Process = proc_spawn_quiet(program, args, "");
+  if !proc_ok(p) { let w: Result<i64> = proc_wait(move p); return r; }
+  let mut l: Loop = ev_new(3);
+  if !ev_ok(l) || ev_count(l) >= ev_cap(l) { let k: Result<i64> = proc_kill(move p); crate::transport::close(move l, -1); return r; }
+  l = ev_add_process(move l, move p);
+  let slot: i64 = ev_last(l);
+  if !ev_ok(l) || ev_count(l) >= ev_cap(l) { crate::transport::close(move l, slot); return r; }
+  l = ev_add_timer(move l, overall_ms); let overall: i64 = ev_last(l);
+  if !ev_ok(l) || ev_count(l) >= ev_cap(l) { crate::transport::close(move l, slot); return r; }
+  l = ev_add_timer(move l, init_ms); let init: i64 = ev_last(l);
+  if !ev_ok(l) { crate::transport::close(move l, slot); return r; }
+  let mut st: crate::transport::Reader = crate::transport::reader_new();
+  let mut line: [u8] = alloc(0, 0);
+  let mut chunk: [u8] = alloc(65536, 0);
+  let mut rounds: i64 = 1000;
+  while st.status == -6 && rounds > 0
+    invariant 0 <= st.at && st.at <= st.end && 0 <= st.end && st.end <= 65536 && len(chunk) == 65536
+    invariant len(line) <= 4194304
+    decreases rounds
+  {
+    l = crate::transport::receive(move l, slot, overall, init, ready, 4194304, inout st, inout line, inout chunk);
+    rounds = rounds - 1;
+  }
+  r[0] = st.status; r[1] = st.exit;
+  st.status = -6;
+  l = crate::transport::poll(move l, overall, init, ready, inout st, 0);
+  r[2] = st.status;
+  crate::transport::close(move l, slot);
+  return r;
+}

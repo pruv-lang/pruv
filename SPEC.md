@@ -3580,6 +3580,20 @@ whatever a descendant holds (R-6l-5).
   not claimed: `ev_proc_write_for` keeps the writer thread (R-6l-5b) and the output pipes keep their reader threads,
   so no wrong flag is ever set. Code: `pruv_ev_sys::O_NONBLOCK`. Tests: the R-6l-5d / R-6l-5e tests on the host
   target, `cargo test --release` (`async_prelude_nonblock_targets`).
+- R-6l-5f **A reader-thread batch fills the queue up to the cap (SD-LANG-27).** When a process reader thread (a loop
+  slot that keeps its threads, R-6l-5e) holds a batch larger than the room left under the 1 MiB queue cap of its stream,
+  it queues the part that fits and keeps the rest until the caller reads, as the direct pipe read and the socket reader
+  do. Before, it kept the whole batch, so a stream whose child wrote at least 1 MiB stopped one batch short of the cap
+  (for example 1044480 = cap - 4096) and a read with no wait after `ev_proc_wait_for` saw less than the cap. Tests:
+  `tests/runtime/g10a_sdl25_direct_more` (all three ways reach the full 1 MiB again).
+  **Ordering hook for the transport exit window (SD-LANG-27, test only).** The compile-time async hook `exit_timer`
+  (PRUV_ASYNC_TEST_HOOK, spec field `"async_hook"`) makes the loop's earliest timer due and waits up to 5 s for the
+  waited child to exit at the start of every `ev_proc_wait_for`, so the child's exit and that timer are both present in
+  the same 10 ms wait. Without the hook the line is not emitted (no code, no cost). With it, bench/l3/pkgs/transport
+  `receive` after end of file gives -4 (child exited, exit code kept) for the overall timer (ready) and for the
+  initialize timer (MCP init window, not ready), and a poll right after still reports that timer (-1 / -2). No
+  language rule changes: `ev_proc_wait_for` keeps its `proc` effect. Tests: `tests/runtime/g10a_sdl27_transport_order`
+  (manifest with the transport package, both backends), `tests/must_reject/sdl27_wait_for_effect` (`effect/missing_effect`).
 - R-6l-6 **Received bytes move as whole read buffers (SD-LANG-19, R28 / R29).** A loop reader thread (process
   stream or socket) reads into a 64 KiB buffer and queues that buffer itself (a read of under 16 KiB is copied into
   a fitting one instead, so a short read does not hold 64 KiB); `ev_read` / `ev_proc_read` / the read-into forms copy

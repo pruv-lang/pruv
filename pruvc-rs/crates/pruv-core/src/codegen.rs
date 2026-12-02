@@ -9451,6 +9451,9 @@ fn pruv_ev_wait_for(mut l: pruv_Loop, slot: i64, ms: i64) -> pruv_Loop {
     // the slot ends below (a child that waits for stdin end before exiting keeps running until the deadline)
     let i=slot as usize;
     if l.public[i].failed { pruv_ev_end(&mut l,i,true); return l; }
+    // test-only ordering: the loop's earliest timer (and any due within 1 s of it) expires and the waited child exits before
+    // this wait looks at them, so an exit and that timer land in the same wait (SD-LANG-27 transport tests; up to 5 s for the exit)
+    //@hook exit_timer { let t0=::std::time::Instant::now(); let first=l.slots.iter().filter_map(|s| if let PruvEvResource::Timer(d)=s { Some(*d) } else { None }).min(); if let Some(m)=first { for s in l.slots.iter_mut() { if let PruvEvResource::Timer(d)=s { if *d<=m+::std::time::Duration::from_secs(1) { *d=t0; } } } } while t0.elapsed()<::std::time::Duration::from_secs(5) && match &mut l.slots[i] { PruvEvResource::Process(p)=>p.child.as_mut().map_or(false,|c| matches!(c.try_wait(),Ok(None))), _=>false } { ::std::thread::sleep(::std::time::Duration::from_millis(1)); } }
     let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64); let mut step: u64=1;
     loop {
         let exited=match &mut l.slots[i] { PruvEvResource::Process(p)=>p.child.as_mut().map_or(true,|c| !matches!(c.try_wait(),Ok(None))), _=>true };

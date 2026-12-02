@@ -1476,6 +1476,10 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
                 return False, "rustc (extern %s): %s" % (xname, r.stderr[-400:])
             xflags += ["--rust-extern", "%s=%s" % (xname, rlib)]
             xlink += ["--extern", "%s=%s" % (xname, rlib)]
+        # SD-LANG-27: "manifest": "tests/runtime/T.manifest" compiles the flat test with a package manifest (its
+        # dependencies, e.g. bench/l3/pkgs/transport), passed as --manifest
+        if spec.get("manifest"):
+            xflags += ["--manifest", os.path.join(ROOT, spec["manifest"])]
         # compile-time test-only hooks: PRUV_G7_TEST_HOOK (spec "g7_hook"), PRUV_PROC_TEST_HOOK (spec "proc_hook", G10 proc A2),
         # PRUV_NET_TEST_HOOK (spec "net_hook", G10 net A2)
         hook_env = {}

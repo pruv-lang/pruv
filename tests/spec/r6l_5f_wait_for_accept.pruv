@@ -1,0 +1,10 @@
+// spec: R-6l-5f accept
+// SD-LANG-27: the transport exit wait after end of file (bench/l3/pkgs/transport `fill`): `ev_proc_wait_for` with the
+// proc effect; a slot that became kind 0 gives the exit code (the exit_timer hook only orders events at run time)
+fn exit_after_eof(take l: Loop, slot: i64, inout exit: i64) -> Loop ! async, proc, alloc
+  requires ev_ok(l) && 0 <= slot && slot < ev_cap(l) && ev_kind(l, slot) == 3
+{
+  let q: Loop = ev_proc_wait_for(move l, slot, 10);
+  if ev_ok(q) && slot >= 0 && slot < ev_cap(q) && ev_kind(q, slot) == 0 { exit = ev_exit(q); }
+  return move q;
+}
