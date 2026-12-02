@@ -133,8 +133,9 @@ fn fill(take l: Loop, slot: i64, overall: i64, init: i64, ready: bool, cap: i64,
  q=ev_proc_wait_for(move q,slot,10);
  if ev_ok(q) {
  if slot >= 0 && slot < ev_cap(q) && ev_kind(q,slot) == 0 {
- st.exit=ev_exit(q); q=poll(move q,overall,init,ready,inout st,0);
- if st.status == -6 { st.status=-4; }
+ // an exit seen after end of file is -4 even when a timer expired in the same 10 ms (hand `Rpc::step`: with stdout
+ // ended `try_wait` is looked at before the deadline, so an exited child gives read-failed, not timeout)
+ st.exit=ev_exit(q); st.status=-4;
  }
  else { q=poll(move q,overall,init,ready,inout st,0); }
  }
