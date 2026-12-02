@@ -79,6 +79,8 @@ pub fn parse_line(line: [u8], n: i64) -> crate::json::JsonParse from(line) ! all
   requires 0 <= n && n <= len(line)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_local(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_ordered(variant_field(result, crate::json::JsonParse::Parsed, document))
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_parents(variant_field(result, crate::json::JsonParse::Parsed, document))
 {
   let t: crate::util::Bounds = crate::util::trim_span(line, n);
   return crate::lines::parse_range(line, t.lo, t.hi);

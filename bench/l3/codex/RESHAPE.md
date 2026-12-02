@@ -574,3 +574,17 @@ consumers' tests). `fixtures/pending_sd28.json` keeps the case.
   and `verify/verify_unknown` (829:28). The unbounded scan needs the loop invariant `records <= p - lo`, the ensures
   `result.records <= hi - lo`, and `write_record`'s index requires stated over that bound, plus the `JsonDocument`
   invariant `len(tape) <= 6291456` widened for every access consumer. `fixtures/pending_sd28.json` keeps the case.
+
+## SHAPE-DIFF-31: SD28-R6 (b) fixed, (c) stays
+
+- SD28-R6 (b): fixed. `owned_text` has no `len(out) <= 60000000` loop guard (hand: plain `while` over the parts).
+  With `scan` ensuring sibling order (pkgs/RESHAPE.md SHAPE-DIFF-31) and `parse_line` / `absorb` / `read_turn` /
+  `owned_text` requiring `doc_ordered` and `doc_parents`, the joined length is bounded by the parts' source spans
+  (`util::field`, `str_at` and `sibling` publish their results); the 120000000 result bound stands. Codex write.
+- SD28-R6 (c): stays. `add_prompt`'s guard removed alone gives `verify/call_requires` "cannot prove precondition of
+  string_push_str (catalog) in crate::item::add_prompt" (item.pruv 168:10) and `verify/ensures` (168:3): the
+  contract of `parse_range` does not say every record inside an item's content array lies in the item's span
+  (`doc_parents` is per direct parent). Carrying nested spans and the root parent through `parse_line` gives
+  `verify/ensures` "cannot prove postcondition (line 81) in crate::rpc::parse_line" (rpc.pruv 85:3).
+- R27-4 (b): stays (SHAPE-DIFF-30 entry; needs the cap parameter and the wider tape invariant, SHAPE-DIFF-32).
+- test_impl 160/160 on ts/oracle, hand/rust, rs/rust, rs/llvm; q_mutants 16/16 differential-killed (worker run).

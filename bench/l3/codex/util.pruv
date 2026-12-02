@@ -1,5 +1,7 @@
 // Codex import helpers (mirror of bench/l3/mcp/util.pruv plus request building and tape iteration).
-pub fn field(d: crate::json::JsonDocument, id: i64, key: str) -> i64 ! alloc { return crate::access::field(d,id,key); }
+pub fn field(d: crate::json::JsonDocument, id: i64, key: str) -> i64 ! alloc
+  ensures result >= 0 ==> (result < len(d.tape) / 6 && d.tape[6 * result + 4] == id)
+{ return crate::access::field(d,id,key); }
 // The raw JSON token of value id (its source bytes), empty for a bad id: one copy of the source range.
 pub fn raw(d: crate::json::JsonDocument, id: i64) -> [u8] ! alloc
   ensures len(result) <= 16777216
@@ -92,6 +94,7 @@ pub fn trim_span(b: [u8], n: i64) -> Bounds
 // The decoded text of string value id (lone surrogates became U+FFFD in the decoder, policy P2); "" for anything else.
 pub fn str_at(d: crate::json::JsonDocument, id: i64) -> str ! alloc
   ensures len(result) <= 50331648
+  ensures len(result) > 0 ==> (0 <= id && id < len(d.tape) / 6 && len(result) <= 3 * (d.tape[6 * id + 2] - d.tape[6 * id + 1]))
 {
   let none: str = "";
   let t: crate::jstr::Text = crate::access::string_text_scanned_owned(d, id);
@@ -133,6 +136,7 @@ pub fn children(d: crate::json::JsonDocument, c: i64) -> Bounds
 // Skip the child and its entire subtree.
 pub fn sibling(d: crate::json::JsonDocument, child: i64) -> i64
   requires 0 <= child && child < len(d.tape) / 6
+  ensures result == d.tape[6 * child + 3]
   ensures child < result && result <= len(d.tape) / 6
 {
   return d.tape[6 * child + 3];
