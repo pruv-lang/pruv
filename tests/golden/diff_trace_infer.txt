@@ -2152,6 +2152,8 @@ runtime|tests/runtime/g10a_sdl18_orphan_err.pruv	1 case: obl=14 1	--infer=51339b
 runtime|tests/runtime/g10a_sdl18_wait_keeps_stdin.pruv	1 case: obl=112 1	--infer=ff795d223691
 runtime|tests/runtime/g10a_sdl19_left_writer_panic.pruv	1 case: obl=42 1	--infer=df679220f5b4
 runtime|tests/runtime/g10a_sdl19_write_timeout_wait.pruv	1 case: obl=42 1	--infer=6d2cd5fab216
+runtime|tests/runtime/g10a_sdl22_close_after_write.pruv	1 case: obl=38 1	--infer=3b9afe674d12
+runtime|tests/runtime/g10a_sdl22_close_past_grace.pruv	1 case: obl=38 1	--infer=fe7de575906d
 runtime|tests/runtime/g10n_r01_echo_bytes.pruv	1 case: obl=38 1	--infer=8bc1c62b9ca6
 runtime|tests/runtime/g10n_r02_chunks.pruv	1 case: obl=68 1	--infer=2e430c979321
 runtime|tests/runtime/g10n_r03_half_close.pruv	1 case: obl=39 1	--infer=3d4af456c736
