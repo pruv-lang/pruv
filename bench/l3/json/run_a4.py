@@ -150,6 +150,15 @@ def fixtures():
                 add(data,[0,ident,2,0],key=units(key),tape=tape)
                 if not any(0xD800 <= ord(c) <= 0xDFFF for c in key):
                     add(data,[0,ident,3,0],text=key,tape=tape)
+    # SHAPE-DIFF-29 review T1: the last duplicate key wins, also when the two spellings differ (raw vs escaped);
+    # a boolean answer tells the two values apart (the fixed loops above only ask the kind).
+    dup = '{"😀":false,"\\uD83D\\uDE00":true,"a":true,"\\u0061":false}'.encode()
+    dup_tape = document(dup)
+    for mode in range(7):
+        add(dup, [0,0,3,0], text='😀', mode=mode, tape=dup_tape)
+        add(dup, [0,0,2,0], key=units('😀'), mode=mode, tape=dup_tape)
+        add(dup, [0,0,3,0], text='a', mode=mode, tape=dup_tape)
+        add(dup, [0,0,2,0], key=units('a'), mode=mode, tape=dup_tape)
     rng = random.Random(404)
     pool = ['', 'a', '😀', '�', '\ud800', '__proto__', 'constructor', '01', 'a\\b']
     def generate(depth):

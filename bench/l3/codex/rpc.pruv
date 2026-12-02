@@ -441,7 +441,9 @@ fn is_minus_32601(src: [u8], s: i64, e: i64) -> bool ! alloc
 // 3: anything else (read-failed).
 pub fn error_class(d: crate::json::JsonDocument, fields: ErrorFields) -> i64 ! alloc
 {
-  let c: crate::access::Number = crate::access::number(d, fields.code);
+  // hand `as_f64() == Some(-32601.0)`: only a number's raw text starts with '-', so the raw span is tested directly
+  // (no integer or negative-zero decoding first)
+  let c: crate::access::Span = crate::access::raw_span(d, fields.code);
   if c.status == 0 && is_minus_32601(d.source, c.start, c.end) { return 1; }
   let m: i64 = fields.message;
   if crate::access::kind(d, m) == 4 && has_phrase(head(d, m, true)) { return 2; }

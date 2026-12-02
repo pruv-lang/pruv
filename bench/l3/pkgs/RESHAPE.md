@@ -172,7 +172,7 @@ RU, OS and SX were checked with a minimal file against `pruvc-rs`, and MC agains
 
 | # | Pruv | Hand Rust | Types | Ownership | Loops | Allocations | Id and reason |
 |---|---|---|---|---|---|---|---|
-| J1 | `hex`, `step`, `scalar` | `body_units` stores a pending `Option<u16>` and returns one `Option<u16>` per call | borrowed bytes, optional unit | borrow | one unit per iterator step | none | Open. A borrowed cursor is supported. Its optional low half is rejected at parse time: `small_int_unsupported`, `u16: non-i64 integer and [u16] type arguments require P11`. Decode helpers retained. SHAPE-DIFF-25: `Option<u16>` and `u16()`/`i64()` now build on rs/rust and rs/llvm, but a `pub struct Units { bytes: ref [u8], pos, stop, json, low: Option<u16> }` cursor in jstr makes codex and mcp fail verification in the untouched `lines::parse_range` (`verify_unknown`, solver canceled; reproduced with `low: i64` and with a private struct; a plain `Option<u16>` fn does not). Gap SD25-G3; patch kept in work/shapediff25/sd26_*.pruv. |
+| J1 | `hex`, `step`, `scalar` | `body_units` stores a pending `Option<u16>` and returns one `Option<u16>` per call | borrowed bytes, optional unit | borrow | one unit per iterator step | none | Open. A borrowed cursor is supported. Its optional low half is rejected at parse time: `small_int_unsupported`, `u16: non-i64 integer and [u16] type arguments require P11`. Decode helpers retained. SHAPE-DIFF-25: `Option<u16>` and `u16()`/`i64()` now build on rs/rust and rs/llvm, but a `pub struct Units { bytes: ref [u8], pos, stop, json, low: Option<u16> }` cursor in jstr makes codex and mcp fail verification in the untouched `lines::parse_range` (`verify_unknown`, solver canceled; reproduced with `low: i64` and with a private struct; a plain `Option<u16>` fn does not). Gap SD25-G3; patch kept in work/shapediff25/sd26_*.pruv. **Closed in SHAPE-DIFF-29** (SD25-G3 closed by SD-LANG-21, R-8-2): the `Units` cursor (`next_unit`, `low: Option<u16>`) and `text_equal` are in pkgs/jstr; json a0-a5 and every jstr/access consumer pass on rs/rust and rs/llvm. |
 | J2 | `ascii_equal(source,s,e,key)` | query mode 3: `text.is_ascii() && !body.contains('\\')` then slice `==`, else `units(raw).eq(text.encode_utf16())` | `[u8]`, `str` | borrow | one pass, early exit | none | **=** for the ASCII path. Precondition (not in the hand): `key` is ASCII; every caller checks `is_ascii(key)` first (`access.pruv:122`, `:212-217`, `:311`, `json/b_root.pruv:144`) and non-ASCII keys go through `units_equal`. Documented, not a behaviour bug (see note J2 below). |
 | J2b | `units_equal(source,s,e,key,klen)` | `units(raw).eq(key)` | `[u8]`, `[i64]` | borrow | one pass, early exit | none | **=** (slow path of mode 3; key already UTF-16). |
 | J3 | `string_units(source,s,e) -> [i64]` | mode 5: `units(raw).count()`, `Vec::with_capacity`, `extend(units(raw))` | `[u8] -> [i64]` | owned result | count pass, then decode + push pass | 1 exact (was 2: `alloc(e-s)` + exact copy) | **changed** (LB5 `arr_reserve` + `arr_push`). = now. |
@@ -277,7 +277,7 @@ already the hand shape.
 | A0 | `root`, `valid`, `kind`, `raw_span`, `array_length` | `Document::value`, `tape[i].kind`, `span`, record count | `JsonDocument` read, `i64`/`Span` | borrowed doc | none | none | **=** |
 | A1 | `array_at(doc, id, index)` | `Document::array_at`: `index >= count` is a miss, then `index` steps along `next` | `i64` record id | borrowed doc | `index` link steps | none | **changed in 2.3**: was a walk over the whole array (`j < stop`) with a per-element parent check; now the count decides the miss and the loop runs `index` steps, the parent/valid check once on the hit; step 2.9 writes the walk as `for n in 0..index` (P4). Same results on every tape that passes `check_tape` (the count equals the direct children reached along `next`), as the hand trusts the count. = Callers: `json/a4_root.pruv:22`, `json/q_root.pruv:85`, `mcp/perf/perf_root.pruv:35` (`b_root` has its own `array_at`) |
 | A2 | `field_units`, `find`, `Units.units` | borrowed key and owned decoded units | `&[u16]`, `Vec<u16>` | borrowed key, moved output | object members, last match wins | none for lookup | Closed for key and result types. |
-| A3 | `field`, `find_ascii`, `may_match`, `is_ascii` | mode 3 compares with `text.encode_utf16()` | borrowed string | borrowed ASCII, owned non-ASCII units | UTF-8 to UTF-16, then lookup | non-ASCII: one `Vec<u16>` | Requested buffer width closed. Iterator allocation difference remains: `type/unknown_fn`, `unknown function encode_utf16`. SHAPE-DIFF-25: the streaming compare (`jstr::text_equal` on the J1 cursor) passes json run_a4 6344/6344 on both backends but is blocked by SD25-G3 (see J1). |
+| A3 | `field`, `find_ascii`, `may_match`, `is_ascii` | mode 3 compares with `text.encode_utf16()` | borrowed string | borrowed ASCII, owned non-ASCII units | UTF-8 to UTF-16, then lookup | non-ASCII: one `Vec<u16>` | Requested buffer width closed. Iterator allocation difference remains: `type/unknown_fn`, `unknown function encode_utf16`. SHAPE-DIFF-25: the streaming compare (`jstr::text_equal` on the J1 cursor) passes json run_a4 6344/6344 on both backends but is blocked by SD25-G3 (see J1). **Closed in SHAPE-DIFF-29**: `field` takes one `find_text` pass; a non-ASCII key is compared streaming by `jstr::text_equal` (hand `units(raw).eq(text.encode_utf16())`), no `[u16]` key buffer, `field` has no `alloc` effect. |
 | A4 | (removed in step 2.10) `fields_into(doc, id, n, k0..k7, inout out)` + `hit`, `slot_error`, `fill_error`, `field_if_used`, `last_match` | one `get(key)` per key | — | — | — | — | = since step 2.10: the three claude callers (`entry::root_of`, `entry::block_of`, `import.pruv` assistant `message`) call `field(doc, id, key)` once per key, as hand `get_str(e, key)` / `is_true(e, key)`; the multi-key API and its helpers are gone |
 | A5 | `string_units(doc, id) -> Units` | query mode 5 `units(raw).collect::<Vec<u16>>()` | `Units { status, units: [i64] }` | result owns the units | one decode | one (the units) | **changed in 2.3**: miss paths built an empty array and returned `copy(empty)`, the hit returned `copy(u)`; now `alloc(0, 0)` and `move u`. = Callers: `codex/rpc.pruv:418,430`, `codex/root.pruv:276`, `grok/rpc.pruv:706`, `grok/path.pruv:328`, `mcp/perf/perf_root.pruv:37` |
 | A6 | `string_text`, `string_text_scanned` | `get_str` → `String` | `jstr::Text` | result owns | decode | one | **=** (step 2.9): `string_text` / `string_text_scanned` removed; callers use `string_text_owned` / `string_text_scanned_owned` (`get_str` then `String::from_utf8`, no copy). Callers: `qwen/entry.pruv`, `qwen/chain.pruv`, `json/{a4,b,q}_root.pruv`, `grok/util.pruv:106` |
@@ -1900,3 +1900,33 @@ W4 tests on its copy (rs/rust and rs/llvm): Qwen 27/27, OpenCode 199/199, Grok 2
   call `blob_ok` instead of `arg_spans`. SD22-U8b was not a language gap (work/shapediff24/gaps_new.md); the
   `args` U8 row (step 2.8) is closed. `arg_spans` stays for the supervisor A0 span wrapper only. Consumers: codex,
   mcp, supervisor (grok, qwen, opencode, claude do not call `args`).
+
+## SHAPE-DIFF-29
+
+- J1 / A3 closed (740b25cd): `jstr` borrows `Units` (`text_equal`, `find_text`), `access::key_equal` compares a
+  non-ASCII key while it streams, `access::field` allocates nothing. Consumers json, codex, mcp, grok, qwen, opencode,
+  claude pass on rs/rust and rs/llvm.
+- json review (Codex, a2/a4 roots + `json/hand`), rows for SHAPE-DIFF-30. All are in the harness roots
+  `json/a2_root.pruv` / `json/a4_root.pruv` or the pkgs they call; results equal (q 20213 cases, 0 mismatches):
+
+| Row | Pruv | Hand | Difference |
+| --- | --- | --- | --- |
+| SD29-P1 | `parse_tape` failure path | `parse` | allocates the tape before a failure the hand reports first |
+| SD29-P2 | full UTF-8 check before reserve | reserve then scan | order of the check and the reserve |
+| SD29-P3 | i64 tape slots | narrower hand types | types |
+| SD29-P4 | string loop | hand string loop | loop shape (per-byte vs chunk) |
+| SD29-P5 | capacity counting | hand capacity | counted separately |
+| SD29-Q1 | `one()` allocates then sets | `push` | alloc-then-set; op pairs as four `if`s |
+| SD29-Q2 | `raw_span` by value | by reference | copy |
+| SD29-Q3 | `array_at` | `array_at` | extra `-4` checks |
+| SD29-Q4 | op 2 builds `Vec<u16>` of key length before the id check | id check first | alloc order |
+| SD29-Q5 | `is_ascii` computed before the id check | after | order |
+| SD29-Q6 | key kind/parent checks before compare | compare only | extra checks |
+| SD29-Q7 | `may_match` prefilter | none | extra pass |
+| SD29-Q8 | `Units` on the text side only | both sides | shape |
+| SD29-Q9 | lone surrogate ordering | hand ordering | same result, different order of compare |
+| SD29-Q10 | mode 5: `Vec<u16>` then a third loop into `Vec<i64>` | one buffer | 2 buffers vs 1 |
+| SD29-Q11 | mode 6 pass counts | hand pass counts | pass count (mode 6 is gap P13-2) |
+| SD29-Q12 | mode 4 allocates source length + 4 before the kind check | kind check first | fixed in SHAPE-DIFF-29: `a4_root` checks `access::number` first, then `raw_out` (hand `raw_output`) allocates; run_a4 6372/6372 x2, run_r03_equal 0 mismatches |
+| SD29-T1 | missing test | - | fixed: `run_a4.py` adds a doc with `"😀"`, `"😀"`, `"a"`, `"a"` keys, ops 2/3 in modes 0-6 (6372/6372 x2) |
+| SD29-B1 | 2^40 entry check | - | compiler representation check panic (like SD28-R5), gap row |

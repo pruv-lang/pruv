@@ -516,10 +516,10 @@ and Vec truncate/reverse, J, ABI, 4.3f-*, R26, R28-R33, R35, R27-3..5) and named
 | SD28-R3 | `quit_wire` / host | `fail_from`, `run` | hand writes code and detail to stderr before the child exits; the host prints only the code | effect order (stderr, not compared) | row: stderr is outside the compared output (common.py) |
 | SD28-R4 | `output::put`, `natural` | `put` (serde_json::to_writer), `write!` | span copies between escapes, natural number from a 19-byte stack array | loop shape | row: serde_json's writer vs Pruv's; same bytes (test_impl compares raw list and read bytes) |
 | SD28-R5 | `vec_push`, `string_push_str`, entry arguments | none | representation checks (`len < 2^40`) left after the 200-turn admission | extra check | row: compiler runtime check, not changeable in the bench |
-| SD28-R6 | `item::owned_text` (60000000), `add_prompt` (290000000), `read_turn` (100000000) | `item_text`, `read_turn` | three length checks the hand does not have | extra check | row for SHAPE-DIFF-29: needs the 8 MiB line bound threaded into `item` to prove them away |
-| SD28-R7 | `rpc::error_class` / `access::number` | `error_class`, `is_minus_32601` | Pruv computes `negative_zero` and the integer before the digit test | extra check | row (digit test itself is R25) |
-| SD28-R8 | `transport::take` (line over 8 MiB) | `read_lines` thread end | Pruv answers `read-failed` at once; hand waits for the child (timeout while it lives) | behavior | row, no fixture yet (SHAPE-DIFF-29) |
-| SD28-R9 | harness `args` | `run` | a non-string arg panics in the harness, the hand skips it | harness input | row: test boundary only, fixtures pass strings |
+| SD28-R6 | `item::owned_text` (60000000), `add_prompt` (290000000), `read_turn` (100000000) | `item_text`, `read_turn` | three length checks the hand does not have | extra check | (a) fixed in SHAPE-DIFF-29: `read_turn` no longer tests `len(x) <= 100000000`; `fold_reply` takes `len(text) <= 120000000` (the `owned_text` bound) and clips with `subview(text, 0, floor_char_boundary(text, room - sep))` instead of `text::clip_bytes` (which requires <= 100_000_000); 159/159 x4. (b) `owned_text` loop guard and (c) `add_prompt` guard stay rows for SHAPE-DIFF-30: without them the prover answers (b) verify/verify_unknown "solver gave up proving loop invariant preserved in crate::item::owned_text" at 127:88 and (c) verify/call_requires "cannot prove precondition of string_push_str" in `add_prompt` at 158:27 / 159:10. Both need `lines::parse_range` to ensure `json::doc_ordered(document)` and `json::doc_parents(document)` on its Parsed (pkgs change), so the joined parts are bounded by the source length |
+| SD28-R7 | `rpc::error_class` / `access::number` | `error_class`, `is_minus_32601` | Pruv computes `negative_zero` and the integer before the digit test | extra check | fixed in SHAPE-DIFF-29: `error_class` tests `is_minus_32601` on `access::raw_span` (only a number's raw text starts with `-`), no integer or negative-zero decoding first; fixture `read_code_string` (`"code":"-32601"` answers read-failed); 160/160 on ts, hand, rs/rust, rs/llvm. The digit test itself stays R25 |
+| SD28-R8 | `transport::take` (line over 8 MiB) | `read_lines` thread end | Pruv answers `read-failed` at once; hand waited for the child (timeout while it lives) | behavior | fixed in SHAPE-DIFF-29 (hand aligned with the oracle): the TS oracle and Pruv answer `read-failed` at once while the child lives; the hand reader now sends `None` on the over-cap line and `step` answers `read-failed`. Fixtures `list_oversize_child_alive`, `read_turns_oversize_child_alive` (8388700 bytes, child stays alive, timeout 1500): the old hand answered `timeout` after 1.5 s; ts/hand/rs-rust/rs-llvm 159/159 |
+| SD28-R9 | harness `args` | `run` | a non-string arg panics in the harness, the hand skips it | harness input | fixed in SHAPE-DIFF-29: the harness skips a non-string arg (`filter_map(as_str)`, as the hand `run`); common.py always sends string args, so no fixture reaches it; 160/160 rs/rust and rs/llvm |
 | SD28-R10 | harness `main` | `main` | harness made one stdout lock and BufWriter per request | extra alloc | fixed: one BufWriter for the whole input loop, as the hand |
 
 After the SD28-R2/R10 fixes: test_impl ts/oracle, hand/rust, rs/rust, rs/llvm 157/157 each. q_mutants at fe613e7d: 16/16 killed
@@ -535,3 +535,20 @@ in 4 s against 52 for the hand (per-process reader/writer threads of the event r
 92/167 waiting in `Rpc::call` recv. Causes: R33 and R28-R31 (pruvc-rs runtime); the LLVM re-box does not apply to the
 rs/rust cells, and the rs/llvm ratios follow rs/rust. Not worked around (bench may not change pruvc-rs).
 q_mutants rerun on c26717c7 (after R2/R10): 16/16 killed by fixture differences, 0 survived.
+
+## SHAPE-DIFF-29: R27-4 (b) record cap decision
+
+The codex hand (`hand/codex.rs` `parse_line`, `serde_json::from_slice`) has no record cap; serde_json only has its
+recursion limit 128, the same as `pkgs/parse` depth 128. The 1,048,576-record cap comes from the shared JSON package:
+`json/hand/hand_json.rs` `MAX_RECORDS` (the json piece's hand has it), `pkgs/json` `JsonDocument` invariant
+`len(tape) <= 6291456`, and the `records == 1048576` reject in `pkgs/parse::scan_into` (codex path `rpc::parse_line`
+-> `lines::parse_range` -> `scan_into`). Decision: by the codex hand the cap goes (the json hand keeps it, so the limit
+must become a per-caller bound, not a package constant). Tried in a temp copy: removing the `scan_into` reject leaves
+the bound unproved:
+`verify/call_requires` "cannot prove precondition of @parse::write_record (line 213) in @parse::scan_into"
+(parse.pruv 884:31, counterexample `records = 1048576`, `len(tape) = 6291462`) and `verify/verify_unknown` "solver
+gave up proving loop invariant preserved in @parse::scan_into (canceled)" (829:28). Proving it another way needs
+`records <= len(input)` (each record starts at a distinct source byte) in `scan_into` and `JsonDocument`'s
+`len(tape) <= 6 * len(source)` in place of the constant, re-proved in every access consumer (json, codex, mcp, grok,
+opencode, qwen, claude). Row stays (b) with this error; the package change is SHAPE-DIFF-30 work (one pkgs write, all
+consumers' tests). `fixtures/pending_sd28.json` keeps the case.

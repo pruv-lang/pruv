@@ -26,7 +26,7 @@ pub struct RawTurn {
 }
 
 fn fold_reply(take reply: String, inout used: i64, inout clipped: bool, text: str) -> String ! alloc
-  requires len(reply) <= used && used <= 32768 && len(text) <= 100000000
+  requires len(reply) <= used && used <= 32768 && len(text) <= 120000000
   requires !clipped ==> len(reply) == used
   requires clipped ==> len(reply) > 32764
   ensures len(result) <= used && used <= 32768
@@ -46,7 +46,7 @@ fn fold_reply(take reply: String, inout used: i64, inout clipped: bool, text: st
   if sep == 2 && room < 2 {
     out = string_push_str(move out, "\n");
   } else {
-    let cp: ref str = crate::text::clip_bytes(text, room - sep);
+    let cp: ref str = subview(text, 0, floor_char_boundary(text, room - sep));
     if sep == 2 { out = string_push_str(move out, "\n\n"); }
     out = string_push_str(move out, cp);
   }
@@ -220,7 +220,7 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
   let mut plan_id: i64 = -1;
   while child < children.hi
     invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6 && 0 <= nreply && 0 <= rbytes && 0 <= tools
-    invariant nreply <= child && tools <= child && rbytes <= 100000000 * child && len(prompt) <= 300000000
+    invariant nreply <= child && tools <= child && rbytes <= 120000000 * child && len(prompt) <= 300000000
     invariant len(reply) <= used && used <= 32768
     invariant !clipped ==> len(reply) == used
     invariant clipped ==> len(reply) > 32764
@@ -254,7 +254,7 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
             }
             None => {
               let x: str = owned_text(d, item.content, tf);
-              if !crate::text::is_blank(x) && len(x) <= 100000000 {
+              if !crate::text::is_blank(x) {
                 nreply = nreply + 1;
                 rbytes = rbytes + len(x);
                 reply = fold_reply(move reply, inout used, inout clipped, x);

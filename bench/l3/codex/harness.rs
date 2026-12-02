@@ -12,7 +12,7 @@ fn main(){
   let folder=v["folder"].as_str().unwrap_or("");
   let thread=v["thread"].as_str().unwrap_or("");
   let ms=v["timeout"].as_i64().unwrap_or(20000);
-  let args=v["args"].as_array().map(|a|a.iter().map(|x|format!("{}\0",x.as_str().unwrap())).collect::<String>()).unwrap_or_default();
+  let args=v["args"].as_array().map(|a|a.iter().filter_map(|x|x.as_str()).map(|x|format!("{}\0",x)).collect::<String>()).unwrap_or_default();
   let wire = if mode == "list" {
    sol::codex_list(binary, &args, cwd, folder, ms)
   } else {

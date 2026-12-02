@@ -166,6 +166,69 @@ pub fn ascii_equal(source: [u8], start: i64, end: i64, key: str) -> bool
   return q == klen;
 }
 
+// J1: the hand's UTF-16 unit iterator. `body_units(raw)` walks a quoted span's body and decodes escapes;
+// `text.encode_utf16()` walks a str (`json` false: a backslash is a literal). A scalar above U+FFFF yields its
+// high half and keeps the low half pending (`low`), one `Option<u16>` per call, no allocation.
+pub struct Units { bytes: ref [u8], pos: i64, stop: i64, json: bool, low: Option<u16> }
+
+pub fn next_unit(inout u: Units) -> Option<u16>
+  requires 0 <= u.pos && u.pos <= u.stop && u.stop <= len(u.bytes) && u.stop <= 16777216
+  ensures 0 <= u.pos && u.pos <= u.stop && u.stop <= len(u.bytes) && u.stop <= 16777216
+{
+  match u.low {
+    Some(unit) => { u.low = None::<u16>; return Some::<u16>(unit); }
+    None => {}
+  }
+  if u.pos == u.stop { return None::<u16>; }
+  if !u.json && u.bytes[u.pos] == 92 { u.pos = u.pos + 1; return Some::<u16>(92); }
+  let s: Step = step(u.bytes, u.pos, u.stop);
+  u.pos = s.next;
+  if s.value <= 65535 { return Some::<u16>(u16(s.value)); }
+  let v: i64 = s.value - 65536;
+  u.low = Some::<u16>(u16(56320 + v % 1024));
+  return Some::<u16>(u16(55296 + v / 1024));
+}
+
+// A3: the hand's mode-3 slow path `units(raw).eq(text.encode_utf16())`: the decoded units of the quoted span
+// source[start..end) against the UTF-16 units of `text`, streamed (no `[u16]` copy of either side). The span side
+// is walked with `step` (its surrogate split inline, as `units_equal`), the text side with a `Units` cursor.
+pub fn text_equal(source: [u8], start: i64, end: i64, text: str) -> bool
+  requires 0 <= start && start <= end && end <= len(source) && end <= 16777216 && len(text) <= 16777216
+{
+  let mut p: i64 = start;
+  let mut stop: i64 = start;
+  if end - start >= 2 { p = start + 1; stop = end - 1; }
+  let mut b: Units = Units { bytes: str_bytes(text), pos: 0, stop: len(text), json: false, low: None::<u16> };
+  while p < stop
+    invariant start <= p && p <= end && start <= stop && stop <= end && end <= len(source) && end <= 16777216
+    invariant 0 <= b.pos && b.pos <= b.stop && b.stop <= len(b.bytes) && b.stop <= 16777216
+    decreases stop - p
+  {
+    let s: Step = step(source, p, stop);
+    let v: i64 = s.value;
+    if v <= 65535 {
+      if !unit_is(inout b, v) { return false; }
+    } else {
+      if !unit_is(inout b, 55296 + (v - 65536) / 1024) { return false; }
+      if !unit_is(inout b, 56320 + (v - 65536) % 1024) { return false; }
+    }
+    p = s.next;
+  }
+  match next_unit(inout b) {
+    Some(u) => { return false; }
+    None => { return true; }
+  }
+}
+fn unit_is(inout u: Units, want: i64) -> bool
+  requires 0 <= u.pos && u.pos <= u.stop && u.stop <= len(u.bytes) && u.stop <= 16777216
+  ensures 0 <= u.pos && u.pos <= u.stop && u.stop <= len(u.bytes) && u.stop <= 16777216
+{
+  match next_unit(inout u) {
+    Some(unit) => { return i64(unit) == want; }
+    None => { return false; }
+  }
+}
+
 // Scalar at p after recombining a high+low surrogate pair; lone surrogates become U+FFFD.
 struct Scalar { next: i64, value: i64 }
 fn scalar(a: [u8], p: i64, stop: i64) -> Scalar

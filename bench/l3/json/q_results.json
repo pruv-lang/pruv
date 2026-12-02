@@ -71,8 +71,8 @@
         "/Users/spica4345/Projects/pruv/pruvc-rs/target/release/pruvc"
       ]
     },
-    "rust_source_sha256": "64cfc067e5c921c2bd6e1d4ced6015dba9fbff70f82bdb07c4dd55fba95504b5",
-    "rust_binary_sha256": "366d11c007cc10fc44bda71e23bb6df3fbbb9c36447275c2bb66c68bd059ed04",
+    "rust_source_sha256": "9cc9ffb91c20c50b39e984d426a528b588fe7f41e0eed6e36a8b60a95223c320",
+    "rust_binary_sha256": "d2a07126bfc0e7faff6abaf4d41b7308b0732c871d258f89fcd44e2a0bb5525f",
     "python_source_sha256": "4198a657569d029085001c779ea713a1fa7ecc43933c396a808cd719b4540ff4"
   },
   "status": "passed",
@@ -87,5 +87,5 @@
     "mismatches": 0
   },
   "jsonl_steps": 44,
-  "wall_seconds": 45.925
+  "wall_seconds": 47.052
 }

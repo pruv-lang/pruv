@@ -4,6 +4,19 @@ mod jstr;
 mod access;
 
 fn one(v: i64) -> [i64] ! alloc { let mut a: [i64] = alloc(1, 0); a[0] = v; return a; }
+// hand `raw_output`: `prefix` leading zero slots, then the raw bytes of the span
+fn raw_out(d: crate::json::JsonDocument, start: i64, end: i64, prefix: i64) -> [i64] ! alloc
+  requires 0 <= start && start <= end && end <= len(d.source) && 0 <= prefix && prefix <= 4
+  ensures len(result) == prefix + end - start
+{
+  let mut out: [i64] = alloc(prefix + end - start, 0);
+  let mut i: i64 = start;
+  while i < end
+    invariant start <= i && i <= end && len(out) == prefix + end - start
+    decreases end - i
+  { out[prefix + i - start] = d.source[i]; i = i + 1; }
+  return out;
+}
 // Path pairs: 0 absolute ID, 1 array index, 2 field units, 3 field str.
 // Modes: kind, raw bytes, length, boolean, number, units, text UTF-8 bytes.
 pub fn query(input: [u8], ops: [i64], key: [i64], text: str, mode: i64) -> [i64] ! alloc
@@ -66,20 +79,15 @@ pub fn query(input: [u8], ops: [i64], key: [i64], text: str, mode: i64) -> [i64]
       }
       let span: crate::access::Span = crate::access::raw_span(d, id);
       if span.status != 0 { return one(span.status); }
-      let mut prefix: i64 = 0;
-      if mode == 4 { prefix = 4; }
-      let mut out: [i64] = alloc(prefix + span.end - span.start, 0);
       if mode == 4 {
+        // hand `4 if kind == 3 => raw_output(..)`: the number check comes before the output buffer
         let n: crate::access::Number = crate::access::number(d, id);
         if n.status != 0 { return one(n.status); }
-        out[0] = 0; if n.has_integer { out[1] = 1; } out[2] = n.integer; if n.negative_zero { out[3] = 1; }
+        let mut num: [i64] = raw_out(d, span.start, span.end, 4);
+        if n.has_integer { num[1] = 1; } num[2] = n.integer; if n.negative_zero { num[3] = 1; }
+        return num;
       }
-      let mut i: i64 = span.start;
-      while i < span.end
-        invariant span.start <= i && i <= span.end && 0 <= span.start && span.end <= len(d.source)
-        invariant 0 <= prefix && prefix <= 4 && len(out) == prefix + span.end - span.start
-        decreases span.end - i
-      { out[prefix + i - span.start] = d.source[i]; i = i + 1; }
+      let out: [i64] = raw_out(d, span.start, span.end, 0);
       return out;
     }
   }

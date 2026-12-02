@@ -716,6 +716,19 @@
    }
   },
   {
+   "name": "list_oversize_child_alive",
+   "mode": "list",
+   "list_actions": [
+    {
+     "oversize": 8388700
+    }
+   ],
+   "timeout": 1500,
+   "expected": {
+    "error": "read-failed"
+   }
+  },
+  {
    "name": "list_oversize",
    "mode": "list",
    "list_actions": [
@@ -1732,6 +1745,18 @@
    "pages_actions": [
     {
      "raw": "{\"id\":3,\"error\":{\"code\":-32601.5,\"message\":\"x\"}}"
+    }
+   ],
+   "expected": {
+    "error": "read-failed"
+   }
+  },
+  {
+   "name": "read_code_string",
+   "mode": "read",
+   "pages_actions": [
+    {
+     "raw": "{\"id\":3,\"error\":{\"code\":\"-32601\",\"message\":\"x\"}}"
     }
    ],
    "expected": {
@@ -4006,6 +4031,19 @@
      "exit": 3
     }
    ],
+   "expected": {
+    "error": "read-failed"
+   }
+  },
+  {
+   "name": "read_turns_oversize_child_alive",
+   "mode": "read",
+   "pages_actions": [
+    {
+     "oversize": 8388700
+    }
+   ],
+   "timeout": 1500,
    "expected": {
     "error": "read-failed"
    }
