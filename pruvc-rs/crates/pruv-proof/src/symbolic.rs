@@ -947,6 +947,10 @@ pub struct State {
     /// R-6o-8 (SD-LANG-11): ids of the facts this path pushed for functions revealed outside any open block; a
     /// block's end keeps them (per path, so a plain `reveal` on another branch does not keep a block's fact)
     pub unscoped: std::rc::Rc<HashSet<u32>>,
+    /// SD-LANG-21 (SD25-G2, R-8-3): (arithmetic term, named constant) of each immutable integer `let` on this path. A
+    /// query the solver gives up on is asked once more with each term replaced by its constant (plus the defining
+    /// equation), so a trigger such as `a[6 * t + 3]` matches `a[6 * v + 3]` for `let v = j + 1;`.
+    pub lets: std::rc::Rc<Vec<(Ast, Ast)>>,
 }
 
 impl State {
@@ -963,6 +967,7 @@ impl State {
             app_ids: std::rc::Rc::new(HashSet::new()),
             rev_scoped: std::rc::Rc::new(BTreeMap::new()),
             unscoped: std::rc::Rc::new(HashSet::new()),
+            lets: std::rc::Rc::new(Vec::new()),
         }
     }
 
@@ -1001,6 +1006,7 @@ impl State {
             app_ids: std::rc::Rc::clone(&self.app_ids),
             rev_scoped: std::rc::Rc::clone(&self.rev_scoped),
             unscoped: std::rc::Rc::clone(&self.unscoped),
+            lets: std::rc::Rc::clone(&self.lets),
         }
     }
 }
@@ -7532,6 +7538,24 @@ impl<'a> FnVerifier<'a> {
                     name: s.name.clone(), place, order, ty,
                 }));
                 Ok(vec![st])
+            }
+            Stmt::Let(s) if !s.mutable && intwidth::of(&s.ty).is_some() => {
+                // SD-LANG-21 (SD25-G2, R-8-3): the local stays the expanded term (every query is unchanged); an
+                // arithmetic value is also remembered with a named constant for the retry of a query the solver gives
+                // up on (`State.lets`). The name carries the term's id, so it needs no fresh counter.
+                let mut st = st;
+                st.record_binding_type(&s.name, &s.ty);
+                let mut out = self.exec_bind(&s.name, &s.value, st)?;
+                for st in out.iter_mut() {
+                    if let Some(Val::Int(a)) = st.env.try_get(&s.name) {
+                        if a.decl_name().is_some_and(|d| matches!(d.as_str(), "+" | "-" | "*" | "div" | "mod")) {
+                            let c = self.z.int_const(&format!("{}!let{}", s.name, a.id()));
+                            let a = a.clone();
+                            std::rc::Rc::make_mut(&mut st.lets).push((a, c));
+                        }
+                    }
+                }
+                Ok(out)
             }
             Stmt::Let(s) => {
                 let mut st = st;

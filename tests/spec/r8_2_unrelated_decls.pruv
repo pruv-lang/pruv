@@ -1,0 +1,17 @@
+// spec: R-8-2 accept
+// SD-LANG-21 (SD25-G3): declarations no function here uses (a borrowing struct, an enum with an Option payload)
+// sit before the function; f's query names its sorts by type name only, so it is the query f gets alone.
+struct Units { bytes: ref [u8], pos: i64, stop: i64, json: bool, low: Option<u16> }
+enum Mode { Plain, Low(n: Option<i64>) }
+struct Doc { a: [i64], low: Option<i64> }
+
+fn f(d: Doc, i: i64) -> i64
+  requires 0 <= i && i < len(d.a)
+  requires forall k in 0..len(d.a): d.a[k] >= 0 && d.a[k] <= 1000
+  ensures result >= 0 && result <= 1000
+{
+  match d.low {
+    Some(x) => { if x >= 0 && x <= d.a[i] { return x; } return d.a[i]; }
+    None => { return d.a[i]; }
+  }
+}

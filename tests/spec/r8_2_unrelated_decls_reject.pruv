@@ -1,0 +1,17 @@
+// spec: R-8-2 reject
+// SD-LANG-21 (SD25-G3): the unused declarations change nothing in f's query: a postcondition that does not hold
+// is still a counterexample (x may exceed 1000 when it is above d.a[i]).
+struct Units { bytes: ref [u8], pos: i64, stop: i64, json: bool, low: Option<u16> }
+enum Mode { Plain, Low(n: Option<i64>) }
+struct Doc { a: [i64], low: Option<i64> }
+
+fn f(d: Doc, i: i64) -> i64
+  requires 0 <= i && i < len(d.a)
+  requires forall k in 0..len(d.a): d.a[k] >= 0 && d.a[k] <= 1000
+  ensures result >= 0 && result <= 1000
+{
+  match d.low {
+    Some(x) => { if x >= 0 { return x; } return d.a[i]; }
+    None => { return d.a[i]; }
+  }
+}
