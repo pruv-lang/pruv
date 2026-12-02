@@ -114,7 +114,7 @@ pub fn feed(line: [u8], e: crate::line::Entry, inout collector: crate::collector
       crate::line::Kind::Str => { return 0; }
       crate::line::Kind::Arr => { return 0; }
     }
-    let tr: crate::text::Span = crate::text::trim_span_bytes(e.content);
+    let tr: crate::text::Span = crate::text::trim_span_bytes(subview(e.content, 0, len(e.content)));
     let q: crate::text::Span = query_range(e.content, tr.lo, tr.hi);
     let mut a: i64 = 0;
     let mut b: i64 = len(e.content);
@@ -135,7 +135,7 @@ pub fn feed(line: [u8], e: crate::line::Entry, inout collector: crate::collector
     if crate::text::is_blank_bytes(subview(e.content, a, b)) { return 0; }
     crate::collector::begin(inout collector, subview(e.content, a, b), at(line, e));
   } else if e.ty == u8(2) {
-    crate::collector::answer(inout collector, e.content, at(line, e));
+    crate::collector::answer(inout collector, subview(e.content, 0, len(e.content)), at(line, e));
     match e.tool_calls {
       Some(n) => { crate::collector::tool(inout collector, n); }  // MUT:M11 => Some(n) => { crate::collector::tool(inout collector, 1); }
       None => {}

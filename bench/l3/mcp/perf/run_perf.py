@@ -133,9 +133,10 @@ def build(pruvc, want_new):
     parse = one(r"fn (pruv_m_f_\d+_\d+_parse)(?:<'a>)?\(", "parse")
     core_old = one(r"fn (pruv_m_f_\d+_\d+_core_old(?:__pruv_body)?)\(", "core_old")
     if new:
-        core_new = "%s(p, d, c, o)" % one(r"fn (pruv_m_f_\d+_\d+_core_new(?:__pruv_body)?)\(", "core_new")
+        core_new = "{ let r = %s(p, d, c, o); (r.p, r.count, r.objects) }" % one(
+            r"fn (pruv_m_f_\d+_\d+_core_new(?:__pruv_body)?)\(", "core_new")
     else:
-        core_new = "{ let _ = (p, d, c, o); Vec::new() }"
+        core_new = "{ let _ = (p, d, c, o); (Vec::new(), 0, 0) }"
     drv = open(os.path.join(HERE, "perf_driver.rs"), encoding="utf-8").read()
     for k, v in (("@DOC@", doc), ("@PARSE@", parse), ("@PARSED@", parse_t + "::Parsed"),
                  ("@HAS_NEW@", "true" if new else "false"), ("@CORE_OLD@", core_old), ("@CORE_NEW@", core_new)):

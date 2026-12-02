@@ -99,7 +99,7 @@ fn run_old(p: &[i64], d: &Doc, c: i64, o: i64) -> Vec<i64> {
     @CORE_OLD@(p, d, c, o)
 }
 #[inline(never)]
-fn run_new(p: Vec<i64>, d: &Doc, c: i64, o: i64) -> Vec<i64> {
+fn run_new(p: Vec<i64>, d: &Doc, c: i64, o: i64) -> (Vec<i64>, i64, i64) {
     @CORE_NEW@
 }
 #[inline(never)]
@@ -153,7 +153,7 @@ fn own(row: Row, start: &[i64]) -> Vec<i64> {
 fn step(row: Row, i: usize, pg: &Page, start: &[i64], cur: &mut Vec<i64>) {
     let next = match row {
         Row::Old => run_old(if i == 0 { start } else { cur }, &pg.d, pg.c, pg.o),
-        Row::New => run_new(std::mem::take(cur), &pg.d, pg.c, pg.o),
+        Row::New => run_new(std::mem::take(cur), &pg.d, pg.c, pg.o).0,
         Row::Hand => run_hand(&pg.d, std::mem::take(cur), pg.c, pg.o).0,
     };
     *cur = next;
@@ -180,7 +180,12 @@ fn check(chains: &[String]) -> i32 {
             let d = parse_doc(&bytes);
             let (hp, nc, no) = run_hand(&d, packets[2].clone(), c, o);
             let op = run_old(&packets[0], &d, c, o);
-            let np = if HAS_NEW { run_new(packets[1].clone(), &d, c, o) } else { hp.clone() };
+            let (np, nnc, nno) = if HAS_NEW { run_new(packets[1].clone(), &d, c, o) } else { (hp.clone(), nc, no) };
+            // the new row's own counters (not the hand's) must agree; the next page still starts from the hand's
+            if (nnc, nno) != (nc, no) {
+                eprintln!("MISMATCH {} stage {}: new counters ({}, {}) vs hand ({}, {})", chain, stage, nnc, nno, nc, no);
+                bad += 1;
+            }
             for (name, got) in [("old", &op), ("new", &np)] {
                 if name == "new" && !HAS_NEW {
                     continue;

@@ -377,3 +377,19 @@ no hand spawn to follow. `receive_tail` now starts with the shared `transport::b
   is not caught there.
 - Perf (`perf/run_perf.py perf`, 5 rounds, lock): perf_gate PASS, 24 cells, 0 fail; time NEW/HAND 0.93-1.00x,
   rss and allocs equal. The load rose from 5.5 to 8.3 during the run (another job).
+
+## SHAPE-DIFF-26
+
+Zero-diff leftovers of the SHAPE-DIFF-25 audit:
+- `field` / `fields4`: the id range test is a precondition (`requires 0 <= obj && obj < len(d.tape)/6`; callers hold it:
+  root/perf_root pass 0 or a found value id, `page` passes `cur` inside the array walk or `h.e >= 0` from `fields4`).
+  Only the object-kind test stays (hand `if t[6*obj] != 6`). The hand's range test is its indexing bound check.
+- `field` compares the key before it reads the value's next link (hand order); the skip-link hint stays (SD25-G2).
+- `page`: no `access::raw_span` (it re-checked the id range and kind 7 after the kind 5/6 test). The array reserve and
+  the tool's raw JSON read the tape span directly; hand `span(src,t,id)` range tests are the JsonDocument invariant
+  (its `None` arm is unreachable).
+- `page`: the proof-only `lp` local is gone (invariant `5010 <= len(p)`).
+- Perf check: `perf/perf_root.pruv` `core_new` returns `NewOut { p, count, objects }` (hand `core_hand` returns
+  `(out, count, objects)`); `perf_driver.rs` `check` compares Pruv's own counters with the hand's on every page
+  (before, the hand's counters fed both rows, so a counter-only regression passed).
+- Tests: test_impl 24/24 rs/rust and rs/llvm; `perf/run_perf.py check` 18 cases, 0 mismatches.
