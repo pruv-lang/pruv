@@ -7145,6 +7145,45 @@ impl<'a> FnGen<'a> {
             let c = self.op(format!("icmp ne i32 {}, 0", r))?;
             return Ok(V::new(Kind::I1, c));
         }
+        if n == "floor_char_boundary" {
+            // SD-LANG-20 (R-6b-5b): hand Rust `str::floor_char_boundary`: len(s) when i >= len(s), else step back from i
+            // over continuation bytes (0b10xx_xxxx) to a boundary; --no-verify checks 0 <= i first
+            let s = self.ev(arg(a, 0)?, false)?;
+            let (sa, sb) = self.string_bytes(s)?;
+            let i = self.ev(arg(a, 1)?, false)?;
+            if !self.verified {
+                let neg = self.op(format!("icmp slt i64 {}, 0", i.a))?;
+                self.guard(&neg, Fail::Oob(i.a.clone(), sb.clone()), true)?;
+            }
+            let ge = self.op(format!("icmp sge i64 {}, {}", i.a, sb))?;
+            let pre = self.cur.clone();
+            let lloop = self.label("fcb.loop");
+            let ltest = self.label("fcb.test");
+            let lstep = self.label("fcb.step");
+            let ljoin = self.label("fcb.join");
+            self.condbr(&ge, &ljoin, &lloop)?;
+            self.place(&lloop);
+            let k = self.tmp();
+            let km1 = self.tmp();
+            self.ins(format!("{} = phi i64 [ {}, %{} ], [ {}, %{} ]", k, i.a, pre, km1, lstep))?;
+            let z = self.op(format!("icmp eq i64 {}, 0", k))?;
+            self.condbr(&z, &ljoin, &ltest)?;
+            self.place(&ltest);
+            let p = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", sa, k))?;
+            let b = self.op(format!("load i8, ptr {}, align 1", p))?;
+            let mk = self.op(format!("and i8 {}, -64", b))?;
+            let cont = self.op(format!("icmp eq i8 {}, -128", mk))?;
+            self.condbr(&cont, &lstep, &ljoin)?;
+            self.place(&lstep);
+            self.ins(format!("{} = sub nsw i64 {}, 1", km1, k))?;
+            self.br(&lloop)?;
+            self.place(&ljoin);
+            let r = self.op(format!(
+                "phi i64 [ {}, %{} ], [ {}, %{} ], [ {}, %{} ]",
+                sb, pre, k, lloop, k, ltest
+            ))?;
+            return Ok(V::new(Kind::I64, r));
+        }
         if n == "div_euclid" || n == "rem_euclid" {
             // R-6p-5c (SD-LANG-1): sdiv / srem rounded to the Euclidean result; --no-verify checks the domain first
             let x = self.ev(arg(a, 0)?, false)?;

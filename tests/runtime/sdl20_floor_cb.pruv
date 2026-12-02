@@ -1,0 +1,8 @@
+// R-6b-5b (SD-LANG-20): floor_char_boundary matches hand Rust `str::floor_char_boundary` on str and String,
+// at, inside and past a 4-byte character, and past the end
+fn fl(s: str, k: i64) -> i64 requires 0 <= k ensures 0 <= result && result <= k { return floor_char_boundary(s, k); }
+fn fl_owned(take s: String, k: i64) -> i64 requires 0 <= k ensures 0 <= result && result <= k { return floor_char_boundary(s, k); }
+pub fn run(k: i64) -> i64 ! alloc requires 0 <= k && k <= 9 {
+  let s: String = string_from("a😀b");
+  return fl("a😀b", k) * 100 + fl_owned(move s, k);
+}

@@ -547,6 +547,20 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   boundary (a lead byte is one too), and `room - 2` does not follow (a 4-byte character). Tests:
   [lead-byte mask](tests/spec/r6b_5a_mask.pruv), [clip within 3](tests/spec/r6b_5a_clip.pruv), rejects
   [ASCII is not the boundary](tests/spec/r6b_5a_ascii_not_boundary.pruv), [clip within 2](tests/spec/r6b_5a_clip_2.pruv).
+- R-6b-5b **`floor_char_boundary(s, i)` is the library floor (SD-LANG-20, hand `str::floor_char_boundary`).** A code-only
+  builtin (like `find_byte`; in a contract it is `effect_in_contract`) on a `str` or `String` `s` and an `i64` `i`, with
+  the value of hand Rust `s.floor_char_boundary(i as usize) as i64`: `len(s)` when `i >= len(s)`, otherwise the
+  greatest character boundary `<= i`. Obligation `0 <= i` (`index_oob`; a negative index has no `usize`, and
+  `--no-verify` checks it and stops with `index out of bounds`). With `m = min(i, len(s))` the result `r` is assumed
+  to satisfy `0 <= r <= m`, `is_char_boundary(s, r)` and `forall j in r + 1..m + 1: !is_char_boundary(s, j)`; on a
+  `str` argument the call also assumes `W` (R-6b-5a) and `r + 3 >= m`, which `W` implies. So the U8c clip needs no
+  user loop or loop invariant, and a cut `substr(s, 0, r)` is legal. Rust emits the std call (no helper); LLVM steps
+  back from `i` over continuation bytes (`(b & 192) == 128`) inline. A `String` argument gets the same value but not
+  `W` (as R-6b-5a), so `r + 3 >= m` is not known for it. Tests: [clip, past the end, cut](tests/spec/r6b_5b_floor.pruv),
+  rejects [clip within 2](tests/spec/r6b_5b_floor_2.pruv), [negative index](tests/spec/r6b_5b_floor_3.pruv),
+  [in a contract](tests/spec/r6b_5b_floor_4.pruv), [floor is not i](tests/spec/r6b_5b_floor_5.pruv); runtime both
+  backends against hand Rust [str and String](tests/runtime/sdl20_floor_cb.pruv),
+  [negative index](tests/runtime/sdl20_floor_cb_neg.pruv).
 - R-6b-6 **Owned and borrowed bytes of a `str` (4.4o-SB, L-gaps 9).**
   - `str_into_bytes(move t) -> [u8]` hands the buffer of an owned `str` binding to the result without copying
     or requiring `! alloc`. A missing `move` or a later use of `t` is `type/foreign_move`. Moving a borrowed
@@ -3693,7 +3707,8 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   (SD-LANG-19 end audit): [rejected](tests/spec/r6o_8_unscoped_inner.pruv).
   SD-LANG-20: a fact the block's end drops also leaves the verifier's per-path deduplication, so a later read adds it
   again: the UTF-8 validity `W` of a `str` field first read in the revealed body (R-6b-3, R-6b-5a) holds again for a
-  read of the same field after the block ([field read after the block](tests/spec/r6o_8_obs_after_block.pruv));
+  read of the same field after the block ([field read after the block](tests/spec/r6o_8_obs_after_block.pruv); still rejected: [two non-boundaries are not a
+  boundary next](tests/spec/r6o_8_obs_after_block_2.pruv));
   a fact still present (pushed before the block) keeps its single occurrence.
 
 ## 6p. Scalar integer widths (P1, P3)

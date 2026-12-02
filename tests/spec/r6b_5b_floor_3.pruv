@@ -1,0 +1,6 @@
+// spec: R-6b-5b reject
+// SD-LANG-20: a negative index has no usize, so 0 <= i is an obligation
+fn clip(s: str, room: i64) -> i64 {
+  return floor_char_boundary(s, room);
+}
+pub fn main() -> () { return; }

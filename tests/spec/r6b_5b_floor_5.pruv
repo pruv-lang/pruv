@@ -1,0 +1,9 @@
+// spec: R-6b-5b reject
+// SD-LANG-20: below the end the floor is room only when room is a boundary
+fn clip(s: str, room: i64) -> i64
+  requires 0 <= room && room < len(s)
+  ensures result == room
+{
+  return floor_char_boundary(s, room);
+}
+pub fn main() -> () { return; }

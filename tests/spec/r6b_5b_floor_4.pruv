@@ -1,0 +1,9 @@
+// spec: R-6b-5b reject
+// SD-LANG-20: floor_char_boundary is code only (like find_byte), not a contract term
+fn clip(s: str, room: i64) -> i64
+  requires 0 <= room
+  ensures result == floor_char_boundary(s, room)
+{
+  return floor_char_boundary(s, room);
+}
+pub fn main() -> () { return; }

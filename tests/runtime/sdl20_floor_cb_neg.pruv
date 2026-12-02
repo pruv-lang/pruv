@@ -1,0 +1,4 @@
+// R-6b-5b (SD-LANG-20): --no-verify checks 0 <= i of floor_char_boundary (no usize for a negative index)
+fn fl(s: str, k: i64) -> i64 { return floor_char_boundary(s, k); }
+fn minus() -> i64 { return 0 - 1; }
+pub fn run() -> i64 { return fl("ab", minus()); }
