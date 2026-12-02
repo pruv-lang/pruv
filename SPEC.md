@@ -1745,7 +1745,8 @@ fn tree_count(t: Tree) -> i64
   call](tests/runtime/sdl18_opt_match_move.pruv), [a `ref` view keeps the clone](tests/runtime/sdl18_opt_view_move.pruv)); SD-LANG-19:
   the last whole-value use on each path through nested `if` branches of the arm also moves, and on a path that does
   not move the payload stays in `o`, which `o = ..` frees ([runtime, both branches, no clone
-  call](tests/runtime/sdl19_opt_match_move_nested.pruv)); a use in a loop body (it may run twice), a binder shadowed by a
+  call](tests/runtime/sdl19_opt_match_move_nested.pruv), [a move on each branch into a different
+  place](tests/runtime/sdl20_opt_match_move_both.pruv)); a use in a loop body (it may run twice), a binder shadowed by a
   `let`, a function with a `ref` or borrowing struct local, a function that meters cost (the move is off while
   cost is metered), and an assignment value that reads `o` keep the clone. Tests: [runtime](tests/runtime/sdl17_some_binder_bare.pruv), [drop, runtime](tests/runtime/sdl17_opt_drop.pruv),
   [name move, runtime](tests/runtime/sdl17_opt_name_copy.pruv), [same-statement read, runtime](tests/runtime/sdl17_opt_name_stmt.pruv), [arm reassign, runtime](tests/runtime/sdl17_opt_arm_reassign.pruv), [arm read, rejected](tests/must_reject/sdl17_opt_arm_read.pruv),
@@ -3702,7 +3703,7 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   [plain reveal on another path](tests/must_reject/sdl11_reveal_block_branch_leak.pruv) (the kept facts are per path);
   accepted tail jumps and kept facts: [runtime, both backends](tests/runtime/sdl11_reveal_block_tail.pruv),
   [let .. else](tests/runtime/sdl11_reveal_let_else.pruv); nested blocks (SD-LANG-19): [outer equation kept](tests/spec/r6o_8_nested_keep.pruv),
-  [inner equation dropped](tests/spec/r6o_8_nested_drop.pruv); an equation of a block-revealed function that the body
+  [inner equation dropped](tests/spec/r6o_8_nested_drop.pruv), [outer equation dropped at the outer end](tests/spec/r6o_8_nested_outer_drop.pruv); an equation of a block-revealed function that the body
   of a plainly revealed function pushes stays that block's, so a later block of the same function drops it again
   (SD-LANG-19 end audit): [rejected](tests/spec/r6o_8_unscoped_inner.pruv).
   SD-LANG-20: a fact the block's end drops also leaves the verifier's per-path deduplication, so a later read adds it
@@ -5381,6 +5382,13 @@ back end only (R-6z1-5).
   [LLVM compound](tests/spec/r6z1_compound_llvm.pruv), [LLVM text](tests/spec/r6z1_text_llvm.pruv),
   [LLVM unused field](tests/spec/r6z1_llvm_field.pruv), [LLVM nested parameter](tests/spec/r6z1_llvm_param.pruv).
   A type declaration's field or a signature is reported before any position in a contract or body.
+  LLVM f64 is llvm_pending (SD-LANG-20 design, docs/RUST_PARITY_SPEC.md 19.41): `double` scalars with `fadd`/`fsub`/
+  `fmul`/`fdiv` and no fast-math flags (so no contraction), `fcmp olt/ole/ogt/oge/oeq` and `une` for `!=`, `llvm.fabs`,
+  `llvm.minnum`/`maxnum` checked against Rust `min`/`max` NaN rules, `sitofp`/`fptosi` for the casts; a payload is the
+  8-byte bit pattern in the existing i64 slot; `str_parse_f64` a runtime routine that first matches Rust's `f64`
+  grammar (sign, digits with an optional dot and exponent, `inf`/`infinity`/`nan` in any case) and then rounds
+  correctly, and `string_push_f64` a shortest round-trip formatter equal to Rust `Display`, both checked
+  byte-for-byte against the Rust backend.
 - R-6z1-6 **Compound positions (P18a-2).** `f64` is a struct or enum field, an `Option`/`Result` payload, a tuple
   component, a `Vec` element (also `vec_get`, `.iter()`, `.iter().enumerate()`, `.iter().rev()`), the payload of a
   user generic type (the test declares its own `Box<T>`; there is no builtin `Box`) and a type argument of a generic

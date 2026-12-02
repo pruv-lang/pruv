@@ -1,0 +1,27 @@
+// R-6e-31k (SD-LANG-20, 19.39 optional test): the binder moves on both branches of an `if` in the Some arm, into a
+// different place on each, before `o = ..`; each place owns its payload once (alloc balance)
+struct P { s: String }
+
+pub fn both(c: bool) -> bool ! alloc {
+  let mut o: Option<P> = Some::<P>(P { s: string_from("first") });
+  let mut kept: P = P { s: string_from("initial") };
+  let mut other: P = P { s: string_from("other") };
+  match o {
+    Some(q) => { if c { kept = q; } else { other = q; } }
+    None => {}
+  }
+  o = Some::<P>(P { s: string_from("second") });
+  match o {
+    Some(q) => {
+      if c { return string_eq(kept.s, "first") && string_eq(other.s, "other") && string_eq(q.s, "second"); }
+      return string_eq(kept.s, "initial") && string_eq(other.s, "first") && string_eq(q.s, "second");
+    }
+    None => { return false; }
+  }
+}
+
+pub fn run() -> bool ! alloc {
+  let a: bool = both(true);
+  let b: bool = both(false);
+  return a && b;
+}

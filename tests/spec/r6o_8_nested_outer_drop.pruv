@@ -1,0 +1,17 @@
+// spec: R-6o-8 reject
+// SD-LANG-20 (19.39 optional test): the outer block's end drops f's equation too, after a nested block of g ended
+// inside it: a[i] > 0, which only f's body gives, is not known after the outer block.
+pub opaque pred fn f(a: [i64], i: i64) -> bool { return 0 <= i && i < len(a) && a[i] > 0; }
+pub opaque pred fn g(a: [i64], i: i64) -> bool { return 0 <= i && i < len(a) && a[i] < 100; }
+
+pub fn read(a: [i64], i: i64) -> bool
+  requires f(a, i) && 0 <= i && i < len(a)
+{
+  reveal f in {
+    reveal g in {
+      assert true;
+    }
+  }
+  assert a[i] > 0;
+  return true;
+}
