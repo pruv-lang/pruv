@@ -2811,6 +2811,12 @@ runtime|tests/runtime/sdl19_take_call_cost.pruv	1 case: obl=4 1	--infer=5a231b43
 runtime|tests/runtime/sdl19_take_fail_body.pruv	1 case: obl=3 1	--infer=477e46dd95de
 runtime|tests/runtime/sdl19_take_fail_cost.pruv	1 case: obl=5 1	--infer=4f691d1bd93f
 runtime|tests/runtime/sdl19_take_fail_substr.pruv	1 case: obl=3 1	--infer=3750e45ae956
+runtime|tests/runtime/sdl20_fail_moved_local.pruv	1 case: obl=5 1	--infer=18c3116a8d46
+runtime|tests/runtime/sdl20_fail_scope_local.pruv	1 case: obl=18 1	--infer=a902606346e0
+runtime|tests/runtime/sdl20_floor_cb.pruv	1 case: obl=9 1	--infer=f92d587b8753
+runtime|tests/runtime/sdl20_floor_cb_neg.pruv	1 case: obl=2 1	--infer=083c42617482
+runtime|tests/runtime/sdl20_floor_cb_tmp.pruv	1 case: obl=2 1	--infer=e3f80818a51d
+runtime|tests/runtime/sdl20_opt_match_move_both.pruv	1 case: obl=6 1	--infer=e10646815c65
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	--infer=e9e8575ca6ba
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	--infer=7b0bc505ec99
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=64 1	--infer=8fb1138aa0e7

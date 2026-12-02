@@ -1665,7 +1665,7 @@ impl Checker {
             if funcs.contains_key(&name) {
                 return Err(terr(f.line, f.col, "dup_fn", format!("function {} defined twice", name), ""));
             }
-            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid")
+            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid")
                 || intwidth::of(src_names.get(fi).map_or(name.as_str(), String::as_str)).is_some()
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
@@ -5687,7 +5687,7 @@ impl Checker {
                     format!("{} returns {}: a par branch must return ()", n, tn(&f.ret)),
                     "call a unit Pruv helper and pass results back through whole inout arrays"));
             }
-        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "str_from_utf8", "truncate", "eq_range", "find_byte", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes", "div_euclid", "rem_euclid"].contains(&n.as_str())
+        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "str_from_utf8", "truncate", "eq_range", "find_byte", "floor_char_boundary", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes", "div_euclid", "rem_euclid"].contains(&n.as_str())
             || is_bit_builtin(n)
             || is_word_builtin(n)
             || crate::intwidth::of(n).is_some()
@@ -9950,7 +9950,7 @@ impl Checker {
                 }
             }
         }
-        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid")
+        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid")
             || is_bit_builtin(&n)
             || is_word_builtin(&n);
         let is_old = n == "old" && self.uses_inout && !self.funcs.contains_key(&n); // G5 A0: contextual builtin
@@ -10195,6 +10195,20 @@ impl Checker {
                 self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
                 self.expect(&mut e.args[2], &i64t(), scope, c, None)?;
                 self.expect(&mut e.args[3], &i64t(), scope, c, None)?;
+                return Ok(i64t());
+            }
+            // SD-LANG-20 (R-6b-5b): `str::floor_char_boundary`, code only like find_byte
+            "floor_char_boundary" => {
+                if c {
+                    return Err(terr(line, col, "effect_in_contract", "floor_char_boundary is not allowed in contracts", ""));
+                }
+                arity(2)?;
+                let sty = self.expr(&mut e.args[0], scope, c)?;
+                if sty != strt() && sty != GType::new("string", vec![]) {
+                    return Err(terr(e.args[0].line(), e.args[0].col(), "type_mismatch",
+                        format!("expected str, found {}", tn(&sty)), ""));
+                }
+                self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
                 return Ok(i64t());
             }
             // LG26 (R-6b-3, G-LG25-1): this predicate is evaluated only by the verifier.

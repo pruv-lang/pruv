@@ -808,6 +808,8 @@ start:
 define internal i64 @checked__pruv_entry(ptr %p.v, ptr nocapture readonly %p.other) {
 entry:
   %req.budget = alloca i64
+  %fail.a0.ptr = alloca ptr
+  %fail.a1.ptr = alloca ptr
   br label %start
 start:
   store i64 1073741824, ptr %req.budget
@@ -817,13 +819,19 @@ start:
   %t4 = icmp eq i128 %t3, 0
   br i1 %t4, label %ok.1, label %fail.2
 fail.2:
+  store ptr @.str.10, ptr %fail.a0.ptr
+  store ptr @.str.11, ptr %fail.a1.ptr
+  br label %failpad.3
+failpad.3:
   call void @pruv_vdrop__Item(ptr %p.v)
+  %t5 = load ptr, ptr %fail.a0.ptr
+  %t6 = load ptr, ptr %fail.a1.ptr
   call void @pruv_handoff_cleanup()
-  call void @pruv_panic_requires(ptr @.str.10, ptr @.str.11)
+  call void @pruv_panic_requires(ptr %t5, ptr %t6)
   unreachable
 ok.1:
-  %t5 = call i64 @checked__pruv_body(ptr %p.v, ptr %p.other)
-  ret i64 %t5
+  %t7 = call i64 @checked__pruv_body(ptr %p.v, ptr %p.other)
+  ret i64 %t7
 }
 
 define i64 @pruv_abi_checked(ptr %a.v, ptr %a.other) {
@@ -910,6 +918,8 @@ start:
 fail.2:
   store { ptr, i64, i64 } zeroinitializer, ptr %sp1
   call void @pruv_vdrop__u8(ptr %sp1)
+  br label %failpad.3
+failpad.3:
   %t7 = load ptr, ptr %l0.bytes.a
   %t8 = load i64, ptr %l0.bytes.b
   %t9 = load i64, ptr %l0.bytes.c
@@ -919,8 +929,8 @@ fail.2:
   unreachable
 ok.1:
   %t10 = icmp ugt i64 %t5, %t4
-  br i1 %t10, label %strgrow.3, label %strready.4
-strgrow.3:
+  br i1 %t10, label %strgrow.4, label %strready.5
+strgrow.4:
   %t11 = mul i64 %t4, 2
   %t12 = icmp ule i64 %t11, 1099511627776
   %t13 = select i1 %t12, i64 %t11, i64 1099511627776
@@ -928,10 +938,10 @@ strgrow.3:
   %t15 = select i1 %t14, i64 %t13, i64 %t5
   %t16 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t4, i64 %t15, i64 1)
   call void @pruv_handoff_update(ptr %t2, ptr %t16, i64 %t15)
-  br label %strready.4
-strready.4:
-  %t17 = phi ptr [%t2, %ok.1], [%t16, %strgrow.3]
-  %t18 = phi i64 [%t4, %ok.1], [%t15, %strgrow.3]
+  br label %strready.5
+strready.5:
+  %t17 = phi ptr [%t2, %ok.1], [%t16, %strgrow.4]
+  %t18 = phi i64 [%t4, %ok.1], [%t15, %strgrow.4]
   %t19 = getelementptr inbounds i8, ptr %t17, i64 %t3
   call void @llvm.memcpy.p0.p0.i64(ptr %t19, ptr @.str.12, i64 2, i1 false)
   %t20 = insertvalue { ptr, i64, i64 } zeroinitializer, ptr %t17, 0

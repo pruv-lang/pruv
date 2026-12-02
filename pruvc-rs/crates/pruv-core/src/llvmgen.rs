@@ -1989,6 +1989,37 @@ pub fn sig_text(params: &[(String, String)], f: Option<&Function>) -> String {
         .join(", ")
 }
 
+/// SD-LANG-20 end audit: the register operands of a failure stop, with their LLVM types (stored at the site, loaded
+/// in the stop after a shared cleanup pad).
+fn fail_args(f: &Fail) -> Vec<(&'static str, String)> {
+    match f {
+        Fail::Oob(i, n) => vec![("i64", i.clone()), ("i64", n.clone())],
+        Fail::Utf8(n) => vec![("i64", n.clone())],
+        Fail::Slice(_, n, lo, hi) => vec![("i64", n.clone()), ("i64", lo.clone()), ("i64", hi.clone())],
+        Fail::Requires(a, b) | Fail::RequiresFreed(a, b) => vec![("ptr", a.clone()), ("ptr", b.clone())],
+        Fail::Elem(v, _) => vec![("i64", v.clone())],
+        _ => vec![],
+    }
+}
+
+fn fail_with(f: &Fail, a: &[String]) -> Fail {
+    match f {
+        Fail::Oob(..) => Fail::Oob(a[0].clone(), a[1].clone()),
+        Fail::Utf8(_) => Fail::Utf8(a[0].clone()),
+        Fail::Slice(r, ..) => Fail::Slice(r, a[0].clone(), a[1].clone(), a[2].clone()),
+        Fail::Requires(..) => Fail::Requires(a[0].clone(), a[1].clone()),
+        Fail::RequiresFreed(..) => Fail::RequiresFreed(a[0].clone(), a[1].clone()),
+        Fail::Elem(_, r) => Fail::Elem(a[0].clone(), r),
+        Fail::Cost => Fail::Cost,
+        Fail::Panic1(func, m) => Fail::Panic1(func, m.clone()),
+        Fail::VecGet => Fail::VecGet,
+        Fail::ForeignString(m) => Fail::ForeignString(m.clone()),
+        Fail::VecPush { elem, deque, drop_element, panic } => {
+            Fail::VecPush { elem: elem.clone(), deque: *deque, drop_element: *drop_element, panic }
+        }
+    }
+}
+
 /// The noreturn call made from a guard's failure block (counterpart of a Python lambda). String constants are registered at call time.
 pub enum Fail {
     Cost,
@@ -2106,6 +2137,9 @@ pub struct FnGen<'a> {
     payload_moves: HashSet<*const Expr>,
     /// P3: the let being lowered is a tail-filled alloc (tail_fill): the address of its alloc call and the bound k
     tail: Option<(usize, Expr)>,
+    /// SD-LANG-20 end audit: shared failure pads (cleanup and stop), keyed by their canonical text
+    fail_pads: HashMap<String, String>,
+    fail_allocas: HashSet<String>,
 }
 
 impl<'a> FnGen<'a> {
@@ -2161,6 +2195,8 @@ impl<'a> FnGen<'a> {
             whole_var: None,
             payload_moves: HashSet::new(),
             tail: None,
+            fail_pads: HashMap::new(),
+            fail_allocas: HashSet::new(),
         }
     }
 
@@ -2317,7 +2353,18 @@ impl<'a> FnGen<'a> {
         self.term(format!("br i1 {}, label %{}, label %{}", c, a, b))
     }
 
-    fn run_fail(&mut self, f: &Fail) -> R<()> {
+    /// The pending temporaries of a failing check (a moved owner waiting as a call argument). Their registers differ
+    /// per check, so they are released at the check site, before the shared pad.
+    fn fail_temps(&mut self) -> R<()> {
+        for region in self.temps.clone().iter().rev() {
+            for value in region.iter().rev() { self.free_val(value)?; }
+        }
+        Ok(())
+    }
+
+    /// The owner releases of a failing check that a pad can share (the `take` parameters and the open scopes, read
+    /// from their entry slots).
+    fn fail_cleanup(&mut self) -> R<()> {
         let params = &self.f.params;
         let takes: Vec<_> = params.iter().filter(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty)
             || self.record_option(&p.ty)
@@ -2332,15 +2379,19 @@ impl<'a> FnGen<'a> {
                 }
             }
         }
-        if matches!(f, Fail::Cost | Fail::VecGet | Fail::RequiresFreed(..) | Fail::ForeignString(_)) || !takes.is_empty() {
-            for region in self.temps.clone().iter().rev() {
-                for value in region.iter().rev() { self.free_val(value)?; }
-            }
+        // SD-LANG-20 (R-6e-31i): every failing check releases the open scopes, with or without `take` parameters
+        // (the pending temporaries are released at the site, fail_temps)
+        {
             // Body parameters live in these slots. A move empties its source slot.
             for i in (0..self.scopes.len()).rev() {
                 self.free_scope(&self.scopes[i].arrays.clone())?;
             }
         }
+        Ok(())
+    }
+
+    /// The stop of a failing check after its cleanup.
+    fn fail_tail(&mut self, f: &Fail) -> R<()> {
         if let Fail::VecPush { elem, deque, drop_element, .. } = f {
             let tag = native_vec_tag(*deque);
             self.ins(format!("call void @pruv_{tag}drop__{elem}(ptr %v)"))?;
@@ -2393,10 +2444,65 @@ impl<'a> FnGen<'a> {
             self.condbr(cond, &ok, &bad)?;
         }
         self.place(&bad);
-        self.run_fail(&fail)?;
-        self.term("unreachable".to_string())?;
+        self.fail_block(&fail)?;
         self.place(&ok);
         Ok(())
+    }
+
+    /// SD-LANG-20 end audit: the failure block of a guard. Checks with the same cleanup and the same stop share one
+    /// pad (the releases are emitted once per distinct live-owner state and stop, not once per check): the site
+    /// stores its message operands to entry allocas and branches to the pad, which releases, reloads and stops.
+    fn fail_block(&mut self, fail: &Fail) -> R<()> {
+        let args = fail_args(fail);
+        // canonical text of the pad: fresh names from a fixed base, then discarded
+        let (nt, nl, nslot, nq, cur) = (self.nt, self.nl, self.nslot, self.nq, self.cur.clone());
+        let (ll, la) = (self.lines.len(), self.allocas.len());
+        // every fresh-name counter the cleanup may use (spill slots `%spN`, quantifier names) starts from the same base
+        self.nt = 1 << 40;
+        self.nl = 1 << 40;
+        self.nslot = 1 << 40;
+        self.nq = 1 << 40;
+        self.fail_cleanup()?;
+        let shared = self.lines.len() > ll;
+        self.fail_pad_body(fail, &args)?;
+        let key = self.lines[ll..].join("\n");
+        self.lines.truncate(ll);
+        self.allocas.truncate(la);
+        (self.nt, self.nl, self.nslot, self.nq, self.cur, self.dead) = (nt, nl, nslot, nq, cur, false);
+        self.fail_temps()?;
+        if !shared {
+            // nothing to share: the stop stays inline
+            self.fail_tail(fail)?;
+            return self.term("unreachable".to_string());
+        }
+        for (k, (ty, v)) in args.iter().enumerate() {
+            let a = format!("%fail.a{k}.{ty}");
+            if self.fail_allocas.insert(a.clone()) {
+                self.allocas.push(format!("{a} = alloca {ty}"));
+            }
+            self.ins(format!("store {ty} {v}, ptr {a}"))?;
+        }
+        if let Some(pad) = self.fail_pads.get(&key) {
+            let pad = pad.clone();
+            return self.br(&pad);
+        }
+        let pad = self.label("failpad");
+        self.br(&pad)?;
+        self.place(&pad);
+        self.fail_cleanup()?;
+        self.fail_pad_body(fail, &args)?;
+        self.fail_pads.insert(key, pad);
+        Ok(())
+    }
+
+    /// The reloads and the stop of a shared failure pad.
+    fn fail_pad_body(&mut self, fail: &Fail, args: &[(&'static str, String)]) -> R<()> {
+        let mut loaded = Vec::new();
+        for (k, (ty, _)) in args.iter().enumerate() {
+            loaded.push(self.op(format!("load {ty}, ptr %fail.a{k}.{ty}"))?);
+        }
+        self.fail_tail(&fail_with(fail, &loaded))?;
+        self.term("unreachable".to_string())
     }
 
     pub fn render(&mut self, header: &str) -> String {
@@ -7142,6 +7248,45 @@ impl<'a> FnGen<'a> {
             let r = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", sa, sb, i.a))?;
             let c = self.op(format!("icmp ne i32 {}, 0", r))?;
             return Ok(V::new(Kind::I1, c));
+        }
+        if n == "floor_char_boundary" {
+            // SD-LANG-20 (R-6b-5b): hand Rust `str::floor_char_boundary`: len(s) when i >= len(s), else step back from i
+            // over continuation bytes (0b10xx_xxxx) to a boundary; --no-verify checks 0 <= i first
+            let s = self.ev(arg(a, 0)?, false)?;
+            let (sa, sb) = self.string_bytes(s)?;
+            let i = self.ev(arg(a, 1)?, false)?;
+            if !self.verified {
+                let neg = self.op(format!("icmp slt i64 {}, 0", i.a))?;
+                self.guard(&neg, Fail::Oob(i.a.clone(), sb.clone()), true)?;
+            }
+            let ge = self.op(format!("icmp sge i64 {}, {}", i.a, sb))?;
+            let pre = self.cur.clone();
+            let lloop = self.label("fcb.loop");
+            let ltest = self.label("fcb.test");
+            let lstep = self.label("fcb.step");
+            let ljoin = self.label("fcb.join");
+            self.condbr(&ge, &ljoin, &lloop)?;
+            self.place(&lloop);
+            let k = self.tmp();
+            let km1 = self.tmp();
+            self.ins(format!("{} = phi i64 [ {}, %{} ], [ {}, %{} ]", k, i.a, pre, km1, lstep))?;
+            let z = self.op(format!("icmp eq i64 {}, 0", k))?;
+            self.condbr(&z, &ljoin, &ltest)?;
+            self.place(&ltest);
+            let p = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", sa, k))?;
+            let b = self.op(format!("load i8, ptr {}, align 1", p))?;
+            let mk = self.op(format!("and i8 {}, -64", b))?;
+            let cont = self.op(format!("icmp eq i8 {}, -128", mk))?;
+            self.condbr(&cont, &lstep, &ljoin)?;
+            self.place(&lstep);
+            self.ins(format!("{} = sub nsw i64 {}, 1", km1, k))?;
+            self.br(&lloop)?;
+            self.place(&ljoin);
+            let r = self.op(format!(
+                "phi i64 [ {}, %{} ], [ {}, %{} ], [ {}, %{} ]",
+                sb, pre, k, lloop, k, ltest
+            ))?;
+            return Ok(V::new(Kind::I64, r));
         }
         if n == "div_euclid" || n == "rem_euclid" {
             // R-6p-5c (SD-LANG-1): sdiv / srem rounded to the Euclidean result; --no-verify checks the domain first

@@ -1,0 +1,4 @@
+// R-6b-5b (SD-LANG-20): a temporary String argument (the Rust backend keeps it alive for the call, no E0716)
+pub fn run(k: i64) -> i64 ! alloc requires 0 <= k && k <= 9 {
+  return floor_char_boundary(string_from("é"), k);
+}

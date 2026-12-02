@@ -1,0 +1,16 @@
+// spec: R-6o-8 reject
+// R-6o-8 (SD-LANG-20): W comes back after the block, but two non-boundaries in a row do not make the next index a
+// boundary (a 4-byte character), so this is still rejected
+// (the utf8_valid term of the ensures makes the function utf8-aware, R-6b-3, so a str field read assumes W)
+struct T { name: str }
+opaque pred fn short(t: T, i: i64) -> bool { return i < len(t.name) && 0 <= i && t.name[i] < 128; }
+
+fn lead(t: T, i: i64, j: i64) -> bool
+  requires short(t, i)
+  ensures result && (len(t.name) < 0 || utf8_valid(str_bytes(t.name)))
+{
+  reveal short in { assert t.name[i] < 128; }
+  if 0 < j && j < len(t.name) - 3 && !is_char_boundary(t.name, j) && !is_char_boundary(t.name, j + 1) { return is_char_boundary(t.name, j + 2); }
+  return true;
+}
+pub fn main() -> () { return; }

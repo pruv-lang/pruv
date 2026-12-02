@@ -436,6 +436,8 @@ start:
 define internal i64 @checked__pruv_entry(ptr %p.a, ptr %p.b) {
 entry:
   %req.budget = alloca i64
+  %fail.a0.ptr = alloca ptr
+  %fail.a1.ptr = alloca ptr
   br label %start
 start:
   store i64 1073741824, ptr %req.budget
@@ -445,14 +447,20 @@ start:
   %t4 = icmp sgt i128 %t3, 0
   br i1 %t4, label %ok.1, label %fail.2
 fail.2:
+  store ptr @.str.4, ptr %fail.a0.ptr
+  store ptr @.str.5, ptr %fail.a1.ptr
+  br label %failpad.3
+failpad.3:
   call void @pruv_vdrop__i64(ptr %p.a)
   call void @pruv_vdrop__bool(ptr %p.b)
+  %t5 = load ptr, ptr %fail.a0.ptr
+  %t6 = load ptr, ptr %fail.a1.ptr
   call void @pruv_handoff_cleanup()
-  call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
+  call void @pruv_panic_requires(ptr %t5, ptr %t6)
   unreachable
 ok.1:
-  %t5 = call i64 @checked__pruv_body(ptr %p.a, ptr %p.b)
-  ret i64 %t5
+  %t7 = call i64 @checked__pruv_body(ptr %p.a, ptr %p.b)
+  ret i64 %t7
 }
 
 define i64 @pruv_abi_checked(ptr %a.a, ptr %a.b) {

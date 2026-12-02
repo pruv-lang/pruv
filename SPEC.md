@@ -509,7 +509,7 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   synthesized from struct invariants) call `utf8_valid`, `utf8_valid_span` or `str_from_utf8`, pass a `subview` of a
   `[u8]` to a `str` parameter, or call a user function whose `requires` or `ensures` mention `utf8_valid` or `utf8_valid_span`. Other
   functions get no such assumption, so their proofs are unchanged, except that `is_char_boundary(s, i)` on a `str`
-  value assumes `W` of that value in every function (R-6b-5a).
+  value assumes `W` of that value in every function (R-6b-5a), and so does `floor_char_boundary(s, i)` (R-6b-5b).
 - `str_from_utf8(b: [u8]) -> str` (R-6b-1, needs `alloc`, code only) copies the bytes into a fresh string. The verifier
   proves `utf8_valid(b)` (`utf8_invalid`), then knows `len(result) == len(b)` and `result[k] == b[k]` for
   `0 <= k < len(b)`. `utf8_valid`, `utf8_valid_span` and `str_from_utf8` are reserved.
@@ -547,6 +547,22 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   boundary (a lead byte is one too), and `room - 2` does not follow (a 4-byte character). Tests:
   [lead-byte mask](tests/spec/r6b_5a_mask.pruv), [clip within 3](tests/spec/r6b_5a_clip.pruv), rejects
   [ASCII is not the boundary](tests/spec/r6b_5a_ascii_not_boundary.pruv), [clip within 2](tests/spec/r6b_5a_clip_2.pruv).
+- R-6b-5b **`floor_char_boundary(s, i)` is the library floor (SD-LANG-20, hand `str::floor_char_boundary`).** A code-only
+  builtin (like `find_byte`; in a contract it is `effect_in_contract`) on a `str` or `String` `s` and an `i64` `i`, with
+  the value of hand Rust `s.floor_char_boundary(i as usize) as i64`: `len(s)` when `i >= len(s)`, otherwise the
+  greatest character boundary `<= i`. Obligation `0 <= i` (`index_oob`; a negative index has no `usize`, and
+  `--no-verify` checks it and stops with `index out of bounds`). With `m = min(i, len(s))` the result `r` is assumed
+  to satisfy `0 <= r <= m`, `is_char_boundary(s, r)` and `forall j in r + 1..m + 1: !is_char_boundary(s, j)`; on a
+  `str` argument the call also assumes `W` (R-6b-5a) and `r + 3 >= m`, which `W` implies. So the U8c clip needs no
+  user loop or loop invariant, and a cut `substr(s, 0, r)` is legal. Rust emits the std call (no helper); LLVM steps
+  back from `i` over continuation bytes (`(b & 192) == 128`) inline. A `String` argument gets the same value but not
+  `W` (as R-6b-5a), so `r + 3 >= m` is not known for it. Tests: [clip, past the end, cut](tests/spec/r6b_5b_floor.pruv),
+  rejects [clip within 2](tests/spec/r6b_5b_floor_2.pruv), [negative index](tests/spec/r6b_5b_floor_3.pruv),
+  [in a contract](tests/spec/r6b_5b_floor_4.pruv), [floor is not i](tests/spec/r6b_5b_floor_5.pruv); runtime both
+  backends against hand Rust [str and String](tests/runtime/sdl20_floor_cb.pruv),
+  [negative index](tests/runtime/sdl20_floor_cb_neg.pruv), [temporary String argument](tests/runtime/sdl20_floor_cb_tmp.pruv);
+  rejected: [no `r + 3 >= m` on a String](tests/spec/r6b_5b_floor_6.pruv). A string literal argument counts as an
+  allocation (`alloc` effect), as for `is_char_boundary`.
 - R-6b-6 **Owned and borrowed bytes of a `str` (4.4o-SB, L-gaps 9).**
   - `str_into_bytes(move t) -> [u8]` hands the buffer of an owned `str` binding to the result without copying
     or requiring `! alloc`. A missing `move` or a later use of `t` is `type/foreign_move`. Moving a borrowed
@@ -1670,7 +1686,17 @@ fn tree_count(t: Tree) -> i64
   freed again; a call's moved arguments stay the caller's until the call, and a failing return cost check also frees
   the pending result) ([body check](tests/runtime/sdl19_take_fail_body.pruv),
   [return cost check](tests/runtime/sdl19_take_fail_cost.pruv), [call cost check](tests/runtime/sdl19_take_call_cost.pruv),
-  [substr](tests/runtime/sdl19_take_fail_substr.pruv), LLVM alloc balance at the stop); a payload that is not an extended record struct stays
+  [substr](tests/runtime/sdl19_take_fail_substr.pruv), LLVM alloc balance at the stop). SD-LANG-20: every failing
+  check (not only a cost, `vec_get`, freed-requires or foreign-string stop) releases the pending temporaries (a moved
+  owner waiting as a call argument) and the owned locals of every open scope before the stop, also in a function
+  without `take` parameters, as Rust unwinding drops them ([moved argument](tests/runtime/sdl20_fail_moved_local.pruv),
+  [loop-body and outer locals](tests/runtime/sdl20_fail_scope_local.pruv), LLVM alloc balance at the stop). The scope is
+  the failing function's own owners: a caller's locals, a struct literal under construction, a result being built in
+  `return` (its source local is already recorded as moved) and contract-evaluation regions are left to the process exit
+  (SD-LANG-21, docs/RUST_PARITY_SPEC.md 19.41). LLVM emits the releases once per distinct live-owner state and stop:
+  checks with the same ones share one failure pad (the message operands pass through entry allocas), so the code size
+  does not grow with checks x owners; a pending temporary (a moved owner waiting as a call argument) is released at
+  the check site before the branch to the pad, one release per temporary; a payload that is not an extended record struct stays
   `codegen/unsupported_type` ("a take Option<P> parameter needs the Rust backend").
   Tests: [accept](tests/spec/r6e_31i_take_opt.pruv), [runtime](tests/runtime/sdl13_take_opt_struct.pruv),
   [argument shapes: call result, `Some(p)`, forwarded take](tests/runtime/sdl14_take_opt_shapes.pruv) (both backends,
@@ -1727,7 +1753,8 @@ fn tree_count(t: Tree) -> i64
   call](tests/runtime/sdl18_opt_match_move.pruv), [a `ref` view keeps the clone](tests/runtime/sdl18_opt_view_move.pruv)); SD-LANG-19:
   the last whole-value use on each path through nested `if` branches of the arm also moves, and on a path that does
   not move the payload stays in `o`, which `o = ..` frees ([runtime, both branches, no clone
-  call](tests/runtime/sdl19_opt_match_move_nested.pruv)); a use in a loop body (it may run twice), a binder shadowed by a
+  call](tests/runtime/sdl19_opt_match_move_nested.pruv), [a move on each branch into a different
+  place](tests/runtime/sdl20_opt_match_move_both.pruv)); a use in a loop body (it may run twice), a binder shadowed by a
   `let`, a function with a `ref` or borrowing struct local, a function that meters cost (the move is off while
   cost is metered), and an assignment value that reads `o` keep the clone. Tests: [runtime](tests/runtime/sdl17_some_binder_bare.pruv), [drop, runtime](tests/runtime/sdl17_opt_drop.pruv),
   [name move, runtime](tests/runtime/sdl17_opt_name_copy.pruv), [same-statement read, runtime](tests/runtime/sdl17_opt_name_stmt.pruv), [arm reassign, runtime](tests/runtime/sdl17_opt_arm_reassign.pruv), [arm read, rejected](tests/must_reject/sdl17_opt_arm_read.pruv),
@@ -3684,9 +3711,15 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   [plain reveal on another path](tests/must_reject/sdl11_reveal_block_branch_leak.pruv) (the kept facts are per path);
   accepted tail jumps and kept facts: [runtime, both backends](tests/runtime/sdl11_reveal_block_tail.pruv),
   [let .. else](tests/runtime/sdl11_reveal_let_else.pruv); nested blocks (SD-LANG-19): [outer equation kept](tests/spec/r6o_8_nested_keep.pruv),
-  [inner equation dropped](tests/spec/r6o_8_nested_drop.pruv); an equation of a block-revealed function that the body
+  [inner equation dropped](tests/spec/r6o_8_nested_drop.pruv), [outer equation dropped at the outer end](tests/spec/r6o_8_nested_outer_drop.pruv); an equation of a block-revealed function that the body
   of a plainly revealed function pushes stays that block's, so a later block of the same function drops it again
   (SD-LANG-19 end audit): [rejected](tests/spec/r6o_8_unscoped_inner.pruv).
+  SD-LANG-20: a fact the block's end drops also leaves the verifier's per-path deduplication, so a later read adds it
+  again (the fact ids only: the size / well-formedness facts of a recursive value first observed in the block keep
+  their term id, so a later read does not repeat them, which can only reject more): the UTF-8 validity `W` of a `str` field first read in the revealed body (R-6b-3, R-6b-5a) holds again for a
+  read of the same field after the block ([field read after the block](tests/spec/r6o_8_obs_after_block.pruv); still rejected: [two non-boundaries are not a
+  boundary next](tests/spec/r6o_8_obs_after_block_2.pruv));
+  a fact still present (pushed before the block) keeps its single occurrence.
 
 ## 6p. Scalar integer widths (P1, P3)
 ```
@@ -5358,6 +5391,13 @@ back end only (R-6z1-5).
   [LLVM compound](tests/spec/r6z1_compound_llvm.pruv), [LLVM text](tests/spec/r6z1_text_llvm.pruv),
   [LLVM unused field](tests/spec/r6z1_llvm_field.pruv), [LLVM nested parameter](tests/spec/r6z1_llvm_param.pruv).
   A type declaration's field or a signature is reported before any position in a contract or body.
+  LLVM f64 is llvm_pending (SD-LANG-20 design, docs/RUST_PARITY_SPEC.md 19.41): `double` scalars with `fadd`/`fsub`/
+  `fmul`/`fdiv` and no fast-math flags (so no contraction), `fcmp olt/ole/ogt/oge/oeq` and `une` for `!=`, `llvm.fabs`,
+  `min`/`max`/`clamp` as `fcmp` + `select` chains with Rust's NaN rules (not bare `llvm.minnum`), `sitofp`/`fptosi` for the casts; a payload is the
+  8-byte bit pattern in the existing i64 slot; `str_parse_f64` a runtime routine that first matches Rust's `f64`
+  grammar (sign, digits with an optional dot and exponent, `inf`/`infinity`/`nan` in any case) and then rounds
+  correctly, and `string_push_f64` a shortest round-trip formatter equal to Rust `Display`, both checked
+  byte-for-byte against the Rust backend.
 - R-6z1-6 **Compound positions (P18a-2).** `f64` is a struct or enum field, an `Option`/`Result` payload, a tuple
   component, a `Vec` element (also `vec_get`, `.iter()`, `.iter().enumerate()`, `.iter().rev()`), the payload of a
   user generic type (the test declares its own `Box<T>`; there is no builtin `Box`) and a type argument of a generic

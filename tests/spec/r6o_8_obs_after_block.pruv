@@ -1,0 +1,15 @@
+// spec: R-6o-8 accept
+// R-6o-8 (SD-LANG-20): the W fact of a str field first read inside a revealed opaque body must come back after the block
+// (the utf8_valid term of the ensures makes the function utf8-aware, R-6b-3, so a str field read assumes W)
+struct T { name: str }
+opaque pred fn short(t: T, i: i64) -> bool { return i < len(t.name) && 0 <= i && t.name[i] < 128; }
+
+fn lead(t: T, i: i64, j: i64) -> bool
+  requires short(t, i)
+  ensures result && (len(t.name) < 0 || utf8_valid(str_bytes(t.name)))
+{
+  reveal short in { assert t.name[i] < 128; }
+  if 0 < j && j < len(t.name) - 3 && !is_char_boundary(t.name, j) && !is_char_boundary(t.name, j + 1) && !is_char_boundary(t.name, j + 2) { return is_char_boundary(t.name, j + 3); }
+  return true;
+}
+pub fn main() -> () { return; }

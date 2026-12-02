@@ -4174,6 +4174,35 @@ impl<'a> FnVerifier<'a> {
                 }
                 return Ok(Val::Bool(self.str_boundary(&sv, &i)));
             }
+            "floor_char_boundary" => {
+                // R-6b-5b (SD-LANG-20): hand Rust `str::floor_char_boundary`. Obligation 0 <= i (a negative index has no
+                // usize), then a fresh r with m = min(i, len(s)): 0 <= r <= m, is_char_boundary(s, r) and no boundary in
+                // r+1..m+1. On a `str` argument the call assumes W (R-6b-5a) and states r + 3 >= m, which W implies.
+                let sv = arg(0)?.try_arr()?.clone();
+                let i = arg(1)?.try_ast()?.clone();
+                if code {
+                    self.prove_core(&st, g, &i.ge_i(0), pos(e), "index_oob", &format!("floor_char_boundary 0 <= i for {}", sv.name), None);
+                }
+                let utf8 = crate::infer::expr_ty(&x.args[0]).map(String::as_str) == Some("str");
+                if utf8 {
+                    let valid = self.model.utf8_valid(&sv.n, &sv.a);
+                    self.assume_utf8_valid(st, g, valid);
+                }
+                let m = self.z.ite(&i.le(&sv.n), &i, &sv.n);
+                let r = self.fresh("floor_cb", &Ty::I64);
+                let r_ast = r.ast().clone();
+                self.k += 1;
+                let k = self.z.int_const(&format!("floor_cb!q{}", self.k));
+                let rng = self.z.and(&[r_ast.lt(&k), k.le(&m)]);
+                let fa = self.z.forall(std::slice::from_ref(&k), &rng.implies(&self.str_boundary(&sv, &k).not()), &[]);
+                let mut facts = vec![r_ast.ge_i(0), r_ast.le(&m), self.str_boundary(&sv, &r_ast), fa];
+                if utf8 {
+                    facts.push(r_ast.add(&self.z.int(3)).ge(&m));
+                }
+                let facts = self.z.and(&facts);
+                self.assume(st, g, facts);
+                return Ok(r);
+            }
             "eq_range" => {
                 // P16: five bounds obligations in order, then a fresh bool r with r == forall k in 0..n: a[i+k] == b[j+k] assumed on the call's path (the arrays as they are at the call)
                 let av = arg(0)?.try_arr()?.clone();
@@ -4912,17 +4941,39 @@ impl<'a> FnVerifier<'a> {
         }
         // one pc occurrence per recorded push, the latest first: an equal fact pushed outside the block (before it, or
         // proved inside it) keeps its own occurrence
+        // one backward pass marks the removed positions, one retain removes them: O(P + D) per block end
         let mut drop = drop;
+        let mut dropped: HashSet<u32> = HashSet::new();
+        let mut gone = vec![false; st.pc.len()];
         let mut i = st.pc.len();
         while i > 0 && !drop.is_empty() {
             i -= 1;
-            if let Some(c) = drop.get_mut(&st.pc[i].id()) {
+            let id = st.pc[i].id();
+            if let Some(c) = drop.get_mut(&id) {
                 *c -= 1;
                 if *c == 0 {
-                    drop.remove(&st.pc[i].id());
+                    drop.remove(&id);
                 }
-                st.pc.remove(i);
+                dropped.insert(id);
+                gone[i] = true;
             }
+        }
+        if !dropped.is_empty() {
+            let mut k = 0;
+            st.pc.retain(|_| {
+                k += 1;
+                !gone[k - 1]
+            });
+        }
+        // SD-LANG-20 (R-6o-8): a fact that left pc is no longer deduplicated (`obs`), so a later read adds it again
+        // (the W of a str field first read in the block's opaque body)
+        if !dropped.is_empty() {
+            for a in st.pc.iter() {
+                dropped.remove(&a.id());
+            }
+        }
+        if !dropped.is_empty() {
+            std::rc::Rc::make_mut(&mut st.obs).retain(|i| !dropped.contains(i));
         }
         st
     }

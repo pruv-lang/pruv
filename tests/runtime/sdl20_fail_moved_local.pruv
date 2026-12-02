@@ -1,0 +1,14 @@
+// SD-LANG-20 item 1: a failing non-cost check in a function without `take` parameters frees the moved local that
+// waits as a pending call argument and the still-owned local, as with `take` parameters (R-6e-31i).
+fn sink(take s: String, n: i64) -> i64 {
+  return len(s) + n;
+}
+
+fn zero() -> i64 { return 0; }
+
+pub fn run() -> i64 ! alloc {
+  let kept: String = string_from("kept");
+  let s: String = string_from("sent");
+  let d: i64 = zero();
+  return sink(move s, 1 / d) + len(kept);
+}
