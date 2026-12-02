@@ -1,0 +1,45 @@
+// SD-LANG-24 (SPEC R-6l-5e, R28/R29): on unix a loop process slot is read on the caller thread, from the pipe straight
+// into the caller's buffer; no reader thread queues 64 KiB chunks on the way. `flood size 0` writes `size` bytes to
+// stdout and to stderr and then waits for stdin end (stdin is kept open, so the child stays); the reads go on until a
+// wait hits its deadline. Returns the bytes read from both streams, or -k on a failed step.
+pub fn read_until_deadline(program: str, size: str, ms: i64) -> i64 ! async, net, proc, alloc
+{
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, "flood");
+  args = proc_args_push(move args, size);
+  args = proc_args_push(move args, "0");
+  let p: Process = proc_spawn(program, args, "");
+  let mut l: Loop = ev_new(2);
+  l = ev_add_process(move l, move p);
+  if !ev_ok(l) {
+    let r0: Result<i64> = ev_close(move l);
+    return -1;
+  }
+  let mut chunk: [u8] = alloc(65536, 0);
+  let mut n: i64 = 0;
+  let mut total: i64 = 0;
+  let mut going: bool = true;
+  let mut rounds: i64 = 100000;
+  while going && ev_ok(l) && rounds > 0 decreases rounds {
+    l = ev_wait(move l, ms);
+    if ev_event_kind(l) == 0 {
+      going = false;
+    } else {
+      l = ev_proc_read_into(move l, 0, 1, inout chunk, inout n);
+      total = total + n;
+      l = ev_proc_read_into(move l, 0, 2, inout chunk, inout n);
+      total = total + n;
+    }
+    rounds = rounds - 1;
+  }
+  if !ev_ok(l) || ev_kind(l, 0) != 3 || ev_eof(l, 0) {
+    let r1: Result<i64> = ev_close(move l);
+    return -2;
+  }
+  l = ev_remove(move l, 0);
+  let r: Result<i64> = ev_close(move l);
+  match r {
+    Ok(k) => { return total; }
+    Err(e) => { return -3; }
+  }
+}

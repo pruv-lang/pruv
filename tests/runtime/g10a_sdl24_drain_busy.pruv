@@ -1,0 +1,29 @@
+// SD-LANG-24 (SPEC R-6l-5, R-6l-5e): the end-of-slot drain of a direct pipe stops at its 50 ms bound even when every
+// read returns bytes. Hook `drain_busy` turns each "nothing ready" read of the drain into a 1-byte read, as a descendant
+// that never stops writing would; `orphan MS` leaves a grandchild holding stdout and stderr open for MS ms.
+// left: after a short ev_proc_wait_for the slot is still there (the outputs never end) and ev_close ends it.
+// 1 = closed, -k on a failed step.
+pub fn left(program: str, ms: str) -> i64 ! async, net, proc, alloc
+{
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, "orphan");
+  args = proc_args_push(move args, ms);
+  let p: Process = proc_spawn(program, args, "");
+  let mut l: Loop = ev_new(2);
+  l = ev_add_process(move l, move p);
+  if !ev_ok(l) {
+    let r0: Result<i64> = ev_close(move l);
+    return -1;
+  }
+  l = ev_proc_close_stdin(move l, 0);
+  l = ev_proc_wait_for(move l, 0, 100);
+  if !ev_ok(l) || ev_kind(l, 0) != 3 {
+    let r1: Result<i64> = ev_close(move l);
+    return -2;
+  }
+  let r: Result<i64> = ev_close(move l);
+  match r {
+    Ok(k) => { return 1; }
+    Err(e) => { return -3; }
+  }
+}

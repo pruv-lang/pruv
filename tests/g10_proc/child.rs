@@ -213,6 +213,12 @@ fn main() {
                 .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
             std::process::exit(5);
         }
+        "partial" => {
+            // SD-LANG-24 (R-6l-5e): a line written in two pieces 300 ms apart, then a last line with no newline
+            put(1, b"par");
+            sleep_ms(300);
+            put(1, b"tial\nend");
+        }
         "nap" => {
             sleep_ms(num(2));
         }

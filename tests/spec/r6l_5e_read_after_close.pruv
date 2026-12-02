@@ -1,0 +1,15 @@
+// spec: R-6l-5e reject
+// SD-LANG-24: a direct read that returns no bytes says nothing about end of file (the pipe may just be empty now);
+// claiming EOF from n == 0 is not provable
+fn check(take l: Loop, a: i64, inout dst: [u8], inout n: i64) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l)
+  requires 0 <= a && a < ev_cap(l)
+  requires ev_kind(l, a) == 3
+  requires len(dst) == 4096
+{
+  let q: Loop = ev_proc_read_into(move l, a, 1, inout dst, inout n);
+  if n == 0 {
+    assert ev_eof(q, a);
+  }
+  return move q;
+}

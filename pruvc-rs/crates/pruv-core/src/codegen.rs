@@ -8847,6 +8847,29 @@ mod tests {
         assert_eq!(fmt_underscore(1 << 30), "1_073_741_824");
         assert_eq!(fmt_underscore(100), "100");
     }
+
+    // R-6l-5e (SD-LANG-24, per-target O_NONBLOCK): the runtime's O_NONBLOCK is per target; every target_os a value is claimed for is listed in
+    // the fallback (0 = not claimed), so exactly one constant exists on every target, and the values are the libc ones
+    #[test]
+    fn async_prelude_nonblock_targets() {
+        let lines: Vec<&str> = ASYNC_PRELUDE.lines().filter(|l| l.contains("pub const O_NONBLOCK: i32")).collect();
+        assert_eq!(lines.len(), 6);
+        let oses = |l: &str| -> std::collections::BTreeSet<String> {
+            l.split("target_os=\"").skip(1).map(|s| s.split('"').next().unwrap().to_string()).collect()
+        };
+        let fallback = lines.iter().find(|l| l.contains("O_NONBLOCK: i32 = 0;")).expect("fallback");
+        assert!(fallback.contains("#[cfg(not(any("));
+        let mut claimed = std::collections::BTreeSet::new();
+        for l in lines.iter().filter(|l| !l.contains("O_NONBLOCK: i32 = 0;")) { claimed.extend(oses(l)); }
+        assert_eq!(claimed, oses(fallback));
+        let has = |os: &str, v: &str| lines.iter().any(|l| l.contains(&format!("target_os=\"{}\"", os)) && l.ends_with(&format!("O_NONBLOCK: i32 = {};", v)));
+        assert!(has("linux", "0o4000") && has("linux", "0o200") && has("linux", "0x4000"));
+        assert!(has("macos", "4") && has("freebsd", "4") && has("openbsd", "4") && has("netbsd", "4"));
+        assert!(has("solaris", "0x80") && has("illumos", "0x80"));
+        // the MIPS / SPARC values apply only to those architectures; the generic Linux line excludes both
+        let generic = lines.iter().find(|l| l.ends_with("0o4000;")).unwrap();
+        assert!(generic.contains("not(any(target_arch=\"mips\"") && generic.contains("target_arch=\"sparc64\""));
+    }
 }
 
 pub const ASYNC_PRELUDE: &str = r###"#[derive(Clone, Default)]
@@ -8887,7 +8910,7 @@ fn pruv_ev_chunk(buf: &mut Vec<u8>, n: usize) -> Vec<u8> {
     let mut v = ::std::mem::replace(buf, vec![0u8; PRUV_EV_CHUNK]); v.truncate(n); v
 }
 #[derive(Default)]
-struct PruvEvQueue { bytes: [PruvEvBuf;2], ended: [bool;2], err: i64, closing: bool, accepting: bool, reported: bool, pending: ::std::collections::VecDeque<::std::net::TcpStream> }
+struct PruvEvQueue { bytes: [PruvEvBuf;2], ended: [bool;2], err: i64, closing: bool, accepting: bool, reported: bool, seen: [u8;2], pending: ::std::collections::VecDeque<::std::net::TcpStream> }
 struct PruvEvShared { state: ::std::sync::Mutex<Vec<PruvEvQueue>>, cv: ::std::sync::Condvar }
 enum PruvEvResource { Free, Socket(::std::net::TcpStream, Option<::std::thread::JoinHandle<()>>), Listener(::std::net::SocketAddr, Option<::std::thread::JoinHandle<()>>, ::std::net::TcpListener), Process(pruv_Process), Timer(::std::time::Instant) }
 #[allow(non_camel_case_types)]
@@ -9013,23 +9036,44 @@ fn pruv_ev_process(mut l: pruv_Loop, mut p: pruv_Process) -> pruv_Loop {
     // a quiet child's stream 2 is the null device: it counts as observed at end of file from the start (R-6l-3),
     // in the queue too, so the exit event does not wait for the stderr reader thread to run
     if p.quiet {l.shared.state.lock().unwrap()[i].ended[1]=true;}
+    // R-6l-5e: a direct pipe is non-blocking while the slot reads it; one that cannot be switched starts its reader
+    #[cfg(unix)]
+    for q in [&mut p.outq,&mut p.errq] { if let Some(q)=q { if let Some(f)=q.pipe.as_ref() { if !pruv_ev_sys::set_nonblocking(::std::os::unix::io::AsRawFd::as_raw_fd(f),true) { pruv_proc_start(q); } } } }
     l.public[i]=PruvEvPublic{kind:3,open:p.stdin_open,ends:[false,p.quiet],..Default::default()};l.slots[i]=PruvEvResource::Process(p);l.last=i as i64;l
 }
 fn pruv_ev_wait(mut l: pruv_Loop, ms: i64) -> pruv_Loop {
     l.last=-1; if l.error!=0 || !(-1..=86400000).contains(&ms){pruv_ev_fail(&mut l,1);return l;}
     l.event_slot=-1;l.event_kind=0; let deadline=if ms<0 {None}else{Some(::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64))};
+    pruv_ev_direct_mixed(&mut l);
     loop {
         let sh=l.shared.clone(); let mut q=sh.state.lock().unwrap(); let now=::std::time::Instant::now(); let mut next=deadline; let mut event=None;
         for step in 1..=l.slots.len() {let i=(l.cursor+step)%l.slots.len();if l.public[i].failed{continue;}
-            let kind=match &l.slots[i] {
+            let mut kind=match &l.slots[i] {
                 PruvEvResource::Free=>0,
                 PruvEvResource::Timer(t)=>{next=Some(next.map_or(*t,|x|x.min(*t)));if *t<=now{4}else{0}},
                 PruvEvResource::Listener(..)=>if !q[i].pending.is_empty(){2}else if q[i].err!=0 && !q[i].reported {5}else{0},
                 _=>if q[i].bytes.iter().any(|b|!b.is_empty()){1}else if q[i].err!=0 && !q[i].reported {5}else if q[i].ended[0] && (l.public[i].kind==1 || q[i].ended[1]) && !q[i].reported {3}else{0},
-            }; if kind!=0 {event=Some((i,kind));break;}
+            };
+            // R-6l-5e: a direct process slot with nothing queued looks at its pipes (no wait)
+            // (also with bytes queued: a stream the caller leaves unread keeps filling its queue up to the cap)
+            if kind<=1 { if let PruvEvResource::Process(p)=&mut l.slots[i] { if pruv_ev_probe(p,&mut q[i]) {kind=1;} else if q[i].bytes.iter().any(|b|!b.is_empty()){kind=1;}else if q[i].err!=0 && !q[i].reported {kind=5;}else if q[i].ended[0] && q[i].ended[1] && !q[i].reported {kind=3;} } }
+            if kind!=0 {event=Some((i,kind));break;}
         }
         if let Some((i,k))=event {l.cursor=i;l.event_slot=i as i64;l.event_kind=k;if k==3 {q[i].reported=true;} let err=q[i].err;drop(q);if k==5{pruv_ev_mark(&mut l,i,err);}if k==4{l.slots[i]=PruvEvResource::Free;l.public[i]=PruvEvPublic::default();}return l;}
         if deadline.map_or(false,|d|now>=d){return l;}
+        // R-6l-5e: with direct pipes (and so no thread-fed slot) the wait is a poll on them until the deadline or the
+        // next timer, not the condvar
+        #[cfg(unix)]
+        {
+            let mut fds: Vec<pruv_ev_sys::PollFd>=Vec::new();
+            for (i,s) in l.slots.iter().enumerate() { if l.public[i].failed {continue;} if let PruvEvResource::Process(p)=s { for (k,st) in [&p.outq,&p.errq].into_iter().enumerate() { if let Some(f)=pruv_ev_pipe_of(st) { if !q[i].ended[k] && q[i].err==0 { fds.push(pruv_ev_sys::PollFd { fd: ::std::os::unix::io::AsRawFd::as_raw_fd(f), events: pruv_ev_sys::POLLIN, revents: 0 }); } } } } }
+            if !fds.is_empty() {
+                drop(q);
+                let ms=next.map_or(-1,|d| ((d.saturating_duration_since(now).as_micros()+999)/1000).min(i32::MAX as u128) as i32);
+                unsafe { pruv_ev_sys::poll(fds.as_mut_ptr(),fds.len() as pruv_ev_sys::Nfds,ms) };
+                continue;
+            }
+        }
         q=if let Some(d)=next {sh.cv.wait_timeout(q,d.saturating_duration_since(now)).unwrap().0}else{sh.cv.wait(q).unwrap()};drop(q);
     }
 }
@@ -9057,6 +9101,8 @@ fn pruv_ev_read_queue(mut l: pruv_Loop, slot: i64, stream: i64, max: usize, proc
     let bytes = &mut q[i].bytes[k];
     let n = max.min(bytes.len());
     if n > 0 {
+        q[i].seen[k] = 0;
+        let bytes = &mut q[i].bytes[k];
         if let Some(dst) = dst {
             bytes.copy_out(&mut dst[..n]);
         } else {
@@ -9066,6 +9112,33 @@ fn pruv_ev_read_queue(mut l: pruv_Loop, slot: i64, stream: i64, max: usize, proc
         }
         sh.cv.notify_all();
     } else if bytes.is_empty() {
+        // R-6l-5e: a direct pipe with nothing queued is read now, on the caller thread, straight into the caller's
+        // buffer (ev_proc_read: into the loop buffer, at most one chunk); nothing ready gives 0 bytes, as an empty queue
+        if q[i].err == 0 && !q[i].ended[k] && max > 0 {
+            if let PruvEvResource::Process(p) = &mut l.slots[i] {
+                let st = if k == 0 { &mut p.outq } else { &mut p.errq };
+                if pruv_ev_pipe_of(st).is_some() {
+                    q[i].seen[k] = 0;
+                    let lim = max.min(PRUV_EV_READ_CAP);
+                    let r = match dst {
+                        Some(dst) => pruv_ev_pipe_read(st, &mut dst[..lim]),
+                        None => {
+                            let lim = lim.min(PRUV_EV_CHUNK);
+                            l.buf.resize(lim, 0);
+                            let r = pruv_ev_pipe_read(st, &mut l.buf[..lim]);
+                            l.buf.truncate(match r { Ok(Some(m)) => m, _ => 0 });
+                            r
+                        }
+                    };
+                    match r {
+                        Ok(Some(0)) => q[i].ended[k] = true,
+                        Ok(Some(m)) => return (l, m),
+                        Ok(None) => return (l, 0),
+                        Err(()) => q[i].err = 7,
+                    }
+                }
+            }
+        }
         if q[i].err != 0 {
             let e = q[i].err;
             drop(q);
@@ -9090,8 +9163,11 @@ fn pruv_ev_write(mut l: pruv_Loop, slot: i64, data: &[u8], action: i64) -> pruv_
         if action==3 { j.stop=true; cv.notify_all(); } else if j.err { code=7; } else if !data.is_empty() { j.data=data.to_vec(); j.off=0; j.busy=true; cv.notify_all(); while j.busy && !j.err { j=cv.wait(j).unwrap_or_else(|e| e.into_inner()); } if j.err { code=7; } }
     } else if code==0 { match &mut l.slots[i] {
         PruvEvResource::Socket(s,_)=>{let r=if action==1{s.shutdown(::std::net::Shutdown::Write)}else{::std::io::Write::write_all(s,data)};if let Err(e)=r{code=if action==0 && pruv_net_timed_out(&e){5}else{4};}},
-        PruvEvResource::Process(p)=>{if action==3 {p.stdin=None;}else if p.stdin.as_mut().map_or(true,|s|::std::io::Write::write_all(s,data).is_err()){code=7;}},_=>{}
-    }} if code!=0{let eof=l.public[i].eof;pruv_ev_mark(&mut l,i,code);l.public[i].eof=eof;}else if action==1 || action==3 {l.public[i].open=false;}l
+        PruvEvResource::Process(p)=>{if action==3 {p.stdin=None;}else if pruv_ev_direct(p) {code=-1;}else if p.stdin.as_mut().map_or(true,|s|::std::io::Write::write_all(s,data).is_err()){code=7;}},_=>{}
+    }}
+    // R-6l-5e: a blocking stdin write on a direct slot also reads the slot's pipes while it waits for room
+    #[cfg(unix)]
+    if code==-1 { code=if pruv_ev_write_slot(&mut l,i,data,None)==0 {0} else {7}; } if code!=0{let eof=l.public[i].eof;pruv_ev_mark(&mut l,i,code);l.public[i].eof=eof;}else if action==1 || action==3 {l.public[i].open=false;}l
 }
 // R30/R31 (SD-LANG-23): on unix ev_proc_write_for writes the caller's borrowed bytes on the caller thread, as the hand
 // does: the pipe is non-blocking for the call (its flags are restored after) and `poll(POLLOUT)` waits for room until
@@ -9102,14 +9178,34 @@ mod pruv_ev_sys {
     #[repr(C)] pub struct PollFd { pub fd: i32, pub events: i16, pub revents: i16 }
     #[cfg(any(target_os="linux",target_os="android"))] pub type Nfds = ::std::os::raw::c_ulong;
     #[cfg(not(any(target_os="linux",target_os="android")))] pub type Nfds = ::std::os::raw::c_uint;
-    #[cfg(any(target_os="linux",target_os="android"))] pub const O_NONBLOCK: i32 = 0o4000;
-    #[cfg(not(any(target_os="linux",target_os="android")))] pub const O_NONBLOCK: i32 = 4;
-    pub const F_GETFL: i32 = 3; pub const F_SETFL: i32 = 4; pub const POLLOUT: i16 = 4;
+    // the O_NONBLOCK bit of each unix target the direct paths claim (R-6l-5d, R-6l-5e); 0 = not claimed: that target
+    // keeps the writer / reader threads. F_GETFL 3, F_SETFL 4 and the poll bits are the same on all of them
+    #[cfg(all(any(target_os="linux",target_os="android"),not(any(target_arch="mips",target_arch="mips64",target_arch="mips32r6",target_arch="mips64r6",target_arch="sparc",target_arch="sparc64"))))] pub const O_NONBLOCK: i32 = 0o4000;
+    #[cfg(all(any(target_os="linux",target_os="android"),any(target_arch="mips",target_arch="mips64",target_arch="mips32r6",target_arch="mips64r6")))] pub const O_NONBLOCK: i32 = 0o200;
+    #[cfg(all(any(target_os="linux",target_os="android"),any(target_arch="sparc",target_arch="sparc64")))] pub const O_NONBLOCK: i32 = 0x4000;
+    #[cfg(any(target_os="macos",target_os="ios",target_os="tvos",target_os="watchos",target_os="visionos",target_os="freebsd",target_os="netbsd",target_os="openbsd",target_os="dragonfly"))] pub const O_NONBLOCK: i32 = 4;
+    #[cfg(any(target_os="solaris",target_os="illumos"))] pub const O_NONBLOCK: i32 = 0x80;
+    #[cfg(not(any(target_os="linux",target_os="android",target_os="macos",target_os="ios",target_os="tvos",target_os="watchos",target_os="visionos",target_os="freebsd",target_os="netbsd",target_os="openbsd",target_os="dragonfly",target_os="solaris",target_os="illumos")))] pub const O_NONBLOCK: i32 = 0;
+    pub const F_GETFL: i32 = 3; pub const F_SETFL: i32 = 4; pub const POLLIN: i16 = 1; pub const POLLOUT: i16 = 4; pub const POLLERR: i16 = 8; pub const POLLHUP: i16 = 0x10; pub const POLLNVAL: i16 = 0x20;
+    // the blocking flag of a pipe read end the runtime owns alone: true = done (or already so)
+    pub fn set_nonblocking(fd: i32, on: bool) -> bool {
+        if O_NONBLOCK == 0 { return false; }
+        loop {
+            let fl = unsafe { fcntl(fd, F_GETFL) };
+            if fl < 0 { if ::std::io::Error::last_os_error().kind() == ::std::io::ErrorKind::Interrupted { continue; } return false; }
+            let want = if on { fl | O_NONBLOCK } else { fl & !O_NONBLOCK };
+            if want == fl { return true; }
+            if unsafe { fcntl(fd, F_SETFL, want) } >= 0 { return true; }
+            if ::std::io::Error::last_os_error().kind() != ::std::io::ErrorKind::Interrupted { return false; }
+        }
+    }
     extern "C" { pub fn fcntl(fd: i32, cmd: i32, ...) -> i32; pub fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32; }
 }
 // 0: all written, 1: write error, 2: deadline passed with bytes left
 #[cfg(unix)]
-fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadline: ::std::time::Instant) -> u8 {
+// R-6l-5e: while the write waits for room, the slot's direct output pipes are polled too and read into the slot queue
+// (up to the 1 MiB cap, as the reader thread would), so a child that answers as it reads is never stalled by the write
+fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadline: Option<::std::time::Instant>, rd: &mut dyn FnMut(&mut Vec<pruv_ev_sys::PollFd>, bool)) -> u8 {
     use pruv_ev_sys::*;
     let fd=::std::os::unix::io::AsRawFd::as_raw_fd(s);
     let fl=unsafe { fcntl(fd,F_GETFL) };
@@ -9120,16 +9216,17 @@ fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadlin
     // the deadline, so a write never succeeds past it
     let mut first=true;
     while r==0 && off<data.len() {
-        if !first && ::std::time::Instant::now()>=deadline { r=2; break; }
+        if !first && deadline.map_or(false,|d| ::std::time::Instant::now()>=d) { r=2; break; }
         first=false;
         match ::std::io::Write::write(s,&data[off..]) {
             Ok(0)=>r=1, Ok(n)=>off+=n,
             Err(e) if e.kind()==::std::io::ErrorKind::Interrupted=>{},
             Err(e) if e.kind()==::std::io::ErrorKind::WouldBlock=>{
-                let now=::std::time::Instant::now(); if now>=deadline { r=2; break; }
-                let ms=((deadline-now).as_micros()+999)/1000;
-                let mut p=PollFd { fd, events: POLLOUT, revents: 0 };
-                if unsafe { poll(&mut p,1,ms.min(i32::MAX as u128) as i32) }<0 && ::std::io::Error::last_os_error().kind()!=::std::io::ErrorKind::Interrupted { r=1; }
+                let now=::std::time::Instant::now(); if deadline.map_or(false,|d| now>=d) { r=2; break; }
+                let ms=deadline.map_or(-1,|d| (((d-now).as_micros()+999)/1000).min(i32::MAX as u128) as i32);
+                let mut fds=vec![PollFd { fd, events: POLLOUT, revents: 0 }]; rd(&mut fds,false);
+                let pr=unsafe { poll(fds.as_mut_ptr(),fds.len() as Nfds,ms) };
+                if pr<0 && ::std::io::Error::last_os_error().kind()!=::std::io::ErrorKind::Interrupted { r=1; } else if pr>0 && fds.len()>1 { rd(&mut fds,true); }
             },
             Err(_)=>r=1,
         }
@@ -9142,15 +9239,108 @@ fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadlin
 }
 #[cfg(unix)]
 fn pruv_ev_write_for(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_Loop {
+    if pruv_ev_sys::O_NONBLOCK == 0 { return pruv_ev_write_for_thread(l, slot, data, ms); }
     l.last=-1; if !pruv_ev_valid(&l,slot,3) || !l.public[slot as usize].open || !(0..=86400000).contains(&ms) {pruv_ev_fail(&mut l,1);return l;}
     let i=slot as usize; if data.is_empty() {return l;}
     let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64);
-    let r=match &mut l.slots[i] { PruvEvResource::Process(p)=>p.stdin.as_mut().map_or(1,|s| pruv_ev_write_direct(s,data,deadline)), _=>1 };
+    let r=pruv_ev_write_slot(&mut l,i,data,Some(deadline));
     if r!=0 { pruv_ev_half(&mut l,i); }
     l
 }
+#[cfg(unix)]
+fn pruv_ev_write_slot(l: &mut pruv_Loop, i: usize, data: &[u8], deadline: Option<::std::time::Instant>) -> u8 {
+    let sh=l.shared.clone();
+    match &mut l.slots[i] {
+        PruvEvResource::Process(p)=>{
+            let pruv_Process { stdin, outq, errq, .. } = p;
+            match stdin.as_mut() { Some(s)=>{ let mut rd=|fds: &mut Vec<pruv_ev_sys::PollFd>, after: bool| pruv_ev_pipe_rd([&mut *outq,&mut *errq],&sh,i,fds,after); pruv_ev_write_direct(s,data,deadline,&mut rd) }, None=>1 }
+        }
+        _=>1
+    }
+}
+// R28/R29 (SD-LANG-24, R-6l-5e): the direct receive path. On unix a process slot whose output pipes no reader thread
+// reads (`PruvProcStream.pipe`) is read on the caller thread: ev_wait polls the pipes (POLLIN) until the deadline or the
+// next timer, ev_proc_read_into reads the pipe straight into the caller's buffer, with no queue copy and no thread.
+// The queue only takes bytes read to tell data from end of file on a hang-up, bytes of a stream ev_wait already reported
+// ready twice that the caller did not read (and behind any queued bytes), and bytes read while ev_proc_wait_for or a stdin write
+// waits (each up to the 1 MiB cap, as the reader thread did). A loop that also has a thread-fed slot (socket,
+// listener, a process already read by its threads) starts the reader threads of its direct slots at the next ev_wait,
+// so one condvar wait serves all slots again.
+fn pruv_ev_pipe_of(st: &Option<PruvProcStream>) -> Option<&::std::fs::File> { st.as_ref().and_then(|q| q.pipe.as_ref()) }
+fn pruv_ev_direct(p: &pruv_Process) -> bool { pruv_ev_pipe_of(&p.outq).is_some() || pruv_ev_pipe_of(&p.errq).is_some() }
+// one non-blocking read of a direct pipe: Ok(Some(n)) bytes (0 = end of file), Ok(None) nothing now or no pipe,
+// Err = read error. The pipe is released at end of file or on an error.
+fn pruv_ev_pipe_read(st: &mut Option<PruvProcStream>, dst: &mut [u8]) -> Result<Option<usize>,()> {
+    let Some(q)=st.as_mut() else { return Ok(None) };
+    let Some(f)=q.pipe.as_ref() else { return Ok(None) };
+    loop {
+        match ::std::io::Read::read(&mut &*f, dst) {
+            Ok(0) if !dst.is_empty()=>{ q.pipe=None; return Ok(Some(0)); }
+            Ok(n)=>return Ok(Some(n)),
+            Err(e) if e.kind()==::std::io::ErrorKind::Interrupted=>{},
+            Err(e) if e.kind()==::std::io::ErrorKind::WouldBlock=>return Ok(None),
+            Err(_)=>{ q.pipe=None; return Err(()); }
+        }
+    }
+}
+// one read of a direct pipe into the slot queue (at most one chunk, under the cap); false = nothing read now
+fn pruv_ev_pipe_fill(st: &mut Option<PruvProcStream>, qi: &mut PruvEvQueue, k: usize) -> bool {
+    if qi.ended[k] || qi.err!=0 || qi.bytes[k].len()>PRUV_EV_READ_CAP || pruv_ev_pipe_of(st).is_none() { return false; }
+    // at the cap one more byte is read, so an end of file right at the cap is still seen (the reader thread reports it
+    // with a full queue too); a small read is queued at its size (pruv_ev_chunk), not in a 64 KiB allocation
+    let mut one=[0u8;1]; let mut b: Vec<u8>=Vec::new();
+    let full=qi.bytes[k].len()==PRUV_EV_READ_CAP;
+    if !full { b=vec![0u8; PRUV_EV_CHUNK.min(PRUV_EV_READ_CAP-qi.bytes[k].len())]; }
+    match pruv_ev_pipe_read(st,if full {&mut one[..]} else {&mut b[..]}) {
+        Ok(Some(0))=>{ qi.ended[k]=true; true }
+        Ok(Some(n))=>{ let c=if full { one.to_vec() } else if n*4<PRUV_EV_CHUNK { b[..n].to_vec() } else { b.truncate(n); b }; qi.bytes[k].push(c); true }
+        Ok(None)=>false,
+        Err(())=>{ qi.err=7; true }
+    }
+}
+#[cfg(unix)]
+fn pruv_ev_pipe_rd(st: [&mut Option<PruvProcStream>;2], sh: &PruvEvShared, i: usize, fds: &mut Vec<pruv_ev_sys::PollFd>, after: bool) {
+    let mut q=sh.state.lock().unwrap();
+    for (k,s) in st.into_iter().enumerate() {
+        let Some(fd)=pruv_ev_pipe_of(s).map(|f| ::std::os::unix::io::AsRawFd::as_raw_fd(f)) else { continue };
+        if !after { if !q[i].ended[k] && q[i].err==0 && q[i].bytes[k].len()<=PRUV_EV_READ_CAP { fds.push(pruv_ev_sys::PollFd { fd, events: pruv_ev_sys::POLLIN, revents: 0 }); } }
+        else if fds.iter().skip(1).any(|p| p.fd==fd && p.revents!=0) { if pruv_ev_pipe_fill(s,&mut q[i],k) { sh.cv.notify_all(); } }
+    }
+}
+// ev_wait's look at a direct process slot: a poll with no wait. A readable pipe (writer still open) is reported as data
+// without reading it the first time; a hang-up (or error) is read once into the queue to tell data from end of file
+#[cfg(unix)]
+fn pruv_ev_probe(p: &mut pruv_Process, qi: &mut PruvEvQueue) -> bool {
+    use pruv_ev_sys::*;
+    let mut fds=[PollFd { fd: -1, events: POLLIN, revents: 0 }, PollFd { fd: -1, events: POLLIN, revents: 0 }];
+    let mut ks=[0usize;2]; let mut n=0usize;
+    for k in 0..2 { if !qi.ended[k] && qi.err==0 && qi.bytes[k].len()<=PRUV_EV_READ_CAP { if let Some(f)=pruv_ev_pipe_of(if k==0 {&p.outq} else {&p.errq}) { fds[n].fd=::std::os::unix::io::AsRawFd::as_raw_fd(f); ks[n]=k; n+=1; } } }
+    if n==0 || unsafe { poll(fds.as_mut_ptr(),n as Nfds,0) }<=0 { return false; }
+    let mut ready=false;
+    for j in 0..n {
+        let r=fds[j].revents; let k=ks[j]; if r==0 { continue; }
+        // a stream already reported ready twice with no read since (a caller may poll once more before it reads), or
+        // with bytes queued ahead, is not being read directly: its bytes go to the queue (up to the cap, as the reader
+        // thread did), so its writer is not held at the pipe size
+        if r & (POLLHUP|POLLERR|POLLNVAL)!=0 || r & POLLIN==0 || qi.seen[k]>=2 || !qi.bytes[k].is_empty() { pruv_ev_pipe_fill(if k==0 {&mut p.outq} else {&mut p.errq},qi,k); }
+        else { qi.seen[k]+=1; ready=true; }
+    }
+    ready
+}
 #[cfg(not(unix))]
-fn pruv_ev_write_for(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_Loop {
+fn pruv_ev_probe(p: &mut pruv_Process, qi: &mut PruvEvQueue) -> bool { false }
+// R-6l-5e: a loop with a thread-fed slot starts the reader threads of its direct slots (attached to their slot queues)
+fn pruv_ev_direct_mixed(l: &mut pruv_Loop) {
+    let threaded=|q: &Option<PruvProcStream>| q.as_ref().map_or(false,|q| q.pipe.is_none() && q.join.as_ref().map_or(false,|h| !h.is_finished()));
+    let mut fed=false; let mut direct=false;
+    for s in &l.slots { match s { PruvEvResource::Socket(..) | PruvEvResource::Listener(..)=>fed=true, PruvEvResource::Process(p)=>{ if threaded(&p.outq) || threaded(&p.errq) { fed=true; } if pruv_ev_direct(p) { direct=true; } }, _=>{} } }
+    if fed && direct { for s in l.slots.iter_mut() { if let PruvEvResource::Process(p)=s { pruv_proc_start_all(p); } } }
+}
+#[cfg(not(unix))]
+fn pruv_ev_write_for(l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_Loop { pruv_ev_write_for_thread(l, slot, data, ms) }
+// the stdin writer thread path: targets without the direct write (non-unix, or a unix target with no claimed O_NONBLOCK)
+#[allow(dead_code)]
+fn pruv_ev_write_for_thread(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_Loop {
     l.last=-1; if !pruv_ev_valid(&l,slot,3) || !l.public[slot as usize].open || !(0..=86400000).contains(&ms) {pruv_ev_fail(&mut l,1);return l;}
     let i=slot as usize; if data.is_empty() {return l;}
     let mut ok=pruv_ev_writer_start(&mut l,i); let mut timed=false;
@@ -9178,10 +9368,16 @@ fn pruv_ev_wait_for(mut l: pruv_Loop, slot: i64, ms: i64) -> pruv_Loop {
     let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64); let mut step: u64=1;
     loop {
         let exited=match &mut l.slots[i] { PruvEvResource::Process(p)=>p.child.as_mut().map_or(true,|c| !matches!(c.try_wait(),Ok(None))), _=>true };
-        let sh=l.shared.clone(); let q=sh.state.lock().unwrap();
+        let sh=l.shared.clone(); let mut q=sh.state.lock().unwrap();
+        // R-6l-5e: direct pipes are read into the slot queue here (up to the cap), as their reader threads would
+        let mut fds: Vec<i32>=Vec::new();
+        if let PruvEvResource::Process(p)=&mut l.slots[i] { for k in 0..2 { let st=if k==0 {&mut p.outq} else {&mut p.errq}; while pruv_ev_pipe_fill(st,&mut q[i],k) {} if q[i].err==0 && !q[i].ended[k] && q[i].bytes[k].len()<=PRUV_EV_READ_CAP { if let Some(f)=pruv_ev_pipe_of(st) { #[cfg(unix)] fds.push(::std::os::unix::io::AsRawFd::as_raw_fd(f)); } } } }
         if exited && (q[i].err!=0 || (q[i].ended[0] && q[i].ended[1])) { drop(q); pruv_ev_end(&mut l,i,true); return l; }
         let now=::std::time::Instant::now(); if now>=deadline { return l; }
-        let q=sh.cv.wait_timeout(q,::std::time::Duration::from_millis(step).min(deadline-now)).unwrap().0; drop(q); step=(step*2).min(10);
+        let wait=::std::time::Duration::from_millis(step).min(deadline-now); step=(step*2).min(10);
+        #[cfg(unix)]
+        if !fds.is_empty() { drop(q); let mut p: Vec<pruv_ev_sys::PollFd>=fds.iter().map(|&fd| pruv_ev_sys::PollFd { fd, events: pruv_ev_sys::POLLIN, revents: 0 }).collect(); unsafe { pruv_ev_sys::poll(p.as_mut_ptr(),p.len() as pruv_ev_sys::Nfds,((wait.as_micros()+999)/1000) as i32) }; continue; }
+        let q=sh.cv.wait_timeout(q,wait).unwrap().0; drop(q);
     }
 }
 fn pruv_ev_accept(mut l: pruv_Loop, slot: i64) -> pruv_Loop {l.last=-1;if !pruv_ev_valid(&l,slot,2) || pruv_ev_free(&l).is_none(){pruv_ev_fail(&mut l,1);return l;}let i=slot as usize;if l.public[i].failed{return l;}let sh=l.shared.clone();let mut q=sh.state.lock().unwrap();let s=q[i].pending.pop_front();let err=q[i].err;sh.cv.notify_all();drop(q);if let Some(s)=s {return pruv_ev_socket(l,pruv_Socket{stream:Some(s),error:0,write_open:true,eof:false,buf:Vec::new()});}if err!=0{pruv_ev_mark(&mut l,i,err);}l}
@@ -9303,6 +9499,10 @@ struct PruvProcStream {
     failed: bool,
     join: ::std::option::Option<::std::thread::JoinHandle<()>>,
     discard: ::std::sync::Arc<::std::sync::atomic::AtomicBool>,
+    // R28/R29 (SD-LANG-24, R-6l-5e): on unix the pipe read end is kept here and no reader thread runs until one is
+    // needed; a loop slot reads it on the caller thread (direct), other uses start the reader (`pruv_proc_start`)
+    pipe: ::std::option::Option<::std::fs::File>,
+    stream: i64,
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 struct pruv_Process {
@@ -9398,6 +9598,7 @@ fn pruv_proc_reader<R: ::std::io::Read>(mut r: R, tx: PruvEvTx, stream: i64) {
     }
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+#[cfg(not(unix))]
 fn pruv_proc_collector<R: ::std::io::Read + Send + 'static>(r: R, stream: i64) -> ::std::option::Option<PruvProcStream> {
     let discard = ::std::sync::Arc::new(::std::sync::atomic::AtomicBool::new(false));
     let shared=pruv_ev_new(1).shared.clone();
@@ -9408,7 +9609,43 @@ fn pruv_proc_collector<R: ::std::io::Read + Send + 'static>(r: R, stream: i64) -
         Ok(h) => h,
         Err(_) => return None,
     };
-    Some(PruvProcStream { rx, rest: ::std::vec::Vec::new(), off: 0, done: false, failed: false, join: Some(join), discard })
+    Some(PruvProcStream { rx, rest: ::std::vec::Vec::new(), off: 0, done: false, failed: false, join: Some(join), discard, pipe: None, stream })
+}
+// R-6l-5e: on unix the stream keeps the pipe; the reader thread starts only when a use needs one
+#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+#[cfg(unix)]
+fn pruv_proc_collector<R: Into<::std::os::unix::io::OwnedFd>>(r: R, stream: i64) -> ::std::option::Option<PruvProcStream> {
+    let discard = ::std::sync::Arc::new(::std::sync::atomic::AtomicBool::new(false));
+    let shared=pruv_ev_new(1).shared.clone();
+    let route=::std::sync::Arc::new(::std::sync::Mutex::new((shared,0,0,false)));
+    let pipe=::std::fs::File::from(r.into());
+    let mut q=PruvProcStream { rx: PruvEvRx {route}, rest: ::std::vec::Vec::new(), off: 0, done: false, failed: false, join: None, discard, pipe: Some(pipe), stream };
+    // a target with no claimed O_NONBLOCK has no direct read: its reader starts at once, as before
+    if (pruv_ev_sys::O_NONBLOCK == 0 || pruv_proc_hooked(stream)) && !pruv_proc_start(&mut q) { return None; }
+    Some(q)
+}
+// the test hooks that fail a stream's reader: such a stream always runs its reader thread (the hook is in the reader)
+#[allow(dead_code)]
+fn pruv_proc_hooked(stream: i64) -> bool {
+    //@hook read1 if stream == 1 { return true; }
+    //@hook read2 if stream == 2 { return true; }
+    //@async_hook proc_io { return true; }
+    false
+}
+// start the reader thread of a stream that still holds its pipe (blocking again); its messages go to the stream's
+// route (a private queue, or the loop slot it is attached to). false = the thread did not start (the dropped sender
+// records the read error 7 on the route)
+#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+fn pruv_proc_start(q: &mut PruvProcStream) -> bool {
+    let Some(f) = q.pipe.take() else { return true };
+    #[cfg(unix)]
+    { let _ = pruv_ev_sys::set_nonblocking(::std::os::unix::io::AsRawFd::as_raw_fd(&f), false); }
+    let tx=PruvEvTx {route:q.rx.route.clone(),discard:q.discard.clone()};
+    let stream=q.stream;
+    match ::std::thread::Builder::new().spawn(move || { let _guard=PruvEvThread::new(); pruv_proc_reader(f, tx, stream) }) {
+        Ok(h) => { q.join = Some(h); true }
+        Err(_) => false,
+    }
 }
 // R33: how long finish waits, after reaping the direct child, for its outputs to end before it leaves them to a descendant
 #[allow(dead_code)]
@@ -9419,7 +9656,7 @@ fn pruv_proc_ended() -> PruvProcStream {
     let shared=pruv_ev_new(1).shared.clone();
     shared.state.lock().unwrap()[0].ended[0]=true;
     let route=::std::sync::Arc::new(::std::sync::Mutex::new((shared,0,0,false)));
-    PruvProcStream { rx: PruvEvRx {route}, rest: ::std::vec::Vec::new(), off: 0, done: true, failed: false, join: None, discard: ::std::sync::Arc::new(::std::sync::atomic::AtomicBool::new(false)) }
+    PruvProcStream { rx: PruvEvRx {route}, rest: ::std::vec::Vec::new(), off: 0, done: true, failed: false, join: None, discard: ::std::sync::Arc::new(::std::sync::atomic::AtomicBool::new(false)), pipe: None, stream: 2 }
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
@@ -9491,6 +9728,12 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
     }
     pruv_Process { child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet }
 }
+// a standalone (not loop) use reads both outputs with their reader threads, so neither pipe stalls the child
+#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+fn pruv_proc_start_all(p: &mut pruv_Process) {
+    if let Some(q) = p.outq.as_mut() { pruv_proc_start(q); }
+    if let Some(q) = p.errq.as_mut() { pruv_proc_start(q); }
+}
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_take(q: &mut PruvProcStream, max: usize) -> ::std::option::Option<::std::vec::Vec<u8>> {
     // at most max bytes of the queue; blocks until bytes, EOF or an error; None = the stream failed
@@ -9544,12 +9787,61 @@ fn pruv_proc_collect(q: &mut PruvProcStream, out: &mut ::std::vec::Vec<u8>) -> b
 fn pruv_proc_discard(q: &PruvProcStream) {
     q.discard.store(true, ::std::sync::atomic::Ordering::SeqCst);
 }
+// R-6l-5e: the rest of a pipe no reader thread ever read, after the direct child is reaped: read and dropped on the
+// caller thread until end of file or `until`; one still open then is held by a descendant and is left to a discard
+// thread that ends on its own (R-6l-5). false = a read error
+#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+#[cfg(unix)]
+fn pruv_proc_drain(f: ::std::fs::File, until: ::std::time::Instant) -> bool {
+    use pruv_ev_sys::*;
+    let fd = ::std::os::unix::io::AsRawFd::as_raw_fd(&f);
+    if set_nonblocking(fd, true) {
+        let mut buf = [0u8; 16384]; // discarded bytes: a stack buffer, no heap
+        loop {
+            let r = ::std::io::Read::read(&mut &f, &mut buf);
+            //@async_hook drain_busy let r = match r { Err(e) if e.kind() == ::std::io::ErrorKind::WouldBlock => Ok(1), r => r };
+            // a descendant that keeps writing, or reads cut short by signals, do not hold the caller past `until`
+            let late = ::std::time::Instant::now() >= until;
+            match r {
+                Ok(0) => return true,
+                Ok(_) => { if late { break; } }
+                Err(e) if e.kind() == ::std::io::ErrorKind::Interrupted => { if late { break; } }
+                Err(e) if e.kind() == ::std::io::ErrorKind::WouldBlock => {
+                    let now = ::std::time::Instant::now(); if now >= until { break; }
+                    let ms = ((until - now).as_micros() + 999) / 1000;
+                    let mut p = PollFd { fd, events: POLLIN, revents: 0 };
+                    unsafe { poll(&mut p, 1, ms.min(i32::MAX as u128) as i32) };
+                }
+                Err(_) => return false,
+            }
+        }
+        let _ = set_nonblocking(fd, false);
+    }
+    let _ = ::std::thread::Builder::new().spawn(move || {
+        let _guard = PruvEvThread::new();
+        let mut buf = [0u8; 16384]; // discarded bytes: a stack buffer, no heap
+        loop { match ::std::io::Read::read(&mut &f, &mut buf) { Ok(0) => break, Ok(_) => {}, Err(e) if e.kind() == ::std::io::ErrorKind::Interrupted => {}, Err(_) => break } }
+    });
+    true
+}
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_finish_stream(mut q: PruvProcStream, until: ::std::time::Instant) -> bool {
     // discard the rest of a stream up to EOF, then join its reader thread; false = the stream failed. The direct
     // child is reaped already: a stream still open at `until` is held by a descendant, so its reader thread is left
     // to end on its own (discarding) and the stream counts as ended (SD-LANG-18 R33, R-6l-5)
     let mut ok: bool = true;
+    // a direct stream (R-6l-5e) may have its end or error in the loop queue it is attached to
+    while q.pipe.is_some() && !q.done && !q.failed {
+        match q.rx.recv_until(::std::time::Instant::now()) {
+            Ok(Some(PruvProcMsg::Chunk(_))) => {}
+            Ok(Some(PruvProcMsg::Eof)) => { q.done = true; }
+            Ok(Some(PruvProcMsg::Err)) | Err(_) => { q.failed = true; }
+            Ok(None) => break,
+        }
+    }
+    if q.done { q.pipe = None; } else if q.failed { q.pipe = None; return false; }
+    #[cfg(unix)]
+    if let Some(f) = q.pipe.take() { return pruv_proc_drain(f, until); }
     loop {
         if q.done { break; }
         if q.failed { ok = false; break; }
@@ -9570,6 +9862,8 @@ fn pruv_proc_finish_stream(mut q: PruvProcStream, until: ::std::time::Instant) -
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_write(mut p: pruv_Process, data: &[u8]) -> pruv_Process {
     if p.error != 0 { return p; }
+    // the readers drain both outputs while the write blocks (a child that answers as it reads keeps going)
+    pruv_proc_start_all(&mut p);
     let ok: bool = match p.stdin.as_mut() {
         Some(w) => ::std::io::Write::write_all(w, data).is_ok(),
         None => false,
@@ -9592,6 +9886,7 @@ fn pruv_proc_read(mut p: pruv_Process, stream: i64, max: i64) -> pruv_Process {
     if stream != 1 && stream != 2 { pruv_g6_repr("stream"); }
     if max <= 0 || max > (1i64 << 40) { pruv_g6_repr("max"); }
     if p.error != 0 { return p; }
+    pruv_proc_start_all(&mut p);
     let lim: usize = ::std::cmp::min(max as u64, usize::MAX as u64) as usize;
     let got: ::std::option::Option<::std::vec::Vec<u8>> = {
         let q = if stream == 1 { p.outq.as_mut() } else { p.errq.as_mut() };
@@ -9609,6 +9904,7 @@ fn pruv_proc_read(mut p: pruv_Process, stream: i64, max: i64) -> pruv_Process {
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_read_all(mut p: pruv_Process) -> pruv_Process {
     if p.error != 0 { return p; }
+    pruv_proc_start_all(&mut p);
     let mut ok: bool = true;
     let mut a: ::std::vec::Vec<u8> = ::std::vec::Vec::new();
     let mut b: ::std::vec::Vec<u8> = ::std::vec::Vec::new();
@@ -9635,6 +9931,9 @@ fn pruv_proc_finish(mut p: pruv_Process, kill: bool) -> ::std::result::Result<i6
     // both collectors stop queueing before the wait, so output the child writes meanwhile is not held in memory
     if let Some(q) = p.outq.as_ref() { pruv_proc_discard(q); }
     if let Some(q) = p.errq.as_ref() { pruv_proc_discard(q); }
+    // R-6l-5e: a wait (no kill) on a child whose output no reader drains yet starts the readers first, so a child
+    // blocked on a full pipe still ends; a kill drains on this thread after the reap (`pruv_proc_drain`)
+    if !kill { pruv_proc_start_all(&mut p); }
     if let Some(mut c) = p.child.take() {
         let mut kbad: bool = false;
         if kill {
