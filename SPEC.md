@@ -6313,7 +6313,11 @@ safety net. The program may be correct; make the proof easier. What helps, in or
   `forall t in 0..len(tape) / 6: t < tape[6 * t + 3]` gives `v < tape[6 * v + 3]` with no proof-only `assert`.
   Queries that prove (or fail with a counterexample) are unchanged. Tests: [accept](tests/spec/r8_3_let_trigger.pruv),
   [reject](tests/spec/r8_3_let_trigger_reject.pruv), [reject: two lets](tests/spec/r8_3_two_lets_reject.pruv) (rejected with a counterexample on the first check,
-  before any retry; a reject test that reaches the retry is open in RUST_PARITY_SPEC 19.43).
+  before any retry), [reject: two lets, retried](tests/spec/r8_3_two_lets_retry_reject.pruv) (SD-LANG-22: the first check
+  of `j <= stop` gives up with no model, the retry names `v!let` and `w!let` and is not unsat, so `verify_unknown` stands;
+  `pruv-proof/tests/unrelated_decls.rs` checks that a retry query holds both named lets).
+  Note: the reject tests [r8_3_let_trigger_reject](tests/spec/r8_3_let_trigger_reject.pruv) and r8_3_two_lets_reject are
+  rejected by a counterexample on the first check; only the retried test exercises the retry.
 
 ## 9. Example
 ```
