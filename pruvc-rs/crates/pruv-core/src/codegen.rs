@@ -8938,7 +8938,7 @@ fn pruv_ev_reader(mut s: ::std::net::TcpStream, sh: ::std::sync::Arc<PruvEvShare
     }));
     if result.is_err() { sh.state.lock().unwrap()[i].err=3; sh.cv.notify_all(); }
 }
-// G10-ASYNC-DEADLINE: the stdin writer of a process slot; it writes 4096-byte pieces and checks stop between them
+// G10-ASYNC-DEADLINE: the stdin writer of a process slot; it writes 4096-byte pieces of the request and checks stop between them
 fn pruv_ev_writer(s: ::std::process::ChildStdin, job: PruvEvJobRef) {
     let (m,cv)=&*job;
     // declared before the stdin handle so the handle is released first and `done` is the very last step
@@ -8952,9 +8952,12 @@ fn pruv_ev_writer(s: ::std::process::ChildStdin, job: PruvEvJobRef) {
             while !j.busy && !j.stop { j=cv.wait(j).unwrap_or_else(|e| e.into_inner()); }
             //@hook slow_writer_end if j.stop { j.data=Vec::new(); drop(j); ::std::thread::sleep(::std::time::Duration::from_micros(300)); return; }
             if j.stop { j.data=Vec::new(); return; }
-            let a=j.off; let b=(a+4096).min(j.data.len()); let piece=j.data[a..b].to_vec(); drop(j);
-            let r=::std::io::Write::write_all(&mut s,&piece);
+            // R30 (SD-LANG-22): the piece is written from the request bytes themselves, which the writer holds while it
+            // writes (no per-piece copy); a stop meanwhile drops them when the piece ends
+            let a=j.off; let b=(a+4096).min(j.data.len()); let data=::std::mem::take(&mut j.data); drop(j);
+            let r=::std::io::Write::write_all(&mut s,&data[a..b]);
             let mut j=m.lock().unwrap_or_else(|e| e.into_inner());
+            if !j.stop { j.data=data; } else { drop(data); }
             match r { Ok(())=>{ j.off=b; if j.off>=j.data.len() { j.busy=false; j.data=Vec::new(); j.off=0; } cv.notify_all(); }, Err(_)=>{ j.err=true; j.busy=false; j.data=Vec::new(); cv.notify_all(); return; } }
         }
     }));
