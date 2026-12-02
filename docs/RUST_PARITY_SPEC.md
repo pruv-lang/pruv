@@ -1908,3 +1908,22 @@ the string literal argument as a static `&str`, R-6o-8, the `fail_args` default 
 | ghost let tests | runtime tests for ghost lets in loops, match arms and closure bodies (B5 advice) | n/a | unchanged | both emit nothing |
 
 The 19.47 carry-over prover rows listed under 19.51 stay open (not reached in SD-LANG-26).
+
+### 19.54 SD-LANG-27 (2026-12-03)
+
+| item | rule | change | tests | LLVM |
+|---|---|---|---|---|
+| `g10a_sdl25_direct_more` how 3 (19.53 row 2) | R-6l-5f | runtime fault, not load: `PruvEvTx::send` (a process reader thread attached to a slot queue) waited while `queue + batch > cap` and kept the whole batch, so the queue stopped one batch short of the 1 MiB cap (1044480 = cap - 4096) and a read with no wait after `ev_proc_wait` saw only the queue. The part that fits is queued now; the rest waits for room | `g10a_sdl25_direct_more` strict >= 1 MiB bar for all three hows (main 069229fd's half-cap bar removed) | both |
+| transport timing tests (19.53 row 3) | R-6l-5f | test-only `//@hook exit_timer` in `pruv_ev_wait_for` (kept only under PRUV_ASYNC_TEST_HOOK, no code otherwise): the earliest timer expires and the child's exit is awaited, so the exit and the timer fall into one wait; `tests/run_all.py` runtime json key `manifest` | `tests/runtime/g10a_sdl27_transport_order` (overall timer and MCP init window both -4), `tests/must_reject/sdl27_wait_for_effect`, `tests/spec/r6l_5f_*` | both |
+| ghost let tests (19.53 row 4) | R-6-5e | ghost lets in loop bodies, match arms and closure bodies: no code in either backend, the same rejects as at function level | `tests/runtime/r6_5_ghost_scopes` (both), `tests/runtime/r6_5_ghost_closure` (Rust only: closures are P13 llvm_pending, `codegen/unsupported_type`), `tests/must_reject/sdl27_ghost_*`, `tests/spec/r6_5e_*` | both emit nothing (closure: llvm_pending P13) |
+| fresh constant names in read-back text (19.47 carry) | R-8-2 | reproduced: a fresh constant `x` (printed `x!0`) and a declared `x!0` printed alike and the text still read back, so the retry checked a stronger query. Fresh constants are named `~prefix!N`; no declared name starts with `~` | cargo `pruv-proof/tests/fresh_names.rs` (fails on the old naming), `tests/spec/r8_2_fresh_names{,_reject}` | n/a (verifier) |
+| SD-LANG-27 final runs (09b1472b) | n/a | runs after the last code change | must_reject 1860/1860, g8_frontend 39/39 both, spec_trace 1/1, l3_abi 3/3, `cargo test --release` ok, diff_rust fuzz 20 and `m3_all.py --quick` exit 0 after the golden update (runtime prelude and trace digests, new rows, mutate corpus shift; no verdict change), runtime group rust 2225/2225, llvm 2097/2097, req `test_impl.py` 160 runs 0 unexplained, hostfact gates ok | both |
+
+### 19.55 SD-LANG-28 (open, from SD-LANG-27)
+
+| item | design | rejects today | proof story | LLVM |
+|---|---|---|---|---|
+| R-8-3 retry scope (19.47 carry) | the retry runs only after an Unknown verdict; a let whose term reaches the goal only through a loop havoc or a call summary is not named; measure naming lets in the first query once the pkgs matching-loop shapes carry explicit triggers | n/a | R-8-3 | n/a |
+| mcp hint removal (19.47 carry) | drop the proof-only `assert forall t in v..v+1` hints in bench/l3/mcp/packet.pruv only if the mcp build stays under its current time; needs a bundle that may change bench/l3/mcp | n/a | R-8-3 | n/a |
+
+The other 19.47 carry-over rows (P18a-2 LLVM f64, 19.31 rest, W for `String` arguments) and the codex read cells CPU row (SHAPE-DIFF-34) stay open.
