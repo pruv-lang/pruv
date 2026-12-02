@@ -1,7 +1,7 @@
 mod json;
 mod jstr;
 
-// A4: >=0 success; -1 missing; -2 wrong kind; -3 bad ID; -4 corrupt tape.
+// A4: >=0 success; -1 missing; -2 wrong kind; -3 bad ID; -4 corrupt array tape.
 // Negative array indices are missing. Key records are not value IDs.
 pub fn root(doc: crate::json::JsonDocument) -> i64 ensures result == 0 { return 0; }
 fn record(doc: crate::json::JsonDocument, id: i64) -> ref [i64] from(doc.tape)
@@ -80,29 +80,34 @@ pub fn array_at(doc: crate::json::JsonDocument, id: i64, index: i64) -> i64
   if j >= stop || doc.tape[6 * j + 4] != id || !valid(doc, j) { return -4; }
   return j;
 }
+pub pred fn member_at(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> bool {
+  return j < stop ==> (doc.tape[6 * j] == 7 && doc.tape[6 * j + 4] == id);
+}
 // Member lookup against key[0..klen]; no allocation.
 fn find(doc: crate::json::JsonDocument, id: i64, key: [i64], klen: i64) -> i64
+  requires crate::json::doc_members(doc)
   requires 0 <= klen && klen <= len(key)
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 {
+  reveal crate::json::doc_members;
   if !valid(doc, id) { return -3; } if doc.tape[6 * id] != 6 { return -2; }
   let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1; let mut found: i64 = -1;
   while j < stop
     invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= 6291456
+    invariant member_at(doc, id, j, stop)
     invariant found == -1 || (0 <= found && found < len(doc.tape) / 6 && doc.tape[6 * found + 4] == id)
     decreases stop - j
   {
-    if doc.tape[6 * j] != 7 || doc.tape[6 * j + 4] != id { return -4; }
-    let v: i64 = j + 1; if v >= stop || !valid(doc, v) { return -4; }
-    let next: i64 = doc.tape[6 * v + 3];
-    if next > stop || doc.tape[6 * v + 4] != id { return -4; }
+    let v: i64 = j + 1;
     let s: i64 = doc.tape[6 * j + 1]; let e: i64 = doc.tape[6 * j + 2];
-    if crate::jstr::units_equal(doc.source, s, e, key, klen) { found = v; } j = next;
+    if crate::jstr::units_equal(doc.source, s, e, key, klen) { found = v; }
+    j = doc.tape[6 * v + 3];
   }
   return found;
 }
 pub fn field_units(doc: crate::json::JsonDocument, id: i64, key: [i64]) -> i64
+  requires crate::json::doc_members(doc)
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 { return find(doc, id, key, len(key)); }
 // str indexing exposes UTF-8 bytes. Decode scalars without interpreting escapes.
@@ -129,9 +134,11 @@ fn key_equal(source: [u8], s: i64, e: i64, key: str, ascii: bool) -> bool
   return crate::jstr::text_equal(source, s, e, key);
 }
 fn find_text(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
+  requires crate::json::doc_members(doc)
   requires len(key) <= 16777216
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 {
+  reveal crate::json::doc_members;
   if !valid(doc, id) { return -3; } if doc.tape[6 * id] != 6 { return -2; }
   // SD29-Q5: the key's ASCII test comes after the id and kind checks (hand: inside the compare closure).
   let ascii: bool = is_ascii(key);
@@ -139,41 +146,41 @@ fn find_text(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
   let mut j: i64 = id + 1; let mut found: i64 = -1;
   while j < stop
     invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= 6291456
+    invariant member_at(doc, id, j, stop)
     invariant found == -1 || (0 <= found && found < len(doc.tape) / 6 && doc.tape[6 * found + 4] == id)
     decreases stop - j
   {
-    if doc.tape[6 * j] != 7 || doc.tape[6 * j + 4] != id { return -4; }
-    let v: i64 = j + 1; if v >= stop || !valid(doc, v) { return -4; }
-    let next: i64 = doc.tape[6 * v + 3];
-    if next > stop || doc.tape[6 * v + 4] != id { return -4; }
+    let v: i64 = j + 1;
     let s: i64 = doc.tape[6 * j + 1]; let e: i64 = doc.tape[6 * j + 2];
-    if key_equal(doc.source, s, e, key, ascii) { found = v; } j = next;
+    if key_equal(doc.source, s, e, key, ascii) { found = v; }
+    j = doc.tape[6 * v + 3];
   }
   return found;
 }
 // 4.4s (4.4n-KL option 3): a member cursor for reading a fixed key set in one walk over an object (hand: the
 // object's map is built in one pass, then each key costs one resolution). The caller loops
 // `j = id + 1; while j < stop { let n = member_next(..); <key_is tests, slot = j + 1>; j = n; }`, so each key of
-// its set is matched on the same pass and the last match wins, as in `field`. The checks are find_text's.
+// its set is matched on the same pass and the last match wins, as in `field`.
 // The end of object `id`'s members (its skip link), or -3 for a bad id, -2 for another kind.
 pub fn members_end(doc: crate::json::JsonDocument, id: i64) -> i64
+  requires crate::json::doc_members(doc)
   ensures result >= 0 ==> (0 <= id && id < result && result <= len(doc.tape) / 6 && len(doc.tape) <= 6291456)
+  ensures result >= 0 ==> (result == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, id + 1, result))
 {
+  reveal crate::json::doc_members;
   if !valid(doc, id) { return -3; } if doc.tape[6 * id] != 6 { return -2; }
   return doc.tape[6 * id + 3];
 }
-// Checks the member whose key record is `j` and returns the next key record, or -4 on a corrupt tape. On success
-// `j` is a key record of `id` and `j + 1` its value (a valid id whose parent is `id`).
+// Skip the value following key j to reach the next key or the end of the object.
 pub fn member_next(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> i64
+  requires crate::json::doc_members(doc)
   requires 0 <= id && id < j && j < stop && stop <= len(doc.tape) / 6
-  ensures result >= 0 ==> (j < result && result <= stop && j + 1 < len(doc.tape) / 6)
-  ensures result >= 0 ==> (doc.tape[6 * j] == 7 && doc.tape[6 * (j + 1) + 4] == id)
+  requires stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+  ensures j < result && result <= stop && member_at(doc, id, result, stop)
+  ensures j + 1 < len(doc.tape) / 6 && doc.tape[6 * j] == 7 && doc.tape[6 * (j + 1) + 4] == id && doc.tape[6 * (j + 1)] != 7
 {
-  if doc.tape[6 * j] != 7 || doc.tape[6 * j + 4] != id { return -4; }
-  let v: i64 = j + 1; if v >= stop || !valid(doc, v) { return -4; }
-  let next: i64 = doc.tape[6 * v + 3];
-  if next > stop || doc.tape[6 * v + 4] != id { return -4; }
-  return next;
+  reveal crate::json::doc_members;
+  return doc.tape[6 * (j + 1) + 3];
 }
 // The key of member record `j` equals the ASCII `key` (find_text's test: the length / first-byte filter, then
 // the compare, escapes included).
@@ -186,11 +193,11 @@ pub fn key_is(doc: crate::json::JsonDocument, j: i64, key: str) -> bool
 
 // 4.4s-FK: a fixed key set read in one walk over object `id` (hand `fields<const N: usize>(b, at, keys: [&str; N])`).
 // Slot `i` holds what `field(doc, id, keys[i])` returns for an ASCII key: the value id of the last member with that
-// key, or -1; every slot holds the same negative code when `id` is not an object (-3 bad id, -2 another kind) or
-// the walk finds a corrupt tape (-4). No allocation: the slots are one value.
+// key, or -1; every slot holds the same negative code when `id` is not an object (-3 bad id, -2 another kind). No allocation: the slots are one value.
 // 4.4zh-CG (gap): a generic fn cannot take a borrowing struct (R-6g-11), so the hand's `<const N>` is fixed at the
 // one caller's 13 keys (claude entry::root_keys); the body is the generic one with N = 13.
 pub fn fields(doc: crate::json::JsonDocument, id: i64, keys: [str; 13]) -> [i64; 13]
+  requires crate::json::doc_members(doc)
 {
   let stop: i64 = members_end(doc, id);
   if stop < 0 { return [stop; 13]; }
@@ -198,10 +205,10 @@ pub fn fields(doc: crate::json::JsonDocument, id: i64, keys: [str; 13]) -> [i64;
   let mut j: i64 = id + 1;
   while j < stop
     invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant member_at(doc, id, j, stop)
     decreases stop - j
   {
     let n: i64 = member_next(doc, id, j, stop);
-    if n < 0 { return [-4; 13]; }
     let mut i: i64 = 0;
     while i < len(keys)
       invariant 0 <= i && i <= len(keys)
@@ -224,6 +231,7 @@ fn is_ascii(key: str) -> bool
   return true;
 }
 pub fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
+  requires crate::json::doc_members(doc)
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 {
   if len(key) > 16777216 { return -1; }
