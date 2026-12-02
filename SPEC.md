@@ -3605,10 +3605,10 @@ whatever a descendant holds (R-6l-5).
   `tests/runtime/g10a_sdl25_direct_more` (all three ways reach the full 1 MiB again). It runs with the test-only async
   hook `queue_len` (SD-LANG-28, SD-LANG-29; no code without it): `ev_proc_wait`, `ev_proc_wait_for` (when it ends the
   slot) and `ev_proc_write_for` record the longest stream queue of the loop under the loop lock where they return
-  (`PRUV_HOOK_QUEUED`; an empty `ev_proc_write_for` returns before the queue is touched and records nothing), so the bar counts the bytes queued when the step returned, not bytes a reader queued while
+  (`PRUV_HOOK_QUEUED`; an empty `ev_proc_write_for`, or one that fails its argument check (bad or closed slot, `ms` outside 0..=86400000), returns before the queue is touched and records nothing), so the bar counts the bytes queued when the step returned, not bytes a reader queued while
   later reads made room (SD-LANG-28 recorded it at the first read). Process reader threads send fixed 3000-byte batches
   (they read until 3000 bytes or end of file), so with 1048576 = 349 * 3000 + 1576 the batch that reaches the cap is
-  split at any load on targets with the direct pipe read (unix: the reader thread starts with an empty slot 0 queue; elsewhere the reader runs before the slot is added, so the test checks the split on unix only): 1576 bytes are queued and the 1424-byte remainder is kept; the first split records the remainder's
+  split at any load on targets with the direct pipe read (the unix targets whose `O_NONBLOCK` is claimed, R-6l-5d: the reader thread starts with an empty slot 0 queue; elsewhere, including a unix target with no claimed `O_NONBLOCK`, the reader runs before the slot is added, so the test checks the split on the claimed targets only): 1576 bytes are queued and the 1424-byte remainder is kept; the first split records the remainder's
   length (`PRUV_HOOK_SPLIT`) and the test asserts 1424 after `ev_proc_wait`. The test then reads both streams to end of
   file (stderr is read and dropped) and checks that stdout gives exactly the child's 2 MiB with every byte equal to the
   child's byte at that offset, so the remainder arrives once and in order after the cap was read. With the old

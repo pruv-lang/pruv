@@ -19,8 +19,9 @@ fn main(){
  let got=sol::queued(&child,3,&[]);
  assert_eq!(got, 2<<20, "slot 0 bytes (how 3)");
  assert!(q()>=1<<20 && q()!=usize::MAX, "queue after ev_proc_wait: {}", q());
- // unix only: elsewhere the reader threads run before the slot is added (no direct pipe read), so no cap split is due
- if cfg!(unix) { assert_eq!(split(), 3000-1576, "split remainder after ev_proc_wait"); }
+ // only the unix targets that claim O_NONBLOCK (the direct pipe read, same list as pruv_ev_sys::O_NONBLOCK != 0): elsewhere
+ // the reader threads run before the slot is added, so the whole queue may move over and no cap split is due
+ if cfg!(any(target_os="linux",target_os="android",target_os="macos",target_os="ios",target_os="tvos",target_os="watchos",target_os="visionos",target_os="freebsd",target_os="netbsd",target_os="openbsd",target_os="dragonfly",target_os="solaris",target_os="illumos")) { assert_eq!(split(), 3000-1576, "split remainder after ev_proc_wait"); }
  // a stdin write that waits on slot 1 also reads slot 0's pipe into its queue
  let data=vec![7u8;4<<20];
  reset();
