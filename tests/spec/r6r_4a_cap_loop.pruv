@@ -1,0 +1,13 @@
+// spec: R-6r-4a accept
+// What R-6r-4a builds on today: a wait loop ended by a cap counter (cap_left decreases). The deadline term
+// max(d - ev_now_ms(l), 0) * K is the design part and is not accepted yet.
+fn wait_cap(cap: i64) -> i64
+  requires cap >= 0
+  ensures 0 <= result && result <= cap
+{
+  let mut left: i64 = cap;
+  loop invariant 0 <= left && left <= cap decreases left {
+    if left == 0 { return cap; }
+    left = left - 1;
+  }
+}

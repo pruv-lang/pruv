@@ -1608,7 +1608,10 @@ fn tree_count(t: Tree) -> i64
   mirrors `o.as_deref()` / `o.as_ref()`. Proof story: the payload is the R-6e-31 buffer value; `[f64]` / `Vec<f64>`
   elements are the existing f64 element values (P18a), so `t[i]` of the binder needs a proved index bound
   (`verify/index_oob`) and `some_val(o)[i]` in a contract needs `len(some_val(o)) > i` first (`verify/contract_domain`).
-  LLVM: `codegen/unsupported_type` (f64 and owned payloads are Rust-only, llvm_pending).
+  LLVM: `codegen/unsupported_type` (f64 and owned payloads are Rust-only, llvm_pending). SD-LANG-29: an owned
+  `Vec<String>` is itself Rust-only on LLVM (`codegen/unsupported_type` "this collection type needs the Rust backend"), so
+  the `Option<Vec<String>>` payload waits for that first: an LLVM `Vec<String>` header with a per-element String free in
+  its drop, then the option drop calls it (RUST_PARITY 19.59).
   Tests: [accept](tests/spec/r6e_31f_more_elems.pruv), [Vec<String> borrowed read](tests/spec/r6e_31f_vecstr_get.pruv), [runtime](tests/runtime/r6e_31f_more_elems.pruv), rejected: [index past the payload length](tests/spec/r6e_31f_f64_oob.pruv),
   [contract index without a length](tests/must_reject/sdl8_option_contract_domain.pruv),
   [index past the payload length, must_reject](tests/must_reject/sdl8_option_f64_oob.pruv),
@@ -4598,6 +4601,17 @@ fn pair(n: i64) -> i64
   [measure](tests/must_reject/sdl4_loop_decreases.pruv), [no measure](tests/must_reject/p5_loop.pruv),
   [invariant on entry](tests/must_reject/sdl5_loop_entry.pruv), [invariant kept](tests/must_reject/sdl5_loop_kept.pruv),
   [measure may be negative](tests/must_reject/sdl5_loop_neg.pruv).
+- R-6r-4a **Loop ended by a deadline (design, SD-LANG-29, gap SD34-PB; not implemented).** Hand Rust loops on a
+  transport step until a line arrives or the overall deadline passes; Pruv needs `decreases` (R-6r-4), and no measure ties
+  loop steps to a timer, so such loops keep a step cap (grok `rpc::pump`). Proposed sound form: a monotonic clock read
+  `ev_now_ms(l) -> i64` (ghost-visible, `Instant`-based) and a wait `ev_wait_until(l, d)` whose contract says that when it
+  returns with no event, `ev_now_ms(l) >= d` or `ev_now_ms(l) > old(ev_now_ms(l))` (the runtime blocks at least 1 ms or
+  until an event); an iteration that consumes an event lowers a second, bounded component (bytes left under the 1 MiB read
+  cap, R-6l-5f). With K = cap + 1 the loop then reads `loop invariant 0 <= cap_left && cap_left < K .. decreases
+  max(d - ev_now_ms(l), 0) * K + cap_left { .. }` under the existing R-6r-4 rule (a time step lowers the first factor by
+  at least 1, an event lowers `cap_left`), so no new verifier rule is needed, only the two runtime contracts and a bound
+  on `d` (d <= now + 86400000, as `ev_wait`'s range) that keeps the product in i64. Rejected until then:
+  `parse/loop_unsupported` (no `decreases`). Rows: RUST_PARITY 19.59.
 - R-6r-5 **Value `if` of `Result<(), E>` (SD-LANG-5, 2026-12-01).** `()` counts as a value payload, so a value `if`
   or `match` may choose a `Result<(), E>` (and `Option<E>`, `Result<P, E>`) when `E` and `P` are values (R-6w-2), as in
   hand Rust `let e = if wire { env_check_wire(n) } else { env_check(n) };`. Each arm is proved under its path
