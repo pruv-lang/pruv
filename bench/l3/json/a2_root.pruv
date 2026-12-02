@@ -4,7 +4,7 @@ mod parse;
 
 pub fn parse_tape(input: [u8]) -> [i64] ! alloc
 {
-  let parsed: crate::json::JsonParse = crate::parse::parse(input, false);
+  let parsed: crate::json::JsonParse = crate::parse::parse_json(input);
   match parsed {
     // The tape moves out as the hand returns `parser.tape` (no copy): a borrowing payload moves whole first
     // (`move document.tape` alone is `type/borrow_signature`), then its owned field moves.
