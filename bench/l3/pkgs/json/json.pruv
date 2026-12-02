@@ -84,6 +84,34 @@ pub pred fn doc_ordered(d: JsonDocument) -> bool {
 pub pred fn doc_parents(d: JsonDocument) -> bool {
   return forall t in 0..len(d.tape) / 6: (t > 0 ==> (0 <= d.tape[6 * t + 4] && d.tape[6 * t + 4] < t && (d.tape[6 * d.tape[6 * t + 4]] == 5 || d.tape[6 * d.tape[6 * t + 4]] == 6) && t < d.tape[6 * d.tape[6 * t + 4] + 3] && d.tape[6 * t + 3] <= d.tape[6 * d.tape[6 * t + 4] + 3] && d.tape[6 * d.tape[6 * t + 4] + 1] <= d.tape[6 * t + 1] && d.tape[6 * t + 2] <= d.tape[6 * d.tape[6 * t + 4] + 2]));
 }
+pub opaque pred fn array_counts(tape: [i64], lo: i64, hi: i64) -> bool {
+  return 0 <= lo && hi <= len(tape) / 6 &&
+    (forall t in lo..hi: (tape[6 * t] == 5 ==>
+      (t < tape[6 * t + 3] && tape[6 * t + 3] <= hi &&
+       tape[6 * t + 5] == count(k in t + 1..tape[6 * t + 3]: tape[6 * k + 4] == t))));
+}
+
+pub opaque pred fn doc_counts(d: JsonDocument) -> bool {
+  return array_counts(d.tape, 0, len(d.tape) / 6) &&
+    (forall t in 0..len(d.tape) / 6: (forall k in t + 1..d.tape[6 * t + 3]:
+      (k < len(d.tape) / 6 && d.tape[6 * k + 4] >= t)));
+}
+
+// Crossing one direct child's subtree consumes exactly one child.
+pub lemma fn count_subtree(tape: [i64], id: i64, j: i64, end: i64) -> ()
+  requires 0 <= id && id < j && j < end && end <= len(tape) / 6
+  requires tape[6 * j + 4] == id
+  requires forall k in j + 1..end: tape[6 * k + 4] >= j
+  ensures count(k in id + 1..j: tape[6 * k + 4] == id) + 1 == count(k in id + 1..end: tape[6 * k + 4] == id)
+{
+  let mut k: i64 = j + 1;
+  while k < end
+    invariant j < k && k <= end
+    invariant count(x in id + 1..j: tape[6 * x + 4] == id) + 1 == count(x in id + 1..k: tape[6 * x + 4] == id)
+    decreases end - k
+  { k = k + 1; }
+}
+
 pub opaque pred fn doc_members(d: JsonDocument) -> bool {
   return (forall t in 1..len(d.tape) / 6:
     (0 <= d.tape[6 * t + 4] && d.tape[6 * t + 4] < t && d.tape[6 * t + 3] <= d.tape[6 * d.tape[6 * t + 4] + 3] &&

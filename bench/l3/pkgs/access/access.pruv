@@ -60,24 +60,26 @@ pub fn array_length(doc: crate::json::JsonDocument, id: i64) -> i64
   let n: i64 = doc.tape[6 * id + 5]; if n < 0 { return -4; } return n;
 }
 pub fn array_at(doc: crate::json::JsonDocument, id: i64, index: i64) -> i64
+  requires crate::json::doc_counts(doc)
+  requires crate::json::doc_members(doc)
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 {
   if !valid(doc, id) { return -3; } if doc.tape[6 * id] != 5 { return -2; }
-  // hand Document::array_at: the count decides a miss, then index steps along the next links.
-  if index < 0 || index >= doc.tape[6 * id + 5] { return -1; }
-  let stop: i64 = doc.tape[6 * id + 3];
-  if stop > len(doc.tape) / 6 { return -4; }
+  let count: i64 = doc.tape[6 * id + 5];
+  if index < 0 || index >= count { return -1; }
+  reveal crate::json::doc_counts;
+  reveal crate::json::array_counts;
+  reveal crate::json::doc_members;
+  ghost let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1;
-  // hand: for _ in 0..index { child = self.record(child)[3]; } (step 2.9, P4 range loop)
   for n in 0..index
-    invariant 0 <= id && id < j && stop <= len(doc.tape) / 6 && len(doc.tape) <= 6291456
+    invariant id < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant n == count(k in id + 1..j: doc.tape[6 * k + 4] == id)
+    invariant j < stop ==> doc.tape[6 * j + 4] == id
   {
-    if j >= stop { return -4; }
-    let next: i64 = doc.tape[6 * j + 3];
-    if next <= j { return -4; }
-    j = next;
+    crate::json::count_subtree(doc.tape, id, j, doc.tape[6 * j + 3]);
+    j = doc.tape[6 * j + 3];
   }
-  if j >= stop || doc.tape[6 * j + 4] != id || !valid(doc, j) { return -4; }
   return j;
 }
 pub pred fn member_at(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> bool {

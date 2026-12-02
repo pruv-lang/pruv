@@ -16,6 +16,7 @@ fn fail(pos: i64, k: i64) -> [i64] ! alloc {
 }
 fn canonical(d: crate::json::JsonDocument) -> [i64] ! alloc
  requires crate::json::doc_members(d)
+ requires crate::json::doc_counts(d)
 {
  if len(d.source) > 16777216 || len(d.tape) > 6291456 { return fail(0,18); }
  let mut a: [i64] = alloc(8*len(d.source)+4*len(d.tape)+1,0);

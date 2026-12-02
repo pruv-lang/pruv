@@ -16,6 +16,25 @@ pub fn put(inout out: [u8], prefix: str, source: [u8], lo: i64, hi: i64) -> () !
   arr_push(inout out, 34);
   let base: i64 = len(out);
   let hex: str = "0123456789abcdef";
+  // Zero copies the byte, and 117 selects a Unicode escape.
+  let escapes: [u8; 256] = [
+    117, 117, 117, 117, 117, 117, 117, 117, 98, 116, 110, 117, 102, 114, 117, 117,
+    117, 117, 117, 117, 117, 117, 117, 117, 117, 117, 117, 117, 117, 117, 117, 117,
+    0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 92, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+  ];
   let mut run: i64 = lo;
   let mut i: i64 = lo;
   while i < hi
@@ -24,15 +43,11 @@ pub fn put(inout out: [u8], prefix: str, source: [u8], lo: i64, hi: i64) -> () !
     decreases hi - i
   {
     let c: i64 = source[i];
-    if c < 32 || c == 34 || c == 92 {
+    let escape: i64 = i64(escapes[c]);
+    if escape != 0 {
       arr_append(inout out, source, run, i - run);
-      if c == 34 || c == 92 { arr_push(inout out, 92, c); }
-      else if c == 8 { arr_push(inout out, 92, 98); }
-      else if c == 9 { arr_push(inout out, 92, 116); }
-      else if c == 10 { arr_push(inout out, 92, 110); }
-      else if c == 12 { arr_push(inout out, 92, 102); }
-      else if c == 13 { arr_push(inout out, 92, 114); }
-      else { arr_push(inout out, 92, 117, 48, 48, hex[c / 16], hex[c % 16]); }
+      if escape == 117 { arr_push(inout out, 92, 117, 48, 48, hex[c / 16], hex[c % 16]); }
+      else { arr_push(inout out, 92, escape); }
       run = i + 1;
     }
     i = i + 1;
