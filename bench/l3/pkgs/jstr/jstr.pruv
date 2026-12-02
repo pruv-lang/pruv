@@ -108,8 +108,9 @@ pub fn string_units(source: [u8], start: i64, end: i64) -> [u16] ! alloc
   return out;
 }
 
-// True iff string_units(source, start, end) equals key[0..klen]; no allocation.
-pub fn units_equal(source: [u8], start: i64, end: i64, key: [u16], klen: i64) -> bool
+// True iff string_units(source, start, end) equals key[0..klen]; no allocation. The key is i64 words (hand
+// `units(raw).map(i64::from).eq(key)`): a word outside 0..65535 never equals a unit.
+pub fn units_equal(source: [u8], start: i64, end: i64, key: [i64], klen: i64) -> bool
   requires 0 <= start && start <= end && end <= len(source) && end <= 16777216 && 0 <= klen && klen <= len(key)
 {
   let mut p: i64 = start;

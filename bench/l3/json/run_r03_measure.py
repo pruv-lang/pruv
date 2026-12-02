@@ -296,9 +296,17 @@ def main():
                 report["results"][size][phase] = {"lanes": lanes, "sample_order": order}
                 save(raw, report)
                 save(WORK / "perf_cells.json", gate_cells(report))
+                # One RSS run per lane swings by a few pages in either lane (SHAPE-DIFF-30: 20 runs of
+                # L/query_chain1 gave 45039616 bytes in both lanes, a single hand run gave +49152), so take
+                # SAMPLES interleaved runs per lane and gate on the median.
+                rss = {lane: [] for lane in LANES}
+                for i in range(SAMPLES):
+                    for lane in (LANES if i % 2 == 0 else LANES[::-1]):
+                        rss[lane].append(peak_rss(method, [exe, lane, path, str(steps)]))
                 for lane in LANES:
-                    lanes[lane]["peak_rss_bytes"] = peak_rss(method, [exe, lane, path, str(steps)])
-                    save(raw, report)
+                    lanes[lane]["peak_rss_samples"] = rss[lane]
+                    lanes[lane]["peak_rss_bytes"] = statistics.median(rss[lane])
+                save(raw, report)
                 save(WORK / "perf_cells.json", gate_cells(report))
                 print(f"{size} {phase}: {lanes['pruv']['median_ms']:.3f} / "
                       f"{lanes['hand']['median_ms']:.3f} ms", flush=True)

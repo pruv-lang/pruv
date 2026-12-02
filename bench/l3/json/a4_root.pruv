@@ -3,7 +3,8 @@ mod parse;
 mod jstr;
 mod access;
 
-fn one(v: i64) -> [i64] ! alloc { let mut a: [i64] = alloc(1, 0); a[0] = v; return a; }
+// hand `status`: `output(1)` (with_capacity), then push.
+fn one(v: i64) -> [i64] ! alloc { let mut a: [i64] = alloc(0, 0); arr_reserve(inout a, 1); arr_push(inout a, v); return a; }
 // hand `raw_output`: `prefix` leading zero slots, then the raw bytes of the span
 fn raw_out(d: crate::json::JsonDocument, start: i64, end: i64, prefix: i64) -> [i64] ! alloc
   requires 0 <= start && start <= end && end <= len(d.source) && 0 <= prefix && prefix <= 4
@@ -31,36 +32,45 @@ pub fn query(input: [u8], ops: [i64], key: [i64], text: str, mode: i64) -> [i64]
         decreases len(ops) - p
       {
         let op: i64 = ops[p]; let arg: i64 = ops[p + 1];
+        // hand `match pair[0]`: one arm per op; op 2 compares the i64 key words with the member's units, no copy
         if op == 0 { id = arg; }
-        if op == 1 { id = crate::access::array_at(d, id, arg); }
-        if op == 2 {
-          let mut units: [u16] = alloc(len(key), 0);
-          let mut valid_key: bool = true;
-          for i in 0..len(key)
-            invariant len(units) == len(key)
-          {
-            if key[i] < 0 || key[i] > 65535 { valid_key = false; break; }
-            units[i] = key[i];
-          }
-          if valid_key { id = crate::access::field_units(d, id, units); }
-          else {
-            let kind: i64 = crate::access::kind(d, id);
-            if kind < 0 { id = kind; } else if kind != 6 { id = -2; } else { id = -1; }
-          }
-        }
-        if op == 3 { id = crate::access::field(d, id, text); }
+        else if op == 1 { id = crate::access::array_at(d, id, arg); }
+        else if op == 2 { id = crate::access::field_units(d, id, key); }
+        else if op == 3 { id = crate::access::field(d, id, text); }
         if id < 0 && op != 0 { return one(id); } p = p + 2;
       }
       if mode == 0 { return one(crate::access::kind(d, id)); }
       if mode == 2 { return one(crate::access::array_length(d, id)); }
       if mode == 3 { return one(crate::access::boolean(d, id)); }
       if mode == 5 {
-        let u: crate::access::Units = crate::access::string_units(d, id);
-        if u.status != 0 { return one(u.status); }
-        let mut words: [i64] = alloc(len(u.units), 0);
-        for i in 0..len(u.units)
-          invariant len(words) == len(u.units)
-        { words[i] = u.units[i]; }
+        // hand `5 if kind == 4`: `output(units(raw).count())`, then `extend(units(raw).map(i64::from))`; one buffer.
+        let span: crate::access::Span = crate::access::raw_span(d, id);
+        if span.status != 0 { return one(span.status); }
+        if crate::access::kind(d, id) != 4 { return one(-2); }
+        let mut q: i64 = span.start; let mut stop: i64 = span.start;
+        if span.end - span.start >= 2 { q = span.start + 1; stop = span.end - 1; }
+        let first: i64 = q; let mut count: i64 = 0;
+        while q < stop
+          invariant first <= q && q <= stop && stop <= len(d.source) && stop <= 16777216 && 0 <= count && count <= q - first
+          decreases stop - q
+        {
+          let s: crate::jstr::Step = crate::jstr::step(d.source, q, stop);
+          if s.value <= 65535 { count = count + 1; } else { count = count + 2; }
+          q = s.next;
+        }
+        let mut words: [i64] = alloc(0, 0);
+        arr_reserve(inout words, count);
+        q = first;
+        while q < stop
+          invariant first <= q && q <= stop && stop <= len(d.source) && stop <= 16777216 && len(words) <= q - first
+          decreases stop - q
+        {
+          let s: crate::jstr::Step = crate::jstr::step(d.source, q, stop);
+          let v: i64 = s.value;
+          if v <= 65535 { arr_push(inout words, v); }
+          else { arr_push(inout words, 55296 + (v - 65536) / 1024); arr_push(inout words, 56320 + (v - 65536) % 1024); }
+          q = s.next;
+        }
         return words;
       }
       if mode == 6 {
