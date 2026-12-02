@@ -1989,6 +1989,37 @@ pub fn sig_text(params: &[(String, String)], f: Option<&Function>) -> String {
         .join(", ")
 }
 
+/// SD-LANG-20 end audit: the register operands of a failure stop, with their LLVM types (stored at the site, loaded
+/// in the stop after a shared cleanup pad).
+fn fail_args(f: &Fail) -> Vec<(&'static str, String)> {
+    match f {
+        Fail::Oob(i, n) => vec![("i64", i.clone()), ("i64", n.clone())],
+        Fail::Utf8(n) => vec![("i64", n.clone())],
+        Fail::Slice(_, n, lo, hi) => vec![("i64", n.clone()), ("i64", lo.clone()), ("i64", hi.clone())],
+        Fail::Requires(a, b) | Fail::RequiresFreed(a, b) => vec![("ptr", a.clone()), ("ptr", b.clone())],
+        Fail::Elem(v, _) => vec![("i64", v.clone())],
+        _ => vec![],
+    }
+}
+
+fn fail_with(f: &Fail, a: &[String]) -> Fail {
+    match f {
+        Fail::Oob(..) => Fail::Oob(a[0].clone(), a[1].clone()),
+        Fail::Utf8(_) => Fail::Utf8(a[0].clone()),
+        Fail::Slice(r, ..) => Fail::Slice(r, a[0].clone(), a[1].clone(), a[2].clone()),
+        Fail::Requires(..) => Fail::Requires(a[0].clone(), a[1].clone()),
+        Fail::RequiresFreed(..) => Fail::RequiresFreed(a[0].clone(), a[1].clone()),
+        Fail::Elem(_, r) => Fail::Elem(a[0].clone(), r),
+        Fail::Cost => Fail::Cost,
+        Fail::Panic1(func, m) => Fail::Panic1(func, m.clone()),
+        Fail::VecGet => Fail::VecGet,
+        Fail::ForeignString(m) => Fail::ForeignString(m.clone()),
+        Fail::VecPush { elem, deque, drop_element, panic } => {
+            Fail::VecPush { elem: elem.clone(), deque: *deque, drop_element: *drop_element, panic }
+        }
+    }
+}
+
 /// The noreturn call made from a guard's failure block (counterpart of a Python lambda). String constants are registered at call time.
 pub enum Fail {
     Cost,
@@ -2106,6 +2137,9 @@ pub struct FnGen<'a> {
     payload_moves: HashSet<*const Expr>,
     /// P3: the let being lowered is a tail-filled alloc (tail_fill): the address of its alloc call and the bound k
     tail: Option<(usize, Expr)>,
+    /// SD-LANG-20 end audit: shared failure pads (cleanup and stop), keyed by their canonical text
+    fail_pads: HashMap<String, String>,
+    fail_allocas: HashSet<String>,
 }
 
 impl<'a> FnGen<'a> {
@@ -2161,6 +2195,8 @@ impl<'a> FnGen<'a> {
             whole_var: None,
             payload_moves: HashSet::new(),
             tail: None,
+            fail_pads: HashMap::new(),
+            fail_allocas: HashSet::new(),
         }
     }
 
@@ -2317,7 +2353,8 @@ impl<'a> FnGen<'a> {
         self.term(format!("br i1 {}, label %{}, label %{}", c, a, b))
     }
 
-    fn run_fail(&mut self, f: &Fail) -> R<()> {
+    /// The owner releases of a failing check (the `take` parameters, pending temporaries, open scopes).
+    fn fail_cleanup(&mut self) -> R<()> {
         let params = &self.f.params;
         let takes: Vec<_> = params.iter().filter(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty)
             || self.record_option(&p.ty)
@@ -2343,6 +2380,11 @@ impl<'a> FnGen<'a> {
                 self.free_scope(&self.scopes[i].arrays.clone())?;
             }
         }
+        Ok(())
+    }
+
+    /// The stop of a failing check after its cleanup.
+    fn fail_tail(&mut self, f: &Fail) -> R<()> {
         if let Fail::VecPush { elem, deque, drop_element, .. } = f {
             let tag = native_vec_tag(*deque);
             self.ins(format!("call void @pruv_{tag}drop__{elem}(ptr %v)"))?;
@@ -2395,10 +2437,61 @@ impl<'a> FnGen<'a> {
             self.condbr(cond, &ok, &bad)?;
         }
         self.place(&bad);
-        self.run_fail(&fail)?;
-        self.term("unreachable".to_string())?;
+        self.fail_block(&fail)?;
         self.place(&ok);
         Ok(())
+    }
+
+    /// SD-LANG-20 end audit: the failure block of a guard. Checks with the same cleanup and the same stop share one
+    /// pad (the releases are emitted once per distinct live-owner state and stop, not once per check): the site
+    /// stores its message operands to entry allocas and branches to the pad, which releases, reloads and stops.
+    fn fail_block(&mut self, fail: &Fail) -> R<()> {
+        let args = fail_args(fail);
+        // canonical text of the pad: fresh names from a fixed base, then discarded
+        let (nt, nl, nslot, nq, cur) = (self.nt, self.nl, self.nslot, self.nq, self.cur.clone());
+        let (ll, la) = (self.lines.len(), self.allocas.len());
+        self.nt = 1 << 40;
+        self.nl = 1 << 40;
+        self.fail_cleanup()?;
+        let shared = self.lines.len() > ll;
+        self.fail_pad_body(fail, &args)?;
+        let key = self.lines[ll..].join("\n");
+        self.lines.truncate(ll);
+        self.allocas.truncate(la);
+        (self.nt, self.nl, self.nslot, self.nq, self.cur, self.dead) = (nt, nl, nslot, nq, cur, false);
+        if !shared {
+            // nothing to release: the stop stays inline
+            self.fail_tail(fail)?;
+            return self.term("unreachable".to_string());
+        }
+        for (k, (ty, v)) in args.iter().enumerate() {
+            let a = format!("%fail.a{k}.{ty}");
+            if self.fail_allocas.insert(a.clone()) {
+                self.allocas.push(format!("{a} = alloca {ty}"));
+            }
+            self.ins(format!("store {ty} {v}, ptr {a}"))?;
+        }
+        if let Some(pad) = self.fail_pads.get(&key) {
+            let pad = pad.clone();
+            return self.br(&pad);
+        }
+        let pad = self.label("failpad");
+        self.br(&pad)?;
+        self.place(&pad);
+        self.fail_cleanup()?;
+        self.fail_pad_body(fail, &args)?;
+        self.fail_pads.insert(key, pad);
+        Ok(())
+    }
+
+    /// The reloads and the stop of a shared failure pad.
+    fn fail_pad_body(&mut self, fail: &Fail, args: &[(&'static str, String)]) -> R<()> {
+        let mut loaded = Vec::new();
+        for (k, (ty, _)) in args.iter().enumerate() {
+            loaded.push(self.op(format!("load {ty}, ptr %fail.a{k}.{ty}"))?);
+        }
+        self.fail_tail(&fail_with(fail, &loaded))?;
+        self.term("unreachable".to_string())
     }
 
     pub fn render(&mut self, header: &str) -> String {

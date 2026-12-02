@@ -1693,7 +1693,9 @@ fn tree_count(t: Tree) -> i64
   [loop-body and outer locals](tests/runtime/sdl20_fail_scope_local.pruv), LLVM alloc balance at the stop). The scope is
   the failing function's own owners: a caller's locals, a struct literal under construction, a result being built in
   `return` (its source local is already recorded as moved) and contract-evaluation regions are left to the process exit
-  (SD-LANG-21, docs/RUST_PARITY_SPEC.md 19.41); a payload that is not an extended record struct stays
+  (SD-LANG-21, docs/RUST_PARITY_SPEC.md 19.41). LLVM emits the releases once per distinct live-owner state and stop:
+  checks with the same ones share one failure pad (the message operands pass through entry allocas), so the code size
+  does not grow with checks x owners; a payload that is not an extended record struct stays
   `codegen/unsupported_type` ("a take Option<P> parameter needs the Rust backend").
   Tests: [accept](tests/spec/r6e_31i_take_opt.pruv), [runtime](tests/runtime/sdl13_take_opt_struct.pruv),
   [argument shapes: call result, `Some(p)`, forwarded take](tests/runtime/sdl14_take_opt_shapes.pruv) (both backends,
