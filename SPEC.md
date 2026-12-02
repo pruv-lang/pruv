@@ -579,21 +579,26 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   boundary (a lead byte is one too), and `room - 2` does not follow (a 4-byte character). Tests:
   [lead-byte mask](tests/spec/r6b_5a_mask.pruv), [clip within 3](tests/spec/r6b_5a_clip.pruv), rejects
   [ASCII is not the boundary](tests/spec/r6b_5a_ascii_not_boundary.pruv), [clip within 2](tests/spec/r6b_5a_clip_2.pruv).
+  A `String` argument (a local, parameter, field path or temporary) assumes `W` the same way (SD-LANG-28): hand Rust
+  `s.is_char_boundary(i)` on a `&String` derefs to `&str`, and every `String` is valid UTF-8 (it is built only from
+  `str` text and checked bytes). Tests: [one of four positions](tests/spec/r6b_5a_string_four.pruv), rejected
+  [one of three positions](tests/spec/r6b_5a_string_three.pruv). A `[u8]` argument still learns nothing.
 - R-6b-5b **`floor_char_boundary(s, i)` is the library floor (SD-LANG-20, hand `str::floor_char_boundary`).** A code-only
   builtin (like `find_byte`; in a contract it is `effect_in_contract`) on a `str` or `String` `s` and an `i64` `i`, with
   the value of hand Rust `s.floor_char_boundary(i as usize) as i64`: `len(s)` when `i >= len(s)`, otherwise the
   greatest character boundary `<= i`. Obligation `0 <= i` (`index_oob`; a negative index has no `usize`, and
   `--no-verify` checks it and stops with `index out of bounds`). With `m = min(i, len(s))` the result `r` is assumed
   to satisfy `0 <= r <= m`, `is_char_boundary(s, r)` and `forall j in r + 1..m + 1: !is_char_boundary(s, j)`; on a
-  `str` argument the call also assumes `W` (R-6b-5a) and `r + 3 >= m`, which `W` implies. So the U8c clip needs no
+  `str` or `String` argument the call also assumes `W` (R-6b-5a) and `r + 3 >= m`, which `W` implies. So the U8c clip needs no
   user loop or loop invariant, and a cut `substr(s, 0, r)` is legal. Rust emits the std call (no helper); LLVM steps
-  back from `i` over continuation bytes (`(b & 192) == 128`) inline. A `String` argument gets the same value but not
-  `W` (as R-6b-5a), so `r + 3 >= m` is not known for it. Tests: [clip, past the end, cut](tests/spec/r6b_5b_floor.pruv),
+  back from `i` over continuation bytes (`(b & 192) == 128`) inline. A `String` argument gets the same value and,
+  since SD-LANG-28, `W` and `r + 3 >= m` too (before, it got no `W`). Tests: [clip, past the end, cut](tests/spec/r6b_5b_floor.pruv),
   rejects [clip within 2](tests/spec/r6b_5b_floor_2.pruv), [negative index](tests/spec/r6b_5b_floor_3.pruv),
   [in a contract](tests/spec/r6b_5b_floor_4.pruv), [floor is not i](tests/spec/r6b_5b_floor_5.pruv); runtime both
   backends against hand Rust [str and String](tests/runtime/sdl20_floor_cb.pruv),
   [negative index](tests/runtime/sdl20_floor_cb_neg.pruv), [temporary String argument](tests/runtime/sdl20_floor_cb_tmp.pruv);
-  rejected: [no `r + 3 >= m` on a String](tests/spec/r6b_5b_floor_6.pruv). A string literal argument counts as an
+  [`r + 3 >= m` on a String](tests/spec/r6b_5b_floor_6.pruv) (SD-LANG-28; a reject before), rejected
+  [clip within 2 on a String](tests/spec/r6b_5b_floor_7.pruv). A string literal argument counts as an
   allocation (`alloc` effect), as for `is_char_boundary`.
 - R-6b-6 **Owned and borrowed bytes of a `str` (4.4o-SB, L-gaps 9).**
   - `str_into_bytes(move t) -> [u8]` hands the buffer of an owned `str` binding to the result without copying

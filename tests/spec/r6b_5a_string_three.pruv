@@ -1,0 +1,9 @@
+// spec: R-6b-5a reject
+// SD-LANG-28: W on a String still allows a 4-byte character, so three positions in a row need not hold a boundary
+fn one_of_three(s: String, i: i64) -> bool
+  requires 0 <= i && i + 2 <= len(s)
+  ensures result
+{
+  return is_char_boundary(s, i) || is_char_boundary(s, i + 1) || is_char_boundary(s, i + 2);
+}
+pub fn main() -> () { return; }

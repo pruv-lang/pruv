@@ -1,5 +1,6 @@
-// spec: R-6b-5b reject
-// SD-LANG-20 end audit: a String argument gets the floor's value but not W, so room - 3 is not promised for it
+// spec: R-6b-5b accept
+// SD-LANG-28 (was a reject since the SD-LANG-20 end audit): a String argument assumes W as a `str` does (hand Rust
+// `&String` derefs to `&str`, and every String is valid UTF-8), so the floor is within 3 bytes of room
 fn clip(s: String, room: i64) -> i64
   requires 0 <= room && room < len(s)
   ensures result >= room - 3
