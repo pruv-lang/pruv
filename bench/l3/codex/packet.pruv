@@ -162,7 +162,7 @@ pub fn read_header(meta: [i64], h: crate::read::Held, items: i64, base: i64, n: 
   requires read_ref(meta[4], meta[5], n) && read_ref(meta[6], meta[7], n) && read_ref(meta[8], meta[9], n)
   requires meta[3] <= len(h.turns) && 0 <= base && base <= n
   requires crate::read::ok(h)
-  requires forall r in 0..meta[3]: base + sum(i in 0..(r + 1): h.turns[i].prompt_end + len(h.turns[i].reply)) +
+  requires forall r in 0..meta[3]: base + sum(i in 0..(r + 1): len(h.turns[i].prompt) + len(h.turns[i].reply)) +
       24 * count(i in 0..(r + 1): is_some(h.turns[i].created) && len(some_val(h.turns[i].created)) == 24) +
       24 * count(i in 0..(r + 1): h.turns[i].replies > 0 && is_some(h.turns[i].completed) && len(some_val(h.turns[i].completed)) == 24) <= n
   requires items > 0 ==> crate::plan::items_ok(h.pl) && h.pl[0] == items && h.pl[62] <= base

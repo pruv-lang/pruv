@@ -70,7 +70,10 @@ What went:
   `stamp` makes the one copy (pkgs time change, all `iso_of` users).
 - CL **CLOSED** (SHAPE-DIFF-19): `read::finish` uses the held reply and its `clipped` flag as they are (hand); `padded_reply`
   and the second clip in `turns::answer` are gone. Was: **OPEN** (SHAPE-DIFF-18 review, padded reply copy).
-- PR **CLOSED** (SHAPE-DIFF-19): `finish` takes `Held`, counts the kept newest turns under the byte budget and passes each
+- PR **CLOSED** (SHAPE-DIFF-23): After charging the original byte length and setting the clipping flag, `absorb`
+  truncates the owned prompt at the UTF-8 boundary before pushing the turn. Both `finish` passes use its byte length. Site: the hand truncates in `finish`; Pruv's `finish` borrows the
+  held turns, so the one in-place truncate runs in `absorb` (same allocations, same bytes).
+  Was: **CLOSED** (SHAPE-DIFF-19): `finish` takes `Held`, counts the kept newest turns under the byte budget and passes each
   held turn by reference (no collector, no drafts). Hand `turn.prompt.truncate(end)` on the `String` field is
   `type/type_mismatch` "expected [i64], found String" (gap 59), so `absorb` stores the UTF-8 end `prompt_end`
   (`text::clip_bytes` view, no copy) beside the owned prompt and `put_turn` writes only that prefix; same allocations
@@ -354,3 +357,7 @@ Classified:
 - SD21-G1: traced to the runtime: `ev_proc_wait_for` half-closes stdin before it waits, so a child that exits on stdin
   EOF is reported as exited (-4 read-failed); the oracle and hand keep stdin open. No Loop op polls the exit without
   closing stdin, so this is a runtime/language row (gaps_new SD21-G1), not a pkgs fix; the trial case stays out.
+
+## SHAPE-DIFF-23
+
+- R17 closed: `time::iso_of` and `time::iso_text` borrow unescaped strings through `access::plain_str`. The parser proves `doc_strings` for list building and turn stamps, so neither path re-scans UTF-8. Escaped strings still use `string_text_owned`.

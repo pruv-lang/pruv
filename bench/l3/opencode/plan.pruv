@@ -162,6 +162,7 @@ fn find_todos(doc: crate::json::JsonDocument, parts: i64) -> i64 ! alloc
 
 // Plan time of an export message: isoOf(completed), else isoOf(created). Empty = absent, 1 byte = defect.
 fn export_at(doc: crate::json::JsonDocument, info: i64) -> [u8] ! alloc
+  requires crate::json::doc_strings(doc)
   ensures len(result) == 0 || len(result) == 1 || len(result) == 24
 {
   let c: [u8] = crate::entry::iso_bytes(doc, crate::entry::stamp(doc, info, "completed"));
@@ -178,6 +179,7 @@ fn fail_status(input_kind: i64) -> i64
 }
 
 pub fn select(doc: crate::json::JsonDocument, arr: i64, ids: [i64], input_kind: i64) -> PlanValue ! alloc
+  requires crate::json::doc_strings(doc)
   requires input_kind == 0 || input_kind == 1
   ensures 0 <= result.status && result.status <= 2 && (result.present == 0 || result.present == 1)
   ensures len(result.items) <= 30 && len(result.at) <= 50331648 && 0 <= result.more
@@ -286,6 +288,7 @@ fn plan_result(v: PlanValue) -> [i64] ! alloc
 }
 
 fn direct_doc(doc: crate::json::JsonDocument) -> [i64] ! alloc
+  requires crate::json::doc_strings(doc)
   ensures len(result) >= 40
 {
   let root: i64 = crate::access::root(doc);

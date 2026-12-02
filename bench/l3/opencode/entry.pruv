@@ -84,6 +84,7 @@ fn count_tools(d: crate::json::JsonDocument, parts: i64) -> i64 ! alloc
 
 // isoOf of tape value id as bytes: empty = absent (also a missing id), 24 bytes = present, 1 byte = iso_of defect (corrupt tape).
 pub fn iso_bytes(d: crate::json::JsonDocument, id: i64) -> [u8] ! alloc
+  requires crate::json::doc_strings(d)
   ensures len(result) == 0 || len(result) == 1 || len(result) == 24
 {
   if id < 0 {
@@ -103,18 +104,13 @@ pub fn iso_bytes(d: crate::json::JsonDocument, id: i64) -> [u8] ! alloc
   return none2;
 }
 
-// iso_bytes as str ("" absent, 24 bytes present, "x" defect)
-fn iso_str(d: crate::json::JsonDocument, id: i64) -> str ! alloc
-  ensures len(result) == 0 || len(result) == 1 || len(result) == 24
+// A missing timestamp is absent.
+fn iso_str(d: crate::json::JsonDocument, id: i64) -> crate::time::IsoText ! alloc
+  requires crate::json::doc_strings(d)
+  ensures is_some(result.at) ==> len(some_val(result.at)) == 24
 {
-  let none: str = "";
-  let flag: str = "x";
-  let b: [u8] = iso_bytes(d, id);
-  if len(b) == 0 { return copy(none); }
-  if len(b) != 24 { return copy(flag); }
-  let s: str = crate::jstr::owned_text(move b);
-  if len(s) != 24 { return copy(flag); }
-  return move s;
+  if id < 0 { return crate::time::IsoText { status: 0, at: None::<String> }; }
+  return crate::time::iso_text(d, id);
 }
 
 // Tape id of info.time.<key> when info.time is an object and the key exists, else -1 (record(info.time)?.key).
@@ -142,6 +138,7 @@ fn nonempty_string(d: crate::json::JsonDocument, id: i64) -> bool
 // role "user": open = nonblank human text (synthetic/ignored parts rejected); a nonblank one begins a turn at isoOf(created); a blank one
 // only clears open (no skip_user).
 fn feed_user(d: crate::json::JsonDocument, info: i64, parts: i64, inout collector: crate::turns::Collector, inout mt: Attach) -> i64 ! alloc
+  requires crate::json::doc_strings(d)
   requires crate::turns::ok(collector) && collector.begun < 100000000
   requires (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
   ensures collector.active && !old(collector).active ==> collector.drafts[len(collector.drafts) - 1].tools == 0
@@ -157,9 +154,9 @@ fn feed_user(d: crate::json::JsonDocument, info: i64, parts: i64, inout collecto
     mt.open = false;  // MUT:M13 => mt.open = mt.open;
     return 0;
   }
-  let at: str = iso_str(d, stamp(d, info, "created"));
-  if len(at) == 1 { return -1; }
-  crate::turns::begin(inout collector, txt, at);
+  let at: crate::time::IsoText = iso_str(d, stamp(d, info, "created"));
+  if at.status != 0 { return -1; }
+  crate::turns::begin(inout collector, txt, move at.at);
   mt.open = true;
   return 0;
 }
@@ -167,6 +164,7 @@ fn feed_user(d: crate::json::JsonDocument, info: i64, parts: i64, inout collecto
 // role "assistant": a summary assistant contributes nothing; otherwise the model pair is updated whether or not a turn is open; while
 // open, answer(textOf(parts, false), isoOf(completed)) even for empty text, then one tool call per object tool part.
 fn feed_assistant(d: crate::json::JsonDocument, info: i64, parts: i64, inout collector: crate::turns::Collector, inout mt: Attach) -> i64 ! alloc
+  requires crate::json::doc_strings(d)
   requires crate::turns::ok(collector) && collector.begun < 100000000
   requires (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
   requires crate::turns::tools_within(collector, 1000000000000000 - 1048576)
@@ -186,9 +184,9 @@ fn feed_assistant(d: crate::json::JsonDocument, info: i64, parts: i64, inout col
   }
   if !mt.open { return 0; }
   let txt: str = text_of(d, parts, false);
-  let at: str = iso_str(d, stamp(d, info, "completed"));
-  if len(at) == 1 { return -1; }
-  crate::turns::answer(inout collector, txt, at);
+  let at: crate::time::IsoText = iso_str(d, stamp(d, info, "completed"));
+  if at.status != 0 { return -1; }
+  crate::turns::answer(inout collector, txt, move at.at);
   let tools: i64 = count_tools(d, parts);
   crate::turns::tool(inout collector, tools);
   return 0;
@@ -196,6 +194,7 @@ fn feed_assistant(d: crate::json::JsonDocument, info: i64, parts: i64, inout col
 
 // One validated message object of messages[]. Unknown roles change nothing.
 pub fn feed(d: crate::json::JsonDocument, msg: i64, inout collector: crate::turns::Collector, inout mt: Attach) -> i64 ! alloc
+  requires crate::json::doc_strings(d)
   requires crate::turns::ok(collector) && collector.begun < 100000000
   requires (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
   requires crate::turns::tools_within(collector, 1000000000000000 - 1048576)

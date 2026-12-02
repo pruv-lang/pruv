@@ -5,7 +5,6 @@
 
 pub struct Turn {
   prompt: String,
-  prompt_end: i64,
   reply: String,
   replies: i64,
   tools: i64,
@@ -117,6 +116,7 @@ fn add_prompt(take prompt: String, x: str) -> String ! alloc
 // Timestamp of the field `key` of turn t via isoOf (hand `iso(&raw[key])`): time::iso_text owns the stamp once
 // (hand `s.clone()` / `format_iso`), a defect reads as None like the hand.
 fn stamp(d: crate::json::JsonDocument, t: i64, key: str) -> Option<String> ! alloc
+  requires crate::json::doc_strings(d)
 {
   let f: i64 = crate::util::field(d, t, key);
   if f < 0 { return None::<String>; }
