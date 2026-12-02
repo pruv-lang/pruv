@@ -337,6 +337,20 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert`:
     [split point not in the range](tests/spec/r6_4_count_split_unbounded.pruv).
   - Example: `ensures result == count(k in 0..len(a): a[k] < x)` with
     `invariant c == count(k in 0..i: a[k] < x)`.
+- Design note (no rule ID yet) **Ghost locals (SD-LANG-25; not implemented, the parser rejects `ghost`).** A proof often needs a
+  value of the state at one point (bench/l3/pkgs/parse `container`: `let key_start: i64 = len(tape) / 6;` before a
+  `record` call, read only by `assert` / `reveal` / lemma calls after it). Today such a `let` is an ordinary local:
+  the generated Rust computes and keeps it although no run-time code reads it (rustc usually removes it, but a call or
+  a division in the initializer stays where it can trap or cost, and the hand Rust has no such local). Sketch:
+  `ghost let name: T = expr;` binds `name` for the verifier exactly as `let` does (same SSA value, same scoping), and
+  the code generators emit nothing for it. Rules: (1) `expr` must be a contract expression with no effect (no call
+  with effects, no `alloc`, no `inout`; a `pure` call is allowed), so erasing it cannot change behaviour or remove a
+  trap; (2) `name` may appear only in contract positions (`assert`, `reveal ... in` blocks, `invariant`,
+  `decreases`, lemma call arguments, other ghost initializers); a use in run-time code is `ghost/runtime_use`; (3) a
+  ghost local is immutable (`ghost let mut` is rejected); (4) `old(...)` inside a ghost initializer means the same as
+  elsewhere. Planned diagnostics: `ghost/effect` (rule 1), `ghost/runtime_use` (rule 2), `ghost/mut` (rule 3).
+  Planned tests: accept `ghost let` before an `inout` call read by `assert` after it (no local in the emitted Rust);
+  rejects for each diagnostic. Both backends emit nothing for it. Tracked in docs/RUST_PARITY_SPEC.md 19.51.
 
 ## 6a. Structs and enums
 ```
@@ -3521,6 +3535,32 @@ whatever a descendant holds (R-6l-5).
   its deadline: the heap peak grows by under 112 KiB with a 64 KiB caller buffer, no thread; the reader-thread build
   grows by 350-400 KiB), [accept](tests/spec/r6l_5e_read_until_end.pruv),
   [reject](tests/spec/r6l_5e_read_after_close.pruv).
+  **Other slots, failures and empty reads (SD-LANG-25, 19.49 audit).** While `ev_proc_wait_for` waits for one slot,
+  or a stdin write waits for its pipe (also a write to a thread-read slot while another slot reads directly), the
+  direct pipes of every other live process slot are read into their queues too (one read per stream per pass, up to
+  the cap), as their reader threads would, so no other child is held at the pipe size; `ev_proc_wait` on a running
+  child starts the reader threads of the other direct slots for the blocking wait. Direct reads go to a stack buffer,
+  so a read that finds nothing allocates nothing. A `poll` that fails
+  (not `EINTR`) is not retried at once: in `ev_wait` (also `ev_wait(0)`, whose look at a slot is a poll) the direct
+  slots start their reader threads and the loop waits on
+  the condvar from then on; in `ev_proc_wait_for` the slice is waited out. A direct slot whose reader thread cannot
+  start (when its loop changes to threads, or at `ev_add_process` when its pipe cannot be made non-blocking) gets
+  setup error 2 (not the read error 7 its dropped sender records; the first error of a slot stays), reported by the next `ev_wait` as a slot error event
+  (kind 5; after any bytes already queued on the slot, which come first as data events; a loop closed with no
+  wait in between gives the stream failure 8 from `ev_close`), not left with a stream nobody reads; a discard thread that cannot start at the end of a slot is reported
+  (the stream fails) instead of taken as started. `ev_proc_read_into` with an empty `dst` reads the pipe once into the
+  queue (bytes stay queued for the next read), so an empty destination still observes end of file. In the async runtime on unix
+  (with `O_NONBLOCK`) a process read outside a loop starts its reader threads at its first proc operation (`proc_read`, `proc_read_all`, `proc_write`,
+  `proc_wait`), not at spawn: a child that is never read by its parent can be held at the pipe size until then, as
+  documented in G10_PROC_SPEC. `nfds_t` is `unsigned long` on Linux, Android, Solaris and illumos and `unsigned int`
+  elsewhere. Code: `pruv_ev_wait_for`, `pruv_ev_write_slot`, `pruv_ev_direct_threads`, `pruv_ev_read_queue`,
+  `pruv_proc_drain`, `pruv_ev_probe`, `pruv_ev_end`, `pruv_ev_pipe_fill`, `pruv_ev_sys::Nfds`. Tests: [poll failure](tests/runtime/g10a_sdl25_poll_fail.pruv) (hook
+  `poll_fail`: every poll fails; the values and order of the direct-read test are unchanged, both backends),
+  [thread start failure](tests/runtime/g10a_sdl25_direct_spawn_fail.pruv) (hook `direct_spawn_fail`, which drops the pipes and
+  the thread senders as a failed spawn does: a listener plus a process slot; event 5 on the process slot within 1.5 s, `ev_close` gives 2, no thread left),
+  [other slots and empty reads](tests/runtime/g10a_sdl25_direct_more.pruv) (a 2 MiB child gives at least 1 MiB at once
+  after `ev_proc_wait_for` or `ev_proc_wait` on another slot and after a 300 ms stdin write to another slot; empty reads give no byte
+  and see end of file), `cargo test --release` (`async_prelude_nonblock_targets`: MIPS / SPARC lines, `Nfds`).
   **Unix `O_NONBLOCK` per target (SD-LANG-24, SD-LANG-23 audit B).** The runtime's `fcntl` flag is a
   per-target constant, not the Linux value everywhere: Linux and Android `0o4000` (MIPS `0o200`, SPARC `0x4000`),
   the Apple and BSD targets `4`, Solaris and illumos `0x80`. On any other unix target the constant is 0, which means

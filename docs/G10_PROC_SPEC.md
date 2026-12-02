@@ -209,7 +209,12 @@ Rules:
 A program that reads only stdout must not hang because the child's stderr pipe filled up. The child may
 also write output while the parent is writing stdin. Therefore:
 
-- Independent internal draining of stdout and stderr is set up before spawn returns.
+- In the async runtime on unix (a target with `O_NONBLOCK`), independent internal draining of stdout and stderr
+  starts at the first proc operation on the handle
+  (`proc_read`, `proc_read_all`, `proc_write`, `proc_wait`; a kill discards the output), not at spawn (SD-LANG-24, R-6l-5e: a handle
+  that goes to an event loop instead is read by the loop on the caller thread). A child whose parent does no proc
+  operation for a while can be held at the pipe size until the first one; from then on both pipes drain. A program
+  that uses only proc operations (the plain runtime), and other targets, start both readers at spawn as before.
 - Both pipes are drained whichever stream the caller reads.
 - Internal collectors never touch the public observer fields.
 - Internal queues are memory-backed and unbounded in this slice. No memory bound is promised for unbounded
