@@ -1,6 +1,6 @@
 // spec: R-8-3 reject
-// SD-LANG-21 (SD25-G2, end audit): two named lets in one query; neither constant adds a fact: the invariant gives
-// tape[6 * v + 3] > v, that is >= w, never > w.
+// SD-LANG-21 (SD25-G2, end audit): two lets; rejected by a counterexample on the first check (no retry). The invariant
+// gives tape[6 * v + 3] > v, that is >= w, never > w.
 pub struct Doc {
   tape: [i64],
   invariant len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= 6291456,

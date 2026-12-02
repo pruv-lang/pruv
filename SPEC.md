@@ -6280,8 +6280,8 @@ safety net. The program may be correct; make the proof easier. What helps, in or
   text, and so its verdict, unchanged (a type parameter's sort still carries its function's place; the guarantee is
   about type declarations). The retry of a query that ran out of its shared-context budget checks the query's printed
   SMT-LIB text in a fresh context (the same input the text-level checks see): an unsat or unknown answer there is the
-  verdict; a sat answer is checked again on a translated copy, whose model gives the counterexample (that check may
-  also end unknown, never unsat-for-sat). A query that declares
+  verdict; a sat answer is checked again on a translated copy, whose answer is the verdict (a model gives the
+  counterexample; that check may also end unknown or unsat). A query that declares
   a name of the form `a!N` (a variable `a`) is not read back, because z3's printer gives its `let` aliases the same
   form and the text would mean another query; that retry checks a translated copy, as before
   ([tests/runtime/lgaps18_word_mask.pruv](tests/runtime/lgaps18_word_mask.pruv) is such a query). Tests:
@@ -6299,7 +6299,8 @@ safety net. The program may be correct; make the proof easier. What helps, in or
   search does not take this retry. The quantifier is then instantiated at `t = v`, so
   `forall t in 0..len(tape) / 6: t < tape[6 * t + 3]` gives `v < tape[6 * v + 3]` with no proof-only `assert`.
   Queries that prove (or fail with a counterexample) are unchanged. Tests: [accept](tests/spec/r8_3_let_trigger.pruv),
-  [reject](tests/spec/r8_3_let_trigger_reject.pruv), [reject: two lets](tests/spec/r8_3_two_lets_reject.pruv).
+  [reject](tests/spec/r8_3_let_trigger_reject.pruv), [reject: two lets](tests/spec/r8_3_two_lets_reject.pruv) (rejected with a counterexample on the first check,
+  before any retry; a reject test that reaches the retry is open in RUST_PARITY_SPEC 19.43).
 
 ## 9. Example
 ```
