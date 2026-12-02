@@ -4333,7 +4333,7 @@ mutate|tests/runtime/g10a_sdl23_write_deadline_memory.pruv	6 cases: ok 3, error 
 mutate|tests/runtime/g10a_sdl24_direct_read.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, ok 1	0/parse=7dbc880aef35	1/parse=94022fc23a8a	2/parse=f8d9c826167b	3/parse=b4fd82828f0a	4/parse=88c52a1f27d8	5/parse=1cae7b0cb69f
 mutate|tests/runtime/g10a_sdl24_drain_busy.pruv	6 cases: ok 3, error parse/syntax 2, error parse/bad_char 1	0/parse=2dc2a3ec193a	1/parse=ee2352f9fd2c	2/parse=2796234d7f09	3/parse=ee2352f9fd2c	4/parse=18cec5d109de	5/parse=da0000f922c9
 mutate|tests/runtime/g10a_sdl24_read_deadline_memory.pruv	6 cases: error parse/syntax 2, ok 2, error parse/bad_char 1, error parse/reserve	0/parse=8eeebd9c04f0	1/parse=6cb25e7fb49f	2/parse=5449237760dd	3/parse=ecb256e8063e	4/parse=0552f59e2e06	5/parse=9052396ec6ee
-mutate|tests/runtime/g10a_sdl25_direct_more.pruv	6 cases: error parse/bad_char 2, error parse/reserved_name 2, error parse/syntax	0/parse=93c213b81e14	1/parse=e0455b2eafbc	2/parse=9cc8369ccb13	3/parse=15b88f40d29c	4/parse=9c746d289ff8	5/parse=0ba00937be1d
+mutate|tests/runtime/g10a_sdl25_direct_more.pruv	6 cases: error parse/reserved_name 4, error parse/bad_char 2	0/parse=65c46d721862	1/parse=63dde5159c52	2/parse=5b8604736dba	3/parse=83eb199cd1d1	4/parse=abfc5943f622	5/parse=8e9b5005a523
 mutate|tests/runtime/g10a_sdl25_direct_spawn_fail.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=d9031d3a37e7	1/parse=2bbda8fa2671	2/parse=7768d413b71a	3/parse=cc22ef162725	4/parse=da6afccc8976	5/parse=9cd18e8676e9
 mutate|tests/runtime/g10a_sdl25_poll_fail.pruv	6 cases: error parse/syntax 2, ok 2, error parse/bad_char 1, error parse/reserve	0/parse=9b859807d6ce	1/parse=4be6b00d3353	2/parse=37a0cfd2eb1b	3/parse=81893864be57	4/parse=a6ff0ef27704	5/parse=5859e0041cf1
 mutate|tests/runtime/g10a_sdl27_transport_order.pruv	6 cases: ok 2, error parse/bad_char 1, error parse/module_file 1, error parse/pa	0/parse=f1bb38b022ff	1/parse=44a08643ed2d	2/parse=ee2352f9fd2c	3/parse=ebd048a1fcdd	4/parse=ee2352f9fd2c	5/parse=530259bd3843
@@ -5105,7 +5105,7 @@ runtime|tests/runtime/g10a_sdl23_write_deadline_memory.pruv	1 case: ok 1	parse=4
 runtime|tests/runtime/g10a_sdl24_direct_read.pruv	1 case: ok 1	parse=ed149a6a07da
 runtime|tests/runtime/g10a_sdl24_drain_busy.pruv	1 case: ok 1	parse=a2754ce45893
 runtime|tests/runtime/g10a_sdl24_read_deadline_memory.pruv	1 case: ok 1	parse=1ebc07339c3c
-runtime|tests/runtime/g10a_sdl25_direct_more.pruv	1 case: ok 1	parse=ca85f9262a36
+runtime|tests/runtime/g10a_sdl25_direct_more.pruv	1 case: ok 1	parse=950bb71070dc
 runtime|tests/runtime/g10a_sdl25_direct_spawn_fail.pruv	1 case: ok 1	parse=f16a272700dc
 runtime|tests/runtime/g10a_sdl25_poll_fail.pruv	1 case: ok 1	parse=1e037b3f5ae7
 runtime|tests/runtime/g10a_sdl27_transport_order.pruv	1 case: error parse/module_file 1	parse=81a30d7f6f48

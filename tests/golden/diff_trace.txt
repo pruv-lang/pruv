@@ -2174,7 +2174,7 @@ runtime|tests/runtime/g10a_sdl23_write_deadline_memory.pruv	1 case: obl=32 1	def
 runtime|tests/runtime/g10a_sdl24_direct_read.pruv	1 case: obl=136 1	default=da70e69f2302
 runtime|tests/runtime/g10a_sdl24_drain_busy.pruv	1 case: obl=15 1	default=4a4910bff4dd
 runtime|tests/runtime/g10a_sdl24_read_deadline_memory.pruv	1 case: obl=31 1	default=e59c3a8ca4ad
-runtime|tests/runtime/g10a_sdl25_direct_more.pruv	1 case: obl=360 1	default=f81ce661c494
+runtime|tests/runtime/g10a_sdl25_direct_more.pruv	1 case: obl=420 1	default=28b6365adf10
 runtime|tests/runtime/g10a_sdl25_direct_spawn_fail.pruv	1 case: obl=21 1	default=90997490e5bc
 runtime|tests/runtime/g10a_sdl25_poll_fail.pruv	1 case: obl=136 1	default=6a05ac8553d9
 runtime|tests/runtime/g10a_sdl27_transport_order.pruv	1 case: obl=0 1	default=80d8786f8302

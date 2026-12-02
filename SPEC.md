@@ -3605,10 +3605,10 @@ whatever a descendant holds (R-6l-5).
   `tests/runtime/g10a_sdl25_direct_more` (all three ways reach the full 1 MiB again). It runs with the test-only async
   hook `queue_len` (SD-LANG-28, SD-LANG-29; no code without it): `ev_proc_wait`, `ev_proc_wait_for` (when it ends the
   slot) and `ev_proc_write_for` record the longest stream queue of the loop under the loop lock where they return
-  (`PRUV_HOOK_QUEUED`), so the bar counts the bytes queued when the step returned, not bytes a reader queued while
+  (`PRUV_HOOK_QUEUED`; an empty `ev_proc_write_for` returns before the queue is touched and records nothing), so the bar counts the bytes queued when the step returned, not bytes a reader queued while
   later reads made room (SD-LANG-28 recorded it at the first read). Process reader threads send fixed 3000-byte batches
   (they read until 3000 bytes or end of file), so with 1048576 = 349 * 3000 + 1576 the batch that reaches the cap is
-  split at any load: 1576 bytes are queued and the 1424-byte remainder is kept; the first split records the remainder's
+  split at any load on targets with the direct pipe read (unix: the reader thread starts with an empty slot 0 queue; elsewhere the reader runs before the slot is added, so the test checks the split on unix only): 1576 bytes are queued and the 1424-byte remainder is kept; the first split records the remainder's
   length (`PRUV_HOOK_SPLIT`) and the test asserts 1424 after `ev_proc_wait`. The test then reads both streams to end of
   file (stderr is read and dropped) and checks that stdout gives exactly the child's 2 MiB with every byte equal to the
   child's byte at that offset, so the remainder arrives once and in order after the cap was read. With the old
@@ -4603,15 +4603,20 @@ fn pair(n: i64) -> i64
   [measure may be negative](tests/must_reject/sdl5_loop_neg.pruv).
 - R-6r-4a **Loop ended by a deadline (design, SD-LANG-29, gap SD34-PB; not implemented).** Hand Rust loops on a
   transport step until a line arrives or the overall deadline passes; Pruv needs `decreases` (R-6r-4), and no measure ties
-  loop steps to a timer, so such loops keep a step cap (grok `rpc::pump`). Proposed sound form: a monotonic clock read
-  `ev_now_ms(l) -> i64` (ghost-visible, `Instant`-based) and a wait `ev_wait_until(l, d)` whose contract says that when it
-  returns with no event, `ev_now_ms(l) >= d` or `ev_now_ms(l) > old(ev_now_ms(l))` (the runtime blocks at least 1 ms or
-  until an event); an iteration that consumes an event lowers a second, bounded component (bytes left under the 1 MiB read
-  cap, R-6l-5f). With K = cap + 1 the loop then reads `loop invariant 0 <= cap_left && cap_left < K .. decreases
-  max(d - ev_now_ms(l), 0) * K + cap_left { .. }` under the existing R-6r-4 rule (a time step lowers the first factor by
-  at least 1, an event lowers `cap_left`), so no new verifier rule is needed, only the two runtime contracts and a bound
-  on `d` (d <= now + 86400000, as `ev_wait`'s range) that keeps the product in i64. Rejected until then:
-  `parse/loop_unsupported` (no `decreases`). Rows: RUST_PARITY 19.59.
+  loop steps to a timer, so such loops keep a step cap (grok `rpc::pump`). Proposed sound form: every effect step that
+  returns a `Loop` stores one monotonic (`Instant`-based) millisecond reading in that value, and `ev_now_ms(l) -> i64`
+  reads the stored value (an observer of `l`, so two reads of the same `l` agree, as the other `ev_*` observers do; no
+  `old` is needed). `ev_wait_until(l, d)` ensures `ev_now_ms(result) >= ev_now_ms(l)`, and when `result` has no event,
+  `ev_now_ms(result) > ev_now_ms(l)` or `ev_now_ms(result) >= d`. The 1 MiB read cap refills, so it is not a measure;
+  the second component is a program counter `left` of events allowed within one clock reading: it is set to `N` when
+  `ev_now_ms` strictly grew and lowered by one on an event at the same reading, and `left == 0` leaves the loop
+  (an error the caller reports). The loop reads `loop invariant 0 <= left && left <= N .. decreases
+  max(d - ev_now_ms(l), 0) * (N + 1) + left { .. }` under the existing R-6r-4 rule: a step whose reading grew lowers
+  the first factor by at least 1 (the reset of `left` stays under `N + 1`), a step at the same reading lowers `left`.
+  The path where `ev_now_ms(l) >= d` must `break` (or return) before `continue` or the end of the body, since an
+  immediate return at `now == d` lowers neither part. Bounds: `d <= ev_now_ms(l) + 86400000` (as `ev_wait`'s range)
+  and `N <= 1000000`, which keep the product in i64. Rejected until then: `parse/loop_unsupported` (no `decreases`).
+  Rows: RUST_PARITY 19.59.
 - R-6r-5 **Value `if` of `Result<(), E>` (SD-LANG-5, 2026-12-01).** `()` counts as a value payload, so a value `if`
   or `match` may choose a `Result<(), E>` (and `Option<E>`, `Result<P, E>`) when `E` and `P` are values (R-6w-2), as in
   hand Rust `let e = if wire { env_check_wire(n) } else { env_check(n) };`. Each arm is proved under its path

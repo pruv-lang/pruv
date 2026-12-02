@@ -19,7 +19,8 @@ fn main(){
  let got=sol::queued(&child,3,&[]);
  assert_eq!(got, 2<<20, "slot 0 bytes (how 3)");
  assert!(q()>=1<<20 && q()!=usize::MAX, "queue after ev_proc_wait: {}", q());
- assert_eq!(split(), 3000-1576, "split remainder after ev_proc_wait");
+ // unix only: elsewhere the reader threads run before the slot is added (no direct pipe read), so no cap split is due
+ if cfg!(unix) { assert_eq!(split(), 3000-1576, "split remainder after ev_proc_wait"); }
  // a stdin write that waits on slot 1 also reads slot 0's pipe into its queue
  let data=vec![7u8;4<<20];
  reset();
