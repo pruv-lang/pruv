@@ -1,0 +1,28 @@
+// SD-LANG-25 (SPEC R-6l-5e, 19.49 (5)): a loop with a listener and a direct process slot starts the slot's reader threads
+// at ev_wait; with the async hook direct_spawn_fail every process slot's start fails. The wait reports a slot error
+// event (kind 5) for the process slot with setup error 2 (it is not left with a stream nobody reads), the listener slot
+// is untouched, and ev_close reports 2. Returns 100 * (event 5 on slot 1) + 10 * (listener slot still kind 2) - the
+// ev_close error, or -k on a failed step.
+pub fn mixed(program: str) -> i64 ! async, net, proc, alloc
+{
+  let x: Listener = net_listen("127.0.0.1", 0);
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, "sleep");
+  let p: Process = proc_spawn(program, args, "");
+  let mut l: Loop = ev_new(2);
+  l = ev_add_listener(move l, move x);
+  l = ev_add_process(move l, move p);
+  if !ev_ok(l) {
+    let r0: Result<i64> = ev_close(move l);
+    return -1;
+  }
+  l = ev_wait(move l, 2000);
+  let mut out: i64 = 0;
+  if ev_ok(l) && ev_event_kind(l) == 5 && ev_event_slot(l) == 1 && !ev_write_open(l, 1) { out = out + 100; }
+  if ev_ok(l) && ev_kind(l, 0) == 2 { out = out + 10; }
+  let r: Result<i64> = ev_close(move l);
+  match r {
+    Ok(k) => { return out; }
+    Err(e) => { return out - e; }
+  }
+}

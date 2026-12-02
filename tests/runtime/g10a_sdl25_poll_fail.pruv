@@ -1,0 +1,142 @@
+// SD-LANG-25 (SPEC R-6l-5e, 19.49 (1)): with the async hook poll_fail every poll of a direct pipe fails (not EINTR).
+// ev_wait then starts the reader threads of the direct slots and waits on the condvar; ev_proc_wait_for waits out its
+// slice. The values and order are those of the direct path: end of file, a line in two pieces, a deadline, the 1 MiB cap.
+// gather: stdout of `program mode arg` read with ev_wait(ms) + ev_proc_read_into until end of file or a timeout event
+// (stderr read and dropped); the child is removed if it is still running.
+pub fn gather(program: str, mode: str, arg: str, ms: i64) -> [u8] ! async, net, proc, alloc
+{
+  let mut out: [u8] = alloc(0, 0);
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, mode);
+  args = proc_args_push(move args, arg);
+  let p: Process = proc_spawn(program, args, "");
+  let mut l: Loop = ev_new(2);
+  l = ev_add_process(move l, move p);
+  if !ev_ok(l) {
+    let r0: Result<i64> = ev_close(move l);
+    return out;
+  }
+  l = ev_proc_close_stdin(move l, 0);
+  let mut chunk: [u8] = alloc(4096, 0);
+  let mut n: i64 = 0;
+  let mut going: bool = true;
+  let mut rounds: i64 = 100000;
+  while going && ev_ok(l) && rounds > 0 decreases rounds {
+    l = ev_wait(move l, ms);
+    if ev_event_kind(l) == 0 {
+      going = false;
+    } else {
+      l = ev_proc_read_into(move l, 0, 1, inout chunk, inout n);
+      if n > 0 { arr_append(inout out, chunk, 0, n); }
+      l = ev_proc_read_into(move l, 0, 2, inout chunk, inout n);
+      if ev_ok(l) && ev_eof(l, 0) { going = false; }
+    }
+    rounds = rounds - 1;
+  }
+  if ev_ok(l) && ev_kind(l, 0) == 3 {
+    if ev_eof(l, 0) {
+      l = ev_proc_wait(move l, 0);
+      if ev_exit(l) != 0 { arr_push(inout out, 33); }
+    } else {
+      l = ev_remove(move l, 0);
+    }
+  }
+  let r: Result<i64> = ev_close(move l);
+  match r {
+    Ok(k) => { return out; }
+    Err(e) => { arr_push(inout out, 35); return out; }
+  }
+}
+// cap: `flood size 0` writes `size` bytes to stdout and to stderr in 4096-byte turns. Phase 1 reads stdout only, until
+// `size` bytes or a 300 ms timeout; phase 2 reads both streams to end of file. Returns phase-1 stdout + (stdout << 21)
+// + (stderr << 42), or -k on a failed step.
+pub fn cap(program: str, size: str, want: i64) -> i64 ! async, net, proc, alloc
+{
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, "flood");
+  args = proc_args_push(move args, size);
+  args = proc_args_push(move args, "0");
+  let p: Process = proc_spawn(program, args, "");
+  let mut l: Loop = ev_new(2);
+  l = ev_add_process(move l, move p);
+  if !ev_ok(l) {
+    let r0: Result<i64> = ev_close(move l);
+    return -1;
+  }
+  l = ev_proc_close_stdin(move l, 0);
+  let mut chunk: [u8] = alloc(65536, 0);
+  let mut n: i64 = 0;
+  let mut first: i64 = 0;
+  let mut going: bool = true;
+  let mut rounds: i64 = 100000;
+  while going && ev_ok(l) && rounds > 0 decreases rounds {
+    l = ev_wait(move l, 300);
+    if ev_event_kind(l) == 0 {
+      going = false;
+    } else {
+      l = ev_proc_read_into(move l, 0, 1, inout chunk, inout n);
+      first = first + n;
+      if first >= want { going = false; }
+    }
+    rounds = rounds - 1;
+  }
+  let mut out: i64 = first;
+  let mut err: i64 = 0;
+  going = true;
+  rounds = 100000;
+  while going && ev_ok(l) && rounds > 0 decreases rounds {
+    l = ev_wait(move l, 5000);
+    if ev_event_kind(l) == 0 {
+      going = false;
+    } else {
+      l = ev_proc_read_into(move l, 0, 1, inout chunk, inout n);
+      out = out + n;
+      l = ev_proc_read_into(move l, 0, 2, inout chunk, inout n);
+      err = err + n;
+      if ev_ok(l) && ev_eof(l, 0) { going = false; }
+    }
+    rounds = rounds - 1;
+  }
+  if !ev_ok(l) || !ev_eof(l, 0) {
+    let r1: Result<i64> = ev_close(move l);
+    return -2;
+  }
+  l = ev_proc_wait(move l, 0);
+  let code: i64 = ev_exit(l);
+  let r: Result<i64> = ev_close(move l);
+  if code != 0 { return -3; }
+  match r {
+    Ok(k) => { return first + out * 2097152 + err * 4398046511104; }
+    Err(e) => { return -4; }
+  }
+}
+// exact: `errout size size` writes exactly `size` bytes to stderr and then to stdout and exits 0 without reading them;
+// ev_proc_wait_for fills both queues to the cap and must still see both ends of file (the reader threads did) and free
+// the slot with exit code 0. -k on a failed step, -5 when the slot is still there after 30 waits of 100 ms.
+pub fn exact(program: str, size: str) -> i64 ! async, net, proc, alloc
+{
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, "errout");
+  args = proc_args_push(move args, size);
+  args = proc_args_push(move args, size);
+  let p: Process = proc_spawn(program, args, "");
+  let mut l: Loop = ev_new(2);
+  l = ev_add_process(move l, move p);
+  if !ev_ok(l) {
+    let r0: Result<i64> = ev_close(move l);
+    return -1;
+  }
+  l = ev_proc_close_stdin(move l, 0);
+  let mut rounds: i64 = 30;
+  while ev_ok(l) && ev_kind(l, 0) == 3 && rounds > 0 decreases rounds {
+    l = ev_proc_wait_for(move l, 0, 100);
+    rounds = rounds - 1;
+  }
+  let mut out: i64 = -5;
+  if ev_ok(l) && ev_kind(l, 0) == 0 { out = ev_exit(l); }
+  let r: Result<i64> = ev_close(move l);
+  match r {
+    Ok(k) => { return out; }
+    Err(e) => { return -4; }
+  }
+}

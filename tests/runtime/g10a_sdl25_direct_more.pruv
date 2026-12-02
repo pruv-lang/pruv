@@ -1,0 +1,120 @@
+// SD-LANG-25 (SPEC R-6l-5e, 19.49 (3) and (4)): while ev_proc_wait_for waits for one process slot, or a stdin write
+// waits for its pipe, the direct pipes of every other process slot are read into their queues (up to the 1 MiB cap, as
+// their reader threads did), so the other child is not held at the pipe size. An empty destination still observes end of
+// file.
+// queued: the stdout bytes slot 0 gives at once (ev_proc_read_into with no ev_wait) after a step on slot 1 of `how`
+// (1: ev_proc_wait_for on a `nap 400` child, 2: a 300 ms stdin write to a `sleep` child that never reads, 3: ev_proc_wait
+// on a `nap 400` child). Slot 0 is
+// `flood 2097152 0` with stdin closed. -k on a failed step.
+pub fn queued(program: str, how: i64, data: [u8]) -> i64 ! async, net, proc, alloc
+{
+  let mut a0: ProcessArgs = proc_args_new();
+  a0 = proc_args_push(move a0, "flood");
+  a0 = proc_args_push(move a0, "2097152");
+  a0 = proc_args_push(move a0, "0");
+  let p0: Process = proc_spawn(program, a0, "");
+  let mut a1: ProcessArgs = proc_args_new();
+  if how != 2 {
+    a1 = proc_args_push(move a1, "nap");
+    a1 = proc_args_push(move a1, "400");
+  } else {
+    a1 = proc_args_push(move a1, "sleep");
+  }
+  let p1: Process = proc_spawn(program, a1, "");
+  let mut l: Loop = ev_new(2);
+  l = ev_add_process(move l, move p0);
+  l = ev_add_process(move l, move p1);
+  if !ev_ok(l) {
+    let r0: Result<i64> = ev_close(move l);
+    return -1;
+  }
+  l = ev_proc_close_stdin(move l, 0);
+  if how == 3 {
+    l = ev_proc_close_stdin(move l, 1);
+    l = ev_proc_wait(move l, 1);
+    if !ev_ok(l) || ev_kind(l, 1) != 0 {
+      let r3: Result<i64> = ev_close(move l);
+      return -2;
+    }
+  } else if how == 1 {
+    l = ev_proc_close_stdin(move l, 1);
+    l = ev_proc_wait_for(move l, 1, 3000);
+    if !ev_ok(l) || ev_kind(l, 1) != 0 {
+      let r1: Result<i64> = ev_close(move l);
+      return -2;
+    }
+  } else {
+    l = ev_proc_write_for(move l, 1, data, 300);
+    if !ev_ok(l) || ev_write_open(l, 1) {
+      let r2: Result<i64> = ev_close(move l);
+      return -3;
+    }
+  }
+  let mut chunk: [u8] = alloc(65536, 0);
+  let mut n: i64 = 1;
+  let mut total: i64 = 0;
+  let mut rounds: i64 = 1000;
+  while n > 0 && ev_ok(l) && rounds > 0 decreases rounds {
+    l = ev_proc_read_into(move l, 0, 1, inout chunk, inout n);
+    total = total + n;
+    rounds = rounds - 1;
+  }
+  let r: Result<i64> = ev_close(move l);
+  match r {
+    Ok(k) => { return total; }
+    Err(e) => { return -4; }
+  }
+}
+// empty: `args a b` read only with an empty destination (20 waits), then with a 4096-byte buffer until nothing is left,
+// then again only with an empty destination until the slot is at end of file (or 200 waits). Returns the bytes read with
+// the buffer, 35 for any byte an empty read gave, and 33 when the end of file was seen in the last phase.
+pub fn empty(program: str) -> [u8] ! async, net, proc, alloc
+{
+  let mut out: [u8] = alloc(0, 0);
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, "args");
+  args = proc_args_push(move args, "a b");
+  let p: Process = proc_spawn(program, args, "");
+  let mut l: Loop = ev_new(1);
+  l = ev_add_process(move l, move p);
+  if !ev_ok(l) {
+    let r0: Result<i64> = ev_close(move l);
+    return out;
+  }
+  l = ev_proc_close_stdin(move l, 0);
+  let mut none: [u8] = alloc(0, 0);
+  let mut chunk: [u8] = alloc(4096, 0);
+  let mut n: i64 = 0;
+  let mut ended: bool = false;
+  let mut rounds: i64 = 20;
+  while ev_ok(l) && rounds > 0 decreases rounds {
+    l = ev_wait(move l, 100);
+    l = ev_proc_read_into(move l, 0, 1, inout none, inout n);
+    if n != 0 { arr_push(inout out, 35); }
+    l = ev_proc_read_into(move l, 0, 2, inout none, inout n);
+    if n != 0 { arr_push(inout out, 35); }
+    rounds = rounds - 1;
+  }
+  let mut going: bool = true;
+  rounds = 100;
+  while going && ev_ok(l) && rounds > 0 decreases rounds {
+    l = ev_proc_read_into(move l, 0, 1, inout chunk, inout n);
+    if n > 0 { arr_append(inout out, chunk, 0, n); } else { going = false; }
+    rounds = rounds - 1;
+  }
+  rounds = 200;
+  while !ended && ev_ok(l) && rounds > 0 decreases rounds {
+    l = ev_wait(move l, 100);
+    l = ev_proc_read_into(move l, 0, 1, inout none, inout n);
+    if n != 0 { arr_push(inout out, 35); }
+    l = ev_proc_read_into(move l, 0, 2, inout none, inout n);
+    if ev_ok(l) && ev_eof(l, 0) { ended = true; }
+    rounds = rounds - 1;
+  }
+  if ended { arr_push(inout out, 33); }
+  let r: Result<i64> = ev_close(move l);
+  match r {
+    Ok(k) => { return out; }
+    Err(e) => { arr_push(inout out, 36); return out; }
+  }
+}

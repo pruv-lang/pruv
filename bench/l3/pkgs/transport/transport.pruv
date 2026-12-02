@@ -92,18 +92,19 @@ pub fn scan(inout st: Reader, inout line: [u8], chunk: [u8], cap: i64) -> () ! a
  st.status=-6;
  if st.at < st.end { take(inout st, inout line, chunk, cap); }
 }
-// The need-more path of hand `Rpc::step` (`recv_timeout`): the overall and init timers, then one stdout chunk
-// (scanned at once), then a 10 ms wait or the child's exit.
+// The need-more path of hand `Rpc::step`: a live slot goes on to the read at once (hand `recv_timeout` takes a ready line
+// before it looks at the deadline); a slot that is gone looks at the overall and init timers first, then fails (-5).
 fn wake(take l: Loop, slot: i64, overall: i64, init: i64, ready: bool, inout st: Reader) -> Loop ! async, alloc
  ensures st.at == old(st).at && st.exit == old(st).exit && st.end == old(st).end
  ensures st.status == -6 ==> ev_ok(result) && 0 <= slot && slot < ev_cap(result) && ev_kind(result,slot) == 3
 {
+ if ev_ok(l) { if live(l,slot) { return move l; } }
  let q: Loop = poll(move l,overall,init,ready,inout st,0);
- if st.status != -6 { return move q; }
- if !ev_ok(q) { st.status=-5; return move q; }
- if !live(q,slot) { st.status=-5; return move q; }
+ if st.status == -6 { st.status=-5; }
  return move q;
 }
+// One stdout chunk (scanned at once; a complete line ends the step before the timers, bytes with no line look at the
+// timers with no wait), else the 10 ms wait with the overall and init timers, or after end of file the child's exit.
 fn fill(take l: Loop, slot: i64, overall: i64, init: i64, ready: bool, cap: i64,
  inout st: Reader, inout line: [u8], inout chunk: [u8]) -> Loop ! async, proc, alloc
  requires 0 <= st.at && st.at <= st.end && 0 <= st.end && st.end <= 65536 && len(chunk) == 65536
@@ -116,7 +117,15 @@ fn fill(take l: Loop, slot: i64, overall: i64, init: i64, ready: bool, cap: i64,
  if live(q,slot) && !ev_eof(q,slot) {
  let mut got: i64 = 0;
  q=ev_proc_read_into(move q,slot,1,inout chunk,inout got);
- if ev_ok(q) { st.end=got; st.at=0; if got > 0 { take(inout st, inout line, chunk, cap); } }
+ if ev_ok(q) { st.end=got; st.at=0;
+ if got > 0 {
+ take(inout st, inout line, chunk, cap);
+ // bytes with no complete line still look at the timers (no wait): a child that writes without a newline times out
+ if st.status == -6 { q=poll(move q,overall,init,ready,inout st,0); }
+ if !ev_ok(q) { st.status=-5; }
+ return move q;
+ }
+ }
  }
  }
  if st.status == -6 && ev_ok(q) {
@@ -135,8 +144,7 @@ fn fill(take l: Loop, slot: i64, overall: i64, init: i64, ready: bool, cap: i64,
  return move q;
 }
 // The common start of every receive step: the buffered bytes are scanned first (a complete line or -3 returns at once),
-// then the timers and the child's liveness (hand `Rpc::step` before `recv_timeout`). st.status stays -6 when more bytes
-// are needed.
+// then the child's liveness (hand `Rpc::step` before `recv_timeout`). st.status stays -6 when more bytes are needed.
 fn begin(take l: Loop, slot: i64, overall: i64, init: i64, ready: bool, cap: i64,
  inout st: Reader, inout line: [u8], chunk: [u8]) -> Loop ! async, alloc
  requires 0 <= st.at && st.at <= st.end && 0 <= st.end && st.end <= 65536 && len(chunk) == 65536
