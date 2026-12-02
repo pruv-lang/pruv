@@ -6273,6 +6273,34 @@ safety net. The program may be correct; make the proof easier. What helps, in or
 - Add the small facts the step needs as extra invariants (simple bounds between your variables), rather than `assert`s.
 - Which shapes time out can differ slightly between the Python and Rust compilers; a proof meant to be kept should
   pass both.
+- R-8-2 **A function's query does not depend on unrelated declarations (SD-LANG-21, SD25-G3).** The solver's search
+  depends on symbol names, so a sort is named by its type only (`Doc`, a generic instance by its type text, a map by
+  its key text; constructors carry the same name, so two instances never share a `None`), never by its position among
+  the program's declarations: adding, removing or moving a type no function uses leaves every other function's query
+  text, and so its verdict, unchanged (a type parameter's sort still carries its function's place; the guarantee is
+  about type declarations). The retry of a query that ran out of its shared-context budget checks the query's printed
+  SMT-LIB text in a fresh context (the same input the text-level checks see): an unsat or unknown answer there is the
+  verdict; a sat answer is checked again on a translated copy, whose answer is the verdict (a model gives the
+  counterexample; that check may also end unknown or unsat). A query that declares
+  a name of the form `a!N` (a variable `a`) is not read back, because z3's printer gives its `let` aliases the same
+  form and the text would mean another query; that retry checks a translated copy, as before
+  ([tests/runtime/lgaps18_word_mask.pruv](tests/runtime/lgaps18_word_mask.pruv) is such a query). Tests:
+  [accept](tests/spec/r8_2_unrelated_decls.pruv), [reject](tests/spec/r8_2_unrelated_decls_reject.pruv), and the
+  cargo test `pruvc-rs/crates/pruv-proof/tests/unrelated_decls.rs` (the same function's query text with an unrelated
+  module before and after it; two instances of one generic type reading back; the R-8-3 retry's query text with an
+  unrelated module before the function).
+- R-8-3 **A query the solver gives up on is asked again with its `let` terms named (SD-LANG-21, SD25-G2).** An
+  immutable integer `let` bound to arithmetic (`let v = j + 1;`) is the expanded term in every query, and the solver
+  normalizes `tape[6 * (j + 1) + 3]` to `tape[9 + 6 * j]`, which no `tape[6 * t + 3]` trigger matches. When an
+  obligation ends without a proof and without a counterexample, it is checked once more with each such term replaced by
+  a constant named after the local and its place among the function's such lets (`v!let0`), and the defining equation
+  (`v = j + 1`) added: the same formula as the first stage's query (without the lemmas later stages add, so a weaker
+  premise), so only an unsat answer counts (it is a proof); otherwise the first verdict stands. Invariant inference
+  search does not take this retry. The quantifier is then instantiated at `t = v`, so
+  `forall t in 0..len(tape) / 6: t < tape[6 * t + 3]` gives `v < tape[6 * v + 3]` with no proof-only `assert`.
+  Queries that prove (or fail with a counterexample) are unchanged. Tests: [accept](tests/spec/r8_3_let_trigger.pruv),
+  [reject](tests/spec/r8_3_let_trigger_reject.pruv), [reject: two lets](tests/spec/r8_3_two_lets_reject.pruv) (rejected with a counterexample on the first check,
+  before any retry; a reject test that reaches the retry is open in RUST_PARITY_SPEC 19.43).
 
 ## 9. Example
 ```

@@ -1772,3 +1772,26 @@ Item 2 status: closing grok row 20 needs byte forms of `text::trim_span`, `turns
 | a string literal argument of `is_char_boundary` / `floor_char_boundary` | counts as an allocation (`missing_effect` without `! alloc`), as before SD-LANG-20 for `is_char_boundary`; pass it as a static `&str` like `str_parse_i64` (R-6e-28) on both backends | `effect/missing_effect` | unchanged | both |
 | R-6o-8 recursive values after `unreveal` | the size / well-formedness facts of a recursive value first observed in a block keep their term id in the dedup set, so a later read does not repeat them (weakening only) | correct programs may be rejected | unchanged | n/a |
 | R-6e-31i tests (end audit B) | only `String` locals are tested; add collection, extended record, `Option<P>` locals, a consuming `match` binder and scrutinee, and a value `if` at a failing check | n/a | n/a | runtime |
+
+### 19.42 SD-LANG-21 (2026-12-02)
+
+| item | rule | change | tests | LLVM |
+|---|---|---|---|---|
+| SD25-G3 prover stability (SHAPE-DIFF-25 gap; blocked json J1/A3 and gap rows 9, 10) | R-8-2 | a declaration no function uses changed other functions' queries: sorts were named by declaration position (`m1t13!` vs `m1t14!`) and generics by a program-wide first-use counter, and z3's search depends on names. Sorts are now named by type text only. The capped retry checks the query's printed SMT-LIB text in a fresh context (the translated copy gave up at 20M on a query the text form proves at 7.3M). mcp and codex with the J1/A3 `Units` patch verify | `tests/spec/r8_2_*`, cargo `pruv-proof/tests/unrelated_decls.rs` (fails before), `rlimit_check.rs` capped retry keeps the model | n/a (verifier) |
+| SD25-G2 trigger at a let-bound index (mcp `field` / `fields4` hint) | R-8-3 | `let v = j + 1` stays the expanded term in every query (naming it in every query sent the mcp skip-link quantifiers into matching loops: 12 new verify_unknown); an obligation that ends Unknown with no model is asked once more with the let terms named and `v = j + 1` added; only unsat counts | `tests/spec/r8_3_let_trigger*` (accept is verify_unknown before) | n/a (verifier) |
+| end audit (A Codex, B Claude) | R-8-2, R-8-3 | m3_all found the text read-back misreading a query that declares `a!N` (z3 names its `let` aliases `a!N`; runtime/lgaps18_word_mask aborted): such a query keeps the translated copy, and a parse error falls back instead of aborting. The audits found two instances of one generic type sharing constructor names (text not readable back), instance names dropping a type parameter's owner, and R-8-3 constants named by a context-wide term id: instances and constructors are now named by the structural key, constants `{local}!let{n}` by their place in the function; SPEC wording of both rows corrected | cargo `unrelated_decls.rs` two instances read back and the R-8-3 retry query unchanged by an unrelated module (both fail on the previous naming), sys.rs unit test of the `a!N` check, `tests/spec/r8_3_two_lets_reject` | n/a (verifier) |
+
+### 19.43 SD-LANG-22 (open, from SD-LANG-21)
+
+All 19.41 rows except SD25-G2 / SD25-G3 carry over unchanged (the 2-hour cap was spent on the two prover rows):
+P18a-2 LLVM f64 (main runs it as its own bundle), R30, 19.31 rest, W for `String` arguments of `is_char_boundary` /
+`floor_char_boundary`, the writer panic after the slot end test, optional audit tests, R-6e-31i owners outside the
+failing function's scopes and its test gaps, the string literal argument as a static `&str`, R-6o-8 recursive values
+after `unreveal`, and the `fail_args` `_ => vec![]` default arm (SD-LANG-20 confirm audit, not yet a row). New:
+
+| item | design | rejects today | proof story | LLVM |
+|---|---|---|---|---|
+| R-8-3 retry scope | the retry runs only after an Unknown verdict; a let whose term reaches the goal only through a loop havoc or a call summary is not named (the pair is per path); measure whether naming lets also in the first query is affordable once the matching-loop shapes in pkgs (`tape[6 * tape[6 * t + 4] + 3]`) carry explicit triggers | n/a | unchanged | n/a |
+| fresh constant names in read-back text | not reproduced (end audit B): z3 fresh names (`parse_value!N`, `base!k`) could print alike in one query; a clash would now fall back to the translated copy (no abort), but the R-8-2 read-back would be lost for that query | n/a | R-8-2 | n/a |
+| R-8-3 reject test that reaches the retry | confirm audit A: r8_3_two_lets_reject is rejected by a counterexample on the first check, so no reject test runs the retry with two `!let` constants | n/a | R-8-3 | n/a |
+| mcp hint removal | without the proof-only `assert forall t in v..v+1` hints in bench/l3/mcp/packet.pruv the mcp build did not finish in 13 minutes (with them: ok); R-8-3 closes the reduced repro only, so the hints stay until the retry also covers that shape | n/a | R-8-3 | n/a |

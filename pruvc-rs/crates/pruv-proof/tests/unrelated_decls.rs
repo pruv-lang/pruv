@@ -1,0 +1,118 @@
+//! SD-LANG-21 (SD25-G3): declaring a type a function does not use must not change that function's queries. A sort
+//! used to carry the type's position among all of the program's declarations (`m1t13!` became `m1t14!` when a struct
+//! was declared earlier), and a generic instance a program-wide first-use number; z3's search depends on symbol names,
+//! so one more borrowing struct in another package turned a proved postcondition into `verify_unknown`.
+
+use pruv_proof::model::reset_model_seq;
+use pruv_proof::obligation::Trace;
+use pruv_proof::verify_program;
+
+const F: &str = "struct Doc { a: i64, low: Option<i64> }
+enum Kind { Plain, Pair(x: i64, y: i64) }
+
+fn f(d: Doc, k: Kind) -> i64
+  requires d.a >= 0
+  ensures result >= 0
+{
+  match k {
+    Kind::Pair(x, y) => { if x > 0 { return x; } }
+    Kind::Plain => {}
+  }
+  match d.low {
+    Some(v) => { if v > d.a { return v; } return d.a; }
+    None => { return d.a; }
+  }
+}
+";
+
+const UNRELATED: &str = "struct Units { bytes: ref [u8], pos: i64, stop: i64, json: bool, low: Option<u16> }
+enum Mode { Off, On(n: Option<i64>) }
+struct Pairs { left: Option<bool>, right: i64 }
+";
+
+/// (fn name, SMT-LIB text of every attempt) of the verified program; every obligation must be proved.
+fn queries(src: &str, name: &str) -> Vec<String> {
+    reset_model_seq();
+    let mut prog = pruv_core::parse(src).expect("parse");
+    let tt = pruv_core::check::check(&mut prog).expect("check");
+    let mut trace = Trace::adapter();
+    let errs = verify_program(&prog, &tt, Some(&mut trace)).expect("verify");
+    assert!(errs.is_empty(), "verification failed: {:?}", errs.iter().map(|e| e.to_string()).collect::<Vec<_>>());
+    let out: Vec<String> = trace
+        .obligations
+        .iter()
+        .filter(|o| o.fn_name == name)
+        .flat_map(|o| o.attempts.iter().map(|a| a.smt2.clone()))
+        .collect();
+    assert!(!out.is_empty(), "no queries recorded for {name}");
+    out
+}
+
+#[test]
+fn unrelated_declarations_leave_queries_unchanged() {
+    let alone = queries(F, "f");
+    for (what, src) in [
+        ("before", format!("{UNRELATED}\n{F}")),
+        ("after", format!("{F}\n{UNRELATED}")),
+    ] {
+        let with = queries(&src, "f");
+        assert_eq!(alone.len(), with.len(), "unrelated declarations {what} f changed the query count");
+        for (a, b) in alone.iter().zip(&with) {
+            assert_eq!(a, b, "unrelated declarations {what} f changed a query");
+        }
+    }
+}
+
+/// Two instances of one generic type in one query: their sorts and constructors (`None` of each) have distinct names,
+/// so the printed text reads back in a fresh context, which the capped retry does (R-8-2 audit).
+const TWO_INSTANCES: &str = "fn h(a: Option<bool>, b: Option<Option<bool>>, c: Option<(i64, i64)>, x: i64) -> i64
+  requires a == None && b == None && c == None
+  ensures result >= x
+{
+  match b {
+    Some(v) => { if v == None { return x + 1; } return x + 2; }
+    None => { return x; }
+  }
+}
+";
+
+#[test]
+fn two_instances_of_a_generic_type_read_back() {
+    let qs = queries(TWO_INSTANCES, "h");
+    for q in &qs {
+        assert!(q.contains("option<option<bool>>"), "both instances in the query:\n{q}");
+        assert!(pruv_proof::sys::smt2_reads_back(q), "query text does not read back:\n{q}");
+    }
+}
+
+/// The R-8-3 retry names its `let` terms by their place in the function's list, not by a context-wide term id, so
+/// the retried query text is also the same with unrelated declarations before the function (R-8-2 audit).
+const LET_RETRY: &str = include_str!("../../../../tests/spec/r8_3_let_trigger.pruv");
+
+/// `queries`, loading the source as a file the way pruvc does (a single-file program checked with its entry rules).
+fn file_queries(src: &str, file: &str, name: &str) -> Vec<String> {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(file);
+    std::fs::write(&path, src).expect("write");
+    reset_model_seq();
+    let loaded = pruv_core::modules::load_program_with_libs(&path, &[]).unwrap_or_else(|_| panic!("load {file}"));
+    let _ = std::fs::remove_file(&path);
+    let mut prog = loaded.prog;
+    let mut g4 = loaded.g4;
+    let tt = match g4.as_mut() {
+        Some(g) => pruv_core::check::check_explicit(&mut prog, g, &[]),
+        None => pruv_core::check::check_with_externs(&mut prog, &[]),
+    }
+    .expect("check");
+    let mut trace = Trace::adapter();
+    let errs = verify_program(&prog, &tt, Some(&mut trace)).expect("verify");
+    assert!(errs.is_empty(), "verification failed: {:?}", errs.iter().map(|e| e.to_string()).collect::<Vec<_>>());
+    trace.obligations.iter().filter(|o| o.fn_name == name || o.fn_name.ends_with(&format!("::{name}"))).flat_map(|o| o.attempts.iter().map(|a| a.smt2.clone())).collect()
+}
+
+#[test]
+fn let_retry_queries_ignore_unrelated_declarations() {
+    let alone = file_queries(LET_RETRY, "r83_alone.pruv", "field");
+    assert!(alone.iter().any(|q| q.contains("!let")), "the retry with the named let is recorded ({} queries)", alone.len());
+    let with = file_queries(&format!("{UNRELATED}\n{LET_RETRY}"), "r83_with.pruv", "field");
+    assert_eq!(alone, with, "unrelated declarations changed a query of field");
+}

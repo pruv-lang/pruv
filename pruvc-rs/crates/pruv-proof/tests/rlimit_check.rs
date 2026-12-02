@@ -54,3 +54,22 @@ fn capped_retry_that_exhausts_full_rlimit_is_unknown() {
     assert_eq!(r, Sat::Unknown);
     assert!(!why.contains("timeout"), "stopped by the wall clock, not the rlimit: {why}");
 }
+
+#[test]
+fn capped_retry_of_a_sat_query_keeps_its_model() {
+    // SD-LANG-21: the retry first checks the query text in a fresh context; a sat answer is taken from the translated
+    // copy, so the model still evaluates terms of the shared context. 10 pigeons in 10 holes is sat.
+    let z = Z3::new();
+    let mut s = Solver::with_options(&z, 60000, Some(5_000_000), None);
+    s.set_shared_first_rlimit(1);
+    let v = pigeonhole(&z, 10);
+    // drop the 11th pigeon's clause: the first clause is pigeon 0's, the 11th is pigeon 10's
+    for (i, a) in v.iter().enumerate() {
+        if i != 10 {
+            s.add(a);
+        }
+    }
+    assert_eq!(s.check(), Sat::Sat);
+    let m = s.model();
+    assert!(m.eval(&z.bool_const("p0_0")).is_some());
+}

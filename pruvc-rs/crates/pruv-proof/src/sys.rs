@@ -146,6 +146,45 @@ extern "C" fn on_z3_error(c: RawCtx, e: z::ErrorCode) {
     std::process::abort();
 }
 
+/// z3 error handler used while reading text back: the caller reads the error code (see `Solver::check`).
+extern "C" fn on_z3_error_quiet(_c: RawCtx, _e: z::ErrorCode) {}
+
+/// Reads SMT-LIB text into the live solver `ts` of `tz`; false on a parse error (reported through the error code while
+/// parsing instead of aborting).
+fn read_back(tz: &Z3, ts: RawSolver, text: &CString) -> bool {
+    // SAFETY: S1 — `ts` is a live solver of `tz`; the text is NUL-terminated.
+    unsafe {
+        z::Z3_set_error_handler(tz.raw(), Some(on_z3_error_quiet));
+        z::Z3_solver_from_string(tz.raw(), ts, text.as_ptr());
+        let ok = z::Z3_get_error_code(tz.raw()) == z::ErrorCode::Ok;
+        z::Z3_set_error_handler(tz.raw(), Some(on_z3_error));
+        ok
+    }
+}
+
+/// Whether a printed query reads back in a fresh context, as the capped retry reads it (R-8-2); for tests.
+pub fn smt2_reads_back(smt: &str) -> bool {
+    let text = CString::new(smt).expect("smt2 text has no NUL");
+    let tz = Z3::new();
+    let ts = mk_solver_raw(&tz, 0, None, None);
+    let ok = read_back(&tz, ts, &text);
+    // SAFETY: S1 S5 — pairs with the inc_ref in `mk_solver_raw`.
+    unsafe { z::Z3_solver_dec_ref(tz.raw(), ts) };
+    ok
+}
+
+/// Whether the printed query declares a name of the form `a!N`, the form z3's SMT-LIB printer gives its `let` aliases.
+fn declares_printer_alias(smt: &str) -> bool {
+    smt.lines().any(|l| {
+        let l = l.trim_start();
+        let rest = l.strip_prefix("(declare-fun ").or_else(|| l.strip_prefix("(declare-const "));
+        rest.is_some_and(|r| {
+            let r = r.strip_prefix('|').unwrap_or(r);
+            r.strip_prefix("a!").is_some_and(|d| d.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        })
+    })
+}
+
 /// Full libz3 version string (`Z3_get_full_version`).
 pub fn full_version() -> String {
     // SAFETY: S4 — a static string getter with no arguments; copied immediately.
@@ -1186,8 +1225,33 @@ impl Solver {
         if !(why.contains("timeout") || why.contains("canceled") || capped_stop) {
             return Sat::Unknown;
         }
-        let iz = Z3::new();
         let (t, r, sd) = self.opts;
+        // SD-LANG-21 (SD25-G3): the retry checks the query's SMT-LIB text (the text the trace records) parsed into a
+        // fresh context, so its verdict is that of the text alone, as `z3` on the trace text gives it: neither the
+        // shared context's other terms nor the order a translated copy builds its terms in can change it. A sat
+        // answer is taken from the translated copy below, whose model evaluates the terms of this context.
+        // The text is read back only when it means what it says: z3's printer names shared subterms `a!N` without
+        // looking at the declared names, so a declared `a!N` (a variable `a`) would be shadowed by a `let` and the text
+        // would read another query; such a query keeps the translated copy, as before SD-LANG-21. A parse error (not
+        // expected) also falls back to the copy instead of aborting.
+        let smt = self.to_smt2();
+        if !declares_printer_alias(&smt) {
+            let text = CString::new(smt).expect("smt2 text has no NUL");
+            let tz = Z3::new();
+            let ts = mk_solver_raw(&tz, t, r, sd);
+            if read_back(&tz, ts, &text) {
+                // SAFETY: S1 — as above.
+                let tr = unsafe { z::Z3_solver_check(tz.raw(), ts) } as i32;
+                if tr != LBOOL_TRUE {
+                    self.iso = Some((tz, ts));
+                    return if tr == LBOOL_FALSE { Sat::Unsat } else { Sat::Unknown };
+                }
+            }
+            // SAFETY: S1 S5 — pairs with the inc_ref in `mk_solver_raw`; `tz` is dropped after this.
+            unsafe { z::Z3_solver_dec_ref(tz.raw(), ts) };
+            drop(tz);
+        }
+        let iz = Z3::new();
         let is = mk_solver_raw(&iz, t, r, sd);
         let ic = iz.raw();
         for a in self.assertions() {
@@ -1300,3 +1364,16 @@ mod raw_quant {
 
 // Verify at compile time that the return type `Option<Z3_ast>` of the separate extern above is pointer-sized (niche).
 const _: () = assert!(core::mem::size_of::<Option<z3_sys::Z3_ast>>() == core::mem::size_of::<usize>());
+
+#[cfg(test)]
+mod tests {
+    use super::declares_printer_alias;
+
+    #[test]
+    fn printer_alias_names_are_detected_only_in_declarations() {
+        assert!(declares_printer_alias("(declare-fun a!1 () (Array Int Int))\n(assert true)"));
+        assert!(declares_printer_alias("(declare-const |a!12| Int)"));
+        assert!(!declares_printer_alias("(declare-fun ab!1 () Int)\n(declare-fun a!x () Int)"));
+        assert!(!declares_printer_alias("(declare-fun i!2 () Int)\n(assert (let ((a!1 (> i!2 0))) a!1))"));
+    }
+}

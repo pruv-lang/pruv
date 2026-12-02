@@ -27,40 +27,18 @@ use crate::sys::{Ast, DtCtor, DtCtorSpec, DtSort, DtSpec, FuncDecl, Sort, Z3};
 
 thread_local! {
     static MODEL_SEQ: Cell<u32> = const { Cell::new(0) };
-    /// seq -> instance types in order of first construction (the position + 1 is the number N in `m{SEQ}g{N}!`).
-    static GREG: RefCell<HashMap<u32, Vec<GType>>> = RefCell::new(HashMap::new());
 }
 
 /// For restarting from 0 per sample, like a fresh Python process (the spike binary calls this before each sample).
 pub fn reset_model_seq() {
     MODEL_SEQ.with(|c| c.set(0));
-    GREG.with(|g| g.borrow_mut().clear());
 }
 
 /// The value after `_MODEL_SEQ[0] += 1`.
 pub fn next_seq() -> u32 {
-    let n = MODEL_SEQ.with(|c| {
+    MODEL_SEQ.with(|c| {
         c.set(c.get() + 1);
         c.get()
-    });
-    GREG.with(|g| {
-        g.borrow_mut().remove(&n);
-    });
-    n
-}
-
-/// The number `N` of an instance type (assigned at its first construction, `s.gcount += 1`).
-fn greg_number(seq: u32, ty: &GType) -> usize {
-    GREG.with(|g| {
-        let mut g = g.borrow_mut();
-        let v = g.entry(seq).or_default();
-        match v.iter().position(|t| t == ty) {
-            Some(i) => i + 1,
-            None => {
-                v.push(ty.clone());
-                v.len()
-            }
-        }
     })
 }
 
@@ -804,8 +782,10 @@ impl Model {
         let mut specs: Vec<DtSpec> = Vec::new();
         let mut refs: Vec<Vec<Vec<Option<usize>>>> = Vec::new();
         for d in members {
-            let idx = *idx_of.get(&d.name).ok_or_else(|| nokey(&d.name))?;
-            let tag = format!("{}t{}!", self.pre_tag, idx);
+            // SD-LANG-21 (SD25-G3): the symbol carries the type name only, never its position among the program's
+            // declarations: an unrelated declaration must not rename a function's sorts (z3's search depends on names).
+            idx_of.get(&d.name).ok_or_else(|| nokey(&d.name))?;
+            let tag = format!("{}t!", self.pre_tag);
             let mut ctor_specs: Vec<DtCtorSpec> = Vec::new();
             let mut ctor_refs: Vec<Vec<Option<usize>>> = Vec::new();
             let dtname: String;
@@ -1271,9 +1251,12 @@ impl Model {
         if let Some(s) = self.g.borrow().ginst.get(g) {
             return Ok(s.clone());
         }
-        let n = greg_number(self.seq, g);
-        let tag = format!("{}g{}!", self.pre_tag, n);
-        let dtname = format!("{}{}", tag, gtype::format_type(g));
+        // SD-LANG-21 (SD25-G3): named by the instance type itself, not by a program-wide first-use number. The
+        // structural key keeps two instances apart (a type parameter keeps its owner, unlike `format_type`), and the
+        // constructors carry it too, so the printed text never has two `None`s of one name (it is read back, R-8-2).
+        let key = g.to_key().replace('\u{1}', "#");
+        let dtname = format!("{}g!{}", self.pre_tag, key);
+        let tag = format!("{}!", dtname);
         let ty = Ty::from_gtype(g);
         let sort: Sort;
         if g.name == "option" {
@@ -1630,10 +1613,11 @@ impl Model {
 
     pub fn map_field(&self, ty: &Ty) -> Result<(Sort, StructFns), String> {
         let key = ty.to_gtype().to_key();
-        let tag = format!("{}map!{}", self.pre_tag, self.maps.borrow().len());
         if let Some(f) = self.maps.borrow().get(&key) {
             return Ok(f.clone());
         }
+        // SD-LANG-21 (SD25-G3): named by the map type, not by how many maps the program declared before it
+        let tag = format!("{}map!{}", self.pre_tag, key.replace('\u{1}', "#"));
         let Some(Coll::Map(k, v)) = ty.coll() else { return Err(nokey(ty.name())) };
         let ks = self.map_key_sort(&k)?;
         let vs = self.try_sort_of(&Ty::from_gtype(&v))?;
