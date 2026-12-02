@@ -23,7 +23,7 @@
               "counterexample": {}
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/depth_constant/rs/a0_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/depth_constant/rs/a0_root_gen.rs",
           "ll": null,
           "stderr": "{\"stage\": \"verify\", \"line\": 48, \"col\": 53, \"code\": \"ensures\", \"message\": \"cannot prove postcondition (line 48) in @json::limit_depth\", \"fix\": \"fix the code, or strengthen loop invariants so the postcondition follows\", \"file\": \"@pkg/json/json.pruv\", \"counterexample\": {}}\n"
         }
@@ -58,7 +58,7 @@
               "counterexample": {}
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/record_constant/rs/a0_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/record_constant/rs/a0_root_gen.rs",
           "ll": null,
           "stderr": "{\"stage\": \"verify\", \"line\": 47, \"col\": 59, \"code\": \"ensures\", \"message\": \"cannot prove postcondition (line 47) in @json::limit_records\", \"fix\": \"fix the code, or strengthen loop invariants so the postcondition follows\", \"file\": \"@pkg/json/json.pruv\", \"counterexample\": {}}\n"
         }
@@ -156,7 +156,7 @@
               }
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/span_empty/rs/a0_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/span_empty/rs/a0_root_gen.rs",
           "ll": null,
           "stderr": "ify\", \"line\": 203, \"col\": 3, \"code\": \"ensures\", \"message\": \"cannot prove postcondition (line 173) in @json::rec_ok\", \"fix\": \"fix the code, or strengthen loop invariants so the postcondition follows\", \"file\": \"@pkg/json/json.pruv\", \"counterexample\": {\"tape\": {\"len\": 35130, \"first\": [0, 0, 0, 0, 0, 0, 0, 0]}, \"input_length\": 0, \"r\": 5854, \"m\": 5855, \"b\": 35124, \"kind\": 4, \"s\": 0, \"e\": 0, \"sk\": 5855, \"par\": 5853, \"cnt\": 1, \"pb\": 35118, \"pk\": 5, \"ps\": -9223372036854747708, \"pe\": 1142, \"psk\": 5855}}\n"
         }
@@ -220,7 +220,7 @@
               }
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/skip_equal/rs/a0_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/skip_equal/rs/a0_root_gen.rs",
           "ll": null,
           "stderr": "res\", \"message\": \"cannot prove postcondition (line 174) in @json::rec_ok\", \"fix\": \"fix the code, or strengthen loop invariants so the postcondition follows\", \"file\": \"@pkg/json/json.pruv\", \"counterexample\": {\"tape\": {\"len\": 193722, \"first\": [8366, 8366, 8366, 8366, 8366, 8366, 8366, 8366]}, \"input_length\": 8366, \"r\": 32286, \"m\": 32287, \"b\": 193716, \"kind\": 5, \"s\": 8365, \"e\": 8366, \"sk\": 32286, \"par\": 32285, \"cnt\": -1, \"pb\": 193710, \"pk\": 5, \"ps\": -9223372036854745196, \"pe\": 8366, \"psk\": 32287}}\n"
         }
@@ -248,7 +248,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/leading_zero/rs/a1_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/leading_zero/rs/a1_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -278,7 +278,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/control_bound/rs/a1_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/control_bound/rs/a1_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -308,7 +308,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/wrong_escape_kind/rs/a1_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/wrong_escape_kind/rs/a1_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -368,7 +368,7 @@
               }
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/wrong_literal_position/rs/a1_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/wrong_literal_position/rs/a1_root_gen.rs",
           "ll": null,
           "stderr": "{\"stage\": \"verify\", \"line\": 111, \"col\": 33, \"code\": \"ensures\", \"message\": \"cannot prove postcondition (line 105) in @lex::scan_literal\", \"fix\": \"fix the code, or strengthen loop invariants so the postcondition follows\", \"file\": \"@pkg/lex/lex.pruv\", \"counterexample\": {\"input\": {\"len\": 8856, \"first\": [0, 0, 0, 0, 0, 0, 0, 0]}, \"pos\": 8855, \"end\": 8856, \"literal\": {\"len\": 1, \"first\": [67]}, \"expected\": 67}}\n"
         }
@@ -396,7 +396,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/utf8_comparison/rs/a1_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/utf8_comparison/rs/a1_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -426,7 +426,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/trailing_comma/rs/a2_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/trailing_comma/rs/a2_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -454,68 +454,10 @@
           "errors": [
             {
               "stage": "verify",
-              "line": 481,
-              "col": 22,
-              "code": "ensures",
-              "message": "cannot prove postcondition (line 441) in @parse::record (opaque @json::array_counts is not revealed here; add reveal @json::array_counts; before this point if the proof needs its body) (opaque @parse::contained is not revealed here; add reveal @parse::contained; before this point if the proof needs its body) (opaque @parse::object_members is not revealed here; add reveal @parse::object_members; before this point if the proof needs its body) (opaque @parse::ordered is not revealed here; add reveal @parse::ordered; before this point if the proof needs its body) (opaque @parse::starts_from is not revealed here; add reveal @parse::starts_from; before this point if the proof needs its body) (opaque @parse::tree_ok is not revealed here; add reveal @parse::tree_ok; before this point if the proof needs its body)",
-              "fix": "fix the code, or strengthen loop invariants so the postcondition follows",
-              "file": "@pkg/parse/parse.pruv",
-              "counterexample": {
-                "input": {
-                  "len": 13,
-                  "first": [
-                    34,
-                    32,
-                    224,
-                    160,
-                    128,
-                    34,
-                    102,
-                    127
-                  ]
-                },
-                "validated": true,
-                "pos": 6,
-                "tape": {
-                  "len": 6291450,
-                  "first": [
-                    -29161,
-                    -29161,
-                    -29161,
-                    -29161,
-                    -29161,
-                    -29161,
-                    -29161,
-                    -29161
-                  ]
-                },
-                "parent": 11667,
-                "depth": 0,
-                "key": true,
-                "end": 13,
-                "start": 0,
-                "byte": 34,
-                "kind": 7,
-                "plain": 1,
-                "simple": true,
-                "base": 6291450,
-                "id": 1048575,
-                "_opaque": [
-                  "@json::array_counts",
-                  "@parse::contained",
-                  "@parse::object_members",
-                  "@parse::ordered",
-                  "@parse::starts_from",
-                  "@parse::tree_ok"
-                ]
-              }
-            },
-            {
-              "stage": "verify",
-              "line": 482,
+              "line": 811,
               "col": 3,
               "code": "call_requires",
-              "message": "cannot prove precondition of @parse::append_record (line 254) in @parse::record",
+              "message": "cannot prove precondition of @parse::append_record (line 254) in @parse::record_json",
               "fix": "make the callee's requires hold before the call",
               "file": "@pkg/parse/parse.pruv",
               "counterexample": {
@@ -523,10 +465,9 @@
                   "len": 2,
                   "first": [
                     34,
-                    15
+                    14
                   ]
                 },
-                "validated": true,
                 "pos": 2,
                 "tape": {
                   "len": 6291456,
@@ -541,7 +482,7 @@
                     -1
                   ]
                 },
-                "parent": 30612,
+                "parent": 11797,
                 "depth": 0,
                 "key": true,
                 "end": 2,
@@ -549,59 +490,62 @@
                 "byte": 34,
                 "kind": 7,
                 "plain": 1,
-                "simple": true,
                 "base": 6291456,
                 "id": 1048576
               }
             },
             {
               "stage": "verify",
-              "line": 489,
+              "line": 818,
               "col": 3,
               "code": "ensures",
-              "message": "cannot prove postcondition (line 426) in @parse::record",
+              "message": "cannot prove postcondition (line 758) in @parse::record_json",
               "fix": "fix the code, or strengthen loop invariants so the postcondition follows",
               "file": "@pkg/parse/parse.pruv",
               "counterexample": {
                 "input": {
-                  "len": 2,
+                  "len": 32288,
                   "first": [
-                    34,
-                    127
+                    244,
+                    244,
+                    244,
+                    244,
+                    244,
+                    244,
+                    244,
+                    244
                   ]
                 },
-                "validated": true,
-                "pos": 2,
+                "pos": 32288,
                 "tape": {
                   "len": 6291462,
                   "first": [
-                    43,
-                    43,
-                    43,
-                    43,
-                    43,
-                    43,
-                    43,
-                    43
+                    244,
+                    244,
+                    244,
+                    244,
+                    244,
+                    244,
+                    244,
+                    244
                   ]
                 },
-                "parent": 30612,
+                "parent": 8365,
                 "depth": 0,
                 "key": true,
-                "end": 2,
-                "start": 0,
+                "end": 32288,
+                "start": 32286,
                 "byte": 34,
                 "kind": 7,
                 "plain": 1,
-                "simple": true,
                 "base": 6291456,
                 "id": 1048576
               }
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/record_bound/rs/a2_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/record_bound/rs/a2_root_gen.rs",
           "ll": null,
-          "stderr": "sures\", \"message\": \"cannot prove postcondition (line 426) in @parse::record\", \"fix\": \"fix the code, or strengthen loop invariants so the postcondition follows\", \"file\": \"@pkg/parse/parse.pruv\", \"counterexample\": {\"input\": {\"len\": 2, \"first\": [34, 127]}, \"validated\": true, \"pos\": 2, \"tape\": {\"len\": 6291462, \"first\": [43, 43, 43, 43, 43, 43, 43, 43]}, \"parent\": 30612, \"depth\": 0, \"key\": true, \"end\": 2, \"start\": 0, \"byte\": 34, \"kind\": 7, \"plain\": 1, \"simple\": true, \"base\": 6291456, \"id\": 1048576}}\n"
+          "stderr": "ot prove postcondition (line 758) in @parse::record_json\", \"fix\": \"fix the code, or strengthen loop invariants so the postcondition follows\", \"file\": \"@pkg/parse/parse.pruv\", \"counterexample\": {\"input\": {\"len\": 32288, \"first\": [244, 244, 244, 244, 244, 244, 244, 244]}, \"pos\": 32288, \"tape\": {\"len\": 6291462, \"first\": [244, 244, 244, 244, 244, 244, 244, 244]}, \"parent\": 8365, \"depth\": 0, \"key\": true, \"end\": 32288, \"start\": 32286, \"byte\": 34, \"kind\": 7, \"plain\": 1, \"base\": 6291456, \"id\": 1048576}}\n"
         }
       },
       "classification": "proof-rejected",
@@ -625,25 +569,24 @@
           "errors": [
             {
               "stage": "verify",
-              "line": 533,
+              "line": 857,
               "col": 23,
               "code": "call_requires",
-              "message": "cannot prove precondition of @parse::container (line 591) in @parse::open_container",
+              "message": "cannot prove precondition of @parse::container_json (line 864) in @parse::open_container_json",
               "fix": "make the callee's requires hold before the call",
               "file": "@pkg/parse/parse.pruv",
               "counterexample": {
                 "input": {
                   "len": 1,
                   "first": [
-                    6
+                    5
                   ]
                 },
-                "validated": false,
                 "pos": 1,
                 "tape": {
                   "len": 6,
                   "first": [
-                    6,
+                    5,
                     0,
                     1,
                     1,
@@ -653,16 +596,16 @@
                 },
                 "parent": -1,
                 "depth": 128,
-                "kind": 6,
+                "kind": 5,
                 "start": 0,
                 "base": 0,
                 "id": 0
               }
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/depth_bound/rs/a2_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/depth_bound/rs/a2_root_gen.rs",
           "ll": null,
-          "stderr": "{\"stage\": \"verify\", \"line\": 533, \"col\": 23, \"code\": \"call_requires\", \"message\": \"cannot prove precondition of @parse::container (line 591) in @parse::open_container\", \"fix\": \"make the callee's requires hold before the call\", \"file\": \"@pkg/parse/parse.pruv\", \"counterexample\": {\"input\": {\"len\": 1, \"first\": [6]}, \"validated\": false, \"pos\": 1, \"tape\": {\"len\": 6, \"first\": [6, 0, 1, 1, -1, 0]}, \"parent\": -1, \"depth\": 128, \"kind\": 6, \"start\": 0, \"base\": 0, \"id\": 0}}\n"
+          "stderr": "{\"stage\": \"verify\", \"line\": 857, \"col\": 23, \"code\": \"call_requires\", \"message\": \"cannot prove precondition of @parse::container_json (line 864) in @parse::open_container_json\", \"fix\": \"make the callee's requires hold before the call\", \"file\": \"@pkg/parse/parse.pruv\", \"counterexample\": {\"input\": {\"len\": 1, \"first\": [5]}, \"pos\": 1, \"tape\": {\"len\": 6, \"first\": [5, 0, 1, 1, -1, 0]}, \"parent\": -1, \"depth\": 128, \"kind\": 5, \"start\": 0, \"base\": 0, \"id\": 0}}\n"
         }
       },
       "classification": "proof-rejected",
@@ -713,7 +656,7 @@
               }
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/skip_not_advanced/rs/a2_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/skip_not_advanced/rs/a2_root_gen.rs",
           "ll": null,
           "stderr": "{\"stage\": \"verify\", \"line\": 253, \"col\": 1, \"code\": \"ensures\", \"message\": \"cannot prove postcondition (line 257) in @parse::append_record\", \"fix\": \"fix the code, or strengthen loop invariants so the postcondition follows\", \"file\": \"@pkg/parse/parse.pruv\", \"counterexample\": {\"tape\": {\"len\": 6, \"first\": [0, 0, 0, 0, 0, 0]}, \"r\": 0, \"k\": 0, \"s\": 0, \"e\": 0, \"parent\": 0, \"count\": 0}}\n"
         }
@@ -741,7 +684,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/wrong_colon_kind/rs/a2_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/wrong_colon_kind/rs/a2_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -771,7 +714,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/surrogate_combine/rs/a3_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/surrogate_combine/rs/a3_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -801,7 +744,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/replacement_bytes/rs/a3_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/replacement_bytes/rs/a3_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -831,7 +774,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/newline_decode/rs/a3_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/newline_decode/rs/a3_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -870,7 +813,7 @@
               }
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/hex_digit/rs/a3_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/hex_digit/rs/a3_root_gen.rs",
           "ll": null,
           "stderr": "{\"stage\": \"verify\", \"line\": 15, \"col\": 28, \"code\": \"ensures\", \"message\": \"cannot prove postcondition (line 11) in @jstr::hex\", \"fix\": \"fix the code, or strengthen loop invariants so the postcondition follows\", \"file\": \"@pkg/jstr/jstr.pruv\", \"counterexample\": {\"c\": 102}}\n"
         }
@@ -898,7 +841,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/first_wins/rs/a4_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/first_wins/rs/a4_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -949,7 +892,7 @@
               }
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/safe_integer/rs/a4_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/safe_integer/rs/a4_root_gen.rs",
           "ll": null,
           "stderr": "{\"stage\": \"verify\", \"line\": 397, \"col\": 22, \"code\": \"invariant_preserved\", \"message\": \"cannot prove loop invariant preserved in @access::integer\", \"fix\": \"the invariant must hold again after one body iteration; add facts it depends on as more invariants\", \"file\": \"@pkg/access/access.pruv\", \"counterexample\": {\"raw\": {\"len\": 2, \"first\": [45, 50]}, \"p\": 2, \"neg\": true, \"digits\": 1, \"v\": 9007199254740992, \"c\": 50, \"d\": 2}}\n"
         }
@@ -977,7 +920,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/negative_zero/rs/a4_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/negative_zero/rs/a4_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -1042,7 +985,7 @@
               }
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/array_index/rs/a4_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/array_index/rs/a4_root_gen.rs",
           "ll": null,
           "stderr": ": \"ensures\", \"message\": \"cannot prove postcondition (line 65) in @access::array_at\", \"fix\": \"fix the code, or strengthen loop invariants so the postcondition follows\", \"file\": \"@pkg/access/access.pruv\", \"counterexample\": {\"doc\": \"@json::JsonDocument { source: [139], tape: [5, 0, 1, 1, 1993, 9223372036854768928] }\", \"id\": 0, \"index\": 1, \"count\": 9223372036854768928, \"stop\": 1, \"j\": 1, \"n\": 1, \"_note\": \"counterexample ignores aggregate (sum/count/max/min) definitions; retry with them: canceled\"}}\n"
         }
@@ -1070,7 +1013,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/cr_included/rs/a5_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/cr_included/rs/a5_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -1100,7 +1043,7 @@
               "ok": true
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/lf_included/rs/a5_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/lf_included/rs/a5_root_gen.rs",
           "ll": null,
           "stderr": "{\"ok\": true}\n"
         }
@@ -1148,7 +1091,7 @@
               }
             }
           ],
-          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-36035d4a/bench/l3/json/work/mutants/next_not_advanced/rs/a5_root_gen.rs",
+          "rs": "/Users/spica4345/Projects/.lair-worktrees/pruv-28e275d1/bench/l3/json/work/mutants/next_not_advanced/rs/a5_root_gen.rs",
           "ll": null,
           "stderr": "{\"stage\": \"verify\", \"line\": 16, \"col\": 5, \"code\": \"ensures\", \"message\": \"cannot prove postcondition (line 10) in @lines::jsonl_next\", \"fix\": \"fix the code, or strengthen loop invariants so the postcondition follows\", \"file\": \"@pkg/lines/lines.pruv\", \"counterexample\": {\"data\": {\"len\": 1, \"first\": [10]}, \"offset\": 0, \"is_final\": false, \"i\": 0, \"end\": 0}}\n"
         }
@@ -1167,5 +1110,5 @@
     "proof-rejected": 12,
     "behavior-detected": 13
   },
-  "elapsed_seconds": 591.381673042
+  "elapsed_seconds": 1156.067932959
 }

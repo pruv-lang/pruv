@@ -353,7 +353,8 @@ def selfcheck():
     for _ in range(300):
         ms = rnd.randint(ms_of(1, 1, 1), MAX_MS)
         dt = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=ms)
-        want = dt.strftime('%Y-%m-%dT%H:%M:%S.') + '%03dZ' % (dt.microsecond // 1000)
+        # glibc strftime does not zero-pad %Y below year 1000 (macOS does), so the year is formatted here.
+        want = '%04d' % dt.year + dt.strftime('-%m-%dT%H:%M:%S.') + '%03dZ' % (dt.microsecond // 1000)
         if o_fmt(ms) != want:
             raise RuntimeError(f'oracle formatter {ms}: {o_fmt(ms)} != {want}')
     for y in (0, 1, 4, 100, 400, 1900, 2000, 2100, 9999):
