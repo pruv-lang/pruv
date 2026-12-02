@@ -1,6 +1,45 @@
 {
  "cases": [
   {
+   "name": "list_duplicate_escaped_members",
+   "mode": "list",
+   "list_actions": [
+    {
+     "raw": "{\"id\":2,\"result\":{\"data\":[],\"d\\u0061ta\":[{\"id\":\"a\",\"name\":\"old\",\"n\\u0061me\":\"last\",\"extra\":{\"id\":\"nested\",\"name\":\"nested\"}}]}}"
+    }
+   ],
+   "expected": [
+    {
+     "thread": "a",
+     "title": "last"
+    }
+   ]
+  },
+  {
+   "name": "read_duplicate_escaped_members",
+   "mode": "read",
+   "read_actions": [
+    {
+     "raw": "{\"id\":2,\"result\":{\"thread\":{\"cwd\":\"wrong\",\"c\\u0077d\":\"/work/proj\"}}}"
+    }
+   ],
+   "pages_actions": [
+    {
+     "raw": "{\"id\":99,\"\\u0069d\":3,\"result\":{\"data\":[{\"items\":[],\"\\u0069tems\":[{\"type\":\"plan\",\"t\\u0079pe\":\"userMessage\",\"text\":\"old\",\"te\\u0078t\":\"hi\",\"extra\":[{\"text\":\"nested\"}]},{\"type\":\"agentMessage\",\"text\":\"yo\"}]}]}}"
+    }
+   ],
+   "expected": {
+    "turns": [
+     {
+      "prompt": "hi",
+      "reply": "yo",
+      "tools": 0
+     }
+    ],
+    "omittedBefore": false
+   }
+  },
+  {
    "name": "list_basic",
    "mode": "list",
    "list": {

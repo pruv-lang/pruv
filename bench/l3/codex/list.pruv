@@ -2,6 +2,52 @@
 // List row (9 words): thread ref, title ref, updatedAt ref, path ref, origin (-1 absent, 0 other, 1 lair).
 // Text order per row: thread, title, updatedAt, path (the refs tile the text).
 
+struct ListFields { data: i64, threads: i64 }
+
+fn list_fields(d: crate::json::JsonDocument, obj: i64) -> ListFields
+{
+  let mut fields: ListFields = ListFields { data: -1, threads: -1 };
+  let end: i64 = crate::access::members_end(d, obj);
+  if end < 0 { return fields; }
+  let mut key: i64 = obj + 1;
+  while key < end
+    invariant 0 <= obj && obj < key && key <= end && end <= len(d.tape) / 6
+    decreases end - key
+  {
+    let next: i64 = crate::access::member_next(d, obj, key, end);
+    if next < 0 { return ListFields { data: -1, threads: -1 }; }
+    if crate::access::key_is(d, key, "data") { fields.data = key + 1; }
+    else if crate::access::key_is(d, key, "threads") { fields.threads = key + 1; }
+    key = next;
+  }
+  return fields;
+}
+
+struct RowFields { id: i64, name: i64, preview: i64, updated: i64, path: i64, origin: i64 }
+
+fn row_fields(d: crate::json::JsonDocument, obj: i64) -> RowFields
+{
+  let mut fields: RowFields = RowFields { id: -1, name: -1, preview: -1, updated: -1, path: -1, origin: -1 };
+  let end: i64 = crate::access::members_end(d, obj);
+  if end < 0 { return fields; }
+  let mut key: i64 = obj + 1;
+  while key < end
+    invariant 0 <= obj && obj < key && key <= end && end <= len(d.tape) / 6
+    decreases end - key
+  {
+    let next: i64 = crate::access::member_next(d, obj, key, end);
+    if next < 0 { return RowFields { id: -1, name: -1, preview: -1, updated: -1, path: -1, origin: -1 }; }
+    if crate::access::key_is(d, key, "id") { fields.id = key + 1; }
+    else if crate::access::key_is(d, key, "name") { fields.name = key + 1; }
+    else if crate::access::key_is(d, key, "preview") { fields.preview = key + 1; }
+    else if crate::access::key_is(d, key, "updatedAt") { fields.updated = key + 1; }
+    else if crate::access::key_is(d, key, "path") { fields.path = key + 1; }
+    else if crate::access::key_is(d, key, "originator") { fields.origin = key + 1; }
+    key = next;
+  }
+  return fields;
+}
+
 // Trim and render the selected title field. A nonempty trimmed field always has
 // room for its first character in the 120-unit title.
 fn title_field(d: crate::json::JsonDocument, id: i64) -> str ! alloc
@@ -18,13 +64,13 @@ fn title_field(d: crate::json::JsonDocument, id: i64) -> str ! alloc
   }
 }
 
-fn title(d: crate::json::JsonDocument, t: i64) -> str ! alloc
+fn title(d: crate::json::JsonDocument, row: RowFields) -> str ! alloc
   requires crate::json::doc_strings(d)
   ensures len(result) <= 50331648
 {
-  let name: str = title_field(d, crate::util::field(d, t, "name"));
+  let name: str = title_field(d, row.name);
   if len(name) > 0 { return move name; }
-  return title_field(d, crate::util::field(d, t, "preview"));
+  return title_field(d, row.preview);
 }
 
 // Return bytes appended, zero for a skipped id/path, or -1 for a full packet.
@@ -90,8 +136,9 @@ pub fn build(d: crate::json::JsonDocument, rid: i64) -> [i64] ! alloc
   ensures len(result) >= 3
 {
   let empty: [u8] = alloc(0, 0);
-  let mut data: i64 = crate::util::field(d, rid, "data");
-  if crate::access::kind(d, data) != 5 { data = crate::util::field(d, rid, "threads"); }
+  let page: ListFields = list_fields(d, rid);
+  let mut data: i64 = page.data;
+  if crate::access::kind(d, data) != 5 { data = page.threads; }
   let children: crate::util::Bounds = crate::util::children(d, data);
   let mut child: i64 = children.lo;
   let mut rows: [i64] = alloc(0, 0);
@@ -109,17 +156,18 @@ pub fn build(d: crate::json::JsonDocument, rid: i64) -> [i64] ! alloc
     child = crate::util::sibling(d, child);
     k = k + 1;
     if crate::access::kind(d, t) == 6 {
+      let row: RowFields = row_fields(d, t);
       let id_start: i64 = len(tx);
-      let id_len: i64 = put_string(d, crate::util::field(d, t, "id"), inout tx, true);
+      let id_len: i64 = put_string(d, row.id, inout tx, true);
       if id_len < 0 { return crate::packet::fail(2, 6, empty); }
       if id_len > 0 {
-        let one: str = title(d, t);
+        let one: str = title(d, row);
         let title_start: i64 = len(tx);
         if len(one) > 100000000 - len(tx) { return crate::packet::fail(2, 6, empty); }
         arr_append(inout tx, one, 0, len(one));
         let mut stamp_start: i64 = -1;
         let mut stamp_len: i64 = 0;
-        let uf: i64 = crate::util::field(d, t, "updatedAt");
+        let uf: i64 = row.updated;
         if uf >= 0 {
           let iso: crate::time::Iso = crate::time::iso_of(d, uf);
           match iso.at {
@@ -133,10 +181,10 @@ pub fn build(d: crate::json::JsonDocument, rid: i64) -> [i64] ! alloc
           }
         }
         let mut path_start: i64 = len(tx);
-        let path_len: i64 = put_string(d, crate::util::field(d, t, "path"), inout tx, false);
+        let path_len: i64 = put_string(d, row.path, inout tx, false);
         if path_len < 0 { return crate::packet::fail(2, 6, empty); }
         if path_len == 0 { path_start = -1; }
-        let o: i64 = origin(d, crate::util::field(d, t, "originator"));
+        let o: i64 = origin(d, row.origin);
         arr_push(inout rows, id_start, id_len, title_start, len(one), stamp_start, stamp_len, path_start, path_len, o);
         count = count + 1;
       }

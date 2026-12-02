@@ -738,6 +738,7 @@ pub fn parse(input: [u8], object: bool) -> crate::json::JsonParse from(input) ! 
 
 // Claude discards malformed object lines without publishing a UTF-8 error offset.
 pub fn parse_object_line(input: [u8]) -> crate::json::JsonParse from(input) ! alloc
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> len(variant_field(result, crate::json::JsonParse::Parsed, document).source) == len(input)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_local(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_parents(variant_field(result, crate::json::JsonParse::Parsed, document))

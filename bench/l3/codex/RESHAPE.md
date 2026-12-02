@@ -406,3 +406,15 @@ L rss 1.053x. Attribution (Codex research, read-only; per-row shares not measura
 - Small: R14 `clipped` length test (needs a UTF-8 length proof), R26 `mem::take` round trip (no copy).
 J and ABI are bench-side redesigns (tape walk vs one parse; packet vs direct render), not line fixes; carried to
 SHAPE-DIFF-27 with R28-R31 for the language side.
+
+## SHAPE-DIFF-27 J
+
+Each reader records the value tape ID for each requested member. The ID locates the value's original token span. Key comparisons include escapes, value subtrees are skipped, and the last duplicate key wins.
+
+| Function | Pruv before | Pruv after | Hand Rust | Walks per object now vs hand |
+| --- | --- | --- | --- | --- |
+| RPC classification and reply handling | Separate id, method, error and result lookups; classification and detail each find message | Share envelope slots through reply handling; collect error code and message together | `Rpc::call`, `error_class` and `error_detail` index the parsed object | 1 tape walk after parse per envelope or error vs 0 after serde builds its map |
+| List and thread metadata | Separate data/threads lookups and up to six field walks per row; read cwd, name and model separately | Collect list result, row or metadata slots once per object | `list_rows`, `list_title` and `codex_read` index the map | 1 after parse vs 0 |
+| Page, turn and item readers | Separate walks for data/cursor, items/timestamps and type/phase/text/content | Collect page, turn and item slots once each; content parts need only text | `codex_read`, `read_turn` and `item_text` index the map | 1 after parse vs 0 |
+
+J closed for member traversal. `test_impl.py` passed 141/141 on each backend before the change and 143/143 after it. The two added raw-response fixtures exercise escaped duplicate keys and nested objects with colliding field names. The SHAPE-DIFF-26 timing ratios predate this change.

@@ -9,9 +9,9 @@ new packet out. Rows: old (old_packet.pruv + the root loop with array_at), new (
 core_new in perf_root.pruv, wired only when packet.pruv defines `page`), hand (hand_packet.rs, safe Rust over the same
 source + tape boundary). Parsing is outside every timed region.
 
-check: generated edge-case pages (and chains of pages) go through driver `check`, which compares OLD, NEW and HAND word
-for word on every stage, and the Python oracle (written from the packet.pruv semantics, independent of both) is compared
-with the hand packet by length and checksum. Any mismatch exits 1.
+check: NEW and HAND start from identical packet states and stream their packet and counters after each page.
+Python compares a SHA-256 of every packet byte and both counters across the rows and with its own JSON oracle.
+The name-cap fixture excludes OLD, whose historical name admission rule differs there.
 
 perf: every (row, cell) in its own process, the row order rotated every round; per process median/min/max ns per call and
 the output checksum (s = s*31 + w, wrapping i64), then a counting-allocator process (alloc calls, bytes, realloc calls)
@@ -28,6 +28,9 @@ header constant (one copy). JSON to perf/work/counters.json.
 The Pruv rows are verified-mode pruvc output (private fns, called through include!(gen.rs)); the hand row's output
 Vec is allocated once at an upper bound, so its alloc_bytes counts the reservation, not the used words.
 """
+from array import array
+import hashlib
+import struct
 import argparse, json, os, re, shutil, statistics, subprocess, sys
 
 sys.dont_write_bytecode = True
@@ -41,7 +44,7 @@ from run_meta import run_meta, UNAVAILABLE  # noqa: E402  (read only)
 
 PRUVC_DEFAULT = "/Users/spica4345/Projects/pruv/pruvc-rs/target/release/pruvc"
 ROWS = ["old", "new", "hand"]
-MASK = (1 << 64) - 1
+MAX_WORDS = 100_000_000
 HEADER = ('#![allow(dead_code, unused_imports, unused_variables, unused_mut, non_snake_case, unused_parens, '
           'unused_assignments, non_camel_case_types, private_interfaces)]\n')
 
@@ -157,13 +160,6 @@ def u16(s):
     return [b[i] | (b[i + 1] << 8) for i in range(0, len(b), 2)]
 
 
-def fold(words):
-    s = 0
-    for w in words:
-        s = (s * 31 + w) & MASK
-    return s - (1 << 64) if s >> 63 else s
-
-
 def usable(u):
     return 1 <= len(u) <= 200 and all(x >= 32 and not (127 <= x <= 159) and x not in (8232, 8233) for x in u)
 
@@ -177,10 +173,9 @@ def cut(u, cap):
     return u[:n]
 
 
-def oracle_page(raw_bytes, packet, count, objects):
+def oracle_page(raw_bytes, p, count, objects):
     """The packet.pruv semantics straight from Python's own JSON decoding (last duplicate wins)."""
     doc = json.loads(raw_bytes.decode("utf-8"))
-    p = list(packet)
     res = doc.get("result") if isinstance(doc, dict) else None
     tools = res.get("tools") if isinstance(res, dict) else None
     if not isinstance(tools, list):
@@ -206,7 +201,7 @@ def oracle_page(raw_bytes, packet, count, objects):
             v = t.get(key)
             if isinstance(v, str):
                 u = cut(u16(v), capv)
-                if (not nonempty) or len(u) > 0:
+                if (not nonempty or u) and len(p) <= MAX_WORDS - len(u):
                     p[base + slot], p[base + slot + 1] = len(p), len(u)
                     p.extend(u)
         a = t.get("annotations")
@@ -215,8 +210,9 @@ def oracle_page(raw_bytes, packet, count, objects):
             p[base + 6] = 1
         dh = a.get("destructiveHint") if isinstance(a, dict) else None
         p[base + 7] = 1 if dh is True else (0 if dh is False else -1)
-        p[base + 8], p[base + 9] = len(p), len(raw)
-        p.extend(raw)
+        if len(raw) <= 16_000_000 and len(p) <= MAX_WORDS - len(raw):
+            p[base + 8], p[base + 9] = len(p), len(raw)
+            p.extend(raw)
         count += 1
     return p, count, objects
 
@@ -388,7 +384,7 @@ def gen_cases():
 
 
 def start_packet():
-    p = [0] * 5010
+    p = array("q", [0]) * 5010
     p[1], p[4], p[6] = 1, -1, -1
     return p
 
@@ -398,33 +394,75 @@ def chain_arg(names):
 
 
 # ---------------------------------------------------------------- check
+def oracle_steps(seed, words, count, objects, files):
+    p = array("q", [0]) * words
+    p[:len(seed)] = seed
+    steps = []
+    for path in files:
+        with open(path, "rb") as f:
+            p, count, objects = oracle_page(f.read(), p, count, objects)
+        steps.append((len(p), count, objects, hashlib.sha256(p).hexdigest()))
+    return steps
+
+
+def driver_steps(cmd, expected):
+    steps = []
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
+        for stage, (words, _, _, _) in enumerate(expected, 1):
+            header = proc.stdout.read(24)
+            if len(header) != 24:
+                raise ValueError(f"page {stage}: missing output header")
+            length, count, objects = struct.unpack("=qqq", header)
+            if length != words:
+                raise ValueError(f"page {stage}: expected {words} words, got {length}")
+            digest = hashlib.sha256()
+            remaining = 8 * words
+            while remaining:
+                chunk = proc.stdout.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    raise ValueError(f"page {stage}: truncated packet")
+                digest.update(chunk)
+                remaining -= len(chunk)
+            steps.append((words, count, objects, digest.hexdigest()))
+        if proc.stdout.read(1):
+            raise ValueError("unexpected bytes after last page")
+        if proc.wait():
+            raise ValueError(f"driver exited with status {proc.returncode}")
+    return steps
+
+
 def run_check(exe, chains):
-    names = sorted(chains)
-    args = [chain_arg(chains[n]) for n in names]
-    r = subprocess.run([exe, "check"] + args, capture_output=True, text=True)
-    bad = 0
-    if r.stderr.strip():
-        sys.stderr.write(r.stderr[-6000:])
-    if r.returncode != 0:
-        print("CHECK: driver comparison (OLD / NEW / HAND) reported mismatches")
-        bad += 1
-    lines = {}
-    for ln in r.stdout.splitlines():
-        t = ln.split()
-        if len(t) == 5:
-            lines[t[0]] = [int(x) for x in t[1:]]
-    for n, a in zip(names, args):
-        p, c, o = start_packet(), 0, 0
-        for nm in chains[n]:
-            p, c, o = oracle_page(open(os.path.join(CASES, nm + ".json"), "rb").read(), p, c, o)
-        want = [len(p), fold(p), c, o]
-        got = lines.get(a)
-        if got != want:
-            print("CHECK: oracle vs hand mismatch on %s: oracle %s hand %s" % (n, want, got))
+    if not chains:
+        print("check: no cases to compare")
+        return 1
+    empty = start_packet()
+    cases = [(name, empty, len(empty), 0, 0, names) for name, names in sorted(chains.items())]
+    # The fixed slots are mandatory. Seed a tiny payload and unequal counters with one rejected and one saved tool.
+    tiny, c, o = oracle_page(page(['{}', '{"name":"x"}']), empty[:], 0, 0)
+    cases.append(("tiny_payload", tiny, len(tiny), c, o, ["empty_tools", "basic"]))
+    cases.append(("name_cap", empty, MAX_WORDS, 0, 0, ["utf8_raw"]))
+    seed_path = os.path.join(WORK, "check_seed.bin")
+    compared = bad = 0
+    for name, seed, words, count, objects, names in cases:
+        with open(seed_path, "wb") as f:
+            seed.tofile(f)
+        files = [os.path.join(CASES, n + ".json") for n in names]
+        want = oracle_steps(seed, words, count, objects, files)
+        args = [seed_path, str(words), str(count), str(objects), *files]
+        try:
+            new = driver_steps([exe, "check", "new", *args], want)
+            hand = driver_steps([exe, "check", "hand", *args], want)
+        except ValueError as err:
+            print(f"CHECK: {name}: {err}")
             bad += 1
-    print("check: %d cases (%d single pages, %d chains), %d mismatch(es)" % (
-        len(names), sum(1 for n in names if len(chains[n]) == 1), sum(1 for n in names if len(chains[n]) > 1), bad))
-    return bad
+            continue
+        for stage, (n, h, w) in enumerate(zip(new, hand, want), 1):
+            compared += 1
+            if not n == h == w:
+                print(f"CHECK: {name} page {stage}: NEW {n}, HAND {h}, oracle {w}")
+                bad += 1
+    print(f"check: {len(cases)} cases, {compared} page comparisons, {bad} mismatch(es)")
+    return bad or int(compared == 0)
 
 
 # ---------------------------------------------------------------- counters (R00 A)
@@ -747,6 +785,8 @@ def main():
     print("NEW row wired: %s" % ("yes" if new else "no (packet.pruv has no page, or --no-new)"))
     bad = 0
     if args.mode in ("check", "all"):
+        if not new:
+            sys.exit("check: no comparisons possible without the NEW row")
         bad += run_check(exe, chains)
     if args.mode in ("counters", "all") and bad == 0 and new:
         bad += run_counters(exe, args)

@@ -122,18 +122,61 @@ pub fn closed(take l: Loop, slot: i64, overall: i64, inout ctl: Ctl, inout st: c
   return move q;
 }
 
+pub struct Envelope { id: i64, method: i64, error: i64, payload: i64 }
+
+pub fn envelope(d: crate::json::JsonDocument, obj: i64) -> Envelope
+{
+  let mut fields: Envelope = Envelope { id: -1, method: -1, error: -1, payload: -1 };
+  let end: i64 = crate::access::members_end(d, obj);
+  if end < 0 { return fields; }
+  let mut key: i64 = obj + 1;
+  while key < end
+    invariant 0 <= obj && obj < key && key <= end && end <= len(d.tape) / 6
+    decreases end - key
+  {
+    let next: i64 = crate::access::member_next(d, obj, key, end);
+    if next < 0 { return Envelope { id: -1, method: -1, error: -1, payload: -1 }; }
+    if crate::access::key_is(d, key, "id") { fields.id = key + 1; }
+    else if crate::access::key_is(d, key, "method") { fields.method = key + 1; }
+    else if crate::access::key_is(d, key, "error") { fields.error = key + 1; }
+    else if crate::access::key_is(d, key, "result") { fields.payload = key + 1; }
+    key = next;
+  }
+  return fields;
+}
+
+pub struct ErrorFields { code: i64, message: i64 }
+
+pub fn error_fields(d: crate::json::JsonDocument, obj: i64) -> ErrorFields
+{
+  let mut fields: ErrorFields = ErrorFields { code: -1, message: -1 };
+  let end: i64 = crate::access::members_end(d, obj);
+  if end < 0 { return fields; }
+  let mut key: i64 = obj + 1;
+  while key < end
+    invariant 0 <= obj && obj < key && key <= end && end <= len(d.tape) / 6
+    decreases end - key
+  {
+    let next: i64 = crate::access::member_next(d, obj, key, end);
+    if next < 0 { return ErrorFields { code: -1, message: -1 }; }
+    if crate::access::key_is(d, key, "code") { fields.code = key + 1; }
+    else if crate::access::key_is(d, key, "message") { fields.message = key + 1; }
+    key = next;
+  }
+  return fields;
+}
+
 // What a parsed line is to a caller waiting for request `id`: Server a server request (answer it with not_handled),
 // Response the response to `id`, Ignore anything else (notifications, garbage, other ids, id tokens that are not
 // exactly the decimal id).
 pub enum Kind { Ignore, Server, Response }
 
-pub fn kind_of(d: crate::json::JsonDocument, id: i64) -> Kind ! alloc
+pub fn kind_of(d: crate::json::JsonDocument, env: Envelope, id: i64) -> Kind
   requires 1 <= id && id <= 99
 {
-  if crate::access::kind(d, 0) != 6 { return Kind::Ignore; }
-  let mid: i64 = crate::util::field(d, 0, "id");
+  let mid: i64 = env.id;
   if mid < 0 { return Kind::Ignore; }
-  if crate::access::kind(d, crate::util::field(d, 0, "method")) == 4 { return Kind::Server; }
+  if crate::access::kind(d, env.method) == 4 { return Kind::Server; }
   // hand `Value::Number(n) if n.as_u64() == Some(id)`: a number token whose text is exactly the decimal id (P6: `2.0`
   // is not id 2); the token is read once from its span (SHAPE-DIFF-22: no number decode).
   if crate::access::kind(d, mid) != 3 { return Kind::Ignore; }
@@ -143,11 +186,11 @@ pub fn kind_of(d: crate::json::JsonDocument, id: i64) -> Kind ! alloc
 }
 
 // the -32601 "not handled" reply to a server request
-pub fn not_handled(d: crate::json::JsonDocument) -> [u8] ! alloc
+pub fn not_handled(d: crate::json::JsonDocument, mid: i64) -> [u8] ! alloc
 {
   let a: str = "{\"id\":";
   let z: str = ",\"error\":{\"code\":-32601,\"message\":\"not handled\"}}\n";
-  let sp: crate::access::Span = crate::access::raw_span(d, crate::util::field(d, 0, "id"));
+  let sp: crate::access::Span = crate::access::raw_span(d, mid);
   let mut out: [u8] = alloc(0, 0);
   if sp.status != 0 {
     arr_reserve(inout out, len(a) + 4 + len(z));
@@ -190,11 +233,12 @@ pub fn open(take l: Loop, inout ctl: Ctl, inout st: crate::transport::Reader, in
       match parsed {
         crate::json::JsonParse::Failed(e) => { }
         crate::json::JsonParse::Parsed(d) => {
-          match kind_of(d, 1) {
-            Kind::Server => { q = crate::transport::send(move q, slot, not_handled(d), ms); }
+          let env: Envelope = envelope(d, 0);
+          match kind_of(d, env, 1) {
+            Kind::Server => { q = crate::transport::send(move q, slot, not_handled(d, env.id), ms); }
             Kind::Response => {
               done = true;
-              let error: i64 = crate::util::field(d, 0, "error");
+              let error: i64 = env.error;
               if crate::access::kind(d, error) == 6 { ctl.fail = 6; }
               else if crate::transport::stdin_closed(q, slot) {
                 q = crate::transport::expired(move q, overall, inout st);
@@ -395,20 +439,19 @@ fn is_minus_32601(src: [u8], s: i64, e: i64) -> bool ! alloc
 
 // 1: error.code is exactly -32601 (codex-unsupported); 2: the message (cut to 300 units) matches the not-found regex;
 // 3: anything else (read-failed).
-pub fn error_class(d: crate::json::JsonDocument, e: i64) -> i64 ! alloc
+pub fn error_class(d: crate::json::JsonDocument, fields: ErrorFields) -> i64 ! alloc
 {
-  let c: crate::access::Number = crate::access::number(d, crate::util::field(d, e, "code"));
+  let c: crate::access::Number = crate::access::number(d, fields.code);
   if c.status == 0 && is_minus_32601(d.source, c.start, c.end) { return 1; }
-  let m: i64 = crate::util::field(d, e, "message");
+  let m: i64 = fields.message;
   if crate::access::kind(d, m) == 4 && has_phrase(head(d, m, true)) { return 2; }
   return 3;
 }
 
 // diagnostic detail: the message (cut to 300 units) with non-ASCII units shown as '?', "rejected" when it has none
-pub fn error_detail(d: crate::json::JsonDocument, e: i64) -> [u8] ! alloc
+pub fn error_detail(d: crate::json::JsonDocument, m: i64) -> [u8] ! alloc
   ensures len(result) <= 300
 {
-  let m: i64 = crate::util::field(d, e, "message");
   if crate::access::kind(d, m) != 4 { return crate::util::to_bytes("rejected"); }
   return head(d, m, false);
 }

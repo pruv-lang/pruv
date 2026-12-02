@@ -401,10 +401,12 @@ fn answer_blocks(doc: crate::json::JsonDocument, c: i64, at: Option<[u8; 24]>, i
 // The timestamp is read only where the hand reads it: at begin, and once before string or array content.
 // Collector state: at most one begin per call, so begun grows by at most 1.
 fn consume_entry(doc: crate::json::JsonDocument, ty: i64, inout col: crate::turns::Collector, inout model: [u8]) -> bool ! alloc
+  requires crate::json::doc_spans(doc)
   requires crate::json::doc_parents(doc) && crate::entry::doc_tree(doc)
   requires crate::turns::ok(col) && col.begun < 1000000000000
   requires crate::json::doc_strings(doc)
   requires crate::turns::tools_within(col, (1000000000000000 - 1048576))
+  ensures result ==> (len(model) <= old(len(model)) || len(model) <= 3 * len(doc.source))
   ensures crate::turns::ok(col)
   ensures old(col).begun <= col.begun && col.begun <= old(col).begun + 1
   ensures (col.active && !old(col).active) ==> col.drafts[len(col.drafts) - 1].tools <= 1048576
@@ -547,6 +549,7 @@ fn answer_string(doc: crate::json::JsonDocument, c: i64, at: Option<[u8; 24]>, i
 // is updated in place (hand `st.title.update(e)`, 4.4r); false = the caller reports the line as malformed
 // (fail_at(start, end, 0)).
 fn window_object(d: crate::json::JsonDocument, inout best: crate::entry::RankedTitle, inout model: [u8], inout col: crate::turns::Collector) -> bool ! alloc
+  requires crate::json::doc_spans(d)
   requires crate::json::doc_parents(d) && crate::entry::doc_tree(d)
   requires crate::json::doc_strings(d)
   requires len(best.text) <= 50331648
@@ -554,6 +557,7 @@ fn window_object(d: crate::json::JsonDocument, inout best: crate::entry::RankedT
   requires crate::turns::ok(col) && col.begun < 1000000000000
   requires crate::turns::tools_within(col, (1000000000000000 - 1048576))
   ensures result ==> len(best.text) <= 50331648
+  ensures result ==> (len(model) <= old(len(model)) || len(model) <= 3 * len(d.source))
   ensures 0 <= best.rank && best.rank <= 3 && utf8_valid_span(best.text, 0, len(best.text))
   ensures crate::turns::ok(col)
   ensures old(col).begun <= col.begun && col.begun <= old(col).begun + 1
@@ -570,12 +574,14 @@ fn window_object(d: crate::json::JsonDocument, inout best: crate::entry::RankedT
 // up on the parsed document's facts once `entry::RootKeys` joined the module). -1 = accepted or skipped, otherwise
 // the position the caller reports (fail_at(start, end, result)): 0 for a malformed line, the defect position.
 fn window_line(data: [u8], start: i64, end: i64, inout best: crate::entry::RankedTitle, inout model: [u8], inout col: crate::turns::Collector) -> i64 ! alloc
+  requires end - start <= 1048576 && len(model) <= 3145728
   requires 0 <= start && start <= end && end <= len(data)
   requires len(best.text) <= 50331648
   requires 0 <= best.rank && best.rank <= 3 && utf8_valid_span(best.text, 0, len(best.text))
   requires crate::turns::ok(col) && col.begun < 1000000000000
   requires crate::turns::tools_within(col, start * 1048576) && start <= 8388608
   ensures result == -1 ==> len(best.text) <= 50331648
+  ensures result == -1 ==> len(model) <= 3145728
   ensures result >= -1
   ensures 0 <= best.rank && best.rank <= 3 && utf8_valid_span(best.text, 0, len(best.text))
   ensures crate::turns::ok(col)
@@ -659,6 +665,7 @@ pub fn read_window(data: [u8], cut_before: bool) -> [i64] ! alloc
   let mut offset: i64 = 0;
   while offset < len(rest)
     invariant 0 <= offset && offset <= len(rest) && len(rest) <= 8388608
+    invariant len(model) <= 3145728
     invariant len(best.text) <= 50331648
     invariant 0 <= best.rank && best.rank <= 3 && utf8_valid_span(best.text, 0, len(best.text))
     // Each consumed line advances offset by at least one, and has at most 1048576 tape records.
@@ -685,7 +692,6 @@ pub fn read_window(data: [u8], cut_before: bool) -> [i64] ! alloc
   if best.rank > 0 { title = crate::text::one_line(subview(best.text, 0, len(best.text)), 120); }
   let tl: i64 = len(title);
   let ml: i64 = len(model);
-  if ml > 3145728 { return fail_zero(); }
   let base: i64 = tl + ml;
   let plan: crate::turns::Plan = crate::turns::plan(col);
   let nt: i64 = 10 * plan.kept;
