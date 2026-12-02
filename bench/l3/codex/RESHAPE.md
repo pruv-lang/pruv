@@ -461,3 +461,45 @@ Open rows (carried to SHAPE-DIFF-28; none was introduced by J/ABI except where n
   surrogate pair is `unexplained` in oracle.classify.
 Missing fixtures: duplicate `error.code/message`, `nextCursor`, `phase/content` (last wins); non-ASCII title cut;
 4-byte character cut and genuine U+FFFD at the clipped reply end; separator bytes deciding the 2 MiB trim.
+
+## SHAPE-DIFF-28 R27-1/R27-2
+
+| Function | Pruv after | Hand | Difference | Reason |
+| --- | --- | --- | --- | --- |
+| `list::build` | Select up to 50 raw entries, validate each id and append each accepted row to the same JSON byte vector. | `list_rows` collects a `Vec<Row<'_>>`. `render_rows` writes those rows to one byte vector. | Fused selection and rendering (B / B-LLVM). | R-6g9-18 supports a **local** vector of borrowing structs, but a function cannot return it. A `list_rows(s: str) -> Vec<Row>` probe with `Row { thread: ref str }` reports `type/borrow_signature`, “borrowed type or from-list is not allowed here”. |
+| `codex_list` | Return list JSON bytes on success and `wire_fail` on failure. | Return `Result<Vec<u8>, Fail>`. | Binary error envelope at the host boundary. | List and read now use the same byte entry ABI. |
+| `render_wire_to` and harness | Write a successful array or object directly to stdout. Decode the code on failure. | Write the successful byte vector or render the error. | none on the success path | The host no longer decodes list row references or quotes their fields a second time. |
+| `read::absorb` / `read::ok` | Charge the full prompt and at most 32,768 reply bytes. Move the admitted prompt into the turn. | Same charge, admission limit and prompt ownership. | none for admission and clipping | The 2 MiB admission budget bounds each held prompt before clipping. |
+| `read::finish` (prompt pass) | Visit every held turn through `vec_at_mut`, preserve any reply clip flag, then truncate the prompt at its UTF-8 boundary. | Iterate over `&mut held.turns` and clip in place. | Indexed mutable access. | A `turns.iter_mut()` probe reports `type/for_iterable`: “`iter_mut` over Vec<crate::Turn> is not available yet (P16-2): only slices and fixed arrays”. |
+| `read::finish` (selection and rendering) | Count the prefix within 2 MiB, retain the vector and render that prefix by reverse index. | Count with `take(200).take_while(..)`, truncate, reverse and render forwards. | **Vec truncate/reverse (no row yet)**. The unrendered tail lives until `finish` returns. | Admission proves the 200-turn bound. Probes of `turns.truncate(0)` and `turns.reverse()` each report `type/unknown_method`: “type 'Vec<crate::Turn>' has no method 'truncate'” and “type 'Vec<crate::Turn>' has no method 'reverse'”. |
+
+The removed 100,000,000-byte cap measured unquoted text in the old packet. Each selected id, title source (name or preview) and path occupies a distinct token in a single response line. The spans are disjoint across sibling rows as well. Decoding uses at most three times the token size, and trimming and `one_line` cannot increase the length. The only extra text was one 24-byte timestamp per admitted row. Thus the old buffer used at most `3 × 8,388,608 + 50 × 24 = 25,167,024` bytes. The new loop separately proves capacity for JSON escaping using the six-byte worst case in `output::put`.
+
+One Rust code-generation difference remains within the prompt pass. The hand calls `turn.prompt.truncate(end)` directly. This program depends on the trusted `jstr::utf8_to_string` adapter, so generated Rust uses the checked `pruv_g6_string_truncate(mem::take(&mut turn.prompt), end)` path. It checks the length and UTF-8 boundary, truncates the original allocation and returns it to the same field. Moving the call to a helper gives the same wrapper in the full program.
+
+`test_impl.py` passed **144/144 on each default lane** (ts/oracle, hand/rust, rs/rust and rs/llvm). The harness now also compares raw list bytes whenever the Pruv and hand results agree. The three existing P4 timestamp cases still use the policy comparison. `q_mutants.py` killed **16/16** through fixture differences, with 0 survivors and 0 build errors. The original mutation sites remain active.
+
+## SHAPE-DIFF-28 R27-3..6 output policy rows (fixtures)
+
+Each row has an intent: (a) match the TS oracle (the hand was aligned where Pruv already matched), (b) Pruv bug (case
+kept out of cases.json in fixtures/pending_sd28.json), (c) chosen accident / spec policy (named in the case).
+
+| row | fixture | TS | hand | Pruv (rust, llvm) | intent | change |
+|---|---|---|---|---|---|---|
+| R27-3 | R27-3_list_overflow_member | row kept | row kept | row kept | a | hand `parse_line`/`repair_line` reads an overflowing number (`1e400`) as null like JSON.parse; it used to skip the whole reply (hand/codex.rs:281) |
+| R27-3 | R27-3_list_updated_{float_zero,exp_zero,float_negative_zero} | epoch | epoch | stamp omitted | c | existing cases renamed, P4-timestamp kept |
+| R27-4 | R27-4_{list,read}_folder_limit_before_missing_engine | engine-missing | engine-missing | input-too-large | c | P5-folder-limit (spec P5: bounded folder input checked before spawn), classify names it only for a folder over 1,000,000 bytes |
+| R27-4 | R27-4_list_record_cap_under_line_limit | `[]` | `[]` | timeout | **b** | Pruv drops a valid reply line under 8 MiB over the record cap; case in fixtures/pending_sd28.json, Pruv not changed |
+| R27-5 | R27-5_read_matching_nul_folder, R27-5_read_nul_vs_lone_surrogate | empty read / not-found | same | same | a | hand tells a real NUL from a lone surrogate (re-reads the line with another stand-in; hand/codex.rs:281, `same_folder` :532) |
+| R27-6 | R27-6_read_budget_separator_trim | 64 turns | 64 | 64 | a | the 2-byte reply separator decides the 2 MiB trim |
+| R27-6 | R27-6_read_budget_p3_fffd_trim | 65 turns | 64 | 64 | c | P3 extended: the oldest turn may be lost only when the kept U+FFFD bytes push the total over 2 MiB |
+| R27-6 | R27-6_read_reply_p3_fffd_four_byte_cut | 32,762 bytes | 32,765 | 32,765 | c | genuine U+FFFD kept before a 4-byte cut (P3) |
+| R27-6 | R27-6_list_nonascii_title_cut / R27-6_read_surrogate_title_cut | 120 units / ends in a high surrogate | 120 / split char omitted | as hand | a / c | whole-character cut compared exactly; only the split scalar is P2-title-cut, any other title fails |
+| missing | read_duplicate_error_code_message, read_duplicate_next_cursor, read_duplicate_phase_content | last wins | same | same | a | error mapping, next request cursor, final prompt/reply checked |
+
+Worker run (sandbox): TS, hand, rs/rust, rs/llvm 157/157 each. Pending b-row reproduced on all four lanes.
+
+Hand changes (SHAPE-DIFF-28, both align the hand with the TS oracle where Pruv already matched): `parse_line` /
+`repair_line` / `overflowing_number` (hand/codex.rs:281-354) read an overflowing JSON number as null instead of
+skipping the line (R27-3); `parse_line` re-reads a repaired line with a second stand-in so a real NUL in `cwd` is
+kept and only a lone surrogate becomes null, and `same_folder` (:532) no longer refuses a NUL (R27-5).

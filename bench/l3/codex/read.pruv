@@ -4,7 +4,7 @@ pub struct Held { turns: Vec<crate::item::Turn>, bytes: i64, plan_seen: bool, pl
 pub pred fn ok(h: Held) -> bool {
   return len(h.turns) <= 200 && 0 <= h.bytes && h.bytes <= 2097152 &&
     (forall i in 0..len(h.turns): 0 <= h.turns[i].tools && h.turns[i].tools <= 1000000000000000 &&
-      len(h.turns[i].prompt) <= 32768 &&
+      len(h.turns[i].prompt) <= 2097152 &&
       len(h.turns[i].reply) <= 32768 &&
       (is_some(h.turns[i].created) ==> len(some_val(h.turns[i].created)) == 24) &&
       (is_some(h.turns[i].completed) ==> len(some_val(h.turns[i].completed)) == 24)) &&
@@ -51,16 +51,13 @@ pub fn absorb(d: crate::json::JsonDocument, data: i64, inout h: Held) -> Absorbe
         if rb > 32768 { rb = 32768; }
         if len(h.turns) >= 200 || len(raw.prompt) > 2097152 - h.bytes - rb { return Absorbed::Full; }
         h.bytes = h.bytes + len(raw.prompt) + rb;
-        let clipped: bool = raw.clipped || len(raw.prompt) > 32768;
-        let mut prompt: String = move raw.prompt;
-        let end: i64 = len(crate::text::clip_bytes(prompt, 32768));
-        prompt = string_truncate(move prompt, end);
+        let prompt: String = move raw.prompt;
         let reply: String = move raw.reply;
         let created: Option<String> = move raw.created;
         let completed: Option<String> = move raw.completed;
         let turn: crate::item::Turn = crate::item::Turn {
           prompt: move prompt, reply: move reply, replies: raw.replies, tools: raw.tools,
-          clipped: clipped, created: move created, completed: move completed
+          clipped: raw.clipped, created: move created, completed: move completed
         };
         h.turns = vec_push::<crate::item::Turn>(move h.turns, move turn);
       }
@@ -102,11 +99,28 @@ fn put_turn(inout out: [u8], turn: crate::item::Turn) -> () ! alloc
 }
 
 // Kept turns arrive newest first. Render the admitted prefix in chronological order.
-pub fn finish(take h: Held, title: str, model: str, more: bool) -> [u8] ! alloc
-  requires ok(h) && len(title) <= 100000000 && len(model) <= 100000000
+pub fn finish(take held: Held, title: str, model: str, more: bool) -> [u8] ! alloc
+  requires ok(held) && len(title) <= 100000000 && len(model) <= 100000000
   ensures len(result) >= 24
 {
+  let mut h: Held = move held;
   let count: i64 = len(h.turns);
+  let mut clipped: i64 = 0;
+  while clipped < count
+    invariant 0 <= clipped && clipped <= count && count == len(h.turns) && ok(h)
+    invariant forall j in 0..clipped: len(h.turns[j].prompt) <= 32768
+    decreases count - clipped
+  {
+    match vec_at_mut::<crate::item::Turn>(inout h.turns, clipped) {
+      Some(turn) => {
+        turn.clipped = turn.clipped || len(turn.prompt) > 32768;
+        let end: i64 = len(crate::text::clip_bytes(turn.prompt, 32768));
+        turn.prompt = string_truncate(move turn.prompt, end);
+      }
+      None => {}
+    }
+    clipped = clipped + 1;
+  }
   let mut kept: i64 = 0;
   let mut bytes: i64 = 0;
   while kept < count

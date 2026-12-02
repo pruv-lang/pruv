@@ -54,8 +54,9 @@ def build_hand(pairs=PAIRS):
         objs = [src / 'codex_gen.o', src / 'codex_rt.o'] if pair.endswith('llvm') else []
         sources = list(HERE.glob('*.pruv')) + list((HERE.parent / 'pkgs').rglob('*.pruv')) + [HERE / 'harness.rs']
         newest = max(p.stat().st_mtime for p in sources)
+        expected_main = (HERE / 'harness.rs').read_text().replace('@SOL@', str(src / 'root_gen.rs'))
         if any(not p.is_file() or p.stat().st_mtime < newest for p in built + objs) \
-                or 'sol::codex_read_wire(' not in main_rs.read_text():
+                or main_rs.read_text() != expected_main:
             raise RuntimeError(f'{src} is missing or stale. Run test_impl.py --only read_pages_40 first.')
         extra = [arg for obj in objs for arg in ('-C', f'link-arg={obj}')]
         exe = WORK / f'{pair}_runner'

@@ -110,6 +110,8 @@ def main():
                                   policies=seen.setdefault(case['name'], set()))
             if case["mode"] == "read" and raw_lines[i] != case.get("pruv_read_line", hand_lines[i]):
                 problems.append("read JSON bytes differ from the expected wire output")
+            if case["mode"] == "list" and results[i] == hand_results[i] and raw_lines[i] != hand_lines[i]:
+                problems.append("list JSON bytes differ from the hand wire output")
             if problems:
                 failures.append((compiler, backend, case['name'], '; '.join(problems)))
                 print(f'{key}: FAIL {case["name"]}: {problems[0]}', flush=True)
