@@ -1,12 +1,13 @@
 // spec: R-6l-5c accept
 // SD-LANG-22: a close right after a finished write waits for the stdin writer on a condvar and joins it; the
-// contract of ev_remove does not change (the process slot is free and the loop stays ok)
+// contract of ev_remove does not change (the process slot is free, the loop stays ok and keeps its exit code)
 fn check(take l: Loop, a: i64, data: [u8]) -> Loop ! async, net, proc, alloc
   requires ev_ok(l)
   requires 0 <= a && a < ev_cap(l)
   requires ev_kind(l, a) == 3 && ev_write_open(l, a)
   requires 1 <= len(data) && len(data) <= 1048576
   ensures ev_ok(result) && ev_kind(result, a) == 0
+  ensures ev_exit(result) == ev_exit(l)
 {
   let q: Loop = ev_proc_write_for(move l, a, data, 5000);
   return ev_remove(move q, a);

@@ -8897,6 +8897,8 @@ struct PruvEvJob { data: Vec<u8>, off: usize, busy: bool, err: bool, stop: bool,
 // the condvar and then joins, with no sleep poll
 struct PruvEvWriterDone<'a>(&'a (::std::sync::Mutex<PruvEvJob>, ::std::sync::Condvar));
 impl Drop for PruvEvWriterDone<'_> { fn drop(&mut self) { let (m,cv)=self.0; m.lock().unwrap_or_else(|e| e.into_inner()).done=true; cv.notify_all(); } }
+// test hook: the slot end announces it is about to wait, so the writer ends 300 us after the wait starts
+//@hook slow_writer_end static PRUV_HOOK_ENDING: ::std::sync::atomic::AtomicBool = ::std::sync::atomic::AtomicBool::new(false);
 type PruvEvJobRef = ::std::sync::Arc<(::std::sync::Mutex<PruvEvJob>, ::std::sync::Condvar)>;
 struct PruvEvWriter { job: PruvEvJobRef, h: Option<::std::thread::JoinHandle<()>>, left: bool }
 pub static PRUV_ASYNC_THREADS: ::std::sync::atomic::AtomicUsize = ::std::sync::atomic::AtomicUsize::new(0);
@@ -8950,7 +8952,8 @@ fn pruv_ev_writer(s: ::std::process::ChildStdin, job: PruvEvJobRef) {
         loop {
             let mut j=m.lock().unwrap_or_else(|e| e.into_inner());
             while !j.busy && !j.stop { j=cv.wait(j).unwrap_or_else(|e| e.into_inner()); }
-            //@hook slow_writer_end if j.stop { j.data=Vec::new(); drop(j); ::std::thread::sleep(::std::time::Duration::from_micros(300)); return; }
+            //@hook writer_past_grace if j.stop { j.data=Vec::new(); drop(j); ::std::thread::sleep(::std::time::Duration::from_millis(300)); return; }
+            //@hook slow_writer_end if j.stop { j.data=Vec::new(); drop(j); let t=::std::time::Instant::now(); while !PRUV_HOOK_ENDING.swap(false,::std::sync::atomic::Ordering::SeqCst) && t.elapsed()<::std::time::Duration::from_secs(1) { ::std::thread::yield_now(); } ::std::thread::sleep(::std::time::Duration::from_micros(300)); return; }
             if j.stop { j.data=Vec::new(); return; }
             let a=j.off; let b=(a+4096).min(j.data.len()); let piece=j.data[a..b].to_vec(); drop(j);
             let r=::std::io::Write::write_all(&mut s,&piece);
@@ -9134,6 +9137,7 @@ fn pruv_ev_end(l: &mut pruv_Loop, i: usize, wait: bool) {
         PruvEvResource::Process(p)=>{pruv_ev_writer_stop(l,i);let w=l.writers[i].take();let kill=!wait || l.public[i].failed;let r=pruv_proc_finish(p,kill);match r {Ok(n)=>if wait{l.exit=n;},Err(_)=>{code=8;if wait{l.exit=0;}}}
             // R33: a writer still blocked on a pipe a descendant holds past the grace is left to end on its own
             if let Some(mut w)=w {if let Some(h)=w.h.take() {let until=::std::time::Instant::now()+::std::time::Duration::from_millis(if w.left {0} else {PRUV_PROC_GRACE_MS});
+                //@hook slow_writer_end PRUV_HOOK_ENDING.store(true,::std::sync::atomic::Ordering::SeqCst);
                 let (m,cv)=&*w.job; let mut j=m.lock().unwrap_or_else(|e| e.into_inner());
                 while !j.done { let now=::std::time::Instant::now(); if now>=until {break;} j=cv.wait_timeout(j,until-now).unwrap_or_else(|e| e.into_inner()).0; }
                 let done=j.done; drop(j); if done && h.join().is_err(){code=8;}}}
