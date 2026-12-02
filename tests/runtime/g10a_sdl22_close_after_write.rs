@@ -6,8 +6,17 @@ fn main(){
  // The hook `slow_writer_end` makes the writer end 300 us after the slot end starts waiting for it (the end raises a
  // flag the writer waits for), so every close finds it still running: a condvar wait returns when it ends (about
  // 0.5 ms per round with the spawn), while a 1 ms sleep poll pays at least one 1 ms quantum per round. The fastest
- // single round is the bound, so a loaded machine does not fail it. The writer thread is joined, not left: no loop
- // thread is alive when the close returns.
+ // single round is the bound, so a loaded machine does not fail it. A round also pays a child spawn and kill, which
+ // takes about 1 ms on CI runners, so the bound is on the round minus the fastest bare spawn-and-reap of the same child
+ // (900 us: the condvar wake costs about 0.35 ms over the spawn, a 1 ms poll at least 1 ms). The writer thread is
+ // joined, not left: no loop thread is alive when the close returns.
+ let mut spawn=std::time::Duration::from_secs(100);
+ for _ in 0..60 {
+  let t0=std::time::Instant::now();
+  let mut c=std::process::Command::new(&child).arg("echo").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+  let _=c.kill(); let _=c.wait();
+  spawn=spawn.min(t0.elapsed());
+ }
  let mut best=std::time::Duration::from_secs(100);
  for _ in 0..60 {
   let t0=std::time::Instant::now();
@@ -15,7 +24,8 @@ fn main(){
   best=best.min(t0.elapsed());
   assert_eq!(sol::PRUV_ASYNC_THREADS.load(std::sync::atomic::Ordering::SeqCst),0,"a loop thread outlived the close");
  }
- assert!(best<std::time::Duration::from_micros(1000),"close polled the writer thread with a sleep: {:?}",best);
+ let over=best.saturating_sub(spawn);
+ assert!(over<std::time::Duration::from_micros(900),"close polled the writer thread with a sleep: {:?} over a {:?} spawn",over,spawn);
  // the waiting close (`ev_proc_close_stdin` then `ev_proc_wait`) keeps its order: the child sees end of input once the
  // writer ends and exits 0
  assert_eq!(sol::close_after_write(&child,10,&data,true),10);
