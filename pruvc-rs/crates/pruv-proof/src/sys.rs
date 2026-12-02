@@ -338,9 +338,12 @@ impl Z3 {
         // SAFETY: S1 S2.
         unsafe { self.wrap(nn(z::Z3_mk_const(self.raw(), s, sort.raw))) }
     }
-    /// z3py `z3.FreshInt(prefix)`.
+    /// z3py `z3.FreshInt(prefix)`, with `~` before the prefix. z3 names a fresh constant `prefix!N` and the verifier
+    /// names a local's constants `base!k`, so a local called `parse_value` could print like a fresh constant; the
+    /// printed query (read back by the capped retry, R-8-2) would then merge two constants into one and mean a
+    /// stronger query. No declared name starts with `~` (SD-LANG-27).
     pub fn fresh_int_const(&self, prefix: &str) -> Ast {
-        let prefix = CString::new(prefix).expect("fresh constant prefix");
+        let prefix = CString::new(format!("~{}", prefix)).expect("fresh constant prefix");
         let sort = self.int_sort();
         // SAFETY: S1 S2 S4.
         unsafe { self.wrap(nn(z::Z3_mk_fresh_const(self.raw(), prefix.as_ptr(), sort.raw))) }

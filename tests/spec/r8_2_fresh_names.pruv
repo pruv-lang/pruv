@@ -1,0 +1,15 @@
+// spec: R-8-2 accept
+// SD-LANG-27: a local named like a fresh constant's prefix (`deque_index`, the index of the shifted queue after
+// `vec_pop_front`) keeps its own constant: the fresh one prints as `~deque_index!N`, so the read-back text means the
+// same query. The second element moves to the front.
+struct Draft { id: i64 }
+
+fn second(inout q: VecDeque<Draft>, deque_index: i64) -> i64
+  requires len(q) >= 2 && deque_index == q[1].id
+  ensures len(q) == len(old(q)) - 1 && q[0].id == deque_index && result == old(q)[0].id
+{
+  match vec_pop_front::<Draft>(inout q) {
+    Some(d) => { return d.id; }
+    None => { return -1; }
+  }
+}

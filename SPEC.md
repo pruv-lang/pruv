@@ -6444,8 +6444,13 @@ safety net. The program may be correct; make the proof easier. What helps, in or
   counterexample; that check may also end unknown or unsat). A query that declares
   a name of the form `a!N` (a variable `a`) is not read back, because z3's printer gives its `let` aliases the same
   form and the text would mean another query; that retry checks a translated copy, as before
-  ([tests/runtime/lgaps18_word_mask.pruv](tests/runtime/lgaps18_word_mask.pruv) is such a query). Tests:
-  [accept](tests/spec/r8_2_unrelated_decls.pruv), [reject](tests/spec/r8_2_unrelated_decls_reject.pruv), and the
+  ([tests/runtime/lgaps18_word_mask.pruv](tests/runtime/lgaps18_word_mask.pruv) is such a query). A constant the
+  verifier makes fresh (the index of a shifted queue, a parsed value) is named `~prefix!N`; no declared name starts with
+  `~`, so it never prints like a local's constant `base!k` (SD-LANG-27: a local `deque_index` and the fresh
+  `deque_index!0` printed alike, and the read-back text merged them into one constant, a stronger query). Tests:
+  [accept](tests/spec/r8_2_unrelated_decls.pruv), [reject](tests/spec/r8_2_unrelated_decls_reject.pruv),
+  [accept: fresh names](tests/spec/r8_2_fresh_names.pruv), [reject: fresh names](tests/spec/r8_2_fresh_names_reject.pruv),
+  the cargo test `pruvc-rs/crates/pruv-proof/tests/fresh_names.rs` (a fresh `x` and a declared `x!0` print apart), and the
   cargo test `pruvc-rs/crates/pruv-proof/tests/unrelated_decls.rs` (the same function's query text with an unrelated
   module before and after it; two instances of one generic type reading back; the R-8-3 retry's query text with an
   unrelated module before the function).
