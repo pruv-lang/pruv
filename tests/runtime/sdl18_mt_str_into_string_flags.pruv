@@ -1,0 +1,12 @@
+// SD-LANG-18 R-6e-23b: both checked flag modes enforce the length limit at the handover.
+fn make_text() -> str ! alloc
+  ensures len(result) == 3
+{
+  return string_into_str(string_from("hé"));
+}
+
+pub fn handover() -> bool ! alloc {
+  let owned: str = make_text();
+  let converted: String = str_into_string(move owned);
+  return string_eq(converted, "hé");
+}

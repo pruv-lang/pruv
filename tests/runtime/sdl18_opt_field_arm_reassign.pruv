@@ -1,0 +1,18 @@
+// SD-LANG-18 end audit (B), R-6e-31k: an arm of `match w.a` that reassigns w.a (or w) moves the payload into its binder first
+struct P { s: String }
+struct W { a: Option<P>, k: i64 }
+fn field(b: bool) -> bool ! alloc {
+  let mut w: W = W { a: Some::<P>(P { s: string_from("first") }), k: 1 };
+  let mut r: bool = false;
+  match w.a {
+    Some(q) => {
+      if b { w.a = Some::<P>(P { s: string_from("ABCDE") }); } else { w = W { a: None::<P>, k: 2 }; }
+      r = string_eq(q.s, "first");
+    }
+    None => { }
+  }
+  return r;
+}
+pub fn run() -> bool ! alloc {
+  return field(true) && field(false);
+}

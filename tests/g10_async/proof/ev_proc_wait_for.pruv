@@ -4,7 +4,8 @@ fn check(take l: Loop, a: i64, b: i64, data: [u8]) -> Loop ! async, net, proc, a
   requires ev_kind(l, a) == 3
   requires 0 <= b && b < ev_cap(l) && a != b
   ensures ev_ok(result)
-  ensures ev_write_open(result, a) == false
+  ensures (ev_kind(result, a) == 0) ==> !ev_write_open(result, a)
+  ensures (ev_kind(result, a) == 3) ==> ev_write_open(result, a) == ev_write_open(l, a)
   ensures ev_kind(result, a) == 0 || ev_kind(result, a) == 3
   ensures (ev_kind(result, a) == 3) ==> ev_count(result) == ev_count(l)
   ensures (ev_kind(result, a) == 3) ==> ev_eof(result, a) == ev_eof(l, a)

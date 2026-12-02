@@ -1,0 +1,10 @@
+// spec: R-6l-5 reject
+// SD-LANG-18: the 50 ms grace does not change the verifier contract: an ended slot is no longer a process
+fn bad(take l: Loop, a: i64) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l)
+  requires 0 <= a && a < ev_cap(l)
+  requires ev_kind(l, a) == 3
+{
+  let q: Loop = ev_proc_wait(move l, a);
+  return ev_proc_close_stdin(move q, a);
+}

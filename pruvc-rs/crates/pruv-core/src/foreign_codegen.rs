@@ -731,6 +731,10 @@ impl ForeignGen {
                 body.push(
                     "s.reserve(if n >= 0 && n <= (1i64 << 40) { n as usize } else { pruv_g6_repr(\"capacity\") });".to_string(),
                 );
+                if self.ens {
+                    // SD-LANG-18 (19.35, as the A7 truncate fix): the byte comparison reads len(result) bytes
+                    body.push("pruv_g6_charge(&mut pruv_budget, s.len());".to_string());
+                }
                 body.extend(self.ens_line("s.len() == pruv_snap.len()", "len(result) == len(s)"));
                 body.extend(self.ens_line("s.as_bytes() == pruv_snap.as_bytes()", "bytes of result equal bytes of s"));
                 body.push("s".to_string());

@@ -5696,10 +5696,10 @@ impl<'a> FnVerifier<'a> {
             self.assume(st, g, (r.eof.clone()).eq(&(p.eof.clone()).store(&i.clone(), &(r.eof.clone()).select(&i.clone()))));
             self.assume(st, g, (r.write_open.clone()).eq(&(p.write_open.clone()).store(&i.clone(), &(r.write_open.clone()).select(&i.clone()))));
             if n == "ev_proc_wait_for" {
-                // G10-ASYNC-DEADLINE: either the slot was freed (as ev_proc_wait) or it was kept with stdin closed
-                self.assume(st, g, r.write_open.select(&i).not());
-                self.assume(st, g, z.or(&[z.and(&[r.kind.select(&i).raw_eq(&z.int(0)), r.eof.select(&i).not(), r.count.eq(&p.count.sub(&z.int(1)))]),
-                                          z.and(&[r.kind.select(&i).raw_eq(&z.int(3)), r.eof.select(&i).eq(&p.eof.select(&i)), r.count.eq(&p.count), r.exit.eq(&p.exit)])]));
+                // G10-ASYNC-DEADLINE: either the slot was freed (as ev_proc_wait) or it was kept with stdin as it was
+                // (SD21-G1: the wait does not close stdin)
+                self.assume(st, g, z.or(&[z.and(&[r.kind.select(&i).raw_eq(&z.int(0)), r.eof.select(&i).not(), r.write_open.select(&i).not(), r.count.eq(&p.count.sub(&z.int(1)))]),
+                                          z.and(&[r.kind.select(&i).raw_eq(&z.int(3)), r.eof.select(&i).eq(&p.eof.select(&i)), r.write_open.select(&i).eq(&p.write_open.select(&i)), r.count.eq(&p.count), r.exit.eq(&p.exit)])]));
             }
             else {
                 self.assume(st,g,r.count.eq(&if freed { p.count.sub(&z.int(1)) } else { p.count.clone() }));

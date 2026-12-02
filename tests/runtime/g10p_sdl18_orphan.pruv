@@ -1,0 +1,14 @@
+// SD-LANG-18 (R33, SPEC R-6l-5): proc_wait reaps the direct child and returns without waiting for a descendant that
+// still holds the output pipes. The child starts a grandchild (`nap MS`, inheriting stdout and stderr) and exits 5.
+pub fn run(program: str, ms: str) -> i64 ! proc, alloc
+{
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, "orphan");
+  args = proc_args_push(move args, ms);
+  let p: Process = proc_spawn(program, args, "");
+  let r: Result<i64> = proc_wait(move p);
+  match r {
+    Ok(n) => { return n; }
+    Err(e) => { return -e; }
+  }
+}

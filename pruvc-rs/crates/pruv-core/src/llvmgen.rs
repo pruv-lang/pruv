@@ -2102,6 +2102,8 @@ pub struct FnGen<'a> {
     unbox_next: bool,
     /// SD-LANG-17 confirm audit: the statement being lowered is `let x = name`, `x = name` or `return name`
     whole_var: Option<String>,
+    // Exact bare payload read that can take the slot before its Option is overwritten.
+    payload_move: Option<*const Expr>,
     /// P3: the let being lowered is a tail-filled alloc (tail_fill): the address of its alloc call and the bound k
     tail: Option<(usize, Expr)>,
 }
@@ -2157,6 +2159,7 @@ impl<'a> FnGen<'a> {
             take_let: HashSet::new(),
             unbox_next: false,
             whole_var: None,
+            payload_move: None,
             tail: None,
         }
     }
@@ -2310,10 +2313,16 @@ impl<'a> FnGen<'a> {
     fn run_fail(&mut self, f: &Fail) -> R<()> {
         let params = &self.f.params;
         let takes: Vec<_> = params.iter().filter(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty)
+            || (self.cparams.contains(&p.name) && self.record_option(&p.ty))
             || native_vec_elem(&p.ty).is_some_and(|e| self.m.record_handoffs.contains(e)))).collect();
         for p in &takes {
             if self.cparams.contains(&p.name) {
-                self.drop_agg_slot(&p.ty, &format!("%p.{}", mangle(&p.name)))?;
+                let param = format!("%p.{}", mangle(&p.name));
+                if self.record_option(&p.ty) {
+                    self.drop_agg(&V::agg(param, &p.ty))?;
+                } else {
+                    self.drop_agg_slot(&p.ty, &param)?;
+                }
             }
         }
         if matches!(f, Fail::VecGet | Fail::RequiresFreed(..) | Fail::ForeignString(_)) || !takes.is_empty() {
@@ -2598,7 +2607,7 @@ impl<'a> FnGen<'a> {
         let fds = t_fields(tt, &ty, Some(vn))?;
         for (i, fd) in fds.iter().enumerate() {
             let ft = fd.ty.as_str();
-            if idxs.contains(&i) || fd.borrowed || !(is_arr_name(ft) || is_collection(ft) || self.is_ext(ft)) {
+            if idxs.contains(&i) || fd.borrowed || !self.owned_field(ft) {
                 continue; // R-6g9-2: a `ref` field owns nothing
             }
             let gp = g9_field_gep(self, &ty, &sl.a, Some(vn), i)?;
@@ -3053,6 +3062,14 @@ impl<'a> FnGen<'a> {
         t.starts_with("option<") && is_gopt(t) && self.is_ext(g_arg(t))
     }
 
+    fn record_option(&self, ty: &str) -> bool {
+        self.ext_option(ty) && matches!(self.tt.decl(g_arg(ty)), Some(TypeDecl::Struct(_)))
+    }
+
+    fn owned_field(&self, ty: &str) -> bool {
+        is_arr_name(ty) || is_collection(ty) || self.is_ext(ty) || self.record_option(ty)
+    }
+
     fn drop_agg_slot(&mut self, ty: &str, p: &str) -> R<()> {
         if owns_positive(ty) || self.ext_option(ty) {
             let active = self.op(format!("load i1, ptr {p}"))?;
@@ -3468,7 +3485,7 @@ impl<'a> FnGen<'a> {
             } else if is_collection(ft) {
                 self.drop_slot(&V { ty: Some(ft.to_string()), ..V::new(Kind::Coll, g.clone()) })?;
                 self.ins(format!("store ptr {}, ptr {}", v.a, g))?;
-            } else if self.is_ext(ft) {
+            } else if self.is_ext(ft) || self.record_option(ft) {
                 self.drop_agg_slot(ft, &g)?;
                 self.ins(format!("store {} {}, ptr {}", lty(ft), v.a, g))?;
             } else {
@@ -3796,7 +3813,7 @@ impl<'a> FnGen<'a> {
     }
 
     /// match on a new Option<X>/Result<X>: branch on the tag, bind the active payload only inside its arm
-    pub fn gmatch(&mut self, st_: &Match, sv: &V) -> R<()> {
+    pub fn gmatch(&mut self, st_: &Match, sv: &V, temporary: Option<Slot>) -> R<()> {
         let ty = need_ty(&sv.ty)?.to_string();
         let x = g_arg(&ty).to_string();
         let pos = st_
@@ -3821,7 +3838,7 @@ impl<'a> FnGen<'a> {
             let mut owner = None;
             if let Some(b0) = arm.binders.first() {
                 if arm.ctor == "Some" || arm.ctor == "Ok" {
-                    if let Some(slot) = self.gmatch_owner(st_, &x)? {
+                    if let Some(slot) = temporary.clone().or(self.gmatch_owner(st_, &x)?) {
                         // SD-LANG-15: the `Some(q)` binder of an owned `Option<P>` local (P an extended record) that no
                         // arm names again is the payload storage of that local, so `move q` takes the value and zeroes
                         // the payload (the local's drop then frees nothing twice)
@@ -3863,16 +3880,47 @@ impl<'a> FnGen<'a> {
     }
 
     /// SD-LANG-17 end audit (B): the owned `Option<P>` local slot a match scrutinizes when the arm body assigns it
-    fn gmatch_reassigned(&self, st_: &Match, ty: &str, body: &[Stmt]) -> R<Option<Slot>> {
+    fn gmatch_reassigned(&mut self, st_: &Match, ty: &str, body: &[Stmt]) -> R<Option<Slot>> {
         if !self.ext_option(ty) {
             return Ok(None);
         }
-        let Expr::Var(scv) = &st_.scrutinee else { return Ok(None) };
-        let Bind::Slot(sl) = self.lookup(&scv.name)? else { return Ok(None) };
-        if sl.k != Kind::Agg || !self.owned_slot(&sl) || !crate::refine::assigned_names(body).contains(&scv.name) {
+        if let Expr::Var(scv) = &st_.scrutinee {
+            let Bind::Slot(sl) = self.lookup(&scv.name)? else { return Ok(None) };
+            if sl.k != Kind::Agg || !self.owned_slot(&sl) || !crate::refine::assigned_names(body).contains(&scv.name) {
+                return Ok(None);
+            }
+            return Ok(Some(sl));
+        }
+        // SD-LANG-18 end audit (B): a field path `w.a` (w an owned local struct) whose root the arm writes (`w.a = ..`,
+        // `w = ..`): that write drops the old payload, so it moves into the binder first, as for a local scrutinee
+        let (root, path) = crate::check::field_place(&st_.scrutinee);
+        let Expr::Var(rv) = root else { return Ok(None) };
+        if path.is_empty() {
             return Ok(None);
         }
-        Ok(Some(sl))
+        let Bind::Slot(rs) = self.lookup(&rv.name)? else { return Ok(None) };
+        if rs.k != Kind::Agg || !self.owned_slot(&rs) {
+            return Ok(None);
+        }
+        if !crate::refine::assigned_names(body).contains(&rv.name) && !writes_root(body, &rv.name) {
+            return Ok(None);
+        }
+        let mut cur = rs.a.clone();
+        let mut cty = need_ty(&rs.ty)?.to_string();
+        for fname in &path {
+            if self.fb(&cty, None, fname) {
+                return Ok(None); // a boxed edge: keep the view (no such shape reaches an Option<P> field today)
+            }
+            let i = t_field_index(self.tt, &cty, fname, None)?;
+            let fds = t_fields(self.tt, &cty, None)?;
+            let next = fds.get(i).ok_or_else(|| IDX_ERR.to_string())?.ty.clone();
+            cur = g9_gep(self, &lty(&cty), &cur, i)?;
+            cty = next;
+        }
+        if cty != ty {
+            return Ok(None);
+        }
+        Ok(Some(V::agg(cur, &cty)))
     }
 
     /// The aggregate `base` (code form) with the nested struct field `path` replaced by v
@@ -4187,6 +4235,12 @@ impl<'a> FnGen<'a> {
                 }
             } else if p.mode_pos.is_some() && is_agg(&p.ty) {
                 names.insert(p.name.clone(), Bind::Slot(V::agg(format!("%p.{}", n), &p.ty)));
+            } else if p.take && self.record_option(&p.ty) {
+                // The ABI passes this Option by value. Give the callee a movable owner slot.
+                let sl = self.new_slot(&p.name, &p.ty)?;
+                self.store(&sl, &V::agg(format!("%p.{n}"), &p.ty))?;
+                names.insert(p.name.clone(), Bind::Slot(sl.clone()));
+                owned.push(sl);
             } else if self.is_ext(&p.ty) && p.take {
                 // LG9: the callee owns the storage; dropped at exit unless moved out
                 let sl = V::agg(format!("%p.{}", n), &p.ty);
@@ -4279,7 +4333,12 @@ impl<'a> FnGen<'a> {
                 _ => None,
             }
             .and_then(|e| if let Expr::Var(x) = e { Some(x.name.clone()) } else { None });
+            let saved_move = self.payload_move;
+            if let Some(source) = self.overwritten_payload(s, stmts.get(i + 1))? {
+                self.payload_move = Some(source);
+            }
             self.stmt(s)?;
+            self.payload_move = saved_move;
             self.whole_var = None;
             if let Stmt::Let(l) = s {
                 if let Some(fr) = self.frames.last_mut() {
@@ -4293,6 +4352,53 @@ impl<'a> FnGen<'a> {
         self.frames.pop();
         self.pop_scope()?;
         Ok(!self.dead)
+    }
+
+    /// The next assignment kills the old Option without reading it. At function-block
+    /// level no enclosing arm can still borrow its payload. Mark only the binder's
+    /// final, whole-value use; the ordinary move lowering empties the payload slot.
+    fn overwritten_payload(&self, stmt: &Stmt, next: Option<&Stmt>) -> R<Option<*const Expr>> {
+        let (Stmt::Match(m), Some(Stmt::Assign(a))) = (stmt, next) else { return Ok(None) };
+        let Expr::Var(o) = &m.scrutinee else { return Ok(None) };
+        if self.frames.len() != 1 || !self.may_take() || a.deref || a.name != o.name {
+            return Ok(None);
+        }
+        // SD-LANG-18 audit: `views` is set only while a `ref` local (or a borrowing struct local) is lowered, which may
+        // come after this decision (inside the arm); a view of the binder must keep it borrowed, so any such local in
+        // the function rules the move out (as may_take does once views is on)
+        let mut viewing = false;
+        crate::foreign_shim::walk_stmts(&self.f.body, &mut |node| {
+            if let crate::foreign_shim::Node::Let(l) = node {
+                viewing |= l.borrowed || self.tt.decl(&l.ty).is_some_and(crate::borrowed::borrowing_decl);
+            }
+        });
+        if viewing {
+            return Ok(None);
+        }
+        let ty = need_ty(&o.ty)?;
+        if !self.record_option(ty) || !self.gmatch_owner(m, g_arg(ty))?.is_some_and(|sl| self.owned_slot(&sl)) {
+            return Ok(None);
+        }
+        let mut names = HashSet::new();
+        crate::refine::expr_names(&a.value, &mut names);
+        if names.contains(&o.name) { return Ok(None); }
+        let Some(arm) = m.arms.iter().find(|a| a.ctor == "Some") else { return Ok(None) };
+        let Some(q) = arm.binders.first() else { return Ok(None) };
+        for (i, s) in arm.body.iter().enumerate().rev() {
+            let value = match s {
+                Stmt::Let(l) if !l.borrowed && l.name != *q => Some(&l.value),
+                Stmt::Assign(a) if !a.deref && a.name != *q => Some(&a.value),
+                _ => None,
+            };
+            if let Some(e @ Expr::Var(v)) = value {
+                if v.name == *q && !arm.body[..i].iter().any(|st| matches!(st, Stmt::Let(l) if l.name == *q)) {
+                    return Ok(Some(e));
+                }
+            }
+            crate::refine::stmt_names(std::slice::from_ref(s), &mut names);
+            if names.contains(q) { break; }
+        }
+        Ok(None)
     }
 
     /// P3 (the Rust backend's dead_after): the statement being lowered is the last use of local `name`: no later
@@ -5536,7 +5642,7 @@ impl<'a> FnGen<'a> {
                 self.native_vec_match(x)
             }
             Stmt::Match(x) if expr_ty(&x.scrutinee).as_deref().is_some_and(owned_sum) => self.owned_match(x),
-            Stmt::Match(x) if self.is_ext_opt(expr_ty(&x.scrutinee)) => {
+            Stmt::Match(x) if expr_ty(&x.scrutinee).as_deref().is_some_and(|t| self.is_ext(t) || self.record_option(t)) => {
                 // G9 A3: the scrutinee is borrowed, never consumed; every temporary it created (a fresh scrutinee, a
                 // fresh base of a field path, a fresh argument) is moved into owner slots of a scope that spans all
                 // arms, so it lives until the selected arm exits (also through an early return) and is dropped once.
@@ -5544,11 +5650,19 @@ impl<'a> FnGen<'a> {
                 let sv = self.ev(&x.scrutinee, false)?;
                 let held = self.temps.pop().ok_or_else(|| "pop from empty list".to_string())?;
                 self.push_scope();
+                let mut scrutinee_owner = None;
                 for tv in &held {
                     let sl = self.hold(tv)?;
+                    if tv.a == sv.a && tv.ty == sv.ty {
+                        scrutinee_owner = Some(sl.clone());
+                    }
                     self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?.arrays.push(sl);
                 }
-                self.user_match(x, &sv)?;
+                if sv.ty.as_deref().is_some_and(|ty| self.record_option(ty)) {
+                    self.gmatch(x, &sv, scrutinee_owner)?;
+                } else {
+                    self.user_match(x, &sv)?;
+                }
                 self.pop_scope()
             }
             Stmt::Match(x) => {
@@ -5557,7 +5671,7 @@ impl<'a> FnGen<'a> {
                 self.end_temps()?;
                 if sv.k == Kind::Agg && sv.ty.as_deref().map_or(false, is_gopt) {
                     // G3: Option<X>/Result<X>, X != i64
-                    return self.gmatch(x, &sv);
+                    return self.gmatch(x, &sv, None);
                 }
                 if let Some(first) = x.arms.first() {
                     if first.enum_name.is_some() {
@@ -6135,7 +6249,7 @@ impl<'a> FnGen<'a> {
                 v.ty = arms[0].ty.clone();
             }
         }
-        let drops = matches!(kind, Kind::Arr | Kind::Coll) || (kind == Kind::Agg && self.is_ext(&ty));
+        let drops = matches!(kind, Kind::Arr | Kind::Coll) || (kind == Kind::Agg && (self.is_ext(&ty) || self.record_option(&ty)));
         if drops && !owned {
             self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(v.clone());
         }
@@ -6171,7 +6285,7 @@ impl<'a> FnGen<'a> {
                 v.ty = first.ty.clone();
             }
         }
-        let drops = matches!(kind, Kind::Arr | Kind::Coll) || (kind == Kind::Agg && self.is_ext(&ty));
+        let drops = matches!(kind, Kind::Arr | Kind::Coll) || (kind == Kind::Agg && (self.is_ext(&ty) || self.record_option(&ty)));
         if drops && !owned {
             self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(v.clone());
         }
@@ -6225,6 +6339,10 @@ impl<'a> FnGen<'a> {
                 let mut rv = V::with_b(Kind::Arr, p, l);
                 rv.ty = Some(STR.to_string());
                 self.temp_arr(rv, owned)
+            }
+            Expr::Var(x) if owned && self.payload_move == Some(e as *const Expr) => {
+                self.ev(&Expr::Move(Move { line: x.line, col: x.col, name: x.name.clone(),
+                    fields: Vec::new(), ty: x.ty.clone() }), true)
             }
             Expr::Var(x) => {
                 let bd = self.lookup(&x.name)?;
@@ -6283,6 +6401,10 @@ impl<'a> FnGen<'a> {
                     return self.clone_val(&v);
                 }
                 Ok(v)
+            }
+            Expr::Move(x) if !owned && x.ty.as_deref().is_some_and(|ty| self.record_option(ty)) => {
+                let v = self.ev(e, true)?;
+                self.fresh(v, false)
             }
             Expr::Move(x) if !x.fields.is_empty() => {
                 // LG4: move an owned buffer field out of the extended struct slot; the field becomes (null, 0, 0)
@@ -6409,7 +6531,7 @@ impl<'a> FnGen<'a> {
                 }
                 if x.ty.as_deref().map_or(false, is_gopt) {
                     let v = self.mk_gctor(x, false)?;
-                    return if owns_positive(need_ty(&x.ty)?) { self.fresh(v, owned) } else { Ok(v) };
+                    return if owns_positive(need_ty(&x.ty)?) || self.record_option(need_ty(&x.ty)?) { self.fresh(v, owned) } else { Ok(v) };
                 }
                 if x.name == "None" {
                     return Ok(V::with_b(Kind::Opt, "false", "0"));
@@ -6468,7 +6590,7 @@ impl<'a> FnGen<'a> {
                 let fds = t_fields(tt, &ty, None)?;
                 let fd = fds.get(i).ok_or_else(|| IDX_ERR.to_string())?;
                 let v = self.getf(&b, &ty, i, fd, None, false)?;
-                if owned && v.k == Kind::Agg && self.is_ext(&fd.ty) {
+                if owned && v.k == Kind::Agg && (self.is_ext(&fd.ty) || self.record_option(&fd.ty)) {
                     // G9 A3: a field path in an owning position clones
                     return self.clone_val(&v);
                 }
@@ -7426,6 +7548,12 @@ impl<'a> FnGen<'a> {
             }
             let take = prm.take;
             let v = self.ev(x, take)?;
+            if take && self.record_option(&prm.ty) {
+                if let Some(region) = self.temps.last_mut() {
+                    pending.push(region.len());
+                    region.push(v.clone());
+                }
+            }
             match v.k {
                 Kind::Coll => args.push(format!("ptr {}", v.a)), // G6 A3: opaque handle
                 Kind::Arr => {
@@ -7501,6 +7629,9 @@ impl<'a> FnGen<'a> {
             // G6 A3: fresh owned handle; a temporary unless the caller takes it
             let rv = V { layout: "i64", rng: None, k: Kind::Coll, a: r, b: "None".to_string(), ty: Some(f.ret.clone()), p: None, mv: None, c: None };
             return self.temp_arr(rv, owned);
+        }
+        if self.record_option(&f.ret) {
+            return self.fresh(V::agg(r, &f.ret), owned);
         }
         if is_agg(&f.ret) {
             return Ok(V::agg(r, &f.ret));
@@ -7610,11 +7741,17 @@ impl<'a> FnGen<'a> {
         self.m.g6_v2 = true;
         if n == "str_into_string" {
             // R-6e-23b (SD-LANG-15): an owned str local / take parameter hands its buffer, length and capacity to the
-            // String (the moved slot is left empty); any other source is copied as string_from does
+            // String (the moved slot is left empty). An owned temporary can do the same.
             let bounded = self.op(format!("icmp ule i64 {}, 1099511627776", x.b))?;
             self.string_guard(&bounded, n, "len(text) <= 2^40")?;
-            if let Some(Expr::Move(_)) = e.args.first() {
-                // `move v` / `move h.f` already emptied the source and gave its buffer to x, so x is handed over
+            // Keep the result registered until the guard succeeds. A borrowed call result
+            // has no descriptor of its own in the temporary region.
+            let result_temp = matches!(e.args.first(), Some(Expr::Call(_))) && self.temps.last().and_then(|r| r.last())
+                .is_some_and(|t| t.k == Kind::Arr && t.ty.as_deref() == Some(STR) && t.a == x.a && t.b == x.b && t.c == x.c);
+            if result_temp {
+                self.temps.last_mut().unwrap().pop();
+            }
+            if result_temp || matches!(e.args.first(), Some(Expr::Move(_))) {
                 return self.string_value(&x.a, &x.b, &capof(&x), owned);
             }
             let data = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", x.a, x.b))?;
@@ -7715,7 +7852,7 @@ impl<'a> FnGen<'a> {
         if update {
             if self.m.foreign_budget.is_some() {
                 let count = match n {
-                    "string_reserve" => len.clone(),
+                    // SD-LANG-18 (19.35): string_reserve charges its snapshot and its byte compare (len + len) as Rust
                     "string_push_str" => self.op(format!("add i64 {required}, {len}"))?,
                     _ => self.op(format!("add i64 {len}, {len}"))?,
                 };
@@ -8543,6 +8680,9 @@ impl<'a> FnGen<'a> {
                     p.name.clone(),
                     V { layout: "i64", rng: None, k: Kind::Coll, a: format!("%p.{}.h", n), b: "None".to_string(), ty: Some(p.ty.clone()), p: None, mv: None, c: None },
                 );
+            } else if p.take && self.record_option(&p.ty) {
+                // Contract selectors read the native Option layout through cx.
+                self.cenv.insert(p.name.clone(), V::agg(format!("%p.{n}"), &p.ty));
             } else if self.is_ext(&p.ty) {
                 // G9 A3: no i128 mirror; contracts read the REAL storage lazily (see cx)
                 self.cenv.insert(
@@ -8800,7 +8940,7 @@ impl<'a> FnGen<'a> {
             }
             let p = self.cx(e)?;
             self.g9_charge_weight(&t, &p)?;
-            if self.is_ext(&t) {
+            if self.is_ext(&t) || self.record_option(&t) {
                 return self.clone_val(&V::agg_p("None", &t, p));
             }
             let x = self.op(format!("load {}, ptr {}", lty(&t), p))?;
@@ -9412,7 +9552,9 @@ impl<'a> FnGen<'a> {
                     return Ok(V::new(Kind::I128, r));
                 }
                 if matches!(n, "is_some" | "is_ok" | "some_val" | "ok_val" | "err_val")
-                    && expr_ty(arg(a, 0)?).as_deref().is_some_and(owns_positive)
+                    && (expr_ty(arg(a, 0)?).as_deref().is_some_and(owns_positive)
+                        || matches!(arg(a, 0)?, Expr::Var(v) if self.f.params.iter().any(|p|
+                            p.name == v.name && p.take && self.record_option(&p.ty))))
                 {
                     let operand = arg(a, 0)?;
                     let ty = need_ty(expr_ty(operand))?;
@@ -10091,6 +10233,20 @@ fn dummy_fn() -> Function {
     }
 }
 
+/// SD-LANG-18 end audit (B): some statement of `body` (at any depth) assigns `root` or a field / element under it
+fn writes_root(body: &[Stmt], root: &str) -> bool {
+    body.iter().any(|s| match s {
+        Stmt::Assign(a) => a.name == root,
+        Stmt::FieldAssign(a) => a.name == root,
+        Stmt::IndexAssign(a) => a.name == root,
+        Stmt::If(i) => writes_root(&i.then, root) || writes_root(&i.els, root),
+        Stmt::While(w) => writes_root(&w.body, root),
+        Stmt::ForMap(m) => writes_root(&m.body, root),
+        Stmt::Match(m) => m.arms.iter().any(|a| writes_root(&a.body, root)) || writes_root(&m.els, root),
+        _ => false,
+    })
+}
+
 fn g9_gep(g: &mut FnGen, t: &str, p: &str, idx: usize) -> R<String> {
     g.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 {}", t, p, idx))
 }
@@ -10170,12 +10326,12 @@ fn g9_drop_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
     g.place("start");
     let vs: Vec<Var9<'_>> = g9_variants(d)
         .into_iter()
-        .filter(|(_, _, fs)| fs.iter().any(|f| !f.borrowed && (is_arr_name(&f.ty) || is_collection(&f.ty) || g.is_ext(&f.ty))))
+        .filter(|(_, _, fs)| fs.iter().any(|f| !f.borrowed && g.owned_field(&f.ty)))
         .collect();
     g9_each_variant(&mut g, &ty, d, "%v", &vs, &mut |g, vn, fs| {
         for (i, f) in fs.iter().enumerate() {
             let ft = f.ty.as_str();
-            if f.borrowed || !(is_arr_name(ft) || is_collection(ft) || g.is_ext(ft)) {
+            if f.borrowed || !g.owned_field(ft) {
                 continue; // R-6g9-2: a `ref` field owns nothing
             }
             let gp = g9_field_gep(g, &ty, "%v", vn, i)?;
@@ -10211,12 +10367,12 @@ fn g9_clone_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
     g.ins(format!("store {} {}, ptr %dst", tl, v0))?;
     let vs: Vec<Var9<'_>> = g9_variants(d)
         .into_iter()
-        .filter(|(_, _, fs)| fs.iter().any(|f| !f.borrowed && (is_arr_name(&f.ty) || is_collection(&f.ty) || g.is_ext(&f.ty))))
+        .filter(|(_, _, fs)| fs.iter().any(|f| !f.borrowed && g.owned_field(&f.ty)))
         .collect();
     g9_each_variant(&mut g, &ty, d, "%src", &vs, &mut |g, vn, fs| {
         for (i, f) in fs.iter().enumerate() {
             let ft = f.ty.as_str();
-            if f.borrowed || !(is_arr_name(ft) || is_collection(ft) || g.is_ext(ft)) {
+            if f.borrowed || !g.owned_field(ft) {
                 continue; // R-6g9-2: a `ref` field is the pair, copied by the shallow copy above
             }
             let gs = g9_field_gep(g, &ty, "%src", vn, i)?;
@@ -10237,7 +10393,7 @@ fn g9_clone_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
                 let a1 = g.op(format!("insertvalue {} {}, ptr {}, 0", ARR, x, np))?;
                 let a2 = g.op(format!("insertvalue {} {}, i64 {}, 2", ARR, a1, n))?; // P3: the new block holds exactly len elements
                 g.ins(format!("store {} {}, ptr {}", ARR, a2, gd))?;
-            } else if owns_positive(ft) {
+            } else if owns_positive(ft) || g.record_option(ft) {
                 let v = g.load(&V::agg(gs, ft))?;
                 let copy = g.clone_val(&v)?;
                 g.ins(format!("store {} {}, ptr {gd}", lty(ft), copy.a))?;
@@ -11208,9 +11364,11 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             continue;
         }
         if set_type(&f.ret) || f.params.iter().any(|p| set_type(&p.ty)) { return Some(rust_error(f.line, f.col, "HashSet")); }
-        // SD-LANG-13: a consuming `take o: Option<P>` parameter (R-6e-31g) has no LLVM owner slot yet
+        // Only extended record payloads have an owner slot for take Option<P>.
         if f.params.iter().any(|p| p.take && p.ty.starts_with("option<")
-            && crate::gtype::GType::try_from_key(&p.ty).is_ok_and(|t| t.name == "option" && t.args.first().is_some_and(|a| a.is_user_type())))
+            && crate::gtype::GType::try_from_key(&p.ty).is_ok_and(|t| t.name == "option" && t.args.first().is_some_and(|a| a.is_user_type()))
+            && !prog.g9.as_ref().is_some_and(|m| m.extended.iter().any(|t| t == g_arg(&p.ty))
+                && prog.types.iter().any(|d| matches!(d, TypeDecl::Struct(s) if s.name == g_arg(&p.ty)))))
         {
             return Some(rust_error(f.line, f.col, "a take Option<P> parameter"));
         }

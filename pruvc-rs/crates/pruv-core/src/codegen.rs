@@ -218,6 +218,15 @@ fn pruv_proc_collector<R: ::std::io::Read + Send + 'static>(r: R, stream: i64) -
     };
     Some(PruvProcStream { rx, rest: ::std::vec::Vec::new(), off: 0, done: false, failed: false, join: Some(join), discard })
 }
+// R33: how long finish waits, after reaping the direct child, for its outputs to end before it leaves them to a descendant
+#[allow(dead_code)]
+const PRUV_PROC_GRACE_MS: u64 = 50;
+#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+fn pruv_proc_ended() -> PruvProcStream {
+    // the null device as a stream: already at end of file, no thread to join (R-6l-3)
+    let (_tx, rx) = ::std::sync::mpsc::channel::<PruvProcMsg>();
+    PruvProcStream { rx, rest: ::std::vec::Vec::new(), off: 0, done: true, failed: false, join: None, discard: ::std::sync::Arc::new(::std::sync::atomic::AtomicBool::new(false)) }
+}
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
     pruv_proc_spawn_in(program, args, cwd, &[], &[], false)
@@ -271,8 +280,8 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
     //@hook setup bad = true;
     if !bad {
         outq = match stdout { Some(r) => pruv_proc_collector(r, 1), None => None };
-        // a quiet child has no stderr pipe: stream 2 reads an empty source, so it is at end of file at once
-        errq = match stderr { Some(r) => pruv_proc_collector(r, 2), None if quiet => pruv_proc_collector(::std::io::empty(), 2), None => None };
+        // a quiet child has no stderr pipe: stream 2 is at end of file at once, with no reader thread (SD-LANG-18, R27)
+        errq = match stderr { Some(r) => pruv_proc_collector(r, 2), None if quiet => Some(pruv_proc_ended()), None => None };
         bad = outq.is_none() || errq.is_none();
         //@hook setup_late bad = true;
     }
@@ -281,8 +290,9 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
         drop(stdin);
         let _ = child.kill();
         let _ = child.wait();
-        if let Some(q) = outq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q); }
-        if let Some(q) = errq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q); }
+        let until = ::std::time::Instant::now() + ::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
+        if let Some(q) = outq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
+        if let Some(q) = errq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
         return pruv_proc_failed(2);
     }
     pruv_Process { child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet }
@@ -341,16 +351,19 @@ fn pruv_proc_discard(q: &PruvProcStream) {
     q.discard.store(true, ::std::sync::atomic::Ordering::SeqCst);
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_proc_finish_stream(mut q: PruvProcStream) -> bool {
-    // discard the rest of a stream up to EOF, then join its reader thread; false = the stream failed
+fn pruv_proc_finish_stream(mut q: PruvProcStream, until: ::std::time::Instant) -> bool {
+    // discard the rest of a stream up to EOF, then join its reader thread; false = the stream failed. The direct
+    // child is reaped already: a stream still open at `until` is held by a descendant, so its reader thread is left
+    // to end on its own (discarding) and the stream counts as ended (SD-LANG-18 R33, R-6l-5)
     let mut ok: bool = true;
     loop {
         if q.done { break; }
         if q.failed { ok = false; break; }
-        match q.rx.recv() {
+        match q.rx.recv_timeout(until.saturating_duration_since(::std::time::Instant::now())) {
             Ok(PruvProcMsg::Chunk(_)) => {}
             Ok(PruvProcMsg::Eof) => { q.done = true; }
-            Ok(PruvProcMsg::Err) | Err(_) => { q.failed = true; }
+            Ok(PruvProcMsg::Err) | Err(::std::sync::mpsc::RecvTimeoutError::Disconnected) => { q.failed = true; }
+            Err(::std::sync::mpsc::RecvTimeoutError::Timeout) => { q.join = None; return ok; }
         }
     }
     if let Some(h) = q.join.take() {
@@ -446,8 +459,9 @@ fn pruv_proc_finish(mut p: pruv_Process, kill: bool) -> ::std::result::Result<i6
         }
     }
     let mut cbad: bool = false;
-    if let Some(q) = p.outq.take() { if !pruv_proc_finish_stream(q) { cbad = true; } }
-    if let Some(q) = p.errq.take() { if !pruv_proc_finish_stream(q) { cbad = true; } }
+    let until = ::std::time::Instant::now() + ::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
+    if let Some(q) = p.outq.take() { if !pruv_proc_finish_stream(q, until) { cbad = true; } }
+    if let Some(q) = p.errq.take() { if !pruv_proc_finish_stream(q, until) { cbad = true; } }
     let err: i64 = if p.error != 0 { p.error } else if op_err != 0 { op_err } else if cbad { 3 } else { 0 };
     if err != 0 { Err(err) } else { Ok(code) }
 }
@@ -9040,7 +9054,9 @@ fn pruv_ev_write_for(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_
 }
 fn pruv_ev_wait_for(mut l: pruv_Loop, slot: i64, ms: i64) -> pruv_Loop {
     l.last=-1; if !pruv_ev_valid(&l,slot,3) || !(0..=86400000).contains(&ms) {pruv_ev_fail(&mut l,1);return l;}
-    let i=slot as usize; pruv_ev_half(&mut l,i);
+    // SD21-G1: stdin stays open while waiting (hand: `try_wait` with stdin open); it closes on an explicit close or when
+    // the slot ends below (a child that waits for stdin end before exiting keeps running until the deadline)
+    let i=slot as usize;
     if l.public[i].failed { pruv_ev_end(&mut l,i,true); return l; }
     let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64); let mut step: u64=1;
     loop {
@@ -9059,7 +9075,10 @@ fn pruv_ev_end(l: &mut pruv_Loop, i: usize, wait: bool) {
         PruvEvResource::Socket(s,h)=>{let _=s.shutdown(::std::net::Shutdown::Both);if h.map_or(false,|h|h.join().is_err()){code=3;}},
         PruvEvResource::Listener(mut a,h,own)=>{if a.ip().is_unspecified(){a.set_ip(if a.is_ipv4(){"127.0.0.1".parse().unwrap()}else{"::1".parse().unwrap()});}if accepting && ::std::net::TcpStream::connect_timeout(&a,::std::time::Duration::from_secs(1)).is_err(){code=2;}else if h.map_or(false,|h|h.join().is_err()){code=6;}drop(own);},
         PruvEvResource::Process(p)=>{pruv_ev_writer_stop(l,i);let w=l.writers[i].take();let kill=!wait || l.public[i].failed;let r=pruv_proc_finish(p,kill);match r {Ok(n)=>if wait{l.exit=n;},Err(_)=>{code=8;if wait{l.exit=0;}}}
-            if let Some(mut w)=w {if w.h.take().map_or(false,|h|h.join().is_err()){code=8;}}
+            // R33: a writer still blocked on a pipe a descendant holds past the grace is left to end on its own
+            if let Some(mut w)=w {if let Some(h)=w.h.take() {let until=::std::time::Instant::now()+::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
+                while !h.is_finished() && ::std::time::Instant::now()<until {::std::thread::sleep(::std::time::Duration::from_millis(1));}
+                if h.is_finished() && h.join().is_err(){code=8;}}}
             //@hook reap code=8;
         },_=>{}
     }
@@ -9127,6 +9146,16 @@ impl PruvEvRx {
         let mut route=self.route.lock().unwrap();let (sh,i,k,_)=&*route;let mut old=sh.state.lock().unwrap();let mut q=target.state.lock().unwrap();
         q[slot].bytes[stream]=::std::mem::take(&mut old[*i].bytes[*k]);q[slot].ended[stream]=old[*i].ended[*k];if old[*i].err!=0{q[slot].err=7;}drop(q);drop(old);
         *route=(target.clone(),slot,stream,true);target.cv.notify_all();
+    }
+    // the reader thread is left running: its later messages go to a private queue, never to a reused loop slot
+    fn detach(&self) { let mut route=self.route.lock().unwrap(); *route=(pruv_ev_new(1).shared.clone(),0,0,false); }
+    fn recv_until(&self, until: ::std::time::Instant) -> Result<Option<PruvProcMsg>,()> {
+        loop {let route=self.route.lock().unwrap();let (shared,i,k,_)=&*route;let sh=shared.clone();let mut q=sh.state.lock().unwrap();
+            if !q[*i].bytes[*k].is_empty(){let n=q[*i].bytes[*k].len();drop(q[*i].bytes[*k].drain(..n));sh.cv.notify_all();return Ok(Some(PruvProcMsg::Chunk(Vec::new())));}
+            if q[*i].err!=0{return Ok(Some(PruvProcMsg::Err));}if q[*i].ended[*k]{return Ok(Some(PruvProcMsg::Eof));}
+            let now=::std::time::Instant::now(); if now>=until {return Ok(None);}
+            let sh=sh.clone();drop(route);q=sh.cv.wait_timeout(q,until-now).unwrap().0;drop(q);
+        }
     }
     fn recv(&self) -> Result<PruvProcMsg,()> {
         loop {let route=self.route.lock().unwrap();let (shared,i,k,attached)=&*route;let sh=shared.clone();let mut q=sh.state.lock().unwrap();
@@ -9262,6 +9291,17 @@ fn pruv_proc_collector<R: ::std::io::Read + Send + 'static>(r: R, stream: i64) -
     };
     Some(PruvProcStream { rx, rest: ::std::vec::Vec::new(), off: 0, done: false, failed: false, join: Some(join), discard })
 }
+// R33: how long finish waits, after reaping the direct child, for its outputs to end before it leaves them to a descendant
+#[allow(dead_code)]
+const PRUV_PROC_GRACE_MS: u64 = 50;
+#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+fn pruv_proc_ended() -> PruvProcStream {
+    // the null device as a stream: already at end of file (in its queue too, so a loop slot sees it ended), no thread (R-6l-3)
+    let shared=pruv_ev_new(1).shared.clone();
+    shared.state.lock().unwrap()[0].ended[0]=true;
+    let route=::std::sync::Arc::new(::std::sync::Mutex::new((shared,0,0,false)));
+    PruvProcStream { rx: PruvEvRx {route}, rest: ::std::vec::Vec::new(), off: 0, done: true, failed: false, join: None, discard: ::std::sync::Arc::new(::std::sync::atomic::AtomicBool::new(false)) }
+}
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
     pruv_proc_spawn_in(program, args, cwd, &[], &[], false)
@@ -9315,8 +9355,8 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
     //@hook setup bad = true;
     if !bad {
         outq = match stdout { Some(r) => pruv_proc_collector(r, 1), None => None };
-        // a quiet child has no stderr pipe: stream 2 reads an empty source, so it is at end of file at once
-        errq = match stderr { Some(r) => pruv_proc_collector(r, 2), None if quiet => pruv_proc_collector(::std::io::empty(), 2), None => None };
+        // a quiet child has no stderr pipe: stream 2 is at end of file at once, with no reader thread (SD-LANG-18, R27)
+        errq = match stderr { Some(r) => pruv_proc_collector(r, 2), None if quiet => Some(pruv_proc_ended()), None => None };
         bad = outq.is_none() || errq.is_none();
         //@hook setup_late bad = true;
     }
@@ -9325,8 +9365,9 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
         drop(stdin);
         let _ = child.kill();
         let _ = child.wait();
-        if let Some(q) = outq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q); }
-        if let Some(q) = errq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q); }
+        let until = ::std::time::Instant::now() + ::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
+        if let Some(q) = outq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
+        if let Some(q) = errq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
         return pruv_proc_failed(2);
     }
     pruv_Process { child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet }
@@ -9385,20 +9426,25 @@ fn pruv_proc_discard(q: &PruvProcStream) {
     q.discard.store(true, ::std::sync::atomic::Ordering::SeqCst);
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_proc_finish_stream(mut q: PruvProcStream) -> bool {
-    // discard the rest of a stream up to EOF, then join its reader thread; false = the stream failed
+fn pruv_proc_finish_stream(mut q: PruvProcStream, until: ::std::time::Instant) -> bool {
+    // discard the rest of a stream up to EOF, then join its reader thread; false = the stream failed. The direct
+    // child is reaped already: a stream still open at `until` is held by a descendant, so its reader thread is left
+    // to end on its own (discarding) and the stream counts as ended (SD-LANG-18 R33, R-6l-5)
     let mut ok: bool = true;
     loop {
         if q.done { break; }
         if q.failed { ok = false; break; }
-        match q.rx.recv() {
-            Ok(PruvProcMsg::Chunk(_)) => {}
-            Ok(PruvProcMsg::Eof) => { q.done = true; }
-            Ok(PruvProcMsg::Err) | Err(_) => { q.failed = true; }
+        match q.rx.recv_until(until) {
+            Ok(Some(PruvProcMsg::Chunk(_))) => {}
+            Ok(Some(PruvProcMsg::Eof)) => { q.done = true; }
+            Ok(Some(PruvProcMsg::Err)) | Err(_) => { q.failed = true; }
+            Ok(None) => { q.rx.detach(); q.join = None; return ok; }
         }
     }
     if let Some(h) = q.join.take() {
-        if h.join().is_err() { ok = false; }
+        // the slot error is shared by both streams: a stream that reports another stream's failure may still be
+        // held open by a descendant, so its reader is joined only once it has ended, else left as above
+        if q.done || h.is_finished() { if h.join().is_err() { ok = false; } } else { q.rx.detach(); }
     }
     ok
 }
@@ -9490,8 +9536,9 @@ fn pruv_proc_finish(mut p: pruv_Process, kill: bool) -> ::std::result::Result<i6
         }
     }
     let mut cbad: bool = false;
-    if let Some(q) = p.outq.take() { if !pruv_proc_finish_stream(q) { cbad = true; } }
-    if let Some(q) = p.errq.take() { if !pruv_proc_finish_stream(q) { cbad = true; } }
+    let until = ::std::time::Instant::now() + ::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
+    if let Some(q) = p.outq.take() { if !pruv_proc_finish_stream(q, until) { cbad = true; } }
+    if let Some(q) = p.errq.take() { if !pruv_proc_finish_stream(q, until) { cbad = true; } }
     let err: i64 = if p.error != 0 { p.error } else if op_err != 0 { op_err } else if cbad { 3 } else { 0 };
     if err != 0 { Err(err) } else { Ok(code) }
 }

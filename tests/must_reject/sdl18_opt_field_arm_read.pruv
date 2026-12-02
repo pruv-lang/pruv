@@ -1,0 +1,16 @@
+// SD-LANG-18 end audit (B), R-6e-31k: an arm of `match w.a` reads w.a again before reassigning it (the match moved it)
+struct P { s: String }
+struct W { a: Option<P>, k: i64 }
+pub fn run() -> bool ! alloc {
+  let mut w: W = W { a: Some::<P>(P { s: string_from("first") }), k: 1 };
+  let mut r: bool = false;
+  match w.a {
+    Some(q) => {
+      match w.a { Some(z) => { r = string_eq(z.s, "first"); } None => { } }
+      w.a = Some::<P>(P { s: string_from("ABCDE") });
+      r = r && string_eq(q.s, "first");
+    }
+    None => { }
+  }
+  return r;
+}

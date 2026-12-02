@@ -1,0 +1,16 @@
+// SD-LANG-18 R-6e-23b: the default mode checks the handover in a program with a trusted function.
+trusted rust fn from_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+  = "::std::string::String::from";
+
+fn make_text() -> str ! alloc
+  ensures len(result) == 3
+{
+  return string_into_str(from_text("hé"));
+}
+
+pub fn handover() -> bool ! alloc {
+  let owned: str = make_text();
+  let converted: String = str_into_string(move owned);
+  return string_eq(converted, "hé");
+}

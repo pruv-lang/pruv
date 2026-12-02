@@ -1,0 +1,8 @@
+// spec: R-6n-1 accept
+// SD-LANG-18: a kept slot (kind 3) after ev_proc_wait_for has the same stdin state as before the wait
+fn check(take l: Loop, a: i64) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l)
+  requires 0 <= a && a < ev_cap(l)
+  requires ev_kind(l, a) == 3
+  ensures (ev_kind(result, a) == 3) ==> ev_write_open(result, a) == ev_write_open(l, a)
+{ return ev_proc_wait_for(move l, a, 50); }

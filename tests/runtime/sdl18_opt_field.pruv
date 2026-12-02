@@ -1,0 +1,20 @@
+// SD-LANG-18 (19.35, R-6e-31k): LLVM frees an Option<P> field with its record, clones it deeply, frees the old payload on assign
+struct P { s: String }
+struct W { a: Option<P>, k: i64 }
+
+fn wrap(t: str) -> W ! alloc {
+  return W { a: Some::<P>(P { s: string_from(t) }), k: 2 };
+}
+fn plen(o: Option<P>) -> i64 ensures 0 <= result && result <= 100 {
+  match o { Some(q) => { if len(q.s) > 100 { return 0; } return len(q.s); } None => { return 0; } }
+}
+pub fn run() -> i64 ! alloc {
+  let mut w: W = wrap("first");
+  let c: W = w;
+  let old: Option<P> = c.a;
+  w.a = Some::<P>(P { s: string_from("xy") });
+  let short: i64 = plen(w.a);
+  w = wrap("last");
+  let end: W = move w;
+  return plen(old) * 1000 + plen(c.a) * 100 + short * 10 + plen(end.a);
+}
