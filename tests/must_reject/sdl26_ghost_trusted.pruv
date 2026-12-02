@@ -1,0 +1,8 @@
+// SD-LANG-26 (R-6-5b): a trusted rust fn call in a ghost initializer (its ensures would justify unchecked indexing).
+trusted rust fn small(x: i64) -> bool
+  ensures result == (x < 10) && x < 10
+  = "::std::hint::black_box";
+fn f(a: [i64], i: i64) -> i64 requires len(a) == 10 && 0 <= i {
+  ghost let ok: bool = small(i);
+  return a[i];
+}

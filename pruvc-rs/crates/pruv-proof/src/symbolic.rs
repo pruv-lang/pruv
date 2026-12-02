@@ -1102,6 +1102,8 @@ pub struct FnVerifier<'a> {
     pub fname: String,
     /// The position of the value of `buf = resize(buf, ..)` on an inout lent buffer (Python `Call.resize_scratch`).
     scratch_resize: Option<Pos>,
+    /// R-6-5: inside a ghost initializer, which both backends erase: calls spend no cost.
+    in_ghost: bool,
     /// `s.k`
     pub k: u32,
     pub(crate) seen: HashSet<(u32, u32, String, Option<String>)>,
@@ -1684,6 +1686,7 @@ impl<'a> FnVerifier<'a> {
             trace,
             fname: fname.to_string(),
             scratch_resize: None,
+            in_ghost: false,
             k: 0,
             seen: HashSet::new(),
             qstack: Vec::new(),
@@ -5356,7 +5359,7 @@ impl<'a> FnVerifier<'a> {
     }
 
     fn call_cost(&mut self, e: &Expr, f: &'a ast::Function, st: &mut State, g: &[Ast], cenv: &Env) -> R<()> {
-        if self.has_cost() {
+        if self.has_cost() && !self.in_ghost {
             let expr = f.cost.as_ref().ok_or_else(|| "callee has no cost".to_string())?;
             let bound = self.cost_value(expr, st, g, pos(e), cenv)?;
             self.spend(st, g, self.z.int(1).add(&bound));
@@ -7545,7 +7548,10 @@ impl<'a> FnVerifier<'a> {
                 // up on (`State.lets`). The name carries its place in that list, never a context-wide id (R-8-2).
                 let mut st = st;
                 st.record_binding_type(&s.name, &s.ty);
-                let mut out = self.exec_bind(&s.name, &s.value, st)?;
+                self.in_ghost = s.ghost;
+                let out = self.exec_bind(&s.name, &s.value, st);
+                self.in_ghost = false;
+                let mut out = out?;
                 for st in out.iter_mut() {
                     if let Some(Val::Int(a)) = st.env.try_get(&s.name) {
                         if a.decl_name().is_some_and(|d| matches!(d.as_str(), "+" | "-" | "*" | "div" | "mod")) {
@@ -7560,7 +7566,10 @@ impl<'a> FnVerifier<'a> {
             Stmt::Let(s) => {
                 let mut st = st;
                 st.record_binding_type(&s.name, &s.ty);
-                self.exec_bind(&s.name, &s.value, st)
+                self.in_ghost = s.ghost;
+                let out = self.exec_bind(&s.name, &s.value, st);
+                self.in_ghost = false;
+                out
             }
             Stmt::Assign(s) => {
                 let scratch = matches!(&s.value, Expr::Call(c) if c.name == "resize"

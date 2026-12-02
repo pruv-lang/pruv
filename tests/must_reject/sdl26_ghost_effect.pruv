@@ -1,0 +1,4 @@
+// SD-LANG-26 (R-6-5b): expected ghost/effect for allocation in an initializer.
+fn f() -> () ! alloc {
+  ghost let count: i64 = len(alloc(1, 0));
+}

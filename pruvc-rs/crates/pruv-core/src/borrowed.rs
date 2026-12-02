@@ -149,6 +149,8 @@ fn struct_ref(ty: &str, records: &HashSet<String>) -> Option<String> {
 fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, enums: &HashSet<String>, records: &HashSet<String>) -> Res<()> {
     for st in body {
         match st {
+            // R-6-5b: `ghost let g = inout x` is not a borrow; the ghost check rejects it
+            Stmt::Let(s) if s.ghost && matches!(&s.value, Expr::InoutArg(_)) => {}
             // SD-LANG-16 (R-6g9-21): `let d: ref S = <place>` borrows a struct place read-only (Rust `&S`)
             Stmt::Let(s) if !s.is_place() && struct_ref(&s.ty, records).is_some() => {
                 if !permitted || s.mutable {

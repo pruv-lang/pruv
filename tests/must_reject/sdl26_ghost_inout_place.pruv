@@ -1,0 +1,4 @@
+// SD-LANG-26 (R-6-5b): `inout p` as a whole ghost initializer is ghost/effect, not a place binding.
+fn f(inout x: i64) -> () {
+  ghost let g: i64 = inout x;
+}

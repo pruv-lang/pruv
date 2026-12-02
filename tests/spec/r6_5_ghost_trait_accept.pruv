@@ -1,0 +1,7 @@
+// spec: R-6-5b accept
+// A trait method call has only the trait's signature effects; without effects it is allowed in a ghost initializer.
+trait Size { fn size(self) -> i64; }
+fn f<T: Size>(x: T) -> i64 {
+  ghost let g: i64 = x.size();
+  return 0;
+}

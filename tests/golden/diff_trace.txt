@@ -2004,6 +2004,15 @@ must_reject|tests/must_reject/sdl18_mt_pred_err_val_unguarded.pruv	1 case: obl=0
 must_reject|tests/must_reject/sdl18_mt_pred_ok_val_unguarded.pruv	1 case: obl=0 1	default=7d081949063d
 must_reject|tests/must_reject/sdl18_opt_field_arm_read.pruv	1 case: obl=0 1	default=c30d6a686cf9
 must_reject|tests/must_reject/sdl18_wait_for_closes_stdin.pruv	1 case: obl=7 1	default=5b5b6b09991c
+must_reject|tests/must_reject/sdl26_ghost_closure_literal.pruv	1 case: obl=0 1	default=77efeb06988d
+must_reject|tests/must_reject/sdl26_ghost_closure_param.pruv	1 case: obl=0 1	default=48fb5eeda079
+must_reject|tests/must_reject/sdl26_ghost_effect.pruv	1 case: obl=0 1	default=7ec87d44adea
+must_reject|tests/must_reject/sdl26_ghost_inout_place.pruv	1 case: obl=0 1	default=48fb5eeda079
+must_reject|tests/must_reject/sdl26_ghost_mut.pruv	1 case: obl=0 1	default=081ca7dbd66e
+must_reject|tests/must_reject/sdl26_ghost_ref_inout.pruv	1 case: obl=0 1	default=e25c1c90e7e6
+must_reject|tests/must_reject/sdl26_ghost_runtime_use.pruv	1 case: obl=0 1	default=6ed24ed624ca
+must_reject|tests/must_reject/sdl26_ghost_trusted.pruv	1 case: obl=0 1	default=f5e2d69d6ca8
+must_reject|tests/must_reject/sdl26_ghost_type.pruv	1 case: obl=0 1	default=cb38326fb76f
 must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=5 1	default=8794618ea5f4
 must_reject|tests/must_reject/sdl4_loop_labeled_exit.pruv	1 case: obl=0 1	default=6c6728e52c02
 must_reject|tests/must_reject/sdl5_loop_entry.pruv	1 case: obl=5 1	default=9b71f2b240f6
@@ -2692,6 +2701,7 @@ runtime|tests/runtime/r31.pruv	1 case: obl=23 1	default=69ff9ada2a16
 runtime|tests/runtime/r32.pruv	1 case: obl=12 1	default=bf0c30ac1ce6
 runtime|tests/runtime/r33.pruv	1 case: obl=9 1	default=f8adb0d5293f
 runtime|tests/runtime/r34_eval_order.pruv	1 case: obl=19 1	default=740fee41ac07
+runtime|tests/runtime/r6_5_ghost.pruv	1 case: obl=7 1	default=d45b8479bba1
 runtime|tests/runtime/r6b_4_rt_eq_range_str.pruv	1 case: obl=29 1	default=dcd502eea74e
 runtime|tests/runtime/r6e_25_deque_nested.pruv	1 case: obl=34 1	default=117713dcd263
 runtime|tests/runtime/r6e_25_deque_window.pruv	1 case: obl=37 1	default=6d5af86807ae

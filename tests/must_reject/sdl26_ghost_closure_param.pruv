@@ -1,0 +1,5 @@
+// SD-LANG-26 (R-6-5b): a closure parameter call may change captures; erasing it would change the run.
+fn apply(f: FnMut(i64) -> i64, x: i64) -> i64 {
+  ghost let g: i64 = f(x);
+  return 0;
+}

@@ -1884,3 +1884,27 @@ in read-back text, mcp hint removal (only if the build stays under its current t
 19.31 rest, W for `String` arguments of `is_char_boundary` / `floor_char_boundary`, writer panic after the slot end
 test (off unix only), optional audit tests, R-6e-31i owners outside the failing function's scopes and its test gaps,
 the string literal argument as a static `&str`, R-6o-8, the `fail_args` default arm.
+
+### 19.52 SD-LANG-26 (2026-12-03)
+
+| item | rule | change | tests | LLVM |
+|---|---|---|---|---|
+| codex read cells, overlap decision (19.51 row 1) | transport `receive` (no language rule) | no overlap: the protocol is request / response, so the hand's reader thread never runs beside useful caller work; the gap is user CPU in bench code (+20% cycles, +41% instructions at L x200, equal sys time, fewer context switches), not syscalls or waiting. Left for SHAPE-DIFF-33: `output::put` (three compares per byte vs serde's ESCAPE table), `parse::record` / `jstr::decode_append` (byte scan vs SWAR `skip_to_escape`), `take` on the caller thread | `sample` / `time -l` measurements (work notes) | both |
+| `pruv_ev_pipe_fill` buffer, poll cursor (19.51 rows 3-4) | R-6l-5e | the direct read uses an uninitialised stack buffer and a raw `read` (no 64 KiB zero-fill per call, unix); `pruv_ev_pipe_rd` walks the poll array with a cursor (O(1) per stream, was a scan) | runtime `g10a_sdl2*` both backends (the one `direct_more` how 3 miss also fails on the main build at load 45+; main 069229fd relaxed that bar) | both |
+| transport EOF and timer in one wait (19.51 row 3, A10) | transport `fill` | after end of file an exit seen by the 10 ms `ev_proc_wait_for` gives -4 at once, before the timers (the hands look at the child before the deadline: read-failed) | codex 160/160, grok 254/254, mcp 24/24 on this build | both |
+| codex read perf (7 rounds, `measure_r09.py`, load 5.5-6.9) | n/a | Pruv/hand time before (main) / after: rs/rust M 1.066x / 1.036x, L 1.094x / 1.184x; rs/llvm M 1.089x / 1.052x, L 1.102x / 1.119x. Pruv time fell in every cell (L 134 -> 122 ms rust, 134 -> 120 ms llvm), the hand baseline moved 13-16% between runs; Pruv rss fell in every cell. Not at 1.0x: bench code CPU (row 1) | `tools/perf_gate.py` FAIL before (4 cells) and after (5 cells) | both |
+| ghost let (19.51 row 2) | R-6-5, R-6-5a..d | `ghost let x: T = e;` (integer or bool) binds a proof-only local: effect-free initializer, used only in contracts and other ghost initializers, immutable; erased by both code generators also under `--no-verify` (a lemma call that reads a ghost local is erased too); diagnostics `ghost/type`, `ghost/effect`, `ghost/runtime_use`, `ghost/mut`. Calls in an initializer add no `cost` and are not `par` branch callees. SD32-GL (pkgs/parse `container` key / value starts) compiles with it | `tests/spec/r6_5_ghost_*`, `tests/must_reject/sdl26_ghost_*`, `tests/runtime/r6_5_ghost` (no slot, no lemma call in LLVM) | both emit nothing |
+| SD-LANG-26 end audit (A: Codex gpt-6.2-astra xhigh, B: Claude opus high) | R-6-5b | fixed: ghost calls in `cost` / `par`; `ghost let g = inout x` is `ghost/effect`; trusted rust fn, closure parameter calls and capture-writing closure literals in an initializer are `ghost/effect`; LLVM absent check names the real slot `%lN.k.a`; SPEC exceptions for `old` in ghost initializers, lemma bodies, `--no-verify` lemma calls. Not changed: MCP init timer and child exit in the same 10 ms wait (now exit first, -4; the node reference is itself a race there) | cost / par / index / effect spec files, four must_reject files | both |
+| SD-LANG-26 confirm audit (Codex gpt-6.2-astra xhigh) | R-6-5b | par and LLVM slot confirmed; fixed after it: an arithmetic ghost int keeps the solver retry of `let`; `ghost let g: ref S = inout s` is `ghost/type`, not a borrow error; capture-free closure literals and effect-free trait method calls are allowed in an initializer; SPEC section 6 lists `old` in ghost initializers | `r6_5_ghost_retry_accept`, `r6_5_ghost_trait_accept`, `sdl26_ghost_ref_inout` | both |
+| SD-LANG-26 final runs | n/a | runs after the last code change unless noted | must_reject + `cargo test --release --locked` on Windows 1854/1854 (f4461c84), g8_frontend 39/39, spec_trace 1/1, r6_5_ghost 2/2 both, `m3_all.py --quick` exit 0 after the golden update (mutate corpus shift, new rows), runtime group rust 2219/2219, llvm 2092/2093 (the one miss is `g10a_sdl25_direct_more` how 3 at 1044480, the known load flake; main 069229fd relaxed that bar), consumers codex 160/160, grok 254/254, mcp 24/24 | both |
+
+### 19.53 SD-LANG-27 (open, from SD-LANG-26)
+
+| item | design | rejects today | proof story | LLVM |
+|---|---|---|---|---|
+| codex read cells CPU | bench code: escape table in `output::put`, word-at-a-time scan in `parse::record` / `jstr::decode_append` (SHAPE-DIFF-33 shape first, then measure at load below 6) | n/a | unchanged | both |
+| `g10a_sdl25_direct_more` how 3 | rerun at low load on a build with main 069229fd; if the last 4 KiB piece is still unread before slot 1 ends, find why | n/a | unchanged | both |
+| transport timing tests | A10 (EOF exit before timers) and the MCP init timer / exit window have no deterministic test; a hook that orders the two events would make both testable | n/a | unchanged | both |
+| ghost let tests | runtime tests for ghost lets in loops, match arms and closure bodies (B5 advice) | n/a | unchanged | both emit nothing |
+
+The 19.47 carry-over prover rows listed under 19.51 stay open (not reached in SD-LANG-26).

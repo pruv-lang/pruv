@@ -1,0 +1,20 @@
+// R-6-5: the ghost local remembers the length before an inout call.
+fn grow(inout a: [i64]) -> () ! alloc
+  requires len(a) <= 8
+  ensures len(a) == old(len(a)) + 1
+{
+  arr_push(inout a, 99);
+}
+
+lemma fn nonnegative(n: i64) -> () requires 0 <= n ensures n >= 0 { }
+
+fn run(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 8
+{
+  let mut a: [i64] = alloc(n, 0);
+  ghost let k: i64 = len(a);
+  grow(inout a);
+  assert len(a) == k + 1;
+  nonnegative(k);
+  return len(a);
+}

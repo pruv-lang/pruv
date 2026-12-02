@@ -602,6 +602,7 @@ pub enum TypeDecl {
 // ---------- statements ----------
 #[derive(Debug, Clone, PartialEq)]
 pub struct Let {
+    pub ghost: bool,
     pub borrowed: bool,
     pub line: i64, pub col: i64, pub name: String, pub mutable: bool,
     /// Empty only for an unannotated place binding before type resolution.
@@ -611,7 +612,8 @@ pub struct Let {
 }
 impl Let {
     pub fn is_place(&self) -> bool {
-        matches!(&self.value, Expr::InoutArg(_))
+        // R-6-5b: `ghost let x: T = inout p;` is not a place binding; the ghost check rejects it as ghost/effect
+        !self.ghost && matches!(&self.value, Expr::InoutArg(_))
     }
 }
 #[derive(Debug, Clone, PartialEq)]
