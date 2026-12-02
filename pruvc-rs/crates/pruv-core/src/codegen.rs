@@ -9116,7 +9116,12 @@ fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadlin
     if fl<0 || (fl & O_NONBLOCK==0 && unsafe { fcntl(fd,F_SETFL,fl | O_NONBLOCK) }<0) { return 1; }
     let mut off=0usize; let mut r=0u8;
     //@hook write_for r=1;
+    // the first write is always tried; every later one (after a partial write, EINTR or a poll return) only before
+    // the deadline, so a write never succeeds past it
+    let mut first=true;
     while r==0 && off<data.len() {
+        if !first && ::std::time::Instant::now()>=deadline { r=2; break; }
+        first=false;
         match ::std::io::Write::write(s,&data[off..]) {
             Ok(0)=>r=1, Ok(n)=>off+=n,
             Err(e) if e.kind()==::std::io::ErrorKind::Interrupted=>{},
@@ -9129,7 +9134,10 @@ fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadlin
             Err(_)=>r=1,
         }
     }
-    if fl & O_NONBLOCK==0 { unsafe { fcntl(fd,F_SETFL,fl); } }
+    // a failed restore must not leave a non-blocking stdin behind: it counts as a write error (the caller half-closes)
+    if fl & O_NONBLOCK==0 {
+        loop { if unsafe { fcntl(fd,F_SETFL,fl) }>=0 { break; } if ::std::io::Error::last_os_error().kind()!=::std::io::ErrorKind::Interrupted { if r==0 { r=1; } break; } }
+    }
     r
 }
 #[cfg(unix)]

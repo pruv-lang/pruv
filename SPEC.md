@@ -3474,7 +3474,10 @@ whatever a descendant holds (R-6l-5).
   started; on a deadline or a write error stdin is dropped at once (the half-close of G10-ASYNC-DEADLINE rule 5), so
   nothing of the request outlives the call and no writer is left (SD-LANG-22 reverted R30 because a timed-out write
   kept the request alive in the writer). The bytes the pipe took before the deadline reach the child (before: at most
-  the piece being written). `ev_proc_write` / `ev_proc_close_stdin` act on stdin directly. Other targets keep the
+  the piece being written). The first write is always tried; a later one (after a partial write, an interrupted call
+  or a poll return) only before the deadline, so no write succeeds past it. A failed flag restore counts as a write
+  error (half-close), so no non-blocking stdin outlives the call. `ev_proc_write` / `ev_proc_close_stdin` act on
+  stdin directly. Other targets keep the
   writer thread of rule 6, with R-6l-5b and R-6l-5c. Values, error codes and the verifier contract do not change;
   LLVM uses the same Rust runtime through the §6d shim. Code: `pruv_ev_write_direct`, `pruv_ev_sys`,
   `pruv_ev_write_for`. Tests: [deadline keeps no copy](tests/runtime/g10a_sdl23_write_deadline_memory.pruv) (8 MiB

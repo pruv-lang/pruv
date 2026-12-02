@@ -1817,3 +1817,19 @@ outside the failing function's scopes and its test gaps, the string literal argu
 | R28/R29 receive path | a read under 16 KiB is copied into a fitting buffer for the queue and copied again into the caller buffer (the hand also copies twice: line split, then `extend_from_slice`). Reading into the caller buffer needs the reader thread to hand its stream back (or a non-blocking read on the caller thread when the caller waits and the queue is empty); the reader-thread design (one thread per socket / pipe, 1 MiB cap, chunk queue) has to change, which did not fit the cap | n/a | unchanged (runtime only) | both |
 | R30/R31 send path | the writer copies each 4096-byte piece (`to_vec`) and `ev_proc_write_for` copies the request once into the job (`data.to_vec()`); a write waits on the writer thread. Writing from the job's bytes without the piece copy (SD-LANG-22 R30) was reverted: a write that timed out then kept the whole request alive until the left writer ended. The piece copy goes with the direct write below, not on its own. Hand shape: one direct write of the borrowed bytes on the caller thread; with the R31 deadline that is a non-blocking write plus `poll(POLLOUT)` until the deadline on unix (fcntl O_NONBLOCK, restored after), the writer thread kept for Windows. The writer test hooks (`write_for`, `writer_panic`, `writer_left_panic`, `slow_writer_end`) and their rows must move to the new path | n/a | unchanged | both |
 | codex perf after R33 | not measured in SD-LANG-22: the machine load stayed at 9-23 for the whole bundle (the rule is load < 6); `work/sdlang22/perf_run.sh` measures before (main build) and after (this build) with 7 rounds | n/a | n/a | n/a |
+
+### 19.46 SD-LANG-23 (2026-12-02)
+
+| item | rule | change | tests | LLVM |
+|---|---|---|---|---|
+| R30/R31 send path (19.45) | R-6l-5d (R-6l-5b / R-6l-5c now apply only off unix) | on unix `ev_proc_write_for` writes the caller's borrowed bytes on the caller thread: the child stdin fd is set `O_NONBLOCK`, the loop writes, a `WouldBlock` polls `POLLOUT` until the deadline (ms rounded up), the fd flags are restored on every exit; an error or the deadline half-closes stdin as before (slot not failed). No `data.to_vec()`, no per-piece copy, no thread; the writer thread stays off unix. Hook `write_for` moved to the direct path; `writer_panic`, `writer_left_panic`, `slow_writer_end`, `writer_past_grace` stay on the writer path (no thread on unix), their unix test branches assert the direct-path result | `tests/runtime/g10a_sdl23_write_deadline_memory` (counting allocator: an 8 MiB request to a child that never reads, deadline 30 ms, three rounds; peak growth < 1 MiB, live growth after the call < 64 KiB, no loop thread, under 1 s), unix branches of `g10a_r26_writer_panic`, `g10a_sdl19_left_writer_panic`, `g10a_sdl22_close_past_grace`, `tests/spec/r6l_5d_write_for_then_wait` (accept), `tests/spec/r6l_5d_close_after_half` (reject `call_requires`) | both (shared runtime through the shim) |
+
+### 19.47 SD-LANG-24 (open, from SD-LANG-23)
+
+All 19.45 rows except R30/R31 carry over: R28/R29 receive path (unchanged design note), codex perf after R33 together
+with the per-cell before/after of R30/R31 (see the SD-LANG-23 notes for what was measured), and the 19.43 / 19.41 rows
+listed there (R-8-3 retry scope, fresh constant names in read-back text, mcp hint removal, P18a-2 LLVM f64, 19.31 rest,
+W for `String` arguments of `is_char_boundary` / `floor_char_boundary`, writer panic after the slot end test (now off
+unix only), optional audit tests, R-6e-31i owners outside the failing function's scopes and its test gaps, the string
+literal argument as a static `&str`, R-6o-8, the `fail_args` default arm). The 2-hour cap was spent on R30/R31, its
+tests and the codex perf setup.

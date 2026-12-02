@@ -1273,8 +1273,11 @@ Rules:
    writes the caller's bytes on the caller thread, as the hand does: stdin is made non-blocking for the call (its
    flags are restored after) and `poll(POLLOUT)` waits for room until the deadline. On a deadline the bytes the
    pipe already took reach the child and stdin is dropped at once; nothing of the request is copied or outlives the
-   call. `ev_proc_write` and `ev_proc_close_stdin` then act on stdin directly. Rules 7 and 8 and the writer hooks
-   below apply only where the writer thread exists (Windows).
+   call. The first write is always tried; a later one (after a partial write, an interrupted call or a poll return)
+   only before the deadline, so a write never succeeds past it. If the fd flags cannot be restored the call counts
+   as a write error (half-close), so no non-blocking stdin is left behind. `ev_proc_write` and
+   `ev_proc_close_stdin` then act on stdin directly. Rules 7 and 8 apply only where the writer thread exists
+   (Windows); of the hooks in rule 11, `write_for` also covers the unix direct write, `writer_panic` does not.
 7. **Ending the slot.** `ev_proc_wait`, `ev_proc_wait_for` (when it frees), `ev_remove` and `ev_close` stop the
    writer first, then end the process as before, then join the writer. A writer blocked in a piece is released
    when the child reads or exits; a killed child releases it at once. A writer still blocked after the 50 ms grace
@@ -1297,7 +1300,7 @@ Tests:
 | Test | What it checks |
 |---|---|
 | `tests/runtime/g10a_r23_wait_for` | a child that closes stdout and keeps running 400 ms: a 20 ms `ev_proc_wait_for` returns kept (kind 3, stdin still open, count and `ev_exit` unchanged), a later one frees the slot with exit 3; a child that runs 120 s: waits of 0 and 30 ms keep the slot and `ev_remove` ends it, all well under the child's run time; a slot failed by a plain `ev_proc_write` (code 7) is freed at once by a 24 h `ev_proc_wait_for`; no thread left |
-| `tests/runtime/g10a_r24_write_for` | a child that never reads: a 1 MiB `ev_proc_write_for` half-closes within the deadline, the slot is not failed, its stdout ("ready") is still read; a child that takes N bytes and exits: the write half-closes on the broken pipe and the child's output and exit status are still read (Grok P11); a successful write keeps stdin open and a later `ev_proc_write` / `ev_proc_close_stdin` go through the writer (the child counts 1 MiB + 5 bytes); an empty write keeps stdin open; `ev_close` is `Ok`; no thread left |
+| `tests/runtime/g10a_r24_write_for` | a child that never reads: a 1 MiB `ev_proc_write_for` half-closes within the deadline, the slot is not failed, its stdout ("ready") is still read; a child that takes N bytes and exits: the write half-closes on the broken pipe and the child's output and exit status are still read (Grok P11); a successful write keeps stdin open and a later `ev_proc_write` / `ev_proc_close_stdin` go through the writer (on unix: act on stdin directly) (the child counts 1 MiB + 5 bytes); an empty write keeps stdin open; `ev_close` is `Ok`; no thread left |
 | `tests/runtime/g10a_r25_write_hook` | hook `write_for`: the writer reports an error before writing; the write half-closes, the slot is not failed, the child sees end of input and exits 0 |
 | `tests/runtime/g10a_r26_writer_panic` | hook `writer_panic`: the writer panics before writing; the write half-closes, the child exits 0, the slot is freed with exit 0 and `ev_close` is `Err(8)`; no thread left. On unix (no writer thread): the 64 KiB land on the caller thread and the child counts them |
 | `tests/runtime/g10a_sdl23_write_deadline_memory` | unix: an 8 MiB `ev_proc_write_for` to stdin a grandchild never reads half-closes at the 30 ms deadline; the heap peak during the call grows by under 1 MiB (no copy of the request), nothing stays alive after it and no thread is started |
