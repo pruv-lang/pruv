@@ -970,6 +970,7 @@ pub const DECLS_PARSE_I64: &str = concat!(
 pub const DECLS_STR: &str = concat!(
     "declare i32 @pruv_str_boundary(ptr nocapture readonly, i64, i64) nounwind willreturn memory(argmem: read)\n",
     "declare noalias ptr @pruv_substr(ptr nocapture readonly, i64, i64, i64) nounwind\n",
+    "declare void @pruv_panic_slice(ptr, i64, i64, i64) noreturn cold nounwind\n",
     "declare void @pruv_check_utf8(ptr nocapture readonly, i64) nounwind\n",
 );
 
@@ -1994,8 +1995,7 @@ pub enum Fail {
     Panic1(&'static str, String),
     Oob(String, String),
     Utf8(String),
-    // LG25: re-enter pruv_substr (ptr, len, lo, hi), which panics with the matching message
-    Substr(String, String, String, String),
+    Slice(&'static str, String, String, String),
     Requires(String, String),
     /// LG4-B2: like Requires, but frees live temps and scope owners first (as VecGet does)
     RequiresFreed(String, String),
@@ -2102,8 +2102,8 @@ pub struct FnGen<'a> {
     unbox_next: bool,
     /// SD-LANG-17 confirm audit: the statement being lowered is `let x = name`, `x = name` or `return name`
     whole_var: Option<String>,
-    // Exact bare payload read that can take the slot before its Option is overwritten.
-    payload_move: Option<*const Expr>,
+    // Exact bare payload reads that may take the slot on mutually exclusive paths.
+    payload_moves: HashSet<*const Expr>,
     /// P3: the let being lowered is a tail-filled alloc (tail_fill): the address of its alloc call and the bound k
     tail: Option<(usize, Expr)>,
 }
@@ -2159,7 +2159,7 @@ impl<'a> FnGen<'a> {
             take_let: HashSet::new(),
             unbox_next: false,
             whole_var: None,
-            payload_move: None,
+            payload_moves: HashSet::new(),
             tail: None,
         }
     }
@@ -2201,12 +2201,19 @@ impl<'a> FnGen<'a> {
         self.cost_add(&units)
     }
 
-    fn cost_check(&mut self) -> R<()> {
+    fn cost_check(&mut self, result: &V) -> R<()> {
         let negative = self.op(format!("icmp slt i128 {}, 0", self.cost_bound))?;
         let spent = self.op("load i128, ptr %cost.spent".into())?;
         let exceeded = self.op(format!("icmp ugt i128 {}, {}", spent, self.cost_bound))?;
         let bad = self.op(format!("or i1 {}, {}", negative, exceeded))?;
-        self.guard(&bad, Fail::Cost, true)
+        // Check before releasing the scopes. The result is still ours on failure.
+        self.begin_temps();
+        if !view_ret(self.f) && self.owned_field(&self.f.ret) {
+            self.temp_arr(V { p: None, ..result.clone() }, false)?;
+        }
+        self.guard(&bad, Fail::Cost, true)?;
+        self.temps.pop();
+        Ok(())
     }
 
     fn parallel(&mut self, st: &Par) -> R<()> {
@@ -2313,7 +2320,7 @@ impl<'a> FnGen<'a> {
     fn run_fail(&mut self, f: &Fail) -> R<()> {
         let params = &self.f.params;
         let takes: Vec<_> = params.iter().filter(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty)
-            || (self.cparams.contains(&p.name) && self.record_option(&p.ty))
+            || self.record_option(&p.ty)
             || native_vec_elem(&p.ty).is_some_and(|e| self.m.record_handoffs.contains(e)))).collect();
         for p in &takes {
             if self.cparams.contains(&p.name) {
@@ -2325,10 +2332,11 @@ impl<'a> FnGen<'a> {
                 }
             }
         }
-        if matches!(f, Fail::VecGet | Fail::RequiresFreed(..) | Fail::ForeignString(_)) || !takes.is_empty() {
+        if matches!(f, Fail::Cost | Fail::VecGet | Fail::RequiresFreed(..) | Fail::ForeignString(_)) || !takes.is_empty() {
             for region in self.temps.clone().iter().rev() {
                 for value in region.iter().rev() { self.free_val(value)?; }
             }
+            // Body parameters live in these slots. A move empties its source slot.
             for i in (0..self.scopes.len()).rev() {
                 self.free_scope(&self.scopes[i].arrays.clone())?;
             }
@@ -2362,7 +2370,10 @@ impl<'a> FnGen<'a> {
                 self.ins(format!("call void @{}(ptr {})", func, s))
             }
             Fail::Utf8(n) => self.ins(format!("call void @pruv_panic_utf8(i64 {})", n)),
-            Fail::Substr(p, n, lo, hi) => self.ins(format!("call ptr @pruv_substr(ptr {}, i64 {}, i64 {}, i64 {})", p, n, lo, hi)),
+            Fail::Slice(reason, n, lo, hi) => {
+                let message = self.m.string(reason);
+                self.ins(format!("call void @pruv_panic_slice(ptr {message}, i64 {lo}, i64 {hi}, i64 {n})"))
+            }
             Fail::Oob(i, n) => self.ins(format!("call void @pruv_panic_oob(i64 {}, i64 {})", i, n)),
             Fail::Requires(a, b) | Fail::RequiresFreed(a, b) => self.ins(format!("call void @pruv_panic_requires(ptr {}, ptr {})", a, b)),
             Fail::Elem(v, range) => {
@@ -4263,7 +4274,6 @@ impl<'a> FnGen<'a> {
     }
 
     pub fn emit_ret(&mut self, v: &V) -> R<()> {
-        if self.cost { self.cost_check()?; }
         let f = self.f;
         let rt = f.ret.as_str();
         if view_ret(f) {
@@ -4333,12 +4343,10 @@ impl<'a> FnGen<'a> {
                 _ => None,
             }
             .and_then(|e| if let Expr::Var(x) = e { Some(x.name.clone()) } else { None });
-            let saved_move = self.payload_move;
-            if let Some(source) = self.overwritten_payload(s, stmts.get(i + 1))? {
-                self.payload_move = Some(source);
+            if self.frames.len() == 1 {
+                self.overwritten_payload(s, stmts.get(i + 1))?;
             }
             self.stmt(s)?;
-            self.payload_move = saved_move;
             self.whole_var = None;
             if let Stmt::Let(l) = s {
                 if let Some(fr) = self.frames.last_mut() {
@@ -4356,12 +4364,13 @@ impl<'a> FnGen<'a> {
 
     /// The next assignment kills the old Option without reading it. At function-block
     /// level no enclosing arm can still borrow its payload. Mark only the binder's
-    /// final, whole-value use; the ordinary move lowering empties the payload slot.
-    fn overwritten_payload(&self, stmt: &Stmt, next: Option<&Stmt>) -> R<Option<*const Expr>> {
-        let (Stmt::Match(m), Some(Stmt::Assign(a))) = (stmt, next) else { return Ok(None) };
-        let Expr::Var(o) = &m.scrutinee else { return Ok(None) };
-        if self.frames.len() != 1 || !self.may_take() || a.deref || a.name != o.name {
-            return Ok(None);
+    /// final, whole-value use on each path; the ordinary move lowering empties the payload slot.
+    fn overwritten_payload(&mut self, stmt: &Stmt, next: Option<&Stmt>) -> R<()> {
+        self.payload_moves.clear();
+        let (Stmt::Match(m), Some(Stmt::Assign(a))) = (stmt, next) else { return Ok(()) };
+        let Expr::Var(o) = &m.scrutinee else { return Ok(()) };
+        if !self.may_take() || a.deref || a.name != o.name {
+            return Ok(());
         }
         // SD-LANG-18 audit: `views` is set only while a `ref` local (or a borrowing struct local) is lowered, which may
         // come after this decision (inside the arm); a view of the binder must keep it borrowed, so any such local in
@@ -4373,32 +4382,43 @@ impl<'a> FnGen<'a> {
             }
         });
         if viewing {
-            return Ok(None);
+            return Ok(());
         }
         let ty = need_ty(&o.ty)?;
         if !self.record_option(ty) || !self.gmatch_owner(m, g_arg(ty))?.is_some_and(|sl| self.owned_slot(&sl)) {
-            return Ok(None);
+            return Ok(());
         }
         let mut names = HashSet::new();
         crate::refine::expr_names(&a.value, &mut names);
-        if names.contains(&o.name) { return Ok(None); }
-        let Some(arm) = m.arms.iter().find(|a| a.ctor == "Some") else { return Ok(None) };
-        let Some(q) = arm.binders.first() else { return Ok(None) };
-        for (i, s) in arm.body.iter().enumerate().rev() {
-            let value = match s {
-                Stmt::Let(l) if !l.borrowed && l.name != *q => Some(&l.value),
-                Stmt::Assign(a) if !a.deref && a.name != *q => Some(&a.value),
-                _ => None,
-            };
-            if let Some(e @ Expr::Var(v)) = value {
-                if v.name == *q && !arm.body[..i].iter().any(|st| matches!(st, Stmt::Let(l) if l.name == *q)) {
-                    return Ok(Some(e));
-                }
-            }
-            crate::refine::stmt_names(std::slice::from_ref(s), &mut names);
-            if names.contains(q) { break; }
+        if names.contains(&o.name) { return Ok(()); }
+        let Some(arm) = m.arms.iter().find(|a| a.ctor == "Some") else { return Ok(()) };
+        if let Some(q) = arm.binders.first() {
+            self.mark_payload_moves(&arm.body, q);
         }
-        Ok(None)
+        Ok(())
+    }
+
+    fn mark_payload_moves(&mut self, body: &[Stmt], q: &str) {
+        let mut names = HashSet::new();
+        for (i, s) in body.iter().enumerate().rev() {
+            crate::refine::stmt_names(std::slice::from_ref(s), &mut names);
+            if !names.contains(q) { continue; }
+            if body[..i].iter().any(|st| matches!(st, Stmt::Let(l) if l.name == q)) { return; }
+            let value = match s {
+                Stmt::Let(l) if !l.borrowed && l.name != q => &l.value,
+                Stmt::Assign(a) if !a.deref && a.name != q => &a.value,
+                Stmt::If(branch) => {
+                    self.mark_payload_moves(&branch.then, q);
+                    self.mark_payload_moves(&branch.els, q);
+                    return;
+                }
+                _ => return, // In particular, a loop may use the payload again.
+            };
+            if matches!(value, Expr::Var(v) if v.name == q) {
+                self.payload_moves.insert(value as *const Expr);
+            }
+            return;
+        }
     }
 
     /// P3 (the Rust backend's dead_after): the statement being lowered is the last use of local `name`: no later
@@ -4987,6 +5007,7 @@ impl<'a> FnGen<'a> {
         let falls = self.run_block(&f.body, Vec::new())?;
         if falls {
             if f.ret == "unit" {
+                if self.cost { self.cost_check(&V::unit())?; }
                 // G6 A3: owned (take) parameters; empty for every other program
                 let arrays = self.scopes.first().map(|s| s.arrays.clone()).ok_or_else(|| IDX_ERR.to_string())?;
                 self.free_scope(&arrays)?;
@@ -5619,6 +5640,7 @@ impl<'a> FnGen<'a> {
                         }
                     }
                 }
+                if self.cost { self.cost_check(&v)?; }
                 self.end_temps()?;
                 for i in (0..self.scopes.len()).rev() {
                     let arrays = self.scopes[i].arrays.clone();
@@ -6340,7 +6362,7 @@ impl<'a> FnGen<'a> {
                 rv.ty = Some(STR.to_string());
                 self.temp_arr(rv, owned)
             }
-            Expr::Var(x) if owned && self.payload_move == Some(e as *const Expr) => {
+            Expr::Var(x) if owned && self.payload_moves.contains(&(e as *const Expr)) => {
                 self.ev(&Expr::Move(Move { line: x.line, col: x.col, name: x.name.clone(),
                     fields: Vec::new(), ty: x.ty.clone() }), true)
             }
@@ -7411,14 +7433,15 @@ impl<'a> FnGen<'a> {
                 let ok = self.op(format!("and i1 {}, {}", nonneg, ordered))?;
                 let ok = self.op(format!("and i1 {}, {}", ok, upper))?;
                 if string_source {
-                    let fail = || Fail::Substr(base.a.clone(), base.b.clone(), lo.a.clone(), hi.a.clone());
-                    self.guard(&ok, fail(), false)?;
+                    // A failing guard releases its owners before reporting the already known reason.
+                    let fail = |reason| Fail::Slice(reason, base.b.clone(), lo.a.clone(), hi.a.clone());
+                    self.guard(&ok, fail("string slice out of bounds"), false)?;
                     let b1 = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", base.a, base.b, lo.a))?;
                     let b2 = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", base.a, base.b, hi.a))?;
                     let c1 = self.op(format!("icmp ne i32 {}, 0", b1))?;
                     let c2 = self.op(format!("icmp ne i32 {}, 0", b2))?;
                     let ok = self.op(format!("and i1 {}, {}", c1, c2))?;
-                    self.guard(&ok, fail(), false)?;
+                    self.guard(&ok, fail("UTF-8 boundary error"), false)?;
                 } else {
                     self.guard(&ok, Fail::Oob(lo.a.clone(), base.b.clone()), false)?;
                     if string_view {
@@ -7453,8 +7476,23 @@ impl<'a> FnGen<'a> {
                 let g = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", s.a, lo.a))?;
                 p = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", g, d))?;
             } else {
-                p = self.op(format!("call ptr @pruv_substr(ptr {}, i64 {}, i64 {}, i64 {})", s.a, s.b, lo.a, hi.a))?;
+                // SD-LANG-19: the checks run here, so a failing one releases the live owners (run_fail) first
+                let nonneg = self.op(format!("icmp sge i64 {}, 0", lo.a))?;
+                let ordered = self.op(format!("icmp sle i64 {}, {}", lo.a, hi.a))?;
+                let upper = self.op(format!("icmp sle i64 {}, {}", hi.a, s.b))?;
+                let ok = self.op(format!("and i1 {}, {}", nonneg, ordered))?;
+                let ok = self.op(format!("and i1 {}, {}", ok, upper))?;
+                let fail = |reason| Fail::Slice(reason, s.b.clone(), lo.a.clone(), hi.a.clone());
+                self.guard(&ok, fail("string slice out of bounds"), false)?;
+                let b1 = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", s.a, s.b, lo.a))?;
+                let b2 = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", s.a, s.b, hi.a))?;
+                let c1 = self.op(format!("icmp ne i32 {}, 0", b1))?;
+                let c2 = self.op(format!("icmp ne i32 {}, 0", b2))?;
+                let ok = self.op(format!("and i1 {}, {}", c1, c2))?;
+                self.guard(&ok, fail("UTF-8 boundary error"), false)?;
                 d = self.op(format!("sub i64 {}, {}", hi.a, lo.a))?;
+                let g = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", s.a, lo.a))?;
+                p = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", g, d))?;
             }
             let mut rv = V::with_b(Kind::Arr, p, d);
             rv.ty = Some(STR.to_string());
@@ -7548,7 +7586,8 @@ impl<'a> FnGen<'a> {
             }
             let take = prm.take;
             let v = self.ev(x, take)?;
-            if take && self.record_option(&prm.ty) {
+            // SD-LANG-19: a moved owner stays a pending temporary until the call (a cost or later argument stop frees it)
+            if take && self.owned_field(&prm.ty) {
                 if let Some(region) = self.temps.last_mut() {
                     pending.push(region.len());
                     region.push(v.clone());
@@ -7574,13 +7613,13 @@ impl<'a> FnGen<'a> {
                 k => args.push(format!("{} {}", k.name(), v.a)),
             }
         }
+        if self.cost { self.cost_call(&f.name, &args)?; }
         for at in pending.iter().rev() {
             // the callee owns the moved arguments from here
             if let Some(region) = self.temps.last_mut() {
                 region.remove(*at);
             }
         }
-        if self.cost { self.cost_call(&f.name, &args)?; }
         let callee = if self.m.explicit {
             // G4 A3 (docs/G4_SPEC.md 4): verified calls go to the body (requires proved); safe-mode calls go through the
             // checked wrapper only when the callee has a requires (no wrapper exists otherwise)

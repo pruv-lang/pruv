@@ -1,0 +1,16 @@
+// SD-LANG-19: a failed return cost check drops the pending String result and both live vector parameters.
+pub struct P { s: String }
+
+pub fn checked(take s: String, take nums: Vec<i64>, take rows: Vec<P>, bound: i64) -> String
+  cost bound
+{
+  return move s;
+}
+
+pub fn run() -> i64 ! alloc {
+  let s: String = string_from("result");
+  let nums: Vec<i64> = vec_push::<i64>(vec_new::<i64>(), 1);
+  let rows: Vec<P> = vec_push::<P>(vec_new::<P>(), P { s: string_from("row") });
+  let result_text: String = checked(move s, move nums, move rows, -1);
+  return len(result_text);
+}

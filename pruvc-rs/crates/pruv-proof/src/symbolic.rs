@@ -2498,6 +2498,13 @@ impl<'a> FnVerifier<'a> {
 
     fn assume_str_utf8(&self, st: &mut State, g: &[Ast], ty: &Ty, value: &Val) {
         if let Some(valid) = self.str_utf8(ty, value) {
+            self.assume_utf8_valid(st, g, valid);
+        }
+    }
+
+    /// The W fact of one str value on the path under `g` (LG27 guard, LG28 dedup).
+    fn assume_utf8_valid(&self, st: &mut State, g: &[Ast], valid: Ast) {
+        {
             if st.obs.contains(&valid.id()) {
                 return; // LG28 (G-LG27-5): the unguarded W is already on this path
             }
@@ -4155,10 +4162,17 @@ impl<'a> FnVerifier<'a> {
                 return Ok(Val::Int(w));
             }
             "is_char_boundary" => {
-                // G2 B1: no obligations or assumptions.
-                let sv = arg(0)?.try_arr()?;
-                let i = arg(1)?.try_ast()?;
-                return Ok(Val::Bool(self.str_boundary(sv, i)));
+                // G2 B1: no obligations. R-6b-5a (SD-LANG-19, gap U8c / grok H11): on a `str` argument the call also
+                // assumes that value's exact UTF-8 validity W (every str is valid UTF-8 at run time), even outside a
+                // utf8-aware function, so lead-byte masks and "at most 3 non-boundaries in a row" follow. A `[u8]`
+                // argument learns nothing.
+                let sv = arg(0)?.try_arr()?.clone();
+                let i = arg(1)?.try_ast()?.clone();
+                if crate::infer::expr_ty(&x.args[0]).map(String::as_str) == Some("str") {
+                    let valid = self.model.utf8_valid(&sv.n, &sv.a);
+                    self.assume_utf8_valid(st, g, valid);
+                }
+                return Ok(Val::Bool(self.str_boundary(&sv, &i)));
             }
             "eq_range" => {
                 // P16: five bounds obligations in order, then a fresh bool r with r == forall k in 0..n: a[i+k] == b[j+k] assumed on the call's path (the arrays as they are at the call)
@@ -4822,11 +4836,18 @@ impl<'a> FnVerifier<'a> {
             // R-6o-8: the facts of a function revealed outside any open block (they may be pushed while a scoped
             // function's body is evaluated) stay at that block's end
             if st.pc.len() > n0 {
-                let ids: Vec<u32> = st.pc[n0..].iter().map(|a| a.id()).collect();
+                // SD-LANG-19 audit: an equation of a scoped function met in this body stays recorded under its block
+                let scoped: HashSet<u32> = st.rev_scoped.values().flat_map(|(_, v)| v.iter().copied()).collect();
+                let ids: Vec<u32> = st.pc[n0..].iter().map(|a| a.id()).filter(|i| !scoped.contains(i)).collect();
                 std::rc::Rc::make_mut(&mut st.unscoped).extend(ids);
             }
         } else if st.pc.len() > n0 {
-            let ids: Vec<u32> = st.pc[n0..].iter().map(|a| a.id()).filter(|i| !st.unscoped.contains(i)).collect();
+            // R-6o-8 (SD-LANG-19, SD-LANG-11 A2): an equation of another scoped function met while this body was
+            // evaluated is already recorded under that function's block; this block's end does not drop it
+            let other: HashSet<u32> = st.rev_scoped.iter().filter(|(n, _)| **n != f.name)
+                .flat_map(|(_, (_, v))| v.iter().copied()).collect();
+            let ids: Vec<u32> = st.pc[n0..].iter().map(|a| a.id())
+                .filter(|i| !st.unscoped.contains(i) && !other.contains(i)).collect();
             if let Some((_, v)) = std::rc::Rc::make_mut(&mut st.rev_scoped).get_mut(&f.name) {
                 v.extend(ids);
             }

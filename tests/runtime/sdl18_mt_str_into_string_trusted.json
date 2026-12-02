@@ -1,5 +1,5 @@
 {
-  "_comment": "SD-LANG-18 R-6e-23b: the trusted function enables checks with default flags. Rust only: LLVM stops with internal_error 'foreign_shim: unsupported catalog operation str_into_string' (pre-existing, SD-LANG-19).",
+  "_comment": "R-6e-23b: default checks guard the buffer handover in a program with a trusted function.",
   "exit": 0,
   "stdout_lines": [
     "true"
@@ -8,8 +8,10 @@
     "let converted: ::std::string::String = pruv_g6_str_into_string(owned);",
     "if !((s.len() as u64) <= (1u64 << 40)) { pruv_g6_req(\"str_into_string\", \"len(v) <= 2^40\"); }"
   ],
-  "backends": [
-    "rust"
-  ],
-  "compilers_skip_llvm": "foreign_shim has no str_into_string adapter yet (SD-LANG-19, RUST_PARITY_SPEC 19.37); remove this key when it lands"
+  "llvm_fn_contains": {
+    "handover": ["icmp ule i64 ", ", 1099511627776\n  br i1 ", "call void @pruv_string_stop("]
+  },
+  "llvm_fn_absent": {
+    "handover": ["@pruv_copy_v2("]
+  }
 }

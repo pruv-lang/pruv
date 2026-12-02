@@ -386,7 +386,11 @@ are the known limits of this slice:
   `net_set_timeout` before adding, or waits for the peer's reply before sending more. Non-blocking writes with
   output queues are later work.
 - **`ev_proc_wait`, `ev_remove` of a process, and `ev_close` may block** while the child exits or is reaped,
-  and while collector threads are joined. A grandchild that holds an output pipe can delay the join (proc §2.5).
+  and while collector threads are joined. A grandchild that holds an output pipe delays the end by at most 50 ms:
+  after the reap the streams get a 50 ms grace, then a stream still open is left to its reader thread, which discards
+  what it reads, and counts as ended (SPEC R-6l-5, `PRUV_PROC_GRACE_MS`; the hand `kill()` + `wait()` returns at the
+  reap the same way). The stdin writer of `ev_proc_write_for` gets the same 50 ms grace, except a writer that already
+  missed its deadline, which gets none (DEADLINE rule 7, SPEC R-6l-5b).
 - **A wait on a loop that can never produce an event blocks forever** when `timeout_ms == -1`, for example an
   empty loop or a loop whose only slots already reported their one-time events. Programs pass a timeout or keep
   a timer slot. This is documented, not solved by a requires.
@@ -1268,9 +1272,11 @@ Rules:
    not start the writer.
 7. **Ending the slot.** `ev_proc_wait`, `ev_proc_wait_for` (when it frees), `ev_remove` and `ev_close` stop the
    writer first, then end the process as before, then join the writer. A writer blocked in a piece is released
-   when the child reads or exits; a killed child releases it at once. A grandchild that inherited stdin and never
-   reads can keep the join waiting (the same limit as the collectors, §2.5). A writer thread that panicked is
-   code 8.
+   when the child reads or exits; a killed child releases it at once. A writer still blocked after the 50 ms grace
+   (a grandchild that inherited stdin and never reads) is left to end on its own, as a held output stream is
+   (SPEC R-6l-5). A writer that already missed an `ev_proc_write_for` deadline (rule 6) is left at once, so a later
+   end, `ev_proc_wait_for(.., 0)` included, gets no grace for it (SPEC R-6l-5b, SD-LANG-19); if it has already ended
+   by then, its panic is still reported. A writer thread that panicked is code 8.
 8. **Spawn failure.** If the writer thread cannot be spawned, `ev_proc_write_for` half-closes stdin (rule 5).
 9. **`ev_exit`** is changed only by `ev_proc_wait` and by an `ev_proc_wait_for` that frees its slot.
 10. **Lowering.** Rust and LLVM use the same runtime functions `pruv_ev_wait_for` and `pruv_ev_write_for` (LLVM

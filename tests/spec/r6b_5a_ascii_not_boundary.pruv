@@ -1,0 +1,10 @@
+// spec: R-6b-5a reject
+// An ASCII test is not the boundary: a lead byte >= 192 starts a character too.
+fn mask_boundary(s: str, i: i64) -> bool
+  requires 0 <= i && i <= len(s)
+  ensures result == is_char_boundary(s, i)
+{
+  if i == len(s) { return true; }
+  return s[i] < 128;
+}
+pub fn main() -> () { return; }

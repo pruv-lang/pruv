@@ -1,0 +1,13 @@
+// spec: R-6l-5b reject
+// SD-LANG-19: no grace for the writer does not mean the zero-time wait ends the slot; it may still be kind 3
+fn check(take l: Loop, a: i64, data: [u8]) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l)
+  requires 0 <= a && a < ev_cap(l)
+  requires ev_kind(l, a) == 3 && ev_write_open(l, a)
+  requires 1 <= len(data) && len(data) <= 1048576
+  ensures ev_ok(result) ==> ev_kind(result, a) == 0
+{
+  let q: Loop = ev_proc_write_for(move l, a, data, 30);
+  if !ev_ok(q) || ev_kind(q, a) != 3 { return move q; }
+  return ev_proc_wait_for(move q, a, 0);
+}

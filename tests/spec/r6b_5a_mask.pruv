@@ -1,0 +1,10 @@
+// spec: R-6b-5a accept
+// hand Rust (grok H11): `i == s.len() || (s.as_bytes()[i] & 0xC0) != 0x80`
+fn mask_boundary(s: str, i: i64) -> bool
+  requires 0 <= i && i <= len(s)
+  ensures result == is_char_boundary(s, i)
+{
+  if i == len(s) { return true; }
+  return (s[i] & 192) != 128;
+}
+pub fn main() -> () { return; }

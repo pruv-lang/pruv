@@ -1,0 +1,7 @@
+// spec: R-6l-6 accept
+// SD-LANG-19: a read takes bytes from the queued read buffers; the read contract is unchanged
+fn check(take l: Loop, a: i64) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l)
+  requires 0 <= a && a < ev_cap(l)
+  requires ev_kind(l, a) == 3
+{ return ev_proc_read(move l, a, 1, 65536); }

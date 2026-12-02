@@ -281,7 +281,7 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
                 }
                 if let Expr::Call(c) = e {
                     if is_catalog(&c.name) && !is_catalog_contract_only(&c.name) {
-                        if (native_vec_call_elem(c).is_some() || c.name.starts_with("string_") || c.name == "str_parse_i64") && !fmap.contains_key(c.name.as_str()) {
+                        if (native_vec_call_elem(c).is_some() || c.name.starts_with("string_") || matches!(c.name.as_str(), "str_parse_i64" | "str_into_string")) && !fmap.contains_key(c.name.as_str()) {
                             return;
                         }
                         let (low, src) = inst_types(c);

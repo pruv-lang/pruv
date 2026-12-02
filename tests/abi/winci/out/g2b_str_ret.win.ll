@@ -143,6 +143,7 @@ done:
 }
 declare i32 @pruv_str_boundary(ptr nocapture readonly, i64, i64) nounwind willreturn memory(argmem: read)
 declare noalias ptr @pruv_substr(ptr nocapture readonly, i64, i64, i64) nounwind
+declare void @pruv_panic_slice(ptr, i64, i64, i64) noreturn cold nounwind
 declare void @pruv_check_utf8(ptr nocapture readonly, i64) nounwind
 declare void @pruv_panic_repr(i64, ptr) noreturn cold nounwind
 declare ptr @pruv_shrink_v2(ptr, i64, i64, i64, i64) nounwind

@@ -176,6 +176,7 @@ done:
 declare void @pruv_check_bool(ptr nocapture readonly, i64) nounwind
 declare i32 @pruv_str_boundary(ptr nocapture readonly, i64, i64) nounwind willreturn memory(argmem: read)
 declare noalias ptr @pruv_substr(ptr nocapture readonly, i64, i64, i64) nounwind
+declare void @pruv_panic_slice(ptr, i64, i64, i64) noreturn cold nounwind
 declare void @pruv_check_utf8(ptr nocapture readonly, i64) nounwind
 declare void @pruv_panic_repr(i64, ptr) noreturn cold nounwind
 declare void @pruv_owned_check_v1(ptr, i64, i64)

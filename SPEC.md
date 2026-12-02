@@ -508,7 +508,8 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   contracts (`requires`, `ensures`, header `decreases` and `cost`, quantifier triggers included; not the contracts
   synthesized from struct invariants) call `utf8_valid`, `utf8_valid_span` or `str_from_utf8`, pass a `subview` of a
   `[u8]` to a `str` parameter, or call a user function whose `requires` or `ensures` mention `utf8_valid` or `utf8_valid_span`. Other
-  functions get no such assumption, so their proofs are unchanged.
+  functions get no such assumption, so their proofs are unchanged, except that `is_char_boundary(s, i)` on a `str`
+  value assumes `W` of that value in every function (R-6b-5a).
 - `str_from_utf8(b: [u8]) -> str` (R-6b-1, needs `alloc`, code only) copies the bytes into a fresh string. The verifier
   proves `utf8_valid(b)` (`utf8_invalid`), then knows `len(result) == len(b)` and `result[k] == b[k]` for
   `0 <= k < len(b)`. `utf8_valid`, `utf8_valid_span` and `str_from_utf8` are reserved.
@@ -535,6 +536,17 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   as a `str` still needs `utf8_valid` of the bytes or of the base (`verify/utf8_invalid`), and a position after a byte
   `>= 128` is not a boundary by this rule (`verify/utf8_boundary`). Tests: [range by ASCII tags](tests/spec/r6b_5_ascii_boundary.pruv),
   rejects [after a lead byte](tests/spec/r6b_5_after_lead.pruv), [bytes are not a `str`](tests/spec/r6b_5_bytes_not_str.pruv).
+- R-6b-5a **`is_char_boundary` on a `str` knows the text is valid UTF-8 (SD-LANG-19, gap U8c, grok H11).** A call
+  `is_char_boundary(s, i)` whose first argument is a `str` value also assumes the exact UTF-8 validity `W` of that
+  value (4.4d, `utf8_valid`) on the call's path, in every function (not only the utf8-aware ones of R-6b-3), because
+  every `str` is valid UTF-8 at run time. So the facts the hand gets for free follow: the lead-byte mask
+  `i == len(s) || (s[i] & 192) != 128` is the boundary (hand `is_boundary` of grok H11), and no four positions in a row
+  are non-boundaries, so a backward scan for the longest boundary prefix within `room` ends at `>= room - 3` (hand
+  `floor_char_boundary`, SD22-U8c; the loop keeps `forall j in k + 1..room + 1: !is_char_boundary(s, j)`). The call
+  adds no obligation and changes no value. A wrong bound is still rejected: an ASCII test `s[i] < 128` is not the
+  boundary (a lead byte is one too), and `room - 2` does not follow (a 4-byte character). Tests:
+  [lead-byte mask](tests/spec/r6b_5a_mask.pruv), [clip within 3](tests/spec/r6b_5a_clip.pruv), rejects
+  [ASCII is not the boundary](tests/spec/r6b_5a_ascii_not_boundary.pruv), [clip within 2](tests/spec/r6b_5a_clip_2.pruv).
 - R-6b-6 **Owned and borrowed bytes of a `str` (4.4o-SB, L-gaps 9).**
   - `str_into_bytes(move t) -> [u8]` hands the buffer of an owned `str` binding to the result without copying
     or requiring `! alloc`. A missing `move` or a later use of `t` is `type/foreign_move`. Moving a borrowed
@@ -1652,7 +1664,13 @@ fn tree_count(t: Tree) -> i64
   (hand shape, passed by value). Proof story: the parameter is the R-6e-31g option value; nothing new is assumed.
   LLVM (SD-LANG-18): the callee copies the by-value option into an owner slot, dropped at function end (also on a
   failing entry check of a contract that reads it, as other `take` owners) unless the body moved it on; a check
-  failing in the body stops the program without freeing it (as other `take` owners; open row, SD-LANG-19); a payload that is not an extended record struct stays
+  failing in the body (a domain or bounds check, a `substr` / string slice check, a return or call cost check) frees
+  every `take` owner the function still holds before the stop (an owned descriptor, an `Option<P>`, a native vec of
+  handoff records; a `take` array parameter is Rust-only on LLVM) (SD-LANG-19: a moved owner left its slot, so it is not
+  freed again; a call's moved arguments stay the caller's until the call, and a failing return cost check also frees
+  the pending result) ([body check](tests/runtime/sdl19_take_fail_body.pruv),
+  [return cost check](tests/runtime/sdl19_take_fail_cost.pruv), [call cost check](tests/runtime/sdl19_take_call_cost.pruv),
+  [substr](tests/runtime/sdl19_take_fail_substr.pruv), LLVM alloc balance at the stop); a payload that is not an extended record struct stays
   `codegen/unsupported_type` ("a take Option<P> parameter needs the Rust backend").
   Tests: [accept](tests/spec/r6e_31i_take_opt.pruv), [runtime](tests/runtime/sdl13_take_opt_struct.pruv),
   [argument shapes: call result, `Some(p)`, forwarded take](tests/runtime/sdl14_take_opt_shapes.pruv) (both backends,
@@ -1706,8 +1724,12 @@ fn tree_count(t: Tree) -> i64
   arm, also on an early return ([runtime](tests/runtime/sdl18_opt_temp.pruv)); when a top-level `match o` is followed by
   `o = ..` that does not read `o`, the binder's last whole-value use (`let`/`=` of the bare binder, a statement directly in the `Some` arm, in a
   function with no `ref` or borrowing struct local) moves the payload instead of cloning it ([runtime, no clone
-  call](tests/runtime/sdl18_opt_match_move.pruv), [a `ref` view keeps the clone](tests/runtime/sdl18_opt_view_move.pruv)); a use
-  nested in an `if` or loop still clones (open row, SD-LANG-19). Tests: [runtime](tests/runtime/sdl17_some_binder_bare.pruv), [drop, runtime](tests/runtime/sdl17_opt_drop.pruv),
+  call](tests/runtime/sdl18_opt_match_move.pruv), [a `ref` view keeps the clone](tests/runtime/sdl18_opt_view_move.pruv)); SD-LANG-19:
+  the last whole-value use on each path through nested `if` branches of the arm also moves, and on a path that does
+  not move the payload stays in `o`, which `o = ..` frees ([runtime, both branches, no clone
+  call](tests/runtime/sdl19_opt_match_move_nested.pruv)); a use in a loop body (it may run twice), a binder shadowed by a
+  `let`, a function with a `ref` or borrowing struct local, a function that meters cost (the move is off while
+  cost is metered), and an assignment value that reads `o` keep the clone. Tests: [runtime](tests/runtime/sdl17_some_binder_bare.pruv), [drop, runtime](tests/runtime/sdl17_opt_drop.pruv),
   [name move, runtime](tests/runtime/sdl17_opt_name_copy.pruv), [same-statement read, runtime](tests/runtime/sdl17_opt_name_stmt.pruv), [arm reassign, runtime](tests/runtime/sdl17_opt_arm_reassign.pruv), [arm read, rejected](tests/must_reject/sdl17_opt_arm_read.pruv),
   [payload bytes](tests/spec/r6e_31k_some_call_bytes.pruv), rejected: [wrong byte](tests/spec/r6e_31k_some_call_bytes_wrong.pruv),
   [binder used after](tests/must_reject/sdl17_some_binder_used.pruv), [local used after](tests/must_reject/sdl17_some_binder_scrut_live.pruv),
@@ -3388,6 +3410,25 @@ whatever a descendant holds (R-6l-5).
   [leaked handle still rejected](tests/must_reject/g10p_quiet_unconsumed.pruv),
   [failed stderr](tests/runtime/g10a_sdl18_orphan_err.pruv),
   [accept](tests/spec/r6l_5_wait_reaps.pruv), [reject](tests/spec/r6l_5_wait_then_close.pruv).
+- R-6l-5b **A writer that missed its deadline gets no grace (SD-LANG-19).** When `ev_proc_write_for` returns at its
+  deadline with the stdin writer still blocked in a piece (the half-close of rule 6 of G10-ASYNC-DEADLINE), the
+  writer is left at once, the same way a held stream is left after the 50 ms grace of R-6l-5: it ends on its own when
+  the child or the descendant holding stdin reads or exits. A later end of the slot (`ev_proc_wait`,
+  `ev_proc_wait_for` including a zero timeout, `ev_remove`, `ev_close`) waits only for the output streams. The hand
+  `write_all` on a timed-out writer thread is not joined either. A left writer that has already ended when the slot
+  ends is still joined without waiting, so its panic stays code 8 (end audit). Values and the verifier contract do
+  not change. Tests: [zero-time wait after a write timeout](tests/runtime/g10a_sdl19_write_timeout_wait.pruv) (the
+  child exits 5, a grandchild holds only stdin; both backends), [panic of a left writer](tests/runtime/g10a_sdl19_left_writer_panic.pruv)
+  (test hook `writer_left_panic`).
+- R-6l-6 **Received bytes move as whole read buffers (SD-LANG-19, R28 / R29).** A loop reader thread (process
+  stream or socket) reads into a 64 KiB buffer and queues that buffer itself (a read of under 16 KiB is copied into
+  a fitting one instead, so a short read does not hold 64 KiB); `ev_read` / `ev_proc_read` / the read-into forms copy
+  from the queued chunks into the caller's buffer, and a collector `recv` takes a whole chunk. So a byte of a full
+  read is copied once after the read, as the hand `BufReader` + `extend_from_slice` does; a byte of a short read
+  (under 16 KiB) is copied twice. The 1 MiB in-flight cap (`PRUV_EV_READ_CAP`) counts bytes per output stream of a
+  process slot, as before (at most 16 full chunks of one stream); a queue a collector gathered before the slot is
+  attached is handed over whole and may already hold more. Values, event order and the verifier contract
+  do not change; the runtime g10a / g10n / g10p groups and the proc consumers' piece tests are the tests.
 
 ```
 pub fn version(program: str, cwd: str) -> Result<i64> ! proc, alloc
@@ -3624,7 +3665,9 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   a `break` / `continue` that leaves the block hides the functions it revealed on that edge too (SD-LANG-11), so the
   loop's exit and next iteration see them as symbols. The end drops one occurrence of each fact the block's equations
   pushed: an equal fact from before the block (a `requires`) and the equation of a function revealed before the block
-  (even when met while evaluating a scoped function's body) stay. A `return`, `break` or `continue` may be the block's
+  (even when met while evaluating a scoped function's body) stay, and so does the equation of a function an
+  enclosing block revealed that was met while the inner block's function body was evaluated (SD-LANG-19, A2: it
+  belongs to the enclosing block and leaves at that block's end). A `return`, `break` or `continue` may be the block's
   last statement (it ends the enclosing statements as if written in place; a `let .. else` block ending so diverges); a
   statement after a block that ends with `break` / `continue` is `type/loop_jump_unreachable` (after `return` it is
   accepted, as after a plain `return`). The block
@@ -3640,7 +3683,10 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   [break leaves the scope](tests/must_reject/sdl11_reveal_block_break_scope.pruv),
   [plain reveal on another path](tests/must_reject/sdl11_reveal_block_branch_leak.pruv) (the kept facts are per path);
   accepted tail jumps and kept facts: [runtime, both backends](tests/runtime/sdl11_reveal_block_tail.pruv),
-  [let .. else](tests/runtime/sdl11_reveal_let_else.pruv).
+  [let .. else](tests/runtime/sdl11_reveal_let_else.pruv); nested blocks (SD-LANG-19): [outer equation kept](tests/spec/r6o_8_nested_keep.pruv),
+  [inner equation dropped](tests/spec/r6o_8_nested_drop.pruv); an equation of a block-revealed function that the body
+  of a plainly revealed function pushes stays that block's, so a later block of the same function drops it again
+  (SD-LANG-19 end audit): [rejected](tests/spec/r6o_8_unscoped_inner.pruv).
 
 ## 6p. Scalar integer widths (P1, P3)
 ```
