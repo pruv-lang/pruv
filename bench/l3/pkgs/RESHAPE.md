@@ -1888,3 +1888,12 @@ W4 tests on its copy (rs/rust and rs/llvm): Qwen 27/27, OpenCode 199/199, Grok 2
   leading zeros and cut at 16 digits (same results); the shared function keeps the qwen form (decision for main).
 
 - SHAPE-DIFF-23 (codex R17): `time::iso_of` and `iso_text` require `doc_strings` and borrow plain strings without a UTF-8 re-scan in codex, grok, opencode and qwen.
+
+## SHAPE-DIFF-24
+
+- `args::blob_ok`: the per-NUL `is_char_boundary` scan is gone; the size cap and trailing NUL prove both ensures
+  (SPEC R-6b-5: in a run-time `str`, the index after a byte `< 128` is a char boundary). = hand
+  `argv.len() > 1048576 || !ends_with('\0')`. mcp `mcp_check`, supervisor `supervise` and `a0_root::arg_count`
+  call `blob_ok` instead of `arg_spans`. SD22-U8b was not a language gap (work/shapediff24/gaps_new.md); the
+  `args` U8 row (step 2.8) is closed. `arg_spans` stays for the supervisor A0 span wrapper only. Consumers: codex,
+  mcp, supervisor (grok, qwen, opencode, claude do not call `args`).

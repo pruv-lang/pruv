@@ -134,71 +134,43 @@ fn eq_at(s: str, at: i64, lit: str) -> bool
   return eq_range(s, at, lit, 0, len(lit));
 }
 
-// One `chars()` step at boundary i: the end of that character and whether it is ECMAScript whitespace. Each
-// byte of the character is read once (the lead byte decides ASCII, the boundary scan gives the width).
-pub struct Char { end: i64, space: bool }
-fn char_step(s: str, i: i64) -> Char
-  requires 0 <= i && i < len(s) && is_char_boundary(s, i)
-  ensures i < result.end && result.end <= len(s)
-  ensures is_char_boundary(s, result.end)
+// ECMAScript whitespace as a scalar (hand `is_es_ws(c)`): the same set space_len matches as UTF-8 bytes.
+fn is_es_ws(c: char) -> bool
 {
-  let b: i64 = s[i];
-  if b < 128 { return Char { end: i + 1, space: (9 <= b && b <= 13) || b == 32 }; }
-  let j: i64 = next(s, i);
-  if j - i == 2 {
-    let c: i64 = s[i + 1];
-    return Char { end: j, space: b == 194 && c == 160 };
-  }
-  if j - i != 3 { return Char { end: j, space: false }; }
-  let c: i64 = s[i + 1];
-  let d: i64 = s[i + 2];
-  let sp: bool = (b == 225 && c == 154 && d == 128) ||
-    (b == 226 && c == 128 && ((128 <= d && d <= 138) || d == 168 || d == 169 || d == 175)) ||
-    (b == 226 && c == 129 && d == 159) || (b == 227 && c == 128 && d == 128) || (b == 239 && c == 187 && d == 191);
-  return Char { end: j, space: sp };
+  let v: i64 = i64(c);
+  return (9 <= v && v <= 13) || v == 32 || v == 160 || v == 5760 || (8192 <= v && v <= 8202) ||
+    v == 8232 || v == 8233 || v == 8239 || v == 8287 || v == 12288 || v == 65279;
 }
 
 // Lair oneLine: text.replace(/\s+/g, ' ').trim().slice(0, max) counted in UTF-16 units. One pass over the
-// characters (hand `for c in s.chars()`): whitespace runs are skipped and one space is written before the next
-// non-whitespace character when something is already written. A cut inside a surrogate pair omits the whole
-// scalar (a Pruv str cannot hold a lone surrogate); a pending separator space is kept when it fits, as slice
-// would keep it.
+// characters: whitespace runs are skipped and one space is written before the next non-whitespace character
+// when something is already written. A cut inside a surrogate pair omits the whole scalar (a Pruv str cannot
+// hold a lone surrogate); a pending separator space is kept when it fits, as slice would keep it.
+// hand: `for c in s.chars() { if is_es_ws(c) { pending = true; continue; } ... out.push(' '); ... out.push(c); }`
 pub fn one_line(s: str, max: i64) -> str ! alloc
   requires len(s) <= 100_000_000_000
   requires 0 <= max && max <= 100_000_000_000
   ensures len(result) <= len(s)
 {
-  let n: i64 = len(s);
   let mut out: String = string_new();
   let mut pending: bool = false;
   let mut u: i64 = 0;
-  let mut i: i64 = 0;
-  while i < n
-    invariant 0 <= i && i <= n
+  for c in s.chars()
+    invariant len(out) <= index(c) && (!pending || len(out) + 1 <= index(c))
     invariant 0 <= u && u <= max
-    invariant len(out) <= i && (pending ==> len(out) < i)
-    invariant is_char_boundary(s, i)
-    decreases n - i
   {
-    let c: Char = char_step(s, i);
-    let j: i64 = c.end;
-    if c.space {
-      pending = true;
-      i = j;
-    } else {
-      if pending && len(out) > 0 {
-        if u + 1 > max { break; }
-        out = string_push_char(move out, 32);
-        u = u + 1;
-      }
-      pending = false;
-      let mut w: i64 = 1;
-      if j - i == 4 { w = 2; }
-      if u + w > max { break; }
-      out = string_push_str(move out, subview(s, i, j));
-      u = u + w;
-      i = j;
+    if is_es_ws(c) { pending = true; continue; }
+    if pending && len(out) > 0 {
+      if u + 1 > max { break; }
+      out = string_push_char(move out, ' ');
+      u = u + 1;
     }
+    pending = false;
+    let mut w: i64 = 1;
+    if i64(c) >= 65536 { w = 2; }
+    if u + w > max { break; }
+    out = string_push_char(move out, c);
+    u = u + w;
   }
   return string_to_str(out);
 }

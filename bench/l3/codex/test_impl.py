@@ -68,9 +68,10 @@ def main():
     ts_requests = [request_for(case, 'ts', i, binary) for i, case in enumerate(cases)]
     ts_results = [] if '--verify-only' in sys.argv else run_lines(node_command(), ts_requests)
     ts_logs = [read_log(i, 'ts') for i in range(len(cases))]
+    seen = {}
     passed = 0
     for i, (case, result) in enumerate(zip(cases, ts_results)):
-        problems = check_case(case, result, ts_logs[i])
+        problems = check_case(case, result, ts_logs[i], side='ts')
         if problems:
             failures.append(('ts', 'oracle', case['name'], '; '.join(problems)))
             print(f'ts/oracle: FAIL {case["name"]}: {problems[0]}', flush=True)
@@ -86,7 +87,7 @@ def main():
         hand_results = run_lines([hand], [request_for(case, 'hand', i, binary) for i, case in enumerate(cases)])
         passed = 0
         for i, case in enumerate(cases):
-            problems = check_case(case, hand_results[i], read_log(i, 'hand'), ts_results[i], ts_logs[i])
+            problems = check_case(case, hand_results[i], read_log(i, 'hand'), ts_results[i], ts_logs[i], side='hand')
             if problems:
                 failures.append(('hand', 'rust', case['name'], '; '.join(problems)))
                 print(f'hand/rust: FAIL {case["name"]}: {problems[0]}', flush=True)
@@ -103,13 +104,17 @@ def main():
         results = run_lines([exe], requests)
         passed = 0
         for i, case in enumerate(cases):
-            problems = check_case(case, results[i], read_log(i, f'{compiler}_{backend}'), ts_results[i], ts_logs[i])
+            problems = check_case(case, results[i], read_log(i, f'{compiler}_{backend}'), ts_results[i], ts_logs[i],
+                                  policies=seen.setdefault(case['name'], set()))
             if problems:
                 failures.append((compiler, backend, case['name'], '; '.join(problems)))
                 print(f'{key}: FAIL {case["name"]}: {problems[0]}', flush=True)
             else:
                 passed += 1
         print(f'{key}: {passed}/{len(cases)} passed', flush=True)
+    if seen:
+        print('policies observed (a difference explained by the policy): '
+              + (', '.join(f'{n} [{"+".join(sorted(p))}]' for n, p in sorted(seen.items()) if p) or 'none'), flush=True)
     (WORK / 'test_impl_failures.json').write_text(json.dumps(failures, indent=1))
     if failures:
         raise SystemExit(1)

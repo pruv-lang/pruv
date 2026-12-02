@@ -56,9 +56,9 @@ fn proc_state(l: Loop, p: i64) -> i64
   return 1;
 }
 
-// The chunk arm of the hand's receive loop: count, write the prefix that fits, push into the tail. A chunk longer
-// than one read or a total near 2^62 cannot occur with reads of at most 1048576 bytes; it is skipped so the
-// counters stay in range (proof bound, no hand counterpart).
+// The chunk arm of the hand's receive loop: count, write the prefix that fits, push into the tail. A chunk is one
+// read into a 64 KiB buffer and the callers bound the reads (131072 bytes per loop step), so the total stays in range
+// with no skip branch (hand `packet[9] += bytes.len()`).
 fn take(take f: File, inout p: [i64], file_limit: i64, inout tl: crate::tail::Tail, stream: i64, bytes: [u8]) -> File
   ! fs, alloc
   requires len(p) == 12
@@ -69,14 +69,14 @@ fn take(take f: File, inout p: [i64], file_limit: i64, inout tl: crate::tail::Ta
   requires 0 <= p[7] && p[7] <= 2
   requires crate::tail::tail_ok(tl)
   requires stream == 0 || stream == 1
+  requires len(bytes) <= 65536 && p[9] <= 4611686018427387904 - 65536
   ensures len(p) == 12
   ensures 0 <= p[10] && p[10] <= file_limit
-  ensures 0 <= p[9] && p[9] <= 4611686018427387904
+  ensures p[9] == old(p)[9] + len(bytes)
   ensures 0 <= p[6] && p[6] <= 1
   ensures 0 <= p[7] && p[7] <= 2
   ensures crate::tail::tail_ok(tl) && tl.limit == old(tl.limit)
 {
-  if len(bytes) > 1048576 || p[9] > 4611686018427387904 - 1048576 { return move f; }
   p[9] = p[9] + len(bytes);
   let g: File = crate::capfile::write(move f, inout p, file_limit, bytes);
   crate::tail::push(inout tl, stream, bytes);
@@ -127,15 +127,14 @@ pub fn supervise(shell: str, argv: str, cwd: str, out: str, file_limit: i64, tai
   ! async, net, proc, fs, alloc
 {
   let mut p: [i64] = alloc(12, 0);
-  // hand: the range tests, then `argv.len() > 1048576` and the trailing NUL. arg_spans makes those two tests and
-  // gives the verifier the UTF-8 fact build_args needs (gap U8); it runs only after the range tests, as the hand's `||`.
+  // hand: the range tests, then `argv.len() > 1048576` and the trailing NUL (args::blob_ok, no span table; the char
+  // boundary after each NUL is SPEC R-6b-5); it runs only after the range tests, as the hand's `||`.
   if tail_chars < 1 || tail_chars > 65536 || file_limit < 0 || file_limit > 1099511627776 || ctl < 1 || ctl > 65535 {
     p[0] = 1;
     p[1] = 5;
     return p;
   }
-  let sp: [i64] = crate::args::arg_spans(argv);
-  if sp[0] != 0 {
+  if !crate::args::blob_ok(argv) {
     p[0] = 1;
     p[1] = 5;
     return p;
@@ -233,7 +232,8 @@ pub fn supervise(shell: str, argv: str, cwd: str, out: str, file_limit: i64, tai
     invariant broken || ev_ok(l)
     invariant len(p) == 12
     invariant 0 <= p[10] && p[10] <= file_limit
-    invariant 0 <= p[9] && p[9] <= 4611686018427387904
+    invariant 0 <= p[9] && p[9] <= 131072 * events
+    invariant len(b1) == 65536 && len(b2) == 65536
     invariant 0 <= p[6] && p[6] <= 1
     invariant 0 <= p[7] && p[7] <= 2
     invariant crate::tail::tail_ok(tl) && tl.limit == tail_chars
@@ -330,7 +330,8 @@ pub fn supervise(shell: str, argv: str, cwd: str, out: str, file_limit: i64, tai
       invariant 0 <= n && n <= 10000000
       invariant len(p) == 12
       invariant 0 <= p[10] && p[10] <= file_limit
-      invariant 0 <= p[9] && p[9] <= 4611686018427387904
+      invariant 0 <= p[9] && p[9] <= 131072 * (10000000 + n)
+      invariant len(b1) == 65536 && len(b2) == 65536
       invariant 0 <= p[6] && p[6] <= 1
       invariant 0 <= p[7] && p[7] <= 2
       invariant crate::tail::tail_ok(tl) && tl.limit == tail_chars
@@ -353,6 +354,11 @@ pub fn supervise(shell: str, argv: str, cwd: str, out: str, file_limit: i64, tai
         }
       }
       if got == 0 { more = false; }
+    }
+    // The drain bound is spent while the pipes still had bytes: kind 3, as for the event loop (spec P8).
+    if more && n == 10000000 {
+      close_loop(move l);
+      return failed(move f, move p);
     }
     if ev_ok(l) {
       if proc_state(l, pslot) != 0 {

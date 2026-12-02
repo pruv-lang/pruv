@@ -14,6 +14,7 @@ WORK = HERE / 'work'
 NODE = os.environ.get('CODEX_NODE', os.environ.get('MCP_NODE', '/opt/homebrew/bin/node'))
 sys.path.insert(0, str(HERE))
 from q_server import expand  # noqa: E402  (macro expansion shared with the fake server)
+from oracle import classify  # noqa: E402  (the spec policies, shared with q.py)
 
 DEFAULT_META = {'id': 't-1', 'cwd': '/work/proj'}
 
@@ -107,15 +108,30 @@ def subset(want, got):
     return want == got
 
 
-def check_case(case, result, log, other_result=None, other_log=None):
-    """Problems of one case on one side; empty when it passes. `other_*` is the TS side for comparison."""
+def check_case(case, result, log, other_result=None, other_log=None, side='pruv', policies=None):
+    """Problems of one case on one side; empty when it passes. `other_*` is the TS side for comparison.
+
+    side 'pruv' (default): a result that differs from the expected JSON or from TS passes only when oracle.classify
+    names spec policies (docs/CODEX_IMPORT_SPEC.md P1-P8) that the case lists in `policies`; each policy explains only
+    its own field/form and every other byte is compared (oracle.py). The names are added to the `policies` set.
+    side 'ts': exact. side 'hand': exact, against `hand_expected` instead of the TS result when the case pins the hand
+    baseline's own known output (a policy difference the hand does not share; RESHAPE.md)."""
     problems = []
-    if 'expected' in case:
-        want = expand(case['expected'])
-        if result != want:
-            problems.append(f'result {json.dumps(result)[:300]} != expected {json.dumps(want)[:300]}')
-    if other_result is not None and result != other_result:
-        problems.append(f'result {json.dumps(result)[:300]} != TS {json.dumps(other_result)[:300]}')
+    if side == 'hand' and 'hand_expected' in case:
+        refs = [('hand_expected', expand(case['hand_expected']))]
+    else:
+        refs = ([('expected', expand(case['expected']))] if 'expected' in case else []) + \
+               ([('TS', other_result)] if other_result is not None else [])
+    for name, want in refs:
+        if result == want:
+            continue
+        why = classify('test', result, want, case) if side == 'pruv' else 'unexplained'
+        if why != 'unexplained' and set(why.split('+')) <= set(case.get('policies', [])):
+            if policies is not None:
+                policies.add(why)
+            continue
+        problems.append(f'result {json.dumps(result)[:300]} != {name} {json.dumps(want)[:300]}'
+                        + (f' (policy {why} not listed in the case)' if why != 'unexplained' else ''))
     if case.get('expect_no_spawn'):
         if log is not None:
             problems.append('child was spawned')

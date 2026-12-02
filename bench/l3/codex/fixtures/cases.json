@@ -4123,6 +4123,108 @@
      "updatedAt": "1970-01-01T00:00:00.000Z"
     }
    ]
+  },
+  {
+   "name": "list_updated_float_zero",
+   "mode": "list",
+   "policies": [
+    "P4-timestamp"
+   ],
+   "list_actions": [
+    {
+     "raw": "{\"id\":2,\"result\":{\"data\":[{\"id\":\"z1\",\"updatedAt\":0.0}]}}"
+    }
+   ],
+   "expected": [
+    {
+     "thread": "z1",
+     "title": "",
+     "updatedAt": "1970-01-01T00:00:00.000Z"
+    }
+   ]
+  },
+  {
+   "name": "list_updated_exp_zero",
+   "mode": "list",
+   "policies": [
+    "P4-timestamp"
+   ],
+   "list_actions": [
+    {
+     "raw": "{\"id\":2,\"result\":{\"data\":[{\"id\":\"z1\",\"updatedAt\":0e0}]}}"
+    }
+   ],
+   "expected": [
+    {
+     "thread": "z1",
+     "title": "",
+     "updatedAt": "1970-01-01T00:00:00.000Z"
+    }
+   ]
+  },
+  {
+   "name": "list_updated_float_negative_zero",
+   "mode": "list",
+   "policies": [
+    "P4-timestamp"
+   ],
+   "list_actions": [
+    {
+     "raw": "{\"id\":2,\"result\":{\"data\":[{\"id\":\"z1\",\"updatedAt\":-0.0}]}}"
+    }
+   ],
+   "expected": [
+    {
+     "thread": "z1",
+     "title": "",
+     "updatedAt": "1970-01-01T00:00:00.000Z"
+    }
+   ]
+  },
+  {
+   "name": "read_prompt_lone_surrogate",
+   "mode": "read",
+   "policies": [
+    "P2-surrogate"
+   ],
+   "pages": [
+    {
+     "data": [
+      {
+       "items": [
+        {
+         "type": "userMessage",
+         "text": "a\ud800b"
+        },
+        {
+         "type": "agentMessage",
+         "text": "r"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "turns": [
+     {
+      "prompt": "a\ud800b",
+      "reply": "r",
+      "tools": 0
+     }
+    ],
+    "omittedBefore": false
+   },
+   "hand_expected": {
+    "turns": [
+     {
+      "prompt": "a\u0000b",
+      "reply": "r",
+      "tools": 0
+     }
+    ],
+    "omittedBefore": false
+   }
   }
  ]
 }

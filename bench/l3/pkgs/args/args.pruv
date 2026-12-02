@@ -47,29 +47,15 @@ pub fn arg_spans(argv: str) -> [i64] ! alloc
 }
 
 // The blob checks of arg_spans without the span table (codex R13: the caller pushes the pieces itself with
-// build_args / its own loop, so no 2 + 2n table is allocated): size cap, trailing NUL, and the char boundary after
-// each NUL (gap U8: the verifier does not know a str is UTF-8, so this one scan stays).
+// build_args / its own loop, so no 2 + 2n table is allocated): size cap and trailing NUL. The byte after a NUL is a
+// char boundary of a str (SPEC R-6b-5), so there is no scan (hand `split_terminator('\0')`).
 pub fn blob_ok(argv: str) -> bool
   ensures result ==> len(argv) <= 1048576
   ensures result ==> forall k in 0..len(argv): argv[k] == 0 ==> is_char_boundary(argv, k + 1)
 {
   let n: i64 = len(argv);
   if n > 1048576 { return false; }
-  let mut start: i64 = 0;
-  let mut i: i64 = 0;
-  while i < n
-    invariant 0 <= i && i <= n
-    invariant 0 <= start && start <= i
-    invariant forall k in 0..i: argv[k] == 0 ==> is_char_boundary(argv, k + 1)
-    decreases n - i
-  {
-    if argv[i] == 0 {
-      if !is_char_boundary(argv, i + 1) { return false; }
-      start = i + 1;
-    }
-    i = i + 1;
-  }
-  return start == n;
+  return n == 0 || argv[n - 1] == 0;
 }
 
 // ProcessArgs holding every NUL-terminated piece of the blob, as `for p in argv.split_terminator('\0') { cmd.arg(p) }`.

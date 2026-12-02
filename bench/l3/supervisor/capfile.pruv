@@ -21,17 +21,12 @@ pub fn write(take f: File, inout p: [i64], file_limit: i64, bytes: [u8]) -> File
   if len(bytes) < n { n = len(bytes); }
   if n < len(bytes) { p[6] = 1; }
   if n == 0 { return move f; }
-  let g: File = write_all(move f, subview(bytes, 0, n));
+  // hand `output.write_all(&bytes[..n])`: the prefix view is a borrowed local (a builtin argument cannot be a
+  // `subview` expression itself, gap FV); no copy, no wrapper call.
+  let part: ref [u8] = subview(bytes, 0, n);
+  let g: File = file_write_bytes(move f, part);
   if file_writable(g) { p[10] = p[10] + n; } else { p[7] = 2; }
   return move g;
-}
-
-// hand `output.write_all(&bytes[..n])`. A builtin argument cannot be a `subview` (view_context, gap FV), so the
-// prefix view goes through this one-line Pruv call; no copy, as the hand.
-fn write_all(take f: File, part: [u8]) -> File ! fs
-  requires file_writable(f)
-{
-  return file_write_bytes(move f, part);
 }
 
 // Close the file; a failed close is a write error unless an error is already set (P4). The hand drops the File.

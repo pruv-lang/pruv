@@ -109,3 +109,20 @@ originals in `mutants.py` each match the code once; the mutant run itself was no
 | `mcp/q.py`-style run, 300 cases (340 requests), rs pairs only | 0 unexplained | 0 unexplained |
 
 Performance was not remeasured in this step (§6 step 4 asks for shape first).
+
+## SHAPE-DIFF-24
+
+- Row 52 (`argv.len() > 1048576 || !ends_with('\0')`) closed: `supervise` and `a0_root::arg_count` call
+  `args::blob_ok` (size cap + trailing NUL, no span table, no per-NUL boundary scan: SPEC R-6b-5 proves the boundary
+  after a NUL byte), as the hand. The bad-input store stays one `if`.
+- U8 gap row (91) closed for this piece: no `arg_spans` call in `supervise` any more (`a0_root::spans` keeps it as the
+  span test wrapper).
+- F66 fixed (wrong result): the stop/disconnect drain loop that spends its 10^7 bound while the pipes still
+  return bytes (`more && n == 10000000`) now ends in `failed` (kind 3, spec COMMAND_SUPERVISOR P8 "exceeding the bound
+  reports kind 3"); before it fell through to the normal kill-and-reap path. The hand loop has no bound (gap UL).
+- S35 closed: `capfile::write` borrows the prefix as a local `ref [u8]` view and calls `file_write_bytes` itself, as
+  the hand `output.write_all(&bytes[..n])`; the one-line `write_all` wrapper is gone.
+- F74 closed: `take` has no skip branch (`len(bytes) > 1048576 || p[9] > 2^62 - 1048576`) any more. It requires a
+  chunk of at most 65536 bytes (one read into a 64 KiB buffer) and ensures `p[9] == old(p)[9] + len(bytes)` (hand
+  `packet[9] += bytes.len()`); the event loop and the drain loop carry `p[9] <= 131072 * steps` and the 65536-byte
+  buffer lengths as invariants.

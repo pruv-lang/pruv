@@ -133,13 +133,10 @@ pub fn format_iso(ms: i64) -> [u8; 24]
   ensures result[4] == 45 && result[7] == 45 && result[10] == 84 && result[13] == 58 && result[16] == 58 && result[19] == 46 && result[23] == 90
   ensures forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result[i] && result[i] <= 57))
 {
-  let day: i64 = 86400000;
-  // 5 cycles of 146097 days: 730485 days = 63113904000000 ms.
-  let shifted: i64 = ms + 63113904000000;
-  let days: i64 = shifted / day;
-  let rem: i64 = shifted - days * day;
+  let days: i64 = div_euclid(ms, 86400000);
+  let rem: i64 = rem_euclid(ms, 86400000);
   let z: i64 = days + 719468;
-  let era: i64 = z / 146097;
+  let era: i64 = div_euclid(z, 146097);
   let doe: i64 = z - era * 146097;
   let yoe: i64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
   let doy: i64 = doe - (365 * yoe + yoe / 4 - yoe / 100);
@@ -147,7 +144,7 @@ pub fn format_iso(ms: i64) -> [u8; 24]
   let d: i64 = doy - (153 * mp + 2) / 5 + 1;
   let mut m: i64 = mp + 3;
   if mp >= 10 { m = mp - 9; }
-  let mut y: i64 = yoe + era * 400 - 2000;
+  let mut y: i64 = yoe + era * 400;
   if m <= 2 { y = y + 1; }
   let secs: i64 = rem / 1000;
   let mut o: [u8; 24] = [48, 48, 48, 48, 45, 48, 48, 45, 48, 48, 84, 48, 48, 58, 48, 48, 58, 48, 48, 46, 48, 48, 48, 90];
@@ -227,38 +224,52 @@ fn from_number(b: [u8], lo: i64, hi: i64) -> Iso ! alloc
   }
 }
 
-// All of t is ASCII digits (and t is nonempty): the value; -1 for a non-digit before the value passes 2^53-1;
-// -2 as soon as the digits read so far pass 2^53-1 (such a prefix is never a canonical ISO year, so from_string
-// answers absent either way).
-fn digit_value(t: str) -> i64
-  ensures -2 <= result && result <= 9007199254740991
+// hand `t.bytes().all(|c| c.is_ascii_digit())`
+fn ascii_digits(t: str) -> bool
+  ensures result ==> (forall k in 0..len(t): 48 <= t[k] && t[k] <= 57)
 {
-  if len(t) == 0 { return -1; }
-  let mut v: i64 = 0;
   let mut i: i64 = 0;
   while i < len(t)
     invariant 0 <= i && i <= len(t)
-    invariant 0 <= v && v <= 9007199254740991
+    invariant forall k in 0..i: 48 <= t[k] && t[k] <= 57
     decreases len(t) - i
   {
-    let c: i64 = t[i];
-    if c < 48 || c > 57 { return -1; }
-    let d: i64 = c - 48;
-    if v > (9007199254740991 - d) / 10 { return -2; }
-    v = v * 10 + d;
+    if t[i] < 48 || t[i] > 57 { return false; }
     i = i + 1;
   }
-  return v;
+  return true;
+}
+
+// hand iso_str digit branch: drop the leading zeros, more than 16 digits is absent, then parse and the 2^53-1 bound.
+fn from_digits(t: str) -> Iso
+  requires len(t) > 0 && (forall k in 0..len(t): 48 <= t[k] && t[k] <= 57)
+  ensures result.status == 0
+{
+  let mut z: i64 = 0;
+  while z < len(t) && t[z] == 48
+    invariant 0 <= z && z <= len(t)
+    decreases len(t) - z
+  {
+    z = z + 1;
+  }
+  if len(t) - z > 16 { return absent(); }
+  if z == len(t) { return from_integer(0); }
+  match str_parse_i64(subview(t, z, len(t))) {
+    Some(n) => {
+      if n < -9007199254740991 || n > 9007199254740991 { return absent(); }
+      return from_integer(n);
+    }
+    None => { return absent(); }
+  }
 }
 
 // hand iso_str
 fn from_string(v: str) -> Iso ! alloc
   ensures result.status == 0
 {
-  let t: crate::text::Span = crate::text::trim_span(v);
-  let n: i64 = digit_value(subview(v, t.lo, t.hi));
-  if n >= 0 { return from_integer(n); }
-  if n == -2 { return absent(); }
+  let sp: crate::text::Span = crate::text::trim_span(v);
+  let t: ref str = subview(v, sp.lo, sp.hi);
+  if len(t) > 0 && ascii_digits(t) { return from_digits(t); }
   if len(v) != 24 { return absent(); }
   // hand `canon(s.as_bytes())`: the bytes of `v` are lent as a view (R-6b-6), no copy (row 4.4c-SV closed).
   let b: ref [u8] = str_bytes(v);

@@ -23,7 +23,7 @@ def main():
     binary = fake_binary()
     ts_result = run_lines(node_command(), [request_for(case, 'flake_ts', 0, binary)])[0]
     ts_log = read_log(0, 'flake_ts')
-    problems = check_case(case, ts_result, ts_log)
+    problems = check_case(case, ts_result, ts_log, side='ts')
     if problems:
         raise SystemExit(f'TS reference run failed: {problems[0]}')
     summary = {}

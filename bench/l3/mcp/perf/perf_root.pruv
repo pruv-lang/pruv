@@ -52,7 +52,8 @@ fn core_new(take p0: [i64], d: crate::json::JsonDocument, count0: i64, objects0:
 {
   let mut p: [i64] = move p0;
   // hand: `field(src,t,0,"result").and_then(|r| field(src,t,r,"tools"))`, the lookup the page loop uses (as root.pruv).
-  let result_id: i64 = crate::packet::field(d,0,"result"); let tools: i64 = crate::packet::field(d,result_id,"tools");
+  let result_id: i64 = crate::packet::field(d,0,"result");
+  let mut tools: i64 = -1; if result_id >= 0 { tools = crate::packet::field(d,result_id,"tools"); }
   let c: crate::packet::Counts = crate::packet::page(inout p,d,tools,count0,objects0);
   return crate::packet::shorten(move p,c.end);
 }

@@ -5,6 +5,7 @@ nothing else is accepted.
 classify(label, actual, expected, ...) -> 'exact' | 'P1-...' | ... | 'unexplained'.
 `expected` is the pinned TypeScript result, `actual` the Pruv pair's. Normalisations are applied to the TS side only
 and the comparison must then be exact (timestamps may only be missing on the Pruv side, never different)."""
+import json
 import re
 from datetime import datetime, timezone
 
@@ -98,12 +99,20 @@ def iso_of(v):
 
 
 def source_isos(case):
-    """Every timestamp Pruv could produce from the case's raw server data."""
+    """Every timestamp Pruv could produce from the case's raw server data. The expected results are not server data
+    (their ISO strings would make every omission unexplained); a raw response line is read as the JSON it carries."""
     out = set()
 
     def walk(v):
         if isinstance(v, dict):
             for k, x in v.items():
+                if k in ('expected', 'hand_expected'):
+                    continue
+                if k == 'raw' and isinstance(x, str):
+                    try:
+                        x = json.loads(x)
+                    except ValueError:
+                        continue
                 if k in ('updatedAt', 'createdAt', 'startedAt', 'completedAt'):
                     iso = iso_of(x)
                     if iso:

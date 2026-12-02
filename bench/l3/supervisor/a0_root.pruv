@@ -11,8 +11,7 @@ pub fn spans(argv: str) -> [i64] ! alloc
 pub fn arg_count(argv: str) -> [i64] ! alloc
 {
   let mut out: [i64] = alloc(1, -1);
-  let sp: [i64] = crate::args::arg_spans(argv);
-  if sp[0] != 0 { return out; }
+  if !crate::args::blob_ok(argv) { return out; }
   let a: ProcessArgs = crate::args::build_args(argv);
   out[0] = proc_args_len(a);
   return out;
