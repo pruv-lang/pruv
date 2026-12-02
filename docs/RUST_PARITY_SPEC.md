@@ -1673,3 +1673,14 @@ Item 2 status: closing grok row 20 needs byte forms of `text::trim_span`, `turns
 | end audit bug 1 (A and B) | R-6e-31k: a plain name of an `Option<P>` local in an owning position moves when no later statement names it, clones otherwise; LLVM shared the buffer (double free) | n/a | n/a | fixed (runtime `sdl17_opt_name_copy`) |
 | end audit bug 2 (B) | R-6e-31k: an arm that reassigns its scrutinee moves the payload into the binder, dropped by the arm; LLVM freed the binder's buffer on the reassign | an arm read of the scrutinee before it (`type/foreign_move`, `sdl17_opt_arm_read`) | n/a | fixed (runtime `sdl17_opt_arm_reassign`) |
 | end audit SPEC wording | R-6-2a: unguarded `some_val` is rejected only when the guard is not proved where the pred is expanded; R-6g9-21: LLVM copies the `ref S` record shallowly | n/a | n/a | n/a |
+
+### 19.35 SD-LANG-18 (open, from SD-LANG-17)
+
+| item | design | rejects | proof story | LLVM |
+|---|---|---|---|---|
+| LLVM `Option<P>` leaks (audit B) | an `Option<P>` struct field, a temporary, and a `take` parameter are not dropped on LLVM (pre-existing) | n/a | n/a | LLVM only |
+| LLVM `Some(q)` hidden copy (audit A) | when the scrutinee is reassigned after the match, LLVM copies the payload instead of moving it (performance only) | n/a | n/a | LLVM only |
+| LLVM `str_into_string` of an owned call result (audit A) | R-6e-23b says hand-off; LLVM copies with `pruv_copy_v2` | n/a | n/a | LLVM only |
+| `string_reserve` budget | the wrapper's compare is not charged to the contract budget (same as the A7 truncate fix) | n/a | n/a | both |
+| missing tests (audit A) | LLVM drain range guard present / absent by mode (IR check); R-6g4-6a field address IR check; R-6g4-4a reserve in a loop that runs zero times; R-6e-23b call-site wrapper under `--no-verify` / `--foreign-checks all` / trusted; R-6-2a per-observer rejects for `ok_val` / `err_val` | as listed | n/a | n/a |
+| from 19.31, not started | R-6o-8 A2/A3, `Option<str>` view local, r10/r7/f64 payload rows, grok gap 20 | as 19.31 | as 19.31 | as 19.31 |
