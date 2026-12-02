@@ -8940,6 +8940,8 @@ impl Drop for PruvEvWriterDone<'_> { fn drop(&mut self) { let (m,cv)=self.0; m.l
 type PruvEvJobRef = ::std::sync::Arc<(::std::sync::Mutex<PruvEvJob>, ::std::sync::Condvar)>;
 struct PruvEvWriter { job: PruvEvJobRef, h: Option<::std::thread::JoinHandle<()>>, left: bool }
 pub static PRUV_ASYNC_THREADS: ::std::sync::atomic::AtomicUsize = ::std::sync::atomic::AtomicUsize::new(0);
+// test hook: the queue length the first read of a stream finds (usize::MAX until a read records it; the driver resets it)
+//@hook queue_len pub static PRUV_HOOK_QUEUED: ::std::sync::atomic::AtomicUsize = ::std::sync::atomic::AtomicUsize::new(usize::MAX);
 struct PruvEvThread;
 impl PruvEvThread { fn new() -> Self { PRUV_ASYNC_THREADS.fetch_add(1, ::std::sync::atomic::Ordering::SeqCst); Self } }
 impl Drop for PruvEvThread { fn drop(&mut self) { PRUV_ASYNC_THREADS.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); } }
@@ -9123,6 +9125,7 @@ fn pruv_ev_read_queue(mut l: pruv_Loop, slot: i64, stream: i64, max: usize, proc
     if l.public[i].failed { return (l, 0); }
     let sh = l.shared.clone();
     let mut q = sh.state.lock().unwrap();
+    //@hook queue_len { let _ = PRUV_HOOK_QUEUED.compare_exchange(usize::MAX, q[i].bytes[k].len(), ::std::sync::atomic::Ordering::SeqCst, ::std::sync::atomic::Ordering::SeqCst); }
     let bytes = &mut q[i].bytes[k];
     let n = max.min(bytes.len());
     if n > 0 {
@@ -9686,6 +9689,8 @@ fn pruv_proc_fail(p: &mut pruv_Process, code: i64) {
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_reader<R: ::std::io::Read>(mut r: R, tx: PruvEvTx, stream: i64) {
     let mut buf: ::std::vec::Vec<u8> = vec![0u8; PRUV_EV_CHUNK];
+    // test hook: 3000-byte reads, so a batch crosses the 1 MiB queue cap (R-6l-5f split) whatever the load
+    //@async_hook queue_len let mut buf: ::std::vec::Vec<u8> = vec![0u8; 3000];
     //@hook read1 if stream == 1 { tx.send(Err(())); while let Ok(n) = ::std::io::Read::read(&mut r, &mut buf) { if n == 0 { break; } } return; }
     //@hook read2 if stream == 2 { tx.send(Err(())); while let Ok(n) = ::std::io::Read::read(&mut r, &mut buf) { if n == 0 { break; } } return; }
     //@async_hook proc_io { tx.send(Err(())); return; }

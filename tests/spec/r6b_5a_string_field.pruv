@@ -1,0 +1,13 @@
+// spec: R-6b-5a accept
+// SD-LANG-28 (end audit): a String field path assumes W as a String parameter does, so one of four positions in a row
+// is a boundary (a character is at most 4 bytes); this fact comes only from W, not from a floor bound
+pub struct P {
+  name: String
+}
+fn one_of_four(p: P, i: i64) -> bool
+  requires 0 <= i && i + 3 <= len(p.name)
+  ensures result
+{
+  return is_char_boundary(p.name, i) || is_char_boundary(p.name, i + 1) || is_char_boundary(p.name, i + 2) || is_char_boundary(p.name, i + 3);
+}
+pub fn main() -> () { return; }

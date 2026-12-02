@@ -1,0 +1,9 @@
+// spec: R-6b-5b reject
+// SD-LANG-28: W on a String argument still allows a 4-byte character, so room - 2 is not promised
+fn clip(s: String, room: i64) -> i64
+  requires 0 <= room && room < len(s)
+  ensures result >= room - 2
+{
+  return floor_char_boundary(s, room);
+}
+pub fn main() -> () { return; }

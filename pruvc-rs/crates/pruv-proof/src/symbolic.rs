@@ -4177,7 +4177,8 @@ impl<'a> FnVerifier<'a> {
                 // argument learns nothing.
                 let sv = arg(0)?.try_arr()?.clone();
                 let i = arg(1)?.try_ast()?.clone();
-                if crate::infer::expr_ty(&x.args[0]).map(String::as_str) == Some("str") {
+                // SD-LANG-28: a `String` argument too (hand Rust `&String` derefs to `&str`; every String is valid UTF-8)
+                if matches!(crate::infer::expr_ty(&x.args[0]).map(String::as_str), Some("str" | "string")) {
                     let valid = self.model.utf8_valid(&sv.n, &sv.a);
                     self.assume_utf8_valid(st, g, valid);
                 }
@@ -4192,7 +4193,8 @@ impl<'a> FnVerifier<'a> {
                 if code {
                     self.prove_core(&st, g, &i.ge_i(0), pos(e), "index_oob", &format!("floor_char_boundary 0 <= i for {}", sv.name), None);
                 }
-                let utf8 = crate::infer::expr_ty(&x.args[0]).map(String::as_str) == Some("str");
+                // SD-LANG-28: a `String` argument assumes W too, as `is_char_boundary` (R-6b-5a)
+                let utf8 = matches!(crate::infer::expr_ty(&x.args[0]).map(String::as_str), Some("str" | "string"));
                 if utf8 {
                     let valid = self.model.utf8_valid(&sv.n, &sv.a);
                     self.assume_utf8_valid(st, g, valid);

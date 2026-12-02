@@ -1,9 +1,9 @@
 // spec: R-8-3 reject
 // SD-LANG-22 (19.43, confirm audit A of SD-LANG-21): a reject test that reaches the R-8-3 retry with two lets named.
 // The first check of the invariant `j <= stop` after `j = tape[6 * v + 3]` gives up with no model (the expanded
-// tape[6 * (j + 1) + 3] matches no trigger); the retry with `v!let` and `w!let` named is not unsat either, since the
-// struct invariant bounds tape[6 * v + 3] by len(tape) / 6, not by stop. The first verdict stands: rejected.
-// pruv-proof/tests/unrelated_decls.rs checks that the retry query holds both named lets.
+// tape[6 * (j + 1) + 3] matches no trigger); the retry with `v!let` named is not unsat either, since the struct
+// invariant bounds tape[6 * v + 3] by len(tape) / 6, not by stop. The first verdict stands: rejected. SD-LANG-28:
+// `w` (reaching only `found`, not the goal) is no longer named; pruv-proof/tests/unrelated_decls.rs checks both.
 pub struct Doc {
   tape: [i64],
   invariant len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= 6291456,

@@ -2174,7 +2174,7 @@ runtime|tests/runtime/g10a_sdl23_write_deadline_memory.pruv	1 case: obl=32 1	def
 runtime|tests/runtime/g10a_sdl24_direct_read.pruv	1 case: obl=136 1	default=da70e69f2302
 runtime|tests/runtime/g10a_sdl24_drain_busy.pruv	1 case: obl=15 1	default=4a4910bff4dd
 runtime|tests/runtime/g10a_sdl24_read_deadline_memory.pruv	1 case: obl=31 1	default=e59c3a8ca4ad
-runtime|tests/runtime/g10a_sdl25_direct_more.pruv	1 case: obl=222 1	default=eb8da63b5612
+runtime|tests/runtime/g10a_sdl25_direct_more.pruv	1 case: obl=282 1	default=386481db0e63
 runtime|tests/runtime/g10a_sdl25_direct_spawn_fail.pruv	1 case: obl=21 1	default=90997490e5bc
 runtime|tests/runtime/g10a_sdl25_poll_fail.pruv	1 case: obl=136 1	default=6a05ac8553d9
 runtime|tests/runtime/g10a_sdl27_transport_order.pruv	1 case: obl=0 1	default=80d8786f8302
@@ -2729,9 +2729,9 @@ runtime|tests/runtime/r6e_31g_option_struct.pruv	1 case: obl=20 1	default=9aff2a
 runtime|tests/runtime/r6e_32b_from_deque.pruv	1 case: obl=18 1	default=d71897ed4414
 runtime|tests/runtime/r6g4_6a_fixed_src.pruv	1 case: obl=31 1	default=bfe8200f6ef0
 runtime|tests/runtime/r6g8_2d_boundary_string.pruv	1 case: obl=2 1	default=48d05464433a
-runtime|tests/runtime/r6g8_2d_boundary_take.pruv	1 case: obl=2 1	default=5223800caadb
-runtime|tests/runtime/r6g8_2d_string_truncate.pruv	1 case: obl=20 1	default=c052f16f0bc9
-runtime|tests/runtime/r6g8_2d_string_truncate_nv.pruv	1 case: obl=20 1	default=a03402652d80
+runtime|tests/runtime/r6g8_2d_boundary_take.pruv	1 case: obl=2 1	default=286e9063fda2
+runtime|tests/runtime/r6g8_2d_string_truncate.pruv	1 case: obl=20 1	default=13a61f22cb55
+runtime|tests/runtime/r6g8_2d_string_truncate_nv.pruv	1 case: obl=20 1	default=4d9c0311f30c
 runtime|tests/runtime/r6g9_21_ref_struct.pruv	1 case: obl=80 1	default=6a146a8befca
 runtime|tests/runtime/r6g9_21_ref_value.pruv	1 case: obl=99 1	default=1a2fb9636f28
 runtime|tests/runtime/r6o_7_lemma.pruv	1 case: obl=31 1	default=4eee51aeddc8
@@ -2842,7 +2842,7 @@ runtime|tests/runtime/sdl19_take_fail_cost.pruv	1 case: obl=5 1	default=e91d434b
 runtime|tests/runtime/sdl19_take_fail_substr.pruv	1 case: obl=3 1	default=4b2bf443c018
 runtime|tests/runtime/sdl20_fail_moved_local.pruv	1 case: obl=5 1	default=20acaec7b0da
 runtime|tests/runtime/sdl20_fail_scope_local.pruv	1 case: obl=10 1	default=7a5a42328fbc
-runtime|tests/runtime/sdl20_floor_cb.pruv	1 case: obl=9 1	default=20cd4ccc9281
+runtime|tests/runtime/sdl20_floor_cb.pruv	1 case: obl=9 1	default=6e30e24933e1
 runtime|tests/runtime/sdl20_floor_cb_neg.pruv	1 case: obl=2 1	default=8bfc43dd4ba4
 runtime|tests/runtime/sdl20_floor_cb_tmp.pruv	1 case: obl=2 1	default=8938d542e658
 runtime|tests/runtime/sdl20_opt_match_move_both.pruv	1 case: obl=6 1	default=cf7bc89665d6

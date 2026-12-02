@@ -579,21 +579,28 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   boundary (a lead byte is one too), and `room - 2` does not follow (a 4-byte character). Tests:
   [lead-byte mask](tests/spec/r6b_5a_mask.pruv), [clip within 3](tests/spec/r6b_5a_clip.pruv), rejects
   [ASCII is not the boundary](tests/spec/r6b_5a_ascii_not_boundary.pruv), [clip within 2](tests/spec/r6b_5a_clip_2.pruv).
+  A `String` argument (a local, parameter, field path or temporary) assumes `W` the same way (SD-LANG-28): hand Rust
+  `s.is_char_boundary(i)` on a `&String` derefs to `&str`, and every `String` is valid UTF-8 (it is built only from
+  `str` text and checked bytes). Tests: [one of four positions](tests/spec/r6b_5a_string_four.pruv), rejected
+  [one of three positions](tests/spec/r6b_5a_string_three.pruv), accept on a field path
+  [p.name](tests/spec/r6b_5a_string_field.pruv). A `[u8]` argument is rejected before verification
+  (`type/type_mismatch`, [test](tests/must_reject/g2b_boundary_type.pruv)).
 - R-6b-5b **`floor_char_boundary(s, i)` is the library floor (SD-LANG-20, hand `str::floor_char_boundary`).** A code-only
   builtin (like `find_byte`; in a contract it is `effect_in_contract`) on a `str` or `String` `s` and an `i64` `i`, with
   the value of hand Rust `s.floor_char_boundary(i as usize) as i64`: `len(s)` when `i >= len(s)`, otherwise the
   greatest character boundary `<= i`. Obligation `0 <= i` (`index_oob`; a negative index has no `usize`, and
   `--no-verify` checks it and stops with `index out of bounds`). With `m = min(i, len(s))` the result `r` is assumed
   to satisfy `0 <= r <= m`, `is_char_boundary(s, r)` and `forall j in r + 1..m + 1: !is_char_boundary(s, j)`; on a
-  `str` argument the call also assumes `W` (R-6b-5a) and `r + 3 >= m`, which `W` implies. So the U8c clip needs no
+  `str` or `String` argument the call also assumes `W` (R-6b-5a) and `r + 3 >= m`, which `W` implies. So the U8c clip needs no
   user loop or loop invariant, and a cut `substr(s, 0, r)` is legal. Rust emits the std call (no helper); LLVM steps
-  back from `i` over continuation bytes (`(b & 192) == 128`) inline. A `String` argument gets the same value but not
-  `W` (as R-6b-5a), so `r + 3 >= m` is not known for it. Tests: [clip, past the end, cut](tests/spec/r6b_5b_floor.pruv),
+  back from `i` over continuation bytes (`(b & 192) == 128`) inline. A `String` argument gets the same value and,
+  since SD-LANG-28, `W` and `r + 3 >= m` too (before, it got no `W`). Tests: [clip, past the end, cut](tests/spec/r6b_5b_floor.pruv),
   rejects [clip within 2](tests/spec/r6b_5b_floor_2.pruv), [negative index](tests/spec/r6b_5b_floor_3.pruv),
   [in a contract](tests/spec/r6b_5b_floor_4.pruv), [floor is not i](tests/spec/r6b_5b_floor_5.pruv); runtime both
   backends against hand Rust [str and String](tests/runtime/sdl20_floor_cb.pruv),
   [negative index](tests/runtime/sdl20_floor_cb_neg.pruv), [temporary String argument](tests/runtime/sdl20_floor_cb_tmp.pruv);
-  rejected: [no `r + 3 >= m` on a String](tests/spec/r6b_5b_floor_6.pruv). A string literal argument counts as an
+  [`r + 3 >= m` on a String](tests/spec/r6b_5b_floor_6.pruv) (SD-LANG-28; a reject before), rejected
+  [clip within 2 on a String](tests/spec/r6b_5b_floor_7.pruv). A string literal argument counts as an
   allocation (`alloc` effect), as for `is_char_boundary`.
 - R-6b-6 **Owned and borrowed bytes of a `str` (4.4o-SB, L-gaps 9).**
   - `str_into_bytes(move t) -> [u8]` hands the buffer of an owned `str` binding to the result without copying
@@ -3592,7 +3599,11 @@ whatever a descendant holds (R-6l-5).
   do. The kept part is split off into its own buffer, so a byte of a batch that crosses the cap is copied once more
   (an exception to R-6l-6's one copy, only at the cap). Before, it kept the whole batch, so a stream whose child wrote at least 1 MiB stopped one batch short of the cap
   (for example 1044480 = cap - 4096) and a read with no wait after `ev_proc_wait_for` saw less than the cap. Tests:
-  `tests/runtime/g10a_sdl25_direct_more` (all three ways reach the full 1 MiB again).
+  `tests/runtime/g10a_sdl25_direct_more` (all three ways reach the full 1 MiB again). It runs with the test-only async
+  hook `queue_len` (SD-LANG-28; no code without it): the first read of a stream records the queue length it finds, so the
+  bar counts the bytes queued when the step returned (not bytes a reader queued while the reads made room), and process
+  reader threads read 3000 bytes at a time, so a batch crosses the cap at any load; every byte read is checked against the
+  child's byte at that offset, so the split batch keeps its order (with the old whole-batch wait the test fails).
   **Ordering hook for the transport exit window (SD-LANG-27, test only).** The compile-time async hook `exit_timer`
   (PRUV_ASYNC_TEST_HOOK, spec field `"async_hook"`) makes the loop's earliest timer due (with every timer due within
   1 s of it, so tests put their timers at least 1 s apart; which of two such close timers reports first is not
@@ -6467,13 +6478,20 @@ safety net. The program may be correct; make the proof easier. What helps, in or
   a constant named after the local and its place among the function's such lets (`v!let0`), and the defining equation
   (`v = j + 1`) added: the same formula as the first stage's query (without the lemmas later stages add, so a weaker
   premise), so only an unsat answer counts (it is a proof); otherwise the first verdict stands. Invariant inference
-  search does not take this retry. The quantifier is then instantiated at `t = v`, so
+  search does not take this retry. Only the lets whose term occurs in the goal itself (the obligation or its goal
+  facts) are named (SD-LANG-28); a let whose term reaches the goal only through a path fact (a loop havoc's
+  invariant, a call summary, a branch condition, an assignment) stays expanded. Naming is an equivalence (the defining
+  equation is added), and the retry is skipped when no let is selected. A solver with resource limits may still
+  answer differently on the narrower query, so the scope is measured, not proved, to keep verdicts (65 spec
+  programs: same verdicts, 115.8 s before vs 112.7 s after; the two retried tests 4.8 s to 2.9 s and 8.7 s to 6.2 s). The quantifier is then instantiated at `t = v`, so
   `forall t in 0..len(tape) / 6: t < tape[6 * t + 3]` gives `v < tape[6 * v + 3]` with no proof-only `assert`.
   Queries that prove (or fail with a counterexample) are unchanged. Tests: [accept](tests/spec/r8_3_let_trigger.pruv),
   [reject](tests/spec/r8_3_let_trigger_reject.pruv), [reject: two lets](tests/spec/r8_3_two_lets_reject.pruv) (rejected with a counterexample on the first check,
   before any retry), [reject: two lets, retried](tests/spec/r8_3_two_lets_retry_reject.pruv) (SD-LANG-22: the first check
-  of `j <= stop` gives up with no model, the retry names `v!let` and `w!let` and is not unsat, so `verify_unknown` stands;
-  `pruv-proof/tests/unrelated_decls.rs` checks that a retry query holds both named lets).
+  of `j <= stop` gives up with no model, the retry names `v!let` (in the goal) but not `w!let` (it reaches only `found`)
+  and is not unsat, so `verify_unknown` stands), [reject: let through a loop havoc](tests/spec/r8_3_loop_havoc_let_reject.pruv)
+  (SD-LANG-28: `w` reaches the path only through an inner loop's invariant and is not named);
+  `pruv-proof/tests/unrelated_decls.rs` checks which lets each retry names.
   Note: the reject tests [r8_3_let_trigger_reject](tests/spec/r8_3_let_trigger_reject.pruv) and r8_3_two_lets_reject are
   rejected by a counterexample on the first check; only the retried test exercises the retry.
 

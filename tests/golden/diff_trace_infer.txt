@@ -2173,7 +2173,7 @@ runtime|tests/runtime/g10a_sdl23_write_deadline_memory.pruv	1 case: obl=43 1	--i
 runtime|tests/runtime/g10a_sdl24_direct_read.pruv	1 case: obl=223 1	--infer=aaec440b47df
 runtime|tests/runtime/g10a_sdl24_drain_busy.pruv	1 case: obl=15 1	--infer=d0f3ca205c75
 runtime|tests/runtime/g10a_sdl24_read_deadline_memory.pruv	1 case: obl=54 1	--infer=0b44c8d5215c
-runtime|tests/runtime/g10a_sdl25_direct_more.pruv	1 case: obl=348 1	--infer=9a8468f64346
+runtime|tests/runtime/g10a_sdl25_direct_more.pruv	1 case: obl=570 1	--infer=d80fc0ae7565
 runtime|tests/runtime/g10a_sdl25_direct_spawn_fail.pruv	1 case: obl=21 1	--infer=0aabc099c1d5
 runtime|tests/runtime/g10a_sdl25_poll_fail.pruv	1 case: obl=223 1	--infer=57ff0547f51a
 runtime|tests/runtime/g10a_sdl27_transport_order.pruv	1 case: obl=0 1	--infer=bb92c84f17b0
@@ -2728,9 +2728,9 @@ runtime|tests/runtime/r6e_31g_option_struct.pruv	1 case: obl=20 1	--infer=664764
 runtime|tests/runtime/r6e_32b_from_deque.pruv	1 case: obl=18 1	--infer=0d13a32a5d0d
 runtime|tests/runtime/r6g4_6a_fixed_src.pruv	1 case: obl=81 1	--infer=44ebafb2233a
 runtime|tests/runtime/r6g8_2d_boundary_string.pruv	1 case: obl=2 1	--infer=9314bef3741a
-runtime|tests/runtime/r6g8_2d_boundary_take.pruv	1 case: obl=2 1	--infer=8e80ae133e30
-runtime|tests/runtime/r6g8_2d_string_truncate.pruv	1 case: obl=20 1	--infer=1cc2b9c6a406
-runtime|tests/runtime/r6g8_2d_string_truncate_nv.pruv	1 case: obl=20 1	--infer=31a4b7731966
+runtime|tests/runtime/r6g8_2d_boundary_take.pruv	1 case: obl=2 1	--infer=3166f6fb1858
+runtime|tests/runtime/r6g8_2d_string_truncate.pruv	1 case: obl=20 1	--infer=f693127dd92a
+runtime|tests/runtime/r6g8_2d_string_truncate_nv.pruv	1 case: obl=20 1	--infer=79f3bc33bb27
 runtime|tests/runtime/r6g9_21_ref_struct.pruv	1 case: obl=112 1	--infer=674a06a88a6d
 runtime|tests/runtime/r6g9_21_ref_value.pruv	1 case: obl=163 1	--infer=9b51463a81b0
 runtime|tests/runtime/r6o_7_lemma.pruv	1 case: obl=81 1	--infer=d98c46684561
@@ -2841,7 +2841,7 @@ runtime|tests/runtime/sdl19_take_fail_cost.pruv	1 case: obl=5 1	--infer=4f691d1b
 runtime|tests/runtime/sdl19_take_fail_substr.pruv	1 case: obl=3 1	--infer=3750e45ae956
 runtime|tests/runtime/sdl20_fail_moved_local.pruv	1 case: obl=5 1	--infer=18c3116a8d46
 runtime|tests/runtime/sdl20_fail_scope_local.pruv	1 case: obl=18 1	--infer=a902606346e0
-runtime|tests/runtime/sdl20_floor_cb.pruv	1 case: obl=9 1	--infer=f92d587b8753
+runtime|tests/runtime/sdl20_floor_cb.pruv	1 case: obl=9 1	--infer=8fe5ee55064c
 runtime|tests/runtime/sdl20_floor_cb_neg.pruv	1 case: obl=2 1	--infer=083c42617482
 runtime|tests/runtime/sdl20_floor_cb_tmp.pruv	1 case: obl=2 1	--infer=e3f80818a51d
 runtime|tests/runtime/sdl20_opt_match_move_both.pruv	1 case: obl=6 1	--infer=8f8a58d6374a
