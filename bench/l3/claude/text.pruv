@@ -30,13 +30,15 @@ pub fn space_len(s: str, i: i64) -> i64
 
 // End of the character starting at boundary i.
 fn next(s: str, i: i64) -> i64
-  requires 0 <= i && i < len(s)
-  ensures i < result && result <= len(s)
+  requires 0 <= i && i < len(s) && is_char_boundary(s, i)
+  ensures i < result && result <= len(s) && result - i <= 4
   ensures is_char_boundary(s, result)
 {
   let mut j: i64 = i + 1;
   while j < len(s) && !is_char_boundary(s, j)
     invariant i < j && j <= len(s)
+    invariant forall k in i+1..j: !is_char_boundary(s, k)
+    invariant j - i <= 4
     decreases len(s) - j
   {
     j = j + 1;
@@ -151,6 +153,7 @@ pub fn one_line(s: str, max: i64) -> str ! alloc
   requires len(s) <= 100_000_000_000
   requires 0 <= max && max <= 100_000_000_000
   ensures len(result) <= len(s)
+  ensures len(result) <= 4 * max
 {
   let mut out: String = string_new();
   let mut pending: bool = false;
@@ -158,6 +161,7 @@ pub fn one_line(s: str, max: i64) -> str ! alloc
   for c in s.chars()
     invariant len(out) <= index(c) && (!pending || len(out) + 1 <= index(c))
     invariant 0 <= u && u <= max
+    invariant len(out) <= 4 * u
   {
     if is_es_ws(c) { pending = true; continue; }
     if pending && len(out) > 0 {
