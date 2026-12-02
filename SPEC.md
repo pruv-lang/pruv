@@ -363,6 +363,12 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     Tests: [accept](tests/spec/r6_5_ghost_use_accept.pruv), [reject](tests/spec/r6_5_ghost_use_reject.pruv).
   - R-6-5d **Immutability**: `ghost let mut` and assignments to ghost locals are `ghost/mut`.
     Tests: [accept](tests/spec/r6_5_ghost_mut_accept.pruv), [reject](tests/spec/r6_5_ghost_mut_reject.pruv).
+  - R-6-5e **Nested scopes** (SD-LANG-27): the rules above hold for a ghost let in a loop body, a match arm and
+    a closure body, and the binding is erased there too (both backends for loops and arms; closures are Rust
+    only, R-6y-7). Tests: [accept](tests/spec/r6_5e_ghost_scopes_accept.pruv),
+    [reject](tests/spec/r6_5e_ghost_scopes_reject.pruv), runtime
+    [loop and match](tests/runtime/r6_5_ghost_scopes.pruv) and [closure](tests/runtime/r6_5_ghost_closure.pruv),
+    `tests/must_reject/sdl27_ghost_*` (runtime use in a loop and a closure, a non-integer type in a loop, assignment and an effect in an arm).
 
 ## 6a. Structs and enums
 ```
@@ -3580,6 +3586,24 @@ whatever a descendant holds (R-6l-5).
   not claimed: `ev_proc_write_for` keeps the writer thread (R-6l-5b) and the output pipes keep their reader threads,
   so no wrong flag is ever set. Code: `pruv_ev_sys::O_NONBLOCK`. Tests: the R-6l-5d / R-6l-5e tests on the host
   target, `cargo test --release` (`async_prelude_nonblock_targets`).
+- R-6l-5f **A reader-thread batch fills the queue up to the cap (SD-LANG-27).** When a process reader thread (a loop
+  slot that keeps its threads, R-6l-5e) holds a batch larger than the room left under the 1 MiB queue cap of its stream,
+  it queues the part that fits and keeps the rest until the caller reads, as the direct pipe read and the socket reader
+  do. The kept part is split off into its own buffer, so a byte of a batch that crosses the cap is copied once more
+  (an exception to R-6l-6's one copy, only at the cap). Before, it kept the whole batch, so a stream whose child wrote at least 1 MiB stopped one batch short of the cap
+  (for example 1044480 = cap - 4096) and a read with no wait after `ev_proc_wait_for` saw less than the cap. Tests:
+  `tests/runtime/g10a_sdl25_direct_more` (all three ways reach the full 1 MiB again).
+  **Ordering hook for the transport exit window (SD-LANG-27, test only).** The compile-time async hook `exit_timer`
+  (PRUV_ASYNC_TEST_HOOK, spec field `"async_hook"`) makes the loop's earliest timer due (with every timer due within
+  1 s of it, so tests put their timers at least 1 s apart; which of two such close timers reports first is not
+  tested) and waits up to 5 s for the
+  waited child to exit at the start of every `ev_proc_wait_for`, so the child's exit and that timer are both present in
+  the same 10 ms wait. Without the hook the line is not emitted (no code, no cost). With it, bench/l3/pkgs/transport
+  `receive` after end of file gives -4 (child exited, exit code kept) for the overall timer (ready) and for the
+  initialize timer (MCP init window, not ready), and a poll right after still reports that timer (-1 / -2). No
+  language rule changes: `ev_proc_wait_for` keeps its `proc` effect. Tests: `tests/runtime/g10a_sdl27_transport_order`
+  (manifest with the transport package, both backends), `tests/must_reject/sdl27_wait_for_effect` (`effect/missing_effect`),
+  [accept](tests/spec/r6l_5f_wait_for_accept.pruv), [reject](tests/spec/r6l_5f_wait_for_effect.pruv).
 - R-6l-6 **Received bytes move as whole read buffers (SD-LANG-19, R28 / R29).** A loop reader thread (process
   stream or socket) reads into a 64 KiB buffer and queues that buffer itself (a read of under 16 KiB is copied into
   a fitting one instead, so a short read does not hold 64 KiB); `ev_read` / `ev_proc_read` / the read-into forms copy
@@ -6424,8 +6448,15 @@ safety net. The program may be correct; make the proof easier. What helps, in or
   counterexample; that check may also end unknown or unsat). A query that declares
   a name of the form `a!N` (a variable `a`) is not read back, because z3's printer gives its `let` aliases the same
   form and the text would mean another query; that retry checks a translated copy, as before
-  ([tests/runtime/lgaps18_word_mask.pruv](tests/runtime/lgaps18_word_mask.pruv) is such a query). Tests:
-  [accept](tests/spec/r8_2_unrelated_decls.pruv), [reject](tests/spec/r8_2_unrelated_decls_reject.pruv), and the
+  ([tests/runtime/lgaps18_word_mask.pruv](tests/runtime/lgaps18_word_mask.pruv) is such a query). A constant the
+  verifier makes fresh (the index of a shifted queue, a parsed value) is named `~prefix!N`; no declared name starts with
+  `~`, so it never prints like a local's constant `base!k` (SD-LANG-27: a local `deque_index` and the fresh
+  `deque_index!0` printed alike, and the read-back text merged them into one constant, a stronger query). The
+  fresh-name spec files fix the verdicts of such a program; their small queries end in the first check, so the
+  read-back itself is tested by the cargo test. Tests:
+  [accept](tests/spec/r8_2_unrelated_decls.pruv), [reject](tests/spec/r8_2_unrelated_decls_reject.pruv),
+  [accept: fresh names](tests/spec/r8_2_fresh_names.pruv), [reject: fresh names](tests/spec/r8_2_fresh_names_reject.pruv),
+  the cargo test `pruvc-rs/crates/pruv-proof/tests/fresh_names.rs` (a fresh `x` and a declared `x!0` print apart), and the
   cargo test `pruvc-rs/crates/pruv-proof/tests/unrelated_decls.rs` (the same function's query text with an unrelated
   module before and after it; two instances of one generic type reading back; the R-8-3 retry's query text with an
   unrelated module before the function).

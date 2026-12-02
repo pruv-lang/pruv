@@ -1,0 +1,7 @@
+// SD-LANG-27 (R-6l-5f): the transport exit wait `ev_proc_wait_for` needs the proc effect; the exit_timer ordering hook
+// is a test-only runtime line and changes no rule.
+fn f(take l: Loop, slot: i64) -> Loop ! async, alloc
+  requires ev_ok(l) && 0 <= slot && slot < ev_cap(l) && ev_kind(l, slot) == 3
+{
+  return ev_proc_wait_for(move l, slot, 10);
+}

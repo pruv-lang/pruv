@@ -1,0 +1,16 @@
+// SD-LANG-27 (R-6-5e): a ghost local in a loop body cannot reach a runtime value.
+fn f(n: i64) -> i64
+  requires 0 <= n && n <= 100
+{
+  let mut i: i64 = 0;
+  let mut s: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && 0 <= s && s <= i
+    decreases n - i
+  {
+    ghost let before: i64 = i;
+    s = before;
+    i = i + 1;
+  }
+  return s;
+}

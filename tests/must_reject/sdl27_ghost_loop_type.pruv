@@ -1,0 +1,15 @@
+// SD-LANG-27 (R-6-5e): the R-6-5a type limit holds in nested scopes: a ghost let in a loop body binds an integer or a
+// bool only.
+fn f(n: i64) -> i64
+  requires 0 <= n && n <= 100
+{
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    ghost let s: str = "x";
+    i = i + 1;
+  }
+  return i;
+}

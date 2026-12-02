@@ -1,0 +1,14 @@
+// spec: R-8-2 reject
+// SD-LANG-27: the local `deque_index` and the fresh `~deque_index!N` stay two constants: the front after the pop is the
+// old second element, not the old first one, so this postcondition still has a counterexample.
+struct Draft { id: i64 }
+
+fn second(inout q: VecDeque<Draft>, deque_index: i64) -> i64
+  requires len(q) >= 2 && deque_index == q[1].id
+  ensures len(q) == len(old(q)) - 1 && q[0].id == old(q)[0].id
+{
+  match vec_pop_front::<Draft>(inout q) {
+    Some(d) => { return d.id; }
+    None => { return -1; }
+  }
+}

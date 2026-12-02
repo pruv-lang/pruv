@@ -9451,6 +9451,9 @@ fn pruv_ev_wait_for(mut l: pruv_Loop, slot: i64, ms: i64) -> pruv_Loop {
     // the slot ends below (a child that waits for stdin end before exiting keeps running until the deadline)
     let i=slot as usize;
     if l.public[i].failed { pruv_ev_end(&mut l,i,true); return l; }
+    // test-only ordering: the loop's earliest timer (and any due within 1 s of it) expires and the waited child exits before
+    // this wait looks at them, so an exit and that timer land in the same wait (SD-LANG-27 transport tests; up to 5 s for the exit)
+    //@hook exit_timer { let t0=::std::time::Instant::now(); let first=l.slots.iter().filter_map(|s| if let PruvEvResource::Timer(d)=s { Some(*d) } else { None }).min(); if let Some(m)=first { for s in l.slots.iter_mut() { if let PruvEvResource::Timer(d)=s { if *d<=m+::std::time::Duration::from_secs(1) { *d=t0; } } } } while t0.elapsed()<::std::time::Duration::from_secs(5) && match &mut l.slots[i] { PruvEvResource::Process(p)=>p.child.as_mut().map_or(false,|c| matches!(c.try_wait(),Ok(None))), _=>false } { ::std::thread::sleep(::std::time::Duration::from_millis(1)); } }
     let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64); let mut step: u64=1;
     loop {
         let exited=match &mut l.slots[i] { PruvEvResource::Process(p)=>p.child.as_mut().map_or(true,|c| !matches!(c.try_wait(),Ok(None))), _=>true };
@@ -9517,22 +9520,25 @@ type PruvEvRoute = ::std::sync::Arc<::std::sync::Mutex<(::std::sync::Arc<PruvEvS
 struct PruvEvRx { route: PruvEvRoute }
 struct PruvEvTx { route: PruvEvRoute, discard: ::std::sync::Arc<::std::sync::atomic::AtomicBool> }
 impl PruvEvTx {
-    fn send(&self, msg: Result<Option<Vec<u8>>, ()>) {
+    fn send(&self, mut msg: Result<Option<Vec<u8>>, ()>) {
         loop {
             let route = self.route.lock().unwrap();
             let (sh, i, k, attached) = &*route;
             let sh = sh.clone();
             let mut q = sh.state.lock().unwrap();
-            match &msg {
+            match &mut msg {
                 Ok(Some(bytes)) => {
                     if self.discard.load(::std::sync::atomic::Ordering::SeqCst) || q[*i].closing { return; }
-                    // Keep the in-flight batch in the reader buffer until there is room for it.
+                    // A batch larger than the room left under the cap queues the part that fits (so the queue reaches the
+                    // cap, as the direct read and the socket reader do) and keeps the rest in the reader until there is room.
                     if *attached && q[*i].bytes[*k].len() + bytes.len() > PRUV_EV_READ_CAP {
+                        let room = PRUV_EV_READ_CAP.saturating_sub(q[*i].bytes[*k].len());
+                        if room > 0 { let rest = bytes.split_off(room); q[*i].bytes[*k].push(::std::mem::replace(bytes, rest)); sh.cv.notify_all(); }
                         drop(route);
                         drop(sh.cv.wait_timeout(q, ::std::time::Duration::from_millis(10)).unwrap());
                         continue;
                     }
-                    if let Ok(Some(bytes)) = msg { q[*i].bytes[*k].push(bytes); }
+                    q[*i].bytes[*k].push(::std::mem::take(bytes));
                 }
                 Ok(None) => q[*i].ended[*k] = true,
                 // the first error of a slot stays (a setup error 2 is not replaced by a later read error)

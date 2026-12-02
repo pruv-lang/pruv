@@ -1,0 +1,8 @@
+// SD-LANG-27 (R-6-5e): a ghost local in a closure body cannot be returned.
+fn apply(f: Fn(i64) -> i64, x: i64) -> i64 { return f(x); }
+fn g(x: i64) -> i64 {
+  return apply(|y: i64| -> i64 {
+    ghost let at: i64 = y;
+    return at;
+  }, x);
+}

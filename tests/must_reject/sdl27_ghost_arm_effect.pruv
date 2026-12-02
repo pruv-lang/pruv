@@ -1,0 +1,12 @@
+// SD-LANG-27 (R-6-5e): a ghost initializer in a match arm has no effects (`fresh` itself is correct; only the effect
+// in the ghost initializer is rejected).
+fn fresh() -> i64 ! alloc { let v: Vec<i64> = vec_new::<i64>(); return len(v); }
+fn f(r: Result<i64>) -> i64 ! alloc {
+  match r {
+    Ok(v) => {
+      ghost let n: i64 = fresh();
+      return v;
+    }
+    Err(e) => { return 0; }
+  }
+}
