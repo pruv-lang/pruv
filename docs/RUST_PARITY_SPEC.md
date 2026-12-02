@@ -1930,3 +1930,21 @@ The 19.47 carry-over prover rows listed under 19.51 stay open (not reached in SD
 | mcp hint removal (19.47 carry) | drop the proof-only `assert forall t in v..v+1` hints in bench/l3/mcp/packet.pruv only if the mcp build stays under its current time; needs a bundle that may change bench/l3/mcp | n/a | R-8-3 | n/a |
 
 The other 19.47 carry-over rows (P18a-2 LLVM f64, 19.31 rest, W for `String` arguments) and the codex read cells CPU row (SHAPE-DIFF-34) stay open.
+
+### 19.56 SD-LANG-28 (2026-12-03)
+
+| item | design | rejects today | proof story | LLVM |
+|---|---|---|---|---|
+| `direct_more` queue check (19.55) | R-6l-5f: test-only hook `queue_len` (G10_ASYNC_SPEC 5.8) records the queue length the first read of a stream finds and makes the process reader threads read 3000 bytes, so a batch crosses the 1 MiB cap at any load; runtime `g10a_sdl25_direct_more` asserts the recorded length is at least 1 MiB for all three hows and checks every byte's value against its offset (the pre-SD-LANG-27 send fails it) | n/a (runtime) | unchanged | both (the shim re-exports the counter only under the hook) |
+| R-8-3 retry scope (19.55) | the retry still runs only after Unknown with no model; it names only the lets whose term occurs in the obligation or the goal facts (`Ast::has_subterm`, by term id); a let reaching the goal only through a path fact (loop havoc invariant, call summary, branch, assignment) stays expanded. Naming is an equivalence, so no verdict changes; 65 spec programs 115.8 s -> 112.7 s, same verdicts, the two retried tests 4.8 -> 2.9 s and 8.7 -> 6.2 s | spec `r8_3_two_lets_retry_reject` (now `w` not named), `r8_3_loop_havoc_let_reject` (`verify_unknown`; `pruv-proof/tests/unrelated_decls.rs` checks the named lets) | R-8-3 | n/a (proof only) |
+| W for `String` arguments (19.47 carry) | R-6b-5a / R-6b-5b: `is_char_boundary` / `floor_char_boundary` on a `String` argument assume W as on a `str` (hand Rust `&String` derefs to `&str`; a `String` is built only from `str` text and checked bytes), so `r + 3 >= m` and "one boundary in four positions" follow | spec `r6b_5b_floor_7` (clip within 2), `r6b_5a_string_three` (three positions) (`verify/ensures`); `r6b_5b_floor_6` is now an accept, `r6b_5a_string_four` accept | the W assumption of R-6b-5a extended to `String` | n/a (proof only) |
+| f64 payload rows (19.31) | probe: `Option<[f64]>`, `Option<Vec<f64>>`, `Option<Vec<String>>` payloads already run on Rust (runtime `r6e_31f_more_elems`, 4/4 both rows); LLVM keeps `codegen/unsupported_type` with its `tests/llvm_pending.txt` row | n/a | unchanged | llvm_pending (unchanged) |
+
+### 19.57 SD-LANG-29 (open, from SD-LANG-28)
+
+| item | design | rejects today | proof story | LLVM |
+|---|---|---|---|---|
+| 19.31 rest (not started in SD-LANG-28, time) | R-6o-8 A3 (a fact proved through a nested evaluation of the revealed body is dropped with the block), `Option<str>` view local (parse error), r10 `for u in s.encode_utf16()` (`parse/for_iterable`), r7 `HashMap<[u16], i64>` (`parse/small_int_unsupported`) | as 19.31 | as 19.31 | as 19.31 |
+| mcp hint removal (19.55) | unchanged: needs a bundle that may change bench/l3/mcp | n/a | R-8-3 | n/a |
+
+grok gap 20, P18a-2 LLVM f64 and the codex read cells CPU row (SHAPE-DIFF-34) stay open.
