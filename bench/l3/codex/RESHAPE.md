@@ -552,3 +552,25 @@ gave up proving loop invariant preserved in @parse::scan_into (canceled)" (829:2
 `len(tape) <= 6 * len(source)` in place of the constant, re-proved in every access consumer (json, codex, mcp, grok,
 opencode, qwen, claude). Row stays (b) with this error; the package change is SHAPE-DIFF-30 work (one pkgs write, all
 consumers' tests). `fixtures/pending_sd28.json` keeps the case.
+
+## SHAPE-DIFF-30: SD28-R6 (b)/(c) and R27-4 (b) tried (Codex writes, not applied)
+
+- SD28-R6 (b) `owned_text` loop guard and (c) `add_prompt` guard: stay. With `lines::parse_range` ensuring
+  `json::doc_parents(document)` (proves, every lines consumer passes) and both guards removed, the prover still answers
+  (b) `verify/verify_unknown` "solver gave up proving loop invariant preserved in crate::item::owned_text (canceled)"
+  (item.pruv 127:88) and (c) `verify/call_requires` "cannot prove precondition of string_push_str (catalog) in
+  crate::item::add_prompt" (158:27, 159:10), plus `read_turn`'s invariant (221:80, verify_unknown). `doc_ordered` on
+  `parse_range` does not prove: `parse::scan` (any JSON value) does not keep sibling spans in order in its ensures,
+  `verify/verify_unknown` "solver gave up proving postcondition (line 32) in @lines::parse_range (canceled)"
+  (lines.pruv 51:7); only `parse_object_line` publishes the order. Next step: `scan` publishes `doc_ordered` (the
+  scanner writes siblings left to right), then the joined-length bound. The `doc_parents` ensures alone closes nothing,
+  so it was not kept.
+- R27-4 (b) record cap: stays. The json piece (`json/a5_root.pruv:93`) and codex (`rpc.pruv:84`) call the same
+  `lines::parse_range` with the same bytes; above the cap json must answer error 2 (json hand MAX_RECORDS) and codex must
+  accept (serde_json). No argument tells the two apart, so the cap needs a per-caller entry or a cap parameter in
+  `lines::parse_range` / `parse::scan` (the record checks are at parse.pruv 374 and 412 on this path, and `scan_into`
+  884). Removing the `scan_into` reject alone still gives `verify/call_requires` "cannot prove precondition of
+  @parse::write_record (line 213) in @parse::scan_into" (884:31, counterexample records = 1048576, len(tape) = 6291462)
+  and `verify/verify_unknown` (829:28). The unbounded scan needs the loop invariant `records <= p - lo`, the ensures
+  `result.records <= hi - lo`, and `write_record`'s index requires stated over that bound, plus the `JsonDocument`
+  invariant `len(tape) <= 6291456` widened for every access consumer. `fixtures/pending_sd28.json` keeps the case.
