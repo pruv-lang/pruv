@@ -1670,7 +1670,11 @@ fn tree_count(t: Tree) -> i64
   freed again; a call's moved arguments stay the caller's until the call, and a failing return cost check also frees
   the pending result) ([body check](tests/runtime/sdl19_take_fail_body.pruv),
   [return cost check](tests/runtime/sdl19_take_fail_cost.pruv), [call cost check](tests/runtime/sdl19_take_call_cost.pruv),
-  [substr](tests/runtime/sdl19_take_fail_substr.pruv), LLVM alloc balance at the stop); a payload that is not an extended record struct stays
+  [substr](tests/runtime/sdl19_take_fail_substr.pruv), LLVM alloc balance at the stop). SD-LANG-20: every failing
+  check (not only a cost, `vec_get`, freed-requires or foreign-string stop) releases the pending temporaries (a moved
+  owner waiting as a call argument) and the owned locals of every open scope before the stop, also in a function
+  without `take` parameters, as Rust unwinding drops them ([moved argument](tests/runtime/sdl20_fail_moved_local.pruv),
+  [loop-body and outer locals](tests/runtime/sdl20_fail_scope_local.pruv), LLVM alloc balance at the stop); a payload that is not an extended record struct stays
   `codegen/unsupported_type` ("a take Option<P> parameter needs the Rust backend").
   Tests: [accept](tests/spec/r6e_31i_take_opt.pruv), [runtime](tests/runtime/sdl13_take_opt_struct.pruv),
   [argument shapes: call result, `Some(p)`, forwarded take](tests/runtime/sdl14_take_opt_shapes.pruv) (both backends,
@@ -3687,6 +3691,10 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   [inner equation dropped](tests/spec/r6o_8_nested_drop.pruv); an equation of a block-revealed function that the body
   of a plainly revealed function pushes stays that block's, so a later block of the same function drops it again
   (SD-LANG-19 end audit): [rejected](tests/spec/r6o_8_unscoped_inner.pruv).
+  SD-LANG-20: a fact the block's end drops also leaves the verifier's per-path deduplication, so a later read adds it
+  again: the UTF-8 validity `W` of a `str` field first read in the revealed body (R-6b-3, R-6b-5a) holds again for a
+  read of the same field after the block ([field read after the block](tests/spec/r6o_8_obs_after_block.pruv));
+  a fact still present (pushed before the block) keeps its single occurrence.
 
 ## 6p. Scalar integer widths (P1, P3)
 ```

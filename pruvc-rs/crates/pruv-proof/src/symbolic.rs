@@ -4913,6 +4913,7 @@ impl<'a> FnVerifier<'a> {
         // one pc occurrence per recorded push, the latest first: an equal fact pushed outside the block (before it, or
         // proved inside it) keeps its own occurrence
         let mut drop = drop;
+        let mut dropped: HashSet<u32> = HashSet::new();
         let mut i = st.pc.len();
         while i > 0 && !drop.is_empty() {
             i -= 1;
@@ -4921,8 +4922,15 @@ impl<'a> FnVerifier<'a> {
                 if *c == 0 {
                     drop.remove(&st.pc[i].id());
                 }
+                dropped.insert(st.pc[i].id());
                 st.pc.remove(i);
             }
+        }
+        // SD-LANG-20 (R-6o-8): a fact that left pc is no longer deduplicated (`obs`), so a later read adds it again
+        // (the W of a str field first read in the block's opaque body)
+        dropped.retain(|i| !st.pc.iter().any(|a| a.id() == *i));
+        if !dropped.is_empty() {
+            std::rc::Rc::make_mut(&mut st.obs).retain(|i| !dropped.contains(i));
         }
         st
     }

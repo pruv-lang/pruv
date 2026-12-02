@@ -2332,7 +2332,9 @@ impl<'a> FnGen<'a> {
                 }
             }
         }
-        if matches!(f, Fail::Cost | Fail::VecGet | Fail::RequiresFreed(..) | Fail::ForeignString(_)) || !takes.is_empty() {
+        // SD-LANG-20 (R-6e-31i): every failing check releases the pending temporaries (a moved owner waiting as a
+        // call argument) and the open scopes, with or without `take` parameters
+        {
             for region in self.temps.clone().iter().rev() {
                 for value in region.iter().rev() { self.free_val(value)?; }
             }

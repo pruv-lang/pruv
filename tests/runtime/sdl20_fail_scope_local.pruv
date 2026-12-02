@@ -1,0 +1,18 @@
+// SD-LANG-20 item 1: an index check failing in a function without `take` parameters frees the owned locals of
+// every open scope (outer `a`, loop-body `t`), as with `take` parameters (R-6e-31i).
+fn zero() -> i64 { return 0; }
+
+pub fn run() -> i64 ! alloc {
+  let a: String = string_from("outer");
+  let v: [i64] = alloc(1, 7);
+  let mut i: i64 = zero();
+  let mut acc: i64 = 0;
+  while i < 3
+    decreases 3 - i
+  {
+    let t: String = string_from("inner");
+    acc = acc + len(t) + v[i];
+    i = i + 1;
+  }
+  return acc + len(a);
+}
