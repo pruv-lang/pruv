@@ -293,7 +293,7 @@ opaque pred fn starts_from(tape: [i64], lo: i64, hi: i64, p: i64) -> bool {
   return 0 <= lo && hi <= len(tape) / 6 && forall t in lo..hi: p <= tape[6 * t + 1];
 }
 // Each completed subtree ends before all later records in the same run.
-opaque pred fn ordered(tape: [i64], lo: i64, hi: i64) -> bool {
+pub opaque pred fn ordered(tape: [i64], lo: i64, hi: i64) -> bool {
   return 0 <= lo && hi <= len(tape) / 6 &&
     (forall t in lo..hi: (forall j in t + 1..hi:
       (tape[6 * t + 3] <= j ==> tape[6 * t + 2] <= tape[6 * j + 1])));
@@ -566,6 +566,7 @@ fn scan_records(input: [u8], inout tape: [i64]) -> Result<(), crate::lex::Fault>
   ensures is_ok(result) ==> (tape[4] == -1 && tape[3] == len(tape) / 6 && tape[0] != 7)
   ensures is_ok(result) ==> contained(tape, 1, len(tape) / 6, 0)
   ensures is_ok(result) ==> tree_ok(tape, 0, len(tape) / 6)
+  ensures is_ok(result) ==> ordered(tape, 0, len(tape) / 6)
   ensures (len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_ok(result)
 {
   arr_reserve(inout tape, 192);
@@ -622,6 +623,7 @@ pub fn scan(input: [u8]) -> Checked ! alloc
   ensures is_variant(result, Checked::Tape) ==> (forall t in 0..len(variant_field(result, Checked::Tape, tape)) / 6: ((variant_field(result, Checked::Tape, tape)[6 * t] <= 4 || variant_field(result, Checked::Tape, tape)[6 * t] == 7) ==> (variant_field(result, Checked::Tape, tape)[6 * t + 5] == 0 || (variant_field(result, Checked::Tape, tape)[6 * t + 5] == 1 && (variant_field(result, Checked::Tape, tape)[6 * t] == 4 || variant_field(result, Checked::Tape, tape)[6 * t] == 7)))))
   ensures is_variant(result, Checked::Tape) ==> contained(variant_field(result, Checked::Tape, tape), 1, len(variant_field(result, Checked::Tape, tape)) / 6, 0)
   ensures is_variant(result, Checked::Tape) ==> tree_ok(variant_field(result, Checked::Tape, tape), 0, len(variant_field(result, Checked::Tape, tape)) / 6)
+  ensures is_variant(result, Checked::Tape) ==> ordered(variant_field(result, Checked::Tape, tape), 0, len(variant_field(result, Checked::Tape, tape)) / 6)
   ensures (len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_variant(result, Checked::Tape)
 {
   let mut tape: [i64] = alloc(0, 0);
