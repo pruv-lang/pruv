@@ -97,29 +97,67 @@ fn put(inout text: [u8], value: [u8]) -> [i64; 2] ! alloc
   return [start, len(value)];
 }
 
-// Head record: text is title, cwd, entrypoint (absent values are empty and take no space).
-fn head_result(title: str, has_title: bool, cwd: str, has_cwd: bool, ep: str, has_ep: bool) -> [i64] ! alloc
+// hand `s.is_none()` on an `Option<String>` (row 521; is_some is contract-only, so a read match).
+fn missing(s: Option<String>) -> bool
+  ensures result == !is_some(s)
 {
-  let tl: i64 = len(title);
-  let cl: i64 = len(cwd);
-  let el: i64 = len(ep);
+  match s {
+    Some(a) => { return false; }
+    None => { return true; }
+  }
+}
+
+// hand `s.as_deref().map_or(0, str::len)`: the byte length of a present text, 0 when absent.
+fn opt_len(s: Option<String>) -> i64
+  ensures result >= 0
+  ensures is_some(s) ==> result == len(some_val(s))
+  ensures !is_some(s) ==> result == 0
+{
+  match s {
+    Some(a) => { return len(a); }
+    None => { return 0; }
+  }
+}
+
+// `put` for an `Option<String>` field (hand `edge_packet` on `s.as_deref().map(str::as_bytes)`): a present text
+// (also an empty one) takes [cursor, len]; an absent one appends nothing and takes [-1, 0].
+fn put_opt(inout text: [u8], s: Option<String>) -> [i64; 2] ! alloc
+  requires len(text) <= 10000000
+  requires is_some(s) ==> len(some_val(s)) <= 10000000
+  ensures is_some(s) ==> (len(text) == len(old(text)) + len(some_val(s)) && result[0] == len(old(text)) && result[1] == len(some_val(s)))
+  ensures !is_some(s) ==> (len(text) == len(old(text)) && result[0] == -1 && result[1] == 0)
+{
+  match s {
+    Some(a) => {
+      let start: i64 = len(text);
+      if len(a) > 0 { arr_append(inout text, a, 0, len(a)); }
+      return [start, len(a)];
+    }
+    None => { return [-1, 0]; }
+  }
+}
+
+// Head record: text is title, cwd, entrypoint (absent values take no space).
+// hand: `[title, cwd, entrypoint, None]` as `Option<String>` (row 521).
+fn head_result(title: Option<String>, cwd: Option<String>, ep: Option<String>) -> [i64] ! alloc
+{
+  let tl: i64 = opt_len(title);
+  let cl: i64 = opt_len(cwd);
+  let el: i64 = opt_len(ep);
   if tl > 5646080 || cl > 5646080 || el > 5646080 { return fail_zero(); }
   let mut text: [u8] = alloc(0, 0);
-  let mut tr: [i64; 2] = [-1, 0];
-  let mut cr: [i64; 2] = [-1, 0];
-  let mut er: [i64; 2] = [-1, 0];
   if tl + cl + el > 5646080 { return fail_zero(); }
-  if has_title { tr = put(inout text, str_bytes(title)); }
-  if has_cwd { cr = put(inout text, str_bytes(cwd)); }
-  if has_ep { er = put(inout text, str_bytes(ep)); }
+  let tr: [i64; 2] = put_opt(inout text, title);
+  let cr: [i64; 2] = put_opt(inout text, cwd);
+  let er: [i64; 2] = put_opt(inout text, ep);
   let total: i64 = len(text);
   let mut out: [i64] = crate::boundary::new_packet(0, total);
   arr_push(inout out, 1, 0, 0, 0, tr[0], tr[1], cr[0], cr[1], er[0], er[1], -1, 0, -1, 0);
   arr_append(inout out, text, 0, total);
   assert len(out) == 18 + total && out[3] == total && out[4] == 1 && out[5] == 0 && out[6] == 0 && out[7] == 0;
-  assert (has_title ==> (out[8] == 0 && out[9] == tl)) && (!(has_title) ==> (out[8] == -1 && out[9] == 0));
-  assert (has_cwd ==> (out[10] == out[9] && out[11] == cl)) && (!(has_cwd) ==> (out[10] == -1 && out[11] == 0));
-  assert (has_ep ==> (out[12] == out[9] + out[11] && out[13] == el)) && (!(has_ep) ==> (out[12] == -1 && out[13] == 0));
+  assert (is_some(title) ==> (out[8] == 0 && out[9] == tl)) && (!(is_some(title)) ==> (out[8] == -1 && out[9] == 0));
+  assert (is_some(cwd) ==> (out[10] == out[9] && out[11] == cl)) && (!(is_some(cwd)) ==> (out[10] == -1 && out[11] == 0));
+  assert (is_some(ep) ==> (out[12] == out[9] + out[11] && out[13] == el)) && (!(is_some(ep)) ==> (out[12] == -1 && out[13] == 0));
   assert out[9] + out[11] + out[13] == total && out[14] == -1 && out[15] == 0 && out[16] == -1 && out[17] == 0;
   return out;
 }
@@ -157,12 +195,10 @@ pub fn head_packet(data: [u8], cut_after: i64) -> [i64] ! alloc
   if len(data) > crate::boundary::limit_edge_bytes() {
     return crate::boundary::pair(crate::boundary::code_input_too_large(), 0);
   }
-  let mut cwd: str = "";
-  let mut ep: str = "";
-  let mut title: str = "";
-  let mut has_cwd: bool = false;
-  let mut has_ep: bool = false;
-  let mut has_title: bool = false;
+  // hand: `let (mut title, mut cwd, mut entrypoint) = (None, None, None)` as `Option<String>` (row 521)
+  let mut cwd: Option<String> = None::<String>;
+  let mut ep: Option<String> = None::<String>;
+  let mut title: Option<String> = None::<String>;
   let mut offset: i64 = 0;
   while offset < len(data)
     invariant 0 <= offset && offset <= len(data)
@@ -174,29 +210,31 @@ pub fn head_packet(data: [u8], cut_after: i64) -> [i64] ! alloc
         let line: crate::entry::Line = crate::entry::parse_line(data, start, end);
         match line {
           crate::entry::Line::Object(d) => {
-            if !has_cwd {
+            // hand: `if cwd.is_none() { cwd = get_str(&e, "cwd").map(str::to_owned); }` (the decoded buffer is handed over)
+            if missing(cwd) {
               let f: crate::entry::Field = crate::entry::string_field(d, 0, "cwd");
               match f {
-                crate::entry::Field::Value(v) => { cwd = move v; has_cwd = true; }
+                crate::entry::Field::Value(v) => { cwd = Some::<String>(str_into_string(move v)); }
                 crate::entry::Field::Missing => {}
                 crate::entry::Field::Defect(e) => { return fail_at(start, end, 0); }
               }
             }
-            if !has_ep {
+            // hand: `if entrypoint.is_none() { entrypoint = get_str(&e, "entrypoint").map(str::to_owned); }`
+            if missing(ep) {
               let g: crate::entry::Field = crate::entry::string_field(d, 0, "entrypoint");
               match g {
-                crate::entry::Field::Value(v) => { ep = move v; has_ep = true; }
+                crate::entry::Field::Value(v) => { ep = Some::<String>(str_into_string(move v)); }
                 crate::entry::Field::Missing => {}
                 crate::entry::Field::Defect(e) => { return fail_at(start, end, 0); }
               }
             }
-            if !has_title {
+            // hand: `if title.is_none() { title = human_text(&e).map(|t| one_line(&t, 120)); }`
+            if missing(title) {
               let h: crate::entry::Field = crate::entry::human_field(d);
               match h {
                 crate::entry::Field::Value(t) => {
                   if len(t) > 50331648 { return fail_at(start, end, 0); }
-                  title = crate::text::one_line(t, 120);
-                  has_title = true;
+                  title = Some::<String>(str_into_string(crate::text::one_line(t, 120)));
                 }
                 crate::entry::Field::Missing => {}
                 crate::entry::Field::Defect(e) => { return fail_at(start, end, 0); }
@@ -206,14 +244,15 @@ pub fn head_packet(data: [u8], cut_after: i64) -> [i64] ! alloc
           crate::entry::Line::Skip => {}
           crate::entry::Line::Defect(p) => { return fail_at(start, end, p); }
         }
-        if has_cwd && has_ep && has_title { break; }
+        // hand: `if title.is_some() && cwd.is_some() && entrypoint.is_some() { break; }`
+        if !missing(cwd) && !missing(ep) && !missing(title) { break; }
         offset = next;
       }
       crate::lines::JsonlStep::NeedMore => { break; }
       crate::lines::JsonlStep::Done => { break; }
     }
   }
-  return head_result(title, has_title, cwd, has_cwd, ep, has_ep);
+  return head_result(title, cwd, ep);
 }
 
 // ---- tail ----

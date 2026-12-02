@@ -542,7 +542,11 @@ Original SHAPE-DIFF-2 counts: 49 rows; `=` 1, `E` 4, `FIX` 36, `GAP` 6, `NEW-GAP
 - CLOSED 505 `text::one_line`: `for c in s.chars()` with `is_es_ws(c)` (hand `is_es_ws`) and `string_push_char`
   for the separator and the scalar (R-6q-6, R-6q-6b); `char_step`, `Char` and the byte walk are gone. Rust and LLVM
   verify.
-- OPEN 521 (gap, SHAPE-DIFF-24): `head_packet` with `Option<String>` title/cwd/entrypoint built by
+- CLOSED 521 (SHAPE-DIFF-26, SD24-G1 closed by SD-LANG-19: LLVM lowers trusted `str_into_string`): `head_packet` builds
+  `Option<String>` title/cwd/entrypoint (`Some::<String>(str_into_string(move v))`, hand `.map(str::to_owned)`);
+  `head_result` takes the three options (`opt_len`, `put_opt`; hand `as_deref()`), the `has_*` flag pairs are gone.
+  The SHAPE-DIFF-24 trial (work/shapediff24/probes/import521.pruv) is now import.pruv. test_a2 2443/2443 rs/rust and
+  rs/llvm. Was: OPEN 521 (gap, SHAPE-DIFF-24): `head_packet` with `Option<String>` title/cwd/entrypoint built by
   `Some::<String>(str_into_string(move v))` verifies on the Rust backend but the LLVM backend stops with
   `internal/internal_error` "foreign_shim: unsupported catalog operation str_into_string" (trial kept outside the
   tree, work/shapediff24/probes/import521.pruv). The `has_*` flag pairs stay until LLVM lowers `str_into_string`.
