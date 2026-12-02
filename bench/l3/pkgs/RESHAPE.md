@@ -1900,3 +1900,33 @@ W4 tests on its copy (rs/rust and rs/llvm): Qwen 27/27, OpenCode 199/199, Grok 2
   call `blob_ok` instead of `arg_spans`. SD22-U8b was not a language gap (work/shapediff24/gaps_new.md); the
   `args` U8 row (step 2.8) is closed. `arg_spans` stays for the supervisor A0 span wrapper only. Consumers: codex,
   mcp, supervisor (grok, qwen, opencode, claude do not call `args`).
+
+## SHAPE-DIFF-29
+
+- J1 / A3 closed (740b25cd): `jstr` borrows `Units` (`text_equal`, `find_text`), `access::key_equal` compares a
+  non-ASCII key while it streams, `access::field` allocates nothing. Consumers json, codex, mcp, grok, qwen, opencode,
+  claude pass on rs/rust and rs/llvm.
+- json review (Codex, a2/a4 roots + `json/hand`), rows for SHAPE-DIFF-30. All are in the harness roots
+  `json/a2_root.pruv` / `json/a4_root.pruv` or the pkgs they call; results equal (q 20213 cases, 0 mismatches):
+
+| Row | Pruv | Hand | Difference |
+| --- | --- | --- | --- |
+| SD29-P1 | `parse_tape` failure path | `parse` | allocates the tape before a failure the hand reports first |
+| SD29-P2 | full UTF-8 check before reserve | reserve then scan | order of the check and the reserve |
+| SD29-P3 | i64 tape slots | narrower hand types | types |
+| SD29-P4 | string loop | hand string loop | loop shape (per-byte vs chunk) |
+| SD29-P5 | capacity counting | hand capacity | counted separately |
+| SD29-Q1 | `one()` allocates then sets | `push` | alloc-then-set; op pairs as four `if`s |
+| SD29-Q2 | `raw_span` by value | by reference | copy |
+| SD29-Q3 | `array_at` | `array_at` | extra `-4` checks |
+| SD29-Q4 | op 2 builds `Vec<u16>` of key length before the id check | id check first | alloc order |
+| SD29-Q5 | `is_ascii` computed before the id check | after | order |
+| SD29-Q6 | key kind/parent checks before compare | compare only | extra checks |
+| SD29-Q7 | `may_match` prefilter | none | extra pass |
+| SD29-Q8 | `Units` on the text side only | both sides | shape |
+| SD29-Q9 | lone surrogate ordering | hand ordering | same result, different order of compare |
+| SD29-Q10 | mode 5: `Vec<u16>` then a third loop into `Vec<i64>` | one buffer | 2 buffers vs 1 |
+| SD29-Q11 | mode 6 pass counts | hand pass counts | pass count (mode 6 is gap P13-2) |
+| SD29-Q12 | mode 4 allocates source length + 4 before the kind check | kind check first | fixed in SHAPE-DIFF-29: `a4_root` checks `access::number` first, then `raw_out` (hand `raw_output`) allocates; run_a4 6372/6372 x2, run_r03_equal 0 mismatches |
+| SD29-T1 | missing test | - | fixed: `run_a4.py` adds a doc with `"😀"`, `"😀"`, `"a"`, `"a"` keys, ops 2/3 in modes 0-6 (6372/6372 x2) |
+| SD29-B1 | 2^40 entry check | - | compiler representation check panic (like SD28-R5), gap row |
