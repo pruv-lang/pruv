@@ -610,3 +610,10 @@ consumers' tests). `fixtures/pending_sd28.json` keeps the case.
 - read cells CPU: `output::put` classifies each byte with one load from a constant `[u8; 256]` escape table (0 copy,
   117 `\u00xx`, else the second byte of the short escape), as serde_json's `ESCAPE` table; the if-chain is gone.
   pkgs/jstr `decode_append` scanned-mode run loop tests only `!= 92`. Same output; test_impl 160/160 x4.
+- perf (measure_r09 --rounds 7, load1 about 3, /tmp/pruv-perf.lock; main checkout work/shapediff34/perf_cells.json):
+  perf_gate FAIL 6/8. rs/rust M time 1.058x, M rss 1.005x, L time 1.147x, L rss 1.017x; rs/llvm M time 1.051x,
+  L time 1.064x (M rss 0.990x, L rss 0.825x pass). Down from 1.79x / 1.45x M / L time at SHAPE-DIFF-28. No new
+  sample was taken; per cell the cause is the one sampled at SHAPE-DIFF-27/28: M/L time = R33 writer-join poll
+  (`pruv_ev_end` `sleep(1 ms)` in the generated runtime) + R28-R31 (per-process reader/writer threads, queue copies,
+  4 KiB send pieces); rss = R28 receive queue beside the 64 KiB bench buffer. pruvc-rs runtime rows, not bench rows.
+  codex is not at 0 differences (R6 (c), R27-4 (b) open), so no Codex review was run.
