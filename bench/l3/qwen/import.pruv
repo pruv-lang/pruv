@@ -153,6 +153,7 @@ pub fn read_head(data: [u8], cut_after: bool) -> crate::boundary::ImportResult !
 // hand tail_import's loop body for one parsed object, in hand order: the timestamp, then the custom title (split
 // out of tail_info's loop so doc_strings(d) is proved in a small context). Defect when the line fails.
 fn tail_object(d: crate::json::JsonDocument, inout last: [u8], inout has_at: bool) -> crate::entry::Title ! alloc
+  requires crate::json::doc_members(d)
   requires crate::json::doc_strings(d)
   ensures is_variant(result, crate::entry::Title::Found) ==> len(variant_field(result, crate::entry::Title::Found, text)) <= 50331648
 {
@@ -225,6 +226,7 @@ struct Event { kind: i64, a: i64, b: i64, c: i64, timestamp: i64 }
 
 // hand take_parts: message.parts when it is an array. -1 when there are none, -2 for a defect.
 fn parts_of(doc: crate::json::JsonDocument) -> i64 ! alloc
+  requires crate::json::doc_members(doc)
   ensures result == -1 || result == -2 || (0 <= result && result < len(doc.tape) / 6)
 {
   let root: i64 = crate::access::root(doc);
@@ -242,6 +244,7 @@ fn parts_of(doc: crate::json::JsonDocument) -> i64 ! alloc
 
 // hand visible_parts' filter: an object part that is not a thought (1); 0 when filtered out, -1 for a defect.
 fn visible(doc: crate::json::JsonDocument, j: i64) -> i64 ! alloc
+  requires crate::json::doc_members(doc)
   ensures result == -1 || result == 0 || result == 1
 {
   let k: i64 = crate::access::kind(doc, j);
@@ -276,6 +279,7 @@ fn stamp_text(at: Option<String>) -> Option<String> ! alloc
 
 // hand Action::User: the joined prompt starts a turn when it is not blank, with iso(timestamp).
 fn user_entry(doc: crate::json::JsonDocument, tf: i64, inout collector: crate::turns::Collector) -> bool ! alloc
+  requires crate::json::doc_members(doc)
   requires crate::json::doc_strings(doc)
   requires crate::turns::ok(collector) && collector.begun <= 4294967295
   ensures crate::turns::ok(collector) && old(collector).begun <= collector.begun && collector.begun <= old(collector).begun + 1
@@ -298,6 +302,7 @@ fn user_entry(doc: crate::json::JsonDocument, tf: i64, inout collector: crate::t
 
 // hand Action::Assistant, attached turn: for each visible part, answer(text, at) or a functionCall tool.
 fn answer_parts(doc: crate::json::JsonDocument, c: i64, at: Option<String>, inout collector: crate::turns::Collector) -> bool ! alloc
+  requires crate::json::doc_members(doc)
   requires crate::json::doc_strings(doc)
   requires 0 <= c && c < len(doc.tape) / 6
   requires is_some(at) ==> len(some_val(at)) == 24
@@ -360,6 +365,7 @@ struct Replay { model: str, defect: i64 }
 // hand: the replay loop over the slots, with the selected entries' actions matched on the kept documents.
 fn replay(events: Vec<Event>, docs: Vec<crate::json::JsonDocument>, chain: crate::chain::Chain, selected: [u8], inout collector: crate::turns::Collector) -> Replay ! alloc
   requires forall i in 0..len(docs): crate::json::doc_strings(docs[i])
+  requires forall i in 0..len(docs) trigger docs[i]: crate::json::doc_members(docs[i])
   requires len(events) <= 8388608
   requires crate::turns::ok(collector) && collector.begun == 0
   ensures crate::turns::ok(collector)
@@ -373,6 +379,7 @@ fn replay(events: Vec<Event>, docs: Vec<crate::json::JsonDocument>, chain: crate
   for event in events.iter()
     invariant 0 <= start
     invariant forall i in 0..len(docs): crate::json::doc_strings(docs[i])
+    invariant forall i in 0..len(docs) trigger docs[i]: crate::json::doc_members(docs[i])
     invariant crate::turns::ok(collector) && collector.begun <= index(event)
     invariant crate::turns::tools_within(collector, index(event) * 1048576)
   {
@@ -393,6 +400,9 @@ fn replay(events: Vec<Event>, docs: Vec<crate::json::JsonDocument>, chain: crate
           started = true;
           if event.kind == 2 || event.kind == 3 {
             if event.c < 0 || event.c >= len(docs) { return Replay { model: move model, defect: 0 }; }
+            reveal crate::json::doc_members in {
+              assert crate::json::doc_members(docs[event.c]);
+            }
           }
           match event.kind {
             2 => {
@@ -439,6 +449,7 @@ fn wfail_zero() -> [u8] ! alloc
 // hand Entry::new's title of one parsed object (split out of window_wire's loop so doc_strings(d) is proved in a
 // small context). Found or NoTitle; Defect when the title fails.
 fn window_title(d: crate::json::JsonDocument, role: i64) -> crate::entry::Title ! alloc
+  requires crate::json::doc_members(d)
   requires crate::json::doc_strings(d)
   ensures is_variant(result, crate::entry::Title::Found) ==> len(variant_field(result, crate::entry::Title::Found, text)) <= 50331648
 {
@@ -460,7 +471,9 @@ pub fn window_wire(data: [u8], cut_before: bool) -> [u8] ! alloc
   let skipped: i64 = len(data) - len(rest);
   let mut offset: i64 = 0;
   while offset < len(rest)
+    invariant forall i in 0..len(docs): crate::json::doc_local(docs[i])
     invariant forall i in 0..len(docs): crate::json::doc_strings(docs[i])
+    invariant forall i in 0..len(docs) trigger docs[i]: crate::json::doc_members(docs[i])
     invariant 0 <= ordinal && ordinal <= offset && len(docs) <= ordinal && len(events) <= offset
     invariant 0 <= offset && offset <= len(rest) && len(rest) <= 8388608
     invariant len(index.arena) <= 8388608 && len(index.slots) <= 50331655
@@ -502,7 +515,14 @@ pub fn window_wire(data: [u8], cut_before: bool) -> [u8] ! alloc
           if role < 0 {
             events = vec_push::<Event>(move events, Event { kind: 9, a: 0, b: 0, c: -1, timestamp: -1 });
           }
-          if role == 1 || role == 2 { docs = vec_push::<crate::json::JsonDocument>(move docs, move d); }
+          if role == 1 || role == 2 {
+            docs = vec_push::<crate::json::JsonDocument>(move docs, move d);
+            assert forall i in 0..di trigger docs[i]: crate::json::doc_members(docs[i]);
+            reveal crate::json::doc_members in {
+              assert crate::json::doc_members(docs[di]);
+              assert forall i in di..len(docs) trigger docs[i]: crate::json::doc_members(docs[i]);
+            }
+          }
           // hand: only parsed objects become entries
           ordinal = ordinal + 1;
         }

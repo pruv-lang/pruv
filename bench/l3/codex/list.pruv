@@ -3,6 +3,7 @@
 struct ListFields { data: i64, threads: i64 }
 
 fn list_fields(d: crate::json::JsonDocument, obj: i64) -> ListFields
+  requires crate::json::doc_members(d)
 {
   let mut fields: ListFields = ListFields { data: -1, threads: -1 };
   let end: i64 = crate::access::members_end(d, obj);
@@ -10,10 +11,11 @@ fn list_fields(d: crate::json::JsonDocument, obj: i64) -> ListFields
   let mut key: i64 = obj + 1;
   while key < end
     invariant 0 <= obj && obj < key && key <= end && end <= len(d.tape) / 6
+    invariant end == d.tape[6 * obj + 3] && d.tape[6 * obj] == 6
+    invariant crate::access::member_at(d, obj, key, end)
     decreases end - key
   {
     let next: i64 = crate::access::member_next(d, obj, key, end);
-    if next < 0 { return ListFields { data: -1, threads: -1 }; }
     if crate::access::key_is(d, key, "data") { fields.data = key + 1; }
     else if crate::access::key_is(d, key, "threads") { fields.threads = key + 1; }
     key = next;
@@ -24,6 +26,7 @@ fn list_fields(d: crate::json::JsonDocument, obj: i64) -> ListFields
 struct RowFields { id: i64, name: i64, preview: i64, updated: i64, path: i64, origin: i64 }
 
 fn row_fields(d: crate::json::JsonDocument, obj: i64) -> RowFields
+  requires crate::json::doc_members(d)
 {
   let mut fields: RowFields = RowFields { id: -1, name: -1, preview: -1, updated: -1, path: -1, origin: -1 };
   let end: i64 = crate::access::members_end(d, obj);
@@ -31,10 +34,11 @@ fn row_fields(d: crate::json::JsonDocument, obj: i64) -> RowFields
   let mut key: i64 = obj + 1;
   while key < end
     invariant 0 <= obj && obj < key && key <= end && end <= len(d.tape) / 6
+    invariant end == d.tape[6 * obj + 3] && d.tape[6 * obj] == 6
+    invariant crate::access::member_at(d, obj, key, end)
     decreases end - key
   {
     let next: i64 = crate::access::member_next(d, obj, key, end);
-    if next < 0 { return RowFields { id: -1, name: -1, preview: -1, updated: -1, path: -1, origin: -1 }; }
     if crate::access::key_is(d, key, "id") { fields.id = key + 1; }
     else if crate::access::key_is(d, key, "name") { fields.name = key + 1; }
     else if crate::access::key_is(d, key, "preview") { fields.preview = key + 1; }
@@ -122,6 +126,7 @@ fn origin(d: crate::json::JsonDocument, id: i64) -> i64 ! alloc
 }
 
 pub fn build(d: crate::json::JsonDocument, rid: i64) -> [u8] ! alloc
+  requires crate::json::doc_members(d)
   requires crate::json::doc_strings(d)
   ensures len(result) >= 2
 {

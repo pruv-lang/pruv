@@ -25,6 +25,7 @@ mod packet;
 struct ThreadFields { cwd: i64, name: i64, model: i64 }
 
 fn thread_fields(d: crate::json::JsonDocument, obj: i64) -> ThreadFields
+  requires crate::json::doc_members(d)
 {
   let mut fields: ThreadFields = ThreadFields { cwd: -1, name: -1, model: -1 };
   let end: i64 = crate::access::members_end(d, obj);
@@ -32,10 +33,11 @@ fn thread_fields(d: crate::json::JsonDocument, obj: i64) -> ThreadFields
   let mut key: i64 = obj + 1;
   while key < end
     invariant 0 <= obj && obj < key && key <= end && end <= len(d.tape) / 6
+    invariant end == d.tape[6 * obj + 3] && d.tape[6 * obj] == 6
+    invariant crate::access::member_at(d, obj, key, end)
     decreases end - key
   {
     let next: i64 = crate::access::member_next(d, obj, key, end);
-    if next < 0 { return ThreadFields { cwd: -1, name: -1, model: -1 }; }
     if crate::access::key_is(d, key, "cwd") { fields.cwd = key + 1; }
     else if crate::access::key_is(d, key, "name") { fields.name = key + 1; }
     else if crate::access::key_is(d, key, "model") { fields.model = key + 1; }
@@ -47,6 +49,7 @@ fn thread_fields(d: crate::json::JsonDocument, obj: i64) -> ThreadFields
 struct PageFields { data: i64, cursor: i64 }
 
 fn page_fields(d: crate::json::JsonDocument, obj: i64) -> PageFields
+  requires crate::json::doc_members(d)
 {
   let mut fields: PageFields = PageFields { data: -1, cursor: -1 };
   let end: i64 = crate::access::members_end(d, obj);
@@ -54,10 +57,11 @@ fn page_fields(d: crate::json::JsonDocument, obj: i64) -> PageFields
   let mut key: i64 = obj + 1;
   while key < end
     invariant 0 <= obj && obj < key && key <= end && end <= len(d.tape) / 6
+    invariant end == d.tape[6 * obj + 3] && d.tape[6 * obj] == 6
+    invariant crate::access::member_at(d, obj, key, end)
     decreases end - key
   {
     let next: i64 = crate::access::member_next(d, obj, key, end);
-    if next < 0 { return PageFields { data: -1, cursor: -1 }; }
     if crate::access::key_is(d, key, "data") { fields.data = key + 1; }
     else if crate::access::key_is(d, key, "nextCursor") { fields.cursor = key + 1; }
     key = next;

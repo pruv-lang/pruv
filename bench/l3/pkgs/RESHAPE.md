@@ -1971,3 +1971,21 @@ took one RSS run per lane; `json/run_r03_measure.py` now takes 31 interleaved ru
   `member_next` and carried through about 90 call sites in claude, codex, grok, json, mcp, opencode, qwen, plus
   `lines::parse_range` ensuring it (SHAPE-DIFF-32). `array_at` (Q3) also needs F4.
 - SD29-P1, P2, P4, P5: stay (per-caller parse entry with the UTF-8 check inside the string loop, SHAPE-DIFF-32).
+
+## SHAPE-DIFF-32
+
+- SD29-Q6 access half fixed. `json::doc_members(d)` (pub opaque) states the scanner tape facts over a document:
+  parent before child and skip within the parent's skip, a skip link inside the parent lands on a sibling (F1), a
+  non-empty container's next record is its child (F2), key parity (F3: an object's first child is a key, a key is
+  followed by a non-key value of the same parent, a value's next sibling inside an object is a key).
+  `lines::parse_range`, `parse::parse`, `parse_object_line`, `parse_counted` (and `scan_document`) ensure it;
+  `access::field`, `field_units`, `fields`, `find`, `find_text`, `members_end`, `member_next` require it.
+- `access::find` / `find_text` are the hand field loop (`v = j + 1; compare key j; found = v; j = skip(v)`, invariant
+  `access::member_at(doc, id, j, stop)`); `member_next` is `return skip(j + 1)` with `stop == skip(id)`, object id
+  and `member_at` required and `member_at(result)` ensured; `fields` lost `if n < 0 { return [-4; 13]; }`. No `-4`
+  corrupt-tape result is left in find / find_text / member_next / fields / field.
+- Threaded through the consumers (proof only, plus the now-dead negative branches): claude 21 functions
+  (`string_of` drops its `-4` path), codex 13 (8 member walks lose `if next < 0 { return ... }`), grok 4, mcp 3,
+  opencode 16, qwen 25 (`string_id` drops its `-4` path; the kept documents in `Vec<JsonDocument>` carry
+  `forall i: doc_members(docs[i])` in `window_wire` / `replay`), json roots.
+- SD29-Q3 (`array_at` count check) stays: F4 (array child count) does not prove in `@parse::container`.
