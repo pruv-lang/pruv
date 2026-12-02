@@ -1688,12 +1688,13 @@ fn tree_count(t: Tree) -> i64
   later use of `q` or of the local is `type/foreign_move` "use after move", and on a read parameter or a borrowed value
   it stays `type/foreign_move` "moving a borrowed parameter". LLVM frees an `Option<P>` local at scope end and the old
   payload on reassignment (a moved-out local is zero, so nothing is freed twice). A plain name of the local in an
-  owning position (`let c = o`, `return o`, a take argument, a struct field) moves it like `move o` when no later
-  statement names it and clones it otherwise (as the Rust backend does), and a match arm that reassigns its
+  owning position (`let c = o`, `c = o`, `return o`, a struct field; a take argument needs `move o`) moves it like
+  `move o` when it is the whole value of `let`, `=` or `return` and no later statement names it, and clones it
+  otherwise (as the Rust backend does), and a match arm that reassigns its
   `Option<P>` scrutinee first moves the payload into the binder, which its arm then drops (the arm cannot read the
   local before that: `type/foreign_move`) (SD-LANG-17 end audit). `Some(call())` keeps the payload
   facts of the call. Tests: [runtime](tests/runtime/sdl17_some_binder_bare.pruv), [drop, runtime](tests/runtime/sdl17_opt_drop.pruv),
-  [name move, runtime](tests/runtime/sdl17_opt_name_copy.pruv), [arm reassign, runtime](tests/runtime/sdl17_opt_arm_reassign.pruv), [arm read, rejected](tests/must_reject/sdl17_opt_arm_read.pruv),
+  [name move, runtime](tests/runtime/sdl17_opt_name_copy.pruv), [same-statement read, runtime](tests/runtime/sdl17_opt_name_stmt.pruv), [arm reassign, runtime](tests/runtime/sdl17_opt_arm_reassign.pruv), [arm read, rejected](tests/must_reject/sdl17_opt_arm_read.pruv),
   [payload bytes](tests/spec/r6e_31k_some_call_bytes.pruv), rejected: [wrong byte](tests/spec/r6e_31k_some_call_bytes_wrong.pruv),
   [binder used after](tests/must_reject/sdl17_some_binder_used.pruv), [local used after](tests/must_reject/sdl17_some_binder_scrut_live.pruv),
   [read parameter](tests/must_reject/sdl17_some_binder_borrowed.pruv).

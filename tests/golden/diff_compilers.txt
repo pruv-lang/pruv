@@ -3796,6 +3796,8 @@ runtime|runtime/sdl17_opt_arm_reassign [default]	2 cases: exit 2	llvm=285bb012a9
 runtime|runtime/sdl17_opt_drop	2 cases: exit 2	llvm=05d4f174869a	rust=23449885b84f
 runtime|runtime/sdl17_opt_name_copy [--no-verify]	2 cases: exit 2	llvm=ef9f9cc10ade	rust=3e6e5f41d5ef
 runtime|runtime/sdl17_opt_name_copy [default]	2 cases: exit 2	llvm=680c58eb808b	rust=33078335f0fa
+runtime|runtime/sdl17_opt_name_stmt [--no-verify]	2 cases: exit 2	llvm=561d92b79e31	rust=2e83c0ba0ddb
+runtime|runtime/sdl17_opt_name_stmt [default]	2 cases: exit 2	llvm=a9a64790ab55	rust=52838cb418b5
 runtime|runtime/sdl17_ref_local_buf [--no-verify]	2 cases: exit 2	llvm=e03921bc00c7	rust=b8450b8a74de
 runtime|runtime/sdl17_ref_local_buf [default]	2 cases: exit 2	llvm=560820fc3d3e	rust=d53270d05327
 runtime|runtime/sdl17_some_binder_bare	2 cases: exit 2	llvm=103d19d5b865	rust=d9086597c8a0

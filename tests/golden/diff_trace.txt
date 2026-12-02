@@ -2776,6 +2776,7 @@ runtime|tests/runtime/sdl17_drain_ring.pruv	1 case: obl=52 1	default=1a04006699b
 runtime|tests/runtime/sdl17_opt_arm_reassign.pruv	1 case: obl=4 1	default=e1f8c92c8bd1
 runtime|tests/runtime/sdl17_opt_drop.pruv	1 case: obl=8 1	default=6f0f3a35f510
 runtime|tests/runtime/sdl17_opt_name_copy.pruv	1 case: obl=8 1	default=6130d18679e7
+runtime|tests/runtime/sdl17_opt_name_stmt.pruv	1 case: obl=7 1	default=b9e8a440e67e
 runtime|tests/runtime/sdl17_ref_local_buf.pruv	1 case: obl=9 1	default=cbbdd616f76e
 runtime|tests/runtime/sdl17_some_binder_bare.pruv	1 case: obl=9 1	default=b3bb20fe9e75
 runtime|tests/runtime/sdl17_str_into_string_nv.pruv	1 case: obl=9 1	default=10c3f0b9fd7c

@@ -1672,6 +1672,7 @@ Item 2 status: closing grok row 20 needs byte forms of `text::trim_span`, `turns
 | R-6e-31h direct tests | `while let Some(p) = t.plan.as_deref()`, a map view field read | moving out of the view (`type/type_mismatch`), a nested Vec of records (`type/foreign_owned_type`) | n/a | Rust (no LLVM HashMap) |
 | end audit bug 1 (A and B) | R-6e-31k: a plain name of an `Option<P>` local in an owning position moves when no later statement names it, clones otherwise; LLVM shared the buffer (double free) | n/a | n/a | fixed (runtime `sdl17_opt_name_copy`) |
 | end audit bug 2 (B) | R-6e-31k: an arm that reassigns its scrutinee moves the payload into the binder, dropped by the arm; LLVM freed the binder's buffer on the reassign | an arm read of the scrutinee before it (`type/foreign_move`, `sdl17_opt_arm_read`) | n/a | fixed (runtime `sdl17_opt_arm_reassign`) |
+| confirm audit (bug 1 follow-up) | R-6e-31k: the move happens only when the name is the whole value of `let`, `=` or `return`; a struct literal `W { a: o, k: plen(o) }` read `o` after moving it (LLVM 40, not 44) | a take argument of a bare name stays `type/foreign_move` | n/a | fixed (runtime `sdl17_opt_name_stmt`, no alloc balance: the `Option<P>` field leak is 19.35) |
 | end audit SPEC wording | R-6-2a: unguarded `some_val` is rejected only when the guard is not proved where the pred is expanded; R-6g9-21: LLVM copies the `ref S` record shallowly | n/a | n/a | n/a |
 
 ### 19.35 SD-LANG-18 (open, from SD-LANG-17)

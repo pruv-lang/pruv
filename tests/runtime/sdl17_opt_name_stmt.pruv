@@ -1,0 +1,15 @@
+// SD-LANG-17 confirm audit: a plain name of an Option<P> local in an owning position clones it when the same
+// statement reads the name again (a later field of a struct literal). No alloc balance: the LLVM Option<P> struct
+// field is not dropped yet (SD-LANG-18)
+struct P { s: String, n: i64 }
+struct W { a: Option<P>, k: i64 }
+fn plen(o: Option<P>) -> i64 ensures 0 <= result && result <= 100 {
+  match o { Some(q) => { if len(q.s) > 100 { return 0; } return len(q.s); } None => { return 0; } }
+}
+fn wlen(w: W) -> i64 ensures 0 <= result && result <= 100 { return plen(w.a); }
+pub fn run(n: i64) -> i64 ! alloc {
+  let o: Option<P> = Some::<P>(P { s: string_from("abcd"), n: n });
+  let w: W = W { a: o, k: plen(o) };
+  if w.k > 100 { return 0; }
+  return wlen(w) * 10 + w.k;
+}

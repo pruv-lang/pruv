@@ -2100,6 +2100,8 @@ pub struct FnGen<'a> {
     take_let: HashSet<String>,
     /// P3 M5: the let being lowered binds an unboxed String local (unbox_let)
     unbox_next: bool,
+    /// SD-LANG-17 confirm audit: the statement being lowered is `let x = name`, `x = name` or `return name`
+    whole_var: Option<String>,
     /// P3: the let being lowered is a tail-filled alloc (tail_fill): the address of its alloc call and the bound k
     tail: Option<(usize, Expr)>,
 }
@@ -2154,6 +2156,7 @@ impl<'a> FnGen<'a> {
             ret_take: HashSet::new(),
             take_let: HashSet::new(),
             unbox_next: false,
+            whole_var: None,
             tail: None,
         }
     }
@@ -4269,7 +4272,15 @@ impl<'a> FnGen<'a> {
                 Stmt::Let(l) => self.tail_fill(l, &stmts[i + 1..]),
                 _ => None,
             };
+            self.whole_var = match s {
+                Stmt::Let(l) => Some(&l.value),
+                Stmt::Assign(a) => Some(&a.value),
+                Stmt::Return(r) => r.value.as_ref(),
+                _ => None,
+            }
+            .and_then(|e| if let Expr::Var(x) = e { Some(x.name.clone()) } else { None });
             self.stmt(s)?;
+            self.whole_var = None;
             if let Stmt::Let(l) = s {
                 if let Some(fr) = self.frames.last_mut() {
                     fr.0.insert(l.name.clone());
@@ -6256,10 +6267,14 @@ impl<'a> FnGen<'a> {
                 }
                 // SD-LANG-17 end audit (A, B): a plain name of an `Option<P>` local in an owning position moves it when
                 // no later statement names it (the slot becomes None, its scope drop frees nothing the new owner
-                // holds) and is cloned otherwise, as the Rust backend does
+                // holds) and is cloned otherwise, as the Rust backend does; only a statement whose whole value is the
+                // name moves it (another read in the same statement, e.g. a later struct field, sees the value)
                 if owned && v.k == Kind::Agg && v.ty.as_deref().is_some_and(|t| self.ext_option(t)) {
                     if let Bind::Slot(slot) = &bd {
-                        if self.dead_after(&x.name) && self.owned_slot(slot) {
+                        if self.whole_var.as_deref() == Some(x.name.as_str())
+                            && self.dead_after(&x.name)
+                            && self.owned_slot(slot)
+                        {
                             self.ins(format!("store {} zeroinitializer, ptr {}", lty(need_ty(&v.ty)?), slot.a))?;
                             v.p = None;
                             return Ok(v);
