@@ -350,6 +350,10 @@ struct Entry {
 }
 type Scope = HashMap<String, Entry>;
 
+fn ghost_error(line: i64, col: i64, code: &str, message: impl Into<String>) -> PruvError {
+    PruvError::new("ghost", line, col, code, message, "")
+}
+
 #[derive(Clone)]
 struct FuncInfo {
     src_name: String,
@@ -492,6 +496,7 @@ struct Checker {
     uses_inout: bool,
     /// G5: kind of the expression being checked: requires/ensures/decreases/invariant/assert/code/par
     ckind: &'static str,
+    ghost_init: bool,
     // ---- P06: contract expansion of user functions (check.py x_*) ----
     /// function name -> why a contract cannot expand it, or a raw copy of its body
     x_raw: HashMap<String, Result<Vec<Stmt>, String>>,
@@ -674,12 +679,12 @@ fn lower_arm_pat(tmp: &str, ps: &[TuplePat], g: &GType, line: i64, col: i64, out
                                  and char components", name, tn(&kg)),
                         "bind the whole tuple and destructure it with a let"));
                 }
-                out.push(Stmt::Let(Let { borrowed: false, line: *l, col: *c, name: name.clone(), mutable: *mutable,
+                out.push(Stmt::Let(Let { ghost: false, borrowed: false, line: *l, col: *c, name: name.clone(), mutable: *mutable,
                     ty: k.clone(), value: read(*l, *c), refine: None }));
             }
             TuplePat::Tuple(l, c, inner) => {
                 let t = format!("{}_{}", tmp, i);
-                out.push(Stmt::Let(Let { borrowed: false, line: *l, col: *c, name: t.clone(), mutable: false,
+                out.push(Stmt::Let(Let { ghost: false, borrowed: false, line: *l, col: *c, name: t.clone(), mutable: false,
                     ty: k.clone(), value: read(*l, *c), refine: None }));
                 lower_arm_pat(&t, inner, &kg, *l, *c, out)?;
             }
@@ -1780,6 +1785,7 @@ impl Checker {
             host_entry: Vec::new(),
             uses_inout,
             ckind: "code",
+            ghost_init: false,
             boundary: None,
             cur_params: Vec::new(),
             x_raw: HashMap::new(),
@@ -4317,7 +4323,7 @@ impl Checker {
                 }
             }
             let site = match &stmts[i] {
-                Stmt::Let(s) => Some(&s.value),
+                Stmt::Let(s) if !s.ghost => Some(&s.value),
                 Stmt::Assign(s) if !s.deref && scope.get(&s.name).is_none_or(|entry| entry.kind == "local") =>
                     Some(&s.value),
                 Stmt::ExprStmt(s) => Some(&s.expr),
@@ -4577,7 +4583,7 @@ impl Checker {
                 Expr::Var(Var { line, col, name: name.clone(), ty: None })
             };
             let k = std::mem::replace(rhs, new);
-            lets.push(Stmt::Let(Let { borrowed: false, line, col, name, mutable: false, ty: t.to_key(), value: k, refine: None }));
+            lets.push(Stmt::Let(Let { ghost: false, borrowed: false, line, col, name, mutable: false, ty: t.to_key(), value: k, refine: None }));
         }
         Ok(lets)
     }
@@ -4661,7 +4667,7 @@ impl Checker {
         };
         let init = Expr::BoolLit(BoolLit { line, col, value: b.op != "&&", ty: None });
         Ok(vec![
-            Stmt::Let(Let { borrowed: false, line, col, name: name.clone(), mutable: true, ty: boolt().to_key(), value: init, refine: None }),
+            Stmt::Let(Let { ghost: false, borrowed: false, line, col, name: name.clone(), mutable: true, ty: boolt().to_key(), value: init, refine: None }),
             Stmt::If(If { line, col, cond, then: vec![Stmt::Assign(Assign { line, col, name, value: *b.right, deref: false })],
                 els: Vec::new() }),
         ])
@@ -4858,6 +4864,11 @@ impl Checker {
             return Err(terr(line, col, "recursive_borrow", format!("cannot use {name} inside a mutable collection Some arm"), ""));
         }
         match scope.get(name) {
+            Some(v) if v.kind == "ghost" && (!self.x_busy.is_empty()
+                || !self.ghost_init && !matches!(self.ckind, "assert" | "invariant" | "decreases" | "lemma argument")) =>
+            {
+                Err(ghost_error(line, col, "runtime_use", format!("ghost local {name} is only available in proof expressions")))
+            }
             Some(v) => Ok(v.clone()),
             None => Err(terr(line, col, "unknown_name", format!("unknown variable {}", name), "")),
         }
@@ -5083,9 +5094,20 @@ impl Checker {
     fn stmt(&mut self, st: &mut Stmt, scope: &mut Scope, next: Option<&Stmt>) -> Res<()> {
         self.ckind = "code";
         self.boundary = None; // G5: only the statements below that allow a mutating call set it
+        let target = match &*st {
+            Stmt::Assign(s) => Some(s.name.as_str()),
+            Stmt::IndexAssign(s) => Some(s.name.as_str()),
+            Stmt::FieldAssign(s) => Some(s.name.as_str()),
+            _ => None,
+        };
+        if let Some(name) = target.filter(|n| scope.get(*n).is_some_and(|p| p.kind == "ghost")) {
+            let (line, col) = st.position();
+            return Err(ghost_error(line, col, "mut", format!("cannot assign to ghost local {name}")));
+        }
         let position = Self::check_try_position;
         match &*st {
-            Stmt::Let(s) => position(&s.value, s.line, s.col)?,
+            Stmt::Let(s) if !s.ghost => position(&s.value, s.line, s.col)?,
+            Stmt::Let(_) => {}
             Stmt::Assign(s) => position(&s.value, s.line, s.col)?,
             Stmt::IndexAssign(s) => {
                 position(&s.index, s.line, s.col)?;
@@ -5130,6 +5152,9 @@ impl Checker {
                     ));
                 }
                 let sty = GType::from_key(&s.ty);
+                if s.ghost {
+                    return self.ghost_let(s, sty, scope);
+                }
                 if sty.contains_fixed_str() && (!sty.is_fixed_str() || s.mutable || s.borrowed || s.is_place()) {
                     return Err(fixed_str_position(s.line, s.col));
                 }
@@ -5582,7 +5607,11 @@ impl Checker {
                     Expr::Call(call) => self.field_move_arg(call, scope, next)?, // LG9 (G-LG8-1): `f(move d.a);`
                     _ => None,
                 };
+                if matches!(&s.expr, Expr::Call(c) if self.funcs.get(&c.name).is_some_and(|f| f.lemma)) {
+                    self.ckind = "lemma argument";
+                }
                 let result = self.expr(&mut s.expr, scope, false);
+                self.ckind = "code";
                 self.field_move = None;
                 self.statement_call = None;
                 let t = result?;
@@ -5625,6 +5654,52 @@ impl Checker {
             Stmt::Match(m) => self.match_stmt(m, scope)?,
         }
         Ok(())
+    }
+
+    fn ghost_let(&mut self, s: &mut Let, ty: GType, scope: &mut Scope) -> Res<()> {
+        if s.mutable {
+            return Err(ghost_error(s.line, s.col, "mut", "ghost locals are immutable"));
+        }
+        if ty != boolt() && !ty.int_width().is_some_and(|w| !w.is_char()) {
+            return Err(ghost_error(s.line, s.col, "type", "ghost locals must have an integer or bool type"));
+        }
+        self.ghost_effects(&s.value)?;
+        // Keep ordinary let typing and proof obligations, including call preconditions and index checks.
+        let effects = std::mem::take(&mut self.used_effects);
+        self.ghost_init = true;
+        Self::narrow_elem_read(&mut s.value, &ty, scope);
+        let result = self.expect(&mut s.value, &ty, scope, false, None);
+        self.ghost_init = false;
+        let used = std::mem::replace(&mut self.used_effects, effects);
+        if !used.is_empty() {
+            return Err(ghost_error(s.value.line(), s.value.col(), "effect", "a ghost initializer must be effect free"));
+        }
+        result?;
+        scope.insert(s.name.clone(), Entry { ty, mutable: false, kind: "ghost" });
+        Ok(())
+    }
+
+    fn ghost_effects(&self, e: &Expr) -> Res<()> {
+        let forbidden = match e {
+            Expr::InoutArg(_) | Expr::Move(_) => true,
+            Expr::Unary(u) => u.op == "?",
+            Expr::Call(c) => {
+                if let Some(f) = self.funcs.get(&c.name) {
+                    f.lemma || !f.effects.is_empty() || f.inout.contains(&true)
+                        || self.takes.get(&c.name).is_some_and(|takes| takes.contains(&true))
+                } else {
+                    matches!(c.name.as_str(), "alloc" | "copy" | "resize" | "truncate" | "str_from_utf8" | "substr" | "print")
+                        || catalog_fn(&c.name).is_some_and(|f| !f.effects.is_empty()
+                            || f.params.iter().any(|p| p.inout || p.take))
+                }
+            }
+            _ => false,
+        };
+        if forbidden {
+            return Err(ghost_error(e.line(), e.col(), "effect",
+                "a ghost initializer cannot use effects, inout, take, move, lemma calls or early return"));
+        }
+        crate::refine::kids(e).into_iter().try_for_each(|child| self.ghost_effects(child))
     }
 
     // G7: preserve Python's validation order and source-order alias witnesses.
@@ -6187,7 +6262,7 @@ impl Checker {
             self.pat_tmp += 1;
             let tmp = format!("pruv_pat{}", self.pat_tmp);
             // (the fresh local is spliced before the chain, so a chain that returns on every path still ends the block)
-            let mut out = vec![Stmt::Let(Let { borrowed: false, line: m.line, col: m.col, name: tmp.clone(),
+            let mut out = vec![Stmt::Let(Let { ghost: false, borrowed: false, line: m.line, col: m.col, name: tmp.clone(),
                 mutable: false, ty: t.to_key(), value: m.scrutinee.clone(), refine: None })];
             out.extend(pat_stmts(&node, &pat_var(m.line, m.col, &tmp), &bodies, &tuples, &guards, m.line, m.col)?);
             return Ok(out);
@@ -6197,7 +6272,7 @@ impl Checker {
             if place_root(&m.scrutinee).is_none() {
                 // the scrutinee is still evaluated, as in Rust
                 self.pat_tmp += 1;
-                out.insert(0, Stmt::Let(Let { borrowed: false, line: m.line, col: m.col, name: format!("pruv_pat{}", self.pat_tmp),
+                out.insert(0, Stmt::Let(Let { ghost: false, borrowed: false, line: m.line, col: m.col, name: format!("pruv_pat{}", self.pat_tmp),
                     mutable: false, ty: t.to_key(), value: m.scrutinee.clone(), refine: None }));
             }
             return Ok(vec![Stmt::If(If { line: m.line, col: m.col,
@@ -6229,7 +6304,7 @@ impl Checker {
         let Some(Some(TuplePat::Tuple(l, c, ps))) = a.pats.first() else {
             return Err(terr(a.line, a.col, "match_arms", "a tuple arm is written (a, b) =>", ""));
         };
-        let mut then = vec![Stmt::Let(Let { borrowed: false, line: a.line, col: a.col, name: tmp.clone(), mutable: false,
+        let mut then = vec![Stmt::Let(Let { ghost: false, borrowed: false, line: a.line, col: a.col, name: tmp.clone(), mutable: false,
             ty: t.to_key(), value: m.scrutinee.clone(), refine: None })];
         lower_arm_pat(&tmp, ps, &t, *l, *c, &mut then)?;
         then.extend(a.body.iter().cloned());
@@ -6317,14 +6392,14 @@ impl Checker {
             let mut out = Vec::new();
             for (i, b) in a.binders.iter().enumerate() {
                 if b != "_" {
-                    out.push(Stmt::Let(Let { borrowed: false, line: a.line, col: a.col, name: b.clone(), mutable: false,
+                    out.push(Stmt::Let(Let { ghost: false, borrowed: false, line: a.line, col: a.col, name: b.clone(), mutable: false,
                         ty: elem.to_key(), refine: None,
                         value: Expr::Index(Index { line: a.line, col: a.col, array: Box::new(s.clone()),
                             index: Box::new(int(i)), ty: None }) }));
                 }
             }
             if let Some(Some(r)) = slice_arm_shape(&a.ctor).filter(|r| r.is_some_and(|n| !n.is_empty())) {
-                out.push(Stmt::Let(Let { borrowed: true, line: a.line, col: a.col, name: r.to_string(), mutable: false,
+                out.push(Stmt::Let(Let { ghost: false, borrowed: true, line: a.line, col: a.col, name: r.to_string(), mutable: false,
                     ty: t.to_key(), refine: None, value: call("subview", vec![s.clone(), int(a.binders.len()), len()]) }));
             }
             out.extend(a.body.iter().cloned());
@@ -6376,7 +6451,7 @@ impl Checker {
         for (i, b) in a.binders.iter().enumerate() {
             if b != "_" {
                 let index = Expr::IntLit(IntLit { line, col, value: i.to_string(), ty: None, kind: LitKind::Int });
-                out.push(Stmt::Let(Let { borrowed: false, line: a.line, col: a.col, name: b.clone(), mutable: false,
+                out.push(Stmt::Let(Let { ghost: false, borrowed: false, line: a.line, col: a.col, name: b.clone(), mutable: false,
                     ty: el.to_key(), refine: None,
                     value: Expr::Index(Index { line: a.line, col: a.col, array: Box::new(s.clone()),
                         index: Box::new(index), ty: None }) }));
@@ -9504,7 +9579,7 @@ impl Checker {
     /// The contextual builtin old(a): context first, then arity and operand.
     fn old_call(&mut self, e: &mut Call, scope: &Scope) -> Res<GType> {
         let (line, col) = (e.line, e.col);
-        if !matches!(self.ckind, "ensures" | "invariant" | "assert") {
+        if !self.ghost_init && !matches!(self.ckind, "ensures" | "invariant" | "assert") {
             return Err(terr(
                 line,
                 col,
@@ -9675,6 +9750,13 @@ impl Checker {
                             format!("{} is already defined; shadowing is not allowed", st.name), "use a new name"));
                     }
                     let ty = GType::from_key(&st.ty);
+                    // The expansion describes runtime code. Track the binding for scope
+                    // checks, but never evaluate or substitute its proof-only initializer.
+                    if st.ghost {
+                        scope.insert(st.name.clone(), Entry { ty, mutable: false, kind: "ghost" });
+                        i += 1;
+                        continue;
+                    }
                     self.expect(&mut st.value, &ty, &scope, true, None)?;
                     let v = x_subst(&st.value, &env);
                     x_sized(sl, sc, n, &v)?;
@@ -10661,7 +10743,7 @@ impl Checker {
                     "bind the value with let first; a lemma call is removed from the emitted code"));
             }
         }
-        if cat.is_none() && !c && self.cur_lemma && !f.lemma {
+        if cat.is_none() && !c && !self.ghost_init && self.cur_lemma && !f.lemma {
             return Err(terr(line, col, "lemma_call", format!("lemma {} calls the function {}", self.cur_name, n),
                 "a lemma body calls only lemmas and catalog builtins without effects"));
         }
@@ -10973,6 +11055,7 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
 fn x_scan_block(f: &Function, stmts: &[Stmt], checker: &Checker) -> Option<String> {
     for (i, st) in stmts.iter().enumerate() {
         match st {
+            Stmt::Let(l) if l.ghost => {}
             Stmt::Let(l) => {
                 let t = GType::from_key(&l.ty);
                 if l.is_place() || l.mutable || l.refine.is_some() || (t != i64t() && t != boolt()) {
@@ -11185,6 +11268,7 @@ pub fn opaque_inline(prog: &mut Program, mut g4: Option<&mut crate::modules::G4>
     if verified {
         strip_lemmas(prog, g4.as_deref_mut());
     }
+    strip_ghosts(prog);
     if !prog.functions.iter().any(|f| f.opaque) {
         return;
     }
@@ -11226,6 +11310,50 @@ fn strip_lemmas(prog: &mut Program, g4: Option<&mut crate::modules::G4>) {
     }
     for f in prog.functions.iter_mut() {
         block(&mut f.body, &names);
+    }
+}
+
+/// R-6-5: erase ghost locals even under --no-verify. In that mode a lemma call
+/// that needs an erased argument is also proof-only; other lemma calls stay.
+fn strip_ghosts(prog: &mut Program) {
+    fn block(stmts: &mut Vec<Stmt>, ghosts: &mut Vec<String>, lemmas: &HashSet<String>) {
+        let outer = ghosts.len();
+        stmts.retain_mut(|st| {
+            match st {
+                Stmt::Let(s) if s.ghost => {
+                    ghosts.push(s.name.clone());
+                    return false;
+                }
+                Stmt::ExprStmt(s) => {
+                    if let Expr::Call(c) = &s.expr {
+                        if lemmas.contains(&c.name)
+                            && c.args.iter().any(|a| ghosts.iter().any(|n| mentions(a, n)))
+                        {
+                            return false;
+                        }
+                    }
+                }
+                Stmt::If(s) => {
+                    block(&mut s.then, ghosts, lemmas);
+                    block(&mut s.els, ghosts, lemmas);
+                }
+                Stmt::While(s) => block(&mut s.body, ghosts, lemmas),
+                Stmt::ForMap(s) => block(&mut s.body, ghosts, lemmas),
+                Stmt::Match(s) => {
+                    for arm in &mut s.arms {
+                        block(&mut arm.body, ghosts, lemmas);
+                    }
+                    block(&mut s.els, ghosts, lemmas);
+                }
+                _ => {}
+            }
+            true
+        });
+        ghosts.truncate(outer);
+    }
+    let lemmas = prog.functions.iter().filter(|f| f.lemma).map(|f| f.name.clone()).collect();
+    for f in &mut prog.functions {
+        block(&mut f.body, &mut Vec::new(), &lemmas);
     }
 }
 

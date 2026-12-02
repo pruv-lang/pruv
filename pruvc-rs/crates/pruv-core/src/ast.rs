@@ -602,6 +602,7 @@ pub enum TypeDecl {
 // ---------- statements ----------
 #[derive(Debug, Clone, PartialEq)]
 pub struct Let {
+    pub ghost: bool,
     pub borrowed: bool,
     pub line: i64, pub col: i64, pub name: String, pub mutable: bool,
     /// Empty only for an unannotated place binding before type resolution.

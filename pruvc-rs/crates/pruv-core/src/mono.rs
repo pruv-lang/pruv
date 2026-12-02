@@ -798,7 +798,7 @@ impl<'a> Mono<'a> {
             Stmt::Let(x) => {
                 let ty = self.ty_key(&x.ty)?;
                 let value = self.cp_e(&x.value)?;
-                Stmt::Let(Let { borrowed: x.borrowed,
+                Stmt::Let(Let { ghost: x.ghost, borrowed: x.borrowed,
                     line: x.line,
                     col: x.col,
                     name: x.name.clone(),

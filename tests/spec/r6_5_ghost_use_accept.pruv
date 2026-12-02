@@ -1,0 +1,16 @@
+// spec: R-6-5c accept
+lemma fn nonnegative(n: i64) -> () requires 0 <= n ensures n >= 0 { }
+fn f() -> () {
+  ghost let bound: i64 = 3;
+  ghost let lower: i64 = bound - 3;
+  nonnegative(lower);
+  let mut i: i64 = 0;
+  while i < 3
+    invariant lower <= i && i <= bound
+    decreases bound - i
+  {
+    i = i + 1;
+  }
+  assert i == bound;
+  for j in 0..3 invariant lower <= j && j <= bound { }
+}

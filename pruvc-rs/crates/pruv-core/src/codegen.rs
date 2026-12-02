@@ -8683,6 +8683,7 @@ mod tests {
             fields: vec![make_field("byte", cast("u8", var("word", "u16"))), make_field("word", var("word", "u16"))],
         });
         let binding = |name: &str, ty: &str, value| Stmt::Let(Let {
+            ghost: false,
             line: 1, col: 1, borrowed: false, name: name.into(), mutable: true, ty: ty.into(), value, refine: None,
         });
         let ret = |value| Stmt::Return(Return { line: 1, col: 1, value: Some(value) });
@@ -8769,7 +8770,7 @@ mod tests {
             "array",
             vec![bound],
             vec![
-                Stmt::Let(Let { borrowed: false,
+                Stmt::Let(Let { ghost: false, borrowed: false,
                     line: 1,
                     col: 1,
                     name: "o".into(),
@@ -8786,7 +8787,7 @@ mod tests {
             "i64",
             vec![],
             vec![
-                Stmt::Let(Let { borrowed: false,
+                Stmt::Let(Let { ghost: false, borrowed: false,
                     line: 1,
                     col: 1,
                     name: "r".into(),

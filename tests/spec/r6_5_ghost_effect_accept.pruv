@@ -1,0 +1,15 @@
+// spec: R-6-5b accept
+struct Step { delta: i64 }
+fn identity(x: i64) -> i64 { return x; }
+lemma fn proof_only() -> () {
+  ghost let n: i64 = identity(1);
+  assert n == 1;
+}
+fn f(inout a: [i64]) -> ()
+  requires len(a) == 1 && a[0] == 7
+{
+  let step: Step = Step { delta: 1 };
+  ghost let entry_len: i64 = old(len(a));
+  ghost let sum: i64 = identity(a[0]) + step.delta;
+  assert entry_len == 1 && sum == 8;
+}

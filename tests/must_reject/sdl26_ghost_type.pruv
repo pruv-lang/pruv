@@ -1,0 +1,4 @@
+// SD-LANG-26 (R-6-5a): expected ghost/type for an Option binding.
+fn f(x: Option<i64>) -> () {
+  ghost let snapshot: Option<i64> = x;
+}

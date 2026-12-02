@@ -1,0 +1,6 @@
+// spec: R-6-5c reject
+// Expected diagnostic: ghost/runtime_use.
+fn f(a: [i64]) -> i64 requires len(a) == 1 {
+  ghost let index: i64 = 0;
+  return a[index];
+}

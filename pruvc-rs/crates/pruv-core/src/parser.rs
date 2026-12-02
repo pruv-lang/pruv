@@ -1614,13 +1614,13 @@ impl Parser<'_> {
             match p {
                 TuplePat::Wild => {}
                 TuplePat::Bind(l, c, name, mutable) => {
-                    self.pending.push(Stmt::Let(Let { borrowed: false, line: l, col: c, name, mutable,
+                    self.pending.push(Stmt::Let(Let { ghost: false, borrowed: false, line: l, col: c, name, mutable,
                         ty: String::new(), value: read(l, c), refine: None }));
                 }
                 TuplePat::Tuple(l, c, inner) => {
                     let t = format!("pruv_tup_d{}", self.tup_tmp);
                     self.tup_tmp += 1;
-                    self.pending.push(Stmt::Let(Let { borrowed: false, line: l, col: c, name: t.clone(), mutable: false,
+                    self.pending.push(Stmt::Let(Let { ghost: false, borrowed: false, line: l, col: c, name: t.clone(), mutable: false,
                         ty: String::new(), value: read(l, c), refine: None }));
                     self.lower_pat(&t, inner, line, col);
                 }
@@ -3412,10 +3412,14 @@ impl Parser<'_> {
             }
             self.pending = save;
             self.pending.append(&mut lowered);
-            return Ok(Stmt::Let(Let { borrowed: false, line: l, col: c, mutable: movers.contains(&tmp), name: tmp,
+            return Ok(Stmt::Let(Let { ghost: false, borrowed: false, line: l, col: c, mutable: movers.contains(&tmp), name: tmp,
                 ty: g.to_key(), value, refine: None }));
         }
-        if self.at("let", 0) {
+        let ghost = self.at_ident("ghost", 0) && self.at("let", 1);
+        if ghost || self.at("let", 0) {
+            if ghost {
+                self.bump();
+            }
             self.bump();
             let mut mutable = false;
             if self.at("mut", 0) {
@@ -3427,7 +3431,7 @@ impl Parser<'_> {
                 self.bump();
                 self.fixed_ok = true;
                 self.type_r(true)?
-            } else if self.at("=", 0) && self.at_ident("inout", 1) {
+            } else if !ghost && self.at("=", 0) && self.at_ident("inout", 1) {
                 (String::new(), None)
             } else {
                 return Err(self.err("let needs a type annotation", format!("write `let {}: i64 = ...;`", n), None));
@@ -3443,7 +3447,7 @@ impl Parser<'_> {
                 self.expr()?
             };
             self.expect(";")?;
-            return Ok(Stmt::Let(Let { borrowed: false, line: l, col: c, name: n, mutable, ty, value, refine }));
+            return Ok(Stmt::Let(Let { ghost, borrowed: false, line: l, col: c, name: n, mutable, ty, value, refine }));
         }
         if self.at("if", 0) {
             return Ok(Stmt::If(self.if_()?));
@@ -3857,6 +3861,7 @@ impl Parser<'_> {
             line: l, col: c, op: op.to_string(), left: Box::new(a), right: Box::new(b), ty: None,
         });
         let let_ = |name: &str, mutable: bool, value: Expr, line: i64, col: i64| Stmt::Let(Let {
+            ghost: false,
             borrowed: false, line, col, name: name.to_string(), mutable, ty: "i64".to_string(), value, refine: None,
         });
         let end_name = format!("__pruv_for_end_{l}_{c}");
@@ -4083,6 +4088,7 @@ impl Parser<'_> {
             line: l, col: c, op: op.to_string(), left: Box::new(a), right: Box::new(b), ty: None,
         });
         let let_ = |name: &str, mutable: bool, value: Expr, line: i64, col: i64| Stmt::Let(Let {
+            ghost: false,
             borrowed: false, line, col, name: name.to_string(), mutable, ty: "i64".to_string(), value, refine: None,
         });
         let len = |e: &Expr| Expr::Call(Call {
@@ -4213,6 +4219,7 @@ impl Parser<'_> {
             line: l, col: c, op: op.to_string(), left: Box::new(a), right: Box::new(b), ty: None,
         });
         let let_ = |name: &str, mutable: bool, ty: &str, value: Expr, line: i64, col: i64| Stmt::Let(Let {
+            ghost: false,
             borrowed: false, line, col, name: name.to_string(), mutable, ty: ty.to_string(), value, refine: None,
         });
         let call = |name: &str, args: Vec<Expr>| Expr::Call(Call {

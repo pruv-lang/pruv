@@ -337,20 +337,25 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert`:
     [split point not in the range](tests/spec/r6_4_count_split_unbounded.pruv).
   - Example: `ensures result == count(k in 0..len(a): a[k] < x)` with
     `invariant c == count(k in 0..i: a[k] < x)`.
-- Design note (no rule ID yet) **Ghost locals (SD-LANG-25; not implemented, the parser rejects `ghost`).** A proof often needs a
-  value of the state at one point (bench/l3/pkgs/parse `container`: `let key_start: i64 = len(tape) / 6;` before a
-  `record` call, read only by `assert` / `reveal` / lemma calls after it). Today such a `let` is an ordinary local:
-  the generated Rust computes and keeps it although no run-time code reads it (rustc usually removes it, but a call or
-  a division in the initializer stays where it can trap or cost, and the hand Rust has no such local). Sketch:
-  `ghost let name: T = expr;` binds `name` for the verifier exactly as `let` does (same SSA value, same scoping), and
-  the code generators emit nothing for it. Rules: (1) `expr` must be a contract expression with no effect (no call
-  with effects, no `alloc`, no `inout`; a `pure` call is allowed), so erasing it cannot change behaviour or remove a
-  trap; (2) `name` may appear only in contract positions (`assert`, `reveal ... in` blocks, `invariant`,
-  `decreases`, lemma call arguments, other ghost initializers); a use in run-time code is `ghost/runtime_use`; (3) a
-  ghost local is immutable (`ghost let mut` is rejected); (4) `old(...)` inside a ghost initializer means the same as
-  elsewhere. Planned diagnostics: `ghost/effect` (rule 1), `ghost/runtime_use` (rule 2), `ghost/mut` (rule 3).
-  Planned tests: accept `ghost let` before an `inout` call read by `assert` after it (no local in the emitted Rust);
-  rejects for each diagnostic. Both backends emit nothing for it. Tracked in docs/RUST_PARITY_SPEC.md 19.51.
+- R-6-5 **Ghost locals** (SD-LANG-26): inside a function, `ghost let name: T = expr;` binds an immutable
+  proof-only local with the same SSA value and scope as an ordinary `let`. The verifier checks the initializer
+  and subsequent proof expressions. Both backends erase the binding and its initializer, including under
+  `--no-verify`. Lemma calls that read an erased ghost argument are erased as well. The identifier `ghost`
+  keeps its ordinary meaning except when immediately followed by the keyword `let`. Tests:
+  [accept](tests/spec/r6_5_ghost_accept.pruv), [false assertion](tests/spec/r6_5_ghost_false.pruv),
+  [runtime erasure](tests/runtime/r6_5_ghost.pruv).
+  - R-6-5a **Type**: `T` must be an integer type or `bool`. Other types are `ghost/type`.
+    Tests: [accept](tests/spec/r6_5_ghost_type_accept.pruv), [reject](tests/spec/r6_5_ghost_type_reject.pruv).
+  - R-6-5b **Effects**: an initializer may use effect-free calls, field reads, indexing, arithmetic,
+    `len(..)` and `old(..)`. Indexing still requires the ordinary range proof, and `old(..)` reads the
+    function's entry state. A call with effects, allocation, an `inout` or `take` argument, a `move`,
+    a lemma call or early return with `?` is `ghost/effect`. Tests:
+    [accept](tests/spec/r6_5_ghost_effect_accept.pruv), [reject](tests/spec/r6_5_ghost_effect_reject.pruv).
+  - R-6-5c **Use**: a ghost local is available in assert conditions, loop invariants and decreases clauses,
+    lemma call statement arguments and other ghost initializers. A read in runtime code is `ghost/runtime_use`.
+    Tests: [accept](tests/spec/r6_5_ghost_use_accept.pruv), [reject](tests/spec/r6_5_ghost_use_reject.pruv).
+  - R-6-5d **Immutability**: `ghost let mut` and assignments to ghost locals are `ghost/mut`.
+    Tests: [accept](tests/spec/r6_5_ghost_mut_accept.pruv), [reject](tests/spec/r6_5_ghost_mut_reject.pruv).
 
 ## 6a. Structs and enums
 ```
@@ -6089,7 +6094,7 @@ Compiler prints JSON lines: `{"stage": "...", "line": n, "col": n,
 "code": "...", "message": "...", "fix": "...", "counterexample": {...}}`. Exit code 1 on any error; a successful
 compile prints `{"ok": true}` and exits 0.
 
-R-8-1. The stage is one of `parse`, `type`, `effect`, `verify`, `pkg` (package manifests and the dependency graph,
+R-8-1. The stage is one of `parse`, `type`, `effect`, `ghost`, `verify`, `pkg` (package manifests and the dependency graph,
 section 6a), `codegen` (code generation and native emission) and `link` (`--emit exe`; Rust compiler only, since
 `--emit exe|obj` is Rust only, section 7). A compiler defect prints one line with stage `internal` and code
 `internal_error` and exits 3. No compiler runs rustc, so no diagnostic has the stage `rustc`. Every code a compiler can
@@ -6327,6 +6332,10 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `effect/cost_unsupported` | effect | a cost function calls a foreign, catalog or file operation |
 | `effect/missing_effect` | effect | a function uses an effect it does not declare |
 | `effect/parallel_effect` | effect | a `par` branch reaches a function with an effect |
+| `ghost/type` | ghost | a ghost local whose type is neither an integer nor bool (R-6-5a) |
+| `ghost/effect` | ghost | allocation, a call with effects, an inout or take argument, a move, a lemma call or early return in a ghost initializer (R-6-5b) |
+| `ghost/runtime_use` | ghost | a ghost local read in a runtime position (R-6-5c) |
+| `ghost/mut` | ghost | a mutable ghost declaration or an assignment to a ghost local (R-6-5d) |
 | `verify/alloc_negative` | verify | an allocation length not proved in `0..=2^40` |
 | `verify/assert` | verify | an `assert` not proved |
 | `verify/call_requires` | verify | a callee's `requires` not proved at the call |

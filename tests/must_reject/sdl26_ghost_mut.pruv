@@ -1,0 +1,5 @@
+// SD-LANG-26 (R-6-5d): expected ghost/mut when assigning to a ghost local.
+fn f() -> () {
+  ghost let snapshot: i64 = 1;
+  snapshot = 2;
+}

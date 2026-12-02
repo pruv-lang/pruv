@@ -1,0 +1,6 @@
+// spec: R-6-5 reject
+// Expected diagnostic: verify/assert. The verifier must use the bound value.
+fn f() -> () {
+  ghost let snapshot: i64 = 4;
+  assert snapshot == 5;
+}

@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["1", "4", "9"], "gen_absent": ["\n    let k:", "\n    let k =", "nonnegative(k)"], "llvm_fn_absent": {"run": [".k = alloca", "@nonnegative"]}}

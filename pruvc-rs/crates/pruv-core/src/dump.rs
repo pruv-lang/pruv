@@ -329,6 +329,9 @@ pub fn stmt(s: &Stmt) -> Json {
             if let Some(r) = &x.refine {
                 f.push(("refine", refinement(r)));
             }
+            if x.ghost {
+                f.push(("ghost", Json::Bool(true)));
+            }
             node("Let", Some((x.line, x.col)), f)
         }
         Stmt::Assign(x) => node("Assign", Some((x.line, x.col)), vec![("name", js(&x.name)), ("value", expr(&x.value)), ("deref", Json::Bool(x.deref))]),
