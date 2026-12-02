@@ -2812,6 +2812,12 @@ runtime|tests/runtime/sdl19_take_call_cost.pruv	1 case: obl=4 1	default=4bb0e485
 runtime|tests/runtime/sdl19_take_fail_body.pruv	1 case: obl=3 1	default=47f641367ba7
 runtime|tests/runtime/sdl19_take_fail_cost.pruv	1 case: obl=5 1	default=e91d434b0155
 runtime|tests/runtime/sdl19_take_fail_substr.pruv	1 case: obl=3 1	default=4b2bf443c018
+runtime|tests/runtime/sdl20_fail_moved_local.pruv	1 case: obl=5 1	default=20acaec7b0da
+runtime|tests/runtime/sdl20_fail_scope_local.pruv	1 case: obl=10 1	default=7a5a42328fbc
+runtime|tests/runtime/sdl20_floor_cb.pruv	1 case: obl=9 1	default=20cd4ccc9281
+runtime|tests/runtime/sdl20_floor_cb_neg.pruv	1 case: obl=2 1	default=8bfc43dd4ba4
+runtime|tests/runtime/sdl20_floor_cb_tmp.pruv	1 case: obl=2 1	default=8938d542e658
+runtime|tests/runtime/sdl20_opt_match_move_both.pruv	1 case: obl=6 1	default=1593135de526
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	default=1a4fdef67b04
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	default=fba9b2f544eb
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=30 1	default=37f837918c58

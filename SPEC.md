@@ -1695,7 +1695,8 @@ fn tree_count(t: Tree) -> i64
   `return` (its source local is already recorded as moved) and contract-evaluation regions are left to the process exit
   (SD-LANG-21, docs/RUST_PARITY_SPEC.md 19.41). LLVM emits the releases once per distinct live-owner state and stop:
   checks with the same ones share one failure pad (the message operands pass through entry allocas), so the code size
-  does not grow with checks x owners; a payload that is not an extended record struct stays
+  does not grow with checks x owners; a pending temporary (a moved owner waiting as a call argument) is released at
+  the check site before the branch to the pad, one release per temporary; a payload that is not an extended record struct stays
   `codegen/unsupported_type` ("a take Option<P> parameter needs the Rust backend").
   Tests: [accept](tests/spec/r6e_31i_take_opt.pruv), [runtime](tests/runtime/sdl13_take_opt_struct.pruv),
   [argument shapes: call result, `Some(p)`, forwarded take](tests/runtime/sdl14_take_opt_shapes.pruv) (both backends,

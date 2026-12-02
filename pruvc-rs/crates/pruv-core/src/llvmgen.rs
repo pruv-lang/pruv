@@ -2353,7 +2353,17 @@ impl<'a> FnGen<'a> {
         self.term(format!("br i1 {}, label %{}, label %{}", c, a, b))
     }
 
-    /// The owner releases of a failing check (the `take` parameters, pending temporaries, open scopes).
+    /// The pending temporaries of a failing check (a moved owner waiting as a call argument). Their registers differ
+    /// per check, so they are released at the check site, before the shared pad.
+    fn fail_temps(&mut self) -> R<()> {
+        for region in self.temps.clone().iter().rev() {
+            for value in region.iter().rev() { self.free_val(value)?; }
+        }
+        Ok(())
+    }
+
+    /// The owner releases of a failing check that a pad can share (the `take` parameters and the open scopes, read
+    /// from their entry slots).
     fn fail_cleanup(&mut self) -> R<()> {
         let params = &self.f.params;
         let takes: Vec<_> = params.iter().filter(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty)
@@ -2369,12 +2379,9 @@ impl<'a> FnGen<'a> {
                 }
             }
         }
-        // SD-LANG-20 (R-6e-31i): every failing check releases the pending temporaries (a moved owner waiting as a
-        // call argument) and the open scopes, with or without `take` parameters
+        // SD-LANG-20 (R-6e-31i): every failing check releases the open scopes, with or without `take` parameters
+        // (the pending temporaries are released at the site, fail_temps)
         {
-            for region in self.temps.clone().iter().rev() {
-                for value in region.iter().rev() { self.free_val(value)?; }
-            }
             // Body parameters live in these slots. A move empties its source slot.
             for i in (0..self.scopes.len()).rev() {
                 self.free_scope(&self.scopes[i].arrays.clone())?;
@@ -2462,8 +2469,9 @@ impl<'a> FnGen<'a> {
         self.lines.truncate(ll);
         self.allocas.truncate(la);
         (self.nt, self.nl, self.nslot, self.nq, self.cur, self.dead) = (nt, nl, nslot, nq, cur, false);
+        self.fail_temps()?;
         if !shared {
-            // nothing to release: the stop stays inline
+            // nothing to share: the stop stays inline
             self.fail_tail(fail)?;
             return self.term("unreachable".to_string());
         }
