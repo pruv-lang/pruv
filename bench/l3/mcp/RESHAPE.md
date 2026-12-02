@@ -375,3 +375,5 @@ no hand spawn to follow. `receive_tail` now starts with the shared `transport::b
   `raw_span` re-checks both id ends and kind 7 after kind 5/6 was checked; the proof-only `lp = len(p)` stays as an
   unused local. The perf check compares packets only (hand counters feed both sides), so a counter-only regression
   is not caught there.
+- Perf (`perf/run_perf.py perf`, 5 rounds, lock): perf_gate PASS, 24 cells, 0 fail; time NEW/HAND 0.93-1.00x,
+  rss and allocs equal. The load rose from 5.5 to 8.3 during the run (another job).
