@@ -374,9 +374,17 @@ impl<'a> FnVerifier<'a> {
         // term replaced by its named constant and the defining equations added (the same formula), so a quantifier
         // whose trigger is `a[6 * t + 3]` is instantiated at `t = v` for `let v = j + 1;` (the solver normalizes
         // `6 * (j + 1) + 3`, which no such trigger matches). Only its unsat counts; otherwise the first verdict stands.
-        if r == Sat::Unknown && relaxed.is_none() && !st.lets.is_empty() {
-            let from: Vec<Ast> = st.lets.iter().map(|(t, _)| t.clone()).collect();
-            let to: Vec<Ast> = st.lets.iter().map(|(_, c)| c.clone()).collect();
+        // SD-LANG-28: only the lets whose term occurs in the goal itself (the obligation or the goal facts) are named; a
+        // let that reaches the goal only through a path fact (a loop havoc's invariant, a call summary, a branch) stays
+        // expanded. Naming is an equivalence either way, so this only narrows which retries change the query.
+        let named: Vec<&(Ast, Ast)> = if r == Sat::Unknown && relaxed.is_none() {
+            st.lets.iter().filter(|(t, _)| ob.has_subterm(t) || g.iter().any(|e| e.has_subterm(t))).collect()
+        } else {
+            Vec::new()
+        };
+        if !named.is_empty() {
+            let from: Vec<Ast> = named.iter().map(|(t, _)| t.clone()).collect();
+            let to: Vec<Ast> = named.iter().map(|(_, c)| c.clone()).collect();
             let ob2 = ob.substitute(&from, &to);
             let g2: Vec<Ast> = g.iter().map(|e| e.substitute(&from, &to)).collect();
             let mut pc2: Vec<Ast> = st.pc.iter().map(|e| e.substitute(&from, &to)).collect();
@@ -384,7 +392,7 @@ impl<'a> FnVerifier<'a> {
                 || g2.iter().zip(g).any(|(a, b)| a.id() != b.id())
                 || pc2.iter().zip(&st.pc).any(|(a, b)| a.id() != b.id());
             if changed {
-                pc2.extend(st.lets.iter().map(|(t, c)| c.eq(t)));
+                pc2.extend(named.iter().map(|(t, c)| c.eq(t)));
                 if self.run_attempt(&pc2, &g2, &ob2, 0, idx).1 == Sat::Unsat {
                     return;
                 }

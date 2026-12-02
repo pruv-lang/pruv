@@ -6471,13 +6471,19 @@ safety net. The program may be correct; make the proof easier. What helps, in or
   a constant named after the local and its place among the function's such lets (`v!let0`), and the defining equation
   (`v = j + 1`) added: the same formula as the first stage's query (without the lemmas later stages add, so a weaker
   premise), so only an unsat answer counts (it is a proof); otherwise the first verdict stands. Invariant inference
-  search does not take this retry. The quantifier is then instantiated at `t = v`, so
+  search does not take this retry. Only the lets whose term occurs in the goal itself (the obligation or its goal
+  facts) are named (SD-LANG-28); a let whose term reaches the goal only through a path fact (a loop havoc's
+  invariant, a call summary, a branch condition, an assignment) stays expanded. Naming is an equivalence (the defining
+  equation is added), so the scope changes no verdict; it keeps the retried query close to the first one (65 spec
+  programs: same verdicts, 115.8 s before vs 112.7 s after; the two retried tests 4.8 s to 2.9 s and 8.7 s to 6.2 s). The quantifier is then instantiated at `t = v`, so
   `forall t in 0..len(tape) / 6: t < tape[6 * t + 3]` gives `v < tape[6 * v + 3]` with no proof-only `assert`.
   Queries that prove (or fail with a counterexample) are unchanged. Tests: [accept](tests/spec/r8_3_let_trigger.pruv),
   [reject](tests/spec/r8_3_let_trigger_reject.pruv), [reject: two lets](tests/spec/r8_3_two_lets_reject.pruv) (rejected with a counterexample on the first check,
   before any retry), [reject: two lets, retried](tests/spec/r8_3_two_lets_retry_reject.pruv) (SD-LANG-22: the first check
-  of `j <= stop` gives up with no model, the retry names `v!let` and `w!let` and is not unsat, so `verify_unknown` stands;
-  `pruv-proof/tests/unrelated_decls.rs` checks that a retry query holds both named lets).
+  of `j <= stop` gives up with no model, the retry names `v!let` (in the goal) but not `w!let` (it reaches only `found`)
+  and is not unsat, so `verify_unknown` stands), [reject: let through a loop havoc](tests/spec/r8_3_loop_havoc_let_reject.pruv)
+  (SD-LANG-28: `w` reaches the path only through an inner loop's invariant and is not named);
+  `pruv-proof/tests/unrelated_decls.rs` checks which lets each retry names.
   Note: the reject tests [r8_3_let_trigger_reject](tests/spec/r8_3_let_trigger_reject.pruv) and r8_3_two_lets_reject are
   rejected by a counterexample on the first check; only the retried test exercises the retry.
 

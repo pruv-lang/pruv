@@ -988,6 +988,32 @@ impl Ast {
         }
     }
 
+    /// R-8-3 (SD-LANG-28): does the term `t` (hash-consed, so the same term has the same id) occur within `self`
+    /// (descending into quantifier bodies)?
+    pub fn has_subterm(&self, t: &Ast) -> bool {
+        let want = t.id();
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut todo: Vec<Ast> = vec![self.clone()];
+        while let Some(n) = todo.pop() {
+            if n.id() == want {
+                return true;
+            }
+            if !seen.insert(n.id()) {
+                continue;
+            }
+            match n.kind() {
+                K_APP => {
+                    for i in 0..n.num_args() {
+                        todo.push(n.arg(i));
+                    }
+                }
+                K_QUANTIFIER => todo.push(n.body()),
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// verify.py `_occurs(t, c)`: does constant `c` occur within `self` (descending into quantifier bodies)?
     pub fn occurs(&self, c: &Ast) -> bool {
         let mut seen: HashSet<u32> = HashSet::new();
