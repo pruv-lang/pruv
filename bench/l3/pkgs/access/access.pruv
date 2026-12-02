@@ -81,7 +81,7 @@ pub fn array_at(doc: crate::json::JsonDocument, id: i64, index: i64) -> i64
   return j;
 }
 // Member lookup against key[0..klen]; no allocation.
-fn find(doc: crate::json::JsonDocument, id: i64, key: [u16], klen: i64) -> i64
+fn find(doc: crate::json::JsonDocument, id: i64, key: [i64], klen: i64) -> i64
   requires 0 <= klen && klen <= len(key)
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 {
@@ -102,7 +102,7 @@ fn find(doc: crate::json::JsonDocument, id: i64, key: [u16], klen: i64) -> i64
   }
   return found;
 }
-pub fn field_units(doc: crate::json::JsonDocument, id: i64, key: [u16]) -> i64 ! alloc
+pub fn field_units(doc: crate::json::JsonDocument, id: i64, key: [i64]) -> i64
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 { return find(doc, id, key, len(key)); }
 // str indexing exposes UTF-8 bytes. Decode scalars without interpreting escapes.
@@ -120,17 +120,21 @@ fn may_match(source: [u8], s: i64, e: i64, key: str) -> bool
 }
 // A3: a non-ASCII key is compared streaming against each member key (hand `units(raw).eq(text.encode_utf16())`),
 // with no `[u16]` copy of the key.
+// SD29-Q7: no length / first-byte prefilter (hand `text.is_ascii() && !body.contains(&b'\\')` then `body == text`,
+// which `ascii_equal` is).
 fn key_equal(source: [u8], s: i64, e: i64, key: str, ascii: bool) -> bool
   requires 0 <= s && s <= e && e <= len(source) && e <= 16777216 && len(key) <= 16777216
 {
-  if ascii { return may_match(source, s, e, key) && crate::jstr::ascii_equal(source, s, e, key); }
+  if ascii { return crate::jstr::ascii_equal(source, s, e, key); }
   return crate::jstr::text_equal(source, s, e, key);
 }
-fn find_text(doc: crate::json::JsonDocument, id: i64, key: str, ascii: bool) -> i64
+fn find_text(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
   requires len(key) <= 16777216
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 {
   if !valid(doc, id) { return -3; } if doc.tape[6 * id] != 6 { return -2; }
+  // SD29-Q5: the key's ASCII test comes after the id and kind checks (hand: inside the compare closure).
+  let ascii: bool = is_ascii(key);
   let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1; let mut found: i64 = -1;
   while j < stop
@@ -223,7 +227,7 @@ pub fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 {
   if len(key) > 16777216 { return -1; }
-  return find_text(doc, id, key, is_ascii(key));
+  return find_text(doc, id, key);
 }
 
 pub struct Units { status: i64, units: [u16] }

@@ -64,7 +64,11 @@ fn canonical(d: crate::json::JsonDocument) -> [i64] ! alloc {
      { p = put(inout a,p,s[ti]); ti = ti+1; }
     }
    }
-   if k == 7 { p = put(inout a,p,crate::access::field_units(d,d.tape[6*r+4],u.units)); }
+   if k == 7 {
+    let mut w: [i64] = alloc(len(u.units),0);
+    for wi in 0..len(u.units) invariant len(w) == len(u.units) { w[wi] = u.units[wi]; }
+    p = put(inout a,p,crate::access::field_units(d,d.tape[6*r+4],w));
+   }
   }
   if k == 3 {
    let n: crate::access::Number = crate::access::number(d,r);

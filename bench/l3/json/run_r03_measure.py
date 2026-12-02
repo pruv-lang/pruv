@@ -16,6 +16,7 @@ from run_r03_equal import HERE, WORK, build_runner, run
 SIZES = {"S": 64 * 1024, "M": 1024 * 1024, "L": 8 * 1024 * 1024}
 PHASES = {"parse": 0, "query_chain1": 1, "query_chain10": 10, "query_chain100": 100}
 SAMPLES = 7
+RSS_SAMPLES = 31
 LANES = ("pruv", "hand")
 TIME = "/usr/bin/time"
 
@@ -271,7 +272,7 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     raw = WORK / f"measure_{root.stem}.json"
     report = {
-        "root": root.name, "parse_root": "a2_root.pruv", "samples_per_lane": SAMPLES,
+        "root": root.name, "parse_root": "a2_root.pruv", "samples_per_lane": SAMPLES, "rss_samples_per_lane": RSS_SAMPLES,
         "warmups_per_lane": 1, "document_bytes": SIZES.copy(), "results": {},
         "allocated_bytes": "Requested bytes summed across successful alloc, alloc_zeroed and realloc calls.",
         "complete": False,
@@ -296,9 +297,18 @@ def main():
                 report["results"][size][phase] = {"lanes": lanes, "sample_order": order}
                 save(raw, report)
                 save(WORK / "perf_cells.json", gate_cells(report))
+                # One RSS run per lane swings by a few 16 KiB pages in either lane, and 7 runs still let the
+                # median land a page apart (SHAPE-DIFF-30: L/query_chain1 hand 4 of 7 at 45023232, pruv 7 of 7
+                # at 45039616; 31 runs gave a 45039616 median in both lanes over the same pages), so take
+                # RSS_SAMPLES interleaved runs per lane (about 10 ms each) and gate on the median.
+                rss = {lane: [] for lane in LANES}
+                for i in range(RSS_SAMPLES):
+                    for lane in (LANES if i % 2 == 0 else LANES[::-1]):
+                        rss[lane].append(peak_rss(method, [exe, lane, path, str(steps)]))
                 for lane in LANES:
-                    lanes[lane]["peak_rss_bytes"] = peak_rss(method, [exe, lane, path, str(steps)])
-                    save(raw, report)
+                    lanes[lane]["peak_rss_samples"] = rss[lane]
+                    lanes[lane]["peak_rss_bytes"] = statistics.median(rss[lane])
+                save(raw, report)
                 save(WORK / "perf_cells.json", gate_cells(report))
                 print(f"{size} {phase}: {lanes['pruv']['median_ms']:.3f} / "
                       f"{lanes['hand']['median_ms']:.3f} ms", flush=True)

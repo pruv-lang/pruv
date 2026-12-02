@@ -1930,3 +1930,26 @@ W4 tests on its copy (rs/rust and rs/llvm): Qwen 27/27, OpenCode 199/199, Grok 2
 | SD29-Q12 | mode 4 allocates source length + 4 before the kind check | kind check first | fixed in SHAPE-DIFF-29: `a4_root` checks `access::number` first, then `raw_out` (hand `raw_output`) allocates; run_a4 6372/6372 x2, run_r03_equal 0 mismatches |
 | SD29-T1 | missing test | - | fixed: `run_a4.py` adds a doc with `"😀"`, `"😀"`, `"a"`, `"a"` keys, ops 2/3 in modes 0-6 (6372/6372 x2) |
 | SD29-B1 | 2^40 entry check | - | compiler representation check panic (like SD28-R5), gap row |
+
+## SHAPE-DIFF-30
+
+json review rows from SHAPE-DIFF-29 (harness roots `json/a2_root.pruv`, `json/a4_root.pruv` and the pkgs they call):
+
+| Row | Status |
+| --- | --- |
+| SD29-Q1 | fixed: `a4_root::one` reserves 1 and pushes (hand `status`: `output(1)`, `push`); the op pairs are one `if` / `else if` chain (hand `match pair[0]`) |
+| SD29-Q4 | fixed: `jstr::units_equal`, `access::find` and `access::field_units` take the key as `[i64]` words (hand `units(raw).map(i64::from).eq(key)`); op 2 calls `field_units(d, id, key)` with no `[u16]` copy and no key range pass (a word outside 0..65535 equals no unit, the hand's answer); `field_units` has no `alloc` effect. `json/q_root.pruv` (test harness) widens its units to the key |
+| SD29-Q5 | fixed: `access::find_text` tests the key's ASCII bytes after the id and kind checks (hand: inside the compare closure, after `value`/kind) |
+| SD29-Q7 | fixed: `access::key_equal` has no `may_match` prefilter for `field` (hand `body == text` after the backslash test, which `jstr::ascii_equal` is); `key_is` (claude `fields`) keeps it |
+| SD29-Q10 | fixed: mode 5 counts the units with `jstr::step`, reserves once and pushes the i64 words (hand `output(units(raw).count())` + `extend(units(raw).map(i64::from))`); no `[u16]` buffer, one allocation |
+| SD29-Q2 | stays: `raw_span` returns a three-word `Span` value where the hand returns `&[u8]`; same work, no allocation, not a shape the hand has a Pruv form for (gap B, borrowing struct return) |
+| SD29-Q3, Q6 | stay: `array_at` / `find*` corrupt-tape `-4` checks the hand does not have; removing them needs the scanner's tape facts (`doc_skips`, `doc_parents`) on every `JsonDocument` (proof work, SHAPE-DIFF-31) |
+| SD29-Q8, Q9 | stay: the span side is walked by `step` inline and the text side by a `Units` cursor (hand: two iterators); same answers, same pass count |
+| SD29-P1..P5 | stay for SHAPE-DIFF-31: `parse::parse` validates the whole input as UTF-8 before the scan (P2; the codex hand `parse_line` does `str::from_utf8` first, the json hand only on a grammar failure), counts / reserves the tape (P5), allocates before the failure the hand reports (P1), i64 slots (P3, language: no narrower tape type in `JsonDocument`), string loop (P4). P1/P2/P5 need a per-caller parse entry in `pkgs/parse` (shared by codex, claude, grok, opencode, json); `pkgs/parse` was held by the R27-4 write in this bundle |
+| SD29-Q11, B1 | stay: gap P13-2 (mode 6), compiler representation check (B1) |
+
+json rss cell `a4_root.pruv/query_chain1/L` (+16400 bytes in SHAPE-DIFF-29): not a code difference. 20 `/usr/bin/time -l`
+runs per lane give 45039616 bytes for both lanes (peak footprint 44450152 both); one hand run gave +49152. The measure
+took one RSS run per lane; `json/run_r03_measure.py` now takes 31 interleaved runs per lane and gates on the median
+(7 runs still let the medians land one 16 KiB page apart: hand 4 of 7 at 45023232, pruv 7 of 7 at 45039616; 31 runs give
+45039616 in both lanes over the same pages). perf_gate after the Q rows: PASS 36/36, time 0.80-0.84x, rss and allocs 1.000x.
