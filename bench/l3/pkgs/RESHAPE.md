@@ -1953,3 +1953,21 @@ runs per lane give 45039616 bytes for both lanes (peak footprint 44450152 both);
 took one RSS run per lane; `json/run_r03_measure.py` now takes 31 interleaved runs per lane and gates on the median
 (7 runs still let the medians land one 16 KiB page apart: hand 4 of 7 at 45023232, pruv 7 of 7 at 45039616; 31 runs give
 45039616 in both lanes over the same pages). perf_gate after the Q rows: PASS 36/36, time 0.80-0.84x, rss and allocs 1.000x.
+
+## SHAPE-DIFF-31
+
+- `parse::ordered` is `pub opaque`; `scan_records` and `scan` ensure `ordered(tape, 0, n)`; `lines::parse_range`
+  ensures `json::doc_ordered` and `json::doc_parents` on a Parsed document (the `ordered` reveal is block-scoped:
+  a top-level reveal made the `doc_strings` ensures `verify_unknown`). Closes codex SD28-R6 (b) (codex/RESHAPE.md).
+- SD29-Q3 / Q6, scanner half (Codex write): `pkgs/parse` proves and exports `sibling_chain(tape)` (F1: a record's
+  skip link inside its parent lands on a sibling), `first_child(tape)` (F2: a non-empty container's next record is
+  its child) and `object_members(tape, 0, n)` (F3: key parity, an object's first child is a key, a key is followed
+  by a value of the same parent, a value's next sibling is a key), ensured by `scan_records`, `scan_object_records`,
+  `scan` (Tape) and `scan_document` / `parse` (Parsed). Proof only (asserts, lemmas, ensures); the generated Rust
+  gains two unused `let` locals in `container` (`key_start`, `value_start`, the asserts' ghost marks; no ghost let
+  in the language). F4 (array child count == `tape[6t+5]`) does not prove: `verify/assert` in `@parse::container`.
+- SD29-Q3 / Q6, access half: stays. Dropping the `-4` checks in `access::find` / `find_text` / `member_next` needs
+  the three facts at each call, i.e. a json doc predicate required by `field` / `field_units` / `fields` /
+  `member_next` and carried through about 90 call sites in claude, codex, grok, json, mcp, opencode, qwen, plus
+  `lines::parse_range` ensuring it (SHAPE-DIFF-32). `array_at` (Q3) also needs F4.
+- SD29-P1, P2, P4, P5: stay (per-caller parse entry with the UTF-8 check inside the string loop, SHAPE-DIFF-32).

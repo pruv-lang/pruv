@@ -293,7 +293,7 @@ opaque pred fn starts_from(tape: [i64], lo: i64, hi: i64, p: i64) -> bool {
   return 0 <= lo && hi <= len(tape) / 6 && forall t in lo..hi: p <= tape[6 * t + 1];
 }
 // Each completed subtree ends before all later records in the same run.
-opaque pred fn ordered(tape: [i64], lo: i64, hi: i64) -> bool {
+pub opaque pred fn ordered(tape: [i64], lo: i64, hi: i64) -> bool {
   return 0 <= lo && hi <= len(tape) / 6 &&
     (forall t in lo..hi: (forall j in t + 1..hi:
       (tape[6 * t + 3] <= j ==> tape[6 * t + 2] <= tape[6 * j + 1])));
@@ -304,6 +304,108 @@ opaque pred fn ordered(tape: [i64], lo: i64, hi: i64) -> bool {
 pub opaque pred fn tree_ok(tape: [i64], lo: i64, hi: i64) -> bool {
   return 0 <= lo && hi <= len(tape) / 6 && (forall t in lo..hi: (forall j in t + 1..tape[6 * t + 3]: (j < len(tape) / 6 && tape[6 * j + 1] >= tape[6 * t + 1] && tape[6 * j + 2] <= tape[6 * t + 2] && tape[6 * j + 3] <= tape[6 * t + 3] && tape[6 * j + 4] >= t))) &&
     (forall t in lo..hi: (tape[6 * t] == 5 ==> (forall j in t + 1..tape[6 * t + 3]: (j < len(tape) / 6 && (tape[6 * j + 4] == t ==> tape[6 * j] != 7)))));
+}
+
+// The direct children of an object alternate key and value. During
+// construction pending is true only between a key and its value.
+opaque pred fn member_run(tape: [i64], id: i64, hi: i64, pending: bool) -> bool {
+  return 0 <= id && id < hi && hi <= len(tape) / 6 &&
+    (id + 1 < hi ==> tape[6 * (id + 1)] == 7) &&
+    (forall j in id + 1..hi: (tape[6 * j + 4] == id ==>
+      (j < tape[6 * j + 3] && tape[6 * j + 3] <= hi &&
+       (tape[6 * j] == 7 ==> tape[6 * j + 3] == j + 1) &&
+       (tape[6 * j + 3] == hi ==> ((tape[6 * j] == 7) == pending)) &&
+       (tape[6 * j + 3] < hi ==> (tape[6 * tape[6 * j + 3] + 4] == id &&
+         ((tape[6 * tape[6 * j + 3]] == 7) == (tape[6 * j] != 7)))))));
+}
+
+pub opaque pred fn object_members(tape: [i64], lo: i64, hi: i64) -> bool {
+  return 0 <= lo && hi <= len(tape) / 6 &&
+    (forall t in lo..hi: (tape[6 * t] == 6 && t + 1 < tape[6 * t + 3] ==>
+      (t + 1 < hi && tape[6 * (t + 1)] == 7))) &&
+    (forall t in lo..hi: (lo <= tape[6 * t + 4] && tape[6 * t + 4] < t ==>
+      ((tape[6 * t] == 7 ==> (t + 1 < hi && t + 1 < tape[6 * tape[6 * t + 4] + 3] &&
+        tape[6 * (t + 1) + 4] == tape[6 * t + 4] && tape[6 * (t + 1)] != 7)) &&
+       (tape[6 * tape[6 * t + 4]] == 6 && tape[6 * t] != 7 &&
+        tape[6 * t + 3] < tape[6 * tape[6 * t + 4] + 3] ==>
+        (t < tape[6 * t + 3] && tape[6 * t + 3] < hi && tape[6 * tape[6 * t + 3]] == 7)))));
+}
+
+lemma fn join_members(tape: [i64], lo: i64, cut: i64, hi: i64) -> ()
+  requires 0 <= lo && lo <= cut && cut < hi && hi <= len(tape) / 6
+  requires object_members(tape, lo, cut) && object_members(tape, cut, hi)
+  requires tape[6 * cut + 4] < lo
+  requires contained(tape, cut + 1, hi, cut)
+  ensures object_members(tape, lo, hi)
+{
+  reveal contained;
+  reveal object_members;
+}
+
+// Navigation on a completed preorder tape.
+pub opaque pred fn sibling_chain(tape: [i64]) -> bool {
+  return forall t in 1..len(tape) / 6:
+    (0 <= tape[6 * t + 4] && tape[6 * t + 4] < t &&
+     (tape[6 * t + 3] < tape[6 * tape[6 * t + 4] + 3] ==>
+      t < tape[6 * t + 3] && tape[6 * t + 3] < len(tape) / 6 &&
+      tape[6 * tape[6 * t + 3] + 4] == tape[6 * t + 4]));
+}
+pub opaque pred fn first_child(tape: [i64]) -> bool {
+  return forall t in 0..len(tape) / 6:
+    ((tape[6 * t] == 5 || tape[6 * t] == 6) && t + 1 < tape[6 * t + 3] ==>
+      t + 1 < len(tape) / 6 && tape[6 * (t + 1) + 4] == t);
+}
+
+lemma fn descendant_bounds(tape: [i64], t: i64, j: i64) -> ()
+  requires tree_ok(tape, 0, len(tape) / 6)
+  requires 0 <= t && t < len(tape) / 6 && t < j && j < tape[6 * t + 3]
+  ensures j < len(tape) / 6 && t <= tape[6 * j + 4] && tape[6 * j + 3] <= tape[6 * t + 3]
+{ reveal tree_ok; }
+
+lemma fn parent_bounds(tape: [i64], t: i64) -> ()
+  requires contained(tape, 1, len(tape) / 6, 0)
+  requires 0 < t && t < len(tape) / 6
+  ensures 0 <= tape[6 * t + 4] && tape[6 * t + 4] < t && t < tape[6 * tape[6 * t + 4] + 3]
+{ reveal contained; }
+
+// At a subtree boundary the next parent cannot be inside the completed
+// subtree, nor can it enclose the subtree root more closely than its parent.
+lemma fn navigation(tape: [i64], end: i64) -> ()
+  requires len(tape) >= 6 && len(tape) <= 6291456
+  requires local_records(tape, 0, len(tape) / 6, end)
+  requires contained(tape, 1, len(tape) / 6, 0)
+  requires tree_ok(tape, 0, len(tape) / 6)
+  ensures first_child(tape) && sibling_chain(tape)
+{
+  let n: i64 = len(tape) / 6;
+  let mut t: i64 = 0;
+  while t < n
+    invariant 0 <= t && t <= n
+    invariant forall j in 0..t: ((tape[6 * j] == 5 || tape[6 * j] == 6) && j + 1 < tape[6 * j + 3] ==> j + 1 < n && tape[6 * (j + 1) + 4] == j)
+    invariant forall j in 1..t: (0 <= tape[6 * j + 4] && tape[6 * j + 4] < j && (tape[6 * j + 3] < tape[6 * tape[6 * j + 4] + 3] ==> j < tape[6 * j + 3] && tape[6 * j + 3] < n && tape[6 * tape[6 * j + 3] + 4] == tape[6 * j + 4]))
+    decreases n - t
+  {
+    let next: i64 = tape[6 * t + 3];
+    if t + 1 < next {
+      descendant_bounds(tape, t, t + 1);
+      parent_bounds(tape, t + 1);
+    }
+    if t > 0 {
+      parent_bounds(tape, t);
+      let p: i64 = tape[6 * t + 4];
+      if next < tape[6 * p + 3] {
+        descendant_bounds(tape, p, next);
+        parent_bounds(tape, next);
+        let q: i64 = tape[6 * next + 4];
+        if q > t { descendant_bounds(tape, t, q); }
+        if q < t { descendant_bounds(tape, q, t); }
+        assert q == p;
+      }
+    }
+    t = t + 1;
+  }
+  reveal first_child;
+  reveal sibling_chain;
 }
 
 // 4.4i-UF: the content of every string and key record (between its quotes) is valid UTF-8, proved from
@@ -331,6 +433,7 @@ fn record(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, depth: i6
   ensures is_ok(result) ==> contained(tape, len(old(tape)) / 6 + 1, len(tape) / 6, len(old(tape)) / 6)
   ensures is_ok(result) ==> tree_ok(tape, len(old(tape)) / 6, len(tape) / 6)
   ensures is_ok(result) ==> ordered(tape, len(old(tape)) / 6, len(tape) / 6)
+  ensures is_ok(result) ==> object_members(tape, len(old(tape)) / 6, len(tape) / 6)
   ensures is_ok(result) ==> starts_from(tape, len(old(tape)) / 6, len(tape) / 6, old(pos))
   ensures (!key && depth < 128 && len(old(tape)) < 6291456 && old(pos) + 2 == len(input) && input[old(pos)] == 123 && input[old(pos) + 1] == 125) ==> (is_ok(result) && pos == len(input))
   ensures (str4(input, old(pos)) && len(old(tape)) < 6291456) ==> (is_ok(result) && pos == old(pos) + 6 && len(tape) == len(old(tape)) + 6)
@@ -376,6 +479,7 @@ fn record(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, depth: i6
   reveal contained;
   reveal tree_ok;
   reveal ordered;
+  reveal object_members;
   reveal starts_from;
   return Ok::<(), crate::lex::Fault>(());
 }
@@ -400,6 +504,7 @@ fn open_container(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, d
   ensures is_ok(result) ==> contained(tape, len(old(tape)) / 6 + 1, len(tape) / 6, len(old(tape)) / 6)
   ensures is_ok(result) ==> tree_ok(tape, len(old(tape)) / 6, len(tape) / 6)
   ensures is_ok(result) ==> ordered(tape, len(old(tape)) / 6, len(tape) / 6)
+  ensures is_ok(result) ==> object_members(tape, len(old(tape)) / 6, len(tape) / 6)
   ensures is_ok(result) ==> starts_from(tape, len(old(tape)) / 6, len(tape) / 6, old(pos))
   ensures (kind == 6 && depth < 128 && len(old(tape)) < 6291456 && old(pos) + 2 == len(input) && input[old(pos) + 1] == 125) ==> (is_ok(result) && pos == len(input))
   ensures (kind == 6 && depth < 128 && len(old(tape)) < 6291438 && old(pos) + 15 == len(input) && member4(input, old(pos) + 1) && input[old(pos) + 14] == 125) ==> (is_ok(result) && pos == len(input))
@@ -415,6 +520,7 @@ fn open_container(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, d
   reveal linked;
   reveal tree_ok;
   reveal ordered;
+  reveal object_members;
   reveal starts_from;
   let children: i64 = container(input, inout pos, inout tape, id, depth + 1, kind == 6)?;
   set_header(inout tape, base, id, start, pos, children, kind == 6);
@@ -432,19 +538,24 @@ fn set_header(inout tape: [i64], base: i64, id: i64, s: i64, e: i64, c: i64, obj
   requires linked(tape, id + 1, len(tape) / 6, id)
   requires tree_ok(tape, id + 1, len(tape) / 6)
   requires ordered(tape, id + 1, len(tape) / 6)
+  requires object_members(tape, id + 1, len(tape) / 6)
   requires starts_from(tape, id + 1, len(tape) / 6, s)
   requires !object ==> (forall j in id + 1..len(tape) / 6: (tape[6 * j + 4] == id ==> tape[6 * j] != 7))
+  requires object ==> member_run(tape, id, len(tape) / 6, false)
   ensures len(tape) == len(old(tape))
   ensures forall i in 0..len(tape): ((i != 6 * id + 2 && i != 6 * id + 3 && i != 6 * id + 5) ==> tape[i] == old(tape)[i])
   ensures tape[6 * id + 2] == e && tape[6 * id + 3] == len(tape) / 6 && tape[6 * id + 5] == c
   ensures contained(tape, id + 1, len(tape) / 6, id)
   ensures tree_ok(tape, id, len(tape) / 6)
   ensures ordered(tape, id, len(tape) / 6)
+  ensures object_members(tape, id, len(tape) / 6)
 {
   reveal contained;
   reveal linked;
   reveal tree_ok;
   reveal ordered;
+  reveal object_members;
+  reveal member_run;
   reveal starts_from;
   let m: i64 = len(tape) / 6;
   tape[base + 2] = e;
@@ -452,6 +563,7 @@ fn set_header(inout tape: [i64], base: i64, id: i64, s: i64, e: i64, c: i64, obj
   tape[base + 5] = c;
   assert tree_ok(tape, id + 1, m);
   assert ordered(tape, id + 1, m);
+  assert object_members(tape, id + 1, m);
   assert forall j in id + 1..tape[base + 3]: (j < len(tape) / 6 && tape[6 * j + 1] >= tape[base + 1] && tape[6 * j + 2] <= tape[base + 2] && tape[6 * j + 3] <= tape[base + 3] && tape[6 * j + 4] >= id);
   assert !object ==> (forall j in id + 1..tape[base + 3]: (j < len(tape) / 6 && (tape[6 * j + 4] == id ==> tape[6 * j] != 7)));
   assert contained(tape, id + 1, len(tape) / 6, id);
@@ -467,6 +579,7 @@ fn container(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth: i64
   requires 0 <= id && len(tape) == 6 * id + 6 && (tape[6 * id] == 5 || tape[6 * id] == 6) && tape[6 * id + 1] < pos
   requires linked(tape, id + 1, len(tape) / 6, id) && tree_ok(tape, id + 1, len(tape) / 6) && starts_from(tape, id + 1, len(tape) / 6, pos)
   requires ordered(tape, id + 1, len(tape) / 6)
+  requires object_members(tape, id + 1, len(tape) / 6)
   ensures old(pos) <= pos && pos <= len(input)
   ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= 6291456
   ensures forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
@@ -477,12 +590,15 @@ fn container(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth: i64
   ensures is_ok(result) ==> linked(tape, id + 1, len(tape) / 6, id)
   ensures is_ok(result) ==> tree_ok(tape, id + 1, len(tape) / 6)
   ensures is_ok(result) ==> ordered(tape, id + 1, len(tape) / 6)
+  ensures is_ok(result) ==> object_members(tape, id + 1, len(tape) / 6)
   ensures is_ok(result) ==> starts_from(tape, id + 1, len(tape) / 6, old(pos))
   ensures is_ok(result) ==> (!object ==> (forall j in id + 1..len(tape) / 6: (tape[6 * j + 4] == id ==> tape[6 * j] != 7)))
   ensures (object && old(pos) + 1 == len(input) && input[old(pos)] == 125) ==> (is_ok(result) && pos == len(input))
   ensures (object && old(pos) + 14 == len(input) && member4(input, old(pos)) && input[old(pos) + 13] == 125 && len(old(tape)) < 6291444) ==> (is_ok(result) && pos == len(input))
+  ensures (is_ok(result) && object) ==> member_run(tape, id, len(tape) / 6, false)
   decreases 5 * (129 - depth) + 5
 {
+  reveal member_run in { assert member_run(tape, id, len(tape) / 6, false); }
   let end: i64 = len(input);
   let mut close: i64 = 93;
   if object { close = 125; }
@@ -503,14 +619,20 @@ fn container(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth: i64
     invariant linked(tape, id + 1, len(tape) / 6, id)
     invariant tree_ok(tape, id + 1, len(tape) / 6)
     invariant ordered(tape, id + 1, len(tape) / 6)
+    invariant object_members(tape, id + 1, len(tape) / 6)
     invariant starts_from(tape, id + 1, len(tape) / 6, old(pos))
     invariant !object ==> (forall j in id + 1..len(tape) / 6: (tape[6 * j + 4] == id ==> tape[6 * j] != 7))
+    invariant object ==> member_run(tape, id, len(tape) / 6, false)
     invariant 0 <= children && children <= pos
     invariant (object && old(pos) + 14 == len(input) && member4(input, old(pos)) && input[old(pos) + 13] == 125 && len(old(tape)) < 6291444) ==> (pos == old(pos) && len(tape) == len(old(tape)))
     decreases end - pos + 1
   {
     if object {
+      let key_start: i64 = len(tape) / 6;
       record(input, inout pos, inout tape, id, depth, true)?;
+      reveal contained, member_run in {
+        assert object ==> member_run(tape, id, len(tape) / 6, true);
+      }
       assert parents_ok(tape, len(old(tape)) / 6, len(tape) / 6);
       assert local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos);
       assert strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6);
@@ -521,23 +643,39 @@ fn container(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth: i64
         assert ordered(tape, id + 1, len(tape) / 6);
         assert starts_from(tape, id + 1, len(tape) / 6, old(pos));
       }
+      reveal object_members in {
+        assert object_members(tape, id + 1, key_start);
+        assert object_members(tape, id + 1, len(tape) / 6);
+      }
       crate::lex::skip_whitespace(input, inout pos, end);
       if pos == end { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
       if input[pos] != 58 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 8 }); }
       pos = pos + 1;
     }
+    let value_start: i64 = len(tape) / 6;
+    assert linked(tape, id + 1, value_start, id);
+    assert object_members(tape, id + 1, value_start);
+    assert object ==> member_run(tape, id, value_start, true);
     record(input, inout pos, inout tape, id, depth, false)?;
+    reveal contained, member_run in {
+      assert object ==> member_run(tape, id, len(tape) / 6, false);
+    }
     assert parents_ok(tape, len(old(tape)) / 6, len(tape) / 6);
     assert local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos);
     assert strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6);
     assert forall i in 0..len(old(tape)): tape[i] == old(tape)[i];
-    reveal contained, linked, tree_ok, ordered, starts_from in {
+    reveal contained, linked in {
+      assert linked(tape, id + 1, value_start, id);
       assert linked(tape, id + 1, len(tape) / 6, id);
+    }
+    reveal contained, tree_ok, ordered, starts_from in {
       assert tree_ok(tape, id + 1, len(tape) / 6);
       assert ordered(tape, id + 1, len(tape) / 6);
       assert starts_from(tape, id + 1, len(tape) / 6, old(pos));
       assert !object ==> (forall j in id + 1..len(tape) / 6: (tape[6 * j + 4] == id ==> tape[6 * j] != 7));
     }
+    reveal object_members in { assert object_members(tape, id + 1, value_start); }
+    join_members(tape, id + 1, value_start, len(tape) / 6);
     children = children + 1;
     crate::lex::skip_whitespace(input, inout pos, end);
     if pos == end { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
@@ -566,7 +704,11 @@ fn scan_records(input: [u8], inout tape: [i64]) -> Result<(), crate::lex::Fault>
   ensures is_ok(result) ==> (tape[4] == -1 && tape[3] == len(tape) / 6 && tape[0] != 7)
   ensures is_ok(result) ==> contained(tape, 1, len(tape) / 6, 0)
   ensures is_ok(result) ==> tree_ok(tape, 0, len(tape) / 6)
+  ensures is_ok(result) ==> ordered(tape, 0, len(tape) / 6)
+  ensures is_ok(result) ==> object_members(tape, 0, len(tape) / 6)
   ensures (len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_ok(result)
+  ensures is_ok(result) ==> first_child(tape)
+  ensures is_ok(result) ==> sibling_chain(tape)
 {
   arr_reserve(inout tape, 192);
   let n: i64 = len(input);
@@ -574,6 +716,7 @@ fn scan_records(input: [u8], inout tape: [i64]) -> Result<(), crate::lex::Fault>
   record(input, inout pos, inout tape, -1, 0, false)?;
   crate::lex::skip_whitespace(input, inout pos, n);
   if pos != n { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 11 }); }
+  navigation(tape, pos);
   return Ok::<(), crate::lex::Fault>(());
 }
 
@@ -589,9 +732,12 @@ fn scan_object_records(input: [u8], inout tape: [i64]) -> Result<(), crate::lex:
   ensures is_ok(result) ==> contained(tape, 1, len(tape) / 6, 0)
   ensures is_ok(result) ==> tree_ok(tape, 0, len(tape) / 6)
   ensures is_ok(result) ==> ordered(tape, 0, len(tape) / 6)
+  ensures is_ok(result) ==> object_members(tape, 0, len(tape) / 6)
   ensures is_ok(result) ==> tape[0] == 6
   ensures (len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_ok(result)
   ensures (len(input) == 15 && input[0] == 123 && member4(input, 1) && input[14] == 125) ==> is_ok(result)
+  ensures is_ok(result) ==> first_child(tape)
+  ensures is_ok(result) ==> sibling_chain(tape)
 {
   arr_reserve(inout tape, 192);
   let n: i64 = len(input);
@@ -602,6 +748,7 @@ fn scan_object_records(input: [u8], inout tape: [i64]) -> Result<(), crate::lex:
   open_container(input, inout pos, inout tape, -1, 0, 6)?;
   crate::lex::skip_whitespace(input, inout pos, n);
   if pos != n { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 11 }); }
+  navigation(tape, pos);
   return Ok::<(), crate::lex::Fault>(());
 }
 
@@ -622,7 +769,11 @@ pub fn scan(input: [u8]) -> Checked ! alloc
   ensures is_variant(result, Checked::Tape) ==> (forall t in 0..len(variant_field(result, Checked::Tape, tape)) / 6: ((variant_field(result, Checked::Tape, tape)[6 * t] <= 4 || variant_field(result, Checked::Tape, tape)[6 * t] == 7) ==> (variant_field(result, Checked::Tape, tape)[6 * t + 5] == 0 || (variant_field(result, Checked::Tape, tape)[6 * t + 5] == 1 && (variant_field(result, Checked::Tape, tape)[6 * t] == 4 || variant_field(result, Checked::Tape, tape)[6 * t] == 7)))))
   ensures is_variant(result, Checked::Tape) ==> contained(variant_field(result, Checked::Tape, tape), 1, len(variant_field(result, Checked::Tape, tape)) / 6, 0)
   ensures is_variant(result, Checked::Tape) ==> tree_ok(variant_field(result, Checked::Tape, tape), 0, len(variant_field(result, Checked::Tape, tape)) / 6)
+  ensures is_variant(result, Checked::Tape) ==> ordered(variant_field(result, Checked::Tape, tape), 0, len(variant_field(result, Checked::Tape, tape)) / 6)
+  ensures is_variant(result, Checked::Tape) ==> object_members(variant_field(result, Checked::Tape, tape), 0, len(variant_field(result, Checked::Tape, tape)) / 6)
   ensures (len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_variant(result, Checked::Tape)
+  ensures is_variant(result, Checked::Tape) ==> first_child(variant_field(result, Checked::Tape, tape))
+  ensures is_variant(result, Checked::Tape) ==> sibling_chain(variant_field(result, Checked::Tape, tape))
 {
   let mut tape: [i64] = alloc(0, 0);
   let root: Result<(), crate::lex::Fault> = scan_records(input, inout tape);
@@ -654,8 +805,11 @@ fn scan_document(input: [u8], object: bool) -> crate::json::JsonParse from(input
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> contained(variant_field(result, crate::json::JsonParse::Parsed, document).tape, 1, len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6, 0)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> tree_ok(variant_field(result, crate::json::JsonParse::Parsed, document).tape, 0, len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6)
   ensures (object && is_variant(result, crate::json::JsonParse::Parsed)) ==> ordered(variant_field(result, crate::json::JsonParse::Parsed, document).tape, 0, len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> object_members(variant_field(result, crate::json::JsonParse::Parsed, document).tape, 0, len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6)
   ensures (len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_variant(result, crate::json::JsonParse::Parsed)
   ensures (object && len(input) == 15 && input[0] == 123 && member4(input, 1) && input[14] == 125) ==> is_variant(result, crate::json::JsonParse::Parsed)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> first_child(variant_field(result, crate::json::JsonParse::Parsed, document).tape)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> sibling_chain(variant_field(result, crate::json::JsonParse::Parsed, document).tape)
 {
   let mut tape: [i64] = alloc(0, 0);
   let mut root: Result<(), crate::lex::Fault> = Ok::<(), crate::lex::Fault>(());
@@ -720,6 +874,9 @@ pub fn parse(input: [u8], object: bool) -> crate::json::JsonParse from(input) ! 
   ensures (len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_variant(result, crate::json::JsonParse::Parsed)
   // HC-7: a one-member object line `{"....":"...."}` of ASCII bytes (four-byte key and string) is Parsed.
   ensures (object && len(input) == 15 && crate::lex::ascii15(input, 0) && input[0] == 123 && member4(input, 1) && input[14] == 125) ==> is_variant(result, crate::json::JsonParse::Parsed)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> first_child(variant_field(result, crate::json::JsonParse::Parsed, document).tape)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> sibling_chain(variant_field(result, crate::json::JsonParse::Parsed, document).tape)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> object_members(variant_field(result, crate::json::JsonParse::Parsed, document).tape, 0, len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6)
 {
   let n: i64 = len(input);
   if n > 16777216 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }

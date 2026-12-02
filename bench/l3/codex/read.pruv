@@ -26,6 +26,7 @@ pub enum Absorbed { Open, Full }
 
 pub fn absorb(d: crate::json::JsonDocument, data: i64, inout h: Held) -> Absorbed ! alloc
   requires ok(h) && crate::json::doc_strings(d)
+  requires crate::json::doc_ordered(d) && crate::json::doc_parents(d)
   ensures ok(h)
 {
   let children: crate::util::Bounds = crate::util::children(d, data);

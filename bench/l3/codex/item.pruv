@@ -114,6 +114,7 @@ fn direct_text(d: crate::json::JsonDocument, tf: i64) -> Option<ref str> from(d)
 
 fn owned_text(d: crate::json::JsonDocument, c: i64, tf: i64) -> str ! alloc
   requires crate::json::doc_strings(d)
+  requires crate::json::doc_ordered(d) && crate::json::doc_parents(d)
   ensures len(result) <= 120000000
 {
   let none: str = "";
@@ -121,13 +122,19 @@ fn owned_text(d: crate::json::JsonDocument, c: i64, tf: i64) -> str ! alloc
   if crate::access::kind(d, c) != 5 { return copy(none); }
   let children: crate::util::Bounds = crate::util::children(d, c);
   let mut child: i64 = children.lo;
-  // the joined parts; a part that is not an object has no `text` field. The length guard only bounds the proof.
+  // A non-root field fits in its parent's span. The field contract also allows record zero
+  // for at most one cursor (the value in tape[4]); reserve one decoded source for that case.
   let mut out: String = string_new();
-  while child < children.hi && len(out) <= 60000000
-    invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6 && len(out) <= 120000000
+  while child < children.hi
+    invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6
+    invariant len(out) <= 6 * len(d.source) + 2 * child
+    invariant child < children.hi ==> len(out) <= 3 * d.tape[6 * child + 1] + 3 * len(d.source) + 2 * child
+    invariant child < children.hi && child <= d.tape[4] ==> len(out) <= 3 * d.tape[6 * child + 1] + 2 * child
     decreases len(d.tape) / 6 - child
   {
     let pt: i64 = crate::util::field(d, child, "text");
+    assert pt > 0 ==> (d.tape[6 * child + 1] <= d.tape[6 * pt + 1] && d.tape[6 * pt + 2] <= d.tape[6 * child + 2]);
+    assert pt == 0 ==> child == d.tape[4];
     child = crate::util::sibling(d, child);
     match crate::access::plain_str(d, pt) {
       Some(x) => {
@@ -200,6 +207,7 @@ fn item_type(d: crate::json::JsonDocument, ty: i64) -> i64 ! alloc
 
 pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
   requires crate::json::doc_strings(d)
+  requires crate::json::doc_ordered(d) && crate::json::doc_parents(d)
   ensures len(result.reply) <= 32768
   ensures result.clipped ==> len(result.reply) > 32764
   ensures is_some(result.created) ==> len(some_val(result.created)) == 24
