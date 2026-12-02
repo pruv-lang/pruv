@@ -716,6 +716,19 @@
    }
   },
   {
+   "name": "list_oversize_child_alive",
+   "mode": "list",
+   "list_actions": [
+    {
+     "oversize": 8388700
+    }
+   ],
+   "timeout": 1500,
+   "expected": {
+    "error": "read-failed"
+   }
+  },
+  {
    "name": "list_oversize",
    "mode": "list",
    "list_actions": [
@@ -4006,6 +4019,19 @@
      "exit": 3
     }
    ],
+   "expected": {
+    "error": "read-failed"
+   }
+  },
+  {
+   "name": "read_turns_oversize_child_alive",
+   "mode": "read",
+   "pages_actions": [
+    {
+     "oversize": 8388700
+    }
+   ],
+   "timeout": 1500,
    "expected": {
     "error": "read-failed"
    }

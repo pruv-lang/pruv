@@ -224,7 +224,7 @@ fn child_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
 struct Rpc {
     child: Child,
     stdin: Option<ChildStdin>,
-    rx: Receiver<Vec<u8>>,
+    rx: Receiver<Option<Vec<u8>>>,
     deadline: Instant,
     line: Vec<u8>,
 }
@@ -235,8 +235,9 @@ enum Kind {
     Response,
 }
 
-// Pruv: rpc::receive (64 KiB reads, lines split at '\n', a line over the cap ends the stream: read-failed)
-fn read_lines(mut stdout: ChildStdout, tx: SyncSender<Vec<u8>>) {
+// Pruv: rpc::receive (64 KiB reads, lines split at '\n', a line over the cap ends the stream: read-failed at once,
+// as the oracle, even while the child lives; `None` on the channel)
+fn read_lines(mut stdout: ChildStdout, tx: SyncSender<Option<Vec<u8>>>) {
     let (mut chunk, mut pending) = (vec![0u8; 65_536], Vec::new());
     loop {
         let n = match stdout.read(&mut chunk) {
@@ -246,13 +247,18 @@ fn read_lines(mut stdout: ChildStdout, tx: SyncSender<Vec<u8>>) {
         let mut rest = &chunk[..n];
         while let Some(k) = rest.iter().position(|&c| c == b'\n') {
             pending.extend_from_slice(&rest[..k]);
-            if pending.len() > LINE_CAP || tx.send(std::mem::take(&mut pending)).is_err() {
+            if pending.len() > LINE_CAP {
+                let _ = tx.send(None);
+                return;
+            }
+            if tx.send(Some(std::mem::take(&mut pending))).is_err() {
                 return;
             }
             rest = &rest[k + 1..];
         }
         pending.extend_from_slice(rest);
         if pending.len() > LINE_CAP {
+            let _ = tx.send(None);
             return;
         }
     }
@@ -388,10 +394,11 @@ impl Rpc {
     // Pruv: rpc::step (one line into self.line, or timeout / closed)
     fn step(&mut self) -> Result<(), Fail> {
         match self.rx.recv_timeout(self.deadline.saturating_duration_since(Instant::now())) {
-            Ok(line) => {
+            Ok(Some(line)) => {
                 self.line = line;
                 Ok(())
             }
+            Ok(None) => Err("read-failed"),
             Err(RecvTimeoutError::Timeout) => Err("timeout"),
             // stdout ended: the oracle waits for the child (10 ms polls) up to the deadline; an exit is read-failed,
             // a child still alive at the deadline is a timeout
