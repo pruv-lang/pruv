@@ -1752,6 +1752,18 @@
    }
   },
   {
+   "name": "read_code_string",
+   "mode": "read",
+   "pages_actions": [
+    {
+     "raw": "{\"id\":3,\"error\":{\"code\":\"-32601\",\"message\":\"x\"}}"
+    }
+   ],
+   "expected": {
+    "error": "read-failed"
+   }
+  },
+  {
    "name": "read_code_positive",
    "mode": "read",
    "pages_actions": [
