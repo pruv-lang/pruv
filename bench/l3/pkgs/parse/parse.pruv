@@ -633,7 +633,7 @@ fn container(input: [u8], validated: bool, inout pos: i64, inout tape: [i64], id
     decreases end - pos + 1
   {
     if object {
-      let key_start: i64 = len(tape) / 6;
+      ghost let key_start: i64 = len(tape) / 6;
       record(input, validated, inout pos, inout tape, id, depth, true)?;
       reveal contained, member_run in {
         assert object ==> member_run(tape, id, len(tape) / 6, true);
@@ -657,7 +657,7 @@ fn container(input: [u8], validated: bool, inout pos: i64, inout tape: [i64], id
       if input[pos] != 58 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 8 }); }
       pos = pos + 1;
     }
-    let value_start: i64 = len(tape) / 6;
+    ghost let value_start: i64 = len(tape) / 6;
     assert linked(tape, id + 1, value_start, id);
     assert object_members(tape, id + 1, value_start);
     assert object ==> member_run(tape, id, value_start, true);
