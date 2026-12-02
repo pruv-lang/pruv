@@ -390,7 +390,8 @@ are the known limits of this slice:
   after the reap the streams get a 50 ms grace, then a stream still open is left to its reader thread, which discards
   what it reads, and counts as ended (SPEC R-6l-5, `PRUV_PROC_GRACE_MS`; the hand `kill()` + `wait()` returns at the
   reap the same way). The stdin writer of `ev_proc_write_for` gets the same 50 ms grace, except a writer that already
-  missed its deadline, which gets none (DEADLINE rule 7, SPEC R-6l-5b).
+  missed its deadline, which gets none (DEADLINE rule 7, SPEC R-6l-5b); on unix there is no writer thread
+  (SPEC R-6l-5d).
 - **A wait on a loop that can never produce an event blocks forever** when `timeout_ms == -1`, for example an
   empty loop or a loop whose only slots already reported their one-time events. Programs pass a timeout or keep
   a timer slot. This is documented, not solved by a requires.
@@ -932,8 +933,8 @@ the user API.
 | `accept` | an accept thread reports an accept error | slot code 6 |
 | `proc_io` | a process collector or stdin write fails | slot code 7 |
 | `reap` | reaping or killing a child fails | code 8 |
-| `write_for` | the stdin writer thread of `ev_proc_write_for` reports a write error | half-close, no code (§8b) |
-| `writer_panic` | the stdin writer thread of `ev_proc_write_for` panics | half-close, then code 8 when the slot ends (§8b) |
+| `write_for` | the stdin writer thread of `ev_proc_write_for` (unix: the direct write) reports a write error | half-close, no code (§8b) |
+| `writer_panic` | the stdin writer thread of `ev_proc_write_for` panics (writer thread only, not on unix) | half-close, then code 8 when the slot ends (§8b) |
 
 The test build also keeps a counter of live loop threads that the Rust host driver can read, so thread leaks are
 testable. Neither is a user API.
@@ -1261,7 +1262,7 @@ Rules:
 5. **Half-close is not an error.** `ev_proc_write_for` does not record its deadline or write error anywhere: it
    is not remembered for `ev_close`, and `ev_error`, the event and the buffer are unchanged. A program cannot tell
    a deadline from a closed pipe (later work: a per-slot cause observer, §9). The child sees end of input once the
-   piece being written (rule 6) completes or the child exits.
+   piece being written (rule 6) completes or the child exits; on unix (no writer thread) at once.
 6. **Writer thread.** The first `ev_proc_write_for` on a slot moves the stdin endpoint into one writer thread for
    that slot (counted with the other loop threads). The thread writes a request in pieces of at most 4096 bytes
    and checks a stop flag between pieces. On a deadline the call sets the flag and returns at once: at most the
@@ -1269,7 +1270,17 @@ Rules:
    write error the thread drops stdin and ends. After the writer exists, `ev_proc_write` and
    `ev_proc_close_stdin` on that slot go through it with the same results as before (a plain write still waits
    without bound and still marks the slot failed, code 7, on an error). An empty `data` succeeds at once and does
-   not start the writer.
+   not start the writer. **On unix (SD-LANG-23, SPEC R-6l-5d) there is no writer thread:** `ev_proc_write_for`
+   writes the caller's bytes on the caller thread, as the hand does: stdin is made non-blocking for the call (its
+   flags are restored after) and `poll(POLLOUT)` waits for room until the deadline. On a deadline the bytes the
+   pipe already took reach the child and stdin is dropped at once; nothing of the request is copied or outlives the
+   call. The first write is always tried; a later one (after a partial write, an interrupted call or a poll return)
+   only before the deadline, so a write never succeeds past it. If the fd flags cannot be restored the call counts
+   as a write error (half-close), so no non-blocking stdin is left behind. `ev_proc_write` and
+   `ev_proc_close_stdin` then act on stdin directly. With `timeout_ms == 0` the first write still runs, so a
+   request the pipe takes at once succeeds and keeps stdin open (the writer thread off unix half-closes on 0).
+   Rules 7 and 8 apply only where the writer thread exists
+   (Windows); of the hooks in rule 11, `write_for` also covers the unix direct write, `writer_panic` does not.
 7. **Ending the slot.** `ev_proc_wait`, `ev_proc_wait_for` (when it frees), `ev_remove` and `ev_close` stop the
    writer first, then end the process as before, then join the writer. A writer blocked in a piece is released
    when the child reads or exits; a killed child releases it at once. A writer still blocked after the 50 ms grace
@@ -1282,18 +1293,20 @@ Rules:
 10. **Lowering.** Rust and LLVM use the same runtime functions `pruv_ev_wait_for` and `pruv_ev_write_for` (LLVM
     through the shim adapters `pruv_g6_ev_proc_wait_for` and `pruv_g6_ev_proc_write_for`). Default foreign
     requires checks cover the slot, kind, open and timeout requires.
-11. **Test hooks.** `write_for`: the writer thread reports a write error before writing anything (a half-close).
+11. **Test hooks.** `write_for`: the writer thread (on unix the direct write) reports a write error before writing
+    anything (a half-close).
     `writer_panic`: the writer thread panics before writing anything; the waiting call sees a write error (a
-    half-close) and ending the slot reports code 8 (rule 7).
+    half-close) and ending the slot reports code 8 (rule 7); writer thread only (not on unix).
 
 Tests:
 
 | Test | What it checks |
 |---|---|
 | `tests/runtime/g10a_r23_wait_for` | a child that closes stdout and keeps running 400 ms: a 20 ms `ev_proc_wait_for` returns kept (kind 3, stdin still open, count and `ev_exit` unchanged), a later one frees the slot with exit 3; a child that runs 120 s: waits of 0 and 30 ms keep the slot and `ev_remove` ends it, all well under the child's run time; a slot failed by a plain `ev_proc_write` (code 7) is freed at once by a 24 h `ev_proc_wait_for`; no thread left |
-| `tests/runtime/g10a_r24_write_for` | a child that never reads: a 1 MiB `ev_proc_write_for` half-closes within the deadline, the slot is not failed, its stdout ("ready") is still read; a child that takes N bytes and exits: the write half-closes on the broken pipe and the child's output and exit status are still read (Grok P11); a successful write keeps stdin open and a later `ev_proc_write` / `ev_proc_close_stdin` go through the writer (the child counts 1 MiB + 5 bytes); an empty write keeps stdin open; `ev_close` is `Ok`; no thread left |
+| `tests/runtime/g10a_r24_write_for` | a child that never reads: a 1 MiB `ev_proc_write_for` half-closes within the deadline, the slot is not failed, its stdout ("ready") is still read; a child that takes N bytes and exits: the write half-closes on the broken pipe and the child's output and exit status are still read (Grok P11); a successful write keeps stdin open and a later `ev_proc_write` / `ev_proc_close_stdin` go through the writer (on unix: act on stdin directly) (the child counts 1 MiB + 5 bytes); an empty write keeps stdin open; `ev_close` is `Ok`; no thread left |
 | `tests/runtime/g10a_r25_write_hook` | hook `write_for`: the writer reports an error before writing; the write half-closes, the slot is not failed, the child sees end of input and exits 0 |
-| `tests/runtime/g10a_r26_writer_panic` | hook `writer_panic`: the writer panics before writing; the write half-closes, the child exits 0, the slot is freed with exit 0 and `ev_close` is `Err(8)`; no thread left |
+| `tests/runtime/g10a_r26_writer_panic` | hook `writer_panic`: the writer panics before writing; the write half-closes, the child exits 0, the slot is freed with exit 0 and `ev_close` is `Err(8)`; no thread left. On unix (no writer thread): the 64 KiB land on the caller thread and the child counts them |
+| `tests/runtime/g10a_sdl23_write_deadline_memory` | unix: an 8 MiB `ev_proc_write_for` to stdin a grandchild never reads half-closes at the 30 ms deadline; the heap peak during the call grows by under 1 MiB (no copy of the request), nothing stays alive after it and no thread is started |
 | `tests/g10_async/proof/ev_proc_wait_for.pruv` | both branches of the result verify; `ev_proc_wait` is still required after a kept result |
 | `tests/g10_async/proof/ev_proc_write_for.pruv` | `ev_proc_write_for`, then `ev_proc_close_stdin` only under `ev_write_open` |
 | `tests/must_reject/g10a_v_wait_for_kind` | `verify` / `call_requires`: `ev_proc_wait_for` on a timer slot |

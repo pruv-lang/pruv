@@ -1,0 +1,13 @@
+// spec: R-6l-5d reject
+// SD-LANG-23: a write that misses its deadline half-closes stdin on the caller thread, so stdin may be closed after
+// ev_proc_write_for; closing it without checking ev_write_open is not provable
+fn check(take l: Loop, a: i64, data: [u8]) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l)
+  requires 0 <= a && a < ev_cap(l)
+  requires ev_kind(l, a) == 3 && ev_write_open(l, a)
+  requires 1 <= len(data) && len(data) <= 1048576
+{
+  let q: Loop = ev_proc_write_for(move l, a, data, 30);
+  let r: Loop = ev_proc_close_stdin(move q, a);
+  return ev_proc_wait(move r, a);
+}

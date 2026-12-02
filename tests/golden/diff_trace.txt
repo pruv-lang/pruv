@@ -2155,6 +2155,7 @@ runtime|tests/runtime/g10a_sdl19_left_writer_panic.pruv	1 case: obl=31 1	default
 runtime|tests/runtime/g10a_sdl19_write_timeout_wait.pruv	1 case: obl=31 1	default=3855368e0723
 runtime|tests/runtime/g10a_sdl22_close_after_write.pruv	1 case: obl=27 1	default=a4256d2984e8
 runtime|tests/runtime/g10a_sdl22_close_past_grace.pruv	1 case: obl=27 1	default=3719a4a99633
+runtime|tests/runtime/g10a_sdl23_write_deadline_memory.pruv	1 case: obl=32 1	default=57ec7c041a7b
 runtime|tests/runtime/g10n_r01_echo_bytes.pruv	1 case: obl=20 1	default=5f849bff2484
 runtime|tests/runtime/g10n_r02_chunks.pruv	1 case: obl=34 1	default=d7089f480410
 runtime|tests/runtime/g10n_r03_half_close.pruv	1 case: obl=21 1	default=ea83fc5ae5ad

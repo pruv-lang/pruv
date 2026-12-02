@@ -9093,6 +9093,63 @@ fn pruv_ev_write(mut l: pruv_Loop, slot: i64, data: &[u8], action: i64) -> pruv_
         PruvEvResource::Process(p)=>{if action==3 {p.stdin=None;}else if p.stdin.as_mut().map_or(true,|s|::std::io::Write::write_all(s,data).is_err()){code=7;}},_=>{}
     }} if code!=0{let eof=l.public[i].eof;pruv_ev_mark(&mut l,i,code);l.public[i].eof=eof;}else if action==1 || action==3 {l.public[i].open=false;}l
 }
+// R30/R31 (SD-LANG-23): on unix ev_proc_write_for writes the caller's borrowed bytes on the caller thread, as the hand
+// does: the pipe is non-blocking for the call (its flags are restored after) and `poll(POLLOUT)` waits for room until
+// the deadline. No copy of the request and no thread; a write that misses the deadline half-closes stdin at once, so
+// nothing of the request outlives the call. Other targets keep the stdin writer thread above.
+#[cfg(unix)]
+mod pruv_ev_sys {
+    #[repr(C)] pub struct PollFd { pub fd: i32, pub events: i16, pub revents: i16 }
+    #[cfg(any(target_os="linux",target_os="android"))] pub type Nfds = ::std::os::raw::c_ulong;
+    #[cfg(not(any(target_os="linux",target_os="android")))] pub type Nfds = ::std::os::raw::c_uint;
+    #[cfg(any(target_os="linux",target_os="android"))] pub const O_NONBLOCK: i32 = 0o4000;
+    #[cfg(not(any(target_os="linux",target_os="android")))] pub const O_NONBLOCK: i32 = 4;
+    pub const F_GETFL: i32 = 3; pub const F_SETFL: i32 = 4; pub const POLLOUT: i16 = 4;
+    extern "C" { pub fn fcntl(fd: i32, cmd: i32, ...) -> i32; pub fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32; }
+}
+// 0: all written, 1: write error, 2: deadline passed with bytes left
+#[cfg(unix)]
+fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadline: ::std::time::Instant) -> u8 {
+    use pruv_ev_sys::*;
+    let fd=::std::os::unix::io::AsRawFd::as_raw_fd(s);
+    let fl=unsafe { fcntl(fd,F_GETFL) };
+    if fl<0 || (fl & O_NONBLOCK==0 && unsafe { fcntl(fd,F_SETFL,fl | O_NONBLOCK) }<0) { return 1; }
+    let mut off=0usize; let mut r=0u8;
+    //@hook write_for r=1;
+    // the first write is always tried; every later one (after a partial write, EINTR or a poll return) only before
+    // the deadline, so a write never succeeds past it
+    let mut first=true;
+    while r==0 && off<data.len() {
+        if !first && ::std::time::Instant::now()>=deadline { r=2; break; }
+        first=false;
+        match ::std::io::Write::write(s,&data[off..]) {
+            Ok(0)=>r=1, Ok(n)=>off+=n,
+            Err(e) if e.kind()==::std::io::ErrorKind::Interrupted=>{},
+            Err(e) if e.kind()==::std::io::ErrorKind::WouldBlock=>{
+                let now=::std::time::Instant::now(); if now>=deadline { r=2; break; }
+                let ms=((deadline-now).as_micros()+999)/1000;
+                let mut p=PollFd { fd, events: POLLOUT, revents: 0 };
+                if unsafe { poll(&mut p,1,ms.min(i32::MAX as u128) as i32) }<0 && ::std::io::Error::last_os_error().kind()!=::std::io::ErrorKind::Interrupted { r=1; }
+            },
+            Err(_)=>r=1,
+        }
+    }
+    // a failed restore must not leave a non-blocking stdin behind: it counts as a write error (the caller half-closes)
+    if fl & O_NONBLOCK==0 {
+        loop { if unsafe { fcntl(fd,F_SETFL,fl) }>=0 { break; } if ::std::io::Error::last_os_error().kind()!=::std::io::ErrorKind::Interrupted { if r==0 { r=1; } break; } }
+    }
+    r
+}
+#[cfg(unix)]
+fn pruv_ev_write_for(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_Loop {
+    l.last=-1; if !pruv_ev_valid(&l,slot,3) || !l.public[slot as usize].open || !(0..=86400000).contains(&ms) {pruv_ev_fail(&mut l,1);return l;}
+    let i=slot as usize; if data.is_empty() {return l;}
+    let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64);
+    let r=match &mut l.slots[i] { PruvEvResource::Process(p)=>p.stdin.as_mut().map_or(1,|s| pruv_ev_write_direct(s,data,deadline)), _=>1 };
+    if r!=0 { pruv_ev_half(&mut l,i); }
+    l
+}
+#[cfg(not(unix))]
 fn pruv_ev_write_for(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_Loop {
     l.last=-1; if !pruv_ev_valid(&l,slot,3) || !l.public[slot as usize].open || !(0..=86400000).contains(&ms) {pruv_ev_fail(&mut l,1);return l;}
     let i=slot as usize; if data.is_empty() {return l;}
