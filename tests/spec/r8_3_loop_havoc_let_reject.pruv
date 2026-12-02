@@ -1,7 +1,7 @@
 // spec: R-8-3 reject
 // SD-LANG-28 (R-8-3 retry scope): the first check of the invariant `j <= stop` gives up (as r8_3_two_lets_retry_reject);
 // the retry names `v` (its term `j + 1` is in the goal) but not `w`, whose term `j + 2` reaches the path only through
-// the inner loop's havoc (its invariant `found <= w`). The invariant is false (tape[6 * v + 3] is bounded by
+// the inner loop's havoc (its invariant `found <= w`; `found` is reset before the loop, so only line 17 fails). The invariant is false (tape[6 * v + 3] is bounded by
 // len(tape) / 6, not by stop): rejected. pruv-proof/tests/unrelated_decls.rs checks which lets the retry names.
 pub struct Doc {
   tape: [i64],
@@ -21,7 +21,7 @@ fn field(d: Doc, obj: i64) -> i64
     let w: i64 = j+2;
     if v >= stop { j=stop; }
     else {
-      let mut k: i64 = 0;
+      let mut k: i64 = 0; found = -1;
       while k < 2 invariant 0 <= k && k <= 2 && found <= w decreases 2-k { found = w; k = k+1; }
       j = d.tape[6*v+3];
     }

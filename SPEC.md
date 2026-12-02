@@ -582,7 +582,9 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   A `String` argument (a local, parameter, field path or temporary) assumes `W` the same way (SD-LANG-28): hand Rust
   `s.is_char_boundary(i)` on a `&String` derefs to `&str`, and every `String` is valid UTF-8 (it is built only from
   `str` text and checked bytes). Tests: [one of four positions](tests/spec/r6b_5a_string_four.pruv), rejected
-  [one of three positions](tests/spec/r6b_5a_string_three.pruv). A `[u8]` argument still learns nothing.
+  [one of three positions](tests/spec/r6b_5a_string_three.pruv), accept on a field path
+  [p.name](tests/spec/r6b_5a_string_field.pruv). A `[u8]` argument is rejected before verification
+  (`type/type_mismatch`, [test](tests/must_reject/g2b_boundary_type.pruv)).
 - R-6b-5b **`floor_char_boundary(s, i)` is the library floor (SD-LANG-20, hand `str::floor_char_boundary`).** A code-only
   builtin (like `find_byte`; in a contract it is `effect_in_contract`) on a `str` or `String` `s` and an `i64` `i`, with
   the value of hand Rust `s.floor_char_boundary(i as usize) as i64`: `len(s)` when `i >= len(s)`, otherwise the
@@ -6479,7 +6481,8 @@ safety net. The program may be correct; make the proof easier. What helps, in or
   search does not take this retry. Only the lets whose term occurs in the goal itself (the obligation or its goal
   facts) are named (SD-LANG-28); a let whose term reaches the goal only through a path fact (a loop havoc's
   invariant, a call summary, a branch condition, an assignment) stays expanded. Naming is an equivalence (the defining
-  equation is added), so the scope changes no verdict; it keeps the retried query close to the first one (65 spec
+  equation is added), and the retry is skipped when no let is selected. A solver with resource limits may still
+  answer differently on the narrower query, so the scope is measured, not proved, to keep verdicts (65 spec
   programs: same verdicts, 115.8 s before vs 112.7 s after; the two retried tests 4.8 s to 2.9 s and 8.7 s to 6.2 s). The quantifier is then instantiated at `t = v`, so
   `forall t in 0..len(tape) / 6: t < tape[6 * t + 3]` gives `v < tape[6 * v + 3]` with no proof-only `assert`.
   Queries that prove (or fail with a counterexample) are unchanged. Tests: [accept](tests/spec/r8_3_let_trigger.pruv),
