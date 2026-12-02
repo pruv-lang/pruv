@@ -55,7 +55,8 @@ fn core_new(take p0: [i64], d: crate::json::JsonDocument, count0: i64, objects0:
   let result_id: i64 = crate::packet::field(d,0,"result");
   let mut tools: i64 = -1; if result_id >= 0 { tools = crate::packet::field(d,result_id,"tools"); }
   let c: crate::packet::Counts = crate::packet::page(inout p,d,tools,count0,objects0);
-  return crate::packet::shorten(move p,c.end);
+  // hand 391 returns `out` as is: `page` leaves p at its logical end (c.end == len(p)).
+  return p;
 }
 // NEW-END
 pub fn keep_old(b: [u8], p: [i64]) -> i64 ! alloc

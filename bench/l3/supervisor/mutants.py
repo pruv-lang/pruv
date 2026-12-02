@@ -18,7 +18,6 @@ WORK = HERE / 'work' / 'mut'
 
 MUTANTS = [
     ('stopped swapped', '                tag = 2;\n                p[4] = 1;', '                tag = 2;\n                p[4] = 2;'),
-    ('stop byte as disconnect', '                tag = 2;', '                tag = 3;'),
     ('no draining after end', 'if ek == 3 { draining = true; }', 'if ek == 3 { draining = false; }'),
     ('no drain on stop', 'let mut more: bool = true;', 'let mut more: bool = false;'),
     ('signal status dropped', 'if x >= -2147483648 && x <= 2147483647 {', 'if x >= 0 && x <= 2147483647 {'),

@@ -312,7 +312,7 @@ fn put_field(src: &[u8], sp: Option<Span>, cap: usize, nonempty: bool, out: &mut
 }
 
 // Returns (new packet, new count, new objects).
-pub fn core_hand(src: &[u8], t: &[i64], p0: &[i64], count0: i64, objects0: i64) -> (Vec<i64>, i64, i64) {
+pub fn core_hand(src: &[u8], t: &[i64], p0: Vec<i64>, count0: i64, objects0: i64) -> (Vec<i64>, i64, i64) {
     let mut count = count0;
     let mut objects = objects0;
     let tools = field(src, t, 0, b"result").and_then(|r| field(src, t, r, b"tools"));
@@ -331,9 +331,11 @@ pub fn core_hand(src: &[u8], t: &[i64], p0: &[i64], count0: i64, objects0: i64) 
             }
         }
     }
+    // SHAPE-DIFF-25 A6: with no tools array the owned packet is returned as it is (Pruv `page` early return).
+    let Some((mut j, stop)) = arr else { return (p0, count, objects) };
     let mut out: Vec<i64> = Vec::with_capacity(p0.len() + reserve);
-    out.extend_from_slice(p0);
-    let Some((mut j, stop)) = arr else { return (out, count, objects) };
+    out.extend_from_slice(&p0);
+    drop(p0);
     let mut seen = 0usize;
     while j < stop && seen < 1_048_576 && objects < 500 {
         let cur = j;

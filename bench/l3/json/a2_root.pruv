@@ -6,9 +6,12 @@ pub fn parse_tape(input: [u8]) -> [i64] ! alloc
 {
   let parsed: crate::json::JsonParse = crate::parse::parse(input, false);
   match parsed {
-    // 4.4zh-NB (gap): a borrowing binder's field cannot move out (`move document.tape` and a `take` param are
-    // `type/borrow_signature`), so the tape is copied once here where the hand returns `parser.tape` itself.
-    crate::json::JsonParse::Parsed(document) => { let tape: [i64] = copy(document.tape); return tape; }
+    // The tape moves out as the hand returns `parser.tape` (no copy): a borrowing payload moves whole first
+    // (`move document.tape` alone is `type/borrow_signature`), then its owned field moves.
+    crate::json::JsonParse::Parsed(document) => {
+      let whole: crate::json::JsonDocument = move document;
+      return move whole.tape;
+    }
     crate::json::JsonParse::Failed(error) => {
       let mut out: [i64] = alloc(0, 0);
       arr_push(inout out, -1, error.position, error.kind);

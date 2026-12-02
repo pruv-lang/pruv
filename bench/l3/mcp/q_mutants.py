@@ -14,9 +14,9 @@ MUTANTS=[
  ('early-pages','root.pruv','page >= 5 ||','page >= 1 ||'),
  ('missing-command','root.pruv','if error == 2 && command_missing','if error == 3 && command_missing'),
  ('drop-title','packet.pruv','"title"','"absentTitle"'),
- ('description-cap','packet.pruv','{ return 65536; }','{ return 10; }'),
+ ('description-cap','packet.pruv','65536,false','10,false'),
  ('readonly','packet.pruv','p[base+6]=1;','p[base+6]=0;'),
- ('destructive','packet.pruv','{ p[base+7]=0; } else if d.tape[6*ah.b] == 2 { p[base+7]=1; }','{ p[base+7]=-1; } else if d.tape[6*ah.b] == 2 { p[base+7]=-1; }'),
+ ('destructive','packet.pruv','1 => { p[base+7]=0; } 2 => { p[base+7]=1; }','1 => { p[base+7]=-1; } 2 => { p[base+7]=-1; }'),
 ]
 def main():
  spec=importlib.util.spec_from_file_location('common',HERE.parent/'supervisor/common.py')
