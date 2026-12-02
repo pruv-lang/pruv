@@ -1,6 +1,4 @@
-// listCodex row building (non-win32): the first 50 raw entries of result.data (else result.threads), valid ids only.
-// List row (9 words): thread ref, title ref, updatedAt ref, path ref, origin (-1 absent, 0 other, 1 lair).
-// Text order per row: thread, title, updatedAt, path (the refs tile the text).
+// Render the first 50 raw entries of result.data (else result.threads), keeping valid ids only.
 
 struct ListFields { data: i64, threads: i64 }
 
@@ -73,31 +71,31 @@ fn title(d: crate::json::JsonDocument, row: RowFields) -> str ! alloc
   return title_field(d, row.preview);
 }
 
-// Return bytes appended, zero for a skipped id/path, or -1 for a full packet.
-fn put_field(inout tx: [u8], v: str, thread: bool) -> i64 ! alloc
-  requires len(tx) <= 100000000
-  ensures result >= -1 && len(tx) <= 100000000
-  ensures result <= 0 ==> len(tx) == len(old(tx))
-  ensures result > 0 ==> len(tx) == len(old(tx)) + result
+// Write the thread at the start of an admitted row, or its optional path.
+fn put_field(inout out: [u8], v: str, thread: bool) -> i64 ! alloc
+  requires len(out) + 13 + 6 * len(v) <= 1099511627776
+  ensures old(len(out)) <= len(out) && len(out) <= old(len(out)) + 13 + 6 * len(v)
 {
   if thread && !crate::names::valid_thread(v) { return 0; }
-  if len(v) > 100000000 - len(tx) { return -1; }
-  arr_append(inout tx, v, 0, len(v));
+  if thread {
+    if len(out) > 1 { crate::output::literal(inout out, ","); }
+    crate::output::put(inout out, "{\"thread\":", str_bytes(v), 0, len(v));
+  } else if len(v) > 0 {
+    crate::output::put(inout out, ",\"path\":", str_bytes(v), 0, len(v));
+  }
   return len(v);
 }
 
-fn put_string(d: crate::json::JsonDocument, id: i64, inout tx: [u8], thread: bool) -> i64 ! alloc
-  requires crate::json::doc_strings(d) && len(tx) <= 100000000
-  ensures result >= -1 && len(tx) <= 100000000
-  ensures result <= 0 ==> len(tx) == len(old(tx))
-  ensures result > 0 ==> len(tx) == len(old(tx)) + result
+fn put_string(d: crate::json::JsonDocument, id: i64, inout out: [u8], thread: bool) -> i64 ! alloc
+  requires crate::json::doc_strings(d) && len(out) + 13 + 6 * 50331648 <= 1099511627776
+  ensures old(len(out)) <= len(out) && len(out) <= old(len(out)) + 13 + 6 * 50331648
 {
   match crate::access::plain_str(d, id) {
-    Some(v) => { return put_field(inout tx, v, thread); }
+    Some(v) => { return put_field(inout out, v, thread); }
     None => {
       if crate::access::kind(d, id) != 4 { return 0; }
       let v: str = crate::util::str_at(d, id);
-      return put_field(inout tx, v, thread);
+      return put_field(inout out, v, thread);
     }
   }
 }
@@ -123,32 +121,22 @@ fn origin(d: crate::json::JsonDocument, id: i64) -> i64 ! alloc
   }
 }
 
-// The 24 stamp bytes lent for the call and appended (hand `render_rows` writes the String bytes; no temporary copy).
-fn put24(inout tx: [u8], b: [u8]) -> () ! alloc
-  requires len(tx) <= 100000000 && len(b) <= 24
-  ensures len(tx) == len(old(tx)) + len(b)
-{
-  arr_append(inout tx, b, 0, len(b));
-}
-
-pub fn build(d: crate::json::JsonDocument, rid: i64) -> [i64] ! alloc
+pub fn build(d: crate::json::JsonDocument, rid: i64) -> [u8] ! alloc
   requires crate::json::doc_strings(d)
-  ensures len(result) >= 3
+  ensures len(result) >= 2
 {
-  let empty: [u8] = alloc(0, 0);
   let page: ListFields = list_fields(d, rid);
   let mut data: i64 = page.data;
   if crate::access::kind(d, data) != 5 { data = page.threads; }
   let children: crate::util::Bounds = crate::util::children(d, data);
   let mut child: i64 = children.lo;
-  let mut rows: [i64] = alloc(0, 0);
-  let mut tx: [u8] = alloc(0, 0);
-  let mut count: i64 = 0;
+  let mut out: [u8] = alloc(0, 0);
+  crate::output::literal(inout out, "[");
   let mut k: i64 = 0;
+  // Each of the three strings has a decoded bound of 50331648 and escapes to at most 6x its length.
+  // The 24-byte stamp and all the punctuation and literal fields together add at most 256 bytes.
   while child < children.hi && k < 50
-    invariant 0 <= k && k <= 50 && 0 <= count && count <= k && len(rows) == 9 * count
-    invariant forall i in 0..count: crate::packet::list_row(rows, i, len(tx))
-    invariant len(tx) <= 100000000
+    invariant 0 <= k && k <= 50 && 1 <= len(out) && len(out) <= 1 + (18 * 50331648 + 256) * k
     invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6
     decreases 50 - k
   {
@@ -157,38 +145,25 @@ pub fn build(d: crate::json::JsonDocument, rid: i64) -> [i64] ! alloc
     k = k + 1;
     if crate::access::kind(d, t) == 6 {
       let row: RowFields = row_fields(d, t);
-      let id_start: i64 = len(tx);
-      let id_len: i64 = put_string(d, row.id, inout tx, true);
-      if id_len < 0 { return crate::packet::fail(2, 6, empty); }
+      let id_len: i64 = put_string(d, row.id, inout out, true);
       if id_len > 0 {
         let one: str = title(d, row);
-        let title_start: i64 = len(tx);
-        if len(one) > 100000000 - len(tx) { return crate::packet::fail(2, 6, empty); }
-        arr_append(inout tx, one, 0, len(one));
-        let mut stamp_start: i64 = -1;
-        let mut stamp_len: i64 = 0;
-        let uf: i64 = row.updated;
-        if uf >= 0 {
-          let iso: crate::time::Iso = crate::time::iso_of(d, uf);
+        crate::output::put(inout out, ",\"title\":", str_bytes(one), 0, len(one));
+        if row.updated >= 0 {
+          let iso: crate::time::Iso = crate::time::iso_of(d, row.updated);
           match iso.at {
-            Some(sb) => {
-              stamp_start = len(tx);
-              stamp_len = 24;
-              if 24 > 100000000 - len(tx) { return crate::packet::fail(2, 6, empty); }
-              put24(inout tx, sb);
-            }
+            Some(sb) => { crate::output::put(inout out, ",\"updatedAt\":", sb, 0, 24); }
             None => {}
           }
         }
-        let mut path_start: i64 = len(tx);
-        let path_len: i64 = put_string(d, row.path, inout tx, false);
-        if path_len < 0 { return crate::packet::fail(2, 6, empty); }
-        if path_len == 0 { path_start = -1; }
+        let path_len: i64 = put_string(d, row.path, inout out, false);
         let o: i64 = origin(d, row.origin);
-        arr_push(inout rows, id_start, id_len, title_start, len(one), stamp_start, stamp_len, path_start, path_len, o);
-        count = count + 1;
+        if o == 1 { crate::output::literal(inout out, ",\"origin\":\"lair\""); }
+        else if o == 0 { crate::output::literal(inout out, ",\"origin\":\"other\""); }
+        crate::output::literal(inout out, "}");
       }
     }
   }
-  return crate::packet::list_ok(rows, count, tx);
+  crate::output::literal(inout out, "]");
+  return out;
 }

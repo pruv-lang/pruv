@@ -1,7 +1,7 @@
 # L3-5 Codex conversation import
 
 Pruv port of Lair's Codex import (`listCodex` / `readCodex`, commit 744d14af), compared with the pinned TypeScript in
-`reference/`. Design, protocol, packet layout, failure codes, policies P1-P8 and test plan: `docs/CODEX_IMPORT_SPEC.md`.
+`reference/`. The protocol, failure codes, policies P1-P8 and test plan are in `docs/CODEX_IMPORT_SPEC.md`.
 
 Run from the repository root:
 
@@ -9,10 +9,11 @@ Run from the repository root:
 PATH="$HOME/.cargo/bin:$PATH" python3 bench/l3/codex/test_impl.py
 ```
 
-The driver builds the offline Rust renderer crate (`host/`) and the string adapter, verifies and compiles `root.pruv`
-with both compilers and both backends (py/rust, py/llvm, rs/rust, rs/llvm), runs the pinned TypeScript on the same
-fixtures first (it must agree with the checked-in expected JSON), then runs each pair and compares result JSON, expected
-JSON and the requests the fake server recorded. It prints `N/N passed` per pair and exits nonzero on any mismatch.
+The driver builds the offline Rust host crate (`host/`) and the string adapter, then verifies and compiles `root.pruv`
+with rs/rust and rs/llvm. Use `--vs-py` to include the frozen py/rust and py/llvm pairs. It runs the pinned TypeScript
+and hand Rust against the checked-in fixtures, then compares each pair's output and recorded requests with the expected
+JSON and TypeScript run. It also checks the read wire bytes and compares list wire bytes with hand Rust when the results
+agree. It prints `N/N passed` per pair and exits nonzero on any mismatch.
 Build products stay in `work/` (git-ignored). Options: `--verify-only`, `--reuse-verified` (host-only edits; reuses the
 previously verified emission), `--only SUBSTRING` (fixtures whose name contains it).
 
@@ -26,10 +27,10 @@ Node (`CODEX_NODE`, default `/opt/homebrew/bin/node`, run with `--experimental-s
 | `root.pruv` | `codex_list` / `codex_read` (`! async, net, proc, alloc`), `mod` lines of the packages and local modules |
 | `rpc.pruv` | spawn (`start`), initialize + initialized (`open`), response pump (`wait`/`call`), request builders, error classes |
 | `list.pruv`, `read.pruv`, `item.pruv`, `plan.pruv`, `folder.pruv` | list rows, page absorption / held turns / collector replay / result, turn items, `codexPlan`, `folderKey` |
-| `packet.pruv`, `util.pruv` | packet assembly and checks, JSON/byte helpers (`elements`, `id_is`, `escaped`, ...) |
+| `output.pruv`, `packet.pruv`, `util.pruv` | JSON output, binary failure encoding and JSON/byte helpers |
 | `pruv.json` | manifest: relative dependencies on `../pkgs/<name>` (version 0.1) |
-| `host/` | Rust crate `codex_host`: decodes the packet and renders the TS JSON (key order as TS builds it) |
-| `harness.rs`, `str_adapter.rs` | stdin JSON request -> `sol::codex_list/read` -> one JSON line (the harness only parses requests) |
+| `host/` | Rust crate `codex_host` passes through success JSON and turns binary failures into error JSON |
+| `harness.rs`, `str_adapter.rs` | stdin JSON request → `sol::codex_list` or `sol::codex_read_wire` → one JSON line |
 | `q_server.py` | fake `codex app-server --stdio` driven by a scenario JSON; validates the handshake and every request shape, records requests |
 | `reference.mjs` | runs the pinned TS `listCodex`/`readCodex` per request against the fake, one JSON line each |
 | `common.py` | fake-binary wrapper, scenario compilation, runners, per-case checks |
@@ -53,10 +54,10 @@ compared as parsed JSON (the cursor is re-sent as the raw token on the Pruv side
 
 ## Boundary
 
-The list entry `codex_list(binary, argv, cwd, folder, timeout_ms) -> [i64]` returns a list packet or an error packet.
-The read entries `codex_read` and `codex_read_wire` take an additional `thread` argument before the timeout
-and return `[u8]`. On success these are the UTF-8 bytes of the ExternalRecord JSON object. On failure the
-buffer holds three biased little-endian words (code, stage, detail length) followed by the detail bytes.
+The list entry `codex_list(binary, argv, cwd, folder, timeout_ms) -> [u8]` returns the UTF-8 bytes of the JSON array
+on success. The read entries `codex_read` and `codex_read_wire` take an additional `thread` argument before the timeout
+and return the UTF-8 bytes of the ExternalRecord JSON object on success. Both modes encode failures as three
+little-endian 64-bit words (code + 1, stage + 1, detail length + 1) followed by the detail bytes.
 For both modes, `argv` is the NUL-terminated blob of extra arguments after `app-server --stdio`.
 
 Results (2026-11-16): `root.pruv` with its packages verifies on both compilers. `test_impl.py`: the pinned TypeScript

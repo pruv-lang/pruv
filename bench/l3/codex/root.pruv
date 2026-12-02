@@ -1,6 +1,6 @@
 // Codex conversation import (listCodex / readCodex). See docs/CODEX_IMPORT_SPEC.md.
 // Pruv owns the whole conversation with `codex app-server --stdio`: spawn, framing, request ids, response matching,
-// error mapping, paging, list filtering, turn classification, budgets, last plan and the result packet.
+// error mapping, paging, list filtering, turn classification, budgets, last plan and the rendered JSON result.
 mod json;
 mod access;
 mod jstr;
@@ -66,27 +66,12 @@ fn page_fields(d: crate::json::JsonDocument, obj: i64) -> PageFields
 }
 
 // A failed request: the child is closed and the failure returned at once (hand `?` through `run`).
-fn quit(take l: Loop, slot: i64, code: i64, stage: i64, detail: [u8]) -> [i64] ! async, net, proc, alloc
-  requires len(detail) <= 100000000
-  ensures len(result) >= 3
-{
-  crate::transport::close(move l, slot);
-  return crate::packet::fail(code, stage, detail);
-}
-
 fn quit_wire(take l: Loop, slot: i64, code: i64, stage: i64, detail: [u8]) -> [u8] ! async, net, proc, alloc
   requires len(detail) <= 100000000
   ensures len(result) >= 24
 {
   crate::transport::close(move l, slot);
   return crate::packet::wire_fail(code, stage, detail);
-}
-
-fn quit0(take l: Loop, slot: i64, code: i64, stage: i64) -> [i64] ! async, net, proc, alloc
-  ensures len(result) >= 3
-{
-  let none: [u8] = alloc(0, 0);
-  return quit(move l, slot, code, stage, none);
 }
 
 fn quit0w(take l: Loop, slot: i64, code: i64, stage: i64) -> [u8] ! async, net, proc, alloc
@@ -96,27 +81,28 @@ fn quit0w(take l: Loop, slot: i64, code: i64, stage: i64) -> [u8] ! async, net, 
   return quit_wire(move l, slot, code, stage, none);
 }
 
-pub fn codex_list(binary: str, argv: str, cwd: str, folder: str, timeout_ms: i64) -> [i64] ! async, net, proc, alloc
-  ensures len(result) >= 3
+pub fn codex_list(binary: str, argv: str, cwd: str, folder: str, timeout_ms: i64) -> [u8] ! async, net, proc, alloc
+  ensures len(result) >= 2
 {
-  if len(folder) > 1000000 { let none: [u8] = alloc(0, 0); return crate::packet::fail(1, 0, none); }
+  if len(folder) > 1000000 { let none: [u8] = alloc(0, 0); return crate::packet::wire_fail(1, 0, none); }
   let mut ctl: crate::rpc::Ctl = crate::rpc::ctl_new();
   let mut l: Loop = crate::rpc::start(binary, argv, cwd, timeout_ms, inout ctl);
   let slot: i64 = ctl.slot;
   let overall: i64 = ctl.overall;
-  if ctl.fail != 0 { return quit0(move l, slot, ctl.fail, ctl.stage); }
+  if ctl.fail != 0 { return quit0w(move l, slot, ctl.fail, ctl.stage); }
   let mut st: crate::transport::Reader = crate::transport::reader_new();
   let mut line: [u8] = alloc(0, 0);
   arr_reserve(inout line, 4096);
   let mut chunk: [u8] = alloc(65536, 0);
   l = crate::rpc::open(move l, inout ctl, inout st, inout line, inout chunk, timeout_ms);
+  if ctl.fail != 0 { return quit0w(move l, slot, ctl.fail, ctl.stage); } // hand `open(..).and_then(..)`: no request after a failed open
   // hand `rpc.call(..)`: the request is built, then Rpc::send finds stdin closed (SHAPE-DIFF-22 R06 order)
   let rq: [u8] = crate::rpc::req_list(2, folder);
   if ctl.fail == 0 {
     ctl.stage = 3;
     l = crate::rpc::closed(move l, slot, overall, inout ctl, inout st);
   }
-  if ctl.fail != 0 { return quit0(move l, slot, ctl.fail, ctl.stage); }
+  if ctl.fail != 0 { return quit0w(move l, slot, ctl.fail, ctl.stage); }
   l = crate::transport::send(move l, slot, rq, timeout_ms);
   let mut events: i64 = 0;
   while events < 1000000
@@ -128,7 +114,7 @@ pub fn codex_list(binary: str, argv: str, cwd: str, folder: str, timeout_ms: i64
   {
     events = events + 1;
     l = crate::rpc::step(move l, slot, overall, inout ctl, inout st, inout line, inout chunk);
-    if ctl.fail != 0 { return quit0(move l, slot, ctl.fail, 3); }
+    if ctl.fail != 0 { return quit0w(move l, slot, ctl.fail, 3); }
     if ctl.got {
       let parsed: crate::json::JsonParse = crate::rpc::parse_line(line, ctl.n);
       match parsed {
@@ -140,8 +126,8 @@ pub fn codex_list(binary: str, argv: str, cwd: str, folder: str, timeout_ms: i64
             crate::rpc::Kind::Response => {
               let error: i64 = env.error;
               // any error response to thread/list is codex-unsupported
-              if crate::access::kind(d, error) == 6 { return quit(move l, slot, 4, 3, crate::rpc::error_detail(d, crate::util::field(d, error, "message"))); }
-              let p: [i64] = crate::list::build(d, env.payload);
+              if crate::access::kind(d, error) == 6 { return quit_wire(move l, slot, 4, 3, crate::rpc::error_detail(d, crate::util::field(d, error, "message"))); }
+              let p: [u8] = crate::list::build(d, env.payload);
               crate::transport::close(move l, slot);
               return p;
             }
@@ -152,7 +138,7 @@ pub fn codex_list(binary: str, argv: str, cwd: str, folder: str, timeout_ms: i64
       line = truncate(line, 0); // after the document's last use (it borrows `line`)
     }
   }
-  return quit0(move l, slot, 6, 3);
+  return quit0w(move l, slot, 6, 3);
 }
 
 pub fn codex_read(binary: str, argv: str, cwd: str, folder: str, thread: str, timeout_ms: i64) -> [u8] ! async, net, proc, alloc
@@ -177,6 +163,7 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
   arr_reserve(inout line, 4096);
   let mut chunk: [u8] = alloc(65536, 0);
   l = crate::rpc::open(move l, inout ctl, inout st, inout line, inout chunk, timeout_ms);
+  if ctl.fail != 0 { return quit0w(move l, slot, ctl.fail, ctl.stage); } // hand `open(..).and_then(..)`: no request after a failed open
   // thread/read: any error response is not-found; the conversation's cwd must be the chosen folder
   let rq: [u8] = crate::rpc::req_read(2, thread);
   if ctl.fail == 0 {

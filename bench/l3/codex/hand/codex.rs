@@ -277,25 +277,69 @@ fn start(binary: &str, args: &[&str], cwd: &str, ms: u64) -> Result<Rpc, Fail> {
     Ok(Rpc { child, stdin: Some(stdin), rx, deadline, line: Vec::new() })
 }
 
-// Pruv: rpc::parse_line (invalid UTF-8 or bad JSON: the line is skipped). serde_json rejects a lone surrogate escape
-// that JSON.parse keeps; such a line is read again with each lone escape as U+0000 (no path holds NUL, see same_folder).
+// Pruv: rpc::parse_line (invalid UTF-8 or bad JSON: the line is skipped).
 fn parse_line(line: &[u8]) -> Option<Value> {
     let line = trim_bytes(line);
-    serde_json::from_slice(line).ok().or_else(|| serde_json::from_slice(&lone_as_nul(line)?).ok())
+    if let Ok(value) = serde_json::from_slice(line) {
+        return Some(value);
+    }
+    let mut value: Value = serde_json::from_slice(&repair_line(line, b"\\u0000")?).ok()?;
+    // A literal NUL may be part of the folder. If changing the surrogate replacement changes cwd,
+    // cwd contained an unpaired UTF-16 unit and cannot equal any Rust folder string.
+    if let Some(cwd) = value.pointer_mut("/result/thread/cwd") {
+        if cwd.as_str().is_some_and(|s| s.contains('\0')) {
+            let alternate: Value = serde_json::from_slice(&repair_line(line, b"\\u0001")?).ok()?;
+            if alternate.pointer("/result/thread/cwd") != Some(&*cwd) {
+                *cwd = Value::Null;
+            }
+        }
+    }
+    Some(value)
 }
 
-// Pruv: folder::lone_at (None when the line has no lone surrogate escape)
-fn lone_as_nul(line: &[u8]) -> Option<Vec<u8>> {
+// JSON.parse accepts overflowing JSON numbers as infinity. No import field consumes infinity, and
+// JSON.stringify emits null for it. Rust's float syntax also allows leading zeros and empty
+// integer/fraction parts, so first rule those out.
+fn overflowing_number(token: &[u8]) -> bool {
+    let unsigned = token.strip_prefix(b"-").unwrap_or(token);
+    if !matches!(unsigned, [b'1'..=b'9', ..] | [b'0', b'.' | b'e' | b'E', ..]) {
+        return false;
+    }
+    if let Some(dot) = unsigned.iter().position(|&c| c == b'.') {
+        if !unsigned.get(dot + 1).is_some_and(u8::is_ascii_digit) {
+            return false;
+        }
+    }
+    std::str::from_utf8(token).ok().and_then(|s| s.parse::<f64>().ok()).is_some_and(f64::is_infinite)
+}
+
+// Pruv: folder::lone_at / rpc::parse_line. Repair only JSON spellings that serde_json cannot
+// represent, leaving quoted number-like text and ordinary malformed input alone.
+fn repair_line(line: &[u8], lone: &[u8]) -> Option<Vec<u8>> {
     let unit = |i: usize| line.get(i..i + 6).filter(|e| e.starts_with(b"\\u"))
         .and_then(|e| std::str::from_utf8(&e[2..]).ok()).and_then(|h| u16::from_str_radix(h, 16).ok());
-    let (mut out, mut i, mut lone) = (Vec::with_capacity(line.len()), 0, false);
+    let (mut out, mut i, mut quoted, mut repaired) = (Vec::with_capacity(line.len()), 0, false, false);
     while i < line.len() {
-        if line[i] == b'\\' {
+        if !quoted && matches!(line[i], b'0'..=b'9' | b'-') {
+            let end = i + line[i..].iter().take_while(|&&c| matches!(c, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')).count();
+            let token = &line[i..end];
+            if overflowing_number(token) {
+                out.extend_from_slice(b"null");
+                repaired = true;
+            } else {
+                out.extend_from_slice(token);
+            }
+            i = end;
+            continue;
+        }
+        if line[i] == b'"' {
+            quoted = !quoted;
+        } else if quoted && line[i] == b'\\' {
             let u = unit(i).unwrap_or(0);
             let paired = (0xD800..0xDC00).contains(&u) && unit(i + 6).map_or(false, |v| (0xDC00..0xE000).contains(&v));
             if (0xD800..0xE000).contains(&u) && !paired {
-                out.extend_from_slice(b"\\u0000");
-                (i, lone) = (i + 6, true);
+                out.extend_from_slice(lone);
+                (i, repaired) = (i + 6, true);
                 continue;
             }
             let n = if paired { 12 } else { 2 };
@@ -306,7 +350,7 @@ fn lone_as_nul(line: &[u8]) -> Option<Vec<u8>> {
         out.push(line[i]);
         i += 1;
     }
-    lone.then_some(out)
+    repaired.then_some(out)
 }
 
 // Pruv: rpc::kind_of (a server request has a string `method` and an `id` member; a response has the id token of `id`)
@@ -486,7 +530,7 @@ fn folder_key(s: &str) -> &str {
 
 // Pruv: folder::same (a cwd that is not a string, as one with a lone surrogate, is never the folder)
 fn same_folder(cwd: &Value, folder: &str) -> bool {
-    cwd.as_str().map_or(false, |c| !c.contains('\0') && folder_key(c) == folder_key(folder))
+    cwd.as_str().is_some_and(|c| folder_key(c) == folder_key(folder))
 }
 
 // Pruv: plan::marker_end (byte length of a leading '-', '*' or digits+'.' followed by whitespace, else 0)

@@ -8,6 +8,7 @@ and the comparison must then be exact (timestamps may only be missing on the Pru
 import json
 import re
 from datetime import datetime, timezone
+from q_server import expand
 
 LONE = re.compile('[\ud800-\udfff]')
 TS_KEYS = ('updatedAt', 'createdAt', 'completedAt', 'at')
@@ -28,23 +29,56 @@ def p2(v):
     return map_strings(v, lambda s: LONE.sub('�', s))
 
 
+def p2_title(actual, v):
+    """QWEN_IMPORT_SPEC P2 (inherited by Codex): one_line omits a scalar split at 120 UTF-16 units."""
+    if isinstance(v, list) and isinstance(actual, list) and len(v) == len(actual):
+        return [p2_title(a, row) for a, row in zip(actual, v)]
+    if isinstance(v, dict) and isinstance(actual, dict) and isinstance(v.get('title'), str):
+        title = v['title']
+        if (title and '\ud800' <= title[-1] <= '\udbff' and len(title.encode('utf-16-le', 'surrogatepass')) == 240
+                and actual.get('title') == title[:-1]):
+            return dict(v, title=title[:-1])
+    return v
+
+
+def turn_bytes(turn):
+    return sum(len(turn[k].encode('utf-8', 'surrogatepass')) for k in ('prompt', 'reply'))
+
+
 def p3(actual, expected):
-    """P3: TS strips trailing U+FFFD after a byte clip; Pruv keeps genuine ones. Only a turn's prompt or reply can be
-    clipped (32768 bytes), and a clipped Pruv string is 32765..32768 UTF-8 bytes; just those pairs are compared with
-    trailing U+FFFD stripped on both sides."""
+    """CODEX_IMPORT_SPEC P3 and read rule 9: retained U+FFFD bytes can tip the collector over 2 MiB."""
     if not (isinstance(actual, dict) and isinstance(expected, dict) and isinstance(actual.get('turns'), list)
-            and isinstance(expected.get('turns'), list) and len(actual['turns']) == len(expected['turns'])):
+            and isinstance(expected.get('turns'), list)):
         return actual, expected
-    at, et = [], []
-    for a, e in zip(actual['turns'], expected['turns']):
-        if isinstance(a, dict) and isinstance(e, dict):
-            a, e = dict(a), dict(e)
+    at, et = actual['turns'], expected['turns']
+    trimmed = len(et) == len(at) + 1 and actual.get('omittedBefore') is True and expected.get('omittedBefore') is False
+    if trimmed:
+        if not all(isinstance(t, dict) and all(isinstance(t.get(k), str) for k in ('prompt', 'reply')) for t in at + et):
+            return actual, expected
+        # Only the oldest, unmodified turn may be lost. Prove it fits with TS's byte counts but not with Rust's.
+        total = sum(map(turn_bytes, at))
+        if (et[0].get('clipped') or sum(map(turn_bytes, et)) > 2097152
+                or not total <= 2097152 < total + turn_bytes(et[0])):
+            return actual, expected
+        et = et[1:]
+    elif len(at) != len(et):
+        return actual, expected
+
+    normalized = []
+    for a, e in zip(at, et):
+        if isinstance(a, dict) and isinstance(e, dict) and a.get('clipped') is True and e.get('clipped') is True:
+            a = dict(a)
             for k in ('prompt', 'reply'):
-                if isinstance(a.get(k), str) and isinstance(e.get(k), str) and 32765 <= len(a[k].encode('utf-8', 'surrogatepass')) <= 32768:
-                    a[k], e[k] = a[k].rstrip('\ufffd'), e[k].rstrip('\ufffd')
-        at.append(a)
-        et.append(e)
-    return dict(actual, turns=at), dict(expected, turns=et)
+                value = a.get(k)
+                if (isinstance(value, str) and value.endswith('\ufffd') and value.rstrip('\ufffd') == e.get(k)
+                        and 32765 <= len(value.encode('utf-8', 'surrogatepass')) <= 32768):
+                    a[k] = e[k]
+        normalized.append(a)
+    if normalized == at:
+        return actual, expected
+    if trimmed:
+        expected = dict(expected, turns=et, omittedBefore=True)
+    return dict(actual, turns=normalized), expected
 
 
 def p8(v):
@@ -158,8 +192,16 @@ def classify(label, actual, expected, case=None):
         return 'P1-invalid-utf8'
     if mode == 'probe-P6' and actual == {'error': 'timeout'}:
         return 'P6-id-token'
+    # CODEX_IMPORT_SPEC P5 and failure code 1/stage 0: bounded folder input is checked before spawn.
+    if (actual == {'error': 'input-too-large'} and expected == {'error': 'engine-missing'}
+            and case and len(expand(case.get('folder', '')).encode('utf-8', 'surrogatepass')) > 1000000):
+        return 'P5-folder-limit'
     names = []
     e = expected
+    n = p2_title(actual, e)
+    if n != e:
+        names.append('P2-title-cut')
+        e = n
     # P8 first: the split high surrogate it drops would otherwise be turned into U+FFFD by P2
     for name, fn in (('P8-plan-cut', p8), ('P2-surrogate', p2)):
         n = fn(e)
