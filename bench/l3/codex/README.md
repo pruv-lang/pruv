@@ -53,10 +53,11 @@ compared as parsed JSON (the cursor is re-sent as the raw token on the Pruv side
 
 ## Boundary
 
-`codex_list(binary, argv, cwd, folder, timeout_ms) -> [i64]` and
-`codex_read(binary, argv, cwd, folder, thread, timeout_ms) -> [i64]`; `argv` is the NUL-terminated blob of the extra
-arguments (Pruv prepends `app-server`, `--stdio`). Packet: `[0,16,row_words,byte_len,...meta16,...rows,...text]` or
-`[code,stage,detail_len,...detail]`. No `trusted` function is declared: spawn and the event loop are G10 builtins.
+The list entry `codex_list(binary, argv, cwd, folder, timeout_ms) -> [i64]` returns a list packet or an error packet.
+The read entries `codex_read` and `codex_read_wire` take an additional `thread` argument before the timeout
+and return `[u8]`. On success these are the UTF-8 bytes of the ExternalRecord JSON object. On failure the
+buffer holds three biased little-endian words (code, stage, detail length) followed by the detail bytes.
+For both modes, `argv` is the NUL-terminated blob of extra arguments after `app-server --stdio`.
 
 Results (2026-11-16): `root.pruv` with its packages verifies on both compilers. `test_impl.py`: the pinned TypeScript
 136/136 against the expected JSON, and 136/136 on each of py/rust, py/llvm, rs/rust, rs/llvm (same results and same

@@ -27,7 +27,11 @@ pub struct RawTurn {
 
 fn fold_reply(take reply: String, inout used: i64, inout clipped: bool, text: str) -> String ! alloc
   requires len(reply) <= used && used <= 32768 && len(text) <= 100000000
+  requires !clipped ==> len(reply) == used
+  requires clipped ==> len(reply) > 32764
   ensures len(result) <= used && used <= 32768
+  ensures !clipped ==> len(result) == used
+  ensures clipped ==> len(result) > 32764
 {
   if len(text) == 0 || used >= 32768 { return move reply; }
   let room: i64 = 32768 - used;
@@ -161,6 +165,7 @@ fn add_prompt(take prompt: String, x: str) -> String ! alloc
 // (hand `s.clone()` / `format_iso`), a defect reads as None like the hand.
 fn stamp(d: crate::json::JsonDocument, f: i64) -> Option<String> ! alloc
   requires crate::json::doc_strings(d)
+  ensures is_some(result) ==> len(some_val(result)) == 24
 {
   if f < 0 { return None::<String>; }
   let iso: crate::time::IsoText = crate::time::iso_text(d, f);
@@ -196,6 +201,9 @@ fn item_type(d: crate::json::JsonDocument, ty: i64) -> i64 ! alloc
 pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
   requires crate::json::doc_strings(d)
   ensures len(result.reply) <= 32768
+  ensures result.clipped ==> len(result.reply) > 32764
+  ensures is_some(result.created) ==> len(some_val(result.created)) == 24
+  ensures is_some(result.completed) ==> len(some_val(result.completed)) == 24
   ensures result.rbytes >= 0
   ensures 0 <= result.tools && result.tools <= len(d.tape) / 6
 {
@@ -214,6 +222,8 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
     invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6 && 0 <= nreply && 0 <= rbytes && 0 <= tools
     invariant nreply <= child && tools <= child && rbytes <= 100000000 * child && len(prompt) <= 300000000
     invariant len(reply) <= used && used <= 32768
+    invariant !clipped ==> len(reply) == used
+    invariant clipped ==> len(reply) > 32764
     decreases len(d.tape) / 6 - child
   {
     let it: i64 = child;

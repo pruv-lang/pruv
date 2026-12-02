@@ -69,14 +69,17 @@ def read_log(index, side):
     return [json.loads(x) for x in p.read_text(encoding='utf-8').split('\n') if x.strip()]
 
 
-def run_lines(cmd, requests, cwd=HERE, timeout=None):
+def run_lines(cmd, requests, cwd=HERE, timeout=None, raw_lines=None):
     """One request per stdin line, one JSON result per stdout line."""
     p = subprocess.run([str(x) for x in cmd], input=''.join(json.dumps(r) + '\n' for r in requests), text=True,
                        capture_output=True, cwd=cwd, timeout=timeout or max(120, len(requests) * 8))
     if p.returncode:
         raise RuntimeError(f'{cmd[0]}: exit {p.returncode}\n{p.stderr[-4000:]}')
     # split on newline only: str.splitlines also breaks at U+2028/U+2029/U+0085, which JSON leaves unescaped
-    rows = [json.loads(s) for s in p.stdout.split('\n') if s]
+    lines = [s for s in p.stdout.split("\n") if s]
+    if raw_lines is not None:
+        raw_lines.extend(lines)
+    rows = [json.loads(s) for s in lines]
     if len(rows) != len(requests):
         raise RuntimeError(f'{len(rows)} results for {len(requests)} requests\n{p.stderr[-2000:]}')
     return rows

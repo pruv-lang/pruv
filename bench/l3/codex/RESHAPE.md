@@ -418,3 +418,10 @@ Each reader records the value tape ID for each requested member. The ID locates 
 | Page, turn and item readers | Separate walks for data/cursor, items/timestamps and type/phase/text/content | Collect page, turn and item slots once each; content parts need only text | `codex_read`, `read_turn` and `item_text` index the map | 1 after parse vs 0 |
 
 J closed for member traversal. `test_impl.py` passed 141/141 on each backend before the change and 143/143 after it. The two added raw-response fixtures exercise escaped duplicate keys and nested objects with colliding field names. The SHAPE-DIFF-26 timing ratios predate this change.
+
+## SHAPE-DIFF-27 ABI
+
+| Row | Generated vs hand before this change | Plan implemented | Status |
+| --- | --- | --- | --- |
+| ABI | Pruv wrote ten words per turn for the host to decode. Hand finish wrote JSON directly. | Render read success JSON from the kept turns in Pruv. Pass its bytes through the host and retain the distinct read failure packet. | closed |
+| U8c | Pruv checked a Broken case at runtime. Hand clipped at a character boundary. | Use `floor_char_boundary`, prove the clip loses at most three bytes and a clipped reply has at least 32,765 bytes, and remove Broken. | closed |

@@ -18,6 +18,7 @@ mod plan;
 mod item;
 mod rpc;
 mod list;
+mod output;
 mod read;
 mod packet;
 
@@ -154,11 +155,10 @@ pub fn codex_list(binary: str, argv: str, cwd: str, folder: str, timeout_ms: i64
   return quit0(move l, slot, 6, 3);
 }
 
-pub fn codex_read(binary: str, argv: str, cwd: str, folder: str, thread: str, timeout_ms: i64) -> [i64] ! async, net, proc, alloc
-  ensures len(result) >= 3
+pub fn codex_read(binary: str, argv: str, cwd: str, folder: str, thread: str, timeout_ms: i64) -> [u8] ! async, net, proc, alloc
+  ensures len(result) >= 24
 {
-  let wire: [u8] = codex_read_wire(binary, argv, cwd, folder, thread, timeout_ms);
-  return crate::packet::wire_packet(wire);
+  return codex_read_wire(binary, argv, cwd, folder, thread, timeout_ms);
 }
 
 pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: str, timeout_ms: i64) -> [u8] ! async, net, proc, alloc
@@ -190,6 +190,7 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
   let mut done: bool = false;
   let mut events: i64 = 0;
   while !done && events < 1000000
+    invariant len(title) <= 100000000 && len(model) <= 100000000
     invariant 0 <= events && events <= 1000000
     invariant 0 <= ctl.n
     invariant 0 <= st.at && st.at <= st.end && 0 <= st.end && st.end <= 65536 && len(chunk) == 65536
@@ -315,7 +316,6 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
                 let fields: PageFields = page_fields(d, res);
                 let data: i64 = fields.data;
                 match crate::read::absorb(d, data, inout held) {
-                  crate::read::Absorbed::Broken => { return quit0w(move l, slot, 2, 5); }
                   crate::read::Absorbed::Full => { more = true; fin = true; }
                   crate::read::Absorbed::Open => {
                     // a non-empty string cursor and a non-empty page go on; the cursor is resent as its raw token
