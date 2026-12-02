@@ -1,0 +1,13 @@
+// R-6g4-4a SD-LANG-18: reserve in a possibly empty loop does not cover the later resize.
+pub fn run(rounds: i64) -> i64 ! alloc
+  requires 0 <= rounds && rounds <= 1
+{
+  let mut p: [i64] = alloc(0, 0);
+  let mut i: i64 = 0;
+  while i < rounds invariant 0 <= i && i <= rounds && len(p) == 0 decreases rounds - i {
+    arr_reserve(inout p, 28);
+    i = i + 1;
+  }
+  p = resize(p, 28, 7);
+  return len(p) + p[27];
+}

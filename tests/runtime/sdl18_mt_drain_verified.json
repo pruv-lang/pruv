@@ -1,0 +1,20 @@
+{
+  "exit": 0,
+  "stdout_lines": [
+    "1"
+  ],
+  "llvm_fn_contains": {
+    "pruv_m_f_1_3_cut": [
+      "call void @llvm.memmove"
+    ]
+  },
+  "llvm_fn_absent": {
+    "pruv_m_f_1_3_cut": [
+      "icmp sle i64 0, %p.lo",
+      "icmp sle i64 %p.lo, %p.hi",
+      "icmp sle i64 %p.hi, %",
+      "and i1",
+      "call void @pruv_panic_requires"
+    ]
+  }
+}

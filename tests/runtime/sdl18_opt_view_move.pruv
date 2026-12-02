@@ -1,0 +1,12 @@
+// SD-LANG-18 (R-6e-31k): a ref view of the Some binder keeps the binder borrowed, so its last whole-value use copies
+struct P { a: [i64] }
+pub fn run() -> i64 ! alloc {
+  let mut o: Option<P> = Some::<P>(P { a: alloc(1, 1) });
+  let mut n: i64 = 0;
+  match o {
+    Some(q) => { let r: ref P = q; let mut k: P = q; k.a[0] = 9; n = r.a[0]; }
+    None => {}
+  }
+  o = None::<P>;
+  return n;
+}

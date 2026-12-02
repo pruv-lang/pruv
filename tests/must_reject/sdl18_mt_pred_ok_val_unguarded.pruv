@@ -1,0 +1,5 @@
+// R-6-2a: a Result observer in a pred is type/pred_signature
+// SD-LANG-18: ok_val is the only observer in this pred.
+struct W { r: Result<i64, i64> }
+pred fn positive(w: W) -> bool { return ok_val(w.r) > 0; }
+fn f(w: W) -> i64 requires positive(w) { return 1; }

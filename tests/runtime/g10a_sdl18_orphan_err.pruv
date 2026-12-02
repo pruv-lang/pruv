@@ -1,0 +1,28 @@
+// SD-LANG-18 audit (R-6l-5): with a failed stderr reader (hook read2) ev_proc_wait still reaps the direct child and frees the slot without waiting for a
+// descendant that still holds the output pipes (the child starts `nap MS` with stdout and stderr inherited, exits 5).
+pub fn run(program: str, ms: str) -> i64 ! async, net, proc, alloc
+{
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, "orphan");
+  args = proc_args_push(move args, ms);
+  let p: Process = proc_spawn(program, args, "");
+  if !proc_ok(p) {
+    let r0: Result<i64> = proc_wait(move p);
+    return -1;
+  }
+  let mut l: Loop = ev_new(2);
+  l = ev_add_process(move l, move p);
+  if !ev_ok(l) {
+    let r1: Result<i64> = ev_close(move l);
+    return -2;
+  }
+  let ps: i64 = ev_last(l);
+  let mut out: i64 = -3;
+  l = ev_proc_wait(move l, ps);
+  if ev_ok(l) && ev_kind(l, ps) == 0 { out = ev_exit(l); }
+  let r: Result<i64> = ev_close(move l);
+  match r {
+    Ok(n) => { return out; }
+    Err(e) => { return out - 10000 * e; }
+  }
+}

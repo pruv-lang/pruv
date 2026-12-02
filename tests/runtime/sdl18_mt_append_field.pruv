@@ -1,0 +1,13 @@
+// SD-LANG-18 (R-6g4-6a): arr_append reads the fixed field at its address in a local record.
+struct Block { tag: i64, bytes: [u8; 8] }
+
+fn block() -> Block {
+  return Block { tag: 77, bytes: [3, 11, 17, 5, 7, 9, 13, 19] };
+}
+
+pub fn run() -> i64 ! alloc {
+  let b: Block = block();
+  let mut dst: [u8] = alloc(0, 0);
+  arr_append(inout dst, b.bytes, 1, 2);
+  return i64(dst[0]) * 100 + i64(dst[1]);
+}

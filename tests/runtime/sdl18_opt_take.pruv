@@ -1,0 +1,14 @@
+// SD-LANG-18 (19.35, R-6e-31i): LLVM owns a take Option<P> parameter (forwarded with move, or dropped at the end)
+struct P { s: String }
+
+fn forward(take o: Option<P>) -> Option<P> { return move o; }
+fn taken_len(take o: Option<P>) -> i64 {
+  match o { Some(q) => { return len(q.s); } None => { return 0; } }
+}
+pub fn run(active: bool) -> i64 ! alloc {
+  if active {
+    let o: Option<P> = Some::<P>(P { s: string_from("owned") });
+    return taken_len(forward(move o));
+  }
+  return taken_len(None::<P>);
+}

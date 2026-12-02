@@ -1,0 +1,53 @@
+// SD-LANG-18 (SD21-G1, SPEC R-6n-1): ev_proc_wait_for keeps the child's stdin open. The child closes stdout and then
+// reads stdin to EOF before it exits 4 (a server that ends when its stdin ends). The transport::fill pattern (read to
+// stdout EOF, then 10 ms waits until the caller's deadline) must see a live child, a timeout, not a freed slot
+// ("read-failed"); after the explicit ev_proc_close_stdin the child exits 4. The quiet child's stream 2 has no reader
+// thread (R27, SPEC R-6l-3; the json checks the generated runtime).
+pub fn run(program: str, child_mode: str) -> i64 ! async, net, proc, alloc
+{
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, child_mode);
+  let p: Process = proc_spawn_quiet(program, args, "");
+  if !proc_ok(p) {
+    let r0: Result<i64> = proc_wait(move p);
+    return -1;
+  }
+  let mut l: Loop = ev_new(2);
+  l = ev_add_process(move l, move p);
+  if !ev_ok(l) {
+    let r1: Result<i64> = ev_close(move l);
+    return -2;
+  }
+  let ps: i64 = ev_last(l);
+  // read phase: drain stdout until the slot publishes EOF (stream 2 is the null device)
+  let mut rounds: i64 = 500;
+  while ev_ok(l) && ev_kind(l, ps) == 3 && !ev_eof(l, ps) && rounds > 0 decreases rounds {
+    l = ev_proc_read(move l, ps, 1, 4096);
+    if ev_ok(l) && ev_kind(l, ps) == 3 && !ev_eof(l, ps) && ev_size(l) == 0 { l = ev_wait(move l, 10); }
+    rounds = rounds - 1;
+  }
+  let mut out: i64 = -3;
+  if ev_ok(l) && ev_kind(l, ps) == 3 && ev_eof(l, ps) {
+    // wait phase: 30 waits of 10 ms (the caller's deadline); a freed slot here would be "read-failed"
+    let mut waits: i64 = 30;
+    out = -1;
+    while ev_ok(l) && ev_kind(l, ps) == 3 && waits > 0 decreases waits {
+      l = ev_proc_wait_for(move l, ps, 10);
+      if ev_ok(l) && ev_kind(l, ps) == 3 && !ev_write_open(l, ps) { out = -5; }
+      waits = waits - 1;
+    }
+    if ev_ok(l) && ev_kind(l, ps) == 0 { out = -4; }
+    if out == -1 && ev_ok(l) && ev_kind(l, ps) == 3 {
+      l = ev_proc_close_stdin(move l, ps);
+      if ev_ok(l) && ev_kind(l, ps) == 3 {
+        l = ev_proc_wait(move l, ps);
+        if ev_ok(l) && ev_kind(l, ps) == 0 { out = 1000 + ev_exit(l); }
+      }
+    }
+  }
+  let r: Result<i64> = ev_close(move l);
+  match r {
+    Ok(n) => { return out; }
+    Err(e) => { return out - 10000 * e; }
+  }
+}

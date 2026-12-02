@@ -1685,3 +1685,34 @@ Item 2 status: closing grok row 20 needs byte forms of `text::trim_span`, `turns
 | `string_reserve` budget | the wrapper's compare is not charged to the contract budget (same as the A7 truncate fix) | n/a | n/a | both |
 | missing tests (audit A) | LLVM drain range guard present / absent by mode (IR check); R-6g4-6a field address IR check; R-6g4-4a reserve in a loop that runs zero times; R-6e-23b call-site wrapper under `--no-verify` / `--foreign-checks all` / trusted; R-6-2a per-observer rejects for `ok_val` / `err_val` | as listed | n/a | n/a |
 | from 19.31, not started | R-6o-8 A2/A3, `Option<str>` view local, r10/r7/f64 payload rows, grok gap 20 | as 19.31 | as 19.31 | as 19.31 |
+
+### 19.36 SD-LANG-18 (2026-12-02)
+
+| item | design | rejects | proof story | LLVM |
+|---|---|---|---|---|
+| SD21-G1 / R32 `ev_proc_wait_for` | R-6n-1: the wait no longer half-closes stdin; a timeout leaves the handle open and writable | an ensures that the kept slot is write-closed after the wait (`verify/ensures`, must_reject `sdl18_wait_for_closes_stdin`) | the wait_for model keeps `ev_write_open` (symbolic.rs) | both (shared prelude; runtime `g10a_sdl18_wait_keeps_stdin`, `g10a_r23_wait_for`) |
+| R27 quiet stderr | R-6l-3: a quiet spawn's stream 2 is an already ended stream with no reader thread (`pruv_proc_ended`) | n/a | unchanged | both (gen check in `g10a_sdl18_wait_keeps_stdin`) |
+| R33 descendant holds the pipes | R-6l-5: finish reaps the direct child, then waits at most 50 ms for the output streams; a stream still open is held by a descendant and its reader is detached (counts as ended) | n/a | unchanged | both (runtime `g10p_sdl18_orphan`, `g10a_sdl18_orphan`) |
+| LLVM `Option<P>` leaks (19.35, audit B) | R-6e-31k: an `Option<P>` record field is dropped / deep-cloned / freed on assign; `Option<P>` temporaries are freed after the statement (a matched one after the arm); R-6e-31i: a `take o: Option<P>` parameter is owned by the callee on LLVM (was `codegen/unsupported_type`) | n/a | n/a | runtime `sdl18_opt_field`, `_temp`, `_take`, `sdl13_take_opt_struct`, `sdl14_take_opt_shapes` (now both, alloc balance), `sdl17_opt_name_stmt` alloc balance; spec `r6e_31i_llvm` now accept |
+| LLVM `Some(q)` hidden copy (19.35, audit A) | R-6e-31k: a top-level `match o` followed by `o = ..` (not reading `o`) moves the binder's last whole-value use | n/a | n/a | runtime `sdl18_opt_match_move` (no clone call) |
+| LLVM `str_into_string(call())` (19.35, audit A) | R-6e-23b: an owned call result is handed over after the length check | n/a | n/a | runtime `sdl18_opt_str_handoff` (no `pruv_copy_v2`) |
+| `string_reserve` budget (19.35) | R-6g9-14: the checking wrapper charges `len(s) + len(result)` as the truncate wrapper | a budget too small (`budget` stop) | unchanged | both (runtime `sdl18_reserve_budget`) |
+| missing tests (19.35, audit A) | R-6e-32 drain guard by mode, R-6g4-6a field address, R-6g4-4a zero-trip reserve loop, R-6e-23b call-site wrapper by flag | R-6-2a: `ok_val` / `err_val` in a pred are `type/pred_signature` (must_reject `sdl18_mt_pred_*_val_unguarded`) | unchanged | runtime `sdl18_mt_drain_checked` / `_verified` / `append_field` / `resize_loop` / `str_into_string_flags` (both), `_trusted` (Rust, see 19.37) |
+| end audit A: `ref` view of a moved binder | R-6e-31k: the overwritten-payload move is not used in a function with a `ref` / borrowing-struct local (the view kept reading the old payload: LLVM 9, Rust 1) | n/a | n/a | runtime `sdl18_opt_view_move` |
+| end audit A: shared slot error on a failed stderr | R-6l-5: a stream that only sees the other stream's failure is joined only once it ended, else detached (was a 1.5 s wait on a grandchild) | n/a | n/a | both (runtime `g10a_sdl18_orphan_err`) |
+| end audit B: `match w.a` arm reassigning `w.a` / `w` | R-6e-31k: the payload moves into the binder first (LLVM read the freed payload) | reading `w.a` in the arm before the write is `type/foreign_move` (must_reject `sdl18_opt_field_arm_read`) | n/a | runtime `sdl18_opt_field_arm_reassign` (both, alloc balance) |
+| `string_reserve` budget edge | budget exactly `len(s) + len(result)` fits, one less stops | n/a | unchanged | both (runtime `sdl18_reserve_budget_edge`) |
+
+### 19.37 SD-LANG-19 (open, from SD-LANG-18)
+
+| item | design | rejects today | proof story | LLVM |
+|---|---|---|---|---|
+| R28 read into the caller buffer | the hand reads 64 KiB into its own buffer and moves whole lines; Pruv's reader thread copies 8 KiB reads into a byte `VecDeque` and `ev_proc_read_into` copies again. Design: (a) caller-thread reads over unix `poll` for process slots, or (b) the reader moves whole read buffers (`VecDeque<Vec<u8>>` chunks of 64 KiB) so the only copy is chunk to caller buffer; the byte queue is shared with net slots | n/a | unchanged | shared prelude |
+| R29 in-flight cap | hand: 16 lines in flight; Pruv: 1 MiB byte cap. Falls out of R28 (b) as a chunk-count cap | n/a | unchanged | shared prelude |
+| R30 write from the caller thread | `write_for` copies the data to a writer thread (4 KiB pieces) to keep the R31 deadline; a no-copy form keeping R31 is unix nonblocking stdin + `poll(POLLOUT)` on the caller thread (removes the writer thread; `g10a_r26_writer_panic` / `g10a_r25_write_hook` need new meanings) | n/a | unchanged | shared prelude |
+| from 19.31, not started | R-6o-8 A2/A3, `Option<str>` view local, r10/r7/f64 payload rows, grok gap 20 | as 19.31 | as 19.31 | as 19.31 |
+| docs | `docs/G10_ASYNC_SPEC.md` still says `ev_proc_wait_for` half-closes stdin, and its R-6l-5 / Windows `close_stdout` wording predates the 50 ms grace (not an allowed path of SD-LANG-18) | n/a | n/a | n/a |
+| take owners on a failing body check (end audit A) | R-6e-31i: a `take` parameter (also `Option<P>`) is freed by `run_fail` only when a contract that reads it fails on entry; a body check (or cost check) that fails leaks it on LLVM | n/a | n/a | LLVM only |
+| nested last use of a matched binder (end audit A) | R-6e-31k: a binder's last use inside an `if` / loop of the `Some` arm still clones before `o = ..` (performance only) | n/a | n/a | LLVM only |
+| `ev_proc_wait_for(.., 0)` after a write timeout (end audit A) | a blocked writer thread is still granted the 50 ms finish grace | n/a | unchanged | shared prelude |
+| trusted fn + `str_into_string` on LLVM | `internal_error` "foreign_shim: unsupported catalog operation str_into_string" (pre-existing; runtime `sdl18_mt_str_into_string_trusted` is Rust only) | n/a | n/a | LLVM only |

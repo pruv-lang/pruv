@@ -1,0 +1,10 @@
+// SD-LANG-18 (19.35, R-6g9-14): under --foreign-checks all the string_reserve check charges the snapshot (len(s)) and
+// the byte comparison (len(result)) to the contract budget: exactly 5 + 5 bytes fit a budget of 10 (an off-by-one charge would stop)
+pub fn run(k: i64) -> i64 ! alloc
+  requires 0 <= k && k <= 1
+{
+  let mut s: String = string_from("abcde");
+  if k == 1 { s = string_from("abcdefghij"); }
+  s = string_reserve(move s, 4);
+  return len(s);
+}

@@ -1,0 +1,14 @@
+// R-6e-32 SD-LANG-18: isolate the drain range check from vector construction.
+fn cut(inout v: Vec<i64>, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(v)
+{
+  vec_drain::<i64>(inout v, lo, hi);
+  return len(v);
+}
+
+pub fn run() -> i64 ! alloc {
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, 7);
+  v = vec_push::<i64>(move v, 8);
+  return cut(inout v, 0, 1);
+}

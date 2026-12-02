@@ -1,0 +1,30 @@
+// SD-LANG-18 (19.35, R-6e-31k): LLVM frees Option<P> temporaries
+// The caller keeps a fresh Option alive through a read-only call. A matched call result
+// keeps its String alive through the selected arm, including an early return.
+struct P { s: String, n: i64 }
+
+fn mk(n: i64) -> P ! alloc { return P { s: string_from("abcd"), n: n }; }
+fn maybe(n: i64) -> Option<P> ! alloc {
+  if n < 0 { return None::<P>; }
+  return Some::<P>(mk(n));
+}
+fn plen(o: Option<P>) -> i64 ensures 0 <= result && result <= 10 {
+  match o {
+    Some(q) => { if len(q.s) > 10 { return 0; } return len(q.s); }
+    None => { return 0; }
+  }
+}
+pub fn run(n: i64) -> i64 ! alloc {
+  let length: i64 = plen(Some::<P>(mk(n)));
+  let mut seen: i64 = 0;
+  match maybe(n) {
+    Some(q) => {
+      if string_eq(q.s, "abcd") {
+        if q.n == 0 { return length + 1; }
+        seen = 2;
+      }
+    }
+    None => { }
+  }
+  return length + seen;
+}

@@ -1,0 +1,8 @@
+// spec: R-6n-1 reject
+// SD-LANG-18: ev_proc_wait_for does not close stdin, so a kept slot may still be write-open
+fn check(take l: Loop, a: i64) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l)
+  requires 0 <= a && a < ev_cap(l)
+  requires ev_kind(l, a) == 3
+  ensures ev_write_open(result, a) == false
+{ return ev_proc_wait_for(move l, a, 50); }

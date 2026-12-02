@@ -1,5 +1,5 @@
-// spec: R-6e-31i reject
-// LLVM has no owner slot for a take Option<P> parameter yet
+// spec: R-6e-31i accept
+// SD-LANG-18: LLVM owns a take Option<P> parameter (an owner slot dropped at function end)
 pub struct P { name: String, n: i64 }
 fn eat(take o: Option<P>) -> i64 {
   match o { Some(p) => { if len(p.name) > 100 { return 0; } return len(p.name); } None => { return 0; } }

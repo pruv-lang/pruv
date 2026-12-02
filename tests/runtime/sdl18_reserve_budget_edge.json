@@ -1,0 +1,1 @@
+{"contract_budget": 10, "flags_matrix": [["--foreign-checks", "all"]], "exit": 101, "stdout_lines": ["5"], "stderr_contains": "budget"}

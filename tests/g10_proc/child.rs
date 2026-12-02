@@ -16,6 +16,10 @@
 //   hold              print "ready" and LF on stdout, then sleep until killed (gives up after two minutes with exit 9)
 //   sleep             like hold without the output
 //   close_out         close stdout, sleep a little, exit 3 (stdout EOF arrives while the child still runs)
+//   close_out_read    close stdout, read stdin to EOF, exit 4 (a fake server that ends only when its stdin ends)
+//   orphan MS        start a grandchild (`nap MS`) that inherits stdout and stderr, then exit 5 at once (a descendant
+//                     holds both output pipes open MS milliseconds after the direct child is reaped)
+//   nap MS            sleep MS milliseconds, exit 0
 //   touch MS FILE     sleep MS milliseconds, then create FILE, exit 0 (a killed child never creates it)
 //   take N [FILE]     read exactly N bytes of stdin (exit 18 on an early EOF), write them to FILE when given, print them to
 //                     stdout, then exit 0 WITHOUT reading more (a larger stdin write fails half way through with a broken
@@ -190,6 +194,20 @@ fn main() {
             close_stdout();
             sleep_ms(400);
             std::process::exit(3);
+        }
+        "close_out_read" => {
+            close_stdout();
+            let mut v = Vec::new();
+            let _ = std::io::stdin().read_to_end(&mut v);
+            std::process::exit(4);
+        }
+        "orphan" => {
+            let me = std::env::current_exe().unwrap();
+            let _ = std::process::Command::new(me).args(["nap", &num(2).to_string()]).stdin(std::process::Stdio::null()).spawn();
+            std::process::exit(5);
+        }
+        "nap" => {
+            sleep_ms(num(2));
         }
         "touch" => {
             sleep_ms(num(2));

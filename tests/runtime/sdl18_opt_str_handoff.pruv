@@ -1,0 +1,14 @@
+// SD-LANG-18 (19.35, R-6e-23b): the owned call result is handed over; it keeps its spare capacity when handed to a String.
+fn make_text() -> str ! alloc
+  ensures len(result) == 3
+{
+  let mut s: String = string_with_capacity(16);
+  s = string_push_str(move s, "hé");
+  return string_into_str(move s);
+}
+
+pub fn run() -> bool ! alloc {
+  let s: String = str_into_string(make_text());
+  let grown: String = string_push_str(move s, "!");
+  return string_eq(grown, "hé!");
+}

@@ -1,0 +1,17 @@
+// SD-LANG-18 (19.35, R-6e-31k): the binder moves (no clone) when the scrutinee is reassigned right after the match
+// The original payload stays live in kept while o receives a new payload after the match.
+struct P { s: String }
+
+pub fn run() -> bool ! alloc {
+  let mut o: Option<P> = Some::<P>(P { s: string_from("first") });
+  let mut kept: P = P { s: string_from("initial") };
+  match o {
+    Some(q) => { kept = q; }
+    None => {}
+  }
+  o = Some::<P>(P { s: string_from("second") });
+  match o {
+    Some(q) => { return string_eq(kept.s, "first") && string_eq(q.s, "second"); }
+    None => { return false; }
+  }
+}

@@ -1,0 +1,10 @@
+// spec: R-6l-5 accept
+// SD-LANG-18: proc_wait reaps the direct child without reading its output first; the contract is unchanged
+pub fn run(program: str) -> i64 ! proc, alloc {
+  let args: ProcessArgs = proc_args_new();
+  let p: Process = proc_spawn(program, args, "");
+  match proc_wait(move p) {
+    Ok(n) => { return n; }
+    Err(e) => { return -e; }
+  }
+}

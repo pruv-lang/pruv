@@ -1,0 +1,14 @@
+{
+  "_comment": "SD-LANG-18 R-6e-23b: the trusted function enables checks with default flags. Rust only: LLVM stops with internal_error 'foreign_shim: unsupported catalog operation str_into_string' (pre-existing, SD-LANG-19).",
+  "exit": 0,
+  "stdout_lines": [
+    "true"
+  ],
+  "gen_contains": [
+    "let converted: ::std::string::String = pruv_g6_str_into_string(owned);",
+    "if !((s.len() as u64) <= (1u64 << 40)) { pruv_g6_req(\"str_into_string\", \"len(v) <= 2^40\"); }"
+  ],
+  "backends": [
+    "rust"
+  ]
+}

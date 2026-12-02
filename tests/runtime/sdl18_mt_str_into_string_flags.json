@@ -1,0 +1,14 @@
+{
+  "_comment": "SD-LANG-18 R-6e-23b: check the conversion call and its length guard.",
+  "flags_matrix": [["--no-verify"], ["--foreign-checks", "all"]],
+  "exit": 0,
+  "stdout_lines": ["true"],
+  "gen_contains": [
+    "let converted: ::std::string::String = pruv_g6_str_into_string(owned);",
+    "if !((s.len() as u64) <= (1u64 << 40)) { pruv_g6_req(\"str_into_string\", \"len(v) <= 2^40\"); }"
+  ],
+  "llvm_fn_contains": {
+    "handover": ["icmp ule i64 ", ", 1099511627776\n  br i1 ", "call void @pruv_string_stop("]
+  },
+  "ll_contains": ["str_into_string: len(text) <= 2^40"]
+}

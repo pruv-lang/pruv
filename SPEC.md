@@ -1563,8 +1563,8 @@ fn tree_count(t: Tree) -> i64
   `Result<P, E>` and a user generic argument are `type/type_argument`, a collection element (`Vec<Option<P>>`) and an
   enum payload are `type/foreign_owned_type`, and `Option<V>` of a struct with a view field is `type/type_argument`. Rust `Option<P>`. Proof story: the payload is the record value with its
   R-6e-31 buffers; the binder's fields carry their existing length/element facts, so reads need the usual index and range
-  obligations. LLVM: runs (the payload is the existing owned-record layout behind the option tag), except a `take`
-  parameter of type `Option<P>` (R-6e-31i, `codegen/unsupported_type`).
+  obligations. LLVM: runs (the payload is the existing owned-record layout behind the option tag), also for a `take`
+  parameter of type `Option<P>` (R-6e-31i, SD-LANG-18).
   Tests: [accept](tests/spec/r6e_31g_option_struct.pruv), [runtime](tests/runtime/r6e_31g_option_struct.pruv),
   rejected: [use after move](tests/spec/r6e_31g_moved.pruv), [use after move, must_reject](tests/must_reject/sdl10_opt_struct_moved.pruv),
   [Ok position](tests/must_reject/sdl10_opt_struct_result.pruv), [Vec element](tests/must_reject/sdl10_opt_struct_vec.pruv),
@@ -1650,11 +1650,15 @@ fn tree_count(t: Tree) -> i64
   a plain read of an option (a read parameter or a local without `move`) would be a hidden clone and is
   `type/foreign_move` ("a take Option<P> argument needs Some(..), None, a call result or move"). Rust `o: Option<P>`
   (hand shape, passed by value). Proof story: the parameter is the R-6e-31g option value; nothing new is assumed.
-  LLVM: `codegen/unsupported_type` ("a take Option<P> parameter needs the Rust backend"; llvm_pending).
+  LLVM (SD-LANG-18): the callee copies the by-value option into an owner slot, dropped at function end (also on a
+  failing entry check of a contract that reads it, as other `take` owners) unless the body moved it on; a check
+  failing in the body stops the program without freeing it (as other `take` owners; open row, SD-LANG-19); a payload that is not an extended record struct stays
+  `codegen/unsupported_type` ("a take Option<P> parameter needs the Rust backend").
   Tests: [accept](tests/spec/r6e_31i_take_opt.pruv), [runtime](tests/runtime/sdl13_take_opt_struct.pruv),
-  [argument shapes: call result, `Some(p)`, forwarded take](tests/runtime/sdl14_take_opt_shapes.pruv), rejected:
+  [argument shapes: call result, `Some(p)`, forwarded take](tests/runtime/sdl14_take_opt_shapes.pruv) (both backends,
+  LLVM alloc balance), [LLVM accept](tests/spec/r6e_31i_llvm.pruv), [LLVM forward and drop](tests/runtime/sdl18_opt_take.pruv), rejected:
   [read argument](tests/spec/r6e_31i_read_arg.pruv), [use after match](tests/spec/r6e_31i_after_match.pruv),
-  [LLVM](tests/spec/r6e_31i_llvm.pruv), [read argument, must_reject](tests/must_reject/sdl13_take_opt_read_arg.pruv),
+  [read argument, must_reject](tests/must_reject/sdl13_take_opt_read_arg.pruv),
   [moved twice](tests/must_reject/sdl13_take_opt_twice.pruv).
 - R-6e-31j **`Some(p)` of an owned record moves it (SD-LANG-14, 2026-12-02).** `Some::<P>(p)` where `p` is an
   owned local or a `take` parameter of an R-6e-31g collection struct `P` moves `p` into the option, as Rust
@@ -1692,8 +1696,18 @@ fn tree_count(t: Tree) -> i64
   `move o` when it is the whole value of `let`, `=` or `return` and no later statement names it, and clones it
   otherwise (as the Rust backend does), and a match arm that reassigns its
   `Option<P>` scrutinee first moves the payload into the binder, which its arm then drops (the arm cannot read the
-  local before that: `type/foreign_move`) (SD-LANG-17 end audit). `Some(call())` keeps the payload
-  facts of the call. Tests: [runtime](tests/runtime/sdl17_some_binder_bare.pruv), [drop, runtime](tests/runtime/sdl17_opt_drop.pruv),
+  local before that: `type/foreign_move`) (SD-LANG-17 end audit); the same holds for a field scrutinee `match w.a`
+  (w an owned local record) whose arm assigns `w.a` or `w` (SD-LANG-18 end audit; [runtime, both
+  backends](tests/runtime/sdl18_opt_field_arm_reassign.pruv), [arm read, rejected](tests/must_reject/sdl18_opt_field_arm_read.pruv)). `Some(call())` keeps the payload
+  facts of the call. SD-LANG-18 (LLVM, as Rust drops these values): an `Option<P>` field of a record is freed when
+  the record is dropped, deep-cloned when the record is cloned, and its old payload is freed on a field assignment
+  ([runtime](tests/runtime/sdl18_opt_field.pruv)); an `Option<P>` temporary (a `Some(..)` argument of a read
+  parameter, a matched call result that is never bound) is freed after its statement, a matched one after the selected
+  arm, also on an early return ([runtime](tests/runtime/sdl18_opt_temp.pruv)); when a top-level `match o` is followed by
+  `o = ..` that does not read `o`, the binder's last whole-value use (`let`/`=` of the bare binder, a statement directly in the `Some` arm, in a
+  function with no `ref` or borrowing struct local) moves the payload instead of cloning it ([runtime, no clone
+  call](tests/runtime/sdl18_opt_match_move.pruv), [a `ref` view keeps the clone](tests/runtime/sdl18_opt_view_move.pruv)); a use
+  nested in an `if` or loop still clones (open row, SD-LANG-19). Tests: [runtime](tests/runtime/sdl17_some_binder_bare.pruv), [drop, runtime](tests/runtime/sdl17_opt_drop.pruv),
   [name move, runtime](tests/runtime/sdl17_opt_name_copy.pruv), [same-statement read, runtime](tests/runtime/sdl17_opt_name_stmt.pruv), [arm reassign, runtime](tests/runtime/sdl17_opt_arm_reassign.pruv), [arm read, rejected](tests/must_reject/sdl17_opt_arm_read.pruv),
   [payload bytes](tests/spec/r6e_31k_some_call_bytes.pruv), rejected: [wrong byte](tests/spec/r6e_31k_some_call_bytes_wrong.pruv),
   [binder used after](tests/must_reject/sdl17_some_binder_used.pruv), [local used after](tests/must_reject/sdl17_some_binder_scrut_live.pruv),
@@ -1904,7 +1918,8 @@ fn tree_count(t: Tree) -> i64
   copy it with `string_from`). A field `move h.t` follows the R-6e-23 field rules (an owned local is then partly moved;
   restoring the field in the next statement is not a field rule, as for a `String` field). Code: Rust emits the argument
   itself (no helper call); LLVM hands the buffer, length and capacity of the moved local, binder or field over (the
-  `move` already emptied the source; no `pruv_copy_v2`), so no buffer is copied or left without an owner. Tests: [accept](tests/spec/r6e_23b_str_into_string.pruv),
+  `move` already emptied the source; no `pruv_copy_v2`), so no buffer is copied or left without an owner. An owned call
+  result is handed over too, after the length check (SD-LANG-18, [runtime, no copy](tests/runtime/sdl18_opt_str_handoff.pruv)). Tests: [accept](tests/spec/r6e_23b_str_into_string.pruv),
   [runtime](tests/runtime/sdl15_str_into_string.pruv), rejected: [missing move](tests/spec/r6e_23b_missing_move.pruv),
   [not owned](tests/spec/r6e_23b_literal.pruv), [read parameter binder](tests/spec/r6e_23b_read_param_binder.pruv),
   [use after](tests/must_reject/sdl15_str_into_string_use.pruv), [read parameter](tests/must_reject/sdl15_str_into_string_param.pruv), [borrowed call result](tests/spec/r6e_23b_borrowed_call.pruv), [value if](tests/spec/r6e_23b_value_if.pruv), [module call accepted](tests/spec/r6e_23b_module_call/root.pruv), [runtime field move](tests/runtime/sdl15_str_field_move.pruv).
@@ -2956,6 +2971,9 @@ borrowed value is live.
   run-time `requires` checks; LLVM grows the native `String` buffer inline with the same checks (R-6p-13).
   - Tests: [capacity, reserve, front insert](tests/spec/lgaps6_str_reserve.pruv); rejects
     [wrong first byte](tests/spec/lgaps6_str_prepend_wrong.pruv), [capacity range](tests/spec/lgaps6_str_cap_range.pruv).
+  - The `string_reserve` checking wrapper (`--foreign-checks all`, `--no-verify`, trusted) charges the contract budget for
+    its snapshot (`len(s)` bytes) and its byte comparison (`len(result)` bytes) on both backends, as the R-6g8-2d
+    truncate wrapper (SD-LANG-18; [budget](tests/runtime/sdl18_reserve_budget.pruv)).
 - R-6g9-15 **Appending to a `[u8]` field of a list element (4.4h-FA, L-gaps 6).** `arr_append` and `arr_push`
   (R-6g4-6, R-6g5-2) take `inout d.f` where `d` is the mutable binder of a `vec_at_mut` `Some` arm (R-6g-3), so
   a `[u8]` field of a `Vec` element grows in place with no move-out and restore. The verifier writes the grown
@@ -3325,7 +3343,8 @@ stdin and empties both buffers, so only `wait`/`kill` remain allowed. `Ok(7)` is
 Unix signal exit is the negative signal number, a Windows code its unsigned 32-bit value. Both output pipes are
 drained internally whichever stream is read, so a full stderr cannot hang a stdout reader. Observers never
 query the OS: the same value always answers the same, and new output becomes visible only at the next effect
-operation. Protocol deadlocks, timeouts and process trees are not handled.
+operation. Protocol deadlocks, timeouts and process trees are not handled; a wait returns at the reap of the direct child
+whatever a descendant holds (R-6l-5).
 
 - R-6l-1 A `proc_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6l_1_read_max_ok.pruv), [reject](tests/spec/r6l_1_read_max_zero.pruv).
@@ -3339,7 +3358,8 @@ operation. Protocol deadlocks, timeouts and process trees are not handled.
   contract (it does not assume the empty stream), and the handle is must-consume. In an event loop
   (`ev_add_process`) stream 2 is at end of file from the start: `ev_eof(l, slot)` turns true at the stdout read
   that reaches end of file, with no read of stream 2 (L-gaps 16, row 4.4za-QE), and the end event comes once
-  stdout is drained, without waiting for the stream-2 reader. Code: both backends share `pruv_proc_spawn_in` with `Stdio::null()` for stderr and a `quiet`
+  stdout is drained, without waiting for the stream-2 reader. Code: both backends share `pruv_proc_spawn_in` with `Stdio::null()` for stderr, stream 2 as an
+  already ended stream with no reader thread (`pruv_proc_ended`, SD-LANG-18 R27: hand Rust starts one stdout thread only), and a `quiet`
   flag that `pruv_ev_process` copies into the slot's stream-2 end; LLVM
   calls the shim `pruv_g6_proc_spawn_quiet`. Tests: [accept](tests/spec/r6l_3_quiet_ok.pruv), [reject](tests/spec/r6l_3_quiet_unchecked.pruv),
   [runtime](tests/runtime/g10p_r23_quiet.pruv), [event loop](tests/runtime/g10a_r23_quiet_ev.pruv),
@@ -3355,6 +3375,19 @@ operation. Protocol deadlocks, timeouts and process trees are not handled.
   [reject](tests/spec/r6l_4_env_quiet_unchecked.pruv), [runtime](tests/runtime/g10p_r24_env_quiet.pruv),
   [leaked handle](tests/must_reject/g10p_env_quiet_unconsumed.pruv),
   [unchecked write](tests/must_reject/g10p_v_env_quiet_unchecked.pruv).
+- R-6l-5 **A wait does not follow a descendant (SD-LANG-18, R33).** `proc_wait`, `proc_kill`, `ev_proc_wait`,
+  `ev_proc_wait_for` (when it ends the slot) and `ev_remove` reap the direct child, then wait at most 50 ms for both output
+  streams to end. A stream still open after that is held by a descendant (a grandchild that inherited the pipe):
+  its reader thread (and a stdin writer blocked on a pipe nobody reads) is left to end on its own, discarding what
+  it reads, and the stream counts as ended, not failed. The hand Rust form `kill()` + `wait()` returns at the reap
+  the same way. A stream that failed before then is still error 3; a stream that only sees the other stream's failure
+  (the slot error is shared) is not joined while still open. The verifier contract does not change. Code:
+  `pruv_proc_finish` / `pruv_proc_finish_stream(q, until)` (`PRUV_PROC_GRACE_MS`), a left reader is moved to a private
+  queue (`PruvEvRx::detach`) so it never writes into a reused loop slot. Tests: [wait](tests/runtime/g10p_sdl18_orphan.pruv),
+  [event loop wait](tests/runtime/g10a_sdl18_orphan.pruv) (the child exits 5 while a grandchild holds both pipes),
+  [leaked handle still rejected](tests/must_reject/g10p_quiet_unconsumed.pruv),
+  [failed stderr](tests/runtime/g10a_sdl18_orphan_err.pruv),
+  [accept](tests/spec/r6l_5_wait_reaps.pruv), [reject](tests/spec/r6l_5_wait_then_close.pruv).
 
 ```
 pub fn version(program: str, cwd: str) -> Result<i64> ! proc, alloc
@@ -3450,7 +3483,7 @@ timers. Declare `! async` for loop operations; `alloc` is also required. Socket 
 | `ev_shutdown_write`, `ev_proc_close_stdin` | End writes while keeping reads available |
 | `ev_accept(l, slot)` | Nonblocking accept; `ev_last == -1` if nothing is pending |
 | `ev_proc_wait(l, slot)` | Wait and reap (kill a failed slot), free the slot, publish `ev_exit` |
-| `ev_proc_wait_for(l, slot, timeout_ms)` | Close stdin and wait at most 0..86400000 ms; if the child exited and its outputs ended, act as `ev_proc_wait` (kind becomes 0), else keep the slot (kind 3, stdin closed, `ev_exit` unchanged) |
+| `ev_proc_wait_for(l, slot, timeout_ms)` | Wait at most 0..86400000 ms with stdin left as it is; if the child exited and its outputs ended, act as `ev_proc_wait` (kind becomes 0, stdin closed), else keep the slot (kind 3, `ev_write_open` and `ev_exit` unchanged). Stdin closes only on `ev_proc_close_stdin`, a failed `ev_proc_write_for`, or when the slot ends (R-6n-1) |
 | `ev_proc_write_for(l, slot, data, timeout_ms)` | Write with a deadline; on a deadline or a closed pipe stdin is half-closed (`ev_write_open` false) and the slot stays usable, not failed |
 | `ev_remove(l, slot)` | Cancel, join workers and free a non-free slot |
 | `ev_close(l)` | Consume the loop and end all slots; `Ok(number ended)` or `Err(code)` |
@@ -3471,6 +3504,13 @@ produces zero bytes. On a drained stream they publish EOF or a pending read erro
 `ev_read` or `ev_proc_read` does. Check `ev_eof` for EOF, which for a process requires both streams
 to have been observed drained at end of stream. A return count of zero alone does not indicate EOF.
 Wait scans round-robin, reports one event, and frees fired timers. End and error events are reported once.
+
+- R-6n-1 **A bounded process wait keeps stdin (SD-LANG-18, SD21-G1).** `ev_proc_wait_for` does not close the child's
+  stdin: a child that ends its stdout but waits for stdin end before exiting stays alive, the slot stays kind 3 with
+  `ev_write_open` unchanged, and the caller sees its own deadline (Rust: `Child::try_wait` with stdin kept, then a
+  sleep). Stdin closes on `ev_proc_close_stdin`, on a failed `ev_proc_write_for`, or when the slot ends (`ev_proc_wait`,
+  a `ev_proc_wait_for` that frees it, `ev_remove`, `ev_close`). Tests: [accept](tests/spec/r6n_1_wait_for_keep.pruv),
+  [reject](tests/spec/r6n_1_wait_for_closes.pruv).
 
 Error codes: 1 internal (including invalid input), 2 setup (worker spawn, descriptor clone, timeout reset), 3 read, 4 write, 5 write timeout, 6 accept, 7 process I/O, 8 reap.
 Slot failures leave the loop usable and require removing that slot; spawn failure makes the loop failed, so close it.

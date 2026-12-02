@@ -1,0 +1,13 @@
+{
+  "backends": [
+    "rust",
+    "llvm"
+  ],
+  "g6_drop_balance": true,
+  "flags_matrix": [
+    [],
+    ["--no-verify", "--foreign-checks", "all"]
+  ],
+  "exit": 0,
+  "stdout_contains": "orphan ok"
+}
