@@ -607,3 +607,6 @@ consumers' tests). `fixtures/pending_sd28.json` keeps the case.
   verify/verify_unknown` "solver gave up proving assertion in crate::item::read_turn (canceled)". Missing fact:
   `owned_text`'s joined length bounded by the item's byte span plus separators (today only the 120000000 bound).
   `add_prompt` keeps its length guard. Not applied.
+- read cells CPU: `output::put` classifies each byte with one load from a constant `[u8; 256]` escape table (0 copy,
+  117 `\u00xx`, else the second byte of the short escape), as serde_json's `ESCAPE` table; the if-chain is gone.
+  pkgs/jstr `decode_append` scanned-mode run loop tests only `!= 92`. Same output; test_impl 160/160 x4.

@@ -1918,7 +1918,7 @@ W4 tests on its copy (rs/rust and rs/llvm): Qwen 27/27, OpenCode 199/199, Grok 2
 | SD29-P5 | capacity counting | hand capacity | counted separately |
 | SD29-Q1 | `one()` allocates then sets | `push` | alloc-then-set; op pairs as four `if`s |
 | SD29-Q2 | `raw_span` by value | by reference | copy |
-| SD29-Q3 | `array_at` | `array_at` | extra `-4` checks |
+| SD29-Q3 | `array_at` | `array_at` | extra `-4` checks (CLOSED SHAPE-DIFF-34: json::doc_counts) |
 | SD29-Q4 | op 2 builds `Vec<u16>` of key length before the id check | id check first | alloc order |
 | SD29-Q5 | `is_ascii` computed before the id check | after | order |
 | SD29-Q6 | key kind/parent checks before compare | compare only | extra checks |
@@ -2010,3 +2010,18 @@ took one RSS run per lane; `json/run_r03_measure.py` now takes 31 interleaved ru
   verifier, 14 by output); mcp 24/24, qwen 27/27, codex 160/160, claude a0-a4, opencode 199/199, grok 254/254.
   json perf_gate PASS 36/36 (time 0.77-0.87x, rss 1.000x, allocs 1.000x; an earlier run under load 36 had one
   M rss cell at 1.002x, re-run at load 5.1 passed).
+
+## SHAPE-DIFF-34
+
+- SD29-Q3 (`array_at` count check): fixed. New opaque `json::array_counts(tape, lo, hi)` (every array record t in
+  lo..hi has t < S(t) <= hi and C(t) == count(k in t+1..S(t): P(k) == t)) and `json::doc_counts(d)` (array_counts on
+  the whole tape plus P(k) >= t inside every subtree), lemma `json::count_subtree` (crossing one direct child's subtree
+  adds one child). `parse::record` / `open_container` / `set_header` / `container` / `scan_records` / `scan` ensure
+  array_counts (container's loop carries `children == count(...)`, proof only); `parse::parse_json` and
+  `lines::parse_range` ensure `doc_counts` on Parsed (block reveal). `access::array_at` requires doc_counts and
+  doc_members and drops all four -4 checks: generated Rust is the hand body (valid / kind / count miss, then
+  `for n in 0..index { j = tape[6j+3] }`, return j; the lemma call is erased). Callers: json q_root `canonical`,
+  mcp perf_root `parse` (ensures) / `core_old` (requires). No hand change.
+- SD32-GL follow-up: `parse::container` marks `key_start` / `value_start` are `ghost let` (no `len(tape) / 6` load).
+- jstr `decode_append`: the escape-free run loop is split on `scanned` (scanned tests only `!= 92`), codex CPU item.
+- SD33-PV (`validated` flag), R27-4 (b) (cap parameter): not started (2-hour cap), carried to SHAPE-DIFF-35.

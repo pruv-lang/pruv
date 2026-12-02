@@ -31,6 +31,7 @@ pub fn parse_range(data: [u8], lo: i64, hi: i64) -> crate::json::JsonParse from(
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_parents(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_ordered(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_counts(variant_field(result, crate::json::JsonParse::Parsed, document))
 {
   let n: i64 = hi - lo;
   if n > crate::json::limit_input_bytes() {
@@ -46,12 +47,13 @@ pub fn parse_range(data: [u8], lo: i64, hi: i64) -> crate::json::JsonParse from(
     }
     crate::parse::Checked::Tape(tape) => {
       // L-gaps 21/29 (4.4l-CT, G-DB33-1/2): scan proves the parent containment and subtree span facts that
-      // check_subtrees checked, and lines callers need no count fact, so the tape is published with no check.
+      // check_subtrees checked. The scanner also proves the array child counts before publication.
       reveal crate::parse::contained;
       reveal crate::parse::ordered in {
         assert forall t in 0..len(tape) / 6: (forall j in t + 1..len(tape) / 6: (tape[6 * t + 3] <= j ==> tape[6 * t + 2] <= tape[6 * j + 1]));
       }
       reveal crate::parse::tree_ok;
+      reveal crate::json::doc_counts;
       reveal crate::json::doc_members;
       reveal crate::parse::sibling_chain;
       reveal crate::parse::first_child;

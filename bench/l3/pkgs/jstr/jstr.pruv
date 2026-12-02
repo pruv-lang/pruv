@@ -308,11 +308,18 @@ pub fn decode_append(inout out: [u8], source: [u8], start: i64, end: i64, scanne
     if c != 92 && (scanned || c < 128) {
       // An escape-free run is copied as it is (hand: `extend_from_slice` of the run).
       let run: i64 = p;
-      while p < stop && source[p] != 92 && (scanned || source[p] < 128)
-        invariant start <= run && run <= p && p <= stop && stop <= end
-        invariant !scanned ==> (forall q in run..p: source[q] < 128)
-        decreases stop - p
-      { p = p + 1; }
+      if scanned {
+        while p < stop && source[p] != 92
+          invariant start <= run && run <= p && p <= stop && stop <= end
+          decreases stop - p
+        { p = p + 1; }
+      } else {
+        while p < stop && source[p] != 92 && source[p] < 128
+          invariant start <= run && run <= p && p <= stop && stop <= end
+          invariant forall q in run..p: source[q] < 128
+          decreases stop - p
+        { p = p + 1; }
+      }
       arr_append(inout out, source, run, p - run);
     } else {
       let s: Scalar = scalar(source, p, stop);
