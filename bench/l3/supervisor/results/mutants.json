@@ -2,7 +2,7 @@
  {
   "mutant": "stopped swapped",
   "result": "detected",
-  "detail": "stop, stop quiet, stop truncated"
+  "detail": "stop, stop quiet, stop truncated, stop drains queued"
  },
  {
   "mutant": "no draining after end",
@@ -11,8 +11,8 @@
  },
  {
   "mutant": "no drain on stop",
-  "result": "SURVIVED",
-  "detail": ""
+  "result": "detected",
+  "detail": "stop drains queued"
  },
  {
   "mutant": "signal status dropped",
@@ -42,7 +42,7 @@
  {
   "mutant": "file_open dropped",
   "result": "detected",
-  "detail": "hello, empty, exit 7, stderr, signal, two streams, big truncated, big fits, limit 0, exact fit, over by one, invalid utf8, surrogate cut, tail 1, tail max, split across streams, stdin eof, cwd, args, spawn missing, spawn empty, stop, disconnect, early close, stop quiet, stop truncated"
+  "detail": "hello, empty, exit 7, stderr, signal, two streams, big truncated, big fits, limit 0, exact fit, over by one, invalid utf8, surrogate cut, tail 1, tail max, split across streams, stdin eof, cwd, args, spawn missing, spawn empty, stop, disconnect, early close, stop quiet, stop truncated, stop drains q"
  },
  {
   "mutant": "stdin kept open",

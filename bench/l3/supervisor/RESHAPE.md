@@ -177,3 +177,16 @@ Surviving mutants rechecked (Codex research, read-only, against supervise.pruv 2
   test_a3.py ran 0/35 and mutants.py could not start there; this is a limit of that sandbox, not of the fixture design
   above. The in-process driver must be built and run outside such a sandbox; carried to SHAPE-DIFF-28.
 - 'no draining after end' stays gap row SD26-END (needs the test-only host hook).
+
+## SHAPE-DIFF-28
+
+- 'no drain on stop' fixture built (test_a3.py mode `fifostop`, case 'stop drains queued'), simpler than the SD-26
+  SIGPIPE design and without any signal handler: the harness makes `out` a FIFO, keeps its read end open and fills the
+  pipe until a non-blocking write fails, so the supervisor blocks in `capfile::write` of the child's first byte `A`.
+  The host thread then creates `out.gate`, the child writes `B`, the host sends the stop byte and only then drains the
+  FIFO. When the write returns, `ev_wait` scans from the slot after the last event (the process slot), so the control
+  socket's stop is seen before the queued `B`; only the stop drain loop (supervise.pruv `more`) takes `B`. Expected
+  packet `[0,1,0,0,1,1,0,0,1,2,2,2,65,66]`, FIFO bytes after the prefill `AB`.
+- Results: test_a3.py rs/rust 36/36, rs/llvm 36/36; mutants.py: 'no drain on stop' detected (['stop drains queued']),
+  'stopped swapped' detected (now also by the new case), 'no draining after end' SURVIVED (gap row SD26-END, the
+  host hook is a pruvc-rs change; unchanged), 'slot check dropped' rejected by the verifier; the other 7 detected.

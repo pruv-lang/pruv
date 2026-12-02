@@ -2,7 +2,9 @@
 
 Each line: mode delay_ms shell argv cwd out file_limit tail_chars (strings hex, '-' = empty).
 mode: wait (hold the control socket until the call returns), stop (send one byte after delay), close (close
-after delay), noconn (nobody listens), zero (control port 0).
+after delay), noconn (nobody listens), zero (control port 0), fifostop (out is a FIFO filled to the brim, so the
+supervisor blocks writing the first bytes; meanwhile the host creates out.gate, waits, sends the stop byte, then
+drains the FIFO; the summary is what was drained after the prefill).
 Output: packet | started byte seen | output file summary.
 """
 import os
@@ -18,6 +20,46 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use std::os::unix::fs::OpenOptionsExt;
+
+#[cfg(target_os = "linux")]
+const O_NONBLOCK: i32 = 0o4000;
+#[cfg(not(target_os = "linux"))]
+const O_NONBLOCK: i32 = 0x0004;
+
+/// Make `out` a FIFO whose pipe is full; returns the open read end and the prefill size.
+fn full_fifo(out: &str) -> (std::fs::File, usize) {
+ let st = std::process::Command::new("mkfifo").arg(out).status().unwrap();
+ assert!(st.success());
+ let r = std::fs::OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(out).unwrap();
+ let mut w = std::fs::OpenOptions::new().write(true).custom_flags(O_NONBLOCK).open(out).unwrap();
+ let mut n = 0usize;
+ let chunk = [b'.'; 4096];
+ loop {
+  match w.write(&chunk) { Ok(k) => n += k, Err(_) => break }
+ }
+ loop {
+  match w.write(&chunk[..1]) { Ok(k) => n += k, Err(_) => break }
+ }
+ (r, n)
+}
+
+/// Read the FIFO until every writer has closed it (or the call returned and nothing is left).
+fn drain(mut r: std::fs::File, done: &AtomicBool) -> Vec<u8> {
+ let mut all = Vec::new();
+ let mut b = [0u8; 65536];
+ loop {
+  match r.read(&mut b) {
+   Ok(0) => break,
+   Ok(k) => all.extend_from_slice(&b[..k]),
+   Err(_) => {
+    if done.load(Ordering::SeqCst) { break; }
+    std::thread::sleep(Duration::from_millis(2));
+   }
+  }
+ }
+ all
+}
 
 fn unhex(w: &str) -> String {
  if w == "-" { return String::new(); }
@@ -60,12 +102,16 @@ fn main() {
    l.set_nonblocking(true).unwrap();
    let done2 = done.clone();
    let mode2 = mode.to_string();
-   host = Some(std::thread::spawn(move || -> bool {
+   let _ = std::fs::remove_file(&out);
+   let fifo = if mode == "fifostop" { Some(full_fifo(&out)) } else { None };
+   let gate = format!("{}.gate", out);
+   let _ = std::fs::remove_file(&gate);
+   host = Some(std::thread::spawn(move || -> (bool, Option<Vec<u8>>) {
     let mut s = loop {
      match l.accept() {
       Ok((s, _)) => break s,
       Err(_) => {
-       if done2.load(Ordering::SeqCst) { return false; }
+       if done2.load(Ordering::SeqCst) { return (false, None); }
        std::thread::sleep(Duration::from_millis(2));
       }
      }
@@ -73,20 +119,37 @@ fn main() {
     s.set_nonblocking(false).unwrap();
     let mut b = [0u8; 1];
     let started = matches!(s.read(&mut b), Ok(1)) && b[0] == 1;
+    if let Some((r, pre)) = fifo {
+     // the child wrote its first bytes and the supervisor is blocked writing them into the full FIFO
+     std::thread::sleep(delay);
+     std::fs::write(&gate, b"").unwrap();
+     // the child writes again; those bytes wait in the pipe while the supervisor is still blocked
+     std::thread::sleep(Duration::from_millis(300));
+     if started { let _ = s.write_all(&[1]); }
+     std::thread::sleep(Duration::from_millis(200));
+     let all = drain(r, &done2);
+     let _ = std::fs::remove_file(&gate);
+     return (started, Some(all[pre.min(all.len())..].to_vec()));
+    }
     if started && mode2 != "wait" {
      std::thread::sleep(delay);
-     if mode2 == "stop" { let _ = s.write_all(&[1]); } else { drop(s); return started; }
+     if mode2 == "stop" { let _ = s.write_all(&[1]); } else { drop(s); return (started, None); }
     }
     while !done2.load(Ordering::SeqCst) { std::thread::sleep(Duration::from_millis(2)); }
-    started
+    (started, None)
    }));
+  } else {
+   let _ = std::fs::remove_file(&out);
   }
-  let _ = std::fs::remove_file(&out);
   let packet = sol::supervise(&shell, &argv, &cwd, &out, limit, tail, port);
   done.store(true, Ordering::SeqCst);
-  let started = host.map(|h| h.join().unwrap()).unwrap_or(false);
+  let (started, drained) = host.map(|h| h.join().unwrap()).unwrap_or((false, None));
   let text: Vec<String> = packet.iter().map(|x| x.to_string()).collect();
-  println!("{} | {} | {}", text.join(" "), started as i64, summary(&out));
+  let sum = match drained {
+   Some(b) => format!("={}", b.iter().map(|x| format!("{:02x}", x)).collect::<String>()),
+   None => summary(&out),
+  };
+  println!("{} | {} | {}", text.join(" "), started as i64, sum);
   std::io::stdout().flush().unwrap();
  }
 }
@@ -208,6 +271,16 @@ def main():
         packet(1, stopped=1, reaped=1, truncated=1, file_open=1, total=6, file_bytes=2, tail=b'y\n'), 1, b're',
         limit=2, tail=2)
 
+    # stop drains what is already queued (SHAPE-DIFF-28, mutant 'no drain on stop'): the supervisor is blocked
+    # writing "A" into a full FIFO while the child writes "B" and the stop byte arrives; after the FIFO is drained
+    # the event loop sees the stop first (it scans the slot after the last event), and only the drain takes "B".
+    gated = str(WORK / f'out{len(cases)}.bin') + '.gate'
+    two = ('import os,sys,time; sys.stdout.write("A"); sys.stdout.flush()\n'
+           f'while not os.path.exists({gated!r}): time.sleep(0.01)\n'
+           'sys.stdout.write("B"); sys.stdout.flush(); time.sleep(30)')
+    add('stop drains queued', 'fifostop', 500, PY, ['-c', two],
+        packet(1, stopped=1, reaped=1, file_open=1, total=2, file_bytes=2, tail=b'AB'), 1, b'AB')
+
     # control connect failure and bad input: the output file is not touched
     add('no controller', 'noconn', 0, PY, ['-c', 'pass'], packet(4), 0, None)
     bad = packet(5, status=1)
@@ -217,7 +290,7 @@ def main():
     add('limit too big', 'wait', 0, PY, ['-c', 'pass'], bad, 0, None, limit=(1 << 40) + 1)
     add('argv no nul', 'wait', 0, PY, '-c', bad, 0, None)
     add('control port 0', 'zero', 0, PY, ['-c', 'pass'], bad, 0, None)
-    for p in WORK.glob('out*.bin'):
+    for p in list(WORK.glob('out*.bin')) + list(WORK.glob('out*.gate')):
         p.unlink()
     return run_lines('a3', HERE / 'supervise.pruv', HARNESS, cases, flags=manifest_flags(HERE / 'supervise.pruv'))
 
