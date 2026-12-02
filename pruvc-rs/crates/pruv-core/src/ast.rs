@@ -612,7 +612,8 @@ pub struct Let {
 }
 impl Let {
     pub fn is_place(&self) -> bool {
-        matches!(&self.value, Expr::InoutArg(_))
+        // R-6-5b: `ghost let x: T = inout p;` is not a place binding; the ghost check rejects it as ghost/effect
+        !self.ghost && matches!(&self.value, Expr::InoutArg(_))
     }
 }
 #[derive(Debug, Clone, PartialEq)]

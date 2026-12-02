@@ -348,9 +348,16 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert`:
     Tests: [accept](tests/spec/r6_5_ghost_type_accept.pruv), [reject](tests/spec/r6_5_ghost_type_reject.pruv).
   - R-6-5b **Effects**: an initializer may use effect-free calls, field reads, indexing, arithmetic,
     `len(..)` and `old(..)`. Indexing still requires the ordinary range proof, and `old(..)` reads the
-    function's entry state. A call with effects, allocation, an `inout` or `take` argument, a `move`,
-    a lemma call or early return with `?` is `ghost/effect`. Tests:
-    [accept](tests/spec/r6_5_ghost_effect_accept.pruv), [reject](tests/spec/r6_5_ghost_effect_reject.pruv).
+    function's entry state. A call with effects, allocation, an `inout` or `take` argument (including
+    `inout p` as the whole initializer), a `move`, a call of a `trusted rust fn` or of a closure parameter
+    (their bodies are not checked, and `--foreign-checks` would test their `ensures` at run time), a
+    lemma call or early return with `?` is `ghost/effect`. Calls in an initializer add nothing to a `cost`
+    bound and are not `par` branch callees, since they never run. Under `--no-verify` the initializer is
+    erased unchecked, so a fault it would have (an index out of range, a division by zero) does not trap.
+    Tests:
+    [accept](tests/spec/r6_5_ghost_effect_accept.pruv), [reject](tests/spec/r6_5_ghost_effect_reject.pruv),
+    [cost](tests/spec/r6_5_ghost_cost_accept.pruv), [par](tests/spec/r6_5_ghost_par_accept.pruv),
+    [index proof](tests/spec/r6_5_ghost_index_reject.pruv).
   - R-6-5c **Use**: a ghost local is available in assert conditions, loop invariants and decreases clauses,
     lemma call statement arguments and other ghost initializers. A read in runtime code is `ghost/runtime_use`.
     Tests: [accept](tests/spec/r6_5_ghost_use_accept.pruv), [reject](tests/spec/r6_5_ghost_use_reject.pruv).
@@ -2163,7 +2170,8 @@ set_at(inout w, 0, 7);
   `let n: i64 = len(a);` first. Read-only arguments may alias each other. Holds in every mode, also under
   `--no-verify` and `--trust-callers`. Mutable access while a `match` arm views the same root is `type/recursive_borrow`.
 - **`old`.** `old(a)` names the entry contents of an `inout` array parameter `a` of the enclosing function; legal only in
-  that function's `ensures`, `invariant` and `assert` (`type/old_context`, `type/old_argument` otherwise: locals,
+  that function's `ensures`, `invariant`, `assert` and ghost initializers (R-6-5b) (`type/old_context`,
+  `type/old_argument` otherwise: locals,
   ordinary parameters and nested `old` are rejected). For an `inout` parameter `x` of a non-generic struct
   (LG22) `old(x)` is its entry value and `old(x.f.g)` means `old(x).f.g`. The operand may also be a place chain of
   `.field` and `[index]` steps from such a parameter, or `len` of one that is an array (LG23): `old(a[i])` means
@@ -3784,7 +3792,8 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   `inout` or `take` parameter, no type parameter, cost clause or `opaque` marker, is not `main` and is not a root
   `pub lemma fn` (a host entry): all `type/lemma_signature` (a signature that also breaks a general rule can report that
   rule first, such as `type/foreign_move` for `take x: i64`; `opaque lemma fn` and `lemma opaque fn` are
-  `parse/syntax`); a lemma body calls only lemmas and builtins without effects (`type/lemma_call`), while its contracts
+  `parse/syntax`); a lemma body calls only lemmas and builtins without effects (`type/lemma_call`; a ghost
+  initializer in a lemma body may also call effect-free functions, R-6-5b), while its contracts
   call what any contract may; a call of a lemma is a whole expression statement `name(..);` (in a contract, an
   `assert`, a `par` block or a value position it is `type/lemma_call`, unless the value position already breaks a
   general rule such as `type/unit_let` or `type/return_type`), and a lemma is never a callback value
@@ -3792,7 +3801,8 @@ R-6o-5 [code call](tests/spec/r6o_5_pred_code_call.pruv), [no reveal](tests/spec
   (`type/lemma_argument`), so dropping them drops no call, and the verifier proves each of them free of faults
   (`verify/index_oob`, `verify/div`, `verify/overflow`). Under `--no-verify` nothing is proved, so lemmas are not
   removed: each call stays an ordinary call whose `requires` and arguments are checked at run time, and a lemma the
-  verifier would reject (such as a `while` whose `decreases` does not decrease) runs as written. In a verified run every lemma
+  verifier would reject (such as a `while` whose `decreases` does not decrease) runs as written. The one exception is
+  a lemma call with an argument that reads a ghost local (R-6-5): that argument is erased, so the call is erased too. In a verified run every lemma
   terminates: a `while` carries its mandatory `decreases`, a `for` has its generated measure, and a recursive lemma
   needs a `decreases` clause (`type/recursive_decreases`), which makes a
   recursive lemma an induction proof. `lemma` stays an ordinary name elsewhere. Proof story: the call is the usual
@@ -6264,7 +6274,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/not_enum` | type | an enum operation on a value that is not an enum |
 | `type/not_struct` | type | a field access or field store on a value that is not a struct |
 | `type/old_argument` | type | `old` applied to anything but one `inout` parameter |
-| `type/old_context` | type | `old` outside `ensures`, invariants and asserts |
+| `type/old_context` | type | `old` outside `ensures`, invariants, asserts and ghost initializers |
 | `type/opaque_signature` | type | an `opaque fn` that is not a bool-valued function (R-6o-1) |
 | `type/or_pattern_type` | type | alternatives of an or-pattern that give a shared name different types (R-6u-10) |
 | `type/parallel_alias` | type | one `par` branch writes a binding that another reads or writes |
@@ -6333,7 +6343,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `effect/missing_effect` | effect | a function uses an effect it does not declare |
 | `effect/parallel_effect` | effect | a `par` branch reaches a function with an effect |
 | `ghost/type` | ghost | a ghost local whose type is neither an integer nor bool (R-6-5a) |
-| `ghost/effect` | ghost | allocation, a call with effects, an inout or take argument, a move, a lemma call or early return in a ghost initializer (R-6-5b) |
+| `ghost/effect` | ghost | allocation, a call with effects, an inout or take argument, a move, a trusted rust fn or closure parameter call, a lemma call or early return in a ghost initializer (R-6-5b) |
 | `ghost/runtime_use` | ghost | a ghost local read in a runtime position (R-6-5c) |
 | `ghost/mut` | ghost | a mutable ghost declaration or an assignment to a ghost local (R-6-5d) |
 | `verify/alloc_negative` | verify | an allocation length not proved in `0..=2^40` |

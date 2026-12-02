@@ -5685,7 +5685,8 @@ impl Checker {
             Expr::Unary(u) => u.op == "?",
             Expr::Call(c) => {
                 if let Some(f) = self.funcs.get(&c.name) {
-                    f.lemma || !f.effects.is_empty() || f.inout.contains(&true)
+                    // a trusted rust fn (or a closure parameter stub) may run code that erasing would skip
+                    f.lemma || f.foreign || !f.effects.is_empty() || f.inout.contains(&true)
                         || self.takes.get(&c.name).is_some_and(|takes| takes.contains(&true))
                 } else {
                     matches!(c.name.as_str(), "alloc" | "copy" | "resize" | "truncate" | "str_from_utf8" | "substr" | "print")
@@ -12341,6 +12342,7 @@ fn par_info(f: &Function, funcs: &HashMap<String, Rc<FuncInfo>>) -> ParInfo {
     fn walk(stmts: &[Stmt], info: &mut ParInfo, funcs: &HashMap<String, Rc<FuncInfo>>) {
         for st in stmts {
             match st {
+                Stmt::Let(x) if x.ghost => {} // R-6-5: erased, never runs
                 Stmt::Let(x) => ex(&x.value, info, funcs),
                 Stmt::Assign(x) => ex(&x.value, info, funcs),
                 Stmt::FieldAssign(x) => ex(&x.value, info, funcs),
@@ -12413,6 +12415,7 @@ fn cost_calls(stmts: &[Stmt], out: &mut Vec<Call>) {
     }
     for st in stmts {
         match st {
+            Stmt::Let(x) if x.ghost => {} // R-6-5: erased, never runs
             Stmt::Let(x) => ex(&x.value, out),
             Stmt::Assign(x) => ex(&x.value, out),
             Stmt::FieldAssign(x) => ex(&x.value, out),

@@ -12,4 +12,8 @@ fn f(inout a: [i64]) -> ()
   ghost let entry_len: i64 = old(len(a));
   ghost let sum: i64 = identity(a[0]) + step.delta;
   assert entry_len == 1 && sum == 8;
+  a[0] = 9;
+  // old(..) reads the entry state, not the current one
+  ghost let first: i64 = old(a)[0];
+  assert first == 7 && a[0] == 9;
 }
