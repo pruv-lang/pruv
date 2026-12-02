@@ -1,0 +1,53 @@
+// spec: R-6-5e accept
+// SD-LANG-27 (R-6-5e): ghost lets inside a loop body and match arms are erased like a top-level one (no local, no
+// lemma call in either backend) and the program computes the same values. Closure bodies: r6_5_ghost_closure (Rust only).
+lemma fn nonnegative(n: i64) -> () requires 0 <= n ensures n >= 0 { }
+
+// loop: each round remembers the sum before the add
+fn sum_to(n: i64) -> i64
+  requires 0 <= n && n <= 100
+{
+  let mut i: i64 = 0;
+  let mut s: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && 0 <= s && s <= i * 100
+    decreases n - i
+  {
+    ghost let before: i64 = s;
+    s = s + i;
+    assert s == before + i;
+    nonnegative(before);
+    i = i + 1;
+  }
+  return s;
+}
+
+// match arm: the Ok arm keeps the value it saw
+fn pick(r: Result<i64>) -> i64
+{
+  match r {
+    Ok(v) => {
+      ghost let seen: i64 = v;
+      let mut w: i64 = 0;
+      if v >= 0 && v <= 1000 { w = v + v; assert w == 2 * seen; }
+      return w;
+    }
+    Err(e) => {
+      ghost let code: i64 = e;
+      assert code == e;
+      return -1;
+    }
+  }
+}
+
+fn run(n: i64) -> [i64] ! alloc
+  requires 0 <= n && n <= 100
+  ensures len(result) == 4
+{
+  let mut r: [i64] = alloc(4, 0);
+  r[0] = sum_to(n);
+  r[1] = pick(Ok(n));
+  r[2] = pick(Err(3));
+  r[3] = n;
+  return r;
+}

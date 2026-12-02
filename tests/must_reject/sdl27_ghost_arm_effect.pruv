@@ -1,0 +1,11 @@
+// SD-LANG-27 (R-6-5e): a ghost initializer in a match arm has no effects.
+fn grow(inout a: [i64]) -> i64 ! alloc { arr_push(inout a, 1); return len(a); }
+fn f(r: Result<i64>, inout a: [i64]) -> i64 ! alloc {
+  match r {
+    Ok(v) => {
+      ghost let n: i64 = grow(inout a);
+      return v;
+    }
+    Err(e) => { return 0; }
+  }
+}

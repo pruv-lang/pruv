@@ -1,0 +1,11 @@
+// SD-LANG-27 (R-6-5e): a ghost local in a match arm is immutable.
+fn f(r: Result<i64>) -> i64 {
+  match r {
+    Ok(v) => {
+      ghost let seen: i64 = v;
+      seen = 0;
+      return 1;
+    }
+    Err(e) => { return 0; }
+  }
+}

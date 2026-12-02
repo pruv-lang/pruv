@@ -363,6 +363,12 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     Tests: [accept](tests/spec/r6_5_ghost_use_accept.pruv), [reject](tests/spec/r6_5_ghost_use_reject.pruv).
   - R-6-5d **Immutability**: `ghost let mut` and assignments to ghost locals are `ghost/mut`.
     Tests: [accept](tests/spec/r6_5_ghost_mut_accept.pruv), [reject](tests/spec/r6_5_ghost_mut_reject.pruv).
+  - R-6-5e **Nested scopes** (SD-LANG-27): the rules above hold for a ghost let in a loop body, a match arm and
+    a closure body, and the binding is erased there too (both backends for loops and arms; closures are Rust
+    only, R-6y-7). Tests: [accept](tests/spec/r6_5e_ghost_scopes_accept.pruv),
+    [reject](tests/spec/r6_5e_ghost_scopes_reject.pruv), runtime
+    [loop and match](tests/runtime/r6_5_ghost_scopes.pruv) and [closure](tests/runtime/r6_5_ghost_closure.pruv),
+    `tests/must_reject/sdl27_ghost_*` (runtime use in a loop and a closure, assignment and an effect in an arm).
 
 ## 6a. Structs and enums
 ```
