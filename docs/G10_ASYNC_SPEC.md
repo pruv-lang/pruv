@@ -1264,9 +1264,7 @@ Rules:
    piece being written (rule 6) completes or the child exits.
 6. **Writer thread.** The first `ev_proc_write_for` on a slot moves the stdin endpoint into one writer thread for
    that slot (counted with the other loop threads). The thread writes a request in pieces of at most 4096 bytes
-   and checks a stop flag between pieces. Each piece is written from the request bytes themselves, which the thread
-   takes out of the job while it writes and puts back after (SD-LANG-22, R30: no per-piece copy); a stop in the
-   meantime drops them when the piece ends. On a deadline the call sets the flag and returns at once: at most the
+   and checks a stop flag between pieces. On a deadline the call sets the flag and returns at once: at most the
    piece being written still reaches the child; the rest is dropped; the thread drops stdin after that piece. On a
    write error the thread drops stdin and ends. After the writer exists, `ev_proc_write` and
    `ev_proc_close_stdin` on that slot go through it with the same results as before (a plain write still waits
