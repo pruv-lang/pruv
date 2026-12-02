@@ -2450,8 +2450,11 @@ impl<'a> FnGen<'a> {
         // canonical text of the pad: fresh names from a fixed base, then discarded
         let (nt, nl, nslot, nq, cur) = (self.nt, self.nl, self.nslot, self.nq, self.cur.clone());
         let (ll, la) = (self.lines.len(), self.allocas.len());
+        // every fresh-name counter the cleanup may use (spill slots `%spN`, quantifier names) starts from the same base
         self.nt = 1 << 40;
         self.nl = 1 << 40;
+        self.nslot = 1 << 40;
+        self.nq = 1 << 40;
         self.fail_cleanup()?;
         let shared = self.lines.len() > ll;
         self.fail_pad_body(fail, &args)?;
