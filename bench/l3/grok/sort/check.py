@@ -1,7 +1,7 @@
 """Checks v8sort.py against Node 26.4.0 (V8 14.6): same final order and the same
 comparator call sequence on 3000 seeded cases, including comparators that are not
 total orders (the Grok listing comparator returns 0 whenever a date is missing)."""
-import json, os, random, subprocess, sys
+import json, os, random, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import v8sort
@@ -27,7 +27,7 @@ for k in range(3000):
         tl = rng.randint(1, 50)
         cases.append({'n': n, 'kind': 'table', 'dates': [None]*n, 'salt': rng.randint(0,10**6),
                       'table': [rng.choice([-1, 0, 1, -0.5, 2]) for _ in range(tl)]})
-p = subprocess.run(['/opt/homebrew/bin/node', os.path.join(HERE, 'probe.mjs')], input=json.dumps(cases), capture_output=True, text=True, check=True)
+p = subprocess.run([shutil.which('node') or '/opt/homebrew/bin/node', os.path.join(HERE, 'probe.mjs')], input=json.dumps(cases), capture_output=True, text=True, check=True)
 node = json.loads(p.stdout)
 def parse(d):
     if d is None: return float('nan')

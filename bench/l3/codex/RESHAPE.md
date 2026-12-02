@@ -617,3 +617,14 @@ consumers' tests). `fixtures/pending_sd28.json` keeps the case.
   (`pruv_ev_end` `sleep(1 ms)` in the generated runtime) + R28-R31 (per-process reader/writer threads, queue copies,
   4 KiB send pieces); rss = R28 receive queue beside the 64 KiB bench buffer. pruvc-rs runtime rows, not bench rows.
   codex is not at 0 differences (R6 (c), R27-4 (b) open), so no Codex review was run.
+
+## SHAPE-DIFF-35
+
+- R6 (c) closed: `item::add_prompt` drops `|| len(x) > 290000000 - len(prompt)` (hand: `if !text.trim().is_empty()
+  { push "\n\n"; push text }`); requires `len(prompt) + 2 + len(x) <= 300000000`. The bound comes from source spans:
+  `item_fields` ensures text/content are direct children of the item, `direct_text` is bounded by its field span,
+  `util::children` + lemma `util::part_step` keep a part inside its array, pred `joined` carries the decoded length
+  (record 0 charged once) through `owned_text` and `read_turn`. No hand change. test_impl 160/160 x4, q_mutants 16/16.
+- R27-4 (b) tried (cap parameter in parse::scan / lines::parse_range, tape bound widened): failed on codex/item.pruv
+  owned_text ensures and claude entry.pruv:245 / import.pruv:344 loop invariants that lean on `len(tape) <= 6291456`;
+  all reverted. Carried to SHAPE-DIFF-36.

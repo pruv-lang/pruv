@@ -2025,3 +2025,12 @@ took one RSS run per lane; `json/run_r03_measure.py` now takes 31 interleaved ru
 - SD32-GL follow-up: `parse::container` marks `key_start` / `value_start` are `ghost let` (no `len(tape) / 6` load).
 - jstr `decode_append`: the escape-free run loop is split on `scanned` (scanned tests only `!= 92`), codex CPU item.
 - SD33-PV (`validated` flag), R27-4 (b) (cap parameter): not started (2-hour cap), carried to SHAPE-DIFF-35.
+
+## SHAPE-DIFF-35
+
+- SD33-PV closed: `record`, `open_container`, `container` and `scan_records` require valid UTF-8 over the whole input
+  and call `string_token_valid` (scan, parse, parse_counted, parse_object_line paths; codex hand `from_utf8` then serde).
+  The `_json` copies (`record_json`, `open_container_json`, `container_json`, `scan_records_json`) call `string_token`
+  (parse_json; json hand single path). No `validated: bool` argument in the recursion. No hand change.
+- json `run_q_mutants.py`: the parse mutants trailing_comma / wrong_colon_kind / record_bound / depth_bound are applied
+  inside the json copy (`JSON_COPY` anchors), which the json roots reach through parse_json.

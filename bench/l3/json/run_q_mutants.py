@@ -75,6 +75,8 @@ def fixtures(batch):
         expected = [nums(c[-1]) for c in cases]
     return a.HARNESS, payload, expected, names
 
+JSON_COPY = {'trailing_comma': 'fn container_json', 'wrong_colon_kind': 'fn container_json',
+             'record_bound': 'fn record_json', 'depth_bound': 'fn open_container_json'}
 # Only executable source is changed; proof contracts remain intact.
 MUTANTS = [
  ('json','depth_constant',0,'Depth 128 to 129','{ return 128; }','{ return 129; }'),
@@ -137,8 +139,15 @@ def main():
                 shutil.copyfile(HERE/f'a{b}_root.pruv.json', piece/f'a{b}_root.pruv.json')
             path = mutpkgs/module/f'{module}.pruv'; text = path.read_text()
             mutflags = flags + manifest_flags(batch, piece)
-            if text.count(old) != 1: raise RuntimeError(f'{name}: replacement occurs {text.count(old)} times, expected exactly one')
-            path.write_text(text.replace(old,new,1))
+            # SHAPE-DIFF-35 (SD33-PV): parse.pruv has a prevalidated scanner and a json copy (`*_json`); the json
+            # roots reach the json copy (parse_json), so these mutants are applied inside that copy only.
+            anchor = JSON_COPY.get(name)
+            lo, hi = 0, len(text)
+            if anchor:
+                lo = text.index(anchor); nxt = text.find('\nfn ', lo + 1); hi = nxt if nxt >= 0 else len(text)
+            part = text[lo:hi]
+            if part.count(old) != 1: raise RuntimeError(f'{name}: replacement occurs {part.count(old)} times, expected exactly one')
+            path.write_text(text[:lo] + part.replace(old,new,1) + text[hi:])
             entry = {'name':name,'module':module+'.pruv','description':description,'replacement':{'old':old,'new':new},'verification':{}}
             rejected = []
             compiled = None
