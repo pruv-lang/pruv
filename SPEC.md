@@ -5968,7 +5968,8 @@ and R-6z1-7.
   binding takes `&str` and passes its pointer and length, and a length above 2^40 stops with `(str length)` like other
   host texts ([LLVM `str` next to `f64`](tests/spec/r6z1_host_mixed_llvm.pruv),
   [runtime](tests/runtime/sdl34_rt_f64_host_str.pruv)). R-6z1-7c (SD-LANG-36) extends typed LLVM entries to read-only `[u8]`
-  and `Vec<f64>` inputs. Both borrow the original storage and use the `[f64]` length bound. A flat record
+  and `Vec<f64>` inputs. Both borrow the original storage and use the `[f64]` length bound; a borrowed `Vec<f64>` passes
+  its length only (its spare capacity is not part of the call, so a large capacity does not stop it). A flat record
   of `i64`, `bool` and `f64` fields may be returned or passed by value or `inout` in these floating-point entries.
   The binding uses the C layout of the record and updates `inout` fields in place. A `take Vec<f64>` parameter and a
   `Vec<f64>` result transfer the original allocation with its length and capacity ([owned vector](tests/spec/r6z1_host_take_f64_vec_llvm.pruv)). These entries also support

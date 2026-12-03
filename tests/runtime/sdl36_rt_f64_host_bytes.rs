@@ -10,6 +10,10 @@ fn main() {
         assert_eq!(sol::read(r).to_bits(), bits);
         assert_eq!(sol::first(&vec![x]).to_bits(), bits);
         assert_eq!(sol::first(&Vec::new()), 1.0);
+        // R-6z1-7c: a borrowed input passes its length only, so spare capacity past 2^40 does not stop
+        // (macOS reserves the 8 TiB lazily; other hosts may refuse the reservation)
+        #[cfg(target_os = "macos")]
+        assert_eq!(sol::first(&Vec::<f64>::with_capacity((1usize << 40) + 1)), 1.0);
         let mut v = Vec::with_capacity(17);
         v.push(x);
         let ptr = v.as_ptr();

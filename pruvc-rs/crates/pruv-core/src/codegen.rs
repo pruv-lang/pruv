@@ -9541,7 +9541,7 @@ fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadlin
             if unsafe { GetLastError() }!=ERROR_IO_PENDING { r=1; break; }
             // the wait is measured from after the WriteFile call, so it never runs past the absolute deadline
             let left=deadline.saturating_duration_since(::std::time::Instant::now());
-            let ms=((left.as_micros()+999)/1000).min((INFINITE-1) as u128) as u32;
+            let ms=((left.as_nanos()+999_999)/1_000_000).min((INFINITE-1) as u128) as u32;
             let w=unsafe { WaitForSingleObject(ev,ms) };
             if w!=WAIT_OBJECT_0 { unsafe { CancelIoEx(h,&mut ov); } }
             // the pending write is waited out in every case: `ov` and the borrowed bytes stay alive until it ends

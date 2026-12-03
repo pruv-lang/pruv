@@ -12524,7 +12524,12 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
                 prelude.push_str(&format!("let mut a{i} = ::std::mem::ManuallyDrop::new(a{i}); "));
             }
             let data = if p.take { "as_mut_ptr" } else { "as_ptr" };
-            prelude.push_str(&format!("let mut v{i} = pruv_owned::PruvOwnedRaw {{ data: if a{i}.capacity() == 0 {{ ::std::ptr::null_mut() }} else {{ a{i}.{data}() as *mut u8 }}, len: a{i}.len() as i64, cap: a{i}.capacity() as i64 }}; "));
+            if p.take {
+                prelude.push_str(&format!("let mut v{i} = pruv_owned::PruvOwnedRaw {{ data: if a{i}.capacity() == 0 {{ ::std::ptr::null_mut() }} else {{ a{i}.{data}() as *mut u8 }}, len: a{i}.len() as i64, cap: a{i}.capacity() as i64 }}; "));
+            } else {
+                // a borrowed input is only read: its spare capacity is not passed, so only the length is bounded
+                prelude.push_str(&format!("let mut v{i} = pruv_owned::PruvOwnedRaw {{ data: if a{i}.is_empty() {{ ::std::ptr::null_mut() }} else {{ a{i}.{data}() as *mut u8 }}, len: a{i}.len() as i64, cap: a{i}.len() as i64 }}; "));
+            }
             external.push(format!("ptr %v{i}"));
             rust_params.push(format!("v{i}: *mut pruv_owned::PruvOwnedRaw"));
             args.push(format!("&mut v{i}"));
