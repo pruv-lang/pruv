@@ -1,0 +1,25 @@
+{
+  "gen_contains": [
+    "pub fn total(words: &::std::vec::Vec<::std::string::String>) -> i64",
+    "pub fn keep(words: ::std::vec::Vec<::std::string::String>) -> i64",
+    "if (words.len() as u64) > (1u64 << 40)",
+    "for pruv_elem in words.iter() { if (pruv_elem.len() as u64) > (1u64 << 40)"
+  ],
+  "run": {
+    "backends": [
+      "rust"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "5 0",
+      "4",
+      "requires"
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+// spec: R-6e-33 reject
+// SD-LANG-39F M12-09: a u64 payload above i64::MAX does not fit i64(..) (no wrap)
+enum Num { Float(bits: u64), Int(n: i64) }
+fn f(e: Num) -> i64 {
+  match e { Num::Float(b) => { return i64(b); } Num::Int(i) => { return i; } }
+}
