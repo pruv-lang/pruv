@@ -346,8 +346,8 @@ Against section 8:
 ### 11.5 Carried to UI3
 
 - Measure on a Linux machine with a real GPU (Vulkan) at 4K; the two Linux environments here are software only.
-- Mac 4K perf run under the perf lock (the Mac stayed above load 6 during the bundle; see the notes for the result
-  if it ran later).
+- Mac 4K perf run under the perf lock (UI2b): the Mac stayed above load 6 during the bundle and through a 50-minute
+  wait after it (load 7-22, sibling pruvc runs), so no Mac frame times were taken.
 - Measure Electron Lair's time to first window on each OS so the 1/3 target has a reference.
 - GPU startup: about 350 ms of pipeline creation on Windows; try a wgpu pipeline cache and starting device setup in
   parallel with window creation.
