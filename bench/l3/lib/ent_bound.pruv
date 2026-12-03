@@ -8,7 +8,7 @@
 
 // one pair: engine slot position e (-1 = the literal "codex"), engine byte cut l (-1 = whole slot), thread slot t
 fn add_pair(inout ep: [i64], inout el: [i64], inout tp: [i64], e: i64, l: i64, t: i64) -> () ! alloc
-  requires len(ep) <= 100000000 && len(el) == len(ep) && len(tp) == len(ep)
+  requires len(el) == len(ep) && len(tp) == len(ep)
   ensures len(ep) == len(old(ep)) + 1 && len(el) == len(ep) && len(tp) == len(ep)
 {
   arr_push(inout ep, e);
@@ -26,8 +26,8 @@ fn colon_at(w: [i64], p: i64, pool: i64) -> i64
 // starts = packet::section_starts(w, head): section starts in O(1) (sessions are many, sections are many).
 // The (engine, thread) pairs of the session at p, in order, appended to ep/el/tp.
 fn ses_pairs(w: [i64], starts: [i64], p0: i64, inout ep: [i64], inout el: [i64], inout tp: [i64]) -> () ! alloc
-  requires len(ep) <= 16777216 && len(el) == len(ep) && len(tp) == len(ep)
-  ensures len(old(ep)) <= len(ep) && len(ep) <= len(old(ep)) + 33554434 && len(el) == len(ep) && len(tp) == len(ep)
+  requires len(el) == len(ep) && len(tp) == len(ep)
+  ensures len(old(ep)) <= len(ep) && len(el) == len(ep) && len(tp) == len(ep)
 {
   let p: i64 = crate::ent_u16::clamp(p0, 100000000);
   let n0: i64 = len(ep);
@@ -39,7 +39,7 @@ fn ses_pairs(w: [i64], starts: [i64], p0: i64, inout ep: [i64], inout el: [i64],
       let base: i64 = crate::ent_packet::start_in(starts, sec);
       let mut i: i64 = 0;
       while i < cnt
-        invariant 0 <= i && i <= cnt && cnt <= 16777216 && 0 <= base && base <= 33554432 && len(ep) == n0 + 1 + i && n0 <= 16777216 && len(el) == len(ep) && len(tp) == len(ep) && 0 <= p && p <= 100000000
+        invariant 0 <= i && i <= cnt && cnt <= 16777216 && 0 <= base && base <= 33554432 && len(ep) == n0 + 1 + i && len(el) == len(ep) && len(tp) == len(ep) && 0 <= p && p <= 100000000
         decreases cnt - i
       {
         add_pair(inout ep, inout el, inout tp, p + 12, 0 - 1, base + 3 * i);
@@ -60,10 +60,9 @@ fn ses_pairs(w: [i64], starts: [i64], p0: i64, inout ep: [i64], inout el: [i64],
     let cnt: i64 = crate::ent_u16::clamp(crate::ent_u16::rd(w, p + 29), 16777216);
     let base: i64 = crate::ent_packet::start_in(starts, sec);
     let ps: i64 = crate::ent_packet::start_in(starts, 0);
-    let n1: i64 = len(ep);
     let mut i: i64 = 0;
     while i < cnt
-      invariant 0 <= i && i <= cnt && cnt <= 16777216 && 0 <= base && base <= 33554432 && n1 <= len(ep) && len(ep) <= n1 + i && n1 <= n0 + 16777218 && n0 <= 16777216 && len(el) == len(ep) && len(tp) == len(ep)
+      invariant 0 <= i && i <= cnt && cnt <= 16777216 && 0 <= base && base <= 33554432 && n0 <= len(ep) && len(el) == len(ep) && len(tp) == len(ep)
       decreases cnt - i
     {
       let q: i64 = base + 9 * i;
@@ -294,7 +293,7 @@ pub fn index_complete(w: [i64], head: i64, id: i64, seq: i64, answer: [i64], pro
   let mut sp: [i64] = alloc(0, 0);
   let mut a: i64 = 0;
   while a < nt
-    invariant 0 <= a && a <= nt && nt <= 559240 && 0 <= rbase && rbase <= 33554432 && len(ep) <= 16777216 && len(el) == len(ep) && len(tp) == len(ep) && len(sp) == len(ep)
+    invariant 0 <= a && a <= nt && nt <= 559240 && 0 <= rbase && rbase <= 33554432 && len(el) == len(ep) && len(tp) == len(ep) && len(sp) == len(ep)
     decreases nt - a
   {
     if !crate::ent_value::truthy(answer, rbase + 3 * a) {
@@ -302,11 +301,9 @@ pub fn index_complete(w: [i64], head: i64, id: i64, seq: i64, answer: [i64], pro
       let from: i64 = len(ep);
       ses_pairs(w, starts, p, inout ep, inout el, inout tp);
       let to: i64 = len(ep);
-      // proof bound for ses_pairs only: past it the count check after the loop fails the same way
-      if to > 16777216 { return crate::ent_packet::boundary(9, id, 1); }
       let mut q: i64 = from;
       while q < to
-        invariant from <= q && q <= to && to <= 16777216 && len(sp) == q && len(ep) == to && len(el) == to && len(tp) == to
+        invariant from <= q && q <= to && len(sp) == q && len(ep) == to && len(el) == to && len(tp) == to
         decreases to - q
       {
         arr_push(inout sp, p);

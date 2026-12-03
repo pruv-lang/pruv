@@ -415,3 +415,10 @@ Zero-diff leftovers of the SHAPE-DIFF-25 audit:
 
 `python3 bench/l3/mcp/perf/run_perf.py check`: 20 cases, 29 page comparisons, 0 mismatches.
 `python3 bench/l3/mcp/test_impl.py`: rs/rust 24/24, rs/llvm 24/24.
+
+## SHAPE-DIFF-42
+
+- CLOSED SD25-G2 / SD35-MH (R-6-3a, skip-link reads prove without hints): both proof-only
+  `assert forall t in v..v+1: t < d.tape[6*t+3];` lines in `packet.pruv` are removed (no code change).
+- `python3 bench/l3/mcp/test_impl.py --verify-only` (Mac, PC lanes busy): real 182.3 s for both backends
+  (about 90 s each; Mac load 6-7). `python3 bench/l3/mcp/test_impl.py` (Mac): rs/rust 24/24, rs/llvm 24/24.

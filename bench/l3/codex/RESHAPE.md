@@ -353,7 +353,7 @@ Classified:
   1 MiB back-pressure vs 16 lines, writer thread copies, per-write deadline (Pruv safer), R32 = SD21-G1, thread joins
   on finish. Runtime rows, not codex source.
 - BEH R34 (parser tape-record limit, spec-allowed) and R35 (`id:1e400` request: Pruv echoes the raw token, hand skips,
-  TS answers `id:null`); R35 can be matched to TS in source, open for SHAPE-DIFF-23.
+  TS answers `id:null`); R35 can be matched to TS in source, open for SHAPE-DIFF-23 (closed in SHAPE-DIFF-42).
 - SD21-G1: traced to the runtime: `ev_proc_wait_for` half-closes stdin before it waits, so a child that exits on stdin
   EOF is reported as exited (-4 read-failed); the oracle and hand keep stdin open. No Loop op polls the exit without
   closing stdin, so this is a runtime/language row (gaps_new SD21-G1), not a pkgs fix; the trial case stays out.
@@ -676,8 +676,8 @@ R02, R25, ST, R05, IT, R26, R15, P16-2, ABI, 4.4e-*). New rows:
 
 - SD34-PB: `rpc::step` calls `transport::receive_until(l, slot, overall, ctl.deadline, 8388608, ..)` (hand `Rpc::step`
   `recv_timeout(deadline - now)` in one call; after EOF 10 ms exit polls up to the deadline, -4 read-failed, -1 timeout).
-  `Ctl.deadline = ev_now_ms(l) + ms` is taken in `start` with the overall timer (the last refreshed reading, so at most
-  the spawn time earlier than the hand). -1 maps to fail 5, other negative statuses to fail 6. The pump loops in `root`
+  `Ctl.deadline = ev_now_ms(l) + ms` is taken in `start` with the overall timer, after `l = ev_refresh(move l)` (SHAPE-DIFF-42,
+  R-6r-4c: a fresh reading after the spawn, as the hand `Instant::now() + ms`; was the `ev_new` reading). -1 maps to fail 5, other negative statuses to fail 6. The pump loops in `root`
   now count lines, not partial chunks or 10 ms slices.
 - R28 rss (rs/rust L 1.013x-1.019x) bench part fixed: `codex_read_wire` drops `chunk` (64 KiB) and `line` before
   `read::finish` builds the output (hand `read_lines` has returned at stdout end and `call` dropped each line).
@@ -692,3 +692,13 @@ R02, R25, ST, R05, IT, R26, R15, P16-2, ABI, 4.4e-*). New rows:
   `timeout` in ts/oracle, hand/rust, rs/rust and rs/llvm (Linux lane, 1/1 each), so it is added to
   `fixtures/cases.json` (164 cases).
 
+
+## SHAPE-DIFF-42
+
+- R35 closed: `rpc::not_handled` echoes `null` for a number id that reads as an infinite f64 (`overflowing`: the token
+  bytes, `str_parse_f64`, `f64_is_infinite`), as the hand `repair_line` / `overflowing_number` (codex.rs 309-339)
+  repairs it to `null` before serde and TS `JSON.stringify(Number("1e400"))` gives `null`. The hand's leading-zero and
+  dot guards always hold for a parsed JSON number token, so they are not repeated. New case
+  `list_server_request_overflow_id` (`1e400`, `-1E400`, `7`; 165 cases). No hand change. `1.0` -> `1` (JS number text)
+  stays a hand/TS difference (gap row, no language builtin).
+- R-6r-4c: `start` refreshes the loop clock (`ev_refresh`) before `Ctl.deadline = ev_now_ms(l) + ms` (see SHAPE-DIFF-40).

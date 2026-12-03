@@ -807,6 +807,60 @@
    ]
   },
   {
+   "name": "list_server_request_overflow_id",
+   "mode": "list",
+   "list_actions": [
+    {
+     "pre": [
+      "{\"id\":1e400,\"method\":\"x/y\"}",
+      "{\"id\":-1E400,\"method\":\"x/z\",\"params\":{}}",
+      {
+       "id": 7,
+       "method": "a/b"
+      }
+     ],
+     "result": {
+      "data": [
+       {
+        "id": "a",
+        "name": "A"
+       }
+      ]
+     },
+     "await": 3
+    }
+   ],
+   "expected": [
+    {
+     "thread": "a",
+     "title": "A"
+    }
+   ],
+   "expect_recv": [
+    {
+     "id": null,
+     "error": {
+      "code": -32601,
+      "message": "not handled"
+     }
+    },
+    {
+     "id": null,
+     "error": {
+      "code": -32601,
+      "message": "not handled"
+     }
+    },
+    {
+     "id": 7,
+     "error": {
+      "code": -32601,
+      "message": "not handled"
+     }
+    }
+   ]
+  },
+  {
    "name": "list_noise_ignored",
    "mode": "list",
    "list_actions": [
