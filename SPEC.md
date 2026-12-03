@@ -3823,6 +3823,20 @@ whatever a descendant holds (R-6l-5).
   [writer past the grace](tests/runtime/g10a_sdl22_close_past_grace.pruv) and
   [write_for](tests/runtime/g10a_r24_write_for.pruv), `tests/must_reject/sdl36_write_for_then_write` (`verify/call_requires`),
   [accept](tests/spec/r6l_5g_write_for_then_write.pruv), [reject](tests/spec/r6l_5g_write_after_half.pruv).
+- R-6l-5h **Windows lane check of the process write rows (SD-LANG-38).** R-6l-5b and R-6l-5g hold on windows as
+  written; no runtime change. The `orphan_in` mode of the process test child now clears the inherit flag of its stdout
+  and stderr handles (`SetHandleInformation`) before it spawns the grandchild, so the grandchild inherits only stdin,
+  as the fixture says and as close-on-exec gives on unix (std spawns with handle inheritance on, so before the
+  grandchild held the stdout pipe and the slot ended only when it exited). The `close_stdout` mode closes the standard
+  output handle on windows too (it was a no-op there). With these the windows lane runs
+  [zero-time wait after a write timeout](tests/runtime/g10a_sdl19_write_timeout_wait.pruv) (< 70 ms),
+  [wait keeps stdin](tests/runtime/g10a_sdl18_wait_keeps_stdin.pruv) and the write-only elapsed check of
+  [deadline keeps no copy](tests/runtime/g10a_sdl23_write_deadline_memory.pruv) (< 1 s for an 8 MiB request that the
+  grandchild never reads; it is now checked on windows too). That check fails if the runtime's end of the stdin pipe
+  were not opened with `FILE_FLAG_OVERLAPPED` (a blocking `WriteFile` would not return at the deadline), so it is the
+  test of that assumption of R-6l-5g. The verifier contract does not change: the existing
+  [accept](tests/spec/r6l_5g_write_for_then_write.pruv) / [reject](tests/spec/r6l_5g_write_after_half.pruv) and
+  `tests/must_reject/sdl36_write_for_then_write` (`verify/call_requires`) stay the rule tests.
 - R-6l-6 **Received bytes move as whole read buffers (SD-LANG-19, R28 / R29).** A loop reader thread (process
   stream or socket) reads into a 64 KiB buffer and queues that buffer itself (a read of under 16 KiB is copied into
   a fitting one instead, so a short read does not hold 64 KiB); `ev_read` / `ev_proc_read` / the read-into forms copy
@@ -3981,7 +3995,8 @@ Wait scans round-robin, reports one event, and frees fired timers. End and error
   cost in normal builds), and the hook is not a program function (`type/unknown_fn`). Both back ends (the LLVM host
   driver uses the same Rust host). Tests: [runtime](tests/runtime/g10a_sdl37_end_defer.pruv) (both back ends; its
   generated Rust holds the hook line, `g10a_sdl34_end_order`'s does not), [runtime slots 0 and
-  32](tests/runtime/g10a_sdl37_end_defer_slots.pruv) (each slot index and stream defers once; `ev_proc_read_into`),
+  32](tests/runtime/g10a_sdl37_end_defer_slots.pruv) (each slot index and stream defers once; `ev_proc_read_into`;
+  since SD-LANG-38 also in the reverse order, stream 2 read first, so stream 1's own bit is checked),
   [must_reject](tests/must_reject/sdl37_end_defer_not_program.pruv).
 
 Error codes: 1 internal (including invalid input), 2 setup (worker spawn, descriptor clone, timeout reset), 3 read, 4 write, 5 write timeout, 6 accept, 7 process I/O, 8 reap.
