@@ -48,9 +48,11 @@ pub fn gather(program: str, mode: str, arg: str, ms: i64) -> [u8] ! async, net, 
   }
 }
 // cap: `flood size 0` writes `size` bytes to stdout and to stderr in 4096-byte turns. Phase 1 reads stdout only, until
-// `size` bytes or a 300 ms timeout; phase 2 reads both streams to end of file. Returns phase-1 stdout + (stdout << 21)
-// + (stderr << 42), or -k on a failed step.
-pub fn cap(program: str, size: str, want: i64) -> i64 ! async, net, proc, alloc
+// `want` bytes or a timeout: while fewer than `lo` bytes came the wait is 30 s (reaching `lo` must not depend on the
+// machine load, SD-LANG-36), after that 2000 ms (a held child ends phase 1 early, which only keeps the count below
+// `want`); phase 2 reads both streams to end of file. Returns phase-1 stdout + (stdout << 21) + (stderr << 42), or -k
+// on a failed step.
+pub fn cap(program: str, size: str, lo: i64, want: i64) -> i64 ! async, net, proc, alloc
 {
   let mut args: ProcessArgs = proc_args_new();
   args = proc_args_push(move args, "flood");
@@ -70,7 +72,9 @@ pub fn cap(program: str, size: str, want: i64) -> i64 ! async, net, proc, alloc
   let mut going: bool = true;
   let mut rounds: i64 = 100000;
   while going && ev_ok(l) && rounds > 0 decreases rounds {
-    l = ev_wait(move l, 2000);
+    let mut ms: i64 = 2000;
+    if first < lo { ms = 30000; }
+    l = ev_wait(move l, ms);
     if ev_event_kind(l) == 0 {
       going = false;
     } else {
