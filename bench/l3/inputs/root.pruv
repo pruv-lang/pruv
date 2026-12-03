@@ -1,0 +1,126 @@
+// LMAP-B: three UTF-16 input checks from Lair (commit 657ef63e), ported from hand/inputs.rs with the same structure
+// (README.md has the structure table and the known differences).
+
+// ---------------------------------------------------------------- backend/inputs/common.ts `validEffort`
+// Not ported (LMAPB-G1 in work/lmapb/NOTES.md): the hand signature is `valid_effort(effort: Option<&[u16]>) -> bool`,
+// and `Option<ref [u16]>` is `parse/small_int_unsupported` (P11). The hand lane is still judged.
+
+// ---------------------------------------------------------------- backend/migrate/memory-split.ts `clip`
+fn clip(text: [u16], max: i64) -> ref [u16] from(text)
+  requires max >= 0
+  ensures len(text) <= max ==> len(result) == len(text)
+  ensures len(text) > max && max > 0 && 55296 <= text[max - 1] && text[max - 1] <= 56319 ==> len(result) == max - 1
+  ensures len(text) > max && !(max > 0 && 55296 <= text[max - 1] && text[max - 1] <= 56319) ==> len(result) == max
+{
+  if len(text) <= max {
+    return text;
+  }
+  if max > 0 {
+    let last: i64 = text[max - 1];
+    if last >= 55296 && last <= 56319 {
+      return subview(text, 0, max - 1);
+    }
+  }
+  return subview(text, 0, max);
+}
+
+pub fn clip_len_test(text: [u16], max: i64) -> i64
+  requires max >= 0
+{
+  return len(clip(text, max));
+}
+
+// ---------------------------------------------------------------- backend/transfer/schema.ts `plainFileName`
+pub const FILE_NAME_MAX: i64 = 255;
+
+// A unit UNSAFE_CHARS matches: < > : " | ? * \\ / or U+0000..U+001F.
+pub pred fn unsafe_spec(c: i64) -> bool {
+  return c < 32 || c == 60 || c == 62 || c == 58 || c == 34 || c == 124 || c == 63 || c == 42 || c == 92 || c == 47;
+}
+
+fn unsafe_unit(c: i64) -> bool
+  ensures result == unsafe_spec(c)
+{
+  return c < 32 || c == 60 || c == 62 || c == 58 || c == 34 || c == 124 || c == 63 || c == 42 || c == 92 || c == 47;
+}
+
+fn starts_folded(name: [u16], word: str) -> bool
+  ensures result == (len(name) >= len(word) && forall k in 0..len(word): (65 <= name[k] && name[k] <= 90 && name[k] + 32 == word[k]) || (!(65 <= name[k] && name[k] <= 90) && name[k] == word[k]))
+{
+  if len(name) < len(word) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(word)
+    invariant 0 <= k && k <= len(word) && len(word) <= len(name)
+    invariant forall j in 0..k: (65 <= name[j] && name[j] <= 90 && name[j] + 32 == word[j]) || (!(65 <= name[j] && name[j] <= 90) && name[j] == word[j])
+    decreases len(word) - k
+  {
+    let mut c: i64 = name[k];
+    if c >= 65 && c <= 90 { c = c + 32; }
+    if c != word[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ASCII A-Z folded unit `i` of `name` is `c` (the caller guards `i < len(name)`).
+pub pred fn folded_is(name: [u16], i: i64, c: i64) -> bool {
+  return (65 <= name[i] && name[i] <= 90 && name[i] + 32 == c) || (!(65 <= name[i] && name[i] <= 90) && name[i] == c);
+}
+
+// /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i on UTF-16 units (non-unicode `i` folds ASCII letters only).
+pub pred fn reserved_spec(name: [u16]) -> bool {
+  return (len(name) >= 3
+      && ((folded_is(name, 0, 99) && folded_is(name, 1, 111) && folded_is(name, 2, 110))
+        || (folded_is(name, 0, 112) && folded_is(name, 1, 114) && folded_is(name, 2, 110))
+        || (folded_is(name, 0, 97) && folded_is(name, 1, 117) && folded_is(name, 2, 120))
+        || (folded_is(name, 0, 110) && folded_is(name, 1, 117) && folded_is(name, 2, 108)))
+      && (len(name) == 3 || name[3] == 46))
+    || (len(name) >= 4
+      && ((folded_is(name, 0, 99) && folded_is(name, 1, 111) && folded_is(name, 2, 109))
+        || (folded_is(name, 0, 108) && folded_is(name, 1, 112) && folded_is(name, 2, 116)))
+      && 49 <= name[3] && name[3] <= 57
+      && (len(name) == 4 || name[4] == 46));
+}
+
+fn reserved(name: [u16]) -> bool
+  ensures result == reserved_spec(name)
+{
+  let mut end: i64 = 0;
+  if starts_folded(name, "con") || starts_folded(name, "prn") || starts_folded(name, "aux") || starts_folded(name, "nul") {
+    end = 3;
+  } else if (starts_folded(name, "com") || starts_folded(name, "lpt")) && len(name) >= 4 && name[3] >= 49 && name[3] <= 57 {
+    end = 4;
+  } else {
+    return false;
+  }
+  return end == len(name) || name[end] == 46;
+}
+
+pub fn plain_file_name(name: [u16]) -> bool
+  ensures result == (1 <= len(name) && len(name) <= 255 && (forall k in 0..len(name): !unsafe_spec(name[k]))
+    && name[len(name) - 1] != 46 && name[len(name) - 1] != 32 && !reserved_spec(name))
+{
+  let n: i64 = len(name);
+  if n < 1 || n > FILE_NAME_MAX {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && n == len(name)
+    invariant forall j in 0..k: !unsafe_spec(name[j])
+    decreases n - k
+  {
+    if unsafe_unit(name[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  if name[n - 1] == 46 || name[n - 1] == 32 {
+    return false;
+  }
+  return !reserved(name);
+}
