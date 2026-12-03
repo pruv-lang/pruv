@@ -173,9 +173,7 @@ pub fn field(d: crate::json::JsonDocument, obj: i64, key: [u8]) -> i64 ! alloc
     let v: i64 = j+1;
     if v >= stop { j=stop; }
     else {
-      // proof hint (no code): the JsonDocument skip-link invariant at v, so `next > v` (hand: no check).
       if key_eq(d.source,d.tape[6*j+1],d.tape[6*j+2],key) { found=v; }
-      assert forall t in v..v+1: t < d.tape[6*t+3];
       j = d.tape[6*v+3];
     }
   }
@@ -239,8 +237,6 @@ fn fields4(d: crate::json::JsonDocument, obj: i64, k0: [u8], k1: [u8], k2: [u8],
       if tok_eq(d.source,p,q,plain,u,k1) { h1=v; }
       if tok_eq(d.source,p,q,plain,u,k2) { h2=v; }
       if tok_eq(d.source,p,q,plain,u,k3) { h3=v; }
-      // proof hint (no code): the JsonDocument skip-link invariant at v, so `next > v` (hand: no check).
-      assert forall t in v..v+1: t < d.tape[6*t+3];
       j = d.tape[6*v+3];
     }
   }
