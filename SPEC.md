@@ -1206,7 +1206,7 @@ fn tree_count(t: Tree) -> i64
   supports `Vec<T>` of a scalar element or `String`: truncate drops the removed owned elements once and keeps the
   buffer, reverse swaps slots in place with no allocation; other element types are rejected as for `vec_clear`.
   Tests: [accept](tests/spec/r6e_10b_vec_truncate.pruv), [accept LLVM](tests/spec/r6e_10b_vec_truncate_llvm.pruv),
-  [runtime](tests/runtime/sdl34_rt_vec_truncate.pruv); must_reject
+  [runtime](tests/runtime/sdl34_rt_vec_truncate.pruv), [runtime `Vec<bool>`](tests/runtime/sdl35_rt_reverse_bool.pruv); must_reject
   [negative count](tests/must_reject/sdl34_vec_truncate_neg.pruv),
   [length claim](tests/must_reject/sdl34_vec_truncate_len.pruv),
   [element claim](tests/must_reject/sdl34_vec_reverse_elem.pruv),

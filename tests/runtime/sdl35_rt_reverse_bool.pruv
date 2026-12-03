@@ -1,0 +1,16 @@
+pub fn probe() -> i64 ! alloc {
+  let mut x: Vec<bool> = vec_new::<bool>();
+  x = vec_push::<bool>(move x, true);
+  x = vec_push::<bool>(move x, false);
+  x = vec_push::<bool>(move x, false);
+  x.reverse();
+  let mut r: i64 = 0;
+  if !vec_get::<bool>(x, 0) { r = r + 1; }
+  if !vec_get::<bool>(x, 1) { r = r + 10; }
+  if vec_get::<bool>(x, 2) { r = r + 100; }
+  x.truncate(1);
+  x.reverse();
+  return r + 1000 * len(x);
+}
+
+pub fn main() -> () { return; }
