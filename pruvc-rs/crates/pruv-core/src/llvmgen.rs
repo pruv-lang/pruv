@@ -13110,8 +13110,9 @@ fn gen_llvm_body(
         } else {
             ("declare i64 @write(i32, ptr, i64)", "%n = zext i32 %len to i64\n  call i64 @write(i32 2, ptr %msg, i64 %n)")
         };
-        chunks.push(format!("{write_decl}\ndeclare i32 @fflush(ptr)\ndeclare void @exit(i32) noreturn\n\
-            define internal void @pruv_string_stop(ptr %msg, i32 %len) cold noreturn {{\n  call i32 @fflush(ptr null)\n  {write_call}\n  call void @exit(i32 101)\n  unreachable\n}}"));
+        // R-6e-10d: the runtime flushes the Rust host's stdout (PRUV_RUST_ALLOCATOR) and every C stream first.
+        chunks.push(format!("{write_decl}\ndeclare void @pruv_stop_flush_v1()\ndeclare void @exit(i32) noreturn\n\
+            define internal void @pruv_string_stop(ptr %msg, i32 %len) cold noreturn {{\n  call void @pruv_stop_flush_v1()\n  {write_call}\n  call void @exit(i32 101)\n  unreachable\n}}"));
     }
     let alloc_narrow = narrowed || m.alloc_narrow;
     let memmove = chunks.iter().any(|chunk| chunk.contains("call void @llvm.memmove.p0.p0.i64("));

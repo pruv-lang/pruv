@@ -1226,6 +1226,14 @@ fn tree_count(t: Tree) -> i64
   (`--foreign-checks all`, or a `trusted rust fn` in the program), where the same stop applies. Tests: runtime both back ends,
   `--no-verify` with and without `--foreign-checks all`: [negative truncate](tests/runtime/sdl35_rt_neg_truncate.pruv),
   [negative drain start](tests/runtime/sdl35_rt_neg_drain.pruv); must_reject [negative count](tests/must_reject/sdl34_vec_truncate_neg.pruv); spec [LLVM stop text](tests/spec/r6e_10c_stop_text.pruv), [verified negative count](tests/spec/r6e_10c_stop_neg.pruv).
+- R-6e-10d **Stop flushes host output (SD-LANG-36).** Before a native `Vec` stop (R-6e-10c) or another LLVM string
+  stop writes its message, the LLVM back end calls the runtime's `pruv_stop_flush_v1`, which flushes the Rust host's
+  `stdout` (`pruv_host_flush` in the Rust allocator runtime) and every C stream, as every runtime panic does; the Rust
+  back end flushes before its stop as well. So text the host printed without a newline before the call is on stdout
+  when the program exits with 101 (LLVM lost it before). Tests: runtime both back ends, `--no-verify` with and without
+  `--foreign-checks all`: [buffered stdout before a stop](tests/runtime/sdl36_rt_stop_flush.pruv); must_reject
+  [drain end past the length](tests/must_reject/sdl36_stop_flush_drain_end.pruv) (`verify/call_requires`); spec
+  [LLVM flush call](tests/spec/r6e_10d_stop_flush.pruv), [verified drain end](tests/spec/r6e_10d_stop_drain_end.pruv).
 - R-6e-11 **Text equality.** `string_eq(a, b) -> bool` is a pure operation in executable code.
   Each operand may be a borrowed `String`, a `str`, a `[u8]` or an R-6e-9 element.
   The verifier compares lengths and every byte in the valid range. Rust compares borrowed byte slices.
