@@ -1491,6 +1491,7 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
             hook_env["PRUV_ASYNC_TEST_HOOK"] = spec["async_hook"]
         if spec.get("net_hook"):   # G10 net A2: PRUV_NET_TEST_HOOK (accept, read, write, shutdown)
             hook_env["PRUV_NET_TEST_HOOK"] = spec["net_hook"]
+            hook_env["PRUV_TEST_HOOKS"] = "1"   # HW2-3: the Rust compiler honours the net hook only with this switch
         if llvm:
             key = t + suffix + "_llvm"
             ll = os.path.join(work, key + ".ll")
