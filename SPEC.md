@@ -310,6 +310,11 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     [false ensures still rejected](tests/spec/r6_3_trigger_still_checked.pruv),
     [binder lost after expansion](tests/spec/r6_3_trigger_expanded.pruv),
     [outer binder only in an inner trigger](tests/spec/r6_3_trigger_nested.pruv).
+  - R-6-3a **Skip-link reads** (SD-LANG-35). Given a path fact `forall t in lo..hi` with no explicit trigger
+    and a conjunct `t < a[k*t+c]`, a code read `a[k*v+c]` with the same literal stride and offset can use
+    `v < a[k*v+c]` when `lo <= v && v < hi`. The verifier matches the array value and index before simplifying
+    a compound expression such as `v = j+1`. Tests: [accept](tests/spec/r6_3a_skip_link.pruv),
+    [different slot](tests/spec/r6_3a_other_slot.pruv).
   - Anything else is `type` error `call_in_contract` "function F cannot be expanded in a contract: REASON". A call in
     a `cost` clause stays unsupported. A `pub` function's `requires`/`ensures`/`decreases` may expand only `pub`
     functions (`type/public_interface`, section 6f), because the body becomes part of the public contract.
@@ -1206,13 +1211,21 @@ fn tree_count(t: Tree) -> i64
   supports `Vec<T>` of a scalar element or `String`: truncate drops the removed owned elements once and keeps the
   buffer, reverse swaps slots in place with no allocation; other element types are rejected as for `vec_clear`.
   Tests: [accept](tests/spec/r6e_10b_vec_truncate.pruv), [accept LLVM](tests/spec/r6e_10b_vec_truncate_llvm.pruv),
-  [runtime](tests/runtime/sdl34_rt_vec_truncate.pruv); must_reject
+  [runtime](tests/runtime/sdl34_rt_vec_truncate.pruv), [runtime `Vec<bool>`](tests/runtime/sdl35_rt_reverse_bool.pruv); must_reject
   [negative count](tests/must_reject/sdl34_vec_truncate_neg.pruv),
   [length claim](tests/must_reject/sdl34_vec_truncate_len.pruv),
   [element claim](tests/must_reject/sdl34_vec_reverse_elem.pruv),
   [read-only place](tests/must_reject/sdl34_vec_truncate_readonly.pruv),
   [deque receiver](tests/must_reject/sdl34_vec_truncate_deque.pruv); spec reject
   [negative count](tests/spec/r6e_10b_truncate_neg.pruv).
+- R-6e-10c **Native `Vec` stop text (SD-LANG-35).** When a run-time check of a native `Vec` builtin fails in
+  unverified code (`vec_truncate` with `n < 0`, `vec_drain` outside `0 <= a <= b <= len(v)`, and `vec_pop`,
+  `vec_reserve`, `vec_join` the same way), both back ends stop with exit 101 and the same stderr line
+  `pruv: foreign requires violated: <name>: <rule>` (the Rust back end `pruv_g6_req` text; LLVM used
+  `pruv: requires violated:` before). Verified code keeps no such check unless the build keeps foreign checks
+  (`--foreign-checks all`, or a `trusted rust fn` in the program), where the same stop applies. Tests: runtime both back ends,
+  `--no-verify` with and without `--foreign-checks all`: [negative truncate](tests/runtime/sdl35_rt_neg_truncate.pruv),
+  [negative drain start](tests/runtime/sdl35_rt_neg_drain.pruv); must_reject [negative count](tests/must_reject/sdl34_vec_truncate_neg.pruv); spec [LLVM stop text](tests/spec/r6e_10c_stop_text.pruv), [verified negative count](tests/spec/r6e_10c_stop_neg.pruv).
 - R-6e-11 **Text equality.** `string_eq(a, b) -> bool` is a pure operation in executable code.
   Each operand may be a borrowed `String`, a `str`, a `[u8]` or an R-6e-9 element.
   The verifier compares lengths and every byte in the valid range. Rust compares borrowed byte slices.
@@ -2543,17 +2556,31 @@ borrowed value is live.
   [nested call](tests/spec/r6g4_1_reserve_statement.pruv), [reserved name](tests/spec/r6g4_1_reserve_reserved.pruv),
   [resizable small result](tests/spec/r6g4_1_reserve_small.pruv).
 - R-6g4-2 **Append an array element.** `arr_push(inout a, v) -> ()` is a whole statement, accepts the
-  same destinations as R-6g4-1, and requires `! alloc`. The verifier requires `len(a) < 2^40`
-  (`call_requires`) and, for `[u8]`, `0 <= v <= 255` (`elem_range`). The new length is the old length
+  same destinations as R-6g4-1, and requires `! alloc`. The verifier requires, for `[u8]`, `0 <= v <= 255`
+  (`elem_range`); the length bound is a run-time stop (R-6g4-2a). The new length is the old length
   plus one. The old prefix is preserved and the new last element is `v`. The operation assigns to `a` for
   loop framing and conflicts with live views under R-6g-11. Rust calls `Vec::push`. If the buffer is full,
   LLVM grows its capacity to `max(2 * cap, len(a) + 1, 4)` with `pruv_regrow_v2`, then writes the new element.
   Spare capacity is never zero-filled. The name `arr_push` is reserved.
-  Tests: [reserve and append](tests/spec/r6g4_1_reserve_push.pruv), [length limit](tests/spec/r6g4_2_push_limit.pruv),
+  Tests: [reserve and append](tests/spec/r6g4_1_reserve_push.pruv),
   [byte range](tests/spec/r6g4_2_push_byte_range.pruv), [loop framing](tests/spec/r6g4_2_push_loop_frame.pruv),
   [read-only parameter](tests/spec/r6g4_2_push_readonly.pruv), [live view](tests/spec/r6g4_2_push_borrow.pruv),
   [missing effect](tests/spec/r6g4_2_push_effect.pruv), [nested call](tests/spec/r6g4_2_push_statement.pruv),
   [reserved name](tests/spec/r6g4_2_push_reserved.pruv).
+- R-6g4-2a **Push length stop (SD-LANG-35, 2026-12-03; gap SD33-LB).** Hand `Vec::push` has no length precondition: a
+  push past the capacity limit stops the program (capacity overflow). `arr_push(inout a, v1, .., vk)` (R-6g4-2, R-6g5-5)
+  therefore has no `len(a) + k <= 2^40` precondition. Both back ends emit, in verified code too, one length test before
+  the push and stop the program with exit 101 and `pruv: arithmetic error: arr_push length exceeds 2^40` when the new
+  length would pass 2^40 (Rust `if a.len() > (1 << 40) - k { panic!(..) }` before `push`/`extend_from_slice`, LLVM the
+  `pruv_panic_arith` guard before the capacity test). The verifier assumes `len(a) + k <= 2^40` at the push (a path past
+  it does not return), so a push in a loop over an unbounded count proves, as `lib ent_bound::index_complete` and the
+  hand do. The bound after a push is `len(a) <= 2^40` only: a strict `len(a) < 2^40` is not proved
+  (`verify/ensures`), and the element range (`elem_range`) and the index checks of later reads stay. The stop is not
+  reached in a test (an array of 2^40 elements); the emitted test is checked in the generated code. `arr_append`,
+  `arr_reserve` and the `Vec`/`String` pushes keep their preconditions. Tests: [accept](tests/spec/r6g4_2a_push_stop.pruv),
+  [values before the stop](tests/spec/r6g4_2a_push_order.pruv),
+  rejected: [strict bound](tests/spec/r6g4_2a_push_bound.pruv), [length unchanged](tests/must_reject/sdl35_push_len_same.pruv),
+  [read past the count](tests/must_reject/sdl35_push_loop_past.pruv), [byte range](tests/must_reject/sdl35_push_byte_range.pruv).
 - R-6g4-3 **Truncate in place.** Without cost accounting, `x = truncate(x, m)` shortens an eligible
   destination in place, using the same place eligibility as `x = resize(x, n, v)`, including eligible array
   fields. Rust checks the length in safe mode and calls `Vec::truncate`. LLVM applies the same range
@@ -2661,8 +2688,8 @@ borrowed value is live.
   [wrong contract](tests/spec/r6g5_4_old_wrong.pruv), [len of a scalar](tests/spec/r6g5_4_old_len.pruv).
 - R-6g5-5 **Push several values.** `arr_push(inout a, v1, .., vk)` takes 1 to 16 values (2 to 17
   arguments; `type/arity` otherwise). Each value has the element type of `a`. It means `k` pushes in source
-  order, done in one step: the verifier proves `len(a) + k <= 2^40` (`verify/call_requires`) and, for a
-  `[u8]`, each value in `0..=255` (`verify/elem_range`); then `len(a)` grows by `k` and `a[len + i] == v(i+1)`.
+  order, done in one step: `len(a) + k <= 2^40` is a run-time stop, assumed by the verifier (R-6g4-2a), and, for a
+  `[u8]`, the verifier proves each value in `0..=255` (`verify/elem_range`); then `len(a)` grows by `k` and `a[len + i] == v(i+1)`.
   The values may not mention `a` (`type/inout_alias`). Rust emits `a.extend_from_slice(&[v1, .., vk])` from a
   stack array, with no heap temporary; LLVM grows once and stores the `k` values. One value still emits
   `a.push(v)`.
@@ -3831,7 +3858,7 @@ manual), over the loopback.
 ## 6n. Readiness loops: async (G10)
 
 `Loop` is an owned, fixed-capacity readiness multiplexer for sockets, listeners, child processes and one-shot
-timers. Declare `! async` for loop operations; `alloc` is also required. Socket operations additionally need
+timers. Declare `! async` for loop operations; `alloc` is also required (except `ev_refresh`, R-6r-4c). Socket operations additionally need
 `net`, process operations need `proc`, and `ev_remove` / `ev_close` require both. `async` is forbidden in `par`.
 
 | Operations | Meaning |
@@ -3841,6 +3868,7 @@ timers. Declare `! async` for loop operations; `alloc` is also required. Socket 
 | `ev_add_timer(l, ms)` | Add a one-shot timer, 0..86400000 ms |
 | `ev_wait(l, timeout_ms)` | One event; -1 waits indefinitely, 0 polls, otherwise at most 86400000 ms |
 | `ev_wait_until(l, d)` | One event, or no event once the clock reading reaches `d` (`d <= ev_now_ms(l) + 86400000`); refreshes the reading (R-6r-4a) |
+| `ev_refresh(l)` | Refreshes the stored monotonic reading without waiting or taking an event (R-6r-4c) |
 | `ev_read(l, slot, max)`, `ev_proc_read(l, slot, stream, max)` | Nonblocking read into the shared public buffer; stream is 1 (stdout) or 2 (stderr); max is 1..2^40 |
 | `ev_read_into(take l: Loop, slot: i64, inout dst: [u8], inout n: i64) -> Loop` | Nonblocking read from a socket slot into the caller's buffer |
 | `ev_proc_read_into(take l: Loop, slot: i64, stream: i64, inout dst: [u8], inout n: i64) -> Loop` | Nonblocking read from a process slot into the caller's buffer; stream is 1 (stdout) or 2 (stderr) |
@@ -3853,12 +3881,13 @@ timers. Declare `! async` for loop operations; `alloc` is also required. Socket 
 | `ev_remove(l, slot)` | Cancel, join workers and free a non-free slot |
 | `ev_close(l)` | Consume the loop and end all slots; `Ok(number ended)` or `Err(code)` |
 | `ev_ok`, `ev_error`, `ev_cap`, `ev_count`, `ev_last`, `ev_exit` | Observe the last published state |
-| `ev_now_ms` | The stored monotonic ms reading (set by `ev_new`, refreshed only by `ev_wait_until`; R-6r-4a) |
+| `ev_now_ms` | The stored monotonic ms reading (set by `ev_new`, refreshed by `ev_wait_until` and `ev_refresh`; R-6r-4a, R-6r-4c) |
 | `ev_kind`, `ev_eof`, `ev_write_open` | Observe an in-range slot: kind 0 free, 1 socket, 2 listener, 3 process, 4 timer |
 | `ev_event_slot`, `ev_event_kind` | Last event: 0 timeout, 1 data, 2 accept, 3 end, 4 timer, 5 slot error |
 | `ev_size`, `ev_byte`, `ev_bytes` | Buffer size, in-range byte, and independent owned byte copy |
 
-All updates take `move l` and return the next loop. Except `ev_new` and `ev_close`, operations require `ev_ok(l)`.
+All updates take `move l` and return the next loop. Except `ev_new`, `ev_close` and `ev_refresh` (R-6r-4c),
+operations require `ev_ok(l)`.
 Check the slot kind, range, capacity and write-open state before the relevant operation. An add consumes its resource
 even on failure. `Loop` cannot be copied, stored in a container or exposed in a host entry; every normal path must
 consume it with `ev_close` or transfer it to another owner. Observers read snapshots, never the OS. A byte copy survives
@@ -4797,9 +4826,10 @@ fn pair(n: i64) -> i64
   [measure may be negative](tests/must_reject/sdl5_loop_neg.pruv).
 - R-6r-4a **Loop ended by a deadline (SD-LANG-30, 2026-12-03; designed in SD-LANG-29, gap SD34-PB).** Hand Rust loops on a
   transport step until a line arrives or the overall deadline passes; Pruv needs `decreases` (R-6r-4). A `Loop` value
-  stores one monotonic (`Instant`-based, `0..2^62`) millisecond reading: `ev_new` takes it, `ev_wait_until` refreshes it
-  and every other update keeps it. `ev_now_ms(l) -> i64` reads the stored value (an observer of `l`, so two reads of
-  the same `l` agree, as the other `ev_*` observers do; no `old` is needed). `ev_wait_until(take l: Loop, d: i64) -> Loop`
+  stores one monotonic (`Instant`-based, `0..2^62`) millisecond reading: `ev_new` takes it, `ev_wait_until` and
+  `ev_refresh` refresh it, and every other update keeps it. `ev_now_ms(l) -> i64` reads the stored value (an observer
+  of `l`, so two reads of the same `l` agree, as the other `ev_*` observers do; no `old` is needed).
+  `ev_wait_until(take l: Loop, d: i64) -> Loop`
   (`async, alloc`) requires `ev_ok(l)` and `d <= ev_now_ms(l) + 86400000` (the range of `ev_wait`); it waits, as
   `ev_wait`, for one event until the reading reaches `d` (a timeout of the inner wait at a reading below `d` waits
   again, so it never reports a timeout early) and ensures what `ev_wait` ensures except the `-1` rule, plus
@@ -4841,6 +4871,18 @@ fn pair(n: i64) -> i64
   ev_now_ms(result) >= d`) is never returned false. The cap is about 146 million years of uptime and is not reached in a
   test. Tests: [accept](tests/spec/r6r_4b_clock_cap.pruv), rejected:
   [strict bound below the cap](tests/must_reject/sdl33_clock_below_cap.pruv).
+- R-6r-4c **Fresh clock reading without a wait (SD-LANG-35, 2026-12-03).** Hand Rust takes
+  `Instant::now()` before computing a new deadline. `ev_refresh(take l: Loop) -> Loop ! async`
+  has no requires and neither waits nor takes an event. It stores the maximum of the previous reading
+  and the current reading from the same monotonic clock as `ev_wait_until`. It ensures
+  `ev_now_ms(result) >= ev_now_ms(l)` and `0 <= ev_now_ms(result) && ev_now_ms(result) <= 2^62`
+  (R-6r-4b). Every other observer retains its previous value, including error, last, event slot and
+  kind, per-slot kind, EOF and write-open flags, buffered bytes, exit status, capacity, and count.
+  Code: Rust `l.now = pruv_ev_clock().max(l.now)`; LLVM calls the same helper through the async shim.
+  Tests: [accept](tests/spec/r6r_4c_refresh.pruv), [spec reject](tests/spec/r6r_4c_refresh_reject.pruv),
+  [runtime both backends](tests/runtime/sdl35_rt_refresh.pruv),
+  rejected (`verify/assert`): [equality](tests/must_reject/sdl35_refresh_same.pruv),
+  [strict increase](tests/must_reject/sdl35_refresh_strict.pruv).
 - R-6r-5 **Value `if` of `Result<(), E>` (SD-LANG-5, 2026-12-01).** `()` counts as a value payload, so a value `if`
   or `match` may choose a `Result<(), E>` (and `Option<E>`, `Result<P, E>`) when `E` and `P` are values (R-6w-2), as in
   hand Rust `let e = if wire { env_check_wire(n) } else { env_check(n) };`. Each arm is proved under its path

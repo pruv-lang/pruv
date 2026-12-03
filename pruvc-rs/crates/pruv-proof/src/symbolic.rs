@@ -1094,6 +1094,46 @@ pub enum Arith {
 // FnVerifier
 // ---------------------------------------------------------------------------------------------
 
+struct SkipLinks {
+    binder: Ast,
+    reads: Vec<Ast>,
+    range: Ast,
+}
+
+/// Only a top-level conjunct supplies a lower bound throughout the range.
+fn collect_skip_links(body: &Ast, binder: &Ast, reads: &mut Vec<Ast>) {
+    match body.decl_name().as_deref() {
+        Some("and") => {
+            for conjunct in body.children() {
+                collect_skip_links(&conjunct, binder, reads);
+            }
+        }
+        Some("<") => {
+            if let [left, read] = body.children().as_slice() {
+                if left.id() == binder.id() && read.decl_name().as_deref() == Some("select")
+                    && strided_index_point(&read.children()[1]).is_some_and(|p| p.id() == binder.id())
+                {
+                    reads.push(read.clone());
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Recognize k * v + c before solver normalization distributes the product.
+fn strided_index_point(index: &Ast) -> Option<Ast> {
+    let terms = index.children();
+    let [product, offset] = terms.as_slice() else { return None };
+    if index.decl_name().as_deref() != Some("+") || !offset.is_numeral() || product.decl_name().as_deref() != Some("*") {
+        return None;
+    }
+    match product.children().as_slice() {
+        [stride, point] if stride.is_numeral() => Some(point.clone()),
+        _ => None,
+    }
+}
+
 /// verify.py `FnVerifier` (line 189). One per function; `k`/`seen`/`aggs`/`lemmas` are per function.
 pub struct FnVerifier<'a> {
     utf8_aware: bool,
@@ -1128,6 +1168,8 @@ pub struct FnVerifier<'a> {
     /// the loaded array elements). A bit builtin takes the pattern of such an operand directly, so a mask test over
     /// loaded words stays in bit-vectors instead of an Int2BV of a BV2Int (which the solver gives up on).
     bv_shadow: HashMap<u32, (Ast, Ast, Vec<Ast>)>,
+    /// R-6-3a: templates keyed by the exact quantified formula. Membership here does not assert the formula.
+    skip_links: HashMap<u32, SkipLinks>,
     /// P18a: an f64 `+ - * /` of two non-constant operands was encoded (an unknown result then names P18b).
     pub(crate) fp_var_arith: bool,
     /// P18b (RUST_PARITY 18): registered FP terms (bit-level term, fresh FP64 constant) in registration order; the
@@ -1697,6 +1739,7 @@ impl<'a> FnVerifier<'a> {
             view_sums: HashMap::new(),
             view_term_sums: HashMap::new(),
             bv_shadow: HashMap::new(),
+            skip_links: HashMap::new(),
             fp_var_arith: false,
             fp_terms: Vec::new(),
             fp_facts: Vec::new(),
@@ -2497,6 +2540,28 @@ impl<'a> FnVerifier<'a> {
         } else {
             st.pc.push(self.z.and(g).implies(&fact));
         }
+    }
+
+    fn instantiate_skip_links(&self, st: &mut State, index: &Ast, read: &Ast) {
+        if self.skip_links.is_empty() {
+            return;
+        }
+        let Some(point) = strided_index_point(index) else { return };
+        if point.children().is_empty() {
+            return; // A literal or named constant already has the solver's matching index shape.
+        }
+        let mut instances = Vec::new();
+        for fact in &st.pc {
+            let Some(links) = self.skip_links.get(&fact.id()) else { continue };
+            let from = std::slice::from_ref(&links.binder);
+            let to = std::slice::from_ref(&point);
+            if links.reads.iter().any(|r| r.substitute(from, to).id() == read.id()) {
+                // The premise keeps even a scoped fact scoped. The half-open range still has to hold at the read.
+                let range = links.range.substitute(from, to);
+                instances.push(fact.implies(&range.implies(&point.lt(read))));
+            }
+        }
+        st.pc.extend(instances);
     }
 
     fn str_utf8(&self, ty: &Ty, value: &Val) -> Option<Ast> {
@@ -3559,6 +3624,9 @@ impl<'a> FnVerifier<'a> {
                     );
                 }
                 let v = arr.a.select(&i);
+                if code {
+                    self.instantiate_skip_links(st, &i, &v);
+                }
                 // G2 A5: a bool array yields a Bool value without an in_range assumption
                 if arr.elem == Elem::Bool {
                     return Ok(Val::Bool(v));
@@ -3658,7 +3726,15 @@ impl<'a> FnVerifier<'a> {
                 if x.kind == "forall" {
                     let f = rng.implies(&body);
                     if trig.is_empty() {
-                        Ok(Val::Bool(self.z.forall(std::slice::from_ref(&k), &f, &[])))
+                        let fact = self.z.forall(std::slice::from_ref(&k), &f, &[]);
+                        if self.qstack.is_empty() {
+                            let mut reads = Vec::new();
+                            collect_skip_links(&body, &k, &mut reads);
+                            if !reads.is_empty() {
+                                self.skip_links.insert(fact.id(), SkipLinks { binder: k, reads, range: rng });
+                            }
+                        }
+                        Ok(Val::Bool(fact))
                     } else {
                         Ok(Val::Bool(self.z.forall_multi(std::slice::from_ref(&k), &f, &trig)))
                     }
@@ -4359,8 +4435,10 @@ impl<'a> FnVerifier<'a> {
                 // LB6 SX (R-6g5-5): k values land at len(a)..len(a)+k, in order
                 let av = arg(0)?.try_arr()?;
                 let k = args.len() as i64 - 1;
+                // R-6g4-2a (SD-LANG-35): no length precondition, as hand `Vec::push`; both back ends stop the
+                // program before a push past 2^40 (the hand capacity overflow stop), so the bound is a fact here
                 let room = av.n.add(&self.z.int(k)).le_i(MAX_LEN);
-                self.prove_core(st, g, &room, pos(e), "call_requires", "precondition of arr_push", None);
+                self.assume(st, g, room);
                 let mut arr = av.a.clone();
                 for i in 1..args.len() {
                     let v = arg(i)?.try_ast()?;
@@ -5727,6 +5805,12 @@ impl<'a> FnVerifier<'a> {
             return Ok(res);
         }
         let p = p.unwrap();
+        if n == "ev_refresh" {
+            // R-6r-4c: only the stored clock changes, even on a loop with an error.
+            let now = self.fresh_int("ev_refresh.now");
+            self.assume(st, g, z.and(&[now.ge(&p.now), now.ge_i(0), now.le_i(1i64 << 62)]));
+            return Ok(Val::Loop(LoopV { now, ..p }));
+        }
         if matches!(n, "ev_close") {
             let res = self.try_fresh(n, &rty.unwrap())?; let rv = res.try_ast()?.clone();
         

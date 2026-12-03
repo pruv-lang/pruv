@@ -1,0 +1,8 @@
+pub fn cut(n: i64) -> i64 ! alloc {
+  let mut x: Vec<i64> = vec_new::<i64>();
+  x = vec_push::<i64>(move x, 1);
+  vec_drain::<i64>(inout x, n, 1);
+  return len(x);
+}
+
+pub fn main() -> () { return; }

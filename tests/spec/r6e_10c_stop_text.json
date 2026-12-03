@@ -1,0 +1,1 @@
+{"backend": "llvm", "flags": ["--no-verify"], "gen_contains": ["pruv: foreign requires violated: vec_truncate: n >= 0", "call void @pruv_string_stop"], "gen_absent": ["pruv: requires violated: vec_truncate"]}

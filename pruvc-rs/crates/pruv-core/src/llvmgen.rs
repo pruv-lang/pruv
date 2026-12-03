@@ -2054,7 +2054,7 @@ fn fail_args(f: &Fail) -> Vec<(&'static str, String)> {
         Fail::Oob(i, n) => vec![("i64", i.clone()), ("i64", n.clone())],
         Fail::Utf8(n) => vec![("i64", n.clone())],
         Fail::Slice(_, n, lo, hi) => vec![("i64", n.clone()), ("i64", lo.clone()), ("i64", hi.clone())],
-        Fail::Requires(a, b) | Fail::RequiresFreed(a, b) => vec![("ptr", a.clone()), ("ptr", b.clone())],
+        Fail::Requires(a, b) => vec![("ptr", a.clone()), ("ptr", b.clone())],
         Fail::Elem(v, _) => vec![("i64", v.clone())],
         _ => vec![],
     }
@@ -2066,7 +2066,7 @@ fn fail_with(f: &Fail, a: &[String]) -> Fail {
         Fail::Utf8(_) => Fail::Utf8(a[0].clone()),
         Fail::Slice(r, ..) => Fail::Slice(r, a[0].clone(), a[1].clone(), a[2].clone()),
         Fail::Requires(..) => Fail::Requires(a[0].clone(), a[1].clone()),
-        Fail::RequiresFreed(..) => Fail::RequiresFreed(a[0].clone(), a[1].clone()),
+        Fail::RequiresFreed(n, r) => Fail::RequiresFreed(n.clone(), r.clone()),
         Fail::Elem(_, r) => Fail::Elem(a[0].clone(), r),
         Fail::Cost => Fail::Cost,
         Fail::Panic1(func, m) => Fail::Panic1(func, m.clone()),
@@ -2086,7 +2086,8 @@ pub enum Fail {
     Utf8(String),
     Slice(&'static str, String, String, String),
     Requires(String, String),
-    /// LG4-B2: like Requires, but frees live temps and scope owners first (as VecGet does)
+    /// LG4-B2: like Requires, but frees live temps and scope owners first (as VecGet does). The native `Vec` ops
+    /// (name, rule text); SD-LANG-35: the stop prints the Rust back end text `pruv: foreign requires violated: ..`
     RequiresFreed(String, String),
     /// u8 element range violation: (value SSA, range text). The string is registered when the fail block is emitted.
     Elem(String, &'static str),
@@ -2484,7 +2485,14 @@ impl<'a> FnGen<'a> {
                 self.ins(format!("call void @pruv_panic_slice(ptr {message}, i64 {lo}, i64 {hi}, i64 {n})"))
             }
             Fail::Oob(i, n) => self.ins(format!("call void @pruv_panic_oob(i64 {}, i64 {})", i, n)),
-            Fail::Requires(a, b) | Fail::RequiresFreed(a, b) => self.ins(format!("call void @pruv_panic_requires(ptr {}, ptr {})", a, b)),
+            Fail::Requires(a, b) => self.ins(format!("call void @pruv_panic_requires(ptr {}, ptr {})", a, b)),
+            Fail::RequiresFreed(name, rule) => {
+                // SD-LANG-35: the same text as the Rust back end `pruv_g6_req` for the native `Vec` ops
+                let message = format!("pruv: foreign requires violated: {name}: {rule}\n");
+                self.m.string_failure = true;
+                let ptr = self.m.string(&message);
+                self.ins(format!("call void @pruv_string_stop(ptr {ptr}, i32 {})", message.len()))
+            }
             Fail::Elem(v, range) => {
                 let s = self.m.string(range);
                 self.ins(format!("call void @pruv_panic_elem(i64 {}, ptr {})", v, s))
@@ -4850,6 +4858,11 @@ impl<'a> FnGen<'a> {
         } else {
             None
         };
+        if push {
+            // R-6g4-2a: the 2^40 length stop is emitted in verified code too (hand capacity overflow stop)
+            let ok = self.op(format!("icmp ule i64 {}, {}", src.b, 1099511627776i64 - values.len() as i64))?;
+            self.guard(&ok, Fail::Panic1("pruv_panic_arith", "arr_push length exceeds 2^40".into()), false)?;
+        }
         if !self.verified {
             if let Some((start, count)) = &append {
                 let remaining = self.op(format!("sub i64 {}, {count}", value.b))?;
@@ -4863,8 +4876,6 @@ impl<'a> FnGen<'a> {
                 let ok = self.op(format!("icmp sle i64 {count}, {remaining}"))?;
                 self.guard(&ok, Fail::Panic1("pruv_panic_arith", "arr_append length exceeds 2^40".into()), false)?;
             } else if push {
-                let ok = self.op(format!("icmp ule i64 {}, {}", src.b, 1099511627776i64 - values.len() as i64))?;
-                self.guard(&ok, Fail::Panic1("pruv_panic_arith", "arr_push length exceeds 2^40".into()), false)?;
                 for v in &values {
                     self.guard_buffer_elem(src.ty.as_deref(), v)?;
                 }
@@ -8532,9 +8543,7 @@ impl<'a> FnGen<'a> {
                     let count = self.ev(arg(&e.args, 1)?, false)?.a;
                     if self.m.vec_get_checked {
                         let ok = self.op(format!("icmp sge i64 {count}, 0"))?;
-                        let name = self.m.string("vec_truncate");
-                        let req = self.m.string("n >= 0");
-                        self.guard(&ok, Fail::RequiresFreed(name, req), false)?;
+                        self.guard(&ok, Fail::RequiresFreed("vec_truncate".into(), "n >= 0".into()), false)?;
                     }
                     let shrink = self.op(format!("icmp ult i64 {count}, {}", vec.len))?;
                     let trim = self.label("vtruncate");
@@ -8579,9 +8588,7 @@ impl<'a> FnGen<'a> {
                     let hi = self.op(format!("icmp sle i64 {b}, {}", vec.len))?;
                     let ok = self.op(format!("and i1 {lo}, {mid}"))?;
                     let ok = self.op(format!("and i1 {ok}, {hi}"))?;
-                    let msg_fn = self.m.string("vec_drain");
-                    let msg_ex = self.m.string("0 <= a && a <= b && b <= len(v)");
-                    self.guard(&ok, Fail::RequiresFreed(msg_fn, msg_ex), false)?;
+                    self.guard(&ok, Fail::RequiresFreed("vec_drain".into(), "0 <= a && a <= b && b <= len(v)".into()), false)?;
                 }
                 let lt = if elem == "bool" { "i8".to_string() } else { lty(elem) };
                 let gone = self.op(format!("sub i64 {b}, {a}"))?;
@@ -8737,9 +8744,7 @@ impl<'a> FnGen<'a> {
                 if !self.verified {
                     // LG7-B4: checked exactly when unverified
                     let ok = self.op(format!("icmp sgt i64 {len}, 0"))?;
-                    let msg_fn = self.m.string("vec_pop");
-                    let msg_ex = self.m.string("len(v) >= 1");
-                    self.guard(&ok, Fail::RequiresFreed(msg_fn, msg_ex), false)?;
+                    self.guard(&ok, Fail::RequiresFreed("vec_pop".into(), "len(v) >= 1".into()), false)?;
                 }
                 let less = self.op(format!("sub i64 {len}, 1"))?;
                 let popped = self.op(format!("insertvalue {ARR} {value}, i64 {less}, 1"))?;
@@ -8761,9 +8766,7 @@ impl<'a> FnGen<'a> {
                 // exactly when unverified, like the other LG7-B4 operations; verified code proves it
                 if !self.verified || (g6_scalar(elem) && self.m.vec_get_checked) {
                     let in_range = self.op(format!("icmp ule i64 {}, {}", n.a, 1u64 << 40))?;
-                    let msg_fn = self.m.string("vec_reserve");
-                    let msg_ex = self.m.string("0 <= n && n <= 2^40");
-                    self.guard(&in_range, Fail::RequiresFreed(msg_fn, msg_ex), false)?;
+                    self.guard(&in_range, Fail::RequiresFreed("vec_reserve".into(), "0 <= n && n <= 2^40".into()), false)?;
                 }
                 let value = self.op(format!("load {ARR}, ptr {p}"))?;
                 let data = self.op(format!("extractvalue {ARR} {value}, 0"))?;
@@ -8864,9 +8867,7 @@ impl<'a> FnGen<'a> {
                         }
                         None => ok,
                     };
-                    let msg_fn = self.m.string("vec_join");
-                    let msg_ex = self.m.string("total length <= 2^40");
-                    self.guard(&ok, Fail::RequiresFreed(msg_fn, msg_ex), false)?;
+                    self.guard(&ok, Fail::RequiresFreed("vec_join".into(), "total length <= 2^40".into()), false)?;
                 }
                 let out = self.g6_out("i64");
                 self.ins(format!("store i64 0, ptr {out}"))?;
@@ -9113,7 +9114,7 @@ impl<'a> FnGen<'a> {
                 | "proc_args_new" | "proc_args_push" | "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_write_str" | "proc_write_bytes"
                 | "proc_close_stdin" | "proc_read" | "proc_read_all"
                 | "net_connect" | "net_listen" | "net_accept" | "net_write_str" | "net_write_bytes"
-                | "net_shutdown_write" | "net_set_timeout" | "net_read" | "net_read_all" | "ev_new" | "ev_add_socket" | "ev_add_listener" | "ev_add_process" | "ev_add_timer" | "ev_wait" | "ev_wait_until" | "ev_read" | "ev_read_into" | "ev_proc_read_into" | "ev_write" | "ev_shutdown_write" | "ev_accept" | "ev_proc_read" | "ev_proc_write" | "ev_proc_close_stdin" | "ev_proc_wait" | "ev_proc_wait_for" | "ev_proc_write_for" | "ev_remove"
+                | "net_shutdown_write" | "net_set_timeout" | "net_read" | "net_read_all" | "ev_new" | "ev_add_socket" | "ev_add_listener" | "ev_add_process" | "ev_add_timer" | "ev_wait" | "ev_wait_until" | "ev_refresh" | "ev_read" | "ev_read_into" | "ev_proc_read_into" | "ev_write" | "ev_shutdown_write" | "ev_accept" | "ev_proc_read" | "ev_proc_write" | "ev_proc_close_stdin" | "ev_proc_wait" | "ev_proc_wait_for" | "ev_proc_write_for" | "ev_remove"
         ) {
             // a fresh box, or the very same box pointer of a consuming update
             let r = self.g6_call(&sym, "ptr", &args)?;

@@ -1,0 +1,5 @@
+// R-6g4-2a: dropping the length precondition keeps the [u8] element range check
+fn f(inout a: [u8], x: i64) -> () ! alloc
+{
+  arr_push(inout a, x);
+}

@@ -1,0 +1,9 @@
+// spec: R-6r-4c reject
+// Consecutive readings may fall within the same millisecond or reach the cap.
+fn refresh(take l: Loop) -> Loop ! async {
+  let before: i64 = ev_now_ms(l);
+  let l2: Loop = ev_refresh(move l);
+  assert ev_now_ms(l2) > before;
+  return move l2;
+}
+pub fn main() -> () { return; }

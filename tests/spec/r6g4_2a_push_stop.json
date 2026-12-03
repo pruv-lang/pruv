@@ -1,0 +1,23 @@
+{
+  "gen_contains": [
+    "if v.len() >= (1usize << 40) { panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }",
+    "(1usize << 40) - 2 { panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }"
+  ],
+  "run": {
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "28"
+    ],
+    "alloc_balance": true,
+    "ll_contains": [
+      "call ptr @pruv_regrow_v2",
+      "1099511627774"
+    ]
+  }
+}
