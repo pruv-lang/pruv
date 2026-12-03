@@ -66,8 +66,8 @@ pub fn start(binary: str, argv: str, cwd: str, timeout_ms: i64, inout ctl: Ctl) 
   let mut ms: i64 = timeout_ms;
   if ms < 0 { ms = 0; }
   if ms > 86400000 { ms = 86400000; }
-  // the reading is the one ev_new took (refreshed only by ev_wait_until), so the deadline is at most the spawn time
-  // earlier than the hand's `Instant::now() + ms` after spawn; the timer below still fires at its own time
+  // a fresh reading after the spawn, as the hand's `Instant::now() + ms` (R-6r-4c)
+  l = ev_refresh(move l);
   ctl.deadline = ev_now_ms(l) + ms;
   l = ev_add_timer(move l, ms);
   ctl.overall = ev_last(l);
@@ -199,6 +199,19 @@ pub fn kind_of(d: crate::json::JsonDocument, env: Envelope, id: i64) -> Kind
   return Kind::Ignore;
 }
 
+// hand `overflowing_number` (codex.rs 309-320): a number token that reads as an infinite f64 (`1e400`) is repaired to
+// `null` before serde (TS `JSON.stringify(Infinity)` is `null` too). The token is a parsed JSON number, so the hand's
+// leading-zero and dot guards always hold here.
+fn overflowing(src: [u8], s: i64, e: i64) -> bool ! alloc
+  requires 0 <= s && s <= e && e <= len(src)
+{
+  let tok: [u8] = copy(subview(src, s, e));
+  if !utf8_valid(tok) { return false; }
+  let t: str = str_from_utf8(tok);
+  let o: Option<f64> = str_parse_f64(t);
+  match o { Some(x) => { return f64_is_infinite(x); } None => { return false; } }
+}
+
 // the -32601 "not handled" reply to a server request
 pub fn not_handled(d: crate::json::JsonDocument, mid: i64) -> [u8] ! alloc
 {
@@ -206,7 +219,7 @@ pub fn not_handled(d: crate::json::JsonDocument, mid: i64) -> [u8] ! alloc
   let z: str = ",\"error\":{\"code\":-32601,\"message\":\"not handled\"}}\n";
   let sp: crate::access::Span = crate::access::raw_span(d, mid);
   let mut out: [u8] = alloc(0, 0);
-  if sp.status != 0 {
+  if sp.status != 0 || (crate::access::kind(d, mid) == 3 && overflowing(d.source, sp.start, sp.end)) {
     arr_reserve(inout out, len(a) + 4 + len(z));
     arr_append(inout out, a, 0, len(a));
     arr_append(inout out, "null", 0, 4);
