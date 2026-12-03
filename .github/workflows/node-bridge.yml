@@ -1,6 +1,6 @@
 # Node-API bridge (stage L1). Deliberately path-filtered and manual-dispatchable
 # only: it builds on four OS runners, so it runs just when the bridge, the L0
-# Pruv sources it is generated from (with the decode adapter and oracle), or this file change. No schedule and no
+# Pruv sources it is generated from (with the decode adapter and oracle), the compiler pruvc-rs, or this file change. No schedule and no
 # pull_request trigger, to keep CI rare. ci.yml and windows-abi.yml are unchanged.
 name: node-bridge
 
@@ -10,6 +10,14 @@ on:
     branches: [main]
     paths:
       - "bridge/node/**"
+      # The compiler regen.py proves and generates with, and the scripts it loads (bench/l0/run.py, bench/g2/run.py):
+      # a compiler change can make the committed gen/*_gen.rs stale, so regen --check must run on it.
+      - "pruvc-rs/crates/**"
+      - "pruvc-rs/Cargo.toml"
+      - "pruvc-rs/Cargo.lock"
+      - "pruvc-rs/rust-toolchain.toml"
+      - "bench/l0/run.py"
+      - "bench/g2/run.py"
       - "bench/l0/*.pruv"
       - "bench/l0/decode_adapter/**"
       - "bench/l0/decode_oracle.py"

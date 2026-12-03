@@ -25,6 +25,8 @@ def main() -> int:
     stale = []
     g2, _ = configure()
     flags = {"decode": build_decode_adapter()[0]}
+    built = {}
+    # Compile every source first; gen/ is written only after all of them verified and generated.
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         for name in NAMES:
             out = Path(tmp) / f"{name}_gen.rs"
@@ -34,14 +36,15 @@ def main() -> int:
             if r.returncode != 0:
                 print(f"compile failed for {name}", file=sys.stderr)
                 return r.returncode
-            dest = GEN / f"{name}_gen.rs"
-            new = out.read_bytes()
-            if check:
-                if not dest.exists() or dest.read_bytes() != new:
-                    stale.append(str(dest))
-            else:
-                dest.write_bytes(new)
-                print(f"wrote {dest}")
+            built[name] = out.read_bytes()
+    for name, new in built.items():
+        dest = GEN / f"{name}_gen.rs"
+        if check:
+            if not dest.exists() or dest.read_bytes() != new:
+                stale.append(str(dest))
+        else:
+            dest.write_bytes(new)
+            print(f"wrote {dest}")
     if stale:
         for s in stale:
             print(f"out of date: {s}", file=sys.stderr)
