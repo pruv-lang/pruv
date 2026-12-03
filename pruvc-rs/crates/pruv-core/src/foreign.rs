@@ -797,6 +797,10 @@ pub(crate) fn scalar_opt(t: &GType) -> bool {
         && (t.args.is_empty() || t.args[0] == GType::i64() || t.args[0] == GType::bool())
 }
 
+pub(crate) fn scalar_opt_result(t: &GType) -> bool {
+    scalar_opt(t) || t.owner.is_none() && matches!(t.name.as_str(), "option" | "result") && t.args == [GType::f64()]
+}
+
 /// G6b: catalog String, Vec<i64> or Vec<String> (structural: no nominal owner)
 pub fn owned_result(t: &GType) -> bool {
     t.owner.is_none()
@@ -814,7 +818,7 @@ pub(crate) fn host_view(f: &Function) -> bool {
 }
 
 pub(crate) fn allowed_result(t: &GType) -> bool {
-    trusted_value(&t.to_key()) || *t == GType::unit() || scalar_opt(t) || owned_result(t)
+    trusted_value(&t.to_key()) || *t == GType::unit() || scalar_opt_result(t) || owned_result(t)
 }
 
 pub(crate) fn allowed_param(t: &GType) -> bool {
@@ -865,7 +869,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], hosts: &std::collect
             fc,
             "foreign_signature",
             format!("result type {} is not allowed on a trusted rust fn", format_type(&ret)),
-            "return bool, f64, a signed or unsigned integer (i8..i64, u8..u64), a value tuple of those, (), Option<i64|bool>, Result<i64|bool>, String, Vec<i64>, Vec<String> or a `ref str from(host)` view; convert other results in a Rust adapter",
+            "return bool, f64, a signed or unsigned integer (i8..i64, u8..u64), a value tuple of those, (), Option<i64|bool|f64>, Result<i64|bool|f64>, String, Vec<i64>, Vec<String> or a `ref str from(host)` view; convert other results in a Rust adapter",
         ));
     }
     for prm in &f.params {

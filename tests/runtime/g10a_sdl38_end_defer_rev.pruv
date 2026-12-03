@@ -1,0 +1,47 @@
+// SD-LANG-38 R-6n-2a: under the test-only `end_defer` hook each stream of a slot defers its own end once per run.
+// Reverse order of g10a_sdl37_end_defer_slots: stream 2 is read first until it publishes its end, then the first
+// empty read of stream 1 must still defer (a stream 1 read that reused stream 2's bit would publish its end at once).
+fn drain(take l0: Loop) -> Loop ! async, net, proc, alloc {
+ let mut l: Loop = move l0;
+ let mut done: bool = false;
+ let mut rounds: i64 = 10000;
+ while !done && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 5000);
+  if ev_event_kind(l) == 1 && ev_event_slot(l) == 0 {
+   l = ev_proc_read(move l, 0, 1, 65536);
+   l = ev_proc_read(move l, 0, 2, 65536);
+  } else { done = true; }
+  rounds = rounds - 1;
+ }
+ return move l;
+}
+
+fn start(program: str, inout bad: i64) -> Loop ! async, net, proc, alloc {
+ let mut a: ProcessArgs = proc_args_new();
+ a = proc_args_push(move a, "errout");
+ a = proc_args_push(move a, "3");
+ a = proc_args_push(move a, "4");
+ let mut l: Loop = ev_new(4);
+ l = ev_add_process(move l, proc_spawn(program, a, ""));
+ if !ev_ok(l) || ev_last(l) != 0 { bad = bad + 100; }
+ l = ev_proc_close_stdin(move l, 0);
+ l = drain(move l);
+ if ev_event_kind(l) != 3 || ev_event_slot(l) != 0 { bad = bad + 1; }
+ return move l;
+}
+
+fn rev(program: str) -> i64 ! async, net, proc, alloc {
+ let mut bad: i64 = 0;
+ let mut l: Loop = start(program, inout bad);
+ l = ev_proc_read(move l, 0, 2, 65536);
+ l = ev_proc_read(move l, 0, 2, 65536);
+ if ev_eof(l, 0) { bad = bad + 2; }
+ // stream 2 has published its end; the first empty read of stream 1 must still defer on its own bit
+ l = ev_proc_read(move l, 0, 1, 65536);
+ if ev_eof(l, 0) { bad = bad + 4; }
+ l = ev_proc_read(move l, 0, 1, 65536);
+ if !ev_eof(l, 0) { bad = bad + 8; }
+ l = ev_proc_wait(move l, 0);
+ let r: Result<i64> = ev_close(move l);
+ match r { Ok(_) => { return bad; } Err(e) => { return 1000 + e; } }
+}

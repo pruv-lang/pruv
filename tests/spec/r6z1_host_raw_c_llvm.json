@@ -1,1 +1,1 @@
-{"backend": "llvm", "stage": "codegen", "code": "unsupported_type", "line": 2, "out_contains": ["f64 (P18a) needs the Rust backend"], "flags": ["--manifest", "tests/spec/r6z1_host_raw_c_llvm.manifest"]}
+{"backend":"llvm","flags":["--manifest","tests/spec/r6z1_host_raw_c_llvm.manifest"]}
