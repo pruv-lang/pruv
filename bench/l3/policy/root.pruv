@@ -1,0 +1,250 @@
+// LMAP-K: six backend policy flags of Lair 657ef63e (first-run-route.ts, schedules.ts, recovery-turn.ts,
+// codex-home.ts, budget-ref.ts), ported from hand/policy.rs with the same structure. A JSON `null` and a missing field
+// are separate variants (RouteField, StoreField); README.md has the structure table.
+
+// ---------------------------------------------------------------- byte helper
+fn same(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && (forall k in 0..len(a): a[k] == b[k]))
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a) && len(a) == len(b)
+    invariant forall q in 0..k: a[q] == b[q]
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- backend/first-run-route.ts
+pub enum Route { Local, Remote }
+
+// `FirstRunRecord.route`: missing (old record), written `null` (went back), or a route.
+pub enum RouteField { Missing, Null, Set(route: Route) }
+
+// `firstRunRoute(record)`: a written route (null included) stands; only a missing field is guessed.
+fn first_run_route(route: RouteField, step: i64, has_trusted_root: bool, has_first_request: bool) -> Option<Route>
+  ensures !is_variant(route, RouteField::Null) || !is_some(result)
+  ensures !is_variant(route, RouteField::Set) || (is_some(result) && some_val(result) == variant_field(route, RouteField::Set, route))
+  ensures !is_variant(route, RouteField::Missing) || is_some(result) == (step > 1 || has_trusted_root || has_first_request)
+  ensures !is_variant(route, RouteField::Missing) || !is_some(result) || some_val(result) == Route::Local
+{
+  match route {
+    RouteField::Null => { return None; }
+    RouteField::Set(r) => { return Some(r); }
+    RouteField::Missing => {}
+  }
+  if step > 1 || has_trusted_root || has_first_request {
+    return Some(Route::Local);
+  }
+  return None;
+}
+
+// ---------------------------------------------------------------- backend/schedules.ts
+// `runsReached(item)`: max_runs is `item.stop?.maxRuns`, started_runs is `item.startedRuns` (missing counts as 0).
+fn runs_reached(max_runs: Option<i64>, started_runs: Option<i64>) -> bool
+  ensures is_some(max_runs) || !result
+  ensures !is_some(max_runs) || !is_some(started_runs) || result == (some_val(started_runs) >= some_val(max_runs))
+  ensures !is_some(max_runs) || is_some(started_runs) || result == (0 >= some_val(max_runs))
+{
+  match max_runs {
+    Some(limit) => {
+      let mut started: i64 = 0;
+      match started_runs {
+        Some(v) => { started = v; }
+        None => {}
+      }
+      return started >= limit;
+    }
+    None => { return false; }
+  }
+}
+
+// ---------------------------------------------------------------- backend/recovery-turn.ts
+pub enum RecoveryKind { Resume, LimitWait, Fallback, Overload, Account }
+
+pub enum OnLimit { Stop, Wait, Fallback }
+
+// The three scalar fields of `RecoverySettings` the decision reads (`order` is not read).
+pub struct RecoverySettings { auto_resume: bool, on_limit: OnLimit, overload_fallback: bool }
+
+// `recoveryAllowed(kind, settings)`.
+fn recovery_allowed(kind: RecoveryKind, settings: RecoverySettings) -> bool
+  ensures kind != RecoveryKind::Resume || result == settings.auto_resume
+  ensures kind != RecoveryKind::LimitWait || result == (settings.on_limit == OnLimit::Wait)
+  ensures kind != RecoveryKind::Fallback || result == (settings.on_limit == OnLimit::Fallback)
+  ensures kind != RecoveryKind::Overload || result == settings.overload_fallback
+  ensures kind != RecoveryKind::Account || result
+{
+  match kind {
+    RecoveryKind::Resume => { return settings.auto_resume; }
+    RecoveryKind::LimitWait => {
+      match settings.on_limit {
+        OnLimit::Wait => { return true; }
+        OnLimit::Stop => { return false; }
+        OnLimit::Fallback => { return false; }
+      }
+    }
+    RecoveryKind::Fallback => {
+      match settings.on_limit {
+        OnLimit::Fallback => { return true; }
+        OnLimit::Stop => { return false; }
+        OnLimit::Wait => { return false; }
+      }
+    }
+    RecoveryKind::Overload => { return settings.overload_fallback; }
+    RecoveryKind::Account => { return true; }
+  }
+}
+
+// ---------------------------------------------------------------- backend/codex-home.ts
+// A store value: missing (`undefined`), `null`, or a written string (any text, not only the four known words).
+pub enum StoreField { Missing, Null, Set(text: String) }
+
+// `codexStoreBlocked(store)`: exactly `keyring` or `ephemeral`.
+fn codex_store_blocked(store: StoreField) -> bool
+  ensures is_variant(store, StoreField::Set) || !result
+  ensures !is_variant(store, StoreField::Set) || result == ((len(variant_field(store, StoreField::Set, text)) == 7 && variant_field(store, StoreField::Set, text)[0] == 107 && variant_field(store, StoreField::Set, text)[1] == 101 && variant_field(store, StoreField::Set, text)[2] == 121 && variant_field(store, StoreField::Set, text)[3] == 114 && variant_field(store, StoreField::Set, text)[4] == 105 && variant_field(store, StoreField::Set, text)[5] == 110 && variant_field(store, StoreField::Set, text)[6] == 103) || (len(variant_field(store, StoreField::Set, text)) == 9 && variant_field(store, StoreField::Set, text)[0] == 101 && variant_field(store, StoreField::Set, text)[1] == 112 && variant_field(store, StoreField::Set, text)[2] == 104 && variant_field(store, StoreField::Set, text)[3] == 101 && variant_field(store, StoreField::Set, text)[4] == 109 && variant_field(store, StoreField::Set, text)[5] == 101 && variant_field(store, StoreField::Set, text)[6] == 114 && variant_field(store, StoreField::Set, text)[7] == 97 && variant_field(store, StoreField::Set, text)[8] == 108))
+{
+  match store {
+    StoreField::Set(s) => { return same(s, "keyring") || same(s, "ephemeral"); }
+    StoreField::Missing => { return false; }
+    StoreField::Null => { return false; }
+  }
+}
+
+// `codexManagedStoreBlocked(store)`: anything but `file` blocks, `null` included; only a missing requirement does not.
+fn codex_managed_store_blocked(store: StoreField) -> bool
+  ensures !is_variant(store, StoreField::Missing) || !result
+  ensures !is_variant(store, StoreField::Null) || result
+  ensures !is_variant(store, StoreField::Set) || result == !(len(variant_field(store, StoreField::Set, text)) == 4 && variant_field(store, StoreField::Set, text)[0] == 102 && variant_field(store, StoreField::Set, text)[1] == 105 && variant_field(store, StoreField::Set, text)[2] == 108 && variant_field(store, StoreField::Set, text)[3] == 101)
+{
+  match store {
+    StoreField::Set(s) => { return !same(s, "file"); }
+    StoreField::Missing => { return false; }
+    StoreField::Null => { return true; }
+  }
+}
+
+// ---------------------------------------------------------------- backend/budget-ref.ts
+pub struct BudgetRef { session_id: String, budget_id: String }
+
+// `sameBudgetRef(a, b)`: both missing is the same; otherwise both present with byte-equal ids.
+fn same_budget_ref(a: Option<BudgetRef>, b: Option<BudgetRef>) -> bool
+  ensures is_some(a) || is_some(b) || result
+  ensures is_some(a) == is_some(b) || !result
+  ensures !is_some(a) || !is_some(b) || result == ((len(some_val(a).session_id) == len(some_val(b).session_id) && (forall k in 0..len(some_val(a).session_id): some_val(a).session_id[k] == some_val(b).session_id[k])) && (len(some_val(a).budget_id) == len(some_val(b).budget_id) && (forall k in 0..len(some_val(a).budget_id): some_val(a).budget_id[k] == some_val(b).budget_id[k])))
+{
+  match a {
+    Some(x) => {
+      match b {
+        Some(y) => { return same(x.session_id, y.session_id) && same(x.budget_id, y.budget_id); }
+        None => { return false; }
+      }
+    }
+    None => {
+      match b {
+        Some(_) => { return false; }
+        None => { return true; }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- harness drivers (codes in, code out)
+fn route_field(code: i64, route: i64) -> RouteField
+  ensures (code == 0) == is_variant(result, RouteField::Missing)
+  ensures (code == 1) == is_variant(result, RouteField::Null)
+{
+  if code == 0 {
+    return RouteField::Missing;
+  }
+  if code == 1 {
+    return RouteField::Null;
+  }
+  if route == 0 { return RouteField::Set(Route::Local); } else { return RouteField::Set(Route::Remote); }
+}
+
+// route code 0 missing, 1 null, else set (route 0 local, 1 remote). Result 0 null, 1 local, 2 remote.
+pub fn first_run_test(code: i64, route: i64, step: i64, has_trusted_root: bool, has_first_request: bool) -> i64
+  ensures 0 <= result && result <= 2
+{
+  match first_run_route(route_field(code, route), step, has_trusted_root, has_first_request) {
+    Some(Route::Local) => { return 1; }
+    Some(Route::Remote) => { return 2; }
+    None => { return 0; }
+  }
+}
+
+// Presence flags carry the missing fields; the value is read only when present.
+pub fn runs_test(has_max: bool, max_runs: i64, has_started: bool, started_runs: i64) -> bool
+{
+  let mut limit: Option<i64> = None;
+  if has_max {
+    limit = Some(max_runs);
+  }
+  let mut started: Option<i64> = None;
+  if has_started {
+    started = Some(started_runs);
+  }
+  return runs_reached(limit, started);
+}
+
+// kind 0..4 resume, limit-wait, fallback, overload, account; on_limit 0..2 stop, wait, fallback.
+pub fn recovery_test(kind: i64, auto_resume: bool, on_limit: i64, overload_fallback: bool) -> bool
+{
+  let mut k: RecoveryKind = RecoveryKind::Account;
+  if kind == 0 { k = RecoveryKind::Resume; } else if kind == 1 { k = RecoveryKind::LimitWait; }
+  else if kind == 2 { k = RecoveryKind::Fallback; } else if kind == 3 { k = RecoveryKind::Overload; }
+  let mut l: OnLimit = OnLimit::Fallback;
+  if on_limit == 0 { l = OnLimit::Stop; } else if on_limit == 1 { l = OnLimit::Wait; }
+  return recovery_allowed(k, RecoverySettings { auto_resume: auto_resume, on_limit: l, overload_fallback: overload_fallback });
+}
+
+fn store_field(code: i64, text: str) -> StoreField ! alloc
+  ensures (code == 0) == is_variant(result, StoreField::Missing)
+  ensures (code == 1) == is_variant(result, StoreField::Null)
+{
+  if code == 0 {
+    return StoreField::Missing;
+  }
+  if code == 1 {
+    return StoreField::Null;
+  }
+  return StoreField::Set(string_from(text));
+}
+
+// store code 0 missing, 1 null, else the text. Result store*10 + managed (each 0/1).
+pub fn codex_test(code: i64, text: str) -> i64 ! alloc
+  ensures 0 <= result && result <= 11
+{
+  let f: StoreField = store_field(code, text);
+  let mut v: i64 = 0;
+  if codex_store_blocked(f) {
+    v = 10;
+  }
+  if codex_managed_store_blocked(f) {
+    v = v + 1;
+  }
+  return v;
+}
+
+pub fn budget_test(has_a: bool, a_session: str, a_budget: str, has_b: bool, b_session: str, b_budget: str) -> bool ! alloc
+{
+  let mut a: Option<BudgetRef> = None;
+  if has_a {
+    a = Some(BudgetRef { session_id: string_from(a_session), budget_id: string_from(a_budget) });
+  }
+  let mut b: Option<BudgetRef> = None;
+  if has_b {
+    b = Some(BudgetRef { session_id: string_from(b_session), budget_id: string_from(b_budget) });
+  }
+  return same_budget_ref(a, b);
+}
