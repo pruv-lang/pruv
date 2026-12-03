@@ -1,0 +1,10 @@
+// spec: R-6e-33 accept
+// SD-LANG-39F M12-09: a u64 enum payload keeps values above i64::MAX through construction, match and a guarded contract
+enum Num { Float(bits: u64), Int(n: i64) }
+fn hi(n: Num) -> u64
+  requires is_variant(n, Num::Float) && variant_field(n, Num::Float, bits) > 9223372036854775807
+  ensures result == variant_field(n, Num::Float, bits)
+{
+  match n { Num::Float(b) => { return b; } Num::Int(i) => { return 0; } }
+}
+fn top() -> u64 ensures result == 18446744073709551615 { return hi(Num::Float(18446744073709551615)); }

@@ -1,0 +1,16 @@
+{
+  "gen_contains": [
+    "pub fn first(s: &str) -> ::std::option::Option<::std::string::String>",
+    "pub fn checked(s: &str) -> ::std::result::Result<::std::string::String, Why>"
+  ],
+  "run": {
+    "backends": ["rust"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": [
+      "Some(\"abc\") None",
+      "Some(\"hi!\") true true",
+      "Ok(Some(\"x\")) Ok(None) Err(-3)"
+    ]
+  }
+}

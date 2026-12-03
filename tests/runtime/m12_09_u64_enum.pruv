@@ -1,0 +1,37 @@
+// SD-LANG-39F M12-09: a direct u64 enum payload (one word, like hand Rust `enum Num { Float(u64), Int(i64) }`);
+// the high bit must survive the payload word on both backends (2^63 and u64::MAX)
+enum Num { Float(bits: u64), Int(n: i64) }
+
+fn bits_of(n: Num) -> u64 ensures true {
+  match n { Num::Float(b) => { return b; } Num::Int(i) => { return 1; } }
+}
+fn is_high(n: Num) -> i64 ensures result >= 0 && result <= 3 {
+  match n {
+    Num::Float(b) => { if b > 9223372036854775807 { return 1; } return 0; }
+    Num::Int(i) => { if i < 0 { return 3; } return 2; }
+  }
+}
+pub fn probe(x: u64) -> u64 ensures result == x {
+  let a: Num = Num::Float(x);
+  match a { Num::Float(b) => { return b; } Num::Int(i) => { return x; } }
+}
+pub fn kinds(x: u64) -> i64 {
+  let a: Num = Num::Float(x);
+  let b: Num = Num::Float(9223372036854775808);
+  let c: Num = Num::Int(-1);
+  return is_high(a) * 100 + is_high(b) * 10 + is_high(c);
+}
+pub fn top() -> u64 { return bits_of(Num::Float(18446744073709551615)); }
+fn hi_bits(n: Num) -> u64
+  requires is_variant(n, Num::Float) && variant_field(n, Num::Float, bits) > 9223372036854775807
+{
+  match n { Num::Float(b) => { return b; } Num::Int(i) => { return 0; } }
+}
+// R-6e-30 equality compares the whole u64 word (2^64-1 vs 2^63 differ only below the top bit)
+pub fn same(x: u64) -> i64 {
+  let a: Num = Num::Float(x);
+  if a == Num::Float(18446744073709551615) { return 1; }
+  if a == Num::Float(9223372036854775808) { return 2; }
+  return 0;
+}
+pub fn guarded() -> u64 { return hi_bits(Num::Float(9223372036854775809)); }
