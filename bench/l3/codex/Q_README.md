@@ -27,7 +27,7 @@ equals the TS transcript, with no protocol violation recorded by the fake. A res
 | `P4-timestamp` | P4 | Pruv reads only integer and canonical-ISO timestamps (field absent, never different) |
 | `P6-id-token` | P6 | a response id counts only when its token is exactly the decimal id (Pruv times out) |
 | `P8-plan-cut` | P8 | the 200-unit plan slice drops a split surrogate pair |
-| `P9-nesting-depth` | P9 (SD37-N1, not yet in CODEX_IMPORT_SPEC) | a line with 128 nested containers is skipped by Pruv and the hand (serde_json depth 128), TS has no limit and answers (Pruv times out) |
+| `P9-nesting-depth` | P9 (SD37-N1, CODEX_IMPORT_SPEC P9) | a line with 128 nested containers is skipped by Pruv and the hand (serde_json depth 128), TS has no limit and answers (Pruv times out) |
 
 Anything else is `unexplained` and fails the run (nonzero exit). Reports: `work/q-report.json`
 (per pair: class counts, wall seconds, first unexplained cases), `work/q_cases.json`, `work/q_reference.json`,

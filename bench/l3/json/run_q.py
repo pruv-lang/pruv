@@ -19,7 +19,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WORK = HERE / 'work/q'
 SEED = 20261114
-ELECTRON = '/Users/spica4345/Projects/lair/node_modules/.bin/electron'
+# The Electron baseline leg checks the Python oracle under a second JS runtime. On a lane without Electron (the Linux
+# test lane) set JSON_Q_ELECTRON or run the node leg alone; the Pruv-vs-oracle comparison does not use it.
+ELECTRON = os.environ.get('JSON_Q_ELECTRON', '/Users/spica4345/Projects/lair/node_modules/.bin/electron')
+HAS_ELECTRON = os.path.isfile(ELECTRON)
 JSONL_FILES = [b'',b'0',b'0\n',b'0\r\ntrue\nnull',b'\n\r\n',
                b'0\n{bad}\ntrue\n',b'0\n{"x":',b'\xff\n0',b'0\r\r\n']
 ERRORS = {b'': (0,5), b' ': (1,5), b'[1,]': (3,10), b'{"a":1,}': (7,10),
@@ -212,7 +215,7 @@ def main():
         g2 = a4.a3.configure()
         l0 = load('q_l0',ROOT/'bench/l0/run.py')
         result['versions'] = dict(python=sys.version,node=run(['node','--version']).strip(),
-            electron=json.loads(run([ELECTRON,'-p','JSON.stringify(process.versions)'],env=dict(os.environ,ELECTRON_RUN_AS_NODE='1'))),
+            electron=json.loads(run([ELECTRON,'-p','JSON.stringify(process.versions)'],env=dict(os.environ,ELECTRON_RUN_AS_NODE='1'))) if HAS_ELECTRON else None,
             rustc=run([g2.RUSTC,'--version']).strip(),
             compiler_commands={k:list(map(str,v)) for k,v in g2.COMPILERS.items()},
             rust_source_sha256=l0.source_digest(ROOT/'pruvc-rs'),
@@ -223,7 +226,10 @@ def main():
         expected = [oracle(d,a4) for d in cases]
         jsfile = WORK/'baseline.js'; jsfile.write_text(JS)
         payload = ''.join(json.dumps(dict(hex=d.hex(),policy=e.get('policy'),tokens=e.get('tokens',[])))+'\n' for d,e in zip(cases,expected))
-        for runtime,cmd,env in [('node',['node',jsfile],None),('electron',[ELECTRON,jsfile],dict(os.environ,ELECTRON_RUN_AS_NODE='1'))]:
+        runtimes = [('node',['node',jsfile],None),('electron',[ELECTRON,jsfile],dict(os.environ,ELECTRON_RUN_AS_NODE='1'))]
+        if not HAS_ELECTRON:
+            print(f'electron: not found at {ELECTRON}; JS baseline on node only',flush=True); runtimes = runtimes[:1]
+        for runtime,cmd,env in runtimes:
             got = list(map(json.loads,run(cmd,payload,env=env).splitlines()))
             if len(got) != len(cases): raise RuntimeError(runtime+' response count')
             bad = []

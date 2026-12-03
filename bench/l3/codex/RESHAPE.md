@@ -655,7 +655,7 @@ R02, R25, ST, R05, IT, R26, R15, P16-2, ABI, 4.4e-*). New rows:
 - CLOSED SD37-N1 (SHAPE-DIFF-38: `pkgs/parse` `record`/`open_container`/`container`/`scan_records`/`scan` and
   `lines::parse_range` take a per-caller `max_depth` (1..=128); `rpc::parse_line` passes 127 as serde_json, json/mcp/qwen
   keep 128. Fixtures `SD37-N1_list_nesting_127` (accepted) and `SD37-N1_list_nesting_128` (hand and Pruv skip the line,
-  TS `JSON.parse` has no limit: policy P9-nesting-depth in oracle.py and Q_README.md, not yet in CODEX_IMPORT_SPEC)). Was:
+  TS `JSON.parse` has no limit: policy P9-nesting-depth in oracle.py, Q_README.md and CODEX_IMPORT_SPEC P9)). Was:
   OPEN FIX SD37-N1 (behavior) nesting limit: `pkgs/parse` `open_container` rejects when `depth == 128` (root at depth 0,
   so a line with 128 nested containers is accepted); serde_json 1.0.154 `remaining_depth = 128` is decremented before
   the zero test, so the hand rejects the 128th nested container and skips that line. The oracle (`JSON.parse`) has no
