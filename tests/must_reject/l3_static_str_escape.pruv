@@ -1,0 +1,5 @@
+// L-1 reject (R-6g9-19): a static text result may only bind an immutable `let x: str`; storing it in a struct
+// field would let a borrowed literal view escape as an owned String
+struct Tag { s: str }
+fn name(e: i64) -> str { if e == 0 { return "codex"; } return "grok"; }
+pub fn run(e: i64) -> i64 { let t: Tag = Tag { s: name(e) }; return len(t.s); }

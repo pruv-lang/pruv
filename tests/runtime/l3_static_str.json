@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--foreign-checks", "all"], ["--no-verify"]], "exit": 0, "stdout_lines": ["5099", "4103", "3237"], "alloc_balance": true, "llvm_fn_absent": {"run": ["@pruv_free", "@pruv_copy", "@pruv_alloc"]}}

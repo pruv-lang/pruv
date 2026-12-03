@@ -1075,6 +1075,8 @@ must_reject|tests/must_reject/l3_resize_generic.pruv	1 case: obl=0 1	--infer=ce9
 must_reject|tests/must_reject/l3_resize_short.pruv	1 case: obl=1 1	--infer=0abfe934bf01
 must_reject|tests/must_reject/l3_resize_str.pruv	1 case: obl=0 1	--infer=355ff15674e7
 must_reject|tests/must_reject/l3_resize_u8_range.pruv	1 case: obl=2 1	--infer=3da0b443698b
+must_reject|tests/must_reject/l3_static_str_bad_ensures.pruv	1 case: obl=2 1	--infer=f3409cb4dcc7
+must_reject|tests/must_reject/l3_static_str_escape.pruv	1 case: obl=0 1	--infer=5670f0d8b38f
 must_reject|tests/must_reject/l3_truncate_long.pruv	1 case: obl=1 1	--infer=b3b57f47dd90
 must_reject|tests/must_reject/l3_truncate_str.pruv	1 case: obl=0 1	--infer=2e44d9908246
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	--infer=3450678d6a6d
@@ -2518,6 +2520,7 @@ runtime|tests/runtime/l3_rt_eq_range_order.pruv	1 case: obl=21 1	--infer=a778a68
 runtime|tests/runtime/l3_rt_resize.pruv	1 case: obl=55 1	--infer=4b4161e52751
 runtime|tests/runtime/l3_rt_resize_narrow.pruv	1 case: obl=59 1	--infer=dbab946f5a88
 runtime|tests/runtime/l3_rt_truncate.pruv	1 case: obl=117 1	--infer=d37cc1b90b79
+runtime|tests/runtime/l3_static_str.pruv	1 case: obl=6 1	--infer=c741f6bca82e
 runtime|tests/runtime/lg10_e1_bool_err.pruv	1 case: obl=2 1	--infer=b32dca76baae
 runtime|tests/runtime/lg10_e1_enum_err.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lg10_e1_i64_same.pruv	1 case: obl=0 1	--infer=a887fdcb74d6

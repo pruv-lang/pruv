@@ -1,0 +1,13 @@
+// L-1 runtime (R-6g9-19): a static text result on both backends. LLVM returns the literal global as a { ptr, len }
+// view and the caller frees nothing; "한" checks the byte length (3) and the first UTF-8 byte (0xED = 237).
+fn name(e: i64) -> str
+  ensures len(result) >= 3 && len(result) <= 5
+{
+  if e == 0 { return "codex"; }
+  if e == 1 { return "grok"; }
+  return "한";
+}
+pub fn run(e: i64) -> i64 requires 0 <= e && e < 10 {
+  let n: str = name(e);
+  return len(n) * 1000 + n[0];
+}
