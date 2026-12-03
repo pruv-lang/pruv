@@ -1,0 +1,9 @@
+// spec: R-6g4-2a accept
+// SD-LANG-35 audit: a value that calls is evaluated before the 2^40 length stop in verified Rust, as in unverified
+// Rust and LLVM (arguments before the call).
+fn one() -> i64 { return 1; }
+pub fn main() -> () ! alloc {
+  let mut a: [i64] = alloc(0, 0);
+  arr_push(inout a, one(), 2, 3);
+  return;
+}

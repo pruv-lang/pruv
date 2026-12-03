@@ -6835,14 +6835,21 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     let elem = if layout == "i64" || vty == "bool" { "pruv_v".into() } else { format!("pruv_v as {layout}") };
                     if a.len() > 2 {   // LB6 SX (R-6g5-5): k values in one step, from a stack array as hand Rust does
                         if self.verified {
-                            let mut vals = Vec::new();
-                            for v in &a[1..] {
-                                let s = self.e(v)?;
-                                vals.push(if elem == "pruv_v" { s } else { format!("({s}) as {layout}") });
-                            }
-                            // R-6g4-2a: the 2^40 length stop stays in verified code (hand capacity overflow stop)
+                            // R-6g4-2a: the 2^40 length stop stays in verified code (hand capacity overflow stop);
+                            // values that may call are evaluated first (arguments before the call, as unverified
+                            // code and LLVM); call-free values stay inline as in hand Rust `extend_from_slice(&[..])`
+                            let srcs = a[1..].iter().map(|v| self.e(v)).collect::<Result<Vec<_>, _>>()?;
                             let k = a.len() - 1;
-                            return Ok(format!("{{ if {place}.len() > (1usize << 40) - {k} {{ panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }} {place}.extend_from_slice(&[{}]) }}", vals.join(", ")));
+                            let mut head = String::new();
+                            let vals: Vec<String> = if srcs.iter().all(|s| !s.contains('(')) {
+                                srcs.iter().map(|s| if elem == "pruv_v" { s.clone() } else { format!("({s}) as {layout}") }).collect()
+                            } else {
+                                for (i, s) in srcs.iter().enumerate() {
+                                    head.push_str(&format!("let pruv_v{i}: {vty} = {s}; "));
+                                }
+                                (0..k).map(|i| elem.replace("pruv_v", &format!("pruv_v{i}"))).collect()
+                            };
+                            return Ok(format!("{{ {head}if {place}.len() > (1usize << 40) - {k} {{ panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }} {place}.extend_from_slice(&[{}]) }}", vals.join(", ")));
                         }
                         let mut head = String::new();
                         for (i, v) in a[1..].iter().enumerate() {

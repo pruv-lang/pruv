@@ -2182,6 +2182,7 @@ must_reject|must_reject/sdl35_push_len_same.pruv	2 cases: exit 2	llvm=20702f7a44
 must_reject|must_reject/sdl35_push_loop_past.pruv	2 cases: exit 2	llvm=2fd939c9c4fa	rust=2fd939c9c4fa
 must_reject|must_reject/sdl35_refresh_same.pruv	2 cases: exit 2	llvm=99b58ab6c8fb	rust=99b58ab6c8fb
 must_reject|must_reject/sdl35_refresh_strict.pruv	2 cases: exit 2	llvm=99b58ab6c8fb	rust=99b58ab6c8fb
+must_reject|must_reject/sdl35_trig_end.pruv	2 cases: exit 2	llvm=e95b2fff9ae9	rust=e95b2fff9ae9
 must_reject|must_reject/sdl4_loop_decreases.pruv	2 cases: exit 2	llvm=450c5d3f5c6f	rust=450c5d3f5c6f
 must_reject|must_reject/sdl4_loop_labeled_exit.pruv	2 cases: exit 2	llvm=49b6759f1691	rust=49b6759f1691
 must_reject|must_reject/sdl5_loop_entry.pruv	2 cases: exit 2	llvm=93dd7a111ee4	rust=93dd7a111ee4

@@ -2100,6 +2100,7 @@ must_reject|tests/must_reject/sdl35_push_len_same.pruv	1 case: obl=1 1	--infer=0
 must_reject|tests/must_reject/sdl35_push_loop_past.pruv	1 case: obl=19 1	--infer=0232d2cfb7c5
 must_reject|tests/must_reject/sdl35_refresh_same.pruv	1 case: obl=1 1	--infer=63310e74c345
 must_reject|tests/must_reject/sdl35_refresh_strict.pruv	1 case: obl=1 1	--infer=19d559e2eef9
+must_reject|tests/must_reject/sdl35_trig_end.pruv	1 case: obl=6 1	--infer=052ec32f7a63
 must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=13 1	--infer=7b9b893bf926
 must_reject|tests/must_reject/sdl4_loop_labeled_exit.pruv	1 case: obl=0 1	--infer=5aa1a102b123
 must_reject|tests/must_reject/sdl5_loop_entry.pruv	1 case: obl=13 1	--infer=714f326f94d2

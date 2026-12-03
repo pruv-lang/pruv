@@ -310,6 +310,11 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     [false ensures still rejected](tests/spec/r6_3_trigger_still_checked.pruv),
     [binder lost after expansion](tests/spec/r6_3_trigger_expanded.pruv),
     [outer binder only in an inner trigger](tests/spec/r6_3_trigger_nested.pruv).
+  - R-6-3a **Skip-link reads** (SD-LANG-35). Given a path fact `forall t in lo..hi` with no explicit trigger
+    and a conjunct `t < a[k*t+c]`, a code read `a[k*v+c]` with the same literal stride and offset can use
+    `v < a[k*v+c]` when `lo <= v && v < hi`. The verifier matches the array value and index before simplifying
+    a compound expression such as `v = j+1`. Tests: [accept](tests/spec/r6_3a_skip_link.pruv),
+    [different slot](tests/spec/r6_3a_other_slot.pruv).
   - Anything else is `type` error `call_in_contract` "function F cannot be expanded in a contract: REASON". A call in
     a `cost` clause stays unsupported. A `pub` function's `requires`/`ensures`/`decreases` may expand only `pub`
     functions (`type/public_interface`, section 6f), because the body becomes part of the public contract.
@@ -1217,7 +1222,8 @@ fn tree_count(t: Tree) -> i64
   unverified code (`vec_truncate` with `n < 0`, `vec_drain` outside `0 <= a <= b <= len(v)`, and `vec_pop`,
   `vec_reserve`, `vec_join` the same way), both back ends stop with exit 101 and the same stderr line
   `pruv: foreign requires violated: <name>: <rule>` (the Rust back end `pruv_g6_req` text; LLVM used
-  `pruv: requires violated:` before). Verified code keeps no such check. Tests: runtime both back ends,
+  `pruv: requires violated:` before). Verified code keeps no such check unless the build keeps foreign checks
+  (`--foreign-checks all`, or a `trusted rust fn` in the program), where the same stop applies. Tests: runtime both back ends,
   `--no-verify` with and without `--foreign-checks all`: [negative truncate](tests/runtime/sdl35_rt_neg_truncate.pruv),
   [negative drain start](tests/runtime/sdl35_rt_neg_drain.pruv); must_reject [negative count](tests/must_reject/sdl34_vec_truncate_neg.pruv); spec [LLVM stop text](tests/spec/r6e_10c_stop_text.pruv), [verified negative count](tests/spec/r6e_10c_stop_neg.pruv).
 - R-6e-11 **Text equality.** `string_eq(a, b) -> bool` is a pure operation in executable code.
@@ -2572,6 +2578,7 @@ borrowed value is live.
   (`verify/ensures`), and the element range (`elem_range`) and the index checks of later reads stay. The stop is not
   reached in a test (an array of 2^40 elements); the emitted test is checked in the generated code. `arr_append`,
   `arr_reserve` and the `Vec`/`String` pushes keep their preconditions. Tests: [accept](tests/spec/r6g4_2a_push_stop.pruv),
+  [values before the stop](tests/spec/r6g4_2a_push_order.pruv),
   rejected: [strict bound](tests/spec/r6g4_2a_push_bound.pruv), [length unchanged](tests/must_reject/sdl35_push_len_same.pruv),
   [read past the count](tests/must_reject/sdl35_push_loop_past.pruv), [byte range](tests/must_reject/sdl35_push_byte_range.pruv).
 - R-6g4-3 **Truncate in place.** Without cost accounting, `x = truncate(x, m)` shortens an eligible
@@ -3851,7 +3858,7 @@ manual), over the loopback.
 ## 6n. Readiness loops: async (G10)
 
 `Loop` is an owned, fixed-capacity readiness multiplexer for sockets, listeners, child processes and one-shot
-timers. Declare `! async` for loop operations; `alloc` is also required. Socket operations additionally need
+timers. Declare `! async` for loop operations; `alloc` is also required (except `ev_refresh`, R-6r-4c). Socket operations additionally need
 `net`, process operations need `proc`, and `ev_remove` / `ev_close` require both. `async` is forbidden in `par`.
 
 | Operations | Meaning |
@@ -3879,7 +3886,8 @@ timers. Declare `! async` for loop operations; `alloc` is also required. Socket 
 | `ev_event_slot`, `ev_event_kind` | Last event: 0 timeout, 1 data, 2 accept, 3 end, 4 timer, 5 slot error |
 | `ev_size`, `ev_byte`, `ev_bytes` | Buffer size, in-range byte, and independent owned byte copy |
 
-All updates take `move l` and return the next loop. Except `ev_new` and `ev_close`, operations require `ev_ok(l)`.
+All updates take `move l` and return the next loop. Except `ev_new`, `ev_close` and `ev_refresh` (R-6r-4c),
+operations require `ev_ok(l)`.
 Check the slot kind, range, capacity and write-open state before the relevant operation. An add consumes its resource
 even on failure. `Loop` cannot be copied, stored in a container or exposed in a host entry; every normal path must
 consume it with `ev_close` or transfer it to another owner. Observers read snapshots, never the OS. A byte copy survives

@@ -2084,16 +2084,19 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | R28/R30 runtime copies (codex L RSS) | Rust runtime: the process writer writes from a 4096-byte stack piece (the job buffer is moved, not copied, when it fits) instead of a `to_vec` per piece; `pruv_ev_read_queue` hands over the front chunk with no copy when it is exactly the requested bytes. R29: on Unix the codex read already goes straight into the caller buffer (R-6l-5e direct path); R30: on Unix the write already runs on the caller thread; R31 kept (safer side) | n/a | n/a | unchanged (C runtime) |
 | SD-LANG-34 optional row: `vec_reverse` on `Vec<bool>` | runtime `sdl35_rt_reverse_bool` (reverse and truncate, both back ends) | n/a | n/a | runs |
 | codex L RSS after R28/R30 (measured) | `bench/l3/codex/measure_r09.py` on the Mac (31 rss samples, load 4.2-4.5): L rss Pruv/hand rs/rust 0.990x (4,866,048 / 4,915,200 bytes), rs/llvm 0.980x; M 0.934x both; L time 0.959x / 0.996x (was rss 1.007x-1.013x, SHAPE-DIFF-40) | n/a | n/a | n/a |
+| SD35-MH verifier trigger (skip links) | SPEC R-6-3a: a `forall` fact read at a strided index `a[k*v+c]` on the path gets the instance `range(v) => v < a[k*v+c]` when code reads `a` at that index (skip-link reads), only for a fact already on `st.pc`; spec `r6_3a_skip_link`; spec `r8_3_let_trigger` now names its trigger; worker timing of a `sdlang35_` copy of `mcp/packet.pruv` (bench not edited): hinted 103 s -> 77 s, without the two hints 528 s -> 78 s | spec `r6_3a_other_slot`, must_reject `sdl35_trig_end` (`verify/assert`) | instance of a path fact only | unchanged |
+| end-audit fixes | verified `arr_push` with two or more values binds the values (`let pruv_v{i}`) before the 2^40 stop, same order as unverified Rust and LLVM (spec `r6g4_2a_push_order`); SPEC 6n names `ev_refresh` as the `alloc`/`ev_ok` exception; R-6e-10c names `--foreign-checks all` and `trusted rust fn`; `lgaps12_view_checks*.json` absent texts use the joined stop text | n/a | n/a | n/a |
 
 - Status: SD-LANG-35: push length stop R-6g4-2a (gap SD33-LB), native `Vec` stop text R-6e-10c, fresh clock reading
-  `ev_refresh` R-6r-4c, runtime writer/read-queue copies (codex L rss now below hand) and the `Vec<bool>` runtime row
-  closed; SD35-MH, the LLVM `f64` remainders and the rest move to SD-LANG-36 (19.71).
+  `ev_refresh` R-6r-4c, runtime writer/read-queue copies (codex L rss now below hand), the `Vec<bool>` runtime row and
+  SD35-MH (skip-link reads R-6-3a) closed; the LLVM `f64` remainders and the rest move to SD-LANG-36 (19.71).
 
 ### 19.71 SD-LANG-36 (open, from SD-LANG-35)
 
 | item | state |
 |---|---|
-| SD35-MH verifier trigger | open: a trigger on `d.tape[6*t+3]` so `mcp/packet.pruv` proves without the two hints in about the hinted time (76 s vs 640 s) |
+| LLVM stop flush | `pruv_string_stop` (string failures and the R-6e-10c `Vec` stop) calls `fflush(NULL)` only, not `pruv_host_flush` under `PRUV_RUST_ALLOCATOR`; needs a change in the frozen C runtime `pruvc/runtime.c` |
+| runtime `g10a_sdl25_poll_fail` LLVM `--no-verify --foreign-checks all` | failed once on the Linux lane under load (stderr read order assert), passed 3 reruns; timing, watch |
 | LLVM `f64` inside collection values, records across the host ABI, `Vec<f64>`/`[u8]`/`take`/`inout`/raw host entries with `f64`, foreign `f64` | unchanged from 19.69 (cut for time) |
 | `f64` text and the process locale; 19.67 optional end-audit rows | unchanged from 19.67 |
 | SD-LANG-34 end-audit optional rows (rest) | open: R-6g8-5b spec cases for shadowing and a sibling field read; `trailing_zeros` over a `load_be` word; LLVM enum copy check after a str hop; `HashMap<bool, f64>` runtime; host `str` length stop at 2^40 next to `f64`; `tests/llvm_pending.txt` comment refresh |
