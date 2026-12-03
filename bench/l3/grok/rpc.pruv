@@ -758,7 +758,8 @@ fn child_args() -> ProcessArgs ! alloc
 // fail: 0 none, 2 internal, 3 rpc error response, 4 no loadSession, 5 timeout, 6 read-failed, 7 engine-missing.
 // stage: 24 spawn, 25 initialize, 26 session/load. slot/timer: loop slots (-1 none). budget: overall ms (transport::send deadline).
 // ready/n: step left a line of n bytes in `line`. detail/raw: the RpcResponseError parts.
-pub struct Check { fail: i64, stage: i64, slot: i64, timer: i64, budget: i64, ready: bool, n: i64, detail: [u8], raw: [u8] }
+// deadline: the overall deadline as an ev_now_ms reading (hand `Rpc::deadline`), taken where the overall timer is added.
+pub struct Check { fail: i64, stage: i64, slot: i64, timer: i64, budget: i64, deadline: i64, ready: bool, n: i64, detail: [u8], raw: [u8] }
 
 // Spawn the child with GROK_HOME=home (inherit the parent environment, then set the pair) in cwd=folder and register it with one
 // overall timer. On failure ck.fail is set and the returned loop is only to be closed.
@@ -791,6 +792,9 @@ fn start(binary: str, home: str, folder: str, timeout_ms: i64, inout ck: Check) 
   if ms <= 0 { ms = 20000; }
   if ms > 86400000 { ms = 86400000; }
   ck.budget = ms;
+  // the reading is the one ev_new took (refreshed only by ev_wait_until): at most the spawn time earlier than the hand's
+  // `Instant::now() + ms` after spawn; the timer still fires at its own time
+  ck.deadline = ev_now_ms(l) + ms;
   l = ev_add_timer(move l, ms);
   ck.timer = ev_last(l);
   if !ev_ok(l) || ev_count(l) >= ev_cap(l) { ck.fail = 6; return move l; }
@@ -806,11 +810,13 @@ fn step(take l: Loop, inout ck: Check, inout st: crate::transport::Reader, inout
   ensures 0 <= st.at && st.at <= st.end && 0 <= st.end && st.end <= 65536 && len(chunk) == 65536
   ensures len(line) <= 8388608
 {
-  let mut q: Loop = crate::transport::receive(move l, ck.slot, ck.timer, -1, true, 8388608, inout st, inout line, inout chunk);
+  // SD34-PB: hand `step(true)` waits in one call (`recv_timeout(deadline - now)`) until a line, a failure or the deadline;
+  // transport::receive_until is that wait, so each step is one line or one failure (never -6) and `pump` counts lines
+  let mut q: Loop = crate::transport::receive_until(move l, ck.slot, ck.timer, ck.deadline, 8388608, inout st, inout line, inout chunk);
   let n: i64 = st.status;
   ck.ready = false;
   ck.n = 0;
-  if n < 0 && n != -6 {
+  if n < 0 {
     ck.fail = 6;
     if n == -1 { ck.fail = 5; }
   } else if n >= 0 && n <= len(line) {
@@ -880,7 +886,7 @@ fn on_reply(t: [u8], c: ref Cap, id: i64, inout ck: Check, inout buf: [u8]) -> (
   }
 }
 
-// Pump until the response to request `id` arrives (at most 1000000 events, then read-failed). The first failure wins. A server
+// Pump until the response to request `id` arrives (at most 1000000 lines as the hand `pump`, then read-failed). The first failure wins. A server
 // request in between is answered with the not-handled reply. On return ck.fail == 0 means the response arrived and was accepted.
 // Writes go through transport::send with the overall budget. Spec P11 is resolved: a failed stdin write half-closes stdin and the
 // reader keeps reading stdout (as TS does); the slot is not failed.
@@ -991,7 +997,7 @@ pub fn load_check(binary: str, home: str, folder: str, thread: str, timeout_ms: 
 {
   let d0: [u8] = alloc(0, 0);
   let r0: [u8] = alloc(0, 0);
-  let mut ck: Check = Check { fail: 0, stage: 24, slot: -1, timer: -1, budget: 0, ready: false, n: 0, detail: move d0, raw: move r0 };
+  let mut ck: Check = Check { fail: 0, stage: 24, slot: -1, timer: -1, budget: 0, deadline: 0, ready: false, n: 0, detail: move d0, raw: move r0 };
   let mut l: Loop = start(binary, home, folder, timeout_ms, inout ck);
   if ck.fail != 0 {
     // the hand returns at once when the spawn fails: no buffers are made

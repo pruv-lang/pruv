@@ -328,6 +328,10 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
     if !got { return quit0w(move l, slot, 6, 5); }
     page = page + 1;
   }
+  // R28 (SHAPE-DIFF-40): the receive buffers have no use left; hand `read_lines` has returned at the child's end of
+  // stdout (its 64 KiB chunk and `pending` freed) and `call` drops each line, so `finish` runs without them
+  chunk = alloc(0, 0);
+  line = alloc(0, 0);
   let wire: [u8] = crate::read::finish(move held, title, model, more);
   crate::transport::close(move l, slot);
   return wire;

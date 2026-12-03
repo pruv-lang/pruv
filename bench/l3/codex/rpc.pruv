@@ -8,7 +8,8 @@
 // Callers pump with step until kind_of says the response arrived (at most 1,000,000 events, then read-failed); the
 // first failure wins.
 
-pub struct Ctl { fail: i64, stage: i64, slot: i64, overall: i64, got: bool, n: i64 }
+// deadline: the overall deadline as an ev_now_ms reading (hand `Rpc::deadline`), taken where the overall timer is added
+pub struct Ctl { fail: i64, stage: i64, slot: i64, overall: i64, deadline: i64, got: bool, n: i64 }
 
 // child arguments: app-server --stdio, then the host's extra arguments
 fn child_args(argv: str) -> ProcessArgs ! alloc
@@ -37,7 +38,7 @@ fn child_args(argv: str) -> ProcessArgs ! alloc
 // Spawn the child and register it with one overall timer. On failure ctl.fail is set and the returned loop is only to be closed.
 pub fn ctl_new() -> Ctl
   ensures result.fail == 0 && result.n == 0
-{ return Ctl { fail: 0, stage: 0, slot: -1, overall: -1, got: false, n: 0 }; }
+{ return Ctl { fail: 0, stage: 0, slot: -1, overall: -1, deadline: 0, got: false, n: 0 }; }
 
 pub fn start(binary: str, argv: str, cwd: str, timeout_ms: i64, inout ctl: Ctl) -> Loop ! async, net, proc, alloc
   requires ctl.fail == 0 && ctl.n == 0
@@ -65,6 +66,9 @@ pub fn start(binary: str, argv: str, cwd: str, timeout_ms: i64, inout ctl: Ctl) 
   let mut ms: i64 = timeout_ms;
   if ms < 0 { ms = 0; }
   if ms > 86400000 { ms = 86400000; }
+  // the reading is the one ev_new took (refreshed only by ev_wait_until), so the deadline is at most the spawn time
+  // earlier than the hand's `Instant::now() + ms` after spawn; the timer below still fires at its own time
+  ctl.deadline = ev_now_ms(l) + ms;
   l = ev_add_timer(move l, ms);
   ctl.overall = ev_last(l);
   if !ev_ok(l) || ev_count(l) >= ev_cap(l) { ctl.fail = 6; return move l; }
@@ -101,12 +105,14 @@ pub fn step(take l: Loop, slot: i64, overall: i64, inout ctl: Ctl, inout st: cra
   ensures 0 <= st.at && st.at <= st.end && 0 <= st.end && st.end <= 65536 && len(chunk) == 65536
   ensures len(line) <= 8388608
 {
-  let mut q: Loop = crate::transport::receive(move l, slot, overall, -1, true, 8388608, inout st, inout line, inout chunk);
+  // SD34-PB: hand `Rpc::step` waits in one call (`recv_timeout(deadline - now)`) until a line, a failure or the
+  // deadline; transport::receive_until is that wait, so each step is one line or one failure (never -6)
+  let mut q: Loop = crate::transport::receive_until(move l, slot, overall, ctl.deadline, 8388608, inout st, inout line, inout chunk);
   let n: i64 = st.status;
   ctl.got = false;
   ctl.n = 0;
   if n == -1 { ctl.fail = 5; }
-  else if n < 0 && n != -6 { ctl.fail = 6; }
+  else if n < 0 { ctl.fail = 6; }
   else if n >= 0 && n == len(line) {
     ctl.got = true;
     ctl.n = n;
