@@ -9079,10 +9079,10 @@ impl<'a> FnGen<'a> {
                     region.len() - 1
                 });
                 let value = self.ev(arg(&e.args, 2)?, false)?;
-                if let Some(region) = self.temps.last_mut() {
-                    for index in [key_pending, map_pending].into_iter().flatten() {
-                        region.remove(index);
-                    }
+                // The key moves into the map at the call; the map stays in the temporary region until the checks
+                // below pass, so a failed check frees it (with the inserted key) before the exit.
+                if let (Some(region), Some(index)) = (self.temps.last_mut(), key_pending) {
+                    region.remove(index);
                 }
                 let key = self.map_key_parts(key)?;
                 let checks = self.m.foreign_requires || self.m.foreign_budget.is_some();
@@ -9093,7 +9093,7 @@ impl<'a> FnGen<'a> {
                 if let Some(old) = old {
                     // SD-LANG-40L audit: the checks of the Rust map_insert shim. The new length tells whether k was
                     // present (len(m) did not grow), so `k in m || len(m) < 2^40` and the budget are decided after the
-                    // call; a failure exits, so the order is not observable. Under `all` the shim charges len(m) for
+                    // call; a failure frees the map and exits, so the order is not observable. Under `all` the shim charges len(m) for
                     // the snapshot, 1 for the insert and 1 per other old entry: len(m) + len(result) in total.
                     let new = self.op(format!("load i64, ptr {}", map.a))?;
                     if self.m.foreign_requires {
@@ -9106,6 +9106,9 @@ impl<'a> FnGen<'a> {
                         let cost = self.op(format!("add i64 {old}, {new}"))?;
                         self.string_charge("map_insert", &cost)?;
                     }
+                }
+                if let (Some(region), Some(index)) = (self.temps.last_mut(), map_pending) {
+                    region.remove(index);
                 }
                 map.a
             }
