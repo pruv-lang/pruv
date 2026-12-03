@@ -702,3 +702,17 @@ R02, R25, ST, R05, IT, R26, R15, P16-2, ABI, 4.4e-*). New rows:
   `list_server_request_overflow_id` (`1e400`, `-1E400`, `7`; 165 cases). No hand change. `1.0` -> `1` (JS number text)
   stays a hand/TS difference (gap row, no language builtin).
 - R-6r-4c: `start` refreshes the loop clock (`ev_refresh`) before `Ctl.deadline = ev_now_ms(l) + ms` (see SHAPE-DIFF-40).
+
+## SHAPE-DIFF-43 perf
+
+- measure_r09 --rounds 7, 31 rss samples, lock, load1 5.91-6.55 (main 05431018 compiler, Mac): perf_gate FAIL 4/8.
+  rs/rust M time 1.006x, L time 1.002x, M rss 0.963x, L rss 0.997x; rs/llvm M time 0.999x, L time 1.011x, M rss
+  0.935x, L rss 1.010x (SHAPE-DIFF-42 run 1: llvm L time 1.065x, L rss 1.017x).
+- Time: one process with 300 L reads under macOS `sample`: rs/llvm 0.959x of hand wall (1.403 s / 1.463 s), rs/rust
+  0.939x. Main-thread samples per bench function are at or below the hand counterpart (`rpc::parse_line` 112 vs
+  `Rpc::call` 126; `output::put` 45 vs serde `format_escaped_str` 59), so the M/L cells above 1.0x carry no per-read
+  source line; they are the per-process share (spawn, startup) and run-to-run spread near load 6.
+- RSS: `--probe` fixed share is at or below hand (E0 llvm 1,703,936 vs 1,720,320; M1 llvm 2,899,968 vs 2,981,888).
+  L peak by reads per process: x1 llvm +32 KiB, x5 llvm -32 KiB, x20 llvm +48 KiB / rust +64 KiB; the 1-3 page
+  difference changes sign with the read count and between pairs, so it is allocator page placement, not a source line.
+- No bench change, no hand change. Codex is not at 0 differences (open GAP rows), so no Codex review.
