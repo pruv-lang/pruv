@@ -997,6 +997,10 @@ must_reject|tests/must_reject/g9p_unbounded_result_overflow.pruv	1 case: obl=6 1
 must_reject|tests/must_reject/g9p_unchanged_measure.pruv	1 case: obl=4 1	--infer=7152668afad5
 must_reject|tests/must_reject/g9p_unit_false_ensures.pruv	1 case: obl=7 1	--infer=8d14f6c43d11
 must_reject|tests/must_reject/g9p_unit_phase_equal.pruv	1 case: obl=9 1	--infer=5189b92b139b
+must_reject|tests/must_reject/l2_str_map_get_mut_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+must_reject|tests/must_reject/l2_str_map_record_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+must_reject|tests/must_reject/l2_str_map_remove_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+must_reject|tests/must_reject/l2_str_map_take_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/l3_cx_arg_array_type.pruv	1 case: obl=0 1	--infer=394d86f80459
 must_reject|tests/must_reject/l3_cx_arg_type.pruv	1 case: obl=0 1	--infer=47da8bd1055b
 must_reject|tests/must_reject/l3_cx_arity.pruv	1 case: obl=0 1	--infer=86a815ada483
@@ -1075,6 +1079,8 @@ must_reject|tests/must_reject/l3_resize_generic.pruv	1 case: obl=0 1	--infer=ce9
 must_reject|tests/must_reject/l3_resize_short.pruv	1 case: obl=1 1	--infer=0abfe934bf01
 must_reject|tests/must_reject/l3_resize_str.pruv	1 case: obl=0 1	--infer=355ff15674e7
 must_reject|tests/must_reject/l3_resize_u8_range.pruv	1 case: obl=2 1	--infer=3da0b443698b
+must_reject|tests/must_reject/l3_static_str_bad_ensures.pruv	1 case: obl=2 1	--infer=f3409cb4dcc7
+must_reject|tests/must_reject/l3_static_str_escape.pruv	1 case: obl=0 1	--infer=5670f0d8b38f
 must_reject|tests/must_reject/l3_truncate_long.pruv	1 case: obl=1 1	--infer=b3b57f47dd90
 must_reject|tests/must_reject/l3_truncate_str.pruv	1 case: obl=0 1	--infer=2e44d9908246
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	--infer=3450678d6a6d
@@ -1761,14 +1767,6 @@ must_reject|tests/must_reject/r6e_25_deque_second.pruv	1 case: obl=3 1	--infer=6
 must_reject|tests/must_reject/r6e_25_deque_shift_index.pruv	1 case: obl=2 1	--infer=e1bcb079be75
 must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: obl=0 1	--infer=3956d391ed19
 must_reject|tests/must_reject/r6f_11_u16_option_result.pruv	1 case: obl=0 1	--infer=399b441bea12
-must_reject|tests/must_reject/r6f_12_inout_vec_string.pruv	1 case: obl=0 1	--infer=5ac3f6819d42
-must_reject|tests/must_reject/r6f_12_option_vec_string.pruv	1 case: obl=0 1	--infer=87e2c61265ef
-must_reject|tests/must_reject/r6f_7_escape.pruv	1 case: obl=0 1	--infer=f805ae6c9df4
-must_reject|tests/must_reject/r6f_7_from_dup.pruv	1 case: obl=0 1	--infer=23a41c75f46c
-must_reject|tests/must_reject/r6f_7_from_empty.pruv	1 case: obl=0 1	--infer=8163f5fda385
-must_reject|tests/must_reject/r6f_7_from_inout.pruv	1 case: obl=0 1	--infer=f35bc4e45bb7
-must_reject|tests/must_reject/r6f_7_utf8_boundary.pruv	1 case: obl=2 1	--infer=a3ffd39a5a42
-must_reject|tests/must_reject/r6f_7_utf8_invalid.pruv	1 case: obl=2 1	--infer=29a4121785d9
 must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: obl=0 1	--infer=4a258e369e3e
 must_reject|tests/must_reject/r6f_8_string_error.pruv	1 case: obl=0 1	--infer=4e69c535dd76
 must_reject|tests/must_reject/r6f_9_inout_vec_string.pruv	1 case: obl=0 1	--infer=a1edfa7309a1
@@ -2538,6 +2536,7 @@ runtime|tests/runtime/l3_rt_eq_range_order.pruv	1 case: obl=21 1	--infer=a778a68
 runtime|tests/runtime/l3_rt_resize.pruv	1 case: obl=55 1	--infer=4b4161e52751
 runtime|tests/runtime/l3_rt_resize_narrow.pruv	1 case: obl=59 1	--infer=dbab946f5a88
 runtime|tests/runtime/l3_rt_truncate.pruv	1 case: obl=117 1	--infer=d37cc1b90b79
+runtime|tests/runtime/l3_static_str.pruv	1 case: obl=6 1	--infer=c741f6bca82e
 runtime|tests/runtime/lg10_e1_bool_err.pruv	1 case: obl=2 1	--infer=b32dca76baae
 runtime|tests/runtime/lg10_e1_enum_err.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lg10_e1_i64_same.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
@@ -2657,6 +2656,8 @@ runtime|tests/runtime/p12i_take_arrays.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/p12i_units.pruv	1 case: obl=0 1	--infer=1f35202e1f6a
 runtime|tests/runtime/p12i_wrapping.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/p13_once_field_u16.pruv	1 case: obl=7 1	--infer=9aa4f9a6cea7
+runtime|tests/runtime/p17b_rt_text_budget.pruv	1 case: obl=24 1	--infer=5ab841fd704f
+runtime|tests/runtime/p17b_rt_text_i64.pruv	1 case: obl=94 1	--infer=662d9b187837
 runtime|tests/runtime/p1_r_bounds.pruv	1 case: obl=9 1	--infer=3647641d8014
 runtime|tests/runtime/p1_r_cast_fail.pruv	1 case: obl=1 1	--infer=d6a4ee3a0a38
 runtime|tests/runtime/p1_r_overflow.pruv	1 case: obl=2 1	--infer=8eef1dc4b526

@@ -1,3 +1,4 @@
 // spec: R-6f-9 reject
-// The LLVM backend has no C ABI for a Vec<String> host parameter.
-pub fn n(words: Vec<String>) -> i64 { return len(words); }
+// The LLVM backend passes a Vec<String> host parameter only next to plain bool / integer parameters (no other
+// argument may alias its element buffers): a Vec<String> beside a str stays rejected.
+pub fn n(words: Vec<String>, s: str) -> i64 { return len(words) + len(s); }
