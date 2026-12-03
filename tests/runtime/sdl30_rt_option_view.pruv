@@ -1,0 +1,35 @@
+// R-6e-31l: `let o: Option<ref str> = P` views an `Option<String>` place of a read parameter and of an owned local
+struct Rec { at: Option<String>, n: i64 }
+
+fn view_len(r: Rec) -> i64
+  ensures -1 <= result && result <= 1000000
+{
+  let o: Option<ref str> = r.at;
+  match o { Some(s) => { if len(s) > 1000000 { return 1000000; } return len(s); } None => { return -1; } }
+}
+
+fn first_byte(r: Rec) -> i64
+  ensures -2 <= result && result <= 255
+{
+  let o: Option<str> = r.at;
+  match o {
+    Some(s) => { if len(s) > 0 { return i64(s[0]); } return 0; }
+    None => { return -2; }
+  }
+}
+
+pub fn probe(s: str, some: bool) -> i64 ! alloc
+  requires len(s) <= 1000
+{
+  let mut r: Rec = Rec { at: None, n: 7 };
+  if some { r.at = Some(string_from(s)); }
+  let a: i64 = view_len(r);
+  let b: i64 = first_byte(r);
+  let o: Option<ref str> = r.at;
+  let mut c: i64 = 0;
+  match o { Some(t) => { if len(t) <= 1000 { c = len(t) + r.n; } } None => { c = r.n; } }
+  r.n = 1;
+  return a * 1000000 + b * 1000 + c;
+}
+
+pub fn main() -> () { return; }

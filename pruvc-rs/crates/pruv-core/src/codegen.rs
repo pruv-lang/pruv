@@ -4917,6 +4917,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 self.moving = self.last_copy(&x.name, &x.value);
                 let v = if x.borrowed && !crate::borrowed::is_view_wrapper(&x.ty) {
                     self.borrowed_value(&x.value)
+                } else if crate::borrowed::option_str_place_view(x) {
+                    // SD-LANG-30 (R-6e-31l): the view of an `Option<String>` place
+                    self.e(&x.value).map(|p| format!("{p}.as_deref()"))
                 } else { self.own_e(&x.value) };
                 self.moving.clear();
                 let v = v?;

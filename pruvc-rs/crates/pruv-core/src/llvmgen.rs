@@ -5301,6 +5301,26 @@ impl<'a> FnGen<'a> {
                 sc.names.insert(x.name.clone(), Bind::Slot(sl));
                 self.end_temps()
             }
+            Stmt::Let(x) if crate::borrowed::option_str_place_view(x) => {
+                // SD-LANG-30 (R-6e-31l): `let o: Option<ref str> = P` reads the `Option<String>` slot in place and keeps
+                // its tag and the payload's { data, len } (the payload is not read on None; nothing is owned or freed)
+                self.views = true;
+                self.begin_temps();
+                let v = self.ev(&x.value, false)?;
+                let src = format!("{{ i1, {ARR} }}");
+                let tag = self.op(format!("extractvalue {src} {}, 0", v.a))?;
+                let data = self.op(format!("extractvalue {src} {}, 1, 0", v.a))?;
+                let len = self.op(format!("extractvalue {src} {}, 1, 1", v.a))?;
+                let dst = format!("{{ i1, {VIEW} }}");
+                let a = self.op(format!("insertvalue {dst} undef, i1 {tag}, 0"))?;
+                let a = self.op(format!("insertvalue {dst} {a}, ptr {data}, 1, 0"))?;
+                let a = self.op(format!("insertvalue {dst} {a}, i64 {len}, 1, 1"))?;
+                let sl = self.new_slot(&x.name, &x.ty)?;
+                self.store(&sl, &V { a, ..v })?;
+                let sc = self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?;
+                sc.names.insert(x.name.clone(), Bind::Slot(sl));
+                self.end_temps()
+            }
             Stmt::Let(x) if x.borrowed && matches!(self.tt.decl(&x.ty), Some(TypeDecl::Struct(_))) => {
                 // SD-LANG-16 (R-6g9-21): a `ref S` local reads the record in place: a shallow copy of the source's
                 // fields that owns nothing (never in the scope's owner list), and no last-use take may move the source

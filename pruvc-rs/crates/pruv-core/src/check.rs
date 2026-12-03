@@ -5201,6 +5201,14 @@ impl Checker {
                     }
                 } else if s.borrowed && sty.view_payload().is_none() {
                     self.view_value(&mut s.value, &sty, scope, false)
+                } else if s.borrowed && crate::borrowed::is_option_str_view(&s.ty) && place_root(&s.value).is_some()
+                    && self.option_string_place(&s.value, scope)
+                {
+                    // SD-LANG-30 (R-6e-31l): `let o: Option<ref str> = P` views an `Option<String>` place (Rust
+                    // `P.as_deref()`); the place is read, not moved, and stays frozen while `o` lives (R-6g9-8)
+                    let r = self.expect(&mut s.value, &GType::from_key("option<string>"), scope, false, None).map(|_| ());
+                    self.field_move = None;
+                    r
                 } else {
                     // R-6g9-3: a static text local is the literal's read-only global
                     self.static_lit = matches!(s.value, Expr::StrLit(_)) && self.static_lets.contains(&s.name);
@@ -8530,6 +8538,23 @@ impl Checker {
 
     /// The type of a struct field: find the field first, then substitute only its type (substituting every field made
     /// `x.f` O(fields)); a struct type without type arguments yields the declared type as is.
+    /// SD-LANG-30 (R-6e-31l): the type of a name or field path, when every step is known
+    fn place_type(&self, e: &Expr, scope: &Scope) -> Option<GType> {
+        match e {
+            Expr::Var(v) => scope.get(&v.name).map(|x| x.ty.clone()),
+            Expr::FieldAccess(f) => {
+                let base = self.place_type(&f.base, scope)?;
+                self.field_type(f.line, f.col, &base, &f.field).ok()
+            }
+            _ => None,
+        }
+    }
+
+    /// SD-LANG-30 (R-6e-31l): a name or field path of type `Option<String>` rooted at a local or a parameter
+    fn option_string_place(&self, e: &Expr, scope: &Scope) -> bool {
+        self.place_type(e, scope).is_some_and(|t| t.to_key() == "option<string>")
+    }
+
     fn field_type(&self, line: i64, col: i64, sty: &GType, name: &str) -> Res<GType> {
         let fields = match self.decls.get(&sty.name) {
             Some(TypeDecl::Struct(s)) if sty.owner.is_none() => s.fields.as_slice(),

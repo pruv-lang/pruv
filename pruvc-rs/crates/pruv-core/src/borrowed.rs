@@ -102,6 +102,16 @@ pub(crate) fn is_view_wrapper(ty: &str) -> bool {
         && GType::from_key(ty).view_payload().is_some()
 }
 
+/// SD-LANG-30 (R-6e-31l): `Option<ref str>`, the view of an `Option<String>` place
+pub(crate) fn is_option_str_view(ty: &str) -> bool {
+    ty == "option<@ref<str>>"
+}
+
+/// SD-LANG-30 (R-6e-31l): a `let o: Option<ref str> = P` whose source is an `Option<String>` place
+pub(crate) fn option_str_place_view(s: &Let) -> bool {
+    s.borrowed && is_option_str_view(&s.ty) && expr_ty(&s.value).as_deref() == Some("option<string>")
+}
+
 pub(crate) fn uses_view_wrappers(f: &Function) -> bool {
     let mut found = is_view_wrapper(&f.ret);
     crate::foreign_shim::walk_stmts(&f.body, &mut |node| {
@@ -180,6 +190,12 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
             // R-6g9-18: `let mut v: Vec<B> = vec_new::<B>()` is a document list.
             Stmt::Let(s) if permitted && !s.is_place() && s.mutable
                 && doc_list_elem(&s.ty, structs).is_some_and(|b| !enums.contains(b) && doc_list_new(&s.value, b)) => {}
+            // SD-LANG-30 (R-6e-31l): an immutable `let o: Option<str> = P` of a place is the `Option<ref str>` view
+            Stmt::Let(s) if permitted && !s.is_place() && !s.mutable && s.ty == "option<str>"
+                && crate::check::place_root(&s.value).is_some() => {
+                s.ty = "option<@ref<str>>".into();
+                s.borrowed = true;
+            }
             Stmt::Let(s) if !s.is_place() => {
                 // R-6g9-6: mutability is allowed for a borrowing struct, but not for a ref local.
                 if !(permitted && structs.contains(&s.ty) && (!s.mutable || !enums.contains(&s.ty))) {

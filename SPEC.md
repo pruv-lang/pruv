@@ -1803,6 +1803,24 @@ fn tree_count(t: Tree) -> i64
   [payload bytes](tests/spec/r6e_31k_some_call_bytes.pruv), rejected: [wrong byte](tests/spec/r6e_31k_some_call_bytes_wrong.pruv),
   [binder used after](tests/must_reject/sdl17_some_binder_used.pruv), [local used after](tests/must_reject/sdl17_some_binder_scrut_live.pruv),
   [read parameter](tests/must_reject/sdl17_some_binder_borrowed.pruv).
+- R-6e-31l **`Option<ref str>` view local of an `Option<String>` place (SD-LANG-30, 2026-12-03).** An immutable
+  `let o: Option<ref str> = P`, where `P` is a name or field path of type `Option<String>` (a local, a read or `inout`
+  parameter, or a field of one), views the place: `o` is an R-6g9-8 view wrapper whose tag is the tag of `P` and
+  whose `Some` payload is the `str` of the String. `let o: Option<str> = P` with such a place is the same view (the
+  spelling is normalized to `Option<ref str>`); `Option<str>` anywhere else stays `type/type_argument` (a call result
+  included). Rules: the place is read, not moved; its root is a shared R-6g9-4 provenance root of `o` and of the
+  `Some` binder, so a write, move or `inout` use of the root while either is live is `type/borrow_conflict`; a
+  `let mut` view is `type/borrow_signature`; the binder is a read-only `str` (an owned `String` use is
+  `type/type_mismatch`); a source that is not `Option<String>` (for example `Option<[u8]>`) and a view returned as an
+  owned `Option<String>` are `type/type_mismatch`. Proof story: the verifier binds `o` to the value of `P` (same tag
+  and payload), and the freeze keeps that true while `o` lives. Code: Rust `let o: Option<&str> = P.as_deref();`;
+  LLVM reads the `{ i1, { ptr, len, cap } }` slot in place and keeps the tag and `{ ptr, len }` (the payload is not
+  read on `None`), so nothing is owned or freed by `o`; the runtime sample runs on both backends. Tests:
+  [accept](tests/spec/r6e_31l_option_view.pruv), [runtime](tests/runtime/sdl30_rt_option_view.pruv), rejected:
+  [write while live](tests/spec/r6e_31l_write_while_live.pruv), [`let mut`](tests/must_reject/sdl30_optview_let_mut.pruv),
+  [owned binder](tests/must_reject/sdl30_optview_owned_binder.pruv), [byte source](tests/must_reject/sdl30_optview_bytes.pruv),
+  [call source](tests/must_reject/sdl30_optview_call.pruv), [escape](tests/must_reject/sdl30_optview_escape.pruv),
+  [wrong length](tests/must_reject/sdl30_optview_len.pruv). Rows: RUST_PARITY 19.59, 19.60.
 - R-6e-32 **Draining a range of a vector (SD-LANG-13, 2026-12-02).** `vec_drain::<T>(inout P, a: i64, b: i64) -> ()`
   removes the elements `[a, b)` of a `Vec<T>` or `VecDeque<T>` place and is a whole statement; it needs no `alloc`.
   The place follows R-6e-10 (an owned mutable local, an inout parameter or a mutable field, a deque place as for
