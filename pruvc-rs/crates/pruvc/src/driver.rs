@@ -515,7 +515,12 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
 /// must not leave the previous build's manifest behind (cli rejects --manifest naming this path)
 fn remove_stale_manifest(out: &str) -> Result<(), Fail> {
     let stale = format!("{out}.foreign.json");
-    if Path::new(&stale).is_file() {
+    // the output just written may resolve to the manifest path (e.g. -o is a symlink to it): never delete it
+    let same_file = match (std::fs::canonicalize(out), std::fs::canonicalize(&stale)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if !same_file && Path::new(&stale).is_file() {
         std::fs::remove_file(&stale).map_err(|e| Fail::Internal(pruv_core::pyio::io_error_message(Path::new(&stale), &e)))?;
     }
     Ok(())
