@@ -684,3 +684,11 @@ R02, R25, ST, R05, IT, R26, R15, P16-2, ABI, 4.4e-*). New rows:
   Peak heap (counting allocator, Mac): M hand 641,228 / pruv 705,366 -> 589,094; L hand 2,319,129 / pruv 2,408,533 ->
   2,292,277. The list path keeps both buffers (hand `codex_list` builds while the response is live). The runtime
   queue part (R28/R29, pruvc-rs) is unchanged. No hand change.
+
+## SHAPE-DIFF-41
+
+- SD21-G1 closed (R24): with `transport::receive_until` (SHAPE-DIFF-40) Pruv waits after stdout EOF like the hand and
+  the oracle. The trial case `list_init_stdout_closed` (`close_stdout`, child alive, init stage, 400 ms) now gives
+  `timeout` in ts/oracle, hand/rust, rs/rust and rs/llvm (Linux lane, 1/1 each), so it is added to
+  `fixtures/cases.json` (164 cases).
+

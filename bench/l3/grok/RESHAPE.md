@@ -386,3 +386,12 @@ at SHAPE-DIFF-18 (commit 027ad73e). Cost is the reviewer's source-level guess, n
   that refresh (spawn). Status -1 maps to fail 5 (timeout), every other negative status to fail 6 (read failed).
 - Left (older, not new): after stdout EOF the hand `step(true)` reports read-failed at once on `Disconnected`; Pruv
   waits for the child's exit (-4, read-failed) or the deadline (-1, timeout), as the codex hand does. No hand change.
+
+## SHAPE-DIFF-41
+
+- Hand change (EOF, aligns the hand with the oracle): the oracle (`reference/tail.ts`, `child.on('close')`) does not
+  fail when stdout ends; it waits for the child up to the deadline. The hand `Rpc::step` `Disconnected` arm
+  (`perf/hand_rpc.rs`) now polls `child.try_wait()` in 10 ms slices: an exit is read-failed, a child still alive at the
+  deadline is a timeout, as `transport::wait_after_eof` and the codex hand. Fixture
+  `acp-p7-stdout-closed-child-stays-alive` (stdout closed, child alive) expects timeout in the oracle and Pruv. This
+  closes the SHAPE-DIFF-40 "Left" item above.

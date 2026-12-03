@@ -875,10 +875,19 @@ impl Rpc {
                     ck.fail = Some(Fail::Timeout);
                     return false;
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    ck.fail = Some(Fail::ReadFailed);
-                    return false;
-                }
+                // stdout ended: the oracle (`child.on('close')`) waits for the child (10 ms polls) up to the deadline;
+                // an exit is read-failed, a child still alive at the deadline is a timeout (transport::wait_after_eof)
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => loop {
+                    if !matches!(self.child.try_wait(), Ok(None)) {
+                        ck.fail = Some(Fail::ReadFailed);
+                        return false;
+                    }
+                    if std::time::Instant::now() >= self.deadline {
+                        ck.fail = Some(Fail::Timeout);
+                        return false;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                },
             }
         }
     }

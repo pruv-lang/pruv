@@ -2067,3 +2067,10 @@ took one RSS run per lane; `json/run_r03_measure.py` now takes 31 interleaved ru
   `receive_tail`, `scan` and `expired` are unchanged (mcp keeps `receive_tail`, grok `drain` keeps `scan`).
   Callers: grok `rpc::step`, codex `rpc::step`. Written by one Codex write delegation (gpt-6.2-sol), applied after
   grok/codex/mcp verified.
+
+## SHAPE-DIFF-41
+
+- SD37-TZ / SD39-TZ applied (R-6p-20c, the trailing-zero count now carries the lowest-set-bit fact):
+  `parse::skip_to_escape` enters the hit word as serde does, `pos = pos + trailing_zeros(masked) / 8; break;`, and no
+  longer rescans that word in the byte loop. The outer loop invariant that tied the word scan to `pos == from + 1` is
+  now `(from + 4 < end && input[from + 4] == 34) ==> pos <= from + 4`. Callers (`string_token_valid`) unchanged.
