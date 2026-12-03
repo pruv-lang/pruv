@@ -1993,6 +1993,8 @@ fn tree_count(t: Tree) -> i64
   `codegen/unsupported_type`, owned map fields need the Rust back end). Scope tests:
   [HashSet take](tests/must_reject/sdl34_fm_hashset_take.pruv), [plain parameter](tests/must_reject/sdl34_fm_plain_param.pruv),
   [HashMap field on LLVM](tests/must_reject/sdl34_fm_map_field_llvm.pruv). Tests: [accept](tests/spec/r6g8_5b_field_collection_move.pruv),
+  [sibling field after move (SD-LANG-36)](tests/spec/r6g8_5b_sibling_after_move.pruv),
+  [same name in an inner block stays `type/shadow` (SD-LANG-36)](tests/spec/r6g8_5b_shadow_after_move.pruv), [must_reject](tests/must_reject/sdl36_fm_shadow_after_move.pruv),
   [runtime, alloc balance](tests/runtime/sdl34_rt_field_move_late.pruv),
   [moved field read](tests/must_reject/sdl34_fm_reuse_moved_field.pruv),
   [record after move](tests/must_reject/sdl34_fm_whole_after_move.pruv),
@@ -5895,10 +5897,13 @@ and R-6z1-7.
   `type/foreign_owned_type`, and so are a struct key with an `f64` field and `HashMap<String, f64>`; R-6z1-13 (SD-LANG-34): a map value of type exactly `f64`
   (`HashMap<i64, f64>`, `HashMap<bool, f64>`) runs on LLVM too: the value keeps its 8-byte bit pattern in the table's i64
   value slot, so `-0.0` and every NaN payload come back from `map_get` unchanged, as in Rust
-  ([map](tests/spec/r6z1_map_llvm.pruv), [runtime](tests/runtime/sdl34_rt_f64_map.pruv)); a map value that holds `f64`
-  inside another type (a record, `Option<f64>`) stays LLVM `codegen/unsupported_type` ("f64 (P18a) needs the Rust backend")
-  ([record value](tests/spec/r6z1_map_record_llvm.pruv), [must_reject](tests/must_reject/sdl34_f64_map_record_llvm.pruv)), as do
-  the foreign form and the host forms of R-6z1-7 other than R-6z1-7b. A
+  ([map](tests/spec/r6z1_map_llvm.pruv), [runtime](tests/runtime/sdl34_rt_f64_map.pruv)). R-6z1-13b (SD-LANG-36) extends LLVM map creation,
+  insertion and lookup to `i64` and `bool` keys with `Option<f64>` values or flat records containing an `f64`
+  and only `f64`, `i64` or `bool` fields. A struct may own such a map. The map preserves the payload bits and
+  distinguishes a stored `None` from a missing key. A nested record value still gives LLVM
+  `codegen/unsupported_type`. [Record value](tests/spec/r6z1_map_record_llvm.pruv),
+  [nested record](tests/spec/r6z1_map_nested_record_llvm.pruv), [runtime](tests/runtime/sdl36_rt_f64_map_value.pruv),
+  [record equality](tests/must_reject/sdl36_f64_map_record_eq.pruv). A
   runtime contract may index a `Vec<f64>` payload ([runtime](tests/runtime/sdl33_rt_f64_contract_index.pruv)). Tests: [run](tests/spec/r6z1_run.pruv),
   [LLVM](tests/spec/r6z1_llvm.pruv), [LLVM contract](tests/spec/r6z1_llvm_contract.pruv),
   [LLVM text](tests/spec/r6z1_text_llvm.pruv),
@@ -5957,12 +5962,21 @@ and R-6z1-7.
   an integer or `f64`. R-6z1-7b (SD-LANG-34): a read-only `str` parameter may sit next to `f64` too; the typed Rust
   binding takes `&str` and passes its pointer and length, and a length above 2^40 stops with `(str length)` like other
   host texts ([LLVM `str` next to `f64`](tests/spec/r6z1_host_mixed_llvm.pruv),
-  [runtime](tests/runtime/sdl34_rt_f64_host_str.pruv)). Any other such entry (a record, `Vec<f64>`, `[u8]`
-  ([reject](tests/spec/r6z1_host_mixed_vec_llvm.pruv), [must_reject](tests/must_reject/sdl34_f64_host_bytes_llvm.pruv)),
-  `take`, `inout`), an entry under an explicit
-  raw-entry list and a foreign function with `f64` in its signature are `codegen/unsupported_type` ("f64 (P18a) needs
-  the Rust backend"), unless an earlier ABI check reports first (an `inout` struct parameter, for example, is reported
-  as such). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
+  [runtime](tests/runtime/sdl34_rt_f64_host_str.pruv)). R-6z1-7c (SD-LANG-36) extends typed LLVM entries to read-only `[u8]`
+  and `Vec<f64>` inputs. Both borrow the original storage and use the `[f64]` length bound. A flat record
+  of `i64`, `bool` and `f64` fields may be returned or passed by value or `inout` in these floating-point entries.
+  The binding uses the C layout of the record and updates `inout` fields in place. A `take Vec<f64>` parameter and a
+  `Vec<f64>` result transfer the original allocation with its length and capacity ([owned vector](tests/spec/r6z1_host_take_f64_vec_llvm.pruv)). These entries also support
+  the [`crate`](tests/spec/r6z1_host_raw_crate_llvm.pruv) and `unsafe` raw-entry modes. A trusted Rust call passes scalar `f64` arguments and results as `double` and preserves their IEEE bits in value tuples.
+  It may also take integers, booleans, read-only `str` and supported borrowed slices, and may return `()`.
+  [Byte slice](tests/spec/r6z1_host_mixed_vec_llvm.pruv), [record](tests/spec/r6z1_compound_llvm.pruv),
+  [host runtime](tests/runtime/sdl36_rt_f64_host_bytes.pruv), [raw runtime](tests/runtime/sdl36_rt_f64_raw.pruv),
+  [NaN postcondition](tests/must_reject/sdl36_f64_host_bytes_ensures.pruv),
+  [trusted signature](tests/spec/r6z1_foreign_scalar_llvm.pruv), [trusted runtime](tests/runtime/sdl36_rt_f64_foreign.pruv),
+  [trusted postcondition](tests/must_reject/sdl36_f64_foreign_ensures.pruv).
+  Other floating-point host signatures, including nested record parameters,
+  raw C entries, and trusted calls combining `f64` with optional results keep the LLVM `codegen/unsupported_type`
+  diagnostic ([nested record](tests/spec/r6z1_host_nested_record_llvm.pruv), [raw C](tests/spec/r6z1_host_raw_c_llvm.pruv), [optional foreign result](tests/spec/r6z1_foreign_mixed_llvm.pruv)). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
   host arrays do ([runtime](tests/runtime/sdl33_rt_f64_host_len.pruv)). Tests:
   [LLVM record across the host ABI](tests/spec/r6z1_compound_llvm.pruv),
   [host and trusted](tests/spec/r6z1_host.pruv), [G6 turns](tests/spec/r6z1_g6_turns.pruv),

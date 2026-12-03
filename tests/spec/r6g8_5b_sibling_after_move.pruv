@@ -1,0 +1,14 @@
+// spec: R-6g8-5b accept
+// SD-LANG-36 (SD-LANG-34 end-audit optional row): after one collection field of a take record is moved out, a
+// sibling collection field is still read and then moved too, as in a Rust partial move
+struct It { a: i64 }
+struct Q { q: VecDeque<It>, v: Vec<It>, n: i64 }
+fn g(take r: Q) -> bool ! alloc {
+  let d: VecDeque<It> = move r.q;
+  let k: i64 = len(r.v);
+  let pos: bool = r.n > 0;
+  let v: Vec<It> = move r.v;
+  let w: Vec<It> = vec_from_deque::<It>(move d);
+  return pos && k == len(v) && len(w) >= 0;
+}
+pub fn main() -> () { return; }

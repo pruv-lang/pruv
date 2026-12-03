@@ -2,7 +2,7 @@
 //! The output must be byte-identical to Python's.
 
 use crate::ast::*;
-use crate::emit_common::{emit_public_types, emit_public_types_with, rty};
+use crate::emit_common::{emit_record_types, rty};
 use crate::gtype::GType;
 use crate::llvmgen::{g_arg, g_error, is_agg, is_gopt};
 use crate::typeinfo::{is_array_name, is_user_type, uses_array_type, uses_str, TypeTable};
@@ -227,6 +227,7 @@ pub(crate) fn rs_ser(tt: &TypeTable, ty: &str, expr: &str, arr: &str, off: i64, 
         )]);
     }
     match ty {
+        "f64" => return Ok(vec![format!("{arr}[{off}] = ({expr}).to_bits() as i64;")]),
         "i64" => return Ok(vec![format!("{}[{}] = {};", arr, off, expr)]),
         "bool" => return Ok(vec![format!("{}[{}] = ({}) as i64;", arr, off, expr)]),
         "option" | "result" => {
@@ -303,6 +304,7 @@ pub(crate) fn rs_de(tt: &TypeTable, ty: &str, arr: &str, off: i64) -> Result<Str
         return Ok(format!("(if {}[{}] != 0 {{ Ok({}) }} else {{ Err({}) }})", arr, off, xe, err));
     }
     match ty {
+        "f64" => return Ok(format!("f64::from_bits({arr}[{off}] as u64)")),
         "i64" => return Ok(format!("{}[{}]", arr, off)),
         "bool" => return Ok(format!("({}[{}] != 0)", arr, off)),
         "option" => {
@@ -367,6 +369,8 @@ fn struct_inout_abi_error_at(
             continue;
         }
         if f.params.iter().enumerate().any(|(j,p)| p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array()
+            && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && crate::llvmgen::float_signature(f, &tt)
+                && tt.decl(&p.ty).is_some_and(crate::emit_common::flat_abi_record))
             && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && j == 0 && crate::llvmgen::host_state(&tt, p).is_some())) {
             // before the plan, f.name already holds the source identity (crate::m::f), as Python's disp
             let name = meta.map_or(f.name.as_str(), |m| m.disp.as_str());
@@ -515,6 +519,7 @@ pub fn owned_collection_abi_error(
         return Some(e);
     }
     let tt = crate::emit_common::make_type_table(prog);
+    let map_records = crate::emit_common::f64_map_records(prog);
     let vec_elems = crate::llvmgen::recursive_vec_elements(prog);
     for d in &prog.types {
         if let Some(tuple) = crate::llvmgen::host_tuple(&tt, d.name()) {
@@ -545,6 +550,8 @@ pub fn owned_collection_abi_error(
         if d.all_fields().iter().any(|f| {
             (f.ty == "string" && crate::gtype::is_tuple_name(d.name()))
                 || crate::gtype::key_is_collection(&f.ty)
+                && !(matches!(d, TypeDecl::Struct(_)) && !crate::gtype::is_tuple_name(d.name())
+                    && crate::llvmgen::compound_map_type(&f.ty, &map_records))
                 && !crate::gtype::key_is_owned_descriptor(&f.ty)
                 && !crate::llvmgen::native_vec_elem(&f.ty).is_some_and(|elem| vec_elems.contains(elem))
         }) {
@@ -584,7 +591,7 @@ pub fn owned_collection_abi_error(
                 return Some(err(f.line, f.col, format!("host entry {name} has a Result<_, String> in its signature, which has no C ABI")));
             }
             let mut work: Vec<_> = std::iter::once(&f.ret).chain(f.params.iter().filter(|p| crate::llvmgen::host_state(&tt, p).is_none()).map(|p| &p.ty))
-                .filter(|ty| prog.raw_entries.as_deref() == Some("c") || (crate::llvmgen::host_tuple(&tt, ty).is_none() && !crate::llvmgen::host_descriptor(&tt, ty) && crate::llvmgen::host_enum(&tt, ty).is_none()))
+                .filter(|ty| prog.raw_entries.as_deref() == Some("c") || (ty.as_str() != "vec<f64>" && crate::llvmgen::host_tuple(&tt, ty).is_none() && !crate::llvmgen::host_descriptor(&tt, ty) && crate::llvmgen::host_enum(&tt, ty).is_none()))
                 .map(|ty| GType::from_key(ty)).collect();
             let mut seen = std::collections::HashSet::new();
             while let Some(ty) = work.pop() {
@@ -756,7 +763,7 @@ fn entry_type_closure(prog: &Program, tt: &TypeTable) -> std::collections::HashS
     let mut work: Vec<GType> = Vec::new();
     if let Some(x) = &prog.explicit {
         for (f, mk) in prog.functions.iter().zip(x.fns.iter()) {
-            if crate::llvmgen::is_host_abi_fn(f, tt, true, mk.host_entry) {
+            if crate::llvmgen::is_host_abi_fn(f, tt, true, mk.host_entry) || mk.host_entry && crate::llvmgen::float_signature(f, tt) {
                 for p in &f.params {
                     work.push(GType::from_key(&p.ty));
                 }
@@ -792,6 +799,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     let raw: Option<String> = if explicit { prog.raw_entries.clone() } else { None }; // P09
     let mut raw_items: Vec<(String, String, String, Vec<String>)> = Vec::new();
     if !prog.types.is_empty() {
+        let float_records = prog.functions.iter().enumerate()
+            .filter(|(i, f)| f.foreign.is_none() && prog.explicit.as_ref().map_or(true, |e| e.fns[*i].host_entry)
+                && crate::llvmgen::float_signature(f, &tt))
+            .flat_map(|(_, f)| std::iter::once(f.ret.as_str()).chain(f.params.iter().map(|p| p.ty.as_str())))
+            .filter(|ty| tt.decl(ty).is_some_and(crate::emit_common::flat_abi_record)).collect();
         let publ = if explicit {
             // G4 A3 (docs/G4_SPEC.md 7): only the nominal types the host entry signatures depend on, transitively
             // (declaration order of the type table is kept)
@@ -802,10 +814,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 let mut t2 = tt.clone();
                 let keep: Vec<usize> = t2.order.iter().copied().filter(|&i| need.contains(t2.decls[i].name())).collect();
                 t2.order = keep;
-                emit_public_types_with(prog, &t2)
+                emit_record_types(prog, &t2, &float_records)
             }
         } else {
-            emit_public_types(prog)
+            emit_record_types(prog, &tt, &float_records)
         };
         if publ.contains("#[derive") {
             o.push(publ.replace("#[derive", &format!("{}\n#[derive", ALLOW)));
@@ -1181,6 +1193,13 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     if let Some(mode) = &raw {
         // P09: manifest raw_entries; the wrappers above are pub(crate)
         // P10: "c" emits the "crate" module, then the pruv_c adapter (before the G6 shim)
+        for (f, host) in prog.functions.iter().zip(&hosts) {
+            if *host && f.foreign.is_none() && crate::llvmgen::float_signature(f, &tt) {
+                let ps = f.params.iter().map(|p| format!("{}: {}", p.name, crate::llvmgen::float_param_type(p))).collect::<Vec<_>>().join(", ");
+                let ret = if f.ret == "unit" { String::new() } else { format!(" -> {}", crate::llvmgen::float_return_type(f)) };
+                raw_items.push((f.name.clone(), ps, ret, f.params.iter().map(|p| p.name.clone()).collect()));
+            }
+        }
         let is_c = mode == "c";
         o.push(crate::codegen::raw_module(if is_c { "crate" } else { mode }, &raw_items));
         if is_c {

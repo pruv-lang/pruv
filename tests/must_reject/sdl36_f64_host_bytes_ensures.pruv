@@ -1,0 +1,3 @@
+pub fn pick(x: f64, bytes: [u8]) -> f64
+  ensures result == x
+{ return x; }

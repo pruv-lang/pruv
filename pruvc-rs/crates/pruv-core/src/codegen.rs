@@ -7328,15 +7328,15 @@ pub fn shim_helpers(
     verified: bool,
     budget: u64,
     foreign_checks: &str,
-    observers: &[(String, Vec<GType>)],
+    observers: &[(String, Vec<GType>, Vec<GType>)],
 ) -> R<Vec<(String, String)>> {
     let mut g = Gen::new(prog, verified, true, budget, foreign_checks);
     for f in &prog.functions {
         g.func(f)?;
     }
     if let Some(fg) = g.fg.as_mut() {
-        for (op, low) in observers {
-            fg.catalog_helper(op, low, low, false, false)?;
+        for (op, low, src) in observers {
+            fg.catalog_helper(op, low, src, false, false)?;
         }
     }
     match g.fg.as_ref() {

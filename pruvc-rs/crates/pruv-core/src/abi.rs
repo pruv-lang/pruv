@@ -118,7 +118,7 @@ impl<'a> Words<'a> {
             let slot = self.gep(ptr, off);
             return Ok(self.op(format!("load {}, ptr {slot}", lty(ty))));
         }
-        if crate::intwidth::is_narrow(ty) || (in_tuple && ty == "bool") {
+        if ty == "f64" || crate::intwidth::is_narrow(ty) || (in_tuple && ty == "bool") {
             return self.de_new(ty, ptr, off, act, in_tuple);
         }
         let tt = self.tt;
@@ -189,6 +189,10 @@ impl<'a> Words<'a> {
     /// nonzero-to-true, and the ordinal of every active nominal enum must be < the variant count (recorded in
     /// `checks`; the wrapper rejects before requires/body).
     pub fn de_new(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>, in_tuple: bool) -> R<String> {
+        if ty == "f64" {
+            let bits = self.de_new("i64", ptr, off, act, in_tuple)?;
+            return Ok(self.op(format!("bitcast i64 {bits} to double")));
+        }
         if crate::intwidth::is_narrow(ty) {
             let word = self.de_new("i64", ptr, off, act, in_tuple)?;
             let t = lty(ty);
@@ -328,6 +332,10 @@ impl<'a> Words<'a> {
     /// value may carry dirty inactive storage), propagating the activity recursively: an Option payload is active when
     /// the tag is set, a Result error word when it is not, an enum payload when the tag selects its variant.
     pub fn ser_new(&mut self, ty: &str, x: &str, ptr: &str, off: usize, act: Option<&str>) -> R<()> {
+        if ty == "f64" {
+            let bits = self.op(format!("bitcast double {x} to i64"));
+            return self.ser_new("i64", &bits, ptr, off, act);
+        }
         if crate::intwidth::is_narrow(ty) {
             let width = crate::intwidth::of(ty).unwrap();
             let word = if width.bits == 64 { x.to_string() } else {
@@ -449,7 +457,7 @@ impl<'a> Words<'a> {
             self.lines.push(format!("store {} {x}, ptr {slot}", lty(ty)));
             return Ok(());
         }
-        if crate::intwidth::is_narrow(ty) {
+        if ty == "f64" || crate::intwidth::is_narrow(ty) {
             return self.ser_new(ty, x, ptr, off, act);
         }
         let tt = self.tt;

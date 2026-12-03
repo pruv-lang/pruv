@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_contains": "raw bits ok", "manifest": "tests/runtime/sdl36_rt_f64_raw.manifest"}
