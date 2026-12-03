@@ -24,6 +24,7 @@ MUTANTS=[
  ('leaf-parent','chain.pruv','let active: bool = at >= 0;','if at >= 0 && index.slots[at + 2] >= 0 && index.slots[at + 3] >= 0 && index.slots[at + 3] <= len(index.arena) - index.slots[at + 2] { let w: i64 = newest(index.arena, index.slots[at + 2], index.slots[at + 3], index.heads, index.slots); if w >= 0 { at = w; } } let active: bool = at >= 0;'),
  ('last-title','import.pruv','best = move text; has_title = true;','if !has_title { best = move text; } has_title = true;'),
  ('turn-cap','pkgs/turns/turns.pruv','if avail > 200 { avail = 200; }','if avail > 199 { avail = 199; }'),
+ ('one-line-sep','pkgs/text/text.pruv','if is_es_ws(c) { pending = true; continue; }','if is_es_ws(c) { pending = false; continue; }'),
 ]
 
 def main():
@@ -39,12 +40,9 @@ def main():
   for dep in mutated.get('dependencies',{}).values():dep['path']=os.path.relpath((t.HERE/dep['path']).resolve(),w.resolve())
   (w/'q_root.pruv.json').write_text(json.dumps(mutated)+'\n')
   if file.startswith('pkgs/'):
-   # package mutant: copy that package next to the root and point the root manifest at the copy
-   pk=file.split('/')[1];src=t.HERE.parent/'pkgs'/pk;dst=w/'pkgs'/pk;shutil.copytree(src,dst)
-   pm=json.loads((dst/'pruv.json').read_text())
-   for dep in pm.get('dependencies',{}).values():dep['path']=os.path.relpath((src/dep['path']).resolve(),dst.resolve())
-   (dst/'pruv.json').write_text(json.dumps(pm)+'\n')
-   mutated['dependencies'][pk]['path']=os.path.relpath(dst.resolve(),w.resolve())
+   # package mutant: copy every package next to the root (packages that depend on the mutated one load the same copy)
+   shutil.copytree(t.HERE.parent/'pkgs',w/'pkgs',ignore=shutil.ignore_patterns('work'))
+   for pk in mutated['dependencies']:mutated['dependencies'][pk]['path']='pkgs/'+pk
    (w/'q_root.pruv.json').write_text(json.dumps(mutated)+'\n')
   p=w/file;s=p.read_text();assert s.count(old)==1,(name,s.count(old));p.write_text(s.replace(old,new))
   c=g.compile_pruv('rs',str(w/'q_root.pruv'),str(w),'rust',flags+['--manifest',str(w/'q_root.pruv.json')])
