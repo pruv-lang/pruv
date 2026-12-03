@@ -1,0 +1,9 @@
+// SD-LANG-33 R-6e-31f-1: a Vec<String> element is only a direct borrowed text argument of a user function;
+// passing it to a builtin that takes an owned String position is rejected.
+fn f() -> i64 ! alloc {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("ab"));
+  let s: String = string_push_str(string_new(), vec_get::<String>(v, 0));
+  return len(s);
+}
+pub fn main() -> () { return; }

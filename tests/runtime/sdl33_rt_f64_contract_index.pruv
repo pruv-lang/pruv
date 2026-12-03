@@ -1,0 +1,9 @@
+// SD-LANG-33 (R-6e-31f, P18a-2): a runtime requires that indexes a Vec<f64> payload. The first call passes the check,
+// the second fails the comparison, so the program stops with a requires violation on both back ends.
+fn f(o: Option<Vec<f64>>) -> i64 requires is_some(o) && len(some_val(o)) > 0 && some_val(o)[0] > 1.0 { return 1; }
+
+pub fn run(x: f64) -> i64 ! alloc {
+  let mut v: Vec<f64> = vec_new::<f64>();
+  v = vec_push::<f64>(move v, x);
+  return f(Some(v));
+}

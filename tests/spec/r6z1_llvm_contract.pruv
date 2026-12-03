@@ -1,5 +1,4 @@
-// spec: R-6z1-5 reject
-// P18a: an f64 only in a contract is still rejected by the LLVM back end
+// spec: R-6z1-5 accept
 fn f(x: i64) -> i64
   requires f64(x) < 10.0
 {

@@ -1,0 +1,45 @@
+// SD-LANG-33 (RUST_PARITY 19.65 row 2): one Vec<String> holds owned Strings while str views of its elements are read
+// before and after a clone, a clear and a drain; an owned copy made from a view is pushed into the same vector, and the
+// clone stays independent (every element String freed once: alloc balance on both backends)
+
+struct Bag { names: Vec<String> }
+
+fn dup(b: Bag) -> Bag ! alloc ensures len(result.names) == len(b.names) { return b; }
+
+fn same(a: str, b: str) -> bool {
+  if len(a) != len(b) { return false; }
+  return eq_range(a, 0, b, 0, len(a));
+}
+
+fn copy_of(s: str) -> String ! alloc { return string_push_str(string_new(), s); }
+
+fn first_byte(s: str) -> i64 {
+  if len(s) == 0 { return -1; }
+  return s[0];
+}
+
+pub fn probe() -> i64 ! alloc {
+  let mut w: Vec<String> = vec_new::<String>();
+  w = vec_push::<String>(move w, string_from("alpha"));
+  let own: String = copy_of(vec_get::<String>(w, 0));
+  w = vec_push::<String>(move w, move own);
+  w = vec_push::<String>(move w, string_from("zed"));
+  if !same(vec_get::<String>(w, 0), vec_get::<String>(w, 1)) { return -1; }
+  let mut a: Bag = Bag { names: move w };
+  let c: Bag = dup(a);
+  vec_clear::<String>(inout a.names);
+  if len(a.names) != 0 || len(c.names) != 3 { return -2; }
+  if first_byte(vec_get::<String>(c.names, 2)) != 122 { return -3; }
+  let back: String = copy_of(vec_get::<String>(c.names, 2));
+  a.names = vec_push::<String>(move a.names, move back);
+  a.names = vec_push::<String>(move a.names, string_from("omega"));
+  let mut d: Bag = dup(c);
+  vec_drain::<String>(inout d.names, 0, 2);
+  if len(d.names) != 1 || len(c.names) != 3 { return -4; }
+  if !same(vec_get::<String>(d.names, 0), vec_get::<String>(a.names, 0)) { return -5; }
+  if len(vec_get::<String>(c.names, 1)) != 5 || len(vec_get::<String>(a.names, 1)) != 5 { return -6; }
+  vec_drain::<String>(inout d.names, 0, 1);
+  return len(d.names) + len(a.names) * 10 + len(c.names) * 100;
+}
+
+pub fn main() -> () { return; }

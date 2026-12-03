@@ -1,5 +1,4 @@
-// spec: R-6z1-8 reject
-// P18a-2: f64 text is Rust-only (P18a-1)
+// spec: R-6z1-8 accept
 fn f() -> i64 {
   let o: Option<f64> = str_parse_f64("2");
   match o { Some(x) => { return 1; } None => { return 0; } }

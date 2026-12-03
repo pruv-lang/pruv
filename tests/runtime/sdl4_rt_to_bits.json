@@ -1,1 +1,1 @@
-{"backends": ["rust"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["true 0", "true 4602678819172646912", "true 4615063718147915776", "true 4632233691727265792"], "gen_contains": [".to_bits()"]}
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["true 0", "true 4602678819172646912", "true 4615063718147915776", "true 4632233691727265792"], "gen_contains": [".to_bits()"]}

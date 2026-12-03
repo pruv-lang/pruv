@@ -1,0 +1,9 @@
+// SD-LANG-33 R-6e-31f-1: moving a Vec<String> field out of a record must be followed by its reassignment.
+struct Bag { names: Vec<String> }
+fn f() -> i64 ! alloc {
+  let v0: Vec<String> = vec_new::<String>();
+  let b: Bag = Bag { names: move v0 };
+  let w: Vec<String> = move b.names;
+  return len(w);
+}
+pub fn main() -> () { return; }
