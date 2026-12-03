@@ -25,7 +25,7 @@ fn array_at(doc: crate::json::JsonDocument, id: i64, index: i64) -> i64
   let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1; let mut n: i64 = 0;
   while j < stop
-    invariant 0 <= id && id < j && j <= stop && stop == doc.tape[6 * id + 3] && id < len(doc.tape) / 6 && len(doc.tape) <= 6291456
+    invariant 0 <= id && id < j && j <= stop && stop == doc.tape[6 * id + 3] && id < len(doc.tape) / 6 && len(doc.tape) <= 100663296
     invariant 0 <= n && n <= j
     decreases stop - j
   {
@@ -49,7 +49,7 @@ fn skip_of(doc: crate::json::JsonDocument, v: i64) -> i64
 // Member lookup. Proved from flat tape facts: object/value skip bounds (next > v, next <= stop), the key span
 // bounds, the kind range. Kept: "member j is a single-record key, its parent is id" and "a non-key value with parent id
 // follows inside the object" — key/value alternation and parent identity need the nested subtree and count facts (gaps G2, G3).
-fn find(doc: crate::json::JsonDocument, id: i64, key: [u16], klen: i64) -> i64
+fn find(doc: crate::json::JsonDocument, id: i64, key: [i64], klen: i64) -> i64
   requires 0 <= klen && klen <= len(key)
   requires crate::json::doc_shape(doc)
   requires crate::json::doc_kinds(doc)
@@ -63,7 +63,7 @@ fn find(doc: crate::json::JsonDocument, id: i64, key: [u16], klen: i64) -> i64
   let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1; let mut found: i64 = -1;
   while j < stop
-    invariant 0 <= id && id < j && j <= stop && stop == doc.tape[6 * id + 3] && id < len(doc.tape) / 6 && len(doc.tape) <= 6291456
+    invariant 0 <= id && id < j && j <= stop && stop == doc.tape[6 * id + 3] && id < len(doc.tape) / 6 && len(doc.tape) <= 100663296
     invariant found == -1 || (0 <= found && found < len(doc.tape) / 6 && doc.tape[6 * found + 4] == id)
     decreases stop - j
   {
@@ -75,64 +75,6 @@ fn find(doc: crate::json::JsonDocument, id: i64, key: [u16], klen: i64) -> i64
   }
   return found;
 }
-struct TextUnits { bytes: ref [u8], pos: i64, low: Option<u16> }
-
-fn next_text_unit(inout cur: TextUnits) -> Option<u16>
-  requires 0 <= cur.pos && cur.pos <= len(cur.bytes) && len(cur.bytes) <= 16777216
-  ensures 0 <= cur.pos && cur.pos <= len(cur.bytes) && len(cur.bytes) <= 16777216
-{
-  match cur.low {
-    Some(unit) => { cur.low = None::<u16>; return Some::<u16>(unit); }
-    None => {}
-  }
-  if cur.pos == len(cur.bytes) { return None::<u16>; }
-  // A backslash in the search text is a literal, never a JSON escape.
-  if cur.bytes[cur.pos] == 92 { cur.pos = cur.pos + 1; return Some::<u16>(92); }
-  let s: crate::jstr::Step = crate::jstr::step(cur.bytes, cur.pos, len(cur.bytes));
-  cur.pos = s.next;
-  if s.value <= 65535 { return Some::<u16>(u16(s.value)); }
-  let v: i64 = s.value - 65536;
-  cur.low = Some::<u16>(u16(56320 + v % 1024));
-  return Some::<u16>(u16(55296 + v / 1024));
-}
-
-fn unit_matches(inout cur: TextUnits, want: i64) -> bool
-  requires 0 <= cur.pos && cur.pos <= len(cur.bytes) && len(cur.bytes) <= 16777216
-  ensures 0 <= cur.pos && cur.pos <= len(cur.bytes) && len(cur.bytes) <= 16777216
-{
-  match next_text_unit(inout cur) {
-    Some(unit) => { return i64(unit) == want; }
-    None => { return false; }
-  }
-}
-
-fn text_equal(raw: [u8], text: str) -> bool
-  requires len(raw) <= 16777216 && len(text) <= 16777216
-{
-  let mut cur: TextUnits = TextUnits { bytes: str_bytes(text), pos: 0, low: None::<u16> };
-  let mut p: i64 = 1;
-  let stop: i64 = len(raw) - 1;
-  while p < stop
-    invariant 1 <= p && p <= len(raw) + 1
-    invariant 0 <= cur.pos && cur.pos <= len(cur.bytes) && len(cur.bytes) <= 16777216
-    decreases stop - p
-  {
-    let s: crate::jstr::Step = crate::jstr::step(raw, p, stop);
-    let v: i64 = s.value;
-    if v <= 65535 {
-      if !unit_matches(inout cur, v) { return false; }
-    } else {
-      if !unit_matches(inout cur, 55296 + (v - 65536) / 1024) { return false; }
-      if !unit_matches(inout cur, 56320 + (v - 65536) % 1024) { return false; }
-    }
-    p = s.next;
-  }
-  match next_text_unit(inout cur) {
-    Some(unit) => { return false; }
-    None => { return true; }
-  }
-}
-
 fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
   requires crate::json::doc_shape(doc)
   requires crate::json::doc_kinds(doc)
@@ -147,7 +89,7 @@ fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
   let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1; let mut found: i64 = -1;
   while j < stop
-    invariant 0 <= id && id < j && j <= stop && stop == doc.tape[6 * id + 3] && id < len(doc.tape) / 6 && len(doc.tape) <= 6291456
+    invariant 0 <= id && id < j && j <= stop && stop == doc.tape[6 * id + 3] && id < len(doc.tape) / 6 && len(doc.tape) <= 100663296
     invariant found == -1 || (0 <= found && found < len(doc.tape) / 6 && doc.tape[6 * found + 4] == id)
     decreases stop - j
   {
@@ -157,7 +99,7 @@ fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
     let s: i64 = doc.tape[6 * j + 1]; let e: i64 = doc.tape[6 * j + 2];
     if is_ascii(key) {
       if crate::jstr::ascii_equal(doc.source, s, e, key) { found = v; }
-    } else if text_equal(subview(doc.source, s, e), key) { found = v; }
+    } else if crate::jstr::text_equal(doc.source, s, e, key) { found = v; }
     j = next;
   }
   return found;
@@ -171,7 +113,7 @@ fn is_ascii(key: str) -> bool
   { if key[i] >= 128 { return false; } i = i + 1; }
   return true;
 }
-fn field_units(doc: crate::json::JsonDocument, id: i64, key: [u16]) -> i64
+fn field_units(doc: crate::json::JsonDocument, id: i64, key: [i64]) -> i64
   requires crate::json::doc_shape(doc)
   requires crate::json::doc_kinds(doc)
   requires crate::json::doc_spans(doc)
@@ -227,21 +169,9 @@ pub fn query(input: [u8], ops: [i64], key: [i64], text: str, mode: i64) -> [i64]
         match op {
           0 => { id = arg; continue; }
           1 => { id = array_at(d, id, arg); }
-          2 => {
-            let mut units: [u16] = alloc(len(key), 0);
-            let mut valid_key: bool = true;
-            for i in 0..len(key)
-              invariant len(units) == len(key)
-            {
-              if key[i] < 0 || key[i] > 65535 { valid_key = false; break; }
-              units[i] = key[i];
-            }
-            if valid_key { id = field_units(d, id, units); }
-            else {
-              let kind: i64 = crate::access::kind(d, id);
-              if kind < 0 { id = kind; } else if kind != 6 { id = -2; } else { id = -1; }
-            }
-          }
+          // SD29-Q4 as access::field_units: the key words are compared as i64 (hand
+          // `units(raw).map(i64::from).eq(key)`); a word outside 0..65535 equals no unit.
+          2 => { id = field_units(d, id, key); }
           3 => { id = field(d, id, text); }
           _ => {}
         }

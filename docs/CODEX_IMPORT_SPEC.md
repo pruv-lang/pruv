@@ -158,6 +158,9 @@ The host renders list results as the TS item array, read results as the TS Exter
   closed stdin fails read-failed as TS's `write` does, replies to server requests ignore it). Write latency: the loop has no clock, so each write gets the whole budget; the first write that hits it half-closes stdin and later writes are skipped, but a child that reads slowly can delay timer observation by up to one budget per write. A fired timer is still seen by the next poll, so only latency differs, not the result (a new request after a deadline half-close first takes the expired overall timer and ends in timeout). G follow-up G10-TIMER-LEFT (remaining time of a timer slot) would bound writes by the remaining overall time. Remaining
   limit: close can wait on a descendant that inherited the pipes.
 - P8 plan text: the 200-unit slice drops a trailing high surrogate split by the cut, as one_line does.
+- P9 nesting depth: a JSONL line nested deeper than 127 containers is skipped as invalid JSON, as serde_json's
+  depth limit (`remaining_depth = 128`, decremented before the check) does in the hand; a line with 127 nested containers
+  is accepted. TS `JSON.parse` has no limit and answers such a line. Other pieces that parse JSON keep 128.
 - P3 and P4 consequences: a genuine U+FFFD left at the end of a byte clip is kept (TS strips it). Rule 6 takes
   `completedAt ?? createdAt` after isoOf, so when P4 drops the plan turn's `completedAt` (for example a fractional
   number) the plan's `at` is that turn's `createdAt`, or absent.
@@ -191,7 +194,7 @@ packet shape and reference ranges. TS equivalence is tested, not proved.
 - `q_server.py`: fake `codex` executable driven by a scenario file (path in an argument). It checks every request
   (method, params, id sequence, initialized order) and records them; a mismatch is reported in the transcript.
 - `q.py`: 2000 seeded scenarios (seed 20261116) plus fixed probes, run on the pinned TS under Node and on all four
-  pairs; results and request transcripts must match, except classified P1–P4/P6/P8 cases. The fake's `await`
+  pairs; results and request transcripts must match, except classified P1–P4/P6/P8/P9 cases. The fake's `await`
   action field reads that many client lines after `pre` before it answers, so replies to server requests are
   logged before the client closes the child.
 - `q_mutants.py`: wrong id accepted, initialized omitted, -32601 mapping lost, a not-found alternative dropped,
