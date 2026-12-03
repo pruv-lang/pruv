@@ -171,3 +171,25 @@ Known differences (not fixed):
   `parse/small_int_unsupported` "[: non-i64 integer and [u16] type arguments require P11" (probe
   `let m: HashMap<[u16], i64> = map_new();`, rs compiler of 2026-11-30). `[u16]` parameters and borrowed `[u16]` views
   compile (gap U is gone), so M12-11 closes together with M12-07 once map type arguments accept `[u16]`.
+
+## BUDGET-1 (2026-12-04)
+
+Every M12 row was rechecked with small probes against the main compiler
+(`pruvc-rs/target/release/pruvc`, built 2026-12-04 01:14, after the SD-LANG-37 merge) with the probe header of §2.
+No row is closed for the hand shape, so no function was ported and §1 and §3 are unchanged (S 0 / D 17 / G 40).
+Nothing was measured.
+
+| Row | Before | Now | Current error text (probe) | Would close it |
+|---|---|---|---|---|
+| M12-01 | open | open | `HashMap<String, Value>`: `type/foreign_owned_type` "String-keyed maps require i64, bool or owned aggregate values"; `HashMap<i64, Value>` / `HashMap<i64, Doc>`: `foreign_owned_type` "crate::Value cannot be a Vec or HashMap element: it is recursive or holds an array/str" | P11 (recursive HashMap, gap V; SPEC R-6e-20 calls HashMap payload recursion later work) |
+| M12-02 | open | open | `-> Option<Value>`: `type/type_argument` "Value cannot be a type argument or an Option/Result payload"; `vec_get::<Field>(fs, i).value`: `foreign_owned_type` "vec_get cannot copy crate::Value" | P11 (`Option<owned>`) plus a borrowed child return (no row yet) |
+| M12-03 | open | open | `fn f(inout v: Value)`: `type/inout_type` "inout parameter v cannot have the type Value" | P11 / gap V (`inout` of a recursive enum; no row yet) |
+| M12-04 | open | open | `match d.root { Value::Object(fs) => { fs = .. } }` on `inout d: Doc`: `type/immutable` "fs is not mutable"; `vec_at_mut(inout fs, i)` there: `type/inout_argument` "fs is not mutable: it cannot be passed inout". New: `vec_at_mut::<Field>(inout fs, i)` on an `inout fs: Vec<Field>` parameter compiles and `e.value = v` assigns a stored Value, but the hand reaches `fs` through `&mut Value`, so the row stays | P11 / gap V (mutable payload binders; no row yet) |
+| M12-05 | open | open | `take v: Value`: `type/foreign_move` "take is only for array, collection or aggregate parameters" | P10 (owned moves; `take` of a recursive value is not listed yet) |
+| M12-06 | open | open | `vec_remove::<i64>(xs, 0)`: `type/unknown_fn` "unknown function vec_remove"; `vec_retain`: same | a `Vec::remove` / `retain` builtin (no RUST_PARITY row yet; listed for main in work/budget1/NOTES.md) |
+| M12-07 | open | partly closed | `HashMap<[u16], i64>` and `HashMap<[u16], bool>` locals compile (R-6e-5a, SD-LANG-31/32). Still rejected: `HashMap<[u16], C>` for a struct `C` and `HashMap<[u16], Value>`: `type/small_int_unsupported` "non-i64 integer and [u16] type arguments require P11"; a struct field `m: HashMap<[u16], i64>`: `type/foreign_owned_type` "field m cannot have the collection type HashMap<[u16], i64>"; `HashMap<Vec<i64>, Vec<i64>>`: `foreign_owned_type` "Vec<i64> cannot be a HashMap key". The hand keeps both Text maps as struct fields with aggregate values, so no hand function becomes expressible | P11 (`[u16]` keys with aggregate values, as struct fields) |
+| M12-08 | open | open | `HashMap<String, Clock { owner: String, runs: Vec<Run> }>`: `foreign_owned_type` "String-keyed maps require i64, bool or owned aggregate values" (a local `Vec<Run { key: [u16], waiting: bool }>` compiles, as before) | P11 / R-6e-3 for aggregates holding `[u16]` |
+| M12-09 | open | open | `Float(bits: u64)`: `type/small_int_unsupported` "non-i64 integer enum payloads require P11". New: `Float(f: f64)` compiles (P18a); the hand stores the bits as `u64`, so the row stays (a hand change to `f64` would be a separate decision) | P11 (`u64` payloads) |
+| M12-10 | open | open for budget | `f: FnOnce(inout Vec<i64>)` with a closure literal compiles in a single file (P13, R-6y-1), but the budget lane is multi-module: `type/closure_position` "closures in module mode are P13-2". `FnOnce(inout Value)` / `FnOnce(inout Vec<Field>)`: `type/small_int_unsupported` "a trusted rust fn takes [u16] only as a direct `[u16]` parameter" | P13-2 (closures in module mode), then gap V for the `edit_object` form |
+| M12-11 | open (blocked by M12-07) | open (blocked by M12-07) | `pub fn reference(sid: [u16], ..)` compiles (P12a). The lane-wide `[u16]` key form needs `[u16]`-keyed maps as `St` fields, still rejected (M12-07) | P11 |
+| SD3-7 | open | open, error changed | the stated error ("[u16] type arguments require P11" for `HashMap<[u16], i64>`) no longer reproduces for a local; the blocker is now the struct-field rejection above | P11 |
