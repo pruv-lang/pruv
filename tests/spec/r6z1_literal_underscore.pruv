@@ -1,0 +1,10 @@
+// spec: R-6z1-1 accept
+// HW2-4: `_` separators in the integer and fraction digits of an f64 literal (repeats allowed, as R-1-2)
+fn f() -> bool
+  ensures result
+{
+  let a: f64 = 1_000.2__5;
+  let b: f64 = 2_5.0e1;
+  assert a == 1000.25 && b == 250.0;
+  return true;
+}

@@ -49,21 +49,19 @@ import compiler_driver as CD  # noqa: E402
 
 SPEC = os.path.join(ROOT, "SPEC.md")
 SPEC_DIR = os.path.join(HERE, "spec")
-RULE = r"R-[0-9]+(?:[a-z][0-9]*)?-[0-9]+[a-z]?"
+RULE = r"R-[0-9]+(?:[a-z][0-9]*)?-[0-9]+[a-z]?(?:-[0-9]+)?"  # R-6e-31f-1: a sub-row number after the letter
 RULE_ID = re.compile(r"\b" + RULE + r"\b")
 HEADER = re.compile(r"^//\s*spec:\s*((?:" + RULE + r"\s+)+)(accept|reject)\s*$")
 TABLE_ROW = re.compile(r"^\|\s*`([a-z_]+)/([a-z0-9_]+)`\s*\|\s*([a-z_]+)\s*\|")
 # SPEC.md sections without any rule ID at a206043a (HC-9). Give a new section rule IDs instead of adding it here;
 # drop a name once its section names an ID.
-EXEMPT_SECTIONS = (
+EXEMPT_SECTIONS = (  # refreshed SD-LANG-39F (HW2-4): 6c and 6n now name IDs
     "2. Types",
     "3. Functions",
-    "6c. Generics (G3)",
     "6h. Files (G10)",
     "6i. Parallel calls: par (G7)",
     "6j. Cost bounds: cost and spent (Stage 5)",
     "6k. The standard module: std (G8)",
-    "6n. Readiness loops: async (G10)",
     "7a. Refinement types (STAGE 1, bundle A)",
     "9. Example",
 )
