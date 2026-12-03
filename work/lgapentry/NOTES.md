@@ -26,7 +26,18 @@ Proposed rule (Rust backend only in this bundle; LLVM / Rust bindings / raw C st
    argument buffer; bindings must tie the lifetime to the argument), the node bridge (would copy into a JS string).
 8. Ports: guards `extension_of` (kept internal today), inputs `clip` (driven by `clip_len_test`).
 
-Debate: (pending)
+Debate (Codex gpt-6.2-astra high, 2026-12-04): SOUND WITH CHANGES. The shared `'a` lifetime holds (host cannot free or
+mutate the source while the view lives; literal results are `'static`). Changes the final rule needs:
+- Drop item 5's runtime `ensures` promise: ensures are proved in verified builds; add no check after the body (a failing
+  post-check after a state write could reuse a store whose poison flag `raw_unwind_free` removed).
+- Item 6: `ref str` cut from `str` needs char boundaries; cut from `[u8]` needs UTF-8 validity of the chosen range
+  (verified path uses `from_utf8_unchecked`); `--no-verify` keeps the existing pre-return checks.
+- `from` must be non-empty, distinct, direct read `str`/`[u8]` params (no field paths, no `from(host)`), even when only
+  a literal is returned; open the borrowed.rs:290/311 host ban for the result position only.
+- `raw_entries = "unsafe"` forwarders (codegen.rs raw_forward) and `--proven-entries` (`ProvenEntry::new` looks for a
+  `&str`/`&[` prefix, misses `&'a str`) must declare `<'a>` and keep the same lifetimes.
+- Node bridge does not expose the borrowed result (`clip_bytes` returns an owned String).
+Not implemented: time cap (needs borrowed.rs, codegen raw/proven forwarders, SPEC 6g3 change, tests). Next bundle.
 
 ## Rows
 
@@ -68,5 +79,14 @@ LLVM / bindings halves for lane L (bundle 4), all `codegen/*` rejects today:
 - `--list-rows` diff: only the 10 new rows; tests/run_all_rows.txt updated.
 - bridge regen: not needed (no existing program's generated code changed: examples/runtime/g4/edge/l3/g9/bench
   diff_rust groups match the old golden).
+
+## Audit (Codex gpt-6.2-astra xhigh)
+- MUST-FIX (fixed): a read `Option<[u16]>` entry param had no 2^40 `Some` length check (owned_len_guards returned early);
+  codegen.rs now treats it as an owned boundary. Pinned by gen_contains in r6f_11_u16_option_param.json.
+- SHOULD (fixed): SPEC R-6f-8 now lists `f64` and value tuples as plain errors (the checker admits them); R-6e-31a
+  links the R-6f-11 exception; r6f_9 runtime row now also checks the requires stop on 1000 words and pins both
+  length guards.
+- Checks after the fix: r6f_ runtime both 8/8, must_reject 1973/1973, g8_frontend 39/39, cargo test ok,
+  diff_rust 47950/47950, spec_trace 4284/4284, m3_all --quick rc 0. Confirm audit: see below.
 
 Scratch copies (deleted at the end): /tmp/lgap (probes, paths/textout/inputs copies, run logs).

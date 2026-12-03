@@ -1619,7 +1619,7 @@ fn tree_count(t: Tree) -> i64
   verifier leaves to the runtime) reads the payload through a shared borrow: the option mirrors to `Option<&[T]>`
   (`o.as_deref()`) for an array payload and `Option<&Vec<T>>` (`o.as_ref()`) for a `Vec` payload, and `some_val` of
   `None` stops with "some_val of None", so the contract never moves or copies the buffer. A root host entry cannot take
-  or return such an option as a parameter or result type (`type/entry_signature`, as `Option<Vec<i64>>` already was;
+  or return such an option as a parameter or result type (except a read `Option<[u16]>` parameter, R-6f-11) (`type/entry_signature`, as `Option<Vec<i64>>` already was;
   since SD-LANG-8 the walk descends into type arguments, tuple components and struct fields, so a parameter
   `(i64, Option<[i64]>)` or a struct holding an R-6e-29 / R-6e-31 option field is `type/entry_signature` too; an
   explicit first `inout` state struct is exempt as before). A constructor in a contract
@@ -2296,7 +2296,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `raw_entries` "c" and the LLVM backend reject it with `codegen/unsupported_type`.
 - R-6f-8 **Owned String option entry results (LGAP-ENTRY LG-11, 2026-12-04).** In explicit mode a Rust host entry
   may return `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>` (R-6e-29) where `E` is a plain
-  host value (an `i64`, `bool` or a plain enum or struct; a `String` error stays `type/entry_signature`). The Rust
+  host value (a scalar such as `i64`, `f64` or `bool`, a tuple of plain values, or a plain enum or struct; a `String`,
+  array or `Vec` error stays `type/entry_signature`). The Rust
   entry returns the value as is (`pub fn e(..) -> ::std::option::Option<::std::string::String>`), so the host owns
   the moved-out string without a copy; its length is trusted like an R-6p-8 `String` result. Parameters of these
   types stay `type/entry_signature`. LLVM and `--rust-bindings` reject the entry with `codegen/unsupported_type`
@@ -2311,7 +2312,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
-  (R-6e-31h). A `take` parameter and an `Option<[u16]>` result stay `type/entry_signature`; LLVM keeps
+  (R-6e-31h). Before the body the entry checks the `Some` array length against 2^40 (`pruv: invalid representation`,
+  as R-6p-8). This is the one exception to the R-6e-31a host option ban. A `take` parameter and an `Option<[u16]>` result stay `type/entry_signature`; LLVM keeps
   `codegen/small_int_unsupported` (R-6p-9). Tests: [runtime](tests/spec/r6f_11_u16_option_param.pruv),
   [take](tests/spec/r6f_11_take.pruv), [LLVM](tests/spec/r6f_11_llvm.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
