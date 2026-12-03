@@ -3980,7 +3980,8 @@ Wait scans round-robin, reports one event, and frees fired timers. End and error
   so check that a program drains after the end event. Without the switch the generated code holds no hook line (no
   cost in normal builds), and the hook is not a program function (`type/unknown_fn`). Both back ends (the LLVM host
   driver uses the same Rust host). Tests: [runtime](tests/runtime/g10a_sdl37_end_defer.pruv) (both back ends; its
-  generated Rust holds the hook line, `g10a_sdl34_end_order`'s does not),
+  generated Rust holds the hook line, `g10a_sdl34_end_order`'s does not), [runtime slots 0 and
+  32](tests/runtime/g10a_sdl37_end_defer_slots.pruv) (each slot index and stream defers once; `ev_proc_read_into`),
   [must_reject](tests/must_reject/sdl37_end_defer_not_program.pruv).
 
 Error codes: 1 internal (including invalid input), 2 setup (worker spawn, descriptor clone, timeout reset), 3 read, 4 write, 5 write timeout, 6 accept, 7 process I/O, 8 reap.

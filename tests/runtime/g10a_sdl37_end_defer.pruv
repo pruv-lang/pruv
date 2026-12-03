@@ -2,6 +2,26 @@
 // the end event (kind 3) does not publish its end; the next read does. A loop that stops reading at the end event and
 // waits again sees no event (end events are reported once) and no EOF; a loop that keeps draining reaches EOF.
 // The child writes 3 bytes to stderr and 4 to stdout; every check is counted in `bad` (asserts are erased at run time).
+// The checks after the loop are split over two functions so each one verifies on its own (one long chain of `if`s
+// after the loop went past the 300 s trace limit under --infer).
+fn second_reads(take l0: Loop, bad0: i64) -> i64 ! async, net, proc, alloc {
+ let mut l: Loop = move l0;
+ let mut bad: i64 = bad0;
+ l = ev_proc_read(move l, 0, 1, 65536);
+ if ev_size(l) != 0 { bad = bad + 1; }
+ if ev_eof(l, 0) { bad = bad + 1; }
+ l = ev_proc_read(move l, 0, 2, 65536);
+ if ev_size(l) != 0 { bad = bad + 1; }
+ if !ev_eof(l, 0) { bad = bad + 1; }
+ l = ev_wait(move l, 0);
+ if ev_event_kind(l) != 0 { bad = bad + 1; }
+ l = ev_proc_wait(move l, 0);
+ if ev_exit(l) != 0 { bad = bad + 1; }
+ let r: Result<i64> = ev_close(move l);
+ if bad > 0 { return -1000 - bad; }
+ match r { Ok(n) => { return n; } Err(e) => { return -e; } }
+}
+
 fn ends(program: str) -> i64 ! async, net, proc, alloc {
  let mut a: ProcessArgs = proc_args_new();
  a = proc_args_push(move a, "errout");
@@ -10,118 +30,36 @@ fn ends(program: str) -> i64 ! async, net, proc, alloc {
  let p: Process = proc_spawn(program, a, "");
  let mut l: Loop = ev_new(2);
  l = ev_add_process(move l, move p);
- let mut got: i64 = -1;
- let mut bad: i64 = 0;
- if ev_ok(l) {
-  l = ev_proc_close_stdin(move l, 0);
-  let mut out1: i64 = 0;
-  let mut out2: i64 = 0;
-  let mut done: bool = false;
-  let mut rounds: i64 = 10000;
-  while !done && rounds > 0 decreases rounds {
-   l = ev_wait(move l, 5000);
-   if ev_event_kind(l) == 1 {
-    l = ev_proc_read(move l, 0, 1, 65536);
-    out1 = out1 + ev_size(l);
-    l = ev_proc_read(move l, 0, 2, 65536);
-    out2 = out2 + ev_size(l);
-   } else { done = true; }
-   rounds = rounds - 1;
-  }
-  if ev_event_kind(l) != 3 { bad = bad + 1; }
-  if ev_event_slot(l) != 0 { bad = bad + 1; }
-  l = ev_proc_read(move l, 0, 1, 65536);
-  if ev_size(l) != 0 { bad = bad + 1; }
-  l = ev_proc_read(move l, 0, 2, 65536);
-  if ev_size(l) != 0 { bad = bad + 1; }
-  if ev_eof(l, 0) { bad = bad + 1; }
-  l = ev_wait(move l, 0);
-  if ev_event_kind(l) != 0 { bad = bad + 1; }
-  l = ev_proc_read(move l, 0, 1, 65536);
-  if ev_size(l) != 0 { bad = bad + 1; }
-  if ev_eof(l, 0) { bad = bad + 1; }
-  l = ev_proc_read(move l, 0, 2, 65536);
-  if ev_size(l) != 0 { bad = bad + 1; }
-  if !ev_eof(l, 0) { bad = bad + 1; }
-  l = ev_wait(move l, 0);
-  if ev_event_kind(l) != 0 { bad = bad + 1; }
-  l = ev_proc_wait(move l, 0);
-  if ev_exit(l) != 0 { bad = bad + 1; }
-  got = out1 * 10 + out2;
+ if !ev_ok(l) {
+  let r: Result<i64> = ev_close(move l);
+  match r { Ok(n) => { return -10 + n; } Err(e) => { return -e; } }
  }
- let r: Result<i64> = ev_close(move l);
- if bad > 0 { return -1000 - bad; }
- match r { Ok(n) => { return got * 10 + n; } Err(e) => { return -e; } }
-}
-
-// slot 0 and slot 32 each defer their own ends once per run: `ends` above already used slot 0's deferral, so slot 0
-// publishes at once here; timers fill slots 1..31, then slot 32 ends and is read with ev_proc_read_into; its first
-// empty reads must still defer (a bit shared by slots 0 and 32 would publish them at once)
-fn drain(take l0: Loop, slot: i64, into: bool) -> Loop ! async, net, proc, alloc {
- let mut l: Loop = move l0;
- let mut chunk: [u8] = alloc(65536, 0);
- let mut n: i64 = 0;
+ l = ev_proc_close_stdin(move l, 0);
+ let mut out1: i64 = 0;
+ let mut out2: i64 = 0;
  let mut done: bool = false;
  let mut rounds: i64 = 10000;
  while !done && rounds > 0 decreases rounds {
   l = ev_wait(move l, 5000);
-  if ev_event_kind(l) == 1 && ev_event_slot(l) == slot {
-   if into {
-    l = ev_proc_read_into(move l, slot, 1, inout chunk, inout n);
-    l = ev_proc_read_into(move l, slot, 2, inout chunk, inout n);
-   } else {
-    l = ev_proc_read(move l, slot, 1, 65536);
-    l = ev_proc_read(move l, slot, 2, 65536);
-   }
+  if ev_event_kind(l) == 1 {
+   l = ev_proc_read(move l, 0, 1, 65536);
+   out1 = out1 + ev_size(l);
+   l = ev_proc_read(move l, 0, 2, 65536);
+   out2 = out2 + ev_size(l);
   } else { done = true; }
   rounds = rounds - 1;
  }
- return move l;
-}
-
-fn spawn(program: str) -> Process ! proc, alloc {
- let mut a: ProcessArgs = proc_args_new();
- a = proc_args_push(move a, "errout");
- a = proc_args_push(move a, "3");
- a = proc_args_push(move a, "4");
- return proc_spawn(program, a, "");
-}
-
-fn ends32(program: str) -> i64 ! async, net, proc, alloc {
- let mut l: Loop = ev_new(40);
  let mut bad: i64 = 0;
- l = ev_add_process(move l, spawn(program));
- if !ev_ok(l) { bad = bad + 100; }
- l = ev_proc_close_stdin(move l, 0);
- l = drain(move l, 0, false);
- if ev_event_kind(l) != 3 || ev_event_slot(l) != 0 { bad = bad + 1; }
+ if ev_event_kind(l) != 3 { bad = bad + 1; }
+ if ev_event_slot(l) != 0 { bad = bad + 1; }
  l = ev_proc_read(move l, 0, 1, 65536);
+ if ev_size(l) != 0 { bad = bad + 1; }
  l = ev_proc_read(move l, 0, 2, 65536);
- l = ev_proc_read(move l, 0, 1, 65536);
- l = ev_proc_read(move l, 0, 2, 65536);
- if !ev_eof(l, 0) { bad = bad + 4; }
- let mut t: i64 = 1;
- while t < 32 decreases 32 - t {
-  l = ev_add_timer(move l, 86400000);
-  t = t + 1;
- }
- l = ev_add_process(move l, spawn(program));
- if ev_last(l) != 32 { bad = bad + 10; }
- l = ev_proc_close_stdin(move l, 32);
- l = drain(move l, 32, true);
- if ev_event_kind(l) != 3 || ev_event_slot(l) != 32 { bad = bad + 8; }
- let mut chunk: [u8] = alloc(16, 0);
- let mut n: i64 = 7;
- l = ev_proc_read_into(move l, 32, 1, inout chunk, inout n);
- if n != 0 { bad = bad + 16; }
- l = ev_proc_read_into(move l, 32, 2, inout chunk, inout n);
- if n != 0 { bad = bad + 32; }
- if ev_eof(l, 32) { bad = bad + 64; }
- l = ev_proc_read_into(move l, 32, 1, inout chunk, inout n);
- l = ev_proc_read_into(move l, 32, 2, inout chunk, inout n);
- if !ev_eof(l, 32) { bad = bad + 128; }
- l = ev_proc_wait(move l, 0);
- l = ev_proc_wait(move l, 32);
- let r: Result<i64> = ev_close(move l);
- match r { Ok(_) => { return bad; } Err(e) => { return 1000 + e; } }
+ if ev_size(l) != 0 { bad = bad + 1; }
+ if ev_eof(l, 0) { bad = bad + 1; }
+ l = ev_wait(move l, 0);
+ if ev_event_kind(l) != 0 { bad = bad + 1; }
+ let n: i64 = second_reads(move l, bad);
+ if n < 0 { return n; }
+ return (out1 * 10 + out2) * 10 + n;
 }

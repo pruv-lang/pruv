@@ -2155,7 +2155,9 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | Windows `g10a_sdl19_write_timeout_wait` | needs PC: grandchild inherits the child's stdout handle; test or runtime decision open |
 | windows recheck of the SD-LANG-36 audit fixes (R-6l-5g) | needs PC: rerun the windows lane |
 | windows `FILE_FLAG_OVERLAPPED` assumption, sdl23 write-only elapsed check | needs PC |
+| note on the three Windows rows above | the home PC came back near the SD-LANG-37 cap (winrun.sh / linuxrun.sh work again); not started for lack of time, first item of SD-LANG-38 |
 | `f64` text and the process locale; 19.67 optional end-audit rows | unchanged from 19.67 |
 | SD-LANG-34 / SD-LANG-36 end-audit optional rows | `trailing_zeros` over a `load_be` word; LLVM enum copy check after a str hop; `HashMap<bool, f64>` runtime; host `str` length stop at 2^40 next to `f64`; `tests/llvm_pending.txt` comment refresh; non-explicit `float_entry` with an `inout` record next to `Option<i64>`; runtime cases for a padded map record value, `HashMap<bool, Turn>`, a mixed `inout` record; stop-flush stream order check |
+| SD-LANG-37 end-audit optional rows | 16-deep accept / 17-deep reject cases for nested `f64` records as map values and host parameters (only two levels tested); `Vec` of an enum with a `String` payload truncate on LLVM (such enums are not `Vec` elements today: `type/foreign_owned_type`) |
 | bench reshape after R-6g4-2a | bench side (SHAPE-DIFF-41), unchanged |
 | codex read cells CPU (SHAPE-DIFF-34), grok gap 20 | unchanged, still open |

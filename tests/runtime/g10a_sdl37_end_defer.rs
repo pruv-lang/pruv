@@ -1,1 +1,1 @@
-fn main(){let child=std::env::var("PRUV_PROC_CHILD").unwrap();assert_eq!(sol::ends(&child),430);assert_eq!(sol::ends32(&child),0);assert_eq!(sol::PRUV_ASYNC_THREADS.load(std::sync::atomic::Ordering::SeqCst),0); println!("end defer ok");}
+fn main(){let child=std::env::var("PRUV_PROC_CHILD").unwrap();assert_eq!(sol::ends(&child),430);assert_eq!(sol::PRUV_ASYNC_THREADS.load(std::sync::atomic::Ordering::SeqCst),0); println!("end defer ok");}

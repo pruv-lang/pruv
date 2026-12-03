@@ -1,0 +1,9 @@
+{
+  "backends": ["rust", "llvm"],
+  "flags_matrix": [["--no-verify"]],
+  "async_hook": "end_defer",
+  "exit": 0,
+  "stdout_contains": "end defer slots ok",
+  "g6_drop_balance": true,
+  "gen_contains": ["].fetch_or(b"]
+}
