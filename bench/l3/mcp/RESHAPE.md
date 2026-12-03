@@ -42,7 +42,7 @@ the validation that hand skips (`valid`: kind range, parent, span). Removed by p
 | one copy of each trimmed line into the document | `JsonDocument` cannot borrow `line` on the LLVM backend; `ref` structs (R-6g-11) are Rust-backend only, and the MCP product path is built for both backends | gap B (language) |
 | the reserved tail of `p` is zero-filled by `resize` and then overwritten | `resize` must give a fully defined array; hand reserves capacity only | gap R (language) |
 | `lit` allocates for the one literal line | `send` takes `[u8]`; there is no borrowed `[u8]` view of a `str` literal | gap L (language) |
-| the error path `put_message` ends with `p = truncate(p, ..)` on its inout `p`, which copies the kept words | truncate-assign is in place only as `return truncate(local, m)` (gap T); the error path runs once per check, so it was left as is | gap T (lowering) |
+| CLOSED (SHAPE-DIFF-45): was "the error path `put_message` ends with `p = truncate(p, ..)` on its inout `p`, which copies the kept words" (gap T) | `put_message` now reserves and decodes straight into `p` with no truncate (packet.pruv:371-382); every remaining `x = truncate(x, m)` on an inout or local array lowers in place (generated root_gen.rs `out.truncate(m)`, e.g. packet.pruv:267/272/276/293, root.pruv:49/161), as hand `truncate` | none |
 | `put_name` decodes before it knows the name is usable, then leaves the units behind the cursor | same as hand (tentative decode, `truncate`); Pruv does not truncate because the cursor is the logical end | none |
 
 ### LB5b: line-by-line table against `perf/hand_packet.rs` (rule of 2026-11-24, RUST_SHAPE_RESET §7)
