@@ -9,7 +9,7 @@ enum Block { Piece(text: str), Ignore, Veto, Broken(kind: i64) }
 
 // The root has no parent. Descendants stay within their subtree and later subtrees start after its span.
 pub pred fn doc_tree(d: crate::json::JsonDocument) -> bool {
-  return d.tape[4] == -1 && crate::json::doc_ordered(d) &&
+  return len(d.tape) <= 6291456 && d.tape[4] == -1 && crate::json::doc_ordered(d) &&
     (forall t in 0..len(d.tape) / 6: (forall j in t + 1..d.tape[6 * t + 3]: (j < len(d.tape) / 6 && d.tape[6 * j + 3] <= d.tape[6 * t + 3] && d.tape[6 * j + 4] >= t)));
 }
 

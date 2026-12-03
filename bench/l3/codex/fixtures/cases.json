@@ -4879,6 +4879,19 @@
    "expected": {
     "error": "not-found"
    }
+  },
+  {
+   "name": "R27-4_list_record_cap_under_line_limit",
+   "mode": "list",
+   "list": {
+    "data": [],
+    "padding": {
+     "$list": 0,
+     "n": 1048568
+    }
+   },
+   "timeout": 4000,
+   "expected": []
   }
  ]
 }

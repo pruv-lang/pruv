@@ -33,7 +33,7 @@ pub fn span(doc: crate::json::JsonDocument, rec: [i64]) -> ref [u8] from(doc)
 { return subview(doc.source, rec[1], rec[2]); }
 
 fn valid(doc: crate::json::JsonDocument, id: i64) -> bool
-  ensures result ==> (0 <= id && id < len(doc.tape) / 6 && len(doc.tape) <= 6291456)
+  ensures result ==> (0 <= id && id < len(doc.tape) / 6 && len(doc.tape) <= 100663296)
   ensures result ==> (0 <= doc.tape[6 * id] && doc.tape[6 * id] <= 6)
 {
   // DB34: the JsonDocument invariant gives the tape bound and kinds 0..7; only the key kind 7 is not a value ID.
@@ -96,7 +96,7 @@ fn find(doc: crate::json::JsonDocument, id: i64, key: [i64], klen: i64) -> i64
   let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1; let mut found: i64 = -1;
   while j < stop
-    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= 6291456
+    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= 100663296
     invariant member_at(doc, id, j, stop)
     invariant found == -1 || (0 <= found && found < len(doc.tape) / 6 && doc.tape[6 * found + 4] == id)
     decreases stop - j
@@ -147,7 +147,7 @@ fn find_text(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
   let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1; let mut found: i64 = -1;
   while j < stop
-    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= 6291456
+    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= 100663296
     invariant member_at(doc, id, j, stop)
     invariant found == -1 || (0 <= found && found < len(doc.tape) / 6 && doc.tape[6 * found + 4] == id)
     decreases stop - j
@@ -166,7 +166,7 @@ fn find_text(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
 // The end of object `id`'s members (its skip link), or -3 for a bad id, -2 for another kind.
 pub fn members_end(doc: crate::json::JsonDocument, id: i64) -> i64
   requires crate::json::doc_members(doc)
-  ensures result >= 0 ==> (0 <= id && id < result && result <= len(doc.tape) / 6 && len(doc.tape) <= 6291456)
+  ensures result >= 0 ==> (0 <= id && id < result && result <= len(doc.tape) / 6 && len(doc.tape) <= 100663296)
   ensures result >= 0 ==> (result == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, id + 1, result))
 {
   reveal crate::json::doc_members;

@@ -489,7 +489,7 @@ kept out of cases.json in fixtures/pending_sd28.json), (c) chosen accident / spe
 | R27-3 | R27-3_list_overflow_member | row kept | row kept | row kept | a | hand `parse_line`/`repair_line` reads an overflowing number (`1e400`) as null like JSON.parse; it used to skip the whole reply (hand/codex.rs:281) |
 | R27-3 | R27-3_list_updated_{float_zero,exp_zero,float_negative_zero} | epoch | epoch | stamp omitted | c | existing cases renamed, P4-timestamp kept |
 | R27-4 | R27-4_{list,read}_folder_limit_before_missing_engine | engine-missing | engine-missing | input-too-large | c | P5-folder-limit (spec P5: bounded folder input checked before spawn), classify names it only for a folder over 1,000,000 bytes |
-| R27-4 | R27-4_list_record_cap_under_line_limit | `[]` | `[]` | timeout | **b** | Pruv drops a valid reply line under 8 MiB over the record cap; case in fixtures/pending_sd28.json, Pruv not changed |
+| R27-4 | R27-4_list_record_cap_under_line_limit | `[]` | `[]` | `[]` (SHAPE-DIFF-36) | b closed | record cap is a parse_range parameter; codex passes the line length (SHAPE-DIFF-36 entry); case in fixtures/cases.json |
 | R27-5 | R27-5_read_matching_nul_folder, R27-5_read_nul_vs_lone_surrogate | empty read / not-found | same | same | a | hand tells a real NUL from a lone surrogate (re-reads the line with another stand-in; hand/codex.rs:281, `same_folder` :532) |
 | R27-6 | R27-6_read_budget_separator_trim | 64 turns | 64 | 64 | a | the 2-byte reply separator decides the 2 MiB trim |
 | R27-6 | R27-6_read_budget_p3_fffd_trim | 65 turns | 64 | 64 | c | P3 extended: the oldest turn may be lost only when the kept U+FFFD bytes push the total over 2 MiB |
@@ -628,3 +628,15 @@ consumers' tests). `fixtures/pending_sd28.json` keeps the case.
 - R27-4 (b) tried (cap parameter in parse::scan / lines::parse_range, tape bound widened): failed on codex/item.pruv
   owned_text ensures and claude entry.pruv:245 / import.pruv:344 loop invariants that lean on `len(tape) <= 6291456`;
   all reverted. Carried to SHAPE-DIFF-36.
+
+## SHAPE-DIFF-36
+
+- R27-4 (b) closed: `parse::scan(input, max_records)` and `lines::parse_range(data, lo, hi, max_records)` take the record
+  cap as a parameter (the `id == 1048576` rejects in `record` / `open_container` compare against it; no other per-record
+  work). `rpc::parse_line` passes `t.hi - t.lo` (every record starts at a distinct byte, so the hand's uncapped
+  `serde_json::from_slice` is matched); json a5/q roots, mcp root/perf_root and qwen entry keep 1048576 (json keeps
+  error 2 at 1048577 records). `JsonDocument` tape bound widened to `len(tape) <= 100663296`; proofs restated (no
+  run-time change) in access, codex item, claude entry and opencode util::child_end / entry::count_tools.
+  Case `R27-4_list_record_cap_under_line_limit` moved from fixtures/pending_sd28.json to fixtures/cases.json.
+  No hand change.
+- parse::record word-at-a-time scan and codex perf not done (carried to SHAPE-DIFF-37; Mac load 24-55 during the bundle).
