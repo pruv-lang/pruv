@@ -165,7 +165,6 @@ pub fn rq_src_has_acct(i:i64)->bool{fact("src_has_acct",json!([i]),false).as_boo
 pub fn rq_src_acct(i:i64)->&'static str{view(fact("src_acct",json!([i]),false))}
 pub fn rq_folder()->&'static str{view(fact("folder",json!([]),false))}
 pub fn rq_item_thread(i:i64)->&'static str{view(fact("item_thread",json!([i]),false))}
-pub fn rq_item_title(i:i64)->&'static str{view(fact("item_title",json!([i]),false))}
 pub fn rq_grok_account(i:i64)->&'static str{view(fact("grok_account",json!([i]),false))}
 pub fn rq_s_id(i:i64)->&'static str{view(fact("s_id",json!([i]),false))}
 pub fn rq_s_title(i:i64)->&'static str{view(fact("s_title",json!([i]),false))}

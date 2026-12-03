@@ -454,6 +454,12 @@ Open rows (carried to SHAPE-DIFF-28; none was introduced by J/ABI except where n
   SHAPE-DIFF-44/45: `h.turns.truncate(kept); h.turns.reverse();` plus a forward loop verified once at Mac load ~8, but at
   load 18-26 (Mac, 383 s) and on a PC lane it gave verify_unknown (timeout) in the plan items loop of `finish`
   (read.pruv:169-175, also with the plan facts named in the invariant instead of `ok(h)`); reverted, still OPEN.
+  SHAPE-DIFF-46: the same change verified on a quiet PC lane (WSL load ~4-6; rs/rust and rs/llvm 165/165, 378 s), but
+  on the Mac at load 4.6-6.5 it gave verify_unknown again at read.pruv:174 (`start + len` overflow, `output::put` and
+  `output::literal` preconditions, plan loop invariant). Smaller proof tried: an `assert` of the item bounds before
+  `put` (with the named plan facts, then with `ok(h)`) leaves one verify_unknown, the assertion itself (Mac, 107-162 s).
+  Reverted again (machine-dependent proof); still OPEN. Next: a proof shape whose plan loop does not carry the
+  truncated/reversed `h` (language or verifier row, not a source workaround).
 - R27-3 numbers: a member holding `1e400` (or `updatedAt: 0.0` / `0e0` / `-0.0`) is read by the tape without a
   float conversion; the hand's serde_json skips the line (1e400) or prints the epoch (0.0). Pre-existing number policy.
 - R27-4 limits order: folder over 1,000,000 bytes gives `input-too-large` before `engine-missing` (hand: reverse);
