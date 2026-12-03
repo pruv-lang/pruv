@@ -1962,7 +1962,7 @@ fn tree_count(t: Tree) -> i64
   `variant_field(e, Num::Float, bits)` needs its variant guard (`verify/variant_domain`) as for an `i64` payload. The
   verifier models the payload as an unbounded integer with the range `0 ..= 2^64-1`, as for a `u64` struct field. Rust
   prints the tuple-variant field `u64`; LLVM keeps the 64 bits in the payload word and reads them as `u64` (unsigned
-  compare and print), so values above `i64::MAX` survive construction, `match`, `==` (R-6e-30) and a `Vec<Num>` element
+  compare and print), so values above `i64::MAX` survive construction, `match`, and `==` (R-6e-30)
   (both backends at runtime). A `pub enum` with a `u64` payload in a host entry signature works on Rust; on LLVM it is still
   `codegen/small_int_unsupported` (host narrow payloads, P11). Tests: [accept](tests/spec/r6e_33_u64_payload.pruv),
   [i64 value](tests/spec/r6e_33_u64_payload_i64.pruv), [runtime](tests/runtime/m12_09_u64_enum.pruv), rejected:
@@ -4319,7 +4319,7 @@ read by the checker, the verifier and both backends.
   `pruv: requires undefined: ...` (exit 101) instead of wrapping, and an element read checks its own index.
   With `--trust-callers` the contract checks may be dropped but the length representation check stays. A struct whose
   fields have such types crosses as the Rust struct with the same field types; a narrow enum payload keeps the P11
-  rule. A `take` or `inout` `[u16]`/`[u8]` parameter follows the `[i64]` rules (`Vec<T>`, `&mut [T]` for `T` = `u8` or `u16`). An owned `[u16]` result (a `take` parameter returned with `move`, or `copy()`) is `Vec<u16>`. A scalar
+  rule, except a `u64` payload on Rust (R-6e-33; LLVM still `codegen/small_int_unsupported`). A `take` or `inout` `[u16]`/`[u8]` parameter follows the `[i64]` rules (`Vec<T>`, `&mut [T]` for `T` = `u8` or `u16`). An owned `[u16]` result (a `take` parameter returned with `move`, or `copy()`) is `Vec<u16>`. A scalar
   `inout` of any integer width at a host entry stays `type/entry_signature` (R-6g-4). A fixed-length array `[T; N]` at
   a host entry stays `type/fixed_array_position`. Still rejected with
   `small_int_unsupported`: a narrow Option or Result payload in a trusted signature (P11) and, on the LLVM backend including its Rust bindings, the integer, `char` and `[u16]` positions R-6p-9

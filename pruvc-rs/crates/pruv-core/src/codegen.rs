@@ -9925,12 +9925,13 @@ fn pruv_proc_start(q: &mut PruvProcStream) -> bool {
     let Some(f) = q.pipe.take() else { return true };
     let tx=PruvEvTx {route:q.rx.route.clone(),discard:q.discard.clone()};
     // HW2-3: a pipe left non-blocking would make the blocking reader fail at random; a failed restore is the read
-    // error 7 (dropping the sender records it), not a silently non-blocking reader
+    // error 7 (dropping the sender records it), not a silently non-blocking reader. It returns true: false means a
+    // thread that could not start, which a loop slot reports as setup error 2 in place of the 7
     #[cfg(unix)]
     {
         if pruv_ev_sys::O_NONBLOCK != 0 && !pruv_ev_sys::set_nonblocking(::std::os::unix::io::AsRawFd::as_raw_fd(&f), false) {
             drop(tx);
-            return false;
+            return true;
         }
     }
     let stream=q.stream;
