@@ -1,0 +1,126 @@
+// LMAP-O: the flow-control helpers `capOf`, `owed`, `holds`, `behind` and the size-owner order `better` of
+// terminal/runtime.ts (Lair 657ef63e), ported from hand/viewer.rs with the same structure (README.md has the
+// structure table and the boundary decoding).
+
+pub const WINDOW_CAP: i64 = 1048576;
+pub const REMOTE_CAP: i64 = 262144;
+pub const WINDOW_HOLD_RESUME: i64 = 262144;
+// JS numbers above 2^53 are not exact; byte counts and Date.now() stay far below.
+pub const SAFE_LIMIT: i64 = 9007199254740992;
+
+pub enum Kind { Window, Desktop, Phone }
+
+// The scalar part of a TS `Viewer` that the helpers read; `conn.shown` is the `shown` field.
+pub struct Viewer { kind: Kind, visible: bool, shown: bool, syncing: bool, held_size: i64, unacked: i64, snapshot: i64, last_input: i64, attached_at: i64 }
+
+// `capOf`.
+pub fn cap_of(viewer: Viewer) -> i64
+  ensures (viewer.kind == Kind::Window) == (result == WINDOW_CAP)
+  ensures viewer.kind == Kind::Window || result == REMOTE_CAP
+{
+  if viewer.kind == Kind::Window { return WINDOW_CAP; } else { return REMOTE_CAP; }
+}
+
+// `owed`: sent but not acknowledged, without the snapshot part (ack keeps 0 <= snapshot <= unacked).
+pub fn owed(viewer: Viewer) -> i64
+  requires 0 <= viewer.snapshot && viewer.snapshot <= viewer.unacked && viewer.unacked <= SAFE_LIMIT
+  ensures result == viewer.unacked - viewer.snapshot
+{
+  return viewer.unacked - viewer.snapshot;
+}
+
+// `holds`.
+pub fn holds(viewer: Viewer) -> bool
+  ensures result == (viewer.kind == Kind::Window && viewer.visible && viewer.shown)
+{
+  return viewer.kind == Kind::Window && viewer.visible && viewer.shown;
+}
+
+// `behind`: strictly more than 256 KiB (exactly 256 KiB is not behind).
+pub fn behind(viewer: Viewer) -> bool
+  requires 0 <= viewer.snapshot && viewer.snapshot <= viewer.unacked && viewer.unacked <= SAFE_LIMIT
+  ensures !viewer.syncing || result == (viewer.held_size > WINDOW_HOLD_RESUME)
+  ensures viewer.syncing || result == (viewer.unacked - viewer.snapshot > WINDOW_HOLD_RESUME)
+{
+  if viewer.syncing { return viewer.held_size > WINDOW_HOLD_RESUME; } else { return owed(viewer) > WINDOW_HOLD_RESUME; }
+}
+
+// `better(a, b)`: the later input, then the visible one, then the later attach; false on a full tie.
+pub fn better(a: Viewer, b: Viewer) -> bool
+  ensures a.last_input == b.last_input || result == (a.last_input > b.last_input)
+  ensures a.last_input != b.last_input || a.visible == b.visible || result == a.visible
+  ensures a.last_input != b.last_input || a.visible != b.visible || result == (a.attached_at > b.attached_at)
+{
+  if a.last_input != b.last_input {
+    return a.last_input > b.last_input;
+  }
+  if a.visible != b.visible {
+    return a.visible;
+  }
+  return a.attached_at > b.attached_at;
+}
+
+// ---------------------------------------------------------------- harness drivers
+// f[at..at+9]: kind (0 window, 1 desktop, 2 phone), visible, shown, syncing (0/1), heldSize, unacked, snapshot,
+// lastInput, attachedAt. None outside the domain (README.md, boundary decoding).
+fn viewer_of(f: [i64], at: i64) -> Option<Viewer>
+  requires 0 <= at && at + 9 <= len(f)
+  ensures !is_some(result) || (0 <= some_val(result).snapshot && some_val(result).snapshot <= some_val(result).unacked && some_val(result).unacked <= SAFE_LIMIT)
+{
+  let mut kind: Kind = Kind::Window;
+  if f[at] == 0 {
+    kind = Kind::Window;
+  } else if f[at] == 1 {
+    kind = Kind::Desktop;
+  } else if f[at] == 2 {
+    kind = Kind::Phone;
+  } else {
+    return None;
+  }
+  let held_size: i64 = f[at + 4];
+  let unacked: i64 = f[at + 5];
+  let snapshot: i64 = f[at + 6];
+  if held_size < 0 || held_size > SAFE_LIMIT || snapshot < 0 || snapshot > unacked || unacked > SAFE_LIMIT {
+    return None;
+  }
+  if f[at + 7] < 0 || f[at + 7] > SAFE_LIMIT || f[at + 8] < 0 || f[at + 8] > SAFE_LIMIT {
+    return None;
+  }
+  return Some(Viewer { kind: kind, visible: f[at + 1] == 1, shown: f[at + 2] == 1, syncing: f[at + 3] == 1, held_size: held_size,
+    unacked: unacked, snapshot: snapshot, last_input: f[at + 7], attached_at: f[at + 8] });
+}
+
+// out = [capOf, owed, holds, behind]; -1 outside the domain, else 0.
+pub fn viewer_test(f: [i64], inout out: [i64]) -> i64
+  requires len(f) == 9 && len(out) == 4
+  ensures -1 <= result && result <= 0
+{
+  match viewer_of(f, 0) {
+    Some(v) => {
+      out[0] = cap_of(v);
+      out[1] = owed(v);
+      if holds(v) { out[2] = 1; } else { out[2] = 0; }
+      if behind(v) { out[3] = 1; } else { out[3] = 0; }
+      return 0;
+    }
+    None => { return -1; }
+  }
+}
+
+// better(f[0..9], f[9..18]) as 0/1; -1 outside the domain.
+pub fn better_test(f: [i64]) -> i64
+  requires len(f) == 18
+  ensures -1 <= result && result <= 1
+{
+  match viewer_of(f, 0) {
+    Some(a) => {
+      match viewer_of(f, 9) {
+        Some(b) => {
+          if better(a, b) { return 1; } else { return 0; }
+        }
+        None => { return -1; }
+      }
+    }
+    None => { return -1; }
+  }
+}

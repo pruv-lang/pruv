@@ -1,0 +1,29 @@
+// LMAP-O: the record-bar clock text `format` of capture/record-bar.ts (Lair 657ef63e), ported from hand/clock.rs with
+// the same structure (one moved String, the integer text builder). A separate package: rs/llvm rejects the integer
+// text builder (LG-25, P17-1), so this cell waits there while the viewer package runs on both back ends.
+
+pub const MS_LIMIT: i64 = 9007199254740992;
+
+// `format(ms)`: whole seconds as `m:ss`. Digit values are not modelled by the verifier (SPEC R-6e-28), so the pin is
+// the shape: the minutes, the colon three bytes from the end, two second digits.
+pub fn format(ms: i64) -> String ! alloc
+  requires 0 <= ms && ms <= MS_LIMIT
+  ensures len(result) >= 4 && result[len(result) - 3] == 58
+{
+  let seconds: i64 = ms / 1000;
+  let mut s: String = string_new();
+  s = string_push_int(move s, seconds / 60);
+  s = string_push_char(move s, 58);
+  s = string_push_int_pad(move s, seconds % 60, 2);
+  return move s;
+}
+
+// Empty outside the domain (a host entry cannot return Option<String>).
+pub fn format_test(ms: i64) -> String ! alloc
+  ensures (len(result) >= 4) == (0 <= ms && ms <= MS_LIMIT)
+{
+  if ms < 0 || ms > MS_LIMIT {
+    return string_new();
+  }
+  return format(ms);
+}
