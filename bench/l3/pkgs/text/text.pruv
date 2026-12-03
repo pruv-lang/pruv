@@ -192,51 +192,43 @@ fn eq_at(s: str, at: i64, lit: str) -> bool
   return true;
 }
 
-// Lair oneLine: text.replace(/\s+/g, ' ').trim().slice(0, max) counted in UTF-16 units. One pass: whitespace
-// runs are skipped and one space is written before the next non-whitespace character when something is
-// already written. A cut inside a surrogate pair omits the whole scalar (a Pruv str cannot hold a lone
-// surrogate); a pending separator space is kept when it fits, as slice would keep it.
+// Lair oneLine: text.replace(/\s+/g, ' ').trim().slice(0, max) counted in UTF-16 units. One scalar walk as the
+// hand Rust: whitespace sets a pending separator, one space is written before the next non-whitespace scalar
+// when something is already written. A cut inside a surrogate pair omits the whole scalar (a Pruv str cannot
+// hold a lone surrogate); a pending separator space is kept when it fits, as slice would keep it.
 pub fn one_line(s: str, max: i64) -> str ! alloc
   requires len(s) <= 100_000_000_000
   requires 0 <= max && max <= 100_000_000_000
   ensures len(result) <= len(s)
 {
-  let n: i64 = len(s);
   let mut out: String = string_new();
-  let mut i: i64 = 0;
+  let mut pending: bool = false;
   let mut u: i64 = 0;
-  let mut p: i64 = 0;
-  while i < n
-    invariant 0 <= i && i <= n
+  for c in s.chars()
+    invariant len(out) <= index(c) && (!pending || len(out) + 1 <= index(c))
     invariant 0 <= u && u <= max
-    invariant 0 <= p && p <= 1
-    invariant len(out) + p <= i
-    invariant is_char_boundary(s, i)
-    decreases n - i
   {
-    let j: i64 = next(s, i);
-    if space_len(s, i) != 0 {
-      if len(out) > 0 { p = 1; }
-      i = j;
-    } else {
-      let mut w: i64 = 1;
-      if j - i == 4 { w = 2; }
-      if u + p + w > max {
-        if p == 1 && u + 1 <= max {
-          out = string_push_str(move out, " ");
-        }
-        p = 0;
-        i = n;
-      } else {
-        if p == 1 { out = string_push_str(move out, " "); }
-        out = string_push_str(move out, subview(s, i, j));
-        u = u + p + w;
-        p = 0;
-        i = j;
-      }
+    if is_es_ws(c) { pending = true; continue; }
+    if pending && len(out) > 0 {
+      if u + 1 > max { break; }
+      out = string_push_char(move out, ' ');
+      u = u + 1;
     }
+    pending = false;
+    let mut w: i64 = 1;
+    if i64(c) >= 65536 { w = 2; }
+    if u + w > max { break; }
+    out = string_push_char(move out, c);
+    u = u + w;
   }
   return string_to_str(out);
+}
+
+fn is_es_ws(c: char) -> bool
+{
+  let v: i64 = i64(c);
+  return (9 <= v && v <= 13) || v == 32 || v == 160 || v == 5760 || (8192 <= v && v <= 8202) || v == 8232
+    || v == 8233 || v == 8239 || v == 8287 || v == 12288 || v == 65279;
 }
 
 // Longest UTF-8 boundary prefix within the byte budget (genuine U+FFFD is kept, policy P3).
