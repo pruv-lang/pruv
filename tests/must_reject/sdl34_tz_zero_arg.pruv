@@ -1,0 +1,8 @@
+fn low(x: i64) -> i64
+  requires x >= 0
+  ensures band(x, wrapping_shl(1, result)) != 0
+{
+  let r: i64 = trailing_zeros(x);
+  if r > 62 { return 0; }
+  return r;
+}

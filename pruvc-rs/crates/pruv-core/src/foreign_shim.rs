@@ -440,6 +440,9 @@ const MOD_ALLOW: &str = "#[allow(dead_code, unused_imports, unused_variables, un
 fn cin(t: &GType, x: &str) -> String {
     if *t == GType::i64() {
         x.to_string()
+    } else if t.owner.is_none() && t.name == "f64" && t.args.is_empty() {
+        // R-6z1-9 (SD-LANG-34): an f64 crosses the i64 adapter slot as its bit pattern
+        format!("f64::from_bits({} as u64)", x)
     } else {
         format!("pruv_g6_b({})", x)
     }
@@ -448,6 +451,8 @@ fn cin(t: &GType, x: &str) -> String {
 fn cout(t: &GType, x: &str) -> String {
     if *t == GType::i64() {
         x.to_string()
+    } else if t.owner.is_none() && t.name == "f64" && t.args.is_empty() {
+        format!("({}).to_bits() as i64", x)
     } else {
         format!("({}) as i64", x)
     }

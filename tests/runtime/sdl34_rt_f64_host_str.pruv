@@ -1,0 +1,13 @@
+// SD-LANG-34 R-6z1-7b: an LLVM host entry with f64 next to str (hand Rust fn shows(x: f64, expected: &str) -> bool).
+pub fn shows(x: f64, expected: str) -> bool {
+  return len(expected) > 0 && x > 0.0;
+}
+
+pub fn pick(a: str, x: f64, b: str) -> f64
+  ensures len(a) > len(b) ==> (result == x || f64_is_nan(x))
+{
+  if len(a) > len(b) { return x; }
+  return 0.0 - 1.0;
+}
+
+pub fn main() -> () { return; }

@@ -1,0 +1,27 @@
+// SD-LANG-34 R-6z1-9: HashMap<i64, f64> on both back ends (hand Rust HashMap<i64, f64>).
+// The value keeps its exact bit pattern: -0.0, NaN and a subnormal come back unchanged.
+fn get_or(m: HashMap<i64, f64>, k: i64, d: f64) -> f64 {
+  match map_get::<i64, f64>(m, k) {
+    Some(v) => { return v; }
+    None => { return d; }
+  }
+}
+
+pub fn probe(x: f64, y: f64) -> f64 ! alloc {
+  let mut m: HashMap<i64, f64> = map_new::<i64, f64>();
+  m = map_insert::<i64, f64>(move m, 1, x);
+  m = map_insert::<i64, f64>(move m, 2, y);
+  m = map_insert::<i64, f64>(move m, 1, y);
+  let a: f64 = get_or(m, 1, 9.0);
+  let b: f64 = get_or(m, 3, 9.0);
+  return a + b;
+}
+
+pub fn bits(x: f64) -> u64 ! alloc {
+  let mut m: HashMap<i64, f64> = map_new::<i64, f64>();
+  m = map_insert::<i64, f64>(move m, 7, x);
+  let r: f64 = get_or(m, 7, 1.0);
+  return f64_to_bits(r);
+}
+
+pub fn main() -> () { return; }

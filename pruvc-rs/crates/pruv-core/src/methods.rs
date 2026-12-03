@@ -310,6 +310,9 @@ impl Resolver<'_> {
                 let a = GType::from_key(&self.value_type(&x.array, scopes)?);
                 if a.name == "vec" || a.name == "Vec" { a.args.first().map(GType::to_key) } else { a.array_elem().map(|t| t.to_key()) }
             }
+            Expr::Call(c) if c.name == "vec_new" && !self.fn_ret.contains_key(&c.name) => {
+                c.targs.as_ref().map(|args| GType::new("Vec", args.clone()).to_key())
+            }
             // P9b-3: an element read `vec_get::<T>(v, i)` (the builtin, not a user function of that name)
             Expr::Call(c) if c.name == "vec_get" && !self.fn_ret.contains_key("vec_get") => {
                 c.targs.as_ref().and_then(|t| t.first()).map(GType::to_key)
@@ -374,6 +377,25 @@ impl Resolver<'_> {
                             "bind the value with `let x: T = ..;` first"));
                     };
                     let owner = GType::from_key(&ty);
+                    if matches!(owner.name.as_str(), "vec" | "Vec") && matches!(m.as_str(), "truncate" | "reverse")
+                        && owner.args.len() == 1 && owner.args[0].view_base().is_none()
+                    {
+                        if c.targs.is_some() {
+                            return Err(terr(c.line, c.col, "arity", format!(".{m} takes no type arguments"), ""));
+                        }
+                        let r = c.args[0].clone();
+                        c.args[0] = Expr::InoutArg(InoutArg { line: r.line(), col: r.col(),
+                            expr: Box::new(r), ty: None, post_refine: Vec::new() });
+                        c.name = format!("vec_{m}");
+                        let local = format!("{}::{}", self.cur_mod, c.name);
+                        if self.fn_ret.contains_key(&local) {
+                            c.name = local;
+                        }
+                        if !self.fn_ret.get(&c.name).is_some_and(|(arity, _)| *arity == 0) {
+                            c.targs = Some(owner.args);
+                        }
+                        return Ok(());
+                    }
                     // P14: a trait method on a bounded type parameter calls the trait's stub (mono picks the impl)
                     if owner.owner.as_deref() == Some(format!("fn:{}", self.cur_fn).as_str()) {
                         if let Some(tm) = self.bounds.get(&owner.index).and_then(|b| self.traits.method(b, &m).map(|x| (b.clone(), x.recv))) {

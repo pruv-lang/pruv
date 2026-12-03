@@ -1,0 +1,7 @@
+{
+  "backends": ["rust", "llvm"],
+  "flags_matrix": [["--no-verify"]],
+  "exit": 0,
+  "stdout_contains": "end order ok",
+  "g6_drop_balance": true
+}

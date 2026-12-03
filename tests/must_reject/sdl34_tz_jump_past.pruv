@@ -1,0 +1,36 @@
+fn skip_to_escape(input: [u8], from: i64, end: i64) -> i64
+  requires 0 <= from && from < end && end <= len(input)
+  ensures from <= result && result <= end
+  ensures result < end ==> (input[result] == 34 || input[result] == 92 || input[result] < 32)
+  ensures (from + 4 < end && input[from] != 34 && input[from] != 92 && input[from] >= 32 && input[from + 1] != 34 && input[from + 1] != 92 && input[from + 1] >= 32 && input[from + 2] != 34 && input[from + 2] != 92 && input[from + 2] >= 32 && input[from + 3] != 34 && input[from + 3] != 92 && input[from + 3] >= 32 && input[from + 4] == 34) ==> result == from + 4
+{
+  let first: i64 = input[from];
+  if first == 34 || first == 92 || first < 32 { return from; }
+  let mut pos: i64 = from + 1;
+  while pos + 8 <= end
+    invariant from < pos && pos <= end && end <= len(input)
+    invariant (from + 4 < end && input[from + 4] == 34) ==> pos <= from + 4
+    decreases end - pos
+  {
+    let x: i64 = load_le(input, pos, 8);
+    let q: i64 = bxor(x, 2459565876494606882);
+    let b: i64 = bxor(x, 6655295901103053916);
+    let ctrl: i64 = band(wrapping_add(x, -2314885530818453536), bxor(x, -1));
+    let quote: i64 = band(wrapping_add(q, -72340172838076673), bxor(q, -1));
+    let back: i64 = band(wrapping_add(b, -72340172838076673), bxor(b, -1));
+    let masked: i64 = band(bor(bor(ctrl, quote), back), -9187201950435737472);
+    if masked != 0 { pos = pos + trailing_zeros(masked) / 8 + 1; break; }
+    pos = pos + 8;
+  }
+  while pos < end && input[pos] != 34 && input[pos] != 92 && input[pos] >= 32
+    invariant from < pos && pos <= end && end <= len(input)
+    invariant (from + 4 < end && input[from + 1] != 34 && input[from + 1] != 92 && input[from + 1] >= 32 && input[from + 2] != 34 && input[from + 2] != 92 && input[from + 2] >= 32 && input[from + 3] != 34 && input[from + 3] != 92 && input[from + 3] >= 32 && input[from + 4] == 34) ==> pos <= from + 4
+    decreases end - pos
+  {
+    pos = pos + 1;
+  }
+  return pos;
+}
+
+
+fn main() -> i64 { return 0; }

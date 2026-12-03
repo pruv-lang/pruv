@@ -1,9 +1,10 @@
-// SD-LANG-33 R-6e-31f-1: moving a Vec<String> field out of a record must be followed by its reassignment.
+// SD-LANG-33 R-6e-31f-1, SD-LANG-34 R-6g8-5b: a Vec<String> field moved out of an owned record (a Rust partial move,
+// no restore needed) cannot be read again before it is reassigned.
 struct Bag { names: Vec<String> }
 fn f() -> i64 ! alloc {
   let v0: Vec<String> = vec_new::<String>();
   let b: Bag = Bag { names: move v0 };
   let w: Vec<String> = move b.names;
-  return len(w);
+  return len(w) + len(b.names);
 }
 pub fn main() -> () { return; }

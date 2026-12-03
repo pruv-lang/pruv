@@ -8137,6 +8137,11 @@ impl<'a> FnGen<'a> {
         if v.k == Kind::Arr {
             return Ok(vec![("ptr".to_string(), v.a.clone()), ("i64".to_string(), v.b.clone())]);
         }
+        if v.k == Kind::F64 {
+            // R-6z1-9: the adapter slot carries the f64 bit pattern
+            let bits = self.op(format!("bitcast double {} to i64", v.a))?;
+            return Ok(vec![("i64".to_string(), bits)]);
+        }
         Ok(vec![("i64".to_string(), v.a.clone())])
     }
 
@@ -8504,6 +8509,50 @@ impl<'a> FnGen<'a> {
                 self.ins(format!("call void @pruv_{tag}push__{elem}(ptr {vp}, ptr {xp})"))?;
                 let value = self.op(format!("load {header}, ptr {vp}"))?;
                 self.fresh(V::agg_p(value, ty, vp), owned)
+            }
+            "vec_reverse" | "vec_truncate" => {
+                let Expr::InoutArg(place) = arg(&e.args, 0)? else { return Err(IDX_ERR.to_string()) };
+                let ptr = self.inout_place_ptr(&place.expr)?;
+                let value = self.op(format!("load {ARR}, ptr {ptr}"))?;
+                let vec = NativeVec::unpack(self, &value, false)?;
+                let lt = if elem == "bool" { "i8".to_string() } else { lty(elem) };
+                if e.name == "vec_reverse" {
+                    let half = self.op(format!("lshr i64 {}, 1", vec.len))?;
+                    let last = self.op(format!("sub i64 {}, 1", vec.len))?;
+                    g9_range_each(self, "0", &half, &mut |g, i| {
+                        let j = g.op(format!("sub i64 {last}, {i}"))?;
+                        let left = vec.slot(g, &lt, i)?;
+                        let right = vec.slot(g, &lt, &j)?;
+                        let a = g.op(format!("load {lt}, ptr {left}"))?;
+                        let b = g.op(format!("load {lt}, ptr {right}"))?;
+                        g.ins(format!("store {lt} {b}, ptr {left}"))?;
+                        g.ins(format!("store {lt} {a}, ptr {right}"))
+                    })?;
+                } else {
+                    let count = self.ev(arg(&e.args, 1)?, false)?.a;
+                    if self.m.vec_get_checked {
+                        let ok = self.op(format!("icmp sge i64 {count}, 0"))?;
+                        let name = self.m.string("vec_truncate");
+                        let req = self.m.string("n >= 0");
+                        self.guard(&ok, Fail::RequiresFreed(name, req), false)?;
+                    }
+                    let shrink = self.op(format!("icmp ult i64 {count}, {}", vec.len))?;
+                    let trim = self.label("vtruncate");
+                    let done = self.label("vtruncated");
+                    self.condbr(&shrink, &trim, &done)?;
+                    self.place(&trim);
+                    if self.is_ext(elem) {
+                        g9_range_each(self, &count, &vec.len, &mut |g, i| {
+                            let slot = vec.slot(g, &lt, i)?;
+                            g.drop_agg_slot(elem, &slot)
+                        })?;
+                    }
+                    let trimmed = self.op(format!("insertvalue {ARR} {value}, i64 {count}, 1"))?;
+                    self.ins(format!("store {ARR} {trimmed}, ptr {ptr}"))?;
+                    self.br(&done)?;
+                    self.place(&done);
+                }
+                Ok(V::unit())
             }
             "vec_clear" => {
                 let Expr::InoutArg(place) = arg(&e.args, 0)? else { return Err(IDX_ERR.to_string()) };
@@ -9018,7 +9067,7 @@ impl<'a> FnGen<'a> {
                 let ty = need_ty(&e.ty)?;
                 let opt = st(ty, false);
                 let tag = self.op(format!("insertvalue {opt} zeroinitializer, i1 {present}, 0"))?;
-                let result = self.op(format!("insertvalue {opt} {tag}, i1 {value}, 1"))?;
+                let result = self.op(format!("insertvalue {opt} {tag}, {lt} {value}, 1"))?;
                 return Ok(V::agg(result, ty));
             }
             _ => return Err(g6_diag_err(e.line, e.col)),
@@ -9098,11 +9147,15 @@ impl<'a> FnGen<'a> {
             if e.ty.as_deref() == Some("option") {
                 return Ok(V::with_b(Kind::Opt, t1, x));
             }
-            let x1 = self.op(format!("icmp ne i64 {}, 0", x))?; // Option<bool>: { i1, i1 }
+            let x1 = if e.ty.as_deref().is_some_and(|t| g_arg(t) == "f64") {
+                self.op(format!("bitcast i64 {} to double", x))? // R-6z1-9 Option<f64>: { i1, double }
+            } else {
+                self.op(format!("icmp ne i64 {}, 0", x))? // Option<bool>: { i1, i1 }
+            };
             let ety = need_ty(&e.ty)?.to_string();
             let tt_ = st(&ety, false);
             let a0 = self.op(format!("insertvalue {} zeroinitializer, i1 {}, 0", tt_, t1))?;
-            let a1 = self.op(format!("insertvalue {} {}, i1 {}, 1", tt_, a0, x1))?;
+            let a1 = self.op(format!("insertvalue {} {}, {} {}, 1", tt_, a0, lty(g_arg(&ety)), x1))?;
             return Ok(V::agg(a1, &ety));
         }
         if matches!(n, "proc_wait" | "proc_kill" | "net_close" | "net_listener_close" | "ev_close") {
@@ -11779,6 +11832,7 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         "vec_at_mut" if elem != VIEW_ELEM && !g6_scalar(elem) => Some(elem),
         // SD-LANG-32: an owned String vector reserves like a view list (24-byte slots)
         "vec_reserve" if g6_scalar(elem) || elem == "string" => Some(elem),
+        "vec_truncate" | "vec_reverse" if !native_deque(ty) && (elem == "string" || g6_scalar(elem)) => Some(elem),
         "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || g6_scalar(elem) => Some(elem),
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
@@ -12090,7 +12144,11 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
         t.name == "f64" || records.contains(t.name.as_str()) || t.args.iter().any(|a| holds(a, records))
     }
     fn unsupported(t: &crate::gtype::GType, records: &HashSet<&str>) -> bool {
-        (holds(t, records) && matches!(t.name.as_str(), "vecdeque" | "hashmap" | "hashset"))
+        // R-6z1-9 (SD-LANG-34): a HashMap whose value is exactly f64 (key without f64) keeps the f64 bit pattern
+        // in its 8-byte value slot
+        let f64_value_map = t.name == "hashmap" && t.args.len() == 2 && !holds(&t.args[0], records)
+            && t.args[1].name == "f64" && t.args[1].args.is_empty();
+        (holds(t, records) && matches!(t.name.as_str(), "vecdeque" | "hashmap" | "hashset") && !f64_value_map)
             || t.args.iter().any(|a| unsupported(a, records))
     }
     let key_f64 = |k: &str| unsupported(&crate::gtype::GType::from_key(k), &records);
@@ -12113,7 +12171,7 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             let scalar = |k: &str| matches!(k, "bool" | "f64") || crate::intwidth::of(k).is_some_and(|w| !w.is_char());
             if f.foreign.is_some() || host && (prog.raw_entries.is_some()
                 || f.ret != "unit" && !scalar(&f.ret)
-                || f.params.iter().any(|p| p.take || p.mode_pos.is_some() || p.ty != ARRAY_F64 && !scalar(&p.ty))) {
+                || f.params.iter().any(|p| p.take || p.mode_pos.is_some() || p.ty != ARRAY_F64 && p.ty != "str" && !scalar(&p.ty))) {
                 note(f.line, f.col);
             }
         }
@@ -12307,6 +12365,9 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         "map_remove" if u16_map_call(c).is_none() => rust_only.push((c.line, c.col, "map_remove")),
                         "map_take" => rust_only.push((c.line, c.col, "map_take")),
                         "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),
+                        "vec_truncate" | "vec_reverse" if !funcs.contains_key(c.name.as_str()) && native_vec_call_elem(c).is_none() => {
+                            rust_only.push((c.line, c.col, if c.name == "vec_reverse" { "vec_reverse" } else { "vec_truncate" }));
+                        }
                         "vec_clear" if !c.inst.as_ref().and_then(|i| i.args.first()).is_some_and(|t| g6_scalar(&t.to_key())) => {
                             rust_only.push((c.line, c.col, "vec_clear"));
                         }
@@ -12327,7 +12388,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         }
                         _ => {}
                     }
-                    if crate::foreign::is_catalog(&c.name) && !crate::foreign::is_catalog_contract_only(&c.name) {
+                    if !funcs.contains_key(c.name.as_str()) && crate::foreign::is_catalog(&c.name) && !crate::foreign::is_catalog_contract_only(&c.name) {
                         if let Some(inst) = &c.inst {
                             if u16_map_call(c).is_none() && !inst.args.iter().all(|a| g6_scalar(&a.to_key())) {
                                 bad.push((c.line, c.col));
@@ -12367,14 +12428,16 @@ fn float_entry(f: &Function, m: &mut Mod, callee: &str, target: AbiTarget) -> (S
     let mut args = Vec::new();
     let mut body = String::new();
     for (i, p) in f.params.iter().enumerate() {
-        if p.ty == ARRAY_F64 {
-            params.push(format!("a{i}: &[f64]"));
+        if p.ty == ARRAY_F64 || p.ty == "str" {
+            // R-6z1-7b (SD-LANG-34): a str next to f64 is the typed &str pair; the typed binding hands valid UTF-8
+            let (rust_ty, elem, what) = if p.ty == "str" { ("&str", "u8", "str length") } else { ("&[f64]", "f64", "array length") };
+            params.push(format!("a{i}: {rust_ty}"));
             external.extend([format!("ptr %a{i}"), format!("i64 %n{i}")]);
             internal.extend([format!("ptr %a{i}"), format!("i64 %n{i}")]);
-            rust_params.extend([format!("a{i}: *const f64"), format!("n{i}: i64")]);
+            rust_params.extend([format!("a{i}: *const {elem}"), format!("n{i}: i64")]);
             args.extend([format!("a{i}.as_ptr()"), format!("a{i}.len() as i64")]);
             // SPEC section 7: a raw array length outside 0..=2^40 stops the program before the body (exit 101).
-            let msg = m.string("array length");
+            let msg = m.string(what);
             m.uses_repr = true;
             body.push_str(&format!("  %ln.p{i} = icmp ugt i64 %n{i}, {}\n  br i1 %ln.p{i}, label %len.bad.{i}, label %len.ok.{i}\n\
                 len.bad.{i}:\n  call void @pruv_panic_repr(i64 %n{i}, ptr {msg})\n  unreachable\nlen.ok.{i}:\n", 1u64 << 40));

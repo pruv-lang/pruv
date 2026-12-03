@@ -5873,6 +5873,20 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 return Ok(format!(r#"(*{list}.get({index}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)")))"#));
             }
         }
+        if matches!(x.name.as_str(), "vec_truncate" | "vec_reverse") {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            if let Expr::InoutArg(place) = &x.args[0] {
+                let p = self.e(&place.expr)?;
+                if x.name == "vec_reverse" {
+                    return Ok(format!("({p}).reverse()"));
+                }
+                let count = self.e(&x.args[1])?;
+                if self.unchecked_collections() {
+                    return Ok(format!("({p}).truncate(({count}) as usize)"));
+                }
+                return Ok(format!(r#"{{ let pruv_n: i64 = {count}; if pruv_n < 0 {{ pruv_g6_req("vec_truncate", "n >= 0"); }} ({p}).truncate(pruv_n as usize) }}"#));
+            }
+        }
         if x.name == "vec_clear" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             if let Expr::InoutArg(place) = &x.args[0] {

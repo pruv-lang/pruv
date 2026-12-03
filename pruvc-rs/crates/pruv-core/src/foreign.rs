@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 129] = [
+pub const CATALOG_NAMES: [&str; 131] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -55,6 +55,8 @@ pub const CATALOG_NAMES: [&str; 129] = [
     "map_remove",
     "map_take",
     "vec_clear",
+    "vec_reverse",
+    "vec_truncate",
     "vec_reserve",
     "vec_extend_from_slice",
     "string_eq",
@@ -223,6 +225,10 @@ pub fn is_net_op(name: &str) -> bool {
     name.starts_with("net_") && CATALOG_NAMES.contains(&name)
 }
 
+pub fn shadowable_catalog(name: &str) -> bool {
+    matches!(name, "vec_reverse" | "vec_truncate")
+}
+
 pub fn is_catalog(name: &str) -> bool {
     CATALOG_NAMES.contains(&name)
 }
@@ -329,7 +335,11 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             params: vec![p("m", map_of(k(), v()), false), p("k", k(), false)],
             ret: GType::bool(), effects: vec![], tparams: tp_kv(),
         },
-        "vec_clear" => CatFn { requires: vec![], ensures: vec![],
+        "vec_truncate" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("v", vec_of(t()), false), p("n", GType::i64(), false)],
+            ret: GType::unit(), effects: vec![], tparams: tp_t(),
+        },
+        "vec_clear" | "vec_reverse" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("v", vec_of(t()), false)], ret: GType::unit(),
             effects: vec![], tparams: tp_t(),
         },
@@ -2835,7 +2845,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 129);
+        assert_eq!(CATALOG_NAMES.len(), 131);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

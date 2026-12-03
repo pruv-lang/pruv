@@ -1,0 +1,42 @@
+// spec: R-6n-2 accept
+fn ends(program: str) -> i64 ! async, net, proc, alloc {
+ let mut a: ProcessArgs = proc_args_new();
+ a = proc_args_push(move a, "echo");
+ let p: Process = proc_spawn(program, a, "");
+ let mut l: Loop = ev_new(2);
+ l = ev_add_process(move l, move p);
+ let mut got: i64 = -1;
+ if ev_ok(l) {
+  let msg: [u8] = alloc(5, 104);
+  l = ev_proc_write(move l, 0, msg);
+  l = ev_proc_close_stdin(move l, 0);
+  let mut out: i64 = 0;
+  let mut done: bool = false;
+  let mut rounds: i64 = 10000;
+  while !done && rounds > 0 decreases rounds {
+   l = ev_wait(move l, 5000);
+   if ev_event_kind(l) == 1 {
+    l = ev_proc_read(move l, 0, 1, 65536);
+    out = out + ev_size(l);
+    l = ev_proc_read(move l, 0, 2, 65536);
+    out = out + ev_size(l);
+   } else { done = true; }
+   rounds = rounds - 1;
+  }
+  assert ev_event_kind(l) == 3;
+  assert ev_event_slot(l) == 0;
+  assert out == 5;
+  l = ev_proc_read(move l, 0, 1, 65536);
+  assert ev_size(l) == 0;
+  l = ev_proc_read(move l, 0, 2, 65536);
+  assert ev_size(l) == 0;
+  assert ev_eof(l, 0);
+  l = ev_wait(move l, 0);
+  assert ev_event_kind(l) == 0;
+  l = ev_proc_wait(move l, 0);
+  assert ev_exit(l) == 0;
+  got = out;
+ }
+ let r: Result<i64> = ev_close(move l);
+ match r { Ok(n) => { return got * 10 + n; } Err(e) => { return -e; } }
+}

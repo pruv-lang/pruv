@@ -1163,7 +1163,7 @@ fn set_ty(e: &mut Expr, t: &GType) {
 /// G5: does the full syntax of e (every operand, reachable or not) mention the binding `name`?
 fn collection_catalog(name: &str) -> bool {
     matches!(name, "set_new" | "set_contains" | "vec_new" | "vec_push" | "vec_get" | "map_new" | "map_insert"
-        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")
+        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")
 }
 
 pub(crate) fn place_root(e: &Expr) -> Option<&str> {
@@ -1224,7 +1224,7 @@ pub fn walk_assignments(stmts: &[Stmt], visit: &mut impl FnMut(&str, &[String]))
 }
 
 pub fn vec_resize_builtin(name: &str) -> bool {
-    matches!(name, "vec_push" | "vec_pop" | "vec_pop_front" | "vec_clear" | "vec_drain" | "vec_extend_from_slice")
+    matches!(name, "vec_push" | "vec_pop" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_extend_from_slice")
 }
 
 pub fn array_grow_builtin(name: &str) -> bool {
@@ -1310,7 +1310,10 @@ fn resizing_params(prog: &Program, length_only: bool) -> HashSet<(String, usize)
             match call {
                 None => { resizes.insert(source); }
                 Some((call, i)) => {
-                    if vec_resize_builtin(&call.name) || (array_grow_builtin(&call.name) && (call.name != "arr_reserve" || !length_only))
+                    let vector_mutation = vec_resize_builtin(&call.name)
+                        && !(length_only && call.name == "vec_reverse")
+                        && !(crate::foreign::shadowable_catalog(&call.name) && prog.functions.iter().any(|f| f.name == call.name));
+                    if vector_mutation || (array_grow_builtin(&call.name) && (call.name != "arr_reserve" || !length_only))
                         || mem_builtin(prog, &call.name) {
                         resizes.insert(source);
                     } else {
@@ -1684,7 +1687,7 @@ impl Checker {
                 // P18a (R-6z1): the f64 builtins are picked by name in the proof and both printers
                 || matches!(name.as_str(), "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_abs" | "f64_fract" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits" | "f64_to_bits")
                 || contract_only(&name).is_some()
-                || (is_catalog(&name) && !is_async_op(&name))
+                || (is_catalog(&name) && !is_async_op(&name) && !crate::foreign::shadowable_catalog(&name))
             {
                 return Err(terr(f.line, f.col, "reserved", format!("{} is a builtin name", name), "rename the function"));
             }
@@ -2087,7 +2090,7 @@ impl Checker {
             calls.sort_by_key(|c| (c.line, c.col));
             for c in calls {
                 let callee = prog.functions.iter().find(|f| f.name == c.name);
-                if is_catalog(&c.name) || callee.map_or(false, |f| f.foreign.is_some()) {
+                if callee.is_none() && is_catalog(&c.name) || callee.map_or(false, |f| f.foreign.is_some()) {
                     return Err(PruvError::new("effect", c.line, c.col, "cost_unsupported", "cost functions cannot call foreign, catalog or file operations", ""));
                 }
                 if callee.map_or(false, |f| f.cost.is_none()) {
@@ -4804,7 +4807,9 @@ impl Checker {
         let typed = matches!(ty.to_key().as_str(), "string" | "str" | "vec<i64>" | "vec<bool>")
             || (ty.args.is_empty() && crate::typeinfo::is_array_name(&ty.name))
             || crate::gtype::is_tuple_name(&ty.name) // P6: a tuple component moves like a buffer field
-            || ty.has_owned_value(); // R-6e-31e (SD-LANG-8): an owned-payload option field moves like a String field
+            || ty.has_owned_value() // R-6e-31e (SD-LANG-8): an owned-payload option field moves like a String field
+            // R-6g8-5b (SD-LANG-34): a Vec / VecDeque / HashMap / HashSet field moves out like a String field
+            || ty.is_collection();
         Ok(typed.then_some((m.line, m.col)))
     }
 
@@ -4832,7 +4837,9 @@ impl Checker {
         let typed = matches!(ty.to_key().as_str(), "string" | "str" | "vec<i64>" | "vec<bool>")
             || (ty.args.is_empty() && crate::typeinfo::is_array_name(&ty.name))
             || crate::gtype::is_tuple_name(&ty.name) // P6: a tuple component moves like a buffer field
-            || ty.has_owned_value(); // R-6e-31e (SD-LANG-8): an owned-payload option field moves like a String field
+            || ty.has_owned_value() // R-6e-31e (SD-LANG-8): an owned-payload option field moves like a String field
+            // R-6g8-5b (SD-LANG-34): a Vec / VecDeque / HashMap / HashSet field moves out like a String field
+            || ty.is_collection();
         let restored = matches!(next, Some(Stmt::FieldAssign(r)) if r.name == m.name && r.fields == m.fields);
         if typed
             && !restored
@@ -4952,7 +4959,7 @@ impl Checker {
         for (call, conditional) in calls {
             let f = self.funcs.get(&call.name);
             if f.is_some() || array_grow_builtin(&call.name)
-                || matches!(call.name.as_str(), "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_clear" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice" | "ev_read_into" | "ev_proc_read_into" | "swap" | "replace") {
+                || matches!(call.name.as_str(), "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice" | "ev_read_into" | "ev_proc_read_into" | "swap" | "replace") {
                 let marked: Vec<&crate::ast::InoutArg> = call
                     .args
                     .iter()
@@ -8919,7 +8926,7 @@ impl Checker {
     fn inout_args(&mut self, e: &mut Call, f: &FuncInfo, m: &Mapping, scope: &Scope, c: bool) -> Res<()> {
         let n = e.name.clone();
         let user_call = self.funcs.contains_key(&n) || f.src_name == "pruv::mem";
-        let collection_place = !user_call && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_clear" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice");
+        let collection_place = !user_call && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice");
         let mut marked = Vec::new();
         for i in 0..e.args.len().min(f.params.len()) {
             let want = substitute(&f.params[i], m);
@@ -10515,7 +10522,7 @@ impl Checker {
                     "write the width as a literal, for example string_push_int_pad(move s, x, 2)"));
             }
         }
-        if cat.is_some() && matches!(n.as_str(), "vec_clear" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice") && !c && self.statement_call != call_site {
+        if cat.is_some() && matches!(n.as_str(), "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice") && !c && self.statement_call != call_site {
             return Err(terr(line, col, "inout_context", format!("{n} must be a whole expression statement"), ""));
         }
         let f: Rc<FuncInfo> = if let Some(cf) = &cat {
@@ -10544,7 +10551,7 @@ impl Checker {
                 col: 0,
                 params: cf.params.iter().map(|p| p.ty.clone()).collect(),
                 pnames: cf.params.iter().map(|p| p.name.to_string()).collect(),
-                inout: cf.params.iter().enumerate().map(|(i, p)| p.inout || i == 0 && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "map_remove" | "map_take" | "vec_clear" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")).collect(),
+                inout: cf.params.iter().enumerate().map(|(i, p)| p.inout || i == 0 && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "map_remove" | "map_take" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")).collect(),
                 ret: cf.ret.clone(),
                 effects: cf.effects.clone(),
                 tparams: cf.tparams.clone(),

@@ -2038,7 +2038,7 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | codex rs/rust L time cell | measured once at 16:03 (`measure_r09.py`, 7 rounds alternating with hand/codex.rs, 20 reads per sample): rs/rust L time 0.969x, L rss 0.997x, M time 0.976x; rs/llvm L time 0.998x, M time 0.999x. 1-min load 3.21 before the runner build, 8.14 when the timing started (the build had just run); earlier checks 9.35 at 15:11 and 4.34 at 15:40 | n/a | n/a | n/a |
 | end audit fixes (Codex A) | `[f64]` host entry arguments get the 2^40 length check of other host arrays (runtime `sdl33_rt_f64_host_len`); the `str_parse_f64` heap copy (input of 256 bytes or more) ends the program with "allocation failed" instead of returning `None`; a runtime contract may index a `Vec<f64>` payload on LLVM (runtime `sdl33_rt_f64_contract_index`); spec LLVM accept tests now carry `"backend": "llvm"`; runtime `r6z1_from_bits` and `sdl4_rt_to_bits` run on both backends; `sdl33_rt_f64_text` adds the edge parse forms and display edges of end audit B; SPEC wording (collection reject stages, host message order, alloc balance is LLVM only, f64 intro and bits rows) | n/a | unchanged | runs |
 
-### 19.67 SD-LANG-34 (open, from SD-LANG-33)
+### 19.67 SD-LANG-34 (from SD-LANG-33; done rows in 19.68, the rest carried to 19.69)
 
 | item | state |
 |---|---|
@@ -2046,4 +2046,28 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | LLVM host entries with `f64` next to non-scalar types | `codegen/unsupported_type` for records, `Vec<f64>`, `str`, `take`, `inout` and raw entries in an `f64` signature (spec `r6z1_compound_llvm`, `r6z1_host_mixed_llvm`); foreign functions with `f64` likewise |
 | `f64` text and the process locale | `str_parse_f64`/`string_push_f64` on LLVM call `strtod`/`snprintf` and assume the C locale; a host that changes `LC_NUMERIC` is not covered (end audit A). Options: locale-free parse/format in `f64_text.ll`, or `strtod_l`/`newlocale` |
 | end audit optional rows | `spec_trace` regex for `R-6e-31f-1`; cast edge runtime cases; a borrowed `Option<[f64]>` runtime case; stale diagnostic examples near `f64_llvm_error` |
+| codex read cells CPU (SHAPE-DIFF-34), grok gap 20 | unchanged, still open |
+
+### 19.68 SD-LANG-34 (2026-12-03)
+
+| item | done | rejects kept | proof story | LLVM |
+|---|---|---|---|---|
+| SD39-TZ `trailing_zeros` lowest set bit | SPEC R-6p-20c: for `x != 0` the verifier assumes `P & (-P) == 1 << r` on the 64-bit pattern (on the recorded byte pattern of a `load_le`/`load_be` word), so serde `skip_to_escape` `pos + trailing_zeros(masked) / 8` proves; spec `r6p_20c_tz_lowbit`; probe `tz2` ok | must_reject `sdl34_tz_next_bit`, `sdl34_tz_zero_arg` (`verify/ensures`), `sdl34_tz_jump_past` (`verify/invariant_entry`) | one bit-vector fact, code only | no codegen change |
+| SD28-G2 `Vec<T>::truncate(n)` / `reverse()` | SPEC R-6e-10b: methods rewrite to `vec_truncate::<T>(inout v, n)` / `vec_reverse::<T>(inout v)`; Rust emits hand `truncate`/`reverse`; spec `r6e_10b_vec_truncate`, runtime `sdl34_rt_vec_truncate` (i64 and String, alloc balance); probe `g2` ok on both back ends | must_reject `sdl34_vec_truncate_neg` (`verify/call_requires`), `sdl34_vec_truncate_len`, `sdl34_vec_reverse_elem` (`verify/ensures`), `sdl34_vec_truncate_readonly` (`type/inout_argument`), `sdl34_vec_truncate_deque` (`type/unknown_method`) | `n >= 0`; length `ite(n < len, n, len)`, prefix kept; reverse `P[i] == old(P)[len-1-i]` | runs (scalar and `String` elements; spec `r6e_10b_vec_truncate_llvm`) |
+| SD28-G1 late field move | SPEC R-6g8-5b: a collection field (`Vec`/`VecDeque`/`HashMap`/`HashSet`) of a `take` record or `let` local record may be moved out with no restore (Rust partial move); must_reject `sdl33_vecstr_field_move_kept` (move with no restore) now accepted, so it is rewritten to read the moved field again; spec `r6g8_5b_field_collection_move`, runtime `sdl34_rt_field_move_late` (alloc balance); probe `g1` ok | must_reject `sdl34_fm_reuse_moved_field`, `sdl34_fm_whole_after_move`, `sdl34_fm_inout_source`, `sdl34_fm_branch_maybe_moved` | unchanged (type rule) | runs |
+| row 55 / 13b `str` payload enum hop | SPEC R-6e-23b addition: `Text::Decoded(v) => Field::Value(move v)` then `Some::<String>(str_into_string(move v))` moves one buffer with no copy; spec `r6e_23b_enum_hop` | must_reject `sdl34_str_hop_read_param` (`type/array_alias`) | unchanged | runs |
+| 19.67 LLVM `f64` map values | SPEC R-6z1-9: `HashMap<K, f64>` values keep the 8-byte bit pattern in the i64 value slot (`-0.0`, NaN payloads kept); spec `r6z1_map_llvm` now accepts; runtime `sdl34_rt_f64_map` | spec `r6z1_map_record_llvm`, must_reject `sdl34_f64_map_record_llvm` (`f64` inside a record value); must_reject `sdl33_f64_map_llvm` removed (now accepted) | unchanged | runs |
+| 19.67 LLVM host `str` next to `f64` | SPEC R-6z1-7b: a read-only `str` parameter in an `f64` host signature passes pointer and length with the 2^40 `(str length)` stop; spec `r6z1_host_mixed_llvm` now accepts; runtime `sdl34_rt_f64_host_str` | spec `r6z1_host_mixed_vec_llvm`, must_reject `sdl34_f64_host_bytes_llvm` (`[u8]` next to `f64`); `r6z1_compound_llvm` kept; must_reject `sdl33_f64_host_str_llvm` removed (now accepted) | unchanged | runs |
+| R35 on LLVM | `shapediff24/probes/r35.pruv` ok on both back ends | n/a | n/a | runs |
+| SD26-END end event order | SPEC R-6n-2: the end event comes after both drained streams; decision: no test-only EOF hook; runtime `g10a_sdl34_end_order` on both back ends | n/a | n/a | runs |
+| SD35-MH mcp hints timing | measured only (bench not edited): `mcp/packet.pruv` 76 s with the two `assert forall t in v..v+1: t < d.tape[6*t+3];` hints, 640 s without (1-min load about 20 both runs); no trigger change tried | n/a | n/a | n/a |
+
+### 19.69 SD-LANG-35 (open, from SD-LANG-34)
+
+| item | state |
+|---|---|
+| SD33-LB ent_bound `index_complete` (`verify/call_requires` at ent_bound.pruv:303:7) | open: the needed bound is not derivable. The fork count `cnt` comes from `ent_u16::rd` and is only clamped, not tied to `len(w)`, so the node total can reach 559240 x 33554434 > 2^40. Needs a run-time push length stop (abort past 2^40) or a bench reshape that bounds `cnt` by the input length |
+| SD35-MH verifier trigger | open: try a quantifier trigger on `d.tape[6*t+3]` so `mcp/packet.pruv` proves without the two hints in about the hinted time (76 s vs 640 s) |
+| LLVM `f64` inside collection values, `HashSet`/`VecDeque` of `f64`, records across the host ABI, `Vec<f64>`/`[u8]`/`take`/`inout`/raw host entries with `f64`, foreign `f64` | `codegen/unsupported_type` (spec `r6z1_map_record_llvm`, `r6z1_compound_llvm`, `r6z1_host_mixed_vec_llvm`) |
+| `f64` text and the process locale; 19.67 optional end-audit rows | unchanged from 19.67 |
 | codex read cells CPU (SHAPE-DIFF-34), grok gap 20 | unchanged, still open |

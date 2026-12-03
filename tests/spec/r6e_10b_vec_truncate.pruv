@@ -1,0 +1,25 @@
+// spec: R-6e-10b accept
+fn f(inout x: Vec<i64>) -> () {
+  x.truncate(1);
+  x.reverse();
+}
+
+fn prefix(inout x: Vec<i64>, first: i64) -> ()
+  requires len(x) >= 1 && x[0] == first
+  ensures len(x) == 1 && x[0] == first
+{
+  vec_truncate::<i64>(inout x, 1);
+}
+
+fn flip(inout x: Vec<i64>, size: i64, last: i64) -> ()
+  requires size == len(x) && size >= 1 && x[size - 1] == last
+  ensures len(x) == size && x[0] == last
+{
+  vec_reverse::<i64>(inout x);
+}
+
+fn empty(inout x: Vec<String>) -> () ensures len(x) == 0 {
+  x.truncate(0);
+}
+
+pub fn main() -> () { return; }
