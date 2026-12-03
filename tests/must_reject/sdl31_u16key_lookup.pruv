@@ -1,0 +1,5 @@
+// R-6e-5a: a [u16]-keyed map has no contract form: map_lookup with a [u16] key is small_int_unsupported
+fn f(m: HashMap<[u16], i64>, k: [u16]) -> i64
+  ensures map_lookup::<[u16], i64>(m, k) == map_lookup::<[u16], i64>(m, k)
+{ return 0; }
+pub fn main() -> () { return; }

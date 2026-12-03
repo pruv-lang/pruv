@@ -6882,6 +6882,9 @@ impl<'a> FnVerifier<'a> {
         if ty.to_key() == "string" {
             let key = value.try_arr()?;
             Ok(self.model.text_map_key(&key.n, &key.a))
+        } else if ty.to_key() == "array_u16" {
+            let key = value.try_arr()?;
+            Ok(self.model.u16_map_key(&key.n, &key.a))
         } else {
             Ok(value.try_ast()?.clone())
         }

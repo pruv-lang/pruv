@@ -508,6 +508,7 @@ pub struct Model {
     vec_sums: HashMap<String, FuncDecl>,
     maps: RefCell<HashMap<String, (Sort, StructFns)>>,
     strkey: RefCell<Option<FuncDecl>>,
+    u16key: RefCell<Option<FuncDecl>>,
     buf_names: RefCell<HashSet<String>>,
     /// lazily declared uninterpreted `size!<Name>` / `wf!<Name>` functions
     size_f: RefCell<HashMap<String, FuncDecl>>,
@@ -673,6 +674,7 @@ impl Model {
             vec_sums: HashMap::new(),
             maps: RefCell::new(HashMap::new()),
             strkey: RefCell::new(None),
+            u16key: RefCell::new(None),
             buf_names: RefCell::new(HashSet::new()),
             size_f: RefCell::new(HashMap::new()),
             wf_f: RefCell::new(HashMap::new()),
@@ -1546,7 +1548,7 @@ impl Model {
 
     /// `Model.try_sort_of` (Python `sort_of` raises `KeyError(name)` when there is no sort).
     pub fn map_key_sort(&self, ty: &GType) -> Result<Sort, String> {
-        if ty.to_key() == "string" { Ok(self.int_sort.clone()) } else { self.try_sort_of(&Ty::from_gtype(ty)) }
+        if matches!(ty.to_key().as_str(), "string" | "array_u16") { Ok(self.int_sort.clone()) } else { self.try_sort_of(&Ty::from_gtype(ty)) }
     }
 
     pub fn utf8_valid(&self, len: &Ast, bytes: &Ast) -> Ast {
@@ -1609,6 +1611,22 @@ impl Model {
             let array = self.z.array_sort(&self.int_sort, &self.int_sort);
             self.z.func_decl("strkey", &[self.int_sort.clone(), array], &self.int_sort)
         }).apply(&[len.clone(), bytes.clone()])
+    }
+
+    /// SD-LANG-31 R-6e-5a: the map index of a `[u16]` key. The units past the length are replaced by 0 before
+    /// `u16key` is applied, so two keys with the same length and the same units `0..n` are one term (array
+    /// extensionality); keys of different content stay unconstrained (one uninterpreted function without axioms).
+    pub fn u16_map_key(&self, len: &Ast, units: &Ast) -> Ast {
+        let mut decl = self.u16key.borrow_mut();
+        let f = decl.get_or_insert_with(|| {
+            let array = self.z.array_sort(&self.int_sort, &self.int_sort);
+            self.z.func_decl("u16key", &[self.int_sort.clone(), array], &self.int_sort)
+        });
+        let i = self.z.int_const("u16key!i");
+        let inside = self.z.and(&[i.ge_i(0), i.lt(len)]);
+        let body = self.z.ite(&inside, &units.select(&i), &self.z.int(0));
+        let canon = self.z.lambda(std::slice::from_ref(&i), &body);
+        f.apply(&[len.clone(), canon])
     }
 
     pub fn map_field(&self, ty: &Ty) -> Result<(Sort, StructFns), String> {

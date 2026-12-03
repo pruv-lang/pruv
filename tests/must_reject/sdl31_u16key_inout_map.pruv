@@ -1,0 +1,3 @@
+// R-6e-5a: an inout parameter of a [u16]-keyed map is inout_type
+fn put(inout m: HashMap<[u16], i64>) -> () { return; }
+pub fn main() -> () { return; }

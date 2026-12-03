@@ -1,0 +1,10 @@
+// R-6e-31l: moving the owner while the view lives is rejected
+fn g(take x: Option<String>) -> i64 { return 0; }
+fn f(t: str) -> i64 ! alloc
+{
+  let a: Option<String> = Some(string_from(t));
+  let o: Option<ref str> = a;
+  let k: i64 = g(move a);
+  match o { Some(s) => { return len(s) + k; } None => { return k; } }
+}
+pub fn main() -> () { return; }

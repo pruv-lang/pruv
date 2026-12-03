@@ -1,0 +1,7 @@
+// R-6e-5a: a [u16]-keyed map inside HashSet is rejected
+pub fn probe() -> i64 ! alloc
+{
+  let s: HashSet<HashMap<[u16], i64>> = set_new::<HashMap<[u16], i64>>();
+  return 0;
+}
+pub fn main() -> () { return; }

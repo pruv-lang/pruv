@@ -322,6 +322,13 @@ fn fill_ctor_targs(e: &mut Expr, ty: &GType) {
     }
 }
 
+/// SD-LANG-31 R-6e-5a: `HashMap<[u16], V>` with an `i64` or `bool` value (Rust `HashMap<Vec<u16>, V>`); `[u16]` is
+/// allowed only in this key slot of a top-level type (not nested in another type argument)
+pub(crate) fn u16_key_map(ty: &GType) -> bool {
+    ty.owner.is_none() && ty.name == "hashmap" && ty.args.len() == 2 && ty.args[0].owner.is_none()
+        && ty.args[0].name == "array_u16" && matches!(ty.args[1].to_key().as_str(), "i64" | "bool")
+}
+
 fn contains_unsupported_small_int_arg(ty: &GType) -> bool {
     if u16_option(ty) {
         return false;
@@ -2638,7 +2645,8 @@ impl Checker {
         if ty.f64_key() {
             return Err(f64_key(line, col));
         }
-        if ty.view_base().is_none() && !u16_option(ty) && ty.args.iter().any(contains_unsupported_small_int_arg) {
+        let key_skip = usize::from(u16_key_map(ty)); // R-6e-5a: the key slot is checked by u16_key_map
+        if ty.view_base().is_none() && !u16_option(ty) && ty.args[key_skip.min(ty.args.len())..].iter().any(contains_unsupported_small_int_arg) {
             return Err(small_int_unsupported(line, col, "non-i64 integer and [u16] type arguments require P11", "use i64"));
         }
         if ty.view_payload().is_some() {
@@ -2700,6 +2708,13 @@ impl Checker {
             } else if ty.name == "hashmap" && ty.args.len() == 2 {
                 let k = &ty.args[0];
                 let text_key = k.to_key() == "string";
+                if k.owner.is_none() && k.name == "array_u16" {
+                    // SD-LANG-31 R-6e-5a: a [u16] key holds an i64 or bool value
+                    if !u16_key_map(ty) {
+                        return Err(terr(line, col, "foreign_owned_type", "[u16]-keyed maps require i64 or bool values", ""));
+                    }
+                    return Ok(());
+                }
                 if !text_key && !is_element(k, &self.elem_params) {
                     return Err(terr(
                         line,
@@ -10694,8 +10709,8 @@ impl Checker {
         }
         if cat.is_some() && n == "map_remove" {
             let key = &targs.as_ref().unwrap()[0];
-            if *key != i64t() && key.to_key() != "string" {
-                return Err(terr(line, col, "foreign_owned_type", "map_remove requires i64 or String keys", ""));
+            if *key != i64t() && !matches!(key.to_key().as_str(), "string" | "array_u16") {
+                return Err(terr(line, col, "foreign_owned_type", "map_remove requires i64, String or [u16] keys", ""));
             }
         }
         if string_element {
@@ -10715,6 +10730,13 @@ impl Checker {
                 let arg = &e.args[1];
                 if !matches!(arg, Expr::Call(_)) && !matches!(arg, Expr::Move(v) if v.fields.is_empty()) {
                     return Err(terr(arg.line(), arg.col(), "foreign_move", "an owned String argument needs a call result or move", ""));
+                }
+            }
+            if n == "map_insert" && targs.as_ref().unwrap()[0].to_key() == "array_u16" {
+                // SD-LANG-31 R-6e-5a: the stored key is an owned [u16] (Rust Vec<u16>) moved from a binding
+                let arg = &e.args[1];
+                if !matches!(arg, Expr::Move(v) if v.fields.is_empty()) {
+                    return Err(terr(arg.line(), arg.col(), "foreign_move", "an owned [u16] key needs `move` of a binding", ""));
                 }
             }
             let arg = e.args.last().unwrap();

@@ -1,0 +1,10 @@
+// R-6e-31l: assigning the whole struct that owns the viewed field while the view lives is rejected
+struct Rec { at: Option<String>, n: i64 }
+fn f(t: str) -> i64 ! alloc
+{
+  let mut r: Rec = Rec { at: Some(string_from(t)), n: 0 };
+  let o: Option<ref str> = r.at;
+  r = Rec { at: None, n: 1 };
+  match o { Some(s) => { return len(s); } None => { return 0; } }
+}
+pub fn main() -> () { return; }

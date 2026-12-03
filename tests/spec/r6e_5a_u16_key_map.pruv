@@ -1,0 +1,20 @@
+// spec: R-6e-5a accept
+// a [u16]-keyed map as a take-parameter key, local and return type (the proof side is r6e_5a_u16_key_found)
+fn build(take k: [u16]) -> HashMap<[u16], bool> ! alloc
+{
+  let m: HashMap<[u16], bool> = map_new::<[u16], bool>();
+  return map_insert::<[u16], bool>(move m, move k, true);
+}
+
+pub fn probe(n: i64, x: i64) -> bool ! alloc
+  requires 0 <= n && n <= 50 && 0 <= x && x <= 65535
+{
+  let k: [u16] = alloc(n, x);
+  let m: HashMap<[u16], bool> = build(move k);
+  let q: [u16] = alloc(n, x);
+  match map_get::<[u16], bool>(m, q) {
+    Some(v) => { return v; }
+    None => { return false; }
+  }
+}
+pub fn main() -> () { return; }

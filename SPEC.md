@@ -1071,6 +1071,35 @@ fn tree_count(t: Tree) -> i64
   under the same length conditions as `str`.
   `[u8]` keys are `type/foreign_owned_type` or an argument type mismatch. The verifier uses an integer map index `strkey(n, a)`, where `n`
   is the byte length, `a` is the byte array and `strkey` is one uninterpreted function without axioms.
+- R-6e-5a **`[u16]`-keyed maps (SD-LANG-31).** `HashMap<[u16], V>` with `V` `i64` or `bool` is allowed as a local,
+  parameter or return type. `[u16]` is accepted only as the first type argument of `HashMap` and of the
+  `map_*` functions; anywhere else it stays `parse/small_int_unsupported` or `type/small_int_unsupported`
+  (a `[u16]` map key in other type positions, generic type arguments, and the per-key contract functions
+  `map_lookup` and `map_updated`, so contracts have no per-key form; `len(m)` still observes the map size).
+  `[u16]` itself and `Option<[u16]>` stay governed by their existing rows; a `[u16]`-keyed map inside `Option`,
+  `Vec` or `HashSet` is rejected. A generic user function over maps cannot take it (its key parameter `K` is
+  `type/foreign_owned_type`). A struct field of this map type is `type/foreign_owned_type`, an `inout`
+  parameter of it `type/inout_type`, and a value `if` whose arm is a map binding without `move` is
+  `type/value_branch_owned` (arms `move a` / `move b` are accepted as for other maps; Rust `if c { a } else { b }`).
+  Rust is `HashMap<Vec<u16>, V>`. `map_get`, `map_get_mut` and `map_remove` borrow any `[u16]` expression as the
+  key, never copied: an owned local binding is passed as `&k` (a `&Vec<u16>` that coerces to `&[u16]`), a borrowed
+  parameter as `k` (already `&[u16]`), and an owned call result as `&call(..)`, a temporary. `map_insert` takes
+  an owned key by `move` of an owned binding (a local or a `take` parameter); any other key is
+  `type/foreign_move`, and moving a borrowed array (a `ref` or `inout` `[u16]` parameter) is `type/array_alias`.
+  `map_take` and iteration are `type/foreign_owned_type`. A phantom type alias that drops its argument
+  (`type Drop<T> = i64; Drop<HashMap<[u16], String>>`) is accepted as `i64`, as for every map type argument that
+  passes the parser (`Drop<HashMap<i64, [u8]>>` too; `Drop<HashMap<i64, [u16]>>` is still
+  `parse/small_int_unsupported`): no map value or code exists (RUST_PARITY 19.63). The verifier uses an integer map index
+  `u16key(n, lambda i. ite(0 <= i < n, a[i], 0))`, where `n` is the length, `a` the unit array and `u16key`
+  one uninterpreted function without axioms: keys with equal length and units are the same term, other keys
+  are unconstrained. The LLVM backend reports `codegen/unsupported_type` (tests/llvm_pending.txt). Tests:
+  [accept](tests/spec/r6e_5a_u16_key_map.pruv), [lookup proof](tests/spec/r6e_5a_u16_key_found.pruv), [key written unit by unit](tests/spec/r6e_5a_u16_key_tail.pruv),
+  rejected also: [map_updated](tests/must_reject/sdl31_u16key_updated.pruv), [generic user fn](tests/must_reject/sdl31_u16key_user_fn.pruv),
+  [set of maps](tests/must_reject/sdl31_u16key_set_of_map.pruv), [inout map](tests/must_reject/sdl31_u16key_inout_map.pruv),
+  [value if of maps](tests/must_reject/sdl31_u16key_value_if_map.pruv),
+  [runtime](tests/runtime/sdl31_rt_u16_key_map.pruv), rejected: [different key](tests/spec/r6e_5a_u16_key_diff_reject.pruv),
+  [value type](tests/spec/r6e_5a_u16_key_value_reject.pruv), [no move](tests/spec/r6e_5a_u16_key_move_reject.pruv),
+  and `tests/must_reject/sdl31_u16key_*`. Rows: RUST_PARITY 19.58, 19.62.
 - R-6e-6 **One level of nested collections in aggregate records.** An owned aggregate may also have
   `Vec<String>`, `HashMap<String, bool>`, `HashMap<i64, bool>`, `HashMap<String, i64>` or
   `HashMap<i64, i64>` fields. An aggregate used as a collection element or value may also have a
@@ -1822,7 +1851,11 @@ fn tree_count(t: Tree) -> i64
   [write while live](tests/spec/r6e_31l_write_while_live.pruv), [`let mut`](tests/must_reject/sdl30_optview_let_mut.pruv),
   [owned binder](tests/must_reject/sdl30_optview_owned_binder.pruv), [byte source](tests/must_reject/sdl30_optview_bytes.pruv),
   [call source](tests/must_reject/sdl30_optview_call.pruv), [escape](tests/must_reject/sdl30_optview_escape.pruv),
-  [wrong length](tests/must_reject/sdl30_optview_len.pruv). Rows: RUST_PARITY 19.59, 19.60.
+  [wrong length](tests/must_reject/sdl30_optview_len.pruv), and (SD-LANG-31) moving the owner, assigning the whole
+  struct that owns the field, and writing the root while a view copy lives (all `type/borrow_conflict`):
+  [move owner](tests/must_reject/sdl31_optview_move_owner.pruv),
+  [whole struct](tests/must_reject/sdl31_optview_whole_struct.pruv),
+  [copy root](tests/must_reject/sdl31_optview_copy_root.pruv). Rows: RUST_PARITY 19.59, 19.60, 19.62.
 - R-6e-32 **Draining a range of a vector (SD-LANG-13, 2026-12-02).** `vec_drain::<T>(inout P, a: i64, b: i64) -> ()`
   removes the elements `[a, b)` of a `Vec<T>` or `VecDeque<T>` place and is a whole statement; it needs no `alloc`.
   The place follows R-6e-10 (an owned mutable local, an inout parameter or a mutable field, a deque place as for
@@ -4558,7 +4591,10 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [unit count](tests/spec/r6q_6c_unit_count.pruv), [adapter](tests/must_reject/sdl30_utf16_adapter.pruv),
   [zip](tests/must_reject/sdl30_utf16_zip.pruv), [not text](tests/must_reject/sdl30_utf16_not_text.pruv),
   [decreases](tests/must_reject/sdl30_utf16_decreases.pruv), [mutation](tests/must_reject/sdl30_utf16_mutate.pruv).
-  Rows: RUST_PARITY 19.59, 19.60.
+  SD-LANG-31: `index(u)` is 0 on loop entry, so an invariant that needs it holds on entry
+  ([index zero](tests/spec/r6q_6c_index_zero.pruv); with 1 instead it is `verify/invariant_entry`,
+  [reject](tests/spec/r6q_6c_index_zero_reject.pruv)); a pair binder `for (i, u) in s.encode_utf16()` is
+  `parse/for_iterable` ([pair binder](tests/must_reject/sdl31_utf16_pair.pruv)). Rows: RUST_PARITY 19.59, 19.60, 19.62.
 - R-6q-7 **Vec of plain records (SD-LANG-9, gap 50).** `for e in P` and `for e in P.iter()` (with every R-6q-4
   adapter) also accept `Vec<T>` with `T` a plain non-generic struct or enum: one that is `Copy` (fields and payloads
   are integers, `bool`, `f64`, fixed arrays, tuples, `Option`/`Result` and other plain records; no `String`, `Vec`, map
@@ -4671,7 +4707,16 @@ fn pair(n: i64) -> i64
   [no deadline break](tests/must_reject/sdl30_deadline_no_break.pruv),
   [refill on event](tests/must_reject/sdl30_deadline_refill.pruv),
   [time only measure](tests/must_reject/sdl30_deadline_time_only.pruv),
-  [deadline past a day](tests/must_reject/sdl30_deadline_day.pruv). Rows: RUST_PARITY 19.59, 19.60.
+  [deadline past a day](tests/must_reject/sdl30_deadline_day.pruv). SD-LANG-31: one call outside a loop proves the
+  reading did not go back and, with no event, `ev_now_ms(l) > before || ev_now_ms(l) >= d`; `ev_now_ms(l) >= d` alone
+  is `verify/assert`: the contract is weaker than the runtime on purpose. The runtime returns no event only once the
+  reading reaches `d` (it waits again after an earlier inner timeout), but the ensures allow a no-event result with a
+  reading that grew and is still below `d`, so a proof may not assume `ev_now_ms(l) >= d` after a timeout and the
+  loop form above keeps its `ev_now_ms(l) >= d` check and break. `d` exactly one day past the reading is accepted, one millisecond
+  more is `verify/call_requires`. Tests: [post-check](tests/spec/r6r_4a_post_check.pruv),
+  [runtime early return](tests/runtime/sdl31_rt_deadline_single.pruv),
+  rejected: [reached d only](tests/must_reject/sdl31_deadline_post_no_d.pruv),
+  [day plus one](tests/must_reject/sdl31_deadline_day_single.pruv). Rows: RUST_PARITY 19.59, 19.60, 19.62.
 - R-6r-5 **Value `if` of `Result<(), E>` (SD-LANG-5, 2026-12-01).** `()` counts as a value payload, so a value `if`
   or `match` may choose a `Result<(), E>` (and `Option<E>`, `Result<P, E>`) when `E` and `P` are values (R-6w-2), as in
   hand Rust `let e = if wire { env_check_wire(n) } else { env_check(n) };`. Each arm is proved under its path

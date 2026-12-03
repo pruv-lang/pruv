@@ -1990,3 +1990,21 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | LLVM `Vec<String>` header, then `Option<Vec<String>>` payload | not started (time): per-element String free (SPEC R-6e-31f note); today `codegen/unsupported_type` |
 | R-6o-8 A3 | not started (time): first a minimal failing program, fix only with a repro (19.58 design) |
 | codex read cells CPU (SHAPE-DIFF-34), P18a-2 (LLVM f64), grok gap 20 | unchanged, still open |
+
+### 19.62 SD-LANG-31 (2026-12-03)
+
+| item | done | rejects kept | proof story | LLVM |
+|---|---|---|---|---|
+| r7 `HashMap<[u16], i64>` | SPEC R-6e-5a: `[u16]` only in the key slot of `HashMap<..>` and `map_*::<..>` (value `i64` or `bool`); Rust `HashMap<Vec<u16>, i64>`, the stored key is a `move` of an owned `[u16]` binding, lookups borrow `&[u16]` (`m.get(k).copied()`, `get_mut(&k)`, `remove(&k)`); runtime `sdl31_rt_u16_key_map`, spec `r6e_5a_u16_key_map`, `r6e_5a_u16_key_found`, `r6e_5a_u16_key_tail` (a key written unit by unit finds the entry) | `sdl31_u16key_*` (value `[u16]`/str, `Option`/`Vec` of the map, set, call type argument, field, iteration, `map_take`, no `move`, use after move, absent/length claims, `ref [u16]` move `type/array_alias`, `map_lookup` key `type/small_int_unsupported`, value `if` `type/value_branch_owned`, different-key and pushed-key `Some` claims, `map_updated`, generic user map fn, set of maps, `inout` map, value `if` of map bindings); spec rejects `r6e_5a_u16_key_diff_reject`, `_value_reject`, `_move_reject` | key term `u16key(len, units masked to 0..len)`: equal content gives one key, different content is unconstrained (lookups of a different key are not proved absent) | `codegen/unsupported_type`, `tests/llvm_pending.txt` |
+| R-6o-8 A3 | closed as no repro: proved conclusions are pushed as their own path entries outside the reveal's recorded pushes, and dropping a fact only weakens the context (a completeness question, not a wrong accepted program); probes in `/Users/spica4345/Projects/pruv/work/sdlang31/a3` (main checkout notes) | n/a | unchanged | n/a |
+| SD-LANG-30 optional findings | tests only: deadline post-check with `d` (`r6r_4a_post_check`, reject `sdl31_deadline_post_no_d`), single call early return runtime `sdl31_rt_deadline_single` (both backends), day-limit pair (`d = now + 86400000` accepted, `sdl31_deadline_day_single` rejects one more), R-6e-31l conflicts `sdl31_optview_{move_owner,whole_struct,copy_root}`, pair binder `sdl31_utf16_pair`, `index(u) == 0` on entry (`r6q_6c_index_zero`, reject `_reject`) | as listed | unchanged | both (runtime) |
+
+### 19.63 SD-LANG-32 (open, from SD-LANG-31)
+
+| item | state |
+|---|---|
+| LLVM `Vec<String>` header, then `Option<Vec<String>>` payload | not started (time): per-element String free (SPEC R-6e-31f note); today `codegen/unsupported_type` |
+| r7 LLVM map | `HashMap<[u16], i64>` stays `llvm_pending`: the LLVM backend has `i64`/`bool`-keyed maps but no `[u16]` key encoding (hash and equality over length plus units) |
+| LLVM `Vec<String>` design input (SD-LANG-31 research) | mostly `llvmgen.rs`: take `Vec<String>` out of the needs-Rust gate, add the `Option` branch of `owns_positive`, drop/clone elements with the `u8` vector helpers (`pruv_vdrop__u8`, `pruv_vclone__u8`) in `g9_vec_texts`, free elements on `clear`/`drain`, update the `r6g9_10_llvm` expectation |
+| phantom alias of a map type | `type Drop<T> = i64; Drop<HashMap<[u16], String>>` (and `Drop<HashMap<i64, [u8]>>`; type arguments that fail the parser such as `[u16]` values stay rejected) is accepted as `i64`; no value or code, decide whether a dropped type argument must still be a valid type |
+| codex read cells CPU (SHAPE-DIFF-34), P18a-2 (LLVM f64), grok gap 20, clock saturation at 2^62 ms (SD-LANG-30 optional) | unchanged, still open |
