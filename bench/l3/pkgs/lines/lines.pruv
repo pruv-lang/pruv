@@ -21,8 +21,9 @@ pub fn jsonl_next(data: [u8], offset: i64, is_final: bool) -> JsonlStep
 }
 
 // Hand `parse(&data[lo..hi])`: the document borrows data[lo..hi) (no copy), the scanned tape is moved in.
-pub fn parse_range(data: [u8], lo: i64, hi: i64, max_records: i64) -> crate::json::JsonParse from(data) ! alloc
+pub fn parse_range(data: [u8], lo: i64, hi: i64, max_records: i64, max_depth: i64) -> crate::json::JsonParse from(data) ! alloc
   requires 0 <= max_records && (hi - lo <= 16777216 ==> max_records <= 16777216)
+  requires 1 <= max_depth && max_depth <= 128
   requires 0 <= lo && lo <= hi && hi <= len(data)
   ensures is_variant(result, crate::json::JsonParse::Failed) ==> (0 <= variant_field(result, crate::json::JsonParse::Failed, error).position && variant_field(result, crate::json::JsonParse::Failed, error).position <= hi - lo)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6 <= max_records
@@ -42,7 +43,7 @@ pub fn parse_range(data: [u8], lo: i64, hi: i64, max_records: i64) -> crate::jso
   let view: ref [u8] = subview(data, lo, hi);
   let invalid: i64 = crate::lex::validate_utf8(view, 0, n);
   if invalid >= 0 { return crate::json::JsonParse::Failed(crate::json::make_error(invalid, 4)); }
-  let checked: crate::parse::Checked = crate::parse::scan(view, max_records);
+  let checked: crate::parse::Checked = crate::parse::scan(view, max_records, max_depth);
   match checked {
     crate::parse::Checked::Rejected(position, kind) => {
       return crate::json::JsonParse::Failed(crate::json::make_error(position, kind));

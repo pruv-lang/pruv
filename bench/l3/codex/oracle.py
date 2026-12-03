@@ -192,6 +192,10 @@ def classify(label, actual, expected, case=None):
         return 'P1-invalid-utf8'
     if mode == 'probe-P6' and actual == {'error': 'timeout'}:
         return 'P6-id-token'
+    # P9 (SD37-N1): a line with 128 nested containers is rejected by Pruv (nesting bound 127, as the hand's serde_json
+    # `remaining_depth = 128`) and skipped; TS JSON.parse has no nesting limit and answers (Pruv times out).
+    if case and case.get('nesting', 0) >= 128 and actual == {'error': 'timeout'}:
+        return 'P9-nesting-depth'
     # CODEX_IMPORT_SPEC P5 and failure code 1/stage 0: bounded folder input is checked before spawn.
     if (actual == {'error': 'input-too-large'} and expected == {'error': 'engine-missing'}
             and case and len(expand(case.get('folder', '')).encode('utf-8', 'surrogatepass')) > 1000000):

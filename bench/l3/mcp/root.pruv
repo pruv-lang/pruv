@@ -114,7 +114,7 @@ pub fn mcp_check(command: str, argv: str, cwd: str, timeout_ms: i64) -> [i64] ! 
     } else if n >= 0 && n <= len(line) {
       // The trimmed line is parsed from its bounds in the line buffer; the document borrows that range (4.4zh-DB).
       let t: crate::util::Bounds = crate::util::trim_span(line,0,n);
-      let parsed: crate::json::JsonParse = crate::lines::parse_range(line,t.lo,t.hi, 1048576);
+      let parsed: crate::json::JsonParse = crate::lines::parse_range(line,t.lo,t.hi, 1048576, 128);
       match parsed {
         crate::json::JsonParse::Failed(e) => { }
         crate::json::JsonParse::Parsed(d) => {
