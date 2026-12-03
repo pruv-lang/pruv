@@ -140,7 +140,7 @@ pub fn session_threads(inout cx: crate::ent_state::Ctx) -> Result<(), crate::ent
   }
   let mut rec: [i64] = crate::ent_u16::zeros(4);
   crate::ent_packet::put_vs(inout rec, 1, 7, 4, n);
-  crate::ent_state::put_done(inout cx, pool, rec, tab, 1);
+  crate::ent_state::set_done(inout cx, crate::ent_state::Output { pool: move pool, rec: move rec, tab: Some(move tab) });
   return Ok::<(), crate::ent_state::Halt>(());
 }
 
@@ -148,11 +148,10 @@ pub fn session_threads(inout cx: crate::ent_state::Ctx) -> Result<(), crate::ent
 pub fn excluded_from_bound(inout cx: crate::ent_state::Ctx) -> Result<(), crate::ent_state::Halt> ! alloc
 {
   let r0: i64 = crate::ent_u16::clamp(crate::ent_packet::sec_start(cx.blob, 1), 33554432);
-  let e: ref [i64] = [];
   if temp_true(cx.blob, r0) {
     let mut rec: [i64] = crate::ent_u16::zeros(4);
     crate::ent_packet::put_vs(inout rec, 1, 3, 0, 0);
-    crate::ent_state::put_done(inout cx, e, rec, e, 0);
+    crate::ent_state::set_done(inout cx, crate::ent_state::Output { pool: alloc(0, 0), rec: move rec, tab: None });
     return Ok::<(), crate::ent_state::Halt>(());
   }
   let mut tab: [i64] = alloc(0, 0);
@@ -164,14 +163,15 @@ pub fn excluded_from_bound(inout cx: crate::ent_state::Ctx) -> Result<(), crate:
   let rp: i64 = crate::ent_u16::clamp(crate::ent_packet::sec_start(cx.ent, 1), 33554432);
   if crate::ent_u16::rd(cx.ent, rp + 4) == 1 {
     let rec: [i64] = throw_rec(cx.ent, rp + 5);
-    crate::ent_state::put_done(inout cx, e, rec, e, 0);
+    crate::ent_state::set_done(inout cx, crate::ent_state::Output { pool: alloc(0, 0), rec: move rec, tab: None });
     return Ok::<(), crate::ent_state::Halt>(());
   }
   let sec: i64 = crate::ent_u16::clamp(crate::ent_u16::rd(cx.ent, rp + 2), 1000000);
   let base: i64 = crate::ent_u16::clamp(crate::ent_packet::sec_start(cx.ent, sec), 33554432);
-  let rec: [i64; 4] = [0, crate::ent_u16::rd(cx.ent, base), crate::ent_u16::rd(cx.ent, base + 1), crate::ent_u16::rd(cx.ent, base + 2)];
+  let mut rec: [i64] = alloc(1, 0);
+  arr_push(inout rec, crate::ent_u16::rd(cx.ent, base), crate::ent_u16::rd(cx.ent, base + 1), crate::ent_u16::rd(cx.ent, base + 2));
   let out: [i64] = copy(crate::ent_value::blob_pool(cx.ent));
-  crate::ent_state::put_done(inout cx, out, rec, e, 0);
+  crate::ent_state::set_done(inout cx, crate::ent_state::Output { pool: move out, rec: move rec, tab: None });
   return Ok::<(), crate::ent_state::Halt>(());
 }
 

@@ -240,8 +240,8 @@ fn phase_item(inout cx: crate::ent_state::Ctx, inout rows: Rows) -> Result<(), c
     7 => { return opencode_item(inout cx, inout rows); }
     8 => { return qwen_item(inout cx, inout rows); }
     9 => {
-      let e: ref [i64] = [];
-      crate::ent_state::put_done(inout cx, e, [0], e, 0);
+      let rec: [i64] = alloc(1, 0);
+      crate::ent_state::set_done(inout cx, crate::ent_state::Output { pool: alloc(0, 0), rec: move rec, tab: None });
       return Err::<(), crate::ent_state::Halt>(crate::ent_state::Halt::Done);
     }
     _ => { return crate::ent_state::stop_fail(inout cx); }
@@ -277,8 +277,9 @@ fn place_rows(front: [i64], inout rows: Rows) -> [i64] ! alloc
 // s0 = the seq of the first request of the current item (R1: the await state keeps it in ck0 as phase + 16 * s0, so that the
 // continuity of start seq + dropped entries + kept log + current request can be checked). An item that completes in this step
 // is followed by one whose first request is the one this step emits (aseq).
-fn drive(inout cx: crate::ent_state::Ctx, aseq: i64, dseq: i64, s00: i64) -> [i64] ! alloc
+fn drive(take initial: crate::ent_state::Ctx, aseq: i64, dseq: i64, s00: i64) -> [i64] ! alloc
 {
+  let mut cx: crate::ent_state::Ctx = move initial;
   let mut s0: i64 = s00;
   let mut rows: Rows = Rows { pool: crate::ent_value::pool_new(), rec: alloc(0, 0) };
   for iter in 0..64 {
@@ -301,10 +302,18 @@ fn drive(inout cx: crate::ent_state::Ctx, aseq: i64, dseq: i64, s00: i64) -> [i6
     let pool: [i64] = place_rows(cx.rpool, inout rows);
     return crate::ent_state::replay_await(cx, aseq, pool, rows.rec);
   }
-  if cx.done != 0 {
-    let pool: [i64] = place_rows(cx.opool, inout rows);
-    let e: ref [i64] = [];
-    return crate::ent_packet::mk_packet(3, cx.op_id, dseq, 1, pool, cx.orec, e, rows.rec, cx.otab, cx.ontab);
+  let done: Option<crate::ent_state::Output> = replace(inout cx.out, None::<crate::ent_state::Output>);
+  match done {
+    Some(output) => {
+      let mut out: crate::ent_state::Output = move output;
+      let pool: [i64] = place_rows(out.pool, inout rows);
+      let e: ref [i64] = [];
+      match out.tab {
+        Some(tab) => { return crate::ent_packet::mk_packet(3, cx.op_id, dseq, 1, pool, out.rec, e, rows.rec, tab, 1); }
+        None => { return crate::ent_packet::mk_packet(3, cx.op_id, dseq, 1, pool, out.rec, e, rows.rec, e, 0); }
+      }
+    }
+    None => {}
   }
   return crate::ent_packet::boundary(1, cx.op_id, 2);
 }
@@ -317,7 +326,7 @@ pub fn import_begin(input: [i64]) -> [i64] ! alloc
   let blob: [i64] = crate::ent_state::repack(input, hi);
   let lg: [i64] = crate::ent_u16::empty();
   let mut cx: crate::ent_state::Ctx = crate::ent_state::ctx_new(1, id, move blob, move lg, crate::ent_u16::empty());
-  return drive(inout cx, 1, 0, 1);
+  return drive(move cx, 1, 0, 1);
 }
 
 pub fn import_step(prev: [i64], completion: [i64]) -> [i64] ! alloc
@@ -336,5 +345,5 @@ pub fn import_step(prev: [i64], completion: [i64]) -> [i64] ! alloc
   let blob: [i64] = copy(s.blob);
   let mut cx: crate::ent_state::Ctx = crate::ent_state::ctx_new(1, id, move blob, move lg, crate::ent_state::set_ck_arr0(s.ck));
   crate::ent_state::use_prev(inout cx, prev, false);
-  return drive(inout cx, seq + 1, seq, crate::ent_state::st_s0(1, s.ck));
+  return drive(move cx, seq + 1, seq, crate::ent_state::st_s0(1, s.ck));
 }

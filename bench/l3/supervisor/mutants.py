@@ -5,6 +5,7 @@ Each mutant is classified as rejected (verification or compilation fails), detec
 fails) or SURVIVED. Writes results/mutants.json.
 """
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,9 @@ WORK = HERE / 'work' / 'mut'
 
 MUTANTS = [
     ('stopped swapped', '                tag = 2;\n                p[4] = 1;', '                tag = 2;\n                p[4] = 2;'),
-    ('no draining after end', 'if ek == 3 { draining = true; }', 'if ek == 3 { draining = false; }'),
+    # Built under the test-only end_defer hook (R-6n-2a, gap SD26-END): the first empty read of each stream after the
+    # end event does not publish its end, so a loop that stops pumping at kind 3 never sees EOF.
+    ('no draining after end', 'if ek == 3 { draining = true; }', 'if ek == 3 { draining = false; }', 'end_defer'),
     ('no drain on stop', 'let mut more: bool = true;', 'let mut more: bool = false;'),
     ('signal status dropped', 'if x >= -2147483648 && x <= 2147483647 {', 'if x >= 0 && x <= 2147483647 {'),
     ('spawn failure as exit', '    p[1] = 2;\n    p[2] = code;', '    p[1] = 1;\n    p[2] = code;'),
@@ -40,22 +43,29 @@ def main():
     g2, run = common.configure(WORK)
     src = (HERE / 'supervise.pruv').read_text()
     rows = []
-    for name, old, new in MUTANTS:
-        assert src.count(old) == 1, name
+    # Baseline per async hook: the unmutated source must pass every fixture under the hook, else a detection means nothing.
+    hooks = sorted({m[3] for m in MUTANTS if len(m) > 3})
+    for name, old, new, *hook in [(f'baseline {h}', '', '', h) for h in hooks] + MUTANTS:
+        hook = hook[0] if hook else None
+        assert not old or src.count(old) == 1, name
         d = WORK / name.replace(' ', '_')
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
         for m in ('capfile',):  # tail and args come from the shared packages (--manifest)
             shutil.copy(HERE / f'{m}.pruv', d / f'{m}.pruv')
-        (d / 'supervise.pruv').write_text(src.replace(old, new))
+        (d / 'supervise.pruv').write_text(src.replace(old, new) if old else src)
         common.copy_manifest(HERE / 'supervise.pruv', d)
+        if hook:
+            os.environ['PRUV_ASYNC_TEST_HOOK'] = hook  # compile-time hook (tests/run_all.py "async_hook")
         try:
             exe = common.build(g2, run, 'rs', 'rust', d / 'supervise.pruv', d / 'build', test_a3.HARNESS, 'mut',
                                common.manifest_flags(d / 'supervise.pruv'))
         except Exception as exc:
+            os.environ.pop('PRUV_ASYNC_TEST_HOOK', None)
             rows.append(dict(mutant=name, result='rejected', detail=str(exc)[:300]))
             print(f'{name}: rejected', flush=True)
             continue
+        os.environ.pop('PRUV_ASYNC_TEST_HOOK', None)
         try:
             r = subprocess.run([str(exe)], input=payload, capture_output=True, text=True, timeout=180)
             got = r.stdout.splitlines()
@@ -64,7 +74,10 @@ def main():
                 bad.append(f'rc={r.returncode} lines={len(got)}')
         except subprocess.TimeoutExpired:
             bad = ['timeout']
-        result = 'detected' if bad else 'SURVIVED'
+        if not old:
+            result = 'baseline FAIL' if bad else 'baseline ok'
+        else:
+            result = 'detected' if bad else 'SURVIVED'
         rows.append(dict(mutant=name, result=result, detail=', '.join(bad)[:300]))
         print(f'{name}: {result} {bad[:5]}', flush=True)
     (HERE / 'results').mkdir(exist_ok=True)
