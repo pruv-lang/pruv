@@ -381,9 +381,8 @@ at SHAPE-DIFF-18 (commit 027ad73e). Cost is the reviewer's source-level guess, n
 ## SHAPE-DIFF-40
 
 - 4.4v-PB / 4.4v-TR closed: `rpc::step` calls `transport::receive_until(l, ck.slot, ck.timer, ck.deadline, 8388608, ..)`.
-  `Check.deadline` is `ev_now_ms(l) + ms` taken in `check` next to `ev_add_timer`; the reading is the one of the last
-  `ev_wait_until`, so the deadline can be earlier than the hand `Instant::now() + timeout` by at most the time since
-  that refresh (spawn). Status -1 maps to fail 5 (timeout), every other negative status to fail 6 (read failed).
+  `Check.deadline` is `ev_now_ms(l) + ms` taken in `check` next to `ev_add_timer`, after `l = ev_refresh(move l)`
+  (SHAPE-DIFF-42, R-6r-4c: a fresh reading after the spawn, as the hand `Instant::now() + timeout`; was the `ev_new` reading). Status -1 maps to fail 5 (timeout), every other negative status to fail 6 (read failed).
 - Left (older, not new): after stdout EOF the hand `step(true)` reports read-failed at once on `Disconnected`; Pruv
   waits for the child's exit (-4, read-failed) or the deadline (-1, timeout), as the codex hand does. No hand change.
 
@@ -395,3 +394,10 @@ at SHAPE-DIFF-18 (commit 027ad73e). Cost is the reviewer's source-level guess, n
   deadline is a timeout, as `transport::wait_after_eof` and the codex hand. Fixture
   `acp-p7-stdout-closed-child-stays-alive` (stdout closed, child alive) expects timeout in the oracle and Pruv. This
   closes the SHAPE-DIFF-40 "Left" item above.
+
+## SHAPE-DIFF-42
+
+- CLOSED failure-move row (SHAPE-DIFF-41 diff applied): `load_check` moves `ck.raw` and `ck.detail` out of the let
+  local `ck` on both failure paths without the `alloc(0, 0)` refills (consuming form), as the hand moves the fields.
+- `check` takes `Check.deadline` after `l = ev_refresh(move l)` (R-6r-4c), the hand's `Instant::now() + ms` after the
+  spawn (see the SHAPE-DIFF-40 deadline row).

@@ -792,8 +792,8 @@ fn start(binary: str, home: str, folder: str, timeout_ms: i64, inout ck: Check) 
   if ms <= 0 { ms = 20000; }
   if ms > 86400000 { ms = 86400000; }
   ck.budget = ms;
-  // the reading is the one ev_new took (refreshed only by ev_wait_until): at most the spawn time earlier than the hand's
-  // `Instant::now() + ms` after spawn; the timer still fires at its own time
+  // a fresh reading after the spawn, as the hand's `Instant::now() + ms` (R-6r-4c)
+  l = ev_refresh(move l);
   ck.deadline = ev_now_ms(l) + ms;
   l = ev_add_timer(move l, ms);
   ck.timer = ev_last(l);
@@ -1003,9 +1003,7 @@ pub fn load_check(binary: str, home: str, folder: str, thread: str, timeout_ms: 
     // the hand returns at once when the spawn fails: no buffers are made
     crate::transport::close(move l, ck.slot);
     let r1: [u8] = move ck.raw;
-    ck.raw = alloc(0, 0);
     let d1: [u8] = move ck.detail;
-    ck.detail = alloc(0, 0);
     return failure(ck.fail, ck.stage, move r1, move d1);
   }
   let mut st: crate::transport::Reader = crate::transport::reader_new();
@@ -1037,11 +1035,9 @@ pub fn load_check(binary: str, home: str, folder: str, thread: str, timeout_ms: 
   }
   crate::transport::close(move l, ck.slot);
   if ck.fail != 0 {
-    // a moved field must be refilled by the next statement (no struct destructuring; an empty Vec does not allocate)
+    // ck is a let local record: the field moves need no refill (consuming form), as the hand moves ck.raw, ck.detail
     let rw: [u8] = move ck.raw;
-    ck.raw = alloc(0, 0);
     let dt: [u8] = move ck.detail;
-    ck.detail = alloc(0, 0);
     return failure(ck.fail, ck.stage, move rw, move dt);
   }
   let meta: [i64] = crate::packet::meta_new(3);
