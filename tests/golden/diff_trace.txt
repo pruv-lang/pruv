@@ -1768,6 +1768,8 @@ must_reject|tests/must_reject/r6e_25_deque_second.pruv	1 case: obl=3 1	default=a
 must_reject|tests/must_reject/r6e_25_deque_shift_index.pruv	1 case: obl=2 1	default=d29c225fcd40
 must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: obl=0 1	default=b1254d861fdc
 must_reject|tests/must_reject/r6f_11_u16_option_result.pruv	1 case: obl=0 1	default=6d314ac7acf8
+must_reject|tests/must_reject/r6f_12_inout_vec_string.pruv	1 case: obl=0 1	default=bbcf879af797
+must_reject|tests/must_reject/r6f_12_option_vec_string.pruv	1 case: obl=0 1	default=ed82b001a59b
 must_reject|tests/must_reject/r6f_7_escape.pruv	1 case: obl=0 1	default=189a04fa4514
 must_reject|tests/must_reject/r6f_7_from_dup.pruv	1 case: obl=0 1	default=7200c70da04b
 must_reject|tests/must_reject/r6f_7_from_empty.pruv	1 case: obl=0 1	default=4158b7f608db
