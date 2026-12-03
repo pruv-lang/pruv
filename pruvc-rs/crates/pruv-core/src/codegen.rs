@@ -6735,10 +6735,12 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         format!("unsafe {{ pruv_fa.get_unchecked({}) }}", rng)
                     } else {
                         head.push_str("if pruv_lo < 0 || pruv_lo > pruv_hi || pruv_hi > (pruv_fa.len() as i64) { pruv_oob(pruv_hi, pruv_fa.len()) } if pruv_b < 0 || pruv_b > 255 { panic!(\"pruv: element out of range: {} (u8 0..=255)\", pruv_b) } ");
-                        format!("pruv_fa[{}]", rng)
+                        format!("&pruv_fa[{}]", rng)
                     };
+                    // SD-LANG-32 (R-6g5-3a): libc memchr as on LLVM and in hand std `read_until` (std links libc; no
+                    // crate); an empty range has no match and never reaches memchr
                     return Ok(format!(
-                        "{}match {}.iter().position(|&pruv_x| pruv_x == pruv_b as u8) {{ Some(pruv_p) => pruv_lo + pruv_p as i64, None => pruv_hi }} }}",
+                        "{}let pruv_s: &[u8] = {}; if pruv_s.is_empty() {{ pruv_hi }} else {{ extern \"C\" {{ fn memchr(s: *const u8, c: i32, n: usize) -> *const u8; }} let pruv_q = unsafe {{ memchr(pruv_s.as_ptr(), (pruv_b as u8) as i32, pruv_s.len()) }}; if pruv_q.is_null() {{ pruv_hi }} else {{ pruv_lo + (pruv_q as usize - pruv_s.as_ptr() as usize) as i64 }} }} }}",
                         head, sl
                     ));
                 }

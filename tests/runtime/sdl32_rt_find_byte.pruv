@@ -1,0 +1,16 @@
+// SD-LANG-32 R-6g5-3a: find_byte lowers to memchr on both backends (hand std read_until / memchr).
+// The first b in a[lo..hi] or hi: empty range, match at lo, at hi - 1, outside the range, byte 0 and 255.
+pub fn probe(n: i64, at: i64, b: i64, lo: i64, hi: i64) -> i64 ! alloc
+  requires 1 <= n && n <= 100000 && 0 <= at && at < n && 0 <= b && b <= 254
+  requires 0 <= lo && lo <= hi && hi <= n
+  ensures lo <= result && result <= hi
+{
+  let mut a: [u8] = alloc(n, b + 1);
+  a[at] = b;
+  return find_byte(a, b, lo, hi);
+}
+pub fn text(lo: i64) -> i64
+  requires 0 <= lo && lo <= 9
+{
+  return find_byte("ab\ncd\nef\n", 10, lo, 9);
+}

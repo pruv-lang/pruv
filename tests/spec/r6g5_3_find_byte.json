@@ -1,6 +1,6 @@
 {
   "gen_contains": [
-    ".iter().position(|&pruv_x| pruv_x == pruv_b as u8)",
+    "memchr(pruv_s.as_ptr(), (pruv_b as u8) as i32, pruv_s.len())",
     ".as_bytes()"
   ],
   "run": {

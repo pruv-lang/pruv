@@ -2580,12 +2580,19 @@ borrowed value is live.
   (`type/effect_in_contract` in a contract) and has no effects. The verifier proves, in order,
   `0 <= lo`, `lo <= hi`, `hi <= len(a)` (`verify/index_oob`) and `0 <= b <= 255` (`verify/elem_range`).
   The result `r` then satisfies `lo <= r <= hi`, `forall k in lo..r: a[k] != b`, and `r < hi ==> a[r] == b`:
-  it is the first match, or `hi` when there is none. A non-byte array is `type/type_mismatch`. Rust emits
-  `a[lo..hi].iter().position(|&x| x == b as u8)` (unchecked slicing when verified). LLVM calls `memchr`
-  on a non-empty range. Safe mode checks the range and the byte value at run time.
+  it is the first match, or `hi` when there is none. A non-byte array is `type/type_mismatch`. Both
+  backends call `memchr` on a non-empty range (R-6g5-3a). Safe mode checks the range and the byte value at
+  run time.
   Tests: [find byte](tests/spec/r6g5_3_find_byte.pruv), [contract](tests/spec/r6g5_3_find_contract.pruv),
   [i64 array](tests/spec/r6g5_3_find_words.pruv), [range](tests/spec/r6g5_3_find_range.pruv),
   [byte value](tests/spec/r6g5_3_find_value.pruv), [result bound](tests/spec/r6g5_3_find_past.pruv).
+- R-6g5-3a **`find_byte` code shape.** Rust emits the C library `memchr` (declared in a local
+  `extern "C"` block; std already links the C library, no crate) on `a[lo..hi]` (unchecked slicing when
+  verified), the shape of hand `BufRead::read_until`; an empty range returns `hi` without the call, and a
+  null result is `hi`, else `lo` plus the match offset. LLVM emits the same call (`declare ptr @memchr`).
+  The proof contract is R-6g5-3 unchanged. Tests: [shape](tests/spec/r6g5_3a_find_memchr.pruv), [no match
+  is `hi`](tests/spec/r6g5_3a_find_memchr_reject.pruv), [runtime both backends, verified and safe mode, empty
+  range, match at `lo` and at `hi - 1`, bytes 0 and 254, string literal](tests/runtime/sdl32_rt_find_byte.pruv).
 - R-6g5-4 **Entry value of a scalar `inout`.** `old(x)` also names the entry value of a whole `inout`
   parameter of type `i64` or `bool`, in `ensures`, loop invariants and asserts. The verifier keeps the
   entry value as an immutable snapshot, as for arrays and structs; at a call site `old(x)` in the callee
