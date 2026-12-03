@@ -152,6 +152,11 @@ def cmd_run(a):
                     rc = "timeout"
             r = collect(od, fam, seed)
             r["rc"], r["secs"] = rc, round(time.time() - t0, 1)
+            if rc != 0 and not r["findings"]:
+                # a harness gate (e.g. g2_shortfall) or a time-out failed the run without a failure case folder
+                r["findings"].append({"family": fam, "seed": seed, "case": "-", "classes": ["other"],
+                                      "failures": [{"kind": "run_rc", "detail": "rc=%s kinds=%s" % (
+                                          rc, json.dumps(r.get("summary_kinds", {})))}], "files": {}})
             recs.append(r)
             line = "%s seed %s rc=%s %.0fs totals=%s findings=%d" % (
                 fam, seed, rc, r["secs"], json.dumps(r["totals"]), len(r["findings"]))
