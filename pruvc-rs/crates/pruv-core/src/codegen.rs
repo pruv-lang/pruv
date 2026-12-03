@@ -9507,7 +9507,7 @@ fn pruv_ev_direct_threads(l: &mut pruv_Loop) {
 mod pruv_ev_win {
     pub type H = *mut ::std::ffi::c_void;
     #[repr(C)] pub struct Overlapped { pub internal: usize, pub internal_high: usize, pub offset: u32, pub offset_high: u32, pub event: H }
-    pub const ERROR_IO_PENDING: u32 = 997; pub const WAIT_OBJECT_0: u32 = 0; pub const INFINITE: u32 = 0xFFFF_FFFF;
+    pub const ERROR_IO_PENDING: u32 = 997; pub const WAIT_OBJECT_0: u32 = 0; pub const WAIT_TIMEOUT: u32 = 258; pub const INFINITE: u32 = 0xFFFF_FFFF;
     #[link(name = "kernel32")]
     extern "system" {
         pub fn WriteFile(h: H, buf: *const u8, n: u32, done: *mut u32, ov: *mut Overlapped) -> i32;
@@ -9539,14 +9539,18 @@ fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadlin
         let mut done=0u32;
         if unsafe { WriteFile(h,data[off..].as_ptr(),n,&mut done,&mut ov) }==0 {
             if unsafe { GetLastError() }!=ERROR_IO_PENDING { r=1; break; }
-            let ms=(((deadline.saturating_duration_since(now)).as_micros()+999)/1000).min((INFINITE-1) as u128) as u32;
-            let waited=unsafe { WaitForSingleObject(ev,ms) }==WAIT_OBJECT_0;
-            if !waited { unsafe { CancelIoEx(h,&mut ov); } }
+            // the wait is measured from after the WriteFile call, so it never runs past the absolute deadline
+            let left=deadline.saturating_duration_since(::std::time::Instant::now());
+            let ms=((left.as_micros()+999)/1000).min((INFINITE-1) as u128) as u32;
+            let w=unsafe { WaitForSingleObject(ev,ms) };
+            if w!=WAIT_OBJECT_0 { unsafe { CancelIoEx(h,&mut ov); } }
             // the pending write is waited out in every case: `ov` and the borrowed bytes stay alive until it ends
             let ok=unsafe { GetOverlappedResult(h,&mut ov,&mut done,1) }!=0;
             off+=done as usize;
-            if !waited { if off<data.len() { r=2; } break; }
-            if !ok { r=1; break; }
+            // a missed deadline is 2 even when the cancelled write finished meanwhile (stdin is half-closed, as on
+            // unix); a failed wait is a write error
+            if w==WAIT_TIMEOUT { r=2; break; }
+            if w!=WAIT_OBJECT_0 || !ok { r=1; break; }
         } else { off+=done as usize; }
         if done==0 && r==0 && off<data.len() { r=1; }
     }

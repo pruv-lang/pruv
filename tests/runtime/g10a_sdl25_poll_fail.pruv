@@ -49,7 +49,7 @@ pub fn gather(program: str, mode: str, arg: str, ms: i64) -> [u8] ! async, net, 
 }
 // cap: `flood size 0` writes `size` bytes to stdout and to stderr in 4096-byte turns. Phase 1 reads stdout only, until
 // `want` bytes or a timeout: while fewer than `lo` bytes came the wait is 30 s (reaching `lo` must not depend on the
-// machine load, SD-LANG-36), after that 2000 ms (a held child ends phase 1 early, which only keeps the count below
+// machine load or on stderr readiness, SD-LANG-36), after that 2000 ms (a held child ends phase 1 early, which only keeps the count below
 // `want`); phase 2 reads both streams to end of file. Returns phase-1 stdout + (stdout << 21) + (stderr << 42), or -k
 // on a failed step.
 pub fn cap(program: str, size: str, lo: i64, want: i64) -> i64 ! async, net, proc, alloc
@@ -70,8 +70,13 @@ pub fn cap(program: str, size: str, lo: i64, want: i64) -> i64 ! async, net, pro
   let mut n: i64 = 0;
   let mut first: i64 = 0;
   let mut going: bool = true;
-  let mut rounds: i64 = 100000;
-  while going && ev_ok(l) && rounds > 0 decreases rounds {
+  // a ready stderr makes ev_wait return at once while stdout may still be empty, so reaching `lo` is bounded by the
+  // clock (30 s), not by a round count; the 100000 rounds count only after `lo`
+  l = ev_refresh(move l);
+  let t0: i64 = ev_now_ms(l);
+  let mut rounds: i64 = 1099511627776;
+  let mut after: i64 = 100000;
+  while going && ev_ok(l) && rounds > 0 && after > 0 decreases rounds {
     let mut ms: i64 = 2000;
     if first < lo { ms = 30000; }
     l = ev_wait(move l, ms);
@@ -81,6 +86,12 @@ pub fn cap(program: str, size: str, lo: i64, want: i64) -> i64 ! async, net, pro
       l = ev_proc_read_into(move l, 0, 1, inout chunk, inout n);
       first = first + n;
       if first >= want { going = false; }
+    }
+    if first < lo {
+      l = ev_refresh(move l);
+      if ev_now_ms(l) - t0 > 30000 { going = false; }
+    } else {
+      after = after - 1;
     }
     rounds = rounds - 1;
   }

@@ -1228,8 +1228,10 @@ fn tree_count(t: Tree) -> i64
   [negative drain start](tests/runtime/sdl35_rt_neg_drain.pruv); must_reject [negative count](tests/must_reject/sdl34_vec_truncate_neg.pruv); spec [LLVM stop text](tests/spec/r6e_10c_stop_text.pruv), [verified negative count](tests/spec/r6e_10c_stop_neg.pruv).
 - R-6e-10d **Stop flushes host output (SD-LANG-36).** Before a native `Vec` stop (R-6e-10c) or another LLVM string
   stop writes its message, the LLVM back end calls the runtime's `pruv_stop_flush_v1`, which flushes the Rust host's
-  `stdout` (`pruv_host_flush` in the Rust allocator runtime) and every C stream, as every runtime panic does; the Rust
-  back end flushes before its stop as well. So text the host printed without a newline before the call is on stdout
+  `stdout` (`pruv_host_flush` in the Rust allocator runtime) and every C stream (`fflush(NULL)`; the bounds panics flush
+  the host `stdout` and C `stdout`) before the message goes to stderr. The Rust back end stops with `panic!`: the message
+  goes to stderr first and std flushes its buffered `stdout` at exit, so the stdout text is complete on both back ends
+  but the relative order of the two streams is not part of the rule. So text the host printed without a newline before the call is on stdout
   when the program exits with 101 (LLVM lost it before). Tests: runtime both back ends, `--no-verify` with and without
   `--foreign-checks all`: [buffered stdout before a stop](tests/runtime/sdl36_rt_stop_flush.pruv); must_reject
   [drain end past the length](tests/must_reject/sdl36_stop_flush_drain_end.pruv) (`verify/call_requires`); spec
@@ -1989,8 +1991,9 @@ fn tree_count(t: Tree) -> i64
   scope end, and every partial-move error above applies unchanged (an `inout` root still needs the next-statement
   restore; a plain read parameter cannot give up a field at all, `type/foreign_move` even with a restore). Scope: a
   record with a `HashSet` field is not an aggregate, so it cannot be a `take` parameter (`type/foreign_move` at the
-  function); `Vec`/`VecDeque` fields work on both back ends, a `HashMap` field is Rust only (LLVM
-  `codegen/unsupported_type`, owned map fields need the Rust back end). Scope tests:
+  function); `Vec`/`VecDeque` fields work on both back ends; moving a `HashMap` field out of a `take` record is Rust only (LLVM
+  `codegen/unsupported_type`). LLVM records may still own the maps of R-6z1-13b (`i64`/`bool` keys with
+  `Option<f64>` or flat record values) and read or update them in place; only this field move needs the Rust back end. Scope tests:
   [HashSet take](tests/must_reject/sdl34_fm_hashset_take.pruv), [plain parameter](tests/must_reject/sdl34_fm_plain_param.pruv),
   [HashMap field on LLVM](tests/must_reject/sdl34_fm_map_field_llvm.pruv). Tests: [accept](tests/spec/r6g8_5b_field_collection_move.pruv),
   [sibling field after move (SD-LANG-36)](tests/spec/r6g8_5b_sibling_after_move.pruv),
@@ -3784,7 +3787,9 @@ whatever a descendant holds (R-6l-5).
   child's stdout on a reader thread on every target. On windows the runtime now writes like R-6l-5d: std opens the
   runtime's end of a piped stdin with `FILE_FLAG_OVERLAPPED`, so each `WriteFile` is overlapped and the call waits on
   its event until the deadline; a write still pending then is cancelled (`CancelIoEx`) and always waited out
-  (`GetOverlappedResult`) before the borrowed bytes are released, and stdin is half-closed at once. The request is not
+  (`GetOverlappedResult`) before the borrowed bytes are released, and stdin is half-closed at once. The wait time is
+  recomputed from the deadline after each pending write; a missed deadline (`WAIT_TIMEOUT`) always gives code 2 with
+  the half-close, and a failed wait or write gives 1. The request is not
   copied (before: `data.to_vec()` into the writer job) and no writer thread is started or left. The first write is
   always tried and a later one only before the deadline, as on unix. R29 stays: the windows output pipes keep their
   reader threads (the hand uses one there too), so the direct read of R-6l-5e stays unix only, and a child that
@@ -5976,7 +5981,8 @@ and R-6z1-7.
   [trusted postcondition](tests/must_reject/sdl36_f64_foreign_ensures.pruv).
   Other floating-point host signatures, including nested record parameters,
   raw C entries, and trusted calls combining `f64` with optional results keep the LLVM `codegen/unsupported_type`
-  diagnostic ([nested record](tests/spec/r6z1_host_nested_record_llvm.pruv), [raw C](tests/spec/r6z1_host_raw_c_llvm.pruv), [optional foreign result](tests/spec/r6z1_foreign_mixed_llvm.pruv)). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
+  diagnostic (a raw C entry whose signature also fails the raw-entry integer check reports that earlier
+  `codegen/small_int_unsupported` first; the `f64` check runs after it) ([nested record](tests/spec/r6z1_host_nested_record_llvm.pruv), [raw C](tests/spec/r6z1_host_raw_c_llvm.pruv), [optional foreign result](tests/spec/r6z1_foreign_mixed_llvm.pruv)). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
   host arrays do ([runtime](tests/runtime/sdl33_rt_f64_host_len.pruv)). Tests:
   [LLVM record across the host ABI](tests/spec/r6z1_compound_llvm.pruv),
   [host and trusted](tests/spec/r6z1_host.pruv), [G6 turns](tests/spec/r6z1_g6_turns.pruv),
