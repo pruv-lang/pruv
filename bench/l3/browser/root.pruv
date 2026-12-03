@@ -1,0 +1,139 @@
+// LMAP-L: the browser rules of desktop/browser/read-diff.ts (`baselineProblem`, `mostlyChanged`),
+// desktop/browser/takeover.ts (`takeoverBlocks`) and desktop/browser/totp.ts (`secondsLeft`), Lair 657ef63e, ported from
+// hand/browser.rs with the same structure (README.md has the structure table). `rasterSide` (desktop/svg-raster.ts) has
+// no port here: it needs f64 `Math.round` (LG-20 gap row); hand Rust and the judge cover it.
+
+// ---------------------------------------------------------------- byte helpers
+fn same(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && (forall k in 0..len(a): a[k] == b[k]))
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a) && len(a) == len(b)
+    invariant forall q in 0..k: a[q] == b[q]
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- desktop/browser/read-diff.ts
+pub enum DiffFallback { NoBase, Session, Doc, Restore, Share, Half, Limit }
+
+// `DiffMeta`: the fields a baseline and a new read must share.
+struct DiffMeta { session_id: String, doc: i64, restore_gen: i64, share_gen: i64 }
+
+// `Baseline | 'over' | null`. Only the `DiffMeta` part of a baseline is read here.
+enum BaseIn { Missing, Over, Has(b: DiffMeta) }
+
+// `baselineProblem(base, meta)`: why the baseline cannot be used, None when it can. Order: none, limit, session, doc,
+// restore, share.
+fn baseline_problem(base: BaseIn, meta: DiffMeta) -> Option<DiffFallback>
+  ensures is_variant(base, BaseIn::Missing) == (result == Some(DiffFallback::NoBase))
+  ensures is_variant(base, BaseIn::Over) == (result == Some(DiffFallback::Limit))
+  ensures !is_variant(base, BaseIn::Has) || (len(variant_field(base, BaseIn::Has, b).session_id) == len(meta.session_id) && (forall k in 0..len(meta.session_id): variant_field(base, BaseIn::Has, b).session_id[k] == meta.session_id[k])) || result == Some(DiffFallback::Session)
+  ensures !is_variant(base, BaseIn::Has) || !(len(variant_field(base, BaseIn::Has, b).session_id) == len(meta.session_id) && (forall k in 0..len(meta.session_id): variant_field(base, BaseIn::Has, b).session_id[k] == meta.session_id[k])) || variant_field(base, BaseIn::Has, b).doc == meta.doc || result == Some(DiffFallback::Doc)
+  ensures !is_variant(base, BaseIn::Has) || !(len(variant_field(base, BaseIn::Has, b).session_id) == len(meta.session_id) && (forall k in 0..len(meta.session_id): variant_field(base, BaseIn::Has, b).session_id[k] == meta.session_id[k])) || variant_field(base, BaseIn::Has, b).doc != meta.doc || variant_field(base, BaseIn::Has, b).restore_gen == meta.restore_gen || result == Some(DiffFallback::Restore)
+  ensures !is_variant(base, BaseIn::Has) || !(len(variant_field(base, BaseIn::Has, b).session_id) == len(meta.session_id) && (forall k in 0..len(meta.session_id): variant_field(base, BaseIn::Has, b).session_id[k] == meta.session_id[k])) || variant_field(base, BaseIn::Has, b).doc != meta.doc || variant_field(base, BaseIn::Has, b).restore_gen != meta.restore_gen || variant_field(base, BaseIn::Has, b).share_gen == meta.share_gen || result == Some(DiffFallback::Share)
+  ensures !is_variant(base, BaseIn::Has) || !(len(variant_field(base, BaseIn::Has, b).session_id) == len(meta.session_id) && (forall k in 0..len(meta.session_id): variant_field(base, BaseIn::Has, b).session_id[k] == meta.session_id[k])) || variant_field(base, BaseIn::Has, b).doc != meta.doc || variant_field(base, BaseIn::Has, b).restore_gen != meta.restore_gen || variant_field(base, BaseIn::Has, b).share_gen != meta.share_gen || result == None
+{
+  match base {
+    BaseIn::Missing => { return Some(DiffFallback::NoBase); }
+    BaseIn::Over => { return Some(DiffFallback::Limit); }
+    BaseIn::Has(b) => {
+      if !same(b.session_id, meta.session_id) {
+        return Some(DiffFallback::Session);
+      }
+      if b.doc != meta.doc {
+        return Some(DiffFallback::Doc);
+      }
+      if b.restore_gen != meta.restore_gen {
+        return Some(DiffFallback::Restore);
+      }
+      if b.share_gen != meta.share_gen {
+        return Some(DiffFallback::Share);
+      }
+      return None;
+    }
+  }
+}
+
+pub const LINES_LIMIT: i64 = 1099511627776;
+
+// `mostlyChanged(plan, baseLines, nextLines)`: only `plan.added.length` and `plan.removed.length` are read.
+pub fn mostly_changed(added: i64, removed: i64, base_lines: i64, next_lines: i64) -> bool
+  requires 0 <= added && added <= LINES_LIMIT && 0 <= removed && removed <= LINES_LIMIT
+  requires 0 <= base_lines && base_lines <= LINES_LIMIT && 0 <= next_lines && next_lines <= LINES_LIMIT
+  ensures result == ((added * 2 > base_lines && added * 2 > next_lines) || (removed * 2 > base_lines && removed * 2 > next_lines))
+{
+  let mut changed: i64 = removed;
+  if added > removed {
+    changed = added;
+  }
+  let mut lines: i64 = next_lines;
+  if base_lines > next_lines {
+    lines = base_lines;
+  }
+  return changed * 2 > lines;
+}
+
+// ---------------------------------------------------------------- desktop/browser/takeover.ts
+// `takeoverBlocks(op)`: every op outside the local table `OPEN_OPS` is blocked while a person holds the tab.
+// LG-2: `op == "list"` cannot be written in a contract, so the five words are pinned byte by byte.
+pub fn takeover_blocks(op: str) -> bool
+  ensures result == !((len(op) == 4 && op[0] == 108 && op[1] == 105 && op[2] == 115 && op[3] == 116) || (len(op) == 4 && op[0] == 111 && op[1] == 112 && op[2] == 101 && op[3] == 110) || (len(op) == 9 && op[0] == 100 && op[1] == 111 && op[2] == 119 && op[3] == 110 && op[4] == 108 && op[5] == 111 && op[6] == 97 && op[7] == 100 && op[8] == 115) || (len(op) == 13 && op[0] == 104 && op[1] == 97 && op[2] == 110 && op[3] == 100 && op[4] == 111 && op[5] == 102 && op[6] == 102 && op[7] == 45 && op[8] == 115 && op[9] == 116 && op[10] == 97 && op[11] == 114 && op[12] == 116) || (len(op) == 11 && op[0] == 104 && op[1] == 97 && op[2] == 110 && op[3] == 100 && op[4] == 111 && op[5] == 102 && op[6] == 102 && op[7] == 45 && op[8] == 101 && op[9] == 110 && op[10] == 100))
+{
+  return !(same(op, "list") || same(op, "open") || same(op, "downloads") || same(op, "handoff-start") || same(op, "handoff-end"));
+}
+
+// ---------------------------------------------------------------- desktop/browser/totp.ts
+pub const NOW_LIMIT: i64 = 9007199254740992;
+
+// `secondsLeft(config, nowMs)`: only `config.period` (15..120, the parser's range) is read; `now_ms >= 0` whole ms, so
+// the i64 `/` is the floor of the TS.
+pub fn seconds_left(period: i64, now_ms: i64) -> i64
+  requires 15 <= period && period <= 120
+  requires 0 <= now_ms && now_ms <= NOW_LIMIT
+  ensures result == period - (now_ms / 1000) % period
+  ensures 1 <= result && result <= period
+{
+  let seconds: i64 = now_ms / 1000;
+  return period - seconds % period;
+}
+
+// ---------------------------------------------------------------- harness drivers
+// `kind` 0 null, 1 'over', 2 a baseline; returns -1 for no problem, else the `DiffFallback` index.
+pub fn problem_test(kind: i64, b_session: str, b_doc: i64, b_restore: i64, b_share: i64, m_session: str, m_doc: i64, m_restore: i64, m_share: i64) -> i64 ! alloc
+  ensures -1 <= result && result <= 6
+  ensures kind != 0 || result == 0
+  ensures kind != 1 || result == 6
+{
+  let mut base: BaseIn = BaseIn::Missing;
+  if kind == 1 {
+    base = BaseIn::Over;
+  } else if kind >= 2 {
+    base = BaseIn::Has(DiffMeta { session_id: string_from(b_session), doc: b_doc, restore_gen: b_restore, share_gen: b_share });
+  }
+  let meta: DiffMeta = DiffMeta { session_id: string_from(m_session), doc: m_doc, restore_gen: m_restore, share_gen: m_share };
+  match baseline_problem(base, meta) {
+    Some(f) => {
+      match f {
+        DiffFallback::NoBase => { return 0; }
+        DiffFallback::Session => { return 1; }
+        DiffFallback::Doc => { return 2; }
+        DiffFallback::Restore => { return 3; }
+        DiffFallback::Share => { return 4; }
+        DiffFallback::Half => { return 5; }
+        DiffFallback::Limit => { return 6; }
+      }
+    }
+    None => { return -1; }
+  }
+}
