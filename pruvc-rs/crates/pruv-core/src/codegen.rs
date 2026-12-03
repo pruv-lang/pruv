@@ -6993,6 +6993,13 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         n, a0, a1, n
                     ));
                 }
+                if n == "trailing_zeros" {
+                    let input = arg(a, 0)?;
+                    let ty = crate::check::expr_ty(input).as_deref()
+                        .ok_or_else(|| "missing trailing_zeros argument type".to_string())?;
+                    let value = self.e(input)?;
+                    return Ok(format!("(({value} as {ty}).trailing_zeros() as i64)"));
+                }
                 if n == "is_char_boundary" {
                     // G2 B2
                     // SD-LANG-16 (R-6g8-2d): a `String` argument is read as its `&str`

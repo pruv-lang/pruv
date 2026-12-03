@@ -1,0 +1,5 @@
+// R-6v-1 (SD-LANG-32): an alias parameter that the right side never uses is type/type_parameter, as hand Rust E0091.
+// Before, the dropped argument was never checked, so Drop<HashMap<[u16], String>> and Drop<Nope> were accepted as i64.
+type Drop<T> = i64;
+fn f(x: Drop<HashMap<[u16], String>>) -> i64 { return x; }
+fn main() -> i64 { return f(1); }

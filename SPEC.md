@@ -1087,9 +1087,8 @@ fn tree_count(t: Tree) -> i64
   an owned key by `move` of an owned binding (a local or a `take` parameter); any other key is
   `type/foreign_move`, and moving a borrowed array (a `ref` or `inout` `[u16]` parameter) is `type/array_alias`.
   `map_take` and iteration are `type/foreign_owned_type`. A phantom type alias that drops its argument
-  (`type Drop<T> = i64; Drop<HashMap<[u16], String>>`) is accepted as `i64`, as for every map type argument that
-  passes the parser (`Drop<HashMap<i64, [u8]>>` too; `Drop<HashMap<i64, [u16]>>` is still
-  `parse/small_int_unsupported`): no map value or code exists (RUST_PARITY 19.63). The verifier uses an integer map index
+  (`type Drop<T> = i64; Drop<HashMap<[u16], String>>`) is `type/type_parameter` at the alias (R-6v-1, SD-LANG-32), so
+  every map type reaches the map rules. The verifier uses an integer map index
   `u16key(n, lambda i. ite(0 <= i < n, a[i], 0))`, where `n` is the length, `a` the unit array and `u16key`
   one uninterpreted function without axioms: keys with equal length and units are the same term, other keys
   are unconstrained. The LLVM backend reports `codegen/unsupported_type` (tests/llvm_pending.txt). Tests:
@@ -1553,7 +1552,7 @@ fn tree_count(t: Tree) -> i64
   `t[i]` of the `Some(t)` binder carry the facts of the value that was moved in; the ownership pass rules out a use after
   a move. LLVM (SD-LANG-10): `[i64]` / `Vec<i64>` / `[u16]` payloads use the R-6e-29 inline-owner layout and run
   (R-6e-31a contracts, R-6e-31d, R-6e-31e field match included, [if let](tests/runtime/sdl10_llvm_owned_if_let.pruv));
-  the R-6e-31f payloads (`[f64]`, `Vec<f64>`, `Vec<String>`) stay `codegen/unsupported_type` (llvm_pending).
+  the R-6e-31f payloads `[f64]` and `Vec<f64>` stay `codegen/unsupported_type` (llvm_pending); `Vec<String>` runs (SD-LANG-32).
   Tests: [accept](tests/spec/r6e_31_owned_buffer.pruv), [not Copy](tests/spec/r6e_31_record_not_copy.pruv),
   [runtime](tests/runtime/r6e_31_owned_buffer.pruv), rejected: [use after move](tests/spec/r6e_31_reuse_after_move.pruv),
   [read parameter](tests/spec/r6e_31_read_param_match.pruv), [enum payload](tests/spec/r6e_31_enum_payload.pruv),
@@ -1637,10 +1636,13 @@ fn tree_count(t: Tree) -> i64
   mirrors `o.as_deref()` / `o.as_ref()`. Proof story: the payload is the R-6e-31 buffer value; `[f64]` / `Vec<f64>`
   elements are the existing f64 element values (P18a), so `t[i]` of the binder needs a proved index bound
   (`verify/index_oob`) and `some_val(o)[i]` in a contract needs `len(some_val(o)) > i` first (`verify/contract_domain`).
-  LLVM: `codegen/unsupported_type` (f64 and owned payloads are Rust-only, llvm_pending). SD-LANG-29: an owned
-  `Vec<String>` is itself Rust-only on LLVM (`codegen/unsupported_type` "this collection type needs the Rust backend"), so
-  the `Option<Vec<String>>` payload waits for that first: an LLVM `Vec<String>` header with a per-element String free in
-  its drop, then the option drop calls it (RUST_PARITY 19.59).
+  LLVM: the f64 payloads are `codegen/unsupported_type` (llvm_pending). `Vec<String>` (SD-LANG-32): an owned
+  `Vec<String>` is a native vector header whose slots are `(ptr, len, cap)` String buffers; its drop and `vec_clear` free
+  each live element then the buffer, `vec_drain` frees only the removed elements, a clone deep-copies each element's
+  bytes, and `vec_get::<String>` is a `str` view of the slot. An `Option<Vec<String>>` drop calls the vector drop; allocation balance matches the Rust backend
+  ([Vec<String> runtime](tests/runtime/sdl32_rt_vec_string.pruv), [Option<Vec<String>> runtime](tests/runtime/sdl32_rt_opt_vec_string.pruv)).
+  A trusted Rust function returning `Vec<String>` has no LLVM ABI and stays `codegen/unsupported_type`
+  ([trusted result](tests/spec/r6g9_10_llvm.pruv)).
   Tests: [accept](tests/spec/r6e_31f_more_elems.pruv), [Vec<String> borrowed read](tests/spec/r6e_31f_vecstr_get.pruv), [runtime](tests/runtime/r6e_31f_more_elems.pruv), rejected: [index past the payload length](tests/spec/r6e_31f_f64_oob.pruv),
   [contract index without a length](tests/must_reject/sdl8_option_contract_domain.pruv),
   [index past the payload length, must_reject](tests/must_reject/sdl8_option_f64_oob.pruv),
@@ -2993,14 +2995,14 @@ borrowed value is live.
   - *Code.* Rust: `Vec<&str>`, `parts.push(v)` (`&s` for an owned local), `*parts.get_unchecked(i as usize)` when the
     bound is proven (verified build; `parts.push(v)` then has no length check; LG7-B4, R-6g9-11), `parts.len()`, `parts.clear()`, `parts.reserve(n)`; no `String` is made. LLVM (L-gaps 3): a native vector of
     `(ptr, len, 0)` views (capacity 0, so dropping the list frees only its buffer), with the same bound checks;
-    the output and allocation balance match the Rust backend. An owned `Vec<String>` on LLVM stays
-    `codegen/unsupported_type`.
+    the output and allocation balance match the Rust backend. An owned `Vec<String>` on LLVM is a native vector of
+    owned Strings (R-6e-31f, SD-LANG-32); only a trusted Rust `Vec<String>` result stays `codegen/unsupported_type`.
   - Tests: [split at '/', read back](tests/spec/r6g9_10_view_list.pruv), [value sources](tests/spec/r6g9_10_sources.pruv);
     rejects [local declared after the list](tests/spec/r6g9_10_late_local.pruv),
     [list leaves its operations](tests/spec/r6g9_10_leaves_ops.pruv),
     [write while live](tests/spec/r6g9_10_write_while_live.pruv), [missing `ref` type argument](tests/spec/r6g9_10_owned_targ.pruv),
     [generic function](tests/spec/r6g9_10_generic.pruv), [other operation](tests/spec/r6g9_10_other_op.pruv),
-    [LLVM owned `Vec<String>` beside a view list](tests/spec/r6g9_10_llvm.pruv), [length after a push](tests/spec/r6g9_10_len_after_push.pruv).
+    [LLVM trusted `Vec<String>` result](tests/spec/r6g9_10_llvm.pruv), [length after a push](tests/spec/r6g9_10_len_after_push.pruv).
 - R-6g9-11 **Lists of `[u8]` views and `vec_pop` (L-gaps 4).** `let mut parts: Vec<ref [u8]> = vec_new::<ref [u8]>();`
   is the R-6g9-10 list with `[u8]` views (hand `Vec<&[u8]>`): the same operations, values (any `[u8]` view argument,
   an owned `[u8]` local is borrowed, `[]` is the static empty view), provenance, liveness and code rules. Every
@@ -4416,6 +4418,30 @@ read by the checker, the verifier and both backends.
   [contracts](tests/spec/r6p_20_contract_bits.pruv), [contract domain](tests/spec/r6p_20_contract_wrap.pruv),
   [`--no-verify` lost-bit stop on both backends](tests/runtime/sdl5_rt_lost_bits.pruv),
   [runtime, u64 count](tests/runtime/sdl4_rt_u64bits.pruv).
+- R-6p-20b **trailing_zeros (SD-LANG-32, 2026-12-03).** `trailing_zeros(x) -> i64` counts consecutive
+  zero bits starting at the least significant bit. It takes exactly one argument (`type/arity`) of type
+  `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`, `u32`, `u64` or `usize`. A bare integer literal has type
+  `i64`. Other types, including `char`, `bool`, `f64`, `str`, arrays, options and structs, yield
+  `type/type_mismatch`. The builtin is code only. Calls in requires, ensures, invariant, assert or
+  decreases yield `type/effect_in_contract`. It has no effects or proof obligations. For argument width W
+  (64 for `isize` and `usize`), the verifier assumes `0 <= r && r <= W` and `(x == 0) == (r == W)`.
+  The count for zero is W. Rust emits `((ARG as T).trailing_zeros() as i64)` with the argument type T
+  in both verification modes. LLVM: `llvm.cttz.iW` at the argument's own width with zero defined (`i1 false`, so zero gives W), zero-extended to i64. Tests:
+  [r6p_20b_trailing_zeros.pruv](tests/spec/r6p_20b_trailing_zeros.pruv),
+  [r6p_20b_trailing_zeros.json](tests/spec/r6p_20b_trailing_zeros.json),
+  [r6p_20b_trailing_zeros_reject.pruv](tests/spec/r6p_20b_trailing_zeros_reject.pruv),
+  [r6p_20b_trailing_zeros_reject.json](tests/spec/r6p_20b_trailing_zeros_reject.json),
+  [sdl32_tz_bool.pruv](tests/must_reject/sdl32_tz_bool.pruv),
+  [sdl32_tz_bool.json](tests/must_reject/sdl32_tz_bool.json),
+  [sdl32_tz_char.pruv](tests/must_reject/sdl32_tz_char.pruv),
+  [sdl32_tz_char.json](tests/must_reject/sdl32_tz_char.json),
+  [sdl32_tz_contract.pruv](tests/must_reject/sdl32_tz_contract.pruv),
+  [sdl32_tz_contract.json](tests/must_reject/sdl32_tz_contract.json),
+  [sdl32_tz_u8_bound.pruv](tests/must_reject/sdl32_tz_u8_bound.pruv),
+  [sdl32_tz_u8_bound.json](tests/must_reject/sdl32_tz_u8_bound.json),
+  [sdl32_rt_trailing_zeros.pruv](tests/runtime/sdl32_rt_trailing_zeros.pruv),
+  [sdl32_rt_trailing_zeros.json](tests/runtime/sdl32_rt_trailing_zeros.json),
+  [sdl32_rt_trailing_zeros.rs](tests/runtime/sdl32_rt_trailing_zeros.rs).
 
 ## 6q. For loops (P4)
 ```
@@ -5259,7 +5285,9 @@ fn head(r: Row) -> Res<i64> { if r[0] < 0 { return Err(r[0]); } return Ok(r[0]);
   `type/fixed_array_element` (as in generic code). The name starts with a capital letter, is not a built-in name
   (`Option`, `Result`, ..: `type/reserved`), and refinements are not allowed on the right side
   (`parse/refinement_position`). A parameter starts with a capital letter and does not name a declared or built-in
-  type (`type/type_parameter`). A name declared as both an alias and a struct or enum, or two aliases with one name,
+  type (`type/type_parameter`); every parameter appears on the right side (an unused one is `type/type_parameter`, as
+  hand Rust E0091; SD-LANG-32, [dropped parameter](tests/must_reject/sdl32_alias_dropped_param.pruv)), so a use never
+  takes an argument that is not checked as a type. A name declared as both an alias and a struct or enum, or two aliases with one name,
   is `type/dup_type`; a wrong number of arguments `type/type_arity`; an alias that reaches itself (also through
   arguments that only grow, `type A<T> = Option<A<Option<T>>>`) `type/alias_cycle`, reported for unused aliases too.
   Aliases and `pub type` in a module program follow R-6p-7 (parity row P9a-1).

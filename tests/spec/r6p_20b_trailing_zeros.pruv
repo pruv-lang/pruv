@@ -1,0 +1,44 @@
+// spec: R-6p-20b accept
+fn count_u64(x: u64) -> i64
+  ensures 0 <= result && result <= 64
+  ensures (x == 0) == (result == 64)
+{
+  return trailing_zeros(x);
+}
+
+fn count_u32(x: u32) -> i64
+  ensures 0 <= result && result <= 32
+{
+  return trailing_zeros(x);
+}
+
+fn count_u8(x: u8) -> i64
+  ensures 0 <= result && result <= 8
+{
+  return trailing_zeros(x);
+}
+
+fn count_i64(x: i64) -> i64
+  ensures 0 <= result && result <= 64
+{
+  return trailing_zeros(x);
+}
+
+fn count_i32(x: i32) -> i64
+  ensures 0 <= result && result <= 32
+{
+  return trailing_zeros(x);
+}
+
+fn nonzero_u64(x: u64) -> i64
+  requires x != 0
+  ensures result < 64
+{
+  return trailing_zeros(x);
+}
+
+fn checksum() -> i64 {
+  let literal: i64 = trailing_zeros(0);
+  assert 0 <= literal && literal <= 64;
+  return literal + count_u64(0) + count_u32(16) + count_u8(8) + count_i64(-8) + count_i32(12);
+}

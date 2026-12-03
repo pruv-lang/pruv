@@ -1,0 +1,44 @@
+// R-6p-20b: count trailing zero bits at each integer type's width.
+pub fn count_u8(x: u8) -> i64 {
+  return trailing_zeros(x);
+}
+
+pub fn count_u16(x: u16) -> i64 {
+  return trailing_zeros(x);
+}
+
+pub fn count_u32(x: u32) -> i64 {
+  return trailing_zeros(x);
+}
+
+pub fn count_u64(x: u64) -> i64 {
+  return trailing_zeros(x);
+}
+
+pub fn count_usize(x: usize) -> i64 {
+  return trailing_zeros(x);
+}
+
+pub fn count_i8(x: i8) -> i64 {
+  return trailing_zeros(x);
+}
+
+pub fn count_i16(x: i16) -> i64 {
+  return trailing_zeros(x);
+}
+
+pub fn count_i32(x: i32) -> i64 {
+  return trailing_zeros(x);
+}
+
+pub fn count_i64(x: i64) -> i64 {
+  return trailing_zeros(x);
+}
+
+pub fn count_isize(x: isize) -> i64 {
+  return trailing_zeros(x);
+}
+
+pub fn count_literal_zero() -> i64 {
+  return trailing_zeros(0);
+}

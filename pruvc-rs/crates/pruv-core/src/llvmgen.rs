@@ -80,7 +80,7 @@ fn owns_positive(t: &str) -> bool {
     if t.starts_with("result<") {
         return error == "i64" && matches!(value, "string" | "option<string>");
     }
-    matches!(value, "string" | "array" | "array_u8" | "array_u16")
+    matches!(value, "string" | "vec<string>" | "array" | "array_u8" | "array_u16")
         || crate::gtype::key_is_scalar_vec(value)
 }
 
@@ -95,6 +95,7 @@ fn e2_diag(line: i64, col: i64, message: &str) -> String {
 /// Pruv's checked recursive vectors use an inline LLVM vector header.
 pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
     if t == "string" { return Some("u8"); }
+    if t == "vec<string>" { return Some("string"); }
     let elem = t.strip_prefix("vec<").or_else(|| t.strip_prefix("vecdeque<"))?.strip_suffix('>')?;
     ((crate::emit_common::is_user_key(elem) && !elem.contains('<')) || elem == VIEW_ELEM || crate::gtype::key_is_scalar_vec(t)).then_some(elem)
 }
@@ -177,8 +178,8 @@ const VIEW_ELEM: &str = "str";
 const VIEW_LIST: &str = "vec<str>";
 
 /// R-6g9-10: a copy of the program where each view list (its `let`, its uses, and the `vec_new` / `vec_push`
-/// results that build it) has the type `vec<str>`. Every other `vec<string>` stays, so an owned list of strings is
-/// still rejected by `g6_llvm_error`. None when the program has no view list.
+/// results that build it) has the type `vec<str>`. Owned lists retain their string element destructor.
+/// None when the program has no view list.
 fn view_lists_to_native(prog: &Program) -> Option<Program> {
     fn has(stmts: &[Stmt]) -> bool {
         let mut found = false;
@@ -350,7 +351,7 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
             if let Some(elem) = native_vec_elem(g_arg(t)) { elems.insert(elem.into()); }
         }
         if let Some(elem) = native_vec_elem(t) {
-            if elem == "u8" || declared.contains(elem) || g6_scalar(elem) {
+            if matches!(elem, "u8" | "string") || declared.contains(elem) || g6_scalar(elem) {
                 elems.insert(elem.to_string());
             }
         }
@@ -383,6 +384,7 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
             _ => {}
         });
     }
+    if elems.contains("string") { elems.insert("u8".into()); }
     elems
 }
 
@@ -1787,6 +1789,8 @@ pub struct Mod {
     pub memcmp: bool,
     /// LB6 MC: some find_byte lowers to a memchr call (declare ptr @memchr)
     pub memchr: bool,
+    /// R-6p-20b: llvm.cttz widths used by trailing_zeros, ascending
+    pub cttz: BTreeSet<u32>,
     /// P3 batch 2: `!range` node bodies in first-use order (index = metadata number)
     pub range_nodes: Vec<String>,
     /// G4 A3: explicit visibility mode (Pruv calls use the Rust-backend routing)
@@ -1847,6 +1851,7 @@ impl Mod {
             regrow_narrow: false,
             memcmp: false,
             memchr: false,
+            cttz: BTreeSet::new(),
             range_nodes: Vec::new(),
             explicit: false,
             fn_disp: HashMap::new(),
@@ -2396,7 +2401,7 @@ impl<'a> FnGen<'a> {
             let tag = native_vec_tag(*deque);
             self.ins(format!("call void @pruv_{tag}drop__{elem}(ptr %v)"))?;
             if *drop_element {
-                self.ins(format!("call void @pruv_drop__{elem}(ptr %x)"))?;
+                self.drop_agg_slot(elem, "%x")?;
             }
         }
         // A stop does not return through enclosing entries. Release their live ABI blocks too.
@@ -7361,6 +7366,17 @@ impl<'a> FnGen<'a> {
             ))?;
             return Ok(V::new(Kind::I64, r));
         }
+        if n == "trailing_zeros" {
+            // R-6p-20b: cttz at the value's own width with zero defined (zero gives the width), as hand
+            // `x.trailing_zeros()`; the count is at most 64 so the zero extension to i64 is exact.
+            let x = self.ev(arg(a, 0)?, false)?;
+            let w = x.k.int_width().unwrap_or(&crate::intwidth::I64);
+            let ty = w.llvm();
+            self.m.cttz.insert(w.bits as u32);
+            let tz = self.op(format!("call {ty} @llvm.cttz.{ty}({ty} {}, i1 false)", x.a))?;
+            let v = if ty == "i64" { tz } else { self.op(format!("zext {ty} {tz} to i64"))? };
+            return Ok(V::new(Kind::I64, v));
+        }
         if n == "div_euclid" || n == "rem_euclid" {
             // R-6p-5c (SD-LANG-1): sdiv / srem rounded to the Euclidean result; --no-verify checks the domain first
             let x = self.ev(arg(a, 0)?, false)?;
@@ -8316,7 +8332,7 @@ impl<'a> FnGen<'a> {
                 if self.is_ext(elem) {
                     g9_range_each(self, &a, &b, &mut |g, i| {
                         let p = vec.slot(g, &lt, i)?;
-                        g.ins(format!("call void @pruv_drop__{elem}(ptr {p})"))
+                        g.drop_agg_slot(elem, &p)
                     })?;
                 }
                 let tail = self.op(format!("sub i64 {}, {b}", vec.len))?;
@@ -8385,6 +8401,14 @@ impl<'a> FnGen<'a> {
                         else { Ok(V::new(Kind::I64, value)) };
                 }
                 let value = self.op(format!("load {lt}, ptr {p}"))?;
+                if elem == "string" {
+                    let data = self.op(format!("extractvalue {ARR} {value}, 0"))?;
+                    let len = self.op(format!("extractvalue {ARR} {value}, 1"))?;
+                    let mut view = V::with_b(Kind::Arr, data, len);
+                    view.layout = "i8";
+                    view.ty = Some(STR.into());
+                    return Ok(view);
+                }
                 Ok(V::agg_p(value, elem, p))
             }
             _ => Err(IDX_ERR.to_string()),
@@ -10823,12 +10847,12 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let value = g.op(format!("load {header}, ptr %v"))?;
         let vec = NativeVec::unpack(&mut g, &value, deque)?;
         let (data, cap) = (&vec.data, &vec.cap);
-        if deque {
+        if deque || elem == "string" {
             g.ins(format!("call void @pruv_{tag}clear__{elem}(ptr %v)"))?;
         } else if extended {
             g9_vec_each(&mut g, &vec.len, &mut |g, i| {
                 let p = vec.slot(g, &tl, i)?;
-                g.ins(format!("call void @pruv_drop__{elem}(ptr {p})"))
+                g.drop_agg_slot(elem, &p)
             })?;
         }
         let free = g.label("vfree");
@@ -10847,7 +10871,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         g.term("ret void".to_string())?;
         out.push(g.render(&format!("define internal void @pruv_{tag}drop__{elem}(ptr %v)")));
     }
-    if deque {
+    if deque || elem == "string" {
         let mut g = FnGen::new(m, tt, &funcs, &df, true);
         g.place("start");
         let value = g.op(format!("load {header}, ptr %v"))?;
@@ -10855,10 +10879,11 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         if extended {
             g9_vec_each(&mut g, &vec.len, &mut |g, i| {
                 let p = vec.slot(g, &tl, i)?;
-                g.ins(format!("call void @pruv_drop__{elem}(ptr {p})"))
+                g.drop_agg_slot(elem, &p)
             })?;
         }
-        for field in [1, 3] {
+        let reset_fields: &[usize] = if deque { &[1, 3] } else { &[1] };
+        for &field in reset_fields {
             let p = g9_gep(&mut g, header, "%v", field)?;
             g.ins(format!("store i64 0, ptr {p}"))?;
         }
@@ -10886,7 +10911,9 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
             g9_vec_each(&mut g, len, &mut |g, i| {
                 let sp = vec.slot(g, &tl, i)?;
                 let dp = g.op(format!("getelementptr inbounds {tl}, ptr {dst}, i64 {i}"))?;
-                if extended {
+                if elem == "string" {
+                    g.ins(format!("call void @pruv_vclone__u8(ptr {sp}, ptr {dp})"))
+                } else if extended {
                     g.ins(format!("call void @pruv_clone__{elem}(ptr {sp}, ptr {dp})"))
                 } else {
                     let value = g.op(format!("load {tl}, ptr {sp}"))?;
@@ -11016,7 +11043,7 @@ fn g9_walks(t: &str) -> bool {
 /// budget pointer the size helper charges.
 fn g9_weight(g: &mut FnGen, t: &str, p: &str, bud: &str) -> R<Option<String>> {
     if let Some(elem) = native_vec_elem(t) {
-        if g6_scalar(elem) || elem == "u8" { return Ok(None); }
+        if g6_scalar(elem) || matches!(elem, "u8" | "string") { return Ok(None); }
         g.m.need_size.insert(elem.to_string());
         let deque = native_deque(t);
         let header = native_vec_header(deque);
@@ -11279,7 +11306,7 @@ fn g9_eq_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
 /// payload type of Option / Result (arrays, str and scalars contribute nothing)
 fn g9_nominals_in(t: &str) -> Vec<String> {
     if let Some(elem) = native_vec_elem(t) {
-        return if g6_scalar(elem) || elem == "u8" { Vec::new() } else { vec![elem.to_string()] };
+        return if g6_scalar(elem) || matches!(elem, "u8" | "string") { Vec::new() } else { vec![elem.to_string()] };
     }
     if is_gopt(t) {
         let mut names = g9_nominals_in(g_arg(t));
@@ -11321,6 +11348,9 @@ fn g9_helper_chunks(m: &mut Mod, tt: &TypeTable, vec_budget: Option<u64>) -> R<V
         if targets.contains(d.name()) {
             chunks.extend(g9_node_texts(m, tt, d)?);
         }
+    }
+    if m.vec_elems.contains(&("string".into(), false)) {
+        m.vec_elems.insert(("u8".into(), false));
     }
     for (elem, deque) in m.vec_elems.clone() {
         chunks.extend(g9_vec_texts(m, tt, &elem, deque, vec_budget)?);
@@ -11425,7 +11455,7 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         "vec_new" | "vec_push" | "vec_get" => Some(elem),
         "vec_at_mut" if elem != VIEW_ELEM && !g6_scalar(elem) => Some(elem),
         "vec_reserve" if g6_scalar(elem) => Some(elem),
-        "vec_clear" if native_deque(ty) || elem == VIEW_ELEM || g6_scalar(elem) => Some(elem),
+        "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || g6_scalar(elem) => Some(elem),
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
         "vec_drain" if elem != VIEW_ELEM && ty != "string" => Some(elem),
@@ -11592,7 +11622,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             format!("{what} needs the Rust backend"), "use the Rust backend")
     };
     fn needs_rust(ty: &crate::gtype::GType) -> bool {
-        matches!(ty.name.as_str(), "vec" | "hashmap")
+        ty.name == "hashmap"
             && ty.args.first().is_some_and(|k| k.to_key() == "string")
             || ty.args.iter().any(needs_rust)
     }
@@ -11606,7 +11636,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     let funcs: HashMap<_, _> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     for f in &prog.functions {
         if f.foreign.is_some() {
-            if rust_type(&f.ret) {
+            if f.ret == "vec<string>" || rust_type(&f.ret) {
                 return Some(rust_error(f.line, f.col, "a trusted Vec<String> result"));
             }
             // G6b: catalog String and Vec<i64> results are boxed handles
@@ -11944,7 +11974,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
     });
     let (line, col, name, (ty, owned)) = decls.chain(functions).min_by_key(|(line, col, _, _)| (*line, *col))?;
     let detail = if owned >= 2 {
-        "an owned payload combination that the llvm codegen layer does not support (Option of [f64], Vec<f64> or Vec<String>, or an owned Ok payload with a non-i64 error)"
+        "an owned payload combination that the llvm codegen layer does not support (Option of [f64] or Vec<f64>, or an owned Ok payload with a non-i64 error)"
     } else if owned == 1 {
         "an owned String error Result that the llvm codegen layer supports only with a value Ok type (i64, bool, a value struct or enum, or an Option of one), outside records and other generic types"
     } else {
@@ -12384,10 +12414,11 @@ fn gen_llvm_body(
         if m.regrow_i64 { DECLS_REGROW } else { "" },
         if m.regrow_u8 { DECLS_REGROW_U8 } else { "" },
         if m.regrow_narrow { DECLS_REGROW_NARROW } else { "" },
-        format!("{}{}{}",
+        format!("{}{}{}{}",
             if memmove { "declare void @llvm.memmove.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)\n" } else { "" },
             if m.memcmp { "declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind readonly\n" } else { "" }, // P17a
-            if m.memchr { "declare ptr @memchr(ptr, i32, i64) nounwind readonly\n" } else { "" }), // LB6 MC
+            if m.memchr { "declare ptr @memchr(ptr, i32, i64) nounwind readonly\n" } else { "" }, // LB6 MC
+            m.cttz.iter().map(|w| format!("declare i{w} @llvm.cttz.i{w}(i{w}, i1 immarg)\n")).collect::<String>()), // R-6p-20b
         g6decls,
         chunks.join("\n")
     );
