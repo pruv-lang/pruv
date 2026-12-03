@@ -12,7 +12,7 @@ sys.path.insert(0, str(PORT.parents[1] / "supervisor"))
 import common
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--only", choices=["gates", "perf", "product"])
+parser.add_argument("--only", choices=["gates", "perf", "product", "llvm"])
 parser.add_argument("--rounds", type=int, default=7)
 parser.add_argument("--out", type=Path, default=WORK / "perf_cells.json")
 args = parser.parse_args()
@@ -23,6 +23,15 @@ if args.only == 'product':
     import build_product
     g, run = common.configure(WORK / 'scenario')
     build_product.build(g, run, build_product.dependencies(run, g.RUSTC), WORK/'scenario', WORK/'product')
+    sys.exit(0)
+if args.only == 'llvm':
+    # rs/llvm: the compiler's rejection is a language row (RESHAPE.md §3 REQ-LLVM-1), not a failure of this run
+    import build_product
+    g, run = common.configure(WORK / 'scenario')
+    blocker = build_product.llvm_blocker(g)
+    if blocker is None:
+        sys.exit("rs/llvm: port.pruv compiles for LLVM; the LLVM product link is not wired yet (REQ-LLVM-2)")
+    print(f"rs/llvm: blocked by a language row: {blocker}", flush=True)
     sys.exit(0)
 g, run = common.configure(WORK)
 rlib = WORK / "libreqport_host.rlib"
@@ -38,7 +47,6 @@ main.write_text((PORT / "harness.rs").read_text().replace("@SOL@", built["rs"])
                 .replace("@REQ@", str(PORT.parent / "hand/req.rs")))
 exe = WORK / "runner"
 run([g.RUSTC, "-O", "--edition=2021", main, "--extern", ext, "-o", exe])
-print("llvm: pending (P17b/c)", flush=True)
 if args.only != "perf":
     subprocess.run([exe, "gates"], check=True)
 if args.only != "gates":

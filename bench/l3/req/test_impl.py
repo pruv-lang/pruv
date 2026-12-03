@@ -1,4 +1,5 @@
-"""L3-9 engine-import request handlers: 160 fixtures x the sync product (rs/rust; rs/llvm pending P17b/c).
+"""L3-9 engine-import request handlers: 160 fixtures x the sync product (rs/rust; rs/llvm stops at the LLVM rejection,
+language rows in RESHAPE.md §3 REQ-LLVM-1).
 
 The runner builds the sync product work/port/product (port/port.pruv on the scenario host port/scenario.rs, via
 `port/run.py --only product`). Every fixture scenario then goes through the pinned-TypeScript oracle and through the
@@ -25,7 +26,7 @@ import compare
 from common import GROUPS, HERE, load_all, strip_case
 from oracle import run_oracle
 
-# The packet product (root.pruv, the py pairs) was removed with REQ-W (REQ-PORT-3); rs/llvm waits for P17b/c.
+# The packet product (root.pruv, the py pairs) was removed with REQ-W (REQ-PORT-3); rs/llvm is blocked by language rows (REQ-LLVM-1).
 ALL_PAIRS = ('rs/rust', 'rs/llvm')
 PAIRS = ('rs/rust', 'rs/llvm')
 WORK = HERE / 'work'
@@ -172,7 +173,8 @@ def main(argv=None):
     clear_saved()
     runs = {}
     if 'rs/llvm' in pairs:
-        print('llvm: pending (P17b/c)')
+        # port/run.py --only llvm exits 0 only when the LLVM compile is refused by a backend gap (a language row)
+        print(sh([sys.executable, HERE / 'port/run.py', '--only', 'llvm']).stdout.strip())
         pairs.remove('rs/llvm')
     for pair in pairs:
         try:

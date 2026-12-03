@@ -1,4 +1,5 @@
-"""P10H runner: host rlib + root.pruv with gates, perf, and a Rust-only request grid (grid.pruv, R-6p-19 views).
+"""P10H runner: host rlib + root.pruv with gates, perf, and a request grid (grid.pruv, R-6p-19 views; rs/llvm stops at the
+LLVM rejection, a language row in req/RESHAPE.md §3 REQ-LLVM-1).
 usage: run.py [--rounds N] [--only gates|perf|grid] [--max-s N]"""
 import sys
 sys.dont_write_bytecode = True
@@ -58,23 +59,28 @@ grid_flags = ['--rust-extern', f'hostfact_host={rlib}', '--manifest', str(HERE /
 
 failed = False
 perf = {}
-llvm_pending = False
 for compiler, backend in c.PAIRS:
     key = f'{compiler}/{backend}'
-    if args.only == 'grid' and backend != 'rust':
-        if not llvm_pending:
-            print('llvm: pending (P17b/c)')
-            llvm_pending = True
-        continue
     try:
         out = WORK / f'{compiler}_{backend}'; out.mkdir(exist_ok=True)
         if args.only == 'grid':
             built = g.compile_pruv(compiler, str(HERE / 'grid.pruv'), str(out), backend, grid_flags)
         else:
             built = g.compile_pruv(compiler, str(HERE / 'root.pruv'), str(out), backend, flags)
+        errors = built['errors']
+        if built['rc'] and backend == 'llvm' and errors and all(e.get('code') == 'unsupported_type' for e in errors):
+            # a backend gap is a language row, not a failure of this run
+            print(f'{key}: blocked by a language row: ' + '; '.join(
+                f"{e.get('file')}:{e.get('line')}: {e.get('message')}" for e in errors), flush=True)
+            continue
         if built['rc']:
-            raise RuntimeError('compile/verify failed: ' + str(built['errors'] or built['stderr']))
+            raise RuntimeError('compile/verify failed: ' + str(errors or built['stderr']))
         print(f'{key}: verified and compiled', flush=True)
+        extra = []
+        if built['ll']:
+            extra, err = g.build_llvm_objects(built['ll'], 'grid' if args.only == 'grid' else 'hostfact', str(out))
+            if err:
+                raise RuntimeError(err)
         if args.only == 'grid':
             harness = out / 'grid_main.rs'
             req = HERE.parent / 'req' / 'hand' / 'req.rs'
@@ -82,16 +88,11 @@ for compiler, backend in c.PAIRS:
                                .replace('@SOL@', built['rs']).replace('@REQ@', str(req)))
             exe = out / 'grid_runner'
             sh([g.RUSTC, '-O', '--edition', '2021', harness, '-o', exe,
-                '--extern', f'hostfact_host={rlib}'])
+                '--extern', f'hostfact_host={rlib}', *extra])
             run_grid(key, exe, out)
             continue
         harness = out / 'main.rs'
         harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', built['rs']))
-        extra = []
-        if built['ll']:
-            extra, err = g.build_llvm_objects(built['ll'], 'hostfact', str(out))
-            if err:
-                raise RuntimeError(err)
         exe = out / 'runner'
         sh([g.RUSTC, '-O', '--edition', '2021', harness, '-o', exe, '--extern', f'hostfact_host={rlib}', *extra])
         if args.only != 'perf':

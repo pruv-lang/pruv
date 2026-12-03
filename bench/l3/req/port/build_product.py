@@ -33,3 +33,20 @@ def build(g, run, deps, out, exe, root=PORT/'port.pruv', host=PORT/'scenario.rs'
     main = out / 'main.rs'
     main.write_text((PORT/'product.rs').read_text().replace('@SOL@', result['rs']))
     run([g.RUSTC, '-O', '--edition=2021', main, '--extern', ext, *deps, '-o', exe])
+
+
+def llvm_blocker(g, root=PORT/'port.pruv'):
+    """Compile the port for LLVM. Returns the compiler's rejection text when every error is a backend gap
+    (`codegen/unsupported_type`, a language row in RESHAPE.md §3 REQ-LLVM-1), None when it compiles; raises on any
+    other error. The LLVM product link is not wired until the port compiles (REQ-LLVM-2)."""
+    out = WORK / 'llvm'
+    out.mkdir(parents=True, exist_ok=True)
+    result = g.compile_pruv('rs', str(root), str(out), 'llvm',
+                            ['--rust-extern', f'reqport_host={out / "libreqport_host.rlib"}',
+                             '--manifest', str(root.with_name('pruv.json'))])
+    if not result['rc']:
+        return None
+    errors = result['errors']
+    if errors and all(e.get('code') == 'unsupported_type' for e in errors):
+        return '; '.join(f"{e.get('file', root.name)}:{e.get('line')}: {e.get('message')}" for e in errors)
+    raise RuntimeError(str(errors or result['stderr']))

@@ -14,7 +14,7 @@ gitignored).
 - Perf (`harness perf R`, R >= 7, median ns): `rq_find` 20000 x 10 no-match (420000 host calls) Pruv vs hand Rust vs a
   non-call control (same loops, host calls replaced by inline arithmetic); `bh_halt` sync path x 200000 (3 ids).
   Trace is off in perf, so a host fact is a plain call. Ratio = Pruv / hand.
-- Grid (`--only grid`, Rust backend only; LLVM prints `pending (P17b/c)`): `req_grid.rs` runs the hand
+- Grid (`--only grid`; rs/llvm prints the LLVM rejection, a language row in `req/RESHAPE.md` §3 REQ-LLVM-1): `req_grid.rs` runs the hand
   `req/hand/req.rs` `Requests::list` / `open` against the Pruv kernels `rg_list` / `rg_open` on the same world,
   S=1000/5000/20000 x M=1/10/50 (open: M=0) x none/first/last placement, 36 cells. Lanes per cell, rotated every
   round: `hand`, `nocopy` (control: the same decisions without the hand's `to_vec`), `pruv`, `prefix` (hand with S=0,
@@ -44,7 +44,7 @@ gitignored).
 | `rg_read` / `rg_cancelled` | `(thread) -> i64` / `() -> bool` | read turn count (< 0 = failure) / cancel flag |
 | `rg_existing` / `rg_create` | `(i)` / `(thread, turns)` | open effects |
 
-The grid kernels are in `grid.pruv` (manifest `grid.json`), compiled for the Rust backend only.
+The grid kernels are in `grid.pruv` (manifest `grid.json`), compiled for both backends; LLVM rejects `HashMap<String, Ttl>` in `rg_list` (REQ-LLVM-1).
 
 ## Pruv entries and refusal semantics
 | entry | returns |
