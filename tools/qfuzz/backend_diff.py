@@ -29,7 +29,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RUN_PY = os.path.join(ROOT, "bench", "fuzz", "run.py")
-FAMILIES = ["default", "g2", "g3", "g6", "g9", "g4", "g5"]
+FAMILIES = ["default", "g2", "g3", "g6", "g9", "g4", "g5", "g7", "g8", "s5"]
 TOTAL_KEYS = ["candidates", "generator_invalid", "oracle_unsupported", "verified", "verified_used", "rejected",
               "rejected_built_safe_modes", "inputs_run", "executions", "incomplete"]
 MAX_SRC = 40000
@@ -79,12 +79,28 @@ def collect(out_dir, family, seed):
     """Totals + findings of one run.py output folder."""
     rec = {"family": family, "seed": seed, "totals": {}, "findings": [], "summary_kinds": {}}
     sp = os.path.join(out_dir, "summary.json")
+    gate = glob.glob(os.path.join(out_dir, "%s_*.json" % seed))   # --g8 / --s5 write <seed>_<compiler>.json
+    if not os.path.exists(sp) and gate:
+        sp = gate[0]
     if not os.path.exists(sp):
         rec["missing_summary"] = True
         return rec
     with open(sp) as fh:
         s = json.load(fh)
     rec["totals"] = {k: s.get(k) for k in TOTAL_KEYS if isinstance(s.get(k), int)}
+    if sp != os.path.join(out_dir, "summary.json"):
+        progs = s.get("programs", [])
+        rec["totals"].update({"candidates": len(progs), "verified": s.get("programs_verified", 0),
+                              "verified_used": s.get("programs_verified", 0),
+                              "inputs_run": s.get("comparisons_completed", 0)})
+        for f in s.get("failures", []):
+            d = os.path.join(ROOT, f.get("reproducer", "-"))
+            items = f.get("failures") or [{"kind": k} for k in f.get("kinds", [])]
+            rec["findings"].append({"family": family, "seed": seed, "case": f.get("program"),
+                                    "classes": sorted({classify(x, None) for x in items}),
+                                    "failures": [{k: str(v)[:600] for k, v in x.items()} for x in items[:8]],
+                                    "files": read_case(d) if os.path.isdir(d) else {}})
+        return rec
     rec["summary_kinds"] = s.get("failures_by_kind", {})
     for d in sorted(glob.glob(os.path.join(out_dir, "failures", "*"))):
         rp = os.path.join(d, "results.json")
