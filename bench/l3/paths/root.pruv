@@ -1,0 +1,489 @@
+// LMAP-C: the pure path/string logic of three Lair files at 657ef63e, ported from hand/paths.rs with the same shape.
+//   src/backend/workspace-scan.ts       listable
+//   src/backend/project-relocate/map.ts createPathMap (posix; withinPath from src/backend/path-compare.ts)
+//   src/terminal/process-id.ts          the text parts of readProcessStartId / readBootId
+// Strings are UTF-8 `str` read as bytes; every split point is an ASCII byte.
+// Option<String> is not a host entry result (LMAPC-G1), so those functions are internal with `_test` drivers that
+// return "S" + value or "N".
+
+// ------------------------------------------------------------------ shared separator rule (later file pieces reuse it)
+// Path separator of one OS: '/' everywhere, '\' too on Windows.
+pub fn is_sep(windows: bool, b: i64) -> bool
+  ensures result == (b == 47 || (windows && b == 92))
+{
+  return b == 47 || (windows && b == 92);
+}
+
+// End of the segment that starts at i: the next separator or the end.
+fn seg_end(p: str, windows: bool, i: i64) -> i64
+  requires 0 <= i && i <= len(p)
+  ensures i <= result && result <= len(p)
+  ensures result == len(p) || is_sep(windows, p[result])
+{
+  let mut j: i64 = i;
+  while j < len(p) && !is_sep(windows, p[j])
+    invariant i <= j && j <= len(p)
+    decreases len(p) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+// ------------------------------------------------------------------ workspace-scan.ts listable
+fn skipped_dir(p: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(p)
+{
+  let n: i64 = b - a;
+  return (n == 12 && eq_range(p, a, "node_modules", 0, 12)) || (n == 11 && eq_range(p, a, "__pycache__", 0, 11))
+    || (n == 4 && eq_range(p, a, "venv", 0, 4));
+}
+
+// A name is listable when no non-empty segment starts with '.', and no segment before the last non-empty one is a
+// skipped directory.
+pub fn listable(name: str, windows: bool) -> bool
+  ensures len(name) == 0 ==> result
+  ensures len(name) > 0 && name[0] == 46 ==> !result
+{
+  let mut end: i64 = len(name);
+  while end > 0 && is_sep(windows, name[end - 1])
+    invariant 0 <= end && end <= len(name)
+    invariant len(name) > 0 && name[0] == 46 ==> end >= 1
+    decreases end
+  {
+    end = end - 1;
+  }
+  let mut i: i64 = 0;
+  while i < end
+    invariant 0 <= i && end <= len(name)
+    invariant len(name) > 0 && name[0] == 46 ==> i == 0 && end >= 1
+    decreases end - i
+  {
+    let e: i64 = seg_end(name, windows, i);
+    if e > i {
+      if name[i] == 46 {
+        return false;
+      }
+      if e < end && skipped_dir(name, i, e) {
+        return false;
+      }
+    }
+    i = e + 1;
+  }
+  return true;
+}
+
+// ------------------------------------------------------------------ node:path posix, the parts map.ts uses
+fn is_dotdot(p: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(p)
+{
+  return b - a == 2 && p[a] == 46 && p[a + 1] == 46;
+}
+
+// normalizeString: the kept segments of p as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
+// segment unless there is none or it is '..' itself, and then stays only when above_root.
+fn norm_spans(p: str, above_root: bool, inout lo: [i64], inout hi: [i64]) -> () ! alloc
+  requires len(lo) == 0 && len(hi) == 0 && len(p) <= 4000000
+  ensures len(lo) == len(hi) && len(lo) <= len(p) + 1
+  ensures forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  ensures forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+{
+  let mut i: i64 = 0;
+  while i <= len(p)
+    invariant 0 <= i && i <= len(p) + 1 && len(lo) == len(hi) && len(lo) <= i
+    invariant forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] < i && hi[m] <= len(p)
+    invariant forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+    decreases len(p) + 1 - i
+  {
+    let e: i64 = seg_end(p, false, i);
+    if is_dotdot(p, i, e) {
+      let k: i64 = len(lo);
+      if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
+        lo = truncate(lo, k - 1);
+        hi = truncate(hi, k - 1);
+      } else if above_root {
+        arr_push(inout lo, i);
+        arr_push(inout hi, e);
+      }
+    } else if e > i && !(e - i == 1 && p[i] == 46) {
+      arr_push(inout lo, i);
+      arr_push(inout hi, e);
+    }
+    i = e + 1;
+  }
+}
+
+// The spans joined by '/', appended to out.
+fn push_spans(take base: String, p: str, lo: [i64], hi: [i64]) -> String ! alloc
+  requires len(base) <= 1 && len(p) <= 4000000 && len(lo) == len(hi)
+  requires forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  requires forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+  ensures len(result) <= len(p) + 1
+{
+  let mut out: String = move base;
+  let mut k: i64 = 0;
+  while k < len(lo)
+    invariant 0 <= k && k <= len(lo)
+    invariant k == 0 ==> len(out) <= 1
+    invariant k > 0 ==> len(out) <= hi[k - 1] + 1
+    decreases len(lo) - k
+  {
+    if k > 0 {
+      out = string_push_str(move out, "/");
+    }
+    let a: i64 = lo[k];
+    let b: i64 = hi[k];
+    if is_char_boundary(p, a) && is_char_boundary(p, b) {
+      out = string_push_str(move out, subview(p, a, b));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// posix.resolve of an absolute path: '/' and the normalized segments, no trailing '/'.
+fn resolve_abs(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 1
+{
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, false, inout lo, inout hi);
+  let out: String = string_from("/");
+  return push_spans(move out, p, lo, hi);
+}
+
+// posix.normalize.
+fn normalize(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 2
+{
+  if len(p) == 0 {
+    return string_from(".");
+  }
+  let abs: bool = p[0] == 47;
+  let trailing: bool = p[len(p) - 1] == 47;
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, !abs, inout lo, inout hi);
+  if len(lo) == 0 {
+    if abs {
+      return string_from("/");
+    }
+    if trailing {
+      return string_from("./");
+    }
+    return string_from(".");
+  }
+  let mut out: String = string_new();
+  if abs {
+    out = string_from("/");
+  }
+  out = push_spans(move out, p, lo, hi);
+  if trailing {
+    out = string_push_str(move out, "/");
+  }
+  return move out;
+}
+
+// posix.join(to, part) for a non-empty part.
+fn join(to: str, part: str) -> String ! alloc
+  requires len(to) <= 1000000 && len(part) <= 2000000
+{
+  if len(to) == 0 {
+    return normalize(part);
+  }
+  let mut joined: String = string_from(to);
+  joined = string_push_str(move joined, "/");
+  joined = string_push_str(move joined, part);
+  return normalize(string_to_str(joined));
+}
+
+// ------------------------------------------------------------------ project-relocate/map.ts createPathMap (posix)
+// Where path moves when the project folder `from` moves to `to`; a path outside `from` stays as it is.
+// A `from` that is not absolute would resolve against process.cwd(); the port keeps the path (KD-1).
+pub fn map_path(from: str, to: str, path: str) -> String ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(path) <= 1000000
+  ensures len(path) == 0 || path[0] != 47 ==> len(result) == len(path)
+{
+  if len(path) == 0 || path[0] != 47 || len(from) == 0 || from[0] != 47 {
+    return string_from(path);
+  }
+  let rf: String = resolve_abs(from);
+  let rp: String = resolve_abs(path);
+  let a: str = string_to_str(rf);
+  let b: str = string_to_str(rp);
+  if len(a) == len(b) && eq_range(a, 0, b, 0, len(a)) {
+    return string_from(to);
+  }
+  // withinKey: b starts with a + '/' (a itself when it is the root).
+  let mut start: i64 = len(a) + 1;
+  if len(a) == 1 {
+    start = 1;
+  }
+  if len(b) < start || (len(a) > 1 && (!eq_range(a, 0, b, 0, len(a)) || b[len(a)] != 47)) {
+    return string_from(path);
+  }
+  // escapes(): a part starting "..\" counts as leaving the folder on posix too (accident kept, KD-2).
+  if len(b) >= start + 3 && b[start] == 46 && b[start + 1] == 46 && b[start + 2] == 92 {
+    return string_from(path);
+  }
+  if !is_char_boundary(b, start) {
+    return string_from(path);
+  }
+  return join(to, subview(b, start, len(b)));
+}
+
+// ------------------------------------------------------------------ process-id.ts text parts
+// Byte length of the JS whitespace (String.prototype.trim and regex \s) starting at i, 0 when there is none.
+fn ws_at(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 3 && i + result <= len(s)
+  ensures (s[i] == 32 || (s[i] >= 9 && s[i] <= 13)) ==> result == 1
+{
+  let n: i64 = len(s);
+  let c: i64 = s[i];
+  if (c >= 9 && c <= 13) || c == 32 {
+    return 1;
+  }
+  if c == 194 && i + 1 < n && s[i + 1] == 160 {
+    return 2;
+  }
+  if i + 2 < n {
+    let d: i64 = s[i + 1];
+    let e: i64 = s[i + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191) {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// Byte length of the JS whitespace that ends at j (exclusive), 0 when there is none.
+fn ws_before(s: str, j: i64) -> i64
+  requires 0 <= j && j <= len(s)
+  ensures 0 <= result && result <= j
+{
+  if j >= 1 && ws_at(s, j - 1) == 1 {
+    return 1;
+  }
+  if j >= 2 && ws_at(s, j - 2) == 2 {
+    return 2;
+  }
+  if j >= 3 && ws_at(s, j - 3) == 3 {
+    return 3;
+  }
+  return 0;
+}
+
+// String.prototype.trim as a byte range.
+fn trim_range(s: str) -> (i64, i64)
+  ensures 0 <= result.0 && result.0 <= result.1 && result.1 <= len(s)
+  ensures len(s) > 0 && s[0] == 32 ==> result.0 >= 1
+{
+  let mut a: i64 = 0;
+  let mut w: i64 = 0;
+  if len(s) > 0 {
+    w = ws_at(s, 0);
+  }
+  while w > 0
+    invariant 0 <= a && a + w <= len(s) && 0 <= w
+    invariant len(s) > 0 && s[0] == 32 ==> a >= 1 || w == 1
+    decreases len(s) - a
+  {
+    a = a + w;
+    w = 0;
+    if a < len(s) {
+      w = ws_at(s, a);
+    }
+  }
+  let mut b: i64 = len(s);
+  w = 0;
+  if b > a {
+    w = ws_before(s, b);
+  }
+  while w > 0
+    invariant a <= b && b <= len(s) && 0 <= w && w <= b && (w > 0 ==> b > a)
+    decreases b
+  {
+    if b - w < a {
+      b = a;
+    } else {
+      b = b - w;
+    }
+    w = 0;
+    if b > a {
+      w = ws_before(s, b);
+    }
+  }
+  return (a, b);
+}
+
+// Linux: field 22 of /proc/<pid>/stat, counted as field 19 after the ") " that ends the command name.
+fn linux_start_id(stat: str) -> Option<String> ! alloc
+  requires len(stat) <= 1000000
+{
+  let mut end: i64 = len(stat);
+  while end > 0 && stat[end - 1] != 41
+    invariant 0 <= end && end <= len(stat)
+    decreases end
+  {
+    end = end - 1;
+  }
+  if end == 0 {
+    return None;
+  }
+  // end is one past ')'; the TS slices from ')' + 2.
+  let mut i: i64 = end + 1;
+  let mut field: i64 = 0;
+  while field < 19
+    invariant 0 <= field && field <= 19 && 1 <= i && i <= len(stat) + 1
+    decreases 19 - field
+  {
+    if i > len(stat) {
+      return None;
+    }
+    while i < len(stat) && stat[i] != 32
+      invariant 1 <= i && i <= len(stat)
+      decreases len(stat) - i
+    {
+      i = i + 1;
+    }
+    if i == len(stat) {
+      return None;
+    }
+    i = i + 1;
+    field = field + 1;
+  }
+  if i > len(stat) {
+    return None;
+  }
+  let mut j: i64 = i;
+  while j < len(stat) && stat[j] != 32
+    invariant i <= j && j <= len(stat)
+    decreases len(stat) - j
+  {
+    j = j + 1;
+  }
+  if !is_char_boundary(stat, i) || !is_char_boundary(stat, j) {
+    return None;
+  }
+  return Some(string_from(subview(stat, i, j)));
+}
+
+// Mac: the trimmed `ps -o lstart=` output, None when it is empty.
+fn ps_start_id(out: str) -> Option<String> ! alloc
+  requires len(out) <= 1000000
+{
+  let r: (i64, i64) = trim_range(out);
+  let a: i64 = r.0;
+  let b: i64 = r.1;
+  if a == b {
+    return None;
+  }
+  if !is_char_boundary(out, a) || !is_char_boundary(out, b) {
+    return None;
+  }
+  return Some(string_from(subview(out, a, b)));
+}
+
+// Linux: the trimmed boot_id text, UNKNOWN_ID when it is empty.
+pub fn linux_boot_id(text: str) -> String ! alloc
+  requires len(text) <= 1000000
+  ensures len(result) > 0
+{
+  let r: (i64, i64) = trim_range(text);
+  let a: i64 = r.0;
+  let b: i64 = r.1;
+  if a == b || !is_char_boundary(text, a) || !is_char_boundary(text, b) {
+    return string_from("미확보");
+  }
+  return string_from(subview(text, a, b));
+}
+
+// The end of the JS whitespace run (regex \s*) that starts at j.
+fn skip_ws(s: str, j0: i64) -> i64
+  requires 0 <= j0 && j0 <= len(s)
+  ensures j0 <= result && result <= len(s)
+{
+  let mut j: i64 = j0;
+  let mut w: i64 = 0;
+  if j < len(s) {
+    w = ws_at(s, j);
+  }
+  while w > 0
+    invariant j0 <= j && j + w <= len(s) && 0 <= w
+    decreases len(s) - j
+  {
+    j = j + w;
+    w = 0;
+    if j < len(s) {
+      w = ws_at(s, j);
+    }
+  }
+  return j;
+}
+
+// Mac: the digits of the leftmost /sec\s*=\s*(\d+)/ match in the sysctl output, UNKNOWN_ID when none matches.
+pub fn darwin_boot_id(out: str) -> String ! alloc
+  requires len(out) <= 1000000
+  ensures len(result) > 0
+  ensures len(out) < 5 ==> len(result) == 9
+{
+  let mut i: i64 = 0;
+  while i + 3 <= len(out)
+    invariant 0 <= i && i <= len(out)
+    decreases len(out) - i
+  {
+    if eq_range(out, i, "sec", 0, 3) {
+      let mut j: i64 = i + 3;
+      j = skip_ws(out, j);
+      if j < len(out) && out[j] == 61 {
+        j = skip_ws(out, j + 1);
+        let d: i64 = j;
+        while j < len(out) && out[j] >= 48 && out[j] <= 57
+          invariant d <= j && j <= len(out)
+          decreases len(out) - j
+        {
+          j = j + 1;
+        }
+        if j > d && is_char_boundary(out, d) && is_char_boundary(out, j) {
+          return string_from(subview(out, d, j));
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return string_from("미확보");
+}
+
+// ------------------------------------------------------------------ test drivers for the Option<String> results
+fn tag(take r: Option<String>) -> String ! alloc
+{
+  match r {
+    Some(s) => {
+      let t: str = string_into_str(move s);
+      if len(t) > 1000000 { return string_from("X"); }
+      let mut o: String = string_from("S");
+      o = string_push_str(move o, t);
+      return move o;
+    }
+    None => { return string_from("N"); }
+  }
+}
+
+pub fn linux_start_id_test(stat: str) -> String ! alloc
+  requires len(stat) <= 1000000
+{
+  return tag(linux_start_id(stat));
+}
+
+pub fn ps_start_id_test(out: str) -> String ! alloc
+  requires len(out) <= 1000000
+{
+  return tag(ps_start_id(out));
+}
