@@ -1,0 +1,217 @@
+// LMAP-I: the frame drop / next-keyframe decision of Lair's screen capture window and the web history entry read
+// (Lair commit 657ef63e), ported from hand/screen.rs with the same structure (README.md has the structure table).
+
+// ---------------------------------------------------------------- screen/capture.ts
+
+pub struct Capture {
+  credits: i64, force_key: bool, need_config: bool, key_wait: bool, last_key_at: i64, has_input: bool,
+  last_input_ts: i64, starved: bool, last_starved: i64, dropped_deltas: i64, dropped: i64
+}
+
+pub enum FrameAction { NoSlot, FlushHold, QueueFull, BadTs, Delta, Key }
+
+pub enum ChunkAction { Stale, DropDelta, DropNoCredit, WaitConfig, Send, ConfigSend }
+
+pub const KEY_INTERVAL_MS: i64 = 2000;
+pub const STARVED_KEY_INTERVAL_MS: i64 = 10000;
+pub const STARVED_WINDOW_MS: i64 = 5000;
+pub const QUEUE_LIMIT: i64 = 2;
+
+pub fn door_keyframe(inout c: Capture, prev_generation: i64, generation: i64, credits: i64, config: bool) -> ()
+  ensures c.has_input == (old(c).has_input && generation == prev_generation)
+  ensures !(credits > 0) || c.credits == credits
+  ensures credits > 0 || c.credits == 0
+  ensures c.force_key
+  ensures c.need_config == (old(c).need_config || config)
+  ensures c.key_wait == old(c).key_wait && c.last_key_at == old(c).last_key_at && c.last_input_ts == old(c).last_input_ts
+  ensures c.starved == old(c).starved && c.last_starved == old(c).last_starved
+  ensures c.dropped_deltas == old(c).dropped_deltas && c.dropped == old(c).dropped
+{
+  if generation != prev_generation {
+    c.has_input = false;
+  }
+  c.credits = if credits > 0 { credits } else { 0 };
+  c.force_key = true;
+  if config {
+    c.need_config = true;
+  }
+}
+
+pub fn door_credit(inout c: Capture, n: i64) -> ()
+  requires c.credits >= 0 && c.credits <= 1099511627776 && n <= 1099511627776
+  ensures !(n > 0) || c.credits == old(c).credits + n
+  ensures n > 0 || c.credits == old(c).credits
+  ensures c.force_key == old(c).force_key && c.need_config == old(c).need_config && c.key_wait == old(c).key_wait
+  ensures c.last_key_at == old(c).last_key_at && c.has_input == old(c).has_input && c.last_input_ts == old(c).last_input_ts
+  ensures c.starved == old(c).starved && c.last_starved == old(c).last_starved
+  ensures c.dropped_deltas == old(c).dropped_deltas && c.dropped == old(c).dropped
+{
+  if n > 0 {
+    c.credits = c.credits + n;
+  }
+}
+
+pub fn frame_step(inout c: Capture, port: bool, generation: i64, tags: i64, flushing: bool, queue: i64, ts: i64, now: i64) -> FrameAction
+  requires c.credits >= 0 && c.credits <= 1099511627776 && tags >= 0 && tags <= 1099511627776
+  requires now >= 0 && now <= 1099511627776 && c.last_key_at >= 0 && c.last_key_at <= now
+  requires !c.starved || (c.last_starved >= 0 && c.last_starved <= now)
+  ensures c.credits == old(c).credits && c.need_config == old(c).need_config && c.key_wait == old(c).key_wait
+  ensures c.dropped_deltas == old(c).dropped_deltas && c.dropped == old(c).dropped
+  ensures (!port || generation == 0 || old(c).credits - tags <= 0) == (result == FrameAction::NoSlot)
+  ensures c.starved == (old(c).starved || (result == FrameAction::NoSlot && generation != 0))
+  ensures !(result == FrameAction::NoSlot && generation != 0) || c.last_starved == now
+  ensures (result == FrameAction::NoSlot && generation != 0) || c.last_starved == old(c).last_starved
+  ensures !(result != FrameAction::NoSlot && flushing) || result == FrameAction::FlushHold
+  ensures result != FrameAction::FlushHold || flushing
+  ensures !(result != FrameAction::NoSlot && !flushing && queue > 2) || result == FrameAction::QueueFull
+  ensures result != FrameAction::QueueFull || (!flushing && queue > 2)
+  ensures (result == FrameAction::BadTs) == (result != FrameAction::NoSlot && !flushing && queue <= 2 && old(c).has_input && ts <= old(c).last_input_ts)
+  ensures (result == FrameAction::Key) == ((result == FrameAction::Key || result == FrameAction::Delta) && (old(c).force_key || (old(c).starved && now - old(c).last_starved < 5000 && now - old(c).last_key_at >= 10000) || (!(old(c).starved && now - old(c).last_starved < 5000) && now - old(c).last_key_at >= 2000)))
+  ensures (result == FrameAction::Key || result == FrameAction::Delta) == (result != FrameAction::NoSlot && !flushing && queue <= 2 && !(old(c).has_input && ts <= old(c).last_input_ts))
+  ensures c.force_key == (old(c).force_key && result != FrameAction::Key)
+  ensures !(result == FrameAction::Key) || c.last_key_at == now
+  ensures result == FrameAction::Key || c.last_key_at == old(c).last_key_at
+  ensures c.has_input == (old(c).has_input || result == FrameAction::Key || result == FrameAction::Delta)
+  ensures !(result == FrameAction::Key || result == FrameAction::Delta) || c.last_input_ts == ts
+  ensures result == FrameAction::Key || result == FrameAction::Delta || c.last_input_ts == old(c).last_input_ts
+{
+  if !port || generation == 0 || c.credits - tags <= 0 {
+    if generation != 0 {
+      c.starved = true;
+      c.last_starved = now;
+    }
+    return FrameAction::NoSlot;
+  }
+  if flushing {
+    return FrameAction::FlushHold;
+  }
+  if queue > QUEUE_LIMIT {
+    return FrameAction::QueueFull;
+  }
+  if c.has_input && ts <= c.last_input_ts {
+    return FrameAction::BadTs;
+  }
+  let interval: i64 = if c.starved && now - c.last_starved < STARVED_WINDOW_MS { STARVED_KEY_INTERVAL_MS } else { KEY_INTERVAL_MS };
+  let key: bool = c.force_key || now - c.last_key_at >= interval;
+  if key {
+    c.force_key = false;
+    c.last_key_at = now;
+  }
+  c.has_input = true;
+  c.last_input_ts = ts;
+  if key { return FrameAction::Key; } else { return FrameAction::Delta; }
+}
+
+pub fn chunk_step(inout c: Capture, live: bool, key: bool, has_decoder_config: bool) -> ChunkAction
+  requires c.dropped_deltas >= 0 && c.dropped_deltas <= 1099511627776 && c.dropped >= 0 && c.dropped <= 1099511627776
+  requires c.credits >= -1099511627776 && c.credits <= 1099511627776
+  ensures (result == ChunkAction::Stale) == !live
+  ensures (result == ChunkAction::DropDelta) == (live && old(c).key_wait && !key)
+  ensures (result == ChunkAction::DropNoCredit) == (live && !(old(c).key_wait && !key) && old(c).credits <= 0)
+  ensures (result == ChunkAction::WaitConfig) == (live && !(old(c).key_wait && !key) && old(c).credits > 0 && old(c).need_config && (!key || !has_decoder_config))
+  ensures (result == ChunkAction::ConfigSend) == (live && !(old(c).key_wait && !key) && old(c).credits > 0 && old(c).need_config && key && has_decoder_config)
+  ensures (result == ChunkAction::Send) == (live && !(old(c).key_wait && !key) && old(c).credits > 0 && !old(c).need_config)
+  ensures !(result == ChunkAction::Send || result == ChunkAction::ConfigSend) || c.credits == old(c).credits - 1
+  ensures result == ChunkAction::Send || result == ChunkAction::ConfigSend || c.credits == old(c).credits
+  ensures !(result == ChunkAction::DropDelta) || c.dropped_deltas == old(c).dropped_deltas + 1
+  ensures result == ChunkAction::DropDelta || c.dropped_deltas == old(c).dropped_deltas
+  ensures !(result == ChunkAction::DropNoCredit) || c.dropped == old(c).dropped + 1
+  ensures result == ChunkAction::DropNoCredit || c.dropped == old(c).dropped
+  ensures c.force_key == (old(c).force_key || result == ChunkAction::DropNoCredit || result == ChunkAction::WaitConfig)
+  ensures c.need_config == (old(c).need_config && result != ChunkAction::ConfigSend)
+  ensures c.key_wait == old(c).key_wait && c.last_key_at == old(c).last_key_at && c.has_input == old(c).has_input
+  ensures c.last_input_ts == old(c).last_input_ts && c.starved == old(c).starved && c.last_starved == old(c).last_starved
+{
+  if !live {
+    return ChunkAction::Stale;
+  }
+  if c.key_wait && !key {
+    c.dropped_deltas = c.dropped_deltas + 1;
+    return ChunkAction::DropDelta;
+  }
+  if c.credits <= 0 {
+    c.dropped = c.dropped + 1;
+    c.force_key = true;
+    return ChunkAction::DropNoCredit;
+  }
+  if c.need_config {
+    if !key || !has_decoder_config {
+      c.force_key = true;
+      return ChunkAction::WaitConfig;
+    }
+    c.need_config = false;
+    c.credits = c.credits - 1;
+    return ChunkAction::ConfigSend;
+  }
+  c.credits = c.credits - 1;
+  return ChunkAction::Send;
+}
+
+pub fn chunk_posted(inout c: Capture, key: bool, sent: bool) -> ()
+  ensures c.key_wait == (old(c).key_wait && !(sent && key))
+  ensures c.force_key == (old(c).force_key || (!sent && key))
+  ensures c.credits == old(c).credits && c.need_config == old(c).need_config && c.last_key_at == old(c).last_key_at
+  ensures c.has_input == old(c).has_input && c.last_input_ts == old(c).last_input_ts
+  ensures c.starved == old(c).starved && c.last_starved == old(c).last_starved
+  ensures c.dropped_deltas == old(c).dropped_deltas && c.dropped == old(c).dropped
+{
+  if sent {
+    if key {
+      c.key_wait = false;
+    }
+  } else if key {
+    c.force_key = true;
+  }
+}
+
+// ---------------------------------------------------------------- web/session-history.ts
+
+pub struct Nav { epoch: i64, i: i64 }
+
+pub enum PopAction { Restamp, Stay, Back, Forward }
+
+pub fn nav_of(has_nav: bool, epoch_is_text: bool, epoch: i64, i_is_finite: bool, i: i64) -> Option<Nav>
+  ensures is_some(result) == (has_nav && epoch_is_text && i_is_finite)
+  ensures !is_some(result) || (some_val(result).epoch == epoch && some_val(result).i == i)
+{
+  if has_nav && epoch_is_text && i_is_finite {
+    return Some(Nav { epoch: epoch, i: i });
+  } else {
+    return None;
+  }
+}
+
+pub fn pop_target(nav: Option<Nav>, mine: i64) -> Option<i64>
+  ensures is_some(result) == (is_some(nav) && some_val(nav).epoch == mine)
+  ensures !is_some(result) || some_val(result) == some_val(nav).i
+{
+  match nav {
+    Some(n) if n.epoch == mine => { return Some(n.i); }
+    _ => { return None; }
+  }
+}
+
+pub fn pop_after(target: i64, from: i64, applied: i64, cursor: i64, base: i64, end: i64) -> PopAction
+  ensures (result == PopAction::Restamp) == (cursor != target)
+  ensures (result == PopAction::Back) == (cursor == target && applied == 0 && target < from && target > base)
+  ensures (result == PopAction::Forward) == (cursor == target && applied == 0 && !(target < from && target > base) && target > from && target < end)
+{
+  if cursor != target {
+    return PopAction::Restamp;
+  }
+  if applied == 0 {
+    if target < from && target > base {
+      return PopAction::Back;
+    } else if target > from && target < end {
+      return PopAction::Forward;
+    }
+  }
+  return PopAction::Stay;
+}
+
+pub fn seek_delta(target: i64, browser_at: i64) -> i64
+  requires target >= -1099511627776 && target <= 1099511627776 && browser_at >= -1099511627776 && browser_at <= 1099511627776
+  ensures result == target - browser_at
+{
+  return target - browser_at;
+}
