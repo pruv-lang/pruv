@@ -1,4 +1,4 @@
-// spec: R-6l-5g accept
+// spec: R-6l-5g R-6l-5h accept
 // SD-LANG-36: on windows ev_proc_write_for writes on the caller thread too (overlapped WriteFile with a deadline, no
 // writer thread); its contract does not change: a deadline only half-closes stdin, so a later write checks it is open
 fn check(take l: Loop, a: i64, data: [u8], tail: [u8]) -> Loop ! async, net, proc, alloc

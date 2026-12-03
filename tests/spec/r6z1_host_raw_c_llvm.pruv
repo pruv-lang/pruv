@@ -1,2 +1,2 @@
-// spec: R-6z1-7c reject
+// spec: R-6z1-7f accept
 pub fn identity(x: f64) -> f64 { return x; }

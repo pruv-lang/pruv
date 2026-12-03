@@ -6035,15 +6035,24 @@ and R-6z1-7.
   R-6z1-7d (SD-LANG-37): a typed LLVM host entry may take, return or update (`inout`) a nested flat record (fields
   `f64`, `i64`, `bool` or another such record, at most 16 deep) in the C layout of the record, as the Rust back end does
   ([nested record](tests/spec/r6z1_host_nested_record_llvm.pruv), [runtime](tests/runtime/sdl37_rt_f64_nested.pruv),
-  [nested postcondition](tests/must_reject/sdl37_f64_nested_host_ensures.pruv)).
+  [nested postcondition](tests/must_reject/sdl37_f64_nested_host_ensures.pruv);
+  SD-LANG-38: [16 deep](tests/spec/r6z1_host_nested16_llvm.pruv) builds, [17 deep](tests/spec/r6z1_host_nested17_llvm.pruv)
+  is `codegen/unsupported_type`).
   R-6z1-7e (SD-LANG-37): a trusted Rust call with `f64` arguments may return `Option<i64>`, `Option<bool>`, `Result<i64>`
   or `Result<bool>` on LLVM; the adapter writes the tag and payload words and the caller rebuilds the value, so `None`,
   `Err(e)` and the payloads come back as in Rust ([optional foreign result](tests/spec/r6z1_foreign_mixed_llvm.pruv),
-  [runtime](tests/runtime/sdl37_rt_f64_foreign_opt.pruv), [postcondition](tests/must_reject/sdl37_f64_foreign_opt_ensures.pruv),
-  [`Option<f64>` result](tests/must_reject/sdl37_f64_foreign_opt_f64.pruv) stays `type/foreign_signature`).
-  Other floating-point host signatures, including raw C entries, keep the LLVM `codegen/unsupported_type`
+  [runtime](tests/runtime/sdl37_rt_f64_foreign_opt.pruv), [postcondition](tests/must_reject/sdl37_f64_foreign_opt_ensures.pruv)).
+
+  R-6z1-7f (SD-LANG-38): trusted Rust functions may return `Option<f64>` or `Result<f64>` on either back end.
+  The verifier models a present payload as an IEEE value. LLVM passes its exact bits alongside the tag, preserving
+  signed zero and NaN payloads. An error carries its original i64 code
+  ([runtime](tests/runtime/sdl38_rt_f64_foreign_optf.pruv), [postcondition](tests/must_reject/sdl38_f64_foreign_optf_ensures.pruv)).
+  LLVM raw C entries accept scalar `f64` arguments and results. Handle entries take a C `double` by value and
+  write the result through a checked, aligned `double *`. As for i64, only an entry with an initial state slice
+  receives a handle wrapper ([runtime](tests/runtime/sdl38_rt_f64_raw_c.pruv), [stateless entry](tests/spec/r6z1_host_raw_c_llvm.pruv)).
+  Other unsupported floating-point host signatures, including [raw C float slices](tests/spec/r6z1_host_raw_c_slice.pruv), keep the LLVM `codegen/unsupported_type`
   diagnostic (a raw C entry whose signature also fails the raw-entry integer check reports that earlier
-  `codegen/small_int_unsupported` first; the `f64` check runs after it) ([raw C](tests/spec/r6z1_host_raw_c_llvm.pruv)). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
+  `codegen/small_int_unsupported` first; the `f64` check runs after it). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
   host arrays do ([runtime](tests/runtime/sdl33_rt_f64_host_len.pruv)). Tests:
   [LLVM record across the host ABI](tests/spec/r6z1_compound_llvm.pruv),
   [host and trusted](tests/spec/r6z1_host.pruv), [G6 turns](tests/spec/r6z1_g6_turns.pruv),
@@ -6330,15 +6339,15 @@ manifest package name as a prefix, `<pkg>__` (`pkg` = the manifest `name`): `<pk
 names below are written without the prefix. `pruv_handle_new(len)` returns a handle whose state
 is `len` zero words (null for a negative or oversized length); call the program's init entry next.
 `pruv_handle_free(h)` frees a handle, poisoned or not (null is ignored); `pruv_handle_poisoned(h)` returns 1/0 (2 for
-null). Every entry whose first parameter is `[i64]` (`in` or `inout`), whose other parameters are `i64`, `bool`, `str`
-or arrays of `i64`/`u8`/`bool`, and whose result is `i64`, `bool` or unit gets
+null). Every entry whose first parameter is `[i64]` (`in` or `inout`), whose other parameters are `i64`, `bool`, `f64`, `str`
+or arrays of `i64`/`u8`/`bool`, and whose result is `i64`, `bool`, `f64` or unit gets
 `pruv_h_NAME(h, args..., ret) -> i32`: the handle's state is the first argument, an array is a (pointer, length) pair,
-`bool` is an `i64` 0/1, and an `i64`/`bool` result goes to `*ret` on success. An entry `(prev: [i64], inout next:
+`bool` is an `i64` 0/1, `f64` is a C `double`, and a scalar result goes to `*ret` on success. An entry `(prev: [i64], inout next:
 [i64]) -> i64` also gets `pruv_hr_NAME(h, new_len, ret)`: it runs the entry from the state into a fresh zeroed buffer
 of `new_len` words and makes that buffer the state only when the entry returns 0. An entry whose state parameter is
 `inout [i64]` and whose result is `i64` also gets the batch entry `pruv_hb_NAME(h, n, <per user parameter aK>, ret,
 done) -> i32` (`n: i64`, `ret: *mut i64`, `done: *mut i64`). Each user parameter becomes a table of `n` items: an
-`i64`/`bool` scalar is `aK: *const i64` (n values); an array is `aK: *const <pointer type of the single entry's
+`i64`/`bool` scalar is `aK: *const i64` (n values), an `f64` scalar is `aK: *const f64`, and an array is `aK: *const <pointer type of the single entry's
 parameter>` (n pointers: `*const *const i64`, `*const *mut i64`, `*const *const u8`, `*const *mut u8`) plus
 `aK_len: *const i64` (n lengths). `ret` is a table of `n` results. Items 0..n run in order inside ONE store access
 (one poison set/clear, one `catch_unwind`), each as the single entry would, and the batch stops after the first item
