@@ -1074,15 +1074,22 @@ fn tree_count(t: Tree) -> i64
 - R-6e-5a **`[u16]`-keyed maps (SD-LANG-31).** `HashMap<[u16], V>` with `V` `i64` or `bool` is allowed as a local,
   parameter or return type. `[u16]` is accepted only as the first type argument of `HashMap` and of the
   `map_*` functions; anywhere else it stays `parse/small_int_unsupported` or `type/small_int_unsupported`
-  (other values, `Option`/`Vec`/`HashSet` around or of it, generic type arguments), and a struct field of
-  this type is `type/foreign_owned_type`. Rust is `HashMap<Vec<u16>, V>`. `map_get`, `map_get_mut` and
-  `map_remove` borrow the key as `&[u16]` (a `[u16]` binding or `ref [u16]` parameter, never copied);
-  `map_insert` takes an owned key by `move` of a binding (otherwise `type/foreign_move`). `map_take` and
-  iteration are `type/foreign_owned_type`. The verifier uses an integer map index
+  (a `[u16]` map key in other type positions, generic type arguments, the contract functions `map_lookup` and
+  `map_updated`, so these maps have no contract form, and user functions named `map_*`). `[u16]` itself and
+  `Option<[u16]>` stay governed by their existing rows; only a `[u16]`-keyed map inside `Option`, `Vec` or
+  `HashSet` is rejected. A struct field of this map type is `type/foreign_owned_type`, an `inout` parameter
+  of it `type/inout_type` and a value `if` choosing it `type/value_branch_owned`. Rust is
+  `HashMap<Vec<u16>, V>`. `map_get`, `map_get_mut` and `map_remove` borrow any `[u16]` expression as the key
+  (a binding, a `ref [u16]` parameter, or a call result held as a temporary; never copied); Rust passes `&k`,
+  a `&Vec<u16>` that coerces to `&[u16]`. `map_insert` takes an owned key by `move` of a local binding;
+  any other key is `type/foreign_move`, except a `ref [u16]` parameter, which is `type/array_alias` (moving a
+  borrowed array). `map_take` and iteration are `type/foreign_owned_type`. A phantom type alias that drops
+  its argument (`type Drop<T> = i64; Drop<HashMap<[u16], String>>`) is accepted as `i64`, as for every map
+  type (`Drop<HashMap<i64, [u8]>>` too): no map value or code exists (RUST_PARITY 19.63). The verifier uses an integer map index
   `u16key(n, lambda i. ite(0 <= i < n, a[i], 0))`, where `n` is the length, `a` the unit array and `u16key`
   one uninterpreted function without axioms: keys with equal length and units are the same term, other keys
   are unconstrained. The LLVM backend reports `codegen/unsupported_type` (tests/llvm_pending.txt). Tests:
-  [accept](tests/spec/r6e_5a_u16_key_map.pruv), [lookup proof](tests/spec/r6e_5a_u16_key_found.pruv),
+  [accept](tests/spec/r6e_5a_u16_key_map.pruv), [lookup proof](tests/spec/r6e_5a_u16_key_found.pruv), [key written unit by unit](tests/spec/r6e_5a_u16_key_tail.pruv),
   [runtime](tests/runtime/sdl31_rt_u16_key_map.pruv), rejected: [different key](tests/spec/r6e_5a_u16_key_diff_reject.pruv),
   [value type](tests/spec/r6e_5a_u16_key_value_reject.pruv), [no move](tests/spec/r6e_5a_u16_key_move_reject.pruv),
   and `tests/must_reject/sdl31_u16key_*`. Rows: RUST_PARITY 19.58, 19.62.
@@ -4695,7 +4702,10 @@ fn pair(n: i64) -> i64
   [time only measure](tests/must_reject/sdl30_deadline_time_only.pruv),
   [deadline past a day](tests/must_reject/sdl30_deadline_day.pruv). SD-LANG-31: one call outside a loop proves the
   reading did not go back and, with no event, `ev_now_ms(l) > before || ev_now_ms(l) >= d`; `ev_now_ms(l) >= d` alone
-  is `verify/assert` (a wake below `d` is allowed). `d` exactly one day past the reading is accepted, one millisecond
+  is `verify/assert`: the contract is weaker than the runtime on purpose. The runtime returns no event only once the
+  reading reaches `d` (it waits again after an earlier inner timeout), but the ensures allow a no-event result with a
+  reading that grew and is still below `d`, so a proof may not assume `ev_now_ms(l) >= d` after a timeout and the
+  loop form above keeps its `ev_now_ms(l) >= d` check and break. `d` exactly one day past the reading is accepted, one millisecond
   more is `verify/call_requires`. Tests: [post-check](tests/spec/r6r_4a_post_check.pruv),
   [runtime early return](tests/runtime/sdl31_rt_deadline_single.pruv),
   rejected: [reached d only](tests/must_reject/sdl31_deadline_post_no_d.pruv),

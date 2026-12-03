@@ -1,0 +1,13 @@
+// R-6e-5a: an alloc'd key extended by one 0 unit is a longer key, not proved present
+pub fn probe(n: i64) -> i64 ! alloc
+  requires 1 <= n && n <= 10
+{
+  let k: [u16] = alloc(n, 1);
+  let mut m: HashMap<[u16], i64> = map_new::<[u16], i64>();
+  m = map_insert::<[u16], i64>(move m, move k, 3);
+  let mut q: [u16] = alloc(n, 1);
+  arr_push(inout q, 0);
+  match map_get::<[u16], i64>(m, q) { Some(v) => { } None => { assert false; } }
+  return 0;
+}
+pub fn main() -> () { return; }
