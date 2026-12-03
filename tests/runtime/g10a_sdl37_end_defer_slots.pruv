@@ -59,10 +59,12 @@ fn ends32(program: str) -> i64 ! async, net, proc, alloc {
  let mut n: i64 = 7;
  l = ev_proc_read_into(move l, 32, 1, inout chunk, inout n);
  if n != 0 { bad = bad + 16; }
- l = ev_proc_read_into(move l, 32, 2, inout chunk, inout n);
+ l = ev_proc_read_into(move l, 32, 1, inout chunk, inout n);
  if n != 0 { bad = bad + 32; }
  if ev_eof(l, 32) { bad = bad + 64; }
- l = ev_proc_read_into(move l, 32, 1, inout chunk, inout n);
+ // stream 1 has published its end; the first empty read of stream 2 must still defer on its own bit
+ l = ev_proc_read_into(move l, 32, 2, inout chunk, inout n);
+ if ev_eof(l, 32) { bad = bad + 200; }
  l = ev_proc_read_into(move l, 32, 2, inout chunk, inout n);
  if !ev_eof(l, 32) { bad = bad + 128; }
  l = ev_proc_wait(move l, 0);
