@@ -1999,7 +1999,7 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | R-6o-8 A3 | closed as no repro: proved conclusions are pushed as their own path entries outside the reveal's recorded pushes, and dropping a fact only weakens the context (a completeness question, not a wrong accepted program); probes in `/Users/spica4345/Projects/pruv/work/sdlang31/a3` (main checkout notes) | n/a | unchanged | n/a |
 | SD-LANG-30 optional findings | tests only: deadline post-check with `d` (`r6r_4a_post_check`, reject `sdl31_deadline_post_no_d`), single call early return runtime `sdl31_rt_deadline_single` (both backends), day-limit pair (`d = now + 86400000` accepted, `sdl31_deadline_day_single` rejects one more), R-6e-31l conflicts `sdl31_optview_{move_owner,whole_struct,copy_root}`, pair binder `sdl31_utf16_pair`, `index(u) == 0` on entry (`r6q_6c_index_zero`, reject `_reject`) | as listed | unchanged | both (runtime) |
 
-### 19.63 SD-LANG-32 (open, from SD-LANG-31)
+### 19.63 SD-LANG-32 (from SD-LANG-31; rows 1 to 4 done in 19.64, last row carried to 19.65)
 
 | item | state |
 |---|---|
@@ -2019,3 +2019,11 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | phantom alias of a map type | decided: a type alias parameter must appear on its right side (hand Rust E0091); an unused one is `type/type_parameter` at the alias, so `Drop<HashMap<[u16], String>>` no longer skips the map rules (SPEC R-6v-1, R-6e-5a) | `sdl32_alias_dropped_param` | n/a | n/a (parser) |
 | LLVM `HashMap<[u16], i64 \| bool>` (r7 key, item 4) | SPEC R-6e-5a LLVM: native chained hash table; hash and equality over the key's `len` units (length compare, then `memcmp` of `2 * len` bytes); insert takes the moved key (a present key frees the new buffer), lookups borrow, remove and drop free stored keys; runtime `sdl31_rt_u16_key_map` (now with alloc balance) and `sdl32_rt_u16key_bool`; the `tests/llvm_pending.txt` entry is removed | `[u16]` map values and other key kinds keep their rejections | unchanged (R-6e-5a key term) | runs |
 | end audit fixes | alias use judged on the parsed right side (a same-named const length or a `crate::` path segment is not a use; `sdl32_alias_const_len_param`, `g4_sdl32_alias_path_param`); LLVM `vec_reserve::<String>` (was rejected); R-6e-10 / R-6e-31f clear text; `trailing_zeros` arity rejects `sdl32_tz_arity{0,2}`; runtime `sdl32_rt_vec_string_more` (Vec<String> field clone and clear, value-if push, full and empty drain, reserve, const `u8` tz, byte 255 search) | as listed | unchanged | runs |
+
+### 19.65 SD-LANG-33 (open, from SD-LANG-32)
+
+| item | state |
+|---|---|
+| codex rs/rust L time cell after R-6g5-3a (SHAPE-DIFF-37, was 1.073x) | not measured: Mac load 6 to 13 during the bundle; rerun the codex L cell on a quiet Mac and record the ratio |
+| mixed view and owned `Vec<String>` test (SD-LANG-32 end audit, optional) | not done: one runtime case that pushes owned Strings and reads `str` views of the same vector across clone, clear and drain on both backends |
+| codex read cells CPU (SHAPE-DIFF-34), P18a-2 (LLVM f64, so `r6e_31f_more_elems` stays `llvm_pending` on `Option<[f64]>`), grok gap 20, clock saturation at 2^62 ms (SD-LANG-30 optional) | unchanged, still open |
