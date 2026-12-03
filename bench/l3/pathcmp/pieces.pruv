@@ -1,0 +1,198 @@
+// LMAP-Y piece 2: src/backend/path-compare.ts at Lair 657ef63e, LONG_UNC_ROOT (50), rootOf (53), pathPieces (59),
+// ported from hand/pieces.rs with the same shape. Strings are UTF-8 `str` read as bytes; every cut point is an ASCII
+// byte (the is_char_boundary tests are spelled out for the prover and always true at run time). A contract cannot read
+// Vec<String> elements, so the piece length bound (at most len(path) + 1) is spelled out the same way.
+// rootOf is written by hand: posix.parse(path).root is "/" or "", and on win32 the LONG_UNC_ROOT match comes first,
+// then the win32.parse root (UNC `\\server\share\`, `\`, `X:`, `X:\`).
+// `below?: string` is a flag plus a str (an entry cannot take an option str, R-6e-31a), the platform a code
+// (LMAPK-N2). The result is a bare Vec<String> (R-6f-12, LG-27): rs/llvm has no C ABI for it, so this piece waits
+// there (codegen/unsupported_type).
+mod form;
+
+const MAX_PATH: i64 = 1073741824;
+
+fn is_sep(windows: bool, b: i64) -> bool
+  ensures result == (b == 47 || (windows && b == 92))
+{
+  return b == 47 || (windows && b == 92);
+}
+
+// End of the run of non-separators (or of separators when `seps`) that starts at i.
+fn run_end(v: str, windows: bool, seps: bool, i: i64) -> i64
+  requires 0 <= i && i <= len(v)
+  ensures i <= result && result <= len(v)
+  ensures result < len(v) ==> is_sep(windows, v[result]) != seps
+  ensures i < len(v) && is_sep(windows, v[i]) == seps ==> result > i
+{
+  let mut j: i64 = i;
+  while j < len(v) && is_sep(windows, v[j]) == seps
+    invariant i <= j && j <= len(v)
+    decreases len(v) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+// LONG_UNC_ROOT = /^[\\/]{2}\?[\\/]UNC[\\/][^\\/]+[\\/][^\\/]+[\\/]?/i -> match length, 0 when no match.
+fn long_unc_root(v: str) -> i64
+  ensures 0 <= result && result <= len(v)
+  ensures result > 0 ==> 11 <= result && len(v) >= 11
+{
+  if !crate::form::unc_prefix(v) {
+    return 0;
+  }
+  let server: i64 = run_end(v, true, false, 8);
+  if server == 8 || server == len(v) {
+    return 0;
+  }
+  let share: i64 = run_end(v, true, false, server + 1);
+  if share == server + 1 {
+    return 0;
+  }
+  if share < len(v) {
+    return share + 1;
+  }
+  return share;
+}
+
+// win32.parse(path).root length (Node lib/path.js).
+fn win32_root(v: str) -> i64
+  ensures 0 <= result && result <= len(v)
+  ensures len(v) > 0 && is_sep(true, v[0]) ==> result >= 1
+  ensures len(v) > 0 && !is_sep(true, v[0]) ==> result == 0 || result == 2 || result == 3
+{
+  let n: i64 = len(v);
+  if n == 0 {
+    return 0;
+  }
+  if n == 1 {
+    if is_sep(true, v[0]) {
+      return 1;
+    }
+    return 0;
+  }
+  if is_sep(true, v[0]) {
+    if !is_sep(true, v[1]) {
+      return 1;
+    }
+    let server: i64 = run_end(v, true, false, 2);
+    if server == 2 || server == n {
+      return 1;
+    }
+    let gap: i64 = run_end(v, true, true, server);
+    if gap == n {
+      return 1;
+    }
+    let share: i64 = run_end(v, true, false, gap);
+    if share == n {
+      return n;
+    }
+    return share + 1;
+  }
+  if ((65 <= v[0] && v[0] <= 90) || (97 <= v[0] && v[0] <= 122)) && v[1] == 58 {
+    if n >= 3 && is_sep(true, v[2]) {
+      return 3;
+    }
+    return 2;
+  }
+  return 0;
+}
+
+fn root_len(path: str, platform: crate::form::PathPlatform) -> i64
+  ensures 0 <= result && result <= len(path)
+  ensures platform != crate::form::PathPlatform::Win32 ==> (result == 1) == (len(path) > 0 && path[0] == 47)
+  ensures platform != crate::form::PathPlatform::Win32 ==> result <= 1
+{
+  let windows: bool = platform == crate::form::PathPlatform::Win32;
+  if !windows {
+    if len(path) > 0 && path[0] == 47 {
+      return 1;
+    }
+    return 0;
+  }
+  let unc: i64 = long_unc_root(path);
+  if unc > 0 {
+    return unc;
+  }
+  return win32_root(path);
+}
+
+// The next piece: prev, then the platform separator unless prev is empty or already ends with one, then the part.
+fn next_piece(prev: str, windows: bool, part: str) -> String ! alloc
+  requires len(prev) <= MAX_PATH + 1 && len(part) <= MAX_PATH
+  ensures len(prev) + len(part) <= len(result) && len(result) <= len(prev) + len(part) + 1
+  ensures (len(prev) == 0 || is_sep(windows, prev[len(prev) - 1])) ==> len(result) == len(prev) + len(part)
+{
+  let glue: bool = len(prev) > 0 && !is_sep(windows, prev[len(prev) - 1]);
+  let mut cap: i64 = len(prev) + len(part);
+  if glue {
+    cap = cap + 1;
+  }
+  let mut out: String = string_with_capacity(cap);
+  out = string_push_str(move out, prev);
+  if glue {
+    if windows {
+      out = string_push_char(move out, 92);
+    } else {
+      out = string_push_char(move out, 47);
+    }
+  }
+  out = string_push_str(move out, part);
+  return move out;
+}
+
+// pathPieces: every prefix of path that ends at a part, from the root down; with `below`, only the pieces after the
+// first one that is samePath to it (all of them when none is).
+fn path_pieces_of(path: str, has_below: bool, below: str, platform: crate::form::PathPlatform) -> Vec<String> ! alloc
+  requires len(path) <= MAX_PATH && len(below) <= MAX_PATH
+  ensures len(result) <= len(path)
+  ensures len(path) == 0 ==> len(result) == 0
+{
+  let windows: bool = platform == crate::form::PathPlatform::Win32;
+  let root: i64 = root_len(path, platform);
+  let mut list: Vec<String> = vec_new::<String>();
+  let mut i: i64 = root;
+  while i < len(path)
+    invariant root <= i && i <= len(path)
+    invariant len(list) <= i
+    invariant i > root ==> i == len(path) || is_sep(windows, path[i])
+    decreases len(path) - i
+  {
+    let a: i64 = run_end(path, windows, true, i);
+    let e: i64 = run_end(path, windows, false, a);
+    if e > a && is_char_boundary(path, a) && is_char_boundary(path, e) && is_char_boundary(path, root) {
+      if len(list) == 0 {
+        let first: String = next_piece(subview(path, 0, root), windows, subview(path, a, e));
+        list = vec_push::<String>(move list, move first);
+      } else if len(vec_get::<String>(list, len(list) - 1)) <= MAX_PATH + 1 {
+        let next: String = next_piece(vec_get::<String>(list, len(list) - 1), windows, subview(path, a, e));
+        list = vec_push::<String>(move list, move next);
+      }
+    }
+    i = e;
+  }
+  if !has_below || len(below) == 0 {
+    return move list;
+  }
+  let mut k: i64 = 0;
+  while k < len(list)
+    invariant 0 <= k && k <= len(list) && len(list) <= len(path)
+    decreases len(list) - k
+  {
+    if len(vec_get::<String>(list, k)) <= MAX_PATH + 1 && crate::form::same_path(vec_get::<String>(list, k), below, platform) {
+      vec_drain::<String>(inout list, 0, k + 1);
+      return move list;
+    }
+    k = k + 1;
+  }
+  return move list;
+}
+
+// Host entry (the platform as a code, see cmp.pruv).
+pub fn path_pieces(path: str, has_below: bool, below: str, platform: i64) -> Vec<String> ! alloc
+  requires len(path) <= MAX_PATH && len(below) <= MAX_PATH
+  ensures len(result) <= len(path)
+{
+  return path_pieces_of(path, has_below, below, crate::form::platform_of(platform));
+}

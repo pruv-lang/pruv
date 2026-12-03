@@ -1,0 +1,39 @@
+// LMAP-Y piece 1 host entries (twin of hand/cmp.rs): src/backend/path-compare.ts at Lair 657ef63e, windowsForm,
+// comparePaths, samePath, withinKey. The logic is in form.pruv.
+// An entry cannot take a user enum (LMAPK-N2), so the platform comes in as a code (0 win32, 1 darwin, anything else
+// other) and comparePaths goes out as a code (0 same, 1 case, 2 different).
+mod form;
+
+pub fn windows_form(path: str) -> Option<String> ! alloc
+  requires len(path) <= 2147483648
+  ensures len(path) >= 4 && crate::form::is_sep(path[0]) && crate::form::is_sep(path[1]) && path[2] == 46
+    && crate::form::is_sep(path[3]) ==> !is_some(result)
+{
+  return crate::form::windows_form(path);
+}
+
+pub fn compare_paths(actual: str, given: str, platform: i64) -> i64 ! alloc
+  requires len(actual) <= 2147483648 && len(given) <= 2147483648
+  ensures 0 <= result && result <= 2
+  ensures platform != 0 ==> (result == 0) == (len(actual) == len(given) && (forall k in 0..len(actual): actual[k] == given[k]))
+{
+  let r: crate::form::PathComparison = crate::form::compare_paths(actual, given, crate::form::platform_of(platform));
+  match r {
+    crate::form::PathComparison::Same => { return 0; }
+    crate::form::PathComparison::Case => { return 1; }
+    crate::form::PathComparison::Different => { return 2; }
+  }
+}
+
+pub fn same_path(actual: str, given: str, platform: i64) -> bool ! alloc
+  requires len(actual) <= 2147483648 && len(given) <= 2147483648
+  ensures platform != 0 ==> result == (len(actual) == len(given) && (forall k in 0..len(actual): actual[k] == given[k]))
+{
+  return crate::form::same_path(actual, given, crate::form::platform_of(platform));
+}
+
+pub fn within_key(root_key: str, path_key: str, allow_same: bool, platform: i64) -> bool
+  ensures (len(root_key) == len(path_key) && (forall k in 0..len(root_key): root_key[k] == path_key[k])) ==> result == allow_same
+{
+  return crate::form::within_key(root_key, path_key, allow_same, crate::form::platform_of(platform));
+}
