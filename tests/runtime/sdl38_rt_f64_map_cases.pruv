@@ -1,0 +1,34 @@
+// SD-LANG-38 (SD-LANG-36 end-audit optional rows, R-6z1-13b / R-6z1-13c): a padded record map value, a bool-keyed map of
+// records and a bool-keyed f64 map keep the payload bits on both back ends.
+struct Padded { a: bool, x: f64, b: bool, k: i64 }
+struct Turn { valid: bool, x: f64 }
+
+pub fn padded(x: f64, key: i64) -> f64 ! alloc {
+  let mut m: HashMap<i64, Padded> = map_new::<i64, Padded>();
+  m = map_insert::<i64, Padded>(move m, 3, Padded { a: true, x: x, b: false, k: 11 });
+  match map_get::<i64, Padded>(m, key) {
+    Some(r) => { if r.a && !r.b && r.k == 11 { return r.x; } return 5.0; }
+    None => { return 7.0; }
+  }
+}
+
+pub fn bool_turn(x: f64, key: bool) -> f64 ! alloc {
+  let mut m: HashMap<bool, Turn> = map_new::<bool, Turn>();
+  m = map_insert::<bool, Turn>(move m, true, Turn { valid: true, x: x });
+  m = map_insert::<bool, Turn>(move m, false, Turn { valid: false, x: 2.0 });
+  match map_get::<bool, Turn>(m, key) {
+    Some(r) => { if r.valid { return r.x; } return 5.0; }
+    None => { return 7.0; }
+  }
+}
+
+pub fn bool_f64(x: f64, key: bool, both: bool) -> f64 ! alloc {
+  let mut m: HashMap<bool, f64> = map_new::<bool, f64>();
+  m = map_insert::<bool, f64>(move m, true, x);
+  if both { m = map_insert::<bool, f64>(move m, false, 4.0); }
+  match map_get::<bool, f64>(m, key) {
+    Some(v) => { return v; }
+    None => { return 7.0; }
+  }
+}
+pub fn main() -> () { return; }

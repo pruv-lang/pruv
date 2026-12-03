@@ -1205,7 +1205,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let is_c = mode == "c";
         o.push(crate::codegen::raw_module(if is_c { "crate" } else { mode }, &raw_items));
         if is_c {
-            let entries: Vec<CEntry> = pubs.iter().filter_map(|f| c_entry(f)).collect();
+            let entries: Vec<CEntry> = prog.functions.iter().zip(&hosts)
+                .filter(|(f, host)| **host && f.foreign.is_none() && (crate::llvmgen::is_host_abi_fn(f, &tt, explicit, true)
+                    || crate::llvmgen::float_signature(f, &tt)))
+                .filter_map(|(f, _)| c_entry(f)).collect();
             o.push(c_module(&entries, prog.pkg_name.as_deref())); // P10H: pkg None is an internal error
         }
     }
@@ -1222,6 +1225,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
 /// P10: kind of a non-state parameter of a C entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CKind {
+    F64,
     I64,
     Bool,
     RoI64,
@@ -1236,6 +1240,7 @@ pub enum CKind {
 /// P10: return kind of a C entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CRet {
+    F64,
     I64,
     Bool,
     Unit,
@@ -1262,6 +1267,7 @@ pub fn c_entry(f: &Function) -> Option<CEntry> {
         let inout = p.mode_pos.is_some();
         let k = match (p.ty.as_str(), inout) {
             ("i64", false) => CKind::I64,
+            ("f64", false) => CKind::F64,
             ("bool", false) => CKind::Bool,
             ("array", false) => CKind::RoI64,
             ("array_u8", false) => CKind::RoU8,
@@ -1276,6 +1282,7 @@ pub fn c_entry(f: &Function) -> Option<CEntry> {
     }
     let ret = match f.ret.as_str() {
         "i64" => CRet::I64,
+        "f64" => CRet::F64,
         "bool" => CRet::Bool,
         "unit" => CRet::Unit,
         _ => return None,
@@ -1465,7 +1472,7 @@ pub mod pruv_c {
     }"##;
 
 const C_RET_CHECK: [&str; 3] = [
-    "            if ret.is_null() || (ret as usize) % ::std::mem::align_of::<i64>() != 0 || (ret as usize).checked_add(::std::mem::size_of::<i64>()).is_none() {",
+    "            if ret.is_null() || (ret as usize) % ::std::mem::align_of::<@RET@>() != 0 || (ret as usize).checked_add(::std::mem::size_of::<@RET@>()).is_none() {",
     "                return PRUV_BAD_ARGS;",
     "            }",
 ];
@@ -1473,6 +1480,7 @@ const C_RET_CHECK: [&str; 3] = [
 fn c_kind_doc(k: &CKind) -> &'static str {
     match k {
         CKind::I64 => "i64",
+        CKind::F64 => "C double",
         CKind::Bool => "bool, 0/1 as i64",
         CKind::RoI64 => "[i64] pointer, length",
         CKind::RoU8 => "[u8] pointer, length",
@@ -1512,14 +1520,16 @@ fn c_entry_text(e: &CEntry) -> String {
     for (n, k) in &params {
         match k {
             CKind::I64 | CKind::Bool => sig.push(format!("{}: i64", n)),
+            CKind::F64 => sig.push(format!("{n}: f64")),
             CKind::RoI64 => sig.push(format!("{n}: *const i64, {n}_len: i64", n = n)),
             CKind::RoU8 | CKind::RoBool | CKind::Str => sig.push(format!("{n}: *const u8, {n}_len: i64", n = n)),
             CKind::MutI64 => sig.push(format!("{n}: *mut i64, {n}_len: i64", n = n)),
             CKind::MutU8 | CKind::MutBool => sig.push(format!("{n}: *mut u8, {n}_len: i64", n = n)),
         }
     }
+    let ret_ty = if e.ret == CRet::F64 { "f64" } else { "i64" };
     if has_ret {
-        sig.push("ret: *mut i64".to_string());
+        sig.push(format!("ret: *mut {ret_ty}"));
     }
     l.push(format!("    pub unsafe extern \"C\" fn @P@pruv_h_{}({}) -> i32 {{", e.name, sig.join(", ")));
     l.push("        guard(|| unsafe {".to_string());
@@ -1535,7 +1545,7 @@ fn c_entry_text(e: &CEntry) -> String {
         l.push(s.to_string());
     }
     if has_ret {
-        l.extend(C_RET_CHECK.iter().map(|s| s.to_string()));
+        l.extend(C_RET_CHECK.iter().map(|s| s.replace("@RET@", ret_ty)));
     }
     for (n, k) in &params {
         if *k == CKind::Bool {
@@ -1586,7 +1596,7 @@ fn c_entry_text(e: &CEntry) -> String {
     let mut args: Vec<String> = vec![if e.state_mut { "&mut st[..]".to_string() } else { "&st[..]".to_string() }];
     for (n, k) in &params {
         let expr = match k {
-            CKind::I64 => {
+            CKind::I64 | CKind::F64 => {
                 args.push(n.clone());
                 continue;
             }
@@ -1646,7 +1656,7 @@ fn c_rebuild_text(name: &str) -> String {
     ] {
         l.push(s.to_string());
     }
-    l.extend(C_RET_CHECK.iter().map(|s| s.to_string()));
+    l.extend(C_RET_CHECK.iter().map(|s| s.replace("@RET@", "i64")));
     for s in [
         "            if !len_ok::<i64>(new_len) {",
         "                return PRUV_BAD_ARGS;",
@@ -1687,12 +1697,12 @@ fn c_ptr(k: &CKind) -> &'static str {
         CKind::RoU8 | CKind::RoBool | CKind::Str => "*const u8",
         CKind::MutI64 => "*mut i64",
         CKind::MutU8 | CKind::MutBool => "*mut u8",
-        CKind::I64 | CKind::Bool => unreachable!("c_ptr: scalar kind"),
+        CKind::I64 | CKind::F64 | CKind::Bool => unreachable!("c_ptr: scalar kind"),
     }
 }
 
 fn c_is_array(k: &CKind) -> bool {
-    !matches!(k, CKind::I64 | CKind::Bool)
+    !matches!(k, CKind::I64 | CKind::F64 | CKind::Bool)
 }
 
 fn c_is_mut(k: &CKind) -> bool {
@@ -1726,7 +1736,7 @@ fn c_conv(k: &CKind, n: &str) -> String {
         CKind::RoBool => format!("ro({n}, {n}_len).and_then(bools)", n = n),
         CKind::MutI64 | CKind::MutU8 => format!("mt({n}, {n}_len)", n = n),
         CKind::MutBool => format!("mt({n}, {n}_len).and_then(bools_mut)", n = n),
-        CKind::I64 | CKind::Bool => unreachable!("c_conv: scalar kind"),
+        CKind::I64 | CKind::F64 | CKind::Bool => unreachable!("c_conv: scalar kind"),
     }
 }
 
@@ -1742,7 +1752,8 @@ fn c_batch_text(e: &CEntry) -> String {
     let mut tabs: Vec<String> = vec!["tab(done as *const i64, 1)".to_string(), "tab(ret as *const i64, n)".to_string()];
     for (x, k) in &params {
         if !c_is_array(k) {
-            sigb.push(format!("{}: *const i64", x));
+            let ty = if *k == CKind::F64 { "f64" } else { "i64" };
+            sigb.push(format!("{x}: *const {ty}"));
             reads.push(format!("{}.add(i).read()", x));
             rnames.push(x.clone());
             tabs.push(format!("tab({}, n)", x));

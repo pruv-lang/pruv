@@ -1,0 +1,23 @@
+// SD-LANG-38 R-6z1-13c: a map value record nested 17 deep with an f64 is past the LLVM limit (17 nested records, one past the limit, as an LLVM map value)
+struct R0 { x: f64, k: i64 }
+struct R1 { inner: R0, b: bool }
+struct R2 { inner: R1, b: bool }
+struct R3 { inner: R2, b: bool }
+struct R4 { inner: R3, b: bool }
+struct R5 { inner: R4, b: bool }
+struct R6 { inner: R5, b: bool }
+struct R7 { inner: R6, b: bool }
+struct R8 { inner: R7, b: bool }
+struct R9 { inner: R8, b: bool }
+struct R10 { inner: R9, b: bool }
+struct R11 { inner: R10, b: bool }
+struct R12 { inner: R11, b: bool }
+struct R13 { inner: R12, b: bool }
+struct R14 { inner: R13, b: bool }
+struct R15 { inner: R14, b: bool }
+struct R16 { inner: R15, b: bool }
+fn count() -> i64 ! alloc {
+  let m: HashMap<i64, R16> = map_new::<i64, R16>();
+  return len(m);
+}
+pub fn main() -> () { return; }

@@ -1,0 +1,7 @@
+trusted rust fn checked(x: f64) -> Result<f64>
+  ensures true = "::host::checked";
+pub fn refl(x: f64) -> bool
+  ensures result
+{
+  match checked(x) { Ok(v) => { return v == v; } Err(e) => { return true; } }
+}

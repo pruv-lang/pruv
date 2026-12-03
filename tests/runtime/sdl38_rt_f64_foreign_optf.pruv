@@ -1,0 +1,14 @@
+trusted rust fn measure(x: f64, present: bool) -> Option<f64>
+  ensures is_some(result) == present
+  ensures present && !f64_is_nan(x) ==> some_val(result) == x = "::host::measure";
+trusted rust fn checked(x: f64, valid: bool) -> Result<f64>
+  ensures true = "::host::checked";
+
+pub fn sample(x: f64, present: bool) -> f64
+  ensures present && !f64_is_nan(x) ==> result == x
+{
+  match measure(x, present) { Some(v) => { return v; } None => { return 12.5; } }
+}
+pub fn check_value(x: f64, valid: bool) -> f64 {
+  match checked(x, valid) { Ok(v) => { return v; } Err(e) => { if e == -17 { return 12.5; } return 0.0; } }
+}
