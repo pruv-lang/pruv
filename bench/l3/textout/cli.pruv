@@ -1,0 +1,450 @@
+// LMAP-E piece 2: src/cli/lair.ts parseArgs at Lair 657ef63e, ported from hand/cli.rs with the same shape.
+// Tokens are UTF-8 `str` read as bytes; every split point is an ASCII byte.
+// A host entry cannot take Vec<String> (LMAPE-G1) or return an enum holding a Vec (LMAPE-G2), so parse_args is
+// internal and the `_test` driver takes argv as one joined str plus end offsets and writes the outcome as numbers.
+
+// ------------------------------------------------------------------ cli/lair.ts parseArgs
+pub enum Command { Open, New, Send, Status, List }
+pub enum Opt { DataDir, Engine, Model, Folder, Limit, Json, NoWait, Help, Version }
+
+// A value: argv[tok][lo..hi] (hi = the token length).
+pub struct Val { tok: i64, lo: i64, hi: i64 }
+
+pub enum UsageError {
+  // argv[tok][..end] is not a known option (also a flag given an inline value: end = whole token).
+  UnknownOption(tok: i64, end: i64),
+  // A known option the command does not take (TS: the same unknownOption message with the option name).
+  NotForCommand(o: Opt),
+  OptionDuplicate(o: Opt),
+  OptionValue(o: Opt),
+  NoCommand,
+  UnknownCommand(tok: i64),
+  DataDirEmpty,
+  NeedSession,
+  NeedText,
+  ExtraArgument(tok: i64),
+}
+
+pub struct Parsed {
+  command: Command,
+  json: bool,
+  no_wait: bool,
+  data_dir: Option<Val>,
+  engine: Option<Val>,
+  model: Option<Val>,
+  folder: Option<Val>,
+  limit: Option<Val>,
+  // Token indices of the positionals after the command name.
+  positionals: Vec<i64>,
+}
+
+pub enum Outcome { Help, Version, Run(p: Parsed), Usage(e: UsageError) }
+
+fn eq_at(t: str, end: i64, s: str) -> bool
+  requires 0 <= end && end <= len(t)
+  ensures result ==> end == len(s)
+{
+  return end == len(s) && eq_range(t, 0, s, 0, end);
+}
+
+// The option named t[0..end], if any.
+fn option_of(t: str, end: i64) -> Option<Opt>
+  requires 0 <= end && end <= len(t)
+  ensures (end < 6 || end > 10) ==> result == None
+  ensures result == Some(Opt::DataDir) ==> end == 10
+  ensures result == Some(Opt::Engine) ==> end == 8
+  ensures result == Some(Opt::Model) ==> end == 7
+  ensures result == Some(Opt::Folder) ==> end == 8
+  ensures result == Some(Opt::Limit) ==> end == 7
+  ensures result == Some(Opt::Json) ==> end == 6
+  ensures result == Some(Opt::NoWait) ==> end == 9
+  ensures result == Some(Opt::Help) ==> end == 6
+  ensures result == Some(Opt::Version) ==> end == 9
+{
+  if eq_at(t, end, "--data-dir") {
+    return Some(Opt::DataDir);
+  } else if eq_at(t, end, "--engine") {
+    return Some(Opt::Engine);
+  } else if eq_at(t, end, "--model") {
+    return Some(Opt::Model);
+  } else if eq_at(t, end, "--folder") {
+    return Some(Opt::Folder);
+  } else if eq_at(t, end, "--limit") {
+    return Some(Opt::Limit);
+  } else if eq_at(t, end, "--json") {
+    return Some(Opt::Json);
+  } else if eq_at(t, end, "--no-wait") {
+    return Some(Opt::NoWait);
+  } else if eq_at(t, end, "--help") {
+    return Some(Opt::Help);
+  } else if eq_at(t, end, "--version") {
+    return Some(Opt::Version);
+  }
+  return None;
+}
+
+fn takes_value(o: Opt) -> bool
+  ensures result == (o == Opt::DataDir || o == Opt::Engine || o == Opt::Model || o == Opt::Folder || o == Opt::Limit)
+{
+  return o == Opt::DataDir || o == Opt::Engine || o == Opt::Model || o == Opt::Folder || o == Opt::Limit;
+}
+
+fn command_of(t: str) -> Option<Command>
+  ensures len(t) < 3 || len(t) > 6 ==> result == None
+  ensures result == Some(Command::Open) ==> len(t) == 4
+  ensures result == Some(Command::New) ==> len(t) == 3
+  ensures result == Some(Command::Send) ==> len(t) == 4
+  ensures result == Some(Command::Status) ==> len(t) == 6
+  ensures result == Some(Command::List) ==> len(t) == 4
+{
+  if string_eq(t, "open") {
+    return Some(Command::Open);
+  } else if string_eq(t, "new") {
+    return Some(Command::New);
+  } else if string_eq(t, "send") {
+    return Some(Command::Send);
+  } else if string_eq(t, "status") {
+    return Some(Command::Status);
+  } else if string_eq(t, "list") {
+    return Some(Command::List);
+  }
+  return None;
+}
+
+// COMMAND_OPTIONS plus the common --json and --data-dir (--help and --version never get here).
+fn command_takes(c: Command, o: Opt) -> bool
+  ensures result == (o == Opt::Json || o == Opt::DataDir
+    || (c == Command::New && (o == Opt::Engine || o == Opt::Model || o == Opt::Folder || o == Opt::NoWait))
+    || (c == Command::Send && o == Opt::NoWait) || (c == Command::List && o == Opt::Limit))
+{
+  if o == Opt::Json || o == Opt::DataDir {
+    return true;
+  }
+  match c {
+    Command::New => { return o == Opt::Engine || o == Opt::Model || o == Opt::Folder || o == Opt::NoWait; }
+    Command::Send => { return o == Opt::NoWait; }
+    Command::List => { return o == Opt::Limit; }
+    _ => { return false; }
+  }
+}
+
+fn seen_has(seen: Vec<Opt>, o: Opt) -> bool
+  ensures result == (exists k in 0..len(seen): seen[k] == o)
+{
+  let mut k: i64 = 0;
+  while k < len(seen)
+    invariant 0 <= k && k <= len(seen)
+    invariant forall j in 0..k: seen[j] != o
+    decreases len(seen) - k
+  {
+    if vec_get::<Opt>(seen, k) == o {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+fn parse_args(argv: Vec<String>) -> Outcome ! alloc
+  ensures len(argv) == 0 ==> is_variant(result, Outcome::Usage)
+    && is_variant(variant_field(result, Outcome::Usage, e), UsageError::NoCommand)
+  ensures is_variant(result, Outcome::Help) || is_variant(result, Outcome::Version) ==> len(argv) >= 1
+  ensures is_variant(result, Outcome::Run) ==> len(variant_field(result, Outcome::Run, p).positionals) <= 2
+  ensures is_variant(result, Outcome::Run) ==> len(argv) >= 1
+{
+  let mut seen: Vec<Opt> = vec_new::<Opt>();
+  vec_reserve::<Opt>(inout seen, 9);
+  let mut data_dir: Option<Val> = None;
+  let mut engine: Option<Val> = None;
+  let mut model: Option<Val> = None;
+  let mut folder: Option<Val> = None;
+  let mut limit: Option<Val> = None;
+  let mut name: i64 = -1;
+  let mut pos: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout pos, len(argv));
+  let mut literal: bool = false;
+  let mut i: i64 = 0;
+  while i < len(argv)
+    invariant 0 <= i && i <= len(argv)
+    invariant len(pos) <= i && len(seen) <= i
+    invariant -1 <= name && name < i
+    decreases len(argv) - i
+  {
+    let n: i64 = len(vec_get::<String>(argv, i));
+    if literal || n == 0 || first_byte(vec_get::<String>(argv, i)) != 45 || n == 1 {
+      if name < 0 {
+        name = i;
+      } else {
+        pos = vec_push::<i64>(move pos, i);
+      }
+      i = i + 1;
+      continue;
+    }
+    let long: bool = second_byte(vec_get::<String>(argv, i)) == 45;
+    if long && n == 2 {
+      literal = true;
+      i = i + 1;
+      continue;
+    }
+    let mut end: i64 = n;
+    if long {
+      end = equals_at(vec_get::<String>(argv, i));
+    }
+    let mut found: Option<Opt> = None;
+    if long {
+      found = option_of_at(vec_get::<String>(argv, i), end);
+    }
+    let mut o: Opt = Opt::Json;
+    match found {
+      Some(f) => { o = f; }
+      None => { return Outcome::Usage(UsageError::UnknownOption(i, end)); }
+    }
+    if seen_has(seen, o) {
+      return Outcome::Usage(UsageError::OptionDuplicate(o));
+    }
+    if takes_value(o) {
+      let mut v: Val = Val { tok: i, lo: end + 1, hi: n };
+      if end == n {
+        if i + 1 >= len(argv) {
+          return Outcome::Usage(UsageError::OptionValue(o));
+        }
+        if starts_dashdash(vec_get::<String>(argv, i + 1)) {
+          return Outcome::Usage(UsageError::OptionValue(o));
+        }
+        i = i + 1;
+        v = Val { tok: i, lo: 0, hi: len(vec_get::<String>(argv, i)) };
+      }
+      match o {
+        Opt::DataDir => { data_dir = Some(v); }
+        Opt::Engine => { engine = Some(v); }
+        Opt::Model => { model = Some(v); }
+        Opt::Folder => { folder = Some(v); }
+        _ => { limit = Some(v); }
+      }
+    } else if end < n {
+      return Outcome::Usage(UsageError::UnknownOption(i, n));
+    }
+    seen = vec_push::<Opt>(move seen, o);
+    i = i + 1;
+  }
+  if seen_has(seen, Opt::Help) {
+    return Outcome::Help;
+  }
+  if seen_has(seen, Opt::Version) {
+    return Outcome::Version;
+  }
+  if name < 0 {
+    return Outcome::Usage(UsageError::NoCommand);
+  }
+  let mut command: Command = Command::Open;
+  match command_of(vec_get::<String>(argv, name)) {
+    Some(c) => { command = c; }
+    None => { return Outcome::Usage(UsageError::UnknownCommand(name)); }
+  }
+  let mut k: i64 = 0;
+  while k < len(seen)
+    invariant 0 <= k && k <= len(seen)
+    decreases len(seen) - k
+  {
+    if !command_takes(command, vec_get::<Opt>(seen, k)) {
+      return Outcome::Usage(UsageError::NotForCommand(vec_get::<Opt>(seen, k)));
+    }
+    k = k + 1;
+  }
+  match data_dir {
+    Some(d) => {
+      if d.lo == d.hi {
+        return Outcome::Usage(UsageError::DataDirEmpty);
+      }
+    }
+    None => { }
+  }
+  let mut wanted: i64 = 0;
+  if command == Command::Send {
+    wanted = 2;
+  } else if command == Command::New {
+    wanted = 1;
+  }
+  let mut allowed: i64 = wanted;
+  if command == Command::Open {
+    allowed = 1;
+  }
+  if command == Command::Send && len(pos) == 0 {
+    return Outcome::Usage(UsageError::NeedSession);
+  }
+  if wanted > len(pos) {
+    return Outcome::Usage(UsageError::NeedText);
+  }
+  if len(pos) > allowed {
+    return Outcome::Usage(UsageError::ExtraArgument(vec_get::<i64>(pos, allowed)));
+  }
+  let json: bool = seen_has(seen, Opt::Json);
+  let no_wait: bool = seen_has(seen, Opt::NoWait);
+  return Outcome::Run(Parsed { command: command, json: json, no_wait: no_wait, data_dir: data_dir, engine: engine,
+    model: model, folder: folder, limit: limit, positionals: move pos });
+}
+
+// Byte helpers that take a Vec<String> slot view directly (R-6e-9: a slot view is only a direct str argument).
+fn first_byte(t: str) -> i64
+  requires len(t) > 0
+{
+  return t[0];
+}
+
+fn second_byte(t: str) -> i64
+{
+  if len(t) < 2 {
+    return -1;
+  }
+  return t[1];
+}
+
+fn starts_dashdash(t: str) -> bool
+  ensures result == (len(t) >= 2 && t[0] == 45 && t[1] == 45)
+{
+  return len(t) >= 2 && t[0] == 45 && t[1] == 45;
+}
+
+// End of the option name: the first '=' when there is one (TS: equals > 0 on a "--" token), else the whole token.
+fn equals_at(t: str) -> i64
+  ensures 0 <= result && result <= len(t)
+  ensures result == len(t) || t[result] == 61
+  ensures forall k in 0..result: t[k] != 61
+{
+  let mut e: i64 = 0;
+  while e < len(t) && t[e] != 61
+    invariant 0 <= e && e <= len(t)
+    invariant forall k in 0..e: t[k] != 61
+    decreases len(t) - e
+  {
+    e = e + 1;
+  }
+  return e;
+}
+
+fn option_of_at(t: str, end: i64) -> Option<Opt>
+{
+  if end < 0 || end > len(t) {
+    return None;
+  }
+  return option_of(t, end);
+}
+
+// ------------------------------------------------------------------ test drivers (host entries)
+// argv[k] = joined[ends[k-1]..ends[k]]; None when the offsets are not ordered char boundaries.
+fn argv_of(joined: str, ends: [i64]) -> Option<Vec<String>> ! alloc
+{
+  let mut argv: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout argv, len(ends));
+  let mut a: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(ends)
+    invariant 0 <= k && k <= len(ends)
+    invariant 0 <= a && a <= len(joined)
+    invariant is_char_boundary(joined, a)
+    invariant len(argv) == k
+    decreases len(ends) - k
+  {
+    let b: i64 = ends[k];
+    if b < a || b > len(joined) || !is_char_boundary(joined, b) {
+      return None;
+    }
+    argv = vec_push::<String>(move argv, string_from(subview(joined, a, b)));
+    a = b;
+    k = k + 1;
+  }
+  return Some(move argv);
+}
+
+fn opt_code(o: Opt) -> i64
+{
+  match o {
+    Opt::DataDir => { return 0; }
+    Opt::Engine => { return 1; }
+    Opt::Model => { return 2; }
+    Opt::Folder => { return 3; }
+    Opt::Limit => { return 4; }
+    Opt::Json => { return 5; }
+    Opt::NoWait => { return 6; }
+    Opt::Help => { return 7; }
+    Opt::Version => { return 8; }
+  }
+}
+
+fn put_val(inout out: [i64], at: i64, v: Option<Val>) -> ()
+  requires 0 <= at && at + 1 < len(out)
+{
+  match v {
+    Some(x) => { out[at] = x.tok; out[at + 1] = x.lo; }
+    None => { out[at] = -1; out[at + 1] = -1; }
+  }
+}
+
+// Returns 0 help, 1 version, 2 run, 3 usage, -1 bad offsets or a short out.
+// usage: out[0] = variant (0 UnknownOption .. 9 ExtraArgument), out[1], out[2] = payload.
+// run: out[0] = command, out[1] = json, out[2] = no_wait, out[3..13] = five (tok, lo) or (-1, -1),
+//      out[13] = positional count, out[14..] = positional token indices.
+pub fn parse_args_test(joined: str, ends: [i64], inout out: [i64]) -> i64 ! alloc
+{
+  if len(out) < 14 + len(ends) {
+    return -1;
+  }
+  match argv_of(joined, ends) {
+    Some(argv) => {
+      match parse_args(argv) {
+        Outcome::Help => { return 0; }
+        Outcome::Version => { return 1; }
+        Outcome::Run(p) => {
+          match p.command {
+            Command::Open => { out[0] = 0; }
+            Command::New => { out[0] = 1; }
+            Command::Send => { out[0] = 2; }
+            Command::Status => { out[0] = 3; }
+            Command::List => { out[0] = 4; }
+          }
+          out[1] = 0;
+          if p.json { out[1] = 1; }
+          out[2] = 0;
+          if p.no_wait { out[2] = 1; }
+          put_val(inout out, 3, p.data_dir);
+          put_val(inout out, 5, p.engine);
+          put_val(inout out, 7, p.model);
+          put_val(inout out, 9, p.folder);
+          put_val(inout out, 11, p.limit);
+          let n: i64 = len(p.positionals);
+          if 14 + n > len(out) {
+            return -1;
+          }
+          out[13] = n;
+          let mut k: i64 = 0;
+          while k < n
+            invariant 0 <= k && k <= n && 14 + n <= len(out) && n == len(p.positionals)
+            decreases n - k
+          {
+            out[14 + k] = vec_get::<i64>(p.positionals, k);
+            k = k + 1;
+          }
+          return 2;
+        }
+        Outcome::Usage(e) => {
+          out[1] = -1;
+          out[2] = -1;
+          match e {
+            UsageError::UnknownOption(t, n) => { out[0] = 0; out[1] = t; out[2] = n; }
+            UsageError::NotForCommand(o) => { out[0] = 1; out[1] = opt_code(o); }
+            UsageError::OptionDuplicate(o) => { out[0] = 2; out[1] = opt_code(o); }
+            UsageError::OptionValue(o) => { out[0] = 3; out[1] = opt_code(o); }
+            UsageError::NoCommand => { out[0] = 4; }
+            UsageError::UnknownCommand(t) => { out[0] = 5; out[1] = t; }
+            UsageError::DataDirEmpty => { out[0] = 6; }
+            UsageError::NeedSession => { out[0] = 7; }
+            UsageError::NeedText => { out[0] = 8; }
+            UsageError::ExtraArgument(t) => { out[0] = 9; out[1] = t; }
+          }
+          return 3;
+        }
+      }
+    }
+    None => { return -1; }
+  }
+}
