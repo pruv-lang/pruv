@@ -1,0 +1,532 @@
+// LMAP-W: serve arguments and remote hosts of Lair 657ef63e (src/remote/route-guide.ts, src/backend/git-settings.ts
+// remoteHost, src/backend/files.ts percentDecodedPath), ported from hand/serveargs.rs with the same structure. The
+// regexes and decodeURIComponent are byte loops; ASCII rules where the TS uses Unicode ones (KD-1 trim / \s, KD-2
+// toLowerCase); ports are i64 in the safe integer range (KD-3, KD-4). README.md has the rows.
+// Everything above the ARGS line builds on rs/llvm; run.py cuts the file there for rs/llvm, where the *Args wait (bare
+// Vec<String> result: LG-27 is rs/rust only) and the *Command wait too (integer text, LG-25).
+
+// ---------------------------------------------------------------- route-guide.ts isValidServePort (l38), DEFAULT_TAILSCALE_SERVE_PORT (l36)
+// typeof value === 'number' && Number.isInteger(value) && 1 <= value <= 65535 (the type checks are the i64 boundary, KD-4)
+pub fn is_valid_serve_port(value: i64) -> bool
+  ensures result == (value >= 1 && value <= 65535)
+{
+  return value >= 1 && value <= 65535;
+}
+
+// DEFAULT_TAILSCALE_SERVE_PORT (l36), the servePort default of the four fns below
+pub fn default_tailscale_serve_port() -> i64
+  ensures result == 443
+{
+  return 443;
+}
+
+// ---------------------------------------------------------------- git-settings.ts remoteHost (l140)
+// ASCII `\s` / trim set (KD-1: JS adds the Unicode spaces)
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// [a-z] under /i
+fn is_alpha(b: i64) -> bool
+  ensures result == ((b >= 65 && b <= 90) || (b >= 97 && b <= 122))
+{
+  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+// [a-z0-9+.-] under /i
+fn is_scheme_byte(b: i64) -> bool
+  ensures !result || b < 128
+{
+  return is_alpha(b) || (b >= 48 && b <= 57) || b == 43 || b == 46 || b == 45;
+}
+
+struct Span { lo: i64, hi: i64 }
+
+// `[^@/\s]{min,}@` from p: the index after the `@`, or -1
+fn user_end(t: str, p: i64, hi: i64, min: i64) -> i64
+  requires 0 <= p && p <= hi && hi <= len(t) && min >= 0
+  ensures result == -1 || (p + min + 1 <= result && result <= hi && t[result - 1] == 64)
+{
+  let mut k: i64 = p;
+  while k < hi && t[k] != 64 && t[k] != 47 && !is_space(t[k])
+    invariant p <= k && k <= hi
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  if k < hi && t[k] == 64 && k - p >= min {
+    return k + 1;
+  }
+  return -1;
+}
+
+// `(\[[^\]]+\]|[^/:?#\s]+)` from p: the end, or -1
+fn url_host_end(t: str, p: i64, hi: i64) -> i64
+  requires 0 <= p && p <= hi && hi <= len(t)
+  ensures result == -1 || (p < result && result <= hi)
+  ensures result == -1 || result == hi || t[result] < 128 || t[result - 1] == 93
+{
+  if p < hi && t[p] == 91 {
+    let mut k: i64 = p + 1;
+    while k < hi && t[k] != 93
+      invariant p + 1 <= k && k <= hi
+      decreases hi - k
+    {
+      k = k + 1;
+    }
+    if k < hi && k > p + 1 {
+      return k + 1;
+    }
+  }
+  let mut k: i64 = p;
+  while k < hi
+    invariant p <= k && k <= hi
+    decreases hi - k
+  {
+    let c: i64 = t[k];
+    if c == 47 || c == 58 || c == 63 || c == 35 || is_space(c) {
+      break;
+    }
+    k = k + 1;
+  }
+  if k > p {
+    return k;
+  }
+  return -1;
+}
+
+// /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/\s]*@)?(\[[^\]]+\]|[^/:?#\s]+)/i on t[lo..hi]: the group span
+fn url_host(t: str, lo: i64, hi: i64) -> Option<Span>
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  requires hi == len(t) || t[hi] < 128
+  ensures !is_some(result) || (lo + 4 <= some_val(result).lo && some_val(result).lo < some_val(result).hi && some_val(result).hi <= hi)
+  ensures !is_some(result) || t[some_val(result).lo - 1] < 128
+  ensures !is_some(result) || some_val(result).hi == len(t) || t[some_val(result).hi] < 128 || t[some_val(result).hi - 1] == 93
+{
+  if lo >= hi || !is_alpha(t[lo]) {
+    return None;
+  }
+  let mut k: i64 = lo + 1;
+  while k < hi && is_scheme_byte(t[k])
+    invariant lo + 1 <= k && k <= hi
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  if k + 3 > hi || t[k] != 58 || t[k + 1] != 47 || t[k + 2] != 47 {
+    return None;
+  }
+  let p: i64 = k + 3;
+  let u: i64 = user_end(t, p, hi, 0);
+  if u >= 0 {
+    let e: i64 = url_host_end(t, u, hi);
+    if e >= 0 {
+      return Some(Span { lo: u, hi: e });
+    }
+  }
+  let e: i64 = url_host_end(t, p, hi);
+  if e >= 0 {
+    return Some(Span { lo: p, hi: e });
+  }
+  return None;
+}
+
+// `([^/:\s]+):(?!\/\/)` from p: the end of the group, or -1
+fn scp_host_end(t: str, p: i64, hi: i64) -> i64
+  requires 0 <= p && p <= hi && hi <= len(t)
+  ensures result == -1 || (p < result && result < hi && t[result] == 58)
+{
+  let mut k: i64 = p;
+  while k < hi && t[k] != 47 && t[k] != 58 && !is_space(t[k])
+    invariant p <= k && k <= hi
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  if k > p && k < hi && t[k] == 58 && !(k + 2 < hi && t[k + 1] == 47 && t[k + 2] == 47) {
+    return k;
+  }
+  return -1;
+}
+
+// /^(?:[^@/\s]+@)?([^/:\s]+):(?!\/\/)/ on t[lo..hi]: the group span
+fn scp_host(t: str, lo: i64, hi: i64) -> Option<Span>
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  requires lo == 0 || t[lo - 1] < 128
+  ensures !is_some(result) || (lo <= some_val(result).lo && some_val(result).lo < some_val(result).hi && some_val(result).hi < hi)
+  ensures !is_some(result) || some_val(result).lo == 0 || t[some_val(result).lo - 1] < 128
+  ensures !is_some(result) || t[some_val(result).hi] < 128
+{
+  let u: i64 = user_end(t, lo, hi, 1);
+  if u >= 0 {
+    let e: i64 = scp_host_end(t, u, hi);
+    if e >= 0 {
+      return Some(Span { lo: u, hi: e });
+    }
+  }
+  let e: i64 = scp_host_end(t, lo, hi);
+  if e >= 0 {
+    return Some(Span { lo: lo, hi: e });
+  }
+  return None;
+}
+
+// `.length` of t[lo..hi] in UTF-16 code units: one per lead byte, two for a 4-byte sequence
+fn utf16_len(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures 0 <= result && result <= 2 * (hi - lo)
+  ensures !(hi - lo == 1 && t[lo] < 128) || result == 1
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && 0 <= n && n <= 2 * (k - lo)
+    invariant !(k == lo + 1 && t[lo] < 128) || n == 1
+    invariant k != lo || n == 0
+    decreases hi - k
+  {
+    let c: i64 = t[k];
+    if c < 128 || c >= 192 {
+      n = n + 1;
+    }
+    if c >= 240 {
+      n = n + 1;
+    }
+    k = k + 1;
+  }
+  return n;
+}
+
+pub fn remote_host(raw: str) -> Option<String> ! alloc
+  requires len(raw) <= 1048576
+  ensures !is_some(result) || (len(raw) >= 2 && len(some_val(result)) <= len(raw))
+{
+  let mut lo: i64 = 0;
+  let mut hi: i64 = len(raw);
+  while lo < hi && is_space(raw[lo])
+    invariant 0 <= lo && lo <= hi && hi == len(raw)
+    invariant lo == 0 || raw[lo - 1] < 128
+    decreases hi - lo
+  {
+    lo = lo + 1;
+  }
+  while hi > lo && is_space(raw[hi - 1])
+    invariant 0 <= lo && lo <= hi && hi <= len(raw)
+    invariant lo == 0 || raw[lo - 1] < 128
+    invariant hi == len(raw) || raw[hi] < 128
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  let mut a: i64 = 0;
+  let mut b: i64 = 0;
+  match url_host(raw, lo, hi) {
+    Some(h) => {
+      a = h.lo;
+      b = h.hi;
+    }
+    None => {
+      match scp_host(raw, lo, hi) {
+        Some(h) => {
+          if utf16_len(raw, h.lo, h.hi) <= 1 {
+            return None;
+          }
+          a = h.lo;
+          b = h.hi;
+        }
+        None => { return None; }
+      }
+    }
+  }
+  // .toLowerCase().replace(/^\[|\]$/g, ''): runs without A-Z copied, each A-Z pushed lower-cased (KD-2)
+  if a < b && raw[a] == 91 {
+    a = a + 1;
+  }
+  if b > a && raw[b - 1] == 93 {
+    b = b - 1;
+  }
+  let mut s: String = string_with_capacity(b - a);
+  let mut run: i64 = a;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= run && run <= k && k <= b && b <= len(raw) && len(s) == run - a
+    invariant run == 0 || raw[run - 1] < 128
+    invariant b == len(raw) || raw[b] < 128
+    decreases b - k
+  {
+    let c: i64 = raw[k];
+    if c >= 65 && c <= 90 {
+      s = string_push_str(move s, subview(raw, run, k));
+      s = string_push_char(move s, c + 32);
+      run = k + 1;
+    }
+    k = k + 1;
+  }
+  s = string_push_str(move s, subview(raw, run, b));
+  if string_eq(s, "ssh.github.com") {
+    return Some(string_from("github.com"));
+  }
+  return Some(move s);
+}
+
+// ---------------------------------------------------------------- files.ts percentDecodedPath (l356)
+fn hex_val(b: i64) -> i64
+  ensures -1 <= result && result <= 15
+  ensures result == -1 || b < 128
+{
+  if b >= 48 && b <= 57 {
+    return b - 48;
+  }
+  if b >= 97 && b <= 102 {
+    return b - 87;
+  }
+  if b >= 65 && b <= 70 {
+    return b - 55;
+  }
+  return -1;
+}
+
+// `%XX` at k: the byte, or -1
+fn escape_at(t: str, k: i64) -> i64
+  requires 0 <= k && k <= 1099511627776
+  ensures -1 <= result && result <= 255
+  ensures result == -1 || (k + 3 <= len(t) && t[k] == 37 && t[k + 2] < 128)
+{
+  if k + 3 <= len(t) && t[k] == 37 {
+    let h: i64 = hex_val(t[k + 1]);
+    let l: i64 = hex_val(t[k + 2]);
+    if h >= 0 && l >= 0 {
+      return h * 16 + l;
+    }
+  }
+  return -1;
+}
+
+// /%[0-9a-f]{2}/i.test(src)
+fn has_escape(t: str) -> bool
+  requires len(t) <= 1048576
+  ensures !result || len(t) >= 3
+{
+  let mut k: i64 = 0;
+  while k + 3 <= len(t)
+    invariant 0 <= k && k <= len(t)
+    decreases len(t) - k
+  {
+    if escape_at(t, k) >= 0 {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// escapes in a UTF-8 sequence led by b0 (decodeURIComponent): 1, 2, 3 or 4; 0 when b0 leads none
+fn seq_len(b0: i64) -> i64
+  ensures 0 <= result && result <= 4
+  ensures result != 1 || b0 < 128
+  ensures result != 2 || (b0 >= 194 && b0 <= 223)
+  ensures result != 3 || (b0 >= 224 && b0 <= 239)
+  ensures result != 4 || (b0 >= 240 && b0 <= 244)
+{
+  if b0 < 128 {
+    return 1;
+  }
+  if b0 >= 194 && b0 <= 223 {
+    return 2;
+  }
+  if b0 >= 224 && b0 <= 239 {
+    return 3;
+  }
+  if b0 >= 240 && b0 <= 244 {
+    return 4;
+  }
+  return 0;
+}
+
+// the scalar of the escaped sequence at k (its lead b0, seq_len(b0) >= 2), or -1 when a continuation is missing or
+// the sequence is overlong, a surrogate or above U+10FFFF
+fn decode_at(t: str, k: i64, b0: i64) -> i64
+  requires 0 <= k && k <= len(t) && len(t) <= 1048576 && b0 >= 194 && b0 <= 244
+  ensures result == -1 || b0 >= 224 || (128 <= result && result <= 2047 && k + 6 <= len(t) && t[k + 5] < 128)
+  ensures result == -1 || b0 <= 223 || b0 >= 240 || (2048 <= result && result <= 65535 && (result < 55296 || result > 57343) && k + 9 <= len(t) && t[k + 8] < 128)
+  ensures result == -1 || b0 <= 239 || (65536 <= result && result <= 1114111 && k + 12 <= len(t) && t[k + 11] < 128)
+{
+  let mut lo1: i64 = 128;
+  let mut hi1: i64 = 191;
+  if b0 == 224 {
+    lo1 = 160;
+  }
+  if b0 == 237 {
+    hi1 = 159;
+  }
+  if b0 == 240 {
+    lo1 = 144;
+  }
+  if b0 == 244 {
+    hi1 = 143;
+  }
+  let b1: i64 = escape_at(t, k + 3);
+  if b1 < lo1 || b1 > hi1 {
+    return -1;
+  }
+  if b0 < 224 {
+    return (b0 - 192) * 64 + (b1 - 128);
+  }
+  let b2: i64 = escape_at(t, k + 6);
+  if b2 < 128 || b2 > 191 {
+    return -1;
+  }
+  if b0 < 240 {
+    return ((b0 - 224) * 64 + (b1 - 128)) * 64 + (b2 - 128);
+  }
+  let b3: i64 = escape_at(t, k + 9);
+  if b3 < 128 || b3 > 191 {
+    return -1;
+  }
+  return (((b0 - 240) * 64 + (b1 - 128)) * 64 + (b2 - 128)) * 64 + (b3 - 128);
+}
+
+pub fn percent_decoded_path(src: str) -> Option<String> ! alloc
+  requires len(src) <= 1048576
+  ensures !is_some(result) || (len(src) >= 3 && len(some_val(result)) <= len(src))
+{
+  if !has_escape(src) {
+    return None;
+  }
+  let n: i64 = len(src);
+  let mut s: String = string_with_capacity(n);
+  let mut run: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= run && run <= k && k <= n && len(s) <= run
+    invariant run == 0 || src[run - 1] < 128
+    decreases n - k
+  {
+    if src[k] == 37 {
+      s = string_push_str(move s, subview(src, run, k));
+      let b0: i64 = escape_at(src, k);
+      if b0 < 0 {
+        return None;
+      }
+      let w: i64 = seq_len(b0);
+      if w == 0 {
+        return None;
+      }
+      let mut cp: i64 = b0;
+      if w > 1 {
+        cp = decode_at(src, k, b0);
+        if cp < 0 {
+          return None;
+        }
+      }
+      s = string_push_char(move s, cp);
+      k = k + 3 * w;
+      run = k;
+    } else {
+      k = k + 1;
+    }
+  }
+  s = string_push_str(move s, subview(src, run, n));
+  if string_eq(s, src) {
+    return None;
+  }
+  return Some(move s);
+}
+
+// ---------------------------------------------------------------- ARGS (rs/llvm: wait, LG-27 has no LLVM half; LG-25)
+// route-guide.ts l36..l50. The *Args return a bare Vec<String> (LG-27, rs/rust only); all four need integer text (LG-25).
+// `--https=${servePort}`
+fn https_flag(serve_port: i64) -> String ! alloc
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures len(result) >= 9 && len(result) <= 25
+{
+  let mut s: String = string_with_capacity(32);
+  s = string_push_str(move s, "--https=");
+  s = string_push_int(move s, serve_port);
+  return move s;
+}
+
+// `http://127.0.0.1:${port}`
+fn local_target(port: i64) -> String ! alloc
+  requires -9007199254740991 <= port && port <= 9007199254740991
+  ensures len(result) >= 18 && len(result) <= 34
+{
+  let mut s: String = string_with_capacity(40);
+  s = string_push_str(move s, "http://127.0.0.1:");
+  s = string_push_int(move s, port);
+  return move s;
+}
+
+pub fn tailscale_serve_args(port: i64, serve_port: i64) -> Vec<String> ! alloc
+  requires -9007199254740991 <= port && port <= 9007199254740991
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures len(result) == 4
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("serve"));
+  v = vec_push::<String>(move v, string_from("--bg"));
+  v = vec_push::<String>(move v, https_flag(serve_port));
+  v = vec_push::<String>(move v, local_target(port));
+  return move v;
+}
+
+pub fn tailscale_serve_off_args(serve_port: i64) -> Vec<String> ! alloc
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures len(result) == 4
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("serve"));
+  v = vec_push::<String>(move v, https_flag(serve_port));
+  v = vec_push::<String>(move v, string_from("--set-path=/"));
+  v = vec_push::<String>(move v, string_from("off"));
+  return move v;
+}
+
+// ` ${word}`. The words are at most 34 bytes; the 2^40 guard only bounds the text for the push requires (a Vec<String>
+// slot has no proved length).
+fn push_word(take s: String, w: str) -> String ! alloc
+  ensures len(result) >= len(s)
+{
+  if len(s) + 4 + len(w) > 1099511627776 {
+    return move s;
+  }
+  let mut o: String = move s;
+  o = string_push_char(move o, 32);
+  o = string_push_str(move o, w);
+  return move o;
+}
+
+// `tailscale ${args.join(' ')}`
+fn command_of(take args: Vec<String>) -> String ! alloc
+  ensures len(result) >= 9
+{
+  let words: Vec<String> = move args;
+  let mut s: String = string_with_capacity(96);
+  s = string_push_str(move s, "tailscale");
+  let mut i: i64 = 0;
+  while i < len(words)
+    invariant 0 <= i && i <= len(words) && len(s) >= 9
+    decreases len(words) - i
+  {
+    s = push_word(move s, vec_get::<String>(words, i));
+    i = i + 1;
+  }
+  return move s;
+}
+
+pub fn tailscale_serve_command(port: i64, serve_port: i64) -> String ! alloc
+  requires -9007199254740991 <= port && port <= 9007199254740991
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures len(result) >= 9
+{
+  return command_of(tailscale_serve_args(port, serve_port));
+}
+
+pub fn tailscale_serve_off_command(serve_port: i64) -> String ! alloc
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures len(result) >= 9
+{
+  return command_of(tailscale_serve_off_args(serve_port));
+}
