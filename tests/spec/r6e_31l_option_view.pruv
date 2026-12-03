@@ -14,4 +14,11 @@ fn g(r: Rec) -> i64 {
   let o: Option<str> = r.at;
   match o { Some(s) => { if len(s) > 0 { return i64(s[0]); } return 0; } None => { return -1; } }
 }
+// a read parameter and a tuple field are places too; `Option<str>` of a view local copies the view
+fn h(p: Option<String>, t: (Option<String>, i64)) -> i64 {
+  let o: Option<str> = p;
+  let q: Option<str> = t.0;
+  let c: Option<str> = q;
+  match o { Some(s) => { return len(s); } None => { match c { Some(s) => { return len(s); } None => { return -1; } } } }
+}
 pub fn main() -> () { return; }

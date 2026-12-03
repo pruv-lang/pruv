@@ -5303,7 +5303,7 @@ impl<'a> FnGen<'a> {
             }
             Stmt::Let(x) if crate::borrowed::option_str_place_view(x) => {
                 // SD-LANG-30 (R-6e-31l): `let o: Option<ref str> = P` reads the `Option<String>` slot in place and keeps
-                // its tag and the payload's { data, len } (the payload is not read on None; nothing is owned or freed)
+                // its tag and the payload's { data, len } (an empty payload on None; nothing is owned or freed)
                 self.views = true;
                 self.begin_temps();
                 let v = self.ev(&x.value, false)?;
@@ -5311,6 +5311,9 @@ impl<'a> FnGen<'a> {
                 let tag = self.op(format!("extractvalue {src} {}, 0", v.a))?;
                 let data = self.op(format!("extractvalue {src} {}, 1, 0", v.a))?;
                 let len = self.op(format!("extractvalue {src} {}, 1, 1", v.a))?;
+                // on None the view keeps an empty payload, not the source's bytes
+                let data = self.op(format!("select i1 {tag}, ptr {data}, ptr null"))?;
+                let len = self.op(format!("select i1 {tag}, i64 {len}, i64 0"))?;
                 let dst = format!("{{ i1, {VIEW} }}");
                 let a = self.op(format!("insertvalue {dst} undef, i1 {tag}, 0"))?;
                 let a = self.op(format!("insertvalue {dst} {a}, ptr {data}, 1, 0"))?;

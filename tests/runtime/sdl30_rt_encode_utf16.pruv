@@ -39,3 +39,30 @@ pub fn bmp_sum(s: str) -> i64
   }
   return t;
 }
+
+// a labeled `continue` from an inner loop to the UTF-16 loop still runs the hidden step (one count per unit)
+pub fn outer_continue(s: str) -> i64
+  ensures 0 <= result && result <= 1000000
+{
+  let mut n: i64 = 0;
+  'o: for u in s.encode_utf16() invariant 0 <= n && n <= 1000000 {
+    for j in 0..2 invariant 0 <= n && n <= 1000000 {
+      if n < 1000000 { n = n + 1; }
+      if j == 0 { continue 'o; }
+    }
+  }
+  return n;
+}
+
+// `continue` and `break` may end the body (the hidden step still follows `continue`): units up to the first 'x'
+pub fn until_x(s: str) -> i64
+  ensures 0 <= result && result <= 1000000
+{
+  let mut n: i64 = 0;
+  for u in s.encode_utf16() invariant 0 <= n && n <= 1000000 {
+    if n < 1000000 { n = n + 1; }
+    if u != 120 { continue; }
+    break;
+  }
+  return n;
+}

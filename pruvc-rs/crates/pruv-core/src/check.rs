@@ -5081,6 +5081,8 @@ impl Checker {
         // the synthesized step of the innermost `for` follows a jump at the end of its body
         let step_next = match (next, self.loop_frames.last()) {
             (Some(Stmt::Assign(a)), Some((_, _, _, Some((l, c, n))))) => a.line == *l && a.col == *c && a.name == *n,
+            // R-6q-6c: the UTF-16 step is an `if` at the loop's position
+            (Some(Stmt::If(i)), Some((_, _, _, Some((l, c, _))))) => i.line == *l && i.col == *c,
             _ => false,
         };
         if next.is_some() && !step_next {

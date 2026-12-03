@@ -1964,7 +1964,7 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | `Option<str>` view local (19.31) | probe: `let o: Option<str> = t.at;` is `type/type_argument`, and even `let o: Option<ref str> = t.at;` (with `t.at: Option<String>`) is `type/type_mismatch`, so the projection from an owned option place does not exist yet. Design: normalize an immutable local `Option<str>` to `Option<ref str>`, initialized only from an allowed `Option<String>` place; tag and payload equal the source, the source is frozen by the existing provenance rule while `o` or its binder lives. Rust `t.at.as_deref()`, LLVM tag plus `{ptr,len}` from the slot, payload not read on `None`. `match t.at { Some(s) => .. }` (R-6e-31h) already covers the use; carried to 19.59 | `type/type_argument`, `type/type_mismatch` | provenance as R-6e-31h | open |
 | R-6o-8 A3 (facts proved inside a nested reveal) | design: `opq_occ` drops every path entry added in `st.pc[n0..]` that no other reveal owns, so a fact proved inside the body is dropped with the local equations. Fix: tag each path-condition push with its origin (reveal equation or assumption vs proved conclusion), drop only the reveal-owned ones on normal end and on `break` / `continue`, keep the proved conclusion under its path guard, and drop one copy when the same SMT term was pushed by both. No minimal failing program yet (an explicit `assert` is kept on another path), so the first step is a repro; carried to 19.59 | expected `verify/*` after the block (no repro yet; `opq_occ` records the entries, `unreveal` drops them) | verifier only | both (markers erased) |
 
-### 19.59 SD-LANG-30 (open)
+### 19.59 SD-LANG-30 (open; done rows in 19.60, rest in 19.61)
 
 | item | state |
 |---|---|
@@ -1973,3 +1973,20 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | r10 `encode_utf16` for, r7 `HashMap<[u16], i64>`, `Option<str>` view local, R-6o-8 A3 | designs in 19.58; A3 starts with a failing repro |
 | codex read cells CPU (L 1.09-1.15x time, rust L rss 1.195x) | bench code (`codex_read_wire`, `output::put`, `parse::record`, `transport::take`), not the runtime; bench bundle |
 | P18a-2 (LLVM f64), grok gap 20 | unchanged, still open |
+
+### 19.60 SD-LANG-30 (2026-12-03)
+
+| item | done | rejects kept | proof story | LLVM |
+|---|---|---|---|---|
+| gap SD34-PB (loop ended by a deadline) | SPEC R-6r-4a built: `ev_now_ms(l)` stores the clock reading in the `Loop` value, `ev_wait_until(l, d)` contract, the measured loop ends only by the deadline (no step cap); spec test `r6r_4a_deadline_loop` accepts, `r6r_4a_deadline_reject` keeps the unsound forms; grok/transport loops unchanged (later SHAPE-DIFF) | `sdl30_deadline_*` (refilled measure, deadline path without `break`, time-only measure, day-scale deadline); spec reject `r6r_4a_deadline_reject` (bare loop) | two runtime contracts, no new verifier rule | both |
+| r10 `for u in P.encode_utf16()` | SPEC R-6q-6c: `ForKind::Utf16` with hidden byte offset and pending low surrogate, binder `0..=65535`, decreases `2*(len-k)+pending`; Rust prints the head, LLVM splits in the UTF-8 decoder (no buffer) | `sdl30_utf16_*` (surrogate value claim, adapters, zip, non-text, `decreases`, mutation in the body); spec reject `r6q_6c_unit_count` | builtins `pruv_str_utf16`, `pruv_str_utf16_low` | both |
+| `Option<str>` view local | SPEC R-6e-31l: an immutable `let o: Option<str> = P;` of an `Option<String>` place is an `Option<ref str>` view; the place is frozen while `o` lives (R-6e-31h provenance); Rust `P.as_deref()`, LLVM tag plus `{ptr,len}` | `sdl30_optview_*` (`let mut`, owned binder, bytes, call, escape, length claim); spec reject `r6e_31l_write_while_live` | provenance as R-6e-31h | both |
+
+### 19.61 SD-LANG-31 (open, from SD-LANG-30)
+
+| item | state |
+|---|---|
+| r7 `HashMap<[u16], i64>` | not started (time): design in 19.58 (`[u16]` only in the key slot, stored `Vec<u16>`, slice lookup, proof key equality = length plus units); Rust first, LLVM `llvm_pending`; today `parse/small_int_unsupported` |
+| LLVM `Vec<String>` header, then `Option<Vec<String>>` payload | not started (time): per-element String free (SPEC R-6e-31f note); today `codegen/unsupported_type` |
+| R-6o-8 A3 | not started (time): first a minimal failing program, fix only with a repro (19.58 design) |
+| codex read cells CPU (SHAPE-DIFF-34), P18a-2 (LLVM f64), grok gap 20 | unchanged, still open |

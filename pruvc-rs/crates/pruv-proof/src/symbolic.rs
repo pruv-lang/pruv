@@ -4155,6 +4155,8 @@ impl<'a> FnVerifier<'a> {
                     s.assume(st, g, in_int_range(&s.z, &ch, &intwidth::CHAR));
                     s.assume(st, g, ascii.eq(&ch.lt_i(0x80)));
                     s.assume(st, g, ascii.implies(&ch.eq(&b0)));
+                    // as `pruv_str_char`: a non-ASCII character takes at least two bytes
+                    s.assume(st, g, ascii.not().implies(&k.add_i(2).le(&sv.n)));
                 };
                 let z = &self.z;
                 let supp = ch.ge_i(0x10000);
