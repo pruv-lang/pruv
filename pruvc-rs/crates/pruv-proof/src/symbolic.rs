@@ -5729,6 +5729,12 @@ impl<'a> FnVerifier<'a> {
             return Ok(res);
         }
         let p = p.unwrap();
+        if n == "ev_refresh" {
+            // R-6r-4c: only the stored clock changes, even on a loop with an error.
+            let now = self.fresh_int("ev_refresh.now");
+            self.assume(st, g, z.and(&[now.ge(&p.now), now.ge_i(0), now.le_i(1i64 << 62)]));
+            return Ok(Val::Loop(LoopV { now, ..p }));
+        }
         if matches!(n, "ev_close") {
             let res = self.try_fresh(n, &rty.unwrap())?; let rv = res.try_ast()?.clone();
         

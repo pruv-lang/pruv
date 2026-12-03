@@ -1219,7 +1219,7 @@ fn tree_count(t: Tree) -> i64
   `pruv: foreign requires violated: <name>: <rule>` (the Rust back end `pruv_g6_req` text; LLVM used
   `pruv: requires violated:` before). Verified code keeps no such check. Tests: runtime both back ends,
   `--no-verify` with and without `--foreign-checks all`: [negative truncate](tests/runtime/sdl35_rt_neg_truncate.pruv),
-  [negative drain start](tests/runtime/sdl35_rt_neg_drain.pruv); must_reject [negative count](tests/must_reject/sdl34_vec_truncate_neg.pruv).
+  [negative drain start](tests/runtime/sdl35_rt_neg_drain.pruv); must_reject [negative count](tests/must_reject/sdl34_vec_truncate_neg.pruv); spec [LLVM stop text](tests/spec/r6e_10c_stop_text.pruv), [verified negative count](tests/spec/r6e_10c_stop_neg.pruv).
 - R-6e-11 **Text equality.** `string_eq(a, b) -> bool` is a pure operation in executable code.
   Each operand may be a borrowed `String`, a `str`, a `[u8]` or an R-6e-9 element.
   The verifier compares lengths and every byte in the valid range. Rust compares borrowed byte slices.
@@ -3861,6 +3861,7 @@ timers. Declare `! async` for loop operations; `alloc` is also required. Socket 
 | `ev_add_timer(l, ms)` | Add a one-shot timer, 0..86400000 ms |
 | `ev_wait(l, timeout_ms)` | One event; -1 waits indefinitely, 0 polls, otherwise at most 86400000 ms |
 | `ev_wait_until(l, d)` | One event, or no event once the clock reading reaches `d` (`d <= ev_now_ms(l) + 86400000`); refreshes the reading (R-6r-4a) |
+| `ev_refresh(l)` | Refreshes the stored monotonic reading without waiting or taking an event (R-6r-4c) |
 | `ev_read(l, slot, max)`, `ev_proc_read(l, slot, stream, max)` | Nonblocking read into the shared public buffer; stream is 1 (stdout) or 2 (stderr); max is 1..2^40 |
 | `ev_read_into(take l: Loop, slot: i64, inout dst: [u8], inout n: i64) -> Loop` | Nonblocking read from a socket slot into the caller's buffer |
 | `ev_proc_read_into(take l: Loop, slot: i64, stream: i64, inout dst: [u8], inout n: i64) -> Loop` | Nonblocking read from a process slot into the caller's buffer; stream is 1 (stdout) or 2 (stderr) |
@@ -3873,7 +3874,7 @@ timers. Declare `! async` for loop operations; `alloc` is also required. Socket 
 | `ev_remove(l, slot)` | Cancel, join workers and free a non-free slot |
 | `ev_close(l)` | Consume the loop and end all slots; `Ok(number ended)` or `Err(code)` |
 | `ev_ok`, `ev_error`, `ev_cap`, `ev_count`, `ev_last`, `ev_exit` | Observe the last published state |
-| `ev_now_ms` | The stored monotonic ms reading (set by `ev_new`, refreshed only by `ev_wait_until`; R-6r-4a) |
+| `ev_now_ms` | The stored monotonic ms reading (set by `ev_new`, refreshed by `ev_wait_until` and `ev_refresh`; R-6r-4a, R-6r-4c) |
 | `ev_kind`, `ev_eof`, `ev_write_open` | Observe an in-range slot: kind 0 free, 1 socket, 2 listener, 3 process, 4 timer |
 | `ev_event_slot`, `ev_event_kind` | Last event: 0 timeout, 1 data, 2 accept, 3 end, 4 timer, 5 slot error |
 | `ev_size`, `ev_byte`, `ev_bytes` | Buffer size, in-range byte, and independent owned byte copy |
@@ -4817,9 +4818,10 @@ fn pair(n: i64) -> i64
   [measure may be negative](tests/must_reject/sdl5_loop_neg.pruv).
 - R-6r-4a **Loop ended by a deadline (SD-LANG-30, 2026-12-03; designed in SD-LANG-29, gap SD34-PB).** Hand Rust loops on a
   transport step until a line arrives or the overall deadline passes; Pruv needs `decreases` (R-6r-4). A `Loop` value
-  stores one monotonic (`Instant`-based, `0..2^62`) millisecond reading: `ev_new` takes it, `ev_wait_until` refreshes it
-  and every other update keeps it. `ev_now_ms(l) -> i64` reads the stored value (an observer of `l`, so two reads of
-  the same `l` agree, as the other `ev_*` observers do; no `old` is needed). `ev_wait_until(take l: Loop, d: i64) -> Loop`
+  stores one monotonic (`Instant`-based, `0..2^62`) millisecond reading: `ev_new` takes it, `ev_wait_until` and
+  `ev_refresh` refresh it, and every other update keeps it. `ev_now_ms(l) -> i64` reads the stored value (an observer
+  of `l`, so two reads of the same `l` agree, as the other `ev_*` observers do; no `old` is needed).
+  `ev_wait_until(take l: Loop, d: i64) -> Loop`
   (`async, alloc`) requires `ev_ok(l)` and `d <= ev_now_ms(l) + 86400000` (the range of `ev_wait`); it waits, as
   `ev_wait`, for one event until the reading reaches `d` (a timeout of the inner wait at a reading below `d` waits
   again, so it never reports a timeout early) and ensures what `ev_wait` ensures except the `-1` rule, plus
@@ -4861,6 +4863,18 @@ fn pair(n: i64) -> i64
   ev_now_ms(result) >= d`) is never returned false. The cap is about 146 million years of uptime and is not reached in a
   test. Tests: [accept](tests/spec/r6r_4b_clock_cap.pruv), rejected:
   [strict bound below the cap](tests/must_reject/sdl33_clock_below_cap.pruv).
+- R-6r-4c **Fresh clock reading without a wait (SD-LANG-35, 2026-12-03).** Hand Rust takes
+  `Instant::now()` before computing a new deadline. `ev_refresh(take l: Loop) -> Loop ! async`
+  has no requires and neither waits nor takes an event. It stores the maximum of the previous reading
+  and the current reading from the same monotonic clock as `ev_wait_until`. It ensures
+  `ev_now_ms(result) >= ev_now_ms(l)` and `0 <= ev_now_ms(result) && ev_now_ms(result) <= 2^62`
+  (R-6r-4b). Every other observer retains its previous value, including error, last, event slot and
+  kind, per-slot kind, EOF and write-open flags, buffered bytes, exit status, capacity, and count.
+  Code: Rust `l.now = pruv_ev_clock().max(l.now)`; LLVM calls the same helper through the async shim.
+  Tests: [accept](tests/spec/r6r_4c_refresh.pruv), [spec reject](tests/spec/r6r_4c_refresh_reject.pruv),
+  [runtime both backends](tests/runtime/sdl35_rt_refresh.pruv),
+  rejected (`verify/assert`): [equality](tests/must_reject/sdl35_refresh_same.pruv),
+  [strict increase](tests/must_reject/sdl35_refresh_strict.pruv).
 - R-6r-5 **Value `if` of `Result<(), E>` (SD-LANG-5, 2026-12-01).** `()` counts as a value payload, so a value `if`
   or `match` may choose a `Result<(), E>` (and `Option<E>`, `Result<P, E>`) when `E` and `P` are values (R-6w-2), as in
   hand Rust `let e = if wire { env_check_wire(n) } else { env_check(n) };`. Each arm is proved under its path

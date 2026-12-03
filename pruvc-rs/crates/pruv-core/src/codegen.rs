@@ -9025,16 +9025,28 @@ fn pruv_ev_writer(s: ::std::process::ChildStdin, job: PruvEvJobRef) {
         //@hook write_for { let mut j=m.lock().unwrap(); j.err=true; j.busy=false; cv.notify_all(); return; }
         //@hook writer_panic panic!("pruv test hook: writer_panic");
         //@hook writer_left_panic { let mut j=m.lock().unwrap(); while !j.stop { j=cv.wait(j).unwrap(); } drop(j); panic!("pruv test hook: writer_left_panic"); }
+        let mut scratch=[0u8;4096];
         loop {
             let mut j=m.lock().unwrap_or_else(|e| e.into_inner());
             while !j.busy && !j.stop { j=cv.wait(j).unwrap_or_else(|e| e.into_inner()); }
             //@hook writer_past_grace if j.stop { j.data=Vec::new(); drop(j); ::std::thread::sleep(::std::time::Duration::from_millis(300)); return; }
             //@hook slow_writer_end if j.stop { j.data=Vec::new(); drop(j); let t=::std::time::Instant::now(); while !PRUV_HOOK_ENDING.swap(false,::std::sync::atomic::Ordering::SeqCst) && t.elapsed()<::std::time::Duration::from_secs(1) { ::std::thread::yield_now(); } ::std::thread::sleep(::std::time::Duration::from_micros(300)); return; }
             if j.stop { j.data=Vec::new(); return; }
-            let a=j.off; let b=(a+4096).min(j.data.len()); let piece=j.data[a..b].to_vec(); drop(j);
-            let r=::std::io::Write::write_all(&mut s,&piece);
+            let a=j.off; let end=j.data.len(); let b=(a+scratch.len()).min(end);
+            // A blocked writer may outlive the deadline. Own at most one piece outside
+            // the lock so the caller can release the remaining request on timeout.
+            let small;
+            let piece=if end<=scratch.len() {
+                small=::std::mem::take(&mut j.data);
+                &small[..]
+            } else {
+                scratch[..b-a].copy_from_slice(&j.data[a..b]);
+                &scratch[..b-a]
+            };
+            drop(j);
+            let r=::std::io::Write::write_all(&mut s,piece);
             let mut j=m.lock().unwrap_or_else(|e| e.into_inner());
-            match r { Ok(())=>{ j.off=b; if j.off>=j.data.len() { j.busy=false; j.data=Vec::new(); j.off=0; } cv.notify_all(); }, Err(_)=>{ j.err=true; j.busy=false; j.data=Vec::new(); cv.notify_all(); return; } }
+            match r { Ok(())=>{ j.off=b; if b==end { j.busy=false; j.data=Vec::new(); j.off=0; } cv.notify_all(); }, Err(_)=>{ j.err=true; j.busy=false; j.data=Vec::new(); cv.notify_all(); return; } }
         }
     }));
     if let Err(p)=result { { let mut j=m.lock().unwrap_or_else(|e| e.into_inner()); j.err=true; j.busy=false; j.data=Vec::new(); cv.notify_all(); } ::std::panic::resume_unwind(p); }
@@ -9182,6 +9194,9 @@ fn pruv_ev_read_queue(mut l: pruv_Loop, slot: i64, stream: i64, max: usize, proc
         let bytes = &mut q[i].bytes[k];
         if let Some(dst) = dst {
             bytes.copy_out(&mut dst[..n]);
+        } else if bytes.off == 0 && bytes.chunks.front().map(Vec::len) == Some(n) {
+            // The loop owns the destination, so a complete queued chunk can move intact.
+            l.buf = bytes.take_front();
         } else {
             let start = l.buf.len();
             l.buf.resize(start + n, 0);
@@ -9559,6 +9574,13 @@ fn pruv_ev_close(mut l: pruv_Loop) -> Result<i64,i64> {let n=pruv_ev_count(&l);f
 impl Drop for pruv_Loop {fn drop(&mut self){for i in 0..self.slots.len(){if self.public[i].kind!=0{pruv_ev_end(self,i,false);}}}}
 fn pruv_ev_post(op:&str, s:&PruvEvSnapshot, r:&pruv_Loop, slot:i64)->bool {
     if !pruv_ev_wf(r) || r.public.len()!=s.public.len(){return false;}
+    if op=="ev_refresh" {
+        return (s.now..=(1i64 << 62)).contains(&r.now)
+            && r.error==s.error && r.last==s.last
+            && r.event_slot==s.event_slot && r.event_kind==s.event_kind
+            && r.exit==s.exit && r.buf==s.buf
+            && s.public.iter().zip(&r.public).all(|(a,b)| a.kind==b.kind && a.open==b.open && a.eof==b.eof);
+    }
     if r.error!=0{return r.last == -1 && r.event_slot == -1 && r.event_kind == 0 && r.buf.is_empty();}
     let wait=op=="ev_wait" || op=="ev_wait_until";
     if if op=="ev_wait_until" {r.now<s.now} else {r.now!=s.now} {return false;}

@@ -1,0 +1,16 @@
+// SD-LANG-35 (R-6r-4c): waiting for a timer leaves the stored clock unchanged until a refresh.
+fn refresh_after_timer() -> i64 ! async, net, proc, alloc {
+  let mut l: Loop = ev_new(1);
+  let before: i64 = ev_now_ms(l);
+  l = ev_add_timer(move l, 30);
+  l = ev_wait(move l, -1);
+  assert ev_now_ms(l) == before;
+  let event_slot: i64 = ev_event_slot(l);
+  let event_kind: i64 = ev_event_kind(l);
+  l = ev_refresh(move l);
+  assert ev_event_slot(l) == event_slot && ev_event_kind(l) == event_kind;
+  let elapsed: i64 = ev_now_ms(l) - before;
+  let c: Result<i64> = ev_close(move l);
+  if elapsed >= 20 { return 1; }
+  return 0;
+}

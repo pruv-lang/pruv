@@ -356,6 +356,7 @@ impl ForeignGen {
             "ev_add_timer"=>("l: pruv_Loop, ms: i64","pruv_Loop","l.error == 0 && pruv_ev_count(&l) < l.slots.len() as i64 && ms >= 0 && ms <= 86400000","pruv_ev_timer(l, ms)",""),
             "ev_wait"=>("l: pruv_Loop, timeout_ms: i64","pruv_Loop","l.error == 0 && timeout_ms >= -1 && timeout_ms <= 86400000","pruv_ev_wait(l, timeout_ms)",""),
             "ev_wait_until"=>("l: pruv_Loop, deadline_ms: i64","pruv_Loop","l.error == 0 && deadline_ms <= l.now.saturating_add(86400000)","pruv_ev_wait_until(l, deadline_ms)",""),
+            "ev_refresh"=>("mut l: pruv_Loop","pruv_Loop","","{ l.now = pruv_ev_clock().max(l.now); l }",""),
             "ev_read"=>("l: pruv_Loop, slot: i64, max: i64","pruv_Loop","pruv_ev_valid(&l, slot, 1) && max > 0 && max <= (1i64 << 40)","pruv_ev_read(l, slot, 1, max, false)",""),
             "ev_read_into"=>("l: pruv_Loop, slot: i64, dst: &mut [u8], n: &mut i64","pruv_Loop","pruv_ev_valid(&l, slot, 1)","pruv_ev_read_into(l, slot, 1, dst, n, false)","pruv_ev_wf(&pruv_r) && 0 <= *n && *n <= dst.len() as i64"),
             "ev_proc_read"=>("l: pruv_Loop, slot: i64, stream: i64, max: i64","pruv_Loop","pruv_ev_valid(&l, slot, 3) && max > 0 && max <= (1i64 << 40) && (stream == 1 || stream == 2)","pruv_ev_read(l, slot, stream, max, true)",""),
