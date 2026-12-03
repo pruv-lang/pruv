@@ -997,6 +997,10 @@ must_reject|tests/must_reject/g9p_unbounded_result_overflow.pruv	1 case: obl=6 1
 must_reject|tests/must_reject/g9p_unchanged_measure.pruv	1 case: obl=4 1	default=d8cb4e2dec4b
 must_reject|tests/must_reject/g9p_unit_false_ensures.pruv	1 case: obl=7 1	default=7f2ba261bd2c
 must_reject|tests/must_reject/g9p_unit_phase_equal.pruv	1 case: obl=9 1	default=5e904deca175
+must_reject|tests/must_reject/l2_str_map_get_mut_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/l2_str_map_record_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/l2_str_map_remove_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/l2_str_map_take_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/l3_cx_arg_array_type.pruv	1 case: obl=0 1	default=9ea5840f9171
 must_reject|tests/must_reject/l3_cx_arg_type.pruv	1 case: obl=0 1	default=8d457e11ec5b
 must_reject|tests/must_reject/l3_cx_arity.pruv	1 case: obl=0 1	default=da2513f1c9dd
@@ -2639,6 +2643,7 @@ runtime|tests/runtime/p12i_requires_off.pruv	1 case: obl=1 1	default=fab2f4e1f9b
 runtime|tests/runtime/p12i_take_arrays.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/p12i_units.pruv	1 case: obl=0 1	default=c795bdced345
 runtime|tests/runtime/p12i_wrapping.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/p17b_rt_text_i64.pruv	1 case: obl=51 1	default=0f7f5ffcb9f0
 runtime|tests/runtime/p1_r_bounds.pruv	1 case: obl=9 1	default=77d824b47af1
 runtime|tests/runtime/p1_r_cast_fail.pruv	1 case: obl=1 1	default=13a323fd211c
 runtime|tests/runtime/p1_r_overflow.pruv	1 case: obl=2 1	default=b433b6e47ab5

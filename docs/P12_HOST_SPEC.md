@@ -423,7 +423,7 @@ views: all gates, 0.006x-0.214x hand, L3 appendix P10H.6b). Remaining blockers:
 |---|---|---|---|---|---|
 | G2 String place as `str` argument | argument of a user `trusted rust fn` `str` parameter | done (R-6d-3) | `s.as_str()` / `item.title.as_str()`, no copy | the String's `{ptr, len}` passed as the `str` pair, no copy | non-place `String` expressions (`type/type_mismatch`) |
 | G3 record argument `&T` | trusted parameter of a `trusted rust struct` type | done (R-6d-4, LG1-2) | `use ::crate::T as Name;`, `&r` lent, `take r` moved, no copy | `codegen/unsupported_type` (layout owned by rustc) | other struct types (`type/foreign_signature`) |
-| G1 literal-only `str` result | user fn result without `! alloc` | done (R-6g9-19, LG1-2, narrow step) | `-> &'static str`, call bound by a borrow-only `let x: str` | `codegen/unsupported_type` | any other use of the call (`type/static_text`); host entry |
+| G1 literal-only `str` result | user fn result without `! alloc` | done (R-6g9-19, LG1-2, narrow step) | `-> &'static str`, call bound by a borrow-only `let x: str` | `{ ptr, len }` view of the read-only literal, no copy (L-1) | any other use of the call (`type/static_text`); host entry |
 
 G3 design (LG1-2). The `--rust-extern` crate is compiled before the generated crate and cannot name a Pruv struct
 (the same blocker as REQ-SNAP option (a)). Two shapes were compared:

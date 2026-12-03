@@ -1078,6 +1078,10 @@ must_reject|must_reject/g9p_unbounded_result_overflow.pruv	2 cases: exit 2	llvm=
 must_reject|must_reject/g9p_unchanged_measure.pruv	2 cases: exit 2	llvm=befe0195678f	rust=befe0195678f
 must_reject|must_reject/g9p_unit_false_ensures.pruv	2 cases: exit 2	llvm=c6c697087697	rust=c6c697087697
 must_reject|must_reject/g9p_unit_phase_equal.pruv	2 cases: exit 2	llvm=069729492f27	rust=069729492f27
+must_reject|must_reject/l2_str_map_get_mut_llvm.pruv	2 cases: exit 2	llvm=dbbddb6e2f5a	rust=e217646cbd87
+must_reject|must_reject/l2_str_map_record_llvm.pruv	2 cases: exit 2	llvm=7b69aadd7d2b	rust=1c2921e88f57
+must_reject|must_reject/l2_str_map_remove_llvm.pruv	2 cases: exit 2	llvm=af69181cda14	rust=dc30124f5edb
+must_reject|must_reject/l2_str_map_take_llvm.pruv	2 cases: exit 2	llvm=d7f1cd7e5dad	rust=861f4305f10d
 must_reject|must_reject/l3_cx_arg_array_type.pruv	2 cases: exit 2	llvm=f01ab4547533	rust=f01ab4547533
 must_reject|must_reject/l3_cx_arg_type.pruv	2 cases: exit 2	llvm=f27341c94740	rust=f27341c94740
 must_reject|must_reject/l3_cx_arity.pruv	2 cases: exit 2	llvm=cde0c0f2c08a	rust=cde0c0f2c08a
@@ -3452,6 +3456,8 @@ runtime|runtime/p12i_requires_off [--foreign-checks off]	2 cases: exit 2	llvm=a6
 runtime|runtime/p12i_take_arrays [--no-verify]	2 cases: exit 2	llvm=7e93121e7330	rust=2c25917a08f0
 runtime|runtime/p12i_units [--no-verify]	2 cases: exit 2	llvm=eb1699e4799c	rust=eb1699e4799c
 runtime|runtime/p12i_wrapping [--no-verify]	2 cases: exit 2	llvm=cdeed09fec9b	rust=149a65e05412
+runtime|runtime/p17b_rt_text_i64 [--no-verify]	2 cases: exit 2	llvm=438db0d1f03c	rust=0cc869f59d91
+runtime|runtime/p17b_rt_text_i64 [default]	2 cases: exit 2	llvm=cb2015371d56	rust=4160de0224b9
 runtime|runtime/p1_r_bounds [--no-verify]	2 cases: exit 2	llvm=2beb3ecd7d56	rust=259cf4852f8d
 runtime|runtime/p1_r_bounds [default]	2 cases: exit 2	llvm=f5131c719346	rust=6bfc2760a495
 runtime|runtime/p1_r_cast_fail [--no-verify --trust-callers]	2 cases: exit 2	llvm=e5c5e9af05fa	rust=614f4c66a11b

@@ -1,0 +1,75 @@
+// L-2 (plan_map_string step 1): HashMap<String, i64> / HashMap<String, bool> as a native byte-key table on LLVM.
+// insert (new key moves in; an equal key drops the incoming key and overwrites the value), get by a borrowed str,
+// len, and drop of the map with its keys. Keys grow past the 8 starting buckets, so the table rehashes.
+fn key(k: str, i: i64) -> String ! alloc
+  requires 0 <= i && i <= 300 && len(k) <= 100
+{
+  let mut s: String = string_from(k);
+  let mut j: i64 = 0;
+  while j < i
+    invariant 0 <= j && j <= i
+    invariant len(s) == len(k) + j
+    decreases i - j
+  {
+    s = string_push_char(move s, 'a');
+    j = j + 1;
+  }
+  return move s;
+}
+
+fn get(m: HashMap<String, i64>, k: str) -> i64 {
+  match map_get::<String, i64>(m, k) {
+    Some(v) => { return v; }
+    None => { return -1; }
+  }
+}
+
+pub fn probe(k: str, n: i64) -> i64 ! alloc
+  requires 1 <= n && n <= 300 && len(k) <= 100
+{
+  let mut m: HashMap<String, i64> = map_new::<String, i64>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant 0 <= len(m) && len(m) <= i
+    decreases n - i
+  {
+    m = map_insert::<String, i64>(move m, key(k, i), i);
+    i = i + 1;
+  }
+  // overwrite every second key: the incoming key is dropped, the size stays n
+  i = 0;
+  while i < n
+    invariant 0 <= i && i <= n + 1
+    invariant 0 <= len(m) && len(m) <= n + i
+    decreases n + 1 - i
+  {
+    m = map_insert::<String, i64>(move m, key(k, i), 1000 + i);
+    i = i + 2;
+  }
+  let first: i64 = get(m, k);
+  let size: i64 = len(m);
+  let mut flags: HashMap<String, bool> = map_new::<String, bool>();
+  flags = map_insert::<String, bool>(move flags, string_from(k), false);
+  // a String local moves in as a key; an equal key from a local overwrites the value
+  let s: String = key(k, 1);
+  flags = map_insert::<String, bool>(move flags, move s, true);
+  let t: String = string_from(k);
+  flags = map_insert::<String, bool>(move flags, move t, true);
+  if len(flags) != 2 { return -2; }
+  let q: String = key(k, 1);
+  match map_get::<String, bool>(flags, q) {
+    Some(b) => { if !b { return -3; } }
+    None => { return -4; }
+  }
+  let mut seen: i64 = 0;
+  match map_get::<String, bool>(flags, k) {
+    Some(b) => { if b { seen = 1; } }
+    None => { }
+  }
+  let missing: i64 = get(m, "zz");
+  if first < 0 || first > 2000 || size < 0 || size > 1000 || missing != -1 { return -1; }
+  return first * 100000 + size * 100 + seen * 10;
+}
+
+pub fn main() -> () { return; }

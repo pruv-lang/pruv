@@ -334,8 +334,8 @@ LLVM unboxed-String-result `let` passes `{data, len}` for a String argument (was
 helper when any field on the path is boxed; contract `set_contains` with a String key borrows `.as_str()`.
 
 LG1-3 (left): G1 owning-use split (static call results in fields, returns, collections; the borrow-only `let` runs on LLVM since L-1); G4 done in P13; HashSet on
-LLVM (P17b: the LLVM map lowering has no `String` keys; a set of `i64` could reuse the `i64`-key map, `String` keys wait for
-String-key maps on LLVM); MI on LLVM as a native in-place insert (P17c: today the handle helper already updates in
+LLVM (P17b: a set of `i64` could reuse the `i64`-key map; since L-2 the LLVM map lowering has `String` keys with `i64`/`bool`
+values for insert/get/len/drop, so a `String` set could reuse it; remove, get_mut, take, iteration and other values stay Rust only); MI on LLVM as a native in-place insert (P17c: today the handle helper already updates in
 place, so this is a code-size item, not a copy); host records on LLVM (needs a layout ABI with the Rust type);
 `HashSet` iteration and sets in trusted signatures. A B5 test with two `str` arguments from mixed `inout` fields (catches a swapped
 {data, len} order; audit B repro passed on both backends).

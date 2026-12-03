@@ -1078,6 +1078,15 @@ fn tree_count(t: Tree) -> i64
   under the same length conditions as `str`.
   `[u8]` keys are `type/foreign_owned_type` or an argument type mismatch. The verifier uses an integer map index `strkey(n, a)`, where `n`
   is the byte length, `a` is the byte array and `strkey` is one uninterpreted function without axioms.
+  LLVM (L-2): `HashMap<String, i64>` and `HashMap<String, bool>` are the native chained hash table of R-6e-5a with
+  byte units (hash over `len` bytes, equality a length compare then `memcmp`); `map_new`, `map_insert` (takes the moved
+  key buffer; a key already present frees the new buffer), `map_get` (borrows a `str` or a `String` read), `len` and the
+  map drop run natively with the Rust backend's output and allocation balance
+  ([runtime](tests/runtime/p17b_rt_text_i64.pruv), [accept](tests/spec/r6e_5_llvm.pruv)). `map_remove`, `map_get_mut`,
+  `map_take`, iteration and other value types stay `codegen/unsupported_type` "needs the Rust backend"
+  ([remove](tests/must_reject/l2_str_map_remove_llvm.pruv), [get_mut](tests/must_reject/l2_str_map_get_mut_llvm.pruv),
+  [take](tests/must_reject/l2_str_map_take_llvm.pruv), [record value](tests/must_reject/l2_str_map_record_llvm.pruv),
+  [iteration](tests/spec/r6e_13_llvm.pruv)).
 - R-6e-5a **`[u16]`-keyed maps (SD-LANG-31).** `HashMap<[u16], V>` with `V` `i64` or `bool` is allowed as a local,
   parameter or return type. `[u16]` is accepted only as the first type argument of `HashMap` and of the
   `map_*` functions; anywhere else it stays `parse/small_int_unsupported` or `type/small_int_unsupported`
