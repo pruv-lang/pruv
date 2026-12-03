@@ -1,0 +1,26 @@
+// spec: R-6f-9 accept
+// LG-13: a read or `take` Vec<String> host entry parameter (Rust `&Vec<String>` / `Vec<String>`).
+pub fn total(words: Vec<String>) -> i64
+  requires len(words) <= 1000
+  ensures result >= 0
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(words)
+    invariant 0 <= k && k <= len(words) && 0 <= n && n <= k * 1099511627776
+    decreases len(words) - k
+  {
+    n = n + len(vec_get::<String>(words, k));
+    k = k + 1;
+  }
+  return n;
+}
+pub fn keep(take words: Vec<String>) -> i64 ! alloc
+  requires len(words) < 1000
+{
+  let mut w: Vec<String> = move words;
+  let mut s: String = string_new();
+  s = string_push_str(move s, "z");
+  w = vec_push::<String>(move w, move s);
+  return len(w);
+}
