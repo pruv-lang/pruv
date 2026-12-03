@@ -21,4 +21,9 @@ fn h(p: Option<String>, t: (Option<String>, i64)) -> i64 {
   let c: Option<str> = q;
   match o { Some(s) => { return len(s); } None => { match c { Some(s) => { return len(s); } None => { return -1; } } } }
 }
+// a field of an inout struct parameter is a place; its root is frozen while the view lives
+fn k(inout r: Rec) -> i64 {
+  let o: Option<str> = r.at;
+  match o { Some(s) => { return len(s); } None => { return 0; } }
+}
 pub fn main() -> () { return; }

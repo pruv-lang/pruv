@@ -1805,14 +1805,15 @@ fn tree_count(t: Tree) -> i64
   [read parameter](tests/must_reject/sdl17_some_binder_borrowed.pruv).
 - R-6e-31l **`Option<ref str>` view local of an `Option<String>` place (SD-LANG-30, 2026-12-03).** An immutable
   `let o: Option<ref str> = P`, where `P` is a name or field path of type `Option<String>` (a local, a read
-  parameter, or a field of one; an `inout` parameter of that type is `type/inout_type` as before), views the place: `o` is an R-6g9-8 view wrapper whose tag is the tag of `P` and
+  parameter, or a field of one, including a field of an `inout` struct parameter, whose root is then frozen the same
+  way; an `inout` parameter of type `Option<String>` itself is `type/inout_type` as before), views the place: `o` is an R-6g9-8 view wrapper whose tag is the tag of `P` and
   whose `Some` payload is the `str` of the String. `let o: Option<str> = P` with such a place is the same view (the
   spelling is normalized to `Option<ref str>`); with a name or field path that is already such a view it is a copy of
   the view with the same provenance roots; `Option<str>` anywhere else stays `type/type_argument` (a call result
   included). Rules: the place is read, not moved; its root is a shared R-6g9-4 provenance root of `o` and of the
   `Some` binder, so a write, move or `inout` use of the root while either is live is `type/borrow_conflict`; a
   `let mut` view is `type/borrow_signature`; the binder is a read-only `str` (an owned `String` use is
-  `type/type_mismatch`); a source that is not `Option<String>` (for example `Option<[u8]>`) and a view returned as an
+  `type/type_mismatch`); a source that is neither an `Option<String>` place nor such a view (for example `Option<[u8]>`) and a view returned as an
   owned `Option<String>` are `type/type_mismatch`. Proof story: the verifier binds `o` to the value of `P` (same tag
   and payload), and the freeze keeps that true while `o` lives. Code: Rust `let o: Option<&str> = P.as_deref();`;
   LLVM reads the `{ i1, { ptr, len, cap } }` slot in place and keeps the tag and `{ ptr, len }` (`{ null, 0 }` on
@@ -4545,8 +4546,8 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   a scalar at or above `0x10000` gives the high unit `0xD800 + (c - 0x10000) / 1024`, and its step keeps the low
   unit `l = 0xDC00 + (c - 0x10000) % 1024`, sets `h = 1` and steps `k` by 4; the next pass gives `u == l` with `k`
   unchanged and its step sets `h = 0`. The measure is `2 * (len(P) - k) + h` (the high step lowers it by 7, the low
-  step by 1), and the loop runs while `k < len(P)` or `h == 1`. In an invariant and in the body `index(u)` is `k` at
-  the start of the pass, so a high unit sees the offset of its character and its low unit the offset after it: a unit
+  step by 1), and the loop runs while `k < len(P)` or `h == 1`. In an invariant `index(u)` is `k` at the start of the
+  pass (in the body `index` is `type/unknown_fn`, as for R-6q-6), so a high unit sees the offset of its character and its low unit the offset after it: a unit
   count is not bounded by `index(u)` alone (`verify/invariant_preserved`), but a count of the units outside
   `0xD800..=0xDFFF` is. When a character is read (no low unit pending), the R-6q-6 facts at `k` hold: the lead byte
   is ASCII exactly when the character is (and then equals it), else `k + 2 <= len(P)`. A `break` or `continue` may
