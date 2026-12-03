@@ -156,6 +156,7 @@ g4_reject|tests/must_reject/g4_r22_unused_generic_false_ensures/root.pruv	1 case
 g4_reject|tests/must_reject/g4_r23_lex_after_pub/root.pruv	1 case: obl=0 1	default=73c0f83d34b5
 g4_reject|tests/must_reject/g4_r24_child_foreign_path/root.pruv	1 case: obl=0 1	default=7ede8110bbb9
 g4_reject|tests/must_reject/g4_r25_escape_after_pub/root.pruv	1 case: obl=0 1	default=d862702ebfda
+g4_reject|tests/must_reject/g4_sdl32_alias_path_param/root.pruv	1 case: obl=0 1	default=7dd340d820de
 g4|tests/g4/frontend/f01_nested_files/root.pruv	1 case: obl=6 1	default=0b0a45b49f19
 g4|tests/g4/frontend/f02_forward_cycles/root.pruv	1 case: obl=12 1	default=f0a626f92332
 g4|tests/g4/frontend/f03_generic_paths/root.pruv	1 case: obl=3 1	default=5a60bcd15e48
@@ -2064,6 +2065,14 @@ must_reject|tests/must_reject/sdl31_u16key_value_if.pruv	1 case: obl=0 1	default
 must_reject|tests/must_reject/sdl31_u16key_value_if_map.pruv	1 case: obl=0 1	default=80c9f2398039
 must_reject|tests/must_reject/sdl31_u16key_vec_map.pruv	1 case: obl=0 1	default=dfff3a94246f
 must_reject|tests/must_reject/sdl31_utf16_pair.pruv	1 case: obl=0 1	default=f3c3cb1bbafb
+must_reject|tests/must_reject/sdl32_alias_const_len_param.pruv	1 case: obl=0 1	default=f5ca23a02adf
+must_reject|tests/must_reject/sdl32_alias_dropped_param.pruv	1 case: obl=0 1	default=7d37f02ceb96
+must_reject|tests/must_reject/sdl32_tz_arity0.pruv	1 case: obl=0 1	default=fef6c58d3bef
+must_reject|tests/must_reject/sdl32_tz_arity2.pruv	1 case: obl=0 1	default=3b0bb0c63161
+must_reject|tests/must_reject/sdl32_tz_bool.pruv	1 case: obl=0 1	default=1c458477c0bc
+must_reject|tests/must_reject/sdl32_tz_char.pruv	1 case: obl=0 1	default=b6782b14ee46
+must_reject|tests/must_reject/sdl32_tz_contract.pruv	1 case: obl=0 1	default=1be0e4d9e2b6
+must_reject|tests/must_reject/sdl32_tz_u8_bound.pruv	1 case: obl=1 1	default=4ec375f4f201
 must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=5 1	default=8794618ea5f4
 must_reject|tests/must_reject/sdl4_loop_labeled_exit.pruv	1 case: obl=0 1	default=6c6728e52c02
 must_reject|tests/must_reject/sdl5_loop_entry.pruv	1 case: obl=5 1	default=9b71f2b240f6
@@ -2896,6 +2905,12 @@ runtime|tests/runtime/sdl30_rt_encode_utf16.pruv	1 case: obl=282 1	default=8e454
 runtime|tests/runtime/sdl30_rt_option_view.pruv	1 case: obl=34 1	default=8dfecf4e94a7
 runtime|tests/runtime/sdl31_rt_deadline_single.pruv	1 case: obl=22 1	default=6d8a9536adc8
 runtime|tests/runtime/sdl31_rt_u16_key_map.pruv	1 case: obl=92 1	default=98abff733653
+runtime|tests/runtime/sdl32_rt_find_byte.pruv	1 case: obl=14 1	default=fc9176f29bda
+runtime|tests/runtime/sdl32_rt_opt_vec_string.pruv	1 case: obl=4 1	default=2ad4dc9c947b
+runtime|tests/runtime/sdl32_rt_trailing_zeros.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/sdl32_rt_u16key_bool.pruv	1 case: obl=24 1	default=15af17f08b6e
+runtime|tests/runtime/sdl32_rt_vec_string.pruv	1 case: obl=15 1	default=829d2ed94f78
+runtime|tests/runtime/sdl32_rt_vec_string_more.pruv	1 case: obl=30 1	default=c526cbccab21
 runtime|tests/runtime/sdl4_rt_copy_call.pruv	1 case: obl=12 1	default=1a4fdef67b04
 runtime|tests/runtime/sdl4_rt_copy_moved.pruv	1 case: obl=12 1	default=fba9b2f544eb
 runtime|tests/runtime/sdl4_rt_loop.pruv	1 case: obl=30 1	default=37f837918c58

@@ -80,7 +80,7 @@ fn owns_positive(t: &str) -> bool {
     if t.starts_with("result<") {
         return error == "i64" && matches!(value, "string" | "option<string>");
     }
-    matches!(value, "string" | "array" | "array_u8" | "array_u16")
+    matches!(value, "string" | "vec<string>" | "array" | "array_u8" | "array_u16")
         || crate::gtype::key_is_scalar_vec(value)
 }
 
@@ -95,6 +95,7 @@ fn e2_diag(line: i64, col: i64, message: &str) -> String {
 /// Pruv's checked recursive vectors use an inline LLVM vector header.
 pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
     if t == "string" { return Some("u8"); }
+    if t == "vec<string>" { return Some("string"); }
     let elem = t.strip_prefix("vec<").or_else(|| t.strip_prefix("vecdeque<"))?.strip_suffix('>')?;
     ((crate::emit_common::is_user_key(elem) && !elem.contains('<')) || elem == VIEW_ELEM || crate::gtype::key_is_scalar_vec(t)).then_some(elem)
 }
@@ -171,15 +172,14 @@ fn native_vec_tag(deque: bool) -> &'static str {
 }
 
 /// R-6g9-10 on LLVM: the element key of a list of borrowed `str` views. The checker types a view list
-/// `vec<string>` (borrowed.rs `is_view_list`); `view_lists_to_native` renames it to `vec<str>`, a type a program
+/// `vec<string>` (borrowed.rs `is_view_list`); `llvm_program_copy` renames it to `vec<str>`, a type a program
 /// cannot spell (an owned `Vec<str>` is rejected), so it is a native vector of `{ ptr, i64, i64 }` views.
 const VIEW_ELEM: &str = "str";
 const VIEW_LIST: &str = "vec<str>";
 
-/// R-6g9-10: a copy of the program where each view list (its `let`, its uses, and the `vec_new` / `vec_push`
-/// results that build it) has the type `vec<str>`. Every other `vec<string>` stays, so an owned list of strings is
-/// still rejected by `g6_llvm_error`. None when the program has no view list.
-fn view_lists_to_native(prog: &Program) -> Option<Program> {
+/// Rewrite borrowed view lists to `vec<str>` for LLVM, or hide native maps from bridge helper discovery.
+/// Return None when lowering LLVM without any view lists.
+fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
     fn has(stmts: &[Stmt]) -> bool {
         let mut found = false;
         crate::foreign_shim::walk_stmts(stmts, &mut |n| {
@@ -189,7 +189,7 @@ fn view_lists_to_native(prog: &Program) -> Option<Program> {
         });
         found
     }
-    if !prog.functions.iter().any(|f| has(&f.body)) {
+    if !shim && !prog.functions.iter().any(|f| has(&f.body)) {
         return None;
     }
     fn is_view(e: &Expr, names: &BTreeSet<String>) -> bool {
@@ -204,61 +204,85 @@ fn view_lists_to_native(prog: &Program) -> Option<Program> {
             *t = Some(VIEW_LIST.to_string());
         }
     }
-    fn expr(e: &mut Expr, names: &BTreeSet<String>) {
+    // The shim generator scans the Rust bodies for bridge helpers and discards
+    // the bodies themselves. Mask native maps in its private copy so that scan
+    // only discovers adapters needed by LLVM.
+    fn shim_map_ty(ty: &mut String) {
+        if u16_map_value(ty).is_some() {
+            *ty = "unit".to_string();
+        }
+    }
+    fn shim_expr_ty(ty: &mut Ty) {
+        if let Some(ty) = ty {
+            shim_map_ty(ty);
+        }
+    }
+    fn expr(e: &mut Expr, names: &BTreeSet<String>, shim: bool) {
         match e {
             Expr::Var(v) => {
+                if shim { shim_expr_ty(&mut v.ty); }
                 if names.contains(&v.name) {
                     retype(&mut v.ty);
                 }
             }
             Expr::InoutArg(a) => {
                 let view = is_view(&a.expr, names);
-                expr(&mut a.expr, names);
+                expr(&mut a.expr, names, shim);
+                if shim { shim_expr_ty(&mut a.ty); }
                 if view {
                     retype(&mut a.ty);
                 }
             }
-            Expr::Unary(x) => expr(&mut x.operand, names),
+            Expr::Unary(x) => expr(&mut x.operand, names, shim),
             Expr::Binary(x) => {
-                expr(&mut x.left, names);
-                expr(&mut x.right, names);
+                expr(&mut x.left, names, shim);
+                expr(&mut x.right, names, shim);
             }
             Expr::Call(c) => {
+                if shim {
+                    if u16_map_call(c).is_some() {
+                        c.name = format!("pruv_native_u16_{}", c.name);
+                    }
+                    shim_expr_ty(&mut c.ty);
+                }
                 let view = c.args.first().is_some_and(|a| is_view(a, names))
                     && matches!(c.name.as_str(), "vec_push");
-                c.args.iter_mut().for_each(|a| expr(a, names));
+                c.args.iter_mut().for_each(|a| expr(a, names, shim));
                 if view {
                     retype(&mut c.ty);
                 }
             }
             Expr::Index(x) => {
-                expr(&mut x.array, names);
-                expr(&mut x.index, names);
+                expr(&mut x.array, names, shim);
+                expr(&mut x.index, names, shim);
             }
             Expr::Ctor(x) => {
                 if let Some(a) = x.arg.as_mut() {
-                    expr(a, names);
+                    expr(a, names, shim);
                 }
             }
             Expr::Quant(q) => {
-                expr(&mut q.lo, names);
-                expr(&mut q.hi, names);
-                expr(&mut q.body, names);
+                expr(&mut q.lo, names, shim);
+                expr(&mut q.hi, names, shim);
+                expr(&mut q.body, names, shim);
+                if shim { q.triggers.iter_mut().for_each(|t| expr(t, names, shim)); }
             }
-            Expr::StructLit(x) => x.fields.iter_mut().for_each(|f| expr(&mut f.value, names)),
-            Expr::EnumCtor(x) => x.args.iter_mut().for_each(|a| expr(a, names)),
-            Expr::FieldAccess(x) => expr(&mut x.base, names),
-            Expr::IsVariant(x) => expr(&mut x.value, names),
-            Expr::VariantField(x) => expr(&mut x.value, names),
-            Expr::Spent(_) | Expr::Move(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) => {}
+            Expr::StructLit(x) => x.fields.iter_mut().for_each(|f| expr(&mut f.value, names, shim)),
+            Expr::EnumCtor(x) => x.args.iter_mut().for_each(|a| expr(a, names, shim)),
+            Expr::FieldAccess(x) => expr(&mut x.base, names, shim),
+            Expr::IsVariant(x) => expr(&mut x.value, names, shim),
+            Expr::VariantField(x) => expr(&mut x.value, names, shim),
+            Expr::Move(m) => { if shim { shim_expr_ty(&mut m.ty); } }
+            Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) => {}
         }
     }
-    fn block(stmts: &mut [Stmt], names: &mut BTreeSet<String>) {
+    fn block(stmts: &mut [Stmt], names: &mut BTreeSet<String>, shim: bool) {
         for s in stmts {
             match s {
-                Stmt::Par(p) => p.calls.iter_mut().for_each(|c| expr(c, names)),
+                Stmt::Par(p) => p.calls.iter_mut().for_each(|c| expr(c, names, shim)),
                 Stmt::Let(l) => {
-                    if crate::borrowed::is_view_list(l) {
+                    if shim { shim_map_ty(&mut l.ty); }
+                    if !shim && crate::borrowed::is_view_list(l) {
                         names.insert(l.name.clone());
                         l.ty = VIEW_LIST.to_string();
                         if let Expr::Call(c) = &mut l.value {
@@ -267,11 +291,11 @@ fn view_lists_to_native(prog: &Program) -> Option<Program> {
                             }
                         }
                     }
-                    expr(&mut l.value, names);
+                    expr(&mut l.value, names, shim);
                 }
                 Stmt::Assign(a) => {
                     let view = names.contains(&a.name);
-                    expr(&mut a.value, names);
+                    expr(&mut a.value, names, shim);
                     if view {
                         if let Expr::Call(c) = &mut a.value {
                             retype(&mut c.ty);
@@ -279,37 +303,37 @@ fn view_lists_to_native(prog: &Program) -> Option<Program> {
                     }
                 }
                 Stmt::IndexAssign(a) => {
-                    expr(&mut a.index, names);
-                    expr(&mut a.value, names);
+                    expr(&mut a.index, names, shim);
+                    expr(&mut a.value, names, shim);
                 }
                 Stmt::If(x) => {
-                    expr(&mut x.cond, names);
-                    block(&mut x.then, names);
-                    block(&mut x.els, names);
+                    expr(&mut x.cond, names, shim);
+                    block(&mut x.then, names, shim);
+                    block(&mut x.els, names, shim);
                 }
                 Stmt::While(w) => {
-                    expr(&mut w.cond, names);
-                    w.invariants.iter_mut().for_each(|i| expr(i, names));
-                    expr(&mut w.decreases, names);
-                    block(&mut w.body, names);
+                    expr(&mut w.cond, names, shim);
+                    w.invariants.iter_mut().for_each(|i| expr(i, names, shim));
+                    expr(&mut w.decreases, names, shim);
+                    block(&mut w.body, names, shim);
                 }
                 Stmt::ForMap(w) => {
-                    expr(&mut w.place, names);
-                    w.invariants.iter_mut().for_each(|i| expr(i, names));
-                    block(&mut w.body, names);
+                    expr(&mut w.place, names, shim);
+                    w.invariants.iter_mut().for_each(|i| expr(i, names, shim));
+                    block(&mut w.body, names, shim);
                 }
                 Stmt::Return(r) => {
                     if let Some(v) = r.value.as_mut() {
-                        expr(v, names);
+                        expr(v, names, shim);
                     }
                 }
-                Stmt::Assert(a) => expr(&mut a.cond, names),
-                Stmt::ExprStmt(x) => expr(&mut x.expr, names),
-                Stmt::FieldAssign(a) => expr(&mut a.value, names),
+                Stmt::Assert(a) => expr(&mut a.cond, names, shim),
+                Stmt::ExprStmt(x) => expr(&mut x.expr, names, shim),
+                Stmt::FieldAssign(a) => expr(&mut a.value, names, shim),
                 Stmt::Match(m) => {
-                    expr(&mut m.scrutinee, names);
-                    m.arms.iter_mut().for_each(|arm| block(&mut arm.body, names));
-                    block(&mut m.els, names);
+                    expr(&mut m.scrutinee, names, shim);
+                    m.arms.iter_mut().for_each(|arm| block(&mut arm.body, names, shim));
+                    block(&mut m.els, names, shim);
                 }
                 Stmt::Break(_) | Stmt::Continue(_) => {}
             }
@@ -317,8 +341,17 @@ fn view_lists_to_native(prog: &Program) -> Option<Program> {
     }
     let mut out = prog.clone();
     for f in &mut out.functions {
-        if has(&f.body) {
-            block(&mut f.body, &mut BTreeSet::new());
+        if shim {
+            shim_map_ty(&mut f.ret);
+            for p in &mut f.params {
+                shim_map_ty(&mut p.ty);
+            }
+            for e in f.requires.iter_mut().chain(&mut f.ensures).chain(&mut f.cost) {
+                expr(e, &BTreeSet::new(), true);
+            }
+        }
+        if shim || has(&f.body) {
+            block(&mut f.body, &mut BTreeSet::new(), shim);
         }
     }
     Some(out)
@@ -350,7 +383,7 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
             if let Some(elem) = native_vec_elem(g_arg(t)) { elems.insert(elem.into()); }
         }
         if let Some(elem) = native_vec_elem(t) {
-            if elem == "u8" || declared.contains(elem) || g6_scalar(elem) {
+            if matches!(elem, "u8" | "string") || declared.contains(elem) || g6_scalar(elem) {
                 elems.insert(elem.to_string());
             }
         }
@@ -383,6 +416,7 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
             _ => {}
         });
     }
+    if elems.contains("string") { elems.insert("u8".into()); }
     elems
 }
 
@@ -1785,8 +1819,11 @@ pub struct Mod {
     pub regrow_narrow: bool,
     /// P17a: some eq_range lowers to a memcmp call (declare i32 @memcmp)
     pub memcmp: bool,
+    u16_map: bool,
     /// LB6 MC: some find_byte lowers to a memchr call (declare ptr @memchr)
     pub memchr: bool,
+    /// R-6p-20b: llvm.cttz widths used by trailing_zeros, ascending
+    pub cttz: BTreeSet<u32>,
     /// P3 batch 2: `!range` node bodies in first-use order (index = metadata number)
     pub range_nodes: Vec<String>,
     /// G4 A3: explicit visibility mode (Pruv calls use the Rust-backend routing)
@@ -1846,7 +1883,9 @@ impl Mod {
             regrow_u8: false,
             regrow_narrow: false,
             memcmp: false,
+            u16_map: false,
             memchr: false,
+            cttz: BTreeSet::new(),
             range_nodes: Vec::new(),
             explicit: false,
             fn_disp: HashMap::new(),
@@ -2396,7 +2435,7 @@ impl<'a> FnGen<'a> {
             let tag = native_vec_tag(*deque);
             self.ins(format!("call void @pruv_{tag}drop__{elem}(ptr %v)"))?;
             if *drop_element {
-                self.ins(format!("call void @pruv_drop__{elem}(ptr %x)"))?;
+                self.drop_agg_slot(elem, "%x")?;
             }
         }
         // A stop does not return through enclosing entries. Release their live ABI blocks too.
@@ -3651,6 +3690,10 @@ impl<'a> FnGen<'a> {
 
     fn g6_drop(&mut self, v: &V) -> R<()> {
         let ty = need_ty(&v.ty)?.to_string();
+        if u16_map_value(&ty).is_some() {
+            self.m.u16_map = true;
+            return self.ins(format!("call void @pruv_u16_map_drop(ptr {})", v.a));
+        }
         let sym = crate::foreign_shim::drop_sym(&ty)?;
         self.g6_call(&sym, "void", &[("ptr".to_string(), v.a.clone())])?;
         Ok(())
@@ -4326,7 +4369,7 @@ impl<'a> FnGen<'a> {
                 names.insert(p.name.clone(), Bind::Ssa(V::new(vkind(&p.ty), format!("%p.{}", n))));
             } else if is_collection(&p.ty) {
                 // G6 A3
-                self.bridge = true;
+                self.bridge |= u16_map_value(&p.ty).is_none();
                 if p.take {
                     // consuming parameter: an owner slot (the callee drops it unless it is moved out)
                     let sl = self.new_slot(&p.name, &p.ty)?;
@@ -5788,6 +5831,10 @@ impl<'a> FnGen<'a> {
                 r?;
                 self.end_temps()
             }
+            Stmt::Match(x) if matches!(&x.scrutinee, Expr::Call(c) if c.name == "map_get_mut"
+                && !self.funcs.contains_key(&c.name) && u16_map_call(c).is_some()) => {
+                self.u16_map_match(x)
+            }
             Stmt::Match(x) if matches!(&x.scrutinee, Expr::Call(c) if matches!(c.name.as_str(), "vec_at_mut" | "vec_pop_front")
                 && !self.funcs.contains_key(&c.name) && native_vec_call_elem(c).is_some()) => {
                 self.native_vec_match(x)
@@ -7010,6 +7057,9 @@ impl<'a> FnGen<'a> {
             if x.k == Kind::Coll {
                 // G6 A3
                 let ty = need_ty(&x.ty)?.to_string();
+                if u16_map_value(&ty).is_some() {
+                    return Ok(V::new(Kind::I64, self.op(format!("load i64, ptr {}", x.a))?));
+                }
                 let sym = crate::foreign_shim::len_sym(&ty)?;
                 let r = self.g6_call(&sym, "i64", &[("ptr".to_string(), x.a.clone())])?;
                 return Ok(V::new(Kind::I64, r));
@@ -7360,6 +7410,17 @@ impl<'a> FnGen<'a> {
                 sb, pre, k, lloop, k, ltest
             ))?;
             return Ok(V::new(Kind::I64, r));
+        }
+        if n == "trailing_zeros" {
+            // R-6p-20b: cttz at the value's own width with zero defined (zero gives the width), as hand
+            // `x.trailing_zeros()`; the count is at most 64 so the zero extension to i64 is exact.
+            let x = self.ev(arg(a, 0)?, false)?;
+            let w = x.k.int_width().unwrap_or(&crate::intwidth::I64);
+            let ty = w.llvm();
+            self.m.cttz.insert(w.bits as u32);
+            let tz = self.op(format!("call {ty} @llvm.cttz.{ty}({ty} {}, i1 false)", x.a))?;
+            let v = if ty == "i64" { tz } else { self.op(format!("zext {ty} {tz} to i64"))? };
+            return Ok(V::new(Kind::I64, v));
         }
         if n == "div_euclid" || n == "rem_euclid" {
             // R-6p-5c (SD-LANG-1): sdiv / srem rounded to the Euclidean result; --no-verify checks the domain first
@@ -8219,7 +8280,8 @@ impl<'a> FnGen<'a> {
     }
 
     fn native_vec_call(&mut self, e: &Call, elem: &str, owned: bool) -> R<V> {
-        if elem == VIEW_ELEM || (g6_scalar(elem) && matches!(e.name.as_str(), "vec_clear" | "vec_reserve")) {
+        if elem == VIEW_ELEM || (g6_scalar(elem) && matches!(e.name.as_str(), "vec_clear" | "vec_reserve"))
+            || (elem == "string" && e.name == "vec_reserve") {
             if let Some(v) = self.view_list_call(e, elem, owned)? {
                 return Ok(v);
             }
@@ -8316,7 +8378,7 @@ impl<'a> FnGen<'a> {
                 if self.is_ext(elem) {
                     g9_range_each(self, &a, &b, &mut |g, i| {
                         let p = vec.slot(g, &lt, i)?;
-                        g.ins(format!("call void @pruv_drop__{elem}(ptr {p})"))
+                        g.drop_agg_slot(elem, &p)
                     })?;
                 }
                 let tail = self.op(format!("sub i64 {}, {b}", vec.len))?;
@@ -8385,6 +8447,14 @@ impl<'a> FnGen<'a> {
                         else { Ok(V::new(Kind::I64, value)) };
                 }
                 let value = self.op(format!("load {lt}, ptr {p}"))?;
+                if elem == "string" {
+                    let data = self.op(format!("extractvalue {ARR} {value}, 0"))?;
+                    let len = self.op(format!("extractvalue {ARR} {value}, 1"))?;
+                    let mut view = V::with_b(Kind::Arr, data, len);
+                    view.layout = "i8";
+                    view.ty = Some(STR.into());
+                    return Ok(view);
+                }
                 Ok(V::agg_p(value, elem, p))
             }
             _ => Err(IDX_ERR.to_string()),
@@ -8700,8 +8770,106 @@ impl<'a> FnGen<'a> {
         Ok(())
     }
 
+    // Evaluate the map and borrowed key once, in source order.
+    fn u16_map_lookup(&mut self, call: &Call) -> R<(String, String, String)> {
+        let map = arg(&call.args, 0)?;
+        let map = if let Expr::InoutArg(a) = map { &a.expr } else { map };
+        let map = self.ev(map, false)?.a;
+        let key = self.ev(arg(&call.args, 1)?, false)?;
+        let hash = self.op(format!("call i64 @pruv_u16_key_hash(ptr {}, i64 {})", key.a, key.b))?;
+        let link = self.op(format!("call ptr @pruv_u16_map_find(ptr {map}, ptr {}, i64 {}, i64 {hash})", key.a, key.b))?;
+        let node = self.op(format!("load ptr, ptr {link}"))?;
+        Ok((map, link, node))
+    }
+
+    fn u16_map_match(&mut self, m: &Match) -> R<()> {
+        let Expr::Call(call) = &m.scrutinee else { return Err(IDX_ERR.to_string()) };
+        let elem = u16_map_call(call).ok_or_else(|| IDX_ERR.to_string())?;
+        self.m.u16_map = true;
+        self.begin_temps();
+        let (_, _, node) = self.u16_map_lookup(call)?;
+        self.end_temps()?;
+        let present = self.op(format!("icmp ne ptr {node}, null"))?;
+        let some = self.label("armT");
+        let none = self.label("armF");
+        let end = self.label("endmatch");
+        self.condbr(&present, &some, &none)?;
+        let mut reach = false;
+        for arm in &m.arms {
+            let is_some = arm.ctor == "Some";
+            self.place(if is_some { &some } else { &none });
+            let mut bindings = Vec::new();
+            if let Some(name) = arm.binders.first().filter(|_| is_some) {
+                let slot = self.op(format!("getelementptr %pruv_u16_entry, ptr {node}, i32 0, i32 3"))?;
+                bindings.push((name.clone(), Bind::Slot(V::agg(slot, elem))));
+            }
+            if self.run_block(&arm.body, bindings)? {
+                self.br(&end)?;
+                reach = true;
+            }
+        }
+        if reach { self.place(&end); } else { self.dead = true; }
+        Ok(())
+    }
+
+    fn u16_map_catalog_call(&mut self, e: &Call, elem: &str, owned: bool) -> R<V> {
+        self.m.u16_map = true;
+        let lt = lty(elem);
+        let map = match e.name.as_str() {
+            "map_new" => self.op("call ptr @pruv_u16_map_new()".to_string())?,
+            "map_insert" => {
+                // The moved map and key stay live in the temporary region until all arguments succeed.
+                let map = self.ev(arg(&e.args, 0)?, true)?;
+                let map_pending = self.temps.last_mut().map(|region| {
+                    region.push(map.clone());
+                    region.len() - 1
+                });
+                let key = self.ev(arg(&e.args, 1)?, true)?;
+                let key_pending = self.temps.last_mut().map(|region| {
+                    region.push(key.clone());
+                    region.len() - 1
+                });
+                let value = self.ev(arg(&e.args, 2)?, false)?;
+                if let Some(region) = self.temps.last_mut() {
+                    for index in [key_pending, map_pending].into_iter().flatten() {
+                        region.remove(index);
+                    }
+                }
+                let slot = self.op(format!("call ptr @pruv_u16_map_insert(ptr {}, ptr {}, i64 {}, i64 {})",
+                    map.a, key.a, key.b, capof(&key)))?;
+                self.ins(format!("store {lt} {}, ptr {slot}", value.a))?;
+                map.a
+            }
+            "map_remove" => {
+                let (map, link, node) = self.u16_map_lookup(e)?;
+                let removed = self.op(format!("call i1 @pruv_u16_map_remove(ptr {map}, ptr {link}, ptr {node})"))?;
+                return Ok(V::new(Kind::I1, removed));
+            }
+            "map_get" => {
+                let (_, _, node) = self.u16_map_lookup(e)?;
+                let present = self.op(format!("icmp ne ptr {node}, null"))?;
+                let slot = self.op(format!("getelementptr %pruv_u16_entry, ptr {node}, i32 0, i32 3"))?;
+                let safe = self.op(format!("select i1 {present}, ptr {slot}, ptr @pruv_u16_map_zero"))?;
+                let value = self.op(format!("load {lt}, ptr {safe}"))?;
+                if elem == "i64" {
+                    return Ok(V::with_b(Kind::Opt, present, value));
+                }
+                let ty = need_ty(&e.ty)?;
+                let opt = st(ty, false);
+                let tag = self.op(format!("insertvalue {opt} zeroinitializer, i1 {present}, 0"))?;
+                let result = self.op(format!("insertvalue {opt} {tag}, i1 {value}, 1"))?;
+                return Ok(V::agg(result, ty));
+            }
+            _ => return Err(g6_diag_err(e.line, e.col)),
+        };
+        self.temp_arr(V { ty: e.ty.clone(), ..V::new(Kind::Coll, map) }, owned)
+    }
+
     fn catalog_call(&mut self, e: &Call, owned: bool) -> R<V> {
         let n = e.name.as_str();
+        if let Some(elem) = u16_map_call(e) {
+            return self.u16_map_catalog_call(e, elem, owned);
+        }
         if let Some(elem) = native_vec_call_elem(e) {
             return self.native_vec_call(e, elem, owned);
         }
@@ -9707,8 +9875,12 @@ impl<'a> FnGen<'a> {
                     if v.k == Kind::Coll {
                         // G6 A3
                         let vty = need_ty(&v.ty)?.to_string();
-                        let sym = crate::foreign_shim::len_sym(&vty)?;
-                        let ln = self.g6_call(&sym, "i64", &[("ptr".to_string(), v.a.clone())])?;
+                        let ln = if u16_map_value(&vty).is_some() {
+                            self.op(format!("load i64, ptr {}", v.a))?
+                        } else {
+                            let sym = crate::foreign_shim::len_sym(&vty)?;
+                            self.g6_call(&sym, "i64", &[("ptr".to_string(), v.a.clone())])?
+                        };
                         let r = self.op(format!("zext i64 {} to i128", ln))?;
                         return Ok(V::new(Kind::I128, r));
                     }
@@ -10823,12 +10995,12 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let value = g.op(format!("load {header}, ptr %v"))?;
         let vec = NativeVec::unpack(&mut g, &value, deque)?;
         let (data, cap) = (&vec.data, &vec.cap);
-        if deque {
+        if deque || elem == "string" {
             g.ins(format!("call void @pruv_{tag}clear__{elem}(ptr %v)"))?;
         } else if extended {
             g9_vec_each(&mut g, &vec.len, &mut |g, i| {
                 let p = vec.slot(g, &tl, i)?;
-                g.ins(format!("call void @pruv_drop__{elem}(ptr {p})"))
+                g.drop_agg_slot(elem, &p)
             })?;
         }
         let free = g.label("vfree");
@@ -10847,7 +11019,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         g.term("ret void".to_string())?;
         out.push(g.render(&format!("define internal void @pruv_{tag}drop__{elem}(ptr %v)")));
     }
-    if deque {
+    if deque || elem == "string" {
         let mut g = FnGen::new(m, tt, &funcs, &df, true);
         g.place("start");
         let value = g.op(format!("load {header}, ptr %v"))?;
@@ -10855,10 +11027,11 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         if extended {
             g9_vec_each(&mut g, &vec.len, &mut |g, i| {
                 let p = vec.slot(g, &tl, i)?;
-                g.ins(format!("call void @pruv_drop__{elem}(ptr {p})"))
+                g.drop_agg_slot(elem, &p)
             })?;
         }
-        for field in [1, 3] {
+        let reset_fields: &[usize] = if deque { &[1, 3] } else { &[1] };
+        for &field in reset_fields {
             let p = g9_gep(&mut g, header, "%v", field)?;
             g.ins(format!("store i64 0, ptr {p}"))?;
         }
@@ -10886,7 +11059,9 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
             g9_vec_each(&mut g, len, &mut |g, i| {
                 let sp = vec.slot(g, &tl, i)?;
                 let dp = g.op(format!("getelementptr inbounds {tl}, ptr {dst}, i64 {i}"))?;
-                if extended {
+                if elem == "string" {
+                    g.ins(format!("call void @pruv_vclone__u8(ptr {sp}, ptr {dp})"))
+                } else if extended {
                     g.ins(format!("call void @pruv_clone__{elem}(ptr {sp}, ptr {dp})"))
                 } else {
                     let value = g.op(format!("load {tl}, ptr {sp}"))?;
@@ -11016,7 +11191,7 @@ fn g9_walks(t: &str) -> bool {
 /// budget pointer the size helper charges.
 fn g9_weight(g: &mut FnGen, t: &str, p: &str, bud: &str) -> R<Option<String>> {
     if let Some(elem) = native_vec_elem(t) {
-        if g6_scalar(elem) || elem == "u8" { return Ok(None); }
+        if g6_scalar(elem) || matches!(elem, "u8" | "string") { return Ok(None); }
         g.m.need_size.insert(elem.to_string());
         let deque = native_deque(t);
         let header = native_vec_header(deque);
@@ -11279,7 +11454,7 @@ fn g9_eq_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
 /// payload type of Option / Result (arrays, str and scalars contribute nothing)
 fn g9_nominals_in(t: &str) -> Vec<String> {
     if let Some(elem) = native_vec_elem(t) {
-        return if g6_scalar(elem) || elem == "u8" { Vec::new() } else { vec![elem.to_string()] };
+        return if g6_scalar(elem) || matches!(elem, "u8" | "string") { Vec::new() } else { vec![elem.to_string()] };
     }
     if is_gopt(t) {
         let mut names = g9_nominals_in(g_arg(t));
@@ -11321,6 +11496,9 @@ fn g9_helper_chunks(m: &mut Mod, tt: &TypeTable, vec_budget: Option<u64>) -> R<V
         if targets.contains(d.name()) {
             chunks.extend(g9_node_texts(m, tt, d)?);
         }
+    }
+    if m.vec_elems.contains(&("string".into(), false)) {
+        m.vec_elems.insert(("u8".into(), false));
     }
     for (elem, deque) in m.vec_elems.clone() {
         chunks.extend(g9_vec_texts(m, tt, &elem, deque, vec_budget)?);
@@ -11424,8 +11602,9 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
     match c.name.as_str() {
         "vec_new" | "vec_push" | "vec_get" => Some(elem),
         "vec_at_mut" if elem != VIEW_ELEM && !g6_scalar(elem) => Some(elem),
-        "vec_reserve" if g6_scalar(elem) => Some(elem),
-        "vec_clear" if native_deque(ty) || elem == VIEW_ELEM || g6_scalar(elem) => Some(elem),
+        // SD-LANG-32: an owned String vector reserves like a view list (24-byte slots)
+        "vec_reserve" if g6_scalar(elem) || elem == "string" => Some(elem),
+        "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || g6_scalar(elem) => Some(elem),
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
         "vec_drain" if elem != VIEW_ELEM && ty != "string" => Some(elem),
@@ -11433,6 +11612,264 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         _ => None,
     }
 }
+
+fn u16_map_value(ty: &str) -> Option<&str> {
+    let value = ty.strip_prefix("hashmap<array_u16,")?.strip_suffix('>')?;
+    g6_scalar(value).then_some(value)
+}
+
+fn u16_map_call(call: &Call) -> Option<&str> {
+    match call.name.as_str() {
+        "map_new" => u16_map_value(call.ty.as_deref()?),
+        "map_insert" | "map_get" | "map_get_mut" | "map_remove" => {
+            u16_map_value(native_vec_call_ty(call)?)
+        }
+        _ => None,
+    }
+}
+
+fn uses_u16_map(prog: &Program) -> bool {
+    use crate::foreign_shim::{walk_stmts, Node};
+    prog.functions.iter().any(|f| {
+        let mut found = u16_map_value(&f.ret).is_some()
+            || f.params.iter().any(|p| u16_map_value(&p.ty).is_some());
+        if !found {
+            walk_stmts(&f.body, &mut |node| {
+                found |= match node {
+                    Node::Let(l) => u16_map_value(&l.ty).is_some(),
+                    Node::Expr(e) => expr_ty(e).as_deref().and_then(u16_map_value).is_some(),
+                    Node::ForMap(_) => false,
+                };
+            });
+        }
+        found
+    })
+}
+
+// A map owns its bucket table and the entries linked from it. An entry's first
+// field is the next link, followed by its hash, owned key and scalar value.
+const U16_MAP_TYPES: &str = "\
+%pruv_u16_map = type { i64, i64, ptr }
+%pruv_u16_entry = type { ptr, i64, { ptr, i64, i64 }, i64 }
+@pruv_u16_map_zero = private constant i64 0\n";
+
+const U16_MAP_IR: &str = r#"
+define internal ptr @pruv_u16_map_new() {
+  %map = call ptr @pruv_raw_alloc_zeroed_v3(i64 3, i64 8, i64 8)
+  %buckets = call ptr @pruv_raw_alloc_zeroed_v3(i64 8, i64 8, i64 8)
+  %count = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 1
+  store i64 8, ptr %count
+  %table = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 2
+  store ptr %buckets, ptr %table
+  ret ptr %map
+}
+
+define internal i64 @pruv_u16_key_hash(ptr %key, i64 %len) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %unit ]
+  %hash = phi i64 [ -3750763034362895579, %entry ], [ %mixed, %unit ]
+  %done = icmp eq i64 %i, %len
+  br i1 %done, label %exit, label %unit
+unit:
+  %p = getelementptr i16, ptr %key, i64 %i
+  %u = load i16, ptr %p
+  %wide = zext i16 %u to i64
+  %xor = xor i64 %hash, %wide
+  %mixed = mul i64 %xor, 1099511628211
+  %next = add i64 %i, 1
+  br label %loop
+exit:
+  ret i64 %hash
+}
+
+define internal ptr @pruv_u16_map_bucket(ptr %table, i64 %count, i64 %hash) {
+  %high = lshr i64 %hash, 32
+  %mixed = xor i64 %hash, %high
+  %mask = sub i64 %count, 1
+  %index = and i64 %mixed, %mask
+  %bucket = getelementptr ptr, ptr %table, i64 %index
+  ret ptr %bucket
+}
+
+; Return the link to the matching entry, or the null link at the end of the chain.
+define internal ptr @pruv_u16_map_find(ptr %map, ptr %key, i64 %len, i64 %hash) {
+entry:
+  %countp = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 1
+  %count = load i64, ptr %countp
+  %tablep = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 2
+  %table = load ptr, ptr %tablep
+  %bucket = call ptr @pruv_u16_map_bucket(ptr %table, i64 %count, i64 %hash)
+  br label %scan
+scan:
+  %link = phi ptr [ %bucket, %entry ], [ %node, %next ]
+  %node = load ptr, ptr %link
+  %missing = icmp eq ptr %node, null
+  br i1 %missing, label %exit, label %candidate
+candidate:
+  %hashp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1
+  %stored_hash = load i64, ptr %hashp
+  %same_hash = icmp eq i64 %hash, %stored_hash
+  %lenp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 1
+  %stored_len = load i64, ptr %lenp
+  %same_len = icmp eq i64 %len, %stored_len
+  %candidate_ok = and i1 %same_hash, %same_len
+  br i1 %candidate_ok, label %length_equal, label %next
+length_equal:
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %exit, label %compare
+compare:
+  %keyp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 0
+  %stored_key = load ptr, ptr %keyp
+  %bytes = mul i64 %len, 2
+  %cmp = call i32 @memcmp(ptr %key, ptr %stored_key, i64 %bytes)
+  %equal = icmp eq i32 %cmp, 0
+  br i1 %equal, label %exit, label %next
+next:
+  br label %scan
+exit:
+  ret ptr %link
+}
+
+define internal void @pruv_u16_map_grow(ptr %tablep, ptr %countp, i64 %count) {
+entry:
+  %old = load ptr, ptr %tablep
+  %new_count = mul i64 %count, 2
+  %new = call ptr @pruv_raw_alloc_zeroed_v3(i64 %new_count, i64 8, i64 8)
+  br label %buckets
+buckets:
+  %i = phi i64 [ 0, %entry ], [ %next_i, %advance ]
+  %done = icmp eq i64 %i, %count
+  br i1 %done, label %exit, label %head
+head:
+  %bucket = getelementptr ptr, ptr %old, i64 %i
+  %first = load ptr, ptr %bucket
+  br label %chain
+chain:
+  %node = phi ptr [ %first, %head ], [ %next, %move ]
+  %empty = icmp eq ptr %node, null
+  br i1 %empty, label %advance, label %move
+move:
+  %next = load ptr, ptr %node
+  %hashp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1
+  %hash = load i64, ptr %hashp
+  %dest = call ptr @pruv_u16_map_bucket(ptr %new, i64 %new_count, i64 %hash)
+  %prev = load ptr, ptr %dest
+  store ptr %prev, ptr %node
+  store ptr %node, ptr %dest
+  br label %chain
+advance:
+  %next_i = add i64 %i, 1
+  br label %buckets
+exit:
+  store ptr %new, ptr %tablep
+  store i64 %new_count, ptr %countp
+  call void @pruv_free(ptr %old, i64 %count)
+  ret void
+}
+
+define internal ptr @pruv_u16_map_insert(ptr %map, ptr %key, i64 %len, i64 %cap) {
+entry:
+  %hash = call i64 @pruv_u16_key_hash(ptr %key, i64 %len)
+  %link = call ptr @pruv_u16_map_find(ptr %map, ptr %key, i64 %len, i64 %hash)
+  %existing = load ptr, ptr %link
+  %fresh = icmp eq ptr %existing, null
+  br i1 %fresh, label %insert, label %replace
+replace:
+  call void @pruv_free_v2_nn(ptr %key, i64 %cap, i64 2, i64 2)
+  br label %exit
+insert:
+  %size = load i64, ptr %map
+  %countp = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 1
+  %tablep = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 2
+  %count = load i64, ptr %countp
+  %full = icmp eq i64 %size, %count
+  br i1 %full, label %grow, label %add
+grow:
+  call void @pruv_u16_map_grow(ptr %tablep, ptr %countp, i64 %count)
+  br label %add
+add:
+  %new_count = load i64, ptr %countp
+  %table = load ptr, ptr %tablep
+  %bucket = call ptr @pruv_u16_map_bucket(ptr %table, i64 %new_count, i64 %hash)
+  %head = load ptr, ptr %bucket
+  %node = call ptr @pruv_raw_alloc_v3(i64 6, i64 8, i64 8)
+  store ptr %head, ptr %node
+  store ptr %node, ptr %bucket
+  %hashp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1
+  store i64 %hash, ptr %hashp
+  %keyp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 0
+  store ptr %key, ptr %keyp
+  %lenp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 1
+  store i64 %len, ptr %lenp
+  %capp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 2
+  store i64 %cap, ptr %capp
+  %new_size = add i64 %size, 1
+  store i64 %new_size, ptr %map
+  br label %exit
+exit:
+  %entry_node = phi ptr [ %existing, %replace ], [ %node, %add ]
+  %value = getelementptr %pruv_u16_entry, ptr %entry_node, i32 0, i32 3
+  ret ptr %value
+}
+
+define internal ptr @pruv_u16_entry_free(ptr %node) {
+  %next = load ptr, ptr %node
+  %keyp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 0
+  %key = load ptr, ptr %keyp
+  %capp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 2
+  %cap = load i64, ptr %capp
+  call void @pruv_free_v2_nn(ptr %key, i64 %cap, i64 2, i64 2)
+  call void @pruv_free(ptr %node, i64 6)
+  ret ptr %next
+}
+
+define internal i1 @pruv_u16_map_remove(ptr %map, ptr %link, ptr %node) {
+  %present = icmp ne ptr %node, null
+  br i1 %present, label %remove, label %exit
+remove:
+  %next = call ptr @pruv_u16_entry_free(ptr %node)
+  store ptr %next, ptr %link
+  %size = load i64, ptr %map
+  %new_size = sub i64 %size, 1
+  store i64 %new_size, ptr %map
+  br label %exit
+exit:
+  ret i1 %present
+}
+
+define internal void @pruv_u16_map_drop(ptr %map) {
+entry:
+  %countp = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 1
+  %count = load i64, ptr %countp
+  %tablep = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 2
+  %table = load ptr, ptr %tablep
+  br label %buckets
+buckets:
+  %i = phi i64 [ 0, %entry ], [ %next_i, %advance ]
+  %done = icmp eq i64 %i, %count
+  br i1 %done, label %exit, label %head
+head:
+  %bucket = getelementptr ptr, ptr %table, i64 %i
+  %first = load ptr, ptr %bucket
+  br label %chain
+chain:
+  %node = phi ptr [ %first, %head ], [ %next, %free ]
+  %empty = icmp eq ptr %node, null
+  br i1 %empty, label %advance, label %free
+free:
+  %next = call ptr @pruv_u16_entry_free(ptr %node)
+  br label %chain
+advance:
+  %next_i = add i64 %i, 1
+  br label %buckets
+exit:
+  call void @pruv_free(ptr %table, i64 %count)
+  call void @pruv_free(ptr %map, i64 3)
+  ret void
+}
+"#;
 
 fn g6_scalar(t: &str) -> bool {
     t == "i64" || t == "bool"
@@ -11444,7 +11881,8 @@ fn g6_coll_ok(t: &str) -> bool {
     match GType::try_from_key(t) {
         Ok(g) => match g.name.as_str() {
             "vec" => g.args.first().map_or(false, |a| g6_scalar(&a.to_key())),
-            "hashmap" => g.args.len() >= 2 && g6_scalar(&g.args[0].to_key()) && g6_scalar(&g.args[1].to_key()),
+            "hashmap" => u16_map_value(t).is_some()
+                || g.args.len() >= 2 && g6_scalar(&g.args[0].to_key()) && g6_scalar(&g.args[1].to_key()),
             _ => matches!(g.name.as_str(), "string" | "file" | "process" | "process_args" | "socket" | "listener" | "loop"),
         },
         Err(_) => false,
@@ -11592,7 +12030,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             format!("{what} needs the Rust backend"), "use the Rust backend")
     };
     fn needs_rust(ty: &crate::gtype::GType) -> bool {
-        matches!(ty.name.as_str(), "vec" | "hashmap")
+        ty.name == "hashmap"
             && ty.args.first().is_some_and(|k| k.to_key() == "string")
             || ty.args.iter().any(needs_rust)
     }
@@ -11606,7 +12044,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     let funcs: HashMap<_, _> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     for f in &prog.functions {
         if f.foreign.is_some() {
-            if rust_type(&f.ret) {
+            if f.ret == "vec<string>" || rust_type(&f.ret) {
                 return Some(rust_error(f.line, f.col, "a trusted Vec<String> result"));
             }
             // G6b: catalog String and Vec<i64> results are boxed handles
@@ -11671,7 +12109,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         "string_push_int" | "string_push_int_pad" if !funcs.contains_key(c.name.as_str()) => {
                             rust_only.push((c.line, c.col, "integer text (P17)"))
                         }
-                        "map_remove" => rust_only.push((c.line, c.col, "map_remove")),
+                        "map_remove" if u16_map_call(c).is_none() => rust_only.push((c.line, c.col, "map_remove")),
                         "map_take" => rust_only.push((c.line, c.col, "map_take")),
                         "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),
                         "vec_clear" if !c.inst.as_ref().and_then(|i| i.args.first()).is_some_and(|t| g6_scalar(&t.to_key())) => {
@@ -11683,11 +12121,11 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         // SD-LANG-17 (gap 32b): native vectors and deques drain on LLVM; other element kinds stay
                         // rust_only
                         "vec_drain" if native_vec_call_elem(c).is_none() => rust_only.push((c.line, c.col, "vec_drain")),
-                        "map_get_mut" => bad.push((c.line, c.col)),
+                        "map_get_mut" if u16_map_call(c).is_none() => bad.push((c.line, c.col)),
                         "vec_reserve"
                             if !c.inst.as_ref().and_then(|i| i.args.first()).is_some_and(|a| {
                                 let k = a.to_key();
-                                k == "i64" || k == "bool"
+                                k == "i64" || k == "bool" || k == "string"
                             }) =>
                         {
                             rust_only.push((c.line, c.col, "vec_reserve"))
@@ -11696,7 +12134,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     }
                     if crate::foreign::is_catalog(&c.name) && !crate::foreign::is_catalog_contract_only(&c.name) {
                         if let Some(inst) = &c.inst {
-                            if !inst.args.iter().all(|a| g6_scalar(&a.to_key())) {
+                            if u16_map_call(c).is_none() && !inst.args.iter().all(|a| g6_scalar(&a.to_key())) {
                                 bad.push((c.line, c.col));
                             }
                         }
@@ -11944,7 +12382,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
     });
     let (line, col, name, (ty, owned)) = decls.chain(functions).min_by_key(|(line, col, _, _)| (*line, *col))?;
     let detail = if owned >= 2 {
-        "an owned payload combination that the llvm codegen layer does not support (Option of [f64], Vec<f64> or Vec<String>, or an owned Ok payload with a non-i64 error)"
+        "an owned payload combination that the llvm codegen layer does not support (Option of [f64] or Vec<f64>, or an owned Ok payload with a non-i64 error)"
     } else if owned == 1 {
         "an owned String error Result that the llvm codegen layer supports only with a value Ok type (i64, bool, a value struct or enum, or an Option of one), outside records and other generic types"
     } else {
@@ -11982,7 +12420,7 @@ pub fn gen_llvm_with_specializations(
     if !matches!(foreign_checks, "requires" | "all" | "off") {
         return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
     }
-    let native_views = view_lists_to_native(prog);
+    let native_views = llvm_program_copy(prog, false);
     let prog = native_views.as_ref().unwrap_or(prog);
     if let Some(e) = crate::bindings::tuple_host_error(prog, None) { return Err(GenError::Diag(e)); }
     // Built only when a host-facing function exists (the generator builds its own table later).
@@ -12342,7 +12780,7 @@ fn gen_llvm_body(
         "{}{}\n{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n{}",
         if target == AbiTarget::WinX64 { WIN_X64_HEADER } else { "" },
         m.render_strings(),
-        type_defs(&tt),
+        type_defs(&tt) + if m.u16_map { U16_MAP_TYPES } else { "" },
         if prog.types.is_empty() { "" } else { "\n" },
         // u64/usize share the unsigned i64 intrinsics that Vec growth and DECLS_OVERLAP declare below
         format!("{}{}", DECLS, m.narrow_overflow_decls.iter().filter(|(ty, prefix, name)| !(*ty == "i64" && *prefix == "u"
@@ -12355,7 +12793,7 @@ fn gen_llvm_body(
         // G2 B2: DECLS_U8 if u8, bool or str is used, and DECLS_STR at the very end if str is used
         // G6 A3: DECLS_U8 also when string_to_str copies through pruv_copy_v2
         // G9 A3: DECLS_U8 also for a [u8] / [bool] buffer field
-        if uses_array_type(prog, "array_u8") || uses_array_type(prog, "array_bool") || has_str || m.g6_v2 || g9_u8 || alloc_narrow
+        if uses_array_type(prog, "array_u8") || uses_array_type(prog, "array_bool") || has_str || m.g6_v2 || g9_u8 || alloc_narrow || m.u16_map
             // P2-7: the [u16] scan runs last, only when nothing cheaper already needs DECLS_U8
             || uses_array_type(prog, ARRAY_U16) || type_has_field(prog, ARRAY_U16) {
             DECLS_U8
@@ -12384,10 +12822,11 @@ fn gen_llvm_body(
         if m.regrow_i64 { DECLS_REGROW } else { "" },
         if m.regrow_u8 { DECLS_REGROW_U8 } else { "" },
         if m.regrow_narrow { DECLS_REGROW_NARROW } else { "" },
-        format!("{}{}{}",
+        format!("{}{}{}{}",
             if memmove { "declare void @llvm.memmove.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)\n" } else { "" },
-            if m.memcmp { "declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind readonly\n" } else { "" }, // P17a
-            if m.memchr { "declare ptr @memchr(ptr, i32, i64) nounwind readonly\n" } else { "" }), // LB6 MC
+            if m.memcmp || m.u16_map { "declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind readonly\n" } else { "" }, // P17a
+            if m.memchr { "declare ptr @memchr(ptr, i32, i64) nounwind readonly\n" } else { "" }, // LB6 MC
+            m.cttz.iter().map(|w| format!("declare i{w} @llvm.cttz.i{w}(i{w}, i1 immarg)\n")).collect::<String>()), // R-6p-20b
         g6decls,
         chunks.join("\n")
     );
@@ -12408,8 +12847,13 @@ fn gen_llvm_body(
         ir.push_str("declare void @pruv_g7_v1_run(ptr, i64) nounwind\n");
         ir.push_str(&m.par_trampolines.join("\n"));
     }
-    let mut shim = if is_g6 && (!m.g6_decls.is_empty() || m.g6_bridge || vec_elems.is_empty()) {
-        Some(crate::foreign_shim::build_shim(prog, verified, trust_callers, budget, foreign_checks, &m.g6_unbox.iter().cloned().collect::<Vec<String>>(), &m.sym_pre)?)
+    if m.u16_map {
+        ir.push_str(U16_MAP_IR);
+    }
+    let native_maps = m.u16_map || is_g6 && uses_u16_map(prog);
+    let mut shim = if is_g6 && (!m.g6_decls.is_empty() || m.g6_bridge || vec_elems.is_empty() && !native_maps) {
+        let shim_prog = if native_maps { llvm_program_copy(prog, true) } else { None };
+        Some(crate::foreign_shim::build_shim(shim_prog.as_ref().unwrap_or(prog), verified, trust_callers, budget, foreign_checks, &m.g6_unbox.iter().cloned().collect::<Vec<String>>(), &m.sym_pre)?)
     } else {
         None
     };

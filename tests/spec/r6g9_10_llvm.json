@@ -1,1 +1,1 @@
-{"stage": "codegen", "code": "unsupported_type", "line": 6, "backend": "llvm"}
+{"stage": "codegen", "code": "unsupported_type", "line": 3, "backend": "llvm", "out_contains": ["a trusted Vec<String> result needs the Rust backend"]}

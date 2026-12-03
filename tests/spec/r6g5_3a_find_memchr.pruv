@@ -1,0 +1,14 @@
+// spec: R-6g5-3a accept
+fn line_end(a: [u8], lo: i64) -> i64
+  requires 0 <= lo && lo <= len(a)
+  ensures lo <= result && result <= len(a)
+  ensures forall k in lo..result: a[k] != 10
+  ensures result < len(a) ==> a[result] == 10
+{
+  return find_byte(a, 10, lo, len(a));
+}
+pub fn checksum() -> i64 ! alloc {
+  let mut a: [u8] = alloc(5, 65);
+  a[3] = 10;
+  return line_end(a, 0) * 10 + line_end(a, 4);
+}

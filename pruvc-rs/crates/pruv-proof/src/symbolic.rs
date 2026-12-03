@@ -4296,6 +4296,18 @@ impl<'a> FnVerifier<'a> {
                 }
                 return Ok(Val::Int(if n == "div_euclid" { l.div(&r) } else { l.modulo(&r) }));
             }
+            "trailing_zeros" => {
+                let value = arg(0)?.try_ast()?;
+                let width = expr_int_width(crate::infer::expr_ty(&x.args[0]).map(String::as_str));
+                let bits = i64::from(width.bits);
+                let r = self.fresh("trailing_zeros", &Ty::I64);
+                let result = r.ast();
+                let zero = value.raw_eq(&self.z.int(0));
+                let full_width = result.raw_eq(&self.z.int(bits));
+                let facts = self.z.and(&[result.ge_i(0), result.le_i(bits), zero.raw_eq(&full_width)]);
+                self.assume(st, g, facts);
+                return Ok(r);
+            }
             "find_byte" => {
                 // LB6 MC (R-6g5-3): bounds and byte obligations in order, then a fresh r with lo <= r <= hi,
                 // no b in a[lo..r], and r < hi ==> a[r] == b (verify.py)

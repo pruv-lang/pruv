@@ -1,0 +1,1 @@
+{"gen_contains": ["memchr(pruv_s.as_ptr()", "get_unchecked("], "gen_absent": [".iter().position("]}
