@@ -1556,7 +1556,7 @@ fn tree_count(t: Tree) -> i64
   `t[i]` of the `Some(t)` binder carry the facts of the value that was moved in; the ownership pass rules out a use after
   a move. LLVM (SD-LANG-10): `[i64]` / `Vec<i64>` / `[u16]` payloads use the R-6e-29 inline-owner layout and run
   (R-6e-31a contracts, R-6e-31d, R-6e-31e field match included, [if let](tests/runtime/sdl10_llvm_owned_if_let.pruv));
-  the R-6e-31f payloads `[f64]` and `Vec<f64>` stay `codegen/unsupported_type` (llvm_pending); `Vec<String>` runs (SD-LANG-32).
+  the R-6e-31f payloads `[f64]` and `Vec<f64>` run (SD-LANG-33); `Vec<String>` runs (SD-LANG-32).
   Tests: [accept](tests/spec/r6e_31_owned_buffer.pruv), [not Copy](tests/spec/r6e_31_record_not_copy.pruv),
   [runtime](tests/runtime/r6e_31_owned_buffer.pruv), rejected: [use after move](tests/spec/r6e_31_reuse_after_move.pruv),
   [read parameter](tests/spec/r6e_31_read_param_match.pruv), [enum payload](tests/spec/r6e_31_enum_payload.pruv),
@@ -1640,7 +1640,7 @@ fn tree_count(t: Tree) -> i64
   mirrors `o.as_deref()` / `o.as_ref()`. Proof story: the payload is the R-6e-31 buffer value; `[f64]` / `Vec<f64>`
   elements are the existing f64 element values (P18a), so `t[i]` of the binder needs a proved index bound
   (`verify/index_oob`) and `some_val(o)[i]` in a contract needs `len(some_val(o)) > i` first (`verify/contract_domain`).
-  LLVM: the f64 payloads are `codegen/unsupported_type` (llvm_pending). `Vec<String>` (SD-LANG-32): an owned
+  LLVM: the f64 payloads run (SD-LANG-33, [runtime](tests/runtime/r6e_31f_more_elems.pruv)). `Vec<String>` (SD-LANG-32): an owned
   `Vec<String>` is a native vector header whose slots are `(ptr, len, cap)` String buffers; its drop frees each live
   element then the buffer, `vec_clear` frees each element and keeps the buffer (length 0, as Rust `clear`), `vec_reserve`
   grows the buffer once, `vec_drain` frees only the removed elements, a clone deep-copies each element's
@@ -1656,6 +1656,15 @@ fn tree_count(t: Tree) -> i64
   [generic field](tests/must_reject/sdl8_option_f64_generic_field.pruv), [nested option parameter](tests/must_reject/sdl8_option_f64_nested_opt.pruv),
   [use after move](tests/must_reject/sdl8_option_vecstr_reuse.pruv), [nested option](tests/must_reject/sdl8_option_vecf64_nested.pruv),
   [Vec element](tests/must_reject/sdl8_option_f64_elem.pruv), [enum payload](tests/must_reject/sdl8_option_vecstr_enum.pruv).
+- R-6e-31f-1 **Mixed borrowed and owned `Vec<String>` in one function (SD-LANG-33, 2026-12-03).** One body may hold a
+  `Vec<String>` local, borrowed `vec_get::<String>` views of its slots, an owned `String` copied from such a view through a
+  user function with a `str` parameter, and the same vector inside a record field that is cloned, cleared, pushed and
+  drained in place. A slot view is only a direct borrowed text argument (`type/foreign_owned_type` for any other position,
+  such as the text argument of `string_push_str`), and a field moved out of a record must be reassigned by the next
+  statement (`type/foreign_move`). Nothing new is assumed: the view, clone and drop rules are R-6e-31f; allocation
+  balance is checked on both backends. Tests: [runtime](tests/runtime/sdl33_rt_vec_string_mixed.pruv), rejected:
+  [slot view in an owned position](tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv),
+  [field moved out and kept](tests/must_reject/sdl33_vecstr_field_move_kept.pruv).
 - R-6e-31g **`Option<P>` of a plain collection struct (SD-LANG-10, 2026-12-01).** `P` is a non-generic, non-recursive
   struct whose fields are all owned (`String`, owned arrays, `Vec` of `i64` / `bool` / owned aggregates, nested plain
   collection structs, or (this row) `Option<P2>` of one); a field that is a view (`str`, `[T]` borrowed) or generic keeps
@@ -1734,7 +1743,7 @@ fn tree_count(t: Tree) -> i64
   element field stays a place inside the Vec). Proof story: the verifier models the scrutinee as the same option value
   (the binder is `some_val(o)`); the ownership pass skips the move because the payload is only read. LLVM: the option
   slot is read in place, the binder is the payload's `{ptr, len}` storage, nothing is zeroed or freed; an option
-  payload LLVM does not store inline (for example `Option<[f64]>`) stays `codegen/unsupported_type` there.
+  payload LLVM does not store inline stays `codegen/unsupported_type` there (`Option<[f64]>` runs since SD-LANG-33).
   Tests: [accept](tests/spec/r6e_31h_accept.pruv), [while let view](tests/spec/r6e_31h_while_let.pruv), [map view field](tests/spec/r6e_31h_map_view_field.pruv), rejected: [map view binder returned owned](tests/spec/r6e_31h_map_view_move.pruv), [nested vec_get path](tests/spec/r6e_31h_nested_vec_get.pruv); accepted: [lent to a str parameter](tests/runtime/sdl12_opt_borrowed_str_arg.pruv), [used as a str value](tests/runtime/sdl12_opt_borrowed_str_use.pruv), [read parameter](tests/spec/r6e_29_read_param_match.pruv),
   [read record field](tests/spec/r6e_31h_field_read.pruv), [array field](tests/spec/r6e_31h_array_field.pruv), [runtime](tests/runtime/sdl12_opt_borrowed_payload.pruv),
   [hand turns shape, VecDeque element fields (SD-LANG-13, pkgs 1820)](tests/runtime/sdl13_turns_shape.pruv),
@@ -4648,7 +4657,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   (`type/for_iterable`); read an owned struct by index with the borrowed
   `vec_get` forms. Code: Rust emits `for &e in P.iter() {` (the hand-Rust `for e in &events` loop with a `Copy`
   element); LLVM emits the counted loop over the native vector and reads each element by value, so both backends run
-  it (a record with an `f64` field is Rust only, as any `f64` record: LLVM `codegen/unsupported_type`). Proof story: the
+  it (a record with an `f64` field runs on both back ends since SD-LANG-33). Proof story: the
   loop is the R-6q-2 `while k < len(P)` with `e` bound to the element at the position; the element value is the one the
   verifier already tracks for `P[k]`. Tests: [runtime](tests/runtime/r6q_7_vec_struct.pruv),
   [element fact](tests/spec/r6q_7_vec_struct_fact.pruv), [rev position](tests/spec/r6q_7_rev_position.pruv), rejected: [rev swapped](tests/spec/r6q_7_rev_swapped.pruv), [owned element](tests/spec/r6q_7_owned_element.pruv), [false contract](tests/spec/r6q_7_false_contract.pruv),
@@ -4757,6 +4766,16 @@ fn pair(n: i64) -> i64
   [runtime early return](tests/runtime/sdl31_rt_deadline_single.pruv),
   rejected: [reached d only](tests/must_reject/sdl31_deadline_post_no_d.pruv),
   [day plus one](tests/must_reject/sdl31_deadline_day_single.pruv). Rows: RUST_PARITY 19.59, 19.60, 19.62.
+- R-6r-4b **Clock reading saturates at 2^62 ms (SD-LANG-33, 2026-12-03).** The monotonic reading stored in a `Loop`
+  (R-6r-4a) is the milliseconds since the first reading in the process, capped at `2^62` (Rust
+  `elapsed().as_millis().min(1 << 62)`; the LLVM backend calls the same runtime through the async shim). The proof
+  assumes `0 <= ev_now_ms(l) && ev_now_ms(l) <= 2^62` for every `Loop`, so a deadline `ev_now_ms(l) + 86400000` stays in
+  `i64` without an overflow check, and the cap itself is a possible value (a strict `< 2^62` is not proved,
+  `verify/ensures`). At the cap the reading stops growing; `ev_wait_until` with `d` above the cap then keeps waiting for
+  an event instead of reporting a timeout, so its no-event ensures (`ev_now_ms(result) > ev_now_ms(l) ||
+  ev_now_ms(result) >= d`) is never returned false. The cap is about 146 million years of uptime and is not reached in a
+  test. Tests: [accept](tests/spec/r6r_4b_clock_cap.pruv), rejected:
+  [strict bound below the cap](tests/must_reject/sdl33_clock_below_cap.pruv).
 - R-6r-5 **Value `if` of `Result<(), E>` (SD-LANG-5, 2026-12-01).** `()` counts as a value payload, so a value `if`
   or `match` may choose a `Result<(), E>` (and `Option<E>`, `Result<P, E>`) when `E` and `P` are values (R-6w-2), as in
   hand Rust `let e = if wire { env_check_wire(n) } else { env_check(n) };`. Each arm is proved under its path
@@ -5724,20 +5743,26 @@ back end only (R-6z1-5).
   written, `f64_is_nan(x)` as `x.is_nan()` (likewise `is_infinite`, `is_finite`, `abs`, `fract`), `f64_min(a, b)` as
   `a.min(b)`, `f64_max` as `a.max(b)`, `f64_clamp(x, lo, hi)` as `x.clamp(lo, hi)`, `f64(i)` as `(i as f64)` and a
   proved `i64(f)` as `(f as i64)`. rustc does not contract `a * b + c` into a fused multiply-add and has no
-  fast-math, so the program computes the modelled values. The LLVM back end rejects every program with an `f64`
-  as `codegen/unsupported_type` (P18a-1), also when the `f64` is only in a contract, inside another type or in
-  `str_parse_f64`/`string_push_f64`. Tests: [run](tests/spec/r6z1_run.pruv),
+  fast-math, so the program computes the modelled values. The LLVM back end (SD-LANG-33) lowers `f64` as `double`:
+  `fadd`/`fsub`/`fmul`/`fdiv` with no fast-math flags and no `llvm.fmuladd` (so no contraction), `fcmp olt/ole/ogt/oge/oeq`
+  and `une` for `!=`, `llvm.fabs`, `f64_min`/`f64_max` as `fcmp` + `select` chains with Rust's NaN rules (not bare
+  `llvm.minnum`), `f64_clamp` with a runtime bounds check, `sitofp` for `f64(i)` and `fptosi` for `i64(f)` only after the
+  proved range (in `--no-verify` code a runtime range check against `[-2^63, 2^63)` runs first and stops the program);
+  a payload is the 8-byte bit pattern in the existing i64 slot. `str_parse_f64` and `string_push_f64` are the internal
+  routines of pruvc-rs/crates/pruv-core/src/f64_text.ll (C reference f64_text.c): parse first matches Rust's `f64`
+  grammar (sign, digits with an optional dot and exponent, `inf`/`infinity`/`nan` in any case) and then rounds with
+  `strtod`; display prints the shortest round-trip digits without an exponent, as Rust `Display`. Both are checked
+  byte-for-byte against the Rust back end on 4000 bit patterns (subnormals included) in
+  [the runtime case](tests/runtime/sdl33_rt_f64_text.pruv). Still `codegen/unsupported_type` on LLVM ("f64 (P18a) needs
+  the Rust backend"): a `HashMap`, `HashSet` or `VecDeque` holding `f64` ([map](tests/spec/r6z1_map_llvm.pruv)) and the
+  host and foreign forms of R-6z1-7. Tests: [run](tests/spec/r6z1_run.pruv),
   [LLVM](tests/spec/r6z1_llvm.pruv), [LLVM contract](tests/spec/r6z1_llvm_contract.pruv),
-  [LLVM compound](tests/spec/r6z1_compound_llvm.pruv), [LLVM text](tests/spec/r6z1_text_llvm.pruv),
-  [LLVM unused field](tests/spec/r6z1_llvm_field.pruv), [LLVM nested parameter](tests/spec/r6z1_llvm_param.pruv).
+  [LLVM text](tests/spec/r6z1_text_llvm.pruv),
+  [LLVM unused field](tests/spec/r6z1_llvm_field.pruv), [LLVM nested parameter](tests/spec/r6z1_llvm_param.pruv),
+  runtime on both back ends: [scalar](tests/runtime/sdl33_rt_f64_scalar.pruv),
+  [compound](tests/runtime/sdl33_rt_f64_compound.pruv), [vectors and arrays](tests/runtime/sdl33_rt_f64_vec.pruv),
+  [text](tests/runtime/sdl33_rt_f64_text.pruv).
   A type declaration's field or a signature is reported before any position in a contract or body.
-  LLVM f64 is llvm_pending (SD-LANG-20 design, docs/RUST_PARITY_SPEC.md 19.41): `double` scalars with `fadd`/`fsub`/
-  `fmul`/`fdiv` and no fast-math flags (so no contraction), `fcmp olt/ole/ogt/oge/oeq` and `une` for `!=`, `llvm.fabs`,
-  `min`/`max`/`clamp` as `fcmp` + `select` chains with Rust's NaN rules (not bare `llvm.minnum`), `sitofp`/`fptosi` for the casts; a payload is the
-  8-byte bit pattern in the existing i64 slot; `str_parse_f64` a runtime routine that first matches Rust's `f64`
-  grammar (sign, digits with an optional dot and exponent, `inf`/`infinity`/`nan` in any case) and then rounds
-  correctly, and `string_push_f64` a shortest round-trip formatter equal to Rust `Display`, both checked
-  byte-for-byte against the Rust backend.
 - R-6z1-6 **Compound positions (P18a-2).** `f64` is a struct or enum field, an `Option`/`Result` payload, a tuple
   component, a `Vec` element (also `vec_get`, `.iter()`, `.iter().enumerate()`, `.iter().rev()`), the payload of a
   user generic type (the test declares its own `Box<T>`; there is no builtin `Box`) and a type argument of a generic
@@ -5772,8 +5797,7 @@ back end only (R-6z1-5).
   parameter (R-6t-4). The proof keeps each element as the same IEEE value (a written NaN reads back as NaN). `==` and
   `!=` on a whole array are `type/eq_type` for `[f64]` and `type/fixed_array_operation` for `[f64; N]`;
   `arr_sort`, `arr_binary_search` and `sorted` on either are `type/sort_elem` (no total order, R-6z2). In
-  `--no-verify` code a negative `alloc` length stops the program. Rust back end only (LLVM
-  `codegen/unsupported_type`). Tests: [accept](tests/spec/r6z1_arr.pruv), [loops, fields, fixed borrow](tests/spec/r6z1_arr_more.pruv),
+  `--no-verify` code a negative `alloc` length stops the program. Both back ends (LLVM since SD-LANG-33). Tests: [accept](tests/spec/r6z1_arr.pruv), [loops, fields, fixed borrow](tests/spec/r6z1_arr_more.pruv),
   [index](tests/spec/r6z1_arr_index.pruv), [arr_sort](tests/spec/r6z1_arr_sort.pruv),
   [sorted](tests/spec/r6z1_arr_sorted.pruv), [arr_binary_search on `[f64; N]`](tests/spec/r6z1_arr_search.pruv),
   [negative alloc, `--no-verify`](tests/spec/r6z1_arr_alloc_neg.pruv), [LLVM](tests/spec/r6z1_arr_llvm.pruv).
@@ -5784,7 +5808,12 @@ back end only (R-6z1-5).
   `tools > 0.0` in Pruv (docs/RUST_PARITY_SPEC.md section 9, G6). A host record (R-6d-4) field may be `f64` or
   `Option<f64>` (P18a-3, docs/RUST_PARITY_SPEC.md section 16.9): the Rust field is the same type, the proof keeps the
   payload as the same IEEE value (a `Some(NaN)` field reads back as NaN), and `Option` of any other payload in a
-  host record is still `type/foreign_signature` (no optional-field row in P12). Tests:
+  host record is still `type/foreign_signature` (no optional-field row in P12). LLVM (SD-LANG-33): a host entry whose signature holds an
+  `f64` runs when every parameter is `bool`, an integer, `f64` or a read-only `[f64]` and the return is `unit`, `bool`,
+  an integer or `f64`; any other such entry (a record, `Vec<f64>`, `str`, `take`, `inout`), an entry under an explicit
+  raw-entry list and a foreign function with `f64` in its signature are `codegen/unsupported_type` ("f64 (P18a) needs
+  the Rust backend"). Tests:
+  [LLVM record across the host ABI](tests/spec/r6z1_compound_llvm.pruv), [LLVM `str` next to `f64`](tests/spec/r6z1_host_mixed_llvm.pruv),
   [host and trusted](tests/spec/r6z1_host.pruv), [G6 turns](tests/spec/r6z1_g6_turns.pruv),
   [LLVM host entry](tests/spec/r6z1_host_llvm.pruv), [Option<f64> host field](tests/spec/r6z1_host_opt.pruv),
   [Option<i64> host field](tests/spec/r6z1_host_opt_field.pruv).

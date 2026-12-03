@@ -1,5 +1,4 @@
-// spec: R-6z1-5 reject
-// P18a-1: f64 is Rust-only for now
+// spec: R-6z1-5 accept
 fn f(n: i64) -> i64
   requires 0 <= n && n <= 100
 {

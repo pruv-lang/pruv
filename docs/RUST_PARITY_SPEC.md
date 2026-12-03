@@ -2020,10 +2020,28 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | LLVM `HashMap<[u16], i64 \| bool>` (r7 key, item 4) | SPEC R-6e-5a LLVM: native chained hash table; hash and equality over the key's `len` units (length compare, then `memcmp` of `2 * len` bytes); insert takes the moved key (a present key frees the new buffer), lookups borrow, remove and drop free stored keys; runtime `sdl31_rt_u16_key_map` (now with alloc balance) and `sdl32_rt_u16key_bool`; the `tests/llvm_pending.txt` entry is removed | `[u16]` map values and other key kinds keep their rejections | unchanged (R-6e-5a key term) | runs |
 | end audit fixes | alias use judged on the parsed right side (a same-named const length or a `crate::` path segment is not a use; `sdl32_alias_const_len_param`, `g4_sdl32_alias_path_param`); LLVM `vec_reserve::<String>` (was rejected); R-6e-10 / R-6e-31f clear text; `trailing_zeros` arity rejects `sdl32_tz_arity{0,2}`; runtime `sdl32_rt_vec_string_more` (Vec<String> field clone and clear, value-if push, full and empty drain, reserve, const `u8` tz, byte 255 search) | as listed | unchanged | runs |
 
-### 19.65 SD-LANG-33 (open, from SD-LANG-32)
+### 19.65 SD-LANG-33 (from SD-LANG-32; done rows in 19.66, the rest carried to 19.67)
 
 | item | state |
 |---|---|
 | codex rs/rust L time cell after R-6g5-3a (SHAPE-DIFF-37, was 1.073x) | not measured: Mac load 6 to 13 during the bundle; rerun the codex L cell on a quiet Mac and record the ratio |
 | mixed view and owned `Vec<String>` test (SD-LANG-32 end audit, optional) | not done: one runtime case that pushes owned Strings and reads `str` views of the same vector across clone, clear and drain on both backends |
 | codex read cells CPU (SHAPE-DIFF-34), P18a-2 (LLVM f64, so `r6e_31f_more_elems` stays `llvm_pending` on `Option<[f64]>`), grok gap 20, clock saturation at 2^62 ms (SD-LANG-30 optional) | unchanged, still open |
+
+### 19.66 SD-LANG-33 (2026-12-03)
+
+| item | done | rejects kept | proof story | LLVM |
+|---|---|---|---|---|
+| P18a-2 LLVM `f64` (R-6z1-1..8) | SPEC R-6z1-5..8: `double` scalars, `fadd`/`fsub`/`fmul`/`fdiv` with no fast-math flags and no `llvm.fmuladd`, `fcmp` + `select` for `f64_min`/`f64_max`/`f64_clamp` with Rust's NaN rules, `llvm.fabs`, `sitofp`, `fptosi` only after the proved range (runtime range check in `--no-verify`); payloads as the 8-byte bit pattern in the i64 slot (structs, enums, tuples, `Option`/`Result`, generic fields, `Vec<f64>`, `[f64]`, `[f64; N]`, `Option<[f64]>`); `str_parse_f64`/`string_push_f64` in `f64_text.ll` (C reference `f64_text.c`, libc `strtod`/`snprintf`), equal to Rust `parse`/`Display` on 4000 bit patterns; runtime `sdl33_rt_f64_{scalar,compound,vec,text}`; spec tests `r6z1_*llvm` now accept; `tests/llvm_pending.txt` drops `r6e_31f_more_elems` | `f64_llvm_error`: `HashMap`/`HashSet`/`VecDeque` holding `f64` (spec `r6z1_map_llvm`, must_reject `sdl33_f64_map_llvm`), a host entry with an `f64` in its signature and a non-scalar parameter or result, `take`/`inout`, raw entries (spec `r6z1_compound_llvm`, `r6z1_host_mixed_llvm`, must_reject `sdl33_f64_host_str_llvm`), foreign functions with `f64` | unchanged (R-6z1 IEEE values) | runs (except the kept rejects) |
+| mixed view and owned `Vec<String>` | SPEC R-6e-31f-1: runtime `sdl33_rt_vec_string_mixed` (owned pushes, `str` views of the same vector through user `str` helpers, clone, clear, drain, field in place) on both backends with alloc balance | must_reject `sdl33_vecstr_elem_owned_arg` (`type/foreign_owned_type`), `sdl33_vecstr_field_move_kept` (`type/foreign_move`) | unchanged | runs |
+| clock saturation at 2^62 ms | SPEC R-6r-4b: `clock()` is `min(elapsed ms, 2^62)` (`pruv_ev_clock`), the prover assumes `0 <= now <= 2^62`; spec `r6r_4b_clock_cap` | spec `r6r_4b_clock_cap_reject`, must_reject `sdl33_clock_below_cap` (`verify/ensures`) | `0 <= clock() <= 2^62` | same runtime cap |
+| codex rs/rust L time cell | not measured (load 9.35 at 15:11, 4.34 at 15:40; the bundle rule measures only below 4) | n/a | n/a | n/a |
+
+### 19.67 SD-LANG-34 (open, from SD-LANG-33)
+
+| item | state |
+|---|---|
+| LLVM `f64` in `HashMap`/`HashSet`/`VecDeque` values | `codegen/unsupported_type` (spec `r6z1_map_llvm`): the native tables and deque have no 8-byte `double` slot path yet |
+| LLVM host entries with `f64` next to non-scalar types | `codegen/unsupported_type` for records, `Vec<f64>`, `str`, `take`, `inout` and raw entries in an `f64` signature (spec `r6z1_compound_llvm`, `r6z1_host_mixed_llvm`); foreign functions with `f64` likewise |
+| codex rs/rust L time cell after R-6g5-3a (SHAPE-DIFF-37, was 1.073x) | not measured (load 4.34); rerun on a quiet Mac |
+| codex read cells CPU (SHAPE-DIFF-34), grok gap 20 | unchanged, still open |

@@ -1,0 +1,80 @@
+pub fn total(a: [f64]) -> f64 {
+  let mut s: f64 = 0.0;
+  for x in a { s = s + x; }
+  return s;
+}
+
+fn last(a: [f64]) -> f64 {
+  for x in a.iter().rev() { return x; }
+  return 0.0;
+}
+
+fn write_nan(inout a: [f64]) -> ()
+  requires len(a) > 0
+  ensures a[0] != a[0]
+{
+  let z: f64 = 0.0;
+  a[0] = z / z;
+}
+
+fn fixed_nan(f: [f64; 3]) -> bool
+  requires f[1] != f[1]
+  ensures result
+{
+  return f64_is_nan(f[1]);
+}
+
+pub fn arrays() -> i64 ! alloc {
+  let mut a: [f64] = alloc(2, 1.25);
+  assert a[0] == 1.25;
+  a[1] = 3.5;
+  let z: f64 = 0.0;
+  let f: [f64; 3] = [2.0, z / z, 4.0];
+  assert f[2] == 4.0;
+  if total(a) != 4.75 || last(a) != 3.5 || len(f) != 3 || !fixed_nan(f) { return 0; }
+  write_nan(inout a);
+  if a[0] != a[0] { return 1; }
+  return 0;
+}
+
+fn count_pos(v: Vec<f64>) -> i64
+  requires len(v) <= 100
+  ensures 0 <= result && result <= len(v)
+{
+  let mut c: i64 = 0;
+  for x in v.iter() invariant 0 <= c && c <= index(x) {
+    if x > 0.0 { c = c + 1; }
+  }
+  return c;
+}
+
+// P15 iterators over Vec<f64>: the index of the last NaN, and a reverse scan
+fn last_nan(v: Vec<f64>) -> i64
+  ensures result == -1 || (0 <= result && result < len(v))
+{
+  let mut r: i64 = -1;
+  for (i, x) in v.iter().enumerate() invariant r == -1 || (0 <= r && r < index(x)) {
+    if f64_is_nan(x) { r = i; }
+  }
+  return r;
+}
+
+fn rev_sum(v: Vec<f64>) -> f64 {
+  let mut s: f64 = 0.0;
+  for x in v.iter().rev() { if !f64_is_nan(x) { s = s + x; } }
+  return s;
+}
+
+fn first_or(v: Vec<f64>, d: f64) -> f64 {
+  if len(v) > 0 { return vec_get::<f64>(v, 0); }
+  return d;
+}
+
+
+pub fn vectors() -> bool ! alloc {
+  let mut v: Vec<f64> = vec_new::<f64>();
+  v = vec_push::<f64>(move v, 1.5);
+  v = vec_push::<f64>(move v, 0.0 / 0.0);
+  v = vec_push::<f64>(move v, -2.0);
+  return count_pos(v) == 1 && last_nan(v) == 1 && rev_sum(v) == -0.5 && first_or(v, 0.0) == 1.5;
+}

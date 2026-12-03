@@ -1,0 +1,66 @@
+struct Turn { tools: f64, clipped: bool }
+enum Stamp { Num(v: f64), Text(n: i64) }
+struct Box<T> { v: T }
+
+fn pos(t: Turn) -> bool
+  ensures result == (t.tools > 0.0)
+{
+  return t.tools > 0.0;
+}
+
+// hand req.rs 772: NaN, 0.0 and -0.0 give None
+fn tools_of(t: Turn) -> Option<f64>
+  ensures is_some(result) == (t.tools > 0.0)
+  ensures is_some(result) ==> some_val(result) == t.tools
+{
+  if t.tools > 0.0 { return Some::<f64>(t.tools); }
+  return None::<f64>;
+}
+
+fn opt_or(o: Option<f64>, d: f64) -> f64
+  ensures !is_some(o) ==> (result == d || f64_is_nan(d))
+{
+  match o {
+    Some(x) => { return x; }
+    None => { return d; }
+  }
+}
+
+fn stamp_pos(s: Stamp) -> bool {
+  match s {
+    Stamp::Num(x) => { return x > 0.0; }
+    Stamp::Text(n) => { return n > 0; }
+  }
+}
+
+fn first(p: (f64, i64)) -> f64 { return p.0; }
+
+// a NaN field is not equal to itself, and the proof knows it
+fn nan_field() -> bool
+  ensures result == false
+{
+  let z: f64 = 0.0;
+  let t: Turn = Turn { tools: z / z, clipped: false };
+  return t.tools == t.tools;
+}
+
+fn unbox(b: Box<f64>) -> f64 { return b.v; }
+
+fn nan_ok() -> bool
+  ensures result
+{
+  let z: f64 = 0.0;
+  let r: Result<f64> = Ok::<f64>(z / z);
+  match r {
+    Ok(v) => { return f64_is_nan(v) && !(v == v); }
+    Err(e) => { return false; }
+  }
+}
+
+pub fn check_values() -> bool {
+  let z: f64 = 0.0;
+  let t: Turn = Turn { tools: 1.5, clipped: false };
+  return !nan_field() && nan_ok() && pos(t) && opt_or(tools_of(t), 0.0) == 1.5
+      && !stamp_pos(Stamp::Num(z / z)) && first((2.0, 3)) == 2.0
+      && unbox(Box::<f64> { v: 3.0 }) == 3.0;
+}

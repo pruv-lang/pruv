@@ -1,0 +1,11 @@
+// spec: R-6r-4b reject
+// SD-LANG-33 (R-6r-4b): the clock saturates at 2^62 ms, so the reading may equal 2^62; a strict bound is not proved.
+fn reading_below() -> i64 ! async, net, proc, alloc
+  ensures result < 4611686018427387904
+{
+  let l: Loop = ev_new(1);
+  let t: i64 = ev_now_ms(l);
+  let r: Result<i64> = ev_close(move l);
+  return t;
+}
+pub fn main() -> () { return; }

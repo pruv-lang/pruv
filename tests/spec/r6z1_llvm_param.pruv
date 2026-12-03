@@ -1,5 +1,4 @@
-// spec: R-6z1-5 reject
-// P18a-2: an Option<f64> parameter (never used) still needs the Rust backend
+// spec: R-6z1-5 accept
 fn keep(o: Option<f64>) -> i64 {
   return 1;
 }
