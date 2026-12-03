@@ -65,7 +65,7 @@ requests), one function of `logic/` and of `shared/`, and `documents/decode.ts` 
 | documents (rest) | `kinds.ts` extension -> `DocKind` | none | enum, P7 table, last path component |
 | desktop (app life) | `quit-wait.ts` quit result decision | app state, virtual clock | enums, P8 |
 | desktop/browser | `zoom.ts` zoom steps and layout | `shared/preview-tab.ts` steps | P7 arrays, f64 P18a |
-| desktop/remote-routes | `tunnels.ts` retry interval choice | retry count table | P3, P7 |
+| desktop/remote-routes | `tunnels.ts` retry interval choice | retry count table, 45 tunnel codes (`RemoteCloudflareCode`, incl. `busy`, `guest-mode`, `failed`; not 42) | P3, P7 |
 | desktop/secure-desktop | `keymap.ts` `secureKey` | DOM key strings | P7 table, `Option` |
 | desktop/targets | `window-registry.ts` last-focused window | page id/target/focus order | map P11, P4 |
 | desktop/theme | `targets.ts` target ref check | `shared/theme-catalog.ts`, `logic/theme-values.ts` | enums, string compare (P8) |
@@ -81,19 +81,27 @@ requests), one function of `logic/` and of `shared/`, and `documents/decode.ts` 
 | dialog | `message-box.ts` single-answer rule | default/cancel index | ints, P8 |
 | speech | `index.ts:72` audio window choice (`750` vs `0` by PCM length and fast-window support) | none | integer arithmetic, P7 |
 
+## Port bundles done
+
+LMAP-A pure guards (host, speech, dialog, documents), LMAP-B UTF-16 input checks (inputs, migrate, transfer),
+LMAP-C paths (workspace-scan, project-relocate, terminal), LMAP-D tables and decisions (delegation capabilities,
+settings-compare keys, update asset keys, remote-routes tunnels) and LMAP-E text out (server service unit, cli args)
+are ported. Their language gaps are deduped in `work/lgapplan/GAPS.md` (LG-1..LG-26) and ordered into language
+bundles in `work/lgapplan/ORDER.md`.
+
 ## Next 5 port bundles (proposal)
 
 Rule from RUST_SHAPE_RESET §1/§7: each piece starts from hand Rust, ports with the same structure, and is measured only
-at 0 structure differences. All five below avoid the open blockers (P11 recursive maps, P13-1/P13-2, P18a-1, the
-REQ-LLVM-1 rows), so they can run on both back ends now.
+at 0 structure differences. The pieces below come from the unplanned directories above and avoid the open gaps
+(GAPS.md LG ids) where they can; where a piece touches one, the note says which cell waits.
 
-| # | Bundle | Pieces | Why this order |
+| # | Bundle | Pieces | Why this order / open gaps |
 |---|---|---|---|
-| 1 | LMAP-A pure guards | `host/guest-page-number.ts`, `speech/index.ts:72` window, `dialog/message-box.ts` answer rule, `documents/kinds.ts` | No IO, ints/enums/P7 only; boundary values give exact contracts. Smallest first port of an unplanned dir. |
-| 2 | LMAP-B UTF-16 input checks | `backend/inputs/common.ts` `validEffort`, `backend/migrate/memory-split.ts` `clip`, `backend/transfer/schema.ts` file name | All need P2 `[u16]` (done) and nothing else; they sit on the request entry path next to `bench/l3/req`. |
-| 3 | LMAP-C paths | `backend/workspace-scan.ts` `listable`, `backend/project-relocate/map.ts`, `terminal/process-id.ts` | String walks over paths (P4, P8); per-OS separator rules are the shared helper for later file pieces. |
-| 4 | LMAP-D tables and decisions | `backend/delegation/capabilities.ts`, `backend/settings-compare/keys.ts`, `desktop/update/asset-keys.ts`, `desktop/remote-routes/tunnels.ts` retry | Const tables + enum decisions (P7, P8); first desktop pieces without Electron APIs. |
-| 5 | LMAP-E text out | `server/service-unit.ts` `serializeExecStart`, `cli/lair.ts` arg parse | Text building (P17 on Rust; P17-1 builders still Rust-only, so LLVM cells wait); first pieces of server and cli. |
+| 1 | LMAP-F f64 geometry | `desktop/browser/zoom.ts` `zoomLayout`/`stepZoom`, `capture/overlay.ts` selection clamp and pixel scale, `system-resources/sample.ts` CPU ratio | f64 now runs on both back ends (SD-LANG-37/38). Only the `zoomLayout(target: number or null)` LLVM cell waits on LG-26 (`Option<f64>` at an entry); keep f64 out of enum payloads at entries. Rounding needs no floor if inputs are kept >= 0 (LG-20). |
+| 2 | LMAP-G desktop keys and quit | `desktop/secure-desktop/keymap.ts` `secureKey`, `desktop/quit-wait.ts` quit result decision | Byte-loop table plus prefix ranges (LMAP-D form) and enum decisions; result is a scalar record or `Option` of ints, so no open gap. |
+| 3 | LMAP-H small shared decisions | `shared/requests/answer-detail.ts`, `shared/i18n/core.ts` preferred language, `desktop/theme/targets.ts` target ref check | Enums, P7 and prefix compares. The language list is a `Vec<String>` input (LG-13): use the LMAP-E joined `str` + ends driver form. |
+| 4 | LMAP-I screen and web reads | `screen/capture.ts` frame drop / next keyframe, `web/session-history.ts` history entry read | Ints and bools only; the history read returns a record of ints and an `Option`, no owned text out (avoids LG-11). |
+| 5 | LMAP-J desktop transfer and targets | `desktop/transfer/settings-compare.ts` link/feature/permission decision, `desktop/targets/window-registry.ts` last-focused window | Enum `Result` with a scalar `Ok` (avoids LG-11). If the registry needs a string-keyed map, its LLVM cells wait on ORDER L-2/L-3 and LG-16. |
 
-After these, `remote/changed-pacer.ts` and the desktop window registry need P11 and P13-1; f64 pieces
-(`system-resources`, `capture`, `browser/zoom`) wait for P18a-1 to get LLVM cells. The renderer stays with L4.
+After these, `remote/changed-pacer.ts` needs P13 closures on LLVM (ORDER L-9/L-10). `backend/store-tags.ts` is a DB
+migration and stays in JS. The renderer stays with L4.
