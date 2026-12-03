@@ -660,6 +660,8 @@ fn build_keys(rows: [i64], n: i64, text: [u8]) -> [i64] ! alloc
 pub fn sort_indices(rows: [i64], text: [u8]) -> [i64] ! alloc
   requires len(rows) <= 100000000 && len(text) <= 100000000
   ensures len(result) == 0 || len(result) == len(rows) / 12
+  // HW2-1 witness: up to 7 rows (no timsort run) always give the full permutation.
+  ensures len(rows) / 12 <= 7 ==> len(result) == len(rows) / 12
 {
   let n: i64 = len(rows) / 12;
   let keys: [i64] = build_keys(rows, n, text);
