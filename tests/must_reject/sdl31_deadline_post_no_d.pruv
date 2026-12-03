@@ -1,0 +1,24 @@
+// SD-LANG-31 (R-6r-4a post-check): with no event one ev_wait_until call ensures the reading grew OR reached d;
+// `reached d` alone is not proved (the inner wait may return at a reading below d after a spurious wake)
+fn wait_once(ms: i64, timer: bool) -> i64 ! async, net, proc, alloc
+  requires 1 <= ms && ms <= 86400000
+  ensures 0 <= result && result <= 2
+{
+  let mut l: Loop = ev_new(1);
+  if timer { l = ev_add_timer(move l, 20); }
+  let before: i64 = ev_now_ms(l);
+  let d: i64 = before + ms;
+  l = ev_wait_until(move l, d);
+  assert ev_now_ms(l) >= before;
+  let mut r: i64 = 0;
+  if ev_event_kind(l) == 4 {
+    r = 1;
+  } else {
+    if ev_event_kind(l) == 0 {
+      assert ev_now_ms(l) >= d;
+      if ev_now_ms(l) >= d { r = 2; }
+    }
+  }
+  let c: Result<i64> = ev_close(move l);
+  return r;
+}

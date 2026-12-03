@@ -1,0 +1,10 @@
+// R-6e-31l: a view copy keeps the root borrow; writing the root while the copy lives is rejected
+fn f(t: str) -> i64 ! alloc
+{
+  let mut a: Option<String> = Some(string_from(t));
+  let o: Option<ref str> = a;
+  let p: Option<ref str> = o;
+  a = None;
+  match p { Some(s) => { return len(s); } None => { return 0; } }
+}
+pub fn main() -> () { return; }

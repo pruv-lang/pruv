@@ -2117,6 +2117,25 @@ must_reject|must_reject/sdl30_utf16_mutate.pruv	2 cases: exit 2	llvm=510e150b66d
 must_reject|must_reject/sdl30_utf16_not_text.pruv	2 cases: exit 2	llvm=e62cf8182bc7	rust=e62cf8182bc7
 must_reject|must_reject/sdl30_utf16_surrogate.pruv	2 cases: exit 2	llvm=91563a2f7cb8	rust=91563a2f7cb8
 must_reject|must_reject/sdl30_utf16_zip.pruv	2 cases: exit 2	llvm=5e01904d5196	rust=5e01904d5196
+must_reject|must_reject/sdl31_deadline_day_single.pruv	2 cases: exit 2	llvm=0fc9acfa10c5	rust=0fc9acfa10c5
+must_reject|must_reject/sdl31_deadline_post_no_d.pruv	2 cases: exit 2	llvm=25b0d6f853aa	rust=25b0d6f853aa
+must_reject|must_reject/sdl31_optview_copy_root.pruv	2 cases: exit 2	llvm=0bc4a83d961b	rust=0bc4a83d961b
+must_reject|must_reject/sdl31_optview_move_owner.pruv	2 cases: exit 2	llvm=aa2bc8c45656	rust=aa2bc8c45656
+must_reject|must_reject/sdl31_optview_whole_struct.pruv	2 cases: exit 2	llvm=14c3ba79c506	rust=14c3ba79c506
+must_reject|must_reject/sdl31_u16key_call_targ.pruv	2 cases: exit 2	llvm=375a09731a3c	rust=375a09731a3c
+must_reject|must_reject/sdl31_u16key_diff_none.pruv	2 cases: exit 2	llvm=feece2d54492	rust=feece2d54492
+must_reject|must_reject/sdl31_u16key_field.pruv	2 cases: exit 2	llvm=c7b51014cb25	rust=c7b51014cb25
+must_reject|must_reject/sdl31_u16key_for_map.pruv	2 cases: exit 2	llvm=fa486600e63e	rust=fa486600e63e
+must_reject|must_reject/sdl31_u16key_len_diff.pruv	2 cases: exit 2	llvm=5b915ab28fc9	rust=5b915ab28fc9
+must_reject|must_reject/sdl31_u16key_no_move.pruv	2 cases: exit 2	llvm=8f53d34ea438	rust=8f53d34ea438
+must_reject|must_reject/sdl31_u16key_opt_map.pruv	2 cases: exit 2	llvm=344322fe6692	rust=344322fe6692
+must_reject|must_reject/sdl31_u16key_set_key.pruv	2 cases: exit 2	llvm=89fb2fd5cb7c	rust=89fb2fd5cb7c
+must_reject|must_reject/sdl31_u16key_str_val.pruv	2 cases: exit 2	llvm=68a3dba67620	rust=68a3dba67620
+must_reject|must_reject/sdl31_u16key_take.pruv	2 cases: exit 2	llvm=05d21c44ede2	rust=05d21c44ede2
+must_reject|must_reject/sdl31_u16key_use_after.pruv	2 cases: exit 2	llvm=7ba3bd0147ca	rust=7ba3bd0147ca
+must_reject|must_reject/sdl31_u16key_val_u16.pruv	2 cases: exit 2	llvm=90185a4af5aa	rust=90185a4af5aa
+must_reject|must_reject/sdl31_u16key_vec_map.pruv	2 cases: exit 2	llvm=3f5276c4d38c	rust=3f5276c4d38c
+must_reject|must_reject/sdl31_utf16_pair.pruv	2 cases: exit 2	llvm=27490d83ee0b	rust=27490d83ee0b
 must_reject|must_reject/sdl4_loop_decreases.pruv	2 cases: exit 2	llvm=450c5d3f5c6f	rust=450c5d3f5c6f
 must_reject|must_reject/sdl4_loop_labeled_exit.pruv	2 cases: exit 2	llvm=49b6759f1691	rust=49b6759f1691
 must_reject|must_reject/sdl5_loop_entry.pruv	2 cases: exit 2	llvm=93dd7a111ee4	rust=93dd7a111ee4
@@ -3920,6 +3939,10 @@ runtime|runtime/sdl30_rt_encode_utf16 [--no-verify]	2 cases: exit 2	llvm=83d5d24
 runtime|runtime/sdl30_rt_encode_utf16 [default]	2 cases: exit 2	llvm=3f86945a773e	rust=5d22c1eaa80c
 runtime|runtime/sdl30_rt_option_view [--no-verify]	2 cases: exit 2	llvm=ce1f58fb691b	rust=054d06d52f6e
 runtime|runtime/sdl30_rt_option_view [default]	2 cases: exit 2	llvm=38688162f5ed	rust=8a73fdd892e9
+runtime|runtime/sdl31_rt_deadline_single [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=34ba610899cc	rust=fac05f93c7ca
+runtime|runtime/sdl31_rt_deadline_single [default]	2 cases: exit 2	llvm=343f2cbea0cc	rust=cc74e4e31139
+runtime|runtime/sdl31_rt_u16_key_map [--no-verify]	2 cases: exit 2	llvm=d61a1e2eafeb	rust=15e47e6c86b7
+runtime|runtime/sdl31_rt_u16_key_map [default]	2 cases: exit 2	llvm=d61a1e2eafeb	rust=34003f73bf19
 runtime|runtime/sdl4_rt_copy_call [--no-verify]	2 cases: exit 2	llvm=2f2e4889c41a	rust=f3dd818def41
 runtime|runtime/sdl4_rt_copy_call [default]	2 cases: exit 2	llvm=57afb028a5bc	rust=c38665da374a
 runtime|runtime/sdl4_rt_copy_moved [--no-verify]	2 cases: exit 2	llvm=b1d3fbde8119	rust=1f371e885ff5

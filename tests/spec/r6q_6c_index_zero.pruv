@@ -1,0 +1,13 @@
+// spec: R-6q-6c accept
+// index(u) is 0 before the first unit: the invariant holds on entry only because index(u) == 0 there
+fn first(s: str) -> i64
+  ensures 0 <= result && result <= 65535
+{
+  let mut f: i64 = 0;
+  let mut n: i64 = 0;
+  for u in s.encode_utf16() invariant 0 <= n && n <= 1 && (n == 0 ==> index(u) == 0) && 0 <= f && f <= 65535 {
+    if n == 0 { f = i64(u); n = 1; }
+  }
+  return f;
+}
+pub fn main() -> () { return; }
