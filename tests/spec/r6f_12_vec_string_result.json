@@ -1,0 +1,15 @@
+{
+  "gen_contains": [
+    "pub fn words(s: &str) -> ::std::vec::Vec<::std::string::String>",
+    "pub fn again(words: ::std::vec::Vec<::std::string::String>) -> ::std::vec::Vec<::std::string::String>"
+  ],
+  "run": {
+    "backends": ["rust"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"], ["--trust-callers"]],
+    "stdout_lines": [
+      "[\"abc\", \"end\"]",
+      "[\"abc\", \"end\", \"z\"] 0"
+    ]
+  }
+}

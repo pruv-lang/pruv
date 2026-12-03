@@ -1,0 +1,2 @@
+// R-6f-12: only a bare Vec<String> result is admitted; an Option of it stays type/entry_signature.
+pub fn f(n: i64) -> Option<Vec<String>> ! alloc { return None::<Vec<String>>; }
