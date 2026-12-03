@@ -5958,7 +5958,9 @@ and R-6z1-7.
   [record equality](tests/must_reject/sdl36_f64_map_record_eq.pruv). R-6z1-13c (SD-LANG-37): the map value may also be a
   nested flat record (fields `f64`, `i64`, `bool` or another such record, nested at most 16 deep); it uses the C layout of
   the record, so every `f64` field keeps its bits ([nested record](tests/spec/r6z1_map_nested_record_llvm.pruv),
-  [runtime](tests/runtime/sdl37_rt_f64_nested.pruv), [nested equality](tests/must_reject/sdl37_f64_map_nested_eq.pruv)). A
+  [runtime](tests/runtime/sdl37_rt_f64_nested.pruv), [nested equality](tests/must_reject/sdl37_f64_map_nested_eq.pruv),
+  [16 deep](tests/spec/r6z1_map_nested16_llvm.pruv), [17 deep](tests/spec/r6z1_map_nested17_llvm.pruv) stays
+  `codegen/unsupported_type`). A
   runtime contract may index a `Vec<f64>` payload ([runtime](tests/runtime/sdl33_rt_f64_contract_index.pruv)). Tests: [run](tests/spec/r6z1_run.pruv),
   [LLVM](tests/spec/r6z1_llvm.pruv), [LLVM contract](tests/spec/r6z1_llvm_contract.pruv),
   [LLVM text](tests/spec/r6z1_text_llvm.pruv),

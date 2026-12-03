@@ -1,0 +1,19 @@
+// spec: R-6z1-7d reject (17 nested records, one past the limit, as an LLVM host parameter)
+pub struct R0 { x: f64, k: i64 }
+pub struct R1 { inner: R0, b: bool }
+pub struct R2 { inner: R1, b: bool }
+pub struct R3 { inner: R2, b: bool }
+pub struct R4 { inner: R3, b: bool }
+pub struct R5 { inner: R4, b: bool }
+pub struct R6 { inner: R5, b: bool }
+pub struct R7 { inner: R6, b: bool }
+pub struct R8 { inner: R7, b: bool }
+pub struct R9 { inner: R8, b: bool }
+pub struct R10 { inner: R9, b: bool }
+pub struct R11 { inner: R10, b: bool }
+pub struct R12 { inner: R11, b: bool }
+pub struct R13 { inner: R12, b: bool }
+pub struct R14 { inner: R13, b: bool }
+pub struct R15 { inner: R14, b: bool }
+pub struct R16 { inner: R15, b: bool }
+pub fn read(r: R16) -> f64 { return r.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.x; }
