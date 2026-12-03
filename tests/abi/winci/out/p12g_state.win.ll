@@ -880,10 +880,10 @@ vcopy.2:
 }
 
 declare i32 @_write(i32, ptr, i32)
-declare i32 @fflush(ptr)
+declare void @pruv_stop_flush_v1()
 declare void @exit(i32) noreturn
 define internal void @pruv_string_stop(ptr %msg, i32 %len) cold noreturn {
-  call i32 @fflush(ptr null)
+  call void @pruv_stop_flush_v1()
   call i32 @_write(i32 2, ptr %msg, i32 %len)
   call void @exit(i32 101)
   unreachable

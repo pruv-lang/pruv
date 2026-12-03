@@ -1,0 +1,1 @@
+{"backend": "rust", "flags": ["--no-verify"], "gen_contains": ["mod pruv_ev_win", "fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadline: ::std::time::Instant) -> u8", "CancelIoEx(h,&mut ov)"]}

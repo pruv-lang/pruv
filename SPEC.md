@@ -3674,7 +3674,7 @@ whatever a descendant holds (R-6l-5).
   takes at once, where the writer thread half-closes); a later one (after a partial write, an interrupted call
   or a poll return) only before the deadline, so no write succeeds past it. A failed flag restore counts as a write
   error (half-close), so no non-blocking stdin outlives the call. `ev_proc_write` / `ev_proc_close_stdin` act on
-  stdin directly. Other targets keep the
+  stdin directly. Windows writes on the caller thread too (R-6l-5g); other targets keep the
   writer thread of rule 6, with R-6l-5b and R-6l-5c. Error codes and the verifier contract do not change (only the `timeout_ms == 0` case above);
   LLVM uses the same Rust runtime through the §6d shim. Code: `pruv_ev_write_direct`, `pruv_ev_sys`,
   `pruv_ev_write_for`. Tests: [deadline keeps no copy](tests/runtime/g10a_sdl23_write_deadline_memory.pruv) (8 MiB
@@ -3777,6 +3777,24 @@ whatever a descendant holds (R-6l-5).
   language rule changes: `ev_proc_wait_for` keeps its `proc` effect. Tests: `tests/runtime/g10a_sdl27_transport_order`
   (manifest with the transport package, both backends), `tests/must_reject/sdl27_wait_for_effect` (`effect/missing_effect`),
   [accept](tests/spec/r6l_5f_wait_for_accept.pruv), [reject](tests/spec/r6l_5f_wait_for_effect.pruv).
+- R-6l-5g **`ev_proc_write_for` writes on the caller thread on windows too (SD-LANG-36, R30 / R31).** The hand
+  (bench/l3/codex/hand/codex.rs) writes the request with `write_all` on the caller thread on every target and reads the
+  child's stdout on a reader thread on every target. On windows the runtime now writes like R-6l-5d: std opens the
+  runtime's end of a piped stdin with `FILE_FLAG_OVERLAPPED`, so each `WriteFile` is overlapped and the call waits on
+  its event until the deadline; a write still pending then is cancelled (`CancelIoEx`) and always waited out
+  (`GetOverlappedResult`) before the borrowed bytes are released, and stdin is half-closed at once. The request is not
+  copied (before: `data.to_vec()` into the writer job) and no writer thread is started or left. The first write is
+  always tried and a later one only before the deadline, as on unix. R29 stays: the windows output pipes keep their
+  reader threads (the hand uses one there too), so the direct read of R-6l-5e stays unix only, and a child that
+  answers while the write waits is drained by them. Error codes and the verifier contract do not change. Code:
+  `pruv_ev_win`, `pruv_ev_write_direct`, `pruv_ev_write_for` (`#[cfg(windows)]`); other non-unix targets keep the
+  writer thread. Tests (windows lane, rust back end): the `any(unix, windows)` branches of
+  [deadline keeps no copy](tests/runtime/g10a_sdl23_write_deadline_memory.pruv) (heap peak under 1 MiB for 8 MiB, no
+  thread), [writer panic](tests/runtime/g10a_r26_writer_panic.pruv),
+  [left writer panic](tests/runtime/g10a_sdl19_left_writer_panic.pruv),
+  [writer past the grace](tests/runtime/g10a_sdl22_close_past_grace.pruv) and
+  [write_for](tests/runtime/g10a_r24_write_for.pruv), `tests/must_reject/sdl36_write_for_then_write` (`verify/call_requires`),
+  [accept](tests/spec/r6l_5g_write_for_then_write.pruv), [reject](tests/spec/r6l_5g_write_after_half.pruv).
 - R-6l-6 **Received bytes move as whole read buffers (SD-LANG-19, R28 / R29).** A loop reader thread (process
   stream or socket) reads into a 64 KiB buffer and queues that buffer itself (a read of under 16 KiB is copied into
   a fitting one instead, so a short read does not hold 64 KiB); `ev_read` / `ev_proc_read` / the read-into forms copy

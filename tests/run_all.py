@@ -1527,7 +1527,7 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
                 return False, err
         main = os.path.join(work, key + "_main.rs")
         with open(main, "w") as fh:
-            fh.write('#![allow(dead_code, unused_imports)]\n#[path = "%s"] mod sol;\n' % gen)
+            fh.write('#![allow(dead_code, unused_imports)]\n#[path = "%s"] mod sol;\n' % gen.replace("\\", "/"))   # Windows: a #[path] string takes no backslash escapes
             fh.write(open(drv).read())
         exe = os.path.join(work, key + "_bin")
         r = subprocess.run([RUSTC, "-O", "--edition", "2021", main, "-o", exe] + link + xlink,
