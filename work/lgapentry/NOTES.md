@@ -87,6 +87,9 @@ LLVM / bindings halves for lane L (bundle 4), all `codegen/*` rejects today:
   links the R-6f-11 exception; r6f_9 runtime row now also checks the requires stop on 1000 words and pins both
   length guards.
 - Checks after the fix: r6f_ runtime both 8/8, must_reject 1973/1973, g8_frontend 39/39, cargo test ok,
-  diff_rust 47950/47950, spec_trace 4284/4284, m3_all --quick rc 0. Confirm audit: see below.
+  diff_rust 47950/47950, spec_trace 4284/4284, m3_all --quick rc 0. Confirm audit (Codex gpt-6.2-astra xhigh): no MUST-FIX. Guard present in default /
+  `--no-verify` / `--trust-callers`; internal fns and `Option<[i64]>` unchanged. SHOULD fixed: R-6f-8 now says an
+  array / `Vec` error is `type/result_error_type`. NOTE kept: an entry with `Option<[u16]>` plus a struct param now also
+  checks that struct's owned fields (same walk as any other owned-boundary entry; such entries were rejected before).
 
 Scratch copies (deleted at the end): /tmp/lgap (probes, paths/textout/inputs copies, run logs).

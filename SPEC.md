@@ -2296,8 +2296,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `raw_entries` "c" and the LLVM backend reject it with `codegen/unsupported_type`.
 - R-6f-8 **Owned String option entry results (LGAP-ENTRY LG-11, 2026-12-04).** In explicit mode a Rust host entry
   may return `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>` (R-6e-29) where `E` is a plain
-  host value (a scalar such as `i64`, `f64` or `bool`, a tuple of plain values, or a plain enum or struct; a `String`,
-  array or `Vec` error stays `type/entry_signature`). The Rust
+  host value (a scalar such as `i64`, `f64` or `bool`, a tuple of plain values, or a plain enum or struct; a `String`
+  error stays `type/entry_signature`; an array or `Vec` error is `type/result_error_type` as for any `Result`). The Rust
   entry returns the value as is (`pub fn e(..) -> ::std::option::Option<::std::string::String>`), so the host owns
   the moved-out string without a copy; its length is trusted like an R-6p-8 `String` result. Parameters of these
   types stay `type/entry_signature`. LLVM and `--rust-bindings` reject the entry with `codegen/unsupported_type`
