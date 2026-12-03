@@ -6913,6 +6913,56 @@ impl<'a> FnGen<'a> {
         if let Some(target) = crate::intwidth::of(n) {
             return self.ev_cast(arg(a, 0)?, target);
         }
+        if matches!(n, "pruv_str_utf16" | "pruv_str_utf16_low") {
+            // R-6q-6c (SD-LANG-30): the hidden reads of a lowered `for u in s.encode_utf16()`, split in the UTF-8
+            // decoder (no buffer). The character is read only when no low surrogate waits (k < len(s) there).
+            let text = self.ev(arg(a, 0)?, false)?;
+            let (data, _) = self.string_bytes(text)?;
+            let index = self.ev(arg(a, 1)?, false)?;
+            let pending = if n == "pruv_str_utf16" {
+                let h = self.ev(arg(a, 2)?, false)?;
+                let l = self.ev(arg(a, 3)?, false)?;
+                Some((h.a, l.a))
+            } else {
+                None
+            };
+            let done = self.label("utf16done");
+            let read = self.label("utf16read");
+            let mut arms = Vec::new();
+            if let Some((h, l)) = &pending {
+                let wait = self.op(format!("icmp eq i64 {h}, 1"))?;
+                let skip = self.label("utf16low");
+                self.condbr(&wait, &skip, &read)?;
+                self.place(&skip);
+                arms.push(format!("[{l}, %{}]", self.cur));
+                self.br(&done)?;
+            } else {
+                self.br(&read)?;
+            }
+            self.place(&read);
+            let ptr = self.op(format!("getelementptr inbounds i8, ptr {data}, i64 {}", index.a))?;
+            let ch = self.utf8_char(&ptr, false)?;
+            let ch = self.op(format!("zext i32 {} to i64", ch.a))?;
+            let supp = self.op(format!("icmp uge i64 {ch}, 65536"))?;
+            let off = self.op(format!("sub i64 {ch}, 65536"))?;
+            let unit = if pending.is_some() {
+                let hi = self.op(format!("lshr i64 {off}, 10"))?;
+                let hi = self.op(format!("add i64 {hi}, 55296"))?;
+                self.op(format!("select i1 {supp}, i64 {hi}, i64 {ch}"))?
+            } else {
+                let lo = self.op(format!("and i64 {off}, 1023"))?;
+                let lo = self.op(format!("add i64 {lo}, 56320"))?;
+                self.op(format!("select i1 {supp}, i64 {lo}, i64 0"))?
+            };
+            arms.push(format!("[{unit}, %{}]", self.cur));
+            self.br(&done)?;
+            self.place(&done);
+            let v = self.op(format!("phi i64 {}", arms.join(", ")))?;
+            if pending.is_some() {
+                return Ok(V::new(vkind("u16"), self.op(format!("trunc i64 {v} to {}", vkind("u16").name()))?));
+            }
+            return Ok(V::new(Kind::I64, v));
+        }
         if matches!(n, "pruv_str_char" | "pruv_str_char_width") {
             let text = self.ev(arg(a, 0)?, false)?;
             let (data, _) = self.string_bytes(text)?;

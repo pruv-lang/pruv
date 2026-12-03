@@ -3959,7 +3959,7 @@ impl Parser<'_> {
         let mut k = 1;
         loop {
             if self.at(".", b + k) && (self.at_ident("iter", b + k + 1) || self.at_ident("iter_mut", b + k + 1)
-                    || self.at_ident("chars", b + k + 1))
+                    || self.at_ident("chars", b + k + 1) || self.at_ident("encode_utf16", b + k + 1))
                 && self.at("(", b + k + 2) && self.at(")", b + k + 3) {
                 return Some(k);
             }
@@ -4021,6 +4021,9 @@ impl Parser<'_> {
         if method == "chars" {
             return self.for_chars(l, c, binders, p);
         }
+        if method == "encode_utf16" {
+            return self.for_utf16(l, c, binders, p);
+        }
         let mut q = None;
         let kind = if self.at(".", 0) && self.at_ident("rev", 1) && self.at("(", 2) && self.at(")", 3) {
             (0..4).for_each(|_| self.bump());
@@ -4032,7 +4035,7 @@ impl Parser<'_> {
             (0..3).for_each(|_| self.bump());
             let (tl, tc) = (self.peek(0).line, self.peek(0).col);
             let (qp, qmethod) = self.iter_place()?;
-            if qmethod == "chars" {
+            if qmethod == "chars" || qmethod == "encode_utf16" {
                 return Err(PruvError::new("parse", tl, tc, "for_iterable",
                     "`zip` takes a slice or Vec place iterator `Q.iter()`",
                     "iterate `s.chars()` in its own loop"));
@@ -4251,6 +4254,111 @@ impl Parser<'_> {
         lets.push(Stmt::While(While {
             line: l, col: c, cond: bin("<", k(), var_(&end)), invariants, decreases: bin("-", var_(&end), k()), body,
             for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind: ForKind::Chars, mutable: false }),
+            label: None, bare: false,
+        }));
+        Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
+            then: lets, els: Vec::new() }))
+    }
+
+    /// R-6q-6c (SD-LANG-30, r10): `for u in P.encode_utf16() { body }` over a `str` / `String` place, lowered with a
+    /// hidden byte offset `K` and one pending low surrogate (`H` is 1 while the unit `L` waits):
+    ///
+    /// ```text
+    /// if true {
+    ///   let E: i64 = len(P);
+    ///   let mut K: i64 = 0;
+    ///   let mut H: i64 = 0;
+    ///   let mut L: i64 = 0;
+    ///   while K < E || H == 1
+    ///     invariant 0 <= K && K <= E   invariant len(P) == E
+    ///     invariant 0 <= H && H <= 1 && 0 <= L && L <= 57343 && (H == 0 || 56320 <= L)   invariant 4 * H <= K
+    ///     invariant <user>
+    ///     decreases 2 * (E - K) + H
+    ///   { let u: u16 = pruv_str_utf16(P, K, H, L); body;
+    ///     if H == 1 { H = 0; } else { L = pruv_str_utf16_low(P, K); if L != 0 { H = 1; }
+    ///       K = K + pruv_str_char_width(P, K); } }
+    /// }
+    /// ```
+    ///
+    /// `pruv_str_utf16` is `L` when a low surrogate waits, else the first UTF-16 unit of the character at `K`;
+    /// `pruv_str_utf16_low` is the low surrogate of that character (`0xDC00..=0xDFFF`) or 0 for a BMP character.
+    /// In an invariant `index(u)` is `K`, the bytes already visited. Rust emits `for u in P.encode_utf16()`.
+    fn for_utf16(&mut self, l: i64, c: i64, binders: Vec<Tok>, p: Expr) -> R<Stmt> {
+        if self.at(".", 0) {
+            let t = self.peek(0);
+            return Err(PruvError::new("parse", t.line, t.col, "for_iterable",
+                "a for loop over `s.encode_utf16()` takes no adapter",
+                "count with a local, or iterate `s.encode_utf16()` and track the index yourself"));
+        }
+        if binders.len() != 1 {
+            return Err(PruvError::new("parse", l, c, "for_iterable",
+                "`s.encode_utf16()` binds one unit: write `for u in s.encode_utf16()`", ""));
+        }
+        let mut invariants_user = Vec::new();
+        while self.at("invariant", 0) {
+            self.bump();
+            invariants_user.push(self.expr()?);
+        }
+        if self.at("decreases", 0) {
+            return Err(PruvError::new("parse", l, c, "for_decreases",
+                "a for loop generates its own measure; remove the decreases clause", ""));
+        }
+        if !self.at("{", 0) {
+            return Err(PruvError::new("parse", l, c, "for_iterable",
+                "a for loop over `s.encode_utf16()` takes no adapter", ""));
+        }
+        let mut body = self.block()?;
+        let var_ = |name: &str| Expr::Var(Var { line: l, col: c, name: name.to_string(), ty: None });
+        let lit = |v: &str| Expr::IntLit(IntLit { line: l, col: c, value: v.to_string(), ty: None, kind: Default::default() });
+        let bin = |op: &str, a: Expr, b: Expr| Expr::Binary(Binary {
+            line: l, col: c, op: op.to_string(), left: Box::new(a), right: Box::new(b), ty: None,
+        });
+        let let_ = |name: &str, mutable: bool, ty: &str, value: Expr, line: i64, col: i64| Stmt::Let(Let {
+            ghost: false,
+            borrowed: false, line, col, name: name.to_string(), mutable, ty: ty.to_string(), value, refine: None,
+        });
+        let call = |name: &str, args: Vec<Expr>| Expr::Call(Call {
+            line: l, col: c, name: name.to_string(), args, ty: None, targs: None, inst: None, old: None, opaque_c: false,
+        });
+        let assign = |name: &str, value: Expr| Stmt::Assign(Assign { line: l, col: c, name: name.to_string(), value, deref: false });
+        let if_ = |cond: Expr, then: Vec<Stmt>, els: Vec<Stmt>| Stmt::If(If { line: l, col: c, cond, then, els });
+        let counter = format!("__pruv_for_i_{l}_{c}");
+        let end = format!("__pruv_for_end_{l}_{c}");
+        let high = format!("__pruv_for_h_{l}_{c}");
+        let low = format!("__pruv_for_lo_{l}_{c}");
+        let x = &binders[0];
+        let lets = vec![
+            let_(&end, false, "i64", call("len", vec![p.clone()]), l, c),
+            let_(&counter, true, "i64", lit("0"), l, c),
+            let_(&high, true, "i64", lit("0"), l, c),
+            let_(&low, true, "i64", lit("0"), l, c),
+        ];
+        body.insert(0, let_(&x.val, false, "u16",
+            call("pruv_str_utf16", vec![p.clone(), var_(&counter), var_(&high), var_(&low)]), x.line, x.col));
+        body.push(if_(bin("==", var_(&high), lit("1")), vec![assign(&high, lit("0"))], vec![
+            assign(&low, call("pruv_str_utf16_low", vec![p.clone(), var_(&counter)])),
+            if_(bin("!=", var_(&low), lit("0")), vec![assign(&high, lit("1"))], Vec::new()),
+            assign(&counter, bin("+", var_(&counter), call("pruv_str_char_width", vec![p.clone(), var_(&counter)]))),
+        ]));
+        let k = || var_(&counter);
+        let mut invariants = vec![
+            bin("&&", bin("<=", lit("0"), k()), bin("<=", k(), var_(&end))),
+            bin("==", call("len", vec![p.clone()]), var_(&end)),
+            bin("&&", bin("&&", bin("<=", lit("0"), var_(&high)), bin("<=", var_(&high), lit("1"))),
+                bin("&&", bin("&&", bin("<=", lit("0"), var_(&low)), bin("<=", var_(&low), lit("57343"))),
+                    bin("||", bin("==", var_(&high), lit("0")), bin("<=", lit("56320"), var_(&low))))),
+            // a low surrogate waits only after a 4-byte character
+            bin("<=", bin("*", lit("4"), var_(&high)), k()),
+        ];
+        for mut e in invariants_user {
+            for_index_rewrite(&mut e, &x.val, &counter);
+            invariants.push(e);
+        }
+        let mut lets = lets;
+        lets.push(Stmt::While(While {
+            line: l, col: c, cond: bin("||", bin("<", k(), var_(&end)), bin("==", var_(&high), lit("1"))), invariants,
+            decreases: bin("+", bin("*", lit("2"), bin("-", var_(&end), k())), var_(&high)), body,
+            for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind: ForKind::Utf16, mutable: false }),
             label: None, bare: false,
         }));
         Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),

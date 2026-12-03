@@ -1505,7 +1505,7 @@ pub(crate) fn for_element_read_at(body: &[Stmt], k: usize) -> (&Expr, &Expr) {
     match body.get(k) {
         Some(Stmt::Let(l)) => match &l.value {
             Expr::Index(i) => (&i.array, &i.index),
-            Expr::Call(c) if c.args.len() == 2 => (&c.args[0], &c.args[1]),
+            Expr::Call(c) if c.args.len() == 2 || c.name == "pruv_str_utf16" => (&c.args[0], &c.args[1]),
             _ => unreachable!("lowered for element read"),
         },
         _ => unreachable!("lowered for element binder"),
@@ -6974,16 +6974,21 @@ impl Checker {
     fn for_element_type(&mut self, w: &mut While, k: usize, scope: &Scope) -> Res<()> {
         let (place, _) = for_element_read_at(&w.body, k);
         let (line, col) = (place.line(), place.col());
-        if w.for_head.as_ref().is_some_and(|h| h.kind == crate::ast::ForKind::Chars) {
-            // R-6q-6: `for c in P.chars()` reads the characters of a str / String place
+        let text_kind = w.for_head.as_ref().map(|h| h.kind)
+            .filter(|k| matches!(k, crate::ast::ForKind::Chars | crate::ast::ForKind::Utf16));
+        if let Some(kind) = text_kind {
+            // R-6q-6: `for c in P.chars()` reads the characters of a str / String place; R-6q-6c: `P.encode_utf16()`
+            // its UTF-16 units
+            let utf16 = kind == crate::ast::ForKind::Utf16;
             let ct = self.text_expr(&mut place.clone(), scope, false)?;
             let base = ct.view_base().cloned().unwrap_or_else(|| ct.clone());
             if base != strt() && base.to_key() != "string" {
                 return Err(terr(line, col, "for_iterable",
-                    format!("`chars()` iterates a str or String, found {}", tn(&ct)), "iterate an array with `v.iter()`"));
+                    format!("`{}` iterates a str or String, found {}", if utf16 { "encode_utf16()" } else { "chars()" }, tn(&ct)),
+                    "iterate an array with `v.iter()`"));
             }
             let Some(Stmt::Let(l)) = w.body.get_mut(k) else { unreachable!() };
-            l.ty = "char".to_string();
+            l.ty = if utf16 { "u16" } else { "char" }.to_string();
             return Ok(());
         }
         let ct = self.expr(&mut place.clone(), scope, false)?;
@@ -10168,6 +10173,21 @@ impl Checker {
                 }
                 self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
                 return Ok(if n == "pruv_str_char" { GType::new("char", Vec::new()) } else { i64t() });
+            }
+            // R-6q-6c (SD-LANG-30): the hidden reads of a lowered `for u in s.encode_utf16()`: the next unit
+            // (`pruv_str_utf16(s, k, h, l)`, the pending low surrogate `l` when `h == 1`) and the low surrogate of
+            // the character at `k` (0 for a BMP character)
+            "pruv_str_utf16" | "pruv_str_utf16_low" => {
+                arity(if n == "pruv_str_utf16" { 4 } else { 2 })?;
+                let t = self.text_expr(&mut e.args[0], scope, c)?;
+                let base = t.view_base().cloned().unwrap_or(t);
+                if base != strt() && base.to_key() != "string" {
+                    return Err(terr(line, col, "type_mismatch", format!("expected str, found {}", tn(&base)), ""));
+                }
+                for a in e.args.iter_mut().skip(1) {
+                    self.expect(a, &i64t(), scope, c, None)?;
+                }
+                return Ok(if n == "pruv_str_utf16" { GType::new("u16", Vec::new()) } else { i64t() });
             }
             "is_char_boundary" => {
                 arity(2)?;

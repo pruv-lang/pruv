@@ -4140,6 +4140,43 @@ impl<'a> FnVerifier<'a> {
                 let lam = self.z.lambda(&[k], &body);
                 return Ok(Val::Arr(av.like(lam, m, "resize")));
             }
+            "pruv_str_utf16" | "pruv_str_utf16_low" => {
+                // R-6q-6c (SD-LANG-30): the hidden reads of a lowered `for u in s.encode_utf16()`. The character at
+                // byte offset k is the same function `str_char_at!` as `pruv_str_char` (so the width step agrees);
+                // a BMP character gives itself, a supplementary one the high unit now and keeps the low unit.
+                let sv = arg(0)?.try_arr()?.clone();
+                let k = arg(1)?.try_ast()?.clone();
+                let at = self.z.func_decl("str_char_at!", &[sv.a.sort(), self.z.int_sort()], &self.z.int_sort());
+                let ch = at.apply(&[sv.a.clone(), k.clone()]);
+                // the lead-byte facts of `pruv_str_char` (ASCII exactly when the lead byte is, and then equal)
+                let read_facts = |s: &Self, st: &mut State, g: &[Ast]| {
+                    let b0 = sv.a.select(&k);
+                    let ascii = b0.lt_i(0x80);
+                    s.assume(st, g, in_int_range(&s.z, &ch, &intwidth::CHAR));
+                    s.assume(st, g, ascii.eq(&ch.lt_i(0x80)));
+                    s.assume(st, g, ascii.implies(&ch.eq(&b0)));
+                };
+                let z = &self.z;
+                let supp = ch.ge_i(0x10000);
+                let off = ch.sub_i(0x10000);
+                let low = z.ite(&supp, &z.int(0xDC00).add(&off.modulo(&z.int(1024))), &z.int(0));
+                if n == "pruv_str_utf16_low" {
+                    // read at a character (h == 0, so k < len(s))
+                    read_facts(self, st, g);
+                    return Ok(Val::Int(low));
+                }
+                let h = arg(2)?.try_ast()?.clone();
+                let l = arg(3)?.try_ast()?.clone();
+                let first = z.ite(&supp, &z.int(0xD800).add(&off.div(&z.int(1024))), &ch);
+                let pending = h.eq(&z.int(1));
+                let u = z.ite(&pending, &l, &first);
+                // the character is read only when no low surrogate waits (then k < len(s)); its facts hold under
+                // that guard
+                let mut g2 = g.to_vec();
+                g2.push(pending.not());
+                read_facts(self, st, &g2);
+                return Ok(Val::Int(u));
+            }
             "pruv_str_char" | "pruv_str_char_width" => {
                 // R-6q-6 (SD-LANG-6): the hidden reads of a lowered `for c in s.chars()`, called only at a byte offset
                 // 0 <= K < len(s) reached from 0 by these widths (a char boundary of valid UTF-8). A fresh value with

@@ -4314,13 +4314,15 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let w = crate::check::for_loop_of(x).expect("for loop");
         let head = w.for_head.as_ref().expect("for head");
         let saved_vars = self.vars.clone();
-        let (header, inner, binder_cast) = if head.kind == ForKind::Chars {
-            // R-6q-6: `for c in P.chars()`; the hidden offset lets and step only feed the proof
+        let (header, inner, binder_cast) = if matches!(head.kind, ForKind::Chars | ForKind::Utf16) {
+            // R-6q-6: `for c in P.chars()` (R-6q-6c: `for u in P.encode_utf16()`); the hidden offset lets and step
+            // only feed the proof
             let (place, _) = crate::check::for_element_read_at(&w.body, 0);
             let Stmt::Let(binder) = &w.body[0] else { unreachable!("lowered for element binder") };
             let p = self.e(place)?;
             self.vars.insert(binder.name.clone(), binder.ty.clone());
-            (format!("for {} in {}.chars() {{", binder.name, p), &w.body[1..w.body.len() - 1], None)
+            let method = if head.kind == ForKind::Utf16 { "encode_utf16" } else { "chars" };
+            (format!("for {} in {}.{}() {{", binder.name, p, method), &w.body[1..w.body.len() - 1], None)
         } else if head.slice {
             // P15: one iterated place per element let (`zip` has two); the header is the iterator chain hand Rust
             // writes, so the element reads carry no index or bound check
@@ -4365,7 +4367,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     format!("for ({}, {}) in {}.enumerate() {{", i.name, iters[0].0, iters[0].1)
                 }
                 ForKind::Zip => format!("for ({}, {}) in {}.zip({}) {{", iters[0].0, iters[1].0, iters[0].1, iters[1].1),
-                ForKind::Chars => unreachable!("chars loop handled above"),
+                ForKind::Chars | ForKind::Utf16 => unreachable!("text loop handled above"),
             };
             let cast = (!casts.is_empty()).then(|| casts.join(" "));
             (header, &w.body[head.kind.binder_lets()..w.body.len() - 1], cast)

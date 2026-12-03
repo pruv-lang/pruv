@@ -1,0 +1,3 @@
+// R-6q-6c: `zip` takes only a slice or Vec iterator, not `encode_utf16()`
+fn f(a: [i64], s: str) -> i64 { let mut n: i64 = 0; for (x, u) in a.iter().zip(s.encode_utf16()) { n = x; } return n; }
+pub fn main() -> () { return; }

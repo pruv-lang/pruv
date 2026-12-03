@@ -316,6 +316,7 @@ impl Resolver<'_> {
             }
             // R-6q-6: the hidden character read of `for c in s.chars()`
             Expr::Call(c) if c.name == "pruv_str_char" => Some("char".to_string()),
+            Expr::Call(c) if c.name == "pruv_str_utf16" => Some("u16".to_string()),
             Expr::Call(c) if !c.name.starts_with('@') => {
                 // P9b-3: also the result of a generic function at its written type arguments
                 let (n, ret) = self.fn_ret.get(&c.name)?;

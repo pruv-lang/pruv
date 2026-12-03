@@ -4517,6 +4517,25 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [iter / iter_mut](tests/spec/r6q_6a_tuple_iter.pruv),
   rejected: [not text](tests/spec/r6q_6a_tuple_not_text.pruv), [count](tests/must_reject/sdl7_tuple_chars_count.pruv),
   [read iter_mut](tests/spec/r6q_6a_tuple_iter_read.pruv), [zip index](tests/spec/r6q_6a_zip_index.pruv).
+- R-6q-6c **UTF-16 unit loops (SD-LANG-30, r10).** `for u in P.encode_utf16()` iterates the UTF-16 code units of a
+  `str` or `String` place `P` with one binder `u: u16`; the R-6q-6 forms hold (invariants and a label allowed; a
+  `decreases` clause is `parse/for_decreases`; an adapter, a pair binder and `encode_utf16()` as a `zip` partner are
+  `parse/for_iterable`; a place that is not text is `type/for_iterable`; the body holds `P` read-only,
+  `type/recursive_borrow`). The verifier keeps the R-6q-6 byte offset `k` and a hidden pending flag `h` (0 or 1) with
+  the low unit `l`: a scalar `c = char_at(P, k)` below `0x10000` is one unit `u == c` and steps `k` by its UTF-8 width;
+  a scalar at or above `0x10000` gives the high unit `0xD800 + (c - 0x10000) / 1024` with `k` unchanged and `h = 1`,
+  then the low unit `0xDC00 + (c - 0x10000) % 1024` with `h = 0` and `k` stepped by 4. The measure is
+  `2 * (len(P) - k) + h`, and the loop runs while `k < len(P)` or `h == 1`. In an invariant `index(u)` is `k`, so a
+  high and its low unit see the same `index(u)`: a unit count is not bounded by `index(u)` alone
+  (`verify/invariant_preserved`), but a count of the units outside `0xD800..=0xDFFF` is. The R-6q-6 ASCII facts hold
+  at each step. Code: Rust emits `for u in P.encode_utf16() {`; LLVM decodes the scalar with the R-6q-6 decoder at `k`
+  and selects the high or low unit (the pending low unit is kept in a local), so the runtime sample runs on both
+  backends. Tests: [accept](tests/spec/r6q_6c_encode_utf16.pruv), [runtime](tests/runtime/sdl30_rt_encode_utf16.pruv),
+  rejected: [surrogate units](tests/must_reject/sdl30_utf16_surrogate.pruv),
+  [unit count](tests/spec/r6q_6c_unit_count.pruv), [adapter](tests/must_reject/sdl30_utf16_adapter.pruv),
+  [zip](tests/must_reject/sdl30_utf16_zip.pruv), [not text](tests/must_reject/sdl30_utf16_not_text.pruv),
+  [decreases](tests/must_reject/sdl30_utf16_decreases.pruv), [mutation](tests/must_reject/sdl30_utf16_mutate.pruv).
+  Rows: RUST_PARITY 19.59, 19.60.
 - R-6q-7 **Vec of plain records (SD-LANG-9, gap 50).** `for e in P` and `for e in P.iter()` (with every R-6q-4
   adapter) also accept `Vec<T>` with `T` a plain non-generic struct or enum: one that is `Copy` (fields and payloads
   are integers, `bool`, `f64`, fixed arrays, tuples, `Option`/`Result` and other plain records; no `String`, `Vec`, map

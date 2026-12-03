@@ -1,0 +1,3 @@
+// R-6q-6c: `encode_utf16()` iterates a str or String
+fn f(a: [u8]) -> i64 { let mut n: i64 = 0; for u in a.encode_utf16() { n = i64(u); } return n; }
+pub fn main() -> () { return; }
