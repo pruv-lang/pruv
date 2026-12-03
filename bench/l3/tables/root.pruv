@@ -1,0 +1,460 @@
+// LMAP-D: const tables and enum decisions of four Lair pieces (Lair commit 657ef63e), ported from hand/tables.rs with
+// the same structure (README.md has the structure table and the known differences).
+
+// ---------------------------------------------------------------- shared: byte equality against a table entry
+fn same_text(a: str, b: str) -> bool
+  ensures !result || len(a) == len(b)
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a) && len(a) == len(b)
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- shared/contracts.ts ENGINE_IDS (order kept)
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+
+// The position in ENGINE_IDS.
+fn engine_position(name: str) -> Option<i64>
+  ensures !is_some(result) || (0 <= some_val(result) && some_val(result) < 10)
+{
+  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if same_text(name, names[i]) {
+      return Some(i);
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// Entry i of the table (the last arm takes the last entry).
+fn engine_at(i: i64) -> Engine
+  requires 0 <= i && i < 10
+{
+  match i {
+    0 => { return Engine::Codex; }
+    1 => { return Engine::Claude; }
+    2 => { return Engine::Agy; }
+    3 => { return Engine::Grok; }
+    4 => { return Engine::Opencode; }
+    5 => { return Engine::Kiro; }
+    6 => { return Engine::Qwen; }
+    7 => { return Engine::Gemini; }
+    8 => { return Engine::Copilot; }
+    _ => { return Engine::Cursor; }
+  }
+}
+
+pub fn engine_of(name: str) -> Option<Engine>
+{
+  match engine_position(name) {
+    Some(i) => { return Some(engine_at(i)); }
+    None => { return None; }
+  }
+}
+
+// ---------------------------------------------------------------- backend/delegation/capabilities.ts
+pub enum Mode { Research, Generate, Write, Check }
+pub enum Files { Scope, Copy, No }
+pub enum Shell { No, ReadOnly, Approval, Copy }
+pub enum Write { No, Copy }
+pub enum Web { Policy, No }
+
+// appTools, priorResults and followup are false for every worker, so they are not fields.
+pub struct Caps { files: Files, shell: Shell, write: Write, web: Web, output_limit: Option<i64> }
+
+pub const CLAUDE_OUTPUT_LIMIT: i64 = 30000;
+pub const CODEX_OUTPUT_LIMIT: i64 = 40000;
+
+fn caps(files: Files, shell: Shell, write: Write, web: Web, limit: Option<i64>) -> Caps
+  ensures result.files == files && result.shell == shell && result.write == write && result.web == web
+  ensures is_some(result.output_limit) == is_some(limit)
+  ensures !is_some(limit) || some_val(result.output_limit) == some_val(limit)
+{
+  return Caps { files: files, shell: shell, write: write, web: web, output_limit: limit };
+}
+
+// `engine` is None for an engine id outside the list (the TS `default:` arm). Every field is pinned: `known` is the
+// seven engines with a case arm.
+pub fn effective_capabilities(engine: Option<Engine>, mode: Mode) -> Caps
+  ensures (result.files == Files::Scope) == (is_some(engine) && some_val(engine) != Engine::Gemini && some_val(engine) != Engine::Copilot && some_val(engine) != Engine::Cursor && (mode == Mode::Research || mode == Mode::Check))
+  ensures (result.files == Files::Copy) == (is_some(engine) && some_val(engine) != Engine::Gemini && some_val(engine) != Engine::Copilot && some_val(engine) != Engine::Cursor && mode == Mode::Write)
+  ensures (result.write == Write::Copy) == (result.files == Files::Copy)
+  ensures (result.shell == Shell::ReadOnly) == (is_some(engine) && (some_val(engine) == Engine::Claude || some_val(engine) == Engine::Codex) && mode == Mode::Research)
+  ensures (result.shell == Shell::Approval) == (result.files == Files::Scope && mode == Mode::Check)
+  ensures (result.shell == Shell::Copy) == (is_some(engine) && some_val(engine) == Engine::Codex && mode == Mode::Write)
+  ensures (result.web == Web::Policy) == (is_some(engine) && (some_val(engine) == Engine::Claude || some_val(engine) == Engine::Codex || some_val(engine) == Engine::Grok || some_val(engine) == Engine::Agy) && mode == Mode::Research)
+  ensures is_some(result.output_limit) == (is_some(engine) && ((some_val(engine) == Engine::Claude && (mode == Mode::Research || mode == Mode::Check)) || (some_val(engine) == Engine::Codex && mode != Mode::Generate)))
+  ensures !(is_some(result.output_limit) && some_val(engine) == Engine::Claude) || some_val(result.output_limit) == 30000
+  ensures !(is_some(result.output_limit) && some_val(engine) == Engine::Codex) || some_val(result.output_limit) == 40000
+{
+  match engine {
+    Some(Engine::Claude) => {
+      match mode {
+        Mode::Research => { return caps(Files::Scope, Shell::ReadOnly, Write::No, Web::Policy, Some(CLAUDE_OUTPUT_LIMIT)); }
+        Mode::Check => { return caps(Files::Scope, Shell::Approval, Write::No, Web::No, Some(CLAUDE_OUTPUT_LIMIT)); }
+        Mode::Write => { return caps(Files::Copy, Shell::No, Write::Copy, Web::No, None); }
+        Mode::Generate => { return caps(Files::No, Shell::No, Write::No, Web::No, None); }
+      }
+    }
+    Some(Engine::Codex) => {
+      match mode {
+        Mode::Research => { return caps(Files::Scope, Shell::ReadOnly, Write::No, Web::Policy, Some(CODEX_OUTPUT_LIMIT)); }
+        Mode::Check => { return caps(Files::Scope, Shell::Approval, Write::No, Web::No, Some(CODEX_OUTPUT_LIMIT)); }
+        Mode::Write => { return caps(Files::Copy, Shell::Copy, Write::Copy, Web::No, Some(CODEX_OUTPUT_LIMIT)); }
+        Mode::Generate => { return caps(Files::No, Shell::No, Write::No, Web::No, None); }
+      }
+    }
+    Some(Engine::Grok) | Some(Engine::Agy) => {
+      match mode {
+        Mode::Research => { return caps(Files::Scope, Shell::No, Write::No, Web::Policy, None); }
+        Mode::Check => { return caps(Files::Scope, Shell::Approval, Write::No, Web::No, None); }
+        Mode::Write => { return caps(Files::Copy, Shell::No, Write::Copy, Web::No, None); }
+        Mode::Generate => { return caps(Files::No, Shell::No, Write::No, Web::No, None); }
+      }
+    }
+    Some(Engine::Opencode) | Some(Engine::Kiro) | Some(Engine::Qwen) => {
+      match mode {
+        Mode::Research => { return caps(Files::Scope, Shell::No, Write::No, Web::No, None); }
+        Mode::Check => { return caps(Files::Scope, Shell::Approval, Write::No, Web::No, None); }
+        Mode::Write => { return caps(Files::Copy, Shell::No, Write::Copy, Web::No, None); }
+        Mode::Generate => { return caps(Files::No, Shell::No, Write::No, Web::No, None); }
+      }
+    }
+    _ => { return caps(Files::No, Shell::No, Write::No, Web::No, None); }
+  }
+}
+
+// ---------------------------------------------------------------- backend/settings-compare/keys.ts
+pub enum Group { Notifications, Chat, Run, Recovery, App, NewChat }
+
+// SETTING_KEYS in line order (the order is the screen and response order).
+pub enum SettingKey {
+  OsNotifications, AnswerLanguage, AnswerDetail, ChangeMarks, EmptyPaneOpen, SubSessionRunning, AutoCompactTokens,
+  AutoRestart, OutputFolderOff, RequestBudget, RecoveryAutoResume, RecoveryOnLimit, RecoveryOverloadFallback,
+  ReleaseNotesShowAfterUpdate, CommonMemoryAutoSave, AppActionsEnabled, NewChatEngine, NewChatModels, NewChatEfforts
+}
+
+// Entry i of the table (the last arm takes the last entry).
+fn setting_key_at(i: i64) -> SettingKey
+  requires 0 <= i && i < 19
+{
+  match i {
+    0 => { return SettingKey::OsNotifications; }
+    1 => { return SettingKey::AnswerLanguage; }
+    2 => { return SettingKey::AnswerDetail; }
+    3 => { return SettingKey::ChangeMarks; }
+    4 => { return SettingKey::EmptyPaneOpen; }
+    5 => { return SettingKey::SubSessionRunning; }
+    6 => { return SettingKey::AutoCompactTokens; }
+    7 => { return SettingKey::AutoRestart; }
+    8 => { return SettingKey::OutputFolderOff; }
+    9 => { return SettingKey::RequestBudget; }
+    10 => { return SettingKey::RecoveryAutoResume; }
+    11 => { return SettingKey::RecoveryOnLimit; }
+    12 => { return SettingKey::RecoveryOverloadFallback; }
+    13 => { return SettingKey::ReleaseNotesShowAfterUpdate; }
+    14 => { return SettingKey::CommonMemoryAutoSave; }
+    15 => { return SettingKey::AppActionsEnabled; }
+    16 => { return SettingKey::NewChatEngine; }
+    17 => { return SettingKey::NewChatModels; }
+    _ => { return SettingKey::NewChatEfforts; }
+  }
+}
+
+// `Object.hasOwn(SETTING_KEYS, name) ? SETTING_KEYS[name] : undefined` (settings-compare/requests.ts:52).
+pub fn setting_key_of(name: str) -> Option<SettingKey>
+{
+  let names: [str; 19] = [
+    "osNotifications", "answerLanguage", "answerDetail", "changeMarks", "emptyPaneOpen", "subSessionRunning",
+    "autoCompactTokens", "autoRestart", "outputFolderOff", "requestBudget", "recovery.autoResume", "recovery.onLimit",
+    "recovery.overloadFallback", "releaseNotes.showAfterUpdate", "commonMemoryAutoSave", "appActionsEnabled",
+    "newChat.engine", "newChat.models", "newChat.efforts"
+  ];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if same_text(name, names[i]) {
+      return Some(setting_key_at(i));
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+pub fn group_of(key: SettingKey) -> Group
+  ensures (result == Group::Notifications) == (key == SettingKey::OsNotifications)
+  ensures (result == Group::Chat) == (key == SettingKey::AnswerLanguage || key == SettingKey::AnswerDetail || key == SettingKey::ChangeMarks || key == SettingKey::EmptyPaneOpen)
+  ensures (result == Group::Run) == (key == SettingKey::SubSessionRunning || key == SettingKey::AutoCompactTokens || key == SettingKey::AutoRestart || key == SettingKey::OutputFolderOff || key == SettingKey::RequestBudget)
+  ensures (result == Group::Recovery) == (key == SettingKey::RecoveryAutoResume || key == SettingKey::RecoveryOnLimit || key == SettingKey::RecoveryOverloadFallback)
+  ensures (result == Group::App) == (key == SettingKey::ReleaseNotesShowAfterUpdate || key == SettingKey::CommonMemoryAutoSave || key == SettingKey::AppActionsEnabled)
+  ensures (result == Group::NewChat) == (key == SettingKey::NewChatEngine || key == SettingKey::NewChatModels || key == SettingKey::NewChatEfforts)
+{
+  match key {
+    SettingKey::OsNotifications => { return Group::Notifications; }
+    SettingKey::AnswerLanguage | SettingKey::AnswerDetail | SettingKey::ChangeMarks | SettingKey::EmptyPaneOpen => { return Group::Chat; }
+    SettingKey::SubSessionRunning | SettingKey::AutoCompactTokens | SettingKey::AutoRestart | SettingKey::OutputFolderOff
+      | SettingKey::RequestBudget => { return Group::Run; }
+    SettingKey::RecoveryAutoResume | SettingKey::RecoveryOnLimit | SettingKey::RecoveryOverloadFallback => { return Group::Recovery; }
+    SettingKey::ReleaseNotesShowAfterUpdate | SettingKey::CommonMemoryAutoSave | SettingKey::AppActionsEnabled => { return Group::App; }
+    SettingKey::NewChatEngine | SettingKey::NewChatModels | SettingKey::NewChatEfforts => { return Group::NewChat; }
+  }
+}
+
+// The JSON layer: `Int(n)` for a number that is an exact integer in i64 range (-0 is 0), `Num` for any other number,
+// `Text` for a string (its text is the separate `text` argument), `Object` for a plain object, `Other` for the rest.
+pub enum Value { Null, Bool(b: bool), Int(n: i64), Num, Text, Object, Other }
+
+// `Choice(i)` is entry i of the key's list; `Object` hands an object over to the object parsers.
+pub enum Parsed { Invalid, Null, Bool(b: bool), Int(n: i64), Choice(index: i64), Object }
+
+pub const RUNNING_MIN: i64 = 1;
+pub const RUNNING_MAX: i64 = 8;
+
+fn choice<const N: i64>(list: [str; N], value: Value, text: str) -> Parsed
+  ensures result == Parsed::Invalid || (value == Value::Text && is_variant(result, Parsed::Choice) && 0 <= variant_field(result, Parsed::Choice, index) && variant_field(result, Parsed::Choice, index) < len(list))
+{
+  if value != Value::Text {
+    return Parsed::Invalid;
+  }
+  let mut i: i64 = 0;
+  while i < len(list)
+    invariant 0 <= i && i <= len(list)
+    decreases len(list) - i
+  {
+    if same_text(text, list[i]) {
+      return Parsed::Choice(i);
+    }
+    i = i + 1;
+  }
+  return Parsed::Invalid;
+}
+
+pub fn parse_value(key: SettingKey, value: Value, text: str) -> Parsed
+  ensures !(value == Value::Bool(true) && (key == SettingKey::OsNotifications || key == SettingKey::ChangeMarks || key == SettingKey::AutoRestart || key == SettingKey::OutputFolderOff || key == SettingKey::RecoveryAutoResume || key == SettingKey::RecoveryOverloadFallback || key == SettingKey::ReleaseNotesShowAfterUpdate || key == SettingKey::CommonMemoryAutoSave || key == SettingKey::AppActionsEnabled)) || result == Parsed::Bool(true)
+  ensures !(value == Value::Bool(false) && (key == SettingKey::OsNotifications || key == SettingKey::ChangeMarks || key == SettingKey::AutoRestart || key == SettingKey::OutputFolderOff || key == SettingKey::RecoveryAutoResume || key == SettingKey::RecoveryOverloadFallback || key == SettingKey::ReleaseNotesShowAfterUpdate || key == SettingKey::CommonMemoryAutoSave || key == SettingKey::AppActionsEnabled)) || result == Parsed::Bool(false)
+  ensures !(result == Parsed::Bool(true)) || value == Value::Bool(true)
+  ensures !(result == Parsed::Bool(false)) || value == Value::Bool(false)
+  ensures !(key == SettingKey::SubSessionRunning) || result == Parsed::Invalid || result == Parsed::Int(1) || result == Parsed::Int(2) || result == Parsed::Int(3) || result == Parsed::Int(4) || result == Parsed::Int(5) || result == Parsed::Int(6) || result == Parsed::Int(7) || result == Parsed::Int(8)
+  ensures !(key == SettingKey::SubSessionRunning && value == Value::Int(1)) || result == Parsed::Int(1)
+  ensures !(key == SettingKey::SubSessionRunning && value == Value::Int(8)) || result == Parsed::Int(8)
+  ensures !(key == SettingKey::SubSessionRunning && (value == Value::Int(0) || value == Value::Int(9))) || result == Parsed::Invalid
+  ensures !(key == SettingKey::AutoCompactTokens) || result == Parsed::Invalid || result == Parsed::Null || result == Parsed::Int(150000) || result == Parsed::Int(250000)
+  ensures !(key == SettingKey::AutoCompactTokens && value == Value::Int(150000)) || result == Parsed::Int(150000)
+  ensures !(key == SettingKey::AutoCompactTokens && value == Value::Int(250000)) || result == Parsed::Int(250000)
+  ensures (result == Parsed::Null) == (value == Value::Null && (key == SettingKey::AutoCompactTokens || key == SettingKey::NewChatEngine || key == SettingKey::RequestBudget))
+  ensures (result == Parsed::Object) == (value == Value::Object && (key == SettingKey::RequestBudget || key == SettingKey::NewChatModels || key == SettingKey::NewChatEfforts))
+  ensures !(key == SettingKey::AnswerLanguage || key == SettingKey::AnswerDetail || key == SettingKey::EmptyPaneOpen || key == SettingKey::RecoveryOnLimit || key == SettingKey::NewChatEngine) || value == Value::Text || value == Value::Null || result == Parsed::Invalid
+{
+  match key {
+    SettingKey::OsNotifications | SettingKey::ChangeMarks | SettingKey::AutoRestart | SettingKey::OutputFolderOff
+      | SettingKey::RecoveryAutoResume | SettingKey::RecoveryOverloadFallback | SettingKey::ReleaseNotesShowAfterUpdate
+      | SettingKey::CommonMemoryAutoSave | SettingKey::AppActionsEnabled => {
+      match value {
+        Value::Bool(b) => { return Parsed::Bool(b); }
+        _ => { return Parsed::Invalid; }
+      }
+    }
+    SettingKey::AnswerLanguage => { return choice(["screen", "written", "ko", "en", "ja", "zh"], value, text); }
+    SettingKey::AnswerDetail => { return choice(["simple", "standard", "full"], value, text); }
+    SettingKey::EmptyPaneOpen => { return choice(["grow", "sidebar", "new-set"], value, text); }
+    SettingKey::RecoveryOnLimit => { return choice(["stop", "wait", "fallback"], value, text); }
+    SettingKey::SubSessionRunning => {
+      match value {
+        Value::Int(n) if n >= RUNNING_MIN && n <= RUNNING_MAX => { return Parsed::Int(n); }
+        _ => { return Parsed::Invalid; }
+      }
+    }
+    SettingKey::AutoCompactTokens => {
+      match value {
+        Value::Null => { return Parsed::Null; }
+        Value::Int(n) if n == 150000 || n == 250000 => { return Parsed::Int(n); }
+        _ => { return Parsed::Invalid; }
+      }
+    }
+    SettingKey::NewChatEngine => {
+      match value {
+        Value::Null => { return Parsed::Null; }
+        Value::Text => {
+          match engine_position(text) {
+            Some(i) => { return Parsed::Choice(i); }
+            None => { return Parsed::Invalid; }
+          }
+        }
+        _ => { return Parsed::Invalid; }
+      }
+    }
+    SettingKey::RequestBudget => {
+      match value {
+        Value::Null => { return Parsed::Null; }
+        Value::Object => { return Parsed::Object; }
+        _ => { return Parsed::Invalid; }
+      }
+    }
+    SettingKey::NewChatModels | SettingKey::NewChatEfforts => {
+      match value {
+        Value::Object => { return Parsed::Object; }
+        _ => { return Parsed::Invalid; }
+      }
+    }
+  }
+}
+
+// parseBudget on an object: `key_count` is Object.keys(value).length, and for each BUDGET_UNIT_RANGE key in table
+// order (timeMinutes, delegations, commands, reviews, checks) `ints[i]` says the value is an integer number in i64
+// range and `items[i]` holds it. The accepted object is the five items as they are.
+pub fn parse_budget(key_count: i64, items: [i64], ints: [bool]) -> bool
+  requires len(items) == 5 && len(ints) == 5
+  ensures result == (key_count == 5 && ints[0] && 10 <= items[0] && items[0] <= 1440 && ints[1] && 1 <= items[1] && items[1] <= 999 && ints[2] && 1 <= items[2] && items[2] <= 99 && ints[3] && 1 <= items[3] && items[3] <= 99 && ints[4] && 1 <= items[4] && items[4] <= 99)
+{
+  let min: [i64; 5] = [10, 1, 1, 1, 1];
+  let max: [i64; 5] = [1440, 999, 99, 99, 99];
+  if key_count != 5 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < 5
+    invariant 0 <= i && i <= 5
+    invariant i < 1 || (ints[0] && 10 <= items[0] && items[0] <= 1440)
+    invariant i < 2 || (ints[1] && 1 <= items[1] && items[1] <= 999)
+    invariant i < 3 || (ints[2] && 1 <= items[2] && items[2] <= 99)
+    invariant i < 4 || (ints[3] && 1 <= items[3] && items[3] <= 99)
+    invariant i < 5 || (ints[4] && 1 <= items[4] && items[4] <= 99)
+    decreases 5 - i
+  {
+    if !ints[i] || items[i] < min[i] || items[i] > max[i] {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- desktop/update/asset-keys.ts
+// [...DESKTOP_ASSET_KEYS, ...LINK_ASSET_KEYS] in that order (the feed.ts:87 walk).
+pub enum AssetKey { DarwinArm64, Win32X64, LinuxX64, LinuxArm64, LinuxX64Deb, LinuxArm64Deb }
+
+// Entry i of the table (the last arm takes the last entry).
+fn asset_key_at(i: i64) -> AssetKey
+  requires 0 <= i && i < 6
+{
+  match i {
+    0 => { return AssetKey::DarwinArm64; }
+    1 => { return AssetKey::Win32X64; }
+    2 => { return AssetKey::LinuxX64; }
+    3 => { return AssetKey::LinuxArm64; }
+    4 => { return AssetKey::LinuxX64Deb; }
+    _ => { return AssetKey::LinuxArm64Deb; }
+  }
+}
+
+pub fn asset_key_of(name: str) -> Option<AssetKey>
+{
+  let names: [str; 6] = ["darwin-arm64", "win32-x64", "linux-x64", "linux-arm64", "linux-x64-deb", "linux-arm64-deb"];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if same_text(name, names[i]) {
+      return Some(asset_key_at(i));
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// DESKTOP_ASSET_KEYS (UpdatePlatform): swapped in by the app; LINK_ASSET_KEYS are download links only.
+pub fn is_desktop_asset(key: AssetKey) -> bool
+  ensures result == (key != AssetKey::LinuxX64Deb && key != AssetKey::LinuxArm64Deb)
+{
+  match key {
+    AssetKey::DarwinArm64 | AssetKey::Win32X64 | AssetKey::LinuxX64 | AssetKey::LinuxArm64 => { return true; }
+    AssetKey::LinuxX64Deb | AssetKey::LinuxArm64Deb => { return false; }
+  }
+}
+
+pub enum Platform { Darwin, Win32, Linux, Other }
+
+// UPDATE_EXECUTABLE_NAMES[platform].includes(name) (verify.ts:81; empty for other platforms). Exact compare.
+pub fn executable_allowed(platform: Platform, name: str) -> bool
+  ensures !(platform == Platform::Other) || !result
+  ensures !(result && platform == Platform::Darwin) || len(name) == 12 || len(name) == 4
+  ensures !(result && platform == Platform::Win32) || len(name) == 15 || len(name) == 8
+  ensures !(result && platform == Platform::Linux) || len(name) == 12 || len(name) == 4
+{
+  let darwin: [str; 2] = ["Lair Preview", "Lair"];
+  let win32: [str; 2] = ["LairPreview.exe", "Lair.exe"];
+  let linux: [str; 2] = ["lair-preview", "lair"];
+  match platform {
+    Platform::Darwin => { return same_text(name, darwin[0]) || same_text(name, darwin[1]); }
+    Platform::Win32 => { return same_text(name, win32[0]) || same_text(name, win32[1]); }
+    Platform::Linux => { return same_text(name, linux[0]) || same_text(name, linux[1]); }
+    Platform::Other => { return false; }
+  }
+}
+
+// ---------------------------------------------------------------- desktop/remote-routes/tunnels.ts (retry decision)
+// TunnelCode = SshFailureCode | RemoteCloudflareCode | 'spawn' | 'not-ready' | 'exited', in the order of the TS types.
+pub enum TunnelCode {
+  Auth, Hostkey, Refused, Timeout, Forward, Negotiate, Other,
+  MissingBinary, UnsupportedPlatform, DownloadFailed, DigestMismatch, BinaryBroken,
+  LoginRunning, LoginTimeout, LoginCancelled, LoginFailed, LoginNeeded, CertInvalid,
+  NoZone, ZoneUnknown, NameInvalid, NameTaken, DnsConflict, Permission, Network, ApiFailed,
+  CreateFailed, RouteFailed,
+  TokenInvalid, TokenStorageUnavailable, TokenLocked,
+  EdgeDown, DoorOff, PublicUnreachable, PublicProtected,
+  DeleteBusy, DeleteFailed, DnsCleanupFailed, TargetChanged,
+  Busy, GuestMode, Failed,
+  Spawn, NotReady, Exited
+}
+
+// After a run ends: `Failed` stops with the retry count unchanged; `Retrying` waits `delay_ms` and runs again with
+// the count raised by one.
+pub enum Step { Failed(retries: i64), Retrying(delay_ms: i64, retries: i64) }
+
+// BACKOFF_MS[min(retries, 4)]; `retries` counts runs since the last ready (ready resets it to 0).
+pub fn backoff_ms(retries: i64) -> i64
+  requires retries >= 0
+  ensures !(retries == 0) || result == 2000
+  ensures !(retries == 1) || result == 4000
+  ensures !(retries == 2) || result == 8000
+  ensures !(retries == 3) || result == 16000
+  ensures !(retries >= 4) || result == 30000
+{
+  let table: [i64; 5] = [2000, 4000, 8000, 16000, 30000];
+  if retries < 4 { return table[retries]; } else { return table[4]; }
+}
+
+// `permanent` is the spec.permanent?.(code) answer (false when the spec has none); `terminal` is runOnce's flag.
+pub fn after_run(code: TunnelCode, terminal: bool, permanent: bool, retries: i64) -> Step
+  requires retries >= 0 && retries < 9223372036854775807
+  ensures (result == Step::Failed(retries)) == (code == TunnelCode::Auth || code == TunnelCode::Hostkey || code == TunnelCode::Negotiate || terminal || permanent)
+  ensures result == Step::Failed(retries) || result == Step::Retrying(2000, 1) || result == Step::Retrying(4000, 2) || result == Step::Retrying(8000, 3) || result == Step::Retrying(16000, 4) || result == Step::Retrying(30000, retries + 1)
+  ensures !(result != Step::Failed(retries) && retries == 0) || result == Step::Retrying(2000, 1)
+  ensures !(result != Step::Failed(retries) && retries == 3) || result == Step::Retrying(16000, 4)
+  ensures !(result != Step::Failed(retries) && retries >= 4) || result == Step::Retrying(30000, retries + 1)
+{
+  match code {
+    TunnelCode::Auth | TunnelCode::Hostkey | TunnelCode::Negotiate => { return Step::Failed(retries); }
+    _ if terminal || permanent => { return Step::Failed(retries); }
+    _ => { return Step::Retrying(backoff_ms(retries), retries + 1); }
+  }
+}
