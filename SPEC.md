@@ -834,7 +834,9 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   with `--rust-extern NAME=PATH`). The prover checks that callers satisfy its `requires` and then **assumes** its
   `ensures`; the Rust code itself is not proved. A wrong contract can make wrong code "verify", so the Rust backend lists the contracts in
   `<out>.foreign.json` (the LLVM backend does not write this file yet). Parameters and results admit
-  integers, bools, R-6p-18 value tuples, and Option/Result of i64 or bool. Parameters also admit read-only
+  integers, bools, R-6p-18 value tuples, and Option/Result of i64 or bool; results also admit `Option<f64>` and
+  `Result<f64>` (R-6z1-7f), while an `Option<f64>` parameter and an `Option<Option<f64>>` result are
+  `type/foreign_signature`. Parameters also admit read-only
   `[i64]`, `[u8]`, `[u16]`, `[bool]` and `str`. Results also admit unit and the R-6d-1 owned types.
   Each declaration has at least one `ensures` clause (`ensures true` is allowed).
 - R-6d-1 **Owned results.** A trusted function may return `String`, `Vec<i64>` or `Vec<String>` with
@@ -3823,6 +3825,20 @@ whatever a descendant holds (R-6l-5).
   [writer past the grace](tests/runtime/g10a_sdl22_close_past_grace.pruv) and
   [write_for](tests/runtime/g10a_r24_write_for.pruv), `tests/must_reject/sdl36_write_for_then_write` (`verify/call_requires`),
   [accept](tests/spec/r6l_5g_write_for_then_write.pruv), [reject](tests/spec/r6l_5g_write_after_half.pruv).
+- R-6l-5h **Windows lane check of the process write rows (SD-LANG-38).** R-6l-5b and R-6l-5g hold on windows as
+  written; no runtime change. The `orphan_in` mode of the process test child now clears the inherit flag of its stdout
+  and stderr handles (`SetHandleInformation`) before it spawns the grandchild, so the grandchild inherits only stdin,
+  as the fixture says and as close-on-exec gives on unix (std spawns with handle inheritance on, so before the
+  grandchild held the stdout pipe and the slot ended only when it exited). The `close_stdout` mode closes the standard
+  output handle on windows too (it was a no-op there). With these the windows lane runs
+  [zero-time wait after a write timeout](tests/runtime/g10a_sdl19_write_timeout_wait.pruv) (< 70 ms),
+  [wait keeps stdin](tests/runtime/g10a_sdl18_wait_keeps_stdin.pruv) and the write-only elapsed check of
+  [deadline keeps no copy](tests/runtime/g10a_sdl23_write_deadline_memory.pruv) (< 1 s for an 8 MiB request that the
+  grandchild never reads; it is now checked on windows too). That check fails if the runtime's end of the stdin pipe
+  were not opened with `FILE_FLAG_OVERLAPPED` (a blocking `WriteFile` would not return at the deadline), so it is the
+  test of that assumption of R-6l-5g. The verifier contract does not change: the existing
+  [accept](tests/spec/r6l_5g_write_for_then_write.pruv) / [reject](tests/spec/r6l_5g_write_after_half.pruv) and
+  `tests/must_reject/sdl36_write_for_then_write` (`verify/call_requires`) stay the rule tests.
 - R-6l-6 **Received bytes move as whole read buffers (SD-LANG-19, R28 / R29).** A loop reader thread (process
   stream or socket) reads into a 64 KiB buffer and queues that buffer itself (a read of under 16 KiB is copied into
   a fitting one instead, so a short read does not hold 64 KiB); `ev_read` / `ev_proc_read` / the read-into forms copy
@@ -3982,6 +3998,8 @@ Wait scans round-robin, reports one event, and frees fired timers. End and error
   driver uses the same Rust host). Tests: [runtime](tests/runtime/g10a_sdl37_end_defer.pruv) (both back ends; its
   generated Rust holds the hook line, `g10a_sdl34_end_order`'s does not), [runtime slots 0 and
   32](tests/runtime/g10a_sdl37_end_defer_slots.pruv) (each slot index and stream defers once; `ev_proc_read_into`),
+  [reverse order](tests/runtime/g10a_sdl38_end_defer_rev.pruv) (SD-LANG-38: stream 2 read first, so stream 1's own bit
+  is checked),
   [must_reject](tests/must_reject/sdl37_end_defer_not_program.pruv).
 
 Error codes: 1 internal (including invalid input), 2 setup (worker spawn, descriptor clone, timeout reset), 3 read, 4 write, 5 write timeout, 6 accept, 7 process I/O, 8 reap.
@@ -5943,7 +5961,9 @@ and R-6z1-7.
   [record equality](tests/must_reject/sdl36_f64_map_record_eq.pruv). R-6z1-13c (SD-LANG-37): the map value may also be a
   nested flat record (fields `f64`, `i64`, `bool` or another such record, nested at most 16 deep); it uses the C layout of
   the record, so every `f64` field keeps its bits ([nested record](tests/spec/r6z1_map_nested_record_llvm.pruv),
-  [runtime](tests/runtime/sdl37_rt_f64_nested.pruv), [nested equality](tests/must_reject/sdl37_f64_map_nested_eq.pruv)). A
+  [runtime](tests/runtime/sdl37_rt_f64_nested.pruv), [nested equality](tests/must_reject/sdl37_f64_map_nested_eq.pruv),
+  [16 deep](tests/spec/r6z1_map_nested16_llvm.pruv), [17 deep](tests/spec/r6z1_map_nested17_llvm.pruv) stays
+  `codegen/unsupported_type`; [padded and bool-keyed values](tests/runtime/sdl38_rt_f64_map_cases.pruv)). A
   runtime contract may index a `Vec<f64>` payload ([runtime](tests/runtime/sdl33_rt_f64_contract_index.pruv)). Tests: [run](tests/spec/r6z1_run.pruv),
   [LLVM](tests/spec/r6z1_llvm.pruv), [LLVM contract](tests/spec/r6z1_llvm_contract.pruv),
   [LLVM text](tests/spec/r6z1_text_llvm.pruv),
@@ -6018,15 +6038,28 @@ and R-6z1-7.
   R-6z1-7d (SD-LANG-37): a typed LLVM host entry may take, return or update (`inout`) a nested flat record (fields
   `f64`, `i64`, `bool` or another such record, at most 16 deep) in the C layout of the record, as the Rust back end does
   ([nested record](tests/spec/r6z1_host_nested_record_llvm.pruv), [runtime](tests/runtime/sdl37_rt_f64_nested.pruv),
-  [nested postcondition](tests/must_reject/sdl37_f64_nested_host_ensures.pruv)).
+  [nested postcondition](tests/must_reject/sdl37_f64_nested_host_ensures.pruv);
+  SD-LANG-38: [16 deep](tests/spec/r6z1_host_nested16_llvm.pruv) builds and [runs](tests/runtime/sdl38_rt_f64_nested16.pruv), [17 deep](tests/spec/r6z1_host_nested17_llvm.pruv)
+  is `codegen/unsupported_type`).
   R-6z1-7e (SD-LANG-37): a trusted Rust call with `f64` arguments may return `Option<i64>`, `Option<bool>`, `Result<i64>`
   or `Result<bool>` on LLVM; the adapter writes the tag and payload words and the caller rebuilds the value, so `None`,
   `Err(e)` and the payloads come back as in Rust ([optional foreign result](tests/spec/r6z1_foreign_mixed_llvm.pruv),
-  [runtime](tests/runtime/sdl37_rt_f64_foreign_opt.pruv), [postcondition](tests/must_reject/sdl37_f64_foreign_opt_ensures.pruv),
-  [`Option<f64>` result](tests/must_reject/sdl37_f64_foreign_opt_f64.pruv) stays `type/foreign_signature`).
-  Other floating-point host signatures, including raw C entries, keep the LLVM `codegen/unsupported_type`
+  [runtime](tests/runtime/sdl37_rt_f64_foreign_opt.pruv), [postcondition](tests/must_reject/sdl37_f64_foreign_opt_ensures.pruv)).
+
+  R-6z1-7f (SD-LANG-38): trusted Rust functions may return `Option<f64>` or `Result<f64>` on either back end.
+  The verifier models a present payload as an IEEE value. LLVM passes its exact bits alongside the tag, preserving
+  signed zero and NaN payloads. An error carries its original i64 code
+  ([runtime](tests/runtime/sdl38_rt_f64_foreign_optf.pruv), [exact bits, map value, error codes](tests/runtime/sdl38_rt_f64_foreign_bits.pruv),
+  [postcondition](tests/must_reject/sdl38_f64_foreign_optf_ensures.pruv), [NaN Ok value](tests/must_reject/sdl38_f64_foreign_resf_ensures.pruv),
+  [Option<f64> parameter](tests/must_reject/sdl38_f64_foreign_optf_param.pruv)).
+  LLVM raw C entries accept scalar `f64` arguments and results. Handle entries take a C `double` by value and
+  write the result through a checked, aligned `double *`. As for i64, only an entry with an initial state slice
+  receives a handle wrapper ([runtime](tests/runtime/sdl38_rt_f64_raw_c.pruv), [stateless entry](tests/spec/r6z1_host_raw_c_llvm.pruv),
+  [mixed arguments, unit and bool results, `[bool]` and `str` checks, batch](tests/runtime/sdl38_rt_f64_raw_c_mix.pruv),
+  [NaN postcondition](tests/must_reject/sdl38_f64_raw_c_ident_ensures.pruv)).
+  Other unsupported floating-point host signatures, including [raw C float slices](tests/spec/r6z1_host_raw_c_slice.pruv), keep the LLVM `codegen/unsupported_type`
   diagnostic (a raw C entry whose signature also fails the raw-entry integer check reports that earlier
-  `codegen/small_int_unsupported` first; the `f64` check runs after it) ([raw C](tests/spec/r6z1_host_raw_c_llvm.pruv)). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
+  `codegen/small_int_unsupported` first; the `f64` check runs after it). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
   host arrays do ([runtime](tests/runtime/sdl33_rt_f64_host_len.pruv)). Tests:
   [LLVM record across the host ABI](tests/spec/r6z1_compound_llvm.pruv),
   [host and trusted](tests/spec/r6z1_host.pruv), [G6 turns](tests/spec/r6z1_g6_turns.pruv),
@@ -6313,15 +6346,15 @@ manifest package name as a prefix, `<pkg>__` (`pkg` = the manifest `name`): `<pk
 names below are written without the prefix. `pruv_handle_new(len)` returns a handle whose state
 is `len` zero words (null for a negative or oversized length); call the program's init entry next.
 `pruv_handle_free(h)` frees a handle, poisoned or not (null is ignored); `pruv_handle_poisoned(h)` returns 1/0 (2 for
-null). Every entry whose first parameter is `[i64]` (`in` or `inout`), whose other parameters are `i64`, `bool`, `str`
-or arrays of `i64`/`u8`/`bool`, and whose result is `i64`, `bool` or unit gets
+null). Every entry whose first parameter is `[i64]` (`in` or `inout`), whose other parameters are `i64`, `bool`, `f64`, `str`
+or arrays of `i64`/`u8`/`bool`, and whose result is `i64`, `bool`, `f64` or unit gets
 `pruv_h_NAME(h, args..., ret) -> i32`: the handle's state is the first argument, an array is a (pointer, length) pair,
-`bool` is an `i64` 0/1, and an `i64`/`bool` result goes to `*ret` on success. An entry `(prev: [i64], inout next:
+`bool` is an `i64` 0/1, `f64` is a C `double`, and a scalar result goes to `*ret` on success. An entry `(prev: [i64], inout next:
 [i64]) -> i64` also gets `pruv_hr_NAME(h, new_len, ret)`: it runs the entry from the state into a fresh zeroed buffer
 of `new_len` words and makes that buffer the state only when the entry returns 0. An entry whose state parameter is
 `inout [i64]` and whose result is `i64` also gets the batch entry `pruv_hb_NAME(h, n, <per user parameter aK>, ret,
 done) -> i32` (`n: i64`, `ret: *mut i64`, `done: *mut i64`). Each user parameter becomes a table of `n` items: an
-`i64`/`bool` scalar is `aK: *const i64` (n values); an array is `aK: *const <pointer type of the single entry's
+`i64`/`bool` scalar is `aK: *const i64` (n values), an `f64` scalar is `aK: *const f64`, and an array is `aK: *const <pointer type of the single entry's
 parameter>` (n pointers: `*const *const i64`, `*const *mut i64`, `*const *const u8`, `*const *mut u8`) plus
 `aK_len: *const i64` (n lengths). `ret` is a table of `n` results. Items 0..n run in order inside ONE store access
 (one poison set/clear, one `catch_unwind`), each as the single entry would, and the batch stops after the first item

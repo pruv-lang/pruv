@@ -99,8 +99,45 @@ fn close_stdout() {
     }
 }
 
-#[cfg(not(unix))]
+// SD-LANG-38: on windows the child's stdout is the inherited pipe handle; closing it (and clearing the std slot) ends
+// the parent's stdout stream as close(1) does on unix.
+#[cfg(windows)]
+fn close_stdout() {
+    extern "system" {
+        fn GetStdHandle(n: u32) -> *mut core::ffi::c_void;
+        fn SetStdHandle(n: u32, h: *mut core::ffi::c_void) -> i32;
+        fn CloseHandle(h: *mut core::ffi::c_void) -> i32;
+    }
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    unsafe {
+        let h = GetStdHandle(STD_OUTPUT_HANDLE);
+        SetStdHandle(STD_OUTPUT_HANDLE, core::ptr::null_mut());
+        CloseHandle(h);
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn close_stdout() {}
+
+// SD-LANG-38: a grandchild spawned by std on windows inherits every inheritable handle of the child, including the
+// stdout/stderr pipe ends (unix std marks them close-on-exec). Clearing the inherit flag keeps the grandchild to the
+// handles it is given, as on unix.
+#[cfg(windows)]
+fn keep_out_err() {
+    extern "system" {
+        fn GetStdHandle(n: u32) -> *mut core::ffi::c_void;
+        fn SetHandleInformation(h: *mut core::ffi::c_void, mask: u32, flags: u32) -> i32;
+    }
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    unsafe {
+        for n in [-11i32 as u32, -12i32 as u32] {
+            SetHandleInformation(GetStdHandle(n), HANDLE_FLAG_INHERIT, 0);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn keep_out_err() {}
 
 fn sleep_ms(ms: u64) {
     std::thread::sleep(std::time::Duration::from_millis(ms));
@@ -208,6 +245,7 @@ fn main() {
         }
         "orphan_in" => {
             // SD-LANG-19 (R-6l-5b): a grandchild inherits only stdin and never reads it; the child exits 5 at once
+            keep_out_err();
             let me = std::env::current_exe().unwrap();
             let _ = std::process::Command::new(me).args(["nap", &num(2).to_string()])
                 .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();

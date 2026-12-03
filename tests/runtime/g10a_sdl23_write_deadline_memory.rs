@@ -30,10 +30,8 @@ fn main(){
     assert!(LIVE.load(SeqCst)-base < 1<<16, "bytes left alive after the call: {}", LIVE.load(SeqCst)-base);
     // no thread holds the request after the deadline
     assert_eq!(sol::PRUV_ASYNC_THREADS.load(SeqCst),0);
-    // windows: the grandchild also inherits the child's stdout handle (std spawns with inheritable handles), so the
-    // slot ends only when it exits; the write itself is bounded the same way (the memory and thread checks above)
-    #[cfg(unix)] assert!(t0.elapsed()<std::time::Duration::from_millis(1000));
-    #[cfg(windows)] let _=t0;
+    // the grandchild holds only stdin (the orphan_in fixture clears the inherit flag of stdout/stderr on windows)
+    assert!(t0.elapsed()<std::time::Duration::from_millis(1000));
   }
   #[cfg(not(any(unix,windows)))] let _=t0; // off unix and windows the writer thread copies the request (R-6l-5b), so only the result is checked
  }

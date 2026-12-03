@@ -911,8 +911,8 @@ fn trusted_adapter(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<String> {
              let data = if v.capacity() == 0 {{ ::std::ptr::null_mut() }} else {{ v.as_mut_ptr().cast() }}; \
              unsafe {{ out.write(super::pruv_owned::PruvOwnedRaw {{ data, len: v.len() as i64, cap: v.capacity() as i64 }}); }} }})")));
     }
-    // SD-LANG-37 R-6z1-7e: an Option / Result of i64 or bool is written as words like a tuple
-    if crate::gtype::is_tuple_name(&f.ret) || crate::foreign::scalar_opt(&GType::from_key(&f.ret)) {
+    // SD-LANG-37 R-6z1-7e: an Option / Result of scalars is written as words like a tuple
+    if crate::gtype::is_tuple_name(&f.ret) || crate::foreign::scalar_opt_result(&GType::from_key(&f.ret)) {
         let mut params = params;
         params.push("out: *mut i64".into());
         let n = crate::llvmgen::words(tt, &f.ret)?;
