@@ -246,6 +246,13 @@ Tightened after the debate (`0d3535db`):
 - Status: SHAPE-DIFF-45: lib 3043 + 3047 closed (set_done moves one owned Output, rethrow builds one Output; entry 296 x2, entry mutants 17/17, json a0-a5, mcp, qwen, supervisor a0-a3 pass); lib 3044 open on new language row 50 (enum with an f64 payload rejected on rs/llvm; gap 49 closed); mcp gap T closed (no truncate in put_message, inout truncate lowers in place); supervisor SD26-END closed (mutant built under the end_defer hook, detected by timeout; 10/11 detected, 1 rejected); codex R27-2 still open (truncate + reverse in `finish` gives verify_unknown timeouts in the plan items loop at load 18-26 and on a PC lane; reverted); codex perf run 3 not run (Mac load 8-42, lanes busy); HW2-1 and HW2-5 not started.
 - Status: LMAP-C: bench/l3/paths (Lair 657ef63e: listable, posix project-relocate map, process-id text parts) hand-first; 14152 Node-judged cases 0 unexplained on rs/rust and rs/llvm (KD-1 cwd by spec), mutants 11/11, structure diff 0; perf rough (noisy lane) 0.84-1.86; gaps LMAPC-G1..G4 (Option<String> entry/contract, NFC, f64); win32 map carried.
 - Status: LMAP-D: bench/l3/tables (Lair 657ef63e: capabilities matrix, settings-compare keys/groups/parse and budget, update asset keys and executable table, tunnel retry decision) hand-first, structure diff 0, 9535 Node-judged cases 0 unexplained on rs/rust and rs/llvm, mutants 16/16; perf (Mac fallback) rs/rust L 0.99-1.09, rs/llvm open (L 1.16-1.39, M up to 6.8x on small enum calls, G4); gaps LMAPD-G1 (enum arrays), G2 (maps; engine maps not ported), G3 (contract N / ternary).
+- Status: LMAP-E: bench/l3/textout ports Lair 657ef63e `serializeExecStart` (systemd quoting, `UnitError` result, one
+  `String::with_capacity`) and the `lair` CLI `parseArgs` (enum options/commands, `Outcome`/`UsageError`, token-index
+  values): hand Rust first, structure diff 0, Node judge 31452 cases 0 unexplained on rs/rust, mutants 11/11. Perf
+  rs/rust 0.91-1.03x hand with equal allocations (Mac under load; quiet lane carried). rs/llvm waits: LMAPE-G3
+  (`Result<String, enum>` not lowered) and G5 (`vec_reserve::<enum>` Rust-only). Language rows G1 (no `Vec<String>`
+  entry param), G2 (no `Result<String,E>` entry result), G4 (no `inout String`), G6 (str read as raw bytes).
+
 
 ## 9. Toward replacing Lair
 
