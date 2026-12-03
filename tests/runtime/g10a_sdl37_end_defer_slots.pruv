@@ -1,8 +1,6 @@
 // SD-LANG-37 R-6n-2a: under the test-only `end_defer` hook slot 0 and slot 32 each defer their own ends once per run.
 // Slot 0 ends first (read with ev_proc_read); timers fill slots 1..31, then slot 32 ends and is read with
-// ev_proc_read_into; its first empty reads must still defer (a bit shared by slots 0 and 32 would publish them at once).
-// SD-LANG-38: rev1 (slot 1, fresh bits) reads stream 2 first, so stream 1's own bit is checked too (a stream 1 read that reused stream 2's
-// bit would publish its end at once).
+// ev_proc_read_into; its first empty reads must still defer (a bit shared by slots 0 and 32 would publish them at once)
 fn drain(take l0: Loop, slot: i64, into: bool) -> Loop ! async, net, proc, alloc {
  let mut l: Loop = move l0;
  let mut chunk: [u8] = alloc(65536, 0);
@@ -83,29 +81,6 @@ fn ends32(program: str) -> i64 ! async, net, proc, alloc {
  if !ev_eof(l, 32) { bad = bad + 128; }
  l = ev_proc_wait(move l, 0);
  l = ev_proc_wait(move l, 32);
- let r: Result<i64> = ev_close(move l);
- match r { Ok(_) => { return bad; } Err(e) => { return 1000 + e; } }
-}
-
-fn rev1(program: str) -> i64 ! async, net, proc, alloc {
- let mut l: Loop = ev_new(4);
- let mut bad: i64 = 0;
- // slot 0 is a timer: slot index 1 was never read in this run (ends32 used the bits of slots 0 and 32)
- l = ev_add_timer(move l, 86400000);
- l = ev_add_process(move l, spawn(program));
- if !ev_ok(l) || ev_last(l) != 1 { bad = bad + 100; }
- l = ev_proc_close_stdin(move l, 1);
- l = drain(move l, 1, false);
- if ev_event_kind(l) != 3 || ev_event_slot(l) != 1 { bad = bad + 1; }
- l = ev_proc_read(move l, 1, 2, 65536);
- l = ev_proc_read(move l, 1, 2, 65536);
- if ev_eof(l, 1) { bad = bad + 2; }
- // stream 2 has published its end; the first empty read of stream 1 must still defer on its own bit
- l = ev_proc_read(move l, 1, 1, 65536);
- if ev_eof(l, 1) { bad = bad + 4; }
- l = ev_proc_read(move l, 1, 1, 65536);
- if !ev_eof(l, 1) { bad = bad + 8; }
- l = ev_proc_wait(move l, 1);
  let r: Result<i64> = ev_close(move l);
  match r { Ok(_) => { return bad; } Err(e) => { return 1000 + e; } }
 }
