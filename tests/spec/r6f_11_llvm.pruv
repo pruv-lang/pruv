@@ -1,0 +1,9 @@
+// spec: R-6f-11 reject
+// The LLVM backend keeps an Option<[u16]> host parameter rejected.
+pub fn f(o: Option<[u16]>) -> bool
+{
+  match o {
+    Some(v) => { return len(v) > 0; }
+    None => { return false; }
+  }
+}
