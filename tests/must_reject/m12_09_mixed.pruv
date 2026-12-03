@@ -1,0 +1,7 @@
+// spec: R-6e-33 reject
+// SD-LANG-39F M12-09: an i64 value is not a u64 payload (no implicit conversion)
+enum Num { Float(bits: u64), Int(n: i64) }
+pub fn f(x: i64) -> u64 {
+  let a: Num = Num::Float(x);
+  match a { Num::Float(b) => { return b; } Num::Int(i) => { return 0; } }
+}

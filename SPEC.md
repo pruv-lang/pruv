@@ -1549,9 +1549,9 @@ fn tree_count(t: Tree) -> i64
   Tests: [accept](tests/spec/r6e_29c_some_val_contract.pruv), [integer use](tests/spec/r6e_29c_some_val_int.pruv),
   [runtime](tests/runtime/r6e_29c_some_val_contract.pruv).
 - R-6e-30 **Enum equality in code (SD-LANG-3, 2026-12-01).** `==` / `!=` in code compare two values of a
-  non-generic, non-recursive, non-borrowing user enum whose payload fields are `i64`, `bool` or such enums (`i64` is
-  the only integer an enum payload field can declare; `u8` / `u64` / ... fields are `type/small_int_unsupported` at the
-  declaration)
+  non-generic, non-recursive, non-borrowing user enum whose payload fields are `i64`, `u64`, `bool` or such enums (`i64`
+  and, since SD-LANG-39F, `u64` (R-6e-33) are the only integers an enum payload field can declare; `u8` / `u32` / ... fields are
+  `type/small_int_unsupported` at the declaration)
   (unit-variant enums such as `enum Reject { InvalidPacket, InputTooLarge }` first), like hand Rust
   `#[derive(PartialEq)]`: equal tags, then the active variant's fields. Other types keep `type/eq_type`: recursive or
   generic enums, enums with struct, `f64`, array, `str` or `Vec` payloads (a `HashMap` payload is already
@@ -1619,7 +1619,7 @@ fn tree_count(t: Tree) -> i64
   verifier leaves to the runtime) reads the payload through a shared borrow: the option mirrors to `Option<&[T]>`
   (`o.as_deref()`) for an array payload and `Option<&Vec<T>>` (`o.as_ref()`) for a `Vec` payload, and `some_val` of
   `None` stops with "some_val of None", so the contract never moves or copies the buffer. A root host entry cannot take
-  or return such an option as a parameter or result type (`type/entry_signature`, as `Option<Vec<i64>>` already was;
+  or return such an option as a parameter or result type (except a read `Option<[u16]>` parameter, R-6f-11) (`type/entry_signature`, as `Option<Vec<i64>>` already was;
   since SD-LANG-8 the walk descends into type arguments, tuple components and struct fields, so a parameter
   `(i64, Option<[i64]>)` or a struct holding an R-6e-29 / R-6e-31 option field is `type/entry_signature` too; an
   explicit first `inout` state struct is exempt as before). A constructor in a contract
@@ -1714,7 +1714,9 @@ fn tree_count(t: Tree) -> i64
   it is reassigned (`type/foreign_move`; since SD-LANG-34 R-6g8-5b the move itself needs no restore, as in Rust). Nothing new is assumed: the view, clone and drop rules are R-6e-31f; allocation
   balance is compared on the LLVM backend (the Rust run checks the output only). Tests: [runtime](tests/runtime/sdl33_rt_vec_string_mixed.pruv), rejected:
   [slot view in an owned position](tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv),
-  [moved field read again](tests/must_reject/sdl33_vecstr_field_move_kept.pruv).
+  [moved field read again](tests/must_reject/sdl33_vecstr_field_move_kept.pruv); spec rows (SD-LANG-39F, tracked by
+  tests/spec_trace.py since its rule pattern takes the `-1` sub-row): [accept](tests/spec/r6e_31f1_mixed_vec_string.pruv),
+  [reject](tests/spec/r6e_31f1_elem_owned_arg.pruv).
 - R-6e-31g **`Option<P>` of a plain collection struct (SD-LANG-10, 2026-12-01).** `P` is a non-generic, non-recursive
   struct whose fields are all owned (`String`, owned arrays, `Vec` of `i64` / `bool` / owned aggregates, nested plain
   collection structs, or (this row) `Option<P2>` of one); a field that is a view (`str`, `[T]` borrowed) or generic keeps
@@ -1952,6 +1954,20 @@ fn tree_count(t: Tree) -> i64
   Tests cover [length and element order](tests/spec/r6e_32b_from_deque.pruv),
   [wrapped deque on both backends](tests/runtime/r6e_32b_from_deque.pruv),
   [missing move](tests/spec/r6e_32b_from_deque_bare.pruv) and [vector argument](tests/spec/r6e_32b_from_deque_vec.pruv).
+- R-6e-33 **`u64` enum payload (SD-LANG-39F, M12-09, 2026-12-04).** A payload field of a user enum may have the type
+  `u64` (`enum Num { Float(bits: u64), Int(n: i64) }`), like hand Rust `Float(u64)`. Only a direct `u64` joins `i64`:
+  `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `usize` and `isize` payload fields stay `type/small_int_unsupported` ("non-i64
+  integer enum payloads other than u64 require P11"). The payload follows R-6p-5: an `i64` value is not a `u64` payload
+  (`type/type_mismatch`), `i64(b)` of a bound payload must be proven `<= i64::MAX` (`verify/cast_range`), and
+  `variant_field(e, Num::Float, bits)` needs its variant guard (`verify/variant_domain`) as for an `i64` payload. The
+  verifier models the payload as an unbounded integer with the range `0 ..= 2^64-1`, as for a `u64` struct field. Rust
+  prints the tuple-variant field `u64`; LLVM keeps the 64 bits in the payload word and reads them as `u64` (unsigned
+  compare and print), so values above `i64::MAX` survive construction, `match`, and `==` (R-6e-30)
+  (both backends at runtime). A `pub enum` with a `u64` payload in a host entry signature works on Rust; on LLVM it is still
+  `codegen/small_int_unsupported` (host narrow payloads, P11). Tests: [accept](tests/spec/r6e_33_u64_payload.pruv),
+  [i64 value](tests/spec/r6e_33_u64_payload_i64.pruv), [runtime](tests/runtime/m12_09_u64_enum.pruv), rejected:
+  [i64 value](tests/must_reject/m12_09_mixed.pruv), [unguarded variant_field](tests/must_reject/m12_09_unguarded.pruv),
+  [cast above i64::MAX](tests/must_reject/m12_09_cast.pruv), [u8 payload](tests/must_reject/m12_09_u8_payload.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -2108,7 +2124,8 @@ fn tree_count(t: Tree) -> i64
   are not handed back, and the moved arguments of a call belong to the callee from the call on. A future C ABI for
   owned collections must name the allocator in the symbol version (as `_v1` does) and give the free function with
   the value. Borrowed views lower to `{ ptr, i64 }` on LLVM (R-6g9-1) and borrowing structs (R-6g-11) to an
-  aggregate whose `ref` fields are that pair (R-6g9-2); neither crosses a host entry (`type/borrow_signature`).
+  aggregate whose `ref` fields are that pair (R-6g9-2); neither crosses a host entry (`type/borrow_signature`),
+  except the Rust `ref str` / `ref [u8]` entry result of R-6f-7.
   Tests: [accept LLVM tree](tests/spec/r6e_21_llvm_tree.pruv),
   [reject host entry](tests/spec/r6e_21_host_entry.pruv); measurements and the test table in
   [L3_LB3](docs/L3_LB3.md).
@@ -2234,7 +2251,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   end of the file, and any `#[` inside a body, is `parse/attribute_position`.
 - **Host entries.** In explicit mode only root `pub` non-generic functions are host entries. A parameter of
   collection, recursive or buffer-field type, or an `inout` parameter (section 6g, Host limits), is
-  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4 and R-6f-6. The same restriction applies to results, subject to R-6p-8, R-6f-1 and R-6f-3. Ordinary entries can be
+  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9 and R-6f-11. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3, R-6f-7 and R-6f-8. Ordinary entries can be
   exported through `--rust-bindings` and the LLVM
   `pruv_abi_<name>` interface. Child `pub` functions are for Pruv callers only. An optional root `main`
   must be `pub fn main() -> ()`. A child `main` is an ordinary function.
@@ -2278,6 +2295,47 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   is covered since L-gaps 13, [accept](tests/spec/lgaps13_entry_i64_buffer.pruv)); it keeps
   the plain-value and R-6e-6 entry rules and is otherwise `type/entry_signature`.
   `raw_entries` "c" and the LLVM backend reject it with `codegen/unsupported_type`.
+- R-6f-7 **Borrowed view entry results (LGAP-CONTRACT LG-3, 2026-12-04).** In explicit mode a root `pub` non-generic
+  host entry may return `ref str` or `ref [u8]` (R-6g-11) with `-> ref T from(p1, .., pn)`. The `from` list is
+  non-empty, names each parameter at most once, and names only direct read `str` / `[u8]` parameters (not `take`,
+  `inout`, a field path, `host`, a scalar or another type); anything else, and any other borrowed type at an entry
+  (`ref [u16]`, `Option<ref str>`, a borrowing struct), stays `type/borrow_signature`. The body follows R-6g-11:
+  a result whose provenance is outside the `from` list is `type/borrow_escape`, a `str` cut not proved on a
+  character boundary is `verify/utf8_boundary`, and a `[u8]` → `str` view not proved valid UTF-8 (for example by
+  `requires utf8_valid_span(b, lo, hi)`) is `verify/utf8_invalid`. The Rust entry is
+  `pub fn e<'a>(s: &'a str, ..) -> &'a str` (or `&'a [u8]`), body and wrapper, with no copy; the `raw_entries`
+  "unsafe" forwarder (`pub unsafe fn e<'a>`) and the `--proven-entries` twin (`&'a PruvStr` / `&'a PruvArr<u8>`)
+  keep the same lifetime, so the Rust borrow checker holds the host to it. A `--no-verify` build keeps the
+  R-6g-10 run-time boundary / UTF-8 checks of the view before it is returned. Entry `requires` are checked as for
+  other entries; `ensures` on the result are proved, not checked at run time (no run-time promise). The LLVM
+  backend, `--also-llvm`, `--rust-bindings` and the node bridge do not cover it: LLVM rejects the entry with
+  `codegen/unsupported_type`, and so does Rust `raw_entries` "c" (no C ABI). Tests: [runtime](tests/spec/r6f_7_view_results.pruv),
+  [unsafe forwarder](tests/spec/r6f_7_raw_unsafe.pruv), [proven twin](tests/spec/r6f_7_proven.pruv),
+  [bad from](tests/spec/r6f_7_from_inout.pruv), [escape](tests/spec/r6f_7_escape.pruv),
+  [UTF-8 boundary](tests/spec/r6f_7_utf8_boundary.pruv), [UTF-8 bytes](tests/spec/r6f_7_utf8_invalid.pruv),
+  [LLVM](tests/spec/r6f_7_llvm.pruv), [raw C](tests/spec/r6f_7_raw_c.pruv).
+- R-6f-8 **Owned String option entry results (LGAP-ENTRY LG-11, 2026-12-04).** In explicit mode a Rust host entry
+  may return `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>` (R-6e-29) where `E` is a plain
+  host value (a scalar such as `i64`, `f64` or `bool`, a tuple of plain values, or a plain enum or struct; a `String`
+  error stays `type/entry_signature`; an array or `Vec` error is `type/result_error_type` as for any `Result`). The Rust
+  entry returns the value as is (`pub fn e(..) -> ::std::option::Option<::std::string::String>`), so the host owns
+  the moved-out string without a copy; its length is trusted like an R-6p-8 `String` result. Parameters of these
+  types stay `type/entry_signature`. LLVM and `--rust-bindings` reject the entry with `codegen/unsupported_type`
+  (no C ABI yet). Tests: [runtime](tests/spec/r6f_8_string_results.pruv), [LLVM](tests/spec/r6f_8_llvm.pruv),
+  [String error](tests/spec/r6f_8_string_error.pruv).
+- R-6f-9 **`Vec<String>` entry parameters (LGAP-ENTRY LG-13, 2026-12-04).** In explicit mode a Rust host entry may
+  take a read `words: Vec<String>` (Rust `&::std::vec::Vec<::std::string::String>`) or `take words: Vec<String>`
+  (Rust `::std::vec::Vec<::std::string::String>`, moved into the body without a copy). Like R-6p-8 the entry checks
+  the vector length and every string length against 2^40 before the body (`pruv: invalid representation`).
+  An `inout` `Vec<String>` stays `type/entry_signature`. LLVM and its bindings reject the entry with
+  `codegen/unsupported_type`. Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv), [LLVM](tests/spec/r6f_9_llvm.pruv).
+- R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
+  take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
+  `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
+  (R-6e-31h). Before the body the entry checks the `Some` array length against 2^40 (`pruv: invalid representation`,
+  as R-6p-8). This is the one exception to the R-6e-31a host option ban. A `take` parameter and an `Option<[u16]>` result stay `type/entry_signature`; LLVM keeps
+  `codegen/small_int_unsupported` (R-6p-9). Tests: [runtime](tests/spec/r6f_11_u16_option_param.pruv),
+  [take](tests/spec/r6f_11_take.pruv), [LLVM](tests/spec/r6f_11_llvm.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run
@@ -2502,8 +2560,8 @@ borrowed value is live.
     struct, and (borrowing struct only) a read parameter, a `let mut` local, an `inout` parameter (R-6g9-6) or a
     variant field of a borrowing enum (R-6g9-17).
     Anywhere else (`let mut` of a `ref` type, a parameter declared `ref`, `inout` of a `ref` type, `take`,
-    an enum payload except under R-6g9-17, a `Vec`/`Option`/map element or generic argument except the `Vec<B>` positions of R-6g9-18, a generic function, a host entry or `par` argument) is
-    `type/borrow_signature`.
+    an enum payload except under R-6g9-17, a `Vec`/`Option`/map element or generic argument except the `Vec<B>` positions of R-6g9-18, a generic function, a host entry (except the Rust
+    `ref str` / `ref [u8]` result of R-6f-7) or `par` argument) is `type/borrow_signature`.
   - *Results.* A function whose result is `ref T` or a borrowing struct writes `-> T from(p1, .., pn)` (`from` is
     contextual), naming at least one parameter, each at most once; each `pi` is a `[u8]` / `str` parameter (read or `inout`) or a
     borrowing-struct read parameter. A missing or bad `from` list is `type/borrow_signature`, and so is an `ensures`
@@ -3377,7 +3435,7 @@ as `str`; paths are relative to the process working directory.
 | `file_write_str(take f: File, text: str) -> File` | fs | requires writable; write UTF-8 bytes; writable iff ok; not readable; size 0 |
 | `file_write_bytes(take f: File, data: [u8]) -> File` | fs | same as write_str, for bytes |
 | `file_close(take f: File) -> bool` | fs | consume/close; true only if ok and final flush succeeds |
-| `file_ok/readable/writable(f: File) -> bool` | none | status/mode observers, usable in code and contracts |
+| `file_ok(f: File)`, `file_readable(f: File)`, `file_writable(f: File) -> bool` | none | status/mode observers, usable in code and contracts |
 | `file_size(f: File) -> i64` | none | buffered byte count, >= 0 |
 | `file_byte(f: File, i: i64) -> i64` | none | requires 0 <= i < size; returns 0..255 |
 
@@ -3602,13 +3660,13 @@ UTF-8 arguments with the same placement rules, affine with auto-drop; an argumen
 | `proc_spawn_env(program: str, args: ProcessArgs, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs) -> Process` | proc, alloc | same contract as `proc_spawn`; the child inherits the parent environment, then the pairs are set in order (last wins, no removal); unequal counts, empty name, `=` or NUL in a name, NUL in a value: error 1 |
 | `proc_spawn_quiet(program: str, args: ProcessArgs, cwd: str) -> Process` | proc, alloc | same contract as `proc_spawn`; the child's stderr is the null device, so stream 2 holds no bytes and reaches end of file at the first read (R-6l-3) |
 | `proc_spawn_env_quiet(program: str, args: ProcessArgs, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs) -> Process` | proc, alloc | same contract as `proc_spawn_env`; stderr is the null device as in `proc_spawn_quiet` (R-6l-4) |
-| `proc_write_str/write_bytes(take p, ...) -> Process` | proc, alloc | requires ok and stdin open; writes everything |
+| `proc_write_str(take p, text: str)`, `proc_write_bytes(take p, data: [u8]) -> Process` | proc, alloc | requires ok and stdin open; writes everything |
 | `proc_close_stdin(take p) -> Process` | proc, alloc | requires ok and stdin open; ensures stdin closed |
 | `proc_read(take p, stream: i64, max: i64) -> Process` | proc, alloc | requires ok, stream 1 or 2, `1 <= max <= 2^40` (R-6l-1); next chunk of at most `max` bytes; EOF iff the chunk is empty |
 | `proc_read_all(take p) -> Process` | proc, alloc | requires ok and stdin closed; the rest of both streams (bytes not delivered by earlier reads) |
 | `proc_bytes(p, stream: i64) -> [u8]` | alloc | independent copy of a public buffer |
 | `proc_wait(take p) -> Result<i64>`, `proc_kill(take p) -> Result<i64>` | proc, alloc | no requires; reap (kill first) and consume; `Ok(code)` or `Err(error)` |
-| `proc_ok/error/stdin_open/eof/size/byte(p, ...)` | none | observers, usable in code and contracts |
+| `proc_ok(p)`, `proc_error(p)`, `proc_stdin_open(p)`, `proc_eof(p, stream)`, `proc_size(p, stream)`, `proc_byte(p, stream, i)` | none | observers, usable in code and contracts; `proc_byte` requires `0 <= i < proc_size(p, stream)` and returns 0..255 |
 
 `proc_error` is `0..6`: 0 none, 1 bad input (empty program, NUL, a Windows `.bat`/`.cmd` file, which is never
 run), 2 spawn failed, 3 read, 4 write, 5 reap, 6 kill request. The first error is kept; a failed update closes
@@ -3891,7 +3949,7 @@ like `Process`: every handle, including a failed one, must end in `net_close` or
 | `net_read_all(take s) -> Socket` | net, alloc | requires ok; the bytes up to EOF not delivered by earlier reads |
 | `net_bytes(s) -> [u8]` | alloc | independent copy of the public buffer |
 | `net_close(take s)`, `net_listener_close(take l) -> Result<i64>` | net, alloc | no requires; release; `Ok(0)` or `Err(first error)` |
-| `net_ok/error/write_open/eof/size/byte(s, ...)`, `net_listener_ok/error/port(l)` | none | observers, usable in code and contracts |
+| `net_ok(s)`, `net_error(s)`, `net_write_open(s)`, `net_eof(s)`, `net_size(s)`, `net_byte(s, i)`, `net_listener_ok(l)`, `net_listener_error(l)`, `net_listener_port(l)` | none | observers, usable in code and contracts; `net_byte` requires `0 <= i < net_size(s)` and returns 0..255 |
 
 `net_error` is `0..6`: 0 none, 1 bad input (empty host, NUL), 2 connect or listen failed, 3 read, 4 write,
 shutdown or set_timeout, 5 accept, 6 a timeout set by `net_set_timeout` expired. The first error is kept; a
@@ -4185,7 +4243,7 @@ read by the checker, the verifier and both backends.
   `pruv: arithmetic error: cast out of range` (exit 101). Tests: [accept](tests/spec/r6p_2_accept.pruv),
   [reject](tests/spec/r6p_2_reject.pruv), [contract](tests/spec/r6p_2_reject_contract.pruv).
 - R-6p-3 **Not yet supported.** These are rejected with `small_int_unsupported` and a message naming the later
-  bundle: `u8`/`u16` as a type argument (`Option<u8>`, `Vec<u16>`, generics; P11; `Option<u16>` is R-6p-5d) or an enum payload (P11), stage
+  bundle: `u8`/`u16` as a type argument (`Option<u8>`, `Vec<u16>`, generics; P11; `Option<u16>` is R-6p-5d) or an enum payload other than `u64` (P11; `u64` is R-6e-33), stage
   `parse` or `type`; in the signature of a trusted rust (foreign) function, a narrow integer or `[u16]` inside
   `Option`/`Result` (an `Option<u16>` parameter or result is `type/foreign_signature`, `Result<u16, i64>` is
   `type/small_int_unsupported`, `Option<u8>` or `Result<u8, i64>` stay
@@ -4303,7 +4361,7 @@ read by the checker, the verifier and both backends.
   `pruv: requires undefined: ...` (exit 101) instead of wrapping, and an element read checks its own index.
   With `--trust-callers` the contract checks may be dropped but the length representation check stays. A struct whose
   fields have such types crosses as the Rust struct with the same field types; a narrow enum payload keeps the P11
-  rule. A `take` or `inout` `[u16]`/`[u8]` parameter follows the `[i64]` rules (`Vec<T>`, `&mut [T]` for `T` = `u8` or `u16`). An owned `[u16]` result (a `take` parameter returned with `move`, or `copy()`) is `Vec<u16>`. A scalar
+  rule, except a `u64` payload on Rust (R-6e-33; LLVM still `codegen/small_int_unsupported`). A `take` or `inout` `[u16]`/`[u8]` parameter follows the `[i64]` rules (`Vec<T>`, `&mut [T]` for `T` = `u8` or `u16`). An owned `[u16]` result (a `take` parameter returned with `move`, or `copy()`) is `Vec<u16>`. A scalar
   `inout` of any integer width at a host entry stays `type/entry_signature` (R-6g-4). A fixed-length array `[T; N]` at
   a host entry stays `type/fixed_array_position`. Still rejected with
   `small_int_unsupported`: a narrow Option or Result payload in a trusted signature (P11) and, on the LLVM backend including its Rust bindings, the integer, `char` and `[u16]` positions R-6p-9
@@ -5053,14 +5111,14 @@ fn is_digit(c: char) -> bool
   It is a Copy value with `== != < <= > >=`; arithmetic and unary `-` on it are `type/char_op`, a char is not an array index and an integer
   literal where a char is expected is `type/type_mismatch`. Literals: `'a'`, the escapes `\n \r \t \0 \\ \' \"`,
   `\xHH` up to `\x7F` and `\u{H..}` (1 to 6 hex digits, `_` allowed after the first, a scalar value). `b'a'` is a `u8` byte literal (ASCII
-  characters and the same escapes, `\xHH` up to `\xFF`). An empty literal, more than one character, a surrogate or an
+  characters and the same escapes except `\u{..}`, `\xHH` up to `\xFF`; `b'\u{41}'` is `parse/char_literal`). An empty literal, more than one character, a surrogate or an
   out-of-range escape is `parse/char_literal` (`'if'` too: a quote right after a name ends a char literal, not a label). The verifier models a char as an integer with that range. Code: Rust
   emits `char` and each literal as a Rust literal of the same value (`'\u{1F600}'` may print as `'😀'`); LLVM uses `i32`. Tests: [accept](tests/spec/r6t_1_accept.pruv),
   [reject](tests/spec/r6t_1_reject.pruv), [false contract](tests/spec/r6t_1_reject_contract.pruv),
   [runtime](tests/runtime/p7_rt_char.pruv), [surrogate literal](tests/must_reject/p7_char_literal.pruv),
   [empty literal](tests/must_reject/p7_char_literal_empty.pruv), [arithmetic](tests/must_reject/p7_char_op.pruv),
   [negation](tests/must_reject/p7_char_neg.pruv), [two characters](tests/must_reject/p7_char_multi.pruv),
-  [`\u{_..}`](tests/must_reject/p7_char_u_underscore.pruv), [index](tests/must_reject/p7_char_index.pruv),
+  [`\u{_..}`](tests/must_reject/p7_char_u_underscore.pruv), [byte `\u{..}`](tests/must_reject/p7_byte_u_escape.pruv), [index](tests/must_reject/p7_char_index.pruv),
   [word width](tests/must_reject/p7_char_word_width.pruv).
 - R-6t-2 **Char conversions.** `u32(c)` (and any width that holds `0..=0x10FFFF`) converts a char to its code
   point; `char(x)` converts from `u32`, `u8` or `char`. Every other conversion to or from char, including from a non-integer, is `type/char_cast`. `char(b)`
@@ -5803,6 +5861,12 @@ docs/RUST_PARITY_SPEC.md section 10. Closures are single-file only (module mode 
   - A literal is lifted into a function of its parameters followed by its captures, and the argument is
     `|p: A, ..| lifted(p, .., captures)`.
   - A program without closures generates the same code as before.
+  - A closure-kind parameter is not a trusted rust fn: the trusted-fn `[u16]` boundary (R-6p-3; `[u16]` only as a
+    direct parameter) does not apply to its parameter types, so `f: FnOnce(inout Vec<Field>)` with
+    `struct Field { key: [u16], .. }` is accepted and Rust prints `impl FnOnce(&mut Vec<Field>)` (SD-LANG-39F; before,
+    `type/small_int_unsupported` named a trusted fn the program did not have). A real trusted fn with such a parameter
+    keeps that rejection. Tests: [runtime](tests/runtime/p13_once_field_u16.pruv), rejected:
+    [real trusted fn](tests/must_reject/p13_real_foreign_nested_u16.pruv).
   - The LLVM back end rejects a closure with `codegen/unsupported_type` "a closure (P13) needs the Rust backend"
     (parity row P13-1).
   Test: [LLVM](tests/spec/p13_llvm_reject.pruv).
@@ -5893,11 +5957,14 @@ and R-6z1-7.
   conditions and contracts, and a component of other types (R-6z1-6) and of host, trusted and foreign signatures
   (R-6z1-7). A literal is digits `.` digits with an optional exponent (`1.5`, `2.5e-3`) or digits
   with an exponent (`1e3`); it is always `f64` and its value is the round-to-nearest-even value of the decimal text.
+  The integer and fraction digits take `_` separators as R-1-2 (repeats allowed: `1_000.2__5` is `1000.25`); the exponent
+  digits take none, and integer or fraction digits ending in `_` are `parse/bad_int` / `parse/float_literal`.
   A literal that rounds to infinity is `parse/float_literal`; there is no NaN or infinity literal (`0.0 / 0.0` and
   `1.0 / 0.0` give them). An integer literal is never `f64`, and an `f64` operand mixed with an integer or `bool`
   operand is `type/type_mismatch`. `-x` is IEEE negation.
   Tests: [literals](tests/spec/r6z1_literal.pruv), [infinite literal](tests/spec/r6z1_literal_inf.pruv),
-  [mixed operands](tests/spec/r6z1_mix.pruv), [value if](tests/spec/r6z1_value_if.pruv).
+  [mixed operands](tests/spec/r6z1_mix.pruv), [value if](tests/spec/r6z1_value_if.pruv),
+  [`_` separators](tests/spec/r6z1_literal_underscore.pruv), [trailing `_`](tests/spec/r6z1_literal_trailing_underscore.pruv).
 - R-6z1-2 **Compare, classify, select.** `< <= > >=` are IEEE comparisons (false when either side is NaN), `==` is
   IEEE equality (`NaN != NaN`, `0.0 == -0.0`) and `!=` its negation, as in Rust. `f64_is_nan(x)`,
   `f64_is_infinite(x)` and `f64_is_finite(x)` (neither) return `bool`. `f64_min(a, b)` and `f64_max(a, b)` are Rust
@@ -6204,6 +6271,8 @@ bitwise operators reports `pruv: requires undefined: argument outside i64 in &` 
 or i64 overflow), and `/` `%` use the verifier's domain (divisor > 0 and dividend >= 0, otherwise panic).
 `--trust-callers` makes the public entry skip the `requires` checks (for benchmarking; callers must be trusted).
 It never skips the length bound below.
+`--contract-budget N` (`1..2**62`, default `2^30`) sets the per-call quantifier and aggregate iteration budget of the
+run-time `requires` checks above; a larger value never makes a false `requires` pass.
 
 ### Length bound at host boundaries
 The verifier assumes every array (and `Map`) parameter, every buffer field and every `str` has a length (byte length
@@ -6518,6 +6587,13 @@ R-7-5 `--emit exe|obj|ll|rs` is a Rust-driver option: `pruvc-rs` builds a native
 `pruvc.py` accepts the option only to report a diagnostic found before code generation; otherwise it stops with a
 command-line error ("unrecognized arguments: --emit ..."). Tests: [accept](tests/spec/r7_5_emit_obj.pruv),
 [reject](tests/spec/r7_5_emit_exe_entry.pruv).
+
+Other command-line options (both compilers unless noted): `--infer` turns on loop-invariant inference and
+`--show-inferred` (needs `--infer`) prints the per-loop inference record to stderr; `--rust-search PATH` (repeatable,
+not empty) is recorded with `--rust-extern` in the trust report and opens no file; `--also-llvm LL RS` (Rust source
+output only, `-o`, `LL` and `RS` pairwise distinct) also writes the LLVM IR and its Rust bindings from the same program;
+`--manifest PATH` names the program's own `pruv.json` (an existing file whose root is the input; not with `--lib`,
+docs/G4B_SPEC.md).
 
 ## 7a. Refinement types (STAGE 1, bundle A)
 A refinement is an annotation on a type that the compiler expands into the contracts of section 6; it adds no new
