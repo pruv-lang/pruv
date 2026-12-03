@@ -515,7 +515,7 @@ pub fn proc_prelude(hook: &str) -> String {
 
 /// G10 net A2 (docs/G10_NET_SPEC.md section 5): the Socket / Listener runtime (Python NET_PRELUDE, same text). std::net
 /// only; no threads and no queues. Lines of the form `//@hook NAME code` are test-only fault paths, dropped unless
-/// PRUV_NET_TEST_HOOK equals NAME.
+/// PRUV_NET_TEST_HOOK equals NAME and PRUV_TEST_HOOKS is 1.
 pub const NET_PRELUDE: &str = r##"#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 struct pruv_Socket {
     stream: ::std::option::Option<::std::net::TcpStream>,
@@ -763,6 +763,9 @@ fn pruv_cnet_byte(s: &pruv_Socket, i: i128) -> i128 {
 /// NET_PRELUDE with the test-only fault line of `hook` switched on (Python net_prelude); every other `//@hook` line is
 /// dropped, so an empty or unknown hook leaves no fault path at all.
 pub fn net_prelude(hook: &str) -> String {
+    // HW2-3: a stray PRUV_NET_TEST_HOOK in a build environment must not change product code; the hook is honoured only
+    // with the explicit switch PRUV_TEST_HOOKS=1 (tests/run_all.py sets both)
+    let armed = std::env::var("PRUV_TEST_HOOKS").as_deref() == Ok("1");
     let mut out: Vec<String> = Vec::new();
     for line in NET_PRELUDE.split('\n') {
         let t = line.trim_start();
@@ -771,7 +774,7 @@ pub fn net_prelude(hook: &str) -> String {
                 Some(i) => (&rest[..i], &rest[i + 1..]),
                 None => (rest, ""),
             };
-            if name == hook {
+            if armed && name == hook {
                 out.push(format!("{}{}", &line[..line.len() - t.len()], code));
             }
             continue;
@@ -8180,7 +8183,9 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
         lines
     }
     let owned_boundary = |key: &str| key == "string" || key.starts_with("vec<");
-    if !owned_boundary(&f.ret) && !f.params.iter().any(|p| owned_boundary(&p.ty)
+    // R-6f-11: a read `Option<[u16]>` entry parameter checks the `Some` array length too.
+    let u16_option = |key: &str| GType::from_key(key) == GType::new("option", vec![GType::array_u16()]);
+    if !owned_boundary(&f.ret) && !f.params.iter().any(|p| owned_boundary(&p.ty) || u16_option(&p.ty)
         || p.mode_pos.is_some() && g.table.decl(&p.ty).is_some()) {
         return Vec::new();
     }
@@ -8188,7 +8193,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     // Other public entries already check direct String parameters in len_guard.
     let mut lines: Vec<_> = f.params.iter().filter(|p| p.ty.starts_with("vec<")
         || p.ty == "string" && g.raw.as_deref() == Some("crate")
-        || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string())
+        || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string() || u16_option(&p.ty))
         .flat_map(|p| visit(&GType::from_key(&p.ty), &p.name, g, &mut helpers)).collect();
     lines.extend(helpers.into_values());
     lines
@@ -9920,9 +9925,17 @@ fn pruv_proc_hooked(stream: i64) -> bool {
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_start(q: &mut PruvProcStream) -> bool {
     let Some(f) = q.pipe.take() else { return true };
-    #[cfg(unix)]
-    { let _ = pruv_ev_sys::set_nonblocking(::std::os::unix::io::AsRawFd::as_raw_fd(&f), false); }
     let tx=PruvEvTx {route:q.rx.route.clone(),discard:q.discard.clone()};
+    // HW2-3: a pipe left non-blocking would make the blocking reader fail at random; a failed restore is the read
+    // error 7 (dropping the sender records it), not a silently non-blocking reader. It returns true: false means a
+    // thread that could not start, which a loop slot reports as setup error 2 in place of the 7
+    #[cfg(unix)]
+    {
+        if pruv_ev_sys::O_NONBLOCK != 0 && !pruv_ev_sys::set_nonblocking(::std::os::unix::io::AsRawFd::as_raw_fd(&f), false) {
+            drop(tx);
+            return true;
+        }
+    }
     let stream=q.stream;
     match ::std::thread::Builder::new().spawn(move || { let _guard=PruvEvThread::new(); pruv_proc_reader(f, tx, stream) }) {
         Ok(h) => { q.join = Some(h); true }
