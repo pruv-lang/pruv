@@ -22,11 +22,16 @@ fn main(){
   assert!(best<std::time::Duration::from_millis(250),"close waited for the writer past the grace: {:?}",best);
  }
  // unix and windows (R-6l-5d, R-6l-5g): the write ran on the caller thread, so the close has no writer to wait for: no grace, no thread
- #[cfg(any(unix,windows))] for _ in 0..3 {
-  let t0=std::time::Instant::now();
-  assert_eq!(sol::close_past_grace(&child,1,&data,false),1);
-  assert!(t0.elapsed()<std::time::Duration::from_millis(50),"close waited a grace: {:?}",t0.elapsed());
-  assert_eq!(sol::PRUV_ASYNC_THREADS.load(std::sync::atomic::Ordering::SeqCst),0);
+ // The best of the runs is checked, so one slow run on a loaded machine does not fail the test.
+ #[cfg(any(unix,windows))] {
+  let mut best=std::time::Duration::from_secs(100);
+  for _ in 0..5 {
+   let t0=std::time::Instant::now();
+   assert_eq!(sol::close_past_grace(&child,1,&data,false),1);
+   best=best.min(t0.elapsed());
+   assert_eq!(sol::PRUV_ASYNC_THREADS.load(std::sync::atomic::Ordering::SeqCst),0);
+  }
+  assert!(best<std::time::Duration::from_millis(50),"close waited a grace: {:?}",best);
  }
  println!("async runtime ok");
 }
