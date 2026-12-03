@@ -1843,6 +1843,12 @@ must_reject|must_reject/r6e_25_deque_second.pruv	2 cases: exit 2	llvm=142e92556e
 must_reject|must_reject/r6e_25_deque_shift_index.pruv	2 cases: exit 2	llvm=c855f05a3a4a	rust=c855f05a3a4a
 must_reject|must_reject/r6e_25_deque_vec.pruv	2 cases: exit 2	llvm=bfd6628e757e	rust=bfd6628e757e
 must_reject|must_reject/r6f_11_u16_option_result.pruv	2 cases: exit 2	llvm=27c3e8ebbb0b	rust=27c3e8ebbb0b
+must_reject|must_reject/r6f_7_escape.pruv	2 cases: exit 2	llvm=be7795e55136	rust=be7795e55136
+must_reject|must_reject/r6f_7_from_dup.pruv	2 cases: exit 2	llvm=3c8a58f2fd61	rust=3c8a58f2fd61
+must_reject|must_reject/r6f_7_from_empty.pruv	2 cases: exit 2	llvm=b5dbca95c4e0	rust=b5dbca95c4e0
+must_reject|must_reject/r6f_7_from_inout.pruv	2 cases: exit 2	llvm=c6b73026a735	rust=c6b73026a735
+must_reject|must_reject/r6f_7_utf8_boundary.pruv	2 cases: exit 2	llvm=969a8b48d068	rust=969a8b48d068
+must_reject|must_reject/r6f_7_utf8_invalid.pruv	2 cases: exit 2	llvm=1a0c3cd392f0	rust=1a0c3cd392f0
 must_reject|must_reject/r6f_8_option_param.pruv	2 cases: exit 2	llvm=e5b576570bfa	rust=e5b576570bfa
 must_reject|must_reject/r6f_8_string_error.pruv	2 cases: exit 2	llvm=9ca4f4ea50a2	rust=9ca4f4ea50a2
 must_reject|must_reject/r6f_9_inout_vec_string.pruv	2 cases: exit 2	llvm=306fe407e2ed	rust=306fe407e2ed

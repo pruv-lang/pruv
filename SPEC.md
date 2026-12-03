@@ -2124,7 +2124,8 @@ fn tree_count(t: Tree) -> i64
   are not handed back, and the moved arguments of a call belong to the callee from the call on. A future C ABI for
   owned collections must name the allocator in the symbol version (as `_v1` does) and give the free function with
   the value. Borrowed views lower to `{ ptr, i64 }` on LLVM (R-6g9-1) and borrowing structs (R-6g-11) to an
-  aggregate whose `ref` fields are that pair (R-6g9-2); neither crosses a host entry (`type/borrow_signature`).
+  aggregate whose `ref` fields are that pair (R-6g9-2); neither crosses a host entry (`type/borrow_signature`),
+  except the Rust `ref str` / `ref [u8]` entry result of R-6f-7.
   Tests: [accept LLVM tree](tests/spec/r6e_21_llvm_tree.pruv),
   [reject host entry](tests/spec/r6e_21_host_entry.pruv); measurements and the test table in
   [L3_LB3](docs/L3_LB3.md).
@@ -2250,7 +2251,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   end of the file, and any `#[` inside a body, is `parse/attribute_position`.
 - **Host entries.** In explicit mode only root `pub` non-generic functions are host entries. A parameter of
   collection, recursive or buffer-field type, or an `inout` parameter (section 6g, Host limits), is
-  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9 and R-6f-11. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3 and R-6f-8. Ordinary entries can be
+  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9 and R-6f-11. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3, R-6f-7 and R-6f-8. Ordinary entries can be
   exported through `--rust-bindings` and the LLVM
   `pruv_abi_<name>` interface. Child `pub` functions are for Pruv callers only. An optional root `main`
   must be `pub fn main() -> ()`. A child `main` is an ordinary function.
@@ -2294,6 +2295,25 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   is covered since L-gaps 13, [accept](tests/spec/lgaps13_entry_i64_buffer.pruv)); it keeps
   the plain-value and R-6e-6 entry rules and is otherwise `type/entry_signature`.
   `raw_entries` "c" and the LLVM backend reject it with `codegen/unsupported_type`.
+- R-6f-7 **Borrowed view entry results (LGAP-CONTRACT LG-3, 2026-12-04).** In explicit mode a root `pub` non-generic
+  host entry may return `ref str` or `ref [u8]` (R-6g-11) with `-> ref T from(p1, .., pn)`. The `from` list is
+  non-empty, names each parameter at most once, and names only direct read `str` / `[u8]` parameters (not `take`,
+  `inout`, a field path, `host`, a scalar or another type); anything else, and any other borrowed type at an entry
+  (`ref [u16]`, `Option<ref str>`, a borrowing struct), stays `type/borrow_signature`. The body follows R-6g-11:
+  a result whose provenance is outside the `from` list is `type/borrow_escape`, a `str` cut not proved on a
+  character boundary is `verify/utf8_boundary`, and a `[u8]` → `str` view not proved valid UTF-8 (for example by
+  `requires utf8_valid_span(b, lo, hi)`) is `verify/utf8_invalid`. The Rust entry is
+  `pub fn e<'a>(s: &'a str, ..) -> &'a str` (or `&'a [u8]`), body and wrapper, with no copy; the `raw_entries`
+  "unsafe" forwarder (`pub unsafe fn e<'a>`) and the `--proven-entries` twin (`&'a PruvStr` / `&'a PruvArr<u8>`)
+  keep the same lifetime, so the Rust borrow checker holds the host to it. A `--no-verify` build keeps the
+  R-6g-10 run-time boundary / UTF-8 checks of the view before it is returned. Entry `requires` are checked as for
+  other entries; `ensures` on the result are proved, not checked at run time (no run-time promise). The LLVM
+  backend, `--also-llvm`, `--rust-bindings` and the node bridge do not cover it: LLVM rejects the entry with
+  `codegen/unsupported_type`, and so does Rust `raw_entries` "c" (no C ABI). Tests: [runtime](tests/spec/r6f_7_view_results.pruv),
+  [unsafe forwarder](tests/spec/r6f_7_raw_unsafe.pruv), [proven twin](tests/spec/r6f_7_proven.pruv),
+  [bad from](tests/spec/r6f_7_from_inout.pruv), [escape](tests/spec/r6f_7_escape.pruv),
+  [UTF-8 boundary](tests/spec/r6f_7_utf8_boundary.pruv), [UTF-8 bytes](tests/spec/r6f_7_utf8_invalid.pruv),
+  [LLVM](tests/spec/r6f_7_llvm.pruv), [raw C](tests/spec/r6f_7_raw_c.pruv).
 - R-6f-8 **Owned String option entry results (LGAP-ENTRY LG-11, 2026-12-04).** In explicit mode a Rust host entry
   may return `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>` (R-6e-29) where `E` is a plain
   host value (a scalar such as `i64`, `f64` or `bool`, a tuple of plain values, or a plain enum or struct; a `String`
@@ -2540,8 +2560,8 @@ borrowed value is live.
     struct, and (borrowing struct only) a read parameter, a `let mut` local, an `inout` parameter (R-6g9-6) or a
     variant field of a borrowing enum (R-6g9-17).
     Anywhere else (`let mut` of a `ref` type, a parameter declared `ref`, `inout` of a `ref` type, `take`,
-    an enum payload except under R-6g9-17, a `Vec`/`Option`/map element or generic argument except the `Vec<B>` positions of R-6g9-18, a generic function, a host entry or `par` argument) is
-    `type/borrow_signature`.
+    an enum payload except under R-6g9-17, a `Vec`/`Option`/map element or generic argument except the `Vec<B>` positions of R-6g9-18, a generic function, a host entry (except the Rust
+    `ref str` / `ref [u8]` result of R-6f-7) or `par` argument) is `type/borrow_signature`.
   - *Results.* A function whose result is `ref T` or a borrowing struct writes `-> T from(p1, .., pn)` (`from` is
     contextual), naming at least one parameter, each at most once; each `pi` is a `[u8]` / `str` parameter (read or `inout`) or a
     borrowing-struct read parameter. A missing or bad `from` list is `type/borrow_signature`, and so is an `ensures`
