@@ -1767,6 +1767,12 @@ must_reject|tests/must_reject/r6e_25_deque_second.pruv	1 case: obl=3 1	--infer=6
 must_reject|tests/must_reject/r6e_25_deque_shift_index.pruv	1 case: obl=2 1	--infer=e1bcb079be75
 must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: obl=0 1	--infer=3956d391ed19
 must_reject|tests/must_reject/r6f_11_u16_option_result.pruv	1 case: obl=0 1	--infer=399b441bea12
+must_reject|tests/must_reject/r6f_7_escape.pruv	1 case: obl=0 1	--infer=f805ae6c9df4
+must_reject|tests/must_reject/r6f_7_from_dup.pruv	1 case: obl=0 1	--infer=23a41c75f46c
+must_reject|tests/must_reject/r6f_7_from_empty.pruv	1 case: obl=0 1	--infer=8163f5fda385
+must_reject|tests/must_reject/r6f_7_from_inout.pruv	1 case: obl=0 1	--infer=f35bc4e45bb7
+must_reject|tests/must_reject/r6f_7_utf8_boundary.pruv	1 case: obl=2 1	--infer=a3ffd39a5a42
+must_reject|tests/must_reject/r6f_7_utf8_invalid.pruv	1 case: obl=2 1	--infer=29a4121785d9
 must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: obl=0 1	--infer=4a258e369e3e
 must_reject|tests/must_reject/r6f_8_string_error.pruv	1 case: obl=0 1	--infer=4e69c535dd76
 must_reject|tests/must_reject/r6f_9_inout_vec_string.pruv	1 case: obl=0 1	--infer=a1edfa7309a1
