@@ -3837,7 +3837,8 @@ impl Checker {
                         "use an i64 or a plain enum error"));
                 }
             }
-            if f.ret != "string" && !string_result && !host_vector(&f.ret) && !self.is_result_record(&ret) && !self.is_result_enum(&ret) && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
+            // R-6f-12 (LG-27): a bare owned `Vec<String>` result moves to the Rust host by value.
+            if f.ret != "string" && f.ret != "vec<string>" && !string_result && !host_vector(&f.ret) && !self.is_result_record(&ret) && !self.is_result_enum(&ret) && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
                 sig.push(("the result".to_string(), f.ret.as_str()));
             }
             for (what, key) in sig {
