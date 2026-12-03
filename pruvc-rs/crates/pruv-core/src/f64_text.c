@@ -6,6 +6,7 @@ extern double strtod(const char *, char **);
 extern int snprintf(char *, size_t, const char *, ...);
 extern void *malloc(size_t);
 extern void free(void *);
+extern void pruv_panic_arith(const char *msg) __attribute__((noreturn));
 
 static int pruv_f64_word(const char *s, size_t n, const char *word) {
     for (size_t i = 0; i < n; ++i)
@@ -45,7 +46,7 @@ _Bool pruv_f64_parse(const char *data, size_t len, double *out) {
     }
     char local[256];
     char *copy = len < sizeof local ? local : malloc(len + 1);
-    if (!copy) return 0;
+    if (!copy) pruv_panic_arith("allocation failed"); /* f64_text.ll: alloc.fail */
     for (i = 0; i < len; ++i) copy[i] = data[i];
     copy[len] = 0;
     *out = strtod(copy, 0);

@@ -119,7 +119,11 @@ cond.false:                                       ; preds = %if.end78
 cond.end:                                         ; preds = %if.end78, %cond.false
   %cond = phi ptr [ %call81, %cond.false ], [ %local, %if.end78 ]
   %tobool82.not = icmp ne ptr %cond, null
-  br i1 %tobool82.not, label %for.cond.preheader, label %cleanup96
+  br i1 %tobool82.not, label %for.cond.preheader, label %alloc.fail
+
+alloc.fail:                                       ; preds = %cond.end
+  call void @pruv_panic_arith(ptr @pruv_alloc_failed_msg)
+  unreachable
 
 for.cond.preheader:                               ; preds = %cond.end
   %cmp85163.not = icmp eq i64 %len, 0
@@ -147,7 +151,7 @@ if.then94:                                        ; preds = %for.end
   call void @free(ptr nonnull %cond)
   br label %cleanup96
 
-cleanup96:                                        ; preds = %for.end, %if.then94, %cond.end
+cleanup96:                                        ; preds = %for.end, %if.then94
   br label %return
 
 return:                                           ; preds = %cleanup96, %if.end47, %if.end53, %lor.lhs.false66, %land.lhs.true69, %if.else, %entry

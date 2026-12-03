@@ -1,0 +1,5 @@
+// SD-LANG-33: a raw [f64] host argument above 2^40 elements stops before the body (SPEC section 7, R-6z1-7).
+pub fn f(a: [f64]) -> f64 {
+  if len(a) > 0 { return a[0]; }
+  return 0.0;
+}

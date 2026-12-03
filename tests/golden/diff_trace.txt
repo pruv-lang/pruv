@@ -2917,6 +2917,8 @@ runtime|tests/runtime/sdl32_rt_u16key_bool.pruv	1 case: obl=24 1	default=15af17f
 runtime|tests/runtime/sdl32_rt_vec_string.pruv	1 case: obl=15 1	default=829d2ed94f78
 runtime|tests/runtime/sdl32_rt_vec_string_more.pruv	1 case: obl=30 1	default=c526cbccab21
 runtime|tests/runtime/sdl33_rt_f64_compound.pruv	1 case: obl=10 1	default=6262da72f77b
+runtime|tests/runtime/sdl33_rt_f64_contract_index.pruv	1 case: obl=2 1	default=961ce0d275e2
+runtime|tests/runtime/sdl33_rt_f64_host_len.pruv	1 case: obl=1 1	default=862987f65ca9
 runtime|tests/runtime/sdl33_rt_f64_scalar.pruv	1 case: obl=2 1	default=9ce71188b14d
 runtime|tests/runtime/sdl33_rt_f64_text.pruv	1 case: obl=20 1	default=3af9616270ca
 runtime|tests/runtime/sdl33_rt_f64_vec.pruv	1 case: obl=81 1	default=43c6b734a7fd

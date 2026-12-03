@@ -9340,7 +9340,7 @@ impl<'a> FnGen<'a> {
                 let value = self.cev(e)?;
                 self.spill(&value)
             }
-            Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|ty| native_deque(ty) || crate::gtype::key_is_owned_descriptor(ty)) => {
+            Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|ty| native_deque(ty) || ty == "vec<f64>" || crate::gtype::key_is_owned_descriptor(ty)) => {
                 let ty = need_ty(expr_ty(&x.array))?;
                 let elem = native_vec_elem(ty).ok_or_else(|| IDX_ERR.to_string())?;
                 let ptr = self.cx(&x.array)?;
@@ -12357,7 +12357,8 @@ fn float_signature(f: &Function) -> bool {
 
 // Scalar floating-point entries pass double in the platform floating-point ABI.
 // Keep the Rust declaration and external IR signature together.
-fn float_entry(f: &Function, prefix: &str, callee: &str, target: AbiTarget) -> (String, String) {
+fn float_entry(f: &Function, m: &mut Mod, callee: &str, target: AbiTarget) -> (String, String) {
+    let prefix = m.sym_pre.clone();
     let symbol = format!("{prefix}pruv_abi_{}", mangle(&f.name));
     let mut external = Vec::new();
     let mut internal = Vec::new();
@@ -12372,6 +12373,11 @@ fn float_entry(f: &Function, prefix: &str, callee: &str, target: AbiTarget) -> (
             internal.extend([format!("ptr %a{i}"), format!("i64 %n{i}")]);
             rust_params.extend([format!("a{i}: *const f64"), format!("n{i}: i64")]);
             args.extend([format!("a{i}.as_ptr()"), format!("a{i}.len() as i64")]);
+            // SPEC section 7: a raw array length outside 0..=2^40 stops the program before the body (exit 101).
+            let msg = m.string("array length");
+            m.uses_repr = true;
+            body.push_str(&format!("  %ln.p{i} = icmp ugt i64 %n{i}, {}\n  br i1 %ln.p{i}, label %len.bad.{i}, label %len.ok.{i}\n\
+                len.bad.{i}:\n  call void @pruv_panic_repr(i64 %n{i}, ptr {msg})\n  unreachable\nlen.ok.{i}:\n", 1u64 << 40));
             continue;
         }
         let t = lty(&p.ty);
@@ -12958,7 +12964,7 @@ fn gen_llvm_body(
             }
             if host && float_signature(f) && f.foreign.is_none() {
                 let callee = if checked && !trust_callers { "entry" } else { "body" };
-                let (ir, binding) = float_entry(f, &m.sym_pre, callee, target);
+                let (ir, binding) = float_entry(f, &mut m, callee, target);
                 chunks.push(ir);
                 float_bindings.push_str(&binding);
             }
@@ -12991,7 +12997,7 @@ fn gen_llvm_body(
         if !crate::emit_common::is_spec_fn(&f.name) && !coll {
             // G3: a generic specialization has no ABI symbol
             if float_signature(f) {
-                let (ir, binding) = float_entry(f, &m.sym_pre, "entry", target);
+                let (ir, binding) = float_entry(f, &mut m, "entry", target);
                 chunks.push(ir);
                 float_bindings.push_str(&binding);
                 continue;

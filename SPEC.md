@@ -1662,7 +1662,7 @@ fn tree_count(t: Tree) -> i64
   drained in place. A slot view is only a direct borrowed text argument (`type/foreign_owned_type` for any other position,
   such as the text argument of `string_push_str`), and a field moved out of a record must be reassigned by the next
   statement (`type/foreign_move`). Nothing new is assumed: the view, clone and drop rules are R-6e-31f; allocation
-  balance is checked on both backends. Tests: [runtime](tests/runtime/sdl33_rt_vec_string_mixed.pruv), rejected:
+  balance is compared on the LLVM backend (the Rust run checks the output only). Tests: [runtime](tests/runtime/sdl33_rt_vec_string_mixed.pruv), rejected:
   [slot view in an owned position](tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv),
   [field moved out and kept](tests/must_reject/sdl33_vecstr_field_move_kept.pruv).
 - R-6e-31g **`Option<P>` of a plain collection struct (SD-LANG-10, 2026-12-01).** `P` is a non-generic, non-recursive
@@ -4510,7 +4510,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   builtins that write `P` (`store_be`, `copy_within`, `arr_push` and the like) are `type/recursive_borrow` too. Code:
   Rust emits `for &x in P.iter() { .. }` (with `let x = x as i64;` for `[u8]`/`[u16]` and for a refined array kept in
   a narrow storage layout), with no index or bound check; LLVM
-  emits the counted loop with unchecked element reads. A loop over `Vec<i64>` or `Vec<bool>` runs on both backends (native LLVM vectors, R-6p-12); other `Vec` loops are Rust only (P4-2 `type/for_iterable` for non-scalar binders), except a `Vec` of a plain struct or enum (R-6q-7), which runs on both.
+  emits the counted loop with unchecked element reads. A loop over `Vec<i64>`, `Vec<bool>` or (SD-LANG-33, R-6z1-5) `Vec<f64>` runs on both backends (native LLVM vectors, R-6p-12); other `Vec` loops are Rust only (P4-2 `type/for_iterable` for non-scalar binders), except a `Vec` of a plain struct or enum (R-6q-7), which runs on both.
   Tests: [accept](tests/spec/r6q_2_accept.pruv), [reject](tests/spec/r6q_2_reject.pruv),
   [false contract](tests/spec/r6q_2_reject_contract.pruv), [runtime](tests/runtime/p4_rt_for.pruv),
   [Vec runtime](tests/runtime/p4_rt_for_vec.pruv), [layout and sibling runtime](tests/runtime/p4_rt_for_layout.pruv),
@@ -4902,7 +4902,7 @@ fn is_digit(c: char) -> bool
   [for binder](tests/must_reject/p7_const_for_binder.pruv), [char from int](tests/must_reject/p7_const_char_int.pruv),
   [negative division](tests/must_reject/p7_const_neg_div.pruv).
 - R-6t-4 **Fixed-length arrays (values).** `[T; N]` is a local value type written in a `let` annotation;
-  `T` is a scalar integer of any width, `char`, `bool` or (Rust back end, R-6z1-6) `f64` (8 bytes), and `N` is a closed constant expression (literals,
+  `T` is a scalar integer of any width, `char`, `bool` or (both back ends since SD-LANG-33, R-6z1-6) `f64` (8 bytes), and `N` is a closed constant expression (literals,
   constants, `+ - * / %`, casts) evaluated in its own width, `>= 0`; `N = 0` is allowed. One array holds at most
   65536 bytes (element size times `N`, overflow included). The literals are `[a, b, c]` (all elements of one type; an
   annotation fixes it, otherwise the first element that is not a bare integer literal, otherwise `i64`) and `[x; N]`
@@ -5693,9 +5693,10 @@ monomorphization a trait call is an ordinary method call.
 ## 6z1. Floating point: f64 (P18a)
 
 `f64` is IEEE binary64 with exact semantics: the proof sort is `FloatingPoint(11, 53)` with round to nearest even,
-NaN and both infinities are values, and nothing is modelled as a real number or assumed non-NaN. No built-in reads
-the sign bit or a NaN payload; the sign of a zero shows only through arithmetic (`1.0 / z`), which is modelled exactly. Design: docs/RUST_PARITY_SPEC.md section 15. Rust
-back end only (R-6z1-5).
+NaN and both infinities are values, and nothing is modelled as a real number or assumed non-NaN. The sign bit
+shows through arithmetic (`1.0 / z`), which is modelled exactly, and through `f64_to_bits` (R-6z1-12); no built-in reads a NaN
+payload. Design: docs/RUST_PARITY_SPEC.md section 15. Both back ends since SD-LANG-33, with the LLVM limits of R-6z1-5
+and R-6z1-7.
 
 - R-6z1-1 **Type and literals.** `f64` is a scalar type of locals, parameters, results, `let mut`, assignment,
   conditions and contracts, and a component of other types (R-6z1-6) and of host, trusted and foreign signatures
@@ -5753,9 +5754,14 @@ back end only (R-6z1-5).
   grammar (sign, digits with an optional dot and exponent, `inf`/`infinity`/`nan` in any case) and then rounds with
   `strtod`; display prints the shortest round-trip digits without an exponent, as Rust `Display`. Both are checked
   byte-for-byte against the Rust back end on 4000 bit patterns (subnormals included) in
-  [the runtime case](tests/runtime/sdl33_rt_f64_text.pruv). Still `codegen/unsupported_type` on LLVM ("f64 (P18a) needs
-  the Rust backend"): a `HashMap`, `HashSet` or `VecDeque` holding `f64` ([map](tests/spec/r6z1_map_llvm.pruv)) and the
-  host and foreign forms of R-6z1-7. Tests: [run](tests/spec/r6z1_run.pruv),
+  [the runtime case](tests/runtime/sdl33_rt_f64_text.pruv). Parse and display call the C library's `strtod` and `snprintf`, so they assume the process runs in the C locale
+  (pruv never calls `setlocale`; a host program that switches `LC_NUMERIC` is outside this row, carried to SD-LANG-34).
+  The parse copy of an input of 256 bytes or more is heap allocated; an allocation failure ends the program with
+  "allocation failed" (it is not a parse failure). Rejected positions of collections holding `f64`: a key or set
+  element (`HashMap<f64, i64>`, `HashSet<Option<f64>>`) is `type/f64_key` on both back ends; `VecDeque<f64>` is
+  `type/foreign_owned_type`; a map value (`HashMap<i64, f64>`, [map](tests/spec/r6z1_map_llvm.pruv)) is LLVM
+  `codegen/unsupported_type` ("f64 (P18a) needs the Rust backend"), as are the host and foreign forms of R-6z1-7. A
+  runtime contract may index a `Vec<f64>` payload ([runtime](tests/runtime/sdl33_rt_f64_contract_index.pruv)). Tests: [run](tests/spec/r6z1_run.pruv),
   [LLVM](tests/spec/r6z1_llvm.pruv), [LLVM contract](tests/spec/r6z1_llvm_contract.pruv),
   [LLVM text](tests/spec/r6z1_text_llvm.pruv),
   [LLVM unused field](tests/spec/r6z1_llvm_field.pruv), [LLVM nested parameter](tests/spec/r6z1_llvm_param.pruv),
@@ -5812,7 +5818,9 @@ back end only (R-6z1-5).
   `f64` runs when every parameter is `bool`, an integer, `f64` or a read-only `[f64]` and the return is `unit`, `bool`,
   an integer or `f64`; any other such entry (a record, `Vec<f64>`, `str`, `take`, `inout`), an entry under an explicit
   raw-entry list and a foreign function with `f64` in its signature are `codegen/unsupported_type` ("f64 (P18a) needs
-  the Rust backend"). Tests:
+  the Rust backend"), unless an earlier ABI check reports first (an `inout` struct parameter, for example, is reported
+  as such). A `[f64]` argument longer than 2^40 elements stops with "invalid representation (array length)" as other
+  host arrays do ([runtime](tests/runtime/sdl33_rt_f64_host_len.pruv)). Tests:
   [LLVM record across the host ABI](tests/spec/r6z1_compound_llvm.pruv), [LLVM `str` next to `f64`](tests/spec/r6z1_host_mixed_llvm.pruv),
   [host and trusted](tests/spec/r6z1_host.pruv), [G6 turns](tests/spec/r6z1_g6_turns.pruv),
   [LLVM host entry](tests/spec/r6z1_host_llvm.pruv), [Option<f64> host field](tests/spec/r6z1_host_opt.pruv),
@@ -5855,7 +5863,7 @@ back end only (R-6z1-5).
   proof sort; no builtin reads a NaN payload; `f64_to_bits` (R-6z1-12) gives a NaN an unknown pattern. The argument is checked
   against `u64` (an `i64` value is `type/type_mismatch`). In a contract the argument is an unbounded integer and
   `f64_from_bits` reads its low 64 bits (the proof's `int2bv(64)`, the Rust `(x as u64)` of the runtime check), so
-  `f64_from_bits(x + 1)` at `x == u64::MAX` is `0.0`. Rust backend only, like every `f64` (R-6z1-1); a struct invariant
+  `f64_from_bits(x + 1)` at `x == u64::MAX` is `0.0`. Both back ends, like every scalar `f64` (R-6z1-1, R-6z1-5); a struct invariant
   is proof-only (never compiled, R-6e LG16), so an `f64` there (`invariant f64_from_bits(0) == 0.0` over integer
   fields) is not an `f64` position and LLVM accepts the program. Tests:
   [accept](tests/spec/r6z1_from_bits.pruv), [wrong ensures](tests/spec/r6z1_from_bits_wrong.pruv),
@@ -5866,7 +5874,7 @@ back end only (R-6z1-5).
   For a NaN the proof value is an unknown `u64` that decodes to a NaN: the proof sort has one NaN while Rust keeps the
   payload, so no NaN payload is ever proved. The argument must be one `f64` (`type/type_mismatch`, `type/arity`); a
   type argument is `type/type_arity` and a function named `f64_to_bits` is `type/reserved`. In a contract the
-  result is an integer in `0..2^64`. Rust backend only (R-6z1-1). Tests: [accept](tests/spec/r6z1_to_bits.pruv),
+  result is an integer in `0..2^64`. Both back ends (R-6z1-1, R-6z1-5). Tests: [accept](tests/spec/r6z1_to_bits.pruv),
   [NaN payload](tests/spec/r6z1_to_bits_nan.pruv), [i64 argument](tests/spec/r6z1_to_bits_type.pruv),
   [two arguments](tests/spec/r6z1_to_bits_arity.pruv),
   [runtime](tests/runtime/sdl4_rt_to_bits.pruv).
