@@ -451,6 +451,9 @@ Open rows (carried to SHAPE-DIFF-28; none was introduced by J/ABI except where n
   (host/src/lib.rs `render`); the hand writes each Row straight to the output. Same redesign as the read ABI.
 - R27-2 finish shape: generated clips the prompt and checks the 200-turn cap at admission and outputs by reverse
   index; the hand clips in `finish`, then `take(200)`, `truncate`, `reverse` (hand/codex.rs 675-681).
+  SHAPE-DIFF-44/45: `h.turns.truncate(kept); h.turns.reverse();` plus a forward loop verified once at Mac load ~8, but at
+  load 18-26 (Mac, 383 s) and on a PC lane it gave verify_unknown (timeout) in the plan items loop of `finish`
+  (read.pruv:169-175, also with the plan facts named in the invariant instead of `ok(h)`); reverted, still OPEN.
 - R27-3 numbers: a member holding `1e400` (or `updatedAt: 0.0` / `0e0` / `-0.0`) is read by the tape without a
   float conversion; the hand's serde_json skips the line (1e400) or prints the epoch (0.0). Pre-existing number policy.
 - R27-4 limits order: folder over 1,000,000 bytes gives `input-too-large` before `engine-missing` (hand: reverse);
