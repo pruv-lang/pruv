@@ -102,10 +102,9 @@ pub fn codex_list(binary: str, argv: str, cwd: str, folder: str, timeout_ms: i64
   if ctl.fail != 0 { return quit0w(move l, slot, ctl.fail, ctl.stage); } // hand `open(..).and_then(..)`: no request after a failed open
   // hand `rpc.call(..)`: the request is built, then Rpc::send finds stdin closed (SHAPE-DIFF-22 R06 order)
   let rq: [u8] = crate::rpc::req_list(2, folder);
-  if ctl.fail == 0 {
-    ctl.stage = 3;
-    l = crate::rpc::closed(move l, slot, overall, inout ctl, inout st);
-  }
+  // ctl.fail == 0 here (the open failure returned above; the request builder does not take ctl)
+  ctl.stage = 3;
+  l = crate::rpc::closed(move l, slot, overall, inout ctl, inout st);
   if ctl.fail != 0 { return quit0w(move l, slot, ctl.fail, ctl.stage); }
   l = crate::transport::send(move l, slot, rq, timeout_ms);
   let mut events: i64 = 0;
@@ -170,10 +169,9 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
   if ctl.fail != 0 { return quit0w(move l, slot, ctl.fail, ctl.stage); } // hand `open(..).and_then(..)`: no request after a failed open
   // thread/read: any error response is not-found; the conversation's cwd must be the chosen folder
   let rq: [u8] = crate::rpc::req_read(2, thread);
-  if ctl.fail == 0 {
-    ctl.stage = 4;
-    l = crate::rpc::closed(move l, slot, overall, inout ctl, inout st);
-  }
+  // ctl.fail == 0 here (the open failure returned above; the request builder does not take ctl)
+  ctl.stage = 4;
+  l = crate::rpc::closed(move l, slot, overall, inout ctl, inout st);
   if ctl.fail != 0 { return quit0w(move l, slot, ctl.fail, ctl.stage); }
   l = crate::transport::send(move l, slot, rq, timeout_ms);
   let mut title: str = "";

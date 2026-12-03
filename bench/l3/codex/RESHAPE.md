@@ -646,3 +646,24 @@ consumers' tests). `fixtures/pending_sd28.json` keeps the case.
 - parse::record word-at-a-time scan: `parse::string_token_valid` calls the new `parse::skip_to_escape` (serde_json
   `SliceRead::skip_to_escape`: first-byte check, 8-byte SWAR words, byte tail; caller `pos == end` EOF error) (pkgs/RESHAPE.md SHAPE-DIFF-37). No hand change.
   test_impl 161/161 on ts/oracle, hand/rust, rs/rust, rs/llvm (Mac).
+
+### SHAPE-DIFF-37 review (Codex gpt-6.2-astra xhigh, research 2156da84)
+
+Per-function review of the generated Rust (before `skip_to_escape`, with the first `skip_words` draft) against
+`hand/codex.rs`, 32 rows N1-N32; 27 name known rows (R13, 4.3f-*, SD28-R*, TH, R28-R33, UL, J, R27-*, SL, R20, R35,
+R02, R25, ST, R05, IT, R26, R15, P16-2, ABI, 4.4e-*). New rows:
+- OPEN FIX SD37-N1 (behavior) nesting limit: `pkgs/parse` `open_container` rejects when `depth == 128` (root at depth 0,
+  so a line with 128 nested containers is accepted); serde_json 1.0.154 `remaining_depth = 128` is decremented before
+  the zero test, so the hand rejects the 128th nested container and skips that line. The oracle (`JSON.parse`) has no
+  limit and the json hand (`json/hand/hand_json.rs` `MAX_DEPTH`) matches pkgs/parse, so no hand change; the codex
+  path needs a per-caller depth bound as R27-4 (b) did for the record cap. No fixture has a 128-deep line (missing case).
+  Carried to SHAPE-DIFF-38.
+- N2 word scan: closed by `parse::skip_to_escape` (first-byte check, `pos + 8 <= end` words, byte tail) except the
+  `trailing_zeros() / 8` jump into the hit word (gap SD37-TZ; the byte tail rescans that word).
+- N3 `harness.rs` `main` (test driver: `unwrap` on mode/binary, argument building before the thread id check): not the
+  product path; no change.
+- N7 compiler runtime `pruv_proc_spawn_in` / `pruv_proc_batch` (Unix SIGPIPE ignore before the first spawn, Windows
+  `.bat`/`.cmd` reject): pruvc-rs runtime, no RUST_PARITY row yet; bench may not change it.
+- CLOSED SD37-N11 `root.pruv` list/read: after the open failure return, the `if ctl.fail == 0` around
+  `ctl.stage = 3/4; rpc::closed(..)` is dropped (the request builder does not take `ctl`), as the hand `rpc.call(..)`
+  after `open(..)?`. No hand change.
