@@ -1,0 +1,11 @@
+{
+  "gen_contains": [
+    "pub fn valid_effort(effort: &::std::option::Option<::std::vec::Vec<u16>>) -> bool"
+  ],
+  "run": {
+    "backends": ["rust"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["true false false true false"]
+  }
+}

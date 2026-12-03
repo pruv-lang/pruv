@@ -2250,7 +2250,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   end of the file, and any `#[` inside a body, is `parse/attribute_position`.
 - **Host entries.** In explicit mode only root `pub` non-generic functions are host entries. A parameter of
   collection, recursive or buffer-field type, or an `inout` parameter (section 6g, Host limits), is
-  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4 and R-6f-6. The same restriction applies to results, subject to R-6p-8, R-6f-1 and R-6f-3. Ordinary entries can be
+  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9 and R-6f-11. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3 and R-6f-8. Ordinary entries can be
   exported through `--rust-bindings` and the LLVM
   `pruv_abi_<name>` interface. Child `pub` functions are for Pruv callers only. An optional root `main`
   must be `pub fn main() -> ()`. A child `main` is an ordinary function.
@@ -2294,6 +2294,26 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   is covered since L-gaps 13, [accept](tests/spec/lgaps13_entry_i64_buffer.pruv)); it keeps
   the plain-value and R-6e-6 entry rules and is otherwise `type/entry_signature`.
   `raw_entries` "c" and the LLVM backend reject it with `codegen/unsupported_type`.
+- R-6f-8 **Owned String option entry results (LGAP-ENTRY LG-11, 2026-12-04).** In explicit mode a Rust host entry
+  may return `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>` (R-6e-29) where `E` is a plain
+  host value (an `i64`, `bool` or a plain enum or struct; a `String` error stays `type/entry_signature`). The Rust
+  entry returns the value as is (`pub fn e(..) -> ::std::option::Option<::std::string::String>`), so the host owns
+  the moved-out string without a copy; its length is trusted like an R-6p-8 `String` result. Parameters of these
+  types stay `type/entry_signature`. LLVM and `--rust-bindings` reject the entry with `codegen/unsupported_type`
+  (no C ABI yet). Tests: [runtime](tests/spec/r6f_8_string_results.pruv), [LLVM](tests/spec/r6f_8_llvm.pruv),
+  [String error](tests/spec/r6f_8_string_error.pruv).
+- R-6f-9 **`Vec<String>` entry parameters (LGAP-ENTRY LG-13, 2026-12-04).** In explicit mode a Rust host entry may
+  take a read `words: Vec<String>` (Rust `&::std::vec::Vec<::std::string::String>`) or `take words: Vec<String>`
+  (Rust `::std::vec::Vec<::std::string::String>`, moved into the body without a copy). Like R-6p-8 the entry checks
+  the vector length and every string length against 2^40 before the body (`pruv: invalid representation`).
+  An `inout` `Vec<String>` stays `type/entry_signature`. LLVM and its bindings reject the entry with
+  `codegen/unsupported_type`. Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv), [LLVM](tests/spec/r6f_9_llvm.pruv).
+- R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
+  take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
+  `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
+  (R-6e-31h). A `take` parameter and an `Option<[u16]>` result stay `type/entry_signature`; LLVM keeps
+  `codegen/small_int_unsupported` (R-6p-9). Tests: [runtime](tests/spec/r6f_11_u16_option_param.pruv),
+  [take](tests/spec/r6f_11_take.pruv), [LLVM](tests/spec/r6f_11_llvm.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run

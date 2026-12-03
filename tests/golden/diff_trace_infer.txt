@@ -1760,6 +1760,10 @@ must_reject|tests/must_reject/r6e_25_deque_scalar.pruv	1 case: obl=0 1	--infer=f
 must_reject|tests/must_reject/r6e_25_deque_second.pruv	1 case: obl=3 1	--infer=68e190898ff1
 must_reject|tests/must_reject/r6e_25_deque_shift_index.pruv	1 case: obl=2 1	--infer=e1bcb079be75
 must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: obl=0 1	--infer=3956d391ed19
+must_reject|tests/must_reject/r6f_11_u16_option_result.pruv	1 case: obl=0 1	--infer=399b441bea12
+must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: obl=0 1	--infer=4a258e369e3e
+must_reject|tests/must_reject/r6f_8_string_error.pruv	1 case: obl=0 1	--infer=4e69c535dd76
+must_reject|tests/must_reject/r6f_9_inout_vec_string.pruv	1 case: obl=0 1	--infer=a1edfa7309a1
 must_reject|tests/must_reject/r6p19_arg.pruv	1 case: obl=0 1	--infer=0f05a4737474
 must_reject|tests/must_reject/r6p19_arg_order.pruv	1 case: obl=0 1	--infer=62218e0724f6
 must_reject|tests/must_reject/r6p19_array_result.pruv	1 case: obl=0 1	--infer=02cb8f39cef2

@@ -1,0 +1,12 @@
+{
+  "gen_contains": [
+    "pub fn total(words: &::std::vec::Vec<::std::string::String>) -> i64",
+    "pub fn keep(words: ::std::vec::Vec<::std::string::String>) -> i64"
+  ],
+  "run": {
+    "backends": ["rust"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["5 0", "4"]
+  }
+}
