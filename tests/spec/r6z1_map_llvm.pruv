@@ -1,4 +1,4 @@
-// spec: R-6z1-9 accept
+// spec: R-6z1-13 accept
 // SD-LANG-34: an f64 map value keeps its bit pattern in the 8-byte value slot on LLVM
 fn f() -> i64 ! alloc {
   let mut m: HashMap<i64, f64> = map_new::<i64, f64>();

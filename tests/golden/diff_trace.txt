@@ -2081,7 +2081,10 @@ must_reject|tests/must_reject/sdl33_vecstr_field_move_kept.pruv	1 case: obl=0 1	
 must_reject|tests/must_reject/sdl34_f64_host_bytes_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/sdl34_f64_map_record_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/sdl34_fm_branch_maybe_moved.pruv	1 case: obl=0 1	default=8e126c5d916a
+must_reject|tests/must_reject/sdl34_fm_hashset_take.pruv	1 case: obl=0 1	default=ba6771529847
 must_reject|tests/must_reject/sdl34_fm_inout_source.pruv	1 case: obl=0 1	default=b933ebaf1568
+must_reject|tests/must_reject/sdl34_fm_map_field_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/sdl34_fm_plain_param.pruv	1 case: obl=0 1	default=c06bf1a4b87c
 must_reject|tests/must_reject/sdl34_fm_reuse_moved_field.pruv	1 case: obl=0 1	default=4a1f722aaffc
 must_reject|tests/must_reject/sdl34_fm_whole_after_move.pruv	1 case: obl=0 1	default=0b2c98e9a901
 must_reject|tests/must_reject/sdl34_str_hop_read_param.pruv	1 case: obl=0 1	default=420921a855ec
@@ -2252,7 +2255,7 @@ runtime|tests/runtime/g10a_sdl25_direct_more.pruv	1 case: obl=420 1	default=75a8
 runtime|tests/runtime/g10a_sdl25_direct_spawn_fail.pruv	1 case: obl=21 1	default=efc2b1e53b79
 runtime|tests/runtime/g10a_sdl25_poll_fail.pruv	1 case: obl=136 1	default=11c9e2c5a254
 runtime|tests/runtime/g10a_sdl27_transport_order.pruv	1 case: obl=0 1	default=80d8786f8302
-runtime|tests/runtime/g10a_sdl34_end_order.pruv	1 case: obl=64 1	default=2e7a906fa466
+runtime|tests/runtime/g10a_sdl34_end_order.pruv	1 case: obl=1261 1	default=12c6bd06097e
 runtime|tests/runtime/g10n_r01_echo_bytes.pruv	1 case: obl=20 1	default=5f849bff2484
 runtime|tests/runtime/g10n_r02_chunks.pruv	1 case: obl=34 1	default=d7089f480410
 runtime|tests/runtime/g10n_r03_half_close.pruv	1 case: obl=21 1	default=ea83fc5ae5ad

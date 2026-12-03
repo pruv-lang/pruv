@@ -1,6 +1,6 @@
 // spec: R-6n-2 reject
 fn after_end(take l: Loop) -> Loop ! async, net, proc, alloc
-  requires ev_event_kind(l) == 3
+  requires ev_ok(l) && ev_cap(l) > 0 && ev_kind(l, 0) == 3 && ev_event_slot(l) == 0 && ev_event_kind(l) == 3
 {
  let mut m: Loop = ev_proc_read(move l, 0, 1, 65536);
  assert ev_size(m) == 0;

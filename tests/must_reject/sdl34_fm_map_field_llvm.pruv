@@ -1,0 +1,4 @@
+// SD-LANG-34 R-6g8-5b scope: a record with a HashMap field is Rust only (LLVM has no owned map fields)
+struct R { m: HashMap<i64, bool>, n: i64 }
+fn f(take r: R) -> i64 ! alloc { let d: HashMap<i64, bool> = move r.m; return r.n; }
+pub fn main() -> () { return; }

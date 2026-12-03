@@ -1,0 +1,4 @@
+// SD-LANG-34 R-6g8-5b scope: a plain (read) parameter cannot give up a field, even with a restore
+struct R { v: Vec<i64>, n: i64 }
+fn f(r: R) -> i64 ! alloc { let w: Vec<i64> = move r.v; r.v = vec_new::<i64>(); return r.n; }
+pub fn main() -> () { return; }

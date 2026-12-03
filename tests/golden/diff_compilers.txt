@@ -2162,7 +2162,10 @@ must_reject|must_reject/sdl33_vecstr_field_move_kept.pruv	2 cases: exit 2	llvm=9
 must_reject|must_reject/sdl34_f64_host_bytes_llvm.pruv	2 cases: exit 2	llvm=1ace61b23881	rust=506d6bdf58ae
 must_reject|must_reject/sdl34_f64_map_record_llvm.pruv	2 cases: exit 2	llvm=c5f451b59c01	rust=d58b52ada72b
 must_reject|must_reject/sdl34_fm_branch_maybe_moved.pruv	2 cases: exit 2	llvm=c7ce12912cca	rust=c7ce12912cca
+must_reject|must_reject/sdl34_fm_hashset_take.pruv	2 cases: exit 2	llvm=8758e3b21564	rust=8758e3b21564
 must_reject|must_reject/sdl34_fm_inout_source.pruv	2 cases: exit 2	llvm=8c1ddff1f8a6	rust=8c1ddff1f8a6
+must_reject|must_reject/sdl34_fm_map_field_llvm.pruv	2 cases: exit 2	llvm=dc488cb19ad3	rust=3433756775b8
+must_reject|must_reject/sdl34_fm_plain_param.pruv	2 cases: exit 2	llvm=0b2c4b16ca76	rust=0b2c4b16ca76
 must_reject|must_reject/sdl34_fm_reuse_moved_field.pruv	2 cases: exit 2	llvm=c2fe90be4e84	rust=c2fe90be4e84
 must_reject|must_reject/sdl34_fm_whole_after_move.pruv	2 cases: exit 2	llvm=3a4c752ffc5d	rust=3a4c752ffc5d
 must_reject|must_reject/sdl34_str_hop_read_param.pruv	2 cases: exit 2	llvm=a3efcff17d99	rust=a3efcff17d99
@@ -2415,7 +2418,7 @@ runtime|runtime/g10a_sdl25_poll_fail [--no-verify --foreign-checks all]	2 cases:
 runtime|runtime/g10a_sdl25_poll_fail [--no-verify]	2 cases: exit 2	llvm=7f6699c0042c	rust=4cd188b8a5b1
 runtime|runtime/g10a_sdl27_transport_order [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=c3b84656378f	rust=c3b84656378f
 runtime|runtime/g10a_sdl27_transport_order [default]	2 cases: exit 2	llvm=c3b84656378f	rust=c3b84656378f
-runtime|runtime/g10a_sdl34_end_order [--no-verify]	2 cases: exit 2	llvm=0e64209d7670	rust=85511db3500d
+runtime|runtime/g10a_sdl34_end_order [--no-verify]	2 cases: exit 2	llvm=085310ee9cd3	rust=6cbffcf9cc87
 runtime|runtime/g10n_r01_echo_bytes [--foreign-checks all]	2 cases: exit 2	llvm=66b13a841ca7	rust=72e3195a1133
 runtime|runtime/g10n_r01_echo_bytes [--foreign-checks off]	2 cases: exit 2	llvm=7d85325ce60f	rust=fea7251c0258
 runtime|runtime/g10n_r01_echo_bytes [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=cd3836120d1c	rust=cc8881543b57

@@ -7,6 +7,15 @@ fn low(x: i64) -> i64
   return trailing_zeros(x);
 }
 
+fn low_min(x: i64) -> i64
+  requires x == -9223372036854775807 - 1
+  ensures result == 63
+  ensures band(x, wrapping_shl(1, result)) != 0
+  ensures band(x, wrapping_add(wrapping_shl(1, result), -1)) == 0
+{
+  return trailing_zeros(x);
+}
+
 fn low8(x: u8) -> i64
   requires x == 40
   ensures result == 3

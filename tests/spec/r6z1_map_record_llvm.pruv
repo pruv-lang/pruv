@@ -1,4 +1,4 @@
-// spec: R-6z1-5 R-6z1-9 reject
+// spec: R-6z1-5 R-6z1-13 reject
 // SD-LANG-34: only a value of type exactly f64 is native; a record holding f64 as a map value stays Rust-only
 struct Turn { tools: f64 }
 fn f() -> i64 ! alloc {

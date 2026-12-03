@@ -1962,11 +1962,16 @@ fn tree_count(t: Tree) -> i64
   [return](tests/spec/p10_field_move_return.pruv), [return false contract](tests/spec/p10_field_move_return_false.pruv),
   [return from a read parameter](tests/spec/p10_field_move_return_borrowed.pruv).
   R-6g8-5b (SD-LANG-34, 2026-12-03, gap SD28-G1): the consuming form also covers fields of any collection type
-  (`Vec<T>`, `VecDeque<T>`, `HashMap<K, V>`, `HashSet<T>` for every element type), as in Rust where moving a
+  (`Vec<T>`, `VecDeque<T>`, `HashMap<K, V>` for every element type), as in Rust where moving a
   non-`Copy` field out of an owned binding is a partial move: `let d: VecDeque<It> = move r.q;` on a `take` record
-  `r` (or a `let` local record) needs no restore, later reads of the other fields stay valid, the rest of `r` drops at scope end on both back
-  ends, and every partial-move error above applies unchanged (an `inout` or plain root still needs the next-statement
-  restore). Tests: [accept](tests/spec/r6g8_5b_field_collection_move.pruv),
+  `r` (or a `let` local record) needs no restore, later reads of the other fields stay valid, the rest of `r` drops at
+  scope end, and every partial-move error above applies unchanged (an `inout` root still needs the next-statement
+  restore; a plain read parameter cannot give up a field at all, `type/foreign_move` even with a restore). Scope: a
+  record with a `HashSet` field is not an aggregate, so it cannot be a `take` parameter (`type/foreign_move` at the
+  function); `Vec`/`VecDeque` fields work on both back ends, a `HashMap` field is Rust only (LLVM
+  `codegen/unsupported_type`, owned map fields need the Rust back end). Scope tests:
+  [HashSet take](tests/must_reject/sdl34_fm_hashset_take.pruv), [plain parameter](tests/must_reject/sdl34_fm_plain_param.pruv),
+  [HashMap field on LLVM](tests/must_reject/sdl34_fm_map_field_llvm.pruv). Tests: [accept](tests/spec/r6g8_5b_field_collection_move.pruv),
   [runtime, alloc balance](tests/runtime/sdl34_rt_field_move_late.pruv),
   [moved field read](tests/must_reject/sdl34_fm_reuse_moved_field.pruv),
   [record after move](tests/must_reject/sdl34_fm_whole_after_move.pruv),
@@ -4508,7 +4513,7 @@ read by the checker, the verifier and both backends.
 - R-6p-20c **trailing_zeros lowest set bit (SD-LANG-34, 2026-12-03).** In code, the verifier also assumes that for
   `x != 0` bit `r` is the lowest set bit of `x`: on the 64-bit two's-complement pattern `P` of the argument
   (sign- or zero-extended from its own width; a nonzero value has the same low bits),
-  `P & (-P) == 1 << r`. So `band(x, 1 << r) != 0` and `band(x, (1 << r) - 1) == 0`. When the argument is a
+  `P & (-P) == 1 << r`. So `band(x, 1 << r) != 0` and `band(x, wrapping_add(wrapping_shl(1, r), -1)) == 0` (written with wrapping steps: for `r == 63`, `1 << 63` is `i64::MIN` and the plain `- 1` is out-of-range arithmetic). When the argument is a
   `load_le`/`load_be` word or a bit builtin result over one, the fact is stated on that recorded byte pattern, so
   a jump `pos + trailing_zeros(masked) / 8` to the first byte whose mask bit is set proves the byte facts of
   that byte (the serde `SliceRead::skip_to_escape` shape). Nothing changes for `x == 0` (`r == W`) or in
@@ -5819,7 +5824,7 @@ and R-6z1-7.
   The parse copy of an input of 256 bytes or more is heap allocated; an allocation failure ends the program with
   "allocation failed" (it is not a parse failure). Rejected positions of collections holding `f64`: a key or set
   element (`HashMap<f64, i64>`, `HashSet<Option<f64>>`) is `type/f64_key` on both back ends; `VecDeque<f64>` is
-  `type/foreign_owned_type`, and so are a struct key with an `f64` field and `HashMap<String, f64>`; R-6z1-9 (SD-LANG-34): a map value of type exactly `f64`
+  `type/foreign_owned_type`, and so are a struct key with an `f64` field and `HashMap<String, f64>`; R-6z1-13 (SD-LANG-34): a map value of type exactly `f64`
   (`HashMap<i64, f64>`, `HashMap<bool, f64>`) runs on LLVM too: the value keeps its 8-byte bit pattern in the table's i64
   value slot, so `-0.0` and every NaN payload come back from `map_get` unchanged, as in Rust
   ([map](tests/spec/r6z1_map_llvm.pruv), [runtime](tests/runtime/sdl34_rt_f64_map.pruv)); a map value that holds `f64`
