@@ -2133,3 +2133,29 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | SD26-END end-event order hook | a test hook so a fixture can check the R-6n-2 end-event order; added after the SD-LANG-36 cap, not started |
 | windows recheck of the SD-LANG-36 audit fixes | the R-6l-5g wait (recomputed deadline, `WAIT_TIMEOUT` 2 / failed wait 1, nanosecond round-up) was changed after the last windows lane run; rerun the windows lane once the home PC is back |
 | SD-LANG-36 end-audit optional rows | windows `FILE_FLAG_OVERLAPPED` assumption untested; non-explicit `float_entry` with an `inout` record next to `Option<i64>` may fail to build instead of `codegen/unsupported_type`; runtime cases for a padded map record value, `HashMap<bool, Turn>`, a mixed `inout` record, a stop while another host thread holds the stdout lock; windows sdl23 write-only elapsed check; stop-flush stream order check |
+
+### 19.74 SD-LANG-37 (2026-12-03)
+
+| item | done | rejects kept | proof story | LLVM |
+|---|---|---|---|---|
+| LLVM `Vec<struct>` truncate / reverse (R-6e-10b) | every element type a `Vec` may hold truncates (each removed element dropped once) and reverses in place on LLVM, as hand Rust; runtime `sdl37_rt_vec_struct_truncate` (both back ends); unblocks codex R27-2 `held.turns` | must_reject `sdl37_vec_struct_truncate_len`, `sdl37_vec_struct_reverse_elem` | unchanged (same `vec_truncate` / `vec_reverse` facts) | runs |
+| truncate of an `inout` `[T]` array (R-6g4-7, mcp gap T) | `arr_truncate(inout a, n)` and the method form `a.truncate(n)` on an array place; the length becomes `ite(n < len(old a), n, len(old a))` and kept elements are unchanged; unverified builds panic with `arr_truncate: n >= 0` on a negative count; spec `r6g4_7_arr_truncate`, runtime `sdl37_rt_arr_truncate` (both back ends, verified and `--no-verify`), `sdl37_rt_arr_truncate_neg` (exit 101) | spec `r6g4_7_arr_truncate_neg`; must_reject `sdl37_arr_truncate_neg` (`verify/call_requires`), `sdl37_arr_truncate_len` (`verify/ensures`), `sdl37_arr_truncate_readonly` (`type/inout_argument`) | new symbolic rule: precondition `n >= 0`, length as above, domain narrowed | runs (count guard and `select` min on LLVM) |
+| SD26-END end-event order hook (R-6n-2a) | under `PRUV_ASYNC_TEST_HOOK=end_defer` the first empty process read of each stream after the end event returns zero bytes without publishing its end once; normal builds hold no hook line; runtime `g10a_sdl37_end_defer`, spec `r6n_2a_end_defer_not_program` | must_reject `sdl37_end_defer_not_program` | unchanged | n/a (async runtime is the Rust back end) |
+| LLVM `f64` nested records and trusted optional results (R-6z1-13c, R-6z1-7d, R-6z1-7e) | nested flat records (`f64`, `i64`, `bool` or nested such records, at most 16 deep) use the C record layout on LLVM for map values and typed host parameters, results and `inout`; a trusted Rust call may return `Option<i64|bool>` or `Result<i64|bool>` on LLVM; runtime `sdl37_rt_f64_nested`, `sdl37_rt_f64_foreign_opt` (both back ends) | must_reject `sdl37_f64_map_nested_eq`, `sdl37_f64_nested_host_ensures`, `sdl37_f64_foreign_opt_ensures`, `sdl37_f64_foreign_opt_f64`; spec `r6z1_foreign_opt_f64` (trusted `Option<f64>` result still `codegen/unsupported_type`) | unchanged (values cross as bits) | runs for the rows above; raw C entries with `f64` stay `codegen/unsupported_type` |
+
+- Status: SD-LANG-37: LLVM `Vec<struct>` truncate / reverse (R-6e-10b), `inout` array truncate (R-6g4-7), the end_defer
+  test hook (R-6n-2a) and LLVM `f64` nested records / trusted optional results (R-6z1-13c, R-6z1-7d, R-6z1-7e) closed;
+  the rest moves to SD-LANG-38 (19.75).
+
+### 19.75 SD-LANG-38 (open, from SD-LANG-37)
+
+| item | state |
+|---|---|
+| LLVM raw C entries with `f64` | still `codegen/unsupported_type`; trusted `Option<f64>` / `Result<f64>` results also stay rejected on LLVM |
+| Windows `g10a_sdl19_write_timeout_wait` | needs PC: grandchild inherits the child's stdout handle; test or runtime decision open |
+| windows recheck of the SD-LANG-36 audit fixes (R-6l-5g) | needs PC: rerun the windows lane |
+| windows `FILE_FLAG_OVERLAPPED` assumption, sdl23 write-only elapsed check | needs PC |
+| `f64` text and the process locale; 19.67 optional end-audit rows | unchanged from 19.67 |
+| SD-LANG-34 / SD-LANG-36 end-audit optional rows | `trailing_zeros` over a `load_be` word; LLVM enum copy check after a str hop; `HashMap<bool, f64>` runtime; host `str` length stop at 2^40 next to `f64`; `tests/llvm_pending.txt` comment refresh; non-explicit `float_entry` with an `inout` record next to `Option<i64>`; runtime cases for a padded map record value, `HashMap<bool, Turn>`, a mixed `inout` record; stop-flush stream order check |
+| bench reshape after R-6g4-2a | bench side (SHAPE-DIFF-41), unchanged |
+| codex read cells CPU (SHAPE-DIFF-34), grok gap 20 | unchanged, still open |
