@@ -11852,7 +11852,9 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         "vec_at_mut" if elem != VIEW_ELEM && !g6_scalar(elem) => Some(elem),
         // SD-LANG-32: an owned String vector reserves like a view list (24-byte slots)
         "vec_reserve" if g6_scalar(elem) || elem == "string" => Some(elem),
-        "vec_truncate" | "vec_reverse" if !native_deque(ty) && (elem == "string" || g6_scalar(elem)) => Some(elem),
+        // SD-LANG-37 (R-6e-10b): any owned element (scalar, String, record, nested owned value); a view list stays
+        // rejected by the checker
+        "vec_truncate" | "vec_reverse" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
         "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || g6_scalar(elem) => Some(elem),
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)

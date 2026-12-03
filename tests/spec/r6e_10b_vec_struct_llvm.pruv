@@ -1,0 +1,23 @@
+// spec: R-6e-10b accept (SD-LANG-37): records with owned fields truncate and reverse on LLVM
+struct Turn { prompt: String, replies: i64, created: Option<String>, tags: Vec<i64> }
+
+fn f(inout x: Vec<Turn>) -> () {
+  x.truncate(1);
+  x.reverse();
+}
+
+fn keep(inout x: Vec<Turn>, size: i64) -> ()
+  requires size == len(x) && size >= 2
+  ensures len(x) == 1
+{
+  vec_truncate::<Turn>(inout x, 1);
+}
+
+fn flip(inout x: Vec<Turn>, size: i64) -> ()
+  requires size == len(x) && size >= 1
+  ensures len(x) == size
+{
+  vec_reverse::<Turn>(inout x);
+}
+
+pub fn main() -> () { return; }

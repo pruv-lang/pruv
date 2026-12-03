@@ -1208,10 +1208,15 @@ fn tree_count(t: Tree) -> i64
   keeps it) and keeps the prefix elements; `vec_reverse` keeps the length and makes `P[i] == old(P)[len - 1 - i]`.
   Sibling fields are preserved. Rust emits hand `P.truncate((n) as usize);` / `P.reverse();` (with a run-time
   `n >= 0` check failing as a foreign `requires` violation unless the catalog runs unchecked, R-6e-18). LLVM
-  supports `Vec<T>` of a scalar element or `String`: truncate drops the removed owned elements once and keeps the
-  buffer, reverse swaps slots in place with no allocation; other element types are rejected as for `vec_clear`.
+  supports `Vec<T>` of every element type a `Vec` may hold (scalar, `String`, and since SD-LANG-37 records with
+  owned fields, e.g. codex `held.turns: Vec<Turn>`): truncate drops each removed element once (a record drops its
+  owned fields) and keeps the buffer, reverse swaps whole slots in place with no allocation, as hand Rust.
   Tests: [accept](tests/spec/r6e_10b_vec_truncate.pruv), [accept LLVM](tests/spec/r6e_10b_vec_truncate_llvm.pruv),
-  [runtime](tests/runtime/sdl34_rt_vec_truncate.pruv), [runtime `Vec<bool>`](tests/runtime/sdl35_rt_reverse_bool.pruv); must_reject
+  [accept LLVM records](tests/spec/r6e_10b_vec_struct_llvm.pruv),
+  [runtime](tests/runtime/sdl34_rt_vec_truncate.pruv), [runtime `Vec<bool>`](tests/runtime/sdl35_rt_reverse_bool.pruv),
+  [runtime records](tests/runtime/sdl37_rt_vec_struct_truncate.pruv); must_reject
+  [record element claim](tests/must_reject/sdl37_vec_struct_reverse_elem.pruv),
+  [record length claim](tests/must_reject/sdl37_vec_struct_truncate_len.pruv),
   [negative count](tests/must_reject/sdl34_vec_truncate_neg.pruv),
   [length claim](tests/must_reject/sdl34_vec_truncate_len.pruv),
   [element claim](tests/must_reject/sdl34_vec_reverse_elem.pruv),
