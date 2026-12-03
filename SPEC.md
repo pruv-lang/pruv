@@ -1091,7 +1091,11 @@ fn tree_count(t: Tree) -> i64
   every map type reaches the map rules. The verifier uses an integer map index
   `u16key(n, lambda i. ite(0 <= i < n, a[i], 0))`, where `n` is the length, `a` the unit array and `u16key`
   one uninterpreted function without axioms: keys with equal length and units are the same term, other keys
-  are unconstrained. The LLVM backend reports `codegen/unsupported_type` (tests/llvm_pending.txt). Tests:
+  are unconstrained. LLVM (SD-LANG-32): the map is a native chained hash table; the hash and equality read the key's
+  `len` units (equality is a length compare then `memcmp` of `2 * len` bytes), `map_insert` takes the moved key buffer
+  (a key already present frees the new buffer and keeps the stored one, as Rust `HashMap::insert`), lookups borrow the
+  key, and `map_remove` and the map drop free the stored keys; output and allocation balance match the Rust backend
+  ([i64 runtime](tests/runtime/sdl31_rt_u16_key_map.pruv), [bool runtime](tests/runtime/sdl32_rt_u16key_bool.pruv)). Tests:
   [accept](tests/spec/r6e_5a_u16_key_map.pruv), [lookup proof](tests/spec/r6e_5a_u16_key_found.pruv), [key written unit by unit](tests/spec/r6e_5a_u16_key_tail.pruv),
   rejected also: [map_updated](tests/must_reject/sdl31_u16key_updated.pruv), [generic user fn](tests/must_reject/sdl31_u16key_user_fn.pruv),
   [set of maps](tests/must_reject/sdl31_u16key_set_of_map.pruv), [inout map](tests/must_reject/sdl31_u16key_inout_map.pruv),
@@ -1188,7 +1192,7 @@ fn tree_count(t: Tree) -> i64
   field in an arm. It follows the place and alias rules of R-6e-4 and the statement rules of R-6g-1.
   Rust emits `P.clear();`, which keeps capacity and needs no `alloc`. The verifier sets the length
   to zero and preserves sibling fields and other elements of outer collections. LLVM supports clearing
-  `Vec<i64>`, `Vec<bool>` and `VecDeque<S>` (R-6e-25). Tests:
+  `Vec<i64>`, `Vec<bool>`, `Vec<String>` (R-6e-31f) and `VecDeque<S>` (R-6e-25). Tests:
   [accept](tests/spec/r6e_10_vec_clear.pruv), [reject](tests/spec/r6e_10_clear_borrowed.pruv).
 - R-6e-11 **Text equality.** `string_eq(a, b) -> bool` is a pure operation in executable code.
   Each operand may be a borrowed `String`, a `str`, a `[u8]` or an R-6e-9 element.
@@ -1637,10 +1641,12 @@ fn tree_count(t: Tree) -> i64
   elements are the existing f64 element values (P18a), so `t[i]` of the binder needs a proved index bound
   (`verify/index_oob`) and `some_val(o)[i]` in a contract needs `len(some_val(o)) > i` first (`verify/contract_domain`).
   LLVM: the f64 payloads are `codegen/unsupported_type` (llvm_pending). `Vec<String>` (SD-LANG-32): an owned
-  `Vec<String>` is a native vector header whose slots are `(ptr, len, cap)` String buffers; its drop and `vec_clear` free
-  each live element then the buffer, `vec_drain` frees only the removed elements, a clone deep-copies each element's
+  `Vec<String>` is a native vector header whose slots are `(ptr, len, cap)` String buffers; its drop frees each live
+  element then the buffer, `vec_clear` frees each element and keeps the buffer (length 0, as Rust `clear`), `vec_reserve`
+  grows the buffer once, `vec_drain` frees only the removed elements, a clone deep-copies each element's
   bytes, and `vec_get::<String>` is a `str` view of the slot. An `Option<Vec<String>>` drop calls the vector drop; allocation balance matches the Rust backend
-  ([Vec<String> runtime](tests/runtime/sdl32_rt_vec_string.pruv), [Option<Vec<String>> runtime](tests/runtime/sdl32_rt_opt_vec_string.pruv)).
+  ([Vec<String> runtime](tests/runtime/sdl32_rt_vec_string.pruv), [Option<Vec<String>> runtime](tests/runtime/sdl32_rt_opt_vec_string.pruv),
+  [field, full drain, reserve](tests/runtime/sdl32_rt_vec_string_more.pruv)).
   A trusted Rust function returning `Vec<String>` has no LLVM ABI and stays `codegen/unsupported_type`
   ([trusted result](tests/spec/r6g9_10_llvm.pruv)).
   Tests: [accept](tests/spec/r6e_31f_more_elems.pruv), [Vec<String> borrowed read](tests/spec/r6e_31f_vecstr_get.pruv), [runtime](tests/runtime/r6e_31f_more_elems.pruv), rejected: [index past the payload length](tests/spec/r6e_31f_f64_oob.pruv),
@@ -4431,6 +4437,7 @@ read by the checker, the verifier and both backends.
   [r6p_20b_trailing_zeros.json](tests/spec/r6p_20b_trailing_zeros.json),
   [r6p_20b_trailing_zeros_reject.pruv](tests/spec/r6p_20b_trailing_zeros_reject.pruv),
   [r6p_20b_trailing_zeros_reject.json](tests/spec/r6p_20b_trailing_zeros_reject.json),
+  [sdl32_tz_arity0.pruv](tests/must_reject/sdl32_tz_arity0.pruv) and [sdl32_tz_arity2.pruv](tests/must_reject/sdl32_tz_arity2.pruv) (`type/arity`),
   [sdl32_tz_bool.pruv](tests/must_reject/sdl32_tz_bool.pruv),
   [sdl32_tz_bool.json](tests/must_reject/sdl32_tz_bool.json),
   [sdl32_tz_char.pruv](tests/must_reject/sdl32_tz_char.pruv),
@@ -5286,7 +5293,9 @@ fn head(r: Row) -> Res<i64> { if r[0] < 0 { return Err(r[0]); } return Ok(r[0]);
   (`Option`, `Result`, ..: `type/reserved`), and refinements are not allowed on the right side
   (`parse/refinement_position`). A parameter starts with a capital letter and does not name a declared or built-in
   type (`type/type_parameter`); every parameter appears on the right side (an unused one is `type/type_parameter`, as
-  hand Rust E0091; SD-LANG-32, [dropped parameter](tests/must_reject/sdl32_alias_dropped_param.pruv)), so a use never
+  hand Rust E0091; SD-LANG-32). A use is the parameter in the parsed right side: a constant of the same name in an array
+  length or the last segment of a `crate::` path is not a use ([dropped parameter](tests/must_reject/sdl32_alias_dropped_param.pruv),
+  [const length](tests/must_reject/sdl32_alias_const_len_param.pruv), [path segment](tests/must_reject/g4_sdl32_alias_path_param/root.pruv)). So a use never
   takes an argument that is not checked as a type. A name declared as both an alias and a struct or enum, or two aliases with one name,
   is `type/dup_type`; a wrong number of arguments `type/type_arity`; an alias that reaches itself (also through
   arguments that only grow, `type A<T> = Option<A<Option<T>>>`) `type/alias_cycle`, reported for unused aliases too.

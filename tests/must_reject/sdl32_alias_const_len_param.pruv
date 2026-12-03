@@ -1,0 +1,4 @@
+const N: i64 = 3;
+type Row<N> = [i64; N];
+fn f(x: Row<HashMap<[u16], String>>) -> i64 { return 0; }
+pub fn main() -> () { return; }

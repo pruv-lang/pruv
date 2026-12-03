@@ -980,7 +980,12 @@ impl Parser<'_> {
             self.expect(";")?;
             // SD-LANG-32 (R-6v-1): every parameter appears on the right side, as hand Rust (E0091). A dropped
             // parameter would accept any argument at a use, including one that is not a valid type.
-            if let Some(p) = a.params.iter().find(|p| !self.t[a.rhs..self.i].iter().any(|t| t.kind == Kind::Id && &t.val == *p)) {
+            // The check walks the parsed type, so a same-named const length or path segment does not count as a use.
+            fn uses(g: &GType, owner: &str, i: usize) -> bool {
+                (g.owner.as_deref() == Some(owner) && g.index == i) || g.args.iter().any(|x| uses(x, owner, i))
+            }
+            let owner = format!("@alias {}", name);
+            if let Some((_, p)) = a.params.iter().enumerate().find(|(i, _)| !uses(&g, &owner, *i)) {
                 return Err(PruvError::new("type", a.tok.line, a.tok.col, "type_parameter",
                     format!("type parameter {} of alias {} is never used", repr_str(p), repr_str(&name)),
                     "remove the parameter or use it on the right side"));
