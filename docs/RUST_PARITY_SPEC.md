@@ -2163,3 +2163,25 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | SD-LANG-37 end-audit optional rows | 16-deep accept / 17-deep reject cases for nested `f64` records as map values and host parameters (only two levels tested); `Vec` of an enum with a `String` payload truncate on LLVM (such enums are not `Vec` elements today: `type/foreign_owned_type`) |
 | bench reshape after R-6g4-2a | bench side (SHAPE-DIFF-41), unchanged |
 | codex read cells CPU (SHAPE-DIFF-34), grok gap 20 | unchanged, still open |
+
+### 19.76 SD-LANG-38 (2026-12-04)
+
+| item | done | rejects kept | proof story | LLVM |
+|---|---|---|---|---|
+| Windows process write rows (R-6l-5h) | windows lane runs `g10a_sdl19_write_timeout_wait`, `g10a_sdl18_wait_keeps_stdin`, the R-6l-5g fixes and the sdl23 write-only elapsed check (now also on windows, tests the `FILE_FLAG_OVERLAPPED` assumption); the process test child clears the inherit flag of stdout/stderr in `orphan_in` and closes stdout in `close_stdout` on windows; no runtime change | spec `r6l_5g_write_after_half` (reject), must_reject `sdl36_write_for_then_write` | unchanged | n/a (async runtime is the Rust back end) |
+| end_defer reverse order (R-6n-2a) | `g10a_sdl37_end_defer_slots` fn `rev1` reads stream 2 first, then checks stream 1's first empty read still defers (bit independence both ways) | must_reject `sdl37_end_defer_not_program` | unchanged | n/a |
+| 16 / 17 deep nested `f64` records (R-6z1-13c, R-6z1-7d) | 16 levels build on LLVM as map values and host parameters; runtime `sdl38_rt_f64_map_cases` (padded record value, `HashMap<bool, Turn>`, `HashMap<bool, f64>`, both back ends) | spec `r6z1_map_nested17_llvm`, `r6z1_host_nested17_llvm`; must_reject `sdl38_f64_nested17_llvm` (`codegen/unsupported_type`) | unchanged | runs up to 16 levels |
+| LLVM raw C entries with `f64`, trusted `Option<f64>` / `Result<f64>` (R-6z1-7f) | raw C host entries take `f64` scalars and `[f64]` / `[i64]` / `[bool]` (also `inout`) and return `f64`, a scalar or unit on LLVM; trusted Rust calls may return `Option<f64>` and `Result<f64>` on both back ends; runtime `sdl38_rt_f64_foreign_optf` (both), `sdl38_rt_f64_raw_c` (LLVM: raw C entries are LLVM bindings) | spec `r6z1_foreign_opt_param`, `r6z1_host_raw_c_slice`; must_reject `sdl38_f64_foreign_optf_ensures` (`verify/ensures`), `sdl38_f64_foreign_optf_param`, `sdl37_f64_foreign_opt_f64` (`Option<Option<f64>>`, `type/foreign_signature`) | unchanged (values cross as bits) | runs |
+
+- Status: SD-LANG-38: Windows rows (R-6l-5h), end_defer reverse order, 16/17-deep nested `f64` records, map value
+  cases and LLVM raw C / trusted optional `f64` (R-6z1-7f) closed; the rest moves to SD-LANG-39 (19.77).
+
+### 19.77 SD-LANG-39 (open, from SD-LANG-38)
+
+| item | state |
+|---|---|
+| `f64` text and the process locale; 19.67 optional end-audit rows | not started |
+| SD-LANG-34 / SD-LANG-36 end-audit optional rows | `trailing_zeros` over a `load_be` word; LLVM enum copy check after a str hop; host `str` length stop at 2^40 next to `f64`; `tests/llvm_pending.txt` comment refresh; non-explicit `float_entry` with an `inout` record next to `Option<i64>`; runtime case for a mixed `inout` record; stop-flush stream order check |
+| `Vec` of an enum with a `String` payload truncate on LLVM | such enums are not `Vec` elements today (`type/foreign_owned_type`) |
+| bench reshape after R-6g4-2a | bench side (SHAPE-DIFF-41), unchanged |
+| codex read cells CPU (SHAPE-DIFF-34), grok gap 20 | unchanged, still open |
