@@ -364,7 +364,7 @@ LB7 closed ZP (SPEC R-6g6-2) and the sub-range part of SR (R-6g6-3: `string_push
 | Row | Function | Status | Hand line |
 | --- | --- | --- | --- |
 | L5 | `lines::build_span` | **=**: tape prefix is `copy(subview(tape, 0, m))`, Rust `tape[..m].to_vec()` | `Document { source: data[lo..hi].to_vec(), tape: tape[..m].to_vec() }` |
-| text | `text::one_line` | **=**: each kept scalar is `string_push_str(move out, subview(s, i, j))`, Rust `out.push_str(&s[i..j])`; no per-scalar temporary | `qwen/handrust/src/lib.rs:325` |
+| text | `text::one_line` | **=** (SHAPE-DIFF-44, qwen row 425): `for c in s.chars()` with a pending flag, `string_push_char(move out, ' ')` and `string_push_char(move out, c)` as hand; was `string_push_str(move out, subview(s, i, j))` stepping `next(s, i)` | `qwen/handrust/src/lib.rs:328` |
 | args | `args::build_args`, `arg_spans` | unchanged: **SR rest** (`proc_args_push` takes no `subview`) | `for p in argv.split_terminator('\0') { cmd.arg(p) }` |
 
 ### Line-by-line structure
