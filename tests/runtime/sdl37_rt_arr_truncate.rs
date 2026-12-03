@@ -23,5 +23,9 @@ fn main() {
     let expected = s0 + 10 * s1 + 100 * s2 + 1000 * s3 + 10000 * s4 + 100000 * s5 + 10000000 * s6 + 1000000000 * s7;
     let result = sol::probe();
     assert_eq!(result, expected);
+    let mut w: Vec<u16> = vec![65535; 4];
+    w[1] = 7;
+    w.truncate(2);
+    assert_eq!(sol::wide(), w.len() as i64 * 1000000 + i64::from(w[0]) * 10 + i64::from(w[1]));
     println!("{result}");
 }

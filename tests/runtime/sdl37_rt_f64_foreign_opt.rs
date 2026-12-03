@@ -7,5 +7,8 @@ fn main() {
     assert_eq!(sol::fin(f64::NAN, true), 3);
     assert_eq!(sol::low(f64::from_bits(0x4000_0000_0000_0042)), 0x42);
     assert_eq!(sol::low(f64::NAN), -7);
+    assert_eq!(sol::pos(-1.5), 2);
+    assert_eq!(sol::pos(3.0), 1);
+    assert_eq!(sol::pos(f64::NAN), -7);
     println!("foreign option ok");
 }

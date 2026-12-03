@@ -1208,8 +1208,9 @@ fn tree_count(t: Tree) -> i64
   keeps it) and keeps the prefix elements; `vec_reverse` keeps the length and makes `P[i] == old(P)[len - 1 - i]`.
   Sibling fields are preserved. Rust emits hand `P.truncate((n) as usize);` / `P.reverse();` (with a run-time
   `n >= 0` check failing as a foreign `requires` violation unless the catalog runs unchecked, R-6e-18). LLVM
-  supports `Vec<T>` of every element type a `Vec` may hold (scalar, `String`, and since SD-LANG-37 records with
-  owned fields, e.g. codex `held.turns: Vec<Turn>`): truncate drops each removed element once (a record drops its
+  supports `Vec<T>` of every element type the LLVM back end can build a `Vec` of (scalar, `String`, and since
+  SD-LANG-37 records with owned fields, e.g. codex `held.turns: Vec<Turn>`; a `Vec` it cannot build, such as
+  `Vec<Option<i64>>`, is `codegen/unsupported_type` already at construction): truncate drops each removed element once (a record drops its
   owned fields) and keeps the buffer, reverse swaps whole slots in place with no allocation, as hand Rust.
   Tests: [accept](tests/spec/r6e_10b_vec_truncate.pruv), [accept LLVM](tests/spec/r6e_10b_vec_truncate_llvm.pruv),
   [accept LLVM records](tests/spec/r6e_10b_vec_struct_llvm.pruv),
@@ -2672,7 +2673,8 @@ borrowed value is live.
   Tests: [accept](tests/spec/r6g4_7_arr_truncate.pruv), [negative count](tests/spec/r6g4_7_arr_truncate_neg.pruv),
   [runtime](tests/runtime/sdl37_rt_arr_truncate.pruv), [runtime stop](tests/runtime/sdl37_rt_arr_truncate_neg.pruv),
   must_reject [count](tests/must_reject/sdl37_arr_truncate_neg.pruv),
-  [length](tests/must_reject/sdl37_arr_truncate_len.pruv), [read-only](tests/must_reject/sdl37_arr_truncate_readonly.pruv).
+  [length](tests/must_reject/sdl37_arr_truncate_len.pruv), [read-only](tests/must_reject/sdl37_arr_truncate_readonly.pruv),
+  [alias in the count](tests/must_reject/sdl37_arr_truncate_alias.pruv) (`type/inout_alias`).
 
 ## 6g5. Byte and field buffers (LB6)
 
