@@ -1,0 +1,68 @@
+// SD-LANG-30 (R-6q-6c): `for u in s.encode_utf16()` over str and String, with a `continue` that skips
+// surrogates (the step still runs) and a fold over every unit
+pub fn units(s: str) -> i64
+  ensures 0 <= result && result <= 1000000
+{
+  let mut n: i64 = 0;
+  for u in s.encode_utf16() invariant 0 <= n && n <= 1000000 {
+    if n < 1000000 { n = n + 1; }
+  }
+  return n;
+}
+
+fn fold(s: String) -> i64
+  ensures 0 <= result && result < 1000003
+{
+  let mut t: i64 = 0;
+  for u in s.encode_utf16() invariant 0 <= t && t < 1000003 {
+    t = (t * 31 + i64(u)) % 1000003;
+  }
+  return t;
+}
+
+pub fn fold_owned(s: str) -> i64 ! alloc
+  ensures 0 <= result && result < 1000003
+{
+  let o: String = string_from(s);
+  return fold(o);
+}
+
+pub fn bmp_sum(s: str) -> i64
+  requires len(s) <= 100000
+  ensures 0 <= result
+{
+  let mut t: i64 = 0;
+  for u in s.encode_utf16() invariant 0 <= t && t <= 65535 * 2 * index(u) {
+    let v: i64 = i64(u);
+    if v >= 55296 && v <= 57343 { continue; }
+    t = t + v;
+  }
+  return t;
+}
+
+// a labeled `continue` from an inner loop to the UTF-16 loop still runs the hidden step (one count per unit)
+pub fn outer_continue(s: str) -> i64
+  ensures 0 <= result && result <= 1000000
+{
+  let mut n: i64 = 0;
+  'o: for u in s.encode_utf16() invariant 0 <= n && n <= 1000000 {
+    for j in 0..2 invariant 0 <= n && n <= 1000000 {
+      if n < 1000000 { n = n + 1; }
+      if j == 0 { continue 'o; }
+    }
+  }
+  return n;
+}
+
+// `continue` and `break` may end the body (the hidden step still follows `continue`): units up to the first 'x'
+pub fn until_x(s: str) -> i64
+  ensures 0 <= result && result <= 1000000
+{
+  let mut n: i64 = 0;
+  for u in s.encode_utf16() invariant 0 <= n && n <= 1000000 {
+    if n < 1000000 { n = n + 1; }
+    if u != 120 { continue; }
+    break;
+  }
+  return n;
+}

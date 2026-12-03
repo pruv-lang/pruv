@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify", "--foreign-checks", "all"]], "exit": 0, "stdout_contains": "deadline loop ok", "gen_contains": ["pruv_ev_wait_until"], "g6_drop_balance": true}

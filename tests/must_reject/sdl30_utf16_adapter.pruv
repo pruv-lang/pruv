@@ -1,0 +1,3 @@
+// R-6q-6c: `encode_utf16()` takes no adapter
+fn f(s: str) -> i64 { let mut n: i64 = 0; for u in s.encode_utf16().rev() { n = i64(u); } return n; }
+pub fn main() -> () { return; }

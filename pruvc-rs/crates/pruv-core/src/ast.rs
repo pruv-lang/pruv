@@ -706,11 +706,14 @@ pub enum ForKind {
     /// R-6q-6: `P.chars()` over a `str` / `String`; the counter is a byte offset and the element let is
     /// `c: char = pruv_str_char(P, K)`.
     Chars,
+    /// R-6q-6c (SD-LANG-30): `P.encode_utf16()` over a `str` / `String`; the counter is a byte offset, two more
+    /// hidden lets hold one pending low surrogate, and the element let is `u: u16 = pruv_str_utf16(P, K, H, L)`.
+    Utf16,
 }
 impl ForKind {
     /// the number of leading body lets the header binds (element reads and the enumerate index)
     pub fn binder_lets(self) -> usize {
-        match self { ForKind::Plain | ForKind::Rev | ForKind::Chars => 1, ForKind::Enumerate | ForKind::Zip => 2 }
+        match self { ForKind::Plain | ForKind::Rev | ForKind::Chars | ForKind::Utf16 => 1, ForKind::Enumerate | ForKind::Zip => 2 }
     }
     /// the number of leading body lets that read an element (typed by the checker)
     pub fn element_lets(self) -> usize {

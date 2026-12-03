@@ -1,0 +1,7 @@
+// R-6e-31l: the view cannot escape a String-returning function as an owned value
+struct Rec { at: Option<String>, n: i64 }
+fn f(r: Rec) -> Option<String> {
+  let o: Option<ref str> = r.at;
+  return o;
+}
+pub fn main() -> () { return; }

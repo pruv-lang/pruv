@@ -746,6 +746,8 @@ pub struct LoopV {
     pub eof: Ast,
     pub write_open: Ast,
     pub buf: Arr,
+    /// R-6r-4a: the monotonic millisecond reading stored by the last update (`ev_now_ms`)
+    pub now: Ast,
 }
 
 /// Environment value. verify.py distinguishes Int/Bool/Datatype by the z3 expression's sort, but here they are carried as tags.
@@ -1894,6 +1896,7 @@ impl<'a> FnVerifier<'a> {
                 eof: z.constant(&format!("{}.eof", n), &z.array_sort(&z.int_sort(), &z.bool_sort())),
                 write_open: z.constant(&format!("{}.write_open", n), &z.array_sort(&z.int_sort(), &z.bool_sort())),
                 buf: Arr::new(z.constant(&format!("{}.buf", n), &z.array_sort(&z.int_sort(), &z.int_sort())), z.int_const(&format!("{}.buf.len", n)), base.into(), Elem::U8),
+                now: z.int_const(&format!("{}.now", n)),
             }));
         }
         if *ty == Ty::User("listener".into()) {
@@ -4137,6 +4140,45 @@ impl<'a> FnVerifier<'a> {
                 let lam = self.z.lambda(&[k], &body);
                 return Ok(Val::Arr(av.like(lam, m, "resize")));
             }
+            "pruv_str_utf16" | "pruv_str_utf16_low" => {
+                // R-6q-6c (SD-LANG-30): the hidden reads of a lowered `for u in s.encode_utf16()`. The character at
+                // byte offset k is the same function `str_char_at!` as `pruv_str_char` (so the width step agrees);
+                // a BMP character gives itself, a supplementary one the high unit now and keeps the low unit.
+                let sv = arg(0)?.try_arr()?.clone();
+                let k = arg(1)?.try_ast()?.clone();
+                let at = self.z.func_decl("str_char_at!", &[sv.a.sort(), self.z.int_sort()], &self.z.int_sort());
+                let ch = at.apply(&[sv.a.clone(), k.clone()]);
+                // the lead-byte facts of `pruv_str_char` (ASCII exactly when the lead byte is, and then equal)
+                let read_facts = |s: &Self, st: &mut State, g: &[Ast]| {
+                    let b0 = sv.a.select(&k);
+                    let ascii = b0.lt_i(0x80);
+                    s.assume(st, g, in_int_range(&s.z, &ch, &intwidth::CHAR));
+                    s.assume(st, g, ascii.eq(&ch.lt_i(0x80)));
+                    s.assume(st, g, ascii.implies(&ch.eq(&b0)));
+                    // as `pruv_str_char`: a non-ASCII character takes at least two bytes
+                    s.assume(st, g, ascii.not().implies(&k.add_i(2).le(&sv.n)));
+                };
+                let z = &self.z;
+                let supp = ch.ge_i(0x10000);
+                let off = ch.sub_i(0x10000);
+                let low = z.ite(&supp, &z.int(0xDC00).add(&off.modulo(&z.int(1024))), &z.int(0));
+                if n == "pruv_str_utf16_low" {
+                    // read at a character (h == 0, so k < len(s))
+                    read_facts(self, st, g);
+                    return Ok(Val::Int(low));
+                }
+                let h = arg(2)?.try_ast()?.clone();
+                let l = arg(3)?.try_ast()?.clone();
+                let first = z.ite(&supp, &z.int(0xD800).add(&off.div(&z.int(1024))), &ch);
+                let pending = h.eq(&z.int(1));
+                let u = z.ite(&pending, &l, &first);
+                // the character is read only when no low surrogate waits (then k < len(s)); its facts hold under
+                // that guard
+                let mut g2 = g.to_vec();
+                g2.push(pending.not());
+                read_facts(self, st, &g2);
+                return Ok(Val::Int(u));
+            }
             "pruv_str_char" | "pruv_str_char_width" => {
                 // R-6q-6 (SD-LANG-6): the hidden reads of a lowered `for c in s.chars()`, called only at a byte offset
                 // 0 <= K < len(s) reached from 0 by these widths (a char boundary of valid UTF-8). A fresh value with
@@ -5586,7 +5628,8 @@ impl<'a> FnVerifier<'a> {
             p.buf.n.ge_i(0), p.buf.n.le_i(MAX_LEN),
             p.last.ne_i(-1).implies(&p.kind.select(&p.last).ne_i(0)),
             p.error.ne_i(0).implies(&z.and(&[p.last.raw_eq(&z.int(-1)), p.ev_slot.raw_eq(&z.int(-1)), p.buf.n.raw_eq(&z.int(0))])),
-            self.u8_dom(&p.buf)];
+            self.u8_dom(&p.buf),
+            p.now.ge_i(0), p.now.le_i(1i64 << 62)];
         let guard = z.and(&[i.ge_i(0), i.lt(&p.cap)]);
         let k0 = p.kind.select(&i).ge_i(0);
         let k4 = p.kind.select(&i).le_i(4);
@@ -5627,6 +5670,9 @@ impl<'a> FnVerifier<'a> {
         }
         if matches!(n, "ev_exit") {
             return Ok(Val::Int(p.as_ref().unwrap().exit.clone()));
+        }
+        if matches!(n, "ev_now_ms") {
+            return Ok(Val::Int(p.as_ref().unwrap().now.clone()));
         }
         if matches!(n, "ev_size") {
             return Ok(Val::Int(p.as_ref().unwrap().buf.n.clone()));
@@ -5686,6 +5732,11 @@ impl<'a> FnVerifier<'a> {
         if matches!(n, "ev_add_timer" | "ev_wait") {
             let ms = args[1].try_ast()?.clone();
             self.proc_need(st,g,e,code,&what,z.and(&[ms.ge_i(if n == "ev_wait" { -1 } else { 0 }),ms.le_i(86400000)]));
+        }
+        if n == "ev_wait_until" {
+            // R-6r-4a: the deadline is at most one day after the stored reading (as ev_wait's range)
+            let d = args[1].try_ast()?.clone();
+            self.proc_need(st,g,e,code,&what,d.le(&p.now.add(&z.int(86400000))));
         }
         if matches!(n, "ev_proc_wait_for" | "ev_proc_write_for") {
             let ms = args.last().unwrap().try_ast()?.clone();
@@ -5758,10 +5809,20 @@ impl<'a> FnVerifier<'a> {
             self.assume(st, g, (r.error.clone()).raw_eq(&z.int(0)));
             self.assume(st, g, (r.last.clone()).raw_eq(&z.int(-1)));
         }
-        if matches!(n, "ev_wait") {
+        if n == "ev_wait_until" {
+            // R-6r-4a: the reading never goes back, and a wait that reports no event has a later reading or reached d
+            let d = args[1].try_ast()?.clone();
+            self.assume(st, g, r.now.ge(&p.now));
+            self.assume(st, g, r.ev_kind_.raw_eq(&z.int(0)).implies(&z.or(&[r.now.gt(&p.now), r.now.ge(&d)])));
+        } else if n != "ev_new" {
+            self.assume(st, g, r.now.eq(&p.now));
+        }
+        if matches!(n, "ev_wait" | "ev_wait_until") {
             let i = r.ev_slot.clone(); let k = r.ev_kind_.clone();
-            let ms = args[1].try_ast()?.clone();
-            self.assume(st, g, ((ms.clone()).raw_eq(&z.int(-1))).implies(&(k.clone()).ne_i(0)));
+            if n == "ev_wait" {
+                let ms = args[1].try_ast()?.clone();
+                self.assume(st, g, ((ms.clone()).raw_eq(&z.int(-1))).implies(&(k.clone()).ne_i(0)));
+            }
             self.assume(st, g, (z.or(&[(k.clone()).raw_eq(&z.int(1)), (k.clone()).raw_eq(&z.int(3))])).implies(&z.or(&[((p.kind.clone()).select(&i.clone())).raw_eq(&z.int(1)), ((p.kind.clone()).select(&i.clone())).raw_eq(&z.int(3))])));
             self.assume(st, g, ((k.clone()).raw_eq(&z.int(2))).implies(&((p.kind.clone()).select(&i.clone())).raw_eq(&z.int(2))));
             self.assume(st, g, ((k.clone()).raw_eq(&z.int(4))).implies(&((p.kind.clone()).select(&i.clone())).raw_eq(&z.int(4))));
@@ -5809,7 +5870,7 @@ impl<'a> FnVerifier<'a> {
             }
             if matches!(n,"ev_shutdown_write" | "ev_proc_close_stdin") { self.assume(st,g,r.write_open.select(&i).not()); }
         }
-        if n != "ev_wait" {
+        if !matches!(n, "ev_wait" | "ev_wait_until") {
             self.assume(st, g, r.error.raw_eq(&z.int(0)).implies(&(r.ev_slot.clone()).eq(&p.ev_slot.clone())));
             self.assume(st, g, r.error.raw_eq(&z.int(0)).implies(&(r.ev_kind_.clone()).eq(&p.ev_kind_.clone())));
         }
@@ -7349,6 +7410,7 @@ impl<'a> FnVerifier<'a> {
                 eof: ite(&a.eof, &b.eof),
                 write_open: ite(&a.write_open, &b.write_open),
                 buf: arr(&a.buf, &b.buf),
+                now: ite(&a.now, &b.now),
             }),
             (Val::PArgs(a), Val::PArgs(b)) => Val::PArgs(ite(a, b)),
             (Val::Unit, Val::Unit) => Val::Unit,

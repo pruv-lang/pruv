@@ -3584,6 +3584,7 @@ impl<'a> Gen<'a> {
                 if n == "ev_event_kind" { return Ok(format!("((({}).event_kind) as i128)", self.c(arg(a,0)?)?)); }
                 if n == "ev_size" { return Ok(format!("((({}).buf.len() as i64) as i128)", self.c(arg(a,0)?)?)); }
                 if n == "ev_exit" { return Ok(format!("((({}).exit) as i128)", self.c(arg(a,0)?)?)); }
+                if n == "ev_now_ms" { return Ok(format!("((({}).now) as i128)", self.c(arg(a,0)?)?)); }
                 if n == "ev_kind" { return Ok(format!("(({}).public[pruv_cev_slot(&({}), {})].kind as i128)", self.c(arg(a,0)?)?,self.c(arg(a,0)?)?,self.c(arg(a,1)?)?)); }
                 if n == "ev_eof" { return Ok(format!("({}).public[pruv_cev_slot(&({}), {})].eof", self.c(arg(a,0)?)?,self.c(arg(a,0)?)?,self.c(arg(a,1)?)?)); }
                 if n == "ev_write_open" { return Ok(format!("({}).public[pruv_cev_slot(&({}), {})].open", self.c(arg(a,0)?)?,self.c(arg(a,0)?)?,self.c(arg(a,1)?)?)); }
@@ -4313,13 +4314,15 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let w = crate::check::for_loop_of(x).expect("for loop");
         let head = w.for_head.as_ref().expect("for head");
         let saved_vars = self.vars.clone();
-        let (header, inner, binder_cast) = if head.kind == ForKind::Chars {
-            // R-6q-6: `for c in P.chars()`; the hidden offset lets and step only feed the proof
+        let (header, inner, binder_cast) = if matches!(head.kind, ForKind::Chars | ForKind::Utf16) {
+            // R-6q-6: `for c in P.chars()` (R-6q-6c: `for u in P.encode_utf16()`); the hidden offset lets and step
+            // only feed the proof
             let (place, _) = crate::check::for_element_read_at(&w.body, 0);
             let Stmt::Let(binder) = &w.body[0] else { unreachable!("lowered for element binder") };
             let p = self.e(place)?;
             self.vars.insert(binder.name.clone(), binder.ty.clone());
-            (format!("for {} in {}.chars() {{", binder.name, p), &w.body[1..w.body.len() - 1], None)
+            let method = if head.kind == ForKind::Utf16 { "encode_utf16" } else { "chars" };
+            (format!("for {} in {}.{}() {{", binder.name, p, method), &w.body[1..w.body.len() - 1], None)
         } else if head.slice {
             // P15: one iterated place per element let (`zip` has two); the header is the iterator chain hand Rust
             // writes, so the element reads carry no index or bound check
@@ -4364,7 +4367,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     format!("for ({}, {}) in {}.enumerate() {{", i.name, iters[0].0, iters[0].1)
                 }
                 ForKind::Zip => format!("for ({}, {}) in {}.zip({}) {{", iters[0].0, iters[1].0, iters[0].1, iters[1].1),
-                ForKind::Chars => unreachable!("chars loop handled above"),
+                ForKind::Chars | ForKind::Utf16 => unreachable!("text loop handled above"),
             };
             let cast = (!casts.is_empty()).then(|| casts.join(" "));
             (header, &w.body[head.kind.binder_lets()..w.body.len() - 1], cast)
@@ -4914,6 +4917,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 self.moving = self.last_copy(&x.name, &x.value);
                 let v = if x.borrowed && !crate::borrowed::is_view_wrapper(&x.ty) {
                     self.borrowed_value(&x.value)
+                } else if crate::borrowed::option_str_place_view(x) {
+                    // SD-LANG-30 (R-6e-31l): the view of an `Option<String>` place
+                    self.e(&x.value).map(|p| format!("{p}.as_deref()"))
                 } else { self.own_e(&x.value) };
                 self.moving.clear();
                 let v = v?;
@@ -8929,7 +8935,7 @@ struct PruvEvQueue { bytes: [PruvEvBuf;2], ended: [bool;2], err: i64, closing: b
 struct PruvEvShared { state: ::std::sync::Mutex<Vec<PruvEvQueue>>, cv: ::std::sync::Condvar }
 enum PruvEvResource { Free, Socket(::std::net::TcpStream, Option<::std::thread::JoinHandle<()>>), Listener(::std::net::SocketAddr, Option<::std::thread::JoinHandle<()>>, ::std::net::TcpListener), Process(pruv_Process), Timer(::std::time::Instant) }
 #[allow(non_camel_case_types)]
-struct pruv_Loop { shared: ::std::sync::Arc<PruvEvShared>, slots: Vec<PruvEvResource>, public: Vec<PruvEvPublic>, error: i64, first_err: i64, last: i64, event_slot: i64, event_kind: i64, cursor: usize, buf: Vec<u8>, exit: i64, writers: Vec<Option<PruvEvWriter>> }
+struct pruv_Loop { shared: ::std::sync::Arc<PruvEvShared>, slots: Vec<PruvEvResource>, public: Vec<PruvEvPublic>, error: i64, first_err: i64, last: i64, event_slot: i64, event_kind: i64, cursor: usize, buf: Vec<u8>, exit: i64, writers: Vec<Option<PruvEvWriter>>, now: i64 }
 struct PruvEvJob { data: Vec<u8>, off: usize, busy: bool, err: bool, stop: bool, done: bool }
 // R33: the writer marks `done` and wakes the job condvar as its last step (also when it panics), so a close waits on
 // the condvar and then joins, with no sleep poll
@@ -8953,7 +8959,7 @@ fn pruv_ev_fail(l: &mut pruv_Loop, e: i64) { if l.error == 0 { l.error=e; } pruv
 fn pruv_ev_mark(l: &mut pruv_Loop, i: usize, e: i64) { pruv_ev_remember(l,e); l.public[i].failed=true; l.public[i].open=false; l.public[i].eof=false; l.shared.state.lock().unwrap()[i].reported=true; }
 fn pruv_ev_new(cap: i64) -> pruv_Loop {
     let n = cap.clamp(1,4096) as usize;
-    let mut l=pruv_Loop { shared: ::std::sync::Arc::new(PruvEvShared { state: ::std::sync::Mutex::new((0..n).map(|_| PruvEvQueue::default()).collect()), cv: ::std::sync::Condvar::new() }), slots: (0..n).map(|_| PruvEvResource::Free).collect(), public: vec![PruvEvPublic::default();n], error:0, first_err:0, last:-1, event_slot:-1, event_kind:0, cursor:n-1, buf:Vec::new(), exit:0, writers:(0..n).map(|_| None).collect() };
+    let mut l=pruv_Loop { shared: ::std::sync::Arc::new(PruvEvShared { state: ::std::sync::Mutex::new((0..n).map(|_| PruvEvQueue::default()).collect()), cv: ::std::sync::Condvar::new() }), slots: (0..n).map(|_| PruvEvResource::Free).collect(), public: vec![PruvEvPublic::default();n], error:0, first_err:0, last:-1, event_slot:-1, event_kind:0, cursor:n-1, buf:Vec::new(), exit:0, writers:(0..n).map(|_| None).collect(), now:pruv_ev_clock() };
     if cap<1 || cap>4096 { pruv_ev_fail(&mut l,1); } l
 }
 fn pruv_ev_count(l: &pruv_Loop) -> i64 { l.public.iter().filter(|p|p.kind!=0).count() as i64 }
@@ -9063,6 +9069,20 @@ fn pruv_ev_process(mut l: pruv_Loop, mut p: pruv_Process) -> pruv_Loop {
     for q in [&mut p.outq,&mut p.errq] { if let Some(q)=q { if let Some(f)=q.pipe.as_ref() { if !pruv_ev_sys::set_nonblocking(::std::os::unix::io::AsRawFd::as_raw_fd(f),true) && !pruv_proc_start(q) { bad=true; } } } }
     if bad { l.shared.state.lock().unwrap()[i].err=2; }
     l.public[i]=PruvEvPublic{kind:3,open:p.stdin_open,ends:[false,p.quiet],..Default::default()};l.slots[i]=PruvEvResource::Process(p);l.last=i as i64;l
+}
+// R-6r-4a: one monotonic clock for every loop, in milliseconds since its first reading
+fn pruv_ev_clock() -> i64 { static T0: ::std::sync::OnceLock<::std::time::Instant> = ::std::sync::OnceLock::new(); T0.get_or_init(::std::time::Instant::now).elapsed().as_millis().min(1u128 << 62) as i64 }
+// R-6r-4a: wait for one event until the reading d; with no event the stored reading has reached d (a poll that ends
+// early waits again), and the reading never goes back
+fn pruv_ev_wait_until(mut l: pruv_Loop, d: i64) -> pruv_Loop {
+    if l.error!=0 || d > l.now.saturating_add(86400000) { l.last=-1; pruv_ev_fail(&mut l,1); return l; }
+    let start=l.now;
+    loop {
+        let t=pruv_ev_clock().max(start);
+        l=pruv_ev_wait(l,(d.saturating_sub(t)).clamp(0,86400000));
+        let t=pruv_ev_clock().max(start); l.now=t;
+        if l.error!=0 || l.event_kind!=0 || t>=d { return l; }
+    }
 }
 fn pruv_ev_wait(mut l: pruv_Loop, ms: i64) -> pruv_Loop {
     l.last=-1; if l.error!=0 || !(-1..=86400000).contains(&ms){pruv_ev_fail(&mut l,1);return l;}
@@ -9513,11 +9533,13 @@ impl Drop for pruv_Loop {fn drop(&mut self){for i in 0..self.slots.len(){if self
 fn pruv_ev_post(op:&str, s:&PruvEvSnapshot, r:&pruv_Loop, slot:i64)->bool {
     if !pruv_ev_wf(r) || r.public.len()!=s.public.len(){return false;}
     if r.error!=0{return r.last == -1 && r.event_slot == -1 && r.event_kind == 0 && r.buf.is_empty();}
-    if op!="ev_wait" && (r.event_slot!=s.event_slot || r.event_kind!=s.event_kind){return false;}
+    let wait=op=="ev_wait" || op=="ev_wait_until";
+    if if op=="ev_wait_until" {r.now<s.now} else {r.now!=s.now} {return false;}
+    if !wait && (r.event_slot!=s.event_slot || r.event_kind!=s.event_kind){return false;}
     if op!="ev_proc_wait" && op!="ev_proc_wait_for" && r.exit!=s.exit{return false;}
     if op!="ev_read" && op!="ev_proc_read" && r.buf!=s.buf{return false;}
     if !op.starts_with("ev_add_") && op!="ev_accept" && r.last != -1{return false;}
-    let changed=if op.starts_with("ev_add_") || op=="ev_accept" {r.last}else if op=="ev_wait"{if r.event_kind==4 || r.event_kind==5{r.event_slot}else{-1}}else{slot};
+    let changed=if op.starts_with("ev_add_") || op=="ev_accept" {r.last}else if wait{if r.event_kind==4 || r.event_kind==5{r.event_slot}else{-1}}else{slot};
     for (i,(a,b)) in s.public.iter().zip(&r.public).enumerate(){if i as i64!=changed && (a.kind!=b.kind || a.open!=b.open || a.eof!=b.eof){return false;}}
     true
 }
@@ -9598,9 +9620,9 @@ impl PruvEvRx {
     }
 }
 #[derive(Clone)]
-struct PruvEvSnapshot { public: Vec<PruvEvPublic>, error:i64, last:i64, event_slot:i64, event_kind:i64, buf:Vec<u8>, exit:i64 }
-fn pruv_ev_snapshot(l:&pruv_Loop)->PruvEvSnapshot {PruvEvSnapshot{public:l.public.clone(),error:l.error,last:l.last,event_slot:l.event_slot,event_kind:l.event_kind,buf:l.buf.clone(),exit:l.exit}}
-fn pruv_ev_wf(l:&pruv_Loop)->bool {(0..=2).contains(&l.error) && l.slots.len()>=1 && l.slots.len()<=4096 && l.last>=-1 && l.last<(l.slots.len() as i64) && l.event_slot>=-1 && l.event_slot<(l.slots.len() as i64) && (0..=5).contains(&l.event_kind) && (l.event_slot == -1)==(l.event_kind==0) && l.public.iter().all(|p| (0..=4).contains(&p.kind) && (!p.open && !p.eof || p.kind==1 || p.kind==3))}
+struct PruvEvSnapshot { public: Vec<PruvEvPublic>, error:i64, last:i64, event_slot:i64, event_kind:i64, buf:Vec<u8>, exit:i64, now:i64 }
+fn pruv_ev_snapshot(l:&pruv_Loop)->PruvEvSnapshot {PruvEvSnapshot{public:l.public.clone(),error:l.error,last:l.last,event_slot:l.event_slot,event_kind:l.event_kind,buf:l.buf.clone(),exit:l.exit,now:l.now}}
+fn pruv_ev_wf(l:&pruv_Loop)->bool {(0..=2).contains(&l.error) && l.slots.len()>=1 && l.slots.len()<=4096 && l.last>=-1 && l.last<(l.slots.len() as i64) && l.event_slot>=-1 && l.event_slot<(l.slots.len() as i64) && (0..=5).contains(&l.event_kind) && (l.event_slot == -1)==(l.event_kind==0) && l.now>=0 && l.public.iter().all(|p| (0..=4).contains(&p.kind) && (!p.open && !p.eof || p.kind==1 || p.kind==3))}
 fn pruv_cev_slot(l:&pruv_Loop,i:i128)->usize {if i<0 || i>=l.public.len() as i128 {pruv_ud("loop slot out of range");}i as usize}
 "###;
 pub const ASYNC_PROC_PRELUDE: &str = r###"#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]

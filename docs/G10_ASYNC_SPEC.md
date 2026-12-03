@@ -193,6 +193,7 @@ promises "a slot that was free".
 | Operation | Effect | Contract / meaning |
 |---|---|---|
 | `ev_wait(take l: Loop, timeout_ms: i64) -> Loop` | `async, alloc` | requires P, `-1 <= timeout_ms && timeout_ms <= 86400000`. Blocks until one slot has an event or the timeout passes (`0` = do not block, `-1` = no timeout). Reports exactly one event, see below |
+| `ev_wait_until(take l: Loop, deadline_ms: i64) -> Loop` | `async, alloc` | requires P, `deadline_ms <= ev_now_ms(l) + 86400000`. As `ev_wait`, but waits until an event or until the clock reading reaches `deadline_ms`; stores the new reading. Ensures `ev_now_ms(result) >= ev_now_ms(l)`, and with no event `ev_now_ms(result) > ev_now_ms(l) || ev_now_ms(result) >= deadline_ms` (SPEC R-6r-4a) |
 
 `ev_wait` ensures O (it cannot fail), N, `cap` preserved, buffer preserved, `ev_exit` preserved, and with
 `s = ev_event_slot(result)`, `k = ev_event_kind(result)`:
@@ -317,6 +318,7 @@ Observers (no effect; allowed in code and contracts):
 | `ev_eof(l: Loop, slot: i64) -> bool` | requires slot ok; EOF seen by the last explicit read of that slot. Implies `ev_kind` is 1 or 3 |
 | `ev_write_open(l: Loop, slot: i64) -> bool` | requires slot ok; writes are allowed (socket write side open, process stdin open). Implies `ev_kind` is 1 or 3 |
 | `ev_event_slot(l: Loop) -> i64` | `-1 <= result && result < ev_cap(l)`; the slot of the last `ev_wait`, `-1` for a timeout or before any wait |
+| `ev_now_ms(l: Loop) -> i64` | `0 <= result && result <= 2^62`; the monotonic ms reading stored in the loop: set by `ev_new`, refreshed by `ev_wait_until`, kept by every other operation (SPEC R-6r-4a) |
 | `ev_event_kind(l: Loop) -> i64` | `0 <= result && result <= 5`; `0` exactly when `ev_event_slot(l) == -1` |
 | `ev_size(l: Loop) -> i64` | `0 <= result && result <= M` |
 | `ev_byte(l: Loop, i: i64) -> i64` | requires `0 <= i && i < ev_size(l)`; ensures `0 <= result && result <= 255` |

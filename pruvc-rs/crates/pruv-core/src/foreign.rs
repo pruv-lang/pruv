@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 127] = [
+pub const CATALOG_NAMES: [&str; 129] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -114,6 +114,7 @@ pub const CATALOG_NAMES: [&str; 127] = [
     "ev_add_process",
     "ev_add_timer",
     "ev_wait",
+    "ev_wait_until",
     "ev_read",
     "ev_read_into",
     "ev_write",
@@ -141,6 +142,7 @@ pub const CATALOG_NAMES: [&str; 127] = [
     "ev_size",
     "ev_byte",
     "ev_exit",
+    "ev_now_ms",
     "net_listen",
     "net_accept",
     "net_listener_close",
@@ -208,8 +210,8 @@ pub const NET_OBSERVERS: [&str; 9] = [
     "net_listener_port",
 ];
 
-pub const ASYNC_OBSERVERS: [&str; 13] = ["ev_ok","ev_error","ev_cap","ev_count","ev_last","ev_kind","ev_eof","ev_write_open","ev_event_slot","ev_event_kind","ev_size","ev_byte","ev_exit"];
-pub const ASYNC_OPS: [&str; 34] = ["ev_new","ev_close","ev_add_socket","ev_add_listener","ev_add_process","ev_add_timer","ev_wait","ev_read","ev_read_into","ev_write","ev_shutdown_write","ev_accept","ev_proc_read","ev_proc_read_into","ev_proc_write","ev_proc_close_stdin","ev_proc_wait","ev_proc_wait_for","ev_proc_write_for","ev_remove","ev_bytes","ev_ok","ev_error","ev_cap","ev_count","ev_last","ev_kind","ev_eof","ev_write_open","ev_event_slot","ev_event_kind","ev_size","ev_byte","ev_exit"];
+pub const ASYNC_OBSERVERS: [&str; 14] = ["ev_ok","ev_error","ev_cap","ev_count","ev_last","ev_kind","ev_eof","ev_write_open","ev_event_slot","ev_event_kind","ev_size","ev_byte","ev_exit","ev_now_ms"];
+pub const ASYNC_OPS: [&str; 36] = ["ev_new","ev_close","ev_add_socket","ev_add_listener","ev_add_process","ev_add_timer","ev_wait","ev_wait_until","ev_read","ev_read_into","ev_write","ev_shutdown_write","ev_accept","ev_proc_read","ev_proc_read_into","ev_proc_write","ev_proc_close_stdin","ev_proc_wait","ev_proc_wait_for","ev_proc_write_for","ev_remove","ev_bytes","ev_ok","ev_error","ev_cap","ev_count","ev_last","ev_kind","ev_eof","ev_write_open","ev_event_slot","ev_event_kind","ev_size","ev_byte","ev_exit","ev_now_ms"];
 pub fn is_async_observer(name: &str) -> bool { ASYNC_OBSERVERS.contains(&name) }
 pub fn is_async_op(name: &str) -> bool { ASYNC_OPS.contains(&name) }
 
@@ -612,6 +614,7 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         "ev_add_process" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), true), p("p", process_t(), true)], ret: loop_t(), effects: vec!["async".to_string(), "proc".to_string(), "alloc".to_string()], tparams: vec![] },
         "ev_add_timer" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), true), p("ms", GType::i64(), false)], ret: loop_t(), effects: vec!["async".to_string(), "alloc".to_string()], tparams: vec![] },
         "ev_wait" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), true), p("timeout_ms", GType::i64(), false)], ret: loop_t(), effects: vec!["async".to_string(), "alloc".to_string()], tparams: vec![] },
+        "ev_wait_until" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), true), p("deadline_ms", GType::i64(), false)], ret: loop_t(), effects: vec!["async".to_string(), "alloc".to_string()], tparams: vec![] },
         "ev_read" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), true), p("slot", GType::i64(), false), p("max", GType::i64(), false)], ret: loop_t(), effects: vec!["async".to_string(), "net".to_string(), "alloc".to_string()], tparams: vec![] },
         "ev_read_into" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), true), p("slot", GType::i64(), false), inout("dst", GType::new("array_u8", vec![])), inout("n", GType::i64())], ret: loop_t(), effects: vec!["async".to_string(), "net".to_string(), "alloc".to_string()], tparams: vec![] },
         "ev_write" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), true), p("slot", GType::i64(), false), p("data", GType::new("array_u8", vec![]), false)], ret: loop_t(), effects: vec!["async".to_string(), "net".to_string(), "alloc".to_string()], tparams: vec![] },
@@ -631,6 +634,7 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         "ev_cap" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), false)], ret: GType::i64(), effects: vec![], tparams: vec![] },
         "ev_count" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), false)], ret: GType::i64(), effects: vec![], tparams: vec![] },
         "ev_last" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), false)], ret: GType::i64(), effects: vec![], tparams: vec![] },
+        "ev_now_ms" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), false)], ret: GType::i64(), effects: vec![], tparams: vec![] },
         "ev_kind" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), false), p("slot", GType::i64(), false)], ret: GType::i64(), effects: vec![], tparams: vec![] },
         "ev_eof" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), false), p("slot", GType::i64(), false)], ret: GType::bool(), effects: vec![], tparams: vec![] },
         "ev_write_open" => CatFn { requires: vec![], ensures: vec![], params: vec![p("l", loop_t(), false), p("slot", GType::i64(), false)], ret: GType::bool(), effects: vec![], tparams: vec![] },
@@ -2831,7 +2835,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 127);
+        assert_eq!(CATALOG_NAMES.len(), 129);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

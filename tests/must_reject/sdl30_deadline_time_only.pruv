@@ -1,0 +1,24 @@
+// SD-LANG-30 (R-6r-4a): time alone is not a measure: a wait may report an event at the same reading
+fn wait_deadline(ms: i64) -> i64 ! async, net, proc, alloc
+  requires 1 <= ms && ms <= 60000
+  ensures 0 <= result && result <= 1
+{
+  let mut l: Loop = ev_new(1);
+  let d: i64 = ev_now_ms(l) + ms;
+  let mut left: i64 = 1000;
+  let mut got: bool = false;
+  loop invariant 0 <= left && left <= 1000 && ev_ok(l) && ev_now_ms(l) < d && d <= ev_now_ms(l) + 86400000
+    decreases d - ev_now_ms(l) {
+    let before: i64 = ev_now_ms(l);
+    l = ev_wait_until(move l, d);
+    if ev_event_kind(l) != 0 { got = true; }
+    if ev_now_ms(l) >= d { break; }
+    if ev_now_ms(l) > before { left = 1000; } else {
+      if left == 0 { break; }
+      left = left - 1;
+    }
+  }
+  let r: Result<i64> = ev_close(move l);
+  if got { return 1; }
+  match r { Ok(n) => { return 0; } Err(e) => { return 0; } }
+}

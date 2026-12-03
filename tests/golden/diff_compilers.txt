@@ -2101,6 +2101,22 @@ must_reject|must_reject/sdl27_ghost_closure_use.pruv	2 cases: exit 2	llvm=50fbec
 must_reject|must_reject/sdl27_ghost_loop_type.pruv	2 cases: exit 2	llvm=a86189f81af7	rust=a86189f81af7
 must_reject|must_reject/sdl27_ghost_loop_use.pruv	2 cases: exit 2	llvm=d466be9b6784	rust=d466be9b6784
 must_reject|must_reject/sdl27_wait_for_effect.pruv	2 cases: exit 2	llvm=8ed0da4ebe21	rust=8ed0da4ebe21
+must_reject|must_reject/sdl30_deadline_day.pruv	2 cases: exit 2	llvm=084b9c4d75ab	rust=084b9c4d75ab
+must_reject|must_reject/sdl30_deadline_no_break.pruv	2 cases: exit 2	llvm=7c2d8bd1b573	rust=7c2d8bd1b573
+must_reject|must_reject/sdl30_deadline_refill.pruv	2 cases: exit 2	llvm=8fa9e6ded0d5	rust=8fa9e6ded0d5
+must_reject|must_reject/sdl30_deadline_time_only.pruv	2 cases: exit 2	llvm=067477d93110	rust=067477d93110
+must_reject|must_reject/sdl30_optview_bytes.pruv	2 cases: exit 2	llvm=d661cba14d36	rust=d661cba14d36
+must_reject|must_reject/sdl30_optview_call.pruv	2 cases: exit 2	llvm=9dd68ece0235	rust=9dd68ece0235
+must_reject|must_reject/sdl30_optview_escape.pruv	2 cases: exit 2	llvm=648c3ec9a5aa	rust=648c3ec9a5aa
+must_reject|must_reject/sdl30_optview_len.pruv	2 cases: exit 2	llvm=79d835f5c75b	rust=79d835f5c75b
+must_reject|must_reject/sdl30_optview_let_mut.pruv	2 cases: exit 2	llvm=95a987c1f3a1	rust=95a987c1f3a1
+must_reject|must_reject/sdl30_optview_owned_binder.pruv	2 cases: exit 2	llvm=84f5431973a0	rust=84f5431973a0
+must_reject|must_reject/sdl30_utf16_adapter.pruv	2 cases: exit 2	llvm=73ae387a8bb4	rust=73ae387a8bb4
+must_reject|must_reject/sdl30_utf16_decreases.pruv	2 cases: exit 2	llvm=5987745d6d16	rust=5987745d6d16
+must_reject|must_reject/sdl30_utf16_mutate.pruv	2 cases: exit 2	llvm=510e150b66de	rust=510e150b66de
+must_reject|must_reject/sdl30_utf16_not_text.pruv	2 cases: exit 2	llvm=e62cf8182bc7	rust=e62cf8182bc7
+must_reject|must_reject/sdl30_utf16_surrogate.pruv	2 cases: exit 2	llvm=91563a2f7cb8	rust=91563a2f7cb8
+must_reject|must_reject/sdl30_utf16_zip.pruv	2 cases: exit 2	llvm=5e01904d5196	rust=5e01904d5196
 must_reject|must_reject/sdl4_loop_decreases.pruv	2 cases: exit 2	llvm=450c5d3f5c6f	rust=450c5d3f5c6f
 must_reject|must_reject/sdl4_loop_labeled_exit.pruv	2 cases: exit 2	llvm=49b6759f1691	rust=49b6759f1691
 must_reject|must_reject/sdl5_loop_entry.pruv	2 cases: exit 2	llvm=93dd7a111ee4	rust=93dd7a111ee4
@@ -2255,91 +2271,91 @@ runtime|runtime/g10_r07_io_failure [--trust-callers]	2 cases: exit 2	llvm=3744c6
 runtime|runtime/g10_r07_io_failure [default]	2 cases: exit 2	llvm=3744c69705bc	rust=5eafc291cd77
 runtime|runtime/g10_r08_byte_bounds [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=65e30a04770a	rust=b137b6ca015e
 runtime|runtime/g10_r08_byte_bounds [--no-verify]	2 cases: exit 2	llvm=2b274827feb7	rust=247c534245ba
-runtime|runtime/g10a_r01_timer [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r01_timer [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r02_echo [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r02_echo [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r03_cancel [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r03_cancel [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r04_listener [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r04_listener [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r05_spawn [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r05_spawn [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r06_read [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r06_read [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r07_write [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r07_write [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r08_write_timeout [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r08_write_timeout [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r09_requires [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r09_requires [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r10_proc_drain [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=5c1ba0e3ef3d	rust=1fa006a3aa75
-runtime|runtime/g10a_r10_proc_drain [--no-verify]	2 cases: exit 2	llvm=3c79d81bf2be	rust=319246d762ae
-runtime|runtime/g10a_r11_proc_cancel [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r11_proc_cancel [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r12_proc_proc_io [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r12_proc_proc_io [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r13_proc_reap [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r13_proc_reap [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r14_proc_spawn [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r14_proc_spawn [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r15_two_clients [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=f5d87a6d6348	rust=768ec5b66f9e
-runtime|runtime/g10a_r15_two_clients [--no-verify]	2 cases: exit 2	llvm=cbcda9c109fe	rust=a1f445549a5a
-runtime|runtime/g10a_r16_relay [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=a810b024247c	rust=4870b949671b
-runtime|runtime/g10a_r16_relay [--no-verify]	2 cases: exit 2	llvm=e72b63131220	rust=231cbc6788c1
-runtime|runtime/g10a_r17_deadline [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=44de0587cac6	rust=dcb908e5f34b
-runtime|runtime/g10a_r17_deadline [--no-verify]	2 cases: exit 2	llvm=e044be30e03d	rust=1803e439bf6d
-runtime|runtime/g10a_r18_accept_error [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=8b90f9318b66	rust=1cdc2b46071d
-runtime|runtime/g10a_r18_accept_error [--no-verify]	2 cases: exit 2	llvm=c99cfb65844d	rust=905e4fbc1d32
-runtime|runtime/g10a_r19_requires_exit [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eb3e387e98b0	rust=94a37bd3c8a6
-runtime|runtime/g10a_r19_requires_exit [--no-verify]	2 cases: exit 2	llvm=ff6f294fa1b8	rust=3a0cd412464e
-runtime|runtime/g10a_r20_fairness [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=2dbec1eb08ac	rust=928578f484a6
-runtime|runtime/g10a_r20_fairness [--no-verify]	2 cases: exit 2	llvm=7b0a979068e7	rust=85deeb59ddeb
-runtime|runtime/g10a_r21_backpressure [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=f9e4c19eabc8	rust=90e931e2ee40
-runtime|runtime/g10a_r21_backpressure [--no-verify]	2 cases: exit 2	llvm=44553db121aa	rust=b4e33851ba04
-runtime|runtime/g10a_r22_copy_contract [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=9f6244648ca0	rust=b039a005325d
-runtime|runtime/g10a_r22_copy_contract [--no-verify]	2 cases: exit 2	llvm=5fcf1e41612b	rust=3bc7be1b835d
-runtime|runtime/g10a_r23_quiet_eof [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=b08648189729	rust=e2355da1367a
-runtime|runtime/g10a_r23_quiet_eof [--no-verify]	2 cases: exit 2	llvm=171665755faa	rust=e235e8e3e443
-runtime|runtime/g10a_r23_quiet_ev [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=6565cb58dcd1	rust=744015ac2fc7
-runtime|runtime/g10a_r23_quiet_ev [--no-verify]	2 cases: exit 2	llvm=b8bf1e69c733	rust=f4e4881bb6b0
-runtime|runtime/g10a_r23_quiet_exit [--no-verify]	2 cases: exit 2	llvm=d1d4e96b2d68	rust=47a8bc7a221b
-runtime|runtime/g10a_r23_wait_for [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=677abecc2e23	rust=20616020e1e1
-runtime|runtime/g10a_r23_wait_for [--no-verify]	2 cases: exit 2	llvm=45165502e1e6	rust=837f94259a8f
-runtime|runtime/g10a_r24_write_for [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=5ba9906de2bb	rust=325f858317ad
-runtime|runtime/g10a_r24_write_for [--no-verify]	2 cases: exit 2	llvm=0951d512f3e1	rust=e55e229cf9eb
-runtime|runtime/g10a_r25_write_hook [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=5ba9906de2bb	rust=325f858317ad
-runtime|runtime/g10a_r25_write_hook [--no-verify]	2 cases: exit 2	llvm=0951d512f3e1	rust=e55e229cf9eb
-runtime|runtime/g10a_r26_writer_panic [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=5ba9906de2bb	rust=325f858317ad
-runtime|runtime/g10a_r26_writer_panic [--no-verify]	2 cases: exit 2	llvm=0951d512f3e1	rust=e55e229cf9eb
-runtime|runtime/g10a_sdl18_orphan [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=522b157778a5	rust=688a2ecbe366
-runtime|runtime/g10a_sdl18_orphan [--no-verify]	2 cases: exit 2	llvm=7e87d4ef0878	rust=698950e6a8ba
-runtime|runtime/g10a_sdl18_orphan_err [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=522b157778a5	rust=688a2ecbe366
-runtime|runtime/g10a_sdl18_orphan_err [--no-verify]	2 cases: exit 2	llvm=7e87d4ef0878	rust=698950e6a8ba
-runtime|runtime/g10a_sdl18_wait_keeps_stdin [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=3f5a31dbe58d	rust=6d3ab567d487
-runtime|runtime/g10a_sdl18_wait_keeps_stdin [--no-verify]	2 cases: exit 2	llvm=5e9bfeac088d	rust=0533d9fa7c7e
-runtime|runtime/g10a_sdl19_left_writer_panic [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=afc7982a87d4	rust=cfbcbcfd95db
-runtime|runtime/g10a_sdl19_left_writer_panic [--no-verify]	2 cases: exit 2	llvm=5c7a3026e0c9	rust=e4a522c65354
-runtime|runtime/g10a_sdl19_write_timeout_wait [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=afc7982a87d4	rust=cfbcbcfd95db
-runtime|runtime/g10a_sdl19_write_timeout_wait [--no-verify]	2 cases: exit 2	llvm=5c7a3026e0c9	rust=e4a522c65354
-runtime|runtime/g10a_sdl22_close_after_write [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=081f3c0ee6e7	rust=5fff6f6404c8
-runtime|runtime/g10a_sdl22_close_after_write [--no-verify]	2 cases: exit 2	llvm=32de8185e01b	rust=15f2d775144e
-runtime|runtime/g10a_sdl22_close_past_grace [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=1d5f969f484f	rust=884df9f33fe7
-runtime|runtime/g10a_sdl22_close_past_grace [--no-verify]	2 cases: exit 2	llvm=a7008f88ad7d	rust=f2014f200852
-runtime|runtime/g10a_sdl23_write_deadline_memory [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=65fca54c2eb6	rust=832b5bf973da
-runtime|runtime/g10a_sdl23_write_deadline_memory [--no-verify]	2 cases: exit 2	llvm=fd583c1a0b8a	rust=9e1a4c05ee76
-runtime|runtime/g10a_sdl24_direct_read [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=020697442d7a	rust=73aac47e767a
-runtime|runtime/g10a_sdl24_direct_read [--no-verify]	2 cases: exit 2	llvm=eeb0808b6553	rust=55f99721c143
-runtime|runtime/g10a_sdl24_drain_busy [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=4d70e3281506	rust=2213c1ece110
-runtime|runtime/g10a_sdl24_drain_busy [--no-verify]	2 cases: exit 2	llvm=a07acc41e830	rust=b32173ecf27c
-runtime|runtime/g10a_sdl24_read_deadline_memory [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=077f97aba20e	rust=33594a2e717f
-runtime|runtime/g10a_sdl24_read_deadline_memory [--no-verify]	2 cases: exit 2	llvm=e1e9758d54c7	rust=10d970aea4b6
-runtime|runtime/g10a_sdl25_direct_more [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=06bf1d513d74	rust=ee52877d6e84
-runtime|runtime/g10a_sdl25_direct_more [--no-verify]	2 cases: exit 2	llvm=5478784bce3b	rust=1b61998c78dd
-runtime|runtime/g10a_sdl25_direct_spawn_fail [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=4d68a43767f7	rust=2564c2df1ce5
-runtime|runtime/g10a_sdl25_direct_spawn_fail [--no-verify]	2 cases: exit 2	llvm=d1c976a7cce6	rust=492ce304883f
-runtime|runtime/g10a_sdl25_poll_fail [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=020697442d7a	rust=73aac47e767a
-runtime|runtime/g10a_sdl25_poll_fail [--no-verify]	2 cases: exit 2	llvm=eeb0808b6553	rust=55f99721c143
+runtime|runtime/g10a_r01_timer [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r01_timer [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r02_echo [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r02_echo [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r03_cancel [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r03_cancel [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r04_listener [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r04_listener [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r05_spawn [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r05_spawn [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r06_read [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r06_read [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r07_write [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r07_write [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r08_write_timeout [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r08_write_timeout [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r09_requires [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r09_requires [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r10_proc_drain [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=f0a3719ee24c	rust=48a844f05812
+runtime|runtime/g10a_r10_proc_drain [--no-verify]	2 cases: exit 2	llvm=67441ba86720	rust=a5c2013dc367
+runtime|runtime/g10a_r11_proc_cancel [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r11_proc_cancel [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r12_proc_proc_io [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r12_proc_proc_io [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r13_proc_reap [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r13_proc_reap [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r14_proc_spawn [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r14_proc_spawn [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r15_two_clients [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=372f97a24ff8	rust=10280ee85217
+runtime|runtime/g10a_r15_two_clients [--no-verify]	2 cases: exit 2	llvm=ff27da7247e0	rust=808845ec4049
+runtime|runtime/g10a_r16_relay [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=952939d4e796	rust=fe0a1cdcf15e
+runtime|runtime/g10a_r16_relay [--no-verify]	2 cases: exit 2	llvm=02f9f16320d6	rust=ac9dc3c5276d
+runtime|runtime/g10a_r17_deadline [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=13b4e1e88ac8	rust=72313292c621
+runtime|runtime/g10a_r17_deadline [--no-verify]	2 cases: exit 2	llvm=f4a11e8a0583	rust=bdb8ea7ed905
+runtime|runtime/g10a_r18_accept_error [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=a3d5dc078352	rust=62206b870897
+runtime|runtime/g10a_r18_accept_error [--no-verify]	2 cases: exit 2	llvm=7bc27e9cf6e2	rust=15ee06f998a8
+runtime|runtime/g10a_r19_requires_exit [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e0c05c7d0e74	rust=8c95604b5039
+runtime|runtime/g10a_r19_requires_exit [--no-verify]	2 cases: exit 2	llvm=5e32b2863719	rust=9fbda86b23a2
+runtime|runtime/g10a_r20_fairness [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=5d8566802cfb	rust=95ac37cf6a96
+runtime|runtime/g10a_r20_fairness [--no-verify]	2 cases: exit 2	llvm=752c95a69e72	rust=342c6b5bc462
+runtime|runtime/g10a_r21_backpressure [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=832d907b9d30	rust=f3e678c72ffd
+runtime|runtime/g10a_r21_backpressure [--no-verify]	2 cases: exit 2	llvm=8c0407ca020b	rust=a59ad02ce144
+runtime|runtime/g10a_r22_copy_contract [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=6fdb49d649fa	rust=c38d75c0c9fb
+runtime|runtime/g10a_r22_copy_contract [--no-verify]	2 cases: exit 2	llvm=eef176dd6ac0	rust=2f39dac72516
+runtime|runtime/g10a_r23_quiet_eof [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=c54a001a02d6	rust=86608f95fd6d
+runtime|runtime/g10a_r23_quiet_eof [--no-verify]	2 cases: exit 2	llvm=3d45ea54a9cf	rust=76106183fd09
+runtime|runtime/g10a_r23_quiet_ev [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=1a77542cdb9d	rust=e212c3c1a324
+runtime|runtime/g10a_r23_quiet_ev [--no-verify]	2 cases: exit 2	llvm=bb776703e7cd	rust=1602beb7cfab
+runtime|runtime/g10a_r23_quiet_exit [--no-verify]	2 cases: exit 2	llvm=75c8877e5886	rust=6191aab11efd
+runtime|runtime/g10a_r23_wait_for [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=d66c8be41086	rust=b4917a9285ad
+runtime|runtime/g10a_r23_wait_for [--no-verify]	2 cases: exit 2	llvm=750153f44cc4	rust=f82afdcc65d5
+runtime|runtime/g10a_r24_write_for [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=ad7c7d9d85e6	rust=2226031ecfa8
+runtime|runtime/g10a_r24_write_for [--no-verify]	2 cases: exit 2	llvm=68f6742883b2	rust=9e65475517e7
+runtime|runtime/g10a_r25_write_hook [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=ad7c7d9d85e6	rust=2226031ecfa8
+runtime|runtime/g10a_r25_write_hook [--no-verify]	2 cases: exit 2	llvm=68f6742883b2	rust=9e65475517e7
+runtime|runtime/g10a_r26_writer_panic [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=ad7c7d9d85e6	rust=2226031ecfa8
+runtime|runtime/g10a_r26_writer_panic [--no-verify]	2 cases: exit 2	llvm=68f6742883b2	rust=9e65475517e7
+runtime|runtime/g10a_sdl18_orphan [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=6d36f7258b38	rust=3beb23637795
+runtime|runtime/g10a_sdl18_orphan [--no-verify]	2 cases: exit 2	llvm=e915408be925	rust=236b1bc0213f
+runtime|runtime/g10a_sdl18_orphan_err [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=6d36f7258b38	rust=3beb23637795
+runtime|runtime/g10a_sdl18_orphan_err [--no-verify]	2 cases: exit 2	llvm=e915408be925	rust=236b1bc0213f
+runtime|runtime/g10a_sdl18_wait_keeps_stdin [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=c7a9a0ae2f27	rust=8d2203a6f874
+runtime|runtime/g10a_sdl18_wait_keeps_stdin [--no-verify]	2 cases: exit 2	llvm=4326b3eb4147	rust=3ef1eb19bbed
+runtime|runtime/g10a_sdl19_left_writer_panic [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=b4c8c932b9a5	rust=ebe4025395fa
+runtime|runtime/g10a_sdl19_left_writer_panic [--no-verify]	2 cases: exit 2	llvm=f9127e424068	rust=08d7fdffe49f
+runtime|runtime/g10a_sdl19_write_timeout_wait [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=b4c8c932b9a5	rust=ebe4025395fa
+runtime|runtime/g10a_sdl19_write_timeout_wait [--no-verify]	2 cases: exit 2	llvm=f9127e424068	rust=08d7fdffe49f
+runtime|runtime/g10a_sdl22_close_after_write [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=4adf9d1f33b8	rust=010a6236f679
+runtime|runtime/g10a_sdl22_close_after_write [--no-verify]	2 cases: exit 2	llvm=3e2d77cebd8f	rust=9ddaed457478
+runtime|runtime/g10a_sdl22_close_past_grace [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=6b364bb3ac5a	rust=f3f9b6cbc17f
+runtime|runtime/g10a_sdl22_close_past_grace [--no-verify]	2 cases: exit 2	llvm=0d26622f1cb9	rust=6bd50f60149a
+runtime|runtime/g10a_sdl23_write_deadline_memory [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=97887d0b454b	rust=e32dd5e45ca6
+runtime|runtime/g10a_sdl23_write_deadline_memory [--no-verify]	2 cases: exit 2	llvm=8590046aba43	rust=914ad773659f
+runtime|runtime/g10a_sdl24_direct_read [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=4a9f5c718593	rust=0a1a6de5f043
+runtime|runtime/g10a_sdl24_direct_read [--no-verify]	2 cases: exit 2	llvm=8882323f24df	rust=3ab43e5d3e64
+runtime|runtime/g10a_sdl24_drain_busy [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=c8dba3ea5393	rust=7b1499b118ee
+runtime|runtime/g10a_sdl24_drain_busy [--no-verify]	2 cases: exit 2	llvm=4a0162a841ed	rust=bb2d0176f17c
+runtime|runtime/g10a_sdl24_read_deadline_memory [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=42daf3197983	rust=91537cd51d7f
+runtime|runtime/g10a_sdl24_read_deadline_memory [--no-verify]	2 cases: exit 2	llvm=8090e91849e2	rust=d09e2a60dd14
+runtime|runtime/g10a_sdl25_direct_more [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=42f4e6392244	rust=6687420c7592
+runtime|runtime/g10a_sdl25_direct_more [--no-verify]	2 cases: exit 2	llvm=13dd0da72e4c	rust=43a3f20593a5
+runtime|runtime/g10a_sdl25_direct_spawn_fail [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=f720119446ec	rust=17d3e9ae58b4
+runtime|runtime/g10a_sdl25_direct_spawn_fail [--no-verify]	2 cases: exit 2	llvm=5b6041b7ee99	rust=1980ec2127ca
+runtime|runtime/g10a_sdl25_poll_fail [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=4a9f5c718593	rust=0a1a6de5f043
+runtime|runtime/g10a_sdl25_poll_fail [--no-verify]	2 cases: exit 2	llvm=8882323f24df	rust=3ab43e5d3e64
 runtime|runtime/g10a_sdl27_transport_order [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=c3b84656378f	rust=c3b84656378f
 runtime|runtime/g10a_sdl27_transport_order [default]	2 cases: exit 2	llvm=c3b84656378f	rust=c3b84656378f
 runtime|runtime/g10n_r01_echo_bytes [--foreign-checks all]	2 cases: exit 2	llvm=66b13a841ca7	rust=72e3195a1133
@@ -2501,9 +2517,9 @@ runtime|runtime/g10p_r22_env [default]	2 cases: exit 2	llvm=89a0cccfbc62	rust=2e
 runtime|runtime/g10p_r23_quiet [--foreign-checks all]	2 cases: exit 2	llvm=c321a8e694f8	rust=a8915cb9ab8d
 runtime|runtime/g10p_r23_quiet [--no-verify]	2 cases: exit 2	llvm=cd5361bb771d	rust=5170e677cfca
 runtime|runtime/g10p_r23_quiet [default]	2 cases: exit 2	llvm=58222b62710c	rust=64bfe74eef41
-runtime|runtime/g10p_r24_env_quiet [--foreign-checks all]	2 cases: exit 2	llvm=73ba5d73bb08	rust=59693438611f
-runtime|runtime/g10p_r24_env_quiet [--no-verify]	2 cases: exit 2	llvm=d874695586c4	rust=06269e466424
-runtime|runtime/g10p_r24_env_quiet [default]	2 cases: exit 2	llvm=9325566a70e6	rust=09d89040169e
+runtime|runtime/g10p_r24_env_quiet [--foreign-checks all]	2 cases: exit 2	llvm=5388b9444cc3	rust=f29da055755a
+runtime|runtime/g10p_r24_env_quiet [--no-verify]	2 cases: exit 2	llvm=7685c88be2a5	rust=a537ad003e77
+runtime|runtime/g10p_r24_env_quiet [default]	2 cases: exit 2	llvm=2a1b61a1f3e2	rust=bb982833517a
 runtime|runtime/g10p_sdl18_orphan [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=f4da6e63c812	rust=aee757d6f95b
 runtime|runtime/g10p_sdl18_orphan [default]	2 cases: exit 2	llvm=542ded229a68	rust=480fb49038c5
 runtime|runtime/g1_r01_copy [--no-verify --trust-callers]	2 cases: exit 2	llvm=501bc5e4eeef	rust=35e6db3da260
@@ -3268,9 +3284,9 @@ runtime|runtime/lg7_rt_bitops [--no-verify]	2 cases: exit 2	llvm=893a4f012868	ru
 runtime|runtime/lg7_rt_bitops [default]	2 cases: exit 2	llvm=e202ecd449ba	rust=5aaa35c8a4fa
 runtime|runtime/lg7_rt_field_gep [--no-verify]	2 cases: exit 2	llvm=a9969d561cf4	rust=77421147fc51
 runtime|runtime/lg7_rt_field_gep [default]	2 cases: exit 2	llvm=ff9bfe03b1d0	rust=d462cd5f24b5
-runtime|runtime/lg7_rt_read_into [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=5651cc3b50d8	rust=2163d6936a53
-runtime|runtime/lg7_rt_read_into [--no-verify]	2 cases: exit 2	llvm=006ae651eb52	rust=f9bc60a076d9
-runtime|runtime/lg7_rt_read_into [default]	2 cases: exit 2	llvm=1904f2035726	rust=8ecf686ba460
+runtime|runtime/lg7_rt_read_into [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=bf1ec346f6f0	rust=2a94a1cdae98
+runtime|runtime/lg7_rt_read_into [--no-verify]	2 cases: exit 2	llvm=28c8c9d3c3a7	rust=7ceda1fabdf7
+runtime|runtime/lg7_rt_read_into [default]	2 cases: exit 2	llvm=3306f84fc942	rust=7b2a0f6ab2b2
 runtime|runtime/lg8_rt_copy_subview [--no-verify]	2 cases: exit 2	llvm=2e3c1164dc47	rust=1d99a8fe6599
 runtime|runtime/lg8_rt_copy_subview [default]	2 cases: exit 2	llvm=91e28709c13d	rust=6cffb78f1bd6
 runtime|runtime/lg8_rt_inout_vec [--no-verify]	2 cases: exit 2	llvm=34a64db712cb	rust=a330393b9750
@@ -3514,8 +3530,8 @@ runtime|runtime/p8_rt_while_let_cost [--no-verify]	2 cases: exit 2	llvm=d0a5b79e
 runtime|runtime/p8_rt_while_let_cost [default]	2 cases: exit 2	llvm=9bf4e5670d0c	rust=93a5c669a60c
 runtime|runtime/p9_rt_alias [--no-verify]	2 cases: exit 2	llvm=5427c7ef445e	rust=6676e2f42a98
 runtime|runtime/p9_rt_alias [default]	2 cases: exit 2	llvm=52ecd77e1767	rust=45370970cd24
-runtime|runtime/p9_rt_alias_async [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=945bfe7784d7	rust=fe6ee71ab998
-runtime|runtime/p9_rt_alias_async [--no-verify]	2 cases: exit 2	llvm=af93e4513364	rust=e08c06f463cf
+runtime|runtime/p9_rt_alias_async [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=857a0d12e55a	rust=1762b0fbae9f
+runtime|runtime/p9_rt_alias_async [--no-verify]	2 cases: exit 2	llvm=c89aa667c6e5	rust=9a0249aa3bab
 runtime|runtime/p9_rt_alias_const [--no-verify]	2 cases: exit 2	llvm=537c44154a44	rust=667663c12b7d
 runtime|runtime/p9_rt_alias_const [default]	2 cases: exit 2	llvm=577266228b61	rust=36f37ac9eef2
 runtime|runtime/p9_rt_alias_p8 [--no-verify]	2 cases: exit 2	llvm=bcff5e28473b	rust=79a9bd9cd426
@@ -3898,6 +3914,12 @@ runtime|runtime/sdl20_floor_cb_neg [--no-verify]	2 cases: exit 2	llvm=d108b49bbb
 runtime|runtime/sdl20_floor_cb_tmp [--no-verify]	2 cases: exit 2	llvm=2d5f89af5553	rust=4ee907ed0044
 runtime|runtime/sdl20_floor_cb_tmp [default]	2 cases: exit 2	llvm=f7e365e4ca2b	rust=fbbb3f17d88a
 runtime|runtime/sdl20_opt_match_move_both [--no-verify --trust-callers]	2 cases: exit 2	llvm=b2c862c9cfe4	rust=b9d6fa6ec009
+runtime|runtime/sdl30_rt_deadline_loop [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=1a58febc9427	rust=fd5fb80afaef
+runtime|runtime/sdl30_rt_deadline_loop [default]	2 cases: exit 2	llvm=bbb948de7c03	rust=d2681fbf7315
+runtime|runtime/sdl30_rt_encode_utf16 [--no-verify]	2 cases: exit 2	llvm=83d5d2420ee3	rust=c3caca4ad83b
+runtime|runtime/sdl30_rt_encode_utf16 [default]	2 cases: exit 2	llvm=3f86945a773e	rust=5d22c1eaa80c
+runtime|runtime/sdl30_rt_option_view [--no-verify]	2 cases: exit 2	llvm=ce1f58fb691b	rust=054d06d52f6e
+runtime|runtime/sdl30_rt_option_view [default]	2 cases: exit 2	llvm=38688162f5ed	rust=8a73fdd892e9
 runtime|runtime/sdl4_rt_copy_call [--no-verify]	2 cases: exit 2	llvm=2f2e4889c41a	rust=f3dd818def41
 runtime|runtime/sdl4_rt_copy_call [default]	2 cases: exit 2	llvm=57afb028a5bc	rust=c38665da374a
 runtime|runtime/sdl4_rt_copy_moved [--no-verify]	2 cases: exit 2	llvm=b1d3fbde8119	rust=1f371e885ff5

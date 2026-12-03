@@ -5301,6 +5301,29 @@ impl<'a> FnGen<'a> {
                 sc.names.insert(x.name.clone(), Bind::Slot(sl));
                 self.end_temps()
             }
+            Stmt::Let(x) if crate::borrowed::option_str_place_view(x) => {
+                // SD-LANG-30 (R-6e-31l): `let o: Option<ref str> = P` reads the `Option<String>` slot in place and keeps
+                // its tag and the payload's { data, len } (an empty payload on None; nothing is owned or freed)
+                self.views = true;
+                self.begin_temps();
+                let v = self.ev(&x.value, false)?;
+                let src = format!("{{ i1, {ARR} }}");
+                let tag = self.op(format!("extractvalue {src} {}, 0", v.a))?;
+                let data = self.op(format!("extractvalue {src} {}, 1, 0", v.a))?;
+                let len = self.op(format!("extractvalue {src} {}, 1, 1", v.a))?;
+                // on None the view keeps an empty payload, not the source's bytes
+                let data = self.op(format!("select i1 {tag}, ptr {data}, ptr null"))?;
+                let len = self.op(format!("select i1 {tag}, i64 {len}, i64 0"))?;
+                let dst = format!("{{ i1, {VIEW} }}");
+                let a = self.op(format!("insertvalue {dst} undef, i1 {tag}, 0"))?;
+                let a = self.op(format!("insertvalue {dst} {a}, ptr {data}, 1, 0"))?;
+                let a = self.op(format!("insertvalue {dst} {a}, i64 {len}, 1, 1"))?;
+                let sl = self.new_slot(&x.name, &x.ty)?;
+                self.store(&sl, &V { a, ..v })?;
+                let sc = self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?;
+                sc.names.insert(x.name.clone(), Bind::Slot(sl));
+                self.end_temps()
+            }
             Stmt::Let(x) if x.borrowed && matches!(self.tt.decl(&x.ty), Some(TypeDecl::Struct(_))) => {
                 // SD-LANG-16 (R-6g9-21): a `ref S` local reads the record in place: a shallow copy of the source's
                 // fields that owns nothing (never in the scope's owner list), and no last-use take may move the source
@@ -6912,6 +6935,56 @@ impl<'a> FnGen<'a> {
         let a = &e.args;
         if let Some(target) = crate::intwidth::of(n) {
             return self.ev_cast(arg(a, 0)?, target);
+        }
+        if matches!(n, "pruv_str_utf16" | "pruv_str_utf16_low") {
+            // R-6q-6c (SD-LANG-30): the hidden reads of a lowered `for u in s.encode_utf16()`, split in the UTF-8
+            // decoder (no buffer). The character is read only when no low surrogate waits (k < len(s) there).
+            let text = self.ev(arg(a, 0)?, false)?;
+            let (data, _) = self.string_bytes(text)?;
+            let index = self.ev(arg(a, 1)?, false)?;
+            let pending = if n == "pruv_str_utf16" {
+                let h = self.ev(arg(a, 2)?, false)?;
+                let l = self.ev(arg(a, 3)?, false)?;
+                Some((h.a, l.a))
+            } else {
+                None
+            };
+            let done = self.label("utf16done");
+            let read = self.label("utf16read");
+            let mut arms = Vec::new();
+            if let Some((h, l)) = &pending {
+                let wait = self.op(format!("icmp eq i64 {h}, 1"))?;
+                let skip = self.label("utf16low");
+                self.condbr(&wait, &skip, &read)?;
+                self.place(&skip);
+                arms.push(format!("[{l}, %{}]", self.cur));
+                self.br(&done)?;
+            } else {
+                self.br(&read)?;
+            }
+            self.place(&read);
+            let ptr = self.op(format!("getelementptr inbounds i8, ptr {data}, i64 {}", index.a))?;
+            let ch = self.utf8_char(&ptr, false)?;
+            let ch = self.op(format!("zext i32 {} to i64", ch.a))?;
+            let supp = self.op(format!("icmp uge i64 {ch}, 65536"))?;
+            let off = self.op(format!("sub i64 {ch}, 65536"))?;
+            let unit = if pending.is_some() {
+                let hi = self.op(format!("lshr i64 {off}, 10"))?;
+                let hi = self.op(format!("add i64 {hi}, 55296"))?;
+                self.op(format!("select i1 {supp}, i64 {hi}, i64 {ch}"))?
+            } else {
+                let lo = self.op(format!("and i64 {off}, 1023"))?;
+                let lo = self.op(format!("add i64 {lo}, 56320"))?;
+                self.op(format!("select i1 {supp}, i64 {lo}, i64 0"))?
+            };
+            arms.push(format!("[{unit}, %{}]", self.cur));
+            self.br(&done)?;
+            self.place(&done);
+            let v = self.op(format!("phi i64 {}", arms.join(", ")))?;
+            if pending.is_some() {
+                return Ok(V::new(vkind("u16"), self.op(format!("trunc i64 {v} to {}", vkind("u16").name()))?));
+            }
+            return Ok(V::new(Kind::I64, v));
         }
         if matches!(n, "pruv_str_char" | "pruv_str_char_width") {
             let text = self.ev(arg(a, 0)?, false)?;
@@ -8662,7 +8735,7 @@ impl<'a> FnGen<'a> {
                 | "proc_args_new" | "proc_args_push" | "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_write_str" | "proc_write_bytes"
                 | "proc_close_stdin" | "proc_read" | "proc_read_all"
                 | "net_connect" | "net_listen" | "net_accept" | "net_write_str" | "net_write_bytes"
-                | "net_shutdown_write" | "net_set_timeout" | "net_read" | "net_read_all" | "ev_new" | "ev_add_socket" | "ev_add_listener" | "ev_add_process" | "ev_add_timer" | "ev_wait" | "ev_read" | "ev_read_into" | "ev_proc_read_into" | "ev_write" | "ev_shutdown_write" | "ev_accept" | "ev_proc_read" | "ev_proc_write" | "ev_proc_close_stdin" | "ev_proc_wait" | "ev_proc_wait_for" | "ev_proc_write_for" | "ev_remove"
+                | "net_shutdown_write" | "net_set_timeout" | "net_read" | "net_read_all" | "ev_new" | "ev_add_socket" | "ev_add_listener" | "ev_add_process" | "ev_add_timer" | "ev_wait" | "ev_wait_until" | "ev_read" | "ev_read_into" | "ev_proc_read_into" | "ev_write" | "ev_shutdown_write" | "ev_accept" | "ev_proc_read" | "ev_proc_write" | "ev_proc_close_stdin" | "ev_proc_wait" | "ev_proc_wait_for" | "ev_proc_write_for" | "ev_remove"
         ) {
             // a fresh box, or the very same box pointer of a consuming update
             let r = self.g6_call(&sym, "ptr", &args)?;
@@ -8674,7 +8747,7 @@ impl<'a> FnGen<'a> {
             "vec_get" | "file_close" | "file_ok" | "file_readable" | "file_writable" | "file_size" | "file_byte"
                 | "proc_args_len" | "proc_ok" | "proc_error" | "proc_stdin_open" | "proc_eof" | "proc_size" | "proc_byte"
                 | "net_ok" | "net_error" | "net_write_open" | "net_eof" | "net_size" | "net_byte"
-                | "net_listener_ok" | "net_listener_error" | "net_listener_port" | "ev_ok" | "ev_error" | "ev_cap" | "ev_count" | "ev_last" | "ev_kind" | "ev_eof" | "ev_write_open" | "ev_event_slot" | "ev_event_kind" | "ev_size" | "ev_byte" | "ev_exit"
+                | "net_listener_ok" | "net_listener_error" | "net_listener_port" | "ev_ok" | "ev_error" | "ev_cap" | "ev_count" | "ev_last" | "ev_kind" | "ev_eof" | "ev_write_open" | "ev_event_slot" | "ev_event_kind" | "ev_size" | "ev_byte" | "ev_exit" | "ev_now_ms"
         ) {
             let r = self.g6_call(&sym, "i64", &args)?;
             if e.ty.as_deref() == Some("bool") {

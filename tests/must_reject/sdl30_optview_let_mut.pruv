@@ -1,0 +1,7 @@
+// R-6e-31l: a view local is immutable
+struct Rec { at: Option<String>, n: i64 }
+fn f(r: Rec) -> i64 {
+  let mut o: Option<ref str> = r.at;
+  match o { Some(s) => { return len(s); } None => { return 0; } }
+}
+pub fn main() -> () { return; }
