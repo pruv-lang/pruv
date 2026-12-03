@@ -1078,6 +1078,18 @@ fn tree_count(t: Tree) -> i64
   under the same length conditions as `str`.
   `[u8]` keys are `type/foreign_owned_type` or an argument type mismatch. The verifier uses an integer map index `strkey(n, a)`, where `n`
   is the byte length, `a` is the byte array and `strkey` is one uninterpreted function without axioms.
+  LLVM (L-2): `HashMap<String, i64>` and `HashMap<String, bool>` are the native chained hash table of R-6e-5a with
+  byte units (hash over `len` bytes, equality a length compare then `memcmp`); `map_new`, `map_insert` (takes the moved
+  key buffer; a key already present frees the new buffer), `map_get` (borrows a `str` or a `String` read), `len` and the
+  map drop run natively with the Rust backend's output, and every allocation is freed
+  ([runtime](tests/runtime/p17b_rt_text_i64.pruv), [accept](tests/spec/r6e_5_llvm.pruv)). `map_insert` checks
+  `k in m || len(m) < 2^40` (not under `--foreign-checks off`) and, under `--foreign-checks all`, charges the contract budget `len(m) + len(result)` as the
+  Rust shim does, without re-checking the shim's postconditions ([budget](tests/runtime/p17b_rt_text_budget.pruv)).
+  `map_remove`, `map_get_mut`, `map_take`, iteration and record values stay `codegen/unsupported_type` "needs the Rust
+  backend"
+  ([remove](tests/must_reject/l2_str_map_remove_llvm.pruv), [get_mut](tests/must_reject/l2_str_map_get_mut_llvm.pruv),
+  [take](tests/must_reject/l2_str_map_take_llvm.pruv), [record value](tests/must_reject/l2_str_map_record_llvm.pruv),
+  [iteration](tests/spec/r6e_13_llvm.pruv)).
 - R-6e-5a **`[u16]`-keyed maps (SD-LANG-31).** `HashMap<[u16], V>` with `V` `i64` or `bool` is allowed as a local,
   parameter or return type. `[u16]` is accepted only as the first type argument of `HashMap` and of the
   `map_*` functions; anywhere else it stays `parse/small_int_unsupported` or `type/small_int_unsupported`
@@ -3329,12 +3341,14 @@ borrowed value is live.
   (x is read only by borrowing: `len`, an index, a `str` parameter); Rust binds `let x: &'static str`. Any other use
   is `type/static_text` with the fix to add `! alloc`; with `! alloc` the fn keeps the owned `String` result of
   today. A host entry, and in a program without `pub` items any fn, cannot be a static text fn (`type/static_text`). The verifier sees the same `str` value and
-  the fn's `ensures`. The LLVM backend rejects a program with a static text fn (`codegen/unsupported_type`,
-  "a static text result (R-6g9-19) needs the Rust backend"; the caller would free the read-only global). Tests:
+  the fn's `ensures`. LLVM (L-1) returns the literal's read-only global as a `{ ptr, len }` view (no copy, no
+  allocation) and the caller binds it as a static text local that it never frees. Tests:
   [accept](tests/spec/r6g9_19_accept.pruv), [with `! alloc`](tests/spec/r6g9_19_owned.pruv),
   [owning use](tests/spec/r6g9_19_owning.pruv), [empty literal](tests/spec/r6g9_19_empty.pruv),
   [no `pub` items](tests/spec/r6g9_19_legacy.pruv), [direct call argument](tests/spec/r6g9_19_direct.pruv),
-  [LLVM](tests/spec/r6g9_19_llvm.pruv), [host entry](tests/spec/r6g9_19_entry.pruv), [runtime, Rust](tests/runtime/lg1_2_g1_static.pruv).
+  [LLVM](tests/spec/r6g9_19_llvm.pruv), [host entry](tests/spec/r6g9_19_entry.pruv), [runtime, both backends](tests/runtime/lg1_2_g1_static.pruv),
+  [runtime, UTF-8 bytes, no allocation](tests/runtime/l3_static_str.pruv),
+  [struct field use](tests/must_reject/l3_static_str_escape.pruv), [wrong `ensures`](tests/must_reject/l3_static_str_bad_ensures.pruv).
 - R-6g9-21 **Read borrows of a record (SD-LANG-16, gaps 58/62).** `ref S` with `S` a non-generic user struct that
   holds no borrowed field is a read borrow of a record. A parameter `c: ref S` of a non-generic function is a read
   parameter (no `inout`, no `take`): the checker and the verifier see an `S` value, exactly as for `c: S`. Rust takes
