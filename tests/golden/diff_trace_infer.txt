@@ -2279,7 +2279,7 @@ runtime|tests/runtime/g10a_sdl25_poll_fail.pruv	1 case: obl=423 1	--infer=d859be
 runtime|tests/runtime/g10a_sdl27_transport_order.pruv	1 case: obl=0 1	--infer=bb92c84f17b0
 runtime|tests/runtime/g10a_sdl34_end_order.pruv	1 case: obl=1294 1	--infer=b71ed1ff00f9
 runtime|tests/runtime/g10a_sdl37_end_defer.pruv	1 case: obl=878 1	--infer=bd61deb8c67d
-runtime|tests/runtime/g10a_sdl37_end_defer_slots.pruv	1 case: obl=25869 1	--infer=fb627e769781
+runtime|tests/runtime/g10a_sdl37_end_defer_slots.pruv	1 case: obl=630 1	--infer=80183bce41aa
 runtime|tests/runtime/g10n_r01_echo_bytes.pruv	1 case: obl=38 1	--infer=8bc1c62b9ca6
 runtime|tests/runtime/g10n_r02_chunks.pruv	1 case: obl=68 1	--infer=2e430c979321
 runtime|tests/runtime/g10n_r03_half_close.pruv	1 case: obl=39 1	--infer=3d4af456c736
