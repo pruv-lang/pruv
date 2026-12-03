@@ -4431,6 +4431,25 @@ impl<'a> FnVerifier<'a> {
                 self.prove_core(st, g, &ok, pos(e), "call_requires", "precondition of arr_reserve", None);
                 return Ok(Val::Unit);
             }
+            "arr_truncate" => {
+                // SD-LANG-37 (R-6g4-7): Vec::truncate on an array place; the element map is kept, only the length
+                let av = arg(0)?.try_arr()?;
+                let cnt = arg(1)?.try_ast()?;
+                self.prove_core(st, g, &cnt.ge_i(0), pos(e), "call_requires", "precondition of arr_truncate: n >= 0", None);
+                let n = self.z.ite(&cnt.lt(&av.n), cnt, &av.n);
+                let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()); };
+                let name = match place.expr.as_ref() {
+                    Expr::Var(v) => &v.name,
+                    _ => &av.name,
+                };
+                let nv = av.like(av.a.clone(), n, name);
+                if let Some(width) = nv.elem.narrow_width() {
+                    self.assume(st, g, self.narrow_elem_domain(&nv.a, &nv.n, width));
+                }
+                self.store_collection_place(&place.expr, st, Val::Arr(nv), g)?;
+                self.post_refine(e, &[0], st, g)?;
+                return Ok(Val::Unit);
+            }
             "arr_push" => {
                 // LB6 SX (R-6g5-5): k values land at len(a)..len(a)+k, in order
                 let av = arg(0)?.try_arr()?;
@@ -8072,7 +8091,7 @@ impl<'a> FnVerifier<'a> {
             whole_assigned(body, &mut whole);
             call_writes(body, &mut whole, &|call, i| {
                 pruv_core::check::vec_resize_builtin(&call.name) && call.name != "vec_reverse" && !self.funcs.contains_key(&call.name)
-                    || matches!(call.name.as_str(), "arr_push" | "arr_append") || self.resize_params.contains(&(call.name.clone(), i))
+                    || matches!(call.name.as_str(), "arr_push" | "arr_append" | "arr_truncate") || self.resize_params.contains(&(call.name.clone(), i))
             });
             let mut loses_length = BTreeSet::new();
             for name in whole {

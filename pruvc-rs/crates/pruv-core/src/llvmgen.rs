@@ -4810,6 +4810,19 @@ impl<'a> FnGen<'a> {
             self.array_slot(ptr, need_ty(&dest.ty)?)?
         };
         let src = self.load(&slot)?;
+        if c.name == "arr_truncate" {
+            // SD-LANG-37 (R-6g4-7): `Vec::truncate` on the place: the block and capacity stay, the length is
+            // min(n, len); scalar elements, nothing to drop
+            let cnt = self.ev(&c.args[1], false)?;
+            if !self.verified {
+                let ok = self.op(format!("icmp sge i64 {}, 0", cnt.a))?;
+                self.guard(&ok, Fail::RequiresFreed("arr_truncate".into(), "n >= 0".into()), false)?;
+            }
+            let less = self.op(format!("icmp slt i64 {}, {}", cnt.a, src.b))?;
+            let len = self.op(format!("select i1 {less}, i64 {}, i64 {}", cnt.a, src.b))?;
+            self.ins(format!("store i64 {len}, ptr {}", slot.b))?;
+            return Ok(V::unit());
+        }
         let fixed_src = if c.name == "arr_append" {
             expr_ty(&c.args[1]).as_ref().and_then(|t| {
                 let t = crate::gtype::GType::from_key(t);

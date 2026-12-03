@@ -376,6 +376,19 @@ impl Resolver<'_> {
                             format!("the type of the receiver of .{}(..) is not known before type checking", m),
                             "bind the value with `let x: T = ..;` first"));
                     };
+                    // SD-LANG-37 (R-6g4-7): `a.truncate(n)` on an array place is `arr_truncate(inout a, n)`
+                    if m == "truncate" && crate::typeinfo::is_array_name(&ty) && Self::is_place(&c.args[0])
+                        && !self.fn_ret.contains_key("arr_truncate")
+                    {
+                        if c.targs.is_some() {
+                            return Err(terr(c.line, c.col, "arity", ".truncate takes no type arguments".to_string(), ""));
+                        }
+                        let r = c.args[0].clone();
+                        c.args[0] = Expr::InoutArg(InoutArg { line: r.line(), col: r.col(),
+                            expr: Box::new(r), ty: None, post_refine: Vec::new() });
+                        c.name = "arr_truncate".to_string();
+                        return Ok(());
+                    }
                     let owner = GType::from_key(&ty);
                     if matches!(owner.name.as_str(), "vec" | "Vec") && matches!(m.as_str(), "truncate" | "reverse")
                         && owner.args.len() == 1 && owner.args[0].view_base().is_none()

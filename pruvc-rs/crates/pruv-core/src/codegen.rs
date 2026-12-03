@@ -6822,6 +6822,16 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     }
                     let place = &self.e(&dest.expr)?;     // LB6 IF (R-6g5-2): a field place grows in place
                     let value = if a.len() == 2 { self.e(arg(a, 1)?)? } else { String::new() };
+                    if n == "arr_truncate" {
+                        // SD-LANG-37 (R-6g4-7): hand `Vec::truncate` through the place; unverified code stops on n < 0
+                        // with the same message as `vec_truncate` (no G6 prelude needed in an array-only program)
+                        if self.verified {
+                            return Ok(format!("{place}.truncate(({value}) as usize)"));
+                        }
+                        return Ok(format!(
+                            r#"{{ let pruv_n: i64 = {value}; if pruv_n < 0 {{ panic!("pruv: foreign requires violated: arr_truncate: n >= 0") }} {place}.truncate(pruv_n as usize) }}"#
+                        ));
+                    }
                     if n == "arr_reserve" {
                         let check = if self.verified { "" } else {
                             "if pruv_n < 0 || pruv_n > (1i64 << 40) { pruv_ovf(\"arr_reserve length outside 0..2^40\") } "

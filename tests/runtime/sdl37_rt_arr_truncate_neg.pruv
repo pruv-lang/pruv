@@ -1,0 +1,7 @@
+pub fn cut(n: i64) -> i64 ! alloc {
+  let mut x: [i64] = alloc(3, 1);
+  x.truncate(n);
+  return len(x);
+}
+
+pub fn main() -> () { return; }

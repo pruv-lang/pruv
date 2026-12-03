@@ -2659,6 +2659,20 @@ borrowed value is live.
     SD-LANG-17: the source may also be a const-generic `[T; N]` parameter (`len(a)` is `N`), and `[u16; N]` appends to
     `[u16]`; in LLVM a fixed field of a local record is read at its own address
     ([accept](tests/spec/r6g4_6a_fixed_u16.pruv), [runtime](tests/runtime/sdl17_append_sources.pruv)).
+- R-6g4-7 **Truncate an array in place** (SD-LANG-37, mcp gap T). `arr_truncate(inout a, n) -> ()`, written
+  `a.truncate(n)` on an array place, is a whole statement with the destination rules of `arr_reserve`
+  (R-6g4-1, R-6g5-2): a `let mut` local array, an `inout` array parameter, or a mutable array field place of
+  element type `i64`, `u8`, `u16` or `bool`. A read-only place is `type/inout_argument`; the count may not
+  mention the destination (`type/inout_alias`). It needs no `! alloc`. Requires `n >= 0`
+  (`verify/call_requires`, "precondition of arr_truncate: n >= 0"); the new length is
+  `ite(n < len(old a), n, len(old a))` and every kept element is unchanged, as `vec_truncate` (R-6e-10b).
+  Rust calls `Vec::truncate` on the place; unverified code first stops on `n < 0` with
+  `pruv: foreign requires violated: arr_truncate: n >= 0` (exit 101). LLVM stores `min(n, len)` as the new
+  length and keeps the block and capacity, with the same stop when not verified.
+  Tests: [accept](tests/spec/r6g4_7_arr_truncate.pruv), [negative count](tests/spec/r6g4_7_arr_truncate_neg.pruv),
+  [runtime](tests/runtime/sdl37_rt_arr_truncate.pruv), [runtime stop](tests/runtime/sdl37_rt_arr_truncate_neg.pruv),
+  must_reject [count](tests/must_reject/sdl37_arr_truncate_neg.pruv),
+  [length](tests/must_reject/sdl37_arr_truncate_len.pruv), [read-only](tests/must_reject/sdl37_arr_truncate_readonly.pruv).
 
 ## 6g5. Byte and field buffers (LB6)
 
