@@ -1,0 +1,9 @@
+// R-6e-5a: a value `if` whose arms are plain [u16]-keyed map bindings (no move) is value_branch_owned
+pub fn probe(c: bool) -> i64 ! alloc
+{
+  let a: HashMap<[u16], i64> = map_new::<[u16], i64>();
+  let b: HashMap<[u16], i64> = map_new::<[u16], i64>();
+  let m: HashMap<[u16], i64> = if c { a } else { b };
+  return 0;
+}
+pub fn main() -> () { return; }

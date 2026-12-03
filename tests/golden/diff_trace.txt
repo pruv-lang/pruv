@@ -2045,6 +2045,7 @@ must_reject|tests/must_reject/sdl31_u16key_diff_none.pruv	1 case: obl=6 1	defaul
 must_reject|tests/must_reject/sdl31_u16key_diff_some.pruv	1 case: obl=8 1	default=485ea033806b
 must_reject|tests/must_reject/sdl31_u16key_field.pruv	1 case: obl=0 1	default=a73d530e94a5
 must_reject|tests/must_reject/sdl31_u16key_for_map.pruv	1 case: obl=0 1	default=7acb96b1e8ac
+must_reject|tests/must_reject/sdl31_u16key_inout_map.pruv	1 case: obl=0 1	default=9cd0ac4e0c12
 must_reject|tests/must_reject/sdl31_u16key_len_diff.pruv	1 case: obl=7 1	default=32e03fce5d16
 must_reject|tests/must_reject/sdl31_u16key_lookup.pruv	1 case: obl=0 1	default=a6172dae107a
 must_reject|tests/must_reject/sdl31_u16key_no_move.pruv	1 case: obl=0 1	default=e7ffe4b00023
@@ -2052,11 +2053,15 @@ must_reject|tests/must_reject/sdl31_u16key_opt_map.pruv	1 case: obl=0 1	default=
 must_reject|tests/must_reject/sdl31_u16key_push_zero.pruv	1 case: obl=8 1	default=99a14356b981
 must_reject|tests/must_reject/sdl31_u16key_ref_move.pruv	1 case: obl=0 1	default=a0e74af81616
 must_reject|tests/must_reject/sdl31_u16key_set_key.pruv	1 case: obl=0 1	default=3c81f551ddfe
+must_reject|tests/must_reject/sdl31_u16key_set_of_map.pruv	1 case: obl=0 1	default=d374d5ba711a
 must_reject|tests/must_reject/sdl31_u16key_str_val.pruv	1 case: obl=0 1	default=3c8ca6c56d07
 must_reject|tests/must_reject/sdl31_u16key_take.pruv	1 case: obl=0 1	default=1f6a29d00c93
+must_reject|tests/must_reject/sdl31_u16key_updated.pruv	1 case: obl=0 1	default=e92596615b70
 must_reject|tests/must_reject/sdl31_u16key_use_after.pruv	1 case: obl=0 1	default=e4a7d38ea684
+must_reject|tests/must_reject/sdl31_u16key_user_fn.pruv	1 case: obl=0 1	default=8e7738e278f4
 must_reject|tests/must_reject/sdl31_u16key_val_u16.pruv	1 case: obl=0 1	default=b9d1a887d4f0
 must_reject|tests/must_reject/sdl31_u16key_value_if.pruv	1 case: obl=0 1	default=f45072db64ac
+must_reject|tests/must_reject/sdl31_u16key_value_if_map.pruv	1 case: obl=0 1	default=80c9f2398039
 must_reject|tests/must_reject/sdl31_u16key_vec_map.pruv	1 case: obl=0 1	default=dfff3a94246f
 must_reject|tests/must_reject/sdl31_utf16_pair.pruv	1 case: obl=0 1	default=f3c3cb1bbafb
 must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=5 1	default=8794618ea5f4

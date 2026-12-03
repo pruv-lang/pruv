@@ -1074,22 +1074,29 @@ fn tree_count(t: Tree) -> i64
 - R-6e-5a **`[u16]`-keyed maps (SD-LANG-31).** `HashMap<[u16], V>` with `V` `i64` or `bool` is allowed as a local,
   parameter or return type. `[u16]` is accepted only as the first type argument of `HashMap` and of the
   `map_*` functions; anywhere else it stays `parse/small_int_unsupported` or `type/small_int_unsupported`
-  (a `[u16]` map key in other type positions, generic type arguments, the contract functions `map_lookup` and
-  `map_updated`, so these maps have no contract form, and user functions named `map_*`). `[u16]` itself and
-  `Option<[u16]>` stay governed by their existing rows; only a `[u16]`-keyed map inside `Option`, `Vec` or
-  `HashSet` is rejected. A struct field of this map type is `type/foreign_owned_type`, an `inout` parameter
-  of it `type/inout_type` and a value `if` choosing it `type/value_branch_owned`. Rust is
-  `HashMap<Vec<u16>, V>`. `map_get`, `map_get_mut` and `map_remove` borrow any `[u16]` expression as the key
-  (a binding, a `ref [u16]` parameter, or a call result held as a temporary; never copied); Rust passes `&k`,
-  a `&Vec<u16>` that coerces to `&[u16]`. `map_insert` takes an owned key by `move` of a local binding;
-  any other key is `type/foreign_move`, except a `ref [u16]` parameter, which is `type/array_alias` (moving a
-  borrowed array). `map_take` and iteration are `type/foreign_owned_type`. A phantom type alias that drops
-  its argument (`type Drop<T> = i64; Drop<HashMap<[u16], String>>`) is accepted as `i64`, as for every map
-  type (`Drop<HashMap<i64, [u8]>>` too): no map value or code exists (RUST_PARITY 19.63). The verifier uses an integer map index
+  (a `[u16]` map key in other type positions, generic type arguments, and the per-key contract functions
+  `map_lookup` and `map_updated`, so contracts have no per-key form; `len(m)` still observes the map size).
+  `[u16]` itself and `Option<[u16]>` stay governed by their existing rows; a `[u16]`-keyed map inside `Option`,
+  `Vec` or `HashSet` is rejected. A generic user function over maps cannot take it (its key parameter `K` is
+  `type/foreign_owned_type`). A struct field of this map type is `type/foreign_owned_type`, an `inout`
+  parameter of it `type/inout_type`, and a value `if` whose arm is a map binding without `move` is
+  `type/value_branch_owned` (arms `move a` / `move b` are accepted as for other maps; Rust `if c { a } else { b }`).
+  Rust is `HashMap<Vec<u16>, V>`. `map_get`, `map_get_mut` and `map_remove` borrow any `[u16]` expression as the
+  key, never copied: an owned local binding is passed as `&k` (a `&Vec<u16>` that coerces to `&[u16]`), a borrowed
+  parameter as `k` (already `&[u16]`), and an owned call result as `&call(..)`, a temporary. `map_insert` takes
+  an owned key by `move` of an owned binding (a local or a `take` parameter); any other key is
+  `type/foreign_move`, and moving a borrowed array (a `ref` or `inout` `[u16]` parameter) is `type/array_alias`.
+  `map_take` and iteration are `type/foreign_owned_type`. A phantom type alias that drops its argument
+  (`type Drop<T> = i64; Drop<HashMap<[u16], String>>`) is accepted as `i64`, as for every map type argument that
+  passes the parser (`Drop<HashMap<i64, [u8]>>` too; `Drop<HashMap<i64, [u16]>>` is still
+  `parse/small_int_unsupported`): no map value or code exists (RUST_PARITY 19.63). The verifier uses an integer map index
   `u16key(n, lambda i. ite(0 <= i < n, a[i], 0))`, where `n` is the length, `a` the unit array and `u16key`
   one uninterpreted function without axioms: keys with equal length and units are the same term, other keys
   are unconstrained. The LLVM backend reports `codegen/unsupported_type` (tests/llvm_pending.txt). Tests:
   [accept](tests/spec/r6e_5a_u16_key_map.pruv), [lookup proof](tests/spec/r6e_5a_u16_key_found.pruv), [key written unit by unit](tests/spec/r6e_5a_u16_key_tail.pruv),
+  rejected also: [map_updated](tests/must_reject/sdl31_u16key_updated.pruv), [generic user fn](tests/must_reject/sdl31_u16key_user_fn.pruv),
+  [set of maps](tests/must_reject/sdl31_u16key_set_of_map.pruv), [inout map](tests/must_reject/sdl31_u16key_inout_map.pruv),
+  [value if of maps](tests/must_reject/sdl31_u16key_value_if_map.pruv),
   [runtime](tests/runtime/sdl31_rt_u16_key_map.pruv), rejected: [different key](tests/spec/r6e_5a_u16_key_diff_reject.pruv),
   [value type](tests/spec/r6e_5a_u16_key_value_reject.pruv), [no move](tests/spec/r6e_5a_u16_key_move_reject.pruv),
   and `tests/must_reject/sdl31_u16key_*`. Rows: RUST_PARITY 19.58, 19.62.

@@ -1,0 +1,5 @@
+// R-6e-5a: map_updated with a [u16] key is small_int_unsupported (no per-key contract function)
+fn f(m: HashMap<[u16], i64>, k: [u16]) -> i64
+  ensures map_updated::<[u16], i64>(m, k, 1) == map_updated::<[u16], i64>(m, k, 1)
+{ return 0; }
+pub fn main() -> () { return; }

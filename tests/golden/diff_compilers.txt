@@ -2127,6 +2127,7 @@ must_reject|must_reject/sdl31_u16key_diff_none.pruv	2 cases: exit 2	llvm=feece2d
 must_reject|must_reject/sdl31_u16key_diff_some.pruv	2 cases: exit 2	llvm=860583f6826d	rust=860583f6826d
 must_reject|must_reject/sdl31_u16key_field.pruv	2 cases: exit 2	llvm=c7b51014cb25	rust=c7b51014cb25
 must_reject|must_reject/sdl31_u16key_for_map.pruv	2 cases: exit 2	llvm=fa486600e63e	rust=fa486600e63e
+must_reject|must_reject/sdl31_u16key_inout_map.pruv	2 cases: exit 2	llvm=1b876c9040ba	rust=1b876c9040ba
 must_reject|must_reject/sdl31_u16key_len_diff.pruv	2 cases: exit 2	llvm=5b915ab28fc9	rust=5b915ab28fc9
 must_reject|must_reject/sdl31_u16key_lookup.pruv	2 cases: exit 2	llvm=69bfd2059c17	rust=69bfd2059c17
 must_reject|must_reject/sdl31_u16key_no_move.pruv	2 cases: exit 2	llvm=8f53d34ea438	rust=8f53d34ea438
@@ -2134,11 +2135,15 @@ must_reject|must_reject/sdl31_u16key_opt_map.pruv	2 cases: exit 2	llvm=344322fe6
 must_reject|must_reject/sdl31_u16key_push_zero.pruv	2 cases: exit 2	llvm=5cd07e7b12bc	rust=5cd07e7b12bc
 must_reject|must_reject/sdl31_u16key_ref_move.pruv	2 cases: exit 2	llvm=00f8833ce72b	rust=00f8833ce72b
 must_reject|must_reject/sdl31_u16key_set_key.pruv	2 cases: exit 2	llvm=89fb2fd5cb7c	rust=89fb2fd5cb7c
+must_reject|must_reject/sdl31_u16key_set_of_map.pruv	2 cases: exit 2	llvm=28820db65296	rust=28820db65296
 must_reject|must_reject/sdl31_u16key_str_val.pruv	2 cases: exit 2	llvm=68a3dba67620	rust=68a3dba67620
 must_reject|must_reject/sdl31_u16key_take.pruv	2 cases: exit 2	llvm=05d21c44ede2	rust=05d21c44ede2
+must_reject|must_reject/sdl31_u16key_updated.pruv	2 cases: exit 2	llvm=dababa772634	rust=dababa772634
 must_reject|must_reject/sdl31_u16key_use_after.pruv	2 cases: exit 2	llvm=7ba3bd0147ca	rust=7ba3bd0147ca
+must_reject|must_reject/sdl31_u16key_user_fn.pruv	2 cases: exit 2	llvm=81eb36484491	rust=81eb36484491
 must_reject|must_reject/sdl31_u16key_val_u16.pruv	2 cases: exit 2	llvm=90185a4af5aa	rust=90185a4af5aa
 must_reject|must_reject/sdl31_u16key_value_if.pruv	2 cases: exit 2	llvm=47bc985b5c68	rust=47bc985b5c68
+must_reject|must_reject/sdl31_u16key_value_if_map.pruv	2 cases: exit 2	llvm=636ceca885a5	rust=636ceca885a5
 must_reject|must_reject/sdl31_u16key_vec_map.pruv	2 cases: exit 2	llvm=3f5276c4d38c	rust=3f5276c4d38c
 must_reject|must_reject/sdl31_utf16_pair.pruv	2 cases: exit 2	llvm=27490d83ee0b	rust=27490d83ee0b
 must_reject|must_reject/sdl4_loop_decreases.pruv	2 cases: exit 2	llvm=450c5d3f5c6f	rust=450c5d3f5c6f
