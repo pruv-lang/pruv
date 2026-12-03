@@ -495,7 +495,8 @@ Failures the OS cannot produce reliably (a failing accept, a mid-stream read err
 shutdown) are tested through a compile-time environment variable `PRUV_NET_TEST_HOOK` with the values
 `accept`, `read`, `write`, `shutdown`, like `PRUV_PROC_TEST_HOOK`. It is read when the generated runtime is
 built for a test, forces the named operation to fail with its error value, and does not exist in normal
-builds. It is not part of the user API.
+builds. It is not part of the user API. The Rust compiler honours it only together with the explicit switch `PRUV_TEST_HOOKS=1`
+(HW2-3, SD-LANG-39F; `tests/run_all.py` sets both), so a stray variable in a build environment changes nothing.
 
 ## 6. LLVM backend
 

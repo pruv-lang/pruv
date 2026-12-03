@@ -140,7 +140,7 @@ fn pruv_m_f_1_11_cased_after__pruv_body(u: &[i64], i: i64, m: i64) -> bool {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_4_push__pruv_body(w: &[i64], a: i64, b: i64, out: &mut [i64], q0: i64) -> i64 {
     let mut q: i64 = pruv_m_f_1_3_put__pruv_body(&mut *out, q0, (b - a));
     let mut k: i64 = a;
@@ -198,7 +198,7 @@ fn pruv_m_f_1_4_word__pruv_body(w: &[i64], a: i64, b: i64, out: &mut [i64], q: &
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_4_emit__pruv_body(w: &[i64], m: i64, out: &mut [i64]) -> i64 {
     let mut q: [i64; 2] = { let pruv_v: i64 = 0i64; [pruv_v; 2] };
     { let pruv_i: i64 = 0i64; let pruv_x: i64 = 1i64; unsafe { *q.get_unchecked_mut(pruv_i as usize) = pruv_x; } }

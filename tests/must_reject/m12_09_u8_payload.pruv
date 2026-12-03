@@ -1,0 +1,4 @@
+// spec: R-6e-33 reject
+// SD-LANG-39F M12-09: only u64 joins i64 as an integer enum payload; u8 / u16 / u32 / i8 / i16 / i32 still need P11
+enum Num { Byte(b: u8), Int(n: i64) }
+pub fn f() -> i64 { return 0; }

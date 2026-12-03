@@ -152,7 +152,7 @@ pub fn jpeg_orientation(b: &[u8]) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_11_scaled_side__pruv_body(side: i64, long: i64) -> i64 {
     if (long <= 2000i64) {
         return side;
@@ -183,7 +183,7 @@ fn shrink_width__pruv_body(width: i64, height: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
+#[inline(always)]
 pub fn shrink_width(width: i64, height: i64) -> i64 {
     let mut pruv_budget: i64 = 1_073_741_824;
     if !(((((1i128 <= (width as i128)) && ((width as i128) <= 65535i128)) && (1i128 <= (height as i128))) && ((height as i128) <= 65535i128))) { panic!("{}", "pruv: requires violated: crate::shrink_width: ((((1 <= width) && (width <= 65535)) && (1 <= height)) && (height <= 65535))"); }
@@ -197,7 +197,7 @@ fn shrink_height__pruv_body(width: i64, height: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
+#[inline(always)]
 pub fn shrink_height(width: i64, height: i64) -> i64 {
     let mut pruv_budget: i64 = 1_073_741_824;
     if !(((((1i128 <= (width as i128)) && ((width as i128) <= 65535i128)) && (1i128 <= (height as i128))) && ((height as i128) <= 65535i128))) { panic!("{}", "pruv: requires violated: crate::shrink_height: ((((1 <= width) && (width <= 65535)) && (1 <= height)) && (height <= 65535))"); }

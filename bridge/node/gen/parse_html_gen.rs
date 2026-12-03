@@ -53,7 +53,7 @@ fn pruv_cidx_str(a: &str, i: i128) -> i128 { if i >= 0 && i < (a.len() as i128) 
 fn pruv_cboundary(a: &str, i: i128) -> bool { i >= 0 && i <= (a.len() as i128) && a.is_char_boundary(i as usize) }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_6_ws_len__pruv_body(s: &str, i: i64) -> i64 {
     let b: i64 = ((unsafe { *s.as_bytes().get_unchecked((i) as usize) }) as i64);
     if (((9i64 <= b) && (b <= 13i64)) || (b == 32i64)) {
@@ -105,7 +105,7 @@ fn pruv_m_f_1_5_ws_cp(c: i64) -> bool {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_4_clen__pruv_body(s: &str, i: i64, b: i64) -> i64 {
     let x: i64 = ((unsafe { *s.as_bytes().get_unchecked((i) as usize) }) as i64);
     let mut l: i64 = 1i64;
@@ -157,7 +157,7 @@ fn pruv_m_f_1_5_lower(x: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_6_is_cls(x: i64, cls: i64) -> bool {
     let digit: bool = ((48i64 <= x) && (x <= 57i64));
     let letter: bool = (((65i64 <= x) && (x <= 90i64)) || ((97i64 <= x) && (x <= 122i64)));
@@ -190,7 +190,7 @@ fn pruv_m_f_1_7_run_cls__pruv_body(s: &str, k: i64, b: i64, cls: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_7_skip_ws__pruv_body(s: &str, k: i64, b: i64) -> i64 {
     let mut i: i64 = k;
     let mut go: i64 = 1i64;
@@ -209,7 +209,7 @@ fn pruv_m_f_1_7_skip_ws__pruv_body(s: &str, k: i64, b: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_7_word_is__pruv_body(s: &str, a: i64, b: i64, w: &str) -> bool {
     if ((b - a) != (w.len() as i64)) {
         return false;
@@ -227,7 +227,7 @@ fn pruv_m_f_1_7_word_is__pruv_body(s: &str, a: i64, b: i64, w: &str) -> bool {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_7_ent_end__pruv_body(s: &str, i: i64, b: i64) -> i64 {
     let j: i64 = (i + 1i64);
     if (j >= b) {
@@ -265,7 +265,7 @@ fn pruv_m_f_1_7_ent_end__pruv_body(s: &str, i: i64, b: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_8_ent_code__pruv_body(s: &str, i: i64, e: i64) -> i64 {
     if (((unsafe { *s.as_bytes().get_unchecked(((i + 1i64)) as usize) }) as i64) == 35i64) {
         let mut k: i64 = (i + 2i64);
@@ -346,7 +346,7 @@ fn pruv_m_f_1_3_set(out: &mut [i64], at: i64, v: i64) {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_11_decode_into__pruv_body(s: &str, a: i64, b: i64, out: &mut [i64], p: i64) -> i64 {
     let ctor: &'static str = "function Object() { [native code] }";
     let mut i: i64 = a;
@@ -422,7 +422,7 @@ fn pruv_m_f_1_13_decoded_blank__pruv_body(s: &str, a: i64, b: i64) -> bool {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_8_text_rec__pruv_body(s: &str, a: i64, b: i64, par: i64, out: &mut [i64], p: i64) -> i64 {
     if (par == (-1i64)) {
         if pruv_m_f_1_13_decoded_blank__pruv_body(s, a, b) {
@@ -466,7 +466,7 @@ fn pruv_m_f_1_10_find_close__pruv_body(s: &str, k: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_10_find_quote__pruv_body(s: &str, k: i64, b: i64) -> i64 {
     let mut i: i64 = k;
     while (i < b) {

@@ -537,12 +537,13 @@ fn check_u16_boundary(prog: &Program, host: impl Fn(usize) -> bool) -> Res<()> {
 
     let decls = prog.types.iter().map(|d| (d.name(), d)).collect();
     for (i, f) in prog.functions.iter().enumerate() {
-        if f.foreign.is_none() && !host(i) {
+        // closure / trait stubs carry a foreign marker but are not trusted fns (P13 FnOnce(inout Vec<Field>))
+        if !f.trusted() && !host(i) {
             continue;
         }
         let sig = || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty));
         let mut seen = HashSet::new();
-        if f.foreign.is_some()
+        if f.trusted()
             && sig().any(|ty| ty != "array_u16" && !crate::gtype::is_tuple_name(ty) && contains(&GType::from_key(ty), &decls, &mut seen, |t| t.name == "array_u16"))
         {
             return Err(small_int_unsupported(
@@ -3074,8 +3075,9 @@ impl Checker {
                     if ft.f64_key() {
                         return Err(f64_key(f.line, f.col));
                     }
-                    if matches!(d, TypeDecl::Enum(_)) && is_narrow(&ft) {
-                        return Err(small_int_unsupported(f.line, f.col, "non-i64 integer enum payloads require P11", "use i64"));
+                    if matches!(d, TypeDecl::Enum(_)) && is_narrow(&ft) && ft.name != "u64" {
+                        // M12-09: a direct u64 payload is one word like i64; other narrow ints still need P11
+                        return Err(small_int_unsupported(f.line, f.col, "non-i64 integer enum payloads other than u64 require P11", "use i64 or u64"));
                     }
                     if !d.tparams().is_empty() && (ft.is_array() || ft == strt() || ft.has_buffer_value()) {
                         // G9 A0; R-6e-31: an owned array / Vec payload field stays in non-generic declarations

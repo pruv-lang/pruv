@@ -53,7 +53,7 @@ fn pruv_cidx_str(a: &str, i: i128) -> i128 { if i >= 0 && i < (a.len() as i128) 
 fn pruv_cboundary(a: &str, i: i128) -> bool { i >= 0 && i <= (a.len() as i128) && a.is_char_boundary(i as usize) }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_5_is_ws__pruv_body(s: &str, i: i64) -> bool {
     let b: i64 = ((unsafe { *s.as_bytes().get_unchecked((i) as usize) }) as i64);
     if (((9i64 <= b) && (b <= 13i64)) || (b == 32i64)) {
@@ -115,7 +115,7 @@ fn pruv_m_f_1_4_prev__pruv_body(s: &str, j: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_10_trim_start__pruv_body(s: &str, a: i64, b: i64) -> i64 {
     let mut i: i64 = a;
     while ((i < b) && pruv_m_f_1_5_is_ws__pruv_body(s, i)) {
@@ -125,7 +125,7 @@ fn pruv_m_f_1_10_trim_start__pruv_body(s: &str, a: i64, b: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_8_trim_end__pruv_body(s: &str, a: i64, b: i64) -> i64 {
     let mut j: i64 = b;
     let mut go: i64 = 1i64;
@@ -141,7 +141,7 @@ fn pruv_m_f_1_8_trim_end__pruv_body(s: &str, a: i64, b: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_5_units__pruv_body(s: &str, a: i64, b: i64) -> i64 {
     let mut i: i64 = a;
     let mut u: i64 = 0i64;
@@ -192,7 +192,7 @@ fn pruv_m_f_1_3_cut__pruv_body(s: &str, a: i64, b: i64, max: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_10_split_into__pruv_body(s: &str, max: i64, out: &mut [i64]) -> i64 {
     let b: i64 = pruv_m_f_1_8_trim_end__pruv_body(s, 0i64, (s.len() as i64));
     let mut a: i64 = pruv_m_f_1_10_trim_start__pruv_body(s, 0i64, b);

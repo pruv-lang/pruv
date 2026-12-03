@@ -37,7 +37,7 @@ fn pruv_m_f_1_2_sv(a: &mut [i64], i: i64, v: i64) {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_2_wr(out: &mut [i64], p: i64, v: i64) -> i64 {
     if ((0i64 <= p) && (p < (out.len() as i64))) {
         { let pruv_i: i64 = p; let pruv_x: i64 = v; unsafe { *out.get_unchecked_mut(pruv_i as usize) = pruv_x; } }
@@ -102,7 +102,7 @@ fn pruv_m_f_1_5_wordc(x: i64) -> bool {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_6_tag_eq(rec: &[i64], a: i64, n: i64, w: &str) -> bool {
     if (((n != (w.len() as i64)) || (a < 0i64)) || (a > 1099511627776i64)) {
         return false;
@@ -173,7 +173,7 @@ fn pruv_m_f_1_8_classify(rec: &[i64], a: i64, n: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_6_cps_ok__pruv_body(rec: &[i64], a: i64, b: i64) -> bool {
     let mut k: i64 = a;
     while (k < b) {
@@ -187,7 +187,7 @@ fn pruv_m_f_1_6_cps_ok__pruv_body(rec: &[i64], a: i64, b: i64) -> bool {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_8_rec_next__pruv_body(rec: &[i64], p: i64, e: i64) -> i64 {
     let l: i64 = (rec.len() as i64);
     if ((p + 3i64) > l) {
@@ -234,7 +234,7 @@ fn pruv_m_f_1_8_rec_next__pruv_body(rec: &[i64], p: i64, e: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_9_copy_text(rec: &[i64], a: i64, n: i64, buf: &mut [i64], q0: i64) -> i64 {
     let mut q: i64 = pruv_m_f_1_2_wr(&mut *buf, (-1i64), 0i64);
     q = q0;
@@ -253,7 +253,7 @@ fn pruv_m_f_1_9_copy_text(rec: &[i64], a: i64, n: i64, buf: &mut [i64], q0: i64)
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_11_inline_text(rec: &[i64], t: &[i64], el: i64, skip: i64, buf: &mut [i64], ik: &mut [i64]) -> i64 {
     let mut cur: i64 = 0i64;
     let mut d: i64 = 1i64;
@@ -307,7 +307,7 @@ fn pruv_m_f_1_11_inline_text(rec: &[i64], t: &[i64], el: i64, skip: i64, buf: &m
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_8_collapse(src: &[i64], b: i64, cell: i64, out: &mut [i64], q0: i64) -> i64 {
     let mut q: i64 = pruv_m_f_1_2_wr(&mut *out, (-1i64), 0i64);
     q = q0;
@@ -402,7 +402,7 @@ fn pruv_m_f_1_8_row_text(rec: &[i64], t: &[i64], tr: i64, tmp: &mut [i64], row: 
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_9_add_block(t: &mut [i64], root: i64, c: i64, kind: i64, src: &[i64], b: i64, out: &mut [i64], q0: i64) -> i64 {
     let mut q: i64 = pruv_m_f_1_2_wr(&mut *out, (-1i64), 0i64);
     q = q0;
@@ -511,7 +511,7 @@ fn pruv_m_f_1_7_collect(rec: &[i64], root: i64, t: &mut [i64], tmp: &mut [i64], 
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_7_put_str(out: &mut [i64], q0: i64, s: &str) -> i64 {
     let mut q: i64 = pruv_m_f_1_2_wr(&mut *out, (-1i64), 0i64);
     q = q0;
@@ -546,7 +546,7 @@ fn pruv_m_f_1_7_put_num__pruv_body(out: &mut [i64], q0: i64, v: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_7_attr_at(rec: &[i64], t: &[i64], c: i64, which: i64) -> i64 {
     let mut k: i64 = pruv_m_f_1_2_nf(t, c, 4i64);
     if ((k < 0i64) || (k > 1099511627776i64)) {
@@ -568,7 +568,7 @@ fn pruv_m_f_1_7_attr_at(rec: &[i64], t: &[i64], c: i64, which: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_8_esc_text(rec: &[i64], a: i64, n: i64, attr: i64, out: &mut [i64], q0: i64) -> i64 {
     let mut q: i64 = pruv_m_f_1_2_wr(&mut *out, (-1i64), 0i64);
     q = q0;
@@ -604,7 +604,7 @@ fn pruv_m_f_1_8_esc_text(rec: &[i64], a: i64, n: i64, attr: i64, out: &mut [i64]
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_8_open_tag(rec: &[i64], t: &[i64], c: i64, bn: i64, spans: i64, out: &mut [i64], q0: i64) -> i64 {
     let mut q: i64 = pruv_m_f_1_2_wr(&mut *out, q0, 60i64);
     q = pruv_m_f_1_9_copy_text(rec, pruv_m_f_1_2_nf(t, c, 2i64), pruv_m_f_1_2_nf(t, c, 3i64), &mut *out, q);

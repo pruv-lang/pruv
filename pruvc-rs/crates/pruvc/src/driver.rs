@@ -451,6 +451,13 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             if let Some(m) = &manifest {
                 // G6_SPEC 12.4: <out>.foreign.json, only for a program that uses G6
                 write_text(&format!("{}.foreign.json", a.out), m)?;
+            } else {
+                // HW2-3: a rebuild without G6 to the same -o must not leave the previous build's manifest behind
+                let stale = format!("{}.foreign.json", a.out);
+                if Path::new(&stale).is_file() {
+                    std::fs::remove_file(&stale)
+                        .map_err(|e| Fail::Internal(pruv_core::pyio::io_error_message(Path::new(&stale), &e)))?;
+                }
             }
             if let (Some((ll, rs)), Some((ir, bindings))) = (&a.also_llvm, llvm_texts) {
                 write_text(ll, &ir)?;

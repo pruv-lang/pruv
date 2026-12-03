@@ -84,7 +84,7 @@ pub fn u32le(b: &[u8], at: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn find_eocd__pruv_body(buf: &[u8]) -> i64 {
     let n: i64 = (buf.len() as i64);
     let mut min: i64 = ((n - 65535i64) - 22i64);
@@ -102,7 +102,7 @@ fn find_eocd__pruv_body(buf: &[u8]) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
+#[inline(always)]
 pub fn find_eocd(buf: &[u8]) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(buf: usize) -> ! { if (buf as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", buf) } unreachable!() }
     if ((buf.len() as u64) > (1u64 << 40)) { pruv_len_slow(buf.len()) }

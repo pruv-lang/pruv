@@ -143,7 +143,7 @@ fn euc_kr(data: &[u8]) -> ::std::string::String {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn utf8_ok__pruv_body(a: &[u8]) -> bool {
     let mut i: i64 = 0i64;
     while (i < (a.len() as i64)) {
@@ -200,7 +200,7 @@ fn utf8_ok__pruv_body(a: &[u8]) -> bool {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline]
+#[inline(always)]
 pub fn utf8_ok(a: &[u8]) -> bool {
     #[cold] #[inline(never)] fn pruv_len_slow(a: usize) -> ! { if (a as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", a) } unreachable!() }
     if ((a.len() as u64) > (1u64 << 40)) { pruv_len_slow(a.len()) }
@@ -210,7 +210,7 @@ pub fn utf8_ok(a: &[u8]) -> bool {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn decode_kind__pruv_body(data: &[u8]) -> i64 {
     if (((((data.len() as i64) >= 3i64) && (((unsafe { *data.get_unchecked((0i64) as usize) }) as i64) == 239i64)) && (((unsafe { *data.get_unchecked((1i64) as usize) }) as i64) == 187i64)) && (((unsafe { *data.get_unchecked((2i64) as usize) }) as i64) == 191i64)) {
         return 0i64;
@@ -228,7 +228,7 @@ fn decode_kind__pruv_body(data: &[u8]) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline]
+#[inline(always)]
 pub fn decode_kind(data: &[u8]) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { if (data as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", data) } unreachable!() }
     if ((data.len() as u64) > (1u64 << 40)) { pruv_len_slow(data.len()) }

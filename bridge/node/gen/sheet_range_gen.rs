@@ -42,7 +42,7 @@ fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero i
 fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_3_bit__pruv_body(given: i64, k: i64) -> i64 {
     let mut g: i64 = given;
     if (k >= 1i64) {
@@ -78,7 +78,7 @@ pub fn window_start(v: i64, present: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn window_count__pruv_body(total: i64, start: i64, want: i64, present: i64, cap: i64, def: i64) -> i64 {
     let mut w: i64 = def;
     if (present != 0i64) {
@@ -102,7 +102,7 @@ fn window_count__pruv_body(total: i64, start: i64, want: i64, present: i64, cap:
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
+#[inline(always)]
 pub fn window_count(total: i64, start: i64, want: i64, present: i64, cap: i64, def: i64) -> i64 {
     let mut pruv_budget: i64 = 1_073_741_824;
     if !(((0i128 <= (total as i128)) && ((total as i128) <= 1000000000000i128))) { panic!("{}", "pruv: requires violated: crate::window_count: ((0 <= total) && (total <= 1000000000000))"); }
