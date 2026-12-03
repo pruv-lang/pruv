@@ -3722,6 +3722,7 @@ timers. Declare `! async` for loop operations; `alloc` is also required. Socket 
 | `ev_add_socket`, `ev_add_listener`, `ev_add_process` | Consume the loop and resource, returning a loop; `ev_last` is the lowest free slot |
 | `ev_add_timer(l, ms)` | Add a one-shot timer, 0..86400000 ms |
 | `ev_wait(l, timeout_ms)` | One event; -1 waits indefinitely, 0 polls, otherwise at most 86400000 ms |
+| `ev_wait_until(l, d)` | One event, or no event once the clock reading reaches `d` (`d <= ev_now_ms(l) + 86400000`); refreshes the reading (R-6r-4a) |
 | `ev_read(l, slot, max)`, `ev_proc_read(l, slot, stream, max)` | Nonblocking read into the shared public buffer; stream is 1 (stdout) or 2 (stderr); max is 1..2^40 |
 | `ev_read_into(take l: Loop, slot: i64, inout dst: [u8], inout n: i64) -> Loop` | Nonblocking read from a socket slot into the caller's buffer |
 | `ev_proc_read_into(take l: Loop, slot: i64, stream: i64, inout dst: [u8], inout n: i64) -> Loop` | Nonblocking read from a process slot into the caller's buffer; stream is 1 (stdout) or 2 (stderr) |
@@ -3734,6 +3735,7 @@ timers. Declare `! async` for loop operations; `alloc` is also required. Socket 
 | `ev_remove(l, slot)` | Cancel, join workers and free a non-free slot |
 | `ev_close(l)` | Consume the loop and end all slots; `Ok(number ended)` or `Err(code)` |
 | `ev_ok`, `ev_error`, `ev_cap`, `ev_count`, `ev_last`, `ev_exit` | Observe the last published state |
+| `ev_now_ms` | The stored monotonic ms reading (set by `ev_new`, refreshed only by `ev_wait_until`; R-6r-4a) |
 | `ev_kind`, `ev_eof`, `ev_write_open` | Observe an in-range slot: kind 0 free, 1 socket, 2 listener, 3 process, 4 timer |
 | `ev_event_slot`, `ev_event_kind` | Last event: 0 timeout, 1 data, 2 accept, 3 end, 4 timer, 5 slot error |
 | `ev_size`, `ev_byte`, `ev_bytes` | Buffer size, in-range byte, and independent owned byte copy |
@@ -4601,22 +4603,33 @@ fn pair(n: i64) -> i64
   [measure](tests/must_reject/sdl4_loop_decreases.pruv), [no measure](tests/must_reject/p5_loop.pruv),
   [invariant on entry](tests/must_reject/sdl5_loop_entry.pruv), [invariant kept](tests/must_reject/sdl5_loop_kept.pruv),
   [measure may be negative](tests/must_reject/sdl5_loop_neg.pruv).
-- R-6r-4a **Loop ended by a deadline (design, SD-LANG-29, gap SD34-PB; not implemented).** Hand Rust loops on a
-  transport step until a line arrives or the overall deadline passes; Pruv needs `decreases` (R-6r-4), and no measure ties
-  loop steps to a timer, so such loops keep a step cap (grok `rpc::pump`). Proposed sound form: every effect step that
-  returns a `Loop` stores one monotonic (`Instant`-based) millisecond reading in that value, and `ev_now_ms(l) -> i64`
-  reads the stored value (an observer of `l`, so two reads of the same `l` agree, as the other `ev_*` observers do; no
-  `old` is needed). `ev_wait_until(l, d)` ensures `ev_now_ms(result) >= ev_now_ms(l)`, and when `result` has no event,
-  `ev_now_ms(result) > ev_now_ms(l)` or `ev_now_ms(result) >= d`. The 1 MiB read cap refills, so it is not a measure;
-  the second component is a program counter `left` of events allowed within one clock reading: it is set to `N` when
-  `ev_now_ms` strictly grew and lowered by one on an event at the same reading, and `left == 0` leaves the loop
-  (an error the caller reports). The loop reads `loop invariant 0 <= left && left <= N .. decreases
-  max(d - ev_now_ms(l), 0) * (N + 1) + left { .. }` under the existing R-6r-4 rule: a step whose reading grew lowers
-  the first factor by at least 1 (the reset of `left` stays under `N + 1`), a step at the same reading lowers `left`.
-  The path where `ev_now_ms(l) >= d` must `break` (or return) before `continue` or the end of the body, since an
-  immediate return at `now == d` lowers neither part. Bounds: `d <= ev_now_ms(l) + 86400000` (as `ev_wait`'s range)
-  and `N <= 1000000`, which keep the product in i64. Rejected until then: `parse/loop_unsupported` (no `decreases`).
-  Rows: RUST_PARITY 19.59.
+- R-6r-4a **Loop ended by a deadline (SD-LANG-30, 2026-12-03; designed in SD-LANG-29, gap SD34-PB).** Hand Rust loops on a
+  transport step until a line arrives or the overall deadline passes; Pruv needs `decreases` (R-6r-4). A `Loop` value
+  stores one monotonic (`Instant`-based, `0..2^62`) millisecond reading: `ev_new` takes it, `ev_wait_until` refreshes it
+  and every other update keeps it. `ev_now_ms(l) -> i64` reads the stored value (an observer of `l`, so two reads of
+  the same `l` agree, as the other `ev_*` observers do; no `old` is needed). `ev_wait_until(take l: Loop, d: i64) -> Loop`
+  (`async, alloc`) requires `ev_ok(l)` and `d <= ev_now_ms(l) + 86400000` (the range of `ev_wait`); it waits, as
+  `ev_wait`, for one event until the reading reaches `d` (a timeout of the inner wait at a reading below `d` waits
+  again, so it never reports a timeout early) and ensures what `ev_wait` ensures except the `-1` rule, plus
+  `ev_now_ms(result) >= ev_now_ms(l)` and, when `result` has no event (`ev_event_kind == 0`),
+  `ev_now_ms(result) > ev_now_ms(l) || ev_now_ms(result) >= d`. The 1 MiB read cap refills, so it is not a measure;
+  the second part is a program counter `left` of events allowed within one reading: set to `N` when `ev_now_ms` strictly
+  grew, lowered by one on an event at the same reading, and `left == 0` leaves the loop (an error the caller reports).
+  Pruv has no `max`, so the form keeps `ev_now_ms(l) < d` as an invariant: `loop invariant 0 <= left && left <= N &&
+  ev_ok(l) && ev_now_ms(l) < d && d <= ev_now_ms(l) + 86400000 decreases (d - ev_now_ms(l)) * (N + 1) + left { .. }`
+  under the existing R-6r-4 rule. A step whose reading grew lowers the first factor by at least 1 (the reset of `left`
+  stays under `N + 1`), a step at the same reading lowers `left`, and the path where `ev_now_ms(l) >= d` must `break`
+  (or return) before `continue` or the end of the body (else the invariant fails on the back edge). Without the
+  `left` part, or with `left` refilled on an event, the measure does not decrease (`verify/decreases_decrease`); a
+  deadline past one day is `verify/call_requires`; a `loop` with no `decreases` stays `parse/loop_unsupported` (R-6r-3).
+  Code: Rust `pruv_ev_wait_until` (a loop of `pruv_ev_wait` with the remaining time) and `l.now`; LLVM the same
+  runtime through the async shim. Tests: [accept](tests/spec/r6r_4a_deadline_loop.pruv),
+  [runtime both backends](tests/runtime/sdl30_rt_deadline_loop.pruv), [cap loop](tests/spec/r6r_4a_cap_loop.pruv),
+  rejected: [no measure](tests/spec/r6r_4a_deadline_reject.pruv),
+  [no deadline break](tests/must_reject/sdl30_deadline_no_break.pruv),
+  [refill on event](tests/must_reject/sdl30_deadline_refill.pruv),
+  [time only measure](tests/must_reject/sdl30_deadline_time_only.pruv),
+  [deadline past a day](tests/must_reject/sdl30_deadline_day.pruv). Rows: RUST_PARITY 19.59, 19.60.
 - R-6r-5 **Value `if` of `Result<(), E>` (SD-LANG-5, 2026-12-01).** `()` counts as a value payload, so a value `if`
   or `match` may choose a `Result<(), E>` (and `Option<E>`, `Result<P, E>`) when `E` and `P` are values (R-6w-2), as in
   hand Rust `let e = if wire { env_check_wire(n) } else { env_check(n) };`. Each arm is proved under its path
