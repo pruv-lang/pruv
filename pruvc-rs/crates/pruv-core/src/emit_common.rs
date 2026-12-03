@@ -88,6 +88,8 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
     (f.ret != "array_u16" && unsupported(&f.ret, tt, &mut seen))
         || f.params.iter().any(|p| if p.ty == "array_u16" {
             p.take || p.mode_pos.is_some()
+        } else if crate::llvmgen::host_opt_u16(f, p) {
+            false // L-LG10: a read Option<[u16]> param has a (flag, ptr, len) host layout
         } else {
             unsupported(&p.ty, tt, &mut seen)
         })

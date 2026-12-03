@@ -1,0 +1,22 @@
+// spec: R-6e-22 accept
+// LMAPM-G1: a pub entry's runtime `requires` reads a field of each Vec<record> element
+// (`forall i in 0..len(v): v[i].x <= 10`); both backends check it at the entry and agree.
+pub struct Pt { x: i64, y: i64 }
+
+pub fn total(v: Vec<Pt>) -> i64
+  requires len(v) <= 100
+  requires forall i in 0..len(v): v[i].x <= 10 && v[i].x >= 0
+  ensures result >= 0
+{
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= i && i <= len(v) && 0 <= t && t <= i * 10
+    decreases len(v) - i
+  {
+    let p: Pt = vec_get::<Pt>(v, i);
+    t = t + p.x;
+    i = i + 1;
+  }
+  return t;
+}

@@ -1,8 +1,9 @@
 // spec: R-6f-8 reject
-// The LLVM backend has no C ABI for an owned Option<String> result.
-pub fn first(s: str) -> Option<String> ! alloc {
-  if len(s) == 0 { return None; }
+// The LLVM backend has a C ABI for owned String sums with an i64 error only: an enum error stays rejected.
+pub enum Why { Empty, Long }
+pub fn first(s: str) -> Result<String, Why> ! alloc {
+  if len(s) == 0 { return Err(Why::Empty); }
   let mut o: String = string_new();
   o = string_push_str(move o, s);
-  return Some(move o);
+  return Ok(move o);
 }
