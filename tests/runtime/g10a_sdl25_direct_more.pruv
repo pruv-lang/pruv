@@ -2,11 +2,13 @@
 // waits for its pipe, the direct pipes of every other process slot are read into their queues (up to the 1 MiB cap, as
 // their reader threads did), so the other child is not held at the pipe size. An empty destination still observes end of
 // file.
-// queued: the stdout bytes slot 0 gives at once (ev_proc_read_into with no ev_wait) after a step on slot 1 of `how`
-// (1: ev_proc_wait_for on a `nap 400` child, 2: a 300 ms stdin write to a `sleep` child that never reads, 3: ev_proc_wait
-// on a `nap 400` child). Slot 0 is
+// queued: the stdout bytes slot 0 gives, read to its end of file after a step on slot 1 of `how`
+// (1: ev_proc_wait_for on a `nap 1500` child, 2: a 300 ms stdin write to a `sleep` child that never reads, 3: ev_proc_wait
+// on a `nap 1500` child; the nap is long enough that slot 1 is still running when the step starts). Slot 0 is
 // `flood 2097152 0` with stdin closed. -k on a failed step, -5 when a byte read is not the child's byte at that offset
-// (SD-LANG-28: the bytes of a batch split at the cap keep their order).
+// (SD-LANG-28: the bytes of a batch split at the cap keep their order). SD-LANG-29: the queue length when the step
+// returned is recorded by the test hook `queue_len`, so `queued` reads the whole 2 MiB (the split remainder included).
+// -6 when the reads did not reach end of file or stderr did not give its 2 MiB as well.
 pub fn queued(program: str, how: i64, data: [u8]) -> i64 ! async, net, proc, alloc
 {
   let mut a0: ProcessArgs = proc_args_new();
@@ -17,7 +19,7 @@ pub fn queued(program: str, how: i64, data: [u8]) -> i64 ! async, net, proc, all
   let mut a1: ProcessArgs = proc_args_new();
   if how != 2 {
     a1 = proc_args_push(move a1, "nap");
-    a1 = proc_args_push(move a1, "400");
+    a1 = proc_args_push(move a1, "1500");
   } else {
     a1 = proc_args_push(move a1, "sleep");
   }
@@ -52,11 +54,15 @@ pub fn queued(program: str, how: i64, data: [u8]) -> i64 ! async, net, proc, all
     }
   }
   let mut chunk: [u8] = alloc(65536, 0);
-  let mut n: i64 = 1;
+  let mut spare: [u8] = alloc(65536, 0);
+  let mut n: i64 = 0;
+  let mut m: i64 = 0;
   let mut total: i64 = 0;
-  let mut rounds: i64 = 1000;
+  let mut etotal: i64 = 0;
+  let mut rounds: i64 = 4000;
   let mut order: bool = true;
-  while n > 0 && ev_ok(l) && rounds > 0 decreases rounds {
+  let mut done: bool = false;
+  while !done && ev_ok(l) && rounds > 0 decreases rounds {
     l = ev_proc_read_into(move l, 0, 1, inout chunk, inout n);
     let mut j: i64 = 0;
     while j < n decreases n - j {
@@ -64,11 +70,21 @@ pub fn queued(program: str, how: i64, data: [u8]) -> i64 ! async, net, proc, all
       j = j + 1;
     }
     total = total + n;
+    // stderr (the child writes it beside stdout) is read and counted, so the child is not held on it
+    l = ev_proc_read_into(move l, 0, 2, inout spare, inout m);
+    if m > 0 && etotal <= 4194304 { etotal = etotal + m; }
+    if n == 0 && m == 0 {
+      if ev_ok(l) && ev_eof(l, 0) { done = true; } else { l = ev_wait(move l, 100); }
+    }
     rounds = rounds - 1;
   }
   if !order {
     let r5: Result<i64> = ev_close(move l);
     return -5;
+  }
+  if !done || etotal != 2097152 {
+    let r6: Result<i64> = ev_close(move l);
+    return -6;
   }
   let r: Result<i64> = ev_close(move l);
   match r {

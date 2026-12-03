@@ -1,0 +1,9 @@
+// spec: R-6r-4a reject
+// A loop ended only by a deadline has no measure until ev_now_ms / ev_wait_until exist (R-6r-4a design).
+fn wait_until(d: i64) -> i64 {
+  let mut now: i64 = 0;
+  loop {
+    if now >= d { return now; }
+    now = now + 1;
+  }
+}
