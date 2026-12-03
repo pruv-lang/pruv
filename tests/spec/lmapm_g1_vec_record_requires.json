@@ -1,0 +1,31 @@
+{
+  "gen_contains": [
+    "pub fn total(v: &pruv_owned::PruvOwned<pruv_elements::Pt>) -> i64"
+  ],
+  "backend": "llvm",
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "alloc_balance": true,
+    "stdout_lines": [
+      "18 0",
+      "requires"
+    ],
+    "llvm": {
+      "exit": 101,
+      "stdout_lines": [
+        "18 0"
+      ],
+      "alloc_balance": false
+    }
+  }
+}
