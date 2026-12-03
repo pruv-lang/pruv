@@ -474,8 +474,9 @@ pub const ARR: &str = "{ ptr, i64, i64 }"; // P3: owned buffer inside the module
 pub const VIEW: &str = "{ ptr, i64 }";
 
 /// The function returns a view of its `from` sources.
+/// R-6g9-19: a static text result (codegen::static_str_fn) is the same view of a read-only literal global.
 pub fn view_ret(f: &Function) -> bool {
-    f.borrowed_result && is_arr_name(&f.ret)
+    (f.borrowed_result && is_arr_name(&f.ret)) || crate::codegen::static_str_fn(f)
 }
 
 // P3: pruv_alloc / pruv_copy (and pruv_alloc_u8 / pruv_copy_v2 in DECLS_U8) are inline module copies of the
@@ -5485,9 +5486,12 @@ impl<'a> FnGen<'a> {
             }
             Stmt::Let(x) if self.m.stack.contains(x) && !self.resize_slots.contains(&x.name) => self.stack_let(x),
             Stmt::Let(x) if self.m.stack.base.lit(x) && !self.cost
-                || matches!(x.value, Expr::StrLit(_)) && self.static_strs.contains(&x.name) => {
+                || matches!(x.value, Expr::StrLit(_)) && self.static_strs.contains(&x.name)
+                || matches!(&x.value, Expr::Call(c) if self.funcs.get(&c.name).is_some_and(|g| crate::codegen::static_str_fn(g))) => {
                 // P3: a borrowed literal local binds the read-only global directly: no copy, never freed. R-6g9-3: so
-                // does a static text local (the checker charged it no alloc), also in a recursive or metered function
+                // does a static text local (the checker charged it no alloc), also in a recursive or metered function.
+                // R-6g9-19 (L-1): so does the { ptr, len } view a static text fn returns (the checker only lets an
+                // immutable `let x: str` bind it, and every read of x borrows)
                 self.begin_temps();
                 let v = self.ev(&x.value, false)?;
                 let sl = self.new_slot(&x.name, &x.ty)?;
@@ -12347,10 +12351,6 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                 return backend(s.line, s.col, "a trusted rust struct (R-6d-4)");
             }
         }
-    }
-    // R-6g9-19: the caller does not free a static text result
-    if let Some(f) = prog.functions.iter().find(|f| crate::codegen::static_str_fn(f)) {
-        return backend(f.line, f.col, "a static text result (R-6g9-19)");
     }
     crate::foreign::first_g6_use(prog)?;
     let map_records = crate::emit_common::f64_map_records(prog);

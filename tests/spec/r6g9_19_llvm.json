@@ -1,1 +1,1 @@
-{"backend": "llvm", "stage": "codegen", "code": "unsupported_type", "out_contains": ["a static text result (R-6g9-19) needs the Rust backend"]}
+{"backend": "llvm", "gen_contains": ["ret { ptr, i64 }", "call { ptr, i64 } @"]}
