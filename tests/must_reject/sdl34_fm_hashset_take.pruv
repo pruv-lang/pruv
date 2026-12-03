@@ -1,0 +1,4 @@
+// SD-LANG-34 R-6g8-5b scope: a record with a HashSet field is not an aggregate, so it cannot be a `take` parameter
+struct R { s: HashSet<i64>, n: i64 }
+fn f(take r: R) -> i64 ! alloc { let d: HashSet<i64> = move r.s; return r.n; }
+pub fn main() -> () { return; }

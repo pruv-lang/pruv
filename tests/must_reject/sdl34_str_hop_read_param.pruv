@@ -1,0 +1,7 @@
+enum Text { Decoded(text: str), Raw }
+enum Field { Value(text: str), Missing }
+fn entry(t: Text) -> Field ! alloc {
+  match t { Text::Decoded(v) => { return Field::Value(move v); } Text::Raw => { return Field::Missing; } }
+}
+pub fn main() -> () { return; }
+// SD-LANG-34 (R-6e-23b, row 55): the payload binder of a read parameter is borrowed (Rust `&str`) and cannot move into another enum

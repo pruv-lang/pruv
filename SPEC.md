@@ -1194,6 +1194,25 @@ fn tree_count(t: Tree) -> i64
   to zero and preserves sibling fields and other elements of outer collections. LLVM supports clearing
   `Vec<i64>`, `Vec<bool>`, `Vec<String>` (R-6e-31f) and `VecDeque<S>` (R-6e-25). Tests:
   [accept](tests/spec/r6e_10_vec_clear.pruv), [reject](tests/spec/r6e_10_clear_borrowed.pruv).
+- R-6e-10b **Truncating and reversing a vector (SD-LANG-34, gap SD28-G2).** On a receiver of type `Vec<T>` (not
+  `VecDeque`, not a `Vec<ref str>` view list) the methods `v.truncate(n)` and `v.reverse()` are the builtins
+  `vec_truncate::<T>(inout v, n: i64) -> ()` and `vec_reverse::<T>(inout v) -> ()`, which may also be called
+  directly; a user function of the same name shadows the builtin. Each is a whole statement and the place follows
+  R-6e-10 (a read-only place is `type/inout_argument`; the method on a `VecDeque` is `type/unknown_method`).
+  The verifier proves `n >= 0` (`verify/call_requires`), sets the length to `n` when `n < len(old P)` (else
+  keeps it) and keeps the prefix elements; `vec_reverse` keeps the length and makes `P[i] == old(P)[len - 1 - i]`.
+  Sibling fields are preserved. Rust emits hand `P.truncate((n) as usize);` / `P.reverse();` (with a run-time
+  `n >= 0` check failing as a foreign `requires` violation unless the catalog runs unchecked, R-6e-18). LLVM
+  supports `Vec<T>` of a scalar element or `String`: truncate drops the removed owned elements once and keeps the
+  buffer, reverse swaps slots in place with no allocation; other element types are rejected as for `vec_clear`.
+  Tests: [accept](tests/spec/r6e_10b_vec_truncate.pruv), [accept LLVM](tests/spec/r6e_10b_vec_truncate_llvm.pruv),
+  [runtime](tests/runtime/sdl34_rt_vec_truncate.pruv); must_reject
+  [negative count](tests/must_reject/sdl34_vec_truncate_neg.pruv),
+  [length claim](tests/must_reject/sdl34_vec_truncate_len.pruv),
+  [element claim](tests/must_reject/sdl34_vec_reverse_elem.pruv),
+  [read-only place](tests/must_reject/sdl34_vec_truncate_readonly.pruv),
+  [deque receiver](tests/must_reject/sdl34_vec_truncate_deque.pruv); spec reject
+  [negative count](tests/spec/r6e_10b_truncate_neg.pruv).
 - R-6e-11 **Text equality.** `string_eq(a, b) -> bool` is a pure operation in executable code.
   Each operand may be a borrowed `String`, a `str`, a `[u8]` or an R-6e-9 element.
   The verifier compares lengths and every byte in the valid range. Rust compares borrowed byte slices.
@@ -1660,11 +1679,11 @@ fn tree_count(t: Tree) -> i64
   `Vec<String>` local, borrowed `vec_get::<String>` views of its slots, an owned `String` copied from such a view through a
   user function with a `str` parameter, and the same vector inside a record field that is cloned, cleared, pushed and
   drained in place. A slot view is only a direct borrowed text argument (`type/foreign_owned_type` for any other position,
-  such as the text argument of `string_push_str`), and a field moved out of a record must be reassigned by the next
-  statement (`type/foreign_move`). Nothing new is assumed: the view, clone and drop rules are R-6e-31f; allocation
+  such as the text argument of `string_push_str`), and a field moved out of an owned record cannot be read again before
+  it is reassigned (`type/foreign_move`; since SD-LANG-34 R-6g8-5b the move itself needs no restore, as in Rust). Nothing new is assumed: the view, clone and drop rules are R-6e-31f; allocation
   balance is compared on the LLVM backend (the Rust run checks the output only). Tests: [runtime](tests/runtime/sdl33_rt_vec_string_mixed.pruv), rejected:
   [slot view in an owned position](tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv),
-  [field moved out and kept](tests/must_reject/sdl33_vecstr_field_move_kept.pruv).
+  [moved field read again](tests/must_reject/sdl33_vecstr_field_move_kept.pruv).
 - R-6e-31g **`Option<P>` of a plain collection struct (SD-LANG-10, 2026-12-01).** `P` is a non-generic, non-recursive
   struct whose fields are all owned (`String`, owned arrays, `Vec` of `i64` / `bool` / owned aggregates, nested plain
   collection structs, or (this row) `Option<P2>` of one); a field that is a view (`str`, `[T]` borrowed) or generic keeps
@@ -1942,6 +1961,23 @@ fn tree_count(t: Tree) -> i64
   [borrowed root](tests/must_reject/lg9_move_field_arg_borrowed.pruv),
   [return](tests/spec/p10_field_move_return.pruv), [return false contract](tests/spec/p10_field_move_return_false.pruv),
   [return from a read parameter](tests/spec/p10_field_move_return_borrowed.pruv).
+  R-6g8-5b (SD-LANG-34, 2026-12-03, gap SD28-G1): the consuming form also covers fields of any collection type
+  (`Vec<T>`, `VecDeque<T>`, `HashMap<K, V>` for every element type), as in Rust where moving a
+  non-`Copy` field out of an owned binding is a partial move: `let d: VecDeque<It> = move r.q;` on a `take` record
+  `r` (or a `let` local record) needs no restore, later reads of the other fields stay valid, the rest of `r` drops at
+  scope end, and every partial-move error above applies unchanged (an `inout` root still needs the next-statement
+  restore; a plain read parameter cannot give up a field at all, `type/foreign_move` even with a restore). Scope: a
+  record with a `HashSet` field is not an aggregate, so it cannot be a `take` parameter (`type/foreign_move` at the
+  function); `Vec`/`VecDeque` fields work on both back ends, a `HashMap` field is Rust only (LLVM
+  `codegen/unsupported_type`, owned map fields need the Rust back end). Scope tests:
+  [HashSet take](tests/must_reject/sdl34_fm_hashset_take.pruv), [plain parameter](tests/must_reject/sdl34_fm_plain_param.pruv),
+  [HashMap field on LLVM](tests/must_reject/sdl34_fm_map_field_llvm.pruv). Tests: [accept](tests/spec/r6g8_5b_field_collection_move.pruv),
+  [runtime, alloc balance](tests/runtime/sdl34_rt_field_move_late.pruv),
+  [moved field read](tests/must_reject/sdl34_fm_reuse_moved_field.pruv),
+  [record after move](tests/must_reject/sdl34_fm_whole_after_move.pruv),
+  [inout root](tests/must_reject/sdl34_fm_inout_source.pruv),
+  [moved on one path](tests/must_reject/sdl34_fm_branch_maybe_moved.pruv), spec reject
+  [moved field read](tests/spec/r6g8_5b_reuse_moved_field.pruv).
   Outside R-6e-2 and these forms, field moves are `type/foreign_move`. A missing or invalid
   restore, or a move between overlapping paths, has the same code and the message
   "a field moved out must be reassigned by the next statement". Moving a path held by an active
@@ -2080,7 +2116,12 @@ fn tree_count(t: Tree) -> i64
   restoring the field in the next statement is not a field rule, as for a `String` field). Code: Rust emits the argument
   itself (no helper call); LLVM hands the buffer, length and capacity of the moved local, binder or field over (the
   `move` already emptied the source; no `pruv_copy_v2`), so no buffer is copied or left without an owner. An owned call
-  result is handed over too, after the length check (SD-LANG-18, [runtime, no copy](tests/runtime/sdl18_opt_str_handoff.pruv)). Tests: [accept](tests/spec/r6e_23b_str_into_string.pruv),
+  result is handed over too, after the length check (SD-LANG-18, [runtime, no copy](tests/runtime/sdl18_opt_str_handoff.pruv)).
+  SD-LANG-34 (row 55 / 13b closed): the decoded-field shape `Text::Decoded(v) => Field::Value(move v)` on an owned
+  local, then `Some::<String>(str_into_string(move v))`, moves the one buffer through both enums with no copy (hand
+  `get_str(..).map(str::to_owned)` copies once); the same move from a read parameter's binder stays
+  `type/array_alias` ([enum hop](tests/spec/r6e_23b_enum_hop.pruv),
+  [read parameter hop](tests/must_reject/sdl34_str_hop_read_param.pruv)). Tests: [accept](tests/spec/r6e_23b_str_into_string.pruv),
   [runtime](tests/runtime/sdl15_str_into_string.pruv), rejected: [missing move](tests/spec/r6e_23b_missing_move.pruv),
   [not owned](tests/spec/r6e_23b_literal.pruv), [read parameter binder](tests/spec/r6e_23b_read_param_binder.pruv),
   [use after](tests/must_reject/sdl15_str_into_string_use.pruv), [read parameter](tests/must_reject/sdl15_str_into_string_param.pruv), [borrowed call result](tests/spec/r6e_23b_borrowed_call.pruv), [value if](tests/spec/r6e_23b_value_if.pruv), [module call accepted](tests/spec/r6e_23b_module_call/root.pruv), [runtime field move](tests/runtime/sdl15_str_field_move.pruv).
@@ -3836,6 +3877,17 @@ Wait scans round-robin, reports one event, and frees fired timers. End and error
   sleep). Stdin closes on `ev_proc_close_stdin`, on a failed `ev_proc_write_for`, or when the slot ends (`ev_proc_wait`,
   a `ev_proc_wait_for` that frees it, `ev_remove`, `ev_close`). Tests: [accept](tests/spec/r6n_1_wait_for_keep.pruv),
   [reject](tests/spec/r6n_1_wait_for_closes.pruv).
+- R-6n-2 **A process end event follows the drained outputs (SD-LANG-34, gap SD26-END).** `ev_wait` reports the end
+  event (kind 3) of a process slot only after both output queues are empty and both streams have ended, so no byte
+  of that slot is read after its end event, and the first `ev_proc_read` / `ev_proc_read_into` of each stream after it
+  returns zero bytes and publishes EOF (`ev_eof` true once both are read); a later `ev_wait(l, 0)` reports no event
+  for the slot (end events are reported once). This is the host order on every target (Rust shim, also used by LLVM).
+  A loop that keeps a "draining after end" flag therefore sees the same packets as one that stops at the end event;
+  no test-only host hook to reorder EOF exists or is planned (decision SD-LANG-34: a hook would describe a host no
+  program runs on). The order is a run-time host property, not a proof fact: the verifier does not assume that a read
+  after the end event is empty (`verify/assert`). Tests: [runtime](tests/runtime/g10a_sdl34_end_order.pruv) (both back ends,
+  `--no-verify` as the other `g10a_` cases), [accept](tests/spec/r6n_2_end_order.pruv),
+  [not proved](tests/spec/r6n_2_end_order_not_proved.pruv).
 
 Error codes: 1 internal (including invalid input), 2 setup (worker spawn, descriptor clone, timeout reset), 3 read, 4 write, 5 write timeout, 6 accept, 7 process I/O, 8 reap.
 Slot failures leave the loop usable and require removing that slot; spawn failure makes the loop failed, so close it.
@@ -4458,6 +4510,19 @@ read by the checker, the verifier and both backends.
   [sdl32_rt_trailing_zeros.pruv](tests/runtime/sdl32_rt_trailing_zeros.pruv),
   [sdl32_rt_trailing_zeros.json](tests/runtime/sdl32_rt_trailing_zeros.json),
   [sdl32_rt_trailing_zeros.rs](tests/runtime/sdl32_rt_trailing_zeros.rs).
+- R-6p-20c **trailing_zeros lowest set bit (SD-LANG-34, 2026-12-03).** In code, the verifier also assumes that for
+  `x != 0` bit `r` is the lowest set bit of `x`: on the 64-bit two's-complement pattern `P` of the argument
+  (sign- or zero-extended from its own width; a nonzero value has the same low bits),
+  `P & (-P) == 1 << r`. So `band(x, 1 << r) != 0` and `band(x, wrapping_add(wrapping_shl(1, r), -1)) == 0` (written with wrapping steps: for `r == 63`, `1 << 63` is `i64::MIN` and the plain `- 1` is out-of-range arithmetic). When the argument is a
+  `load_le`/`load_be` word or a bit builtin result over one, the fact is stated on that recorded byte pattern, so
+  a jump `pos + trailing_zeros(masked) / 8` to the first byte whose mask bit is set proves the byte facts of
+  that byte (the serde `SliceRead::skip_to_escape` shape). Nothing changes for `x == 0` (`r == W`) or in
+  generated code. Tests: [r6p_20c_tz_lowbit.pruv](tests/spec/r6p_20c_tz_lowbit.pruv),
+  [r6p_20c_tz_lowbit.json](tests/spec/r6p_20c_tz_lowbit.json);
+  must_reject [sdl34_tz_next_bit.pruv](tests/must_reject/sdl34_tz_next_bit.pruv) (bit `r + 1` is not known, `verify/ensures`),
+  [sdl34_tz_zero_arg.pruv](tests/must_reject/sdl34_tz_zero_arg.pruv) (no fact for a zero argument, `verify/ensures`),
+  [sdl34_tz_jump_past.pruv](tests/must_reject/sdl34_tz_jump_past.pruv) (a jump one byte past the hit,
+  `verify/invariant_entry`); spec reject [r6p_20c_tz_next_bit.pruv](tests/spec/r6p_20c_tz_next_bit.pruv).
 
 ## 6q. For loops (P4)
 ```
@@ -5759,8 +5824,13 @@ and R-6z1-7.
   The parse copy of an input of 256 bytes or more is heap allocated; an allocation failure ends the program with
   "allocation failed" (it is not a parse failure). Rejected positions of collections holding `f64`: a key or set
   element (`HashMap<f64, i64>`, `HashSet<Option<f64>>`) is `type/f64_key` on both back ends; `VecDeque<f64>` is
-  `type/foreign_owned_type`, and so are a struct key with an `f64` field and `HashMap<String, f64>`; a map value that passes
-  type checking (`HashMap<i64, f64>`, [map](tests/spec/r6z1_map_llvm.pruv)) is LLVM `codegen/unsupported_type` ("f64 (P18a) needs the Rust backend"), as are the host and foreign forms of R-6z1-7. A
+  `type/foreign_owned_type`, and so are a struct key with an `f64` field and `HashMap<String, f64>`; R-6z1-13 (SD-LANG-34): a map value of type exactly `f64`
+  (`HashMap<i64, f64>`, `HashMap<bool, f64>`) runs on LLVM too: the value keeps its 8-byte bit pattern in the table's i64
+  value slot, so `-0.0` and every NaN payload come back from `map_get` unchanged, as in Rust
+  ([map](tests/spec/r6z1_map_llvm.pruv), [runtime](tests/runtime/sdl34_rt_f64_map.pruv)); a map value that holds `f64`
+  inside another type (a record, `Option<f64>`) stays LLVM `codegen/unsupported_type` ("f64 (P18a) needs the Rust backend")
+  ([record value](tests/spec/r6z1_map_record_llvm.pruv), [must_reject](tests/must_reject/sdl34_f64_map_record_llvm.pruv)), as do
+  the foreign form and the host forms of R-6z1-7 other than R-6z1-7b. A
   runtime contract may index a `Vec<f64>` payload ([runtime](tests/runtime/sdl33_rt_f64_contract_index.pruv)). Tests: [run](tests/spec/r6z1_run.pruv),
   [LLVM](tests/spec/r6z1_llvm.pruv), [LLVM contract](tests/spec/r6z1_llvm_contract.pruv),
   [LLVM text](tests/spec/r6z1_text_llvm.pruv),
@@ -5816,12 +5886,17 @@ and R-6z1-7.
   payload as the same IEEE value (a `Some(NaN)` field reads back as NaN), and `Option` of any other payload in a
   host record is still `type/foreign_signature` (no optional-field row in P12). LLVM (SD-LANG-33): a host entry whose signature holds an
   `f64` runs when every parameter is `bool`, an integer, `f64` or a read-only `[f64]` and the return is `unit`, `bool`,
-  an integer or `f64`; any other such entry (a record, `Vec<f64>`, `str`, `take`, `inout`), an entry under an explicit
+  an integer or `f64`. R-6z1-7b (SD-LANG-34): a read-only `str` parameter may sit next to `f64` too; the typed Rust
+  binding takes `&str` and passes its pointer and length, and a length above 2^40 stops with `(str length)` like other
+  host texts ([LLVM `str` next to `f64`](tests/spec/r6z1_host_mixed_llvm.pruv),
+  [runtime](tests/runtime/sdl34_rt_f64_host_str.pruv)). Any other such entry (a record, `Vec<f64>`, `[u8]`
+  ([reject](tests/spec/r6z1_host_mixed_vec_llvm.pruv), [must_reject](tests/must_reject/sdl34_f64_host_bytes_llvm.pruv)),
+  `take`, `inout`), an entry under an explicit
   raw-entry list and a foreign function with `f64` in its signature are `codegen/unsupported_type` ("f64 (P18a) needs
   the Rust backend"), unless an earlier ABI check reports first (an `inout` struct parameter, for example, is reported
   as such). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
   host arrays do ([runtime](tests/runtime/sdl33_rt_f64_host_len.pruv)). Tests:
-  [LLVM record across the host ABI](tests/spec/r6z1_compound_llvm.pruv), [LLVM `str` next to `f64`](tests/spec/r6z1_host_mixed_llvm.pruv),
+  [LLVM record across the host ABI](tests/spec/r6z1_compound_llvm.pruv),
   [host and trusted](tests/spec/r6z1_host.pruv), [G6 turns](tests/spec/r6z1_g6_turns.pruv),
   [LLVM host entry](tests/spec/r6z1_host_llvm.pruv), [Option<f64> host field](tests/spec/r6z1_host_opt.pruv),
   [Option<i64> host field](tests/spec/r6z1_host_opt_field.pruv).

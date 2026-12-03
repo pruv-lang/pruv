@@ -1,0 +1,10 @@
+struct It { a: i64 }
+struct Q { q: VecDeque<It>, v: Vec<It>, n: i64 }
+fn g(take r: Q) -> () ! alloc { return; }
+fn f(take r: Q) -> Vec<It> ! alloc {
+  let d: VecDeque<It> = move r.q;
+  g(move r);
+  return vec_from_deque::<It>(move d);
+}
+pub fn main() -> () { return; }
+// SD-LANG-34 R-6g8-5b: a moved-out collection field of an owned record cannot be used again; an inout source still needs a next-statement restore

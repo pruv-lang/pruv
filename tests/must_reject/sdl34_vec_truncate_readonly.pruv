@@ -1,0 +1,3 @@
+fn bad(x: Vec<i64>) -> () {
+  x.truncate(1);
+}

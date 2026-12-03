@@ -888,7 +888,7 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
                     }
                     return Err(err(f.line, f.col, "dup_fn", format!("function {} defined twice", ident_in(&path, &f.name, pk)), ""));
                 }
-                if BUILTIN_FNS.contains(&f.name.as_str()) || crate::check::contract_only(&f.name).is_some() || is_catalog(&f.name) {
+                if BUILTIN_FNS.contains(&f.name.as_str()) || crate::check::contract_only(&f.name).is_some() || is_catalog(&f.name) && !crate::foreign::shadowable_catalog(&f.name) {
                     return Err(err(f.line, f.col, "reserved", format!("{} is a builtin name", f.name), "rename the function"));
                 }
                 g4.modules[mi].funcs.insert(f.name.clone(), fi);

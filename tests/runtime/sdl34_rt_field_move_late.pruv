@@ -1,0 +1,37 @@
+// SD-LANG-34 (R-6g8-5b, gap SD28-G1): a Vec / VecDeque field of an owned record (take parameter or local)
+// moves out and the record is not used again; the rest of the record (a String and the other collections) drops at
+// scope end as a Rust partial move (alloc balance on both backends)
+
+struct It { a: i64, s: String }
+struct Q { q: VecDeque<It>, v: Vec<It>, name: String, n: i64 }
+
+fn from_deque(take r: Q) -> Vec<It> ! alloc {
+  let d: VecDeque<It> = move r.q;
+  let k: i64 = r.n;
+  if k > 100 { return vec_new::<It>(); }
+  return vec_from_deque::<It>(move d);
+}
+
+fn take_vec(take r: Q) -> Vec<It> ! alloc {
+  let v: Vec<It> = move r.v;
+  return move v;
+}
+
+fn make() -> Q ! alloc {
+  let mut d: VecDeque<It> = vec_new::<It>();
+  d = vec_push::<It>(move d, It { a: 1, s: string_from("x") });
+  d = vec_push::<It>(move d, It { a: 2, s: string_from("yy") });
+  let mut v: Vec<It> = vec_new::<It>();
+  v = vec_push::<It>(move v, It { a: 3, s: string_from("zzz") });
+  return Q { q: move d, v: move v, name: string_from("rest"), n: 5 };
+}
+
+pub fn probe() -> i64 ! alloc {
+  let a: Vec<It> = from_deque(make());
+  let b: Vec<It> = take_vec(make());
+  let local: Q = make();
+  let w: Vec<It> = move local.v;
+  let n: i64 = local.n;
+  if len(a) != 2 || len(b) != 1 || len(w) != 1 || n != 5 { return -1; }
+  return 51210;
+}

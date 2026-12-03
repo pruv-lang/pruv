@@ -1,8 +1,0 @@
-// spec: R-6z1-5 reject
-// SD-LANG-33: an f64 map value has no native LLVM table yet (SD-LANG-34)
-fn f() -> i64 ! alloc {
-  let mut m: HashMap<i64, f64> = map_new::<i64, f64>();
-  m = map_insert::<i64, f64>(move m, 1, 0.5);
-  return len(m);
-}
-pub fn main() -> () { return; }

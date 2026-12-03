@@ -4306,6 +4306,16 @@ impl<'a> FnVerifier<'a> {
                 let full_width = result.raw_eq(&self.z.int(bits));
                 let facts = self.z.and(&[result.ge_i(0), result.le_i(bits), zero.raw_eq(&full_width)]);
                 self.assume(st, g, facts);
+                if code {
+                    // R-6p-20c (SD-LANG-34): for x != 0, bit r is the lowest set bit: x & -x == 1 << r on the
+                    // 64-bit pattern (a nonzero value of a narrower type has the same low bits sign- or zero-extended).
+                    // A loaded word or bit builtin result keeps its recorded pattern so the byte facts stay linked.
+                    let (xb, _) = self.bit_operand(&value.clone(), st, g, code);
+                    let neg = xb.bvmul(&self.z.int(-1).int2bv(64));
+                    let low = self.z.int(1).int2bv(64).bvshl(&result.int2bv(64));
+                    let f = zero.not().implies(&xb.bvand(&neg).raw_eq(&low));
+                    self.assume(st, g, f);
+                }
                 return Ok(r);
             }
             "find_byte" => {
@@ -6192,6 +6202,23 @@ impl<'a> FnVerifier<'a> {
                 let v = argv(0)?.try_arr()?;
                 Ok(Val::Arr(v.like(v.a.clone(), v.n.clone(), n)))
             }
+            "vec_truncate" | "vec_reverse" => {
+                let v = argv(0)?.try_arr()?;
+                let out = if n == "vec_truncate" {
+                    let count = argv(1)?.try_ast()?;
+                    if code {
+                        self.prove_core(st, g, &count.ge_i(0), pos(e), "call_requires", "precondition of vec_truncate: n >= 0", None);
+                    }
+                    v.like(v.a.clone(), z.ite(&count.lt(&v.n), count, &v.n), &v.name)
+                } else {
+                    let i = z.fresh_int_const("reverse_index");
+                    let element = v.a.select(&v.n.sub_i(1).sub(&i));
+                    v.like(z.lambda(&[i], &element), v.n.clone(), &v.name)
+                };
+                let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()); };
+                self.store_collection_place(&place.expr, st, Val::Arr(out), g)?;
+                Ok(Val::Unit)
+            }
             "vec_clear" => {
                 let v = argv(0)?.try_arr()?;
                 let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()); };
@@ -7960,7 +7987,8 @@ impl<'a> FnVerifier<'a> {
             let mut whole = BTreeSet::new();
             whole_assigned(body, &mut whole);
             call_writes(body, &mut whole, &|call, i| {
-                pruv_core::check::vec_resize_builtin(&call.name) || matches!(call.name.as_str(), "arr_push" | "arr_append") || self.resize_params.contains(&(call.name.clone(), i))
+                pruv_core::check::vec_resize_builtin(&call.name) && call.name != "vec_reverse" && !self.funcs.contains_key(&call.name)
+                    || matches!(call.name.as_str(), "arr_push" | "arr_append") || self.resize_params.contains(&(call.name.clone(), i))
             });
             let mut loses_length = BTreeSet::new();
             for name in whole {

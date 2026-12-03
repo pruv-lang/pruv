@@ -1,0 +1,5 @@
+struct Item { id: i64 }
+
+fn bad(inout x: VecDeque<Item>) -> () {
+  x.truncate(1);
+}

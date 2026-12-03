@@ -1,0 +1,13 @@
+// spec: R-6g8-5b accept
+struct It { a: i64 }
+struct Q { q: VecDeque<It>, v: Vec<It>, n: i64 }
+fn f(take r: Q) -> Vec<It> ! alloc {
+  let d: VecDeque<It> = move r.q;
+  return vec_from_deque::<It>(move d);
+}
+fn h(take r: Q) -> i64 ! alloc {
+  let v: Vec<It> = move r.v;
+  let k: i64 = r.n;
+  return len(v);
+}
+pub fn main() -> () { return; }

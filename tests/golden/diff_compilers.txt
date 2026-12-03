@@ -2158,7 +2158,25 @@ must_reject|must_reject/sdl33_clock_below_cap.pruv	2 cases: exit 2	llvm=baebb14a
 must_reject|must_reject/sdl33_f64_host_str_llvm.pruv	2 cases: exit 2	llvm=1604fa1dfefd	rust=63c3dac68e0a
 must_reject|must_reject/sdl33_f64_map_llvm.pruv	2 cases: exit 2	llvm=f4840868efec	rust=ea08d109b1a4
 must_reject|must_reject/sdl33_vecstr_elem_owned_arg.pruv	2 cases: exit 2	llvm=af193cd2b5c4	rust=af193cd2b5c4
-must_reject|must_reject/sdl33_vecstr_field_move_kept.pruv	2 cases: exit 2	llvm=8443e490968d	rust=8443e490968d
+must_reject|must_reject/sdl33_vecstr_field_move_kept.pruv	2 cases: exit 2	llvm=9720688f2748	rust=9720688f2748
+must_reject|must_reject/sdl34_f64_host_bytes_llvm.pruv	2 cases: exit 2	llvm=1ace61b23881	rust=506d6bdf58ae
+must_reject|must_reject/sdl34_f64_map_record_llvm.pruv	2 cases: exit 2	llvm=c5f451b59c01	rust=d58b52ada72b
+must_reject|must_reject/sdl34_fm_branch_maybe_moved.pruv	2 cases: exit 2	llvm=c7ce12912cca	rust=c7ce12912cca
+must_reject|must_reject/sdl34_fm_hashset_take.pruv	2 cases: exit 2	llvm=8758e3b21564	rust=8758e3b21564
+must_reject|must_reject/sdl34_fm_inout_source.pruv	2 cases: exit 2	llvm=8c1ddff1f8a6	rust=8c1ddff1f8a6
+must_reject|must_reject/sdl34_fm_map_field_llvm.pruv	2 cases: exit 2	llvm=dc488cb19ad3	rust=3433756775b8
+must_reject|must_reject/sdl34_fm_plain_param.pruv	2 cases: exit 2	llvm=0b2c4b16ca76	rust=0b2c4b16ca76
+must_reject|must_reject/sdl34_fm_reuse_moved_field.pruv	2 cases: exit 2	llvm=c2fe90be4e84	rust=c2fe90be4e84
+must_reject|must_reject/sdl34_fm_whole_after_move.pruv	2 cases: exit 2	llvm=3a4c752ffc5d	rust=3a4c752ffc5d
+must_reject|must_reject/sdl34_str_hop_read_param.pruv	2 cases: exit 2	llvm=a3efcff17d99	rust=a3efcff17d99
+must_reject|must_reject/sdl34_tz_jump_past.pruv	2 cases: exit 2	llvm=9417f862ef50	rust=9417f862ef50
+must_reject|must_reject/sdl34_tz_next_bit.pruv	2 cases: exit 2	llvm=2e0bc60213b4	rust=2e0bc60213b4
+must_reject|must_reject/sdl34_tz_zero_arg.pruv	2 cases: exit 2	llvm=6e0a9476c828	rust=6e0a9476c828
+must_reject|must_reject/sdl34_vec_reverse_elem.pruv	2 cases: exit 2	llvm=e4107ed1e95d	rust=e4107ed1e95d
+must_reject|must_reject/sdl34_vec_truncate_deque.pruv	2 cases: exit 2	llvm=6cdd5e537e66	rust=6cdd5e537e66
+must_reject|must_reject/sdl34_vec_truncate_len.pruv	2 cases: exit 2	llvm=e4107ed1e95d	rust=e4107ed1e95d
+must_reject|must_reject/sdl34_vec_truncate_neg.pruv	2 cases: exit 2	llvm=36f335b9bf96	rust=36f335b9bf96
+must_reject|must_reject/sdl34_vec_truncate_readonly.pruv	2 cases: exit 2	llvm=244162bb30cb	rust=244162bb30cb
 must_reject|must_reject/sdl4_loop_decreases.pruv	2 cases: exit 2	llvm=450c5d3f5c6f	rust=450c5d3f5c6f
 must_reject|must_reject/sdl4_loop_labeled_exit.pruv	2 cases: exit 2	llvm=49b6759f1691	rust=49b6759f1691
 must_reject|must_reject/sdl5_loop_entry.pruv	2 cases: exit 2	llvm=93dd7a111ee4	rust=93dd7a111ee4
@@ -2400,6 +2418,7 @@ runtime|runtime/g10a_sdl25_poll_fail [--no-verify --foreign-checks all]	2 cases:
 runtime|runtime/g10a_sdl25_poll_fail [--no-verify]	2 cases: exit 2	llvm=7f6699c0042c	rust=4cd188b8a5b1
 runtime|runtime/g10a_sdl27_transport_order [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=c3b84656378f	rust=c3b84656378f
 runtime|runtime/g10a_sdl27_transport_order [default]	2 cases: exit 2	llvm=c3b84656378f	rust=c3b84656378f
+runtime|runtime/g10a_sdl34_end_order [--no-verify]	2 cases: exit 2	llvm=085310ee9cd3	rust=6cbffcf9cc87
 runtime|runtime/g10n_r01_echo_bytes [--foreign-checks all]	2 cases: exit 2	llvm=66b13a841ca7	rust=72e3195a1133
 runtime|runtime/g10n_r01_echo_bytes [--foreign-checks off]	2 cases: exit 2	llvm=7d85325ce60f	rust=fea7251c0258
 runtime|runtime/g10n_r01_echo_bytes [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=cd3836120d1c	rust=cc8881543b57
@@ -3992,6 +4011,15 @@ runtime|runtime/sdl33_rt_f64_vec [--no-verify]	2 cases: exit 2	llvm=b2b12d16613d
 runtime|runtime/sdl33_rt_f64_vec [default]	2 cases: exit 2	llvm=24f2f8078e52	rust=149bb8bcdfd4
 runtime|runtime/sdl33_rt_vec_string_mixed [--no-verify]	2 cases: exit 2	llvm=5dfea7289536	rust=269fd830b9c7
 runtime|runtime/sdl33_rt_vec_string_mixed [default]	2 cases: exit 2	llvm=92bf16fa6612	rust=a0ca6888d2d7
+runtime|runtime/sdl34_rt_f64_host_str [--no-verify]	2 cases: exit 2	llvm=d6bc52b7a301	rust=801c37c0c1ef
+runtime|runtime/sdl34_rt_f64_host_str [--trust-callers]	2 cases: exit 2	llvm=d6bc52b7a301	rust=afebf5bed807
+runtime|runtime/sdl34_rt_f64_host_str [default]	2 cases: exit 2	llvm=d6bc52b7a301	rust=afebf5bed807
+runtime|runtime/sdl34_rt_f64_map [--no-verify]	2 cases: exit 2	llvm=f3a40b5eb1e6	rust=97ec1a101e2a
+runtime|runtime/sdl34_rt_f64_map [default]	2 cases: exit 2	llvm=f3a40b5eb1e6	rust=8afc97f906aa
+runtime|runtime/sdl34_rt_field_move_late [--no-verify]	2 cases: exit 2	llvm=142736094f27	rust=deb94b7c0eb0
+runtime|runtime/sdl34_rt_field_move_late [default]	2 cases: exit 2	llvm=142736094f27	rust=6f517b625b66
+runtime|runtime/sdl34_rt_vec_truncate [--no-verify]	2 cases: exit 2	llvm=af3f1ef2e0cb	rust=aa82a568b571
+runtime|runtime/sdl34_rt_vec_truncate [default]	2 cases: exit 2	llvm=402af80b85c1	rust=1533799d9fab
 runtime|runtime/sdl4_rt_copy_call [--no-verify]	2 cases: exit 2	llvm=2f2e4889c41a	rust=f3dd818def41
 runtime|runtime/sdl4_rt_copy_call [default]	2 cases: exit 2	llvm=57afb028a5bc	rust=c38665da374a
 runtime|runtime/sdl4_rt_copy_moved [--no-verify]	2 cases: exit 2	llvm=b1d3fbde8119	rust=1f371e885ff5

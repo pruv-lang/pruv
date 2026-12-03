@@ -1,0 +1,16 @@
+// spec: R-6e-23b accept
+// (SD-LANG-34, row 55 / 13b closed): an owned str payload moves from one enum into another
+// (`Text::Decoded(text: str)` -> `Field::Value(text: str)`) and then into `Option<String>` with no copy, as hand
+// `get_str(..).map(str::to_owned)` minus its copy (a `str` value is a Rust `String`)
+enum Text { Decoded(text: str), Raw }
+enum Field { Value(text: str), Missing }
+fn decode() -> Text ! alloc { return Text::Decoded(string_into_str(string_from("cwd"))); }
+fn entry() -> Field ! alloc {
+  let t: Text = decode();
+  match t { Text::Decoded(v) => { return Field::Value(move v); } Text::Raw => { return Field::Missing; } }
+}
+fn get_str() -> Option<String> ! alloc {
+  let f: Field = entry();
+  match f { Field::Value(v) => { return Some::<String>(str_into_string(move v)); } Field::Missing => { return None::<String>; } }
+}
+pub fn main() -> () { return; }
