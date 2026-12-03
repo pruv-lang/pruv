@@ -1,0 +1,8 @@
+pub fn f(a: [i64], s: str, k: u8, n: i64) -> i64
+  requires len(a) <= 1099511627776 && 0 <= len(s)
+  requires k >= 0 && k <= 255
+  requires n > 0
+  requires len(a) >= 1 && n < 9
+{
+  return n + i64(k);
+}

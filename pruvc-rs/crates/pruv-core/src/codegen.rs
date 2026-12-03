@@ -1596,6 +1596,8 @@ struct Gen<'a> {
     par_hook: String,
     /// During the requires entry check: user-type parameters already converted -> type
     cp: Option<HashMap<String, String>>,
+    /// LMAPI-N2: per `requires` clause of the entry being emitted, true when its typed inputs imply it
+    req_skip: Vec<bool>,
     /// Quantifier variables in scope (contract evaluation)
     bound: Vec<String>,
     tmp: u64,
@@ -1810,6 +1812,7 @@ impl<'a> Gen<'a> {
                 .map(|f| f.name.clone())
                 .collect(),
             cp: None,
+            req_skip: Vec::new(),
             bound: Vec::new(),
             tmp: 0,
             table: make_type_table(prog),
@@ -2658,7 +2661,10 @@ impl<'a> Gen<'a> {
     fn entry_checks(&mut self, f: &Function) -> R<Vec<String>> {
         let mut checks: Vec<String> = Vec::new();
         let disp = self.disp_of(&f.name);
-        for r in &f.requires {
+        for (i, r) in f.requires.iter().enumerate() {
+            if self.req_skip.get(i) == Some(&true) {
+                continue; // LMAPI-N2 (R-6f-13): implied by the entry's typed inputs
+            }
             let msg = format!("pruv: requires violated: {}: {}", disp, show(r));
             let code = self.c(r)?;
             checks.push(format!("if !({}) {{ panic!(\"{{}}\", {}); }}", code, rstr(&msg)));
@@ -2684,6 +2690,61 @@ impl<'a> Gen<'a> {
             }
         }
         Ok((conversions, checks))
+    }
+
+    /// LMAPI-N2 (R-6f-13): a `requires` clause every conjunct of which the entry's typed inputs already imply (a
+    /// comparison of a literal with an integer parameter / plain struct field / `len` of a str or array parameter that
+    /// holds on the whole range of its type, or `true`); the host entry does not re-check such a clause
+    fn req_implied(&self, f: &Function, r: &Expr, guarded: &[&str]) -> bool {
+        match r {
+            Expr::Binary(x) if x.op == "&&" => self.req_implied(f, &x.left, guarded) && self.req_implied(f, &x.right, guarded),
+            Expr::BoolLit(x) => x.value,
+            Expr::Binary(x) => {
+                let (Some((ll, lh)), Some((rl, rh))) = (self.typed_range(f, &x.left, guarded), self.typed_range(f, &x.right, guarded)) else {
+                    return false;
+                };
+                match x.op.as_str() {
+                    "<=" => lh <= rl,
+                    "<" => lh < rl,
+                    ">=" => ll >= rh,
+                    ">" => ll > rh,
+                    "!=" => lh < rl || rh < ll,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// the range an integer contract operand's type allows: a literal, an integer parameter, an integer field of a plain
+    /// struct parameter, or `len` of a str / array parameter (at most 2^40 when the entry's length guard covers it)
+    fn typed_range(&self, f: &Function, e: &Expr, guarded: &[&str]) -> Option<(i128, i128)> {
+        let width = |t: &str| crate::intwidth::of(key_name(t)).map(|w| (w.min, w.max));
+        let param = |n: &str| !self.bound.iter().any(|b| b == n) && f.params.iter().any(|p| p.name == n);
+        match e {
+            Expr::IntLit(x) if matches!(x.kind, crate::ast::LitKind::Int | crate::ast::LitKind::Const(_)) => {
+                let v: i128 = x.value.replace('_', "").parse().ok()?;
+                Some((v, v))
+            }
+            Expr::Var(x) if param(&x.name) => width(x.ty.as_deref()?),
+            Expr::FieldAccess(x) => {
+                let Expr::Var(b) = &*x.base else { return None };
+                let bty = b.ty.as_deref()?;
+                if !param(&b.name) || !is_user_key(bty) || self.is_ext(Some(bty)) || !self.table.is_struct(key_name(bty)) {
+                    return None;
+                }
+                width(x.ty.as_deref()?)
+            }
+            Expr::Call(x) if x.name == "len" && x.args.len() == 1 => {
+                let Expr::Var(v) = &x.args[0] else { return None };
+                let ty = f.params.iter().find(|p| p.name == v.name)?.ty.as_str();
+                if !param(&v.name) || !(is_array_name(ty) || matches!(ty, "str" | "string")) {
+                    return None;
+                }
+                Some((0, if guarded.contains(&v.name.as_str()) { 1i128 << 40 } else { i64::MAX as i128 }))
+            }
+            _ => None,
+        }
     }
 
     /// the checked wrapper of f. Legacy (`None` arguments): `pub` unless private, named f.name, checks unless trust_callers.
@@ -2731,8 +2792,15 @@ impl<'a> Gen<'a> {
                 self.emit(1, &line);
             }
         }
+        let guarded: Vec<&str> = if guard.is_empty() { Vec::new() } else { len_params(f, host_entry).iter().map(|p| p.name.as_str()).collect() };
+        self.req_skip = if checked && self.fuse_plan(f).is_none() {
+            f.requires.iter().map(|r| self.req_implied(f, r, &guarded)).collect()
+        } else {
+            Vec::new()
+        };
         if checked {
             let (conversions, checks) = self.req_checks(f)?;
+            self.req_skip.clear();
             for line in &conversions {
                 self.emit(1, line);
             }
