@@ -1,13 +1,18 @@
 [
  {
+  "mutant": "baseline end_defer",
+  "result": "baseline ok",
+  "detail": ""
+ },
+ {
   "mutant": "stopped swapped",
   "result": "detected",
   "detail": "stop, stop quiet, stop truncated, stop drains queued"
  },
  {
   "mutant": "no draining after end",
-  "result": "SURVIVED",
-  "detail": ""
+  "result": "detected",
+  "detail": "timeout"
  },
  {
   "mutant": "no drain on stop",

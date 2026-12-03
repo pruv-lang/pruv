@@ -23,8 +23,7 @@ pub fn find_source(inout cx: crate::ent_state::Ctx) -> () ! alloc
   }
   let mut rec: [i64] = crate::ent_u16::zeros(4);
   if let Some(index) = found { crate::ent_packet::put_vs(inout rec, 1, 4, index, 0); }
-  let e: ref [i64] = [];
-  crate::ent_state::put_done(inout cx, e, rec, e, 0);
+  crate::ent_state::set_done(inout cx, crate::ent_state::Output { pool: alloc(0, 0), rec: move rec, tab: None });
 }
 
 // ---- route ----
@@ -76,28 +75,23 @@ pub fn rethrow(inout cx: crate::ent_state::Ctx) -> () ! alloc
   let is_err: bool = crate::ent_value::tag_at(cx.ent, rp + 7) == 3;
   // MUTANT M11: AbortError passes through on name === 'AbortError' only; the mutant also requires is_err
   let is_abort: bool = crate::ent_value::str_eq_lit(cx.ent, rp + 10, "AbortError");
-  let e: ref [i64] = [];
-  if is_eie || is_abort {
-    let mut rec: [i64] = alloc(1, 1);
-    arr_push(inout rec, thrown[0], thrown[1], thrown[2]);
-    crate::ent_state::put_done(inout cx, e, rec, e, 0);
-    return;
-  }
-  let mut pool: [i64] = crate::ent_value::pool_new();
-  let mut rec: [i64] = alloc(1, 2);
-  let at: i64 = crate::ent_value::pool_add(inout pool, crate::ent_u16::lit("read-failed"));
-  arr_push(inout rec, 6, at, crate::ent_value::pool_bytes(pool, 0) - at);
-  if is_err {
-    let msg: [i64] = if crate::ent_value::tag_at(cx.ent, rp + 13) == 6 {
-      crate::ent_value::str_units(cx.ent, rp + 13)
-    } else { crate::ent_u16::empty() };
-    let off: i64 = crate::ent_value::pool_add(inout pool, msg);
-    arr_push(inout rec, 6, off, crate::ent_value::pool_bytes(pool, 0) - off);
-  } else {
-    arr_push(inout rec, 0, 0, 0);
+  let passthrough: bool = is_eie || is_abort;
+  let mut pool: [i64] = if passthrough { alloc(0, 0) } else { crate::ent_value::pool_new() };
+  let mut rec: [i64] = alloc(1, if passthrough { 1 } else { 2 });
+  if !passthrough {
+    let lit: [i64] = crate::ent_u16::lit("read-failed");
+    let at: i64 = crate::ent_value::pool_add(inout pool, lit);
+    arr_push(inout rec, 6, at, crate::ent_value::pool_bytes(pool, 0) - at);
+    if is_err {
+      let msg: [i64] = crate::ent_value::str_units(cx.ent, rp + 13);
+      let off: i64 = crate::ent_value::pool_add(inout pool, msg);
+      arr_push(inout rec, 6, off, crate::ent_value::pool_bytes(pool, 0) - off);
+    } else {
+      arr_push(inout rec, 0, 0, 0);
+    }
   }
   arr_push(inout rec, thrown[0], thrown[1], thrown[2]);
-  crate::ent_state::put_done(inout cx, pool, rec, e, 0);
+  crate::ent_state::set_done(inout cx, crate::ent_state::Output { pool: move pool, rec: move rec, tab: None });
 }
 
 // ---- op 3: list_external ----
@@ -168,7 +162,7 @@ fn list_recipe(inout cx: crate::ent_state::Ctx) -> Result<(), crate::ent_state::
   crate::ent_u16::wr(inout rec, 0, 0);
   crate::ent_packet::put_vs(inout rec, 1, 7, 4, cnt);
   let out: [i64] = crate::ent_value::pool_finish(pool, 0);
-  crate::ent_state::put_done(inout cx, out, rec, tab, 1);
+  crate::ent_state::set_done(inout cx, crate::ent_state::Output { pool: move out, rec: move rec, tab: Some(move tab) });
   return Ok::<(), crate::ent_state::Halt>(());
 }
 
@@ -200,6 +194,6 @@ pub fn read_external(inout cx: crate::ent_state::Ctx) -> Result<(), crate::ent_s
   crate::ent_u16::wr(inout rec, 0, 0);
   let rp: i64 = crate::ent_u16::clamp(crate::ent_packet::sec_start(cx.ent, 1), 33554432);
   let a: i64 = crate::ent_u16::put_range(inout rec, 1, cx.ent, rp + 1, 3);
-  crate::ent_state::put_done(inout cx, e, rec, e, 0);
+  crate::ent_state::set_done(inout cx, crate::ent_state::Output { pool: alloc(0, 0), rec: move rec, tab: None });
   return Ok::<(), crate::ent_state::Halt>(());
 }
