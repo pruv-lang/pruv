@@ -640,3 +640,9 @@ consumers' tests). `fixtures/pending_sd28.json` keeps the case.
   Case `R27-4_list_record_cap_under_line_limit` moved from fixtures/pending_sd28.json to fixtures/cases.json.
   No hand change.
 - parse::record word-at-a-time scan and codex perf not done (carried to SHAPE-DIFF-37; Mac load 24-55 during the bundle).
+
+## SHAPE-DIFF-37
+
+- parse::record word-at-a-time scan: `parse::string_token_valid` calls the new `parse::skip_to_escape` (serde_json
+  `SliceRead::skip_to_escape`: first-byte check, 8-byte SWAR words, byte tail; caller `pos == end` EOF error) (pkgs/RESHAPE.md SHAPE-DIFF-37). No hand change.
+  test_impl 161/161 on ts/oracle, hand/rust, rs/rust, rs/llvm (Mac).

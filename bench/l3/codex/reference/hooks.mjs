@@ -2,8 +2,10 @@ import { registerHooks, createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 // plan.ts uses a constructor parameter property, which strip-only mode rejects; only that file is
-// transpiled, with the TypeScript compiler from Lair's own dependencies (5.7.3).
-const ts = createRequire('/Users/spica4345/Projects/lair/package.json')('typescript');
+// transpiled, with the TypeScript compiler from Lair's own dependencies (5.7.3), or the one GROK_TS_TRANSPILER names
+// (the Linux lane sets it; the Lair checkout path exists on the Mac only).
+const tsDir = process.env.GROK_TS_TRANSPILER;
+const ts = tsDir ? createRequire(import.meta.url)(tsDir) : createRequire('/Users/spica4345/Projects/lair/package.json')('typescript');
 const stub = new URL('./stubs.ts', import.meta.url).href;
 const plan = new URL('./plan.ts', import.meta.url).href;
 const redirect = new Set(['../engine-children', '../windows-system', '../accounts', '../codex-engine', '../codex-home']);
