@@ -9085,7 +9085,7 @@ impl<'a> FnGen<'a> {
             return self.native_vec_call(e, elem, owned);
         }
         let cat = crate::foreign::catalog_fn(n).ok_or_else(|| format!("'{}'", n))?;
-        let (_low, src) = crate::foreign_shim::inst_types(e);
+        let (low, src) = crate::foreign_shim::inst_types(e);
         let sym = crate::foreign_shim::adapter_sym(&crate::foreign_shim::helper_name(n, &src)?);
         let mut args: Vec<(String, String)> = Vec::new();
         // arguments once, in source order; take arguments are owned values
@@ -9101,7 +9101,11 @@ impl<'a> FnGen<'a> {
                 _ => x,
             };
             let v = self.ev(x, p.take)?;
-            args.extend(self.g6_arg(&v)?);
+            if n == "map_insert" && v.k == Kind::Agg {
+                args.push(("ptr".into(), self.spill(&v)?));
+            } else {
+                args.extend(self.g6_arg(&v)?);
+            }
         }
         if matches!(n, "vec_reserve" | "vec_clear") {
             self.g6_call(&sym, "void", &args)?;
@@ -9137,18 +9141,26 @@ impl<'a> FnGen<'a> {
         }
         if n == "map_get" {
             let tag = self.g6_out("i64");
-            let val = self.g6_out("i64");
-            let mut a2 = args.clone();
-            a2.push(("ptr".to_string(), tag.clone()));
-            a2.push(("ptr".to_string(), val.clone()));
-            self.g6_call(&sym, "void", &a2)?;
+            let elem = low.get(1).ok_or_else(|| g6_diag_err(e.line, e.col))?.to_key();
+            let scalar = g6_scalar(&elem);
+            let storage = if scalar { "i64".into() } else { lty(&elem) };
+            let val = self.g6_out(&storage);
+            if !scalar {
+                // On a miss the shim only writes the outer tag.
+                self.ins(format!("store {storage} zeroinitializer, ptr {val}"))?;
+            }
+            args.push(("ptr".into(), tag.clone()));
+            args.push(("ptr".into(), val.clone()));
+            self.g6_call(&sym, "void", &args)?;
             let t = self.op(format!("load i64, ptr {}", tag))?;
-            let x = self.op(format!("load i64, ptr {}", val))?;
+            let x = self.op(format!("load {storage}, ptr {val}"))?;
             let t1 = self.op(format!("icmp ne i64 {}, 0", t))?;
             if e.ty.as_deref() == Some("option") {
                 return Ok(V::with_b(Kind::Opt, t1, x));
             }
-            let x1 = if e.ty.as_deref().is_some_and(|t| g_arg(t) == "f64") {
+            let x1 = if !scalar {
+                x
+            } else if elem == "f64" {
                 self.op(format!("bitcast i64 {} to double", x))? // R-6z1-9 Option<f64>: { i1, double }
             } else {
                 self.op(format!("icmp ne i64 {}, 0", x))? // Option<bool>: { i1, i1 }
@@ -9192,6 +9204,9 @@ impl<'a> FnGen<'a> {
     }
 
     fn trusted_arg(&mut self, ty: &str, v: &V) -> R<Vec<(String, String)>> {
+        if ty == "f64" {
+            return Ok(vec![("double".into(), v.a.clone())]);
+        }
         if crate::intwidth::is_narrow(ty) {
             let attr = crate::abi::integer_extension(self.m.target, ty);
             return Ok(vec![(format!("{} {attr}", lty(ty)).trim_end().to_string(), v.a.clone())]);
@@ -9241,6 +9256,10 @@ impl<'a> FnGen<'a> {
             let mut rv = V::with_b(Kind::Arr, d, l);
             rv.ty = Some(STR.to_string());
             return Ok(rv);
+        }
+        if f.ret == "f64" {
+            let r = self.g6_call(&sym, "double", &args)?;
+            return Ok(V::new(Kind::F64, r));
         }
         if crate::intwidth::is_narrow(&f.ret) {
             let ret = format!("{} {}", crate::abi::integer_extension(self.m.target, &f.ret), lty(&f.ret));
@@ -12105,13 +12124,23 @@ fn g6_scalar(t: &str) -> bool {
     matches!(t, "i64" | "bool" | "f64")
 }
 
+fn compound_f64_map(args: &[crate::gtype::GType], records: &HashSet<&str>) -> bool {
+    matches!(args, [key, value] if matches!(key.name.as_str(), "i64" | "bool")
+        && (value.to_key() == "option<f64>" || records.contains(value.name.as_str())))
+}
+
+pub(crate) fn compound_map_type(ty: &str, records: &HashSet<&str>) -> bool {
+    ty.starts_with("hashmap<") && compound_f64_map(&crate::gtype::GType::from_key(ty).args, records)
+}
+
 /// G6_SPEC 13.1 collections, plus the G10 File handle.
-fn g6_coll_ok(t: &str) -> bool {
+fn g6_coll_ok(t: &str, records: &HashSet<&str>) -> bool {
     use crate::gtype::GType;
     match GType::try_from_key(t) {
         Ok(g) => match g.name.as_str() {
             "vec" => g.args.first().map_or(false, |a| g6_scalar(&a.to_key())),
             "hashmap" => u16_map_value(t).is_some()
+                || compound_f64_map(&g.args, records)
                 || g.args.len() >= 2 && g6_scalar(&g.args[0].to_key()) && g6_scalar(&g.args[1].to_key()),
             _ => matches!(g.name.as_str(), "string" | "file" | "process" | "process_args" | "socket" | "listener" | "loop"),
         },
@@ -12120,12 +12149,12 @@ fn g6_coll_ok(t: &str) -> bool {
 }
 
 /// a type that may occur in a G6 program on LLVM: no collection, or a supported one (never nested)
-fn g6_type_ok(t: &str, vec_elems: &BTreeSet<String>) -> bool {
+fn g6_type_ok(t: &str, vec_elems: &BTreeSet<String>, records: &HashSet<&str>) -> bool {
     if let Some(elem) = native_vec_elem(t) {
         return elem == VIEW_ELEM || vec_elems.contains(elem);
     }
     if is_collection(t) {
-        return g6_coll_ok(t);
+        return g6_coll_ok(t, records);
     }
     if owns_positive(t) { return true; }
     if is_owned_result(t) {
@@ -12144,15 +12173,15 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     fn holds(t: &crate::gtype::GType, records: &HashSet<&str>) -> bool {
         t.name == "f64" || records.contains(t.name.as_str()) || t.args.iter().any(|a| holds(a, records))
     }
-    fn unsupported(t: &crate::gtype::GType, records: &HashSet<&str>) -> bool {
-        // R-6z1-9 (SD-LANG-34): a HashMap whose value is exactly f64 (key without f64) keeps the f64 bit pattern
-        // in its 8-byte value slot
+    let map_records = crate::emit_common::f64_map_records(prog);
+    fn unsupported(t: &crate::gtype::GType, records: &HashSet<&str>, map_records: &HashSet<&str>) -> bool {
+        // Scalar slots and the R-6z1-13b compound adapters both preserve the IEEE representation.
         let f64_value_map = t.name == "hashmap" && t.args.len() == 2 && !holds(&t.args[0], records)
-            && t.args[1].name == "f64" && t.args[1].args.is_empty();
+            && (t.args[1].name == "f64" || compound_f64_map(&t.args, map_records));
         (holds(t, records) && matches!(t.name.as_str(), "vecdeque" | "hashmap" | "hashset") && !f64_value_map)
-            || t.args.iter().any(|a| unsupported(a, records))
+            || t.args.iter().any(|a| unsupported(a, records, map_records))
     }
-    let key_f64 = |k: &str| unsupported(&crate::gtype::GType::from_key(k), &records);
+    let key_f64 = |k: &str| unsupported(&crate::gtype::GType::from_key(k), &records, &map_records);
     let mut table = None;
     let mut first: Option<(i64, i64)> = None;
     let mut note = |line: i64, col: i64| if first.map_or(true, |p| (line, col) < p) { first = Some((line, col)) };
@@ -12170,9 +12199,21 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                 !is_internal_fn(f, table.get_or_insert_with(|| new_tt(prog))) && !is_coll_fn(f)
             }, |m| m.fns[i].host_entry);
             let scalar = |k: &str| matches!(k, "bool" | "f64") || crate::intwidth::of(k).is_some_and(|w| !w.is_char());
-            if f.foreign.is_some() || host && (prog.raw_entries.is_some()
-                || f.ret != "unit" && !scalar(&f.ret)
-                || f.params.iter().any(|p| p.take || p.mode_pos.is_some() || p.ty != ARRAY_F64 && p.ty != "str" && !scalar(&p.ty))) {
+            let flat = |ty: &str| prog.types.iter().any(|d| d.name() == ty && crate::emit_common::flat_abi_record(d));
+            let supported = if f.foreign.is_some() {
+                (f.ret == "unit" || crate::foreign::trusted_value(&f.ret))
+                    && f.params.iter().all(|p| !p.take && p.mode_pos.is_none() && (crate::foreign::trusted_value(&p.ty)
+                        || matches!(p.ty.as_str(), "str" | "array" | "array_u8" | "array_u16" | "array_bool")))
+            } else {
+                !host || prog.raw_entries.as_deref() != Some("c")
+                    && (matches!(f.ret.as_str(), "unit" | "vec<f64>") || scalar(&f.ret) || flat(&f.ret))
+                    && f.params.iter().all(|p| {
+                        if p.take { return p.ty == "vec<f64>" && p.mode_pos.is_none(); }
+                        flat(&p.ty) || p.mode_pos.is_none() && (scalar(&p.ty)
+                            || matches!(p.ty.as_str(), ARRAY_F64 | "str" | "array_u8" | "vec<f64>"))
+                    })
+            };
+            if !supported {
                 note(f.line, f.col);
             }
         }
@@ -12278,6 +12319,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
         return backend(f.line, f.col, "a static text result (R-6g9-19)");
     }
     crate::foreign::first_g6_use(prog)?;
+    let map_records = crate::emit_common::f64_map_records(prog);
     let vec_elems = recursive_vec_elements(prog);
     let err = |line: i64, col: i64| {
         crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type", G6_UNSUPPORTED_MSG, G6_UNSUPPORTED_FIX)
@@ -12327,7 +12369,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
         if f.params.iter().any(|p| rust_type(&p.ty)) || rust_type(&f.ret) {
             return Some(rust_error(f.line, f.col, "this collection type"));
         }
-        if f.params.iter().any(|p| !g6_type_ok(&p.ty, &vec_elems)) || !g6_type_ok(&f.ret, &vec_elems) {
+        if f.params.iter().any(|p| !g6_type_ok(&p.ty, &vec_elems, &map_records)) || !g6_type_ok(&f.ret, &vec_elems, &map_records) {
             return Some(err(f.line, f.col));
         }
         let mut bad: Vec<(i64, i64)> = Vec::new();
@@ -12335,7 +12377,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
         walk_stmts(&f.body, &mut |n: Node<'_>| match n {
             Node::ForMap(w) => rust_only.push((w.line, w.col, "map iteration")),
             Node::Let(l) => {
-                if !g6_type_ok(&l.ty, &vec_elems) {
+                if !g6_type_ok(&l.ty, &vec_elems, &map_records) {
                     bad.push((l.line, l.col));
                 }
             }
@@ -12346,7 +12388,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                 }
                 if let Some(t) = expr_ty(e) {
                     if rust_type(t) { rust_only.push((e.line(), e.col(), "this collection type")); }
-                    if !g6_type_ok(t, &vec_elems) {
+                    if !g6_type_ok(t, &vec_elems, &map_records) {
                         bad.push((e.line(), e.col()));
                     }
                 }
@@ -12391,7 +12433,9 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     }
                     if !funcs.contains_key(c.name.as_str()) && crate::foreign::is_catalog(&c.name) && !crate::foreign::is_catalog_contract_only(&c.name) {
                         if let Some(inst) = &c.inst {
-                            if u16_map_call(c).is_none() && !inst.args.iter().all(|a| g6_scalar(&a.to_key())) {
+                            let compound_map = matches!(c.name.as_str(), "map_new" | "map_get" | "map_insert")
+                                && compound_f64_map(&inst.args, &map_records);
+                            if !compound_map && u16_map_call(c).is_none() && !inst.args.iter().all(|a| g6_scalar(&a.to_key())) {
                                 bad.push((c.line, c.col));
                             }
                         }
@@ -12413,13 +12457,34 @@ fn is_coll_fn(f: &Function) -> bool {
     f.params.iter().any(|p| is_collection(&p.ty)) || is_collection(&f.ret)
 }
 
-fn float_signature(f: &Function) -> bool {
-    f.ret == "f64" || f.params.iter().any(|p| matches!(p.ty.as_str(), "f64" | ARRAY_F64))
+pub(crate) fn float_signature(f: &Function, tt: &TypeTable) -> bool {
+    std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|ty|
+        matches!(ty.as_str(), "f64" | ARRAY_F64 | "vec<f64>") || tt.decl(ty).is_some_and(crate::emit_common::f64_map_record))
+}
+
+pub(crate) fn float_return_type(f: &Function) -> &str {
+    match f.ret.as_str() {
+        "vec<f64>" => "::std::vec::Vec<f64>",
+        "unit" => "()",
+        ret => ret,
+    }
+}
+
+pub(crate) fn float_param_type(p: &Param) -> String {
+    if p.mode_pos.is_some() { return format!("&mut {}", p.ty); }
+    match p.ty.as_str() {
+        ARRAY_F64 => "&[f64]".into(),
+        "str" => "&str".into(),
+        "array_u8" => "&[u8]".into(),
+        "vec<f64>" if p.take => "::std::vec::Vec<f64>".into(),
+        "vec<f64>" => "&::std::vec::Vec<f64>".into(),
+        ty => ty.into(),
+    }
 }
 
 // Scalar floating-point entries pass double in the platform floating-point ABI.
 // Keep the Rust declaration and external IR signature together.
-fn float_entry(f: &Function, m: &mut Mod, callee: &str, target: AbiTarget) -> (String, String) {
+fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: AbiTarget, raw: bool) -> (String, String) {
     let prefix = m.sym_pre.clone();
     let symbol = format!("{prefix}pruv_abi_{}", mangle(&f.name));
     let mut external = Vec::new();
@@ -12428,11 +12493,61 @@ fn float_entry(f: &Function, m: &mut Mod, callee: &str, target: AbiTarget) -> (S
     let mut rust_params = Vec::new();
     let mut args = Vec::new();
     let mut body = String::new();
+    let mut prelude = String::new();
+    let takes_vec = f.params.iter().any(|p| p.take && p.ty == "vec<f64>");
+    if takes_vec {
+        body.push_str("  %handoff.prev = load ptr, ptr @pruv_handoffs\n");
+    }
+    if takes_vec || f.ret == "vec<f64>" {
+        prelude.push_str("extern \"C\" { fn pruv_runtime_rust_allocator_v2(); } pruv_runtime_rust_allocator_v2(); ");
+    }
     for (i, p) in f.params.iter().enumerate() {
-        if p.ty == ARRAY_F64 || p.ty == "str" {
+        params.push(format!("a{i}: {}", float_param_type(p)));
+        if tt.decl(&p.ty).is_some_and(crate::emit_common::flat_abi_record) {
+            let ty = &p.ty;
+            let lt = lty(ty);
+            external.push(format!("ptr %a{i}"));
+            if p.mode_pos.is_some() {
+                rust_params.push(format!("a{i}: *mut {ty}"));
+                args.push(format!("a{i}"));
+                internal.push(format!("ptr %a{i}"));
+            } else {
+                rust_params.push(format!("a{i}: *const {ty}"));
+                args.push(format!("&a{i}"));
+                body.push_str(&format!("  %record{i} = load {lt}, ptr %a{i}\n"));
+                internal.push(format!("{lt} %record{i}"));
+            }
+            continue;
+        }
+        if p.ty == "vec<f64>" {
+            if p.take {
+                prelude.push_str(&format!("let mut a{i} = ::std::mem::ManuallyDrop::new(a{i}); "));
+            }
+            let data = if p.take { "as_mut_ptr" } else { "as_ptr" };
+            if p.take {
+                prelude.push_str(&format!("let mut v{i} = pruv_owned::PruvOwnedRaw {{ data: if a{i}.capacity() == 0 {{ ::std::ptr::null_mut() }} else {{ a{i}.{data}() as *mut u8 }}, len: a{i}.len() as i64, cap: a{i}.capacity() as i64 }}; "));
+            } else {
+                // a borrowed input is only read: its spare capacity is not passed, so only the length is bounded
+                prelude.push_str(&format!("let mut v{i} = pruv_owned::PruvOwnedRaw {{ data: if a{i}.is_empty() {{ ::std::ptr::null_mut() }} else {{ a{i}.{data}() as *mut u8 }}, len: a{i}.len() as i64, cap: a{i}.len() as i64 }}; "));
+            }
+            external.push(format!("ptr %v{i}"));
+            rust_params.push(format!("v{i}: *mut pruv_owned::PruvOwnedRaw"));
+            args.push(format!("&mut v{i}"));
+            internal.push(format!("ptr %v{i}"));
+            body.push_str(&format!("  call void @pruv_owned_check_v1(ptr %v{i}, i64 8, i64 8)\n"));
+            if p.take {
+                body.push_str(&format!("  %handoff{i} = alloca %pruv.handoff\n  call void @pruv_handoff_begin(ptr %handoff{i}, ptr %v{i}, i64 8)\n"));
+            }
+            continue;
+        }
+        if matches!(p.ty.as_str(), ARRAY_F64 | "str" | "array_u8") {
             // R-6z1-7b (SD-LANG-34): a str next to f64 is the typed &str pair; the typed binding hands valid UTF-8
-            let (rust_ty, elem, what) = if p.ty == "str" { ("&str", "u8", "str length") } else { ("&[f64]", "f64", "array length") };
-            params.push(format!("a{i}: {rust_ty}"));
+            let (elem, what) = match p.ty.as_str() {
+                "str" => ("u8", "str length"),
+                "array_u8" => ("u8", "array length"),
+                _ => ("f64", "array length"),
+            };
+
             external.extend([format!("ptr %a{i}"), format!("i64 %n{i}")]);
             internal.extend([format!("ptr %a{i}"), format!("i64 %n{i}")]);
             rust_params.extend([format!("a{i}: *const {elem}"), format!("n{i}: i64")]);
@@ -12445,7 +12560,7 @@ fn float_entry(f: &Function, m: &mut Mod, callee: &str, target: AbiTarget) -> (S
             continue;
         }
         let t = lty(&p.ty);
-        params.push(format!("a{i}: {}", p.ty));
+
         if p.ty == "bool" {
             external.push(format!("i64 %a{i}"));
             body.push_str(&format!("  %b{i} = icmp ne i64 %a{i}, 0\n"));
@@ -12460,18 +12575,46 @@ fn float_entry(f: &Function, m: &mut Mod, callee: &str, target: AbiTarget) -> (S
             args.push(format!("a{i}"));
         }
     }
-    let (t, rt, rust_rt, conversion) = match f.ret.as_str() {
-        "unit" => ("void".to_string(), "void".to_string(), "()", ""),
-        "bool" => ("i1".into(), "i64".into(), "i64", " != 0"),
-        t => (lty(t), format!("{} {}", crate::abi::integer_extension(target, t), lty(t)), t, ""),
+    let result_vec = f.ret == "vec<f64>";
+    let result_record = tt.decl(&f.ret).is_some_and(crate::emit_common::flat_abi_record);
+    let public_ret = float_return_type(f);
+    let (t, rt, rust_rt) = match f.ret.as_str() {
+        _ if result_vec => ("void".into(), "void".into(), "()"),
+        _ if result_record => (lty(&f.ret), "void".into(), "()"),
+        "unit" => ("void".into(), "void".into(), "()"),
+        "bool" => ("i1".into(), "i64".into(), "i64"),
+        t => (lty(t), format!("{} {}", crate::abi::integer_extension(target, t), lty(t)), t),
     };
+    if result_record || result_vec {
+        external.push("ptr %out".into());
+        let out_ty = if result_vec { "pruv_owned::PruvOwnedRaw" } else { public_ret };
+        rust_params.push(format!("out: *mut {out_ty}"));
+        prelude.push_str("let mut out = ::std::mem::MaybeUninit::uninit(); ");
+        args.push("out.as_mut_ptr()".into());
+        if result_vec { internal.insert(0, "ptr %out".into()); }
+    }
     let call = format!("call {t} @{}__pruv_{callee}({})", mangle(&f.name), internal.join(", "));
-    if t == "void" { body.push_str(&format!("  {call}\n  ret void")); }
-    else if t == "i1" { body.push_str(&format!("  %r = {call}\n  %z = zext i1 %r to i64\n  ret i64 %z")); }
-    else { body.push_str(&format!("  %r = {call}\n  ret {t} %r")); }
+    if t == "void" { body.push_str(&format!("  {call}\n")); }
+    else { body.push_str(&format!("  %r = {call}\n")); }
+    if takes_vec { body.push_str("  store ptr %handoff.prev, ptr @pruv_handoffs\n"); }
+    let conversion = if result_record {
+        body.push_str(&format!("  store {t} %r, ptr %out\n  ret void"));
+        "; out.assume_init()"
+    } else if t == "void" {
+        body.push_str("  ret void");
+        if result_vec {
+            "; let raw = out.assume_init(); if raw.cap == 0 { ::std::vec::Vec::new() } else { ::std::vec::Vec::from_raw_parts(raw.data.cast(), raw.len as usize, raw.cap as usize) }"
+        } else { "" }
+    } else if t == "i1" {
+        body.push_str("  %z = zext i1 %r to i64\n  ret i64 %z");
+        " != 0"
+    } else {
+        body.push_str(&format!("  ret {t} %r"));
+        ""
+    };
     let ir = format!("define {rt} @{symbol}({}) {{\n{body}\n}}", external.join(", "));
-    let public_ret = if f.ret == "unit" { "()" } else { &f.ret };
-    let rust = format!("\npub fn {}({}) -> {public_ret} {{\n    extern \"C\" {{ #[link_name = \"{symbol}\"] fn entry({}) -> {rust_rt}; }}\n    unsafe {{ entry({}){conversion} }}\n}}\n",
+    let visibility = if raw { "pub(crate)" } else { "pub" };
+    let rust = format!("\n{visibility} fn {}({}) -> {public_ret} {{\n    extern \"C\" {{ #[link_name = \"{symbol}\"] fn entry({}) -> {rust_rt}; }}\n    unsafe {{ {prelude}entry({}){conversion} }}\n}}\n",
         f.name, params.join(", "), rust_params.join(", "), args.join(", "));
     (ir, rust)
 }
@@ -12480,7 +12623,7 @@ fn float_entry(f: &Function, m: &mut Mod, callee: &str, target: AbiTarget) -> (S
 /// specialization or collection/extended-bearing; G4 explicit mode = additionally only the host entries (a child-public
 /// function is never exported just because Pruv callers can name it). `host` = the function's host-entry flag.
 pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) -> bool {
-    !float_signature(f) && f.foreign.is_none()
+    !float_signature(f, tt) && f.foreign.is_none()
         && !crate::emit_common::is_spec_fn(&f.name)
         && !is_coll_fn(f)
         && !host_unsupported_ext(f, tt)
@@ -12956,7 +13099,7 @@ fn gen_llvm_body(
                 .filter_map(|f| host_vec_struct(&tt,&f.ty)).map(|s| s.name.clone()));
         }
     }
-    m.track_handoffs = !m.record_handoffs.is_empty() || prog.functions.iter().enumerate().any(|(i, f)|
+    m.track_handoffs = prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.take && p.ty == "vec<f64>")) || !m.record_handoffs.is_empty() || prog.functions.iter().enumerate().any(|(i, f)|
         f.params.iter().any(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()))
             && is_host_abi_fn(f, &tt, explicit, hosts.get(i).copied().unwrap_or(false)));
     if let Some(x) = &prog.explicit {
@@ -13026,9 +13169,9 @@ fn gen_llvm_body(
             if checked {
                 chunks.push(entry_of(&mut m, &tt, &funcs, f, false, budget, false, verified)?);
             }
-            if host && float_signature(f) && f.foreign.is_none() {
+            if host && float_signature(f, &tt) && f.foreign.is_none() {
                 let callee = if checked && !trust_callers { "entry" } else { "body" };
-                let (ir, binding) = float_entry(f, &mut m, callee, target);
+                let (ir, binding) = float_entry(f, &tt, &mut m, callee, target, prog.raw_entries.is_some());
                 chunks.push(ir);
                 float_bindings.push_str(&binding);
             }
@@ -13060,8 +13203,8 @@ fn gen_llvm_body(
         }
         if !crate::emit_common::is_spec_fn(&f.name) && !coll {
             // G3: a generic specialization has no ABI symbol
-            if float_signature(f) {
-                let (ir, binding) = float_entry(f, &mut m, "entry", target);
+            if float_signature(f, &tt) {
+                let (ir, binding) = float_entry(f, &tt, &mut m, "entry", target, false);
                 chunks.push(ir);
                 float_bindings.push_str(&binding);
                 continue;
@@ -13110,8 +13253,9 @@ fn gen_llvm_body(
         } else {
             ("declare i64 @write(i32, ptr, i64)", "%n = zext i32 %len to i64\n  call i64 @write(i32 2, ptr %msg, i64 %n)")
         };
-        chunks.push(format!("{write_decl}\ndeclare i32 @fflush(ptr)\ndeclare void @exit(i32) noreturn\n\
-            define internal void @pruv_string_stop(ptr %msg, i32 %len) cold noreturn {{\n  call i32 @fflush(ptr null)\n  {write_call}\n  call void @exit(i32 101)\n  unreachable\n}}"));
+        // R-6e-10d: the runtime flushes the Rust host's stdout (PRUV_RUST_ALLOCATOR) and every C stream first.
+        chunks.push(format!("{write_decl}\ndeclare void @pruv_stop_flush_v1()\ndeclare void @exit(i32) noreturn\n\
+            define internal void @pruv_string_stop(ptr %msg, i32 %len) cold noreturn {{\n  call void @pruv_stop_flush_v1()\n  {write_call}\n  call void @exit(i32 101)\n  unreachable\n}}"));
     }
     let alloc_narrow = narrowed || m.alloc_narrow;
     let memmove = chunks.iter().any(|chunk| chunk.contains("call void @llvm.memmove.p0.p0.i64("));
@@ -13142,7 +13286,7 @@ fn gen_llvm_body(
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
         if enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
-        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some()))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
+        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some()))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",
             if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
             if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),

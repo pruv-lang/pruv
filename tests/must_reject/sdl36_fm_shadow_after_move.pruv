@@ -1,0 +1,15 @@
+// SD-LANG-36 (R-6g8-5b)
+// SD-LANG-36 (SD-LANG-34 end-audit optional row): a partly moved record keeps its name; a new binding with that name
+// in an inner block is still a shadowing error (Pruv has no shadowing), not a fresh value
+struct It { a: i64 }
+struct Q { q: VecDeque<It>, v: Vec<It>, n: i64 }
+fn s(take r: Q) -> i64 ! alloc {
+  let d: VecDeque<It> = move r.q;
+  let mut t: i64 = len(r.v);
+  if t >= 0 {
+    let r: Vec<It> = vec_from_deque::<It>(move d);
+    t = t + len(r);
+  }
+  return t + r.n;
+}
+pub fn main() -> () { return; }

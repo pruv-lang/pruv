@@ -7328,15 +7328,15 @@ pub fn shim_helpers(
     verified: bool,
     budget: u64,
     foreign_checks: &str,
-    observers: &[(String, Vec<GType>)],
+    observers: &[(String, Vec<GType>, Vec<GType>)],
 ) -> R<Vec<(String, String)>> {
     let mut g = Gen::new(prog, verified, true, budget, foreign_checks);
     for f in &prog.functions {
         g.func(f)?;
     }
     if let Some(fg) = g.fg.as_mut() {
-        for (op, low) in observers {
-            fg.catalog_helper(op, low, low, false, false)?;
+        for (op, low, src) in observers {
+            fg.catalog_helper(op, low, src, false, false)?;
         }
     }
     match g.fg.as_ref() {
@@ -9497,9 +9497,80 @@ fn pruv_ev_direct_threads(l: &mut pruv_Loop) {
         if !ok && !l.public[i].failed { let mut q=l.shared.state.lock().unwrap(); if q[i].err==0 || q[i].err==7 { q[i].err=2; } l.shared.cv.notify_all(); }
     }
 }
-#[cfg(not(unix))]
+// R-6l-5g (SD-LANG-36): on windows ev_proc_write_for writes the caller's borrowed bytes on the caller thread too, as the
+// hand does (`write_all` on the caller thread, no writer thread). std opens the runtime's end of a piped stdin with
+// FILE_FLAG_OVERLAPPED, so each WriteFile is overlapped: the call waits on its event until the deadline; a write still
+// pending then is cancelled (CancelIoEx) and always waited out (GetOverlappedResult) before the bytes are released, and
+// the caller half-closes stdin. No copy of the request and no thread. The output pipes keep their reader threads (the
+// hand reads with a thread on every target), so the child is never stalled by a full output pipe while the write waits.
+#[cfg(windows)]
+mod pruv_ev_win {
+    pub type H = *mut ::std::ffi::c_void;
+    #[repr(C)] pub struct Overlapped { pub internal: usize, pub internal_high: usize, pub offset: u32, pub offset_high: u32, pub event: H }
+    pub const ERROR_IO_PENDING: u32 = 997; pub const WAIT_OBJECT_0: u32 = 0; pub const WAIT_TIMEOUT: u32 = 258; pub const INFINITE: u32 = 0xFFFF_FFFF;
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn WriteFile(h: H, buf: *const u8, n: u32, done: *mut u32, ov: *mut Overlapped) -> i32;
+        pub fn CreateEventW(attr: *mut ::std::ffi::c_void, manual: i32, initial: i32, name: *const u16) -> H;
+        pub fn WaitForSingleObject(h: H, ms: u32) -> u32;
+        pub fn CancelIoEx(h: H, ov: *mut Overlapped) -> i32;
+        pub fn GetOverlappedResult(h: H, ov: *mut Overlapped, done: *mut u32, wait: i32) -> i32;
+        pub fn CloseHandle(h: H) -> i32;
+        pub fn GetLastError() -> u32;
+    }
+}
+// 0: all written, 1: write error, 2: deadline passed with bytes left
+#[cfg(windows)]
+fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadline: ::std::time::Instant) -> u8 {
+    use pruv_ev_win::*;
+    let h=::std::os::windows::io::AsRawHandle::as_raw_handle(s) as H;
+    let ev=unsafe { CreateEventW(::std::ptr::null_mut(),1,0,::std::ptr::null()) };
+    if ev.is_null() { return 1; }
+    let mut off=0usize; let mut r=0u8;
+    //@hook write_for r=1;
+    // the first write is always tried; every later one only before the deadline, so a write never succeeds past it
+    let mut first=true;
+    while r==0 && off<data.len() {
+        let now=::std::time::Instant::now();
+        if !first && now>=deadline { r=2; break; }
+        first=false;
+        let n=(data.len()-off).min(1<<30) as u32;
+        let mut ov=Overlapped { internal: 0, internal_high: 0, offset: 0, offset_high: 0, event: ev };
+        let mut done=0u32;
+        if unsafe { WriteFile(h,data[off..].as_ptr(),n,&mut done,&mut ov) }==0 {
+            if unsafe { GetLastError() }!=ERROR_IO_PENDING { r=1; break; }
+            // the wait is measured from after the WriteFile call, so it never runs past the absolute deadline
+            let left=deadline.saturating_duration_since(::std::time::Instant::now());
+            let ms=((left.as_nanos()+999_999)/1_000_000).min((INFINITE-1) as u128) as u32;
+            let w=unsafe { WaitForSingleObject(ev,ms) };
+            if w!=WAIT_OBJECT_0 { unsafe { CancelIoEx(h,&mut ov); } }
+            // the pending write is waited out in every case: `ov` and the borrowed bytes stay alive until it ends
+            let ok=unsafe { GetOverlappedResult(h,&mut ov,&mut done,1) }!=0;
+            off+=done as usize;
+            // a missed deadline is 2 even when the cancelled write finished meanwhile (stdin is half-closed, as on
+            // unix); a failed wait is a write error
+            if w==WAIT_TIMEOUT { r=2; break; }
+            if w!=WAIT_OBJECT_0 || !ok { r=1; break; }
+        } else { off+=done as usize; }
+        if done==0 && r==0 && off<data.len() { r=1; }
+    }
+    unsafe { CloseHandle(ev); }
+    r
+}
+#[cfg(windows)]
+fn pruv_ev_write_for(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_Loop {
+    l.last=-1; if !pruv_ev_valid(&l,slot,3) || !l.public[slot as usize].open || !(0..=86400000).contains(&ms) {pruv_ev_fail(&mut l,1);return l;}
+    let i=slot as usize; if data.is_empty() {return l;}
+    let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64);
+    let r=match &mut l.slots[i] { PruvEvResource::Process(p)=>match p.stdin.as_mut() { Some(s)=>pruv_ev_write_direct(s,data,deadline), None=>1 }, _=>1 };
+    if r!=0 { pruv_ev_half(&mut l,i); }
+    //@hook queue_len pruv_hook_queued(&l);
+    l
+}
+#[cfg(not(any(unix,windows)))]
 fn pruv_ev_write_for(l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_Loop { pruv_ev_write_for_thread(l, slot, data, ms) }
-// the stdin writer thread path: targets without the direct write (non-unix, or a unix target with no claimed O_NONBLOCK)
+// the stdin writer thread path: targets without the direct write (neither unix nor windows, or a unix target with no
+// claimed O_NONBLOCK)
 #[allow(dead_code)]
 fn pruv_ev_write_for_thread(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_Loop {
     l.last=-1; if !pruv_ev_valid(&l,slot,3) || !l.public[slot as usize].open || !(0..=86400000).contains(&ms) {pruv_ev_fail(&mut l,1);return l;}

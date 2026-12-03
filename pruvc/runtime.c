@@ -118,6 +118,13 @@ void pruv_runtime_rust_allocator_v2(void) {}
 #define PRUV_HOST_FLUSH() ((void)0)
 #endif
 
+/* R-6e-10d (SD-LANG-36): the LLVM string and native Vec stop (pruv_string_stop in the generated IR) flushes host
+ * output here first, as every panic below does, then writes its own message with write(2). */
+void pruv_stop_flush_v1(void) {
+    PRUV_HOST_FLUSH();
+    fflush(NULL);
+}
+
 _Noreturn void pruv_panic_oob(int64_t i, int64_t len) {
     PRUV_HOST_FLUSH();
     fflush(stdout);

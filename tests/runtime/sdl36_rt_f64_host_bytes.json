@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "alloc_balance": true, "exit": 0, "stdout_contains": "byte slice ok"}

@@ -5,8 +5,8 @@ fn main(){
  // R-6l-5c: a writer that has not ended when the 50 ms grace runs out is left to end on its own (it is not joined).
  // The hook `writer_past_grace` makes the writer end 300 ms after it sees the stop: the close returns after the grace
  // (at least 50 ms, well under 300 ms) with the writer thread still alive, and the thread ends on its own later.
- // The writer thread exists only off unix (R-6l-5d).
- #[cfg(not(unix))] {
+ // The writer thread exists only off unix and windows (R-6l-5d).
+ #[cfg(not(any(unix,windows)))] {
   let mut best=std::time::Duration::from_secs(100);
   for _ in 0..3 {
    let t0=std::time::Instant::now();
@@ -21,8 +21,8 @@ fn main(){
   }
   assert!(best<std::time::Duration::from_millis(250),"close waited for the writer past the grace: {:?}",best);
  }
- // unix (R-6l-5d): the write ran on the caller thread, so the close has no writer to wait for: no grace, no thread
- #[cfg(unix)] for _ in 0..3 {
+ // unix and windows (R-6l-5d, R-6l-5g): the write ran on the caller thread, so the close has no writer to wait for: no grace, no thread
+ #[cfg(any(unix,windows))] for _ in 0..3 {
   let t0=std::time::Instant::now();
   assert_eq!(sol::close_past_grace(&child,1,&data,false),1);
   assert!(t0.elapsed()<std::time::Duration::from_millis(50),"close waited a grace: {:?}",t0.elapsed());

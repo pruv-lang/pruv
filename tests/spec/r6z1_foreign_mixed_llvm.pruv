@@ -1,0 +1,6 @@
+// spec: R-6z1-7c reject
+trusted rust fn measure(x: f64) -> Option<i64>
+  ensures true = "::host::measure";
+pub fn run(x: f64) -> i64 {
+  match measure(x) { Some(v) => { return v; } None => { return 0; } }
+}

@@ -14,10 +14,10 @@ fn main(){
  // the 1 MiB cap per stream: a stream left unread is queued up to the cap (the child is not held at the pipe size),
  // past it the child waits until the stream is read; then every byte of both streams arrives
  let split=|v: i64| (v & ((1<<21)-1), (v>>21) & ((1<<21)-1), v>>42);
- let (first,out,err)=split(sol::cap(&child,"524288",524288));
+ let (first,out,err)=split(sol::cap(&child,"524288",524288,524288));
  assert_eq!((first,out,err),(524288,524288,524288));
  let big:i64=1572864;
- let (first,out,err)=split(sol::cap(&child,"1572864",big));
+ let (first,out,err)=split(sol::cap(&child,"1572864",(1<<20)-65536,big));
  assert!(first>=(1<<20)-65536 && first<big, "stdout read before stderr while stderr was unread: {}", first);
  assert_eq!((out,err),(big,big));
  assert_eq!(sol::PRUV_ASYNC_THREADS.load(std::sync::atomic::Ordering::SeqCst),0);

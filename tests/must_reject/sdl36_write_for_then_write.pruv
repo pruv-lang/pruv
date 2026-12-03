@@ -1,0 +1,14 @@
+// SD-LANG-36 (R-6l-5g)
+// SD-LANG-36: a write that misses its deadline half-closes stdin on the caller thread on windows as on unix, so stdin
+// may be closed after ev_proc_write_for; a plain write without checking ev_write_open is not provable
+fn check(take l: Loop, a: i64, data: [u8], tail: [u8]) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l)
+  requires 0 <= a && a < ev_cap(l)
+  requires ev_kind(l, a) == 3 && ev_write_open(l, a)
+  requires 1 <= len(data) && len(data) <= 1048576
+  requires 1 <= len(tail) && len(tail) <= 1048576
+{
+  let q: Loop = ev_proc_write_for(move l, a, data, 30);
+  let r: Loop = ev_proc_write(move q, a, tail);
+  return ev_proc_wait(move r, a);
+}

@@ -1,0 +1,2 @@
+// spec: R-6z1-7b R-6z1-7c accept
+pub fn select(take v: Vec<f64>, x: f64) -> f64 { return x; }

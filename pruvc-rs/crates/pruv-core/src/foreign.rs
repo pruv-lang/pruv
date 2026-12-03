@@ -804,7 +804,7 @@ pub fn owned_result(t: &GType) -> bool {
 }
 
 pub(crate) fn trusted_value(ty: &str) -> bool {
-    // P18a-2 (RUST_PARITY §16.4): f64 crosses a trusted rust fn by value (Rust backend; LLVM rejects every f64)
+    // P18a-2 (RUST_PARITY §16.4): f64 crosses a trusted rust fn by value (both back ends)
     ty == "bool" || ty == "f64" || crate::intwidth::of(ty).is_some_and(|width| !width.is_char())
         || crate::gtype::tuple_components(ty).is_some_and(|fields| fields.iter().all(|f| trusted_value(f)))
 }

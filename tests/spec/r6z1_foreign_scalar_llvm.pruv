@@ -1,0 +1,7 @@
+// spec: R-6z1-7c accept
+trusted rust fn bits(x: f64) -> u64
+  ensures true = "::std::primitive::f64::to_bits";
+trusted rust fn decode(x: u64) -> f64
+  ensures true = "::std::primitive::f64::from_bits";
+pub fn encode(x: f64) -> u64 { return bits(x); }
+pub fn restore(x: u64) -> f64 { return decode(x); }

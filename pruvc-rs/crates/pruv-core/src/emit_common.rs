@@ -491,6 +491,20 @@ pub fn f64_types<'a>(types: impl IntoIterator<Item = &'a TypeDecl>) -> std::coll
     }
 }
 
+/// Records whose LLVM fields have the same layout as repr(C).
+pub(crate) fn f64_map_record(d: &TypeDecl) -> bool {
+    flat_abi_record(d) && d.all_fields().iter().any(|f| f.ty == "f64")
+}
+
+pub(crate) fn flat_abi_record(d: &TypeDecl) -> bool {
+    matches!(d, TypeDecl::Struct(s) if s.host.is_none() && !s.fields.is_empty() && !crate::gtype::is_tuple_name(&s.name)
+        && s.fields.iter().all(|f| !f.borrowed && matches!(f.ty.as_str(), "f64" | "i64" | "bool")))
+}
+
+pub(crate) fn f64_map_records(prog: &Program) -> std::collections::HashSet<&str> {
+    prog.types.iter().filter(|d| f64_map_record(d)).map(TypeDecl::name).collect()
+}
+
 /// A `pub struct`/`pub enum` per user type, dependencies first (TypeTable.order).
 pub fn emit_public_types(prog: &Program) -> String {
     emit_public_types_with(prog, &make_type_table(prog))
@@ -499,6 +513,10 @@ pub fn emit_public_types(prog: &Program) -> String {
 /// `emit_public_types` over a given table (Python `emit_public_types(prog, order)`): G9: an extended type derives Clone,
 /// never Copy; a boxed field (recursive edge) is `::std::boxed::Box<Child>`.
 pub fn emit_public_types_with(prog: &Program, tt: &TypeTable) -> String {
+    emit_record_types(prog, tt, &Default::default())
+}
+
+pub(crate) fn emit_record_types(prog: &Program, tt: &TypeTable, float_records: &std::collections::HashSet<&str>) -> String {
     let (ext, boxed): (std::collections::HashSet<&str>, std::collections::HashSet<&str>) = match &prog.g9 {
         Some(m) => (m.extended.iter().map(|s| s.as_str()).collect(), m.boxed.iter().map(|s| s.as_str()).collect()),
         None => (Default::default(), Default::default()),
@@ -531,6 +549,9 @@ pub fn emit_public_types_with(prog: &Program, tt: &TypeTable) -> String {
             "#[allow(dead_code, non_camel_case_types, non_snake_case{})]",
             if explicit.is_some() { ", private_interfaces" } else { "" }
         ));
+        if float_records.contains(d.name()) {
+            out.push("#[repr(C)]".into());
+        }
         if ext.contains(d.name()) {
             out.push("#[derive(Clone, Debug)]".to_string());
         } else if fp.contains(d.name()) {

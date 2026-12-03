@@ -12,7 +12,7 @@ use crate::ast::*;
 use crate::codegen::{
     contract_prelude_g6, shim_helpers, CONTRACT_PRELUDE_BOOL, CONTRACT_PRELUDE_STR, CONTRACT_PRELUDE_U8, FILE_PRELUDE, G6_PRELUDE,
 };
-use crate::emit_common::rty_g;
+use crate::emit_common::{f64_map_record, rty_g};
 use crate::foreign::{is_catalog, is_catalog_contract_only, FILE_OBSERVERS, NET_OBSERVERS, PROC_OBSERVERS, ASYNC_OBSERVERS};
 use crate::gtype::{encode, GType};
 use crate::llvmgen::{expr_ty, is_collection, native_vec_call_elem};
@@ -28,7 +28,7 @@ pub fn helper_name(op: &str, src: &[GType]) -> R<String> {
     let mut s = format!("pruv_g6_{}", op);
     for t in src {
         s.push_str("__");
-        s.push_str(&encode(t)?);
+        s.push_str(&encode(&crate::modules::safe_type_cow(t))?);
     }
     Ok(s)
 }
@@ -247,14 +247,14 @@ pub fn native_collection_only(prog: &Program, g4: Option<&crate::modules::G4>) -
 
     !prog.functions.iter().any(|f| f.trusted())
         && !prog.types.iter().any(|d| d.all_fields().iter().any(|field| is_collection(&field.ty)))
-        && (record_entry || crate::llvmgen::recursive_vec_elements(prog).iter().any(|e| matches!(e.as_str(), "i64" | "bool" | "u8")))
+        && (record_entry || crate::llvmgen::recursive_vec_elements(prog).iter().any(|e| matches!(e.as_str(), "i64" | "bool" | "u8" | "f64")))
         && collect(prog).is_ok_and(|(ops, handles, trusted, _)| ops.is_empty() && handles.is_empty() && trusted.is_empty())
 }
 
 /// (cats, colls, trusted, observers): cats: helper name -> (op, low types); colls: <C> -> collection type (sorted by <C>);
 /// trusted: name -> Function of the trusted declarations called from a body;
 /// observers: File helpers in Python catalog insertion order (including implicit file_size).
-fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Function>, Vec<(String, Vec<GType>)>)> {
+fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Function>, Vec<(String, Vec<GType>, Vec<GType>)>)> {
     let mut cats: Cats = HashMap::new();
     let mut observers = Vec::new();
     let mut colls: Colls = BTreeMap::new();
@@ -264,6 +264,12 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
         fmap.entry(f.name.as_str()).or_insert(f);
     }
     let mut err: Option<String> = None;
+    let records = crate::emit_common::f64_map_records(prog);
+    for field in prog.types.iter().flat_map(TypeDecl::all_fields) {
+        if crate::llvmgen::compound_map_type(&field.ty, &records) {
+            add_coll(&mut colls, &field.ty, &mut err);
+        }
+    }
     for f in &prog.functions {
         if f.foreign.is_some() {
             continue;
@@ -297,7 +303,7 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
                                         // in-place `P.insert(k, v)` of LG1 MI (R-6e-26)
                                         || matches!(c.name.as_str(), "vec_get" | "vec_new" | "vec_push" | "map_insert"))
                                 {
-                                    observers.push((c.name.clone(), low.clone()));
+                                    observers.push((c.name.clone(), low.clone(), src));
                                 }
                                 cats.entry(h).or_insert((c.name.clone(), low));
                                 // helper edges (incl. G10 proc/net A3 bounds guards): pruvc/data/shim_edges.json
@@ -305,7 +311,7 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
                                     if c.name == *caller {
                                         let bh = format!("pruv_g6_{}", bound);
                                         if !cats.contains_key(&bh) {
-                                            observers.push((bound.to_string(), vec![]));
+                                            observers.push((bound.to_string(), vec![], vec![]));
                                         }
                                         cats.entry(bh).or_insert((bound.to_string(), vec![]));
                                     }
@@ -499,6 +505,21 @@ fn vec_reserve_adapter(helper: &str, elem: &GType, checked: bool) -> String {
     )
 }
 
+fn compound_map_adapter(sym: &str, helper: &str, op: &str, map: &str, k: &GType, v: &GType) -> String {
+    let optional = v.to_key() == "option<f64>";
+    let wire = if optional { "pruv_g6_opt_f64".into() } else { rty_t(v) };
+    let key = cin(k, "k");
+    if op == "map_insert" {
+        let read = if optional { "raw.present.then_some(raw.value)" } else { "raw" };
+        fn_text(sym, &format!("m: PruvH, k: i64, v: *const {wire}"), Some("PruvH"),
+            &format!("pruv_g6_guard(|| {{ let raw = unsafe {{ *v }}; pruv_g6_upd::<{map}, _>(m, |o| {helper}(o, {key}, {read})) }})"))
+    } else {
+        let write = if optional { "pruv_g6_opt_f64 { present: x.is_some(), value: x.unwrap_or(0.0) }" } else { "x" };
+        fn_text(sym, &format!("m: PruvH, k: i64, tag: *mut i64, val: *mut {wire}"), None,
+            &format!("pruv_g6_guard(|| {{ let value = {helper}(pruv_g6_ref::<{map}>(m), {key}); unsafe {{ *tag = value.is_some() as i64; if let ::std::option::Option::Some(x) = value {{ val.write({write}); }} }} }})"))
+    }
+}
+
 fn cat_adapter(helper: &str, op: &str, low: &[GType]) -> R<String> {
     let s = adapter_sym(helper);
     if op.starts_with("file_") {
@@ -527,6 +548,11 @@ fn cat_adapter(helper: &str, op: &str, low: &[GType]) -> R<String> {
         c = rty_t(&GType::new("hashmap", vec![kk.clone(), vv.clone()]));
     } else {
         return Err(format!("foreign_shim: unsupported catalog operation {op}"));
+    }
+    if let (Some(k), Some(v)) = (k, v) {
+        if matches!(op, "map_insert" | "map_get") && !matches!(v.name.as_str(), "f64" | "bool" | "i64") {
+            return Ok(compound_map_adapter(&s, helper, op, &c, k, v));
+        }
     }
     match op {
         "vec_new" | "map_new" => Ok(fn_text(
@@ -790,7 +816,7 @@ fn trusted_params(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<(Vec<Strin
     let mut args: Vec<String> = Vec::new();
     for (i, p) in f.params.iter().enumerate() {
         match p.ty.as_str() {
-            ty if crate::intwidth::of(ty).is_some() => {
+            ty if ty == "f64" || crate::intwidth::of(ty).is_some() => {
                 params.push(format!("a{i}: {ty}"));
                 args.push(format!("a{}", i));
             }
@@ -1004,6 +1030,15 @@ pub fn build_shim(
     if !unbox.is_empty() || trusted.values().any(|f| crate::gtype::key_is_owned_descriptor(&f.ret)) {
         out.push(TAKE_RUNTIME.to_string());
     }
+    let map_values: std::collections::HashSet<_> = colls.values()
+        .filter(|t| t.name == "hashmap").filter_map(|t| t.args.get(1)).map(GType::to_key).collect();
+    if map_values.contains("option<f64>") {
+        out.push("#[repr(C)] #[derive(Clone, Copy)] struct pruv_g6_opt_f64 { present: bool, value: f64 }".into());
+    }
+    for d in prog.types.iter().filter(|d| map_values.contains(d.name()) && f64_map_record(d)) {
+        let fields: Vec<_> = d.all_fields().iter().map(|f| format!("{}: {}", f.name, f.ty)).collect();
+        out.push(format!("#[repr(C)] #[derive(Clone, Copy, PartialEq)] struct {} {{ {} }}", d.name(), fields.join(", ")));
+    }
     let tt = crate::emit_common::make_type_table(prog);
     if trusted.values().any(|f| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
         .any(|ty| crate::gtype::is_tuple_name(ty))) {
@@ -1041,6 +1076,11 @@ pub fn build_shim(
         }
     }
     for t in colls.values() {
+        if t.name == "hashmap" && prog.types.iter().flat_map(TypeDecl::all_fields).any(|f| f.ty == t.to_key()) {
+            let ty = rty_t(t);
+            adapters.push(fn_text(&clone_sym(&t.to_key())?, "h: PruvH", Some("PruvH"),
+                &format!("pruv_g6_guard(|| pruv_g6_new(pruv_g6_ref::<{ty}>(h).clone()))")));
+        }
         adapters.push(coll_adapters(t)?);
     }
     out.extend(adapters.iter().map(|a| prefix_adapter(a, pre)));

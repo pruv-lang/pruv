@@ -2091,7 +2091,7 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
   `ev_refresh` R-6r-4c, runtime writer/read-queue copies (codex L rss now below hand), the `Vec<bool>` runtime row and
   SD35-MH (skip-link reads R-6-3a) closed; the LLVM `f64` remainders and the rest move to SD-LANG-36 (19.71).
 
-### 19.71 SD-LANG-36 (open, from SD-LANG-35)
+### 19.71 SD-LANG-36 (open list from SD-LANG-35; done in 19.72, rest in 19.73)
 
 | item | state |
 |---|---|
@@ -2103,3 +2103,33 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | bench reshape after R-6g4-2a | bench side (SHAPE-DIFF-41): the ent_bound reshape exits and requires (ent_bound.pruv lines 11, 29, 306) are no longer needed; codex/grok `deadline = ev_now_ms(l) + ms` can take `ev_refresh` first |
 | R29/R30 on Windows | the direct read (R-6l-5e) and caller-thread write are Unix only; Windows keeps the reader/writer threads |
 | codex read cells CPU (SHAPE-DIFF-34), grok gap 20 | unchanged, still open |
+
+### 19.72 SD-LANG-36 (2026-12-03)
+
+| item | done | rejects kept | proof story | LLVM |
+|---|---|---|---|---|
+| LLVM stop flush (R-6e-10d) | `pruv_string_stop` calls `pruv_stop_flush_v1` in the C runtime, which flushes host output the same way as the Rust back end (`pruv_host_flush` under `PRUV_RUST_ALLOCATOR`); buffered stdout before a string or `Vec` stop is printed on both back ends (runtime test in SPEC R-6e-10d) | spec reject in R-6e-10d | unchanged (stop path only) | runs; `tests/abi/winci/out` regenerated |
+| LLVM `f64` remainders (R-6z1-13b, R-6z1-7c) | LLVM maps with `i64`/`bool` keys and `Option<f64>` or flat `f64`/`i64`/`bool` record values (bits kept, stored `None` vs missing key); typed host entries with read-only `[u8]`, `Vec<f64>` borrow, `take Vec<f64>` / `Vec<f64>` result (allocation moved with length and capacity), flat records by value, result and `inout` (C layout), `crate`/`unsafe` raw entries; trusted rust fn scalar and value-tuple `f64`; runtime `sdl36_rt_f64_map_value`, `sdl36_rt_f64_host_bytes`, `sdl36_rt_f64_raw`, `sdl36_rt_f64_foreign` (both back ends) | must_reject `sdl36_f64_map_record_eq`, `sdl36_f64_host_bytes_ensures`, `sdl36_f64_foreign_ensures`; still LLVM `codegen/unsupported_type`: nested record values and parameters, raw C entries, trusted `f64` with an optional result (spec rejects) | unchanged (values cross as bits) | runs for the rows above |
+| Windows R29/R30 (R-6l-5g) | hand Rust on Windows decides it: the read keeps its reader threads (the codex hand uses a reader thread too); `ev_proc_write_for` writes on the caller thread with one overlapped `WriteFile` per chunk, waits to the deadline, on a miss `CancelIoEx` + `GetOverlappedResult` and half-close; no writer thread, no request copy; spec `r6l_5g_write_for_then_write`; Windows lane runtime r24/r25/r26/sdl19_left/sdl22/sdl23/sdl25 pass | spec `r6l_5g_write_after_half`, must_reject `sdl36_write_for_then_write` (`verify/call_requires`) | unchanged | n/a (Windows lane runs the Rust back end) |
+| `g10a_sdl25_poll_fail` flake | cause in the test: the cap check read a size before the child had written; the direct-read tests now wait up to 30 s for the lower bound (`cap(program,size,lo,want)`); no runtime ordering change | n/a | n/a | runs |
+| SD-LANG-34 optional row: R-6g8-5b spec cases | spec `r6g8_5b_sibling_after_move` (sibling field read and moved after a partial move); Pruv has no shadowing, so the shadow case is a reject: spec `r6g8_5b_shadow_after_move`, must_reject `sdl36_fm_shadow_after_move` (`type/shadow`) | as listed | unchanged | n/a |
+
+- Status: SD-LANG-36: LLVM stop flush R-6e-10d, LLVM `f64` maps / host entries / trusted calls (R-6z1-13b, R-6z1-7c),
+  Windows caller-thread write R-6l-5g, the sdl25 direct-read flake and the R-6g8-5b spec cases closed; the rest moves to
+  SD-LANG-37 (19.73).
+
+### 19.73 SD-LANG-37 (open, from SD-LANG-36)
+
+| item | state |
+|---|---|
+| LLVM `f64` rest | nested record map values and host parameters, raw C entries with `f64`, trusted `f64` calls with `Option` results keep `codegen/unsupported_type` |
+| Windows `g10a_sdl19_write_timeout_wait` | fails on Windows (never run there before): the grandchild inherits the child's stdout handle, so the slot ends only when the grandchild exits; test or runtime decision open |
+| `f64` text and the process locale; 19.67 optional end-audit rows | unchanged from 19.67 |
+| SD-LANG-34 end-audit optional rows (rest) | `trailing_zeros` over a `load_be` word; LLVM enum copy check after a str hop; `HashMap<bool, f64>` runtime; host `str` length stop at 2^40 next to `f64`; `tests/llvm_pending.txt` comment refresh |
+| bench reshape after R-6g4-2a | bench side (SHAPE-DIFF-41), unchanged from 19.71 |
+| codex read cells CPU (SHAPE-DIFF-34), grok gap 20 | unchanged, still open |
+| LLVM `Vec<struct>` truncate / reverse | R-6e-10b covers only scalar and `String` elements on LLVM; blocks codex R27-2 read.pruv 139-149 (`held.turns`). Added by main after the SD-LANG-36 cap, not started |
+| truncate of an `inout` `[T]` array | mcp gap T; added after the SD-LANG-36 cap, not started |
+| SD26-END end-event order hook | a test hook so a fixture can check the R-6n-2 end-event order; added after the SD-LANG-36 cap, not started |
+| windows recheck of the SD-LANG-36 audit fixes | the R-6l-5g wait (recomputed deadline, `WAIT_TIMEOUT` 2 / failed wait 1, nanosecond round-up) was changed after the last windows lane run; rerun the windows lane once the home PC is back |
+| SD-LANG-36 end-audit optional rows | windows `FILE_FLAG_OVERLAPPED` assumption untested; non-explicit `float_entry` with an `inout` record next to `Option<i64>` may fail to build instead of `codegen/unsupported_type`; runtime cases for a padded map record value, `HashMap<bool, Turn>`, a mixed `inout` record, a stop while another host thread holds the stdout lock; windows sdl23 write-only elapsed check; stop-flush stream order check |
