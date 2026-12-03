@@ -1,0 +1,37 @@
+// SD-LANG-31 R-6e-5a: HashMap<[u16], i64> (hand Rust HashMap<Vec<u16>, i64>, lookups by &[u16]).
+// The proof key equality is length plus units: a lookup with an equal-content key finds the inserted value.
+fn count(m: HashMap<[u16], i64>, k: ref [u16]) -> i64
+  ensures 0 <= result && result <= 1000
+{
+  match map_get::<[u16], i64>(m, k) {
+    Some(v) => { if v < 0 || v > 1000 { return 0; } return v; }
+    None => { return 0; }
+  }
+}
+
+pub fn probe(n: i64, x: i64, y: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 100 && 0 <= x && x <= 65535 && 0 <= y && y <= 65535
+{
+  let k: [u16] = alloc(n, x);
+  let mut m: HashMap<[u16], i64> = map_new::<[u16], i64>();
+  m = map_insert::<[u16], i64>(move m, move k, 3);
+  let q: [u16] = alloc(n, x);
+  match map_get::<[u16], i64>(m, q) {
+    Some(v) => { assert v == 3; }
+    None => { assert false; }
+  }
+  let j: [u16] = alloc(n, y);
+  m = map_insert::<[u16], i64>(move m, move j, 5);
+  let a: i64 = count(m, q);
+  match map_get_mut::<[u16], i64>(inout m, q) { Some(v) => { v = 7; } None => { } }
+  let d: i64 = count(m, q);
+  let r: [u16] = alloc(n + 1, x);
+  let b: i64 = count(m, r);
+  let gone: bool = map_remove::<[u16], i64>(inout m, q);
+  let c: i64 = count(m, q);
+  let mut g: i64 = 0;
+  if gone { g = 1; }
+  return a * 10000 + d * 1000 + b * 100 + c * 10 + g;
+}
+
+pub fn main() -> () { return; }

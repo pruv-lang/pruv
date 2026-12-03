@@ -4587,7 +4587,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
         };
         let receiver = self.e(place)?;
         let (types, src) = crate::foreign_shim::inst_types(call);
-        let text_key = !vector && types[0].to_key() == "string";
+        // SD-LANG-31 R-6e-5a: a [u16] key is borrowed as a `&[u16]` view like a String key as `&str`
+        let text_key = !vector && matches!(types[0].to_key().as_str(), "string" | "array_u16");
         let mut key = if pop { String::new() } else if text_key { self.borrowed_map_key(&call.args[1])? } else { self.e(&call.args[1])? };
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
         let simple = if pop {
@@ -5827,7 +5828,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         if matches!(x.name.as_str(), "map_remove" | "set_remove") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             if let Expr::InoutArg(place) = &x.args[0] {
-                let key = if low[0].to_key() == "string" {
+                let key = if matches!(low[0].to_key().as_str(), "string" | "array_u16") {
                     self.borrowed_map_key(&x.args[1])?
                 } else {
                     format!("&{}", self.e(&x.args[1])?)
@@ -6017,7 +6018,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     continue;
                 }
             }
-            if x.name == "map_get" && p.name == "k" && low[0].to_key() == "string" {
+            if x.name == "map_get" && p.name == "k" && matches!(low[0].to_key().as_str(), "string" | "array_u16") {
                 args.push(self.borrowed_map_key(xa)?);
             } else if p.ty.is_collection() {
                 if p.take {

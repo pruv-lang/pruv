@@ -323,6 +323,9 @@ impl ForeignGen {
             name.push_str("__");
             if t.to_key() == "string" {
                 name.push_str("string");
+            } else if t.to_key() == "array_u16" {
+                // SD-LANG-31 R-6e-5a: a [u16] map key
+                name.push_str("u16s");
             } else {
                 name.push_str(&encode(&safe_type_cow(t))?);
             }
@@ -505,7 +508,11 @@ impl ForeignGen {
                 let k = rty_g(g(0)?, false);
                 let m = rty_g(&GType::new("hashmap", vec![g(0)?.clone(), g(1)?.clone()]), false);
                 let opt = rty_g(&mk_option(g(1)?.clone()), false);
-                let (key, key_type) = if g(0)?.to_key() == "string" { ("k", "&str") } else { ("&k", k.as_str()) };
+                let (key, key_type) = match g(0)?.to_key().as_str() {
+                    "string" => ("k", "&str"),
+                    "array_u16" => ("k", "&[u16]"), // SD-LANG-31 R-6e-5a: hand `m.get(&k[..])`
+                    _ => ("&k", k.as_str()),
+                };
                 let mut body = vec![format!("let pruv_r: {} = m.get({key}).copied();", opt)];
                 if self.ens {
                     body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string()); // one visited element (G6_SPEC 12.3)
@@ -525,15 +532,17 @@ impl ForeignGen {
                 let k = rty_g(g(0)?, false);
                 let t = rty_g(g(1)?, false);
                 let m = rty_g(&GType::new("hashmap", vec![g(0)?.clone(), g(1)?.clone()]), false);
-                if g(0)?.to_key() == "string" {
-                    let mut body = self.req_line("(m.len() as u64) < (1u64 << 40) || m.contains_key(k.as_str())", "k in m || len(m) < 2^40");
+                if matches!(g(0)?.to_key().as_str(), "string" | "array_u16") {
+                    // SD-LANG-31 R-6e-5a: an owned [u16] key moves in like a String key; checks borrow it as a slice
+                    let view = if g(0)?.to_key() == "string" { "as_str" } else { "as_slice" };
+                    let mut body = self.req_line(&format!("(m.len() as u64) < (1u64 << 40) || m.contains_key(k.{view}())"), "k in m || len(m) < 2^40");
                     if self.ens {
                         body.extend(self.snap(&m, "m"));
                         body.extend([
                             "let mut pruv_snap = pruv_snap;",
                             "let pruv_len = pruv_snap.len();",
-                            "let pruv_present = pruv_snap.remove(k.as_str()).is_some();",
                         ].map(str::to_string));
+                        body.push(format!("let pruv_present = pruv_snap.remove(k.{view}()).is_some();"));
                         if !owned_payload {
                             body.push("let pruv_expected = v;".into());
                         }
@@ -550,8 +559,8 @@ impl ForeignGen {
                         body.extend(self.ens_line("m.len() == pruv_len + (if pruv_present { 0 } else { 1 })", "len(result) == len(m) + (k absent ? 1 : 0)"));
                         body.push("for (key, value) in pruv_snap.iter() {".into());
                         body.push("    pruv_g6_charge(&mut pruv_budget, 1);".into());
-                        let condition = if owned_payload { "m.contains_key(key.as_str())" } else { "m.get(key.as_str()) == Some(value)" };
-                        body.extend(self.ens_line(condition, "entries other than k are unchanged").into_iter().map(|line| format!("    {line}")));
+                        let condition = if owned_payload { format!("m.contains_key(key.{view}())") } else { format!("m.get(key.{view}()) == Some(value)") };
+                        body.extend(self.ens_line(&condition, "entries other than k are unchanged").into_iter().map(|line| format!("    {line}")));
                         body.push("}".into());
                     } else {
                         body.push("let _ = m.insert(k, v);".into());

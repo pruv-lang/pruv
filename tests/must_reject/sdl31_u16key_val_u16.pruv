@@ -1,0 +1,7 @@
+pub fn probe(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 10
+{
+  let mut m: HashMap<i64, [u16]> = map_new::<i64, [u16]>();
+  return 0;
+}
+pub fn main() -> () { return; }

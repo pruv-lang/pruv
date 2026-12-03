@@ -8,3 +8,5 @@ tests/runtime/g6_a02_option_find.pruv
 tests/runtime/g6_a03_result_half.pruv
 tests/runtime/g6_v05_option_elems.pruv
 tests/runtime/r6e_31f_more_elems.pruv
+# SD-LANG-31 R-6e-5a: [u16]-keyed maps are Rust only (LLVM has no HashMap yet)
+tests/runtime/sdl31_rt_u16_key_map.pruv

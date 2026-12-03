@@ -1,0 +1,8 @@
+// spec: R-6e-5a reject
+// only i64 and bool values: a String value keeps the [u16] type argument rejected
+pub fn probe(n: i64) -> i64 ! alloc
+{
+  let m: HashMap<[u16], String> = map_new::<[u16], String>();
+  return 0;
+}
+pub fn main() -> () { return; }

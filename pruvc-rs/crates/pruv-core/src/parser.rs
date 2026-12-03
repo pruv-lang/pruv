@@ -84,6 +84,7 @@ pub(crate) fn parse_with_shapes(src: &str, tag: usize, shapes: Option<&ResolveSh
         in_head: false,
         fixed_ok: false,
         u16_buffer_ok: false,
+        u16_key_ok: false,
         aliases: HashMap::new(),
         alias_busy: Vec::new(),
         alias_generic: Vec::new(),
@@ -669,6 +670,9 @@ struct Parser<'a> {
     fixed_ok: bool,
     /// SD-LANG-7 R-6e-31d: the next type argument list is the one argument of `Option<..>` (may be `[u16]`)
     u16_buffer_ok: bool,
+    /// SD-LANG-31 R-6e-5a: the next type argument list belongs to `HashMap<..>` or a `map_*::<..>` call; its
+    /// first argument (the key slot) may be `[u16]`
+    u16_key_ok: bool,
     // ---- P9 type aliases ----
     /// `type Name<P..> = T;` by name; a use in a type position parses the right side again with the arguments bound
     aliases: HashMap<String, AliasDef>,
@@ -2400,6 +2404,7 @@ impl Parser<'_> {
     /// where a malformed list is a generic_syntax error.
     fn type_arg_list(&mut self, expr: bool) -> R<Vec<GType>> {
         let u16_buffer_ok = std::mem::take(&mut self.u16_buffer_ok);
+        let u16_key_ok = std::mem::take(&mut self.u16_key_ok);
         let mut out: Vec<GType> = Vec::new();
         loop {
             if self.at(">", 0) || self.at(",", 0) {
@@ -2423,7 +2428,8 @@ impl Parser<'_> {
             };
             // SD-LANG-2 R-6p-5d: `Option<u16>` (the only narrow type argument); the checker gates the position
             // SD-LANG-7 R-6e-31d: `Option<[u16]>` (an owned UTF-16 buffer payload); the checker gates the position
-            if (intwidth::is_narrow(&arg.name) && arg.name != "u16") || (arg.name == "array_u16" && !u16_buffer_ok)
+            let key_slot = u16_key_ok && out.is_empty();
+            if (intwidth::is_narrow(&arg.name) && arg.name != "u16") || (arg.name == "array_u16" && !u16_buffer_ok && !key_slot)
                 || arg.view_base().is_some_and(|base| base.name == "array_u16")
             {
                 return Err(self.small_int_unsupported(&at, "non-i64 integer and [u16] type arguments require P11"));
@@ -2491,6 +2497,7 @@ impl Parser<'_> {
         if self.at("<", 0) {
             self.bump();
             // also a parameter applied to arguments (`T<X>`): kept unresolved, the checker reports it
+            self.u16_key_ok = n.val == "HashMap"; // SD-LANG-31 R-6e-5a: HashMap<[u16], V>
             let args = self.type_arg_list(false)?;
             return Ok(GType::new(&n.val, args));
         }
@@ -5051,6 +5058,7 @@ impl Parser<'_> {
             let mut targs: Option<Vec<GType>> = None;
             if self.at("::", 0) && self.at("<", 1) {
                 // G3: f::<T>(x), S::<A, B> { .. }, E::<A, B>::V(x)
+                self.u16_key_ok = t.val.starts_with("map_"); // SD-LANG-31 R-6e-5a: map_get::<[u16], V>
                 targs = Some(self.expr_targs()?);
                 if !(self.at("::", 0) || self.at("(", 0) || (self.at("{", 0) && is_upper(&t.val))) {
                     let p = self.peek(0).clone();

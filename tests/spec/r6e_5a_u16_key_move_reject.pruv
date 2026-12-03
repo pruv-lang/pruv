@@ -1,0 +1,11 @@
+// spec: R-6e-5a reject
+// map_insert takes the owned key by `move` of a binding
+pub fn probe(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 10
+{
+  let k: [u16] = alloc(n, 1);
+  let mut m: HashMap<[u16], i64> = map_new::<[u16], i64>();
+  m = map_insert::<[u16], i64>(move m, k, 3);
+  return 0;
+}
+pub fn main() -> () { return; }
