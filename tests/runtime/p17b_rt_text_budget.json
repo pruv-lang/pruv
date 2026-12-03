@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [["--foreign-checks", "all"], ["--foreign-checks", "all", "--no-verify"]], "contract_budget": 20, "exit": 101, "stdout_lines": ["10"], "stderr_contains": "pruv: foreign contract undefined: map_insert: budget", "alloc_balance": true, "ll_contains": ["@pruv_str_map_insert"]}

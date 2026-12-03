@@ -313,8 +313,8 @@ Bundle LG1 (cap 2 hours) for REQ-PORT-2.
   unchanged); checked builds keep the length precondition inline, `--foreign-checks all` keeps the catalog helper.
 - G3 record `&T` argument of a trusted fn: done in LG1-2 (R-6d-4, `trusted rust struct`), Rust only; LLVM
   `codegen/unsupported_type`.
-- G1 literal-only `str` result as `&'static str`: narrow step done in LG1-2 (R-6g9-19, borrow-only `let`), Rust
-  only; LLVM rejects (`codegen/unsupported_type`). Same section.
+- G1 literal-only `str` result as `&'static str`: narrow step done in LG1-2 (R-6g9-19, borrow-only `let`) on Rust;
+  LLVM done in L-1 (SD-LANG-39L): a `{ ptr, len }` view of the literal global, nothing freed. Same section.
 - G4 callback argument of a trusted fn (P13). The hand importer passes
   `verify: &mut dyn FnMut(&mut Self, &str) -> Result<(), ImportError>` (bench/l3/req/hand/req.rs:388). Design: a
   trusted parameter `verify: fn(inout S, str) -> Result<(), E>` naming a Pruv fn (no captures, so no closure
@@ -333,9 +333,9 @@ boxed field (helper kept); deeper G2 contract tests (runtime both backends, two 
 LLVM unboxed-String-result `let` passes `{data, len}` for a String argument (was one `i64`); MI falls back to the
 helper when any field on the path is boxed; contract `set_contains` with a String key borrows `.as_str()`.
 
-LG1-3 (left): G1 owning-use split (static call results in fields, returns, collections) and G1 on LLVM; G4 done in P13; HashSet on
-LLVM (P17b: the LLVM map lowering has no `String` keys; a set of `i64` could reuse the `i64`-key map, `String` keys wait for
-String-key maps on LLVM); MI on LLVM as a native in-place insert (P17c: today the handle helper already updates in
+LG1-3 (left): G1 owning-use split (static call results in fields, returns, collections; the borrow-only `let` runs on LLVM since L-1); G4 done in P13; HashSet on
+LLVM (P17b: a set of `i64` could reuse the `i64`-key map; since L-2 the LLVM map lowering has `String` keys with `i64`/`bool`
+values for insert/get/len/drop, so a `String` set could reuse it; remove, get_mut, take, iteration and other values stay Rust only); MI on LLVM as a native in-place insert (P17c: today the handle helper already updates in
 place, so this is a code-size item, not a copy); host records on LLVM (needs a layout ABI with the Rust type);
 `HashSet` iteration and sets in trusted signatures. A B5 test with two `str` arguments from mixed `inout` fields (catches a swapped
 {data, len} order; audit B repro passed on both backends).
