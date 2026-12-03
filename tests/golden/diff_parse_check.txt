@@ -1485,6 +1485,10 @@ must_reject|tests/must_reject/lgaps9_str_bytes_escape.pruv	1 case: error type/bo
 must_reject|tests/must_reject/lgaps9_str_bytes_len.pruv	1 case: ok 1	check=87b9065cc2a0
 must_reject|tests/must_reject/lgaps9_views_subview_len.pruv	1 case: ok 1	check=f07b1d22ed87
 must_reject|tests/must_reject/lgaps9_views_subview_sum.pruv	1 case: ok 1	check=8776cd437c54
+must_reject|tests/must_reject/m12_09_cast.pruv	1 case: ok 1	check=698bb51dcd67
+must_reject|tests/must_reject/m12_09_mixed.pruv	1 case: error type/type_mismatch 1	check=bcd6f7a69a5e
+must_reject|tests/must_reject/m12_09_u8_payload.pruv	1 case: error type/small_int_unsupported 1	check=df4d76d02f91
+must_reject|tests/must_reject/m12_09_unguarded.pruv	1 case: ok 1	check=51be5f91cc5e
 must_reject|tests/must_reject/p12a_inout_u8_entry.pruv	1 case: error type/entry_signature 1	check=e794a3788376
 must_reject|tests/must_reject/p12b_legacy_deferred.pruv	1 case: error type/unknown_type 1	check=0635924c4850
 must_reject|tests/must_reject/p12b_llvm_tuple.pruv	1 case: ok 1	check=b71165b745a0
@@ -1500,6 +1504,7 @@ must_reject|tests/must_reject/p13_g4_reject_capture.pruv	1 case: error type/clos
 must_reject|tests/must_reject/p13_g4_reject_ensures.pruv	1 case: error type/closure_position 1	check=788912d5f01f
 must_reject|tests/must_reject/p13_g4_reject_recursion.pruv	1 case: error type/foreign_path 1	check=5b6817f295cf
 must_reject|tests/must_reject/p13_g4_reject_requires.pruv	1 case: error type/callback_contract 1	check=368a0e55d6a4
+must_reject|tests/must_reject/p13_real_foreign_nested_u16.pruv	1 case: error type/small_int_unsupported 1	check=06e9710215ae
 must_reject|tests/must_reject/p13_reject_alias_mut.pruv	1 case: error type/inout_alias 1	check=c1b14b38c73e
 must_reject|tests/must_reject/p13_reject_alias_read.pruv	1 case: error type/inout_alias 1	check=c1b14b38c73e
 must_reject|tests/must_reject/p13_reject_body.pruv	1 case: ok 1	check=4111789eb273
@@ -1682,6 +1687,7 @@ must_reject|tests/must_reject/p6_some_pattern.pruv	1 case: error parse/tuple_mat
 must_reject|tests/must_reject/p6_tuple_struct.pruv	1 case: error parse/tuple_struct 1	check=b86ff98f6df0
 must_reject|tests/must_reject/p7_array_char_type.pruv	1 case: error type/fixed_array_position 1	check=ccb1392ab3ae
 must_reject|tests/must_reject/p7_array_type.pruv	1 case: error type/fixed_array_position 1	check=78f16ea5eb46
+must_reject|tests/must_reject/p7_byte_u_escape.pruv	1 case: error parse/char_literal 1	check=6cd6d6d95e1d
 must_reject|tests/must_reject/p7_char_cast_bool.pruv	1 case: error type/char_cast 1	check=ab73fa5f7f61
 must_reject|tests/must_reject/p7_char_contract_cast.pruv	1 case: error type/cast_range 1	check=91a238c7809b
 must_reject|tests/must_reject/p7_char_index.pruv	1 case: error type/small_int_unsupported 1	check=a23f213aacf6
@@ -1720,6 +1726,8 @@ must_reject|tests/must_reject/p7_fixed_contract.pruv	1 case: ok 1	check=61a8b054
 must_reject|tests/must_reject/p7_fixed_contract_ensures.pruv	1 case: ok 1	check=f06e105b25a4
 must_reject|tests/must_reject/p7_fixed_contract_enum_lit.pruv	1 case: error type/fixed_array_operation 1	check=30205d50de3b
 must_reject|tests/must_reject/p7_fixed_contract_struct_lit.pruv	1 case: error type/fixed_array_operation 1	check=053a09dfd2ac
+must_reject|tests/must_reject/p7_fixed_contract_struct_lit_forall.pruv	1 case: error type/fixed_array_operation 1	check=2e97ea184c25
+must_reject|tests/must_reject/p7_fixed_contract_struct_rep_forall.pruv	1 case: error type/fixed_array_operation 1	check=2e97ea184c25
 must_reject|tests/must_reject/p7_fixed_copy.pruv	1 case: error type/type_mismatch 1	check=0b7ae0add313
 must_reject|tests/must_reject/p7_fixed_count.pruv	1 case: error type/type_mismatch 1	check=aa1236d2243a
 must_reject|tests/must_reject/p7_fixed_enum_eq.pruv	1 case: error type/eq_type 1	check=b89bb6c603ff
@@ -1912,6 +1920,10 @@ must_reject|tests/must_reject/r6e_25_deque_scalar.pruv	1 case: error type/foreig
 must_reject|tests/must_reject/r6e_25_deque_second.pruv	1 case: ok 1	check=5aad116b1c5b
 must_reject|tests/must_reject/r6e_25_deque_shift_index.pruv	1 case: ok 1	check=c37398936cfb
 must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: error type/inout_argument 1	check=e2489b7b3191
+must_reject|tests/must_reject/r6f_11_u16_option_result.pruv	1 case: error type/entry_signature 1	check=95f91f97404c
+must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: error type/entry_signature 1	check=86dd2a72060f
+must_reject|tests/must_reject/r6f_8_string_error.pruv	1 case: error type/entry_signature 1	check=a27441a2ee68
+must_reject|tests/must_reject/r6f_9_inout_vec_string.pruv	1 case: error type/entry_signature 1	check=a276e0eb7d8a
 must_reject|tests/must_reject/r6p19_arg.pruv	1 case: error type/borrow_conflict 1	check=0deaf24be19a
 must_reject|tests/must_reject/r6p19_arg_order.pruv	1 case: error type/borrow_conflict 1	check=a181d251d2d9
 must_reject|tests/must_reject/r6p19_array_result.pruv	1 case: error type/foreign_signature 1	check=642591548969
@@ -3727,6 +3739,10 @@ mutate|tests/must_reject/lgaps9_views_subview_sum.pruv	6 cases: error parse/synt
 mutate|tests/must_reject/p12a_inout_u8_entry.pruv	6 cases: error parse/syntax 5, error parse/string_character 1	0/check=4e4cf2cb4473	1/check=16935648002d	2/check=5bf78e7c16d3	3/check=09436fdc3df5	4/check=1d4ab0a69c7c	5/check=803d7b9283fd
 mutate|tests/must_reject/p12b_legacy_deferred.pruv	6 cases: error parse/syntax 2, error type/unknown_type 2, ok 2	0/check=d23a162ef38a	1/check=fd914019f86a	2/check=c58c2d3152e4	3/check=fd914019f86a	4/check=0635924c4850	5/check=0635924c4850
 mutate|tests/must_reject/p12b_llvm_tuple.pruv	6 cases: error parse/syntax 3, error parse/refinement_position 1, error parse/re	0/check=74421d43ee56	1/check=b9d2a795a85e	2/check=6f66f18cd7ba	3/check=8d67e476d958	4/check=148649e7fa88	5/check=cd25833fc647
+mutate|tests/must_reject/m12_09_cast.pruv	6 cases: error parse/syntax 4, ok 2	0/check=d46028612d93	1/check=6038c137668c	2/check=8abde7a4864e	3/check=698bb51dcd67	4/check=698bb51dcd67	5/check=9a57e7615bf1
+mutate|tests/must_reject/m12_09_mixed.pruv	6 cases: error parse/syntax 6	0/check=f99491456223	1/check=aa78f12c7a2b	2/check=8308665a7c0a	3/check=4394b9d07c4f	4/check=20e7d4cfac88	5/check=7aca161a0eda
+mutate|tests/must_reject/m12_09_u8_payload.pruv	6 cases: error parse/syntax 2, error type/small_int_unsupported 2, error parse/r	0/check=6699a584b7df	1/check=1c0b1e493b49	2/check=85354f3a4dc1	3/check=dc88dcb77b26	4/check=4477f3a16b51	5/check=62577a0ea8de
+mutate|tests/must_reject/m12_09_unguarded.pruv	6 cases: error parse/syntax 5, ok 1	0/check=7a5fa18570be	1/check=ac10ce84e119	2/check=d05b391e97f2	3/check=0ad991b433d5	4/check=51be5f91cc5e	5/check=6381417e55c6
 mutate|tests/must_reject/p12i_enum_param.pruv	6 cases: error parse/string_unterminated 2, error parse/reserved_name 1, error p	0/check=f5b467096820	1/check=f5b467096820	2/check=1e2ef1efda62	3/check=df61475f9289	4/check=6e476351c626	5/check=30d10a9c2f27
 mutate|tests/must_reject/p12i_enum_result.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error parse/string_u	0/check=a55f8624c262	1/check=f5b467096820	2/check=fc255890a1d0	3/check=7e3b84702cbb	4/check=0c6830398f74	5/check=d80027d535a8
 mutate|tests/must_reject/p12i_extern.pruv	6 cases: error parse/reserved_name 3, error parse/syntax 3	0/check=f78bdb844f23	1/check=b718665a9870	2/check=9f47e6994b2d	3/check=e814be4fcdcb	4/check=b718665a9870	5/check=b718665a9870
@@ -3739,6 +3755,7 @@ mutate|tests/must_reject/p13_g4_reject_capture.pruv	6 cases: error parse/syntax 
 mutate|tests/must_reject/p13_g4_reject_ensures.pruv	6 cases: error parse/foreign_syntax 2, error parse/string_unterminated 1, error 	0/check=d3db2ca4bd88	1/check=2b24290dbc1e	2/check=f63dca790799	3/check=788912d5f01f	4/check=fd914019f86a	5/check=ed7d9c44ab3b
 mutate|tests/must_reject/p13_g4_reject_recursion.pruv	6 cases: error parse/syntax 3, error type/foreign_path 2, error parse/foreign_sy	0/check=d6f232c3c57a	1/check=3f80c0efd05a	2/check=3f51d76ce100	3/check=7522cbc66491	4/check=39378e88d8f5	5/check=1834e97357ac
 mutate|tests/must_reject/p13_g4_reject_requires.pruv	6 cases: error parse/syntax 4, error parse/foreign_syntax 1, error parse/reserve	0/check=e114856a74dc	1/check=830675791491	2/check=368c4689faf9	3/check=a9b8338d0cb1	4/check=1064864d5f8d	5/check=3cb6766f10f3
+mutate|tests/must_reject/p13_real_foreign_nested_u16.pruv	6 cases: error parse/syntax 2, ok 2, error parse/reserved_name 1, error type/sma	0/check=6c5be2fc73ae	1/check=9b0d648f5032	2/check=fd914019f86a	3/check=6d2b57f4c9dd	4/check=129604a11f85	5/check=fd914019f86a
 mutate|tests/must_reject/p13_reject_alias_mut.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/inout_ali	0/check=e1875c6c1c89	1/check=f609a5fcb9cc	2/check=2cfe4d54302f	3/check=6ec08b829133	4/check=c1b14b38c73e	5/check=0d40c1f70672
 mutate|tests/must_reject/p13_reject_alias_read.pruv	6 cases: error parse/syntax 3, error type/inout_alias 2, ok 1	0/check=c5a6d96d673a	1/check=c1b14b38c73e	2/check=fd914019f86a	3/check=96c0442b368e	4/check=3c7e393ec7bb	5/check=c1b14b38c73e
 mutate|tests/must_reject/p13_reject_body.pruv	6 cases: error parse/syntax 3, ok 2, error parse/bad_int 1	0/check=8c7a642c339c	1/check=03269c74f376	2/check=4111789eb273	3/check=fd914019f86a	4/check=3ea8931b69b5	5/check=482ba512467f
@@ -3921,6 +3938,7 @@ mutate|tests/must_reject/p6_some_pattern.pruv	6 cases: error parse/syntax 4, err
 mutate|tests/must_reject/p6_tuple_struct.pruv	6 cases: error parse/tuple_struct 4, error parse/syntax 2	0/check=b86ff98f6df0	1/check=f4d613128434	2/check=b86ff98f6df0	3/check=4057631d2578	4/check=b8861b7294fa	5/check=b86ff98f6df0
 mutate|tests/must_reject/p7_array_char_type.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/fixed_arr	0/check=a105b8750d8e	1/check=00fc478d75b9	2/check=ca337d2a2a08	3/check=fe4f5426a665	4/check=fd914019f86a	5/check=148649e7fa88
 mutate|tests/must_reject/p7_array_type.pruv	6 cases: error type/fixed_array_position 4, ok 2	0/check=fa67b44aec22	1/check=5a4c8cda32e6	2/check=fd914019f86a	3/check=ed55f630b3e9	4/check=4a7b25a07547	5/check=fd914019f86a
+mutate|tests/must_reject/p7_byte_u_escape.pruv	6 cases: error parse/char_literal 4, ok 2	0/check=6cd6d6d95e1d	1/check=fd914019f86a	2/check=fd914019f86a	3/check=6cd6d6d95e1d	4/check=6cd6d6d95e1d	5/check=6cd6d6d95e1d
 mutate|tests/must_reject/p7_char_cast_bool.pruv	6 cases: error parse/syntax 6	0/check=a6626aa5c2f3	1/check=b8d0fd6fa89c	2/check=31233487decb	3/check=4778d9c1e1ea	4/check=a03382b6f58f	5/check=198fccbf0dd8
 mutate|tests/must_reject/p7_char_contract_cast.pruv	6 cases: error parse/syntax 5, error type/cast_range 1	0/check=91a238c7809b	1/check=56a1cad38c29	2/check=e69db99e0980	3/check=411712dae792	4/check=03e6a9693339	5/check=d62706685446
 mutate|tests/must_reject/p7_char_index.pruv	6 cases: error parse/syntax 6	0/check=237acf70c6da	1/check=df38c48b476e	2/check=9a1361897c58	3/check=ef157288e445	4/check=0bf514a4e1c2	5/check=9a1361897c58
@@ -3959,6 +3977,8 @@ mutate|tests/must_reject/p7_fixed_contract.pruv	6 cases: error parse/syntax 4, o
 mutate|tests/must_reject/p7_fixed_contract_ensures.pruv	6 cases: ok 5, error parse/syntax 1	0/check=f06e105b25a4	1/check=9b2972ea4d61	2/check=fd914019f86a	3/check=85df0a806c84	4/check=f06e105b25a4	5/check=fd914019f86a
 mutate|tests/must_reject/p7_fixed_contract_enum_lit.pruv	6 cases: error parse/syntax 3, error type/fixed_array_operation 1, error type/un	0/check=fd914019f86a	1/check=30205d50de3b	2/check=bbd4c87d168c	3/check=71771a772592	4/check=e4f5d5c4d062	5/check=bb2fa77da2e4
 mutate|tests/must_reject/p7_fixed_contract_struct_lit.pruv	6 cases: error parse/syntax 4, error type/fixed_array_operation 1, ok 1	0/check=48e171f65948	1/check=053a09dfd2ac	2/check=41d64c4df5c4	3/check=1595fa8d8eae	4/check=ddeadf4ef479	5/check=fd914019f86a
+mutate|tests/must_reject/p7_fixed_contract_struct_lit_forall.pruv	6 cases: error parse/syntax 2, error type/fixed_array_operation 2, error parse/c	0/check=54908eb45e92	1/check=2e97ea184c25	2/check=c55b223acdcf	3/check=2e97ea184c25	4/check=364f06a40d0e	5/check=fd914019f86a
+mutate|tests/must_reject/p7_fixed_contract_struct_rep_forall.pruv	6 cases: error parse/syntax 3, error type/fixed_array_operation 2, ok 1	0/check=59c0a5d7d090	1/check=83386bd285f3	2/check=b9512d32cb4c	3/check=fd914019f86a	4/check=7c828ebd1d94	5/check=2e97ea184c25
 mutate|tests/must_reject/p7_fixed_copy.pruv	6 cases: error parse/syntax 4, error type/type_mismatch 2	0/check=0b7ae0add313	1/check=3c27dc3cced2	2/check=47ea5bb9e289	3/check=d23a66ca89a6	4/check=43339fe24587	5/check=0b7ae0add313
 mutate|tests/must_reject/p7_fixed_count.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/check=b8d0fd6fa89c	1/check=a0a7bfcc90e0	2/check=eb22b0b52b60	3/check=aa253f67f91d	4/check=85bd8584d6ac	5/check=102ebc3f0bf3
 mutate|tests/must_reject/p7_fixed_enum_eq.pruv	6 cases: error parse/syntax 5, ok 1	0/check=cbc15bfd4519	1/check=5f2a2f947c4a	2/check=0572a00b06af	3/check=ccd443fff4af	4/check=fd914019f86a	5/check=981c594223d8
@@ -4151,6 +4171,10 @@ mutate|tests/must_reject/r6e_25_deque_scalar.pruv	6 cases: error parse/syntax 3,
 mutate|tests/must_reject/r6e_25_deque_second.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/check=edfe8f3b9da6	1/check=44ff12def1a2	2/check=6df48cf660d3	3/check=e845076ca22f	4/check=a27ea6069cfc	5/check=4c3f85c31c3f
 mutate|tests/must_reject/r6e_25_deque_shift_index.pruv	6 cases: error parse/syntax 5, error parse/generic_syntax 1	0/check=98c1ded6c208	1/check=f2f7c4cdffca	2/check=bd1ceded11ab	3/check=f1c2dad97137	4/check=42a8d999bc55	5/check=aed827900ca6
 mutate|tests/must_reject/r6e_25_deque_vec.pruv	6 cases: error parse/syntax 4, error type/inout_argument 1, error type/unknown_t	0/check=7d077266ec7e	1/check=4d897ff66bf9	2/check=e2489b7b3191	3/check=1e37517c820f	4/check=09e23456baa5	5/check=11bf0fddbe37
+mutate|tests/must_reject/r6f_11_u16_option_result.pruv	6 cases: ok 4, error type/entry_signature 2	0/check=fd914019f86a	1/check=fd914019f86a	2/check=8f34ef5aabb4	3/check=fd914019f86a	4/check=fd914019f86a	5/check=b788a13da09f
+mutate|tests/must_reject/r6f_8_option_param.pruv	6 cases: error parse/syntax 2, error type/entry_signature 2, error type/unknown_	0/check=602a6530cf2f	1/check=814fc1307326	2/check=916802766dee	3/check=1ffcd0c0500e	4/check=fd914019f86a	5/check=477a2382ff41
+mutate|tests/must_reject/r6f_8_string_error.pruv	6 cases: error parse/syntax 3, error type/entry_signature 2, error parse/reserve	0/check=db877c8e1da8	1/check=52d2bf7dea79	2/check=0f0095eb4443	3/check=ae1a71a7cea5	4/check=1ee092bd0486	5/check=3a757ca852df
+mutate|tests/must_reject/r6f_9_inout_vec_string.pruv	6 cases: error parse/syntax 2, error type/entry_signature 2, error parse/bad_cha	0/check=e14f478c6362	1/check=bbae83dac410	2/check=c7f9cead0045	3/check=97564046bee9	4/check=cb8d4447de45	5/check=810dd041b704
 mutate|tests/must_reject/r6p19_arg.pruv	6 cases: error parse/syntax 3, ok 2, error parse/foreign_syntax 1	0/check=fd914019f86a	1/check=691d9761ed66	2/check=1496e234b896	3/check=fd914019f86a	4/check=238b1b267dc8	5/check=84753da9ed09
 mutate|tests/must_reject/r6p19_arg_order.pruv	6 cases: error parse/syntax 2, error parse/string_character 1, error type/borrow	0/check=ba4b667ee0be	1/check=caa2a3489f35	2/check=7532b84563d6	3/check=a181d251d2d9	4/check=5fe509b0e395	5/check=aab73ceb8193
 mutate|tests/must_reject/r6p19_array_result.pruv	6 cases: error parse/syntax 3, error type/foreign_signature 2, error parse/forei	0/check=32568da2f3e3	1/check=8e99ed70ed45	2/check=06ab58ca2303	3/check=ed7d9c44ab3b	4/check=642591548969	5/check=642591548969
@@ -5114,6 +5138,8 @@ mutate|tests/runtime/p12i_units.pruv	6 cases: error parse/syntax 3, error parse/
 mutate|tests/runtime/p12i_wrapping.pruv	6 cases: error parse/bad_char 2, error parse/reserved_name 2, error parse/string	0/check=21dfa5d4e585	1/check=bb383ac98137	2/check=50f68a9a4f58	3/check=43c761613726	4/check=3af2b49e3a86	5/check=2384d9414928
 mutate|tests/runtime/p17b_rt_text_budget.pruv	6 cases: error parse/bad_char 2, ok 2, error parse/generic_syntax 1, error parse	0/check=24923b4dd388	1/check=fd914019f86a	2/check=0329c01ab3c0	3/check=abed0e55b38f	4/check=cd5e74620510	5/check=c7e0f83714f9
 mutate|tests/runtime/p17b_rt_text_i64.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error parse/generic_	0/check=7a792bb5f43a	1/check=97635598bbc9	2/check=371cfa1e7897	3/check=db389c182e11	4/check=9fd33d1d79fc	5/check=b29e1318ea54
+mutate|tests/runtime/m12_09_u64_enum.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error type/unknown_name 1	0/check=e282c9c51fff	1/check=26f67de90cd7	2/check=8740a2c7b806	3/check=9c465c175192	4/check=e19f93c3ad0e	5/check=16ba5114e398
+mutate|tests/runtime/p13_once_field_u16.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/unknown_f	0/check=2ac789804dd0	1/check=58d0b4c7dc53	2/check=c002792f4fab	3/check=b4506b3a99a4	4/check=71f8768ecd9f	5/check=7d5632a8b9aa
 mutate|tests/runtime/p1_r_bounds.pruv	6 cases: error parse/syntax 5, ok 1	0/check=9b6ec67d0a19	1/check=3b61e9ff2684	2/check=b797f8dcccd4	3/check=e89392121d16	4/check=a698a82f2c3a	5/check=80fdcb69e592
 mutate|tests/runtime/p1_r_cast_fail.pruv	6 cases: error parse/syntax 2, error type/unknown_type 2, ok 2	0/check=d97a668b67b0	1/check=b4de52b6ea21	2/check=fd914019f86a	3/check=7b2681323bcf	4/check=dd51ed28a7c8	5/check=6c348b1ad559
 mutate|tests/runtime/p1_r_overflow.pruv	6 cases: ok 3, error parse/syntax 2, error type/unknown_type 1	0/check=fd914019f86a	1/check=d4e4b72bf3cb	2/check=c9d3a5495dea	3/check=d4e4b72bf3cb	4/check=61b0dea0a557	5/check=a5bc18a24c38
@@ -5903,6 +5929,7 @@ runtime|tests/runtime/lgaps17_utf8_subspan.pruv	1 case: ok 1	check=03a19ad21359
 runtime|tests/runtime/lgaps18_word_mask.pruv	1 case: ok 1	check=87295beeeb6a
 runtime|tests/runtime/lgaps20_option_fixed.pruv	1 case: ok 1	check=41ffdb2646fe
 runtime|tests/runtime/lgaps9_str_bytes.pruv	1 case: ok 1	check=b380f31197e9
+runtime|tests/runtime/m12_09_u64_enum.pruv	1 case: ok 1	check=bf0cd2b3538a
 runtime|tests/runtime/p12h_owned.pruv	1 case: error type/foreign_path 1	check=f1ae5edfef52
 runtime|tests/runtime/p12h_requires.pruv	1 case: ok 1	check=cd357316bf78
 runtime|tests/runtime/p12h_trusted.pruv	1 case: error type/foreign_path 1	check=b957880c6c00
@@ -5916,6 +5943,7 @@ runtime|tests/runtime/p12i_units.pruv	1 case: error type/foreign_path 1	check=56
 runtime|tests/runtime/p12i_wrapping.pruv	1 case: ok 1	check=9a2487b23ba8
 runtime|tests/runtime/p17b_rt_text_budget.pruv	1 case: ok 1	check=f00d019fb077
 runtime|tests/runtime/p17b_rt_text_i64.pruv	1 case: ok 1	check=ffe5fc347cf7
+runtime|tests/runtime/p13_once_field_u16.pruv	1 case: ok 1	check=1f2121a31aeb
 runtime|tests/runtime/p1_r_bounds.pruv	1 case: ok 1	check=e89392121d16
 runtime|tests/runtime/p1_r_cast_fail.pruv	1 case: ok 1	check=6c348b1ad559
 runtime|tests/runtime/p1_r_overflow.pruv	1 case: ok 1	check=d4e4b72bf3cb

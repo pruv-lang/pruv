@@ -624,6 +624,12 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
             return Err(format!("{label} path must differ from the input path"));
         }
     }
+    // HW2-3: <out>.foreign.json is written or removed by every build, so it cannot be the --manifest input
+    if let Some(m) = &r.manifest {
+        if same_path(m, &format!("{out}.foreign.json")) {
+            return Err("--manifest path must differ from the output manifest path <out>.foreign.json".to_string());
+        }
+    }
     // G4b-2: the report must not overwrite the input or be overwritten by an output written after it
     if let Some(t) = &r.trust_report {
         let manifest = format!("{out}.foreign.json");
