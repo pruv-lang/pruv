@@ -265,3 +265,93 @@ Carried to UI2:
   frame path.
 - RSS budget: webview helpers dominate (WebView2 about 400 MiB with 6 helpers, WebKitGTK about 470 MiB); the browser
   pane should start lazily.
+
+## 11. UI2 results
+
+Crate `bench/ui/frame` (release build, winit 0.30.13, wgpu 30.0.2, vello 0.12.0, parley/fontique 0.14.0). Runs
+2026-12-04. `cargo build --release` and `cargo test` (7 tests) pass on macOS, Windows (home PC, MSVC) and Linux (WSL
+pruv-ubuntu, Ubuntu 24.04).
+
+### 11.1 What the frame is
+
+- `src/core.rs` (the part Pruv will own): `State`, `update(&mut State, Msg) -> Vec<Cmd>`, `view(&State) -> Frame`
+  in the section 3 shape. Plain data only: `Frame { elems, ops, panes }`, `DrawOp` is `Rect`, `RoundRect`, `Text`,
+  `ClipPush`, `ClipPop`; colors are `u32` RGBA; text runs carry a stable `u64` key. No closures, traits or crate types.
+  `check_frame` checks the section 4 frame properties (parent before child, unique ids, balanced clips) in tests.
+- `src/layout.rs`: f64 boxes, fixed and ratio splits whose parts sum to the parent, and `visible_range` for a virtual
+  list over per-row heights.
+- Glue (`src/main.rs`, `src/text.rs`): winit window and events -> `Msg`, `Cmd` -> winit (`set_ime_allowed`,
+  `set_ime_cursor_area`, redraw), `Frame` -> vello `Scene` -> wgpu surface. parley shapes and wraps text; a layout
+  cache keyed by the run key returns `Msg::TextMeasured(key, w, h)` to the core only on a miss, and the core stores
+  row heights from it (text sizes cross the boundary as plain numbers).
+- Demo screen (screenshots in the bundle notes, work/ui2/): sidebar with 40 sessions, a chat list of 3000 mixed
+  Korean/English messages (every 7th very long) drawn virtually with a scrollbar, an input box with the IME preedit
+  as an amber underlined run and a caret, a terminal-like mono pane, and the browser pane as a lazy placeholder.
+
+### 11.2 Perf baseline
+
+Bench: logical window sized for a 4K surface, 3000 messages, 30 settle frames, then 600 frames of steady scrolling
+driven through the real input path (`Msg::Wheel` 8 px per frame, reversing at the ends), present without vsync,
+each frame waits for the GPU. Frame time = update + view + scene encode + render + present + GPU wait. Startup is
+from `main`. RSS is the process after the bench (no webview started). Raw runs: work/ui2/perf.json.
+
+| OS / GPU | Surface | First window | First frame with text | Frame p50 / p95 / max | RSS |
+|---|---|---|---|---|---|
+| Windows 11, RTX 5090 (Vulkan) | 3840x2160 (scale 1.5) | 235-267 ms | 609-663 ms | 3.3 / 4.1-4.4 / 5.4-6.7 ms | 139-140 MiB |
+| Windows 11, RTX 5090 (Vulkan) | 5760x3240 | 219-247 ms (warm) | 560-615 ms (warm) | 4.1 / 4.7 / 6.0 ms | 139-140 MiB |
+| macOS 26.5, M4 (Metal), load 22 (not a perf run) | 3840x2160 (scale 2) | 827 ms | 2257 ms | not measured | 179 MiB (after a screenshot) |
+| Linux VM, Wayland, llvmpipe (no GPU) | 958x701 | 61-145 ms | 321 ms warm, 3505 ms cold | 17.8 / 20.7 / 23 ms | 363-429 MiB |
+| Linux VM, X11 (Xwayland), llvmpipe | 958x699 | 41 ms | 261 ms | 16.4 / 20.4 / 22 ms | 362 MiB |
+| Linux WSLg (Wayland), llvmpipe | 2560x1440 | 63-378 ms | 354 ms warm, 4436 ms cold | 28.2-28.6 / 34.7-35.2 / 43 ms | 434-512 MiB |
+
+Against section 8:
+- 4K frame budget (16.6 ms): pass on Windows with a real GPU, with about 4x headroom (p95 4.4 ms); update + view are
+  under 0.04 ms p95 and scene encode under 0.6 ms, so the GPU render dominates. Not met on software rendering
+  (llvmpipe at a quarter of 4K is 20 ms p95), which is the expected floor for GPU-less VMs, not a target.
+- First window and RSS against Electron: the Electron reference is RSS only (section 9: 1324-2048 MiB for the Lair
+  Preview tree); the frame at 140 MiB is 7-11 % of it without a webview. With the lazy WebView2 (about 400 MiB,
+  section 10) it would be about 540 MiB, under 1/2. Electron's time to first window has not been measured; the frame
+  shows its window at 235-267 ms and its first text frame at about 0.6 s on Windows. The ratio waits for UI4, where
+  both apps run the same screens.
+- Startup is dominated by GPU setup, not fonts: on Windows `create_surface` + vello `Renderer::new` take about
+  350 ms of the 600 ms (pipeline creation); the font database is ready before the GPU every time.
+
+### 11.3 Carried items settled at the frame level
+
+- Font database off the first-frame path: done. `FontContext` and the first Korean/Latin/mono fallback resolution
+  are built on a worker thread and handed to the event loop as a user event; frames before that draw boxes without
+  text. Measured font load: 4-22 ms warm on Windows, 21-42 ms on Linux, 716 ms on the loaded Mac (cold); in every run
+  the fonts were ready before or within one frame of the GPU.
+- Browser pane lazily: done as a placeholder. The pane is a label until it is clicked; the click emits
+  `Cmd::StartWebPane(pane, rect)` once (test `web_pane_starts_lazily_once`), and the view then reserves a pane slot.
+  The glue logs the request; creating the wry webview in that `Cmd` is UI4 work.
+- Linux Wayland webview path (decision, not built): the Linux app runs its window through Xwayland (winit X11
+  backend) whenever the browser pane is in use, with the same native-child webview model as Windows and macOS (wry
+  child on X11 works, section 10.2). A native Wayland browser pane is a later item and goes through an off-screen
+  engine whose frames the frame composites itself (WPE WebKit with its buffer export, input forwarded by the glue),
+  not through a GTK-owned toplevel: Wayland clients cannot place a second toplevel over a pane, and a GTK-owned app
+  window would put the whole frame under GTK on one OS. The frame itself runs native Wayland fine (measured above).
+- Fontconfig is loaded at run time (`fontique` feature `fontconfig-dlopen`), so Linux builds need no `-dev` package.
+
+### 11.4 Findings
+
+- On Wayland (GNOME, VM) the simulated preedit is gone in the screenshot while the committed text stays; the most
+  likely cause is a clearing IME event (empty `Preedit`) that winit's Wayland backend sends when the text-input focus
+  settles after the window maps (not traced). On X11, Windows and macOS the same sequence leaves the preedit drawn.
+  Real typing with IBus on Wayland is not checked here.
+- vello's helper render target has no `COPY_SRC`; the glue recreates it to read back screenshots.
+- wgpu's GL backend found no compatible device for the surface on WSLg (`WGPU_BACKEND=gl`), so WSL has no GPU path
+  for this stack; Linux GPU numbers need real Linux hardware.
+
+### 11.5 Carried to UI3
+
+- Measure on a Linux machine with a real GPU (Vulkan) at 4K; the two Linux environments here are software only.
+- Mac 4K perf run under the perf lock (UI2b): the Mac stayed above load 6 during the bundle and through a 50-minute
+  wait after it (load 7-22, sibling pruvc runs), so no Mac frame times were taken.
+- Measure Electron Lair's time to first window on each OS so the 1/3 target has a reference.
+- GPU startup: about 350 ms of pipeline creation on Windows; try a wgpu pipeline cache and starting device setup in
+  parallel with window creation.
+- Real IME typing on the frame (Korean input language on Windows, IBus on X11 and Wayland) and the candidate window
+  position from `set_ime_cursor_area`.
+- Text: selection, hit testing inside runs and the caret position inside the input come from parley in UI3 (the
+  demo's caret is at the end of the text).

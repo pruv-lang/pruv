@@ -1,0 +1,28 @@
+[package]
+name = "ui2-frame"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "UI2 hand-Rust frame: app core (state/update/view), layout, wgpu+vello+parley glue, winit window, Lair-like demo screen"
+
+[workspace]
+
+[[bin]]
+name = "ui2-demo"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+winit = "0.30"
+vello = "0.12"
+parley = "0.14"
+# Linux: load fontconfig at run time, no -dev package needed to build.
+fontique = { version = "0.14", features = ["fontconfig-dlopen"] }
+pollster = "1"
+memory-stats = "1.2"
+png = "0.18"
+
+[profile.release]
+debug = false
