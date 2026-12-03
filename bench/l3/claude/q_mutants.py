@@ -112,6 +112,9 @@ MUTANTS = [
   'while i > 0 && (s[i] & 192) == 128', 'while i > 1 && (s[i] & 192) == 128'),
  (23, 'text.pruv', 'clip_len short-input test < instead of <= (an input of exactly max bytes enters the loop)',
   'if len(s) <= max { return len(s); }', 'if len(s) < max { return len(s); }'),
+ # Mutant 24 guards trim_span (row 504: the leading walk steps by the matched whitespace width like hand trim_matches).
+ (24, 'text.pruv', 'trim_span steps one byte past a leading whitespace scalar instead of its width',
+  'lo = lo + w;', 'lo = lo + 1;'),
 ]
 
 # Notes only; the real outcome is always measured.
