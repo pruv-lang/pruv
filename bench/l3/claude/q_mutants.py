@@ -105,6 +105,13 @@ MUTANTS = [
   'return Line::Object(document);', 'return Line::Skip;'),
  (20, 'pkgs/parse/parse.pruv', 'parse_line skips every line longer than `{}` (a plain user line is dropped)',
   'if len(input) > 16777216 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }', 'if len(input) > 2 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }'),
+ # Mutants 21-23 guard clip_len (row 506: the hand continuation mask `(s[i] & 192) == 128`).
+ (21, 'text.pruv', 'clip_len mask 192 -> 128 (a lead byte is stepped over like a continuation byte)',
+  'while i > 0 && (s[i] & 192) == 128', 'while i > 0 && (s[i] & 128) == 128'),
+ (22, 'text.pruv', 'clip_len stops at 1 instead of 0 (a cut inside the first character keeps one byte)',
+  'while i > 0 && (s[i] & 192) == 128', 'while i > 1 && (s[i] & 192) == 128'),
+ (23, 'text.pruv', 'clip_len short-input test < instead of <= (an input of exactly max bytes enters the loop)',
+  'if len(s) <= max { return len(s); }', 'if len(s) < max { return len(s); }'),
 ]
 
 # Notes only; the real outcome is always measured.

@@ -261,8 +261,8 @@ pub fn index_progress_ok(w: [i64], head: i64, lb: i64, base: i64, progress: [i64
 
 pub fn index_request(nt: i64) -> [i64] ! alloc
 {
-  let mut rq: [i64] = crate::ent_u16::zeros(4);
-  crate::ent_u16::wr(inout rq, 0, 8);
+  let head: [i64; 4] = [8, 0, 0, 0];
+  let mut rq: [i64] = copy(head);
   crate::ent_packet::put_vs(inout rq, 1, 7, 4, nt);
   return rq;
 }
