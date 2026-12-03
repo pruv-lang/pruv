@@ -2034,3 +2034,21 @@ took one RSS run per lane; `json/run_r03_measure.py` now takes 31 interleaved ru
   (parse_json; json hand single path). No `validated: bool` argument in the recursion. No hand change.
 - json `run_q_mutants.py`: the parse mutants trailing_comma / wrong_colon_kind / record_bound / depth_bound are applied
   inside the json copy (`JSON_COPY` anchors), which the json roots reach through parse_json.
+
+## SHAPE-DIFF-37
+
+- parse word-at-a-time string scan (codex perf row): new `parse::skip_to_escape(input, from, end)` in the shape of
+  serde_json `SliceRead::skip_to_escape` (a separate function in the hand too): return `from` when `input[from]` is a
+  quote, backslash or control byte; else from `from + 1`, while `pos + 8 <= end` (`chunks_exact(8)`) load one 8-byte word
+  (`load_le(input, pos, 8)`) and step it when the SWAR test `has_less_than(x, 32) | has_byte(x, 34) | has_byte(x, 92)`
+  (ONES 0x0101010101010101, HIGH 0x8080808080808080) is zero; then the byte loop (`skip_to_escape_slow`). Result: the first
+  escape byte or `end`. The caller `string_token_valid` then does what `parse_str_bytes` does: `pos == end` is the
+  unterminated-string error (kind 17, same position as before), else it matches quote / control / backslash.
+  Contract: `from <= result <= end`, `result < end ==> input[result]` is an escape byte, and the str4 fast path
+  (four plain bytes then a quote ==> `result == from + 4`). Only the prevalidated path (`string_token_valid`) calls it;
+  `string_token` and the `_json` copies are unchanged.
+  Generated Rust: one `i64::from_le_bytes` of an 8-byte slice, three xor/wrapping_add/and masks and one `& HIGH != 0`
+  test per word. Left difference: serde jumps into the hit word with `masked.trailing_zeros() / 8`; Pruv has no
+  trailing-zero count (`type/unknown_fn`, gap SD37-TZ in work/shapediff37/gaps_new.md), so the byte loop rescans that word.
+  Tried first inline in `string_token_valid`: verify/decreases_decrease (outer loop lost its entry bound), then
+  verify/verify_unknown on the Ok-return span postcondition, so the step is its own function (as in serde).
