@@ -4496,8 +4496,8 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [invariant](tests/spec/lgaps14_for_rev_invariant.pruv), [index](tests/spec/lgaps14_for_rev_oob.pruv),
   [assignment](tests/spec/lgaps14_for_rev_assign.pruv), [slice](tests/spec/lgaps14_for_rev_slice.pruv).
 - R-6q-2 **Slice and Vec loops.** `for x in P invariant <bool>* { body }` iterates the elements of a place `P` (a
-  local or parameter, or a field path of one) of type `[i64]`, `[u8]`, `[u16]`, `[bool]`, `ref [T]` of those, or
-  `Vec<T>` with `T` an integer type or `bool`, or a fixed array `[T; N]` (P7-1 B, a local, parameter or struct field;
+  local or parameter, or a field path of one) of type `[i64]`, `[u8]`, `[u16]`, `[bool]`, `[f64]` (SD-LANG-33), `ref [T]` of those, or
+  `Vec<T>` with `T` an integer type, `bool` or `f64`, or a fixed array `[T; N]` (P7-1 B, a local, parameter or struct field;
   its `N` elements, typed as `a[k]` is), in index order. `x` is a read-only copy of the element, typed as the
   index read `P[k]` is (`i64` for `[u8]`/`[u16]`, with its range known). In an invariant, `index(x)` is the number of
   elements already visited (the position of `x` in the body, `len(P)` after the loop); `index` is only defined
@@ -5694,8 +5694,8 @@ monomorphization a trait call is an ordinary method call.
 
 `f64` is IEEE binary64 with exact semantics: the proof sort is `FloatingPoint(11, 53)` with round to nearest even,
 NaN and both infinities are values, and nothing is modelled as a real number or assumed non-NaN. The sign bit
-shows through arithmetic (`1.0 / z`), which is modelled exactly, and through `f64_to_bits` (R-6z1-12); no built-in reads a NaN
-payload. Design: docs/RUST_PARITY_SPEC.md section 15. Both back ends since SD-LANG-33, with the LLVM limits of R-6z1-5
+shows through arithmetic (`1.0 / z`), which is modelled exactly, and through `f64_to_bits` (R-6z1-12); in the proof model no built-in reads a NaN
+payload (at run time `f64_to_bits` returns the real bits). Design: docs/RUST_PARITY_SPEC.md section 15. Both back ends since SD-LANG-33, with the LLVM limits of R-6z1-5
 and R-6z1-7.
 
 - R-6z1-1 **Type and literals.** `f64` is a scalar type of locals, parameters, results, `let mut`, assignment,
@@ -5759,8 +5759,8 @@ and R-6z1-7.
   The parse copy of an input of 256 bytes or more is heap allocated; an allocation failure ends the program with
   "allocation failed" (it is not a parse failure). Rejected positions of collections holding `f64`: a key or set
   element (`HashMap<f64, i64>`, `HashSet<Option<f64>>`) is `type/f64_key` on both back ends; `VecDeque<f64>` is
-  `type/foreign_owned_type`; a map value (`HashMap<i64, f64>`, [map](tests/spec/r6z1_map_llvm.pruv)) is LLVM
-  `codegen/unsupported_type` ("f64 (P18a) needs the Rust backend"), as are the host and foreign forms of R-6z1-7. A
+  `type/foreign_owned_type`, and so are a struct key with an `f64` field and `HashMap<String, f64>`; a map value that passes
+  type checking (`HashMap<i64, f64>`, [map](tests/spec/r6z1_map_llvm.pruv)) is LLVM `codegen/unsupported_type` ("f64 (P18a) needs the Rust backend"), as are the host and foreign forms of R-6z1-7. A
   runtime contract may index a `Vec<f64>` payload ([runtime](tests/runtime/sdl33_rt_f64_contract_index.pruv)). Tests: [run](tests/spec/r6z1_run.pruv),
   [LLVM](tests/spec/r6z1_llvm.pruv), [LLVM contract](tests/spec/r6z1_llvm_contract.pruv),
   [LLVM text](tests/spec/r6z1_text_llvm.pruv),
@@ -5819,7 +5819,7 @@ and R-6z1-7.
   an integer or `f64`; any other such entry (a record, `Vec<f64>`, `str`, `take`, `inout`), an entry under an explicit
   raw-entry list and a foreign function with `f64` in its signature are `codegen/unsupported_type` ("f64 (P18a) needs
   the Rust backend"), unless an earlier ABI check reports first (an `inout` struct parameter, for example, is reported
-  as such). A `[f64]` argument longer than 2^40 elements stops with "invalid representation (array length)" as other
+  as such). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
   host arrays do ([runtime](tests/runtime/sdl33_rt_f64_host_len.pruv)). Tests:
   [LLVM record across the host ABI](tests/spec/r6z1_compound_llvm.pruv), [LLVM `str` next to `f64`](tests/spec/r6z1_host_mixed_llvm.pruv),
   [host and trusted](tests/spec/r6z1_host.pruv), [G6 turns](tests/spec/r6z1_g6_turns.pruv),
