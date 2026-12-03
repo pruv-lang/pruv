@@ -1,0 +1,16 @@
+// SD-LANG-37 R-6z1-7e: a trusted rust fn with f64 arguments may return an Option / Result of i64 or bool on LLVM too
+trusted rust fn measure(x: f64) -> Option<i64>
+  ensures result == None::<i64> || result == Some::<i64>(1) || result == Some::<i64>(-1) = "::sdl37_foreign::measure";
+trusted rust fn finite(x: f64, strict: bool) -> Option<bool>
+  ensures true = "::sdl37_foreign::finite";
+trusted rust fn checked(x: f64) -> Result<i64>
+  ensures true = "::sdl37_foreign::checked";
+pub fn sign(x: f64) -> i64 {
+  match measure(x) { Some(v) => { return v; } None => { return 0; } }
+}
+pub fn fin(x: f64, strict: bool) -> i64 {
+  match finite(x, strict) { Some(b) => { if b { return 1; } return 2; } None => { return 3; } }
+}
+pub fn low(x: f64) -> i64 {
+  match checked(x) { Ok(v) => { return v; } Err(e) => { if e == 7 { return -7; } return -1; } }
+}

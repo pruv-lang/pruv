@@ -370,7 +370,7 @@ fn struct_inout_abi_error_at(
         }
         if f.params.iter().enumerate().any(|(j,p)| p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array()
             && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && crate::llvmgen::float_signature(f, &tt)
-                && tt.decl(&p.ty).is_some_and(crate::emit_common::flat_abi_record))
+                && tt.decl(&p.ty).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls)))
             && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && j == 0 && crate::llvmgen::host_state(&tt, p).is_some())) {
             // before the plan, f.name already holds the source identity (crate::m::f), as Python's disp
             let name = meta.map_or(f.name.as_str(), |m| m.disp.as_str());
@@ -803,7 +803,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             .filter(|(i, f)| f.foreign.is_none() && prog.explicit.as_ref().map_or(true, |e| e.fns[*i].host_entry)
                 && crate::llvmgen::float_signature(f, &tt))
             .flat_map(|(_, f)| std::iter::once(f.ret.as_str()).chain(f.params.iter().map(|p| p.ty.as_str())))
-            .filter(|ty| tt.decl(ty).is_some_and(crate::emit_common::flat_abi_record)).collect();
+            .filter_map(|ty| tt.decl(ty).filter(|d| crate::emit_common::flat_abi_record(d, &tt.decls)))
+            .fold(Vec::new(), |mut out, d| { crate::emit_common::flat_record_closure(d, &tt.decls, &mut out); out })
+            .into_iter().collect();
         let publ = if explicit {
             // G4 A3 (docs/G4_SPEC.md 7): only the nominal types the host entry signatures depend on, transitively
             // (declaration order of the type table is kept)

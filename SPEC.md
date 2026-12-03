@@ -5921,10 +5921,12 @@ and R-6z1-7.
   ([map](tests/spec/r6z1_map_llvm.pruv), [runtime](tests/runtime/sdl34_rt_f64_map.pruv)). R-6z1-13b (SD-LANG-36) extends LLVM map creation,
   insertion and lookup to `i64` and `bool` keys with `Option<f64>` values or flat records containing an `f64`
   and only `f64`, `i64` or `bool` fields. A struct may own such a map. The map preserves the payload bits and
-  distinguishes a stored `None` from a missing key. A nested record value still gives LLVM
-  `codegen/unsupported_type`. [Record value](tests/spec/r6z1_map_record_llvm.pruv),
-  [nested record](tests/spec/r6z1_map_nested_record_llvm.pruv), [runtime](tests/runtime/sdl36_rt_f64_map_value.pruv),
-  [record equality](tests/must_reject/sdl36_f64_map_record_eq.pruv). A
+  distinguishes a stored `None` from a missing key. [Record value](tests/spec/r6z1_map_record_llvm.pruv),
+  [runtime](tests/runtime/sdl36_rt_f64_map_value.pruv),
+  [record equality](tests/must_reject/sdl36_f64_map_record_eq.pruv). R-6z1-13c (SD-LANG-37): the map value may also be a
+  nested flat record (fields `f64`, `i64`, `bool` or another such record, nested at most 16 deep); it uses the C layout of
+  the record, so every `f64` field keeps its bits ([nested record](tests/spec/r6z1_map_nested_record_llvm.pruv),
+  [runtime](tests/runtime/sdl37_rt_f64_nested.pruv), [nested equality](tests/must_reject/sdl37_f64_map_nested_eq.pruv)). A
   runtime contract may index a `Vec<f64>` payload ([runtime](tests/runtime/sdl33_rt_f64_contract_index.pruv)). Tests: [run](tests/spec/r6z1_run.pruv),
   [LLVM](tests/spec/r6z1_llvm.pruv), [LLVM contract](tests/spec/r6z1_llvm_contract.pruv),
   [LLVM text](tests/spec/r6z1_text_llvm.pruv),
@@ -5996,10 +5998,18 @@ and R-6z1-7.
   [NaN postcondition](tests/must_reject/sdl36_f64_host_bytes_ensures.pruv),
   [trusted signature](tests/spec/r6z1_foreign_scalar_llvm.pruv), [trusted runtime](tests/runtime/sdl36_rt_f64_foreign.pruv),
   [trusted postcondition](tests/must_reject/sdl36_f64_foreign_ensures.pruv).
-  Other floating-point host signatures, including nested record parameters,
-  raw C entries, and trusted calls combining `f64` with optional results keep the LLVM `codegen/unsupported_type`
+  R-6z1-7d (SD-LANG-37): a typed LLVM host entry may take, return or update (`inout`) a nested flat record (fields
+  `f64`, `i64`, `bool` or another such record, at most 16 deep) in the C layout of the record, as the Rust back end does
+  ([nested record](tests/spec/r6z1_host_nested_record_llvm.pruv), [runtime](tests/runtime/sdl37_rt_f64_nested.pruv),
+  [nested postcondition](tests/must_reject/sdl37_f64_nested_host_ensures.pruv)).
+  R-6z1-7e (SD-LANG-37): a trusted Rust call with `f64` arguments may return `Option<i64>`, `Option<bool>`, `Result<i64>`
+  or `Result<bool>` on LLVM; the adapter writes the tag and payload words and the caller rebuilds the value, so `None`,
+  `Err(e)` and the payloads come back as in Rust ([optional foreign result](tests/spec/r6z1_foreign_mixed_llvm.pruv),
+  [runtime](tests/runtime/sdl37_rt_f64_foreign_opt.pruv), [postcondition](tests/must_reject/sdl37_f64_foreign_opt_ensures.pruv),
+  [`Option<f64>` result](tests/must_reject/sdl37_f64_foreign_opt_f64.pruv) stays `type/foreign_signature`).
+  Other floating-point host signatures, including raw C entries, keep the LLVM `codegen/unsupported_type`
   diagnostic (a raw C entry whose signature also fails the raw-entry integer check reports that earlier
-  `codegen/small_int_unsupported` first; the `f64` check runs after it) ([nested record](tests/spec/r6z1_host_nested_record_llvm.pruv), [raw C](tests/spec/r6z1_host_raw_c_llvm.pruv), [optional foreign result](tests/spec/r6z1_foreign_mixed_llvm.pruv)). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
+  `codegen/small_int_unsupported` first; the `f64` check runs after it) ([raw C](tests/spec/r6z1_host_raw_c_llvm.pruv)). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
   host arrays do ([runtime](tests/runtime/sdl33_rt_f64_host_len.pruv)). Tests:
   [LLVM record across the host ABI](tests/spec/r6z1_compound_llvm.pruv),
   [host and trusted](tests/spec/r6z1_host.pruv), [G6 turns](tests/spec/r6z1_g6_turns.pruv),

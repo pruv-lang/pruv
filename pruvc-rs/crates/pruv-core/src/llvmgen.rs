@@ -9266,7 +9266,21 @@ impl<'a> FnGen<'a> {
             let r = self.g6_call(&sym, ret.trim_start(), &args)?;
             return Ok(V::new(vkind(&f.ret), r));
         }
-        if crate::gtype::is_tuple_name(&f.ret) {
+        // SD-LANG-37 R-6z1-7e: an Option / Result of i64 comes back as words (tag, payload); the
+        // value is the (i1 tag, i64 payload) pair the untyped Option / Result uses on this backend
+        if matches!(f.ret.as_str(), "option" | "result") {
+            let n = words(self.tt, &f.ret)?;
+            let slot = self.g6_out(&format!("[{n} x i64]"));
+            args.push(("ptr".into(), slot.clone()));
+            self.g6_call(&sym, "void", &args)?;
+            let w0 = self.op(format!("load i64, ptr {slot}"))?;
+            let p1 = self.op(format!("getelementptr i64, ptr {slot}, i64 1"))?;
+            let w1 = self.op(format!("load i64, ptr {p1}"))?;
+            let tag = self.op(format!("icmp ne i64 {w0}, 0"))?;
+            return Ok(V::with_b(Kind::Opt, tag, w1));
+        }
+        // an Option<bool> / Result<bool> is a G3 aggregate here: decoded from the words like a tuple
+        if crate::gtype::is_tuple_name(&f.ret) || crate::foreign::scalar_opt(&crate::gtype::GType::from_key(&f.ret)) {
             let slot = self.g6_out(&format!("[{} x i64]", words(self.tt, &f.ret)?));
             args.push(("ptr".into(), slot.clone()));
             self.g6_call(&sym, "void", &args)?;
@@ -12201,9 +12215,11 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                 !is_internal_fn(f, table.get_or_insert_with(|| new_tt(prog))) && !is_coll_fn(f)
             }, |m| m.fns[i].host_entry);
             let scalar = |k: &str| matches!(k, "bool" | "f64") || crate::intwidth::of(k).is_some_and(|w| !w.is_char());
-            let flat = |ty: &str| prog.types.iter().any(|d| d.name() == ty && crate::emit_common::flat_abi_record(d));
+            let flat = |ty: &str| prog.types.iter().any(|d| d.name() == ty && crate::emit_common::flat_abi_record(d, &prog.types));
             let supported = if f.foreign.is_some() {
-                (f.ret == "unit" || crate::foreign::trusted_value(&f.ret))
+                // SD-LANG-37 R-6z1-7e: an Option / Result of i64 or bool may be the result next to f64 arguments
+                (f.ret == "unit" || crate::foreign::trusted_value(&f.ret)
+                    || crate::foreign::scalar_opt(&crate::gtype::GType::from_key(&f.ret)))
                     && f.params.iter().all(|p| !p.take && p.mode_pos.is_none() && (crate::foreign::trusted_value(&p.ty)
                         || matches!(p.ty.as_str(), "str" | "array" | "array_u8" | "array_u16" | "array_bool")))
             } else {
@@ -12350,7 +12366,8 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             }
             // G6b: catalog String and Vec<i64> results are boxed handles
             let owned = crate::gtype::GType::try_from_key(&f.ret).map(|t| crate::foreign::owned_result(&t)).unwrap_or(false);
-            let ok = (crate::foreign::trusted_value(&f.ret) || f.ret == "unit" || owned || crate::foreign::host_view(f))
+            let ok = (crate::foreign::trusted_value(&f.ret) || f.ret == "unit" || owned || crate::foreign::host_view(f)
+                || crate::foreign::scalar_opt(&crate::gtype::GType::from_key(&f.ret)))
                 && f.params.iter().all(|p| {
                     (crate::foreign::trusted_value(&p.ty) || matches!(p.ty.as_str(), "array" | "array_u8" | "array_u16" | "array_bool" | "str")) && !p.take
                 });
@@ -12461,7 +12478,7 @@ fn is_coll_fn(f: &Function) -> bool {
 
 pub(crate) fn float_signature(f: &Function, tt: &TypeTable) -> bool {
     std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|ty|
-        matches!(ty.as_str(), "f64" | ARRAY_F64 | "vec<f64>") || tt.decl(ty).is_some_and(crate::emit_common::f64_map_record))
+        matches!(ty.as_str(), "f64" | ARRAY_F64 | "vec<f64>") || tt.decl(ty).is_some_and(|d| crate::emit_common::f64_map_record(d, &tt.decls)))
 }
 
 pub(crate) fn float_return_type(f: &Function) -> &str {
@@ -12505,7 +12522,7 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
     }
     for (i, p) in f.params.iter().enumerate() {
         params.push(format!("a{i}: {}", float_param_type(p)));
-        if tt.decl(&p.ty).is_some_and(crate::emit_common::flat_abi_record) {
+        if tt.decl(&p.ty).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls)) {
             let ty = &p.ty;
             let lt = lty(ty);
             external.push(format!("ptr %a{i}"));
@@ -12578,7 +12595,7 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
         }
     }
     let result_vec = f.ret == "vec<f64>";
-    let result_record = tt.decl(&f.ret).is_some_and(crate::emit_common::flat_abi_record);
+    let result_record = tt.decl(&f.ret).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls));
     let public_ret = float_return_type(f);
     let (t, rt, rust_rt) = match f.ret.as_str() {
         _ if result_vec => ("void".into(), "void".into(), "()"),
