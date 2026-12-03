@@ -1,0 +1,383 @@
+// LMAP-P: launch arguments of desktop/single-instance.ts (Lair commit 657ef63e), ported from hand/launch.rs with the
+// same structure (README.md has the structure table, the gap rows and the known difference KD-1).
+
+pub enum Purpose { Link, CliStart, Quit, Backup, Normal }
+
+pub struct Launch {
+  purpose: Purpose,
+  link: Option<String>,
+  quit: bool,
+  backup: Option<String>,
+  data_argument: Option<String>,
+  explicit_root: Option<String>
+}
+
+// ---------------------------------------------------------------- byte helpers
+// `a === b`.
+fn same(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && forall k in 0..len(a): a[k] == b[k])
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a) && len(a) == len(b) && forall j in 0..k: a[j] == b[j]
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `s.startsWith(p)`.
+fn starts_with(s: str, p: str) -> bool
+  ensures result == (len(p) <= len(s) && forall k in 0..len(p): s[k] == p[k])
+{
+  if len(p) > len(s) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(p)
+    invariant 0 <= k && k <= len(p) && len(p) <= len(s) && forall j in 0..k: s[j] == p[j]
+    decreases len(p) - k
+  {
+    if s[k] != p[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `s.startsWith(`${flag}=`)` without building the template string.
+fn starts_with_eq(s: str, flag: str) -> bool
+  ensures result == (len(flag) + 1 <= len(s) && (forall k in 0..len(flag): s[k] == flag[k]) && s[len(flag)] == 61)
+{
+  let n: i64 = len(flag);
+  if n + 1 > len(s) {
+    return false;
+  }
+  if !starts_with(s, flag) {
+    return false;
+  }
+  return s[n] == 61;
+}
+
+// `s.startsWith('--')`.
+fn starts_dashdash(s: str) -> bool
+  ensures result == (len(s) >= 2 && s[0] == 45 && s[1] == 45)
+{
+  return len(s) >= 2 && s[0] == 45 && s[1] == 45;
+}
+
+// `s.trim() === ''` with the ASCII white space set (KD-1: the TS uses the Unicode set).
+fn is_blank(s: str) -> bool
+  ensures result == (forall k in 0..len(s): s[k] == 32 || (s[k] >= 9 && s[k] <= 13))
+{
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s) && forall j in 0..k: s[j] == 32 || (s[j] >= 9 && s[j] <= 13)
+    decreases len(s) - k
+  {
+    let c: i64 = s[k];
+    if c != 32 && !(c >= 9 && c <= 13) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `VALUE_FLAGS.has(s)`: the set as a local table.
+fn is_value_flag(s: str) -> bool
+  ensures !result || len(s) == 11 || len(s) == 10
+{
+  let table: [str; 2] = ["--work-root", "--data-dir"];
+  let mut i: i64 = 0;
+  while i < 2
+    invariant 0 <= i && i <= 2
+    decreases 2 - i
+  {
+    if same(s, table[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// The text after a byte prefix of `n` ASCII bytes, copied.
+// The caller matched the prefix, but that fact cannot reach this contract (LG-14), so the cut is checked like the
+// hand `&s[n..]` checks it; the empty branch is not reached by the callers.
+fn after(s: str, n: i64) -> String ! alloc
+  requires 0 <= n
+  ensures (n <= len(s) && is_char_boundary(s, n)) ==> (len(result) == len(s) - n && forall k in 0..len(result): result[k] == s[n + k])
+{
+  if n > len(s) || !is_char_boundary(s, n) {
+    return string_new();
+  }
+  return string_from(subview(s, n, len(s)));
+}
+
+// `value` copied (a Vec<String> element is only a direct `str` argument, LG-14).
+fn copy_of(s: str) -> String ! alloc
+  ensures len(result) == len(s) && forall k in 0..len(s): result[k] == s[k]
+{
+  return string_from(s);
+}
+
+// ---------------------------------------------------------------- word searches over argv
+// `args.indexOf(word, from)` (-1 if absent).
+fn index_of(args: Vec<String>, word: str, from: i64) -> i64
+  requires 0 <= from
+  ensures result == -1 || (from <= result && result < len(args))
+{
+  let mut i: i64 = from;
+  while i < len(args)
+    invariant from <= i
+    decreases len(args) - i
+  {
+    if same(vec_get::<String>(args, i), word) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// The index of `args.find(value => value.startsWith(prefix))` (-1 if absent).
+fn find_prefixed(args: Vec<String>, prefix: str) -> i64
+  ensures result == -1 || (0 <= result && result < len(args))
+{
+  let mut i: i64 = 0;
+  while i < len(args)
+    invariant 0 <= i
+    decreases len(args) - i
+  {
+    if starts_with(vec_get::<String>(args, i), prefix) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- dataDirArgument (l58)
+// `next !== undefined && !next.startsWith('--') ? next : ''` for a present `next`.
+fn spaced_value(next: str) -> String ! alloc
+  ensures (len(next) >= 2 && next[0] == 45 && next[1] == 45) ==> len(result) == 0
+  ensures !(len(next) >= 2 && next[0] == 45 && next[1] == 45) ==> (len(result) == len(next) && forall k in 0..len(next): result[k] == next[k])
+{
+  if starts_dashdash(next) {
+    return string_new();
+  }
+  return string_from(next);
+}
+
+pub fn data_dir_argument(argv: Vec<String>) -> Option<String> ! alloc
+  ensures len(argv) == 0 ==> !is_some(result)
+{
+  let joined: i64 = find_prefixed(argv, "--data-dir=");
+  if joined >= 0 {
+    return Some(after(vec_get::<String>(argv, joined), 11));
+  }
+  let index: i64 = index_of(argv, "--data-dir", 0);
+  if index < 0 {
+    return None;
+  }
+  if index + 1 < len(argv) {
+    return Some(spaced_value(vec_get::<String>(argv, index + 1)));
+  }
+  return Some(string_new());
+}
+
+// ---------------------------------------------------------------- withoutValueFlag (l71)
+fn without_value_flag(args: Vec<String>, flag: str) -> Vec<String> ! alloc
+  ensures len(result) <= len(args)
+{
+  let mut kept: Vec<String> = vec_new::<String>();
+  let mut index: i64 = 0;
+  while index < len(args)
+    invariant 0 <= index && len(kept) <= index && len(kept) <= len(args)
+    decreases len(args) - index
+  {
+    if starts_with_eq(vec_get::<String>(args, index), flag) {
+    } else if same(vec_get::<String>(args, index), flag) {
+      if index + 1 < len(args) && !starts_dashdash(vec_get::<String>(args, index + 1)) {
+        index = index + 1;
+      }
+    } else {
+      kept = vec_push::<String>(move kept, copy_of(vec_get::<String>(args, index)));
+    }
+    index = index + 1;
+  }
+  return move kept;
+}
+
+// ---------------------------------------------------------------- withoutStandaloneFlag (l151)
+fn without_standalone_flag(args: Vec<String>, flag: str) -> Vec<String> ! alloc
+  ensures len(result) <= len(args)
+{
+  let mut kept: Vec<String> = vec_new::<String>();
+  let mut index: i64 = 0;
+  while index < len(args)
+    invariant 0 <= index && len(kept) <= index && len(kept) <= len(args)
+    decreases len(args) - index
+  {
+    if is_value_flag(vec_get::<String>(args, index)) {
+      kept = vec_push::<String>(move kept, copy_of(vec_get::<String>(args, index)));
+      if index + 1 < len(args) {
+        kept = vec_push::<String>(move kept, copy_of(vec_get::<String>(args, index + 1)));
+      }
+      index = index + 1;
+    } else if !same(vec_get::<String>(args, index), flag) {
+      kept = vec_push::<String>(move kept, copy_of(vec_get::<String>(args, index)));
+    }
+    index = index + 1;
+  }
+  return move kept;
+}
+
+// ---------------------------------------------------------------- hasStandaloneFlag (l165)
+pub fn has_standalone_flag(args: Vec<String>, flag: str) -> bool
+  ensures len(args) == 0 ==> !result
+{
+  let mut index: i64 = 0;
+  while index < len(args)
+    invariant 0 <= index
+    decreases len(args) - index
+  {
+    if is_value_flag(vec_get::<String>(args, index)) {
+      index = index + 1;
+    } else if same(vec_get::<String>(args, index), flag) {
+      return true;
+    }
+    index = index + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- classifyLaunch (l35)
+fn classify_launch(argv: Vec<String>) -> Launch ! alloc
+{
+  let marker: i64 = index_of(argv, "--lair-link", 0);
+  if marker >= 0 {
+    let separator: i64 = index_of(argv, "--", marker + 1);
+    if separator >= 0 && separator + 1 < len(argv) && !is_blank(vec_get::<String>(argv, separator + 1)) {
+      return Launch { purpose: Purpose::Link, link: Some(copy_of(vec_get::<String>(argv, separator + 1))),
+        quit: false, backup: None, data_argument: None, explicit_root: None };
+    }
+    return Launch { purpose: Purpose::Normal, link: None, quit: false, backup: None, data_argument: None, explicit_root: None };
+  }
+  let quit: bool = index_of(argv, "--lair-quit", 0) >= 0;
+  let found: i64 = find_prefixed(argv, "--backup-records-to=");
+  let mut backup: Option<String> = None;
+  if found >= 0 {
+    backup = Some(after(vec_get::<String>(argv, found), 20));
+  }
+  let data_argument: Option<String> = data_dir_argument(argv);
+  let root_argument: i64 = find_prefixed(argv, "--work-root=");
+  let root_flag_index: i64 = index_of(argv, "--work-root", 0);
+  let mut explicit_root: Option<String> = None;
+  if root_argument >= 0 {
+    explicit_root = Some(after(vec_get::<String>(argv, root_argument), 12));
+  } else if root_flag_index >= 0 && root_flag_index + 1 < len(argv) {
+    explicit_root = Some(copy_of(vec_get::<String>(argv, root_flag_index + 1)));
+  }
+  let mut purpose: Purpose = Purpose::Normal;
+  if quit {
+    purpose = Purpose::Quit;
+  } else if found >= 0 {
+    purpose = Purpose::Backup;
+  } else if index_of(argv, "--lair-cli-start", 0) >= 0 {
+    purpose = Purpose::CliStart;
+  }
+  return Launch { purpose: purpose, link: None, quit: quit, backup: move backup, data_argument: move data_argument,
+    explicit_root: move explicit_root };
+}
+
+// ---------------------------------------------------------------- test drivers
+// `ends[0]` = word count, `ends[1 + k]` = end of word k (`len(ends)` = input word count + 1) in the returned joined text (LG-27: a bare Vec<String> result
+// is not an entry type).
+fn push_word(take out: String, w: str) -> String ! alloc
+{
+  if len(w) > 1099511627776 - len(out) {
+    return move out;
+  }
+  return string_push_str(move out, w);
+}
+
+fn joined(words: Vec<String>, inout ends: [i64]) -> String ! alloc
+  requires len(ends) >= len(words) + 1
+{
+  let mut out: String = string_new();
+  ends[0] = len(words);
+  let mut k: i64 = 0;
+  while k < len(words)
+    invariant 0 <= k && k <= len(words) && len(ends) >= len(words) + 1
+    decreases len(words) - k
+  {
+    out = push_word(move out, vec_get::<String>(words, k));
+    ends[k + 1] = len(out);
+    k = k + 1;
+  }
+  return move out;
+}
+
+pub fn without_value_flag_test(args: Vec<String>, flag: str, inout ends: [i64]) -> String ! alloc
+  requires len(ends) == len(args) + 1
+{
+  let kept: Vec<String> = without_value_flag(args, flag);
+  return joined(kept, inout ends);
+}
+
+pub fn without_standalone_flag_test(args: Vec<String>, flag: str, inout ends: [i64]) -> String ! alloc
+  requires len(ends) == len(args) + 1
+{
+  let kept: Vec<String> = without_standalone_flag(args, flag);
+  return joined(kept, inout ends);
+}
+
+// One optional field: `out[at]` = 1 if present, `out[at + 1]` = its end in the joined text.
+fn put(take s: String, at: i64, field: Option<String>, inout out: [i64]) -> String ! alloc
+  requires 0 <= at && at + 1 < len(out)
+{
+  let mut t: String = move s;
+  match field {
+    Some(v) => {
+      t = push_word(move t, v);
+      out[at] = 1;
+    }
+    None => {
+      out[at] = 0;
+    }
+  }
+  out[at + 1] = len(t);
+  return move t;
+}
+
+// LMAPP-G1: `Launch` (Option<String> fields) is not an entry result. `out` = purpose code (0 link, 1 cli-start, 2 quit,
+// 3 backup, 4 normal), quit, then (present, end) for link, backup, dataArgument, explicitRoot; returns their text.
+pub fn classify_launch_test(argv: Vec<String>, inout out: [i64]) -> String ! alloc
+  requires len(out) == 10
+{
+  let l: Launch = classify_launch(argv);
+  match l.purpose {
+    Purpose::Link => { out[0] = 0; }
+    Purpose::CliStart => { out[0] = 1; }
+    Purpose::Quit => { out[0] = 2; }
+    Purpose::Backup => { out[0] = 3; }
+    Purpose::Normal => { out[0] = 4; }
+  }
+  if l.quit { out[1] = 1; } else { out[1] = 0; }
+  let mut s: String = string_new();
+  s = put(move s, 2, l.link, inout out);
+  s = put(move s, 4, l.backup, inout out);
+  s = put(move s, 6, l.data_argument, inout out);
+  s = put(move s, 8, l.explicit_root, inout out);
+  return move s;
+}
