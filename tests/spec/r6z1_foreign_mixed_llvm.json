@@ -1,1 +1,1 @@
-{"stage": "codegen", "code": "unsupported_type", "backend": "llvm", "line": 2, "out_contains": ["f64 (P18a) needs the Rust backend"], "flags": ["--rust-extern", "host=libhost.rlib"]}
+{"backend": "llvm", "flags": ["--rust-extern", "host=libhost.rlib"]}

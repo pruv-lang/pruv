@@ -1228,7 +1228,7 @@ pub fn vec_resize_builtin(name: &str) -> bool {
 }
 
 pub fn array_grow_builtin(name: &str) -> bool {
-    matches!(name, "arr_reserve" | "arr_push" | "arr_append")
+    matches!(name, "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate")
 }
 
 /// LB6 SX (R-6g5-5): the most values one arr_push appends.
@@ -1680,7 +1680,7 @@ impl Checker {
             if funcs.contains_key(&name) {
                 return Err(terr(f.line, f.col, "dup_fn", format!("function {} defined twice", name), ""));
             }
-            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
+            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
                 || intwidth::of(src_names.get(fi).map_or(name.as_str(), String::as_str)).is_some()
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
@@ -5806,7 +5806,7 @@ impl Checker {
                     format!("{} returns {}: a par branch must return ()", n, tn(&f.ret)),
                     "call a unit Pruv helper and pass results back through whole inout arrays"));
             }
-        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "str_from_utf8", "truncate", "eq_range", "find_byte", "floor_char_boundary", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes", "div_euclid", "rem_euclid", "trailing_zeros"].contains(&n.as_str())
+        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "str_from_utf8", "truncate", "eq_range", "find_byte", "floor_char_boundary", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_truncate", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes", "div_euclid", "rem_euclid", "trailing_zeros"].contains(&n.as_str())
             || is_bit_builtin(n)
             || is_word_builtin(n)
             || crate::intwidth::of(n).is_some()
@@ -9638,7 +9638,8 @@ impl Checker {
                 else { "write `copy_range(inout dst, i, src, j, n);` as a statement" },
             ));
         }
-        if grow { self.used_effects.insert("alloc".to_string()); }
+        // SD-LANG-37 (R-6g4-7): arr_truncate never allocates
+        if grow && builtin != "arr_truncate" { self.used_effects.insert("alloc".to_string()); }
         Ok(unitt())
     }
 
@@ -10098,7 +10099,7 @@ impl Checker {
                 }
             }
         }
-        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
+        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
             || is_bit_builtin(&n)
             || is_word_builtin(&n);
         let is_old = n == "old" && self.uses_inout && !self.funcs.contains_key(&n); // G5 A0: contextual builtin
@@ -10284,7 +10285,7 @@ impl Checker {
             // P2 batch 4: load_be / store_be
             _ if is_word_builtin(&n) => return self.word_call(e, scope, c),
             // L-copy-range: copy_range(inout dst: [T], i, src: [T], j, n), a statement, T an integer element type
-            "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_sort" => return self.array_stmt_call(e, scope, c),
+            "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" => return self.array_stmt_call(e, scope, c),
             // P19 (R-6z2-2): arr_binary_search(a: [T], x) -> Result<i64, i64>, code only, requires sorted(a)
             "arr_binary_search" => {
                 if c {

@@ -6822,6 +6822,16 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     }
                     let place = &self.e(&dest.expr)?;     // LB6 IF (R-6g5-2): a field place grows in place
                     let value = if a.len() == 2 { self.e(arg(a, 1)?)? } else { String::new() };
+                    if n == "arr_truncate" {
+                        // SD-LANG-37 (R-6g4-7): hand `Vec::truncate` through the place; unverified code stops on n < 0
+                        // with the same message as `vec_truncate` (no G6 prelude needed in an array-only program)
+                        if self.verified {
+                            return Ok(format!("{place}.truncate(({value}) as usize)"));
+                        }
+                        return Ok(format!(
+                            r#"{{ let pruv_n: i64 = {value}; if pruv_n < 0 {{ panic!("pruv: foreign requires violated: arr_truncate: n >= 0") }} {place}.truncate(pruv_n as usize) }}"#
+                        ));
+                    }
                     if n == "arr_reserve" {
                         let check = if self.verified { "" } else {
                             "if pruv_n < 0 || pruv_n > (1i64 << 40) { pruv_ovf(\"arr_reserve length outside 0..2^40\") } "
@@ -9248,6 +9258,9 @@ fn pruv_ev_read_queue(mut l: pruv_Loop, slot: i64, stream: i64, max: usize, proc
             return (l, 0);
         }
         if q[i].ended[k] {
+            // SD-LANG-37 (R-6n-2a): test-only `end_defer` hook: the first empty process read of each stream after the end
+            // event returns zero bytes without publishing its end once (one bit per slot index and stream for all 4096 slots, per program run)
+            //@hook end_defer { const Z: ::std::sync::atomic::AtomicU64 = ::std::sync::atomic::AtomicU64::new(0); static D: [::std::sync::atomic::AtomicU64; 128] = [Z; 128]; let x = i * 2 + k; let b = 1u64 << (x % 64); if proc && q[i].reported && !l.public[i].ends[k] && D[x / 64].fetch_or(b, ::std::sync::atomic::Ordering::SeqCst) & b == 0 { return (l, 0); } }
             l.public[i].ends[k] = true;
             l.public[i].eof = l.public[i].ends[0] && (!proc || l.public[i].ends[1]);
             if l.public[i].eof { q[i].reported = true; }

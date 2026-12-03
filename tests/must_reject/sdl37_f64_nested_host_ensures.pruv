@@ -1,0 +1,5 @@
+pub struct Reading { x: f64, n: i64 }
+pub struct Wrapped { inner: Reading, k: i64 }
+pub fn read(w: Wrapped) -> i64
+  ensures result == w.k
+{ return w.inner.n; }

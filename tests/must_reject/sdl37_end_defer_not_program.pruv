@@ -1,0 +1,9 @@
+// SD-LANG-37 R-6n-2a: the end_defer hook is a compile-time test switch of the host, not a program function
+fn f(program: str) -> i64 ! async, net, proc, alloc {
+ let p: Process = proc_spawn(program, proc_args_new(), "");
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ defer_end_eof_once(0, 1);
+ let r: Result<i64> = ev_close(move l);
+ return 0;
+}

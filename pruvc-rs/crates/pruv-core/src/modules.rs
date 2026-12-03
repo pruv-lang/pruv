@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 type Res<T> = Result<T, PruvError>;
 
 /// vparser / check names that a function may not carry (check.py BUILTIN_FNS).
-const BUILTIN_FNS: [&str; 38] = [
+const BUILTIN_FNS: [&str; 39] = [
     "len", "alloc", "copy", "print", "is_char_boundary", "substr", "truncate", "band", "bor", "bxor", "wrapping_shl",
     "ushr", "wrapping_add", "wrapping_mul", "load_be", "store_be", "load_le", "store_le", "utf8_valid", "utf8_valid_span", "str_from_utf8",
     "eq_range", // L3-10: eq_range
@@ -40,6 +40,7 @@ const BUILTIN_FNS: [&str; 38] = [
     "copy_within",
     "arr_reserve",
     "arr_push",
+    "arr_truncate",
     "arr_append",
     "arr_sort",          // P19
     "arr_binary_search", // P19

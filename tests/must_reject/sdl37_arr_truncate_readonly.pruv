@@ -1,0 +1,3 @@
+fn bad(p: [u8]) -> () {
+  p.truncate(1);
+}

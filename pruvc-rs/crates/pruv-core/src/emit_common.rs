@@ -491,18 +491,39 @@ pub fn f64_types<'a>(types: impl IntoIterator<Item = &'a TypeDecl>) -> std::coll
     }
 }
 
-/// Records whose LLVM fields have the same layout as repr(C).
-pub(crate) fn f64_map_record(d: &TypeDecl) -> bool {
-    flat_abi_record(d) && d.all_fields().iter().any(|f| f.ty == "f64")
+/// Records whose LLVM fields have the same layout as repr(C), holding an `f64` (SD-LANG-37 R-6z1-13c: also in a
+/// nested flat record field).
+pub(crate) fn f64_map_record(d: &TypeDecl, types: &[TypeDecl]) -> bool {
+    fn has_f64(d: &TypeDecl, types: &[TypeDecl], depth: usize) -> bool {
+        depth < 16 && d.all_fields().iter().any(|f| f.ty == "f64"
+            || types.iter().find(|t| t.name() == f.ty).is_some_and(|t| has_f64(t, types, depth + 1)))
+    }
+    flat_abi_record(d, types) && has_f64(d, types, 0)
 }
 
-pub(crate) fn flat_abi_record(d: &TypeDecl) -> bool {
-    matches!(d, TypeDecl::Struct(s) if s.host.is_none() && !s.fields.is_empty() && !crate::gtype::is_tuple_name(&s.name)
-        && s.fields.iter().all(|f| !f.borrowed && matches!(f.ty.as_str(), "f64" | "i64" | "bool")))
+/// A record of `f64` / `i64` / `bool` fields, or (SD-LANG-37 R-6z1-7d) fields that are such records themselves
+/// (nested by value, no cycle): its LLVM layout is the C layout of the matching nested repr(C) structs.
+pub(crate) fn flat_abi_record(d: &TypeDecl, types: &[TypeDecl]) -> bool {
+    fn flat(d: &TypeDecl, types: &[TypeDecl], depth: usize) -> bool {
+        depth < 16 && matches!(d, TypeDecl::Struct(s) if s.host.is_none() && !s.fields.is_empty()
+            && !crate::gtype::is_tuple_name(&s.name)
+            && s.fields.iter().all(|f| !f.borrowed && (matches!(f.ty.as_str(), "f64" | "i64" | "bool")
+                || types.iter().find(|t| t.name() == f.ty).is_some_and(|t| flat(t, types, depth + 1)))))
+    }
+    flat(d, types, 0)
+}
+
+/// the nested flat records a flat record holds (transitively, dependencies first), the record itself last
+pub(crate) fn flat_record_closure<'a>(d: &'a TypeDecl, types: &'a [TypeDecl], out: &mut Vec<&'a str>) {
+    if out.contains(&d.name()) { return; }
+    for f in d.all_fields() {
+        if let Some(t) = types.iter().find(|t| t.name() == f.ty) { flat_record_closure(t, types, out); }
+    }
+    out.push(d.name());
 }
 
 pub(crate) fn f64_map_records(prog: &Program) -> std::collections::HashSet<&str> {
-    prog.types.iter().filter(|d| f64_map_record(d)).map(TypeDecl::name).collect()
+    prog.types.iter().filter(|d| f64_map_record(d, &prog.types)).map(TypeDecl::name).collect()
 }
 
 /// A `pub struct`/`pub enum` per user type, dependencies first (TypeTable.order).

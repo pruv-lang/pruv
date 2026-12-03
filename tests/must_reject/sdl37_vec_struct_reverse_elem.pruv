@@ -1,0 +1,8 @@
+struct Turn { prompt: String, replies: i64 }
+
+fn bad(inout x: Vec<Turn>, first: i64) -> ()
+  requires len(x) == 2 && x[0].replies == first
+  ensures x[0].replies == first
+{
+  x.reverse();
+}

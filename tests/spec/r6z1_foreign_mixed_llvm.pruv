@@ -1,4 +1,4 @@
-// spec: R-6z1-7c reject
+// spec: R-6z1-7e accept
 trusted rust fn measure(x: f64) -> Option<i64>
   ensures true = "::host::measure";
 pub fn run(x: f64) -> i64 {

@@ -1208,10 +1208,16 @@ fn tree_count(t: Tree) -> i64
   keeps it) and keeps the prefix elements; `vec_reverse` keeps the length and makes `P[i] == old(P)[len - 1 - i]`.
   Sibling fields are preserved. Rust emits hand `P.truncate((n) as usize);` / `P.reverse();` (with a run-time
   `n >= 0` check failing as a foreign `requires` violation unless the catalog runs unchecked, R-6e-18). LLVM
-  supports `Vec<T>` of a scalar element or `String`: truncate drops the removed owned elements once and keeps the
-  buffer, reverse swaps slots in place with no allocation; other element types are rejected as for `vec_clear`.
+  supports `Vec<T>` of every element type the LLVM back end can build a `Vec` of (scalar, `String`, and since
+  SD-LANG-37 records with owned fields, e.g. codex `held.turns: Vec<Turn>`; a `Vec` it cannot build, such as
+  `Vec<Option<i64>>`, is `codegen/unsupported_type` already at construction): truncate drops each removed element once (a record drops its
+  owned fields) and keeps the buffer, reverse swaps whole slots in place with no allocation, as hand Rust.
   Tests: [accept](tests/spec/r6e_10b_vec_truncate.pruv), [accept LLVM](tests/spec/r6e_10b_vec_truncate_llvm.pruv),
-  [runtime](tests/runtime/sdl34_rt_vec_truncate.pruv), [runtime `Vec<bool>`](tests/runtime/sdl35_rt_reverse_bool.pruv); must_reject
+  [accept LLVM records](tests/spec/r6e_10b_vec_struct_llvm.pruv),
+  [runtime](tests/runtime/sdl34_rt_vec_truncate.pruv), [runtime `Vec<bool>`](tests/runtime/sdl35_rt_reverse_bool.pruv),
+  [runtime records](tests/runtime/sdl37_rt_vec_struct_truncate.pruv); must_reject
+  [record element claim](tests/must_reject/sdl37_vec_struct_reverse_elem.pruv),
+  [record length claim](tests/must_reject/sdl37_vec_struct_truncate_len.pruv),
   [negative count](tests/must_reject/sdl34_vec_truncate_neg.pruv),
   [length claim](tests/must_reject/sdl34_vec_truncate_len.pruv),
   [element claim](tests/must_reject/sdl34_vec_reverse_elem.pruv),
@@ -2654,6 +2660,21 @@ borrowed value is live.
     SD-LANG-17: the source may also be a const-generic `[T; N]` parameter (`len(a)` is `N`), and `[u16; N]` appends to
     `[u16]`; in LLVM a fixed field of a local record is read at its own address
     ([accept](tests/spec/r6g4_6a_fixed_u16.pruv), [runtime](tests/runtime/sdl17_append_sources.pruv)).
+- R-6g4-7 **Truncate an array in place** (SD-LANG-37, mcp gap T). `arr_truncate(inout a, n) -> ()`, written
+  `a.truncate(n)` on an array place, is a whole statement with the destination rules of `arr_reserve`
+  (R-6g4-1, R-6g5-2): a `let mut` local array, an `inout` array parameter, or a mutable array field place of
+  element type `i64`, `u8`, `u16` or `bool`. A read-only place is `type/inout_argument`; the count may not
+  mention the destination (`type/inout_alias`). It needs no `! alloc`. Requires `n >= 0`
+  (`verify/call_requires`, "precondition of arr_truncate: n >= 0"); the new length is
+  `ite(n < len(old a), n, len(old a))` and every kept element is unchanged, as `vec_truncate` (R-6e-10b).
+  Rust calls `Vec::truncate` on the place; unverified code first stops on `n < 0` with
+  `pruv: foreign requires violated: arr_truncate: n >= 0` (exit 101). LLVM stores `min(n, len)` as the new
+  length and keeps the block and capacity, with the same stop when not verified.
+  Tests: [accept](tests/spec/r6g4_7_arr_truncate.pruv), [negative count](tests/spec/r6g4_7_arr_truncate_neg.pruv),
+  [runtime](tests/runtime/sdl37_rt_arr_truncate.pruv), [runtime stop](tests/runtime/sdl37_rt_arr_truncate_neg.pruv),
+  must_reject [count](tests/must_reject/sdl37_arr_truncate_neg.pruv),
+  [length](tests/must_reject/sdl37_arr_truncate_len.pruv), [read-only](tests/must_reject/sdl37_arr_truncate_readonly.pruv),
+  [alias in the count](tests/must_reject/sdl37_arr_truncate_alias.pruv) (`type/inout_alias`).
 
 ## 6g5. Byte and field buffers (LB6)
 
@@ -3944,12 +3965,24 @@ Wait scans round-robin, reports one event, and frees fired timers. End and error
   of that slot is read after its end event, and the first `ev_proc_read` / `ev_proc_read_into` of each stream after it
   returns zero bytes and publishes EOF (`ev_eof` true once both are read); a later `ev_wait(l, 0)` reports no event
   for the slot (end events are reported once). This is the host order on every target (Rust shim, also used by LLVM).
-  A loop that keeps a "draining after end" flag therefore sees the same packets as one that stops at the end event;
-  no test-only host hook to reorder EOF exists or is planned (decision SD-LANG-34: a hook would describe a host no
-  program runs on). The order is a run-time host property, not a proof fact: the verifier does not assume that a read
+  A loop that keeps a "draining after end" flag therefore sees the same packets as one that stops at the end event
+  on every real host; only the test-only `end_defer` hook (R-6n-2a) tells the two apart.
+  The order is a run-time host property, not a proof fact: the verifier does not assume that a read
   after the end event is empty (`verify/assert`). Tests: [runtime](tests/runtime/g10a_sdl34_end_order.pruv) (both back ends,
   `--no-verify` as the other `g10a_` cases), [accept](tests/spec/r6n_2_end_order.pruv),
   [not proved](tests/spec/r6n_2_end_order_not_proved.pruv).
+- R-6n-2a **Test-only end-defer hook (SD-LANG-37, gap SD26-END).** A build with the compile-time test switch
+  `PRUV_ASYNC_TEST_HOOK=end_defer` (runtime spec field `"async_hook": "end_defer"`; G10_ASYNC_SPEC 5.8) changes one
+  host step: the first empty `ev_proc_read` / `ev_proc_read_into` of each process stream after that slot's end event
+  returns zero bytes without publishing the stream's end (once per slot index and stream per program run); the next
+  read of that stream publishes it as R-6n-2. The end event is still reported once, so a loop that stops reading at
+  the end event and waits again sees no event and no EOF, while a loop that keeps draining reaches EOF; a fixture can
+  so check that a program drains after the end event. Without the switch the generated code holds no hook line (no
+  cost in normal builds), and the hook is not a program function (`type/unknown_fn`). Both back ends (the LLVM host
+  driver uses the same Rust host). Tests: [runtime](tests/runtime/g10a_sdl37_end_defer.pruv) (both back ends; its
+  generated Rust holds the hook line, `g10a_sdl34_end_order`'s does not), [runtime slots 0 and
+  32](tests/runtime/g10a_sdl37_end_defer_slots.pruv) (each slot index and stream defers once; `ev_proc_read_into`),
+  [must_reject](tests/must_reject/sdl37_end_defer_not_program.pruv).
 
 Error codes: 1 internal (including invalid input), 2 setup (worker spawn, descriptor clone, timeout reset), 3 read, 4 write, 5 write timeout, 6 accept, 7 process I/O, 8 reap.
 Slot failures leave the loop usable and require removing that slot; spawn failure makes the loop failed, so close it.
@@ -5905,10 +5938,12 @@ and R-6z1-7.
   ([map](tests/spec/r6z1_map_llvm.pruv), [runtime](tests/runtime/sdl34_rt_f64_map.pruv)). R-6z1-13b (SD-LANG-36) extends LLVM map creation,
   insertion and lookup to `i64` and `bool` keys with `Option<f64>` values or flat records containing an `f64`
   and only `f64`, `i64` or `bool` fields. A struct may own such a map. The map preserves the payload bits and
-  distinguishes a stored `None` from a missing key. A nested record value still gives LLVM
-  `codegen/unsupported_type`. [Record value](tests/spec/r6z1_map_record_llvm.pruv),
-  [nested record](tests/spec/r6z1_map_nested_record_llvm.pruv), [runtime](tests/runtime/sdl36_rt_f64_map_value.pruv),
-  [record equality](tests/must_reject/sdl36_f64_map_record_eq.pruv). A
+  distinguishes a stored `None` from a missing key. [Record value](tests/spec/r6z1_map_record_llvm.pruv),
+  [runtime](tests/runtime/sdl36_rt_f64_map_value.pruv),
+  [record equality](tests/must_reject/sdl36_f64_map_record_eq.pruv). R-6z1-13c (SD-LANG-37): the map value may also be a
+  nested flat record (fields `f64`, `i64`, `bool` or another such record, nested at most 16 deep); it uses the C layout of
+  the record, so every `f64` field keeps its bits ([nested record](tests/spec/r6z1_map_nested_record_llvm.pruv),
+  [runtime](tests/runtime/sdl37_rt_f64_nested.pruv), [nested equality](tests/must_reject/sdl37_f64_map_nested_eq.pruv)). A
   runtime contract may index a `Vec<f64>` payload ([runtime](tests/runtime/sdl33_rt_f64_contract_index.pruv)). Tests: [run](tests/spec/r6z1_run.pruv),
   [LLVM](tests/spec/r6z1_llvm.pruv), [LLVM contract](tests/spec/r6z1_llvm_contract.pruv),
   [LLVM text](tests/spec/r6z1_text_llvm.pruv),
@@ -5980,10 +6015,18 @@ and R-6z1-7.
   [NaN postcondition](tests/must_reject/sdl36_f64_host_bytes_ensures.pruv),
   [trusted signature](tests/spec/r6z1_foreign_scalar_llvm.pruv), [trusted runtime](tests/runtime/sdl36_rt_f64_foreign.pruv),
   [trusted postcondition](tests/must_reject/sdl36_f64_foreign_ensures.pruv).
-  Other floating-point host signatures, including nested record parameters,
-  raw C entries, and trusted calls combining `f64` with optional results keep the LLVM `codegen/unsupported_type`
+  R-6z1-7d (SD-LANG-37): a typed LLVM host entry may take, return or update (`inout`) a nested flat record (fields
+  `f64`, `i64`, `bool` or another such record, at most 16 deep) in the C layout of the record, as the Rust back end does
+  ([nested record](tests/spec/r6z1_host_nested_record_llvm.pruv), [runtime](tests/runtime/sdl37_rt_f64_nested.pruv),
+  [nested postcondition](tests/must_reject/sdl37_f64_nested_host_ensures.pruv)).
+  R-6z1-7e (SD-LANG-37): a trusted Rust call with `f64` arguments may return `Option<i64>`, `Option<bool>`, `Result<i64>`
+  or `Result<bool>` on LLVM; the adapter writes the tag and payload words and the caller rebuilds the value, so `None`,
+  `Err(e)` and the payloads come back as in Rust ([optional foreign result](tests/spec/r6z1_foreign_mixed_llvm.pruv),
+  [runtime](tests/runtime/sdl37_rt_f64_foreign_opt.pruv), [postcondition](tests/must_reject/sdl37_f64_foreign_opt_ensures.pruv),
+  [`Option<f64>` result](tests/must_reject/sdl37_f64_foreign_opt_f64.pruv) stays `type/foreign_signature`).
+  Other floating-point host signatures, including raw C entries, keep the LLVM `codegen/unsupported_type`
   diagnostic (a raw C entry whose signature also fails the raw-entry integer check reports that earlier
-  `codegen/small_int_unsupported` first; the `f64` check runs after it) ([nested record](tests/spec/r6z1_host_nested_record_llvm.pruv), [raw C](tests/spec/r6z1_host_raw_c_llvm.pruv), [optional foreign result](tests/spec/r6z1_foreign_mixed_llvm.pruv)). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
+  `codegen/small_int_unsupported` first; the `f64` check runs after it) ([raw C](tests/spec/r6z1_host_raw_c_llvm.pruv)). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
   host arrays do ([runtime](tests/runtime/sdl33_rt_f64_host_len.pruv)). Tests:
   [LLVM record across the host ABI](tests/spec/r6z1_compound_llvm.pruv),
   [host and trusted](tests/spec/r6z1_host.pruv), [G6 turns](tests/spec/r6z1_g6_turns.pruv),

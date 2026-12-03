@@ -1,0 +1,41 @@
+// spec: R-6g4-7 accept
+struct Buf { data: [u8] }
+fn cut(inout p: [u8], n: i64) -> ()
+  requires n >= 0
+  ensures len(p) <= n && len(p) <= len(old(p))
+{
+  p.truncate(n);
+}
+fn keep(inout a: [i64]) -> ()
+  requires len(a) >= 3 && a[1] == 7
+  ensures len(a) == 2 && a[1] == 7 && a[0] == old(a)[0]
+{
+  a.truncate(2);
+}
+fn past(inout a: [i64]) -> ()
+  requires len(a) >= 2
+  ensures len(a) == len(old(a)) && a[1] == old(a)[1]
+{
+  let m: i64 = len(a) + 1;
+  a.truncate(m);
+}
+fn field(inout b: Buf) -> ()
+  requires len(b.data) == 8
+  ensures len(b.data) == 3 && b.data[2] == old(b.data)[2]
+{
+  b.data.truncate(3);
+}
+pub fn checksum() -> i64 ! alloc {
+  let mut a: [i64] = alloc(6, 19);
+  a[1] = 7;
+  keep(inout a);
+  past(inout a);
+  arr_truncate(inout a, 2);
+  let mut p: [u8] = alloc(5, 4);
+  cut(inout p, 4);
+  p.truncate(0);
+  let data: [u8] = alloc(8, 30);
+  let mut b: Buf = Buf { data: move data };
+  field(inout b);
+  return 1000 * len(a) + 100 * a[1] + 10 * len(p) + len(b.data) + b.data[2];
+}
