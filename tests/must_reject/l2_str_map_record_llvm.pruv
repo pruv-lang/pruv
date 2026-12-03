@@ -1,0 +1,7 @@
+// L-2 scope: a String-keyed map with a record value stays on the Rust backend (L-3)
+struct Ttl { a: i64, b: i64 }
+fn f() -> i64 ! alloc {
+  let m: HashMap<String, Ttl> = map_new::<String, Ttl>();
+  return len(m);
+}
+pub fn main() -> () { return; }

@@ -209,7 +209,7 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
     // the bodies themselves. Mask native maps in its private copy so that scan
     // only discovers adapters needed by LLVM.
     fn shim_map_ty(ty: &mut String) {
-        if u16_map_value(ty).is_some() {
+        if native_map_value(ty).is_some() {
             *ty = "unit".to_string();
         }
     }
@@ -243,8 +243,8 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                 if shim {
                     if matches!(c.name.as_str(), "str_parse_f64" | "string_push_f64") {
                         c.name = format!("pruv_native_{}", c.name);
-                    } else if u16_map_call(c).is_some() {
-                        c.name = format!("pruv_native_u16_{}", c.name);
+                    } else if native_map_call(c).is_some() {
+                        c.name = format!("pruv_native_{}_{}", native_map_unit(native_map_call_ty(c).unwrap_or("")), c.name);
                     }
                     shim_expr_ty(&mut c.ty);
                 }
@@ -474,8 +474,9 @@ pub const ARR: &str = "{ ptr, i64, i64 }"; // P3: owned buffer inside the module
 pub const VIEW: &str = "{ ptr, i64 }";
 
 /// The function returns a view of its `from` sources.
+/// R-6g9-19: a static text result (codegen::static_str_fn) is the same view of a read-only literal global.
 pub fn view_ret(f: &Function) -> bool {
-    f.borrowed_result && is_arr_name(&f.ret)
+    (f.borrowed_result && is_arr_name(&f.ret)) || crate::codegen::static_str_fn(f)
 }
 
 // P3: pruv_alloc / pruv_copy (and pruv_alloc_u8 / pruv_copy_v2 in DECLS_U8) are inline module copies of the
@@ -1520,9 +1521,36 @@ pub fn has_ext_sig(f: &Function, tt: &TypeTable) -> bool {
     f.params.iter().any(|p| is_ext_t(tt, &p.ty)) || is_ext_t(tt, &f.ret)
 }
 
+/// L-LG11: an entry result with an owned String in the Some / Ok slot leaves through the out pointer as a tagged
+/// descriptor; the value is the C size in bytes (tag words, the R-6p-13 String descriptor, the i64 error word).
+pub(crate) fn host_string_sum(t: &str) -> Option<usize> {
+    if t == "option<string>" { return Some(32); }
+    if !t.starts_with("result<") || g_error(t) != "i64" { return None; }
+    match g_arg(t) { "string" => Some(40), "option<string>" => Some(48), _ => None }
+}
+
+/// L-LG11: the result is `Result<Option<String>, i64>` (the Some flag word sits before the descriptor).
+pub(crate) fn host_string_sum_nested(t: &str) -> bool {
+    host_string_sum(t) == Some(48)
+}
+
+/// L-LG13: a read or `take` Vec<String> entry parameter crosses as an R-6p-13 descriptor of String descriptors. It is
+/// the only Vec<String> parameter and every other parameter is a plain bool / integer, so no other argument can alias
+/// its element buffers (the wrapper checks each descriptor and its UTF-8, not cross-element overlap).
+pub(crate) fn host_vec_string(f: &Function, p: &Param) -> bool {
+    p.ty == "vec<string>" && p.mode_pos.is_none() && f.params.iter().all(|o| o.name == p.name
+        || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char())))
+}
+
+/// L-LG10: a read `Option<[u16]>` entry parameter (present flag + pointer + length), next to plain bool/int params only.
+pub(crate) fn host_opt_u16(f: &Function, p: &Param) -> bool {
+    p.ty == "option<array_u16>" && !p.take && p.mode_pos.is_none() && f.params.iter().all(|o| o.name == p.name
+        || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char())))
+}
+
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
-    (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none()) || f.params.iter().any(|p|
-        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none())
+    (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
+        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p))
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -1835,6 +1863,7 @@ pub struct Mod {
     /// P17a: some eq_range lowers to a memcmp call (declare i32 @memcmp)
     pub memcmp: bool,
     u16_map: bool,
+    str_map: bool,
     /// LB6 MC: some find_byte lowers to a memchr call (declare ptr @memchr)
     pub memchr: bool,
     /// R-6p-20b: llvm.cttz widths used by trailing_zeros, ascending
@@ -1901,6 +1930,7 @@ impl Mod {
             regrow_narrow: false,
             memcmp: false,
             u16_map: false,
+            str_map: false,
             memchr: false,
             cttz: BTreeSet::new(),
             range_nodes: Vec::new(),
@@ -3722,9 +3752,9 @@ impl<'a> FnGen<'a> {
 
     fn g6_drop(&mut self, v: &V) -> R<()> {
         let ty = need_ty(&v.ty)?.to_string();
-        if u16_map_value(&ty).is_some() {
-            self.m.u16_map = true;
-            return self.ins(format!("call void @pruv_u16_map_drop(ptr {})", v.a));
+        if native_map_value(&ty).is_some() {
+            let unit = self.use_map(&ty);
+            return self.ins(format!("call void @pruv_{unit}_map_drop(ptr {})", v.a));
         }
         let sym = crate::foreign_shim::drop_sym(&ty)?;
         self.g6_call(&sym, "void", &[("ptr".to_string(), v.a.clone())])?;
@@ -4402,7 +4432,7 @@ impl<'a> FnGen<'a> {
                 names.insert(p.name.clone(), Bind::Ssa(V::new(vkind(&p.ty), format!("%p.{}", n))));
             } else if is_collection(&p.ty) {
                 // G6 A3
-                self.bridge |= u16_map_value(&p.ty).is_none();
+                self.bridge |= native_map_value(&p.ty).is_none();
                 if p.take {
                     // consuming parameter: an owner slot (the callee drops it unless it is moved out)
                     let sl = self.new_slot(&p.name, &p.ty)?;
@@ -5485,9 +5515,12 @@ impl<'a> FnGen<'a> {
             }
             Stmt::Let(x) if self.m.stack.contains(x) && !self.resize_slots.contains(&x.name) => self.stack_let(x),
             Stmt::Let(x) if self.m.stack.base.lit(x) && !self.cost
-                || matches!(x.value, Expr::StrLit(_)) && self.static_strs.contains(&x.name) => {
+                || matches!(x.value, Expr::StrLit(_)) && self.static_strs.contains(&x.name)
+                || matches!(&x.value, Expr::Call(c) if self.funcs.get(&c.name).is_some_and(|g| crate::codegen::static_str_fn(g))) => {
                 // P3: a borrowed literal local binds the read-only global directly: no copy, never freed. R-6g9-3: so
-                // does a static text local (the checker charged it no alloc), also in a recursive or metered function
+                // does a static text local (the checker charged it no alloc), also in a recursive or metered function.
+                // R-6g9-19 (L-1): so does the { ptr, len } view a static text fn returns (the checker only lets an
+                // immutable `let x: str` bind it, and every read of x borrows)
                 self.begin_temps();
                 let v = self.ev(&x.value, false)?;
                 let sl = self.new_slot(&x.name, &x.ty)?;
@@ -5893,8 +5926,8 @@ impl<'a> FnGen<'a> {
                 self.end_temps()
             }
             Stmt::Match(x) if matches!(&x.scrutinee, Expr::Call(c) if c.name == "map_get_mut"
-                && !self.funcs.contains_key(&c.name) && u16_map_call(c).is_some()) => {
-                self.u16_map_match(x)
+                && !self.funcs.contains_key(&c.name) && native_map_call(c).is_some()) => {
+                self.native_map_match(x)
             }
             Stmt::Match(x) if matches!(&x.scrutinee, Expr::Call(c) if matches!(c.name.as_str(), "vec_at_mut" | "vec_pop_front")
                 && !self.funcs.contains_key(&c.name) && native_vec_call_elem(c).is_some()) => {
@@ -7210,7 +7243,7 @@ impl<'a> FnGen<'a> {
             if x.k == Kind::Coll {
                 // G6 A3
                 let ty = need_ty(&x.ty)?.to_string();
-                if u16_map_value(&ty).is_some() {
+                if native_map_value(&ty).is_some() {
                     return Ok(V::new(Kind::I64, self.op(format!("load i64, ptr {}", x.a))?));
                 }
                 let sym = crate::foreign_shim::len_sym(&ty)?;
@@ -8571,6 +8604,10 @@ impl<'a> FnGen<'a> {
                     }
                     let trimmed = self.op(format!("insertvalue {ARR} {value}, i64 {count}, 1"))?;
                     self.ins(format!("store {ARR} {trimmed}, ptr {ptr}"))?;
+                    if !deque && self.m.record_handoffs.contains(elem) {
+                        // a take handoff still covers the old length; its failure drop must not see dropped slots
+                        self.ins(format!("call void @pruv_record_length(ptr {}, i64 {count})", vec.data))?;
+                    }
                     self.br(&done)?;
                     self.place(&done);
                 }
@@ -8659,6 +8696,9 @@ impl<'a> FnGen<'a> {
                 let left = self.op(format!("sub i64 {}, {gone}", vec.len))?;
                 let lp = g9_gep(self, header, &ptr, 1)?;
                 self.ins(format!("store i64 {left}, ptr {lp}"))?;
+                if !deque && self.m.record_handoffs.contains(elem) {
+                    self.ins(format!("call void @pruv_record_length(ptr {}, i64 {left})", vec.data))?;
+                }
                 Ok(V::unit())
             }
             "vec_get" => {
@@ -8801,7 +8841,7 @@ impl<'a> FnGen<'a> {
                 let old = self.op(format!("mul i64 {cap}, {size}"))?;
                 let bytes = self.op(format!("mul i64 {want}, {size}"))?;
                 let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?;
-                if self.m.track_handoffs && g6_scalar(elem) {
+                if self.m.track_handoffs && (g6_scalar(elem) || self.m.record_handoffs.contains(elem)) {
                     self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {bytes})"))?;
                 }
                 let a = self.op(format!("insertvalue {ARR} {value}, ptr {fresh}, 0"))?;
@@ -8995,23 +9035,25 @@ impl<'a> FnGen<'a> {
     }
 
     // Evaluate the map and borrowed key once, in source order.
-    fn u16_map_lookup(&mut self, call: &Call) -> R<(String, String, String)> {
+    fn native_map_lookup(&mut self, call: &Call) -> R<(String, String, String)> {
         let map = arg(&call.args, 0)?;
         let map = if let Expr::InoutArg(a) = map { &a.expr } else { map };
+        let unit = native_map_unit(native_map_call_ty(call).unwrap_or(""));
         let map = self.ev(map, false)?.a;
         let key = self.ev(arg(&call.args, 1)?, false)?;
-        let hash = self.op(format!("call i64 @pruv_u16_key_hash(ptr {}, i64 {})", key.a, key.b))?;
-        let link = self.op(format!("call ptr @pruv_u16_map_find(ptr {map}, ptr {}, i64 {}, i64 {hash})", key.a, key.b))?;
+        let key = self.map_key_parts(key)?;
+        let hash = self.op(format!("call i64 @pruv_{unit}_key_hash(ptr {}, i64 {})", key.a, key.b))?;
+        let link = self.op(format!("call ptr @pruv_{unit}_map_find(ptr {map}, ptr {}, i64 {}, i64 {hash})", key.a, key.b))?;
         let node = self.op(format!("load ptr, ptr {link}"))?;
         Ok((map, link, node))
     }
 
-    fn u16_map_match(&mut self, m: &Match) -> R<()> {
+    fn native_map_match(&mut self, m: &Match) -> R<()> {
         let Expr::Call(call) = &m.scrutinee else { return Err(IDX_ERR.to_string()) };
-        let elem = u16_map_call(call).ok_or_else(|| IDX_ERR.to_string())?;
-        self.m.u16_map = true;
+        let elem = native_map_call(call).ok_or_else(|| IDX_ERR.to_string())?;
+        let unit = self.use_map(native_map_call_ty(call).unwrap_or(""));
         self.begin_temps();
-        let (_, _, node) = self.u16_map_lookup(call)?;
+        let (_, _, node) = self.native_map_lookup(call)?;
         self.end_temps()?;
         let present = self.op(format!("icmp ne ptr {node}, null"))?;
         let some = self.label("armT");
@@ -9024,7 +9066,7 @@ impl<'a> FnGen<'a> {
             self.place(if is_some { &some } else { &none });
             let mut bindings = Vec::new();
             if let Some(name) = arm.binders.first().filter(|_| is_some) {
-                let slot = self.op(format!("getelementptr %pruv_u16_entry, ptr {node}, i32 0, i32 3"))?;
+                let slot = self.op(format!("getelementptr %pruv_{unit}_entry, ptr {node}, i32 0, i32 3"))?;
                 bindings.push((name.clone(), Bind::Slot(V::agg(slot, elem))));
             }
             if self.run_block(&arm.body, bindings)? {
@@ -9036,11 +9078,28 @@ impl<'a> FnGen<'a> {
         Ok(())
     }
 
-    fn u16_map_catalog_call(&mut self, e: &Call, elem: &str, owned: bool) -> R<V> {
-        self.m.u16_map = true;
+    // L-2: a String key (a call result or a local read) is a `{ ptr, len, cap }` value; the table takes its parts.
+    fn map_key_parts(&mut self, key: V) -> R<V> {
+        if key.b != "None" || key.ty.as_deref() != Some("string") {
+            return Ok(key);
+        }
+        let mut parts = V::with_b(Kind::Arr, self.op(format!("extractvalue {ARR} {}, 0", key.a))?,
+            self.op(format!("extractvalue {ARR} {}, 1", key.a))?);
+        parts.c = Some(self.op(format!("extractvalue {ARR} {}, 2", key.a))?);
+        Ok(parts)
+    }
+
+    fn use_map(&mut self, ty: &str) -> &'static str {
+        let unit = native_map_unit(ty);
+        if unit == "str" { self.m.str_map = true; } else { self.m.u16_map = true; }
+        unit
+    }
+
+    fn native_map_catalog_call(&mut self, e: &Call, elem: &str, owned: bool) -> R<V> {
+        let unit = self.use_map(native_map_call_ty(e).unwrap_or(""));
         let lt = lty(elem);
         let map = match e.name.as_str() {
-            "map_new" => self.op("call ptr @pruv_u16_map_new()".to_string())?,
+            "map_new" => self.op(format!("call ptr @pruv_{unit}_map_new()"))?,
             "map_insert" => {
                 // The moved map and key stay live in the temporary region until all arguments succeed.
                 let map = self.ev(arg(&e.args, 0)?, true)?;
@@ -9054,26 +9113,49 @@ impl<'a> FnGen<'a> {
                     region.len() - 1
                 });
                 let value = self.ev(arg(&e.args, 2)?, false)?;
-                if let Some(region) = self.temps.last_mut() {
-                    for index in [key_pending, map_pending].into_iter().flatten() {
-                        region.remove(index);
-                    }
+                // The key moves into the map at the call; the map stays in the temporary region until the checks
+                // below pass, so a failed check frees it (with the inserted key) before the exit.
+                if let (Some(region), Some(index)) = (self.temps.last_mut(), key_pending) {
+                    region.remove(index);
                 }
-                let slot = self.op(format!("call ptr @pruv_u16_map_insert(ptr {}, ptr {}, i64 {}, i64 {})",
+                let key = self.map_key_parts(key)?;
+                let checks = self.m.foreign_requires || self.m.foreign_budget.is_some();
+                let old = if checks { Some(self.op(format!("load i64, ptr {}", map.a))?) } else { None };
+                let slot = self.op(format!("call ptr @pruv_{unit}_map_insert(ptr {}, ptr {}, i64 {}, i64 {})",
                     map.a, key.a, key.b, capof(&key)))?;
                 self.ins(format!("store {lt} {}, ptr {slot}", value.a))?;
+                if let Some(old) = old {
+                    // SD-LANG-40L audit: the checks of the Rust map_insert shim. The new length tells whether k was
+                    // present (len(m) did not grow), so `k in m || len(m) < 2^40` and the budget are decided after the
+                    // call; a failure frees the map and exits, so the order is not observable. Under `all` the shim charges len(m) for
+                    // the snapshot, 1 for the insert and 1 per other old entry: len(m) + len(result) in total.
+                    let new = self.op(format!("load i64, ptr {}", map.a))?;
+                    if self.m.foreign_requires {
+                        let small = self.op(format!("icmp ult i64 {old}, {}", 1u64 << 40))?;
+                        let present = self.op(format!("icmp eq i64 {new}, {old}"))?;
+                        let ok = self.op(format!("or i1 {small}, {present}"))?;
+                        self.string_guard(&ok, "map_insert", "k in m || len(m) < 2^40")?;
+                    }
+                    if self.m.foreign_budget.is_some() {
+                        let cost = self.op(format!("add i64 {old}, {new}"))?;
+                        self.string_charge("map_insert", &cost)?;
+                    }
+                }
+                if let (Some(region), Some(index)) = (self.temps.last_mut(), map_pending) {
+                    region.remove(index);
+                }
                 map.a
             }
             "map_remove" => {
-                let (map, link, node) = self.u16_map_lookup(e)?;
-                let removed = self.op(format!("call i1 @pruv_u16_map_remove(ptr {map}, ptr {link}, ptr {node})"))?;
+                let (map, link, node) = self.native_map_lookup(e)?;
+                let removed = self.op(format!("call i1 @pruv_{unit}_map_remove(ptr {map}, ptr {link}, ptr {node})"))?;
                 return Ok(V::new(Kind::I1, removed));
             }
             "map_get" => {
-                let (_, _, node) = self.u16_map_lookup(e)?;
+                let (_, _, node) = self.native_map_lookup(e)?;
                 let present = self.op(format!("icmp ne ptr {node}, null"))?;
-                let slot = self.op(format!("getelementptr %pruv_u16_entry, ptr {node}, i32 0, i32 3"))?;
-                let safe = self.op(format!("select i1 {present}, ptr {slot}, ptr @pruv_u16_map_zero"))?;
+                let slot = self.op(format!("getelementptr %pruv_{unit}_entry, ptr {node}, i32 0, i32 3"))?;
+                let safe = self.op(format!("select i1 {present}, ptr {slot}, ptr @pruv_{unit}_map_zero"))?;
                 let value = self.op(format!("load {lt}, ptr {safe}"))?;
                 if elem == "i64" {
                     return Ok(V::with_b(Kind::Opt, present, value));
@@ -9091,8 +9173,8 @@ impl<'a> FnGen<'a> {
 
     fn catalog_call(&mut self, e: &Call, owned: bool) -> R<V> {
         let n = e.name.as_str();
-        if let Some(elem) = u16_map_call(e) {
-            return self.u16_map_catalog_call(e, elem, owned);
+        if let Some(elem) = native_map_call(e) {
+            return self.native_map_catalog_call(e, elem, owned);
         }
         if let Some(elem) = native_vec_call_elem(e) {
             return self.native_vec_call(e, elem, owned);
@@ -9440,7 +9522,9 @@ impl<'a> FnGen<'a> {
                 let value = self.cev(e)?;
                 self.spill(&value)
             }
-            Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|ty| native_deque(ty) || ty == "vec<f64>" || crate::gtype::key_is_owned_descriptor(ty)) => {
+            // LMAPM-G1: a Vec<record> element is addressed in place too (`v[i].x` in a runtime requires)
+            Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|ty| native_deque(ty) || ty == "vec<f64>" || crate::gtype::key_is_owned_descriptor(ty)
+                || native_vec_elem(ty).is_some_and(|e| crate::emit_common::is_user_key(e))) => {
                 let ty = need_ty(expr_ty(&x.array))?;
                 let elem = native_vec_elem(ty).ok_or_else(|| IDX_ERR.to_string())?;
                 let ptr = self.cx(&x.array)?;
@@ -10148,7 +10232,7 @@ impl<'a> FnGen<'a> {
                     if v.k == Kind::Coll {
                         // G6 A3
                         let vty = need_ty(&v.ty)?.to_string();
-                        let ln = if u16_map_value(&vty).is_some() {
+                        let ln = if native_map_value(&vty).is_some() {
                             self.op(format!("load i64, ptr {}", v.a))?
                         } else {
                             let sym = crate::foreign_shim::len_sym(&vty)?;
@@ -11310,6 +11394,9 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
             let p = g9_gep(&mut g, header, "%v", field)?;
             g.ins(format!("store i64 0, ptr {p}"))?;
         }
+        if !deque && g.m.record_handoffs.contains(elem) {
+            g.ins(format!("call void @pruv_record_length(ptr {}, i64 0)", vec.data))?;
+        }
         g.term("ret void".to_string())?;
         out.push(g.render(&format!("define internal void @pruv_{tag}clear__{elem}(ptr %v)")));
     }
@@ -11891,31 +11978,53 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
     }
 }
 
-fn u16_map_value(ty: &str) -> Option<&str> {
-    let value = ty.strip_prefix("hashmap<array_u16,")?.strip_suffix('>')?;
-    g6_scalar(value).then_some(value)
+/// A native map's IR unit (`u16`: P17a `[u16]` keys; `str`: L-2 UTF-8 String keys) and its scalar value type.
+fn native_map(ty: &str) -> Option<(&'static str, &str)> {
+    if let Some(value) = ty.strip_prefix("hashmap<array_u16,").and_then(|t| t.strip_suffix('>')) {
+        return g6_scalar(value).then_some(("u16", value));
+    }
+    // L-2 (plan_map_string step 1): String keys with i64 / bool values; other values stay on the Rust backend
+    let value = ty.strip_prefix("hashmap<string,")?.strip_suffix('>')?;
+    matches!(value, "i64" | "bool").then_some(("str", value))
 }
 
-fn u16_map_call(call: &Call) -> Option<&str> {
+fn native_map_value(ty: &str) -> Option<&str> {
+    native_map(ty).map(|(_, value)| value)
+}
+
+fn native_map_unit(ty: &str) -> &'static str {
+    native_map(ty).map_or("u16", |(unit, _)| unit)
+}
+
+fn native_map_call_ty(call: &Call) -> Option<&str> {
+    let ty = match call.name.as_str() {
+        "map_new" => call.ty.as_deref()?,
+        "map_insert" | "map_get" | "map_get_mut" | "map_remove" => native_vec_call_ty(call)?,
+        _ => return None,
+    };
+    native_map(ty).is_some().then_some(ty)
+}
+
+fn native_map_call(call: &Call) -> Option<&str> {
     match call.name.as_str() {
-        "map_new" => u16_map_value(call.ty.as_deref()?),
+        "map_new" => native_map_value(call.ty.as_deref()?),
         "map_insert" | "map_get" | "map_get_mut" | "map_remove" => {
-            u16_map_value(native_vec_call_ty(call)?)
+            native_map_value(native_vec_call_ty(call)?)
         }
         _ => None,
     }
 }
 
-fn uses_u16_map(prog: &Program) -> bool {
+fn uses_native_map(prog: &Program) -> bool {
     use crate::foreign_shim::{walk_stmts, Node};
     prog.functions.iter().any(|f| {
-        let mut found = u16_map_value(&f.ret).is_some()
-            || f.params.iter().any(|p| u16_map_value(&p.ty).is_some());
+        let mut found = native_map_value(&f.ret).is_some()
+            || f.params.iter().any(|p| native_map_value(&p.ty).is_some());
         if !found {
             walk_stmts(&f.body, &mut |node| {
                 found |= match node {
-                    Node::Let(l) => u16_map_value(&l.ty).is_some(),
-                    Node::Expr(e) => expr_ty(e).as_deref().and_then(u16_map_value).is_some(),
+                    Node::Let(l) => native_map_value(&l.ty).is_some(),
+                    Node::Expr(e) => expr_ty(e).as_deref().and_then(native_map_value).is_some(),
                     Node::ForMap(_) => false,
                 };
             });
@@ -11930,6 +12039,16 @@ const U16_MAP_TYPES: &str = "\
 %pruv_u16_map = type { i64, i64, ptr }
 %pruv_u16_entry = type { ptr, i64, { ptr, i64, i64 }, i64 }
 @pruv_u16_map_zero = private constant i64 0\n";
+
+// The `str` table is the same code over UTF-8 bytes (L-2): i8 units, byte length, byte buffers.
+fn native_map_ir(unit: &str, src: &str) -> String {
+    if unit == "u16" {
+        return src.to_string();
+    }
+    src.replace("pruv_u16_", "pruv_str_").replace("i16", "i8")
+        .replace("%bytes = mul i64 %len, 2", "%bytes = mul i64 %len, 1")
+        .replace("i64 %cap, i64 2, i64 2", "i64 %cap, i64 1, i64 1")
+}
 
 const U16_MAP_IR: &str = r#"
 define internal ptr @pruv_u16_map_new() {
@@ -12168,7 +12287,7 @@ fn g6_coll_ok(t: &str, records: &HashSet<&str>) -> bool {
     match GType::try_from_key(t) {
         Ok(g) => match g.name.as_str() {
             "vec" => g.args.first().map_or(false, |a| g6_scalar(&a.to_key())),
-            "hashmap" => u16_map_value(t).is_some()
+            "hashmap" => native_map_value(t).is_some()
                 || compound_f64_map(&g.args, records)
                 || g.args.len() >= 2 && g6_scalar(&g.args[0].to_key()) && g6_scalar(&g.args[1].to_key()),
             _ => matches!(g.name.as_str(), "string" | "file" | "process" | "process_args" | "socket" | "listener" | "loop"),
@@ -12348,10 +12467,6 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             }
         }
     }
-    // R-6g9-19: the caller does not free a static text result
-    if let Some(f) = prog.functions.iter().find(|f| crate::codegen::static_str_fn(f)) {
-        return backend(f.line, f.col, "a static text result (R-6g9-19)");
-    }
     crate::foreign::first_g6_use(prog)?;
     let map_records = crate::emit_common::f64_map_records(prog);
     let vec_elems = recursive_vec_elements(prog);
@@ -12373,7 +12488,8 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             return Some(rust_error(field.line, field.col, "HashSet"));
         }
     }
-    let rust_type = |key: &str| needs_rust(&crate::gtype::GType::from_key(key));
+    // L-2: a String-key map with i64 / bool values is a native table on LLVM
+    let rust_type = |key: &str| needs_rust(&crate::gtype::GType::from_key(key)) && native_map(key).is_none();
     let funcs: HashMap<_, _> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     for f in &prog.functions {
         if f.foreign.is_some() {
@@ -12440,7 +12556,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         "string_push_int" | "string_push_int_pad" if !funcs.contains_key(c.name.as_str()) => {
                             rust_only.push((c.line, c.col, "integer text (P17)"))
                         }
-                        "map_remove" if u16_map_call(c).is_none() => rust_only.push((c.line, c.col, "map_remove")),
+                        "map_remove" if native_map_call_ty(c).is_none_or(|t| native_map_unit(t) == "str") => rust_only.push((c.line, c.col, "map_remove")),
                         "map_take" => rust_only.push((c.line, c.col, "map_take")),
                         "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),
                         "vec_truncate" | "vec_reverse" if !funcs.contains_key(c.name.as_str()) && native_vec_call_elem(c).is_none() => {
@@ -12455,7 +12571,10 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         // SD-LANG-17 (gap 32b): native vectors and deques drain on LLVM; other element kinds stay
                         // rust_only
                         "vec_drain" if native_vec_call_elem(c).is_none() => rust_only.push((c.line, c.col, "vec_drain")),
-                        "map_get_mut" if u16_map_call(c).is_none() => bad.push((c.line, c.col)),
+                        "map_get_mut" if native_map_call_ty(c).is_some_and(|t| native_map_unit(t) == "str") => {
+                            rust_only.push((c.line, c.col, "map_get_mut"))
+                        }
+                        "map_get_mut" if native_map_call(c).is_none() => bad.push((c.line, c.col)),
                         "vec_reserve"
                             if !c.inst.as_ref().and_then(|i| i.args.first()).is_some_and(|a| {
                                 let k = a.to_key();
@@ -12470,7 +12589,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         if let Some(inst) = &c.inst {
                             let compound_map = matches!(c.name.as_str(), "map_new" | "map_get" | "map_insert")
                                 && compound_f64_map(&inst.args, &map_records);
-                            if !compound_map && u16_map_call(c).is_none() && !inst.args.iter().all(|a| g6_scalar(&a.to_key())) {
+                            if !compound_map && native_map_call(c).is_none() && !inst.args.iter().all(|a| g6_scalar(&a.to_key())) {
                                 bad.push((c.line, c.col));
                             }
                         }
@@ -12672,6 +12791,9 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         && !is_coll_fn(f)
         && !host_unsupported_ext(f, tt)
         && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some()))
+        // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
+        // handoff is registered per host entry)
+        && (host || !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p)))
         && !has_take_array(f)
         && !f.borrowed_result // A borrowed result never crosses the host boundary
         && (host || (!explicit && !crate::emit_common::has_llvm_unsupported_int_sig(f, tt)))
@@ -13131,6 +13253,10 @@ fn gen_llvm_body(
         None => Vec::new(),
     };
     m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
+    // L-LG13: a taken Vec<String> is restored to the host on a failing check like a record vector
+    if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.take && host_vec_string(f, p))) {
+        m.record_handoffs.insert("string".to_string());
+    }
     for p in prog.functions.iter().zip(&hosts).filter(|(_,h)| **h).flat_map(|(f,_)| &f.params).filter(|p| p.take) {
         if let Some(s) = host_tuple(&tt, &p.ty) {
             m.tuple_handoffs = true;
@@ -13264,7 +13390,7 @@ fn gen_llvm_body(
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
     let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
     let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()));
-    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
+    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p))) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
     let mut g6decls = String::new();
@@ -13307,7 +13433,8 @@ fn gen_llvm_body(
         "{}{}\n{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n{}",
         if target == AbiTarget::WinX64 { WIN_X64_HEADER } else { "" },
         m.render_strings(),
-        type_defs(&tt) + if m.u16_map { U16_MAP_TYPES } else { "" },
+        type_defs(&tt) + &if m.u16_map { U16_MAP_TYPES.to_string() } else { String::new() }
+            + &if m.str_map { native_map_ir("str", U16_MAP_TYPES) } else { String::new() },
         if prog.types.is_empty() { "" } else { "\n" },
         // u64/usize share the unsigned i64 intrinsics that Vec growth and DECLS_OVERLAP declare below
         format!("{}{}", DECLS, m.narrow_overflow_decls.iter().filter(|(ty, prefix, name)| !(*ty == "i64" && *prefix == "u"
@@ -13320,7 +13447,7 @@ fn gen_llvm_body(
         // G2 B2: DECLS_U8 if u8, bool or str is used, and DECLS_STR at the very end if str is used
         // G6 A3: DECLS_U8 also when string_to_str copies through pruv_copy_v2
         // G9 A3: DECLS_U8 also for a [u8] / [bool] buffer field
-        if uses_array_type(prog, "array_u8") || uses_array_type(prog, "array_bool") || has_str || m.g6_v2 || g9_u8 || alloc_narrow || m.u16_map
+        if uses_array_type(prog, "array_u8") || uses_array_type(prog, "array_bool") || has_str || m.g6_v2 || g9_u8 || alloc_narrow || m.u16_map || m.str_map
             // P2-7: the [u16] scan runs last, only when nothing cheaper already needs DECLS_U8
             || uses_array_type(prog, ARRAY_U16) || type_has_field(prog, ARRAY_U16) {
             DECLS_U8
@@ -13330,7 +13457,7 @@ fn gen_llvm_body(
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
         if enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
-        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some()))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
+        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p)))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",
             if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
             if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),
@@ -13351,7 +13478,7 @@ fn gen_llvm_body(
         if m.regrow_narrow { DECLS_REGROW_NARROW } else { "" },
         format!("{}{}{}{}",
             if memmove { "declare void @llvm.memmove.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)\n" } else { "" },
-            if m.memcmp || m.u16_map { "declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind readonly\n" } else { "" }, // P17a
+            if m.memcmp || m.u16_map || m.str_map { "declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind readonly\n" } else { "" }, // P17a
             if m.memchr { "declare ptr @memchr(ptr, i32, i64) nounwind readonly\n" } else { "" }, // LB6 MC
             m.cttz.iter().map(|w| format!("declare i{w} @llvm.cttz.i{w}(i{w}, i1 immarg)\n")).collect::<String>()), // R-6p-20b
         g6decls,
@@ -13377,7 +13504,10 @@ fn gen_llvm_body(
     if m.u16_map {
         ir.push_str(U16_MAP_IR);
     }
-    let native_maps = m.u16_map || is_g6 && uses_u16_map(prog);
+    if m.str_map {
+        ir.push_str(&native_map_ir("str", U16_MAP_IR));
+    }
+    let native_maps = m.u16_map || m.str_map || is_g6 && uses_native_map(prog);
     let mut shim = if is_g6 && (!m.g6_decls.is_empty() || m.g6_bridge || vec_elems.is_empty() && !native_maps && !m.f64_text) {
         let shim_prog = if native_maps || m.f64_text { llvm_program_copy(prog, true) } else { None };
         Some(crate::foreign_shim::build_shim(shim_prog.as_ref().unwrap_or(prog), verified, trust_callers, budget, foreign_checks, &m.g6_unbox.iter().cloned().collect::<Vec<String>>(), &m.sym_pre)?)

@@ -313,8 +313,8 @@ Bundle LG1 (cap 2 hours) for REQ-PORT-2.
   unchanged); checked builds keep the length precondition inline, `--foreign-checks all` keeps the catalog helper.
 - G3 record `&T` argument of a trusted fn: done in LG1-2 (R-6d-4, `trusted rust struct`), Rust only; LLVM
   `codegen/unsupported_type`.
-- G1 literal-only `str` result as `&'static str`: narrow step done in LG1-2 (R-6g9-19, borrow-only `let`), Rust
-  only; LLVM rejects (`codegen/unsupported_type`). Same section.
+- G1 literal-only `str` result as `&'static str`: narrow step done in LG1-2 (R-6g9-19, borrow-only `let`) on Rust;
+  LLVM done in L-1 (SD-LANG-39L): a `{ ptr, len }` view of the literal global, nothing freed. Same section.
 - G4 callback argument of a trusted fn (P13). The hand importer passes
   `verify: &mut dyn FnMut(&mut Self, &str) -> Result<(), ImportError>` (bench/l3/req/hand/req.rs:388). Design: a
   trusted parameter `verify: fn(inout S, str) -> Result<(), E>` naming a Pruv fn (no captures, so no closure
@@ -333,9 +333,9 @@ boxed field (helper kept); deeper G2 contract tests (runtime both backends, two 
 LLVM unboxed-String-result `let` passes `{data, len}` for a String argument (was one `i64`); MI falls back to the
 helper when any field on the path is boxed; contract `set_contains` with a String key borrows `.as_str()`.
 
-LG1-3 (left): G1 owning-use split (static call results in fields, returns, collections) and G1 on LLVM; G4 done in P13; HashSet on
-LLVM (P17b: the LLVM map lowering has no `String` keys; a set of `i64` could reuse the `i64`-key map, `String` keys wait for
-String-key maps on LLVM); MI on LLVM as a native in-place insert (P17c: today the handle helper already updates in
+LG1-3 (left): G1 owning-use split (static call results in fields, returns, collections; the borrow-only `let` runs on LLVM since L-1); G4 done in P13; HashSet on
+LLVM (P17b: a set of `i64` could reuse the `i64`-key map; since L-2 the LLVM map lowering has `String` keys with `i64`/`bool`
+values for insert/get/len/drop, so a `String` set could reuse it; remove, get_mut, take, iteration and other values stay Rust only); MI on LLVM as a native in-place insert (P17c: today the handle helper already updates in
 place, so this is a code-size item, not a copy); host records on LLVM (needs a layout ABI with the Rust type);
 `HashSet` iteration and sets in trusted signatures. A B5 test with two `str` arguments from mixed `inout` fields (catches a swapped
 {data, len} order; audit B repro passed on both backends).
@@ -354,7 +354,7 @@ added in P13 step 0, plus SHAPE-DIFF-3 new rows (SD3-7..13; its rows 1-6 are SD2
 | SD2-4 | opencode/hand/opencode.rs 264 `civil` | `pruv_div` needs a non-negative dividend; hand uses Euclidean division on negatives (Pruv shifts the date by 2000 years) | decide (Euclidean `div_euclid`/`rem_euclid` builtins, small; P10 or a std bundle) |
 | SD2-5 | opencode/hand/opencode.rs 277 `format_iso`, 283 `format_ext` | hand uses `format!`; Pruv writes by index/push | P17 builder done (R-6e-28: `string_push_int_pad` after the sign); the bench port remains, P17-2 |
 | SD2-6 | opencode/hand/opencode.rs 900 `finish(c: Collector)` | `take` of a plain struct parameter is rejected (`take is only for array, collection or aggregate parameters`); kept as `finish(inout c)` draining into an owned vector | P10 (owned-struct `take` parameter, with P6-8 per-type struct ownership) |
-| SD3-7 | budget M12-11 (depends on M12-07) | the lane-wide `[u16]` key form needs `HashMap<[u16], i64>`: `parse/small_int_unsupported` "[: non-i64 integer and [u16] type arguments require P11" (`[u16]` parameters and views compile) | P11 (`[u16]` type arguments); P14 assessed 2026-11-30: traits do not remove the need, no key-type hook in `HashMap` lowering (section 11.4) |
+| SD3-7 | budget M12-11 (depends on M12-07) | `HashMap<[u16], i64\|bool>` local maps (create, move insert, borrowed lookup) work on Rust and LLVM (R-6e-5a). `struct S { m: HashMap<[u16], i64> }` is `type/foreign_owned_type`: `field m cannot have the collection type HashMap<[u16], i64>` (text updated SD-LANG-39F, 2026-12-04) | M12-07 (struct-field `[u16]`-key maps) |
 | SD3-8 | codex `finish` prompt/reply replay (4.3f-F remainder) | hand keeps owned strings and the clipped flag per turn; the lane keeps offsets in `ht: [i64]` and a held byte arena `hb` across pages with no contract for offset bounds or UTF-8 validity; dropping the re-check gives `index_oob` (`held_prompt`) and `utf8_invalid` (`held_text`) | decide (a typed held-turn record across pages, P12, or a contract on the arena; not a workaround) |
 | SD3-9 | jstr J1 `units` iterator | hand keeps a pending low surrogate `Option<u16>` and yields `Option<u16>`; both rejected: `parse/small_int_unsupported` "u16: ... require P11" (a borrowed cursor struct compiles; free decode helpers stay) | P11 (`u16` type arguments) |
 | SD3-10 | access A3 non-ASCII key | hand compares against `text.encode_utf16()` without a buffer; Pruv has no UTF-16 encoder iterator (`type/unknown_fn` "encode_utf16"), builds one `[u16]` key buffer | P15-2 (`encode_utf16` with `chars()`, section 12.5) |
@@ -2186,3 +2186,25 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | `Vec` of an enum with a `String` payload truncate on LLVM | such enums are not `Vec` elements today (`type/foreign_owned_type`) |
 | bench reshape after R-6g4-2a | bench side (SHAPE-DIFF-41), unchanged |
 | codex read cells CPU (SHAPE-DIFF-34), grok gap 20 | unchanged, still open |
+
+### 19.78 SD-LANG-39F (2026-12-04, front/proof lane: ORDER F-1, health HW2-3 / HW2-4 / R-6e-31f-1)
+
+| item | done | rejects kept | proof story | LLVM |
+|---|---|---|---|---|
+| `FnOnce(inout Vec<Field>)` wrong error (BUDGET-1 Row C) | a closure-kind parameter is not a trusted fn: the `[u16]` boundary rule (R-6p-3) checks `f.trusted()` (closure and trait stubs excluded), so `edit(inout fs: Vec<Field>, f: FnOnce(inout Vec<Field>))` compiles (SPEC R-6y-7); runtime `p13_once_field_u16` | must_reject `p13_real_foreign_nested_u16` (a real trusted fn taking `Vec<Field>` stays `type/small_int_unsupported`) | unchanged | closures ride on Row A (runtime is Rust only until then) |
+| `u64` enum payload (M12-09) | SPEC R-6e-33: a direct `u64` payload is one word like `i64` (other narrow ints stay P11); runtime `m12_09_u64_enum` (0, 2^63, `u64::MAX`, contracts) | `m12_09_mixed` (type_mismatch), `m12_09_unguarded` (variant_domain), `m12_09_cast` (cast_range), `m12_09_u8_payload` (small_int_unsupported), spec `r6e_33_u64_payload_i64` | payload is a narrow int with wf `0..2^64-1`, as struct fields | works with no `llvmgen.rs` change; a host `pub enum` with a `u64` payload in an entry signature is `codegen/small_int_unsupported` on LLVM (LLVM lane row) |
+| SD3-7 text | row in section 11 updated to today's `HashMap<[u16], i64\|bool>` / struct-field error | n/a | n/a | n/a |
+| R-6e-31f-1 tracked | `tests/spec_trace.py` rule regex takes a sub-row number after the letter; spec `r6e_31f1_mixed_vec_string`, `r6e_31f1_elem_owned_arg` | | | |
+| HW2-4 spec text | catalog observers named in full (§6h, §6l, §6m), `--contract-budget`, `--infer` / `--show-inferred`, `--rust-search`, `--also-llvm`, `--manifest` (§7), `f64` `_` separators (R-6z1-1), byte literals take no `\u{..}` (R-6t-1); `EXEMPT_SECTIONS` drops §6c and §6n | spec `r6z1_literal_trailing_underscore`, must_reject `p7_byte_u_escape` | | |
+| HW2-3 front parts | a rebuild without G6 removes a stale `<out>.foreign.json`; a failed blocking-mode restore of a process pipe is read error 7 (the reader counts as started, so a loop slot does not turn it into setup error 2) instead of a silently non-blocking reader; any non-G6 build (rs, ll, obj, exe) removes the stale manifest and `--manifest` may not name `<out>.foreign.json`; `PRUV_NET_TEST_HOOK` needs `PRUV_TEST_HOOKS=1` (Rust compiler); struct literal with a fixed-array literal or repeat field under a quantifier: `type/fixed_array_operation` on both back ends | must_reject `p7_fixed_contract_struct_lit_forall`, `p7_fixed_contract_struct_rep_forall` | | same reject |
+
+### 19.79 LGAP-ENTRY (2026-12-04, front/proof lane: host entry gaps LG-11, LG-13, LG-10; Rust backend half)
+
+| item | done | rejects kept | proof story | LLVM |
+|---|---|---|---|---|
+| LG-11 owned String option results | SPEC R-6f-8: a Rust host entry returns `Option<String>`, `Result<String, E>`, `Result<Option<String>, E>` by value (E a plain host value); spec `r6f_8_string_results` (runtime, Rust) | `r6f_8_string_error` (spec), must_reject `r6f_8_string_error`, `r6f_8_option_param` | unchanged (R-6e-29 values) | `codegen/unsupported_type` (spec `r6f_8_llvm`); C ABI is a lane L row |
+| LG-11 enum-with-Vec results | already R-6f-3 (enum with `Vec` payloads / record payloads returned by value); textout `Outcome` compiles as `pub fn parse_args` | | unchanged | R-6p-16 only |
+| LG-13 `Vec<String>` parameters | SPEC R-6f-9: read `&Vec<String>` and `take` `Vec<String>`, lengths checked against 2^40 at entry; spec `r6f_9_vec_string_param` (runtime, Rust) | must_reject `r6f_9_inout_vec_string` | unchanged | `codegen/unsupported_type` (spec `r6f_9_llvm`); lane L row |
+| LG-10 `Option<[u16]>` parameter | SPEC R-6f-11: a read parameter, Rust `&Option<Vec<u16>>` (R-6e-31d form; the hand shape `Option<&[u16]>` is a later row); spec `r6f_11_u16_option_param` (runtime, Rust) | spec `r6f_11_take`, must_reject `r6f_11_u16_option_result` | unchanged | `codegen/small_int_unsupported` (spec `r6f_11_llvm`); lane L row |
+| LG-15 `inout String` | not done (R-6f-10 reserved): see work/lgapentry/NOTES.md for the blockers | `r6p_8_string_inout` unchanged | | |
+| LG-3 borrowed entry result | design R-6f-7 in work/lgapentry/NOTES.md, not implemented | `ref` at a host entry stays `type/borrow_signature` | | |

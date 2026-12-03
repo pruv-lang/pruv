@@ -1,0 +1,22 @@
+// SD-LANG-40L audit: under --foreign-checks all, map_insert with a String key charges the contract budget as the
+// Rust shim does: len(m) for the snapshot, 1 for the insert and 1 per other old entry (len(m) + len(result)). With a
+// budget of 20 ten fresh keys pass (the tenth costs 9 + 10), an equal key into 10 entries costs 10 + 10 and passes, and
+// an eleventh fresh key costs 10 + 11 and stops with the budget failure on both backends.
+pub fn run(more: bool) -> i64 ! alloc {
+  let mut m: HashMap<String, i64> = map_new::<String, i64>();
+  m = map_insert::<String, i64>(move m, string_from("a"), 0);
+  m = map_insert::<String, i64>(move m, string_from("b"), 1);
+  m = map_insert::<String, i64>(move m, string_from("c"), 2);
+  m = map_insert::<String, i64>(move m, string_from("d"), 3);
+  m = map_insert::<String, i64>(move m, string_from("e"), 4);
+  m = map_insert::<String, i64>(move m, string_from("f"), 5);
+  m = map_insert::<String, i64>(move m, string_from("g"), 6);
+  m = map_insert::<String, i64>(move m, string_from("h"), 7);
+  m = map_insert::<String, i64>(move m, string_from("i"), 8);
+  m = map_insert::<String, i64>(move m, string_from("j"), 9);
+  m = map_insert::<String, i64>(move m, string_from("a"), 100);
+  if more { m = map_insert::<String, i64>(move m, string_from("k"), 11); }
+  return len(m);
+}
+
+pub fn main() -> () { return; }

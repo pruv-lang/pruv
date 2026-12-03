@@ -1,0 +1,7 @@
+// L-2 scope: map_remove on a String-keyed map stays on the Rust backend
+fn f(k: str) -> bool ! alloc {
+  let mut m: HashMap<String, i64> = map_new::<String, i64>();
+  let removed: bool = map_remove::<String, i64>(inout m, k);
+  return removed;
+}
+pub fn main() -> () { return; }

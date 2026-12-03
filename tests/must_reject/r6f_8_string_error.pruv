@@ -1,0 +1,8 @@
+// spec: R-6f-8 reject
+// An owned String entry result keeps a plain error: a Result<Option<String>, String> result stays rejected.
+pub fn name(n: i64) -> Result<Option<String>, String> ! alloc {
+  let mut o: String = string_new();
+  o = string_push_str(move o, "x");
+  if n < 0 { return Err(move o); }
+  return Ok(Some(move o));
+}

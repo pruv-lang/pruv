@@ -537,12 +537,13 @@ fn check_u16_boundary(prog: &Program, host: impl Fn(usize) -> bool) -> Res<()> {
 
     let decls = prog.types.iter().map(|d| (d.name(), d)).collect();
     for (i, f) in prog.functions.iter().enumerate() {
-        if f.foreign.is_none() && !host(i) {
+        // closure / trait stubs carry a foreign marker but are not trusted fns (P13 FnOnce(inout Vec<Field>))
+        if !f.trusted() && !host(i) {
             continue;
         }
         let sig = || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty));
         let mut seen = HashSet::new();
-        if f.foreign.is_some()
+        if f.trusted()
             && sig().any(|ty| ty != "array_u16" && !crate::gtype::is_tuple_name(ty) && contains(&GType::from_key(ty), &decls, &mut seen, |t| t.name == "array_u16"))
         {
             return Err(small_int_unsupported(
@@ -3074,8 +3075,9 @@ impl Checker {
                     if ft.f64_key() {
                         return Err(f64_key(f.line, f.col));
                     }
-                    if matches!(d, TypeDecl::Enum(_)) && is_narrow(&ft) {
-                        return Err(small_int_unsupported(f.line, f.col, "non-i64 integer enum payloads require P11", "use i64"));
+                    if matches!(d, TypeDecl::Enum(_)) && is_narrow(&ft) && ft.name != "u64" {
+                        // M12-09: a direct u64 payload is one word like i64; other narrow ints still need P11
+                        return Err(small_int_unsupported(f.line, f.col, "non-i64 integer enum payloads other than u64 require P11", "use i64 or u64"));
                     }
                     if !d.tparams().is_empty() && (ft.is_array() || ft == strt() || ft.has_buffer_value()) {
                         // G9 A0; R-6e-31: an owned array / Vec payload field stays in non-generic declarations
@@ -3790,6 +3792,10 @@ impl Checker {
                 !(*i == 0 && self.explicit && p.mode_pos.is_some()
                     && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)))
                     || p.mode_pos.is_none() && (p.ty == "string" || host_vector(&p.ty))
+                    // R-6f-9 (LG-13): a read or `take` `Vec<String>` parameter (Rust `&Vec<String>` / `Vec<String>`).
+                    || p.mode_pos.is_none() && p.ty == "vec<string>"
+                    // R-6f-11 (LG-10): a read `Option<[u16]>` parameter.
+                    || p.mode_pos.is_none() && !p.take && GType::from_key(&p.ty) == GType::new("option", vec![GType::array_u16()])
                     || p.mode_pos.is_none() && (crate::llvmgen::host_enum(&self.tt, &p.ty).is_some() || crate::llvmgen::host_tuple(&self.tt, &p.ty).is_some())
                     || !p.take && p.mode_pos.is_none() && rust_records.contains(&p.ty)
                     || p.mode_pos.is_none() && self.owned_aggregate(&GType::from_key(&p.ty)))
@@ -3803,18 +3809,35 @@ impl Checker {
             // a tuple component or a (nested) struct / enum field of a parameter or of the result.
             let state_first = |j: usize, p: &crate::ast::Param| j == 0 && self.explicit && p.mode_pos.is_some()
                 && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)));
+            // R-6f-8 (LG-11): an owned `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>` result
+            // moves to the host by value (Rust `-> Option<String>`); E must be a plain host value.
+            let ret = GType::from_key(&f.ret);
+            let string_result = ret.has_string_value() && !ret.has_string_error();
             let mut seen = HashSet::new();
-            let owned_option = f.params.iter().enumerate().filter(|(j, p)| !state_first(*j, p))
+            // R-6f-11 (LG-10): a read `Option<[u16]>` parameter is lent as is (Rust `&Option<Vec<u16>>`, R-6e-31d).
+            let u16_option = |p: &crate::ast::Param| p.mode_pos.is_none() && !p.take
+                && GType::from_key(&p.ty) == GType::new("option", vec![GType::array_u16()]);
+            let owned_option = f.params.iter().enumerate().filter(|(j, p)| !state_first(*j, p) && !u16_option(p))
                 .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
-                .chain(std::iter::once(("the result".to_string(), f.ret.as_str())))
+                .chain(std::iter::once(("the result".to_string(), f.ret.as_str())).filter(|_| !string_result))
                 .find(|(_, key)| self.holds_owned_option(&GType::from_key(key), &mut seen));
             if let Some((what, key)) = owned_option {
                 return Err(terr(f.line, f.col, "entry_signature",
                     format!("host entry {} cannot have the type {} in {}: it holds an Option with an owned String, array or Vec payload", f.name, tn(&GType::from_key(key)), what),
                     "keep it Pruv-callable (child `pub` or private) and expose a scalar/value wrapper at the root"));
             }
-            let ret = GType::from_key(&f.ret);
-            if f.ret != "string" && !host_vector(&f.ret) && !self.is_result_record(&ret) && !self.is_result_enum(&ret) && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
+            if let Some(e) = ret.result_error().filter(|_| string_result) {
+                let mut seen = HashSet::new();
+                if e.contains_collection() || e.is_array() || e.to_key() == "string" || e.has_owned_value()
+                    || self.holds_owned_option(e, &mut seen)
+                    || dependencies(e).iter().any(|n| self.extended.contains(n) || rust_records.contains(n))
+                {
+                    return Err(terr(f.line, f.col, "entry_signature",
+                        format!("host entry {} cannot have the type {} in the result: the error {} is not a plain value", f.name, tn(&ret), tn(e)),
+                        "use an i64 or a plain enum error"));
+                }
+            }
+            if f.ret != "string" && !string_result && !host_vector(&f.ret) && !self.is_result_record(&ret) && !self.is_result_enum(&ret) && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
                 sig.push(("the result".to_string(), f.ret.as_str()));
             }
             for (what, key) in sig {
