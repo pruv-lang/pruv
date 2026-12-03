@@ -1,0 +1,256 @@
+// LMAP-A: the pure decision logic of four Lair pieces (Lair commit 657ef63e), ported from hand/guards.rs with the
+// same structure (README.md has the structure table and the known differences).
+
+// ---------------------------------------------------------------- host/guest-page-number.ts
+pub const GUEST_PAGE_NUMBER_MAX: i64 = 2147483647;
+
+pub fn guest_page_number_of(value: Option<i64>) -> Option<i64>
+  ensures is_some(result) == (is_some(value) && 1 <= some_val(value) && some_val(value) <= 2147483647)
+  ensures !is_some(result) || some_val(result) == some_val(value)
+{
+  match value {
+    Some(n) if n >= 1 && n <= GUEST_PAGE_NUMBER_MAX => { return Some(n); }
+    _ => { return None; }
+  }
+}
+
+// ---------------------------------------------------------------- speech/index.ts:72 (whisper audioCtx)
+pub const FAST_WINDOW_SAMPLES: i64 = 224000;
+pub const FAST_AUDIO_CTX: i64 = 750;
+
+pub fn audio_ctx(fast_window: bool, pcm_bytes: i64) -> i64
+  ensures !(fast_window && pcm_bytes <= 448000) || result == 750
+  ensures (fast_window && pcm_bytes <= 448000) || result == 0
+{
+  if fast_window && pcm_bytes <= 2 * FAST_WINDOW_SAMPLES {
+    return FAST_AUDIO_CTX;
+  } else {
+    return 0;
+  }
+}
+
+// ---------------------------------------------------------------- dialog/message-box.ts (answer rule)
+pub enum Key { Escape, Tab, Enter, Space, Other }
+
+pub enum KeyAction { Sent(index: i64), Focus(index: i64), Held, Pass }
+
+pub struct Dialog { count: i64, default_id: i64, cancel_id: i64, answered: bool }
+
+impl Dialog {
+  pub fn start(count: i64, default_id: i64, cancel_id: i64) -> Option<Dialog>
+    ensures is_some(result) == (count >= 1)
+    ensures !is_some(result) || (some_val(result).count == count && some_val(result).default_id == default_id && some_val(result).cancel_id == cancel_id && !some_val(result).answered)
+  {
+    if count <= 0 {
+      return None;
+    }
+    return Some(Dialog { count: count, default_id: default_id, cancel_id: cancel_id, answered: false });
+  }
+
+  pub fn initial_focus(self) -> Option<i64>
+    ensures is_some(result) == (self.default_id >= 0 && self.default_id < self.count)
+    ensures !is_some(result) || some_val(result) == self.default_id
+  {
+    if self.default_id >= 0 && self.default_id < self.count {
+      return Some(self.default_id);
+    } else {
+      return None;
+    }
+  }
+
+  pub fn answer(inout self, index: i64) -> Option<i64>
+    ensures self.answered
+    ensures is_some(result) == !old(self).answered
+    ensures !is_some(result) || some_val(result) == index
+    ensures self.count == old(self).count && self.default_id == old(self).default_id && self.cancel_id == old(self).cancel_id
+  {
+    if self.answered {
+      return None;
+    }
+    self.answered = true;
+    return Some(index);
+  }
+
+  pub fn key(inout self, key: Key, shift: bool, composing: bool, at: i64) -> KeyAction
+    requires self.count >= 1 && self.count <= 1000000 && at >= -1 && at < self.count
+    ensures self.count == old(self).count && self.default_id == old(self).default_id && self.cancel_id == old(self).cancel_id
+    ensures self.answered == (old(self).answered || key == Key::Escape || ((key == Key::Enter || key == Key::Space) && !composing && at < 0))
+    ensures !(key == Key::Escape && !old(self).answered) || result == KeyAction::Sent(self.cancel_id)
+    ensures !((key == Key::Enter || key == Key::Space) && !composing && at < 0 && !old(self).answered) || result == KeyAction::Sent(self.default_id)
+    ensures !((key == Key::Escape || ((key == Key::Enter || key == Key::Space) && !composing && at < 0)) && old(self).answered) || result == KeyAction::Held
+    ensures !(key == Key::Tab && shift && at <= 0) || result == KeyAction::Focus(self.count - 1)
+    ensures !(key == Key::Tab && !shift && (at < 0 || at == self.count - 1)) || result == KeyAction::Focus(0)
+    ensures !(key == Key::Tab && shift && at > 0) || result == KeyAction::Focus(at - 1)
+    ensures !(key == Key::Tab && !shift && at >= 0 && at < self.count - 1) || result == KeyAction::Focus(at + 1)
+    ensures !(key == Key::Other || ((key == Key::Enter || key == Key::Space) && (composing || at >= 0))) || result == KeyAction::Pass
+  {
+    match key {
+      Key::Escape => {
+        let id: i64 = self.cancel_id;
+        match self.answer(id) {
+          Some(i) => { return KeyAction::Sent(i); }
+          None => { return KeyAction::Held; }
+        }
+      }
+      Key::Tab => {
+        let last: i64 = self.count - 1;
+        if shift {
+          if at <= 0 { return KeyAction::Focus(last); } else { return KeyAction::Focus(at - 1); }
+        } else if at < 0 || at == last {
+          return KeyAction::Focus(0);
+        } else {
+          return KeyAction::Focus(at + 1);
+        }
+      }
+      Key::Enter | Key::Space if !composing && at < 0 => {
+        let id: i64 = self.default_id;
+        match self.answer(id) {
+          Some(i) => { return KeyAction::Sent(i); }
+          None => { return KeyAction::Held; }
+        }
+      }
+      _ => { return KeyAction::Pass; }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- documents/kinds.ts
+pub enum DocKind { Pdf, Docx, Xlsx, Csv, Text, Image, Unknown, Unsupported }
+
+fn extension_of(name: str) -> ref str from(name)
+  ensures len(result) <= len(name)
+{
+  let mut start: i64 = len(name);
+  while start > 0 && name[start - 1] != 47 && name[start - 1] != 92
+    invariant 0 <= start && start <= len(name)
+    decreases start
+  {
+    start = start - 1;
+  }
+  let mut dot: i64 = len(name);
+  while dot > start && name[dot - 1] != 46
+    invariant start <= dot && dot <= len(name)
+    decreases dot
+  {
+    dot = dot - 1;
+  }
+  if dot > start + 1 { return subview(name, dot, len(name)); } else { return subview(name, len(name), len(name)); }
+}
+
+fn ext_is(ext: str, entry: str) -> bool
+  ensures !result || len(ext) == len(entry)
+{
+  if len(ext) != len(entry) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(ext)
+    invariant 0 <= k && k <= len(ext) && len(ext) == len(entry)
+    decreases len(ext) - k
+  {
+    let mut c: i64 = ext[k];
+    if c >= 65 && c <= 90 { c = c + 32; }
+    if c != entry[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn listed<const N: i64>(table: [str; N], ext: str) -> bool
+{
+  let mut i: i64 = 0;
+  while i < len(table)
+    invariant 0 <= i && i <= len(table)
+    decreases len(table) - i
+  {
+    if ext_is(ext, table[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn kind_of(name: str) -> DocKind
+{
+  let image: [str; 8] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"];
+  let text: [str; 46] = [
+    "txt", "md", "markdown", "log", "json", "jsonl", "yaml", "yml", "xml", "html", "htm", "css", "ini", "toml", "cfg",
+    "conf", "env", "rst", "tex", "srt", "vtt", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "go", "rs",
+    "java", "kt", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "php", "sh", "bat", "ps1", "sql", "svg"
+  ];
+  let unsupported: [str; 15] =
+    ["pptx", "ppt", "hwp", "hwpx", "doc", "xls", "odt", "ods", "odp", "rtf", "pages", "numbers", "key", "zip", "epub"];
+  let ext: ref str = extension_of(name);
+  if ext_is(ext, "pdf") {
+    return DocKind::Pdf;
+  }
+  if ext_is(ext, "docx") {
+    return DocKind::Docx;
+  }
+  if ext_is(ext, "xlsx") {
+    return DocKind::Xlsx;
+  }
+  if ext_is(ext, "csv") || ext_is(ext, "tsv") {
+    return DocKind::Csv;
+  }
+  if listed(image, ext) {
+    return DocKind::Image;
+  }
+  if listed(text, ext) {
+    return DocKind::Text;
+  }
+  if listed(unsupported, ext) {
+    return DocKind::Unsupported;
+  }
+  return DocKind::Unknown;
+}
+
+// ---------------------------------------------------------------- test driver (harness only)
+// Impl functions are not host entries (R-6x-4), so the harness drives a Dialog through this one function.
+// Event j: code[j] 0 Escape, 1 Tab, 2 Enter, 3 Space, 4 other key, 5 click on button at[j]; shift/comp are 0/1.
+// out[2j], out[2j+1] = action tag (0 Sent, 1 Focus, 2 Held, 3 Pass) and its index (0 when none).
+// Returns -2 when start gives no dialog, -3 on a bad event (nothing more written), else the initial focus or -1.
+pub fn dialog_session_test(count: i64, default_id: i64, cancel_id: i64, code: [i64], shift: [i64], comp: [i64], at: [i64], inout out: [i64]) -> i64
+  requires len(shift) == len(code) && len(comp) == len(code) && len(at) == len(code) && len(out) == 2 * len(code)
+  requires len(code) <= 1000000
+{
+  let opened: Option<Dialog> = Dialog::start(count, default_id, cancel_id);
+  let Some(d0) = opened else { return -2; };
+  let mut d: Dialog = d0;
+  let mut first: i64 = -1;
+  match d.initial_focus() {
+    Some(i) => { first = i; }
+    None => { first = -1; }
+  }
+  let mut j: i64 = 0;
+  while j < len(code)
+    invariant 0 <= j && j <= len(code) && len(out) == 2 * len(code) && d.count == count && count >= 1
+    decreases len(code) - j
+  {
+    let c: i64 = code[j];
+    let a: i64 = at[j];
+    if c < 0 || c > 5 || a < -1 || a >= count || count > 1000000 { return -3; }
+    let mut act: KeyAction = KeyAction::Pass;
+    if c == 5 {
+      match d.answer(a) {
+        Some(i) => { act = KeyAction::Sent(i); }
+        None => { act = KeyAction::Held; }
+      }
+    } else {
+      let mut k: Key = Key::Other;
+      if c == 0 { k = Key::Escape; } else if c == 1 { k = Key::Tab; } else if c == 2 { k = Key::Enter; } else if c == 3 { k = Key::Space; }
+      act = d.key(k, shift[j] != 0, comp[j] != 0, a);
+    }
+    match act {
+      KeyAction::Sent(i) => { out[2 * j] = 0; out[2 * j + 1] = i; }
+      KeyAction::Focus(i) => { out[2 * j] = 1; out[2 * j + 1] = i; }
+      KeyAction::Held => { out[2 * j] = 2; out[2 * j + 1] = 0; }
+      KeyAction::Pass => { out[2 * j] = 3; out[2 * j + 1] = 0; }
+    }
+    j = j + 1;
+  }
+  return first;
+}
