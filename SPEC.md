@@ -1213,6 +1213,13 @@ fn tree_count(t: Tree) -> i64
   [read-only place](tests/must_reject/sdl34_vec_truncate_readonly.pruv),
   [deque receiver](tests/must_reject/sdl34_vec_truncate_deque.pruv); spec reject
   [negative count](tests/spec/r6e_10b_truncate_neg.pruv).
+- R-6e-10c **Native `Vec` stop text (SD-LANG-35).** When a run-time check of a native `Vec` builtin fails in
+  unverified code (`vec_truncate` with `n < 0`, `vec_drain` outside `0 <= a <= b <= len(v)`, and `vec_pop`,
+  `vec_reserve`, `vec_join` the same way), both back ends stop with exit 101 and the same stderr line
+  `pruv: foreign requires violated: <name>: <rule>` (the Rust back end `pruv_g6_req` text; LLVM used
+  `pruv: requires violated:` before). Verified code keeps no such check. Tests: runtime both back ends,
+  `--no-verify` with and without `--foreign-checks all`: [negative truncate](tests/runtime/sdl35_rt_neg_truncate.pruv),
+  [negative drain start](tests/runtime/sdl35_rt_neg_drain.pruv); must_reject [negative count](tests/must_reject/sdl34_vec_truncate_neg.pruv).
 - R-6e-11 **Text equality.** `string_eq(a, b) -> bool` is a pure operation in executable code.
   Each operand may be a borrowed `String`, a `str`, a `[u8]` or an R-6e-9 element.
   The verifier compares lengths and every byte in the valid range. Rust compares borrowed byte slices.
@@ -2543,17 +2550,30 @@ borrowed value is live.
   [nested call](tests/spec/r6g4_1_reserve_statement.pruv), [reserved name](tests/spec/r6g4_1_reserve_reserved.pruv),
   [resizable small result](tests/spec/r6g4_1_reserve_small.pruv).
 - R-6g4-2 **Append an array element.** `arr_push(inout a, v) -> ()` is a whole statement, accepts the
-  same destinations as R-6g4-1, and requires `! alloc`. The verifier requires `len(a) < 2^40`
-  (`call_requires`) and, for `[u8]`, `0 <= v <= 255` (`elem_range`). The new length is the old length
+  same destinations as R-6g4-1, and requires `! alloc`. The verifier requires, for `[u8]`, `0 <= v <= 255`
+  (`elem_range`); the length bound is a run-time stop (R-6g4-2a). The new length is the old length
   plus one. The old prefix is preserved and the new last element is `v`. The operation assigns to `a` for
   loop framing and conflicts with live views under R-6g-11. Rust calls `Vec::push`. If the buffer is full,
   LLVM grows its capacity to `max(2 * cap, len(a) + 1, 4)` with `pruv_regrow_v2`, then writes the new element.
   Spare capacity is never zero-filled. The name `arr_push` is reserved.
-  Tests: [reserve and append](tests/spec/r6g4_1_reserve_push.pruv), [length limit](tests/spec/r6g4_2_push_limit.pruv),
+  Tests: [reserve and append](tests/spec/r6g4_1_reserve_push.pruv),
   [byte range](tests/spec/r6g4_2_push_byte_range.pruv), [loop framing](tests/spec/r6g4_2_push_loop_frame.pruv),
   [read-only parameter](tests/spec/r6g4_2_push_readonly.pruv), [live view](tests/spec/r6g4_2_push_borrow.pruv),
   [missing effect](tests/spec/r6g4_2_push_effect.pruv), [nested call](tests/spec/r6g4_2_push_statement.pruv),
   [reserved name](tests/spec/r6g4_2_push_reserved.pruv).
+- R-6g4-2a **Push length stop (SD-LANG-35, 2026-12-03; gap SD33-LB).** Hand `Vec::push` has no length precondition: a
+  push past the capacity limit stops the program (capacity overflow). `arr_push(inout a, v1, .., vk)` (R-6g4-2, R-6g5-5)
+  therefore has no `len(a) + k <= 2^40` precondition. Both back ends emit, in verified code too, one length test before
+  the push and stop the program with exit 101 and `pruv: arithmetic error: arr_push length exceeds 2^40` when the new
+  length would pass 2^40 (Rust `if a.len() > (1 << 40) - k { panic!(..) }` before `push`/`extend_from_slice`, LLVM the
+  `pruv_panic_arith` guard before the capacity test). The verifier assumes `len(a) + k <= 2^40` at the push (a path past
+  it does not return), so a push in a loop over an unbounded count proves, as `lib ent_bound::index_complete` and the
+  hand do. The bound after a push is `len(a) <= 2^40` only: a strict `len(a) < 2^40` is not proved
+  (`verify/ensures`), and the element range (`elem_range`) and the index checks of later reads stay. The stop is not
+  reached in a test (an array of 2^40 elements); the emitted test is checked in the generated code. `arr_append`,
+  `arr_reserve` and the `Vec`/`String` pushes keep their preconditions. Tests: [accept](tests/spec/r6g4_2a_push_stop.pruv),
+  rejected: [strict bound](tests/spec/r6g4_2a_push_bound.pruv), [length unchanged](tests/must_reject/sdl35_push_len_same.pruv),
+  [read past the count](tests/must_reject/sdl35_push_loop_past.pruv), [byte range](tests/must_reject/sdl35_push_byte_range.pruv).
 - R-6g4-3 **Truncate in place.** Without cost accounting, `x = truncate(x, m)` shortens an eligible
   destination in place, using the same place eligibility as `x = resize(x, n, v)`, including eligible array
   fields. Rust checks the length in safe mode and calls `Vec::truncate`. LLVM applies the same range
@@ -2661,8 +2681,8 @@ borrowed value is live.
   [wrong contract](tests/spec/r6g5_4_old_wrong.pruv), [len of a scalar](tests/spec/r6g5_4_old_len.pruv).
 - R-6g5-5 **Push several values.** `arr_push(inout a, v1, .., vk)` takes 1 to 16 values (2 to 17
   arguments; `type/arity` otherwise). Each value has the element type of `a`. It means `k` pushes in source
-  order, done in one step: the verifier proves `len(a) + k <= 2^40` (`verify/call_requires`) and, for a
-  `[u8]`, each value in `0..=255` (`verify/elem_range`); then `len(a)` grows by `k` and `a[len + i] == v(i+1)`.
+  order, done in one step: `len(a) + k <= 2^40` is a run-time stop, assumed by the verifier (R-6g4-2a), and, for a
+  `[u8]`, the verifier proves each value in `0..=255` (`verify/elem_range`); then `len(a)` grows by `k` and `a[len + i] == v(i+1)`.
   The values may not mention `a` (`type/inout_alias`). Rust emits `a.extend_from_slice(&[v1, .., vk])` from a
   stack array, with no heap temporary; LLVM grows once and stores the `k` values. One value still emits
   `a.push(v)`.

@@ -6840,7 +6840,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                                 let s = self.e(v)?;
                                 vals.push(if elem == "pruv_v" { s } else { format!("({s}) as {layout}") });
                             }
-                            return Ok(format!("{place}.extend_from_slice(&[{}])", vals.join(", ")));
+                            // R-6g4-2a: the 2^40 length stop stays in verified code (hand capacity overflow stop)
+                            let k = a.len() - 1;
+                            return Ok(format!("{{ if {place}.len() > (1usize << 40) - {k} {{ panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }} {place}.extend_from_slice(&[{}]) }}", vals.join(", ")));
                         }
                         let mut head = String::new();
                         for (i, v) in a[1..].iter().enumerate() {
@@ -6854,9 +6856,10 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         let vals: Vec<String> = (0..k).map(|i| elem.replace("pruv_v", &format!("pruv_v{i}"))).collect();
                         return Ok(format!("{{ {head}{check}{place}.extend_from_slice(&[{}]) }}", vals.join(", ")));
                     }
-                    let mut check = String::new();
+                    // R-6g4-2a: the 2^40 length stop is emitted in verified code too (hand capacity overflow stop)
+                    // (the verified prelude has no pruv_ovf, so the stop is the same panic text inline)
+                    let mut check = format!("if {place}.len() >= (1usize << 40) {{ panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }} ");
                     if !self.verified {
-                        check = format!("if {place}.len() >= (1usize << 40) {{ pruv_ovf(\"arr_push length exceeds 2^40\") }} ");
                         check.push_str(&buffer_elem_check(declared, "pruv_v"));
                     }
                     return Ok(format!("{{ let pruv_v: {vty} = {value}; {check}{place}.push({elem}) }}"));

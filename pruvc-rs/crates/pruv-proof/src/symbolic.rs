@@ -4359,8 +4359,10 @@ impl<'a> FnVerifier<'a> {
                 // LB6 SX (R-6g5-5): k values land at len(a)..len(a)+k, in order
                 let av = arg(0)?.try_arr()?;
                 let k = args.len() as i64 - 1;
+                // R-6g4-2a (SD-LANG-35): no length precondition, as hand `Vec::push`; both back ends stop the
+                // program before a push past 2^40 (the hand capacity overflow stop), so the bound is a fact here
                 let room = av.n.add(&self.z.int(k)).le_i(MAX_LEN);
-                self.prove_core(st, g, &room, pos(e), "call_requires", "precondition of arr_push", None);
+                self.assume(st, g, room);
                 let mut arr = av.a.clone();
                 for i in 1..args.len() {
                     let v = arg(i)?.try_ast()?;
