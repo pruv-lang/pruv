@@ -190,3 +190,12 @@ Surviving mutants rechecked (Codex research, read-only, against supervise.pruv 2
 - Results: test_a3.py rs/rust 36/36, rs/llvm 36/36; mutants.py: 'no drain on stop' detected (['stop drains queued']),
   'stopped swapped' detected (now also by the new case), 'no draining after end' SURVIVED (gap row SD26-END, the
   host hook is a pruvc-rs change; unchanged), 'slot check dropped' rejected by the verifier; the other 7 detected.
+
+## SHAPE-DIFF-45
+
+- 'no draining after end' (gap SD26-END) is now built under the compile-time test hook `end_defer` (R-6n-2a, env
+  `PRUV_ASYNC_TEST_HOOK=end_defer`, the "async_hook" of tests/run_all.py): the first empty read of each stream after the
+  end event does not publish its end. mutants.py builds that mutant (and a `baseline end_defer` of the unmutated source,
+  which must pass every fixture) with the hook set. Baseline end_defer: ok; mutant: detected (['timeout']: the loop stops
+  pumping at kind 3 and never sees EOF, so the A3 run hits the 180 s limit). Gap SD26-END closed.
+- mutants.py (Mac): baseline end_defer ok; 10 of 11 detected, 'slot check dropped' rejected by the verifier, none survived.
