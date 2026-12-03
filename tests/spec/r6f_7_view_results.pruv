@@ -1,0 +1,24 @@
+// spec: R-6f-7 accept
+// LG-3: ref str / ref [u8] entry results borrow the host's input with no copy.
+pub fn clip(s: str, n: i64) -> ref str from(s)
+  requires 0 <= n
+{
+  if n >= len(s) { return s; }
+  return s;
+}
+pub fn head(b: [u8], n: i64) -> ref [u8] from(b)
+  requires 0 <= n && n <= len(b)
+  ensures len(result) == n
+{
+  return subview(b, 0, n);
+}
+pub fn text(b: [u8], n: i64) -> ref str from(b)
+  requires 0 <= n && n <= len(b) && utf8_valid_span(b, 0, n)
+{
+  return subview(b, 0, n);
+}
+pub fn pick(a: str, b: str, first: bool) -> ref str from(a, b) {
+  if first { return a; }
+  return b;
+}
+pub fn lit(s: str) -> ref str from(s) { return "x"; }
