@@ -70,7 +70,7 @@ pub fn cap(program: str, size: str, want: i64) -> i64 ! async, net, proc, alloc
   let mut going: bool = true;
   let mut rounds: i64 = 100000;
   while going && ev_ok(l) && rounds > 0 decreases rounds {
-    l = ev_wait(move l, 300);
+    l = ev_wait(move l, 2000);
     if ev_event_kind(l) == 0 {
       going = false;
     } else {

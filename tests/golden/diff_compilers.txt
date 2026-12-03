@@ -2373,8 +2373,8 @@ runtime|runtime/g10a_sdl22_close_past_grace [--no-verify --foreign-checks all]	2
 runtime|runtime/g10a_sdl22_close_past_grace [--no-verify]	2 cases: exit 2	llvm=0d26622f1cb9	rust=6bd50f60149a
 runtime|runtime/g10a_sdl23_write_deadline_memory [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=97887d0b454b	rust=e32dd5e45ca6
 runtime|runtime/g10a_sdl23_write_deadline_memory [--no-verify]	2 cases: exit 2	llvm=8590046aba43	rust=914ad773659f
-runtime|runtime/g10a_sdl24_direct_read [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=4a9f5c718593	rust=0a1a6de5f043
-runtime|runtime/g10a_sdl24_direct_read [--no-verify]	2 cases: exit 2	llvm=8882323f24df	rust=3ab43e5d3e64
+runtime|runtime/g10a_sdl24_direct_read [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e16de449dfb3	rust=3e33121913ec
+runtime|runtime/g10a_sdl24_direct_read [--no-verify]	2 cases: exit 2	llvm=7f6699c0042c	rust=4cd188b8a5b1
 runtime|runtime/g10a_sdl24_drain_busy [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=c8dba3ea5393	rust=7b1499b118ee
 runtime|runtime/g10a_sdl24_drain_busy [--no-verify]	2 cases: exit 2	llvm=4a0162a841ed	rust=bb2d0176f17c
 runtime|runtime/g10a_sdl24_read_deadline_memory [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=42daf3197983	rust=91537cd51d7f
@@ -2383,8 +2383,8 @@ runtime|runtime/g10a_sdl25_direct_more [--no-verify --foreign-checks all]	2 case
 runtime|runtime/g10a_sdl25_direct_more [--no-verify]	2 cases: exit 2	llvm=13dd0da72e4c	rust=43a3f20593a5
 runtime|runtime/g10a_sdl25_direct_spawn_fail [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=f720119446ec	rust=17d3e9ae58b4
 runtime|runtime/g10a_sdl25_direct_spawn_fail [--no-verify]	2 cases: exit 2	llvm=5b6041b7ee99	rust=1980ec2127ca
-runtime|runtime/g10a_sdl25_poll_fail [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=4a9f5c718593	rust=0a1a6de5f043
-runtime|runtime/g10a_sdl25_poll_fail [--no-verify]	2 cases: exit 2	llvm=8882323f24df	rust=3ab43e5d3e64
+runtime|runtime/g10a_sdl25_poll_fail [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e16de449dfb3	rust=3e33121913ec
+runtime|runtime/g10a_sdl25_poll_fail [--no-verify]	2 cases: exit 2	llvm=7f6699c0042c	rust=4cd188b8a5b1
 runtime|runtime/g10a_sdl27_transport_order [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=c3b84656378f	rust=c3b84656378f
 runtime|runtime/g10a_sdl27_transport_order [default]	2 cases: exit 2	llvm=c3b84656378f	rust=c3b84656378f
 runtime|runtime/g10n_r01_echo_bytes [--foreign-checks all]	2 cases: exit 2	llvm=66b13a841ca7	rust=72e3195a1133
