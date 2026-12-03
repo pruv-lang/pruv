@@ -56,7 +56,14 @@ pub fn probe(k: str, n: i64) -> i64 ! alloc
   flags = map_insert::<String, bool>(move flags, move s, true);
   let t: String = string_from(k);
   flags = map_insert::<String, bool>(move flags, move t, true);
-  if len(flags) != 2 { return -2; }
+  // a key stored as false must read back as Some(false), not None
+  flags = map_insert::<String, bool>(move flags, key(k, 2), false);
+  if len(flags) != 3 { return -2; }
+  let f: String = key(k, 2);
+  match map_get::<String, bool>(flags, f) {
+    Some(b) => { if b { return -5; } }
+    None => { return -6; }
+  }
   let q: String = key(k, 1);
   match map_get::<String, bool>(flags, q) {
     Some(b) => { if !b { return -3; } }

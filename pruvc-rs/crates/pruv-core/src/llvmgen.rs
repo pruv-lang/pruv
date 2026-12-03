@@ -9085,9 +9085,28 @@ impl<'a> FnGen<'a> {
                     }
                 }
                 let key = self.map_key_parts(key)?;
+                let checks = self.m.foreign_requires || self.m.foreign_budget.is_some();
+                let old = if checks { Some(self.op(format!("load i64, ptr {}", map.a))?) } else { None };
                 let slot = self.op(format!("call ptr @pruv_{unit}_map_insert(ptr {}, ptr {}, i64 {}, i64 {})",
                     map.a, key.a, key.b, capof(&key)))?;
                 self.ins(format!("store {lt} {}, ptr {slot}", value.a))?;
+                if let Some(old) = old {
+                    // SD-LANG-40L audit: the checks of the Rust map_insert shim. The new length tells whether k was
+                    // present (len(m) did not grow), so `k in m || len(m) < 2^40` and the budget are decided after the
+                    // call; a failure exits, so the order is not observable. Under `all` the shim charges len(m) for
+                    // the snapshot, 1 for the insert and 1 per other old entry: len(m) + len(result) in total.
+                    let new = self.op(format!("load i64, ptr {}", map.a))?;
+                    if self.m.foreign_requires {
+                        let small = self.op(format!("icmp ult i64 {old}, {}", 1u64 << 40))?;
+                        let present = self.op(format!("icmp eq i64 {new}, {old}"))?;
+                        let ok = self.op(format!("or i1 {small}, {present}"))?;
+                        self.string_guard(&ok, "map_insert", "k in m || len(m) < 2^40")?;
+                    }
+                    if self.m.foreign_budget.is_some() {
+                        let cost = self.op(format!("add i64 {old}, {new}"))?;
+                        self.string_charge("map_insert", &cost)?;
+                    }
+                }
                 map.a
             }
             "map_remove" => {

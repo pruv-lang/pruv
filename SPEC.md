@@ -1081,9 +1081,12 @@ fn tree_count(t: Tree) -> i64
   LLVM (L-2): `HashMap<String, i64>` and `HashMap<String, bool>` are the native chained hash table of R-6e-5a with
   byte units (hash over `len` bytes, equality a length compare then `memcmp`); `map_new`, `map_insert` (takes the moved
   key buffer; a key already present frees the new buffer), `map_get` (borrows a `str` or a `String` read), `len` and the
-  map drop run natively with the Rust backend's output and allocation balance
-  ([runtime](tests/runtime/p17b_rt_text_i64.pruv), [accept](tests/spec/r6e_5_llvm.pruv)). `map_remove`, `map_get_mut`,
-  `map_take`, iteration and other value types stay `codegen/unsupported_type` "needs the Rust backend"
+  map drop run natively with the Rust backend's output, and every allocation is freed
+  ([runtime](tests/runtime/p17b_rt_text_i64.pruv), [accept](tests/spec/r6e_5_llvm.pruv)). `map_insert` checks
+  `k in m || len(m) < 2^40` (not under `--foreign-checks off`) and, under `--foreign-checks all`, charges the contract budget `len(m) + len(result)` as the
+  Rust shim does, without re-checking the shim's postconditions ([budget](tests/runtime/p17b_rt_text_budget.pruv)).
+  `map_remove`, `map_get_mut`, `map_take`, iteration and record values stay `codegen/unsupported_type` "needs the Rust
+  backend"
   ([remove](tests/must_reject/l2_str_map_remove_llvm.pruv), [get_mut](tests/must_reject/l2_str_map_get_mut_llvm.pruv),
   [take](tests/must_reject/l2_str_map_take_llvm.pruv), [record value](tests/must_reject/l2_str_map_record_llvm.pruv),
   [iteration](tests/spec/r6e_13_llvm.pruv)).

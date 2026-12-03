@@ -2642,7 +2642,8 @@ runtime|tests/runtime/p12i_requires_off.pruv	1 case: obl=1 1	--infer=abd501e4306
 runtime|tests/runtime/p12i_take_arrays.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/p12i_units.pruv	1 case: obl=0 1	--infer=1f35202e1f6a
 runtime|tests/runtime/p12i_wrapping.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
-runtime|tests/runtime/p17b_rt_text_i64.pruv	1 case: obl=91 1	--infer=1c272944d32d
+runtime|tests/runtime/p17b_rt_text_budget.pruv	1 case: obl=24 1	--infer=5ab841fd704f
+runtime|tests/runtime/p17b_rt_text_i64.pruv	1 case: obl=94 1	--infer=662d9b187837
 runtime|tests/runtime/p1_r_bounds.pruv	1 case: obl=9 1	--infer=3647641d8014
 runtime|tests/runtime/p1_r_cast_fail.pruv	1 case: obl=1 1	--infer=d6a4ee3a0a38
 runtime|tests/runtime/p1_r_overflow.pruv	1 case: obl=2 1	--infer=8eef1dc4b526
