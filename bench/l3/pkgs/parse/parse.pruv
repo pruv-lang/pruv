@@ -93,8 +93,7 @@ fn string_token(input: [u8], start: i64, end: i64, inout pos: i64) -> Result<boo
 // serde_json `SliceRead::skip_to_escape` (the hand codex path): bail out on an escape byte at `from`, then step whole
 // 8-byte words after it that hold no quote, backslash or control byte (SWAR has_less_than(x, 32) | has_byte(x, 34) |
 // has_byte(x, 92), `chunks_exact(8)`), then the byte loop (`skip_to_escape_slow`). The result is the first escape byte
-// or `end`. serde jumps into the hit word with `trailing_zeros() / 8`; Pruv has no trailing-zero count, so the byte
-// loop rescans that word (gap SD37-TZ).
+// or `end`. Like serde, a hit word is entered with `pos + trailing_zeros(masked) / 8` (R-6p-20c lowest-set-bit fact).
 fn skip_to_escape(input: [u8], from: i64, end: i64) -> i64
   requires 0 <= from && from < end && end <= len(input)
   ensures from <= result && result <= end
@@ -106,7 +105,7 @@ fn skip_to_escape(input: [u8], from: i64, end: i64) -> i64
   let mut pos: i64 = from + 1;
   while pos + 8 <= end
     invariant from < pos && pos <= end && end <= len(input)
-    invariant (from + 4 < end && input[from + 4] == 34) ==> pos == from + 1
+    invariant (from + 4 < end && input[from + 4] == 34) ==> pos <= from + 4
     decreases end - pos
   {
     let x: i64 = load_le(input, pos, 8);
@@ -115,7 +114,8 @@ fn skip_to_escape(input: [u8], from: i64, end: i64) -> i64
     let ctrl: i64 = band(wrapping_add(x, -2314885530818453536), bxor(x, -1));
     let quote: i64 = band(wrapping_add(q, -72340172838076673), bxor(q, -1));
     let back: i64 = band(wrapping_add(b, -72340172838076673), bxor(b, -1));
-    if band(bor(bor(ctrl, quote), back), -9187201950435737472) != 0 { break; }
+    let masked: i64 = band(bor(bor(ctrl, quote), back), -9187201950435737472);
+    if masked != 0 { pos = pos + trailing_zeros(masked) / 8; break; }
     pos = pos + 8;
   }
   while pos < end && input[pos] != 34 && input[pos] != 92 && input[pos] >= 32

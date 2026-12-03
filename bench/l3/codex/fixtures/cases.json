@@ -4931,6 +4931,19 @@
    "hand_expected": {
     "error": "timeout"
    }
+  },
+  {
+   "name": "list_init_stdout_closed",
+   "mode": "list",
+   "init": [
+    {
+     "close_stdout": true
+    }
+   ],
+   "timeout": 400,
+   "expected": {
+    "error": "timeout"
+   }
   }
  ]
 }
