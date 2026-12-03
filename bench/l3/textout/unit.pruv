@@ -1,0 +1,183 @@
+// LMAP-E piece 1: src/server/service-unit.ts serializeExecStart at Lair 657ef63e, ported from hand/unit.rs with the
+// same shape. Strings are UTF-8 `str` read as bytes; every cut point is an ASCII byte.
+// A host entry cannot take Vec<String> (LMAPE-G1) or return Result<String, E> (LMAPE-G2), so the real function is
+// internal and the `_test` driver takes the words as one joined str plus end offsets.
+// rs/llvm does not lower Result<String, UnitError> (LMAPE-G3): the LLVM cell of this piece waits.
+
+// ------------------------------------------------------------------ service-unit.ts serializeExecStart
+// Control: an ExecStart word has a control character (U+0000..U+001F or U+007F).
+// TooLong: the quoted words would pass MAX_EXEC_START bytes (V8 throws RangeError on strings near 2^29 units, so
+// TS fails there too; the port fails at a fixed byte bound instead, KD-1).
+pub enum UnitError { Control, TooLong }
+
+const MAX_EXEC_START: i64 = 536870888;
+
+fn is_control(b: i64) -> bool
+  ensures result == (b < 32 || b == 127)
+{
+  return b < 32 || b == 127;
+}
+
+fn has_control(v: str) -> bool
+  ensures result == (exists k in 0..len(v): is_control(v[k]))
+{
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= i && i <= len(v)
+    invariant forall k in 0..i: !is_control(v[k])
+    decreases len(v) - i
+  {
+    if is_control(v[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn is_special(b: i64) -> bool
+  ensures result == (b == 92 || b == 34 || b == 37 || b == 36)
+{
+  return b == 92 || b == 34 || b == 37 || b == 36;
+}
+
+// Append v with \ -> \\, " -> \", % -> %%, $ -> $$ (the TS replace chain in one pass).
+// `inout String` is not a parameter type (LMAPE-G4), so the builder is taken and handed back.
+// The cut points are ASCII bytes, so always char boundaries in valid UTF-8; the prover reads str as raw bytes, so the
+// two is_char_boundary tests are spelled out (always true at run time, LMAPE-G6).
+fn push_escaped(take base: String, v: str) -> String ! alloc
+  requires len(base) <= 2 * MAX_EXEC_START && len(v) <= MAX_EXEC_START
+  ensures len(base) + len(v) <= len(result) && len(result) <= len(base) + 2 * len(v)
+  ensures (forall k in 0..len(v): !is_special(v[k])) ==> len(result) == len(base) + len(v)
+{
+  let start_len: i64 = len(base);
+  let mut out: String = move base;
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= start && start <= i && i <= len(v)
+    invariant is_char_boundary(v, start)
+    invariant start_len + start <= len(out) && len(out) <= start_len + 2 * start
+    invariant (forall k in 0..i: !is_special(v[k])) ==> start == 0 && len(out) == start_len
+    decreases len(v) - i
+  {
+    let c: i64 = v[i];
+    if is_special(c) && is_char_boundary(v, i) && is_char_boundary(v, i + 1) {
+      out = string_push_str(move out, subview(v, start, i));
+      if c == 92 {
+        out = string_push_str(move out, "\\\\");
+      } else if c == 34 {
+        out = string_push_str(move out, "\\\"");
+      } else if c == 37 {
+        out = string_push_str(move out, "%%");
+      } else {
+        out = string_push_str(move out, "$$");
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(v, start, len(v)));
+  return move out;
+}
+
+fn serialize_exec_start(words: Vec<String>) -> Result<String, UnitError> ! alloc
+  ensures len(words) == 0 ==> is_ok(result) && len(ok_val(result)) == 0
+  ensures len(words) > 0 && is_ok(result) ==> 3 * len(words) - 1 <= len(ok_val(result))
+  ensures is_ok(result) ==> len(ok_val(result)) <= 2 * MAX_EXEC_START
+{
+  let mut cap: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(words)
+    invariant 0 <= k && k <= len(words)
+    invariant 0 <= cap && cap <= MAX_EXEC_START
+    decreases len(words) - k
+  {
+    let w: i64 = len(vec_get::<String>(words, k)) + 3;
+    if w > MAX_EXEC_START - cap {
+      cap = MAX_EXEC_START;
+    } else {
+      cap = cap + w;
+    }
+    k = k + 1;
+  }
+  let mut out: String = string_with_capacity(cap);
+  let mut done: i64 = 0;
+  k = 0;
+  while k < len(words)
+    invariant 0 <= k && k <= len(words)
+    invariant 3 * k <= done && done <= MAX_EXEC_START
+    invariant k == 0 ==> len(out) == 0
+    invariant k > 0 ==> 3 * k - 1 <= len(out)
+    invariant len(out) <= 2 * done
+    decreases len(words) - k
+  {
+    let w: i64 = len(vec_get::<String>(words, k)) + 3;
+    if w > MAX_EXEC_START - done {
+      return Err(UnitError::TooLong);
+    }
+    done = done + w;
+    if has_control(vec_get::<String>(words, k)) {
+      return Err(UnitError::Control);
+    }
+    if k > 0 {
+      out = string_push_char(move out, ' ');
+    }
+    out = string_push_char(move out, '"');
+    out = push_escaped(move out, vec_get::<String>(words, k));
+    out = string_push_char(move out, '"');
+    k = k + 1;
+  }
+  return Ok(move out);
+}
+
+// ------------------------------------------------------------------ test drivers (host entries)
+// argv[k] = joined[ends[k-1]..ends[k]]; None when the offsets are not ordered char boundaries.
+fn argv_of(joined: str, ends: [i64]) -> Option<Vec<String>> ! alloc
+{
+  let mut argv: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout argv, len(ends));
+  let mut a: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(ends)
+    invariant 0 <= k && k <= len(ends)
+    invariant 0 <= a && a <= len(joined)
+    invariant is_char_boundary(joined, a)
+    invariant len(argv) == k
+    decreases len(ends) - k
+  {
+    let b: i64 = ends[k];
+    if b < a || b > len(joined) || !is_char_boundary(joined, b) {
+      return None;
+    }
+    argv = vec_push::<String>(move argv, string_from(subview(joined, a, b)));
+    a = b;
+    k = k + 1;
+  }
+  return Some(move argv);
+}
+
+// "O" + text, "E" for the control error, "X" for bad offsets.
+pub fn exec_start_test(joined: str, ends: [i64]) -> String ! alloc
+{
+  match argv_of(joined, ends) {
+    Some(words) => {
+      match serialize_exec_start(words) {
+        Ok(s) => {
+          let mut out: String = string_with_capacity(len(s) + 1);
+          out = string_push_char(move out, 'O');
+          out = string_push_str(move out, string_to_str(s));
+          return move out;
+        }
+        Err(e) => {
+          match e {
+            UnitError::Control => { return string_from("E"); }
+            UnitError::TooLong => { return string_from("L"); }
+          }
+        }
+      }
+    }
+    None => { return string_from("X"); }
+  }
+}
+
