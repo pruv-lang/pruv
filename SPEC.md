@@ -3949,12 +3949,23 @@ Wait scans round-robin, reports one event, and frees fired timers. End and error
   of that slot is read after its end event, and the first `ev_proc_read` / `ev_proc_read_into` of each stream after it
   returns zero bytes and publishes EOF (`ev_eof` true once both are read); a later `ev_wait(l, 0)` reports no event
   for the slot (end events are reported once). This is the host order on every target (Rust shim, also used by LLVM).
-  A loop that keeps a "draining after end" flag therefore sees the same packets as one that stops at the end event;
-  no test-only host hook to reorder EOF exists or is planned (decision SD-LANG-34: a hook would describe a host no
-  program runs on). The order is a run-time host property, not a proof fact: the verifier does not assume that a read
+  A loop that keeps a "draining after end" flag therefore sees the same packets as one that stops at the end event
+  on every real host; only the test-only `end_defer` hook (R-6n-2a) tells the two apart.
+  The order is a run-time host property, not a proof fact: the verifier does not assume that a read
   after the end event is empty (`verify/assert`). Tests: [runtime](tests/runtime/g10a_sdl34_end_order.pruv) (both back ends,
   `--no-verify` as the other `g10a_` cases), [accept](tests/spec/r6n_2_end_order.pruv),
   [not proved](tests/spec/r6n_2_end_order_not_proved.pruv).
+- R-6n-2a **Test-only end-defer hook (SD-LANG-37, gap SD26-END).** A build with the compile-time test switch
+  `PRUV_ASYNC_TEST_HOOK=end_defer` (runtime spec field `"async_hook": "end_defer"`; G10_ASYNC_SPEC 5.8) changes one
+  host step: the first empty `ev_proc_read` / `ev_proc_read_into` of each process stream after that slot's end event
+  returns zero bytes without publishing the stream's end (once per slot index and stream per program run); the next
+  read of that stream publishes it as R-6n-2. The end event is still reported once, so a loop that stops reading at
+  the end event and waits again sees no event and no EOF, while a loop that keeps draining reaches EOF; a fixture can
+  so check that a program drains after the end event. Without the switch the generated code holds no hook line (no
+  cost in normal builds), and the hook is not a program function (`type/unknown_fn`). Both back ends (the LLVM host
+  driver uses the same Rust host). Tests: [runtime](tests/runtime/g10a_sdl37_end_defer.pruv) (both back ends; its
+  generated Rust holds the hook line, `g10a_sdl34_end_order`'s does not),
+  [must_reject](tests/must_reject/sdl37_end_defer_not_program.pruv).
 
 Error codes: 1 internal (including invalid input), 2 setup (worker spawn, descriptor clone, timeout reset), 3 read, 4 write, 5 write timeout, 6 accept, 7 process I/O, 8 reap.
 Slot failures leave the loop usable and require removing that slot; spawn failure makes the loop failed, so close it.

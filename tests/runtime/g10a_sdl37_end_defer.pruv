@@ -1,0 +1,55 @@
+// SD-LANG-37 R-6n-2a (gap SD26-END): under the test-only `end_defer` hook the first empty read of each stream after
+// the end event (kind 3) does not publish its end; the next read does. A loop that stops reading at the end event and
+// waits again sees no event (end events are reported once) and no EOF; a loop that keeps draining reaches EOF.
+// The child writes 3 bytes to stderr and 4 to stdout; every check is counted in `bad` (asserts are erased at run time).
+fn ends(program: str) -> i64 ! async, net, proc, alloc {
+ let mut a: ProcessArgs = proc_args_new();
+ a = proc_args_push(move a, "errout");
+ a = proc_args_push(move a, "3");
+ a = proc_args_push(move a, "4");
+ let p: Process = proc_spawn(program, a, "");
+ let mut l: Loop = ev_new(2);
+ l = ev_add_process(move l, move p);
+ let mut got: i64 = -1;
+ let mut bad: i64 = 0;
+ if ev_ok(l) {
+  l = ev_proc_close_stdin(move l, 0);
+  let mut out1: i64 = 0;
+  let mut out2: i64 = 0;
+  let mut done: bool = false;
+  let mut rounds: i64 = 10000;
+  while !done && rounds > 0 decreases rounds {
+   l = ev_wait(move l, 5000);
+   if ev_event_kind(l) == 1 {
+    l = ev_proc_read(move l, 0, 1, 65536);
+    out1 = out1 + ev_size(l);
+    l = ev_proc_read(move l, 0, 2, 65536);
+    out2 = out2 + ev_size(l);
+   } else { done = true; }
+   rounds = rounds - 1;
+  }
+  if ev_event_kind(l) != 3 { bad = bad + 1; }
+  if ev_event_slot(l) != 0 { bad = bad + 1; }
+  l = ev_proc_read(move l, 0, 1, 65536);
+  if ev_size(l) != 0 { bad = bad + 1; }
+  l = ev_proc_read(move l, 0, 2, 65536);
+  if ev_size(l) != 0 { bad = bad + 1; }
+  if ev_eof(l, 0) { bad = bad + 1; }
+  l = ev_wait(move l, 0);
+  if ev_event_kind(l) != 0 { bad = bad + 1; }
+  l = ev_proc_read(move l, 0, 1, 65536);
+  if ev_size(l) != 0 { bad = bad + 1; }
+  if ev_eof(l, 0) { bad = bad + 1; }
+  l = ev_proc_read(move l, 0, 2, 65536);
+  if ev_size(l) != 0 { bad = bad + 1; }
+  if !ev_eof(l, 0) { bad = bad + 1; }
+  l = ev_wait(move l, 0);
+  if ev_event_kind(l) != 0 { bad = bad + 1; }
+  l = ev_proc_wait(move l, 0);
+  if ev_exit(l) != 0 { bad = bad + 1; }
+  got = out1 * 10 + out2;
+ }
+ let r: Result<i64> = ev_close(move l);
+ if bad > 0 { return -1000 - bad; }
+ match r { Ok(n) => { return got * 10 + n; } Err(e) => { return -e; } }
+}

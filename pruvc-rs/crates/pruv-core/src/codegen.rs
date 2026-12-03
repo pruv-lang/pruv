@@ -9248,6 +9248,9 @@ fn pruv_ev_read_queue(mut l: pruv_Loop, slot: i64, stream: i64, max: usize, proc
             return (l, 0);
         }
         if q[i].ended[k] {
+            // SD-LANG-37 (R-6n-2a): test-only `end_defer` hook: the first empty process read of each stream after the end
+            // event returns zero bytes without publishing its end once (per slot index and stream, per program run)
+            //@hook end_defer { static D: ::std::sync::atomic::AtomicU64 = ::std::sync::atomic::AtomicU64::new(0); let b = 1u64 << ((i * 2 + k) % 64); if proc && q[i].reported && !l.public[i].ends[k] && D.fetch_or(b, ::std::sync::atomic::Ordering::SeqCst) & b == 0 { return (l, 0); } }
             l.public[i].ends[k] = true;
             l.public[i].eof = l.public[i].ends[0] && (!proc || l.public[i].ends[1]);
             if l.public[i].eof { q[i].reported = true; }
