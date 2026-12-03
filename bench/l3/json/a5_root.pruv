@@ -64,7 +64,7 @@ pub fn import_lines(data: [u8], base: i64) -> [i64] ! alloc
       crate::lines::JsonlStep::Line(start, end, next) => {
         let p: i64 = 5 * line;
         out[p] = line + 1;
-        let parsed: crate::json::JsonParse = crate::lines::parse_range(data, start, end, 1048576);
+        let parsed: crate::json::JsonParse = crate::lines::parse_range(data, start, end, 1048576, 128);
         match parsed {
           crate::json::JsonParse::Parsed(document) => {
             out[p + 1] = 1; out[p + 2] = -1; out[p + 3] = 0;
@@ -90,7 +90,7 @@ pub fn range_summary(data: [u8], lo: i64, hi: i64) -> [i64] ! alloc
   requires 0 <= lo && lo <= hi && hi <= len(data)
 {
   let mut out: [i64] = alloc(5, 0);
-  let parsed: crate::json::JsonParse = crate::lines::parse_range(data, lo, hi, 1048576);
+  let parsed: crate::json::JsonParse = crate::lines::parse_range(data, lo, hi, 1048576, 128);
   match parsed {
     crate::json::JsonParse::Parsed(document) => {
       out[0] = 1; out[1] = -1; out[3] = len(document.tape) / 6;

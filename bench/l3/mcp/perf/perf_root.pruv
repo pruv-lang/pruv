@@ -20,7 +20,7 @@ mod packet;
 fn parse(b: [u8]) -> crate::json::JsonParse from(b) ! alloc
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_counts(variant_field(result, crate::json::JsonParse::Parsed, document))
-{ return crate::lines::parse_range(b,0,len(b), 1048576); }
+{ return crate::lines::parse_range(b,0,len(b), 1048576, 128); }
 
 fn core_old(p0: [i64], d: crate::json::JsonDocument, count0: i64, objects0: i64) -> [i64] ! alloc
   requires crate::json::doc_members(d)

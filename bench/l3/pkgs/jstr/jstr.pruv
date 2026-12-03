@@ -192,30 +192,20 @@ pub fn next_unit(inout u: Units) -> Option<u16>
 
 // A3: the hand's mode-3 slow path `units(raw).eq(text.encode_utf16())`: the decoded units of the quoted span
 // source[start..end) against the UTF-16 units of `text`, streamed (no `[u16]` copy of either side). The span side
-// is walked with `step` (its surrogate split inline, as `units_equal`), the text side with a `Units` cursor.
+// is a `Units` cursor that decodes escapes (`units(raw)`), the text side is `text.encode_utf16()` (R-6q-6c).
 pub fn text_equal(source: [u8], start: i64, end: i64, text: str) -> bool
   requires 0 <= start && start <= end && end <= len(source) && end <= 16777216 && len(text) <= 16777216
 {
   let mut p: i64 = start;
   let mut stop: i64 = start;
   if end - start >= 2 { p = start + 1; stop = end - 1; }
-  let mut b: Units = Units { bytes: str_bytes(text), pos: 0, stop: len(text), json: false, low: None::<u16> };
-  while p < stop
-    invariant start <= p && p <= end && start <= stop && stop <= end && end <= len(source) && end <= 16777216
-    invariant 0 <= b.pos && b.pos <= b.stop && b.stop <= len(b.bytes) && b.stop <= 16777216
-    decreases stop - p
+  let mut a: Units = Units { bytes: source, pos: p, stop: stop, json: true, low: None::<u16> };
+  for u in text.encode_utf16()
+    invariant 0 <= a.pos && a.pos <= a.stop && a.stop <= len(a.bytes) && a.stop <= 16777216
   {
-    let s: Step = step(source, p, stop);
-    let v: i64 = s.value;
-    if v <= 65535 {
-      if !unit_is(inout b, v) { return false; }
-    } else {
-      if !unit_is(inout b, 55296 + (v - 65536) / 1024) { return false; }
-      if !unit_is(inout b, 56320 + (v - 65536) % 1024) { return false; }
-    }
-    p = s.next;
+    if !unit_is(inout a, i64(u)) { return false; }
   }
-  match next_unit(inout b) {
+  match next_unit(inout a) {
     Some(u) => { return false; }
     None => { return true; }
   }

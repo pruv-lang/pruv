@@ -301,7 +301,7 @@ W-c 4 (A4, A6, A8, L4); one iterator gap (A3 non-ASCII key); B-LLVM 2 (L1, L3); 
 | Id | Hand Rust form | What Pruv cannot express | Functions left unchanged |
 |---|---|---|---|
 | ZP (new) | `tape[..m].to_vec()` | bulk copy of an `[i64]` prefix: `copy(subview(tape, 0, m))` and `arr_append(inout exact, tape, 0, m)` fail with "z3 error 6: invalid pattern" (G-DB21-1) | `lines::build_span` tape prefix (L5) |
-| U | `text.encode_utf16()` compared to `units(raw)` | first-class UTF-16 key view | `access::field_units`, non-ASCII `field` (A2, A3) |
+| U | `text.encode_utf16()` compared to `units(raw)` | CLOSED for A3 in SHAPE-DIFF-38: `jstr::text_equal` is `for u in text.encode_utf16()` (R-6q-6c) against a `Units` cursor over the span (`json: true`, the hand `units(raw)`); json run_a4 6372/6372 both backends. Still open: a first-class UTF-16 key view for `access::field_units` (A2 takes `[i64]` units, consumer API) | `access::field_units` (A2) |
 | B-LLVM | `Document<'a> { source: &'a [u8] }` | borrowed document source on LLVM | `lines::parse_range`, `parse_copy` copy (L1, L3) |
 
 ## Step 2.4: rows freed by LB6 (SB, IF, MC, OS, SX)
