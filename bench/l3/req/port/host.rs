@@ -95,7 +95,6 @@ pub fn rq_src_has_acct(i:i64)->bool{src(i).account.is_some()}
 pub fn rq_src_acct(i:i64)->&'static str{src(i).account.as_deref().unwrap_or("")}
 pub fn rq_folder()->&'static str{w().folder.as_deref().unwrap()}
 pub fn rq_item_thread(i:i64)->&'static str{&item(i).thread}
-pub fn rq_item_title(i:i64)->&'static str{&item(i).title}
 pub fn rq_grok_account(i:i64)->&'static str{&w().grok[i as usize]}
 pub fn rq_s_id(i:i64)->&'static str{&sess(i).id}
 pub fn rq_s_title(i:i64)->&'static str{&sess(i).title}

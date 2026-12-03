@@ -252,6 +252,7 @@ Tightened after the debate (`0d3535db`):
   rs/rust 0.91-1.03x hand with equal allocations (Mac under load; quiet lane carried). rs/llvm waits: LMAPE-G3
   (`Result<String, enum>` not lowered) and G5 (`vec_reserve::<enum>` Rust-only). Language rows G1 (no `Vec<String>`
   entry param), G2 (no `Result<String,E>` entry result), G4 (no `inout String`), G6 (str read as raw bytes).
+- Status: SHAPE-DIFF-46: HW2-1 small items done: lib ent_path 9 `len(result) >= 0` ensures replaced (`>= 1`, `"" -> "."`, one-unit witnesses), ent_u16 one ensures its unit, pkgs/args arg_spans and grok sort_indices witnesses; entry mutants M18-M23 (always-empty) 6/6 verification-rejected; entry 296 x2, json a0-a5, mcp, qwen, supervisor a0-a3, grok 254 x2 pass; other HW2-1 items written as rows (NOTES); HW2-5: trust table for hostfact/grid and req/port (remove 1, merge 18, to Pruv 1, keep 74; 12 opaque all revealed), uncalled rq_item_title removed (req/port gates pass), merges left as rows; codex R27-2 verified on a quiet PC lane (165 x2) but timed out on the Mac at load 4.6-6.5, also with a smaller proof (assert of the plan item bounds); reverted, still open; codex perf run 3 (Mac, load 5-7 and a spike to 23): perf_gate FAIL 2/8 then 3/8, failing cells move between runs within 1-3 pages / 2.4 %; lib 3044 still blocked by gaps row 50 (rechecked); no piece at 0 differences.
 
 
 ## 9. Toward replacing Lair
