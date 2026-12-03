@@ -671,3 +671,16 @@ R02, R25, ST, R05, IT, R26, R15, P16-2, ABI, 4.4e-*). New rows:
 - CLOSED SD37-N11 `root.pruv` list/read: after the open failure return, the `if ctl.fail == 0` around
   `ctl.stage = 3/4; rpc::closed(..)` is dropped (the request builder does not take `ctl`), as the hand `rpc.call(..)`
   after `open(..)?`. No hand change.
+
+## SHAPE-DIFF-40
+
+- SD34-PB: `rpc::step` calls `transport::receive_until(l, slot, overall, ctl.deadline, 8388608, ..)` (hand `Rpc::step`
+  `recv_timeout(deadline - now)` in one call; after EOF 10 ms exit polls up to the deadline, -4 read-failed, -1 timeout).
+  `Ctl.deadline = ev_now_ms(l) + ms` is taken in `start` with the overall timer (the last refreshed reading, so at most
+  the spawn time earlier than the hand). -1 maps to fail 5, other negative statuses to fail 6. The pump loops in `root`
+  now count lines, not partial chunks or 10 ms slices.
+- R28 rss (rs/rust L 1.013x-1.019x) bench part fixed: `codex_read_wire` drops `chunk` (64 KiB) and `line` before
+  `read::finish` builds the output (hand `read_lines` has returned at stdout end and `call` dropped each line).
+  Peak heap (counting allocator, Mac): M hand 641,228 / pruv 705,366 -> 589,094; L hand 2,319,129 / pruv 2,408,533 ->
+  2,292,277. The list path keeps both buffers (hand `codex_list` builds while the response is live). The runtime
+  queue part (R28/R29, pruvc-rs) is unchanged. No hand change.

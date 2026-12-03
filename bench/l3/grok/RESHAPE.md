@@ -225,8 +225,8 @@ Not changed:
 | 4.4d-RC | closed in 4.4v: on -3 `transport::take` leaves `st.at` at the piece start | `Rpc::step` leaves the cursor at the piece start | done |
 | 4.4d-PO | closed in 4.4v: `transport::receive` scans `chunk[at..end)` first and polls only when no line is complete; a fresh chunk is scanned in the same call | `Rpc::step` consumes the buffer, waits only when no line is complete | done |
 | 4.4v-DR | closed in 4.4v (review): `drain` calls `transport::scan` (buffered bytes only), so a partial line ends it without a read or a poll | `drain` calls `step(false)` | done |
-| 4.4v-PB | `pump` counts every `step` (partial chunks too) against 1000000 | `step(true)` waits inside one call | open, language gap SD34-PB (SHAPE-DIFF-34: a loop needs `decreases`, no measure from the overall timer); differs only past a million steps |
-| 4.4v-TR | a ready chunk and the overall timer: `receive` sees the timer first | `recv_timeout` can take a queued chunk | open, transport row SD34-TR (SHAPE-DIFF-34, after SD-LANG-25: a complete line in a chunk is taken past the deadline as in the hand; left: after a partial chunk with the timer expired `transport::fill` gives timeout, hand `recv_timeout(0)` takes a queued chunk; nothing on the grok side) |
+| 4.4v-PB | closed in SHAPE-DIFF-40: `step` calls `transport::receive_until` (deadline `ck.deadline = ev_now_ms + ms` taken with the overall timer, R-6r-4a measure), which waits inside one call until a line, -1, -3, -4 or -5; `pump` counts lines only (1000000) | `step(true)` waits inside one call | done |
+| 4.4v-TR | closed in SHAPE-DIFF-40: `receive_until` takes any bytes the read returns before it looks at the timer, so a queued chunk after a partial one is read past the deadline as `recv_timeout(0)` does; it reports timeout only when no bytes came and the reading is at the deadline | `recv_timeout` can take a queued chunk | done |
 | 4.4d-T0 | closed in 4.4zd: `line::entry` ensures a `Some` tool count is `>= 0`; `feed` calls `turns::tool(n)` for any `Some(n)` | `self.tool(n)` for any `Some(n)` | done |
 
 Codex structure comparison (one, gpt-6.2-astra high, Codex 2 account; the default account was at its limit). Applied:
@@ -325,7 +325,7 @@ form of it, so `start` is unchanged and `transport::receive` keeps reading and d
 | 4.4d-T0 | closed | `line::new_entry` / `reset` ensure `tool_calls` is `None`; `part`, `content`, `fields` and `entry` carry `is_some(e.tool_calls) ==> some_val(e.tool_calls) >= 0` (`skip_array` already ensures a count `>= 0`); `feed` requires it and calls `turns::tool(n)` for any `Some(n)` (hand `self.tool(n)`). M11 marker moved to the new arm |
 
 No language or compiler change was needed (R-6b-5 already existed). Tests: `test_impl.py` 254/254 on rs/rust and rs/llvm; `q.py --pairs rs/rust,rs/llvm` (2254 cases, seed 20261116) rs/rust 0 unexplained, rs/llvm 1 unexplained (q01237-copy, "the fake ACP was started on one side only", load average about 10, the same flake as above); q01237 rerun alone 3 times: 3/3 exact on both pairs. Review (one structure review, Codex): no required findings; the two changed sites match the hand code and M11 hits exactly one line. Advisory only (older differences, left open): `has_at`'s explicit `at > len(s)` test, `user` builds the prompt view twice, `part` clears `scratch` on entry and rebuilds its result, loop shapes in `content`/`fields`/`entry`.
-Not measured: the grok slice still has open shape rows (4.4v-PB, 4.4v-TR, 4.4za-EQ).
+Not measured: the grok slice still has open shape rows (4.4v-PB, 4.4v-TR, 4.4za-EQ). (4.4v-PB and 4.4v-TR closed in SHAPE-DIFF-40.)
 
 L-gaps 16 closed 4.4za-EQ and 4.4za-QE: `start` spawns with `proc_spawn_env_quiet` (hand `.env(..).stderr(Stdio::null())`,
 SPEC R-6l-4), and `transport::receive` no longer reads stream 2, which a quiet child has at end of file from the start.
@@ -377,3 +377,12 @@ at SHAPE-DIFF-18 (commit 027ad73e). Cost is the reviewer's source-level guess, n
 - R03 **CLOSED** (SHAPE-DIFF-23: gap 62 closed by SD-LANG-16; `on_reply(t, c: ref Cap, ...)` at rpc.pruv:868, grok 254/254 rs/rust and rs/llvm). Was (SHAPE-DIFF-20): `Cap` now stores five `Val` records and four booleans, but Rust still emits the read parameter of `on_reply` by value; Pruv rejects `c: ref Cap` with `parse/syntax: expected ',' but found 'Cap'`. Grok passed 254/254 on both rs/rust and rs/llvm (exit 0). Was: **OPEN**: `rpc::object` (13108) / `rpc::on_reply` (13610) keep the capture in 22 `i64` fields and pass `Cap` by value; hand `Sc::object` (429) keeps 5 `Val` + 4 `bool` and passes `&Cap`. Cost small.
 - R04 **CLOSED** (SHAPE-DIFF-19: `num_end` leaves the byte after a leading 0 to the outer parser; fixture acp-malformed-and-blank-lines adds ids `01` and `[-01]`; grok 254/254). Was: **OPEN**: `rpc::num_end` (12757) checks the byte after a leading `0`; hand `Sc::number` (251) leaves it to the outer parser. Cost small.
 - R05 **CLOSED** (SHAPE-DIFF-19: `not_handled_line` requires `len(t) <= 16777216`, which both callers prove from the line cap, and the 20,000,000-byte id check is gone; grok 254/254). Was: **OPEN**: `rpc::not_handled_line` (13223) checks the id length against 20,000,000 bytes (unreachable under the line cap); hand `Rpc::on_line` (896) uses the slice. Cost small.
+
+## SHAPE-DIFF-40
+
+- 4.4v-PB / 4.4v-TR closed: `rpc::step` calls `transport::receive_until(l, ck.slot, ck.timer, ck.deadline, 8388608, ..)`.
+  `Check.deadline` is `ev_now_ms(l) + ms` taken in `check` next to `ev_add_timer`; the reading is the one of the last
+  `ev_wait_until`, so the deadline can be earlier than the hand `Instant::now() + timeout` by at most the time since
+  that refresh (spawn). Status -1 maps to fail 5 (timeout), every other negative status to fail 6 (read failed).
+- Left (older, not new): after stdout EOF the hand `step(true)` reports read-failed at once on `Disconnected`; Pruv
+  waits for the child's exit (-4, read-failed) or the deadline (-1, timeout), as the codex hand does. No hand change.

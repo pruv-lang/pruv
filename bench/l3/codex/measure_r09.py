@@ -21,6 +21,10 @@ WORK = HERE / 'work' / 'r09'
 PAIRS = ('rs_rust', 'rs_llvm')
 PY_PAIRS = ('py_rust', 'py_llvm')
 BATCH = 20
+# Peak RSS moves by a page or two run to run and the hand lane is bimodal (SHAPE-DIFF-39: llvm L hand 5.83 MB in one
+# run, 4.88 MB in the next), so RSS is gated on the median of RSS_SAMPLES interleaved runs per side, as
+# json/run_r03_measure.py does; time stays on the --rounds samples.
+RSS_SAMPLES = 31
 THREAD = 'r09-thread'
 FOLDER = '/work/r09'
 
@@ -190,29 +194,33 @@ def time_wait4(runner, payload):
         return ns, usage.ru_maxrss, stdout.read()
 
 
-def measure(name, size, pruv, hand, request, expected, rounds, timed, base=None):
+def measure(name, size, pruv, hand, request, expected, rounds, timed, base=None, rss_rounds=RSS_SAMPLES):
     samples = {'pruv': [], 'hand': [], 'base': []}
+    peaks = {'pruv': [], 'hand': [], 'base': []}
     payload = request * BATCH
     expected_batch = expected * BATCH
     sides = [('pruv', pruv), ('hand', hand)] + ([('base', base)] if base else [])
-    for index in range(rounds):
+    for index in range(max(rounds, rss_rounds)):
         order = sides[index % len(sides):] + sides[:index % len(sides)]
         for side, runner in order:
             ns, rss, stdout = timed(runner, payload)
             if stdout != expected_batch:
                 raise RuntimeError(f'{name} {size} round {index + 1}: {side} batch differs from preflight')
-            samples[side].append((ns, rss))
+            if index < rounds:
+                samples[side].append(ns)
+            if index < rss_rounds:
+                peaks[side].append(rss)
 
     cells, base_cells = [], []
-    for index, (axis, unit) in enumerate((('time', 'ns'), ('rss', 'bytes'))):
-        p, h = (median(sample[index] for sample in samples[side]) for side in ('pruv', 'hand'))
+    for axis, unit, table, runs in (('time', 'ns', samples, rounds), ('rss', 'bytes', peaks, rss_rounds)):
+        p, h = (median(table[side]) for side in ('pruv', 'hand'))
         cells.append(dict(name=name, axis=axis, size=size, kind='proportional',
-                          pruv=p, hand=h, ratio=p / h, unit=unit, runs=rounds))
+                          pruv=p, hand=h, ratio=p / h, unit=unit, runs=runs))
         line = f'{name:16} {size} {axis:4} {unit:5} {p:15,d} {h:15,d} {p / h:8.3f}x'
         if base:
-            b = median(sample[index] for sample in samples['base'])
+            b = median(table['base'])
             base_cells.append(dict(name=name, axis=axis, size=size, kind='proportional',
-                                   pruv=b, hand=h, ratio=b / h, unit=unit, runs=rounds))
+                                   pruv=b, hand=h, ratio=b / h, unit=unit, runs=runs))
             line += f'   base {b:15,d} {b / h:8.3f}x'
         print(line, flush=True)
     return cells, base_cells
@@ -297,13 +305,15 @@ def main():
 
     rounds = 1 if quick else args.rounds
     timed = rss_timer()
-    print(f'{BATCH} reads per sample, {rounds} round(s), preflight stdout matched', flush=True)
+    print(f'{BATCH} reads per sample, {rounds} time round(s), {1 if quick else RSS_SAMPLES} rss round(s), '
+          'preflight stdout matched', flush=True)
     print(f'{"case":16} S {"axis":4} {"unit":5} {"Pruv":>15} {"hand":>15} {"Pruv/hand":>9}', flush=True)
     cells, base_cells = [], []
     for pair, runner in runners.items():
         for size, (request, expected) in checked.items():
             name = f'read/{pair.replace("_", "/")}'
-            got, got_base = measure(name, size, runner, hand, request, expected, rounds, timed, bases.get(pair))
+            got, got_base = measure(name, size, runner, hand, request, expected, rounds, timed, bases.get(pair),
+                                    1 if quick else RSS_SAMPLES)
             cells.extend(got)
             base_cells.extend(got_base)
     method = 'wait4' if timed is time_wait4 else 'time -l'
@@ -311,7 +321,8 @@ def main():
         if cell_list:
             out = WORK / (stem + ('_quick.json' if quick else '.json'))
             out.write_text(json.dumps({'source': 'codex/r09', 'timing': f'wall perf_counter_ns, peak RSS via {method}',
-                                       'rounds': rounds, 'cells': cell_list}, indent=2) + '\n')
+                                       'rounds': rounds, 'rss_rounds': 1 if quick else RSS_SAMPLES,
+                                       'cells': cell_list}, indent=2) + '\n')
 
 
 if __name__ == '__main__':

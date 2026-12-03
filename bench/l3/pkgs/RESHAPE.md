@@ -2053,3 +2053,17 @@ took one RSS run per lane; `json/run_r03_measure.py` now takes 31 interleaved ru
   trailing-zero count (`type/unknown_fn`, gap SD37-TZ in work/shapediff37/gaps_new.md), so the byte loop rescans that word.
   Tried first inline in `string_token_valid`: verify/decreases_decrease (outer loop lost its entry bound), then
   verify/verify_unknown on the Ok-return span postcondition, so the step is its own function (as in serde).
+
+## SHAPE-DIFF-40
+
+- X8 (new, SD34-PB) `transport::receive_until(l, slot, overall, d, cap, st, line, chunk)`: hand `Rpc::step(true)`
+  (grok `perf/hand_rpc.rs` 843-882) and codex `Rpc::step` (`hand/codex.rs` 394-416) wait inside one call until a line,
+  a failure or the deadline. Loop in the R-6r-4a form (N = 10000000, measure `(d - ev_now_ms) * (N + 1) + left`):
+  scan the buffered bytes, read with `ev_proc_read_into` while the slot is live, take any bytes before the timer is
+  looked at (hand loops to `recv_timeout` on a partial chunk); with nothing queued `ev_wait_until(q, d)` (a timer
+  event on `overall` or `now >= d` is -1, an error event on the slot -5); after EOF `wait_after_eof` polls the exit
+  in 10 ms slices up to the deadline (exit -4, deadline -1; codex hand 403-414). `left == 0` (no reading growth for N
+  steps) is -5. Contract: `1 <= cap <= 8388608`, `len(line) <= cap`, ensures `st.status != -6`. `receive`,
+  `receive_tail`, `scan` and `expired` are unchanged (mcp keeps `receive_tail`, grok `drain` keeps `scan`).
+  Callers: grok `rpc::step`, codex `rpc::step`. Written by one Codex write delegation (gpt-6.2-sol), applied after
+  grok/codex/mcp verified.
