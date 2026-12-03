@@ -1,0 +1,5 @@
+// spec: R-6y-2 reject
+// SD-LANG-39F F-1: the [u16]-inside-another-type guard still fires for a real trusted rust fn (only closure stubs skip it)
+struct Field { key: [u16], value: i64 }
+trusted rust fn count(fs: Vec<Field>) -> i64 ensures true = "crate::count";
+pub fn main() -> () { }
