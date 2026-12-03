@@ -276,20 +276,10 @@ pub fn finish(take c: Collector) -> Finished ! alloc
   let mut owned: Collector = move c;
   let p: Plan = plan(owned);
   let trimmed: bool = p.kept < i64(owned.begun);
-  let mut turns: Vec<Draft> = vec_new::<Draft>();
-  while len(owned.drafts) > 0
-    invariant len(owned.drafts) <= 200 && 0 <= p.kept && p.kept <= 200
-    invariant len(turns) + len(owned.drafts) <= 200
-    invariant forall i in 0..len(owned.drafts): ((is_some(owned.drafts[i].created) ==> len(some_val(owned.drafts[i].created)) == 24) && (is_some(owned.drafts[i].completed) ==> len(some_val(owned.drafts[i].completed)) == 24) && len(owned.drafts[i].prompt) <= 32768 && len(owned.drafts[i].reply) <= 32768)
-    invariant forall i in 0..len(turns): ((is_some(turns[i].created) ==> len(some_val(turns[i].created)) == 24) && (is_some(turns[i].completed) ==> len(some_val(turns[i].completed)) == 24) && len(turns[i].prompt) <= 32768 && len(turns[i].reply) <= 32768)
-    decreases len(owned.drafts)
-  {
-    let keep: bool = len(owned.drafts) <= p.kept;
-    match vec_pop_front::<Draft>(inout owned.drafts) {
-      Some(d) => { if keep { turns = vec_push::<Draft>(move turns, move d); } }
-      None => {}
-    }
-  }
+  // hand `self.turns.drain(..remove); self.turns.into()` (R-6e-32, R-6e-32b)
+  let remove: i64 = len(owned.drafts) - p.kept;
+  vec_drain::<Draft>(inout owned.drafts, 0, remove);
+  let turns: Vec<Draft> = vec_from_deque::<Draft>(move owned.drafts);
   return Finished { turns: move turns, trimmed: trimmed, bytes: p.bytes };
 }
 
