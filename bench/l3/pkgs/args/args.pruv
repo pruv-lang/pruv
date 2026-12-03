@@ -68,6 +68,10 @@ pub fn blob_ok(argv: str) -> bool
 pub fn build_args(argv: str) -> ProcessArgs ! alloc
   requires len(argv) <= 1048576
   requires forall k in 0..len(argv): argv[k] == 0 ==> is_char_boundary(argv, k + 1)
+  ensures proc_args_len(result) <= len(argv)
+  // HW2-1 witnesses: the empty blob gives no argument; "a\0" gives one.
+  ensures len(argv) == 0 ==> proc_args_len(result) == 0
+  ensures (len(argv) == 2 && argv[0] != 0 && argv[1] == 0) ==> proc_args_len(result) == 1
 {
   let n: i64 = len(argv);
   let mut a: ProcessArgs = proc_args_new();
@@ -76,6 +80,7 @@ pub fn build_args(argv: str) -> ProcessArgs ! alloc
     invariant 0 <= start && start <= n
     invariant proc_args_len(a) <= start
     invariant is_char_boundary(argv, start)
+    invariant (n == 2 && argv[0] != 0 && argv[1] == 0) ==> ((start == 0 && proc_args_len(a) == 0) || (start == 2 && proc_args_len(a) == 1))
     decreases n - start
   {
     let end: i64 = find_byte(argv, 0, start, n);
