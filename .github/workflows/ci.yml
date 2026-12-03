@@ -30,6 +30,7 @@ on:
   schedule:
     - cron: "0 18 * * *"
   # Documentation-only changes do not rebuild the compiler (a full run takes about 18 minutes per OS).
+  # A SPEC.md-only push still gets the rule-ID trace: spec-trace.yml runs tests/spec_trace.py --no-run.
   push:
     branches: [main, "ci/**"]
     paths-ignore: ["**.md", "docs/**"]

@@ -125,7 +125,7 @@ fn pruv_m_f_1_6_kconst__pruv_body(t: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_4_bits__pruv_body(x: i64, y: i64, z: i64, mode: i64) -> i64 {
     let mut a: i64 = x;
     let mut b: i64 = y;
@@ -196,7 +196,7 @@ fn pruv_m_f_1_6_small1__pruv_body(x: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_8_msg_byte__pruv_body(s: &str, i: i64, total: i64) -> i64 {
     let n: i64 = (s.len() as i64);
     if (i < n) {
@@ -227,7 +227,7 @@ fn pruv_m_f_1_8_msg_byte__pruv_body(s: &str, i: i64, total: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_4_hex8__pruv_body(x: i64) -> ::std::string::String {
     let hex: &'static str = "0123456789abcdef";
     let mut o: ::std::string::String = pruv_g6_string_new();
@@ -243,7 +243,7 @@ fn pruv_m_f_1_4_hex8__pruv_body(x: i64) -> ::std::string::String {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn sha256_hex__pruv_body(s: &str) -> ::std::string::String {
     let total: i64 = (((((s.len() as i64) + 8i64) / 64i64) + 1i64) * 64i64);
     let mut h0: i64 = 1779033703i64;
@@ -312,7 +312,7 @@ fn sha256_hex__pruv_body(s: &str) -> ::std::string::String {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline]
+#[inline(always)]
 pub fn sha256_hex(s: &str) -> ::std::string::String {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }

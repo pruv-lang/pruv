@@ -98,7 +98,7 @@ fn pruv_m_f_1_13_first_newline__pruv_body(b: &[u8], s: i64, e: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_12_last_newline__pruv_body(b: &[u8], s: i64, e: i64) -> i64 {
     let mut i: i64 = e;
     while (i > s) {
@@ -112,7 +112,7 @@ fn pruv_m_f_1_12_last_newline__pruv_body(b: &[u8], s: i64, e: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_14_count_newlines__pruv_body(b: &[u8], s: i64, e: i64) -> i64 {
     let mut c: i64 = 0i64;
     let mut i: i64 = s;
@@ -127,7 +127,7 @@ fn pruv_m_f_1_14_count_newlines__pruv_body(b: &[u8], s: i64, e: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_13_after_newline__pruv_body(b: &[u8], k: i64) -> i64 {
     let n: i64 = (b.len() as i64);
     let mut c: i64 = 0i64;

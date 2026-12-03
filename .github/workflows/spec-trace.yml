@@ -1,0 +1,40 @@
+# SPEC.md rule-ID trace for documentation-only pushes.
+# ci.yml ignores **.md, so a push that changes only SPEC.md would skip tests/spec_trace.py. This small job runs the
+# trace in --no-run mode (no compiler build, about one second): every rule ID SPEC.md names has accept and reject
+# tests, every ID a test names exists in SPEC.md, every expected diagnostic is in the code table, and every section
+# names an ID. The full trace with the Rust compiler still runs inside run_all (group spec_trace) in ci.yml.
+name: spec-trace
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "ci/**"]
+    paths:
+      - "SPEC.md"
+      - "tests/spec_trace.py"
+      - "tests/spec/**"
+      - ".github/workflows/spec-trace.yml"
+  pull_request:
+    paths:
+      - "SPEC.md"
+      - "tests/spec_trace.py"
+      - "tests/spec/**"
+      - ".github/workflows/spec-trace.yml"
+
+concurrency:
+  group: spec-trace-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.9"
+      - run: python tests/spec_trace.py --no-run
