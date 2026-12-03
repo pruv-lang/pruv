@@ -1,0 +1,6 @@
+{
+  "flags": ["--manifest", "tests/spec/r6f_7_raw_unsafe.manifest"],
+  "gen_contains": ["pub unsafe fn clip<'a>(s: &'a str) -> &'a str"],
+  "run": {"backends": ["rust"], "exit": 0, "flags_matrix": [[]], "manifest": "tests/spec/r6f_7_raw_unsafe.manifest",
+          "stdout_lines": ["abc"]}
+}

@@ -7523,6 +7523,18 @@ pub fn gen_rust_concrete_ex(
     gen_rust_concrete_with_entries(prog, verified, trust_callers, budget, foreign_checks, externs, false)
 }
 
+/// R-6f-7 (LG-3): a host entry's borrowed `ref str` / `ref [u8]` result is Rust-backend only; the LLVM backend and its
+/// bindings have no `{ptr,len}` view into the caller's argument yet (lane L, L-LG3), so they reject it instead of
+/// dropping the entry from the exported ABI.
+pub fn borrowed_entry_llvm_error(prog: &Program, g4: Option<&crate::modules::G4>) -> Option<PruvError> {
+    let g4 = g4?;
+    prog.functions.iter().zip(&g4.fn_meta).find(|(f, m)| m.host_entry && f.borrowed_result).map(|(f, m)| {
+        PruvError::new("codegen", f.line, f.col, "unsupported_type",
+            format!("host entry {} returns a borrowed view, which needs the Rust backend", m.src_name),
+            "use the Rust backend, or return an owned String / [u8] copy")
+    })
+}
+
 pub fn gen_rust_concrete_with_entries(
     prog: &Program,
     verified: bool,
@@ -7593,6 +7605,13 @@ fn gen_rust_concrete_core(
         if let Some(explicit) = &prog.explicit {
             let tt = crate::emit_common::make_type_table(prog);
             for (f, mark) in prog.functions.iter().zip(&explicit.fns).filter(|(_, m)| m.host_entry) {
+                if f.borrowed_result { // R-6f-7: a borrowed view result has no C ABI
+                    return Err(GenError::Diag(PruvError::new(
+                        "codegen", f.line, f.col, "unsupported_type",
+                        format!("host entry {} returns a borrowed view, which has no C ABI", mark.disp),
+                        "use Rust raw_entries crate or unsafe",
+                    )));
+                }
                 if crate::llvmgen::host_tuple(&tt,&f.ret).is_some() || f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some()) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || key_is_collection(&f.ret) || f.params.iter().any(|p| key_is_collection(&p.ty)
                     || prog.g9.as_ref().is_some_and(|g| g.extended.contains(&p.ty))) {
                     return Err(GenError::Diag(PruvError::new(
@@ -7846,25 +7865,28 @@ impl ProvenEntry {
         let mut has_str = false;
         for (p, ty) in f.params.iter().zip(param_types) {
             let mapped = if checked.iter().any(|q| q.name == p.name) {
+                // R-6f-7: a `from` parameter of a borrowed view result keeps its `'a` (`&'a PruvStr::get` is `&'a str`)
+                let (lt, ty) = match ty.strip_prefix("&'a ") { Some(rest) => ("'a ", format!("&{rest}")), None => ("", ty.clone()) };
                 let (mapped, accessor) = if ty == "&str" {
                     has_str = true;
-                    ("&PruvStr".to_string(), "get")
+                    (format!("&{lt}PruvStr"), "get")
                 } else if let Some(elem) = ty.strip_prefix("&mut [").and_then(|t| t.strip_suffix(']')) {
                     (format!("&mut PruvArr<{elem}>"), "get_mut")
                 } else if let Some(elem) = ty.strip_prefix("&[").and_then(|t| t.strip_suffix(']')) {
-                    (format!("&PruvArr<{elem}>"), "get")
+                    (format!("&{lt}PruvArr<{elem}>"), "get")
                 } else {
                     // Owned length-checked parameters need ownership transfer, so skip this entry.
                     return None;
                 };
-                body.push(format!("    let {n}: {ty} = {n}.{accessor}();", n = p.name));
+                body.push(format!("    let {n}: {ty} = {n}.{accessor}();", n = p.name, ty = param_types[params.len()]));
                 mapped
             } else {
                 ty.clone()
             };
             params.push(format!("{}: {mapped}", p.name));
         }
-        let signature = format!("{vis}fn {name}({}){ret} {{", params.join(", "));
+        let lifetime = if f.borrow_from.is_some() { "'a" } else { "" };
+        let signature = format!("{vis}fn {name}{}({}){ret} {{", if lifetime.is_empty() { String::new() } else { format!("<{lifetime}>") }, params.join(", "));
         let val = if f.params.last().is_some_and(|p| p.mode_pos.is_some())
             && param_types.last().is_some_and(|ty| ty == "&mut [i64]")
         {
@@ -7876,13 +7898,13 @@ impl ProvenEntry {
                 .collect::<Vec<_>>().join(", ");
             Some(format!(concat!(
                 "        #[inline(always)]\n",
-                "        {vis}fn {name}<const PRUV__K: usize>({inputs}) -> ({rt}, [i64; PRUV__K]) {{\n",
+                "        {vis}fn {name}<{lt}const PRUV__K: usize>({inputs}) -> ({rt}, [i64; PRUV__K]) {{\n",
                 "            const {{ assert!((PRUV__K as u64) <= (1u64 << 40), \"pruv: by-value result longer than 2^40\") }};\n",
                 "            let mut pruv_res = [0i64; PRUV__K];\n",
                 "            let pruv_r = super::{name}({args});\n",
                 "            (pruv_r, pruv_res)\n",
                 "        }}\n",
-            ), vis = vis, name = name, inputs = inputs, rt = rt, args = args))
+            ), vis = vis, name = name, lt = if lifetime.is_empty() { "" } else { "'a, " }, inputs = inputs, rt = rt, args = args))
         } else {
             None
         };
@@ -8031,10 +8053,12 @@ fn raw_forward(name: &str, ps: &str, ret: &str, names: &[String]) -> String {
         /// program's entries and was not changed by other code since. A state that was being changed when a panic
         /// unwound must never be passed again; keep it in a `PruvStore`, which refuses reuse after a panic.
         #[inline(always)]
-        pub unsafe fn {n}({ps}){ret} {{
+        pub unsafe fn {n}{lt}({ps}){ret} {{
             super::super::{n}({args})
         }}",
         n = name,
+        // R-6f-7: a borrowed view result ties the result to its `from` parameters; the forwarder keeps the lifetime
+        lt = if ret.contains("'a") || ps.contains("'a") { "<'a>" } else { "" },
         ps = ps,
         ret = ret,
         args = names.join(", ")
