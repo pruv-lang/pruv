@@ -118,7 +118,7 @@ pub fn pack(a: i64, skip: bool, e: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn emit__pruv_body(skip: bool, c: i64) -> i64 {
     if (skip && (c == 10i64)) {
         return pack__pruv_body(0i64, false, 0i64);
@@ -130,7 +130,7 @@ fn emit__pruv_body(skip: bool, c: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline]
+#[inline(always)]
 pub fn emit(skip: bool, c: i64) -> i64 {
     let mut pruv_budget: i64 = 1_073_741_824;
     if !(((0i128 <= (c as i128)) && ((c as i128) <= 256i128))) { panic!("{}", "pruv: requires violated: emit: ((0 <= c) && (c <= 256))"); }
@@ -138,7 +138,7 @@ pub fn emit(skip: bool, c: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn trans__pruv_body(st: i64, c: i64) -> i64 {
     let skip: bool = (st >= 6i64);
     let mut a: i64 = (st % 6i64);
@@ -199,7 +199,7 @@ fn trans__pruv_body(st: i64, c: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline]
+#[inline(always)]
 pub fn trans(st: i64, c: i64) -> i64 {
     let mut pruv_budget: i64 = 1_073_741_824;
     if !(((((0i128 <= (st as i128)) && ((st as i128) < 12i128)) && (0i128 <= (c as i128))) && ((c as i128) <= 256i128))) { panic!("{}", "pruv: requires violated: trans: ((((0 <= st) && (st < 12)) && (0 <= c)) && (c <= 256))"); }
@@ -207,7 +207,7 @@ pub fn trans(st: i64, c: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn class__pruv_body(s: &str, i: i64) -> i64 {
     let b: i64 = ((unsafe { *s.as_bytes().get_unchecked((i) as usize) }) as i64);
     if (b < 128i64) {
@@ -222,7 +222,7 @@ fn class__pruv_body(s: &str, i: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline]
+#[inline(always)]
 pub fn class(s: &str, i: i64) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }

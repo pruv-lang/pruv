@@ -116,7 +116,7 @@ fn pruv_m_f_1_11_col_letters__pruv_body(col: i64) -> ::std::string::String {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_6_digits__pruv_body(n: i64) -> ::std::string::String {
     let ten: &'static str = "0123456789";
     let mut out: ::std::string::String = pruv_g6_string_new();
@@ -159,7 +159,7 @@ pub fn range_of(row1: i64, row2: i64, col1: i64, col2: i64) -> ::std::string::St
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_3_put__pruv_body(out: &mut [i64], k: i64, f: i64, t: i64, r1: i64, r2: i64, c1: i64, c2: i64) -> i64 {
     if (((6i64 * k) + 5i64) < (out.len() as i64)) {
         { let pruv_i: i64 = (6i64 * k); let pruv_x: i64 = f; unsafe { *out.get_unchecked_mut(pruv_i as usize) = pruv_x; } }
@@ -173,7 +173,7 @@ fn pruv_m_f_1_3_put__pruv_body(out: &mut [i64], k: i64, f: i64, t: i64, r1: i64,
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_11_chunks_into__pruv_body(rows: &[i64], col1s: &[i64], col2s: &[i64], lens: &[i64], header: i64, max: i64, out: &mut [i64]) -> i64 {
     let n: i64 = (rows.len() as i64);
     if ((((col1s.len() as i64) != n) || ((col2s.len() as i64) != n)) || ((lens.len() as i64) != n)) {

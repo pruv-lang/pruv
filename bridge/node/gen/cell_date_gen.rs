@@ -100,7 +100,7 @@ fn pruv_g6_string_to_str(s: &::std::string::String) -> ::std::string::String {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_3_dec__pruv_body(n: i64, width: i64) -> ::std::string::String {
     let ten: &'static str = "0123456789";
     let mut out: ::std::string::String = pruv_g6_string_new();

@@ -74,7 +74,7 @@ fn pruv_m_f_1_3_put__pruv_body(s: &mut [u8], at: i64, r: i64, g: i64, b: i64) {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_9_fill_rect__pruv_body(s: &mut [u8], x: i64, y: i64, w: i64, h: i64, r: i64, g: i64, b: i64) {
     let mut row: i64 = y;
     while (row < (y + h)) {
@@ -90,7 +90,7 @@ fn pruv_m_f_1_9_fill_rect__pruv_body(s: &mut [u8], x: i64, y: i64, w: i64, h: i6
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_5_units(t: &str) -> i64 {
     let mut n: i64 = 0i64;
     let mut i: i64 = 0i64;
@@ -108,7 +108,7 @@ fn pruv_m_f_1_5_units(t: &str) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_5_glyph__pruv_body(c: i64, k: i64) -> i64 {
     if (c == 48i64) {
         if (k == 0i64) {
@@ -285,7 +285,7 @@ fn pruv_m_f_1_5_glyph__pruv_body(c: i64, k: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_9_draw_text__pruv_body(s: &mut [u8], x: i64, y: i64, t: &str) {
     let mut left: i64 = x;
     let mut i: i64 = 0i64;
@@ -407,7 +407,7 @@ fn pruv_m_f_1_11_draw_fitted__pruv_body(s: &mut [u8], data: &[u8], width: i64, h
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
+#[inline(always)]
 pub fn clip_sheet_background() -> ::std::vec::Vec<u8> {
     let mut s: ::std::vec::Vec<u8> = { let pruv_n: i64 = pruv_m_f_1_11_sheet_bytes(); let pruv_v: i64 = 0i64; vec![pruv_v as u8; pruv_n as usize] };
     pruv_m_f_1_9_fill_rect__pruv_body(&mut s, 0i64, 0i64, 1560i64, 920i64, 13i64, 17i64, 23i64);
