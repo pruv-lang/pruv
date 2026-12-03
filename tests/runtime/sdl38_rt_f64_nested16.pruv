@@ -1,0 +1,31 @@
+pub struct R0 { a: bool, x: f64, k: i64 }
+pub struct R1 { b: bool, inner: R0, y: f64 }
+pub struct R2 { b: bool, inner: R1, y: f64 }
+pub struct R3 { b: bool, inner: R2, y: f64 }
+pub struct R4 { b: bool, inner: R3, y: f64 }
+pub struct R5 { b: bool, inner: R4, y: f64 }
+pub struct R6 { b: bool, inner: R5, y: f64 }
+pub struct R7 { b: bool, inner: R6, y: f64 }
+pub struct R8 { b: bool, inner: R7, y: f64 }
+pub struct R9 { b: bool, inner: R8, y: f64 }
+pub struct R10 { b: bool, inner: R9, y: f64 }
+pub struct R11 { b: bool, inner: R10, y: f64 }
+pub struct R12 { b: bool, inner: R11, y: f64 }
+pub struct R13 { b: bool, inner: R12, y: f64 }
+pub struct R14 { b: bool, inner: R13, y: f64 }
+pub struct R15 { b: bool, inner: R14, y: f64 }
+pub fn deep_x(r: R15) -> f64 {
+  let z: R0 = r.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner;
+  if z.a && z.k == 11 { return z.x; }
+  return 5.0;
+}
+pub fn mid_y(r: R15) -> f64 { let m: R8 = r.inner.inner.inner.inner.inner.inner.inner; if m.b { return m.y; } return 5.0; }
+pub fn set_deep(inout r: R15, x: f64) -> () {
+  r.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.x = x;
+  r.b = !r.b;
+}
+pub fn via_map(r: R15, key: bool) -> f64 ! alloc {
+  let mut m: HashMap<bool, R15> = map_new::<bool, R15>();
+  m = map_insert::<bool, R15>(move m, true, R15 { b: r.b, inner: r.inner, y: r.y });
+  match map_get::<bool, R15>(m, key) { Some(v) => { return deep_x(v); } None => { return 7.0; } }
+}

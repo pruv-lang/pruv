@@ -1,0 +1,14 @@
+pub fn mix(inout state: [i64], k: i64, x: f64, b: bool, inout flags: [bool], s: str, inout out: [i64]) -> bool {
+  let mut r: bool = false;
+  if len(flags) > 0 { r = flags[0] && b && x > 0.0; flags[0] = !flags[0]; }
+  if len(state) > 0 { state[0] = k; }
+  if len(out) > 0 { out[0] = k; }
+  return r;
+}
+pub fn acc(inout state: [i64], k: i64, x: f64, b: bool) -> i64 {
+  if len(state) > 0 && b && x > 0.0 { state[0] = k; return 0; }
+  return 1;
+}
+pub fn touch(inout state: [i64], x: f64) -> () { if len(state) > 0 && x < 0.0 { state[0] = -1; } }
+pub fn peek(state: [i64]) -> i64 { if len(state) > 0 { return state[0]; } return -1; }
+pub fn root(state: [i64], x: f64) -> f64 requires x >= 0.0 { return x; }

@@ -834,7 +834,9 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   with `--rust-extern NAME=PATH`). The prover checks that callers satisfy its `requires` and then **assumes** its
   `ensures`; the Rust code itself is not proved. A wrong contract can make wrong code "verify", so the Rust backend lists the contracts in
   `<out>.foreign.json` (the LLVM backend does not write this file yet). Parameters and results admit
-  integers, bools, R-6p-18 value tuples, and Option/Result of i64 or bool. Parameters also admit read-only
+  integers, bools, R-6p-18 value tuples, and Option/Result of i64 or bool; results also admit `Option<f64>` and
+  `Result<f64>` (R-6z1-7f), while an `Option<f64>` parameter and an `Option<Option<f64>>` result are
+  `type/foreign_signature`. Parameters also admit read-only
   `[i64]`, `[u8]`, `[u16]`, `[bool]` and `str`. Results also admit unit and the R-6d-1 owned types.
   Each declaration has at least one `ensures` clause (`ensures true` is allowed).
 - R-6d-1 **Owned results.** A trusted function may return `String`, `Vec<i64>` or `Vec<String>` with
@@ -6037,7 +6039,7 @@ and R-6z1-7.
   `f64`, `i64`, `bool` or another such record, at most 16 deep) in the C layout of the record, as the Rust back end does
   ([nested record](tests/spec/r6z1_host_nested_record_llvm.pruv), [runtime](tests/runtime/sdl37_rt_f64_nested.pruv),
   [nested postcondition](tests/must_reject/sdl37_f64_nested_host_ensures.pruv);
-  SD-LANG-38: [16 deep](tests/spec/r6z1_host_nested16_llvm.pruv) builds, [17 deep](tests/spec/r6z1_host_nested17_llvm.pruv)
+  SD-LANG-38: [16 deep](tests/spec/r6z1_host_nested16_llvm.pruv) builds and [runs](tests/runtime/sdl38_rt_f64_nested16.pruv), [17 deep](tests/spec/r6z1_host_nested17_llvm.pruv)
   is `codegen/unsupported_type`).
   R-6z1-7e (SD-LANG-37): a trusted Rust call with `f64` arguments may return `Option<i64>`, `Option<bool>`, `Result<i64>`
   or `Result<bool>` on LLVM; the adapter writes the tag and payload words and the caller rebuilds the value, so `None`,
@@ -6047,10 +6049,14 @@ and R-6z1-7.
   R-6z1-7f (SD-LANG-38): trusted Rust functions may return `Option<f64>` or `Result<f64>` on either back end.
   The verifier models a present payload as an IEEE value. LLVM passes its exact bits alongside the tag, preserving
   signed zero and NaN payloads. An error carries its original i64 code
-  ([runtime](tests/runtime/sdl38_rt_f64_foreign_optf.pruv), [postcondition](tests/must_reject/sdl38_f64_foreign_optf_ensures.pruv)).
+  ([runtime](tests/runtime/sdl38_rt_f64_foreign_optf.pruv), [exact bits, map value, error codes](tests/runtime/sdl38_rt_f64_foreign_bits.pruv),
+  [postcondition](tests/must_reject/sdl38_f64_foreign_optf_ensures.pruv), [NaN Ok value](tests/must_reject/sdl38_f64_foreign_resf_ensures.pruv),
+  [Option<f64> parameter](tests/must_reject/sdl38_f64_foreign_optf_param.pruv)).
   LLVM raw C entries accept scalar `f64` arguments and results. Handle entries take a C `double` by value and
   write the result through a checked, aligned `double *`. As for i64, only an entry with an initial state slice
-  receives a handle wrapper ([runtime](tests/runtime/sdl38_rt_f64_raw_c.pruv), [stateless entry](tests/spec/r6z1_host_raw_c_llvm.pruv)).
+  receives a handle wrapper ([runtime](tests/runtime/sdl38_rt_f64_raw_c.pruv), [stateless entry](tests/spec/r6z1_host_raw_c_llvm.pruv),
+  [mixed arguments, unit and bool results, `[bool]` and `str` checks, batch](tests/runtime/sdl38_rt_f64_raw_c_mix.pruv),
+  [NaN postcondition](tests/must_reject/sdl38_f64_raw_c_ident_ensures.pruv)).
   Other unsupported floating-point host signatures, including [raw C float slices](tests/spec/r6z1_host_raw_c_slice.pruv), keep the LLVM `codegen/unsupported_type`
   diagnostic (a raw C entry whose signature also fails the raw-entry integer check reports that earlier
   `codegen/small_int_unsupported` first; the `f64` check runs after it). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other
