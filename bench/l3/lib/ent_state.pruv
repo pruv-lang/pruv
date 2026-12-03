@@ -10,7 +10,7 @@
 //     pub fn my_item(inout cx: Ctx) -> Result<(), Halt> ! alloc {
 //       crate::ent_state::cwd(inout cx)?;        // observation (or accounts, stat, ...): Err when stalled or broken
 //       ... read the answer with ent_r / ent_p over cx.ent ...
-//       crate::ent_state::put_done(inout cx, pool, rec, tab, ntab);
+//       crate::ent_state::set_done(inout cx, move out);
 //       return Ok::<(), Halt>(());
 //     }
 //
@@ -21,7 +21,7 @@
 // for is_temporary (code 8, aux = ids sent) and invoke_engine (code 9, aux = opKind).
 // The answer of the last observation is the packet cx.ent (kind 2); ent_r(cx, k) / ent_p(cx, k) address its record.
 // A throw answer has record word 0 == 1 (and E at record offset 1) for codes 1, 4, 5, 6, 7, 9.
-// Output: put_done(...) fixes the done record; finish(cx, aseq, dseq) builds the packet to return to the host.
+// Output: set_done(...) fixes the done record; finish(cx, aseq, dseq) builds the packet to return to the host.
 // Prev: the state words are viewed once (state_view), checked (state_ok, replay_ok) and the request recorded in prev is
 // remembered with use_prev. Hand `State::parse` returns `Option<State>`; a borrowing struct cannot be an Option payload
 // (RESHAPE.md row OR), so state_ok takes the view and returns bool.
@@ -226,15 +226,17 @@ pub fn state_ok(st: [i64], s: State, op: i64, op_id: i64) -> bool ! alloc
 // ---- replay context ----
 
 // Why a step gave no answer: the context stalled on a new request, the replay is broken (cx.bad says how), or the
-// item is already finished (cx.done: a nested step set the output, e.g. a thrown answer rethrown as the result).
+// item is already finished (cx.out: a nested step set the output, e.g. a thrown answer rethrown as the result).
 pub enum Halt { Stalled, Bad, Done }
+
+pub struct Output { pool: [i64], rec: [i64], tab: Option<[i64]> }
 
 // The outstanding request (rcode .. rntab, valid when stalled) and the request recorded in prev (qon .. qtab) stay loose
 // fields: hand Rust has `req: Option<Request>` / `prev: Option<Prev>`, but a struct holding arrays cannot be an Option
 // payload (RESHAPE.md row OA). ent is a copy of the answer (hand: a range into lg; row ENT).
-pub struct Ctx { op: i64, op_id: i64, pos: i64, stalled: i64, bad: i64, rcode: i64, raux: i64, rntab: i64, done: i64, ontab: i64,
+pub struct Ctx { op: i64, op_id: i64, pos: i64, stalled: i64, bad: i64, rcode: i64, raux: i64, rntab: i64, out: Option<Output>,
                  blob: [i64], lg: [i64], rpool: [i64], rrec: [i64], rtab: [i64], ent: [i64], ck: [i64],
-                 opool: [i64], orec: [i64], otab: [i64],
+                 opool: [i64],
                  ncan: i64, qon: i64, qexact: i64, qns: i64, qpool: [i64], qrec: [i64], qtab: [i64] }
 
 // ck is copied into 8 words, zero-padded; a begin passes an empty ck (hand `&[0; 8]`; no fixed-array literal, row CK)
@@ -242,9 +244,9 @@ pub fn ctx_new(op: i64, op_id: i64, take blob: [i64], take lg: [i64], ck: [i64])
 {
   let mut k: [i64] = crate::ent_u16::zeros(8);
   let r: i64 = crate::ent_u16::put_range(inout k, 0, ck, 0, 8);
-  return Ctx { op: op, op_id: op_id, pos: 0, stalled: 0, bad: 0, rcode: 0, raux: 0, rntab: 0, done: 0, ontab: 0,
+  return Ctx { op: op, op_id: op_id, pos: 0, stalled: 0, bad: 0, rcode: 0, raux: 0, rntab: 0, out: None,
                blob: move blob, lg: move lg, rpool: alloc(0, 0), rrec: alloc(0, 0), rtab: alloc(0, 0), ent: alloc(0, 0), ck: move k,
-               opool: alloc(0, 0), orec: alloc(0, 0), otab: alloc(0, 0),
+               opool: alloc(0, 0),
                ncan: 0, qon: 0, qexact: 0, qns: 0, qpool: alloc(0, 0), qrec: alloc(0, 0), qtab: alloc(0, 0) };
 }
 
@@ -310,11 +312,8 @@ pub fn next_item(inout cx: Ctx) -> () ! alloc
   cx.qpool = alloc(0, 0);
   cx.qrec = alloc(0, 0);
   cx.qtab = alloc(0, 0);
-  cx.done = 0;
+  cx.out = None;
   cx.opool = alloc(0, 0);
-  cx.orec = alloc(0, 0);
-  cx.otab = alloc(0, 0);
-  cx.ontab = 0;
   cx.ncan = 0;
 }
 
@@ -512,13 +511,9 @@ pub fn get_ck(cx: Ctx, i: i64) -> i64 { return crate::ent_u16::rd(cx.ck, i); }
 
 pub fn put_ck(inout cx: Ctx, i: i64, v: i64) -> () { crate::ent_u16::wr(inout cx.ck, i, v); }
 
-pub fn put_done(inout cx: Ctx, pool: [i64], rec: [i64], tab: [i64], ntab: i64) -> () ! alloc
+pub fn set_done(inout cx: Ctx, take out: Output) -> ()
 {
-  cx.done = 1;
-  cx.opool = copy(pool);
-  cx.orec = copy(rec);
-  cx.otab = copy(tab);
-  cx.ontab = ntab;
+  cx.out = Some(out);
 }
 
 // an output that cannot fit the 16,777,216-word packet limit: finish gives a boundary InputTooLarge
@@ -555,7 +550,7 @@ pub fn replay_await(cx: Ctx, seq: i64, pool: [i64], rows: [i64]) -> [i64] ! allo
 }
 
 // the packet to return to the host: await (aseq), done (dseq) or a boundary
-pub fn finish(cx: Ctx, aseq: i64, dseq: i64) -> [i64] ! alloc
+pub fn finish(take cx: Ctx, aseq: i64, dseq: i64) -> [i64] ! alloc
   ensures len(result) >= 0
 {
   if cx.bad == 2 { return crate::ent_packet::boundary(cx.op, cx.op_id, 1); }
@@ -566,8 +561,17 @@ pub fn finish(cx: Ctx, aseq: i64, dseq: i64) -> [i64] ! alloc
   if cx.stalled != 0 {
     return replay_await(cx, aseq, cx.rpool, e);
   }
-  if cx.done != 0 {
-    return crate::ent_packet::mk_packet(3, cx.op_id, dseq, cx.op, cx.opool, cx.orec, e, e, cx.otab, cx.ontab);
+  let mut owned: Ctx = move cx;
+  let done: Option<Output> = replace(inout owned.out, None::<Output>);
+  match done {
+    Some(output) => {
+      let mut out: Output = move output;
+      match out.tab {
+        Some(tab) => { return crate::ent_packet::mk_packet(3, owned.op_id, dseq, owned.op, out.pool, out.rec, e, e, tab, 1); }
+        None => { return crate::ent_packet::mk_packet(3, owned.op_id, dseq, owned.op, out.pool, out.rec, e, e, e, 0); }
+      }
+    }
+    None => {}
   }
-  return crate::ent_packet::boundary(cx.op, cx.op_id, 2);
+  return crate::ent_packet::boundary(owned.op, owned.op_id, 2);
 }

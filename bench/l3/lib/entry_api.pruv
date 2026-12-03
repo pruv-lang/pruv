@@ -59,7 +59,7 @@ pub fn entry_begin_with_env(input: [i64], ec: Result<(), crate::ent_packet::Reje
   let lg: [i64] = crate::ent_u16::empty();
   let mut cx: crate::ent_state::Ctx = crate::ent_state::ctx_new(op, id, move blob, move lg, crate::ent_u16::empty());
   let r: Result<(), crate::ent_state::Halt> = run_item(inout cx);
-  return crate::ent_state::finish(cx, 1, 0);
+  return crate::ent_state::finish(move cx, 1, 0);
 }
 
 pub fn entry_step(prev: [i64], completion: [i64]) -> [i64] ! alloc
@@ -98,7 +98,7 @@ pub fn entry_step_at(prev: [i64], completion: [i64], wire: bool) -> [i64] ! allo
   let mut cx: crate::ent_state::Ctx = crate::ent_state::ctx_new(op, id, move blob, move lg, s.ck);
   crate::ent_state::use_prev(inout cx, prev, true);
   let r: Result<(), crate::ent_state::Halt> = run_item(inout cx);
-  return crate::ent_state::finish(cx, seq + 1, seq);
+  return crate::ent_state::finish(move cx, seq + 1, seq);
 }
 
 // Op 9 issues at most one await. Its state section retains the v1 wire format.

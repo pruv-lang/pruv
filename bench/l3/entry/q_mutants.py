@@ -57,13 +57,13 @@ MUTANTS = {
              '      if u199 >= 55296 && u199 <= 56319 { limit = 199; }\n'
              '      let adjusted: i64 = crate::ent_value::title_cut(cx.ent, ps, rb + 3, limit);\n'
              '      crate::ent_value::put_title_prefix(inout pool, inout tab, tb + 4, cx.ent, rb + 3, adjusted, limit, reuse);')],
-    'M11': [('ent_dispatch.pruv', '"AbortError");\n  let e: ref [i64]', '"AbortError") && is_err;\n  let e: ref [i64]')],
+    'M11': [('ent_dispatch.pruv', '"AbortError");\n  let passthrough', '"AbortError") && is_err;\n  let passthrough')],
     # M12 (SHAPE-DIFF-14): a non-Error throw gets the detail "undefined" (String(undefined) of a missing message) instead
     # of no detail. The old site (`if is_err` -> `if true`) was equivalent under the packet checker: a non-Error throw
     # has an undefined message slot, so it pushed an empty detail that the host renders like no detail.
-    'M12': [('ent_dispatch.pruv', "  } else {\n    arr_push(inout rec, 0, 0, 0);\n  }\n",
-             '  } else {\n    let off: i64 = crate::ent_value::pool_add(inout pool, crate::ent_u16::lit("undefined"));\n'
-             '    arr_push(inout rec, 6, off, crate::ent_value::pool_bytes(pool, 0) - off);\n  }\n')],
+    'M12': [('ent_dispatch.pruv', "    } else {\n      arr_push(inout rec, 0, 0, 0);\n    }\n",
+             '    } else {\n      let off: i64 = crate::ent_value::pool_add(inout pool, crate::ent_u16::lit("undefined"));\n'
+             '      arr_push(inout rec, 6, off, crate::ent_value::pool_bytes(pool, 0) - off);\n    }\n')],
     'M13': [('ent_bound.pruv', "    if crate::ent_value::nullish(w, p + 6) {", "    if !crate::ent_value::truthy(w, p + 6) {")],
     'M14': [('ent_value.pruv', "  let mut i: i64 = 0;\n  // MUTANT M14",
              "  let mut i: i64 = 0;\n  let mut last: i64 = n;\n  // MUTANT M14"),
