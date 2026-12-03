@@ -88,6 +88,36 @@ MAN_T = "@MANIFEST@"   # G4b: placeholder of the --manifest argument (filled fro
 
 # ---------------------------------------------------------------- input list
 
+def skip_llvm_modes(spec, labels):
+    """"compilers_skip_llvm": a known LLVM gap, decided per mode (HW2-2): {"<mode label>": "<reason, queued work>"},
+    where the label is the case-name suffix ("[default]", "[--no-verify]", ...; "" for a spec without flags_matrix).
+    Those modes run on rust only; every other mode still runs on llvm. -> (set of labels, error text or None).
+    A whole-input value (true, a string) or a label that is not one of this input's modes is an input error."""
+    if "compilers_skip_llvm" not in spec:
+        return set(), None
+    v = spec["compilers_skip_llvm"]
+    if not isinstance(v, dict) or not all(isinstance(r, str) and r for r in v.values()):
+        return set(), "compilers_skip_llvm must map mode labels to reasons (per mode, not the whole input): %r" % (v,)
+    bad = sorted(k for k in v if k not in labels)
+    if bad:
+        return set(), "compilers_skip_llvm names modes this input does not have: %s (modes: %s)" % (bad, labels)
+    return set(v), None
+
+
+def self_test():
+    """A whole-input skip, and a skip naming a mode the input lacks, must be input errors; one mode skips only itself."""
+    labels = ["[default]", "[--no-verify]"]
+    got = (skip_llvm_modes({"compilers_skip_llvm": True}, labels)[1] is not None,
+           skip_llvm_modes({"compilers_skip_llvm": {"[--infer]": "r"}}, labels)[1] is not None,
+           skip_llvm_modes({"compilers_skip_llvm": {"[default]": "r"}}, labels) == ({"[default]"}, None),
+           skip_llvm_modes({}, labels) == (set(), None),
+           skip_llvm_modes({"compilers_skip_llvm": None}, labels)[1] is not None,
+           skip_llvm_modes({"compilers_skip_llvm": {}}, labels) == (set(), None))
+    ok = all(got)
+    print("diff_compilers self-test: %s (whole input, unknown mode, one mode, none, null, empty map -> %s)" % ("PASS" if ok else "FAIL", got))
+    return 0 if ok else 1
+
+
 def build_cases(args):
     """[{name, src (absolute path), flags}] (backend is multiplied in later). Input errors come back as (cases, errors)."""
     cases, errors = [], []
@@ -120,11 +150,13 @@ def build_cases(args):
             except Exception as e:
                 errors.append("runtime/%s: %r" % (t, e))
                 continue
-            # "compilers_skip_llvm": a known LLVM gap (reason text, queued work); the case runs on rust only
-            skip_llvm = bool(spec.get("compilers_skip_llvm"))
+            skip, err = skip_llvm_modes(spec, [label for _, label in rows])
+            if err:
+                errors.append("runtime/%s: %s" % (t, err))
+                continue
             for flags, label in rows:
                 c = {"name": "runtime/" + t + (" " + label if label else ""), "src": src, "flags": flags + extra}
-                if skip_llvm:
+                if label in skip:
                     c["only_backend"] = "rust"
                 cases.append(c)
     if want("bench"):
@@ -631,8 +663,11 @@ def main():
     ap.add_argument("--vs-py", action="store_true",
                     help="old behaviour: also run the frozen reference compiler (a) and compare a with b (not run by CI); "
                          "with --update-golden: capture path (run both, write the golden from b, report a/b disagreements)")
+    ap.add_argument("--self-test", action="store_true", help="check that a whole-input or unknown-mode skip_llvm is an input error, then exit")
     golden.add_args(ap)
     args = ap.parse_args()
+    if args.self_test:
+        return self_test()
     if args.replay:
         return replay(args.replay, args)
 
@@ -643,13 +678,15 @@ def main():
         versions["a"] = da.version_info()
         print("a: %s %s" % (da.name, da.path))
     print("b: %s %s" % (db.name, db.path))
+    if args.no_default_inputs:
+        args.only = "none"   # before from_args: the default groups were not asked for, so they are not required
     g = golden.Golden.from_args(
         args, "diff_compilers.txt",
         "diff_compilers: exit code, stdout JSON (no counterexample values) and generated files of the Rust compiler "
         "per (group, case, backend)")
+    # one file holds both compilers' keys ("<backend>" for rs, "<backend>@py" for py): each run requires only its own
+    g.mode_ok = (lambda m: "@" not in m) if args.b == "rs" else (lambda m: m.endswith("@" + args.b))
 
-    if args.no_default_inputs:
-        args.only = "none"
     cases, errors = build_cases(args)
     backends = ["rust", "llvm"] if args.backend == "both" else [args.backend]
     specs = [dict(c, backend=b) for c in cases for b in backends if c.get("only_backend", b) == b]
@@ -672,6 +709,7 @@ def main():
     for spec in specs:
         k = golden_key(spec)
         (dup_keys if k in seen_keys else seen_keys).add(k)
+        g.planned.add(k.rsplit("|", 1)[0])   # tried this run: a key it fails to make is kept by --update-golden
     if dup_keys:
         for k in sorted(dup_keys):
             print("golden: duplicate key " + k)

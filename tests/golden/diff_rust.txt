@@ -668,7 +668,6 @@ must_reject|tests/must_reject/g2a_refine_wide.pruv	4 cases: error type/refinemen
 must_reject|tests/must_reject/g2a_refined_store.pruv	4 cases: ok 4	VT=a91e8583a4ec	Vt=a91e8583a4ec	vT=1a4369dbffad	vt=1a4369dbffad
 must_reject|tests/must_reject/g2a_return_mismatch.pruv	4 cases: error type/type_mismatch 4	VT=3b6c64cc74b1	Vt=3b6c64cc74b1	vT=3b6c64cc74b1	vt=3b6c64cc74b1
 must_reject|tests/must_reject/g2a_scalar_i32.pruv	4 cases: ok 4	VT=35fc5bbefb57	Vt=35fc5bbefb57	vT=337f87daf771	vt=337f87daf771
-must_reject|tests/must_reject/g2a_scalar_u8.pruv	4 cases: error parse/element_storage_type 4	VT=3740765e724d	Vt=3740765e724d	vT=3740765e724d	vt=3740765e724d
 must_reject|tests/must_reject/g2a_store_index.pruv	4 cases: ok 4	VT=027b24d29d38	Vt=027b24d29d38	vT=daa10f5ca408	vt=daa10f5ca408
 must_reject|tests/must_reject/g2a_store_then_read.pruv	4 cases: ok 4	VT=dc3999096b1f	Vt=dc3999096b1f	vT=6f63c898b5f2	vt=6f63c898b5f2
 must_reject|tests/must_reject/g2a_sum_bool.pruv	4 cases: error type/type_mismatch 4	VT=4241bb9b22aa	Vt=4241bb9b22aa	vT=4241bb9b22aa	vt=4241bb9b22aa
@@ -1464,7 +1463,6 @@ must_reject|tests/must_reject/p1_neg.pruv	4 cases: error type/small_int_op 4	VT=
 must_reject|tests/must_reject/p1_par_cast.pruv	4 cases: error type/parallel_call 4	VT=68becc7f1099	Vt=68becc7f1099	vT=68becc7f1099	vt=68becc7f1099
 must_reject|tests/must_reject/p1_pub_sig.pruv	4 cases: ok 4	VT=aaed80e285a2	Vt=aaed80e285a2	vT=b950c0f1a1c8	vt=b950c0f1a1c8
 must_reject|tests/must_reject/p1_sub_underflow.pruv	4 cases: ok 4	VT=a6dfd1ccee60	Vt=a6dfd1ccee60	vT=0e1a0d63727c	vt=0e1a0d63727c
-must_reject|tests/must_reject/p1_u16_array.pruv	4 cases: error parse/small_int_unsupported 4	VT=7568ad1436fa	Vt=7568ad1436fa	vT=7568ad1436fa	vt=7568ad1436fa
 must_reject|tests/must_reject/p1_u32.pruv	4 cases: error parse/small_int_unsupported 4	VT=c21670acab1e	Vt=c21670acab1e	vT=c21670acab1e	vt=c21670acab1e
 must_reject|tests/must_reject/p2_bits_arity.pruv	4 cases: error type/arity 4	VT=5b428ba5e872	Vt=5b428ba5e872	vT=5b428ba5e872	vt=5b428ba5e872
 must_reject|tests/must_reject/p2_bits_type.pruv	4 cases: error type/type_mismatch 4	VT=edc83a46b306	Vt=edc83a46b306	vT=edc83a46b306	vt=edc83a46b306
@@ -1536,20 +1534,17 @@ must_reject|tests/must_reject/p5_loop.pruv	4 cases: error parse/loop_unsupported
 must_reject|tests/must_reject/p5_loop_expr.pruv	4 cases: error parse/loop_unsupported 4	VT=22e5a448f964	Vt=22e5a448f964	vT=22e5a448f964	vt=22e5a448f964
 must_reject|tests/must_reject/p6_arity.pruv	4 cases: error parse/tuple_arity 4	VT=6132ee07cd72	Vt=6132ee07cd72	vT=6132ee07cd72	vt=6132ee07cd72
 must_reject|tests/must_reject/p6_component.pruv	4 cases: error parse/tuple_component 4	VT=d22af744e184	Vt=d22af744e184	vT=d22af744e184	vt=d22af744e184
-must_reject|tests/must_reject/p6_enum_pattern.pruv	4 cases: error parse/tuple_match_pattern 4	VT=ebb87d35a046	Vt=ebb87d35a046	vT=ebb87d35a046	vt=ebb87d35a046
 must_reject|tests/must_reject/p6_field_range.pruv	4 cases: error type/unknown_field 4	VT=33f74d847767	Vt=33f74d847767	vT=33f74d847767	vt=33f74d847767
 must_reject|tests/must_reject/p6_for_owned.pruv	4 cases: error type/for_iterable 4	VT=9bce30fec23f	Vt=9bce30fec23f	vT=9bce30fec23f	vt=9bce30fec23f
 must_reject|tests/must_reject/p6_generic.pruv	4 cases: error parse/tuple_generic 4	VT=ed7831c76160	Vt=ed7831c76160	vT=ed7831c76160	vt=ed7831c76160
 must_reject|tests/must_reject/p6_index.pruv	4 cases: error parse/tuple_index 4	VT=574dffd02cdf	Vt=574dffd02cdf	vT=574dffd02cdf	vt=574dffd02cdf
 must_reject|tests/must_reject/p6_literal_untyped.pruv	4 cases: error type/tuple_needs_type 4	VT=4e559132590e	Vt=4e559132590e	vT=4e559132590e	vt=4e559132590e
 must_reject|tests/must_reject/p6_llvm_owned.pruv	4 cases: ok 4	VT=0e44cb5b9358	Vt=488ba2b4b250	vT=b001fe434065	vt=b1c660a88375
-must_reject|tests/must_reject/p6_match_pattern.pruv	4 cases: error parse/tuple_match_pattern 4	VT=8d20bd78f7d7	Vt=8d20bd78f7d7	vT=8d20bd78f7d7	vt=8d20bd78f7d7
 must_reject|tests/must_reject/p6_module.pruv	4 cases: error parse/tuple_arity 4	VT=c62f6e9b12e5	Vt=c62f6e9b12e5	vT=c62f6e9b12e5	vt=c62f6e9b12e5
 must_reject|tests/must_reject/p6_moved_reuse.pruv	4 cases: error type/foreign_move 4	VT=c6dfe78b41ac	Vt=c6dfe78b41ac	vT=c6dfe78b41ac	vt=c6dfe78b41ac
 must_reject|tests/must_reject/p6_needs_type.pruv	4 cases: error parse/tuple_needs_type 4	VT=1f614164daad	Vt=1f614164daad	vT=1f614164daad	vt=1f614164daad
 must_reject|tests/must_reject/p6_partial_move.pruv	4 cases: error type/foreign_move 4	VT=dae96c6de45e	Vt=dae96c6de45e	vT=dae96c6de45e	vt=dae96c6de45e
 must_reject|tests/must_reject/p6_pattern_arity.pruv	4 cases: error parse/tuple_pattern_type 4	VT=1bbd6f6f6ad7	Vt=1bbd6f6f6ad7	vT=1bbd6f6f6ad7	vt=1bbd6f6f6ad7
-must_reject|tests/must_reject/p6_some_pattern.pruv	4 cases: error parse/tuple_match_pattern 4	VT=53f3f4882ec8	Vt=53f3f4882ec8	vT=53f3f4882ec8	vt=53f3f4882ec8
 must_reject|tests/must_reject/p6_tuple_struct.pruv	4 cases: error parse/tuple_struct 4	VT=b4e781ae2992	Vt=b4e781ae2992	vT=b4e781ae2992	vt=b4e781ae2992
 must_reject|tests/must_reject/p7_array_char_type.pruv	4 cases: error type/fixed_array_position 4	VT=048d1183f4f2	Vt=048d1183f4f2	vT=048d1183f4f2	vt=048d1183f4f2
 must_reject|tests/must_reject/p7_array_type.pruv	4 cases: error type/fixed_array_position 4	VT=7b05fdfd2137	Vt=7b05fdfd2137	vT=7b05fdfd2137	vt=7b05fdfd2137
@@ -1694,7 +1689,6 @@ must_reject|tests/must_reject/p9_if_cond_type.pruv	4 cases: error type/type_mism
 must_reject|tests/must_reject/p9_if_contract.pruv	4 cases: error type/value_branch_context 4	VT=4a4a22c4ff9d	Vt=4a4a22c4ff9d	vT=4a4a22c4ff9d	vt=4a4a22c4ff9d
 must_reject|tests/must_reject/p9_if_expand.pruv	4 cases: error type/call_in_contract 4	VT=c429ed055d92	Vt=c429ed055d92	vT=c429ed055d92	vt=c429ed055d92
 must_reject|tests/must_reject/p9_if_false_ensures.pruv	4 cases: ok 4	VT=c89113a5df59	Vt=35e2224ef913	vT=13815a5b6655	vt=00a18ddf4963
-must_reject|tests/must_reject/p9_if_generic.pruv	4 cases: error type/value_branch_type 4	VT=454abcab32cd	Vt=454abcab32cd	vT=454abcab32cd	vt=454abcab32cd
 must_reject|tests/must_reject/p9_if_let_irrefutable.pruv	4 cases: error type/irrefutable_pattern 4	VT=9d665bb7831e	Vt=9d665bb7831e	vT=9d665bb7831e	vt=9d665bb7831e
 must_reject|tests/must_reject/p9_if_no_else.pruv	4 cases: error parse/syntax 4	VT=ceff9d816377	Vt=ceff9d816377	vT=ceff9d816377	vt=ceff9d816377
 must_reject|tests/must_reject/p9_if_owned_borrow.pruv	4 cases: error type/value_branch_owned 4	VT=2d22c98a1072	Vt=2d22c98a1072	vT=2d22c98a1072	vt=2d22c98a1072
@@ -1830,7 +1824,6 @@ must_reject|tests/must_reject/r6p_8_vec_u16.pruv	4 cases: error type/small_int_u
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	4 cases: ok 4	VT=6040b2b68930	Vt=6040b2b68930	vT=50a78d9533fb	vt=50a78d9533fb
 must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	4 cases: error type/inout_argument 4	VT=fd5822de6343	Vt=fd5822de6343	vT=fd5822de6343	vt=fd5822de6343
 must_reject|tests/must_reject/r6z1_arr_index.pruv	4 cases: ok 4	VT=f678629d6e39	Vt=f678629d6e39	vT=136f31f6964d	vt=136f31f6964d
-must_reject|tests/must_reject/r6z1_arr_llvm.pruv	4 cases: ok 4	VT=58bd010e92e6	Vt=58bd010e92e6	vT=0e4b9e20d9e2	vt=0e4b9e20d9e2
 must_reject|tests/must_reject/r6z1_arr_search.pruv	4 cases: error type/sort_elem 4	VT=ab51061326f7	Vt=ab51061326f7	vT=ab51061326f7	vt=ab51061326f7
 must_reject|tests/must_reject/r6z1_arr_sort.pruv	4 cases: error type/sort_elem 4	VT=36136ac589d8	Vt=36136ac589d8	vT=36136ac589d8	vt=36136ac589d8
 must_reject|tests/must_reject/r6z1_arr_sorted.pruv	4 cases: error type/sort_elem 4	VT=9c1cd094f5e6	Vt=9c1cd094f5e6	vT=9c1cd094f5e6	vt=9c1cd094f5e6
@@ -2104,12 +2097,8 @@ must_reject|tests/must_reject/sdl32_tz_char.pruv	4 cases: error type/type_mismat
 must_reject|tests/must_reject/sdl32_tz_contract.pruv	4 cases: error type/effect_in_contract 4	VT=1796314821d0	Vt=1796314821d0	vT=1796314821d0	vt=1796314821d0
 must_reject|tests/must_reject/sdl32_tz_u8_bound.pruv	4 cases: ok 4	VT=229d7fc37374	Vt=229d7fc37374	vT=1b942e6b0f6a	vt=1b942e6b0f6a
 must_reject|tests/must_reject/sdl33_clock_below_cap.pruv	4 cases: ok 4	VT=6c77f99da84e	Vt=6c77f99da84e	vT=a26199ae32e8	vt=a26199ae32e8
-must_reject|tests/must_reject/sdl33_f64_host_str_llvm.pruv	4 cases: ok 4	VT=21ed935532a8	Vt=21ed935532a8	vT=6eda0e4e8f29	vt=6eda0e4e8f29
-must_reject|tests/must_reject/sdl33_f64_map_llvm.pruv	4 cases: ok 4	VT=3bb3c14c0d10	Vt=3bb3c14c0d10	vT=d6b14e494231	vt=d6b14e494231
 must_reject|tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv	4 cases: error type/foreign_owned_type 4	VT=f9e451f66de7	Vt=f9e451f66de7	vT=f9e451f66de7	vt=f9e451f66de7
 must_reject|tests/must_reject/sdl33_vecstr_field_move_kept.pruv	4 cases: error type/foreign_move 4	VT=c3e1d5ac861f	Vt=c3e1d5ac861f	vT=c3e1d5ac861f	vt=c3e1d5ac861f
-must_reject|tests/must_reject/sdl34_f64_host_bytes_llvm.pruv	4 cases: ok 4	VT=e9191271b81b	Vt=e9191271b81b	vT=479d38b85e36	vt=479d38b85e36
-must_reject|tests/must_reject/sdl34_f64_map_record_llvm.pruv	4 cases: ok 4	VT=c856a3aee7ac	Vt=c856a3aee7ac	vT=555d8e98a837	vt=555d8e98a837
 must_reject|tests/must_reject/sdl34_fm_branch_maybe_moved.pruv	4 cases: error type/foreign_move 4	VT=b0789e6fba5c	Vt=b0789e6fba5c	vT=b0789e6fba5c	vt=b0789e6fba5c
 must_reject|tests/must_reject/sdl34_fm_hashset_take.pruv	4 cases: error type/foreign_move 4	VT=36b2b3265c3d	Vt=36b2b3265c3d	vT=36b2b3265c3d	vt=36b2b3265c3d
 must_reject|tests/must_reject/sdl34_fm_inout_source.pruv	4 cases: error type/foreign_move 4	VT=1a8efc00c7a6	Vt=1a8efc00c7a6	vT=1a8efc00c7a6	vt=1a8efc00c7a6
@@ -2177,7 +2166,6 @@ must_reject|tests/must_reject/sdl8_entry_result_struct.pruv	4 cases: error type/
 must_reject|tests/must_reject/sdl8_entry_struct_option.pruv	4 cases: error type/entry_signature 4	VT=a54da55ad373	Vt=a54da55ad373	vT=a54da55ad373	vt=a54da55ad373
 must_reject|tests/must_reject/sdl8_field_match_inout.pruv	4 cases: error type/foreign_borrow 4	VT=c0c615d92a0f	Vt=c0c615d92a0f	vT=c0c615d92a0f	vt=c0c615d92a0f
 must_reject|tests/must_reject/sdl8_field_match_loop.pruv	4 cases: error type/foreign_loop_move 4	VT=f7dc9db01d5d	Vt=f7dc9db01d5d	vT=f7dc9db01d5d	vt=f7dc9db01d5d
-must_reject|tests/must_reject/sdl8_field_match_read_param.pruv	4 cases: error type/foreign_borrow 4	VT=c0c615d92a0f	Vt=c0c615d92a0f	vT=c0c615d92a0f	vt=c0c615d92a0f
 must_reject|tests/must_reject/sdl8_field_match_reuse.pruv	4 cases: error type/foreign_move 4	VT=d4e86d9059fe	Vt=d4e86d9059fe	vT=d4e86d9059fe	vt=d4e86d9059fe
 must_reject|tests/must_reject/sdl8_field_match_whole.pruv	4 cases: error type/foreign_move 4	VT=bcf10919ce03	Vt=bcf10919ce03	vT=bcf10919ce03	vt=bcf10919ce03
 must_reject|tests/must_reject/sdl8_option_contract_domain.pruv	4 cases: ok 4	VT=6317e268b461	Vt=0102292c37f4	vT=09d8437dc5bf	vt=6999c8dca1b4
