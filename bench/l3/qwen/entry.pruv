@@ -19,7 +19,7 @@ pub fn parse_line(data: [u8], start: i64, end: i64) -> Line from(data) ! alloc
     decreases end - i
   { i = i + 1; }
   if i == end || data[i] != 123 { return Line::Skip; }
-  let parsed: crate::json::JsonParse = crate::lines::parse_range(data, start, end);
+  let parsed: crate::json::JsonParse = crate::lines::parse_range(data, start, end, 1048576);
   match parsed {
     crate::json::JsonParse::Parsed(d) => {
       if crate::access::kind(d, crate::access::root(d)) == 6 { return Line::Object(d); }

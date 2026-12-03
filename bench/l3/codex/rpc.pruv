@@ -84,7 +84,7 @@ pub fn parse_line(line: [u8], n: i64) -> crate::json::JsonParse from(line) ! all
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
 {
   let t: crate::util::Bounds = crate::util::trim_span(line, n);
-  return crate::lines::parse_range(line, t.lo, t.hi);
+  return crate::lines::parse_range(line, t.lo, t.hi, t.hi - t.lo);
 }
 
 // One receive step of a caller's pump loop (the caller parses each line once and keeps the document; a document cannot

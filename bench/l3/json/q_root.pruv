@@ -38,7 +38,7 @@ fn canonical(d: crate::json::JsonDocument) -> [i64] ! alloc
   if k == 7 {
    let s: i64 = d.tape[6*r+1]; let e: i64 = d.tape[6*r+2];
    if s < 0 || e < s || e > len(d.source) { return fail(0,18); }
-   let parsed: crate::json::JsonParse = crate::lines::parse_range(d.source,s,e);
+   let parsed: crate::json::JsonParse = crate::lines::parse_range(d.source,s,e, 1048576);
    match parsed {
     crate::json::JsonParse::Failed(error) => { return fail(0,18); }
     crate::json::JsonParse::Parsed(keydoc) => { view = keydoc; id = 0; }
@@ -116,7 +116,7 @@ pub fn line_dump(input: [u8], offset: i64, is_final: bool) -> [i64] ! alloc
   crate::lines::JsonlStep::Done => { return fail(offset,0); }
   crate::lines::JsonlStep::NeedMore => { return fail(offset,1); }
   crate::lines::JsonlStep::Line(start,end,next) => {
-   let parsed: crate::json::JsonParse = crate::lines::parse_range(input,start,end);
+   let parsed: crate::json::JsonParse = crate::lines::parse_range(input,start,end, 1048576);
    let mut payload: [i64] = alloc(0,0);
    match parsed {
     crate::json::JsonParse::Failed(error) => { payload = fail(error.position,error.kind); }
