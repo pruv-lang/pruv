@@ -1,0 +1,5 @@
+// spec: R-6z1-1 reject
+// HW2-4: an f64 fraction ending in `_` is rejected
+fn f() -> f64 {
+  return 1.5_;
+}

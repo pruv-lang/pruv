@@ -515,7 +515,7 @@ pub fn proc_prelude(hook: &str) -> String {
 
 /// G10 net A2 (docs/G10_NET_SPEC.md section 5): the Socket / Listener runtime (Python NET_PRELUDE, same text). std::net
 /// only; no threads and no queues. Lines of the form `//@hook NAME code` are test-only fault paths, dropped unless
-/// PRUV_NET_TEST_HOOK equals NAME.
+/// PRUV_NET_TEST_HOOK equals NAME and PRUV_TEST_HOOKS is 1.
 pub const NET_PRELUDE: &str = r##"#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 struct pruv_Socket {
     stream: ::std::option::Option<::std::net::TcpStream>,
@@ -763,6 +763,9 @@ fn pruv_cnet_byte(s: &pruv_Socket, i: i128) -> i128 {
 /// NET_PRELUDE with the test-only fault line of `hook` switched on (Python net_prelude); every other `//@hook` line is
 /// dropped, so an empty or unknown hook leaves no fault path at all.
 pub fn net_prelude(hook: &str) -> String {
+    // HW2-3: a stray PRUV_NET_TEST_HOOK in a build environment must not change product code; the hook is honoured only
+    // with the explicit switch PRUV_TEST_HOOKS=1 (tests/run_all.py sets both)
+    let armed = std::env::var("PRUV_TEST_HOOKS").as_deref() == Ok("1");
     let mut out: Vec<String> = Vec::new();
     for line in NET_PRELUDE.split('\n') {
         let t = line.trim_start();
@@ -771,7 +774,7 @@ pub fn net_prelude(hook: &str) -> String {
                 Some(i) => (&rest[..i], &rest[i + 1..]),
                 None => (rest, ""),
             };
-            if name == hook {
+            if armed && name == hook {
                 out.push(format!("{}{}", &line[..line.len() - t.len()], code));
             }
             continue;
@@ -1593,6 +1596,8 @@ struct Gen<'a> {
     par_hook: String,
     /// During the requires entry check: user-type parameters already converted -> type
     cp: Option<HashMap<String, String>>,
+    /// LMAPI-N2: per `requires` clause of the entry being emitted, true when its typed inputs imply it
+    req_skip: Vec<bool>,
     /// Quantifier variables in scope (contract evaluation)
     bound: Vec<String>,
     tmp: u64,
@@ -1807,6 +1812,7 @@ impl<'a> Gen<'a> {
                 .map(|f| f.name.clone())
                 .collect(),
             cp: None,
+            req_skip: Vec::new(),
             bound: Vec::new(),
             tmp: 0,
             table: make_type_table(prog),
@@ -2655,7 +2661,10 @@ impl<'a> Gen<'a> {
     fn entry_checks(&mut self, f: &Function) -> R<Vec<String>> {
         let mut checks: Vec<String> = Vec::new();
         let disp = self.disp_of(&f.name);
-        for r in &f.requires {
+        for (i, r) in f.requires.iter().enumerate() {
+            if self.req_skip.get(i) == Some(&true) {
+                continue; // LMAPI-N2 (R-6f-13): implied by the entry's typed inputs
+            }
             let msg = format!("pruv: requires violated: {}: {}", disp, show(r));
             let code = self.c(r)?;
             checks.push(format!("if !({}) {{ panic!(\"{{}}\", {}); }}", code, rstr(&msg)));
@@ -2681,6 +2690,61 @@ impl<'a> Gen<'a> {
             }
         }
         Ok((conversions, checks))
+    }
+
+    /// LMAPI-N2 (R-6f-13): a `requires` clause every conjunct of which the entry's typed inputs already imply (a
+    /// comparison of a literal with an integer parameter / plain struct field / `len` of a str or array parameter that
+    /// holds on the whole range of its type, or `true`); the host entry does not re-check such a clause
+    fn req_implied(&self, f: &Function, r: &Expr, guarded: &[&str]) -> bool {
+        match r {
+            Expr::Binary(x) if x.op == "&&" => self.req_implied(f, &x.left, guarded) && self.req_implied(f, &x.right, guarded),
+            Expr::BoolLit(x) => x.value,
+            Expr::Binary(x) => {
+                let (Some((ll, lh)), Some((rl, rh))) = (self.typed_range(f, &x.left, guarded), self.typed_range(f, &x.right, guarded)) else {
+                    return false;
+                };
+                match x.op.as_str() {
+                    "<=" => lh <= rl,
+                    "<" => lh < rl,
+                    ">=" => ll >= rh,
+                    ">" => ll > rh,
+                    "!=" => lh < rl || rh < ll,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// the range an integer contract operand's type allows: a literal, an integer parameter, an integer field of a plain
+    /// struct parameter, or `len` of a str / array parameter (at most 2^40 when the entry's length guard covers it)
+    fn typed_range(&self, f: &Function, e: &Expr, guarded: &[&str]) -> Option<(i128, i128)> {
+        let width = |t: &str| crate::intwidth::of(key_name(t)).map(|w| (w.min, w.max));
+        let param = |n: &str| !self.bound.iter().any(|b| b == n) && f.params.iter().any(|p| p.name == n);
+        match e {
+            Expr::IntLit(x) if matches!(x.kind, crate::ast::LitKind::Int | crate::ast::LitKind::Const(_)) => {
+                let v: i128 = x.value.replace('_', "").parse().ok()?;
+                Some((v, v))
+            }
+            Expr::Var(x) if param(&x.name) => width(x.ty.as_deref()?),
+            Expr::FieldAccess(x) => {
+                let Expr::Var(b) = &*x.base else { return None };
+                let bty = b.ty.as_deref()?;
+                if !param(&b.name) || !is_user_key(bty) || self.is_ext(Some(bty)) || !self.table.is_struct(key_name(bty)) {
+                    return None;
+                }
+                width(x.ty.as_deref()?)
+            }
+            Expr::Call(x) if x.name == "len" && x.args.len() == 1 => {
+                let Expr::Var(v) = &x.args[0] else { return None };
+                let ty = f.params.iter().find(|p| p.name == v.name)?.ty.as_str();
+                if !param(&v.name) || !(is_array_name(ty) || matches!(ty, "str" | "string")) {
+                    return None;
+                }
+                Some((0, if guarded.contains(&v.name.as_str()) { 1i128 << 40 } else { i64::MAX as i128 }))
+            }
+            _ => None,
+        }
     }
 
     /// the checked wrapper of f. Legacy (`None` arguments): `pub` unless private, named f.name, checks unless trust_callers.
@@ -2728,8 +2792,15 @@ impl<'a> Gen<'a> {
                 self.emit(1, &line);
             }
         }
+        let guarded: Vec<&str> = if guard.is_empty() { Vec::new() } else { len_params(f, host_entry).iter().map(|p| p.name.as_str()).collect() };
+        self.req_skip = if checked && self.fuse_plan(f).is_none() {
+            f.requires.iter().map(|r| self.req_implied(f, r, &guarded)).collect()
+        } else {
+            Vec::new()
+        };
         if checked {
             let (conversions, checks) = self.req_checks(f)?;
+            self.req_skip.clear();
             for line in &conversions {
                 self.emit(1, line);
             }
@@ -7520,6 +7591,18 @@ pub fn gen_rust_concrete_ex(
     gen_rust_concrete_with_entries(prog, verified, trust_callers, budget, foreign_checks, externs, false)
 }
 
+/// R-6f-7 (LG-3): a host entry's borrowed `ref str` / `ref [u8]` result is Rust-backend only; the LLVM backend and its
+/// bindings have no `{ptr,len}` view into the caller's argument yet (lane L, L-LG3), so they reject it instead of
+/// dropping the entry from the exported ABI.
+pub fn borrowed_entry_llvm_error(prog: &Program, g4: Option<&crate::modules::G4>) -> Option<PruvError> {
+    let g4 = g4?;
+    prog.functions.iter().zip(&g4.fn_meta).find(|(f, m)| m.host_entry && f.borrowed_result).map(|(f, m)| {
+        PruvError::new("codegen", f.line, f.col, "unsupported_type",
+            format!("host entry {} returns a borrowed view, which needs the Rust backend", m.src_name),
+            "use the Rust backend, or return an owned String / [u8] copy")
+    })
+}
+
 pub fn gen_rust_concrete_with_entries(
     prog: &Program,
     verified: bool,
@@ -7590,6 +7673,13 @@ fn gen_rust_concrete_core(
         if let Some(explicit) = &prog.explicit {
             let tt = crate::emit_common::make_type_table(prog);
             for (f, mark) in prog.functions.iter().zip(&explicit.fns).filter(|(_, m)| m.host_entry) {
+                if f.borrowed_result { // R-6f-7: a borrowed view result has no C ABI
+                    return Err(GenError::Diag(PruvError::new(
+                        "codegen", f.line, f.col, "unsupported_type",
+                        format!("host entry {} returns a borrowed view, which has no C ABI", mark.disp),
+                        "use Rust raw_entries crate or unsafe",
+                    )));
+                }
                 if crate::llvmgen::host_tuple(&tt,&f.ret).is_some() || f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some()) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || key_is_collection(&f.ret) || f.params.iter().any(|p| key_is_collection(&p.ty)
                     || prog.g9.as_ref().is_some_and(|g| g.extended.contains(&p.ty))) {
                     return Err(GenError::Diag(PruvError::new(
@@ -7843,25 +7933,28 @@ impl ProvenEntry {
         let mut has_str = false;
         for (p, ty) in f.params.iter().zip(param_types) {
             let mapped = if checked.iter().any(|q| q.name == p.name) {
+                // R-6f-7: a `from` parameter of a borrowed view result keeps its `'a` (`&'a PruvStr::get` is `&'a str`)
+                let (lt, ty) = match ty.strip_prefix("&'a ") { Some(rest) => ("'a ", format!("&{rest}")), None => ("", ty.clone()) };
                 let (mapped, accessor) = if ty == "&str" {
                     has_str = true;
-                    ("&PruvStr".to_string(), "get")
+                    (format!("&{lt}PruvStr"), "get")
                 } else if let Some(elem) = ty.strip_prefix("&mut [").and_then(|t| t.strip_suffix(']')) {
                     (format!("&mut PruvArr<{elem}>"), "get_mut")
                 } else if let Some(elem) = ty.strip_prefix("&[").and_then(|t| t.strip_suffix(']')) {
-                    (format!("&PruvArr<{elem}>"), "get")
+                    (format!("&{lt}PruvArr<{elem}>"), "get")
                 } else {
                     // Owned length-checked parameters need ownership transfer, so skip this entry.
                     return None;
                 };
-                body.push(format!("    let {n}: {ty} = {n}.{accessor}();", n = p.name));
+                body.push(format!("    let {n}: {ty} = {n}.{accessor}();", n = p.name, ty = param_types[params.len()]));
                 mapped
             } else {
                 ty.clone()
             };
             params.push(format!("{}: {mapped}", p.name));
         }
-        let signature = format!("{vis}fn {name}({}){ret} {{", params.join(", "));
+        let lifetime = if f.borrow_from.is_some() { "'a" } else { "" };
+        let signature = format!("{vis}fn {name}{}({}){ret} {{", if lifetime.is_empty() { String::new() } else { format!("<{lifetime}>") }, params.join(", "));
         let val = if f.params.last().is_some_and(|p| p.mode_pos.is_some())
             && param_types.last().is_some_and(|ty| ty == "&mut [i64]")
         {
@@ -7873,13 +7966,13 @@ impl ProvenEntry {
                 .collect::<Vec<_>>().join(", ");
             Some(format!(concat!(
                 "        #[inline(always)]\n",
-                "        {vis}fn {name}<const PRUV__K: usize>({inputs}) -> ({rt}, [i64; PRUV__K]) {{\n",
+                "        {vis}fn {name}<{lt}const PRUV__K: usize>({inputs}) -> ({rt}, [i64; PRUV__K]) {{\n",
                 "            const {{ assert!((PRUV__K as u64) <= (1u64 << 40), \"pruv: by-value result longer than 2^40\") }};\n",
                 "            let mut pruv_res = [0i64; PRUV__K];\n",
                 "            let pruv_r = super::{name}({args});\n",
                 "            (pruv_r, pruv_res)\n",
                 "        }}\n",
-            ), vis = vis, name = name, inputs = inputs, rt = rt, args = args))
+            ), vis = vis, name = name, lt = if lifetime.is_empty() { "" } else { "'a, " }, inputs = inputs, rt = rt, args = args))
         } else {
             None
         };
@@ -8028,10 +8121,12 @@ fn raw_forward(name: &str, ps: &str, ret: &str, names: &[String]) -> String {
         /// program's entries and was not changed by other code since. A state that was being changed when a panic
         /// unwound must never be passed again; keep it in a `PruvStore`, which refuses reuse after a panic.
         #[inline(always)]
-        pub unsafe fn {n}({ps}){ret} {{
+        pub unsafe fn {n}{lt}({ps}){ret} {{
             super::super::{n}({args})
         }}",
         n = name,
+        // R-6f-7: a borrowed view result ties the result to its `from` parameters; the forwarder keeps the lifetime
+        lt = if ret.contains("'a") || ps.contains("'a") { "<'a>" } else { "" },
         ps = ps,
         ret = ret,
         args = names.join(", ")
@@ -8180,7 +8275,9 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
         lines
     }
     let owned_boundary = |key: &str| key == "string" || key.starts_with("vec<");
-    if !owned_boundary(&f.ret) && !f.params.iter().any(|p| owned_boundary(&p.ty)
+    // R-6f-11: a read `Option<[u16]>` entry parameter checks the `Some` array length too.
+    let u16_option = |key: &str| GType::from_key(key) == GType::new("option", vec![GType::array_u16()]);
+    if !owned_boundary(&f.ret) && !f.params.iter().any(|p| owned_boundary(&p.ty) || u16_option(&p.ty)
         || p.mode_pos.is_some() && g.table.decl(&p.ty).is_some()) {
         return Vec::new();
     }
@@ -8188,7 +8285,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     // Other public entries already check direct String parameters in len_guard.
     let mut lines: Vec<_> = f.params.iter().filter(|p| p.ty.starts_with("vec<")
         || p.ty == "string" && g.raw.as_deref() == Some("crate")
-        || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string())
+        || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string() || u16_option(&p.ty))
         .flat_map(|p| visit(&GType::from_key(&p.ty), &p.name, g, &mut helpers)).collect();
     lines.extend(helpers.into_values());
     lines
@@ -9920,9 +10017,17 @@ fn pruv_proc_hooked(stream: i64) -> bool {
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_start(q: &mut PruvProcStream) -> bool {
     let Some(f) = q.pipe.take() else { return true };
-    #[cfg(unix)]
-    { let _ = pruv_ev_sys::set_nonblocking(::std::os::unix::io::AsRawFd::as_raw_fd(&f), false); }
     let tx=PruvEvTx {route:q.rx.route.clone(),discard:q.discard.clone()};
+    // HW2-3: a pipe left non-blocking would make the blocking reader fail at random; a failed restore is the read
+    // error 7 (dropping the sender records it), not a silently non-blocking reader. It returns true: false means a
+    // thread that could not start, which a loop slot reports as setup error 2 in place of the 7
+    #[cfg(unix)]
+    {
+        if pruv_ev_sys::O_NONBLOCK != 0 && !pruv_ev_sys::set_nonblocking(::std::os::unix::io::AsRawFd::as_raw_fd(&f), false) {
+            drop(tx);
+            return true;
+        }
+    }
     let stream=q.stream;
     match ::std::thread::Builder::new().spawn(move || { let _guard=PruvEvThread::new(); pruv_proc_reader(f, tx, stream) }) {
         Ok(h) => { q.join = Some(h); true }

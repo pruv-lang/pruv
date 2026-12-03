@@ -1,0 +1,8 @@
+// spec: R-6f-8 reject
+// The LLVM backend has no C ABI for an owned Option<String> result.
+pub fn first(s: str) -> Option<String> ! alloc {
+  if len(s) == 0 { return None; }
+  let mut o: String = string_new();
+  o = string_push_str(move o, s);
+  return Some(move o);
+}

@@ -1,0 +1,8 @@
+// spec: R-6e-33 reject
+// SD-LANG-39F M12-09: variant_field of a u64 payload needs the variant guard like an i64 payload
+enum Num { Float(bits: u64), Int(n: i64) }
+fn f(e: Num) -> i64
+  requires variant_field(e, Num::Float, bits) > 9223372036854775807
+{
+  return 0;
+}
