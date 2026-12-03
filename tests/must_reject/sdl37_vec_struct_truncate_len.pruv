@@ -1,0 +1,8 @@
+struct Turn { prompt: String, replies: i64 }
+
+fn bad(inout x: Vec<Turn>) -> ()
+  requires len(x) == 3
+  ensures len(x) == 3
+{
+  x.truncate(2);
+}

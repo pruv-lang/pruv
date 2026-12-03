@@ -790,7 +790,7 @@ fn file_contracts(name: &str) -> (Vec<Expr>, Vec<Expr>) {
 // ---------------------------------------------------------------------------
 
 /// Option<i64|bool> / Result<i64|bool>
-fn scalar_opt(t: &GType) -> bool {
+pub(crate) fn scalar_opt(t: &GType) -> bool {
     t.owner.is_none()
         && (t.name == "option" || t.name == "result")
         && t.args.len() <= 1

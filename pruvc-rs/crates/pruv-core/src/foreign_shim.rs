@@ -911,7 +911,8 @@ fn trusted_adapter(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<String> {
              let data = if v.capacity() == 0 {{ ::std::ptr::null_mut() }} else {{ v.as_mut_ptr().cast() }}; \
              unsafe {{ out.write(super::pruv_owned::PruvOwnedRaw {{ data, len: v.len() as i64, cap: v.capacity() as i64 }}); }} }})")));
     }
-    if crate::gtype::is_tuple_name(&f.ret) {
+    // SD-LANG-37 R-6z1-7e: an Option / Result of i64 or bool is written as words like a tuple
+    if crate::gtype::is_tuple_name(&f.ret) || crate::foreign::scalar_opt(&GType::from_key(&f.ret)) {
         let mut params = params;
         params.push("out: *mut i64".into());
         let n = crate::llvmgen::words(tt, &f.ret)?;
@@ -1035,7 +1036,11 @@ pub fn build_shim(
     if map_values.contains("option<f64>") {
         out.push("#[repr(C)] #[derive(Clone, Copy)] struct pruv_g6_opt_f64 { present: bool, value: f64 }".into());
     }
-    for d in prog.types.iter().filter(|d| map_values.contains(d.name()) && f64_map_record(d)) {
+    let mut mirrors: Vec<&str> = Vec::new();
+    for d in prog.types.iter().filter(|d| map_values.contains(d.name()) && f64_map_record(d, &prog.types)) {
+        crate::emit_common::flat_record_closure(d, &prog.types, &mut mirrors);
+    }
+    for d in mirrors.iter().filter_map(|n| prog.types.iter().find(|d| d.name() == *n)) {
         let fields: Vec<_> = d.all_fields().iter().map(|f| format!("{}: {}", f.name, f.ty)).collect();
         out.push(format!("#[repr(C)] #[derive(Clone, Copy, PartialEq)] struct {} {{ {} }}", d.name(), fields.join(", ")));
     }

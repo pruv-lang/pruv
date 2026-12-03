@@ -1,0 +1,3 @@
+trusted rust fn measure(x: f64) -> Option<f64>
+  ensures true = "::host::measure";
+pub fn main() -> () { return; }

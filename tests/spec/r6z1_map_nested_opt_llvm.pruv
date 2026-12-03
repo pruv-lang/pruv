@@ -1,0 +1,8 @@
+// spec: R-6z1-5 R-6z1-13 R-6z1-13b R-6z1-13c reject
+struct Turn { x: f64, t: Option<i64> }
+struct Wrapped { turn: Turn }
+fn count() -> i64 ! alloc {
+  let m: HashMap<i64, Wrapped> = map_new::<i64, Wrapped>();
+  return len(m);
+}
+pub fn main() -> () { return; }

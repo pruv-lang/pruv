@@ -1,0 +1,6 @@
+fn bad(inout p: [u8]) -> ()
+  requires len(p) >= 4
+  ensures len(p) == len(old(p))
+{
+  p.truncate(2);
+}
