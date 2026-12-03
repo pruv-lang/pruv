@@ -2182,6 +2182,7 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 |---|---|
 | `f64` text and the process locale; 19.67 optional end-audit rows | not started |
 | SD-LANG-34 / SD-LANG-36 end-audit optional rows | `trailing_zeros` over a `load_be` word; LLVM enum copy check after a str hop; host `str` length stop at 2^40 next to `f64`; `tests/llvm_pending.txt` comment refresh; non-explicit `float_entry` with an `inout` record next to `Option<i64>`; runtime case for a mixed `inout` record; stop-flush stream order check |
+| SD-LANG-38 end-audit optional rows | raw C `inout [f64]` reject case and `out_contains` on `r6z1_host_raw_c_slice`; an LLVM raw C entry `requires` failure exits the process (101) instead of a poisoned handle (as for i64 entries; decide whether LLVM entries should report status 3) |
 | `Vec` of an enum with a `String` payload truncate on LLVM | such enums are not `Vec` elements today (`type/foreign_owned_type`) |
 | bench reshape after R-6g4-2a | bench side (SHAPE-DIFF-41), unchanged |
 | codex read cells CPU (SHAPE-DIFF-34), grok gap 20 | unchanged, still open |
