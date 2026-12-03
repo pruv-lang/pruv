@@ -2128,3 +2128,8 @@ grok gap 20, P18a-2 LLVM f64 (separate from the `Option<Vec<String>>` row) and t
 | SD-LANG-34 end-audit optional rows (rest) | `trailing_zeros` over a `load_be` word; LLVM enum copy check after a str hop; `HashMap<bool, f64>` runtime; host `str` length stop at 2^40 next to `f64`; `tests/llvm_pending.txt` comment refresh |
 | bench reshape after R-6g4-2a | bench side (SHAPE-DIFF-41), unchanged from 19.71 |
 | codex read cells CPU (SHAPE-DIFF-34), grok gap 20 | unchanged, still open |
+| LLVM `Vec<struct>` truncate / reverse | R-6e-10b covers only scalar and `String` elements on LLVM; blocks codex R27-2 read.pruv 139-149 (`held.turns`). Added by main after the SD-LANG-36 cap, not started |
+| truncate of an `inout` `[T]` array | mcp gap T; added after the SD-LANG-36 cap, not started |
+| SD26-END end-event order hook | a test hook so a fixture can check the R-6n-2 end-event order; added after the SD-LANG-36 cap, not started |
+| windows recheck of the SD-LANG-36 audit fixes | the R-6l-5g wait (recomputed deadline, `WAIT_TIMEOUT` 2 / failed wait 1, nanosecond round-up) was changed after the last windows lane run; rerun the windows lane once the home PC is back |
+| SD-LANG-36 end-audit optional rows | windows `FILE_FLAG_OVERLAPPED` assumption untested; non-explicit `float_entry` with an `inout` record next to `Option<i64>` may fail to build instead of `codegen/unsupported_type`; runtime cases for a padded map record value, `HashMap<bool, Turn>`, a mixed `inout` record, a stop while another host thread holds the stdout lock; windows sdl23 write-only elapsed check; stop-flush stream order check |
