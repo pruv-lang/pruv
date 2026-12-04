@@ -1,0 +1,118 @@
+// LMAP-AX: Lair b90b6c53 src/desktop/browser/fill-frame.ts — FIELD_FOCUS (as a text fn, LMAPAL-G2), sameOriginChain,
+// reachesTop, frameHolds — ported from hand/fillframe.rs with the same functions in the same order. `FillFrameInfo[]` is
+// per-field params (LMAPAM-P1): ids, loader_ids, origins, parent_ids + has_parent (false: `parentId` null). The cursor
+// `string | null` is the index whose parent text it is (-1: the frame id param) + `live` (false: null): an element view
+// of a `Vec<String>` is only a direct `str` argument, not a `let` (LG-14). `crossTopOrigin?` is (has_cross, cross)
+// (LMAPAS-G1). Contracts pin the integer boundaries (index range, empty tree, no tree, a single frame); the positive
+// string pins (a matching top frame holds) would read `Vec<String>` elements in a contract (LG-14).
+
+const MAX_DEPTH: i64 = 16;
+
+// FIELD_FOCUS (line 20)
+pub fn field_focus() -> String ! alloc
+{
+  return string_from("function () { return this === document.activeElement && this.isConnected; }");
+}
+
+// tree.all.find(each => each.id === id): the first frame with that id, -1 when none
+fn find(ids: Vec<String>, id: str) -> i64
+  ensures -1 <= result && result < len(ids)
+  ensures len(ids) == 0 ==> result == -1
+{
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids)
+    decreases len(ids) - i
+  {
+    if string_eq(vec_get::<String>(ids, i), id) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// sameOriginChain(tree, frameId, origin) (line 25)
+pub fn same_origin_chain(ids: Vec<String>, origins: Vec<String>, parent_ids: Vec<String>, has_parent: Vec<bool>,
+                         frame_id: str, origin: str) -> bool
+  requires len(origins) == len(ids) && len(parent_ids) == len(ids) && len(has_parent) == len(ids)
+  ensures len(ids) == 0 ==> !result
+{
+  let mut at: i64 = -1;
+  let mut live: bool = true;
+  let mut depth: i64 = 0;
+  while live && depth < MAX_DEPTH
+    invariant -1 <= at && at < len(ids)
+    invariant 0 <= depth && depth <= MAX_DEPTH
+    invariant len(ids) == 0 ==> live
+    decreases MAX_DEPTH - depth
+  {
+    let mut k: i64 = -1;
+    if at < 0 {
+      k = find(ids, frame_id);
+    } else {
+      k = find(ids, vec_get::<String>(parent_ids, at));
+    }
+    if k < 0 || !string_eq(vec_get::<String>(origins, k), origin) {
+      return false;
+    }
+    live = vec_get::<bool>(has_parent, k);
+    at = k;
+    depth = depth + 1;
+  }
+  return !live;
+}
+
+// reachesTop(tree, frameId) (line 36); the cursor is never null inside the loop (a null parent returns)
+pub fn reaches_top(ids: Vec<String>, parent_ids: Vec<String>, has_parent: Vec<bool>, frame_id: str) -> bool
+  requires len(parent_ids) == len(ids) && len(has_parent) == len(ids)
+  ensures len(ids) <= 1 ==> !result
+{
+  let mut at: i64 = -1;
+  let mut depth: i64 = 0;
+  while depth < MAX_DEPTH
+    invariant -1 <= at && at < len(ids)
+    invariant 0 <= depth && depth <= MAX_DEPTH
+    invariant len(ids) <= 1 && depth > 0 ==> at == 0
+    invariant len(ids) <= 1 && depth > 0 ==> has_parent[0]
+    decreases MAX_DEPTH - depth
+  {
+    let mut k: i64 = -1;
+    if at < 0 {
+      k = find(ids, frame_id);
+    } else {
+      k = find(ids, vec_get::<String>(parent_ids, at));
+    }
+    if k < 0 {
+      return false;
+    }
+    if !vec_get::<bool>(has_parent, k) {
+      return depth > 0;
+    }
+    at = k;
+    depth = depth + 1;
+  }
+  return false;
+}
+
+// frameHolds(now, guard) (line 48)
+pub fn frame_holds(has_now: bool, top_id: str, top_loader: str, top_origin: str, ids: Vec<String>, loader_ids: Vec<String>,
+                   origins: Vec<String>, parent_ids: Vec<String>, has_parent: Vec<bool>, frame_id: str, loader_id: str,
+                   top_frame_id: str, top_loader_id: str, origin: str, has_cross: bool, cross: str) -> bool
+  requires len(loader_ids) == len(ids) && len(origins) == len(ids) && len(parent_ids) == len(ids)
+  requires len(has_parent) == len(ids)
+  ensures !has_now ==> !result
+  ensures len(ids) == 0 ==> !result
+{
+  if !has_now || !string_eq(top_id, top_frame_id) || !string_eq(top_loader, top_loader_id) {
+    return false;
+  }
+  let t: i64 = find(ids, frame_id);
+  if t < 0 || !string_eq(vec_get::<String>(loader_ids, t), loader_id) || !string_eq(vec_get::<String>(origins, t), origin) {
+    return false;
+  }
+  if has_cross {
+    return string_eq(top_origin, cross) && reaches_top(ids, parent_ids, has_parent, frame_id);
+  }
+  return string_eq(top_origin, origin) && same_origin_chain(ids, origins, parent_ids, has_parent, frame_id, origin);
+}
