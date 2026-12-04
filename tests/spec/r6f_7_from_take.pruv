@@ -1,0 +1,3 @@
+// spec: R-6f-7 reject
+// LG-3: from a take parameter
+pub fn f(take s: String) -> ref str from(s) { return "x"; }
