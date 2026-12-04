@@ -1,0 +1,274 @@
+// LMAP-EB: Lair 38275d93 src/backend/app-action-names.ts (`WORK_FOLDERS_MAX`, `CARD_IDS_MAX`, `text`, the decision
+// half of `actionTargetNames`) and the `ENGINE_LABELS` read (src/shared/contracts.ts:480). The host reads `args`, calls
+// the twelve probes in the TS order and calls these fns between them (README "Entries"). Same fns in the same order as
+// hand/actnames.rs. The insertion-ordered set is bench/l3/lib/ordset (built with `--lib bench/l3/lib`).
+mod ordset;
+
+pub fn work_folders_max() -> i64
+  ensures result == 10
+{
+  return 10;
+}
+
+pub fn card_ids_max() -> i64
+  ensures result == 20
+{
+  return 20;
+}
+
+// `text(value)`: the host passes "" for a non-string
+pub fn text(t: str) -> bool
+  ensures result == (len(t) > 0)
+{
+  return len(t) > 0;
+}
+
+// action kind codes (README "Kinds"): 0 none, 1..15 the TS branches
+pub fn action_kind(name: str) -> i64
+  ensures 0 <= result && result <= 15
+  ensures len(name) < 7 ==> result == 0
+{
+  if string_eq(name, "notes.note-save") { return 1; }
+  if string_eq(name, "notes.note-delete") { return 2; }
+  if string_eq(name, "request.schedule-link") { return 3; }
+  if string_eq(name, "request.set-session-project") { return 4; }
+  if string_eq(name, "request.migrate-work-run") { return 5; }
+  if string_eq(name, "request.migrate-undo-run") { return 6; }
+  if string_eq(name, "request.import-summary-start") || string_eq(name, "request.import-summary-decide") { return 7; }
+  if string_eq(name, "request.mcp-login") { return 8; }
+  if string_eq(name, "request.secret-store") { return 9; }
+  if string_eq(name, "request.mcp-save") { return 10; }
+  if string_eq(name, "request.transfer-pane-sets-inspect") { return 11; }
+  if string_eq(name, "request.transfer-pane-sets") { return 12; }
+  if string_eq(name, "boards.board-save-text") { return 14; }
+  if string_eq(name, "boards.board-attach") { return 15; }
+  // `name.startsWith('boards.')`: a byte loop (LMAPCA-G1)
+  let mut boards: bool = len(name) >= 7;
+  let mut i: i64 = 0;
+  while boards && i < 7
+    invariant 0 <= i && i <= 7
+    invariant boards ==> len(name) >= 7
+    decreases 7 - i
+  {
+    if name[i] != boards_prefix(i) { boards = false; }
+    i = i + 1;
+  }
+  if boards { return 13; }
+  if string_eq(name, "app.board-capture-screen") || string_eq(name, "app.board-record") || string_eq(name, "app.board-add-image") { return 13; }
+  return 0;
+}
+
+// the bytes of "boards."
+fn boards_prefix(i: i64) -> i64
+{
+  if i == 0 { return 98; }
+  if i == 1 { return 111; }
+  if i == 2 { return 97; }
+  if i == 3 { return 114; }
+  if i == 4 { return 100; }
+  if i == 5 { return 115; }
+  return 46;
+}
+
+// `key.split('/')[0]`: the byte end of the text before the first '/'
+pub fn secret_server(key: str) -> i64
+  ensures 0 <= result && result <= len(key)
+  ensures forall q in 0..result: key[q] != 47
+  ensures result < len(key) ==> key[result] == 47
+{
+  let mut i: i64 = 0;
+  while i < len(key) && key[i] != 47
+    invariant 0 <= i && i <= len(key)
+    invariant forall q in 0..i: key[q] != 47
+    decreases len(key) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// `b` is byte `i` of "paneSet:"
+pub fn pane_byte(i: i64, b: i64) -> bool
+{
+  if i == 0 { return b == 112; }
+  if i == 1 { return b == 97; }
+  if i == 2 { return b == 110; }
+  if i == 3 { return b == 101; }
+  if i == 4 { return b == 83; }
+  if i == 5 { return b == 101; }
+  if i == 6 { return b == 116; }
+  return b == 58;
+}
+
+// `key.startsWith('paneSet:')`: the byte end of the prefix, -1 without it
+pub fn pane_set_id(key: str) -> i64
+  ensures result == 8 || result == -1
+  ensures len(key) < 8 ==> result == -1
+  ensures result == 8 ==> len(key) >= 8 && (forall q in 0..8: pane_byte(q, key[q]))
+{
+  if len(key) < 8 { return -1; }
+  let mut i: i64 = 0;
+  while i < 8
+    invariant 0 <= i && i <= 8
+    invariant forall q in 0..i: pane_byte(q, key[q])
+    decreases 8 - i
+  {
+    if !pane_byte(i, key[i]) { return -1; }
+    i = i + 1;
+  }
+  return 8;
+}
+
+// ENGINE_LABELS keys: 0 codex .. 9 cursor, 10 none (retired), -1 not a key
+pub fn engine_code(raw: str) -> i64
+  ensures -1 <= result && result <= 10
+  ensures len(raw) < 3 || len(raw) > 8 ==> result == -1
+{
+  if string_eq(raw, "codex") { return 0; }
+  if string_eq(raw, "claude") { return 1; }
+  if string_eq(raw, "grok") { return 2; }
+  if string_eq(raw, "agy") { return 3; }
+  if string_eq(raw, "opencode") { return 4; }
+  if string_eq(raw, "kiro") { return 5; }
+  if string_eq(raw, "qwen") { return 6; }
+  if string_eq(raw, "gemini") { return 7; }
+  if string_eq(raw, "copilot") { return 8; }
+  if string_eq(raw, "cursor") { return 9; }
+  if string_eq(raw, "none") { return 10; }
+  return -1;
+}
+
+// `ENGINE_LABELS[to] ?? to`
+pub fn engine_label(code: i64, raw: str) -> String ! alloc
+  ensures code == 0 ==> len(result) == 5
+  ensures code == 8 ==> len(result) == 14
+  ensures code == 10 ==> len(result) == 0
+  ensures (code < 0 || code > 10) ==> len(result) == len(raw)
+{
+  if code == 0 { return string_from("Codex"); }
+  if code == 1 { return string_from("Claude"); }
+  if code == 2 { return string_from("Grok"); }
+  if code == 3 { return string_from("Antigravity"); }
+  if code == 4 { return string_from("OpenCode"); }
+  if code == 5 { return string_from("Kiro"); }
+  if code == 6 { return string_from("Qwen Code"); }
+  if code == 7 { return string_from("Gemini CLI"); }
+  if code == 8 { return string_from("GitHub Copilot"); }
+  if code == 9 { return string_from("Cursor"); }
+  if code == 10 { return string_new(); }
+  return string_from(raw);
+}
+
+// `${name} — ${path}` (the em dash is 3 bytes)
+pub fn project_label(name: str, path: str) -> String ! alloc
+  requires len(name) < 1000000000 && len(path) < 1000000000
+  ensures len(result) == len(name) + len(path) + 5
+{
+  let mut out: String = string_with_capacity(len(name) + len(path) + 5);
+  out = string_push_str(move out, name);
+  out = string_push_str(move out, " — ");
+  out = string_push_str(move out, path);
+  return move out;
+}
+
+// `boardIds.add(id)`
+fn add_id(inout s: crate::ordset::OrdSet, id: str) -> bool ! alloc
+  requires len(s.set) < 1000000000 && len(s.order) < 1000000000
+  ensures len(s.set) <= len(old(s).set) + 1 && len(s.order) <= len(old(s).order) + 1
+{
+  return crate::ordset::os_add(inout s, string_from(id));
+}
+
+// the board id set in insertion order: the three ids when text, then the card boards as the probe gave them
+pub fn board_ids(board: str, from: str, to: str, card_boards: Vec<String>) -> Vec<String> ! alloc
+  requires len(card_boards) < 1000000
+  ensures len(result) <= len(card_boards) + 3
+{
+  let mut s: crate::ordset::OrdSet = crate::ordset::os_new();
+  if text(board) { let a: bool = add_id(inout s, board); }
+  if text(from) { let b: bool = add_id(inout s, from); }
+  if text(to) { let c: bool = add_id(inout s, to); }
+  let mut i: i64 = 0;
+  while i < len(card_boards)
+    invariant 0 <= i && i <= len(card_boards)
+    invariant len(s.set) <= i + 3 && len(s.order) <= i + 3
+    invariant forall q in 0..len(s.order): set_contains::<String>(s.set, s.order[q])
+    decreases len(card_boards) - i
+  {
+    let d: bool = add_id(inout s, vec_get::<String>(card_boards, i));
+    i = i + 1;
+  }
+  return move s.order;
+}
+
+// `found.get(id) ?? ''` per id in order
+pub fn board_names(order: Vec<String>, found: HashMap<String, String>) -> Vec<String> ! alloc
+  requires len(order) < 1000000000
+  ensures len(result) == len(order)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(order));
+  let mut i: i64 = 0;
+  while i < len(order)
+    invariant 0 <= i && i <= len(order) && len(out) == i
+    decreases len(order) - i
+  {
+    match map_get::<String, String>(found, vec_get::<String>(order, i)) {
+      Some(v) => { out = vec_push::<String>(move out, string_from(v)); },
+      None => { out = vec_push::<String>(move out, string_new()); }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// the ASCII part of the JS `trim()` set (KD-1)
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// `item.trim()`, kept when non-empty: first-wins add to the ordered set
+fn add_trimmed(inout s: crate::ordset::OrdSet, item: str) -> bool ! alloc
+  requires len(s.set) < 1000000000 && len(s.order) < 1000000000
+  ensures len(s.set) <= len(old(s).set) + 1 && len(s.order) <= len(old(s).order) + 1
+{
+  let mut lo: i64 = 0;
+  while lo < len(item) && is_space(item[lo])
+    invariant 0 <= lo && lo <= len(item)
+    decreases len(item) - lo
+  {
+    lo = lo + 1;
+  }
+  let mut hi: i64 = len(item);
+  while hi > lo && is_space(item[hi - 1])
+    invariant lo <= hi && hi <= len(item)
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  if hi > lo && is_char_boundary(item, lo) && is_char_boundary(item, hi) {
+    return crate::ordset::os_add(inout s, string_from(subview(item, lo, hi)));
+  }
+  return false;
+}
+
+// `[...new Set(names.map(item => item.trim()).filter(item => item))]` (ASCII trim, KD-1)
+pub fn target_names(names: Vec<String>) -> Vec<String> ! alloc
+  requires len(names) < 1000000000
+  ensures len(result) <= len(names)
+{
+  let mut s: crate::ordset::OrdSet = crate::ordset::os_new();
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    invariant len(s.set) <= i && len(s.order) <= i
+    invariant forall q in 0..len(s.order): set_contains::<String>(s.set, s.order[q])
+    decreases len(names) - i
+  {
+    let added: bool = add_trimmed(inout s, vec_get::<String>(names, i));
+    i = i + 1;
+  }
+  return move s.order;
+}

@@ -1,0 +1,10 @@
+// spec: R-6e-5 reject
+// LG16-F2: the LLVM backend has no String map value lowering yet (lane L follow-up LG16-L1): codegen/unsupported_type.
+fn three() -> i64 ! alloc
+{
+  let mut m: HashMap<i64, String> = map_new::<i64, String>();
+  m = map_insert::<i64, String>(move m, 7, string_from("xyz"));
+  match map_get::<i64, String>(m, 7) { Some(v) => { return len(v); }, None => { return 0; } }
+}
+
+pub fn run() -> i64 ! alloc { return three(); }

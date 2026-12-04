@@ -1,0 +1,93 @@
+// LMAPCF-G2: insertion-ordered String sets and String -> String maps (JS `Set` / `Map` order), the shape hand Rust
+// writes: the hash table plus a `Vec<String>` of keys beside it. A walk reads `s.order` (a `[String]` view in
+// insertion order). Re-adding a present key keeps its first place; removing a key drops it from the order, so a
+// later add puts it at the end. The invariant states that every key the walk visits is a member.
+
+pub struct OrdSet {
+  set: HashSet<String>,
+  order: Vec<String>,
+  invariant len(set) <= 1000000000 && len(order) <= 1000000000,
+  invariant forall i in 0..len(order): set_contains::<String>(set, order[i])
+}
+
+pub struct OrdMap {
+  map: HashMap<String, String>,
+  order: Vec<String>,
+  invariant len(map) <= 1000000000 && len(order) <= 1000000000,
+  invariant forall i in 0..len(order): map_contains::<String, String>(map, order[i])
+}
+
+pub fn os_new() -> OrdSet ! alloc
+  ensures len(result.set) == 0 && len(result.order) == 0
+{
+  return OrdSet { set: set_new::<String>(), order: vec_new::<String>() };
+}
+
+/// add `k`; true when it was new (it then walks last)
+pub fn os_add(inout s: OrdSet, take k: String) -> bool ! alloc
+  requires len(s.set) < 1000000000 && len(s.order) < 1000000000
+  ensures len(s.set) <= len(old(s).set) + 1 && len(s.order) <= len(old(s).order) + 1
+  ensures set_contains::<String>(s.set, k)
+{
+  if set_contains::<String>(s.set, k) { return false; }
+  let fresh: bool = set_insert::<String>(inout s.set, k);
+  s.order = vec_push::<String>(move s.order, move k);
+  return true;
+}
+
+/// remove `k`; true when it was a member
+pub fn os_remove(inout s: OrdSet, k: str) -> bool
+  ensures len(s.set) <= len(old(s).set) && len(s.order) <= len(old(s).order)
+  ensures !set_contains::<String>(s.set, k)
+{
+  if !set_remove::<String>(inout s.set, k) { return false; }
+  let mut i: i64 = 0;
+  while i < len(s.order)
+    invariant 0 <= i && i <= len(s.order) && len(s.order) <= len(old(s).order)
+    invariant len(s.set) <= len(old(s).set) && !set_contains::<String>(s.set, k)
+    invariant forall j in 0..i: set_contains::<String>(s.set, s.order[j])
+    decreases len(s.order) - i
+  {
+    if set_contains::<String>(s.set, vec_get::<String>(s.order, i)) { i = i + 1; } else { vec_drain::<String>(inout s.order, i, i + 1); }
+  }
+  return true;
+}
+
+pub fn om_new() -> OrdMap ! alloc
+  ensures len(result.map) == 0 && len(result.order) == 0
+{
+  return OrdMap { map: map_new::<String, String>(), order: vec_new::<String>() };
+}
+
+/// set `k` to `v`; true when `k` is new (it then walks last), a present key keeps its place
+pub fn om_set(inout m: OrdMap, take k: String, take v: String) -> bool ! alloc
+  requires len(m.map) < 1000000000 && len(m.order) < 1000000000
+  ensures len(m.map) <= len(old(m).map) + 1 && len(m.order) <= len(old(m).order) + 1
+  ensures map_contains::<String, String>(m.map, k)
+{
+  if map_contains::<String, String>(m.map, k) {
+    m.map = map_insert::<String, String>(move m.map, move k, move v);
+    return false;
+  }
+  m.map = map_insert::<String, String>(move m.map, string_from(string_to_str(k)), move v);
+  m.order = vec_push::<String>(move m.order, move k);
+  return true;
+}
+
+/// remove `k`; true when it was a key
+pub fn om_remove(inout m: OrdMap, k: str) -> bool
+  ensures len(m.map) <= len(old(m).map) && len(m.order) <= len(old(m).order)
+  ensures !map_contains::<String, String>(m.map, k)
+{
+  if !map_remove::<String, String>(inout m.map, k) { return false; }
+  let mut i: i64 = 0;
+  while i < len(m.order)
+    invariant 0 <= i && i <= len(m.order) && len(m.order) <= len(old(m).order)
+    invariant len(m.map) <= len(old(m).map) && !map_contains::<String, String>(m.map, k)
+    invariant forall j in 0..i: map_contains::<String, String>(m.map, m.order[j])
+    decreases len(m.order) - i
+  {
+    if map_contains::<String, String>(m.map, vec_get::<String>(m.order, i)) { i = i + 1; } else { vec_drain::<String>(inout m.order, i, i + 1); }
+  }
+  return true;
+}

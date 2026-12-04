@@ -1,0 +1,20 @@
+// spec: R-6e-27 reject
+// LMAPCF-G2: the walk visits exactly the members, so a count one past the order length is refused: verify/ensures.
+mod ordset;
+
+fn members(s: crate::ordset::OrdSet) -> i64
+  ensures result == len(s.order) + 1
+{
+  let mut i: i64 = 0;
+  let mut n: i64 = 0;
+  while i < len(s.order)
+    invariant 0 <= i && i <= len(s.order) && n == i
+    decreases len(s.order) - i
+  {
+    let hit: bool = set_contains::<String>(s.set, vec_get::<String>(s.order, i));
+    assert hit;
+    n = n + 1;
+    i = i + 1;
+  }
+  return n;
+}

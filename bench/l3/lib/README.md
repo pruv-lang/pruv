@@ -1,7 +1,7 @@
 # L3 shared Pruv library
 
 This directory holds the single copy of the verified modules that several L3 pieces use:
-`json`, `jstr`, `lex`, `lines`, `parse` (JSON/JSONL stack; the `access` copy was removed in Rust-shape step 2.4, every piece uses `pkgs/access`) and `tail` (output tail buffer).
+`json`, `jstr`, `lex`, `lines`, `parse` (JSON/JSONL stack; the `access` copy was removed in Rust-shape step 2.4, every piece uses `pkgs/access`), `tail` (output tail buffer) and `ordset` (insertion-ordered String set / String -> String map, SPEC R-6e-27; no deps, Rust backend only).
 The L3-8 entry (`bench/l3/entry`, shared with `bench/l3/req`) adds the `ent_*` modules and `entry_api` (prefix `ent_` avoids clashes with the `packet`/`path` modules of other pieces).
 
 A root file declares a module with `mod NAME;` and is compiled with `--lib bench/l3/lib`. The compiler reads
