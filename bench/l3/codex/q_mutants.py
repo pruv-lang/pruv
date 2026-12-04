@@ -19,7 +19,7 @@ MUTANTS = [
     ('not-found-alternative-dropped', 'rpc.pruv', 'contains(hay, "no rollout")', 'contains(hay, "no rollout!")'),
     ('list-admission-bypassed', 'list.pruv', 'if thread && !crate::names::valid_thread(v) { return 0; }', 'if thread && len(v) == 0 { return 0; }'),
     ('stop-after-first-page', 'root.pruv', 'more = page + 1 == 40;\n', 'more = page + 1 == 40;\n                      if page >= 0 { fin = true; }\n'),
-    ('newest-first-feeding', 'read.pruv', 'vec_get::<crate::item::Turn>(h.turns, kept - 1 - j)', 'vec_get::<crate::item::Turn>(h.turns, j)'),
+    ('newest-first-feeding', 'read.pruv', 'h.turns.reverse();', '// no reverse (R27-2 target)'),
     ('commentary-admitted', 'item.pruv', 'if crate::access::string_is(d, item.phase, "commentary") != 1 {', 'if true {'),
     ('plan-counted-as-tool', 'item.pruv', 'if n == 4 && eq_range(v, 0, "plan", 0, 4) { return 3; }', 'if n == 4 && eq_range(v, 0, "plax", 0, 4) { return 3; }'),
     ('generic-tool-not-counted', 'item.pruv', '        tools = tools + 1;', '        tools = tools + 0;'),
