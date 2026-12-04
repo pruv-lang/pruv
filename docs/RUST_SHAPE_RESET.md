@@ -390,6 +390,31 @@ Tightened after the debate (`0d3535db`):
   atom (constant or field projection chain) with the loop's values; accept/reject spec tests + must_reject,
   goldens regenerated after the 6ff1/d199 merges, budget m4 proof time not grown. Codex read::finish hand shape
   (SHAPE-DIFF-48 item 1) not landed yet: first lane run hit the 3600 s wall, rerun with the atom rule carried.
+- Status: LG-LLVM-3: closed (2026-12-04), a3ddc856 + 718029bc + 35816cfa (audit fix). rs/llvm lowers integer text (LG-25), borrowed vector
+  slice args by lending ptr+len (LG-28), vec_reserve incl. records/enums (LG-29); String grow uses RawVec min cap 8 and
+  direct UTF-8 char writes (LMAPAD-N1 col_letters allocs = hand, LMAPAH-G2 family 2.1x -> 1.5x). tunnelargs, serveargs,
+  origins, citations K, replyblocks, textout CLI run on rs/llvm with 0 differences. Carried: cut_title 1.7x, family 1.5x,
+  origins feat, textout G3, LGLLVM2-C1..C3.
+- Status: LMAP-AJ: bench/l3/shelldeleg ports Lair 657ef63e shell-delegation-check.ts (the whole file:
+  `shellScriptKey`, `configureShellScripts` / `shellScripts` with the key list passed explicitly, `shellDelegationTarget`
+  as name + kind entries, `shellDelegationMark`): hand-first, 92 fns, structure diff 0; 13277 (seed 1) and 25277
+  (seed 7) judged cases, 0 unexplained on rs/rust and rs/llvm (KD-1 Unicode `\s`/trim, KD-2 Unicode lowercase judged
+  by the spec); rs/llvm target / mark wait on LMAPAJ-G1 (exact codegen/unsupported_type checked). Mutants 16/16.
+  Perf (PC lane, load 8-10, carried) key 0.93-1.12x, target / mark 1.10-1.15x rs/rust, allocations +0.5%.
+  New gap: LMAPAJ-G1.
+- Status: LMAP-AK browserrisk (Lair 657ef63e action-risk.ts: classifyWords/WORDS, judgeFacts/Upload/Press/Dialog, grantsCover,
+  summarizeText, rectRatio+unit, dialogSignature, ordered/SAFE_ORDER, tables): structure diff 0 (39 fns, same pub set);
+  56815 cases 0 unexplained on rs/rust and rs/llvm (KD-1 ASCII trim, KD-2 surrogate cut: 2039 by spec); rs/llvm
+  grantsCover wait LG-13 (3675 G cells); mutants 13/13 (7 detected, 6 verifier); perf rs/rust 0.80-1.04 except grants
+  1.13/1.09 (LMAPI-N2 entry requires), rs/llvm 0.83-0.94 (grants wait LG-13).
+- Status: LMAP-AL bench/l3/jpegorient (Lair 657ef63e image-shrink.ts: isJpeg, orientationFromTiff, readOrientation, boxShrink,
+  applyOrientation; shrinkJpeg = LG-20): hand first, structure diff 0; rs/rust 6819 cases 0 diff, rs/llvm 5981 cases
+  0 diff (A cells wait: take array entry parameter, codegen/unsupported_type); R cells 4466 integer-vs-float 0 diff;
+  14/14 mutants killed; perf M/L shrink 0.85-0.87, orient1-4 0.90-1.01, orient5-8 M 0.90-1.02 / L 1.04-1.06
+  (PERF-AL-1 carried). Gaps: G1 struct result (LMAPAH-G1 / LG-11), G2 pub const not host visible, G3 llvm take [u8].
+- Status: LMAP-AM cmdallows (command-allows.ts @657ef63e): rs/rust + rs/llvm all 6 functions run; 4272 judged cases, 0
+  unexplained diffs (KD-1 at byte order); mutants 28/28; structure diff 0; perf debt PERFRM4-E1 (page 1.5/14x rs/rust,
+  find 1.5x L) and rs/llvm PERFRM4-E3/LG-4 (find 12-31x, page 37-360x).
 
 ## 9. Toward replacing Lair
 
