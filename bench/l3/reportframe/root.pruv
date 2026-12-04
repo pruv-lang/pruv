@@ -1,0 +1,552 @@
+// LMAP-BJ: Lair a82308fe src/backend/delegation/contract.ts report frame (`clip`, `stripFence`, the frame part of
+// `parseReport` up to `JSON.parse`, `runEndOf`, `judgeRun`, `REPORT_OUTCOMES`) and the report constants of
+// src/shared/delegation-types.ts in Pruv, ported from hand/reportframe.rs with the same fns in the same order. Text is
+// UTF-8 `str` searched as bytes (the markers and the fence are ASCII: same split as the UTF-16 search, README "Bytes
+// and units"); lengths against limits are UTF-16 units. `trim()` is ASCII 9..13 and 32 (KD-1); a cut inside a
+// surrogate pair drops the whole pair (KD-2). Constants are fns (LMAPAL-G2); `clip` and the frame are per-field
+// entries (LMAPAH-G1).
+
+const MAX_TEXT: i64 = 1073741824;
+
+// REPORT_MARKER (l403)
+pub fn report_marker() -> str ! alloc
+  ensures len(result) == 11
+{
+  return "LAIR_REPORT";
+}
+
+// REPORT_VERSION (l404)
+pub fn report_version() -> str ! alloc
+  ensures len(result) == 2
+{
+  return "v1";
+}
+
+// REPORT_END (l405)
+pub fn report_end() -> str ! alloc
+  ensures len(result) == 21
+{
+  return "<<<END_LAIR_REPORT>>>";
+}
+
+// REPORT_LIMITS (l408), one fn per field
+pub fn report_limit_block() -> i64
+  ensures result == 4000
+{
+  return 4000;
+}
+
+pub fn report_limit_raw() -> i64
+  ensures result == 16000
+{
+  return 16000;
+}
+
+pub fn report_limit_summary() -> i64
+  ensures result == 600
+{
+  return 600;
+}
+
+pub fn report_limit_missing_items() -> i64
+  ensures result == 10
+{
+  return 10;
+}
+
+pub fn report_limit_missing_chars() -> i64
+  ensures result == 300
+{
+  return 300;
+}
+
+pub fn report_limit_evidence_items() -> i64
+  ensures result == 10
+{
+  return 10;
+}
+
+pub fn report_limit_evidence_chars() -> i64
+  ensures result == 200
+{
+  return 200;
+}
+
+// REPORT_OUTCOMES (l13) as a fn: the index of `s` in ['done', 'partial', 'blocked'], -1 when `!includes(s)`
+pub fn report_outcome_code(s: str) -> i64
+  ensures -1 <= result && result <= 2
+  ensures (len(s) != 4 && len(s) != 7) ==> result == -1
+  ensures result == 0 ==> len(s) == 4
+  ensures (result == 1 || result == 2) ==> len(s) == 7
+{
+  if string_eq(s, "done") {
+    return 0;
+  }
+  if string_eq(s, "partial") {
+    return 1;
+  }
+  if string_eq(s, "blocked") {
+    return 2;
+  }
+  return -1;
+}
+
+// UTF-16 length of t[a..b]
+fn units(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures 0 <= result && result <= 2 * (b - a)
+  ensures a == b ==> result == 0
+  ensures (forall q in a..b: t[q] < 128) ==> result == b - a
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = a;
+  while i < b
+    invariant a <= i && i <= b && 0 <= n && n <= 2 * (i - a)
+    invariant (forall q in a..i: t[q] < 128) ==> n == i - a
+    decreases b - i
+  {
+    let c: i64 = t[i];
+    if c >= 240 {
+      n = n + 2;
+    } else if c < 128 || c >= 192 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// the byte end of value.slice(0, max): the longest prefix of at most `max` UTF-16 units that ends on a char
+// boundary (a pair cut at the limit is left out whole, KD-2)
+fn clip_end(value: str, max: i64) -> i64
+  requires 0 <= max
+  ensures 0 <= result && result <= len(value)
+  ensures ((forall q in 0..len(value): value[q] < 128) && len(value) <= max) ==> result == len(value)
+  ensures ((forall q in 0..len(value): value[q] < 128) && len(value) > max) ==> result == max
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(value)
+    invariant 0 <= k && k <= len(value) && 0 <= n && n <= max
+    invariant (forall q in 0..k: value[q] < 128) ==> n == k
+    decreases len(value) - k
+  {
+    let c: i64 = value[k];
+    if c < 128 || c >= 192 {
+      let mut u: i64 = 1;
+      if c >= 240 {
+        u = 2;
+      }
+      if u > max - n {
+        return k;
+      }
+      n = n + u;
+    }
+    k = k + 1;
+  }
+  return len(value);
+}
+
+// clip(value, max).text (l134)
+pub fn clip_text(value: str, max: i64) -> String ! alloc
+  requires 0 <= max
+  ensures len(result) <= len(value)
+  ensures ((forall q in 0..len(value): value[q] < 128) && len(value) <= max) ==> len(result) == len(value)
+  ensures ((forall q in 0..len(value): value[q] < 128) && len(value) > max) ==> len(result) == max
+{
+  if units(value, 0, len(value)) > max {
+    let end: i64 = clip_end(value, max);
+    if is_char_boundary(value, end) {
+      return string_from(subview(value, 0, end));
+    }
+    return string_new();
+  }
+  return string_from(value);
+}
+
+// clip(value, max).cut (l134)
+pub fn clip_cut(value: str, max: i64) -> bool
+  requires 0 <= max
+  ensures (forall q in 0..len(value): value[q] < 128) ==> result == (len(value) > max)
+{
+  return units(value, 0, len(value)) > max;
+}
+
+pub fn is_ws(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// the first non-white byte of t[a..b] (b when none)
+fn trim_lo(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures a <= result && result <= b
+  ensures result < b ==> !is_ws(t[result])
+  ensures forall q in a..result: is_ws(t[q])
+{
+  let mut i: i64 = a;
+  while i < b && is_ws(t[i])
+    invariant a <= i && i <= b
+    invariant forall q in a..i: is_ws(t[q])
+    decreases b - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// the end of t[lo..b] without its trailing white bytes
+fn trim_hi(t: str, lo: i64, b: i64) -> i64
+  requires 0 <= lo && lo <= b && b <= len(t)
+  ensures lo <= result && result <= b
+  ensures result > lo ==> !is_ws(t[result - 1])
+  ensures forall q in result..b: is_ws(t[q])
+{
+  let mut i: i64 = b;
+  while i > lo && is_ws(t[i - 1])
+    invariant lo <= i && i <= b
+    invariant forall q in i..b: is_ws(t[q])
+    decreases i - lo
+  {
+    i = i - 1;
+  }
+  return i;
+}
+
+// t[at..at + 3] == "```"
+fn fence_at(t: str, at: i64) -> bool
+  requires 0 <= at && at + 3 <= len(t)
+  ensures result == (t[at] == 96 && t[at + 1] == 96 && t[at + 2] == 96)
+{
+  return t[at] == 96 && t[at + 1] == 96 && t[at + 2] == 96;
+}
+
+// the first byte `c` in t[a..b], -1 when none
+fn first_byte(t: str, c: i64, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result == -1 || (a <= result && result < b && t[result] == c)
+  ensures result == -1 ==> forall q in a..b: t[q] != c
+{
+  let mut i: i64 = a;
+  while i < b
+    invariant a <= i && i <= b
+    invariant forall q in a..i: t[q] != c
+    decreases b - i
+  {
+    if t[i] == c {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// stripFence(raw) (l139)
+pub fn strip_fence(raw: str) -> String ! alloc
+  ensures len(result) <= len(raw)
+  ensures len(result) > 0 ==> (!is_ws(result[0]) && !is_ws(result[len(result) - 1]))
+  ensures (forall q in 0..len(raw): is_ws(raw[q])) ==> len(result) == 0
+{
+  let mut lo: i64 = trim_lo(raw, 0, len(raw));
+  let mut hi: i64 = trim_hi(raw, lo, len(raw));
+  if hi - lo >= 3 && fence_at(raw, lo) {
+    let newline: i64 = first_byte(raw, 10, lo, hi);
+    if newline < 0 {
+      lo = hi;
+    } else {
+      lo = trim_lo(raw, newline + 1, hi);
+      hi = trim_hi(raw, lo, hi);
+    }
+  }
+  if hi - lo >= 3 && fence_at(raw, hi - 3) {
+    hi = hi - 3;
+    lo = trim_lo(raw, lo, hi);
+    hi = trim_hi(raw, lo, hi);
+  }
+  if is_char_boundary(raw, lo) && is_char_boundary(raw, hi) {
+    return string_from(subview(raw, lo, hi));
+  }
+  return string_new();
+}
+
+// text.lastIndexOf(needle) over bytes
+fn last_index_of(text: str, needle: str) -> i64
+  ensures result == -1 || (0 <= result && result + len(needle) <= len(text))
+  ensures len(needle) > len(text) ==> result == -1
+  ensures result >= 0 ==> forall q in 0..len(needle): text[result + q] == needle[q]
+{
+  if len(needle) > len(text) {
+    return -1;
+  }
+  let mut i: i64 = len(text) - len(needle) + 1;
+  while i > 0
+    invariant 0 <= i && i <= len(text) - len(needle) + 1
+    decreases i
+  {
+    i = i - 1;
+    let mut k: i64 = 0;
+    while k < len(needle) && text[i + k] == needle[k]
+      invariant 0 <= k && k <= len(needle)
+      invariant forall q in 0..k: text[i + q] == needle[q]
+      decreases len(needle) - k
+    {
+      k = k + 1;
+    }
+    if k == len(needle) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// text.indexOf(needle, from) over bytes
+fn index_of(text: str, needle: str, from: i64) -> i64
+  requires 0 <= from && from <= len(text)
+  ensures result == -1 || (from <= result && result + len(needle) <= len(text))
+  ensures result >= 0 ==> forall q in 0..len(needle): text[result + q] == needle[q]
+{
+  let mut i: i64 = from;
+  while i + len(needle) <= len(text)
+    invariant from <= i && i <= len(text)
+    decreases len(text) - i
+  {
+    let mut k: i64 = 0;
+    while k < len(needle) && text[i + k] == needle[k]
+      invariant 0 <= k && k <= len(needle)
+      invariant forall q in 0..k: text[i + q] == needle[q]
+      decreases len(needle) - k
+    {
+      k = k + 1;
+    }
+    if k == len(needle) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// `<<<${REPORT_MARKER} ${REPORT_VERSION} ${runId}>>>` (l154)
+fn marker_of(run_id: str) -> String ! alloc
+  requires len(run_id) <= MAX_TEXT
+  ensures len(result) == len(run_id) + 21
+{
+  let mut m: String = string_with_capacity(len(run_id) + 21);
+  m = string_push_str(move m, "<<<");
+  m = string_push_str(move m, report_marker());
+  m = string_push_str(move m, " ");
+  m = string_push_str(move m, report_version());
+  m = string_push_str(move m, " ");
+  m = string_push_str(move m, run_id);
+  m = string_push_str(move m, ">>>");
+  return move m;
+}
+
+// the frame of parseReport (l151..166) as byte offsets into text: state parse 0 / unstructured 1 / empty 2, whole =
+// text[lo..hi], before = text[..at], candidate = text[cand_lo..cand_hi], tail = text[tail_lo..]
+pub struct Frame { state: i64, lo: i64, hi: i64, at: i64, cand_lo: i64, cand_hi: i64, tail_lo: i64 }
+
+fn report_frame(text: str, run_id: str) -> Frame ! alloc
+  ensures 0 <= result.state && result.state <= 2
+  ensures 0 <= result.lo && result.lo <= result.hi && result.hi <= len(text)
+  ensures result.state == 2 ==> result.lo == result.hi
+  ensures result.lo < result.hi ==> (!is_ws(text[result.lo]) && !is_ws(text[result.hi - 1]))
+  ensures result.state == 0 ==> (0 <= result.at && result.at + 21 + len(run_id) == result.cand_lo
+    && result.cand_lo <= result.cand_hi && result.cand_hi <= result.tail_lo && result.tail_lo <= len(text))
+  ensures result.state == 0 ==> (result.cand_hi == len(text) || result.tail_lo == result.cand_hi + 21)
+  ensures len(text) < 21 + len(run_id) ==> result.state != 0
+{
+  let n: i64 = len(text);
+  let lo: i64 = trim_lo(text, 0, n);
+  let hi: i64 = trim_hi(text, lo, n);
+  let mut f: Frame = Frame { state: 1, lo: lo, hi: hi, at: 0, cand_lo: 0, cand_hi: 0, tail_lo: 0 };
+  if hi == lo {
+    f.state = 2;
+  }
+  if len(run_id) > MAX_TEXT {
+    return move f;
+  }
+  let marker: String = marker_of(run_id);
+  let at: i64 = last_index_of(text, marker);
+  if at < 0 {
+    return move f;
+  }
+  let after: i64 = at + len(marker);
+  let end_at: i64 = index_of(text, report_end(), after);
+  let mut cand_hi: i64 = n;
+  let mut tail_lo: i64 = n;
+  if end_at >= 0 {
+    cand_hi = end_at;
+    tail_lo = end_at + len(report_end());
+  }
+  f.state = 1;
+  if units(text, after, cand_hi) > report_limit_raw() {
+    return move f;
+  }
+  f.state = 0;
+  f.at = at;
+  f.cand_lo = after;
+  f.cand_hi = cand_hi;
+  f.tail_lo = tail_lo;
+  return move f;
+}
+
+// parse 0 / unstructured 1 / empty 2
+pub fn report_frame_state(text: str, run_id: str) -> i64 ! alloc
+  ensures 0 <= result && result <= 2
+  ensures len(text) < 21 + len(run_id) ==> result != 0
+{
+  return report_frame(text, run_id).state;
+}
+
+// whole = text.trim(): the body of every unstructured / empty return and of a parse that the host rejects
+pub fn report_frame_body(text: str, run_id: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures len(result) > 0 ==> (!is_ws(result[0]) && !is_ws(result[len(result) - 1]))
+{
+  let f: Frame = report_frame(text, run_id);
+  if is_char_boundary(text, f.lo) && is_char_boundary(text, f.hi) {
+    return string_from(subview(text, f.lo, f.hi));
+  }
+  return string_new();
+}
+
+// stripFence(candidate): the text JSON.parse reads ('' unless parse)
+pub fn report_frame_json(text: str, run_id: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures len(text) < 21 + len(run_id) ==> len(result) == 0
+{
+  let f: Frame = report_frame(text, run_id);
+  if f.state == 0 && is_char_boundary(text, f.cand_lo) && is_char_boundary(text, f.cand_hi) {
+    return strip_fence(subview(text, f.cand_lo, f.cand_hi));
+  }
+  return string_new();
+}
+
+// before ('' unless parse)
+pub fn report_frame_before(text: str, run_id: str) -> String ! alloc
+  ensures len(result) + 21 + len(run_id) <= len(text) || len(result) == 0
+{
+  let f: Frame = report_frame(text, run_id);
+  if f.state == 0 && is_char_boundary(text, f.at) {
+    return string_from(subview(text, 0, f.at));
+  }
+  return string_new();
+}
+
+// tail ('' unless parse)
+pub fn report_frame_tail(text: str, run_id: str) -> String ! alloc
+  ensures len(result) + 21 + len(run_id) <= len(text) || len(result) == 0
+{
+  let f: Frame = report_frame(text, run_id);
+  if f.state == 0 && is_char_boundary(text, f.tail_lo) {
+    return string_from(subview(text, f.tail_lo, len(text)));
+  }
+  return string_new();
+}
+
+// `${before}${tail}`.trim() (l237): the body of a structured report ('' unless parse)
+pub fn report_frame_kept(text: str, run_id: str) -> String ! alloc
+  ensures len(result) + 21 + len(run_id) <= len(text) || len(result) == 0
+{
+  let f: Frame = report_frame(text, run_id);
+  if f.state != 0 || !is_char_boundary(text, f.at) || !is_char_boundary(text, f.tail_lo) {
+    return string_new();
+  }
+  // trim of before ++ tail, read in place: the white run where they meet is kept only between two non-white parts
+  let n: i64 = len(text);
+  let hi_t: i64 = trim_hi(text, f.tail_lo, n);
+  let lo_t: i64 = trim_lo(text, f.tail_lo, hi_t);
+  let lo_b: i64 = trim_lo(text, 0, f.at);
+  if lo_b == f.at {
+    if is_char_boundary(text, lo_t) && is_char_boundary(text, hi_t) {
+      return string_from(subview(text, lo_t, hi_t));
+    }
+    return string_new();
+  }
+  if lo_t == hi_t {
+    let hi_b: i64 = trim_hi(text, lo_b, f.at);
+    if is_char_boundary(text, lo_b) && is_char_boundary(text, hi_b) {
+      return string_from(subview(text, lo_b, hi_b));
+    }
+    return string_new();
+  }
+  if !is_char_boundary(text, lo_b) || !is_char_boundary(text, hi_t) {
+    return string_new();
+  }
+  let mut both: String = string_with_capacity((f.at - lo_b) + (hi_t - f.tail_lo));
+  both = string_push_str(move both, subview(text, lo_b, f.at));
+  both = string_push_str(move both, subview(text, f.tail_lo, hi_t));
+  return move both;
+}
+
+// runEndOf (l242): status running 0, completed 1, failed 2, timeout 3, stopped 4, interrupted 5, unknown 6 -> end
+// ok 0, failed 1, timeout 2, stopped 3, interrupted 4, unknown 5 (reap-failed 6 is never made here)
+pub fn run_end_of(status: i64) -> i64
+  ensures 0 <= result && result <= 5
+  ensures (status >= 1 && status <= 5) ==> result == status - 1
+  ensures (status == 0 || status == 6) ==> result == 5
+{
+  if status == 1 {
+    return 0;
+  }
+  if status == 2 {
+    return 1;
+  }
+  if status == 3 {
+    return 2;
+  }
+  if status == 4 {
+    return 3;
+  }
+  if status == 5 {
+    return 4;
+  }
+  return 5;
+}
+
+// judgeRun (l255): end as above; report_state structured 0, unstructured 1, empty 2, legacy 3; reported_outcome done
+// 0, partial 1, blocked 2 (read only with has_report); missing_count = report.missing.length. Outcome: none 0, done 1,
+// partial 2, blocked 3, empty 4, unstructured 5
+fn judge_run(end: i64, report_state: i64, has_report: bool, reported_outcome: i64, missing_count: i64) -> i64
+  requires 0 <= reported_outcome && reported_outcome <= 2 && 0 <= missing_count
+  ensures 0 <= result && result <= 5
+  ensures end != 0 ==> result == 0
+  ensures (end == 0 && report_state == 2) ==> result == 4
+  ensures (end == 0 && report_state == 0 && has_report && reported_outcome == 0 && missing_count > 0) ==> result == 2
+  ensures (end == 0 && report_state == 0 && has_report && !(reported_outcome == 0 && missing_count > 0)) ==> result == reported_outcome + 1
+  ensures (end == 0 && report_state != 2 && !(report_state == 0 && has_report)) ==> result == 5
+{
+  if end != 0 {
+    return 0;
+  }
+  if report_state == 2 {
+    return 4;
+  }
+  if report_state == 0 && has_report {
+    if reported_outcome == 0 && missing_count > 0 {
+      return 2;
+    }
+    return reported_outcome + 1;
+  }
+  return 5;
+}
+
+// judgeRun(...).outcome
+pub fn judge_run_outcome(end: i64, report_state: i64, has_report: bool, reported_outcome: i64, missing_count: i64) -> i64
+  requires 0 <= reported_outcome && reported_outcome <= 2 && 0 <= missing_count
+  ensures 0 <= result && result <= 5
+  ensures end != 0 ==> result == 0
+  ensures (end == 0 && report_state == 2) ==> result == 4
+{
+  return judge_run(end, report_state, has_report, reported_outcome, missing_count);
+}
+
+// judgeRun(...).contractMet: only the structured branch sets it, to outcome === 'done'
+pub fn judge_run_contract_met(end: i64, report_state: i64, has_report: bool, reported_outcome: i64, missing_count: i64) -> bool
+  requires 0 <= reported_outcome && reported_outcome <= 2 && 0 <= missing_count
+  ensures result == (end == 0 && report_state == 0 && has_report && reported_outcome == 0 && missing_count == 0)
+{
+  return judge_run(end, report_state, has_report, reported_outcome, missing_count) == 1;
+}
