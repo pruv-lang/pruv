@@ -1,0 +1,579 @@
+// LMAP-AA: progress narration of Lair 657ef63e (src/logic/narration.ts splitProgress, stripMarkers with isSeparator,
+// splitInline, scan and the consts), ported from hand/narration.rs with the same structure. Text is UTF-8 read as bytes;
+// every cut is an ASCII byte or a whole multi-byte match ("› " = E2 80 BA 20, "。" = E3 80 82, "…" = E2 80 A6).
+// `trim()` / `\s` are ASCII 9..13 and 32 (KD-1). Item spans read back from a Vec are tested with span_ok and
+// is_char_boundary before use (always true at run time: the verifier does not carry facts about Vec elements, LMAPE-G6).
+// Everything above the ENTRIES line builds on rs/llvm; run.py cuts the file there for rs/llvm, where the progress
+// entry waits (bare Vec<String> result: LG-27 has no LLVM half).
+
+const BODY: i64 = 0;
+const FENCED: i64 = 1;
+const PROGRESS: i64 = 2;
+const HIDDEN: i64 = 3;
+const MAX_TEXT: i64 = 1073741824;
+
+// text[start..end]; a hidden item has an empty span.
+pub struct Item { kind: i64, start: i64, end: i64 }
+
+// A fence run at the start of a line: `len` 0 is no fence.
+pub struct Fence { ch: i64, len: i64, rest: i64 }
+
+// `\s` / `trim()` white space, ASCII form (KD-1).
+fn is_ws(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// first index in a..b that is not white space
+fn trim_start(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures a <= result && result <= b
+  ensures result == b || !is_ws(t[result])
+  ensures result == a || is_ws(t[a])
+{
+  let mut i: i64 = a;
+  while i < b && is_ws(t[i])
+    invariant a <= i && i <= b
+    invariant i == a || is_ws(t[a])
+    decreases b - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// end of a..b without trailing white space (never below a)
+fn trim_end(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures a <= result && result <= b
+  ensures result == a || !is_ws(t[result - 1])
+  ensures result == b || is_ws(t[b - 1])
+{
+  let mut i: i64 = b;
+  while i > a && is_ws(t[i - 1])
+    invariant a <= i && i <= b
+    invariant i == b || is_ws(t[b - 1])
+    decreases i - a
+  {
+    i = i - 1;
+  }
+  return i;
+}
+
+// !text.slice(a, b).trim()
+fn is_blank(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures a == b ==> result
+  ensures result ==> (a == b || is_ws(t[a]))
+{
+  return trim_start(t, a, b) == b;
+}
+
+// text.slice(a, b).includes(String.fromCharCode(c))
+fn has_byte(t: str, a: i64, b: i64, c: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures a == b ==> !result
+  ensures (a < b && t[a] == c) ==> result
+{
+  let mut i: i64 = a;
+  while i < b
+    invariant a <= i && i <= b
+    invariant i == a || t[a] != c
+    decreases b - i
+  {
+    if t[i] == c {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// SEPARATOR_CELL = /^\s*:?-{3,}:?\s*$/
+fn separator_cell(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result ==> b - a >= 3
+{
+  let mut lo: i64 = trim_start(t, a, b);
+  let mut hi: i64 = trim_end(t, lo, b);
+  if lo < hi && t[lo] == 58 {
+    lo = lo + 1;
+  }
+  if lo < hi && t[hi - 1] == 58 {
+    hi = hi - 1;
+  }
+  if hi - lo < 3 {
+    return false;
+  }
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    decreases hi - i
+  {
+    if t[i] != 45 {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// isSeparator: every "|" cell of the trimmed line (one outer "|" dropped at each end) is a separator cell.
+fn is_separator(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result ==> b - a >= 4
+{
+  if !has_byte(t, a, b, 124) {
+    return false;
+  }
+  let mut lo: i64 = trim_start(t, a, b);
+  let mut hi: i64 = trim_end(t, lo, b);
+  if lo < hi && t[lo] == 124 {
+    lo = lo + 1;
+  }
+  if lo < hi && t[hi - 1] == 124 {
+    hi = hi - 1;
+  }
+  let mut c: i64 = lo;
+  while c <= hi
+    invariant lo <= c && c <= hi + 1
+    decreases hi + 1 - c
+  {
+    let mut e: i64 = c;
+    while e < hi && t[e] != 124
+      invariant c <= e && e <= hi
+      decreases hi - e
+    {
+      e = e + 1;
+    }
+    if !separator_cell(t, c, e) {
+      return false;
+    }
+    if e == hi {
+      return b - a >= 4;
+    }
+    c = e + 1;
+  }
+  return false;
+}
+
+// FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/ : `.` stops at \r, U+2028, U+2029 (\n never occurs in a line), so a line
+// whose rest holds one of them is no fence.
+fn fence(t: str, a: i64, b: i64) -> Fence
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result.len == 0 || (result.len >= 3 && a + result.len <= result.rest && result.rest <= b)
+  ensures result.len == 0 || result.ch == 96 || result.ch == 126
+{
+  let mut i: i64 = a;
+  while i < b && i - a < 3 && t[i] == 32
+    invariant a <= i && i <= b && i - a <= 3
+    decreases b - i
+  {
+    i = i + 1;
+  }
+  if i == b || (t[i] != 96 && t[i] != 126) {
+    return Fence { ch: 0, len: 0, rest: b };
+  }
+  let ch: i64 = t[i];
+  let mut j: i64 = i;
+  while j < b && t[j] == ch
+    invariant i <= j && j <= b
+    decreases b - j
+  {
+    j = j + 1;
+  }
+  if j - i < 3 {
+    return Fence { ch: 0, len: 0, rest: b };
+  }
+  let mut k: i64 = j;
+  while k < b
+    invariant j <= k && k <= b
+    decreases b - k
+  {
+    if t[k] == 13 || (t[k] == 226 && k + 2 < b && t[k + 1] == 128 && (t[k + 2] == 168 || t[k + 2] == 169)) {
+      return Fence { ch: 0, len: 0, rest: b };
+    }
+    k = k + 1;
+  }
+  return Fence { ch: ch, len: j - i, rest: j };
+}
+
+// LIST = /^(?:[-*+]|\d{1,9}[.)]) /
+fn is_list(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result ==> b - a >= 2
+  ensures (a + 1 < b && (t[a] == 45 || t[a] == 42 || t[a] == 43) && t[a + 1] == 32) ==> result
+{
+  if a + 1 < b && (t[a] == 45 || t[a] == 42 || t[a] == 43) && t[a + 1] == 32 {
+    return true;
+  }
+  let mut d: i64 = a;
+  while d < b && t[d] >= 48 && t[d] <= 57
+    invariant a <= d && d <= b
+    decreases b - d
+  {
+    d = d + 1;
+  }
+  return d > a && d - a <= 9 && d + 1 < b && (t[d] == 46 || t[d] == 41) && t[d + 1] == 32;
+}
+
+// MARK = "› " at t[i..b]
+fn is_mark(t: str, i: i64, b: i64) -> bool
+  requires 0 <= i && i <= b && b <= len(t)
+  ensures result == (i + 4 <= b && t[i] == 226 && t[i + 1] == 128 && t[i + 2] == 186 && t[i + 3] == 32)
+{
+  return i + 4 <= b && t[i] == 226 && t[i + 1] == 128 && t[i + 2] == 186 && t[i + 3] == 32;
+}
+
+// byte length of [.!?。…] at t[i..b], 0 when none
+fn punct_len(t: str, i: i64, b: i64) -> i64
+  requires 0 <= i && i < b && b <= len(t)
+  ensures result == 0 || result == 1 || result == 3
+  ensures (result == 1) == (t[i] == 46 || t[i] == 33 || t[i] == 63)
+  ensures result <= b - i
+{
+  let c: i64 = t[i];
+  if c == 46 || c == 33 || c == 63 {
+    return 1;
+  }
+  if i + 3 <= b && ((c == 227 && t[i + 1] == 128 && t[i + 2] == 130) || (c == 226 && t[i + 1] == 128 && t[i + 2] == 166)) {
+    return 3;
+  }
+  return 0;
+}
+
+// splitInline(text.slice(a, b)) then scan's forEach: INLINE = /[.!?。…] › /g; each piece ends after its mark
+// character; the first piece is body unless the line was marked.
+fn split_inline(take items: Vec<Item>, t: str, a: i64, b: i64, marked: bool) -> Vec<Item> ! alloc
+  requires 0 <= a && a <= b && b <= len(t) && len(items) + (b - a) + 1 < 1099511627776
+  ensures len(result) >= len(items) + 1
+  ensures len(result) <= len(items) + (b - a) + 1
+{
+  let base: i64 = len(items);
+  let mut out: Vec<Item> = move items;
+  let mut from: i64 = a;
+  let mut first: bool = !marked;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= from && from <= k && k <= b
+    invariant base <= len(out) && len(out) <= base + (k - a)
+    decreases b - k
+  {
+    let p: i64 = punct_len(t, k, b);
+    if p > 0 && k + p + 1 <= b && t[k + p] == 32 && is_mark(t, k + p + 1, b) {
+      let mut kind: i64 = PROGRESS;
+      if first {
+        kind = BODY;
+      }
+      out = vec_push::<Item>(move out, Item { kind: kind, start: from, end: k + p });
+      first = false;
+      from = k + p + 5;
+      k = from;
+    } else {
+      k = k + 1;
+    }
+  }
+  let mut kind: i64 = PROGRESS;
+  if first {
+    kind = BODY;
+  }
+  out = vec_push::<Item>(move out, Item { kind: kind, start: from, end: b });
+  return move out;
+}
+
+// end of the line starting at a ('\n' or the text end)
+fn line_end(t: str, a: i64) -> i64
+  requires 0 <= a && a <= len(t)
+  ensures a <= result && result <= len(t)
+  ensures result == len(t) || t[result] == 10
+  ensures result == a || t[a] != 10
+{
+  let mut i: i64 = a;
+  while i < len(t) && t[i] != 10
+    invariant a <= i && i <= len(t)
+    invariant i == a || t[a] != 10
+    decreases len(t) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// scan: one pass over text.split('\n').
+fn scan(text: str, streaming: bool) -> Vec<Item> ! alloc
+  requires len(text) <= MAX_TEXT
+  ensures len(result) >= 1
+  ensures len(result) <= len(text) + 1
+{
+  let n: i64 = len(text);
+  let mut items: Vec<Item> = vec_new::<Item>();
+  let mut fence_ch: i64 = 0;
+  let mut fence_len: i64 = 0;
+  let mut in_table: bool = false;
+  let mut a: i64 = 0;
+  while a <= n
+    invariant 0 <= a && a <= n + 1
+    invariant len(items) <= a
+    invariant a == 0 || len(items) >= 1
+    decreases n + 1 - a
+  {
+    let b: i64 = line_end(text, a);
+    let last: bool = b == n;
+    if fence_len > 0 {
+      let close: Fence = fence(text, a, b);
+      if close.len > 0 && close.ch == fence_ch && close.len >= fence_len && is_blank(text, close.rest, b) {
+        fence_len = 0;
+      }
+      items = vec_push::<Item>(move items, Item { kind: FENCED, start: a, end: b });
+    } else {
+      let open: Fence = fence(text, a, b);
+      if open.len > 0 {
+        fence_ch = open.ch;
+        fence_len = open.len;
+        in_table = false;
+        items = vec_push::<Item>(move items, Item { kind: FENCED, start: a, end: b });
+      } else {
+        let indented: bool = a < b && (text[a] == 32 || text[a] == 9);
+        let mut table: bool = false;
+        if !has_byte(text, a, b, 124) {
+          in_table = false;
+        } else if !indented
+          && (is_separator(text, a, b) || (!last && is_separator(text, b + 1, line_end(text, b + 1))) || in_table)
+        {
+          in_table = true;
+          table = true;
+        }
+        if table || indented || (a < b && (text[a] == 62 || text[a] == 124)) || is_list(text, a, b) {
+          items = vec_push::<Item>(move items, Item { kind: BODY, start: a, end: b });
+        } else if streaming && last && b - a == 3 && text[a] == 226 && text[a + 1] == 128 && text[a + 2] == 186 {
+          items = vec_push::<Item>(move items, Item { kind: HIDDEN, start: a, end: a });
+        } else {
+          let marked: bool = is_mark(text, a, b);
+          let mut s: i64 = a;
+          if marked {
+            s = a + 4;
+          }
+          items = split_inline(move items, text, s, b, marked);
+        }
+      }
+    }
+    a = b + 1;
+  }
+  return move items;
+}
+
+// the span of an item lies in the text (always true; tested before reading the bytes, LMAPE-G6)
+fn span_ok(t: str, s: i64, e: i64) -> bool
+  ensures result == (0 <= s && s <= e && e <= len(t))
+{
+  return 0 <= s && s <= e && e <= len(t);
+}
+
+// blank(item): a body line (not fenced) that trims to nothing
+fn blank_item(t: str, kind: i64, s: i64, e: i64) -> bool
+  ensures result ==> kind == BODY
+  ensures (kind == BODY && s == e && 0 <= s && e <= len(t)) ==> result
+{
+  return kind == BODY && span_ok(t, s, e) && is_blank(t, s, e);
+}
+
+// a kept line that trims to nothing (fenced lines too: TS `line.trim()` in lines.some / shift / pop)
+fn blank_line(t: str, s: i64, e: i64) -> bool
+  ensures (s == e && 0 <= s && e <= len(t)) ==> result
+{
+  return span_ok(t, s, e) && is_blank(t, s, e);
+}
+
+// lines[lo..hi] joined by '\n' (TS lines.join('\n')). The output never passes len(text) + hi - lo; the verifier cannot
+// see that (spans read back from the Vec), so a push is guarded by a room test that is always true at run time.
+fn join_lines(text: str, lines: Vec<Item>, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(lines) && len(text) <= MAX_TEXT
+  ensures lo == hi ==> len(result) == 0
+{
+  let mut cap: i64 = 0;
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi && 0 <= cap && cap <= 1099511627776
+    decreases hi - i
+  {
+    let s: i64 = vec_get::<Item>(lines, i).start;
+    let e: i64 = vec_get::<Item>(lines, i).end;
+    if span_ok(text, s, e) && cap + (e - s) + 1 <= 1099511627776 {
+      cap = cap + (e - s) + 1;
+    }
+    i = i + 1;
+  }
+  let mut out: String = string_with_capacity(cap);
+  i = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    invariant lo == hi ==> len(out) == 0
+    decreases hi - i
+  {
+    if len(out) + 2 * MAX_TEXT + 4 <= 1099511627776 {
+      if i > lo {
+        out = string_push_char(move out, '\n');
+      }
+      let s: i64 = vec_get::<Item>(lines, i).start;
+      let e: i64 = vec_get::<Item>(lines, i).end;
+      if span_ok(text, s, e) && is_char_boundary(text, s) && is_char_boundary(text, e) {
+        out = string_push_str(move out, subview(text, s, e));
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// splitProgress body: body lines in order. Blank lines touching a progress line go; between two body parts around a
+// removed progress line one empty line is kept; outside fences a blank run keeps at most two. A blank run has the same
+// neighbours for every line in it, so it is decided once.
+fn body_of(text: str, items: Vec<Item>) -> String ! alloc
+  requires len(text) <= MAX_TEXT && len(items) <= MAX_TEXT + 1
+{
+  let count: i64 = len(items);
+  let mut lines: Vec<Item> = vec_new::<Item>();
+  let mut run: i64 = 0;
+  let mut gap: bool = false;
+  let mut any_text: bool = false;
+  let mut i: i64 = 0;
+  while i < count
+    invariant 0 <= i && i <= count && 0 <= run && run <= 2 * count
+    invariant len(lines) <= 2 * i
+    decreases count - i
+  {
+    let kind: i64 = vec_get::<Item>(items, i).kind;
+    let s: i64 = vec_get::<Item>(items, i).start;
+    let e: i64 = vec_get::<Item>(items, i).end;
+    if kind == PROGRESS {
+      gap = true;
+      i = i + 1;
+    } else if kind == HIDDEN {
+      i = i + 1;
+    } else if blank_item(text, kind, s, e) {
+      let mut j: i64 = i + 1;
+      while j < count && blank_item(text, vec_get::<Item>(items, j).kind, vec_get::<Item>(items, j).start,
+        vec_get::<Item>(items, j).end)
+        invariant i < j && j <= count
+        decreases count - j
+      {
+        j = j + 1;
+      }
+      if (i > 0 && vec_get::<Item>(items, i - 1).kind == PROGRESS) || (j < count && vec_get::<Item>(items, j).kind == PROGRESS) {
+        i = j;
+      } else {
+        while i < j
+          invariant 0 <= i && i <= j && j <= count && 0 <= run && run <= 2 * count
+          invariant len(lines) <= 2 * i
+          decreases j - i
+        {
+          if run < count {
+            run = run + 1;
+          }
+          if run <= 2 {
+            lines = vec_push::<Item>(move lines, Item { kind: vec_get::<Item>(items, i).kind,
+              start: vec_get::<Item>(items, i).start, end: vec_get::<Item>(items, i).end });
+          }
+          i = i + 1;
+        }
+      }
+    } else {
+      run = 0;
+      if gap && any_text {
+        lines = vec_push::<Item>(move lines, Item { kind: BODY, start: 0, end: 0 });
+      }
+      gap = false;
+      lines = vec_push::<Item>(move lines, Item { kind: kind, start: s, end: e });
+      if !blank_line(text, s, e) {
+        any_text = true;
+      }
+      i = i + 1;
+    }
+  }
+  let mut lo: i64 = 0;
+  while lo < len(lines) && blank_line(text, vec_get::<Item>(lines, lo).start, vec_get::<Item>(lines, lo).end)
+    invariant 0 <= lo && lo <= len(lines)
+    decreases len(lines) - lo
+  {
+    lo = lo + 1;
+  }
+  let mut hi: i64 = len(lines);
+  while hi > lo && blank_line(text, vec_get::<Item>(lines, hi - 1).start, vec_get::<Item>(lines, hi - 1).end)
+    invariant lo <= hi && hi <= len(lines)
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  return join_lines(text, lines, lo, hi);
+}
+
+// endsWithProgress: content.at(-1) is the last item that is neither hidden nor blank
+fn ends_of(text: str, items: Vec<Item>) -> bool
+{
+  let mut i: i64 = len(items);
+  while i > 0
+    invariant 0 <= i && i <= len(items)
+    decreases i
+  {
+    let kind: i64 = vec_get::<Item>(items, i - 1).kind;
+    if kind != HIDDEN && !blank_item(text, kind, vec_get::<Item>(items, i - 1).start, vec_get::<Item>(items, i - 1).end) {
+      return kind == PROGRESS;
+    }
+    i = i - 1;
+  }
+  return false;
+}
+
+// stripMarkers: every body line and progress piece, joined by '\n'
+pub fn strip_markers(text: str) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  let items: Vec<Item> = scan(text, false);
+  return join_lines(text, items, 0, len(items));
+}
+
+pub fn split_progress_body(text: str, streaming: bool) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  let items: Vec<Item> = scan(text, streaming);
+  return body_of(text, items);
+}
+
+pub fn split_progress_ends(text: str, streaming: bool) -> bool ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  let items: Vec<Item> = scan(text, streaming);
+  return ends_of(text, items);
+}
+
+// ---------------------------------------------------------------- ENTRIES (rs/llvm: wait, Vec<String> has no C ABI)
+// splitProgress progress: the progress pieces that do not trim to nothing
+fn progress_of(text: str, items: Vec<Item>) -> Vec<String> ! alloc
+  requires len(items) <= MAX_TEXT + 1
+  ensures len(result) <= len(items)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(items)
+    invariant 0 <= i && i <= len(items) && len(out) <= i
+    decreases len(items) - i
+  {
+    let kind: i64 = vec_get::<Item>(items, i).kind;
+    let s: i64 = vec_get::<Item>(items, i).start;
+    let e: i64 = vec_get::<Item>(items, i).end;
+    if kind == PROGRESS && span_ok(text, s, e) && !is_blank(text, s, e) && is_char_boundary(text, s)
+      && is_char_boundary(text, e) {
+      out = vec_push::<String>(move out, string_from(subview(text, s, e)));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn split_progress_progress(text: str, streaming: bool) -> Vec<String> ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  let items: Vec<Item> = scan(text, streaming);
+  return progress_of(text, items);
+}
