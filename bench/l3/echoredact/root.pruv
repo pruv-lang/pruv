@@ -1,0 +1,372 @@
+// LMAP-CM: Lair f5eacd9d src/backend/schedule-precheck.ts `PRECHECK_TIMEOUT_MS` (l8, a fn: LMAPAL-G2) and
+// `redactCommandEcho` (l15-22), with the regex it uses, src/backend/automation/local-command.ts `SHELL_DIAGNOSTIC`
+// (l27), ported from hand/echoredact.rs with the same fns in the same order. The regex is a byte matcher
+// (`shell_diagnostic_line`); `\s` and `trim()` are the exact JS white space set in UTF-8 (`space_len`, as LMAP-AZ
+// diagredact). Each `split('\n').filter(..).join('\n')` is one pass over line ranges into one builder;
+// `split(needle).join('…')` is one left-to-right find loop into one builder. The trimmed command is a borrowed range
+// (`subview`). `needle.length` is counted in UTF-16 units from the UTF-8 bytes (README "Unit choice").
+
+// Texts the contracts take: at most this many bytes (the replace pass at most triples a text).
+pub const TEXT_LIMIT: i64 = 68719476736;
+
+// ---------------------------------------------------------------- PRECHECK_TIMEOUT_MS (schedule-precheck.ts l8)
+pub fn precheck_timeout_ms() -> i64
+  ensures result == 60000
+{
+  return 60000;
+}
+
+// ---------------------------------------------------------------- JS white space (`\s`, `trim()`)
+// The JS `\s` char starting at `k` (U+0009-000D, U+0020, U+00A0, U+1680, U+2000-200A, U+2028, U+2029, U+202F,
+// U+205F, U+3000, U+FEFF): its UTF-8 length, 0 if none. (LMAP-AZ diagredact `space_len`.)
+fn space_len(b: str, k: i64) -> i64
+  requires 0 <= k && k < len(b)
+  ensures 0 <= result && result <= 3 && k + result <= len(b)
+  ensures result == 1 ==> b[k] < 128
+  ensures result >= 2 ==> b[k] >= 192
+  ensures result > 0 ==> is_char_boundary(b, k + result)
+  ensures (b[k] == 32 || (b[k] >= 9 && b[k] <= 13)) ==> result == 1
+  ensures (b[k] >= 33 && b[k] < 128) ==> result == 0
+{
+  let n: i64 = len(b);
+  let c: i64 = b[k];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < n && b[k + 1] == 160 {
+    return 2;
+  }
+  if k + 2 >= n {
+    return 0;
+  }
+  let c1: i64 = b[k + 1];
+  let c2: i64 = b[k + 2];
+  if c == 225 && c1 == 154 && c2 == 128 {
+    return 3;
+  }
+  if c == 226 && c1 == 128 && (c2 <= 138 || c2 == 168 || c2 == 169 || c2 == 175) && c2 >= 128 {
+    return 3;
+  }
+  if c == 226 && c1 == 129 && c2 == 159 {
+    return 3;
+  }
+  if c == 227 && c1 == 128 && c2 == 128 {
+    return 3;
+  }
+  if c == 239 && c1 == 187 && c2 == 191 {
+    return 3;
+  }
+  return 0;
+}
+
+// `\s*` from `k`, and the start of `trim()`: the end of the run of JS white space
+fn skip_space(b: str, k: i64) -> i64
+  requires 0 <= k && k <= len(b) && is_char_boundary(b, k)
+  ensures k <= result && result <= len(b) && is_char_boundary(b, result)
+  ensures result < len(b) ==> (b[result] < 9 || (b[result] > 13 && b[result] != 32))
+  ensures (k < len(b) && b[k] >= 33 && b[k] < 128) ==> result == k
+{
+  let mut p: i64 = k;
+  while p < len(b)
+    invariant k <= p && p <= len(b) && is_char_boundary(b, p)
+    invariant (k < len(b) && b[k] >= 33 && b[k] < 128) ==> p == k
+    decreases len(b) - p
+  {
+    let s: i64 = space_len(b, p);
+    if s == 0 {
+      break;
+    }
+    p = p + s;
+  }
+  return p;
+}
+
+// The end of `trim()` for a text whose start is `a`: just past the last char that is not white space (`a` if none)
+fn trim_end(b: str, a: i64) -> i64
+  requires 0 <= a && a <= len(b) && is_char_boundary(b, a)
+  ensures a <= result && result <= len(b) && is_char_boundary(b, result)
+  ensures a < len(b) && (b[a] >= 33 && b[a] < 128) ==> result > a
+{
+  let n: i64 = len(b);
+  let mut p: i64 = a;
+  let mut end: i64 = a;
+  while p < n
+    invariant a <= end && end <= p && p <= n && is_char_boundary(b, p) && is_char_boundary(b, end)
+    invariant a < n && (b[a] >= 33 && b[a] < 128) && p > a ==> end > a
+    decreases n - p
+  {
+    let s: i64 = space_len(b, p);
+    if s > 0 {
+      p = p + s;
+    } else {
+      let mut q: i64 = p + 1;
+      while q < n && b[q] >= 128 && b[q] < 192
+        invariant p < q && q <= n
+        decreases n - q
+      {
+        q = q + 1;
+      }
+      p = q;
+      end = q;
+    }
+  }
+  return end;
+}
+
+// ---------------------------------------------------------------- SHELL_DIAGNOSTIC (local-command.ts l27)
+// `(?:ba|z|da|k|mk|fi|tc|c)?sh` at `p`: the index after `sh`, or -1. The prefixes never start with `s`, so at most
+// one way matches.
+fn shell_name_end(b: str, p: i64) -> i64
+  requires 0 <= p && p <= len(b)
+  ensures result == -1 || (p + 2 <= result && result <= p + 4 && result <= len(b))
+  ensures (p + 1 < len(b) && b[p] == 115 && b[p + 1] == 104) ==> result == p + 2
+{
+  let n: i64 = len(b);
+  let mut q: i64 = p;
+  if q + 1 < n {
+    let c: i64 = b[q];
+    let d: i64 = b[q + 1];
+    if (c == 98 && d == 97) || (c == 100 && d == 97) || (c == 109 && d == 107) || (c == 102 && d == 105)
+      || (c == 116 && d == 99) {
+      q = q + 2;
+    } else if c == 122 || c == 107 || c == 99 {
+      q = q + 1;
+    }
+  }
+  if q + 1 < n && b[q] == 115 && b[q + 1] == 104 {
+    return q + 2;
+  }
+  return -1;
+}
+
+// `(?:\[\d+\])?:` at `q` (`\d` is ASCII)
+fn colon_tail(b: str, q: i64) -> bool
+  requires 0 <= q && q <= len(b)
+  ensures result ==> (exists k in q..len(b): b[k] == 58)
+  ensures (q < len(b) && b[q] == 58) ==> result
+{
+  let n: i64 = len(b);
+  if q < n && b[q] == 91 {
+    let mut r: i64 = q + 1;
+    while r < n && b[r] >= 48 && b[r] <= 57
+      invariant q < r && r <= n
+      decreases n - r
+    {
+      r = r + 1;
+    }
+    return r > q + 1 && r + 1 < n && b[r] == 93 && b[r + 1] == 58;
+  }
+  return q < n && b[q] == 58;
+}
+
+// SHELL_DIAGNOSTIC.test(line):
+// ^\s*(?:-?(?:/[^\s:]*/)?(?:ba|z|da|k|mk|fi|tc|c)?sh|\(eval\))(?:\[\d+\])?:
+// After `\s*` the next char is never white space, so the run is taken whole; `-?` is taken when present (nothing
+// else can start with `-`). The path group `/[^\s:]*/` may end at any `/` of the `[^\s:]` run after the first `/`:
+// each one is tried (the run holds no `:`, so the tails do not overlap much: linear).
+pub fn shell_diagnostic_line(line: str) -> bool
+  ensures result ==> (exists k in 0..len(line): line[k] == 58)
+  ensures (len(line) >= 3 && line[0] == 115 && line[1] == 104 && line[2] == 58) ==> result
+  ensures len(line) < 3 ==> !result
+{
+  let n: i64 = len(line);
+  let mut p: i64 = skip_space(line, 0);
+  if p < n && line[p] == 40 {
+    return p + 6 <= n && eq_range(line, p, "(eval)", 0, 6) && colon_tail(line, p + 6);
+  }
+  if p < n && line[p] == 45 {
+    p = p + 1;
+  }
+  let e: i64 = shell_name_end(line, p);
+  if e >= 0 && colon_tail(line, e) {
+    return true;
+  }
+  if p < n && line[p] == 47 {
+    let mut q: i64 = p + 1;
+    while q < n
+      invariant p < q && q <= n
+      decreases n - q
+    {
+      if line[q] == 58 || space_len(line, q) > 0 {
+        break;
+      }
+      if line[q] == 47 {
+        let e2: i64 = shell_name_end(line, q + 1);
+        if e2 >= 0 && colon_tail(line, e2) {
+          return true;
+        }
+      }
+      q = q + 1;
+    }
+  }
+  return false;
+}
+
+// text.split('\n').filter(line => !SHELL_DIAGNOSTIC.test(line)).join('\n'): one pass over the line ranges
+fn drop_diagnostic_lines(text: str) -> String ! alloc
+  requires len(text) <= TEXT_LIMIT
+  ensures len(result) <= len(text)
+  ensures len(text) == 0 ==> len(result) == 0
+{
+  let n: i64 = len(text);
+  let mut out: String = string_new();
+  let mut first: bool = true;
+  let mut ls: i64 = 0;
+  while ls <= n
+    invariant 0 <= ls && ls <= n + 1
+    invariant ls <= n ==> is_char_boundary(text, ls)
+    invariant first ==> len(out) == 0
+    invariant !first ==> len(out) + 1 <= ls
+    decreases n + 1 - ls
+  {
+    let le: i64 = find_byte(text, 10, ls, n);
+    if !shell_diagnostic_line(subview(text, ls, le)) {
+      if !first {
+        out = string_push_char(move out, 10);
+      }
+      out = string_push_str(move out, subview(text, ls, le));
+      first = false;
+    }
+    ls = le + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- redactCommandEcho (schedule-precheck.ts l15-22)
+// `s.length` in UTF-16 units, from the UTF-8 bytes: one per lead byte, one more per 4-byte lead
+fn utf16_units(s: str) -> i64
+  ensures 0 <= result && result <= 2 * len(s)
+  ensures (forall k in 0..len(s): s[k] < 128) ==> result == len(s)
+{
+  let mut u: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && 0 <= u && u <= 2 * i
+    invariant (forall k in 0..len(s): s[k] < 128) ==> u == i
+    decreases len(s) - i
+  {
+    let c: i64 = s[i];
+    if c < 128 || c >= 192 {
+      u = u + 1;
+    }
+    if c >= 240 {
+      u = u + 1;
+    }
+    i = i + 1;
+  }
+  return u;
+}
+
+// The first index in h[lo..hi] where `nd` starts (all of it inside), or -1: memchr on the first byte, then a byte
+// compare. `nd` is not empty. The two char boundary checks always hold for valid UTF-8 (`nd` is whole chars); they are
+// there so the verifier knows the match can be cut out (`subview`), and the hand has the same checks.
+fn find_in(h: str, lo: i64, hi: i64, nd: str) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(h) && len(nd) > 0
+  ensures result == -1 || (lo <= result && result + len(nd) <= hi)
+  ensures result >= 0 ==> (forall q in 0..len(nd): h[result + q] == nd[q])
+  ensures result >= 0 ==> (is_char_boundary(h, result) && is_char_boundary(h, result + len(nd)))
+{
+  let m: i64 = len(nd);
+  if lo + m > hi {
+    return -1;
+  }
+  let last: i64 = hi - m;
+  let mut i: i64 = find_byte(h, nd[0], lo, last + 1);
+  while i <= last
+    invariant lo <= i && i <= last + 1
+    invariant i <= last ==> h[i] == nd[0]
+    decreases last + 1 - i
+  {
+    if eq_range(h, i, nd, 0, m) && is_char_boundary(h, i) && is_char_boundary(h, i + m) {
+      return i;
+    }
+    i = find_byte(h, nd[0], i + 1, last + 1);
+  }
+  return -1;
+}
+
+// text.split(needle).join('…'), `first` the first match: non-overlapping, left to right, one builder
+fn replace_all(h: str, nd: str, first: i64) -> String ! alloc
+  requires len(h) <= TEXT_LIMIT && len(nd) > 0
+  requires 0 <= first && first + len(nd) <= len(h)
+  requires is_char_boundary(h, first) && is_char_boundary(h, first + len(nd))
+  ensures len(result) <= 3 * len(h)
+{
+  let m: i64 = len(nd);
+  let mut out: String = string_new();
+  let mut run: i64 = 0;
+  let mut i: i64 = first;
+  while i >= 0
+    invariant 0 <= run && run <= len(h) && is_char_boundary(h, run)
+    invariant i >= 0 ==> (run <= i && i + m <= len(h) && is_char_boundary(h, i) && is_char_boundary(h, i + m))
+    invariant len(out) <= 3 * run
+    decreases len(h) + 1 - run
+  {
+    out = string_push_str(move out, subview(h, run, i));
+    out = string_push_str(move out, "…");
+    run = i + m;
+    i = find_in(h, run, len(h), nd);
+  }
+  out = string_push_str(move out, subview(h, run, len(h)));
+  return move out;
+}
+
+// text.split('\n').filter(line => !line.includes(needle)).join('\n'): one pass over the line ranges
+fn drop_lines_with(h: str, nd: str) -> String ! alloc
+  requires len(h) <= TEXT_LIMIT && len(nd) > 0
+  ensures len(result) <= len(h)
+{
+  let n: i64 = len(h);
+  let mut out: String = string_new();
+  let mut first: bool = true;
+  let mut ls: i64 = 0;
+  while ls <= n
+    invariant 0 <= ls && ls <= n + 1
+    invariant ls <= n ==> is_char_boundary(h, ls)
+    invariant first ==> len(out) == 0
+    invariant !first ==> len(out) + 1 <= ls
+    decreases n + 1 - ls
+  {
+    let le: i64 = find_byte(h, 10, ls, n);
+    if find_in(h, ls, le, nd) < 0 {
+      if !first {
+        out = string_push_char(move out, 10);
+      }
+      out = string_push_str(move out, subview(h, ls, le));
+      first = false;
+    }
+    ls = le + 1;
+  }
+  return move out;
+}
+
+// the part after the diagnostic filter, `needle` not empty: not found -> the text as is; under 12 UTF-16 units ->
+// replace; else drop the lines that hold it
+fn redact_needle(take kept: String, nd: str) -> String ! alloc
+  requires len(kept) <= TEXT_LIMIT && len(nd) > 0
+  ensures len(result) <= 3 * len(kept)
+  ensures len(kept) < len(nd) ==> len(result) == len(kept)
+{
+  let first: i64 = find_in(kept, 0, len(kept), nd);
+  if first < 0 {
+    return move kept;
+  }
+  if utf16_units(nd) < 12 {
+    return replace_all(kept, nd, first);
+  }
+  return drop_lines_with(kept, nd);
+}
+
+pub fn redact_command_echo(text: str, command: str) -> String ! alloc
+  requires len(text) <= TEXT_LIMIT
+  ensures len(result) <= 3 * len(text)
+  ensures len(text) == 0 ==> len(result) == 0
+{
+  let kept: String = drop_diagnostic_lines(text);
+  let a: i64 = skip_space(command, 0);
+  let e: i64 = trim_end(command, a);
+  if a == e {
+    return move kept;
+  }
+  return redact_needle(move kept, subview(command, a, e));
+}
