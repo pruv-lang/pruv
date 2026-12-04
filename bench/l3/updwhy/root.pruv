@@ -1,0 +1,199 @@
+// LMAP-CU: Lair 17101ad5 src/logic/update-why.ts (whole file: `MAX_DEPTH` l3, `updateWhyText` l12-14, private `whyAt`
+// l16-37) with `UPDATE_WHY_PARAMS` of src/shared/app-update.ts l6-60 as a table fn, ported from hand/updwhy.rs with the
+// same fns in the same order. The host walks the `unknown` value and passes per-level arrays (README "Host part"); the
+// check runs top-down as a loop over at most 3 levels (index 3 = depth 4 > MAX_DEPTH), then one builder writes the text
+// with the fixed formatter `settingsPanels.update.why.<code>` + `|name=value` per name in the table's order (r = the
+// inner text). Constants are fns (LMAPAL-G2). Table membership cannot be stated in a contract (string_eq is not usable
+// in contracts, LMAPBZ-C1); the set range, the per-level rule and the depth rule are pinned, the judge covers the rest.
+
+// MAX_DEPTH (update-why.ts l3)
+pub fn max_depth() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+// the dictionary key prefix (update-why.ts l36)
+fn why_prefix() -> str
+  ensures len(result) == 26
+{
+  return "settingsPanels.update.why.";
+}
+
+// TEXT_MAX: the catalog string push cap (2^40 bytes); a push that would cross it is skipped (one guard, the same in
+// hand Rust; no why value reaches it)
+fn text_max() -> i64
+  ensures result == 1099511627776
+{
+  return 1099511627776;
+}
+
+// out + t, unless that would cross TEXT_MAX
+fn push_text(take out: String, t: str) -> String ! alloc
+  ensures len(result) >= len(out)
+  ensures len(t) <= text_max() - len(out) ==> len(result) == len(out) + len(t)
+{
+  if len(t) > text_max() - len(out) {
+    return move out;
+  }
+  return string_push_str(move out, t);
+}
+
+// UPDATE_WHY_PARAMS[code] as a name-set code (app-update.ts l6-60): 0 [], 1 [a], 2 [r], 3 [a,b,c], 4 [r,a]; -1 when
+// the code is not an own key (Object.hasOwn)
+fn why_set(code: str) -> i64
+  ensures -1 <= result && result <= 4
+{
+  let names: [str; 53] = [
+    "appStillRunning", "sandboxMismatch", "sandboxMove", "manifestMissing", "manifestHash", "appFileMissing",
+    "appFileExtra", "appFileHash", "appCheckUnreadable", "signFail", "teamMismatch", "idMismatch",
+    "prevFolderMake", "prevFolderPrepare", "prevUnexpected", "moveLogNothing", "stalePrev", "installToPrev",
+    "installFolderToPrev", "moveLogRestored", "newToInstall", "stageNotWritten", "swapInterrupted",
+    "failedNotEnded", "notEnded", "failedFolder", "clearNew", "prevMissing", "prevMoveFail", "helperCut",
+    "swapCutNoRestore", "emptyInstall", "moveLogNoRestore", "swapFailedNoRestore", "healthMissed", "heldCut",
+    "helperClaim", "prevHelperCut", "stageSwapped", "stageLaunch", "reported", "reportedDetail",
+    "endBeforeHealth", "notStarted", "endNoHealth", "obsReported", "obsReportedDetail", "obsEnded", "obsMark",
+    "obsMarkWin", "resumeTail", "failedKept", "registrationsFailed"
+  ];
+  let sets: [i64; 53] = [
+    0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 2, 2, 2, 2, 1, 2, 1, 1, 3, 1, 1, 1, 0,
+    0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 4, 1
+  ];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if string_eq(code, names[i]) {
+      return sets[i];
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// names.includes('r')
+fn wants_inner(set: i64) -> bool
+  ensures result == (set == 2 || set == 4)
+{
+  return set == 2 || set == 4;
+}
+
+// 'a' in names
+fn needs_a(set: i64) -> bool
+  ensures result == (set == 1 || set == 3 || set == 4)
+{
+  return set == 1 || set == 3 || set == 4;
+}
+
+// 'b' in names
+fn needs_b(set: i64) -> bool
+  ensures result == (set == 3)
+{
+  return set == 3;
+}
+
+// 'c' in names
+fn needs_c(set: i64) -> bool
+  ensures result == (set == 3)
+{
+  return set == 3;
+}
+
+// one level of whyAt after the code lookup: inner present iff 'r' is named, and every named arg is an own string
+fn level_ok(set: i64, has_inner: bool, arg_ok: [bool], d: i64) -> bool
+  requires 0 <= d && 3 * d + 2 < len(arg_ok)
+  ensures result == (((set == 2 || set == 4) == has_inner) && (!(set == 1 || set == 3 || set == 4) || arg_ok[3 * d])
+                     && (set != 3 || arg_ok[3 * d + 1]) && (set != 3 || arg_ok[3 * d + 2]))
+{
+  let b: i64 = 3 * d;
+  return wants_inner(set) == has_inner && (!needs_a(set) || arg_ok[b]) && (!needs_b(set) || arg_ok[b + 1])
+    && (!needs_c(set) || arg_ok[b + 2]);
+}
+
+// the named args of level d in the table's order, after the inner text
+fn push_args(take out: String, set: i64, arg_vals: Vec<String>, d: i64) -> String ! alloc
+  requires 0 <= d && 3 * d + 2 < len(arg_vals)
+  ensures len(result) >= len(out)
+{
+  let b: i64 = 3 * d;
+  let mut o: String = move out;
+  if needs_a(set) {
+    o = push_text(move o, "|a=");
+    o = push_text(move o, vec_get::<String>(arg_vals, b));
+  }
+  if needs_b(set) {
+    o = push_text(move o, "|b=");
+    o = push_text(move o, vec_get::<String>(arg_vals, b + 1));
+  }
+  if needs_c(set) {
+    o = push_text(move o, "|c=");
+    o = push_text(move o, vec_get::<String>(arg_vals, b + 2));
+  }
+  return move o;
+}
+
+// updateWhyText(why, text): `why` flattened by the host into per-level arrays (the host reads level d + 1 only when
+// level d has an inner, at most 4 levels)
+pub fn update_why_text(levels: i64, obj_ok: [bool], codes: Vec<String>, has_inner: [bool], arg_ok: [bool], arg_vals: Vec<String>) -> Option<String> ! alloc
+  requires 1 <= levels && levels <= 4 && len(obj_ok) == levels && len(codes) == levels && len(has_inner) == levels
+  requires len(arg_ok) == 3 * levels && len(arg_vals) == 3 * levels
+  requires forall q in 0..levels: (has_inner[q] && q < 3) ==> q + 1 < levels
+  ensures (levels == 4 && has_inner[0] && has_inner[1] && has_inner[2]) ==> !is_some(result)
+  ensures is_some(result) ==> obj_ok[0] && len(some_val(result)) >= 26
+  ensures is_some(result) ==> (!has_inner[0] || (levels >= 2 && obj_ok[1] && (!has_inner[1] || (levels >= 3 && obj_ok[2] && !has_inner[2]))))
+{
+  let mut sets: [i64; 3] = [0, 0, 0];
+  let mut deep: i64 = -1;
+  let mut d: i64 = 0;
+  while d < max_depth()
+    invariant 0 <= d && d <= 3 && (d < 3 ==> d < levels) && -1 <= deep && deep < 3
+    invariant deep < 0 ==> (forall q in 0..d: has_inner[q] && obj_ok[q])
+    invariant deep >= 0 ==> (deep == d && !has_inner[deep] && (forall q in 0..deep: has_inner[q] && obj_ok[q]) && obj_ok[deep])
+    invariant forall q in 0..3: 0 <= sets[q] && sets[q] <= 4
+    decreases 3 - d
+  {
+    if !obj_ok[d] {
+      return None;
+    }
+    let set: i64 = why_set(vec_get::<String>(codes, d));
+    if set < 0 {
+      return None;
+    }
+    if !level_ok(set, has_inner[d], arg_ok, d) {
+      return None;
+    }
+    sets[d] = set;
+    if !has_inner[d] {
+      deep = d;
+      break;
+    }
+    d = d + 1;
+  }
+  if deep < 0 {
+    return None;
+  }
+  let mut out: String = string_new();
+  let mut k: i64 = 0;
+  while k <= deep
+    invariant 0 <= k && k <= deep + 1 && (k > 0 ==> len(out) >= 26)
+    decreases deep + 1 - k
+  {
+    let prefix: str = why_prefix();
+    out = push_text(move out, prefix);
+    out = push_text(move out, vec_get::<String>(codes, k));
+    if k < deep {
+      out = push_text(move out, "|r=");
+    }
+    k = k + 1;
+  }
+  let mut j: i64 = deep;
+  while j >= 0
+    invariant -1 <= j && j <= deep && len(out) >= 26
+    decreases j + 1
+  {
+    out = push_args(move out, sets[j], arg_vals, j);
+    j = j - 1;
+  }
+  return Some(move out);
+}
