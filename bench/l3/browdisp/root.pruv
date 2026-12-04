@@ -1,0 +1,636 @@
+// LMAP-EC: Lair 38275d93 src/backend/browser-tools.ts, the display half (l153-264): `SECRET_NAME`, `SECRET_PAIR`,
+// `URL_DEPTH` (a fn: LMAPAL-G2), the verdict half of `urlForDisplay`, `chars`, `browserResultForDisplay`,
+// `OMITTED_TEXT`, `browserDetailI18n`, `browserToolShortName`, the decisions of `browserInputForDisplay`. Ported from
+// hand/browdisp.rs with the same fns in the same order. The regexes are byte scanners with ASCII case folding
+// (`c | 32`); `\s` is the exact JS white space set in UTF-8 (`space_len`, as LMAP-AZ diagredact / LMAP-CM echoredact).
+// The WHATWG URL parse, the JSON walk and the text building stay in the host (README "Pieces").
+
+// Texts and lists the contracts take: at most this many bytes / items.
+pub const TEXT_LIMIT: i64 = 68719476736;
+pub const LIST_LIMIT: i64 = 1073741824;
+
+// ---------------------------------------------------------------- JS white space (`\s`)
+// The JS `\s` char starting at `k`: its UTF-8 length, 0 if none. (LMAP-AZ diagredact `space_len`, unchanged.)
+fn space_len(b: str, k: i64) -> i64
+  requires 0 <= k && k < len(b)
+  ensures 0 <= result && result <= 3 && k + result <= len(b)
+  ensures (b[k] == 32 || (b[k] >= 9 && b[k] <= 13)) ==> result == 1
+  ensures (b[k] >= 33 && b[k] < 128) ==> result == 0
+  ensures (b[k] >= 128 && b[k] < 192) ==> result == 0
+{
+  let n: i64 = len(b);
+  let c: i64 = b[k];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < n && b[k + 1] == 160 {
+    return 2;
+  }
+  if k + 2 >= n {
+    return 0;
+  }
+  let c1: i64 = b[k + 1];
+  let c2: i64 = b[k + 2];
+  if c == 225 && c1 == 154 && c2 == 128 {
+    return 3;
+  }
+  if c == 226 && c1 == 128 && (c2 <= 138 || c2 == 168 || c2 == 169 || c2 == 175) && c2 >= 128 {
+    return 3;
+  }
+  if c == 226 && c1 == 129 && c2 == 159 {
+    return 3;
+  }
+  if c == 227 && c1 == 128 && c2 == 128 {
+    return 3;
+  }
+  if c == 239 && c1 == 187 && c2 == 191 {
+    return 3;
+  }
+  return 0;
+}
+
+// `\s*` from `k`: the end of the run of JS white space (LMAP-CM echoredact `skip_space`, unchanged)
+fn skip_space(b: str, k: i64) -> i64
+  requires 0 <= k && k <= len(b)
+  ensures k <= result && result <= len(b)
+  ensures (k < len(b) && b[k] >= 33 && b[k] < 128) ==> result == k
+{
+  let mut p: i64 = k;
+  while p < len(b)
+    invariant k <= p && p <= len(b)
+    invariant (k < len(b) && b[k] >= 33 && b[k] < 128) ==> p == k
+    decreases len(b) - p
+  {
+    let s: i64 = space_len(b, p);
+    if s == 0 {
+      break;
+    }
+    p = p + s;
+  }
+  return p;
+}
+
+// ---------------------------------------------------------------- SECRET_NAME / SECRET_PAIR (l153, l155)
+// `lit` (lower case ASCII) at `i`, ASCII case folded (`/i` without `u` folds only ASCII)
+fn lit_at(b: str, i: i64, lit: str) -> bool
+  requires 0 <= i && i <= len(b)
+  ensures result ==> i + len(lit) <= len(b)
+{
+  let m: i64 = len(lit);
+  if i + m > len(b) {
+    return false;
+  }
+  let mut j: i64 = 0;
+  while j < m
+    invariant 0 <= j && j <= m
+    decreases m - j
+  {
+    if (b[i + j] | 32) != lit[j] {
+      return false;
+    }
+    j = j + 1;
+  }
+  return true;
+}
+
+// `token|secret|key|session|auth|password|code|sig` at `i` (each keyword is whole `\w`, so which one does not matter)
+fn keyword_at(b: str, i: i64) -> bool
+  requires 0 <= i && i < len(b)
+  ensures result ==> i + 3 <= len(b)
+{
+  let c: i64 = b[i] | 32;
+  if c == 116 {
+    return lit_at(b, i, "token");
+  }
+  if c == 115 {
+    return lit_at(b, i, "secret") || lit_at(b, i, "session") || lit_at(b, i, "sig");
+  }
+  if c == 107 {
+    return lit_at(b, i, "key");
+  }
+  if c == 97 {
+    return lit_at(b, i, "auth");
+  }
+  if c == 112 {
+    return lit_at(b, i, "password");
+  }
+  if c == 99 {
+    return lit_at(b, i, "code");
+  }
+  return false;
+}
+
+// SECRET_NAME.test(name)
+pub fn secret_name(name: str) -> bool
+  ensures len(name) < 3 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(name)
+    invariant 0 <= i && i <= len(name)
+    decreases len(name) - i
+  {
+    if keyword_at(name, i) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `[\w.-]`
+fn word_dot_dash(c: i64) -> bool
+  ensures (c == 46 || c == 45 || c == 95) ==> result
+  ensures (c == 61 || c == 58 || c == 32) ==> !result
+{
+  return ((c | 32) >= 97 && (c | 32) <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 46 || c == 45;
+}
+
+// SECRET_PAIR.test(text): a keyword, `[\w.-]*`, `\s*`, then `=` or `:`. The three classes are disjoint, so each step is
+// greedy; a keyword that fails skips to the end of its `[\w.-]` run (a later keyword in the run ends there too).
+pub fn secret_pair(text: str) -> bool
+  ensures len(text) < 3 ==> !result
+{
+  let n: i64 = len(text);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    if keyword_at(text, i) {
+      let mut j: i64 = i + 1;
+      while j < n && word_dot_dash(text[j])
+        invariant i < j && j <= n
+        decreases n - j
+      {
+        j = j + 1;
+      }
+      let k: i64 = skip_space(text, j);
+      if k < n && (text[k] == 61 || text[k] == 58) {
+        return true;
+      }
+      i = j;
+    } else {
+      i = i + 1;
+    }
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- urlForDisplay verdicts (l156-179)
+// URL_DEPTH
+pub fn url_depth() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+// The frame of urlForDisplay(value, depth): 1 = `***` (depth over URL_DEPTH), 2 = the length text (`new URL` threw:
+// parse < 0), else 4 (rebuild) + 8 (hide the user and password) + 16 (hide the fragment).
+pub fn url_hide_code(parse: i64, has_user: i64, has_hash: i64, depth: i64) -> i64
+  ensures 1 <= result && result <= 28
+  ensures depth > 3 ==> result == 1
+  ensures (depth <= 3 && parse < 0) ==> result == 2
+  ensures (depth <= 3 && parse >= 0 && has_user == 0 && has_hash == 0) ==> result == 4
+{
+  if depth > url_depth() {
+    return 1;
+  }
+  if parse < 0 {
+    return 2;
+  }
+  let mut code: i64 = 4;
+  if has_user != 0 {
+    code = code + 8;
+  }
+  if has_hash != 0 {
+    code = code + 16;
+  }
+  return code;
+}
+
+// A query value: 1 = `//` nested address (/^\/\//), 2 = a scheme nested address (/^[a-z][\w+.-]*:\/\//i), 0 = neither
+pub fn nested_url_kind(raw: str) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (len(raw) >= 2 && raw[0] == 47 && raw[1] == 47) ==> result == 1
+  ensures len(raw) < 2 ==> result == 0
+{
+  let n: i64 = len(raw);
+  if n >= 2 && raw[0] == 47 && raw[1] == 47 {
+    return 1;
+  }
+  if n == 0 || (raw[0] | 32) < 97 || (raw[0] | 32) > 122 {
+    return 0;
+  }
+  let mut j: i64 = 1;
+  while j < n && (word_dot_dash(raw[j]) || raw[j] == 43)
+    invariant 1 <= j && j <= n
+    decreases n - j
+  {
+    j = j + 1;
+  }
+  if j + 3 <= n && raw[j] == 58 && raw[j + 1] == 47 && raw[j + 2] == 47 {
+    return 2;
+  }
+  return 0;
+}
+
+// /[^\s/]+:[^\s/]*@/.test(raw): inside one run of `[^\s/]` chars, a `:` after the run's first char and an `@` after it
+fn userinfo_like(raw: str) -> bool
+  ensures len(raw) < 3 ==> !result
+{
+  let n: i64 = len(raw);
+  let mut p: i64 = 0;
+  let mut run_start: bool = true;
+  let mut colon: bool = false;
+  while p < n
+    invariant 0 <= p && p <= n
+    invariant colon ==> p >= 2
+    invariant !run_start ==> p >= 1
+    decreases n - p
+  {
+    let s: i64 = space_len(raw, p);
+    if s > 0 || raw[p] == 47 {
+      run_start = true;
+      colon = false;
+      if s > 0 {
+        p = p + s;
+      } else {
+        p = p + 1;
+      }
+    } else {
+      if raw[p] == 64 && colon {
+        return true;
+      }
+      if raw[p] == 58 && !run_start {
+        colon = true;
+      }
+      run_start = false;
+      p = p + 1;
+    }
+  }
+  return false;
+}
+
+// One query pair (decoded name, raw value) of urlForDisplay: 1 = `***`, 2 = nested `//` address (the host shows
+// urlForDisplay(`https:` + raw, depth + 1) without `https:`), 3 = nested scheme address (urlForDisplay(raw, depth + 1)),
+// 0 = keep
+pub fn query_value_code(name: str, raw: str) -> i64
+  ensures 0 <= result && result <= 3
+  ensures (len(name) < 3 && len(raw) < 2) ==> result == 0
+{
+  if secret_name(name) {
+    return 1;
+  }
+  let kind: i64 = nested_url_kind(raw);
+  if kind == 1 {
+    return 2;
+  }
+  if kind == 2 {
+    return 3;
+  }
+  if secret_pair(raw) || userinfo_like(raw) {
+    return 1;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- chars (l183), counts
+// `1 char` / `N chars`, `1 item` / `N items`: true when the count takes the plural
+pub fn plural(count: i64) -> bool
+  ensures result == (count != 1)
+{
+  return count != 1;
+}
+
+// ---------------------------------------------------------------- browserResultForDisplay (l186-195)
+// /(?:^|__|\.)browser_evaluate$/.test(tool)
+pub fn is_evaluate(name: str) -> bool
+  ensures result ==> len(name) >= 16
+{
+  let n: i64 = len(name);
+  if n < 16 || !eq_range(name, n - 16, "browser_evaluate", 0, 16) {
+    return false;
+  }
+  let s: i64 = n - 16;
+  return s == 0 || (s >= 2 && name[s - 2] == 95 && name[s - 1] == 95) || name[s - 1] == 46;
+}
+
+// `[^\s<>"'`]` at `p`: false on JS white space and the five ASCII stops
+fn url_char(b: str, p: i64) -> bool
+  requires 0 <= p && p < len(b)
+  ensures (b[p] >= 33 && b[p] < 128 && b[p] != 60 && b[p] != 62 && b[p] != 34 && b[p] != 39 && b[p] != 96) ==> result
+  ensures (b[p] == 32 || b[p] == 60) ==> !result
+{
+  let c: i64 = b[p];
+  if c == 60 || c == 62 || c == 34 || c == 39 || c == 96 {
+    return false;
+  }
+  return space_len(b, p) == 0;
+}
+
+// `[.,;:!?)\]}]`
+fn tail_char(c: i64) -> bool
+  ensures c == 47 ==> !result
+  ensures (c == 46 || c == 41) ==> result
+{
+  return c == 46 || c == 44 || c == 59 || c == 58 || c == 33 || c == 63 || c == 41 || c == 93 || c == 125;
+}
+
+// /https?:\/\/[^\s<>"'`]+/gi over the text: per match the start and the end before its tail /[.,;:!?)\]}]+$/ (the host
+// shows urlForDisplay of the span and keeps the tail). Left to right, non-overlapping, the next search from the match end.
+pub fn url_spans(text: str) -> Vec<i64> ! alloc
+  requires len(text) <= TEXT_LIMIT
+  ensures len(text) < 8 ==> len(result) == 0
+{
+  let n: i64 = len(text);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i + 7 < n
+    invariant 0 <= i && i <= n
+    invariant n < 8 ==> len(out) == 0
+    invariant len(out) <= i
+    decreases n - i
+  {
+    if (text[i] | 32) == 104 && lit_at(text, i, "http") {
+      let mut q: i64 = i + 4;
+      if (text[q] | 32) == 115 {
+        q = q + 1;
+      }
+      if q + 3 < n && text[q] == 58 && text[q + 1] == 47 && text[q + 2] == 47 && url_char(text, q + 3) {
+        let mut e: i64 = q + 4;
+        while e < n && url_char(text, e)
+          invariant q + 4 <= e && e <= n
+          decreases n - e
+        {
+          e = e + 1;
+        }
+        let mut t: i64 = e;
+        while t > q + 3 && tail_char(text[t - 1])
+          invariant q + 3 <= t && t <= e
+          decreases t
+        {
+          t = t - 1;
+        }
+        out = vec_push::<i64>(move out, i);
+        out = vec_push::<i64>(move out, t);
+        i = e;
+        continue;
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- OMITTED_TEXT (l197), browserDetailI18n (l200)
+// OMITTED_TEXT[lang]: 0 = ko, else en
+pub fn omitted_text(lang: i64) -> str ! alloc
+  ensures lang == 0 ==> len(result) == 10
+  ensures lang != 0 ==> len(result) == 13
+{
+  if lang == 0 {
+    return "값 생략";
+  }
+  return "value omitted";
+}
+
+// browserDetailI18n(ko, en) !== undefined (an absent text is ''): both set and different
+pub fn detail_i18n(ko: str, en: str) -> bool
+  ensures (len(ko) == 0 || len(en) == 0) ==> !result
+  ensures (len(ko) > 0 && len(en) > 0 && len(ko) != len(en)) ==> result
+{
+  return len(ko) > 0 && len(en) > 0 && !(len(ko) == len(en) && eq_range(ko, 0, en, 0, len(en)));
+}
+
+// ---------------------------------------------------------------- browserToolShortName (l205)
+// the byte start of the name after /^(mcp__lair_app__|lair_app__|lair_app\.)/
+pub fn short_name(name: str) -> i64
+  ensures result == 0 || result == 9 || result == 10 || result == 15
+  ensures result <= len(name)
+  ensures len(name) < 9 ==> result == 0
+{
+  let n: i64 = len(name);
+  if n >= 15 && eq_range(name, 0, "mcp__lair_app__", 0, 15) {
+    return 15;
+  }
+  if n >= 10 && eq_range(name, 0, "lair_app__", 0, 10) {
+    return 10;
+  }
+  if n >= 9 && eq_range(name, 0, "lair_app.", 0, 9) {
+    return 9;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- browserInputForDisplay (l213-264)
+// `s.length` in UTF-16 units, from the UTF-8 bytes (LMAP-CM echoredact `utf16_units`, unchanged)
+pub fn utf16_units(s: str) -> i64
+  ensures 0 <= result && result <= 2 * len(s)
+  ensures (forall k in 0..len(s): s[k] < 128) ==> result == len(s)
+{
+  let mut u: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && 0 <= u && u <= 2 * i
+    invariant (forall k in 0..len(s): s[k] < 128) ==> u == i
+    decreases len(s) - i
+  {
+    let c: i64 = s[i];
+    if c < 128 || c >= 192 {
+      u = u + 1;
+    }
+    if c >= 240 {
+      u = u + 1;
+    }
+    i = i + 1;
+  }
+  return u;
+}
+
+// `plain`: value.length > 300 ? value.slice(0, 300) + '…' : value -> the byte end of the 300-unit cut, -1 if whole. A cut
+// inside a surrogate pair ends before the pair (TS keeps a lone high surrogate: KD-1).
+pub fn plain_cut(text: str) -> i64
+  ensures result == -1 || (0 <= result && result < len(text))
+{
+  let n: i64 = len(text);
+  let mut u: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && 0 <= u && u <= 300 && u <= 2 * i
+    decreases n - i
+  {
+    let c: i64 = text[i];
+    let mut w: i64 = 0;
+    if c >= 240 {
+      w = 2;
+    } else if c < 128 || c >= 192 {
+      w = 1;
+    }
+    if w > 0 && u + w > 300 {
+      return i;
+    }
+    u = u + w;
+    i = i + 1;
+  }
+  return -1;
+}
+
+// item.ref kept when a string of at most 200 units, item.selector at most 300 (drag ends and fill fields)
+pub fn ref_kept(text: str) -> bool
+  ensures len(text) <= 100 ==> result
+{
+  return utf16_units(text) <= 200;
+}
+
+pub fn selector_kept(text: str) -> bool
+  ensures len(text) <= 150 ==> result
+{
+  return utf16_units(text) <= 300;
+}
+
+// Field rules (op x key): ops 1 evaluate, 2 drag, 3 type, 4 dialog, 5 fill, 6 open, 7 navigate, 8 run, 0 any other;
+// keys 1 expression, 2 from, 3 to, 4 text, 5 value, 6 values, 7 fields, 8 url, 9 steps, 0 any other in the schema, -1 not
+// in the schema. Rules: 0 plain, 1 script length, 2 drag entry, 3 text length, 4 values count, 5 fields, 6 url, 7 steps,
+// 8 dropped.
+pub fn field_rule(op: i64, key: i64) -> i64
+  ensures 0 <= result && result <= 8
+  ensures key < 0 ==> result == 8
+  ensures (key >= 0 && op == 0) ==> result == 0
+  ensures key == 0 ==> result == 0
+{
+  if key < 0 {
+    return 8;
+  }
+  if op == 1 && key == 1 {
+    return 1;
+  }
+  if op == 2 && (key == 2 || key == 3) {
+    return 2;
+  }
+  if (op == 3 || op == 4) && key == 4 {
+    return 3;
+  }
+  if op == 5 && key == 5 {
+    return 3;
+  }
+  if op == 5 && key == 6 {
+    return 4;
+  }
+  if op == 5 && key == 7 {
+    return 5;
+  }
+  if key == 8 && (op == 6 || op == 7) {
+    return 6;
+  }
+  if op == 8 && key == 9 {
+    return 7;
+  }
+  return 0;
+}
+
+// The shown form of a value under a rule. Value types: 0 string, 1 number, 2 boolean, 3 array, 4 object, 5 other (null).
+// Forms: 0 omitted, 1 script length, 2 drag entry, 3 text length, 4 count, 5 fields, 6 url, 7 steps, 8 plain text,
+// 9 kept scalar, 10 dropped.
+pub fn value_form(rule: i64, vtype: i64) -> i64
+  ensures 0 <= result && result <= 10
+  ensures (rule == 8) == (result == 10)
+  ensures rule == 2 ==> result == 2
+  ensures (rule == 0 && vtype == 0) ==> result == 8
+  ensures (rule == 0 && (vtype == 1 || vtype == 2)) ==> result == 9
+  ensures (rule == 0 && vtype >= 3) ==> result == 0
+{
+  if rule == 8 {
+    return 10;
+  }
+  if rule == 2 {
+    return 2;
+  }
+  if rule == 1 || rule == 3 || rule == 6 {
+    if vtype != 0 {
+      return 0;
+    }
+    if rule == 1 {
+      return 1;
+    }
+    if rule == 3 {
+      return 3;
+    }
+    return 6;
+  }
+  if rule == 4 || rule == 5 || rule == 7 {
+    if vtype != 3 {
+      return 0;
+    }
+    if rule == 4 {
+      return 4;
+    }
+    if rule == 5 {
+      return 5;
+    }
+    return 7;
+  }
+  if vtype == 0 {
+    return 8;
+  }
+  if vtype == 1 || vtype == 2 {
+    return 9;
+  }
+  return 0;
+}
+
+// The decisions of one browserInputForDisplay call: op -1 (not a browser tool) -> empty (undefined); else the form of
+// each field in order, then the dropped count.
+pub fn input_forms(op: i64, keys: [i64], vtypes: [i64]) -> Vec<i64> ! alloc
+  requires len(vtypes) == len(keys) && len(keys) <= LIST_LIMIT
+  ensures op < 0 ==> len(result) == 0
+  ensures op >= 0 ==> len(result) == len(keys) + 1
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if op < 0 {
+    return move out;
+  }
+  let mut dropped: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(keys)
+    invariant 0 <= k && k <= len(keys) && len(out) == k && 0 <= dropped && dropped <= k
+    decreases len(keys) - k
+  {
+    let f: i64 = value_form(field_rule(op, keys[k]), vtypes[k]);
+    if f == 10 {
+      dropped = dropped + 1;
+    }
+    out = vec_push::<i64>(move out, f);
+    k = k + 1;
+  }
+  out = vec_push::<i64>(move out, dropped);
+  return move out;
+}
+
+// run steps shown: at most 20
+pub fn run_step_cap(count: i64) -> i64
+  ensures result <= 20
+  ensures count <= 20 ==> result == count
+  ensures count > 20 ==> result == 20
+{
+  if count > 20 {
+    return 20;
+  }
+  return count;
+}
+
+// One run step: 0 = tool omitted (not a string or over 100 units), no args; 1 = tool kept, args shown by recursion (the
+// host looks the tool up; an unknown tool shows none); 2 = tool kept, no args (args not an object, or the tool is
+// exactly `browser_run`).
+pub fn step_tool_code(is_string: bool, tool: str, args_vtype: i64) -> i64
+  ensures 0 <= result && result <= 2
+  ensures !is_string ==> result == 0
+  ensures (is_string && len(tool) <= 50 && args_vtype != 4) ==> result == 2
+{
+  if !is_string || utf16_units(tool) > 100 {
+    return 0;
+  }
+  if args_vtype != 4 || (len(tool) == 11 && eq_range(tool, 0, "browser_run", 0, 11)) {
+    return 2;
+  }
+  return 1;
+}
