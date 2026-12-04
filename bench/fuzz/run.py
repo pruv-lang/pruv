@@ -1648,7 +1648,7 @@ def main():
 
         # Streaming: keep at most jobs*2 in flight and submit the next candidate whenever one finishes.
         # Once enough are collected or --max-candidates is reached, stop submitting but collect the results of every candidate already submitted.
-        # G2 mode collects an extra 10% (+5 for rejected) to cover programs dropped by the counting condition (existing path unchanged)
+        # G2 mode collects an extra 10% (+5 for rejected) to cover programs dropped by the counting condition and keeps generating until both quotas are met
         # G3 mode does the same and additionally keeps generating until enough deliberately unproved programs were rejected
         want_programs = args.programs + (args.programs // 10 if (args.g2 or args.g3 or args.g6 or args.g9 or args.g4
                                                                   or args.g5) else 0)
@@ -1667,6 +1667,8 @@ def main():
                 return sum(1 for r in rejected_all if g9_unproved(r)) < want_rejected
             if args.g6:
                 return sum(1 for r in rejected_all if g6_unproved(r)) < want_rejected
+            if args.g2:
+                return len(rejected_all) < want_rejected
             return args.g3 and sum(1 for r in rejected_all if g3_unproved(r)) < want_rejected
 
         nxt, cap = 0, max(args.jobs * 2, 2)

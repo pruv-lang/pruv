@@ -791,7 +791,6 @@ must_reject|tests/must_reject/g2a_refine_wide.pruv	1 case: error type/refinement
 must_reject|tests/must_reject/g2a_refined_store.pruv	1 case: ok 1	check=db416b8e139c
 must_reject|tests/must_reject/g2a_return_mismatch.pruv	1 case: error type/type_mismatch 1	check=8d1eaf9c2420
 must_reject|tests/must_reject/g2a_scalar_i32.pruv	1 case: ok 1	check=b4c1e3b00015
-must_reject|tests/must_reject/g2a_scalar_u8.pruv	1 case: error parse/element_storage_type 1	check=65f8b1e90b7c
 must_reject|tests/must_reject/g2a_store_index.pruv	1 case: ok 1	check=0a05f4fe7613
 must_reject|tests/must_reject/g2a_store_then_read.pruv	1 case: ok 1	check=afb974e26c9c
 must_reject|tests/must_reject/g2a_sum_bool.pruv	1 case: error type/type_mismatch 1	check=0cd51727e9f7
@@ -1598,7 +1597,6 @@ must_reject|tests/must_reject/p1_neg.pruv	1 case: error type/small_int_op 1	chec
 must_reject|tests/must_reject/p1_par_cast.pruv	1 case: error type/parallel_call 1	check=d7ff26f07d76
 must_reject|tests/must_reject/p1_pub_sig.pruv	1 case: ok 1	check=da8d1dc2c662
 must_reject|tests/must_reject/p1_sub_underflow.pruv	1 case: ok 1	check=66ea416cd57c
-must_reject|tests/must_reject/p1_u16_array.pruv	1 case: error parse/small_int_unsupported 1	check=9ab5020447e4
 must_reject|tests/must_reject/p1_u32.pruv	1 case: error parse/small_int_unsupported 1	check=b4324d1ad04a
 must_reject|tests/must_reject/p2_bits_arity.pruv	1 case: error type/arity 1	check=4a866b2f6048
 must_reject|tests/must_reject/p2_bits_type.pruv	1 case: error type/type_mismatch 1	check=638bc63fe364
@@ -1670,20 +1668,17 @@ must_reject|tests/must_reject/p5_loop.pruv	1 case: error parse/loop_unsupported 
 must_reject|tests/must_reject/p5_loop_expr.pruv	1 case: error parse/loop_unsupported 1	check=a91e617ece9e
 must_reject|tests/must_reject/p6_arity.pruv	1 case: error parse/tuple_arity 1	check=e0b6f0ca4393
 must_reject|tests/must_reject/p6_component.pruv	1 case: error parse/tuple_component 1	check=8b6fab76d596
-must_reject|tests/must_reject/p6_enum_pattern.pruv	1 case: error parse/tuple_match_pattern 1	check=09a826270289
 must_reject|tests/must_reject/p6_field_range.pruv	1 case: error type/unknown_field 1	check=018dda782967
 must_reject|tests/must_reject/p6_for_owned.pruv	1 case: error type/for_iterable 1	check=e8a908ea3c2a
 must_reject|tests/must_reject/p6_generic.pruv	1 case: error parse/tuple_generic 1	check=089bcc82413b
 must_reject|tests/must_reject/p6_index.pruv	1 case: error parse/tuple_index 1	check=d5b4406f8cb2
 must_reject|tests/must_reject/p6_literal_untyped.pruv	1 case: error type/tuple_needs_type 1	check=72d5bede68e0
 must_reject|tests/must_reject/p6_llvm_owned.pruv	1 case: ok 1	check=95809ec090da
-must_reject|tests/must_reject/p6_match_pattern.pruv	1 case: error parse/tuple_match_pattern 1	check=8a2445005537
 must_reject|tests/must_reject/p6_module.pruv	1 case: error parse/tuple_arity 1	check=53bc5a305386
 must_reject|tests/must_reject/p6_moved_reuse.pruv	1 case: error type/foreign_move 1	check=ea0bc3eb2936
 must_reject|tests/must_reject/p6_needs_type.pruv	1 case: error parse/tuple_needs_type 1	check=e76e3fbe3e84
 must_reject|tests/must_reject/p6_partial_move.pruv	1 case: error type/foreign_move 1	check=71793bd4193b
 must_reject|tests/must_reject/p6_pattern_arity.pruv	1 case: error parse/tuple_pattern_type 1	check=a201631b9cf8
-must_reject|tests/must_reject/p6_some_pattern.pruv	1 case: error parse/tuple_match_pattern 1	check=33018cb138e7
 must_reject|tests/must_reject/p6_tuple_struct.pruv	1 case: error parse/tuple_struct 1	check=b86ff98f6df0
 must_reject|tests/must_reject/p7_array_char_type.pruv	1 case: error type/fixed_array_position 1	check=ccb1392ab3ae
 must_reject|tests/must_reject/p7_array_type.pruv	1 case: error type/fixed_array_position 1	check=78f16ea5eb46
@@ -1831,7 +1826,6 @@ must_reject|tests/must_reject/p9_if_cond_type.pruv	1 case: error type/type_misma
 must_reject|tests/must_reject/p9_if_contract.pruv	1 case: error type/value_branch_context 1	check=7447987bf960
 must_reject|tests/must_reject/p9_if_expand.pruv	1 case: error type/call_in_contract 1	check=f9f69541a930
 must_reject|tests/must_reject/p9_if_false_ensures.pruv	1 case: ok 1	check=8e4bcc503d68
-must_reject|tests/must_reject/p9_if_generic.pruv	1 case: error type/value_branch_type 1	check=b4a2192251ce
 must_reject|tests/must_reject/p9_if_let_irrefutable.pruv	1 case: error type/irrefutable_pattern 1	check=b22358b91ca7
 must_reject|tests/must_reject/p9_if_no_else.pruv	1 case: error parse/syntax 1	check=baba1c6c80b9
 must_reject|tests/must_reject/p9_if_owned_borrow.pruv	1 case: error type/value_branch_owned 1	check=326f59e80c05
@@ -1979,7 +1973,6 @@ must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: error type/small_int_un
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	1 case: ok 1	check=4d4495dcc302
 must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	1 case: error type/inout_argument 1	check=fe97cc88bd2a
 must_reject|tests/must_reject/r6z1_arr_index.pruv	1 case: ok 1	check=cb6a5c8927d4
-must_reject|tests/must_reject/r6z1_arr_llvm.pruv	1 case: ok 1	check=a21045e5c761
 must_reject|tests/must_reject/r6z1_arr_search.pruv	1 case: error type/sort_elem 1	check=7be7b3164e56
 must_reject|tests/must_reject/r6z1_arr_sort.pruv	1 case: error type/sort_elem 1	check=53a0a31a35dd
 must_reject|tests/must_reject/r6z1_arr_sorted.pruv	1 case: error type/sort_elem 1	check=92b8a58f556f
@@ -2253,12 +2246,8 @@ must_reject|tests/must_reject/sdl32_tz_char.pruv	1 case: error type/type_mismatc
 must_reject|tests/must_reject/sdl32_tz_contract.pruv	1 case: error type/effect_in_contract 1	check=e5ee0aa6c81c
 must_reject|tests/must_reject/sdl32_tz_u8_bound.pruv	1 case: ok 1	check=7c0a220912f3
 must_reject|tests/must_reject/sdl33_clock_below_cap.pruv	1 case: ok 1	check=91e5ae4d2873
-must_reject|tests/must_reject/sdl33_f64_host_str_llvm.pruv	1 case: ok 1	check=ad657c067929
-must_reject|tests/must_reject/sdl33_f64_map_llvm.pruv	1 case: ok 1	check=0445aac2870a
 must_reject|tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv	1 case: error type/foreign_owned_type 1	check=08efa1ad3c59
 must_reject|tests/must_reject/sdl33_vecstr_field_move_kept.pruv	1 case: error type/foreign_move 1	check=709814fafe89
-must_reject|tests/must_reject/sdl34_f64_host_bytes_llvm.pruv	1 case: ok 1	check=edcbe7245fb7
-must_reject|tests/must_reject/sdl34_f64_map_record_llvm.pruv	1 case: ok 1	check=17a7b513826a
 must_reject|tests/must_reject/sdl34_fm_branch_maybe_moved.pruv	1 case: error type/foreign_move 1	check=39c485a3a980
 must_reject|tests/must_reject/sdl34_fm_hashset_take.pruv	1 case: error type/foreign_move 1	check=dedbe7586e85
 must_reject|tests/must_reject/sdl34_fm_inout_source.pruv	1 case: error type/foreign_move 1	check=6f07e6dc469c
@@ -2326,7 +2315,6 @@ must_reject|tests/must_reject/sdl8_entry_result_struct.pruv	1 case: error type/e
 must_reject|tests/must_reject/sdl8_entry_struct_option.pruv	1 case: error type/entry_signature 1	check=8f444c8e183e
 must_reject|tests/must_reject/sdl8_field_match_inout.pruv	1 case: error type/foreign_borrow 1	check=06d95c4ab1ef
 must_reject|tests/must_reject/sdl8_field_match_loop.pruv	1 case: error type/foreign_loop_move 1	check=33502267ddff
-must_reject|tests/must_reject/sdl8_field_match_read_param.pruv	1 case: error type/foreign_borrow 1	check=06d95c4ab1ef
 must_reject|tests/must_reject/sdl8_field_match_reuse.pruv	1 case: error type/foreign_move 1	check=1d1f580d07c1
 must_reject|tests/must_reject/sdl8_field_match_whole.pruv	1 case: error type/foreign_move 1	check=126d059b23b9
 must_reject|tests/must_reject/sdl8_option_contract_domain.pruv	1 case: ok 1	check=2619fd706859

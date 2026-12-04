@@ -52,6 +52,10 @@ Classification (exactly one per input):
                 still differs after the serial retry it stays flaky_unknown (noted; not comparable on a machine
                 this slow) instead of diff.
   py_recursion  Python recursion-limit internal_error (nothing to compare)
+Dropped cases (HW2-2): py_recursion cases and flaky_unknown cases left "not comparable here" after the retry are not
+compared. They are counted and listed under "== dropped cases ==", and a --vs-py run with more than DROP_CAP of them
+fails. The allowed solver differences (same_query_dropped / same_query_unknown) take one side's attempt only when the
+two attempts are equal apart from result/status/reason_unknown. --self-test checks both with fake inputs.
   diff          any other difference
   py_crash / rs_crash   exit code != 0, no output line, or not JSON
   timeout       either side timed out
@@ -153,20 +157,21 @@ def build_cases(selected, args, tmp):
         except Exception as e:   # noqa: BLE001
             print("error: could not load the fuzzer generator: %s: %s" % (type(e).__name__, e), file=sys.stderr)
             raise SystemExit(2)
-        skipped = 0
+        skipped = []
         for seed in args.seeds:
             for idx in range(args.fuzz_count):
                 try:
                     data = generate.generate_case(seed, idx)["src"].encode("utf-8")
-                except Exception:   # noqa: BLE001
-                    skipped += 1
+                except Exception as e:   # noqa: BLE001
+                    skipped.append("fuzz:%s:%d: generator exception %s" % (seed, idx, type(e).__name__))
                     continue
                 p = os.path.join(d, "s%s_%05d.pruv" % (safe(str(seed)), idx))
                 with open(p, "wb") as fh:
                     fh.write(data)
                 per_group["fuzz"].append(Case("fuzz", "fuzz:%s:%d" % (seed, idx), p))
+        args.fuzz_skipped = skipped   # listed and counted as dropped cases (drops_check)
         notes.append("fuzz: %d indexes skipped due to generator exceptions (seeds=%s, count=%d)" % (
-            skipped, ",".join(str(s) for s in args.seeds), args.fuzz_count))
+            len(skipped), ",".join(str(s) for s in args.seeds), args.fuzz_count))
     if "input" in selected:
         for p in args.input:
             per_group["input"].append(Case("input", os.path.abspath(p), os.path.abspath(p)))
@@ -409,6 +414,12 @@ def unknown_involved(py, rs):
 
 
 DROP_STATUSES = ("not_proved", "resource_unknown")
+DROP_CAP = 3   # dropped (not compared) cases allowed in one --vs-py run; more fails the run
+
+
+def same_except(x, y, keys):
+    """Are attempts x and y equal once the fields in keys are ignored (smt2, seed, rlimit, timeout_ms, lemmas ...)?"""
+    return (canon({k: v for k, v in x.items() if k not in keys}) == canon({k: v for k, v in y.items() if k not in keys}))
 
 
 def same_query_dropped(py, rs):
@@ -431,7 +442,8 @@ def same_query_dropped(py, rs):
                 pair = {x.get("result"), y.get("result")}
                 unk = x if x.get("result") == "unknown" else y
                 if (a.get("phase") != "inference" or pair != {"sat", "unknown"} or x.get("smt2") != y.get("smt2")
-                        or unk.get("status") != "resource_unknown" or unk.get("reason_unknown") not in RLIMIT_REASONS):
+                        or unk.get("status") != "resource_unknown" or unk.get("reason_unknown") not in RLIMIT_REASONS
+                        or not same_except(x, y, ("result", "status", "reason_unknown"))):
                     return False
                 seen = True
                 na.append(x)
@@ -468,7 +480,7 @@ def same_query_unknown(py, rs):
         na = []
         for x, y in zip(aa, ba):
             if x != y and x.get("result") == y.get("result") == "unknown" and a.get("phase") == "inference" \
-                    and x.get("smt2") == y.get("smt2"):
+                    and x.get("smt2") == y.get("smt2") and same_except(x, y, ("status", "reason_unknown")):
                 seen = True
                 na.append(x)
             else:
@@ -523,6 +535,49 @@ def classify(case, expected):
         # how far each side got depends on speed -> retry serially like inference_timeout.
         return "flaky_unknown"
     return "diff"
+
+
+def drop_reason(case):
+    """Why this case was not compared (None = it was compared)."""
+    if case.status == "py_recursion":
+        return "python recursion limit"
+    if case.status == "flaky_unknown" and "not comparable here" in (case.note or ""):
+        return "wall-clock timeout after retry"
+    return None
+
+
+def drops_check(all_cases, gen_skipped=0):
+    """-> (dropped cases, ok); ok is False when more than DROP_CAP cases were dropped, fuzz indexes the generator
+    could not make (gen_skipped) included."""
+    dropped = [c for c in all_cases if drop_reason(c)]
+    return dropped, len(dropped) + gen_skipped <= DROP_CAP
+
+
+def self_test():
+    """Fake inputs: an allowed solver difference must not hide a changed rlimit, and too many dropped cases must fail."""
+    x = {"result": "sat", "status": "not_proved", "reason_unknown": None, "smt2": "q", "seed": 0, "rlimit": 10}
+    y = dict(x, result="unknown", status="resource_unknown", reason_unknown=RLIMIT_REASONS[0])
+    def obj(a):
+        return {"obligations": [{"phase": "inference", "attempts": [a]}], "errors": [], "inference": []}
+    allowed = same_query_dropped(obj(x), obj(y))
+    hidden = same_query_dropped(obj(x), obj(dict(y, rlimit=99)))
+    hidden = hidden or same_query_dropped(obj(dict(x, lemmas=False)), obj(dict(y, lemmas=0)))
+    u1, u2 = dict(y), dict(y, status="timeout", reason_unknown="canceled")
+    unk_ok = same_query_unknown(obj(u1), obj(u2))
+    unk_hidden = same_query_unknown(obj(u1), obj(dict(u2, seed=7)))
+    cases = []
+    for i in range(DROP_CAP + 1):
+        c = Case("fake", "c%d" % i, "")
+        c.status = "py_recursion"
+        cases.append(c)
+    _, under = drops_check(cases[:DROP_CAP])
+    _, over = drops_check(cases)
+    over = over or drops_check([], gen_skipped=DROP_CAP + 1)[1]
+    got = (allowed, hidden, unk_ok, unk_hidden, under, over)
+    ok = got == (True, False, True, False, True, False)
+    print("diff_trace self-test: %s (allowed, changed rlimit/lemmas, unknown text, changed seed, %d drops, %d drops or generator skips -> %s)" % (
+        "PASS" if ok else "FAIL", DROP_CAP, DROP_CAP + 1, got))
+    return 0 if ok else 1
 
 
 def solver_wall_timeout(case):
@@ -686,8 +741,11 @@ def main(argv):
     ap.add_argument("--flags", default="", help="options passed identically to both implementations (whitespace-separated), e.g. --flags=--infer")
     ap.add_argument("--vs-py", action="store_true",
                     help="old behaviour: compare with the Python verifier (frozen Python reference, not run by CI)")
+    ap.add_argument("--self-test", action="store_true", help="check the drop cap and the attempt replacement on fake inputs, then exit")
     golden.add_args(ap)
     args = ap.parse_args(argv)
+    if args.self_test:
+        return self_test()
     vs_py = args.vs_py
     capture = vs_py and args.update_golden       # --vs-py --update-golden: run both, write golden from Rust
     use_golden = (not vs_py) or capture
@@ -894,6 +952,17 @@ def main(argv):
                 print("[%s] %s: first status %s -> after retry %s" % (c.group, c.name, c.first_status, c.status))
                 for ln in c.first_summary:
                     print("  " + ln)
+        gen_skipped = getattr(args, "fuzz_skipped", [])
+        dropped, drops_ok = drops_check(all_cases, len(gen_skipped))
+        if dropped or gen_skipped:
+            print("")
+            print("== dropped cases (%d, cap %d) ==" % (len(dropped) + len(gen_skipped), DROP_CAP))
+            for c in dropped:
+                print("[%s] %s: %s" % (c.group, c.name, drop_reason(c)))
+            for s in gen_skipped:
+                print("[fuzz] " + s)
+            if not drops_ok:
+                print("FAIL: more than %d cases were dropped (not compared)" % DROP_CAP)
         if crashes:
             print("")
             print("== crash/timeout (up to %d / %d in total) ==" % (MAX_SHOWN, len(crashes)))
@@ -911,7 +980,7 @@ def main(argv):
 
     if vs_py:
         clean = all(total[k] == 0 for k in ("diff", "py_crash", "rs_crash", "timeout", "option_mismatch")) \
-            and not any(inf_timeout(c) for c in all_cases)
+            and not any(inf_timeout(c) for c in all_cases) and drops_ok
     else:   # golden mismatches are judged by finish() (an --update-golden run accepts them)
         clean = total["rs_crash"] == 0
     clean = clean and gold_ok
