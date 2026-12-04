@@ -1,0 +1,393 @@
+// LMAP-EM: Lair 590e20c4 src/desktop/browser/site-permissions.ts, the decision half, in the shape of hand/siteperm.rs:
+// `isKind` / the kind table (src/shared/preview-tab.ts:172) as codes, `kindsOfRequest`, `kindOfCheck`, the store load row
+// filter, and the broker's `decide`, `askKey` equality (as fields, KD-1), `settle`, `request`, `answer`, `invalidate`
+// and `remove` decisions. The maps (store rows, once marks, queues, generations), callbacks, prompt ids and logs stay on
+// the host (README.md "Entries").
+
+// WAITING_LIMIT (site-permissions.ts:14)
+pub fn waiting_limit() -> i64
+  ensures result == 20
+{
+  return 20;
+}
+
+// PREVIEW_SITE_PERMISSION_KINDS (preview-tab.ts:172) as codes 0..5; -1 = not a kind (`isKind`)
+pub fn kind_of_name(name: str) -> i64
+  ensures -1 <= result && result <= 5
+{
+  if string_eq(name, "camera") {
+    return 0;
+  }
+  if string_eq(name, "microphone") {
+    return 1;
+  }
+  if string_eq(name, "geolocation") {
+    return 2;
+  }
+  if string_eq(name, "notifications") {
+    return 3;
+  }
+  if string_eq(name, "clipboard-read") {
+    return 4;
+  }
+  if string_eq(name, "midi") {
+    return 5;
+  }
+  return 0 - 1;
+}
+
+// a media type: video -> camera, audio -> microphone, else -1
+fn media_kind(media: str) -> i64
+  ensures -1 <= result && result <= 1
+{
+  if string_eq(media, "video") {
+    return 0;
+  }
+  if string_eq(media, "audio") {
+    return 1;
+  }
+  return 0 - 1;
+}
+
+// a non-media permission name: midi / midiSysex -> midi; geolocation / notifications / clipboard-read -> itself; else -1
+fn request_kind(permission: str) -> i64
+  ensures result == -1 || (2 <= result && result <= 5)
+{
+  if string_eq(permission, "midi") || string_eq(permission, "midiSysex") {
+    return 5;
+  }
+  if string_eq(permission, "geolocation") {
+    return 2;
+  }
+  if string_eq(permission, "notifications") {
+    return 3;
+  }
+  if string_eq(permission, "clipboard-read") {
+    return 4;
+  }
+  return 0 - 1;
+}
+
+// kindsOfRequest: the kinds in first order, empty = null (every non-null answer has a kind)
+pub fn kinds_of_request(permission: str, media: Vec<String>) -> Vec<i64> ! alloc
+  ensures len(result) <= len(media) + 1
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] <= 5
+{
+  let mut kinds: Vec<i64> = vec_new::<i64>();
+  if string_eq(permission, "media") {
+    let mut i: i64 = 0;
+    while i < len(media)
+      invariant 0 <= i && i <= len(media)
+      invariant len(kinds) <= i
+      invariant forall k in 0..len(kinds): 0 <= kinds[k] && kinds[k] <= 1
+      decreases len(media) - i
+    {
+      let k: i64 = media_kind(vec_get::<String>(media, i));
+      if k < 0 {
+        return vec_new::<i64>();
+      }
+      let mut seen: bool = false;
+      let mut j: i64 = 0;
+      while j < len(kinds)
+        invariant 0 <= j && j <= len(kinds)
+        decreases len(kinds) - j
+      {
+        if vec_get::<i64>(kinds, j) == k {
+          seen = true;
+        }
+        j = j + 1;
+      }
+      if !seen {
+        kinds = vec_push::<i64>(move kinds, k);
+      }
+      i = i + 1;
+    }
+    return move kinds;
+  }
+  let k: i64 = request_kind(permission);
+  if k >= 0 {
+    kinds = vec_push::<i64>(move kinds, k);
+  }
+  return move kinds;
+}
+
+// kindOfCheck: the kind or -1
+pub fn kind_of_check(permission: str, media: str, has_media: bool) -> i64
+  ensures -1 <= result && result <= 5
+{
+  if string_eq(permission, "media") {
+    if !has_media {
+      return 0 - 1;
+    }
+    return media_kind(media);
+  }
+  return request_kind(permission);
+}
+
+// the store load: `raw.version === 1 && Array.isArray(raw.entries)`
+pub fn load_ok(version_is_1: bool, entries_is_array: bool) -> bool
+  ensures result == (version_is_1 && entries_is_array)
+{
+  return version_is_1 && entries_is_array;
+}
+
+// one stored row: 0 drop, 1 allow, 2 block (the host passes "" for a kind / value that is not a string)
+pub fn row_ok(partition_is_str: bool, origin_is_str: bool, kind: str, value: str) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (!partition_is_str || !origin_is_str) ==> result == 0
+{
+  if !partition_is_str || !origin_is_str || kind_of_name(kind) < 0 {
+    return 0;
+  }
+  if string_eq(value, "allow") {
+    return 1;
+  }
+  if string_eq(value, "block") {
+    return 2;
+  }
+  return 0;
+}
+
+// decide: per request kind the stored value (0 none, 1 allow, 2 block) and the once mark (-1 none); 0 allow, -1 block,
+// > 0 ask with bit i set for each undecided kinds[i]
+pub fn decide(stored: [i64], once_gen: [i64], at_gen: i64) -> i64
+  requires len(stored) <= 62 && len(once_gen) == len(stored)
+  ensures result >= -1
+  ensures len(stored) == 0 ==> result == 0
+  ensures (len(stored) >= 1 && stored[0] == 2) ==> result == -1
+{
+  let mut mask: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(stored)
+    invariant 0 <= i && i <= len(stored)
+    invariant 0 <= mask
+    invariant i >= 1 ==> stored[0] != 2
+    invariant i == 0 ==> mask == 0
+    decreases len(stored) - i
+  {
+    if stored[i] == 2 {
+      return 0 - 1;
+    }
+    if stored[i] != 1 && once_gen[i] != at_gen {
+      mask = mask | (1 << i);
+    }
+    i = i + 1;
+  }
+  return mask;
+}
+
+// askKey(waiter) == the prompt's key, as fields: the same partition, origin and undecided kinds in order
+fn ask_matches(kinds: [i64], mask: i64, partition: str, origin: str, prompt_partition: str, prompt_origin: str,
+               prompt_kinds: [i64]) -> bool
+  requires len(kinds) <= 62
+{
+  let mut j: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(kinds)
+    invariant 0 <= i && i <= len(kinds)
+    invariant 0 <= j && j <= i && j <= len(prompt_kinds)
+    decreases len(kinds) - i
+  {
+    if (mask & (1 << i)) != 0 {
+      if j >= len(prompt_kinds) || prompt_kinds[j] != kinds[i] {
+        return false;
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return j == len(prompt_kinds) && string_eq(partition, prompt_partition) && string_eq(origin, prompt_origin);
+}
+
+// settle: per waiter -2 stale (refuse) or its decide code (0 answer true, -1 answer false, > 0 stays); the last element
+// is the prompt action: 0 clear, 1 keep, 2 a new prompt for the first waiter that stays
+pub fn settle_plan(kinds: [i64], starts: [i64], stored: [i64], once_gen: [i64], waiter_gen: [i64], part_gen: [i64],
+                   partitions: Vec<String>, origins: Vec<String>, has_prompt: bool, prompt_partition: str,
+                   prompt_origin: str, prompt_kinds: [i64]) -> Vec<i64> ! alloc
+  requires len(waiter_gen) <= 100000000000
+  requires len(starts) == len(waiter_gen) + 1 && len(part_gen) == len(waiter_gen)
+  requires len(partitions) == len(waiter_gen) && len(origins) == len(waiter_gen)
+  requires len(stored) == len(kinds) && len(once_gen) == len(kinds)
+  requires forall w in 0..len(waiter_gen): 0 <= starts[w] && starts[w] <= starts[w + 1]
+                                           && starts[w + 1] <= len(kinds) && starts[w + 1] - starts[w] <= 62
+  ensures len(result) == len(waiter_gen) + 1
+  ensures 0 <= result[len(waiter_gen)] && result[len(waiter_gen)] <= 2
+  ensures forall w in 0..len(waiter_gen): result[w] >= -2
+  ensures forall w in 0..len(waiter_gen): waiter_gen[w] != part_gen[w] ==> result[w] == -2
+{
+  let n: i64 = len(waiter_gen);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, n + 1);
+  let mut remaining: bool = false;
+  let mut keep: bool = false;
+  let mut w: i64 = 0;
+  while w < n
+    invariant 0 <= w && w <= n
+    invariant len(out) == w
+    invariant forall k in 0..len(out): out[k] >= -2
+    invariant forall k in 0..len(out): waiter_gen[k] != part_gen[k] ==> out[k] == -2
+    decreases n - w
+  {
+    if waiter_gen[w] != part_gen[w] {
+      out = vec_push::<i64>(move out, 0 - 2);
+    } else {
+      let lo: i64 = starts[w];
+      let hi: i64 = starts[w + 1];
+      let d: i64 = decide(subview(stored, lo, hi), subview(once_gen, lo, hi), waiter_gen[w]);
+      out = vec_push::<i64>(move out, d);
+      if d > 0 {
+        remaining = true;
+        if has_prompt && !keep && ask_matches(subview(kinds, lo, hi), d, vec_get::<String>(partitions, w),
+                                              vec_get::<String>(origins, w), prompt_partition, prompt_origin,
+                                              prompt_kinds) {
+          keep = true;
+        }
+      }
+    }
+    w = w + 1;
+  }
+  if !remaining {
+    out = vec_push::<i64>(move out, 0);
+  } else if keep {
+    out = vec_push::<i64>(move out, 1);
+  } else {
+    out = vec_push::<i64>(move out, 2);
+  }
+  return move out;
+}
+
+// request: 0 answer false, 1 answer true, 2 refuse (WAITING_LIMIT waiters), 3 enqueue and settle
+pub fn request_code(decision: i64, waiting: i64) -> i64
+  ensures decision == 0 ==> result == 1
+  ensures decision < 0 ==> result == 0
+  ensures (decision > 0 && waiting >= 20) ==> result == 2
+  ensures (decision > 0 && waiting < 20) ==> result == 3
+{
+  if decision == 0 {
+    return 1;
+  }
+  if decision < 0 {
+    return 0;
+  }
+  if waiting >= waiting_limit() {
+    return 2;
+  }
+  return 3;
+}
+
+// answer: 0 stale or wrong prompt (false), 1 store allow, 2 store block, 3 once marks at the prompt gen, 4 dismiss
+pub fn answer_code(has_prompt: bool, prompt_id: str, id: str, prompt_gen: i64, part_gen: i64, answer: str) -> i64
+  ensures 0 <= result && result <= 4
+  ensures (!has_prompt || prompt_gen != part_gen) ==> result == 0
+{
+  if !has_prompt || !string_eq(prompt_id, id) || prompt_gen != part_gen {
+    return 0;
+  }
+  if string_eq(answer, "allow") {
+    return 1;
+  }
+  if string_eq(answer, "block") {
+    return 2;
+  }
+  if string_eq(answer, "once") {
+    return 3;
+  }
+  return 4;
+}
+
+// answer's dismiss: per waiter 1 refuse (decided at its own gen it asks with the prompt's key) or 0 keep
+pub fn dismiss_plan(kinds: [i64], starts: [i64], stored: [i64], once_gen: [i64], waiter_gen: [i64],
+                    partitions: Vec<String>, origins: Vec<String>, prompt_partition: str, prompt_origin: str,
+                    prompt_kinds: [i64]) -> Vec<i64> ! alloc
+  requires len(waiter_gen) <= 100000000000
+  requires len(starts) == len(waiter_gen) + 1
+  requires len(partitions) == len(waiter_gen) && len(origins) == len(waiter_gen)
+  requires len(stored) == len(kinds) && len(once_gen) == len(kinds)
+  requires forall w in 0..len(waiter_gen): 0 <= starts[w] && starts[w] <= starts[w + 1]
+                                           && starts[w + 1] <= len(kinds) && starts[w + 1] - starts[w] <= 62
+  ensures len(result) == len(waiter_gen)
+  ensures forall w in 0..len(waiter_gen): result[w] == 0 || result[w] == 1
+{
+  let n: i64 = len(waiter_gen);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, n);
+  let mut w: i64 = 0;
+  while w < n
+    invariant 0 <= w && w <= n
+    invariant len(out) == w
+    invariant forall k in 0..len(out): out[k] == 0 || out[k] == 1
+    decreases n - w
+  {
+    let lo: i64 = starts[w];
+    let hi: i64 = starts[w + 1];
+    let d: i64 = decide(subview(stored, lo, hi), subview(once_gen, lo, hi), waiter_gen[w]);
+    if d > 0 && ask_matches(subview(kinds, lo, hi), d, vec_get::<String>(partitions, w), vec_get::<String>(origins, w),
+                            prompt_partition, prompt_origin, prompt_kinds) {
+      out = vec_push::<i64>(move out, 1);
+    } else {
+      out = vec_push::<i64>(move out, 0);
+    }
+    w = w + 1;
+  }
+  return move out;
+}
+
+// invalidate for one queue: per waiter 1 refuse (its partition) or 0 keep; the last element -1 = the queue has no such
+// waiter (untouched), 0 = prompt kept, 1 = prompt dropped
+pub fn invalidate_plan(partitions: Vec<String>, partition: str, has_prompt: bool, prompt_partition: str) -> Vec<i64>
+  ! alloc
+  requires len(partitions) <= 100000000000
+  ensures len(result) == len(partitions) + 1
+  ensures -1 <= result[len(partitions)] && result[len(partitions)] <= 1
+  ensures forall w in 0..len(partitions): result[w] == 0 || result[w] == 1
+  ensures len(partitions) == 0 ==> result[0] == -1
+{
+  let n: i64 = len(partitions);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, n + 1);
+  let mut any: bool = false;
+  let mut w: i64 = 0;
+  while w < n
+    invariant 0 <= w && w <= n
+    invariant len(out) == w
+    invariant forall k in 0..len(out): out[k] == 0 || out[k] == 1
+    invariant w == 0 ==> !any
+    decreases n - w
+  {
+    if string_eq(vec_get::<String>(partitions, w), partition) {
+      out = vec_push::<i64>(move out, 1);
+      any = true;
+    } else {
+      out = vec_push::<i64>(move out, 0);
+    }
+    w = w + 1;
+  }
+  if !any {
+    out = vec_push::<i64>(move out, 0 - 1);
+  } else if has_prompt && string_eq(prompt_partition, partition) {
+    out = vec_push::<i64>(move out, 1);
+  } else {
+    out = vec_push::<i64>(move out, 0);
+  }
+  return move out;
+}
+
+// remove: `key.startsWith(`${partition}\n`) && key.endsWith(`\n${origin}\n${kind}`)`
+pub fn once_key_drop(key: str, partition: str, origin: str, kind: str) -> bool
+  ensures len(key) < len(partition) + 1 ==> !result
+  ensures len(key) < len(origin) + len(kind) + 2 ==> !result
+{
+  let n: i64 = len(key);
+  let p: i64 = len(partition);
+  if p + 1 > n || !eq_range(key, 0, partition, 0, p) || key[p] != 10 {
+    return false;
+  }
+  let o: i64 = len(origin);
+  let t: i64 = len(kind);
+  let s: i64 = o + t + 2;
+  if s > n {
+    return false;
+  }
+  let at: i64 = n - s;
+  return key[at] == 10 && eq_range(key, at + 1, origin, 0, o) && key[n - t - 1] == 10 && eq_range(key, n - t, kind, 0, t);
+}
