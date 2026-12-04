@@ -1,0 +1,301 @@
+// LMAP-CR: budget refusal / continue text of Lair 17101ad5 src/backend/request-budget.ts (COUNTER_NAME l68,
+// BUDGET_TEXT refusal / continueText / cardMissing l75, NO_LIMIT_TEXT l110, limitText l113, amountText l118,
+// refusalWire l124, refusal l131, continueText l136, cardMissing l141, budgetUnitOf l157) and DEFAULT_BUDGET of
+// src/shared/request-budget.ts:26, ported from hand/budgettext.rs with the same fns in the same order.
+// lang: 0 ko, 1 en (the host maps any other value to ko). reason: BUDGET_COUNTERS order (src/shared/schedule-lists.ts:39):
+// 0 time, 1 delegations, 2 commands, 3 reviews, 4 checks. `used` holds the 4 counts, `limits` timeMinutes then the 4
+// counts (BUDGET_COUNT_KEYS, src/shared/request-budget.ts:23). Texts are UTF-8 str / String; integers are pushed with
+// string_push_int inside +-2^53 (JS String(n) of a safe integer). Everything above the WIRE line builds on both back
+// ends; on rs/llvm run.py cuts the file there and appends wire_llvm.pruv (per-field refusal_wire entries: a struct
+// result with a String field is rs/rust only, R-6f-16 / LGRECOUT-L1 / LMAPAH-G1).
+
+// ---------------------------------------------------------------- DEFAULT_BUDGET (shared/request-budget.ts:26)
+pub fn default_time_minutes() -> i64
+  ensures result == 120
+{
+  return 120;
+}
+
+pub fn default_delegations() -> i64
+  ensures result == 24
+{
+  return 24;
+}
+
+pub fn default_commands() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+pub fn default_reviews() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+pub fn default_checks() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+// ---------------------------------------------------------------- tables
+// COUNTER_NAME[reason][lang]
+fn counter_name(reason: i64, lang: i64) -> str
+  ensures lang != 1 || (len(result) >= 4 && len(result) <= 11)
+  ensures lang == 1 || (len(result) >= 6 && len(result) <= 14)
+{
+  if lang == 1 {
+    if reason == 0 {
+      return "time";
+    } else if reason == 1 {
+      return "delegations";
+    } else if reason == 2 {
+      return "commands";
+    } else if reason == 3 {
+      return "reviews";
+    }
+    return "checks";
+  }
+  if reason == 0 {
+    return "시간";
+  } else if reason == 1 {
+    return "위임";
+  } else if reason == 2 {
+    return "빌드·명령";
+  } else if reason == 3 {
+    return "감사";
+  }
+  return "실제 확인";
+}
+
+// the BudgetCounter id (wire key suffix)
+fn counter_key(reason: i64) -> str
+  ensures reason != 0 || len(result) == 4
+  ensures reason != 1 || len(result) == 11
+  ensures reason != 2 || len(result) == 8
+  ensures reason != 3 || len(result) == 7
+  ensures reason != 4 || len(result) == 6
+{
+  if reason == 0 {
+    return "time";
+  } else if reason == 1 {
+    return "delegations";
+  } else if reason == 2 {
+    return "commands";
+  } else if reason == 3 {
+    return "reviews";
+  }
+  return "checks";
+}
+
+// NO_LIMIT_TEXT[lang]
+fn no_limit(lang: i64) -> str
+  ensures lang != 1 || len(result) == 8
+  ensures lang == 1 || len(result) == 13
+{
+  if lang == 1 {
+    return "no limit";
+  }
+  return "제한 없음";
+}
+
+// BUDGET_TEXT.refusal[lang] around `${counter} ${amount}`
+fn refusal_pre(lang: i64) -> str
+  ensures lang != 1 || len(result) == 26
+  ensures lang == 1 || len(result) == 14
+{
+  if lang == 1 {
+    return "The request budget limit (";
+  }
+  return "예산 한도(";
+}
+
+fn refusal_post(lang: i64) -> str
+  ensures lang != 1 || len(result) == 175
+  ensures lang == 1 || len(result) == 191
+{
+  if lang == 1 {
+    return ") was reached, so work is paused until the user extends it or ends it. Do not try new delegations or commands; briefly report the results so far and what you could not verify.";
+  }
+  return ")에 닿아 사용자가 늘리거나 끝내기를 고를 때까지 멈춘다. 새 위임·명령을 시도하지 않고 지금까지 결과와 확인하지 못한 것만 짧게 보고한다.";
+}
+
+// BUDGET_TEXT.continueText[lang] around `${counter} ${amount}`
+fn continue_pre(lang: i64) -> str
+  ensures lang != 1 || len(result) == 42
+  ensures lang == 1 || len(result) == 27
+{
+  if lang == 1 {
+    return "The user raised the request budget limit (";
+  }
+  return "사용자가 예산 한도(";
+}
+
+fn continue_post(lang: i64) -> str
+  ensures lang != 1 || len(result) == 136
+  ensures lang == 1 || len(result) == 164
+{
+  if lang == 1 {
+    return "). The tool call that was cut off earlier was stopped by the app at this budget limit, not by the user. Continue from where you stopped.";
+  }
+  return ")를 늘렸다. 앞서 끊긴 도구 호출은 사용자 중단이 아니라 이 예산 한도에 닿아 앱이 멈춘 것이다. 멈춘 지점에서 이어 간다.";
+}
+
+// ---------------------------------------------------------------- limitText / amountText
+// limitText into the caller's builder
+fn push_limit(take s: String, unlimited: bool, limit: i64, lang: i64) -> String ! alloc
+  requires -9007199254740991 <= limit && limit <= 9007199254740991 && len(s) <= 1048576
+  ensures !unlimited || lang != 1 || len(result) == len(s) + 8
+  ensures !unlimited || lang == 1 || len(result) == len(s) + 13
+  ensures unlimited || (len(result) >= len(s) + 1 && len(result) <= len(s) + 17)
+{
+  let mut o: String = move s;
+  if unlimited {
+    let nl: str = no_limit(lang);
+    o = string_push_str(move o, nl);
+  } else {
+    o = string_push_int(move o, limit);
+  }
+  return move o;
+}
+
+pub fn limit_text(unlimited: bool, limit: i64, lang: i64) -> String ! alloc
+  requires -9007199254740991 <= limit && limit <= 9007199254740991
+  ensures !unlimited || lang != 1 || len(result) == 8
+  ensures !unlimited || lang == 1 || len(result) == 13
+  ensures unlimited || (len(result) >= 1 && len(result) <= 17)
+{
+  let mut s: String = string_with_capacity(20);
+  s = push_limit(move s, unlimited, limit, lang);
+  return move s;
+}
+
+// amountText into the caller's builder: `${used}/${limitText(limit)}`, time in whole minutes
+fn push_amount(take s: String, reason: i64, used_ms: i64, used: [i64], limits: [i64], unlimited: bool, lang: i64)
+  -> String ! alloc
+  requires 0 <= reason && reason <= 4 && len(used) == 4 && len(limits) == 5
+  requires 0 <= used_ms && used_ms <= 9007199254740991 && len(s) <= 1024
+  requires forall i in 0..4: -9007199254740991 <= used[i] && used[i] <= 9007199254740991
+  requires forall i in 0..5: -9007199254740991 <= limits[i] && limits[i] <= 9007199254740991
+  ensures len(result) >= len(s) + 3 && len(result) <= len(s) + 35
+{
+  let mut o: String = move s;
+  if reason == 0 {
+    o = string_push_int(move o, used_ms / 60000);
+  } else {
+    o = string_push_int(move o, used[reason - 1]);
+  }
+  o = string_push_char(move o, 47);
+  o = push_limit(move o, unlimited, limits[reason], lang);
+  return move o;
+}
+
+// pre + counter + ' ' + amount + post
+fn budget_text(pre: str, post: str, reason: i64, used_ms: i64, used: [i64], limits: [i64], unlimited: bool,
+  lang: i64) -> String ! alloc
+  requires 0 <= reason && reason <= 4 && len(used) == 4 && len(limits) == 5
+  requires 0 <= used_ms && used_ms <= 9007199254740991
+  requires forall i in 0..4: -9007199254740991 <= used[i] && used[i] <= 9007199254740991
+  requires forall i in 0..5: -9007199254740991 <= limits[i] && limits[i] <= 9007199254740991
+  requires len(pre) <= 64 && len(post) <= 256
+  ensures lang != 1 || (len(result) >= len(pre) + len(post) + 8 && len(result) <= len(pre) + len(post) + 47)
+  ensures lang == 1 || (len(result) >= len(pre) + len(post) + 10 && len(result) <= len(pre) + len(post) + 50)
+{
+  let name: str = counter_name(reason, lang);
+  let mut s: String = string_with_capacity(len(pre) + len(name) + len(post) + 42);
+  s = string_push_str(move s, pre);
+  s = string_push_str(move s, name);
+  s = string_push_char(move s, 32);
+  s = push_amount(move s, reason, used_ms, used, limits, unlimited, lang);
+  s = string_push_str(move s, post);
+  return move s;
+}
+
+// ---------------------------------------------------------------- entries
+pub fn budget_refusal(reason: i64, used_ms: i64, used: [i64], limits: [i64], unlimited: bool, lang: i64)
+  -> String ! alloc
+  requires 0 <= reason && reason <= 4 && len(used) == 4 && len(limits) == 5
+  requires 0 <= used_ms && used_ms <= 9007199254740991
+  requires forall i in 0..4: -9007199254740991 <= used[i] && used[i] <= 9007199254740991
+  requires forall i in 0..5: -9007199254740991 <= limits[i] && limits[i] <= 9007199254740991
+  ensures lang != 1 || (len(result) >= 209 && len(result) <= 248)
+  ensures lang == 1 || (len(result) >= 215 && len(result) <= 255)
+{
+  let pre: str = refusal_pre(lang);
+  let post: str = refusal_post(lang);
+  return budget_text(pre, post, reason, used_ms, used, limits, unlimited, lang);
+}
+
+pub fn budget_continue_text(reason: i64, used_ms: i64, used: [i64], limits: [i64], unlimited: bool, lang: i64)
+  -> String ! alloc
+  requires 0 <= reason && reason <= 4 && len(used) == 4 && len(limits) == 5
+  requires 0 <= used_ms && used_ms <= 9007199254740991
+  requires forall i in 0..4: -9007199254740991 <= used[i] && used[i] <= 9007199254740991
+  requires forall i in 0..5: -9007199254740991 <= limits[i] && limits[i] <= 9007199254740991
+  ensures lang != 1 || (len(result) >= 186 && len(result) <= 225)
+  ensures lang == 1 || (len(result) >= 201 && len(result) <= 241)
+{
+  let pre: str = continue_pre(lang);
+  let post: str = continue_post(lang);
+  return budget_text(pre, post, reason, used_ms, used, limits, unlimited, lang);
+}
+
+pub fn budget_card_missing(lang: i64) -> String ! alloc
+  ensures lang != 1 || len(result) == 217
+  ensures lang == 1 || len(result) == 228
+{
+  if lang == 1 {
+    return string_from("Before delegating, write the deliverable and the done conditions with the work_card tool. Example: work_card {deliverable: \"one results table\", done: [\"each row cites file:line\"]}. Then call the same delegation again.");
+  }
+  return string_from("위임 전에 work_card 도구로 산출물과 완료 조건을 먼저 적는다. 예: work_card {deliverable: \"조사 결과 표 한 장\", done: [\"항목마다 근거 파일:줄\"]}. 적은 뒤 같은 위임을 다시 부른다.");
+}
+
+pub struct BudgetUnit { time_minutes: i64, delegations: i64, commands: i64, reviews: i64, checks: i64,
+  default_unlimited: bool }
+
+// budgetUnitOf(setting | undefined): no setting -> DEFAULT_BUDGET with defaultUnlimited
+pub fn budget_unit_of(has: bool, limits: [i64]) -> BudgetUnit
+  requires len(limits) == 5
+  ensures result.default_unlimited == !has
+  ensures has || (result.time_minutes == 120 && result.delegations == 24 && result.commands == 3 &&
+    result.reviews == 2 && result.checks == 1)
+  ensures !has || (result.time_minutes == limits[0] && result.delegations == limits[1] &&
+    result.commands == limits[2] && result.reviews == limits[3] && result.checks == limits[4])
+{
+  if !has {
+    return BudgetUnit { time_minutes: default_time_minutes(), delegations: default_delegations(),
+      commands: default_commands(), reviews: default_reviews(), checks: default_checks(), default_unlimited: true };
+  }
+  return BudgetUnit { time_minutes: limits[0], delegations: limits[1], commands: limits[2], reviews: limits[3],
+    checks: limits[4], default_unlimited: false };
+}
+
+// ---------------------------------------------------------------- WIRE (rs/llvm: wire_llvm.pruv instead)
+pub struct WireText { key: String, used: i64, limit: i64 }
+
+// refusalWire: key budget.refusal.<counter>, args {used, limit} (time in minutes)
+pub fn refusal_wire(reason: i64, used_ms: i64, used: [i64], limits: [i64]) -> WireText ! alloc
+  requires 0 <= reason && reason <= 4 && len(used) == 4 && len(limits) == 5 && used_ms >= 0
+  ensures reason != 0 || len(result.key) == 19
+  ensures reason != 1 || len(result.key) == 26
+  ensures reason != 2 || len(result.key) == 23
+  ensures reason != 3 || len(result.key) == 22
+  ensures reason != 4 || len(result.key) == 21
+  ensures result.limit == limits[reason]
+  ensures reason != 0 || result.used == used_ms / 60000
+  ensures reason == 0 || result.used == used[reason - 1]
+{
+  let mut key: String = string_with_capacity(26);
+  key = string_push_str(move key, "budget.refusal.");
+  let ck: str = counter_key(reason);
+  key = string_push_str(move key, ck);
+  let mut u: i64 = 0;
+  if reason == 0 {
+    u = used_ms / 60000;
+  } else {
+    u = used[reason - 1];
+  }
+  return WireText { key: move key, used: u, limit: limits[reason] };
+}
