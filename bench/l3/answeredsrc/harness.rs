@@ -122,10 +122,10 @@ fn perf(rounds: usize, cell: &str) {
             black_box(&rs).iter().map(|(f, b, d)| sol::answered_source_kind(*f, b, d) as u64).sum::<u64>()
         }).sum())),
         ("name_hand", Box::new(|| (0..reps).map(|_| {
-            black_box(&rs).iter().map(|(f, b, d)| hand::answered_source_name(*f, b, d).bytes().len() as u64).sum::<u64>()
+            black_box(&rs).iter().map(|(f, b, d)| black_box(hand::answered_source_name(*f, b, d)).bytes().len() as u64).sum::<u64>()
         }).sum())),
         ("name_pruv", Box::new(|| (0..reps).map(|_| {
-            black_box(&rs).iter().map(|(f, b, d)| sol::answered_source_name(*f, b, d).bytes().len() as u64).sum::<u64>()
+            black_box(&rs).iter().map(|(f, b, d)| black_box(sol::answered_source_name(*f, b, d)).bytes().len() as u64).sum::<u64>()
         }).sum())),
     ];
     // each hand / pruv pair is timed round by round in alternation (which one goes first alternates too)
