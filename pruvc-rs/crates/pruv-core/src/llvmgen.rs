@@ -8435,6 +8435,9 @@ impl<'a> FnGen<'a> {
         let pending = self.temps.last().map_or(0, |temps| temps.len());
         if update { self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(x.clone()); }
         let mut y = if capacity { x } else { self.ev(arg(&e.args, 1)?, false)? };
+        // LG-LLVM-6 (per-push guards): a `char` value is a Unicode scalar by its type (a literal, a decoded char of a
+        // valid str, or a checked conversion), as Rust's `push(c: char)` takes it; only an i64 code point is checked
+        let typed_char = matches!(y.k, Kind::Narrow(w) if w.is_char());
         if let Kind::Narrow(w) = y.k {
             if w.is_char() {
                 // R-6g8-2b: a char argument is its code point (u32), widened to the i64 shim value
@@ -8481,11 +8484,13 @@ impl<'a> FnGen<'a> {
         } else if n == "string_push_str" {
             (y.a.clone(), y.b.clone())
         } else {
-            let unicode = self.op(format!("icmp ule i64 {}, 1114111", y.a))?;
-            let delta = self.op(format!("sub i64 {}, 55296", y.a))?;
-            let scalar = self.op(format!("icmp uge i64 {delta}, 2048"))?;
-            let ok = self.op(format!("and i1 {unicode}, {scalar}"))?;
-            self.string_guard(&ok, n, "c is a Unicode scalar value")?;
+            if !typed_char {
+                let unicode = self.op(format!("icmp ule i64 {}, 1114111", y.a))?;
+                let delta = self.op(format!("sub i64 {}, 55296", y.a))?;
+                let scalar = self.op(format!("icmp uge i64 {delta}, 2048"))?;
+                let ok = self.op(format!("and i1 {unicode}, {scalar}"))?;
+                self.string_guard(&ok, n, "c is a Unicode scalar value")?;
+            }
             let ok = self.op(format!("icmp ule i64 {len}, 1099511627772"))?;
             self.string_guard(&ok, n, "len(s) + 4 <= 2^40")?;
             // LMAPAH-G2: the UTF-8 width first; the bytes are stored straight into the buffer below (no stack copy
@@ -8498,8 +8503,12 @@ impl<'a> FnGen<'a> {
             (String::new(), self.op(format!("select i1 {w0}, i64 1, i64 {w1}"))?)
         };
         let required = self.op(format!("add i64 {len}, {add}"))?;
-        let ok = self.op(format!("icmp ule i64 {required}, 1099511627776"))?;
-        self.string_guard(&ok, n, "len(s) + len(text) <= 2^40")?;
+        // push_char / prepend_char / push_int / push_f64 checked `len(s) + width bound <= 2^40` above (add <= that
+        // bound), which implies this one; the others (push_str, reserve, with_capacity) check it here
+        if !matches!(n, "string_push_char" | "string_prepend_char" | "string_push_int" | "string_push_f64") {
+            let ok = self.op(format!("icmp ule i64 {required}, 1099511627776"))?;
+            self.string_guard(&ok, n, "len(s) + len(text) <= 2^40")?;
+        }
         if update {
             if self.m.foreign_budget.is_some() {
                 let count = match n {
@@ -8834,15 +8843,18 @@ impl<'a> FnGen<'a> {
                     return if elem == "bool" { Ok(V::new(Kind::I1, self.op(format!("icmp ne i8 {value}, 0"))?)) }
                         else { Ok(V::new(vkind(elem), value)) };
                 }
-                let value = self.op(format!("load {lt}, ptr {p}"))?;
                 if elem == "string" {
-                    let data = self.op(format!("extractvalue {ARR} {value}, 0"))?;
-                    let len = self.op(format!("extractvalue {ARR} {value}, 1"))?;
+                    // LMAPAU-P1: the ptr and len words only; a read host Vec<String> is the host buffer read from 8
+                    // bytes in (bindings STRINGS_VIEW), whose third word is not this element's (past the buffer for the last)
+                    let data = self.op(format!("load ptr, ptr {p}"))?;
+                    let lp = self.op(format!("getelementptr inbounds {ARR}, ptr {p}, i32 0, i32 1"))?;
+                    let len = self.op(format!("load i64, ptr {lp}"))?;
                     let mut view = V::with_b(Kind::Arr, data, len);
                     view.layout = "i8";
                     view.ty = Some(STR.into());
                     return Ok(view);
                 }
+                let value = self.op(format!("load {lt}, ptr {p}"))?;
                 Ok(V::agg_p(value, elem, p))
             }
             _ => Err(IDX_ERR.to_string()),
@@ -11535,7 +11547,17 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
     {
         let mut g = FnGen::new(m, tt, &funcs, &df, true);
         g.place("start");
-        let value = g.op(format!("load {header}, ptr %src"))?;
+        let value = if elem == "u8" && !deque {
+            // LMAPAU-P1: a String element of a read host Vec<String> (bindings STRINGS_VIEW) has a valid ptr and len
+            // word only, so the clone reads those two words (its cap is not used)
+            let d = g.op("load ptr, ptr %src".to_string())?;
+            let lp = g9_gep(&mut g, header, "%src", 1)?;
+            let l = g.op(format!("load i64, ptr {lp}"))?;
+            let a = g.op(format!("insertvalue {header} zeroinitializer, ptr {d}, 0"))?;
+            g.op(format!("insertvalue {header} {a}, i64 {l}, 1"))?
+        } else {
+            g.op(format!("load {header}, ptr %src"))?
+        };
         let vec = NativeVec::unpack(&mut g, &value, deque)?;
         let (src, len) = (&vec.data, &vec.len);
         let empty = g.label("vempty");

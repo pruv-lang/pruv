@@ -1330,9 +1330,19 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let e = format!("%field.{}.0", mangle(&p.name));
             [format!("  call void @pruv_owned_check_v1(ptr {e}, i64 1, i64 1)"), format!("  call void @pruv_check_utf8(ptr {e}.d, i64 {e}.n)")]
         }).collect();
+        // LMAPAU-P1: the binding hands the host `&[String]` buffer itself (Rust's { cap, ptr, len } String read from
+        // 8 bytes in), so an element's third word is the next String's cap or, for the last one, past the buffer: the
+        // typed scan reads only the length word (one scalar load), never the whole element
+        let typed_ld: Vec<(String, Option<String>)> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).flat_map(|p| {
+            let e = format!("%field.{}.0", mangle(&p.name));
+            [(format!("  {e}.v = load {{ ptr, i64, i64 }}, ptr {e}"), Some(format!("  {e}.np = getelementptr inbounds {{ ptr, i64, i64 }}, ptr {e}, i32 0, i32 1"))),
+             (format!("  {e}.d = extractvalue {{ ptr, i64, i64 }} {e}.v, 0"), None),
+             (format!("  {e}.n = extractvalue {{ ptr, i64, i64 }} {e}.v, 1"), Some(format!("  {e}.n = load i64, ptr {e}.np")))]
+        }).collect();
         let tb: Vec<&str> = body
             .iter()
-            .map(|x| x.as_str())
+            .map(|x| typed_ld.iter().find(|(o, _)| o == x).map_or(Some(x.as_str()), |(_, r)| r.as_deref()))
+            .flatten()
             .filter(|line| {
                 if typed_vs.iter().any(|t| t == *line) {
                     return false;
