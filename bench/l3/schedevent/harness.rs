@@ -2,8 +2,7 @@
 // LMAP-CK harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times hand and Pruv
 // (cell M or L). The compiled Pruv module and hand Rust are the SOL / HAND path slots. The host part lives here: it reads
 // the schedule record (JS truthiness) into the entry params and rebuilds `{event, pending}` from the kind code.
-// @PRUV_OPT@ is the Pruv call for the `Option<String>` entry: on rs/rust the entry itself, on rs/llvm (LGOPTSTR-L1:
-// the module without that entry) the (has, text) pair entry. Case encodings as judge.mjs.
+// Case encodings as judge.mjs.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -37,8 +36,6 @@ fn rebuild(kind: i64) -> String {
     }
 }
 
-fn pruv_opt(local: bool, watch: bool, o: &Option<String>, f: i64, s: i64) -> bool { @PRUV_OPT@ }
-
 // R repeat github pending latest | F local watch state result failSeq seenFailSeq
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
@@ -60,7 +57,7 @@ fn case(line: &str) -> String {
             let (has, text) = (o.is_some(), o.as_deref().unwrap_or(""));
             let h = format!("{}{}", b(hand::schedule_failure_unseen(l, wa, &o, f, s)),
                             b(hand::schedule_failure_unseen_pair(l, wa, has, text, f, s)));
-            let p = format!("{}{}", b(pruv_opt(l, wa, &o, f, s)), b(sol::schedule_failure_unseen_pair(l, wa, has, text, f, s)));
+            let p = format!("{}{}", b(sol::schedule_failure_unseen(l, wa, &o, f, s)), b(sol::schedule_failure_unseen_pair(l, wa, has, text, f, s)));
             format!("{h}\t{p}")
         }
         _ => panic!("bad case {line}"),
@@ -102,7 +99,7 @@ fn perf(rounds: usize, cell: &str) {
         ("kind_hand", Box::new(|| (0..reps).map(|_| ss.iter().map(|x| hand::schedule_run_event_kind(black_box(x.rg), x.hg, x.pc, x.ft, x.hl) as u64).sum::<u64>()).sum())),
         ("kind_pruv", Box::new(|| (0..reps).map(|_| ss.iter().map(|x| sol::schedule_run_event_kind(black_box(x.rg), x.hg, x.pc, x.ft, x.hl) as u64).sum::<u64>()).sum())),
         ("opt_hand", Box::new(|| (0..reps).map(|_| ss.iter().map(|x| hand::schedule_failure_unseen(black_box(x.local), x.watch, black_box(&x.res), x.f, x.s) as u64).sum::<u64>()).sum())),
-        ("opt_pruv", Box::new(|| (0..reps).map(|_| ss.iter().map(|x| pruv_opt(black_box(x.local), x.watch, black_box(&x.res), x.f, x.s) as u64).sum::<u64>()).sum())),
+        ("opt_pruv", Box::new(|| (0..reps).map(|_| ss.iter().map(|x| sol::schedule_failure_unseen(black_box(x.local), x.watch, black_box(&x.res), x.f, x.s) as u64).sum::<u64>()).sum())),
         ("pair_hand", Box::new(|| (0..reps).map(|_| ss.iter().map(|x| hand::schedule_failure_unseen_pair(black_box(x.local), x.watch, x.res.is_some(), black_box(x.res.as_deref().unwrap_or("")), x.f, x.s) as u64).sum::<u64>()).sum())),
         ("pair_pruv", Box::new(|| (0..reps).map(|_| ss.iter().map(|x| sol::schedule_failure_unseen_pair(black_box(x.local), x.watch, x.res.is_some(), black_box(x.res.as_deref().unwrap_or("")), x.f, x.s) as u64).sum::<u64>()).sum())),
     ];

@@ -12,7 +12,7 @@ LAIR_COMMIT = 'f5eacd9d'
 SOURCE = 'src/backend/release-notes-state.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
-LANES = c.PAIRS   # rs/rust and rs/llvm; on rs/llvm the `V` cell (Option<String> entry param) is off, LGOPTSTR-L1
+LANES = c.PAIRS   # rs/rust and rs/llvm, both on the same root.pruv
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
@@ -157,7 +157,7 @@ def gen_cases():
                 cases.append(r_case({'t': 'rec', 'seen': seen, 'show': r.choice(SHOW_FORMS), 'extra': int(r.random() < 0.2)}))
         else:
             cases.append({'p': 'V', **v_case(r.random() < 0.8, r.random() < 0.7, hx(r_version(r)), r.random() < 0.5, r.random() < 0.5)})
-    # every V case also as W (the pair entry, both back ends)
+    # every V case also as W (the pair entry)
     cases += [{**cs, 'p': 'W'} for cs in cases if cs['p'] == 'V']
     return cases
 
@@ -184,11 +184,7 @@ def manifest(root):
     return m
 
 
-VIEW_RUST = '{ let opt: Option<String> = if has { Some(seen.clone()) } else { None }; show_opt($m::release_notes_view_seen(&opt)) }'
 OUTIMPL = 'impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes_of(&self) -> &[u8] { self.as_slice() } }'
-VIEW_LLVM = '"skip".to_string()'
-# rs/llvm: the Option<String> entry param is refused for the whole module (LGOPTSTR-L1), so its build drops that one fn
-VIEW_FN = re.compile(r'// releaseNotesView: value\?\.seen \?\? null.*?\n}\n\n', re.S)
 
 
 def build(backend, tag, root=None):
@@ -196,13 +192,6 @@ def build(backend, tag, root=None):
     root = Path(root or ROOT)
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    if backend == 'llvm':
-        text = root.read_text()
-        cut, k = VIEW_FN.subn('', text)
-        assert k == 1
-        lroot = out / 'root.pruv'
-        lroot.write_text(cut)
-        root = lroot
     sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
         return None, sol['errors'] or sol['stderr']
@@ -213,7 +202,6 @@ def build(backend, tag, root=None):
             raise RuntimeError(err)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@VIEW@', VIEW_LLVM if sol['ll'] else VIEW_RUST)
                        .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
@@ -241,17 +229,14 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases)
-    diffs, skipped = [], 0
+    diffs = []
     for cs, want, line in zip(cases, expect, got):
         h, s = line.split('\t')
         res = {'hand': h, 'pruv': s}
-        if s == 'skip':
-            skipped += 1
-            continue
         for lane in lanes:
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, skipped), None
+    return diffs, None
 
 
 def run_cases(cases, expect):
@@ -263,14 +248,13 @@ def run_cases(cases, expect):
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, skipped = res
+        diffs = res
         by, per = {}, {}
         for lane, cs, _, _ in diffs:
             by[f"{lane}:{cs['p']}"] = by.get(f"{lane}:{cs['p']}", 0) + 1
         for cs in cases:
             per[cs['p']] = per.get(cs['p'], 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}; '
-              f'V cells off (LGOPTSTR-L1): {skipped}')
+        print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}')
         for lane, cs, want, got in diffs[:10]:
             print('  DIFF', lane, str(cs)[:300], '\n    want', want[:200], '\n    got ', got[:200])
         failed |= bool(diffs)
@@ -313,7 +297,7 @@ def run_mutants(cases, expect):
             status = f'rejected ({code})'
         else:
             res, rerr = compare(exe, cases, expect, lanes=('pruv',))
-            status = 'detected (runner failed)' if rerr else f'detected ({len(res[0])} cases)' if res[0] else 'SURVIVED'
+            status = 'detected (runner failed)' if rerr else f'detected ({len(res)} cases)' if res else 'SURVIVED'
         results.append({'mutant': name, 'status': status})
         print(f'mutant {name}: {status}', flush=True)
     (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))

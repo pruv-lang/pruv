@@ -105,7 +105,7 @@ pub fn release_notes_view_seen(seen: Option<String>) -> Option<String> ! alloc
   }
 }
 
-// the same as a (has, seen) pair (rs/llvm stand-in while it refuses an `Option<String>` entry param, LGOPTSTR-L1)
+// the same as a (has, seen) pair
 pub fn release_notes_view_seen_pair(has: bool, seen: str) -> Option<String> ! alloc
   ensures is_some(result) == has
   ensures is_some(result) ==> (len(some_val(result)) == len(seen) && (forall j in 0..len(seen): some_val(result)[j] == seen[j]))

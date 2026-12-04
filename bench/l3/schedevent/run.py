@@ -1,9 +1,7 @@
 """LMAP-CK runner: generated cases (boundaries + random) judged by Node on the Lair source at cabeafa5
 (src/logic/schedule-details.ts, the whole file), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of
 root.pruv; a structure check; perf cells against hand (M = 100 schedules x1000, L = 100,000 schedules).
-rs/llvm refuses the read `Option<String>` entry param of `schedule_failure_unseen` (LGOPTSTR-L1), so the rs/llvm build
-uses root.pruv without that entry (the `@opt-entry` block); there the harness's Option call goes to the
-(has, text) pair entry, and the run prints the refusal of the whole root.pruv on rs/llvm.
+Both back ends build the same root.pruv, read `Option<String>` entry param included.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import sys
@@ -36,11 +34,6 @@ ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/sche
 # the judged lines at LAIR_COMMIT: (first line, last line, sha256 prefix of the lines joined by '\n' plus '\n', first line)
 RANGE = (1, 26, '599b3576180e8bbe',
          '// 예약 목록의 파생 판단(PC 예약 패널 renderer/schedule-list.ts 와 폰 예약 투영 remote/phone-shapes.ts 가 같이 쓴다).')
-OPT_BLOCK = re.compile(r'// @opt-entry-begin.*?// @opt-entry-end\n', re.S)
-PRUV_OPT = {
-    'rust': 'sol::schedule_failure_unseen(local, watch, o, f, s)',
-    'llvm': 'sol::schedule_failure_unseen_pair(local, watch, o.is_some(), o.as_deref().unwrap_or(""), f, s)',
-}
 
 
 def source_text():
@@ -119,20 +112,8 @@ def manifest(root):
     return m
 
 
-def llvm_root(root):
-    """root.pruv without the `Option<String>` entry block, for rs/llvm (LGOPTSTR-L1)."""
-    d = Path(root).parent / 'llvm_root' if Path(root) != ROOT else WORK / 'llvm_root'
-    d.mkdir(exist_ok=True)
-    src = Path(root).read_text()
-    assert len(OPT_BLOCK.findall(src)) == 1
-    (d / 'root.pruv').write_text(OPT_BLOCK.sub('', src))
-    return d / 'root.pruv'
-
-
 def build(backend, tag, root=None):
     root = root or ROOT
-    if backend == 'llvm':
-        root = llvm_root(root)
     out = WORK / tag
     out.mkdir(exist_ok=True)
     flags = ['--manifest', str(manifest(root))] + (['--no-verify'] if args.no_verify else [])
@@ -145,23 +126,12 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@PRUV_OPT@', PRUV_OPT[backend]))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
     return exe, None
-
-
-def llvm_refusal():
-    """The whole root.pruv on rs/llvm: the `Option<String>` entry param is refused (LGOPTSTR-L1)."""
-    out = WORK / 'llvm_full'
-    out.mkdir(exist_ok=True)
-    sol = g.compile_pruv('rs', str(ROOT), str(out), 'llvm', ['--manifest', str(MANIFEST)])
-    errs = sol['errors'] or []
-    codes = [f"{e.get('stage')}/{e.get('code')} line {e.get('line')}" for e in errs if isinstance(e, dict)]
-    print(f"rs/llvm whole root.pruv: {'refused ' + ', '.join(codes) if sol['rc'] else 'ACCEPTED (LGOPTSTR-L1 closed? re-open the Option cell)'}")
 
 
 def judged_cases():
@@ -205,7 +175,6 @@ def run_cases(cases, expect):
         k = f'{cs[0]}:{e.split(chr(9))[0][:24]}'
         outs[k] = outs.get(k, 0) + 1
     print(f'judged outputs: {outs}')
-    llvm_refusal()
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
@@ -216,8 +185,7 @@ def run_cases(cases, expect):
         by = {}
         for lane, cs, _, _ in diffs:
             by[f'{lane}:{cs[0]}'] = by.get(f'{lane}:{cs[0]}', 0) + 1
-        note = '' if backend == 'rust' else ' (F: the Pruv Option column is the pair entry, LGOPTSTR-L1)'
-        print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}; KD: 0{note}')
+        print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}; KD: 0')
         for d in diffs[:6]:
             print('  DIFF', d)
         failed |= bool(diffs)
@@ -284,8 +252,7 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)'
-              + ('' if backend == 'rust' else ' -- opt on rs/llvm is the pair entry vs the hand Option fn, off gate (LGOPTSTR-L1)'))
+        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]

@@ -10,7 +10,7 @@ contracts pin the boundaries. Node runs the Lair file as the judge.
 |---|---|---|
 | `src/backend/release-notes-state.ts` `RELEASE_VERSION_PATTERN` | 8 | `release_version_ok(s: str) -> bool`: one forward byte loop (three runs of 1..5 ASCII digits joined by `.`, then the end) |
 | same file, `readReleaseNotesSetting` | 13-19 | `seen_kept` (shared predicate), entries `release_notes_read_kind` (0 `{}`, 1 seen only, 2 off only, 3 both) and `release_notes_read_seen` (the kept seen, '' when none) |
-| same file, `releaseNotesView` | 22-24 | `release_notes_view_seen(seen: Option<String>) -> Option<String>` (read `&Option<String>`, R-6f-15), `release_notes_view_seen_pair(has, seen)` (rs/llvm stand-in, LGOPTSTR-L1), `release_notes_view_show(set, show)` |
+| same file, `releaseNotesView` | 22-24 | `release_notes_view_seen(seen: Option<String>) -> Option<String>` (read `&Option<String>`, R-6f-15), `release_notes_view_seen_pair(has, seen)` (the same as a pair, as in the hand Rust), `release_notes_view_show(set, show)` |
 
 Host side (not ported): `isRecord` (line 10) and the `unknown` reads only feed the flags `is_record`, `seen_is_string`,
 `seen` ('' when not a string) and `show_is_false`; the host builds the result objects from the kind code and the field
@@ -46,9 +46,9 @@ is the end of input, as the port's `k == n`. No bug or accident rows.
 
 - Source: 24 lines (the whole file) match f5eacd9d.
 - Cases: 4059 (P 1498, R 1495, V 533, W 533; boundary pins + 3000 random, seed 1).
-  rs/rust: **0 unexplained differences**. rs/llvm: **0 unexplained differences**; its 533 `V` cells are off
-  (LGOPTSTR-L1: rs/llvm refuses the `Option<String>` entry param, so its build drops `release_notes_view_seen`; the
-  `W` pair cells run the same inputs there).
+  rs/rust: **0 unexplained differences**. rs/llvm: **0 unexplained differences**. Both back ends build the same
+  root.pruv and run the `V` cells through the `Option<String>` entry (rs/llvm since LG-OPT-STR-L; 2026-12-05 Mac rerun:
+  4059 cases, 0 unexplained differences on both, no cells off).
 - Mutants (rs/rust): 14 of 14 killed, none survived: 10 rejected by `ensures`, 4 by `invariant_preserved`.
 - Structure: 7 fns in root.pruv, 7 in hand, same names in the same order. Diff 0.
 
@@ -77,7 +77,5 @@ Every cell is under 1.5x: smoke only, counted in REMEAS-n.
 
 - LMAPAH-G1: the object result of `readReleaseNotesSetting` (a struct with an owned `String` field) is not an entry
   result yet (LG-REC-OUT-F not on main); port: the kind code + the seen field entry.
-- LGOPTSTR-L1: rs/llvm refuses the `Option<String>` entry param of `release_notes_view_seen`; the pair entry stands in and
-  the rs/llvm `V` cell is off the gate.
 - `release_version_ok` cannot be named in another fn's contract (`call_in_contract`: str params are not expandable), so
   `seen_kept` / `read_kind` / `read_seen` pin the five-byte `d.d.d` case and the length bounds inline.
