@@ -1353,8 +1353,26 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
              (format!("  {e}.d = extractvalue {{ ptr, i64, i64 }} {e}.v, 0"), None),
              (format!("  {e}.n = extractvalue {{ ptr, i64, i64 }} {e}.v, 1"), Some(format!("  {e}.n = load i64, ptr {e}.np")))]
         }).collect();
+        // LG-LLVM-9: a lazy read Vec<String> (llvmgen::lazy_elem_params) loses the whole element scan here: the
+        // functions that read its elements check each read element's 2^40 bound instead
+        let mut skip: Option<String> = None;
+        let lazy_scan = |line: &str, skip: &mut Option<String>| -> bool {
+            if let Some(end) = skip.as_deref() {
+                if line == end { *skip = None; }
+                return true;
+            }
+            for p in f.params.iter().filter(|p| !p.take && m.lazy_elems.contains(&(f.name.clone(), p.name.clone()))) {
+                let q = mangle(&p.name);
+                if line == format!("  br label %scan.start.{q}") {
+                    *skip = Some(format!("  done.{q}:"));
+                    return true;
+                }
+            }
+            false
+        };
         let tb: Vec<&str> = body
             .iter()
+            .filter(|x| !lazy_scan(x, &mut skip))
             .map(|x| typed_ld.iter().find(|(o, _)| o == x).map_or(Some(x.as_str()), |(_, r)| r.as_deref()))
             .flatten()
             .filter(|line| {

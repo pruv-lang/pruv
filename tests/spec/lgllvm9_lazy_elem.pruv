@@ -1,0 +1,27 @@
+// spec: R-6f-9 accept
+// LG-LLVM-9 (PERFRM4-E1 on LLVM): a verified read Vec<String> parameter that is only measured and read with
+// vec_get skips the per-element 2^40 length loop of the `__typed` entry and checks each string where vec_get reads it.
+pub fn first_len(words: Vec<String>) -> i64
+  requires len(words) <= 1000
+  ensures result >= 0 && result <= 1099511627776
+{
+  if len(words) == 0 {
+    return 0;
+  }
+  return len(vec_get::<String>(words, 0));
+}
+pub fn total(words: Vec<String>) -> i64
+  requires len(words) <= 1000
+  ensures result >= 0
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(words)
+    invariant 0 <= k && k <= len(words) && 0 <= n && n <= k * 1099511627776
+    decreases len(words) - k
+  {
+    n = n + len(vec_get::<String>(words, k));
+    k = k + 1;
+  }
+  return n + first_len(words);
+}
