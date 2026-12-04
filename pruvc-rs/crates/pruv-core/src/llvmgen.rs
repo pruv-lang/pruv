@@ -6491,6 +6491,28 @@ impl<'a> FnGen<'a> {
         self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", a.a, i.a))
     }
 
+    /// LG-LLVM-DEBT-1: `pruv_str_boundary(s, n, i) != 0` inline, as Rust's `is_char_boundary`: i == n is true, i outside
+    /// [0, n) is false, else i == 0 or s[i] is not a continuation byte (as i8 >= -64). The runtime call is not inlined
+    /// under LTO (runtime.o is native) and cost two calls per subview in byte loops (mountlist unesc L 1.97x).
+    fn str_boundary(&mut self, sa: &str, sb: &str, i: &str) -> R<String> {
+        let at_end = self.op(format!("icmp eq i64 {i}, {sb}"))?;
+        let inside = self.op(format!("icmp ult i64 {i}, {sb}"))?;
+        let start = self.cur.clone();
+        let byte = self.label("bndbyte");
+        let done = self.label("bnddone");
+        self.condbr(&inside, &byte, &done)?;
+        self.place(&byte);
+        let g = self.op(format!("getelementptr inbounds i8, ptr {sa}, i64 {i}"))?;
+        let b = self.op(format!("load i8, ptr {g}"))?;
+        let lead = self.op(format!("icmp sge i8 {b}, -64"))?;
+        let first = self.op(format!("icmp eq i64 {i}, 0"))?;
+        let ok = self.op(format!("or i1 {first}, {lead}"))?;
+        let from = self.cur.clone();
+        self.br(&done)?;
+        self.place(&done);
+        self.op(format!("phi i1 [{at_end}, %{start}], [{ok}, %{from}]"))
+    }
+
     /// P17a: one memcmp of n * sz bytes; returns the i1 result
     fn eqr_mem(&mut self, pa: &str, pb: &str, cnt: &str, sz: usize) -> R<String> {
         self.m.memcmp = true;
@@ -7701,8 +7723,7 @@ impl<'a> FnGen<'a> {
             // SD-LANG-16 (R-6g8-2d): a String is read through its bytes
             let (sa, sb) = self.string_bytes(s)?;
             let i = self.ev(arg(a, 1)?, false)?;
-            let r = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", sa, sb, i.a))?;
-            let c = self.op(format!("icmp ne i32 {}, 0", r))?;
+            let c = self.str_boundary(&sa, &sb, &i.a)?;
             return Ok(V::new(Kind::I1, c));
         }
         if n == "floor_char_boundary" {
@@ -8048,10 +8069,8 @@ impl<'a> FnGen<'a> {
                     // A failing guard releases its owners before reporting the already known reason.
                     let fail = |reason| Fail::Slice(reason, base.b.clone(), lo.a.clone(), hi.a.clone());
                     self.guard(&ok, fail("string slice out of bounds"), false)?;
-                    let b1 = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", base.a, base.b, lo.a))?;
-                    let b2 = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", base.a, base.b, hi.a))?;
-                    let c1 = self.op(format!("icmp ne i32 {}, 0", b1))?;
-                    let c2 = self.op(format!("icmp ne i32 {}, 0", b2))?;
+                    let c1 = self.str_boundary(&base.a, &base.b, &lo.a)?;
+                    let c2 = self.str_boundary(&base.a, &base.b, &hi.a)?;
                     let ok = self.op(format!("and i1 {}, {}", c1, c2))?;
                     self.guard(&ok, fail("UTF-8 boundary error"), false)?;
                 } else {
@@ -8096,10 +8115,8 @@ impl<'a> FnGen<'a> {
                 let ok = self.op(format!("and i1 {}, {}", ok, upper))?;
                 let fail = |reason| Fail::Slice(reason, s.b.clone(), lo.a.clone(), hi.a.clone());
                 self.guard(&ok, fail("string slice out of bounds"), false)?;
-                let b1 = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", s.a, s.b, lo.a))?;
-                let b2 = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", s.a, s.b, hi.a))?;
-                let c1 = self.op(format!("icmp ne i32 {}, 0", b1))?;
-                let c2 = self.op(format!("icmp ne i32 {}, 0", b2))?;
+                let c1 = self.str_boundary(&s.a, &s.b, &lo.a)?;
+                let c2 = self.str_boundary(&s.a, &s.b, &hi.a)?;
                 let ok = self.op(format!("and i1 {}, {}", c1, c2))?;
                 self.guard(&ok, fail("UTF-8 boundary error"), false)?;
                 d = self.op(format!("sub i64 {}, {}", hi.a, lo.a))?;
