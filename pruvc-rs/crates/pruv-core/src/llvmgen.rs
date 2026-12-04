@@ -8927,7 +8927,7 @@ impl<'a> FnGen<'a> {
                         // LG-LLVM-9 (PERFRM4-E1 on LLVM): the `__typed` entry skipped this element's 2^40 bound; check it
                         // here, through the guard failure path so live owners and pending temporaries are released first
                         let big = self.op(format!("icmp ugt i64 {len}, {}", 1u64 << 40))?;
-                        self.guard(&big, Fail::Repr(len.clone(), "string length"), true)?;
+                        self.guard(&big, Fail::Repr(len.clone(), "str length"), true)?;
                     }
                     let mut view = V::with_b(Kind::Arr, data, len);
                     view.layout = "i8";
@@ -9322,7 +9322,66 @@ impl<'a> FnGen<'a> {
         let unit = self.use_map(native_map_call_ty(e).unwrap_or(""));
         let lt = lty(elem);
         let map = match e.name.as_str() {
-            "map_new" => self.op(format!("call ptr @pruv_{unit}_map_new()"))?,
+            "map_new" | "set_new" => self.op(format!("call ptr @pruv_{unit}_map_new()"))?,
+            "set_contains" => {
+                let (_, _, node) = self.native_map_lookup(e)?;
+                let present = self.op(format!("icmp ne ptr {node}, null"))?;
+                return Ok(V::new(Kind::I1, present));
+            }
+            "set_insert" => {
+                // LG-SET-1: `s.insert(k)` on the shared String table; the key moves in (a duplicate frees it) and
+                // the result is whether len(s) grew. The value slot of a set entry is never read.
+                let place = arg(&e.args, 0)?;
+                let place = if let Expr::InoutArg(a) = place { &a.expr } else { place };
+                let set = self.ev(place, false)?.a;
+                // A moved String or a call result moves in; any other key (a `str`, a String place) is borrowed
+                // and its bytes are copied after the check, as Rust `s.insert(k.to_string())`.
+                let key_arg = arg(&e.args, 1)?;
+                let moved = matches!(key_arg, Expr::Move(_) | Expr::Call(_));
+                let key = self.ev(key_arg, moved)?;
+                // A moved key waits in the temporary region, so a failed check below frees it.
+                let pending = if moved {
+                    self.temps.last_mut().map(|region| {
+                        region.push(key.clone());
+                        region.len() - 1
+                    })
+                } else {
+                    None
+                };
+                let key = self.map_key_parts(key)?;
+                let old = self.op(format!("load i64, ptr {set}"))?;
+                if self.m.foreign_requires {
+                    // `k in s || len(s) < 2^40` before the insert, as the Rust backend checks it inline
+                    let small = self.op(format!("icmp ult i64 {old}, {}", 1u64 << 40))?;
+                    let guard = self.label("setlen");
+                    let pass = self.label("setok");
+                    self.condbr(&small, &pass, &guard)?;
+                    self.place(&guard);
+                    let hash = self.op(format!("call i64 @pruv_{unit}_key_hash(ptr {}, i64 {})", key.a, key.b))?;
+                    let link = self.op(format!("call ptr @pruv_{unit}_map_find(ptr {set}, ptr {}, i64 {}, i64 {hash})", key.a, key.b))?;
+                    let node = self.op(format!("load ptr, ptr {link}"))?;
+                    let present = self.op(format!("icmp ne ptr {node}, null"))?;
+                    self.string_guard(&present, "set_insert", "k in s || len(s) < 2^40")?;
+                    self.br(&pass)?;
+                    self.place(&pass);
+                }
+                let (data, cap) = if moved {
+                    if let (Some(region), Some(index)) = (self.temps.last_mut(), pending) {
+                        region.remove(index);
+                    }
+                    // The table owns the key from here (it frees a duplicate at once): drop a host handoff record.
+                    if self.m.track_handoffs {
+                        self.ins(format!("call void @pruv_handoff_update(ptr {}, ptr null, i64 0)", key.a))?;
+                    }
+                    (key.a.clone(), capof(&key))
+                } else {
+                    (self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", key.a, key.b))?, key.b.clone())
+                };
+                self.op(format!("call ptr @pruv_{unit}_map_insert(ptr {set}, ptr {data}, i64 {}, i64 {cap})", key.b))?;
+                let new = self.op(format!("load i64, ptr {set}"))?;
+                let fresh = self.op(format!("icmp ne i64 {new}, {old}"))?;
+                return Ok(V::new(Kind::I1, fresh));
+            }
             "map_insert" => {
                 // The moved map and key stay live in the temporary region until all arguments succeed.
                 let map = self.ev(arg(&e.args, 0)?, true)?;
@@ -9431,7 +9490,7 @@ impl<'a> FnGen<'a> {
         }
         if matches!(
             n,
-            "vec_new" | "map_new" | "vec_push" | "map_insert"
+            "vec_new" | "map_new" | "set_new" | "vec_push" | "map_insert"
                 | "file_open_read" | "file_create" | "file_read_all" | "file_write_str" | "file_write_bytes"
                 | "proc_args_new" | "proc_args_push" | "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_write_str" | "proc_write_bytes"
                 | "proc_close_stdin" | "proc_read" | "proc_read_all"
@@ -9443,9 +9502,18 @@ impl<'a> FnGen<'a> {
             let rv = V { layout: "i64", rng: None, k: Kind::Coll, a: r, b: "None".to_string(), ty: e.ty.clone(), p: None, mv: None, c: None };
             return self.temp_arr(rv, owned);
         }
+        if n == "set_insert" && self.m.foreign_requires {
+            // LG-SET-1: the i64 set adapter returns -1 when `k in s || len(s) < 2^40` fails; the failure takes the
+            // shared cleanup path here instead of exiting inside the shim.
+            let r = self.g6_call(&sym, "i64", &args)?;
+            let ok = self.op(format!("icmp ne i64 {r}, -1"))?;
+            self.string_guard(&ok, "set_insert", "k in s || len(s) < 2^40")?;
+            let c = self.op(format!("icmp ne i64 {r}, 0"))?;
+            return Ok(V::new(Kind::I1, c));
+        }
         if matches!(
             n,
-            "vec_get" | "file_close" | "file_ok" | "file_readable" | "file_writable" | "file_size" | "file_byte"
+            "vec_get" | "set_insert" | "set_contains" | "set_remove" | "file_close" | "file_ok" | "file_readable" | "file_writable" | "file_size" | "file_byte"
                 | "proc_args_len" | "proc_ok" | "proc_error" | "proc_stdin_open" | "proc_eof" | "proc_size" | "proc_byte"
                 | "net_ok" | "net_error" | "net_write_open" | "net_eof" | "net_size" | "net_byte"
                 | "net_listener_ok" | "net_listener_error" | "net_listener_port" | "ev_ok" | "ev_error" | "ev_cap" | "ev_count" | "ev_last" | "ev_kind" | "ev_eof" | "ev_write_open" | "ev_event_slot" | "ev_event_kind" | "ev_size" | "ev_byte" | "ev_exit" | "ev_now_ms"
@@ -12223,6 +12291,10 @@ fn native_map(ty: &str) -> Option<(&'static str, &str)> {
     if let Some(value) = ty.strip_prefix("hashmap<array_u16,").and_then(|t| t.strip_suffix('>')) {
         return g6_scalar(value).then_some(("u16", value));
     }
+    // LG-SET-1: a String set is the same table; its value slot is unused
+    if ty == "hashset<string>" {
+        return Some(("str", "i64"));
+    }
     // L-2 (plan_map_string step 1): String keys with i64 / bool values; other values stay on the Rust backend
     let value = ty.strip_prefix("hashmap<string,")?.strip_suffix('>')?;
     matches!(value, "i64" | "bool").then_some(("str", value))
@@ -12238,8 +12310,8 @@ fn native_map_unit(ty: &str) -> &'static str {
 
 fn native_map_call_ty(call: &Call) -> Option<&str> {
     let ty = match call.name.as_str() {
-        "map_new" => call.ty.as_deref()?,
-        "map_insert" | "map_get" | "map_get_mut" | "map_remove" => native_vec_call_ty(call)?,
+        "map_new" | "set_new" => call.ty.as_deref()?,
+        "map_insert" | "map_get" | "map_get_mut" | "map_remove" | "set_insert" | "set_contains" | "set_remove" => native_vec_call_ty(call)?,
         _ => return None,
     };
     native_map(ty).is_some().then_some(ty)
@@ -12247,8 +12319,8 @@ fn native_map_call_ty(call: &Call) -> Option<&str> {
 
 fn native_map_call(call: &Call) -> Option<&str> {
     match call.name.as_str() {
-        "map_new" => native_map_value(call.ty.as_deref()?),
-        "map_insert" | "map_get" | "map_get_mut" | "map_remove" => {
+        "map_new" | "set_new" => native_map_value(call.ty.as_deref()?),
+        "map_insert" | "map_get" | "map_get_mut" | "map_remove" | "set_insert" | "set_contains" | "set_remove" => {
             native_map_value(native_vec_call_ty(call)?)
         }
         _ => None,
@@ -12527,6 +12599,7 @@ fn g6_coll_ok(t: &str, records: &HashSet<&str>) -> bool {
     match GType::try_from_key(t) {
         Ok(g) => match g.name.as_str() {
             "vec" => g.args.first().map_or(false, |a| g6_scalar(&a.to_key())),
+            "hashset" => native_map_value(t).is_some() || g.args.first().is_some_and(|k| k.to_key() == "i64"),
             "hashmap" => native_map_value(t).is_some()
                 || compound_f64_map(&g.args, records)
                 || g.args.len() >= 2 && g6_scalar(&g.args[0].to_key()) && g6_scalar(&g.args[1].to_key()),
@@ -12787,7 +12860,8 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     // LG-28: a borrowed `Vec<i64>` / `Vec<bool>` argument to a `[i64]` / `[bool]` parameter needs no
                     // conversion here: both lower to the same `{ data, len, cap }` header with the same element layout
                     match c.name.as_str() {
-                        "set_new" | "set_insert" | "set_remove" | "set_contains" if !funcs.contains_key(c.name.as_str()) => rust_only.push((c.line, c.col, "HashSet")),
+                        // LG-SET-1: String sets use the native table (no remove yet); i64 sets use the host HashSet
+                        "set_remove" if !funcs.contains_key(c.name.as_str()) && native_map_call(c).is_some() => rust_only.push((c.line, c.col, "set_remove")),
                         "map_remove" if native_map_call_ty(c).is_none_or(|t| native_map_unit(t) == "str") => rust_only.push((c.line, c.col, "map_remove")),
                         "map_take" => rust_only.push((c.line, c.col, "map_take")),
                         "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),

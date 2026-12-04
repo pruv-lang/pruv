@@ -1,0 +1,76 @@
+// LG-SET-1 runtime: HashSet<i64> and HashSet<String> locals on both back ends (R-6e-27): a dedupe count with an
+// i64 set, and moved, called and borrowed String keys into a String set with borrowed `str` lookups. Borrowed keys
+// (a `str` parameter, a String place, a literal) are copied in and stay usable by the caller.
+pub fn dedupe(n: i64) -> i64 ! alloc
+  requires n >= 0 && n < 1000
+{
+  let mut s: HashSet<i64> = set_new::<i64>();
+  let mut fresh: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant i >= 0 && i <= n && len(s) <= i && fresh >= 0 && fresh <= i
+    decreases n - i
+  {
+    if set_insert::<i64>(inout s, i % 7) { fresh = fresh + 1; }
+    i = i + 1;
+  }
+  let hit: bool = set_contains::<i64>(s, 3);
+  let gone: bool = set_remove::<i64>(inout s, 3);
+  let hit_after: bool = set_contains::<i64>(s, 3);
+  let mut r: i64 = fresh * 1000 + len(s) * 10;
+  if hit { r = r + 1; }
+  if gone { r = r + 2; }
+  if hit_after { r = r + 4; }
+  return r;
+}
+
+pub fn words(n: i64) -> i64 ! alloc
+  requires n >= 0 && n < 100
+{
+  let mut s: HashSet<String> = set_new::<String>();
+  let mut fresh: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant i >= 0 && i <= n && len(s) <= i && fresh >= 0 && fresh <= i
+    decreases n - i
+  {
+    let w: String = if i % 3 == 0 { string_from("alpha") } else { string_from("beta") };
+    if set_insert::<String>(inout s, move w) { fresh = fresh + 1; }
+    i = i + 1;
+  }
+  let a: bool = set_contains::<String>(s, "alpha");
+  let g: bool = set_contains::<String>(s, "gamma");
+  let d: bool = set_insert::<String>(inout s, string_from("alpha"));
+  let mut r: i64 = fresh * 100 + len(s) * 10;
+  if a { r = r + 1; }
+  if g { r = r + 2; }
+  if d { r = r + 4; }
+  return r;
+}
+
+fn put(t: str) -> i64 ! alloc
+  ensures result >= 0 && result <= 23
+{
+  let mut s: HashSet<String> = set_new::<String>();
+  let a: bool = set_insert::<String>(inout s, t);
+  let b: bool = set_insert::<String>(inout s, t);
+  let mut r: i64 = len(s) * 10;
+  if a { r = r + 1; }
+  if b { r = r + 2; }
+  return r;
+}
+
+pub fn borrowed() -> i64 ! alloc {
+  let u: String = string_from("kw");
+  let first: i64 = put(u);
+  let mut s: HashSet<String> = set_new::<String>();
+  let a: bool = set_insert::<String>(inout s, u);
+  let b: bool = set_insert::<String>(inout s, "lit");
+  let c: bool = set_insert::<String>(inout s, "lit");
+  let second: i64 = put(u);
+  let mut r: i64 = first * 1000 + second * 10 + len(s);
+  if a && b && !c && set_contains::<String>(s, u) { r = r + 100000; }
+  return r;
+}
+
+pub fn main() -> () { return; }
