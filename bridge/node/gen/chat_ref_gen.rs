@@ -86,14 +86,6 @@ fn pruv_g6_string_new() -> ::std::string::String {
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
-fn pruv_g6_string_push_str(mut s: ::std::string::String, text: &str) -> ::std::string::String {
-    if !((s.len() as u64) + (text.len() as u64) <= (1u64 << 40)) { pruv_g6_req("string_push_str", "len(s) + len(text) <= 2^40"); }
-    s.push_str(text);
-    s
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
 fn pruv_g6_string_to_str(s: &::std::string::String) -> ::std::string::String {
     let pruv_r: ::std::string::String = s.clone();
     pruv_r
@@ -152,7 +144,7 @@ fn pruv_m_f_1_4_next__pruv_body(s: &str, i: i64) -> i64 {
 #[inline(always)]
 fn chat_ref_text__pruv_body(title: &str, id: &str) -> ::std::string::String {
     let mut out: ::std::string::String = pruv_g6_string_new();
-    out = pruv_g6_string_push_str(out, "@[");
+    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("@["); pruv_s };
     let mut run: i64 = 0i64;
     let mut nl: bool = false;
     let mut i: i64 = 0i64;
@@ -166,18 +158,18 @@ fn chat_ref_text__pruv_body(title: &str, id: &str) -> ::std::string::String {
         } else {
             if (run < i) {
                 if nl {
-                    out = pruv_g6_string_push_str(out, " ");
+                    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(" "); pruv_s };
                 } else {
                     let gap: ::std::string::String = { let pruv_s: &str = title; let pruv_lo: i64 = run; let pruv_hi: i64 = i; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-                    out = pruv_g6_string_push_str(out, &gap);
+                    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&gap); pruv_s };
                 }
             }
             let b: i64 = ((unsafe { *title.as_bytes().get_unchecked((i) as usize) }) as i64);
             if (((b == 92i64) || (b == 91i64)) || (b == 93i64)) {
-                out = pruv_g6_string_push_str(out, "\u{5c}");
+                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{5c}"); pruv_s };
             }
             let piece: ::std::string::String = { let pruv_s: &str = title; let pruv_lo: i64 = i; let pruv_hi: i64 = j; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-            out = pruv_g6_string_push_str(out, &piece);
+            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&piece); pruv_s };
             run = j;
             nl = false;
         }
@@ -185,15 +177,15 @@ fn chat_ref_text__pruv_body(title: &str, id: &str) -> ::std::string::String {
     }
     if (run < i) {
         if nl {
-            out = pruv_g6_string_push_str(out, " ");
+            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(" "); pruv_s };
         } else {
             let gap: ::std::string::String = { let pruv_s: &str = title; let pruv_lo: i64 = run; let pruv_hi: i64 = i; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-            out = pruv_g6_string_push_str(out, &gap);
+            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&gap); pruv_s };
         }
     }
-    out = pruv_g6_string_push_str(out, "](chat:");
-    out = pruv_g6_string_push_str(out, id);
-    out = pruv_g6_string_push_str(out, ")");
+    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("](chat:"); pruv_s };
+    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(id); pruv_s };
+    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(")"); pruv_s };
     return pruv_g6_string_to_str(&out);
 }
 

@@ -86,14 +86,6 @@ fn pruv_g6_string_new() -> ::std::string::String {
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
-fn pruv_g6_string_push_str(mut s: ::std::string::String, text: &str) -> ::std::string::String {
-    if !((s.len() as u64) + (text.len() as u64) <= (1u64 << 40)) { pruv_g6_req("string_push_str", "len(s) + len(text) <= 2^40"); }
-    s.push_str(text);
-    s
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
 fn pruv_g6_string_to_str(s: &::std::string::String) -> ::std::string::String {
     let pruv_r: ::std::string::String = s.clone();
     pruv_r
@@ -162,9 +154,9 @@ fn join_ranges__pruv_body(text: &str, ends: &[i64]) -> ::std::string::String {
                 over = true;
             } else {
                 if (i > 0i64) {
-                    full = pruv_g6_string_push_str(full, ", ");
+                    full = { let mut pruv_s: ::std::string::String = full; pruv_s.push_str(", "); pruv_s };
                 }
-                full = pruv_g6_string_push_str(full, &{ let pruv_s: &str = text; let pruv_lo: i64 = st; let pruv_hi: i64 = e; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
+                full = { let mut pruv_s: ::std::string::String = full; pruv_s.push_str(&{ let pruv_s: &str = text; let pruv_lo: i64 = st; let pruv_hi: i64 = e; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
                 full_u = nu;
             }
         }
@@ -177,9 +169,9 @@ fn join_ranges__pruv_body(text: &str, ends: &[i64]) -> ::std::string::String {
                 stopped = true;
             } else {
                 if ((kept.len() as i64) > 0i64) {
-                    kept = pruv_g6_string_push_str(kept, ", ");
+                    kept = { let mut pruv_s: ::std::string::String = kept; pruv_s.push_str(", "); pruv_s };
                 }
-                kept = pruv_g6_string_push_str(kept, &{ let pruv_s: &str = text; let pruv_lo: i64 = st; let pruv_hi: i64 = e; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
+                kept = { let mut pruv_s: ::std::string::String = kept; pruv_s.push_str(&{ let pruv_s: &str = text; let pruv_lo: i64 = st; let pruv_hi: i64 = e; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
                 kept_u = ku;
             }
         }
@@ -189,7 +181,7 @@ fn join_ranges__pruv_body(text: &str, ends: &[i64]) -> ::std::string::String {
     if (!over) {
         return pruv_g6_string_to_str(&full);
     }
-    kept = pruv_g6_string_push_str(kept, ", \u{2026}");
+    kept = { let mut pruv_s: ::std::string::String = kept; pruv_s.push_str(", \u{2026}"); pruv_s };
     return pruv_g6_string_to_str(&kept);
 }
 

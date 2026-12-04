@@ -146,8 +146,6 @@ fn jpeg_orientation__pruv_body(b: &[u8]) -> i64 {
 pub fn jpeg_orientation(b: &[u8]) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(b: usize) -> ! { if (b as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", b) } unreachable!() }
     if ((b.len() as u64) > (1u64 << 40)) { pruv_len_slow(b.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((b.len() as i128) <= 1099511627776i128)) { panic!("{}", "pruv: requires violated: crate::jpeg_orientation: (len(b) <= 1099511627776)"); }
     jpeg_orientation__pruv_body(b)
 }
 

@@ -86,14 +86,6 @@ fn pruv_g6_string_new() -> ::std::string::String {
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
-fn pruv_g6_string_push_str(mut s: ::std::string::String, text: &str) -> ::std::string::String {
-    if !((s.len() as u64) + (text.len() as u64) <= (1u64 << 40)) { pruv_g6_req("string_push_str", "len(s) + len(text) <= 2^40"); }
-    s.push_str(text);
-    s
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
 fn pruv_g6_string_to_str(s: &::std::string::String) -> ::std::string::String {
     let pruv_r: ::std::string::String = s.clone();
     pruv_r
@@ -202,7 +194,7 @@ fn strip_user_info__pruv_body(text: &str) -> ::std::string::String {
                         }
                         if (found != (-1i64)) {
                             let piece: ::std::string::String = { let pruv_s: &str = text; let pruv_lo: i64 = last; let pruv_hi: i64 = k2; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-                            out = pruv_g6_string_push_str(out, &piece);
+                            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&piece); pruv_s };
                             last = found;
                         }
                     }
@@ -218,7 +210,7 @@ fn strip_user_info__pruv_body(text: &str) -> ::std::string::String {
         }
     }
     let rest: ::std::string::String = { let pruv_s: &str = text; let pruv_lo: i64 = last; let pruv_hi: i64 = (text.len() as i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-    out = pruv_g6_string_push_str(out, &rest);
+    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&rest); pruv_s };
     return pruv_g6_string_to_str(&out);
 }
 

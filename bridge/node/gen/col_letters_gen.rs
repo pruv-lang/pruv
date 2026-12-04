@@ -86,14 +86,6 @@ fn pruv_g6_string_new() -> ::std::string::String {
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
-fn pruv_g6_string_push_str(mut s: ::std::string::String, text: &str) -> ::std::string::String {
-    if !((s.len() as u64) + (text.len() as u64) <= (1u64 << 40)) { pruv_g6_req("string_push_str", "len(s) + len(text) <= 2^40"); }
-    s.push_str(text);
-    s
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
 fn pruv_g6_string_to_str(s: &::std::string::String) -> ::std::string::String {
     let pruv_r: ::std::string::String = s.clone();
     pruv_r
@@ -110,8 +102,8 @@ fn col_letters__pruv_body(col: i64) -> ::std::string::String {
     let digit: i64 = ((col - 1i64) % 26i64);
     let letter: ::std::string::String = { let pruv_s: &str = alphabet; let pruv_lo: i64 = digit; let pruv_hi: i64 = (digit + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
     let mut out: ::std::string::String = pruv_g6_string_new();
-    out = pruv_g6_string_push_str(out, &prefix);
-    out = pruv_g6_string_push_str(out, &letter);
+    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&prefix); pruv_s };
+    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&letter); pruv_s };
     return pruv_g6_string_to_str(&out);
 }
 

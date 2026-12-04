@@ -86,14 +86,6 @@ fn pruv_g6_string_new() -> ::std::string::String {
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
-fn pruv_g6_string_push_str(mut s: ::std::string::String, text: &str) -> ::std::string::String {
-    if !((s.len() as u64) + (text.len() as u64) <= (1u64 << 40)) { pruv_g6_req("string_push_str", "len(s) + len(text) <= 2^40"); }
-    s.push_str(text);
-    s
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
 fn pruv_g6_string_to_str(s: &::std::string::String) -> ::std::string::String {
     let pruv_r: ::std::string::String = s.clone();
     pruv_r
@@ -150,13 +142,13 @@ fn cell_str__pruv_body(s: &str) -> ::std::string::String {
     while (i < (s.len() as i64)) {
         let j: i64 = pruv_m_f_1_4_next__pruv_body(s, i);
         if (((((unsafe { *s.as_bytes().get_unchecked((i) as usize) }) as i64) == 13i64) && (j < (s.len() as i64))) && (((unsafe { *s.as_bytes().get_unchecked((j) as usize) }) as i64) == 10i64)) {
-            out = pruv_g6_string_push_str(out, " ");
+            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(" "); pruv_s };
             i = pruv_m_f_1_4_next__pruv_body(s, j);
         } else {
             if (((unsafe { *s.as_bytes().get_unchecked((i) as usize) }) as i64) == 10i64) {
-                out = pruv_g6_string_push_str(out, " ");
+                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(" "); pruv_s };
             } else {
-                out = pruv_g6_string_push_str(out, &{ let pruv_s: &str = s; let pruv_lo: i64 = i; let pruv_hi: i64 = j; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
+                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&{ let pruv_s: &str = s; let pruv_lo: i64 = i; let pruv_hi: i64 = j; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
             }
             i = j;
         }
