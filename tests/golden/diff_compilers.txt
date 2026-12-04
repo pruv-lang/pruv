@@ -1851,7 +1851,7 @@ must_reject|must_reject/r6f_7_from_empty.pruv	2 cases: exit 2	llvm=b5dbca95c4e0	
 must_reject|must_reject/r6f_7_from_inout.pruv	2 cases: exit 2	llvm=c6b73026a735	rust=c6b73026a735
 must_reject|must_reject/r6f_7_utf8_boundary.pruv	2 cases: exit 2	llvm=969a8b48d068	rust=969a8b48d068
 must_reject|must_reject/r6f_7_utf8_invalid.pruv	2 cases: exit 2	llvm=1a0c3cd392f0	rust=1a0c3cd392f0
-must_reject|must_reject/r6f_8_option_param.pruv	2 cases: exit 2	llvm=e5b576570bfa	rust=e5b576570bfa
+must_reject|must_reject/r6f_8_option_param.pruv	2 cases: exit 2	llvm=688027feb4a7	rust=688027feb4a7
 must_reject|must_reject/r6f_8_string_error.pruv	2 cases: exit 2	llvm=9ca4f4ea50a2	rust=9ca4f4ea50a2
 must_reject|must_reject/r6f_9_inout_vec_string.pruv	2 cases: exit 2	llvm=306fe407e2ed	rust=306fe407e2ed
 must_reject|must_reject/r6p19_arg.pruv	2 cases: exit 2	llvm=5133f7d78c34	rust=5133f7d78c34

@@ -65,10 +65,10 @@ macro_rules! case {
             "C" => format!("{},{},{},{},{},{}", $m::default_budget(), $m::default_after_ms(), $m::default_idle_ms(),
                 $m::retry_ms(), $m::reply_part_min(), $m::reply_part_size()),
             "E" => {
-                let (bs, b) = (t.int() != 0, unhex(t.next()));
-                let (a_s, a) = (t.int() != 0, unhex(t.next()));
-                let (is, i) = (t.int() != 0, unhex(t.next()));
-                let c = $m::suspend_config(bs, &b, a_s, &a, is, &i);
+                // each env value as the host reads it, `std::env::var(..).ok()`: None when unset
+                let mut env = || { let set = t.int() != 0; let raw = unhex(t.next()); if set { Some(raw) } else { None } };
+                let (b, a, i) = (env(), env(), env());
+                let c = $m::suspend_config(&b, &a, &i);
                 format!("{},{},{}", c.budget, c.after_ms, c.idle_ms)
             }
             "P" => {
@@ -123,6 +123,7 @@ macro_rules! lanes {
         let lu = Box::leak(Box::new($i(&tb.lu)));
         let ag = Box::leak(Box::new($b(&tb.ag)));
         let bl = Box::leak(Box::new($b(&tb.bl)));
+        let env: &'static [Option<String>; 3] = Box::leak(Box::new([Some(" 12 ".to_string()), Some("300000".to_string()), None]));
         let v: Vec<(String, Box<dyn Fn() -> u64>)> = vec![
             (format!("plan_{}", $tag), Box::new(move || {
                 let mut sum = 0u64;
@@ -141,6 +142,16 @@ macro_rules! lanes {
                 }
                 sum
             })),
+            // suspend_config on env values as `std::env::var(..).ok()` gives them: set with spaces, set, unset
+            (format!("config_{}", $tag), Box::new(move || {
+                let mut sum = 0u64;
+                for r in 0..100_000 {
+                    let k = r % 3;
+                    let c = $m::suspend_config(black_box(&env[k]), black_box(&env[(k + 1) % 3]), black_box(&env[(k + 2) % 3]));
+                    sum += (c.budget + c.after_ms + c.idle_ms) as u64;
+                }
+                sum
+            })),
         ];
         v
     }};
@@ -151,8 +162,9 @@ fn perf(rounds: usize, n: usize, bytes: usize) {
     let txt: &'static String = Box::leak(Box::new(reply_text(bytes)));
     // repeat the small cells so one round is about as long as the large one
     let (rp, rr) = ((100_000 / n).max(1), (8_388_608 / bytes).max(1));
-    let mut all = lanes!(hand, hand_i, hand_b, tb, txt, rp, rr, "hand");
-    all.extend(lanes!(sol, sol_i, sol_b, tb, txt, rp, rr, "pruv"));
+    // hand and Pruv alternate: plan_hand, plan_pruv, parts_hand, parts_pruv, config_hand, config_pruv
+    let all: Vec<_> = lanes!(hand, hand_i, hand_b, tb, txt, rp, rr, "hand").into_iter()
+        .zip(lanes!(sol, sol_i, sol_b, tb, txt, rp, rr, "pruv")).flat_map(|(h, p)| [h, p]).collect();
     for (name, f) in all.iter() {
         black_box(f());
         let mut times = Vec::new();
@@ -164,7 +176,7 @@ fn perf(rounds: usize, n: usize, bytes: usize) {
             times.push(t.elapsed().as_nanos());
         }
         let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        let calls = if name.starts_with("plan") { rp } else { rr };
+        let calls = if name.starts_with("plan") { rp } else if name.starts_with("config") { 100_000 } else { rr };
         let m = median(times);
         println!("{{\"lane\":\"{name}\",\"n\":\"{n}t/{bytes}b\",\"median_ns\":{m},\"per_call_ns\":{:.1},\"calls\":{calls},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
             m as f64 / calls as f64);

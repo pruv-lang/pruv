@@ -1,0 +1,9 @@
+// spec: R-6g9-19 accept
+// STRCOPY-F1: a once-read owned local String returned through string_to_str keeps the helper under
+// `--foreign-checks all`, so the contract budget is charged; the moving shortcut is off in that mode.
+fn width(s: str) -> i64 { return len(s); }
+
+pub fn run(n: i64) -> i64 ! alloc {
+  let s: String = string_from("ab");
+  return width(string_to_str(s));
+}

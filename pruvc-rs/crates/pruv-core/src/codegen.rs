@@ -2263,6 +2263,12 @@ impl<'a> Gen<'a> {
             // G6: a String parameter can be indexed in a runtime requires (pruv_cidx_str)
             str_used = uses_array_type(self.prog, "string");
         }
+        if !str_used {
+            // R-6f-15: a `Some(r)` arm over an `Option<String>` parameter binds a str (indexed with pruv_get_str);
+            // uses_str sees parameter, result and let types only
+            str_used = self.prog.functions.iter()
+                .any(|f| f.params.iter().any(|p| GType::from_key(&p.ty).to_key() == "option<string>"));
+        }
         if str_used {
             self.out.push(STR_PRELUDE.to_string());
         }
@@ -6240,7 +6246,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let owned_payload = low.last().is_some_and(|t| self.is_ext(Some(&t.to_key()) ) || self.holds_f64_payload(t, &mut Vec::new()));
         let name = self.fg_mut()?.catalog_helper(&x.name, &low, &src, owned_payload, deque)?;
         // string_to_str of an owned local that the enclosing return moves: the String itself is the copy.
-        if x.name == "string_to_str" && !self.cost {
+        // STRCOPY-F1: `--foreign-checks all` keeps the helper, which charges the contract budget.
+        if x.name == "string_to_str" && !self.cost && self.fg.as_ref().is_none_or(|fg| fg.mode != "all") {
             if let Some(a @ Expr::Var(v)) = x.args.first() {
                 if self.moving.contains(&v.name) || self.string_error_binders.contains(&v.name) {
                     return self.e(a);
@@ -8488,8 +8495,10 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
         lines
     }
     let owned_boundary = |key: &str| key == "string" || key.starts_with("vec<");
-    // R-6f-11: a read `Option<[u16]>` entry parameter checks the `Some` array length too.
-    let u16_option = |key: &str| GType::from_key(key) == GType::new("option", vec![GType::array_u16()]);
+    // R-6f-11: a read `Option<[u16]>` entry parameter checks the `Some` array length too;
+    // R-6f-15 (LMAPAS-G1): a read `Option<String>` one the `Some` string length.
+    let u16_option = |key: &str| GType::from_key(key) == GType::new("option", vec![GType::array_u16()])
+        || key == "option<string>";
     if !owned_boundary(&f.ret) && !f.params.iter().any(|p| owned_boundary(&p.ty) || u16_option(&p.ty)
         || p.mode_pos.is_some() && g.table.decl(&p.ty).is_some()) {
         return Vec::new();
