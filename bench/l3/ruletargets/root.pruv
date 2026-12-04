@@ -1,0 +1,556 @@
+// LMAP-AG: src/backend/migrate/rule-targets.ts (whole file) at Lair 657ef63e, ported from hand/targets.rs with the
+// same shape. String unions are i64 codes (LMAPK-N2): engines CLAUDE..QWEN, TargetRel AGENTS_MD..QWEN_MD (0 = none),
+// role BODY / LINK, RuleWriteAction CREATE..LINK_APPEND, RuleNoteCode LINK_UNKNOWN (9).
+// `TargetFile.line` (always linkLineOf(rel) when present) is the flag `has_line`; the text comes from link_line_of.
+// `Set<TargetRel>` (insertion order) is a Vec<i64> with a contains check before each push (hand the same).
+// The scans take `Vec<i64>` (hand `&Vec<i64>`): a Vec passed as `[i64]` is refused on rs/llvm (LG-28), and
+// `vec_reserve` of a struct Vec needs the Rust backend, so `files` grows from empty (hand `Vec::new()`).
+// hasAgentsLink's RegExps are byte loops; `\w` without the `u` flag is ASCII, so the loops are exact.
+
+const CLAUDE: i64 = 1;
+const CODEX: i64 = 2;
+const GROK: i64 = 3;
+const OPENCODE: i64 = 4;
+const QWEN: i64 = 5;
+
+const AGENTS_MD: i64 = 1;
+const OVERRIDE_MD: i64 = 2;
+const CLAUDE_MD: i64 = 3;
+const NESTED_MD: i64 = 4;
+const QWEN_MD: i64 = 5;
+
+const BODY: i64 = 1;
+const LINK: i64 = 2;
+
+const CREATE: i64 = 1;
+const APPEND: i64 = 2;
+const LINK_CREATE: i64 = 3;
+const LINK_APPEND: i64 = 4;
+
+const LINK_UNKNOWN: i64 = 9;
+
+// opencodeAbove: 0 absent, 1 'agents', 2 'claude'.
+const ABOVE_AGENTS: i64 = 1;
+const ABOVE_CLAUDE: i64 = 2;
+
+// Entry text bound (2^40 String limit is far above it).
+const MAXT: i64 = 17179869184;
+
+pub struct Facts {
+  agents: bool,
+  override_md: bool,
+  claude: bool,
+  claude_nested: bool,
+  qwen: bool,
+  claude_local: bool,
+  opencode_above: i64,
+}
+
+pub struct TargetInput {
+  engines: Vec<i64>,
+  has: Facts,
+  claude_above: bool,
+  linked: bool,
+  claude_changed: bool,
+}
+
+pub struct TargetFile {
+  rel: i64,
+  role: i64,
+  action: i64,
+  has_line: bool,
+}
+
+pub struct TargetPlan {
+  files: Vec<TargetFile>,
+  notes: Vec<i64>,
+}
+
+fn exists_of(has: Facts, rel: i64) -> bool
+  ensures rel == AGENTS_MD ==> result == has.agents
+  ensures rel == OVERRIDE_MD ==> result == has.override_md
+  ensures rel == CLAUDE_MD ==> result == has.claude
+  ensures rel == QWEN_MD ==> result == has.qwen
+  ensures rel == NESTED_MD ==> result == has.claude_nested
+{
+  if rel == AGENTS_MD {
+    return has.agents;
+  } else if rel == OVERRIDE_MD {
+    return has.override_md;
+  } else if rel == CLAUDE_MD {
+    return has.claude;
+  } else if rel == QWEN_MD {
+    return has.qwen;
+  }
+  return has.claude_nested;
+}
+
+pub fn claude_file_of(has: Facts) -> i64
+  ensures (!has.claude && has.claude_nested) ==> result == NESTED_MD
+  ensures !(!has.claude && has.claude_nested) ==> result == CLAUDE_MD
+{
+  if !has.claude && has.claude_nested {
+    return NESTED_MD;
+  }
+  return CLAUDE_MD;
+}
+
+pub fn link_line_of(rel: i64) -> str ! alloc
+  ensures rel == NESTED_MD ==> len(result) == 13
+  ensures rel != NESTED_MD ==> len(result) == 10
+{
+  if rel == NESTED_MD {
+    return "@../AGENTS.md";
+  }
+  return "@AGENTS.md";
+}
+
+fn has_engine(engines: Vec<i64>, e: i64) -> bool
+  ensures result == (exists k in 0..len(engines): engines[k] == e)
+{
+  let mut i: i64 = 0;
+  while i < len(engines)
+    invariant 0 <= i && i <= len(engines)
+    invariant forall k in 0..i: engines[k] != e
+    decreases len(engines) - i
+  {
+    if vec_get::<i64>(engines, i) == e {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// body.add(rel): push unless present.
+fn add(take body: Vec<i64>, rel: i64) -> Vec<i64> ! alloc
+  requires len(body) <= 5
+  requires 1 <= rel && rel <= 5
+  requires forall k in 0..len(body): 1 <= body[k] && body[k] <= 5
+  requires forall a in 0..len(body): forall b in 0..len(body): a < b ==> body[a] != body[b]
+  ensures exists k in 0..len(result): result[k] == rel
+  ensures forall k in 0..len(result): 1 <= result[k] && result[k] <= 5
+  ensures forall a in 0..len(result): forall b in 0..len(result): a < b ==> result[a] != result[b]
+  ensures len(result) >= len(body) && len(result) <= len(body) + 1 && len(result) <= 5
+{
+  if has_engine(body, rel) {
+    return move body;
+  }
+  return vec_push::<i64>(move body, rel);
+}
+
+fn any_but_override(body: Vec<i64>) -> bool
+  ensures result == (exists k in 0..len(body): body[k] != OVERRIDE_MD)
+{
+  let mut i: i64 = 0;
+  while i < len(body)
+    invariant 0 <= i && i <= len(body)
+    invariant forall k in 0..i: body[k] == OVERRIDE_MD
+    decreases len(body) - i
+  {
+    if vec_get::<i64>(body, i) != OVERRIDE_MD {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn targets_for(input: TargetInput) -> TargetPlan ! alloc
+  ensures len(result.files) >= 1 && len(result.files) <= 6
+  ensures len(result.notes) <= 1
+{
+  let has: Facts = input.has;
+  let claude: bool = has_engine(input.engines, CLAUDE);
+  let codex: bool = has_engine(input.engines, CODEX);
+  let grok: bool = has_engine(input.engines, GROK);
+  let opencode: bool = has_engine(input.engines, OPENCODE);
+  let qwen: bool = has_engine(input.engines, QWEN);
+  let family: bool = has.claude || has.claude_nested || has.claude_local || input.claude_above;
+  let claude_file: i64 = claude_file_of(has);
+  let mut body: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout body, 4);
+  let mut notes: Vec<i64> = vec_new::<i64>();
+  let mut link: i64 = 0;
+  if !family && !has.override_md {
+    body = add(move body, AGENTS_MD);
+    if claude && input.claude_changed {
+      notes = vec_push::<i64>(move notes, LINK_UNKNOWN);
+    }
+  } else {
+    if codex {
+      if has.override_md {
+        body = add(move body, OVERRIDE_MD);
+      } else {
+        body = add(move body, AGENTS_MD);
+      }
+    }
+    if claude {
+      if !family {
+        body = add(move body, AGENTS_MD);
+        if input.claude_changed {
+          notes = vec_push::<i64>(move notes, LINK_UNKNOWN);
+        }
+      } else if input.linked {
+        body = add(move body, AGENTS_MD);
+      } else if codex && !has.override_md {
+        link = claude_file;
+      } else {
+        body = add(move body, claude_file);
+      }
+    }
+    if grok && link == 0 && !any_but_override(body) {
+      if has.agents {
+        body = add(move body, AGENTS_MD);
+      } else if has.claude {
+        body = add(move body, CLAUDE_MD);
+      } else if has.claude_nested {
+        body = add(move body, NESTED_MD);
+      } else {
+        body = add(move body, AGENTS_MD);
+      }
+    }
+    if opencode && !has_engine(body, AGENTS_MD) {
+      if has.agents || has.opencode_above == ABOVE_AGENTS {
+        body = add(move body, AGENTS_MD);
+      } else if has.claude || has.opencode_above == ABOVE_CLAUDE {
+        body = add(move body, CLAUDE_MD);
+      } else {
+        body = add(move body, AGENTS_MD);
+      }
+    }
+  }
+  if qwen && !has_engine(body, AGENTS_MD) {
+    if has_engine(body, CLAUDE_MD) && opencode {
+      body = add(move body, QWEN_MD);
+    } else {
+      body = add(move body, AGENTS_MD);
+    }
+  }
+  if len(body) == 0 && link == 0 {
+    body = add(move body, AGENTS_MD);
+  }
+  let mut files: Vec<TargetFile> = vec_new::<TargetFile>();
+  let mut i: i64 = 0;
+  while i < len(body)
+    invariant 0 <= i && i <= len(body)
+    invariant len(files) == i
+    decreases len(body) - i
+  {
+    let rel: i64 = vec_get::<i64>(body, i);
+    let mut action: i64 = CREATE;
+    if exists_of(has, rel) {
+      action = APPEND;
+    }
+    files = vec_push::<TargetFile>(move files, TargetFile { rel: rel, role: BODY, action: action, has_line: false });
+    i = i + 1;
+  }
+  if link != 0 {
+    let mut action: i64 = LINK_CREATE;
+    if exists_of(has, link) {
+      action = LINK_APPEND;
+    }
+    files = vec_push::<TargetFile>(move files, TargetFile { rel: link, role: LINK, action: action, has_line: true });
+  }
+  return TargetPlan { files: move files, notes: move notes };
+}
+
+pub fn link_target_of(has: Facts) -> TargetFile
+  ensures (!has.claude && has.claude_nested) ==> result.rel == NESTED_MD
+  ensures !(!has.claude && has.claude_nested) ==> result.rel == CLAUDE_MD
+  ensures result.role == LINK && result.has_line
+  ensures result.action == LINK_APPEND || result.action == LINK_CREATE
+{
+  let rel: i64 = claude_file_of(has);
+  let mut action: i64 = LINK_CREATE;
+  if exists_of(has, rel) {
+    action = LINK_APPEND;
+  }
+  return TargetFile { rel: rel, role: LINK, action: action, has_line: true };
+}
+
+pub fn bridge_source_of(has: Facts) -> i64
+  ensures has.claude ==> result == CLAUDE_MD
+  ensures (!has.claude && has.claude_nested) ==> result == NESTED_MD
+  ensures (!has.claude && !has.claude_nested) ==> result == 0
+{
+  if has.claude {
+    return CLAUDE_MD;
+  } else if has.claude_nested {
+    return NESTED_MD;
+  }
+  return 0;
+}
+
+// The end of the line that starts at `start` (split(/\r\n|\n|\r/)).
+fn line_end(t: str, start: i64) -> i64
+  requires 0 <= start && start <= len(t)
+  ensures start <= result && result <= len(t)
+  ensures result < len(t) ==> (t[result] == 10 || t[result] == 13)
+  ensures forall k in start..result: t[k] != 10 && t[k] != 13
+{
+  let mut i: i64 = start;
+  while i < len(t) && t[i] != 10 && t[i] != 13
+    invariant start <= i && i <= len(t)
+    invariant forall k in start..i: t[k] != 10 && t[k] != 13
+    decreases len(t) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// `^ {0,3}`: the index after up to three leading spaces, or -1 when a fourth space follows.
+fn indent_end(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result == -1 || (lo <= result && result <= hi && result - lo <= 3)
+  ensures result >= 0 ==> (forall k in lo..result: t[k] == 32) && (result == hi || t[result] != 32)
+{
+  let mut i: i64 = lo;
+  while i < hi && i - lo < 3 && t[i] == 32
+    invariant lo <= i && i <= hi && i - lo <= 3
+    invariant forall k in lo..i: t[k] == 32
+    decreases hi - i
+  {
+    i = i + 1;
+  }
+  if i < hi && t[i] == 32 {
+    return -1;
+  }
+  return i;
+}
+
+fn run_len(t: str, at: i64, hi: i64, ch: i64) -> i64
+  requires 0 <= at && at <= hi && hi <= len(t)
+  ensures 0 <= result && result <= hi - at
+  ensures forall k in at..at + result: t[k] == ch
+  ensures at + result == hi || t[at + result] != ch
+{
+  let mut i: i64 = at;
+  while i < hi && t[i] == ch
+    invariant at <= i && i <= hi
+    invariant forall k in at..i: t[k] == ch
+    decreases hi - i
+  {
+    i = i + 1;
+  }
+  return i - at;
+}
+
+// outsideFences: the lines outside ``` / ~~~ fences, joined with LF.
+fn outside_fences(text: str) -> String ! alloc
+  requires len(text) <= MAXT
+  ensures len(result) <= len(text)
+{
+  let mut out: String = string_with_capacity(len(text));
+  let mut first: bool = true;
+  let mut fence_ch: i64 = 0;
+  let mut fence_size: i64 = 0;
+  let mut start: i64 = 0;
+  while start <= len(text)
+    invariant 0 <= start && start <= len(text) + 1
+    invariant start <= len(text) ==> is_char_boundary(text, start)
+    invariant first ==> len(out) == 0
+    invariant !first ==> len(out) + 1 <= start
+    decreases len(text) + 1 - start
+  {
+    let end: i64 = line_end(text, start);
+    if fence_ch != 0 {
+      let a: i64 = indent_end(text, start, end);
+      if a >= 0 {
+        let n: i64 = run_len(text, a, end, fence_ch);
+        let mut k: i64 = a + n;
+        while k < end && (text[k] == 32 || text[k] == 9)
+          invariant a + n <= k && k <= end
+          decreases end - k
+        {
+          k = k + 1;
+        }
+        if n >= fence_size && k == end {
+          fence_ch = 0;
+        }
+      }
+    } else {
+      let mut opened: bool = false;
+      let a: i64 = indent_end(text, start, end);
+      if a >= 0 && a < end && (text[a] == 96 || text[a] == 126) {
+        let n: i64 = run_len(text, a, end, text[a]);
+        if n >= 3 {
+          fence_ch = text[a];
+          fence_size = n;
+          opened = true;
+        }
+      }
+      if !opened {
+        if !first {
+          out = string_push_char(move out, '\n');
+        }
+        out = string_push_str(move out, subview(text, start, end));
+        first = false;
+      }
+    }
+    if end == len(text) {
+      start = len(text) + 1;
+    } else if text[end] == 13 && end + 1 < len(text) && text[end + 1] == 10 {
+      start = end + 2;
+    } else {
+      start = end + 1;
+    }
+  }
+  return move out;
+}
+
+// .replace(/`[^`\n]*`/g, ''): drop each inline code span.
+fn strip_code(v: str) -> String ! alloc
+  requires len(v) <= MAXT
+  ensures len(result) <= len(v)
+{
+  let mut out: String = string_with_capacity(len(v));
+  let mut from: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= from && from <= i && i <= len(v)
+    invariant is_char_boundary(v, from)
+    invariant len(out) <= from - (i - i)
+    decreases len(v) - i
+  {
+    let mut next: i64 = i + 1;
+    if v[i] == 96 {
+      let mut j: i64 = i + 1;
+      while j < len(v) && v[j] != 96 && v[j] != 10
+        invariant i + 1 <= j && j <= len(v)
+        decreases len(v) - j
+      {
+        j = j + 1;
+      }
+      if j < len(v) && v[j] == 96 {
+        out = string_push_str(move out, subview(v, from, i));
+        next = j + 1;
+        from = next;
+      }
+    }
+    i = next;
+  }
+  out = string_push_str(move out, subview(v, from, len(v)));
+  return move out;
+}
+
+// ASCII `\w` (no `u` flag) and the classes around the link.
+fn is_word(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95)
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
+// [^\w@/.-]
+fn before_ok(b: i64) -> bool
+  ensures result == !(is_word(b) || b == 64 || b == 47 || b == 46 || b == 45)
+{
+  return !(is_word(b) || b == 64 || b == 47 || b == 46 || b == 45);
+}
+
+// (?![\w.-])
+fn after_ok(b: i64) -> bool
+  ensures result == !(is_word(b) || b == 46 || b == 45)
+{
+  return !(is_word(b) || b == 46 || b == 45);
+}
+
+// `<path>AGENTS.md` at `at`, not followed by [\w.-].
+fn link_at(t: str, at: i64, path: str) -> bool
+  requires 0 <= at && at <= len(t)
+  ensures result ==> at + len(path) + 9 <= len(t)
+{
+  let end: i64 = at + len(path) + 9;
+  return end <= len(t) && eq_range(t, at, path, 0, len(path)) && eq_range(t, at + len(path), "AGENTS.md", 0, 9)
+    && (end == len(t) || after_ok(t[end]));
+}
+
+fn str_is(a: str, b: str) -> bool
+  ensures result ==> len(a) == len(b)
+{
+  return len(a) == len(b) && eq_range(a, 0, b, 0, len(b));
+}
+
+pub fn has_agents_link(text: str, declaring_rel: str) -> bool ! alloc
+  requires len(text) <= MAXT
+  ensures result ==> len(declaring_rel) == 9 || len(declaring_rel) == 17
+  ensures result ==> len(text) >= 10
+{
+  let mut nested: bool = false;
+  if str_is(declaring_rel, "CLAUDE.md") {
+    nested = false;
+  } else if str_is(declaring_rel, ".claude/CLAUDE.md") {
+    nested = true;
+  } else {
+    return false;
+  }
+  let fenced: String = outside_fences(text);
+  let visible: String = strip_code(string_to_str(fenced));
+  let t: str = string_to_str(visible);
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= i && i <= len(t)
+    invariant len(t) <= len(text)
+    decreases len(t) - i
+  {
+    if t[i] == 64 && (i == 0 || before_ok(t[i - 1])) {
+      let mut found: bool = false;
+      if nested {
+        found = link_at(t, i + 1, "../");
+      } else {
+        found = link_at(t, i + 1, "./") || link_at(t, i + 1, "");
+      }
+      if found {
+        return true;
+      }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// Driver (rs/llvm: a struct holding a Vec has no C ABI at the entry, LG-27 LLVM half). Same input flattened:
+// engines as [i64]; output `[n, (rel, role, action, has_line) * n, notes...]`. On rs/rust targets_for is the entry.
+pub fn targets_for_codes(engines: [i64], has: Facts, claude_above: bool, linked: bool, claude_changed: bool) -> Vec<i64> ! alloc
+  requires len(engines) <= 64
+  ensures len(result) >= 5 && len(result) <= 26
+{
+  let mut list: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(engines)
+    invariant 0 <= i && i <= len(engines) && len(list) == i
+    decreases len(engines) - i
+  {
+    list = vec_push::<i64>(move list, engines[i]);
+    i = i + 1;
+  }
+  let plan: TargetPlan = targets_for(TargetInput { engines: move list, has: has, claude_above: claude_above, linked: linked, claude_changed: claude_changed });
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, len(plan.files));
+  let mut k: i64 = 0;
+  while k < len(plan.files)
+    invariant 0 <= k && k <= len(plan.files) && len(out) == 1 + 4 * k
+    decreases len(plan.files) - k
+  {
+    let f: TargetFile = vec_get::<TargetFile>(plan.files, k);
+    out = vec_push::<i64>(move out, f.rel);
+    out = vec_push::<i64>(move out, f.role);
+    out = vec_push::<i64>(move out, f.action);
+    if f.has_line {
+      out = vec_push::<i64>(move out, 1);
+    } else {
+      out = vec_push::<i64>(move out, 0);
+    }
+    k = k + 1;
+  }
+  let mut j: i64 = 0;
+  while j < len(plan.notes)
+    invariant 0 <= j && j <= len(plan.notes) && len(out) == 1 + 4 * len(plan.files) + j
+    decreases len(plan.notes) - j
+  {
+    out = vec_push::<i64>(move out, vec_get::<i64>(plan.notes, j));
+    j = j + 1;
+  }
+  return move out;
+}
