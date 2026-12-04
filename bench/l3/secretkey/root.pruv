@@ -1,0 +1,269 @@
+// LMAP-BX: Lair 653ace14 src/logic/mcp-secret-key.ts (MCP_SECRET_KEY, MCP_OAUTH_KEY, the two byte caps,
+// MCP_SECRET_BAD_CHAR, validMcpSecretKey, screenMcpSecretKey) and src/backend/inputs/accounts.ts (PROVIDER_KEY_MAX,
+// validMcpSecretValue, cleanProviderKeyValue) in Pruv, ported from hand/secretkey.rs with the same fns in the same
+// order. Text is UTF-8 `str` walked as bytes; every regex class is ASCII except the name length (UTF-16 units, no `u`
+// flag) and the C1 / U+2028 / U+2029 test of the provider key (2- and 3-byte forms). `trim()` is ASCII 9..13 and 32
+// (KD-1). Constants are fns (LMAPAL-G2). The host keeps the `typeof` tests.
+
+// MCP_SECRET_MAX_BYTES (l7)
+pub fn mcp_secret_max_bytes() -> i64
+  ensures result == 8192
+{
+  return 8192;
+}
+
+// MCP_OAUTH_SECRET_MAX_BYTES (l8)
+pub fn mcp_oauth_secret_max_bytes() -> i64
+  ensures result == 16384
+{
+  return 16384;
+}
+
+// PROVIDER_KEY_MAX (accounts.ts l13)
+pub fn provider_key_max() -> i64
+  ensures result == 4096
+{
+  return 4096;
+}
+
+// [A-Za-z0-9_-]
+fn is_id_byte(b: i64) -> bool
+  ensures result == ((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 45)
+{
+  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 45;
+}
+
+// [\u0000-\u001f\u007f/\\]: a byte the name may not hold
+fn is_name_bad(b: i64) -> bool
+  ensures result == (b < 32 || b == 127 || b == 47 || b == 92)
+{
+  return b < 32 || b == 127 || b == 47 || b == 92;
+}
+
+// UTF-16 units a UTF-8 byte starts: 2 for a 4-byte lead, 0 for a continuation byte, else 1
+fn units(b: i64) -> i64
+  ensures b >= 240 ==> result == 2
+  ensures (b < 128 || (b >= 192 && b < 240)) ==> result == 1
+  ensures (b >= 128 && b < 192) ==> result == 0
+  ensures 0 <= result && result <= 2
+{
+  if b >= 240 {
+    return 2;
+  } else if b < 128 || b >= 192 {
+    return 1;
+  }
+  return 0;
+}
+
+// the run of id bytes at the start, read up to 65 bytes (one more than the id may hold)
+fn id_end(t: str) -> i64
+  ensures 0 <= result && result <= len(t) && result <= 65
+  ensures forall k in 0..result: is_id_byte(t[k])
+  ensures (result < len(t) && result <= 64) ==> !is_id_byte(t[result])
+{
+  let mut i: i64 = 0;
+  while i < len(t) && i <= 64 && is_id_byte(t[i])
+    invariant 0 <= i && i <= len(t) && i <= 65
+    invariant forall k in 0..i: is_id_byte(t[k])
+    decreases len(t) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// [^\u0000-\u001f\u007f/\\]{1,64}$ from lo: 1..64 UTF-16 units, no bad byte
+fn valid_name(t: str, lo: i64) -> bool
+  requires 0 <= lo && lo <= len(t)
+  ensures lo == len(t) ==> !result
+  ensures result ==> forall k in lo..len(t): !is_name_bad(t[k])
+  ensures (lo < len(t) && len(t) - lo <= 64 && (forall k in lo..len(t): t[k] < 128 && !is_name_bad(t[k]))) ==> result
+{
+  let mut u: i64 = 0;
+  let mut i: i64 = lo;
+  while i < len(t)
+    invariant lo <= i && i <= len(t) && 0 <= u && u <= 64
+    invariant forall k in lo..i: !is_name_bad(t[k])
+    invariant (forall k in lo..i: t[k] < 128) ==> u == i - lo
+    decreases len(t) - i
+  {
+    let b: i64 = t[i];
+    if is_name_bad(b) {
+      return false;
+    }
+    u = u + units(b);
+    if u > 64 {
+      return false;
+    }
+    i = i + 1;
+  }
+  return u >= 1;
+}
+
+// (?:token|client|client-secret)$ from lo
+fn is_oauth_kind(t: str, lo: i64) -> bool
+  requires 0 <= lo && lo <= len(t)
+  ensures result == ((len(t) - lo == 5 && (t[lo + 0] == 116 && t[lo + 1] == 111 && t[lo + 2] == 107 && t[lo + 3] == 101 && t[lo + 4] == 110))
+                     || (len(t) - lo == 6 && (t[lo + 0] == 99 && t[lo + 1] == 108 && t[lo + 2] == 105 && t[lo + 3] == 101 && t[lo + 4] == 110 && t[lo + 5] == 116))
+                     || (len(t) - lo == 13 && (t[lo + 0] == 99 && t[lo + 1] == 108 && t[lo + 2] == 105 && t[lo + 3] == 101 && t[lo + 4] == 110 && t[lo + 5] == 116 && t[lo + 6] == 45 && t[lo + 7] == 115 && t[lo + 8] == 101 && t[lo + 9] == 99 && t[lo + 10] == 114 && t[lo + 11] == 101 && t[lo + 12] == 116)))
+{
+  let m: i64 = len(t) - lo;
+  return (m == 5 && eq_range(t, lo, "token", 0, 5)) || (m == 6 && eq_range(t, lo, "client", 0, 6))
+    || (m == 13 && eq_range(t, lo, "client-secret", 0, 13));
+}
+
+// MCP_SECRET_KEY.test (l5)
+pub fn valid_mcp_secret_key(key: str) -> bool
+  ensures (len(key) == 16 && (key[0] == 105 && key[1] == 115 && key[2] == 115 && key[3] == 117 && key[4] == 101 && key[5] == 47 && key[6] == 108 && key[7] == 105 && key[8] == 110 && key[9] == 101 && key[10] == 97 && key[11] == 114 && key[12] == 47 && key[13] == 107 && key[14] == 101 && key[15] == 121)) ==> result
+  ensures (len(key) == 16 && (key[0] == 105 && key[1] == 115 && key[2] == 115 && key[3] == 117 && key[4] == 101 && key[5] == 47 && key[6] == 106 && key[7] == 105 && key[8] == 114 && key[9] == 97 && key[10] == 47 && key[11] == 116 && key[12] == 111 && key[13] == 107 && key[14] == 101 && key[15] == 110)) ==> result
+  ensures result ==> len(key) >= 7
+  ensures (len(key) == 13 && (key[0] == 97 && key[1] == 47 && key[2] == 111 && key[3] == 97 && key[4] == 117 && key[5] == 116 && key[6] == 104 && key[7] == 47 && key[8] == 116 && key[9] == 111 && key[10] == 107 && key[11] == 101 && key[12] == 110)) ==> result
+  ensures (len(key) == 7 && (key[0] == 97 && key[1] == 47 && key[2] == 101 && key[3] == 110 && key[4] == 118 && key[5] == 47 && key[6] == 120)) ==> result
+  ensures (len(key) == 21 && (key[0] == 97 && key[1] == 47 && key[2] == 111 && key[3] == 97 && key[4] == 117 && key[5] == 116 && key[6] == 104 && key[7] == 47 && key[8] == 99 && key[9] == 108 && key[10] == 105 && key[11] == 101 && key[12] == 110 && key[13] == 116 && key[14] == 45 && key[15] == 115 && key[16] == 101 && key[17] == 99 && key[18] == 114 && key[19] == 101 && key[20] == 116)) ==> result
+{
+  let n: i64 = len(key);
+  if (n == 16 && eq_range(key, 0, "issue/linear/key", 0, 16)) || (n == 16 && eq_range(key, 0, "issue/jira/token", 0, 16)) {
+    return true;
+  }
+  let e: i64 = id_end(key);
+  if e == 0 || e > 64 || e >= n || key[e] != 47 {
+    return false;
+  }
+  let r: i64 = e + 1;
+  if n - r >= 4 && eq_range(key, r, "env/", 0, 4) {
+    return valid_name(key, r + 4);
+  }
+  if n - r >= 7 && eq_range(key, r, "header/", 0, 7) {
+    return valid_name(key, r + 7);
+  }
+  if n - r >= 6 && eq_range(key, r, "oauth/", 0, 6) {
+    return is_oauth_kind(key, r + 6);
+  }
+  return false;
+}
+
+// MCP_OAUTH_KEY.test (l6)
+pub fn is_oauth_key(key: str) -> bool
+  ensures result == ((len(key) >= 12 && (key[len(key) - 12 + 0] == 47 && key[len(key) - 12 + 1] == 111 && key[len(key) - 12 + 2] == 97 && key[len(key) - 12 + 3] == 117 && key[len(key) - 12 + 4] == 116 && key[len(key) - 12 + 5] == 104 && key[len(key) - 12 + 6] == 47 && key[len(key) - 12 + 7] == 116 && key[len(key) - 12 + 8] == 111 && key[len(key) - 12 + 9] == 107 && key[len(key) - 12 + 10] == 101 && key[len(key) - 12 + 11] == 110))
+                     || (len(key) >= 13 && (key[len(key) - 13 + 0] == 47 && key[len(key) - 13 + 1] == 111 && key[len(key) - 13 + 2] == 97 && key[len(key) - 13 + 3] == 117 && key[len(key) - 13 + 4] == 116 && key[len(key) - 13 + 5] == 104 && key[len(key) - 13 + 6] == 47 && key[len(key) - 13 + 7] == 99 && key[len(key) - 13 + 8] == 108 && key[len(key) - 13 + 9] == 105 && key[len(key) - 13 + 10] == 101 && key[len(key) - 13 + 11] == 110 && key[len(key) - 13 + 12] == 116))
+                     || (len(key) >= 20 && (key[len(key) - 20 + 0] == 47 && key[len(key) - 20 + 1] == 111 && key[len(key) - 20 + 2] == 97 && key[len(key) - 20 + 3] == 117 && key[len(key) - 20 + 4] == 116 && key[len(key) - 20 + 5] == 104 && key[len(key) - 20 + 6] == 47 && key[len(key) - 20 + 7] == 99 && key[len(key) - 20 + 8] == 108 && key[len(key) - 20 + 9] == 105 && key[len(key) - 20 + 10] == 101 && key[len(key) - 20 + 11] == 110 && key[len(key) - 20 + 12] == 116 && key[len(key) - 20 + 13] == 45 && key[len(key) - 20 + 14] == 115 && key[len(key) - 20 + 15] == 101 && key[len(key) - 20 + 16] == 99 && key[len(key) - 20 + 17] == 114 && key[len(key) - 20 + 18] == 101 && key[len(key) - 20 + 19] == 116)))
+{
+  let n: i64 = len(key);
+  return (n >= 12 && eq_range(key, n - 12, "/oauth/token", 0, 12)) || (n >= 13 && eq_range(key, n - 13, "/oauth/client", 0, 13))
+    || (n >= 20 && eq_range(key, n - 20, "/oauth/client-secret", 0, 20));
+}
+
+// MCP_SECRET_BAD_CHAR.test (l11)
+pub fn has_bad_secret_char(v: str) -> bool
+  ensures result == (exists k in 0..len(v): v[k] == 0 || v[k] == 13 || v[k] == 10)
+{
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= i && i <= len(v)
+    invariant forall k in 0..i: v[k] != 0 && v[k] != 13 && v[k] != 10
+    decreases len(v) - i
+  {
+    let b: i64 = v[i];
+    if b == 0 || b == 13 || b == 10 {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// screenMcpSecretKey (l16-18)
+pub fn screen_mcp_secret_key(key: str) -> bool
+  ensures (len(key) == 7 && (key[0] == 97 && key[1] == 47 && key[2] == 101 && key[3] == 110 && key[4] == 118 && key[5] == 47 && key[6] == 120)) ==> result
+  ensures (len(key) == 21 && (key[0] == 97 && key[1] == 47 && key[2] == 111 && key[3] == 97 && key[4] == 117 && key[5] == 116 && key[6] == 104 && key[7] == 47 && key[8] == 99 && key[9] == 108 && key[10] == 105 && key[11] == 101 && key[12] == 110 && key[13] == 116 && key[14] == 45 && key[15] == 115 && key[16] == 101 && key[17] == 99 && key[18] == 114 && key[19] == 101 && key[20] == 116)) ==> result
+  ensures (len(key) == 13 && (key[0] == 97 && key[1] == 47 && key[2] == 111 && key[3] == 97 && key[4] == 117 && key[5] == 116 && key[6] == 104 && key[7] == 47 && key[8] == 116 && key[9] == 111 && key[10] == 107 && key[11] == 101 && key[12] == 110)) ==> !result
+  ensures (len(key) == 14 && (key[0] == 97 && key[1] == 47 && key[2] == 111 && key[3] == 97 && key[4] == 117 && key[5] == 116 && key[6] == 104 && key[7] == 47 && key[8] == 99 && key[9] == 108 && key[10] == 105 && key[11] == 101 && key[12] == 110 && key[13] == 116)) ==> !result
+  ensures result ==> len(key) >= 7
+{
+  let n: i64 = len(key);
+  return valid_mcp_secret_key(key) && (!is_oauth_key(key) || (n >= 20 && eq_range(key, n - 20, "/oauth/client-secret", 0, 20)));
+}
+
+// validMcpSecretValue (accounts.ts l15-16) after the host's `typeof`
+pub fn valid_mcp_secret_value(key: str, value: str) -> bool
+  ensures result ==> (len(value) <= 16384 && !(exists k in 0..len(value): value[k] == 0 || value[k] == 13 || value[k] == 10))
+  ensures (len(value) <= 8192 && !(exists k in 0..len(value): value[k] == 0 || value[k] == 13 || value[k] == 10)) ==> result
+  ensures (len(value) > 8192 && !((len(key) >= 12 && (key[len(key) - 12 + 0] == 47 && key[len(key) - 12 + 1] == 111 && key[len(key) - 12 + 2] == 97 && key[len(key) - 12 + 3] == 117 && key[len(key) - 12 + 4] == 116 && key[len(key) - 12 + 5] == 104 && key[len(key) - 12 + 6] == 47 && key[len(key) - 12 + 7] == 116 && key[len(key) - 12 + 8] == 111 && key[len(key) - 12 + 9] == 107 && key[len(key) - 12 + 10] == 101 && key[len(key) - 12 + 11] == 110)) || (len(key) >= 13 && (key[len(key) - 13 + 0] == 47 && key[len(key) - 13 + 1] == 111 && key[len(key) - 13 + 2] == 97 && key[len(key) - 13 + 3] == 117 && key[len(key) - 13 + 4] == 116 && key[len(key) - 13 + 5] == 104 && key[len(key) - 13 + 6] == 47 && key[len(key) - 13 + 7] == 99 && key[len(key) - 13 + 8] == 108 && key[len(key) - 13 + 9] == 105 && key[len(key) - 13 + 10] == 101 && key[len(key) - 13 + 11] == 110 && key[len(key) - 13 + 12] == 116)) || (len(key) >= 20 && (key[len(key) - 20 + 0] == 47 && key[len(key) - 20 + 1] == 111 && key[len(key) - 20 + 2] == 97 && key[len(key) - 20 + 3] == 117 && key[len(key) - 20 + 4] == 116 && key[len(key) - 20 + 5] == 104 && key[len(key) - 20 + 6] == 47 && key[len(key) - 20 + 7] == 99 && key[len(key) - 20 + 8] == 108 && key[len(key) - 20 + 9] == 105 && key[len(key) - 20 + 10] == 101 && key[len(key) - 20 + 11] == 110 && key[len(key) - 20 + 12] == 116 && key[len(key) - 20 + 13] == 45 && key[len(key) - 20 + 14] == 115 && key[len(key) - 20 + 15] == 101 && key[len(key) - 20 + 16] == 99 && key[len(key) - 20 + 17] == 114 && key[len(key) - 20 + 18] == 101 && key[len(key) - 20 + 19] == 116)))) ==> !result
+  ensures (len(value) <= 16384 && !(exists k in 0..len(value): value[k] == 0 || value[k] == 13 || value[k] == 10)
+           && ((len(key) >= 12 && (key[len(key) - 12 + 0] == 47 && key[len(key) - 12 + 1] == 111 && key[len(key) - 12 + 2] == 97 && key[len(key) - 12 + 3] == 117 && key[len(key) - 12 + 4] == 116 && key[len(key) - 12 + 5] == 104 && key[len(key) - 12 + 6] == 47 && key[len(key) - 12 + 7] == 116 && key[len(key) - 12 + 8] == 111 && key[len(key) - 12 + 9] == 107 && key[len(key) - 12 + 10] == 101 && key[len(key) - 12 + 11] == 110)) || (len(key) >= 13 && (key[len(key) - 13 + 0] == 47 && key[len(key) - 13 + 1] == 111 && key[len(key) - 13 + 2] == 97 && key[len(key) - 13 + 3] == 117 && key[len(key) - 13 + 4] == 116 && key[len(key) - 13 + 5] == 104 && key[len(key) - 13 + 6] == 47 && key[len(key) - 13 + 7] == 99 && key[len(key) - 13 + 8] == 108 && key[len(key) - 13 + 9] == 105 && key[len(key) - 13 + 10] == 101 && key[len(key) - 13 + 11] == 110 && key[len(key) - 13 + 12] == 116)) || (len(key) >= 20 && (key[len(key) - 20 + 0] == 47 && key[len(key) - 20 + 1] == 111 && key[len(key) - 20 + 2] == 97 && key[len(key) - 20 + 3] == 117 && key[len(key) - 20 + 4] == 116 && key[len(key) - 20 + 5] == 104 && key[len(key) - 20 + 6] == 47 && key[len(key) - 20 + 7] == 99 && key[len(key) - 20 + 8] == 108 && key[len(key) - 20 + 9] == 105 && key[len(key) - 20 + 10] == 101 && key[len(key) - 20 + 11] == 110 && key[len(key) - 20 + 12] == 116 && key[len(key) - 20 + 13] == 45 && key[len(key) - 20 + 14] == 115 && key[len(key) - 20 + 15] == 101 && key[len(key) - 20 + 16] == 99 && key[len(key) - 20 + 17] == 114 && key[len(key) - 20 + 18] == 101 && key[len(key) - 20 + 19] == 116)))) ==> result
+{
+  let mut cap: i64 = mcp_secret_max_bytes();
+  if is_oauth_key(key) {
+    cap = mcp_oauth_secret_max_bytes();
+  }
+  return len(value) <= cap && !has_bad_secret_char(value);
+}
+
+// the ASCII part of trim() (KD-1)
+fn is_trim_byte(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// cleanProviderKeyValue (accounts.ts l18-24) after the host's `typeof`: Some(clean key), or None for undefined
+pub fn clean_provider_key(value: str) -> Option<String> ! alloc
+  ensures len(value) == 0 ==> (is_some(result) && len(some_val(result)) == 0)
+  ensures (len(value) > 0 && is_some(result)) ==> (1 <= len(some_val(result)) && len(some_val(result)) <= len(value))
+  ensures (len(value) > 0 && (exists k in 0..len(value): value[k] == 0)) ==> !is_some(result)
+  ensures (len(value) > 0 && (forall k in 0..len(value): value[k] == 32 || (value[k] >= 9 && value[k] <= 13))) ==> !is_some(result)
+  ensures (len(value) >= 1 && len(value) <= 4096 && (forall k in 0..len(value): value[k] >= 33 && value[k] <= 126))
+          ==> (is_some(result) && len(some_val(result)) == len(value))
+{
+  let n: i64 = len(value);
+  if n == 0 {
+    return Some(string_new());
+  }
+  let mut lo: i64 = 0;
+  while lo < n && is_trim_byte(value[lo])
+    invariant 0 <= lo && lo <= n && n == len(value)
+    invariant forall k in 0..lo: is_trim_byte(value[k])
+    decreases n - lo
+  {
+    lo = lo + 1;
+  }
+  let mut hi: i64 = n;
+  while hi > lo && is_trim_byte(value[hi - 1])
+    invariant lo <= hi && hi <= n && n == len(value)
+    invariant forall k in hi..n: is_trim_byte(value[k])
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  if lo == hi {
+    return None;
+  }
+  // [\u0000-\u001f\u007f-\u009f  ] and the UTF-16 length in one walk
+  let mut u: i64 = 0;
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi && 0 <= u && u <= 2 * (i - lo)
+    invariant forall k in lo..i: value[k] != 0
+    invariant (forall k in lo..i: value[k] < 128) ==> u == i - lo
+    decreases hi - i
+  {
+    let b: i64 = value[i];
+    if b < 32 || b == 127 {
+      return None;
+    }
+    if b == 194 && i + 1 < hi && value[i + 1] >= 128 && value[i + 1] <= 159 {
+      return None;
+    }
+    if b == 226 && i + 2 < hi && value[i + 1] == 128 && (value[i + 2] == 168 || value[i + 2] == 169) {
+      return None;
+    }
+    u = u + units(b);
+    i = i + 1;
+  }
+  if u > provider_key_max() {
+    return None;
+  }
+  let mut o: String = string_with_capacity(hi - lo);
+  o = string_push_str(move o, subview(value, lo, hi));
+  return Some(move o);
+}
