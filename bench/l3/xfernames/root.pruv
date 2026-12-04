@@ -1,0 +1,485 @@
+// LMAP-AD: transfer names and text cuts from Lair (commit 657ef63e), ported from hand/xfernames.rs with the same
+// structure (README.md has the structure table). Names and titles are UTF-8 `str`; `alignOffset`, `clipChars` and
+// `utf8ByteLength` read UTF-16 units (`[u16]`), what a JS string is. Every entry that builds a `String` requires its
+// input below 2^30 bytes (the push bound of R-6g8-2; LMAPI-N2 checks it at run time).
+
+// ---------------------------------------------------------------- backend/transfer/folder.ts `entryPathValid`
+// A package entry path: not empty, no NUL, no empty / "." / ".." piece between '/' (a leading '/' is an empty piece).
+pub fn entry_path_valid(path: str) -> bool
+  ensures len(path) == 0 ==> !result
+  ensures len(path) > 0 && (path[0] == 47 || path[len(path) - 1] == 47) ==> !result
+  ensures len(path) == 1 && path[0] == 46 ==> !result
+{
+  let n: i64 = len(path);
+  if n == 0 {
+    return false;
+  }
+  let mut start: i64 = 0;
+  let mut k: i64 = 0;
+  while k <= n
+    invariant 0 <= start && start <= k && k <= n + 1
+    invariant start > 0 ==> path[start - 1] == 47
+    invariant forall j in start..k: j < n ==> path[j] != 47
+    invariant k > 0 ==> path[0] != 47
+    invariant n == 1 && path[0] == 46 ==> k == 0
+    decreases n + 1 - k
+  {
+    if k == n || path[k] == 47 {
+      let len: i64 = k - start;
+      if len == 0 || (len == 1 && path[start] == 46) || (len == 2 && path[start] == 46 && path[start + 1] == 46) {
+        return false;
+      }
+      start = k + 1;
+    } else if path[k] == 0 {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- backend/transfer/folder.ts `linkInside`
+// A link target stays inside the sent folder: walk its pieces from `dir` (relative to the folder). Only the depth of
+// the TS stack matters, so it is a counter. Absolute targets, NUL and an empty target are out.
+pub fn link_inside(dir: str, target: str, windows: bool) -> bool
+  ensures len(target) == 0 ==> !result
+  ensures len(target) > 0 && target[0] == 47 ==> !result
+  ensures windows && len(target) > 0 && target[0] == 92 ==> !result
+  ensures len(dir) == 0 && len(target) == 2 && target[0] == 46 && target[1] == 46 ==> !result
+{
+  let n: i64 = len(target);
+  if n == 0 || target[0] == 47 {
+    return false;
+  }
+  if windows {
+    if target[0] == 92 {
+      return false;
+    }
+    if n >= 2 && target[1] == 58 && ((target[0] >= 65 && target[0] <= 90) || (target[0] >= 97 && target[0] <= 122)) {
+      return false;
+    }
+  }
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    decreases n - k
+  {
+    if target[k] == 0 {
+      return false;
+    }
+    k = k + 1;
+  }
+  // dir.split('/').length pieces, none for "".
+  let mut depth: i64 = 0;
+  if len(dir) > 0 {
+    depth = 1;
+    let mut j: i64 = 0;
+    while j < len(dir)
+      invariant 0 <= j && j <= len(dir) && 1 <= depth && depth <= j + 1
+      decreases len(dir) - j
+    {
+      if dir[j] == 47 {
+        depth = depth + 1;
+      }
+      j = j + 1;
+    }
+  }
+  let mut start: i64 = 0;
+  k = 0;
+  while k <= n
+    invariant 0 <= start && start <= k && k <= n + 1 && 0 <= depth && depth <= len(dir) + 1 + k
+    invariant len(dir) == 0 && n == 2 && target[0] == 46 && target[1] == 46 ==> k <= 2 && start == 0 && depth == 0
+    decreases n + 1 - k
+  {
+    if k == n || target[k] == 47 {
+      let len: i64 = k - start;
+      if len == 2 && target[start] == 46 && target[start + 1] == 46 {
+        if depth == 0 {
+          return false;
+        }
+        depth = depth - 1;
+      } else if len != 0 && !(len == 1 && target[start] == 46) {
+        depth = depth + 1;
+      }
+      start = k + 1;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- backend/transfer/folder.ts `RESERVED`, `badWindowsName`
+fn lower(c: i64) -> i64
+  ensures 65 <= c && c <= 90 ==> result == c + 32
+  ensures !(65 <= c && c <= 90) ==> result == c
+{
+  if c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+// /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i on the bytes `w[0..end]`. Non-unicode `i` folds ASCII letters only.
+fn reserved(w: str, end: i64) -> bool
+  requires 0 <= end && end <= len(w)
+  ensures result ==> (end == 3 || end == 4)
+  ensures end == 3 && lower(w[0]) == 99 && lower(w[1]) == 111 && lower(w[2]) == 110 ==> result
+  ensures end == 4 && lower(w[0]) == 108 && lower(w[1]) == 112 && lower(w[2]) == 116 && 49 <= w[3] && w[3] <= 57 ==> result
+{
+  if end == 3 {
+    let a: i64 = lower(w[0]);
+    let b: i64 = lower(w[1]);
+    let c: i64 = lower(w[2]);
+    return (a == 99 && b == 111 && c == 110) || (a == 112 && b == 114 && c == 110)
+      || (a == 97 && b == 117 && c == 120) || (a == 110 && b == 117 && c == 108);
+  }
+  if end == 4 {
+    let a: i64 = lower(w[0]);
+    let b: i64 = lower(w[1]);
+    let c: i64 = lower(w[2]);
+    return ((a == 99 && b == 111 && c == 109) || (a == 108 && b == 112 && c == 116)) && w[3] >= 49 && w[3] <= 57;
+  }
+  return false;
+}
+
+// A name Windows cannot create: <>:"|?*\ or U+0000..U+001F anywhere, '.' or ' ' at the end, or a device name before
+// the first '.'. Every test is on ASCII, so the UTF-8 bytes are read directly.
+pub fn bad_windows_name(part: str) -> bool
+  ensures len(part) > 0 && (part[len(part) - 1] == 46 || part[len(part) - 1] == 32) ==> result
+  ensures len(part) > 0 && part[0] < 32 ==> result
+  ensures len(part) == 0 ==> !result
+{
+  let n: i64 = len(part);
+  let mut dot: i64 = n; // end of part.split('.')[0]
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && 0 <= dot && dot <= n
+    invariant k > 0 ==> part[0] >= 32
+    decreases n - k
+  {
+    let c: i64 = part[k];
+    if c < 32 || c == 60 || c == 62 || c == 58 || c == 34 || c == 124 || c == 63 || c == 42 || c == 92 {
+      return true;
+    }
+    if c == 46 && dot == n {
+      dot = k;
+    }
+    k = k + 1;
+  }
+  if n > 0 && (part[n - 1] == 46 || part[n - 1] == 32) {
+    return true;
+  }
+  return reserved(part, dot);
+}
+
+// ---------------------------------------------------------------- backend/transfer/folder.ts `safeRootName`
+// The platform argument is a code (LMAPK-N2: no enum parameter on a host entry).
+pub const PLATFORM_WIN32: i64 = 1;
+
+// / \ NUL always become '_'; on win32 also <>:"|?* and U+0001..U+001F, then '.' and ' ' are cut from the end.
+pub fn safe_root_name(name: str, platform: i64) -> String ! alloc
+  requires len(name) <= 1073741824
+  ensures len(result) >= 1
+  ensures len(name) == 0 ==> len(result) == 6 && result[0] == 102
+  ensures platform != 1 && len(name) >= 3 ==> len(result) == len(name)
+{
+  let win: bool = platform == PLATFORM_WIN32;
+  let mut out: String = string_new();
+  let mut keep: i64 = 0; // byte end after the last char that is not '.' or ' '
+  for c in name.chars()
+    invariant len(out) == index(c) && 0 <= keep && keep <= len(out) && is_char_boundary(out, keep)
+  {
+    let v: i64 = i64(c);
+    let bad: bool = v == 47 || v == 92 || v == 0
+      || (win && (v < 32 || v == 60 || v == 62 || v == 58 || v == 34 || v == 124 || v == 63 || v == 42));
+    if bad {
+      out = string_push_char(move out, 95);
+    } else {
+      out = string_push_char(move out, c);
+    }
+    if bad || (v != 46 && v != 32) {
+      keep = len(out);
+    }
+  }
+  if win {
+    out = string_truncate(move out, keep);
+  }
+  let m: i64 = len(out);
+  if m == 0 || (m == 1 && string_byte(out, 0) == 46) || (m == 2 && string_byte(out, 0) == 46 && string_byte(out, 1) == 46) {
+    return string_from("folder");
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- JS `\s` / `trim()` white space
+// WhiteSpace + LineTerminator of ECMAScript: TAB LF VT FF CR SP NBSP U+1680 U+2000..U+200A LS PS U+202F U+205F U+3000
+// ZWNBSP. (Rust `char::is_whitespace` differs: it has U+0085 and lacks U+FEFF.)
+pub fn js_space(c: i64) -> bool
+  ensures c == 32 || c == 9 || c == 13 || c == 160 || c == 12288 || c == 65279 ==> result
+  ensures c == 133 || c == 8203 || c == 8 || c == 14 || c == 33 ==> !result
+{
+  return c == 32 || (c >= 9 && c <= 13) || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) || c == 8232
+    || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
+}
+
+// ---------------------------------------------------------------- backend/transfer/folder.ts `safeComputerName`
+pub const COMPUTER_NAME_MAX: i64 = 64;
+
+fn dropped(v: i64) -> bool {
+  return v < 32 || v == 127 || v == 47 || v == 92 || v == 60 || v == 62 || v == 58 || v == 34 || v == 124 || v == 63 || v == 42;
+}
+
+// Drop / \ <>:"|?* and controls, fold dot runs to one dot, trim, keep 64 code points, trim the end; nothing but dots
+// left gives "computer". One pass: leading white space is never pushed, the first 64 pushed code points are the
+// slice, and `keep` cuts the trailing white space of that slice.
+pub fn safe_computer_name(name: str) -> String ! alloc
+  requires len(name) <= 1073741824
+  ensures len(result) >= 1
+  ensures len(name) == 0 ==> len(result) == 8 && result[0] == 99
+  ensures len(result) <= len(name) || len(result) == 8
+{
+  let mut out: String = string_new();
+  let mut count: i64 = 0;
+  let mut keep: i64 = 0;
+  let mut last: i64 = 0; // last pushed char (0: none)
+  for c in name.chars()
+    invariant len(out) <= index(c) && 0 <= keep && keep <= len(out) && is_char_boundary(out, keep)
+    invariant 0 <= count && count <= COMPUTER_NAME_MAX
+  {
+    let v: i64 = i64(c);
+    if dropped(v) || (v == 46 && last == 46) {
+      continue;
+    }
+    let space: bool = js_space(v);
+    if space && count == 0 {
+      continue;
+    }
+    if count == COMPUTER_NAME_MAX {
+      break;
+    }
+    out = string_push_char(move out, c);
+    count = count + 1;
+    last = v;
+    if !space {
+      keep = len(out);
+    }
+  }
+  out = string_truncate(move out, keep);
+  // /^\.*$/: dot runs are folded, so that is "" or ".".
+  let m: i64 = len(out);
+  if m == 0 || (m == 1 && string_byte(out, 0) == 46) {
+    return string_from("computer");
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- backend/requests/common.ts `cutTitle`
+pub const TITLE_MAX: i64 = 48;
+
+// White space runs become one space with none at the ends (`plain`, its UTF-16 length `units`). Over `max` units: cut
+// at the last space at unit index <= max when that is past max/2, else at `max` units (one less when a surrogate pair
+// straddles it), then drop a trailing space. Callers pass max >= 0 (the default 48: `cut_title_default_test`).
+pub fn cut_title(text: str, max: i64) -> String ! alloc
+  requires len(text) <= 1073741824 && 0 <= max && max <= 1073741824
+  ensures len(result) <= len(text)
+  ensures len(text) == 0 ==> len(result) == 0
+  ensures max == 0 ==> len(result) == 0
+{
+  let mut plain: String = string_new();
+  let mut units: i64 = 0;
+  let mut pending: bool = false;
+  for c in text.chars()
+    invariant 0 <= len(plain) && len(plain) <= index(c) && (pending ==> len(plain) + 1 <= index(c))
+    invariant 0 <= units && units <= len(plain) && (len(plain) == 0 ==> units == 0)
+  {
+    let v: i64 = i64(c);
+    if js_space(v) {
+      pending = true;
+      continue;
+    }
+    if pending && len(plain) > 0 {
+      plain = string_push_char(move plain, 32);
+      units = units + 1;
+    }
+    pending = false;
+    plain = string_push_char(move plain, c);
+    if v >= 65536 { units = units + 2; } else { units = units + 1; }
+  }
+  if units <= max {
+    return move plain;
+  }
+  // One walk over `plain`: the last space at unit index <= max, and the byte offset of the first char that does not
+  // fit in `max` units (`fit`, a char start).
+  let mut at: i64 = 0;
+  let mut space: i64 = 0 - 1;
+  let mut space_byte: i64 = 0;
+  let mut fit: i64 = 0;
+  let mut byte: i64 = 0;
+  for c in plain.chars()
+    invariant byte == index(c) && 0 <= at
+    invariant 0 <= space_byte && space_byte <= byte && is_char_boundary(plain, space_byte)
+    invariant 0 <= fit && fit <= byte && byte <= len(plain) && is_char_boundary(plain, fit) && (max == 0 ==> fit == 0)
+    invariant space <= max && (at == 0 ==> byte == 0)
+  {
+    if at > max {
+      break;
+    }
+    let v: i64 = i64(c);
+    fit = byte;
+    if v == 32 {
+      space = at;
+      space_byte = byte;
+    }
+    if v >= 65536 { at = at + 2; } else { at = at + 1; }
+    if v < 128 { byte = byte + 1; } else if v < 2048 { byte = byte + 2; } else if v < 65536 { byte = byte + 3; } else { byte = byte + 4; }
+  }
+  if at <= max {
+    fit = byte;
+  }
+  if 2 * space > max {
+    plain = string_truncate(move plain, space_byte);
+    return move plain;
+  }
+  if fit > 0 && string_byte(plain, fit - 1) == 32 {
+    fit = fit - 1;
+  }
+  plain = string_truncate(move plain, fit);
+  return move plain;
+}
+
+pub fn cut_title_default_test(text: str) -> String ! alloc
+  requires len(text) <= 1073741824
+{
+  return cut_title(text, TITLE_MAX);
+}
+
+// ---------------------------------------------------------------- backend/requests/ai-result.ts `alignOffset`, `clipChars`
+pub pred fn high(u: i64) -> bool {
+  return 55296 <= u && u <= 56319;
+}
+
+pub pred fn low(u: i64) -> bool {
+  return 56320 <= u && u <= 57343;
+}
+
+// An offset at the low half of a pair moves back one unit.
+pub fn align_offset(text: [u16], offset: i64) -> i64
+  ensures (offset > 0 && offset < len(text) && low(text[offset]) && high(text[offset - 1])) ==> result == offset - 1
+  ensures !(offset > 0 && offset < len(text) && low(text[offset]) && high(text[offset - 1])) ==> result == offset
+{
+  if offset > 0 && offset < len(text) && low(text[offset]) && high(text[offset - 1]) {
+    return offset - 1;
+  }
+  return offset;
+}
+
+// The first `chars` units, one fewer when the last kept unit is a high surrogate. Callers pass chars >= 0.
+fn clip_chars(text: [u16], chars: i64) -> ref [u16] from(text)
+  requires chars >= 0
+  ensures len(text) <= chars ==> len(result) == len(text)
+  ensures len(text) > chars && chars > 0 && high(text[chars - 1]) ==> len(result) == chars - 1
+  ensures len(text) > chars && !(chars > 0 && high(text[chars - 1])) ==> len(result) == chars
+{
+  if len(text) <= chars {
+    return text;
+  }
+  if chars > 0 && high(text[chars - 1]) {
+    return subview(text, 0, chars - 1);
+  }
+  return subview(text, 0, chars);
+}
+
+// Harness driver (`_test`, LMAPA-G3): `clip_chars` returns a prefix of `text`, so its length is the whole answer.
+pub fn clip_chars_len_test(text: [u16], chars: i64) -> i64
+  requires chars >= 0
+{
+  return len(clip_chars(text, chars));
+}
+
+// ---------------------------------------------------------------- documents/sheets.ts `colLetters`, `csvName`
+// 1 -> A, 26 -> Z, 27 -> AA; col <= 0 -> "". `Math.floor((n - 1) / 26)` with n >= 1 is integer division (LG-20 avoided).
+pub fn col_letters(col: i64) -> String ! alloc
+  requires col <= 1000000000000
+  ensures col <= 0 ==> len(result) == 0
+  ensures 1 <= col && col <= 26 ==> len(result) == 1 && result[0] == 64 + col
+{
+  let mut out: String = string_new();
+  let mut n: i64 = col;
+  while n > 0
+    invariant n <= col && 0 <= len(out) && (col >= 1 ==> 0 <= n && len(out) <= col - n)
+    invariant col <= 0 ==> len(out) == 0
+    invariant 1 <= col && col <= 26 ==> ((n == col && len(out) == 0) || (n == 0 && len(out) == 1 && out[0] == 64 + col))
+    decreases n
+  {
+    out = string_prepend_char(move out, 65 + (n - 1) % 26);
+    n = (n - 1) / 26;
+  }
+  return move out;
+}
+
+// The last piece after '/' or '\', without its last extension (a '.' followed by at least one byte); "" gives "표".
+pub fn csv_name(name: str) -> String ! alloc
+  requires len(name) <= 1073741824
+  ensures len(result) >= 1
+  ensures len(name) == 0 ==> len(result) == 3
+  ensures len(result) <= len(name) || len(result) == 3
+{
+  let n: i64 = len(name);
+  let mut start: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && 0 <= start && start <= k
+    invariant start == 0 || name[start - 1] == 47 || name[start - 1] == 92
+    decreases n - k
+  {
+    if name[k] == 47 || name[k] == 92 {
+      start = k + 1;
+    }
+    k = k + 1;
+  }
+  let mut end: i64 = n;
+  let mut j: i64 = n;
+  while j > start
+    invariant start <= j && j <= n && j <= end && end <= n
+    invariant end == n || (start <= end && end < n && name[end] == 46)
+    decreases j - start
+  {
+    j = j - 1;
+    if name[j] == 46 {
+      if j + 1 < n {
+        end = j;
+      }
+      break;
+    }
+  }
+  if end == start {
+    return string_from("표");
+  }
+  return string_from(subview(name, start, end));
+}
+
+// ---------------------------------------------------------------- remote/phone-contract.ts `utf8ByteLength`
+// A pair is 4 bytes, a lone surrogate 3.
+pub fn utf8_byte_length(text: [u16]) -> i64
+  ensures len(text) <= result && result <= 3 * len(text)
+{
+  let n: i64 = len(text);
+  let mut bytes: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && k <= bytes && bytes <= 3 * k
+    decreases n - k
+  {
+    let c: i64 = text[k];
+    if c < 128 {
+      bytes = bytes + 1;
+    } else if c < 2048 {
+      bytes = bytes + 2;
+    } else if high(c) && k + 1 < n && low(text[k + 1]) {
+      bytes = bytes + 4;
+      k = k + 1;
+    } else {
+      bytes = bytes + 3;
+    }
+    k = k + 1;
+  }
+  return bytes;
+}
