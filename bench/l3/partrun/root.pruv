@@ -1,0 +1,431 @@
+// LMAP-DD: the participant run rules of Lair 0db0d8f2 src/backend/participant-run.ts (`participantProfile` l43,
+// `ID_PATTERN` l36 + `checkedId` l166, `homesRoot` l162, `participantHomePath` l172, `insideHomes` l499,
+// `participantProblem` l567) with the fixed tables `PARTICIPANT_RUN_ENGINES` / `PARTICIPANT_KEY_PROVIDER` of
+// src/shared/contracts.ts (l1736-1737) as fns, ported from hand/partrun.rs with the same structure. An engine is its
+// `ENGINE_IDS` index code (codex 0, claude 1, agy 2, grok 3, opencode 4, kiro 5, qwen 6, gemini 7, copilot 8,
+// cursor 9); a key provider is anthropic 0 / openai 1. Data dirs are normalized absolute paths (the host's
+// `path.resolve`), so posix `path.join(d, x)` is `d + "/" + x` (`"/x"` for d = "/"). README.md has the table.
+
+// Texts shorter than this (string push room), and the per-text bound of the entry params (three fit in MAXT).
+pub const MAXT: i64 = 1073741824;
+pub const MAXP: i64 = 268435456;
+
+// ---------------------------------------------------------------- participantProfile (l43)
+// The Seatbelt policy text, the template literal of `participantProfile()` byte for byte.
+pub fn participant_profile() -> str ! alloc
+  ensures len(result) == 2632
+{
+  return "(version 1)\n(deny default)\n\n; 엔진과 도구가 자식을 띄운다\n(allow process-fork)\n(allow process-exec)\n; 신호·프로세스 정보는 같은 경계 안만\n(allow signal (target same-sandbox))\n(allow process-info* (target same-sandbox))\n(allow sysctl-read)\n; 이름·크기 같은 정보는 보일 수 있다(내용은 아래 허용 목록 밖에서 못 읽음)\n(allow file-read-metadata)\n(allow pseudo-tty)\n(allow file-ioctl)\n(allow ipc-posix-sem)\n(allow ipc-posix-shm-read-data)\n\n(allow file-read*\n  (literal \"/\")\n  (subpath \"/usr\")\n  (subpath \"/bin\")\n  (subpath \"/sbin\")\n  (subpath \"/System\")\n  (subpath \"/Library/Apple\")\n  (subpath \"/Library/Preferences/Logging\")\n  (subpath \"/private/etc\")\n  (subpath \"/private/var/db/timezone\")\n  (subpath \"/private/var/db/dyld\")\n  (subpath \"/opt/homebrew\")\n  (subpath \"/dev\")\n  (subpath (param \"ENGINE_DIR\"))\n  (subpath (param \"PROJECT\"))\n  (subpath (param \"HOME_ROOT\")))\n\n; 도구 설치 폴더 아래 설정·자료는 거절(뒤 규칙이 앞의 허용을 이긴다)\n(deny file-read*\n  (subpath \"/opt/homebrew/etc\")\n  (subpath \"/opt/homebrew/var\")\n  (subpath \"/usr/local/etc\")\n  (subpath \"/usr/local/var\"))\n\n(allow file-write*\n  (subpath (param \"PROJECT\"))\n  (subpath (param \"HOME_ROOT\"))\n  (literal \"/dev/null\")\n  (literal \"/dev/tty\")\n  (regex #\"^/dev/ttys[0-9]+$\")\n  (regex #\"^/dev/fd/\"))\n\n(allow mach-lookup\n  ; 사용자·그룹 이름 조회(libinfo)\n  (global-name \"com.apple.system.opendirectoryd.libinfo\")\n  ; 시스템 알림(엔진 런타임 초기화)\n  (global-name \"com.apple.system.notification_center\")\n  ; TLS 인증서 신뢰 판정\n  (global-name \"com.apple.trustd\")\n  (global-name \"com.apple.trustd.agent\")\n  ; 인증서 체인 검증(Codex rustls 플랫폼 검증기가 이것 없이는 UnknownIssuer 로 실패, 실측). 주인 키체인 파일은 읽기 허용 밖이라\n  ; 경계 안에서 login 키체인이 열리지 않는다(security dump-keychain·find-generic-password 실측 빈 결과)\n  (global-name \"com.apple.SecurityServer\")\n  ; 네트워크 설정·DNS 설정 조회\n  (global-name \"com.apple.SystemConfiguration.configd\")\n  (global-name \"com.apple.SystemConfiguration.DNSConfiguration\")\n  ; 이름 풀이(DNS-SD)\n  (global-name \"com.apple.dnssd.service\")\n  ; 시스템 로그\n  (global-name \"com.apple.logd\")\n  (global-name \"com.apple.diagnosticd\"))\n\n; 이름 풀이 소켓\n(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))\n; 바깥으로는 443 만, 이 컴퓨터의 다른 서비스(localhost)는 거절\n(allow network-outbound (remote ip \"*:443\"))\n(deny network-outbound (remote ip \"localhost:*\"))\n(allow system-socket)\n";
+}
+
+// ---------------------------------------------------------------- contracts.ts l1736-1737
+// PARTICIPANT_RUN_ENGINES.length
+pub fn participant_run_engine_count() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+// PARTICIPANT_RUN_ENGINES[k] = ['claude', 'codex'] as engine codes
+pub fn participant_run_engine(k: i64) -> i64
+  requires 0 <= k && k < 2
+  ensures k == 0 ==> result == 1
+  ensures k == 1 ==> result == 0
+{
+  if k == 0 {
+    return 1;
+  }
+  return 0;
+}
+
+// PARTICIPANT_KEY_PROVIDER[engine] = { claude: 'anthropic', codex: 'openai' }: anthropic 0, openai 1
+pub fn participant_key_provider(engine: i64) -> i64
+  requires engine == 0 || engine == 1
+  ensures engine == 1 ==> result == 0
+  ensures engine == 0 ==> result == 1
+{
+  if engine == 1 {
+    return 0;
+  }
+  return 1;
+}
+
+// ---------------------------------------------------------------- ID_PATTERN (l36) + checkedId (l166)
+// one byte of [A-Za-z0-9_-]
+pub fn id_byte(b: i64) -> bool
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 45;
+}
+
+// ID_PATTERN.test(value): no `m`, so `$` is the end of the input
+pub fn checked_id(value: str) -> bool
+  ensures result == (len(value) > 0 && (forall q in 0..len(value): id_byte(value[q])))
+{
+  if len(value) == 0 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(value)
+    invariant 0 <= i && i <= len(value)
+    invariant forall q in 0..i: id_byte(value[q])
+    decreases len(value) - i
+  {
+    if !id_byte(value[i]) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- homesRoot (l162)
+// the bytes of data_dir that path.join(data_dir, ..) keeps before its `/` (none for "/")
+pub fn dir_len(data_dir: str) -> i64
+  ensures (len(data_dir) == 1 && data_dir[0] == 47) ==> result == 0
+  ensures !(len(data_dir) == 1 && data_dir[0] == 47) ==> result == len(data_dir)
+{
+  if len(data_dir) == 1 && data_dir[0] == 47 {
+    return 0;
+  }
+  return len(data_dir);
+}
+
+// the homes folder name participant-homes with its leading `/`
+pub fn homes_name() -> str ! alloc
+  ensures len(result) == 18
+  ensures result[0] == 47 && result[1] == 112 && result[2] == 97 && result[3] == 114 && result[4] == 116 && result[5] == 105 && result[6] == 99 && result[7] == 105 && result[8] == 112 && result[9] == 97 && result[10] == 110 && result[11] == 116 && result[12] == 45 && result[13] == 104 && result[14] == 111 && result[15] == 109 && result[16] == 101 && result[17] == 115
+{
+  return "/participant-homes";
+}
+
+// homesRoot(dataDir) with `extra` bytes of room for the joins after it
+pub fn homes_root(data_dir: str, extra: i64) -> String ! alloc
+  requires len(data_dir) <= MAXP && 0 <= extra && extra <= MAXT
+  ensures (len(data_dir) == 1 && data_dir[0] == 47) ==> (len(result) == 0 + 18)
+  ensures !(len(data_dir) == 1 && data_dir[0] == 47) ==> (len(result) == len(data_dir) + 18)
+{
+  let d: i64 = dir_len(data_dir);
+  let mut s: String = string_with_capacity(d + 18 + extra);
+  s = string_push_str(move s, subview(data_dir, 0, d));
+  s = string_push_str(move s, homes_name());
+  return move s;
+}
+
+// ---------------------------------------------------------------- participantHomePath (l172)
+// the joined suffix of a home part: root 0 "", home 1, tmp 2, claude 3, codex 4
+pub fn part_suffix(part: i64) -> str ! alloc
+  requires 0 <= part && part <= 4
+  ensures part == 0 ==> len(result) == 0
+  ensures part == 1 ==> len(result) == 5
+  ensures part == 2 ==> len(result) == 4
+  ensures part == 3 ==> len(result) == 7
+  ensures part == 4 ==> len(result) == 6
+{
+  if part == 1 {
+    return "/home";
+  }
+  if part == 2 {
+    return "/tmp";
+  }
+  if part == 3 {
+    return "/claude";
+  }
+  if part == 4 {
+    return "/codex";
+  }
+  return "";
+}
+
+// path.join(homesRoot(dataDir), personId, projectId) for checked ids, with `extra` bytes of room
+pub fn root_path(data_dir: str, person: str, project: str, extra: i64) -> String ! alloc
+  requires len(data_dir) <= MAXP && len(person) <= MAXP && len(project) <= MAXP && 0 <= extra && extra <= MAXP
+  ensures (len(data_dir) == 1 && data_dir[0] == 47) ==> (len(result) == 0 + 20 + len(person) + len(project))
+  ensures !(len(data_dir) == 1 && data_dir[0] == 47) ==> (len(result) == len(data_dir) + 20 + len(person) + len(project))
+{
+  let mut s: String = homes_root(data_dir, 2 + len(person) + len(project) + extra);
+  s = string_push_str(move s, "/");
+  s = string_push_str(move s, person);
+  s = string_push_str(move s, "/");
+  s = string_push_str(move s, project);
+  return move s;
+}
+
+// participantHomePath(..) root: Err 1 person id invalid, Err 2 project id invalid (person first)
+pub fn home_root(data_dir: str, person: str, project: str, extra: i64) -> Result<String, i64> ! alloc
+  requires len(data_dir) <= MAXP && len(person) <= MAXP && len(project) <= MAXP && 0 <= extra && extra <= MAXP
+  ensures !(len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) ==> !is_ok(result) && err_val(result) == 1
+  ensures (len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) && !(len(project) > 0 && (forall q in 0..len(project): id_byte(project[q]))) ==> !is_ok(result) && err_val(result) == 2
+  ensures (len(data_dir) == 1 && data_dir[0] == 47) ==> ((len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) && (len(project) > 0 && (forall q in 0..len(project): id_byte(project[q]))) ==> is_ok(result)
+          && len(ok_val(result)) == 0 + 20 + len(person) + len(project))
+  ensures !(len(data_dir) == 1 && data_dir[0] == 47) ==> ((len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) && (len(project) > 0 && (forall q in 0..len(project): id_byte(project[q]))) ==> is_ok(result)
+          && len(ok_val(result)) == len(data_dir) + 20 + len(person) + len(project))
+{
+  if !checked_id(person) {
+    return Err(1);
+  }
+  if !checked_id(project) {
+    return Err(2);
+  }
+  return Ok(root_path(data_dir, person, project, extra));
+}
+
+// one field of participantHomePath(dataDir, personId, projectId): part 0 root, 1 home, 2 tmp, 3 claude, 4 codex
+pub fn participant_home(data_dir: str, person: str, project: str, part: i64) -> Result<String, i64> ! alloc
+  requires len(data_dir) <= MAXP && len(person) <= MAXP && len(project) <= MAXP && 0 <= part && part <= 4
+  ensures !(len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) ==> !is_ok(result) && err_val(result) == 1
+  ensures (len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) && !(len(project) > 0 && (forall q in 0..len(project): id_byte(project[q]))) ==> !is_ok(result) && err_val(result) == 2
+  ensures (len(data_dir) == 1 && data_dir[0] == 47) ==> ((len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) && (len(project) > 0 && (forall q in 0..len(project): id_byte(project[q]))) && part == 0 ==> is_ok(result)
+          && len(ok_val(result)) == 0 + 20 + len(person) + len(project))
+  ensures !(len(data_dir) == 1 && data_dir[0] == 47) ==> ((len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) && (len(project) > 0 && (forall q in 0..len(project): id_byte(project[q]))) && part == 0 ==> is_ok(result)
+          && len(ok_val(result)) == len(data_dir) + 20 + len(person) + len(project))
+  ensures (len(data_dir) == 1 && data_dir[0] == 47) ==> ((len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) && (len(project) > 0 && (forall q in 0..len(project): id_byte(project[q]))) && part == 3 ==> is_ok(result)
+          && len(ok_val(result)) == 0 + 27 + len(person) + len(project))
+  ensures !(len(data_dir) == 1 && data_dir[0] == 47) ==> ((len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) && (len(project) > 0 && (forall q in 0..len(project): id_byte(project[q]))) && part == 3 ==> is_ok(result)
+          && len(ok_val(result)) == len(data_dir) + 27 + len(person) + len(project))
+{
+  let suffix: str = part_suffix(part);
+  match home_root(data_dir, person, project, len(suffix)) {
+    Ok(r) => {
+      let mut s: String = move r;
+      s = string_push_str(move s, suffix);
+      return Ok(move s);
+    },
+    Err(e) => { return Err(e); }
+  }
+}
+
+// @path-entry-begin (rs/rust only: the record result is LG-REC-OUT-F)
+// ParticipantHome (l32)
+pub struct ParticipantHome { root: String, home: String, tmp: String, claude: String, codex: String }
+
+// root + suffix, a new String
+pub fn joined(root: str, suffix: str) -> String ! alloc
+  requires len(root) <= MAXT && len(suffix) <= MAXT
+  ensures len(result) == len(root) + len(suffix)
+{
+  let mut s: String = string_with_capacity(len(root) + len(suffix));
+  s = string_push_str(move s, root);
+  s = string_push_str(move s, suffix);
+  return move s;
+}
+
+// participantHomePath(dataDir, personId, projectId) as the whole record, for checked ids: an entry result is a bare
+// record (not a Result / Option payload, LMAPDD-G1), so the host asks home_root / participant_home for the error code
+pub fn participant_home_path(data_dir: str, person: str, project: str) -> ParticipantHome ! alloc
+  requires len(data_dir) <= MAXP && len(person) <= MAXP && len(project) <= MAXP
+  requires (len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) && (len(project) > 0 && (forall q in 0..len(project): id_byte(project[q])))
+  ensures (len(data_dir) == 1 && data_dir[0] == 47) ==> (len(result.root) == 0 + 20 + len(person) + len(project))
+  ensures !(len(data_dir) == 1 && data_dir[0] == 47) ==> (len(result.root) == len(data_dir) + 20 + len(person) + len(project))
+  ensures len(result.home) == len(result.root) + 5 && len(result.codex) == len(result.root) + 6
+{
+  let root: String = root_path(data_dir, person, project, 0);
+  let home: String = joined(root, part_suffix(1));
+  let tmp: String = joined(root, part_suffix(2));
+  let claude: String = joined(root, part_suffix(3));
+  let codex: String = joined(root, part_suffix(4));
+  return ParticipantHome { root: move root, home: move home, tmp: move tmp, claude: move claude, codex: move codex };
+}
+// @path-entry-end
+
+// ---------------------------------------------------------------- insideHomes (l499)
+// target.startsWith(homesRoot(dataDir) + path.sep) && target !== root, compared in place (no join)
+pub fn inside_homes(data_dir: str, target: str) -> bool ! alloc
+  requires len(data_dir) <= MAXP && len(target) <= MAXP
+  ensures (len(data_dir) == 1 && data_dir[0] == 47) ==> (result ==> len(target) > 0 + 19 && target[0 + 18] == 47)
+  ensures !(len(data_dir) == 1 && data_dir[0] == 47) ==> (result ==> len(target) > len(data_dir) + 19 && target[len(data_dir) + 18] == 47)
+  ensures (len(data_dir) == 1 && data_dir[0] == 47) ==> (result ==> forall q in 0..0: target[q] == data_dir[q])
+  ensures !(len(data_dir) == 1 && data_dir[0] == 47) ==> (result ==> forall q in 0..len(data_dir): target[q] == data_dir[q])
+  ensures (len(data_dir) == 1 && data_dir[0] == 47) ==> ((len(target) > 0 + 19 && target[0 + 18] == 47
+           && (forall q in 0..0: target[q] == data_dir[q])
+           && target[0] == 47 && target[0 + 1] == 112 && target[0 + 2] == 97
+           && target[0 + 3] == 114 && target[0 + 4] == 116 && target[0 + 5] == 105
+           && target[0 + 6] == 99 && target[0 + 7] == 105 && target[0 + 8] == 112
+           && target[0 + 9] == 97 && target[0 + 10] == 110 && target[0 + 11] == 116
+           && target[0 + 12] == 45 && target[0 + 13] == 104 && target[0 + 14] == 111
+           && target[0 + 15] == 109 && target[0 + 16] == 101 && target[0 + 17] == 115)
+          ==> result)
+  ensures !(len(data_dir) == 1 && data_dir[0] == 47) ==> ((len(target) > len(data_dir) + 19 && target[len(data_dir) + 18] == 47
+           && (forall q in 0..len(data_dir): target[q] == data_dir[q])
+           && target[len(data_dir)] == 47 && target[len(data_dir) + 1] == 112 && target[len(data_dir) + 2] == 97
+           && target[len(data_dir) + 3] == 114 && target[len(data_dir) + 4] == 116 && target[len(data_dir) + 5] == 105
+           && target[len(data_dir) + 6] == 99 && target[len(data_dir) + 7] == 105 && target[len(data_dir) + 8] == 112
+           && target[len(data_dir) + 9] == 97 && target[len(data_dir) + 10] == 110 && target[len(data_dir) + 11] == 116
+           && target[len(data_dir) + 12] == 45 && target[len(data_dir) + 13] == 104 && target[len(data_dir) + 14] == 111
+           && target[len(data_dir) + 15] == 109 && target[len(data_dir) + 16] == 101 && target[len(data_dir) + 17] == 115)
+          ==> result)
+{
+  let d: i64 = dir_len(data_dir);
+  let name: str = homes_name();
+  if len(target) <= d + 19 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < d
+    invariant 0 <= i && i <= d
+    invariant forall q in 0..i: target[q] == data_dir[q]
+    decreases d - i
+  {
+    if target[i] != data_dir[i] {
+      return false;
+    }
+    i = i + 1;
+  }
+  let mut k: i64 = 0;
+  while k < 18
+    invariant 0 <= k && k <= 18
+    invariant forall q in 0..k: target[d + q] == name[q]
+    decreases 18 - k
+  {
+    if target[d + k] != name[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return target[d + 18] == 47;
+}
+
+// ---------------------------------------------------------------- participantProblem (l567)
+// PARTICIPANT_RUN_ENGINES.includes(engine)
+pub fn run_engine(engine: i64) -> bool
+  ensures result == (engine == 0 || engine == 1)
+{
+  let mut k: i64 = 0;
+  while k < participant_run_engine_count()
+    invariant 0 <= k && k <= 2
+    invariant forall q in 0..k: (q == 0 && engine != 1) || (q == 1 && engine != 0)
+    decreases 2 - k
+  {
+    if participant_run_engine(k) == engine {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// list.includes(engine) over engine codes
+pub fn has_engine(list: Vec<i64>, engine: i64) -> bool
+  ensures result == (exists q in 0..len(list): list[q] == engine)
+{
+  let mut i: i64 = 0;
+  while i < len(list)
+    invariant 0 <= i && i <= len(list)
+    invariant forall q in 0..i: list[q] != engine
+    decreases len(list) - i
+  {
+    if vec_get::<i64>(list, i) == engine {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// grant.projectIds.includes(projectId)
+pub fn has_text(list: Vec<String>, text: str) -> bool
+  ensures len(list) == 0 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(list)
+    invariant 0 <= i && i <= len(list)
+    decreases len(list) - i
+  {
+    if string_eq(vec_get::<String>(list, i), text) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// !text: None or ''
+pub fn empty_text(text: Option<String>) -> bool
+  ensures result == (!is_some(text) || len(some_val(text)) == 0)
+{
+  match text {
+    Some(s) => { return len(s) == 0; },
+    None => { return true; }
+  }
+}
+
+// grant && projectId && grant.projectIds.includes(projectId) && deps.hasProject(projectId)
+pub fn permitted(project_id: Option<String>, grant: bool, grant_projects: Vec<String>, has_project: bool) -> bool
+  ensures result ==> grant && has_project && is_some(project_id) && len(some_val(project_id)) > 0
+  ensures len(grant_projects) == 0 ==> !result
+{
+  if !grant {
+    return false;
+  }
+  match project_id {
+    Some(p) => { return len(p) > 0 && has_text(grant_projects, p) && has_project; },
+    None => { return false; }
+  }
+}
+
+// participantProblem(engine, projectId, deps): 0 ready, else the TS branch in order: 1 engineUnsupported, 2 policyOff,
+// 3 policyEngine, 4 boundaryChecking, 5 boundary reasonI18n, 6 noBoundary, 7 plain boundary reason, 8 noPermission,
+// 9 cleaning, 10 needsKey, 11 installingError, 12 engineMissing. boundary: 0 none, 1 available, 2 unavailable.
+pub fn participant_problem(engine: i64, project_id: Option<String>, allowed: bool, policy_engines: Vec<i64>, boundary: i64,
+                           reason_i18n: bool, reason: Option<String>, grant: bool, grant_projects: Vec<String>,
+                           has_project: bool, cleaning: bool, key_anthropic: bool, key_openai: bool, installing: bool,
+                           engine_missing: bool) -> i64
+  requires 0 <= boundary && boundary <= 2
+  ensures 0 <= result && result <= 12
+  ensures (engine != 0 && engine != 1) ==> result == 1
+  ensures (engine == 0 || engine == 1) && !allowed ==> result == 2
+  ensures (engine == 0 || engine == 1) && allowed && result == 3 ==> !(exists q in 0..len(policy_engines): policy_engines[q] == engine)
+  ensures (engine == 0 || engine == 1) && allowed && !(exists q in 0..len(policy_engines): policy_engines[q] == engine) ==> result == 3
+  ensures (result == 4) == ((engine == 0 || engine == 1) && allowed && (exists q in 0..len(policy_engines): policy_engines[q] == engine) && boundary == 0)
+  ensures result >= 5 && result <= 7 ==> boundary == 2
+  ensures result == 5 ==> reason_i18n
+  ensures result == 6 ==> !reason_i18n && (!is_some(reason) || len(some_val(reason)) == 0)
+  ensures result == 7 ==> !reason_i18n && is_some(reason) && len(some_val(reason)) != 0
+  ensures result >= 8 ==> boundary == 1
+  ensures (engine == 0 || engine == 1) && allowed && (exists q in 0..len(policy_engines): policy_engines[q] == engine) && boundary == 1
+          && (!grant || !has_project || !is_some(project_id) || len(grant_projects) == 0) ==> result == 8
+  ensures result == 0 ==> boundary == 1 && grant && has_project && !cleaning && !installing && !engine_missing
+          && ((engine == 1 && key_anthropic) || (engine == 0 && key_openai)) && len(grant_projects) > 0
+  ensures result == 10 ==> (engine == 1 && !key_anthropic) || (engine == 0 && !key_openai)
+{
+  if !run_engine(engine) {
+    return 1;
+  }
+  if !allowed {
+    return 2;
+  }
+  if !has_engine(policy_engines, engine) {
+    return 3;
+  }
+  if boundary == 0 {
+    return 4;
+  }
+  if boundary == 2 {
+    if reason_i18n {
+      return 5;
+    }
+    if empty_text(reason) {
+      return 6;
+    }
+    return 7;
+  }
+  if !permitted(project_id, grant, grant_projects, has_project) {
+    return 8;
+  }
+  if cleaning {
+    return 9;
+  }
+  let mut key: bool = key_openai;
+  if participant_key_provider(engine) == 0 {
+    key = key_anthropic;
+  }
+  if !key {
+    return 10;
+  }
+  if installing {
+    return 11;
+  }
+  if engine_missing {
+    return 12;
+  }
+  return 0;
+}
