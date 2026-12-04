@@ -1,0 +1,302 @@
+// LMAP-EY: the decision half of Lair 5ee126a9 src/desktop/targets/ai-computer-route.ts, ported from
+// hand/aicomputer.rs with the same shape.
+//   NAMES_MAX / clip (28-29)                        -> names_max, clip_name, unit_size
+//   computerListForAi (35)                          -> is_here
+//   computerPageForAi (46)                          -> page_extra, page_window
+//   resolve (69)                                    -> resolve_pick, is_ws, fold, fold_eq
+//   call (88): phase check, participant filter, catch mapping
+//                                                   -> phase_code, error_code, not_sent, unknown_code, failure_code,
+//                                                      sender_keep
+// The host keeps the transport call and its promise, the computer list read, the error objects, i18n and message text.
+// Host prep: computer absent (undefined / null) 0, a string 1, anything else 2; offset 1 when it is a safe integer
+// number (the value as i64), else 0; no connection is phase 0, a non-string error code is 8, no error is 0.
+
+pub fn names_max() -> i64
+  ensures result == 500
+{
+  return 500;
+}
+
+// UTF-16 units of the char a byte starts: 2 for a 4-byte lead, 1 for any other lead, 0 for a continuation byte.
+fn unit_size(c: i64) -> i64
+  ensures (c >= 240) ==> result == 2
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures (c < 128 || (c >= 192 && c < 240)) ==> result == 1
+{
+  if c >= 240 {
+    return 2;
+  } else if c >= 128 && c < 192 {
+    return 0;
+  }
+  return 1;
+}
+
+// clip: more than 500 UTF-16 units -> the chars that fit in 499 units + '…'. A pair across unit 499 is dropped whole.
+pub fn clip_name(name: str) -> String ! alloc
+  requires len(name) <= 549755813888
+  ensures len(result) <= len(name) + 3
+  ensures len(result) == len(name) || len(result) >= 3
+{
+  let n: i64 = len(name);
+  let mut units: i64 = 0;
+  let mut cut: i64 = n;
+  let mut k: i64 = 0;
+  while k < n && units <= names_max()
+    invariant 0 <= k && k <= n && 0 <= units && units <= 502
+    invariant 0 <= cut && cut <= n && is_char_boundary(name, cut)
+    invariant cut == n || cut < k
+    decreases n - k
+  {
+    let size: i64 = unit_size(name[k]);
+    if size != 0 && cut == n && units + size > names_max() - 1 {
+      cut = k;
+    }
+    units = units + size;
+    k = k + 1;
+  }
+  if units <= names_max() {
+    return string_from(name);
+  }
+  let mut out: String = string_with_capacity(cut + 3);
+  out = string_push_str(move out, subview(name, 0, cut));
+  out = string_push_char(move out, 8230);
+  return move out;
+}
+
+// computerListForAi `here`: the row of this computer.
+pub fn is_here(id: str) -> bool
+{
+  return string_eq(id, "local");
+}
+
+// computerPageForAi: support extras for a row that is not here and has a support answer.
+pub fn page_extra(here: bool, has_support: bool) -> bool
+  ensures result == (!here && has_support)
+{
+  return !here && has_support;
+}
+
+// computerPageForAi `from`: a safe integer offset above 0, at most the row count; else 0.
+pub fn page_window(offset_kind: i64, offset: i64, total: i64) -> i64
+  requires total >= 0
+  ensures (offset_kind == 1 && offset > 0 && offset < total) ==> result == offset
+  ensures (offset_kind == 1 && offset > 0 && offset >= total) ==> result == total
+  ensures (offset_kind != 1 || offset <= 0) ==> result == 0
+{
+  let mut from: i64 = 0;
+  if offset_kind == 1 && offset > 0 {
+    from = offset;
+  }
+  if from < total {
+    return from;
+  }
+  return total;
+}
+
+// ASCII whitespace of `trim()`: TAB LF VT FF CR SPACE.
+fn is_ws(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+// ASCII lower case of a byte.
+fn fold(c: i64) -> i64
+  ensures (c >= 65 && c <= 90) ==> result == c + 32
+  ensures !(c >= 65 && c <= 90) ==> result == c
+{
+  if c >= 65 && c <= 90 {
+    return c + 32;
+  }
+  return c;
+}
+
+// q[a..b] lowered equals s lowered.
+fn fold_eq(q: str, a: i64, b: i64, s: str) -> bool
+  requires 0 <= a && a <= b && b <= len(q)
+  ensures result ==> len(s) == b - a
+{
+  if len(s) != b - a {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s)
+    decreases len(s) - k
+  {
+    if fold(q[a + k]) != fold(s[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// resolve: -1 this computer, -2 invalid, -3 ambiguous, -4 not found, else the index of the one match.
+// kind: 0 absent, 1 a string (query), 2 another value.
+pub fn resolve_pick(kind: i64, query: str, ids: Vec<String>, names: Vec<String>) -> i64
+  requires len(names) == len(ids)
+  ensures kind == 0 ==> result == -1
+  ensures (kind != 0 && kind != 1) ==> result == -2
+  ensures (kind == 1 && len(query) == 0) ==> result == -1
+  ensures -4 <= result && result < len(ids)
+{
+  if kind == 0 {
+    return -1;
+  }
+  if kind != 1 {
+    return -2;
+  }
+  let mut a: i64 = 0;
+  while a < len(query) && is_ws(query[a])
+    invariant 0 <= a && a <= len(query)
+    decreases len(query) - a
+  {
+    a = a + 1;
+  }
+  let mut b: i64 = len(query);
+  while b > a && is_ws(query[b - 1])
+    invariant a <= b && b <= len(query)
+    decreases b - a
+  {
+    b = b - 1;
+  }
+  if a == b || fold_eq(query, a, b, "local") {
+    return -1;
+  }
+  let n: i64 = len(ids);
+  let mut found: i64 = -4;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant found == -4 || (0 <= found && found < i)
+    decreases n - i
+  {
+    if !is_here(vec_get::<String>(ids, i)) && (fold_eq(query, a, b, vec_get::<String>(ids, i)) || fold_eq(query, a, b, vec_get::<String>(names, i))) {
+      if found >= 0 {
+        return -3;
+      }
+      found = i;
+    }
+    i = i + 1;
+  }
+  return found;
+}
+
+// state.phase: 1 connected, 2 version-mismatch, 3 revoked, 4 other (no connection is 0, host).
+pub fn phase_code(phase: str) -> i64
+  ensures 1 <= result && result <= 4
+{
+  if string_eq(phase, "connected") {
+    return 1;
+  } else if string_eq(phase, "version-mismatch") {
+    return 2;
+  } else if string_eq(phase, "revoked") {
+    return 3;
+  }
+  return 4;
+}
+
+// A string error code: 1 disconnected, 2 not-received, 3 version-mismatch, 4 unknown, 5 timeout, 6 rejected, 7 other
+// (no error 0, a code that is not a string 8: host).
+pub fn error_code(code: str) -> i64
+  ensures 1 <= result && result <= 7
+{
+  if string_eq(code, "disconnected") {
+    return 1;
+  } else if string_eq(code, "not-received") {
+    return 2;
+  } else if string_eq(code, "version-mismatch") {
+    return 3;
+  } else if string_eq(code, "unknown") {
+    return 4;
+  } else if string_eq(code, "timeout") {
+    return 5;
+  } else if string_eq(code, "rejected") {
+    return 6;
+  }
+  return 7;
+}
+
+// NOT_SENT_CODES
+fn not_sent(c: i64) -> bool
+  ensures result == (c == 1 || c == 2)
+{
+  return c == 1 || c == 2;
+}
+
+// UNKNOWN_CODES
+fn unknown_code(c: i64) -> bool
+  ensures result == (c == 4 || c == 5)
+{
+  return c == 4 || c == 5;
+}
+
+// call: 0 go on / sent, 1 computer-disconnected, 2 computer-version-mismatch, 3 remote-denied, 4 unconfirmed,
+// 5 rejected (the host strips the code), 6 rethrow the error as is.
+pub fn failure_code(phase: i64, code: i64, mutate: bool) -> i64
+  ensures phase == 2 ==> result == 2
+  ensures phase == 3 ==> result == 3
+  ensures (phase != 1 && phase != 2 && phase != 3) ==> result == 1
+  ensures (phase == 1 && code == 0) ==> result == 0
+  ensures (phase == 1 && (code == 1 || code == 2)) ==> result == 1
+  ensures (phase == 1 && code == 3) ==> result == 2
+  ensures (phase == 1 && (code == 4 || code == 5) && mutate) ==> result == 4
+  ensures (phase == 1 && (code == 4 || code == 5) && !mutate) ==> result == 6
+  ensures (phase == 1 && code == 6) ==> result == 5
+  ensures (phase == 1 && (code < 0 || code > 6)) ==> result == 6
+{
+  if phase != 1 {
+    if phase == 2 {
+      return 2;
+    }
+    if phase == 3 {
+      return 3;
+    }
+    return 1;
+  }
+  if code == 0 {
+    return 0;
+  }
+  if not_sent(code) {
+    return 1;
+  }
+  if code == 3 {
+    return 2;
+  }
+  if mutate && unknown_code(code) {
+    return 4;
+  }
+  if code == 6 {
+    return 5;
+  }
+  return 6;
+}
+
+// The participant filter: the indices of the first argument's own keys that are sent (all of them unless a
+// participant connection sends; then every key but AI_SENDER_FIELD).
+pub fn sender_keep(keys: Vec<String>, participant: bool) -> Vec<i64> ! alloc
+  ensures len(result) <= len(keys)
+  ensures !participant ==> len(result) == len(keys)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(keys)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let n: i64 = len(keys);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant len(out) <= i
+    invariant !participant ==> len(out) == i
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    invariant len(out) == 0 || out[len(out) - 1] < i
+    decreases n - i
+  {
+    if !participant || !string_eq(vec_get::<String>(keys, i), "aiSender") {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
