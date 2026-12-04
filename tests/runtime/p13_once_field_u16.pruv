@@ -1,0 +1,18 @@
+// SD-LANG-39F F-1: an FnOnce(inout Vec<Field>) parameter whose Field holds a [u16] key is a closure, not a trusted
+// rust fn, so the trusted-fn [u16] boundary does not apply (before: type/small_int_unsupported)
+struct Field { key: [u16], value: Value }
+enum Value { Undefined, Null, Bool(b: bool), Integer(n: i64), Str(units: [u16]), Array(items: Vec<Value>), Object(fields: Vec<Field>) }
+
+fn edit(inout fs: Vec<Field>, f: FnOnce(inout Vec<Field>)) -> () { f(inout fs); }
+
+pub fn run() -> i64 ! alloc {
+  let k0: [u16] = alloc(0, 0);
+  let k1: [u16] = alloc(2, 65);
+  let mut fs: Vec<Field> = vec_new::<Field>();
+  fs = vec_push::<Field>(move fs, Field { key: move k0, value: Value::Null });
+  fs = vec_push::<Field>(move fs, Field { key: move k1, value: Value::Integer(7) });
+  edit(inout fs, |p: inout Vec<Field>| {
+    if len(p) >= 1 { vec_drain::<Field>(inout p, 0, 1); }
+  });
+  return len(fs);
+}

@@ -451,6 +451,8 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             if let Some(m) = &manifest {
                 // G6_SPEC 12.4: <out>.foreign.json, only for a program that uses G6
                 write_text(&format!("{}.foreign.json", a.out), m)?;
+            } else {
+                remove_stale_manifest(&a.out)?;
             }
             if let (Some((ll, rs)), Some((ir, bindings))) = (&a.also_llvm, llvm_texts) {
                 write_text(ll, &ir)?;
@@ -462,6 +464,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             let (ir, bindings) = generate(a, gprog, plan.as_ref())?;
             // Same order as Python: IR first, then the bindings
             write_text(&a.out, &ir)?;
+            remove_stale_manifest(&a.out)?;
             if let Some(path) = &a.owned_header { write_text(path, &pruv_core::bindings::owned_header(gprog))?; }
             match &a.bindings {
                 Some(b) => write_text(b, &bindings),
@@ -476,6 +479,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             let obj = tmp.path().join("out.o");
             pruvc::llvm::compile_ir_to_object(ir.as_bytes(), &a.input, target, &a.cpu, &obj).map_err(codegen_fail)?;
             std::fs::copy(&obj, &a.out).map_err(|e| Fail::Internal(pruv_core::pyio::io_error_message(Path::new(&a.out), &e)))?;
+            remove_stale_manifest(&a.out)?;
             if let Some(path) = &a.owned_header { write_text(path, &pruv_core::bindings::owned_header(gprog))?; }
             match &a.bindings {
                 Some(b) => write_text(b, &bindings),
@@ -501,7 +505,23 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             let tmp = tempfile::tempdir().map_err(|e| Fail::Internal(format!("tempdir: {e}")))?;
             let obj = tmp.path().join("prog.o");
             pruvc::llvm::compile_ir_to_object(ir.as_bytes(), &a.input, target, &a.cpu, &obj).map_err(codegen_fail)?;
-            link::link(&[obj], Path::new(&a.out), target, RuntimeChoice::Malloc).map_err(link_fail)
+            link::link(&[obj], Path::new(&a.out), target, RuntimeChoice::Malloc).map_err(link_fail)?;
+            remove_stale_manifest(&a.out)
         }
     }
+}
+
+/// HW2-3: only a Rust-source build of a G6 program writes <out>.foreign.json; any other build to the same -o
+/// must not leave the previous build's manifest behind (cli rejects --manifest naming this path)
+fn remove_stale_manifest(out: &str) -> Result<(), Fail> {
+    let stale = format!("{out}.foreign.json");
+    // the output just written may resolve to the manifest path (e.g. -o is a symlink to it): never delete it
+    let same_file = match (std::fs::canonicalize(out), std::fs::canonicalize(&stale)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if !same_file && Path::new(&stale).is_file() {
+        std::fs::remove_file(&stale).map_err(|e| Fail::Internal(pruv_core::pyio::io_error_message(Path::new(&stale), &e)))?;
+    }
+    Ok(())
 }
