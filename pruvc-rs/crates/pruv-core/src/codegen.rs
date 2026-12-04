@@ -1073,12 +1073,15 @@ pub(crate) fn static_str_misuse(f: &Function, fmap: &HashMap<String, &Function>,
 }
 
 pub(crate) fn static_str_locals(f: &Function, fmap: &HashMap<String, &Function>) -> HashSet<String> {
-    static_str_locals_with(f, fmap, &HashSet::new())
+    static_str_locals_with(f, fmap, &HashSet::new(), false)
 }
 
-/// static_str_locals, where a borrow-only `let x: str = g(..);` of a `lit` fn (STR-LIT-1 twin calls) also counts
-fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: &HashSet<String>) -> HashSet<String> {
+/// static_str_locals, where a borrow-only `let x: str = g(..);` of a `lit` fn (STR-LIT-1 twin calls) also counts,
+/// and with `mut_lits` (STR-COPY-1, verified Rust only) a borrow-only `let mut x: str = "a";` whose every
+/// assignment is a string literal counts too (`let mut x: &'static str`)
+fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: &HashSet<String>, mut_lits: bool) -> HashSet<String> {
     struct Scan<'m, 'f> {
+        mut_lits: bool,
         lit: &'m HashSet<String>,
         fmap: &'m HashMap<String, &'f Function>,
         lets: Vec<String>,
@@ -1149,10 +1152,20 @@ fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: 
                             || self.fmap.get(&c.name).is_some_and(|g| static_str_fn(g)));
                         if !x.mutable && x.ty == "str" && (matches!(x.value, Expr::StrLit(_)) || static_call) && x.refine.is_none() {
                             self.lets.push(x.name.clone());
+                        } else if self.mut_lits && x.mutable && x.ty == "str" && x.refine.is_none()
+                            && matches!(&x.value, Expr::StrLit(l) if !l.empty)
+                        {
+                            self.lets.push(x.name.clone());
                         }
                         self.visit(&x.value, false);
                     }
-                    Stmt::Assign(x) => self.visit(&x.value, false),
+                    Stmt::Assign(x) => {
+                        // STR-COPY-1: a mutable static text local takes only string literals
+                        if x.deref || !matches!(&x.value, Expr::StrLit(l) if !l.empty) {
+                            self.bad.insert(x.name.clone());
+                        }
+                        self.visit(&x.value, false)
+                    }
                     Stmt::IndexAssign(x) => {
                         self.visit(&x.index, false);
                         self.visit(&x.value, false);
@@ -1204,7 +1217,7 @@ fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: 
             }
         }
     }
-    let mut sc = Scan { lit, fmap, lets: Vec::new(), binders: f.params.iter().map(|p| p.name.clone()).collect(), bad: HashSet::new(), hidden: Vec::new() };
+    let mut sc = Scan { mut_lits, lit, fmap, lets: Vec::new(), binders: f.params.iter().map(|p| p.name.clone()).collect(), bad: HashSet::new(), hidden: Vec::new() };
     sc.block(&f.body);
     let Scan { lets, binders, bad, .. } = sc;
     lets.into_iter()
@@ -2554,7 +2567,8 @@ impl<'a> Gen<'a> {
         self.emit(0, &format!("{vis}fn {body_name}{lifetime}({ps}){ret} {{"));
         self.cost = !self.verified && f.cost.is_some();
         // R-6g9-3: also metered, the checker charges them no alloc; STR-LIT-1: a twin-call local is one too
-        self.static_strs = static_str_locals_with(f, &self.fmap, &self.lit_fns);
+        // STR-COPY-1: a mutable literal-only one, verified (unmetered) code only
+        self.static_strs = static_str_locals_with(f, &self.fmap, &self.lit_fns, !self.cost && self.verified);
         if self.cost {
             let args = join_map(&f.params, ", ", |p| {
                 if self.take_arrays.contains(&p.name)
@@ -5060,7 +5074,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
             Stmt::Let(x) if self.static_strs.contains(&x.name) => {
                 // LB9 SL (R-6g8-3): `let x = "lit";`
                 if let Expr::StrLit(v) = &x.value {
-                    self.emit(ind, &format!("let {}: &'static str = {};", x.name, lit_str(&v.value)));
+                    let m = if x.mutable { "mut " } else { "" }; // STR-COPY-1
+                    self.emit(ind, &format!("let {m}{}: &'static str = {};", x.name, lit_str(&v.value)));
                 } else if let Some(v) = self.lit_call(&x.value)? {
                     self.emit(ind, &format!("let {}: &'static str = {};", x.name, v)); // STR-LIT-1
                 } else {
@@ -5114,6 +5129,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 } else {
                     self.struct_refs.remove(&x.name);
                 }
+            }
+            Stmt::Assign(x) if self.static_strs.contains(&x.name) => {
+                // STR-COPY-1: a mutable static text local takes the literal's &'static str
+                let Expr::StrLit(v) = &x.value else { return Err(format!("internal: static text assign {}", x.name).into()) };
+                self.emit(ind, &format!("{} = {};", x.name, lit_str(&v.value)));
             }
             Stmt::Assign(x) => {
                 self.moving = self.last_copy(&x.name, &x.value);
@@ -5855,6 +5875,18 @@ pruv_hi <= (pruv_b.len() as i128) && \
     fn arr_ref(&mut self, e: &Expr) -> R<String> {
         if let Some(s) = self.lit_call(e)? {
             return Ok(s);
+        }
+        // STR-COPY-1: `string_to_str(s)` of a String local read in a borrow position borrows it (hand `&s`), no copy.
+        // Verified code only; `--foreign-checks all` keeps the helper, which charges the contract budget.
+        let borrow_ok = self.verified && self.fg.as_ref().is_some_and(|fg| fg.mode != "all");
+        if let Expr::Call(c) = e {
+            if borrow_ok && c.name == "string_to_str" && !self.cost && !self.fmap.contains_key(&c.name) && c.args.len() == 1 {
+                if let Some(a @ Expr::Var(_)) = c.args.first() {
+                    let (_, src) = crate::foreign_shim::inst_types(c);
+                    self.fg_mut()?.record_inline_catalog(&c.name, &src);
+                    return Ok(format!("({}).as_str()", self.e(a)?));
+                }
+            }
         }
         if let Expr::StrLit(x) = e {
             if x.empty {

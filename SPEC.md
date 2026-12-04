@@ -3480,13 +3480,17 @@ borrowed value is live.
   values keeps its owned `String` result and, in verified Rust only, also gets a private `&'static str` twin with the
   same body; a call in a borrow position (a `str` read argument, `len`, `string_eq`, `string_push_str`'s source, a
   borrow-only `let x: str`) calls the twin and allocates nothing, and every other use keeps the owned call. Pruv call
-  sites, typing and verification are unchanged. Tests:
+  sites, typing and verification are unchanged. In verified Rust (STR-COPY-1) a `let mut x: str` initialised with a
+  string literal, assigned only string literals and otherwise read only by borrowing (as a static text local) is
+  `let mut x: &'static str`, and `string_to_str(s)` of a `String` local in a borrow position (a `str` read argument,
+  `string_push_str`'s source) borrows `s` (`s.as_str()`) instead of copying it, except under `--foreign-checks all`,
+  whose copy helper charges the contract budget; every other use keeps the owned forms. Tests:
   [accept](tests/spec/r6g9_19_accept.pruv), [with `! alloc`](tests/spec/r6g9_19_owned.pruv),
   [owning use](tests/spec/r6g9_19_owning.pruv), [empty literal](tests/spec/r6g9_19_empty.pruv),
   [no `pub` items](tests/spec/r6g9_19_legacy.pruv), [direct call argument](tests/spec/r6g9_19_direct.pruv),
   [LLVM](tests/spec/r6g9_19_llvm.pruv), [host entry](tests/spec/r6g9_19_entry.pruv), [runtime, both backends](tests/runtime/lg1_2_g1_static.pruv),
   [runtime, UTF-8 bytes, no allocation](tests/runtime/l3_static_str.pruv),
-  [`! alloc` twin](tests/spec/strlit1_static_str.pruv), [struct field use](tests/must_reject/l3_static_str_escape.pruv), [wrong `ensures`](tests/must_reject/l3_static_str_bad_ensures.pruv).
+  [`! alloc` twin](tests/spec/strlit1_static_str.pruv), [borrowed results](tests/spec/strcopy1_borrow_result.pruv), [checks all keeps the copy](tests/spec/strcopy1_checks_all.pruv), [struct field use](tests/must_reject/l3_static_str_escape.pruv), [wrong `ensures`](tests/must_reject/l3_static_str_bad_ensures.pruv).
 - R-6g9-21 **Read borrows of a record (SD-LANG-16, gaps 58/62).** `ref S` with `S` a non-generic user struct that
   holds no borrowed field is a read borrow of a record. A parameter `c: ref S` of a non-generic function is a read
   parameter (no `inout`, no `take`): the checker and the verifier see an `S` value, exactly as for `c: S`. Rust takes
