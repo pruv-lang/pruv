@@ -299,7 +299,8 @@ from `main`. RSS is the process after the bench (no webview started). Raw runs: 
 |---|---|---|---|---|---|
 | Windows 11, RTX 5090 (Vulkan) | 3840x2160 (scale 1.5) | 235-267 ms | 609-663 ms | 3.3 / 4.1-4.4 / 5.4-6.7 ms | 139-140 MiB |
 | Windows 11, RTX 5090 (Vulkan) | 5760x3240 | 219-247 ms (warm) | 560-615 ms (warm) | 4.1 / 4.7 / 6.0 ms | 139-140 MiB |
-| macOS 26.5, M4 (Metal), load 22 (not a perf run) | 3840x2160 (scale 2) | 827 ms | 2257 ms | not measured | 179 MiB (after a screenshot) |
+| macOS 26.5, M4 (Metal), load 22 (functional run, not perf) | 3840x2160 (scale 2) | 827 ms | 2257 ms | not measured | 179 MiB (after a screenshot) |
+| macOS 26.5, M4 (Metal), load 3.98-4.31 (UI2b perf run) | 3840x2160 (scale 2) | 144-165 ms warm, 604 ms first | 219-236 ms warm, 750 ms first | 8.32 / 8.64-8.77 / 9.1-20.6 ms (120 Hz paced) | 123-125 MiB |
 | Linux VM, Wayland, llvmpipe (no GPU) | 958x701 | 61-145 ms | 321 ms warm, 3505 ms cold | 17.8 / 20.7 / 23 ms | 363-429 MiB |
 | Linux VM, X11 (Xwayland), llvmpipe | 958x699 | 41 ms | 261 ms | 16.4 / 20.4 / 22 ms | 362 MiB |
 | Linux WSLg (Wayland), llvmpipe | 2560x1440 | 63-378 ms | 354 ms warm, 4436 ms cold | 28.2-28.6 / 34.7-35.2 / 43 ms | 434-512 MiB |
@@ -313,6 +314,14 @@ Against section 8:
   section 10) it would be about 540 MiB, under 1/2. Electron's time to first window has not been measured; the frame
   shows its window at 235-267 ms and its first text frame at about 0.6 s on Windows. The ratio waits for UI4, where
   both apps run the same screens.
+- Mac 4K (UI2b, 2026-12-04): three runs of the same bench (UI2_BENCH_FRAMES=600, 3000 messages, 1920x1080 logical =
+  3840x2160 physical) under `/tmp/pruv-perf.lock`, started only when the 1-minute load was under 6 (3.98-4.31 during
+  the runs). Frame p50 8.32 ms and p95 8.64-8.77 ms across runs: within the 16.6 ms budget. The p50 sits exactly on
+  the 120 Hz refresh of the display (8.33 ms), so the frame is paced by the drawable/present on Metal even with
+  AutoNoVsync; the true GPU cost is at most this and the number is a ceiling, not a GPU-bound figure. update + view
+  are under 0.02 ms p95 and scene encode about 0.25 ms; render + present + GPU wait is the rest. One run had a single
+  20.6 ms max frame. Raw runs: work/ui2b/NOTES.md.
+- Linux 4K on a real GPU: still open. Both Linux environments here (Studio VM, WSLg) are llvmpipe only.
 - Startup is dominated by GPU setup, not fonts: on Windows `create_surface` + vello `Renderer::new` take about
   350 ms of the 600 ms (pipeline creation); the font database is ready before the GPU every time.
 
