@@ -1,0 +1,243 @@
+// LMAP-F: f64 geometry from three Lair pieces (Lair commit 657ef63e), ported from hand/geometry.rs with the same
+// structure (README.md has the structure table and the known differences).
+
+// ---------------------------------------------------------------- rounding (Math.round on values >= 0)
+// Truncation plus one when the fraction is at least one half: JS Math.round (ties toward +infinity) for x >= 0.
+fn round_half_up(x: f64) -> i64
+  requires x >= 0.0 && x <= 1000000000000000.0
+  ensures 0 <= result && result <= 1000000000000001
+  // The exact pin `f64(result) - 0.5 <= x < f64(result) + 0.5` is verify_unknown (gap LMAPF-G3); the judge pins it.
+{
+  let whole: i64 = i64(x);
+  if f64_fract(x) >= 0.5 {
+    return whole + 1;
+  } else {
+    return whole;
+  }
+}
+
+// ---------------------------------------------------------------- integer min/max
+// Rust `i64::min`/`max`: Pruv has no integer min/max outside contracts (gap LMAPF-G2), so two tiny helpers.
+fn min_i(a: i64, b: i64) -> i64
+  ensures result <= a && result <= b && (result == a || result == b)
+{
+  if a <= b { return a; } else { return b; }
+}
+
+fn max_i(a: i64, b: i64) -> i64
+  ensures result >= a && result >= b && (result == a || result == b)
+{
+  if a >= b { return a; } else { return b; }
+}
+
+// ---------------------------------------------------------------- desktop/browser/zoom.ts
+// ZOOM_MIN 0.25, ZOOM_MAX 5.0, SAME 0.001 are written inline: f64 constants are type/const_type (LG-5, P7-4).
+
+pub struct ZoomLayout { view_width: f64, offset: i64, factor: f64, css_width: i64, css_height: i64 }
+
+// @LLVM_LEFT_BEGIN zoom_layout (LG-26: an Option<f64> parameter; run.py leaves this cell on rs/llvm)
+pub fn zoom_layout(width: f64, height: f64, target: Option<f64>, user: f64) -> ZoomLayout
+  requires width >= 0.0 && width <= 1000000.0 && height >= 0.0 && height <= 1000000.0
+  requires user >= 0.0 && user <= 1000000.0
+  requires !is_some(target) || (some_val(target) >= 0.0 && some_val(target) <= 1000000.0)
+  ensures result.factor >= 0.25 && result.factor <= 5.0
+  ensures !(is_some(target) && some_val(target) != 0.0 && some_val(target) < width) || (result.view_width == some_val(target) && result.offset >= 0)
+  ensures (is_some(target) && some_val(target) != 0.0 && some_val(target) < width) || (result.view_width == width && result.offset == 0)
+  ensures !(!is_some(target) || some_val(target) == 0.0 || some_val(target) >= width) || result.factor == f64_clamp(user, 0.25, 5.0)
+  ensures result.css_width >= 0 && result.css_height >= 0
+{
+  let mut view_width: f64 = width;
+  let mut offset: i64 = 0;
+  let mut place: f64 = 1.0;
+  match target {
+    Some(t) if t != 0.0 && t != width => {
+      if t < width {
+        view_width = t;
+        offset = i64((width - t) / 2.0);
+      } else {
+        place = width / t;
+      }
+    }
+    _ => {}
+  }
+  let factor: f64 = f64_min(5.0, f64_max(0.25, place * user));
+  return ZoomLayout {
+    view_width: view_width,
+    offset: offset,
+    factor: factor,
+    css_width: round_half_up(view_width / factor),
+    css_height: round_half_up(height / factor),
+  };
+}
+// @LLVM_LEFT_END
+
+pub enum ZoomStep { In, Out, Reset }
+
+// @LLVM_LEFT_BEGIN step_zoom (LG-26 widened: an enum parameter next to f64 at an entry, even a payload-free one;
+// run.py leaves this cell on rs/llvm)
+pub fn step_zoom(current: f64, step: ZoomStep) -> f64
+  ensures !(step == ZoomStep::Reset) || result == 1.0
+  // The neighbour-step pins (In: result > current + 0.001 unless at the top) are `ensures` failures: the for-in loop
+  // over a local [f64; 17] literal keeps no fact about the elements (gap LMAPF-G3); the judge pins them.
+{
+  let steps: [f64; 17] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
+  match step {
+    ZoomStep::Reset => { return 1.0; }
+    ZoomStep::In => {
+      for value in steps {
+        if value > current + 0.001 {
+          return value;
+        }
+      }
+      return current;
+    }
+    ZoomStep::Out => {
+      let mut index: i64 = len(steps);
+      while index > 0
+        invariant 0 <= index && index <= len(steps)
+        decreases index
+      {
+        index = index - 1;
+        if steps[index] < current - 0.001 {
+          return steps[index];
+        }
+      }
+      return current;
+    }
+  }
+}
+// @LLVM_LEFT_END
+
+pub fn same_zoom(a: f64, b: f64) -> bool
+  ensures result == (f64_abs(a - b) <= 0.001)
+{
+  return f64_abs(a - b) <= 0.001;
+}
+
+// ---------------------------------------------------------------- capture/overlay.ts (select window geometry)
+// MIN_SELECTION 4.0 is written inline (LG-5).
+
+pub struct Crop { x: i64, y: i64, w: i64, h: i64 }
+
+pub struct Region { x: f64, y: f64, w: f64, h: f64 }
+
+pub fn pixel_scale(frame: i64, view: i64) -> f64
+  requires frame >= 1 && frame <= 1000000 && view >= 0 && view <= 1000000
+  ensures result >= 0.0
+  ensures !(view <= 1) || result == f64(frame)
+{
+  return f64(frame) / f64(max_i(view, 1));
+}
+
+fn clamp_point(v: f64, view: i64) -> f64
+  requires view >= 0 && view <= 1000000 && f64_is_finite(v)
+  ensures result >= 0.0 && result <= f64(view)
+  ensures !(v >= 0.0 && v <= f64(view)) || result == v
+{
+  return f64_max(0.0, f64_min(f64(view), v));
+}
+
+fn drag_rect(ax: f64, ay: f64, cx: f64, cy: f64) -> Region
+  requires ax >= 0.0 && ax <= 1000000.0 && ay >= 0.0 && ay <= 1000000.0
+  requires cx >= 0.0 && cx <= 1000000.0 && cy >= 0.0 && cy <= 1000000.0
+  ensures result.x >= 0.0 && result.x <= 1000000.0 && result.y >= 0.0 && result.y <= 1000000.0
+  ensures result.w >= 0.0 && result.w <= 1000000.0 && result.h >= 0.0 && result.h <= 1000000.0
+  ensures result.w == f64_abs(cx - ax) && result.h == f64_abs(cy - ay)
+{
+  return Region { x: f64_min(ax, cx), y: f64_min(ay, cy), w: f64_abs(cx - ax), h: f64_abs(cy - ay) };
+}
+
+pub fn selection_size(frame_w: i64, frame_h: i64, view_w: i64, view_h: i64, ax: f64, ay: f64, cx: f64, cy: f64) -> Crop
+  requires frame_w >= 1 && frame_w <= 1000000 && frame_h >= 1 && frame_h <= 1000000
+  requires view_w >= 0 && view_w <= 1000000 && view_h >= 0 && view_h <= 1000000
+  requires f64_is_finite(ax) && f64_is_finite(ay) && f64_is_finite(cx) && f64_is_finite(cy)
+  ensures result.x == 0 && result.y == 0 && result.w >= 0 && result.h >= 0
+{
+  let scale_x: f64 = pixel_scale(frame_w, view_w);
+  let scale_y: f64 = pixel_scale(frame_h, view_h);
+  let r: Region = drag_rect(clamp_point(ax, view_w), clamp_point(ay, view_h), clamp_point(cx, view_w), clamp_point(cy, view_h));
+  return Crop { x: 0, y: 0, w: round_half_up(r.w * scale_x), h: round_half_up(r.h * scale_y) };
+}
+
+// @LLVM_LEFT_BEGIN selection_crop (LG-26 widened: an Option result next to f64 parameters at an entry, though Crop
+// holds no f64; run.py leaves this cell on rs/llvm)
+pub fn selection_crop(frame_w: i64, frame_h: i64, view_w: i64, view_h: i64, ax: f64, ay: f64, cx: f64, cy: f64) -> Option<Crop>
+  requires frame_w >= 1 && frame_w <= 1000000 && frame_h >= 1 && frame_h <= 1000000
+  requires view_w >= 0 && view_w <= 1000000 && view_h >= 0 && view_h <= 1000000
+  requires f64_is_finite(ax) && f64_is_finite(ay) && f64_is_finite(cx) && f64_is_finite(cy)
+  ensures !is_some(result) || (some_val(result).x >= 0 && some_val(result).x <= frame_w - 1 && some_val(result).w >= 1 && some_val(result).x + some_val(result).w <= frame_w)
+  ensures !is_some(result) || (some_val(result).y >= 0 && some_val(result).y <= frame_h - 1 && some_val(result).h >= 1 && some_val(result).y + some_val(result).h <= frame_h)
+  ensures !(view_w < 4 || view_h < 4) || !is_some(result)
+{
+  let scale_x: f64 = pixel_scale(frame_w, view_w);
+  let scale_y: f64 = pixel_scale(frame_h, view_h);
+  let r: Region = drag_rect(clamp_point(ax, view_w), clamp_point(ay, view_h), clamp_point(cx, view_w), clamp_point(cy, view_h));
+  if r.w < 4.0 || r.h < 4.0 {
+    return None;
+  }
+  let x: i64 = min_i(frame_w - 1, max_i(0, round_half_up(r.x * scale_x)));
+  let y: i64 = min_i(frame_h - 1, max_i(0, round_half_up(r.y * scale_y)));
+  let w: i64 = max_i(1, min_i(frame_w - x, round_half_up(r.w * scale_x)));
+  let h: i64 = max_i(1, min_i(frame_h - y, round_half_up(r.h * scale_y)));
+  return Some(Crop { x: x, y: y, w: w, h: h });
+}
+// @LLVM_LEFT_END
+
+pub fn record_region(frame_w: i64, frame_h: i64, crop: Crop) -> Region
+  requires frame_w >= 1 && frame_w <= 1000000 && frame_h >= 1 && frame_h <= 1000000
+  requires crop.x >= 0 && crop.x <= 1000000 && crop.y >= 0 && crop.y <= 1000000
+  requires crop.w >= 0 && crop.w <= 1000000 && crop.h >= 0 && crop.h <= 1000000
+  ensures result.x >= 0.0 && result.y >= 0.0 && result.w >= 0.0 && result.h >= 0.0
+{
+  return Region {
+    x: f64(crop.x) / f64(frame_w),
+    y: f64(crop.y) / f64(frame_h),
+    w: f64(crop.w) / f64(frame_w),
+    h: f64(crop.h) / f64(frame_h),
+  };
+}
+
+pub fn grab_crop(frame_w: i64, frame_h: i64, region: Region) -> Crop
+  requires frame_w >= 1 && frame_w <= 1000000 && frame_h >= 1 && frame_h <= 1000000
+  requires region.x >= 0.0 && region.x <= 1.0 && region.y >= 0.0 && region.y <= 1.0
+  requires region.w >= 0.0 && region.w <= 1.0 && region.h >= 0.0 && region.h <= 1.0
+  ensures result.x >= 0 && result.x <= frame_w - 1 && result.w >= 1 && result.x + result.w <= frame_w
+  ensures result.y >= 0 && result.y <= frame_h - 1 && result.h >= 1 && result.y + result.h <= frame_h
+{
+  let x: i64 = min_i(frame_w - 1, max_i(0, round_half_up(region.x * f64(frame_w))));
+  let y: i64 = min_i(frame_h - 1, max_i(0, round_half_up(region.y * f64(frame_h))));
+  let w: i64 = max_i(1, min_i(frame_w - x, round_half_up(region.w * f64(frame_w))));
+  let h: i64 = max_i(1, min_i(frame_h - y, round_half_up(region.h * f64(frame_h))));
+  return Crop { x: x, y: y, w: w, h: h };
+}
+
+// ---------------------------------------------------------------- backend/system-resources/sample.ts (CPU ratio)
+pub struct CpuTotals { idle: f64, total: f64 }
+
+pub fn cpu_totals(user: [f64], nice: [f64], sys: [f64], idle: [f64], irq: [f64]) -> CpuTotals
+  requires len(user) == len(idle) && len(nice) == len(idle) && len(sys) == len(idle) && len(irq) == len(idle)
+{
+  let mut idle_sum: f64 = 0.0;
+  let mut total: f64 = 0.0;
+  for i in 0..len(idle) {
+    idle_sum = idle_sum + idle[i];
+    total = total + (user[i] + nice[i] + sys[i] + idle[i] + irq[i]);
+  }
+  return CpuTotals { idle: idle_sum, total: total };
+}
+
+pub fn cpu_known(seen: bool, before: CpuTotals, now: CpuTotals) -> bool
+  ensures result == (seen && !(now.total <= before.total))
+{
+  return seen && !(now.total <= before.total);
+}
+
+pub fn cpu_percent(before: CpuTotals, now: CpuTotals) -> f64
+  requires f64_is_finite(before.idle) && f64_is_finite(before.total) && f64_is_finite(now.idle) && f64_is_finite(now.total)
+  requires now.total > before.total
+  ensures result >= 0.0
+{
+  let busy: f64 = 100.0 * (1.0 - (now.idle - before.idle) / (now.total - before.total));
+  let kept: f64 = f64_min(100.0, f64_max(0.0, busy));
+  return f64(round_half_up(kept * 10.0)) / 10.0;
+}
