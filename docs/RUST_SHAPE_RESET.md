@@ -263,6 +263,110 @@ Tightened after the debate (`0d3535db`):
   unexplained on rs/rust and rs/llvm (KD-1 Kelvin, KD-2 Unicode trim judged by the spec), mutants 15/15. Perf on a
   noisy Mac 0.69-1.28x with equal allocations; quiet-lane rerun carried. Open: LG-13, LG-14/LMAPH-N1 (preference rule
   held by the judge, not by contracts), LG-4.
+- Status: SHAPE-DIFF-47: HW2-1 witnesses for pkgs args build_args, names project_name, tail finish (mutants 4/4
+  rejected, consumers green on both backends); codex R27-2 locals shape timed out on the lane and was reverted (open,
+  split-fn option needs a decision); HW2-5 18 MERGE + 1 PRUV rows listed with ABI changes; lib 3044 still blocked (row 50).
+- Status: LMAP-I:
+  - bench/l3/screen ports Lair's screen capture frame drop / next keyframe decision (capture.ts onDoor / onFrame gate /
+    onEncoded tail) and the web history entry read and popstate decision (session-history.ts) at Lair 657ef63e.
+  - Hand Rust came first. Structure diff 0.
+  - Node judge: 6424 cases, 0 unexplained on rs/rust and rs/llvm (KD-1 fractional history index judged by the spec).
+  - Mutants 10/10 (all by verify).
+  - Perf rs/rust 1.03-1.10x hand (M/L).
+  - rs/llvm is open: 1.39-4.62x, no cross-object inlining (LG-4).
+  - Notes: LMAPI-N1 (the LLVM inout record type differs from the rs/rust one), N2 (runtime requires on rs/rust entries).
+- Status: LMAP-J transfer (bench/l3/transfer, Lair 657ef63e): settings-compare peer/target/listing/errorResult + window-registry
+  lastFocused; 7052 cases 0 unexplained diffs on rs/rust and rs/llvm, KD-1 by spec, 13/13 mutants, structure 0 diffs;
+  gaps LG-2, LG-14, LG-13, LG-24; perf (LG-4) carried: lane busy.
+- Status: LMAP-K: bench/l3/policy (Lair 657ef63e: firstRunRoute, runsReached, recoveryAllowed, codexStoreBlocked, codexManagedStoreBlocked, sameBudgetRef; null and missing decoded to separate variants, pinned by contracts): hand-first, structure diff 0, 9537 judged cases 0 unexplained differences on rs/rust and rs/llvm, no known differences, mutants 11/11, perf rs/rust 0.89-0.98, rs/llvm flags 0.94-1.02 / budget 1.23-1.24 (G4).
+- Status: LMAP-L (bench/l3/browser, Lair 657ef63e): baselineProblem / mostlyChanged / takeoverBlocks / secondsLeft are Pruv =
+  hand structure.
+  - 16659 cases, 0 unexplained differences on rs/rust and rs/llvm. No known differences.
+  - 12/12 mutants killed.
+  - rasterSide is a gap row (LG-20).
+  - Perf at L: rust 0.98–1.02×, llvm 1.06–1.23× (LG-4).
+  - Commit 4a11886c.
+- Status: LMAP-M (bench/l3/turns, Lair 657ef63e): activityOutcome, sameSendCancelTarget, delegationLongSeconds, limitFor,
+  freeBoardSpot ported hand-first; structure diff 0; rs/rust 11033 cases 0 unexplained, 0 known differences; mutants 15/15;
+  rs/rust perf 0.99-1.07 vs hand, 0 allocs; rs/llvm blocked by new gap LMAPM-G1 (Vec<record> field in a runtime entry
+  requires), 0 unexplained with --trust-callers; LG-4 on the tiny `activity_outcome` (1.09-1.16); perf quiet-lane rerun carried.
+- Status: LMAP-N (remote reach and request kinds: transientHttpStatus, usable, preparedKind, classifyAppRequestKind; Lair 657ef63e): done. Tables 59/2 match TS, 11177 cases 0 diff on rs/rust and rs/llvm, 13/13 mutants, structure diff 0, perf rs/rust ~1.0x, rs/llvm ~1.0x except reach L 1.46x (LG-4). Gaps LG-2/LG-6 on kind tables, LG-5 shape only.
+- Status: LMAP-O: bench/l3/viewer (Lair 657ef63e: capOf, owed, holds, behind, better of terminal/runtime.ts; format of capture/record-bar.ts): hand-first, structure diff 0, 9574 judged cases 0 unexplained differences on rs/rust and rs/llvm (format rs/llvm wait on LG-25; KD-1 float division by spec, 0 cells), mutants 12/12, perf rs/rust better 0.45 / viewer 0.71-1.30 / format 0.97-0.98, rs/llvm viewer 1.14-1.20 (LG-4); perf carried to a quiet lane.
+- Status: LMAP-F: bench/l3/geometry (Lair 657ef63e: zoomLayout/stepZoom/sameZoom, overlay selection clamp + pixel scale, CPU ratio): hand-first, structure diff 0 (LG-5 inline consts, LMAPF-G2 min_i/max_i), Node bit-exact judge 10329 cases 0 unexplained on rs/rust and rs/llvm (LLVM cells zoom_layout/step_zoom/selection_crop left, LG-26 narrowed), mutants 12/13 (1 equivalent), verified build blocked by 21 verify_unknown f64 obligations (LMAPF-G3; judged on --no-verify). Perf rs/rust cpu 0.98-1.02, step 0.68, select 4.3-5.1 (no-verify checks, carried); rs/llvm cpu 0.99-1.01.
+- Status: LGAP-CONTRACT (LG-3, R-6f-7, 2026-12-04): Rust host entries return `ref str` / `ref [u8]` as `from(<read-only
+  str/[u8] parameter>)` with no copy; raw unsafe / proven forwarding functions carry `'a` too. UTF-8 boundaries and
+  validity are kept by the verifier, with no runtime ensures. LLVM, bindings and bridge stay `codegen/unsupported_type`
+  (handled separately in L-LG3).
+- Status: LMAP-P launch (bench/l3/launch, Lair 657ef63e): classifyLaunch / dataDirArgument / withoutValueFlag /
+  withoutStandaloneFlag / hasStandaloneFlag + VALUE_FLAGS ported; entries data_dir_argument (Option<String>) and
+  has_standalone_flag (R-6f-8/9), drivers for the rest (LMAPP-G1, LG-27); 18443 cases 0 unexplained on rs/rust (KD-1 9),
+  rs/llvm wait (L-LG11/L-LG13); 14/14 mutants; structure diff 0; perf M/L 0.92..1.17 vs hand, allocs equal (loaded lane).
+- Status: LMAP-Q: bench/l3/sshline (Lair 657ef63e: buildKnownHostsLine, parseSshPublicKey, isKeyType, isValidSshHost, isIpv4, isValidSshPort, isTailscaleAddress, KEY_PREFIX/HOST_LABEL/BASE64 of remote/ssh-route.ts; pickPackageManager, INSTALL_COMMANDS, buildLinuxEnableCommand of desktop/remote-routes/ssh-server.ts): hand-first, regexes as byte loops, structure diff 0, 15567 judged cases 0 unexplained differences on rs/rust and rs/llvm (text entries rs/llvm wait on L-LG11/L-LG13, LG-25 behind; KD-1 Unicode space by spec 322 cells, KD-2 integer ports), mutants 19/19, perf rs/rust 0.87-1.01, rs/llvm hosts 0.99-1.02 (PERF-RM-3).
+- Status: LMAP-R: memtext (Lair 657ef63e `sectionOf`, `normalizeMemoryText`, `lastPlanBlock`, `execToken`) as `str -> Option<String>` entries in `bench/l3/memtext` (5b9a9da6).
+  - 16111 cases, 0 unexplained differences on rs/rust and rs/llvm (llvm waits on L-LG11, `codegen/unsupported_type`).
+  - KD-1 Unicode `\s`/`trim`, KD-2 Unicode `toLowerCase`, both with a spec judge.
+  - 14/14 mutants killed; no LG-24 guard; structure diff vs hand 0.
+  - PC Linux perf 0.84-1.02x hand (normalize M 1.02x at 201 rounds).
+- Status: 2026-12-04 LGAP-LLVM (lane L): LLVM halves of LGAP-ENTRY landed — L-LG11 String-in-Option/Result entry results
+  (i64 error), L-LG13 `Vec<String>` read/take params (`&[String]` / `Vec<String>`), L-LG10 read `Option<[u16]>` param
+  (`Option<&[u16]>`), LMAPM-G1 runtime `requires` over `Vec<record>` element fields; each with a rust-backend twin.
+  LG-4 has a design note only (cross-language LTO). Limits: enum errors, mixed non-scalar params, take `Option<[u16]>`.
+- Status: LG-4: rs/llvm test/bench builds link gen.ll + runtime.c as ThinLTO bitcode with `-C linker-plugin-lto` when a clang of rustc's LLVM major exists (Mac: Homebrew llvm@23 clang + system ld64 with llvm@23 libLTO, since rust-lld's LTO output aborted every Rust panic; Linux: rust-lld; tests/llvm_lto.py shared by run_all and bench/g2), object path kept as fallback (PC Linux clang 22 vs rustc LLVM 23, Windows, PRUV_LTO=off; tests/llvm_lto_check.py covers both); pruv_abi entries now inline into the Rust host (bitcode() tags gen.ll definitions with rustc's target-cpu, gen.ll has none); Mac perf (load 5–119, rough): tables lookup L 1.31→1.06, inputs clip 1.25→0.89, guards guest_audio 1.74→1.51 (overlapping), paths and tables parse/retry unchanged (body cost, not boundary), tables caps L slower (1.35→1.67); screen/browser not on main; Linux unmeasured until clang 23 is installed there.
+- Status: LMAP-T document chunks (`splitText` chunker.ts:7, `joinRangeParts` context.ts:103, Lair 657ef63e): done in
+  `bench/l3/chunks/` on branch `lair/read-and-do-that-bundle-5e68` (4077 LGAP-ENTRY merged). 30832 judged cases, 0
+  unexplained differences on rs/rust and rs/llvm (J cells `wait` on llvm, L-LG13); mutants 10 detected, 6 rejected,
+  1 equivalent; structure diff 0; perf (quiet PC Linux lane, 5x21 rounds, PERF-RM-4): split rs/rust 0.93-0.94, rs/llvm 0.95-0.97; join rs/rust
+  1.13-1.14 (debt: entry 2^40 length loop over parts + string_push_str re-check after push_word's guard); join on rs/llvm wait (L-LG13). KD-1 ASCII trim, KD-2
+  `max >= 2` (TS loops forever at max 1 on an astral start). Gaps LG-27, LG-24, L-LG13, LG-14.
+- Status: LMAP-S: bench/l3/langhint (Lair 657ef63e: chromeAcceptLanguages of desktop/browser/accept-language.ts, parseAcceptCh + HIGH_ENTROPY_HINT_NAMES of desktop/browser/client-hints.ts, hostWithin of shared/web-sources.ts): hand-first, Vec<String> entries (R-6f-9), parseAcceptCh internal + driver (LG-27), name table checked against TS, structure diff 0, 9263 judged cases 0 unexplained differences on rs/rust and rs/llvm (entry cells rs/llvm wait on L-LG13; KD-1 Unicode trim/case by spec 1744 cells), mutants 13/13, perf (quiet PC Linux lane, 5x21 rounds, PERF-RM-4): rs/rust parseAcceptCh 0.91-0.92, chromeAcceptLanguages 0.94, hostWithin 1.06-1.11 (debt: entry 2^40 length loop over sites + LMAPI-N2 requires re-check); rs/llvm parseAcceptCh 1.17-1.20 (harness into_string copy, +1 alloc per call); lang/host on rs/llvm wait (L-LG13).
+- Status: LGAP-VECRES (lane F): LG-27 done on rs/rust (R-6f-12 bare `Vec<String>` root entry result by value; LLVM / bindings / raw C stay codegen/unsupported_type, lane L row L-LG27); LMAPI-N2 done as R-6f-13 (Rust entry drops only `requires` clauses implied by typed inputs; browser/screen generated Rust unchanged, their mostly/capture debt is the soundness cost of unchecked i64 host input: D mostly M 1.66-1.68 vs `--trust-callers` 1.00 on the PC lane; fused fast-check form measured slower and was dropped).
+- Status: PERF-DEBT-1 (lane F): PERFRM4-E2 closed (verified `string_push_str` is the hand `push_str`, no re-check
+  of the bound the verifier proves); PERFRM4-E1 closed for read `Vec<String>` entry params (SPEC R-6f-9: no per-call
+  element loop; the 2^40 bound is checked where `vec_get` reads the element; `take`/other uses keep the loop).
+  PC Linux rs/rust Pruv/hand, before -> after (3 alternating runs): chunks join 1.10-1.15 -> 0.96-1.03; origins feat
+  1.03-1.37 -> 0.92-1.11; langhint host 1.02-1.10 -> 0.99-1.09. Left above 1.0: the per-read element bound and the
+  cells' `len <= 1048576` requires (real checks on host input, NOTES work/perfdebt1). rs/llvm halves stay with lane L
+  (PERFRM4-E3 / LG-4; chunks rs/llvm harness E0308 String vs PruvOwned<u8>).
+- Status: LMAP-X: bench/l3/searchmatch ports Lair 657ef63e search-match (searchTokens, matchScore, pathMatchScore; choseong, composing last syllable, COMPOUND 11-row local tables checked against the TS) hand-first, UTF-16 units, structure diff 0; 4137 Node-judged cases 0 unexplained on rs/rust and rs/llvm (KD-1 NFC precondition, KD-2 ASCII lower, KD-3 ASCII `\s` by spec), f64 path scores bit-equal (no LG-20), mutants 26/26; perf PC Linux lane rs/rust 0.93-1.06x hand, equal allocations; rs/llvm entries wait (LG-27 / R-6f-9 no C ABI, L-LG13), core compiles there. Gaps: LG-19 NFC, LG-5/LG-6 table shape, KD-2 case mapping, no Vec<String> element contracts, no `min`.
+- Status: LMAP-Y pathcmp (bench/l3/pathcmp, Lair 657ef63e): windowsForm/comparePaths/samePath/withinKey/pathPieces+rootOf;
+  41249 cases 0 unexplained on rs/rust and rs/llvm (pieces waits on rs/llvm, LG-27); KD-1 ASCII case, KD-2 NFC (LG-19)
+  by spec; mutants 9/9; structure diff 0; perf rs/rust 1.00–1.20 allocs equal, rs/llvm compare 1.45 (boundary allocs),
+  lane not quiet (carried).
+- Status: LMAP-V (channel origins, shared.ts @657ef63e): 3 str→Option<String> entries + hostKnowsSessionProject driver; rs/rust 3582 cases 0 unexplained (KD-1 49 by spec judge), mutants 10/10, perf vs hand 0.86–1.40; rs/llvm origin entries wait LG-25, driver 0 unexplained (feat 4.3–11.9× with 1 alloc/call); gaps LG-25, LMAPV-G1, LG-14.
+- Status: LMAP-U tunnelargs (cloudflare-route.ts @657ef63e): hand + Pruv, 20373 cases 0 unexplained on rs/rust and rs/llvm
+  (KD-1/2/3), 17/17 mutants, perf M/L on PC Linux; the six *Args are LG-27 Vec<String> entries on rs/rust, rs/llvm waits
+  (no LLVM half of LG-27; LG-25 for runArgs).
+- Status: LMAP-W bench/l3/serveargs (Lair 657ef63e: route-guide isValidServePort / DEFAULT_TAILSCALE_SERVE_PORT /
+  tailscaleServe{,Off}Args / tailscaleServe{,Off}Command, git-settings remoteHost, files percentDecodedPath): hand Rust →
+  Pruv. Cases: 9363 with 0 unexplained differences on rs/rust and rs/llvm (KD-1/2/4 by spec). Mutants: 17/17. Structure
+  diff 0 (hand shims aside). Perf M/L: rust 0.72–1.00, llvm 0.90–1.39. The ARGS entries wait on rs/llvm (LG-27 has no
+  LLVM half, LG-25); there are no per-word contracts (LG-14).
+- Status: LMAP-AA: bench/l3/narration ports Lair 657ef63e `splitProgress` (body String, progress `Vec<String>`,
+  endsWithProgress bool, one entry each) and `stripMarkers` with `scan`/`splitInline`/`isSeparator`: hand Rust first,
+  structure diff 0, Node judge 21903 cases 0 unexplained on rs/rust and rs/llvm (KD-1 ASCII trim/`\s` by spec),
+  mutants 17/17; perf rs/rust 0.89-1.06x, rs/llvm 0.70-0.97x hand with equal allocations (Mac under load). rs/llvm
+  progress entry waits on LG-27 (bare `Vec<String>` result, exact refusal asserted); Vec element facts absent, so
+  slices keep always-true runtime guards (LMAPE-G6 style).
+- Status: LMAP-AB common rules block (Lair common-rules.ts @657ef63e, bench/l3/rulesblock): whole file ported; hash through trusted extern `rulesha::hash12` accepted on rs/rust and rs/llvm (LMAPAB-G1 closed); 21643 judged cases, 0 unexplained differences on both back ends (3541 KD-1 by spec); mutants 11/11 killed (3 verifier, 8 cases); perf M/L Pruv/hand 0.68-0.99 (PC Linux slot 1); rows LMAPK-N1 (drivers), LMAPAB-N2 (errorI18n not ported), LMAPAB-P1 (trusted fn turns off unchecked vec_get).
+- Status: LMAP-AD: bench/l3/xfernames ports Lair 657ef63e transfer names and text cuts (folder.ts `entryPathValid`,
+  `linkInside`, `badWindowsName`/`RESERVED`, `safeRootName`, `safeComputerName`; `cutTitle`; `alignOffset`,
+  `clipChars`; `colLetters`, `csvName`; `utf8ByteLength`): hand-first, structure diff 0, 24802 judged cases 0
+  unexplained on rs/rust and rs/llvm (no KD), mutants 20/20. Perf (Mac, not quiet) rs/rust 0.57-1.19x, rs/llvm
+  0.98-2.48x (LMAPAD-N1: prepend_char allocations, chars() walk); quiet-lane perf carried. LMAPK-N2 platform code,
+  LG-20 avoided. No new gaps.
+- Status: LMAP-AC git remote names (bench/l3/gitremote, Lair 657ef63e): reasonText, classify/GhKind, parseRemoteUrl, repoParts/NAME_PART, stripUserInfo, branchSlug/QUOTE_HEAD ported; 3232 judged cases 0 unexplained on rs/rust and rs/llvm; 12/12 mutants killed; perf rs/rust 0.70-0.94, rs/llvm 0.85-1.27 (llvm extra = harness PruvOwned->String copy). Gaps: LMAPK-N1 (Option<record> entry refused, exact entry_signature error; R-6f-8 field entries), LMAPK-N2 (GhKind as i64 code + reason entry), LG-19 (NFKD, KD-4). Not ported: reasonI18n/wire, `^> ?` strip (no slug effect).
+!!MISSING LMAP-AE
+- Status: LMAP-Z reply blocks (bench/l3/replyblocks, Lair 657ef63e, `reply-blocks.ts` whole file): hand Rust first,
+  Pruv port with the same 65 fns, structure diff 0. rs/rust 12915 judged cases, 0 unexplained (KD-1 ASCII `\s` / trim, KD-2
+  surrogate-safe 200 cut, spec judge 1637). 15 mutants detected, 3 rejected by contracts, 0 survived. Perf Pruv / hand:
+  split 0.946 / 0.992, stream 1.042 / 1.012 (M / L, allocations equal). `suggestions` / `memory` are bare `Vec<String>`
+  (LG-27), `report` goes through a driver (LMAPK-N1), and `visibleReply(t)` uses a default driver. rs/llvm all wait: LG-27, plus
+  new gap LMAPZ-G2 (R-6e-17 `Vec<i64>` to a read-only `[i64]` param is Rust-backend only).
+- Status: LMAP-AF htmlhead (Lair 657ef63e canvas-scrollbar.ts canvasStyleFor/canvasStyleOffset/CANVAS_STYLE_SCAN +
+  svg-image.ts whole): verified on rs/rust and rs/llvm, 13520 judged cases 0 unexplained (23 KD-1), 12/12 mutants,
+  structure diff vs hand 0, perf Pruv/hand svg M 0.95-1.00, L 1.19-1.32, offset 0.71-0.77, 0 allocs; Number via
+  trusted jsnum (LMAPAF-G1); svgImage box as flag + f64 fields (LG-26 shape), no wait.
+- Status: TIDY-FZ3: closed (2026-12-04). bench/fuzz/run.py g2 `need_more()` now also waits for `--rejected-sample` + 5 rejected programs (bounded by `--max-candidates`); seeds 6059/6007/6014 at `--programs 60 --rejected-sample 20` give 25 rejected safe-mode builds each, rc=0. ci/m3/compare_spike.py rc=1 was not a solver change but three deliberate Rust-side changes against the frozen Python reference: CI-1a query head (timeout 60000 + rlimit 20M vs timeout 8000), L-gaps 23 lemma stage first for aggregate goals, SD-LANG-21 datatype symbols without declaration index; the tool now reports each by name and counts it, anything else still fails. Normal run rc=0 (58/58, known: CI-1a 58, SD-LANG-21 14, L-gaps23 7), self-test PASS.
 
 ## 9. Toward replacing Lair
 
