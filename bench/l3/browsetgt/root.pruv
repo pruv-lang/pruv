@@ -1,0 +1,151 @@
+// LMAP-DM: Lair src/backend/browser-target.ts (2b94c19e) sentRemotely, browserCallExtras and the pure half of
+// browserTargetOf. The same fns in the same order as hand/browsetgt.rs. The host flattens `SentFrom` to via codes
+// (0 absent, 1 local, 2 remote, 3 ai; the root is 1 local or 2 remote), maps the op (1 list, 2 board-shot, 0 any
+// other), answers `isNeutralFolder` and `withinPath` as flags, and builds the result objects. Lengths are JS `.length`
+// (UTF-16 units) counted from UTF-8 bytes (LMAP-T chunks "Unit choice").
+
+// sentRemotely: the root of an AI chain (or the request itself) came from a remote device, or is a remote "run now".
+pub fn sent_remotely(via: i64, root_via: i64, root_remote_run: i64) -> bool
+  ensures via != 3 ==> result == (via == 2 || (via == 1 && root_remote_run != 0))
+  ensures via == 3 ==> result == (root_via == 2 || (root_via == 1 && root_remote_run != 0))
+{
+  let mut root: i64 = via;
+  if via == 3 {
+    root = root_via;
+  }
+  return root == 2 || (root == 1 && root_remote_run != 0);
+}
+
+// Bits of the extra BrowserCall fields.
+pub fn bit_remote() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+pub fn bit_sent_from() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+pub fn bit_port() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+// browserCallExtras: which of remote / sentFrom / port the host puts on the call.
+pub fn call_extras(op: i64, candidates_true: i64, port_present: i64, via: i64, root_via: i64, root_remote_run: i64) -> i64
+  ensures 0 <= result && result <= 7
+  ensures (result % 2 == 1) == ((via != 3 && (via == 2 || (via == 1 && root_remote_run != 0)))
+    || (via == 3 && (root_via == 2 || (root_via == 1 && root_remote_run != 0))))
+  ensures ((result / 2) % 2 == 1) == (op == 2 && via != 0)
+  ensures (result >= 4) == (op == 1 && candidates_true != 0 && port_present != 0)
+{
+  let mut bits: i64 = 0;
+  if sent_remotely(via, root_via, root_remote_run) {
+    bits = bits + bit_remote();
+  }
+  if op == 2 && via != 0 {
+    bits = bits + bit_sent_from();
+  }
+  if op == 1 && candidates_true != 0 && port_present != 0 {
+    bits = bits + bit_port();
+  }
+  return bits;
+}
+
+// UTF-16 units of the UTF-8 char part starting with byte c.
+fn width(c: i64) -> i64
+  ensures 0 <= result && result <= 2
+  ensures c < 128 ==> result == 1
+{
+  if c >= 128 && c < 192 {
+    return 0;
+  }
+  if c >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// `s.length` (UTF-16 units).
+fn units(s: str) -> i64
+  ensures 0 <= result && result <= 2 * len(s)
+  ensures (forall k in 0..len(s): s[k] < 128) ==> result == len(s)
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s) && 0 <= n && n <= 2 * k
+    invariant (forall j in 0..k: s[j] < 128) ==> n == k
+    decreases len(s) - k
+  {
+    n = n + width(s[k]);
+    k = k + 1;
+  }
+  return n;
+}
+
+// The views loop of browserTargetOf: the index of the longest dir (units) among the views that are not removed, not
+// out of root, not a copy and within the folder; the first wins on a tie; -1 for none.
+pub fn pick_worktree(removed: [i64], out_of_root: [i64], is_copy: [i64], within_folder: [i64], dirs: Vec<String>) -> i64
+  requires len(out_of_root) == len(removed) && len(is_copy) == len(removed) && len(within_folder) == len(removed)
+  requires len(dirs) == len(removed)
+  ensures -1 <= result && result < len(removed)
+  ensures result >= 0 ==> (removed[result] == 0 && out_of_root[result] == 0 && is_copy[result] == 0
+    && within_folder[result] != 0)
+  ensures result == -1 ==> (forall q in 0..len(removed): !(removed[q] == 0 && out_of_root[q] == 0 && is_copy[q] == 0
+    && within_folder[q] != 0))
+{
+  let mut best: i64 = -1;
+  let mut best_units: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(removed)
+    invariant 0 <= i && i <= len(removed) && -1 <= best && best < i
+    invariant best >= 0 ==> (removed[best] == 0 && out_of_root[best] == 0 && is_copy[best] == 0
+      && within_folder[best] != 0)
+    invariant best == -1 ==> (forall q in 0..i: !(removed[q] == 0 && out_of_root[q] == 0 && is_copy[q] == 0
+      && within_folder[q] != 0))
+    decreases len(removed) - i
+  {
+    if removed[i] == 0 && out_of_root[i] == 0 && is_copy[i] == 0 && within_folder[i] != 0 {
+      let u: i64 = units(vec_get::<String>(dirs, i));
+      if best < 0 || u > best_units {
+        best = i;
+        best_units = u;
+      }
+    }
+    i = i + 1;
+  }
+  return best;
+}
+
+// deepest(): the index of the first longest project path (units) the host marked within; -1 for none.
+pub fn deepest_project(within: [i64], paths: Vec<String>) -> i64
+  requires len(paths) == len(within)
+  ensures -1 <= result && result < len(within)
+  ensures result >= 0 ==> within[result] != 0
+  ensures result == -1 ==> (forall q in 0..len(within): within[q] == 0)
+{
+  let mut best: i64 = -1;
+  let mut best_units: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(within)
+    invariant 0 <= i && i <= len(within) && -1 <= best && best < i
+    invariant best >= 0 ==> within[best] != 0
+    invariant best == -1 ==> (forall q in 0..i: within[q] == 0)
+    decreases len(within) - i
+  {
+    if within[i] != 0 {
+      let u: i64 = units(vec_get::<String>(paths, i));
+      if best < 0 || u > best_units {
+        best = i;
+        best_units = u;
+      }
+    }
+    i = i + 1;
+  }
+  return best;
+}
