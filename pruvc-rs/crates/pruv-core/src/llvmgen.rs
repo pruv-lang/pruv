@@ -1881,6 +1881,8 @@ pub struct Mod {
     pub(crate) storage: StoragePlan, // pub(crate): abi.rs reads the return layout for the shrink size
     strs: HashMap<String, String>,
     order: Vec<String>,
+    /// LG-LLVM-7: constant fixed-array literals (`[N x E] [..]` body -> global name), in first-use order
+    const_arrays: Vec<(String, String)>,
     /// G3: a wrapper rejects an invalid enum ordinal through pruv_panic_repr
     pub uses_repr: bool,
     par_types: Vec<String>,
@@ -1969,6 +1971,7 @@ impl Mod {
             storage: StoragePlan::default(),
             strs: HashMap::new(),
             order: Vec::new(),
+            const_arrays: Vec::new(),
             uses_repr: false,
             par_types: Vec::new(),
             par_trampolines: Vec::new(),
@@ -2028,6 +2031,17 @@ impl Mod {
         n
     }
 
+    /// LG-LLVM-7: a private constant holding a fixed-array literal of integer constants (`body` is the full
+    /// `[N x E] [E c0, ...]` initializer); equal bodies share one global.
+    pub fn const_array(&mut self, body: String) -> String {
+        if let Some((_, n)) = self.const_arrays.iter().find(|(b, _)| *b == body) {
+            return n.clone();
+        }
+        let n = format!("@.arr.{}", self.const_arrays.len());
+        self.const_arrays.push((body, n.clone()));
+        n
+    }
+
     pub fn render_strings(&self) -> String {
         let mut out: Vec<String> = Vec::new();
         for text in &self.order {
@@ -2041,6 +2055,9 @@ impl Mod {
                 }
             }
             out.push(format!("{} = private unnamed_addr constant [{} x i8] c\"{}\\00\"", self.strs[text], b.len() + 1, body));
+        }
+        for (body, n) in &self.const_arrays {
+            out.push(format!("{n} = private unnamed_addr constant {body}"));
         }
         let mut s = out.join("\n");
         if !out.is_empty() {
@@ -6284,6 +6301,15 @@ impl<'a> FnGen<'a> {
                 for a in &c.args {
                     let v = self.ev(a, false)?;
                     vs.push(self.fixed_elem_value(&el, &v)?);
+                }
+                // LG-LLVM-7: a literal of 16 or more integer constants is copied from a private constant (as rustc
+                // does), so LLVM can read the constant in place instead of storing every element on each entry.
+                let int_elem = matches!(eir, "i8" | "i16" | "i32" | "i64") && el.name != "bool";
+                if int_elem && n >= 16 && vs.iter().all(|v| v.parse::<i128>().is_ok()) {
+                    let items: Vec<String> = vs.iter().map(|v| format!("{eir} {v}")).collect();
+                    let g = self.m.const_array(format!("{aty} [{}]", items.join(", ")));
+                    self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {dst}, ptr {g}, i64 {bytes}, i1 false)"))?;
+                    return Ok(());
                 }
                 for (k, v) in vs.iter().enumerate() {
                     let g = self.op(format!("getelementptr inbounds {aty}, ptr {dst}, i64 0, i64 {k}"))?;
