@@ -16,6 +16,11 @@ Nothing is copied from the harness; this tool only drives it at scale and classi
 Usage:
   backend_diff.py run    --families default,g2,g3 --seeds 1000-1009 --programs 100 --out DIR [--compiler-path P] [--emit]
   backend_diff.py gather LOG_OR_DIR... --out DIR      # merge `--emit` lines from lane logs (or run output dirs)
+g2: run with `--programs 100 --rejected-sample 15`. In g2 mode run.py stops generating once enough programs verified
+and never waits for rejected ones, so the rejected count is incidental (~1 reject per 3-6 verified); at `--programs 60
+--rejected-sample 20` a seed gets ~19-25 rejects and the `g2_shortfall` gate (rejected built < --rejected-sample) trips
+on about a fifth of the seeds. QFUZZ-2 reran the 18 former shortfall seeds at 100 programs: 17 pass with 20, seed 6059
+(19 rejects in 134 candidates) needs 15.
 `--emit` prints one `QFUZZ_JSON {...}` line per (family, seed) with totals and findings (sources embedded), so a lane job
 that streams only stdout still returns everything.
 """
