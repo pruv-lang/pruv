@@ -1084,8 +1084,8 @@ fn tree_count(t: Tree) -> i64
   under the same length conditions as `str`.
   `[u8]` keys are `type/foreign_owned_type` or an argument type mismatch. The verifier uses an integer map index `strkey(n, a)`, where `n`
   is the byte length, `a` is the byte array and `strkey` is one uninterpreted function without axioms.
-  LLVM (L-2): `HashMap<String, i64>` and `HashMap<String, bool>` are the native chained hash table of R-6e-5a with
-  byte units (hash over `len` bytes, equality a length compare then `memcmp`); `map_new`, `map_insert` (takes the moved
+  LLVM (L-2): `HashMap<String, i64>` and `HashMap<String, bool>` are the native open-addressed hash table of R-6e-5a
+  with byte units (hash over `len` bytes, equality a length compare then `memcmp`); `map_new`, `map_insert` (takes the moved
   key buffer; a key already present frees the new buffer), `map_get` (borrows a `str` or a `String` read), `len` and the
   map drop run natively with the Rust backend's output, and every allocation is freed
   ([runtime](tests/runtime/p17b_rt_text_i64.pruv), [accept](tests/spec/r6e_5_llvm.pruv)). `map_insert` checks
@@ -1128,7 +1128,10 @@ fn tree_count(t: Tree) -> i64
   every map type reaches the map rules. The verifier uses an integer map index
   `u16key(n, lambda i. ite(0 <= i < n, a[i], 0))`, where `n` is the length, `a` the unit array and `u16key`
   one uninterpreted function without axioms: keys with equal length and units are the same term, other keys
-  are unconstrained. LLVM (SD-LANG-32): the map is a native chained hash table; the hash and equality read the key's
+  are unconstrained. LLVM (SD-LANG-32; open addressing since LG-MAP-L2, 2026-12-05): the map is a native hash table,
+  one array of inline `{ tag, key, value }` entries with linear probing and no per-entry node, so the moved key's
+  buffer is its only allocation per key and the table allocations follow Rust `HashMap::new()` plus inserts (the
+  table has twice hashbrown's slots at the same grow steps; a map adds one header allocation); the hash and equality read the key's
   `len` units (equality is a length compare then `memcmp` of `2 * len` bytes), `map_insert` takes the moved key buffer
   (a key already present frees the new buffer and keeps the stored one, as Rust `HashMap::insert`), lookups borrow the
   key, and `map_remove` and the map drop free the stored keys; output and allocation balance match the Rust backend
