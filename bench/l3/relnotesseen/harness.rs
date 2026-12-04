@@ -1,8 +1,6 @@
 #![allow(dead_code, unused_imports, unused_variables)]
 // LMAP-CN harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <strings>` times both lanes.
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods. rs/llvm refuses the `Option<String>` entry param
-// of release_notes_view_seen (LGOPTSTR-L1), so run.py fills the @VIEW@ slot with the call on rs/rust and with `skip` on
-// rs/llvm (the `W` case runs the pair entry on both).
+// The compiled Pruv module and the hand Rust are the two `#[path]` mods.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -53,8 +51,8 @@ macro_rules! case {
             }
             "V" => {
                 let (has, seen) = (flag(1), unhex(t[2]));
-                let v: String = @VIEW@;
-                if v == "skip" { v } else { format!("{}|{}", v, $m::release_notes_view_show(flag(3), flag(4)) as i64) }
+                let opt: Option<String> = if has { Some(seen.clone()) } else { None };
+                format!("{}|{}", show_opt($m::release_notes_view_seen(&opt)), $m::release_notes_view_show(flag(3), flag(4)) as i64)
             }
             "W" => {
                 let (has, seen) = (flag(1), unhex(t[2]));

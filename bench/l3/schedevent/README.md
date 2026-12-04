@@ -10,8 +10,8 @@ A port of the whole of Lair `src/logic/schedule-details.ts` (26 lines, Lair comm
 |---|---|---|
 | `scheduleRunEvent` (l9-14) | `schedule_run_event_kind` | Returns an event kind code: 0 is `null`, 1 is `{event: pending[0], pending: true}`, 2 is `{event: latest, pending: false}`. The host reads `repeat.kind === 'github'`, the presence of `github`, `pending.length`, the truthiness of `pending[0]` and of `latest`. It then rebuilds `{event, pending}` from the code, and the judge checks the rebuilt JSON. A struct result holding the host's event record is LMAPAH-G1. |
 | the three words of l22 | `is_failure_word` | Matches `'fail'`, `'timeout'` and `'unobservable'` exactly. The contracts pin the lengths and the exact bytes. |
-| `scheduleFailureUnseen` (l20-25) | `schedule_failure_unseen` | Takes `localState?.lastResult` as a read `Option<String>` entry param (R-6f-15, LG-OPT-STR). This entry is **rs/rust only**. |
-| the same (rs/llvm) | `schedule_failure_unseen_pair` | The same verdict, with the result passed as a `(has, text)` pair. rs/llvm refuses the Option entry with `codegen/unsupported_type` (LGOPTSTR-L1). |
+| `scheduleFailureUnseen` (l20-25) | `schedule_failure_unseen` | Takes `localState?.lastResult` as a read `Option<String>` entry param (R-6f-15, LG-OPT-STR). Both back ends run this entry (rs/llvm since LG-OPT-STR-L). |
+| the same, as a pair | `schedule_failure_unseen_pair` | The same verdict, with the result passed as a `(has, text)` pair. Kept because the hand Rust has the same fn; the harness checks it against the Option entry. |
 
 What the host reads:
 - `failSeq ?? 0` and `seenFailSeq ?? 0` are read on the host as `i64`.
@@ -37,8 +37,7 @@ python3 bench/l3/schedevent/run.py --only perf --rounds 11
 Options:
 - `PRUVC_RS` picks the pruvc binary.
 - `--lair-copy DIR` reads the source from a folder instead of the Lair repo.
-- The rs/llvm build uses `root.pruv` without the `// @opt-entry-begin` … `// @opt-entry-end` block. The harness's Option column then calls the pair entry.
-- Each cases run also tries the whole `root.pruv` on rs/llvm and prints the refusal. If that compile is ever accepted, LGOPTSTR-L1 is closed and the Option cell can go on the gate.
+- Both back ends build the same `root.pruv`; the Option column calls `schedule_failure_unseen` on both.
 
 Judge (`judge.mjs`):
 - It loads the whole source file. Its only import is `import type`, which Node's type stripping erases.
@@ -60,7 +59,7 @@ Case kinds:
 ## Results (2026-12-04, Mac)
 
 - **Cases:** 4870 cases (R 2256, F 2614) on both rs/rust and rs/llvm. Hand and Pruv each have 0 unexplained differences. There are no KD rows.
-- **rs/llvm, whole root:** refused with `codegen/unsupported_type`, line 42 (LGOPTSTR-L1).
+- **rs/llvm, whole root:** accepted since LG-OPT-STR-L (2026-12-05 rerun: 4870 cases, 0 unexplained differences on both back ends).
 - **Mutants:** 15 of 15 killed, all rejected by the verifier. They cover the kind branches, the three words, the None arm, `local || watch` narrowed to one side, `>` changed to `>=` or reversed, and a dropped `has_result`.
 - **Structure:** 4 fns, same names in the same order.
 
@@ -78,8 +77,8 @@ Setup:
 |---|---|---|---|---|
 | rs/rust | M | 1.001 | **1.295** | 1.097 |
 | rs/rust | L | 0.989 | 1.036 | 1.191 |
-| rs/llvm | M | 1.068 | (1.483, off gate) | 1.052 |
-| rs/llvm | L | 0.486 | (1.041, off gate) | 0.934 |
+| rs/llvm | M | 1.068 | (1.483, pair entry) | 1.052 |
+| rs/llvm | L | 0.486 | (1.041, pair entry) | 0.934 |
 
 How to read these numbers:
 - A call takes about 0.5 ns, so Mac noise is large. A 21-round rerun gave rs/rust pair M 0.457 and rs/llvm pair M 1.564.
@@ -88,9 +87,10 @@ How to read these numbers:
 Gate:
 - The rs/rust cells go on the gate after the PC remeasure.
 - The rs/llvm pair cells go on.
-- The rs/llvm opt column stays off the gate (LGOPTSTR-L1). It times the pair entry against the hand Option fn.
+- The rs/llvm opt cells in the table above timed the pair entry (before LG-OPT-STR-L). Since 2026-12-05 the opt column
+  times the real Option entry on both back ends. A 5-round Mac smoke gave rs/llvm opt M 1.148, L 1.030 and rs/rust opt
+  M 1.153, L 1.050 (no cell >= 1.5x): smoke only, counted in REMEAS-n.
 
 ## Gaps cited
 
-- **LGOPTSTR-L1:** rs/llvm refuses a read `Option<String>` entry param. Until it is closed, rs/llvm uses the pair entry.
 - **LMAPAH-G1:** there is no struct result holding a host record. `scheduleRunEvent` returns a kind code, and the host rebuilds `{event, pending}`.
