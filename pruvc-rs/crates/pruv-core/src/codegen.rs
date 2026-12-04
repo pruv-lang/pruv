@@ -3841,7 +3841,7 @@ impl<'a> Gen<'a> {
                         let borrowed = if expr_ty(k).as_deref() == Some("string")
                             || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_)) {
                             // a field may be an owned String or a borrowed `ref str` (&str): coerce both to &str
-                            format!("AsRef::<str>::as_ref(&({key}))")
+                            format!("::core::convert::AsRef::<str>::as_ref(&({key}))")
                         } else { key };
                         return Ok(format!("({m0}).contains_key({borrowed})"));
                     }
