@@ -1,0 +1,209 @@
+// LMAP-CX: Lair a5814a70 src/backend/engine-import/tail.ts `oneLine` (l132), `validThread` (l137) and `clipBytes`
+// (l142), ported from hand/tailtext.rs with the same fns in the same order. `str` (l110) is the host's
+// `typeof value === 'string'`. Texts stay UTF-8 `str`; UTF-16 units are counted from the lead bytes once (LMAP-T
+// bench/l3/chunks README "Unit choice"); JS `\s` is the exact table fn `space_at`.
+
+// Units a byte adds (copied unchanged from bench/l3/chunks `width`): 0 for a continuation byte (128..=191), 2 for a
+// 4-byte lead (a surrogate pair), else 1.
+fn width(c: i64) -> i64
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures c >= 240 ==> result == 2
+  ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
+{
+  if c >= 128 && c < 192 {
+    return 0;
+  }
+  if c >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// JS `\s` at byte `i`: the byte length of the char there if it is one of TAB, LF, VT, FF, CR, SP, U+00A0, U+1680,
+// U+2000..=U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF, else 0.
+fn space_at(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 3 && i + result <= len(s)
+  ensures (result == 1) == (s[i] == 32 || (s[i] >= 9 && s[i] <= 13))
+  ensures (result == 2) == (s[i] == 194 && i + 1 < len(s) && s[i + 1] == 160)
+  ensures (result == 3) == (i + 2 < len(s) && ((s[i] == 226 && s[i + 1] == 128 && ((s[i + 2] >= 128 && s[i + 2] <= 138) || s[i + 2] == 168 || s[i + 2] == 169 || s[i + 2] == 175)) || (s[i] == 226 && s[i + 1] == 129 && s[i + 2] == 159) || (s[i] == 225 && s[i + 1] == 154 && s[i + 2] == 128) || (s[i] == 227 && s[i + 1] == 128 && s[i + 2] == 128) || (s[i] == 239 && s[i + 1] == 187 && s[i + 2] == 191)))
+{
+  let n: i64 = len(s);
+  let c: i64 = s[i];
+  if c < 128 {
+    if c == 32 || (c >= 9 && c <= 13) {
+      return 1;
+    }
+    return 0;
+  }
+  if c == 194 {
+    if i + 1 < n && s[i + 1] == 160 {
+      return 2;
+    }
+    return 0;
+  }
+  if i + 2 >= n {
+    return 0;
+  }
+  let d: i64 = s[i + 1];
+  let e: i64 = s[i + 2];
+  if c == 226 {
+    if d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175) {
+      return 3;
+    }
+    if d == 129 && e == 159 {
+      return 3;
+    }
+    return 0;
+  }
+  if (c == 225 && d == 154 && e == 128) || (c == 227 && d == 128 && e == 128) || (c == 239 && d == 187 && e == 191) {
+    return 3;
+  }
+  return 0;
+}
+
+// oneLine(text, max): `text.replace(/\s+/g, ' ').trim().slice(0, max)` in one pass. A non-space run is pushed as one
+// borrowed copy, a gap between runs as one ' ' (only once a later run starts: so no leading or trailing space), and
+// the pass stops at the first char that would pass `max` UTF-16 units (a 4-byte char that would split stops before
+// it: KD-1).
+pub fn one_line(text: str, max: i64) -> String ! alloc
+  requires 0 <= max && len(text) <= 1099511627772
+  ensures len(result) <= len(text)
+  ensures (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> (len(text) <= max ==> len(result) == len(text))
+  ensures (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> (len(text) > max ==> len(result) == max)
+{
+  let n: i64 = len(text);
+  let mut out: String = string_new();
+  let mut units: i64 = 0;
+  let mut gap: bool = false;
+  let mut run: bool = false;
+  let mut end: i64 = n;
+  let mut a: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= a && a <= i && i <= n && end <= n && 0 <= units && units <= max && units <= 2 * i && (gap ==> units + 2 <= 2 * i)
+    invariant end < n ==> (i == n && (text[end] < 128 || text[end] >= 192))
+    invariant run ==> (is_char_boundary(text, a) && a <= end && len(out) <= a && !gap)
+    invariant !run ==> len(out) <= i
+    invariant gap ==> len(out) < i
+    invariant (forall k in 0..n: text[k] > 32 && text[k] < 127) ==> (len(out) == 0 && !gap && (((i > 0 && end == n) || (0 < end && end < n)) ==> (run && a == 0)) && (end == n ==> units == i) && (end < n ==> (units == max && end == max)))
+    decreases n - i
+  {
+    let c: i64 = text[i];
+    if c >= 128 && c < 192 {
+      i = i + 1;
+    } else {
+      let w: i64 = space_at(text, i);
+      if w > 0 {
+        if run {
+          out = string_push_str(move out, subview(text, a, i));
+          run = false;
+          gap = true;
+        }
+        i = i + w;
+      } else if gap && units >= max {
+        end = i;
+        i = n;
+      } else {
+        if gap {
+          out = string_push_char(move out, 32);
+          units = units + 1;
+          gap = false;
+        }
+        let u: i64 = width(c);
+        if units + u > max {
+          end = i;
+          i = n;
+        } else {
+          if !run {
+            a = i;
+            run = true;
+          }
+          units = units + u;
+          i = i + 1;
+        }
+      }
+    }
+  }
+  if run {
+    out = string_push_str(move out, subview(text, a, end));
+  }
+  return move out;
+}
+
+// The thread id length cap of `{0,127}` after the first char.
+fn thread_max() -> i64
+  ensures result == 128
+{
+  return 128;
+}
+
+// `[A-Za-z0-9]`
+fn is_alnum(c: i64) -> bool
+  ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122))
+{
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+// `[A-Za-z0-9_-]`
+fn is_thread_byte(c: i64) -> bool
+  ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45)
+{
+  return is_alnum(c) || c == 95 || c == 45;
+}
+
+// validThread(thread): `/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/` as a byte loop (all accepted text is ASCII, so bytes
+// are UTF-16 units).
+pub fn valid_thread(thread: str) -> bool
+  ensures result == (1 <= len(thread) && len(thread) <= 128 && ((thread[0] >= 48 && thread[0] <= 57) || (thread[0] >= 65 && thread[0] <= 90) || (thread[0] >= 97 && thread[0] <= 122)) && (forall k in 1..len(thread): (thread[k] >= 48 && thread[k] <= 57) || (thread[k] >= 65 && thread[k] <= 90) || (thread[k] >= 97 && thread[k] <= 122) || thread[k] == 95 || thread[k] == 45))
+{
+  let n: i64 = len(thread);
+  if n < 1 || n > thread_max() {
+    return false;
+  }
+  if !is_alnum(thread[0]) {
+    return false;
+  }
+  let mut k: i64 = 1;
+  while k < n
+    invariant 1 <= k && k <= n
+    invariant forall j in 1..k: (thread[j] >= 48 && thread[j] <= 57) || (thread[j] >= 65 && thread[j] <= 90) || (thread[j] >= 97 && thread[j] <= 122) || thread[j] == 95 || thread[j] == 45
+    decreases n - k
+  {
+    if !is_thread_byte(thread[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// clipBytes(text, max): the text when it fits; else the longest prefix of at most `max` bytes that ends on a char
+// boundary, then trailing U+FFFD (EF BF BD) stripped (also real ones already at the cut end, as the TS does), one copy.
+pub fn clip_bytes(text: str, max: i64) -> String ! alloc
+  requires 0 <= max
+  ensures len(text) <= max ==> (len(result) == len(text) && forall k in 0..len(text): result[k] == text[k])
+  ensures len(text) > max ==> (len(result) <= max && forall k in 0..len(result): result[k] == text[k])
+  ensures len(text) > max ==> !(len(result) >= 3 && result[len(result) - 3] == 239 && result[len(result) - 2] == 191 && result[len(result) - 1] == 189)
+  ensures (len(text) > max && (forall k in 0..len(text): text[k] < 128)) ==> len(result) == max
+{
+  if len(text) <= max {
+    return string_from(text);
+  }
+  let mut e: i64 = max;
+  while e > 0 && text[e] >= 128 && text[e] < 192
+    invariant 0 <= e && e <= max
+    invariant (forall k in 0..len(text): text[k] < 128) ==> e == max
+    decreases e
+  {
+    e = e - 1;
+  }
+  while e >= 3 && text[e - 3] == 239 && text[e - 2] == 191 && text[e - 1] == 189
+    invariant 0 <= e && e <= max && is_char_boundary(text, e)
+    invariant (forall k in 0..len(text): text[k] < 128) ==> e == max
+    decreases e
+  {
+    e = e - 3;
+  }
+  return string_from(subview(text, 0, e));
+}
