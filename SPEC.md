@@ -2343,8 +2343,11 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `vec_get(words, i)` or the whole vector passed to a function parameter of the same kind checks each string where
   `vec_get` reads it instead, with the same message, so a call that never reads an element has no per-element loop
   (an unread element cannot change the result). Other parameters, `take` ones and `--no-verify` keep the loop.
-  An `inout` `Vec<String>` stays `type/entry_signature`. LLVM and its bindings reject the entry with
-  `codegen/unsupported_type`. Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv), [LLVM](tests/spec/r6f_9_llvm.pruv).
+  An `inout` `Vec<String>` stays `type/entry_signature`. LLVM (LGAP-LLVM) takes the parameter only next to plain bool /
+  integer parameters (otherwise `codegen/unsupported_type`); its Rust bindings pass a read vector as a view array
+  of `{ptr,len,cap}` triples that sits on the stack for up to 32 strings, so a typical call allocates nothing
+  (PERFRM4-E3, LG-LLVM-2). Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv),
+  [LLVM runtime](tests/spec/r6f_9_llvm_vec_string_param.pruv), [LLVM](tests/spec/r6f_9_llvm.pruv).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
@@ -2357,10 +2360,13 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   also in the `--proven-entries` twin), so the host owns the moved-out vector and its strings without a copy; the vector
   length and each string length are trusted (at most 2^40) like an R-6f-3 `Vec<String>` field. Only the bare result is
   covered: `Option<Vec<String>>` stays `type/entry_signature` (R-6e-31a), `Result<Vec<String>, E>` and nested vectors stay
-  `type/foreign_owned_type`, and an `inout` `Vec<String>` parameter stays `type/entry_signature` (R-6f-9). LLVM,
-  `--rust-bindings` and Rust `raw_entries` "c" reject the entry with `codegen/unsupported_type` (no C ABI).
-  Tests: [runtime](tests/spec/r6f_12_vec_string_result.pruv), [LLVM](tests/spec/r6f_12_llvm.pruv),
-  [raw C](tests/spec/r6f_12_raw_c.pruv).
+  `type/foreign_owned_type`, and an `inout` `Vec<String>` parameter stays `type/entry_signature` (R-6f-9). LLVM
+  (LG-LLVM-2) returns the result through the out descriptor `{data,len,cap}` of `{ptr,len,cap}` string descriptors, and
+  its `--rust-bindings` entry returns `::std::vec::Vec<::std::string::String>` by adopting the runtime's buffers
+  (`Vec::from_raw_parts`, the runtime allocates them through the Rust allocator with the same layouts; no copy and no
+  UTF-8 re-check). The same adoption replaces the copy of an owned String result (R-6f-8, `PruvOwned::into_string`).
+  Rust `raw_entries` "c" still rejects the entry with `codegen/unsupported_type` (no C ABI).
+  Tests: [runtime](tests/spec/r6f_12_vec_string_result.pruv) (both backends), [raw C](tests/spec/r6f_12_raw_c.pruv).
 - R-6f-13 **Entry `requires` implied by the typed inputs (LGAP-VECRES LMAPI-N2, 2026-12-04).** The Rust compiler
   leaves out the run-time check of an entry `requires` clause only when every value the host can pass satisfies it.
   A clause is left out when each of its `&&` conjuncts is `true` or an integer comparison (`<`, `<=`, `>`, `>=`, `!=`)

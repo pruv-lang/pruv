@@ -44,7 +44,8 @@ fn main() {
 """)
     subprocess.run([RUSTC, "--edition=2021", "-O", main, "-o", exe, "-C", f"link-arg={work / 'str.o'}",
                     "-C", f"link-arg={work / 'rt.o'}"], check=True)
-    check_process([exe], 0, "", "1 1")
+    # LG-LLVM-2: into_string adopts the runtime buffer (Vec::from_raw_parts), so Rust frees it, not pruv_free
+    check_process([exe], 0, "", "1 0")
     print("String ownership ABI passed")
 
 

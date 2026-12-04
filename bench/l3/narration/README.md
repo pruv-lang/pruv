@@ -37,10 +37,9 @@ and body / ends / progress with streaming off and on) and compares every lane wi
 - Structure: 25 fns in root.pruv and hand, same names in the same order (diff 0).
 - Cases: 21903 (seed 1) on rs/rust and rs/llvm: **0 unexplained differences**; 836 cases where Lair and the spec differ
   are judged by the spec (KD-1). The hand alone was 0 against the spec before the Pruv port existed.
-- rs/llvm: `split_progress_progress` waits (LG-27: a bare `Vec<String>` entry result is rs/rust only). run.py asserts
-  the exact refusal `unsupported_type: host entry crate::split_progress_progress has owned collections in its
-  signature, which have no C ABI`, compiles the file above the ENTRIES line, and counts those 6258 cells as waiting.
-  The String entries return `PruvOwned<u8>` there (the harness reads `.as_slice()`).
+- rs/llvm runs every entry since LG-LLVM-2 (LMAP-AA): `split_progress_progress` returns `Vec<String>` there too, the
+  bindings adopt the runtime buffers (no copy). The String entries return `PruvOwned<u8>` there (the harness reads
+  `.as_slice()`). Cases re-run on a PC Linux lane (2026-12-04): rs/rust and rs/llvm 21903 each, 0 unexplained.
 - Mutants (PC Linux lane, rs/rust): 17/17 — 15 detected by cases, 2 rejected by the verifier (`fence_min3`, `cell_3`,
   ensures). `if gap {` for `if gap && any_text {` is equivalent (a gap line before any text is a leading blank line,
   trimmed after the loop either way) and is not counted.
@@ -51,7 +50,9 @@ and body / ends / progress with streaming off and on) and compares every lane wi
 | strip | 0.942 | 0.941 | 0.700 (noisy hand) | 0.955 |
 | body | 0.973 | 1.057 | 0.971 | 0.959 |
 | ends | 0.915 | 0.939 | 0.884 | 0.881 |
-| progress | 0.919 | 0.890 | waits (LG-27) | waits |
+| progress | 0.919 | 0.890 | 0.962 (Linux) | 0.974 (Linux) |
+
+progress on rs/llvm: PC Linux lane, 9 rounds alternating, allocations 28220 / 281362 per round, equal to hand.
 
 ## Rules
 
@@ -72,7 +73,6 @@ Bug: none found.
 
 ## Gaps and guards
 
-- LG-27: bare `Vec<String>` entry result is rs/rust only; on rs/llvm the progress entry waits (asserted refusal).
 - The verifier carries no facts about `Vec<Item>` elements, so `join_lines`, `body_of` and `progress_of` guard every
   slice with runtime checks that always hold (`span_ok` + `is_char_boundary`, and a room test before each push) —
   LMAPE-G6 style. Entries require `len(text) <= 2^30` so offsets and capacities stay far from i64 / 2^40 limits.
