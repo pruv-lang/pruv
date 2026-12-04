@@ -1,0 +1,1086 @@
+// LMAP-BA: Lair 5a1b2e62 GPU tool output parsers, ported from hand/gpuparse.rs with the same structure (README.md has
+// the rows): src/backend/system-resources/gpu-nvidia.ts MIB (l5), mib (l10), splitName (l13), parseNvidiaGpus (l19),
+// xmlText (l32), parseNvidiaApps (l39); gpu-mac.ts clampPercent (l5), parseIoreg (l8); gpu-amd.ts UNIT (l40, a fixed
+// table), sizeOf (l43), parseFdinfo (l53). Text is UTF-8 (`str`); every cut is next to an ASCII byte. `trim()` / `\s`
+// are ASCII (KD-1). `Number(\d+)` saturates at 2^53 (KD-3). `GpuSample[]` / `NvidiaApp[]` come out as one entry per
+// field (a struct result is not a host entry, LMAPAH-G1); `null` is a `has` column next to the value column (value 0).
+
+// ---------------------------------------------------------------- constants (fns: `pub const` is not exported, LMAPAL-G2)
+pub const MIB: i64 = 1048576;
+// Number(\d+) saturates here (2^53: every JS number up to it is an exact integer).
+pub const COUNT_CAP: i64 = 9007199254740992;
+// mib(): a digit value above this would make value * MIB pass 2^53 (2^33 * 2^20 = 2^53).
+pub const MIB_CAP: i64 = 8589934592;
+// The texts the parsers take (a tool output is held in memory as one JS string).
+pub const TEXT_LIMIT: i64 = 1073741824;
+
+pub fn mib_size() -> i64
+  ensures result == 1048576
+{
+  return MIB;
+}
+
+pub fn count_cap() -> i64
+  ensures result == 9007199254740992
+{
+  return COUNT_CAP;
+}
+
+// ---------------------------------------------------------------- byte helpers
+// the ASCII part of the JS `trim()` / `\s` set (KD-1: JS also has the Unicode spaces)
+fn is_space(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+fn is_digit(c: i64) -> bool
+  ensures result == (c >= 48 && c <= 57)
+{
+  return c >= 48 && c <= 57;
+}
+
+fn trim_lo(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures result == hi || !is_space(t[result])
+  ensures forall q in lo..result: is_space(t[q])
+{
+  let mut k: i64 = lo;
+  while k < hi && is_space(t[k])
+    invariant lo <= k && k <= hi
+    invariant forall q in lo..k: is_space(t[q])
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+fn trim_hi(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures result == lo || !is_space(t[result - 1])
+  ensures forall q in result..hi: is_space(t[q])
+{
+  let mut k: i64 = hi;
+  while k > lo && is_space(t[k - 1])
+    invariant lo <= k && k <= hi
+    invariant forall q in k..hi: is_space(t[q])
+    decreases k - lo
+  {
+    k = k - 1;
+  }
+  return k;
+}
+
+// /^\d+$/ over t[lo..hi]
+fn all_digits(t: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result == (lo < hi && (forall q in lo..hi: is_digit(t[q])))
+{
+  if lo >= hi {
+    return false;
+  }
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi
+    invariant forall q in lo..k: is_digit(t[q])
+    decreases hi - k
+  {
+    if !is_digit(t[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// Number(t[lo..hi]) of a digit run, saturating at COUNT_CAP (KD-3)
+fn count(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  requires forall q in lo..hi: is_digit(t[q])
+  ensures 0 <= result && result <= COUNT_CAP
+{
+  let mut v: i64 = 0;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi
+    invariant 0 <= v && v <= COUNT_CAP
+    decreases hi - k
+  {
+    v = v * 10 + (t[k] - 48);
+    if v > COUNT_CAP {
+      v = COUNT_CAP;
+    }
+    k = k + 1;
+  }
+  return v;
+}
+
+// t[at..hi] starts with p
+fn has_at(t: str, at: i64, hi: i64, p: str) -> bool
+  requires 0 <= at && at <= hi && hi <= len(t)
+  ensures result == (at + len(p) <= hi && (forall k in 0..len(p): t[at + k] == p[k]))
+{
+  return at + len(p) <= hi && eq_range(t, at, p, 0, len(p));
+}
+
+// the first k in [from, hi) where t[k..hi] starts with p, or hi when there is none
+fn find(t: str, from: i64, hi: i64, p: str) -> i64
+  requires 0 <= from && from <= hi && hi <= len(t)
+  ensures from <= result && result <= hi
+  ensures result == hi || result + len(p) <= hi
+{
+  let mut k: i64 = from;
+  while k < hi
+    invariant from <= k && k <= hi
+    decreases hi - k
+  {
+    if has_at(t, k, hi, p) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return hi;
+}
+
+// the first k in [from, hi) with t[k] == c, or hi
+fn next_byte(t: str, from: i64, hi: i64, c: i64) -> i64
+  requires 0 <= from && from <= hi && hi <= len(t)
+  ensures from <= result && result <= hi
+  ensures result == hi || t[result] == c
+  ensures forall q in from..result: t[q] != c
+{
+  let mut k: i64 = from;
+  while k < hi && t[k] != c
+    invariant from <= k && k <= hi
+    invariant forall q in from..k: t[q] != c
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// t[lo..hi] === p
+fn same(t: str, lo: i64, hi: i64, p: str) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !result || hi - lo == len(p)
+{
+  return hi - lo == len(p) && has_at(t, lo, hi, p);
+}
+
+// the end of the digit run that starts at lo
+fn digits_end(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures result == hi || !is_digit(t[result])
+  ensures forall q in lo..result: is_digit(t[q])
+{
+  let mut k: i64 = lo;
+  while k < hi && is_digit(t[k])
+    invariant lo <= k && k <= hi
+    invariant forall q in lo..k: is_digit(t[q])
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// t[lo..hi] as a String; the cuts are next to ASCII bytes, so the check is never false on a str
+fn copy_span(t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures len(result) <= hi - lo
+{
+  if is_char_boundary(t, lo) && is_char_boundary(t, hi) {
+    return string_from(subview(t, lo, hi));
+  }
+  return string_new();
+}
+
+// `value !== null` / `!== undefined` on an optional count
+fn present(o: Option<i64>) -> bool
+  ensures result == is_some(o)
+{
+  match o {
+    Some(v) => { return true; }
+    None => { return false; }
+  }
+}
+
+// a byte range of the input; `lo == hi` is the empty text
+struct Span { lo: i64, hi: i64 }
+
+// per-field columns of `GpuSample[]` (vendor and unified are fixed per parser and not carried)
+struct GpuRows {
+  names: Vec<String>,
+  busy_has: Vec<bool>,
+  busy: Vec<i64>,
+  used_has: Vec<bool>,
+  used: Vec<i64>,
+  total_has: Vec<bool>,
+  total: Vec<i64>
+}
+
+fn gpu_rows() -> GpuRows ! alloc
+  ensures len(result.names) == 0 && len(result.busy_has) == 0 && len(result.busy) == 0 && len(result.used_has) == 0
+  ensures len(result.used) == 0 && len(result.total_has) == 0 && len(result.total) == 0
+{
+  return GpuRows { names: vec_new::<String>(), busy_has: vec_new::<bool>(), busy: vec_new::<i64>(),
+                   used_has: vec_new::<bool>(), used: vec_new::<i64>(), total_has: vec_new::<bool>(),
+                   total: vec_new::<i64>() };
+}
+
+// ---------------------------------------------------------------- gpu-nvidia.ts
+// mib(text): /^\d+$/.test(text.trim()) ? Number(text.trim()) * MIB : null
+fn mib(t: str, lo: i64, hi: i64) -> Option<i64>
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !is_some(result) || (0 <= some_val(result) && some_val(result) <= COUNT_CAP)
+{
+  let a: i64 = trim_lo(t, lo, hi);
+  let b: i64 = trim_hi(t, a, hi);
+  if !all_digits(t, a, b) {
+    return None;
+  }
+  let mut v: i64 = count(t, a, b);
+  if v > MIB_CAP {
+    v = MIB_CAP;
+  }
+  return Some(v * MIB);
+}
+
+pub fn mib_has(text: str) -> bool
+  requires len(text) <= TEXT_LIMIT
+{
+  return present(mib(text, 0, len(text)));
+}
+
+pub fn mib_value(text: str) -> i64
+  requires len(text) <= TEXT_LIMIT
+  ensures 0 <= result && result <= COUNT_CAP
+{
+  match mib(text, 0, len(text)) {
+    Some(v) => { return v; }
+    None => { return 0; }
+  }
+}
+
+// splitName(line, 0, 3): the comma before the three tail cells (the name is every cell before it), or None when the
+// line has fewer than 4 cells. The only call takes head 0, tail 3.
+fn split_name(t: str, lo: i64, hi: i64) -> Option<i64>
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !is_some(result) || (lo <= some_val(result) && some_val(result) < hi && t[some_val(result)] == 44)
+{
+  let mut seen: i64 = 0;
+  let mut k: i64 = hi;
+  while k > lo
+    invariant lo <= k && k <= hi && 0 <= seen && seen < 3
+    decreases k - lo
+  {
+    k = k - 1;
+    if t[k] == 44 {
+      seen = seen + 1;
+      if seen == 3 {
+        return Some(k);
+      }
+    }
+  }
+  return None;
+}
+
+// cells.slice(0, length - 3).join(', ') of t[lo..cut], every cell trimmed
+fn name_of(t: str, lo: i64, cut: i64) -> String ! alloc
+  requires 0 <= lo && lo <= cut && cut <= len(t) && len(t) <= TEXT_LIMIT
+{
+  let mut out: String = string_new();
+  let mut at: i64 = lo;
+  while at <= cut
+    invariant lo <= at && at <= cut + 1
+    invariant len(out) <= 2 * (at - lo)
+    decreases cut + 1 - at
+  {
+    let end: i64 = next_byte(t, at, cut, 44);
+    let a: i64 = trim_lo(t, at, end);
+    let b: i64 = trim_hi(t, a, end);
+    if is_char_boundary(t, a) && is_char_boundary(t, b) {
+      out = string_push_str(move out, subview(t, a, b));
+    }
+    if end == cut {
+      break;
+    }
+    out = string_push_str(move out, ", ");
+    at = end + 1;
+  }
+  return move out;
+}
+
+fn parse_nvidia_gpus(output: str) -> GpuRows ! alloc
+  requires len(output) <= TEXT_LIMIT
+  ensures len(result.busy) == len(result.names) && len(result.busy_has) == len(result.names)
+  ensures len(result.used) == len(result.names) && len(result.used_has) == len(result.names)
+  ensures len(result.total) == len(result.names) && len(result.total_has) == len(result.names)
+  ensures forall q in 0..len(result.busy): 0 <= result.busy[q] && result.busy[q] <= 100
+{
+  let n: i64 = len(output);
+  let mut rows: GpuRows = gpu_rows();
+  let mut lo: i64 = 0;
+  while lo <= n
+    invariant 0 <= lo && lo <= n + 1
+    invariant len(rows.busy) == len(rows.names) && len(rows.busy_has) == len(rows.names)
+    invariant len(rows.used) == len(rows.names) && len(rows.used_has) == len(rows.names)
+    invariant len(rows.total) == len(rows.names) && len(rows.total_has) == len(rows.names)
+    invariant forall q in 0..len(rows.busy): 0 <= rows.busy[q] && rows.busy[q] <= 100
+    invariant len(rows.names) <= lo
+    decreases n + 1 - lo
+  {
+    let hi: i64 = next_byte(output, lo, n, 10);
+    let a: i64 = trim_lo(output, lo, hi);
+    if a < hi {
+      match split_name(output, lo, hi) {
+        Some(cut) => {
+          rows.names = vec_push::<String>(move rows.names, name_of(output, lo, cut));
+          // the three tail cells (a line has at least three commas after `cut`)
+          let c2: i64 = next_byte(output, cut + 1, hi, 44);
+          let mut d2: i64 = c2;
+          if c2 < hi {
+            d2 = c2 + 1;
+          }
+          let c3: i64 = next_byte(output, d2, hi, 44);
+          let mut d3: i64 = c3;
+          if c3 < hi {
+            d3 = c3 + 1;
+          }
+          let b0: i64 = trim_lo(output, cut + 1, c2);
+          let b1: i64 = trim_hi(output, b0, c2);
+          if all_digits(output, b0, b1) {
+            let mut busy: i64 = count(output, b0, b1);
+            if busy > 100 {
+              busy = 100;
+            }
+            rows.busy_has = vec_push::<bool>(move rows.busy_has, true);
+            rows.busy = vec_push::<i64>(move rows.busy, busy);
+          } else {
+            rows.busy_has = vec_push::<bool>(move rows.busy_has, false);
+            rows.busy = vec_push::<i64>(move rows.busy, 0);
+          }
+          match mib(output, d2, c3) {
+            Some(v) => {
+              rows.used_has = vec_push::<bool>(move rows.used_has, true);
+              rows.used = vec_push::<i64>(move rows.used, v);
+            }
+            None => {
+              rows.used_has = vec_push::<bool>(move rows.used_has, false);
+              rows.used = vec_push::<i64>(move rows.used, 0);
+            }
+          }
+          match mib(output, d3, hi) {
+            Some(v) => {
+              rows.total_has = vec_push::<bool>(move rows.total_has, true);
+              rows.total = vec_push::<i64>(move rows.total, v);
+            }
+            None => {
+              rows.total_has = vec_push::<bool>(move rows.total_has, false);
+              rows.total = vec_push::<i64>(move rows.total, 0);
+            }
+          }
+        }
+        None => {}
+      }
+    }
+    lo = hi + 1;
+  }
+  return move rows;
+}
+
+pub fn nvidia_gpu_names(output: str) -> Vec<String> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: GpuRows = parse_nvidia_gpus(output);
+  return move rows.names;
+}
+
+pub fn nvidia_gpu_busy_has(output: str) -> Vec<bool> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: GpuRows = parse_nvidia_gpus(output);
+  return move rows.busy_has;
+}
+
+pub fn nvidia_gpu_busy(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] <= 100
+{
+  let rows: GpuRows = parse_nvidia_gpus(output);
+  return move rows.busy;
+}
+
+pub fn nvidia_gpu_used_has(output: str) -> Vec<bool> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: GpuRows = parse_nvidia_gpus(output);
+  return move rows.used_has;
+}
+
+pub fn nvidia_gpu_used(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: GpuRows = parse_nvidia_gpus(output);
+  return move rows.used;
+}
+
+pub fn nvidia_gpu_total_has(output: str) -> Vec<bool> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: GpuRows = parse_nvidia_gpus(output);
+  return move rows.total_has;
+}
+
+pub fn nvidia_gpu_total(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: GpuRows = parse_nvidia_gpus(output);
+  return move rows.total;
+}
+
+// xmlText: &lt; &gt; &quot; &apos; then &amp; last. No pass can make a match for a later pass except &amp; (last), so
+// one left-to-right pass that decodes each entity once is the same text (`&amp;lt;` -> `&lt;`).
+fn xml_span(t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= TEXT_LIMIT
+{
+  let mut out: String = string_new();
+  let mut run: i64 = lo;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= run && run <= k && k <= hi
+    invariant len(out) <= run - lo
+    decreases hi - k
+  {
+    if t[k] == 38 {
+      let mut c: i64 = 0;
+      let mut w: i64 = 0;
+      if has_at(t, k, hi, "&lt;") {
+        c = 60;
+        w = 4;
+      } else if has_at(t, k, hi, "&gt;") {
+        c = 62;
+        w = 4;
+      } else if has_at(t, k, hi, "&quot;") {
+        c = 34;
+        w = 6;
+      } else if has_at(t, k, hi, "&apos;") {
+        c = 39;
+        w = 6;
+      } else if has_at(t, k, hi, "&amp;") {
+        c = 38;
+        w = 5;
+      }
+      if w > 0 {
+        if is_char_boundary(t, run) && is_char_boundary(t, k) {
+          out = string_push_str(move out, subview(t, run, k));
+        }
+        out = string_push_char(move out, c);
+        k = k + w;
+        run = k;
+        continue;
+      }
+    }
+    k = k + 1;
+  }
+  if is_char_boundary(t, run) && is_char_boundary(t, hi) {
+    out = string_push_str(move out, subview(t, run, hi));
+  }
+  return move out;
+}
+
+pub fn xml_text(text: str) -> String ! alloc
+  requires len(text) <= TEXT_LIMIT
+{
+  return xml_span(text, 0, len(text));
+}
+
+// new RegExp(`<${name}>([^<]*)</${name}>`).exec(body)?.[1].trim() ?? '': the first `<name>` whose text up to the next
+// `<` is followed by `</name>`, trimmed; empty when none
+fn tag(t: str, lo: i64, hi: i64, open: str, close: str) -> Span
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result.lo && result.lo <= result.hi && result.hi <= hi
+{
+  let mut at: i64 = find(t, lo, hi, open);
+  while at < hi
+    invariant lo <= at && at <= hi
+    invariant at == hi || at + len(open) <= hi
+    decreases hi - at
+  {
+    let a: i64 = at + len(open);
+    let e: i64 = next_byte(t, a, hi, 60);
+    if has_at(t, e, hi, close) {
+      let x: i64 = trim_lo(t, a, e);
+      return Span { lo: x, hi: trim_hi(t, x, e) };
+    }
+    at = find(t, at + 1, hi, open);
+  }
+  return Span { lo: lo, hi: lo };
+}
+
+// /^(\d+)\s*MiB$/i.exec(used) -> Number(used[1]) * MIB, or null
+fn used_mib(t: str, lo: i64, hi: i64) -> Option<i64>
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !is_some(result) || (0 <= some_val(result) && some_val(result) <= COUNT_CAP)
+{
+  let d: i64 = digits_end(t, lo, hi);
+  if d == lo {
+    return None;
+  }
+  let s: i64 = trim_lo(t, d, hi);
+  if s + 3 != hi || (t[s] | 32) != 109 || (t[s + 1] | 32) != 105 || (t[s + 2] | 32) != 98 {
+    return None;
+  }
+  let mut v: i64 = count(t, lo, d);
+  if v > MIB_CAP {
+    v = MIB_CAP;
+  }
+  return Some(v * MIB);
+}
+
+// /[^\\/]*$/.exec(fullName)?.[0]: the start of the text after the last `/` or `\`
+fn base_start(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+{
+  let mut k: i64 = hi;
+  while k > lo && t[k - 1] != 47 && t[k - 1] != 92
+    invariant lo <= k && k <= hi
+    decreases k - lo
+  {
+    k = k - 1;
+  }
+  return k;
+}
+
+// one `NvidiaApp` but its name; `Map<number, NvidiaApp>` in insertion order is a Vec found by a linear walk
+struct AppRec { pid: i64, memory_has: bool, memory: i64 }
+
+struct AppRows { recs: Vec<AppRec>, names: Vec<String> }
+
+fn find_pid(recs: Vec<AppRec>, pid: i64) -> i64
+  ensures -1 <= result && result < len(recs)
+{
+  let mut k: i64 = 0;
+  while k < len(recs)
+    invariant 0 <= k && k <= len(recs)
+    decreases len(recs) - k
+  {
+    if vec_get::<AppRec>(recs, k).pid == pid {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+fn parse_nvidia_apps(output: str) -> AppRows ! alloc
+  requires len(output) <= TEXT_LIMIT
+  ensures len(result.names) == len(result.recs)
+{
+  let n: i64 = len(output);
+  let mut rows: AppRows = AppRows { recs: vec_new::<AppRec>(), names: vec_new::<String>() };
+  // output.split('<process_info>').slice(1): every piece after an opening tag
+  let mut at: i64 = find(output, 0, n, "<process_info>");
+  while at < n
+    invariant 0 <= at && at <= n
+    invariant at == n || at + 14 <= n
+    invariant len(rows.names) == len(rows.recs) && len(rows.recs) <= at
+    decreases n - at
+  {
+    let lo: i64 = at + 14;
+    let next: i64 = find(output, lo, n, "<process_info>");
+    // block.split('</process_info>')[0]
+    let hi: i64 = find(output, lo, next, "</process_info>");
+    at = next;
+    let pid: Span = tag(output, lo, hi, "<pid>", "</pid>");
+    if !all_digits(output, pid.lo, pid.hi) {
+      continue;
+    }
+    let used: Span = tag(output, lo, hi, "<used_memory>", "</used_memory>");
+    let memory: Option<i64> = used_mib(output, used.lo, used.hi);
+    let id: i64 = count(output, pid.lo, pid.hi);
+    let k: i64 = find_pid(rows.recs, id);
+    if k >= 0 {
+      match memory {
+        Some(m) => {
+          match vec_at_mut::<AppRec>(inout rows.recs, k) {
+            Some(rec) => {
+              if rec.memory > COUNT_CAP - m {
+                rec.memory = COUNT_CAP;
+              } else {
+                rec.memory = rec.memory + m;
+              }
+              rec.memory_has = true;
+            }
+            None => {}
+          }
+        }
+        None => {}
+      }
+    } else {
+      // the base name of xmlText(name) is xmlText of the raw text after the last `/` or `\`: no entity holds either
+      // byte and every entity decodes to one char, so `|| fullName` holds when that raw text is empty
+      let name: Span = tag(output, lo, hi, "<process_name>", "</process_name>");
+      let base: i64 = base_start(output, name.lo, name.hi);
+      if base < name.hi {
+        rows.names = vec_push::<String>(move rows.names, xml_span(output, base, name.hi));
+      } else {
+        rows.names = vec_push::<String>(move rows.names, xml_span(output, name.lo, name.hi));
+      }
+      match memory {
+        Some(m) => {
+          rows.recs = vec_push::<AppRec>(move rows.recs, AppRec { pid: id, memory_has: true, memory: m });
+        }
+        None => {
+          rows.recs = vec_push::<AppRec>(move rows.recs, AppRec { pid: id, memory_has: false, memory: 0 });
+        }
+      }
+    }
+  }
+  return move rows;
+}
+
+pub fn nvidia_app_pids(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: AppRows = parse_nvidia_apps(output);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(rows.recs));
+  let mut k: i64 = 0;
+  while k < len(rows.recs)
+    invariant 0 <= k && k <= len(rows.recs) && len(out) == k
+    decreases len(rows.recs) - k
+  {
+    let p: i64 = vec_get::<AppRec>(rows.recs, k).pid;
+    out = vec_push::<i64>(move out, p);
+    k = k + 1;
+  }
+  return move out;
+}
+
+pub fn nvidia_app_names(output: str) -> Vec<String> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: AppRows = parse_nvidia_apps(output);
+  return move rows.names;
+}
+
+pub fn nvidia_app_memory_has(output: str) -> Vec<bool> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: AppRows = parse_nvidia_apps(output);
+  let mut out: Vec<bool> = vec_new::<bool>();
+  vec_reserve::<bool>(inout out, len(rows.recs));
+  let mut k: i64 = 0;
+  while k < len(rows.recs)
+    invariant 0 <= k && k <= len(rows.recs) && len(out) == k
+    decreases len(rows.recs) - k
+  {
+    out = vec_push::<bool>(move out, vec_get::<AppRec>(rows.recs, k).memory_has);
+    k = k + 1;
+  }
+  return move out;
+}
+
+pub fn nvidia_app_memory(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: AppRows = parse_nvidia_apps(output);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(rows.recs));
+  let mut k: i64 = 0;
+  while k < len(rows.recs)
+    invariant 0 <= k && k <= len(rows.recs) && len(out) == k
+    decreases len(rows.recs) - k
+  {
+    out = vec_push::<i64>(move out, vec_get::<AppRec>(rows.recs, k).memory);
+    k = k + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- gpu-mac.ts
+// Math.min(100, Math.max(0, value))
+pub fn clamp_percent(value: i64) -> i64
+  ensures value < 0 ==> result == 0
+  ensures value > 100 ==> result == 100
+  ensures (0 <= value && value <= 100) ==> result == value
+{
+  if value < 0 {
+    return 0;
+  }
+  if value > 100 {
+    return 100;
+  }
+  return value;
+}
+
+// split(/\n(?=\s*\+-o )/): a `\n` at k starts a new block when spaces (new lines too) and then `+-o ` follow it
+fn block_break(t: str, k: i64, hi: i64) -> bool
+  requires 0 <= k && k < hi && hi <= len(t)
+{
+  let s: i64 = trim_lo(t, k + 1, hi);
+  return has_at(t, s, hi, "+-o ");
+}
+
+// /"<key>"\s*=\s*(\d+)/.exec(block)?.[1]: the first `"<key>"` followed by spaces, `=`, spaces and a digit run
+fn key_count(t: str, lo: i64, hi: i64, key: str) -> Option<i64>
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !is_some(result) || (0 <= some_val(result) && some_val(result) <= COUNT_CAP)
+{
+  let mut at: i64 = find(t, lo, hi, key);
+  while at < hi
+    invariant lo <= at && at <= hi
+    invariant at == hi || at + len(key) <= hi
+    decreases hi - at
+  {
+    let e: i64 = trim_lo(t, at + len(key), hi);
+    if e < hi && t[e] == 61 {
+      let d: i64 = trim_lo(t, e + 1, hi);
+      let f: i64 = digits_end(t, d, hi);
+      if f > d {
+        return Some(count(t, d, f));
+      }
+    }
+    at = find(t, at + 1, hi, key);
+  }
+  return None;
+}
+
+// /"model"\s*=\s*"([^"]+)"/.exec(block)?.[1]: empty span when none
+fn model(t: str, lo: i64, hi: i64) -> Span
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result.lo && result.lo <= result.hi && result.hi <= hi
+{
+  let mut at: i64 = find(t, lo, hi, "\"model\"");
+  while at < hi
+    invariant lo <= at && at <= hi
+    invariant at == hi || at + 7 <= hi
+    decreases hi - at
+  {
+    let e: i64 = trim_lo(t, at + 7, hi);
+    if e < hi && t[e] == 61 {
+      let q: i64 = trim_lo(t, e + 1, hi);
+      if q < hi && t[q] == 34 {
+        let z: i64 = next_byte(t, q + 1, hi, 34);
+        if z < hi && z > q + 1 {
+          return Span { lo: q + 1, hi: z };
+        }
+      }
+    }
+    at = find(t, at + 1, hi, "\"model\"");
+  }
+  return Span { lo: lo, hi: lo };
+}
+
+fn parse_ioreg(output: str) -> GpuRows ! alloc
+  requires len(output) <= TEXT_LIMIT
+  ensures len(result.busy) == len(result.names) && len(result.busy_has) == len(result.names)
+  ensures len(result.used) == len(result.names) && len(result.used_has) == len(result.names)
+  ensures forall q in 0..len(result.busy): 0 <= result.busy[q] && result.busy[q] <= 100
+{
+  let n: i64 = len(output);
+  let mut rows: GpuRows = gpu_rows();
+  let mut lo: i64 = 0;
+  while lo <= n
+    invariant 0 <= lo && lo <= n + 1
+    invariant len(rows.busy) == len(rows.names) && len(rows.busy_has) == len(rows.names)
+    invariant len(rows.used) == len(rows.names) && len(rows.used_has) == len(rows.names)
+    invariant forall q in 0..len(rows.busy): 0 <= rows.busy[q] && rows.busy[q] <= 100
+    invariant len(rows.names) <= lo && len(rows.total) == len(rows.names) && len(rows.total_has) == len(rows.names)
+    decreases n + 1 - lo
+  {
+    let mut hi: i64 = next_byte(output, lo, n, 10);
+    while hi < n && !block_break(output, hi, n)
+      invariant lo <= hi && hi <= n
+      decreases n - hi
+    {
+      hi = next_byte(output, hi + 1, n, 10);
+    }
+    let busy: Option<i64> = key_count(output, lo, hi, "\"Device Utilization %\"");
+    let used: Option<i64> = key_count(output, lo, hi, "\"In use system memory\"");
+    if present(busy) || present(used) {
+      let m: Span = model(output, lo, hi);
+      if m.lo < m.hi {
+        rows.names = vec_push::<String>(move rows.names, copy_span(output, m.lo, m.hi));
+      } else {
+        rows.names = vec_push::<String>(move rows.names, string_from("Apple GPU"));
+      }
+      match busy {
+        Some(v) => {
+          rows.busy_has = vec_push::<bool>(move rows.busy_has, true);
+          rows.busy = vec_push::<i64>(move rows.busy, clamp_percent(v));
+        }
+        None => {
+          rows.busy_has = vec_push::<bool>(move rows.busy_has, false);
+          rows.busy = vec_push::<i64>(move rows.busy, 0);
+        }
+      }
+      match used {
+        Some(v) => {
+          rows.used_has = vec_push::<bool>(move rows.used_has, true);
+          rows.used = vec_push::<i64>(move rows.used, v);
+        }
+        None => {
+          rows.used_has = vec_push::<bool>(move rows.used_has, false);
+          rows.used = vec_push::<i64>(move rows.used, 0);
+        }
+      }
+      rows.total_has = vec_push::<bool>(move rows.total_has, false);
+      rows.total = vec_push::<i64>(move rows.total, 0);
+    }
+    lo = hi + 1;
+  }
+  return move rows;
+}
+
+pub fn ioreg_names(output: str) -> Vec<String> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: GpuRows = parse_ioreg(output);
+  return move rows.names;
+}
+
+pub fn ioreg_busy_has(output: str) -> Vec<bool> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: GpuRows = parse_ioreg(output);
+  return move rows.busy_has;
+}
+
+pub fn ioreg_busy(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] <= 100
+{
+  let rows: GpuRows = parse_ioreg(output);
+  return move rows.busy;
+}
+
+pub fn ioreg_used_has(output: str) -> Vec<bool> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: GpuRows = parse_ioreg(output);
+  return move rows.used_has;
+}
+
+pub fn ioreg_used(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: GpuRows = parse_ioreg(output);
+  return move rows.used;
+}
+
+// ---------------------------------------------------------------- gpu-amd.ts
+// UNIT: { '': 1, B: 1, KiB: 1024, MiB: 1024 ** 2, GiB: 1024 ** 3 } as own keys only (KD-2); 0 for any other unit
+fn unit_of(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result == 0 || result == 1 || result == 1024 || result == 1048576 || result == 1073741824
+  ensures lo == hi ==> result == 1
+{
+  let w: i64 = hi - lo;
+  if w == 0 {
+    return 1;
+  }
+  if w == 1 && t[lo] == 66 {
+    return 1;
+  }
+  if w == 3 && t[lo + 1] == 105 && t[lo + 2] == 66 {
+    if t[lo] == 75 {
+      return 1024;
+    }
+    if t[lo] == 77 {
+      return 1048576;
+    }
+    if t[lo] == 71 {
+      return 1073741824;
+    }
+  }
+  return 0;
+}
+
+pub fn unit_bytes(unit: str) -> i64
+  requires len(unit) <= TEXT_LIMIT
+  ensures result == 0 || result == 1 || result == 1024 || result == 1048576 || result == 1073741824
+{
+  return unit_of(unit, 0, len(unit));
+}
+
+// sizeOf(value): /^(\d+)\s*([A-Za-z]*)$/.exec(value.trim()) -> Number(digits) * UNIT[unit], null for a missing value
+// or an unknown unit. The product saturates at COUNT_CAP (KD-3).
+fn size_of(t: str, has: bool, lo: i64, hi: i64) -> Option<i64>
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !has ==> !is_some(result)
+  ensures !is_some(result) || (0 <= some_val(result) && some_val(result) <= COUNT_CAP)
+{
+  if !has {
+    return None;
+  }
+  let a: i64 = trim_lo(t, lo, hi);
+  let b: i64 = trim_hi(t, a, hi);
+  let d: i64 = digits_end(t, a, b);
+  if d == a {
+    return None;
+  }
+  let u: i64 = trim_lo(t, d, b);
+  let mut k: i64 = u;
+  while k < b && ((t[k] | 32) >= 97 && (t[k] | 32) <= 122)
+    invariant u <= k && k <= b
+    decreases b - k
+  {
+    k = k + 1;
+  }
+  if k < b {
+    return None;
+  }
+  let unit: i64 = unit_of(t, u, b);
+  if unit == 0 {
+    return None;
+  }
+  let v: i64 = count(t, a, d);
+  if v > COUNT_CAP / unit {
+    return Some(COUNT_CAP);
+  }
+  return Some(v * unit);
+}
+
+pub fn size_of_has(has: bool, value: str) -> bool
+  requires len(value) <= TEXT_LIMIT
+  ensures !has ==> !result
+{
+  return present(size_of(value, has, 0, len(value)));
+}
+
+pub fn size_of_value(has: bool, value: str) -> i64
+  requires len(value) <= TEXT_LIMIT
+  ensures 0 <= result && result <= COUNT_CAP
+{
+  match size_of(value, has, 0, len(value)) {
+    Some(v) => { return v; }
+    None => { return 0; }
+  }
+}
+
+// the fixed keys parseFdinfo reads; `Map.set` keeps the last value of a key. 0 driver, 1 resident vram, 2 memory vram,
+// 3 pdev, 4 client id, -1 any other key
+fn slot_of(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures -1 <= result && result <= 4
+{
+  if same(t, lo, hi, "drm-driver") {
+    return 0;
+  }
+  if same(t, lo, hi, "drm-resident-vram") {
+    return 1;
+  }
+  if same(t, lo, hi, "drm-memory-vram") {
+    return 2;
+  }
+  if same(t, lo, hi, "drm-pdev") {
+    return 3;
+  }
+  if same(t, lo, hi, "drm-client-id") {
+    return 4;
+  }
+  return -1;
+}
+
+struct Fdinfo { has: bool, vram: i64, pdev: Span, client: Span }
+
+// parseFdinfo(content): last value per fixed key; null unless drm-driver is `amdgpu` and a vram size reads
+fn parse_fdinfo(content: str) -> Fdinfo
+  requires len(content) <= TEXT_LIMIT
+  ensures 0 <= result.vram && result.vram <= COUNT_CAP
+  ensures 0 <= result.pdev.lo && result.pdev.lo <= result.pdev.hi && result.pdev.hi <= len(content)
+  ensures 0 <= result.client.lo && result.client.lo <= result.client.hi && result.client.hi <= len(content)
+{
+  let n: i64 = len(content);
+  let mut driver: Span = Span { lo: 0, hi: 0 };
+  let mut resident: Span = Span { lo: 0, hi: 0 };
+  let mut memory: Span = Span { lo: 0, hi: 0 };
+  let mut pdev: Span = Span { lo: 0, hi: 0 };
+  let mut client: Span = Span { lo: 0, hi: 0 };
+  let mut has_resident: bool = false;
+  let mut has_memory: bool = false;
+  let mut lo: i64 = 0;
+  while lo <= n
+    invariant 0 <= lo && lo <= n + 1
+    invariant 0 <= driver.lo && driver.lo <= driver.hi && driver.hi <= n
+    invariant 0 <= resident.lo && resident.lo <= resident.hi && resident.hi <= n
+    invariant 0 <= memory.lo && memory.lo <= memory.hi && memory.hi <= n
+    invariant 0 <= pdev.lo && pdev.lo <= pdev.hi && pdev.hi <= n
+    invariant 0 <= client.lo && client.lo <= client.hi && client.hi <= n
+    decreases n + 1 - lo
+  {
+    let hi: i64 = next_byte(content, lo, n, 10);
+    let at: i64 = next_byte(content, lo, hi, 58);
+    if at < hi && at > lo {
+      let ka: i64 = trim_lo(content, lo, at);
+      let slot: i64 = slot_of(content, ka, trim_hi(content, ka, at));
+      let va: i64 = trim_lo(content, at + 1, hi);
+      let vb: i64 = trim_hi(content, va, hi);
+      if slot == 0 {
+        driver = Span { lo: va, hi: vb };
+      } else if slot == 1 {
+        resident = Span { lo: va, hi: vb };
+        has_resident = true;
+      } else if slot == 2 {
+        memory = Span { lo: va, hi: vb };
+        has_memory = true;
+      } else if slot == 3 {
+        pdev = Span { lo: va, hi: vb };
+      } else if slot == 4 {
+        client = Span { lo: va, hi: vb };
+      }
+    }
+    lo = hi + 1;
+  }
+  if !same(content, driver.lo, driver.hi, "amdgpu") {
+    return Fdinfo { has: false, vram: 0, pdev: Span { lo: 0, hi: 0 }, client: Span { lo: 0, hi: 0 } };
+  }
+  let mut vram: Option<i64> = size_of(content, has_resident, resident.lo, resident.hi);
+  if !present(vram) {
+    vram = size_of(content, has_memory, memory.lo, memory.hi);
+  }
+  match vram {
+    Some(v) => { return Fdinfo { has: true, vram: v, pdev: pdev, client: client }; }
+    None => { return Fdinfo { has: false, vram: 0, pdev: Span { lo: 0, hi: 0 }, client: Span { lo: 0, hi: 0 } }; }
+  }
+}
+
+pub fn fdinfo_has(content: str) -> bool
+  requires len(content) <= TEXT_LIMIT
+{
+  return parse_fdinfo(content).has;
+}
+
+// `${values.get('drm-pdev') ?? ''}|${values.get('drm-client-id') ?? ''}` ('' when null)
+pub fn fdinfo_key(content: str) -> String ! alloc
+  requires len(content) <= TEXT_LIMIT
+{
+  let f: Fdinfo = parse_fdinfo(content);
+  if !f.has {
+    return string_new();
+  }
+  let mut out: String = string_with_capacity(f.pdev.hi - f.pdev.lo + f.client.hi - f.client.lo + 1);
+  if is_char_boundary(content, f.pdev.lo) && is_char_boundary(content, f.pdev.hi) {
+    out = string_push_str(move out, subview(content, f.pdev.lo, f.pdev.hi));
+  }
+  out = string_push_char(move out, 124);
+  if is_char_boundary(content, f.client.lo) && is_char_boundary(content, f.client.hi) {
+    out = string_push_str(move out, subview(content, f.client.lo, f.client.hi));
+  }
+  return move out;
+}
+
+pub fn fdinfo_vram(content: str) -> i64
+  requires len(content) <= TEXT_LIMIT
+  ensures 0 <= result && result <= COUNT_CAP
+{
+  return parse_fdinfo(content).vram;
+}
