@@ -1623,9 +1623,16 @@ pub(crate) fn host_opt_u16(f: &Function, p: &Param) -> bool {
         || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char())))
 }
 
+/// LGOPTSTR-L1: a read `Option<String>` entry parameter (R-6f-15) crosses as (present flag, ptr, len), the bytes of
+/// the host's `Option<&str>` view; it may sit next to any parameters that are all read (no `inout`, no `take`), as a
+/// read Vec<String> does (L-LG13), since reads of shared bytes cannot change one another.
+pub(crate) fn host_opt_string(f: &Function, p: &Param) -> bool {
+    p.ty == "option<string>" && !p.take && p.mode_pos.is_none() && f.params.iter().all(|o| o.mode_pos.is_none() && !o.take)
+}
+
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
     (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
-        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p))
+        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p))
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -6484,6 +6491,28 @@ impl<'a> FnGen<'a> {
         self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", a.a, i.a))
     }
 
+    /// LG-LLVM-DEBT-1: `pruv_str_boundary(s, n, i) != 0` inline, as Rust's `is_char_boundary`: i == n is true, i outside
+    /// [0, n) is false, else i == 0 or s[i] is not a continuation byte (as i8 >= -64). The runtime call is not inlined
+    /// under LTO (runtime.o is native) and cost two calls per subview in byte loops (mountlist unesc L 1.97x).
+    fn str_boundary(&mut self, sa: &str, sb: &str, i: &str) -> R<String> {
+        let at_end = self.op(format!("icmp eq i64 {i}, {sb}"))?;
+        let inside = self.op(format!("icmp ult i64 {i}, {sb}"))?;
+        let start = self.cur.clone();
+        let byte = self.label("bndbyte");
+        let done = self.label("bnddone");
+        self.condbr(&inside, &byte, &done)?;
+        self.place(&byte);
+        let g = self.op(format!("getelementptr inbounds i8, ptr {sa}, i64 {i}"))?;
+        let b = self.op(format!("load i8, ptr {g}"))?;
+        let lead = self.op(format!("icmp sge i8 {b}, -64"))?;
+        let first = self.op(format!("icmp eq i64 {i}, 0"))?;
+        let ok = self.op(format!("or i1 {first}, {lead}"))?;
+        let from = self.cur.clone();
+        self.br(&done)?;
+        self.place(&done);
+        self.op(format!("phi i1 [{at_end}, %{start}], [{ok}, %{from}]"))
+    }
+
     /// P17a: one memcmp of n * sz bytes; returns the i1 result
     fn eqr_mem(&mut self, pa: &str, pb: &str, cnt: &str, sz: usize) -> R<String> {
         self.m.memcmp = true;
@@ -7694,8 +7723,7 @@ impl<'a> FnGen<'a> {
             // SD-LANG-16 (R-6g8-2d): a String is read through its bytes
             let (sa, sb) = self.string_bytes(s)?;
             let i = self.ev(arg(a, 1)?, false)?;
-            let r = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", sa, sb, i.a))?;
-            let c = self.op(format!("icmp ne i32 {}, 0", r))?;
+            let c = self.str_boundary(&sa, &sb, &i.a)?;
             return Ok(V::new(Kind::I1, c));
         }
         if n == "floor_char_boundary" {
@@ -8041,10 +8069,8 @@ impl<'a> FnGen<'a> {
                     // A failing guard releases its owners before reporting the already known reason.
                     let fail = |reason| Fail::Slice(reason, base.b.clone(), lo.a.clone(), hi.a.clone());
                     self.guard(&ok, fail("string slice out of bounds"), false)?;
-                    let b1 = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", base.a, base.b, lo.a))?;
-                    let b2 = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", base.a, base.b, hi.a))?;
-                    let c1 = self.op(format!("icmp ne i32 {}, 0", b1))?;
-                    let c2 = self.op(format!("icmp ne i32 {}, 0", b2))?;
+                    let c1 = self.str_boundary(&base.a, &base.b, &lo.a)?;
+                    let c2 = self.str_boundary(&base.a, &base.b, &hi.a)?;
                     let ok = self.op(format!("and i1 {}, {}", c1, c2))?;
                     self.guard(&ok, fail("UTF-8 boundary error"), false)?;
                 } else {
@@ -8089,10 +8115,8 @@ impl<'a> FnGen<'a> {
                 let ok = self.op(format!("and i1 {}, {}", ok, upper))?;
                 let fail = |reason| Fail::Slice(reason, s.b.clone(), lo.a.clone(), hi.a.clone());
                 self.guard(&ok, fail("string slice out of bounds"), false)?;
-                let b1 = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", s.a, s.b, lo.a))?;
-                let b2 = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", s.a, s.b, hi.a))?;
-                let c1 = self.op(format!("icmp ne i32 {}, 0", b1))?;
-                let c2 = self.op(format!("icmp ne i32 {}, 0", b2))?;
+                let c1 = self.str_boundary(&s.a, &s.b, &lo.a)?;
+                let c2 = self.str_boundary(&s.a, &s.b, &hi.a)?;
                 let ok = self.op(format!("and i1 {}, {}", c1, c2))?;
                 self.guard(&ok, fail("UTF-8 boundary error"), false)?;
                 d = self.op(format!("sub i64 {}, {}", hi.a, lo.a))?;
@@ -13099,7 +13123,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some()))
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
-        && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p)))
+        && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p) || host_opt_string(f, p)))
         && (!has_take_array(f) || host && host_take_bytes(f))
         && !f.borrowed_result // A borrowed result never crosses the host boundary
         && (host || (!explicit && !crate::emit_common::has_llvm_unsupported_int_sig(f, tt)))
@@ -13793,7 +13817,7 @@ fn gen_llvm_body(
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
     let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
     let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()));
-    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p))) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
+    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p) || host_opt_string(f, p))) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
     let mut g6decls = String::new();
