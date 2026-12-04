@@ -1,15 +1,18 @@
 // LMAP-CE: Lair cabeafa5 src/logic/terminal-settings.ts (the whole file): TERMINAL_SETTINGS_KEY,
 // TERMINAL_SETTINGS_DEFAULTS, TERMINAL_FONT_SIZE_MIN / MAX, validTerminalFontSize, LEGACY_STYLE and
 // readTerminalSettings in Pruv, ported from hand/termsettings.rs with the same fns in the same order. Constants are fns
-// (LMAPAL-G2), one per default field. The host reads `saved` per field (LG-16) and passes a kind code and a value for
-// each; the result struct has `String` fields (LMAPAH-G1), so there is one reader per field, each taking the same
-// params. LEGACY_STYLE is a fixed table compared directly.
+// (LMAPAL-G2), one per default field. The host passes `saved` as a HashMap<String, Field> (LG-16 / R-6f-17): a missing
+// key is an absent field, and a Field carries the value's kind code and the value. readTerminalSettings returns one
+// TerminalSettings record. LEGACY_STYLE is a fixed table compared directly.
 
 // kind codes the host passes for a `saved` field (and for validTerminalFontSize's value)
 const UNDEFINED: i64 = 0;
 const STRING: i64 = 1;
 const INTEGER: i64 = 2;
 const BOOLEAN: i64 = 3;
+
+// one `saved` field: its kind code and the value the kind carries (text for 1, num for 2, flag for 3)
+pub struct Field { kind: i64, text: String, num: i64, flag: bool }
 
 // TERMINAL_SETTINGS_KEY (l2)
 pub fn terminal_settings_key() -> String ! alloc
@@ -161,78 +164,116 @@ fn includes(names: Vec<String>, t: str) -> bool
   return false;
 }
 
-// readTerminalSettings(...).shellId (l25)
-pub fn read_terminal_shell_id(shell_kind: i64, shell: str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
-                              look_kind: i64, look: str, theme_kind: i64, theme: str, style_kind: i64, style: str,
-                              looks: Vec<String>, themes: Vec<String>) -> String ! alloc
-  ensures shell_kind != 1 ==> len(result) == 0
-  ensures shell_kind == 1 ==> (len(result) == len(shell) && (forall k in 0..len(shell): result[k] == shell[k]))
+// readTerminalSettings(saved, looks, themes) (l21-31): the result object
+pub struct TerminalSettings { shell_id: String, font_size: i64, composer: bool, look: String, theme: String }
+
+// shellId (l25)
+fn read_shell_id(saved: HashMap<String, Field>) -> String ! alloc
+  ensures !map_contains::<String, Field>(saved, "shellId") ==> len(result) == 0
 {
-  if shell_kind == STRING {
-    return string_from(shell);
+  match map_get::<String, Field>(saved, "shellId") {
+    Some(f) => {
+      if f.kind == STRING {
+        return string_from(string_to_str(f.text));
+      }
+      return string_new();
+    },
+    None => { return string_new(); }
   }
-  return string_new();
 }
 
-// readTerminalSettings(...).fontSize (l26)
-pub fn read_terminal_font_size(shell_kind: i64, shell: str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
-                               look_kind: i64, look: str, theme_kind: i64, theme: str, style_kind: i64, style: str,
-                               looks: Vec<String>, themes: Vec<String>) -> i64
-  ensures (font_kind == 2 && font >= 10 && font <= 24) ==> result == font
-  ensures !(font_kind == 2 && font >= 10 && font <= 24) ==> result == 13
+// fontSize (l26)
+fn read_font_size(saved: HashMap<String, Field>) -> i64
+  ensures 10 <= result && result <= 24
+  ensures !map_contains::<String, Field>(saved, "fontSize") ==> result == 13
 {
-  if valid_terminal_font_size(font_kind, font) {
-    return font;
+  match map_get::<String, Field>(saved, "fontSize") {
+    Some(f) => {
+      if valid_terminal_font_size(f.kind, f.num) {
+        return f.num;
+      }
+      return 13;
+    },
+    None => { return 13; }
   }
-  return 13;
 }
 
-// readTerminalSettings(...).composer (l27)
-pub fn read_terminal_composer(shell_kind: i64, shell: str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
-                              look_kind: i64, look: str, theme_kind: i64, theme: str, style_kind: i64, style: str,
-                              looks: Vec<String>, themes: Vec<String>) -> bool
-  ensures composer_kind == 3 ==> result == composer
-  ensures composer_kind != 3 ==> result
+// composer (l27)
+fn read_composer(saved: HashMap<String, Field>) -> bool
+  ensures !map_contains::<String, Field>(saved, "composer") ==> result
 {
-  if composer_kind == BOOLEAN {
-    return composer;
+  match map_get::<String, Field>(saved, "composer") {
+    Some(f) => {
+      if f.kind == BOOLEAN {
+        return f.flag;
+      }
+      return true;
+    },
+    None => { return true; }
   }
-  return true;
 }
 
-// readTerminalSettings(...).look (l28)
-pub fn read_terminal_look(shell_kind: i64, shell: str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
-                          look_kind: i64, look: str, theme_kind: i64, theme: str, style_kind: i64, style: str,
-                          looks: Vec<String>, themes: Vec<String>) -> String ! alloc
-  ensures (look_kind != 1 && (look_kind != 0 || style_kind != 1)) ==> (len(result) == 4 && result[0] == 108 && result[1] == 97 && result[2] == 105 && result[3] == 114)
-  ensures (look_kind == 1 && len(looks) == 0) ==> (len(result) == 4 && result[0] == 108 && result[1] == 97 && result[2] == 105 && result[3] == 114)
-  ensures (look_kind == 0 && style_kind == 1 && len(style) == 5 && style[0] == 112 && style[1] == 97 && style[2] == 112 && style[3] == 101 && style[4] == 114) ==> (len(result) == 4 && result[0] == 99 && result[1] == 97 && result[2] == 114 && result[3] == 100)
-  ensures look_kind != 1 ==> len(result) >= 2
+// l23 `legacy` over saved: look undefined (absent or set to undefined) and style a string
+fn saved_legacy(saved: HashMap<String, Field>) -> i64 ! alloc
+  ensures -1 <= result && result <= 6
+  ensures !map_contains::<String, Field>(saved, "style") ==> result == -1
 {
-  if look_kind == STRING && includes(looks, look) {
-    return string_from(look);
+  let mut look_kind: i64 = UNDEFINED;
+  match map_get::<String, Field>(saved, "look") {
+    Some(f) => { look_kind = f.kind; },
+    None => {}
   }
-  let l: i64 = legacy(look_kind, style_kind, style);
+  match map_get::<String, Field>(saved, "style") {
+    Some(f) => { return legacy(look_kind, f.kind, string_to_str(f.text)); },
+    None => { return -1; }
+  }
+}
+
+// look (l28)
+fn read_look(saved: HashMap<String, Field>, looks: Vec<String>) -> String ! alloc
+  ensures len(result) >= 2 || map_contains::<String, Field>(saved, "look")
+{
+  match map_get::<String, Field>(saved, "look") {
+    Some(f) => {
+      if f.kind == STRING && includes(looks, string_to_str(f.text)) {
+        return string_from(string_to_str(f.text));
+      }
+    },
+    None => {}
+  }
+  let l: i64 = saved_legacy(saved);
   if l >= 0 {
     return legacy_look(l);
   }
   return string_from("lair");
 }
 
-// readTerminalSettings(...).theme (l29)
-pub fn read_terminal_theme(shell_kind: i64, shell: str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
-                           look_kind: i64, look: str, theme_kind: i64, theme: str, style_kind: i64, style: str,
-                           looks: Vec<String>, themes: Vec<String>) -> String ! alloc
-  ensures (theme_kind != 1 && (look_kind != 0 || style_kind != 1)) ==> (len(result) == 4 && result[0] == 97 && result[1] == 117 && result[2] == 116 && result[3] == 111)
-  ensures (theme_kind == 1 && len(themes) == 0 && (look_kind != 0 || style_kind != 1)) ==> (len(result) == 4 && result[0] == 97 && result[1] == 117 && result[2] == 116 && result[3] == 111)
-  ensures (theme_kind != 1 && look_kind == 0 && style_kind == 1 && len(style) == 5 && style[0] == 112 && style[1] == 97 && style[2] == 112 && style[3] == 101 && style[4] == 114) ==> (len(result) == 5 && result[0] == 112 && result[1] == 97 && result[2] == 112 && result[3] == 101 && result[4] == 114)
+// theme (l29)
+fn read_theme(saved: HashMap<String, Field>, themes: Vec<String>) -> String ! alloc
+  ensures !map_contains::<String, Field>(saved, "theme") ==> len(result) >= 4
 {
-  if theme_kind == STRING && includes(themes, theme) {
-    return string_from(theme);
+  match map_get::<String, Field>(saved, "theme") {
+    Some(f) => {
+      if f.kind == STRING && includes(themes, string_to_str(f.text)) {
+        return string_from(string_to_str(f.text));
+      }
+    },
+    None => {}
   }
-  let l: i64 = legacy(look_kind, style_kind, style);
+  let l: i64 = saved_legacy(saved);
   if l >= 0 {
     return legacy_theme(l);
   }
   return string_from("auto");
+}
+
+// readTerminalSettings (l21-31)
+pub fn read_terminal_settings(saved: HashMap<String, Field>, looks: Vec<String>, themes: Vec<String>) -> TerminalSettings ! alloc
+  ensures 10 <= result.font_size && result.font_size <= 24
+  ensures !map_contains::<String, Field>(saved, "fontSize") ==> result.font_size == 13
+  ensures !map_contains::<String, Field>(saved, "composer") ==> result.composer
+  ensures !map_contains::<String, Field>(saved, "shellId") ==> len(result.shell_id) == 0
+{
+  return TerminalSettings { shell_id: read_shell_id(saved), font_size: read_font_size(saved), composer: read_composer(saved),
+                            look: read_look(saved, looks), theme: read_theme(saved, themes) };
 }

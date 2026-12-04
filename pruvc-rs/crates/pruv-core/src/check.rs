@@ -1163,7 +1163,7 @@ fn set_ty(e: &mut Expr, t: &GType) {
 
 /// G5: does the full syntax of e (every operand, reachable or not) mention the binding `name`?
 fn collection_catalog(name: &str) -> bool {
-    matches!(name, "set_new" | "set_contains" | "vec_new" | "vec_push" | "vec_get" | "map_new" | "map_insert"
+    matches!(name, "set_new" | "set_contains" | "map_contains" | "vec_new" | "vec_push" | "vec_get" | "map_new" | "map_insert"
         | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")
 }
 
@@ -3023,6 +3023,10 @@ impl Checker {
             !self.funcs.contains_key(*n) && (collection_catalog(n)
                 || *n == "map_lookup" && targs[0].to_key() == "string"));
         if let Some(name) = catalog_collection {
+            // R-6e-5 (LG-16): map_contains keys are String or i64 only
+            if name == "map_contains" && targs[0] != i64t() && targs[0].to_key() != "string" {
+                return Err(terr(line, col, "type_mismatch", "map_contains requires String or i64 keys", ""));
+            }
             if name == "vec_extend_from_slice" && targs[0] != i64t() && targs[0] != boolt() {
                 return Err(terr(line, col, "foreign_owned_type", "vec_extend_from_slice requires i64 or bool elements", ""));
             }
@@ -3802,6 +3806,30 @@ impl Checker {
                         || !crate::gtype::is_tuple_name(&elem.name) && self.owned_aggregate(elem))
                         && self.invariant_owner(&elem.to_key()).is_none())
             };
+            // R-6f-17 (LG-16): a `HashMap<String, V>` read parameter (Rust `&HashMap<String, V>`) or owned result, with V
+            // i64, bool or a plain struct that is a host value or an entry result record (R-6f-3 / R-6f-16). String and
+            // Option<String> values are not map values yet (R-6e-5), so they never reach here.
+            let host_map = |key: &str| {
+                let ty = GType::from_key(key);
+                let ("hashmap", [k, v]) = (ty.name.as_str(), ty.args.as_slice()) else { return false };
+                if k.to_key() != "string" || ty.owner.is_some() {
+                    return false;
+                }
+                let vk = v.to_key();
+                if matches!(vk.as_str(), "i64" | "bool") {
+                    return true;
+                }
+                let plain_struct = matches!(self.decls.get(&v.name), Some(TypeDecl::Struct(d)) if d.tparams.is_empty())
+                    && v.owner.is_none() && v.args.is_empty() && crate::gtype::tuple_components(&v.name).is_none();
+                plain_struct && self.invariant_owner(&vk).is_none()
+                    && (self.is_result_record(v)
+                            // R-6f-16: only the record's own `Option<String>` fields are exempt
+                            && self.decls.get(&v.name).into_iter().flat_map(|d| decl_fields(d))
+                                .all(|(_, fd)| fd.ty == "option<string>"
+                                    || !self.holds_owned_option(&GType::from_key(&fd.ty), &mut HashSet::new()))
+                        || !dependencies(v).iter().any(|n| self.extended.contains(n))
+                            && !v.contains_collection() && !v.has_buffer_value() && !self.holds_owned_option(v, &mut HashSet::new()))
+            };
             let mut sig: Vec<(String, &str)> = f.params.iter().enumerate().filter(|(i, p)| {
                 !(*i == 0 && self.explicit && p.mode_pos.is_some()
                     && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)))
@@ -3810,6 +3838,7 @@ impl Checker {
                     || p.mode_pos.is_none() && p.ty == "vec<string>"
                     // R-6f-11 (LG-10): a read `Option<[u16]>` parameter; R-6f-15 (LMAPAS-G1): a read `Option<String>`.
                     || p.mode_pos.is_none() && !p.take && read_option_param(&p.ty)
+                    || p.mode_pos.is_none() && !p.take && host_map(&p.ty)
                     || p.mode_pos.is_none() && (crate::llvmgen::host_enum(&self.tt, &p.ty).is_some() || crate::llvmgen::host_tuple(&self.tt, &p.ty).is_some())
                     || !p.take && p.mode_pos.is_none() && rust_records.contains(&p.ty)
                     || p.mode_pos.is_none() && self.owned_aggregate(&GType::from_key(&p.ty)))
@@ -3831,10 +3860,12 @@ impl Checker {
             // R-6f-11 (LG-10): a read `Option<[u16]>` parameter is lent as is (Rust `&Option<Vec<u16>>`, R-6e-31d).
             // R-6f-15 (LMAPAS-G1): a read `Option<String>` parameter is lent the same way (Rust `&Option<String>`).
             let u16_option = |p: &crate::ast::Param| p.mode_pos.is_none() && !p.take && read_option_param(&p.ty);
-            let owned_option = f.params.iter().enumerate().filter(|(j, p)| !state_first(*j, p) && !u16_option(p))
+            // R-6f-17: a host map's value was vetted by host_map (record fields included)
+            let owned_option = f.params.iter().enumerate()
+                .filter(|(j, p)| !state_first(*j, p) && !u16_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
                 .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
                 .chain(std::iter::once(("the result".to_string(), f.ret.as_str()))
-                    .filter(|_| !string_result && !self.is_result_record(&ret)))
+                    .filter(|_| !string_result && !self.is_result_record(&ret) && !host_map(&f.ret)))
                 // R-6f-16: a result record's own `Option<String>` fields are allowed; its other fields are still checked
                 .chain(self.decls.get(&ret.name).filter(|_| !string_result && self.is_result_record(&ret))
                     .into_iter().flat_map(|d| decl_fields(d)).map(|(_, fd)| fd.ty.as_str())
@@ -3857,7 +3888,7 @@ impl Checker {
                 }
             }
             // R-6f-12 (LG-27): a bare owned `Vec<String>` result moves to the Rust host by value.
-            if f.ret != "string" && f.ret != "vec<string>" && !string_result && !host_vector(&f.ret) && !self.is_result_record(&ret) && !self.is_result_enum(&ret) && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
+            if f.ret != "string" && f.ret != "vec<string>" && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(&ret) && !self.is_result_enum(&ret) && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
                 sig.push(("the result".to_string(), f.ret.as_str()));
             }
             for (what, key) in sig {
@@ -10593,7 +10624,7 @@ impl Checker {
                         if n == "map_lookup" { "use map_get in code" } else { "state the update in ensures" },
                     ));
                 }
-            } else if c && n != "set_contains" && !is_file_observer(&n) && !is_proc_observer(&n) && !is_net_observer(&n) && !is_async_observer(&n) {
+            } else if c && n != "set_contains" && n != "map_contains" && !is_file_observer(&n) && !is_proc_observer(&n) && !is_net_observer(&n) && !is_async_observer(&n) {
                 return Err(terr(
                     line,
                     col,
@@ -10740,7 +10771,7 @@ impl Checker {
             _ => {
                 for (i, (arg, p)) in e.args.iter_mut().zip(f.params.iter()).enumerate() {
                     let want = substitute(p, &m);
-                    if cat.is_some() && matches!(n.as_str(), "map_get" | "set_contains") && want.to_key() == "string" {
+                    if cat.is_some() && matches!(n.as_str(), "map_get" | "set_contains" | "map_contains") && want.to_key() == "string" {
                         self.check_text_key(arg, scope, c, None)?;
                     } else if cat.is_some() && is_text_view_op(&n) && want == strt() && matches!(arg, Expr::Call(x) if x.name == "subview") {
                         self.expect_user_arg(arg, &want, scope, c, true)?; // LB7 (R-6g6-3): a borrowed str range, no copy

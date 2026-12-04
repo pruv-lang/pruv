@@ -1,8 +1,8 @@
 """LMAP-CE runner: generated cases (boundaries + random) judged by Node on the Lair source at cabeafa5
-(src/logic/terminal-settings.ts, the whole file), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of
-root.pruv; a structure check; perf cells against hand (read_terminal_look / read_terminal_theme, M = 100 saved records
-x1000, L = 100,000 saved records; looks / themes of 8 names). Every entry takes i64 / bool / `str` / `Vec<String>` and
-returns `String` / i64 / bool, so every case runs on both back ends.
+(src/logic/terminal-settings.ts, the whole file), hand Rust and Pruv compared on rs/rust; mutants of
+root.pruv; a structure check; perf cells against hand (read_terminal_settings, M = 100 saved records x1000, L = 100,000
+saved records; looks / themes of 8 names). readTerminalSettings takes `saved` as a host HashMap<String, Field>
+(R-6f-17), which rs/llvm refuses (LG16-L1), so cases and perf run on rs/rust only.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import sys
@@ -16,6 +16,8 @@ LAIR_COMMIT = 'cabeafa5'
 FILE = 'src/logic/terminal-settings.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+# `saved` is a host HashMap<String, Field> (R-6f-17), which rs/llvm refuses (LG16-L1): rs/rust only
+PAIRS = [(cc, b) for cc, b in c.PAIRS if b == 'rust']
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
@@ -219,7 +221,7 @@ def run_cases(cases, expect):
     per = {}
     for cs in cases:
         per[cs[0]] = per.get(cs[0], 0) + 1
-    for _, backend in c.PAIRS:
+    for _, backend in PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
@@ -243,18 +245,22 @@ MUTANTS = [
     ('font_min', '  return 10;', '  return 9;'),
     ('font_max', '  return 24;', '  return 25;'),
     ('font_kind', 'return kind == INTEGER && value', 'return kind != BOOLEAN && value'),
-    ('font_default', '    return font;\n  }\n  return 13;', '    return font;\n  }\n  return 20;'),
+    ('font_default', '        return f.num;\n      }\n      return 13;', '        return f.num;\n      }\n      return 20;'),
+    ('font_absent', '    None => { return 13; }', '    None => { return 10; }'),
     ('composer_default', '  return true;\n}\n\n// TERMINAL_SETTINGS_DEFAULTS.look', '  return false;\n}\n\n// TERMINAL_SETTINGS_DEFAULTS.look'),
-    ('composer_kind', 'if composer_kind == BOOLEAN {', 'if composer_kind != UNDEFINED {'),
-    ('shell_kind', 'if shell_kind == STRING {', 'if shell_kind != BOOLEAN {'),
+    ('composer_kind', 'if f.kind == BOOLEAN {', 'if f.kind != UNDEFINED {'),
+    ('shell_kind', 'if f.kind == STRING {\n        return string_from(string_to_str(f.text));\n      }\n      return string_new();',
+     'if f.kind != BOOLEAN {\n        return string_from(string_to_str(f.text));\n      }\n      return string_new();'),
+    ('shell_key', 'map_get::<String, Field>(saved, "shellId")', 'map_get::<String, Field>(saved, "shellid")'),
     ('legacy_paper', 'string_eq(style, "paper")', 'string_eq(style, "Paper")'),
     ('legacy_d2', 'string_eq(style, "d2coding")', 'string_eq(style, "d2codin")'),
     ('legacy_wt', 'return string_from("wt");', 'return string_from("campbell");'),
     ('legacy_theme', 'return string_from("paper");', 'return string_from("auto");'),
     ('legacy_look_set', 'if look_kind == UNDEFINED && style_kind == STRING {', 'if look_kind != STRING && style_kind == STRING {'),
     ('includes_last', '  while i < len(names)\n', '  while i + 1 < len(names)\n'),
-    ('look_no_kind', 'if look_kind == STRING && includes(looks, look) {', 'if includes(looks, look) {'),
-    ('theme_list', 'includes(themes, theme)', 'includes(looks, theme)'),
+    ('look_no_kind', 'if f.kind == STRING && includes(looks, string_to_str(f.text)) {', 'if includes(looks, string_to_str(f.text)) {'),
+    ('legacy_look_absent', 'let mut look_kind: i64 = UNDEFINED;', 'let mut look_kind: i64 = STRING;'),
+    ('theme_key', 'map_get::<String, Field>(saved, "theme")', 'map_get::<String, Field>(saved, "look")'),
 ]
 
 
@@ -284,7 +290,7 @@ def run_mutants(cases, expect):
 
 # ---------------------------------------------------------------- perf
 def run_perf():
-    for _, backend in c.PAIRS:
+    for _, backend in PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue

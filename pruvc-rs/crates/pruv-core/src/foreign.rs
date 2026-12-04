@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 132] = [
+pub const CATALOG_NAMES: [&str; 133] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -174,6 +174,7 @@ pub const CATALOG_NAMES: [&str; 132] = [
     "string_prepend_char",
     "vec_drain",
     "string_truncate",
+    "map_contains",
 ];
 
 /// CATALOG_CONTRACT_ONLY of foreign.py.
@@ -331,6 +332,11 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             ret: mk_option(v()),
             effects: vec![],
             tparams: tp_kv(),
+        },
+        // LGSET1-F1: a read membership test (Rust `m.contains_key(k)`); true exactly when map_get is Some
+        "map_contains" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("m", map_of(k(), v()), false), p("k", k(), false)],
+            ret: GType::bool(), effects: vec![], tparams: tp_kv(),
         },
         "map_remove" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("m", map_of(k(), v()), false), p("k", k(), false)],
@@ -2851,7 +2857,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 132);
+        assert_eq!(CATALOG_NAMES.len(), 133);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

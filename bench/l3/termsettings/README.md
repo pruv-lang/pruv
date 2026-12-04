@@ -3,7 +3,7 @@
 This bench ports Lair's `src/logic/terminal-settings.ts` (the whole file, 31 lines): the storage key, the defaults, the
 font size range, `validTerminalFontSize`, `LEGACY_STYLE` and `readTerminalSettings`.
 
-Hand Rust came first (`hand/termsettings.rs`). Pruv follows in `root.pruv` with the same 19 fns in the same order, and its
+Hand Rust came first (`hand/termsettings.rs`). Pruv follows in `root.pruv` with the same 21 fns in the same order, and its
 contracts pin the values. The judge is Node running the Lair lines themselves.
 
 ## Pieces (Lair commit cabeafa5)
@@ -15,13 +15,15 @@ contracts pin the values. The judge is Node running the Lair lines themselves.
 | 6-7 | `TERMINAL_FONT_SIZE_MIN` / `MAX` | `terminal_font_size_min()` 10, `terminal_font_size_max()` 24 |
 | 10-12 | `validTerminalFontSize` | `valid_terminal_font_size(kind, value)` |
 | 15-18 | `LEGACY_STYLE` | `legacy_style(style)` (key → index, -1 when absent), `legacy_look(i)`, `legacy_theme(i)`: a fixed table compared directly |
-| 21-31 | `readTerminalSettings` | `legacy` (l23), `includes` (`Array.includes`), and one reader per result field: `read_terminal_shell_id`, `read_terminal_font_size`, `read_terminal_composer`, `read_terminal_look`, `read_terminal_theme` |
+| 21-31 | `readTerminalSettings` | `legacy` (l23), `includes` (`Array.includes`), the `TerminalSettings` record, one helper per result field (`read_shell_id`, `read_font_size`, `read_composer`, `saved_legacy` for l23 over `saved`, `read_look`, `read_theme`) and `read_terminal_settings(saved, looks, themes)` |
 
 Port notes:
-- The host reads `saved` per field (LG-16) and passes a kind code and a value for each field: 0 undefined (key absent or
-  set to `undefined`), 1 string, 2 integer, 3 boolean, 4 other. Fields whose kind does not carry the value get any value.
-- The result struct has `String` fields (LMAPAH-G1), so there is one reader per field, each taking the same 14 params
-  (6 kind/value pairs, `looks`, `themes`). `looks` / `themes` are `Vec<String>`.
+- `saved` is a host `HashMap<String, Field>` read by borrow (R-6f-17, LG-16): a missing key is an absent field, and a
+  `Field { kind, text, num, flag }` carries the value's kind code (0 undefined — a key set to `undefined`, 1 string,
+  2 integer, 3 boolean, 4 other) and the value the kind carries; the other members hold anything. Map values cannot be
+  `String` or `Option<String>` yet (LG16-F2), so a field is a struct. `readTerminalSettings` returns one owned
+  `TerminalSettings { shell_id, font_size, composer, look, theme }`. `looks` / `themes` are `Vec<String>`.
+- The map form is rs/rust only: rs/llvm refuses a host map with codegen/unsupported_type (lane L follow-up LG16-L1).
 - `validTerminalFontSize(value)` becomes `valid_terminal_font_size(kind, value)`. The host maps every value that is not
   an integer number to kind 4 "other": non-integer numbers, NaN, ±Infinity, strings, booleans, null, objects (including
   `new Number(13)`), arrays, functions, bigint (`10n`) and symbol. Kind 0 covers `undefined`. Integer numbers outside
@@ -38,7 +40,7 @@ Port notes:
 ## Run
 
 ```
-python3 bench/l3/termsettings/run.py --only cases              # judge (Node 26) vs hand and Pruv, rs/rust and rs/llvm
+python3 bench/l3/termsettings/run.py --only cases              # judge (Node 26) vs hand and Pruv, rs/rust
 python3 bench/l3/termsettings/run.py --only mutants            # root.pruv mutants on rs/rust
 python3 bench/l3/termsettings/run.py --only perf --rounds 11   # M and L cells vs hand
 ```
@@ -54,15 +56,35 @@ Case kinds:
 - C: the key, the five defaults and the font size range.
 - F: `validTerminalFontSize` over the integers -1, 0, 1, 9, 10, 11, 13, 23, 24, 25, 100, -10, -24, 2^31, 2^53,
   2^53+1, 2^63-1, -2^63 and `-0`; `undefined`, booleans, strings and 20 other values.
-- R: `readTerminalSettings` over 6 field tokens and the two lists. Every field alone over every token kind; the legacy
+- R: `readTerminalSettings` over 6 field tokens (`u` a missing key, `U` a key set to `undefined`) and the two lists. Every field alone over every token kind; the legacy
   grid (look absent / undefined / string / other × style keys, prototype keys, near misses); list membership over 14
   lists (empty, the 8 looks / themes, both, `''`, case misses, duplicates, Hangul / emoji / `é`, a 100-byte name,
   prototype names); then 4000 random records (seed 1).
 
-The harness gives a field whose kind does not carry its value a decoy (shell `x`, look `editor`, theme `paper`, style
-`paper`, font 20, composer false), so a reader that skips the kind test shows up.
+The harness builds one `saved` map per record for hand and one for Pruv (each with its own `Field`). A `Field` whose kind
+does not carry a value gets a decoy (text `x` / `editor` / `paper`, num 20, flag false), so a reader that skips the kind
+test shows up.
 
-## Results (2026-12-04)
+## Results (2026-12-05, LG-16-F: `saved` as a host map)
+
+- Cases: 6316 (C 1, F 46, R 6269), 0 unexplained differences on rs/rust. No known differences. rs/llvm is not run
+  (the host map is refused there, LG16-L1).
+- Mutants: 19 of 19 killed, 12 rejected by the verifier (ensures) and 7 by cases (`font_default` 3699, `composer_kind`
+  2785, `shell_kind` 1715, `look_no_kind` 786, `legacy_look_absent` 161, `includes_last` 73, `legacy_d2` 45).
+- Structure: 21 fns in each, same names in the same order.
+- Perf: smoke only, counted in REMEAS-n. Mac (load average about 13), 11 rounds alternating, the PC Linux lane answered
+  91 busy. One `read_terminal_settings` per record, M = 100 records × 1000, L = 100,000 records:
+
+| back end | cell | read |
+|---|---|---|
+| rs/rust | M | 1.441 |
+| rs/rust | L | 1.195 |
+
+  Pruv makes about 6.5 allocations per read against hand's 3: `string_to_str(f.text)` of a map-value field copies,
+  since STR-COPY-1 borrows only a `String` local, so `includes` and `string_from` each get a copy. Under 1.5x, so not
+  chased here.
+
+## Results (2026-12-04, per-field readers before LG-16-F)
 
 - Cases: 6316 (C 1, F 46, R 6269), 0 unexplained differences on rs/rust and on rs/llvm. No known differences.
 - Mutants: 16 of 16 killed, 14 rejected by the verifier (ensures) and 2 by cases (`legacy_d2` 45 cases,

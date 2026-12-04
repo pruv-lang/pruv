@@ -1,0 +1,5 @@
+// spec: R-6e-5 reject
+// map_contains keys are String or i64 only; a bool-keyed map is a type error.
+fn bad(m: HashMap<bool, i64>) -> bool { return map_contains::<bool, i64>(m, true); }
+
+pub fn run() -> i64 { return 0; }
