@@ -1,0 +1,781 @@
+// LMAP-BV: Lair e148099a src/desktop/remote-routes/ssh-connect.ts parseKeyscanOutput (l105-113), the known_hosts
+// pattern and line test of knownHostsHas (l125-129), UUID (l145) and the planOf checks (l151, l157, l159), and
+// src/desktop/x11-window-state.ts the xprop parse (l17-22), ported from hand/sshkeyscan.rs with the same structure.
+// The regexes are byte loops. parseSshPublicKey and its helpers are copied unchanged from bench/l3/sshline/root.pruv
+// (LMAP-Q; ssh-route.ts is the same at 657ef63e and e148099a). README.md has the structure table.
+
+// ---------------------------------------------------------------- copied from bench/l3/sshline (unchanged)
+fn is_digit(b: i64) -> bool
+  ensures result == (b >= 48 && b <= 57)
+{
+  return b >= 48 && b <= 57;
+}
+
+fn is_alnum(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122))
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+// ASCII `\s` / trim set (KD-1: JS adds the Unicode spaces)
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// ---------------------------------------------------------------- key type table (KEY_PREFIX)
+// isKeyType on t[lo..hi]: the code of the listed type, or -1.
+fn key_type_in(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result >= -1 && result <= 2
+  ensures (result == 0) == (hi - lo == 11 && t[lo] == 115 && t[lo + 1] == 115 && t[lo + 2] == 104 && t[lo + 3] == 45 && t[lo + 4] == 101 && t[lo + 5] == 100 && t[lo + 6] == 50 && t[lo + 7] == 53 && t[lo + 8] == 53 && t[lo + 9] == 49 && t[lo + 10] == 57)
+  ensures (result == 1) == (hi - lo == 19 && t[lo] == 101 && t[lo + 1] == 99 && t[lo + 2] == 100 && t[lo + 3] == 115 && t[lo + 4] == 97 && t[lo + 5] == 45 && t[lo + 6] == 115 && t[lo + 7] == 104 && t[lo + 8] == 97 && t[lo + 9] == 50 && t[lo + 10] == 45 && t[lo + 11] == 110 && t[lo + 12] == 105 && t[lo + 13] == 115 && t[lo + 14] == 116 && t[lo + 15] == 112 && t[lo + 16] == 50 && t[lo + 17] == 53 && t[lo + 18] == 54)
+  ensures (result == 2) == (hi - lo == 7 && t[lo] == 115 && t[lo + 1] == 115 && t[lo + 2] == 104 && t[lo + 3] == 45 && t[lo + 4] == 114 && t[lo + 5] == 115 && t[lo + 6] == 97)
+{
+  if hi - lo == 11 && eq_range(t, lo, "ssh-ed25519", 0, 11) {
+    return 0;
+  }
+  if hi - lo == 19 && eq_range(t, lo, "ecdsa-sha2-nistp256", 0, 19) {
+    return 1;
+  }
+  if hi - lo == 7 && eq_range(t, lo, "ssh-rsa", 0, 7) {
+    return 2;
+  }
+  return -1;
+}
+
+// base64.startsWith(KEY_PREFIX[type]) on t[lo..hi]
+fn has_key_prefix(t: str, lo: i64, hi: i64, code: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !result || (code == 0 && hi - lo >= 20) || (code == 1 && hi - lo >= 31) || (code == 2 && hi - lo >= 15)
+{
+  if code == 0 {
+    return hi - lo >= 20 && eq_range(t, lo, "AAAAC3NzaC1lZDI1NTE5", 0, 20);
+  }
+  if code == 1 {
+    return hi - lo >= 31 && eq_range(t, lo, "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY", 0, 31);
+  }
+  return code == 2 && hi - lo >= 15 && eq_range(t, lo, "AAAAB3NzaC1yc2E", 0, 15);
+}
+
+fn push_key_type(take s: String, code: i64) -> String ! alloc
+  requires len(s) <= 1000000
+  ensures code != 0 || len(result) == len(s) + 11
+  ensures code != 1 || len(result) == len(s) + 19
+  ensures code == 0 || code == 1 || len(result) == len(s) + 7
+  ensures len(result) >= len(s) + 7 && len(result) <= len(s) + 19
+{
+  let mut o: String = move s;
+  if code == 0 {
+    o = string_push_str(move o, "ssh-ed25519");
+  } else if code == 1 {
+    o = string_push_str(move o, "ecdsa-sha2-nistp256");
+  } else {
+    o = string_push_str(move o, "ssh-rsa");
+  }
+  return move o;
+}
+
+// ---------------------------------------------------------------- parseSshPublicKey
+pub struct SshPublicKey { key_type: i64, base64: String, line: String }
+
+// BASE64 /^[A-Za-z0-9+/]+={0,2}$/ on t[lo..hi]
+fn base64_ok(t: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !result || (hi > lo && t[hi - 1] < 128)
+  ensures !(hi - lo == 1 && is_alnum(t[lo])) || result
+{
+  let mut i: i64 = lo;
+  while i < hi && (is_alnum(t[i]) || t[i] == 43 || t[i] == 47)
+    invariant lo <= i && i <= hi
+    invariant i == lo || t[i - 1] < 128
+    decreases hi - i
+  {
+    i = i + 1;
+  }
+  if i == lo {
+    return false;
+  }
+  let body: i64 = i;
+  while i < hi && i - body < 2 && t[i] == 61
+    invariant body <= i && i <= hi && i - body <= 2 && t[i - 1] < 128
+    decreases hi - i
+  {
+    i = i + 1;
+  }
+  return i == hi;
+}
+
+// JS `.length` of valid UTF-8 t[lo..hi]: one unit per lead byte, two for a 4-byte sequence.
+fn utf16_len(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result >= 0 && result <= 2 * (hi - lo)
+{
+  let mut units: i64 = 0;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && 0 <= units && units <= 2 * (k - lo)
+    decreases hi - k
+  {
+    if t[k] < 128 || t[k] >= 192 {
+      units = units + 1;
+    }
+    if t[k] >= 240 {
+      units = units + 1;
+    }
+    k = k + 1;
+  }
+  return units;
+}
+
+// { type, base64, line: `${type} ${base64}` }
+fn key_record(b64: str, code: i64, type_len: i64) -> SshPublicKey ! alloc
+  requires code >= 0 && code <= 2 && len(b64) >= 4 && len(b64) <= 8000 && type_len >= 0 && type_len <= 19
+  ensures result.key_type == code && len(result.base64) == len(b64)
+  ensures len(result.line) >= 8 + len(b64) && len(result.line) <= 20 + len(b64)
+{
+  let mut line: String = string_with_capacity(type_len + 1 + len(b64));
+  line = push_key_type(move line, code);
+  line = string_push_str(move line, " ");
+  line = string_push_str(move line, b64);
+  return SshPublicKey { key_type: code, base64: string_from(b64), line: move line };
+}
+
+fn parse_ssh_public_key(text: str) -> Option<SshPublicKey> ! alloc
+  requires len(text) <= 1048576
+  ensures !is_some(result) || (some_val(result).key_type >= 0 && some_val(result).key_type <= 2)
+  ensures !is_some(result) || (len(some_val(result).base64) >= 4 && len(some_val(result).base64) <= 8000)
+  ensures !is_some(result) || (len(some_val(result).line) >= 12 && len(some_val(result).line) <= 8020)
+  ensures len(text) != 0 || !is_some(result)
+{
+  let mut lo: i64 = 0;
+  let mut hi: i64 = len(text);
+  while lo < hi && is_space(text[lo])
+    invariant 0 <= lo && lo <= hi && hi == len(text)
+    decreases hi - lo
+  {
+    lo = lo + 1;
+  }
+  while hi > lo && is_space(text[hi - 1])
+    invariant 0 <= lo && lo <= hi && hi <= len(text)
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  if hi == lo || utf16_len(text, lo, hi) > 8192 {
+    return None;
+  }
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi
+    decreases hi - k
+  {
+    if text[k] == 13 || text[k] == 10 || text[k] == 0 {
+      return None;
+    }
+    k = k + 1;
+  }
+  // parts[0], parts[1] of trimmed.split(/\s+/)
+  let mut e0: i64 = lo;
+  while e0 < hi && !is_space(text[e0])
+    invariant lo <= e0 && e0 <= hi
+    decreases hi - e0
+  {
+    e0 = e0 + 1;
+  }
+  let mut s1: i64 = e0;
+  while s1 < hi && is_space(text[s1])
+    invariant e0 <= s1 && s1 <= hi
+    invariant s1 == e0 || text[s1 - 1] < 128
+    decreases hi - s1
+  {
+    s1 = s1 + 1;
+  }
+  let mut e1: i64 = s1;
+  while e1 < hi && !is_space(text[e1])
+    invariant s1 <= e1 && e1 <= hi
+    decreases hi - e1
+  {
+    e1 = e1 + 1;
+  }
+  let code: i64 = key_type_in(text, lo, e0);
+  if code < 0 || e1 == s1 || e1 - s1 > 8000 || !base64_ok(text, s1, e1) || (e1 - s1) % 4 != 0 {
+    return None;
+  }
+  if !has_key_prefix(text, s1, e1, code) {
+    return None;
+  }
+  return Some(key_record(subview(text, s1, e1), code, e0 - lo));
+}
+
+// a String field lent as text (R-6d-3b): string_push_str takes only `str` places
+fn push_text(take s: String, x: str) -> String ! alloc
+  requires len(s) + len(x) <= 1073741824
+  ensures len(result) == len(s) + len(x)
+{
+  return string_push_str(move s, x);
+}
+
+// ---------------------------------------------------------------- parts of a trimmed line (`split(/\s+/)`)
+// the end of the part that starts at `from` (no space in t[from..result])
+fn part_end(t: str, from: i64, hi: i64) -> i64
+  requires 0 <= from && from <= hi && hi <= len(t)
+  ensures from <= result && result <= hi
+  ensures result == hi || is_space(t[result])
+{
+  let mut k: i64 = from;
+  while k < hi && !is_space(t[k])
+    invariant from <= k && k <= hi
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// the end of the space run that starts at `from`
+fn space_end(t: str, from: i64, hi: i64) -> i64
+  requires 0 <= from && from <= hi && hi <= len(t)
+  ensures from <= result && result <= hi
+  ensures result == hi || !is_space(t[result])
+{
+  let mut k: i64 = from;
+  while k < hi && is_space(t[k])
+    invariant from <= k && k <= hi
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// t[lo..hi] === w
+fn same(t: str, lo: i64, hi: i64, w: str) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !result || hi - lo == len(w)
+{
+  if hi - lo != len(w) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(w) && t[lo + k] == w[k]
+    invariant 0 <= k && k <= len(w) && hi - lo == len(w)
+    decreases len(w) - k
+  {
+    k = k + 1;
+  }
+  return k == len(w);
+}
+
+// ---------------------------------------------------------------- parseKeyscanOutput (ssh-connect.ts l105-113)
+// parseSshPublicKey(`${parts[1]} ${parts[2]}`) with parts[1] === 'ssh-ed25519'
+fn keyscan_key(part: str) -> Option<SshPublicKey> ! alloc
+  requires len(part) <= 1048564
+  ensures !is_some(result) || (some_val(result).key_type >= 0 && some_val(result).key_type <= 2)
+  ensures !is_some(result) || (len(some_val(result).base64) >= 4 && len(some_val(result).base64) <= 8000)
+  ensures !is_some(result) || (len(some_val(result).line) >= 12 && len(some_val(result).line) <= 8020)
+{
+  let mut s: String = string_with_capacity(12 + len(part));
+  s = string_push_str(move s, "ssh-ed25519 ");
+  s = string_push_str(move s, part);
+  return parse_ssh_public_key(s);
+}
+
+// The lines split at `\n`: the `\r` of `\r?\n` is the trim's. The first line whose parts[1] is ssh-ed25519 decides, also
+// when its key does not parse.
+fn parse_keyscan_output(output: str) -> Option<SshPublicKey> ! alloc
+  requires len(output) <= 1048564
+  ensures !is_some(result) || (some_val(result).key_type >= 0 && some_val(result).key_type <= 2)
+  ensures !is_some(result) || (len(some_val(result).base64) >= 4 && len(some_val(result).base64) <= 8000)
+  ensures !is_some(result) || (len(some_val(result).line) >= 12 && len(some_val(result).line) <= 8020)
+  ensures len(output) >= 15 || !is_some(result)
+{
+  let n: i64 = len(output);
+  let mut start: i64 = 0;
+  while start <= n
+    invariant 0 <= start && start <= n + 1
+    decreases n + 1 - start
+  {
+    let mut end: i64 = start;
+    while end < n && output[end] != 10
+      invariant start <= end && end <= n
+      decreases n - end
+    {
+      end = end + 1;
+    }
+    let mut lo: i64 = start;
+    let mut hi: i64 = end;
+    while lo < hi && is_space(output[lo])
+      invariant start <= lo && lo <= hi && hi == end
+      decreases hi - lo
+    {
+      lo = lo + 1;
+    }
+    while hi > lo && is_space(output[hi - 1])
+      invariant start <= lo && lo <= hi && hi <= end
+      decreases hi - lo
+    {
+      hi = hi - 1;
+    }
+    if hi > lo && output[lo] != 35 {
+      let s1: i64 = space_end(output, part_end(output, lo, hi), hi);
+      let e1: i64 = part_end(output, s1, hi);
+      let s2: i64 = space_end(output, e1, hi);
+      if s2 < hi && same(output, s1, e1, "ssh-ed25519") {
+        let e2: i64 = part_end(output, s2, hi);
+        // s2 follows an ASCII space and e2 is an ASCII space or the trimmed end: always boundaries
+        if is_char_boundary(output, s2) && is_char_boundary(output, e2) {
+          return keyscan_key(subview(output, s2, e2));
+        }
+      }
+    }
+    start = end + 1;
+  }
+  return None;
+}
+
+// keyscan driver: `type|base64|line` (the shape of sshline's parse_test)
+pub fn keyscan_test(output: str) -> Option<String> ! alloc
+  requires len(output) <= 1048564
+  ensures len(output) >= 15 || !is_some(result)
+{
+  match parse_keyscan_output(output) {
+    Some(key) => {
+      let mut s: String = string_with_capacity(2 * len(key.line) + 1);
+      s = push_key_type(move s, key.key_type);
+      s = string_push_str(move s, "|");
+      s = push_text(move s, key.base64);
+      s = string_push_str(move s, "|");
+      s = push_text(move s, key.line);
+      return Some(move s);
+    }
+    None => { return None; }
+  }
+}
+
+// ---------------------------------------------------------------- knownHostsHas (ssh-connect.ts l125-129)
+// route.port === 22 ? route.host : `[${route.host}]:${route.port}`
+pub fn known_hosts_pattern(host: str, port: i64) -> String ! alloc
+  requires len(host) <= 1048576
+  ensures port != 22 || len(result) == len(host)
+  ensures port == 22 || len(result) >= len(host) + 3
+{
+  if port == 22 {
+    return string_from(host);
+  }
+  let mut s: String = string_with_capacity(len(host) + 23);
+  s = string_push_str(move s, "[");
+  s = string_push_str(move s, host);
+  s = string_push_str(move s, "]:");
+  s = string_push_int(move s, port);
+  return move s;
+}
+
+// parts[0].split(',').includes(pattern) on t[lo..hi]
+fn host_listed(t: str, lo: i64, hi: i64, pattern: str) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !result || len(pattern) <= hi - lo
+{
+  let mut a: i64 = lo;
+  let mut k: i64 = lo;
+  while k <= hi
+    invariant lo <= a && a <= k && k <= hi + 1
+    decreases hi + 1 - k
+  {
+    if k == hi || t[k] == 44 {
+      if same(t, a, k, pattern) {
+        return true;
+      }
+      a = k + 1;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// one line of the some(): trim, split(/\s+/), parts.length >= 3, the host list, parts[1] === key.type, parts[2] === key.base64
+pub fn known_line_match(line: str, pattern: str, key_type: str, b64: str) -> bool
+  ensures !result || len(line) >= len(pattern) + len(key_type) + len(b64)
+{
+  let mut lo: i64 = 0;
+  let mut hi: i64 = len(line);
+  while lo < hi && is_space(line[lo])
+    invariant 0 <= lo && lo <= hi && hi == len(line)
+    decreases hi - lo
+  {
+    lo = lo + 1;
+  }
+  while hi > lo && is_space(line[hi - 1])
+    invariant 0 <= lo && lo <= hi && hi <= len(line)
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  let e0: i64 = part_end(line, lo, hi);
+  let s1: i64 = space_end(line, e0, hi);
+  let e1: i64 = part_end(line, s1, hi);
+  let s2: i64 = space_end(line, e1, hi);
+  if s2 >= hi {
+    return false;
+  }
+  let e2: i64 = part_end(line, s2, hi);
+  return host_listed(line, lo, e0, pattern) && same(line, s1, e1, key_type) && same(line, s2, e2, b64);
+}
+
+// text.split(/\r?\n/).some(...) on the read file (readFile stays on the host)
+pub fn known_text_has(text: str, pattern: str, key_type: str, b64: str) -> bool
+  ensures !result || len(text) >= len(pattern) + len(key_type) + len(b64)
+{
+  let n: i64 = len(text);
+  let mut start: i64 = 0;
+  while start <= n
+    invariant 0 <= start && start <= n + 1
+    decreases n + 1 - start
+  {
+    let mut end: i64 = start;
+    while end < n && text[end] != 10
+      invariant start <= end && end <= n
+      decreases n - end
+    {
+      end = end + 1;
+    }
+    // start is 0 or after a \n and end is a \n or n: always boundaries
+    if is_char_boundary(text, start) && is_char_boundary(text, end) {
+      if known_line_match(subview(text, start, end), pattern, key_type, b64) {
+        return true;
+      }
+    }
+    start = end + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- UUID (l145) and the planOf checks (l151, l157, l159)
+pub fn is_hex(b: i64) -> bool
+{
+  return (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70);
+}
+
+// /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i (no `u`: ASCII fold only)
+pub fn uuid_ok(text: str) -> bool
+  ensures !result || len(text) == 36
+  ensures !result || (text[8] == 45 && text[13] == 45 && text[18] == 45 && text[23] == 45)
+  ensures !result || is_hex(text[0])
+{
+  if len(text) != 36 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < 36
+    invariant 0 <= k && k <= 36 && len(text) == 36
+    invariant k <= 8 || text[8] == 45
+    invariant k <= 13 || text[13] == 45
+    invariant k <= 18 || text[18] == 45
+    invariant k <= 23 || text[23] == 45
+    invariant k == 0 || is_hex(text[0])
+    decreases 36 - k
+  {
+    let b: i64 = text[k];
+    if k == 8 || k == 13 || k == 18 || k == 23 {
+      if b != 45 {
+        return false;
+      }
+    } else if !is_hex(b) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn lower(b: i64) -> i64
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// t starts with w under the ASCII fold (`/i` without `u`)
+fn fold_prefix(t: str, w: str) -> bool
+  requires len(w) <= len(t)
+{
+  let mut k: i64 = 0;
+  while k < len(w)
+    invariant 0 <= k && k <= len(w)
+    decreases len(w) - k
+  {
+    if lower(t[k]) != w[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// /^lair:\/\/pair\?/i on the trimmed link (the trim stays on the host)
+pub fn pair_link_ok(text: str) -> bool
+  ensures !result || len(text) >= 12
+{
+  return len(text) >= 12 && fold_prefix(text, "lair://pair?");
+}
+
+// /^[0-9A-Z]{10}$/ on the normalized code (normalizePairCode stays on the host)
+pub fn pair_code_ok(code: str) -> bool
+  ensures !result || len(code) == 10
+  ensures !result || (forall q in 0..10: (code[q] >= 48 && code[q] <= 57) || (code[q] >= 65 && code[q] <= 90))
+{
+  if len(code) != 10 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < 10
+    invariant 0 <= k && k <= 10 && len(code) == 10
+    invariant forall q in 0..k: (code[q] >= 48 && code[q] <= 57) || (code[q] >= 65 && code[q] <= 90)
+    decreases 10 - k
+  {
+    let b: i64 = code[k];
+    if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90)) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// SSH_FORBIDDEN_REMOTE_PORT (ssh-route.ts l12)
+pub fn ssh_forbidden_remote_port() -> i64
+  ensures result == 47881
+{
+  return 47881;
+}
+
+// externalPort === SSH_FORBIDDEN_REMOTE_PORT || externalPort === tailscalePort (tailscalePort null: has_tailscale false)
+pub fn forbidden_remote_port(port: i64, has_tailscale: bool, tailscale: i64) -> bool
+  ensures port != 47881 || result
+  ensures !result || port == 47881 || (has_tailscale && port == tailscale)
+  ensures !(has_tailscale && port == tailscale) || result
+{
+  return port == ssh_forbidden_remote_port() || (has_tailscale && port == tailscale);
+}
+
+// ---------------------------------------------------------------- xprop parse (x11-window-state.ts l17-22)
+// the first index >= from of lit in t, or -1
+fn find_lit(t: str, from: i64, lit: str) -> i64
+  requires 0 <= from && from <= len(t) && len(lit) >= 1 && len(lit) <= 64
+  ensures result == -1 || (result >= from && result + len(lit) <= len(t))
+{
+  let n: i64 = len(t);
+  let m: i64 = len(lit);
+  let mut at: i64 = from;
+  while at + m <= n
+    invariant from <= at && at <= n
+    decreases n - at
+  {
+    if same(t, at, at + m, lit) {
+      return at;
+    }
+    at = at + 1;
+  }
+  return -1;
+}
+
+// /_NET_WM_PID\(CARDINAL\) = (\d+)/: the start of the first match's digits, or -1
+fn pid_at(t: str) -> i64
+  ensures result == -1 || (result >= 24 && result < len(t) && is_digit(t[result]))
+{
+  let n: i64 = len(t);
+  let mut from: i64 = 0;
+  while from <= n
+    invariant 0 <= from && from <= n + 1
+    decreases n + 1 - from
+  {
+    let at: i64 = find_lit(t, from, "_NET_WM_PID(CARDINAL) = ");
+    if at < 0 {
+      return -1;
+    }
+    if at + 24 < n && is_digit(t[at + 24]) {
+      return at + 24;
+    }
+    from = at + 1;
+  }
+  return -1;
+}
+
+// the \d+ run from lo
+fn digit_end(t: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let mut k: i64 = lo;
+  while k < len(t) && is_digit(t[k])
+    invariant lo <= k && k <= len(t)
+    decreases len(t) - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// t[lo..hi] === String(pid): no sign, no leading zero, the digits of pid
+fn pid_same(t: str, lo: i64, hi: i64, pid: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !result || pid >= 0
+  ensures !result || hi - lo <= 1 || t[lo] != 48
+{
+  if pid < 0 || (hi - lo > 1 && t[lo] == 48) {
+    return false;
+  }
+  let mut v: i64 = pid;
+  let mut k: i64 = hi;
+  while k > lo
+    invariant lo <= k && k <= hi && v >= 0
+    decreases k - lo
+  {
+    if v % 10 != t[k - 1] - 48 {
+      return false;
+    }
+    v = v / 10;
+    k = k - 1;
+  }
+  return v == 0;
+}
+
+// /_NET_WM_STATE\(ATOM\) = ([^\n]*)/: the start of the first match's value, or -1
+fn state_at(t: str) -> i64
+  ensures result == -1 || (result >= 22 && result <= len(t))
+{
+  let at: i64 = find_lit(t, 0, "_NET_WM_STATE(ATOM) = ");
+  if at < 0 {
+    return -1;
+  }
+  return at + 22;
+}
+
+// the end of the line from lo ([^\n]*)
+fn line_end(t: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(t)
+  ensures lo <= result && result <= len(t)
+  ensures result == len(t) || t[result] == 10
+{
+  let mut k: i64 = lo;
+  while k < len(t) && t[k] != 10
+    invariant lo <= k && k <= len(t)
+    decreases len(t) - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// /_NET_WM_STATE:\s+not found\./
+fn state_not_found(t: str) -> bool
+  ensures !result || len(t) >= 25
+{
+  let n: i64 = len(t);
+  let mut from: i64 = 0;
+  while from <= n
+    invariant 0 <= from && from <= n + 1
+    decreases n + 1 - from
+  {
+    let at: i64 = find_lit(t, from, "_NET_WM_STATE:");
+    if at < 0 {
+      return false;
+    }
+    let k: i64 = space_end(t, at + 14, n);
+    if k > at + 14 && k + 10 <= n && same(t, k, k + 10, "not found.") {
+      return true;
+    }
+    from = at + 1;
+  }
+  return false;
+}
+
+// state 0 read / 1 mismatch / 2 failed ('unparsed _NET_WM_STATE'); `process.pid` is the parameter
+pub fn xprop_verdict(stdout: str, pid: i64) -> i64
+  ensures result >= 0 && result <= 2
+  ensures pid >= 0 || result == 1
+  ensures len(stdout) >= 25 || result == 1
+{
+  let d: i64 = pid_at(stdout);
+  if d < 0 || !pid_same(stdout, d, digit_end(stdout, d), pid) {
+    return 1;
+  }
+  if state_at(stdout) < 0 && !state_not_found(stdout) {
+    return 2;
+  }
+  return 0;
+}
+
+// atoms.split(/,\s*/).includes('_NET_WM_STATE_FULLSCREEN') on t[lo..hi]
+fn has_fullscreen(t: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !result || hi - lo >= 24
+{
+  let mut a: i64 = lo;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= a && a <= k && k <= hi
+    decreases hi - k
+  {
+    if t[k] == 44 {
+      if same(t, a, k, "_NET_WM_STATE_FULLSCREEN") {
+        return true;
+      }
+      a = space_end(t, k + 1, hi);
+      k = a;
+    } else {
+      k = k + 1;
+    }
+  }
+  return same(t, a, hi, "_NET_WM_STATE_FULLSCREEN");
+}
+
+// stateLine?.[1]?.trim() ?? '' as t[lo..hi]: the start after the leading spaces (0 with no state line)
+fn atoms_lo(t: str) -> i64
+  ensures 0 <= result && result <= len(t)
+{
+  let s: i64 = state_at(t);
+  if s < 0 {
+    return 0;
+  }
+  return space_end(t, s, line_end(t, s));
+}
+
+// the end before the trailing spaces (lo with no state line)
+fn atoms_hi(t: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  if state_at(t) < 0 {
+    return lo;
+  }
+  let mut hi: i64 = line_end(t, lo);
+  while hi > lo && is_space(t[hi - 1])
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  return hi;
+}
+
+pub fn xprop_fullscreen(stdout: str) -> bool
+  ensures !result || len(stdout) >= 24
+{
+  let lo: i64 = atoms_lo(stdout);
+  return has_fullscreen(stdout, lo, atoms_hi(stdout, lo));
+}
+
+pub fn xprop_atoms(stdout: str) -> String ! alloc
+  ensures len(result) <= len(stdout)
+{
+  let lo: i64 = atoms_lo(stdout);
+  let hi: i64 = atoms_hi(stdout, lo);
+  // lo follows `= ` (or is a line end) and hi is a \n, an ASCII space, the end or lo: always boundaries
+  if is_char_boundary(stdout, lo) && is_char_boundary(stdout, hi) {
+    return string_from(subview(stdout, lo, hi));
+  }
+  return string_with_capacity(0);
+}
