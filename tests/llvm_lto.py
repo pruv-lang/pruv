@@ -1,0 +1,139 @@
+# -*- coding: utf-8 -*-
+"""LG-4: cross-language LTO for the llvm backend (shared by tests/run_all.py and bench/g2/run.py, which every
+bench/l3 piece uses through supervisor/common.py).
+
+When a clang whose LLVM major equals rustc's LLVM major is found, gen.ll and runtime.c are compiled to ThinLTO bitcode
+and the host links with `-C linker-plugin-lto`, clang as the linker driver and a linker whose LTO is that LLVM
+(Linux: rustc's own rust-lld; macOS: the system ld64 with that clang's libLTO.dylib, see lto_cc_darwin.sh), so the host can inline the `pruv_abi_*` entries and the runtime helpers across the object boundary.
+Otherwise (versions differ, no rust-lld / libLTO, Windows, or PRUV_LTO=off) the caller keeps the plain object path.
+
+Env: PRUV_LTO=off forces the object path; PRUV_LTO_CLANG=PATH names the bitcode clang (still version-checked)."""
+import glob, os, platform, re, shutil, subprocess, tempfile
+
+_plan = {}
+
+
+def _out(cmd):
+    try:
+        c = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return c.stdout if c.returncode == 0 else ""
+
+
+def rustc_llvm_major(rustc):
+    m = re.search(r"^LLVM version: (\d+)", _out([rustc, "-vV"]), re.M)
+    return int(m.group(1)) if m else None
+
+
+def clang_llvm_major(clang):
+    """Major of a non-Apple clang (Apple clang numbers its own releases, not LLVM's)."""
+    text = _out([clang, "--version"])
+    if "Apple" in text:
+        return None
+    m = re.search(r"clang version (\d+)", text)
+    return int(m.group(1)) if m else None
+
+
+def _clang_candidates(major, default_clang):
+    env = os.environ.get("PRUV_LTO_CLANG")
+    if env:
+        return [env]
+    names = [default_clang, shutil.which("clang-%d" % major), shutil.which("clang"),
+             "/usr/lib/llvm-%d/bin/clang" % major, "/opt/homebrew/opt/llvm@%d/bin/clang" % major,
+             "/opt/homebrew/opt/llvm/bin/clang", "/usr/local/opt/llvm@%d/bin/clang" % major,
+             "/usr/local/opt/llvm/bin/clang"]
+    return [n for n in names if n and os.path.isfile(n)]
+
+
+def _rust_lld(rustc):
+    """rustc's bundled lld wrapper for the host's linker flavor (gcc-ld/ld.lld or gcc-ld/ld64.lld)."""
+    sysroot = _out([rustc, "--print", "sysroot"]).strip()
+    host = re.search(r"^host: (\S+)", _out([rustc, "-vV"]), re.M)
+    if not sysroot or not host:
+        return None
+    name = "ld64.lld" if platform.system() == "Darwin" else "ld.lld"
+    hits = glob.glob(os.path.join(sysroot, "lib", "rustlib", host.group(1), "bin", "gcc-ld", name))
+    return hits[0] if hits else None
+
+
+def rustc_target_cpu(rustc):
+    """The "target-cpu" rustc puts on its functions (None if unknown)."""
+    d = tempfile.mkdtemp(prefix="pruv_lto_cpu_")
+    try:
+        src = os.path.join(d, "e.rs")
+        open(src, "w").write("pub fn f() {}\n")
+        m = re.search(r'"target-cpu"="([^"]+)"',
+                      _out([rustc, "--crate-type=lib", "--emit=llvm-ir", "-o", "-", src]))
+        return m.group(1) if m else None
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def plan(rustc, default_clang):
+    """{"clang", "major", "cpu", "lld" (Linux) or "lto_lib" (macOS)} when the LTO path is usable, else {"reason": text}. Cached per (rustc, clang, env)."""
+    key = (rustc, default_clang, os.environ.get("PRUV_LTO", ""), os.environ.get("PRUV_LTO_CLANG", ""))
+    if key in _plan:
+        return _plan[key]
+    p = None
+    if os.environ.get("PRUV_LTO", "").lower() in ("0", "off", "no"):
+        p = {"reason": "PRUV_LTO=off"}
+    elif os.name == "nt":
+        p = {"reason": "Windows: object path"}
+    major = None if p else rustc_llvm_major(rustc)
+    if not p and major is None:
+        p = {"reason": "rustc LLVM version unknown"}
+    if not p:
+        seen = []
+        for c in _clang_candidates(major, default_clang):
+            cm = clang_llvm_major(c)
+            seen.append("%s=%s" % (c, cm))
+            if cm == major:
+                p = {"clang": c, "major": major}
+                break
+        if not p:
+            p = {"reason": "no clang with LLVM %d (rustc); saw %s" % (major, ", ".join(seen) or "none")}
+    if "clang" in p:
+        p = dict(p, cpu=rustc_target_cpu(rustc))
+    if "clang" in p and platform.system() == "Darwin":
+        lib = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(p["clang"]))), "lib", "libLTO.dylib")
+        p = dict(p, lto_lib=lib) if os.path.isfile(lib) else {"reason": "no libLTO.dylib next to " + p["clang"]}
+    elif "clang" in p:
+        lld = _rust_lld(rustc)
+        p = dict(p, lld=lld) if lld else {"reason": "rust-lld (gcc-ld) not found in the rustc sysroot"}
+    _plan[key] = p
+    return p
+
+
+def bitcode(clang, src, out, c_flags=(), cpu=None):
+    """Compile src (.ll or .c) to ThinLTO bitcode. Returns an error text or None. No -mcpu/-march: the bitcode
+    keeps the default target CPU so the host may inline it (a callee with other target features is not inlined
+    into a caller). gen.ll functions carry no "target-cpu" at all; with cpu (plan()["cpu"], rustc's own) each
+    definition gets that attribute, else the LTO backend gives them the generic CPU and never inlines them."""
+    if cpu and src.endswith(".ll"):
+        text = open(src, encoding="utf-8").read()
+        tagged = re.sub(r'^(define [^\n]*?)\s*\{\s*$', lambda m: '%s "target-cpu"="%s" {' % (m.group(1), cpu),
+                        text, flags=re.M)
+        if tagged != text:
+            src = out + ".cpu.ll"
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(tagged)
+    cmd = [clang, "-O2", "-flto=thin", "-Wno-override-module"] + list(c_flags) + ["-c", src, "-o", out]
+    try:
+        c = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return "clang -flto (%s): %r" % (os.path.basename(src), e)
+    return None if c.returncode == 0 else "clang -flto (%s): %s" % (os.path.basename(src), c.stderr[-1500:])
+
+
+def link_args(p, objs):
+    """rustc arguments that link objs (bitcode) with linker-plugin LTO."""
+    if platform.system() == "Darwin":   # system ld64 + the matching libLTO, through the wrapper
+        out = ["-C", "linker-plugin-lto",
+               "-C", "linker=" + os.path.join(os.path.dirname(os.path.abspath(__file__)), "lto_cc_darwin.sh"),
+               "-C", "link-arg=--pruv-cc=" + p["clang"], "-C", "link-arg=--pruv-lto-lib=" + p["lto_lib"]]
+    else:
+        out = ["-C", "linker-plugin-lto", "-C", "linker=" + p["clang"], "-C", "link-arg=-fuse-ld=" + p["lld"]]
+    for o in objs:
+        out += ["-C", "link-arg=" + o]
+    return out
