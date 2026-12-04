@@ -1,0 +1,6 @@
+// spec: R-6g9-3a reject
+// `[]` is the empty literal only against `[T; 0]`; a `[str; 1]` table still needs its one element.
+pub fn f() -> i64 {
+  let names: [str; 1] = [];
+  return len(names);
+}

@@ -3681,13 +3681,23 @@ impl Checker {
     }
 
     fn is_result_record(&self, ty: &GType) -> bool {
+        self.result_record(ty, true)
+    }
+
+    /// R-6f-3 record result; `strings` also admits the R-6f-16 `String` / `Option<String>` fields (entry results only,
+    /// not R-6f-3 enum payloads).
+    fn result_record(&self, ty: &GType, strings: bool) -> bool {
         let Some(TypeDecl::Struct(d)) = self.decls.get(&ty.name) else { return false };
         if ty.owner.is_some() || !ty.args.is_empty() || !d.tparams.is_empty() {
             return false;
         }
-        d.fields.iter().any(|f| GType::from_key(&f.ty).is_collection())
+        // R-6f-16 (LMAPAH-G1): an owned `String` or `Option<String>` field also makes a result record
+        // tuples are synthetic structs too; R-6f-16 widens declared struct fields only
+        let strings = strings && crate::gtype::tuple_components(&ty.name).is_none();
+        let string_field = |key: &str| strings && (key == "string" || key == "option<string>");
+        d.fields.iter().any(|f| GType::from_key(&f.ty).is_collection() || string_field(&f.ty))
             && d.fields.iter().all(|f| {
-                if crate::gtype::key_is_scalar_vec(&f.ty) || f.ty == "vec<string>" {
+                if crate::gtype::key_is_scalar_vec(&f.ty) || f.ty == "vec<string>" || string_field(&f.ty) {
                     return true;
                 }
                 let ft = GType::from_key(&f.ty);
@@ -3714,7 +3724,7 @@ impl Checker {
         }
         let fields = d.variants.iter().flat_map(|v| &v.fields);
         let owned = |key: &str, ft: &GType| {
-            crate::gtype::key_is_scalar_vec(key) || key == "vec<string>" || self.is_result_record(ft)
+            crate::gtype::key_is_scalar_vec(key) || key == "vec<string>" || self.result_record(ft, false)
         };
         fields.clone().any(|f| owned(&f.ty, &GType::from_key(&f.ty)))
             && fields.into_iter().all(|f| {
@@ -3823,7 +3833,12 @@ impl Checker {
             let u16_option = |p: &crate::ast::Param| p.mode_pos.is_none() && !p.take && read_option_param(&p.ty);
             let owned_option = f.params.iter().enumerate().filter(|(j, p)| !state_first(*j, p) && !u16_option(p))
                 .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
-                .chain(std::iter::once(("the result".to_string(), f.ret.as_str())).filter(|_| !string_result))
+                .chain(std::iter::once(("the result".to_string(), f.ret.as_str()))
+                    .filter(|_| !string_result && !self.is_result_record(&ret)))
+                // R-6f-16: a result record's own `Option<String>` fields are allowed; its other fields are still checked
+                .chain(self.decls.get(&ret.name).filter(|_| !string_result && self.is_result_record(&ret))
+                    .into_iter().flat_map(|d| decl_fields(d)).map(|(_, fd)| fd.ty.as_str())
+                    .filter(|k| *k != "option<string>").map(|k| ("the result".to_string(), k)))
                 .find(|(_, key)| self.holds_owned_option(&GType::from_key(key), &mut seen));
             if let Some((what, key)) = owned_option {
                 return Err(terr(f.line, f.col, "entry_signature",
@@ -7411,6 +7426,15 @@ impl Checker {
                 return self.check_expected_type(e, ty, op, t);
             }
         }
+        // R-6g9-3a (LMAPCB-G1): `[]` against a `[T; 0]` is the empty array literal (hand `let a: [&str; 0] = [];`)
+        // Not in contracts: there a fixed array field of a literal must stay a place (`type/fixed_array_operation`).
+        if let (Expr::StrLit(lit), Some((_, 0)), false) = (&*e, ty.fixed_parts(), contract) {
+            if lit.empty {
+                let (line, col) = (lit.line, lit.col);
+                *e = Expr::Call(Call { line, col, name: crate::ast::ARRAY_LIST.to_string(), args: Vec::new(), ty: None,
+                    targs: None, inst: None, old: None, opaque_c: false });
+            }
+        }
         if let (Expr::Call(call), Some((el, _))) = (&mut *e, ty.fixed_shape()) {
             if is_array_lit(&call.name) {
                 // P7-1: the expected [T; N] types the literal's elements
@@ -10123,6 +10147,10 @@ impl Checker {
                     if is_text_view_op(&n) && std::ptr::eq(arg, e.args.last().unwrap()) && !c && !self.in_view && !self.funcs.contains_key(&n) {
                         continue;
                     }
+                    // R-6g6-3a (LMAPCA-G1): string_eq(subview(s, lo, hi), t), either side
+                    if n == "string_eq" && !c && !self.in_view && !self.funcs.contains_key(&n) {
+                        continue;
+                    }
                     return Err(Self::view_context(x));
                 }
             }
@@ -10680,6 +10708,21 @@ impl Checker {
                 for arg in &mut e.args {
                     if let Expr::StrLit(lit) = arg {
                         lit.ty = Some("str".into());
+                        continue;
+                    }
+                    // R-6g6-3a (LMAPCA-G1): a borrowed `subview` str range is compared in place (hand
+                    // `s.as_bytes()[a..b] == *b"lit"`), no copy
+                    if matches!(arg, Expr::Call(x) if x.name == "subview") {
+                        self.expect_user_arg(arg, &strt(), scope, c, true)?;
+                        // only a `str` source; a `[u8]` subview has no str range to compare
+                        if let Expr::Call(x) = &*arg {
+                            if expr_ty(&x.args[0]).as_deref() != Some("str") {
+                                let found = expr_ty(&x.args[0]).clone().unwrap_or_default();
+                                return Err(terr(x.line, x.col, "type_mismatch",
+                                    format!("string_eq over a subview needs a str source, found {}", tn(&GType::from_key(&found))),
+                                    "compare a str range, or copy the bytes first"));
+                            }
+                        }
                         continue;
                     }
                     let got = self.text_expr(arg, scope, c)?;
