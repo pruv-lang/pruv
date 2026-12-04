@@ -2652,9 +2652,9 @@ runtime|tests/runtime/p12i_requires_off.pruv	1 case: obl=1 1	default=fab2f4e1f9b
 runtime|tests/runtime/p12i_take_arrays.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/p12i_units.pruv	1 case: obl=0 1	default=c795bdced345
 runtime|tests/runtime/p12i_wrapping.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/p13_once_field_u16.pruv	1 case: obl=7 1	default=ae123999007b
 runtime|tests/runtime/p17b_rt_text_budget.pruv	1 case: obl=24 1	default=ca9f9c4b1477
 runtime|tests/runtime/p17b_rt_text_i64.pruv	1 case: obl=54 1	default=5100e088c2e6
-runtime|tests/runtime/p13_once_field_u16.pruv	1 case: obl=7 1	default=ae123999007b
 runtime|tests/runtime/p1_r_bounds.pruv	1 case: obl=9 1	default=77d824b47af1
 runtime|tests/runtime/p1_r_cast_fail.pruv	1 case: obl=1 1	default=13a323fd211c
 runtime|tests/runtime/p1_r_overflow.pruv	1 case: obl=2 1	default=b433b6e47ab5
