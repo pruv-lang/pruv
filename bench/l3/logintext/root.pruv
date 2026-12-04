@@ -1,0 +1,1121 @@
+// LMAP-BO: Lair 62c32494 src/backend/agy-login.ts and src/backend/claude-login.ts, the login terminal texts.
+// Ported after hand/logintext.rs, same fns in the same order (run.py checks the names). README.md has the pieces,
+// the host side and the TS behaviour rows. Texts are UTF-8, scanned by byte; offsets the host reads (`partial_tail`,
+// the `skip` of `query_replies`) are UTF-16 units, cursors the host only hands back (`*_end` / `from`) are bytes.
+
+const MAX_TEXT: i64 = 1073741824;
+
+// BOUNDARY (agy l29)
+pub fn boundary() -> i64
+  ensures result == 4096
+{
+  return 4096;
+}
+
+// HOLD_MAX (agy l31)
+pub fn hold_max() -> i64
+  ensures result == 16384
+{
+  return 16 * 1024;
+}
+
+// CODE_MAX (agy l32)
+pub fn code_max() -> i64
+  ensures result == 2048
+{
+  return 2048;
+}
+
+// QUERY_OVERLAP (agy l80)
+pub fn query_overlap() -> i64
+  ensures result == 16
+{
+  return 16;
+}
+
+// UTF-16 length of UTF-8 text
+fn units(t: str) -> i64
+  ensures 0 <= result && result <= 2 * len(t)
+  ensures len(t) == 0 ==> result == 0
+  ensures (len(t) >= 1 && t[0] < 128) ==> result >= 1
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= i && i <= len(t) && 0 <= n && n <= 2 * i
+    invariant (i >= 1 && t[0] < 128) ==> n >= 1
+    decreases len(t) - i
+  {
+    let b: i64 = t[i];
+    if b >= 240 {
+      n = n + 2;
+    } else if b < 128 || b >= 192 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// ASCII white space (KD-1: JS `\s` / `trim()` also take U+00A0, U+FEFF, U+2028, U+3000, ...)
+fn is_ws(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// out += t[a..b]
+fn push_span(take out: String, t: str, a: i64, b: i64) -> String ! alloc
+  ensures len(result) == len(out) || (0 <= a && a <= b && len(result) == len(out) + (b - a))
+{
+  let mut o: String = move out;
+  if 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b) && len(o) + (b - a) <= MAX_TEXT {
+    o = string_push_str(move o, subview(t, a, b));
+  }
+  return move o;
+}
+
+// `w` (lower case ASCII) at `at`, ASCII case-insensitive (regex `i` without `u` folds no non-ASCII char to ASCII)
+fn fold_at(b: str, at: i64, w: str) -> bool
+  requires 0 <= at && at <= len(b)
+  requires forall q in 0..len(w): w[q] < 128
+  ensures result ==> at + len(w) <= len(b)
+{
+  if at + len(w) > len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(w)
+    invariant 0 <= k && k <= len(w)
+    decreases len(w) - k
+  {
+    let c: i64 = b[at + k];
+    let mut lower: i64 = c;
+    if c >= 65 && c <= 90 {
+      lower = c + 32;
+    }
+    if lower != w[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `w` at `at`, exact
+fn same_at(b: str, at: i64, w: str) -> bool
+  requires 0 <= at && at <= len(b)
+  ensures result ==> at + len(w) <= len(b)
+  ensures result ==> (forall q in 0..len(w): b[at + q] == w[q])
+{
+  return at + len(w) <= len(b) && eq_range(b, at, w, 0, len(w));
+}
+
+// ---------------------------------------------------------------- QUERY + replyTo (agy l79, l82)
+
+// QUERY at the ESC at `i`: the match end, or 0. `\x1b\[(?:>?0?c|6n|\?u)|\x1b\]1[01];\?(?:\x07|\x1b\\)`
+fn query_at(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 3 <= result && result <= len(b))
+{
+  if i + 1 >= len(b) {
+    return 0;
+  }
+  if b[i + 1] == 91 {
+    let mut j: i64 = i + 2;
+    if j < len(b) && b[j] == 62 {
+      j = j + 1;
+    }
+    if j < len(b) && b[j] == 48 {
+      j = j + 1;
+    }
+    if j < len(b) && b[j] == 99 {
+      return j + 1;
+    }
+    if same_at(b, i + 2, "6n") || same_at(b, i + 2, "?u") {
+      return i + 4;
+    }
+    return 0;
+  }
+  if b[i + 1] == 93 && i + 6 < len(b) && b[i + 2] == 49 && (b[i + 3] == 48 || b[i + 3] == 49) && b[i + 4] == 59 && b[i + 5] == 63 {
+    if b[i + 6] == 7 {
+      return i + 7;
+    }
+    if i + 7 < len(b) && b[i + 6] == 27 && b[i + 7] == 92 {
+      return i + 8;
+    }
+  }
+  return 0;
+}
+
+// out += replyTo(t[s..e])
+fn push_reply(take out: String, t: str, s: i64, e: i64) -> String ! alloc
+  requires 0 <= s && s + 3 <= e && e <= len(t) && len(out) <= MAX_TEXT * 8
+  ensures len(result) <= len(out) + 24
+{
+  let mut o: String = move out;
+  o = string_push_char(move o, 27);
+  if t[e - 2] == 54 && t[e - 1] == 110 {
+    o = string_push_str(move o, "[1;1R");
+  } else if t[e - 2] == 63 && t[e - 1] == 117 {
+    o = string_push_str(move o, "[?0u");
+  } else if t[s + 1] == 93 {
+    o = string_push_str(move o, "]");
+    o = push_span(move o, t, s + 2, s + 4);
+    o = string_push_str(move o, ";rgb:0000/0000/0000");
+    o = string_push_char(move o, 7);
+  } else if t[s + 2] == 62 {
+    o = string_push_str(move o, "[>41;354;0c");
+  } else {
+    o = string_push_str(move o, "[?62;22c");
+  }
+  return move o;
+}
+
+// onData l272-276 over `scan = queryTail + raw`: the replies written, in order, for the QUERY matches that end after
+// the first `skip` UTF-16 units (the queryTail part)
+pub fn query_replies(text: str, skip: i64) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  let mut n: i64 = 0;
+  let mut sb: i64 = 0;
+  while sb < len(text) && n < skip
+    invariant 0 <= sb && sb <= len(text) && 0 <= n && n <= 2 * sb
+    decreases len(text) - sb
+  {
+    let c: i64 = text[sb];
+    if c >= 240 {
+      n = n + 2;
+    } else if c < 128 || c >= 192 {
+      n = n + 1;
+    }
+    sb = sb + 1;
+  }
+  while sb < len(text) && text[sb] >= 128 && text[sb] < 192
+    invariant 0 <= sb && sb <= len(text)
+    decreases len(text) - sb
+  {
+    sb = sb + 1;
+  }
+  let mut out: String = string_new();
+  let mut i: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text) && len(out) <= 8 * i
+    decreases len(text) - i
+  {
+    if text[i] == 27 {
+      let e: i64 = query_at(text, i);
+      if e > 0 {
+        if e > sb {
+          out = push_reply(move out, text, i, e);
+        }
+        i = e;
+        continue;
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// `scan.slice(-QUERY_OVERLAP)` cut on a code point boundary (KD-4: a pair cut at the start is dropped whole)
+pub fn query_tail(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = len(text);
+  while i > 0
+    invariant 0 <= i && i <= len(text) && 0 <= n && n <= 16
+    decreases i
+  {
+    let mut j: i64 = i - 1;
+    while j > 0 && text[j] >= 128 && text[j] < 192
+      invariant 0 <= j && j < i
+      decreases j
+    {
+      j = j - 1;
+    }
+    let mut w: i64 = 1;
+    if text[j] >= 240 {
+      w = 2;
+    }
+    if n + w > query_overlap() {
+      break;
+    }
+    n = n + w;
+    i = j;
+  }
+  let mut out: String = string_with_capacity(len(text) - i);
+  out = push_span(move out, text, i, len(text));
+  return move out;
+}
+
+// ---------------------------------------------------------------- PARTIAL (agy l90)
+
+// PARTIAL from the ESC at `p` to the end: `\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?)?$`
+fn partial_from(b: str, p: i64) -> bool
+  requires 0 <= p && p < len(b)
+{
+  if p + 1 == len(b) {
+    return true;
+  }
+  let mut j: i64 = p + 2;
+  if b[p + 1] == 91 {
+    while j < len(b) && b[j] >= 48 && b[j] <= 63
+      invariant p + 2 <= j && j <= len(b)
+      decreases len(b) - j
+    {
+      j = j + 1;
+    }
+    while j < len(b) && b[j] >= 32 && b[j] <= 47
+      invariant p + 2 <= j && j <= len(b)
+      decreases len(b) - j
+    {
+      j = j + 1;
+    }
+    return j == len(b);
+  }
+  if b[p + 1] == 93 {
+    while j < len(b) && b[j] != 7 && b[j] != 27
+      invariant p + 2 <= j && j <= len(b)
+      decreases len(b) - j
+    {
+      j = j + 1;
+    }
+    return j == len(b) || (j + 1 == len(b) && b[j] == 27);
+  }
+  return false;
+}
+
+// onData l268-269: `PARTIAL.exec(raw)` held when 0 < length <= HOLD_MAX: the UTF-16 index of the held tail, else -1.
+// Only the last ESC, or the one before it when the last ESC is the last byte, can start a match (any other ESC after
+// the start breaks all three forms), so the leftmost match is found from the end.
+pub fn partial_tail(text: str) -> i64
+  ensures -1 <= result && result <= 2 * len(text)
+  ensures (len(text) >= 1 && text[len(text) - 1] == 27 && len(text) <= 8192) ==> result >= 0
+{
+  let mut q: i64 = len(text);
+  while q > 0 && text[q - 1] != 27
+    invariant 0 <= q && q <= len(text)
+    invariant (len(text) >= 1 && text[len(text) - 1] == 27) ==> q == len(text)
+    decreases q
+  {
+    q = q - 1;
+  }
+  if q == 0 {
+    return -1;
+  }
+  let last: i64 = q - 1;
+  let mut start: i64 = len(text);
+  if last + 1 == len(text) {
+    let mut p: i64 = last;
+    while p > 0 && text[p - 1] != 27
+      invariant 0 <= p && p <= last
+      decreases p
+    {
+      p = p - 1;
+    }
+    if p > 0 && partial_from(text, p - 1) {
+      start = p - 1;
+    } else {
+      start = last;
+    }
+  } else if partial_from(text, last) {
+    start = last;
+  }
+  if start == len(text) {
+    return -1;
+  }
+  if units(subview(text, start, len(text))) > hold_max() {
+    return -1;
+  }
+  return units(subview(text, 0, start));
+}
+
+// ---------------------------------------------------------------- ANSI / CONTROL / clean (agy l91-98)
+
+// ANSI at the ESC at `i`: (kind, end), kind 0 = '' , 1 = '\n', 2 = ' ', 3 = no match.
+// `\x1b(?:\[[0-?]*[ -/]*([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])`; the CSI classes are disjoint, so the greedy
+// runs are the only try; a failed OSC falls to the one-char form (`]` is in `\\-_`), a failed CSI does not (`[` is not).
+fn ansi_at(b: str, i: i64) -> (i64, i64)
+  requires 0 <= i && i < len(b)
+  ensures (result.0 == 3 && result.1 == 0) || (0 <= result.0 && result.0 <= 2 && i + 2 <= result.1 && result.1 <= len(b))
+{
+  if i + 1 >= len(b) {
+    return (3, 0);
+  }
+  let c: i64 = b[i + 1];
+  if c == 91 {
+    let mut j: i64 = i + 2;
+    while j < len(b) && b[j] >= 48 && b[j] <= 63
+      invariant i + 2 <= j && j <= len(b)
+      decreases len(b) - j
+    {
+      j = j + 1;
+    }
+    while j < len(b) && b[j] >= 32 && b[j] <= 47
+      invariant i + 2 <= j && j <= len(b)
+      decreases len(b) - j
+    {
+      j = j + 1;
+    }
+    if j < len(b) && b[j] >= 64 && b[j] <= 126 {
+      let f: i64 = b[j];
+      if f == 72 || f == 102 || f == 65 || f == 66 || f == 69 || f == 70 || f == 100 {
+        return (1, j + 1);
+      }
+      if f == 67 || f == 71 {
+        return (2, j + 1);
+      }
+      return (0, j + 1);
+    }
+    return (3, 0);
+  }
+  if c == 93 {
+    let mut j: i64 = i + 2;
+    while j < len(b) && b[j] != 7 && b[j] != 27
+      invariant i + 2 <= j && j <= len(b)
+      decreases len(b) - j
+    {
+      j = j + 1;
+    }
+    if j < len(b) && b[j] == 7 {
+      return (0, j + 1);
+    }
+    if j + 1 < len(b) && b[j] == 27 && b[j + 1] == 92 {
+      return (0, j + 2);
+    }
+    return (0, i + 2);
+  }
+  if (c >= 64 && c <= 90) || (c >= 92 && c <= 95) {
+    return (0, i + 2);
+  }
+  return (3, 0);
+}
+
+// `raw.replace(ANSI, ...)`
+fn strip_ansi(raw: str) -> String ! alloc
+  requires len(raw) <= MAX_TEXT
+  ensures len(result) <= len(raw)
+{
+  let mut out: String = string_with_capacity(len(raw));
+  let mut from: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(raw)
+    invariant 0 <= from && from <= i && i <= len(raw)
+    invariant len(out) <= from
+    decreases len(raw) - i
+  {
+    if raw[i] == 27 {
+      let (kind, e): (i64, i64) = ansi_at(raw, i);
+      if kind != 3 {
+        out = push_span(move out, raw, from, i);
+        if kind == 1 {
+          out = string_push_str(move out, "\n");
+        } else if kind == 2 {
+          out = string_push_str(move out, " ");
+        }
+        i = e;
+        from = e;
+        continue;
+      }
+    }
+    i = i + 1;
+  }
+  out = push_span(move out, raw, from, len(raw));
+  return move out;
+}
+
+// `.replace(/\r\n?/g, '\n').replace(CONTROL, '')` in one pass (CONTROL has no `\r` / `\n`)
+fn fix_controls(m: str) -> String ! alloc
+  requires len(m) <= MAX_TEXT
+  ensures len(result) <= len(m)
+{
+  let mut out: String = string_with_capacity(len(m));
+  let mut from: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(m)
+    invariant 0 <= from && from <= i && i <= len(m)
+    invariant len(out) <= from
+    decreases len(m) - i
+  {
+    let c: i64 = m[i];
+    if c == 13 {
+      out = push_span(move out, m, from, i);
+      out = string_push_str(move out, "\n");
+      i = i + 1;
+      if i < len(m) && m[i] == 10 {
+        i = i + 1;
+      }
+      from = i;
+      continue;
+    }
+    if (c < 32 && c != 9 && c != 10) || c == 127 {
+      out = push_span(move out, m, from, i);
+      i = i + 1;
+      from = i;
+      continue;
+    }
+    i = i + 1;
+  }
+  out = push_span(move out, m, from, len(m));
+  return move out;
+}
+
+// clean (l96)
+pub fn clean(raw: str) -> String ! alloc
+  requires len(raw) <= MAX_TEXT
+  ensures len(result) <= len(raw)
+{
+  let mid: String = strip_ansi(raw);
+  return fix_controls(mid);
+}
+
+// ---------------------------------------------------------------- METHOD_SCREEN (agy l101)
+
+// `[>❯›]\s*1\.\s*Google OAuth` (i) at `p`
+fn method_at(b: str, p: i64) -> bool
+  requires 0 <= p && p <= len(b)
+  ensures result ==> p + 15 <= len(b)
+{
+  let mut j: i64 = p;
+  if j < len(b) && b[j] == 62 {
+    j = j + 1;
+  } else if same_at(b, j, "❯") || same_at(b, j, "›") {
+    j = j + 3;
+  } else {
+    return false;
+  }
+  while j < len(b) && is_ws(b[j])
+    invariant p + 1 <= j && j <= len(b)
+    decreases len(b) - j
+  {
+    j = j + 1;
+  }
+  if !same_at(b, j, "1.") {
+    return false;
+  }
+  j = j + 2;
+  while j < len(b) && is_ws(b[j])
+    invariant p + 3 <= j && j <= len(b)
+    decreases len(b) - j
+  {
+    j = j + 1;
+  }
+  return fold_at(b, j, "google oauth");
+}
+
+// METHOD_SCREEN.test: `Select login method[\s\S]{0,300}?` then the marker; the gap is 0..300 UTF-16 units
+pub fn method_screen(text: str) -> bool
+  requires len(text) <= MAX_TEXT
+  ensures len(text) < 34 ==> !result
+{
+  let mut i: i64 = 0;
+  while i + 19 <= len(text)
+    invariant 0 <= i && i <= len(text)
+    decreases len(text) - i
+  {
+    if fold_at(text, i, "select login method") {
+      let mut p: i64 = i + 19;
+      let mut u: i64 = 0;
+      while p <= len(text)
+        invariant i + 19 <= p && 0 <= u && u <= 300
+        decreases len(text) + 1 - p
+      {
+        if method_at(text, p) {
+          return true;
+        }
+        if p >= len(text) {
+          break;
+        }
+        let c: i64 = text[p];
+        if c >= 240 {
+          u = u + 2;
+          p = p + 4;
+        } else if c >= 224 {
+          u = u + 1;
+          p = p + 3;
+        } else if c >= 192 {
+          u = u + 1;
+          p = p + 2;
+        } else {
+          u = u + 1;
+          p = p + 1;
+        }
+        if u > 300 {
+          break;
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- URL_AT + scanUrl (agy l102, l256)
+
+// `[\w\-.~:/?#[\]@!$&()*+,;=%]`
+fn url_char(c: i64) -> bool
+  ensures result ==> 33 <= c && c <= 126
+{
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 45 || c == 46
+    || c == 126 || c == 58 || c == 47 || c == 63 || c == 35 || c == 91 || c == 93 || c == 64 || c == 33
+    || c == 36 || c == 38 || c == 40 || c == 41 || c == 42 || c == 43 || c == 44 || c == 59 || c == 61 || c == 37;
+}
+
+// the next URL_AT match at or after byte `from` that scanUrl does not skip: (start, end), or (-1, -1).
+// `(?<!\S)`: no byte before, or ASCII white space before (KD-1). Not settled: a match ending at the end is skipped.
+fn url_next(t: str, from: i64, settled: bool) -> (i64, i64)
+  requires 0 <= from
+  ensures (result.0 == -1 && result.1 == -1) || (from <= result.0 && result.0 + 43 <= result.1 && result.1 <= len(t))
+  ensures (!settled && result.0 >= 0) ==> result.1 < len(t)
+{
+  let w: str = "https://accounts.google.com/o/oauth2/auth?";
+  let mut i: i64 = from;
+  while i < len(t)
+    invariant from <= i
+    decreases len(t) - i
+  {
+    if t[i] == 104 && (i == 0 || is_ws(t[i - 1])) && same_at(t, i, w) {
+      let j: i64 = i + len(w);
+      let mut e: i64 = j;
+      while e < len(t) && url_char(t[e])
+        invariant j <= e && e <= len(t)
+        decreases len(t) - e
+      {
+        e = e + 1;
+      }
+      if e > j {
+        if !settled && e == len(t) {
+          return (-1, -1);
+        }
+        return (i, e);
+      }
+    }
+    i = i + 1;
+  }
+  return (-1, -1);
+}
+
+// scanUrl entries (the match | undefined result as one entry per field, LMAPAH-G1); `from` is 0 or a returned end
+pub fn url_at_has(text: str, from: i64, settled: bool) -> bool
+  requires 0 <= from
+  ensures len(text) < 43 ==> !result
+{
+  let (s, e): (i64, i64) = url_next(text, from, settled);
+  return s >= 0;
+}
+
+pub fn url_at_text(text: str, from: i64, settled: bool) -> String ! alloc
+  requires 0 <= from
+  ensures len(result) == 0 || len(result) >= 43
+{
+  let (s, e): (i64, i64) = url_next(text, from, settled);
+  if s < 0 {
+    return string_new();
+  }
+  let mut out: String = string_with_capacity(e - s);
+  out = push_span(move out, text, s, e);
+  return move out;
+}
+
+pub fn url_at_end(text: str, from: i64, settled: bool) -> i64
+  requires 0 <= from
+  ensures result == -1 || (from + 43 <= result && result <= len(text))
+{
+  let (s, e): (i64, i64) = url_next(text, from, settled);
+  return e;
+}
+
+// ---------------------------------------------------------------- LINK_TARGET (agy l104)
+
+// the next LINK_TARGET match at or after byte `from`: (group start, match end), or (-1, -1).
+// `\x1b\]8;[^;\x07\x1b]*;(https:\/\/accounts\.google\.com\/[^\x07\x1b\s]+)(?:\x07|\x1b\\)`
+fn link_next(t: str, from: i64) -> (i64, i64)
+  requires 0 <= from
+  ensures (result.0 == -1 && result.1 == -1) || (from + 5 <= result.0 && result.0 + 30 <= result.1 && result.1 <= len(t))
+  ensures result.0 == -1 || t[result.1 - 1] == 7 || (result.0 + 31 <= result.1 && t[result.1 - 2] == 27 && t[result.1 - 1] == 92)
+{
+  let w: str = "https://accounts.google.com/";
+  let mut i: i64 = from;
+  while i < len(t)
+    invariant from <= i
+    decreases len(t) - i
+  {
+    if t[i] == 27 && i + 3 < len(t) && t[i + 1] == 93 && t[i + 2] == 56 && t[i + 3] == 59 {
+      let mut j: i64 = i + 4;
+      while j < len(t) && t[j] != 59 && t[j] != 7 && t[j] != 27
+        invariant i + 4 <= j && j <= len(t)
+        decreases len(t) - j
+      {
+        j = j + 1;
+      }
+      if j < len(t) && t[j] == 59 && same_at(t, j + 1, w) {
+        let k: i64 = j + 1 + len(w);
+        let mut g: i64 = k;
+        while g < len(t) && t[g] != 7 && t[g] != 27 && !is_ws(t[g])
+          invariant k <= g && g <= len(t)
+          decreases len(t) - g
+        {
+          g = g + 1;
+        }
+        if g > k {
+          if g < len(t) && t[g] == 7 {
+            return (j + 1, g + 1);
+          }
+          if g + 1 < len(t) && t[g] == 27 && t[g + 1] == 92 {
+            return (j + 1, g + 2);
+          }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return (-1, -1);
+}
+
+pub fn link_target_has(text: str, from: i64) -> bool
+  requires 0 <= from
+  ensures len(text) < 35 ==> !result
+{
+  let (s, e): (i64, i64) = link_next(text, from);
+  return s >= 0;
+}
+
+// group 1 (the URL)
+pub fn link_target_text(text: str, from: i64) -> String ! alloc
+  requires 0 <= from
+  ensures len(result) == 0 || len(result) >= 29
+{
+  let (s, e): (i64, i64) = link_next(text, from);
+  if s < 0 {
+    return string_new();
+  }
+  let mut g: i64 = e - 1;
+  if text[g] != 7 {
+    g = g - 1;
+  }
+  let mut out: String = string_with_capacity(g - s);
+  out = push_span(move out, text, s, g);
+  return move out;
+}
+
+pub fn link_target_end(text: str, from: i64) -> i64
+  requires 0 <= from
+  ensures result == -1 || (from + 35 <= result && result <= len(text))
+{
+  let (s, e): (i64, i64) = link_next(text, from);
+  return e;
+}
+
+// ---------------------------------------------------------------- CODE (agy l105, l317)
+
+// `CODE.test(code) && code.length <= CODE_MAX` on the trimmed code: 1..2048 UTF-16 units, no white space (ASCII,
+// KD-1), no C0, DEL or C1 (U+0080..U+009F = C2 80..C2 9F)
+pub fn code_ok(code: str) -> bool
+  ensures result ==> 1 <= len(code)
+  ensures result ==> (forall q in 0..len(code): code[q] > 32 && code[q] != 127)
+  ensures (len(code) == 1 && code[0] > 32 && code[0] < 127) ==> result
+{
+  let mut i: i64 = 0;
+  while i < len(code)
+    invariant 0 <= i && i <= len(code)
+    invariant forall q in 0..i: code[q] > 32 && code[q] != 127
+    decreases len(code) - i
+  {
+    let c: i64 = code[i];
+    if c <= 32 || c == 127 {
+      return false;
+    }
+    if c == 194 && i + 1 < len(code) && code[i + 1] >= 128 && code[i + 1] <= 159 {
+      return false;
+    }
+    i = i + 1;
+  }
+  let n: i64 = units(code);
+  return n >= 1 && n <= code_max();
+}
+
+// ---------------------------------------------------------------- CLAUDE_LOGIN_PAGE (claude l16)
+
+// `[\w/.-]`
+fn path_char(c: i64) -> bool
+  ensures result ==> (c != 63 && c < 128)
+{
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 47 || c == 46 || c == 45;
+}
+
+// `[\w%&=.~+-]`
+fn query_char(c: i64) -> bool
+  ensures result ==> (c != 63 && c < 128)
+{
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 37 || c == 38
+    || c == 61 || c == 46 || c == 126 || c == 43 || c == 45;
+}
+
+// `^https:\/\/(?:claude\.com|claude\.ai)\/[\w/.-]*oauth\/authorize\?[\w%&=.~+-]+$`: `?` is not a path char, so the
+// path run ends at the `?` and must end in `oauth/authorize`
+pub fn claude_login_page(text: str) -> bool
+  ensures result ==> (len(text) >= 35 && text[len(text) - 1] != 63)
+{
+  let mut h: i64 = 0;
+  if same_at(text, 0, "https://claude.com/") {
+    h = 19;
+  } else if same_at(text, 0, "https://claude.ai/") {
+    h = 18;
+  } else {
+    return false;
+  }
+  let mut r: i64 = h;
+  while r < len(text) && path_char(text[r])
+    invariant h <= r && r <= len(text)
+    decreases len(text) - r
+  {
+    r = r + 1;
+  }
+  if r >= len(text) || text[r] != 63 || r < h + 15 || !same_at(text, r - 15, "oauth/authorize") {
+    return false;
+  }
+  let mut k: i64 = r + 1;
+  if k >= len(text) {
+    return false;
+  }
+  while k < len(text)
+    invariant r + 1 <= k && k <= len(text)
+    invariant forall q in r + 1..k: text[q] != 63
+    decreases len(text) - k
+  {
+    if !query_char(text[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- guard (claude l58)
+
+// `guard` passes: CLAUDE_CONFIG_DIR set, equal to the home, and the home is `.../engine-homes/claude/<id>`;
+// `basename(home)`, `basename(dirname(home))`, `basename(dirname(dirname(home)))` are host-read params
+pub fn guard_ok(config_dir: str, home: str, id: str, base: str, parent_base: str, grand_base: str) -> bool
+  ensures result ==> len(config_dir) > 0
+{
+  return len(config_dir) > 0 && string_eq(config_dir, home) && string_eq(base, id) && string_eq(parent_base, "claude")
+    && string_eq(grand_base, "engine-homes");
+}
+
+// ---------------------------------------------------------------- lastLines (claude l67)
+
+// `https:\/\/\S+` at `i`: the match end, or 0 (`\S` = not ASCII white space, KD-1)
+fn https_end(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 9 <= result && result <= len(b))
+{
+  if b[i] != 104 || !same_at(b, i, "https://") {
+    return 0;
+  }
+  let mut e: i64 = i + 8;
+  while e < len(b) && !is_ws(b[e])
+    invariant i + 8 <= e && e <= len(b)
+    decreases len(b) - e
+  {
+    e = e + 1;
+  }
+  if e == i + 8 {
+    return 0;
+  }
+  return e;
+}
+
+// `Opening browser to sign in[.…]*|If the browser didn't open, visit:\s*\(주소\)|Paste code here if prompted\s*>` (gi)
+// at `i`: the match end, or 0
+fn notice_end(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 26 <= result && result <= len(b))
+{
+  if fold_at(b, i, "opening browser to sign in") {
+    let mut e: i64 = i + 26;
+    while e < len(b) && (b[e] == 46 || same_at(b, e, "…"))
+      invariant i + 26 <= e && e <= len(b)
+      decreases len(b) - e
+    {
+      if b[e] == 46 {
+        e = e + 1;
+      } else {
+        e = e + 3;
+      }
+    }
+    return e;
+  }
+  if fold_at(b, i, "if the browser didn't open, visit:") {
+    let mut e: i64 = i + 34;
+    while e < len(b) && is_ws(b[e])
+      invariant i + 34 <= e && e <= len(b)
+      decreases len(b) - e
+    {
+      e = e + 1;
+    }
+    if same_at(b, e, "(주소)") {
+      return e + 8;
+    }
+    return 0;
+  }
+  if fold_at(b, i, "paste code here if prompted") {
+    let mut e: i64 = i + 27;
+    while e < len(b) && is_ws(b[e])
+      invariant i + 27 <= e && e <= len(b)
+      decreases len(b) - e
+    {
+      e = e + 1;
+    }
+    if e < len(b) && b[e] == 62 {
+      return e + 1;
+    }
+  }
+  return 0;
+}
+
+// the longest prefix of at most `maximum` UTF-16 units on a code point boundary (KD-3: `slice(0, 300)` can leave a
+// lone high surrogate; the pair is dropped whole)
+fn cut_at(t: str, maximum: i64) -> i64
+  requires 0 <= maximum && maximum <= MAX_TEXT
+  ensures 0 <= result && result <= len(t)
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= i && i <= len(t) && 0 <= n && n <= maximum
+    decreases len(t) - i
+  {
+    let c: i64 = t[i];
+    if c >= 240 {
+      if n + 2 > maximum {
+        break;
+      }
+      n = n + 2;
+    } else if c < 128 || c >= 192 {
+      if n + 1 > maximum {
+        break;
+      }
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  if !is_char_boundary(t, i) {
+    return 0;
+  }
+  return i;
+}
+
+// `text.replace(/https:\/\/\S+/g, '(주소)')`
+fn mark_urls(t: str) -> String ! alloc
+  requires len(t) <= MAX_TEXT
+  ensures len(result) <= len(t)
+{
+  let mut out: String = string_with_capacity(len(t));
+  let mut from: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= from && from <= i && i <= len(t)
+    invariant len(out) <= from
+    decreases len(t) - i
+  {
+    let e: i64 = https_end(t, i);
+    if e > 0 {
+      out = push_span(move out, t, from, i);
+      out = string_push_str(move out, "(주소)");
+      i = e;
+      from = e;
+      continue;
+    }
+    i = i + 1;
+  }
+  out = push_span(move out, t, from, len(t));
+  return move out;
+}
+
+// the three notices -> `\n`
+fn drop_notices(t: str) -> String ! alloc
+  requires len(t) <= MAX_TEXT
+  ensures len(result) <= len(t)
+{
+  let mut out: String = string_with_capacity(len(t));
+  let mut from: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= from && from <= i && i <= len(t)
+    invariant len(out) <= from
+    decreases len(t) - i
+  {
+    let e: i64 = notice_end(t, i);
+    if e > 0 {
+      out = push_span(move out, t, from, i);
+      out = string_push_str(move out, "\n");
+      i = e;
+      from = e;
+      continue;
+    }
+    i = i + 1;
+  }
+  out = push_span(move out, t, from, len(t));
+  return move out;
+}
+
+// `.trim().split('\n').map(line => line.trim()).filter(Boolean).slice(-3).join(' ').slice(0, 300)` (the outer `trim()`
+// changes nothing after the per-line trim and filter)
+fn join_last(c: str) -> String ! alloc
+  requires len(c) <= MAX_TEXT
+{
+  let mut count: i64 = 0;
+  let mut l1: i64 = 0;
+  let mut h1: i64 = 0;
+  let mut l2: i64 = 0;
+  let mut h2: i64 = 0;
+  let mut l3: i64 = 0;
+  let mut h3: i64 = 0;
+  let mut k: i64 = 0;
+  while k <= len(c)
+    invariant 0 <= k && k <= len(c) + 1
+    decreases len(c) + 1 - k
+  {
+    let mut e: i64 = k;
+    while e < len(c) && c[e] != 10
+      invariant k <= e && e <= len(c)
+      decreases len(c) - e
+    {
+      e = e + 1;
+    }
+    let mut lo: i64 = k;
+    while lo < e && is_ws(c[lo])
+      invariant k <= lo && lo <= e
+      decreases e - lo
+    {
+      lo = lo + 1;
+    }
+    let mut hi: i64 = e;
+    while hi > lo && is_ws(c[hi - 1])
+      invariant lo <= hi && hi <= e
+      decreases hi - lo
+    {
+      hi = hi - 1;
+    }
+    if lo < hi {
+      l1 = l2;
+      h1 = h2;
+      l2 = l3;
+      h2 = h3;
+      l3 = lo;
+      h3 = hi;
+      if count < 3 {
+        count = count + 1;
+      }
+    }
+    k = e + 1;
+  }
+  let mut out: String = string_with_capacity(len(c));
+  if count >= 3 {
+    out = push_span(move out, c, l1, h1);
+    if len(out) < MAX_TEXT {
+      out = string_push_str(move out, " ");
+    }
+  }
+  if count >= 2 {
+    out = push_span(move out, c, l2, h2);
+    if len(out) < MAX_TEXT {
+      out = string_push_str(move out, " ");
+    }
+  }
+  if count >= 1 {
+    out = push_span(move out, c, l3, h3);
+  }
+  let cut: i64 = cut_at(out, 300);
+  if cut == len(out) {
+    return move out;
+  }
+  let mut short: String = string_with_capacity(cut);
+  short = push_span(move short, out, 0, cut);
+  return move short;
+}
+
+// lastLines (l67)
+pub fn last_lines(text: str) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+  ensures len(text) == 0 ==> len(result) == 0
+{
+  if len(text) == 0 {
+    return string_new();
+  }
+  let a: String = mark_urls(text);
+  let s: String = drop_notices(a);
+  return join_last(s);
+}
+
+// ---------------------------------------------------------------- WRONG_CODE (claude l74)
+
+// `/invalid code|login failed/i.test(text)`
+pub fn wrong_code(text: str) -> bool
+  ensures len(text) < 12 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text)
+    decreases len(text) - i
+  {
+    if fold_at(text, i, "invalid code") || fold_at(text, i, "login failed") {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- the `visit:` URL (claude l193)
+
+// `/https:\/\/\S+/.exec(output.slice(indexOf('visit:') or 0))`: (start, end), or (-1, -1)
+fn login_next(t: str) -> (i64, i64)
+  ensures (result.0 == -1 && result.1 == -1) || (0 <= result.0 && result.0 + 9 <= result.1 && result.1 <= len(t))
+{
+  let mut from: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= i && i <= len(t) && 0 <= from
+    decreases len(t) - i
+  {
+    if t[i] == 118 && same_at(t, i, "visit:") {
+      from = i;
+      break;
+    }
+    i = i + 1;
+  }
+  i = from;
+  while i < len(t)
+    invariant 0 <= i && 0 <= from
+    decreases len(t) - i
+  {
+    let e: i64 = https_end(t, i);
+    if e > 0 {
+      return (i, e);
+    }
+    i = i + 1;
+  }
+  return (-1, -1);
+}
+
+pub fn login_url_has(text: str) -> bool
+  ensures len(text) < 9 ==> !result
+{
+  let (s, e): (i64, i64) = login_next(text);
+  return s >= 0;
+}
+
+pub fn login_url_text(text: str) -> String ! alloc
+  ensures len(result) == 0 || len(result) >= 9
+{
+  let (s, e): (i64, i64) = login_next(text);
+  if s < 0 {
+    return string_new();
+  }
+  let mut out: String = string_with_capacity(e - s);
+  out = push_span(move out, text, s, e);
+  return move out;
+}
