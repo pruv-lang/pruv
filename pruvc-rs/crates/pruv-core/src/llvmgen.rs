@@ -1584,12 +1584,15 @@ pub(crate) fn host_string_sum_nested(t: &str) -> bool {
     host_string_sum(t) == Some(48)
 }
 
-/// L-LG13: a read or `take` Vec<String> entry parameter crosses as an R-6p-13 descriptor of String descriptors. It is
-/// the only Vec<String> parameter and every other parameter is a plain bool / integer, so no other argument can alias
-/// its element buffers (the wrapper checks each descriptor and its UTF-8, not cross-element overlap).
+/// L-LG13: a read or `take` Vec<String> entry parameter crosses as an R-6p-13 descriptor of String descriptors. The
+/// wrapper checks each descriptor and its UTF-8, not cross-argument overlap, so no argument may write memory another
+/// one can see: a `take` one is the only Vec<String> parameter and every other parameter is a plain bool / integer;
+/// a read one (LG-LLVM-4) may sit next to any parameters that are all read (no `inout`, no `take`), since reads of
+/// shared bytes cannot change one another.
 pub(crate) fn host_vec_string(f: &Function, p: &Param) -> bool {
     p.ty == "vec<string>" && p.mode_pos.is_none() && f.params.iter().all(|o| o.name == p.name
-        || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char())))
+        || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char()))
+        || !p.take && o.mode_pos.is_none() && !o.take)
 }
 
 /// LG-27 (LLVM half): a bare `Vec<String>` entry result leaves through the out pointer as an R-6p-13 descriptor of

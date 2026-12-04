@@ -763,7 +763,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 format!("%n.{q} = load i64, ptr %np.{q}"),
                 format!("br label %scan.start.{q}"), format!("scan.start.{q}:"),
                 format!("br label %scan.{q}"), format!("scan.{q}:"),
-                format!("%i.{q} = phi i64 [ 0, %scan.start.{q} ], [ %next.{q}, %item.{q} ]"),
+                format!("%i.{q} = phi i64 [ 0, %scan.start.{q} ], [ %next.{q}, %{}.{q} ]", if p.take { "item" } else { "vlen.ok" }),
                 format!("%end.{q} = icmp eq i64 %i.{q}, %n.{q}"),
                 format!("br i1 %end.{q}, label %done.{q}, label %item.{q}"), format!("item.{q}:"),
                 format!("{e} = getelementptr {{ ptr, i64, i64 }}, ptr %d.{q}, i64 %i.{q}"),
@@ -771,6 +771,21 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let (descriptor, contents) = record_field_checks(&e, "string");
             pre.extend(descriptor);
             pre.extend(contents);
+            if !p.take {
+                // LMAPAP-P1: the `__typed` entry (the Rust binding's `&[String]` views: type-valid UTF-8, len == cap,
+                // non-null data) drops the element descriptor and UTF-8 calls above and keeps only this inline
+                // length bound (here it repeats the descriptor check's bound, so the raw entry is unchanged)
+                let msg = m.string("string length");
+                m.uses_repr = true;
+                pre.extend([
+                    format!("{e}.big = icmp ugt i64 {e}.n, {}", 1u64 << 40),
+                    format!("br i1 {e}.big, label %vlen.bad.{q}, label %vlen.ok.{q}"),
+                    format!("vlen.bad.{q}:"),
+                    format!("call void @pruv_panic_repr(i64 {e}.n, ptr {msg})"),
+                    "unreachable".into(),
+                    format!("vlen.ok.{q}:"),
+                ]);
+            }
             pre.extend([format!("%next.{q} = add i64 %i.{q}, 1"), format!("br label %scan.{q}"), format!("done.{q}:")]);
         } else if !field && crate::llvmgen::host_opt_u16(f, p) {
             // L-LG10: (present flag, ptr, len) -> internal { i1, { ptr, i64 } }; an absent value ignores ptr / len
@@ -1285,9 +1300,15 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         }
     }
     let mut out = format!("define {} @pruv_abi_{}({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), body.join("\n"));
-    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str") {
+    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str" || !p.take && crate::llvmgen::host_vec_string(f, p)) {
         // G2 A5: the typed Rust binding passes a type-valid &[bool] through this entry, which has no byte check
         // G2 B2: the same for &str (the valid-UTF-8 check line is omitted)
+        // LMAPAP-P1: the same for a read Vec<String> (`&[String]` views the binding builds): the per-element
+        // descriptor and UTF-8 calls go, the inline length bound stays
+        let typed_vs: Vec<String> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).flat_map(|p| {
+            let e = format!("%field.{}.0", mangle(&p.name));
+            [format!("  call void @pruv_owned_check_v1(ptr {e}, i64 1, i64 1)"), format!("  call void @pruv_check_utf8(ptr {e}.d, i64 {e}.n)")]
+        }).collect();
         let tb: Vec<&str> = body
             .iter()
             .map(|x| x.as_str())
@@ -1304,7 +1325,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 let x = line;
                 // only the `&str` / `&[bool]` argument checks go: an owned String (`%d.`) or a nested descriptor may come from a
                 // safe PruvOwned<u8> holding any bytes, so its UTF-8 check stays
-                !x.starts_with("  call void @pruv_check_bool(ptr %a.") && !x.starts_with("  call void @pruv_check_utf8(ptr %a.")})
+                !x.starts_with("  call void @pruv_check_bool(ptr %a.") && !x.starts_with("  call void @pruv_check_utf8(ptr %a.")
+                    && !typed_vs.iter().any(|t| t == x)})
             .collect();
         out.push_str(&format!("\ndefine {} @pruv_abi_{}__typed({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n")));
     }

@@ -1,0 +1,31 @@
+// spec: R-6f-9 accept
+// LG-LLVM-4 (LMAPAJ-G1, LMAPAK-N1): on LLVM a read Vec<String> host entry parameter may sit next to str, bool and
+// another read Vec<String> (every parameter read, so no argument can write bytes another one sees); output is the
+// same as the Rust backend.
+pub fn hits(key: str, loose: bool, words: Vec<String>, more: Vec<String>) -> i64
+  requires len(words) <= 1000 && len(more) <= 1000
+  ensures result >= 0
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(words)
+    invariant 0 <= k && k <= len(words) && 0 <= n && n <= k
+    decreases len(words) - k
+  {
+    if string_eq(vec_get::<String>(words, k), key) || loose && len(vec_get::<String>(words, k)) == len(key) {
+      n = n + 1;
+    }
+    k = k + 1;
+  }
+  let mut j: i64 = 0;
+  while j < len(more)
+    invariant 0 <= j && j <= len(more) && 0 <= n && n <= len(words) + j
+    decreases len(more) - j
+  {
+    if string_eq(vec_get::<String>(more, j), key) {
+      n = n + 1;
+    }
+    j = j + 1;
+  }
+  return n;
+}
