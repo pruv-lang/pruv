@@ -1,0 +1,477 @@
+// LMAP-V: channel origins of Lair 657ef63e src/remote/shared.ts (channelOrigin, sshTunnelOrigin, guestChannelOrigin,
+// developmentLoopbackOrigin, hostKnowsSessionProject), ported from hand/origins.rs with the same structure.
+// The regexes are byte loops; trim and case mapping are ASCII (KD-1). README.md has the structure table.
+// Everything above the TEXT ENTRIES line builds on rs/llvm; run.py cuts the file there for rs/llvm (the three origin
+// entries write the port with string_push_int and wait on LG-25).
+
+// ---------------------------------------------------------------- byte classes
+// ASCII trim set (KD-1: JS trim adds the Unicode spaces)
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+fn is_upper(b: i64) -> bool
+  ensures result == (b >= 65 && b <= 90)
+{
+  return b >= 65 && b <= 90;
+}
+
+fn is_digit(b: i64) -> bool
+  ensures result == (b >= 48 && b <= 57)
+{
+  return b >= 48 && b <= 57;
+}
+
+// [a-z0-9] after ASCII lowering
+fn is_alnum(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122))
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+// ASCII toLowerCase of one byte (KD-1)
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90 && result == b + 32) || (!(b >= 65 && b <= 90) && result == b)
+{
+  if is_upper(b) {
+    return b + 32;
+  }
+  return b;
+}
+
+// lower(a) == b, for contracts
+fn lower_is(a: i64, b: i64) -> bool
+  ensures result == ((a >= 65 && a <= 90 && b == a + 32) || (!(a >= 65 && a <= 90) && b == a))
+{
+  return (is_upper(a) && b == a + 32) || (!is_upper(a) && b == a);
+}
+
+// one byte of [^/?#@\s] (ASCII \s, KD-1)
+fn is_auth(b: i64) -> bool
+  ensures result == (b != 47 && b != 63 && b != 35 && b != 64 && !(b == 32 || (b >= 9 && b <= 13)))
+{
+  return b != 47 && b != 63 && b != 35 && b != 64 && !is_space(b);
+}
+
+// ---------------------------------------------------------------- hostKnowsSessionProject
+// features?.includes(GUEST_FEATURE_SESSION_PROJECT). No per-element pin: the elements of a Vec<String> are not
+// readable in a contract (LG-14); the judge holds it.
+fn has_session_project(features: Vec<String>) -> bool
+  requires len(features) <= 1048576
+  ensures !result || len(features) > 0
+{
+  let name: str = "session-project";
+  let mut i: i64 = 0;
+  while i < len(features)
+    invariant 0 <= i && i <= len(features)
+    decreases len(features) - i
+  {
+    if string_eq(vec_get::<String>(features, i), name) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// driver (LMAPV-G1): state 0 = null (local host, always true), 1 = undefined (false), 2 = the list
+pub fn host_knows_session_project_test(state: i64, features: Vec<String>) -> bool
+  requires len(features) <= 1048576
+  ensures state != 0 || result
+  ensures state != 1 || !result
+  ensures !result || state == 0 || len(features) > 0
+{
+  if state == 0 {
+    return true;
+  }
+  if state == 1 {
+    return false;
+  }
+  return has_session_project(features);
+}
+
+// ======================================================================== TEXT ENTRIES (rs/llvm: wait, LG-25)
+
+// ---------------------------------------------------------------- shared helpers
+// text.trim(): first kept byte
+fn trim_lo(t: str) -> i64
+  ensures 0 <= result && result <= len(t)
+  ensures forall q in 0..result: is_space(t[q])
+  ensures result == len(t) || !is_space(t[result])
+{
+  let n: i64 = len(t);
+  let mut lo: i64 = 0;
+  while lo < n && is_space(t[lo])
+    invariant 0 <= lo && lo <= n
+    invariant forall q in 0..lo: is_space(t[q])
+    decreases n - lo
+  {
+    lo = lo + 1;
+  }
+  return lo;
+}
+
+// text.trim(): end of the kept bytes (>= lo)
+fn trim_hi(t: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(t)
+  ensures lo <= result && result <= len(t)
+  ensures forall q in result..len(t): is_space(t[q])
+  ensures result == lo || !is_space(t[result - 1])
+{
+  let mut hi: i64 = len(t);
+  while hi > lo && is_space(t[hi - 1])
+    invariant lo <= hi && hi <= len(t)
+    invariant forall q in hi..len(t): is_space(t[q])
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  return hi;
+}
+
+// t[i..i + len(lit)] equals lit after ASCII lowering (`/i` on a lower-case literal)
+fn eq_ci(t: str, i: i64, lit: str) -> bool
+  requires 0 <= i && i <= len(t)
+  ensures result == (i + len(lit) <= len(t) && (forall q in 0..len(lit): lower_is(t[i + q], lit[q])))
+{
+  let m: i64 = len(lit);
+  if i + m > len(t) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < m
+    invariant 0 <= k && k <= m
+    invariant forall q in 0..k: lower_is(t[i + q], lit[q])
+    decreases m - k
+  {
+    if lower(t[i + k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `\d{1,5}` on t[a..b] read as a number, or -1
+fn port_digits(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result >= -1 && result <= 99999
+  ensures (result == -1) == !(b - a >= 1 && b - a <= 5 && (forall q in a..b: is_digit(t[q])))
+{
+  if b - a < 1 || b - a > 5 {
+    return -1;
+  }
+  let mut v: i64 = 0;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b
+    invariant forall q in a..k: is_digit(t[q])
+    invariant (k - a == 0 && v == 0) || (k - a == 1 && v >= 0 && v <= 9) || (k - a == 2 && v >= 0 && v <= 99) || (k - a == 3 && v >= 0 && v <= 999) || (k - a == 4 && v >= 0 && v <= 9999) || (k - a == 5 && v >= 0 && v <= 99999)
+    decreases b - k
+  {
+    if !is_digit(t[k]) {
+      return -1;
+    }
+    v = v * 10 + (t[k] - 48);
+    k = k + 1;
+  }
+  return v;
+}
+
+// s + t[lo..hi] with A-Z lowered (ASCII toLowerCase, KD-1)
+fn push_lower(take s: String, t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(s) + (hi - lo) <= 1073741824
+  requires lo == 0 || t[lo - 1] < 128
+  requires hi == len(t) || t[hi] < 128
+  ensures len(result) == len(s) + (hi - lo)
+  ensures forall q in 0..len(s): result[q] == s[q]
+{
+  let mut out: String = move s;
+  let mut j: i64 = lo;
+  while j < hi
+    invariant lo <= j && j <= hi
+    invariant j == lo || t[j - 1] < 128 || j == hi || t[j] < 128
+    invariant len(out) == len(s) + (j - lo)
+    invariant forall q in 0..len(s): out[q] == s[q]
+    decreases hi - j
+  {
+    if is_upper(t[j]) {
+      out = string_push_char(move out, lower(t[j]));
+      j = j + 1;
+    } else {
+      let r: i64 = j;
+      while j < hi && !is_upper(t[j])
+        invariant r <= j && j <= hi && (r == lo || t[r - 1] < 128 || t[r] < 128)
+        decreases hi - j
+      {
+        j = j + 1;
+      }
+      out = string_push_str(move out, subview(t, r, j));
+    }
+  }
+  return move out;
+}
+
+// `${scheme}${host.toLowerCase()}` plus `:${port}` unless port == dflt (-1: no port)
+fn origin_text(scheme: str, t: str, a: i64, b: i64, port: i64, dflt: i64) -> String ! alloc
+  requires 0 <= a && a <= b && b <= len(t) && len(scheme) <= 16 && b - a <= 1048576
+  requires a == 0 || t[a - 1] < 128
+  requires b == len(t) || t[b] < 128
+  requires port >= -1 && port <= 99999
+  ensures len(result) >= len(scheme) + (b - a)
+  ensures forall q in 0..len(scheme): result[q] == scheme[q]
+  ensures (port != -1 && port != dflt) || len(result) == len(scheme) + (b - a)
+  ensures len(result) <= len(scheme) + (b - a) + 6
+{
+  let mut s: String = string_with_capacity(len(scheme) + (b - a) + 6);
+  s = string_push_str(move s, scheme);
+  s = push_lower(move s, t, a, b);
+  if port != -1 && port != dflt {
+    s = string_push_char(move s, 58);
+    s = string_push_int(move s, port);
+  }
+  return move s;
+}
+
+// ---------------------------------------------------------------- channelOrigin
+// one label of host.split('.'): /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/ after lowering
+fn label_ok(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result == (b - a >= 1 && b - a <= 63 && is_alnum(t[a]) && is_alnum(t[b - 1])
+    && (forall q in a + 1..b - 1: is_alnum(t[q]) || t[q] == 45))
+{
+  if b - a < 1 || b - a > 63 || !is_alnum(t[a]) || !is_alnum(t[b - 1]) {
+    return false;
+  }
+  let mut k: i64 = a + 1;
+  while k < b - 1
+    invariant a + 1 <= k && k <= b - 1 + 1 && (k <= b - 1 || b - a == 1)
+    invariant forall q in a + 1..k: is_alnum(t[q]) || t[q] == 45
+    decreases b - k
+  {
+    if !is_alnum(t[k]) && t[k] != 45 {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// host.length <= 253, host.includes('.'), every label ok, last label not /^\d+$/. Only facts on the first and last
+// byte are pinned (no per-label facts, LG-14 / LMAPV note).
+fn host_ok(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures !result || (b - a >= 3 && b - a <= 253 && is_alnum(t[a]) && is_alnum(t[b - 1]))
+  ensures !result || (forall q in a..b: t[q] < 128)
+{
+  if b - a > 253 {
+    return false;
+  }
+  let mut dots: i64 = 0;
+  let mut start: i64 = a;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= start && start <= k && k <= b
+    invariant dots >= 0 && dots <= k - a && (dots == 0 || start >= a + 2)
+    invariant start == a || t[start - 1] == 46
+    invariant start == a || is_alnum(t[a])
+    invariant forall q in a..start: t[q] < 128
+    decreases b - k
+  {
+    if t[k] == 46 {
+      if !label_ok(t, start, k) {
+        return false;
+      }
+      dots = dots + 1;
+      start = k + 1;
+    }
+    k = k + 1;
+  }
+  if dots == 0 || !label_ok(t, start, b) {
+    return false;
+  }
+  let mut j: i64 = start;
+  while j < b
+    invariant start <= j && j <= b
+    decreases b - j
+  {
+    if !is_digit(t[j]) {
+      return true;
+    }
+    j = j + 1;
+  }
+  return false;
+}
+
+pub fn channel_origin(text: str) -> Option<String> ! alloc
+  requires len(text) <= 1048576
+  ensures !is_some(result) || (len(some_val(result)) >= 11 && len(some_val(result)) <= 8 + 253 + 6)
+  ensures !is_some(result) || (some_val(result)[0] == 104 && some_val(result)[1] == 116 && some_val(result)[2] == 116
+    && some_val(result)[3] == 112 && some_val(result)[4] == 115 && some_val(result)[5] == 58
+    && some_val(result)[6] == 47 && some_val(result)[7] == 47)
+  ensures !(len(text) >= 5 && text[0] == 104 && text[4] == 58) || !is_some(result)
+{
+  let lo: i64 = trim_lo(text);
+  let hi: i64 = trim_hi(text, lo);
+  // /^https:\/\/([^/?#@\s]+)\/?$/i
+  if !eq_ci(text, lo, "https://") {
+    return None;
+  }
+  let p: i64 = lo + 8;
+  let mut e: i64 = hi;
+  if e > p && text[e - 1] == 47 {
+    e = e - 1;
+  }
+  if e == p {
+    return None;
+  }
+  let mut c: i64 = -1;
+  let mut k: i64 = p;
+  while k < e
+    invariant p <= k && k <= e
+    invariant c == -1 || (p <= c && c < k && text[c] == 58)
+    decreases e - k
+  {
+    if !is_auth(text[k]) {
+      return None;
+    }
+    if c == -1 && text[k] == 58 {
+      c = k;
+    }
+    k = k + 1;
+  }
+  // /^([^:]+)(?::(\d{1,5}))?$/
+  let mut port: i64 = -1;
+  let mut h: i64 = e;
+  if c != -1 {
+    port = port_digits(text, c + 1, e);
+    if port == -1 {
+      return None;
+    }
+    h = c;
+  }
+  if h == p || !host_ok(text, p, h) {
+    return None;
+  }
+  if port != -1 && (port < 1 || port > 65535) {
+    return None;
+  }
+  return Some(origin_text("https://", text, p, h, port, 443));
+}
+
+// ---------------------------------------------------------------- loopback origins
+// end of `127\.0\.0\.1|localhost` (or `\[::1\]` when v6) at p, or -1
+fn loop_host_end(t: str, p: i64, v6: bool) -> i64
+  requires 0 <= p && p <= len(t)
+  ensures result == -1 || result == p + 9 || (v6 && result == p + 5)
+  ensures result == -1 || (result <= len(t) && (forall q in p..result: t[q] < 128) && !is_space(t[result - 1]))
+  ensures !(p + 9 <= len(t) && t[p + 0] == 108 && t[p + 1] == 111 && t[p + 2] == 99 && t[p + 3] == 97 && t[p + 4] == 108 && t[p + 5] == 104 && t[p + 6] == 111 && t[p + 7] == 115 && t[p + 8] == 116) || result == p + 9
+  ensures !(v6 && p + 5 <= len(t) && t[p + 0] == 91 && t[p + 1] == 58 && t[p + 2] == 58 && t[p + 3] == 49 && t[p + 4] == 93) || result == p + 5
+{
+  if eq_ci(t, p, "127.0.0.1") || eq_ci(t, p, "localhost") {
+    return p + 9;
+  }
+  if v6 && eq_ci(t, p, "[::1]") {
+    return p + 5;
+  }
+  return -1;
+}
+
+// (?::(\d{1,5}))?\/?$ after the host at q: the port (-1: none), or -2 when it does not match
+fn port_tail(t: str, q: i64, hi: i64) -> i64
+  requires 0 <= q && q <= hi && hi <= len(t)
+  ensures result >= -2 && result <= 99999
+  ensures result != -1 || hi == q || (hi == q + 1 && t[q] == 47)
+  ensures hi != q || result == -1
+  ensures result < 0 || (q < hi && t[q] == 58)
+{
+  let mut e: i64 = hi;
+  if e > q && t[e - 1] == 47 {
+    e = e - 1;
+  }
+  if q == e {
+    return -1;
+  }
+  if t[q] != 58 {
+    return -2;
+  }
+  let v: i64 = port_digits(t, q + 1, e);
+  if v == -1 {
+    return -2;
+  }
+  return v;
+}
+
+fn ssh_tunnel_origin(text: str) -> Option<String> ! alloc
+  requires len(text) <= 1048576
+  ensures !is_some(result) || (len(some_val(result)) >= 16 && some_val(result)[0] == 104 && some_val(result)[4] == 58)
+  ensures !(len(text) == 16 && text[0] == 104 && text[1] == 116 && text[2] == 116 && text[3] == 112 && text[4] == 58 && text[5] == 47 && text[6] == 47 && text[7] == 108 && text[8] == 111 && text[9] == 99 && text[10] == 97 && text[11] == 108 && text[12] == 104 && text[13] == 111 && text[14] == 115 && text[15] == 116)
+    || (is_some(result) && len(some_val(result)) == 16)
+{
+  let lo: i64 = trim_lo(text);
+  let hi: i64 = trim_hi(text, lo);
+  // /^http:\/\/(127\.0\.0\.1|localhost)(?::(\d{1,5}))?\/?$/i
+  if !eq_ci(text, lo, "http://") {
+    return None;
+  }
+  let p: i64 = lo + 7;
+  let q: i64 = loop_host_end(text, p, false);
+  if q == -1 {
+    return None;
+  }
+  let port: i64 = port_tail(text, q, hi);
+  if port == -2 {
+    return None;
+  }
+  if port == -1 {
+    return Some(origin_text("http://", text, p, q, -1, 80));
+  }
+  if port < 1 || port > 65535 {
+    return None;
+  }
+  return Some(origin_text("http://", text, p, q, port, 80));
+}
+
+pub fn guest_channel_origin(text: str) -> Option<String> ! alloc
+  requires len(text) <= 1048576
+  ensures !is_some(result) || (len(some_val(result)) >= 11 && some_val(result)[0] == 104)
+  ensures !(len(text) == 16 && text[0] == 104 && text[1] == 116 && text[2] == 116 && text[3] == 112 && text[4] == 58 && text[5] == 47 && text[6] == 47 && text[7] == 108 && text[8] == 111 && text[9] == 99 && text[10] == 97 && text[11] == 108 && text[12] == 104 && text[13] == 111 && text[14] == 115 && text[15] == 116)
+    || (is_some(result) && len(some_val(result)) == 16)
+{
+  match channel_origin(text) {
+    Some(o) => { return Some(move o); }
+    None => { return ssh_tunnel_origin(text); }
+  }
+}
+
+pub fn development_loopback_origin(text: str) -> Option<String> ! alloc
+  requires len(text) <= 1048576
+  ensures !is_some(result) || (len(some_val(result)) >= 12 && some_val(result)[0] == 104 && some_val(result)[4] == 58)
+  ensures !(len(text) == 12 && text[0] == 104 && text[1] == 116 && text[2] == 116 && text[3] == 112 && text[4] == 58 && text[5] == 47 && text[6] == 47 && text[7] == 91 && text[8] == 58 && text[9] == 58 && text[10] == 49 && text[11] == 93)
+    || (is_some(result) && len(some_val(result)) == 12)
+{
+  let lo: i64 = trim_lo(text);
+  let hi: i64 = trim_hi(text, lo);
+  // /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?\/?$/i
+  if !eq_ci(text, lo, "http://") {
+    return None;
+  }
+  let p: i64 = lo + 7;
+  let q: i64 = loop_host_end(text, p, true);
+  if q == -1 {
+    return None;
+  }
+  let mut port: i64 = port_tail(text, q, hi);
+  if port == -2 {
+    return None;
+  }
+  if port == -1 {
+    port = 80;
+  }
+  if port < 1 || port > 65535 {
+    return None;
+  }
+  return Some(origin_text("http://", text, p, q, port, 80));
+}
