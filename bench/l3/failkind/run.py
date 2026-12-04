@@ -483,7 +483,7 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns per round over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf (Mac only, PC re-measure pending; hand and Pruv rounds alternate; median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
         for (lane, n), j in rows.items():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]

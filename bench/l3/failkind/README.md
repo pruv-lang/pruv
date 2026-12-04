@@ -62,30 +62,33 @@ compare as `#<bytes>:<FNV-1a 32>`.
   covers) and were replaced.
 - Structure: 61 fns in root.pruv, 61 in hand, same names in the same order. Diff 0.
 
-### Perf (Mac, 9 rounds, median; ratio = Pruv / hand)
+### Perf (Mac only, PC re-measure pending; 9 rounds, median; ratio = Pruv / hand)
 
-PC Linux lane: `linuxrun.sh` gave exit 90 (lane off by user), and perf runs on the Mac anyway.
+The PC Linux lane is off by user decision (`linuxrun.sh` exit 90, `work/gate/LINUX_OFF`), so these cells are Mac
+figures, not gate figures. The harness alternates hand and Pruv rounds per lane (`pair`), so drift hits both. Mac load
+average was 64-85 during the run.
 
 | lane | cell | rs/rust | rs/llvm | allocs (pruv / hand) |
 |---|---|---|---|---|
-| grokfail (`failureOf` + `causeOf`) | M 200 B | 0.911 | 0.638 | 0 / 0 |
-| agyfail (`failureOf` + `causeOf` + `LOST_CONVERSATION`) | M 200 B | 0.885 | 0.712 | 0 / 0 |
-| claude (`failureKind` + `failureCause`) | M 200 B | 0.915 | 0.700 | 0 / 0 |
+| grokfail (`failureOf` + `causeOf`) | M 200 B | 0.913 | 0.733 | 0 / 0 |
+| agyfail (`failureOf` + `causeOf` + `LOST_CONVERSATION`) | M 200 B | 0.923 | 0.726 | 0 / 0 |
+| claude (`failureKind` + `failureCause`) | M 200 B | 0.885 | 0.700 | 0 / 0 |
 | title (`plainTitle` + `lines`) | M 200 B | 1.000 | 1.336 | 1 / 1 |
-| models (`parseModels` + verdict) | M 2 KB / 10 lines | 0.922 | 0.798 | 48 / 48 |
-| grokfail | L 1 MB | **1.843** | **1.224** | 0 / 0 |
-| agyfail | L 1 MB | 0.626 | 0.471 | 0 / 0 |
-| claude | L 1 MB | 0.868 | 0.940 | 0 / 0 |
-| title | L 1 MB | **2.048** | **3.418** | 1 / 1 |
-| models | L 1 MB / 10,000 lines | **1.131** | 0.815 | 34340 / 34340 |
+| models (`parseModels` + verdict) | M 2 KB / 10 lines | **1.143** | 0.848 | 48 / 48 |
+| grokfail | L 1 MB | **1.089** | 0.709 | 0 / 0 |
+| agyfail | L 1 MB | 1.032 | 0.708 | 0 / 0 |
+| claude | L 1 MB | **1.054** | 0.575 | 0 / 0 |
+| title | L 1 MB | 0.793 | 0.581 | 1 / 1 |
+| models | L 1 MB / 10,000 lines | 0.912 | 1.033 | 34340 / 34340 |
 
-- models L rs/rust 1.131 > 1.05: the per-model `vec_push(move out, ...)` (LMAPAY-P1, VEC-PUSH-1). No workaround.
-- grokfail L and title L are over 1.05 on both back ends with equal allocations: the byte loops of `has_ci` /
-  `hook_cut` compile slower than the hand's on a 1 MB miss text (new row LMAPBK-P1). M 200 B, the real error size,
-  is under 1.05 except title on rs/llvm (125 vs 167 ns, timer grain). Not worked around.
+- models M rs/rust 1.143 > 1.05: the per-model `vec_push(move out, ...)` (LMAPAY-P1, VEC-PUSH-1). No workaround.
+- grokfail L 1.089 and claude L 1.054 on rs/rust only, equal allocations, under a loaded Mac; the PC re-measure decides.
+- title M rs/llvm is 125 vs 167 ns, the timer grain.
+- An earlier run that timed all hand rounds and then all Pruv rounds showed title L 2.0-3.4 and grokfail L 1.2-1.8;
+  alternating rounds removed that, so no new perf row is opened.
 
 ## Gaps cited
 
 LMAPAH-G1 (struct result, one entry per field), LMAPAL-G2 (`pub const` not exported), LMAPAM-P1 (no Vec-of-records),
 LMAPAS-G1 (`Option<String>` param), LG-11 (`Option` / struct result), LG-16, LG-19/20/26, LMAPAR-G1/G2, LMAPBB-G1
-(Set as Vec + linear find), LGLLVM6-V1, LMAPAY-P1 / VEC-PUSH-1 (models L), LMAPI-N2 / CE-F1..F3. New: LMAPBK-P1.
+(Set as Vec + linear find), LGLLVM6-V1, LMAPAY-P1 / VEC-PUSH-1 (models M), LMAPI-N2 / CE-F1..F3.

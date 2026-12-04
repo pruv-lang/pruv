@@ -113,18 +113,25 @@ fn case(line: &str) -> String {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
-/// one lane: rounds of `f`, median ns and allocs per round, and a check value folded from the results
-fn lane(name: &str, n: &str, rounds: usize, mut f: impl FnMut() -> u64) {
-    let check = f();
-    let mut times = Vec::new();
-    let a0 = ALLOCS.load(Ordering::Relaxed);
+/// one hand / Pruv lane pair, timed alternately (hand round, Pruv round, ...) so drift hits both: median ns and allocs
+/// per round, and a check value folded from the results
+fn pair(name: &str, n: &str, rounds: usize, mut fh: impl FnMut() -> u64, mut fp: impl FnMut() -> u64) {
+    let (ch, cp) = (fh(), fp());
+    let (mut th, mut tp, mut ah, mut ap) = (Vec::new(), Vec::new(), 0u64, 0u64);
     for _ in 0..rounds {
+        let a0 = ALLOCS.load(Ordering::Relaxed);
         let t0 = Instant::now();
-        black_box(f());
-        times.push(t0.elapsed().as_nanos());
+        black_box(fh());
+        th.push(t0.elapsed().as_nanos());
+        let a1 = ALLOCS.load(Ordering::Relaxed);
+        let t1 = Instant::now();
+        black_box(fp());
+        tp.push(t1.elapsed().as_nanos());
+        ah += a1 - a0;
+        ap += ALLOCS.load(Ordering::Relaxed) - a1;
     }
-    let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-    println!("{{\"lane\":\"{name}\",\"n\":\"{n}\",\"median_ns\":{},\"allocs_per_round\":{allocs},\"check\":{check}}}", median(times));
+    println!("{{\"lane\":\"{name}_hand\",\"n\":\"{n}\",\"median_ns\":{},\"allocs_per_round\":{},\"check\":{ch}}}", median(th), ah / rounds as u64);
+    println!("{{\"lane\":\"{name}_pruv\",\"n\":\"{n}\",\"median_ns\":{},\"allocs_per_round\":{},\"check\":{cp}}}", median(tp), ap / rounds as u64);
 }
 
 /// classifier text of `n` bytes with no pattern hit: ASCII words with near-miss prefixes and an astral char
@@ -152,18 +159,18 @@ fn models_text(n: usize, lines: usize) -> String {
 fn perf(rounds: usize, nclass: usize, nmodels: usize, nlines: usize) {
     let t = class_text(nclass);
     let n = format!("{nclass}");
-    lane("grokfail_hand", &n, rounds, || hand::grok_failure_of(&t) as u64 + hand::grok_cause_of(&t) as u64);
-    lane("grokfail_pruv", &n, rounds, || sol::grok_failure_of(&t) as u64 + sol::grok_cause_of(&t) as u64);
-    lane("agyfail_hand", &n, rounds, || hand::agy_failure_of(&t) as u64 + hand::agy_cause_of(&t) as u64 + hand::lost_conversation(&t) as u64);
-    lane("agyfail_pruv", &n, rounds, || sol::agy_failure_of(&t) as u64 + sol::agy_cause_of(&t) as u64 + sol::lost_conversation(&t) as u64);
-    lane("claude_hand", &n, rounds, || hand::claude_failure_kind(false, "", &t, false) as u64 + hand::claude_failure_cause(false, "", &t) as u64);
-    lane("claude_pruv", &n, rounds, || sol::claude_failure_kind(false, "", &t, false) as u64 + sol::claude_failure_cause(false, "", &t) as u64);
-    lane("title_hand", &n, rounds, || hand::plain_title_text(true, &t).len() as u64 + hand::lines(&t) as u64);
-    lane("title_pruv", &n, rounds, || sol::plain_title_text(true, &t).bytes().len() as u64 + sol::lines(&t) as u64);
+    pair("grokfail", &n, rounds, || hand::grok_failure_of(&t) as u64 + hand::grok_cause_of(&t) as u64,
+         || sol::grok_failure_of(&t) as u64 + sol::grok_cause_of(&t) as u64);
+    pair("agyfail", &n, rounds, || hand::agy_failure_of(&t) as u64 + hand::agy_cause_of(&t) as u64 + hand::lost_conversation(&t) as u64,
+         || sol::agy_failure_of(&t) as u64 + sol::agy_cause_of(&t) as u64 + sol::lost_conversation(&t) as u64);
+    pair("claude", &n, rounds, || hand::claude_failure_kind(false, "", &t, false) as u64 + hand::claude_failure_cause(false, "", &t) as u64,
+         || sol::claude_failure_kind(false, "", &t, false) as u64 + sol::claude_failure_cause(false, "", &t) as u64);
+    pair("title", &n, rounds, || hand::plain_title_text(true, &t).len() as u64 + hand::lines(&t) as u64,
+         || sol::plain_title_text(true, &t).bytes().len() as u64 + sol::lines(&t) as u64);
     let m = models_text(nmodels, nlines);
     let n = format!("{nmodels}/{nlines}");
-    lane("models_hand", &n, rounds, || hand::parse_models_ids(&m).len() as u64 + hand::models_state(true, 0, &m, "") as u64);
-    lane("models_pruv", &n, rounds, || sol::parse_models_ids(&m).len() as u64 + sol::models_state(true, 0, &m, "") as u64);
+    pair("models", &n, rounds, || hand::parse_models_ids(&m).len() as u64 + hand::models_state(true, 0, &m, "") as u64,
+         || sol::parse_models_ids(&m).len() as u64 + sol::models_state(true, 0, &m, "") as u64);
 }
 
 fn main() {
