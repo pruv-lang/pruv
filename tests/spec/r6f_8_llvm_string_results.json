@@ -5,14 +5,23 @@
     "pub fn maybe(n: i64) -> ::std::result::Result<::std::option::Option<::std::string::String>, i64>"
   ],
   "run": {
-    "backends": ["rust", "llvm"],
+    "backends": [
+      "rust",
+      "llvm"
+    ],
     "exit": 0,
-    "flags_matrix": [[], ["--no-verify"]],
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
     "alloc_balance": true,
     "stdout_lines": [
       "Some(\"abc\") None",
       "Ok(\"hi\") Err(1)",
       "Ok(Some(\"x\")) Ok(None) Err(-3)"
-    ]
+    ],
+    "alloc_adopted": 3
   }
 }

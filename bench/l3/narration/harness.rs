@@ -1,18 +1,14 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AA harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@ (everything above the ENTRIES line on rs/llvm) and @TXT@ (the progress entry, a bare
-// Vec<String> result: the same file on rs/rust, a stub on rs/llvm where it waits, so TXT_WAIT is true).
+// The compiled Pruv module is @SOL@ (the progress entry is a bare Vec<String> result on both backends, LG-27).
 // The hand Rust is @HAND@. Texts are hex UTF-8 (`-` is the empty text). A Pruv String result is read through @SB@:
 // `.as_bytes()` on rs/rust, `.as_slice()` of the PruvOwned<u8> the rs/llvm entry returns.
 #[path = "@SOL@"] mod sol;
-#[path = "@TXT@"] mod txt;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
-
-const TXT_WAIT: bool = @TXTWAIT@;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
@@ -52,7 +48,7 @@ fn case(line: &str) -> String {
         "B" => ("S".to_string() + &hx(hand::split_progress_body(&t, s).as_bytes()), "S".to_string() + &hx(sol::split_progress_body(&t, s)@SB@)),
         "E" => (flag(hand::split_progress_ends(&t, s)), flag(sol::split_progress_ends(&t, s))),
         "P" => (words(hand::split_progress_progress(&t, s)),
-                if TXT_WAIT { "wait".into() } else { words(txt::split_progress_progress(&t, s)) }),
+                words(sol::split_progress_progress(&t, s))),
         _ => panic!("bad case {line}"),
     };
     format!("{h}\t{p}")
@@ -95,7 +91,7 @@ fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
 fn perf(rounds: usize, n: usize) {
     let it = inputs(n);
-    let mut lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
+    let lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
         ("strip_hand", Box::new(|| (0..n).map(|i| hand::strip_markers(black_box(&it[i])).len() as u64).sum())),
         ("strip_pruv", Box::new(|| (0..n).map(|i| sol::strip_markers(black_box(&it[i]))@SB@.len() as u64).sum())),
         ("body_hand", Box::new(|| (0..n).map(|i| hand::split_progress_body(black_box(&it[i]), false).len() as u64).sum())),
@@ -103,10 +99,8 @@ fn perf(rounds: usize, n: usize) {
         ("ends_hand", Box::new(|| (0..n).map(|i| hand::split_progress_ends(black_box(&it[i]), true) as u64).sum())),
         ("ends_pruv", Box::new(|| (0..n).map(|i| sol::split_progress_ends(black_box(&it[i]), true) as u64).sum())),
         ("progress_hand", Box::new(|| (0..n).map(|i| hand::split_progress_progress(black_box(&it[i]), false).len() as u64).sum())),
+        ("progress_pruv", Box::new(|| (0..n).map(|i| sol::split_progress_progress(black_box(&it[i]), false).len() as u64).sum())),
     ];
-    if !TXT_WAIT {
-        lanes.push(("progress_pruv", Box::new(|| (0..n).map(|i| txt::split_progress_progress(black_box(&it[i]), false).len() as u64).sum())));
-    }
     for (name, f) in lanes.iter() {
         black_box(f());
         let mut times = Vec::new();
