@@ -3023,6 +3023,10 @@ impl Checker {
             !self.funcs.contains_key(*n) && (collection_catalog(n)
                 || *n == "map_lookup" && targs[0].to_key() == "string"));
         if let Some(name) = catalog_collection {
+            // R-6e-5 (LG-16): map_contains keys are String or i64 only
+            if name == "map_contains" && targs[0] != i64t() && targs[0].to_key() != "string" {
+                return Err(terr(line, col, "type_mismatch", "map_contains requires String or i64 keys", ""));
+            }
             if name == "vec_extend_from_slice" && targs[0] != i64t() && targs[0] != boolt() {
                 return Err(terr(line, col, "foreign_owned_type", "vec_extend_from_slice requires i64 or bool elements", ""));
             }
@@ -3819,6 +3823,10 @@ impl Checker {
                     && v.owner.is_none() && v.args.is_empty() && crate::gtype::tuple_components(&v.name).is_none();
                 plain_struct && self.invariant_owner(&vk).is_none()
                     && (self.is_result_record(v)
+                            // R-6f-16: only the record's own `Option<String>` fields are exempt
+                            && self.decls.get(&v.name).into_iter().flat_map(|d| decl_fields(d))
+                                .all(|(_, fd)| fd.ty == "option<string>"
+                                    || !self.holds_owned_option(&GType::from_key(&fd.ty), &mut HashSet::new()))
                         || !dependencies(v).iter().any(|n| self.extended.contains(n))
                             && !v.contains_collection() && !v.has_buffer_value() && !self.holds_owned_option(v, &mut HashSet::new()))
             };

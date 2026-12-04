@@ -1099,9 +1099,12 @@ fn tree_count(t: Tree) -> i64
   `map_contains(m, k) -> bool` (LG-16, 2026-12-05) is a read membership test on `HashMap<i64, V>` and
   `HashMap<String, V>`: it borrows the key like `map_get`, Rust prints `m.contains_key(k)`, and the verifier models it
   as "`map_get(m, k)` is `Some`", so the two always agree; it may also appear in contracts. LLVM has no lowering for it
-  yet and refuses it as `codegen/unsupported_type` "map_contains needs the Rust backend" (lane L follow-up LG16-L1).
-  Tests: [accept](tests/spec/r6e_5_map_contains.pruv), [proof](tests/spec/r6e_5_map_contains_wrong.pruv),
-  [key type](tests/spec/r6e_5_map_contains_key.pruv), [LLVM](tests/spec/r6e_5_map_contains_llvm.pruv).
+  yet and refuses it as `codegen/unsupported_type` "map_contains needs the Rust backend", also when it appears only in a
+  contract (lane L follow-up LG16-L1). Keys are `String` or `i64` only; another key type is `type/type_mismatch`.
+  Tests: [accept](tests/spec/r6e_5_map_contains.pruv), [field keys](tests/spec/r6e_5_map_contains_field.pruv),
+  [proof](tests/spec/r6e_5_map_contains_wrong.pruv), [key type](tests/spec/r6e_5_map_contains_key.pruv),
+  [bool key](tests/spec/r6e_5_map_contains_bool_key.pruv), [LLVM](tests/spec/r6e_5_map_contains_llvm.pruv),
+  [LLVM requires](tests/spec/r6e_5_map_contains_llvm_req.pruv).
 - R-6e-5a **`[u16]`-keyed maps (SD-LANG-31).** `HashMap<[u16], V>` with `V` `i64` or `bool` is allowed as a local,
   parameter or return type. `[u16]` is accepted only as the first type argument of `HashMap` and of the
   `map_*` functions; anywhere else it stays `parse/small_int_unsupported` or `type/small_int_unsupported`
@@ -2458,13 +2461,14 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
 - R-6f-17 **`HashMap<String, V>` at the entry boundary (LG-16, 2026-12-05).** A Rust host entry may take a read
   `HashMap<String, V>` parameter and return an owned `HashMap<String, V>` result, where `V` is `i64`, `bool` or a plain
   non-generic struct without an invariant that is either a plain host value or an R-6f-3 / R-6f-16 result record (so
-  `String` and `Option<String>` fields are fine). The parameter is lent as `&::std::collections::HashMap<String, V>` and
+  `String` and `Option<String>` fields are fine; a record's other fields get the R-6f-16 check). The parameter is lent as `&::std::collections::HashMap<String, V>` and
   the result moves out by value, the same shape hand Rust writes (no key lists or word packets). The parameter checks
-  the map length and each key and `String` field length (`< 2^40`) at the entry like any owned host input. `take` and
+  the map length and each key and `String` field length (`<= 2^40`) at the entry like any owned host input. `take` and
   `inout` map parameters, non-`String` keys and other `V` stay rejected (`type/entry_signature`, `type/inout_type`);
   `String` and `Option<String>` are not map values (R-6e-5), so wrap them in a struct. LLVM has no host map form yet and
   keeps `codegen/unsupported_type` (lane L follow-up LG16-L1). Tests: [runtime](tests/spec/r6f_17_host_map.pruv),
-  reject [take](tests/spec/r6f_17_take.pruv), [i64 key](tests/spec/r6f_17_int_key.pruv), [LLVM](tests/spec/r6f_17_llvm.pruv).
+  reject [take](tests/spec/r6f_17_take.pruv), [i64 key](tests/spec/r6f_17_int_key.pruv),
+  [Option field](tests/spec/r6f_17_option_field.pruv), [LLVM](tests/spec/r6f_17_llvm.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run
