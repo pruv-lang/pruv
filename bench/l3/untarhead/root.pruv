@@ -1,0 +1,580 @@
+// LMAP-BP: tar header and entry names from Lair src/desktop/update/untar.ts and unpack.ts at 62c32494, ported from
+// hand/untarhead.rs with the same structure (README.md has the structure table and the known differences).
+//
+// Codes (the TS throws become i64 codes; the i18n text stays on the host):
+//   header_verdict: 0 zero block, 1 end (second zero block), 2 `L` long-name header, 3 directory entry, 4 file entry;
+//   errors -1 unsupported, -2 unreadable, -3 too large, -4 entry kind bad, -5 top folder,
+//   -11..-14 package unsafe with bad_entry_name reason 1..4.
+//   bad_entry_name: 0 none, 1 odd char, 2 absolute, 3 parent, 4 odd part.
+
+// ---------------------------------------------------------------- BLOCK, MAX_BYTES, MAX_ENTRIES, MAX_LONG_NAME
+pub fn block_size() -> i64
+  ensures result == 512
+{
+  return 512;
+}
+
+pub fn max_bytes() -> i64
+  ensures result == 8589934592
+{
+  return 8589934592;
+}
+
+pub fn max_entries() -> i64
+  ensures result == 200000
+{
+  return 200000;
+}
+
+pub fn max_long_name() -> i64
+  ensures result == 4096
+{
+  return 4096;
+}
+
+// ---------------------------------------------------------------- text
+// the field up to its first NUL, latin1: byte b is U+00bb, returned as UTF-8
+pub fn field_text(block: [u8], start: i64, length: i64) -> String ! alloc
+  requires 0 <= start && 0 <= length && start + length <= len(block) && length <= 4096
+  ensures len(result) <= 2 * length
+  ensures length > 0 && block[start] == 0 ==> len(result) == 0
+  ensures (forall q in start..start + length: 1 <= block[q] && block[q] <= 127) ==> len(result) == length
+{
+  let mut end: i64 = 0;
+  while end < length && block[start + end] != 0
+    invariant 0 <= end && end <= length
+    invariant forall q in start..start + end: block[q] != 0
+    decreases length - end
+  {
+    end = end + 1;
+  }
+  let mut out: String = string_with_capacity(2 * end);
+  let mut i: i64 = 0;
+  while i < end
+    invariant 0 <= i && i <= end
+    invariant len(out) <= 2 * i
+    invariant (forall q in start..start + i: block[q] <= 127) ==> len(out) == i
+    decreases end - i
+  {
+    out = string_push_char(move out, block[start + i]);
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- octal
+// value >= 0, or -1 unsupported (base-256), -2 unreadable
+pub fn octal(block: [u8], start: i64, length: i64) -> i64
+  requires 0 <= start && 1 <= length && length <= 12 && start + length <= len(block)
+  ensures -2 <= result && result <= 68719476735
+  ensures (block[start] >= 128) == (result == -1)
+  ensures block[start] < 128 && block[start] != 32 && (block[start] < 48 || block[start] > 55) ==> result == -2
+  ensures (forall q in start..start + length: block[q] == 0) ==> result == -2
+  ensures 48 <= block[start] && block[start] <= 55 && (forall q in start + 1..start + length: block[q] == 0) ==> result == block[start] - 48
+{
+  if block[start] >= 128 {
+    return -1;
+  }
+  let mut lo: i64 = start;
+  let mut hi: i64 = start + length;
+  while lo < hi && block[lo] == 32
+    invariant start <= lo && lo <= hi && hi == start + length
+    invariant block[start] != 32 ==> lo == start
+    decreases hi - lo
+  {
+    lo = lo + 1;
+  }
+  while hi > lo && (block[hi - 1] == 0 || block[hi - 1] == 32)
+    invariant start <= lo && lo <= hi && hi <= start + length
+    invariant block[start] != 32 ==> lo == start
+    invariant forall q in hi..start + length: block[q] == 0 || block[q] == 32
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  if lo == hi {
+    return -2;
+  }
+  let mut v: i64 = 0;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant start <= lo && lo <= k && k <= hi && hi <= start + length && 0 <= v
+    invariant block[start] != 32 ==> lo == start
+    invariant k > lo ==> (48 <= block[lo] && block[lo] <= 55)
+    invariant k - lo <= 1 ==> v <= 7
+    invariant k - lo <= 2 ==> v <= 63
+    invariant k - lo <= 3 ==> v <= 511
+    invariant k - lo <= 4 ==> v <= 4095
+    invariant k - lo <= 5 ==> v <= 32767
+    invariant k - lo <= 6 ==> v <= 262143
+    invariant k - lo <= 7 ==> v <= 2097151
+    invariant k - lo <= 8 ==> v <= 16777215
+    invariant k - lo <= 9 ==> v <= 134217727
+    invariant k - lo <= 10 ==> v <= 1073741823
+    invariant k - lo <= 11 ==> v <= 8589934591
+    invariant v <= 68719476735
+    invariant k == lo ==> v == 0
+    invariant k == lo + 1 ==> v == block[lo] - 48
+    invariant (forall q in start..start + length: block[q] == 0) ==> k == lo
+    decreases hi - k
+  {
+    let d: i64 = block[k];
+    if d < 48 || d > 55 {
+      return -2;
+    }
+    v = v * 8 + (d - 48);
+    k = k + 1;
+  }
+  return v;
+}
+
+// ---------------------------------------------------------------- checksumOk
+// 1 ok, 0 mismatch, or the octal error of the checksum field
+pub fn checksum_ok(block: [u8]) -> i64
+  requires len(block) == 512
+  ensures -2 <= result && result <= 1
+  ensures (block[148] >= 128) == (result == -1)
+  ensures block[148] == 48 && (forall q in 149..156: block[q] == 0) ==> result == 0
+{
+  let mut sum: i64 = 0;
+  let mut i: i64 = 0;
+  while i < 512
+    invariant 0 <= i && i <= 512 && 0 <= sum && sum <= 255 * i
+    invariant i <= 148 || i >= 156 || sum >= 32 * (i - 148)
+    invariant i < 156 || sum >= 256
+    decreases 512 - i
+  {
+    if i >= 148 && i < 156 {
+      sum = sum + 32;
+    } else {
+      sum = sum + block[i];
+    }
+    i = i + 1;
+  }
+  let stored: i64 = octal(block, 148, 8);
+  if stored < 0 {
+    return stored;
+  }
+  if stored == sum {
+    return 1;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- header (extractTarGz, about line 96)
+fn is_zero_block(block: [u8]) -> bool
+  requires len(block) == 512
+  ensures result == (forall q in 0..512: block[q] == 0)
+{
+  let mut i: i64 = 0;
+  while i < 512
+    invariant 0 <= i && i <= 512
+    invariant forall q in 0..i: block[q] == 0
+    decreases 512 - i
+  {
+    if block[i] != 0 {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// magic 257..265: 1 posix `ustar\0` `00`, 2 gnu `ustar  \0`, 0 other
+fn magic_kind(block: [u8]) -> i64
+  requires len(block) == 512
+  ensures 0 <= result && result <= 2
+{
+  if eq_range(block, 257, "ustar\000", 0, 8) {
+    return 1;
+  }
+  if eq_range(block, 257, "ustar  \0", 0, 8) {
+    return 2;
+  }
+  return 0;
+}
+
+// name = longName ?? (prefix ? `${prefix}/${short}` : short), latin1 as UTF-8
+fn entry_name(block: [u8], posix: bool, long_has: bool, long_name: str) -> String ! alloc
+  requires len(block) == 512
+  ensures long_has ==> len(result) == len(long_name)
+{
+  if long_has {
+    return string_from(long_name);
+  }
+  let short: String = field_text(block, 0, 100);
+  if posix && block[345] != 0 {
+    let mut name: String = field_text(block, 345, 155);
+    name = string_push_char(move name, 47);
+    name = string_push_str(move name, string_into_str(move short));
+    return move name;
+  }
+  return move short;
+}
+
+pub fn header_verdict(block: [u8], zeros: i64, long_has: bool, long_name: str, entries: i64, top_has: bool, top: str) -> i64 ! alloc
+  requires len(block) == 512 && 0 <= zeros && zeros <= 1 && 0 <= entries && entries <= 200000
+  ensures -14 <= result && result <= 4
+  ensures (forall q in 0..512: block[q] == 0) && !long_has ==> result == zeros
+  ensures (forall q in 0..512: block[q] == 0) && long_has ==> result == -2
+  ensures !(forall q in 0..512: block[q] == 0) && zeros == 1 ==> result == -2
+  ensures !(forall q in 0..512: block[q] == 0) && zeros == 0 && block[148] >= 128 ==> result == -1
+{
+  if is_zero_block(block) {
+    if long_has {
+      return -2;
+    }
+    if zeros + 1 == 2 {
+      return 1;
+    }
+    return 0;
+  }
+  if zeros > 0 {
+    return -2;
+  }
+  let sum: i64 = checksum_ok(block);
+  if sum < 0 {
+    return sum;
+  }
+  if sum == 0 {
+    return -2;
+  }
+  let magic: i64 = magic_kind(block);
+  if magic == 0 {
+    return -1;
+  }
+  let flag: i64 = block[156];
+  let size: i64 = octal(block, 124, 12);
+  if size < 0 {
+    return size;
+  }
+  if flag == 76 {
+    if long_has {
+      return -2;
+    }
+    if size == 0 || size > max_long_name() {
+      return -3;
+    }
+    return 2;
+  }
+  let name: str = string_into_str(entry_name(block, magic == 1, long_has, long_name));
+  if flag != 48 && flag != 0 && flag != 53 {
+    return -4;
+  }
+  if entries + 1 > max_entries() {
+    return -3;
+  }
+  let problem: i64 = bad_entry_name(name);
+  if problem != 0 {
+    return -10 - problem;
+  }
+  let is_dir: bool = flag == 53;
+  let n: i64 = len(name);
+  let slash_end: bool = name[n - 1] == 47;
+  if !is_dir && slash_end {
+    return -4;
+  }
+  if is_dir && size != 0 {
+    return -2;
+  }
+  let mut clean: i64 = n;
+  if slash_end {
+    clean = n - 1;
+  }
+  let mut first: i64 = 0;
+  while first < clean && name[first] != 47
+    invariant 0 <= first && first <= clean
+    decreases clean - first
+  {
+    first = first + 1;
+  }
+  if (top_has && !(first == len(top) && eq_range(name, 0, top, 0, first))) || (!is_dir && first == clean) {
+    return -5;
+  }
+  if is_dir {
+    return 3;
+  }
+  return 4;
+}
+
+// the clean name (one trailing '/' cut) of a directory or file entry
+pub fn header_name(block: [u8], long_has: bool, long_name: str) -> String ! alloc
+  requires len(block) == 512
+  ensures long_has ==> len(result) <= len(long_name) && len(long_name) <= len(result) + 1
+{
+  let mut name: String = entry_name(block, magic_kind(block) == 1, long_has, long_name);
+  if len(name) > 0 && string_byte(name, len(name) - 1) == 47 {
+    let cut: i64 = len(name) - 1;
+    name = string_truncate(move name, cut);
+  }
+  return move name;
+}
+
+pub fn header_size(block: [u8]) -> i64
+  requires len(block) == 512
+  ensures -2 <= result && result <= 68719476735
+{
+  return octal(block, 124, 12);
+}
+
+pub fn body_pad(size: i64) -> i64
+  requires 0 <= size
+  ensures 0 <= result && result < 512 && (size + result) % 512 == 0
+{
+  return (512 - size % 512) % 512;
+}
+
+// parts[0] of a clean name (the top folder)
+pub fn top_part(name: str) -> String ! alloc
+  ensures len(result) <= len(name)
+  ensures (forall q in 0..len(name): name[q] != 47) ==> len(result) == len(name)
+  ensures len(name) > 0 && name[0] == 47 ==> len(result) == 0
+{
+  let mut first: i64 = 0;
+  while first < len(name) && name[first] != 47
+    invariant 0 <= first && first <= len(name)
+    invariant forall q in 0..first: name[q] != 47
+    decreases len(name) - first
+  {
+    first = first + 1;
+  }
+  return string_from(subview(name, 0, first));
+}
+
+// total += size; total > MAX_BYTES -> too large (-3)
+pub fn add_total(total: i64, size: i64) -> i64
+  requires 0 <= total && total <= 8589934592 && 0 <= size && size <= 68719476735
+  ensures total + size > 8589934592 ==> result == -3
+  ensures total + size <= 8589934592 ==> result == total + size
+{
+  if total + size > max_bytes() {
+    return -3;
+  }
+  return total + size;
+}
+
+// (octal(block, 100, 8) & 0o111) !== 0 ? 0o755 : 0o644, or the octal error
+pub fn header_mode(block: [u8]) -> i64
+  requires len(block) == 512
+  ensures result == -1 || result == -2 || result == 493 || result == 420
+  ensures (block[100] >= 128) == (result == -1)
+  ensures block[100] == 55 && (forall q in 101..108: block[q] == 0) ==> result == 493
+  ensures block[100] == 54 && (forall q in 101..108: block[q] == 0) ==> result == 420
+{
+  let mode: i64 = octal(block, 100, 8);
+  if mode < 0 {
+    return mode;
+  }
+  if mode % 2 == 1 || (mode / 8) % 2 == 1 || (mode / 64) % 2 == 1 {
+    return 493;
+  }
+  return 420;
+}
+
+// ---------------------------------------------------------------- finishBody (about line 157)
+// the long name body with its trailing NULs cut, latin1 as UTF-8
+pub fn long_name_text(bytes: [u8]) -> String ! alloc
+  requires len(bytes) <= 4096
+  ensures len(result) <= 2 * len(bytes)
+  ensures (forall q in 0..len(bytes): bytes[q] == 0) ==> len(result) == 0
+  ensures (forall q in 0..len(bytes): 1 <= bytes[q] && bytes[q] <= 127) ==> len(result) == len(bytes)
+{
+  let mut end: i64 = len(bytes);
+  while end > 0 && bytes[end - 1] == 0
+    invariant 0 <= end && end <= len(bytes)
+    invariant forall q in end..len(bytes): bytes[q] == 0
+    decreases end
+  {
+    end = end - 1;
+  }
+  let mut out: String = string_with_capacity(2 * end);
+  let mut i: i64 = 0;
+  while i < end
+    invariant 0 <= i && i <= end
+    invariant len(out) <= 2 * i
+    invariant (forall q in 0..i: bytes[q] <= 127) ==> len(out) == i
+    decreases end - i
+  {
+    out = string_push_char(move out, bytes[i]);
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- unpack.ts: hasNonAscii, badEntryName
+pub fn has_non_ascii(text: str) -> bool
+  ensures !result == (forall q in 0..len(text): 32 <= text[q] && text[q] <= 126)
+{
+  let mut i: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text)
+    invariant forall q in 0..i: 32 <= text[q] && text[q] <= 126
+    decreases len(text) - i
+  {
+    if text[i] < 32 || text[i] > 126 {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn bad_entry_name(name: str) -> i64
+  ensures 0 <= result && result <= 4
+  ensures len(name) == 0 ==> result == 4
+  ensures len(name) > 0 && (name[0] == 0 || name[0] == 92) ==> result == 1
+  ensures result != 1 ==> (forall q in 0..len(name): 32 <= name[q] && name[q] <= 126 && name[q] != 92)
+  ensures result != 1 && len(name) > 0 && name[0] == 47 ==> result == 2
+{
+  let n: i64 = len(name);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant forall q in 0..i: name[q] != 0 && name[q] != 92
+    decreases n - i
+  {
+    if name[i] == 0 || name[i] == 92 {
+      return 1;
+    }
+    i = i + 1;
+  }
+  if has_non_ascii(name) {
+    return 1;
+  }
+  if (n > 0 && name[0] == 47) || (n >= 2 && ((name[0] >= 65 && name[0] <= 90) || (name[0] >= 97 && name[0] <= 122)) && name[1] == 58) {
+    return 2;
+  }
+  let mut end: i64 = n;
+  if n > 0 && name[n - 1] == 47 {
+    end = n - 1;
+  }
+  let mut parent: bool = false;
+  let mut odd: bool = false;
+  let mut a: i64 = 0;
+  while true
+    invariant 0 <= a && a <= end
+    invariant n == 0 ==> (a == 0 && !parent)
+    decreases end - a
+  {
+    let mut b: i64 = a;
+    while b < end && name[b] != 47
+      invariant a <= b && b <= end
+      decreases end - b
+    {
+      b = b + 1;
+    }
+    if b - a == 2 && name[a] == 46 && name[a + 1] == 46 {
+      parent = true;
+    }
+    if b == a || (b - a == 1 && name[a] == 46) {
+      odd = true;
+    }
+    if b == end {
+      break;
+    }
+    a = b + 1;
+  }
+  if parent {
+    return 3;
+  }
+  if odd {
+    return 4;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- partsOf, frameworksRoot
+pub fn parts_of(name: str) -> Vec<String> ! alloc
+  ensures 1 <= len(result) && len(result) <= len(name) + 1
+  ensures len(name) == 0 ==> len(result) == 1
+  ensures (forall q in 0..len(name): name[q] != 47) ==> len(result) == 1
+{
+  let n: i64 = len(name);
+  let mut end: i64 = n;
+  if n > 0 && name[n - 1] == 47 {
+    end = n - 1;
+  }
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut a: i64 = 0;
+  while true
+    invariant 0 <= a && a <= end && len(out) <= a
+    invariant a == 0 ==> len(out) == 0
+    invariant a == 0 || name[a - 1] == 47
+    decreases end - a
+  {
+    let mut b: i64 = a;
+    while b < end && name[b] != 47
+      invariant a <= b && b <= end
+      invariant forall q in a..b: name[q] != 47
+      decreases end - b
+    {
+      b = b + 1;
+    }
+    out = vec_push::<String>(move out, string_from(subview(name, a, b)));
+    if b == end {
+      break;
+    }
+    a = b + 1;
+  }
+  return move out;
+}
+
+// p.length > 4 && p.endsWith('.app')
+fn app_name(p: str) -> bool
+  ensures result == (len(p) > 4 && p[len(p) - 4] == 46 && p[len(p) - 3] == 97 && p[len(p) - 2] == 112 && p[len(p) - 1] == 112)
+{
+  return len(p) > 4 && eq_range(p, len(p) - 4, ".app", 0, 4);
+}
+
+// the index i + 3 where <x>.app/Contents/Frameworks ends, or -1
+fn frameworks_end(parts: Vec<String>) -> i64
+  ensures result == -1 || (3 <= result && result < len(parts))
+  ensures len(parts) < 4 ==> result == -1
+{
+  let mut i: i64 = 0;
+  while i + 3 < len(parts)
+    invariant 0 <= i && i <= len(parts)
+    decreases len(parts) - i
+  {
+    if app_name(vec_get::<String>(parts, i)) && string_eq(vec_get::<String>(parts, i + 1), "Contents") && string_eq(vec_get::<String>(parts, i + 2), "Frameworks") {
+      return i + 3;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+pub fn frameworks_root_has(parts: Vec<String>) -> bool
+  ensures len(parts) < 4 ==> !result
+{
+  return frameworks_end(parts) >= 0;
+}
+
+// a copy of one part (a Vec<String> element is passed only as a direct borrowed text argument)
+fn copied(t: str) -> String ! alloc
+  ensures len(result) == len(t)
+{
+  return string_from(t);
+}
+
+// parts.slice(0, i + 3), or empty when there is none
+pub fn frameworks_root(parts: Vec<String>) -> Vec<String> ! alloc
+  ensures len(result) == 0 || (3 <= len(result) && len(result) < len(parts))
+  ensures len(parts) < 4 ==> len(result) == 0
+{
+  let end: i64 = frameworks_end(parts);
+  let mut out: Vec<String> = vec_new::<String>();
+  if end < 0 {
+    return move out;
+  }
+  vec_reserve::<String>(inout out, end);
+  let mut k: i64 = 0;
+  while k < end
+    invariant 0 <= k && k <= end && len(out) == k
+    decreases end - k
+  {
+    out = vec_push::<String>(move out, copied(vec_get::<String>(parts, k)));
+    k = k + 1;
+  }
+  return move out;
+}
