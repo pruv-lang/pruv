@@ -205,7 +205,8 @@ fn needs_mangling(n: &str) -> bool {
 /// G2 A5: if there is a [bool] parameter, the binding calls pruv_abi_<f>__typed, which has no byte check.
 fn typed_abi_name(f: &Function) -> String {
     // G2 B2: the same for &str
-    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str") {
+    // LMAPAP-P1: a read Vec<String> also goes through `__typed` (no per-element descriptor / UTF-8 calls)
+    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str" || !p.take && crate::llvmgen::host_vec_string(f, p)) {
         format!("{}__typed", f.name)
     } else {
         f.name.clone()

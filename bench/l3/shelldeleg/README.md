@@ -56,11 +56,9 @@ function definitions, comments, Windows launchers / cmd / pwsh / backtick escape
 - Cases: 13277 (seed 1) and 25277 (seed 7, 6000 random) on rs/rust and rs/llvm: **0 unexplained differences**.
   Cases where Lair and the spec differ are judged by the spec: 75 / 81 on rs/rust (T, M: Unicode white space; K, C, D:
   non-ASCII case and NBSP trim).
-- rs/llvm: the target / mark entries take `(str, bool, Vec<String>)` and return `Option<String>` / i64; the backend
-  refuses them (**LMAPAJ-G1**). run.py builds the full root and requires exactly
-  `codegen/unsupported_type: host entry crate::shell_delegation_<...> has owned collections in its signature, which have no C ABI`,
-  then builds the same root with those three entries private and runs key / shellScripts cases there (0 unexplained);
-  the T / M cases print `wait` (13036 / 25036). If the backend starts accepting the full root, run.py fails and says so.
+- rs/llvm: since LG-LLVM-4 the backend takes the read `Vec<String>` key list next to the `str` / `bool` parameters
+  (SPEC R-6f-9), so run.py builds the full root and runs every case there: 13277 cases, **0 unexplained**
+  (was LMAPAJ-G1: target / mark printed `wait`).
 - Mutants (rs/rust): 16/16 — 15 detected by cases, 1 rejected by the verifier (`lower_off`, ensures). `-S` in the env
   value-option list is dead in the TS too (env -S is taken before the option skip), so its mutant is equivalent and was
   replaced by `env_u`.
@@ -70,9 +68,11 @@ function definitions, comments, Windows launchers / cmd / pwsh / backtick escape
 | lane | rs/rust M (n=2000) | rs/rust L (n=20000) | rs/llvm M | rs/llvm L |
 |---|---|---|---|---|
 | key | 0.946 | 0.929 | 1.045 | 1.124 |
-| target (Linux) | 1.095 | 1.126 | wait | wait |
-| target (Windows) | 1.148 | 1.117 | wait | wait |
-| mark | 1.096 | 1.128 | wait | wait |
+| target (Linux) | 1.095 | 1.126 | carried | carried |
+| target (Windows) | 1.148 | 1.117 | carried | carried |
+| mark | 1.096 | 1.128 | carried | carried |
+
+rs/llvm target / mark cells: the entries build since LG-LLVM-4; perf is carried to the next quiet-lane run.
 
 Allocations: key equal; target / mark +0.5% in Pruv (per command ±1: one more for a script hit through `sudo` /
 `timeout`, one fewer for `sh -c '...'`). Not investigated further; rerun on a quiet lane before reading the 1.1x.
@@ -99,9 +99,7 @@ Bug: none found.
 
 ## Gaps and guards
 
-- LMAPAJ-G1 (rs/llvm): LLVM takes a `Vec<String>` entry parameter only next to plain bool / integer parameters
-  (SPEC R-6f-9); beside the `str` source it is `codegen/unsupported_type`. Row: GAPS.md LG-13 (LLVM half); the same
-  refusal as LMAPAK-N1. Target / mark wait on rs/llvm; no workaround.
+- LMAPAJ-G1 (rs/llvm): closed by LG-LLVM-4 (SPEC R-6f-9, read `Vec<String>` next to read parameters).
 - Recursion: `scan` → `executed` → `scan`/`scan_joined` carries depth measures (`3*(4-depth)+2`, `+1`, `+0`); the
   word loop in `executed` takes a fuel argument (`len(text)+2`, at most MAX_TEXT) that falls by at least one per step.
 - The verifier carries no facts about `Vec<String>` element lengths, so pushes are guarded by `len + piece <= 2^40` and

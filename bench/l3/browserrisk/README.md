@@ -102,10 +102,8 @@ KD rows (the judge's spec column; `judge.mjs` `specSummarize`, `specDialog`, `sp
 
 ## Gap rows
 
-- **LG-13** (rs/llvm `wait`): the full root stops at exactly
-  `codegen/unsupported_type: host entry crate::grants_cover has owned collections in its signature, which have no C ABI`
-  (run.py checks it). A copy where `grants_cover` is not `pub` builds; every other cell runs and the G cells print
-  `wait`. The rs/llvm perf has no grants lane.
+- **LG-13** (LMAPAK-N1): closed by LG-LLVM-4 (SPEC R-6f-9 takes a read `Vec<String>` next to read `str` / `Vec<i64>`
+  parameters); run.py builds the full root on rs/llvm and the G cells run.
 - **LG-2**: `string_eq` is not allowed in a contract, so `judge_dialog`'s `alert ⇒ []` ensures spells the five bytes;
   the body calls `is_alert`, whose ensures is the same byte formula.
 - **LG-26**: `Option<Ratio>` with `f64` fields is not an rs/llvm entry result; `rect_ratio` stays internal and five
@@ -121,7 +119,7 @@ KD rows (the judge's spec column; `judge.mjs` `specSummarize`, `specDialog`, `sp
   phrases; F 8120 / U 3512 / P 4024: every boolean of the facts with name / context / method / origin shapes; D 3153 and
   X 3197: types, empty and white-space messages, 200-unit cuts with pairs; G 3675: modes, grants, origins; S 3187:
   white-space runs, 120-unit cuts with pairs, secret; R 11004: f64 edges incl. `-0`, tiny and huge values).
-  rs/rust 0 unexplained differences; rs/llvm 0 unexplained differences, G `wait` 3675 (LG-13).
+  rs/rust 0 unexplained differences; rs/llvm 0 unexplained differences, G included (LG-LLVM-4; was `wait` 3675, LG-13).
   KD-1/KD-2 judged by the spec column: 2039 (X 365, D 37, S 1637), the same on both lanes.
 - mutants (13): 7 detected by cases, 6 rejected by the verifier:
 
@@ -150,7 +148,7 @@ KD rows (the judge's spec column; `judge.mjs` `specSummarize`, `specDialog`, `sp
 | rs/rust | signature | 0.840 | 0.795 | equal |
 | rs/rust | summary | 0.828 | 0.849 | equal |
 | rs/llvm | facts | 0.828 | 0.827 | equal |
-| rs/llvm | grants | wait (LG-13) | wait | |
+| rs/llvm | grants | carried (builds since LG-LLVM-4; next quiet-lane run) | carried | |
 | rs/llvm | signature | 0.881 | 0.875 | 7871 / 5985 |
 | rs/llvm | summary | 0.930 | 0.940 | 8076 / 7350 |
 

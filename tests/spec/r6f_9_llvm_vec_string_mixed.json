@@ -1,0 +1,25 @@
+{
+  "gen_contains": [
+    "pub fn hits(key: &str, loose: bool, words: &[::std::string::String], more: &[::std::string::String]) -> i64"
+  ],
+  "backend": "llvm",
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "alloc_balance": true,
+    "stdout_lines": [
+      "3 4",
+      "2",
+      "2"
+    ]
+  }
+}

@@ -2,9 +2,8 @@
 // LMAP-AJ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust @HAND@. Texts are hex UTF-8 (`-` is the empty text); a key list is
 // `-` (none) or `k<hex>` items joined by `,`. A Pruv String result is read through @SB@: `.as_bytes()` on rs/rust,
-// `.as_slice()` of the PruvOwned<u8> an rs/llvm entry returns. The target / mark entries are built only with `--cfg tm`:
-// on rs/llvm their (str, bool, Vec<String>) signature is refused (LMAPAJ-G1), so that lane runs K / C / D only and
-// prints `wait` for T / M.
+// `.as_slice()` of the PruvOwned<u8> an rs/llvm entry returns. An Option<String> result is a std String on both backends.
+// Both backends build the target / mark entries (LMAPAJ-G1 closed by LG-LLVM-4).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -44,24 +43,18 @@ fn hit(kind: i64, name: Option<&[u8]>) -> String {
     match name { None => format!("N{kind}"), Some(b) => format!("H{kind}{}", hx(b)) }
 }
 
-#[cfg(tm)]
 fn target(t: &str, w: bool, keys: &Vec<String>) -> (String, String) {
     let hk = hand::configure_shell_scripts(keys);
     let pk = sol::configure_shell_scripts(keys);
     (hit(hand::shell_delegation_target_kind(t, w, &hk), hand::shell_delegation_target_name(t, w, &hk).as_deref().map(str::as_bytes)),
-     hit(sol::shell_delegation_target_kind(t, w, &pk), sol::shell_delegation_target_name(t, w, &pk).as_ref().map(|s| s@SB@)))
+     hit(sol::shell_delegation_target_kind(t, w, &pk), sol::shell_delegation_target_name(t, w, &pk).as_deref().map(str::as_bytes)))
 }
-#[cfg(not(tm))]
-fn target(_: &str, _: bool, _: &Vec<String>) -> (String, String) { ("wait".into(), "wait".into()) }
-#[cfg(tm)]
 fn mark(t: &str, w: bool, keys: &Vec<String>) -> (String, String) {
     let hk = hand::configure_shell_scripts(keys);
     let pk = sol::configure_shell_scripts(keys);
     (opt(hand::shell_delegation_mark(t, w, &hk).as_deref().map(str::as_bytes)),
-     opt(sol::shell_delegation_mark(t, w, &pk).as_ref().map(|s| s@SB@)))
+     opt(sol::shell_delegation_mark(t, w, &pk).as_deref().map(str::as_bytes)))
 }
-#[cfg(not(tm))]
-fn mark(_: &str, _: bool, _: &Vec<String>) -> (String, String) { ("wait".into(), "wait".into()) }
 
 // T w keys hex   shellDelegationTarget(text) after configureShellScripts(keys): N0 or H<kind><name hex>
 // M w keys hex   shellDelegationMark(text): N or S<hex>
@@ -137,17 +130,14 @@ fn perf(rounds: usize, n: usize) {
     }
 }
 
-#[cfg(tm)]
 fn tm_lanes<'a>(lanes: &mut Vec<(&str, Box<dyn Fn() -> u64 + 'a>)>, it: &'a [String], hk: &'a Vec<String>, pk: &'a Vec<String>, n: usize) {
     lanes.push(("target_hand", Box::new(move || (0..n).map(|i| hand::shell_delegation_target_kind(black_box(&it[i]), false, hk) as u64).sum())));
     lanes.push(("target_pruv", Box::new(move || (0..n).map(|i| sol::shell_delegation_target_kind(black_box(&it[i]), false, pk) as u64).sum())));
     lanes.push(("targetw_hand", Box::new(move || (0..n).map(|i| hand::shell_delegation_target_kind(black_box(&it[i]), true, hk) as u64).sum())));
     lanes.push(("targetw_pruv", Box::new(move || (0..n).map(|i| sol::shell_delegation_target_kind(black_box(&it[i]), true, pk) as u64).sum())));
     lanes.push(("mark_hand", Box::new(move || (0..n).map(|i| hand::shell_delegation_mark(black_box(&it[i]), false, hk).map_or(0, |s| s.len() as u64)).sum())));
-    lanes.push(("mark_pruv", Box::new(move || (0..n).map(|i| sol::shell_delegation_mark(black_box(&it[i]), false, pk).map_or(0, |s| s@SB@.len() as u64)).sum())));
+    lanes.push(("mark_pruv", Box::new(move || (0..n).map(|i| sol::shell_delegation_mark(black_box(&it[i]), false, pk).map_or(0, |s| s.len() as u64)).sum())));
 }
-#[cfg(not(tm))]
-fn tm_lanes<'a>(_: &mut Vec<(&str, Box<dyn Fn() -> u64 + 'a>)>, _: &'a [String], _: &'a Vec<String>, _: &'a Vec<String>, _: usize) {}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

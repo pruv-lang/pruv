@@ -2349,11 +2349,16 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `vec_get(words, i)` or the whole vector passed to a function parameter of the same kind checks each string where
   `vec_get` reads it instead, with the same message, so a call that never reads an element has no per-element loop
   (an unread element cannot change the result). Other parameters, `take` ones and `--no-verify` keep the loop.
-  An `inout` `Vec<String>` stays `type/entry_signature`. LLVM (LGAP-LLVM) takes the parameter only next to plain bool /
-  integer parameters (otherwise `codegen/unsupported_type`); its Rust bindings pass a read vector as a view array
+  An `inout` `Vec<String>` stays `type/entry_signature`. LLVM (LGAP-LLVM) checks no cross-argument overlap for the
+  parameter, so it takes a `take` one only next to plain bool / integer parameters, and a read one (LG-LLVM-4,
+  LMAPAJ-G1 / LMAPAK-N1) next to any parameters that are all read (`str`, arrays, `Vec`, other read `Vec<String>`; no
+  `inout` and no `take`); otherwise `codegen/unsupported_type`. Its Rust bindings pass a read vector as a view array
   of `{ptr,len,cap}` triples that sits on the stack for up to 32 strings, so a typical call allocates nothing
-  (PERFRM4-E3, LG-LLVM-2). Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv),
-  [LLVM runtime](tests/spec/r6f_9_llvm_vec_string_param.pruv), [LLVM](tests/spec/r6f_9_llvm.pruv).
+  (PERFRM4-E3, LG-LLVM-2), through the `__typed` entry: the views come from `&[String]` (valid UTF-8, `len == cap`),
+  so that entry checks only each string length against 2^40 inline, without the per-element descriptor and UTF-8
+  calls of the C entry (LMAPAP-P1). Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv),
+  [LLVM runtime](tests/spec/r6f_9_llvm_vec_string_param.pruv), [LLVM mixed](tests/spec/r6f_9_llvm_vec_string_mixed.pruv), [LLVM tuple](tests/spec/r6f_9_llvm_vec_string_tuple.pruv),
+  [LLVM take](tests/spec/r6f_9_llvm.pruv), [LLVM inout](tests/spec/r6f_9_llvm_inout.pruv).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
