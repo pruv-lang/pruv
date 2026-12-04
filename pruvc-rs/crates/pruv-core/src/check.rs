@@ -3692,6 +3692,8 @@ impl Checker {
             return false;
         }
         // R-6f-16 (LMAPAH-G1): an owned `String` or `Option<String>` field also makes a result record
+        // tuples are synthetic structs too; R-6f-16 widens declared struct fields only
+        let strings = strings && crate::gtype::tuple_components(&ty.name).is_none();
         let string_field = |key: &str| strings && (key == "string" || key == "option<string>");
         d.fields.iter().any(|f| GType::from_key(&f.ty).is_collection() || string_field(&f.ty))
             && d.fields.iter().all(|f| {
@@ -3833,6 +3835,10 @@ impl Checker {
                 .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
                 .chain(std::iter::once(("the result".to_string(), f.ret.as_str()))
                     .filter(|_| !string_result && !self.is_result_record(&ret)))
+                // R-6f-16: a result record's own `Option<String>` fields are allowed; its other fields are still checked
+                .chain(self.decls.get(&ret.name).filter(|_| !string_result && self.is_result_record(&ret))
+                    .into_iter().flat_map(|d| decl_fields(d)).map(|(_, fd)| fd.ty.as_str())
+                    .filter(|k| *k != "option<string>").map(|k| ("the result".to_string(), k)))
                 .find(|(_, key)| self.holds_owned_option(&GType::from_key(key), &mut seen));
             if let Some((what, key)) = owned_option {
                 return Err(terr(f.line, f.col, "entry_signature",
@@ -7421,7 +7427,8 @@ impl Checker {
             }
         }
         // R-6g9-3a (LMAPCB-G1): `[]` against a `[T; 0]` is the empty array literal (hand `let a: [&str; 0] = [];`)
-        if let (Expr::StrLit(lit), Some((_, 0))) = (&*e, ty.fixed_parts()) {
+        // Not in contracts: there a fixed array field of a literal must stay a place (`type/fixed_array_operation`).
+        if let (Expr::StrLit(lit), Some((_, 0)), false) = (&*e, ty.fixed_parts(), contract) {
             if lit.empty {
                 let (line, col) = (lit.line, lit.col);
                 *e = Expr::Call(Call { line, col, name: crate::ast::ARRAY_LIST.to_string(), args: Vec::new(), ty: None,
@@ -10707,6 +10714,15 @@ impl Checker {
                     // `s.as_bytes()[a..b] == *b"lit"`), no copy
                     if matches!(arg, Expr::Call(x) if x.name == "subview") {
                         self.expect_user_arg(arg, &strt(), scope, c, true)?;
+                        // only a `str` source; a `[u8]` subview has no str range to compare
+                        if let Expr::Call(x) = &*arg {
+                            if expr_ty(&x.args[0]).as_deref() != Some("str") {
+                                let found = expr_ty(&x.args[0]).clone().unwrap_or_default();
+                                return Err(terr(x.line, x.col, "type_mismatch",
+                                    format!("string_eq over a subview needs a str source, found {}", tn(&GType::from_key(&found))),
+                                    "compare a str range, or copy the bytes first"));
+                            }
+                        }
                         continue;
                     }
                     let got = self.text_expr(arg, scope, c)?;

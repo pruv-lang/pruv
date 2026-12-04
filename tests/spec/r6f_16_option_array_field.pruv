@@ -1,0 +1,8 @@
+// spec: R-6f-16 reject
+// Only a declared Option<String> field is exempt from R-6e-31a; an Option<[i64]> field of a struct result stays rejected.
+pub struct Out { name: String, data: Option<[i64]> }
+
+pub fn f(n: i64) -> Out ! alloc
+{
+  return Out { name: string_new(), data: None };
+}

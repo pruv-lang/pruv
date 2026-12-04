@@ -2435,10 +2435,12 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   Rust entry returns it by value as hand Rust does (`pub fn e(..) -> R`, fields `pub`, `::std::string::String` /
   `::std::option::Option<::std::string::String>`), so the host owns the moved-out strings without a copy; each string
   length is trusted like an R-6p-8 `String` result. Only entry results are widened: an enum payload struct with a
-  `String` field, an `Option<Vec<T>>` or other owned-option field (R-6e-31a), and parameters of such a struct stay
+  `String` field, a tuple result with a `String` component, an `Option<Vec<T>>`, `Option<[T]>` or other owned-option
+  field (R-6e-31a; only a declared `Option<String>` field is exempt), and parameters of such a struct stay
   `type/entry_signature`. LLVM has no host form for it yet and keeps `codegen/unsupported_type` (lane L follow-up
   LGRECOUT-L1). Tests: [runtime](tests/spec/r6f_16_string_record_result.pruv), [LLVM](tests/spec/r6f_16_llvm.pruv),
-  [owned option field](tests/must_reject/r6f_16_option_vec_field.pruv).
+  [owned option field](tests/must_reject/r6f_16_option_vec_field.pruv), reject
+  [`Option<[i64]>` field](tests/spec/r6f_16_option_array_field.pruv), [tuple](tests/spec/r6f_16_tuple_result.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run
@@ -2920,9 +2922,9 @@ borrowed value is live.
   be `subview(t, lo, hi)` of a `str` place, under the R-6g6-3 `str` range rules (`verify/string_slice_range`,
   `verify/utf8_boundary`). The range is compared in place with no temporary, as hand Rust writes
   `s[a..b] == *"lit"` (Rust `t.get_unchecked(lo..hi).as_bytes() == b.as_bytes()` when verified, a checked slice under
-  `--no-verify`; LLVM compares the borrowed bytes). A `String` or `[u8]` source and `subview` in other text builtins stay
-  as before. Tests: [range](tests/spec/r6g6_3a_string_eq_subview.pruv),
-  [unproved cut](tests/spec/r6g6_3a_cut_unproved.pruv).
+  `--no-verify`; LLVM compares the borrowed bytes). A `[u8]` source is `type/type_mismatch`; a `String` source and
+  `subview` in other text builtins stay as before. Tests: [range](tests/spec/r6g6_3a_string_eq_subview.pruv),
+  [unproved cut](tests/spec/r6g6_3a_cut_unproved.pruv), reject [`[u8]` source](tests/spec/r6g6_3a_u8_source.pruv).
 
 ## 6g7. Unit results (LB8)
 
@@ -3108,10 +3110,13 @@ borrowed value is live.
   [call argument](tests/spec/r6g9_3_empty_call_arg.pruv), [string operand](tests/spec/r6g9_3_empty_string_eq.pruv),
   [`ref str`](tests/spec/r6g9_3_empty_ref_str.pruv).
 - R-6g9-3a **Empty fixed tables (LG-REC-OUT LMAPCB-G1, 2026-12-04).** `[]` given an expected type `[T; 0]` (a `let`
-  with that annotation, a `[T; 0]` parameter or field) is the empty array literal, as hand Rust writes
+  with that annotation, a `[T; 0]` field or result) is the empty array literal, as hand Rust writes
   `let names: [&str; 0] = [];`, so a generated `[str; N]` table also works when the source table is empty. It is
-  typed like any array literal of that type; a loop over it runs no body. `[]` elsewhere keeps R-6g9-3.
-  Tests: [empty table](tests/spec/r6g9_3a_empty_table.pruv); reject [`[str; 1]`](tests/spec/r6g9_3a_nonempty_table.pruv).
+  typed like any array literal of that type; a loop over it runs no body. `[]` elsewhere keeps R-6g9-3, including a
+  call argument for a `[T; 0]` parameter (bind it with a `let` first) and any position inside a contract (where a
+  fixed array field of a literal must stay a place).
+  Tests: [empty table](tests/spec/r6g9_3a_empty_table.pruv); reject [`[str; 1]`](tests/spec/r6g9_3a_nonempty_table.pruv),
+  [contract](tests/spec/r6g9_3a_contract_literal.pruv).
 - R-6g9-4 **Path liveness.** A borrow (a `ref` local or a borrowing-struct local) is live at a statement iff
   some control-flow path from that statement reaches a mention of the borrow before its `let` is reached again.
   Paths follow the statements: an `if` goes to either branch, a `match` to any arm, a loop head to its body or
