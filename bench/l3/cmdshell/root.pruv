@@ -1,0 +1,513 @@
+// LMAP-EX: Lair 5ee126a9 src/backend/command-run.ts (TRUSTED_SHELL_FOLDERS l17, chooseShell l26, MODEL_AUTH_ENV l55,
+// commandEnvironment l62, commandResultFile l105, the runCommand outcome half l119) and src/backend/shell-delegation-guard.ts
+// (EXIT_CODE l13, the messages l14-15, shellGuardFolder l20, scriptText l24, isGuardFile l32, writeIfChanged l40,
+// guardFileName l48, prepareShellDelegationGuard l56), the decision halves, ported from hand/cmdshell.rs with the same
+// fns in the same order. fork / IPC / timers / the settle-once flags, realpath / stat / exists, readdir / lstat / read /
+// write / chmod / rm, the env object, i18n and logging stay on the host.
+// Codes: platform 0 darwin, 1 linux, 2 win32, 3 other; shell 0 PowerShell, 1 the given $SHELL, 2 /bin/zsh, 3 /bin/sh;
+// phase 0 not-started, 1 reported, 2 unconfirmed.
+
+// String capacity the builders take (the host texts' bound is far below it).
+const TEXT_MAX: i64 = 1099511627776;
+
+// ---------------------------------------------------------------- shared byte helpers
+// ASCII upper case of a byte (the non-u /i regex fold: no non-ASCII char folds onto ASCII, README "Unit choice").
+fn upper(b: i64) -> i64
+  ensures (b >= 97 && b <= 122) ==> result == b - 32
+  ensures (b < 97 || b > 122) ==> result == b
+{
+  if b >= 97 && b <= 122 {
+    return b - 32;
+  }
+  return b;
+}
+
+// Whether t starts with lit, byte for byte.
+fn starts(t: str, lit: str) -> bool
+  ensures result == (len(lit) <= len(t) && forall k in 0..len(lit): t[k] == lit[k])
+{
+  if len(lit) > len(t) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(lit)
+    invariant 0 <= k && k <= len(lit)
+    invariant forall j in 0..k: t[j] == lit[j]
+    decreases len(lit) - k
+  {
+    if t[k] != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// Whether t[at..at + len(lit)] equals the upper-case ASCII lit after upper-casing.
+fn fold_at(t: str, at: i64, lit: str) -> bool
+  requires 0 <= at && at + len(lit) <= len(t)
+  ensures result ==> forall k in 0..len(lit): (t[at + k] == lit[k] || t[at + k] == lit[k] + 32)
+{
+  let mut k: i64 = 0;
+  while k < len(lit)
+    invariant 0 <= k && k <= len(lit)
+    invariant forall j in 0..k: (t[at + j] == lit[j] || t[at + j] == lit[j] + 32)
+    decreases len(lit) - k
+  {
+    if upper(t[at + k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// Whether t[from..] holds no JS line terminator (\n, \r, U+2028, U+2029): `.` does not match them.
+fn no_terminator(t: str, from: i64) -> bool
+  requires 0 <= from && from <= len(t)
+  ensures result ==> forall j in from..len(t): t[j] != 10 && t[j] != 13
+{
+  let mut i: i64 = from;
+  while i < len(t)
+    invariant from <= i && i <= len(t)
+    invariant forall j in from..i: t[j] != 10 && t[j] != 13
+    decreases len(t) - i
+  {
+    let c: i64 = t[i];
+    if c == 10 || c == 13 {
+      return false;
+    }
+    if c == 226 && i + 2 < len(t) && t[i + 1] == 128 && (t[i + 2] == 168 || t[i + 2] == 169) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// out += t with every `'` written as `'\''` (the shell single-quote escape).
+fn push_quoted(take out: String, t: str) -> String ! alloc
+  requires len(out) + 4 * len(t) <= TEXT_MAX
+  ensures len(out) + len(t) <= len(result) && len(result) <= len(out) + 4 * len(t)
+{
+  let mut o: String = move out;
+  let mut from: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= from && from <= i && i <= len(t)
+    invariant from == 0 || t[from - 1] == 39
+    invariant len(out) + from <= len(o) && len(o) <= len(out) + 4 * from
+    decreases len(t) - i
+  {
+    if t[i] == 39 {
+      o = string_push_str(move o, subview(t, from, i));
+      o = string_push_str(move o, "'\\''");
+      from = i + 1;
+    }
+    i = i + 1;
+  }
+  o = string_push_str(move o, subview(t, from, len(t)));
+  return move o;
+}
+
+// An owned copy of a text (a `Vec<String>` element is only a borrowed argument; the set takes owned keys).
+fn own(s: str) -> String ! alloc
+  requires len(s) <= TEXT_MAX
+  ensures len(result) == len(s)
+{
+  let mut o: String = string_new();
+  o = string_push_str(move o, s);
+  return move o;
+}
+
+// ---------------------------------------------------------------- command-run.ts
+// TRUSTED_SHELL_FOLDERS.some(folder => path.startsWith(folder)) (l17, l34, l38)
+fn under_trusted(path: str) -> bool
+  ensures result ==> len(path) >= 5 && path[0] == 47
+{
+  let folders: [str; 4] = ["/bin/", "/usr/bin/", "/usr/local/bin/", "/opt/homebrew/bin/"];
+  let mut k: i64 = 0;
+  while k < 4
+    invariant 0 <= k && k <= 4
+    decreases 4 - k
+  {
+    if starts(path, folders[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// chooseShell (l26-41): the shell code. given = env.SHELL ('' when absent), real = realpathSync(given) ('' when it threw),
+// is_file = statSync(real).isFile() (false when it threw), zsh = existsSync('/bin/zsh').
+pub fn shell_pick(platform: i64, given: str, real: str, is_file: bool, zsh: bool) -> i64
+  ensures platform == 2 ==> result == 0
+  ensures platform != 2 ==> 1 <= result && result <= 3
+  ensures (platform != 2 && !is_file) ==> (zsh ==> result == 2) && (!zsh ==> result == 3)
+  ensures result == 1 ==> is_file && len(given) >= 5 && given[0] == 47 && len(real) >= 5 && real[0] == 47
+{
+  if platform == 2 {
+    return 0;
+  }
+  if len(given) > 0 && under_trusted(given) && is_file && under_trusted(real) {
+    return 1;
+  }
+  if zsh {
+    return 2;
+  }
+  return 3;
+}
+
+// The posix `-lc` text (l43-45): the guard PATH prefix (guard '' = no folder), then the command.
+pub fn lc_arg(guard: str, command: str) -> String ! alloc
+  requires 4 * len(guard) + len(command) + 64 <= TEXT_MAX
+  ensures len(guard) == 0 ==> len(result) == len(command)
+  ensures len(guard) > 0 ==> len(guard) + len(command) + 29 <= len(result) && len(result) <= 4 * len(guard) + len(command) + 29
+{
+  let mut o: String = string_new();
+  if len(guard) > 0 {
+    o = string_push_str(move o, "PATH='");
+    o = push_quoted(move o, guard);
+    o = string_push_str(move o, "':\"$PATH\"; export PATH\n");
+  }
+  o = string_push_str(move o, command);
+  return move o;
+}
+
+// The win32 `-Command` text (l30).
+pub fn ps_command(command: str) -> String ! alloc
+  requires len(command) + 138 <= TEXT_MAX
+  ensures len(result) == len(command) + 138
+{
+  let mut o: String = string_new();
+  o = string_push_str(move o, "$global:LASTEXITCODE = $null\n");
+  o = string_push_str(move o, command);
+  o = string_push_str(move o, "\n$__lairOk = $?\nif ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }\nif ($__lairOk) { exit 0 } else { exit 1 }");
+  return move o;
+}
+
+// MODEL_AUTH_ENV.test(key) (l55)
+fn model_auth(key: str) -> bool
+  ensures result ==> len(key) >= 4
+{
+  let names: [str; 18] = ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY", "OPENAI_BASE_URL",
+    "OPENAI_API_BASE", "OPENAI_ORG_ID", "OPENAI_ORGANIZATION", "OPENAI_PROJECT", "OPENAI_FEDERATION_RULE_ID",
+    "OPENAI_IDENTITY_TOKEN_FILE", "OPENAI_WORKLOAD_IDENTITY_CONTEXT", "GEMINI_API_KEY", "KIRO_HOME"];
+  let heads: [str; 3] = ["ANTHROPIC_", "GROK_", "XAI_"];
+  let mut k: i64 = 0;
+  while k < 18
+    invariant 0 <= k && k <= 18
+    decreases 18 - k
+  {
+    if len(key) == len(names[k]) && fold_at(key, 0, names[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  let mut h: i64 = 0;
+  while h < 3
+    invariant 0 <= h && h <= 3
+    decreases 3 - h
+  {
+    if len(key) >= len(heads[h]) && fold_at(key, 0, heads[h]) && no_terminator(key, len(heads[h])) {
+      return true;
+    }
+    h = h + 1;
+  }
+  return false;
+}
+
+// Whether commandEnvironment keeps the key (l64-66).
+pub fn env_keep(key: str) -> bool
+  ensures len(key) < 4 ==> result
+{
+  if len(key) >= 10 && fold_at(key, 0, "LAIR_NEXT_") {
+    return false;
+  }
+  if len(key) >= 12 && fold_at(key, 0, "LAIR_REMOTE_") {
+    return false;
+  }
+  if string_eq(key, "ELECTRON_RUN_AS_NODE") || string_eq(key, "NODE_OPTIONS") {
+    return false;
+  }
+  return !model_auth(key);
+}
+
+// env_keep over the host key column: 1 keep, 0 drop.
+pub fn env_keep_mask(keys: Vec<String>) -> Vec<i64> ! alloc
+  ensures len(result) == len(keys)
+  ensures forall k in 0..len(result): result[k] == 0 || result[k] == 1
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(keys)
+    invariant 0 <= i && i <= len(keys)
+    invariant len(out) == i
+    invariant forall k in 0..len(out): out[k] == 0 || out[k] == 1
+    decreases len(keys) - i
+  {
+    if env_keep(vec_get::<String>(keys, i)) {
+      out = vec_push::<i64>(move out, 1);
+    } else {
+      out = vec_push::<i64>(move out, 0);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// commandResultFile (l105)
+pub fn result_file(output: str) -> String ! alloc
+  requires len(output) + 12 <= TEXT_MAX
+  ensures len(result) == len(output) + 12
+{
+  let mut o: String = string_new();
+  o = string_push_str(move o, output);
+  o = string_push_str(move o, ".result.json");
+  return move o;
+}
+
+// The settled phase of runCommand per event (0 fork threw, 1 ready timer, 2 run / stop send threw, 3 exit with
+// spawnError, 4 child error, 5 child exit without report, 6 exit report): `failed()` l133-136 and the callers.
+pub fn outcome_phase(event: i64, run_sent: bool, run_delivered: bool, unconfirmed: bool) -> i64
+  ensures event == 6 ==> result == 1
+  ensures (event == 2 && run_delivered) ==> result == 2
+  ensures (event == 2 && !run_delivered) ==> result == 0
+  ensures (event == 3 && unconfirmed) ==> result == 2
+  ensures (event == 3 && !unconfirmed) ==> result == 0
+  ensures (event != 2 && event != 3 && event != 6 && run_sent) ==> result == 2
+  ensures (event != 2 && event != 3 && event != 6 && !run_sent) ==> result == 0
+{
+  if event == 6 {
+    return 1;
+  }
+  if event == 2 {
+    if run_delivered {
+      return 2;
+    }
+    return 0;
+  }
+  if event == 3 {
+    if unconfirmed {
+      return 2;
+    }
+    return 0;
+  }
+  if run_sent {
+    return 2;
+  }
+  return 0;
+}
+
+// `reaped`: the report's `message.reaped !== false` (field 0 = literal false), `reaped: false` on the child exit, else
+// `phase !== 'unconfirmed'`.
+pub fn outcome_reaped(event: i64, phase: i64, reaped_field: i64) -> bool
+  ensures event == 6 ==> result == (reaped_field != 0)
+  ensures event == 5 ==> !result
+  ensures (event != 5 && event != 6) ==> result == (phase != 2)
+{
+  if event == 6 {
+    return reaped_field != 0;
+  }
+  if event == 5 {
+    return false;
+  }
+  return phase != 2;
+}
+
+// `stopped`: the report's `stopSent || message.stopped !== undefined`, else stopSent.
+pub fn outcome_stopped(event: i64, stop_sent: bool, stopped_field: bool) -> bool
+  ensures event == 6 ==> result == (stop_sent || stopped_field)
+  ensures event != 6 ==> result == stop_sent
+{
+  if event == 6 {
+    return stop_sent || stopped_field;
+  }
+  return stop_sent;
+}
+
+// ---------------------------------------------------------------- shell-delegation-guard.ts
+// EXIT_CODE (l13)
+pub fn exit_code() -> i64
+  ensures result == 64
+{
+  return 64;
+}
+
+// MESSAGE_KO (l14)
+pub fn message_ko() -> str ! alloc
+  ensures len(result) == 119
+{
+  return "이 앱 안에서는 셸로 모델 위임을 실행하지 않습니다. 앱의 위임 도구(delegate)로 맡기세요.";
+}
+
+// MESSAGE_EN (l15)
+pub fn message_en() -> str ! alloc
+  ensures len(result) == 120
+{
+  return "Model delegation is not run from the shell inside this app. Hand the task off with the app's delegation tool (delegate).";
+}
+
+// The shellGuardFolder decision (l20, l67, l70): the folder is set when a name is registered.
+pub fn guard_active(count: i64) -> bool
+  ensures result == (count > 0)
+{
+  return count > 0;
+}
+
+// scriptText (l24-29)
+pub fn script_text(win32: bool) -> String ! alloc
+  ensures win32 ==> 302 <= len(result) && len(result) <= 320
+  ensures !win32 ==> 298 <= len(result) && len(result) <= 680
+{
+  let mut o: String = string_new();
+  if win32 {
+    o = string_push_str(move o, "@echo off\r\nchcp 65001 >nul\r\necho ");
+    o = string_push_str(move o, message_ko());
+    o = string_push_str(move o, " 1>&2\r\necho ");
+    o = string_push_str(move o, message_en());
+    o = string_push_str(move o, " 1>&2\r\nexit /b ");
+    o = string_push_int(move o, exit_code());
+    o = string_push_str(move o, "\r\n");
+    return move o;
+  }
+  o = string_push_str(move o, "#!/bin/sh\nprintf '%s\\n' '");
+  o = string_push_str(move o, message_ko());
+  o = string_push_str(move o, "' >&2\nprintf '%s\\n' '");
+  o = push_quoted(move o, message_en());
+  o = string_push_str(move o, "' >&2\nexit ");
+  o = string_push_int(move o, exit_code());
+  o = string_push_str(move o, "\n");
+  return move o;
+}
+
+// isGuardFile (l32-37): kind 0 lstat threw, 1 a file read as content, 2 not a file, 3 the read threw;
+// -1 undefined, 0 false, 1 true.
+pub fn guard_file_state(kind: i64, content: str, text: str) -> i64
+  ensures kind == 0 ==> result == -1
+  ensures (kind != 0 && kind != 1) ==> result == 0
+  ensures kind == 1 ==> (result == 0 || result == 1)
+  ensures (kind == 1 && len(content) != len(text)) ==> result == 0
+{
+  if kind == 0 {
+    return -1;
+  }
+  if kind != 1 {
+    return 0;
+  }
+  if string_eq(content, text) {
+    return 1;
+  }
+  return 0;
+}
+
+// The mode prepareShellDelegationGuard writes with (l69): 0o644 on win32, else 0o755.
+pub fn guard_mode(win32: bool) -> i64
+  ensures win32 ==> result == 420
+  ensures !win32 ==> result == 493
+{
+  if win32 {
+    return 420;
+  }
+  return 493;
+}
+
+// writeIfChanged (l40-45): 0 skip (log), 1 write, 2 write + chmod, 3 chmod, 4 nothing.
+pub fn write_step(state: i64, mode: i64) -> i64
+  ensures state == 0 ==> result == 0
+  ensures (state == -1 && mode == 420) ==> result == 1
+  ensures (state == -1 && mode != 420) ==> result == 2
+  ensures (state != 0 && state != -1 && mode != 420) ==> result == 3
+  ensures (state != 0 && state != -1 && mode == 420) ==> result == 4
+{
+  if state == 0 {
+    return 0;
+  }
+  if state == -1 {
+    if mode != 420 {
+      return 2;
+    }
+    return 1;
+  }
+  if mode != 420 {
+    return 3;
+  }
+  return 4;
+}
+
+// guardFileName (l48-50): win32 drops one `.sh` `.cmd` `.bat` `.ps1` `.exe` suffix (ASCII case-insensitive) and adds `.cmd`.
+pub fn guard_name(name: str, win32: bool) -> String ! alloc
+  requires len(name) + 4 <= TEXT_MAX
+  ensures !win32 ==> len(result) == len(name)
+  ensures win32 ==> (len(result) == len(name) + 4 || len(result) == len(name) + 1 || len(result) == len(name))
+{
+  let mut o: String = string_new();
+  if !win32 {
+    o = string_push_str(move o, name);
+    return move o;
+  }
+  let exts: [str; 5] = ["SH", "CMD", "BAT", "PS1", "EXE"];
+  let mut cut: i64 = len(name);
+  let mut k: i64 = 0;
+  while k < 5
+    invariant 0 <= k && k <= 5
+    invariant cut == len(name)
+    decreases 5 - k
+  {
+    let n: i64 = len(exts[k]);
+    if len(name) > n && name[len(name) - n - 1] == 46 && fold_at(name, len(name) - n, exts[k]) {
+      cut = len(name) - n - 1;
+      break;
+    }
+    k = k + 1;
+  }
+  o = string_push_str(move o, subview(name, 0, cut));
+  o = string_push_str(move o, ".cmd");
+  return move o;
+}
+
+// The prepareShellDelegationGuard sets (l61, l66, l69) over host columns (wanted = guard_name of each registered name,
+// existing = readdir): slot i < len(wanted) is 1 for the first occurrence (write it), 0 for a duplicate; slot
+// len(wanted) + j is 1 when existing[j] is not wanted (remove it when its guard_file_state is 1).
+pub fn guard_plan(wanted: Vec<String>, existing: Vec<String>) -> Vec<i64> ! alloc
+  requires len(wanted) < 1073741824 && len(existing) < 1073741824
+  ensures len(result) == len(wanted) + len(existing)
+  ensures forall k in 0..len(result): result[k] == 0 || result[k] == 1
+{
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(wanted)
+    invariant 0 <= i && i <= len(wanted)
+    invariant len(out) == i
+    invariant len(seen) <= i
+    invariant forall k in 0..len(out): out[k] == 0 || out[k] == 1
+    decreases len(wanted) - i
+  {
+    let w: String = own(vec_get::<String>(wanted, i));
+    if set_insert::<String>(inout seen, move w) {
+      out = vec_push::<i64>(move out, 1);
+    } else {
+      out = vec_push::<i64>(move out, 0);
+    }
+    i = i + 1;
+  }
+  let mut j: i64 = 0;
+  while j < len(existing)
+    invariant 0 <= j && j <= len(existing)
+    invariant len(out) == len(wanted) + j
+    invariant forall k in 0..len(out): out[k] == 0 || out[k] == 1
+    decreases len(existing) - j
+  {
+    let e: String = own(vec_get::<String>(existing, j));
+    if set_contains::<String>(seen, e) {
+      out = vec_push::<i64>(move out, 0);
+    } else {
+      out = vec_push::<i64>(move out, 1);
+    }
+    j = j + 1;
+  }
+  return move out;
+}
