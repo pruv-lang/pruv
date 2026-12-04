@@ -2,7 +2,7 @@
   "gen_contains": [
     "::std::string::String::with_capacity(",
     "s.reserve(",
-    "s.insert(0, pruv_c);"
+    "s.insert(0, '\\u{e9}');"
   ],
   "run": {
     "exit": 0,

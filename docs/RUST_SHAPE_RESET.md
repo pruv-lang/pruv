@@ -468,6 +468,15 @@ Tightened after the debate (`0d3535db`):
 - Status: LG-LLVM-7: done (2026-12-04). Constant integer tables become one private constant + memcpy (fontfile rs/llvm 1.52 -> 1.20-1.27), typed Vec<String> entry inline cap bound, no view-array zero fill; remaining rs/llvm cells go to LG-LLVM-8.
 - Status: LMAP-BJ reportframe: done (2026-12-04). Structure diff 0, 4043 cases 0 unexplained, mutants 14/14; frame/over <= 1.0, judge 1.01-1.66 is entry requires cost (LMAPBJ-P1, LMAPI-N2); `-> str` literal allocs (LMAPBJ-A1).
 - Status: LMAP-BI logline: done (2026-12-04). Structure diff 0 (78 fns), 8431 cases 0 unexplained, mutants 20/20; perf 0.74-1.011, all cells on gate.
+- Status: LMAP-BL mcpimport: done (2026-12-04). Structure diff 0 (34 fns), 8443 cases 0 unexplained, mutants 31/31; rs/rust 0.90-0.97, rs/llvm 0.73-1.07 (Mac only), Vec<String> cell off gate; PC remeasure of jsonc owed.
+- Status: PERF-RS-1: done (2026-12-04). Verified rs/rust pushes an i64 scalar char in place (`from_u32_unchecked`, R-6g8-2 proved); globfind glob_source M 1.078 -> 0.96, L 1.08 -> 0.95; ruleedit keep L closed as noise (0.948-1.045).
+- Status: STR-LIT-1: done (2026-12-04). Literal-only `! alloc` str fns get a verified rs/rust `&'static str` twin used at borrow sites; reportframe frame/over and asyncreply build allocs = hand, time <= hand to 1.08 (Mac only, PC remeasure owed); LMAPBJ-A1 closed.
+- Status: LMAP-BM grokhome: done (2026-12-04). 40 fns, 5515 cases 0 unexplained (KD-1, KD-S by spec), mutants 27/27; perf <= 1.0 except rs/rust hook 1.45 (11 extra String allocs, LMAPBM-A1 -> STR-COPY-1), toml M 1.09-1.13 / asks L 1.09 off gate.
+- Status: LMAP-BK failkind: done (2026-12-04). grok-acp and agy-engine failure kinds ported (Lair a82308fe), hand and Pruv rounds timed alternately, Mac only; PC remeasure owed.
+- Status: LMAP-BN writeguard: done (2026-12-04). Structure diff 0 (29 fns), 7454 cases 0 unexplained (KD-2 534), mutants 16/16; Mac only rs/rust 0.92-1.21, rs/llvm 0.94-1.40, names cells off gate (LMAPAY-P1, LGLLVM7-O1); gaps LMAPAL-G2, LMAPI-N2.
+- Status: LMAP-BO logintext: done (2026-12-04). Structure diff 0 (46 fns), 7630 cases 0 unexplained, mutants 22/22; Mac only 0.875-1.041 on gate, rs/llvm clean M 1.018-1.250 off gate (LMAPAN-P2); PC remeasure owed.
+- Status: LMAP-BP untarhead: done (2026-12-04). Structure diff 0 (26 fns), 12900 cases 0 unexplained, no KD, mutants 20/20; Mac only header M/L 0.87-0.88, names L 0.97-0.99, names M open (0.87-1.03 over 4 runs); PC remeasure owed.
+- Status: LG-LLVM-8: done (2026-12-04). rs/llvm flat vdrop alwaysinline and ASCII fast path for `string_push_char` (xfernames title 1.517 -> 1.322 instructions); causes named for origins feat (LGLLVM8-E1) and ruleedit hidden (LGLLVM8-H1) -> LG-LLVM-9; LMAPAN-P2, LGLLVM7-O1 open until quiet remeasure.
 
 ## 9. Toward replacing Lair
 

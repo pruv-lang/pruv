@@ -1,6 +1,7 @@
 {
   "gen_contains": [
-    "s.push(pruv_c);"
+    "out.push(' ');",
+    "::std::char::from_u32_unchecked("
   ],
   "run": {
     "exit": 0,
