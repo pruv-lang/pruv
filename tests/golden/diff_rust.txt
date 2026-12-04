@@ -5599,7 +5599,7 @@ runtime|tests/runtime/lg24_opq_pred_entry.pruv	4 cases: ok 4	VT=a405b2c45ffc	Vt=
 runtime|tests/runtime/lg25_str_view.pruv	4 cases: ok 4	VT=a9853fc95bae	Vt=606345e62ac6	vT=012f1d13ff9e	vt=8893097bb8d9
 runtime|tests/runtime/lg26_utf8_span.pruv	4 cases: ok 4	VT=4183b439a055	Vt=428c5aadf7d6	vT=d27b5bdc8acd	vt=9d8d3b9b1453
 runtime|tests/runtime/lg27_elem_inv.pruv	4 cases: ok 4	VT=0096a7b1a9e8	Vt=dfb327cfe6d2	vT=7ff7a172e97d	vt=6678bac6e5c8
-runtime|tests/runtime/lg27_string_to_str_w.pruv	4 cases: ok 4	VT=83ab876a44ce	Vt=986d982644c0	vT=94db66e598aa	vt=b74b3a416f02
+runtime|tests/runtime/lg27_string_to_str_w.pruv	4 cases: ok 4	VT=83ab876a44ce	Vt=986d982644c0	vT=51c93f9a562e	vt=658e7d514cbc
 runtime|tests/runtime/lg2_rt_u8_field_move.pruv	4 cases: ok 4	VT=fc10f8eb382d	Vt=2c32c2d05dda	vT=465792f9e322	vt=1061a4054396
 runtime|tests/runtime/lg2_rt_utf8.pruv	4 cases: ok 4	VT=b0e62ab1776f	Vt=b0e62ab1776f	vT=090accc316fc	vt=090accc316fc
 runtime|tests/runtime/lg2_rt_utf8_panic.pruv	4 cases: ok 4	VT=1f623558aced	Vt=1f623558aced	vT=c847b32a0ae7	vt=c847b32a0ae7

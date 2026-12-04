@@ -1,0 +1,7 @@
+// spec: R-6g9-19 accept
+// With `--foreign-checks all` string_to_str keeps the helper, which charges the contract budget; no borrow.
+fn width(s: str) -> i64 { return len(s); }
+
+pub fn run(s: String) -> i64 ! alloc {
+  return width(string_to_str(s));
+}

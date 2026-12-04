@@ -5876,9 +5876,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
         if let Some(s) = self.lit_call(e)? {
             return Ok(s);
         }
-        // STR-COPY-1: `string_to_str(s)` of a String local read in a borrow position borrows it (hand `&s`), no copy
+        // STR-COPY-1: `string_to_str(s)` of a String local read in a borrow position borrows it (hand `&s`), no copy.
+        // Verified code only; `--foreign-checks all` keeps the helper, which charges the contract budget.
+        let borrow_ok = self.verified && self.fg.as_ref().is_some_and(|fg| fg.mode != "all");
         if let Expr::Call(c) = e {
-            if c.name == "string_to_str" && !self.cost && !self.fmap.contains_key(&c.name) && c.args.len() == 1 {
+            if borrow_ok && c.name == "string_to_str" && !self.cost && !self.fmap.contains_key(&c.name) && c.args.len() == 1 {
                 if let Some(a @ Expr::Var(_)) = c.args.first() {
                     let (_, src) = crate::foreign_shim::inst_types(c);
                     self.fg_mut()?.record_inline_catalog(&c.name, &src);

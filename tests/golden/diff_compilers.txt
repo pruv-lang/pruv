@@ -3327,7 +3327,7 @@ runtime|runtime/lg26_utf8_span [default]	2 cases: exit 2	llvm=a04fe8888209	rust=
 runtime|runtime/lg27_elem_inv [--no-verify]	2 cases: exit 2	llvm=57173758bade	rust=26a9014ddf97
 runtime|runtime/lg27_elem_inv [--trust-callers]	2 cases: exit 2	llvm=852fa672dd6b	rust=65499faa727c
 runtime|runtime/lg27_elem_inv [default]	2 cases: exit 2	llvm=47678d7d464e	rust=a78b693fa27d
-runtime|runtime/lg27_string_to_str_w [--no-verify]	2 cases: exit 2	llvm=de64e4a0640c	rust=a379c0f828a8
+runtime|runtime/lg27_string_to_str_w [--no-verify]	2 cases: exit 2	llvm=de64e4a0640c	rust=bdd3cf9beb1c
 runtime|runtime/lg27_string_to_str_w [--trust-callers]	2 cases: exit 2	llvm=1899e1e11750	rust=18fe613258ba
 runtime|runtime/lg27_string_to_str_w [default]	2 cases: exit 2	llvm=262eb344fbda	rust=38d85f9a2e7a
 runtime|runtime/lg2_rt_u8_field_move [--no-verify]	2 cases: exit 2	llvm=c54571b3c426	rust=fd38627e4050
