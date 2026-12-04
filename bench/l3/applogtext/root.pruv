@@ -1,0 +1,444 @@
+// LMAP-DB: Lair 0db0d8f2 src/backend/app-log.ts, the text part of the app log; ported from hand/applogtext.rs with the
+// same structure. `LOG_FILES` (12) and `MAX_LINE` (14) are table fns, `logDirectory` (26) a posix join, `logLine` (75)
+// the body text and the dropped notice, `logStream` (100) the line splitter as per-field entries (lines, rest, end),
+// `readEnd` (130) the text lines and `readLogTail` (151) the newest-first merge. The host keeps the stamp (LMAPBB-G2),
+// redaction, files, decoder (LMAPAT-G1), keep filter and the dropped counter. `LogSource` is a code (main 0, backend 1,
+// speech 2, screen 3, terminal 4). Text is UTF-8 (`str`); JS `.length` / `slice` count UTF-16 units and are counted by
+// hand, `trimEnd` is the exact JS white space set. A cut line never splits a code point (KD-1). README.md has the rows.
+
+// Texts and lists shorter than this (string / vec push room).
+pub const TEXT_LIMIT: i64 = 16777216;
+
+// ---------------------------------------------------------------- tables
+// MAX_LINE = 2000 (UTF-16 units)
+pub fn max_line() -> i64
+  ensures result == 2000
+{
+  return 2000;
+}
+
+// LOG_FILES = ['lair.log', 'lair.1.log', 'lair.2.log']
+pub fn log_file_count() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+pub fn log_file(i: i64) -> str ! alloc
+  ensures i == 0 ==> len(result) == 8
+  ensures (i == 1 || i == 2) ==> len(result) == 10
+  ensures (i < 0 || i > 2) ==> len(result) == 0
+{
+  if i == 0 {
+    return "lair.log";
+  } else if i == 1 {
+    return "lair.1.log";
+  } else if i == 2 {
+    return "lair.2.log";
+  }
+  return "";
+}
+
+// LogSource
+pub fn source_name(code: i64) -> str ! alloc
+  ensures code == 0 ==> len(result) == 4
+  ensures code == 1 ==> len(result) == 7
+  ensures (code == 2 || code == 3) ==> len(result) == 6
+  ensures (code < 0 || code > 3) ==> len(result) == 8
+{
+  if code == 0 {
+    return "main";
+  } else if code == 1 {
+    return "backend";
+  } else if code == 2 {
+    return "speech";
+  } else if code == 3 {
+    return "screen";
+  }
+  return "terminal";
+}
+
+fn push_source(take out: String, code: i64) -> String ! alloc
+  requires len(out) < TEXT_LIMIT * 300
+  ensures len(out) + 4 <= len(result) && len(result) <= len(out) + 8
+{
+  let mut s: String = move out;
+  if code == 0 {
+    s = string_push_str(move s, "main");
+  } else if code == 1 {
+    s = string_push_str(move s, "backend");
+  } else if code == 2 {
+    s = string_push_str(move s, "speech");
+  } else if code == 3 {
+    s = string_push_str(move s, "screen");
+  } else {
+    s = string_push_str(move s, "terminal");
+  }
+  return move s;
+}
+
+// ---------------------------------------------------------------- logDirectory
+// join(dataDirectory, 'logs') for a normalized posix directory
+pub fn log_directory(data_dir: str) -> String ! alloc
+  requires len(data_dir) < TEXT_LIMIT
+  ensures len(data_dir) == 0 ==> len(result) == 4
+  ensures (len(data_dir) > 0 && data_dir[len(data_dir) - 1] == 47) ==> len(result) == len(data_dir) + 4
+  ensures (len(data_dir) > 0 && data_dir[len(data_dir) - 1] != 47) ==> len(result) == len(data_dir) + 5
+{
+  let mut out: String = string_with_capacity(len(data_dir) + 5);
+  if len(data_dir) == 0 {
+    out = string_push_str(move out, "logs");
+  } else if data_dir[len(data_dir) - 1] == 47 {
+    out = string_push_str(move out, data_dir);
+    out = string_push_str(move out, "logs");
+  } else {
+    out = string_push_str(move out, data_dir);
+    out = string_push_str(move out, "/logs");
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- trimEnd
+// bytes of a JS WhiteSpace / LineTerminator code point that ends at `end` (not before `lo`), 0 if none
+fn ws_len_before(t: str, lo: i64, end: i64) -> i64
+  requires 0 <= lo && lo <= end && end <= len(t)
+  ensures 0 <= result && result <= 3 && result <= end - lo
+  ensures (end > lo && (t[end - 1] == 32 || (t[end - 1] >= 9 && t[end - 1] <= 13))) ==> result == 1
+  ensures (end > lo && t[end - 1] < 128 && t[end - 1] != 32 && (t[end - 1] < 9 || t[end - 1] > 13)) ==> result == 0
+{
+  if end <= lo {
+    return 0;
+  }
+  let c: i64 = t[end - 1];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c < 128 {
+    return 0;
+  }
+  if end - lo >= 2 && t[end - 2] == 194 && c == 160 {
+    return 2;
+  }
+  if end - lo >= 3 {
+    let a: i64 = t[end - 3];
+    let b: i64 = t[end - 2];
+    if a == 225 && b == 154 && c == 128 {
+      return 3;
+    }
+    if a == 226 && b == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175) {
+      return 3;
+    }
+    if a == 226 && b == 129 && c == 159 {
+      return 3;
+    }
+    if a == 227 && b == 128 && c == 128 {
+      return 3;
+    }
+    if a == 239 && b == 187 && c == 191 {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+fn trim_end_at(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+{
+  let mut i: i64 = hi;
+  let mut w: i64 = ws_len_before(t, lo, i);
+  while w > 0
+    invariant lo <= i && i <= hi && 0 <= w && w <= i - lo
+    decreases i - lo
+  {
+    i = i - w;
+    w = ws_len_before(t, lo, i);
+  }
+  return i;
+}
+
+// `.length`: UTF-16 units, one per char below U+10000 and two above (a lead byte >= 0xF0)
+fn units(t: str) -> i64
+  requires len(t) < TEXT_LIMIT
+  ensures 0 <= result && result <= 2 * len(t)
+  ensures (forall q in 0..len(t): t[q] < 128) ==> result == len(t)
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(t)
+    invariant 0 <= k && k <= len(t) && 0 <= n && n <= 2 * k
+    invariant (forall q in 0..k: t[q] < 128) ==> n == k
+    decreases len(t) - k
+  {
+    let c: i64 = t[k];
+    if c >= 240 {
+      n = n + 2;
+    } else if c < 128 || c >= 192 {
+      n = n + 1;
+    }
+    k = k + 1;
+  }
+  return n;
+}
+
+// `line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line` on t[lo..hi]; the cut is a code point boundary (KD-1)
+fn push_cut(take out: String, text: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(text) && len(text) <= TEXT_LIMIT
+  requires len(out) < TEXT_LIMIT * 300
+  ensures len(result) <= len(out) + (hi - lo) + 3
+  ensures (hi - lo <= 2000 && is_char_boundary(text, lo) && is_char_boundary(text, hi)) ==> len(result) == len(out) + (hi - lo)
+{
+  let mut s: String = move out;
+  // a UTF-16 unit takes at least one UTF-8 byte, so a line of at most MAX_LINE bytes needs no count
+  if hi - lo <= max_line() {
+    if is_char_boundary(text, lo) && is_char_boundary(text, hi) {
+      s = string_push_str(move s, subview(text, lo, hi));
+    }
+    return move s;
+  }
+  let mut n: i64 = 0;
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi && 0 <= n && n <= 2000
+    decreases hi - i
+  {
+    let c: i64 = text[i];
+    if c >= 240 {
+      if n + 2 > max_line() {
+        break;
+      }
+      n = n + 2;
+    } else if c < 128 || c >= 192 {
+      if n + 1 > max_line() {
+        break;
+      }
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  if is_char_boundary(text, lo) && is_char_boundary(text, i) {
+    s = string_push_str(move s, subview(text, lo, i));
+  }
+  if i < hi {
+    s = string_push_str(move s, "…");
+  }
+  return move s;
+}
+
+// ---------------------------------------------------------------- logLine
+// text.split(/\r?\n/).map(trimEnd).filter(Boolean) -> `${at} [${source}] ${cut}\n` joined; '' = nothing to write.
+// Splitting on '\n' alone is the same: trimEnd drops the '\r' before it.
+pub fn log_body(source: i64, at: str, text: str) -> String ! alloc
+  requires 0 <= source && source <= 4 && len(at) <= 256 && len(text) < TEXT_LIMIT
+  ensures len(text) == 0 ==> len(result) == 0
+  ensures len(result) <= 300 * (len(text) + 1)
+{
+  let mut out: String = string_new();
+  let mut start: i64 = 0;
+  while start <= len(text)
+    invariant 0 <= start && start <= len(text) && len(out) <= 300 * start
+    invariant (len(text) == 0 && start == 0) ==> len(out) == 0
+    decreases len(text) + 1 - start
+  {
+    let k: i64 = find_byte(text, 10, start, len(text));
+    let hi: i64 = trim_end_at(text, start, k);
+    if hi > start {
+      out = string_push_str(move out, at);
+      out = string_push_str(move out, " [");
+      out = push_source(move out, source);
+      out = string_push_str(move out, "] ");
+      out = push_cut(move out, text, start, hi);
+      out = string_push_str(move out, "\n");
+    }
+    if k == len(text) {
+      break;
+    }
+    start = k + 1;
+  }
+  return move out;
+}
+
+// `${at} [main] 로그 ${dropped}줄을 쓰지 못했어.\n`
+pub fn dropped_notice(at: str, dropped: i64) -> String ! alloc
+  requires len(at) < TEXT_LIMIT
+  ensures len(result) >= len(at) + 41
+{
+  let mut out: String = string_with_capacity(len(at) + 64);
+  out = string_push_str(move out, at);
+  out = string_push_str(move out, " [main] 로그 ");
+  out = string_push_int(move out, dropped);
+  out = string_push_str(move out, "줄을 쓰지 못했어.\n");
+  return move out;
+}
+
+// ---------------------------------------------------------------- logStream
+pub struct StreamPush { lines: Vec<String>, rest: String }
+
+// write(chunk) on the state `rest`: `(rest + chunk).split(/\r?\n/)`, the last piece the new rest, a rest over MAX_LINE
+// units a line. Two pieces scanned once (no concat of the whole text); the first line is the old rest plus the chunk head.
+fn stream(rest: str, chunk: str) -> StreamPush ! alloc
+  requires len(rest) + len(chunk) < TEXT_LIMIT && len(rest) >= 0 && len(chunk) >= 0
+  ensures len(result.lines) <= len(chunk) + 1
+  ensures len(result.rest) <= len(rest) + len(chunk)
+  ensures (forall q in 0..len(chunk): chunk[q] != 10) ==> len(result.lines) <= 1
+  ensures (len(rest) + len(chunk) <= 2000 && (forall q in 0..len(chunk): chunk[q] != 10)) ==> (len(result.lines) == 0 && len(result.rest) == len(rest) + len(chunk))
+  ensures len(result.lines) == 0 ==> (forall q in 0..len(chunk): chunk[q] != 10)
+{
+  let mut lines: Vec<String> = vec_new::<String>();
+  let mut next: String = string_new();
+  let first: i64 = find_byte(chunk, 10, 0, len(chunk));
+  if first == len(chunk) {
+    next = string_with_capacity(len(rest) + len(chunk));
+    next = string_push_str(move next, rest);
+    next = string_push_str(move next, chunk);
+  } else {
+    let mut head: String = string_with_capacity(len(rest) + first);
+    if first > 0 {
+      head = string_push_str(move head, rest);
+      if chunk[first - 1] == 13 {
+        if is_char_boundary(chunk, first - 1) {
+          head = string_push_str(move head, subview(chunk, 0, first - 1));
+        }
+      } else if is_char_boundary(chunk, first) {
+        head = string_push_str(move head, subview(chunk, 0, first));
+      }
+    } else if len(rest) > 0 && rest[len(rest) - 1] == 13 {
+      if is_char_boundary(rest, len(rest) - 1) {
+        head = string_push_str(move head, subview(rest, 0, len(rest) - 1));
+      }
+    } else {
+      head = string_push_str(move head, rest);
+    }
+    lines = vec_push::<String>(move lines, move head);
+    let mut start: i64 = first + 1;
+    let mut k: i64 = find_byte(chunk, 10, start, len(chunk));
+    while k < len(chunk)
+      invariant first < start && start <= k && k <= len(chunk) && len(lines) <= start && len(lines) >= 1
+      invariant k < len(chunk) ==> chunk[k] == 10
+      invariant start > 0 && chunk[start - 1] == 10
+      decreases len(chunk) - k
+    {
+      let mut e: i64 = k;
+      if k > start && chunk[k - 1] == 13 {
+        e = k - 1;
+      }
+      if is_char_boundary(chunk, start) && is_char_boundary(chunk, e) {
+        lines = vec_push::<String>(move lines, string_from(subview(chunk, start, e)));
+      } else {
+        lines = vec_push::<String>(move lines, string_new());
+      }
+      start = k + 1;
+      k = find_byte(chunk, 10, start, len(chunk));
+    }
+    if is_char_boundary(chunk, start) {
+      next = string_push_str(move next, subview(chunk, start, len(chunk)));
+    }
+  }
+  // a UTF-16 unit takes at least one UTF-8 byte, so a rest of at most MAX_LINE bytes needs no count
+  if len(next) > max_line() && units(next) > max_line() {
+    lines = vec_push::<String>(move lines, move next);
+    return StreamPush { lines: move lines, rest: string_new() };
+  }
+  return StreamPush { lines: move lines, rest: move next };
+}
+
+pub fn stream_lines(rest: str, chunk: str) -> Vec<String> ! alloc
+  requires len(rest) + len(chunk) < TEXT_LIMIT && len(rest) >= 0 && len(chunk) >= 0
+  ensures len(result) <= len(chunk) + 1
+  ensures (len(rest) + len(chunk) <= 2000 && (forall q in 0..len(chunk): chunk[q] != 10)) ==> len(result) == 0
+{
+  let p: StreamPush = stream(rest, chunk);
+  return move p.lines;
+}
+
+pub fn stream_rest(rest: str, chunk: str) -> String ! alloc
+  requires len(rest) + len(chunk) < TEXT_LIMIT && len(rest) >= 0 && len(chunk) >= 0
+  ensures len(result) <= len(rest) + len(chunk)
+  ensures (len(rest) + len(chunk) <= 2000 && (forall q in 0..len(chunk): chunk[q] != 10)) ==> len(result) == len(rest) + len(chunk)
+{
+  let p: StreamPush = stream(rest, chunk);
+  return move p.rest;
+}
+
+// end(): `const last = rest + decoder.end(); if (last) flush([last])` -> the line flushed, if any
+pub fn stream_end(rest: str) -> Option<String> ! alloc
+  ensures len(rest) == 0 ==> !is_some(result)
+  ensures len(rest) > 0 ==> (is_some(result) && len(some_val(result)) == len(rest))
+{
+  if len(rest) == 0 {
+    return None;
+  }
+  return Some(string_from(rest));
+}
+
+// ---------------------------------------------------------------- readEnd, readLogTail
+// text.split('\n'), shift() when the read started inside the file, map(trimEnd).filter(Boolean)
+pub fn tail_lines(text: str, cut: bool) -> Vec<String> ! alloc
+  requires len(text) < TEXT_LIMIT
+  ensures len(text) == 0 ==> len(result) == 0
+  ensures len(result) <= len(text)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut start: i64 = 0;
+  while start <= len(text)
+    invariant 0 <= start && start <= len(text) && len(out) <= start
+    invariant (len(text) == 0 && start == 0) ==> len(out) == 0
+    decreases len(text) + 1 - start
+  {
+    let k: i64 = find_byte(text, 10, start, len(text));
+    if !(cut && start == 0) {
+      let hi: i64 = trim_end_at(text, start, k);
+      if hi > start && is_char_boundary(text, start) && is_char_boundary(text, hi) {
+        out = vec_push::<String>(move out, string_from(subview(text, start, hi)));
+      }
+    }
+    if k == len(text) {
+      break;
+    }
+    start = k + 1;
+  }
+  return move out;
+}
+
+fn copy_line(t: str) -> String ! alloc
+  ensures len(result) == len(t)
+{
+  return string_from(t);
+}
+
+// `const need = count - lines.length; if (need > 0) lines.unshift(...fileLines.slice(-need))`, built once in order
+pub fn tail_merge(newer: Vec<String>, file_lines: Vec<String>, count: i64) -> Vec<String> ! alloc
+  requires len(newer) + len(file_lines) < TEXT_LIMIT && -TEXT_LIMIT < count && count < TEXT_LIMIT
+  ensures count - len(newer) <= 0 ==> len(result) == len(newer)
+  ensures count - len(newer) >= len(file_lines) ==> len(result) == len(newer) + len(file_lines)
+  ensures (count - len(newer) > 0 && count - len(newer) < len(file_lines)) ==> len(result) == count
+{
+  let need: i64 = count - len(newer);
+  let mut from: i64 = len(file_lines);
+  if need > 0 {
+    if need >= len(file_lines) {
+      from = 0;
+    } else {
+      from = len(file_lines) - need;
+    }
+  }
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(file_lines) - from + len(newer));
+  let mut i: i64 = from;
+  while i < len(file_lines)
+    invariant from <= i && i <= len(file_lines) && len(out) == i - from
+    decreases len(file_lines) - i
+  {
+    out = vec_push::<String>(move out, copy_line(vec_get::<String>(file_lines, i)));
+    i = i + 1;
+  }
+  let mut j: i64 = 0;
+  while j < len(newer)
+    invariant 0 <= j && j <= len(newer) && len(out) == len(file_lines) - from + j
+    decreases len(newer) - j
+  {
+    out = vec_push::<String>(move out, copy_line(vec_get::<String>(newer, j)));
+    j = j + 1;
+  }
+  return move out;
+}
