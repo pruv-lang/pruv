@@ -1,0 +1,638 @@
+// LMAP-EJ: the decision half of Lair 654d6c67 src/backend/common-memory-store.ts, ported from hand/memnorm.rs with the
+// same shape.
+//   ID_TEXT (29), VERSION (30), SCOPES (31)         -> id_text_ok, version_ok, scope_code
+//   normalizeTurnMemory (430)                       -> turn_memory_code, memory_item_ok, pick_items
+//   normalizeMemoryCandidates (446)                 -> pick_candidates, key_ok, candidate_code, sensitive_ok
+//   normalizeTurnMemoryFields (474)                 -> memory_fields_code
+//   overLimit (164), toDecision (63), undoCandidate (409), noteCandidateExpiry (110)
+//                                                   -> over_limit_code, decision_code, undo_code, expiry_slot, iso_less
+// normalizeMemoryText (shared/common-memory.ts) is copied unchanged from bench/l3/memtext. The host walks the `unknown`
+// records: a field that is not a string is passed as "", a number field as i64 + an ok flag (typeof number and
+// Number.isSafeInteger), parseExpiry as an expiry code (0 absent, 1 parsed, 2 present but unreadable).
+
+pub fn item_limit() -> i64
+  ensures result == 500
+{
+  return 500;
+}
+
+pub fn scope_limit() -> i64
+  ensures result == 2000
+{
+  return 2000;
+}
+
+pub fn items_cap() -> i64
+  ensures result == 4000
+{
+  return 4000;
+}
+
+pub fn candidates_cap() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+// ------------------------------------------------------------------ copied from bench/l3/memtext (normalizeMemoryText)
+// ASCII whitespace of JS `\s` and `String.prototype.trim`: TAB LF VT FF CR SPACE.
+pub fn is_ws(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+// First index in a..b whose byte is not whitespace (b if none).
+fn trim_start(s: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(s)
+  ensures a <= result && result <= b
+  ensures forall k in a..result: is_ws(s[k])
+  ensures result == b || !is_ws(s[result])
+{
+  let mut i: i64 = a;
+  while i < b && is_ws(s[i])
+    invariant a <= i && i <= b
+    invariant forall k in a..i: is_ws(s[k])
+    decreases b - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// End of s[a..b] without trailing whitespace (a if all whitespace).
+fn trim_end(s: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(s)
+  ensures a <= result && result <= b
+  ensures forall k in result..b: is_ws(s[k])
+  ensures result == a || !is_ws(s[result - 1])
+{
+  let mut j: i64 = b;
+  while j > a && is_ws(s[j - 1])
+    invariant a <= j && j <= b
+    invariant forall k in j..b: is_ws(s[k])
+    decreases j - a
+  {
+    j = j - 1;
+  }
+  return j;
+}
+
+// Width of the whitespace char at i (1 for ASCII, 3 for U+2028 / U+2029), 0 if not whitespace.
+fn ws_width(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures result == 0 || result == 1 || result == 3
+  ensures (result == 1) == (is_ws(s[i]))
+  ensures (result == 3) == ((s[i] == 226 && i + 2 < len(s) && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169)))
+{
+  if is_ws(s[i]) {
+    return 1;
+  }
+  if s[i] == 226 && i + 2 < len(s) && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169) {
+    return 3;
+  }
+  return 0;
+}
+
+// CR, LF, or the lead byte of U+2028 / U+2029 (called only where ws_width > 0).
+fn is_break(s: str, i: i64) -> bool
+  requires 0 <= i && i < len(s)
+  ensures result == (s[i] == 13 || s[i] == 10 || s[i] == 226)
+{
+  return s[i] == 13 || s[i] == 10 || s[i] == 226;
+}
+
+// Width of the control char at i (1 for U+0000-U+001F and U+007F, 2 for U+0080-U+009F), 0 if not a control.
+fn control_width(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures result == 0 || result == 1 || result == 2
+  ensures (result == 1) == ((s[i] < 32 || s[i] == 127))
+  ensures (result == 2) == ((s[i] == 194 && i + 1 < len(s) && s[i + 1] >= 128 && s[i + 1] <= 159))
+{
+  if s[i] < 32 || s[i] == 127 {
+    return 1;
+  }
+  if s[i] == 194 && i + 1 < len(s) && s[i + 1] >= 128 && s[i + 1] <= 159 {
+    return 2;
+  }
+  return 0;
+}
+
+// Pass 1, /\s*[\r\n  ]+\s*/g -> ' ': a whitespace run holding a line break becomes one space.
+fn join_breaks(text: str) -> String ! alloc
+  requires len(text) <= 549755813888
+  ensures len(result) <= len(text)
+  ensures (forall k in 0..len(text): !is_ws(text[k]) && text[k] != 226) ==> len(result) == len(text)
+{
+  let n: i64 = len(text);
+  let mut out: String = string_with_capacity(n);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= start && start <= i && i <= n
+    invariant is_char_boundary(text, start)
+    invariant len(out) <= start
+    invariant (forall k in 0..i: !is_ws(text[k]) && text[k] != 226) ==> start == 0 && len(out) == 0
+    decreases n - i
+  {
+    if ws_width(text, i) == 0 {
+      i = i + 1;
+      continue;
+    }
+    let mut j: i64 = i;
+    let mut brk: bool = false;
+    while j < n && ws_width(text, j) > 0
+      invariant i <= j && j <= n
+      invariant is_char_boundary(text, j)
+      decreases n - j
+    {
+      if is_break(text, j) {
+        brk = true;
+      }
+      j = j + ws_width(text, j);
+    }
+    if brk {
+      out = string_push_str(move out, subview(text, start, i));
+      out = string_push_char(move out, ' ');
+      start = j;
+    }
+    i = j;
+  }
+  out = string_push_str(move out, subview(text, start, n));
+  return move out;
+}
+
+// Pass 2, /[\u0000-\u001f\u007f-\u009f]/g -> '': controls removed.
+fn drop_controls(text: str) -> String ! alloc
+  requires len(text) <= 549755813888
+  ensures len(result) <= len(text)
+  ensures (forall k in 0..len(text): text[k] >= 32 && text[k] != 127 && text[k] != 194) ==> len(result) == len(text)
+{
+  let n: i64 = len(text);
+  let mut out: String = string_with_capacity(n);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= start && start <= i && i <= n
+    invariant is_char_boundary(text, start)
+    invariant len(out) <= start
+    invariant (forall k in 0..i: text[k] >= 32 && text[k] != 127 && text[k] != 194) ==> start == 0 && len(out) == 0
+    decreases n - i
+  {
+    let w: i64 = control_width(text, i);
+    if w > 0 {
+      out = string_push_str(move out, subview(text, start, i));
+      start = i + w;
+      i = i + w;
+    } else {
+      i = i + 1;
+    }
+  }
+  out = string_push_str(move out, subview(text, start, n));
+  return move out;
+}
+
+// join_breaks, then drop_controls, then trim; empty -> None.
+pub fn normalize_memory_text(text: str) -> Option<String> ! alloc
+  requires len(text) <= 549755813888
+  ensures len(text) == 0 ==> !is_some(result)
+  ensures is_some(result) ==> 1 <= len(some_val(result)) && len(some_val(result)) <= len(text)
+{
+  let joined: String = join_breaks(text);
+  let clean: String = drop_controls(string_into_str(move joined));
+  let c: str = string_into_str(move clean);
+  let lo: i64 = trim_start(c, 0, len(c));
+  let hi: i64 = trim_end(c, lo, len(c));
+  if lo == hi {
+    return None;
+  }
+  let mut o: String = string_with_capacity(hi - lo);
+  o = string_push_str(move o, subview(c, lo, hi));
+  return Some(move o);
+}
+
+// ------------------------------------------------------------------ fixed shapes
+// ID_TEXT /^[A-Za-z0-9_-]{1,80}$/.
+pub fn id_byte(c: i64) -> bool
+  ensures result == ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45)
+{
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45;
+}
+
+pub fn id_text_ok(id: str) -> bool
+  ensures result == (1 <= len(id) && len(id) <= 80 && (forall k in 0..len(id): id_byte(id[k])))
+{
+  if len(id) < 1 || len(id) > 80 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(id)
+    invariant 0 <= i && i <= len(id)
+    invariant forall k in 0..i: id_byte(id[k])
+    decreases len(id) - i
+  {
+    if !id_byte(id[i]) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// VERSION /^[a-f\d]{12}$/.
+pub fn hex_byte(c: i64) -> bool
+  ensures result == ((c >= 48 && c <= 57) || (c >= 97 && c <= 102))
+{
+  return (c >= 48 && c <= 57) || (c >= 97 && c <= 102);
+}
+
+pub fn version_ok(v: str) -> bool
+  ensures result == (len(v) == 12 && (forall k in 0..12: hex_byte(v[k])))
+{
+  if len(v) != 12 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < 12
+    invariant 0 <= i && i <= 12
+    invariant forall k in 0..i: hex_byte(v[k])
+    decreases 12 - i
+  {
+    if !hex_byte(v[i]) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// SCOPES.includes: 1 global, 2 project, 3 session, 0 none. 2 also means the owner is projectId, 3 sessionId (ownerOf).
+pub fn scope_code(s: str) -> i64
+  ensures 0 <= result && result <= 3
+  ensures (len(s) != 6 && len(s) != 7) ==> result == 0
+  ensures result == 1 ==> len(s) == 6 && s[0] == 103
+  ensures result == 2 ==> len(s) == 7 && s[0] == 112
+  ensures result == 3 ==> len(s) == 7 && s[0] == 115
+{
+  if string_eq(s, "global") {
+    return 1;
+  }
+  if string_eq(s, "project") {
+    return 2;
+  }
+  if string_eq(s, "session") {
+    return 3;
+  }
+  return 0;
+}
+
+// Candidate key /^m[1-9]\d?$/.
+pub fn key_ok(k: str) -> bool
+  ensures result == ((len(k) == 2 || len(k) == 3) && k[0] == 109 && k[1] >= 49 && k[1] <= 57
+    && (len(k) == 2 || (k[2] >= 48 && k[2] <= 57)))
+{
+  if len(k) < 2 || len(k) > 3 || k[0] != 109 || k[1] < 49 || k[1] > 57 {
+    return false;
+  }
+  return len(k) == 2 || (k[2] >= 48 && k[2] <= 57);
+}
+
+// ------------------------------------------------------------------ normalizeTurnMemory
+fn state_code(s: str) -> i64
+  ensures 0 <= result && result <= 3
+  ensures len(s) == 0 ==> result == 0
+{
+  if string_eq(s, "sent") {
+    return 1;
+  }
+  if string_eq(s, "withdrawn") {
+    return 2;
+  }
+  if string_eq(s, "off") {
+    return 3;
+  }
+  return 0;
+}
+
+fn reason_code(s: str) -> i64
+  ensures 0 <= result && result <= 3
+  ensures len(s) == 0 ==> result == 0
+{
+  if string_eq(s, "temporary") {
+    return 1;
+  }
+  if string_eq(s, "session-off") {
+    return 2;
+  }
+  if string_eq(s, "empty") {
+    return 3;
+  }
+  return 0;
+}
+
+// 0: the record is dropped. Else state (1 sent, 2 withdrawn, 3 off) + 4 * reason (0 none, 1 temporary,
+// 2 session-off, 3 empty) + 16 if version is kept + 32 if chars is kept. Items are kept when the host saw an array.
+pub fn turn_memory_code(state: str, reason: str, version: str, chars: i64, chars_ok: bool) -> i64
+  ensures 0 <= result && result < 64
+  ensures len(state) == 0 ==> result == 0
+  ensures result != 0 ==> result % 4 != 0
+  ensures result != 0 ==> (((result / 16) % 2 == 1) == (len(version) == 12 && (forall k in 0..12: hex_byte(version[k]))))
+  ensures result != 0 ==> ((result >= 32) == (chars_ok && chars >= 0))
+  ensures len(reason) == 0 ==> (result / 4) % 4 == 0
+{
+  let st: i64 = state_code(state);
+  if st == 0 {
+    return 0;
+  }
+  let mut code: i64 = st + 4 * reason_code(reason);
+  if version_ok(version) {
+    code = code + 16;
+  }
+  if chars_ok && chars >= 0 {
+    code = code + 32;
+  }
+  return code;
+}
+
+// One `items` entry: id by ID_TEXT, rev a safe integer >= 1, scope in SCOPES.
+pub fn memory_item_ok(id: str, rev: i64, rev_ok: bool, scope: str) -> bool
+  ensures result ==> (1 <= len(id) && len(id) <= 80 && (forall k in 0..len(id): id_byte(id[k])) && rev_ok && rev >= 1 && len(scope) >= 6)
+  ensures (!rev_ok || rev < 1 || len(id) == 0 || len(id) > 80) ==> !result
+{
+  return id_text_ok(id) && rev_ok && rev >= 1 && scope_code(scope) > 0;
+}
+
+// The kept `items` indices, in order, at most items_cap().
+pub fn pick_items(ids: Vec<String>, scopes: Vec<String>, revs: [i64], rev_oks: [i64]) -> Vec<i64> ! alloc
+  requires len(ids) == len(revs) && len(scopes) == len(revs) && len(rev_oks) == len(revs)
+  ensures len(result) <= len(revs) && len(result) <= 4000
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(revs)
+    && rev_oks[result[k]] == 1 && revs[result[k]] >= 1
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let n: i64 = len(revs);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < n && len(out) < items_cap()
+    invariant 0 <= i && i <= n
+    invariant len(out) <= i && len(out) <= 4000
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i && rev_oks[out[k]] == 1 && revs[out[k]] >= 1
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    decreases n - i
+  {
+    if memory_item_ok(vec_get::<String>(ids, i), revs[i], rev_oks[i] == 1, vec_get::<String>(scopes, i)) {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ normalizeMemoryCandidates
+// memoryChars: code points of a UTF-8 text (bytes that are not continuation bytes).
+fn code_points(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+{
+  let mut k: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && 0 <= k && k <= i
+    decreases len(s) - i
+  {
+    if s[i] < 128 || s[i] >= 192 {
+      k = k + 1;
+    }
+    i = i + 1;
+  }
+  return k;
+}
+
+// An owned copy of a kept key for the seen set (LMAPDO-G1: the set holds owned Strings).
+fn key_copy(k: str) -> String ! alloc
+{
+  return string_from(k);
+}
+
+// The kept candidate indices, in order, at most candidates_cap(). expiry: 0 absent, 1 parsed, 2 unreadable.
+// The key is checked against the kept keys last (a dropped candidate does not take its key).
+pub fn pick_candidates(keys: Vec<String>, texts: Vec<String>, scopes: Vec<String>, expiry: [i64], rules: [i64]) -> Vec<i64> ! alloc
+  requires len(keys) == len(expiry) && len(texts) == len(expiry) && len(scopes) == len(expiry) && len(rules) == len(expiry)
+  ensures len(result) <= len(expiry) && len(result) <= 3
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(expiry) && expiry[result[k]] != 2
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let n: i64 = len(expiry);
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < n && len(out) < candidates_cap()
+    invariant 0 <= i && i <= n
+    invariant len(out) <= i && len(out) <= 3
+    invariant len(seen) <= i
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i && expiry[out[k]] != 2
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    decreases n - i
+  {
+    if key_ok(vec_get::<String>(keys, i)) && scope_code(vec_get::<String>(scopes, i)) > 0 && expiry[i] != 2
+       && len(vec_get::<String>(texts, i)) <= 549755813888 {
+      let mut fits: bool = false;
+      match normalize_memory_text(vec_get::<String>(texts, i)) {
+        None => {},
+        Some(t) => {
+          fits = code_points(string_into_str(move t)) <= item_limit();
+        }
+      }
+      if fits {
+        let k: String = key_copy(vec_get::<String>(keys, i));
+        if !set_contains::<String>(seen, k) {
+          let _f: bool = set_insert::<String>(inout seen, move k);
+          out = vec_push::<i64>(move out, i);
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// A kept candidate: scope code (project when rule) + 4 if it stays a rule (rule and no expiry).
+pub fn candidate_code(scope: str, rule: bool, expiry: i64) -> i64
+  ensures 0 <= result && result <= 6
+  ensures rule ==> result % 4 == 2
+  ensures (rule && expiry == 0) == (result >= 4)
+{
+  let mut sc: i64 = 2;
+  if !rule {
+    sc = scope_code(scope);
+  }
+  if rule && expiry == 0 {
+    return sc + 4;
+  }
+  return sc;
+}
+
+// sensitive: a non-empty text of at most 80 UTF-16 units (a 4-byte UTF-8 char is 2 units).
+pub fn sensitive_ok(s: str) -> bool
+  ensures len(s) == 0 ==> !result
+  ensures (1 <= len(s) && len(s) <= 40) ==> result
+{
+  if len(s) == 0 {
+    return false;
+  }
+  let mut units: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && 0 <= units && units <= 2 * i
+    decreases len(s) - i
+  {
+    if s[i] >= 240 {
+      units = units + 2;
+    } else if s[i] < 128 || s[i] >= 192 {
+      units = units + 1;
+    }
+    i = i + 1;
+  }
+  return units <= 80;
+}
+
+// ------------------------------------------------------------------ normalizeTurnMemoryFields
+// Per field 0 keep, 1 replace, 2 delete: memory + 3 * memoryAuto + 9 * memoryCandidates.
+pub fn memory_fields_code(memory_present: bool, memory_kept: bool, auto_present: bool, auto_true: bool,
+    cands_present: bool, cands_kept: bool) -> i64
+  ensures !memory_present ==> result % 3 == 0
+  ensures (memory_present && memory_kept) ==> result % 3 == 1
+  ensures (memory_present && !memory_kept) ==> result % 3 == 2
+  ensures (auto_present && !auto_true) == ((result / 3) % 3 == 2)
+  ensures (result / 3) % 3 != 1
+  ensures !cands_present ==> result / 9 == 0
+  ensures (cands_present && cands_kept) ==> result / 9 == 1
+  ensures (cands_present && !cands_kept) ==> result / 9 == 2
+{
+  let mut code: i64 = 0;
+  if memory_present {
+    if memory_kept {
+      code = code + 1;
+    } else {
+      code = code + 2;
+    }
+  }
+  if auto_present && !auto_true {
+    code = code + 6;
+  }
+  if cands_present {
+    if cands_kept {
+      code = code + 9;
+    } else {
+      code = code + 18;
+    }
+  }
+  return code;
+}
+
+// ------------------------------------------------------------------ store class verdicts
+// overLimit: 1 item limit, 2 scope limit (only when counted), 0 fits.
+pub fn over_limit_code(chars: i64, used: i64, counted: bool) -> i64
+  requires 0 <= chars && chars <= 4611686018427387904 && 0 <= used && used <= 4611686018427387904
+  ensures chars > 500 ==> result == 1
+  ensures (chars <= 500 && counted && used + chars > 2000) ==> result == 2
+  ensures (chars <= 500 && !(counted && used + chars > 2000)) ==> result == 0
+{
+  if chars > item_limit() {
+    return 1;
+  }
+  if counted && used + chars > scope_limit() {
+    return 2;
+  }
+  return 0;
+}
+
+// toDecision: state saved 1 else 0, + 2 * how (1 auto, 2 rules, 0 candidate).
+pub fn decision_code(state: str, how: str) -> i64
+  ensures 0 <= result && result <= 5
+  ensures len(state) != 5 ==> result % 2 == 0
+  ensures (len(how) != 4 && len(how) != 5) ==> result <= 1
+{
+  let mut s: i64 = 0;
+  if string_eq(state, "saved") {
+    s = 1;
+  }
+  let mut h: i64 = 0;
+  if string_eq(how, "auto") {
+    h = 1;
+  } else if string_eq(how, "rules") {
+    h = 2;
+  }
+  return s + 2 * h;
+}
+
+// undoCandidate: 0 go on (remove), 1 no-decision, 2 not-undoable, 3 stale.
+pub fn undo_code(has_decision: bool, saved: bool, auto: bool, has_memory_id: bool, has_current: bool, same_rev: bool) -> i64
+  ensures !has_decision ==> result == 1
+  ensures (has_decision && (!saved || !auto || !has_memory_id || !has_current)) ==> result == 2
+  ensures (has_decision && saved && auto && has_memory_id && has_current && !same_rev) ==> result == 3
+  ensures (has_decision && saved && auto && has_memory_id && has_current && same_rev) ==> result == 0
+{
+  if !has_decision {
+    return 1;
+  }
+  if !saved || !auto || !has_memory_id {
+    return 2;
+  }
+  if !has_current {
+    return 2;
+  }
+  if !same_rev {
+    return 3;
+  }
+  return 0;
+}
+
+// a < b in byte order (UTF-16 order on the ISO texts the store keeps, which are ASCII).
+pub fn iso_less(a: str, b: str) -> bool
+  ensures len(b) == 0 ==> !result
+  ensures (len(a) == 0 && len(b) > 0) ==> result
+  ensures (len(a) > 0 && len(b) > 0 && a[0] < b[0]) ==> result
+  ensures (len(a) > 0 && len(b) > 0 && a[0] > b[0]) ==> !result
+{
+  let mut n: i64 = len(a);
+  if len(b) < n {
+    n = len(b);
+  }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && n <= len(a) && n <= len(b)
+    invariant forall k in 0..i: a[k] == b[k]
+    decreases n - i
+  {
+    if a[i] != b[i] {
+      return a[i] < b[i];
+    }
+    i = i + 1;
+  }
+  return len(a) < len(b);
+}
+
+// noteCandidateExpiry over the sorted ends: -1 when key is already there, else the insert index.
+pub fn expiry_slot(ends: Vec<String>, key: str) -> i64
+  requires len(ends) < 4611686018427387904
+  ensures -1 <= result && result <= len(ends)
+  ensures len(ends) == 0 ==> result == 0
+{
+  let mut low: i64 = 0;
+  let mut high: i64 = len(ends);
+  while low < high
+    invariant 0 <= low && low <= high && high <= len(ends)
+    decreases high - low
+  {
+    let mid: i64 = (low + high) / 2;
+    if iso_less(vec_get::<String>(ends, mid), key) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  if low < len(ends) && string_eq(vec_get::<String>(ends, low), key) {
+    return -1;
+  }
+  return low;
+}
