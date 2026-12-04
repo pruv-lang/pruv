@@ -1,0 +1,1116 @@
+// LMAP-ER: the decision half of Lair 5ee126a9 src/backend/app-action-catalog.ts, ported from hand/actcatalog.rs with
+// the same fns in the same order (README "Pieces" has the TS line map). Channel codes are the CHANNEL_RANK values
+// (request 0 .. screen 14, -1 not one of them). Outcomes: 0 done, 1 accepted, 2 blocked, 3 conflict, 4 partial,
+// 5 failed, 6 unknown. The host reads the `unknown` result record into `f` (see outcome_code) and passes non-string
+// string fields as "". Text compares are `string_eq` and byte loops; the names' tie-break is a byte loop (LMAPDR-G1).
+
+// Catalogs are shorter than this.
+const LIST_LIMIT: i64 = 1073741824;
+// Queries are at most this many bytes (findAppActions gets a typed search; the bound keeps the score sums in i64).
+const QUERY_LIMIT: i64 = 65536;
+
+// ------------------------------------------------------------------ getAppAction
+// The index of the entry named `name` (the last one when names repeat, as the Map index keeps the last), -1 if none.
+pub fn action_index(names: Vec<String>, name: str) -> i64
+  ensures -1 <= result && result < len(names)
+{
+  let mut i: i64 = len(names);
+  while i > 0
+    invariant 0 <= i && i <= len(names)
+    decreases i
+  {
+    if string_eq(vec_get::<String>(names, i - 1), name) {
+      return i - 1;
+    }
+    i = i - 1;
+  }
+  return -1;
+}
+
+// ------------------------------------------------------------------ appActionSummary
+// Which text the summary shows: 0 described, 1 english, 2 doc, 3 name. A `has_` flag is "not undefined / null".
+pub fn summary_pick(ko: bool, has_described: bool, has_english: bool, has_doc: bool) -> i64
+  ensures has_described ==> result == 0
+  ensures (!has_described && !ko && has_english) ==> result == 1
+  ensures (!has_described && (ko || !has_english) && has_doc) ==> result == 2
+  ensures (!has_described && (ko || !has_english) && !has_doc) ==> result == 3
+{
+  if has_described {
+    return 0;
+  }
+  if !ko && has_english {
+    return 1;
+  }
+  if has_doc {
+    return 2;
+  }
+  return 3;
+}
+
+// ------------------------------------------------------------------ VIEW_NAME / defaultAppActionBase
+// VIEW_NAME's prefixes, in the regex order.
+fn view_prefix(i: i64) -> str
+  ensures 3 <= len(result) && len(result) <= 7
+{
+  if i == 0 {
+    return "list";
+  } else if i == 1 {
+    return "read";
+  } else if i == 2 {
+    return "get";
+  } else if i == 3 {
+    return "search";
+  } else if i == 4 {
+    return "tree";
+  } else if i == 5 {
+    return "locate";
+  } else if i == 6 {
+    return "find";
+  } else if i == 7 {
+    return "status";
+  } else if i == 8 {
+    return "preview";
+  } else if i == 9 {
+    return "quick";
+  }
+  return "open";
+}
+
+// `s` starts with `p` (bytes).
+pub fn has_prefix(s: str, p: str) -> bool
+  ensures result == (len(p) <= len(s) && (forall k in 0..len(p): s[k] == p[k]))
+{
+  if len(p) > len(s) {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(p)
+    invariant 0 <= i && i <= len(p)
+    invariant forall k in 0..i: s[k] == p[k]
+    decreases len(p) - i
+  {
+    if s[i] != p[i] {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// defaultAppActionBase: 0 read, 1 change. `table_view` is the host's policy table answer for request / comments /
+// coedit / notes / boards / history / app (the kind's entry says `view`).
+pub fn base_code(channel: i64, kind: str, table_view: bool) -> i64
+  ensures result == 0 || result == 1
+  ensures channel == 14 ==> result == 1
+  ensures (channel == 0 || channel == 8 || channel == 9 || channel == 10 || channel == 11 || channel == 12 || channel == 13)
+          ==> (result == 0) == table_view
+{
+  if channel == 14 {
+    return 1;
+  }
+  if channel == 0 || channel == 8 || channel == 9 || channel == 10 || channel == 11 || channel == 12 || channel == 13 {
+    if table_view {
+      return 0;
+    }
+    return 1;
+  }
+  if channel == 2 {
+    if string_eq(kind, "searchSessions") || string_eq(kind, "sessionTurns") {
+      return 0;
+    }
+    return 1;
+  }
+  let mut i: i64 = 0;
+  while i < 11
+    invariant 0 <= i && i <= 11
+    decreases 11 - i
+  {
+    let p: str = view_prefix(i);
+    if has_prefix(kind, p) {
+      return 0;
+    }
+    i = i + 1;
+  }
+  if string_eq(kind, "check-ignored") || string_eq(kind, "scripts") || string_eq(kind, "exists") {
+    return 0;
+  }
+  return 1;
+}
+
+// ------------------------------------------------------------------ screenGrade / entryEffect
+// -1 not a screen command, 0 closed, 1 view, 2 setting, 3 read, 4 change.
+pub fn screen_grade(channel: i64, ai: str) -> i64
+  ensures -1 <= result && result <= 4
+  ensures (channel != 14) == (result == -1)
+  ensures (channel == 14 && len(ai) != 4 && len(ai) != 7 && len(ai) != 6) ==> result == 0
+{
+  if channel != 14 {
+    return -1;
+  }
+  if string_eq(ai, "view") {
+    return 1;
+  }
+  if string_eq(ai, "setting") {
+    return 2;
+  }
+  if string_eq(ai, "read") {
+    return 3;
+  }
+  if string_eq(ai, "change") {
+    return 4;
+  }
+  return 0;
+}
+
+// Effect 0 read, 1 low, 2 change, 3 closed. `host_effect` is appActionEffect(..).effect, used when not a screen command.
+pub fn entry_effect(grade: i64, host_effect: i64) -> i64
+  ensures grade < 0 ==> result == host_effect
+  ensures grade == 0 ==> result == 3
+  ensures grade == 3 ==> result == 0
+  ensures grade == 4 ==> result == 2
+  ensures (grade == 1 || grade == 2 || grade > 4) ==> result == 1
+{
+  if grade < 0 {
+    return host_effect;
+  }
+  if grade == 0 {
+    return 3;
+  }
+  if grade == 3 {
+    return 0;
+  }
+  if grade == 4 {
+    return 2;
+  }
+  return 1;
+}
+
+// ------------------------------------------------------------------ outcome tables
+// OUTCOME_COMMON's words in table order (29 rows).
+fn outcome_word(i: i64) -> str
+  ensures 4 <= len(result) && len(result) <= 15
+{
+  if i == 0 {
+    return "done";
+  } else if i == 1 {
+    return "applied";
+  } else if i == 2 {
+    return "nothing";
+  } else if i == 3 {
+    return "cleaned";
+  } else if i == 4 {
+    return "undone";
+  } else if i == 5 {
+    return "discarded";
+  } else if i == 6 {
+    return "merged";
+  } else if i == 7 {
+    return "synced";
+  } else if i == 8 {
+    return "rechecked";
+  } else if i == 9 {
+    return "written";
+  } else if i == 10 {
+    return "trashed";
+  } else if i == 11 {
+    return "updated";
+  } else if i == 12 {
+    return "pass";
+  } else if i == 13 {
+    return "scheduled";
+  } else if i == 14 {
+    return "pending";
+  } else if i == 15 {
+    return "accepted";
+  } else if i == 16 {
+    return "blocked";
+  } else if i == 17 {
+    return "stale";
+  } else if i == 18 {
+    return "skipped";
+  } else if i == 19 {
+    return "held";
+  } else if i == 20 {
+    return "refused";
+  } else if i == 21 {
+    return "conflict";
+  } else if i == 22 {
+    return "sync-conflict";
+  } else if i == 23 {
+    return "partial";
+  } else if i == 24 {
+    return "recovery-needed";
+  } else if i == 25 {
+    return "failed";
+  } else if i == 26 {
+    return "fail";
+  } else if i == 27 {
+    return "rolled-back";
+  }
+  return "unknown";
+}
+
+// The outcome of OUTCOME_COMMON's row i.
+pub fn outcome_of_row(i: i64) -> i64
+  ensures 0 <= result && result <= 6
+  ensures i < 13 ==> result == 0
+  ensures (13 <= i && i < 16) ==> result == 1
+  ensures (16 <= i && i < 21) ==> result == 2
+  ensures (21 <= i && i < 23) ==> result == 3
+  ensures (23 <= i && i < 25) ==> result == 4
+  ensures (25 <= i && i < 28) ==> result == 5
+  ensures i >= 28 ==> result == 6
+{
+  if i < 13 {
+    return 0;
+  }
+  if i < 16 {
+    return 1;
+  }
+  if i < 21 {
+    return 2;
+  }
+  if i < 23 {
+    return 3;
+  }
+  if i < 25 {
+    return 4;
+  }
+  if i < 28 {
+    return 5;
+  }
+  return 6;
+}
+
+// `OUTCOME_COMMON[outcome] ?? 'unknown'` (own rows only, KD-1).
+pub fn common_outcome(outcome: str) -> i64
+  ensures 0 <= result && result <= 6
+  ensures (len(outcome) < 4 || len(outcome) > 15) ==> result == 6
+{
+  let mut i: i64 = 0;
+  while i < 29
+    invariant 0 <= i && i <= 29
+    decreases 29 - i
+  {
+    let w: str = outcome_word(i);
+    if string_eq(outcome, w) {
+      return outcome_of_row(i);
+    }
+    i = i + 1;
+  }
+  return 6;
+}
+
+// SCREEN_CODES (7 rows).
+fn screen_code(i: i64) -> str
+  ensures 6 <= len(result) && len(result) <= 18
+{
+  if i == 0 {
+    return "hidden";
+  } else if i == 1 {
+    return "blocked";
+  } else if i == 2 {
+    return "target-not-visible";
+  } else if i == 3 {
+    return "not-ready";
+  } else if i == 4 {
+    return "no-window";
+  } else if i == 5 {
+    return "remote-denied";
+  }
+  return "closed";
+}
+
+// PARTIAL_APP_ACTIONS (9 rows).
+fn partial_action(i: i64) -> str
+  ensures 21 <= len(result) && len(result) <= 28
+{
+  if i == 0 {
+    return "app.remove-restore-leftover";
+  } else if i == 1 {
+    return "app.remote-device-rename";
+  } else if i == 2 {
+    return "app.remote-device-view-only";
+  } else if i == 3 {
+    return "app.remote-device-revoke";
+  } else if i == 4 {
+    return "app.remote-screen-off";
+  } else if i == 5 {
+    return "app.remote-screen-kick";
+  } else if i == 6 {
+    return "app.remote-host-rename";
+  } else if i == 7 {
+    return "app.remote-tailscale-serve";
+  }
+  return "app.remote-device-revoke-all";
+}
+
+fn in_screen_codes(code: str) -> bool
+  ensures (len(code) < 6 || len(code) > 18) ==> !result
+{
+  let mut i: i64 = 0;
+  while i < 7
+    invariant 0 <= i && i <= 7
+    decreases 7 - i
+  {
+    let w: str = screen_code(i);
+    if string_eq(code, w) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn in_partial_actions(name: str) -> bool
+  ensures (len(name) < 21 || len(name) > 28) ==> !result
+{
+  let mut i: i64 = 0;
+  while i < 9
+    invariant 0 <= i && i <= 9
+    decreases 9 - i
+  {
+    let w: str = partial_action(i);
+    if string_eq(name, w) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// The outcome codes account-reset-credit maps to failed.
+fn reset_failure(outcome: str) -> bool
+{
+  return string_eq(outcome, "nothingToReset") || string_eq(outcome, "noCredit") || string_eq(outcome, "alreadyRedeemed")
+    || string_eq(outcome, "unsupported") || string_eq(outcome, "busy") || string_eq(outcome, "unavailable");
+}
+
+// ------------------------------------------------------------------ judgeAppActionOutcome
+// f (30 slots, host-read from the record): 0 is a record (non-null object, not an array), 1 ok === false,
+// 2 partial === true, 3 error tag (0 undefined / null / false, 1 a string, 2 anything else), 4 enabled === true,
+// 5 registered === false, 6 record.record?.enabled === true, 7 record.record?.registered === false, 8 supported === false,
+// 9 isDefault === false, 10 failedCount class, 11 failed array length (-1 not an array), 12 failed key count (a
+// non-array object, else 0), 13 removed class, 14 imported class, 15 accepted === false, 16 conflict tag (0 undefined /
+// null, 1 true, 2 anything else), 17 consent array length (-1), 18 trashed (1 true, 2 false, 0 else), 19 'trash' in record,
+// 20 comments?.failed === true, 21 conflictCount class, 22 conflicts length, 23 appliedCount class, 24 applied length,
+// 25 skippedCount class, 26 skipped length, 27 addedCount class, 28 added length, 29 'outcome' in record.
+// A number class is 0 not a number, 1 > 0, 2 <= 0, 3 NaN.
+
+// countOf(count, list) as a class: the count's class, else the list length's, else 0 (class 2).
+pub fn count_class(cls: i64, list_len: i64) -> i64
+  ensures cls != 0 ==> result == cls
+  ensures (cls == 0 && list_len > 0) ==> result == 1
+  ensures (cls == 0 && list_len <= 0) ==> result == 2
+{
+  if cls != 0 {
+    return cls;
+  }
+  if list_len > 0 {
+    return 1;
+  }
+  return 2;
+}
+
+// `typeof error === 'string' ? error.length > 0 : error !== undefined && error !== null && error !== false`.
+pub fn error_failed(tag: i64, error: str) -> bool
+  ensures tag == 1 ==> result == (len(error) > 0)
+  ensures tag != 1 ==> result == (tag == 2)
+{
+  if tag == 1 {
+    return len(error) > 0;
+  }
+  return tag == 2;
+}
+
+// judgeHistoryApp; -1 = undefined.
+fn history_app_code(name: str, f: [i64]) -> i64
+  requires len(f) == 30
+  ensures result == -1 || result == 4 || result == 5
+{
+  if string_eq(name, "history.remove-unused-files") {
+    let mut failed: i64 = f[10];
+    if failed == 0 {
+      failed = count_class(0, f[11]);
+    }
+    if failed == 2 {
+      return -1;
+    }
+    if f[13] == 1 {
+      return 4;
+    }
+    return 5;
+  }
+  if string_eq(name, "app.capture-shortcut-set") {
+    if (f[4] == 1 && f[5] == 1) || (f[6] == 1 && f[7] == 1) {
+      return 4;
+    }
+    return -1;
+  }
+  if string_eq(name, "app.set-close-behavior") {
+    if f[8] == 1 {
+      return 5;
+    }
+    return -1;
+  }
+  if string_eq(name, "app.link-handler-set") {
+    if f[9] == 1 {
+      return 5;
+    }
+    return -1;
+  }
+  if string_eq(name, "app.records-import") {
+    let failed: i64 = count_class(f[10], 0);
+    if failed == 2 {
+      return -1;
+    }
+    if f[14] == 1 {
+      return 4;
+    }
+    return 5;
+  }
+  return -1;
+}
+
+// judgeSaves; -1 = undefined. `actions` = results[].action (non-string "").
+fn saves_code(name: str, f: [i64], save_kind: str, actions: Vec<String>) -> i64
+  requires len(f) == 30
+  ensures result == -1 || result == 2 || result == 3 || result == 4
+{
+  if string_eq(name, "coedit.push") {
+    if f[15] == 1 {
+      return 3;
+    }
+    return -1;
+  }
+  if string_eq(name, "coedit.save") || string_eq(name, "coedit.reload") {
+    if f[16] == 1 {
+      return 3;
+    }
+    return -1;
+  }
+  if string_eq(name, "project-rules.write") || string_eq(name, "memory.write") {
+    if string_eq(save_kind, "conflict") {
+      return 3;
+    }
+    return -1;
+  }
+  if string_eq(name, "memory.forget") {
+    if f[16] != 0 {
+      return 3;
+    }
+    return -1;
+  }
+  if string_eq(name, "common-rules.save") || string_eq(name, "common-rules.resolve") {
+    if f[17] > 0 {
+      return 2;
+    }
+    let mut i: i64 = 0;
+    while i < len(actions)
+      invariant 0 <= i && i <= len(actions)
+      decreases len(actions) - i
+    {
+      if string_eq(vec_get::<String>(actions, i), "skipped") || string_eq(vec_get::<String>(actions, i), "drift") {
+        return 4;
+      }
+      i = i + 1;
+    }
+    return -1;
+  }
+  return -1;
+}
+
+// judgeProjectFiles; -1 = undefined.
+fn project_files_code(name: str, f: [i64]) -> i64
+  requires len(f) == 30
+  ensures result == -1 || result == 2 || result == 4 || result == 6
+{
+  if string_eq(name, "project-files.trash") {
+    if f[18] == 2 {
+      return 2;
+    }
+    if f[18] != 1 && f[19] == 1 {
+      return 6;
+    }
+    return -1;
+  }
+  if string_eq(name, "project-files.rename") {
+    if f[20] == 1 {
+      return 4;
+    }
+    return -1;
+  }
+  return -1;
+}
+
+// judgeBoards; -1 = undefined.
+fn boards_code(name: str, f: [i64]) -> i64
+  requires len(f) == 30
+  ensures result == -1 || result == 3 || result == 4 || result == 5
+{
+  if string_eq(name, "boards.board-move") {
+    if count_class(f[21], f[22]) == 2 {
+      return -1;
+    }
+    if count_class(f[23], f[24]) == 1 {
+      return 4;
+    }
+    return 3;
+  }
+  if string_eq(name, "boards.board-attach") {
+    if count_class(f[25], f[26]) == 2 {
+      return -1;
+    }
+    if count_class(f[27], f[28]) == 1 {
+      return 4;
+    }
+    return 5;
+  }
+  return -1;
+}
+
+// judgeAppActionOutcome.
+pub fn outcome_code(name: str, f: [i64], code: str, status: str, error: str, save_kind: str, outcome: str,
+    actions: Vec<String>) -> i64
+  requires len(f) == 30
+  ensures 0 <= result && result <= 6
+  ensures f[0] != 1 ==> result == 0
+{
+  if f[0] != 1 {
+    return 0;
+  }
+  if has_prefix(name, "screen.") {
+    if f[1] == 1 {
+      if string_eq(code, "unconfirmed") {
+        return 6;
+      }
+      if in_screen_codes(code) {
+        return 2;
+      }
+      return 5;
+    }
+    if string_eq(status, "started") {
+      return 1;
+    }
+    return 0;
+  }
+  if f[1] == 1 {
+    return 5;
+  }
+  if string_eq(name, "request.task-dry-run") && string_eq(status, "accepted") {
+    return 1;
+  }
+  if f[2] == 1 && in_partial_actions(name) {
+    return 4;
+  }
+  if error_failed(f[3], error) {
+    return 5;
+  }
+  if has_prefix(name, "history.") || has_prefix(name, "app.") {
+    let verdict: i64 = history_app_code(name, f);
+    if verdict >= 0 {
+      return verdict;
+    }
+  }
+  let save_verdict: i64 = saves_code(name, f, save_kind, actions);
+  if save_verdict >= 0 {
+    return save_verdict;
+  }
+  if f[11] > 0 || f[12] > 0 {
+    return 5;
+  }
+  if has_prefix(name, "project-files.") {
+    let verdict: i64 = project_files_code(name, f);
+    if verdict >= 0 {
+      return verdict;
+    }
+  }
+  if has_prefix(name, "boards.") {
+    let verdict: i64 = boards_code(name, f);
+    if verdict >= 0 {
+      return verdict;
+    }
+  }
+  if f[29] == 1 {
+    if string_eq(name, "request.account-reset-credit") {
+      if string_eq(outcome, "reset") {
+        return 0;
+      }
+      if reset_failure(outcome) {
+        return 5;
+      }
+      return 6;
+    }
+    return common_outcome(outcome);
+  }
+  return 0;
+}
+
+// ------------------------------------------------------------------ findAppActions
+// Byte width of a split delimiter at i (`[\s,.;:/·'"()]`), 0 if none. JS `\s`: TAB..CR, SPACE, U+00A0, U+1680,
+// U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF.
+pub fn delim_len(q: str, i: i64) -> i64
+  requires 0 <= i && i < len(q)
+  ensures 0 <= result && result <= 3 && i + result <= len(q)
+  ensures (q[i] == 32 || (q[i] >= 9 && q[i] <= 13) || q[i] == 44 || q[i] == 46 || q[i] == 47) ==> result == 1
+  ensures q[i] < 128 && !(q[i] == 32 || (q[i] >= 9 && q[i] <= 13) || q[i] == 44 || q[i] == 46 || q[i] == 59
+          || q[i] == 58 || q[i] == 47 || q[i] == 39 || q[i] == 34 || q[i] == 40 || q[i] == 41) ==> result == 0
+{
+  let c: i64 = q[i];
+  if c == 32 || (c >= 9 && c <= 13) || c == 44 || c == 46 || c == 59 || c == 58 || c == 47 || c == 39 || c == 34
+     || c == 40 || c == 41 {
+    return 1;
+  }
+  let n: i64 = len(q);
+  if c == 194 && i + 1 < n && (q[i + 1] == 160 || q[i + 1] == 183) {
+    return 2;
+  }
+  if i + 2 < n {
+    let d: i64 = q[i + 1];
+    let e: i64 = q[i + 2];
+    if c == 225 && d == 154 && e == 128 {
+      return 3;
+    }
+    if c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175) {
+      return 3;
+    }
+    if c == 226 && d == 129 && e == 159 {
+      return 3;
+    }
+    if c == 227 && d == 128 && e == 128 {
+      return 3;
+    }
+    if c == 239 && d == 187 && e == 191 {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// ASCII lower case (KD-2).
+pub fn fold(c: i64) -> i64
+  ensures (c >= 65 && c <= 90) ==> result == c + 32
+  ensures (c < 65 || c > 90) ==> result == c
+{
+  if c >= 65 && c <= 90 {
+    return c + 32;
+  }
+  return c;
+}
+
+// s[a..b] == t[c..d], folded.
+fn range_eq(s: str, a: i64, b: i64, t: str, c: i64, d: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(s) && 0 <= c && c <= d && d <= len(t)
+  ensures result ==> b - a == d - c
+{
+  if b - a != d - c {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < b - a
+    invariant 0 <= k && k <= b - a
+    decreases b - a - k
+  {
+    if fold(s[a + k]) != fold(t[c + k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// hay contains q[a..b] (folded; a word is never empty).
+fn find_in(hay: str, q: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(q)
+  ensures result ==> b - a <= len(hay)
+{
+  let w: i64 = b - a;
+  if w > len(hay) {
+    return false;
+  }
+  let mut p: i64 = 0;
+  while p + w <= len(hay)
+    invariant 0 <= p && p <= len(hay) - w + 1
+    decreases len(hay) - p
+  {
+    if range_eq(hay, p, p + w, q, a, b) {
+      return true;
+    }
+    p = p + 1;
+  }
+  return false;
+}
+
+fn is_seg_sep(c: i64) -> bool
+  ensures result == (c == 46 || c == 45)
+{
+  return c == 46 || c == 45;
+}
+
+// One of `name.split(/[.-]/)` equals q[a..b] (folded).
+fn segment_has(name: str, q: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(q)
+  ensures result ==> b - a <= len(name)
+{
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b
+    decreases b - k
+  {
+    if q[k] == 45 {
+      return false;
+    }
+    k = k + 1;
+  }
+  let w: i64 = b - a;
+  if w > len(name) {
+    return false;
+  }
+  let mut p: i64 = 0;
+  while p + w <= len(name)
+    invariant 0 <= p && p <= len(name) - w + 1
+    decreases len(name) - p
+  {
+    if (p == 0 || is_seg_sep(name[p - 1])) && (p + w == len(name) || is_seg_sep(name[p + w]))
+       && range_eq(name, p, p + w, q, a, b) {
+      return true;
+    }
+    p = p + 1;
+  }
+  return false;
+}
+
+// weigh(word): segment 5 else name 3, text 2, any key 1.
+fn weigh(name: str, text: str, keys: str, q: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(q)
+  ensures 0 <= result && result <= 8
+{
+  let mut part: i64 = 0;
+  if segment_has(name, q, a, b) {
+    part = part + 5;
+  } else if find_in(name, q, a, b) {
+    part = part + 3;
+  }
+  if find_in(text, q, a, b) {
+    part = part + 2;
+  }
+  if find_in(keys, q, a, b) {
+    part = part + 1;
+  }
+  return part;
+}
+
+// x > y as bytes (the name tie-break, LMAPDR-G1).
+pub fn name_after(x: str, y: str) -> bool
+{
+  let mut i: i64 = 0;
+  while i < len(x) && i < len(y)
+    invariant 0 <= i
+    decreases len(x) - i
+  {
+    if x[i] != y[i] {
+      return x[i] > y[i];
+    }
+    i = i + 1;
+  }
+  return len(x) > len(y);
+}
+
+// a sorts after b: lower key, then the greater name.
+fn sorts_after(names: Vec<String>, key: [i64], a: i64, b: i64) -> bool
+  requires len(key) == len(names) && 0 <= a && a < len(names) && 0 <= b && b < len(names)
+{
+  let x: i64 = key[a];
+  let y: i64 = key[b];
+  if x != y {
+    return x < y;
+  }
+  return name_after(vec_get::<String>(names, a), vec_get::<String>(names, b));
+}
+
+// Array.prototype.sort is stable: a bottom-up merge sort of entry indices, the left run first on ties.
+fn stable_order(take order: Vec<i64>, names: Vec<String>, key: [i64]) -> Vec<i64> ! alloc
+  requires len(key) == len(names) && len(order) < LIST_LIMIT
+  requires forall q in 0..len(order): 0 <= order[q] && order[q] < len(names)
+  ensures len(result) == len(order)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(names)
+{
+  let m: i64 = len(names);
+  let n: i64 = len(order);
+  let mut src: Vec<i64> = move order;
+  let mut width: i64 = 1;
+  while width < n
+    invariant 1 <= width && len(src) == n
+    invariant forall q in 0..len(src): 0 <= src[q] && src[q] < m
+    decreases n - width
+  {
+    let mut dst: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout dst, n);
+    let mut lo: i64 = 0;
+    while lo < n
+      invariant 0 <= lo && lo <= n && len(dst) == lo && len(src) == n
+      invariant forall q in 0..len(dst): 0 <= dst[q] && dst[q] < m
+      decreases n - lo
+    {
+      let mut mid: i64 = n;
+      if lo + width < n {
+        mid = lo + width;
+      }
+      let mut hi: i64 = n;
+      if mid + width < n {
+        hi = mid + width;
+      }
+      let mut i: i64 = lo;
+      let mut j: i64 = mid;
+      while i < mid || j < hi
+        invariant lo <= i && i <= mid && mid <= j && j <= hi && hi <= n && len(dst) == i + j - mid && len(src) == n
+        invariant forall q in 0..len(dst): 0 <= dst[q] && dst[q] < m
+        decreases (mid - i) + (hi - j)
+      {
+        if j >= hi || (i < mid && !sorts_after(names, key, vec_get::<i64>(src, i), vec_get::<i64>(src, j))) {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, i));
+          i = i + 1;
+        } else {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, j));
+          j = j + 1;
+        }
+      }
+      lo = hi;
+    }
+    src = move dst;
+    width = width * 2;
+  }
+  return move src;
+}
+
+// findAppActions' order: the catalog indexes it returns. Columns per entry: `names` (as stored), `texts` (the host's
+// lower-cased describe ko / en / english / doc join), `keys` (lower-cased param names joined with ' '), `channels`
+// (CHANNEL_RANK code or -1), `described` (1 in DESCRIBED_APP_ACTIONS). `limit` is the host's Math.floor(limit).
+// That a matching entry is returned at all is pinned by cases and the always-empty mutant (LMAPDK-C1 / LMAPEI-C2).
+pub fn find_order(query: str, names: Vec<String>, texts: Vec<String>, keys: Vec<String>, channels: [i64], described: [i64],
+    limit: i64) -> Vec<i64> ! alloc
+  requires len(texts) == len(names) && len(keys) == len(names) && len(channels) == len(names)
+  requires len(described) == len(names) && len(names) < LIST_LIMIT && len(query) <= QUERY_LIMIT
+  requires forall q in 0..len(described): described[q] == 0 || described[q] == 1
+  ensures len(result) <= len(names)
+  ensures limit >= 1 ==> len(result) <= limit
+  ensures limit < 1 ==> len(result) <= 1
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(names)
+{
+  let n: i64 = len(names);
+  let mut max: i64 = limit;
+  if limit < 1 {
+    max = 1;
+  }
+  let m: i64 = len(query);
+  // Tokens as (start, end) ranges over the query.
+  let mut ts: Vec<i64> = vec_new::<i64>();
+  let mut te: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < m
+    invariant 0 <= i && i <= m && len(ts) == len(te) && len(ts) <= i
+    invariant forall q in 0..len(ts): 0 <= ts[q] && ts[q] <= te[q] && te[q] <= m
+    decreases m - i
+  {
+    let d: i64 = delim_len(query, i);
+    if d > 0 {
+      i = i + d;
+    } else {
+      let start: i64 = i;
+      i = i + 1;
+      while i < m && delim_len(query, i) == 0
+        invariant start < i && i <= m
+        decreases m - i
+      {
+        i = i + 1;
+      }
+      ts = vec_push::<i64>(move ts, start);
+      te = vec_push::<i64>(move te, i);
+    }
+  }
+  let t: i64 = len(ts);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if t == 0 {
+    let mut order: Vec<i64> = vec_new::<i64>();
+    let mut key: [i64] = alloc(n, 0);
+    let mut e: i64 = 0;
+    while e < n
+      invariant 0 <= e && e <= n && len(order) <= e && len(key) == n
+      invariant forall q in 0..len(order): 0 <= order[q] && order[q] < n
+      decreases n - e
+    {
+      if channels[e] >= 0 && channels[e] <= 14 {
+        order = vec_push::<i64>(move order, e);
+        key[e] = (14 - channels[e]) * 2 + described[e];
+      }
+      e = e + 1;
+    }
+    let sorted: Vec<i64> = stable_order(move order, names, key);
+    let total: i64 = len(sorted);
+    let mut cur: [i64] = alloc(15, 0);
+    let mut round: i64 = 0;
+    let mut more: bool = true;
+    while round < total && len(out) < max && more
+      invariant 0 <= round && round <= total && total <= n && len(cur) == 15
+      invariant len(out) <= total && len(out) <= max
+      invariant forall q in 0..15: 0 <= cur[q] && cur[q] <= total
+      invariant forall q in 0..len(out): 0 <= out[q] && out[q] < n
+      decreases total - round
+    {
+      more = false;
+      let mut c: i64 = 0;
+      while c < 15
+        invariant 0 <= c && c <= 15 && len(out) <= total && len(out) <= max && len(cur) == 15
+        invariant forall q in 0..15: 0 <= cur[q] && cur[q] <= total
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] < n
+        decreases 15 - c
+      {
+        if len(out) < max && len(out) < total {
+          let mut p: i64 = cur[c];
+          while p < total && channels[vec_get::<i64>(sorted, p)] != c
+            invariant 0 <= p && p <= total
+            decreases total - p
+          {
+            p = p + 1;
+          }
+          if p < total {
+            out = vec_push::<i64>(move out, vec_get::<i64>(sorted, p));
+            p = p + 1;
+            more = true;
+          }
+          cur[c] = p;
+        }
+        c = c + 1;
+      }
+      round = round + 1;
+    }
+    return move out;
+  }
+  // Hyphen words as (start, end) ranges, token k's in wfrom[k]..wto[k]: not empty and not counted (a token, or a word
+  // of an earlier token).
+  let mut ws: Vec<i64> = vec_new::<i64>();
+  let mut we: Vec<i64> = vec_new::<i64>();
+  let mut wfrom: [i64] = alloc(t, 0);
+  let mut wto: [i64] = alloc(t, 0);
+  let mut k: i64 = 0;
+  while k < t
+    invariant 0 <= k && k <= t && t <= m && m <= QUERY_LIMIT && len(wfrom) == t && len(wto) == t && len(ws) == len(we)
+    invariant len(ts) == t && len(te) == t && forall q in 0..t: 0 <= ts[q] && ts[q] <= te[q] && te[q] <= m
+    invariant len(ws) <= k * (QUERY_LIMIT + 1)
+    invariant forall q in 0..len(ws): 0 <= ws[q] && ws[q] <= we[q] && we[q] <= m
+    invariant forall q in 0..t: 0 <= wfrom[q] && wfrom[q] <= wto[q] && wto[q] <= len(ws) && wto[q] - wfrom[q] <= m + 1
+    decreases t - k
+  {
+    let a: i64 = vec_get::<i64>(ts, k);
+    let b: i64 = vec_get::<i64>(te, k);
+    let before: i64 = len(ws);
+    let mut s: i64 = a;
+    let mut j: i64 = a;
+    while j <= b
+      invariant a <= j && j <= b + 1 && a <= s && s <= j && len(ws) == len(we)
+      invariant before <= len(ws) && len(ws) - before <= j - a && before <= k * (QUERY_LIMIT + 1)
+      invariant len(wfrom) == t && len(wto) == t
+      invariant forall q in 0..len(ws): 0 <= ws[q] && ws[q] <= we[q] && we[q] <= m
+      decreases b + 1 - j
+    {
+      if j == b || query[j] == 45 {
+        if j > s {
+          let mut counted: bool = false;
+          let mut u: i64 = 0;
+          while u < t && !counted
+            invariant 0 <= u && u <= t
+            decreases t - u
+          {
+            counted = range_eq(query, s, j, query, vec_get::<i64>(ts, u), vec_get::<i64>(te, u));
+            u = u + 1;
+          }
+          let mut v: i64 = 0;
+          while v < before && !counted
+            invariant 0 <= v && v <= before
+            decreases before - v
+          {
+            counted = range_eq(query, s, j, query, vec_get::<i64>(ws, v), vec_get::<i64>(we, v));
+            v = v + 1;
+          }
+          if !counted {
+            ws = vec_push::<i64>(move ws, s);
+            we = vec_push::<i64>(move we, j);
+          }
+        }
+        s = j + 1;
+      }
+      j = j + 1;
+    }
+    wfrom[k] = before;
+    wto[k] = len(ws);
+    k = k + 1;
+  }
+  let mut hits: Vec<i64> = vec_new::<i64>();
+  let mut score: [i64] = alloc(n, 0);
+  let mut e: i64 = 0;
+  while e < n
+    invariant 0 <= e && e <= n && len(hits) <= e && len(score) == n
+    invariant forall q in 0..len(hits): 0 <= hits[q] && hits[q] < n
+    decreases n - e
+  {
+    let mut total: i64 = 0;
+    let mut hit: i64 = 0;
+    let mut x: i64 = 0;
+    while x < t
+      invariant 0 <= x && x <= t
+      invariant 0 <= total && total <= x * 8 * (QUERY_LIMIT + 2)
+      invariant 0 <= hit && hit <= x * (QUERY_LIMIT + 2)
+      decreases t - x
+    {
+      let whole: i64 = weigh(vec_get::<String>(names, e), vec_get::<String>(texts, e), vec_get::<String>(keys, e), query,
+        vec_get::<i64>(ts, x), vec_get::<i64>(te, x));
+      let mut split: i64 = 0;
+      let mut count: i64 = 0;
+      let mut v: i64 = wfrom[x];
+      while v < wto[x]
+        invariant wfrom[x] <= v && v <= wto[x]
+        invariant 0 <= count && count <= v - wfrom[x] && 0 <= split && split <= 8 * (v - wfrom[x])
+        decreases wto[x] - v
+      {
+        let part: i64 = weigh(vec_get::<String>(names, e), vec_get::<String>(texts, e), vec_get::<String>(keys, e),
+          query, vec_get::<i64>(ws, v), vec_get::<i64>(we, v));
+        split = split + part;
+        if part > 0 {
+          count = count + 1;
+        }
+        v = v + 1;
+      }
+      if whole > 0 || split > 0 {
+        if whole >= split {
+          hit = hit + 1;
+        } else {
+          hit = hit + count;
+        }
+      }
+      if whole > split {
+        total = total + whole;
+      } else {
+        total = total + split;
+      }
+      x = x + 1;
+    }
+    if hit > 0 {
+      score[e] = total + hit * 3 + described[e];
+      hits = vec_push::<i64>(move hits, e);
+    }
+    e = e + 1;
+  }
+  let order: Vec<i64> = stable_order(move hits, names, score);
+  let mut r: i64 = 0;
+  while r < len(order) && r < max
+    invariant 0 <= r && r <= len(order) && len(out) == r && len(order) <= n
+    invariant n == len(names) && r <= max && (limit >= 1 ==> max == limit) && (limit < 1 ==> max == 1)
+    invariant forall q in 0..len(order): 0 <= order[q] && order[q] < n
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < n
+    decreases len(order) - r
+  {
+    out = vec_push::<i64>(move out, vec_get::<i64>(order, r));
+    r = r + 1;
+  }
+  return move out;
+}
