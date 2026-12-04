@@ -1,0 +1,2 @@
+// R-6f-12 admits the result only; an inout Vec<String> parameter stays type/entry_signature.
+pub fn f(inout w: Vec<String>) -> Vec<String> ! alloc { return vec_new::<String>(); }

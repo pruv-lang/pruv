@@ -1,0 +1,15 @@
+{
+  "gen_contains": [
+    "pub fn clip<'a>(s: &'a str, n: i64) -> &'a str",
+    "pub fn head<'a>(b: &'a [u8], n: i64) -> &'a [u8]"
+  ],
+  "run": {
+    "backends": ["rust"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": [
+      "hello [104, 195] hé",
+      "a b x"
+    ]
+  }
+}
