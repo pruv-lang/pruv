@@ -1,0 +1,32 @@
+{
+  "gen_contains": [
+    "pub fn count(words: &[::std::string::String]) -> i64",
+    "pub fn cut(words: ::std::vec::Vec<::std::string::String>, drop: i64, k: i64) -> i64"
+  ],
+  "backend": "llvm",
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [
+        "--no-verify"
+      ]
+    ],
+    "alloc_balance": true,
+    "stdout_lines": [
+      "2 0",
+      "1",
+      "requires"
+    ],
+    "llvm": {
+      "exit": 101,
+      "stdout_lines": [
+        "2 0",
+        "1"
+      ]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "gen_contains": [
+    "pub fn valid_effort(effort: ::std::option::Option<&[u16]>) -> bool"
+  ],
+  "backend": "llvm",
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "true false false true false"
+    ]
+  }
+}
