@@ -1954,6 +1954,8 @@ pub struct Mod {
     /// G4 A3: function name (stem) -> source-qualified identity (Python `f.disp`), explicit mode only
     pub fn_disp: HashMap<String, String>,
     resize_params: HashSet<(String, usize)>,
+    /// LG-LLVM-9: (function, parameter) pairs of read host Vec<String> parameters checked where read (lazy_elem_params)
+    pub(crate) lazy_elems: HashSet<(String, String)>,
 }
 
 impl Mod {
@@ -2018,6 +2020,7 @@ impl Mod {
             explicit: false,
             fn_disp: HashMap::new(),
             resize_params: HashSet::new(),
+            lazy_elems: HashSet::new(),
         }
     }
 
@@ -2180,7 +2183,7 @@ fn fail_args(f: &Fail) -> Vec<(&'static str, String)> {
         Fail::Utf8(n) => vec![("i64", n.clone())],
         Fail::Slice(_, n, lo, hi) => vec![("i64", n.clone()), ("i64", lo.clone()), ("i64", hi.clone())],
         Fail::Requires(a, b) => vec![("ptr", a.clone()), ("ptr", b.clone())],
-        Fail::Elem(v, _) => vec![("i64", v.clone())],
+        Fail::Elem(v, _) | Fail::Repr(v, _) => vec![("i64", v.clone())],
         _ => vec![],
     }
 }
@@ -2193,6 +2196,7 @@ fn fail_with(f: &Fail, a: &[String]) -> Fail {
         Fail::Requires(..) => Fail::Requires(a[0].clone(), a[1].clone()),
         Fail::RequiresFreed(n, r) => Fail::RequiresFreed(n.clone(), r.clone()),
         Fail::Elem(_, r) => Fail::Elem(a[0].clone(), r),
+        Fail::Repr(_, r) => Fail::Repr(a[0].clone(), r),
         Fail::Cost => Fail::Cost,
         Fail::Panic1(func, m) => Fail::Panic1(func, m.clone()),
         Fail::VecGet => Fail::VecGet,
@@ -2216,6 +2220,8 @@ pub enum Fail {
     RequiresFreed(String, String),
     /// u8 element range violation: (value SSA, range text). The string is registered when the fail block is emitted.
     Elem(String, &'static str),
+    /// R-6p-8 representation stop `pruv: invalid representation` (value SSA, what) through pruv_panic_repr
+    Repr(String, &'static str),
     VecGet,
     ForeignString(String),
     VecPush { elem: String, deque: bool, drop_element: bool, panic: &'static str },
@@ -2621,6 +2627,11 @@ impl<'a> FnGen<'a> {
             Fail::Elem(v, range) => {
                 let s = self.m.string(range);
                 self.ins(format!("call void @pruv_panic_elem(i64 {}, ptr {})", v, s))
+            }
+            Fail::Repr(v, what) => {
+                let s = self.m.string(what);
+                self.m.uses_repr = true;
+                self.ins(format!("call void @pruv_panic_repr(i64 {v}, ptr {s})"))
             }
         }
     }
@@ -8905,11 +8916,19 @@ impl<'a> FnGen<'a> {
                         else { Ok(V::new(vkind(elem), value)) };
                 }
                 if elem == "string" {
+                    let lazy = matches!(arg(&e.args, 0)?, Expr::Var(x) if self.m.lazy_elems.contains(&(self.f.name.clone(), x.name.clone())))
+                        || matches!(arg(&e.args, 0)?, Expr::Move(x) if self.m.lazy_elems.contains(&(self.f.name.clone(), x.name.clone())));
                     // LMAPAU-P1: the ptr and len words only; a read host Vec<String> is the host buffer read from 8
                     // bytes in (bindings STRINGS_VIEW), whose third word is not this element's (past the buffer for the last)
                     let data = self.op(format!("load ptr, ptr {p}"))?;
                     let lp = self.op(format!("getelementptr inbounds {ARR}, ptr {p}, i32 0, i32 1"))?;
                     let len = self.op(format!("load i64, ptr {lp}"))?;
+                    if lazy {
+                        // LG-LLVM-9 (PERFRM4-E1 on LLVM): the `__typed` entry skipped this element's 2^40 bound; check it
+                        // here, through the guard failure path so live owners and pending temporaries are released first
+                        let big = self.op(format!("icmp ugt i64 {len}, {}", 1u64 << 40))?;
+                        self.guard(&big, Fail::Repr(len.clone(), "string length"), true)?;
+                    }
                     let mut view = V::with_b(Kind::Arr, data, len);
                     view.layout = "i8";
                     view.ty = Some(STR.into());
@@ -13406,6 +13425,93 @@ fn decode_llvm_error(s: String) -> crate::codegen::GenError {
     }
 }
 
+/// LG-LLVM-9: codegen::lazy_elem_params (PERFRM4-E1) for the LLVM back end. A read `Vec<String>` parameter of a host
+/// entry qualifies when every mention of it (requires, ensures, body) is `len(p)`, `vec_get(p, i)` (a str read), or the
+/// whole `p` passed to a user function parameter that qualifies in turn. Then the `__typed` entry drops its per-element
+/// 2^40 length scan and every function of the closure checks that bound at its `vec_get` reads instead (an element the
+/// program never reads cannot change its result). The raw entry keeps its full descriptor / UTF-8 scan.
+fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> HashSet<(String, String)> {
+    use crate::foreign_shim::{walk_expr, walk_stmts, Node};
+    let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let plain = |f: &Function, q: &str| -> bool {
+        f.foreign.is_none() && !f.trusted()
+            && f.params.iter().any(|p| p.name == q && p.ty == "vec<string>" && !p.take && p.mode_pos.is_none() && !p.by_ref)
+    };
+    // the callee parameters `q` is passed to whole, or None when some mention does not qualify
+    let local = |f: &Function, q: &str| -> Option<Vec<(String, String)>> {
+        let (mut total, mut ok, mut bad) = (0usize, 0usize, false);
+        let mut edges = Vec::new();
+        let mut visit = |n: Node<'_>| match n {
+            Node::Let(l) if l.name == q => bad = true,
+            Node::ForMap(_) | Node::Let(_) => {}
+            Node::Expr(e) => match e {
+                Expr::Var(v) if v.name == q => total += 1,
+                Expr::Move(v) if v.name == q => total += 1,
+                Expr::Call(c) => {
+                    let whole = |a: &Expr| matches!(a, Expr::Var(v) if v.name == q) || matches!(a, Expr::Move(v) if v.name == q);
+                    if (c.name == "len" && c.args.len() == 1 || c.name == "vec_get" && c.ty.as_deref() == Some("str"))
+                        && c.args.first().is_some_and(whole) && !fns.contains_key(c.name.as_str())
+                    {
+                        ok += 1;
+                        return;
+                    }
+                    if let Some(h) = fns.get(c.name.as_str()) {
+                        for (k, a) in c.args.iter().enumerate() {
+                            if whole(a) {
+                                match h.params.get(k) {
+                                    Some(hp) if plain(h, &hp.name) => {
+                                        ok += 1;
+                                        edges.push((h.name.clone(), hp.name.clone()));
+                                    }
+                                    _ => bad = true,
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            },
+        };
+        for e in f.requires.iter().chain(f.ensures.iter()) {
+            walk_expr(e, &mut visit);
+        }
+        walk_stmts(&f.body, &mut visit);
+        (!bad && ok == total).then_some(edges)
+    };
+    let mut out = HashSet::new();
+    for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
+        for p in &f.params {
+            if !plain(f, &p.name) || !host_vec_string(f, p) {
+                continue;
+            }
+            let mut closure: Vec<(String, String)> = vec![(f.name.clone(), p.name.clone())];
+            let mut i = 0;
+            let mut fine = true;
+            while i < closure.len() {
+                let (fname, q) = closure[i].clone();
+                i += 1;
+                match fns.get(fname.as_str()).filter(|g| plain(g, &q)).and_then(|g| local(g, &q)) {
+                    Some(edges) => {
+                        for e in edges {
+                            if !closure.contains(&e) {
+                                closure.push(e);
+                            }
+                        }
+                    }
+                    None => {
+                        fine = false;
+                        break;
+                    }
+                }
+            }
+            if fine {
+                out.extend(closure);
+            }
+        }
+    }
+    out
+}
+
 fn gen_llvm_body(
     prog: &Program,
     verified: bool,
@@ -13469,6 +13575,10 @@ fn gen_llvm_body(
         Some(x) => x.fns.iter().map(|mk| mk.host_entry).collect(),
         None => Vec::new(),
     };
+    if verified {
+        let entries: HashSet<String> = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).map(|(f, _)| f.name.clone()).collect();
+        m.lazy_elems = lazy_elem_params(prog, &entries);
+    }
     m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
     // L-LG13: a taken Vec<String> is restored to the host on a failing check like a record vector
     if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.take && host_vec_string(f, p))) {

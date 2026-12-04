@@ -2369,7 +2369,10 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   of `{ptr,len,cap}` triples that sits on the stack for up to 32 strings, so a typical call allocates nothing
   (PERFRM4-E3, LG-LLVM-2), through the `__typed` entry: the views come from `&[String]` (valid UTF-8, `len == cap`),
   so that entry checks only each string length against 2^40 inline, without the per-element descriptor and UTF-8
-  calls of the C entry (LMAPAP-P1). Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv),
+  calls of the C entry (LMAPAP-P1). LG-LLVM-9 (2026-12-04): in verified LLVM output the `__typed` entry applies the
+  PERFRM4-E1 rule above to such a read parameter (no per-element loop; the body checks each string `vec_get` reads
+  against 2^40, same message); the C entry and `--no-verify` keep the loop
+  ([LLVM lazy](tests/spec/lgllvm9_lazy_elem.pruv)). Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv),
   [LLVM runtime](tests/spec/r6f_9_llvm_vec_string_param.pruv), [LLVM mixed](tests/spec/r6f_9_llvm_vec_string_mixed.pruv), [LLVM tuple](tests/spec/r6f_9_llvm_vec_string_tuple.pruv),
   [LLVM take](tests/spec/r6f_9_llvm.pruv), [LLVM inout](tests/spec/r6f_9_llvm_inout.pruv).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may

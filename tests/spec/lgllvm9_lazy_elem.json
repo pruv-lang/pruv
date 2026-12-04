@@ -1,0 +1,19 @@
+{
+  "backend": "llvm",
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "alloc_balance": true,
+    "stdout_lines": [
+      "7 0 780",
+      "2 0"
+    ],
+    "ll_contains": [
+      ", 1099511627776\n  br i1 %t11, label %fail.",
+      "  %n.words = load i64, ptr %np.words\n  %r = call i64 @total__pruv_entry(ptr %a.words)"
+    ]
+  }
+}
