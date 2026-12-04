@@ -1,0 +1,42 @@
+// LG-MAP-L (LG16-L1): map_contains on both back ends, in a body and in a requires (checked at run time under
+// --no-verify): a String key map (native table on rs/llvm) and an i64 key map (host HashMap on rs/llvm).
+fn pick_text(m: HashMap<String, i64>, k: str) -> i64
+  requires map_contains::<String, i64>(m, k)
+{
+  match map_get::<String, i64>(m, k) {
+    Some(v) => { return v; },
+    None => { return 0; }
+  }
+}
+
+fn pick_num(m: HashMap<i64, bool>, k: i64) -> i64
+  requires map_contains::<i64, bool>(m, k)
+  ensures result == k
+{
+  return k;
+}
+
+fn count(t: HashMap<String, i64>, n: HashMap<i64, bool>, w: str, k: i64) -> i64
+  ensures result >= 0 && result <= 11
+{
+  let mut r: i64 = 0;
+  if map_contains::<String, i64>(t, w) { r = r + 1; }
+  if map_contains::<i64, bool>(n, k) { r = r + 10; }
+  return r;
+}
+
+pub fn run(k: i64) -> i64 ! alloc
+  requires k >= 0 && k < 1000
+{
+  let mut t: HashMap<String, i64> = map_new::<String, i64>();
+  t = map_insert::<String, i64>(move t, string_from("x"), 7);
+  let mut n: HashMap<i64, bool> = map_new::<i64, bool>();
+  n = map_insert::<i64, bool>(move n, k, true);
+  let a: i64 = count(t, n, "x", k) + count(t, n, "y", k + 1) * 100;
+  if map_contains::<String, i64>(t, "x") && map_contains::<i64, bool>(n, k) {
+    let p: i64 = pick_text(t, "x");
+    if p != 7 { return -2; }
+    return a * 1000 + p * 10 + pick_num(n, k) - k;
+  }
+  return -1;
+}

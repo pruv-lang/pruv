@@ -1,0 +1,49 @@
+// LG-MAP-L perf smoke: a HashSet<i64> and a HashMap<String, i64> built in the entry, then read through `&` fn params
+// with set_contains / map_contains, the shape hand Rust writes (hand.rs). Half the probes hit.
+fn count_set(s: HashSet<i64>, n: i64) -> i64
+  requires n >= 0 && n < 1000000
+  ensures result >= 0 && result <= n
+{
+  let mut r: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n invariant i >= 0 && i <= n && r >= 0 && r <= i decreases n - i {
+    if set_contains::<i64>(s, i) { r = r + 1; }
+    i = i + 1;
+  }
+  return r;
+}
+
+fn count_map(m: HashMap<String, i64>, keys: Vec<String>) -> i64
+  requires len(keys) < 1000000
+  ensures result >= 0 && result <= len(keys)
+{
+  let mut r: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(keys) invariant i >= 0 && i <= len(keys) && r >= 0 && r <= i decreases len(keys) - i {
+    if map_contains::<String, i64>(m, vec_get::<String>(keys, i)) { r = r + 1; }
+    i = i + 1;
+  }
+  return r;
+}
+
+fn own(t: str) -> String ! alloc
+{
+  return string_from(t);
+}
+
+pub fn probe(keys: Vec<String>) -> i64 ! alloc
+  requires len(keys) < 1000000
+{
+  let n: i64 = len(keys);
+  let mut s: HashSet<i64> = set_new::<i64>();
+  let mut m: HashMap<String, i64> = map_new::<String, i64>();
+  let mut i: i64 = 0;
+  while i < n invariant i >= 0 && i <= n && len(s) <= i && len(m) <= i decreases n - i {
+    if i % 2 == 0 {
+      let _f: bool = set_insert::<i64>(inout s, i);
+      m = map_insert::<String, i64>(move m, own(vec_get::<String>(keys, i)), i);
+    }
+    i = i + 1;
+  }
+  return count_set(s, n) * 1000000 + count_map(m, keys);
+}

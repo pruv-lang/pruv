@@ -921,7 +921,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   [take with ensures](tests/spec/r6d_4_take_ensures.pruv), [crate not supplied](tests/spec/r6d_4_no_crate.pruv),
   [runtime, Rust](tests/runtime/lg1_2_g3_host.pruv).
 - **Collections.** `Vec<T>`, `HashMap<K, V>` (`K` is `i64`, `bool` or `String` under R-6e-5),
-  `HashSet<K>` (`K` is `i64` or `String`, R-6e-27; LLVM: locals only) and `String` hold values. Collections cannot be stored in `Option`, `Result` or arrays, except an owned `String` as the
+  `HashSet<K>` (`K` is `i64` or `String`, R-6e-27; LLVM: no fields) and `String` hold values. Collections cannot be stored in `Option`, `Result` or arrays, except an owned `String` as the
   error of a `Result<T, String>` (LG11 E2). R-6e-1, R-6e-3 and R-6e-6
   describe collection fields and the permitted nesting. Operations (`vec_*` and `map_*` take explicit type arguments, `string_*` and `len` take none): `vec_new`, `vec_push`,
   `vec_get`, `map_new`, `map_insert`, `map_get` (returns `Option<V>`), `string_new`, `string_push_str`, `string_push_char`, `string_byte`,
@@ -1098,13 +1098,16 @@ fn tree_count(t: Tree) -> i64
   [iteration](tests/spec/r6e_13_llvm.pruv)).
   `map_contains(m, k) -> bool` (LG-16, 2026-12-05) is a read membership test on `HashMap<i64, V>` and
   `HashMap<String, V>`: it borrows the key like `map_get`, Rust prints `m.contains_key(k)`, and the verifier models it
-  as "`map_get(m, k)` is `Some`", so the two always agree; it may also appear in contracts. LLVM has no lowering for it
-  yet and refuses it as `codegen/unsupported_type` "map_contains needs the Rust backend", also when it appears only in a
-  contract (lane L follow-up LG16-L1). Keys are `String` or `i64` only; another key type is `type/type_mismatch`.
+  as "`map_get(m, k)` is `Some`", so the two always agree; it may also appear in contracts. LLVM (LG-MAP-L,
+  2026-12-05) lowers it on the native String-keyed table as a lookup and on an i64-keyed map through the host
+  `HashMap::contains_key` adapter, in bodies and in contracts (checked at run time under `--no-verify`). An entry
+  with a `HashMap` parameter or result stays Rust-only on LLVM ("host entry ... has owned collections in its
+  signature", lane L follow-up LG16-L2). Keys are `String` or `i64` only; another key type is `type/type_mismatch`.
   Tests: [accept](tests/spec/r6e_5_map_contains.pruv), [field keys](tests/spec/r6e_5_map_contains_field.pruv),
   [proof](tests/spec/r6e_5_map_contains_wrong.pruv), [key type](tests/spec/r6e_5_map_contains_key.pruv),
   [bool key](tests/spec/r6e_5_map_contains_bool_key.pruv), [LLVM](tests/spec/r6e_5_map_contains_llvm.pruv),
-  [LLVM requires](tests/spec/r6e_5_map_contains_llvm_req.pruv).
+  [LLVM requires](tests/spec/r6e_5_map_contains_llvm_req.pruv),
+  [runtime, both backends](tests/runtime/lgmapl_map_contains.pruv).
 - R-6e-5a **`[u16]`-keyed maps (SD-LANG-31).** `HashMap<[u16], V>` with `V` `i64` or `bool` is allowed as a local,
   parameter or return type. `[u16]` is accepted only as the first type argument of `HashMap` and of the
   `map_*` functions; anywhere else it stays `parse/small_int_unsupported` or `type/small_int_unsupported`
@@ -1485,10 +1488,14 @@ fn tree_count(t: Tree) -> i64
   Sets cannot be iterated, nested, used as map values or appear in a trusted signature. The LLVM backend
   (LG-SET-1) admits set locals with `set_new`, `set_insert`, `set_contains` and `len`: a `HashSet<String>` is the
   native string-keyed table of `HashMap<String, V>` (the key moved in, a borrowed `str` lookup) and a `HashSet<i64>`
-  is the host `std::collections::HashSet` behind foreign adapters, plus `set_remove` on an i64 set. A set field,
-  parameter or result and `set_remove` on a String set are `codegen/unsupported_type` ("HashSet needs the Rust
-  backend", "set_remove needs the Rust backend"). Tests cover [LLVM locals](tests/spec/r6e_27_llvm.pruv),
-  [LLVM parameter](tests/spec/r6e_27_llvm_param.pruv), [LLVM String remove](tests/spec/r6e_27_llvm_remove.pruv),
+  is the host `std::collections::HashSet` behind foreign adapters, plus `set_remove` on an i64 set. Since LG-MAP-L
+  (2026-12-05) it also admits a set as a read parameter and as a fn result of a non-entry function, in the same
+  layout (no copy). A set field and `set_remove` on a String set are `codegen/unsupported_type` ("... owned
+  collection fields, which need the Rust backend", "set_remove needs the Rust backend"); a set in a `pub` entry
+  signature is refused before codegen. Tests cover [LLVM locals](tests/spec/r6e_27_llvm.pruv),
+  [LLVM parameter and result](tests/spec/r6e_27_llvm_param.pruv), [LLVM field](tests/spec/r6e_27_llvm_field.pruv),
+  [runtime parameter and result, both backends](tests/runtime/lgmapl_set_param.pruv),
+  [LLVM String remove](tests/spec/r6e_27_llvm_remove.pruv),
   [runtime, both backends](tests/runtime/lgset1_set.pruv), [i64 locals](tests/spec/r6e_27_i64.pruv), [String fields](tests/spec/r6e_27_field.pruv),
   [a false assert](tests/spec/r6e_27_assert.pruv), [missing alloc](tests/spec/r6e_27_alloc.pruv),
   [missing inout](tests/spec/r6e_27_inout.pruv), [bool key](tests/spec/r6e_27_key.pruv),
@@ -2470,7 +2477,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   the map length and each key and `String` field length (`<= 2^40`) at the entry like any owned host input. `take` and
   `inout` map parameters, non-`String` keys and other `V` stay rejected (`type/entry_signature`, `type/inout_type`);
   `String` and `Option<String>` are not map values (R-6e-5), so wrap them in a struct. LLVM has no host map form yet and
-  keeps `codegen/unsupported_type` (lane L follow-up LG16-L1). Tests: [runtime](tests/spec/r6f_17_host_map.pruv),
+  keeps `codegen/unsupported_type` (lane L follow-up LG16-L2). Tests: [runtime](tests/spec/r6f_17_host_map.pruv),
   reject [take](tests/spec/r6f_17_take.pruv), [i64 key](tests/spec/r6f_17_int_key.pruv),
   [Option field](tests/spec/r6f_17_option_field.pruv), [LLVM](tests/spec/r6f_17_llvm.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,

@@ -342,6 +342,8 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
                     if FILE_OBSERVERS.contains(&c.name.as_str())
                         || PROC_OBSERVERS.contains(&c.name.as_str())
                         || ASYNC_OBSERVERS.contains(&c.name.as_str()) || NET_OBSERVERS.contains(&c.name.as_str())
+                        // LG-MAP-L: `--no-verify` checks a map_contains / set_contains contract at run time
+                        || c.name == "map_contains" || c.name == "set_contains"
                     {
                         visit(n);
                     }
@@ -532,6 +534,17 @@ fn set_adapter(helper: &str, op: &str, k: &GType, checked: bool) -> R<String> {
         }
         _ => return Err(format!("foreign_shim: no adapter for catalog operation {op}")),
     })
+}
+
+/// LG-MAP-L (LG16-L1): `map_contains` on a boxed map with an i64 key (a `String` key map is native in LLVM).
+fn map_contains_adapter(helper: &str, low: &[GType]) -> R<String> {
+    let k = low_at(low, 0)?;
+    if k.to_key() != "i64" {
+        return Err(format!("foreign_shim: no map_contains adapter for key {}", k.to_key()));
+    }
+    let map = rty_t(&GType::new("hashmap", vec![k.clone(), low_at(low, 1)?.clone()]));
+    Ok(fn_text(&adapter_sym(helper), "m: PruvH, k: i64", Some("i64"),
+        &format!("pruv_g6_guard(|| pruv_g6_ref::<{map}>(m).contains_key(&k) as i64)")))
 }
 
 fn compound_map_adapter(sym: &str, helper: &str, op: &str, map: &str, k: &GType, v: &GType) -> String {
@@ -1108,6 +1121,10 @@ pub fn build_shim(
     for (name, (op, low)) in cats.iter().filter(|(_, (op, _))| op.starts_with("set_")).collect::<BTreeMap<_, _>>() {
         // the LLVM call site checks the -1 status under the same flag (foreign_requires)
         adapters.push(set_adapter(name, op, low_at(low, 0)?, foreign_checks != "off")?);
+    }
+    // LG-MAP-L (LG16-L1): the Rust backend emits `m.contains_key(&k)` inline, so the i64-key adapter is written here.
+    for (name, (_, low)) in cats.iter().filter(|(_, (op, _))| op == "map_contains").collect::<BTreeMap<_, _>>() {
+        adapters.push(map_contains_adapter(name, low)?);
     }
     for name in unbox {
         if let Some(f) = trusted.get(name) {
