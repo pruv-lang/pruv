@@ -1,0 +1,22 @@
+{
+  "gen_contains": [
+    "pub fn budget(live: &::std::option::Option<::std::string::String>, idle: &::std::option::Option<::std::string::String>) -> i64",
+    "if let Some(pruv_part) = live.as_ref() { if (pruv_part.len() as u64) > (1u64 << 40)",
+    "match raw.as_deref() {"
+  ],
+  "run": {
+    "backends": [
+      "rust"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "37 57 53 59"
+    ]
+  }
+}

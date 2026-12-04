@@ -1923,7 +1923,7 @@ must_reject|tests/must_reject/r6f_7_from_empty.pruv	1 case: error type/borrow_si
 must_reject|tests/must_reject/r6f_7_from_inout.pruv	1 case: error type/borrow_signature 1	check=8ad317162d4e
 must_reject|tests/must_reject/r6f_7_utf8_boundary.pruv	1 case: ok 1	check=81d5914a6b2b
 must_reject|tests/must_reject/r6f_7_utf8_invalid.pruv	1 case: ok 1	check=d31f8882ec77
-must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: error type/entry_signature 1	check=86dd2a72060f
+must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: error type/entry_signature 1	check=39621116157a
 must_reject|tests/must_reject/r6f_8_string_error.pruv	1 case: error type/entry_signature 1	check=a27441a2ee68
 must_reject|tests/must_reject/r6f_9_inout_vec_string.pruv	1 case: error type/entry_signature 1	check=a276e0eb7d8a
 must_reject|tests/must_reject/r6p19_arg.pruv	1 case: error type/borrow_conflict 1	check=0deaf24be19a
@@ -4177,7 +4177,7 @@ mutate|tests/must_reject/r6f_7_from_empty.pruv	6 cases: error parse/syntax 3, er
 mutate|tests/must_reject/r6f_7_from_inout.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/check=fd914019f86a	1/check=a79986e5e575	2/check=4c2eaed56145	3/check=fdc5c3934fca	4/check=e14f478c6362	5/check=e500f58fac89
 mutate|tests/must_reject/r6f_7_utf8_boundary.pruv	6 cases: error parse/reserved_name 2, ok 2, error parse/syntax 1, error type/ari	0/check=7ee89dc13c3f	1/check=4477f3a16b51	2/check=007429e5b9d7	3/check=e14f478c6362	4/check=28844c765eff	5/check=fd914019f86a
 mutate|tests/must_reject/r6f_7_utf8_invalid.pruv	6 cases: error parse/syntax 4, ok 2	0/check=9d3ef7c5de4f	1/check=8d1c246deced	2/check=e90fc47e432b	3/check=840a3dc64897	4/check=d535367d4bc5	5/check=c8ed2549ad13
-mutate|tests/must_reject/r6f_8_option_param.pruv	6 cases: error parse/syntax 2, error type/entry_signature 2, error type/unknown_	0/check=f565ea3fef06	1/check=75bc07335683	2/check=2b13efede451	3/check=760c33413a34	4/check=fd914019f86a	5/check=565b721fde0a
+mutate|tests/must_reject/r6f_8_option_param.pruv	6 cases: error type/entry_signature 3, error parse/syntax 2, ok 1	0/check=3956783682ce	1/check=db7ea46423e3	2/check=e697b5121840	3/check=2688b9e910c3	4/check=fd914019f86a	5/check=60d4ca423df0
 mutate|tests/must_reject/r6f_8_string_error.pruv	6 cases: error parse/syntax 3, error type/entry_signature 2, error parse/reserve	0/check=6e51a6c3a8f5	1/check=936af2055334	2/check=c838844d1a0f	3/check=eb2f929135b3	4/check=fc519e045987	5/check=e52b94cf3984
 mutate|tests/must_reject/r6f_9_inout_vec_string.pruv	6 cases: error parse/syntax 2, error type/entry_signature 2, error parse/bad_cha	0/check=e14f478c6362	1/check=0c6a01908421	2/check=a3f23a1c7de2	3/check=cd0fc7bfeabb	4/check=9cd084c94f44	5/check=f05700bd9312
 mutate|tests/must_reject/r6p19_arg.pruv	6 cases: error parse/syntax 3, ok 2, error parse/foreign_syntax 1	0/check=fd914019f86a	1/check=691d9761ed66	2/check=1496e234b896	3/check=fd914019f86a	4/check=238b1b267dc8	5/check=84753da9ed09

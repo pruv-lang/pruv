@@ -1,0 +1,23 @@
+// spec: R-6f-15 accept
+// LMAPAS-G1: a read Option<String> host entry parameter (Rust `&Option<String>`, R-6e-31d); the body matches it as a
+// borrowed str and the `Some` / `None` facts stay usable in contracts.
+fn whole(raw: Option<String>, fallback: i64) -> i64
+  ensures !is_some(raw) ==> result == fallback
+  ensures result == fallback || (0 <= result && result <= 9)
+{
+  match raw {
+    Some(r) => {
+      if len(r) != 1 { return fallback; }
+      let c: i64 = r[0];
+      if c < 48 || c > 57 { return fallback; }
+      return c - 48;
+    },
+    None => { return fallback; }
+  }
+}
+
+pub fn budget(live: Option<String>, idle: Option<String>) -> i64
+  ensures !is_some(live) && !is_some(idle) ==> result == 57
+{
+  return whole(live, 5) * 10 + whole(idle, 7);
+}

@@ -1,0 +1,9 @@
+// spec: R-6f-15 reject
+// The LLVM backend has no host form for a read Option<String> parameter yet (lane L follow-up LGOPTSTR-L1).
+pub fn f(o: Option<String>) -> bool
+{
+  match o {
+    Some(s) => { return len(s) > 0; }
+    None => { return false; }
+  }
+}
