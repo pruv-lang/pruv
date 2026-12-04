@@ -1,0 +1,606 @@
+// LMAP-AE: citations from Lair (commit 657ef63e) src/shared/evidence.ts, the whole file, ported from hand/citations.rs
+// with the same structure (README.md has the structure table and the known differences). Text is the JS string as
+// UTF-16 units (`[u16]`), so every offset is the TS offset as is. GROUP, ONE, the link regex and the fence regex are
+// loops over the units; `\s` and `trim()` use the JS white space set (`js_space`).
+
+pub struct CiteRef { s: i64, c: i64 }
+pub struct CiteMatch { s: i64, c: i64, start: i64, end: i64 }
+// One `[a, b)` range of excludedRanges.
+pub struct Span { a: i64, b: i64 }
+
+// JS `\s` (no `u` flag) and `String.prototype.trim`: WhiteSpace and LineTerminator, all single BMP units.
+pub fn js_space(u: i64) -> bool {
+  return (9 <= u && u <= 13) || u == 32 || u == 160 || u == 5760 || (8192 <= u && u <= 8202) || u == 8232 || u == 8233
+    || u == 8239 || u == 8287 || u == 12288 || u == 65279;
+}
+
+// `text.slice(from, to).trim() === ''`.
+fn spaces_only(text: [u16], from: i64, to: i64) -> bool
+  requires 0 <= from && to <= len(text)
+{
+  let mut k: i64 = from;
+  while k < to
+    invariant from <= k
+    decreases to - k
+  {
+    if !js_space(i64(text[k])) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn digit(u: i64) -> bool {
+  return 48 <= u && u <= 57;
+}
+
+// End of the run of ASCII digits from `from` (`\d` without `u`).
+fn digit_end(text: [u16], from: i64) -> i64
+  requires 0 <= from && from <= len(text)
+  ensures from <= result && result <= len(text)
+  ensures forall j in from..result: 48 <= text[j] && text[j] <= 57
+  ensures result < len(text) ==> !(48 <= text[result] && text[result] <= 57)
+{
+  let mut k: i64 = from;
+  while k < len(text) && digit(i64(text[k]))
+    invariant from <= k && k <= len(text)
+    invariant forall j in from..k: 48 <= text[j] && text[j] <= 57
+    decreases len(text) - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// The value of the digits text[from..to] (at most 6 of them): a digit loop into i64, as Number() of a `\d{1,6}`.
+fn number(text: [u16], from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(text) && to - from <= 6
+  requires forall j in from..to: 48 <= text[j] && text[j] <= 57
+  ensures 0 <= result && result <= 999999
+  ensures to - from == 1 ==> result == text[from] - 48
+{
+  let mut v: i64 = 0;
+  let mut k: i64 = from;
+  while k < to
+    invariant from <= k && k <= to && 0 <= v
+    invariant k - from <= 1 ==> v <= 9
+    invariant k - from <= 2 ==> v <= 99
+    invariant k - from <= 3 ==> v <= 999
+    invariant k - from <= 4 ==> v <= 9999
+    invariant k - from <= 5 ==> v <= 99999
+    invariant v <= 999999
+    invariant k == from ==> v == 0
+    invariant k == from + 1 ==> v == text[from] - 48
+    decreases to - k
+  {
+    v = v * 10 + (i64(text[k]) - 48);
+    k = k + 1;
+  }
+  return v;
+}
+
+fn skip_space(text: [u16], from: i64) -> i64
+  requires 0 <= from && from <= len(text)
+  ensures from <= result && result <= len(text)
+  ensures from < len(text) && !js_space(i64(text[from])) ==> result == from
+{
+  let mut k: i64 = from;
+  while k < len(text) && js_space(i64(text[k]))
+    invariant from <= k && k <= len(text)
+    invariant from < len(text) && !js_space(i64(text[from])) ==> k == from
+    decreases len(text) - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// `S\d{1,6}-\d{1,6}` at `at`: the end of the second number and both values, or end -1. A run of 7+ digits never
+// matches (the regex cannot backtrack to a shorter run because the next unit is a digit again).
+pub struct Pair { end: i64, s: i64, c: i64 }
+
+fn pair_at(text: [u16], at: i64) -> Pair
+  requires 0 <= at
+  ensures result.end == -1 || (at + 4 <= result.end && result.end <= len(text))
+  ensures result.end >= 0 ==> at < len(text) && text[at] == 83
+  ensures result.end >= 0 ==> 0 <= result.s && result.s <= 999999 && 0 <= result.c && result.c <= 999999
+  ensures at + 4 <= len(text) && text[at] == 83 && 48 <= text[at + 1] && text[at + 1] <= 57 && text[at + 2] == 45
+    && 48 <= text[at + 3] && text[at + 3] <= 57 && (at + 4 == len(text) || !(48 <= text[at + 4] && text[at + 4] <= 57))
+    ==> result.end == at + 4 && result.s == text[at + 1] - 48 && result.c == text[at + 3] - 48
+{
+  let n: i64 = len(text);
+  let none: Pair = Pair { end: -1, s: 0, c: 0 };
+  if at >= n || text[at] != 83 {
+    return none;
+  }
+  let d: i64 = digit_end(text, at + 1);
+  if d - (at + 1) < 1 || d - (at + 1) > 6 || d >= n || text[d] != 45 {
+    return none;
+  }
+  let e: i64 = digit_end(text, d + 1);
+  if e - (d + 1) < 1 || e - (d + 1) > 6 {
+    return none;
+  }
+  return Pair { end: e, s: number(text, at + 1, d), c: number(text, d + 1, e) };
+}
+
+// ---------------------------------------------------------------- parseCiteKey
+pub fn parse_cite_key(key: [u16]) -> Option<CiteRef>
+  ensures len(key) == 0 ==> !is_some(result)
+  ensures is_some(result) ==> some_val(result).s >= 1 && some_val(result).c >= 1
+  ensures len(key) == 4 && key[0] == 83 && 49 <= key[1] && key[1] <= 57 && key[2] == 45 && 49 <= key[3] && key[3] <= 57
+    ==> is_some(result) && some_val(result).s == key[1] - 48 && some_val(result).c == key[3] - 48
+{
+  let mut lo: i64 = 0;
+  let mut hi: i64 = len(key);
+  while lo < hi && js_space(i64(key[lo]))
+    invariant 0 <= lo && lo <= hi && hi == len(key)
+    invariant len(key) > 0 && key[0] == 83 ==> lo == 0
+    decreases hi - lo
+  {
+    lo = lo + 1;
+  }
+  while hi > lo && js_space(i64(key[hi - 1]))
+    invariant 0 <= lo && lo <= hi && hi <= len(key)
+    invariant len(key) == 4 && key[0] == 83 && 49 <= key[3] && key[3] <= 57 ==> hi == 4
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  return parse_trimmed(subview(key, lo, hi));
+}
+
+fn parse_trimmed(t: [u16]) -> Option<CiteRef>
+  ensures len(t) == 0 ==> !is_some(result)
+  ensures is_some(result) ==> some_val(result).s >= 1 && some_val(result).c >= 1
+  ensures len(t) == 4 && t[0] == 83 && 49 <= t[1] && t[1] <= 57 && t[2] == 45 && 49 <= t[3] && t[3] <= 57
+    ==> is_some(result) && some_val(result).s == t[1] - 48 && some_val(result).c == t[3] - 48
+{
+  let p: Pair = pair_at(t, 0);
+  if p.end != len(t) {
+    return None::<CiteRef>;
+  }
+  if p.s >= 1 && p.c >= 1 {
+    return Some(CiteRef { s: p.s, c: p.c });
+  }
+  return None::<CiteRef>;
+}
+
+// ---------------------------------------------------------------- citeKey
+pub fn cite_key(r: CiteRef) -> String ! alloc
+  requires 0 <= r.s && r.s <= 999999 && 0 <= r.c && r.c <= 999999
+  ensures len(result) >= 4 && result[0] == 83
+  ensures 1 <= r.s && r.s <= 9 && 1 <= r.c && r.c <= 9 ==> len(result) == 4 && result[2] == 45
+{
+  let mut out: String = string_with_capacity(16);
+  out = string_push_char(move out, 83);
+  out = string_push_int(move out, r.s);
+  out = string_push_char(move out, 45);
+  out = string_push_int(move out, r.c);
+  return move out;
+}
+
+// ---------------------------------------------------------------- excludedRanges
+// `ranges.some(([a, b]) => at >= a && at < b)` over the ranges pushed so far (TS `inFence`).
+fn in_ranges(ranges: Vec<Span>, at: i64) -> bool
+  ensures len(ranges) == 0 ==> !result
+{
+  let mut k: i64 = 0;
+  while k < len(ranges)
+    invariant 0 <= k && k <= len(ranges)
+    decreases len(ranges) - k
+  {
+    if at >= vec_get::<Span>(ranges, k).a && at < vec_get::<Span>(ranges, k).b {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+fn find_close(text: [u16], from: i64, run: i64) -> i64
+  requires 0 <= from && 1 <= run
+  ensures result == -1 || (from <= result && result + run <= len(text) && 0 <= result)
+  ensures run == 1 && from + 2 == len(text) && text[from] != 96 && text[from + 1] == 96 ==> result == from + 1
+{
+  let n: i64 = len(text);
+  let mut i: i64 = from;
+  while i < n
+    invariant from <= i
+    invariant run == 1 && from + 2 == n && text[from] != 96 && text[from + 1] == 96 ==> i <= from + 1
+    decreases n - i
+  {
+    if text[i] != 96 {
+      i = i + 1;
+      continue;
+    }
+    let mut m: i64 = 1;
+    while i + m < n && text[i + m] == 96
+      invariant 1 <= m && i + m <= n
+      decreases n - i - m
+    {
+      m = m + 1;
+    }
+    if m == run {
+      return i;
+    }
+    i = i + m;
+  }
+  return -1;
+}
+
+// `!?\[[^\]\n]*\]\([^)\n]*\)` with its `[` at `q`: the match end, or -1.
+fn link_end(text: [u16], q: i64) -> i64
+  requires 0 <= q && q < len(text)
+  ensures result == -1 || (q + 3 <= result && result <= len(text) && text[result - 1] == 41)
+{
+  let n: i64 = len(text);
+  let mut j: i64 = q + 1;
+  while j < n && text[j] != 93 && text[j] != 10
+    invariant q + 1 <= j && j <= n
+    decreases n - j
+  {
+    j = j + 1;
+  }
+  if j + 1 >= n || text[j] != 93 || text[j + 1] != 40 {
+    return -1;
+  }
+  let mut k: i64 = j + 2;
+  while k < n && text[k] != 41 && text[k] != 10
+    invariant j + 2 <= k
+    decreases n - k
+  {
+    k = k + 1;
+  }
+  if k >= n || text[k] != 41 {
+    return -1;
+  }
+  return k + 1;
+}
+
+// The stable sort by start of three runs that are each already sorted ([0, c1) fences, [c1, c2) inline code,
+// [c2, len) links): a three-way merge, ties to the earlier run as Array.prototype.sort keeps them.
+fn merge_runs(ranges: Vec<Span>, c1: i64, c2: i64) -> Vec<Span> ! alloc
+  requires 0 <= c1 && c1 <= c2 && c2 <= len(ranges)
+  ensures len(result) == len(ranges)
+  ensures len(ranges) == 1 ==> result[0].a == ranges[0].a && result[0].b == ranges[0].b
+{
+  let n: i64 = len(ranges);
+  let mut out: Vec<Span> = vec_new::<Span>();
+  let mut x: i64 = 0;
+  let mut y: i64 = c1;
+  let mut z: i64 = c2;
+  while x < c1 || y < c2 || z < n
+    invariant 0 <= x && x <= c1 && c1 <= y && y <= c2 && c2 <= z && z <= n
+    invariant len(out) == x + (y - c1) + (z - c2)
+    invariant n == 1 && len(out) == 1 ==> out[0].a == ranges[0].a && out[0].b == ranges[0].b
+    decreases (c1 - x) + (c2 - y) + (n - z)
+  {
+    let mut pick: i64 = 0;
+    let mut best: i64 = 0;
+    if x < c1 {
+      pick = 1;
+      best = vec_get::<Span>(ranges, x).a;
+    }
+    if y < c2 && (pick == 0 || vec_get::<Span>(ranges, y).a < best) {
+      pick = 2;
+      best = vec_get::<Span>(ranges, y).a;
+    }
+    if z < n && (pick == 0 || vec_get::<Span>(ranges, z).a < best) {
+      pick = 3;
+    }
+    if pick == 1 {
+      out = vec_push::<Span>(move out, vec_get::<Span>(ranges, x));
+      x = x + 1;
+    } else if pick == 2 {
+      out = vec_push::<Span>(move out, vec_get::<Span>(ranges, y));
+      y = y + 1;
+    } else {
+      out = vec_push::<Span>(move out, vec_get::<Span>(ranges, z));
+      z = z + 1;
+    }
+  }
+  return move out;
+}
+
+pub fn excluded_ranges(text: [u16]) -> Vec<Span> ! alloc
+  requires len(text) <= 1073741824
+  ensures (forall j in 0..len(text): text[j] != 96 && text[j] != 126 && text[j] != 41) ==> len(result) == 0
+  ensures len(text) == 3 && text[0] == 96 && text[1] != 96 && text[1] != 10 && text[2] == 96
+    ==> len(result) == 1 && result[0].a == 0 && result[0].b == 3
+{
+  let n: i64 = len(text);
+  let mut ranges: Vec<Span> = vec_new::<Span>();
+  // Fenced code: a line (after at most 3 spaces) opening with ``` or ~~~ up to a closing line of the same mark char,
+  // at least as long, with only white space after it; or to the end.
+  let mut fence: bool = false;
+  let mut mark: i64 = 0;
+  let mut mark_len: i64 = 0;
+  let mut fence_start: i64 = 0;
+  let mut start: i64 = 0;
+  while start <= n
+    invariant 0 <= start && start <= n + 1 && 0 <= fence_start && fence_start <= n && len(ranges) <= start
+    invariant (forall j in 0..n: text[j] != 96 && text[j] != 126 && text[j] != 41) ==> !fence && len(ranges) == 0
+    invariant n == 3 && text[0] == 96 && text[1] != 96 && text[1] != 10 && text[2] == 96
+      ==> !fence && len(ranges) == 0 && (start == 0 || start == n + 1)
+    decreases n + 1 - start
+  {
+    let mut e: i64 = start;
+    while e < n && text[e] != 10
+      invariant start <= e && e <= n
+      invariant n == 3 && text[0] == 96 && text[1] != 96 && text[1] != 10 && text[2] == 96 && start == 0 ==> e <= 3
+      decreases n - e
+    {
+      e = e + 1;
+    }
+    let mut t: i64 = start;
+    while t < e && t - start < 3 && text[t] == 32
+      invariant start <= t && t <= e
+      invariant n == 3 && text[0] == 96 && start == 0 ==> t == 0
+      decreases e - t
+    {
+      t = t + 1;
+    }
+    let mut r: i64 = t;
+    if t < e && (text[t] == 96 || text[t] == 126) {
+      while r < e && text[r] == text[t]
+        invariant t <= r && r <= e
+        invariant n == 3 && text[0] == 96 && text[1] != 96 && start == 0 && t == 0 ==> r <= 1
+        decreases e - r
+      {
+        r = r + 1;
+      }
+    }
+    let open: bool = r - t >= 3;
+    if fence {
+      if open && i64(text[t]) == mark && r - t >= mark_len && spaces_only(text, r, e) {
+        ranges = vec_push::<Span>(move ranges, Span { a: fence_start, b: e });
+        fence = false;
+      }
+    } else if open {
+      fence = true;
+      mark = i64(text[t]);
+      mark_len = r - t;
+      fence_start = start;
+    }
+    start = e + 1;
+  }
+  if fence {
+    ranges = vec_push::<Span>(move ranges, Span { a: fence_start, b: n });
+  }
+  let c1: i64 = len(ranges);
+  // Inline code: a run of backticks up to the next run of the same length.
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && c1 <= len(ranges) && len(ranges) <= n + 2 + i
+    invariant (forall j in 0..n: text[j] != 96 && text[j] != 126 && text[j] != 41) ==> len(ranges) == 0
+    invariant n == 3 && text[0] == 96 && text[1] != 96 && text[1] != 10 && text[2] == 96
+      ==> c1 == 0 && ((i == 0 && len(ranges) == 0) || (i == 3 && len(ranges) == 1 && ranges[0].a == 0 && ranges[0].b == 3))
+    decreases n - i
+  {
+    if text[i] != 96 || in_ranges(ranges, i) {
+      i = i + 1;
+      continue;
+    }
+    let mut run: i64 = 1;
+    while i + run < n && text[i + run] == 96
+      invariant 1 <= run && i + run <= n
+      invariant n == 3 && text[0] == 96 && text[1] != 96 && i == 0 ==> run == 1
+      decreases n - i - run
+    {
+      run = run + 1;
+    }
+    let close: i64 = find_close(text, i + run, run);
+    if close < 0 {
+      i = i + run;
+      continue;
+    }
+    ranges = vec_push::<Span>(move ranges, Span { a: i, b: close + run });
+    i = close + run;
+  }
+  let c2: i64 = len(ranges);
+  // Links [text](url) and images ![text](url), unless the match starts in a range pushed so far.
+  let mut p: i64 = 0;
+  while p < n
+    invariant 0 <= p && c1 <= c2 && c2 <= len(ranges) && len(ranges) <= 2 * n + 2 + p && p <= n
+    invariant (forall j in 0..n: text[j] != 96 && text[j] != 126 && text[j] != 41) ==> len(ranges) == 0
+    invariant n == 3 && text[0] == 96 && text[1] != 96 && text[1] != 10 && text[2] == 96
+      ==> c1 == 0 && c2 == 1 && len(ranges) == 1 && ranges[0].a == 0 && ranges[0].b == 3
+    decreases n - p
+  {
+    let mut q: i64 = p;
+    if text[p] == 33 && p + 1 < n && text[p + 1] == 91 {
+      q = p + 1;
+    } else if text[p] != 91 {
+      p = p + 1;
+      continue;
+    }
+    let end: i64 = link_end(text, q);
+    if end < 0 {
+      p = p + 1;
+      continue;
+    }
+    if !in_ranges(ranges, p) {
+      ranges = vec_push::<Span>(move ranges, Span { a: p, b: end });
+    }
+    p = end;
+  }
+  return merge_runs(ranges, c1, c2);
+}
+
+// ---------------------------------------------------------------- findCitations
+// GROUP `\[\s*S(\d{1,6})-(\d{1,6})(?:\s*,\s*S\d{1,6}-\d{1,6})*\s*\]` with its `[` at `p`: the match end, or -1. Any
+// failure after the `[` is a failure of the whole match (no shorter repetition can be followed by `\s*\]`).
+fn group_end(text: [u16], p: i64) -> i64
+  requires 0 <= p && p < len(text)
+  ensures result == -1 || (p + 6 <= result && result <= len(text))
+  ensures p + 6 == len(text) && text[p + 1] == 83 && 48 <= text[p + 2] && text[p + 2] <= 57 && text[p + 3] == 45
+    && 48 <= text[p + 4] && text[p + 4] <= 57 && text[p + 5] == 93 ==> result == p + 6
+{
+  let n: i64 = len(text);
+  let mut j: i64 = pair_at(text, skip_space(text, p + 1)).end;
+  if j < 0 {
+    return -1;
+  }
+  j = skip_space(text, j);
+  while j < n && text[j] == 44
+    invariant p + 5 <= j && j <= n
+    invariant p + 6 == n && text[p + 1] == 83 && 48 <= text[p + 2] && text[p + 2] <= 57 && text[p + 3] == 45
+      && 48 <= text[p + 4] && text[p + 4] <= 57 && text[p + 5] == 93 ==> j == p + 5
+    decreases n - j
+  {
+    j = pair_at(text, skip_space(text, j + 1)).end;
+    if j < 0 {
+      return -1;
+    }
+    j = skip_space(text, j);
+  }
+  if j < n && text[j] == 93 {
+    return j + 1;
+  }
+  return -1;
+}
+
+fn overlaps(skip: Vec<Span>, start: i64, end: i64) -> bool
+  ensures len(skip) == 0 ==> !result
+{
+  let mut k: i64 = 0;
+  while k < len(skip)
+    invariant 0 <= k && k <= len(skip)
+    decreases len(skip) - k
+  {
+    if start < vec_get::<Span>(skip, k).b && end > vec_get::<Span>(skip, k).a {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+fn has_open(text: [u16]) -> bool
+  ensures len(text) > 0 && text[0] == 91 ==> result
+{
+  let mut k: i64 = 0;
+  while k < len(text)
+    invariant 0 <= k && k <= len(text)
+    invariant len(text) > 0 && text[0] == 91 ==> k == 0
+    decreases len(text) - k
+  {
+    if text[k] == 91 {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+pub fn find_citations(text: [u16]) -> Vec<CiteMatch> ! alloc
+  requires len(text) <= 1073741824
+  ensures len(text) == 0 ==> len(result) == 0
+  ensures forall k in 0..len(result): result[k].s >= 1 && result[k].c >= 1
+    && 0 <= result[k].start && result[k].start + 6 <= result[k].end && result[k].end <= len(text)
+  ensures len(text) == 6 && text[0] == 91 && text[1] == 83 && 49 <= text[2] && text[2] <= 57 && text[3] == 45
+    && 49 <= text[4] && text[4] <= 57 && text[5] == 93
+    ==> len(result) == 1 && result[0].s == text[2] - 48 && result[0].c == text[4] - 48 && result[0].start == 0
+      && result[0].end == 6
+{
+  let mut hits: Vec<CiteMatch> = vec_new::<CiteMatch>();
+  if len(text) == 0 || !has_open(text) {
+    return move hits;
+  }
+  let skip: Vec<Span> = excluded_ranges(text);
+  let n: i64 = len(text);
+  let mut p: i64 = 0;
+  while p < n
+    invariant 0 <= p && len(hits) <= p
+    invariant forall k in 0..len(hits): hits[k].s >= 1 && hits[k].c >= 1
+      && 0 <= hits[k].start && hits[k].start + 6 <= hits[k].end && hits[k].end <= n
+    invariant n == 6 && text[0] == 91 && text[1] == 83 && 49 <= text[2] && text[2] <= 57 && text[3] == 45
+      && 49 <= text[4] && text[4] <= 57 && text[5] == 93
+      ==> len(skip) == 0 && ((p == 0 && len(hits) == 0) || (p == 6 && len(hits) == 1 && hits[0].s == text[2] - 48
+        && hits[0].c == text[4] - 48 && hits[0].start == 0 && hits[0].end == 6))
+    decreases n - p
+  {
+    if text[p] != 91 {
+      p = p + 1;
+      continue;
+    }
+    let end: i64 = group_end(text, p);
+    if end < 0 {
+      p = p + 1;
+      continue;
+    }
+    if !overlaps(skip, p, end) {
+      // ONE over the group text: every `S` in a matched group starts one pair.
+      let mut k: i64 = p;
+      while k < end
+        invariant p <= k && k <= end && len(hits) <= k
+        invariant forall h in 0..len(hits): hits[h].s >= 1 && hits[h].c >= 1
+          && 0 <= hits[h].start && hits[h].start + 6 <= hits[h].end && hits[h].end <= n
+        invariant n == 6 && text[0] == 91 && text[1] == 83 && 49 <= text[2] && text[2] <= 57 && text[3] == 45
+          && 49 <= text[4] && text[4] <= 57 && text[5] == 93 && p == 0
+          ==> end == 6 && ((k <= 1 && len(hits) == 0) || (5 <= k && k <= 6 && len(hits) == 1 && hits[0].s == text[2] - 48
+            && hits[0].c == text[4] - 48 && hits[0].start == 0 && hits[0].end == 6))
+        decreases end - k
+      {
+        // Every pair of a matched group ends before its `]`, so the group text is enough.
+        let q: Pair = pair_at(subview(text, 0, end), k);
+        if q.end < 0 {
+          k = k + 1;
+          continue;
+        }
+        if q.s >= 1 && q.c >= 1 {
+          hits = vec_push::<CiteMatch>(move hits, CiteMatch { s: q.s, c: q.c, start: p, end: end });
+        }
+        k = q.end;
+      }
+    }
+    p = end;
+  }
+  return move hits;
+}
+
+// ---------------------------------------------------------------- uniqueCitations
+// `Set<string>` of citeKey: the key is injective on (s, c), so a linear scan of the list kept so far.
+fn listed(list: Vec<CiteRef>, s: i64, c: i64) -> bool
+  ensures len(list) == 0 ==> !result
+{
+  let mut k: i64 = 0;
+  while k < len(list)
+    invariant 0 <= k && k <= len(list)
+    decreases len(list) - k
+  {
+    if vec_get::<CiteRef>(list, k).s == s && vec_get::<CiteRef>(list, k).c == c {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+pub fn unique_citations(text: [u16]) -> Vec<CiteRef> ! alloc
+  requires len(text) <= 1073741824
+  ensures len(text) == 0 ==> len(result) == 0
+  ensures forall k in 0..len(result): result[k].s >= 1 && result[k].c >= 1
+  ensures len(text) == 6 && text[0] == 91 && text[1] == 83 && 49 <= text[2] && text[2] <= 57 && text[3] == 45
+    && 49 <= text[4] && text[4] <= 57 && text[5] == 93
+    ==> len(result) == 1 && result[0].s == text[2] - 48 && result[0].c == text[4] - 48
+{
+  let hits: Vec<CiteMatch> = find_citations(text);
+  let mut list: Vec<CiteRef> = vec_new::<CiteRef>();
+  let mut k: i64 = 0;
+  while k < len(hits)
+    invariant 0 <= k && k <= len(hits) && len(list) <= k
+    invariant forall h in 0..len(list): list[h].s >= 1 && list[h].c >= 1
+    invariant len(hits) == 1 && hits[0].s >= 1 ==> (k == 0 && len(list) == 0)
+      || (k == 1 && len(list) == 1 && list[0].s == hits[0].s && list[0].c == hits[0].c)
+    decreases len(hits) - k
+  {
+    if !listed(list, vec_get::<CiteMatch>(hits, k).s, vec_get::<CiteMatch>(hits, k).c) {
+      list = vec_push::<CiteRef>(move list, CiteRef { s: vec_get::<CiteMatch>(hits, k).s, c: vec_get::<CiteMatch>(hits, k).c });
+    }
+    k = k + 1;
+  }
+  return move list;
+}
