@@ -1,8 +1,7 @@
 """LMAP-AJ runner: generated cases (boundaries + random) judged by Node on the Lair source at 657ef63e, hand Rust and
 Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; a small perf cell (M/L) against hand.
-On rs/llvm the target / mark entries take (str, bool, Vec<String>), which the backend refuses (LMAPAJ-G1): the full
-root must fail with exactly that codegen/unsupported_type error, and the lane then builds the same root with those three
-entries made private (`fn`, not `pub fn`) and runs the key / shellScripts cases; T / M print `wait`.
+The target / mark entries take (str, bool, Vec<String>); rs/llvm builds them since LG-LLVM-4 (LMAPAJ-G1 closed), so
+both backends run every case from the full root.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -28,9 +27,6 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/shelldeleg.rs'
-ENTRIES = ('shell_delegation_target_name', 'shell_delegation_target_kind', 'shell_delegation_mark')
-LLVM_WAIT = {'stage': 'codegen', 'code': 'unsupported_type',
-             'message': 'host entry crate::{} has owned collections in its signature, which have no C ABI'}
 
 # The judged lines: the whole file at 657ef63e is 427 lines; lines 1..29 are the header comment, lines 30..427 (from
 # `export type ShellDelegationHit` to the end of shellDelegationMark) are loaded. The line count, the first and the last
@@ -212,40 +208,10 @@ def manifest(root):
     return m
 
 
-def private_entries(root, tag):
-    """the same root with the target / mark entries private (the rs/llvm lane, LMAPAJ-G1)"""
-    d = WORK / f'{tag}_root'
-    d.mkdir(exist_ok=True)
-    src = Path(root).read_text()
-    for e in ENTRIES:
-        assert src.count(f'pub fn {e}(') == 1, e
-        src = src.replace(f'pub fn {e}(', f'fn {e}(')
-    (d / 'root.pruv').write_text(src)
-    return d / 'root.pruv'
-
-
-def is_llvm_wait(err):
-    """the exact refusal of the full root on rs/llvm: codegen/unsupported_type for one of the three entries"""
-    if not isinstance(err, list) or len(err) != 1:
-        return False
-    e = err[0]
-    return (e.get('stage'), e.get('code')) == (LLVM_WAIT['stage'], LLVM_WAIT['code']) and \
-        e.get('message') in [LLVM_WAIT['message'].format(n) for n in ENTRIES]
-
-
 def build(backend, tag, root=None):
     """root: optional mutant root.pruv. Returns (exe, err, tm): tm is whether the target / mark entries are in."""
     root = root or ROOT
-    tm = True
-    if backend == 'llvm':
-        out = WORK / f'{tag}_full'
-        out.mkdir(exist_ok=True)
-        sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-        if not sol['rc']:
-            return None, 'rs/llvm accepted the full root: LMAPAJ-G1 is gone, wire the T / M lanes', True
-        if not is_llvm_wait(sol['errors']):
-            return None, sol['errors'] or sol['stderr'], True
-        root, tm = private_entries(root, tag), False
+    tm = True  # LG-LLVM-4 closed LMAPAJ-G1: both backends build the full root
     out = WORK / tag
     out.mkdir(exist_ok=True)
     sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
@@ -260,7 +226,7 @@ def build(backend, tag, root=None):
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
                        .replace('@SB@', '.as_slice()' if backend == 'llvm' else '.as_bytes()'))
     exe = out / 'runner'
-    cfg = ['--cfg', 'tm'] if tm else []
+    cfg = []
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', *cfg, str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])

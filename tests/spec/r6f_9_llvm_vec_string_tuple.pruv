@@ -1,0 +1,4 @@
+// R-6f-9 / LMAPAP-P1: a read Vec<String> next to a tuple param also gets the typed entry without per-element checks
+pub fn n(words: Vec<String>, p: (String, i64)) -> i64 {
+    return len(words) + len(p.0);
+}

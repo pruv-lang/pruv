@@ -1,8 +1,8 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AK harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is the SOL path, the hand Rust the HAND path. `sol_grants`: on rs/rust it calls the entry
-// `grants_cover`; on rs/llvm that entry takes a `Vec<String>` (no C ABI, LG-13), so run.py builds a copy where it is
-// not `pub` and the G cells print `wait`. The OUTIMPL slot below adds the rs/llvm result types (`PruvOwned<i64>`, `PruvOwned<u8>`).
+// The compiled Pruv module is the SOL path, the hand Rust the HAND path. The OUTIMPL slot below adds the rs/llvm types:
+// results (`PruvOwned<i64>`, `PruvOwned<u8>`) and `SolInts`, the `Vec<i64>` input form of `grants_cover` (`Vec<i64>` on
+// rs/rust, `PruvOwned<i64>` on rs/llvm), built once per case / before the timed loop.
 // Words are `x` + hex of their UTF-8 bytes (so the empty word is `x`); f64 values are `f` + 16 hex digits of the bits.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
@@ -28,7 +28,7 @@ trait Text { fn text(&self) -> &[u8]; }
 impl Text for String { fn text(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@
 
-fn sol_grants(origin: &str, risks: &Vec<i64>, has: bool, grants: &Vec<String>, modes: &Vec<i64>) -> Option<bool> { @SOLGRANTS@ }
+fn sol_grants(origin: &str, risks: &SolInts, has: bool, grants: &Vec<String>, modes: &SolInts) -> bool { sol::grants_cover(origin, risks, has, grants, modes) }
 
 fn unhex(w: &str) -> String {
     let h = &w[1..];
@@ -106,7 +106,7 @@ fn case(line: &str) -> String {
             let grants: Vec<String> = w[5..].iter().map(|x| unhex(x)).collect();
             let h = hand::grants_cover(&origin, &risks, has, &grants, &modes);
             let b = |x: bool| if x { "1" } else { "0" };
-            format!("{}|{}", b(h), sol_grants(&origin, &risks, has, &grants, &modes).map_or("wait", b))
+            format!("{}|{}", b(h), b(sol_grants(&origin, &sol_ints(&risks), has, &grants, &sol_ints(&modes))))
         }
         "S" => {
             let secret = w[1] == "1";
@@ -161,6 +161,7 @@ fn perf(rounds: usize, n: usize) {
     let grants: Vec<String> = ["delete", "send", "submit", "upload"].iter().map(|k| format!("{origin}|{k}")).collect();
     let modes: Vec<i64> = vec![-1, -1, -1, -1, -1, -1, -1, -1];
     let risks: Vec<Vec<i64>> = (0..n).map(|i| vec![1 + (i as i64 % 2), 4, 7]).collect();
+    let (prisks, pmodes): (Vec<SolInts>, SolInts) = (risks.iter().map(|r| sol_ints(r)).collect(), sol_ints(&modes));
     let mut lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
         ("facts_hand", Box::new(|| names.iter().zip(ctx.iter()).map(|(a, b)| hand::judge_facts(true, false, "button", "button", black_box(a), true, true, true, false, "post", "", false, black_box(b), false, "", false).len() as u64).sum())),
         ("facts_pruv", Box::new(|| names.iter().zip(ctx.iter()).map(|(a, b)| sol::judge_facts(true, false, "button", "button", black_box(a), true, true, true, false, "post", "", false, black_box(b), false, "", false).codes().len() as u64).sum())),
@@ -169,10 +170,8 @@ fn perf(rounds: usize, n: usize) {
         ("signature_hand", Box::new(|| ctx.iter().map(|t| hand::dialog_signature("confirm", black_box(t)).text().len() as u64).sum())),
         ("signature_pruv", Box::new(|| ctx.iter().map(|t| sol::dialog_signature("confirm", black_box(t)).text().len() as u64).sum())),
         ("grants_hand", Box::new(|| risks.iter().map(|r| hand::grants_cover(&origin, black_box(r), true, &grants, &modes) as u64).sum())),
+        ("grants_pruv", Box::new(|| prisks.iter().map(|r| sol_grants(&origin, black_box(r), true, &grants, &pmodes) as u64).sum())),
     ];
-    if sol_grants("", &Vec::new(), false, &Vec::new(), &modes).is_some() {
-        lanes.push(("grants_pruv", Box::new(|| risks.iter().map(|r| sol_grants(&origin, black_box(r), true, &grants, &modes).unwrap() as u64).sum())));
-    }
     for (name, f) in lanes.iter() {
         black_box(f());
         let mut times = Vec::new();

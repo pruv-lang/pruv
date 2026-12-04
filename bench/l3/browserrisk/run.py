@@ -1,7 +1,6 @@
 """LMAP-AK runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm. On rs/llvm the full root stops at the exact `codegen/unsupported_type` error
-(`grants_cover` takes a `Vec<String>`: LG-13), so the G cells print `wait`; a copy where that entry is not `pub`
-builds and every other cell runs. Mutants of root.pruv; a small perf cell (M/L) against hand.
+Pruv compared on rs/rust and rs/llvm; both backends build the full root (rs/llvm takes `grants_cover`'s `Vec<String>`
+next to str / Vec<i64> since LG-LLVM-4). Mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -27,11 +26,11 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 SRC, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
-# The exact rs/llvm refusal: an entry with a `Vec<String>` param has no C ABI (LG-13).
-LLVM_WAIT = 'host entry crate::grants_cover has owned collections in its signature, which have no C ABI'
-GRANTS_PUB = 'pub fn grants_cover(origin: str, risks: Vec<i64>, has_grants: bool, grants: Vec<String>, modes: Vec<i64>) -> bool'
 OUT_LLVM = ('impl Codes for sol::pruv_owned::PruvOwned<i64> { fn codes(&self) -> &[i64] { self.as_slice() } }\n'
-            'impl Text for sol::pruv_owned::PruvOwned<u8> { fn text(&self) -> &[u8] { self.as_slice() } }')
+            'impl Text for sol::pruv_owned::PruvOwned<u8> { fn text(&self) -> &[u8] { self.as_slice() } }\n'
+            'type SolInts = sol::pruv_owned::PruvOwned<i64>;\n'
+            'fn sol_ints(v: &[i64]) -> SolInts { SolInts::from_slice(v) }')
+OUT_RUST = 'type SolInts = Vec<i64>;\nfn sol_ints(v: &[i64]) -> SolInts { v.to_vec() }'
 
 # The exact source lines judged (asserted once each): the fixed tables and the ported functions.
 SCHED_LINES = [
@@ -286,32 +285,17 @@ def compile_pkg(backend, out, src=SRC):
 
 
 def build(backend, tag, src=SRC):
-    """Returns (exe, err, wait). On rs/llvm the exact refusal for `grants_cover` is checked, then a copy where it
-    is not `pub` is built with the G cells printing `wait`."""
+    """Returns (exe, err, wait); wait is always None since LG-LLVM-4 (both backends build grants_cover)."""
     out = WORK / tag
     out.mkdir(exist_ok=True)
     r = compile_pkg(backend, out, src)
-    wait = None
     if r['rc']:
-        errs = r['errors']
-        if not (backend == 'llvm' and errs and errs[0].get('stage') == 'codegen'
-                and errs[0].get('code') == 'unsupported_type' and errs[0].get('message') == LLVM_WAIT):
-            return None, errs or r['stderr'], None
-        wait = errs[0]['message']
-        text = Path(src).read_text()
-        assert text.count(GRANTS_PUB) == 1
-        cp = out / 'nogrants'
-        cp.mkdir(exist_ok=True)
-        (cp / 'pruv.json').write_text(MANIFEST.read_text())
-        (cp / 'root.pruv').write_text(text.replace(GRANTS_PUB, GRANTS_PUB[4:]))
-        r = compile_pkg(backend, out, cp / 'root.pruv')
-        if r['rc']:
-            return None, r['errors'] or r['stderr'], None
+        return None, r['errors'] or r['stderr'], None
+    wait = None  # LG-LLVM-4: rs/llvm builds grants_cover too (LMAPAK-N1 closed)
     harness = out / 'main.rs'
-    grants = 'None' if wait else 'Some(sol::grants_cover(origin, risks, has, grants, modes))'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', r['rs'])
-                       .replace('@HAND@', str(HERE / 'hand/browserrisk.rs')).replace('@SOLGRANTS@', grants)
-                       .replace('@OUTIMPL@', OUT_LLVM if r.get('ll') else ''))
+                       .replace('@HAND@', str(HERE / 'hand/browserrisk.rs'))
+                       .replace('@OUTIMPL@', OUT_LLVM if r.get('ll') else OUT_RUST))
     extra = []
     if r.get('ll'):
         extra, error = g.build_llvm_objects(r['ll'], tag, str(out))
