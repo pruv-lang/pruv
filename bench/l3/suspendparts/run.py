@@ -12,9 +12,8 @@ LAIR = Path('/Users/spica4345/Projects/lair')
 LAIR_COMMIT = '6b68cbdf'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
-# rs/rust only: rs/llvm has no host form for the read `Option<String>` entry params of `suspend_config` yet (it refuses
-# the module with codegen/unsupported_type, R-6f-15; lane L follow-up LGOPTSTR-L1), so its lane is owed until then.
-LANES = [(cc, b) for cc, b in c.PAIRS if b == 'rust']
+# rs/rust and rs/llvm (the read `Option<String>` entry params of `suspend_config` cross on rs/llvm since LGOPTSTR-L1).
+LANES = c.PAIRS
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
