@@ -68,9 +68,6 @@ trusted rust fn rq_list_external(si: i64, folder: str, codex: bool, oc: bool) ->
 trusted rust fn rq_item_thread(j: i64) -> ref str from(host) ! io
   ensures true
   = "::reqport_host::rq_item_thread";
-trusted rust fn rq_item_title(j: i64) -> ref str from(host) ! io
-  ensures true
-  = "::reqport_host::rq_item_title";
 trusted rust fn rq_default_account() -> ref str from(host) ! io
   ensures true
   = "::reqport_host::rq_default_account";

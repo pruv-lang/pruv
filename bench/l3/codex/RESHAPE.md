@@ -454,6 +454,12 @@ Open rows (carried to SHAPE-DIFF-28; none was introduced by J/ABI except where n
   SHAPE-DIFF-44/45: `h.turns.truncate(kept); h.turns.reverse();` plus a forward loop verified once at Mac load ~8, but at
   load 18-26 (Mac, 383 s) and on a PC lane it gave verify_unknown (timeout) in the plan items loop of `finish`
   (read.pruv:169-175, also with the plan facts named in the invariant instead of `ok(h)`); reverted, still OPEN.
+  SHAPE-DIFF-46: the same change verified on a quiet PC lane (WSL load ~4-6; rs/rust and rs/llvm 165/165, 378 s), but
+  on the Mac at load 4.6-6.5 it gave verify_unknown again at read.pruv:174 (`start + len` overflow, `output::put` and
+  `output::literal` preconditions, plan loop invariant). Smaller proof tried: an `assert` of the item bounds before
+  `put` (with the named plan facts, then with `ok(h)`) leaves one verify_unknown, the assertion itself (Mac, 107-162 s).
+  Reverted again (machine-dependent proof); still OPEN. Next: a proof shape whose plan loop does not carry the
+  truncated/reversed `h` (language or verifier row, not a source workaround).
 - R27-3 numbers: a member holding `1e400` (or `updatedAt: 0.0` / `0e0` / `-0.0`) is read by the tape without a
   float conversion; the hand's serde_json skips the line (1e400) or prints the epoch (0.0). Pre-existing number policy.
 - R27-4 limits order: folder over 1,000,000 bytes gives `input-too-large` before `engine-missing` (hand: reverse);
@@ -719,3 +725,12 @@ R02, R25, ST, R05, IT, R26, R15, P16-2, ABI, 4.4e-*). New rows:
   L peak by reads per process: x1 llvm +32 KiB, x5 llvm -32 KiB, x20 llvm +48 KiB / rust +64 KiB; the 1-3 page
   difference changes sign with the read count and between pairs, so it is allocator page placement, not a source line.
 - No bench change, no hand change. Codex is not at 0 differences (open GAP rows), so no Codex review.
+
+## SHAPE-DIFF-46 perf (run 3)
+
+- measure_r09 --rounds 7, 31 rss samples, /tmp/pruv-perf.lock, Mac (PC lanes busy; measure_r09 is macOS only),
+  main c6e83726 compiler. 04:48 start load1 4.97, rose to 23 (sibling builds): FAIL 2/8, rs/llvm L time 1.021x,
+  L rss 1.202x against a hand L rss outlier (5,029,888; 5.9-6.0 MB in every other run). 05:00 rerun at load1
+  5.98-7.43: FAIL 3/8, rs/rust L rss 1.011x, rs/llvm M time 1.024x, L rss 1.007x; the other 5 cells 0.981-1.000x.
+- The failing cells change between runs (run 2 / 3a / 3b) and stay within 1-3 pages and 2.4 %, the same per-process
+  share and page placement as SHAPE-DIFF-43. No bench change. Still not a gate: Codex is not at 0 differences.

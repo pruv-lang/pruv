@@ -82,6 +82,7 @@ pub fn lit(s: str) -> [i64] ! alloc
 
 pub fn one(u: i64) -> [i64] ! alloc
   ensures len(result) == 1
+  ensures result[0] == u
 {
   let o: [i64] = alloc(1, u);
   return o;
