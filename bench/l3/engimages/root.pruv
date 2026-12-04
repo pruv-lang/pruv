@@ -1,0 +1,478 @@
+// LMAP-EI: Lair 654d6c67 src/backend/engine-images.ts, the decision half: the type tables (l23, l24), the per-engine
+// limits `ENGINE_IMAGE_INPUT` (l35), `attachmentNotice` (l45), `takesImage` (l58), `skipsOcr` (l64) and the pick /
+// after-read checks of `acpImageBlocks` (l69), ported from hand/engimages.rs with the same fns in the same order. File
+// open / stat / read, `Buffer.alloc`, base64, the abort signal, the engineText texts and `clipNotice` stay on the host.
+// Engine codes: 1 claude, 2 codex, 3 kiro, 4 opencode, 5 qwen, 6 grok; any other code has no limit entry (agy etc.).
+// Mime codes: 0 none, 1 image/png, 2 image/jpeg, 3 image/webp, 4 image/gif. Mode codes: 0 reference, 1 copy.
+
+const MIB20: i64 = 20971520;
+// Sizes and totals the contracts take (bytes; a JS safe integer).
+const SIZE_LIMIT: i64 = 9007199254740992;
+// Attachments per pick (the pick total then stays below 2^45).
+const LIST_LIMIT: i64 = 1048576;
+// String capacity of the catalog pushes, half of it for the groups, and the host texts' bound.
+const TEXT_MAX: i64 = 1099511627776;
+const HALF: i64 = 549755813888;
+const TEXT_LIMIT: i64 = 68719476736;
+
+// Whether the engine has an `ENGINE_IMAGE_INPUT` entry.
+pub fn has_limit(engine: i64) -> bool
+  ensures result == (engine >= 1 && engine <= 6)
+{
+  return engine >= 1 && engine <= 6;
+}
+
+// The entry's `maxBytes`, -1 without an entry.
+pub fn max_bytes(engine: i64) -> i64
+  ensures engine == 1 ==> result == 3700000
+  ensures (engine == 2 || engine == 4) ==> result == 20971520
+  ensures engine == 3 ==> result == 9999999
+  ensures (engine == 5 || engine == 6) ==> result == 5000000
+  ensures (engine < 1 || engine > 6) ==> result == -1
+{
+  if engine == 1 {
+    return 3700000;
+  }
+  if engine == 2 || engine == 4 {
+    return MIB20;
+  }
+  if engine == 3 {
+    return 9999999;
+  }
+  if engine == 5 || engine == 6 {
+    return 5000000;
+  }
+  return -1;
+}
+
+// The entry's `maxTotal`, -1 when absent.
+pub fn max_total(engine: i64) -> i64
+  ensures engine == 1 ==> result == 15000000
+  ensures engine == 4 ==> result == 20971520
+  ensures (engine == 5 || engine == 6) ==> result == 20000000
+  ensures (engine != 1 && engine != 4 && engine != 5 && engine != 6) ==> result == -1
+{
+  if engine == 1 {
+    return 15000000;
+  }
+  if engine == 4 {
+    return MIB20;
+  }
+  if engine == 5 || engine == 6 {
+    return 20000000;
+  }
+  return -1;
+}
+
+// The entry's `maxCount`, -1 when absent.
+pub fn max_count(engine: i64) -> i64
+  ensures engine == 3 ==> result == 10
+  ensures engine != 3 ==> result == -1
+{
+  if engine == 3 {
+    return 10;
+  }
+  return -1;
+}
+
+// The entry's `byPath`.
+pub fn by_path(engine: i64) -> bool
+  ensures result == (engine == 2)
+{
+  return engine == 2;
+}
+
+// The entry's `sureVision`.
+pub fn sure_vision(engine: i64) -> bool
+  ensures result == (engine == 1 || engine == 2)
+{
+  return engine == 1 || engine == 2;
+}
+
+// PNG_JPEG_WEBP_GIF (l23) for claude, codex, kiro, opencode; PNG_JPEG (l24) for qwen, grok.
+fn wide_types(engine: i64) -> bool
+  ensures result == (engine >= 1 && engine <= 4)
+{
+  return engine >= 1 && engine <= 4;
+}
+
+// ASCII lower case of a byte (`toLowerCase` on the extension: no non-ASCII char lower-cases to a letter of the table
+// extensions, README "Unit choice").
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90) ==> result == b + 32
+  ensures (b < 65 || b > 90) ==> result == b
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// Whether name[at..at + len(lit)] equals the lower-case ASCII `lit` after lower-casing.
+fn ext_is(name: str, at: i64, lit: str) -> bool
+  requires 0 <= at && at + len(lit) <= len(name)
+{
+  let mut k: i64 = 0;
+  while k < len(lit)
+    invariant 0 <= k && k <= len(lit)
+    decreases len(lit) - k
+  {
+    if lower(name[at + k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// A byte range [a, b) of a text.
+struct Span { a: i64, b: i64 }
+
+// Node posix `path.extname(name)` as a byte range of name (a == b: ''): the last `.` after the last `/` (trailing `/`
+// ignored), not when the dot opens the base name (only dots before it) or the base is `..`.
+fn ext_span(name: str) -> Span
+  ensures 0 <= result.a && result.a <= result.b && result.b <= len(name)
+  ensures result.a < result.b ==> name[result.a] == 46
+{
+  let mut start_dot: i64 = -1;
+  let mut start_part: i64 = 0;
+  let mut end: i64 = -1;
+  let mut matched_slash: bool = true;
+  let mut pre_dot: i64 = 0;
+  let mut i: i64 = len(name) - 1;
+  while i >= 0
+    invariant -1 <= i && i < len(name)
+    invariant -1 <= start_dot && start_dot < len(name) && (start_dot >= 0 ==> name[start_dot] == 46)
+    invariant -1 <= end && end <= len(name) && (end == -1 || i < end) && (start_dot >= 0 ==> (end >= 0 && start_dot < end))
+    invariant 0 <= start_part && start_part <= len(name)
+    decreases i + 1
+  {
+    let c: i64 = name[i];
+    if c == 47 {
+      if !matched_slash {
+        start_part = i + 1;
+        break;
+      }
+      i = i - 1;
+      continue;
+    }
+    if end == -1 {
+      matched_slash = false;
+      end = i + 1;
+    }
+    if c == 46 {
+      if start_dot == -1 {
+        start_dot = i;
+      } else if pre_dot != 1 {
+        pre_dot = 1;
+      }
+    } else if start_dot != -1 {
+      pre_dot = -1;
+    }
+    i = i - 1;
+  }
+  if start_dot == -1 || end == -1 || pre_dot == 0 || (pre_dot == 1 && start_dot == end - 1 && start_dot == start_part + 1) {
+    return Span { a: 0, b: 0 };
+  }
+  return Span { a: start_dot, b: end };
+}
+
+// The table mime code of the extension of name over both tables (0: not an image extension).
+fn ext_code(name: str) -> i64
+  ensures 0 <= result && result <= 4
+{
+  let s: Span = ext_span(name);
+  let a: i64 = s.a;
+  let n: i64 = s.b - s.a;
+  if n == 4 {
+    if ext_is(name, a, ".png") {
+      return 1;
+    }
+    if ext_is(name, a, ".jpg") {
+      return 2;
+    }
+    if ext_is(name, a, ".gif") {
+      return 4;
+    }
+    return 0;
+  }
+  if n == 5 {
+    if ext_is(name, a, ".jpeg") {
+      return 2;
+    }
+    if ext_is(name, a, ".webp") {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// `limit.types[extname(name).toLowerCase()]` as a mime code, 0 without an entry or outside the engine's table.
+pub fn image_mime(engine: i64, name: str) -> i64
+  ensures 0 <= result && result <= 4
+  ensures (engine < 1 || engine > 6) ==> result == 0
+  ensures (engine == 5 || engine == 6) ==> result <= 2
+{
+  if !has_limit(engine) {
+    return 0;
+  }
+  let m: i64 = ext_code(name);
+  if m >= 3 && !wide_types(engine) {
+    return 0;
+  }
+  return m;
+}
+
+// takesImage (l58)
+pub fn takes_image(engine: i64, name: str) -> bool
+  ensures (engine < 1 || engine > 6) ==> !result
+{
+  return image_mime(engine, name) != 0;
+}
+
+// skipsOcr (l64)
+pub fn skips_ocr(engine: i64, name: str) -> bool
+  ensures (engine != 1 && engine != 2) ==> !result
+{
+  return sure_vision(engine) && takes_image(engine, name);
+}
+
+// One attachment of the acpImageBlocks loop before any read (l74-81), with `count` blocks kept so far and `total`
+// bytes: -2 stop (count cap), -1 skip (no entry, not an image, over the size or total cap), else the mime code to
+// take (a copy) or to read (a file). `length` is the copy length or `file.size`.
+pub fn acp_step(engine: i64, count: i64, total: i64, name: str, length: i64) -> i64
+  requires 0 <= total && total <= SIZE_LIMIT && 0 <= length && length <= SIZE_LIMIT
+  ensures -2 <= result && result <= 4 && result != 0
+  ensures result == -2 ==> (engine == 3 && count >= 10)
+  ensures (engine == 3 && count >= 10) ==> result == -2
+  ensures result > 0 ==> (1 <= engine && engine <= 6 && length <= MIB20)
+  ensures engine == 1 && result > 0 ==> (length <= 3700000 && total + length <= 15000000)
+  ensures (engine == 2 || engine == 4) && result > 0 ==> length <= 20971520
+  ensures engine == 3 && result > 0 ==> length <= 9999999
+  ensures engine == 4 && result > 0 ==> total + length <= 20971520
+  ensures (engine == 5 || engine == 6) && result > 0 ==> (length <= 5000000 && total + length <= 20000000)
+  ensures (engine < 1 || engine > 6) ==> result == -1
+{
+  if !has_limit(engine) {
+    return -1;
+  }
+  let cap: i64 = max_count(engine);
+  if cap >= 0 && count >= cap {
+    return -2;
+  }
+  let mime: i64 = image_mime(engine, name);
+  if mime == 0 || length > max_bytes(engine) {
+    return -1;
+  }
+  let cap_total: i64 = max_total(engine);
+  if cap_total >= 0 && total + length > cap_total {
+    return -1;
+  }
+  return mime;
+}
+
+// acpImageBlocks when every attachment's bytes are its pre-read size (copies, or reads that give `file.size`): the
+// kept indices in order.
+pub fn acp_pick(engine: i64, names: Vec<String>, sizes: [i64]) -> Vec<i64> ! alloc
+  requires len(sizes) == len(names) && len(names) <= LIST_LIMIT && forall q in 0..len(sizes): (0 <= sizes[q] && sizes[q] <= SIZE_LIMIT)
+  ensures len(result) <= len(names)
+  ensures forall q in 0..len(result): (0 <= result[q] && result[q] < len(names))
+  ensures forall q in 1..len(result): result[q - 1] < result[q]
+  ensures engine == 3 ==> len(result) <= 10
+  ensures (engine < 1 || engine > 6) ==> len(result) == 0
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut total: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names) && len(out) <= i
+    invariant forall q in 0..len(out): (0 <= out[q] && out[q] < i)
+    invariant forall q in 1..len(out): out[q - 1] < out[q]
+    invariant engine == 3 ==> len(out) <= 10
+    invariant (engine < 1 || engine > 6) ==> len(out) == 0
+    invariant 0 <= total && total <= MIB20 * len(out)
+    decreases len(names) - i
+  {
+    let step: i64 = acp_step(engine, len(out), total, vec_get::<String>(names, i), sizes[i]);
+    if step == -2 {
+      break;
+    }
+    if step > 0 {
+      total = total + sizes[i];
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// The checks after open (l88-101): the stat `size`, then the `read` bytes (at most min(size, maxBytes) + 1) against
+// size, maxBytes and the total cap: 1 take (the host adds `read` to the total), 0 skip.
+pub fn acp_after_read(engine: i64, total: i64, size: i64, read: i64) -> i64
+  requires 0 <= total && total <= SIZE_LIMIT && 0 <= size && size <= SIZE_LIMIT && 0 <= read && read <= SIZE_LIMIT
+  ensures result == 0 || result == 1
+  ensures result == 1 ==> (1 <= engine && engine <= 6 && read <= size)
+  ensures engine == 1 && result == 1 ==> (size <= 3700000 && read <= size && total + read <= 15000000)
+  ensures (engine == 1 && size <= 3700000 && read <= size && total + read <= 15000000) ==> result == 1
+  ensures engine == 2 && result == 1 ==> (size <= 20971520 && read <= size)
+  ensures (engine == 2 && size <= 20971520 && read <= size) ==> result == 1
+  ensures engine == 3 && result == 1 ==> (size <= 9999999 && read <= size)
+  ensures (engine == 3 && size <= 9999999 && read <= size) ==> result == 1
+  ensures engine == 4 && result == 1 ==> (size <= 20971520 && read <= size && total + read <= 20971520)
+  ensures (engine == 4 && size <= 20971520 && read <= size && total + read <= 20971520) ==> result == 1
+  ensures (engine == 5 || engine == 6) && result == 1 ==> (size <= 5000000 && read <= size && total + read <= 20000000)
+  ensures ((engine == 5 || engine == 6) && size <= 5000000 && read <= size && total + read <= 20000000) ==> result == 1
+{
+  if !has_limit(engine) {
+    return 0;
+  }
+  let limit: i64 = max_bytes(engine);
+  if size > limit {
+    return 0;
+  }
+  if read > size || read > limit {
+    return 0;
+  }
+  let cap_total: i64 = max_total(engine);
+  if cap_total >= 0 && total + read > cap_total {
+    return 0;
+  }
+  return 1;
+}
+
+// out += t[a..b] (a and b are cuts at ASCII bytes or the ends)
+fn push_span(take out: String, t: str, a: i64, b: i64) -> String ! alloc
+  requires 0 <= a && a <= b && b <= len(t) && len(out) + (b - a) <= TEXT_MAX
+  ensures len(out) <= len(result) && len(result) <= len(out) + (b - a)
+{
+  let mut o: String = move out;
+  if 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b) {
+    o = string_push_str(move o, subview(t, a, b));
+  }
+  return move o;
+}
+
+fn hex_digit(d: i64) -> i64
+  requires 0 <= d && d < 16
+  ensures (d < 10 ==> result == 48 + d) && (d >= 10 ==> result == 87 + d)
+{
+  if d < 10 {
+    return 48 + d;
+  }
+  return 87 + d;
+}
+
+// JSON.stringify(value): `"`, `\` and the controls below 0x20 escaped, the rest copied, in quotes
+fn push_json(take out: String, value: str) -> String ! alloc
+  requires len(out) + 6 * len(value) + 8 <= TEXT_MAX
+  ensures len(out) + 2 <= len(result) && len(result) <= len(out) + 6 * len(value) + 2
+{
+  let mut o: String = move out;
+  o = string_push_char(move o, 34);
+  let start: i64 = len(o);
+  let mut from: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(value)
+    invariant 0 <= from && from <= i && i <= len(value) && start <= len(o) && len(o) <= start + 6 * from
+    decreases len(value) - i
+  {
+    let b: i64 = value[i];
+    if b == 34 || b == 92 || b < 32 {
+      o = push_span(move o, value, from, i);
+      o = string_push_char(move o, 92);
+      if b == 34 || b == 92 {
+        o = string_push_char(move o, b);
+      } else if b == 8 {
+        o = string_push_char(move o, 98);
+      } else if b == 9 {
+        o = string_push_char(move o, 116);
+      } else if b == 10 {
+        o = string_push_char(move o, 110);
+      } else if b == 12 {
+        o = string_push_char(move o, 102);
+      } else if b == 13 {
+        o = string_push_char(move o, 114);
+      } else {
+        o = string_push_str(move o, "u00");
+        o = string_push_char(move o, hex_digit(b / 16));
+        o = string_push_char(move o, hex_digit(b % 16));
+      }
+      from = i + 1;
+    }
+    i = i + 1;
+  }
+  o = push_span(move o, value, from, len(value));
+  o = string_push_char(move o, 34);
+  return move o;
+}
+
+// `text + JSON.stringify(items.map(({ name, path, mode }) => ({ name, path, mode })))` over the attachments whose
+// origin flag equals `group` (0 user, 1 ai), nothing when there are none.
+fn push_group(take out: String, names: Vec<String>, paths: Vec<String>, modes: [i64], ai: [i64], group: i64, text: str)
+  -> String ! alloc
+  requires len(paths) == len(names) && len(modes) == len(names) && len(ai) == len(names)
+  requires len(out) <= HALF + 1 && len(text) < TEXT_LIMIT
+  ensures len(result) <= HALF + 1
+  ensures len(result) == len(out) || len(result) >= len(out) + len(text) + 36
+{
+  let mut o: String = move out;
+  let start: i64 = len(o);
+  let mut first: bool = true;
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names) && len(o) >= start
+    invariant first ==> len(o) == start
+    invariant !first ==> (len(o) >= start + len(text) + 36 && len(o) <= HALF)
+    decreases len(names) - i
+  {
+    if (ai[i] != 0) == (group == 1) {
+      // the room guard (never taken below 2^39 bytes; the hand has no such check)
+      if len(o) + 6 * len(vec_get::<String>(names, i)) + 6 * len(vec_get::<String>(paths, i)) + len(text) + 64 > HALF {
+        return move o;
+      }
+      if first {
+        o = string_push_str(move o, text);
+        o = string_push_char(move o, 91);
+        first = false;
+      } else {
+        o = string_push_char(move o, 44);
+      }
+      o = string_push_str(move o, "{\"name\":");
+      o = push_json(move o, vec_get::<String>(names, i));
+      o = string_push_str(move o, ",\"path\":");
+      o = push_json(move o, vec_get::<String>(paths, i));
+      if modes[i] == 1 {
+        o = string_push_str(move o, ",\"mode\":\"copy\"}");
+      } else {
+        o = string_push_str(move o, ",\"mode\":\"reference\"}");
+      }
+    }
+    i = i + 1;
+  }
+  if !first {
+    o = string_push_char(move o, 93);
+  }
+  return move o;
+}
+
+// attachmentNotice (l45): '' without attachments, else the user group after `notice`, the ai group after `notice_ai`,
+// then "\n\n" and the clip notice text when it is not empty.
+pub fn attachment_notice(names: Vec<String>, paths: Vec<String>, modes: [i64], ai: [i64], notice: str, notice_ai: str,
+                         clips: str) -> String ! alloc
+  requires len(paths) == len(names) && len(modes) == len(names) && len(ai) == len(names)
+  requires len(notice) < TEXT_LIMIT && len(notice_ai) < TEXT_LIMIT && len(clips) < TEXT_LIMIT
+  ensures len(names) == 0 ==> len(result) == 0
+  ensures len(names) > 0 && len(clips) > 0 ==> len(result) >= len(clips) + 2
+{
+  let mut out: String = string_new();
+  if len(names) == 0 {
+    return move out;
+  }
+  out = push_group(move out, names, paths, modes, ai, 0, notice);
+  out = push_group(move out, names, paths, modes, ai, 1, notice_ai);
+  if len(clips) > 0 {
+    out = string_push_str(move out, "\n\n");
+    out = string_push_str(move out, clips);
+  }
+  return move out;
+}
