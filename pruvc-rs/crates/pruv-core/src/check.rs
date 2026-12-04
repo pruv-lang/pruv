@@ -1686,7 +1686,7 @@ impl Checker {
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
                 // P18a (R-6z1): the f64 builtins are picked by name in the proof and both printers
-                || matches!(name.as_str(), "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_abs" | "f64_fract" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits" | "f64_to_bits")
+                || matches!(name.as_str(), "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_round" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits" | "f64_to_bits")
                 || contract_only(&name).is_some()
                 || (is_catalog(&name) && !is_async_op(&name) && !crate::foreign::shadowable_catalog(&name))
             {
@@ -7609,7 +7609,7 @@ impl Checker {
         let (args, ret): (usize, GType) = match n.as_str() {
             "f64" => (1, f64t()),
             "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" => (1, boolt()),
-            "f64_abs" | "f64_fract" => (1, f64t()),
+            "f64_abs" | "f64_fract" | "f64_floor" | "f64_round" => (1, f64t()),
             "f64_min" | "f64_max" => (2, f64t()),
             "f64_clamp" => (3, f64t()),
             // SD-LANG-3 R-6z1-11: Rust f64::from_bits over a u64 (total; NaN payloads are not observable)

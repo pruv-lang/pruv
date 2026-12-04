@@ -1,0 +1,8 @@
+// spec: R-6k-1 reject
+// iso_from_ms requires a year in 0000..9999: one millisecond past 9999-12-31T23:59:59.999Z is not proved.
+mod isotime;
+
+pub fn run() -> i64 ! alloc {
+  let s: String = crate::isotime::iso_from_ms(253402300800000);
+  return len(s);
+}
