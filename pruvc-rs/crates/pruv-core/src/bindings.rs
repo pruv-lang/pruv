@@ -176,6 +176,34 @@ unsafe fn pruv__adopt_strings(raw: pruv_owned::PruvOwnedRaw) -> ::std::vec::Vec<
     }
 }"##;
 
+// LMAPAU-P1 / LGLLVM2-C3: a read `&[String]` crosses without a per-call rebuild. Every String's ptr / len words sit at
+// fixed offsets; when they are words 1 / 2 of the 24-byte String (the { cap, ptr, len } order of current rustc, probed
+// once per process against a String whose three words differ), the buffer read from 8 bytes in is a run of Pruv
+// { ptr, len, _ } descriptors. The third word (the next String's cap, past the buffer for the last) is never read on
+// this path: the typed entry loads only the length word and a read Vec<String> element is read word by word.
+// Any other layout returns None and the caller builds the views.
+const STRINGS_VIEW: &str = r##"#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+fn pruv__strings_view(xs: &[::std::string::String]) -> ::std::option::Option<pruv_owned::PruvOwnedRaw> {
+    use ::std::sync::atomic::{AtomicU8, Ordering};
+    static PRUV_STRING_ORDER: AtomicU8 = AtomicU8::new(0); // 0 unknown, 1 { cap, ptr, len }, 2 other
+    let mut k = PRUV_STRING_ORDER.load(Ordering::Relaxed);
+    if k == 0 {
+        let mut s = ::std::string::String::with_capacity(3);
+        s.push('a');
+        k = 2;
+        if ::std::mem::size_of::<::std::string::String>() == 24 && ::std::mem::align_of::<::std::string::String>() == 8 && s.capacity() != s.len() {
+            let w: [usize; 3] = unsafe { ::std::mem::transmute_copy(&s) };
+            if w == [s.capacity(), s.as_ptr() as usize, s.len()] { k = 1; }
+        }
+        PRUV_STRING_ORDER.store(k, Ordering::Relaxed);
+    }
+    if k != 1 { return ::std::option::Option::None; }
+    let n = xs.len() as i64;
+    let data = if xs.is_empty() { ::std::ptr::null_mut() } else { unsafe { (xs.as_ptr() as *mut u8).add(8) } };
+    ::std::option::Option::Some(pruv_owned::PruvOwnedRaw { data, len: n, cap: n })
+}"##;
+
 const HOST_FLUSH: &str = r##"#[no_mangle]
 pub extern "C" fn pruv_host_flush() {
     let _ = ::std::io::Write::flush(&mut ::std::io::stdout());
@@ -972,6 +1000,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     if adopts {
         o.push(ADOPT.to_string());
     }
+    if prog.functions.iter().any(|f| f.params.iter().any(|p| !p.take && crate::llvmgen::host_vec_string(f, p))) {
+        o.push(STRINGS_VIEW.to_string());
+    }
     // G3: specializations of generic functions are private (no ABI symbol, not callable from the bindings)
     // G6 A3: trusted declarations and collection-bearing functions have no binding
     // G9 A3: a function with an extended type in its signature has no binding either
@@ -1146,11 +1177,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     pre.push(format!("let mut {w} = {w}.into_raw();"));
                     args.push(format!("&mut {w}"));
                 } else {
-                    // PERFRM4-E3 / LMAPV: up to 32 views sit on the stack, so a typical call allocates nothing
+                    // LMAPAU-P1 / C3: the host buffer itself when String is { cap, ptr, len } (checked once per process,
+                    // pruv__strings_view); otherwise PERFRM4-E3 / LMAPV views (up to 32 on the stack)
                     pre.push(format!("let mut {w}_s = [[0i64; 3]; 32];"));
                     pre.push(format!("let {w}_h: ::std::vec::Vec<[i64; 3]>;"));
-                    pre.push(format!("let {w}: &[[i64; 3]] = if {0}.len() <= 32 {{ for (pruv_slot, pruv_elem) in {w}_s.iter_mut().zip({0}.iter()) {{ *pruv_slot = {1}; }} &{w}_s[..{0}.len()] }} else {{ {w}_h = {0}.iter().map(|pruv_elem| {1}).collect(); &{w}_h }};", p.name, view("pruv_elem")));
-                    pre.push(format!("let {w} = pruv_owned::PruvOwnedRaw {{ data: if {w}.is_empty() {{ ::std::ptr::null_mut() }} else {{ {w}.as_ptr() as *mut u8 }}, len: {w}.len() as i64, cap: {w}.len() as i64 }};"));
+                    pre.push(format!("let {w} = if let ::std::option::Option::Some(pruv_v) = pruv__strings_view({0}) {{ pruv_v }} else {{ let {w}: &[[i64; 3]] = if {0}.len() <= 32 {{ for (pruv_slot, pruv_elem) in {w}_s.iter_mut().zip({0}.iter()) {{ *pruv_slot = {1}; }} &{w}_s[..{0}.len()] }} else {{ {w}_h = {0}.iter().map(|pruv_elem| {1}).collect(); &{w}_h }}; pruv_owned::PruvOwnedRaw {{ data: if {w}.is_empty() {{ ::std::ptr::null_mut() }} else {{ {w}.as_ptr() as *mut u8 }}, len: {w}.len() as i64, cap: {w}.len() as i64 }} }};", p.name, view("pruv_elem")));
                     args.push(format!("&{w}"));
                 }
             } else if enums.contains_key(&p.ty) {

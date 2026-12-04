@@ -1,0 +1,79 @@
+// spec: R-6f-9 accept
+// LMAPAU-P1 / LGLLVM2-C3: a read Vec<String> host entry parameter crosses on rs/llvm without a per-call rebuild (the
+// host `&[String]` buffer itself); element reads, owned copies of elements, two such parameters and sub-slices give the
+// same output as the Rust backend, at lengths around the old 32-view stack limit.
+fn own(w: str) -> String ! alloc
+{
+  return string_from(w);
+}
+
+pub fn total(words: Vec<String>) -> i64
+  requires len(words) <= 100000
+  ensures result >= 0
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(words)
+    invariant 0 <= k && k <= len(words) && 0 <= n && n <= k * 1099511627776
+    decreases len(words) - k
+  {
+    n = n + len(vec_get::<String>(words, k));
+    k = k + 1;
+  }
+  return n;
+}
+
+// the last element's length (its descriptor is the one at the end of the host buffer)
+pub fn last_len(words: Vec<String>) -> i64
+{
+  if len(words) == 0 {
+    return -1;
+  }
+  return len(vec_get::<String>(words, len(words) - 1));
+}
+
+// owned copies of every element in reverse order (dropped inside Pruv); returns how many copies have the length of
+// the element they mirror, so a full match is len(words)
+pub fn reversed_ok(words: Vec<String>) -> i64 ! alloc
+  requires len(words) <= 100000
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut k: i64 = len(words);
+  while k > 0
+    invariant 0 <= k && k <= len(words) && len(out) == len(words) - k
+    decreases k
+  {
+    k = k - 1;
+    out = vec_push::<String>(move out, own(vec_get::<String>(words, k)));
+  }
+  let mut n: i64 = 0;
+  let mut j: i64 = 0;
+  while j < len(out)
+    invariant 0 <= j && j <= len(out) && 0 <= n && n <= j
+    decreases len(out) - j
+  {
+    if j < len(words) && len(vec_get::<String>(out, j)) == len(vec_get::<String>(words, len(words) - 1 - j)) {
+      n = n + 1;
+    }
+    j = j + 1;
+  }
+  return n;
+}
+
+// two read Vec<String> parameters: how many positions hold strings of equal length
+pub fn same_lens(a: Vec<String>, b: Vec<String>) -> i64
+  requires len(a) <= 100000
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(a) && k < len(b)
+    invariant 0 <= k && k <= len(a) && 0 <= n && n <= k
+    decreases len(a) - k
+  {
+    if len(vec_get::<String>(a, k)) == len(vec_get::<String>(b, k)) {
+      n = n + 1;
+    }
+    k = k + 1;
+  }
+  return n;
+}

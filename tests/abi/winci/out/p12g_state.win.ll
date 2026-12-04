@@ -855,27 +855,31 @@ define internal void @pruv_vclone__u8(ptr %src, ptr %dst) {
 entry:
   br label %start
 start:
-  %t1 = load { ptr, i64, i64 }, ptr %src
-  %t2 = extractvalue { ptr, i64, i64 } %t1, 0
-  %t3 = extractvalue { ptr, i64, i64 } %t1, 1
-  %t4 = extractvalue { ptr, i64, i64 } %t1, 2
-  %t5 = icmp eq i64 %t3, 0
-  br i1 %t5, label %vempty.1, label %vcopy.2
+  %t1 = load ptr, ptr %src
+  %t2 = getelementptr inbounds { ptr, i64, i64 }, ptr %src, i32 0, i32 1
+  %t3 = load i64, ptr %t2
+  %t4 = insertvalue { ptr, i64, i64 } zeroinitializer, ptr %t1, 0
+  %t5 = insertvalue { ptr, i64, i64 } %t4, i64 %t3, 1
+  %t6 = extractvalue { ptr, i64, i64 } %t5, 0
+  %t7 = extractvalue { ptr, i64, i64 } %t5, 1
+  %t8 = extractvalue { ptr, i64, i64 } %t5, 2
+  %t9 = icmp eq i64 %t7, 0
+  br i1 %t9, label %vempty.1, label %vcopy.2
 vempty.1:
   store { ptr, i64, i64 } zeroinitializer, ptr %dst
   ret void
 vcopy.2:
-  %t6 = getelementptr i8, ptr null, i32 1
-  %t7 = ptrtoint ptr %t6 to i64
-  %t8 = getelementptr { i8, i8 }, ptr null, i32 0, i32 1
-  %t9 = ptrtoint ptr %t8 to i64
-  %t10 = mul i64 %t3, %t7
-  %t11 = call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 %t10, i64 %t9)
-  call void @llvm.memcpy.p0.p0.i64(ptr %t11, ptr %t2, i64 %t10, i1 false)
-  %t12 = insertvalue { ptr, i64, i64 } zeroinitializer, ptr %t11, 0
-  %t13 = insertvalue { ptr, i64, i64 } %t12, i64 %t3, 1
-  %t14 = insertvalue { ptr, i64, i64 } %t13, i64 %t3, 2
-  store { ptr, i64, i64 } %t14, ptr %dst
+  %t10 = getelementptr i8, ptr null, i32 1
+  %t11 = ptrtoint ptr %t10 to i64
+  %t12 = getelementptr { i8, i8 }, ptr null, i32 0, i32 1
+  %t13 = ptrtoint ptr %t12 to i64
+  %t14 = mul i64 %t7, %t11
+  %t15 = call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 %t14, i64 %t13)
+  call void @llvm.memcpy.p0.p0.i64(ptr %t15, ptr %t6, i64 %t14, i1 false)
+  %t16 = insertvalue { ptr, i64, i64 } zeroinitializer, ptr %t15, 0
+  %t17 = insertvalue { ptr, i64, i64 } %t16, i64 %t7, 1
+  %t18 = insertvalue { ptr, i64, i64 } %t17, i64 %t7, 2
+  store { ptr, i64, i64 } %t18, ptr %dst
   ret void
 }
 
