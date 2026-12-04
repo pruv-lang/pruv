@@ -1,0 +1,21 @@
+// spec: R-7-8 accept
+// The loop never names `a`, so the quantified fact about `a` stays out of its iteration VCs; after the normal exit and
+// after the break the fact holds again and proves the read of a[0].
+pub fn f(a: [i64], n: i64) -> i64
+  requires len(a) <= 100 && n >= 0 && n <= 1000
+  requires forall q in 0..len(a): a[q] >= 0 && a[q] <= 1000
+  ensures result >= 0
+{
+  let mut s: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && 0 <= s && s <= i
+    decreases n - i
+  {
+    if s == 500 { break; }
+    s = s + 1;
+    i = i + 1;
+  }
+  if len(a) > 0 { return s + a[0]; }
+  return s;
+}

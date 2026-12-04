@@ -495,6 +495,74 @@ pub fn assigned(stmts: &[Stmt], out: &mut BTreeSet<String>) {
     }
 }
 
+/// SD47-R27-2: every variable name an expression reads (old(x) as its frozen key and as x).
+fn expr_names(e: &Expr, out: &mut BTreeSet<String>) {
+    match e {
+        Expr::Var(v) => { out.insert(v.name.clone()); }
+        Expr::Move(m) => { out.insert(m.name.clone()); }
+        Expr::Spent(_) => { out.insert("spent".to_string()); }
+        Expr::InoutArg(a) => expr_names(&a.expr, out),
+        Expr::Call(c) => {
+            if let Some((param, _)) = &c.old {
+                out.insert(old_key(param));
+                out.insert(param.clone());
+            }
+            for a in &c.args {
+                expr_names(a, out);
+            }
+        }
+        Expr::Quant(q) => {
+            expr_names(&q.lo, out);
+            expr_names(&q.hi, out);
+            expr_names(&q.body, out);
+            for t in &q.triggers {
+                expr_names(t, out);
+            }
+        }
+        _ => {
+            for k in kids(e) {
+                expr_names(k, out);
+            }
+        }
+    }
+}
+
+/// SD47-R27-2: every variable name a block reads or writes.
+fn block_names(stmts: &[Stmt], out: &mut BTreeSet<String>) {
+    for s in stmts {
+        match s {
+            Stmt::Par(p) => p.calls.iter().for_each(|e| expr_names(e, out)),
+            Stmt::Let(l) => { out.insert(l.name.clone()); expr_names(&l.value, out); }
+            Stmt::Assign(a) => { out.insert(a.name.clone()); expr_names(&a.value, out); }
+            Stmt::IndexAssign(a) => { out.insert(a.name.clone()); expr_names(&a.index, out); expr_names(&a.value, out); }
+            Stmt::FieldAssign(a) => { out.insert(a.name.clone()); expr_names(&a.value, out); }
+            Stmt::If(i) => { expr_names(&i.cond, out); block_names(&i.then, out); block_names(&i.els, out); }
+            Stmt::While(w) => {
+                expr_names(&w.cond, out);
+                w.invariants.iter().for_each(|e| expr_names(e, out));
+                expr_names(&w.decreases, out);
+                block_names(&w.body, out);
+            }
+            Stmt::ForMap(w) => {
+                expr_names(&w.place, out);
+                w.invariants.iter().for_each(|e| expr_names(e, out));
+                block_names(&w.body, out);
+            }
+            Stmt::Return(r) => r.value.iter().for_each(|e| expr_names(e, out)),
+            Stmt::Assert(a) => expr_names(&a.cond, out),
+            Stmt::ExprStmt(x) => expr_names(&x.expr, out),
+            Stmt::Match(m) => {
+                expr_names(&m.scrutinee, out);
+                for a in &m.arms {
+                    block_names(&a.body, out);
+                }
+                block_names(&m.els, out);
+            }
+            Stmt::Break(_) | Stmt::Continue(_) => {}
+        }
+    }
+}
+
 /// Names of the whole-array inout operands throughout an expression.
 fn inout_ops(e: &Expr, out: &mut BTreeSet<String>, select: &impl Fn(&ast::Call, usize) -> bool) {
     if let Expr::Call(c) = e {
@@ -8028,6 +8096,76 @@ impl<'a> FnVerifier<'a> {
         Ok(())
     }
 
+    /// SD47-R27-2 (SPEC R-7-8): a while loop's iteration state keeps out the inherited quantified path facts that
+    /// share no atom (constant or field projection chain, `Ast::user_atoms`; shared = one is a prefix of the other)
+    /// with any variable the loop reads or writes (condition, invariants with frame and inferred
+    /// clauses, decreases, body; a place binding counts its root). Dropping an assumption only weakens the iteration
+    /// VCs, so it is sound; the state after the loop is rebuilt from `st` and break states get the facts back.
+    /// Returns the dropped facts. Nothing is dropped when a named value has a shape whose constants are not listed.
+    fn prune_unrelated(&self, w: &ast::While, invs: &[InvRef<'_>], st: &State, b: &mut State) -> Vec<Ast> {
+        fn val_consts(v: &Val, out: &mut HashSet<Vec<u32>>) -> bool {
+            match v {
+                Val::Int(a) | Val::Bool(a) | Val::Fp(a) | Val::Dt(a, _) | Val::PArgs(a) => { a.user_atoms(out); }
+                Val::Arr(a) => { a.a.user_atoms(out); a.n.user_atoms(out); }
+                Val::Map(m) => { m.d.user_atoms(out); m.a.user_atoms(out); m.n.user_atoms(out); }
+                Val::Unit => {}
+                _ => return false,
+            }
+            true
+        }
+        fn place_consts(p: &Place, out: &mut HashSet<Vec<u32>>) {
+            match p {
+                Place::Root(_) => {}
+                Place::Field(base, _) => place_consts(base, out),
+                Place::Index(base, i) => { i.user_atoms(out); place_consts(base, out); }
+                Place::If(c, x, y) => { c.user_atoms(out); place_consts(x, out); place_consts(y, out); }
+            }
+        }
+        let mut used = BTreeSet::new();
+        expr_names(&w.cond, &mut used);
+        for &(_, inv, _) in invs {
+            expr_names(inv, &mut used);
+        }
+        expr_names(&w.decreases, &mut used);
+        block_names(&w.body, &mut used);
+        if self.has_cost() {
+            used.insert("spent".to_string());
+        }
+        let mut rel: HashSet<Vec<u32>> = HashSet::new();
+        let mut roots = BTreeSet::new();
+        for n in &used {
+            for places in [&st.places, &b.places] {
+                if let Some(p) = places.get(n) {
+                    place_consts(&p.place, &mut rel);
+                    roots.insert(p.place.root().to_string());
+                }
+            }
+        }
+        used.extend(roots);
+        for n in &used {
+            for v in [b.env.try_get(n), st.env.try_get(n), self.snap.try_get(n)].into_iter().flatten() {
+                if !val_consts(v, &mut rel) {
+                    return Vec::new();
+                }
+            }
+        }
+        // An atom of a fact relates to an atom of the loop when one is a prefix of the other (`h` relates to `h.pl`,
+        // `h.turns` does not relate to `h.pl`).
+        let pref: HashSet<&[u32]> = rel.iter().flat_map(|a| (1..=a.len()).map(move |k| &a[..k])).collect();
+        let mut dropped = Vec::new();
+        b.pc.retain(|f| {
+            let mut cs = HashSet::new();
+            let keep = !f.user_atoms(&mut cs)
+                || cs.is_empty()
+                || cs.iter().any(|a| pref.contains(a.as_slice()) || (1..a.len()).any(|k| rel.contains(&a[..k])));
+            if !keep {
+                dropped.push(f.clone());
+            }
+            keep
+        });
+        dropped
+    }
+
     /// verify.py `loop` (line 786).
     fn loop_(&mut self, head: Loop<'_>, st: &mut State) -> R<Vec<State>> {
         if self.probe_aborted() {
@@ -8124,6 +8262,10 @@ impl<'a> FnVerifier<'a> {
         }
         // An arbitrary single iteration: at the start the invariants held (and were defined)
         let mut b = self.havoc_with_places(st, &names, &keep, &place_frames)?;
+        let pruned = match head {
+            Loop::While(w) => self.prune_unrelated(w, &invs, st, &mut b),
+            Loop::Map(_) => Vec::new(),
+        };
         self.loop_assume_invariants(&invs, &mut b)?;
         let measure = match head {
             Loop::While(w) => {
@@ -8225,6 +8367,8 @@ impl<'a> FnVerifier<'a> {
         for mut br in breaks {
             br.places = st.places.clone();
             br.narrow_bindings = st.narrow_bindings.clone();
+            // SD47-R27-2: the loop wrote none of the dropped facts' constants, so they hold again after a break
+            br.pc.extend(pruned.iter().cloned());
             out.push(br);
         }
         Ok(out)
