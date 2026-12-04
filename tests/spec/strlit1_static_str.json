@@ -1,0 +1,1 @@
+{"backend": "rust", "gen_contains": ["fn pruv_lit_pruv_m_f_1_4_code(i: i64) -> &'static str", "return \"zero\";", "let k: &'static str = pruv_lit_", "width__pruv_body(pruv_lit_", "(pruv_lit_pruv_m_f_1_4_code(i).len() as i64)", "pruv_lit_pruv_m_f_1_3_tag().as_bytes()", "return pruv_m_f_1_4_code(i);"]}

@@ -1,1 +1,1 @@
-{"backend": "rust", "gen_contains": ["String::from(\"zero\")"], "gen_absent": ["&'static str = "]}
+{"backend": "rust", "gen_contains": ["String::from(\"zero\")", "let s: &'static str = pruv_lit_"]}

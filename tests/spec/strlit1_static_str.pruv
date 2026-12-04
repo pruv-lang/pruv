@@ -1,0 +1,13 @@
+// spec: R-6g9-19 accept
+// STR-LIT-1: a `! alloc` literal-only text fn keeps its owned String result and gets a `&'static str` twin that
+// borrow positions call (a `str` read argument, `len`, a borrow-only `let`); an owning use keeps the owned call.
+fn tag() -> str ! alloc ensures len(result) == 4 { return "LAIR"; }
+fn code(i: i64) -> str ! alloc ensures len(result) <= 4 { if i == 0 { return "zero"; } else if i == 1 { return "one"; } return ""; }
+fn width(s: str) -> i64 requires len(s) <= 8 ensures result == len(s) { return len(s); }
+pub fn run(i: i64) -> i64 ! alloc {
+  let k: str = code(i);
+  let n: i64 = width(tag()) + len(code(i)) + len(k);
+  if string_eq(k, tag()) { return 0; }
+  return n;
+}
+pub fn owned(i: i64) -> str ! alloc { return code(i); }
