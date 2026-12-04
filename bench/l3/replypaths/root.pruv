@@ -1,0 +1,516 @@
+// LMAP-EG: reply path checks from Lair 654d6c67 src/backend/reply-paths.ts (the decision half), ported from
+// hand/replypaths.rs with the same shape. Strings are UTF-8 `str` read as bytes; every set the TS tests is ASCII, so
+// a non-ASCII byte is never in a set (the same as its UTF-16 unit). fs / path / homedir / decodeURI / fileURLToPath
+// stay with the host, which passes their answers in (README). Platform codes: 0 win32, anything else posix.
+
+const MAX_TEXT: i64 = 1073741824;
+
+pub fn max_value_units() -> i64
+  ensures result == 4096
+{
+  return 4096;
+}
+
+pub fn walk_budget() -> i64
+  ensures result == 20000
+{
+  return 20000;
+}
+
+pub fn max_depth() -> i64
+  ensures result == 6
+{
+  return 6;
+}
+
+fn is_alnum(b: i64) -> bool
+  ensures result == ((48 <= b && b <= 57) || (65 <= b && b <= 90) || (97 <= b && b <= 122))
+{
+  return (48 <= b && b <= 57) || (65 <= b && b <= 90) || (97 <= b && b <= 122);
+}
+
+fn is_sep(b: i64) -> bool
+  ensures result == (b == 47 || b == 92)
+{
+  return b == 47 || b == 92;
+}
+
+// `/[A-Za-z0-9.~\-/\\%:]/` on the char before a match.
+fn before_blocks(b: i64) -> bool
+  ensures result == (is_alnum(b) || b == 46 || b == 126 || b == 45 || b == 47 || b == 92 || b == 37 || b == 58)
+{
+  return is_alnum(b) || b == 46 || b == 126 || b == 45 || b == 47 || b == 92 || b == 37 || b == 58;
+}
+
+// `/[A-Za-z0-9\-/\\%]/` on the char after a match.
+fn after_blocks(b: i64) -> bool
+  ensures result == (is_alnum(b) || b == 45 || b == 47 || b == 92 || b == 37)
+{
+  return is_alnum(b) || b == 45 || b == 47 || b == 92 || b == 37;
+}
+
+// The bytes of `form` sit in `text` at `at`.
+fn match_at(text: str, form: str, at: i64) -> bool
+  requires 0 <= at && at + len(form) <= len(text)
+  ensures result == forall k in 0..len(form): text[at + k] == form[k]
+{
+  let mut k: i64 = 0;
+  while k < len(form)
+    invariant 0 <= k && k <= len(form)
+    invariant forall j in 0..k: text[at + j] == form[j]
+    decreases len(form) - k
+  {
+    if text[at + k] != form[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// appearsAsPath (14): `form` appears in `text` with no path char glued on either side.
+pub fn appears_as_path(text: str, form: str) -> bool
+  requires len(form) > 0
+  ensures len(form) > len(text) ==> !result
+  ensures (len(text) == len(form) && (forall k in 0..len(form): text[k] == form[k])) ==> result
+{
+  if len(form) > len(text) {
+    return false;
+  }
+  let last: i64 = len(text) - len(form);
+  let mut at: i64 = 0;
+  while at <= last
+    invariant 0 <= at && at <= last + 1
+    invariant at > 0 && last == 0 ==> !(forall k in 0..len(form): text[k] == form[k])
+    decreases last + 1 - at
+  {
+    if match_at(text, form, at) {
+      let end: i64 = at + len(form);
+      let blocked_before: bool = at > 0 && before_blocks(text[at - 1]);
+      let blocked_after: bool = end < len(text)
+        && (after_blocks(text[end]) || (text[end] == 46 && end + 1 < len(text) && is_alnum(text[end + 1])));
+      if !blocked_before && !blocked_after {
+        return true;
+      }
+    }
+    at = at + 1;
+  }
+  return false;
+}
+
+// NETWORK_PATH = /^[\\/]{2}/
+pub fn is_network_path(v: str) -> bool
+  ensures result == (len(v) >= 2 && (v[0] == 47 || v[0] == 92) && (v[1] == 47 || v[1] == 92))
+{
+  return len(v) >= 2 && is_sep(v[0]) && is_sep(v[1]);
+}
+
+// node:path isAbsolute: posix `/x`; win32 a leading separator or `X:` + separator.
+fn is_absolute(v: str, windows: bool) -> bool
+  ensures len(v) == 0 ==> !result
+  ensures !windows ==> result == (len(v) > 0 && v[0] == 47)
+  ensures windows && len(v) > 0 && is_sep(v[0]) ==> result
+{
+  if len(v) == 0 {
+    return false;
+  }
+  if !windows {
+    return v[0] == 47;
+  }
+  if is_sep(v[0]) {
+    return true;
+  }
+  return len(v) > 2 && ((65 <= v[0] && v[0] <= 90) || (97 <= v[0] && v[0] <= 122)) && v[1] == 58 && is_sep(v[2]);
+}
+
+// Byte `b` equals the lower-case byte `c` ignoring ASCII case.
+fn fold_eq(b: i64, c: i64) -> bool
+  ensures result == (b == c || (65 <= b && b <= 90 && b + 32 == c))
+{
+  return b == c || (65 <= b && b <= 90 && b + 32 == c);
+}
+
+// ASCII case-insensitive prefix test of `v` at `at` against the lower-case `lit`.
+fn has_prefix_fold(v: str, at: i64, lit: str) -> bool
+  requires 0 <= at && at <= 16 && len(lit) <= 16
+  ensures result ==> len(v) >= at + len(lit)
+  ensures result ==> forall k in 0..len(lit): fold_eq(v[at + k], lit[k])
+{
+  if len(v) < at + len(lit) {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(lit)
+    invariant 0 <= i && i <= len(lit)
+    invariant forall k in 0..i: fold_eq(v[at + k], lit[k])
+    decreases len(lit) - i
+  {
+    if !fold_eq(v[at + i], lit[i]) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// Kind of the literal path (pathInTexts 123): 1 local file URL, 2 remote file URL (refused), 3 home `~/`,
+// 4 network (refused), 5 absolute, 6 relative.
+pub fn path_kind(v: str, platform: i64) -> i64
+  ensures 1 <= result && result <= 6
+  ensures result == 3 ==> len(v) >= 2 && v[0] == 126 && (v[1] == 47 || v[1] == 92)
+  ensures result == 4 ==> (len(v) >= 2 && (v[0] == 47 || v[0] == 92) && (v[1] == 47 || v[1] == 92))
+  ensures len(v) >= 2 && v[0] == 126 && (v[1] == 47 || v[1] == 92) ==> result == 3
+  ensures len(v) == 0 ==> result == 6
+  ensures platform != 0 && len(v) > 0 && v[0] == 47 && !(len(v) >= 2 && (v[1] == 47 || v[1] == 92)) ==> result == 5
+{
+  if has_prefix_fold(v, 0, "file://") {
+    if has_prefix_fold(v, 7, "/") || has_prefix_fold(v, 7, "localhost/") {
+      return 1;
+    }
+    return 2;
+  }
+  if len(v) >= 2 && v[0] == 126 && is_sep(v[1]) {
+    return 3;
+  }
+  if is_network_path(v) {
+    return 4;
+  }
+  if is_absolute(v, platform == 0) {
+    return 5;
+  }
+  return 6;
+}
+
+// `value && value.length <= 4096 && !value.includes('\0')`, the length in UTF-16 units counted from UTF-8 bytes.
+pub fn path_value_ok(v: str) -> bool
+  ensures len(v) == 0 ==> !result
+  ensures len(v) > 0 && v[0] == 0 ==> !result
+  ensures result ==> forall k in 0..len(v): v[k] != 0
+{
+  if len(v) == 0 {
+    return false;
+  }
+  let mut units: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= i && i <= len(v)
+    invariant 0 <= units && units <= 4096
+    invariant forall k in 0..i: v[k] != 0
+    decreases len(v) - i
+  {
+    let x: i64 = v[i];
+    if x == 0 {
+      return false;
+    }
+    if x < 128 || (192 <= x && x < 240) {
+      units = units + 1;
+    } else if x >= 240 {
+      units = units + 2;
+    }
+    if units > 4096 {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// encodeURI keeps A-Z a-z 0-9 and `;,/?:@&=+$-_.!~*'()#`.
+fn uri_keep(b: i64) -> bool
+  ensures result ==> 0 <= b && b < 128
+{
+  return is_alnum(b) || b == 59 || b == 44 || b == 47 || b == 63 || b == 58 || b == 64 || b == 38
+    || b == 61 || b == 43 || b == 36 || b == 45 || b == 95 || b == 46 || b == 33 || b == 126
+    || b == 42 || b == 39 || b == 40 || b == 41 || b == 35;
+}
+
+fn hex_digit(n: i64) -> i64
+  requires 0 <= n && n < 16
+  ensures (48 <= result && result <= 57) || (65 <= result && result <= 70)
+{
+  if n < 10 {
+    return 48 + n;
+  }
+  return 55 + n;
+}
+
+// encodeURI over UTF-8 bytes (upper-case hex).
+pub fn encode_uri(v: str) -> String ! alloc
+  requires len(v) <= MAX_TEXT
+  ensures len(v) <= len(result) && len(result) <= 3 * len(v)
+{
+  let mut out: String = string_with_capacity(len(v));
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= i && i <= len(v)
+    invariant i <= len(out) && len(out) <= 3 * i
+    decreases len(v) - i
+  {
+    let x: i64 = v[i];
+    if uri_keep(x) {
+      out = string_push_char(move out, x);
+    } else {
+      out = string_push_char(move out, 37);
+      out = string_push_char(move out, hex_digit(x / 16));
+      out = string_push_char(move out, hex_digit(x % 16));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// `texts.find(text => forms.some(form => appearsAsPath(text, form)))` over the forms value / decoded /
+// encodeURI(value): the index of the first text, -1 when none.
+pub fn find_text(texts: Vec<String>, value: str, decoded: str) -> i64 ! alloc
+  requires len(value) > 0 && len(decoded) > 0 && len(value) <= MAX_TEXT
+  ensures -1 <= result && result < len(texts)
+  ensures len(texts) == 0 ==> result == -1
+{
+  let encoded: String = encode_uri(value);
+  let mut i: i64 = 0;
+  while i < len(texts)
+    invariant 0 <= i && i <= len(texts)
+    decreases len(texts) - i
+  {
+    if appears_as_path(vec_get::<String>(texts, i), value) || appears_as_path(vec_get::<String>(texts, i), decoded)
+      || appears_as_path(vec_get::<String>(texts, i), encoded) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// The literal pick: true = the value as sent, false = the decoded form.
+pub fn literal_is_value(found: str, value: str) -> bool ! alloc
+  requires len(value) > 0 && len(value) <= MAX_TEXT
+  ensures (len(found) == len(value) && (forall k in 0..len(value): found[k] == value[k])) ==> result
+{
+  if appears_as_path(found, value) {
+    return true;
+  }
+  let encoded: String = encode_uri(value);
+  return appears_as_path(found, encoded);
+}
+
+// An owned copy of a text (a `Vec<String>` element is a borrowed argument only).
+fn own(s: str) -> String ! alloc
+  ensures len(result) == len(s) || len(s) >= 549755813888
+{
+  if len(s) >= 549755813888 {
+    return string_new();
+  }
+  let mut o: String = string_with_capacity(len(s));
+  o = string_push_str(move o, s);
+  return move o;
+}
+
+// Ordered dedup of `roots` without `project` (`new Set` + `delete(project)`); with `lead`, `project` comes first
+// (`new Set([project, ...list])`).
+fn dedup_roots(roots: Vec<String>, project: str, lead: bool) -> Vec<String> ! alloc
+  requires len(roots) < 1099511627775
+  ensures len(result) <= len(roots) + 1
+  ensures lead ==> len(result) >= 1
+  ensures !lead ==> len(result) <= len(roots)
+{
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(roots) + 1);
+  if lead {
+    out = vec_push::<String>(move out, own(project));
+  }
+  let mut i: i64 = 0;
+  while i < len(roots)
+    invariant 0 <= i && i <= len(roots)
+    invariant len(seen) <= i
+    invariant lead ==> 1 <= len(out) && len(out) <= i + 1
+    invariant !lead ==> len(out) <= i
+    decreases len(roots) - i
+  {
+    if !string_eq(vec_get::<String>(roots, i), project) {
+      let key: String = own(vec_get::<String>(roots, i));
+      if !set_contains::<String>(seen, key) {
+        out = vec_push::<String>(move out, own(key));
+        let _f: bool = set_insert::<String>(inout seen, move key);
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// replyPathRoots (50): the candidate roots in order, each once, without the project.
+pub fn reply_path_roots(roots: Vec<String>, project: str) -> Vec<String> ! alloc
+  requires len(roots) < 1099511627775
+  ensures len(result) <= len(roots)
+  ensures len(roots) == 0 ==> len(result) == 0
+{
+  return dedup_roots(roots, project, false);
+}
+
+// The suffix walk roots: the project, then the roots in order, each once.
+pub fn walk_roots(roots: Vec<String>, project: str) -> Vec<String> ! alloc
+  requires len(roots) < 1099511627775
+  ensures 1 <= len(result) && len(result) <= len(roots) + 1
+{
+  return dedup_roots(roots, project, true);
+}
+
+// outsideRel: the first `/` or `\` part is `..`, or the rel is absolute.
+pub fn outside_rel(rel: str, platform: i64) -> bool
+  ensures len(rel) == 0 ==> !result
+  ensures len(rel) >= 2 && rel[0] == 46 && rel[1] == 46 && (len(rel) == 2 || rel[2] == 47 || rel[2] == 92) ==> result
+  ensures platform != 0 && len(rel) > 0 && rel[0] == 47 ==> result
+{
+  let mut e: i64 = 0;
+  while e < len(rel) && !is_sep(rel[e])
+    invariant 0 <= e && e <= len(rel)
+    invariant forall k in 0..e: !is_sep(rel[k])
+    decreases len(rel) - e
+  {
+    e = e + 1;
+  }
+  return (e == 2 && rel[0] == 46 && rel[1] == 46) || is_absolute(rel, platform == 0);
+}
+
+// `rel.split(/[\\/]/).filter(Boolean)`.
+pub fn rel_parts(rel: str) -> Vec<String> ! alloc
+  ensures len(result) <= len(rel)
+  ensures len(rel) == 0 ==> len(result) == 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(rel)
+    invariant 0 <= i && i <= len(rel) + 1
+    invariant len(out) <= i && 2 * len(out) <= i + 1 && (i == 0 || len(rel) > 0)
+    decreases len(rel) + 1 - i
+  {
+    let mut e: i64 = i;
+    while e < len(rel) && !is_sep(rel[e])
+      invariant i <= e && e <= len(rel)
+      decreases len(rel) - e
+    {
+      e = e + 1;
+    }
+    if e > i && is_char_boundary(rel, i) && is_char_boundary(rel, e) {
+      out = vec_push::<String>(move out, string_from(subview(rel, i, e)));
+    }
+    i = e + 1;
+  }
+  return move out;
+}
+
+// SKIP_DIRS.
+pub fn skip_dir(name: str) -> bool
+  ensures len(name) < 3 || len(name) > 12 ==> !result
+{
+  return string_eq(name, "node_modules") || string_eq(name, ".git") || string_eq(name, "target")
+    || string_eq(name, "dist") || string_eq(name, "build") || string_eq(name, ".cache");
+}
+
+// walk(dir, depth) head: go into a folder only at depth <= 6 with budget left.
+pub fn walk_enter(depth: i64, left: i64) -> bool
+  ensures result == (depth <= 6 && left > 0)
+{
+  return depth <= 6 && left > 0;
+}
+
+// One folder entry, `left` already decremented: 0 stop, 1 descend, 2 skip, 3 candidate (scored).
+pub fn entry_code(left: i64, is_dir: bool, is_file: bool, name: str, wanted: str) -> i64
+  ensures 0 <= result && result <= 3
+  ensures (result == 0) == (left <= 0)
+  ensures result == 1 ==> is_dir
+  ensures result == 3 ==> !is_dir && is_file && (len(name) == len(wanted) && (forall k in 0..len(wanted): name[k] == wanted[k]))
+  ensures left > 0 && !is_dir && is_file && (len(name) == len(wanted) && (forall k in 0..len(wanted): name[k] == wanted[k])) ==> result == 3
+{
+  if left <= 0 {
+    return 0;
+  }
+  if is_dir {
+    if skip_dir(name) {
+      return 2;
+    }
+    return 1;
+  }
+  if !is_file || !string_eq(name, wanted) {
+    return 2;
+  }
+  return 3;
+}
+
+// How many trailing `/` or `\` parts of `full` equal the trailing parts of `wanted`.
+pub fn suffix_score(full: str, wanted: Vec<String>) -> i64
+  ensures 0 <= result && result <= len(wanted)
+  ensures len(wanted) == 0 ==> result == 0
+{
+  let mut score: i64 = 0;
+  let mut end: i64 = len(full);
+  while score < len(wanted)
+    invariant 0 <= score && score <= len(wanted)
+    invariant 0 <= end && end <= len(full)
+    decreases len(wanted) - score
+  {
+    let mut a: i64 = end;
+    while a > 0 && !is_sep(full[a - 1])
+      invariant 0 <= a && a <= end
+      decreases a
+    {
+      a = a - 1;
+    }
+    if !is_char_boundary(full, a) || !is_char_boundary(full, end)
+      || !string_eq(subview(full, a, end), vec_get::<String>(wanted, len(wanted) - 1 - score)) {
+      return score;
+    }
+    score = score + 1;
+    if a == 0 {
+      return score;
+    }
+    end = a - 1;
+  }
+  return score;
+}
+
+// The best candidate update: 0 keep, 1 replace (score above, or no best yet), 2 tie (same score, other path).
+pub fn best_code(score: i64, has_best: bool, best_score: i64, full: str, best: str) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (result == 1) == (!has_best || score > best_score)
+  ensures result == 2 ==> score == best_score && !(len(full) == len(best) && (forall k in 0..len(best): full[k] == best[k]))
+  ensures has_best && score < best_score ==> result == 0
+{
+  if !has_best || score > best_score {
+    return 1;
+  }
+  if score == best_score && !string_eq(full, best) {
+    return 2;
+  }
+  return 0;
+}
+
+// replyPathElsewhere (102) head: 0 the path exists, 1 the rel is empty or outside the project (both: keep abs),
+// 2 go on (same rel under the roots, then the suffix walk).
+pub fn elsewhere_code(present: bool, rel: str, platform: i64) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (result == 0) == present
+  ensures !present && len(rel) == 0 ==> result == 1
+  ensures result == 2 ==> len(rel) > 0 && !(platform != 0 && rel[0] == 47)
+{
+  if present {
+    return 0;
+  }
+  if len(rel) == 0 || outside_rel(rel, platform) {
+    return 1;
+  }
+  return 2;
+}
+
+// replyPathElsewhere tail after the walk: 1 take the best path, 0 keep abs (budget ran out, no best, a tie, or a
+// path with folders that matched by name only).
+pub fn suffix_verdict(left: i64, has_best: bool, tie: bool, parts: i64, score: i64) -> i64
+  ensures result == 0 || result == 1
+  ensures (result == 1) == (left > 0 && has_best && !tie && (parts <= 1 || score >= 2))
+{
+  if left <= 0 || !has_best || tie || (parts > 1 && score < 2) {
+    return 0;
+  }
+  return 1;
+}
