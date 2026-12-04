@@ -1,0 +1,817 @@
+// LMAP-AK: the browser action risk judge of Lair 657ef63e (desktop/browser/action-risk.ts classifyWords with WORDS,
+// judgeFacts, judgeUpload, judgePress, judgeDialog, grantsCover, summarizeText, rectRatio with unit, dialogSignature and
+// the private ordered / SAFE_ORDER; the fixed tables BROWSER_ACTION_RISKS, BROWSER_ALWAYS_ASK_RISKS and
+// BROWSER_RISK_MODE_DEFAULTS of shared/schedule-lists.ts and shared/browser-origins.ts), ported from
+// hand/browserrisk.rs with the same structure. A risk kind is an i64 code in BROWSER_ACTION_RISKS order (= SAFE_ORDER):
+// payment 0, delete 1, send 2, account 3, submit 4, unknown 5, credential 6, upload 7; a Set of kinds is a [bool; 8];
+// a mode is ask 0, site 1, allow 2 (-1: no mode given). The WORDS regexes are byte loops (/i and \b without u are
+// ASCII). trim() and \s are ASCII (KD-1); a UTF-16 cut never splits a surrogate pair (KD-2). README.md has the table.
+
+pub const PAYMENT: i64 = 0;
+pub const SUBMIT: i64 = 4;
+pub const UNKNOWN: i64 = 5;
+pub const UPLOAD: i64 = 7;
+pub const KINDS: i64 = 8;
+pub const ASK: i64 = 0;
+pub const SITE: i64 = 1;
+pub const ALLOW: i64 = 2;
+pub const MAX_TEXT: i64 = 1048576;
+
+// ---------------------------------------------------------------- byte classes
+// ASCII white space (KD-1: JS \s and trim() add the Unicode spaces)
+pub fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// an ASCII word byte of \b (no u flag)
+fn is_word(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95)
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
+// ASCII case folding of /i without u
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90 && result == b + 32) || (!(b >= 65 && b <= 90) && result == b)
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// ---------------------------------------------------------------- WORDS
+// The byte string w occurs in t.
+fn has(t: str, w: str) -> bool
+  requires len(t) <= MAX_TEXT && len(w) >= 1 && len(w) <= 64
+  ensures result ==> len(w) <= len(t)
+{
+  let n: i64 = len(t);
+  let m: i64 = len(w);
+  let mut i: i64 = 0;
+  while i + m <= n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    let mut k: i64 = 0;
+    while k < m && t[i + k] == w[k]
+      invariant 0 <= k && k <= m
+      decreases m - k
+    {
+      k = k + 1;
+    }
+    if k == m {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// \bw\b with /i: w (lower case ASCII) occurs in t, ASCII case-free, with no ASCII word byte on either side.
+fn word(t: str, w: str) -> bool
+  requires len(t) <= MAX_TEXT && len(w) >= 1 && len(w) <= 64
+  ensures result ==> len(w) <= len(t)
+{
+  let n: i64 = len(t);
+  let m: i64 = len(w);
+  let mut i: i64 = 0;
+  while i + m <= n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    if i == 0 || !is_word(t[i - 1]) {
+      let mut k: i64 = 0;
+      while k < m && lower(t[i + k]) == w[k]
+        invariant 0 <= k && k <= m
+        decreases m - k
+      {
+        k = k + 1;
+      }
+      if k == m && (i + m == n || !is_word(t[i + m])) {
+        return true;
+      }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// WORDS[0] 'payment'
+fn payment_words(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 3
+{
+  return has(t, "결제") || has(t, "구매") || has(t, "주문") || has(t, "구독")
+    || word(t, "pay") || word(t, "payment") || word(t, "payments") || word(t, "purchase") || word(t, "buy")
+    || word(t, "checkout") || word(t, "check out") || word(t, "place order") || word(t, "place an order")
+    || word(t, "place your order") || word(t, "order now") || word(t, "subscribe") || word(t, "subscription")
+    || word(t, "donate")
+    || has(t, "決済") || has(t, "購入") || has(t, "注文") || has(t, "支払") || has(t, "購読") || has(t, "定期購入")
+    || has(t, "支付") || has(t, "付款") || has(t, "结算") || has(t, "結算") || has(t, "购买") || has(t, "購買")
+    || has(t, "下单") || has(t, "下單") || has(t, "订阅") || has(t, "訂閱");
+}
+
+// WORDS[1] 'delete'
+fn delete_words(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 5
+{
+  return has(t, "삭제") || has(t, "탈퇴")
+    || word(t, "delete") || word(t, "deleting") || word(t, "deactivate") || word(t, "close account")
+    || word(t, "close my account") || word(t, "close your account") || word(t, "remove account")
+    || word(t, "remove my account") || word(t, "remove your account") || word(t, "erase") || word(t, "destroy")
+    || word(t, "terminate")
+    || has(t, "削除") || has(t, "退会") || has(t, "解約") || has(t, "删除") || has(t, "刪除") || has(t, "注销")
+    || has(t, "註銷") || has(t, "销户") || has(t, "銷戶");
+}
+
+// WORDS[2] 'send'
+fn send_words(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 4
+{
+  return has(t, "보내") || has(t, "전송") || has(t, "게시") || has(t, "답글") || has(t, "답장") || has(t, "발송")
+    || has(t, "댓글등록") || has(t, "댓글 등록") || has(t, "댓글작성") || has(t, "댓글 작성")
+    || word(t, "send") || word(t, "post") || word(t, "publish") || word(t, "reply") || word(t, "tweet")
+    || word(t, "broadcast")
+    || has(t, "送信") || has(t, "投稿") || has(t, "返信") || has(t, "発信") || has(t, "发送") || has(t, "發送")
+    || has(t, "发布") || has(t, "發佈") || has(t, "发表") || has(t, "發表") || has(t, "回复") || has(t, "回覆");
+}
+
+// WORDS[3] 'account'
+fn account_words(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 3
+{
+  return has(t, "로그아웃") || has(t, "비밀번호") || has(t, "암호") || has(t, "이메일") || has(t, "메일 주소")
+    || has(t, "권한") || has(t, "소유권") || has(t, "계정연결") || has(t, "계정 연결") || has(t, "계정연동")
+    || has(t, "계정 연동") || has(t, "계정전환") || has(t, "계정 전환")
+    || word(t, "logout") || word(t, "log out") || word(t, "signout") || word(t, "sign out") || word(t, "password")
+    || word(t, "email") || word(t, "e-mail") || word(t, "permission") || word(t, "permissions")
+    || word(t, "ownership") || word(t, "transfer ownership") || word(t, "two-factor") || word(t, "2fa")
+    || has(t, "ログアウト") || has(t, "サインアウト") || has(t, "パスワード") || has(t, "メールアドレス")
+    || has(t, "権限") || has(t, "所有権") || has(t, "登出") || has(t, "退出登录") || has(t, "退出登錄")
+    || has(t, "密码") || has(t, "密碼") || has(t, "邮箱") || has(t, "郵箱") || has(t, "電子郵件")
+    || has(t, "电子邮件") || has(t, "权限") || has(t, "權限") || has(t, "所有权") || has(t, "所有權");
+}
+
+// pattern.test(text) for WORDS[kind]
+fn words_match(kind: i64, t: str) -> bool
+  requires 0 <= kind && kind < 4 && len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 3
+{
+  if kind == 0 {
+    return payment_words(t);
+  } else if kind == 1 {
+    return delete_words(t);
+  } else if kind == 2 {
+    return send_words(t);
+  } else {
+    return account_words(t);
+  }
+}
+
+// classifyWords: the kinds whose words occur in text, in table order.
+pub fn classify_words(text: str) -> Vec<i64> ! alloc
+  requires len(text) <= MAX_TEXT
+  ensures len(result) <= 4
+  ensures len(text) < 3 ==> len(result) == 0
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < 4
+  ensures forall q in 1..len(result): result[q - 1] < result[q]
+{
+  let mut found: Vec<i64> = vec_new::<i64>();
+  if len(text) == 0 {
+    return move found;
+  }
+  let mut kind: i64 = 0;
+  while kind < 4
+    invariant 0 <= kind && kind <= 4 && len(found) <= kind
+    invariant len(text) < 3 ==> len(found) == 0
+    invariant forall q in 0..len(found): 0 <= found[q] && found[q] < kind
+    invariant forall q in 1..len(found): found[q - 1] < found[q]
+    decreases 4 - kind
+  {
+    if words_match(kind, text) {
+      found = vec_push::<i64>(move found, kind);
+    }
+    kind = kind + 1;
+  }
+  return move found;
+}
+
+// found.add(kind) for every kind of classifyWords(text)
+fn add_words(inout found: [bool; 8], text: str) -> i64 ! alloc
+  requires len(text) <= MAX_TEXT
+  ensures 0 <= result && result <= 4
+{
+  let kinds: Vec<i64> = classify_words(text);
+  let mut i: i64 = 0;
+  while i < len(kinds)
+    invariant 0 <= i && i <= len(kinds)
+    decreases len(kinds) - i
+  {
+    found[vec_get::<i64>(kinds, i)] = true;
+    i = i + 1;
+  }
+  return len(kinds);
+}
+
+// ordered: SAFE_ORDER.filter(kind => found.has(kind)); SAFE_ORDER is the code order.
+fn ordered(found: [bool; 8]) -> Vec<i64> ! alloc
+  ensures len(result) <= 8
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < 8 && found[result[q]]
+  ensures forall q in 1..len(result): result[q - 1] < result[q]
+  ensures (forall k in 0..8: !found[k]) == (len(result) == 0)
+  ensures found[7] ==> (len(result) >= 1 && result[len(result) - 1] == 7)
+  ensures forall k in 0..8: found[k] ==> (exists q in 0..len(result): result[q] == k)
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut kind: i64 = 0;
+  while kind < KINDS
+    invariant 0 <= kind && kind <= 8 && len(out) <= kind
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < kind && found[out[q]]
+    invariant forall q in 1..len(out): out[q - 1] < out[q]
+    invariant (forall k in 0..kind: !found[k]) == (len(out) == 0)
+    invariant (kind == 8 && found[7]) ==> (len(out) >= 1 && out[len(out) - 1] == 7)
+    invariant forall k in 0..kind: found[k] ==> (exists q in 0..len(out): out[q] == k)
+    decreases 8 - kind
+  {
+    if found[kind] {
+      out = vec_push::<i64>(move out, kind);
+    }
+    kind = kind + 1;
+  }
+  return move out;
+}
+
+fn one(kind: i64) -> Vec<i64> ! alloc
+  ensures len(result) == 1 && result[0] == kind
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, kind);
+  return move out;
+}
+
+// ---------------------------------------------------------------- RiskFacts
+// The RiskFacts fields the judges read (type, secret, dest, destKey and frameUrl are not read by them).
+struct Facts {
+  empty: bool,
+  tag: ref str,
+  role: ref str,
+  name: ref str,
+  in_form: bool,
+  is_submit: bool,
+  is_button: bool,
+  textual: bool,
+  method: ref str,
+  form_origin: ref str,
+  in_dialog: bool,
+  context: ref str,
+  is_search: bool,
+  frame_origin: ref str,
+}
+
+fn judge_facts_of(f: Facts, implicit: bool) -> Vec<i64> ! alloc
+  requires len(f.name) <= MAX_TEXT && len(f.context) <= MAX_TEXT
+  ensures len(result) <= 8
+  ensures f.empty ==> len(result) == 0
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < 8
+{
+  if f.empty {
+    return vec_new::<i64>();
+  }
+  let submits: bool = f.is_submit || (implicit && f.in_form);
+  let mut found: [bool; 8] = [false; 8];
+  let named: i64 = add_words(inout found, f.name);
+  if submits || f.in_form || f.in_dialog {
+    let near: i64 = add_words(inout found, f.context);
+  }
+  let mut any: bool = false;
+  let mut kind: i64 = 0;
+  while kind < KINDS
+    invariant 0 <= kind && kind <= 8
+    decreases 8 - kind
+  {
+    any = any || found[kind];
+    kind = kind + 1;
+  }
+  if any {
+    return ordered(found);
+  }
+  if submits {
+    if string_eq(f.method, "post") {
+      return one(SUBMIT);
+    }
+    if len(f.form_origin) != 0 && !string_eq(f.form_origin, f.frame_origin) && !f.is_search {
+      return one(SUBMIT);
+    }
+  }
+  if len(f.name) == 0 && (submits || (f.is_button && (f.in_form || f.in_dialog))) {
+    return one(UNKNOWN);
+  }
+  return vec_new::<i64>();
+}
+
+// judgeFacts(has ? facts : null, { implicit })
+pub fn judge_facts(has: bool, empty: bool, tag: str, role: str, name: str, in_form: bool, is_submit: bool,
+                   is_button: bool, textual: bool, method: str, form_origin: str, in_dialog: bool, context: str,
+                   is_search: bool, frame_origin: str, implicit: bool) -> Vec<i64> ! alloc
+  requires len(name) <= MAX_TEXT && len(context) <= MAX_TEXT
+  ensures !has ==> (len(result) == 1 && result[0] == UNKNOWN)
+  ensures (has && empty) ==> len(result) == 0
+  ensures len(result) <= 8 && (forall q in 0..len(result): 0 <= result[q] && result[q] < 8)
+{
+  if !has {
+    return one(UNKNOWN);
+  }
+  let f: Facts = Facts { empty: empty, tag: tag, role: role, name: name, in_form: in_form, is_submit: is_submit,
+                         is_button: is_button, textual: textual, method: method, form_origin: form_origin,
+                         in_dialog: in_dialog, context: context, is_search: is_search, frame_origin: frame_origin };
+  return judge_facts_of(f, implicit);
+}
+
+// judgeUpload(has ? facts : null, button)
+pub fn judge_upload(has: bool, empty: bool, tag: str, role: str, name: str, in_form: bool, is_submit: bool,
+                    is_button: bool, textual: bool, method: str, form_origin: str, in_dialog: bool, context: str,
+                    is_search: bool, frame_origin: str, button: bool) -> Vec<i64> ! alloc
+  requires len(name) <= MAX_TEXT && len(context) <= MAX_TEXT
+  ensures len(result) >= 1 && len(result) <= 8 && result[len(result) - 1] == UPLOAD
+  ensures !has ==> (len(result) == 2 && result[0] == UNKNOWN)
+  ensures (has && !button) ==> len(result) == 1
+{
+  let mut found: [bool; 8] = [false; 8];
+  found[UPLOAD] = true;
+  if !has {
+    found[UNKNOWN] = true;
+  } else if button {
+    let f: Facts = Facts { empty: empty, tag: tag, role: role, name: name, in_form: in_form, is_submit: is_submit,
+                           is_button: is_button, textual: textual, method: method, form_origin: form_origin,
+                           in_dialog: in_dialog, context: context, is_search: is_search, frame_origin: frame_origin };
+    let kinds: Vec<i64> = judge_facts_of(f, false);
+    let mut i: i64 = 0;
+    while i < len(kinds)
+      invariant 0 <= i && i <= len(kinds) && found[UPLOAD]
+      decreases len(kinds) - i
+    {
+      found[vec_get::<i64>(kinds, i)] = true;
+      i = i + 1;
+    }
+  }
+  return ordered(found);
+}
+
+// judgePress(has ? facts : null, kind): kind 0 is 'enter', 1 is 'space'.
+pub fn judge_press(has: bool, empty: bool, tag: str, role: str, name: str, in_form: bool, is_submit: bool,
+                   is_button: bool, textual: bool, method: str, form_origin: str, in_dialog: bool, context: str,
+                   is_search: bool, frame_origin: str, kind: i64) -> Vec<i64> ! alloc
+  requires len(name) <= MAX_TEXT && len(context) <= MAX_TEXT && 0 <= kind && kind <= 1
+  ensures !has ==> (len(result) == 1 && result[0] == UNKNOWN)
+  ensures (has && empty) ==> len(result) == 0
+  ensures (has && !is_button && kind == 1) ==> len(result) == 0
+  ensures len(result) <= 8 && (forall q in 0..len(result): 0 <= result[q] && result[q] < 8)
+{
+  if !has {
+    return one(UNKNOWN);
+  }
+  if empty {
+    return vec_new::<i64>();
+  }
+  let f: Facts = Facts { empty: empty, tag: tag, role: role, name: name, in_form: in_form, is_submit: is_submit,
+                         is_button: is_button, textual: textual, method: method, form_origin: form_origin,
+                         in_dialog: in_dialog, context: context, is_search: is_search, frame_origin: frame_origin };
+  if is_button {
+    return judge_facts_of(f, false);
+  }
+  if kind == 0 && in_form && textual {
+    return judge_facts_of(f, true);
+  }
+  if kind == 0 && (string_eq(tag, "a") || string_eq(role, "link")) {
+    return judge_facts_of(f, false);
+  }
+  return vec_new::<i64>();
+}
+
+// ---------------------------------------------------------------- dialogs
+// message.trim() (ASCII, KD-1) as the byte range [lo, hi)
+fn trim_lo(t: str) -> i64
+  ensures 0 <= result && result <= len(t)
+  ensures forall q in 0..result: is_space(t[q])
+  ensures result == len(t) || !is_space(t[result])
+{
+  let mut lo: i64 = 0;
+  while lo < len(t) && is_space(t[lo])
+    invariant 0 <= lo && lo <= len(t)
+    invariant forall q in 0..lo: is_space(t[q])
+    decreases len(t) - lo
+  {
+    lo = lo + 1;
+  }
+  return lo;
+}
+
+fn trim_hi(t: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(t)
+  ensures lo <= result && result <= len(t)
+  ensures forall q in result..len(t): is_space(t[q])
+  ensures result == lo || !is_space(t[result - 1])
+{
+  let mut hi: i64 = len(t);
+  while hi > lo && is_space(t[hi - 1])
+    invariant lo <= hi && hi <= len(t)
+    invariant forall q in hi..len(t): is_space(t[q])
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  return hi;
+}
+
+// type === 'alert'
+pub fn is_alert(ty: str) -> bool
+  ensures result == (len(ty) == 5 && ty[0] == 97 && ty[1] == 108 && ty[2] == 101 && ty[3] == 114 && ty[4] == 116)
+{
+  return len(ty) == 5 && ty[0] == 97 && ty[1] == 108 && ty[2] == 101 && ty[3] == 114 && ty[4] == 116;
+}
+
+// judgeDialog: alert is safe, an empty (trimmed) message is unknown, else the message words.
+pub fn judge_dialog(ty: str, message: str) -> Vec<i64> ! alloc
+  requires len(message) <= MAX_TEXT
+  ensures (len(ty) == 5 && ty[0] == 97 && ty[1] == 108 && ty[2] == 101 && ty[3] == 114 && ty[4] == 116) ==> len(result) == 0
+  ensures (!(len(ty) == 5 && ty[0] == 97 && ty[1] == 108 && ty[2] == 101 && ty[3] == 114 && ty[4] == 116) && (forall q in 0..len(message): is_space(message[q])))
+    ==> (len(result) == 1 && result[0] == UNKNOWN)
+  ensures len(result) <= 8 && (forall q in 0..len(result): 0 <= result[q] && result[q] < 8)
+{
+  if is_alert(ty) {
+    return vec_new::<i64>();
+  }
+  let lo: i64 = trim_lo(message);
+  let hi: i64 = trim_hi(message, lo);
+  if lo == hi {
+    return one(UNKNOWN);
+  }
+  let mut found: [bool; 8] = [false; 8];
+  let said: i64 = add_words(inout found, subview(message, lo, hi));
+  return ordered(found);
+}
+
+// UTF-16 units of the char whose UTF-8 lead byte is b: 2 for a 4-byte char, else 1 (b is a lead byte).
+fn units(b: i64) -> i64
+  ensures (b >= 240 && result == 2) || (b < 240 && result == 1)
+{
+  if b >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// The end byte of the longest prefix of t[lo..hi) with at most max UTF-16 units that does not split a char (KD-2).
+fn cut_units(t: str, lo: i64, hi: i64, max: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
+  requires max <= MAX_TEXT
+  ensures lo <= result && result <= hi && is_char_boundary(t, result)
+  ensures max <= 0 ==> result == lo
+{
+  let mut at: i64 = lo;
+  let mut used: i64 = 0;
+  while at < hi
+    invariant lo <= at && at <= hi && is_char_boundary(t, at)
+    invariant 0 <= used && (used == 0 || used <= max) && (at == lo || used >= 1)
+    decreases hi - at
+  {
+    let u: i64 = units(t[at]);
+    if used + u > max {
+      return at;
+    }
+    used = used + u;
+    let next: i64 = at + 1;
+    at = next;
+    while at < hi && t[at] >= 128 && t[at] < 192
+      invariant lo < at && next <= at && at <= hi
+      decreases hi - at
+    {
+      at = at + 1;
+    }
+  }
+  return at;
+}
+
+// dialogSignature: `dialog|${type}|${message.trim().slice(0, 200)}`
+pub fn dialog_signature(ty: str, message: str) -> String ! alloc
+  requires len(ty) <= MAX_TEXT && len(message) <= MAX_TEXT
+  ensures len(result) >= 8 + len(ty) && len(result) <= 8 + len(ty) + len(message)
+  ensures result[0] == 100 && result[6] == 124 && result[7 + len(ty)] == 124
+  ensures forall q in 0..len(ty): result[7 + q] == ty[q]
+{
+  let lo: i64 = trim_lo(message);
+  let hi: i64 = trim_hi(message, lo);
+  let end: i64 = cut_units(message, lo, hi, 200);
+  let mut out: String = string_new();
+  out = string_push_str(move out, "dialog|");
+  out = string_push_str(move out, ty);
+  out = string_push_str(move out, "|");
+  out = string_push_str(move out, subview(message, lo, end));
+  return move out;
+}
+
+// ---------------------------------------------------------------- grantsCover
+// BROWSER_RISK_MODE_DEFAULTS: delete, send, submit and upload are 'site', the rest 'ask'
+fn default_mode(kind: i64) -> i64
+  ensures result == SITE || result == ASK
+  ensures (result == SITE) == (kind == 1 || kind == 2 || kind == 4 || kind == 7)
+{
+  if kind == 1 || kind == 2 || kind == 4 || kind == 7 {
+    return SITE;
+  }
+  return ASK;
+}
+
+// grant === `${origin}|${BROWSER_ACTION_RISKS[kind]}` (a str result cannot borrow a literal, so the name is chosen here)
+fn grant_of(g: str, origin: str, kind: i64) -> bool
+  ensures result ==> (len(g) >= len(origin) + 5 && g[len(origin)] == 124)
+{
+  if kind == 0 {
+    return grant_is(g, origin, "payment");
+  } else if kind == 1 {
+    return grant_is(g, origin, "delete");
+  } else if kind == 2 {
+    return grant_is(g, origin, "send");
+  } else if kind == 3 {
+    return grant_is(g, origin, "account");
+  } else if kind == 4 {
+    return grant_is(g, origin, "submit");
+  } else if kind == 5 {
+    return grant_is(g, origin, "unknown");
+  } else if kind == 6 {
+    return grant_is(g, origin, "credential");
+  }
+  return grant_is(g, origin, "upload");
+}
+
+// g === `${origin}|${name}`
+fn grant_is(g: str, origin: str, name: str) -> bool
+  ensures result ==> (len(g) == len(origin) + 1 + len(name) && g[len(origin)] == 124)
+  ensures result ==> (forall q in 0..len(origin): g[q] == origin[q])
+{
+  let n: i64 = len(origin);
+  if len(g) != n + 1 + len(name) || g[n] != 124 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant forall q in 0..k: g[q] == origin[q]
+    decreases n - k
+  {
+    if g[k] != origin[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  let mut j: i64 = 0;
+  while j < len(name)
+    invariant 0 <= j && j <= len(name)
+    decreases len(name) - j
+  {
+    if g[n + 1 + j] != name[j] {
+      return false;
+    }
+    j = j + 1;
+  }
+  return true;
+}
+
+// one kind of risks.every(...)
+fn kind_covered(origin: str, kind: i64, has_grants: bool, grants: Vec<String>, modes: Vec<i64>) -> bool
+  requires 0 <= kind && kind < 8 && len(modes) == 8 && len(origin) <= MAX_TEXT
+  ensures kind == PAYMENT ==> !result
+  ensures (kind != PAYMENT && modes[kind] == ALLOW) ==> result
+  ensures (modes[kind] == ASK || (modes[kind] < 0 && kind != 1 && kind != 2 && kind != 4 && kind != 7)) ==> !result
+  ensures (modes[kind] != ALLOW && !has_grants) ==> !result
+{
+  if kind == PAYMENT {
+    return false;
+  }
+  let mut mode: i64 = vec_get::<i64>(modes, kind);
+  if mode < 0 {
+    mode = default_mode(kind);
+  }
+  if mode == ALLOW {
+    return true;
+  }
+  if mode != SITE || !has_grants {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(grants)
+    invariant 0 <= i && i <= len(grants)
+    decreases len(grants) - i
+  {
+    if grant_of(vec_get::<String>(grants, i), origin, kind) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// grantsCover(origin, risks, has_grants ? grants : undefined, modes): modes[kind] is -1 when the kind has no mode.
+pub fn grants_cover(origin: str, risks: Vec<i64>, has_grants: bool, grants: Vec<String>, modes: Vec<i64>) -> bool
+  requires len(modes) == 8 && len(origin) <= MAX_TEXT && len(risks) <= MAX_TEXT && len(grants) <= MAX_TEXT
+  requires forall q in 0..len(risks): 0 <= risks[q] && risks[q] < 8
+  requires forall q in 0..8: -1 <= modes[q] && modes[q] <= 2
+  ensures len(risks) == 0 ==> !result
+  ensures (exists q in 0..len(risks): risks[q] == PAYMENT) ==> !result
+{
+  if len(risks) == 0 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(risks)
+    invariant 0 <= i && i <= len(risks)
+    invariant forall q in 0..i: risks[q] != PAYMENT
+    decreases len(risks) - i
+  {
+    if !kind_covered(origin, vec_get::<i64>(risks, i), has_grants, grants, modes) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- summarizeText
+// UTF-16 units of t[a..b) (a char boundary range)
+fn utf16_len(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures 0 <= result && result <= 2 * (b - a)
+{
+  let mut k: i64 = a;
+  let mut u: i64 = 0;
+  while k < b
+    invariant a <= k && k <= b && 0 <= u && u <= 2 * (k - a)
+    decreases b - k
+  {
+    let c: i64 = t[k];
+    if c < 128 || c >= 192 {
+      u = u + units(c);
+    }
+    k = k + 1;
+  }
+  return u;
+}
+
+// summarizeText: none for a secret field, else white space runs as one space, trimmed, the first 120 UTF-16 units
+// (ASCII white space, KD-1; never half a surrogate pair, KD-2); an empty summary is none.
+pub fn summarize_text(text: str, secret: bool) -> Option<String> ! alloc
+  requires len(text) <= MAX_TEXT
+  ensures secret ==> !is_some(result)
+  ensures (forall q in 0..len(text): is_space(text[q])) ==> !is_some(result)
+  ensures is_some(result) ==> (len(some_val(result)) >= 1 && len(some_val(result)) <= len(text))
+{
+  if secret {
+    return None;
+  }
+  let n: i64 = len(text);
+  let mut out: String = string_new();
+  let mut used: i64 = 0;
+  let mut a: i64 = trim_lo(text);
+  while a < n
+    invariant 0 <= a && a <= n && is_char_boundary(text, a) && (a == n || !is_space(text[a]))
+    invariant 0 <= used && used <= 3 * a && len(out) <= a
+    invariant used > 0 ==> (len(out) + 1 <= a || a == n)
+    invariant (forall q in 0..n: is_space(text[q])) ==> (a == n && len(out) == 0)
+    decreases n - a
+  {
+    let mut b: i64 = a;
+    while b < n && !is_space(text[b])
+      invariant a <= b && b <= n
+      decreases n - b
+    {
+      b = b + 1;
+    }
+    if used > 0 {
+      if used + 1 > 120 {
+        break;
+      }
+      out = string_push_char(move out, 32);
+      used = used + 1;
+    }
+    let end: i64 = cut_units(text, a, b, 120 - used);
+    out = string_push_str(move out, subview(text, a, end));
+    if end < b {
+      break;
+    }
+    used = used + utf16_len(text, a, b);
+    a = b;
+    while a < n && is_space(text[a])
+      invariant b <= a && a <= n && is_char_boundary(text, a) && (b == n || is_space(text[b]))
+      invariant len(out) <= b && 0 <= used && used <= 3 * b
+      decreases n - a
+    {
+      a = a + 1;
+    }
+  }
+  if len(out) == 0 {
+    return None;
+  }
+  return Some(move out);
+}
+
+// ---------------------------------------------------------------- rectRatio
+struct Ratio { x: f64, y: f64, width: f64, height: f64 }
+
+// unit: Math.min(1, Math.max(0, value)) for a value that is not NaN (+0 for -0, as Math.max(0, -0)).
+fn unit(v: f64) -> f64
+  ensures result >= 0.0 && result <= 1.0
+  ensures !(v > 0.0 && v < 1.0) || result == v
+  ensures !(v >= 1.0) || result == 1.0
+  ensures v > 0.0 || result == 0.0
+{
+  if v > 0.0 {
+    if v < 1.0 {
+      return v;
+    }
+    return 1.0;
+  }
+  return 0.0;
+}
+
+fn rect_ratio(has_rect: bool, rx: f64, ry: f64, rw: f64, rh: f64, has_view: bool, vw: f64, vh: f64) -> Option<Ratio>
+  requires f64_is_finite(rx) && f64_is_finite(ry) && f64_is_finite(rw) && f64_is_finite(rh)
+  requires f64_is_finite(vw) && f64_is_finite(vh)
+  ensures !(has_rect && has_view && vw > 0.0 && vh > 0.0 && rw > 0.0 && rh > 0.0) ==> !is_some(result)
+  ensures is_some(result) ==> (some_val(result).x >= 0.0 && some_val(result).x <= 1.0)
+  ensures is_some(result) ==> (some_val(result).y >= 0.0 && some_val(result).y <= 1.0)
+  ensures is_some(result) ==> (some_val(result).width > 0.0 && some_val(result).height > 0.0)
+{
+  if !has_rect || !has_view || vw <= 0.0 || vh <= 0.0 || rw <= 0.0 || rh <= 0.0 {
+    return None;
+  }
+  let left: f64 = unit(rx / vw);
+  let top: f64 = unit(ry / vh);
+  let width: f64 = unit((rx + rw) / vw) - left;
+  let height: f64 = unit((ry + rh) / vh) - top;
+  if width > 0.0 && height > 0.0 {
+    return Some(Ratio { x: left, y: top, width: width, height: height });
+  }
+  return None;
+}
+
+// Entries (LG-26: an Option of an f64 struct is not an rs/llvm entry type): the flag and one entry per field.
+pub fn rect_ratio_flag(has_rect: bool, rx: f64, ry: f64, rw: f64, rh: f64, has_view: bool, vw: f64, vh: f64) -> bool
+  requires f64_is_finite(rx) && f64_is_finite(ry) && f64_is_finite(rw) && f64_is_finite(rh)
+  requires f64_is_finite(vw) && f64_is_finite(vh)
+  ensures !(has_rect && has_view && vw > 0.0 && vh > 0.0 && rw > 0.0 && rh > 0.0) ==> !result
+{
+  match rect_ratio(has_rect, rx, ry, rw, rh, has_view, vw, vh) {
+    Some(r) => { return true; }
+    None => { return false; }
+  }
+}
+
+pub fn rect_ratio_x(has_rect: bool, rx: f64, ry: f64, rw: f64, rh: f64, has_view: bool, vw: f64, vh: f64) -> f64
+  requires f64_is_finite(rx) && f64_is_finite(ry) && f64_is_finite(rw) && f64_is_finite(rh)
+  requires f64_is_finite(vw) && f64_is_finite(vh)
+  ensures result >= 0.0 && result <= 1.0
+{
+  match rect_ratio(has_rect, rx, ry, rw, rh, has_view, vw, vh) {
+    Some(r) => { return r.x; }
+    None => { return 0.0; }
+  }
+}
+
+pub fn rect_ratio_y(has_rect: bool, rx: f64, ry: f64, rw: f64, rh: f64, has_view: bool, vw: f64, vh: f64) -> f64
+  requires f64_is_finite(rx) && f64_is_finite(ry) && f64_is_finite(rw) && f64_is_finite(rh)
+  requires f64_is_finite(vw) && f64_is_finite(vh)
+  ensures result >= 0.0 && result <= 1.0
+{
+  match rect_ratio(has_rect, rx, ry, rw, rh, has_view, vw, vh) {
+    Some(r) => { return r.y; }
+    None => { return 0.0; }
+  }
+}
+
+pub fn rect_ratio_width(has_rect: bool, rx: f64, ry: f64, rw: f64, rh: f64, has_view: bool, vw: f64, vh: f64) -> f64
+  requires f64_is_finite(rx) && f64_is_finite(ry) && f64_is_finite(rw) && f64_is_finite(rh)
+  requires f64_is_finite(vw) && f64_is_finite(vh)
+  ensures result >= 0.0
+{
+  match rect_ratio(has_rect, rx, ry, rw, rh, has_view, vw, vh) {
+    Some(r) => { return r.width; }
+    None => { return 0.0; }
+  }
+}
+
+pub fn rect_ratio_height(has_rect: bool, rx: f64, ry: f64, rw: f64, rh: f64, has_view: bool, vw: f64, vh: f64) -> f64
+  requires f64_is_finite(rx) && f64_is_finite(ry) && f64_is_finite(rw) && f64_is_finite(rh)
+  requires f64_is_finite(vw) && f64_is_finite(vh)
+  ensures result >= 0.0
+{
+  match rect_ratio(has_rect, rx, ry, rw, rh, has_view, vw, vh) {
+    Some(r) => { return r.height; }
+    None => { return 0.0; }
+  }
+}
