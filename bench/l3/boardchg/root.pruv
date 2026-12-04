@@ -1,0 +1,221 @@
+// LMAP-DL: Lair 2b94c19e src/logic/board-changes.ts (isId, boardChanges), ported from hand/boardchg.rs with the same
+// functions in the same order. The request / result are per-field params the host reads (LMAPAM-P1); codes and rows
+// as the hand header: kind = the switch position (12 kinds, -1 default); rows `[board_slot, revision, card_source]`
+// (board_slot 0 null, 1 boardId, 2 result card boardId, 3 from, 4 to; card_source 0 none, 1 result card id,
+// 2 applied ++ conflicts, 3 requested filtered, 4 restored list filtered); `card_ids` is the TS local `cardIds`.
+
+// ---------------------------------------------------------------- request.kind
+// the kind's position in the switch, -1 for the default branch
+pub fn board_kind(kind: str) -> i64
+  ensures -1 <= result && result < 12
+  ensures len(kind) < 10 ==> result == -1
+{
+  let names: [str; 12] = ["board-create", "board-rename", "board-duplicate", "board-delete", "board-add-text",
+                          "board-add-image", "board-save-text", "board-set-thumb", "board-move", "board-delete-cards",
+                          "board-restore-cards", "board-transfer"];
+  let mut k: i64 = 0;
+  while k < 12
+    invariant 0 <= k && k <= 12
+    decreases 12 - k
+  {
+    if string_eq(kind, names[k]) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- isId
+pub fn is_id(is_string: i64, value: str) -> bool
+  ensures result == (is_string != 0 && len(value) > 0)
+{
+  return is_string != 0 && len(value) > 0;
+}
+
+// some element of the list is an id (`list.filter(isId).length > 0`)
+fn has_id(ids: Vec<String>, is: [i64]) -> bool
+  requires len(is) == len(ids)
+  ensures len(ids) == 0 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids)
+    decreases len(ids) - i
+  {
+    if is_id(is[i], vec_get::<String>(ids, i)) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// one owned copy of an id; a `Vec<String>` element is lent here as `str` (LG-14: the view is only a direct argument)
+fn own(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  return string_from(s);
+}
+
+// ---------------------------------------------------------------- boardChanges: the rows
+pub fn board_changes(kind: i64, board_is: i64, board: str, from_is: i64, from: str, to_is: i64, to: str,
+                     req_is_array: i64, req: Vec<String>, req_is: [i64], card_board_is: i64, card_board: str,
+                     card_id_is: i64, card_id: str, applied: Vec<String>, conflicts: Vec<String>, rev_present: i64,
+                     rev: i64, truncated: i64, result_is_array: i64, list: Vec<String>, list_is: [i64]) -> Vec<i64> ! alloc
+  requires len(req_is) == len(req) && len(list_is) == len(list)
+  ensures (kind < 0 || kind > 11) ==> len(result) == 0
+  ensures (0 <= kind && kind <= 3) ==> (len(result) == 3 && result[0] == 0 && result[1] == 0 && result[2] == 0)
+  ensures (4 <= kind && kind <= 7 && card_board_is != 0 && len(card_board) > 0 && card_id_is != 0 && len(card_id) > 0)
+          ==> (len(result) == 3 && result[0] == 2 && result[1] == 0 && result[2] == 1)
+  ensures (4 <= kind && kind <= 7 && !(card_board_is != 0 && len(card_board) > 0 && card_id_is != 0 && len(card_id) > 0))
+          ==> len(result) == 0
+  ensures ((kind == 8 || kind == 9 || kind == 10) && !(board_is != 0 && len(board) > 0)) ==> len(result) == 0
+  ensures (kind == 8 && truncated != 0 && board_is != 0 && len(board) > 0)
+          ==> (len(result) == 3 && result[0] == 1 && result[2] == 0 && (rev_present != 0 ==> result[1] == rev)
+               && (rev_present == 0 ==> result[1] == 0))
+  ensures (kind == 8 && truncated == 0 && board_is != 0 && len(board) > 0 && len(applied) + len(conflicts) > 0)
+          ==> (len(result) == 3 && result[0] == 1 && result[2] == 2 && (rev_present != 0 ==> result[1] == rev)
+               && (rev_present == 0 ==> result[1] == 0))
+  ensures (kind == 8 && truncated == 0 && len(applied) + len(conflicts) == 0) ==> len(result) == 0
+  ensures (kind == 9 && board_is != 0 && len(board) > 0)
+          ==> (len(result) == 3 && result[0] == 1 && result[2] == 3 && (rev_present != 0 ==> result[1] == rev)
+               && (rev_present == 0 ==> result[1] == 0))
+  ensures (kind == 10 && result_is_array == 0 && truncated == 1 && board_is != 0 && len(board) > 0)
+          ==> (len(result) == 3 && result[0] == 1 && result[1] == 0 && result[2] == 0)
+  ensures (kind == 10 && !(result_is_array == 0 && truncated == 1) && len(list) == 0) ==> len(result) == 0
+  ensures (kind == 10 && len(result) > 0) ==> (len(result) == 3 && result[0] == 1 && result[1] == 0)
+  ensures (kind == 11 && from_is != 0 && len(from) > 0 && to_is != 0 && len(to) > 0)
+          ==> (len(result) == 6 && result[0] == 3 && result[1] == 0 && result[2] == 3 && result[3] == 4 && result[5] == 3
+               && (rev_present != 0 ==> result[4] == rev) && (rev_present == 0 ==> result[4] == 0))
+  ensures (kind == 11 && from_is != 0 && len(from) > 0 && !(to_is != 0 && len(to) > 0))
+          ==> (len(result) == 3 && result[0] == 3 && result[1] == 0 && result[2] == 3)
+  ensures (kind == 11 && !(from_is != 0 && len(from) > 0) && to_is != 0 && len(to) > 0)
+          ==> (len(result) == 3 && result[0] == 4 && result[2] == 3)
+  ensures (kind == 11 && !(from_is != 0 && len(from) > 0) && !(to_is != 0 && len(to) > 0)) ==> len(result) == 0
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut revision: i64 = 0;
+  if rev_present != 0 {
+    revision = rev;
+  }
+  if kind >= 0 && kind <= 3 {
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+  } else if kind >= 4 && kind <= 7 {
+    if is_id(card_board_is, card_board) && is_id(card_id_is, card_id) {
+      out = vec_push::<i64>(move out, 2);
+      out = vec_push::<i64>(move out, 0);
+      out = vec_push::<i64>(move out, 1);
+    }
+  } else if kind == 8 {
+    if truncated != 0 {
+      if is_id(board_is, board) {
+        out = vec_push::<i64>(move out, 1);
+        out = vec_push::<i64>(move out, revision);
+        out = vec_push::<i64>(move out, 0);
+      }
+    } else if is_id(board_is, board) && len(applied) + len(conflicts) > 0 {
+      out = vec_push::<i64>(move out, 1);
+      out = vec_push::<i64>(move out, revision);
+      out = vec_push::<i64>(move out, 2);
+    }
+  } else if kind == 9 {
+    if is_id(board_is, board) {
+      out = vec_push::<i64>(move out, 1);
+      out = vec_push::<i64>(move out, revision);
+      out = vec_push::<i64>(move out, 3);
+    }
+  } else if kind == 10 {
+    if result_is_array == 0 && truncated == 1 {
+      if is_id(board_is, board) {
+        out = vec_push::<i64>(move out, 1);
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, 0);
+      }
+    } else if is_id(board_is, board) && has_id(list, list_is) {
+      out = vec_push::<i64>(move out, 1);
+      out = vec_push::<i64>(move out, 0);
+      out = vec_push::<i64>(move out, 4);
+    }
+  } else if kind == 11 {
+    if is_id(from_is, from) {
+      out = vec_push::<i64>(move out, 3);
+      out = vec_push::<i64>(move out, 0);
+      out = vec_push::<i64>(move out, 3);
+    }
+    if is_id(to_is, to) {
+      out = vec_push::<i64>(move out, 4);
+      out = vec_push::<i64>(move out, revision);
+      out = vec_push::<i64>(move out, 3);
+    }
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- boardChanges: the cardIds list
+pub fn card_ids(kind: i64, board_is: i64, board: str, from_is: i64, from: str, to_is: i64, to: str,
+                req_is_array: i64, req: Vec<String>, req_is: [i64], card_board_is: i64, card_board: str,
+                card_id_is: i64, card_id: str, applied: Vec<String>, conflicts: Vec<String>, rev_present: i64,
+                rev: i64, truncated: i64, result_is_array: i64, list: Vec<String>, list_is: [i64]) -> Vec<String> ! alloc
+  requires len(req_is) == len(req) && len(list_is) == len(list)
+  requires len(applied) + len(conflicts) <= 1099511627776
+  ensures (kind < 4 || kind > 11) ==> len(result) == 0
+  ensures (4 <= kind && kind <= 7) ==> len(result) <= 1
+  ensures (4 <= kind && kind <= 7 && card_board_is != 0 && len(card_board) > 0 && card_id_is != 0 && len(card_id) > 0)
+          ==> len(result) == 1
+  ensures kind == 8 ==> len(result) == len(applied) + len(conflicts)
+  ensures (kind == 9 || kind == 11) ==> len(result) <= len(req)
+  ensures ((kind == 9 || kind == 11) && req_is_array == 0) ==> len(result) == 0
+  ensures kind == 10 ==> len(result) <= len(list)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  if kind >= 4 && kind <= 7 {
+    if is_id(card_board_is, card_board) && is_id(card_id_is, card_id) {
+      out = vec_push::<String>(move out, string_from(card_id));
+    }
+  } else if kind == 8 {
+    let mut i: i64 = 0;
+    while i < len(applied)
+      invariant 0 <= i && i <= len(applied) && len(out) == i
+      decreases len(applied) - i
+    {
+      out = vec_push::<String>(move out, own(vec_get::<String>(applied, i)));
+      i = i + 1;
+    }
+    let mut j: i64 = 0;
+    while j < len(conflicts)
+      invariant 0 <= j && j <= len(conflicts) && len(out) == len(applied) + j
+      decreases len(conflicts) - j
+    {
+      out = vec_push::<String>(move out, own(vec_get::<String>(conflicts, j)));
+      j = j + 1;
+    }
+  } else if kind == 9 || kind == 11 {
+    if req_is_array != 0 {
+      let mut i: i64 = 0;
+      while i < len(req)
+        invariant 0 <= i && i <= len(req) && len(out) <= i
+        decreases len(req) - i
+      {
+        if is_id(req_is[i], vec_get::<String>(req, i)) {
+          out = vec_push::<String>(move out, own(vec_get::<String>(req, i)));
+        }
+        i = i + 1;
+      }
+    }
+  } else if kind == 10 {
+    let mut i: i64 = 0;
+    while i < len(list)
+      invariant 0 <= i && i <= len(list) && len(out) <= i
+      decreases len(list) - i
+    {
+      if is_id(list_is[i], vec_get::<String>(list, i)) {
+        out = vec_push::<String>(move out, own(vec_get::<String>(list, i)));
+      }
+      i = i + 1;
+    }
+  }
+  return move out;
+}
