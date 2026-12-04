@@ -22,4 +22,8 @@ while [ $i -lt $n ]; do
   esac
 done
 [ -n "$cc" ] && [ -n "$lib" ] || { echo "lto_cc_darwin.sh: needs --pruv-cc=PATH and --pruv-lto-lib=PATH" >&2; exit 2; }
-exec "$cc" "$@" "-Wl,-lto_library,$lib"
+# The system ld64 by absolute path (not whatever linker the bitcode clang defaults to), and the libLTO path as its own
+# argument (`-Wl,` would split a path holding a comma).
+ld=$(xcrun -f ld 2>/dev/null)
+[ -x "$ld" ] || ld=/usr/bin/ld
+exec "$cc" "$@" "--ld-path=$ld" -Xlinker -lto_library -Xlinker "$lib"

@@ -1,5 +1,5 @@
-// spec: R-6e-28 reject
-// P17: the padded form is Rust-only for now (P17-1)
+// spec: R-6e-28 accept
+// LG-25 (P17-1): the padded form passes its literal width to @pruv_i64_text
 fn f(take s: String) -> String ! alloc
   requires len(s) <= 100
 {

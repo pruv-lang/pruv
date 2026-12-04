@@ -181,18 +181,9 @@ def build(backend, src, tag, no_key=False):
 
 
 def build_backend(backend):
-    """root.pruv on one back end; on rs/llvm an exact LG-25 refusal of citeKey (codegen/unsupported_type for integer
-    text) builds the rest without citeKey and reports citeKey as wait."""
+    """root.pruv on one back end (citeKey builds on rs/llvm since LG-25, LG-LLVM-3)."""
     exe, err = build(backend, HERE / 'root.pruv', f'rs_{backend}')
-    if not err:
-        return exe, None, False
-    lg25 = (backend == 'llvm' and isinstance(err, list) and err
-            and all(str(e.get('code', '')).endswith('unsupported_type') and 'integer text' in e.get('message', '') for e in err))
-    if not lg25:
-        return None, err, False
-    print(f"rs/llvm: citeKey wait (LG-25: {err[0].get('message', '')[:100]})")
-    exe, err = build(backend, HERE / 'root.pruv', f'rs_{backend}_nokey', no_key=True)
-    return exe, err, True
+    return exe, err, False
 
 
 def compare(exe, cases, expect, lanes=('hand', 'pruv'), no_key=False):

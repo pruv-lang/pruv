@@ -9,8 +9,8 @@ asserts each judged source line once, so no Electron / node import of the file i
 
 | Lair (657ef63e) | Ported | Backends |
 |---|---|---|
-| `loginArgs`, `createArgs`, `routeDnsArgs`, `deleteArgs` | `pub fn … -> Vec<String>` (LG-27 entries) | rs/rust; rs/llvm waits (no LLVM half of LG-27) |
-| `runArgs`, `runTokenArgs` (`127.0.0.1:${metricsPort}`) | same, `metrics_address` uses `string_push_int` | rs/rust; rs/llvm waits (LG-27 and LG-25) |
+| `loginArgs`, `createArgs`, `routeDnsArgs`, `deleteArgs` | `pub fn … -> Vec<String>` (LG-27 entries) | rs/rust, rs/llvm |
+| `runArgs`, `runTokenArgs` (`127.0.0.1:${metricsPort}`) | same, `metrics_address` uses `string_push_int` | rs/rust, rs/llvm |
 | `parseCloudflaredVersion`, `parseLoginUrl` | `-> Option<String>`, regexes as byte loops | rs/rust + rs/llvm |
 | `versionParts`, `versionAtLeast` | `version_parts` → three i64 parts, `version_at_least` | rs/rust + rs/llvm |
 | `LABEL`, `isSubdomainLabel`, `isDomainName` | `label_in(s, lo, hi)` byte loop, both fns | rs/rust + rs/llvm |
@@ -80,10 +80,8 @@ per-word pins of the `*Args` (reading a `Vec<String>` element in a contract is L
 
 ## Gaps
 
-- **LG-27** has no LLVM half: on rs/llvm the six `*Args` stop at `codegen/unsupported_type` "host entry
-  crate::login_args has owned collections in its signature, which have no C ABI". run.py asserts that exact error,
-  cuts `root.pruv` at the ARGS line and builds the rest; the G cells are reported as waiting.
-- **LG-25**: `runArgs` / `runTokenArgs` also need `string_push_int` on rs/llvm.
+- **LG-27** / **LG-25** on rs/llvm: closed (LG-LLVM-2 lowers `Vec<String>` entry results, LG-LLVM-3 lowers
+  `string_push_int`); run.py builds the whole module on both back ends, no cell waits.
 - **LG-14**: no per-word contracts on the `*Args` results.
 - R-6f-13 (implied entry requires) is in the compiler used; the entries still carry their own length `requires`.
 
@@ -92,7 +90,8 @@ per-word pins of the `*Args` (reading a `Vec<String>` element in a contract is L
 Compiler: this branch with 4077, c383, e498 and 3d48 (14697eaa) merged, `pruvc-rs/target/release/pruvc`.
 
 - Cases (Mac, seed 1, 3000 random per kind + boundaries): **20373 cases, 0 unexplained differences** on rs/rust and
-  rs/llvm. KD judged by spec: 1272 (V 21, U 239, A 232, N 331, D 449). rs/llvm: 3144 `*Args` cases wait (LG-27 / LG-25).
+  rs/llvm. KD judged by spec: 1272 (V 21, U 239, A 232, N 331, D 449). rs/llvm: 3144 `*Args` cases waited (LG-27 / LG-25);
+  since LG-LLVM-3 (2026-12-04) all 20373 run on rs/llvm, 0 unexplained differences, 0 waiting.
 - Mutants (rs/rust): **17/17 killed** — 8 rejected by the verifier (5 `ensures`, 2 `invariant_preserved`,
   1 `call_requires`), 9 detected by cases (75–1106 cases each).
 - Perf (PC Linux lane, median of 9, ratio Pruv / hand, allocs per round Pruv / hand):
@@ -103,14 +102,15 @@ Compiler: this branch with 4077, c383, e498 and 3d48 (14697eaa) merged, `pruvc-r
 | parse L (2e5) | 0.947 | 0.777 | 400000 / 400000 | 800000 / 400000 |
 | names M | 0.997 | 1.356 | 20000 / 20000 | 40000 / 20000 |
 | names L | 1.008 | 1.375 | 400000 / 400000 | 800000 / 400000 |
-| args M | 0.896 | wait | 120000 / 120000 | |
-| args L | 1.191 | wait | 2400000 / 2400000 | |
-| run M | 1.044 | wait | 130000 / 140000 | |
-| run L | 1.045 | wait | 2600000 / 2800000 | |
+| args M | 0.896 | 1.018 | 120000 / 120000 | 120000 / 120000 |
+| args L | 1.191 | 1.079 | 2400000 / 2400000 | 2400000 / 2400000 |
+| run M | 1.044 | 1.042 | 130000 / 140000 | 130000 / 140000 |
+| run L | 1.045 | 0.972 | 2600000 / 2800000 | 2600000 / 2800000 |
 
 The doubled rs/llvm allocations are the harness: `PruvOwned<u8>` results are copied into a `String` (`Out::text`)
 before `.len()`. names on rs/llvm pays for the byte-class fns not being inlined across objects (LG-4). run allocates
-one less per call than hand because `metrics_address` pushes the integer into one `String`.
+one less per call than hand because `metrics_address` pushes the integer into one `String`. The rs/llvm args / run
+cells are from the LG-LLVM-3 run (2026-12-04, PC Linux lane; LG-25 `string_push_int` on rs/llvm).
 
 ## How to run
 

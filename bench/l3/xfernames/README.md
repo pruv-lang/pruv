@@ -78,6 +78,21 @@ Structure difference: none.
 | title (`cut_title`, 48) | 10k / 200k | 0.97 / 0.88 | 2.17 / 2.12 |
 | cols (`col_letters` 1..=n) | 10k / 200k | 1.06 / 1.07 | 2.39 / 2.48 (3x the allocations of hand) |
 
+LG-LLVM-3 rerun (2026-12-04, PC Linux lane, median of 9; allocations equal to hand in every cell on both back ends):
+
+| Cell | n | rs/rust | rs/llvm |
+|---|---|---|---|
+| path | 10k / 200k | 0.97 / 0.96 | 1.01 / 1.01 |
+| names | 10k / 200k | 1.09 / 1.09 | 1.30 / 1.28 |
+| title | 10k / 200k | 1.06 / 1.09 | 1.71 / 1.78 |
+| cols | 10k / 200k | 1.07 / 1.03 | 1.10 / 1.02 |
+
+LMAPAD-N1: the 3x allocations of `col_letters` on rs/llvm came from the String grow rule. The inline grow took the exact
+needed size for the first push, so each `string_prepend_char` / `push_char` on an empty String grew 1 -> 2 -> 4 bytes.
+llvmgen now applies Rust's `RawVec` minimum non-zero capacity (8 for bytes) on the amortized path, and pushes the
+char's UTF-8 bytes straight into the buffer (no per-char temporary). Allocations now equal hand. `cut_title` is still
+~1.7x on rs/llvm with equal allocations (the `chars()` decode and per-push length guards); carried in work/lgllvm3 NOTES.
+
 ## How to run
 
 ```

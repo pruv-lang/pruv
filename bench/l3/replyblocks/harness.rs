@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-Z harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@ (on rs/llvm: root.pruv without the two Vec<String> entries) and @TXT@ (those two
-// entries: the same file on rs/rust, a stub on rs/llvm where they wait, so TXT_WAIT is true and their fields print
-// `Swait` / `Mwait`). The hand Rust is @HAND@. Texts are hex UTF-8 (`-` is the empty text).
+// The compiled Pruv module is @SOL@ (the whole root.pruv on both back ends) and @TXT@ (a re-export of @SOL@ for the
+// two Vec<String> entries; since LG-LLVM-3 nothing waits on rs/llvm). The hand Rust is @HAND@. Texts are hex UTF-8 (`-` is the empty text).
 #[path = "@SOL@"] mod sol;
 #[path = "@TXT@"] mod txt;
 #[path = "@HAND@"] mod hand;
@@ -27,6 +26,10 @@ fn unhex(h: &str) -> String {
     let b: Vec<u8> = (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect();
     String::from_utf8(b).unwrap()
 }
+// An owned Pruv text result: String on rs/rust, PruvOwned<u8> on rs/llvm (run.py adds that impl).
+trait Out { fn text(self) -> String; }
+impl Out for String { fn text(self) -> String { self } }
+@OUTIMPL@
 fn hx(s: &str) -> String { s.bytes().map(|b| format!("{b:02x}")).collect() }
 fn list(v: &[String]) -> String { v.iter().map(|w| hx(w)).collect::<Vec<_>>().join(",") }
 
@@ -68,17 +71,17 @@ fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
     let t = unhex(w[1]);
     match w[0] {
-        "V" => format!("{}\t{}", hx(&hand::visible_reply(&t, w[2] == "1")), hx(&sol::visible_reply(&t, w[2] == "1"))),
-        "D" => format!("{}\t{}", hx(&hand::visible_reply_default(&t)), hx(&sol::visible_reply_default(&t))),
+        "V" => format!("{}\t{}", hx(&hand::visible_reply(&t, w[2] == "1")), hx(&sol::visible_reply(&t, w[2] == "1").text())),
+        "D" => format!("{}\t{}", hx(&hand::visible_reply_default(&t)), hx(&sol::visible_reply_default(&t).text())),
         "S" => {
             let mut ho = vec![0i64; 22];
             let hj = hand::split_reply_report(&t, &mut ho);
             let h = split(&t, hand::split_reply_body(&t), Some(hand::split_reply_suggestions(&t)), (hj, ho),
                           Some(hand::split_reply_memory(&t)));
             let mut po = vec![0i64; 22];
-            let pj = sol::split_reply_report(&t, &mut po);
+            let pj = sol::split_reply_report(&t, &mut po).text();
             let (ps, pm) = if TXT_WAIT { (None, None) } else { (Some(txt::split_reply_suggestions(&t)), Some(txt::split_reply_memory(&t))) };
-            let p = split(&t, sol::split_reply_body(&t), ps, (pj, po), pm);
+            let p = split(&t, sol::split_reply_body(&t).text(), ps, (pj, po), pm);
             format!("{h}\t{p}")
         }
         _ => panic!("bad case {line}"),
@@ -92,7 +95,7 @@ fn short_out() {
         let mut h = vec![0i64; n];
         let mut p = vec![0i64; n];
         assert!(hand::split_reply_report(t, &mut h).is_empty() && h[0] == -1);
-        assert!(sol::split_reply_report(t, &mut p).is_empty() && p[0] == -1);
+        assert!(sol::split_reply_report(t, &mut p).len() == 0 && p[0] == -1);
     }
 }
 

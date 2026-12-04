@@ -1,0 +1,44 @@
+// spec: R-6e-19 accept
+// LG-29: reserving a vector of records and of enums, on both backends (the LLVM element size comes from the layout)
+pub struct Span { from: i64, to: i64 }
+pub enum Opt { Flag, Num(n: i64) }
+fn spans(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 ensures result == n || result == 0 - 1 {
+  let mut v: Vec<Span> = vec_new::<Span>();
+  vec_reserve::<Span>(inout v, n);
+  let mut k: i64 = 0;
+  while k < n invariant 0 <= k && k <= n && len(v) == k decreases n - k {
+    v = vec_push::<Span>(move v, Span { from: k, to: k + 1 });
+    k = k + 1;
+  }
+  // the fields survive the reserve and the pushes: sum of from + to over k in 0..n is n * n
+  let mut sum: i64 = 0;
+  let mut j: i64 = 0;
+  while j < n invariant 0 <= j && j <= n && len(v) == n && 0 <= sum && sum <= j * 202 decreases n - j {
+    let a: i64 = vec_get::<Span>(v, j).from;
+    let b: i64 = vec_get::<Span>(v, j).to;
+    if a >= 0 && a <= 100 && b >= 0 && b <= 101 { sum = sum + a + b; }
+    j = j + 1;
+  }
+  if sum != n * n { return 0 - 1; }
+  return len(v);
+}
+fn opts(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 ensures result == 2 || result == 0 - 1 {
+  let mut v: Vec<Opt> = vec_new::<Opt>();
+  vec_reserve::<Opt>(inout v, n);
+  v = vec_push::<Opt>(move v, Opt::Flag);
+  vec_reserve::<Opt>(inout v, n);
+  v = vec_push::<Opt>(move v, Opt::Num(n));
+  vec_reserve::<Opt>(inout v, 50);
+  match vec_get::<Opt>(v, 1) {
+    Opt::Num(x) => { if x != n { return 0 - 1; } }
+    Opt::Flag => { return 0 - 1; }
+  }
+  match vec_get::<Opt>(v, 0) {
+    Opt::Num(x) => { return 0 - 1; }
+    Opt::Flag => { }
+  }
+  return len(v);
+}
+pub fn check() -> i64 ! alloc {
+  return spans(40) * 10 + opts(9) * 1;
+}

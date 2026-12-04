@@ -1,7 +1,6 @@
 """LMAP-W runner: generated cases (boundaries + random) judged by Node on the Lair source at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm (the two tailscaleServe*Args are bare Vec<String> entries, LG-27, rs/rust only, and
-all four ARGS entries need LG-25 integer text: they wait on rs/llvm, asserted as the exact codegen/unsupported_type
-error); mutants of root.pruv; a small perf cell (M/L) against hand.
+Pruv compared on rs/rust and rs/llvm (the four ARGS entries, two bare Vec<String> results, run on both since
+LG-LLVM-2 / LG-25); mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -28,8 +27,6 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
 MARK = '// ---------------------------------------------------------------- ARGS'
-# rs/llvm: a bare Vec<String> entry result has no C ABI (LG-27 is rs/rust only, R-6f-12).
-LLVM_WAIT = ('unsupported_type', 'host entry crate::tailscale_serve_args has owned collections in its signature, which have no C ABI')
 
 # The exact source lines judged (asserted once each in their file), in order.
 LAIR_LINES = [
@@ -242,20 +239,7 @@ def build(backend, tag, root=None):
     out = WORK / tag
     out.mkdir(exist_ok=True)
     full = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-    waits = False
-    if backend == 'llvm':
-        errs = full['errors']
-        if full['rc'] == 0 or not errs or errs[0].get('code') != LLVM_WAIT[0] or LLVM_WAIT[1] not in json.dumps(errs[0]):
-            return None, f'rs/llvm: expected the {LLVM_WAIT} refusal, got rc={full["rc"]} {errs or full["stderr"]}', False
-        waits = True
-        src = root.read_text()
-        assert src.count(MARK) == 1
-        pre = out / 'pre'
-        pre.mkdir(exist_ok=True)
-        (pre / 'root.pruv').write_text(src[:src.index(MARK)])
-        sol = g.compile_pruv('rs', str(pre / 'root.pruv'), str(pre), backend, ['--manifest', str(manifest(pre / 'root.pruv'))])
-    else:
-        sol = full
+    sol = full
     if sol['rc']:
         return None, sol['errors'] or sol['stderr'], False
     extra = []
@@ -263,22 +247,18 @@ def build(backend, tag, root=None):
         extra, err = g.build_llvm_objects(sol['ll'], 'serveargs', str(out))
         if err:
             raise RuntimeError(err)
-    txt = Path(sol['rs'])
-    if waits:
-        txt = out / 'txt_wait.rs'
-        txt.write_text('pub fn tailscale_serve_args(_p: i64, _s: i64) -> Vec<String> { vec![] }\n'
-                       'pub fn tailscale_serve_off_args(_s: i64) -> Vec<String> { vec![] }\n'
-                       'pub fn tailscale_serve_command(_p: i64, _s: i64) -> String { String::new() }\n'
-                       'pub fn tailscale_serve_off_command(_s: i64) -> String { String::new() }\n')
+    # LG-LLVM-3: the *Args entries build on both back ends (LG-27 LLVM half, LG-25); one module, re-exported as txt
+    txt = out / 'txt.rs'
+    txt.write_text('pub use super::sol::*;\n')
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@TXT@', str(txt))
-                       .replace('@HAND@', str(HERE / 'hand/serveargs.rs')).replace('@TXTWAIT@', 'true' if waits else 'false')
+                       .replace('@HAND@', str(HERE / 'hand/serveargs.rs')).replace('@TXTWAIT@', 'false')
                        .replace('@OUTIMPL@', OUTIMPL if backend == 'llvm' else ''))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
-    return exe, None, waits
+    return exe, None, False
 
 
 def judged_cases():
