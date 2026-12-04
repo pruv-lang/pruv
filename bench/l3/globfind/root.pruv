@@ -1,0 +1,805 @@
+// LMAP-BD: Lair 7afd7290 src/backend/project-files.ts — LINE_TEXT (fn, LMAPAL-G2), splitGlobList, globSource, the
+// source text of globRegexes, splitLines, the literal escape of replaceMatcher, expandReplacement, clipLine,
+// checkName, writeParts — ported from hand/globfind.rs with the same functions in the same order.
+// Text is walked as UTF-8 bytes where the TS tests only ASCII units; `.length` limits and clipLine positions count
+// UTF-16 units. `trim()` is ASCII (KD-1); a surrogate pair clipLine's slice would cut is left out (KD-3). Results
+// are split per field (LMAPAH-G1 / LG-11): splitLines as lines + seps, globRegexes as a flag + two source texts,
+// writeParts as a code + the parts. expandReplacement's `index` is a byte offset into `line` (README).
+
+// the 2^40 text bound of the String catalog, and the head room the expandReplacement pieces keep under it
+const TEXT_MAX: i64 = 1099511627776;
+const EXPAND_HALF: i64 = 549755813888;
+const EXPAND_GROUP_IN: i64 = 549757911040;
+const EXPAND_GROUP_OUT: i64 = 1099507433472;
+const EXPAND_OUT: i64 = 1099509530624;
+const PIECE_MAX: i64 = 1048576;
+const GLOB_MAX: i64 = 1073741824;
+const JS_SAFE: i64 = 9007199254740992;
+
+// ---------------------------------------------------------------- constants (LMAPAL-G2)
+pub fn line_text() -> i64
+  ensures result == 300
+{
+  return 300;
+}
+
+// ---------------------------------------------------------------- splitGlobList
+// the ASCII part of the JS `trim()` set (KD-1)
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// split on `,` outside `{}`, then trim each item and drop the empty ones (one pass: an item is pushed trimmed)
+pub fn split_glob_list(text: str) -> Vec<String> ! alloc
+  ensures len(result) <= len(text)
+  ensures (forall q in 0..len(text): text[q] == 32 || (text[q] >= 9 && text[q] <= 13)) ==> len(result) == 0
+{
+  let n: i64 = len(text);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut depth: i64 = 0;
+  let mut start: i64 = 0;
+  let mut k: i64 = 0;
+  while k <= n
+    invariant 0 <= start && start <= k && k <= n + 1
+    invariant k <= n ==> is_char_boundary(text, start)
+    invariant len(out) <= start && len(out) <= n
+    invariant 0 <= depth && depth <= k
+    invariant (forall q in 0..n: text[q] == 32 || (text[q] >= 9 && text[q] <= 13)) ==> len(out) == 0
+    decreases n + 1 - k
+  {
+    if k == n || (text[k] == 44 && depth == 0) {
+      let mut lo: i64 = start;
+      let mut hi: i64 = k;
+      while lo < hi && is_space(text[lo])
+        invariant start <= lo && lo <= hi && hi == k
+        invariant is_char_boundary(text, lo)
+        decreases hi - lo
+      {
+        lo = lo + 1;
+      }
+      while hi > lo && is_space(text[hi - 1])
+        invariant start <= lo && lo <= hi && hi <= k
+        invariant is_char_boundary(text, hi)
+        decreases hi - lo
+      {
+        hi = hi - 1;
+      }
+      if lo < hi {
+        out = vec_push::<String>(move out, string_from(subview(text, lo, hi)));
+      }
+      start = k + 1;
+    } else if text[k] == 123 {
+      depth = depth + 1;
+    } else if text[k] == 125 && depth > 0 {
+      depth = depth - 1;
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- escapes
+// set 0: globSource's `/[.+^$()|\\{}\]]/`; set 1: the `[...]` body's `/[\\\]^]/`; set 2: replaceMatcher's
+// `/[.*+?^${}()|[\]\\]/`
+fn escaped(set: i64, c: i64) -> bool
+  ensures result == ((set == 1 && (c == 92 || c == 93 || c == 94))
+                     || (set != 1 && (c == 46 || c == 43 || c == 94 || c == 36 || c == 40 || c == 41 || c == 124
+                                      || c == 92 || c == 123 || c == 125 || c == 93
+                                      || (set == 2 && (c == 42 || c == 63 || c == 91)))))
+{
+  if set == 1 {
+    return c == 92 || c == 93 || c == 94;
+  }
+  if c == 46 || c == 43 || c == 94 || c == 36 || c == 40 || c == 41 || c == 124 || c == 92
+     || c == 123 || c == 125 || c == 93 {
+    return true;
+  }
+  return set == 2 && (c == 42 || c == 63 || c == 91);
+}
+
+// out + s[lo..hi] with `\` before each byte of the set (`replace(re, '\\$&')`)
+fn push_escaped(take out: String, s: str, lo: i64, hi: i64, set: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(s) && is_char_boundary(s, lo) && is_char_boundary(s, hi)
+  requires len(out) + 2 * (hi - lo) + 4 <= TEXT_MAX
+  ensures len(result) <= len(out) + 2 * (hi - lo)
+  ensures (hi > lo && s[hi - 1] < 128) ==> (len(result) > 0 && result[len(result) - 1] == s[hi - 1])
+  ensures (forall q in lo..hi: !escaped(set, s[q])) ==> len(result) == len(out) + (hi - lo)
+{
+  let mut buf: String = move out;
+  let mut run: i64 = lo;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= run && run <= k && k <= hi
+    invariant is_char_boundary(s, run)
+    invariant len(buf) <= len(out) + 2 * (run - lo)
+    invariant run > lo ==> (len(buf) > 0 && buf[len(buf) - 1] == s[run - 1])
+    invariant (forall q in lo..hi: !escaped(set, s[q])) ==> (run == lo && len(buf) == len(out))
+    decreases hi - k
+  {
+    if escaped(set, s[k]) {
+      buf = string_push_str(move buf, subview(s, run, k));
+      buf = string_push_char(move buf, 92);
+      buf = string_push_char(move buf, s[k]);
+      run = k + 1;
+    }
+    k = k + 1;
+  }
+  buf = string_push_str(move buf, subview(s, run, hi));
+  return move buf;
+}
+
+// ---------------------------------------------------------------- globSource
+// `*`, `?`, `[`, `{`: the bytes globSource gives their own branch
+fn glob_meta(c: i64) -> bool
+  ensures result == (c == 42 || c == 63 || c == 91 || c == 123)
+{
+  return c == 42 || c == 63 || c == 91 || c == 123;
+}
+
+// glob.indexOf(c, from), -1 when not found (or from past the end)
+fn index_of(s: str, c: i64, from: i64) -> i64
+  requires 0 <= from
+  ensures result == -1 || (from <= result && result < len(s) && s[result] == c)
+{
+  let mut k: i64 = from;
+  while k < len(s)
+    invariant from <= k
+    decreases len(s) - k
+  {
+    if s[k] == c {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// The `{a,b}` alternatives recurse on strict slices of `glob` (README). A run of plain bytes is one else-branch
+// step per byte in the TS; here it is pushed at once with the same escapes.
+pub fn glob_source(glob: str) -> String ! alloc
+  requires len(glob) <= GLOB_MAX
+  ensures len(result) <= 8 * len(glob)
+  // plain lower-case letters are copied as they are
+  ensures (forall q in 0..len(glob): glob[q] >= 97 && glob[q] <= 122) ==> len(result) == len(glob)
+  decreases len(glob)
+{
+  let n: i64 = len(glob);
+  let mut out: String = string_with_capacity(n);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant len(out) <= 8 * i
+    invariant is_char_boundary(glob, i)
+    invariant (i > 0 && glob[i - 1] == 47) ==> (len(out) > 0 && out[len(out) - 1] < 128)
+    invariant (forall q in 0..n: glob[q] >= 97 && glob[q] <= 122) ==> len(out) == i
+    decreases n - i
+  {
+    let c: i64 = glob[i];
+    if c == 42 {
+      if i + 1 < n && glob[i + 1] == 42 {
+        let before: bool = i == 0 || glob[i - 1] == 47;
+        if before && i + 2 < n && glob[i + 2] == 47 {
+          out = string_push_str(move out, "(?:.*/)?");
+          i = i + 2;
+        } else if i > 0 && glob[i - 1] == 47 && i + 2 >= n {
+          // out.slice(0, -1): the `/` just pushed, or the `?` of a `**/` right before
+          let cut: i64 = len(out) - 1;
+          out = string_truncate(move out, cut);
+          out = string_push_str(move out, "(?:/.*)?");
+          i = i + 1;
+        } else {
+          out = string_push_str(move out, ".*");
+          i = i + 1;
+        }
+      } else {
+        out = string_push_str(move out, "[^/]*");
+      }
+      i = i + 1;
+    } else if c == 63 {
+      out = string_push_str(move out, "[^/]");
+      i = i + 1;
+    } else if c == 91 {
+      let close: i64 = index_of(glob, 93, i + 2);
+      if close < 0 {
+        out = string_push_str(move out, "\\[");
+        i = i + 1;
+        continue;
+      }
+      let negate: bool = glob[i + 1] == 33 || glob[i + 1] == 94;
+      let mut lo: i64 = i + 1;
+      out = string_push_char(move out, 91);
+      if negate {
+        lo = lo + 1;
+        out = string_push_char(move out, 94);
+      }
+      out = push_escaped(move out, glob, lo, close, 1);
+      out = string_push_char(move out, 93);
+      i = close + 1;
+    } else if c == 123 {
+      let mut depth: i64 = 0;
+      let mut close: i64 = -1;
+      let mut j: i64 = i;
+      while j < n
+        invariant i <= j && j <= n && close == -1
+        invariant 0 <= depth && depth <= j - i
+        invariant j == i || depth >= 1
+        decreases n - j
+      {
+        if glob[j] == 123 {
+          depth = depth + 1;
+        } else if glob[j] == 125 {
+          depth = depth - 1;
+          if depth == 0 {
+            close = j;
+            break;
+          }
+        }
+        j = j + 1;
+      }
+      if close < 0 {
+        out = string_push_str(move out, "\\{");
+        i = i + 1;
+        continue;
+      }
+      out = string_push_str(move out, "(?:");
+      let mut part: i64 = i + 1;
+      let mut inner: i64 = 0;
+      let mut k: i64 = i + 1;
+      while k < close
+        invariant i + 1 <= part && part <= k && k <= close
+        invariant is_char_boundary(glob, part)
+        invariant len(out) + 5 <= 8 * part
+        invariant i - k <= inner && inner <= k - i
+        decreases close - k
+      {
+        if glob[k] == 123 {
+          inner = inner + 1;
+        } else if glob[k] == 125 {
+          inner = inner - 1;
+        }
+        if glob[k] == 44 && inner == 0 {
+          let alt: str = string_into_str(glob_source(subview(glob, part, k)));
+          out = string_push_str(move out, alt);
+          out = string_push_char(move out, 124);
+          part = k + 1;
+        }
+        k = k + 1;
+      }
+      let last: str = string_into_str(glob_source(subview(glob, part, close)));
+      out = string_push_str(move out, last);
+      out = string_push_char(move out, 41);
+      i = close + 1;
+    } else {
+      let mut j: i64 = i + 1;
+      while j < n && !glob_meta(glob[j])
+        invariant i + 1 <= j && j <= n
+        decreases n - j
+      {
+        j = j + 1;
+      }
+      out = push_escaped(move out, glob, i, j, 0);
+      i = j;
+    }
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- globRegexes (source text)
+// rooted: `./` or `/` first; body: that prefix (one `./` or `/`) and the trailing `/`s cut off
+fn body_lo(pattern: str) -> i64
+  ensures 0 <= result && result <= 2 && result <= len(pattern)
+  ensures result == 0 || pattern[result - 1] == 47
+  ensures (len(pattern) > 0 && pattern[0] != 46 && pattern[0] != 47) ==> result == 0
+{
+  if len(pattern) >= 2 && pattern[0] == 46 && pattern[1] == 47 {
+    return 2;
+  }
+  if len(pattern) > 0 && pattern[0] == 47 {
+    return 1;
+  }
+  return 0;
+}
+
+fn body_hi(pattern: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(pattern)
+  ensures lo <= result && result <= len(pattern)
+  ensures result == len(pattern) || pattern[result] == 47
+  ensures (forall q in lo..len(pattern): pattern[q] == 47) ==> result == lo
+{
+  let mut hi: i64 = len(pattern);
+  while hi > lo && pattern[hi - 1] == 47
+    invariant lo <= hi && hi <= len(pattern)
+    invariant hi == len(pattern) || pattern[hi] == 47
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  return hi;
+}
+
+// `^${globSource(body)}$` (dir false) or `^${globSource(`${body}/**`)}$` (dir true), body with `**/` in front when
+// the pattern is not rooted and the body does not start with it
+fn glob_regex(pattern: str, dir: bool) -> String ! alloc
+  requires len(pattern) <= GLOB_MAX / 2
+{
+  let lo: i64 = body_lo(pattern);
+  let hi: i64 = body_hi(pattern, lo);
+  let mut body: String = string_with_capacity(hi - lo + 6);
+  if lo == 0 && !(hi - lo >= 3 && pattern[0] == 42 && pattern[1] == 42 && pattern[2] == 47) {
+    body = string_push_str(move body, "**/");
+  }
+  body = string_push_str(move body, subview(pattern, lo, hi));
+  if dir {
+    body = string_push_str(move body, "/**");
+  }
+  let mut out: String = string_with_capacity(2 * len(body) + 2);
+  out = string_push_char(move out, 94);
+  let src: str = string_into_str(glob_source(body));
+  out = string_push_str(move out, src);
+  out = string_push_char(move out, 36);
+  return move out;
+}
+
+// globRegexes(pattern) is [] (true) or two regexes (false)
+pub fn glob_regex_empty(pattern: str) -> bool
+  ensures len(pattern) == 0 ==> result
+  ensures (len(pattern) > 0 && pattern[0] != 46 && pattern[0] != 47 && pattern[len(pattern) - 1] != 47) ==> !result
+{
+  let lo: i64 = body_lo(pattern);
+  return body_hi(pattern, lo) == lo;
+}
+
+// the first regex's source ('' when glob_regex_empty)
+pub fn glob_regex_file(pattern: str) -> String ! alloc
+  requires len(pattern) <= GLOB_MAX / 2
+  ensures len(pattern) == 0 ==> len(result) == 0
+{
+  if glob_regex_empty(pattern) {
+    return string_new();
+  }
+  return glob_regex(pattern, false);
+}
+
+// the second regex's source (`body/**`; '' when glob_regex_empty)
+pub fn glob_regex_dir(pattern: str) -> String ! alloc
+  requires len(pattern) <= GLOB_MAX / 2
+  ensures len(pattern) == 0 ==> len(result) == 0
+{
+  if glob_regex_empty(pattern) {
+    return string_new();
+  }
+  return glob_regex(pattern, true);
+}
+
+// ---------------------------------------------------------------- splitLines
+// text.split(/(\r\n|\n)/): the line ends at a `\n`; a `\r` right before it (inside the line) goes with the separator
+pub fn split_lines_lines(text: str) -> Vec<String> ! alloc
+  requires len(text) < TEXT_MAX
+  ensures len(result) >= 1 && len(result) <= len(text) + 1
+  ensures (forall q in 0..len(text): text[q] != 10) ==> len(result) == 1
+{
+  let mut lines: Vec<String> = vec_new::<String>();
+  let mut start: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(text)
+    invariant 0 <= start && start <= k && k <= len(text)
+    invariant is_char_boundary(text, start)
+    invariant len(lines) <= k
+    invariant (forall q in 0..len(text): text[q] != 10) ==> len(lines) == 0
+    decreases len(text) - k
+  {
+    if text[k] == 10 {
+      let mut end: i64 = k;
+      if k > start && text[k - 1] == 13 {
+        end = k - 1;
+      }
+      lines = vec_push::<String>(move lines, string_from(subview(text, start, end)));
+      start = k + 1;
+    }
+    k = k + 1;
+  }
+  lines = vec_push::<String>(move lines, string_from(subview(text, start, len(text))));
+  return move lines;
+}
+
+// the separators: `\r\n` or `\n` per line, '' after the last
+pub fn split_lines_seps(text: str) -> Vec<String> ! alloc
+  requires len(text) < TEXT_MAX
+  ensures len(result) >= 1 && len(result) <= len(text) + 1
+  ensures (forall q in 0..len(text): text[q] != 10) ==> len(result) == 1
+{
+  let mut seps: Vec<String> = vec_new::<String>();
+  let mut start: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(text)
+    invariant 0 <= start && start <= k && k <= len(text)
+    invariant len(seps) <= k
+    invariant (forall q in 0..len(text): text[q] != 10) ==> len(seps) == 0
+    decreases len(text) - k
+  {
+    if text[k] == 10 {
+      if k > start && text[k - 1] == 13 {
+        seps = vec_push::<String>(move seps, string_from("\r\n"));
+      } else {
+        seps = vec_push::<String>(move seps, string_from("\n"));
+      }
+      start = k + 1;
+    }
+    k = k + 1;
+  }
+  seps = vec_push::<String>(move seps, string_new());
+  return move seps;
+}
+
+// ---------------------------------------------------------------- replaceMatcher (regex == false)
+// query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+pub fn literal_source(query: str) -> String ! alloc
+  requires len(query) <= GLOB_MAX
+  ensures len(result) <= 2 * len(query)
+  ensures (forall q in 0..len(query): query[q] >= 97 && query[q] <= 122) ==> len(result) == len(query)
+{
+  return push_escaped(string_with_capacity(len(query)), query, 0, len(query), 2);
+}
+
+// ---------------------------------------------------------------- expandReplacement
+fn is_digit(c: i64) -> bool
+  ensures result == (c >= 48 && c <= 57)
+{
+  return c >= 48 && c <= 57;
+}
+
+// out + (found[m] ?? ''): `text` is groups[m - 1] (or a named value) and `has` whether it took part. Pruv returns no
+// borrowed text and string_push_str takes no Vec<String> element (check.rs `foreign_owned_type`; a user `str`
+// parameter does), so the pick is passed in and appended here (README). A text that would pass the 2^40 head room is
+// left out at run time: the element length is not in the caller's contracts (LG-14). The hand has no such line;
+// unreachable, the TS throws at 2^29 units.
+fn group(take out: String, text: str, has: bool) -> String ! alloc
+  requires len(out) <= EXPAND_GROUP_IN
+  ensures len(result) <= EXPAND_GROUP_OUT
+  ensures len(result) >= len(out)
+  ensures !has ==> len(result) == len(out)
+{
+  let mut buf: String = move out;
+  if has && len(buf) + len(text) <= EXPAND_GROUP_OUT {
+    buf = string_push_str(move buf, text);
+  }
+  return move buf;
+}
+
+// names[q] === replacement[lo..hi]: one `$<name>` key test. A Vec<String> element is read only as a direct `str`
+// argument (LG-14): no subview(...) beside it in string_eq, no eq_range on it, so the test is this fn (the hand too)
+fn name_is(name: str, replacement: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(replacement)
+{
+  return len(name) == hi - lo && eq_range(name, 0, replacement, lo, hi - lo);
+}
+
+// replacement.replace(/\$(\$|&|`|'|\d{1,2}|<[^>]*>)/g, ...): the match is `matched` at byte `index` of `line`;
+// `groups` / `group_has` are found[1..]; `has_named` is `found.groups !== undefined`, `names` / `named` its keys and
+// values ('' for an unmatched one), found by a linear scan (a null-prototype object: only own keys)
+pub fn expand_replacement(replacement: str, matched: str, index: i64, line: str, groups: Vec<String>,
+                          group_has: Vec<bool>, has_named: bool, names: Vec<String>, named: Vec<String>) -> String ! alloc
+  requires 0 <= index && index + len(matched) <= len(line)
+  requires is_char_boundary(line, index) && is_char_boundary(line, index + len(matched))
+  requires len(line) <= PIECE_MAX && len(replacement) <= PIECE_MAX
+  requires len(group_has) == len(groups) && len(named) == len(names)
+  ensures (forall q in 0..len(replacement): replacement[q] != 36) ==> len(result) == len(replacement)
+{
+  let n: i64 = len(replacement);
+  let count: i64 = len(groups) + 1;
+  let mut out: String = string_with_capacity(n);
+  let mut run: i64 = 0;
+  let mut k: i64 = 0;
+  while k + 1 < n
+    invariant 0 <= run && run <= k && k <= n
+    invariant is_char_boundary(replacement, run)
+    invariant len(out) <= EXPAND_OUT
+    invariant (forall q in 0..n: replacement[q] != 36) ==> (run == 0 && len(out) == 0)
+    decreases n - k
+  {
+    if replacement[k] != 36 {
+      k = k + 1;
+      continue;
+    }
+    // the 2^40 text bound with group texts of any length (LG-14; the hand has no such line, unreachable)
+    if len(out) > EXPAND_HALF {
+      return move out;
+    }
+    let t: i64 = replacement[k + 1];
+    if t == 36 {
+      out = string_push_str(move out, subview(replacement, run, k));
+      out = string_push_char(move out, 36);
+      k = k + 2;
+      run = k;
+    } else if t == 38 {
+      out = string_push_str(move out, subview(replacement, run, k));
+      out = string_push_str(move out, matched);
+      k = k + 2;
+      run = k;
+    } else if t == 96 {
+      out = string_push_str(move out, subview(replacement, run, k));
+      out = string_push_str(move out, subview(line, 0, index));
+      k = k + 2;
+      run = k;
+    } else if t == 39 {
+      out = string_push_str(move out, subview(replacement, run, k));
+      out = string_push_str(move out, subview(line, index + len(matched), len(line)));
+      k = k + 2;
+      run = k;
+    } else if is_digit(t) {
+      let one: i64 = t - 48;
+      let mut end: i64 = k + 2;
+      if end < n && is_digit(replacement[end]) {
+        end = end + 1;
+      }
+      out = string_push_str(move out, subview(replacement, run, k));
+      let mut two: i64 = 0;
+      if end - k == 3 {
+        two = one * 10 + (replacement[k + 2] - 48);
+      }
+      if end - k == 3 && two >= 1 && two < count {
+        out = group(move out, vec_get::<String>(groups, two - 1), vec_get::<bool>(group_has, two - 1));
+      } else if one >= 1 && one < count {
+        out = group(move out, vec_get::<String>(groups, one - 1), vec_get::<bool>(group_has, one - 1));
+        out = string_push_str(move out, subview(replacement, k + 2, end));
+      } else {
+        out = string_push_str(move out, subview(replacement, k, end));
+      }
+      k = end;
+      run = k;
+    } else if t == 60 {
+      let close: i64 = index_of(replacement, 62, k + 2);
+      if close < 0 {
+        k = k + 1;
+        continue;
+      }
+      out = string_push_str(move out, subview(replacement, run, k));
+      if has_named {
+        let mut q: i64 = 0;
+        while q < len(names)
+          invariant 0 <= q && q <= len(names)
+          invariant len(out) <= EXPAND_GROUP_IN
+          decreases len(names) - q
+        {
+          if name_is(vec_get::<String>(names, q), replacement, k + 2, close) {
+            out = group(move out, vec_get::<String>(named, q), true);
+            break;
+          }
+          q = q + 1;
+        }
+      } else {
+        out = string_push_str(move out, subview(replacement, k, close + 1));
+      }
+      k = close + 1;
+      run = k;
+    } else {
+      k = k + 1;
+    }
+  }
+  out = string_push_str(move out, subview(replacement, run, n));
+  return move out;
+}
+
+// ---------------------------------------------------------------- clipLine
+// UTF-16 units of s: one per byte that is not a continuation byte, two for a 4-byte lead
+fn unit_len(s: str) -> i64
+  ensures 0 <= result && result <= 2 * len(s)
+  ensures (forall q in 0..len(s): s[q] < 128) ==> result == len(s)
+{
+  let mut units: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s) && 0 <= units && units <= 2 * k
+    invariant (forall q in 0..len(s): s[q] < 128) ==> units == k
+    decreases len(s) - k
+  {
+    let c: i64 = s[k];
+    if c < 128 || c >= 192 {
+      units = units + 1;
+      if c >= 240 {
+        units = units + 1;
+      }
+    }
+    k = k + 1;
+  }
+  return units;
+}
+
+// end <= LINE_TEXT ? 0 : Math.max(0, Math.min(start - 60, length - LINE_TEXT))
+fn clip_offset(length: i64, start: i64, end: i64) -> i64
+  requires 0 <= length && length <= TEXT_MAX && -JS_SAFE <= start && start <= JS_SAFE
+  ensures 0 <= result
+  ensures result == 0 || result <= length - 300
+  ensures end <= 300 ==> result == 0
+{
+  if end <= line_text() {
+    return 0;
+  }
+  let mut offset: i64 = start - 60;
+  if length - line_text() < offset {
+    offset = length - line_text();
+  }
+  if offset < 0 {
+    offset = 0;
+  }
+  return offset;
+}
+
+// s.slice(a, b) in UTF-16 units; a pair cut by either end is left out (KD-3)
+fn unit_slice(s: str, a: i64, b: i64) -> String ! alloc
+  ensures len(result) <= len(s)
+{
+  let n: i64 = len(s);
+  let mut units: i64 = 0;
+  let mut lo: i64 = n;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && 0 <= units && units <= 2 * k
+    invariant lo == n || (lo <= k && is_char_boundary(s, lo))
+    decreases n - k
+  {
+    let c: i64 = s[k];
+    if c < 128 || c >= 192 {
+      let mut w: i64 = 1;
+      if c >= 240 {
+        w = 2;
+      }
+      if lo == n && units >= a {
+        lo = k;
+      }
+      if units + w > b {
+        break;
+      }
+      units = units + w;
+    }
+    k = k + 1;
+  }
+  if lo > k {
+    lo = k;
+  }
+  return string_from(subview(s, lo, k));
+}
+
+// clipLine(...).lineText
+pub fn clip_line_text(line: str, start: i64, end: i64) -> String ! alloc
+  requires len(line) <= EXPAND_HALF && -JS_SAFE <= start && start <= JS_SAFE
+  ensures len(result) <= len(line)
+{
+  let length: i64 = unit_len(line);
+  if length <= line_text() {
+    return string_from(line);
+  }
+  let offset: i64 = clip_offset(length, start, end);
+  return unit_slice(line, offset, offset + line_text());
+}
+
+// clipLine(...).offset
+pub fn clip_line_offset(line: str, start: i64, end: i64) -> i64
+  requires len(line) <= EXPAND_HALF && -JS_SAFE <= start && start <= JS_SAFE
+  ensures 0 <= result && result <= 2 * len(line)
+  ensures (len(line) <= 150 || end <= 300) ==> result == 0
+{
+  let length: i64 = unit_len(line);
+  if length <= line_text() {
+    return 0;
+  }
+  return clip_offset(length, start, end);
+}
+
+// ---------------------------------------------------------------- checkName, writeParts
+// A-Z -> a-z
+fn lower(c: i64) -> i64
+  ensures (c >= 65 && c <= 90) ==> result == c + 32
+  ensures !(c >= 65 && c <= 90) ==> result == c
+{
+  if c >= 65 && c <= 90 {
+    return c + 32;
+  }
+  return c;
+}
+
+// checkName passes (true) or throws nameInvalid (false). `toLowerCase() === '.git'` is the A-Z fold: no other code
+// point lower-cases to `.`, `g`, `i` or `t` (README). `length > 255` counts UTF-16 units.
+pub fn check_name(name: str) -> bool
+  ensures len(name) == 0 ==> !result
+  ensures (len(name) == 1 && name[0] == 46) ==> !result
+  ensures (len(name) == 2 && name[0] == 46 && name[1] == 46) ==> !result
+  ensures (exists q in 0..len(name): name[q] == 0 || name[q] == 92) ==> !result
+{
+  let n: i64 = len(name);
+  if n == 0 || (n == 1 && name[0] == 46) || (n == 2 && name[0] == 46 && name[1] == 46) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant forall q in 0..k: name[q] != 0 && name[q] != 92
+    decreases n - k
+  {
+    if name[k] == 0 || name[k] == 92 {
+      return false;
+    }
+    k = k + 1;
+  }
+  if n == 4 && name[0] == 46 && lower(name[1]) == 103 && lower(name[2]) == 105 && lower(name[3]) == 116 {
+    return false;
+  }
+  return unit_len(name) <= 255;
+}
+
+// path.replace(/\/+$/, '').length in bytes
+fn rel_end(path: str) -> i64
+  ensures 0 <= result && result <= len(path)
+  ensures result == len(path) || path[result] == 47
+  ensures (len(path) > 0 && path[len(path) - 1] != 47) ==> result == len(path)
+  ensures result > 0 ==> path[result - 1] != 47
+{
+  let mut hi: i64 = len(path);
+  while hi > 0 && path[hi - 1] == 47
+    invariant 0 <= hi && hi <= len(path)
+    invariant hi == len(path) || path[hi] == 47
+    invariant (len(path) > 0 && path[len(path) - 1] != 47) ==> hi == len(path)
+    decreases hi
+  {
+    hi = hi - 1;
+  }
+  return hi;
+}
+
+// writeParts: 0 passes, 1 pathInvalid (empty or over 4096 units), 2 nameInvalid (a part fails checkName)
+pub fn write_parts_code(path: str) -> i64
+  ensures 0 <= result && result <= 2
+  ensures len(path) == 0 ==> result == 1
+  ensures (forall q in 0..len(path): path[q] == 47) ==> result == 1
+{
+  let hi: i64 = rel_end(path);
+  if hi == 0 || unit_len(subview(path, 0, hi)) > 4096 {
+    return 1;
+  }
+  let mut start: i64 = 0;
+  let mut k: i64 = 0;
+  while k <= hi
+    invariant 0 <= start && start <= k && k <= hi + 1
+    invariant k <= hi ==> is_char_boundary(path, start)
+    decreases hi + 1 - k
+  {
+    if k == hi || path[k] == 47 {
+      if !check_name(subview(path, start, k)) {
+        return 2;
+      }
+      start = k + 1;
+    }
+    k = k + 1;
+  }
+  return 0;
+}
+
+// writeParts' parts (rel.split('/')); [] when write_parts_code is not 0
+pub fn write_parts(path: str) -> Vec<String> ! alloc
+  requires len(path) < TEXT_MAX
+  ensures len(result) <= len(path) + 1
+  ensures len(path) == 0 ==> len(result) == 0
+{
+  let mut parts: Vec<String> = vec_new::<String>();
+  if write_parts_code(path) != 0 {
+    return move parts;
+  }
+  let hi: i64 = rel_end(path);
+  let mut start: i64 = 0;
+  let mut k: i64 = 0;
+  while k <= hi
+    invariant 0 <= start && start <= k && k <= hi + 1
+    invariant k <= hi ==> is_char_boundary(path, start)
+    invariant len(parts) <= k
+    decreases hi + 1 - k
+  {
+    if k == hi || path[k] == 47 {
+      parts = vec_push::<String>(move parts, string_from(subview(path, start, k)));
+      start = k + 1;
+    }
+    k = k + 1;
+  }
+  return move parts;
+}
