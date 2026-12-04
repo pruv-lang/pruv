@@ -1,0 +1,164 @@
+// LMAP-CP: Lair f5eacd9d src/documents/versions.ts `PARTS` (l6-13), `EXTRACTOR_REVISION` (l16), `EXTRACTOR_VERSION`
+// (l18-22), the text `extractVersionOf` hashes (l30-31) and `VERSION_PATTERN` (l33), ported from hand/extractver.rs with
+// the same fns in the same order. `sha256` (l24) stays on the host. The `DOC_LIMITS` values (types.ts) are params,
+// non-negative safe JS integers. Constants are fns (LMAPAL-G2). One builder per text, no array join.
+
+const EXTRACTOR_REVISION: i64 = 2;
+const COUNT_MAX: i64 = 9007199254740991;
+const TEXT_MAX: i64 = 1073741824;
+
+// ---------------------------------------------------------------- PARTS (l6-13)
+pub fn parts_pdfjs() -> String ! alloc
+  ensures len(result) == 7
+  ensures result[0] == 54 && result[1] == 46 && result[2] == 51 && result[3] == 46 && result[4] == 50
+  ensures result[5] == 56 && result[6] == 57
+{
+  return string_from("6.3.289");
+}
+
+pub fn parts_tesseract() -> String ! alloc
+  ensures len(result) == 5
+  ensures result[0] == 55 && result[1] == 46 && result[2] == 48 && result[3] == 46 && result[4] == 48
+{
+  return string_from("7.0.0");
+}
+
+pub fn parts_lang_data() -> String ! alloc
+  ensures len(result) == 22
+  ensures result[0] == 107 && result[1] == 111 && result[2] == 114 && result[3] == 43 && result[4] == 101
+  ensures result[5] == 110 && result[6] == 103 && result[7] == 32 && result[8] == 52 && result[9] == 46
+  ensures result[10] == 48 && result[11] == 46 && result[12] == 48 && result[13] == 95 && result[14] == 98
+  ensures result[15] == 101 && result[16] == 115 && result[17] == 116 && result[18] == 95 && result[19] == 105
+  ensures result[20] == 110 && result[21] == 116
+{
+  return string_from("kor+eng 4.0.0_best_int");
+}
+
+pub fn parts_mammoth() -> String ! alloc
+  ensures len(result) == 6
+  ensures result[0] == 49 && result[1] == 46 && result[2] == 49 && result[3] == 51 && result[4] == 46
+  ensures result[5] == 48
+{
+  return string_from("1.13.0");
+}
+
+pub fn parts_read_excel_file() -> String ! alloc
+  ensures len(result) == 6
+  ensures result[0] == 57 && result[1] == 46 && result[2] == 51 && result[3] == 46 && result[4] == 49
+  ensures result[5] == 48
+{
+  return string_from("9.3.10");
+}
+
+pub fn parts_papaparse() -> String ! alloc
+  ensures len(result) == 5
+  ensures result[0] == 53 && result[1] == 46 && result[2] == 55 && result[3] == 46 && result[4] == 48
+{
+  return string_from("5.7.0");
+}
+
+// ---------------------------------------------------------------- EXTRACTOR_REVISION (l16)
+pub fn extractor_revision() -> i64
+  ensures result == 2
+{
+  return EXTRACTOR_REVISION;
+}
+
+// ---------------------------------------------------------------- EXTRACTOR_VERSION (l18-22)
+// appends `rev2;pdfjs..;tesseract..;<langData>;mammoth..;rxl..;papaparse..;chunk<n>;scan<n>` to `s`
+// (104 fixed bytes and three decimal integers; the verifier bounds each at 1 to 20 bytes)
+fn push_extractor_version(take out: String, chunk_chars: i64, ocr_pages: i64) -> String ! alloc
+  requires 0 <= chunk_chars && chunk_chars <= COUNT_MAX && 0 <= ocr_pages && ocr_pages <= COUNT_MAX
+  requires len(out) <= 4 * TEXT_MAX
+  ensures len(result) >= len(out) + 107 && len(result) <= len(out) + 164
+  ensures forall q in 0..len(out): result[q] == out[q]
+  ensures result[len(out)] == 114 && result[len(out) + 1] == 101 && result[len(out) + 2] == 118
+{
+  let mut s: String = move out;
+  s = string_push_str(move s, "rev");
+  s = string_push_int(move s, EXTRACTOR_REVISION);
+  s = string_push_str(move s, ";pdfjs");
+  assert s[len(out)] == 114 && s[len(out) + 1] == 101 && s[len(out) + 2] == 118;
+  s = string_push_str(move s, "6.3.289");
+  s = string_push_str(move s, ";tesseract");
+  s = string_push_str(move s, "7.0.0");
+  assert forall q in 0..len(out): s[q] == out[q];
+  assert s[len(out)] == 114 && s[len(out) + 1] == 101 && s[len(out) + 2] == 118;
+  s = string_push_str(move s, ";");
+  s = string_push_str(move s, "kor+eng 4.0.0_best_int");
+  s = string_push_str(move s, ";mammoth");
+  s = string_push_str(move s, "1.13.0");
+  s = string_push_str(move s, ";rxl");
+  s = string_push_str(move s, "9.3.10");
+  assert forall q in 0..len(out): s[q] == out[q];
+  assert s[len(out)] == 114 && s[len(out) + 1] == 101 && s[len(out) + 2] == 118;
+  s = string_push_str(move s, ";papaparse");
+  s = string_push_str(move s, "5.7.0");
+  s = string_push_str(move s, ";chunk");
+  s = string_push_int(move s, chunk_chars);
+  assert forall q in 0..len(out): s[q] == out[q];
+  assert s[len(out)] == 114 && s[len(out) + 1] == 101 && s[len(out) + 2] == 118;
+  s = string_push_str(move s, ";scan");
+  s = string_push_int(move s, ocr_pages);
+  assert forall q in 0..len(out): s[q] == out[q];
+  assert s[len(out)] == 114 && s[len(out) + 1] == 101 && s[len(out) + 2] == 118;
+  return move s;
+}
+
+pub fn extractor_version(chunk_chars: i64, ocr_pages: i64) -> String ! alloc
+  requires 0 <= chunk_chars && chunk_chars <= COUNT_MAX && 0 <= ocr_pages && ocr_pages <= COUNT_MAX
+  ensures len(result) >= 107 && len(result) <= 164
+  ensures result[0] == 114 && result[1] == 101 && result[2] == 118
+{
+  let s: String = string_with_capacity(160);
+  return push_extractor_version(move s, chunk_chars, ocr_pages);
+}
+
+// ---------------------------------------------------------------- extractVersionOf input (l30-31)
+// `${sourceVersion}\n${kind}\n${variant}\n${EXTRACTOR_VERSION}`, the text the host hashes with sha256
+pub fn extract_version_input(source_version: str, kind: str, variant: str, chunk_chars: i64, ocr_pages: i64)
+  -> String ! alloc
+  requires 0 <= chunk_chars && chunk_chars <= COUNT_MAX && 0 <= ocr_pages && ocr_pages <= COUNT_MAX
+  requires len(source_version) <= TEXT_MAX && len(kind) <= TEXT_MAX && len(variant) <= TEXT_MAX
+  ensures len(result) >= len(source_version) + len(kind) + len(variant) + 110
+  ensures len(result) <= len(source_version) + len(kind) + len(variant) + 167
+  ensures forall q in 0..len(source_version): result[q] == source_version[q]
+  ensures result[len(source_version)] == 10
+  ensures forall q in 0..len(kind): result[len(source_version) + 1 + q] == kind[q]
+  ensures result[len(source_version) + 1 + len(kind)] == 10
+  ensures forall q in 0..len(variant): result[len(source_version) + len(kind) + 2 + q] == variant[q]
+  ensures result[len(source_version) + len(kind) + len(variant) + 2] == 10
+  ensures result[len(source_version) + len(kind) + len(variant) + 3] == 114
+{
+  let mut s: String = string_with_capacity(len(source_version) + len(kind) + len(variant) + 163);
+  s = string_push_str(move s, source_version);
+  s = string_push_str(move s, "\n");
+  s = string_push_str(move s, kind);
+  s = string_push_str(move s, "\n");
+  s = string_push_str(move s, variant);
+  s = string_push_str(move s, "\n");
+  return push_extractor_version(move s, chunk_chars, ocr_pages);
+}
+
+// ---------------------------------------------------------------- VERSION_PATTERN (l33)
+// /^[0-9a-f]{64}$/.test(s)
+pub fn extract_version_ok(s: str) -> bool
+  ensures result == (len(s) == 64 && (forall q in 0..len(s): (s[q] >= 48 && s[q] <= 57) || (s[q] >= 97 && s[q] <= 102)))
+{
+  if len(s) != 64 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < 64
+    invariant 0 <= i && i <= 64
+    invariant forall q in 0..i: (s[q] >= 48 && s[q] <= 57) || (s[q] >= 97 && s[q] <= 102)
+    decreases 64 - i
+  {
+    let c: i64 = s[i];
+    if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
