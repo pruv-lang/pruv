@@ -1,0 +1,124 @@
+// LMAP-CN: Lair f5eacd9d src/backend/release-notes-state.ts (RELEASE_VERSION_PATTERN l8, readReleaseNotesSetting l13-19,
+// releaseNotesView l22-24), ported from hand/relnotesseen.rs with the same fns in the same order. The host reads the
+// `unknown` value (`isRecord` l10 stays there) and passes per-field params. The object results are a kind code plus
+// per-field entries (a struct result with an owned `String` field is LMAPAH-G1). Text is UTF-8 `str` read as bytes.
+
+// /^\d{1,5}\.\d{1,5}\.\d{1,5}$/ (no `u` flag: `\d` is ASCII 0-9): three runs of 1..5 digits joined by '.', nothing else.
+pub fn release_version_ok(s: str) -> bool
+  ensures result ==> (5 <= len(s) && len(s) <= 17)
+  ensures result ==> (forall j in 0..len(s): (s[j] >= 48 && s[j] <= 57) || s[j] == 46)
+  ensures result ==> (s[0] >= 48 && s[0] <= 57 && s[len(s) - 1] >= 48 && s[len(s) - 1] <= 57)
+  ensures (len(s) == 5 && s[0] >= 48 && s[0] <= 57 && s[1] == 46 && s[2] >= 48 && s[2] <= 57 && s[3] == 46
+    && s[4] >= 48 && s[4] <= 57) ==> result
+{
+  let n: i64 = len(s);
+  let mut k: i64 = 0;
+  let mut part: i64 = 0;
+  while part < 3
+    invariant 0 <= part && part <= 3 && 0 <= k && k <= n
+    invariant forall j in 0..k: (s[j] >= 48 && s[j] <= 57) || s[j] == 46
+    invariant part == 0 ==> k == 0
+    invariant (part > 0 && part < 3) ==> (2 * part <= k && k <= 6 * part && s[k - 1] == 46 && s[0] >= 48 && s[0] <= 57)
+    invariant part == 3 ==> (5 <= k && k <= 17 && s[k - 1] >= 48 && s[k - 1] <= 57 && s[0] >= 48 && s[0] <= 57)
+    invariant (n == 5 && s[0] >= 48 && s[0] <= 57 && s[1] == 46 && s[2] >= 48 && s[2] <= 57 && s[3] == 46
+      && s[4] >= 48 && s[4] <= 57) ==> ((part < 3 ==> k == 2 * part) && (part == 3 ==> k == 5))
+    decreases 3 - part
+  {
+    let start: i64 = k;
+    while k < n && s[k] >= 48 && s[k] <= 57
+      invariant start <= k && k <= n
+      invariant forall j in 0..k: (s[j] >= 48 && s[j] <= 57) || s[j] == 46
+      invariant forall j in start..k: s[j] >= 48 && s[j] <= 57
+      decreases n - k
+    {
+      k = k + 1;
+    }
+    if k - start < 1 || k - start > 5 {
+      return false;
+    }
+    part = part + 1;
+    if part < 3 {
+      if k >= n || s[k] != 46 {
+        return false;
+      }
+      k = k + 1;
+    }
+  }
+  return k == n;
+}
+
+// typeof value.seen === 'string' && (value.seen === '' || RELEASE_VERSION_PATTERN.test(value.seen)), inside isRecord(value)
+fn seen_kept(is_record: bool, seen_is_string: bool, seen: str) -> bool
+  ensures !(is_record && seen_is_string) ==> !result
+  ensures (is_record && seen_is_string && len(seen) == 0) ==> result
+  ensures (is_record && seen_is_string && (len(seen) == 5 && seen[0] >= 48 && seen[0] <= 57 && seen[1] == 46 && seen[2] >= 48 && seen[2] <= 57 && seen[3] == 46
+    && seen[4] >= 48 && seen[4] <= 57)) ==> result
+  ensures result ==> (len(seen) == 0 || (5 <= len(seen) && len(seen) <= 17))
+{
+  return is_record && seen_is_string && (len(seen) == 0 || release_version_ok(seen));
+}
+
+// readReleaseNotesSetting: 0 `{}`, 1 `{ releaseNotes: { seen } }`, 2 `{ releaseNotes: { showAfterUpdate: false } }`, 3 both
+pub fn release_notes_read_kind(is_record: bool, seen_is_string: bool, seen: str, show_is_false: bool) -> i64
+  ensures 0 <= result && result <= 3
+  ensures !is_record ==> result == 0
+  ensures is_record ==> ((result >= 2) == show_is_false)
+  ensures !(is_record && seen_is_string) ==> (result == 0 || result == 2)
+  ensures (is_record && seen_is_string && (len(seen) == 0 || (len(seen) == 5 && seen[0] >= 48 && seen[0] <= 57 && seen[1] == 46 && seen[2] >= 48 && seen[2] <= 57 && seen[3] == 46
+    && seen[4] >= 48 && seen[4] <= 57))) ==> (result == 1 || result == 3)
+  ensures (result == 1 || result == 3) ==> (len(seen) == 0 || (5 <= len(seen) && len(seen) <= 17))
+{
+  if !is_record {
+    return 0;
+  }
+  let mut kind: i64 = 0;
+  if seen_kept(is_record, seen_is_string, seen) {
+    kind = kind + 1;
+  }
+  if show_is_false {
+    kind = kind + 2;
+  }
+  return kind;
+}
+
+// readReleaseNotesSetting: releaseNotes.seen when kept, else ''
+pub fn release_notes_read_seen(is_record: bool, seen_is_string: bool, seen: str, show_is_false: bool) -> String ! alloc
+  ensures len(result) == 0 || (len(result) == len(seen) && (forall j in 0..len(seen): result[j] == seen[j]))
+  ensures (is_record && seen_is_string && (len(seen) == 5 && seen[0] >= 48 && seen[0] <= 57 && seen[1] == 46 && seen[2] >= 48 && seen[2] <= 57 && seen[3] == 46
+    && seen[4] >= 48 && seen[4] <= 57)) ==> len(result) == 5
+  ensures len(result) == 0 || (5 <= len(result) && len(result) <= 17)
+  ensures !(is_record && seen_is_string) ==> len(result) == 0
+{
+  if seen_kept(is_record, seen_is_string, seen) {
+    return string_from(seen);
+  }
+  return string_new();
+}
+
+// releaseNotesView: value?.seen ?? null (the host lends the setting's `Option<String>`, R-6f-15)
+pub fn release_notes_view_seen(seen: Option<String>) -> Option<String> ! alloc
+  ensures is_some(result) == is_some(seen)
+{
+  match seen {
+    None => { return None; },
+    Some(s) => { return Some(string_from(s)); }
+  }
+}
+
+// the same as a (has, seen) pair (rs/llvm stand-in while it refuses an `Option<String>` entry param, LGOPTSTR-L1)
+pub fn release_notes_view_seen_pair(has: bool, seen: str) -> Option<String> ! alloc
+  ensures is_some(result) == has
+  ensures is_some(result) ==> (len(some_val(result)) == len(seen) && (forall j in 0..len(seen): some_val(result)[j] == seen[j]))
+{
+  if !has {
+    return None;
+  }
+  return Some(string_from(seen));
+}
+
+// releaseNotesView: value?.showAfterUpdate !== false (set: the field is present)
+pub fn release_notes_view_show(set: bool, show: bool) -> bool
+  ensures result == !(set && !show)
+{
+  return !(set && !show);
+}
