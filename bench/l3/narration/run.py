@@ -1,7 +1,6 @@
 """LMAP-AA runner: generated cases (boundaries + random) judged by Node on the Lair source at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm (the progress field is a bare Vec<String> result: LG-27 is rs/rust only, so that
-entry waits on rs/llvm, asserted as the exact codegen/unsupported_type error, and the file above the ENTRIES line is
-compiled there); mutants of root.pruv; a structure check; a small perf cell (M/L) against hand.
+Pruv compared on rs/rust and rs/llvm (the progress field is a bare Vec<String> result, LG-27 on both backends);
+mutants of root.pruv; a structure check; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -27,10 +26,6 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/narration.rs'
-MARK = '// ---------------------------------------------------------------- ENTRIES'
-# rs/llvm: an entry with Vec<String> in its signature has no C ABI (LG-27 is rs/rust only).
-LLVM_WAIT = ('unsupported_type',
-             'host entry crate::split_progress_progress has owned collections in its signature, which have no C ABI')
 
 # The exact source lines judged: src/logic/narration.ts lines 6..126 at 657ef63e (`const MARK` to the end of
 # stripMarkers), asserted as one run occurring once. Lines 1..5 (comments, the type import of ../shared/contracts and
@@ -283,45 +278,26 @@ def manifest(root):
 
 
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. Returns (exe, err, txt_waits)."""
+    """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    full = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-    waits = False
-    if backend == 'llvm':
-        errs = full['errors']
-        if full['rc'] == 0 or not errs or errs[0].get('code') != LLVM_WAIT[0] or LLVM_WAIT[1] not in json.dumps(errs[0], ensure_ascii=False):
-            return None, f'rs/llvm: expected the {LLVM_WAIT} refusal, got rc={full["rc"]} {errs or full["stderr"]}', False
-        waits = True
-        src = root.read_text()
-        assert src.count(MARK) == 1
-        pre = out / 'pre'
-        pre.mkdir(exist_ok=True)
-        (pre / 'root.pruv').write_text(src[:src.index(MARK)])
-        sol = g.compile_pruv('rs', str(pre / 'root.pruv'), str(pre), backend, ['--manifest', str(manifest(pre / 'root.pruv'))])
-    else:
-        sol = full
+    sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
-        return None, sol['errors'] or sol['stderr'], False
+        return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
         extra, err = g.build_llvm_objects(sol['ll'], 'narration', str(out))
         if err:
             raise RuntimeError(err)
-    txt = Path(sol['rs'])
-    if waits:
-        txt = out / 'txt_wait.rs'
-        txt.write_text('pub fn split_progress_progress(_t: &str, _s: bool) -> Vec<String> { vec![] }\n')
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@TXT@', str(txt))
-                       .replace('@HAND@', str(HAND)).replace('@TXTWAIT@', 'true' if waits else 'false')
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
                        .replace('@SB@', '.as_slice()' if backend == 'llvm' else '.as_bytes()'))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
-    return exe, None, waits
+    return exe, None
 
 
 def judged_cases():
@@ -343,7 +319,7 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases)
-    diffs, kd, waits = [], [], 0
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('\t')
         ts, want = e.split('\t')
@@ -351,31 +327,28 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
             kd.append(cs['p'])
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
-            if lane == 'pruv' and res[lane] == 'wait':
-                waits += 1
-                continue
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, kd, waits), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
     failed = False
     for _, backend in c.PAIRS:
-        exe, err, _ = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, waits = res
+        diffs, kd = res
         by, kinds = {}, {}
         for _, cs, _, _ in diffs:
             by[cs['p']] = by.get(cs['p'], 0) + 1
         for k in kd:
             kinds[k] = kinds.get(k, 0) + 1
         print(f'rs/{backend}: {len(cases)} cases, {len(diffs)} unexplained differences {by}; KD-1 judged by spec: '
-              f'{len(kd)} {kinds}; Pruv cells waiting (Vec<String> entry, no C ABI): {waits}')
+              f'{len(kd)} {kinds}')
         for d in diffs[:10]:
             print('  DIFF', str(d)[:400])
         failed |= bool(diffs)
@@ -416,7 +389,7 @@ def run_mutants(cases, expect):
         d = mdir / name
         d.mkdir(exist_ok=True)
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err, _ = build('rust', f'mut_{name}', d / 'root.pruv')
+        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
@@ -432,7 +405,7 @@ def run_mutants(cases, expect):
 # ---------------------------------------------------------------- perf
 def run_perf():
     for _, backend in c.PAIRS:
-        exe, err, waits = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
@@ -443,16 +416,13 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)'
-              + ('; the Pruv progress lane waits (Vec<String> entry, no C ABI)' if waits else ''))
+        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<9} n={n:<7} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
                       f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
-            elif waits and lane == 'progress_hand':
-                print(f"  {lane:<14} n={n:<7} hand {j['median_ns']:>12}")
 
 
 def check_structure():

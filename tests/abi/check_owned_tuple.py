@@ -72,7 +72,8 @@ fn main() {
 """)
         run(RUSTC, "--edition=2021", "-O", main, "-o", exe, "-C", f"link-arg={work / 'tuple.o'}",
             "-C", f"link-arg={work / 'runtime.o'}")
-        check_process([exe], 0, "", "9 9")
+        # LG-LLVM-2: keep_text(..).0.into_string() adopts one runtime buffer, freed by Rust (not counted)
+        check_process([exe], 0, "", "9 8")
     run(compiler, HERE / "owned_tuple_grow.pruv", "--backend", "llvm", "--emit", "ll",
         "-o", ll, "--no-verify", "--owned-header", work / "grow.h")
     enum_ll = work / "enum.ll"
