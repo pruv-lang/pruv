@@ -1,0 +1,88 @@
+# LMAP-Z reply blocks
+
+Port of Lair `src/logic/reply-blocks.ts` (whole file, 183 lines) at Lair commit **657ef63e**.
+
+Pieces: `visibleReply` (79), `splitReply` (160) with `delimiterOf` (19), `isDelimiterPrefix` (25), `scan` (34),
+`withoutPlanMarks` (55), `visibleBlocks` (83), `chipBlock` (93), `reportBlock` (117), `memoryBlock` (141) and the module
+consts `DELIM_LINE`, `DELIM_PART`, `JUNK`, `label`. Fixed input (copied, not pieces): `shared/reply-blocks.ts`
+`NEXT_DELIM` / `REPORT_DELIM` / `MEMORY_DELIM` / `REPORT_HEADINGS` (ko + en) and `shared/common-memory.ts`
+`CANDIDATE_LINE` / `hasCandidatePrefix` (75).
+
+Files: `hand/replyblocks.rs` (hand Rust, written first), `root.pruv` (the Pruv port, same 65 fns in the same order),
+`judge.mjs` (Node output judge), `harness.rs` (cases + perf), `run.py` (driver), `pruv.json`.
+
+## Run
+
+```
+python3 run.py [--only cases|mutants|perf] [--random N] [--seed N] [--rounds N] [--lair-copy DIR]
+```
+
+Without `--lair-copy`, the three source files are read with `git -C /Users/spica4345/Projects/lair show 657ef63e:<path>`.
+On a lane without the Lair repo, pass a folder holding `src/logic/reply-blocks.ts`, `src/shared/reply-blocks.ts` and
+`src/shared/common-memory.ts` at that commit. Work files go to `work/` (ignored). `run.py` asserts the three import
+lines and each copied source line (LMAP-O form). Node then runs `blocks.ts` (the TS as written) and `spec.ts` (the TS
+with the KD rules below, each edit counted).
+
+## Entries
+
+| TS | Pruv entry | rs/rust | rs/llvm |
+|---|---|---|---|
+| `visibleReply(t, streaming)` | `visible_reply(t: str, streaming: bool) -> String` | runs | wait (LMAPZ-G2) |
+| `visibleReply(t)` | driver `visible_reply_default(t)` = `visible_reply(t, false)` | runs | wait (LMAPZ-G2) |
+| `splitReply(t).body` | `split_reply_body(t) -> String` | runs | wait (LMAPZ-G2) |
+| `splitReply(t).suggestions` | `split_reply_suggestions(t) -> Vec<String>` (bare, LG-27) | runs | wait (LG-27) |
+| `splitReply(t).memory` | `split_reply_memory(t) -> Vec<String>` (bare, LG-27) | runs | wait (LG-27) |
+| `splitReply(t).report` | driver `split_reply_report(t, inout out: [i64]) -> String` | runs | wait (LMAPZ-G2) |
+
+Report driver (LMAP-E pattern; no optional owned record, LMAPK-N1): the result is the joined item text of all three
+fields. `out` needs 22 slots: `out[0]` = 1 present / 0 absent (-1 if `len(out) < 22`, nothing else written),
+`out[1..4]` = item counts of verified / unverified / remaining (each <= 6), `out[4..]` = the end offset of each item in
+the joined text, in field order. The harness checks the flag, the counts and that the last end is the joined length.
+
+rs/llvm: the full module stops at LG-27 (`host entry crate::split_reply_suggestions has owned collections in its
+signature, which have no C ABI`). Without the two `Vec<String>` entries it stops at R-6e-17 (`a borrowed vector slice
+argument needs the Rust backend`, llvmgen: a `Vec<i64>` passed to a read-only `[i64]` param inside the module), noted as
+gap LMAPZ-G2. Both errors are asserted, and every rs/llvm cell prints `wait`.
+
+## Known differences (spec judge)
+
+| row | TS | port | why |
+|---|---|---|---|
+| KD-1 | `\s`, `trim()`, `trimEnd()` are Unicode white space (NBSP, U+3000, U+2028/9, BOM, ...) | ASCII `[\t\n\v\f\r ]` | accident; port rule (byte loops, no Unicode tables) |
+| KD-2 | a 200-unit report item cut keeps a lone high surrogate when unit 199 is the first half of a pair | cuts before the pair (199 units) + `…` | bug: the TS makes a broken string |
+
+`spec.ts` applies exactly these edits. Each case is judged against `ts` and, if they differ, against `spec`. A case that
+matches neither is an unexplained difference.
+
+## TS behaviour split
+
+- Intent (ported as is): the delimiter line forms (3+ `<`, spaces, any count of `>`, up to 4 junk symbols before, B-878 /
+  B-953). Quoted delimiters inside ``` / ~~~ fences are body; a fence closes only on a bare fence line of the same char
+  and at least the same length. The last block of each kind wins, and every block line is dropped (B-878). Up to two short
+  (<= 120 units) lead lines before the first heading stay in the body (B-39). Chips: `<br>` forms to space, bullet /
+  number / quote strip, max 60 units, no backtick, no `#` heading, dedupe, first 3. Report: headings ko + en, case and
+  space free, bullets continue the field, `**` / backtick strip, 6 items, 200-unit cut. Memory: lines with a candidate
+  prefix, `LAIR_MEMORY` repeats. Streaming: hide a tail line that is becoming a delimiter or a plan mark.
+- Accidents (reproduced): the `\r?\n` split keeps a lone `\r`, and the rejoin drops `\r` before `\n`. Dedupe runs before the
+  3-chip cut. A lone `<` tail line is hidden while streaming (any delimiter prefix). Inside `**…**` the `.` does not
+  cross U+2028 / U+2029 / `\n` / `\r`. Line lengths are UTF-16 units. The report lead counts raw length before the bullet strip.
+- Accident chosen as a KD: KD-1. Bug: KD-2.
+
+## Results (2026-12-04, Mac; PC lane was busy at 91% CPU, rc 91)
+
+- Cases (`--only cases`, default random 3000 + boundaries + pinned): rs/rust 12915 cases, 0 unexplained differences,
+  KD judged by spec 1637 (S 494, V 771, D 372); short-out refusal (len 1, 21) checked. rs/llvm: all wait, both errors asserted.
+- Mutants (`--only mutants --random 300`, rs/rust): 15 detected (cr_strip, fence_len, plan_fence, stream_last,
+  stream_fenced, chip_60, chip_tick, chips_3, heading_6, lead_120, cut_200, items_6, u2029, cand_rules,
+  fullwidth_colon). 3 rejected by the verifier (delim_3, plan_len: ensures; lead_2: invariant). 0 survived.
+- Structure: 65 fns in root.pruv and hand, same names in the same order.
+- Perf (rs/rust, median ns over 9 rounds, ratio = Pruv / hand; allocations equal in every cell):
+
+| cell | n | pruv | hand | ratio |
+|---|---|---|---|---|
+| split (body + report driver) M | 2000 | 3218292 | 3401167 | 0.946 |
+| stream (`visible_reply(cut, true)` x 8 cuts) M | 2000 | 15802708 | 15168708 | 1.042 |
+| split L | 20000 | 30592167 | 30838333 | 0.992 |
+| stream L | 20000 | 139294208 | 137656208 | 1.012 |
+
+rs/llvm perf: waits (LG-27, LMAPZ-G2).
