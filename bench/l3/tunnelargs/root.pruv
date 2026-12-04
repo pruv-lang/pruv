@@ -1,0 +1,570 @@
+// LMAP-U: tunnel arguments and names of Lair 657ef63e (src/remote/cloudflare-route.ts), ported from
+// hand/tunnelargs.rs with the same structure. The regexes are byte loops; ASCII rules where the TS uses Unicode ones
+// (KD-1 trim / \s, KD-2 toLowerCase) and exact i64 version parts (KD-3). README.md has the structure table.
+// Everything above the ARGS line builds on rs/llvm; run.py cuts the file there for rs/llvm, where the six *Args wait
+// (bare Vec<String> result: LG-27 is rs/rust only; runArgs / runTokenArgs also LG-25 integer text).
+
+// ---------------------------------------------------------------- byte classes
+pub fn is_digit(b: i64) -> bool
+  ensures result == (b >= 48 && b <= 57)
+{
+  return b >= 48 && b <= 57;
+}
+
+// [a-z0-9]
+pub fn is_low_alnum(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 97 && b <= 122))
+{
+  return (b >= 48 && b <= 57) || (b >= 97 && b <= 122);
+}
+
+// ASCII `\s` / trim set (KD-1: JS adds the Unicode spaces)
+pub fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// ASCII toLowerCase of one byte (KD-2)
+pub fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90) || result == b
+  ensures !(b >= 65 && b <= 90) || result == b + 32
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// ---------------------------------------------------------------- parseCloudflaredVersion (l44)
+// /version/i at p
+fn version_word_at(t: str, p: i64) -> bool
+  requires 0 <= p && p <= len(t)
+  ensures !result || (p + 7 <= len(t) && (t[p] == 118 || t[p] == 86) && (t[p + 6] == 110 || t[p + 6] == 78))
+{
+  if p + 7 > len(t) {
+    return false;
+  }
+  return lower(t[p]) == 118 && lower(t[p + 1]) == 101 && lower(t[p + 2]) == 114 && lower(t[p + 3]) == 115 &&
+    lower(t[p + 4]) == 105 && lower(t[p + 5]) == 111 && lower(t[p + 6]) == 110;
+}
+
+// \d+ from i: the end, or -1 when no digit
+fn digits_end(t: str, i: i64) -> i64
+  requires 0 <= i && i <= len(t)
+  ensures result == -1 || (i < result && result <= len(t) && t[result - 1] >= 48 && t[result - 1] <= 57)
+  ensures !(i < len(t) && t[i] >= 48 && t[i] <= 57) || result > i
+{
+  let mut k: i64 = i;
+  while k < len(t) && is_digit(t[k])
+    invariant i <= k && k <= len(t)
+    invariant k == i || (t[k - 1] >= 48 && t[k - 1] <= 57)
+    decreases len(t) - k
+  {
+    k = k + 1;
+  }
+  if k == i {
+    return -1;
+  }
+  return k;
+}
+
+// `\d+\.\d+\.\d+` from i: the end, or -1
+fn triple_end(t: str, i: i64) -> i64
+  requires 0 <= i && i <= len(t)
+  ensures result == -1 || (i + 5 <= result && result <= len(t) && t[result - 1] >= 48 && t[result - 1] <= 57)
+{
+  let mut k: i64 = i;
+  let mut part: i64 = 0;
+  while part < 3
+    invariant 0 <= part && part <= 3 && i <= k && k <= len(t)
+    invariant part < 3 || (k >= i + 5 && t[k - 1] >= 48 && t[k - 1] <= 57)
+    invariant part == 0 || part == 3 || k >= i + 2 * part
+    decreases 3 - part
+  {
+    let e: i64 = digits_end(t, k);
+    if e < 0 {
+      return -1;
+    }
+    k = e;
+    part = part + 1;
+    if part < 3 {
+      if k >= len(t) || t[k] != 46 {
+        return -1;
+      }
+      k = k + 1;
+    }
+  }
+  return k;
+}
+
+pub fn parse_cloudflared_version(output: str) -> Option<String> ! alloc
+  ensures !is_some(result) || (len(output) >= 13 && len(some_val(result)) >= 5)
+{
+  let mut p: i64 = 0;
+  while p + 7 <= len(output)
+    invariant 0 <= p && p <= len(output)
+    decreases len(output) - p
+  {
+    if version_word_at(output, p) {
+      let mut i: i64 = p + 7;
+      while i < len(output) && is_space(output[i])
+        invariant p + 7 <= i && i <= len(output)
+        invariant i == p + 7 || output[i - 1] < 128
+        decreases len(output) - i
+      {
+        i = i + 1;
+      }
+      if i > p + 7 {
+        let e: i64 = triple_end(output, i);
+        if e >= 0 {
+          return Some(string_from(subview(output, i, e)));
+        }
+      }
+    }
+    p = p + 1;
+  }
+  return None;
+}
+
+// ---------------------------------------------------------------- versionParts / versionAtLeast (l49, l55)
+struct VersionParts { major: i64, minor: i64, patch: i64 }
+
+// /^(\d+)\.(\d+)\.(\d+)$/ on version.trim(): the three parts, None when the shape is wrong. len(version) <= 20 keeps a
+// part to at most 16 digits; the 10^17 guard never fires and only bounds the i64 (KD-3).
+fn version_parts(version: str) -> Option<VersionParts>
+  requires len(version) <= 20
+  ensures !is_some(result) || len(version) >= 5
+  ensures !is_some(result) || (some_val(result).major >= 0 && some_val(result).minor >= 0 && some_val(result).patch >= 0)
+{
+  let mut lo: i64 = 0;
+  let mut hi: i64 = len(version);
+  while lo < hi && is_space(version[lo])
+    invariant 0 <= lo && lo <= hi && hi == len(version)
+    decreases hi - lo
+  {
+    lo = lo + 1;
+  }
+  while hi > lo && is_space(version[hi - 1])
+    invariant 0 <= lo && lo <= hi && hi <= len(version)
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  let mut k: i64 = lo;
+  let mut part: i64 = 0;
+  let mut major: i64 = 0;
+  let mut minor: i64 = 0;
+  let mut patch: i64 = 0;
+  while part < 3
+    invariant 0 <= part && part <= 3 && lo <= k && k <= hi && hi <= len(version)
+    invariant part == 0 || part == 3 || k >= lo + 2 * part
+    invariant part < 3 || k >= lo + 5
+    invariant major >= 0 && minor >= 0 && patch >= 0
+    decreases 3 - part
+  {
+    let start: i64 = k;
+    let mut v: i64 = 0;
+    while k < hi && is_digit(version[k])
+      invariant start <= k && k <= hi && 0 <= v && v <= 999999999999999999
+      decreases hi - k
+    {
+      if v > 99999999999999999 {
+        return None;
+      }
+      v = v * 10 + (version[k] - 48);
+      k = k + 1;
+    }
+    if k == start {
+      return None;
+    }
+    if part == 0 {
+      major = v;
+    } else if part == 1 {
+      minor = v;
+    } else {
+      patch = v;
+    }
+    part = part + 1;
+    if part < 3 {
+      if k >= hi || version[k] != 46 {
+        return None;
+      }
+      k = k + 1;
+    }
+  }
+  if k != hi {
+    return None;
+  }
+  return Some(VersionParts { major: major, minor: minor, patch: patch });
+}
+
+pub fn version_at_least(a: str, b: str) -> bool
+  requires len(a) <= 20 && len(b) <= 20
+  ensures !result || (len(a) >= 5 && len(b) >= 5)
+{
+  match version_parts(a) {
+    Some(left) => {
+      match version_parts(b) {
+        Some(right) => {
+          if left.major != right.major {
+            return left.major > right.major;
+          }
+          if left.minor != right.minor {
+            return left.minor > right.minor;
+          }
+          if left.patch != right.patch {
+            return left.patch > right.patch;
+          }
+          return true;
+        }
+        None => { return false; }
+      }
+    }
+    None => { return false; }
+  }
+}
+
+// ---------------------------------------------------------------- parseLoginUrl (l117)
+// https://dash.cloudflare.com/argotunnel at p
+fn login_prefix_at(t: str, p: i64) -> bool
+  requires 0 <= p && p <= len(t)
+  ensures !result || (p + 38 <= len(t) && t[p] == 104 && t[p + 37] == 108)
+{
+  return p + 38 <= len(t) && eq_range(t, p, "https://dash.cloudflare.com/argotunnel", 0, 38);
+}
+
+// [^\s"'<>]
+fn url_byte(b: i64) -> bool
+  ensures result || b < 128
+  ensures !(b >= 128) || result
+{
+  return !is_space(b) && b != 34 && b != 39 && b != 60 && b != 62;
+}
+
+pub fn parse_login_url(text: str) -> Option<String> ! alloc
+  ensures !is_some(result) || (len(text) >= 38 && len(some_val(result)) >= 38)
+{
+  let mut p: i64 = 0;
+  while p + 38 <= len(text)
+    invariant 0 <= p && p <= len(text)
+    decreases len(text) - p
+  {
+    if login_prefix_at(text, p) {
+      let mut e: i64 = p + 38;
+      while e < len(text) && url_byte(text[e])
+        invariant p + 38 <= e && e <= len(text)
+        decreases len(text) - e
+      {
+        e = e + 1;
+      }
+      return Some(string_from(subview(text, p, e)));
+    }
+    p = p + 1;
+  }
+  return None;
+}
+
+// ---------------------------------------------------------------- names (l259..l290)
+// LABEL /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/ on s[lo..hi]
+fn label_in(s: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+  ensures !result || (hi - lo >= 1 && hi - lo <= 63 && is_low_alnum(s[lo]) && is_low_alnum(s[hi - 1]))
+  ensures !(hi - lo == 1 && is_low_alnum(s[lo])) || result
+{
+  if hi - lo < 1 || hi - lo > 63 {
+    return false;
+  }
+  if !is_low_alnum(s[lo]) || !is_low_alnum(s[hi - 1]) {
+    return false;
+  }
+  let mut k: i64 = lo + 1;
+  while k < hi - 1
+    invariant lo + 1 <= k && (k <= hi - 1 || k == lo + 1)
+    decreases hi - k
+  {
+    if !is_low_alnum(s[k]) && s[k] != 45 {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+pub fn is_subdomain_label(name: str) -> bool
+  ensures !result || (len(name) >= 1 && len(name) <= 63 && is_low_alnum(name[0]) && is_low_alnum(name[len(name) - 1]))
+  ensures !(len(name) == 1 && is_low_alnum(name[0])) || result
+{
+  return label_in(name, 0, len(name));
+}
+
+pub fn is_domain_name(value: str) -> bool
+  ensures !result || (len(value) >= 3 && len(value) <= 253 && is_low_alnum(value[0]) && is_low_alnum(value[len(value) - 1]))
+  ensures !(len(value) == 3 && is_low_alnum(value[0]) && value[1] == 46 && is_low_alnum(value[2])) || result
+{
+  let n: i64 = len(value);
+  if n < 3 || n > 253 {
+    return false;
+  }
+  let mut labels: i64 = 1;
+  let mut lo: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= lo && lo <= k && k <= n && labels >= 1 && labels <= k + 1
+    invariant labels >= 2 || lo == 0
+    invariant lo == 0 || (value[lo - 1] == 46 && is_low_alnum(value[0]))
+    invariant !(n == 3 && is_low_alnum(value[0]) && value[1] == 46 && is_low_alnum(value[2])) || (k <= 1 && lo == 0 && labels == 1) || (k >= 2 && lo == 2 && labels == 2)
+    decreases n - k
+  {
+    if value[k] == 46 {
+      if !label_in(value, lo, k) {
+        return false;
+      }
+      labels = labels + 1;
+      lo = k + 1;
+    }
+    k = k + 1;
+  }
+  return labels >= 2 && label_in(value, lo, n);
+}
+
+// computerName.toLowerCase().replace(/\.local$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+//   .slice(0, room).replace(/-+$/g, '') || 'pc', appended to s. A run of other bytes is one pending dash, written
+// only between two kept letters and only when the letter after it still fits in room (the slice would cut it and the
+// last replace drop it).
+fn push_cleaned(take s: String, name: str, room: i64) -> String ! alloc
+  requires room >= 2 && room <= 58 && len(s) <= 5
+  ensures len(result) >= len(s) + 1 && len(result) <= len(s) + room
+{
+  let base: i64 = len(s);
+  let mut o: String = move s;
+  let mut end: i64 = len(name);
+  if end >= 6 && name[end - 6] == 46 && lower(name[end - 5]) == 108 && lower(name[end - 4]) == 111 &&
+    lower(name[end - 3]) == 99 && lower(name[end - 2]) == 97 && lower(name[end - 1]) == 108 {
+    end = end - 6;
+  }
+  let mut kept: i64 = 0;
+  let mut dash: bool = false;
+  let mut k: i64 = 0;
+  while k < end && kept < room
+    invariant 0 <= k && k <= end && end <= len(name) && 0 <= kept && kept <= room && len(o) == base + kept
+    decreases end - k
+  {
+    let c: i64 = lower(name[k]);
+    if is_low_alnum(c) {
+      if dash && kept > 0 {
+        if kept + 1 >= room {
+          break;
+        }
+        o = string_push_char(move o, 45);
+        kept = kept + 1;
+      }
+      dash = false;
+      o = string_push_char(move o, c);
+      kept = kept + 1;
+    } else {
+      dash = true;
+    }
+    k = k + 1;
+  }
+  if kept == 0 {
+    o = string_push_str(move o, "pc");
+  }
+  return move o;
+}
+
+// hostId.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 4).length
+fn suffix_count(host_id: str) -> i64
+  ensures result >= 0 && result <= 4
+  ensures len(host_id) >= 1 || result == 0
+{
+  let mut count: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(host_id) && count < 4
+    invariant 0 <= k && k <= len(host_id) && 0 <= count && count <= 4 && count <= k
+    decreases len(host_id) - k
+  {
+    if is_low_alnum(lower(host_id[k])) {
+      count = count + 1;
+    }
+    k = k + 1;
+  }
+  return count;
+}
+
+// `-${suffix}`: the first `count` [a-z0-9] of the lower-cased hostId
+fn push_suffix(take s: String, host_id: str, count: i64) -> String ! alloc
+  requires count >= 1 && count <= 4 && len(s) + 1 + count <= 63
+  ensures len(result) >= len(s) + 1 && len(result) <= len(s) + 1 + count
+{
+  let base: i64 = len(s);
+  let mut o: String = move s;
+  o = string_push_char(move o, 45);
+  let mut pushed: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(host_id) && pushed < count
+    invariant 0 <= k && k <= len(host_id) && 0 <= pushed && pushed <= count && len(o) == base + 1 + pushed
+    decreases len(host_id) - k
+  {
+    let c: i64 = lower(host_id[k]);
+    if is_low_alnum(c) {
+      o = string_push_char(move o, c);
+      pushed = pushed + 1;
+    }
+    k = k + 1;
+  }
+  return move o;
+}
+
+pub fn default_subdomain(computer_name: str, host_id: str) -> String ! alloc
+  ensures len(result) >= 6 && len(result) <= 63
+{
+  let count: i64 = suffix_count(host_id);
+  let mut tail: i64 = 0;
+  if count > 0 {
+    tail = 1 + count;
+  }
+  let room: i64 = 63 - 5 - tail;
+  let mut s: String = string_with_capacity(63);
+  s = string_push_str(move s, "lair-");
+  s = push_cleaned(move s, computer_name, room);
+  if count > 0 {
+    s = push_suffix(move s, host_id, count);
+  }
+  return move s;
+}
+
+// `${tunnelId.toLowerCase()}.cfargotunnel.com`: runs without A-Z copied, each A-Z pushed lower-cased (KD-2)
+pub fn tunnel_cname_target(tunnel_id: str) -> String ! alloc
+  requires len(tunnel_id) <= 1048576
+  ensures len(result) == len(tunnel_id) + 17
+{
+  let n: i64 = len(tunnel_id);
+  let mut s: String = string_with_capacity(n + 17);
+  let mut lo: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= lo && lo <= k && k <= n && len(s) == lo
+    invariant lo == 0 || tunnel_id[lo - 1] < 128
+    decreases n - k
+  {
+    let c: i64 = tunnel_id[k];
+    if c >= 65 && c <= 90 {
+      s = string_push_str(move s, subview(tunnel_id, lo, k));
+      s = string_push_char(move s, c + 32);
+      lo = k + 1;
+    }
+    k = k + 1;
+  }
+  s = string_push_str(move s, subview(tunnel_id, lo, n));
+  s = string_push_str(move s, ".cfargotunnel.com");
+  return move s;
+}
+
+pub fn fqdn_of(subdomain: str, zone: str) -> String ! alloc
+  requires len(subdomain) <= 1048576 && len(zone) <= 1048576
+  ensures len(result) == len(subdomain) + 1 + len(zone)
+{
+  let mut s: String = string_with_capacity(len(subdomain) + 1 + len(zone));
+  s = string_push_str(move s, subdomain);
+  s = string_push_str(move s, ".");
+  s = string_push_str(move s, zone);
+  return move s;
+}
+
+// ---------------------------------------------------------------- ARGS (rs/llvm: wait, LG-27 has no LLVM half; LG-25)
+// The six *Args return a bare Vec<String> (LG-27, rs/rust only); runArgs / runTokenArgs also need integer text (LG-25).
+pub fn login_args() -> Vec<String> ! alloc
+  ensures len(result) == 2
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("tunnel"));
+  v = vec_push::<String>(move v, string_from("login"));
+  return move v;
+}
+
+pub fn create_args(cert_path: str, credentials_file: str, name: str) -> Vec<String> ! alloc
+  ensures len(result) == 9
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("tunnel"));
+  v = vec_push::<String>(move v, string_from("--origincert"));
+  v = vec_push::<String>(move v, string_from(cert_path));
+  v = vec_push::<String>(move v, string_from("create"));
+  v = vec_push::<String>(move v, string_from("--credentials-file"));
+  v = vec_push::<String>(move v, string_from(credentials_file));
+  v = vec_push::<String>(move v, string_from("-o"));
+  v = vec_push::<String>(move v, string_from("json"));
+  v = vec_push::<String>(move v, string_from(name));
+  return move v;
+}
+
+pub fn route_dns_args(cert_path: str, tunnel_id: str, fqdn: str) -> Vec<String> ! alloc
+  ensures len(result) == 7
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("tunnel"));
+  v = vec_push::<String>(move v, string_from("--origincert"));
+  v = vec_push::<String>(move v, string_from(cert_path));
+  v = vec_push::<String>(move v, string_from("route"));
+  v = vec_push::<String>(move v, string_from("dns"));
+  v = vec_push::<String>(move v, string_from(tunnel_id));
+  v = vec_push::<String>(move v, string_from(fqdn));
+  return move v;
+}
+
+pub fn delete_args(cert_path: str, tunnel_id: str) -> Vec<String> ! alloc
+  ensures len(result) == 5
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("tunnel"));
+  v = vec_push::<String>(move v, string_from("--origincert"));
+  v = vec_push::<String>(move v, string_from(cert_path));
+  v = vec_push::<String>(move v, string_from("delete"));
+  v = vec_push::<String>(move v, string_from(tunnel_id));
+  return move v;
+}
+
+// `127.0.0.1:${metricsPort}`
+fn metrics_address(metrics_port: i64) -> String ! alloc
+  requires -9007199254740991 <= metrics_port && metrics_port <= 9007199254740991
+  ensures len(result) >= 11 && len(result) <= 27
+{
+  let mut s: String = string_with_capacity(32);
+  s = string_push_str(move s, "127.0.0.1:");
+  s = string_push_int(move s, metrics_port);
+  return move s;
+}
+
+pub fn run_args(metrics_port: i64, config_path: str, tunnel_id: str) -> Vec<String> ! alloc
+  requires -9007199254740991 <= metrics_port && metrics_port <= 9007199254740991
+  ensures len(result) == 10
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("tunnel"));
+  v = vec_push::<String>(move v, string_from("--no-autoupdate"));
+  v = vec_push::<String>(move v, string_from("--loglevel"));
+  v = vec_push::<String>(move v, string_from("info"));
+  v = vec_push::<String>(move v, string_from("--metrics"));
+  v = vec_push::<String>(move v, metrics_address(metrics_port));
+  v = vec_push::<String>(move v, string_from("--config"));
+  v = vec_push::<String>(move v, string_from(config_path));
+  v = vec_push::<String>(move v, string_from("run"));
+  v = vec_push::<String>(move v, string_from(tunnel_id));
+  return move v;
+}
+
+pub fn run_token_args(metrics_port: i64) -> Vec<String> ! alloc
+  requires -9007199254740991 <= metrics_port && metrics_port <= 9007199254740991
+  ensures len(result) == 7
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("tunnel"));
+  v = vec_push::<String>(move v, string_from("--no-autoupdate"));
+  v = vec_push::<String>(move v, string_from("--loglevel"));
+  v = vec_push::<String>(move v, string_from("info"));
+  v = vec_push::<String>(move v, string_from("--metrics"));
+  v = vec_push::<String>(move v, metrics_address(metrics_port));
+  v = vec_push::<String>(move v, string_from("run"));
+  return move v;
+}
