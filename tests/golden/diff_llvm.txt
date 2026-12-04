@@ -5596,7 +5596,7 @@ runtime|tests/runtime/lgaps18_word_mask.pruv	4 cases: ok 4	VT=f244d4be8f3e	Vt=90
 runtime|tests/runtime/lgaps20_option_fixed.pruv	4 cases: ok 4	VT=1a89ad4b7762	Vt=64cf9da70d5d	vT=6f548c999cbb	vt=57bbab13ac2b
 runtime|tests/runtime/lgaps9_str_bytes.pruv	4 cases: ok 4	VT=74f3934b10c9	Vt=dcdf549a225b	vT=71b658f2f96a	vt=894f080f9dce
 runtime|tests/runtime/lgllvm5_take_bytes_fail.pruv	4 cases: ok 4	VT=3eb61789814f	Vt=3eb61789814f	vT=806a7c9e9350	vt=806a7c9e9350
-runtime|tests/runtime/lgmapl3_host_map.pruv	4 cases: ok 4	VT=17e9c5ea0790	Vt=f1641b603477	vT=f6f968bbf9c9	vt=bcdf65e309d8
+runtime|tests/runtime/lgmapl3_host_map.pruv	4 cases: ok 4	VT=4c6d8e2fc625	Vt=acd6683ce615	vT=2d7d2e132376	vt=eb4a7df68342
 runtime|tests/runtime/lgmapl3_record_contains.pruv	4 cases: ok 4	VT=2787680e98e7	Vt=2787680e98e7	vT=0895e3146b65	vt=0895e3146b65
 runtime|tests/runtime/lgmapl3_text_value.pruv	4 cases: ok 4	VT=2d92acfb6204	Vt=b6333827b579	vT=a390d733ce9d	vt=23d836fc0fd3
 runtime|tests/runtime/lgmapl_contract_edge.pruv	4 cases: ok 4	VT=b18b49858a41	Vt=d84e0058c8dd	vT=1df7e8d0fe7f	vt=354b8b7596f9

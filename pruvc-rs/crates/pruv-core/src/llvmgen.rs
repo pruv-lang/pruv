@@ -1672,14 +1672,15 @@ pub(crate) fn host_opt_string(f: &Function, p: &Param) -> bool {
 /// borrowed native table (keys and String values point into the host map, cap 0) and frees only its table after
 /// the call. Like a read Vec<String> (LG-LLVM-4) it may sit next to read parameters only. Returns the value kind.
 pub(crate) fn host_map_param(f: &Function, p: &Param) -> Option<&'static str> {
-    if p.take || p.mode_pos.is_some() || !f.params.iter().all(|o| o.mode_pos.is_none() && !o.take) {
+    if p.take || p.mode_pos.is_some() || !p.ty.starts_with("hashmap") {
         return None;
     }
     let g = crate::gtype::GType::from_key(&p.ty);
     if g.name != "hashmap" || g.args.len() != 2 || g.args[0].to_key() != "string" {
         return None;
     }
-    match g.args[1].to_key().as_str() { "i64" => Some("i64"), "bool" => Some("bool"), "string" => Some("string"), _ => None }
+    let kind = match g.args[1].to_key().as_str() { "i64" => "i64", "bool" => "bool", "string" => "string", _ => return None };
+    f.params.iter().all(|o| o.mode_pos.is_none() && !o.take).then_some(kind)
 }
 
 /// LG-MAP-L3 (LG16-L2): a `HashMap<String, V>` entry result (V = i64 / bool / String) leaves through the out pointer as
@@ -2398,6 +2399,8 @@ pub struct FnGen<'a> {
     whole_var: Option<String>,
     // Exact bare payload reads that may take the slot on mutually exclusive paths.
     payload_moves: HashSet<*const Expr>,
+    /// LG-MAP-L3: map_get calls on a text-value table lowered as a borrowed match scrutinee (owned_match)
+    map_views: HashSet<*const Call>,
     /// P3: the let being lowered is a tail-filled alloc (tail_fill): the address of its alloc call and the bound k
     tail: Option<(usize, Expr)>,
     /// SD-LANG-20 end audit: shared failure pads (cleanup and stop), keyed by their canonical text
@@ -2457,6 +2460,7 @@ impl<'a> FnGen<'a> {
             unbox_next: false,
             whole_var: None,
             payload_moves: HashSet::new(),
+            map_views: HashSet::new(),
             tail: None,
             fail_pads: HashMap::new(),
             fail_allocas: HashSet::new(),
@@ -3532,8 +3536,14 @@ impl<'a> FnGen<'a> {
         // and nothing moves or is freed. Otherwise consume just the selected place; the remaining record fields stay live.
         // LG-MAP-L3 (LG16-L1): map_get on a native text-value table is a view of the entry's value (Rust
         // `m.get(k).map(String::as_str)`): the binder reads the payload and the table keeps ownership
+        // The view is only lowered with a named table (a variable or field) that outlives the arms; any other
+        // map_get on a text-value table is rejected below (no owned copy of the entry's value).
         let view = matches!(scrutinee, Expr::Call(c) if c.name == "map_get"
-            && native_map_call_ty(c).is_some_and(|t| matches!(native_map_unit(t), "strs" | "stro")));
+            && native_map_call_ty(c).is_some_and(|t| matches!(native_map_unit(t), "strs" | "stro"))
+            && matches!(c.args.first(), Some(Expr::Var(_) | Expr::FieldAccess(_))));
+        if let (true, Expr::Call(c)) = (view, scrutinee) {
+            self.map_views.insert(c as *const Call);
+        }
         let borrow = m.borrow || view;
         let value = if m.borrow {
             self.ev(scrutinee, false)?
@@ -9511,6 +9521,16 @@ impl<'a> FnGen<'a> {
                     region.remove(index);
                 }
                 let key = self.map_key_parts(key)?;
+                // The table owns the moved key and text value from here: drop their host handoff records so a later
+                // failure exit does not free them a second time.
+                if self.m.track_handoffs {
+                    self.ins(format!("call void @pruv_handoff_update(ptr {}, ptr null, i64 0)", key.a))?;
+                    if text {
+                        let path = if unit == "strs" { "0" } else { "1, 0" };
+                        let data = self.op(format!("extractvalue {lt} {}, {path}", value.a))?;
+                        self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr null, i64 0)"))?;
+                    }
+                }
                 let checks = self.m.foreign_requires || self.m.foreign_budget.is_some();
                 let old = if checks { Some(self.op(format!("load i64, ptr {}", map.a))?) } else { None };
                 let slot = self.op(format!("call ptr @pruv_{unit}_map_insert(ptr {}, ptr {}, i64 {}, i64 {})",
@@ -9544,6 +9564,9 @@ impl<'a> FnGen<'a> {
                 return Ok(V::new(Kind::I1, removed));
             }
             "map_get" => {
+                if matches!(unit, "strs" | "stro") && !self.map_views.contains(&(e as *const Call)) {
+                    return Err(g6_diag_err(e.line, e.col));
+                }
                 let (_, node) = self.native_map_lookup(e)?;
                 let present = self.op(format!("icmp ne ptr {node}, null"))?;
                 let slot = self.op(format!("getelementptr %pruv_{unit}_entry, ptr {node}, i32 0, i32 2"))?;
@@ -14125,7 +14148,7 @@ fn gen_llvm_body(
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
     let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
     let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()));
-    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p) || host_opt_string(f, p))) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
+    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some())) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
     let mut g6decls = String::new();

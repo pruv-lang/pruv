@@ -1091,8 +1091,10 @@ fn tree_count(t: Tree) -> i64
   [value type](tests/spec/r6e_5_text_value_mismatch.pruv)). LLVM (LG-MAP-L3, 2026-12-05) keeps them in the native
   String-keyed table: `map_insert` moves the owned value buffer in (an overwrite frees the old one), `map_get` reads a
   borrowed `str` view of the stored bytes (UTF-8, no copy) and the map drop frees each value once
-  ([runtime](tests/runtime/lgmapl3_text_value.pruv)); an `i64`-keyed map with `String` values stays
-  `codegen/unsupported_type` ([LLVM](tests/spec/r6e_5_text_value_llvm.pruv)).
+  ([runtime](tests/runtime/lgmapl3_text_value.pruv)); that view is only lowered as the scrutinee of a `match` on a
+  named map (a variable or field), and any other `map_get` on a text-value map, an `Option<String>`-value `map_get`
+  and an `i64`-keyed map with `String` values stay `codegen/unsupported_type`
+  ([LLVM](tests/spec/r6e_5_text_value_llvm.pruv)).
   `[u8]` keys are `type/foreign_owned_type` or an argument type mismatch. The verifier uses an integer map index `strkey(n, a)`, where `n`
   is the byte length, `a` is the byte array and `strkey` is one uninterpreted function without axioms.
   LLVM (L-2): `HashMap<String, i64>` and `HashMap<String, bool>` are the native open-addressed hash table of R-6e-5a

@@ -809,7 +809,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                         format!("call void @pruv_check_utf8(ptr %mvd.{q}, i64 %mvl.{q})"),
                         format!("%mv1.{q} = insertvalue {{ ptr, i64, i64 }} undef, ptr %mvd.{q}, 0"),
                         format!("%mv2.{q} = insertvalue {{ ptr, i64, i64 }} %mv1.{q}, i64 %mvl.{q}, 1"),
-                        format!("%mv3.{q} = insertvalue {{ ptr, i64, i64 }} %mv2.{q}, i64 %mvl.{q}, 2"),
+                        format!("%mv3.{q} = insertvalue {{ ptr, i64, i64 }} %mv2.{q}, i64 0, 2"),
                         format!("store {{ ptr, i64, i64 }} %mv3.{q}, ptr %ms.{q}"),
                     ]);
                 }

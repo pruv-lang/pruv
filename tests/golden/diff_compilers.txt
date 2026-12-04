@@ -3453,8 +3453,8 @@ runtime|runtime/lgaps20_option_fixed [default]	2 cases: exit 2	llvm=fbe59aa4010b
 runtime|runtime/lgaps9_str_bytes [--no-verify]	2 cases: exit 2	llvm=eda7db83fdd8	rust=b8ef49117032
 runtime|runtime/lgaps9_str_bytes [default]	2 cases: exit 2	llvm=ed3dba1fa674	rust=823b1249242b
 runtime|runtime/lgllvm5_take_bytes_fail	2 cases: exit 2	llvm=a61b72568cab	rust=a0cb436d6843
-runtime|runtime/lgmapl3_host_map [--no-verify]	2 cases: exit 2	llvm=d16ea48f3035	rust=e2f526c77792
-runtime|runtime/lgmapl3_host_map [default]	2 cases: exit 2	llvm=e57fbd3263fb	rust=87a7123eff61
+runtime|runtime/lgmapl3_host_map [--no-verify]	2 cases: exit 2	llvm=ed55747152e3	rust=e2f526c77792
+runtime|runtime/lgmapl3_host_map [default]	2 cases: exit 2	llvm=4ece8bd41699	rust=87a7123eff61
 runtime|runtime/lgmapl3_record_contains [--no-verify]	2 cases: exit 2	llvm=00ab321b84c2	rust=49edf0dd6273
 runtime|runtime/lgmapl3_record_contains [default]	2 cases: exit 2	llvm=22b59ed37ba4	rust=409d87d8ae26
 runtime|runtime/lgmapl3_text_value [--no-verify]	2 cases: exit 2	llvm=9e93f7578c75	rust=40a8f451ca86
