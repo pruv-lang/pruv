@@ -788,6 +788,35 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 ]);
             }
             pre.extend([format!("%next.{q} = add i64 %i.{q}, 1"), format!("br label %scan.{q}"), format!("done.{q}:")]);
+        } else if !field && crate::llvmgen::host_opt_string(f, p) {
+            // LGOPTSTR-L1: (present flag, ptr, len) -> internal { i1, { ptr, i64, i64 } } (a read view: cap = len); an
+            // absent value ignores ptr / len. The raw entry checks the Some bytes' UTF-8 (the `__typed` one drops it)
+            ext.push(format!("i64 %a.{q}.t"));
+            ext.push(format!("ptr %a.{q}.a"));
+            ext.push(format!("i64 %a.{q}.n"));
+            let msg = m.string("str length");
+            m.uses_repr = true;
+            let st = crate::llvmgen::st(&p.ty, false);
+            pre.extend([
+                // select first: an absent value's len may be poison, so only the selected len reaches the branch
+                format!("%c.{q}.t = icmp ne i64 %a.{q}.t, 0"),
+                format!("%a.{q}.s = select i1 %c.{q}.t, ptr %a.{q}.a, ptr null"),
+                format!("%a.{q}.l = select i1 %c.{q}.t, i64 %a.{q}.n, i64 0"),
+                format!("%c.{q}.bad = icmp ugt i64 %a.{q}.l, {}", 1u64 << 40),
+                format!("br i1 %c.{q}.bad, label %optlen.bad.{q}, label %optlen.ok.{q}"),
+                format!("optlen.bad.{q}:"),
+                format!("call void @pruv_panic_repr(i64 %a.{q}.l, ptr {msg})"),
+                "unreachable".into(),
+                format!("optlen.ok.{q}:"),
+                format!("call void @pruv_check_utf8(ptr %a.{q}.s, i64 %a.{q}.l)"),
+                format!("%c.{q}.v1 = insertvalue {st} zeroinitializer, i1 %c.{q}.t, 0"),
+                format!("%c.{q}.v2 = insertvalue {st} %c.{q}.v1, ptr %a.{q}.s, 1, 0"),
+                format!("%c.{q}.v3 = insertvalue {st} %c.{q}.v2, i64 %a.{q}.l, 1, 1"),
+                format!("%c.{q}.v = insertvalue {st} %c.{q}.v3, i64 %a.{q}.l, 1, 2"),
+                format!("%c.{q} = alloca {st}"),
+                format!("store {st} %c.{q}.v, ptr %c.{q}"),
+            ]);
+            args.push(format!("ptr %c.{q}"));
         } else if !field && crate::llvmgen::host_opt_u16(f, p) {
             // L-LG10: (present flag, ptr, len) -> internal { i1, { ptr, i64 } }; an absent value ignores ptr / len
             ext.push(format!("i64 %a.{q}.t"));
@@ -1321,7 +1350,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         }
     }
     let mut out = format!("define {} @pruv_abi_{}({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), body.join("\n"));
-    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str" || !p.take && crate::llvmgen::host_vec_string(f, p)) {
+    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str" || !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_opt_string(f, p)) {
         // G2 A5: the typed Rust binding passes a type-valid &[bool] through this entry, which has no byte check
         // G2 B2: the same for &str (the valid-UTF-8 check line is omitted)
         // LMAPAP-P1: the same for a read Vec<String> (`&[String]` views the binding builds): the per-element
@@ -1382,6 +1411,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 if tuple_inputs {
                     return !f.params.iter().any(|p| {
                         let q = mangle(&p.name);
+                        if crate::llvmgen::host_opt_string(f, p) {
+                            return *line == format!("  call void @pruv_check_utf8(ptr %a.{q}.s, i64 %a.{q}.l)");
+                        }
                         let check = match p.ty.as_str() {
                             "str" => "pruv_check_utf8", "array_bool" => "pruv_check_bool", _ => return false,
                         };
