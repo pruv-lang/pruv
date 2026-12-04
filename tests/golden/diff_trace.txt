@@ -1767,6 +1767,10 @@ must_reject|tests/must_reject/r6e_25_deque_scalar.pruv	1 case: obl=0 1	default=7
 must_reject|tests/must_reject/r6e_25_deque_second.pruv	1 case: obl=3 1	default=a07b8ebd3fae
 must_reject|tests/must_reject/r6e_25_deque_shift_index.pruv	1 case: obl=2 1	default=d29c225fcd40
 must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: obl=0 1	default=b1254d861fdc
+must_reject|tests/must_reject/r6f_11_u16_option_result.pruv	1 case: obl=0 1	default=6d314ac7acf8
+must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: obl=0 1	default=d506cce5bd97
+must_reject|tests/must_reject/r6f_8_string_error.pruv	1 case: obl=0 1	default=9c7171c1e816
+must_reject|tests/must_reject/r6f_9_inout_vec_string.pruv	1 case: obl=0 1	default=00830f758e47
 must_reject|tests/must_reject/r6p19_arg.pruv	1 case: obl=0 1	default=78c4c713bb2f
 must_reject|tests/must_reject/r6p19_arg_order.pruv	1 case: obl=0 1	default=48683ab0b9ff
 must_reject|tests/must_reject/r6p19_array_result.pruv	1 case: obl=0 1	default=6f2706b10bd9
@@ -2655,6 +2659,9 @@ runtime|tests/runtime/p12i_wrapping.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/p17b_rt_text_budget.pruv	1 case: obl=24 1	default=ca9f9c4b1477
 runtime|tests/runtime/p17b_rt_text_i64.pruv	1 case: obl=54 1	default=5100e088c2e6
 runtime|tests/runtime/p13_once_field_u16.pruv	1 case: obl=7 1	default=ae123999007b
+runtime|tests/runtime/p13_once_field_u16.pruv	1 case: obl=7 1	default=ae123999007b
+runtime|tests/runtime/p17b_rt_text_budget.pruv	1 case: obl=24 1	default=ca9f9c4b1477
+runtime|tests/runtime/p17b_rt_text_i64.pruv	1 case: obl=54 1	default=5100e088c2e6
 runtime|tests/runtime/p1_r_bounds.pruv	1 case: obl=9 1	default=77d824b47af1
 runtime|tests/runtime/p1_r_cast_fail.pruv	1 case: obl=1 1	default=13a323fd211c
 runtime|tests/runtime/p1_r_overflow.pruv	1 case: obl=2 1	default=b433b6e47ab5

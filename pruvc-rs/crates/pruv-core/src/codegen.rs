@@ -8183,7 +8183,9 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
         lines
     }
     let owned_boundary = |key: &str| key == "string" || key.starts_with("vec<");
-    if !owned_boundary(&f.ret) && !f.params.iter().any(|p| owned_boundary(&p.ty)
+    // R-6f-11: a read `Option<[u16]>` entry parameter checks the `Some` array length too.
+    let u16_option = |key: &str| GType::from_key(key) == GType::new("option", vec![GType::array_u16()]);
+    if !owned_boundary(&f.ret) && !f.params.iter().any(|p| owned_boundary(&p.ty) || u16_option(&p.ty)
         || p.mode_pos.is_some() && g.table.decl(&p.ty).is_some()) {
         return Vec::new();
     }
@@ -8191,7 +8193,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     // Other public entries already check direct String parameters in len_guard.
     let mut lines: Vec<_> = f.params.iter().filter(|p| p.ty.starts_with("vec<")
         || p.ty == "string" && g.raw.as_deref() == Some("crate")
-        || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string())
+        || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string() || u16_option(&p.ty))
         .flat_map(|p| visit(&GType::from_key(&p.ty), &p.name, g, &mut helpers)).collect();
     lines.extend(helpers.into_values());
     lines

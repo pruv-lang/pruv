@@ -246,6 +246,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.append(HERE)
 import compiler_driver as CD  # noqa: E402
+import llvm_lto  # noqa: E402
 
 RUSTC = shutil.which("rustc") or os.path.expanduser("~/.cargo/bin/rustc")
 CLANG = shutil.which("clang") or "/usr/bin/clang"
@@ -254,7 +255,7 @@ RUNTIME_C = os.path.join(ROOT, "pruvc/runtime.c")
 DRIVER = None    # compiler_driver.Driver, set in main() (--compiler/--compiler-path)
 IR_TOOL = None   # --ir-tool PATH: pruvc-ir-tool for .ll -> object and runtime object (None: clang)
 WORK = None  # temp dir, set in main()
-_rt_cache = {}  # count_allocs -> (object path or None, error or None)
+_rt_cache = {}  # (count_allocs, lto) -> (object path or None, error or None)
 _rt_lock = threading.Lock()
 
 
@@ -287,12 +288,19 @@ def pruvc_llvm(src, ll, rs, flags=()):
     return pruvc(src, ll, ["--rust-bindings", rs] + list(flags), "llvm")
 
 
-def runtime_object(count_allocs):
+def runtime_object(count_allocs, lto=None):
     """runtime.c object for the variant, compiled once (thread-safe). Returns (path, error).
-    With --ir-tool: `IR_TOOL runtime -o OUT.o --variant rust [--count-allocs]`; else clang."""
+    With --ir-tool: `IR_TOOL runtime -o OUT.o --variant rust [--count-allocs]`; with an LTO plan: ThinLTO bitcode;
+    else clang."""
     with _rt_lock:
-        if count_allocs not in _rt_cache:
-            rt_o = os.path.join(WORK, "runtime%s.o" % ("_count" if count_allocs else ""))
+        key = (count_allocs, bool(lto))
+        if key not in _rt_cache:
+            rt_o = os.path.join(WORK, "runtime%s%s.o" % ("_count" if count_allocs else "", "_lto" if lto else ""))
+            if lto:
+                err = llvm_lto.bitcode(lto["clang"], RUNTIME_C, rt_o, ["-std=c11", "-DPRUV_RUST_ALLOCATOR"] +
+                                       (["-DPRUV_COUNT_ALLOCS"] if count_allocs else []))
+                _rt_cache[key] = (None, err) if err else (rt_o, None)
+                return _rt_cache[key]
             if IR_TOOL:
                 cmd = [IR_TOOL, "runtime", "-o", rt_o, "--variant", "rust"] + (["--count-allocs"] if count_allocs else [])
                 label = "pruvc-ir-tool (runtime)"
@@ -303,14 +311,14 @@ def runtime_object(count_allocs):
             try:
                 c = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
                 if c.returncode != 0:
-                    _rt_cache[count_allocs] = (None, label + ": " + (c.stderr or c.stdout)[-400:])
+                    _rt_cache[key] = (None, label + ": " + (c.stderr or c.stdout)[-400:])
                 else:
-                    _rt_cache[count_allocs] = (rt_o, None)
+                    _rt_cache[key] = (rt_o, None)
             except subprocess.TimeoutExpired:
-                _rt_cache[count_allocs] = (None, label + ": timeout")
+                _rt_cache[key] = (None, label + ": timeout")
             except OSError as e:
-                _rt_cache[count_allocs] = (None, label + ": cannot execute: %s" % e)
-        return _rt_cache[count_allocs]
+                _rt_cache[key] = (None, label + ": cannot execute: %s" % e)
+        return _rt_cache[key]
 
 
 _proc_child = {}   # "r" -> (absolute path or None, error or None)
@@ -337,6 +345,13 @@ def llvm_objects(ll, stem, work, count_allocs=False):
     """gen.ll to an object in work (clang, or `IR_TOOL obj IN.ll -o OUT.o -mcpu=native` with --ir-tool);
     runtime object is shared. Returns (rustc link args, error or None)."""
     gen_o = os.path.join(work, stem + "_gen.o")
+    lto = {} if IR_TOOL else llvm_lto.plan(RUSTC, CLANG)
+    if "clang" in lto:   # LG-4: ThinLTO bitcode + linker-plugin-lto (tests/llvm_lto.py)
+        err = llvm_lto.bitcode(lto["clang"], ll, gen_o, cpu=lto.get("cpu"))
+        if err:
+            return [], err
+        rt_o, err = runtime_object(count_allocs, lto)
+        return ([], err) if err else (llvm_lto.link_args(lto, [gen_o, rt_o]), None)
     if IR_TOOL:
         cmd, label = [IR_TOOL, "obj", ll, "-o", gen_o, "-mcpu=native"], "pruvc-ir-tool (gen.ll)"
     else:
@@ -1908,6 +1923,9 @@ def main():
         shutil.rmtree(WORK, ignore_errors=True)
     print("compiler: %s" % DRIVER.name)
     print("object path: %s" % ("pruvc-ir-tool (%s)" % IR_TOOL if IR_TOOL else "clang"))
+    if not IR_TOOL and llvm_lto._plan:   # only filled when an llvm row was built
+        p = llvm_lto.plan(RUSTC, CLANG)
+        print("llvm link: %s" % ("lto (%s)" % p["clang"] if "clang" in p else "objects (%s)" % p["reason"]))
     print("TOTAL %d/%d" % (passed, total))
     rc = 0 if passed == total else 1
     if saved_rows is not None:
