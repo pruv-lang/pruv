@@ -1,0 +1,9 @@
+// spec: R-6f-16 reject
+// R-6f-16 admits String and Option<String> fields only: a struct result that also holds an Option<Vec<i64>> field
+// stays rejected (R-6e-31a).
+pub struct Out { name: String, ids: Option<Vec<i64>> }
+
+pub fn f(n: i64) -> Out ! alloc
+{
+  return Out { name: string_new(), ids: None };
+}

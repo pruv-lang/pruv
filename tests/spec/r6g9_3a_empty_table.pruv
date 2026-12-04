@@ -1,0 +1,24 @@
+// spec: R-6g9-3a accept
+// R-6g9-3a (LMAPCB-G1): `[]` against `[T; 0]` is the empty array literal, so a generated table can be empty.
+pub fn count_hit(x: str) -> i64
+  ensures result == 0
+{
+  let names: [str; 0] = [];
+  let mut i: i64 = 0;
+  let mut n: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names) && n == 0
+    decreases len(names) - i
+  {
+    if string_eq(names[i], x) { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+pub fn none_len() -> i64
+  ensures result == 0
+{
+  let ks: [i64; 0] = [];
+  return len(ks);
+}

@@ -1845,6 +1845,7 @@ must_reject|must_reject/r6e_25_deque_vec.pruv	2 cases: exit 2	llvm=bfd6628e757e	
 must_reject|must_reject/r6f_11_u16_option_result.pruv	2 cases: exit 2	llvm=27c3e8ebbb0b	rust=27c3e8ebbb0b
 must_reject|must_reject/r6f_12_inout_vec_string.pruv	2 cases: exit 2	llvm=7824f6ad7637	rust=7824f6ad7637
 must_reject|must_reject/r6f_12_option_vec_string.pruv	2 cases: exit 2	llvm=e78d28546b12	rust=e78d28546b12
+must_reject|must_reject/r6f_16_option_vec_field.pruv	2 cases: exit 2	llvm=e02bcd9d5f99	rust=e02bcd9d5f99
 must_reject|must_reject/r6f_7_escape.pruv	2 cases: exit 2	llvm=be7795e55136	rust=be7795e55136
 must_reject|must_reject/r6f_7_from_dup.pruv	2 cases: exit 2	llvm=3c8a58f2fd61	rust=3c8a58f2fd61
 must_reject|must_reject/r6f_7_from_empty.pruv	2 cases: exit 2	llvm=b5dbca95c4e0	rust=b5dbca95c4e0
