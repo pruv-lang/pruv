@@ -1,0 +1,321 @@
+// LMAP-DW: Lair b64726c5 src/backend/delegation-activity.ts, `record` / `take` / `progress` / `markDropped` of
+// `createDelegationActivity` as one fold over a delegation's event list, `attachActivity` as a verdict code, and the
+// UTF-16 unit cuts of `slice(0, n)` / `slice(-n)` as byte ends, in the shape of hand/actfold.rs. Constants of
+// delegation-activity.ts:8 and src/shared/delegation-types.ts:65-67, the kind / state lists of
+// src/shared/schedule-lists.ts:19-20 as codes (README.md "Entries"). The id -> slot map is a local HashMap<String, i64>
+// read with `map_get` and written with `map_insert` (no map_contains on rs/llvm).
+
+// an owned copy of a borrowed text (the hand's `to_owned` for map keys)
+fn own(w: str) -> String ! alloc
+{
+  return string_from(w);
+}
+
+// SEEN_MAX (delegation-activity.ts:8)
+pub fn seen_max() -> i64
+  ensures result == 10000
+{
+  return 10000;
+}
+
+// DELEGATION_ACTIVITY_MAX / _TARGET_MAX / _OUTPUT_MAX (delegation-types.ts:65-67)
+pub fn activity_max() -> i64
+  ensures result == 300
+{
+  return 300;
+}
+
+pub fn target_max() -> i64
+  ensures result == 500
+{
+  return 500;
+}
+
+pub fn output_max() -> i64
+  ensures result == 600
+{
+  return 600;
+}
+
+// `run.last = item.title.slice(0, 200)` and the default tool `item.title.slice(0, 100)`
+pub fn last_max() -> i64
+  ensures result == 200
+{
+  return 200;
+}
+
+pub fn tool_max() -> i64
+  ensures result == 100
+{
+  return 100;
+}
+
+// kinds: read 0, search 1, list 2, command 3, web 4, edit 5, other 6; states: started 0, ok 1, error 2, unknown 3
+pub fn kind_count() -> i64
+  ensures result == 7
+{
+  return 7;
+}
+
+pub fn kind_other() -> i64
+  ensures result == 6
+{
+  return 6;
+}
+
+pub fn state_count() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+pub fn state_started() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+pub fn state_error() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+pub fn state_unknown() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+// the UTF-16 width of the char a byte starts: 0 for a continuation byte, 2 for a 4-byte lead, else 1
+fn width(c: i64) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (c < 128 || (c >= 192 && c < 240)) ==> result == 1
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures c >= 240 ==> result == 2
+{
+  let mut w: i64 = 0;
+  if c < 128 || c >= 192 {
+    w = 1;
+  }
+  if c >= 240 {
+    w = 2;
+  }
+  return w;
+}
+
+// `t.slice(0, units)`: the byte end of the longest char prefix of at most `units` UTF-16 units
+pub fn cut_head(t: str, units: i64) -> i64
+  ensures 0 <= result && result <= len(t)
+  ensures units >= 2 * len(t) ==> result == len(t)
+  ensures (len(t) > 0 && units <= 0 && t[0] < 128) ==> result == 0
+{
+  let mut u: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= i && i <= len(t) && 0 <= u && u <= 2 * i
+    invariant (i > 0 && t[0] < 128) ==> units >= 1
+    decreases len(t) - i
+  {
+    let w: i64 = width(t[i]);
+    if w > 0 {
+      if u + w > units {
+        return i;
+      }
+      u = u + w;
+    }
+    i = i + 1;
+  }
+  return len(t);
+}
+
+// `t.slice(-units)`: the byte start of the longest char suffix of at most `units` UTF-16 units
+pub fn cut_tail(t: str, units: i64) -> i64
+  ensures 0 <= result && result <= len(t)
+  ensures units >= 2 * len(t) ==> result == 0
+  ensures (len(t) > 0 && units <= 0 && t[len(t) - 1] < 128) ==> result == len(t)
+{
+  let mut u: i64 = 0;
+  let mut i: i64 = len(t);
+  let mut start: i64 = len(t);
+  while i > 0
+    invariant 0 <= i && i <= start && start <= len(t) && 0 <= u && u <= 2 * (len(t) - i)
+    invariant (i == len(t)) ==> (u == 0 && start == len(t))
+    invariant (i < len(t) && len(t) > 0 && t[len(t) - 1] < 128) ==> units >= 1
+    decreases i
+  {
+    i = i - 1;
+    let w: i64 = width(t[i]);
+    if w > 0 {
+      if u + w > units {
+        return start;
+      }
+      u = u + w;
+      start = i;
+    }
+  }
+  return 0;
+}
+
+// attachActivity: 0 nothing (total <= 0), 1 the summary only, 2 the summary and the details
+pub fn attach_verdict(total: i64, kept: i64) -> i64
+  ensures total <= 0 ==> result == 0
+  ensures (total > 0 && kept > 0) ==> result == 2
+  ensures (total > 0 && kept <= 0) ==> result == 1
+{
+  if total <= 0 {
+    return 0;
+  }
+  if kept > 0 {
+    return 2;
+  }
+  return 1;
+}
+
+// `record` over the events in order (+ `markDropped` when `dropped != 0`), then `take` / `progress`. Packed result:
+// per event its slot (>= 0, a kept detail), -1 (no kept detail), -2 (a new id over SEEN_MAX, ignored); per kept detail
+// its final kind, state; then total, the 7 kind counts, failed, unconfirmed, capped, tools, the event that set `last`.
+pub fn fold_activity(ids: Vec<String>, has_kind: [i64], kind: [i64], has_state: [i64], state: [i64], dropped: i64)
+  -> Vec<i64> ! alloc
+  requires len(ids) < 1000000000
+  requires len(has_kind) == len(ids) && len(kind) == len(ids) && len(has_state) == len(ids) && len(state) == len(ids)
+  requires forall k in 0..len(ids): has_kind[k] != 1 || (0 <= kind[k] && kind[k] < 7)
+  requires forall k in 0..len(ids): has_state[k] != 1 || (0 <= state[k] && state[k] < 4)
+  ensures len(result) >= len(ids) + 13
+  ensures forall k in 0..len(ids): -2 <= result[k] && result[k] < 300
+  ensures len(ids) <= 10000 ==> (forall k in 0..len(ids): result[k] >= -1)
+  ensures dropped != 0 ==> result[len(result) - 3] == 1
+  ensures -1 <= result[len(result) - 1] && result[len(result) - 1] < len(ids)
+  ensures len(ids) == 0 ==> (len(result) == 13 && result[0] == 0 && result[len(result) - 2] == 0)
+{
+  let n: i64 = len(ids);
+  let mut cap: i64 = n;
+  if cap > seen_max() {
+    cap = seen_max();
+  }
+  let mut slot_of: HashMap<String, i64> = map_new::<String, i64>();
+  let mut slot_kind: [i64] = alloc(cap, 0);
+  let mut slot_state: [i64] = alloc(cap, 0);
+  let mut kinds: [i64] = alloc(kind_count(), 0);
+  let mut states: [i64] = alloc(state_count(), 0);
+  let mut used: i64 = 0;
+  let mut tools: i64 = 0;
+  let mut capped: i64 = 0;
+  if dropped != 0 {
+    capped = 1;
+  }
+  let mut last: i64 = -1;
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && 0 <= used && used <= i && used <= cap && len(out) == i && len(slot_of) <= used
+    invariant cap <= n && cap <= 10000 && (n <= 10000 ==> cap == n)
+    invariant len(slot_kind) == cap && len(slot_state) == cap && len(kinds) == 7 && len(states) == 4
+    invariant forall q in 0..used: 0 <= slot_kind[q] && slot_kind[q] < 7 && 0 <= slot_state[q] && slot_state[q] < 4
+    invariant forall c in 0..7: 0 - i <= kinds[c] && kinds[c] <= i
+    invariant forall c in 0..4: 0 - i <= states[c] && states[c] <= i
+    invariant 0 <= tools && tools <= i && -1 <= last && last < i
+    invariant (capped == 0 || capped == 1) && (dropped != 0 ==> capped == 1)
+    invariant forall k in 0..len(out): -2 <= out[k] && out[k] < 300
+    invariant n <= 10000 ==> (forall k in 0..len(out): out[k] >= -1)
+    decreases n - i
+  {
+    match map_get::<String, i64>(slot_of, vec_get::<String>(ids, i)) {
+      None => {
+        if used >= cap {
+          capped = 1;
+          out = vec_push::<i64>(move out, -2);
+        } else {
+          let mut k: i64 = kind_other();
+          if has_kind[i] == 1 {
+            k = kind[i];
+          }
+          let mut s: i64 = state_unknown();
+          if has_state[i] == 1 {
+            s = state[i];
+          }
+          slot_of = map_insert::<String, i64>(move slot_of, own(vec_get::<String>(ids, i)), used);
+          slot_kind[used] = k;
+          slot_state[used] = s;
+          kinds[k] = kinds[k] + 1;
+          states[s] = states[s] + 1;
+          tools = tools + 1;
+          last = i;
+          if used < activity_max() {
+            out = vec_push::<i64>(move out, used);
+          } else {
+            capped = 1;
+            out = vec_push::<i64>(move out, -1);
+          }
+          used = used + 1;
+        }
+      },
+      Some(slot) => {
+        // a stored slot is below `used` (map_get carries no fact about values, LMAPDO-V1: the hand has the same guard)
+        if slot < 0 || slot >= used {
+          out = vec_push::<i64>(move out, -1);
+        } else {
+          let ks: i64 = slot_state[slot];
+          let kk: i64 = slot_kind[slot];
+          let mut s: i64 = ks;
+          if has_state[i] == 1 && (state[i] != state_started() || ks == state_started()) {
+            s = state[i];
+          }
+          let mut k: i64 = kk;
+          if has_kind[i] == 1 {
+            k = kind[i];
+          }
+          if s != ks {
+            states[ks] = states[ks] - 1;
+            states[s] = states[s] + 1;
+            slot_state[slot] = s;
+          }
+          if k != kk {
+            kinds[kk] = kinds[kk] - 1;
+            kinds[k] = kinds[k] + 1;
+            slot_kind[slot] = k;
+          }
+          if slot < activity_max() {
+            out = vec_push::<i64>(move out, slot);
+          } else {
+            out = vec_push::<i64>(move out, -1);
+          }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  let mut kept: i64 = used;
+  if kept > activity_max() {
+    kept = activity_max();
+  }
+  let mut q: i64 = 0;
+  while q < kept
+    invariant 0 <= q && q <= kept && kept <= used && len(out) == n + 2 * q
+    invariant forall k in 0..n: -2 <= out[k] && out[k] < 300
+    invariant n <= 10000 ==> (forall k in 0..n: out[k] >= -1)
+    decreases kept - q
+  {
+    out = vec_push::<i64>(move out, slot_kind[q]);
+    out = vec_push::<i64>(move out, slot_state[q]);
+    q = q + 1;
+  }
+  out = vec_push::<i64>(move out, used);
+  let mut c: i64 = 0;
+  while c < kind_count()
+    invariant 0 <= c && c <= 7 && len(out) == n + 2 * kept + 1 + c
+    invariant forall k in 0..n: -2 <= out[k] && out[k] < 300
+    invariant n <= 10000 ==> (forall k in 0..n: out[k] >= -1)
+    invariant n == 0 ==> out[0] == 0
+    decreases 7 - c
+  {
+    out = vec_push::<i64>(move out, kinds[c]);
+    c = c + 1;
+  }
+  out = vec_push::<i64>(move out, states[state_error()]);
+  out = vec_push::<i64>(move out, states[state_started()] + states[state_unknown()]);
+  out = vec_push::<i64>(move out, capped);
+  out = vec_push::<i64>(move out, tools);
+  out = vec_push::<i64>(move out, last);
+  return move out;
+}
