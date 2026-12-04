@@ -1,0 +1,27 @@
+// spec: R-6f-12 accept
+// LG-27: a bare owned Vec<String> result moves to the Rust host by value.
+pub fn words(s: str) -> Vec<String> ! alloc
+  requires len(s) <= 1000
+  ensures len(result) == 2
+{
+  let mut w: Vec<String> = vec_new::<String>();
+  let mut o: String = string_new();
+  o = string_push_str(move o, s);
+  w = vec_push::<String>(move w, move o);
+  let mut t: String = string_new();
+  t = string_push_str(move t, "end");
+  w = vec_push::<String>(move w, move t);
+  return move w;
+}
+pub fn again(take words: Vec<String>) -> Vec<String> ! alloc
+  requires len(words) < 1000
+{
+  let mut w: Vec<String> = move words;
+  let mut s: String = string_new();
+  s = string_push_str(move s, "z");
+  w = vec_push::<String>(move w, move s);
+  return move w;
+}
+pub fn none() -> Vec<String> ! alloc {
+  return vec_new::<String>();
+}

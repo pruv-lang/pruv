@@ -1,0 +1,26 @@
+// spec: R-6f-9 accept
+// L-LG13 audit: a taken Vec<String> edited in place (drain / reserve / truncate) before a failing inner check (the
+// take handoff must see the new buffer and length, also for an empty vector's first allocation), a module with no string literal, and an int parameter named `drop`.
+pub fn count(words: Vec<String>) -> i64
+  requires len(words) <= 1000
+{
+  return len(words);
+}
+
+fn need(n: i64) -> i64
+  requires n < 2
+{
+  return n;
+}
+
+pub fn cut(take words: Vec<String>, drop: i64, k: i64) -> i64 ! alloc
+  requires len(words) < 1000 && drop >= 0 && drop <= len(words)
+{
+  let mut w: Vec<String> = move words;
+  vec_drain::<String>(inout w, 0, drop);
+  vec_reserve::<String>(inout w, 40);
+  vec_truncate::<String>(inout w, 2);
+  let r: i64 = need(k);
+  vec_clear::<String>(inout w);
+  return r + len(w);
+}

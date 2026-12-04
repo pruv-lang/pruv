@@ -1,0 +1,10 @@
+// spec: R-6f-11 reject
+// The LLVM backend reads an Option<[u16]> host parameter only next to plain bool / integer parameters (L-LG10);
+// beside a str parameter it stays rejected.
+pub fn f(o: Option<[u16]>, s: str) -> bool
+{
+  match o {
+    Some(v) => { return len(v) > len(s); }
+    None => { return false; }
+  }
+}
