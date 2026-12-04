@@ -367,6 +367,29 @@ Tightened after the debate (`0d3535db`):
   structure diff vs hand 0, perf Pruv/hand svg M 0.95-1.00, L 1.19-1.32, offset 0.71-0.77, 0 allocs; Number via
   trusted jsnum (LMAPAF-G1); svgImage box as flag + f64 fields (LG-26 shape), no wait.
 - Status: TIDY-FZ3: closed (2026-12-04). bench/fuzz/run.py g2 `need_more()` now also waits for `--rejected-sample` + 5 rejected programs (bounded by `--max-candidates`); seeds 6059/6007/6014 at `--programs 60 --rejected-sample 20` give 25 rejected safe-mode builds each, rc=0. ci/m3/compare_spike.py rc=1 was not a solver change but three deliberate Rust-side changes against the frozen Python reference: CI-1a query head (timeout 60000 + rlimit 20M vs timeout 8000), L-gaps 23 lemma stage first for aggregate goals, SD-LANG-21 datatype symbols without declaration index; the tool now reports each by name and counts it, anything else still fails. Normal run rc=0 (58/58, known: CI-1a 58, SD-LANG-21 14, L-gaps23 7), self-test PASS.
+- Status: LG-LLVM-2 (2026-12-04): LG-27 done on rs/llvm (bare `Vec<String>` result; narration progress runs on both backends,
+  allocations equal hand); entry glue adopts owned String / Vec<String> results (no copy, no UTF-8 re-check) and
+  read Vec<String> params use stack views. Carried: LG-25, pathcmp two-module link, pathcmp body allocations on llvm,
+  take Vec<String> param copy.
+- Status: LMAP-AH: bench/l3/fontfile ports Lair 657ef63e font-file.ts (`sniffFont`, `readFontInfo` with Mac Roman /
+  UTF-16BE name decoding, `sfntTables`, `woff2Layout` with base128): hand-first, structure diff 0, 3606 judged cases 0
+  unexplained on rs/rust and rs/llvm (KD-1 Unicode trim judged by the spec), mutants 13/13. Perf (PC lane) 0.81-1.11x
+  with equal allocations except family 1.24-1.39x rs/rust and 2.04-2.15x rs/llvm (LMAPAH-G2). New gaps: LMAPAH-G1, LMAPAH-G2.
+- Status: LMAP-AG: bench/l3/ruletargets ports Lair 657ef63e rule-targets.ts whole (targetsFor engine/fact plan with Set as
+  a contains-checked `Vec<i64>`, linkTargetOf, bridgeSourceOf, claudeFileOf, linkLineOf, hasAgentsLink fence / inline-code
+  / link byte loops): hand-first, structure diff 0, 136153 judged cases 0 unexplained on rs/rust and rs/llvm (rs/llvm via
+  the flat `targets_for_codes` driver after the checked LG-27 LLVM-half refusal; LG-28 `Vec<i64>` params), mutants 11/11.
+  Perf on a loaded PC lane (carried) rs/rust 1.06-1.16x, rs/llvm 0.89-0.95x; link lane 2 extra allocs from
+  `string_to_str` copies. No KD; no new LG rows (vec_reserve of a struct Vec and string_to_str copies noted).
+- Status: LMAP-AI: bench/l3/importcsv ports six import checks from Lair 657ef63e (parseCsv, mapPasswordRows,
+  zipUncompressedTotal, looksBinary, safeDownloadName, completionBlockedName), hand Rust first; 4160 cases 0 unexplained
+  differences on rs/rust and rs/llvm (parse_csv / map_password_rows wait on rs/llvm, exact unsupported_type asserted),
+  KD-1/2/3 judged by spec, 39/39 mutants killed, structure diff 0, perf ratio about 0.72-1.00 (noisy PC lane, quiet run
+  carried); new gap LMAPAI-G1 (nested Vec<Vec<String>> result).
+- Status: SD47-R27-2: verifier R-7-8 (227cf9c2): while-loop iteration VCs drop quantified path facts sharing no
+  atom (constant or field projection chain) with the loop's values; accept/reject spec tests + must_reject,
+  goldens regenerated after the 6ff1/d199 merges, budget m4 proof time not grown. Codex read::finish hand shape
+  (SHAPE-DIFF-48 item 1) not landed yet: first lane run hit the 3600 s wall, rerun with the atom rule carried.
 
 ## 9. Toward replacing Lair
 
