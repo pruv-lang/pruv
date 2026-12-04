@@ -1,0 +1,6 @@
+// spec: R-6e-27 reject (LG-MAP-L: a HashSet field still needs the Rust backend on LLVM; parameters and results do not)
+struct Bag { s: HashSet<i64> }
+
+fn f(b: Bag) -> i64 {
+  return len(b.s);
+}

@@ -1,1 +1,1 @@
-{"stage":"codegen","code":"unsupported_type","backend":"llvm"}
+{"backend": "llvm", "gen_contains": ["@pruv_str_map_find", "@pruv_g6_v1_pruv_g6_map_contains__i__b", "contains_key(&k)"]}

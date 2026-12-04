@@ -1,0 +1,54 @@
+// LG-MAP-L (LMAPCF-G3): HashSet<i64> / HashSet<String> as fn results and read params on both back ends, the shape hand
+// Rust writes (`-> HashSet<_>`, `&HashSet<_>`). On rs/llvm the set keeps the layout LG-SET-1 gave locals.
+fn grams(n: i64) -> HashSet<i64> ! alloc
+  requires n >= 0 && n < 100
+  ensures len(result) <= n
+{
+  let mut a: HashSet<i64> = set_new::<i64>();
+  let mut i: i64 = 0;
+  while i < n invariant i >= 0 && i <= n && len(a) <= i decreases n - i {
+    let x: bool = set_insert::<i64>(inout a, i * 3);
+    i = i + 1;
+  }
+  return move a;
+}
+
+fn words(w: str) -> HashSet<String> ! alloc
+  ensures len(result) <= 2
+{
+  let mut b: HashSet<String> = set_new::<String>();
+  let y: bool = set_insert::<String>(inout b, string_from("k"));
+  let z: bool = set_insert::<String>(inout b, string_from(w));
+  return move b;
+}
+
+fn hits(a: HashSet<i64>, b: HashSet<String>, k: i64, w: str) -> i64
+  ensures result >= 0 && result <= 11
+{
+  let mut r: i64 = 0;
+  if set_contains::<i64>(a, k) { r = r + 1; }
+  if set_contains::<String>(b, w) { r = r + 10; }
+  return r;
+}
+
+fn common(a: HashSet<i64>, c: HashSet<i64>, n: i64) -> i64
+  requires n >= 0 && n < 100
+  ensures result >= 0 && result <= n
+{
+  let mut i: i64 = 0;
+  let mut r: i64 = 0;
+  while i < n invariant i >= 0 && i <= n && r >= 0 && r <= i decreases n - i {
+    if set_contains::<i64>(a, i) && set_contains::<i64>(c, i) { r = r + 1; }
+    i = i + 1;
+  }
+  return r;
+}
+
+pub fn run(n: i64) -> i64 ! alloc
+  requires n >= 0 && n < 50
+{
+  let a: HashSet<i64> = grams(n);
+  let c: HashSet<i64> = grams(n / 2);
+  let b: HashSet<String> = words("zz");
+  return hits(a, b, 3, "k") + hits(a, b, 4, "q") * 100 + common(a, c, n) * 1000 + len(a) * 100000 + len(b) * 10000000;
+}

@@ -1,4 +1,24 @@
-// spec: R-6e-27 reject (LG-SET-1: a HashSet stays a local on the LLVM backend; no set parameter or result)
-fn f(s: HashSet<i64>) -> i64 ! alloc {
-  return len(s);
+// spec: R-6e-27 accept (LG-MAP-L, LMAPCF-G3: a HashSet is a read parameter and a fn result on the LLVM backend, the
+// same layout LG-SET-1 gave locals: a host HashSet<i64> handle, the native String-keyed table)
+fn mk(n: i64) -> HashSet<i64> ! alloc {
+  let mut a: HashSet<i64> = set_new::<i64>();
+  let x: bool = set_insert::<i64>(inout a, n);
+  return move a;
+}
+
+fn mkw() -> HashSet<String> ! alloc {
+  let mut b: HashSet<String> = set_new::<String>();
+  let y: bool = set_insert::<String>(inout b, string_from("k"));
+  return move b;
+}
+
+fn f(s: HashSet<i64>, t: HashSet<String>, n: i64) -> i64 {
+  if set_contains::<i64>(s, n) && set_contains::<String>(t, "k") { return len(s) + len(t); }
+  return 0;
+}
+
+pub fn g(n: i64) -> i64 ! alloc {
+  let s: HashSet<i64> = mk(n);
+  let t: HashSet<String> = mkw();
+  return f(s, t, n);
 }

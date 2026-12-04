@@ -67,9 +67,9 @@ None in the ports. Unicode work is on the host and does not reach the ports: KD-
 
 | Check | rs/rust | rs/llvm |
 |---|---|---|
-| verify + compile | ok | off: `bigrams -> HashSet<i64>` refused ("HashSet needs the Rust backend", LMAPCF-G3; LG-SET-1 admits set locals only) |
-| cases (3038: 38 fixed + 3000 random, seed 1; 1616 with a match) | 0 unexplained differences, hand and Pruv | off |
-| mutants (Mac) | 7/7 detected: no_min_shared 106, containment_strict 9, containment_3_5 139, tie_last_wins 263, early_return_le 95, no_dedupe 51, key_sum 185 cases | off |
+| verify + compile | ok | ok (LG-MAP-L: `bigrams -> HashSet<i64>` fn result, LMAPCF-G3 closed) |
+| cases (3038: 38 fixed + 3000 random, seed 1; 1616 with a match) | 0 unexplained differences, hand and Pruv | 0 unexplained differences (Mac, 2026-12-05) |
+| mutants (Mac) | 7/7 detected: no_min_shared 106, containment_strict 9, containment_3_5 139, tie_last_wins 263, early_return_le 95, no_dedupe 51, key_sum 185 cases | 7/7 detected, same counts |
 
 Contracts: `-1 <= result < len(texts)`, `len(candidate) <= 4 ==> -1`, `len(texts) == 0 ==> -1`, gram counts bounded
 by the text length. These are also true for an always -1 body (proof weakness, as in memtext): the judge and the
@@ -90,10 +90,11 @@ Structure diff = 0.
 rs/rust, 9 candidates per round (4 hits, 3 misses, 2 short), memories of 20-200 code points (Hangul, ASCII, digits),
 median of 9, allocations equal (3852 / 385589 per round):
 
-| Cell | PC Linux ratio Pruv / hand | Mac (load ~40) |
-|---|---|---|
-| M 100 memories | 1.043 | 2.06, then 0.98-0.99 on rerun |
-| L 10,000 memories | 1.022 | 1.90, then 0.75 on rerun |
+| Cell | PC Linux ratio Pruv / hand | Mac (load ~40) | rs/llvm, PC Linux (LG-MAP-L) |
+|---|---|---|---|
+| M 100 memories | 1.043 | 2.06, then 0.98-0.99 on rerun | 1.081 (allocs 4561 / 3852) |
+| L 10,000 memories | 1.022 | 1.90, then 0.75 on rerun | 1.076 (allocs 455598 / 385589) |
 
 The Mac 2x was load noise (load average ~40): the generated Rust is line for line the hand Rust, and the PC Linux run
-and the Mac reruns are ~1.0. rs/llvm off (LMAPCF-G3).
+and the Mac reruns are ~1.0. rs/llvm (LG-MAP-L) is under 1.5x; the extra allocations are the host set boxes. Smoke
+only, counted in REMEAS-n.
