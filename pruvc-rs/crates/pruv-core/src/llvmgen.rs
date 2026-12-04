@@ -1623,9 +1623,16 @@ pub(crate) fn host_opt_u16(f: &Function, p: &Param) -> bool {
         || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char())))
 }
 
+/// LGOPTSTR-L1: a read `Option<String>` entry parameter (R-6f-15) crosses as (present flag, ptr, len), the bytes of
+/// the host's `Option<&str>` view; it may sit next to any parameters that are all read (no `inout`, no `take`), as a
+/// read Vec<String> does (L-LG13), since reads of shared bytes cannot change one another.
+pub(crate) fn host_opt_string(f: &Function, p: &Param) -> bool {
+    p.ty == "option<string>" && !p.take && p.mode_pos.is_none() && f.params.iter().all(|o| o.mode_pos.is_none() && !o.take)
+}
+
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
     (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
-        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p))
+        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p))
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -13099,7 +13106,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some()))
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
-        && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p)))
+        && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p) || host_opt_string(f, p)))
         && (!has_take_array(f) || host && host_take_bytes(f))
         && !f.borrowed_result // A borrowed result never crosses the host boundary
         && (host || (!explicit && !crate::emit_common::has_llvm_unsupported_int_sig(f, tt)))
@@ -13793,7 +13800,7 @@ fn gen_llvm_body(
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
     let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
     let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()));
-    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p))) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
+    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p) || host_opt_string(f, p))) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
     let mut g6decls = String::new();

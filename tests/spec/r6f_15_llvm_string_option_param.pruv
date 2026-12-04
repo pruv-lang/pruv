@@ -1,0 +1,31 @@
+// spec: R-6f-15 accept
+// LGOPTSTR-L1: on the LLVM backend a read Option<String> host entry parameter crosses as the host's borrowed bytes
+// (present flag, ptr, len) behind the same `&Option<String>` binding as rs/rust; it may sit next to other read
+// parameters (here a str and a second Option<String>).
+fn count(raw: Option<String>, c: i64) -> i64
+  ensures !is_some(raw) ==> result == -1
+  ensures -1 <= result && result <= 1099511627776
+{
+  match raw {
+    Some(r) => {
+      let mut n: i64 = 0;
+      let mut i: i64 = 0;
+      while i < len(r)
+        invariant 0 <= i && i <= len(r)
+        invariant 0 <= n && n <= i
+        decreases len(r) - i
+      {
+        if r[i] == c { n = n + 1; }
+        i = i + 1;
+      }
+      return n;
+    },
+    None => { return -1; }
+  }
+}
+
+pub fn tally(a: Option<String>, sep: str, b: Option<String>) -> i64
+  ensures !is_some(a) && !is_some(b) ==> result == len(sep) - 2
+{
+  return count(a, 97) + count(b, 97) + len(sep);
+}
