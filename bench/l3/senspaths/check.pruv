@@ -1,0 +1,169 @@
+// LMAP-DC check root (twin of hand/check.rs): src/backend/sensitive-paths.ts at Lair 0db0d8f2
+//   folded (32) as an entry, sensitivePath (83), sensitiveFolderCheck (96), isToolResultFile (73).
+// The host makes the keys (target list -> realOr -> folded -> insideKey, nulls dropped) and the subject key
+// (insideKey(folded(realPath))); a null subject key is `false` in the host and never reaches these entries.
+// isToolResultFile: the host passes relative(dataDir, realPath) as rel_a and relative(realOr(dataDir), realPath) as
+// rel_b when realOr(dataDir) differs; `platform` picks the split separator ('\' on win32, '/' elsewhere).
+mod paths;
+
+pub fn fold(path: str, platform: i64) -> String ! alloc
+  requires len(path) <= crate::paths::MAX_PATH
+  ensures len(result) == len(path)
+  ensures platform != 0 && platform != 1 ==> (forall k in 0..len(path): result[k] == path[k])
+{
+  return crate::paths::folded(path, platform);
+}
+
+// keys.some(target => withinKey(target, subjectKey, true, platform))
+pub fn sensitive_path(keys: Vec<String>, subject_key: str, platform: i64) -> bool
+  ensures len(keys) == 0 ==> !result
+{
+  let p: crate::paths::PathPlatform = crate::paths::platform_of(platform);
+  let mut i: i64 = 0;
+  while i < len(keys)
+    invariant 0 <= i && i <= len(keys)
+    decreases len(keys) - i
+  {
+    if crate::paths::within_key(vec_get::<String>(keys, i), subject_key, true, p) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// the closure of sensitiveFolderCheck: a target inside the folder counts too
+pub fn sensitive_folder(keys: Vec<String>, subject_key: str, platform: i64) -> bool
+  ensures len(keys) == 0 ==> !result
+{
+  let p: crate::paths::PathPlatform = crate::paths::platform_of(platform);
+  let mut i: i64 = 0;
+  while i < len(keys)
+    invariant 0 <= i && i <= len(keys)
+    decreases len(keys) - i
+  {
+    if crate::paths::within_key(vec_get::<String>(keys, i), subject_key, true, p)
+      || crate::paths::within_key(subject_key, vec_get::<String>(keys, i), true, p) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// byte c of the name matches byte e of a lower-case ASCII pattern under /i (ASCII case folding)
+fn ci_eq(c: i64, e: i64) -> bool
+{
+  return c == e || (65 <= c && c <= 90 && c + 32 == e);
+}
+
+// s ends with ext (lower-case ASCII), letters compared without case (/i)
+fn ends_ci(s: str, ext: str) -> bool
+  ensures result == (len(ext) <= len(s) && (forall k in 0..len(ext): ci_eq(s[len(s) - len(ext) + k], ext[k])))
+{
+  let n: i64 = len(s);
+  let m: i64 = len(ext);
+  if m > n {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < m
+    invariant 0 <= k && k <= m
+    invariant forall j in 0..k: ci_eq(s[n - m + j], ext[j])
+    decreases m - k
+  {
+    if !ci_eq(s[n - m + k], ext[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// /\.(?:png|jpe?g|gif|webp)$/i
+fn image_name(path: str) -> bool
+  ensures result ==> len(path) >= 4
+{
+  return ends_ci(path, ".png") || ends_ci(path, ".jpg") || ends_ci(path, ".jpeg") || ends_ci(path, ".gif")
+    || ends_ci(path, ".webp");
+}
+
+// rel[start..end] == word
+fn part_is(rel: str, start: i64, end: i64, word: str) -> bool
+  requires 0 <= start && start <= end && end <= len(rel)
+  ensures result ==> end - start == len(word)
+{
+  return end - start == len(word) && eq_range(rel, start, word, 0, len(word));
+}
+
+// parts = rel.split(sep): parts[0] === 'engine-homes' && parts.length >= 4
+//   && parts.slice(2, -1).includes('tool-results') && !parts.includes('..'), in one scan.
+fn tool_result_rel(rel: str, sep: i64) -> bool
+{
+  let n: i64 = len(rel);
+  let mut index: i64 = 0;
+  let mut start: i64 = 0;
+  let mut first: bool = false;
+  let mut tool: i64 = 0;
+  let mut last_tool: bool = false;
+  let mut i: i64 = 0;
+  while i <= n
+    invariant 0 <= start && start <= i && i <= n + 1
+    invariant 0 <= index && index <= i
+    invariant 0 <= tool && tool <= index
+    invariant last_tool ==> tool >= 1
+    decreases n + 1 - i
+  {
+    if i == n || rel[i] == sep {
+      if part_is(rel, start, i, "..") {
+        return false;
+      }
+      if index == 0 {
+        first = part_is(rel, start, i, "engine-homes");
+      }
+      last_tool = index >= 2 && part_is(rel, start, i, "tool-results");
+      if last_tool {
+        tool = tool + 1;
+      }
+      index = index + 1;
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let mut inner: i64 = tool;
+  if last_tool {
+    inner = tool - 1;
+  }
+  return first && index >= 4 && inner > 0;
+}
+
+pub fn is_tool_result_file(real_path: str, data_dir: Option<String>, rel_a: str, rel_b: Option<String>,
+  platform: i64) -> bool
+  ensures result ==> len(real_path) >= 4
+{
+  let mut has_dir: bool = false;
+  match data_dir {
+    None => {},
+    Some(dir) => {
+      has_dir = len(dir) > 0;
+    }
+  }
+  if !has_dir || !image_name(real_path) {
+    return false;
+  }
+  let mut sep: i64 = 47;
+  if platform == 1 {
+    sep = 92;
+  }
+  if tool_result_rel(rel_a, sep) {
+    return true;
+  }
+  match rel_b {
+    None => {
+      return false;
+    },
+    Some(rel) => {
+      return tool_result_rel(rel, sep);
+    }
+  }
+}
