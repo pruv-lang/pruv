@@ -1,0 +1,5 @@
+// spec: R-6e-27 reject (LG-SET-1: the native String-keyed table has no remove on the LLVM backend)
+fn f() -> bool ! alloc {
+  let mut s: HashSet<String> = set_new::<String>();
+  return set_remove::<String>(inout s, "k");
+}
