@@ -1,0 +1,28 @@
+{
+  "gen_contains": [
+    "pub fn grow(a: ::std::vec::Vec<u8>, n: i64) -> ::std::vec::Vec<u8>"
+  ],
+  "backend": "llvm",
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "alloc_balance": true,
+    "stdout_lines": [
+      "[1, 2, 3, 7, 7]",
+      "[9, 8]",
+      "[7, 7, 7]",
+      "[]",
+      "253",
+      "0"
+    ]
+  }
+}

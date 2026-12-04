@@ -626,6 +626,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut tags = Vec::new();
     let mut inputs = Vec::new();
     let mut enum_regions = Vec::new();
+    let take_bytes = |p: &Param| p.take && p.ty == "array_u8";
     let multiple_takes = f.params.iter().filter(|p| p.take && (crate::llvmgen::host_descriptor(tt, &p.ty) || is_array_name(&p.ty) || p.ty == "str")).count() > 1;
     let mut tuple_inputs = false;
     for p in &f.params {
@@ -813,11 +814,21 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 format!("store {st} %c.{q}.v, ptr %c.{q}"),
             ]);
             args.push(format!("ptr %c.{q}"));
-        } else if *field || crate::llvmgen::host_descriptor(tt, &p.ty) {
+        } else if *field || crate::llvmgen::host_descriptor(tt, &p.ty) || take_bytes(p) {
             let record = crate::llvmgen::host_vec_struct(tt, &p.ty);
             let (size, align) = owned_layout(&p.ty, tt);
             descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"));
-            if !field {
+            if !field && take_bytes(p) {
+                // LMAPAL-G3: the checked descriptor's data / len / cap become the body's owned (a, n, c) parameter
+                ext.push(format!("ptr %a.{q}"));
+                pre.extend([
+                    format!("%v.{q} = load {{ ptr, i64, i64 }}, ptr %a.{q}"),
+                    format!("%d.{q} = extractvalue {{ ptr, i64, i64 }} %v.{q}, 0"),
+                    format!("%n.{q} = extractvalue {{ ptr, i64, i64 }} %v.{q}, 1"),
+                    format!("%c.{q} = extractvalue {{ ptr, i64, i64 }} %v.{q}, 2"),
+                ]);
+                args.extend([format!("ptr %d.{q}"), format!("i64 %n.{q}"), format!("i64 %c.{q}")]);
+            } else if !field {
                 ext.push(format!("ptr %a.{q}"));
                 args.push(format!("ptr %a.{q}"));
             }
@@ -993,11 +1004,11 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let io = p.mode_pos.is_some();
             if crate::llvmgen::host_state(tt, p).is_some() {
                 ptrs.extend(state_regions.iter().cloned().map(|(a,l,e)| (a,l,e,true)));
-            } else if is_array_name(&p.ty) || p.ty == "str" {
+            } else if !take_bytes(p) && (is_array_name(&p.ty) || p.ty == "str") {
                 let eb = if p.ty == "array_u8" || p.ty == "array_bool" || p.ty == "str" { 1 } else if p.ty == "array_u16" { 2 } else { 8 };
                 if multiple_takes && p.take { taken.insert(ptrs.len()); }
                 ptrs.push((format!("%a.{}.a", q), format!("%a.{}.n", q), eb, io));
-            } else if crate::llvmgen::host_descriptor(tt, &p.ty) && (crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes) {
+            } else if (crate::llvmgen::host_descriptor(tt, &p.ty) || take_bytes(p)) && (crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes) {
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
                 if tuple_inputs { continue; }
                 let sz = owned_layout(&p.ty, tt).0;
@@ -1086,7 +1097,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     // checked one by one, in parameter order, and a slow path that finds none above 2^40 (one is exactly 2^40) goes on.
     // `str length` keeps the old negative-length text.
     let mut overlap = if !tags.is_empty() || !state_regions.is_empty() || crate::emit_common::has_u16_buffer_sig(f) { std::mem::take(&mut body) } else { Vec::new() };
-    let lps: Vec<&Param> = f.params.iter().filter(|p| is_array_name(&p.ty) || p.ty == "str").collect();
+    let lps: Vec<&Param> = f.params.iter().filter(|p| !take_bytes(p) && (is_array_name(&p.ty) || p.ty == "str")).collect();
     if lps.len() > 1 {
         let mut acc = format!("%a.{}.n", mangle(&lps[0].name));
         for (k, p) in lps[1..].iter().enumerate() {
@@ -1128,7 +1139,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     }
     body.extend(nested_overlap.iter().map(|x| format!("  {x}")));
     body.extend(overlap);
-    let takes: Vec<_> = inputs.iter().filter(|(p,field)| p.take && (*field || crate::llvmgen::host_descriptor(tt, &p.ty) || crate::llvmgen::host_vec_string(f, p))).map(|(p,_)| p).collect();
+    let takes: Vec<_> = inputs.iter().filter(|(p,field)| p.take && (*field || crate::llvmgen::host_descriptor(tt, &p.ty) || take_bytes(p) || crate::llvmgen::host_vec_string(f, p))).map(|(p,_)| p).collect();
     if !takes.is_empty() {
         body.push("  %handoff.prev = load ptr, ptr @pruv_handoffs".into());
         for p in &takes {

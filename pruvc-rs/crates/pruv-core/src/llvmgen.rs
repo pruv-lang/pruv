@@ -1559,6 +1559,14 @@ pub fn has_take_array(f: &Function) -> bool {
     f.params.iter().any(|p| p.take && is_array_name(&p.ty))
 }
 
+/// LMAPAL-G3: a host entry whose take arrays are all `[u8]` (no inout, no tuple parameter) takes each one as an owned
+/// `{ ptr, len, cap }` descriptor (the Rust binding's `Vec<u8>`) handed to the body's (a, n, c) parameter
+pub(crate) fn host_take_bytes(f: &Function) -> bool {
+    has_take_array(f) && !has_inout(f)
+        && f.params.iter().all(|p| !(p.take && is_array_name(&p.ty)) || p.ty == "array_u8")
+        && !f.params.iter().any(|p| crate::gtype::is_tuple_name(&p.ty))
+}
+
 /// Legacy functions with extended, inout, take-array or unsupported integer signatures use only internal entry points.
 /// R-6g9-1: a borrowed result (a { ptr, i64 } view the host would read as an owned array) is internal too
 pub fn is_internal_fn(f: &Function, tt: &TypeTable) -> bool {
@@ -12902,7 +12910,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
         && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p)))
-        && !has_take_array(f)
+        && (!has_take_array(f) || host && host_take_bytes(f))
         && !f.borrowed_result // A borrowed result never crosses the host boundary
         && (host || (!explicit && !crate::emit_common::has_llvm_unsupported_int_sig(f, tt)))
         // an inout entry is exported only as an explicit-mode host entry (legacy inout fns stay internal)
@@ -13366,6 +13374,8 @@ fn gen_llvm_body(
         m.record_handoffs.insert("string".to_string());
     }
     for p in prog.functions.iter().zip(&hosts).filter(|(_,h)| **h).flat_map(|(f,_)| &f.params).filter(|p| p.take) {
+        // LMAPAL-G3: a taken [u8] block is tracked through the body's frees and regrowths as an enum's [u8] field is
+        if p.ty == "array_u8" { m.enum_handoffs = true; }
         if let Some(s) = host_tuple(&tt, &p.ty) {
             m.tuple_handoffs = true;
             m.enum_handoffs = true;
@@ -13378,7 +13388,7 @@ fn gen_llvm_body(
         }
     }
     m.track_handoffs = prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.take && p.ty == "vec<f64>")) || !m.record_handoffs.is_empty() || prog.functions.iter().enumerate().any(|(i, f)|
-        f.params.iter().any(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()))
+        f.params.iter().any(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || p.ty == "array_u8" || host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()))
             && is_host_abi_fn(f, &tt, explicit, hosts.get(i).copied().unwrap_or(false)));
     if let Some(x) = &prog.explicit {
         for (f, mk) in prog.functions.iter().zip(x.fns.iter()) {
@@ -13566,7 +13576,7 @@ fn gen_llvm_body(
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
         if enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
-        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p)))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
+        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p) || p.take && p.ty == "array_u8"))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",
             if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
             if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),

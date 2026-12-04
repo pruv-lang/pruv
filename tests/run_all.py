@@ -151,7 +151,8 @@ defined external symbols of the .ll), "bindings_contains" / "bindings_absent" [s
 tests/llvm_pending.txt (one repo-relative sample path per line, # comments): the llvm rows of the listed examples and
 runtime samples expect pruvc exit 1 with a codegen/unsupported_type diagnostic (nothing is linked or run).
 Optional runtime json field "alloc_adopted": N (with "alloc_balance", llvm rows): N runtime buffers move to the Rust
-host and are freed by Rust, so the balance check expects allocs == frees + N (LG-27)."""
+host and are freed by Rust, so the balance check expects allocs == frees + N (LG-27). "alloc_taken": N (LG-LLVM-5): N
+buffers the Rust host allocated are taken by a `take [u8]` entry and freed by the runtime (allocs + N == frees)."""
 import concurrent.futures, glob, json, os, platform, re, shutil, signal, subprocess, sys, tempfile, threading, time
 
 CPU_FLAG = "-mcpu=native" if platform.machine().lower() in ("arm64", "aarch64") else "-march=native"
@@ -1595,7 +1596,9 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
                 else:
                     # LG-27: "alloc_adopted": N buffers move to the Rust host (Vec::from_raw_parts) and are
                     # freed by Rust, which this runtime counter does not see
-                    a, fr = int(m.group(1)), int(m.group(2)) + int(spec.get("alloc_adopted", 0))
+                    # LG-LLVM-5: "alloc_taken": N host Vec<u8> buffers the runtime frees but never allocated
+                    a = int(m.group(1)) + int(spec.get("alloc_taken", 0))
+                    fr = int(m.group(2)) + int(spec.get("alloc_adopted", 0))
                     # P3-S1: a program whose arrays all live on the stack has no heap call, so 0 / 0 is the
                     # expected balance there; any heap allocator call in the module still requires a > 0
                     # (the module's own inline pruv_alloc / pruv_alloc_u8 definitions are not calls)

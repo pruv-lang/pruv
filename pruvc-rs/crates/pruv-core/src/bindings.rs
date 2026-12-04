@@ -491,7 +491,10 @@ fn take_array_abi_error_at(
         let meta = prog.explicit.as_ref().and_then(|e| e.fns.get(i));
         let host = meta.is_some_and(|m| m.host_entry)
             || g4.and_then(|g| g.fn_meta.get(i)).is_some_and(|m| m.host_entry);
-        if host && f.params.iter().any(|p| p.take && GType::from_key(&p.ty).is_array()) {
+        // LMAPAL-G3: a Rust host entry takes an owned [u8] (Vec<u8> descriptor); C entries and other arrays still refuse
+        let bytes = prog.raw_entries.as_deref() != Some("c") && crate::llvmgen::host_take_bytes(f)
+            && f.params.iter().all(|p| !(p.take && GType::from_key(&p.ty).is_array()) || p.ty == "array_u8");
+        if host && !bytes && f.params.iter().any(|p| p.take && GType::from_key(&p.ty).is_array()) {
             if f.params.iter().any(|p| p.take && p.ty == "array_u16") {
                 return Some((i, crate::diagnostic::PruvError::new("codegen", f.line, f.col,
                     "small_int_unsupported", crate::emit_common::SMALL_INT_HOST_MESSAGE, "use the Rust backend")));
@@ -989,7 +992,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         .filter(|(i, f)| crate::llvmgen::is_host_abi_fn(f, &tt, explicit, hosts.get(*i).copied().unwrap_or(false)))
         .map(|(_, f)| f)
         .collect();
-    let returns_array = pubs.iter().any(|f| is_array_name(&f.ret) || f.ret == "str"); // G2 B2: str returns are counted too
+    // LMAPAL-G3: a taken [u8] block is freed by the runtime, so it needs the Rust allocator marker too
+    let rust_blocks = |f: &Function| is_array_name(&f.ret) || f.ret == "str" || f.params.iter().any(|p| p.take && p.ty == "array_u8");
+    let returns_array = pubs.iter().any(|f| rust_blocks(f)); // G2 B2: str returns are counted too
     let mut decls: Vec<String> = Vec::new();
     for f in &pubs {
         if needs_mangling(&f.name) {
@@ -1000,7 +1005,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         }
         let mut ps: Vec<&str> = Vec::new();
         for p in &f.params {
-            if p.take && crate::llvmgen::host_tuple(&tt,&p.ty).is_some() { ps.push("*mut i64"); } else if crate::llvmgen::host_opt_u16(f, p) {
+            if p.take && crate::llvmgen::host_tuple(&tt,&p.ty).is_some() { ps.push("*mut i64"); } else if p.take && p.ty == "array_u8" {
+                ps.push("*mut pruv_owned::PruvOwnedRaw"); // LMAPAL-G3
+            } else if crate::llvmgen::host_opt_u16(f, p) {
                 ps.extend(["i64", "*const u16", "i64"]); // L-LG10: present flag, pointer, length
             } else if crate::llvmgen::host_vec_string(f, p) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
@@ -1082,6 +1089,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             .map(|p| {
                 if let Some(s) = crate::llvmgen::host_tuple(&tt,&p.ty) {
                     format!("{}: {}{}",p.name,if p.take { "" } else { "&" },tuple_rust_ty(&tt,s))
+                } else if p.take && p.ty == "array_u8" {
+                    format!("{}: ::std::vec::Vec<u8>", p.name) // LMAPAL-G3
                 } else if crate::llvmgen::host_opt_u16(f, p) {
                     format!("{}: ::std::option::Option<&[u16]>", p.name) // L-LG10
                 } else if crate::llvmgen::host_vec_string(f, p) {
@@ -1111,7 +1120,13 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut pre: Vec<String> = Vec::new();
         let mut args: Vec<String> = Vec::new();
         for p in &f.params {
-            if crate::llvmgen::host_opt_u16(f, p) {
+            if p.take && p.ty == "array_u8" {
+                // LMAPAL-G3: the Vec's own block moves to the entry (no copy); an unallocated Vec passes a null data
+                let w = format!("pruv__w_{}", p.name);
+                pre.push(format!("let mut {w} = ::std::mem::ManuallyDrop::new({});", p.name));
+                pre.push(format!("let mut {w} = pruv_owned::PruvOwnedRaw {{ data: if {w}.capacity() == 0 {{ ::std::ptr::null_mut() }} else {{ {w}.as_mut_ptr() }}, len: {w}.len() as i64, cap: {w}.capacity() as i64 }};"));
+                args.push(format!("&mut {w}"));
+            } else if crate::llvmgen::host_opt_u16(f, p) {
                 // L-LG10: (1, ptr, len) for Some, (0, null, 0) for None
                 let w = format!("pruv__o_{}", p.name);
                 pre.push(format!("let {w}: (i64, *const u16, i64) = match {} {{ ::std::option::Option::Some(s) => (1, s.as_ptr(), s.len() as i64), ::std::option::Option::None => (0, ::std::ptr::null(), 0) }};", p.name));
@@ -1201,7 +1216,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         if f.effects.iter().any(|e| e == "io") {
             body.push("::std::io::Write::flush(&mut ::std::io::stdout());".to_string());
         }
-        if is_array_name(&f.ret) || f.ret == "str" {
+        if rust_blocks(f) {
             body.push(
                 "let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern \"C\" fn());".to_string(),
             );
