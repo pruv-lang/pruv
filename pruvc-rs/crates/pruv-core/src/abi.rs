@@ -751,6 +751,53 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 }
                 pre.extend(contents);
             }
+        } else if !field && crate::llvmgen::host_vec_string(f, p) {
+            // L-LG13: the outer descriptor of { ptr, i64, i64 } elements, then each element's descriptor and UTF-8
+            descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 24, i64 8)"));
+            ext.push(format!("ptr %a.{q}"));
+            args.push(format!("ptr %a.{q}"));
+            let e = format!("%field.{q}.0");
+            pre.extend([
+                format!("%d.{q} = load ptr, ptr %a.{q}"),
+                format!("%np.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 1"),
+                format!("%n.{q} = load i64, ptr %np.{q}"),
+                format!("br label %scan.start.{q}"), format!("scan.start.{q}:"),
+                format!("br label %scan.{q}"), format!("scan.{q}:"),
+                format!("%i.{q} = phi i64 [ 0, %scan.start.{q} ], [ %next.{q}, %item.{q} ]"),
+                format!("%end.{q} = icmp eq i64 %i.{q}, %n.{q}"),
+                format!("br i1 %end.{q}, label %done.{q}, label %item.{q}"), format!("item.{q}:"),
+                format!("{e} = getelementptr {{ ptr, i64, i64 }}, ptr %d.{q}, i64 %i.{q}"),
+            ]);
+            let (descriptor, contents) = record_field_checks(&e, "string");
+            pre.extend(descriptor);
+            pre.extend(contents);
+            pre.extend([format!("%next.{q} = add i64 %i.{q}, 1"), format!("br label %scan.{q}"), format!("done.{q}:")]);
+        } else if !field && crate::llvmgen::host_opt_u16(f, p) {
+            // L-LG10: (present flag, ptr, len) -> internal { i1, { ptr, i64 } }; an absent value ignores ptr / len
+            ext.push(format!("i64 %a.{q}.t"));
+            ext.push(format!("ptr %a.{q}.a"));
+            ext.push(format!("i64 %a.{q}.n"));
+            let msg = m.string("array length");
+            m.uses_repr = true;
+            let st = crate::llvmgen::st(&p.ty, false);
+            pre.extend([
+                format!("%c.{q}.t = icmp ne i64 %a.{q}.t, 0"),
+                format!("%c.{q}.big = icmp ugt i64 %a.{q}.n, {}", 1u64 << 40),
+                format!("%c.{q}.bad = and i1 %c.{q}.t, %c.{q}.big"),
+                format!("br i1 %c.{q}.bad, label %optlen.bad.{q}, label %optlen.ok.{q}"),
+                format!("optlen.bad.{q}:"),
+                format!("call void @pruv_panic_repr(i64 %a.{q}.n, ptr {msg})"),
+                "unreachable".into(),
+                format!("optlen.ok.{q}:"),
+                format!("%c.{q}.p = select i1 %c.{q}.t, ptr %a.{q}.a, ptr null"),
+                format!("%c.{q}.l = select i1 %c.{q}.t, i64 %a.{q}.n, i64 0"),
+                format!("%c.{q}.v1 = insertvalue {st} zeroinitializer, i1 %c.{q}.t, 0"),
+                format!("%c.{q}.v2 = insertvalue {st} %c.{q}.v1, ptr %c.{q}.p, 1, 0"),
+                format!("%c.{q}.v = insertvalue {st} %c.{q}.v2, i64 %c.{q}.l, 1, 1"),
+                format!("%c.{q} = alloca {st}"),
+                format!("store {st} %c.{q}.v, ptr %c.{q}"),
+            ]);
+            args.push(format!("ptr %c.{q}"));
         } else if *field || crate::llvmgen::host_descriptor(tt, &p.ty) {
             let record = crate::llvmgen::host_vec_struct(tt, &p.ty);
             let (size, align) = owned_layout(&p.ty, tt);
@@ -944,6 +991,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 body.push(format!("  %cap.{q} = load i64, ptr %cap.ptr.{q}"));
                 if multiple_takes && p.take { taken.insert(ptrs.len()); }
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), sz, false));
+            } else if crate::llvmgen::host_vec_string(f, p) {
+                // L-LG13: the outer descriptor itself (its element buffers are covered by the sole-owner rule)
+                ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
             } else if is_agg(&p.ty) && !crate::llvmgen::host_descriptor(tt, &p.ty) {
                 let size = match crate::llvmgen::host_enum(tt, &p.ty) {
                     Some(e) => enum_size(tt,e), None => words(tt, &p.ty)? * 8,
@@ -960,6 +1010,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             }
             if let Some(e) = crate::llvmgen::host_enum(tt, rt) {
                 ptrs.push(("%out".into(), enum_size(tt,e).to_string(), 1, false));
+            } else if let Some(size) = crate::llvmgen::host_string_sum(rt) {
+                ptrs.push(("%out".into(), size.to_string(), 1, false));
             } else if is_array_name(rt) || rt == "str" {
                 ptrs.push(("%out".to_string(), "16".to_string(), 1, false));
             } else if crate::llvmgen::host_descriptor(tt, rt) {
@@ -1061,11 +1113,17 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     }
     body.extend(nested_overlap.iter().map(|x| format!("  {x}")));
     body.extend(overlap);
-    let takes: Vec<_> = inputs.iter().filter(|(p,field)| p.take && (*field || crate::llvmgen::host_descriptor(tt, &p.ty))).map(|(p,_)| p).collect();
+    let takes: Vec<_> = inputs.iter().filter(|(p,field)| p.take && (*field || crate::llvmgen::host_descriptor(tt, &p.ty) || crate::llvmgen::host_vec_string(f, p))).map(|(p,_)| p).collect();
     if !takes.is_empty() {
         body.push("  %handoff.prev = load ptr, ptr @pruv_handoffs".into());
         for p in &takes {
             let q = mangle(&p.name);
+            if crate::llvmgen::host_vec_string(f, p) {
+                body.push(format!("  %handoff.slot.{q} = alloca %pruv.record"));
+                body.push(format!("  call void @pruv_record_begin(ptr %handoff.slot.{q}, ptr %a.{q}, i64 24, ptr @pruv_vdrop__string)"));
+                m.vec_elems.insert(("string".to_string(), false));
+                continue;
+            }
             let size = owned_layout(&p.ty, tt).0;
             if let Some(s) = crate::llvmgen::host_vec_struct(tt, &p.ty) {
                 body.push(format!("  %handoff.slot.{q} = alloca %pruv.record"));
@@ -1087,6 +1145,42 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push(format!("  call void {entry}({})", args.join(", ")));
         body.push(format!("  %result.value = load {ty}, ptr %result.buf"));
         body.push(format!("  store {ty} %result.value, ptr %out"));
+        body.push("  ret void".into());
+        ret = "void";
+    } else if crate::llvmgen::host_string_sum(rt).is_some() {
+        // L-LG11: C layout `{ int64_t tag; [int64_t some;] pruv_owned_v1 value; [int64_t err;] }`; an inactive
+        // descriptor / error word is written as zero, so the host never sees bytes of an inactive slot
+        ext.push("ptr %out".into());
+        let ty = crate::llvmgen::st(rt, false);
+        let d = "{ ptr, i64, i64 }";
+        body.push(format!("  %result.buf = alloca {ty}"));
+        args.insert(0, "ptr %result.buf".into());
+        body.push(format!("  call void {entry}({})", args.join(", ")));
+        body.push(format!("  %rs.v = load {ty}, ptr %result.buf"));
+        body.push(format!("  %rs.t = extractvalue {ty} %rs.v, 0"));
+        body.push("  %rs.tz = zext i1 %rs.t to i64".into());
+        body.push("  store i64 %rs.tz, ptr %out".into());
+        let nested = crate::llvmgen::host_string_sum_nested(rt);
+        let (live, path, off) = if nested {
+            body.push(format!("  %rs.s = extractvalue {ty} %rs.v, 1, 0"));
+            body.push("  %rs.live = and i1 %rs.t, %rs.s".into());
+            body.push("  %rs.sz = zext i1 %rs.live to i64".into());
+            body.push("  %rs.so = getelementptr inbounds i8, ptr %out, i64 8".into());
+            body.push("  store i64 %rs.sz, ptr %rs.so".into());
+            ("%rs.live", "1, 1", 16)
+        } else {
+            ("%rs.t", "1", 8)
+        };
+        body.push(format!("  %rs.d = extractvalue {ty} %rs.v, {path}"));
+        body.push(format!("  %rs.dz = select i1 {live}, {d} %rs.d, {d} zeroinitializer"));
+        body.push(format!("  %rs.do = getelementptr inbounds i8, ptr %out, i64 {off}"));
+        body.push(format!("  store {d} %rs.dz, ptr %rs.do"));
+        if rt.starts_with("result<") {
+            body.push(format!("  %rs.e = extractvalue {ty} %rs.v, 2"));
+            body.push("  %rs.ez = select i1 %rs.t, i64 0, i64 %rs.e".into());
+            body.push(format!("  %rs.eo = getelementptr inbounds i8, ptr %out, i64 {}", off + 24));
+            body.push("  store i64 %rs.ez, ptr %rs.eo".into());
+        }
         body.push("  ret void".into());
         ret = "void";
     } else if crate::llvmgen::host_descriptor(tt, rt) {
@@ -1207,7 +1301,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                     });
                 }
                 let x = line;
-                !x.starts_with("  call void @pruv_check_bool(ptr %a.") && (!x.starts_with("  call void @pruv_check_utf8(") || x.starts_with("  call void @pruv_check_utf8(ptr %field."))})
+                // only the `&str` / `&[bool]` argument checks go: an owned String (`%d.`) or a nested descriptor may come from a
+                // safe PruvOwned<u8> holding any bytes, so its UTF-8 check stays
+                !x.starts_with("  call void @pruv_check_bool(ptr %a.") && !x.starts_with("  call void @pruv_check_utf8(ptr %a.")})
             .collect();
         out.push_str(&format!("\ndefine {} @pruv_abi_{}__typed({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n")));
     }
