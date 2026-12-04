@@ -1,0 +1,639 @@
+// LMAP-ES: the decision half of Lair src/desktop/update/owner.ts (commit 5ee126a9), ported from hand/updowner.rs with
+// the same structure. The host reads the files, runs ps / PowerShell / zsh / process.kill and parses the claim JSON; it
+// passes texts, flags and codes (README.md "Codes"). Texts are UTF-8 bytes; whitespace is ASCII 9..=13 and 32, line
+// ends 10 and 13 (KD-1).
+
+// ---------------------------------------------------------------- constants
+// `Number.MAX_SAFE_INTEGER`
+pub fn safe_max() -> i64
+  ensures result == 9007199254740991
+{
+  return 9007199254740991;
+}
+
+// Cap of a digit run (2^53): any capped value is already unsafe after the ms math.
+pub fn cap() -> i64
+  ensures result == 9007199254740992
+{
+  return 9007199254740992;
+}
+
+// mac_start_ms: no start (the lstart text does not parse).
+pub fn no_ms() -> i64
+  ensures result == 0 - 4611686018427387904
+{
+  return 0 - 4611686018427387904;
+}
+
+// ---------------------------------------------------------------- bytes
+fn ws(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+fn term(c: i64) -> bool
+  ensures result == (c == 10 || c == 13)
+{
+  return c == 10 || c == 13;
+}
+
+fn digit(c: i64) -> bool
+  ensures result == (c >= 48 && c <= 57)
+{
+  return c >= 48 && c <= 57;
+}
+
+// Value of the digit run s[from..to), capped at 2^53.
+fn num_of(s: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(s)
+  requires forall j in from..to: s[j] >= 48 && s[j] <= 57
+  ensures 0 <= result && result <= 9007199254740992
+  ensures to == from + 1 ==> result == s[from] - 48
+  ensures to == from + 2 ==> result <= 99
+  ensures to == from + 4 ==> result <= 9999
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = from;
+  while k < to
+    invariant from <= k && k <= to && 0 <= n && n <= 9007199254740992
+    invariant k == from ==> n == 0
+    invariant (to == from + 1 && k == to) ==> n == s[from] - 48
+    invariant k == from + 1 ==> n <= 9
+    invariant k == from + 2 ==> n <= 99
+    invariant k == from + 3 ==> n <= 999
+    invariant k == from + 4 ==> n <= 9999
+    decreases to - k
+  {
+    n = n * 10 + (s[k] - 48);
+    if n > cap() {
+      n = cap();
+    }
+    k = k + 1;
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------- linuxStartOf (l17)
+// `/^[0-9]+$/.test(start)` and `Number(start)`: -1 when it does not match, else the capped value.
+pub fn ticks_of(s: str) -> i64
+  ensures -1 <= result && result <= 9007199254740992
+  ensures (result >= 0) == (len(s) > 0 && (forall k in 0..len(s): s[k] >= 48 && s[k] <= 57))
+  ensures len(s) == 1 && s[0] >= 48 && s[0] <= 57 ==> result == s[0] - 48
+{
+  if len(s) == 0 {
+    return -1;
+  }
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s)
+    invariant forall j in 0..k: s[j] >= 48 && s[j] <= 57
+    decreases len(s) - k
+  {
+    if s[k] < 48 || s[k] > 57 {
+      return -1;
+    }
+    k = k + 1;
+  }
+  return num_of(s, 0, len(s));
+}
+
+// `/^btime\s+([0-9]+)\s*$/m` tried at the line start k: the capped value, -1 when it does not match there.
+fn btime_at(s: str, k: i64) -> i64
+  requires 0 <= k && k <= len(s)
+  ensures -1 <= result && result <= 9007199254740992
+  ensures (k + 7 == len(s) && s[k] == 98 && s[k + 1] == 116 && s[k + 2] == 105 && s[k + 3] == 109 && s[k + 4] == 101
+    && s[k + 5] == 32 && s[k + 6] >= 48 && s[k + 6] <= 57) ==> result == s[k + 6] - 48
+{
+  if k + 5 > len(s) {
+    return -1;
+  }
+  if s[k] != 98 || s[k + 1] != 116 || s[k + 2] != 105 || s[k + 3] != 109 || s[k + 4] != 101 {
+    return -1;
+  }
+  let mut q: i64 = k + 5;
+  while q < len(s) && ws(s[q])
+    invariant k + 5 <= q && q <= len(s)
+    invariant (k + 7 == len(s) && s[k + 5] == 32 && s[k + 6] >= 48 && s[k + 6] <= 57) ==> q <= k + 6
+    decreases len(s) - q
+  {
+    q = q + 1;
+  }
+  if q == k + 5 {
+    return -1;
+  }
+  let mut d: i64 = q;
+  while d < len(s) && digit(s[d])
+    invariant q <= d && d <= len(s)
+    invariant forall j in q..d: s[j] >= 48 && s[j] <= 57
+    decreases len(s) - d
+  {
+    d = d + 1;
+  }
+  if d == q {
+    return -1;
+  }
+  let mut e: i64 = d;
+  while e < len(s) && ws(s[e]) && !term(s[e])
+    invariant d <= e && e <= len(s)
+    decreases len(s) - e
+  {
+    e = e + 1;
+  }
+  if e < len(s) && !term(s[e]) {
+    return -1;
+  }
+  return num_of(s, q, d);
+}
+
+// `/^btime\s+([0-9]+)\s*$/m.exec(stat)`: the first match's capped value, -1 for none.
+pub fn btime_of(s: str) -> i64
+  ensures -1 <= result && result <= 9007199254740992
+  ensures (len(s) == 7 && s[0] == 98 && s[1] == 116 && s[2] == 105 && s[3] == 109 && s[4] == 101 && s[5] == 32
+    && s[6] >= 48 && s[6] <= 57) ==> result == s[6] - 48
+{
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s)
+    invariant (len(s) == 7 && s[0] == 98 && s[1] == 116 && s[2] == 105 && s[3] == 109 && s[4] == 101 && s[5] == 32
+      && s[6] >= 48 && s[6] <= 57) ==> k == 0
+    decreases len(s) - k
+  {
+    if k == 0 || term(s[k - 1]) {
+      let v: i64 = btime_at(s, k);
+      if v >= 0 {
+        return v;
+      }
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// `stat_code` 0 alive, 1 gone, 3 other; `ticks` = ticks_of(start); `btime` = btime_of(/proc/stat), -1 when it cannot
+// be read. Result: >= 0 the start ms, -1 gone, -2 unknown.
+pub fn linux_start_ms(stat_code: i64, ticks: i64, btime: i64) -> i64
+  requires -1 <= ticks && ticks <= 9007199254740992 && -1 <= btime && btime <= 9007199254740992
+  ensures stat_code == 1 ==> result == -1
+  ensures (stat_code != 1 && (stat_code != 0 || ticks < 0 || btime < 0)) ==> result == -2
+  ensures (stat_code == 0 && ticks >= 0 && btime >= 0 && btime * 1000 + ticks * 10 <= 9007199254740991)
+    ==> result == btime * 1000 + ticks * 10
+  ensures (stat_code == 0 && ticks >= 0 && btime >= 0 && btime * 1000 + ticks * 10 > 9007199254740991) ==> result == -2
+{
+  if stat_code == 1 {
+    return -1;
+  }
+  if stat_code != 0 || ticks < 0 {
+    return -2;
+  }
+  if btime < 0 {
+    return -2;
+  }
+  let ms: i64 = btime * 1000 + ticks * 10;
+  if ms > safe_max() {
+    return -2;
+  }
+  return ms;
+}
+
+// ---------------------------------------------------------------- linuxClaimOf (l49), readErrorState (l60)
+// `has_pid`: the claim parsed and its pid is an integer number (`pid` clamped to i64); `has_start`: its start is a
+// number, `start_safe`: a safe integer (`start` its value); `live` = linux_start_ms of the pid. Result: a claim code.
+pub fn linux_claim_code(has_pid: bool, pid: i64, has_start: bool, start_safe: bool, start: i64, live: i64) -> i64
+  ensures (!has_pid || pid <= 0 || !has_start) ==> result == 3
+  ensures (has_pid && pid > 0 && has_start && live >= 0 && start_safe && start == live) ==> result == 0
+  ensures (has_pid && pid > 0 && has_start && live >= 0 && !(start_safe && start == live)) ==> result == 1
+  ensures (has_pid && pid > 0 && has_start && live == -1) ==> result == 1
+  ensures (has_pid && pid > 0 && has_start && live < -1) ==> result == 3
+{
+  if !has_pid || pid <= 0 || !has_start {
+    return 3;
+  }
+  if live >= 0 {
+    if start_safe && start == live {
+      return 0;
+    }
+    return 1;
+  }
+  if live == -1 {
+    return 1;
+  }
+  return 3;
+}
+
+pub fn read_error_code(err: i64) -> i64
+  ensures err == 1 ==> result == 2
+  ensures err != 1 ==> result == 3
+{
+  if err == 1 {
+    return 2;
+  }
+  return 3;
+}
+
+// ---------------------------------------------------------------- pidAlive (l65)
+pub fn pid_valid(is_int: bool, pid: i64) -> bool
+  ensures result == (is_int && pid > 0)
+{
+  return is_int && pid > 0;
+}
+
+// `kill_err`: the error code of `process.kill(pid, 0)`, 0 when it did not throw.
+pub fn pid_alive_of(is_int: bool, pid: i64, kill_err: i64) -> bool
+  ensures result == (is_int && pid > 0 && (kill_err == 0 || kill_err == 3))
+{
+  if !pid_valid(is_int, pid) {
+    return false;
+  }
+  return kill_err == 0 || kill_err == 3;
+}
+
+// ---------------------------------------------------------------- sameStart (l94)
+pub fn same_start(a: i64, b: i64, platform: i64) -> bool
+  requires 0 - 9007199254740991 <= a && a <= 9007199254740991 && 0 - 9007199254740991 <= b && b <= 9007199254740991
+  ensures platform == 2 ==> result == (a == b)
+  ensures platform != 2 ==> result == (a - b < 1000 && b - a < 1000)
+{
+  if platform == 2 {
+    return a == b;
+  }
+  return a - b < 1000 && b - a < 1000;
+}
+
+// ---------------------------------------------------------------- macStart (l103)
+// `MONTHS.indexOf` of the three bytes, -1 when absent.
+pub fn month_of(a: i64, b: i64, c: i64) -> i64
+  ensures -1 <= result && result <= 11
+  ensures (a == 74 && b == 97 && c == 110) ==> result == 0
+  ensures (a == 77 && b == 97 && c == 121) ==> result == 4
+  ensures (a == 68 && b == 101 && c == 99) ==> result == 11
+  ensures (a < 65 || a > 90) ==> result == -1
+{
+  if a == 74 && b == 97 && c == 110 {
+    return 0;
+  }
+  if a == 70 && b == 101 && c == 98 {
+    return 1;
+  }
+  if a == 77 && b == 97 && c == 114 {
+    return 2;
+  }
+  if a == 65 && b == 112 && c == 114 {
+    return 3;
+  }
+  if a == 77 && b == 97 && c == 121 {
+    return 4;
+  }
+  if a == 74 && b == 117 && c == 110 {
+    return 5;
+  }
+  if a == 74 && b == 117 && c == 108 {
+    return 6;
+  }
+  if a == 65 && b == 117 && c == 103 {
+    return 7;
+  }
+  if a == 83 && b == 101 && c == 112 {
+    return 8;
+  }
+  if a == 79 && b == 99 && c == 116 {
+    return 9;
+  }
+  if a == 78 && b == 111 && c == 118 {
+    return 10;
+  }
+  if a == 68 && b == 101 && c == 99 {
+    return 11;
+  }
+  return -1;
+}
+
+// Copied unchanged from bench/l3/lib/isotime.pruv (EPOCH_DAYS, days_are, days_from_civil; LMAP-ES brief).
+pub const EPOCH_DAYS: i64 = 719528;
+pub pred fn days_are(y: i64, m: i64, d: i64, z: i64) -> bool {
+  return z == ((y + 400 - (14 - m) / 12) / 400) * 146097 + ((y + 400 - (14 - m) / 12) % 400) * 365
+    + ((y + 400 - (14 - m) / 12) % 400) / 4 - ((y + 400 - (14 - m) / 12) % 400) / 100
+    + (153 * ((m + 9) % 12) + 2) / 5 + d - 1 - 865565;
+}
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64
+  requires 0 <= y && y <= 9999 && 1 <= m && m <= 12 && 1 <= d && d <= 31
+  ensures days_are(y, m, d, result)
+  ensures 0 - EPOCH_DAYS <= result && result <= 2932896
+{
+  let yy: i64 = y + 400 - (14 - m) / 12;
+  let era: i64 = yy / 400;
+  let yoe: i64 = yy - era * 400;
+  let doy: i64 = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+  let doe: i64 = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 865565;
+}
+
+// `.trim()` start: the first non-whitespace index.
+fn trim_start(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+  ensures (len(s) > 0 && s[0] != 32 && (s[0] < 9 || s[0] > 13)) ==> result == 0
+{
+  let mut a: i64 = 0;
+  while a < len(s) && ws(s[a])
+    invariant 0 <= a && a <= len(s)
+    invariant (len(s) > 0 && s[0] != 32 && (s[0] < 9 || s[0] > 13)) ==> a == 0
+    decreases len(s) - a
+  {
+    a = a + 1;
+  }
+  return a;
+}
+
+// `.trim()` end: one past the last non-whitespace index at or after `from`.
+fn trim_end(s: str, from: i64) -> i64
+  requires 0 <= from && from <= len(s)
+  ensures from <= result && result <= len(s)
+  ensures (len(s) > from && s[len(s) - 1] != 32 && (s[len(s) - 1] < 9 || s[len(s) - 1] > 13)) ==> result == len(s)
+{
+  let mut e: i64 = len(s);
+  while e > from && ws(s[e - 1])
+    invariant from <= e && e <= len(s)
+    invariant (len(s) > from && s[len(s) - 1] != 32 && (s[len(s) - 1] < 9 || s[len(s) - 1] > 13)) ==> e == len(s)
+    decreases e - from
+  {
+    e = e - 1;
+  }
+  return e;
+}
+
+// `Date.UTC` of `/^[A-Z][a-z]{2}\s+([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})$/` on the trimmed
+// text with a known month; no_ms() when it does not match. (Range only: no pin, the cases and mutants judge it.)
+pub fn mac_start_ms(s: str) -> i64
+  ensures result == 0 - 4611686018427387904 || (0 - 62200000000000 <= result && result <= 253500000000000)
+  ensures len(s) < 23 ==> result == 0 - 4611686018427387904
+{
+  let a: i64 = trim_start(s);
+  let e: i64 = trim_end(s, a);
+  if e - a < 23 {
+    return no_ms();
+  }
+  if s[a] < 65 || s[a] > 90 || s[a + 1] < 97 || s[a + 1] > 122 || s[a + 2] < 97 || s[a + 2] > 122 {
+    return no_ms();
+  }
+  let mut p: i64 = a + 3;
+  while p < e && ws(s[p])
+    invariant a + 3 <= p && p <= e
+    decreases e - p
+  {
+    p = p + 1;
+  }
+  if p == a + 3 || p + 3 > e {
+    return no_ms();
+  }
+  if s[p] < 65 || s[p] > 90 || s[p + 1] < 97 || s[p + 1] > 122 || s[p + 2] < 97 || s[p + 2] > 122 {
+    return no_ms();
+  }
+  let mon: i64 = month_of(s[p], s[p + 1], s[p + 2]);
+  if mon < 0 {
+    return no_ms();
+  }
+  let mut q: i64 = p + 3;
+  while q < e && ws(s[q])
+    invariant p + 3 <= q && q <= e
+    decreases e - q
+  {
+    q = q + 1;
+  }
+  if q == p + 3 || q + 2 > e || !digit(s[q]) {
+    return no_ms();
+  }
+  let mut r: i64 = q + 1;
+  if digit(s[r]) {
+    r = r + 1;
+  }
+  let day: i64 = num_of(s, q, r);
+  let mut t: i64 = r;
+  while t < e && ws(s[t])
+    invariant r <= t && t <= e
+    decreases e - t
+  {
+    t = t + 1;
+  }
+  if t == r || t + 13 > e {
+    return no_ms();
+  }
+  if !digit(s[t]) || !digit(s[t + 1]) || s[t + 2] != 58 || !digit(s[t + 3])
+    || !digit(s[t + 4]) || s[t + 5] != 58 || !digit(s[t + 6]) || !digit(s[t + 7]) {
+    return no_ms();
+  }
+  if !ws(s[t + 8]) {
+    return no_ms();
+  }
+  let mut v: i64 = t + 9;
+  while v < e && ws(s[v])
+    invariant t + 9 <= v && v <= e
+    decreases e - v
+  {
+    v = v + 1;
+  }
+  if v + 4 != e {
+    return no_ms();
+  }
+  if !digit(s[v]) || !digit(s[v + 1]) || !digit(s[v + 2]) || !digit(s[v + 3]) {
+    return no_ms();
+  }
+  let y: i64 = num_of(s, v, e);
+  let h: i64 = num_of(s, t, t + 2);
+  let mi: i64 = num_of(s, t + 3, t + 5);
+  let sec: i64 = num_of(s, t + 6, t + 8);
+  return (days_from_civil(y, mon + 1, 1) + day - 1) * 86400000 + h * 3600000 + mi * 60000 + sec * 1000;
+}
+
+// The kind of the ps answer: 0 start, 1 gone, 3 unknown. `exit_code` the error code (-1 when not a number).
+pub fn mac_start_code(has_error: bool, exit_code: i64, killed: bool, signaled: bool, s: str) -> i64
+  ensures result == 0 || result == 1 || result == 3
+  ensures (has_error && exit_code == 1 && !killed && !signaled && len(s) == 0) ==> result == 1
+  ensures (has_error && (exit_code != 1 || killed || signaled)) ==> result == 3
+  ensures (!has_error && len(s) < 23) ==> result == 3
+{
+  let a: i64 = trim_start(s);
+  let e: i64 = trim_end(s, a);
+  if has_error {
+    if exit_code == 1 && !killed && !signaled && e == a {
+      return 1;
+    }
+    return 3;
+  }
+  if e == a {
+    return 3;
+  }
+  if mac_start_ms(s) == no_ms() {
+    return 3;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- windowsStart (l125)
+// `/^start (\d+)$/` on the trimmed text: its value, -1 when it does not match or the value is over 2^53 - 1 (KD-3).
+pub fn windows_start_ms(s: str) -> i64
+  ensures -1 <= result && result <= 9007199254740991
+  ensures len(s) < 7 ==> result == -1
+  ensures (len(s) == 7 && s[0] == 115 && s[1] == 116 && s[2] == 97 && s[3] == 114 && s[4] == 116 && s[5] == 32
+    && s[6] >= 48 && s[6] <= 57) ==> result == s[6] - 48
+{
+  let a: i64 = trim_start(s);
+  let e: i64 = trim_end(s, a);
+  if e - a < 7 {
+    return -1;
+  }
+  if s[a] != 115 || s[a + 1] != 116 || s[a + 2] != 97 || s[a + 3] != 114 || s[a + 4] != 116 || s[a + 5] != 32 {
+    return -1;
+  }
+  let mut k: i64 = a + 6;
+  while k < e
+    invariant a + 6 <= k && k <= e
+    invariant forall j in a + 6..k: s[j] >= 48 && s[j] <= 57
+    decreases e - k
+  {
+    if !digit(s[k]) {
+      return -1;
+    }
+    k = k + 1;
+  }
+  let v: i64 = num_of(s, a + 6, e);
+  if v > safe_max() {
+    return -1;
+  }
+  return v;
+}
+
+// The kind of the PowerShell answer: 0 start, 1 gone, 2 foreign, 3 unknown.
+pub fn windows_start_code(has_error: bool, s: str) -> i64
+  ensures 0 <= result && result <= 3
+  ensures has_error ==> result == 3
+  ensures (!has_error && len(s) == 4 && s[0] == 103 && s[1] == 111 && s[2] == 110 && s[3] == 101) ==> result == 1
+  ensures (!has_error && len(s) == 6 && s[0] == 100 && s[1] == 101 && s[2] == 110 && s[3] == 105 && s[4] == 101
+    && s[5] == 100) ==> result == 2
+  ensures (!has_error && len(s) == 0) ==> result == 3
+{
+  if has_error {
+    return 3;
+  }
+  if windows_start_ms(s) >= 0 {
+    return 0;
+  }
+  let a: i64 = trim_start(s);
+  let e: i64 = trim_end(s, a);
+  if e - a == 4 && s[a] == 103 && s[a + 1] == 111 && s[a + 2] == 110 && s[a + 3] == 101 {
+    return 1;
+  }
+  if e - a == 6 && s[a] == 100 && s[a + 1] == 101 && s[a + 2] == 110 && s[a + 3] == 105 && s[a + 4] == 101
+    && s[a + 5] == 100 {
+    return 2;
+  }
+  return 3;
+}
+
+// ---------------------------------------------------------------- startOf (l142)
+// Which reader the host runs: 0 none (unknown), 1 mac ps, 2 windows PowerShell, 3 linux /proc.
+pub fn start_route(platform: i64, pid_int: bool, pid: i64) -> i64
+  ensures (!pid_int || pid <= 0) ==> result == 0
+  ensures (pid_int && pid > 0 && platform == 0) ==> result == 1
+  ensures (pid_int && pid > 0 && platform == 1) ==> result == 2
+  ensures (pid_int && pid > 0 && platform == 2) ==> result == 3
+  ensures (platform != 0 && platform != 1 && platform != 2) ==> result == 0
+{
+  if !pid_int || pid <= 0 {
+    return 0;
+  }
+  if platform == 0 {
+    return 1;
+  }
+  if platform == 1 {
+    return 2;
+  }
+  if platform == 2 {
+    return 3;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- windowsClaim (l156), claimState (l167)
+pub fn windows_claim_code(err: i64) -> i64
+  ensures err == 0 ==> result == 1
+  ensures err == 2 ==> result == 0
+  ensures err == 1 ==> result == 2
+  ensures (err != 0 && err != 1 && err != 2) ==> result == 3
+{
+  if err == 0 {
+    return 1;
+  }
+  if err == 2 {
+    return 0;
+  }
+  if err == 1 {
+    return 2;
+  }
+  return 3;
+}
+
+// Claim codes 0 held, 1 free, 2 absent, 3 unknown. `read_err` the error of reading the claim on linux (0 read),
+// `linux_claim` = linux_claim_code of the text, `present` the existsSync answer, `win_err` the error of openSync on
+// win32, `mac_status` the zsh exit status (-1 for null).
+pub fn claim_code(platform: i64, read_err: i64, linux_claim: i64, present: bool, win_err: i64, mac_status: i64) -> i64
+  ensures (platform == 2 && read_err == 0) ==> result == linux_claim
+  ensures (platform == 2 && read_err == 1) ==> result == 2
+  ensures (platform == 2 && read_err != 0 && read_err != 1) ==> result == 3
+  ensures (platform != 2 && !present) ==> result == 2
+  ensures (platform == 1 && present && win_err == 0) ==> result == 1
+  ensures (platform == 1 && present && win_err == 2) ==> result == 0
+  ensures (platform == 1 && present && win_err == 1) ==> result == 2
+  ensures (platform == 1 && present && win_err != 0 && win_err != 1 && win_err != 2) ==> result == 3
+  ensures (platform == 0 && present && mac_status == 0) ==> result == 1
+  ensures (platform == 0 && present && mac_status == 2) ==> result == 0
+  ensures (platform == 0 && present && mac_status != 0 && mac_status != 2) ==> result == 3
+  ensures (platform != 0 && platform != 1 && platform != 2 && present) ==> result == 3
+{
+  if platform == 2 {
+    if read_err != 0 {
+      return read_error_code(read_err);
+    }
+    return linux_claim;
+  }
+  if !present {
+    return 2;
+  }
+  if platform == 1 {
+    return windows_claim_code(win_err);
+  }
+  if platform == 0 {
+    if mac_status == 0 {
+      return 1;
+    }
+    if mac_status == 2 {
+      return 0;
+    }
+    return 3;
+  }
+  return 3;
+}
+
+// ---------------------------------------------------------------- helperStateOf (l213)
+// Helper states 0 running, 1 starting, 2 unverified, 3 gone; `stage_started` = `job.stage === 'helper-started'`,
+// `alive` = pid_alive_of(job.helperPid).
+pub fn helper_state_code(claim: i64, stage_started: bool, alive: bool) -> i64
+  ensures claim == 0 ==> result == 0
+  ensures (claim == 1 && stage_started && alive) ==> result == 1
+  ensures (claim == 1 && !(stage_started && alive)) ==> result == 3
+  ensures (claim != 0 && claim != 1 && alive) ==> result == 2
+  ensures (claim != 0 && claim != 1 && !alive) ==> result == 3
+{
+  if claim == 0 {
+    return 0;
+  }
+  if claim == 1 {
+    if stage_started && alive {
+      return 1;
+    }
+    return 3;
+  }
+  if alive {
+    return 2;
+  }
+  return 3;
+}
