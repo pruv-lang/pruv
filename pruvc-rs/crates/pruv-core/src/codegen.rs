@@ -1228,6 +1228,32 @@ fn direct_elem(t: &str) -> Option<GType> {
 }
 
 /// The array element type name of the expression ("i64" if it is not an array).
+/// R-6f-14: the P3 prefilter view of a quantifier. A `-` over an integer literal becomes the negated literal, and a
+/// variable of type `Vec<i64>` reads as a plain i64 array (both index as `x[k]` and have `x.len()`), so fast_forall and
+/// cfast take entry clauses like `forall q in 0..len(v): -LIMIT <= v[q] && v[q] <= LIMIT`. Only the prefilter sees
+/// the view; the scalar loop and the failure message still use the original quantifier.
+fn fast_view(q: &Quant) -> Quant {
+    fn walk(e: &Expr) -> Expr {
+        match e {
+            Expr::Unary(u) if u.op == "-" => match &*u.operand {
+                Expr::IntLit(l) if !l.value.starts_with('-') && l.value.parse::<i128>().is_ok() => {
+                    Expr::IntLit(IntLit { value: format!("-{}", l.value), ..l.clone() })
+                }
+                _ => e.clone(),
+            },
+            Expr::Unary(u) => Expr::Unary(Unary { operand: Box::new(walk(&u.operand)), ..u.clone() }),
+            Expr::Binary(b) => {
+                Expr::Binary(Binary { left: Box::new(walk(&b.left)), right: Box::new(walk(&b.right)), ..b.clone() })
+            }
+            Expr::Index(ix) => Expr::Index(Index { array: Box::new(walk(&ix.array)), index: Box::new(walk(&ix.index)), ..ix.clone() }),
+            Expr::Call(c) if c.name == "len" => Expr::Call(Call { args: c.args.iter().map(walk).collect(), ..c.clone() }),
+            Expr::Var(v) if v.ty.as_deref() == Some("vec<i64>") => Expr::Var(Var { ty: Some("array".to_string()), ..v.clone() }),
+            _ => e.clone(),
+        }
+    }
+    Quant { body: Box::new(walk(&q.body)), ..q.clone() }
+}
+
 fn elem_of(e: &Expr) -> &'static str {
     expr_ty(e).as_deref().and_then(array_elem_name).unwrap_or("i64")
 }
@@ -3532,6 +3558,19 @@ impl<'a> Gen<'a> {
                     let base = self.cx(&x.base)?;
                     return try_conv(t, &format!("({}).{}", base, x.field));
                 }
+                // R-6f-14: an integer or bool field of a plain struct parameter in an entry check is read from the
+                // parameter itself; only that field is widened, not the whole struct through the i128 mirror copy
+                if let (Expr::Var(v), Some(ft)) = (&*x.base, expr_ty(e)) {
+                    let tn = key_name(&ft);
+                    if self.cp.is_some()
+                        && !self.bound.iter().any(|b| b == &v.name)
+                        && self.params.contains(&v.name)
+                        && v.ty.as_deref().is_some_and(is_user_key)
+                        && (crate::intwidth::of(tn).is_some() || tn == "bool")
+                    {
+                        return try_conv(&ft, &format!("{}.{}", v.name, x.field));
+                    }
+                }
                 Ok(format!("{}.{}", self.c(&x.base)?, x.field))
             }
             Expr::IsVariant(x) => {
@@ -3873,7 +3912,10 @@ pruv_hi <= (pruv_b.len() as i128) && \
             _ => None,
         };
         // G2 B2: the sorted fast path is not used for str arrays (general path)
-        let sorted = if arr_ty0.as_deref() == Some("str") { None } else { match_sorted_requires(e) };
+        // Float elements also take the general path: `a[i] <= a[i]` is false for NaN, so the adjacent form (which never
+        // compares a one-element array) would let a NaN host input through (LLVM has the same exclusion)
+        let float_elements = arr_ty0.as_deref().is_some_and(|k| crate::gtype::GType::from_key(k).mentions_f64());
+        let sorted = if arr_ty0.as_deref() == Some("str") || float_elements { None } else { match_sorted_requires(e) };
         let q: &Quant = match sorted {
             Some(arr) => {
                 let (line, col) = (e.line(), e.col());
@@ -3947,17 +3989,21 @@ pruv_hi <= (pruv_b.len() as i128) && \
         );
         let tail = format!("{} += 1; }} ", k);
         let kind = q.kind.as_str();
-        let reads = if self.verified {
-            let me = &*self;
-            let ok = |x: &Expr| me.layout(x) == "i64" || matches!(elem_of(x), "u8" | "u16");
-            fast_forall(q, &ok)
-        } else {
-            None
+        // R-6f-14: the prefilter also takes `Vec<i64>` reads and negated literals (`-LIMIT` after constant inlining)
+        let view = if self.verified { Some(fast_view(q)) } else { None };
+        let reads = match &view {
+            Some(v) => {
+                let me = &*self;
+                let ok = |x: &Expr| me.layout(x) == "i64" || matches!(elem_of(x), "u8" | "u16");
+                fast_forall(v, &ok)
+            }
+            None => None,
         };
         if let Some(reads) = reads {
             // P3: branch-free prefilter over the whole range (fast_forall); the scalar loop runs only when it fails
+            let view = view.expect("fast view");
             self.bound.push(q.var.clone());
-            let fb = self.cfast(&q.body, &q.var, &format!("pruv_j{}", n))?;
+            let fb = self.cfast(&view.body, &q.var, &format!("pruv_j{}", n))?;
             self.bound.pop();
             let lo_ = format!("pruv_lo{}", n);
             let hi_ = h.clone();
