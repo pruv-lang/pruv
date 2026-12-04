@@ -1,0 +1,320 @@
+// LMAP-CW: Lair src/backend/accounts.ts (a5814a70) MAX_ACCOUNTS, ID, validAccountId, accountName, checkAccountName,
+// accountHome. The same fns in the same order as hand/acctname.rs. Texts are UTF-8 `str`; the engine is a code 0..9
+// in EngineId type order, core-types.ts:7,12 (0 codex, 1 claude, 2 grok, 3 agy, 4 opencode, 5 kiro, 6 qwen, 7 gemini,
+// 8 copilot, 9 cursor; ENGINE_IDS in contracts.ts:472 puts agy before grok, the host maps).
+
+// MAX_ACCOUNTS: extra accounts per engine.
+pub fn max_accounts() -> i64
+  ensures result == 8
+{
+  return 8;
+}
+
+fn is_hex_lower(c: i64) -> bool
+  ensures result == ((c >= 48 && c <= 57) || (c >= 97 && c <= 102))
+{
+  return (c >= 48 && c <= 57) || (c >= 97 && c <= 102);
+}
+
+// /^acc_[a-f\d]{16}$/.test(value)
+pub fn valid_account_id(value: str) -> bool
+  ensures result == (len(value) == 20 && value[0] == 97 && value[1] == 99 && value[2] == 99 && value[3] == 95
+    && (forall q in 4..20: (value[q] >= 48 && value[q] <= 57) || (value[q] >= 97 && value[q] <= 102)))
+{
+  if len(value) != 20 {
+    return false;
+  }
+  if value[0] != 97 || value[1] != 99 || value[2] != 99 || value[3] != 95 {
+    return false;
+  }
+  let mut k: i64 = 4;
+  while k < 20
+    invariant 4 <= k && k <= 20
+    invariant forall q in 4..k: (value[q] >= 48 && value[q] <= 57) || (value[q] >= 97 && value[q] <= 102)
+    decreases 20 - k
+  {
+    if !is_hex_lower(value[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// Byte length of a JS white space / line terminator char starting at k within t[k..hi), 0 if none.
+fn space_at(t: str, k: i64, hi: i64) -> i64
+  requires 0 <= k && k < hi && hi <= len(t)
+  ensures 0 <= result && result <= 3 && k + result <= hi
+  ensures (t[k] >= 33 && t[k] <= 126) ==> result == 0
+  ensures result == 1 ==> (t[k] == 32 || (t[k] >= 9 && t[k] <= 13))
+  ensures result == 2 ==> t[k] == 194
+  ensures result == 3 ==> (t[k] == 225 || t[k] == 226 || t[k] == 227 || t[k] == 239)
+{
+  let c: i64 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < hi && t[k + 1] == 160 {
+    return 2;
+  }
+  if k + 2 < hi {
+    let d: i64 = t[k + 1];
+    let e: i64 = t[k + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi within t[lo..hi), 0 if none.
+fn space_before(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo < hi && hi <= len(t)
+  ensures 0 <= result && result <= 3 && lo <= hi - result
+  ensures (t[hi - 1] >= 33 && t[hi - 1] <= 126) ==> result == 0
+  ensures result == 1 ==> (t[hi - 1] == 32 || (t[hi - 1] >= 9 && t[hi - 1] <= 13))
+  ensures result == 2 ==> t[hi - 2] == 194
+  ensures result == 3 ==> (t[hi - 3] == 225 || t[hi - 3] == 226 || t[hi - 3] == 227 || t[hi - 3] == 239)
+{
+  let c: i64 = t[hi - 1];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 {
+    return 2;
+  }
+  if hi - lo >= 3 {
+    let a: i64 = t[hi - 3];
+    let d: i64 = t[hi - 2];
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// accountName: JS trim(), then 1..=40 code points and no C0 / DEL / C1 / U+2028 / U+2029; none otherwise.
+pub fn account_name(value: str) -> Option<String> ! alloc
+  ensures is_some(result) ==> (1 <= len(some_val(result)) && len(some_val(result)) <= len(value))
+  ensures len(value) == 0 ==> !is_some(result)
+  ensures (1 <= len(value) && len(value) <= 40 && (forall q in 0..len(value): value[q] >= 33 && value[q] <= 126))
+    ==> (is_some(result) && len(some_val(result)) == len(value) && (forall q in 0..len(value): some_val(result)[q] == value[q]))
+  ensures (len(value) >= 41 && (forall q in 0..len(value): value[q] >= 33 && value[q] <= 126)) ==> !is_some(result)
+{
+  let n: i64 = len(value);
+  let mut lo: i64 = 0;
+  while lo < n
+    invariant 0 <= lo && lo <= n && is_char_boundary(value, lo)
+    invariant (forall q in 0..n: value[q] >= 33 && value[q] <= 126) ==> lo == 0
+    decreases n - lo
+  {
+    let s: i64 = space_at(value, lo, n);
+    if s == 0 {
+      break;
+    }
+    lo = lo + s;
+  }
+  let mut hi: i64 = n;
+  while hi > lo
+    invariant lo <= hi && hi <= n && is_char_boundary(value, hi)
+    invariant (forall q in 0..n: value[q] >= 33 && value[q] <= 126) ==> hi == n
+    decreases hi - lo
+  {
+    let s: i64 = space_before(value, lo, hi);
+    if s == 0 {
+      break;
+    }
+    hi = hi - s;
+  }
+  if lo == hi {
+    return None;
+  }
+  let mut count: i64 = 0;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && 0 <= count && count <= k - lo && count <= 40
+    invariant (forall q in 0..n: value[q] >= 33 && value[q] <= 126) ==> count == k - lo
+    decreases hi - k
+  {
+    let c: i64 = value[k];
+    if c < 32 || c == 127 {
+      return None;
+    }
+    if c == 194 && k + 1 < hi && value[k + 1] >= 128 && value[k + 1] <= 159 {
+      return None;
+    }
+    if c == 226 && k + 2 < hi && value[k + 1] == 128 && (value[k + 2] == 168 || value[k + 2] == 169) {
+      return None;
+    }
+    if c < 128 || c >= 192 {
+      count = count + 1;
+      if count > 40 {
+        return None;
+      }
+    }
+    k = k + 1;
+  }
+  return Some(string_from(subview(value, lo, hi)));
+}
+
+fn fold(c: i64) -> i64
+  ensures (c >= 65 && c <= 90) ==> result == c + 32
+  ensures !(c >= 65 && c <= 90) ==> result == c
+{
+  if c >= 65 && c <= 90 {
+    return c + 32;
+  }
+  return c;
+}
+
+// a.toLowerCase() === b.toLowerCase() with an ASCII fold (KD-2), in place.
+fn eq_fold(a: str, b: str) -> bool
+  ensures result ==> len(a) == len(b)
+  ensures (len(a) == len(b) && (forall q in 0..len(a): a[q] == b[q])) ==> result
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a)
+    decreases len(a) - k
+  {
+    if fold(a[k]) != fold(b[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn same_text(a: str, b: str) -> bool
+{
+  return string_eq(a, b);
+}
+
+// checkAccountName: Err(1) bad name shape, Err(2) the name is taken in this engine (case-folded), else Ok(name).
+pub fn check_account_name(engine: i64, raw: str, acc_engine: [i64], acc_id: Vec<String>, acc_name: Vec<String>,
+    login_name: Option<String>, except_account: Option<String>, except_login: bool) -> Result<String, i64> ! alloc
+  requires len(acc_id) == len(acc_engine) && len(acc_name) == len(acc_engine)
+  ensures !is_ok(result) ==> (err_val(result) == 1 || err_val(result) == 2)
+  ensures is_ok(result) ==> (1 <= len(ok_val(result)) && len(ok_val(result)) <= len(raw))
+  ensures len(raw) == 0 ==> (!is_ok(result) && err_val(result) == 1)
+  ensures (len(acc_engine) == 0 && !is_some(login_name) && 1 <= len(raw) && len(raw) <= 40
+    && (forall q in 0..len(raw): raw[q] >= 33 && raw[q] <= 126)) ==> (is_ok(result) && len(ok_val(result)) == len(raw))
+  ensures (len(acc_engine) == 0 && !except_login && is_some(login_name) && 1 <= len(raw) && len(raw) <= 40
+    && (forall q in 0..len(raw): raw[q] >= 33 && raw[q] <= 126) && len(some_val(login_name)) == len(raw)
+    && (forall q in 0..len(raw): some_val(login_name)[q] == raw[q])) ==> (!is_ok(result) && err_val(result) == 2)
+{
+  match account_name(raw) {
+    None => {
+      return Err(1);
+    },
+    Some(name) => {
+      let mut i: i64 = 0;
+      while i < len(acc_engine)
+        invariant 0 <= i && i <= len(acc_engine)
+        decreases len(acc_engine) - i
+      {
+        if acc_engine[i] == engine && eq_fold(vec_get::<String>(acc_name, i), name) {
+          let mut skip: bool = false;
+          match except_account {
+            Some(e) => {
+              skip = same_text(vec_get::<String>(acc_id, i), e);
+            },
+            None => {}
+          }
+          if !skip {
+            return Err(2);
+          }
+        }
+        i = i + 1;
+      }
+      if !except_login {
+        match login_name {
+          Some(l) => {
+            if eq_fold(l, name) {
+              return Err(2);
+            }
+          },
+          None => {}
+        }
+      }
+      return Ok(move name);
+    }
+  }
+}
+
+// The engine id text of a code in EngineId type order.
+fn engine_name(engine: i64) -> str
+  requires 0 <= engine && engine <= 9
+  ensures 3 <= len(result) && len(result) <= 8
+{
+  if engine == 0 {
+    return "codex";
+  }
+  if engine == 1 {
+    return "claude";
+  }
+  if engine == 2 {
+    return "grok";
+  }
+  if engine == 3 {
+    return "agy";
+  }
+  if engine == 4 {
+    return "opencode";
+  }
+  if engine == 5 {
+    return "kiro";
+  }
+  if engine == 6 {
+    return "qwen";
+  }
+  if engine == 7 {
+    return "gemini";
+  }
+  if engine == 8 {
+    return "copilot";
+  }
+  return "cursor";
+}
+
+// accountHome: Err(1) for a bad id, else <dataDir>/engine-homes/<engine>/<id> (POSIX join; KD-3 for a non-normal
+// dataDir).
+pub fn account_home(data_dir: str, engine: i64, id: str) -> Result<String, i64> ! alloc
+  requires 0 <= engine && engine <= 9 && len(data_dir) <= 1099511627000
+  ensures !(len(id) == 20 && id[0] == 97 && id[1] == 99 && id[2] == 99 && id[3] == 95
+    && (forall q in 4..20: (id[q] >= 48 && id[q] <= 57) || (id[q] >= 97 && id[q] <= 102)))
+    ==> (!is_ok(result) && err_val(result) == 1)
+  ensures (len(id) == 20 && id[0] == 97 && id[1] == 99 && id[2] == 99 && id[3] == 95
+    && (forall q in 4..20: (id[q] >= 48 && id[q] <= 57) || (id[q] >= 97 && id[q] <= 102)))
+    ==> (is_ok(result) && len(ok_val(result)) >= len(data_dir) + 37 && len(ok_val(result)) <= len(data_dir) + 43)
+  ensures ((len(id) == 20 && id[0] == 97 && id[1] == 99 && id[2] == 99 && id[3] == 95
+    && (forall q in 4..20: (id[q] >= 48 && id[q] <= 57) || (id[q] >= 97 && id[q] <= 102))) && len(data_dir) == 0) ==> len(ok_val(result)) <= 42
+{
+  if !valid_account_id(id) {
+    return Err(1);
+  }
+  let e: str = engine_name(engine);
+  let mut out: String = string_with_capacity(len(data_dir) + 34 + len(e));
+  out = string_push_str(move out, data_dir);
+  if len(data_dir) > 0 && data_dir[len(data_dir) - 1] != 47 {
+    out = string_push_char(move out, 47);
+  }
+  out = string_push_str(move out, "engine-homes/");
+  out = string_push_str(move out, e);
+  out = string_push_char(move out, 47);
+  out = string_push_str(move out, id);
+  return Ok(move out);
+}
