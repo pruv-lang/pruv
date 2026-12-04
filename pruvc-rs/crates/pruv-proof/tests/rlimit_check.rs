@@ -1,6 +1,6 @@
 //! CI-1a/b: verification queries are decided by the z3 resource limit. These pin the two paths of `sys::Solver::check`
 //! with an rlimit: a stop at the shared-context first-check cap is retried in the isolated context with the full
-//! rlimit, and a query that exhausts the full rlimit ends unknown (no wall clock involved: the timeout is 60 s).
+//! rlimit, and a query that exhausts the full rlimit ends unknown (no wall clock involved: the timeout is 600 s, far above a loaded runner).
 //! The query is the pigeonhole formula for 11 pigeons in 10 holes (unsat). With the pinned z3 (z3-src 503.3.0) it needs more than 1M
 //! and less than 5M resource units (measured 2026-11-25); if a z3 upgrade moves it out of that band, re-measure.
 
@@ -22,7 +22,7 @@ fn pigeonhole(z: &Z3, holes: usize) -> Vec<Ast> {
 
 fn check(rlimit: u32, cap: Option<u32>) -> (Sat, String) {
     let z = Z3::new();
-    let mut s = Solver::with_options(&z, 60000, Some(rlimit), None);
+    let mut s = Solver::with_options(&z, 600000, Some(rlimit), None);
     if let Some(c) = cap {
         s.set_shared_first_rlimit(c);
     }
@@ -60,7 +60,7 @@ fn capped_retry_of_a_sat_query_keeps_its_model() {
     // SD-LANG-21: the retry first checks the query text in a fresh context; a sat answer is taken from the translated
     // copy, so the model still evaluates terms of the shared context. 10 pigeons in 10 holes is sat.
     let z = Z3::new();
-    let mut s = Solver::with_options(&z, 60000, Some(5_000_000), None);
+    let mut s = Solver::with_options(&z, 600000, Some(5_000_000), None);
     s.set_shared_first_rlimit(1);
     let v = pigeonhole(&z, 10);
     // drop the 11th pigeon's clause: the first clause is pigeon 0's, the 11th is pigeon 10's
