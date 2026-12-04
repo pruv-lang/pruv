@@ -1,0 +1,11 @@
+{
+  "gen_contains": ["fail.push((i * 2i64));", "v.push(a);", "v.push((a + 1i64));", "out.push(s);", "q.push_back((", "out.push_str(\"ab\");"],
+  "gen_absent": ["pruv_g6_vec_push", "len(v) < 2^40", "let mut pruv_s"],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["6668035"],
+    "alloc_balance": true
+  }
+}

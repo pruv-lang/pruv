@@ -640,11 +640,39 @@ def case_mcp(h):
             check(tag + ": catalog families", fams <= {"string_", "proc_", "ev_", "vec_", "map_"}, sorted(fams))
 
 
+INLINE_THEN_HELPER = """pub fn f() -> Vec<i64> ! alloc {
+  let mut w: Vec<i64> = vec_new::<i64>();
+  w = vec_push::<i64>(move w, 1);
+  return vec_push::<i64>(move w, 2);
+}
+"""
+
+
+def case_inline_catalog(h):
+    """11. VEC-PUSH-1: a verified in-place push (`w.push(1);`) listed before the by-value helper of the same op and
+    types lists that op once in <out>.foreign.json"""
+    d = h.project({"root.pruv": INLINE_THEN_HELPER})
+    res = h.compile(d / "root.pruv", flags=())
+    basic("inline catalog", res)
+    for label, r in res.items():
+        if label != "rs":   # the frozen Python compiler (--vs-py) has no in-place push
+            continue
+        tag = "inline catalog [%s]" % label
+        text = r.out.read_text(encoding="utf-8") if r.out.is_file() else ""
+        check(tag + ": in-place push and helper both emitted", "w.push(1i64);" in text and "pruv_g6_vec_push__i(" in text,
+              text[-600:])
+        fj = Path(str(r.out) + ".foreign.json")
+        doc = json.loads(fj.read_text(encoding="utf-8")) if fj.is_file() else {"catalog": []}
+        ops = [(e["op"], tuple(e["type_args"])) for e in doc["catalog"]]
+        check(tag + ": foreign manifest lists vec_push<i64> once", ops.count(("vec_push", ("i64",))) == 1
+              and len(ops) == len(set(ops)), ops)
+
+
 def main(work, binary=None, vs_py=False):
     h = Harness(work, binary, vs_py)
     for fn in (case_trusted, case_catalog, case_flags, case_fail, case_nomanifest, case_std_and_paths, case_sorting,
                case_determinism,
-               case_backend, case_mcp, case_completeness):   # completeness last: it needs what the others saw
+               case_backend, case_mcp, case_inline_catalog, case_completeness):   # completeness last: it needs what the others saw
         try:
             fn(h)
         except Exception as e:  # a broken case is a failure, not a crash of the whole run
