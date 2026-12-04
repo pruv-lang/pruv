@@ -183,7 +183,7 @@ pub fn safe_root_name(name: str, platform: i64) -> String ! alloc
   ensures platform != 1 && len(name) >= 3 ==> len(result) == len(name)
 {
   let win: bool = platform == PLATFORM_WIN32;
-  let mut out: String = string_new();
+  let mut out: String = string_with_capacity(len(name));
   let mut keep: i64 = 0; // byte end after the last char that is not '.' or ' '
   for c in name.chars()
     invariant len(out) == index(c) && 0 <= keep && keep <= len(out) && is_char_boundary(out, keep)
@@ -237,7 +237,7 @@ pub fn safe_computer_name(name: str) -> String ! alloc
   ensures len(name) == 0 ==> len(result) == 8 && result[0] == 99
   ensures len(result) <= len(name) || len(result) == 8
 {
-  let mut out: String = string_new();
+  let mut out: String = string_with_capacity(len(name));
   let mut count: i64 = 0;
   let mut keep: i64 = 0;
   let mut last: i64 = 0; // last pushed char (0: none)
@@ -286,7 +286,7 @@ pub fn cut_title(text: str, max: i64) -> String ! alloc
   ensures len(text) == 0 ==> len(result) == 0
   ensures max == 0 ==> len(result) == 0
 {
-  let mut plain: String = string_new();
+  let mut plain: String = string_with_capacity(len(text));
   let mut units: i64 = 0;
   let mut pending: bool = false;
   let mut space: i64 = 0 - 1;
