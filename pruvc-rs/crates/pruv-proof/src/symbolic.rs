@@ -6543,6 +6543,12 @@ impl<'a> FnVerifier<'a> {
                 let k = self.map_key(&m.kty, argv(1)?)?;
                 self.map_lookup(&m, &k, rty.as_ref())
             }
+            "map_contains" => {
+                // LGSET1-F1: the key's presence bit, the same bit that makes map_get / map_lookup Some
+                let m = argv(0)?.try_map()?.clone();
+                let k = self.map_key(&m.kty, argv(1)?)?;
+                Ok(Val::Bool(m.d.select(&k)))
+            }
             "map_insert" => {
                 let m = argv(0)?.try_map()?.clone();
                 let k = self.map_key(&m.kty, argv(1)?)?;

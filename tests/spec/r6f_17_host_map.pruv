@@ -1,0 +1,29 @@
+// spec: R-6f-17 accept
+// LG-16: a HashMap<String, V> crosses the Rust entry boundary as a real map, the way hand Rust writes it: a read
+// parameter is lent (`&HashMap<String, V>`), a result moves out by value. V here is i64, bool and a plain record with
+// an owned String field.
+pub struct Field { kind: i64, text: String, flag: bool }
+
+pub fn count(m: HashMap<String, i64>, k: str) -> i64 {
+  match map_get::<String, i64>(m, k) { Some(v) => { return v; }, None => { return -1; } }
+}
+
+pub fn flag(m: HashMap<String, bool>, k: str) -> bool {
+  match map_get::<String, bool>(m, k) { Some(v) => { return v; }, None => { return false; } }
+}
+
+pub fn kind_of(m: HashMap<String, Field>, k: str) -> i64 {
+  match map_get::<String, Field>(m, k) { Some(f) => { return f.kind; }, None => { return 0; } }
+}
+
+pub fn make(n: i64) -> HashMap<String, Field> ! alloc {
+  let mut m: HashMap<String, Field> = map_new::<String, Field>();
+  m = map_insert::<String, Field>(move m, string_from("a"), Field { kind: n, text: string_from("t"), flag: true });
+  return move m;
+}
+
+pub fn counts() -> HashMap<String, i64> ! alloc {
+  let mut m: HashMap<String, i64> = map_new::<String, i64>();
+  m = map_insert::<String, i64>(move m, string_from("x"), 7);
+  return move m;
+}

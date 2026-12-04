@@ -1,0 +1,32 @@
+// spec: R-6e-5 accept
+// A map_contains key that is a field works in contract text for an owned String field and a borrowed `ref str` field
+// (both coerced to &str); `--no-verify` emits the requires as runtime checks.
+struct Doc { key: ref str }
+struct Own { key: String }
+
+fn by_ref(m: HashMap<String, i64>, d: Doc) -> i64
+  requires map_contains::<String, i64>(m, d.key)
+  ensures result == 1
+{
+  return 1;
+}
+
+fn by_own(m: HashMap<String, i64>, o: Own) -> i64
+  requires map_contains::<String, i64>(m, o.key)
+  ensures result == 2
+{
+  return 2;
+}
+
+pub fn run() -> i64 ! alloc
+{
+  let mut m: HashMap<String, i64> = map_new::<String, i64>();
+  m = map_insert::<String, i64>(move m, string_from("x"), 3);
+  if !map_contains::<String, i64>(m, "x") { return 0; }
+  let o: Own = Own { key: string_from("x") };
+  let d: Doc = Doc { key: "x" };
+  if map_contains::<String, i64>(m, d.key) && map_contains::<String, i64>(m, o.key) {
+    return by_ref(m, d) + by_own(m, o);
+  }
+  return 0;
+}
