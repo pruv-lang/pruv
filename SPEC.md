@@ -2263,7 +2263,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   end of the file, and any `#[` inside a body, is `parse/attribute_position`.
 - **Host entries.** In explicit mode only root `pub` non-generic functions are host entries. A parameter of
   collection, recursive or buffer-field type, or an `inout` parameter (section 6g, Host limits), is
-  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9 and R-6f-11. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3, R-6f-7 and R-6f-8. Ordinary entries can be
+  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9 and R-6f-11. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3, R-6f-7, R-6f-8 and R-6f-12. Ordinary entries can be
   exported through `--rust-bindings` and the LLVM
   `pruv_abi_<name>` interface. Child `pub` functions are for Pruv callers only. An optional root `main`
   must be `pub fn main() -> ()`. A child `main` is an ordinary function.
@@ -2348,10 +2348,32 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   as R-6p-8). This is the one exception to the R-6e-31a host option ban. A `take` parameter and an `Option<[u16]>` result stay `type/entry_signature`; LLVM keeps
   `codegen/small_int_unsupported` (R-6p-9). Tests: [runtime](tests/spec/r6f_11_u16_option_param.pruv),
   [take](tests/spec/r6f_11_take.pruv), [LLVM](tests/spec/r6f_11_llvm.pruv).
+- R-6f-12 **`Vec<String>` entry results (LGAP-VECRES LG-27, 2026-12-04).** In explicit mode a Rust host entry may
+  return a bare `Vec<String>`. The Rust entry returns it by value (`pub fn e(..) -> ::std::vec::Vec<::std::string::String>`,
+  also in the `--proven-entries` twin), so the host owns the moved-out vector and its strings without a copy; the vector
+  length and each string length are trusted (at most 2^40) like an R-6f-3 `Vec<String>` field. Only the bare result is
+  covered: `Option<Vec<String>>` stays `type/entry_signature` (R-6e-31a), `Result<Vec<String>, E>` and nested vectors stay
+  `type/foreign_owned_type`, and an `inout` `Vec<String>` parameter stays `type/entry_signature` (R-6f-9). LLVM,
+  `--rust-bindings` and Rust `raw_entries` "c" reject the entry with `codegen/unsupported_type` (no C ABI).
+  Tests: [runtime](tests/spec/r6f_12_vec_string_result.pruv), [LLVM](tests/spec/r6f_12_llvm.pruv),
+  [raw C](tests/spec/r6f_12_raw_c.pruv).
+- R-6f-13 **Entry `requires` implied by the typed inputs (LGAP-VECRES LMAPI-N2, 2026-12-04).** The Rust compiler
+  leaves out the run-time check of an entry `requires` clause only when every value the host can pass satisfies it.
+  A clause is left out when each of its `&&` conjuncts is `true` or an integer comparison (`<`, `<=`, `>`, `>=`, `!=`)
+  that holds over the whole range of both operands. Operand ranges: an integer literal or named constant is its value;
+  an integer parameter (not rebound) is the range of its type; a field of a plain user struct parameter is the range of
+  the field type; `len(x)` of a `str`, `String` or array parameter is `0..=2^40` when the entry checks that length
+  first (the length bound below), otherwise `0..=i64::MAX`. Any other operand, `||`, `==`, a call, a quantifier or
+  arithmetic keeps the clause, so a check of unchecked host input (for example `0 <= n` on an `i64`, `n <= LIMIT`)
+  always stays and stops a bad host call before the body with the same message. Entries whose checks are fused
+  (P3-F1) keep every clause. LLVM entries are unchanged. Measured on bench/l3/browser and screen: none of their clauses
+  is implied by the types, so their generated Rust and their entry cost are unchanged (the `mostly` / `capture` checks
+  are the soundness cost of `i64` host inputs; `--trust-callers` removes them). Test:
+  [implied requires](tests/spec/r6f_13_implied_requires.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run
-  time unless `--trust-callers`; `--no-verify` checks `requires` on every call.
+  time unless `--trust-callers` (Rust leaves out clauses the typed inputs imply, R-6f-13); `--no-verify` checks `requires` on every call.
 - **Diagnostics** in explicit mode carry a `file` field (relative to the root, `/` separators). New codes include
   `parse/module_syntax`, `parse/visibility_syntax`, `parse/module_file`, `type/private_item`, `type/public_interface`,
   `type/entry_signature`, `type/entry_main` (see `docs/G4_SPEC.md` §8 for the full table).
