@@ -2357,7 +2357,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   (PERFRM4-E3, LG-LLVM-2), through the `__typed` entry: the views come from `&[String]` (valid UTF-8, `len == cap`),
   so that entry checks only each string length against 2^40 inline, without the per-element descriptor and UTF-8
   calls of the C entry (LMAPAP-P1). Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv),
-  [LLVM runtime](tests/spec/r6f_9_llvm_vec_string_param.pruv), [LLVM mixed](tests/spec/r6f_9_llvm_vec_string_mixed.pruv),
+  [LLVM runtime](tests/spec/r6f_9_llvm_vec_string_param.pruv), [LLVM mixed](tests/spec/r6f_9_llvm_vec_string_mixed.pruv), [LLVM tuple](tests/spec/r6f_9_llvm_vec_string_tuple.pruv),
   [LLVM take](tests/spec/r6f_9_llvm.pruv), [LLVM inout](tests/spec/r6f_9_llvm_inout.pruv).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,

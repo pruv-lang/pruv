@@ -1313,6 +1313,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             .iter()
             .map(|x| x.as_str())
             .filter(|line| {
+                if typed_vs.iter().any(|t| t == *line) {
+                    return false;
+                }
                 if tuple_inputs {
                     return !f.params.iter().any(|p| {
                         let q = mangle(&p.name);
@@ -1325,8 +1328,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 let x = line;
                 // only the `&str` / `&[bool]` argument checks go: an owned String (`%d.`) or a nested descriptor may come from a
                 // safe PruvOwned<u8> holding any bytes, so its UTF-8 check stays
-                !x.starts_with("  call void @pruv_check_bool(ptr %a.") && !x.starts_with("  call void @pruv_check_utf8(ptr %a.")
-                    && !typed_vs.iter().any(|t| t == x)})
+                !x.starts_with("  call void @pruv_check_bool(ptr %a.") && !x.starts_with("  call void @pruv_check_utf8(ptr %a.")})
             .collect();
         out.push_str(&format!("\ndefine {} @pruv_abi_{}__typed({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n")));
     }
