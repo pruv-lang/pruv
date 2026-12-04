@@ -1,6 +1,12 @@
-// LG-LLVM-5 (LMAPAL-G3): a host take [u8] entry whose body check fails frees the taken Vec<u8> before the stop.
+// LG-LLVM-5 (LMAPAL-G3): a host take [u8] entry whose nested call stops frees the taken Vec<u8> before the stop,
+// including an empty Vec that grew inside the body (the binding hands over capacity >= 1 so the handoff tracks it).
+fn part(n: i64, divisor: i64) -> i64 {
+  return n / divisor;
+}
+
 pub fn split(take a: [u8], divisor: i64) -> i64 ! alloc {
   let mut b: [u8] = move a;
   arr_push(inout b, 3);
-  return len(b) / divisor;
+  arr_push(inout b, 4);
+  return part(len(b), divisor);
 }

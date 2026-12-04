@@ -27,6 +27,14 @@ fn find(n: i64) -> Result<Option<String>, At> ! alloc {
   return Ok::<Option<String>, At>(Some::<String>(string_from("x")));
 }
 
+// a contract builds the error in its native layout (struct and bool errors next to a String Ok)
+fn checked(k: i64, h: bool) -> i64
+  requires err_val(Err::<String, At>(At { pos: k, hard: h })).pos == k && err_val(Err::<String, bool>(h)) == h
+  ensures result == k
+{
+  return k;
+}
+
 pub fn score(n: i64) -> i64 ! alloc
   requires -100 <= n && n <= 100
 {
@@ -41,5 +49,5 @@ pub fn score(n: i64) -> i64 ! alloc
     Ok(o) => { match o { Some(s) => { v = v + 100 * len(s); } None => { v = v + 1000; } } }
     Err(a) => { if a.hard || a.pos < -100 || a.pos > 0 { v = v - 10000; } else { v = v + 10000 * a.pos; } }
   }
-  return v;
+  return v + checked(0, n < 0);
 }

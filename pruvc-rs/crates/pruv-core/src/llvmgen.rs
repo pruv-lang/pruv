@@ -9642,7 +9642,8 @@ impl<'a> FnGen<'a> {
                         let p = self.cx(arg)?;
                         self.load(&V::agg(p, payload))?
                     } else {
-                        if payload == "i64" { self.g9_real(arg, Some(payload))? } else { self.cev(arg)? }
+                        // a value error (i64, bool, value enum / struct) is stored in its native (code form) layout
+                        if payload == "i64" || !pos { self.g9_real(arg, Some(payload))? } else { self.cev(arg)? }
                     };
                     if pos { raw = self.op(format!("insertvalue {} {raw}, i1 true, 0", lty(ty)))?; }
                     raw = self.put(&raw, ty, idx, &v, payload, false)?;

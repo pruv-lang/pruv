@@ -999,6 +999,10 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         // pointer-carrying arguments in declaration order: (ptr, len, elem bytes, is inout); the result storage is last
         let mut ptrs: Vec<(String, String, usize, bool)> = Vec::new();
         let mut taken = std::collections::HashSet::new();
+        // LMAPAL-G3: a taken [u8] block is checked against every other region (the body frees or moves its capacity
+        // bytes, so no read view may alias it)
+        let mut owned_bytes = std::collections::HashSet::new();
+        let any_bytes = f.params.iter().any(take_bytes);
         for p in &f.params {
             let q = mangle(&p.name);
             let io = p.mode_pos.is_some();
@@ -1008,7 +1012,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 let eb = if p.ty == "array_u8" || p.ty == "array_bool" || p.ty == "str" { 1 } else if p.ty == "array_u16" { 2 } else { 8 };
                 if multiple_takes && p.take { taken.insert(ptrs.len()); }
                 ptrs.push((format!("%a.{}.a", q), format!("%a.{}.n", q), eb, io));
-            } else if (crate::llvmgen::host_descriptor(tt, &p.ty) || take_bytes(p)) && (crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes) {
+            } else if take_bytes(p) || crate::llvmgen::host_descriptor(tt, &p.ty) && (crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes) {
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
                 if tuple_inputs { continue; }
                 let sz = owned_layout(&p.ty, tt).0;
@@ -1016,6 +1020,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 body.push(format!("  %cap.ptr.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
                 body.push(format!("  %cap.{q} = load i64, ptr %cap.ptr.{q}"));
                 if multiple_takes && p.take { taken.insert(ptrs.len()); }
+                if take_bytes(p) { owned_bytes.insert(ptrs.len()); }
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), sz, false));
             } else if crate::llvmgen::host_vec_string(f, p) {
                 // L-LG13: the outer descriptor itself (its element buffers are covered by the sole-owner rule)
@@ -1027,7 +1032,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 ptrs.push((format!("%a.{}", q), size.to_string(), 1, io));
             }
         }
-        if crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes {
+        if crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes || any_bytes {
             for (q, size) in enum_regions.iter().filter(|_| !tuple_inputs) {
                 body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
                 body.push(format!("  %cp.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
@@ -1058,7 +1063,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let mut pairs: Vec<(usize, usize)> = Vec::new();
             for i in 0..ptrs.len() {
                 for j in (i + 1)..ptrs.len() {
-                    if ptrs[i].3 || ptrs[j].3 || taken.contains(&i) && taken.contains(&j) {
+                    if ptrs[i].3 || ptrs[j].3 || taken.contains(&i) && taken.contains(&j) || owned_bytes.contains(&i) || owned_bytes.contains(&j) {
                         pairs.push((i, j));
                     }
                 }
@@ -1067,7 +1072,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 // strings interned in Python order: function identity first, then the message
                 let disp = m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
                 let msg_fn = m.string(&disp);
-                let msg = m.string(if tuple_inputs || multiple_takes { "overlapping argument storage" } else { "inout argument overlaps another argument" });
+                let msg = m.string(if tuple_inputs || multiple_takes || any_bytes { "overlapping argument storage" } else { "inout argument overlaps another argument" });
                 m.overlap = true;
                 for (k, &(i, j)) in pairs.iter().enumerate() {
                     let (a, b) = (&ptrs[i], &ptrs[j]);

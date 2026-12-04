@@ -1121,10 +1121,12 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut args: Vec<String> = Vec::new();
         for p in &f.params {
             if p.take && p.ty == "array_u8" {
-                // LMAPAL-G3: the Vec's own block moves to the entry (no copy); an unallocated Vec passes a null data
+                // LMAPAL-G3: the Vec's own block moves to the entry (no copy). Capacity >= 1: the take handoff finds its
+                // buffer by address, so a later growth must not start from null
                 let w = format!("pruv__w_{}", p.name);
                 pre.push(format!("let mut {w} = ::std::mem::ManuallyDrop::new({});", p.name));
-                pre.push(format!("let mut {w} = pruv_owned::PruvOwnedRaw {{ data: if {w}.capacity() == 0 {{ ::std::ptr::null_mut() }} else {{ {w}.as_mut_ptr() }}, len: {w}.len() as i64, cap: {w}.capacity() as i64 }};"));
+                pre.push(format!("if {w}.capacity() == 0 {{ {w}.reserve_exact(1); }}"));
+                pre.push(format!("let mut {w} = pruv_owned::PruvOwnedRaw {{ data: {w}.as_mut_ptr(), len: {w}.len() as i64, cap: {w}.capacity() as i64 }};"));
                 args.push(format!("&mut {w}"));
             } else if crate::llvmgen::host_opt_u16(f, p) {
                 // L-LG10: (1, ptr, len) for Some, (0, null, 0) for None
