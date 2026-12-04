@@ -1,0 +1,170 @@
+// LMAP-CT: Lair 17101ad5 src/desktop/update/resume.ts (`ResumeDecision` l9, `ResumeFacts` l11, `decideResume` l25-42),
+// ported from hand/updresume.rs with the same fns in the same order. ACTIVE_STAGES is src/desktop/update/workdir.ts:149
+// (not ported, given as a code table). Stage codes follow JobStage (src/desktop/update/types.ts:68): 0 downloaded,
+// 1 verified, 2 helper-started, 3 waiting-exit, 4 swapped, 5 launched, 6 healthy, 7 rolled-back, 8 held, 9 failed.
+// Result codes: 0 none, 1 hold, 2 watch, 3 finish, 4 handoff. The host reads job.json / move-log.json and passes only
+// the fields read; the three move-log names the fn reads arrive as bools. Constants are fns (LMAPAL-G2).
+
+// ---------------------------------------------------------------- result codes (ResumeDecision, l9)
+pub fn resume_none() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+pub fn resume_hold() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+pub fn resume_watch() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+pub fn resume_finish() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+pub fn resume_handoff() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+// ---------------------------------------------------------------- stage codes (JobStage, types.ts:68)
+fn stage_swapped() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+fn stage_launched() -> i64
+  ensures result == 5
+{
+  return 5;
+}
+
+fn stage_healthy() -> i64
+  ensures result == 6
+{
+  return 6;
+}
+
+fn stage_rolled_back() -> i64
+  ensures result == 7
+{
+  return 7;
+}
+
+fn stage_held() -> i64
+  ensures result == 8
+{
+  return 8;
+}
+
+fn stage_failed() -> i64
+  ensures result == 9
+{
+  return 9;
+}
+
+// ACTIVE_STAGES (workdir.ts:149): helper-started, waiting-exit, swapped, launched
+fn active_stage_at(i: i64) -> i64
+  requires 0 <= i && i < 4
+  ensures result == i + 2
+{
+  if i == 0 {
+    return 2;
+  } else if i == 1 {
+    return 3;
+  } else if i == 2 {
+    return 4;
+  }
+  return 5;
+}
+
+fn is_active_stage(stage: i64) -> bool
+  ensures result == (2 <= stage && stage <= 5)
+{
+  return stage == active_stage_at(0) || stage == active_stage_at(1) || stage == active_stage_at(2) || stage == active_stage_at(3);
+}
+
+// ---------------------------------------------------------------- decideResume (l25-42)
+// The pure core: the two build compares arrive as bools; same branch order as the TS. The contracts pin every branch.
+pub fn decide_resume_core(stage: i64, is_from: bool, is_to: bool, result_for_job: bool, back_begin: bool, new_moving: bool,
+                          new_moved: bool, fail_mark: bool, swap_mark_matches: bool) -> i64
+  requires 0 <= stage && stage <= 9
+  ensures 0 <= result && result <= 4
+  ensures (!is_from && !is_to) ==> result == 0
+  ensures ((is_from || is_to) && stage == 6 && !result_for_job && is_to) ==> result == 3
+  ensures ((is_from || is_to) && stage == 6 && (result_for_job || !is_to)) ==> result == 0
+  ensures ((is_from || is_to) && stage == 9) ==> result == 0
+  ensures ((is_from || is_to) && stage == 8 && result_for_job) ==> result == 0
+  ensures ((is_from || is_to) && stage == 8 && !result_for_job) ==> result == 3
+  ensures ((is_from || is_to) && stage == 7 && !result_for_job && is_from) ==> result == 4
+  ensures ((is_from || is_to) && stage == 7 && (result_for_job || !is_from)) ==> result == 0
+  ensures ((is_from || is_to) && stage <= 1) ==> result == 0
+  ensures ((is_from || is_to) && 2 <= stage && stage <= 5 && (back_begin || fail_mark)) ==> result == 4
+  ensures ((is_from || is_to) && 2 <= stage && stage <= 5 && !back_begin && !fail_mark && is_to
+           && (stage == 4 || stage == 5 || new_moving || new_moved || swap_mark_matches)) ==> result == 2
+  ensures ((is_from || is_to) && 2 <= stage && stage <= 5 && !back_begin && !fail_mark && is_to
+           && !(stage == 4 || stage == 5 || new_moving || new_moved || swap_mark_matches)) ==> result == 0
+  ensures ((is_from || is_to) && 2 <= stage && stage <= 5 && !back_begin && !fail_mark && !is_to) ==> result == 1
+{
+  if !is_from && !is_to {
+    return resume_none();
+  }
+  if stage == stage_healthy() {
+    if !result_for_job && is_to {
+      return resume_finish();
+    }
+    return resume_none();
+  }
+  if stage == stage_failed() {
+    return resume_none();
+  }
+  if stage == stage_held() {
+    if result_for_job {
+      return resume_none();
+    }
+    return resume_finish();
+  }
+  if stage == stage_rolled_back() {
+    if !result_for_job && is_from {
+      return resume_handoff();
+    }
+    return resume_none();
+  }
+  if !is_active_stage(stage) {
+    return resume_none();
+  }
+  if back_begin || fail_mark {
+    return resume_handoff();
+  }
+  if is_to {
+    let swapped: bool = stage == stage_swapped() || stage == stage_launched() || new_moving || new_moved || swap_mark_matches;
+    if swapped {
+      return resume_watch();
+    }
+    return resume_none();
+  }
+  return resume_hold();
+}
+
+// The entry: the two build compares once, then the core (string_eq is not usable in contracts, LMAPBZ-C1, so the
+// branch contracts sit on the core).
+pub fn decide_resume(stage: i64, from_build: str, to_build: str, app_build: str, result_for_job: bool, back_begin: bool,
+                     new_moving: bool, new_moved: bool, fail_mark: bool, swap_mark_matches: bool) -> i64
+  requires 0 <= stage && stage <= 9
+  ensures 0 <= result && result <= 4
+{
+  let is_from: bool = string_eq(app_build, from_build);
+  let is_to: bool = string_eq(app_build, to_build);
+  return decide_resume_core(stage, is_from, is_to, result_for_job, back_begin, new_moving, new_moved, fail_mark,
+                            swap_mark_matches);
+}
