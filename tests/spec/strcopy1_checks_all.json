@@ -1,0 +1,1 @@
+{"backend": "rust", "flags": ["--foreign-checks", "all"], "gen_contains": ["pruv_g6_charge(&mut pruv_budget, s.len());", "(&pruv_g6_string_to_str(s))"], "gen_absent": ["(s).as_str()"]}
