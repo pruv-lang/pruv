@@ -55,6 +55,10 @@ pub fn cname(t: &GType) -> R<String> {
             }
             Ok(format!("hashmap__{}__{}", encode(&t.args[0])?, encode(&t.args[1])?))
         }
+        "hashset" => {
+            let a = t.args.first().ok_or_else(|| "list index out of range".to_string())?;
+            Ok(format!("hashset__{}", encode(a)?))
+        }
         "file" => Ok("File".to_string()),
         "process" => Ok("Process".to_string()),
         "process_args" => Ok("ProcessArgs".to_string()),
@@ -503,6 +507,31 @@ fn vec_reserve_adapter(helper: &str, elem: &GType, checked: bool) -> String {
         None,
         &format!("pruv_g6_guard(|| {{ {check}if v.is_null() {{ pruv_g6_repr(\"null handle\") }} unsafe {{ (&mut *(v as *mut {vec})).reserve(n as usize) }} }})"),
     )
+}
+
+/// LG-SET-1: an i64 `HashSet` is the host's `std::collections::HashSet` (hand Rust's table); one adapter per op.
+fn set_adapter(helper: &str, op: &str, k: &GType, checked: bool) -> R<String> {
+    if k.to_key() != "i64" {
+        return Err(format!("foreign_shim: no set adapter for key {}", k.to_key()));
+    }
+    let set = rty_t(&GType::new("hashset", vec![k.clone()]));
+    let sym = adapter_sym(helper);
+    Ok(match op {
+        "set_new" => fn_text(&sym, "", Some("PruvH"), &format!("pruv_g6_guard(|| pruv_g6_new::<{set}>(<{set}>::new()))")),
+        "set_contains" => fn_text(&sym, "s: PruvH, k: i64", Some("i64"),
+            &format!("pruv_g6_guard(|| pruv_g6_ref::<{set}>(s).contains(&k) as i64)")),
+        "set_insert" | "set_remove" => {
+            let check = if checked && op == "set_insert" {
+                "if !(o.len() < (1usize << 40) || o.contains(&k)) { return -1; } "
+            } else {
+                ""
+            };
+            let call = if op == "set_insert" { "o.insert(k)" } else { "o.remove(&k)" };
+            fn_text(&sym, "s: PruvH, k: i64", Some("i64"),
+                &format!("pruv_g6_guard(|| {{ if s.is_null() {{ pruv_g6_repr(\"null handle\") }} let o = unsafe {{ &mut *(s as *mut {set}) }}; {check}{call} as i64 }})"))
+        }
+        _ => return Err(format!("foreign_shim: no adapter for catalog operation {op}")),
+    })
 }
 
 fn compound_map_adapter(sym: &str, helper: &str, op: &str, map: &str, k: &GType, v: &GType) -> String {
@@ -1074,6 +1103,11 @@ pub fn build_shim(
     }
     for (name, (_, low)) in cats.iter().filter(|(_, (op, _))| op == "vec_clear").collect::<BTreeMap<_, _>>() {
         adapters.push(vec_clear_adapter(name, low_at(low, 0)?));
+    }
+    // LG-SET-1: the Rust backend emits set operations inline, so the i64 set adapters are written here.
+    for (name, (op, low)) in cats.iter().filter(|(_, (op, _))| op.starts_with("set_")).collect::<BTreeMap<_, _>>() {
+        // the LLVM call site checks the -1 status under the same flag (foreign_requires)
+        adapters.push(set_adapter(name, op, low_at(low, 0)?, foreign_checks != "off")?);
     }
     for name in unbox {
         if let Some(f) = trusted.get(name) {

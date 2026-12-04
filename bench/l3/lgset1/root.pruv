@@ -1,0 +1,71 @@
+// LG-SET-1 bench: a set-dedupe cell (i64 keys and String keys) and a keyword-table cell (a String-keyed map built
+// once, then a membership test per token). hand/lgset1.rs is the same three fns over std HashSet / HashMap.
+
+// distinct values of (k * 7919) % m for k in 0..n
+pub fn dedupe_i64(n: i64, m: i64) -> i64 ! alloc
+  requires n >= 0 && n < 1000000000 && m > 0 && m < 1000000000
+{
+  let mut s: HashSet<i64> = set_new::<i64>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant i >= 0 && i <= n && len(s) <= i
+    decreases n - i
+  {
+    let _f: bool = set_insert::<i64>(inout s, (i % m) * 7919 % m);
+    i = i + 1;
+  }
+  return len(s);
+}
+
+// an owned copy of a borrowed word (a Vec<String> slot view is only a direct `str` argument, R-6e-31f-1)
+fn own(w: str) -> String ! alloc
+{
+  return string_from(w);
+}
+
+// distinct words (each key copied into the set, a `string_from` copy, as `insert(w.to_owned())`)
+pub fn dedupe_words(words: Vec<String>) -> i64 ! alloc
+  requires len(words) < 1000000000
+{
+  let mut s: HashSet<String> = set_new::<String>();
+  let n: i64 = len(words);
+  let mut i: i64 = 0;
+  while i < n
+    invariant i >= 0 && i <= n && len(s) <= i
+    decreases n - i
+  {
+    let _f: bool = set_insert::<String>(inout s, own(vec_get::<String>(words, i)));
+    i = i + 1;
+  }
+  return len(s);
+}
+
+// tokens that are keywords: the table maps each keyword to its index; a borrowed `str` lookup per token
+pub fn keyword_hits(keywords: Vec<String>, tokens: Vec<String>) -> i64 ! alloc
+  requires len(keywords) < 1000000000 && len(tokens) < 1000000000
+{
+  let mut t: HashMap<String, i64> = map_new::<String, i64>();
+  let nk: i64 = len(keywords);
+  let mut i: i64 = 0;
+  while i < nk
+    invariant i >= 0 && i <= nk && len(t) <= i
+    decreases nk - i
+  {
+    t = map_insert::<String, i64>(move t, own(vec_get::<String>(keywords, i)), i);
+    i = i + 1;
+  }
+  let nt: i64 = len(tokens);
+  let mut hits: i64 = 0;
+  let mut j: i64 = 0;
+  while j < nt
+    invariant j >= 0 && j <= nt && hits >= 0 && hits <= j
+    decreases nt - j
+  {
+    match map_get::<String, i64>(t, vec_get::<String>(tokens, j)) {
+      Some(_) => { hits = hits + 1; }
+      None => {}
+    }
+    j = j + 1;
+  }
+  return hits;
+}

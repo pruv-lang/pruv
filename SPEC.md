@@ -921,7 +921,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   [take with ensures](tests/spec/r6d_4_take_ensures.pruv), [crate not supplied](tests/spec/r6d_4_no_crate.pruv),
   [runtime, Rust](tests/runtime/lg1_2_g3_host.pruv).
 - **Collections.** `Vec<T>`, `HashMap<K, V>` (`K` is `i64`, `bool` or `String` under R-6e-5),
-  `HashSet<K>` (`K` is `i64` or `String`, R-6e-27, Rust backend only) and `String` hold values. Collections cannot be stored in `Option`, `Result` or arrays, except an owned `String` as the
+  `HashSet<K>` (`K` is `i64` or `String`, R-6e-27; LLVM: locals only) and `String` hold values. Collections cannot be stored in `Option`, `Result` or arrays, except an owned `String` as the
   error of a `Result<T, String>` (LG11 E2). R-6e-1, R-6e-3 and R-6e-6
   describe collection fields and the permitted nesting. Operations (`vec_*` and `map_*` take explicit type arguments, `string_*` and `len` take none): `vec_new`, `vec_push`,
   `vec_get`, `map_new`, `map_insert`, `map_get` (returns `Option<V>`), `string_new`, `string_push_str`, `string_push_char`, `string_byte`,
@@ -1474,8 +1474,13 @@ fn tree_count(t: Tree) -> i64
   `&str` by `set_remove` and `set_contains`; `set_insert` stores an owned key, the moved `String` of a
   `move` or call argument, else a copy of the borrowed key (`.to_owned()`); when catalog preconditions are checked at run time the length check runs inline before the insert.
   Sets cannot be iterated, nested, used as map values or appear in a trusted signature. The LLVM backend
-  rejects any program with a set (`codegen/unsupported_type`, "HashSet needs the Rust backend"). Tests cover
-  [i64 locals](tests/spec/r6e_27_i64.pruv), [String fields](tests/spec/r6e_27_field.pruv),
+  (LG-SET-1) admits set locals with `set_new`, `set_insert`, `set_contains` and `len`: a `HashSet<String>` is the
+  native string-keyed table of `HashMap<String, V>` (the key moved in, a borrowed `str` lookup) and a `HashSet<i64>`
+  is the host `std::collections::HashSet` behind foreign adapters, plus `set_remove` on an i64 set. A set field,
+  parameter or result and `set_remove` on a String set are `codegen/unsupported_type` ("HashSet needs the Rust
+  backend", "set_remove needs the Rust backend"). Tests cover [LLVM locals](tests/spec/r6e_27_llvm.pruv),
+  [LLVM parameter](tests/spec/r6e_27_llvm_param.pruv), [LLVM String remove](tests/spec/r6e_27_llvm_remove.pruv),
+  [runtime, both backends](tests/runtime/lgset1_set.pruv), [i64 locals](tests/spec/r6e_27_i64.pruv), [String fields](tests/spec/r6e_27_field.pruv),
   [a false assert](tests/spec/r6e_27_assert.pruv), [missing alloc](tests/spec/r6e_27_alloc.pruv),
   [missing inout](tests/spec/r6e_27_inout.pruv), [bool key](tests/spec/r6e_27_key.pruv),
   [an inout parameter](tests/spec/r6e_27_inout_param.pruv), [unproven length](tests/spec/r6e_27_unbounded.pruv),
