@@ -1521,9 +1521,36 @@ pub fn has_ext_sig(f: &Function, tt: &TypeTable) -> bool {
     f.params.iter().any(|p| is_ext_t(tt, &p.ty)) || is_ext_t(tt, &f.ret)
 }
 
+/// L-LG11: an entry result with an owned String in the Some / Ok slot leaves through the out pointer as a tagged
+/// descriptor; the value is the C size in bytes (tag words, the R-6p-13 String descriptor, the i64 error word).
+pub(crate) fn host_string_sum(t: &str) -> Option<usize> {
+    if t == "option<string>" { return Some(32); }
+    if !t.starts_with("result<") || g_error(t) != "i64" { return None; }
+    match g_arg(t) { "string" => Some(40), "option<string>" => Some(48), _ => None }
+}
+
+/// L-LG11: the result is `Result<Option<String>, i64>` (the Some flag word sits before the descriptor).
+pub(crate) fn host_string_sum_nested(t: &str) -> bool {
+    host_string_sum(t) == Some(48)
+}
+
+/// L-LG13: a read or `take` Vec<String> entry parameter crosses as an R-6p-13 descriptor of String descriptors. It is
+/// the only Vec<String> parameter and every other parameter is a plain bool / integer, so no other argument can alias
+/// its element buffers (the wrapper checks each descriptor and its UTF-8, not cross-element overlap).
+pub(crate) fn host_vec_string(f: &Function, p: &Param) -> bool {
+    p.ty == "vec<string>" && p.mode_pos.is_none() && f.params.iter().all(|o| o.name == p.name
+        || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char())))
+}
+
+/// L-LG10: a read `Option<[u16]>` entry parameter (present flag + pointer + length), next to plain bool/int params only.
+pub(crate) fn host_opt_u16(f: &Function, p: &Param) -> bool {
+    p.ty == "option<array_u16>" && !p.take && p.mode_pos.is_none() && f.params.iter().all(|o| o.name == p.name
+        || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char())))
+}
+
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
-    (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none()) || f.params.iter().any(|p|
-        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none())
+    (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
+        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p))
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -8577,6 +8604,10 @@ impl<'a> FnGen<'a> {
                     }
                     let trimmed = self.op(format!("insertvalue {ARR} {value}, i64 {count}, 1"))?;
                     self.ins(format!("store {ARR} {trimmed}, ptr {ptr}"))?;
+                    if !deque && self.m.record_handoffs.contains(elem) {
+                        // a take handoff still covers the old length; its failure drop must not see dropped slots
+                        self.ins(format!("call void @pruv_record_length(ptr {}, i64 {count})", vec.data))?;
+                    }
                     self.br(&done)?;
                     self.place(&done);
                 }
@@ -8665,6 +8696,9 @@ impl<'a> FnGen<'a> {
                 let left = self.op(format!("sub i64 {}, {gone}", vec.len))?;
                 let lp = g9_gep(self, header, &ptr, 1)?;
                 self.ins(format!("store i64 {left}, ptr {lp}"))?;
+                if !deque && self.m.record_handoffs.contains(elem) {
+                    self.ins(format!("call void @pruv_record_length(ptr {}, i64 {left})", vec.data))?;
+                }
                 Ok(V::unit())
             }
             "vec_get" => {
@@ -8807,7 +8841,7 @@ impl<'a> FnGen<'a> {
                 let old = self.op(format!("mul i64 {cap}, {size}"))?;
                 let bytes = self.op(format!("mul i64 {want}, {size}"))?;
                 let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?;
-                if self.m.track_handoffs && g6_scalar(elem) {
+                if self.m.track_handoffs && (g6_scalar(elem) || self.m.record_handoffs.contains(elem)) {
                     self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {bytes})"))?;
                 }
                 let a = self.op(format!("insertvalue {ARR} {value}, ptr {fresh}, 0"))?;
@@ -9488,7 +9522,9 @@ impl<'a> FnGen<'a> {
                 let value = self.cev(e)?;
                 self.spill(&value)
             }
-            Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|ty| native_deque(ty) || ty == "vec<f64>" || crate::gtype::key_is_owned_descriptor(ty)) => {
+            // LMAPM-G1: a Vec<record> element is addressed in place too (`v[i].x` in a runtime requires)
+            Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|ty| native_deque(ty) || ty == "vec<f64>" || crate::gtype::key_is_owned_descriptor(ty)
+                || native_vec_elem(ty).is_some_and(|e| crate::emit_common::is_user_key(e))) => {
                 let ty = need_ty(expr_ty(&x.array))?;
                 let elem = native_vec_elem(ty).ok_or_else(|| IDX_ERR.to_string())?;
                 let ptr = self.cx(&x.array)?;
@@ -11358,6 +11394,9 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
             let p = g9_gep(&mut g, header, "%v", field)?;
             g.ins(format!("store i64 0, ptr {p}"))?;
         }
+        if !deque && g.m.record_handoffs.contains(elem) {
+            g.ins(format!("call void @pruv_record_length(ptr {}, i64 0)", vec.data))?;
+        }
         g.term("ret void".to_string())?;
         out.push(g.render(&format!("define internal void @pruv_{tag}clear__{elem}(ptr %v)")));
     }
@@ -12752,6 +12791,9 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         && !is_coll_fn(f)
         && !host_unsupported_ext(f, tt)
         && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some()))
+        // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
+        // handoff is registered per host entry)
+        && (host || !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p)))
         && !has_take_array(f)
         && !f.borrowed_result // A borrowed result never crosses the host boundary
         && (host || (!explicit && !crate::emit_common::has_llvm_unsupported_int_sig(f, tt)))
@@ -13211,6 +13253,10 @@ fn gen_llvm_body(
         None => Vec::new(),
     };
     m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
+    // L-LG13: a taken Vec<String> is restored to the host on a failing check like a record vector
+    if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.take && host_vec_string(f, p))) {
+        m.record_handoffs.insert("string".to_string());
+    }
     for p in prog.functions.iter().zip(&hosts).filter(|(_,h)| **h).flat_map(|(f,_)| &f.params).filter(|p| p.take) {
         if let Some(s) = host_tuple(&tt, &p.ty) {
             m.tuple_handoffs = true;
@@ -13344,7 +13390,7 @@ fn gen_llvm_body(
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
     let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
     let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()));
-    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
+    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p))) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
     let mut g6decls = String::new();
@@ -13411,7 +13457,7 @@ fn gen_llvm_body(
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
         if enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
-        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some()))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
+        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p)))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",
             if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
             if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),
