@@ -1014,7 +1014,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 ptrs.push(("%out".into(), size.to_string(), 1, false));
             } else if is_array_name(rt) || rt == "str" {
                 ptrs.push(("%out".to_string(), "16".to_string(), 1, false));
-            } else if crate::llvmgen::host_descriptor(tt, rt) {
+            } else if crate::llvmgen::host_descriptor(tt, rt) || crate::llvmgen::host_vec_string_ret(f) {
                 ptrs.push(("%out".into(), "24".into(), 1, false));
             } else if is_agg(rt) {
                 ptrs.push(("%out".to_string(), (words(tt, rt)? * 8).to_string(), 1, false));
@@ -1183,7 +1183,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         }
         body.push("  ret void".into());
         ret = "void";
-    } else if crate::llvmgen::host_descriptor(tt, rt) {
+    } else if crate::llvmgen::host_descriptor(tt, rt) || crate::llvmgen::host_vec_string_ret(f) {
+        // LG-27: a Vec<String> result is the outer descriptor; its element descriptors move to the host with it
         ext.push("ptr %out".into());
         body.push("  %result.buf = alloca { ptr, i64, i64 }".into());
         args.insert(0, "ptr %result.buf".into());
