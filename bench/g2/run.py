@@ -16,6 +16,8 @@ PRUVC_RS = os.path.join(ROOT, "pruvc-rs/target/release/pruvc")
 CLANG = os.environ.get("PRUV_CLANG") or shutil.which("clang") or "/usr/bin/clang"
 
 COMPILERS = {"py": [PY, PRUVC], "rs": [PRUVC_RS]}
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import llvm_lto  # noqa: E402
 
 # name: (fn, gen expr (uses r, n), call template (uses t, M::))
 P = {
@@ -123,8 +125,16 @@ fn main() {
 
 
 def build_llvm_objects(llvm_path, stem, workdir):
+    """gen.ll and runtime.c for the host link. LG-4: ThinLTO bitcode + linker-plugin-lto link args when a clang
+    matches rustc's LLVM major (tests/llvm_lto.py), else plain objects."""
     gen_o = os.path.join(workdir, stem + "_gen.o")
     rt_o = os.path.join(workdir, stem + "_rt.o")
+    lto = llvm_lto.plan(RUSTC, CLANG)
+    if "clang" in lto:
+        err = (llvm_lto.bitcode(lto["clang"], llvm_path, gen_o, cpu=lto.get("cpu")) or
+               llvm_lto.bitcode(lto["clang"], os.path.join(ROOT, "pruvc/runtime.c"), rt_o,
+                                ["-std=c11", "-DPRUV_RUST_ALLOCATOR"]))
+        return ([], err) if err else (llvm_lto.link_args(lto, [gen_o, rt_o]), None)
     import platform
     cpu = "-mcpu=native" if platform.machine().lower() in ("arm64", "aarch64") else "-march=native"
     c = subprocess.run([CLANG, "-O2", cpu, "-Wno-override-module", "-c", llvm_path, "-o", gen_o],
