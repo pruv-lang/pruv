@@ -30,7 +30,7 @@ lines to `work/lair/shared.ts`, and writes `spec_shared.ts` (the KD-1 spots in A
 
 Structure diff 0 for code: the same 22 functions with the same loops and branches. Two things differ, and neither is code:
 `lower_is` is a contract-only helper (used only in `eq_ci`'s `ensures`/invariant), and the hostKnowsSessionProject part
-sits above the `TEXT ENTRIES` marker so that rs/llvm can build that prefix while the text entries wait (LG-25).
+sits above the `TEXT ENTRIES` marker (it let rs/llvm build that prefix while the text entries waited on LG-25).
 
 ## Contracts (all verified on rs/rust)
 
@@ -60,9 +60,7 @@ positive one needs a per-label `host_ok` contract (LG-14). The judge holds the p
 
 ## Gaps
 
-- LG-25 (rs/llvm): the full file is refused at codegen
-  `{"stage":"codegen","line":233,"code":"unsupported_type","message":"integer text (P17) needs the Rust backend"}`.
-  `run.py` asserts this, then builds the prefix up to the `TEXT ENTRIES` marker (`{"ok": true}`); O/G/D cells print `wait`.
+- LG-25 (rs/llvm): closed by LG-LLVM-3 (2026-12-04); the full file builds on rs/llvm and no cell waits.
 - LMAPV-G1: the TS input `string[] | null | undefined` has no Pruv entry type, so a driver with an `i64` state +
   `Vec<String>` stands in. Exact errors (on both rs/rust and rs/llvm):
   - `features: Option<Option<Vec<String>>>` →
@@ -76,7 +74,8 @@ positive one needs a per-label `host_ok` contract (LG-14). The judge holds the p
 
 - Cases: 3582 judged (non-null / true: O 129, G 160, D 42, K 120).
   - rs/rust 0 unexplained differences; KD-1 judged by spec 49 (O 17, G 25, D 7).
-  - rs/llvm 0 unexplained; KD-1 49; 3267 origin cells waiting (LG-25).
+  - rs/llvm 0 unexplained; KD-1 49; 3267 origin cells waiting (LG-25). Since LG-LLVM-3: 0 waiting,
+    0 unexplained.
 - Mutants: 10/10 killed — rejected by the verifier: knows_null, trim_end, auth_at, label_63, host_dot, ssh_v6 (ensures),
   port_five (invariant_preserved); detected by cases: feature_name (71), port_443 (30), dev_port0 (4).
 - Perf (median ns over 9 rounds, ratio Pruv / hand, allocs per round Pruv/hand; lane load ~3.6–6, 20 cores):
@@ -92,4 +91,18 @@ positive one needs a per-label `host_ok` contract (LG-14). The judge holds the p
 | rs/llvm | feat | 10 000 | 1 421 483 | 119 217 | 11.923 | 10000/0 |
 | rs/llvm | feat | 200 000 | 30 501 808 | 7 137 747 | 4.273 | 200000/0 |
 
-rs/llvm feat takes one allocation per call (the `Vec<String>` crossing the entry boundary); guest/dev wait on LG-25.
+rs/llvm feat took one allocation per call (the `Vec<String>` crossing the entry boundary); guest/dev waited on LG-25.
+
+LG-LLVM-3 run (2026-12-04, PC Linux lane, median of 9, rs/llvm):
+
+| lane | n | Pruv | hand | ratio | allocs |
+|---|---|---|---|---|---|
+| dev | 10 000 | 198 759 | 199 021 | 0.999 | 2931/2931 |
+| feat | 10 000 | 1 358 153 | 116 278 | 11.680 | 0/0 |
+| guest | 10 000 | 445 606 | 508 689 | 0.876 | 5968/5968 |
+| dev | 200 000 | 8 201 156 | 8 396 316 | 0.977 | 60145/60145 |
+| feat | 200 000 | 28 385 748 | 5 657 859 | 5.017 | 0/0 |
+| guest | 200 000 | 13 022 456 | 13 592 613 | 0.958 | 120091/120091 |
+
+guest/dev run on rs/llvm since LG-25 and match hand. feat no longer allocates (LG-LLVM-2 zero-copy) but is still 5-12x
+hand: open gap, carried in work/lgllvm3 NOTES (not investigated).

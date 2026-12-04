@@ -171,7 +171,8 @@ fn link_end(text: &[u16], q: i64) -> i64 {
 // [c2, len) links): a three-way merge, ties to the earlier run as Array.prototype.sort keeps them.
 fn merge_runs(ranges: &[Span], c1: i64, c2: i64) -> Vec<Span> {
     let n = ranges.len() as i64;
-    let mut out = Vec::new(); // no reserve: rs/llvm has no vec_reserve yet
+    let mut out = Vec::new();
+    out.reserve(ranges.len());
     let (mut x, mut y, mut z) = (0, c1, c2);
     while x < c1 || y < c2 || z < n {
         let mut pick = 0;

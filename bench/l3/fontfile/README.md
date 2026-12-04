@@ -78,4 +78,9 @@ The generated Rust has the same functions, loops, branches and allocation spots 
   | sfnt | 0.912 | 0.942 | 1.112 | 1.020 |
   | woff2 | 0.957 | 0.927 | 0.809 | 0.849 |
 
-- **LMAPAH-G2 (new perf gap, not investigated):** family is 1.24-1.39x on rs/rust and about 2.1x on rs/llvm. The suspected cause is not confirmed. `pruv_g6_string_push_char` moves the String by value per char and keeps its runtime scalar and length checks even when they are proven.
+- **LMAPAH-G2:** family was 1.24-1.39x on rs/rust and about 2.1x on rs/llvm. rs/llvm half, LG-LLVM-3 (2026-12-04):
+  llvmgen pushed each char through a `[4 x i8]` temporary, a phi'd length and a memcpy; it now writes the UTF-8 bytes
+  straight into the buffer (allocations were already equal here). PC Linux lane, median
+  of 9, allocations equal (780/780, 78125/78125): family rs/llvm 1.528 (M) / 1.533 (L), rs/rust 1.205 / 1.167
+  (sniff 0.886 / 0.967, sfnt 1.021 / 1.048, woff2 0.719 / 0.825 on rs/llvm). The rest of the gap (per-push guards,
+  `chars()` decode) is carried in work/lgllvm3 NOTES; the rs/rust half is not in this bundle.

@@ -268,6 +268,7 @@ fn merge_runs(ranges: Vec<Span>, c1: i64, c2: i64) -> Vec<Span> ! alloc
 {
   let n: i64 = len(ranges);
   let mut out: Vec<Span> = vec_new::<Span>();
+  vec_reserve::<Span>(inout out, n);
   let mut x: i64 = 0;
   let mut y: i64 = c1;
   let mut z: i64 = c2;

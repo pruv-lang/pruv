@@ -47,13 +47,14 @@ S = same structure. All 21 functions and 4 records are S: `js_space`, `spaces_on
 records `CiteRef`, `CiteMatch`, `Span`, `Pair`. Same loops, same allocation spots (one `String` with capacity 16 in
 `cite_key`; result `Vec`s grown by push), borrowed `&[u16]` / `[u16]` inputs, `&text[..end]` = `subview(text, 0, end)`.
 The stable sort is a three-way merge of the three already-sorted runs (fences, inline code, links) in both.
-`merge_runs` does not reserve in either lane: rs/llvm refuses `vec_reserve` ("vec_reserve needs the Rust backend").
+`merge_runs` reserves `len(ranges)` once in both lanes (`out.reserve(n)` / `vec_reserve::<Span>`; LG-29 lowered it on rs/llvm).
 Dedupe is a linear scan (`listed`) in both.
 
 ## Results (PC Linux lane, 2026-12-04, branch pruvc)
 
 - Cases: 9426 (P 3122, K 3040, X 1065, F 1084, U 1115), seed 1, 3000 random rounds.
-  rs/rust: 0 unexplained differences (hand and Pruv). rs/llvm: 0 unexplained differences, Pruv `K` prints `wait`.
+  rs/rust: 0 unexplained differences (hand and Pruv). rs/llvm: 0 unexplained differences, Pruv `K` printed `wait`
+  (runs since LG-LLVM-3, 0 unexplained differences).
 - Mutants of root.pruv: 16, all killed (2 rejected by the verifier: `digits_7` call_requires, `parse_allow_zero`
   ensures; 14 detected by cases). `< best` -> `<= best` in `merge_runs` is equivalent (no ties reach it) and was
   replaced by `merge_links_last`.
@@ -69,12 +70,23 @@ Dedupe is a linear scan (`listed`) in both.
 | rs/llvm | find | 0.980 | 1.029 |
 | rs/llvm | unique | 0.974 | 1.033 |
 
+  LG-LLVM-3 rerun with the reserve restored in both lanes (2026-12-04, PC Linux lane, median of 9, allocations equal:
+  ranges 8/8 and 12/12, find 16/16 and 24/24, unique 18/18 and 26/26):
+
+| backend | piece | n=10000 | n=200000 |
+|---|---|---|---|
+| rs/rust | ranges | 0.851 | 0.962 |
+| rs/rust | find | 0.879 | 0.987 |
+| rs/rust | unique | 0.906 | 0.974 |
+| rs/llvm | ranges | 1.065 | 1.001 |
+| rs/llvm | find | 0.978 | 1.010 |
+| rs/llvm | unique | 1.000 | 0.972 |
+
   `unique` costs the same as `find` (10.8 ms vs 10.6 ms at n=200000), so the linear dedupe shows no real cost: no LG-16.
 
 ## Gaps
 
-- LG-25: rs/llvm refuses `cite_key` (`root.pruv` `string_push_int`: unsupported_type "integer text (P17) needs the
-  Rust backend"); run.py builds the rest without the citeKey section and prints `wait` for K (LG-LLVM-2 pending).
-- rs/llvm has no `vec_reserve` (unsupported_type "vec_reserve needs the Rust backend"); both lanes dropped the reserve.
+- LG-25 (LG-LLVM-3): rs/llvm lowers `string_push_int`, so `cite_key` (K) runs on both back ends (no wait).
+- LG-29 (LG-LLVM-3): rs/llvm lowers `vec_reserve::<Span>`, so both lanes reserve again in `merge_runs`.
 - Vec-of-record results (`Vec<Span>`, `Vec<CiteMatch>`, `Vec<CiteRef>`) and `Option<CiteRef>` work on both back ends:
   no LMAP-E per-field drivers needed.

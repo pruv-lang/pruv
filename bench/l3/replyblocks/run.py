@@ -1,8 +1,6 @@
 """LMAP-Z runner: generated cases (boundaries + random) judged by Node on the Lair source at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm (split_reply_suggestions / split_reply_memory return a bare Vec<String>: LG-27 is
-rs/rust only, so on rs/llvm the full root is asserted to fail with the exact codegen/unsupported_type error and the
-module is compiled without those two entries, whose fields print `wait`); mutants of root.pruv; a small perf cell (M/L)
-against hand.
+Pruv compared on rs/rust and rs/llvm (the whole module on both since LG-LLVM-2 and LG-28); mutants of root.pruv; a
+small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -28,12 +26,8 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/replyblocks.rs'
+OUTIMPL = 'impl Out for sol::pruv_owned::PruvOwned<u8> { fn text(self) -> String { self.into_string().unwrap() } }'
 VEC_ENTRIES = ['split_reply_suggestions', 'split_reply_memory']
-# rs/llvm: an entry returning Vec<String> has no C ABI (LG-27's LLVM half is open).
-LLVM_WAIT = ('unsupported_type', 'host entry crate::split_reply_suggestions has owned collections in its signature, which have no C ABI')
-# rs/llvm, the rest of the module: a Vec<i64> local passed as a read-only [i64] argument (R-6e-17: `lines`, `marks`,
-# `keep`, the hand's `&lines`) is Rust-backend only (LMAPZ-G2), so every rs/llvm cell waits on it.
-LLVM_SLICE = ('unsupported_type', 'a borrowed vector slice argument needs the Rust backend')
 
 # The import lines of reply-blocks.ts (lines 4-6) and the exact lines they stand for (LMAP-O form, asserted).
 IMPORTS = [
@@ -235,38 +229,15 @@ def manifest(root):
     return m
 
 
-def without_vec_entries(src):
-    """root.pruv without the two Vec<String> entries (each `pub fn` block up to its closing line), asserted once each"""
-    for name in VEC_ENTRIES:
-        m = list(re.finditer(r'\npub fn ' + name + r'\(.*?\n\}\n', src, re.S))
-        assert len(m) == 1, name
-        src = src[:m[0].start()] + '\n' + src[m[0].end():]
-    return src
-
-
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. Returns (exe, err, txt_waits); txt_waits == 'all' when every rs/llvm cell
-    waits (LMAPZ-G2, the refusal asserted)."""
+    """root: optional mutant root.pruv. Returns (exe, err, txt_waits); txt_waits is always False now (the harness
+    keeps the switch for the Swait / Mwait fields)."""
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
     full = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     waits = False
-    if backend == 'llvm':
-        errs = full['errors']
-        if full['rc'] == 0 or not errs or errs[0].get('code') != LLVM_WAIT[0] or LLVM_WAIT[1] not in json.dumps(errs[0], ensure_ascii=False):
-            return None, f'rs/llvm: expected the {LLVM_WAIT} refusal, got rc={full["rc"]} {errs or full["stderr"]}', False
-        waits = True
-        pre = out / 'pre'
-        pre.mkdir(exist_ok=True)
-        (pre / 'root.pruv').write_text(without_vec_entries(root.read_text()))
-        sol = g.compile_pruv('rs', str(pre / 'root.pruv'), str(pre), backend, ['--manifest', str(manifest(pre / 'root.pruv'))])
-    else:
-        sol = full
-    if sol['rc'] and waits:
-        errs = sol['errors']
-        if errs and errs[0].get('code') == LLVM_SLICE[0] and errs[0].get('message') == LLVM_SLICE[1]:
-            return None, None, 'all'
+    sol = full
     if sol['rc']:
         return None, sol['errors'] or sol['stderr'], False
     extra = []
@@ -274,13 +245,12 @@ def build(backend, tag, root=None):
         extra, err = g.build_llvm_objects(sol['ll'], 'replyblocks', str(out))
         if err:
             raise RuntimeError(err)
-    txt = Path(sol['rs'])
-    if waits:
-        txt = out / 'txt_wait.rs'
-        txt.write_text(''.join(f'pub fn {n}(_t: &str) -> Vec<String> {{ vec![] }}\n' for n in VEC_ENTRIES))
+    txt = out / 'txt.rs'                  # the same module again by name only, so it is not compiled (and linked) twice
+    txt.write_text('pub use super::sol::*;\n')
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@TXT@', str(txt))
-                       .replace('@HAND@', str(HAND)).replace('@TXTWAIT@', 'true' if waits else 'false'))
+                       .replace('@HAND@', str(HAND)).replace('@TXTWAIT@', 'true' if waits else 'false')
+                       .replace('@OUTIMPL@', OUTIMPL if backend == 'llvm' else ''))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -344,10 +314,6 @@ def run_cases(cases, expect):
         exe, err, waits = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
-        if waits == 'all':
-            print(f'rs/{backend}: {len(cases)} cases, all wait: the Vec<String> entries refused with {LLVM_WAIT[1]!r} '
-                  f'(LG-27) and the rest with {LLVM_SLICE[1]!r} (LMAPZ-G2), both asserted')
-            continue
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
@@ -399,8 +365,6 @@ def run_perf():
         exe, err, waits = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        if waits == 'all':
-            print(f'\nrs/{backend} perf: waits (LG-27, LMAPZ-G2)'); continue
         rows = {}
         for n in args.sizes.split(','):
             p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)

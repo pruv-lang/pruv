@@ -1,6 +1,20 @@
-// spec: R-6e-17 reject
-fn array_len(a: [i64]) -> i64 { return len(a); }
-fn check() -> i64 ! alloc {
-  let v: Vec<i64> = vec_new::<i64>();
-  return array_len(v);
+// spec: R-6e-17 accept
+// LG-28: a borrowed Vec<i64> / Vec<bool> local passed to a [i64] / [bool] parameter, on both backends
+fn array_len(a: [i64]) -> i64 ensures result == len(a) { return len(a); }
+fn first_flag(a: [bool]) -> bool requires len(a) > 0 ensures result == a[0] { return a[0]; }
+fn fives(a: [i64]) -> i64 ensures 0 <= result && result <= len(a) {
+  let mut c: i64 = 0;
+  for i in 0..len(a) invariant 0 <= c && c <= i {
+    if a[i] == 5 { c = c + 1; }
+  }
+  return c;
+}
+pub fn check() -> i64 ! alloc {
+  let v: Vec<i64> = vec_push::<i64>(vec_push::<i64>(vec_new::<i64>(), 7), 5);
+  let flags: Vec<bool> = vec_push::<bool>(vec_push::<bool>(vec_new::<bool>(), true), false);
+  let n: i64 = array_len(v);
+  let f: bool = first_flag(flags);
+  let c: i64 = fives(v);
+  if !f || n != 2 { return 99; }
+  return 200 + c;
 }

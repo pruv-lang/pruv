@@ -1,0 +1,25 @@
+// spec: R-6e-19 accept
+// LG-29: reserving a vector of records and of enums, on both backends (the LLVM element size comes from the layout)
+pub struct Span { from: i64, to: i64 }
+pub enum Opt { Flag, Num(n: i64) }
+fn spans(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 ensures result == n {
+  let mut v: Vec<Span> = vec_new::<Span>();
+  vec_reserve::<Span>(inout v, n);
+  let mut k: i64 = 0;
+  while k < n invariant 0 <= k && k <= n && len(v) == k decreases n - k {
+    v = vec_push::<Span>(move v, Span { from: k, to: k + 1 });
+    k = k + 1;
+  }
+  return len(v);
+}
+fn opts(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 ensures result == 2 {
+  let mut v: Vec<Opt> = vec_new::<Opt>();
+  vec_reserve::<Opt>(inout v, n);
+  v = vec_push::<Opt>(move v, Opt::Flag);
+  vec_reserve::<Opt>(inout v, n);
+  v = vec_push::<Opt>(move v, Opt::Num(n));
+  return len(v);
+}
+pub fn check() -> i64 ! alloc {
+  return spans(40) * 10 + opts(9) * 1;
+}

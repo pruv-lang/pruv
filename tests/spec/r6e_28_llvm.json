@@ -1,1 +1,1 @@
-{"stage": "codegen", "code": "unsupported_type", "backend": "llvm", "line": 5, "out_contains": ["integer text (P17) needs the Rust backend"]}
+{"backend": "llvm", "gen_contains": ["define internal i64 @pruv_i64_text(", "call i64 @pruv_i64_text(i64 %"]}

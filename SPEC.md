@@ -1494,9 +1494,11 @@ fn tree_count(t: Tree) -> i64
   `write!(s, "{:0pruv_w$}", x, pruv_w = w as usize)` on the moved `String` (no intermediate `String`; with
   `--foreign-checks all` the helper also keeps a copy of the input and rebuilds the suffix with `format!` to check the
   postcondition) and
-  `t.parse::<i64>().ok()`. A wrong argument type is `type/type_mismatch`. The LLVM backend rejects the two
-  builders (`codegen/unsupported_type`, "integer text (P17) needs the Rust backend"); `str_parse_i64` is R-6e-28b. Tests cover
-  [parse results](tests/spec/r6e_28_parse.pruv), [the builder at run time](tests/spec/r6e_28_text.pruv),
+  `t.parse::<i64>().ok()`. A wrong argument type is `type/type_mismatch`. The LLVM backend (LG-25, 2026-12-04) writes
+  the text with an internal helper `@pruv_i64_text(x, w, out) -> len` into a 20-byte stack buffer (`w` is the literal
+  width, 0 for the plain form) and appends it once, as Rust `write!` does (the same growth, no other allocation; the
+  same `0 <= x` and `len(s) + 20 <= 2^40` checks); `str_parse_i64` is R-6e-28b. Tests cover
+  [parse results](tests/spec/r6e_28_parse.pruv), [the builder at run time on both backends](tests/spec/r6e_28_text.pruv),
   [a narrow parse](tests/spec/r6e_28_narrow.pruv), [a str view](tests/spec/r6e_28_view.pruv),
   [result lengths](tests/spec/r6e_28_length.pruv), [a literal with no effect](tests/spec/r6e_28_parse_literal.pruv); rejected uses: [a variable width](tests/spec/r6e_28_width_var.pruv),
   [width 20](tests/spec/r6e_28_width_range.pruv), [width 0](tests/spec/r6e_28_width_zero.pruv),
@@ -2060,7 +2062,9 @@ fn tree_count(t: Tree) -> i64
   for `take` or `inout` parameters, trusted Rust calls and positions other than call arguments.
   Rust passes `place.as_slice()` without allocating or copying. The verifier uses the vector's existing
   length and contents. A call that borrows a field of a vector-bearing binding cannot also move
-  that binding (`type/foreign_move`). This conversion requires the Rust backend even in contracts (`codegen/unsupported_type`).
+  that binding (`type/foreign_move`). LLVM (LG-28) passes the vector header's data pointer and
+  length as the parameter's pair, also without a copy. In contracts the conversion still requires
+  the Rust backend (`codegen/unsupported_type`).
 - R-6e-18 **Appending a slice to a vector.** `vec_extend_from_slice::<T>(inout P, s: [T]) -> ()` for `T`
   `i64` or `bool` is a whole statement and needs `! alloc`. The place `P` follows R-6e-10; other
   element types are `type/foreign_owned_type`. Rust emits `P.extend_from_slice(&(s)[..]);` with no
@@ -2078,8 +2082,10 @@ fn tree_count(t: Tree) -> i64
   modelled, so the proof knows only the length invariant. Rust emits `P.reserve((n) as usize);` (with the same
   run-time `requires` check as R-6e-18 when the catalog runs checked), so a writer can then `vec_push` or
   `vec_extend_from_slice` without filling the tail first. Both backends support reserving a local
-  `Vec<i64>` or `Vec<bool>`. Tests:
-  [accept](tests/spec/r6e_19_vec_reserve.pruv), [reject](tests/spec/r6e_19_reserve_unbounded.pruv).
+  `Vec<i64>` or `Vec<bool>`, and (LLVM since LG-29) a vector of records or enums, whose element size and
+  alignment come from the element layout. Tests:
+  [accept](tests/spec/r6e_19_vec_reserve.pruv), [reject](tests/spec/r6e_19_reserve_unbounded.pruv),
+  [records and enums on both backends](tests/spec/r6e_19_reserve_record_llvm.pruv).
 - R-6e-20 **Recursion through a vector (LB1).** A field of a non-generic struct, or a payload field of a
   non-generic enum variant, may have type `Vec<S>` where `S` is a non-generic struct or enum in the same recursive
   group, e.g. `enum Value { Null, Num(n: i64), Arr(items: Vec<Value>), Obj(fields: Vec<Field>) }` with
