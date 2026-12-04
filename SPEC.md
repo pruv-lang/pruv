@@ -2403,8 +2403,10 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   A Rust entry check (also with `--no-verify`) reads an integer or `bool` field of a struct parameter (also `inout`)
   from the parameter itself, widening only that field, instead of copying the whole struct into the `i128` contract
   mirror; the values compared and the message are the same.
+  A sorted-shaped `forall` (`a[i] <= a[j]` for `i <= j`) over float elements keeps the pairwise check: the adjacent
+  form compares nothing on a one-element array, so a NaN would pass (LLVM already excluded floats).
   Tests: [prefilter](tests/spec/r6f_14_vec_forall_prefilter.pruv), [scalar kept](tests/spec/r6f_14_scalar_kept.pruv),
-  [field direct](tests/spec/r6f_14_field_direct.pruv).
+  [field direct](tests/spec/r6f_14_field_direct.pruv), [sorted NaN](tests/spec/r6f_14_sorted_nan.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run

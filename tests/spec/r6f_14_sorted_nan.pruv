@@ -1,0 +1,7 @@
+// spec: R-6f-14 accept
+// A sorted-shaped entry `forall` over float elements is checked pairwise, not as adjacent pairs: a one-element array
+// holding NaN violates `a[0] <= a[0]` and stops the call before the body.
+pub fn f(a: [f64]) -> i64
+  requires len(a) <= 100
+  requires forall i in 0..len(a): forall j in i..len(a): a[i] <= a[j]
+{ return 1; }

@@ -3912,7 +3912,10 @@ pruv_hi <= (pruv_b.len() as i128) && \
             _ => None,
         };
         // G2 B2: the sorted fast path is not used for str arrays (general path)
-        let sorted = if arr_ty0.as_deref() == Some("str") { None } else { match_sorted_requires(e) };
+        // Float elements also take the general path: `a[i] <= a[i]` is false for NaN, so the adjacent form (which never
+        // compares a one-element array) would let a NaN host input through (LLVM has the same exclusion)
+        let float_elements = arr_ty0.as_deref().is_some_and(|k| crate::gtype::GType::from_key(k).mentions_f64());
+        let sorted = if arr_ty0.as_deref() == Some("str") || float_elements { None } else { match_sorted_requires(e) };
         let q: &Quant = match sorted {
             Some(arr) => {
                 let (line, col) = (e.line(), e.col());
