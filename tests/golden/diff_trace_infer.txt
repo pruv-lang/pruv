@@ -2643,11 +2643,13 @@ runtime|tests/runtime/lgaps18_word_mask.pruv	1 case: obl=78 1	--infer=58bde64c31
 runtime|tests/runtime/lgaps20_option_fixed.pruv	1 case: obl=30 1	--infer=bdfd8926748b
 runtime|tests/runtime/lgaps9_str_bytes.pruv	1 case: obl=24 1	--infer=27469618b143
 runtime|tests/runtime/lgllvm5_take_bytes_fail.pruv	1 case: obl=3 1	--infer=8c4ee4b10982
-runtime|tests/runtime/lgmapl_contract_edge.pruv	1 case: obl=12 1	--infer=ac5641845359
+runtime|tests/runtime/lgmapl3_host_map.pruv	1 case: obl=56 1	--infer=23e258961f4d
+runtime|tests/runtime/lgmapl3_record_contains.pruv	1 case: obl=13 1	--infer=e455b92f388c
+runtime|tests/runtime/lgmapl3_text_value.pruv	1 case: obl=150 1	--infer=bd3ead3fd4bb
+runtime|tests/runtime/lgmapl_contract_edge.pruv	1 case: obl=12 1	--infer=da28bd56d236
 runtime|tests/runtime/lgmapl_contract_oob.pruv	1 case: obl=3 1	--infer=841c57d3882d
-runtime|tests/runtime/lgmapl_map_contains.pruv	1 case: obl=21 1	--infer=adfbe2c47ab4
-runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=101 1	--infer=19de6054b735
-runtime|tests/runtime/lgset1_set.pruv	1 case: obl=141 1	--infer=17a2e959d08e
+runtime|tests/runtime/lgmapl_map_contains.pruv	1 case: obl=21 1	--infer=58796db09664
+runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=101 1	--infer=93bd75fde6ad
 runtime|tests/runtime/lgset1_set.pruv	1 case: obl=141 1	--infer=d02c46b6c059
 runtime|tests/runtime/m12_09_u64_enum.pruv	1 case: obl=13 1	--infer=9b4882ed006b
 runtime|tests/runtime/p12h_owned.pruv	1 case: obl=0 1	--infer=29e7d836a040

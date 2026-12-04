@@ -1,0 +1,6 @@
+// spec: R-6f-17 reject
+// LLVM has no host form for a record map value yet (lane L follow-up LG16-L3); rs/rust accepts it.
+pub struct Field { kind: i64, flag: bool }
+pub fn kind_of(m: HashMap<String, Field>, k: str) -> i64 {
+  match map_get::<String, Field>(m, k) { Some(f) => { return f.kind; }, None => { return -1; } }
+}

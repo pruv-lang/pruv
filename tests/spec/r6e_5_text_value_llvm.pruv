@@ -1,5 +1,6 @@
 // spec: R-6e-5 reject
-// LG16-F2: the LLVM backend has no String map value lowering yet (lane L follow-up LG16-L1): codegen/unsupported_type.
+// LG16-F2: String map values run on LLVM only in the native String-keyed table (LG-MAP-L3); an i64-keyed host map
+// with String values has no LLVM form yet: codegen/unsupported_type.
 fn three() -> i64 ! alloc
 {
   let mut m: HashMap<i64, String> = map_new::<i64, String>();

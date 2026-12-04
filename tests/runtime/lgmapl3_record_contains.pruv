@@ -1,0 +1,28 @@
+// LG-MAP-L3 (LG16-L1): map_contains on a record-valued HashMap<i64, Turn> on LLVM (the boxed host map,
+// Rust `m.contains_key(&k)`), from a private helper, a field map and a requires checked under --no-verify.
+struct Turn { valid: bool, x: f64 }
+struct Table { entries: HashMap<i64, Turn> }
+
+fn has(m: HashMap<i64, Turn>, k: i64) -> bool {
+  return map_contains::<i64, Turn>(m, k);
+}
+
+fn x_at(m: HashMap<i64, Turn>, k: i64) -> f64
+  requires map_contains::<i64, Turn>(m, k)
+{
+  match map_get::<i64, Turn>(m, k) { Some(t) => { return t.x; }, None => { return 0.0; } }
+}
+
+pub fn probe(k: i64) -> i64 ! alloc {
+  let mut m: HashMap<i64, Turn> = map_new::<i64, Turn>();
+  m = map_insert::<i64, Turn>(move m, 1, Turn { valid: true, x: 2.5 });
+  m = map_insert::<i64, Turn>(move m, 4, Turn { valid: false, x: 1.0 });
+  let t: Table = Table { entries: move m };
+  let mut r: i64 = 0;
+  if has(t.entries, k) { r = r + 1; }
+  if map_contains::<i64, Turn>(t.entries, 4) { r = r + 10; }
+  if map_contains::<i64, Turn>(t.entries, 1) && x_at(t.entries, 1) == 2.5 { r = r + 100; }
+  return r;
+}
+
+pub fn main() -> () { return; }

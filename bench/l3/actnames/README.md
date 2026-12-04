@@ -77,5 +77,6 @@ python3 bench/l3/actnames/run.py --lair-copy DIR                   # DIR/src/{sh
 On the PC Linux lane use `work/gate/linuxrun.sh` with `--lair-copy` (no Lair repo there; exit 90–93 = no lane, run on
 the Mac). run.py asserts each judged block occurs exactly once at 38275d93, writes `work/lair/lair.ts` and `spec.ts`,
 builds rs/rust and rs/llvm, and compares every case line of hand and Pruv against the judge (names and the probe call
-log). rs/llvm refuses the root (`String` map values, LG16-F2: `board_names` and `bench/l3/lib/ordset`); run.py records
-that refusal and keeps the llvm cells off the gate (LG16-L1).
+log). rs/llvm refuses the root: `String` map values run on llvm since LG-MAP-L3, but `bench/l3/lib/ordset` keeps a native
+`HashSet<String>` / `HashMap<String, String>` in a record field, which llvm has no layout for yet; run.py records that
+refusal and keeps the llvm cells off the gate (LMAPVALF-L1).

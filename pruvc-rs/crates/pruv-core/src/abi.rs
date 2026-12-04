@@ -752,6 +752,72 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 }
                 pre.extend(contents);
             }
+        } else if let Some(kind) = (!field).then(|| crate::llvmgen::host_map_param(f, p)).flatten() {
+            // LG-MAP-L3 (LG16-L2): the binding's descriptor of entry views ([key ptr, key len, value] for i64 / bool,
+            // [key ptr, key len, value ptr, value len] for String) becomes a borrowed native table: keys and String
+            // values point into the host map (cap 0, never freed here); after the call only the table is freed
+            let (unit, ew) = if kind == "string" { ("strs", 4) } else { ("str", 3) };
+            if unit == "str" { m.str_map = true; } else { m.text_maps.insert(unit); }
+            descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {}, i64 8)", ew * 8));
+            ext.push(format!("ptr %a.{q}"));
+            args.push(format!("ptr %map.{q}"));
+            let msg = m.string("str length");
+            m.uses_repr = true;
+            let bound = |v: &str, tag: &str| [
+                format!("%{v}.big = icmp ugt i64 %{v}, {}", 1u64 << 40),
+                format!("br i1 %{v}.big, label %{tag}.bad.{q}, label %{tag}.ok.{q}"),
+                format!("{tag}.bad.{q}:"),
+                format!("call void @pruv_panic_repr(i64 %{v}, ptr {msg})"),
+                "unreachable".into(),
+                format!("{tag}.ok.{q}:"),
+            ];
+            pre.extend([
+                format!("%md.{q} = load ptr, ptr %a.{q}"),
+                format!("%mnp.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 1"),
+                format!("%mn.{q} = load i64, ptr %mnp.{q}"),
+                format!("%map.{q} = call ptr @pruv_{unit}_map_new()"),
+                format!("br label %mscan.start.{q}"), format!("mscan.start.{q}:"),
+                format!("br label %mscan.{q}"), format!("mscan.{q}:"),
+                format!("%mi.{q} = phi i64 [ 0, %mscan.start.{q} ], [ %mnext.{q}, %mlatch.{q} ]"),
+                format!("%mend.{q} = icmp eq i64 %mi.{q}, %mn.{q}"),
+                format!("br i1 %mend.{q}, label %mdone.{q}, label %mitem.{q}"), format!("mitem.{q}:"),
+                format!("%mo.{q} = mul i64 %mi.{q}, {ew}"),
+                format!("%me.{q} = getelementptr i64, ptr %md.{q}, i64 %mo.{q}"),
+                format!("%mk.{q} = load ptr, ptr %me.{q}"),
+                format!("%mkl.{q}.p = getelementptr i64, ptr %me.{q}, i64 1"),
+                format!("%mkl.{q} = load i64, ptr %mkl.{q}.p"),
+                format!("%mv.{q}.p = getelementptr i64, ptr %me.{q}, i64 2"),
+            ]);
+            pre.extend(bound(&format!("mkl.{q}"), "mklen"));
+            pre.push(format!("call void @pruv_check_utf8(ptr %mk.{q}, i64 %mkl.{q})"));
+            pre.push(format!("%ms.{q} = call ptr @pruv_{unit}_map_insert(ptr %map.{q}, ptr %mk.{q}, i64 %mkl.{q}, i64 0)"));
+            match kind {
+                "i64" => pre.extend([format!("%mv.{q} = load i64, ptr %mv.{q}.p"), format!("store i64 %mv.{q}, ptr %ms.{q}")]),
+                "bool" => pre.extend([
+                    format!("%mv.{q} = load i64, ptr %mv.{q}.p"),
+                    format!("%mvb.{q} = icmp ne i64 %mv.{q}, 0"),
+                    format!("store i1 %mvb.{q}, ptr %ms.{q}"),
+                ]),
+                _ => {
+                    pre.extend([
+                        format!("%mvd.{q} = load ptr, ptr %mv.{q}.p"),
+                        format!("%mvl.{q}.p = getelementptr i64, ptr %me.{q}, i64 3"),
+                        format!("%mvl.{q} = load i64, ptr %mvl.{q}.p"),
+                    ]);
+                    pre.extend(bound(&format!("mvl.{q}"), "mvlen"));
+                    pre.extend([
+                        format!("call void @pruv_check_utf8(ptr %mvd.{q}, i64 %mvl.{q})"),
+                        format!("%mv1.{q} = insertvalue {{ ptr, i64, i64 }} undef, ptr %mvd.{q}, 0"),
+                        format!("%mv2.{q} = insertvalue {{ ptr, i64, i64 }} %mv1.{q}, i64 %mvl.{q}, 1"),
+                        format!("%mv3.{q} = insertvalue {{ ptr, i64, i64 }} %mv2.{q}, i64 %mvl.{q}, 2"),
+                        format!("store {{ ptr, i64, i64 }} %mv3.{q}, ptr %ms.{q}"),
+                    ]);
+                }
+            }
+            pre.extend([
+                format!("br label %mlatch.{q}"), format!("mlatch.{q}:"),
+                format!("%mnext.{q} = add i64 %mi.{q}, 1"), format!("br label %mscan.{q}"), format!("mdone.{q}:"),
+            ]);
         } else if !field && crate::llvmgen::host_vec_string(f, p) {
             // L-LG13: the outer descriptor of { ptr, i64, i64 } elements, then each element's descriptor and UTF-8
             descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 24, i64 8)"));
@@ -1202,7 +1268,73 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     }
     let scalar_ret;
     let ret: &str;
-    if crate::llvmgen::host_enum(tt, rt).is_some() {
+    if let Some(kind) = crate::llvmgen::host_map_ret(f) {
+        // LG-MAP-L3 (LG16-L2): the table's live entries are packed into one Pruv buffer (n entries of [key ptr, len,
+        // cap, value word(s)]) that the host adopts with the key / value buffers; the table itself is freed here
+        let (ew, pw) = if kind == "string" { (7, 6) } else { (5, 4) };
+        if kind == "string" { m.text_maps.insert("strs"); } else { m.str_map = true; }
+        ext.push("ptr %out".into());
+        body.push(format!("  %r = call ptr {entry}({argl})"));
+        body.extend([
+            "  %rn = load i64, ptr %r".to_string(),
+            "  %rc.p = getelementptr { i64, i64, ptr }, ptr %r, i32 0, i32 1".into(),
+            "  %rc = load i64, ptr %rc.p".into(),
+            "  %rt.p = getelementptr { i64, i64, ptr }, ptr %r, i32 0, i32 2".into(),
+            "  %rt = load ptr, ptr %rt.p".into(),
+            "  %rz = icmp eq i64 %rn, 0".into(),
+            "  br i1 %rz, label %rempty, label %rfill".into(),
+            "rempty:".into(),
+            "  store { ptr, i64, i64 } zeroinitializer, ptr %out".into(),
+            "  br label %rfree".into(),
+            "rfill:".into(),
+            format!("  %rb = call ptr @pruv_raw_alloc_v3(i64 %rn, i64 {}, i64 8)", pw * 8),
+            "  br label %rscan".into(),
+            "rscan:".into(),
+            "  %ri = phi i64 [ 0, %rfill ], [ %rnext, %rlatch ]".into(),
+            "  %rj = phi i64 [ 0, %rfill ], [ %rj2, %rlatch ]".into(),
+            "  %rend = icmp eq i64 %ri, %rc".into(),
+            "  br i1 %rend, label %rdone, label %rlook".into(),
+            "rlook:".into(),
+            format!("  %ro = mul i64 %ri, {ew}"),
+            "  %rnode = getelementptr i64, ptr %rt, i64 %ro".into(),
+            "  %rtag = load i64, ptr %rnode".into(),
+            "  %rvac = icmp eq i64 %rtag, 0".into(),
+            "  br i1 %rvac, label %rlatch, label %rmove".into(),
+            "rmove:".into(),
+            format!("  %rdo = mul i64 %rj, {pw}"),
+            "  %rd = getelementptr i64, ptr %rb, i64 %rdo".into(),
+            "  %rk.p = getelementptr i64, ptr %rnode, i64 1".into(),
+            "  %rk = load { ptr, i64, i64 }, ptr %rk.p".into(),
+            "  store { ptr, i64, i64 } %rk, ptr %rd".into(),
+            "  %rv.p = getelementptr i64, ptr %rnode, i64 4".into(),
+            "  %rdv = getelementptr i64, ptr %rd, i64 3".into(),
+        ]);
+        body.extend(match kind {
+            "i64" => vec!["  %rv = load i64, ptr %rv.p".to_string(), "  store i64 %rv, ptr %rdv".into()],
+            "bool" => vec!["  %rv1 = load i1, ptr %rv.p".to_string(), "  %rv = zext i1 %rv1 to i64".into(), "  store i64 %rv, ptr %rdv".into()],
+            _ => vec!["  %rv = load { ptr, i64, i64 }, ptr %rv.p".to_string(), "  store { ptr, i64, i64 } %rv, ptr %rdv".into()],
+        });
+        body.extend([
+            "  %rj1 = add i64 %rj, 1".to_string(),
+            "  br label %rlatch".into(),
+            "rlatch:".into(),
+            "  %rj2 = phi i64 [ %rj, %rlook ], [ %rj1, %rmove ]".into(),
+            "  %rnext = add i64 %ri, 1".into(),
+            "  br label %rscan".into(),
+            "rdone:".into(),
+            "  %rd0 = insertvalue { ptr, i64, i64 } undef, ptr %rb, 0".into(),
+            "  %rd1 = insertvalue { ptr, i64, i64 } %rd0, i64 %rn, 1".into(),
+            "  %rd2 = insertvalue { ptr, i64, i64 } %rd1, i64 %rn, 2".into(),
+            "  store { ptr, i64, i64 } %rd2, ptr %out".into(),
+            "  br label %rfree".into(),
+            "rfree:".into(),
+            format!("  %rw = mul i64 %rc, {ew}"),
+            "  call void @pruv_free(ptr %rt, i64 %rw)".into(),
+            "  call void @pruv_free(ptr %r, i64 3)".into(),
+            "  ret void".into(),
+        ]);
+        ret = "void";
+    } else if crate::llvmgen::host_enum(tt, rt).is_some() {
         ext.push("ptr %out".into());
         let ty = lty(rt);
         body.push(format!("  %result.buf = alloca {ty}"));
@@ -1349,8 +1481,31 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             }
         }
     }
+    // LG-MAP-L3: free each borrowed view table (header and slots only; its keys and values are the host's)
+    let views: Vec<(String, usize)> = f.params.iter().filter_map(|p| crate::llvmgen::host_map_param(f, p)
+        .map(|kind| (mangle(&p.name), if kind == "string" { 7 } else { 5 }))).collect();
+    if !views.is_empty() {
+        let mut k = 0;
+        for line in &mut body {
+            if line.starts_with("  ret ") {
+                let mut drop = String::new();
+                for (q, words) in &views {
+                    drop.push_str(&format!(concat!(
+                        "  %mc.{q}.{k}.p = getelementptr {{ i64, i64, ptr }}, ptr %map.{q}, i32 0, i32 1\n",
+                        "  %mc.{q}.{k} = load i64, ptr %mc.{q}.{k}.p\n",
+                        "  %mt.{q}.{k}.p = getelementptr {{ i64, i64, ptr }}, ptr %map.{q}, i32 0, i32 2\n",
+                        "  %mt.{q}.{k} = load ptr, ptr %mt.{q}.{k}.p\n",
+                        "  %mw.{q}.{k} = mul i64 %mc.{q}.{k}, {words}\n",
+                        "  call void @pruv_free(ptr %mt.{q}.{k}, i64 %mw.{q}.{k})\n",
+                        "  call void @pruv_free(ptr %map.{q}, i64 3)\n"), q = q, k = k, words = words));
+                }
+                line.insert_str(0, &drop);
+                k += 1;
+            }
+        }
+    }
     let mut out = format!("define {} @pruv_abi_{}({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), body.join("\n"));
-    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str" || !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_opt_string(f, p)) {
+    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str" || !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_opt_string(f, p) || crate::llvmgen::host_map_param(f, p).is_some()) {
         // G2 A5: the typed Rust binding passes a type-valid &[bool] through this entry, which has no byte check
         // G2 B2: the same for &str (the valid-UTF-8 check line is omitted)
         // LMAPAP-P1: the same for a read Vec<String> (`&[String]` views the binding builds): the per-element
@@ -1358,7 +1513,11 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         let typed_vs: Vec<String> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).flat_map(|p| {
             let e = format!("%field.{}.0", mangle(&p.name));
             [format!("  call void @pruv_owned_check_v1(ptr {e}, i64 1, i64 1)"), format!("  call void @pruv_check_utf8(ptr {e}.d, i64 {e}.n)")]
-        }).collect();
+        }).chain(f.params.iter().filter(|p| crate::llvmgen::host_map_param(f, p).is_some()).flat_map(|p| {
+            // LG-MAP-L3: the binding's views are a Rust map's own Strings (valid UTF-8)
+            let q = mangle(&p.name);
+            [format!("  call void @pruv_check_utf8(ptr %mk.{q}, i64 %mkl.{q})"), format!("  call void @pruv_check_utf8(ptr %mvd.{q}, i64 %mvl.{q})")]
+        })).collect();
         // LMAPAU-P1: the binding hands the host `&[String]` buffer itself (Rust's { cap, ptr, len } String read from
         // 8 bytes in), so an element's third word is the next String's cap or, for the last one, past the buffer: the
         // typed scan reads only the length word (one scalar load), never the whole element

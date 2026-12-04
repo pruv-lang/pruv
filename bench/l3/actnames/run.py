@@ -1,7 +1,7 @@
 """LMAP-EB runner: generated cases (boundaries + random action names, args of every JS type and probe answers) judged
 by Node on the Lair source at 38275d93, hand Rust and Pruv compared through the same host (harness.rs `host!`) on
-rs/rust; rs/llvm refuses the root (String map values in board_names and bench/l3/lib/ordset: LG16-L1), recorded as
-expected and kept off the gate; mutants of root.pruv; a smoke perf cell (target_names M/L, board_names L).
+rs/rust; rs/llvm refuses the root (bench/l3/lib/ordset keeps native String maps / sets in record fields: LMAPVALF-L1;
+String map values themselves run on llvm since LG-MAP-L3), recorded as expected and kept off the gate; mutants of root.pruv; a smoke perf cell (target_names M/L, board_names L).
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -330,9 +330,9 @@ def run_cases(cases, expect):
         exe, err = build(backend, f'rs_{backend}')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else None
-            if backend == 'llvm' and code == 'unsupported_type' and 'LG16-F2' in str(err):
+            if backend == 'llvm' and code == 'unsupported_type' and 'OrdSet has owned collection fields' in str(err):
                 print(f'rs/llvm: refused as expected (codegen/{code}: {err[0]["message"]}, {err[0].get("file")}:'
-                      f'{err[0].get("line")}); String map values (board_names, bench/l3/lib/ordset): LG16-L1 row, cells off the gate')
+                      f'{err[0].get("line")}); String map / set record fields (bench/l3/lib/ordset): LMAPVALF-L1 row, cells off the gate')
                 continue
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
