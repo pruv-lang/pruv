@@ -1,0 +1,128 @@
+// LMAP-EN: Lair 590e20c4 src/backend/sent-context.ts, the decision half, in the shape of hand/sentctx.rs: `BLOCKS` is
+// three slots (0 memory, 1 rules, 2 output; bit `1 << b`), `RESENDLESS_ENGINES` an engine-code table, `pickContextBlocks`
+// is `pick_blocks`, `recordCompleted` is `record_applies` + `record_kept`, `markCompacted`'s test is `compact_drops`.
+// `contextFingerprint` (sha256) is a host param: one 16-char print per present block. The pending map, the object
+// spreads and the field writes stay on the host (README.md "Entries").
+
+// engine codes (the host maps the engine string; any other engine is 0)
+pub fn engine_claude() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+pub fn engine_codex() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+// BLOCKS: memory, rules, output
+pub fn block_count() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+// RESENDLESS_ENGINES.has(engine)
+pub fn resendless(engine: i64) -> bool
+  ensures result == (engine == 1 || engine == 2)
+{
+  return engine == engine_claude() || engine == engine_codex();
+}
+
+// pickContextBlocks: send mask | pending mask << 3 | skipped << 6
+pub fn pick_blocks(engine: i64, resume: str, has_resume: bool, has_binding: bool, bound_thread: str, has_bound: bool,
+                   fork: bool, rewind: bool, stored: Vec<String>, stored_has: i64, prints: Vec<String>, present: i64) -> i64
+  requires len(stored) == 3 && len(prints) == 3
+  requires 0 <= present && present <= 7
+  requires 0 <= stored_has && stored_has <= 7
+  ensures 0 <= result && result <= 127
+  ensures (engine == 1 || engine == 2) ==> ((result >> 3) & 7) == present
+  ensures !(engine == 1 || engine == 2) ==> ((result >> 3) & 7) == 0
+  ensures (result >> 6) == 0 ==> (result & 7) == present
+  // send ⊆ present and skipped ⇒ send != present are proved on the locals (the asserts before the return); stated on
+  // the packed result they time out (NOTES.md "Contracts"), so cases and mutants pin them there
+  ensures (!(engine == 1 || engine == 2) || !has_resume || len(resume) == 0 || !has_binding || !has_bound || fork
+           || rewind || stored_has == 0) ==> result & 7 == present && (result >> 6) == 0
+{
+  let listed: bool = resendless(engine);
+  let reusable: bool = listed && has_resume && len(resume) > 0 && has_binding && has_bound
+                       && string_eq(bound_thread, resume) && !fork && !rewind;
+  let mut send: i64 = 0;
+  let mut pending: i64 = 0;
+  let mut skipped: i64 = 0;
+  let mut b: i64 = 0;
+  while b < 3
+    invariant 0 <= b && b <= 3
+    invariant 0 <= send && send <= 7 && (send | (present & ((1 << b) - 1))) == (present & ((1 << b) - 1))
+    invariant skipped == 0 || skipped == 1
+    invariant skipped == 0 ==> send == (present & ((1 << b) - 1))
+    invariant skipped == 1 ==> send != (present & ((1 << b) - 1))
+    invariant listed ==> pending == (present & ((1 << b) - 1))
+    invariant !listed ==> pending == 0
+    invariant (!reusable || stored_has == 0) ==> skipped == 0
+    decreases 3 - b
+  {
+    let bit: i64 = 1 << b;
+    if (present & bit) != 0 {
+      if listed {
+        pending = pending | bit;
+      }
+      if reusable && (stored_has & bit) != 0 && string_eq(vec_get::<String>(stored, b), vec_get::<String>(prints, b)) {
+        skipped = 1;
+      } else {
+        send = send | bit;
+      }
+    }
+    b = b + 1;
+  }
+  assert listed ==> pending == present;
+  assert !listed ==> pending == 0;
+  assert (send | present) == present && 0 <= send && send <= 7;
+  assert skipped == 1 ==> send != present;
+  return send | pending << 3 | skipped << 6;
+}
+
+// recordCompleted's early return: a pending entry, not compacted, a binding whose thread is the result thread
+pub fn record_applies(has_pending: bool, compacted: bool, has_binding: bool, bound_thread: str, has_bound: bool,
+                      thread: str) -> bool
+  ensures (!has_pending || compacted || !has_binding || !has_bound) ==> !result
+  ensures (has_pending && !compacted && has_binding && has_bound && len(bound_thread) != len(thread)) ==> !result
+{
+  return has_pending && !compacted && has_binding && has_bound && string_eq(bound_thread, thread);
+}
+
+// recordCompleted's kept prints: a pending print whose block was sent, or every pending print when the request
+// resumed the result thread
+pub fn record_kept(pending: i64, sent: i64, resume: str, has_resume: bool, thread: str) -> i64
+  requires 0 <= pending && pending <= 7
+  requires 0 <= sent && sent <= 7
+  ensures (result | pending) == pending
+  ensures ((pending & sent) | result) == result
+  ensures !has_resume ==> result == (pending & sent)
+{
+  let same: bool = has_resume && string_eq(resume, thread);
+  let mut kept: i64 = 0;
+  let mut b: i64 = 0;
+  while b < 3
+    invariant 0 <= b && b <= 3
+    invariant same ==> kept == (pending & ((1 << b) - 1))
+    invariant !same ==> kept == (pending & sent & ((1 << b) - 1))
+    decreases 3 - b
+  {
+    let bit: i64 = 1 << b;
+    if (pending & bit) != 0 && (same || (sent & bit) != 0) {
+      kept = kept | bit;
+    }
+    b = b + 1;
+  }
+  return kept;
+}
+
+// markCompacted: the slot binding's sentContext is dropped when it has one
+pub fn compact_drops(has_sent_context: bool) -> bool
+  ensures result == has_sent_context
+{
+  return has_sent_context;
+}
