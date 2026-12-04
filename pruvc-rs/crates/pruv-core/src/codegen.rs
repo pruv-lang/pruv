@@ -6202,11 +6202,12 @@ pruv_hi <= (pruv_b.len() as i128) && \
     /// checks the requires and postconditions and charges the budget.
     /// SD-LANG-13: a field place `P.f = string_push_char(move P.f, c)` is `P.f.push(c);` and
     /// `string_prepend_char` is `P.insert(0, c);` (same requires `len + 4 <= 2^40`, same result string).
-    /// R-6e-4 / VEC-PUSH-1: `P = vec_push::<T>(move P, x)` on one place (a field path, or since VEC-PUSH-1 a plain
-    /// local or `inout` parameter) emits `P.push(x);` (`push_back` on a deque) instead of moving the vector header
+    /// R-6e-4 / VEC-PUSH-1: `P = vec_push::<T>(move P, x)` on one place (a field path, or since VEC-PUSH-1 a
+    /// mutable local) emits `P.push(x);` (`push_back` on a deque) instead of moving the vector header
     /// through the by-value catalog helper and back. Only under the R-6d-2 condition: verified code proved the
     /// helper's `len(v) < 2^40` requires at the call (symbolic.rs `call_requires`), so the inline push drops that
-    /// check by proof; other code keeps the helper, which checks it (and in mode `all` the postconditions).
+    /// check by proof; other code keeps the helper, which checks as its foreign-checks mode says (mode `all` also
+    /// the postconditions).
     fn vec_push_in_place(&mut self, ind: usize, name: &str, fields: &[String], call: &Call) -> R<bool> {
         if call.name != "vec_push" || call.args.len() != 2 || self.fmap.contains_key(&call.name)
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)

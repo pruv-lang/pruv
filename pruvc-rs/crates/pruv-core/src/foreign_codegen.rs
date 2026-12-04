@@ -341,7 +341,11 @@ impl ForeignGen {
                 text = with_lifetime(&text, &name, &rty_g(&low[0], false));
             }
             self.items.push((name.clone(), text));
-            self.catalog.push((op.to_string(), src.iter().map(format_type).collect()));
+            // an in-place use of the same op and types (record_inline_catalog) may have listed it already
+            let entry = (op.to_string(), src.iter().map(format_type).collect());
+            if !self.catalog.contains(&entry) {
+                self.catalog.push(entry);
+            }
         }
         Ok(name)
     }

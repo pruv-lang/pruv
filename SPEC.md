@@ -861,7 +861,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   VEC-PUSH-1: under the same conditions `w = vec_push::<T>(move w, x)` on a local `w` is emitted as `w.push(x);`
   (`push_back` on a `VecDeque`), like R-6e-4's field place: the vector is not moved through the by-value helper and
   back, and the `len(w) < 2^40` check is dropped because the verifier proved that requires at the call. The use stays
-  listed. Otherwise Rust keeps the checked helper. Test: [local in-place push](tests/spec/vecpush1_local_in_place.pruv).
+  listed. Otherwise Rust keeps the helper, which checks as the foreign-checks mode says. Test: [local in-place push](tests/spec/vecpush1_local_in_place.pruv).
   View-list `vec_push`, `vec_get`, `vec_pop`, `vec_join` and `vec_reserve` (R-6g9-10/11) follow R-6g9-11 instead
   (checked exactly when unverified; `vec_reserve` since L-gaps 13, LG12-RS).
 - R-6d-3 **String places as `str` arguments (LG1 G2).** A `String` local, parameter or field path (`s`,
