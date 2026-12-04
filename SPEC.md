@@ -6291,17 +6291,25 @@ keyword. Tests:
 [accept](tests/spec/r7_6_ensures_fallthrough_ok.pruv), [reject at `fn`](tests/spec/r7_6_ensures_fallthrough.pruv),
 [reject at the return](tests/spec/r7_6_ensures_return.pruv).
 R-7-8 The iteration VCs of a `while` loop (invariant preservation, `decreases`, every obligation in the body) leave
-out each path fact from before the loop that contains a quantifier and shares no atom with the value of any
-variable the loop reads or writes (in its condition, invariants including frame and inferred clauses, `decreases` and body; a
-borrowed place counts its root). An atom is a symbolic constant or a field or buffer projection of an atom (`h`,
-`h.pl`, `len(h.pl)`); two atoms are shared when one is a prefix of the other, so a loop over `h.pl` keeps facts about
-`h` and `h.pl` but not about `h.turns`. A variable's atoms are taken from its value before the loop, at the start
+out each path fact from before the loop that contains a quantifier and shares no atom with any place the loop reads
+or writes (in its condition, invariants including frame and inferred clauses, `decreases` and body). A place read only
+through field selections (`h.pl`, `h.pl[i]`, a call argument `h.pl`) counts as that field path; any other use of a
+variable (bare name, whole call argument, `inout h`, `old(h)`, an assignment to `h` or to a field or element of it, a
+`let` of it) and a borrowed place's root count as the whole value. An atom is a symbolic constant or a field or buffer
+projection of an atom (`h`, `h.pl`, `len(h.pl)`); a field path contributes the projection of its fields, a whole value
+all of its atoms. A field read of a value built by a field update (`h` after `h.turns.reverse()`) has the atoms of the
+selected field and of the update's conditions only. Two atoms are shared when one is a prefix of the other, so a loop
+that reads only `h.pl` keeps facts about `h` and `h.pl` but not about `h.turns`, while a loop that passes `h` to a call
+keeps all of them. A fact that is a conjunction is judged per conjunct, so the `h.turns` parts of a predicate over all of
+`h` are left out while its `h.pl` parts stay. A place's atoms are taken from its value before the loop, at the start
 of an iteration and at function entry (`old`). A fact without atoms is kept, and nothing is left out when one of
 these values is a handle (file, process, socket, listener) or another shape whose atoms are not listed. Leaving out an assumption cannot make a wrong program
 pass; it keeps large unrelated quantified facts (for example per-element bounds of an array the loop no longer touches)
 from slowing the solver. The state after the loop is still built from the facts before it, and a `break` state gets the
 left-out facts back, since the loop changed none of their variables. Tests:
-[accept](tests/spec/r7_8_loop_unrelated_facts_ok.pruv), [reject](tests/spec/r7_8_loop_unrelated_facts.pruv).
+[accept](tests/spec/r7_8_loop_unrelated_facts_ok.pruv), [reject](tests/spec/r7_8_loop_unrelated_facts.pruv),
+[accept, field path](tests/spec/r7_8_loop_field_paths_ok.pruv), [accept, whole use keeps the fact](tests/spec/r7_8_loop_field_whole_ok.pruv),
+[reject, field written](tests/spec/r7_8_loop_field_paths.pruv).
 
 ### Run-time `requires` and modes
 A public function's `requires` are checked at run time, left to right with short-circuit evaluation; a violation

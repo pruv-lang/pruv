@@ -1,0 +1,27 @@
+// spec: R-7-8 accept
+// The loop reads `s.b` and also passes the whole `s` to `g`, whose `requires` needs the quantified fact about `s.a`.
+// A whole use relates every atom of `s`, so the fact is kept in the iteration VCs and the call is proved. If the fact
+// were left out (as a `s.b`-only path rule would do), `requires` of `g` would fail at the call.
+pub struct S { a: [i64], b: [i64] }
+fn g(s: S) -> i64
+  requires len(s.a) >= 1 && forall q in 0..len(s.a): s.a[q] >= 0
+  ensures result >= 0
+{
+  return s.a[0];
+}
+pub fn f(s: S) -> i64
+  requires len(s.a) >= 1 && len(s.a) <= 100 && len(s.b) <= 100
+  requires forall q in 0..len(s.a): s.a[q] >= 0 && s.a[q] <= 1000
+  ensures result >= 0
+{
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s.b)
+    invariant 0 <= i && i <= len(s.b) && 0 <= t && t <= 1000
+    decreases len(s.b) - i
+  {
+    if s.b[i] < 0 { t = g(s); break; }
+    i = i + 1;
+  }
+  return t;
+}

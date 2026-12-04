@@ -13,6 +13,7 @@ import shutil
 import signal
 from statistics import median_low as median
 import subprocess
+import sys
 import tempfile
 from time import perf_counter_ns
 
@@ -156,6 +157,12 @@ def invoke(cmd, payload):
 
 
 def rss_timer():
+    if sys.platform.startswith('linux'):
+        # GNU time has no -l; Linux ru_maxrss is in KiB.
+        def time_wait4_linux(runner, payload):
+            ns, kib, out = time_wait4(runner, payload)
+            return ns, kib * 1024, out
+        return time_wait4_linux
     probe = subprocess.run(['/usr/bin/time', '-l', '/usr/bin/true'], capture_output=True)
     if probe.returncode == 0:
         return time_command
@@ -316,7 +323,7 @@ def main():
                                     1 if quick else RSS_SAMPLES)
             cells.extend(got)
             base_cells.extend(got_base)
-    method = 'wait4' if timed is time_wait4 else 'time -l'
+    method = 'time -l' if timed is time_command else 'wait4'
     for cell_list, stem in ((cells, 'perf_cells'), (base_cells, 'perf_cells_base')):
         if cell_list:
             out = WORK / (stem + ('_quick.json' if quick else '.json'))

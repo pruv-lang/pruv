@@ -2275,7 +2275,7 @@ runtime|tests/runtime/g10a_r18_accept_error.pruv	1 case: obl=183 1	--infer=842bc
 runtime|tests/runtime/g10a_r19_requires_exit.pruv	1 case: obl=181 1	--infer=6db00912ec6f
 runtime|tests/runtime/g10a_r20_fairness.pruv	1 case: obl=55 1	--infer=1cf2782c613e
 runtime|tests/runtime/g10a_r21_backpressure.pruv	1 case: obl=207 1	--infer=1b993b2bde97
-runtime|tests/runtime/g10a_r22_copy_contract.pruv	1 case: obl=44 1	--infer=4381d60d2b80
+runtime|tests/runtime/g10a_r22_copy_contract.pruv	1 case: obl=44 1	--infer=260dcb76a090
 runtime|tests/runtime/g10a_r23_quiet_eof.pruv	1 case: obl=54 1	--infer=27c228b4851b
 runtime|tests/runtime/g10a_r23_quiet_ev.pruv	1 case: obl=67 1	--infer=abda55a44877
 runtime|tests/runtime/g10a_r23_quiet_exit.pruv	1 case: obl=33 1	--infer=0b0eb9529549
@@ -3028,7 +3028,7 @@ runtime|tests/runtime/sdl5_rt_option_eq_nested.pruv	1 case: obl=10 1	--infer=140
 runtime|tests/runtime/sdl5_rt_parse_i64.pruv	1 case: obl=29 1	--infer=d55f84b4f6b8
 runtime|tests/runtime/sdl5_rt_string_inout.pruv	1 case: obl=41 1	--infer=29da2cc23034
 runtime|tests/runtime/sdl5_rt_value_if_result.pruv	1 case: obl=13 1	--infer=e043a7213a02
-runtime|tests/runtime/sdlang_1_string_str.pruv	1 case: obl=42 1	--infer=f74c332676d0
+runtime|tests/runtime/sdlang_1_string_str.pruv	1 case: obl=42 1	--infer=bb164c556a1f
 runtime|tests/runtime/sdlang_4_copy_range_fixed.pruv	1 case: obl=27 1	--infer=6c9e2cb9c408
 runtime|tests/runtime/sdlang_5_take_struct.pruv	1 case: obl=21 1	--infer=6ac76edf558d
 runtime|tests/runtime/sdlang_6_usize_pred.pruv	1 case: obl=14 1	--infer=5fc326f1e5f9
