@@ -1,0 +1,906 @@
+// LMAP-BQ: Lair 62c32494 src/backend/engine-latest.ts parseSemver, compareVersions, pick, the readChannelFile verdict,
+// claudeConfigDir (Node v26.4.0 posix / win32 join) and the claudeChannel managed path; markdown-file.ts titleOf and
+// TITLE_MAX. Ported from hand/enginever.rs with the same structure. `trim()` is ASCII (KD-1), core numbers longer than
+// 15 digits are unreadable (KD-2), numeric prerelease ids compare by exact value (KD-3), the 300-unit title cut never
+// splits a surrogate pair (KD-4). Struct results are one entry per field (LMAPAH-G1); `string | undefined` params are
+// (has, text) pairs (LMAPAS-G1). README.md has the table and the known differences.
+
+// Texts shorter than this (string room).
+const MAX_TEXT: i64 = 1073741824;
+
+// ---------------------------------------------------------------- byte helpers
+// the ASCII part of the JS `trim()` set (KD-1)
+pub fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+pub fn is_digit(b: i64) -> bool
+  ensures result == (b >= 48 && b <= 57)
+{
+  return b >= 48 && b <= 57;
+}
+
+// [0-9A-Za-z.-]
+fn is_ident(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 46 || b == 45)
+{
+  return is_digit(b) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 46 || b == 45;
+}
+
+fn trim_start(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures result == hi || !is_space(t[result])
+  ensures forall q in lo..result: is_space(t[q])
+  ensures is_char_boundary(t, lo) ==> is_char_boundary(t, result)
+{
+  let mut k: i64 = lo;
+  while k < hi && is_space(t[k])
+    invariant lo <= k && k <= hi
+    invariant forall q in lo..k: is_space(t[q])
+    invariant is_char_boundary(t, lo) ==> is_char_boundary(t, k)
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+fn trim_end(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures result == lo || !is_space(t[result - 1])
+  ensures forall q in result..hi: is_space(t[q])
+  ensures is_char_boundary(t, hi) ==> is_char_boundary(t, result)
+{
+  let mut k: i64 = hi;
+  while k > lo && is_space(t[k - 1])
+    invariant lo <= k && k <= hi
+    invariant forall q in k..hi: is_space(t[q])
+    invariant is_char_boundary(t, hi) ==> is_char_boundary(t, k)
+    decreases k - lo
+  {
+    k = k - 1;
+  }
+  return k;
+}
+
+fn digits_end(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures result == hi || !is_digit(t[result])
+  ensures forall q in lo..result: is_digit(t[q])
+{
+  let mut k: i64 = lo;
+  while k < hi && is_digit(t[k])
+    invariant lo <= k && k <= hi
+    invariant forall q in lo..k: is_digit(t[q])
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+fn ident_end(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures result == hi || !is_ident(t[result])
+  ensures forall q in lo..result: is_ident(t[q])
+{
+  let mut k: i64 = lo;
+  while k < hi && is_ident(t[k])
+    invariant lo <= k && k <= hi
+    invariant forall q in lo..k: is_ident(t[q])
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// the value of 1 to 15 digits (exact in i64; never f64, LG-26)
+fn read_num(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t) && b - a <= 15
+  requires forall q in a..b: is_digit(t[q])
+  ensures 0 <= result && result <= 999999999999999
+  ensures b - a == 1 ==> result == t[a] - 48
+{
+  let mut v: i64 = 0;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b && 0 <= v
+    invariant k - a <= 1 ==> v <= 9
+    invariant k - a <= 2 ==> v <= 99
+    invariant k - a <= 3 ==> v <= 999
+    invariant k - a <= 4 ==> v <= 9999
+    invariant k - a <= 5 ==> v <= 99999
+    invariant k - a <= 6 ==> v <= 999999
+    invariant k - a <= 7 ==> v <= 9999999
+    invariant k - a <= 8 ==> v <= 99999999
+    invariant k - a <= 9 ==> v <= 999999999
+    invariant k - a <= 10 ==> v <= 9999999999
+    invariant k - a <= 11 ==> v <= 99999999999
+    invariant k - a <= 12 ==> v <= 999999999999
+    invariant k - a <= 13 ==> v <= 9999999999999
+    invariant k - a <= 14 ==> v <= 99999999999999
+    invariant v <= 999999999999999
+    invariant k == a ==> v == 0
+    invariant k == a + 1 ==> v == t[a] - 48
+    decreases b - k
+  {
+    v = v * 10 + (t[k] - 48);
+    k = k + 1;
+  }
+  return v;
+}
+
+// ---------------------------------------------------------------- parseSemver (43)
+// /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/ over the trimmed text; pre is t[pre_lo..pre_hi]
+pub struct Semver { ok: bool, major: i64, minor: i64, patch: i64, has_pre: bool, pre_lo: i64, pre_hi: i64 }
+
+fn no_semver() -> Semver
+  ensures !result.ok && !result.has_pre && result.pre_lo == 0 && result.pre_hi == 0
+{
+  return Semver { ok: false, major: 0, minor: 0, patch: 0, has_pre: false, pre_lo: 0, pre_hi: 0 };
+}
+
+fn parse_semver(text: str) -> Semver
+  ensures result.ok ==> len(text) >= 5
+  ensures result.ok ==> 0 <= result.major && result.major <= 999999999999999 && 0 <= result.minor
+    && result.minor <= 999999999999999 && 0 <= result.patch && result.patch <= 999999999999999
+  ensures result.has_pre ==> (result.ok && 0 <= result.pre_lo && result.pre_lo < result.pre_hi && result.pre_hi <= len(text)
+    && result.pre_lo >= 6 && text[result.pre_lo - 1] == 45)
+  ensures result.has_pre ==> forall q in result.pre_lo..result.pre_hi: is_ident(text[q])
+  ensures !result.has_pre ==> result.pre_lo == 0 && result.pre_hi == 0
+  ensures (len(text) == 5 && is_digit(text[0]) && text[1] == 46 && is_digit(text[2]) && text[3] == 46 && is_digit(text[4]))
+    ==> (result.ok && !result.has_pre && result.major == text[0] - 48 && result.minor == text[2] - 48
+      && result.patch == text[4] - 48)
+{
+  let lo: i64 = trim_start(text, 0, len(text));
+  let hi: i64 = trim_end(text, lo, len(text));
+  let mut k: i64 = lo;
+  if k < hi && text[k] == 118 {
+    k = k + 1;
+  }
+  let e1: i64 = digits_end(text, k, hi);
+  if e1 == k || e1 - k > 15 || e1 == hi || text[e1] != 46 {
+    return no_semver();
+  }
+  let major: i64 = read_num(text, k, e1);
+  let e2: i64 = digits_end(text, e1 + 1, hi);
+  if e2 == e1 + 1 || e2 - (e1 + 1) > 15 || e2 == hi || text[e2] != 46 {
+    return no_semver();
+  }
+  let minor: i64 = read_num(text, e1 + 1, e2);
+  let e3: i64 = digits_end(text, e2 + 1, hi);
+  if e3 == e2 + 1 || e3 - (e2 + 1) > 15 {
+    return no_semver();
+  }
+  let patch: i64 = read_num(text, e2 + 1, e3);
+  k = e3;
+  let mut has_pre: bool = false;
+  let mut pre_lo: i64 = 0;
+  let mut pre_hi: i64 = 0;
+  if k < hi && text[k] == 45 {
+    let e: i64 = ident_end(text, k + 1, hi);
+    if e == k + 1 {
+      return no_semver();
+    }
+    has_pre = true;
+    pre_lo = k + 1;
+    pre_hi = e;
+    k = e;
+  }
+  if k < hi && text[k] == 43 {
+    let e: i64 = ident_end(text, k + 1, hi);
+    if e == k + 1 {
+      return no_semver();
+    }
+    k = e;
+  }
+  if k != hi {
+    return no_semver();
+  }
+  return Semver { ok: true, major: major, minor: minor, patch: patch, has_pre: has_pre, pre_lo: pre_lo, pre_hi: pre_hi };
+}
+
+// parseSemver as one entry per field (LMAPAH-G1); the text is a (has, text) pair (LMAPAS-G1), `undefined` reads as ''
+pub fn parse_semver_ok(has: bool, text: str) -> bool
+  ensures !has ==> !result
+  ensures result ==> len(text) >= 5
+  ensures (has && len(text) == 5 && is_digit(text[0]) && text[1] == 46 && is_digit(text[2]) && text[3] == 46
+    && is_digit(text[4])) ==> result
+{
+  if !has {
+    return false;
+  }
+  let s: Semver = parse_semver(text);
+  return s.ok;
+}
+
+pub fn parse_semver_major(has: bool, text: str) -> i64
+  ensures 0 <= result && result <= 999999999999999
+  ensures (has && len(text) == 5 && is_digit(text[0]) && text[1] == 46 && is_digit(text[2]) && text[3] == 46
+    && is_digit(text[4])) ==> result == text[0] - 48
+{
+  if !has {
+    return 0;
+  }
+  let s: Semver = parse_semver(text);
+  if !s.ok {
+    return 0;
+  }
+  return s.major;
+}
+
+pub fn parse_semver_minor(has: bool, text: str) -> i64
+  ensures 0 <= result && result <= 999999999999999
+  ensures (has && len(text) == 5 && is_digit(text[0]) && text[1] == 46 && is_digit(text[2]) && text[3] == 46
+    && is_digit(text[4])) ==> result == text[2] - 48
+{
+  if !has {
+    return 0;
+  }
+  let s: Semver = parse_semver(text);
+  if !s.ok {
+    return 0;
+  }
+  return s.minor;
+}
+
+pub fn parse_semver_patch(has: bool, text: str) -> i64
+  ensures 0 <= result && result <= 999999999999999
+  ensures (has && len(text) == 5 && is_digit(text[0]) && text[1] == 46 && is_digit(text[2]) && text[3] == 46
+    && is_digit(text[4])) ==> result == text[4] - 48
+{
+  if !has {
+    return 0;
+  }
+  let s: Semver = parse_semver(text);
+  if !s.ok {
+    return 0;
+  }
+  return s.patch;
+}
+
+pub fn parse_semver_pre_has(has: bool, text: str) -> bool
+  ensures !has ==> !result
+  ensures result ==> len(text) >= 7
+{
+  if !has {
+    return false;
+  }
+  let s: Semver = parse_semver(text);
+  return s.has_pre;
+}
+
+pub fn parse_semver_pre(has: bool, text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures !has ==> len(result) == 0
+  ensures (has && len(text) == 5 && is_digit(text[0]) && text[1] == 46 && is_digit(text[2]) && text[3] == 46 && is_digit(text[4])) ==> len(result) == 0
+{
+  if !has {
+    return string_new();
+  }
+  let s: Semver = parse_semver(text);
+  if !s.has_pre {
+    return string_new();
+  }
+  return string_from(subview(text, s.pre_lo, s.pre_hi));
+}
+
+// ---------------------------------------------------------------- compareVersions (49)
+// the end of the dot-separated id that starts at a
+fn dot_end(t: str, a: i64, hi: i64) -> i64
+  requires 0 <= a && a <= hi && hi <= len(t)
+  ensures a <= result && result <= hi
+  ensures result == hi || t[result] == 46
+  ensures forall q in a..result: t[q] != 46
+{
+  let mut k: i64 = a;
+  while k < hi && t[k] != 46
+    invariant a <= k && k <= hi
+    invariant forall q in a..k: t[q] != 46
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// /^\d+$/
+fn all_digits(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result == (a < b && forall q in a..b: is_digit(t[q]))
+{
+  return a < b && digits_end(t, a, b) == b;
+}
+
+fn zeros_end(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures a <= result && result <= b
+  ensures result == b || t[result] != 48
+{
+  let mut k: i64 = a;
+  while k < b && t[k] == 48
+    invariant a <= k && k <= b
+    decreases b - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// Number(x) < Number(y) ? -1 : 1 with exact values (KD-3): no leading zeros, the shorter is less, then bytes
+fn cmp_num(x: str, xa: i64, xb: i64, y: str, ya: i64, yb: i64) -> i64
+  requires 0 <= xa && xa <= xb && xb <= len(x) && 0 <= ya && ya <= yb && yb <= len(y)
+  ensures result == -1 || result == 1
+{
+  let xs: i64 = zeros_end(x, xa, xb);
+  let ys: i64 = zeros_end(y, ya, yb);
+  if xb - xs != yb - ys {
+    if xb - xs < yb - ys {
+      return -1;
+    }
+    return 1;
+  }
+  let mut q: i64 = 0;
+  while xs + q < xb && x[xs + q] == y[ys + q]
+    invariant 0 <= q && xs + q <= xb && ys + q <= yb && xb - xs == yb - ys
+    decreases xb - xs - q
+  {
+    q = q + 1;
+  }
+  if xs + q < xb && x[xs + q] < y[ys + q] {
+    return -1;
+  }
+  return 1;
+}
+
+// x < y ? -1 : 1 (the ids are ASCII, so UTF-16 order is byte order)
+fn cmp_text(x: str, xa: i64, xb: i64, y: str, ya: i64, yb: i64) -> i64
+  requires 0 <= xa && xa <= xb && xb <= len(x) && 0 <= ya && ya <= yb && yb <= len(y)
+  ensures result == -1 || result == 1
+  ensures (xa == xb && ya < yb) ==> result == -1
+{
+  let mut q: i64 = 0;
+  while xa + q < xb && ya + q < yb && x[xa + q] == y[ya + q]
+    invariant 0 <= q && xa + q <= xb && ya + q <= yb
+    decreases xb - xa - q
+  {
+    q = q + 1;
+  }
+  if xa + q == xb {
+    if ya + q == yb {
+      return 1;
+    }
+    return -1;
+  }
+  if ya + q < yb && x[xa + q] < y[ya + q] {
+    return -1;
+  }
+  return 1;
+}
+
+fn same_text(x: str, xa: i64, xb: i64, y: str, ya: i64, yb: i64) -> bool
+  requires 0 <= xa && xa <= xb && xb <= len(x) && 0 <= ya && ya <= yb && yb <= len(y)
+  ensures result ==> xb - xa == yb - ya
+  ensures result == (xb - xa == yb - ya && forall q in 0..xb - xa: x[xa + q] == y[ya + q])
+{
+  if xb - xa != yb - ya {
+    return false;
+  }
+  let mut q: i64 = 0;
+  while xa + q < xb && x[xa + q] == y[ya + q]
+    invariant 0 <= q && xa + q <= xb
+    invariant forall r in 0..q: x[xa + r] == y[ya + r]
+    decreases xb - xa - q
+  {
+    q = q + 1;
+  }
+  return xa + q == xb;
+}
+
+// the prerelease ids of both sides walked in step (both present)
+fn compare_pre(x: str, xlo: i64, xhi: i64, y: str, ylo: i64, yhi: i64) -> i64
+  requires 0 <= xlo && xlo <= xhi && xhi <= len(x) && 0 <= ylo && ylo <= yhi && yhi <= len(y)
+  ensures result == -1 || result == 0 || result == 1
+{
+  let mut xi: i64 = xlo;
+  let mut yi: i64 = ylo;
+  while xi <= xhi && yi <= yhi
+    invariant xlo <= xi && ylo <= yi
+    decreases xhi + 1 - xi
+  {
+    let xe: i64 = dot_end(x, xi, xhi);
+    let ye: i64 = dot_end(y, yi, yhi);
+    if !same_text(x, xi, xe, y, yi, ye) {
+      let xn: bool = all_digits(x, xi, xe);
+      let yn: bool = all_digits(y, yi, ye);
+      if xn && yn {
+        return cmp_num(x, xi, xe, y, yi, ye);
+      }
+      if xn != yn {
+        if xn {
+          return -1;
+        }
+        return 1;
+      }
+      return cmp_text(x, xi, xe, y, yi, ye);
+    }
+    if xe == xhi && ye == yhi {
+      return 0;
+    }
+    if xe == xhi {
+      return -1;
+    }
+    if ye == yhi {
+      return 1;
+    }
+    xi = xe + 1;
+    yi = ye + 1;
+  }
+  return 0;
+}
+
+// compareVersions as (has, value): has is false when either side is unreadable (`undefined`)
+pub fn compare_versions_has(a_has: bool, a: str, b_has: bool, b: str) -> bool
+  ensures (!a_has || !b_has) ==> !result
+  ensures (a_has && b_has && len(a) == 5 && is_digit(a[0]) && a[1] == 46 && is_digit(a[2]) && a[3] == 46 && is_digit(a[4]) && len(b) == 5 && is_digit(b[0]) && b[1] == 46 && is_digit(b[2]) && b[3] == 46 && is_digit(b[4])) ==> result
+{
+  return parse_semver_ok(a_has, a) && parse_semver_ok(b_has, b);
+}
+
+pub fn compare_versions(a_has: bool, a: str, b_has: bool, b: str) -> i64
+  ensures result == -1 || result == 0 || result == 1
+  ensures (!a_has || !b_has) ==> result == 0
+  ensures (a_has && b_has && len(a) == 5 && len(b) == 5 && is_digit(a[0]) && a[1] == 46 && is_digit(a[2]) && a[3] == 46
+    && is_digit(a[4]) && is_digit(b[0]) && b[1] == 46 && is_digit(b[2]) && b[3] == 46 && is_digit(b[4]))
+    ==> ((a[0] < b[0] ==> result == -1) && (a[0] > b[0] ==> result == 1)
+      && ((a[0] == b[0] && a[2] == b[2] && a[4] == b[4]) ==> result == 0))
+{
+  if !a_has || !b_has {
+    return 0;
+  }
+  let l: Semver = parse_semver(a);
+  let r: Semver = parse_semver(b);
+  if !l.ok || !r.ok {
+    return 0;
+  }
+  if l.major != r.major {
+    if l.major < r.major {
+      return -1;
+    }
+    return 1;
+  }
+  if l.minor != r.minor {
+    if l.minor < r.minor {
+      return -1;
+    }
+    return 1;
+  }
+  if l.patch != r.patch {
+    if l.patch < r.patch {
+      return -1;
+    }
+    return 1;
+  }
+  if !l.has_pre || !r.has_pre {
+    if l.has_pre == r.has_pre {
+      return 0;
+    }
+    if l.has_pre {
+      return -1;
+    }
+    return 1;
+  }
+  return compare_pre(a, l.pre_lo, l.pre_hi, b, r.pre_lo, r.pre_hi);
+}
+
+// ---------------------------------------------------------------- pick (133)
+// `typeof value === 'string'` crosses as is_string; ok is false where the TS throws
+pub fn pick_ok(is_string: bool, value: str) -> bool
+  ensures !is_string ==> !result
+  ensures result ==> len(value) >= 5
+  ensures (is_string && len(value) == 5 && is_digit(value[0]) && value[1] == 46 && is_digit(value[2]) && value[3] == 46 && is_digit(value[4])) ==> result
+{
+  if !is_string {
+    return false;
+  }
+  let s: Semver = parse_semver(value);
+  return s.ok;
+}
+
+pub fn pick_text(is_string: bool, value: str) -> String ! alloc
+  ensures len(result) <= len(value)
+  ensures !is_string ==> len(result) == 0
+  ensures (is_string && len(value) == 5 && is_digit(value[0]) && value[1] == 46 && is_digit(value[2]) && value[3] == 46 && is_digit(value[4])) ==> len(result) == 5
+{
+  if !is_string {
+    return string_new();
+  }
+  let s: Semver = parse_semver(value);
+  if !s.ok {
+    return string_new();
+  }
+  let mut lo: i64 = trim_start(value, 0, len(value));
+  let hi: i64 = trim_end(value, lo, len(value));
+  if lo < hi && value[lo] == 118 {
+    lo = lo + 1;
+  }
+  return string_from(subview(value, lo, hi));
+}
+
+// ---------------------------------------------------------------- readChannelFile (72)
+// the verdict once the host read the file and JSON.parse gave an object: autoUpdatesChannel as (has, text), a value
+// that is not a string crossing as (true, ''). 0 'none', 1 latest, 2 stable, 3 { unknown: true }
+pub fn channel_code(has: bool, value: str) -> i64
+  ensures !has ==> result == 0
+  ensures has ==> (1 <= result && result <= 3)
+  ensures (has && len(value) == 6 && value[0] == 108 && value[1] == 97 && value[2] == 116 && value[3] == 101
+    && value[4] == 115 && value[5] == 116) ==> result == 1
+  ensures (has && len(value) == 6 && value[0] == 115 && value[1] == 116 && value[2] == 97 && value[3] == 98
+    && value[4] == 108 && value[5] == 101) ==> result == 2
+  ensures (has && len(value) != 6) ==> result == 3
+{
+  if !has {
+    return 0;
+  }
+  if string_eq(value, "latest") {
+    return 1;
+  }
+  if string_eq(value, "stable") {
+    return 2;
+  }
+  return 3;
+}
+
+// ---------------------------------------------------------------- claudeConfigDir (86): Node v26.4.0 path.join
+fn is_sep(b: i64, win: bool) -> bool
+  ensures result == (b == 47 || (win && b == 92))
+{
+  return b == 47 || (win && b == 92);
+}
+
+// normalizeString(t[a..b], allow_above, win ? '\' : '/')
+fn normalize_string(t: str, a: i64, b: i64, allow_above: bool, win: bool) -> String ! alloc
+  requires 0 <= a && a <= b && b == len(t) && (a == 0 || t[a - 1] < 128)
+  requires len(t) < MAX_TEXT
+  ensures len(result) <= b - a + 1
+{
+  let mut sep: i64 = 47;
+  if win {
+    sep = 92;
+  }
+  let mut res: String = string_with_capacity(b - a);
+  let mut last_seg: i64 = 0;
+  let mut last_slash: i64 = a;
+  let mut dots: i64 = 0;
+  let end_sep: bool = b > a && is_sep(t[b - 1], win);
+  let mut i: i64 = a;
+  while i < b || (i == b && !end_sep)
+    invariant a <= i && i <= b + 1 && a <= last_slash && last_slash <= i
+    invariant last_slash <= b ==> is_char_boundary(t, last_slash)
+    invariant len(res) <= last_slash - a
+    invariant -1 <= dots && (dots >= 0 ==> dots == i - last_slash)
+    invariant i > b ==> !end_sep
+    decreases b + 1 - i
+  {
+    let mut code: i64 = 47;
+    if i < b {
+      code = t[i];
+    }
+    if is_sep(code, win) {
+      if last_slash == i || dots == 1 {
+        // a run of separators or a `.` part
+      } else if dots == 2 {
+        let rl: i64 = len(res);
+        let mut above: bool = true;
+        if rl < 2 || last_seg != 2 || string_byte(res, rl - 1) != 46 || string_byte(res, rl - 2) != 46 {
+          if rl > 2 {
+            let mut j: i64 = rl;
+            while j > 0 && string_byte(res, j - 1) != sep
+              invariant 0 <= j && j <= rl && rl == len(res)
+              decreases j
+            {
+              j = j - 1;
+            }
+            if j == 0 {
+              res = string_truncate(move res, 0);
+              last_seg = 0;
+            } else {
+              res = string_truncate(move res, j - 1);
+              let mut m: i64 = len(res);
+              while m > 0 && string_byte(res, m - 1) != sep
+                invariant 0 <= m && m <= len(res)
+                decreases m
+              {
+                m = m - 1;
+              }
+              last_seg = len(res) - m;
+            }
+            above = false;
+          } else if rl != 0 {
+            res = string_truncate(move res, 0);
+            last_seg = 0;
+            above = false;
+          }
+        }
+        if above && allow_above {
+          if len(res) > 0 {
+            res = string_push_char(move res, sep);
+          }
+          res = string_push_str(move res, "..");
+          last_seg = 2;
+        }
+      } else {
+        if len(res) > 0 {
+          res = string_push_char(move res, sep);
+        }
+        res = string_push_str(move res, subview(t, last_slash, i));
+        last_seg = i - last_slash;
+      }
+      last_slash = i + 1;
+      dots = 0;
+    } else if code == 46 && dots != -1 {
+      dots = dots + 1;
+    } else {
+      dots = -1;
+    }
+    i = i + 1;
+  }
+  return move res;
+}
+
+// out + t (a String place cannot feed a builtin `str` argument, R-6d-3; one Pruv fn lends it, R-6d-3b)
+fn push_text(take out: String, t: str) -> String ! alloc
+  ensures len(t) <= 1099511627776 - len(out) ==> len(result) == len(out) + len(t)
+{
+  if len(t) > 1099511627776 - len(out) {
+    return move out;
+  }
+  return string_push_str(move out, t);
+}
+
+// path.posix.join(home, '.claude')
+fn posix_join(home: str) -> String ! alloc
+  requires len(home) < MAX_TEXT - 16
+  ensures len(result) >= 1
+{
+  let mut joined: String = string_with_capacity(len(home) + 8);
+  if len(home) > 0 {
+    joined = string_push_str(move joined, home);
+    joined = string_push_char(move joined, 47);
+  }
+  joined = string_push_str(move joined, ".claude");
+  let abs: bool = string_byte(joined, 0) == 47;
+  let res: String = normalize_string(joined, 0, len(joined), !abs, false);
+  if !abs {
+    if len(res) == 0 {
+      return string_from(".");
+    }
+    return move res;
+  }
+  let mut out: String = string_with_capacity(len(res) + 1);
+  out = string_push_char(move out, 47);
+  out = push_text(move out, res);
+  return move out;
+}
+
+// path.win32.join(home, '.claude') for a home with no `:` but a drive `X:` at its start and no UNC start (README)
+fn win_join(home: str) -> String ! alloc
+  requires len(home) < MAX_TEXT - 16
+  ensures len(result) >= 1
+{
+  let mut joined: String = string_with_capacity(len(home) + 8);
+  if len(home) > 0 {
+    joined = string_push_str(move joined, home);
+    joined = string_push_char(move joined, 92);
+  }
+  joined = string_push_str(move joined, ".claude");
+  let n: i64 = len(joined);
+  let mut first: i64 = 8;
+  if len(home) > 0 {
+    first = len(home);
+  }
+  let mut replace: bool = true;
+  let mut slashes: i64 = 0;
+  if is_sep(string_byte(joined, 0), true) {
+    slashes = 1;
+    if first > 1 && is_sep(string_byte(joined, 1), true) {
+      slashes = 2;
+      if first > 2 {
+        if is_sep(string_byte(joined, 2), true) {
+          slashes = 3;
+        } else {
+          replace = false;
+        }
+      }
+    }
+  }
+  let mut start: i64 = 0;
+  if replace {
+    while slashes < n && is_sep(string_byte(joined, slashes), true)
+      invariant 0 <= slashes && slashes <= n
+      invariant slashes == 0 || is_sep(joined[slashes - 1], true)
+      decreases n - slashes
+    {
+      slashes = slashes + 1;
+    }
+    if slashes >= 2 {
+      start = slashes - 1;
+    }
+  }
+  // normalize(joined[start..]) where joined[start] is read as `\` when start > 0
+  let mut out: String = string_with_capacity(n - start + 2);
+  let mut root: i64 = start;
+  let mut abs: bool = false;
+  if start > 0 || is_sep(string_byte(joined, 0), true) {
+    abs = true;
+    root = start + 1;
+    out = string_push_char(move out, 92);
+  } else if n > 2 && string_byte(joined, 1) == 58 && ((string_byte(joined, 0) >= 65 && string_byte(joined, 0) <= 90)
+    || (string_byte(joined, 0) >= 97 && string_byte(joined, 0) <= 122)) {
+    out = string_push_char(move out, string_byte(joined, 0));
+    out = string_push_char(move out, 58);
+    root = 2;
+    if is_sep(string_byte(joined, 2), true) {
+      abs = true;
+      root = 3;
+      out = string_push_char(move out, 92);
+    }
+  }
+  let res: String = normalize_string(joined, root, n, !abs, true);
+  out = push_text(move out, res);
+  if len(res) == 0 && !abs {
+    out = string_push_char(move out, 46);
+  }
+  return move out;
+}
+
+// claudeConfigDir(home, env): env.CLAUDE_CONFIG_DIR as (has, text), trimmed (KD-1); platform 0 darwin, 1 win32,
+// 2 linux, other codes as linux (the host `join` follows the platform)
+pub fn claude_config_dir(dir_has: bool, dir: str, home: str, platform: i64) -> String ! alloc
+  requires len(dir) < MAX_TEXT && len(home) < MAX_TEXT - 16
+  ensures len(result) >= 1
+  ensures (dir_has && len(dir) > 0 && !is_space(dir[0]) && !is_space(dir[len(dir) - 1])) ==> len(result) == len(dir)
+{
+  if dir_has {
+    let lo: i64 = trim_start(dir, 0, len(dir));
+    let hi: i64 = trim_end(dir, lo, len(dir));
+    if lo < hi {
+      return string_from(subview(dir, lo, hi));
+    }
+  }
+  if platform == 1 {
+    return win_join(home);
+  }
+  return posix_join(home);
+}
+
+// claudeChannel (92): the managed settings path per platform
+pub fn managed_settings_path(platform: i64) -> str ! alloc
+  ensures platform == 1 ==> len(result) == 49
+  ensures platform == 0 ==> len(result) == 61
+  ensures (platform != 0 && platform != 1) ==> len(result) == 38
+{
+  if platform == 1 {
+    return "C:\\Program Files\\ClaudeCode\\managed-settings.json";
+  }
+  if platform == 0 {
+    return "/Library/Application Support/ClaudeCode/managed-settings.json";
+  }
+  return "/etc/claude-code/managed-settings.json";
+}
+
+// ---------------------------------------------------------------- titleOf (markdown-file.ts 21)
+// TITLE_MAX (markdown-file.ts 8), a fn (LMAPAL-G2)
+pub fn title_max() -> i64
+  ensures result == 300
+{
+  return 300;
+}
+
+// a UTF-8 lead byte (not 10xxxxxx)
+fn is_lead(b: i64) -> bool
+  ensures result == (b < 128 || b >= 192)
+{
+  return b < 128 || b >= 192;
+}
+
+// the UTF-16 units of the char that starts with lead byte b
+fn lead_units(b: i64) -> i64
+  ensures b >= 240 ==> result == 2
+  ensures b < 240 ==> result == 1
+{
+  if b >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// t[a..b].slice(0, 300) in UTF-16 units, never cutting a surrogate pair (KD-4)
+fn title_cut(t: str, a: i64, b: i64) -> String ! alloc
+  requires 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b)
+  ensures len(result) <= b - a
+  ensures (b - a <= 150) ==> len(result) == b - a
+  ensures forall q in 0..len(result): result[q] == t[a + q]
+  ensures a < b ==> len(result) >= 1
+{
+  let max: i64 = title_max();
+  let mut k: i64 = a;
+  let mut units: i64 = 0;
+  while k < b && !(is_lead(t[k]) && units + lead_units(t[k]) > max)
+    invariant a <= k && k <= b && 0 <= units && units <= 2 * (k - a) && units <= 300
+    decreases b - k
+  {
+    if is_lead(t[k]) {
+      units = units + lead_units(t[k]);
+    }
+    k = k + 1;
+  }
+  return string_from(subview(t, a, k));
+}
+
+pub fn title_of(text: str, name: str) -> String ! alloc
+  requires len(text) < MAX_TEXT && len(name) < MAX_TEXT
+  ensures len(result) <= len(text) || len(result) <= len(name)
+  ensures (len(text) == 3 && text[0] == 35 && text[1] == 32 && text[2] == 120) ==> (len(result) == 1 && result[0] == 120)
+{
+  let n: i64 = len(text);
+  let mut s: i64 = 0;
+  while s <= n
+    invariant 0 <= s && s <= n + 1
+    invariant s <= n ==> is_char_boundary(text, s)
+    invariant (len(text) == 3 && text[0] == 35 && text[1] == 32 && text[2] == 120) ==> s == 0
+    decreases n + 1 - s
+  {
+    let mut e: i64 = s;
+    while e < n && text[e] != 10
+      invariant s <= e && e <= n
+      decreases n - e
+    {
+      e = e + 1;
+    }
+    let mut le: i64 = e;
+    if le > s && text[le - 1] == 13 {
+      le = le - 1;
+    }
+    let lo: i64 = trim_start(text, s, le);
+    if lo < le {
+      if le - s >= 2 && text[s] == 35 && text[s + 1] == 32 {
+        let a: i64 = trim_start(text, s + 2, le);
+        let b: i64 = trim_end(text, a, le);
+        if a < b {
+          return title_cut(text, a, b);
+        }
+      }
+      break;
+    }
+    s = e + 1;
+  }
+  let m: i64 = len(name);
+  let mut bs: i64 = m;
+  while bs > 0 && name[bs - 1] != 47 && name[bs - 1] != 92
+    invariant 0 <= bs && bs <= m
+    invariant forall q in bs..m: name[q] != 47 && name[q] != 92
+    decreases bs
+  {
+    bs = bs - 1;
+  }
+  let mut dot: i64 = m;
+  while dot > bs && name[dot - 1] != 46
+    invariant bs <= dot && dot <= m
+    invariant forall q in dot..m: name[q] != 46
+    decreases dot - bs
+  {
+    dot = dot - 1;
+  }
+  if dot > bs + 1 {
+    return title_cut(name, bs, dot - 1);
+  }
+  return title_cut(name, bs, m);
+}
