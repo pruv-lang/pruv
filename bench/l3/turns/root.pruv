@@ -1,0 +1,209 @@
+// LMAP-M: turns and sends (Lair 657ef63e). shared/turn-outcome.ts `activityOutcome`, logic/send-cancel.ts
+// `sameSendCancelTarget`, logic/delegation-time.ts `delegationLongSeconds`, cli/lair.ts `limitFor`,
+// logic/board-spot.ts `freeBoardSpot`, ported from hand/turns.rs with the same structure (README.md has the table).
+// Words in contracts are spelled as bytes: a `pred fn` cannot take `str` (`type/pred_signature`).
+
+// ---------------------------------------------------------------- byte helper
+fn same(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && (forall k in 0..len(a): a[k] == b[k]))
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a) && len(a) == len(b)
+    invariant forall q in 0..k: a[q] == b[q]
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- shared/turn-outcome.ts
+pub enum Outcome { Running, Done, NoResult, Failed, Declined }
+
+// `activityOutcome`: the order is fixed (TS `ok` is `Done`: `Ok` is a keyword). `search_exempt` is `searchExempt === true`.
+pub fn activity_outcome(kind: str, status: str, exit_code: Option<i64>, search_exempt: bool) -> Outcome
+  ensures (len(status) == 8 && status[0] == 100 && status[1] == 101 && status[2] == 99 && status[3] == 108 && status[4] == 105 && status[5] == 110 && status[6] == 101 && status[7] == 100) == (result == Outcome::Declined)
+  ensures (!(len(status) == 8 && status[0] == 100 && status[1] == 101 && status[2] == 99 && status[3] == 108 && status[4] == 105 && status[5] == 110 && status[6] == 101 && status[7] == 100) && (len(kind) == 7 && kind[0] == 99 && kind[1] == 111 && kind[2] == 109 && kind[3] == 109 && kind[4] == 97 && kind[5] == 110 && kind[6] == 100) && search_exempt && is_some(exit_code) && some_val(exit_code) == 1) == (result == Outcome::NoResult)
+  ensures (!(len(status) == 8 && status[0] == 100 && status[1] == 101 && status[2] == 99 && status[3] == 108 && status[4] == 105 && status[5] == 110 && status[6] == 101 && status[7] == 100) && !((len(kind) == 7 && kind[0] == 99 && kind[1] == 111 && kind[2] == 109 && kind[3] == 109 && kind[4] == 97 && kind[5] == 110 && kind[6] == 100) && search_exempt && is_some(exit_code) && some_val(exit_code) == 1) && ((len(status) == 6 && status[0] == 102 && status[1] == 97 && status[2] == 105 && status[3] == 108 && status[4] == 101 && status[5] == 100) || (is_some(exit_code) && some_val(exit_code) != 0))) == (result == Outcome::Failed)
+  ensures (!(len(status) == 8 && status[0] == 100 && status[1] == 101 && status[2] == 99 && status[3] == 108 && status[4] == 105 && status[5] == 110 && status[6] == 101 && status[7] == 100) && !(len(status) == 6 && status[0] == 102 && status[1] == 97 && status[2] == 105 && status[3] == 108 && status[4] == 101 && status[5] == 100) && (!is_some(exit_code) || some_val(exit_code) == 0) && (len(status) == 7 && status[0] == 114 && status[1] == 117 && status[2] == 110 && status[3] == 110 && status[4] == 105 && status[5] == 110 && status[6] == 103)) == (result == Outcome::Running)
+{
+  if same(status, "declined") {
+    return Outcome::Declined;
+  }
+  if same(kind, "command") && search_exempt && exit_code == Some(1) {
+    return Outcome::NoResult;
+  }
+  let mut nonzero: bool = false;
+  if let Some(code) = exit_code {
+    nonzero = code != 0;
+  }
+  if same(status, "failed") || nonzero {
+    return Outcome::Failed;
+  }
+  if same(status, "running") { return Outcome::Running; } else { return Outcome::Done; }
+}
+
+// ---------------------------------------------------------------- logic/send-cancel.ts
+// `(a.steerId ?? '') === (b.steerId ?? '')`: a missing steer id is the empty string.
+fn same_steer(a_has: bool, a_steer: str, b_has: bool, b_steer: str) -> bool
+  ensures !(a_has && b_has) || result == (len(a_steer) == len(b_steer) && (forall k in 0..len(a_steer): a_steer[k] == b_steer[k]))
+  ensures !(a_has && !b_has) || result == (len(a_steer) == 0)
+  ensures !(!a_has && b_has) || result == (len(b_steer) == 0)
+  ensures a_has || b_has || result
+{
+  if a_has && b_has {
+    return same(a_steer, b_steer);
+  }
+  if a_has {
+    return len(a_steer) == 0;
+  }
+  if b_has {
+    return len(b_steer) == 0;
+  }
+  return true;
+}
+
+// `sameSendCancelTarget(a, b)`: both present, the same turn, the same steer id (missing = "").
+pub fn same_send_cancel_target(a_present: bool, a_turn: str, a_has_steer: bool, a_steer: str, b_present: bool, b_turn: str, b_has_steer: bool, b_steer: str) -> bool
+  ensures !result || (a_present && b_present && len(a_turn) == len(b_turn) && (forall k in 0..len(a_turn): a_turn[k] == b_turn[k]))
+  ensures !(a_present && b_present && len(a_turn) == len(b_turn) && (forall k in 0..len(a_turn): a_turn[k] == b_turn[k])) || result == ((a_has_steer && b_has_steer && len(a_steer) == len(b_steer) && (forall k in 0..len(a_steer): a_steer[k] == b_steer[k])) || (a_has_steer && !b_has_steer && len(a_steer) == 0) || (!a_has_steer && b_has_steer && len(b_steer) == 0) || (!a_has_steer && !b_has_steer))
+{
+  if !a_present || !b_present {
+    return false;
+  }
+  return same(a_turn, b_turn) && same_steer(a_has_steer, a_steer, b_has_steer, b_steer);
+}
+
+// ---------------------------------------------------------------- logic/delegation-time.ts, cli/lair.ts
+pub const DELEGATION_LONG_SECONDS: i64 = 420;
+pub const COMMAND_LONG_SECONDS: i64 = 1800;
+pub const CLI_WAIT_LIMIT_MS: i64 = 600000;
+pub const CLI_WAIT_SLACK_MS: i64 = 15000;
+pub const CLI_QUICK_LIMIT_MS: i64 = 30000;
+// Lair stores timeoutMinutes only as an integer in 1..180 (store.ts); the port takes any whole minute count below 2^40.
+pub const MINUTE_LIMIT: i64 = 1099511627776;
+
+// `delegationLongSeconds`: `timeoutMinutes` is whole minutes (missing = 60), so `Math.round(t * 30)` is `t * 30`.
+pub fn delegation_long_seconds(mode: str, has_timeout: bool, timeout_minutes: i64) -> i64
+  requires -MINUTE_LIMIT <= timeout_minutes && timeout_minutes <= MINUTE_LIMIT
+  ensures (len(mode) == 7 && mode[0] == 99 && mode[1] == 111 && mode[2] == 109 && mode[3] == 109 && mode[4] == 97 && mode[5] == 110 && mode[6] == 100) || result == 420
+  ensures !(len(mode) == 7 && mode[0] == 99 && mode[1] == 111 && mode[2] == 109 && mode[3] == 109 && mode[4] == 97 && mode[5] == 110 && mode[6] == 100) || has_timeout || result == 1800
+  ensures !((len(mode) == 7 && mode[0] == 99 && mode[1] == 111 && mode[2] == 109 && mode[3] == 109 && mode[4] == 97 && mode[5] == 110 && mode[6] == 100) && has_timeout) || (timeout_minutes * 30 > 1800 ==> result == timeout_minutes * 30) && (timeout_minutes * 30 <= 1800 ==> result == 1800)
+{
+  if !same(mode, "command") {
+    return DELEGATION_LONG_SECONDS;
+  }
+  let mut minutes: i64 = 60;
+  if has_timeout {
+    minutes = timeout_minutes;
+  }
+  let half: i64 = minutes * 30;
+  if half > COMMAND_LONG_SECONDS { return half; } else { return COMMAND_LONG_SECONDS; }
+}
+
+// `limitFor(wait)`: the connection limit of `new`/`send`.
+pub fn limit_for(wait: bool) -> i64
+  ensures (wait ==> result == 615000) && (!wait ==> result == 30000)
+{
+  if wait { return CLI_WAIT_LIMIT_MS + CLI_WAIT_SLACK_MS; } else { return CLI_QUICK_LIMIT_MS; }
+}
+
+// ---------------------------------------------------------------- logic/board-spot.ts
+pub const BOARD_PICK_GAP: i64 = 16;
+// Board pixels: coordinates and sizes in [-2^30, 2^30], at most 2^20 cards (the boundary decodes TS numbers as whole px).
+pub const PX_LIMIT: i64 = 1073741824;
+pub const CARD_LIMIT: i64 = 1048576;
+
+pub struct Card { x: i64, y: i64, w: i64, h: i64 }
+
+pub struct Spot { x: i64, y: i64 }
+
+// The `.some(card => overlap)` of `freeBoardSpot`, as a loop.
+fn hits(cards: Vec<Card>, x: i64, y: i64, w: i64, h: i64) -> bool
+  requires len(cards) <= CARD_LIMIT
+  requires forall i in 0..len(cards): -PX_LIMIT <= cards[i].x && cards[i].x <= PX_LIMIT && -PX_LIMIT <= cards[i].y && cards[i].y <= PX_LIMIT && -PX_LIMIT <= cards[i].w && cards[i].w <= PX_LIMIT && -PX_LIMIT <= cards[i].h && cards[i].h <= PX_LIMIT
+  requires -4 * PX_LIMIT <= x && x <= 4 * PX_LIMIT && -4 * PX_LIMIT <= y && y <= 4 * PX_LIMIT && -PX_LIMIT <= w && w <= PX_LIMIT && -PX_LIMIT <= h && h <= PX_LIMIT
+  ensures result == (exists i in 0..len(cards): x < cards[i].x + cards[i].w && x + w > cards[i].x && y < cards[i].y + cards[i].h && y + h > cards[i].y)
+{
+  let mut i: i64 = 0;
+  while i < len(cards)
+    invariant 0 <= i && i <= len(cards)
+    invariant forall q in 0..i: !(x < cards[q].x + cards[q].w && x + w > cards[q].x && y < cards[q].y + cards[q].h && y + h > cards[q].y)
+    decreases len(cards) - i
+  {
+    let c: Card = vec_get::<Card>(cards, i);
+    if x < c.x + c.w && x + w > c.x && y < c.y + c.h && y + h > c.y {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `freeBoardSpot`: next to or below the lowest card (largest bottom, first on a tie), never in a gap above it; else
+// below everything.
+pub fn free_board_spot(cards: Vec<Card>, w: i64, h: i64, limit: i64) -> Spot
+  requires len(cards) <= CARD_LIMIT
+  requires forall i in 0..len(cards): -PX_LIMIT <= cards[i].x && cards[i].x <= PX_LIMIT && -PX_LIMIT <= cards[i].y && cards[i].y <= PX_LIMIT && -PX_LIMIT <= cards[i].w && cards[i].w <= PX_LIMIT && -PX_LIMIT <= cards[i].h && cards[i].h <= PX_LIMIT
+  requires -PX_LIMIT <= w && w <= PX_LIMIT && -PX_LIMIT <= h && h <= PX_LIMIT && -PX_LIMIT <= limit && limit <= PX_LIMIT
+  ensures result.x >= 16 && result.y >= 16
+  ensures len(cards) > 0 || (result.x == 16 && result.y == 16)
+  ensures result.x == 16 || result.x + w <= limit || result.x + w <= w + 48
+  ensures forall i in 0..len(cards): !(result.x < cards[i].x + cards[i].w && result.x + w > cards[i].x && result.y < cards[i].y + cards[i].h && result.y + h > cards[i].y)
+{
+  let mut right: i64 = w + 48;
+  if limit > w + 48 {
+    right = limit;
+  }
+  let mut bottom: i64 = 0;
+  let mut top: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(cards)
+    invariant 0 <= i && i <= len(cards)
+    invariant 0 <= bottom && bottom <= 2 * PX_LIMIT && -PX_LIMIT <= top && top <= PX_LIMIT
+    invariant forall q in 0..i: cards[q].y + cards[q].h <= bottom
+    invariant bottom == 0 || exists q in 0..i: bottom == cards[q].y + cards[q].h && top == cards[q].y
+    decreases len(cards) - i
+  {
+    let c: Card = vec_get::<Card>(cards, i);
+    if c.y + c.h > bottom {
+      bottom = c.y + c.h;
+      top = c.y;
+    }
+    i = i + 1;
+  }
+  let mut y: i64 = BOARD_PICK_GAP;
+  if top > BOARD_PICK_GAP {
+    y = top;
+  }
+  while y < bottom
+    invariant 16 <= y && y <= 2 * PX_LIMIT + 24
+    invariant forall q in 0..len(cards): cards[q].y + cards[q].h <= bottom
+    invariant 0 <= bottom && bottom <= 2 * PX_LIMIT
+    decreases bottom - y
+  {
+    let mut x: i64 = BOARD_PICK_GAP;
+    while x + w <= right || x == BOARD_PICK_GAP
+      invariant 16 <= x && x <= 3 * PX_LIMIT
+      invariant x == 16 || x + w <= right
+      decreases right - w - x + 48
+    {
+      if !hits(cards, x, y, w, h) {
+        return Spot { x: x, y: y };
+      }
+      if x + 24 + w > right {
+        break;
+      }
+      x = x + 24;
+    }
+    y = y + 24;
+  }
+  return Spot { x: BOARD_PICK_GAP, y: bottom + BOARD_PICK_GAP };
+}
