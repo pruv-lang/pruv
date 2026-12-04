@@ -1,0 +1,507 @@
+// LMAP-ET: the decision halves of Lair 5ee126a9 src/backend/project-relocate/rename.ts and
+// src/backend/requests/projects.ts, ported from hand/projname.rs with the same shape.
+//   NAME_MAX_BYTES (12), validateRenameName (19)    -> name_max_bytes, is_ws, trim_lo, trim_hi, rename_code
+//   planRenameTarget (49)                           -> rename_target_code
+//   projectName (38)                                -> name_max_units, name_cut, project_name
+//   outsideProjectOf (49), addProject (60), ensureProject (71), registerProject (79), removeProjectRecord (99)
+//                                                   -> outside_pick, add_code, ensure_pick, limit_ok, remove_plan
+// The host gives NFC text (LG-19), cuts the trim view name[lo..hi], and passes the fs / path / workspace answers
+// (lstat, canonicalPath, inside, realFolderName, broadKind, within, activeRun, participantHomePeople) as flags.
+
+const EMPTY: i64 = 1;
+const DOT: i64 = 2;
+const SEPARATOR: i64 = 3;
+const CONTROL: i64 = 4;
+const FORBIDDEN: i64 = 5;
+const TRAILING: i64 = 6;
+const TOO_LONG: i64 = 7;
+const RESERVED: i64 = 8;
+const SAME: i64 = 9;
+const CASE_ONLY: i64 = 10;
+const NOT_DIRECTORY: i64 = 11;
+const APP_FOLDER: i64 = 12;
+const CONTAINS_PROJECT: i64 = 13;
+const OTHER_PROJECT: i64 = 14;
+const EXISTS: i64 = 15;
+const BROAD: i64 = 16;
+const MEMBER: i64 = 1;
+const UNLINK: i64 = 2;
+const STOP: i64 = 4;
+
+// NAME_MAX_BYTES (rename.ts:12)
+pub fn name_max_bytes() -> i64
+  ensures result == 255
+{
+  return 255;
+}
+
+// projectName cut (projects.ts:40), in UTF-16 units
+pub fn name_max_units() -> i64
+  ensures result == 255
+{
+  return 255;
+}
+
+// ASCII whitespace of String.prototype.trim (KD-1: Unicode spaces are kept)
+pub fn is_ws(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+// trim start: first byte that is not whitespace
+pub fn trim_lo(name: str) -> i64
+  ensures 0 <= result && result <= len(name)
+  ensures forall k in 0..result: is_ws(name[k])
+  ensures result == len(name) || !is_ws(name[result])
+{
+  let mut i: i64 = 0;
+  while i < len(name) && is_ws(name[i])
+    invariant 0 <= i && i <= len(name)
+    invariant forall k in 0..i: is_ws(name[k])
+    decreases len(name) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// trim end at or after lo
+pub fn trim_hi(name: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(name)
+  ensures lo <= result && result <= len(name)
+  ensures forall k in result..len(name): is_ws(name[k])
+  ensures result == lo || !is_ws(name[result - 1])
+{
+  let mut j: i64 = len(name);
+  while j > lo && is_ws(name[j - 1])
+    invariant lo <= j && j <= len(name)
+    invariant forall k in j..len(name): is_ws(name[k])
+    decreases j - lo
+  {
+    j = j - 1;
+  }
+  return j;
+}
+
+pub fn is_sep(c: i64) -> bool
+  ensures result == (c == 47 || c == 92)
+{
+  return c == 47 || c == 92;
+}
+
+pub fn is_forbidden(c: i64) -> bool
+  ensures result == (c == 60 || c == 62 || c == 58 || c == 34 || c == 124 || c == 63 || c == 42)
+{
+  return c == 60 || c == 62 || c == 58 || c == 34 || c == 124 || c == 63 || c == 42;
+}
+
+// Width of the control char at i: 1 for U+0000-001F / U+007F, 2 for U+0080-009F, 3 for U+2028 / U+2029, else 0.
+fn control_width(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures result == 0 || result == 1 || result == 2 || result == 3
+  ensures (result == 1) == ((s[i] < 32 || s[i] == 127))
+  ensures (result == 2) == ((s[i] == 194 && i + 1 < len(s) && s[i + 1] >= 128 && s[i + 1] <= 159))
+  ensures (result == 3) == ((s[i] == 226 && i + 2 < len(s) && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169)))
+  ensures result > 0 ==> i + result <= len(s)
+{
+  if s[i] < 32 || s[i] == 127 {
+    return 1;
+  }
+  if s[i] == 194 && i + 1 < len(s) && s[i + 1] >= 128 && s[i + 1] <= 159 {
+    return 2;
+  }
+  if s[i] == 226 && i + 2 < len(s) && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169) {
+    return 3;
+  }
+  return 0;
+}
+
+fn ascii_lower(c: i64) -> i64
+  ensures (c >= 65 && c <= 90) ==> result == c + 32
+  ensures !(c >= 65 && c <= 90) ==> result == c
+{
+  if c >= 65 && c <= 90 {
+    return c + 32;
+  }
+  return c;
+}
+
+// validateRenameName (rename.ts:19) on the trimmed NFC view: 0 ok, else the first failing check's code
+pub fn rename_code(name: str, current: str, reserved: bool) -> i64
+  ensures 0 <= result && result <= CASE_ONLY
+  ensures (result == EMPTY) == (len(name) == 0)
+  ensures len(name) == 1 && name[0] == 46 ==> result == DOT
+  ensures len(name) == 2 && name[0] == 46 && name[1] == 46 ==> result == DOT
+  ensures result > SEPARATOR ==> (forall k in 0..len(name): !is_sep(name[k]))
+  ensures result > FORBIDDEN ==> (forall k in 0..len(name): !is_forbidden(name[k]) && name[k] >= 32 && name[k] != 127)
+  ensures result == TOO_LONG ==> len(name) > name_max_bytes()
+  ensures result > TOO_LONG ==> len(name) <= name_max_bytes()
+  ensures result > RESERVED ==> !reserved
+  ensures result == 0 ==> len(name) >= 1 && len(name) <= 255 && !reserved && name[len(name) - 1] != 46
+    && name[len(name) - 1] != 32
+{
+  let n: i64 = len(name);
+  if n == 0 {
+    return EMPTY;
+  }
+  if (n == 1 && name[0] == 46) || (n == 2 && name[0] == 46 && name[1] == 46) {
+    return DOT;
+  }
+  let mut found: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant found == 0 || found == CONTROL || found == FORBIDDEN
+    invariant forall k in 0..i: !is_sep(name[k])
+    invariant found == 0 ==> (forall k in 0..i: !is_forbidden(name[k]) && name[k] >= 32 && name[k] != 127)
+    decreases n - i
+  {
+    if is_sep(name[i]) {
+      return SEPARATOR;
+    }
+    if control_width(name, i) > 0 {
+      found = CONTROL;
+    } else if found == 0 && is_forbidden(name[i]) {
+      found = FORBIDDEN;
+    }
+    i = i + 1;
+  }
+  if found != 0 {
+    return found;
+  }
+  if name[n - 1] == 46 || name[n - 1] == 32 {
+    return TRAILING;
+  }
+  if n > name_max_bytes() {
+    return TOO_LONG;
+  }
+  if reserved {
+    return RESERVED;
+  }
+  if string_eq(name, current) {
+    return SAME;
+  }
+  if n == len(current) {
+    let mut k: i64 = 0;
+    while k < n && ascii_lower(name[k]) == ascii_lower(current[k])
+      invariant 0 <= k && k <= n
+      decreases n - k
+    {
+      k = k + 1;
+    }
+    if k == n {
+      return CASE_ONLY;
+    }
+  }
+  return 0;
+}
+
+// planRenameTarget (rename.ts:49) after validateRenameName: the host lstat / canonical / inside / broadKind answers
+// (holds_*: from is or holds the workspace / data folder; in_data: from is inside the data folder).
+// ids / contains / other are the registered projects in order (contains: some path of it is inside from; other: some
+// path is inside to).
+pub fn rename_target_code(name_code: i64, real_dir: bool, holds_workspace: bool, holds_data: bool, in_data: bool,
+                          ids: Vec<String>, id: str, contains: [i64], other: [i64], to_exists: bool, broad: bool) -> i64
+  requires len(ids) == len(contains) && len(other) == len(contains)
+  ensures name_code != 0 ==> result == name_code
+  ensures name_code == 0 && !real_dir ==> result == NOT_DIRECTORY
+  ensures name_code == 0 && real_dir && (holds_workspace || holds_data || in_data) ==> result == APP_FOLDER
+  ensures name_code == 0 ==> (result == 0 || (result >= NOT_DIRECTORY && result <= BROAD))
+  ensures name_code == 0 && result == 0 ==> real_dir && !to_exists && !broad
+  ensures name_code == 0 && (forall k in 0..len(contains): contains[k] == 0 && other[k] == 0) && real_dir
+    && !holds_workspace && !holds_data && !in_data ==> result != CONTAINS_PROJECT && result != OTHER_PROJECT
+{
+  if name_code != 0 {
+    return name_code;
+  }
+  if !real_dir {
+    return NOT_DIRECTORY;
+  }
+  if holds_workspace || holds_data || in_data {
+    return APP_FOLDER;
+  }
+  let mut k: i64 = 0;
+  while k < len(contains)
+    invariant 0 <= k && k <= len(contains)
+    decreases len(contains) - k
+  {
+    if !string_eq(vec_get::<String>(ids, k), id) {
+      if contains[k] != 0 {
+        return CONTAINS_PROJECT;
+      }
+      if other[k] != 0 {
+        return OTHER_PROJECT;
+      }
+    }
+    k = k + 1;
+  }
+  if to_exists {
+    return EXISTS;
+  }
+  if broad {
+    return BROAD;
+  }
+  return 0;
+}
+
+// projectName cut: byte end of the first name_max_units() UTF-16 units of path[start..end] (4-byte lead 2, other lead
+// 1, continuation 0; KD-3: a pair cut in two is left out whole). A control stays one unit as its U+FFFD.
+pub fn name_cut(path: str, start: i64, end: i64) -> i64
+  requires 0 <= start && start <= end && end <= len(path)
+  ensures start <= result && result <= end
+  ensures ((forall q in start..end: path[q] < 128) && end - start <= 255) ==> result == end
+  ensures ((forall q in start..end: path[q] < 128) && end - start > 255) ==> result == start + 255
+  ensures result == end || path[result] < 128 || path[result] >= 192
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = start;
+  while k < end
+    invariant start <= k && k <= end && 0 <= n && n <= 255
+    invariant (forall q in start..k: path[q] < 128) ==> n == k - start
+    decreases end - k
+  {
+    let c: i64 = path[k];
+    if c < 128 || c >= 192 {
+      let mut u: i64 = 1;
+      if c >= 240 {
+        u = 2;
+      }
+      if u > name_max_units() - n {
+        return k;
+      }
+      n = n + u;
+    }
+    k = k + 1;
+  }
+  return end;
+}
+
+// projectName (projects.ts:38): posix basename (or the whole path), cut at 255 units, controls -> U+FFFD,
+// empty -> '프로젝트'
+pub fn project_name(path: str) -> String ! alloc
+  requires len(path) <= 1073741824
+  ensures len(path) == 0 ==> len(result) == 12
+  ensures len(result) >= 1
+{
+  let mut end: i64 = len(path);
+  while end > 0 && path[end - 1] == 47
+    invariant 0 <= end && end <= len(path)
+    invariant forall k in end..len(path): path[k] == 47
+    decreases end
+  {
+    end = end - 1;
+  }
+  let mut start: i64 = end;
+  while start > 0 && path[start - 1] != 47
+    invariant 0 <= start && start <= end
+    decreases start
+  {
+    start = start - 1;
+  }
+  if end == 0 {
+    start = 0;
+    end = len(path);
+  }
+  if start == end {
+    return string_from("프로젝트");
+  }
+  let cut: i64 = name_cut(path, start, end);
+  let mut out: String = string_with_capacity(cut - start + 2);
+  let mut run: i64 = start;
+  let mut i: i64 = start;
+  while i < cut
+    invariant start <= run && run <= i && i <= cut
+    invariant is_char_boundary(path, run)
+    invariant len(out) <= 3 * (run - start)
+    decreases cut - i
+  {
+    let w: i64 = control_width(path, i);
+    if w > 0 {
+      out = string_push_str(move out, subview(path, run, i));
+      out = string_push_char(move out, '\u{FFFD}');
+      run = i + w;
+      i = i + w;
+    } else {
+      i = i + 1;
+    }
+  }
+  out = string_push_str(move out, subview(path, run, cut));
+  if len(out) == 0 {
+    return string_from("프로젝트");
+  }
+  return move out;
+}
+
+// outsideProjectOf (projects.ts:49): project k, history root P + k, or -1 (undefined)
+pub fn outside_pick(workspace_set: bool, absolute: bool, in_workspace: bool, project_within: [i64], history_within: [i64]) -> i64
+  ensures !workspace_set || !absolute || in_workspace ==> result == -1
+  ensures -1 <= result && result < len(project_within) + len(history_within)
+  ensures 0 <= result && result < len(project_within) ==> project_within[result] != 0
+    && (forall k in 0..result: project_within[k] == 0)
+  ensures result >= len(project_within) ==> history_within[result - len(project_within)] != 0
+    && (forall k in 0..len(project_within): project_within[k] == 0)
+    && (forall k in 0..result - len(project_within): history_within[k] == 0)
+  ensures result == -1 && workspace_set && absolute && !in_workspace ==> (forall k in 0..len(project_within): project_within[k] == 0)
+    && (forall k in 0..len(history_within): history_within[k] == 0)
+{
+  if !workspace_set || !absolute || in_workspace {
+    return -1;
+  }
+  let p: i64 = len(project_within);
+  let mut k: i64 = 0;
+  while k < p
+    invariant 0 <= k && k <= p
+    invariant forall q in 0..k: project_within[q] == 0
+    decreases p - k
+  {
+    if project_within[k] != 0 {
+      return k;
+    }
+    k = k + 1;
+  }
+  let mut h: i64 = 0;
+  while h < len(history_within)
+    invariant 0 <= h && h <= len(history_within)
+    invariant forall q in 0..h: history_within[q] == 0
+    invariant p == len(project_within) && (forall q in 0..p: project_within[q] == 0)
+    decreases len(history_within) - h
+  {
+    if history_within[h] != 0 {
+      return p + h;
+    }
+    h = h + 1;
+  }
+  return -1;
+}
+
+// addProject (projects.ts:62): 1 alreadyRegistered (same exact path), 0 register
+pub fn add_code(paths: Vec<String>, path: str) -> i64
+  ensures result == 0 || result == 1
+  ensures len(paths) == 0 ==> result == 0
+{
+  let mut k: i64 = 0;
+  while k < len(paths)
+    invariant 0 <= k && k <= len(paths)
+    decreases len(paths) - k
+  {
+    if string_eq(vec_get::<String>(paths, k), path) {
+      return 1;
+    }
+    k = k + 1;
+  }
+  return 0;
+}
+
+// ensureProject (projects.ts:73): the first project with the same path or holding it, else -1 (create)
+pub fn ensure_pick(paths: Vec<String>, within: [i64], path: str) -> i64
+  requires len(paths) == len(within)
+  ensures -1 <= result && result < len(within)
+  ensures len(within) == 0 ==> result == -1
+  ensures result >= 0 ==> (forall q in 0..result: within[q] == 0)
+{
+  let mut k: i64 = 0;
+  while k < len(within)
+    invariant 0 <= k && k <= len(within)
+    invariant forall q in 0..k: within[q] == 0
+    decreases len(within) - k
+  {
+    if string_eq(vec_get::<String>(paths, k), path) || within[k] != 0 {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// registerProject limit (projects.ts:80)
+pub fn limit_ok(count: i64, max: i64) -> bool
+  ensures result == (count < max)
+{
+  return count < max;
+}
+
+// An owned copy of a person id for the seen set (LMAPDO-G1: the set holds owned Strings).
+fn key_copy(k: str) -> String ! alloc
+{
+  return string_from(k);
+}
+
+// removeProjectRecord (projects.ts:99): [-1] not found; else one flag per session (MEMBER, + UNLINK if not temporary,
+// + STOP if it runs as a person with an active run), then the people in Set order as refs (session index, or
+// S + k for home person k). Dedup facts (LMAPDT-G2) are held by cases + mutants.
+pub fn remove_plan(found: bool, has_project: [i64], project_ids: Vec<String>, project_id: str, temporary: [i64],
+                   has_run_as: [i64], persons: Vec<String>, active: [i64], home: Vec<String>) -> Vec<i64> ! alloc
+  requires len(project_ids) == len(has_project) && len(temporary) == len(has_project)
+    && len(has_run_as) == len(has_project) && len(persons) == len(has_project) && len(active) == len(has_project)
+  requires len(has_project) <= 1073741824 && len(home) <= 1073741824
+  ensures !found ==> len(result) == 1 && result[0] == -1
+  ensures found ==> len(result) >= len(has_project) && len(result) <= 2 * len(has_project) + len(home)
+  ensures found ==> (forall k in 0..len(has_project): 0 <= result[k] && result[k] <= MEMBER + UNLINK + STOP)
+  ensures found ==> (forall k in 0..len(has_project): has_project[k] == 0 ==> result[k] == 0)
+  ensures found ==> (forall k in len(has_project)..len(result): 0 <= result[k] && result[k] < len(has_project) + len(home))
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if !found {
+    out = vec_push::<i64>(move out, -1);
+    return move out;
+  }
+  let n: i64 = len(has_project);
+  vec_reserve::<i64>(inout out, n);
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut people: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant len(out) == i && len(people) <= i && len(seen) <= i
+    invariant forall k in 0..i: 0 <= out[k] && out[k] <= MEMBER + UNLINK + STOP
+    invariant forall k in 0..i: has_project[k] == 0 ==> out[k] == 0
+    invariant forall k in 0..len(people): 0 <= people[k] && people[k] < i
+    decreases n - i
+  {
+    let mut f: i64 = 0;
+    if has_project[i] != 0 && string_eq(vec_get::<String>(project_ids, i), project_id) {
+      f = MEMBER;
+      if temporary[i] == 0 {
+        f = f + UNLINK;
+      }
+      if has_run_as[i] != 0 {
+        let p: String = key_copy(vec_get::<String>(persons, i));
+        if set_insert::<String>(inout seen, move p) {
+          people = vec_push::<i64>(move people, i);
+        }
+        if active[i] != 0 {
+          f = f + STOP;
+        }
+      }
+    }
+    out = vec_push::<i64>(move out, f);
+    i = i + 1;
+  }
+  let mut k: i64 = 0;
+  while k < len(home)
+    invariant 0 <= k && k <= len(home)
+    invariant len(people) <= n + k && len(seen) <= n + k
+    invariant forall q in 0..len(people): 0 <= people[q] && people[q] < n + k
+    decreases len(home) - k
+  {
+    let h: String = key_copy(vec_get::<String>(home, k));
+    if set_insert::<String>(inout seen, move h) {
+      people = vec_push::<i64>(move people, n + k);
+    }
+    k = k + 1;
+  }
+  let mut j: i64 = 0;
+  while j < len(people)
+    invariant 0 <= j && j <= len(people)
+    invariant len(out) == n + j && len(people) <= n + len(home)
+    invariant forall q in 0..n: 0 <= out[q] && out[q] <= MEMBER + UNLINK + STOP
+    invariant forall q in 0..n: has_project[q] == 0 ==> out[q] == 0
+    invariant forall q in n..len(out): 0 <= out[q] && out[q] < n + len(home)
+    decreases len(people) - j
+  {
+    out = vec_push::<i64>(move out, vec_get::<i64>(people, j));
+    j = j + 1;
+  }
+  return move out;
+}
