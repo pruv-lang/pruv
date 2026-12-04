@@ -1,0 +1,11 @@
+// spec: R-6e-27 reject
+// LMAPCF-G2: bench/l3/lib/ordset keeps its String -> String map on the Rust backend only, so an LLVM build that
+// brings in the ordered set is refused (lane L follow-up LMAPCF-G3 / LG16-L1): codegen/unsupported_type.
+mod ordset;
+
+pub fn count() -> i64 ! alloc
+{
+  let mut s: crate::ordset::OrdSet = crate::ordset::os_new();
+  let a: bool = crate::ordset::os_add(inout s, string_from("b"));
+  return len(s.order);
+}

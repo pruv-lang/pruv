@@ -1082,6 +1082,14 @@ fn tree_count(t: Tree) -> i64
   `String` read is `type/foreign_move`.
   A Rust state entry under R-6f-2 with the new collection fields may also borrow `String` parameters
   under the same length conditions as `str`.
+  `String` and `Option<String>` values (LG16-F2, 2026-12-05) are allowed with `i64` or `String` keys (Rust
+  `HashMap<K, String>` / `HashMap<K, Option<String>>`). `map_insert` takes an owned value; `map_get` on a `String` value
+  is a borrowed `str` view (Rust `m.get(k).map(String::as_str)`, no copy) and on an `Option<String>` value a borrowed
+  binder matched like a `ref_local` one; `map_remove` / `map_take` work as for other owned values. The verifier holds
+  the value text like a struct `String` field, so contracts can state `map_contains(m, k)` and the value length
+  ([accept](tests/spec/r6e_5_text_value.pruv), [wrong ensures](tests/spec/r6e_5_text_value_wrong.pruv),
+  [value type](tests/spec/r6e_5_text_value_mismatch.pruv)). LLVM refuses them up front with `codegen/unsupported_type`
+  (lane L follow-up LG16-L1, [LLVM](tests/spec/r6e_5_text_value_llvm.pruv)).
   `[u8]` keys are `type/foreign_owned_type` or an argument type mismatch. The verifier uses an integer map index `strkey(n, a)`, where `n`
   is the byte length, `a` is the byte array and `strkey` is one uninterpreted function without axioms.
   LLVM (L-2): `HashMap<String, i64>` and `HashMap<String, bool>` are the native chained hash table of R-6e-5a with
@@ -1505,6 +1513,18 @@ fn tree_count(t: Tree) -> i64
   [a Vec element](tests/must_reject/lg1_2_b8_set_nested.pruv), [a map value](tests/must_reject/lg1_2_b8_set_map_value.pruv),
   [a trusted parameter](tests/must_reject/lg1_2_b8_set_trusted_param.pruv) and
   [a trusted result](tests/must_reject/lg1_2_b8_set_trusted_result.pruv).
+  **Insertion-ordered walk (LMAPCF-G2).** Sets and maps stay unordered; a walk in insertion order goes through the
+  library module `bench/l3/lib/ordset.pruv` (`mod ordset;`, `--lib bench/l3/lib`). `OrdSet` is a `HashSet<String>`
+  plus a `Vec<String>` `order`; `OrdMap` is a `HashMap<String, String>` plus `order`. The order follows JS `Set` /
+  `Map`: `os_add` / `om_set` append only a new key (a re-add or a value update keeps the first place, `om_set`
+  replaces the value), and `os_remove` / `om_remove` drop the key from both, so a remove then re-add moves the key
+  to the end. A walk is a plain `while` over `order` with `vec_get`; the struct invariant
+  `forall i in 0..len(order): set_contains(set, order[i])` (`map_contains` for `OrdMap`) proves that every walked
+  key is a member. Contracts may read a `Vec<String>` element as text (`order[i]`), and `string_from` keeps the
+  key identity of its source text, so a key copied into the set is the key pushed on `order`. The LLVM backend
+  refuses the module (its `HashMap<String, String>` is LG16-F2, `codegen/unsupported_type`; lane L follow-up next
+  to LMAPCF-G3). Tests cover [the walk at run time](tests/spec/r6e_27_ordered_walk.pruv),
+  [a wrong count](tests/spec/r6e_27_ordered_walk_wrong.pruv) and [LLVM](tests/spec/r6e_27_ordered_walk_llvm.pruv).
 - R-6e-28 **Integer text (P17).** Three catalog functions parse and format `i64` text without macros.
   `str_parse_i64(t: str) -> Option<i64>` is pure (no effect, also for a literal argument) and gives the same result as Rust
   `t.parse::<i64>().ok()`: an optional single `+` or `-`, then one or more ASCII digits `0`-`9` (leading zeros allowed),
@@ -2476,8 +2496,9 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   the result moves out by value, the same shape hand Rust writes (no key lists or word packets). The parameter checks
   the map length and each key and `String` field length (`<= 2^40`) at the entry like any owned host input. `take` and
   `inout` map parameters, non-`String` keys and other `V` stay rejected (`type/entry_signature`, `type/inout_type`);
-  `String` and `Option<String>` are not map values (R-6e-5), so wrap them in a struct. LLVM has no host map form yet and
-  keeps `codegen/unsupported_type` (lane L follow-up LG16-L2). Tests: [runtime](tests/spec/r6f_17_host_map.pruv),
+  `V` may also be `String` or `Option<String>` (LG16-F2, R-6e-5; Rust `&HashMap<String, String>`, value lengths checked
+  like keys). LLVM has no host map form yet and
+  keeps `codegen/unsupported_type` (lane L follow-ups LG16-L1, LG16-L2). Tests: [runtime](tests/spec/r6f_17_host_map.pruv),
   reject [take](tests/spec/r6f_17_take.pruv), [i64 key](tests/spec/r6f_17_int_key.pruv),
   [Option field](tests/spec/r6f_17_option_field.pruv), [LLVM](tests/spec/r6f_17_llvm.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,

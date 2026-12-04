@@ -1,0 +1,82 @@
+// spec: R-6e-27 accept
+// LMAPCF-G2: bench/l3/lib/ordset walks a String set / String -> String map in insertion order (JS `Set` / `Map`): a
+// re-add keeps the first place, a remove then re-add moves the key to the end. The struct invariant says each walked
+// key is a member, so `members` proves its count with no run-time membership guess.
+mod ordset;
+
+fn members(s: crate::ordset::OrdSet) -> i64
+  ensures result == len(s.order)
+{
+  let mut i: i64 = 0;
+  let mut n: i64 = 0;
+  while i < len(s.order)
+    invariant 0 <= i && i <= len(s.order) && n == i
+    decreases len(s.order) - i
+  {
+    let hit: bool = set_contains::<String>(s.set, vec_get::<String>(s.order, i));
+    assert hit;
+    n = n + 1;
+    i = i + 1;
+  }
+  return n;
+}
+
+fn put(take out: String, k: str) -> String ! alloc
+  requires len(out) < 2000
+  ensures len(result) <= len(out) + 1
+{
+  if string_eq(k, "a") { return string_push_str(move out, "a"); }
+  if string_eq(k, "b") { return string_push_str(move out, "b"); }
+  if string_eq(k, "c") { return string_push_str(move out, "c"); }
+  if string_eq(k, "x") { return string_push_str(move out, "x"); }
+  if string_eq(k, "y") { return string_push_str(move out, "y"); }
+  if string_eq(k, "3") { return string_push_str(move out, "3"); }
+  if string_eq(k, "4") { return string_push_str(move out, "4"); }
+  return string_push_str(move out, "?");
+}
+
+pub fn set_walk() -> String ! alloc
+{
+  let mut s: crate::ordset::OrdSet = crate::ordset::os_new();
+  let a: bool = crate::ordset::os_add(inout s, string_from("b"));
+  let b: bool = crate::ordset::os_add(inout s, string_from("a"));
+  let c: bool = crate::ordset::os_add(inout s, string_from("b"));
+  let d: bool = crate::ordset::os_add(inout s, string_from("c"));
+  let e: bool = crate::ordset::os_remove(inout s, "a");
+  let f: bool = crate::ordset::os_add(inout s, string_from("a"));
+  let mut out: String = string_new();
+  let mut i: i64 = 0;
+  while i < len(s.order) && len(out) < 1000
+    invariant 0 <= i && len(out) <= 1002
+    decreases len(s.order) - i
+  {
+    out = put(move out, vec_get::<String>(s.order, i));
+    i = i + 1;
+  }
+  out = string_push_int(move out, members(s));
+  if !c && e { out = string_push_str(move out, "!"); }
+  return move out;
+}
+
+pub fn map_walk() -> String ! alloc
+{
+  let mut m: crate::ordset::OrdMap = crate::ordset::om_new();
+  let a: bool = crate::ordset::om_set(inout m, string_from("x"), string_from("1"));
+  let b: bool = crate::ordset::om_set(inout m, string_from("y"), string_from("2"));
+  let c: bool = crate::ordset::om_set(inout m, string_from("x"), string_from("3"));
+  let d: bool = crate::ordset::om_remove(inout m, "y");
+  let e: bool = crate::ordset::om_set(inout m, string_from("y"), string_from("4"));
+  let mut out: String = string_new();
+  let mut i: i64 = 0;
+  while i < len(m.order) && len(out) < 1000
+    invariant 0 <= i && len(out) <= 1002
+    decreases len(m.order) - i
+  {
+    match map_get::<String, String>(m.map, vec_get::<String>(m.order, i)) {
+      Some(v) => { out = put(move out, vec_get::<String>(m.order, i)); out = put(move out, v); },
+      None => { out = string_push_str(move out, "?"); }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
