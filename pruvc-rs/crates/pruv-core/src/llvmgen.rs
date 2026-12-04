@@ -2183,7 +2183,7 @@ fn fail_args(f: &Fail) -> Vec<(&'static str, String)> {
         Fail::Utf8(n) => vec![("i64", n.clone())],
         Fail::Slice(_, n, lo, hi) => vec![("i64", n.clone()), ("i64", lo.clone()), ("i64", hi.clone())],
         Fail::Requires(a, b) => vec![("ptr", a.clone()), ("ptr", b.clone())],
-        Fail::Elem(v, _) => vec![("i64", v.clone())],
+        Fail::Elem(v, _) | Fail::Repr(v, _) => vec![("i64", v.clone())],
         _ => vec![],
     }
 }
@@ -2196,6 +2196,7 @@ fn fail_with(f: &Fail, a: &[String]) -> Fail {
         Fail::Requires(..) => Fail::Requires(a[0].clone(), a[1].clone()),
         Fail::RequiresFreed(n, r) => Fail::RequiresFreed(n.clone(), r.clone()),
         Fail::Elem(_, r) => Fail::Elem(a[0].clone(), r),
+        Fail::Repr(_, r) => Fail::Repr(a[0].clone(), r),
         Fail::Cost => Fail::Cost,
         Fail::Panic1(func, m) => Fail::Panic1(func, m.clone()),
         Fail::VecGet => Fail::VecGet,
@@ -2219,6 +2220,8 @@ pub enum Fail {
     RequiresFreed(String, String),
     /// u8 element range violation: (value SSA, range text). The string is registered when the fail block is emitted.
     Elem(String, &'static str),
+    /// R-6p-8 representation stop `pruv: invalid representation` (value SSA, what) through pruv_panic_repr
+    Repr(String, &'static str),
     VecGet,
     ForeignString(String),
     VecPush { elem: String, deque: bool, drop_element: bool, panic: &'static str },
@@ -2624,6 +2627,11 @@ impl<'a> FnGen<'a> {
             Fail::Elem(v, range) => {
                 let s = self.m.string(range);
                 self.ins(format!("call void @pruv_panic_elem(i64 {}, ptr {})", v, s))
+            }
+            Fail::Repr(v, what) => {
+                let s = self.m.string(what);
+                self.m.uses_repr = true;
+                self.ins(format!("call void @pruv_panic_repr(i64 {v}, ptr {s})"))
             }
         }
     }
@@ -8916,16 +8924,10 @@ impl<'a> FnGen<'a> {
                     let lp = self.op(format!("getelementptr inbounds {ARR}, ptr {p}, i32 0, i32 1"))?;
                     let len = self.op(format!("load i64, ptr {lp}"))?;
                     if lazy {
-                        // LG-LLVM-9 (PERFRM4-E1 on LLVM): the `__typed` entry skipped this element's 2^40 bound; check it here
+                        // LG-LLVM-9 (PERFRM4-E1 on LLVM): the `__typed` entry skipped this element's 2^40 bound; check it
+                        // here, through the guard failure path so live owners and pending temporaries are released first
                         let big = self.op(format!("icmp ugt i64 {len}, {}", 1u64 << 40))?;
-                        let (bad, ok) = (self.label("vlen.bad"), self.label("vlen.ok"));
-                        self.condbr(&big, &bad, &ok)?;
-                        self.place(&bad);
-                        let msg = self.m.string("string length");
-                        self.m.uses_repr = true;
-                        self.ins(format!("call void @pruv_panic_repr(i64 {len}, ptr {msg})"))?;
-                        self.term("unreachable".to_string())?;
-                        self.place(&ok);
+                        self.guard(&big, Fail::Repr(len.clone(), "string length"), true)?;
                     }
                     let mut view = V::with_b(Kind::Arr, data, len);
                     view.layout = "i8";
