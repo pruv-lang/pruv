@@ -1,0 +1,430 @@
+// LMAP-AU: Lair b90b6c53 src/backend/mcp-gateway.ts — GATEWAY_NAME_LIMIT, GATEWAY_DESCRIPTION_CHARS,
+// GATEWAY_TOOL_LIMIT (fns, LMAPAL-G2), gatewayReason, pinnedServerIds (MCP_MENTION_SOURCE of
+// src/shared/mcp-mention.ts:6-12 as a byte matcher), matchServer with onlyMatch, firstLineOf — ported from
+// hand/mcpgate.rs with the same functions in the same order. Server records are per-field params (LMAPAM-P1). Codes
+// (as the hand header): engine codex 0, claude 1, grok 2, opencode 3, kiro 4, qwen 5, gemini 6, copilot 7, cursor 8;
+// scope all 0 / project 1; reason undefined -1, disabled 0, engine-off 1, chat-off 2, out-of-scope 3, not-found 4.
+// `trim()` / `toLowerCase()` are ASCII (KD-1 / KD-2); a surrogate pair `slice` would cut is left out (KD-3).
+
+const NONE: i64 = -1;
+const DISABLED: i64 = 0;
+const ENGINE_OFF: i64 = 1;
+const CHAT_OFF: i64 = 2;
+const OUT_OF_SCOPE: i64 = 3;
+const NOT_FOUND: i64 = 4;
+const ENGINES: i64 = 9;
+
+// ---------------------------------------------------------------- constants
+pub fn gateway_name_limit() -> i64
+  ensures result == 20
+{
+  return 20;
+}
+
+pub fn gateway_description_chars() -> i64
+  ensures result == 200
+{
+  return 200;
+}
+
+pub fn gateway_tool_limit() -> i64
+  ensures result == 100
+{
+  return 100;
+}
+
+// ---------------------------------------------------------------- gatewayReason
+// server: has_server, enabled, engines[code], id, scope code + scope project id; where: engine code, mcpOff,
+// projectId as (has_project, project) (LMAPAS-G1: '' is a project id, not undefined)
+pub fn gateway_reason(has_server: bool, enabled: bool, engines: Vec<bool>, id: str, scope: i64, scope_project: str,
+                      engine: i64, mcp_off: Vec<String>, has_project: bool, project: str) -> i64
+  requires len(engines) == ENGINES && 0 <= engine && engine < ENGINES
+  requires scope == 0 || scope == 1
+  ensures !has_server ==> result == NOT_FOUND
+  ensures (has_server && !enabled) ==> result == DISABLED
+  ensures (has_server && enabled && !engines[engine]) ==> result == ENGINE_OFF
+  ensures (has_server && enabled && engines[engine] && len(mcp_off) == 0 && scope == 0) ==> result == NONE
+  ensures (has_server && enabled && engines[engine] && len(mcp_off) == 0 && scope == 1 && !has_project) ==> result == OUT_OF_SCOPE
+  ensures -1 <= result && result <= 4
+{
+  if !has_server {
+    return NOT_FOUND;
+  }
+  if !enabled {
+    return DISABLED;
+  }
+  if !vec_get::<bool>(engines, engine) {
+    return ENGINE_OFF;
+  }
+  if includes(mcp_off, id) {
+    return CHAT_OFF;
+  }
+  if scope != 0 && !(has_project && string_eq(scope_project, project)) {
+    return OUT_OF_SCOPE;
+  }
+  return NONE;
+}
+
+// list.includes(s)
+fn includes(list: Vec<String>, s: str) -> bool
+  ensures len(list) == 0 ==> !result
+{
+  let mut k: i64 = 0;
+  while k < len(list)
+    invariant 0 <= k && k <= len(list)
+    decreases len(list) - k
+  {
+    if string_eq(vec_get::<String>(list, k), s) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- pinnedServerIds
+// [A-Za-z0-9-]
+fn is_id_byte(b: i64) -> bool
+  ensures result == ((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45)
+{
+  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45;
+}
+
+// `((?:\\[\\\[\]]|[^\\\[\]\n])*)\]` from i (just after `@[`): the index of the closing `]`, or -1. The greedy run is
+// the only way the group can end at a `]` (hand header), so no backtracking.
+fn name_end(p: str, i: i64) -> i64
+  requires 0 <= i && i <= len(p)
+  ensures result == -1 || (i <= result && result < len(p) && p[result] == 93)
+  ensures (i < len(p) && p[i] == 93) ==> result == i
+{
+  let mut k: i64 = i;
+  while k < len(p)
+    invariant i <= k && k <= len(p) + 1
+    invariant (i < len(p) && p[i] == 93) ==> k == i
+    decreases len(p) - k
+  {
+    let b: i64 = p[k];
+    if b == 92 {
+      if k + 1 < len(p) && (p[k + 1] == 92 || p[k + 1] == 91 || p[k + 1] == 93) {
+        k = k + 2;
+      } else {
+        return -1;
+      }
+    } else if b == 93 {
+      return k;
+    } else if b == 91 || b == 10 {
+      return -1;
+    } else {
+      k = k + 1;
+    }
+  }
+  return -1;
+}
+
+// `([A-Za-z0-9-]{8,64})\)` from i: the index of the `)`, or -1 (8 to 64 id bytes, then `)`)
+fn id_end(p: str, i: i64) -> i64
+  requires 0 <= i && i <= len(p)
+  ensures result == -1 || (i + 8 <= result && result <= i + 64 && result < len(p) && p[result] == 41)
+  ensures result >= 0 ==> forall q in i..result: is_id_byte(p[q])
+  ensures (i + 8 < len(p) && (forall q in i..i + 8: is_id_byte(p[q])) && p[i + 8] == 41) ==> result == i + 8
+{
+  let mut k: i64 = i;
+  while k < len(p) && k - i < 64 && is_id_byte(p[k])
+    invariant i <= k && k <= len(p) && k - i <= 64
+    invariant forall q in i..k: is_id_byte(p[q])
+    invariant (i + 8 < len(p) && p[i + 8] == 41) ==> k <= i + 8
+    decreases len(p) - k
+  {
+    k = k + 1;
+  }
+  if k - i >= 8 && k < len(p) && p[k] == 41 {
+    return k;
+  }
+  return -1;
+}
+
+// `!prompt` treats undefined and '' the same, so a plain `str` is exact. `matchAll` (g flag): a failed start moves
+// one position on, a match restarts after its end; byte scan = unit scan (every byte the pattern names is ASCII).
+// First-seen dedupe by a linear `includes`, as the TS.
+pub fn pinned_server_ids(prompt: str) -> Vec<String> ! alloc
+  ensures len(prompt) < 15 ==> len(result) == 0
+  ensures len(result) <= len(prompt) / 15
+  // `@[](mcp:<8 id bytes>)` at the start is found
+  ensures (len(prompt) >= 17 && prompt[0] == 64 && prompt[1] == 91 && prompt[2] == 93 && prompt[3] == 40 && prompt[4] == 109
+           && prompt[5] == 99 && prompt[6] == 112 && prompt[7] == 58 && prompt[16] == 41
+           && forall q in 8..16: ((prompt[q] >= 65 && prompt[q] <= 90) || (prompt[q] >= 97 && prompt[q] <= 122) || (prompt[q] >= 48 && prompt[q] <= 57) || prompt[q] == 45)) ==> len(result) >= 1
+{
+  let mut found: Vec<String> = vec_new::<String>();
+  if len(prompt) == 0 {
+    return move found;
+  }
+  let mut i: i64 = 0;
+  while i < len(prompt)
+    invariant 0 <= i && i <= len(prompt)
+    invariant len(found) <= i / 15
+    invariant (len(prompt) >= 17 && prompt[0] == 64 && prompt[1] == 91 && prompt[2] == 93 && prompt[3] == 40 && prompt[4] == 109
+           && prompt[5] == 99 && prompt[6] == 112 && prompt[7] == 58 && prompt[16] == 41
+           && forall q in 8..16: ((prompt[q] >= 65 && prompt[q] <= 90) || (prompt[q] >= 97 && prompt[q] <= 122) || (prompt[q] >= 48 && prompt[q] <= 57) || prompt[q] == 45)) ==> (i == 0 || len(found) >= 1)
+    decreases len(prompt) - i
+  {
+    if prompt[i] == 64 && i + 1 < len(prompt) && prompt[i + 1] == 91 {
+      let e: i64 = name_end(prompt, i + 2);
+      if e >= 0 {
+        if e + 5 < len(prompt) && prompt[e + 1] == 40 && prompt[e + 2] == 109 && prompt[e + 3] == 99
+          && prompt[e + 4] == 112 && prompt[e + 5] == 58 {
+          let j: i64 = id_end(prompt, e + 6);
+          if j >= 0 {
+            if !includes(found, subview(prompt, e + 6, j)) {
+              found = vec_push::<String>(move found, string_from(subview(prompt, e + 6, j)));
+            }
+            i = j + 1;
+            continue;
+          }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return move found;
+}
+
+// ---------------------------------------------------------------- matchServer
+// ASCII A..Z -> a..z (KD-2)
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90) ==> result == b + 32
+  ensures !(b >= 65 && b <= 90) ==> result == b
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// a.toLowerCase() === b.toLowerCase()
+fn eq_fold(a: str, b: str) -> bool
+  ensures len(a) != len(b) ==> !result
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a)
+    decreases len(a) - k
+  {
+    if lower(a[k]) != lower(b[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// t.toLowerCase().includes(pat.toLowerCase()), byte-wise on UTF-8
+fn contains_fold(t: str, pat: str) -> bool
+  ensures len(pat) == 0 ==> result
+  ensures len(pat) > len(t) ==> !result
+{
+  if len(pat) > len(t) {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i <= len(t) - len(pat)
+    invariant 0 <= i && i <= len(t) - len(pat) + 1
+    invariant len(pat) == 0 ==> i == 0
+    decreases len(t) - i
+  {
+    let mut j: i64 = 0;
+    while j < len(pat) && lower(t[i + j]) == lower(pat[j])
+      invariant 0 <= j && j <= len(pat)
+      decreases len(pat) - j
+    {
+      j = j + 1;
+    }
+    if j == len(pat) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// list.find(item => item === s) as an index, or -1
+fn find_eq(list: Vec<String>, s: str) -> i64
+  ensures -1 <= result && result < len(list)
+  ensures len(list) == 0 ==> result == -1
+{
+  let mut k: i64 = 0;
+  while k < len(list)
+    invariant 0 <= k && k <= len(list)
+    decreases len(list) - k
+  {
+    if string_eq(vec_get::<String>(list, k), s) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// list.find(item => item.toLowerCase() === s.toLowerCase()) as an index, or -1
+fn find_fold(list: Vec<String>, s: str) -> i64
+  ensures -1 <= result && result < len(list)
+  ensures len(list) == 0 ==> result == -1
+{
+  let mut k: i64 = 0;
+  while k < len(list)
+    invariant 0 <= k && k <= len(list)
+    decreases len(list) - k
+  {
+    if eq_fold(vec_get::<String>(list, k), s) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// the matched candidate's index, or -1 (undefined). The exact forms search `all`; a hit maps to the first candidate
+// with that id (none: -1).
+pub fn match_server(reference: str, cand_ids: Vec<String>, cand_labels: Vec<String>, all_ids: Vec<String>,
+                    all_labels: Vec<String>, all_slugs: Vec<String>) -> i64
+  requires len(cand_labels) == len(cand_ids)
+  requires len(all_labels) == len(all_ids) && len(all_slugs) == len(all_ids)
+  ensures -1 <= result && result < len(cand_ids)
+  ensures len(cand_ids) == 0 ==> result == -1
+  ensures (len(all_ids) == 0 && len(reference) == 0 && len(cand_ids) == 1) ==> result == 0
+  ensures (len(all_ids) == 0 && len(reference) == 0 && len(cand_ids) >= 2) ==> result == -1
+{
+  let mut exact: i64 = find_eq(all_ids, reference);
+  if exact < 0 {
+    exact = find_eq(all_labels, reference);
+  }
+  if exact < 0 {
+    exact = find_eq(all_slugs, reference);
+  }
+  if exact < 0 {
+    exact = find_fold(all_labels, reference);
+  }
+  if exact >= 0 {
+    return find_eq(cand_ids, vec_get::<String>(all_ids, exact));
+  }
+  return only_match(cand_labels, reference);
+}
+
+// onlyMatch(candidates, item => item.label.toLowerCase().includes(lower)): the one index, or -1 for none or two and
+// more (the count is all the TS reads, so the loop stops at the second hit)
+fn only_match(labels: Vec<String>, reference: str) -> i64
+  ensures -1 <= result && result < len(labels)
+  ensures (len(reference) == 0 && len(labels) == 1) ==> result == 0
+  ensures (len(reference) == 0 && len(labels) >= 2) ==> result == -1
+{
+  let mut found: i64 = -1;
+  let mut k: i64 = 0;
+  while k < len(labels)
+    invariant 0 <= k && k <= len(labels) && -1 <= found && found < k
+    invariant len(reference) == 0 ==> ((k == 0 && found == -1) || (k == 1 && found == 0))
+    decreases len(labels) - k
+  {
+    if contains_fold(vec_get::<String>(labels, k), reference) {
+      if found >= 0 {
+        return -1;
+      }
+      found = k;
+    }
+    k = k + 1;
+  }
+  return found;
+}
+
+// ---------------------------------------------------------------- firstLineOf
+// the ASCII part of the JS `trim()` set (KD-1)
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// d[lo..hi] cut to `limit` UTF-16 units: a byte that is not a continuation byte starts a char of one unit, two from a
+// 4-byte lead; a pair that does not fit whole is left out (KD-3)
+fn cut_units(d: str, lo: i64, hi: i64, limit: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(d) && is_char_boundary(d, lo) && is_char_boundary(d, hi)
+  requires 0 <= limit && limit <= 1073741824
+  ensures len(result) <= hi - lo
+  ensures (forall q in lo..hi: d[q] < 128) && hi - lo <= limit ==> len(result) == hi - lo
+  ensures (forall q in lo..hi: d[q] < 128) && hi - lo > limit ==> len(result) == limit
+{
+  let mut units: i64 = 0;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && 0 <= units && units <= limit
+    invariant (forall q in lo..k: d[q] < 128) ==> units == k - lo
+    decreases hi - k
+  {
+    let c: i64 = d[k];
+    if c < 128 || c >= 192 {
+      let mut u: i64 = 1;
+      if c >= 240 {
+        u = 2;
+      }
+      if units + u > limit {
+        return string_from(subview(d, lo, k));
+      }
+      units = units + u;
+    }
+    k = k + 1;
+  }
+  return string_from(subview(d, lo, hi));
+}
+
+// description.split(/\r?\n/).find(item => item.trim()) ?? '', then trim and slice(0, GATEWAY_DESCRIPTION_CHARS).
+// Each line is the run up to a `\n` without the `\r` right before it.
+pub fn first_line_of(description: str) -> String ! alloc
+  ensures len(result) <= len(description)
+  ensures (forall q in 0..len(description): description[q] == 32 || (description[q] >= 9 && description[q] <= 13)) ==> len(result) == 0
+  ensures len(description) > 0 && len(description) <= 200 && (forall q in 0..len(description): description[q] > 32 && description[q] < 128) ==> len(result) == len(description)
+{
+  let n: i64 = len(description);
+  let mut start: i64 = 0;
+  while start <= n
+    invariant 0 <= start && start <= n + 1
+    invariant start == 0 || (start <= n && description[start - 1] == 10)
+    invariant (n > 0 && forall q in 0..n: description[q] > 32 && description[q] < 128) ==> start == 0
+    decreases n + 1 - start
+  {
+    let mut end: i64 = start;
+    while end < n && description[end] != 10
+      invariant start <= end && end <= n
+      decreases n - end
+    {
+      end = end + 1;
+    }
+    let mut lo: i64 = start;
+    let mut hi: i64 = end;
+    if end < n && hi > lo && description[hi - 1] == 13 {
+      hi = hi - 1;
+    }
+    while lo < hi && is_space(description[lo])
+      invariant start <= lo && lo <= hi && is_char_boundary(description, lo)
+      invariant (forall q in 0..n: description[q] > 32 && description[q] < 128) ==> lo == start
+      decreases hi - lo
+    {
+      lo = lo + 1;
+    }
+    while hi > lo && is_space(description[hi - 1])
+      invariant lo <= hi && hi <= end && is_char_boundary(description, hi)
+      invariant (forall q in 0..n: description[q] > 32 && description[q] < 128) ==> hi == end
+      decreases hi - lo
+    {
+      hi = hi - 1;
+    }
+    if lo < hi {
+      return cut_units(description, lo, hi, gateway_description_chars());
+    }
+    if end == n {
+      return string_new();
+    }
+    start = end + 1;
+  }
+  return string_new();
+}
