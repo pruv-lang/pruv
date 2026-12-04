@@ -1567,8 +1567,8 @@ fn tree_count(t: Tree) -> i64
 - R-6e-29c **`some_val` / `ok_val` of an owned `String` payload in a contract (SD-LANG-2, 2026-12-01).** In a
   `requires` / `ensures` of a function with an `Option<String>` or `Result<String, E>` parameter, `some_val(o)` /
   `ok_val(r)` is the `String` payload as a string value (`len(some_val(o))` and the other string reads). The
-  runtime check (`--no-verify` calls of internal functions; a root `pub fn` cannot take `Option<String>`,
-  `type/entry_signature`) borrows the payload (`o.as_ref().map(|s| s.as_str())`) and never moves
+  runtime check (`--no-verify` calls of internal functions; a root `pub fn` cannot take `Result<String, E>`,
+  `type/entry_signature`, but may take a read `Option<String>` on Rust, R-6f-15) borrows the payload (`o.as_ref().map(|s| s.as_str())`) and never moves
   the parameter; `some_val` of `None` / `ok_val` of `Err` is the usual undefined-requires failure. Before this row
   the Rust backend reported `internal/internal_error` "unsupported array expression in contract". Using the payload
   as an integer is `type/type_mismatch`. The proof story is unchanged (the verifier already models the payload).
@@ -2351,7 +2351,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   error stays `type/entry_signature`; an array or `Vec` error is `type/result_error_type` as for any `Result`). The Rust
   entry returns the value as is (`pub fn e(..) -> ::std::option::Option<::std::string::String>`), so the host owns
   the moved-out string without a copy; its length is trusted like an R-6p-8 `String` result. Parameters of these
-  types stay `type/entry_signature`. LLVM and `--rust-bindings` reject the entry with `codegen/unsupported_type`
+  types stay `type/entry_signature`, except a read `Option<String>` parameter (R-6f-15). LLVM and `--rust-bindings` reject the entry with `codegen/unsupported_type`
   (no C ABI yet). Tests: [runtime](tests/spec/r6f_8_string_results.pruv), [LLVM](tests/spec/r6f_8_llvm.pruv),
   [String error](tests/spec/r6f_8_string_error.pruv).
 - R-6f-9 **`Vec<String>` entry parameters (LGAP-ENTRY LG-13, 2026-12-04).** In explicit mode a Rust host entry may
@@ -2429,6 +2429,16 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   parameter stays `type/entry_signature`; `Option<String>` results are R-6f-8. LLVM has no host form for it yet and keeps
   `codegen/unsupported_type`. Tests: [runtime](tests/spec/r6f_15_string_option_param.pruv),
   [take](tests/spec/r6f_15_take.pruv), [LLVM](tests/spec/r6f_15_llvm.pruv).
+- R-6f-16 **String fields in struct entry results (LG-REC-OUT LMAPAH-G1, 2026-12-04).** An R-6f-3 struct result may also
+  have owned `String` and `Option<String>` fields next to its plain and R-6f-3 collection fields, and one such field is
+  enough to make it a result record (a TS `{ family: string; style?: string; weight: number; italic: boolean }`). The
+  Rust entry returns it by value as hand Rust does (`pub fn e(..) -> R`, fields `pub`, `::std::string::String` /
+  `::std::option::Option<::std::string::String>`), so the host owns the moved-out strings without a copy; each string
+  length is trusted like an R-6p-8 `String` result. Only entry results are widened: an enum payload struct with a
+  `String` field, an `Option<Vec<T>>` or other owned-option field (R-6e-31a), and parameters of such a struct stay
+  `type/entry_signature`. LLVM has no host form for it yet and keeps `codegen/unsupported_type` (lane L follow-up
+  LGRECOUT-L1). Tests: [runtime](tests/spec/r6f_16_string_record_result.pruv), [LLVM](tests/spec/r6f_16_llvm.pruv),
+  [owned option field](tests/must_reject/r6f_16_option_vec_field.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run
@@ -2906,6 +2916,13 @@ borrowed value is live.
   stays `type/view_context`. Rust passes `&t[lo..hi]` (unchecked when verified) straight to the
   `push_str` / `String::from` wrapper. Tests: [range](tests/spec/r6g6_3_text_range.pruv),
   [past the end](tests/spec/r6g6_3_text_past.pruv), [other builtin](tests/spec/r6g6_3_text_kept.pruv).
+- R-6g6-3a **Text ranges in `string_eq` (LG-REC-OUT LMAPCA-G1, 2026-12-04).** Either argument of `string_eq(a, b)` may
+  be `subview(t, lo, hi)` of a `str` place, under the R-6g6-3 `str` range rules (`verify/string_slice_range`,
+  `verify/utf8_boundary`). The range is compared in place with no temporary, as hand Rust writes
+  `s[a..b] == *"lit"` (Rust `t.get_unchecked(lo..hi).as_bytes() == b.as_bytes()` when verified, a checked slice under
+  `--no-verify`; LLVM compares the borrowed bytes). A `String` or `[u8]` source and `subview` in other text builtins stay
+  as before. Tests: [range](tests/spec/r6g6_3a_string_eq_subview.pruv),
+  [unproved cut](tests/spec/r6g6_3a_cut_unproved.pruv).
 
 ## 6g7. Unit results (LB8)
 
@@ -3090,6 +3107,11 @@ borrowed value is live.
   [owned still allocates](tests/spec/r6g9_3_owned_still_allocs.pruv), [`[]` owned](tests/spec/r6g9_3_empty_owned.pruv),
   [call argument](tests/spec/r6g9_3_empty_call_arg.pruv), [string operand](tests/spec/r6g9_3_empty_string_eq.pruv),
   [`ref str`](tests/spec/r6g9_3_empty_ref_str.pruv).
+- R-6g9-3a **Empty fixed tables (LG-REC-OUT LMAPCB-G1, 2026-12-04).** `[]` given an expected type `[T; 0]` (a `let`
+  with that annotation, a `[T; 0]` parameter or field) is the empty array literal, as hand Rust writes
+  `let names: [&str; 0] = [];`, so a generated `[str; N]` table also works when the source table is empty. It is
+  typed like any array literal of that type; a loop over it runs no body. `[]` elsewhere keeps R-6g9-3.
+  Tests: [empty table](tests/spec/r6g9_3a_empty_table.pruv); reject [`[str; 1]`](tests/spec/r6g9_3a_nonempty_table.pruv).
 - R-6g9-4 **Path liveness.** A borrow (a `ref` local or a borrowing-struct local) is live at a statement iff
   some control-flow path from that statement reaches a mention of the borrow before its `let` is reached again.
   Paths follow the statements: an `if` goes to either branch, a `match` to any arm, a loop head to its body or
