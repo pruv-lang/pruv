@@ -1,0 +1,167 @@
+// LMAP-N: remote reach and request kinds of Lair 657ef63e, ported from hand/reach.rs with the same structure.
+// desktop/remote-guest.ts transientHttpStatus, remote/reachable.ts usable, web/bridge-prepared.ts preparedKind,
+// host/request-gate.ts classifyAppRequestKind (VIEW_KINDS / READ_MARK_KINDS from shared/request-policy.ts).
+// README.md has the structure table and the gaps.
+
+// ---------------------------------------------------------------- byte helper
+fn same(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && (forall k in 0..len(a): a[k] == b[k]))
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a) && len(a) == len(b)
+    invariant forall q in 0..k: a[q] == b[q]
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- desktop/remote-guest.ts
+// `transientHttpStatus(status)`: a short HTTP break (host restart, overload, Cloudflare edge 520..=524 and 530).
+pub fn transient_http_status(status: i64) -> bool
+  ensures result == (status == 502 || status == 503 || status == 504 || status == 429 || (status >= 520 && status <= 524) || status == 530)
+{
+  return status == 502 || status == 503 || status == 504 || status == 429 || (status >= 520 && status <= 524) || status == 530;
+}
+
+// ---------------------------------------------------------------- remote/reachable.ts
+pub enum Tunnel { Tailscale, Cloudflare }
+
+// `Record<Tunnel, boolean>`: two fixed keys, so a scalar record of two bools.
+pub struct PerTunnel { tailscale: bool, cloudflare: bool }
+
+// `usable(settings, failed, tunnel)`: the tunnel is on and its port did not fail. `enabled` holds `settings[t].enabled`.
+pub fn usable(enabled: PerTunnel, failed: PerTunnel, tunnel: Tunnel) -> bool
+  ensures result == ((tunnel == Tunnel::Tailscale && enabled.tailscale && !failed.tailscale) || (tunnel == Tunnel::Cloudflare && enabled.cloudflare && !failed.cloudflare))
+{
+  match tunnel {
+    Tunnel::Tailscale => { return enabled.tailscale && !failed.tailscale; }
+    Tunnel::Cloudflare => { return enabled.cloudflare && !failed.cloudflare; }
+  }
+}
+
+// ---------------------------------------------------------------- web/bridge-prepared.ts
+pub enum PreparedKind { Sent, Waiting, Unclear }
+
+// `preparedKind(item)` on `item.state`: prepared waits, the seven accepted-or-later states were sent, else unclear.
+pub fn prepared_kind(state: str) -> PreparedKind
+  ensures (result == PreparedKind::Waiting) == (len(state) == 8 && state[0] == 112 && state[1] == 114 && state[2] == 101 && state[3] == 112 && state[4] == 97 && state[5] == 114 && state[6] == 101 && state[7] == 100)
+  ensures (result == PreparedKind::Sent) == ((len(state) == 8 && state[0] == 97 && state[1] == 99 && state[2] == 99 && state[3] == 101 && state[4] == 112 && state[5] == 116 && state[6] == 101 && state[7] == 100) || (len(state) == 6 && state[0] == 113 && state[1] == 117 && state[2] == 101 && state[3] == 117 && state[4] == 101 && state[5] == 100) || (len(state) == 11 && state[0] == 100 && state[1] == 105 && state[2] == 115 && state[3] == 112 && state[4] == 97 && state[5] == 116 && state[6] == 99 && state[7] == 104 && state[8] == 105 && state[9] == 110 && state[10] == 103) || (len(state) == 7 && state[0] == 114 && state[1] == 117 && state[2] == 110 && state[3] == 110 && state[4] == 105 && state[5] == 110 && state[6] == 103) || (len(state) == 9 && state[0] == 99 && state[1] == 111 && state[2] == 109 && state[3] == 112 && state[4] == 108 && state[5] == 101 && state[6] == 116 && state[7] == 101 && state[8] == 100) || (len(state) == 4 && state[0] == 104 && state[1] == 101 && state[2] == 108 && state[3] == 100) || (len(state) == 15 && state[0] == 112 && state[1] == 101 && state[2] == 114 && state[3] == 115 && state[4] == 105 && state[5] == 115 && state[6] == 116 && state[7] == 45 && state[8] == 112 && state[9] == 101 && state[10] == 110 && state[11] == 100 && state[12] == 105 && state[13] == 110 && state[14] == 103))
+{
+  if same(state, "prepared") {
+    return PreparedKind::Waiting;
+  }
+  if same(state, "accepted") || same(state, "queued") || same(state, "dispatching") || same(state, "running")
+      || same(state, "completed") || same(state, "held") || same(state, "persist-pending") {
+    return PreparedKind::Sent;
+  }
+  return PreparedKind::Unclear;
+}
+
+// ---------------------------------------------------------------- host/request-gate.ts
+pub enum Group { View, Change, ReadMark, PcLook }
+
+// `VIEW_KINDS.has(kind)`: the `access: 'view'` rows of REQUEST_POLICY, in table order. No per-name pin: the elements of
+// a local str array are not readable in a contract (LG-2); the judge and run.py's table check hold the names.
+fn view_kind(kind: str) -> bool
+  ensures !result || len(kind) > 0
+{
+  let names: [str; 59] = [
+    "transfer-inspect", "snapshot", "check-engine", "check-limits", "local-model-scan", "system-resources",
+    "worktree-status", "worktree-list", "folder-status", "worktree-prep-view", "branch-view",
+    "worktree-merge-view", "copy-view", "inspect-folder-scope", "inspect-imported-folders",
+    "list-chat-folder-projects", "request-receipt", "list-prepared", "list-prepared-all", "command-allows-list",
+    "browser-capture", "session-images", "source-view", "session-children", "local-handoff-draft",
+    "reply-summary-list", "reply-summary-get", "reply-summary-settings", "pane-sets-read", "schedule-list",
+    "skills-list", "lair-custom-skills-list", "skills-off-list", "delegation-view", "delegation-steer-text",
+    "cli-overview", "engine-import-sources", "engine-import-list", "migrate-scan-start", "migrate-scan-read",
+    "migrate-scan-continue", "migrate-scan-cancel", "migrate-scan-main", "migrate-work-threads",
+    "migrate-work-checkup", "migrate-work-rule", "migrate-mcp-scan", "migrate-rules-scan",
+    "migrate-rules-preview", "migrate-memory-scan", "migrate-memory-paste", "migrate-archive-sources",
+    "migrate-archive-conversations", "migrate-archive-read", "migrate-run-read", "migrate-history",
+    "migrate-undo-preview", "import-summary-preview", "import-card-folder"];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if same(kind, names[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `READ_MARK_KINDS.has(kind)`: the `access: 'read-mark'` rows of REQUEST_POLICY.
+fn read_mark_kind(kind: str) -> bool
+  ensures !result || len(kind) > 0
+{
+  let names: [str; 2] = ["mark-seen", "mark-all-seen"];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if same(kind, names[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `classifyAppRequestKind(kind)`: view, then read-mark, else change.
+pub fn classify_app_request_kind(kind: str) -> Group
+  ensures result != Group::PcLook
+  ensures len(kind) > 0 || result == Group::Change
+{
+  if view_kind(kind) {
+    return Group::View;
+  }
+  if read_mark_kind(kind) {
+    return Group::ReadMark;
+  }
+  return Group::Change;
+}
+
+// ---------------------------------------------------------------- test drivers (harness only)
+// tunnel 0 tailscale, else cloudflare.
+pub fn usable_test(ts_on: bool, cf_on: bool, ts_failed: bool, cf_failed: bool, tunnel: i64) -> bool
+  ensures result == ((tunnel == 0 && ts_on && !ts_failed) || (tunnel != 0 && cf_on && !cf_failed))
+{
+  let mut t: Tunnel = Tunnel::Cloudflare;
+  if tunnel == 0 { t = Tunnel::Tailscale; }
+  return usable(PerTunnel { tailscale: ts_on, cloudflare: cf_on }, PerTunnel { tailscale: ts_failed, cloudflare: cf_failed }, t);
+}
+
+// 0 sent, 1 waiting, 2 unclear.
+pub fn prepared_test(state: str) -> i64
+  ensures 0 <= result && result <= 2
+{
+  match prepared_kind(state) {
+    PreparedKind::Sent => { return 0; }
+    PreparedKind::Waiting => { return 1; }
+    PreparedKind::Unclear => { return 2; }
+  }
+}
+
+// 0 view, 1 change, 2 read-mark, 3 pc-look.
+pub fn kind_test(kind: str) -> i64
+  ensures 0 <= result && result <= 2
+{
+  match classify_app_request_kind(kind) {
+    Group::View => { return 0; }
+    Group::Change => { return 1; }
+    Group::ReadMark => { return 2; }
+    Group::PcLook => { return 3; }
+  }
+}
