@@ -1,0 +1,681 @@
+// LMAP-BW: Lair e148099a src/web/share.ts, the text side of the shared-chat web page. Ported after hand/sharemd.rs, same
+// fns in the same order (run.py checks the names). `markdown_blocks` = renderMarkdown's block split (l90), `inline_spans`
+// = appendInline's spans (l77), `base64url_*` / `base64_*` = base64urlToBytes (l30) / base64ToBytes (l38) with atob's
+// forgiving-base64 decode. Texts are UTF-8, scanned by byte: every delimiter is ASCII, so cuts fall where the TS cuts
+// UTF-16 units. White space is ASCII 9..13 and 32 (KD-1). README.md has the token forms and the TS behaviour rows.
+
+const MAX_TEXT: i64 = 1073741824;
+
+// `\s` / `trim()` (KD-1: ASCII 9..13 and 32)
+fn is_ws(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// `[\w+#.-]` (`\w` is ASCII without the u flag)
+fn is_lang(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 43 || b == 35 || b == 46 || b == 45)
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 43 || b == 35 || b == 46 || b == 45;
+}
+
+// out += t[a..b] (cuts are next to ASCII bytes or at line ends; a cut inside a char or past the cap adds nothing)
+fn push_span(take out: String, t: str, a: i64, b: i64) -> String ! alloc
+  ensures len(result) == len(out) || (0 <= a && a <= b && len(result) == len(out) + (b - a))
+  ensures len(out) <= MAX_TEXT ==> len(result) <= MAX_TEXT
+{
+  let mut o: String = move out;
+  if 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b) && len(o) + (b - a) <= MAX_TEXT {
+    o = string_push_str(move o, subview(t, a, b));
+  }
+  return move o;
+}
+
+// out += the ASCII byte c
+fn push_byte(take out: String, c: i64) -> String ! alloc
+  requires 0 <= c && c < 128
+  ensures len(result) == len(out) || len(result) == len(out) + 1
+  ensures len(out) < MAX_TEXT ==> len(result) == len(out) + 1
+  ensures len(out) <= MAX_TEXT ==> len(result) <= MAX_TEXT
+{
+  let mut o: String = move out;
+  if len(o) < MAX_TEXT {
+    o = string_push_char(move o, c);
+  }
+  return move o;
+}
+
+// first i >= a with t[i] not white space, up to e
+fn skip_ws(t: str, a: i64, e: i64) -> i64
+  requires 0 <= a && a <= e && e <= len(t)
+  ensures a <= result && result <= e
+  ensures forall q in a..result: is_ws(t[q])
+  ensures result < e ==> !is_ws(t[result])
+{
+  let mut i: i64 = a;
+  while i < e && is_ws(t[i])
+    invariant a <= i && i <= e
+    invariant forall q in a..i: is_ws(t[q])
+    decreases e - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// `(.*)$` on t[a..e): `.` stops at U+2028 / U+2029 (E2 80 A8 / A9); lines hold no \n or \r
+fn dot_all(t: str, a: i64, e: i64) -> bool
+  requires 0 <= a && a <= e && e <= len(t)
+  ensures e - a < 3 ==> result
+{
+  let mut i: i64 = a;
+  while i + 2 < e
+    invariant a <= i && i <= e
+    decreases e - i
+  {
+    if t[i] == 226 && t[i + 1] == 128 && (t[i + 2] == 168 || t[i + 2] == 169) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// the end of the line starting at a: the first \n or \r at or after a, or the text end
+fn line_end(t: str, a: i64) -> i64
+  requires 0 <= a && a <= len(t)
+  ensures a <= result && result <= len(t)
+  ensures forall q in a..result: t[q] != 10 && t[q] != 13
+  ensures result < len(t) ==> (t[result] == 10 || t[result] == 13)
+{
+  let mut i: i64 = a;
+  while i < len(t) && t[i] != 10 && t[i] != 13
+    invariant a <= i && i <= len(t)
+    invariant forall q in a..i: t[q] != 10 && t[q] != 13
+    decreases len(t) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// the start of the next line after the end e (`\r\n?` and `\n` end a line); len + 1 when e is the text end
+fn line_next(t: str, e: i64) -> i64
+  requires 0 <= e && e <= len(t)
+  ensures e < result && result <= len(t) + 1
+  ensures (result == len(t) + 1) == (e == len(t))
+{
+  if e >= len(t) {
+    return len(t) + 1;
+  }
+  if t[e] == 13 && e + 1 < len(t) && t[e + 1] == 10 {
+    return e + 2;
+  }
+  return e + 1;
+}
+
+// `^\s*```\s*([\w+#.-]*)\s*$`: the end of the language, or -1 (the language starts at the first non-space after ```)
+fn fence_open(t: str, a: i64, e: i64) -> i64
+  requires 0 <= a && a <= e && e <= len(t)
+  ensures result == -1 || (a + 3 <= result && result <= e)
+  ensures e - a < 3 ==> result == -1
+{
+  let i: i64 = skip_ws(t, a, e);
+  if i + 3 > e || t[i] != 96 || t[i + 1] != 96 || t[i + 2] != 96 {
+    return -1;
+  }
+  let j: i64 = skip_ws(t, i + 3, e);
+  let mut k: i64 = j;
+  while k < e && is_lang(t[k])
+    invariant j <= k && k <= e
+    decreases e - k
+  {
+    k = k + 1;
+  }
+  if skip_ws(t, k, e) != e {
+    return -1;
+  }
+  return k;
+}
+
+// `^\s*```\s*$`
+fn fence_close(t: str, a: i64, e: i64) -> bool
+  requires 0 <= a && a <= e && e <= len(t)
+  ensures e - a < 3 ==> !result
+{
+  let i: i64 = skip_ws(t, a, e);
+  return i + 3 <= e && t[i] == 96 && t[i + 1] == 96 && t[i + 2] == 96 && skip_ws(t, i + 3, e) == e;
+}
+
+// `^\s*\|`
+fn table_row(t: str, a: i64, e: i64) -> bool
+  requires 0 <= a && a <= e && e <= len(t)
+  ensures a == e ==> !result
+  ensures (a < e && t[a] == 124) ==> result
+{
+  let i: i64 = skip_ws(t, a, e);
+  return i < e && t[i] == 124;
+}
+
+// `^(#{1,6})\s+(.*)$`: the number of `#` (the text starts after the white space), or 0
+fn heading_marks(t: str, a: i64, e: i64) -> i64
+  requires 0 <= a && a <= e && e <= len(t)
+  ensures 0 <= result && result <= 6 && a + result <= e
+  ensures result > 0 ==> a + result < e
+  ensures (a < e && t[a] != 35) ==> result == 0
+{
+  let mut h: i64 = a;
+  while h < e && t[h] == 35
+    invariant a <= h && h <= e
+    invariant forall q in a..h: t[q] == 35
+    decreases e - h
+  {
+    h = h + 1;
+  }
+  if h == a || h - a > 6 || h == e || !is_ws(t[h]) {
+    return 0;
+  }
+  if !dot_all(t, skip_ws(t, h, e), e) {
+    return 0;
+  }
+  return h - a;
+}
+
+// `^\s*(?:([-*])|(\d+\.))\s+(.*)$`: 1 bullet, 2 ordered, 0 none; the text starts after the white space
+fn item_kind(t: str, a: i64, e: i64) -> i64
+  requires 0 <= a && a <= e && e <= len(t)
+  ensures 0 <= result && result <= 2
+  ensures a == e ==> result == 0
+  ensures (a < e && t[a] >= 65 && t[a] <= 90) ==> result == 0
+{
+  let i: i64 = skip_ws(t, a, e);
+  let mut kind: i64 = 1;
+  let mut j: i64 = i + 1;
+  if i >= e {
+    return 0;
+  }
+  if t[i] != 45 && t[i] != 42 {
+    let mut d: i64 = i;
+    while d < e && t[d] >= 48 && t[d] <= 57
+      invariant i <= d && d <= e
+      invariant forall q in i..d: t[q] >= 48 && t[q] <= 57
+      decreases e - d
+    {
+      d = d + 1;
+    }
+    if d == i || d >= e || t[d] != 46 {
+      return 0;
+    }
+    kind = 2;
+    j = d + 1;
+  }
+  if j >= e || !is_ws(t[j]) {
+    return 0;
+  }
+  if !dot_all(t, skip_ws(t, j, e), e) {
+    return 0;
+  }
+  return kind;
+}
+
+// the item text start: after the marker and its white space (item_kind(t, a, e) > 0)
+fn item_text(t: str, a: i64, e: i64) -> i64
+  requires 0 <= a && a <= e && e <= len(t)
+  ensures a <= result && result <= e
+{
+  let mut j: i64 = skip_ws(t, a, e);
+  while j < e && t[j] >= 48 && t[j] <= 57
+    invariant a <= j && j <= e
+    decreases e - j
+  {
+    j = j + 1;
+  }
+  if j >= e {
+    return e;
+  }
+  return skip_ws(t, j + 1, e);
+}
+
+/// renderMarkdown's blocks, one token each: `P<text>` paragraph (lines joined by \n), `H<2|3|4><text>` heading,
+/// `C<lang>\n<body>` fence, `T<rows>` table run, `U` / `O` + `\n<item>` per item a bullet / ordered list.
+/// The host runs `inline_spans` on P / H texts and on each list item.
+pub fn markdown_blocks(t: str) -> Vec<String> ! alloc
+  ensures len(t) == 0 ==> len(result) == 0
+  ensures (len(t) >= 1 && len(t) <= MAX_TEXT && t[0] >= 65 && t[0] <= 90) ==> len(result) >= 1
+{
+  let n: i64 = len(t);
+  let mut out: Vec<String> = vec_new::<String>();
+  if n > MAX_TEXT {
+    return move out;
+  }
+  let lead: bool = n >= 1 && t[0] >= 65 && t[0] <= 90;
+  let mut para: String = string_new(); // "P" + lines once a line is held
+  let mut list: String = string_new(); // "U" / "O" + items while a list is open
+  let mut ordered: bool = false;
+  let mut a: i64 = 0;
+  while a <= n
+    invariant 0 <= a && a <= n + 1 && len(out) <= 3 * a
+    invariant n == 0 ==> (len(out) == 0 && len(para) == 0 && len(list) == 0)
+    invariant (lead && a > 0) ==> (len(out) >= 1 || len(para) >= 1 || len(list) >= 1)
+    decreases n + 1 - a
+  {
+    let e: i64 = line_end(t, a);
+    let mut next: i64 = line_next(t, e);
+    let lang: i64 = fence_open(t, a, e);
+    let blank: bool = skip_ws(t, a, e) == e;
+    let row: bool = !blank && table_row(t, a, e);
+    let mut marks: i64 = 0;
+    if lang < 0 && !blank && !row {
+      marks = heading_marks(t, a, e);
+    }
+    let mut kind: i64 = 0;
+    if lang < 0 && !blank && !row && marks == 0 {
+      kind = item_kind(t, a, e);
+    }
+    // flush(), and `list = null` unless an item of the open list's kind follows
+    if len(para) > 0 && (lang >= 0 || blank || row || marks > 0 || kind > 0) {
+      out = vec_push::<String>(move out, move para);
+      para = string_new();
+    }
+    if len(list) > 0 && (kind == 0 || (kind == 2) != ordered) {
+      out = vec_push::<String>(move out, move list);
+      list = string_new();
+    }
+    if lang >= 0 {
+      let mut code: String = string_with_capacity(lang - a);
+      code = push_byte(move code, 67);
+      let mut ls: i64 = skip_ws(t, a, e) + 3; // after the ``` (fence_open matched it, so ls <= lang)
+      if ls > lang {
+        ls = lang;
+      }
+      code = push_span(move code, t, skip_ws(t, ls, e), lang);
+      code = push_byte(move code, 10);
+      let mut first: bool = true;
+      while next <= n
+        invariant e < next && next <= n + 1
+        decreases n + 1 - next
+      {
+        let be: i64 = line_end(t, next);
+        if fence_close(t, next, be) {
+          break;
+        }
+        if !first {
+          code = push_byte(move code, 10);
+        }
+        code = push_span(move code, t, next, be);
+        first = false;
+        next = line_next(t, be);
+      }
+      out = vec_push::<String>(move out, move code);
+      if next <= n {
+        next = line_next(t, line_end(t, next));
+      }
+    } else if blank {
+    } else if row {
+      let mut rows: String = string_with_capacity(e - a + 1);
+      rows = push_byte(move rows, 84);
+      rows = push_span(move rows, t, a, e);
+      while next <= n
+        invariant e < next && next <= n + 1
+        decreases n + 1 - next
+      {
+        let re: i64 = line_end(t, next);
+        if !table_row(t, next, re) {
+          break;
+        }
+        rows = push_byte(move rows, 10);
+        rows = push_span(move rows, t, next, re);
+        next = line_next(t, re);
+      }
+      out = vec_push::<String>(move out, move rows);
+    } else if marks > 0 {
+      let mut head: String = string_with_capacity(e - a + 2);
+      head = push_byte(move head, 72);
+      if marks >= 3 {
+        head = push_byte(move head, 52);
+      } else {
+        head = push_byte(move head, 49 + marks);
+      }
+      head = push_span(move head, t, skip_ws(t, a + marks, e), e);
+      out = vec_push::<String>(move out, move head);
+    } else if kind > 0 {
+      if len(list) == 0 {
+        ordered = kind == 2;
+        if ordered {
+          list = push_byte(move list, 79);
+        } else {
+          list = push_byte(move list, 85);
+        }
+      }
+      list = push_byte(move list, 10);
+      list = push_span(move list, t, item_text(t, a, e), e);
+    } else {
+      if len(para) == 0 {
+        para = push_byte(move para, 80);
+      } else {
+        para = push_byte(move para, 10);
+      }
+      para = push_span(move para, t, a, e);
+    }
+    a = next;
+  }
+  if len(para) > 0 {
+    out = vec_push::<String>(move out, move para);
+  }
+  if len(list) > 0 {
+    out = vec_push::<String>(move out, move list);
+  }
+  return move out;
+}
+
+// `[label](url)` flattened to `label (url)` (`\[([^\]]*)\]\(([^)\s]*)\)`, global, left to right)
+fn flatten_links(t: str) -> String ! alloc
+  requires len(t) <= MAX_TEXT
+  ensures len(t) == 0 ==> len(result) == 0
+  ensures len(result) <= MAX_TEXT
+{
+  let n: i64 = len(t);
+  let mut flat: String = string_with_capacity(n);
+  let mut last: i64 = 0;
+  let mut close: i64 = 0; // the first `]` at or after i (n when none); recomputed once i passes it
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= last && last <= i && i <= n && 0 <= close && close <= n
+    invariant n == 0 ==> len(flat) == 0
+    invariant len(flat) <= MAX_TEXT
+    decreases n - i
+  {
+    if t[i] == 91 {
+      if close <= i {
+        close = i + 1;
+        while close < n && t[close] != 93
+          invariant i < close && close <= n
+          decreases n - close
+        {
+          close = close + 1;
+        }
+      }
+      if close + 1 < n && t[close + 1] == 40 {
+        let mut k: i64 = close + 2;
+        while k < n && t[k] != 41 && !is_ws(t[k])
+          invariant close + 2 <= k && k <= n
+          decreases n - k
+        {
+          k = k + 1;
+        }
+        if k < n && t[k] == 41 {
+          flat = push_span(move flat, t, last, i);
+          flat = push_span(move flat, t, i + 1, close);
+          flat = push_byte(move flat, 32);
+          flat = push_byte(move flat, 40);
+          flat = push_span(move flat, t, close + 2, k);
+          flat = push_byte(move flat, 41);
+          i = k + 1;
+          last = i;
+          continue;
+        }
+      }
+    }
+    i = i + 1;
+  }
+  flat = push_span(move flat, t, last, n);
+  return move flat;
+}
+
+// a token: the kind letter, then t[a..b)
+fn token(kind: i64, t: str, a: i64, b: i64) -> String ! alloc
+  requires 0 <= kind && kind < 128
+  requires 0 <= a && a <= b && b <= len(t) && b <= MAX_TEXT
+  ensures len(result) >= 1
+{
+  let mut s: String = string_with_capacity(b - a + 1);
+  s = string_push_char(move s, kind);
+  s = push_span(move s, t, a, b);
+  return move s;
+}
+
+/// appendInline's spans over the flattened text, one token each: `t<text>` text between, `c<code>` for
+/// `` `([^`]+)` ``, `s<strong>` for `\*\*([^*]+)\*\*`.
+pub fn inline_spans(source: str) -> Vec<String> ! alloc
+  ensures len(source) == 0 ==> len(result) == 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  if len(source) > MAX_TEXT {
+    return move out;
+  }
+  let f: str = string_into_str(flatten_links(source));
+  let m: i64 = len(f);
+  let mut last: i64 = 0;
+  let mut i: i64 = 0;
+  while i < m
+    invariant 0 <= last && last <= i && i <= m && len(out) <= last
+    decreases m - i
+  {
+    if f[i] == 96 {
+      let mut j: i64 = i + 1;
+      while j < m && f[j] != 96
+        invariant i < j && j <= m
+        decreases m - j
+      {
+        j = j + 1;
+      }
+      if j < m && j > i + 1 {
+        if i > last {
+          out = vec_push::<String>(move out, token(116, f, last, i));
+        }
+        out = vec_push::<String>(move out, token(99, f, i + 1, j));
+        i = j + 1;
+        last = i;
+        continue;
+      }
+    } else if f[i] == 42 && i + 1 < m && f[i + 1] == 42 {
+      let mut j: i64 = i + 2;
+      while j < m && f[j] != 42
+        invariant i + 2 <= j && j <= m
+        decreases m - j
+      {
+        j = j + 1;
+      }
+      if j + 1 < m && j > i + 2 && f[j + 1] == 42 {
+        if i > last {
+          out = vec_push::<String>(move out, token(116, f, last, i));
+        }
+        out = vec_push::<String>(move out, token(115, f, i + 2, j));
+        i = j + 2;
+        last = i;
+        continue;
+      }
+    }
+    i = i + 1;
+  }
+  if last < m {
+    out = vec_push::<String>(move out, token(116, f, last, m));
+  }
+  return move out;
+}
+
+// forgiving-base64 white space (ASCII 9, 10, 12, 13, 32)
+fn is_b64_ws(b: i64) -> bool
+  ensures result == (b == 32 || b == 9 || b == 10 || b == 12 || b == 13)
+{
+  return b == 32 || b == 9 || b == 10 || b == 12 || b == 13;
+}
+
+// the 6-bit value of an alphabet char, -1 otherwise; `url` maps `-` / `_` too (the TS replace before atob)
+fn b64_value(b: i64, url: bool) -> i64
+  ensures -1 <= result && result <= 63
+  ensures (b >= 65 && b <= 90) ==> result == b - 65
+  ensures (b >= 97 && b <= 122) ==> result == b - 71
+  ensures (b >= 48 && b <= 57) ==> result == b + 4
+  ensures b == 61 ==> result == -1
+{
+  if b >= 65 && b <= 90 {
+    return b - 65;
+  }
+  if b >= 97 && b <= 122 {
+    return b - 97 + 26;
+  }
+  if b >= 48 && b <= 57 {
+    return b - 48 + 52;
+  }
+  if b == 43 || (url && b == 45) {
+    return 62;
+  }
+  if b == 47 || (url && b == 95) {
+    return 63;
+  }
+  return -1;
+}
+
+// atob(value + '=' padding to %4 when url): the count of data chars to decode, or -1 (InvalidCharacterError)
+fn data_len(value: str, url: bool) -> i64
+  ensures result == -1 || (0 <= result && result <= len(value) && result % 4 != 1)
+  ensures len(value) == 0 ==> result == 0
+  ensures (len(value) == 4 && (forall q in 0..4: (value[q] >= 65 && value[q] <= 90) || (value[q] >= 97 && value[q] <= 122))) ==> result == 4
+{
+  let mut count: i64 = 0; // non white space chars
+  let mut first_bad: i64 = -1; // the data index of the first char outside the alphabet (`=` included)
+  let mut last1: i64 = 0;
+  let mut last2: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(value)
+    invariant 0 <= i && i <= len(value) && 0 <= count && count <= i
+    invariant -1 <= first_bad && first_bad < count
+    invariant (forall q in 0..i: (value[q] >= 65 && value[q] <= 90) || (value[q] >= 97 && value[q] <= 122)) ==> (count == i && first_bad == -1 && (i == 0 || last1 != 61))
+    decreases len(value) - i
+  {
+    let b: i64 = value[i];
+    i = i + 1;
+    if is_b64_ws(b) {
+      continue;
+    }
+    if b >= 128 {
+      return -1;
+    }
+    if first_bad < 0 && b64_value(b, url) < 0 {
+      first_bad = count;
+    }
+    last2 = last1;
+    last1 = b;
+    count = count + 1;
+  }
+  let mut pad: i64 = 0;
+  if url {
+    pad = (4 - len(value) % 4) % 4;
+  }
+  if pad >= 2 {
+    last2 = 61;
+    last1 = 61;
+  } else if pad == 1 {
+    last2 = last1;
+    last1 = 61;
+  }
+  let d: i64 = count + pad;
+  let mut strip: i64 = 0;
+  if d % 4 == 0 && d >= 1 && last1 == 61 {
+    if d >= 2 && last2 == 61 {
+      strip = 2;
+    } else {
+      strip = 1;
+    }
+  }
+  let e: i64 = d - strip;
+  if e % 4 == 1 || e > count || (first_bad >= 0 && first_bad < e) {
+    return -1;
+  }
+  return e;
+}
+
+// the bytes of the first e data chars (data_len(value, url) == e), 4 chars to 3 bytes
+fn decode(value: str, url: bool, e: i64) -> [u8] ! alloc
+  requires 0 <= e && e <= len(value) && e % 4 != 1
+  ensures len(result) <= e
+{
+  let mut out: [u8] = alloc(0, 0);
+  let mut size: i64 = e / 4 * 3;
+  if e % 4 != 0 {
+    size = size + e % 4 - 1;
+  }
+  arr_reserve(inout out, size);
+  let mut v0: i64 = 0;
+  let mut v1: i64 = 0;
+  let mut v2: i64 = 0;
+  let mut p: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(value) && p < e
+    invariant 0 <= i && i <= len(value) && 0 <= p && p <= e
+    invariant 0 <= v0 && v0 <= 63 && 0 <= v1 && v1 <= 63 && 0 <= v2 && v2 <= 63
+    invariant len(out) == p / 4 * 3
+    decreases len(value) - i
+  {
+    let b: i64 = value[i];
+    i = i + 1;
+    if is_b64_ws(b) {
+      continue;
+    }
+    let mut v: i64 = b64_value(b, url);
+    if v < 0 {
+      v = 0;
+    }
+    let q: i64 = p % 4;
+    if q == 0 {
+      v0 = v;
+    } else if q == 1 {
+      v1 = v;
+    } else if q == 2 {
+      v2 = v;
+    } else {
+      arr_push(inout out, v0 * 4 + v1 / 16);
+      arr_push(inout out, v1 % 16 * 16 + v2 / 4);
+      arr_push(inout out, v2 % 4 * 64 + v);
+    }
+    p = p + 1;
+  }
+  if p % 4 >= 2 {
+    arr_push(inout out, v0 * 4 + v1 / 16);
+  }
+  if p % 4 == 3 {
+    arr_push(inout out, v1 % 16 * 16 + v2 / 4);
+  }
+  return move out;
+}
+
+/// base64urlToBytes(value) does not throw
+pub fn base64url_ok(value: str) -> bool
+  ensures len(value) == 0 ==> result
+{
+  return data_len(value, true) >= 0;
+}
+
+/// base64urlToBytes(value), empty when it throws (`base64url_ok` false; LG-11 shape)
+pub fn base64url_to_bytes(value: str) -> [u8] ! alloc
+  ensures len(result) <= len(value)
+{
+  let e: i64 = data_len(value, true);
+  if e < 0 {
+    let none: [u8] = alloc(0, 0);
+    return move none;
+  }
+  return decode(value, true, e);
+}
+
+/// base64ToBytes(value) does not throw
+pub fn base64_ok(value: str) -> bool
+  ensures len(value) == 0 ==> result
+  ensures (len(value) == 4 && (forall q in 0..4: (value[q] >= 65 && value[q] <= 90) || (value[q] >= 97 && value[q] <= 122))) ==> result
+{
+  return data_len(value, false) >= 0;
+}
+
+/// base64ToBytes(value), empty when it throws (`base64_ok` false; LG-11 shape)
+pub fn base64_to_bytes(value: str) -> [u8] ! alloc
+  ensures len(result) <= len(value)
+{
+  let e: i64 = data_len(value, false);
+  if e < 0 {
+    let none: [u8] = alloc(0, 0);
+    return move none;
+  }
+  return decode(value, false, e);
+}
