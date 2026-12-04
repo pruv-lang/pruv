@@ -493,7 +493,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @pruv_vdrop__u8(ptr %v) {
+define internal void @pruv_vdrop__u8(ptr %v) alwaysinline {
 entry:
   br label %start
 start:

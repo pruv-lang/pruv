@@ -637,7 +637,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @pruv_vdrop__bool(ptr %v) {
+define internal void @pruv_vdrop__bool(ptr %v) alwaysinline {
 entry:
   br label %start
 start:
@@ -744,7 +744,7 @@ vpush.4:
   ret void
 }
 
-define internal void @pruv_vdrop__i64(ptr %v) {
+define internal void @pruv_vdrop__i64(ptr %v) alwaysinline {
 entry:
   br label %start
 start:
