@@ -6204,6 +6204,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
     /// `string_prepend_char` is `P.insert(0, c);` (same requires `len + 4 <= 2^40`, same result string).
     /// VEC-PUSH-1: `P = string_push_str(move P, t)` on the same place is `P.push_str(t);` (PERFRM4-E2's proof of
     /// `len(s) + len(t) <= 2^40`) instead of moving the string through `{ let mut pruv_s = P; ..; pruv_s }`.
+    /// PERF-RS-1: the push / prepend with an `i64` scalar is in place too (verified code proved the scalar-value
+    /// requires): a literal is a char literal (`P.push('[')`), other values `from_u32_unchecked(c as u32)`.
     /// R-6e-4 / VEC-PUSH-1: `P = vec_push::<T>(move P, x)` on one place (a field path, or since VEC-PUSH-1 a
     /// mutable local) emits `P.push(x);` (`push_back` on a deque) instead of moving the vector header
     /// through the by-value catalog helper and back. Only under the R-6d-2 condition: verified code proved the
@@ -6238,7 +6240,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
         if self.fmap.contains_key(&call.name) || self.cost
             || !self.unchecked_collections()
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
-            || !call.args.get(1).is_some_and(|c| matches!(method, "truncate" | "push_str") || is_char_key(expr_ty(c).as_deref()))
+            || !call.args.get(1).is_some_and(|c| {
+                matches!(method, "truncate" | "push_str")
+                    || is_char_key(expr_ty(c).as_deref())
+                    || expr_ty(c).as_deref() == Some("i64")
+            })
             || (!self.boxed.is_empty() && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
         {
             return Ok(false);
@@ -6246,7 +6252,20 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let (_, src) = crate::foreign_shim::inst_types(call);
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
         let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
-        let c = if method == "push_str" { self.arr_ref(&call.args[1])? } else { self.e(&call.args[1])? };
+        let c = if method == "push_str" {
+            self.arr_ref(&call.args[1])?
+        } else if method != "truncate" && expr_ty(&call.args[1]).as_deref() == Some("i64") {
+            // PERF-RS-1: an `i64` scalar; verified code proved it is a Unicode scalar value (R-6g8-2 requires)
+            match &call.args[1] {
+                Expr::IntLit(l) if l.value.parse::<u32>().ok().and_then(char::from_u32).is_some() => {
+                    let ch = l.value.parse::<u32>().ok().and_then(char::from_u32).unwrap_or('\0');
+                    format!("'{}'", ch.escape_default())
+                }
+                e => format!("unsafe {{ ::std::char::from_u32_unchecked(({}) as u32) }}", self.e(e)?),
+            }
+        } else {
+            self.e(&call.args[1])?
+        };
         let args = match method {
             "insert" => format!("0, {c}"),
             // SD-LANG-16 (R-6g8-2d): verified code proved 0 <= m <= len at a char boundary

@@ -2951,7 +2951,10 @@ borrowed value is live.
   local `x` with a `char` `c` is emitted by the Rust backend as hand `x.push(c);` in verified code (as LG1 MI,
   not with `--foreign-checks all`, a trusted function or cost mode, which keep the checking wrapper), and
   `x = string_prepend_char(move x, c)` is hand `x.insert(0, c);` under the same conditions (SD-LANG-13; field places
-  in R-6g8-2c); other forms pass `(c as i64)` to the R-6g8-2 wrapper. LLVM widens the `char` code point
+  in R-6g8-2c); other forms pass `(c as i64)` to the R-6g8-2 wrapper. Under the same conditions an `i64` scalar
+  `c` is in place too (PERF-RS-1, 2026-12-04): verified code proved the scalar-value requires, so a literal is a
+  char literal (`x.push('[')`) and another value is `x.push(unsafe { char::from_u32_unchecked(c as u32) })`
+  (likewise `insert(0, ..)` and field places). LLVM widens the `char` code point
   to `i64` and uses the same encoder. Tests: [runtime](tests/runtime/sdl12_push_char.pruv), [wrapper kept under `--foreign-checks all`](tests/runtime/sdl12_push_char_all.pruv),
   [accept](tests/spec/r6g8_2b_char_arg.pruv), [width](tests/spec/r6g8_2b_char_len.pruv),
   [u8](tests/must_reject/sdl12_push_u8.pruv), [push_str](tests/must_reject/sdl12_push_char_text.pruv).

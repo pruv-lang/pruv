@@ -5895,8 +5895,8 @@ runtime|tests/runtime/r6p_5c_euclid.pruv	4 cases: ok 4	VT=7fe5015cfaca	Vt=464d94
 runtime|tests/runtime/r6p_5c_euclid_guard.pruv	4 cases: ok 4	VT=730f9a2c7f8d	Vt=730f9a2c7f8d	vT=b58a5f635e87	vt=b58a5f635e87
 runtime|tests/runtime/r6p_5d_option_u16.pruv	4 cases: ok 4	VT=524b7ceae065	Vt=524b7ceae065	vT=745f6b608ec5	vt=745f6b608ec5
 runtime|tests/runtime/r6p_5d_option_u16_enum.pruv	4 cases: ok 4	VT=5329ff01df0d	Vt=5329ff01df0d	vT=007f9b34bcf6	vt=007f9b34bcf6
-runtime|tests/runtime/r6q_6_chars.pruv	4 cases: ok 4	VT=108ce0db5442	Vt=698d45a92c6f	vT=42331240a878	vt=53f484dc76c7
-runtime|tests/runtime/r6q_6a_tuple_chars.pruv	4 cases: ok 4	VT=7e454a7a709e	Vt=7e454a7a709e	vT=dfeeef6f46eb	vt=dfeeef6f46eb
+runtime|tests/runtime/r6q_6_chars.pruv	4 cases: ok 4	VT=d0ba3b5f7a9d	Vt=91e9aef12ee9	vT=42331240a878	vt=53f484dc76c7
+runtime|tests/runtime/r6q_6a_tuple_chars.pruv	4 cases: ok 4	VT=a58409f57f99	Vt=a58409f57f99	vT=dfeeef6f46eb	vt=dfeeef6f46eb
 runtime|tests/runtime/r6q_7_vec_struct.pruv	4 cases: ok 4	VT=9c67b44aabe4	Vt=4b30fdfd74b8	vT=d70c4dcdca7a	vt=a15dd1ee8ab1
 runtime|tests/runtime/r6t_4c_narrow_elem.pruv	4 cases: ok 4	VT=baa6f90c4a8d	Vt=e6cbd36ad93a	vT=85ce3502b836	vt=b7b0562d5edc
 runtime|tests/runtime/r6t_4d_fixed_inout.pruv	4 cases: ok 4	VT=e8073313abab	Vt=d5f357a812f4	vT=0c24bbc92162	vt=34a296285e92
