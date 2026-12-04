@@ -9319,7 +9319,7 @@ impl<'a> FnGen<'a> {
     }
 
     // Evaluate the map and borrowed key once, in source order.
-    fn native_map_lookup(&mut self, call: &Call) -> R<(String, String, String)> {
+    fn native_map_lookup(&mut self, call: &Call) -> R<(String, String)> {
         let map = arg(&call.args, 0)?;
         let map = if let Expr::InoutArg(a) = map { &a.expr } else { map };
         let unit = native_map_unit(native_map_call_ty(call).unwrap_or(""));
@@ -9327,9 +9327,8 @@ impl<'a> FnGen<'a> {
         let key = self.ev(arg(&call.args, 1)?, false)?;
         let key = self.map_key_parts(key)?;
         let hash = self.op(format!("call i64 @pruv_{unit}_key_hash(ptr {}, i64 {})", key.a, key.b))?;
-        let link = self.op(format!("call ptr @pruv_{unit}_map_find(ptr {map}, ptr {}, i64 {}, i64 {hash})", key.a, key.b))?;
-        let node = self.op(format!("load ptr, ptr {link}"))?;
-        Ok((map, link, node))
+        let node = self.op(format!("call ptr @pruv_{unit}_map_find(ptr {map}, ptr {}, i64 {}, i64 {hash})", key.a, key.b))?;
+        Ok((map, node))
     }
 
     fn native_map_match(&mut self, m: &Match) -> R<()> {
@@ -9337,7 +9336,7 @@ impl<'a> FnGen<'a> {
         let elem = native_map_call(call).ok_or_else(|| IDX_ERR.to_string())?;
         let unit = self.use_map(native_map_call_ty(call).unwrap_or(""));
         self.begin_temps();
-        let (_, _, node) = self.native_map_lookup(call)?;
+        let (_, node) = self.native_map_lookup(call)?;
         self.end_temps()?;
         let present = self.op(format!("icmp ne ptr {node}, null"))?;
         let some = self.label("armT");
@@ -9350,7 +9349,10 @@ impl<'a> FnGen<'a> {
             self.place(if is_some { &some } else { &none });
             let mut bindings = Vec::new();
             if let Some(name) = arm.binders.first().filter(|_| is_some) {
-                let slot = self.op(format!("getelementptr %pruv_{unit}_entry, ptr {node}, i32 0, i32 3"))?;
+                // LG-MAP-L2: the binder is the entry's value slot in the open-addressed table, so a write in the
+                // arm lands in the map (Rust `get_mut`). The arm holds the map's unique borrow, so it cannot insert
+                // and move the entry.
+                let slot = self.op(format!("getelementptr %pruv_{unit}_entry, ptr {node}, i32 0, i32 2"))?;
                 bindings.push((name.clone(), Bind::Slot(V::agg(slot, elem))));
             }
             if self.run_block(&arm.body, bindings)? {
@@ -9386,7 +9388,7 @@ impl<'a> FnGen<'a> {
             "map_new" | "set_new" => self.op(format!("call ptr @pruv_{unit}_map_new()"))?,
             // LG-MAP-L (LG16-L1): `m.contains_key(k)` is the same find as `s.contains(k)`
             "set_contains" | "map_contains" => {
-                let (_, _, node) = self.native_map_lookup(e)?;
+                let (_, node) = self.native_map_lookup(e)?;
                 let present = self.op(format!("icmp ne ptr {node}, null"))?;
                 return Ok(V::new(Kind::I1, present));
             }
@@ -9420,8 +9422,7 @@ impl<'a> FnGen<'a> {
                     self.condbr(&small, &pass, &guard)?;
                     self.place(&guard);
                     let hash = self.op(format!("call i64 @pruv_{unit}_key_hash(ptr {}, i64 {})", key.a, key.b))?;
-                    let link = self.op(format!("call ptr @pruv_{unit}_map_find(ptr {set}, ptr {}, i64 {}, i64 {hash})", key.a, key.b))?;
-                    let node = self.op(format!("load ptr, ptr {link}"))?;
+                    let node = self.op(format!("call ptr @pruv_{unit}_map_find(ptr {set}, ptr {}, i64 {}, i64 {hash})", key.a, key.b))?;
                     let present = self.op(format!("icmp ne ptr {node}, null"))?;
                     self.string_guard(&present, "set_insert", "k in s || len(s) < 2^40")?;
                     self.br(&pass)?;
@@ -9491,14 +9492,14 @@ impl<'a> FnGen<'a> {
                 map.a
             }
             "map_remove" => {
-                let (map, link, node) = self.native_map_lookup(e)?;
-                let removed = self.op(format!("call i1 @pruv_{unit}_map_remove(ptr {map}, ptr {link}, ptr {node})"))?;
+                let (map, node) = self.native_map_lookup(e)?;
+                let removed = self.op(format!("call i1 @pruv_{unit}_map_remove(ptr {map}, ptr {node})"))?;
                 return Ok(V::new(Kind::I1, removed));
             }
             "map_get" => {
-                let (_, _, node) = self.native_map_lookup(e)?;
+                let (_, node) = self.native_map_lookup(e)?;
                 let present = self.op(format!("icmp ne ptr {node}, null"))?;
-                let slot = self.op(format!("getelementptr %pruv_{unit}_entry, ptr {node}, i32 0, i32 3"))?;
+                let slot = self.op(format!("getelementptr %pruv_{unit}_entry, ptr {node}, i32 0, i32 2"))?;
                 let safe = self.op(format!("select i1 {present}, ptr {slot}, ptr @pruv_{unit}_map_zero"))?;
                 let value = self.op(format!("load {lt}, ptr {safe}"))?;
                 if elem == "i64" {
@@ -10613,8 +10614,7 @@ impl<'a> FnGen<'a> {
                         let unit = self.use_map(native_map_call_ty(x).unwrap_or(""));
                         let key = self.map_key_parts(k)?;
                         let hash = self.op(format!("call i64 @pruv_{unit}_key_hash(ptr {}, i64 {})", key.a, key.b))?;
-                        let link = self.op(format!("call ptr @pruv_{unit}_map_find(ptr {}, ptr {}, i64 {}, i64 {hash})", m.a, key.a, key.b))?;
-                        let node = self.op(format!("load ptr, ptr {link}"))?;
+                        let node = self.op(format!("call ptr @pruv_{unit}_map_find(ptr {}, ptr {}, i64 {}, i64 {hash})", m.a, key.a, key.b))?;
                         return Ok(V::new(Kind::I1, self.op(format!("icmp ne ptr {node}, null"))?));
                     }
                     let (_, src) = crate::foreign_shim::inst_types(x);
@@ -12437,11 +12437,15 @@ fn uses_native_map(prog: &Program) -> bool {
     })
 }
 
-// A map owns its bucket table and the entries linked from it. An entry's first
-// field is the next link, followed by its hash, owned key and scalar value.
+// LG-MAP-L2 (LMAPDJ-M1 / LMAPDO-G1): a map is a header `{ size, buckets, table }` over one open-addressed entry
+// array, as std's hashbrown: no per-entry node, the moved key's own buffer is the only allocation per key. An entry
+// is `{ tag, key, value }`; tag 0 is a vacant slot, else the key hash with the top bit set. The table is allocated
+// at the first insert (8 slots) and doubles when the size reaches hashbrown's load limit for half its slots, so the
+// table allocations follow `HashMap::new()` + inserts while the load stays at most 7/16. Linear probing; removal
+// shifts later entries of the run back (no tombstones).
 const U16_MAP_TYPES: &str = "\
 %pruv_u16_map = type { i64, i64, ptr }
-%pruv_u16_entry = type { ptr, i64, { ptr, i64, i64 }, i64 }
+%pruv_u16_entry = type { i64, { ptr, i64, i64 }, i64 }
 @pruv_u16_map_zero = private constant i64 0\n";
 
 // The `str` table is the same code over UTF-8 bytes (L-2): i8 units, byte length, byte buffers.
@@ -12457,125 +12461,214 @@ fn native_map_ir(unit: &str, src: &str) -> String {
 const U16_MAP_IR: &str = r#"
 define internal ptr @pruv_u16_map_new() {
   %map = call ptr @pruv_raw_alloc_zeroed_v3(i64 3, i64 8, i64 8)
-  %buckets = call ptr @pruv_raw_alloc_zeroed_v3(i64 8, i64 8, i64 8)
-  %count = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 1
-  store i64 8, ptr %count
-  %table = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 2
-  store ptr %buckets, ptr %table
   ret ptr %map
 }
 
+; The key hash: 8 bytes per step (rotate, xor, multiply by FxHash's constant), then the tail bytes, then a final
+; fold. A byte-at-a-time FNV-1a was a serial multiply per byte and cost more than the probe on 36-byte ids.
 define internal i64 @pruv_u16_key_hash(ptr %key, i64 %len) {
 entry:
-  br label %loop
-loop:
-  %i = phi i64 [ 0, %entry ], [ %next, %unit ]
-  %hash = phi i64 [ -3750763034362895579, %entry ], [ %mixed, %unit ]
-  %done = icmp eq i64 %i, %len
-  br i1 %done, label %exit, label %unit
-unit:
-  %p = getelementptr i16, ptr %key, i64 %i
-  %u = load i16, ptr %p
-  %wide = zext i16 %u to i64
-  %xor = xor i64 %hash, %wide
-  %mixed = mul i64 %xor, 1099511628211
-  %next = add i64 %i, 1
-  br label %loop
+  %bytes = mul i64 %len, 2
+  %words = lshr i64 %bytes, 3
+  br label %wloop
+wloop:
+  %wi = phi i64 [ 0, %entry ], [ %wnext, %wbody ]
+  %wh = phi i64 [ %bytes, %entry ], [ %wmixed, %wbody ]
+  %wdone = icmp eq i64 %wi, %words
+  br i1 %wdone, label %tail, label %wbody
+wbody:
+  %woff = shl i64 %wi, 3
+  %wp = getelementptr i8, ptr %key, i64 %woff
+  %w = load i64, ptr %wp, align 1
+  %wl = shl i64 %wh, 5
+  %wr = lshr i64 %wh, 59
+  %wrot = or i64 %wl, %wr
+  %wx = xor i64 %wrot, %w
+  %wmixed = mul i64 %wx, 5871781006564002453
+  %wnext = add i64 %wi, 1
+  br label %wloop
+tail:
+  %tstart = shl i64 %words, 3
+  br label %bloop
+bloop:
+  %bi = phi i64 [ %tstart, %tail ], [ %bnext, %bbody ]
+  %bh = phi i64 [ %wh, %tail ], [ %bmixed, %bbody ]
+  %bdone = icmp eq i64 %bi, %bytes
+  br i1 %bdone, label %exit, label %bbody
+bbody:
+  %bp = getelementptr i8, ptr %key, i64 %bi
+  %b = load i8, ptr %bp
+  %bw = zext i8 %b to i64
+  %bl = shl i64 %bh, 5
+  %br = lshr i64 %bh, 59
+  %brot = or i64 %bl, %br
+  %bx = xor i64 %brot, %bw
+  %bmixed = mul i64 %bx, 5871781006564002453
+  %bnext = add i64 %bi, 1
+  br label %bloop
 exit:
+  %fold = lshr i64 %bh, 32
+  %hash = xor i64 %bh, %fold
   ret i64 %hash
 }
 
-define internal ptr @pruv_u16_map_bucket(ptr %table, i64 %count, i64 %hash) {
-  %high = lshr i64 %hash, 32
-  %mixed = xor i64 %hash, %high
-  %mask = sub i64 %count, 1
-  %index = and i64 %mixed, %mask
-  %bucket = getelementptr ptr, ptr %table, i64 %index
-  ret ptr %bucket
+; The home slot of a tag: fold and spread the hash so the low index bits depend on every key byte.
+define internal i64 @pruv_u16_map_home(i64 %tag, i64 %mask) {
+  %high = lshr i64 %tag, 29
+  %mixed = xor i64 %tag, %high
+  %spread = mul i64 %mixed, -7046029254386353131
+  %top = lshr i64 %spread, 32
+  %index = and i64 %top, %mask
+  ret i64 %index
 }
 
-; Return the link to the matching entry, or the null link at the end of the chain.
+; The entry holding the key, or null.
 define internal ptr @pruv_u16_map_find(ptr %map, ptr %key, i64 %len, i64 %hash) {
+entry:
+  %slot = call ptr @pruv_u16_map_slot(ptr %map, ptr %key, i64 %len, i64 %hash)
+  %none = icmp eq ptr %slot, null
+  br i1 %none, label %exit, label %look
+look:
+  %stored = load i64, ptr %slot
+  %vacant = icmp eq i64 %stored, 0
+  %found = select i1 %vacant, ptr null, ptr %slot
+  br label %exit
+exit:
+  %result = phi ptr [ null, %entry ], [ %found, %look ]
+  ret ptr %result
+}
+
+; The entry holding the key, else the vacant slot ending its probe run (null before the first table), so an
+; insert that does not grow reuses the lookup's probe.
+define internal ptr @pruv_u16_map_slot(ptr %map, ptr %key, i64 %len, i64 %hash) {
 entry:
   %countp = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 1
   %count = load i64, ptr %countp
+  %none = icmp eq i64 %count, 0
+  br i1 %none, label %miss, label %start
+start:
   %tablep = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 2
   %table = load ptr, ptr %tablep
-  %bucket = call ptr @pruv_u16_map_bucket(ptr %table, i64 %count, i64 %hash)
+  %tag = or i64 %hash, -9223372036854775808
+  %mask = sub i64 %count, 1
+  %home = call i64 @pruv_u16_map_home(i64 %tag, i64 %mask)
   br label %scan
 scan:
-  %link = phi ptr [ %bucket, %entry ], [ %node, %next ]
-  %node = load ptr, ptr %link
-  %missing = icmp eq ptr %node, null
-  br i1 %missing, label %exit, label %candidate
+  %i = phi i64 [ %home, %start ], [ %next_i, %next ]
+  %node = getelementptr %pruv_u16_entry, ptr %table, i64 %i
+  %stored = load i64, ptr %node
+  %vacant = icmp eq i64 %stored, 0
+  br i1 %vacant, label %miss, label %candidate
 candidate:
-  %hashp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1
-  %stored_hash = load i64, ptr %hashp
-  %same_hash = icmp eq i64 %hash, %stored_hash
-  %lenp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 1
+  %same_tag = icmp eq i64 %stored, %tag
+  %lenp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1, i32 1
   %stored_len = load i64, ptr %lenp
   %same_len = icmp eq i64 %len, %stored_len
-  %candidate_ok = and i1 %same_hash, %same_len
+  %candidate_ok = and i1 %same_tag, %same_len
   br i1 %candidate_ok, label %length_equal, label %next
 length_equal:
   %empty = icmp eq i64 %len, 0
-  br i1 %empty, label %exit, label %compare
+  br i1 %empty, label %hit, label %compare
 compare:
-  %keyp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 0
+  %keyp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1, i32 0
   %stored_key = load ptr, ptr %keyp
   %bytes = mul i64 %len, 2
   %cmp = call i32 @memcmp(ptr %key, ptr %stored_key, i64 %bytes)
   %equal = icmp eq i32 %cmp, 0
-  br i1 %equal, label %exit, label %next
+  br i1 %equal, label %hit, label %next
 next:
+  %step = add i64 %i, 1
+  %next_i = and i64 %step, %mask
   br label %scan
-exit:
-  ret ptr %link
+hit:
+  ret ptr %node
+miss:
+  %result = phi ptr [ null, %entry ], [ %node, %scan ]
+  ret ptr %result
 }
 
-define internal void @pruv_u16_map_grow(ptr %tablep, ptr %countp, i64 %count) {
+; The first vacant slot of a tag's probe run (the table always has one: size < buckets).
+define internal ptr @pruv_u16_map_vacant(ptr %table, i64 %mask, i64 %tag) {
 entry:
+  %home = call i64 @pruv_u16_map_home(i64 %tag, i64 %mask)
+  br label %probe
+probe:
+  %i = phi i64 [ %home, %entry ], [ %next_i, %step ]
+  %node = getelementptr %pruv_u16_entry, ptr %table, i64 %i
+  %stored = load i64, ptr %node
+  %vacant = icmp eq i64 %stored, 0
+  br i1 %vacant, label %exit, label %step
+step:
+  %bump = add i64 %i, 1
+  %next_i = and i64 %bump, %mask
+  br label %probe
+exit:
+  ret ptr %node
+}
+
+; hashbrown's load limit of half the slots: buckets - 1 below 8 buckets, else 7/8 of them (0 before the first
+; table). Linear probing slows down sharply near 7/8 load, so the table has twice hashbrown's slots and the same grow
+; steps: one table allocation per hashbrown table allocation, load at most 7/16.
+define internal i64 @pruv_u16_map_limit(i64 %slots) {
+  %count = lshr i64 %slots, 1
+  %small = icmp ult i64 %count, 8
+  %none = icmp eq i64 %count, 0
+  %less = sub i64 %count, 1
+  %small_limit = select i1 %none, i64 0, i64 %less
+  %eighths = lshr i64 %count, 3
+  %big_limit = mul i64 %eighths, 7
+  %limit = select i1 %small, i64 %small_limit, i64 %big_limit
+  ret i64 %limit
+}
+
+define internal void @pruv_u16_map_grow(ptr %map) {
+entry:
+  %countp = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 1
+  %count = load i64, ptr %countp
+  %tablep = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 2
   %old = load ptr, ptr %tablep
-  %new_count = mul i64 %count, 2
-  %new = call ptr @pruv_raw_alloc_zeroed_v3(i64 %new_count, i64 8, i64 8)
-  br label %buckets
-buckets:
+  %first = icmp eq i64 %count, 0
+  %double = shl i64 %count, 1
+  %new_count = select i1 %first, i64 8, i64 %double
+  %words = mul i64 %new_count, 5
+  %new = call ptr @pruv_raw_alloc_zeroed_v3(i64 %words, i64 8, i64 8)
+  %mask = sub i64 %new_count, 1
+  br label %slots
+slots:
   %i = phi i64 [ 0, %entry ], [ %next_i, %advance ]
   %done = icmp eq i64 %i, %count
-  br i1 %done, label %exit, label %head
-head:
-  %bucket = getelementptr ptr, ptr %old, i64 %i
-  %first = load ptr, ptr %bucket
-  br label %chain
-chain:
-  %node = phi ptr [ %first, %head ], [ %next, %move ]
-  %empty = icmp eq ptr %node, null
-  br i1 %empty, label %advance, label %move
+  br i1 %done, label %exit, label %look
+look:
+  %node = getelementptr %pruv_u16_entry, ptr %old, i64 %i
+  %tag = load i64, ptr %node
+  %vacant = icmp eq i64 %tag, 0
+  br i1 %vacant, label %advance, label %move
 move:
-  %next = load ptr, ptr %node
-  %hashp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1
-  %hash = load i64, ptr %hashp
-  %dest = call ptr @pruv_u16_map_bucket(ptr %new, i64 %new_count, i64 %hash)
-  %prev = load ptr, ptr %dest
-  store ptr %prev, ptr %node
-  store ptr %node, ptr %dest
-  br label %chain
+  %dest = call ptr @pruv_u16_map_vacant(ptr %new, i64 %mask, i64 %tag)
+  %moved = load %pruv_u16_entry, ptr %node
+  store %pruv_u16_entry %moved, ptr %dest
+  br label %advance
 advance:
   %next_i = add i64 %i, 1
-  br label %buckets
+  br label %slots
 exit:
   store ptr %new, ptr %tablep
   store i64 %new_count, ptr %countp
-  call void @pruv_free(ptr %old, i64 %count)
+  %old_words = mul i64 %count, 5
+  call void @pruv_free(ptr %old, i64 %old_words)
   ret void
 }
 
+; The value slot for the key; a new key moves in, a duplicate key is freed.
 define internal ptr @pruv_u16_map_insert(ptr %map, ptr %key, i64 %len, i64 %cap) {
 entry:
   %hash = call i64 @pruv_u16_key_hash(ptr %key, i64 %len)
-  %link = call ptr @pruv_u16_map_find(ptr %map, ptr %key, i64 %len, i64 %hash)
-  %existing = load ptr, ptr %link
-  %fresh = icmp eq ptr %existing, null
+  %existing = call ptr @pruv_u16_map_slot(ptr %map, ptr %key, i64 %len, i64 %hash)
+  %no_table = icmp eq ptr %existing, null
+  br i1 %no_table, label %insert, label %look
+look:
+  %stored = load i64, ptr %existing
+  %fresh = icmp eq i64 %stored, 0
   br i1 %fresh, label %insert, label %replace
 replace:
   call void @pruv_free_v2_nn(ptr %key, i64 %cap, i64 2, i64 2)
@@ -12585,56 +12678,95 @@ insert:
   %countp = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 1
   %tablep = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 2
   %count = load i64, ptr %countp
-  %full = icmp eq i64 %size, %count
+  %limit = call i64 @pruv_u16_map_limit(i64 %count)
+  %full = icmp uge i64 %size, %limit
+  %tag = or i64 %hash, -9223372036854775808
   br i1 %full, label %grow, label %add
 grow:
-  call void @pruv_u16_map_grow(ptr %tablep, ptr %countp, i64 %count)
-  br label %add
-add:
+  call void @pruv_u16_map_grow(ptr %map)
   %new_count = load i64, ptr %countp
   %table = load ptr, ptr %tablep
-  %bucket = call ptr @pruv_u16_map_bucket(ptr %table, i64 %new_count, i64 %hash)
-  %head = load ptr, ptr %bucket
-  %node = call ptr @pruv_raw_alloc_v3(i64 6, i64 8, i64 8)
-  store ptr %head, ptr %node
-  store ptr %node, ptr %bucket
-  %hashp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1
-  store i64 %hash, ptr %hashp
-  %keyp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 0
+  %mask = sub i64 %new_count, 1
+  %moved = call ptr @pruv_u16_map_vacant(ptr %table, i64 %mask, i64 %tag)
+  br label %add
+add:
+  %node = phi ptr [ %existing, %insert ], [ %moved, %grow ]
+  store i64 %tag, ptr %node
+  %keyp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1, i32 0
   store ptr %key, ptr %keyp
-  %lenp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 1
+  %lenp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1, i32 1
   store i64 %len, ptr %lenp
-  %capp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 2
+  %capp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1, i32 2
   store i64 %cap, ptr %capp
   %new_size = add i64 %size, 1
   store i64 %new_size, ptr %map
   br label %exit
 exit:
   %entry_node = phi ptr [ %existing, %replace ], [ %node, %add ]
-  %value = getelementptr %pruv_u16_entry, ptr %entry_node, i32 0, i32 3
+  %value = getelementptr %pruv_u16_entry, ptr %entry_node, i32 0, i32 2
   ret ptr %value
 }
 
-define internal ptr @pruv_u16_entry_free(ptr %node) {
-  %next = load ptr, ptr %node
-  %keyp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 0
+define internal void @pruv_u16_entry_free(ptr %node) {
+  %keyp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1, i32 0
   %key = load ptr, ptr %keyp
-  %capp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 2, i32 2
+  %capp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1, i32 2
   %cap = load i64, ptr %capp
   call void @pruv_free_v2_nn(ptr %key, i64 %cap, i64 2, i64 2)
-  call void @pruv_free(ptr %node, i64 6)
-  ret ptr %next
+  ret void
 }
 
-define internal i1 @pruv_u16_map_remove(ptr %map, ptr %link, ptr %node) {
+; Remove the found entry (null: nothing) and shift the later entries of its probe run back into the hole.
+define internal i1 @pruv_u16_map_remove(ptr %map, ptr %node) {
+entry:
   %present = icmp ne ptr %node, null
   br i1 %present, label %remove, label %exit
 remove:
-  %next = call ptr @pruv_u16_entry_free(ptr %node)
-  store ptr %next, ptr %link
+  call void @pruv_u16_entry_free(ptr %node)
   %size = load i64, ptr %map
   %new_size = sub i64 %size, 1
   store i64 %new_size, ptr %map
+  %countp = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 1
+  %count = load i64, ptr %countp
+  %tablep = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 2
+  %table = load ptr, ptr %tablep
+  %mask = sub i64 %count, 1
+  %node_at = ptrtoint ptr %node to i64
+  %table_at = ptrtoint ptr %table to i64
+  %offset = sub i64 %node_at, %table_at
+  %first_hole = udiv i64 %offset, 40
+  br label %shift
+shift:
+  %hole = phi i64 [ %first_hole, %remove ], [ %j, %move ]
+  %after = add i64 %hole, 1
+  %start = and i64 %after, %mask
+  br label %scan
+scan:
+  %j = phi i64 [ %start, %shift ], [ %next_j, %skip ]
+  %later = getelementptr %pruv_u16_entry, ptr %table, i64 %j
+  %tag = load i64, ptr %later
+  %vacant = icmp eq i64 %tag, 0
+  br i1 %vacant, label %clear, label %check
+check:
+  %home = call i64 @pruv_u16_map_home(i64 %tag, i64 %mask)
+  %from_home = sub i64 %j, %home
+  %home_dist = and i64 %from_home, %mask
+  %from_hole = sub i64 %j, %hole
+  %hole_dist = and i64 %from_hole, %mask
+  %movable = icmp uge i64 %home_dist, %hole_dist
+  br i1 %movable, label %move, label %skip
+move:
+  %dest = getelementptr %pruv_u16_entry, ptr %table, i64 %hole
+  %moved = load %pruv_u16_entry, ptr %later
+  store %pruv_u16_entry %moved, ptr %dest
+  br label %shift
+skip:
+  %bump = add i64 %j, 1
+  %next_j = and i64 %bump, %mask
+  br label %scan
+clear:
+  %last = getelementptr %pruv_u16_entry, ptr %table, i64 %hole
+  store i64 0, ptr %last
   br label %exit
 exit:
   ret i1 %present
@@ -12646,27 +12778,27 @@ entry:
   %count = load i64, ptr %countp
   %tablep = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 2
   %table = load ptr, ptr %tablep
-  br label %buckets
-buckets:
+  %size = load i64, ptr %map
+  %empty = icmp eq i64 %size, 0
+  br i1 %empty, label %exit, label %slots
+slots:
   %i = phi i64 [ 0, %entry ], [ %next_i, %advance ]
   %done = icmp eq i64 %i, %count
-  br i1 %done, label %exit, label %head
-head:
-  %bucket = getelementptr ptr, ptr %table, i64 %i
-  %first = load ptr, ptr %bucket
-  br label %chain
-chain:
-  %node = phi ptr [ %first, %head ], [ %next, %free ]
-  %empty = icmp eq ptr %node, null
-  br i1 %empty, label %advance, label %free
+  br i1 %done, label %exit, label %look
+look:
+  %node = getelementptr %pruv_u16_entry, ptr %table, i64 %i
+  %tag = load i64, ptr %node
+  %vacant = icmp eq i64 %tag, 0
+  br i1 %vacant, label %advance, label %free
 free:
-  %next = call ptr @pruv_u16_entry_free(ptr %node)
-  br label %chain
+  call void @pruv_u16_entry_free(ptr %node)
+  br label %advance
 advance:
   %next_i = add i64 %i, 1
-  br label %buckets
+  br label %slots
 exit:
-  call void @pruv_free(ptr %table, i64 %count)
+  %words = mul i64 %count, 5
+  call void @pruv_free(ptr %table, i64 %words)
   call void @pruv_free(ptr %map, i64 3)
   ret void
 }
