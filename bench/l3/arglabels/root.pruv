@@ -1,0 +1,229 @@
+// LMAP-CV: the app action arg label table (Lair src/backend/app-action-arg-labels.ts), the app tool names
+// (src/backend/app-tool-names.ts) and the storage copy keys (src/desktop/targets/storage-copy-keys.ts), commit 17101ad5,
+// ported in the shape of hand/arglabels.rs. Each table is one fixed `[str; N]` local compared directly in one loop
+// (no map, no per-element text fn). Constants are fns (LMAPAL-G2). Table membership cannot be stated in a contract
+// (string_eq is not usable in contracts, LMAPBZ-C1): lengths, bounds and the tail compare are pinned, the judge covers
+// the rest.
+
+// LABEL (app-action-arg-labels.ts:4)
+pub fn label_prefix() -> String ! alloc
+  ensures len(result) == 29
+{
+  return string_from("wireWork.appActionCard.label.");
+}
+
+// ARG (app-action-arg-labels.ts:5)
+pub fn arg_prefix() -> String ! alloc
+  ensures len(result) == 27
+{
+  return string_from("wireWork.appActionCard.arg.");
+}
+
+// Object.keys(REUSED).length (app-action-arg-labels.ts:8-20)
+pub fn reused_count() -> i64
+  ensures result == 11
+{
+  return 11;
+}
+
+// OWN.length (app-action-arg-labels.ts:23-50)
+pub fn own_count() -> i64
+  ensures result == 329
+{
+  return 329;
+}
+
+// argLabelKey(name) (app-action-arg-labels.ts:52-60): REUSED wins over OWN (spread order); Object.hasOwn -> table
+// compare, so inherited Object keys are not found
+pub fn arg_label_key(name: str) -> Option<String> ! alloc
+  ensures len(name) == 0 ==> !is_some(result)
+  ensures len(name) > 20 ==> !is_some(result)
+  ensures is_some(result) ==> (len(some_val(result)) == 27 + len(name) || (len(some_val(result)) >= 33 && len(some_val(result)) <= 41))
+{
+  let reused: [str; 11] = [
+    "sessionId", "sessionIds", "chat", "turnId", "attachmentId", "captureId", "delegationId", "folder", "version",
+    "versionId", "noteId"
+  ];
+  let reused_to: [str; 11] = [
+    "conversation", "conversation", "conversation", "turn", "attachmentId", "captureId", "delegationId", "folder",
+    "version", "version", "noteId"
+  ];
+  let mut i: i64 = 0;
+  while i < len(reused)
+    invariant 0 <= i && i <= len(reused)
+    decreases len(reused) - i
+  {
+    if string_eq(name, reused[i]) {
+      let mut out: String = string_with_capacity(29 + len(reused_to[i]));
+      out = string_push_str(move out, "wireWork.appActionCard.label.");
+      out = string_push_str(move out, reused_to[i]);
+      return Some(move out);
+    }
+    i = i + 1;
+  }
+  let own: [str; 329] = [
+    "turnLimit", "known", "recordScope", "path", "engine", "account", "action", "code", "name", "provider",
+    "accountId", "models", "needsKey", "setting", "prefix", "suffix", "generation", "baseUrl", "replacement", "step",
+    "later", "route", "projectPath", "model", "effort", "effortStrict", "folderId", "terminal", "mode", "speed",
+    "participant", "place", "web", "memoryOff", "temporary", "projectId", "isolation", "parentSessionId", "parentBy",
+    "sourceRoot", "command", "hash", "worktreeId", "cwd", "after", "attemptId", "method", "message", "expectHead",
+    "viewed", "discard", "deleteBranch", "expect", "applyTurnId", "opId", "apply", "requestId", "planHash",
+    "overwrite", "results", "atTurnId", "branchKind", "startOp", "input", "whole", "from", "planTurnId", "signal",
+    "expectFrom", "title", "pinned", "text", "attachmentIds", "draftRevision", "preparedRequestId", "planRevision",
+    "budgetSize", "omitMissingFolders", "thumb", "itemId", "through", "stop", "s", "c", "excerpt", "target", "view",
+    "expectSource", "off", "enabled", "value", "os", "percent", "tokens", "limit", "recovery", "by", "remoteDevice",
+    "stageId", "paths", "targets", "id", "body", "query", "boardId", "cardId", "cardIds", "fromBoardId", "toBoardId",
+    "offset", "forAi", "compactionId", "part", "attentionKind", "waiting", "scheduleId", "filter", "expectedRevision",
+    "deviceId", "hostName", "on", "accelerator", "record", "forRecord", "destination", "uploads", "sections", "tabId",
+    "key", "groupId", "move", "rule", "filterId", "color", "tagId", "items", "trust", "broad", "folders", "sourceId",
+    "expiryDays", "mask", "confirmRaw", "draftId", "source", "jiraKind", "site", "email", "listId", "language",
+    "fingerprint", "engines", "scope", "sourceFolder", "documents", "afterTurnId", "askId", "sendNext",
+    "acceptCommandConsent", "shellScripts", "policy", "fromSessionId", "proposalId", "answers", "skip", "providers",
+    "clientRequestId", "task", "role", "timeoutMinutes", "continue", "decision", "approvalId", "skipConflicts",
+    "steerId", "jobId", "batchId", "schedule", "watch", "sampleId", "templateId", "eventKey", "note", "server",
+    "tool", "defaultPolicy", "url", "change", "keys", "includeGlobal", "refresh", "dryRun", "planId", "rect", "strip",
+    "displayId", "windowId", "kind", "consent", "approval", "fromMs", "toMs", "count", "cards", "root", "turnIds",
+    "targetSessionId", "clear", "host", "op", "user", "undo", "number", "base", "draft", "runId", "search", "seen",
+    "docId", "clientId", "anchor", "head", "changes", "commentId", "threadId", "confirmSensitive", "expiresAt", "rev",
+    "to", "restoreOp", "clipId", "included", "origin", "risk", "budgetId", "choice", "size", "allowId", "requestIds",
+    "thread", "targetAccount", "toAccount", "summarizer", "summarizerAccount", "conversationId", "rowId", "app",
+    "commonEngines", "rows", "undoOf", "folderIds", "expectedContentHash", "remember", "allowFor", "handoff",
+    "raiseToFull", "content", "limits", "serverId", "changeMarks", "emptyPaneOpen", "mentionHidden", "topic", "files",
+    "passphrase", "deviceName", "current", "next", "open", "urlOffset", "forward", "collapsed", "who", "ids", "range",
+    "large", "index", "permission", "hold", "height", "reset", "button", "tabKey", "direction", "caseSensitive",
+    "regexp", "wholeWord", "bufferRev", "editorId", "steps", "viewerId", "leader", "hidden", "tab", "tabKeys", "line",
+    "pane", "setKey", "paneKey", "axis", "voice", "rate", "voiceQuery", "style", "strength", "folderKey", "width",
+    "resetWidth", "expanded", "cellId", "sourcePane", "targetPane", "shell", "terminalSessionId", "press", "enter",
+    "lines", "theme", "fontSize", "itemKey", "file", "states", "activity", "groupIds", "oldText", "newText", "layout",
+    "sideBySide", "context"
+  ];
+  let mut j: i64 = 0;
+  while j < len(own)
+    invariant 0 <= j && j <= len(own)
+    decreases len(own) - j
+  {
+    if string_eq(name, own[j]) {
+      let mut out: String = string_with_capacity(27 + len(name));
+      out = string_push_str(move out, "wireWork.appActionCard.arg.");
+      out = string_push_str(move out, name);
+      return Some(move out);
+    }
+    j = j + 1;
+  }
+  return None;
+}
+
+// APP_MCP_SERVER (app-tool-names.ts:5)
+pub fn app_mcp_server() -> String ! alloc
+  ensures len(result) == 8
+{
+  return string_from("lair_app");
+}
+
+// appToolName(engine, tool) (app-tool-names.ts:8-16). engine: -1 undefined, else EngineId order (core-types.ts:7,12):
+// 0 codex, 1 claude, 2 grok, 3 agy, 4 opencode, 5 kiro, 6 qwen, 7 gemini, 8 copilot, 9 cursor.
+// tool: 0 delegate, 1 apply_delegation, 2 work_card. APP_TOOL_PREFIX has claude and grok only.
+pub fn app_tool_name(engine: i64, tool: i64) -> String ! alloc
+  requires -1 <= engine && engine <= 9
+  requires 0 <= tool && tool <= 2
+  ensures engine == 1 ==> ((tool == 0 ==> len(result) == 23) && (tool == 1 ==> len(result) == 31) && (tool == 2 ==> len(result) == 24))
+  ensures engine == 2 ==> ((tool == 0 ==> len(result) == 18) && (tool == 1 ==> len(result) == 26) && (tool == 2 ==> len(result) == 19))
+  ensures (engine != 1 && engine != 2) ==> ((tool == 0 ==> len(result) == 8) && (tool == 1 ==> len(result) == 16) && (tool == 2 ==> len(result) == 9))
+{
+  let tools: [str; 3] = ["delegate", "apply_delegation", "work_card"];
+  let mut prefix_len: i64 = 0;
+  if engine == 1 {
+    prefix_len = 15;
+  } else if engine == 2 {
+    prefix_len = 10;
+  }
+  let mut out: String = string_with_capacity(prefix_len + len(tools[tool]));
+  if engine == 1 {
+    out = string_push_str(move out, "mcp__lair_app__");
+  } else if engine == 2 {
+    out = string_push_str(move out, "lair_app__");
+  }
+  out = string_push_str(move out, tools[tool]);
+  return move out;
+}
+
+// hostSuffix(hostId) (storage-copy-keys.ts:8)
+pub fn host_suffix(host_id: str) -> String ! alloc
+  requires len(host_id) < 1099511627776
+  ensures len(result) == 1 + len(host_id)
+  ensures result[0] == 64
+  ensures forall k in 0..len(host_id): result[1 + k] == host_id[k]
+{
+  let mut out: String = string_with_capacity(1 + len(host_id));
+  out = string_push_char(move out, 64);
+  out = string_push_str(move out, host_id);
+  return move out;
+}
+
+// DEVICE_COPY_KEYS.length (storage-copy-keys.ts:14)
+pub fn device_copy_key_count() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+// DEVICE_COPY_KEYS[i], 0 <= i < 2
+pub fn device_copy_key_at(i: i64) -> String ! alloc
+  requires 0 <= i && i < 2
+  ensures i == 0 ==> len(result) == 23
+  ensures i == 1 ==> len(result) == 31
+{
+  let table: [str; 2] = ["lair-next.read-aloud.v1", "lair-next.dictation-anywhere.v1"];
+  return string_from(table[i]);
+}
+
+// copiesToHost(key, hostId) (storage-copy-keys.ts:17-19): key.endsWith('@' + hostId) as a tail byte compare (no suffix
+// string built), then DEVICE_COPY_KEYS.includes(key)
+pub fn copies_to_host(key: str, host_id: str) -> bool
+  ensures (len(key) > len(host_id) && key[len(key) - len(host_id) - 1] == 64
+    && (forall k in 0..len(host_id): key[len(key) - len(host_id) + k] == host_id[k])) ==> result
+  ensures (result && len(key) != 23 && len(key) != 31) ==> (len(key) > len(host_id) && key[len(key) - len(host_id) - 1] == 64)
+{
+  if len(key) > len(host_id) {
+    let at: i64 = len(key) - len(host_id) - 1;
+    if key[at] == 64 {
+      let mut i: i64 = 0;
+      while i < len(host_id) && key[at + 1 + i] == host_id[i]
+        invariant 0 <= i && i <= len(host_id)
+        invariant forall k in 0..i: key[at + 1 + k] == host_id[k]
+        decreases len(host_id) - i
+      {
+        i = i + 1;
+      }
+      if i == len(host_id) {
+        return true;
+      }
+    }
+  }
+  let table: [str; 2] = ["lair-next.read-aloud.v1", "lair-next.dictation-anywhere.v1"];
+  let mut j: i64 = 0;
+  while j < len(table)
+    invariant 0 <= j && j <= len(table)
+    decreases len(table) - j
+  {
+    if string_eq(key, table[j]) {
+      return true;
+    }
+    j = j + 1;
+  }
+  return false;
+}
+
+// COPY_MAX_KEYS (storage-copy-keys.ts:22)
+pub fn copy_max_keys() -> i64
+  ensures result == 400
+{
+  return 400;
+}
+
+// COPY_MAX_CHARS (storage-copy-keys.ts:23)
+pub fn copy_max_chars() -> i64
+  ensures result == 4194304
+{
+  return 4 * 1024 * 1024;
+}
