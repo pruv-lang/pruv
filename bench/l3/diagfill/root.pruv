@@ -1,0 +1,140 @@
+// LMAP-CJ: Lair cabeafa5 src/remote/diagnosis.ts (the whole file, 43 lines), ported from hand/diagfill.rs with the same
+// fns in the same order. The three constant tables are fns over i64 codes in table order (`pub const` is not exported,
+// LMAPAL-G2); a code out of range gives ''. `fillDiagnosis` takes records with `String` fields, which are never an
+// entry param (LMAPAM-P1): the host passes the known steps' stage codes (-1 for a name outside the seven) and gets per
+// stage the index of the first known step with it, or -1, then rebuilds the steps itself. Its result, a list of records
+// with `String` fields, is LMAPAH-G1; the per-index pick needs no per-field entries.
+
+const STAGE_COUNT: i64 = 7;
+
+// ---------------------------------------------------------------- DIAGNOSIS_STAGES (l6)
+pub fn diagnosis_stage_count() -> i64
+  ensures result == 7
+{
+  return STAGE_COUNT;
+}
+
+pub fn diagnosis_stage_at(i: i64) -> String ! alloc
+  ensures i == 0 ==> len(result) == 7
+  ensures i == 1 ==> len(result) == 3
+  ensures i == 2 ==> len(result) == 4
+  ensures i == 3 ==> len(result) == 8
+  ensures i == 4 ==> len(result) == 8
+  ensures i == 5 ==> len(result) == 6
+  ensures i == 6 ==> len(result) == 7
+  ensures (i < 0 || i > 6) ==> len(result) == 0
+{
+  if i == 0 {
+    return string_from("address");
+  } else if i == 1 {
+    return string_from("tls");
+  } else if i == 2 {
+    return string_from("gate");
+  } else if i == 3 {
+    return string_from("register");
+  } else if i == 4 {
+    return string_from("contract");
+  } else if i == 5 {
+    return string_from("runner");
+  } else if i == 6 {
+    return string_from("engines");
+  }
+  return string_new();
+}
+
+// ---------------------------------------------------------------- DIAGNOSIS_LABEL (l22-30)
+pub fn diagnosis_label(stage: i64) -> String ! alloc
+  ensures stage == 0 ==> len(result) == 13
+  ensures stage == 1 ==> len(result) == 20
+  ensures stage == 2 ==> len(result) == 28
+  ensures stage == 3 ==> len(result) == 13
+  ensures stage == 4 ==> len(result) == 13
+  ensures stage == 5 ==> len(result) == 9
+  ensures stage == 6 ==> len(result) == 13
+  ensures (stage < 0 || stage > 6) ==> len(result) == 0
+{
+  if stage == 0 {
+    return string_from("주소 도달");
+  } else if stage == 1 {
+    return string_from("보안 연결(HTTPS)");
+  } else if stage == 2 {
+    return string_from("외부 로그인(Access 등)");
+  } else if stage == 3 {
+    return string_from("기기 등록");
+  } else if stage == 4 {
+    return string_from("통신 버전");
+  } else if stage == 5 {
+    return string_from("실행부");
+  } else if stage == 6 {
+    return string_from("엔진 준비");
+  }
+  return string_new();
+}
+
+// ---------------------------------------------------------------- DIAGNOSIS_RESULT_LABEL (l32-38)
+// result codes in table order: ok 0, fail 1, guarded 2, unknown 3, skip 4
+pub fn diagnosis_result_label(res: i64) -> String ! alloc
+  ensures res == 0 ==> len(result) == 3
+  ensures res == 1 ==> len(result) == 7
+  ensures res == 2 ==> len(result) == 29
+  ensures res == 3 ==> len(result) == 14
+  ensures res == 4 ==> len(result) == 27
+  ensures (res < 0 || res > 4) ==> len(result) == 0
+{
+  if res == 0 {
+    return string_from("됨");
+  } else if res == 1 {
+    return string_from("안 됨");
+  } else if res == 2 {
+    return string_from("외부 로그인에서 멈춤");
+  } else if res == 3 {
+    return string_from("확인 못 함");
+  } else if res == 4 {
+    return string_from("여기서는 확인 못 함");
+  }
+  return string_new();
+}
+
+// ---------------------------------------------------------------- fillDiagnosis (l41-43)
+// `known.find(step => step.stage === stage)` as an index, -1 for none
+fn first_step(stages: [i64], s: i64) -> i64
+  ensures -1 <= result && result < len(stages)
+  ensures result >= 0 ==> stages[result] == s
+  ensures forall k in 0..len(stages): (result == -1 || k < result) ==> stages[k] != s
+{
+  let mut k: i64 = 0;
+  while k < len(stages)
+    invariant 0 <= k && k <= len(stages)
+    invariant forall q in 0..k: stages[q] != s
+    decreases len(stages) - k
+  {
+    if stages[k] == s {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// `DIAGNOSIS_STAGES.map(stage => known.find(...) ?? skip)`: per stage the known index or -1
+pub fn fill_diagnosis_pick(stages: [i64]) -> Vec<i64> ! alloc
+  ensures len(result) == 7
+  ensures forall t in 0..7: -1 <= result[t] && result[t] < len(stages)
+  ensures forall t in 0..7: result[t] >= 0 ==> stages[result[t]] == t
+  ensures forall t in 0..7: forall k in 0..len(stages): (result[t] == -1 || k < result[t]) ==> stages[k] != t
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, STAGE_COUNT);
+  let mut s: i64 = 0;
+  while s < STAGE_COUNT
+    invariant 0 <= s && s <= STAGE_COUNT && len(out) == s
+    invariant forall t in 0..s: -1 <= out[t] && out[t] < len(stages)
+    invariant forall t in 0..s: out[t] >= 0 ==> stages[out[t]] == t
+    invariant forall t in 0..s: forall k in 0..len(stages): (out[t] == -1 || k < out[t]) ==> stages[k] != t
+    decreases STAGE_COUNT - s
+  {
+    out = vec_push::<i64>(move out, first_step(stages, s));
+    s = s + 1;
+  }
+  return move out;
+}
