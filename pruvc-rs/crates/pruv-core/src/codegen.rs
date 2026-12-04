@@ -10796,18 +10796,18 @@ fn is_char_key(ty: Option<&str>) -> bool {
     ty == Some("char")
 }
 
-/// R-6e-5 (LG-16): catalog operations the LLVM backend has no lowering for yet. `pruvc --backend llvm` refuses
-/// them up front with codegen/unsupported_type instead of an internal error (lane L follow-up LG16-L1).
+/// Catalog operations the LLVM backend has no lowering for yet. `pruvc --backend llvm` refuses them up front with
+/// codegen/unsupported_type instead of an internal error. map_contains is lowered since LG-MAP-L; LG-20 f64_floor /
+/// f64_round are Rust-backend only (lane L follow-up LG20-L1).
 pub fn llvm_rust_only_catalog(prog: &Program) -> Option<PruvError> {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
-    // LG-20: f64_floor / f64_round are lowered by the Rust backend only (lane L follow-up LG20-L1)
-    let mut hit: Option<(i64, i64, &str)> = None;
+    let mut hit: Option<(i64, i64)> = None;
     for f in &prog.functions {
         let mut see = |n: Node<'_>| {
             if let Node::Expr(Expr::Call(c)) = n {
-                if matches!(c.name.as_str(), "map_contains" | "f64_floor" | "f64_round")
-                    && hit.is_none_or(|h| (c.line, c.col) < (h.0, h.1)) {
-                    hit = Some((c.line, c.col, if c.name == "map_contains" { "map_contains" } else { "f64" }));
+                if matches!(c.name.as_str(), "f64_floor" | "f64_round")
+                    && hit.is_none_or(|h| (c.line, c.col) < h) {
+                    hit = Some((c.line, c.col));
                 }
             }
         };
@@ -10816,14 +10816,9 @@ pub fn llvm_rust_only_catalog(prog: &Program) -> Option<PruvError> {
             walk_expr(e, &mut see);
         }
         walk_stmts(&f.body, &mut see);
-        if let Some((line, col, which)) = hit {
-            return Some(if which == "map_contains" {
-                PruvError::new("codegen", line, col, "unsupported_type",
-                    "map_contains needs the Rust backend", "use the Rust backend, or map_get and match on Some")
-            } else {
-                PruvError::new("codegen", line, col, "unsupported_type",
-                    "f64_floor and f64_round (LG-20) need the Rust backend", "use the Rust backend")
-            });
+        if let Some((line, col)) = hit {
+            return Some(PruvError::new("codegen", line, col, "unsupported_type",
+                "f64_floor and f64_round (LG-20) need the Rust backend", "use the Rust backend"));
         }
     }
     None
