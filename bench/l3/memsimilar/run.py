@@ -1,6 +1,6 @@
 """LMAP-CF runner: generated cases (boundaries + random) judged by Node on Lair src/backend/memory-similarity.ts at
-cabeafa5, hand Rust and Pruv compared on rs/rust (rs/llvm refuses the HashSet fn result, LMAPCF-G3, and is reported as
-off); mutants of root.pruv; a small smoke perf cell (M/L memories) against hand.
+cabeafa5, hand Rust and Pruv compared on rs/rust and rs/llvm (rs/llvm takes the HashSet fn result since LG-MAP-L);
+mutants of root.pruv on both back ends; a small smoke perf cell (M/L memories) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -179,11 +179,8 @@ def run_cases(cases, expect):
     for _, backend in c.PAIRS:
         exe, err = build_backend(backend)
         if err:
-            refused = backend == 'llvm' and isinstance(err, list) and err and err[0].get('code') == 'unsupported_type'
-            print(f'rs/{backend}: ' + ('off (refused: HashSet needs the Rust backend, LMAPCF-G3)' if refused
-                                       else 'compile/verify failed:'))
-            if not refused:
-                failed = True; show_err(err)
+            print(f'rs/{backend}: compile/verify failed:')
+            failed = True; show_err(err)
             continue
         diffs, err = compare(exe, expect)
         if err:
@@ -217,21 +214,21 @@ def run_mutants(cases, expect):
     mdir.mkdir(exist_ok=True)
     (mdir / 'pruv.json').write_text((HERE / 'pruv.json').read_text())
     results = []
-    for name, edits in MUTANTS:
+    for (_, backend), (name, edits) in [(b, m) for b in c.PAIRS for m in MUTANTS]:
         m = src
         for old, new, count in edits:
             assert m.count(old) == count, (name, old, m.count(old))
             m = m.replace(old, new)
         (mdir / 'root.pruv').write_text(m)
-        exe, err = build('rust', mdir / 'root.pruv', f'mut_{name}', mdir / 'pruv.json')
+        exe, err = build(backend, mdir / 'root.pruv', f'mut_{backend}_{name}', mdir / 'pruv.json')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
         else:
             res, rerr = compare(exe, expect, lanes=('pruv',))
             status = 'detected (runner failed)' if rerr else f'detected ({len(res)} cases)' if res else 'SURVIVED'
-        results.append({'mutant': name, 'status': status})
-        print(f'mutant {name}: {status}', flush=True)
+        results.append({'backend': backend, 'mutant': name, 'status': status})
+        print(f'rs/{backend} mutant {name}: {status}', flush=True)
     (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))
     return any(r['status'] == 'SURVIVED' for r in results)
 

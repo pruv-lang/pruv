@@ -3453,6 +3453,12 @@ runtime|runtime/lgaps20_option_fixed [default]	2 cases: exit 2	llvm=fbe59aa4010b
 runtime|runtime/lgaps9_str_bytes [--no-verify]	2 cases: exit 2	llvm=eda7db83fdd8	rust=b8ef49117032
 runtime|runtime/lgaps9_str_bytes [default]	2 cases: exit 2	llvm=ed3dba1fa674	rust=823b1249242b
 runtime|runtime/lgllvm5_take_bytes_fail	2 cases: exit 2	llvm=a61b72568cab	rust=a0cb436d6843
+runtime|runtime/lgmapl_map_contains [--foreign-checks all]	2 cases: exit 2	llvm=5f996d7323d1	rust=4e851afc0469
+runtime|runtime/lgmapl_map_contains [--no-verify]	2 cases: exit 2	llvm=7c45380109a4	rust=02e1d1aa82d5
+runtime|runtime/lgmapl_map_contains [default]	2 cases: exit 2	llvm=6909eafe0e41	rust=b32221316160
+runtime|runtime/lgmapl_set_param [--foreign-checks all]	2 cases: exit 2	llvm=25b9a6c7e26d	rust=cc558555a2aa
+runtime|runtime/lgmapl_set_param [--no-verify]	2 cases: exit 2	llvm=f05dd733ea69	rust=840d4efd6a20
+runtime|runtime/lgmapl_set_param [default]	2 cases: exit 2	llvm=6937fed94dde	rust=f369f2434b94
 runtime|runtime/lgset1_set [--foreign-checks all]	2 cases: exit 2	llvm=f24e782279ee	rust=f4d1809bd511
 runtime|runtime/lgset1_set [--no-verify]	2 cases: exit 2	llvm=a7bea15fbd3d	rust=01d5bceb0540
 runtime|runtime/lgset1_set [default]	2 cases: exit 2	llvm=0061d9b6b315	rust=e03074b5a116

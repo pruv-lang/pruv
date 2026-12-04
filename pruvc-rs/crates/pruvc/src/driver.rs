@@ -150,9 +150,6 @@ fn generate(a: &Args, prog: &Program, plan: Option<&pruv_core::mono::SpecPlan>) 
     // `prog` is the CONCRETE program (the specialization plan of a generic program, see `compile`).
     // G6 A3: foreign_checks reaches the shim helpers; a G6 construct outside G6_SPEC 13.1 is a codegen/unsupported_type
     // diagnostic (nothing is written), like Python's PruvError from gen_llvm.
-    if let Some(e) = pruv_core::codegen::llvm_rust_only_catalog(prog) {
-        return Err(Fail::Lang(vec![e]));
-    }
     let result = if let Some(plan) = plan {
         pruv_core::llvmgen::gen_llvm_with_specializations(prog, a.verify, a.trust_callers, a.budget, abi, &a.foreign_checks, &plan.args)
     } else {

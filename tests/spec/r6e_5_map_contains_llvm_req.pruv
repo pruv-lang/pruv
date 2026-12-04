@@ -1,8 +1,7 @@
-// spec: R-6e-5 reject
-// map_contains only in a private fn's requires still has no LLVM lowering (runtime checks under --no-verify):
-// codegen/unsupported_type, not an internal error.
-fn pick(m: HashMap<i64, bool>, k: i64) -> i64
-  requires map_contains::<i64, bool>(m, k)
+// spec: R-6e-5 accept
+// LG-MAP-L (LG16-L1): map_contains in a private fn's requires on the LLVM backend; --no-verify checks it at run time.
+fn pick(m: HashMap<i64, bool>, t: HashMap<String, i64>, k: i64) -> i64
+  requires map_contains::<i64, bool>(m, k) && map_contains::<String, i64>(t, "x")
 {
   return k;
 }
@@ -11,5 +10,7 @@ pub fn run() -> i64 ! alloc
 {
   let mut m: HashMap<i64, bool> = map_new::<i64, bool>();
   m = map_insert::<i64, bool>(move m, 4, true);
-  return pick(m, 4);
+  let mut t: HashMap<String, i64> = map_new::<String, i64>();
+  t = map_insert::<String, i64>(move t, string_from("x"), 3);
+  return pick(m, t, 4);
 }

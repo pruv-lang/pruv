@@ -350,6 +350,26 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
             }
         }
     }
+    // LG-MAP-L: the Rust contract emitter of the shim copy has no renamed native membership test; its text is
+    // discarded, so a `true` stands in (LLVM lowers the real check from the original program).
+    fn mask_membership(e: &mut Expr) {
+        if let Expr::Call(c) = e {
+            if c.name.starts_with("pruv_native_") && (c.name.ends_with("_map_contains") || c.name.ends_with("_set_contains")) {
+                *e = Expr::BoolLit(BoolLit { line: c.line, col: c.col, value: true, ty: Some("bool".into()) });
+                return;
+            }
+        }
+        match e {
+            Expr::Unary(x) => mask_membership(&mut x.operand),
+            Expr::Binary(x) => {
+                mask_membership(&mut x.left);
+                mask_membership(&mut x.right);
+            }
+            Expr::Call(c) => c.args.iter_mut().for_each(mask_membership),
+            Expr::Quant(q) => mask_membership(&mut q.body),
+            _ => {}
+        }
+    }
     let mut out = prog.clone();
     for f in &mut out.functions {
         if shim {
@@ -359,6 +379,7 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
             }
             for e in f.requires.iter_mut().chain(&mut f.ensures).chain(&mut f.cost) {
                 expr(e, &BTreeSet::new(), true);
+                mask_membership(e);
             }
         }
         if shim || has(&f.body) {
@@ -9347,7 +9368,8 @@ impl<'a> FnGen<'a> {
         let lt = lty(elem);
         let map = match e.name.as_str() {
             "map_new" | "set_new" => self.op(format!("call ptr @pruv_{unit}_map_new()"))?,
-            "set_contains" => {
+            // LG-MAP-L (LG16-L1): `m.contains_key(k)` is the same find as `s.contains(k)`
+            "set_contains" | "map_contains" => {
                 let (_, _, node) = self.native_map_lookup(e)?;
                 let present = self.op(format!("icmp ne ptr {node}, null"))?;
                 return Ok(V::new(Kind::I1, present));
@@ -9537,7 +9559,7 @@ impl<'a> FnGen<'a> {
         }
         if matches!(
             n,
-            "vec_get" | "set_insert" | "set_contains" | "set_remove" | "file_close" | "file_ok" | "file_readable" | "file_writable" | "file_size" | "file_byte"
+            "vec_get" | "set_insert" | "set_contains" | "set_remove" | "map_contains" | "file_close" | "file_ok" | "file_readable" | "file_writable" | "file_size" | "file_byte"
                 | "proc_args_len" | "proc_ok" | "proc_error" | "proc_stdin_open" | "proc_eof" | "proc_size" | "proc_byte"
                 | "net_ok" | "net_error" | "net_write_open" | "net_eof" | "net_size" | "net_byte"
                 | "net_listener_ok" | "net_listener_error" | "net_listener_port" | "ev_ok" | "ev_error" | "ev_cap" | "ev_count" | "ev_last" | "ev_kind" | "ev_eof" | "ev_write_open" | "ev_event_slot" | "ev_event_kind" | "ev_size" | "ev_byte" | "ev_exit" | "ev_now_ms"
@@ -10559,6 +10581,31 @@ impl<'a> FnGen<'a> {
                     }
                     let r = self.op(format!("zext i64 {} to i128", v.b))?;
                     return Ok(V::new(Kind::I128, r));
+                }
+                if n == "map_contains" {
+                    // LG-MAP-L (LG16-L1): the `--no-verify` check of a map_contains contract is the body lowering
+                    // (a read of a parameter map; the key is an i64 or a borrowed str)
+                    let m = self.cev(arg(a, 0)?)?;
+                    let k = self.cev(arg(a, 1)?)?;
+                    // SD-LANG-16: a String place read in a contract is the address of its header
+                    let k = if expr_ty(arg(a, 1)?).as_deref() == Some("string") && k.k != Kind::Agg {
+                        V::agg(self.op(format!("load {ARR}, ptr {}", k.a))?, "string")
+                    } else {
+                        k
+                    };
+                    if native_map_call(x).is_some() {
+                        let unit = self.use_map(native_map_call_ty(x).unwrap_or(""));
+                        let key = self.map_key_parts(k)?;
+                        let hash = self.op(format!("call i64 @pruv_{unit}_key_hash(ptr {}, i64 {})", key.a, key.b))?;
+                        let link = self.op(format!("call ptr @pruv_{unit}_map_find(ptr {}, ptr {}, i64 {}, i64 {hash})", m.a, key.a, key.b))?;
+                        let node = self.op(format!("load ptr, ptr {link}"))?;
+                        return Ok(V::new(Kind::I1, self.op(format!("icmp ne ptr {node}, null"))?));
+                    }
+                    let (_, src) = crate::foreign_shim::inst_types(x);
+                    let sym = crate::foreign_shim::adapter_sym(&crate::foreign_shim::helper_name(n, &src)?);
+                    let k = self.op(format!("trunc i128 {} to i64", k.a))?;
+                    let r = self.g6_call(&sym, "i64", &[("ptr".to_string(), m.a), ("i64".to_string(), k)])?;
+                    return Ok(V::new(Kind::I1, self.op(format!("icmp ne i64 {r}, 0"))?));
                 }
                 if crate::foreign::is_catalog_contract_only(n) {
                     // G6 A3: map_lookup / map_updated: not evaluable on LLVM yet
@@ -12335,7 +12382,7 @@ fn native_map_unit(ty: &str) -> &'static str {
 fn native_map_call_ty(call: &Call) -> Option<&str> {
     let ty = match call.name.as_str() {
         "map_new" | "set_new" => call.ty.as_deref()?,
-        "map_insert" | "map_get" | "map_get_mut" | "map_remove" | "set_insert" | "set_contains" | "set_remove" => native_vec_call_ty(call)?,
+        "map_insert" | "map_get" | "map_get_mut" | "map_remove" | "map_contains" | "set_insert" | "set_contains" | "set_remove" => native_vec_call_ty(call)?,
         _ => return None,
     };
     native_map(ty).is_some().then_some(ty)
@@ -12344,7 +12391,7 @@ fn native_map_call_ty(call: &Call) -> Option<&str> {
 fn native_map_call(call: &Call) -> Option<&str> {
     match call.name.as_str() {
         "map_new" | "set_new" => native_map_value(call.ty.as_deref()?),
-        "map_insert" | "map_get" | "map_get_mut" | "map_remove" | "set_insert" | "set_contains" | "set_remove" => {
+        "map_insert" | "map_get" | "map_get_mut" | "map_remove" | "map_contains" | "set_insert" | "set_contains" | "set_remove" => {
             native_map_value(native_vec_call_ty(call)?)
         }
         _ => None,
@@ -12845,7 +12892,6 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             }
             continue;
         }
-        if set_type(&f.ret) || f.params.iter().any(|p| set_type(&p.ty)) { return Some(rust_error(f.line, f.col, "HashSet")); }
         // Only extended record payloads have an owner slot for take Option<P>.
         if f.params.iter().any(|p| p.take && p.ty.starts_with("option<")
             && crate::gtype::GType::try_from_key(&p.ty).is_ok_and(|t| t.name == "option" && t.args.first().is_some_and(|a| a.is_user_type()))

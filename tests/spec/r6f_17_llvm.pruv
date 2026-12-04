@@ -1,5 +1,5 @@
 // spec: R-6f-17 reject
-// The LLVM backend has no host map form yet (lane L follow-up LG16-L1).
+// The LLVM backend has no host map form yet (lane L follow-up LG16-L2).
 pub fn n(m: HashMap<String, i64>, k: str) -> i64 {
   match map_get::<String, i64>(m, k) { Some(v) => { return v; }, None => { return 0; } }
 }
