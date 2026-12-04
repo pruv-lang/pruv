@@ -1,0 +1,13 @@
+{
+  "gen_contains": [
+    "pub fn count(m: &::std::collections::HashMap<::std::string::String, i64>, k: &str) -> i64",
+    "pub fn kind_of(m: &::std::collections::HashMap<::std::string::String, Field>, k: &str) -> i64",
+    "pub fn make(n: i64) -> ::std::collections::HashMap<::std::string::String, Field>"
+  ],
+  "run": {
+    "backends": ["rust"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["7 -1 true false 3 0 t true 7"]
+  }
+}
