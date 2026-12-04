@@ -1,0 +1,387 @@
+// LMAP-EH: the decision half of Lair src/desktop/update/feed.ts (commit 654d6c67), ported from hand/updfeed.rs with
+// the same structure. The host parses the URL and the JSON, verifies the signature and passes per-field values and
+// flags; refusal codes are 0 = pass, else the first failing check in the TS order (README.md "Codes"). Lengths are
+// UTF-16 units counted from UTF-8 bytes.
+
+// ---------------------------------------------------------------- constant tables (cited, not pieces)
+// DESKTOP_ASSET_KEYS (asset-keys.ts:5): key codes 0 darwin-arm64, 1 win32-x64, 2 linux-x64, 3 linux-arm64.
+pub fn desktop_key_count() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+// LINK_ASSET_KEYS (asset-keys.ts:8): key codes 4 linux-x64-deb, 5 linux-arm64-deb.
+pub fn link_key_count() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+// SERVER_ASSET_KEYS (types.ts:17): key codes 6 server-linux-x64, 7 server-linux-arm64, 8 server-darwin-arm64.
+pub fn server_key_count() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+// RELEASE_NOTE_KIND_ORDER (shared/release-notes.ts:26): kind codes 0 notice, 1 new, 2 improved, 3 fixed.
+pub fn note_kind_count() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+// CHANGES_MAX_ITEMS (feed.ts:100)
+pub fn changes_max_items() -> i64
+  ensures result == 30
+{
+  return 30;
+}
+
+// CHANGES_MAX_TEXT (feed.ts:101)
+pub fn changes_max_text() -> i64
+  ensures result == 300
+{
+  return 300;
+}
+
+// ---------------------------------------------------------------- text
+// Units a byte adds: 0 for a continuation byte (128..=191), 2 for a 4-byte lead (a surrogate pair), else 1.
+fn width(c: i64) -> i64
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures c >= 240 ==> result == 2
+  ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
+{
+  if c >= 128 && c < 192 {
+    return 0;
+  }
+  if c >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// `s.length` (UTF-16 units).
+pub fn units(s: str) -> i64
+  ensures 0 <= result && result <= 2 * len(s)
+  ensures (forall k in 0..len(s): s[k] < 128) ==> result == len(s)
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s) && 0 <= n && n <= 2 * k
+    invariant (forall j in 0..k: s[j] < 128) ==> n == k
+    decreases len(s) - k
+  {
+    n = n + width(s[k]);
+    k = k + 1;
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------- allowedUrl (l14)
+// `protocol` 1 `https:`, 2 `http:`, 0 other or unparsable; `host` is the parsed `hostname` (LMAPBE-G1: host parse).
+// The host names are pinned by cases and mutants (string_eq is not usable in contracts, LMAPBZ-C1).
+pub fn allowed_url(protocol: i64, has_user: bool, has_pass: bool, host: str) -> bool
+  ensures (has_user || has_pass) ==> !result
+  ensures (!has_user && !has_pass && protocol == 1) ==> result
+  ensures (protocol != 1 && protocol != 2) ==> !result
+{
+  if has_user || has_pass {
+    return false;
+  }
+  if protocol == 1 {
+    return true;
+  }
+  return protocol == 2 && (string_eq(host, "127.0.0.1") || string_eq(host, "localhost"));
+}
+
+// ---------------------------------------------------------------- checkAsset (l66)
+// `/^[0-9a-f]{64}$/`
+pub fn sha_ok(s: str) -> bool
+  ensures result == (len(s) == 64 && (forall k in 0..len(s): (s[k] >= 48 && s[k] <= 57) || (s[k] >= 97 && s[k] <= 102)))
+{
+  if len(s) != 64 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < 64
+    invariant 0 <= k && k <= 64 && len(s) == 64
+    invariant forall j in 0..k: (s[j] >= 48 && s[j] <= 57) || (s[j] >= 97 && s[j] <= 102)
+    decreases 64 - k
+  {
+    let c: i64 = s[k];
+    if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// Codes: 0 ok, 1 assetShape, 2 assetUrl, 3 assetSha, 4 assetSize, 5 assetBuild, 6 assetBundleId, 7 assetExecutable.
+// `url_ok` = the url is a string and `allowed_url`; a non-string sha256 / build is passed as "".
+// `bundle_kind` / `exec_kind`: 0 absent, 1 string, 2 other.
+pub fn asset_code(is_obj: bool, url_ok: bool, sha256: str, size: i64, size_ok: bool, build: str, bundle_kind: i64,
+                  exec_kind: i64) -> i64
+  ensures 0 <= result && result <= 7
+  ensures !is_obj ==> result == 1
+  ensures (is_obj && !url_ok) ==> result == 2
+  ensures (result == 0) == (is_obj && url_ok && len(sha256) == 64
+    && (forall k in 0..len(sha256): (sha256[k] >= 48 && sha256[k] <= 57) || (sha256[k] >= 97 && sha256[k] <= 102))
+    && size_ok && size > 0 && len(build) > 0 && bundle_kind != 2 && exec_kind != 2)
+{
+  if !is_obj {
+    return 1;
+  }
+  if !url_ok {
+    return 2;
+  }
+  if !sha_ok(sha256) {
+    return 3;
+  }
+  if !size_ok || size <= 0 {
+    return 4;
+  }
+  if len(build) == 0 {
+    return 5;
+  }
+  if bundle_kind == 2 {
+    return 6;
+  }
+  if exec_kind == 2 {
+    return 7;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- checkInfo (l78)
+// Codes: 0 ok, 11 feedFormat, 12 feedChannel, 13 feedRelease, 14 feedFields, 15 feedStoreVersion, 16 feedNoAssets,
+// 17 feedServerAssets, `100 * (key + 1) + asset code` for the first failing asset in key order. `asset_codes` holds the
+// `asset_code` of the desktop + link keys (0..5, 0 when absent), `server_codes` of the server keys (6..8);
+// `server_kind` 0 absent, 1 object, 2 other.
+pub fn info_code(is_obj: bool, format_one: bool, channel: str, release: i64, release_ok: bool, version_str: bool,
+                 published_str: bool, notes_str: bool, store: i64, store_ok: bool, assets_obj: bool,
+                 asset_codes: [i64], server_kind: i64, server_codes: [i64]) -> i64
+  requires len(asset_codes) == 6 && len(server_codes) == 3
+  requires forall i in 0..6: 0 <= asset_codes[i] && asset_codes[i] <= 7
+  requires forall j in 0..3: 0 <= server_codes[j] && server_codes[j] <= 7
+  ensures (!is_obj || !format_one) ==> result == 11
+  ensures (is_obj && format_one && len(channel) == 0) ==> result == 12
+  ensures (result == 0) == (is_obj && format_one && len(channel) > 0 && release_ok && release > 0 && version_str
+    && published_str && notes_str && store_ok && store >= 0 && assets_obj && (forall i in 0..6: asset_codes[i] == 0)
+    && server_kind != 2 && (forall j in 0..3: server_codes[j] == 0))
+{
+  if !is_obj || !format_one {
+    return 11;
+  }
+  if len(channel) == 0 {
+    return 12;
+  }
+  if !release_ok || release <= 0 {
+    return 13;
+  }
+  if !version_str || !published_str || !notes_str {
+    return 14;
+  }
+  if !store_ok || store < 0 {
+    return 15;
+  }
+  if !assets_obj {
+    return 16;
+  }
+  let n: i64 = desktop_key_count() + link_key_count();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && n == 6
+    invariant forall k in 0..i: asset_codes[k] == 0
+    decreases n - i
+  {
+    let c: i64 = asset_codes[i];
+    if c != 0 {
+      return 100 * (i + 1) + c;
+    }
+    i = i + 1;
+  }
+  if server_kind == 2 {
+    return 17;
+  }
+  let mut j: i64 = 0;
+  while j < server_key_count()
+    invariant 0 <= j && j <= 3
+    invariant forall k in 0..j: server_codes[k] == 0
+    decreases 3 - j
+  {
+    let c: i64 = server_codes[j];
+    if c != 0 {
+      return 100 * (n + j + 1) + c;
+    }
+    j = j + 1;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- checkChanges (l103, l108)
+// `changeText`: 1..300 UTF-16 units (a non-string is passed as ""). Pinned exactly on ASCII texts.
+pub fn change_text_ok(text: str) -> bool
+  ensures len(text) == 0 ==> !result
+  ensures (forall k in 0..len(text): text[k] < 128) ==> result == (1 <= len(text) && len(text) <= 300)
+{
+  let u: i64 = units(text);
+  return u >= 1 && u <= changes_max_text();
+}
+
+// `version_same` = `changes` is an object, its `version` equals the info version and `items` is an array. `kinds` per
+// item: the kind code, -1 for a non-object item or a kind outside the table; a non-string ko / en is passed as "".
+// Texts cannot be read in a contract (LMAPDK-C1): the text checks are pinned by cases and mutants.
+pub fn changes_ok(version_same: bool, kinds: [i64], ko: Vec<String>, en: Vec<String>) -> bool
+  requires len(ko) == len(kinds) && len(en) == len(kinds)
+  ensures !version_same ==> !result
+  ensures (len(kinds) < 1 || len(kinds) > 30) ==> !result
+  ensures result ==> forall i in 0..len(kinds): 0 <= kinds[i] && kinds[i] < 4
+{
+  if !version_same {
+    return false;
+  }
+  let n: i64 = len(kinds);
+  if n < 1 || n > changes_max_items() {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant forall j in 0..i: 0 <= kinds[j] && kinds[j] < 4
+    decreases n - i
+  {
+    let k: i64 = kinds[i];
+    if k < 0 || k >= note_kind_count() {
+      return false;
+    }
+    if !change_text_ok(vec_get::<String>(ko, i)) || !change_text_ok(vec_get::<String>(en, i)) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- parseSignedFeed (l121)
+// `Object.prototype.hasOwnProperty.call(UPDATE_PUBLIC_KEYS, keyId)` (keys.ts:3, one key `preview-1`).
+pub fn key_known(key_id: str) -> bool
+  ensures len(key_id) != 9 ==> !result
+{
+  if len(key_id) != 9 {
+    return false;
+  }
+  return string_eq(key_id, "preview-1");
+}
+
+// Codes: 0 go on to `info_code`, 1 feedUnreadable, 2 feedOuter, 3 feedKeyUnknown, 4 feedSignature, 5 feedPayload.
+pub fn feed_code(json_ok: bool, outer_ok: bool, key_id: str, sig_good: bool, payload_ok: bool) -> i64
+  ensures !json_ok ==> result == 1
+  ensures (json_ok && !outer_ok) ==> result == 2
+  ensures (json_ok && outer_ok && len(key_id) != 9) ==> result == 3
+  ensures result == 0 ==> (json_ok && outer_ok && sig_good && payload_ok)
+  ensures 0 <= result && result <= 5
+{
+  if !json_ok {
+    return 1;
+  }
+  if !outer_ok {
+    return 2;
+  }
+  if !key_known(key_id) {
+    return 3;
+  }
+  if !sig_good {
+    return 4;
+  }
+  if !payload_ok {
+    return 5;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- platform keys (l141, l150, l164)
+// platform 0 darwin, 1 win32, 2 linux, -1 other; arch 0 arm64, 1 x64, -1 other; result a key code, -1 for null.
+pub fn platform_key(platform: i64, arch: i64) -> i64
+  ensures (platform == 0 && arch == 0) ==> result == 0
+  ensures (platform == 1 && arch == 1) ==> result == 1
+  ensures (platform == 2 && arch == 1) ==> result == 2
+  ensures (platform == 2 && arch == 0) ==> result == 3
+  ensures !((platform == 0 && arch == 0) || (platform == 1 && arch == 1) || (platform == 2 && (arch == 0 || arch == 1)))
+    ==> result == -1
+{
+  if platform == 0 && arch == 0 {
+    return 0;
+  }
+  if platform == 1 && arch == 1 {
+    return 1;
+  }
+  if platform == 2 && arch == 1 {
+    return 2;
+  }
+  if platform == 2 && arch == 0 {
+    return 3;
+  }
+  return -1;
+}
+
+pub fn link_key(platform: i64, arch: i64) -> i64
+  ensures (platform == 2 && arch == 1) ==> result == 4
+  ensures (platform == 2 && arch == 0) ==> result == 5
+  ensures !(platform == 2 && (arch == 0 || arch == 1)) ==> result == -1
+{
+  if platform == 2 && arch == 1 {
+    return 4;
+  }
+  if platform == 2 && arch == 0 {
+    return 5;
+  }
+  return -1;
+}
+
+pub fn server_asset_key(platform: i64, arch: i64) -> i64
+  ensures (platform == 2 && arch == 1) ==> result == 6
+  ensures (platform == 2 && arch == 0) ==> result == 7
+  ensures (platform == 0 && arch == 0) ==> result == 8
+  ensures !((platform == 0 && arch == 0) || (platform == 2 && (arch == 0 || arch == 1))) ==> result == -1
+{
+  if platform == 2 && arch == 1 {
+    return 6;
+  }
+  if platform == 2 && arch == 0 {
+    return 7;
+  }
+  if platform == 0 && arch == 0 {
+    return 8;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- pickUpdate (l157) / pickServerUpdate (l172)
+// `info.channel === UPDATE_CHANNEL` (types.ts:7).
+pub fn is_update_channel(channel: str) -> bool
+  ensures len(channel) != 7 ==> !result
+{
+  if len(channel) != 7 {
+    return false;
+  }
+  return string_eq(channel, "preview");
+}
+
+// `has_asset`: the info holds the asset of the key; `current_known`: `typeof current.release === 'number'`, `current`
+// its floor (NaN / +Infinity as i64::MAX, -Infinity as i64::MIN). True when the asset is returned.
+pub fn pick_update(channel: str, has_asset: bool, current_known: bool, current: i64, release: i64) -> bool
+  ensures (!has_asset || !current_known || len(channel) != 7) ==> !result
+  ensures result ==> release > current
+{
+  if !is_update_channel(channel) {
+    return false;
+  }
+  if !has_asset || !current_known {
+    return false;
+  }
+  return release > current;
+}
