@@ -936,43 +936,45 @@ strgrow.4:
   %t13 = select i1 %t12, i64 %t11, i64 1099511627776
   %t14 = icmp uge i64 %t13, %t5
   %t15 = select i1 %t14, i64 %t13, i64 %t5
-  %t16 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t4, i64 %t15, i64 1)
-  call void @pruv_handoff_update(ptr %t2, ptr %t16, i64 %t15)
+  %t16 = icmp ult i64 %t15, 8
+  %t17 = select i1 %t16, i64 8, i64 %t15
+  %t18 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t4, i64 %t17, i64 1)
+  call void @pruv_handoff_update(ptr %t2, ptr %t18, i64 %t17)
   br label %strready.5
 strready.5:
-  %t17 = phi ptr [%t2, %ok.1], [%t16, %strgrow.4]
-  %t18 = phi i64 [%t4, %ok.1], [%t15, %strgrow.4]
-  %t19 = getelementptr inbounds i8, ptr %t17, i64 %t3
-  call void @llvm.memcpy.p0.p0.i64(ptr %t19, ptr @.str.12, i64 2, i1 false)
-  %t20 = insertvalue { ptr, i64, i64 } zeroinitializer, ptr %t17, 0
-  %t21 = insertvalue { ptr, i64, i64 } %t20, i64 %t5, 1
-  %t22 = insertvalue { ptr, i64, i64 } %t21, i64 %t18, 2
-  store { ptr, i64, i64 } %t22, ptr %l2.title.a
-  %t23 = load { ptr, i64, i64 }, ptr %l2.title.a
+  %t19 = phi ptr [%t2, %ok.1], [%t18, %strgrow.4]
+  %t20 = phi i64 [%t4, %ok.1], [%t17, %strgrow.4]
+  %t21 = getelementptr inbounds i8, ptr %t19, i64 %t3
+  call void @llvm.memcpy.p0.p0.i64(ptr %t21, ptr @.str.12, i64 2, i1 false)
+  %t22 = insertvalue { ptr, i64, i64 } zeroinitializer, ptr %t19, 0
+  %t23 = insertvalue { ptr, i64, i64 } %t22, i64 %t5, 1
+  %t24 = insertvalue { ptr, i64, i64 } %t23, i64 %t20, 2
+  store { ptr, i64, i64 } %t24, ptr %l2.title.a
+  %t25 = load { ptr, i64, i64 }, ptr %l2.title.a
   store { ptr, i64, i64 } zeroinitializer, ptr %l2.title.a
-  %t24 = load ptr, ptr %l0.bytes.a
-  %t25 = load i64, ptr %l0.bytes.b
-  %t26 = load i64, ptr %l0.bytes.c
+  %t26 = load ptr, ptr %l0.bytes.a
+  %t27 = load i64, ptr %l0.bytes.b
+  %t28 = load i64, ptr %l0.bytes.c
   store ptr null, ptr %l0.bytes.a
   store i64 0, ptr %l0.bytes.b
   store i64 0, ptr %l0.bytes.c
-  %t27 = insertvalue %pruv_t_Item zeroinitializer, i64 14, 0
-  %t28 = insertvalue %pruv_t_Item %t27, i1 true, 1
-  %t29 = insertvalue %pruv_t_Item %t28, { ptr, i64, i64 } %t23, 2
-  %t30 = insertvalue { ptr, i64, i64 } undef, ptr %t24, 0
-  %t31 = insertvalue { ptr, i64, i64 } %t30, i64 %t25, 1
-  %t32 = insertvalue { ptr, i64, i64 } %t31, i64 %t26, 2
-  %t33 = insertvalue %pruv_t_Item %t29, { ptr, i64, i64 } %t32, 3
-  store %pruv_t_Item %t33, ptr %sp3
+  %t29 = insertvalue %pruv_t_Item zeroinitializer, i64 14, 0
+  %t30 = insertvalue %pruv_t_Item %t29, i1 true, 1
+  %t31 = insertvalue %pruv_t_Item %t30, { ptr, i64, i64 } %t25, 2
+  %t32 = insertvalue { ptr, i64, i64 } undef, ptr %t26, 0
+  %t33 = insertvalue { ptr, i64, i64 } %t32, i64 %t27, 1
+  %t34 = insertvalue { ptr, i64, i64 } %t33, i64 %t28, 2
+  %t35 = insertvalue %pruv_t_Item %t31, { ptr, i64, i64 } %t34, 3
+  store %pruv_t_Item %t35, ptr %sp3
   store { ptr, i64, i64 } zeroinitializer, ptr %sp4
   call void @pruv_vpush__Item(ptr %sp4, ptr %sp3)
-  %t34 = load { ptr, i64, i64 }, ptr %sp4
+  %t36 = load { ptr, i64, i64 }, ptr %sp4
   call void @pruv_vdrop__u8(ptr %l2.title.a)
-  %t35 = load ptr, ptr %l0.bytes.a
-  %t36 = load i64, ptr %l0.bytes.b
-  %t37 = load i64, ptr %l0.bytes.c
-  call void @pruv_free_v2_nn(ptr %t35, i64 %t37, i64 1, i64 1)
-  store { ptr, i64, i64 } %t34, ptr %out
+  %t37 = load ptr, ptr %l0.bytes.a
+  %t38 = load i64, ptr %l0.bytes.b
+  %t39 = load i64, ptr %l0.bytes.c
+  call void @pruv_free_v2_nn(ptr %t37, i64 %t39, i64 1, i64 1)
+  store { ptr, i64, i64 } %t36, ptr %out
   ret void
 }
 

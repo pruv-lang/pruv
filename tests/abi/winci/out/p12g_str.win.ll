@@ -408,18 +408,20 @@ strgrow.3:
   %t9 = select i1 %t8, i64 %t7, i64 1099511627776
   %t10 = icmp uge i64 %t9, %t4
   %t11 = select i1 %t10, i64 %t9, i64 %t4
-  %t12 = call ptr @pruv_node_realloc_v1(ptr %t1, i64 %t3, i64 %t11, i64 1)
-  call void @pruv_handoff_update(ptr %t1, ptr %t12, i64 %t11)
+  %t12 = icmp ult i64 %t11, 8
+  %t13 = select i1 %t12, i64 8, i64 %t11
+  %t14 = call ptr @pruv_node_realloc_v1(ptr %t1, i64 %t3, i64 %t13, i64 1)
+  call void @pruv_handoff_update(ptr %t1, ptr %t14, i64 %t13)
   br label %strready.4
 strready.4:
-  %t13 = phi ptr [%t1, %ok.1], [%t12, %strgrow.3]
-  %t14 = phi i64 [%t3, %ok.1], [%t11, %strgrow.3]
-  %t15 = getelementptr inbounds i8, ptr %t13, i64 %t2
-  call void @llvm.memcpy.p0.p0.i64(ptr %t15, ptr @.str.4, i64 9, i1 false)
-  %t16 = insertvalue { ptr, i64, i64 } zeroinitializer, ptr %t13, 0
-  %t17 = insertvalue { ptr, i64, i64 } %t16, i64 %t4, 1
-  %t18 = insertvalue { ptr, i64, i64 } %t17, i64 %t14, 2
-  store { ptr, i64, i64 } %t18, ptr %out
+  %t15 = phi ptr [%t1, %ok.1], [%t14, %strgrow.3]
+  %t16 = phi i64 [%t3, %ok.1], [%t13, %strgrow.3]
+  %t17 = getelementptr inbounds i8, ptr %t15, i64 %t2
+  call void @llvm.memcpy.p0.p0.i64(ptr %t17, ptr @.str.4, i64 9, i1 false)
+  %t18 = insertvalue { ptr, i64, i64 } zeroinitializer, ptr %t15, 0
+  %t19 = insertvalue { ptr, i64, i64 } %t18, i64 %t4, 1
+  %t20 = insertvalue { ptr, i64, i64 } %t19, i64 %t16, 2
+  store { ptr, i64, i64 } %t20, ptr %out
   ret void
 }
 

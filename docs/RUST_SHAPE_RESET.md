@@ -415,6 +415,36 @@ Tightened after the debate (`0d3535db`):
 - Status: LMAP-AM cmdallows (command-allows.ts @657ef63e): rs/rust + rs/llvm all 6 functions run; 4272 judged cases, 0
   unexplained diffs (KD-1 at byte order); mutants 28/28; structure diff 0; perf debt PERFRM4-E1 (page 1.5/14x rs/rust,
   find 1.5x L) and rs/llvm PERFRM4-E3/LG-4 (find 12-31x, page 37-360x).
+- Status: LMAP-AN: bench/l3/textguards ports Lair 657ef63e text guards (evidence.ts `sentenceBefore` on UTF-16 units,
+  skills-off.ts `tomlString`, lair-link.ts `stripUnsafeText` / `decodeConfigText` / `encodeConfigText`, web/util.ts
+  `base64urlEncode`, sessions.ts `sessionTitleProblem`, net-redact.ts `redactPasswordQuery`): hand-first, structure diff 0,
+  14809 judged cases 0 unexplained on rs/rust and rs/llvm (no KD), mutants 21/21. Perf (PC lane) rs/rust 0.77-1.03x
+  with equal allocations except toml 1.11x (LMAPAN-P1); rs/llvm 0.97-1.40x, redact 1.81x and toml 2.52x at L (LMAPAN-P2). New gaps: LMAPAN-P1, LMAPAN-P2.
+- Status: LMAP-AQ bench/l3/elicitform (Lair 6b68cbdf src/logic/elicitation.ts: ELICITATION_TEXT, points, calendarDate, validDate, validDateTime, validEmail, validUri, and the text branch of checkElicitationContent as text_problem): 20497 judged cases, 0 unexplained differences on rs/rust and rs/llvm, KD-1 lone surrogate (spec judge, 40 cases), mutants 23/23, structure diff 0, perf Pruv/hand 0.93-1.01, 0 allocations. Gaps: none.
+- Status: LMAP-AP rolepick (Lair 6b68cbdf role-policy.ts: tierOf, pickEffort, fillSlot, fillPreset roles, mergeRoleSlots,
+  appUse, roleDefaultMode): hand-first, 27/27 fns same order; 4583 cases 0 unexplained on rs/rust + rs/llvm (KD-2 by
+  spec); mutants 15/15; rs/rust perf ≤ 1.0x except effort M 1.12 (noise, ~550 ns); rs/llvm fillSlot/fillPreset wait
+  LMAPAJ-G1 (exact error checked), effort 3-13x from the Vec<String> param view rebuild (binding); perf carried (lane
+  load not recorded).
+- Status: LMAP-AO bench/l3/unidiff (Lair 6b68cbdf unified-diff.ts, whole file: summarizeDiff as paths/kinds/added/
+  removed/dropped entries, stripPrefix, withPatchPaths with paths + roots list): hand first, 33 fns, structure diff 0;
+  4172 judged cases 0 unexplained on rs/rust and rs/llvm (KD-1 ASCII trim/`\S`: 1204 by spec; counts >= 2^53 saturate,
+  unobservable); rs/llvm withPatchPaths wait LMAPAJ-G1 (exact codegen/unsupported_type, 426 W cells); mutants 19 (15
+  detected, 2 verifier, 2 equivalent documented); perf Mac (load 20-45, carried) 0.93-1.05 both back ends, allocations
+  equal; Map merge as Vec + linear find is O(files^2) (~88% of the 5 MB / 5000-file cell), same as hand.
+- Status: LMAP-AS (suspendparts, Lair 6b68cbdf tab-suspend.ts 6-51 + reply-parts.ts 5-17): hand + Pruv same structure (23 fns),
+  3370 judged cases 0 unexplained on rs/rust and rs/llvm (KD-1 ASCII trim intent 247, KD-2 cut pair 0 diff),
+  mutants 25/25; perf rs/llvm 0.91-1.03, rs/rust parts 1.03, plan 1.60-1.73 = LMAPI-N2 (entry forall requires);
+  gaps LMAPAS-G1 (Option<String> param), LG-11 (Option<Vec<String>> result).
+- Status: LMAP-AR mdpage (Lair 6b68cbdf mdPage / mdCopyFits): hand-first, same structure; Node judge 4897 cases, rs/rust 0
+  unexplained (KD-1 NaN offset, KD-2 lone surrogate = U+FFFD); rs/llvm wait (LMAPAR-G1 f64 host entry + String);
+  verified build blocked by start_of i64(f64) (LG-20/LMAPF-G3) → --no-verify; perf 0.91-1.18x under --no-verify.
+- Status: LG-LLVM-4: partly closed (2026-12-04), abb80c4a + f0e7cc51 (audit nit). rs/llvm takes a read `Vec<String>` entry param next to read
+  str / bool / int / vector params (LG-13 LLVM half; shelldeleg target/mark and browserrisk grants run, 0 differences);
+  the Rust binding's typed entry skips per-element owned/UTF-8 checks (LMAPAP-P1 binding cause). Carried: take [u8]
+  entry (LMAPAL-G3), Result<String,E> result (textout G3), cut_title 1.7x, family 1.5x, origins feat, LGLLVM2-C1..C3,
+  LMAPAN-P2, LMAPAP-P1 per-call view copy.
+- Status: GATE-FLAKE-1: closed (2026-12-04), 58f06b40. end_defer runtime tests assumed timing the spec does not promise (a data event read both streams and revealed stderr's end before the end event); loops now read only streams with bytes outstanding, R-6n-2a note added; 500 loops x 6 binaries under load, 0 failures.
 
 ## 9. Toward replacing Lair
 
