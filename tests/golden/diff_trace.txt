@@ -1332,6 +1332,10 @@ must_reject|tests/must_reject/lgaps9_str_bytes_escape.pruv	1 case: obl=0 1	defau
 must_reject|tests/must_reject/lgaps9_str_bytes_len.pruv	1 case: obl=1 1	default=c1c8253b5814
 must_reject|tests/must_reject/lgaps9_views_subview_len.pruv	1 case: obl=5 1	default=b664f1052678
 must_reject|tests/must_reject/lgaps9_views_subview_sum.pruv	1 case: obl=5 1	default=520fbd25b7f7
+must_reject|tests/must_reject/m12_09_cast.pruv	1 case: obl=1 1	default=b9714fead431
+must_reject|tests/must_reject/m12_09_mixed.pruv	1 case: obl=0 1	default=7a934b95f60e
+must_reject|tests/must_reject/m12_09_u8_payload.pruv	1 case: obl=0 1	default=81bc1b98b31d
+must_reject|tests/must_reject/m12_09_unguarded.pruv	1 case: obl=1 1	default=171189dd3890
 must_reject|tests/must_reject/p12a_inout_u8_entry.pruv	1 case: obl=0 1	default=c7ad0618823e
 must_reject|tests/must_reject/p12b_legacy_deferred.pruv	1 case: obl=0 1	default=d97c1e5328f9
 must_reject|tests/must_reject/p12b_llvm_tuple.pruv	1 case: obl=0 1	default=c0f6163aeb7a
@@ -1347,6 +1351,7 @@ must_reject|tests/must_reject/p13_g4_reject_capture.pruv	1 case: obl=0 1	default
 must_reject|tests/must_reject/p13_g4_reject_ensures.pruv	1 case: obl=0 1	default=e9451dc59226
 must_reject|tests/must_reject/p13_g4_reject_recursion.pruv	1 case: obl=0 1	default=5e0337600482
 must_reject|tests/must_reject/p13_g4_reject_requires.pruv	1 case: obl=0 1	default=3537c5724c5a
+must_reject|tests/must_reject/p13_real_foreign_nested_u16.pruv	1 case: obl=0 1	default=5f2ca54e2514
 must_reject|tests/must_reject/p13_reject_alias_mut.pruv	1 case: obl=0 1	default=9f1dd686cea5
 must_reject|tests/must_reject/p13_reject_alias_read.pruv	1 case: obl=0 1	default=9f1dd686cea5
 must_reject|tests/must_reject/p13_reject_body.pruv	1 case: obl=1 1	default=d25c2c856cf9
@@ -1529,6 +1534,7 @@ must_reject|tests/must_reject/p6_some_pattern.pruv	1 case: obl=0 1	default=f2b8e
 must_reject|tests/must_reject/p6_tuple_struct.pruv	1 case: obl=0 1	default=e6fce23e6fbf
 must_reject|tests/must_reject/p7_array_char_type.pruv	1 case: obl=0 1	default=438e6e43a820
 must_reject|tests/must_reject/p7_array_type.pruv	1 case: obl=0 1	default=a6a0f187cdef
+must_reject|tests/must_reject/p7_byte_u_escape.pruv	1 case: obl=0 1	default=366e322c0d39
 must_reject|tests/must_reject/p7_char_cast_bool.pruv	1 case: obl=0 1	default=52df34e771b1
 must_reject|tests/must_reject/p7_char_contract_cast.pruv	1 case: obl=0 1	default=67592bc66df0
 must_reject|tests/must_reject/p7_char_index.pruv	1 case: obl=0 1	default=5e669b97dfb4
@@ -1567,6 +1573,8 @@ must_reject|tests/must_reject/p7_fixed_contract.pruv	1 case: obl=2 1	default=379
 must_reject|tests/must_reject/p7_fixed_contract_ensures.pruv	1 case: obl=1 1	default=cfda170bd53c
 must_reject|tests/must_reject/p7_fixed_contract_enum_lit.pruv	1 case: obl=0 1	default=6e102885cb0d
 must_reject|tests/must_reject/p7_fixed_contract_struct_lit.pruv	1 case: obl=0 1	default=fd1416fb6616
+must_reject|tests/must_reject/p7_fixed_contract_struct_lit_forall.pruv	1 case: obl=0 1	default=202fde482399
+must_reject|tests/must_reject/p7_fixed_contract_struct_rep_forall.pruv	1 case: obl=0 1	default=202fde482399
 must_reject|tests/must_reject/p7_fixed_copy.pruv	1 case: obl=0 1	default=5a12123e57da
 must_reject|tests/must_reject/p7_fixed_count.pruv	1 case: obl=0 1	default=eac4e4636f57
 must_reject|tests/must_reject/p7_fixed_enum_eq.pruv	1 case: obl=0 1	default=c9d0249740dc
@@ -1759,6 +1767,18 @@ must_reject|tests/must_reject/r6e_25_deque_scalar.pruv	1 case: obl=0 1	default=7
 must_reject|tests/must_reject/r6e_25_deque_second.pruv	1 case: obl=3 1	default=a07b8ebd3fae
 must_reject|tests/must_reject/r6e_25_deque_shift_index.pruv	1 case: obl=2 1	default=d29c225fcd40
 must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: obl=0 1	default=b1254d861fdc
+must_reject|tests/must_reject/r6f_11_u16_option_result.pruv	1 case: obl=0 1	default=6d314ac7acf8
+must_reject|tests/must_reject/r6f_12_inout_vec_string.pruv	1 case: obl=0 1	default=bbcf879af797
+must_reject|tests/must_reject/r6f_12_option_vec_string.pruv	1 case: obl=0 1	default=ed82b001a59b
+must_reject|tests/must_reject/r6f_7_escape.pruv	1 case: obl=0 1	default=189a04fa4514
+must_reject|tests/must_reject/r6f_7_from_dup.pruv	1 case: obl=0 1	default=7200c70da04b
+must_reject|tests/must_reject/r6f_7_from_empty.pruv	1 case: obl=0 1	default=4158b7f608db
+must_reject|tests/must_reject/r6f_7_from_inout.pruv	1 case: obl=0 1	default=d71a258b8c1a
+must_reject|tests/must_reject/r6f_7_utf8_boundary.pruv	1 case: obl=2 1	default=ee984c93383b
+must_reject|tests/must_reject/r6f_7_utf8_invalid.pruv	1 case: obl=2 1	default=8b865f5f2b0b
+must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: obl=0 1	default=d506cce5bd97
+must_reject|tests/must_reject/r6f_8_string_error.pruv	1 case: obl=0 1	default=9c7171c1e816
+must_reject|tests/must_reject/r6f_9_inout_vec_string.pruv	1 case: obl=0 1	default=00830f758e47
 must_reject|tests/must_reject/r6p19_arg.pruv	1 case: obl=0 1	default=78c4c713bb2f
 must_reject|tests/must_reject/r6p19_arg_order.pruv	1 case: obl=0 1	default=48683ab0b9ff
 must_reject|tests/must_reject/r6p19_array_result.pruv	1 case: obl=0 1	default=6f2706b10bd9
@@ -2632,6 +2652,7 @@ runtime|tests/runtime/lgaps17_utf8_subspan.pruv	1 case: obl=77 1	default=fc9dc2b
 runtime|tests/runtime/lgaps18_word_mask.pruv	1 case: obl=78 1	default=588c0c04e59d
 runtime|tests/runtime/lgaps20_option_fixed.pruv	1 case: obl=30 1	default=2c9c616f3b05
 runtime|tests/runtime/lgaps9_str_bytes.pruv	1 case: obl=24 1	default=31a4b8911553
+runtime|tests/runtime/m12_09_u64_enum.pruv	1 case: obl=13 1	default=8ba53bd1b4ed
 runtime|tests/runtime/p12h_owned.pruv	1 case: obl=0 1	default=81d2ede11bd3
 runtime|tests/runtime/p12h_requires.pruv	1 case: obl=1 1	default=82ccd473a953
 runtime|tests/runtime/p12h_trusted.pruv	1 case: obl=0 1	default=5800168507f8
@@ -2643,6 +2664,7 @@ runtime|tests/runtime/p12i_requires_off.pruv	1 case: obl=1 1	default=fab2f4e1f9b
 runtime|tests/runtime/p12i_take_arrays.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/p12i_units.pruv	1 case: obl=0 1	default=c795bdced345
 runtime|tests/runtime/p12i_wrapping.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/p13_once_field_u16.pruv	1 case: obl=7 1	default=ae123999007b
 runtime|tests/runtime/p17b_rt_text_budget.pruv	1 case: obl=24 1	default=ca9f9c4b1477
 runtime|tests/runtime/p17b_rt_text_i64.pruv	1 case: obl=54 1	default=5100e088c2e6
 runtime|tests/runtime/p1_r_bounds.pruv	1 case: obl=9 1	default=77d824b47af1

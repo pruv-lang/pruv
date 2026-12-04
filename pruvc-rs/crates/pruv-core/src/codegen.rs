@@ -1705,6 +1705,9 @@ struct Gen<'a> {
     raw_items: Vec<(String, String, String, Vec<String>)>,
     /// G4 A2: the host entries (Rust names)
     entries: HashSet<String>,
+    /// PERFRM4-E1: (function, parameter) whose `Vec<String>` elements are length-checked where they are read
+    /// (vec_get) instead of by a per-call loop in the entry glue (see lazy_elem_params)
+    lazy_elems: HashSet<(String, String)>,
     /// G4 A2: some function needs the runtime contract helpers (explicit mode)
     checks_needed: bool,
     /// G4 A2: function name -> its explicit-mode attributes (empty outside explicit mode)
@@ -1880,8 +1883,12 @@ impl<'a> Gen<'a> {
             has_cidx_u8: false,
             diag: None,
             lg: HashSet::new(),
+            lazy_elems: HashSet::new(),
             body_named: HashSet::new(),
         };
+        if verified {
+            g.lazy_elems = lazy_elem_params(prog, &g.entries);
+        }
         // T0 (TIDY_SPEC 4.8 item 4): `lg` = functions without a requires whose public Rust item takes an array or str
         // (legacy: every non-private function; explicit mode: host entries). Like a function with a requires, such a
         // function has a private body f__pruv_body and a public wrapper f that checks every array / str length against
@@ -5857,6 +5864,19 @@ pruv_hi <= (pruv_b.len() as i128) && \
 
     /// executable catalog operation -> call of its private boundary helper
     fn catalog_call(&mut self, x: &Call) -> R<String> {
+        let base = self.catalog_call_base(x)?;
+        // PERFRM4-E1: an element of a host `Vec<String>` (lazy_elem_params) is checked against 2^40 where it is read
+        if x.name == "vec_get" && x.ty.as_deref() == Some("str") {
+            if let Some(Expr::Var(v)) = x.args.first() {
+                if self.lazy_elems.contains(&(self.function_name.clone(), v.name.clone())) {
+                    return Ok(format!("(match {base} {{ pruv_e => {{ if (pruv_e.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (str length)\", pruv_e.len()); }} pruv_e }} }})"));
+                }
+            }
+        }
+        Ok(base)
+    }
+
+    fn catalog_call_base(&mut self, x: &Call) -> R<String> {
         if x.name == "vec_pop" {
             if let Some(list) = self.view_list_arg(x) {
                 // L3-VP: hand `parts.pop();` (the verifier proves `len(parts) >= 1`); not a catalog helper
@@ -6010,6 +6030,17 @@ pruv_hi <= (pruv_b.len() as i128) && \
         if x.name == "string_eq" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             return self.string_eq(x);
+        }
+        // PERFRM4-E2: verified code proved `len(s) + len(text) <= 2^40` at the call (symbolic.rs call_requires), so
+        // `string_push_str(move s, t)` is hand `{ let mut s = s; s.push_str(t); s }` without the wrapper's re-check.
+        // Other code (unverified, `--foreign-checks all`, a trusted function, cost mode) keeps the wrapper.
+        if x.name == "string_push_str" && x.args.len() == 2 && !self.cost && !self.fmap.contains_key(&x.name)
+            && self.unchecked_collections()
+        {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            let s = self.e(&x.args[0])?;
+            let t = self.arr_ref(&x.args[1])?;
+            return Ok(format!("{{ let mut pruv_s: ::std::string::String = {s}; pruv_s.push_str({t}); pruv_s }}"));
         }
         if x.name == "vec_get" && x.ty.as_deref() == Some("str") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
@@ -8286,9 +8317,104 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     let mut lines: Vec<_> = f.params.iter().filter(|p| p.ty.starts_with("vec<")
         || p.ty == "string" && g.raw.as_deref() == Some("crate")
         || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string() || u16_option(&p.ty))
-        .flat_map(|p| visit(&GType::from_key(&p.ty), &p.name, g, &mut helpers)).collect();
+        .flat_map(|p| {
+            if g.lazy_elems.contains(&(f.name.clone(), p.name.clone())) {
+                // PERFRM4-E1: the elements are checked where they are read; only the vector length here
+                return vec![format!("if ({}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {}.len()); }}", p.name, p.name)];
+            }
+            visit(&GType::from_key(&p.ty), &p.name, g, &mut helpers)
+        }).collect();
     lines.extend(helpers.into_values());
     lines
+}
+
+/// PERFRM4-E1: the `Vec<String>` parameters of host entries whose elements need no per-call loop in the entry glue.
+/// The model bounds every str by 2^40, and the entry glue used to establish that for each element of a host vector with
+/// an O(n) loop that hand Rust does not have. An element that the program never reads cannot change its result, so it
+/// is enough to check each element where it is read. A parameter qualifies when every mention of it (requires, ensures,
+/// body) is `len(p)`, `vec_get(p, i)` (a str read), or the whole `p` passed to a user function parameter that qualifies
+/// in turn; then every function in that closure checks its `vec_get` reads (codegen catalog_call). Any other mention (a
+/// whole-vector catalog call, a shadowing `let`, an index, a struct field) keeps the loop.
+fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> HashSet<(String, String)> {
+    use crate::foreign_shim::{walk_expr, walk_stmts, Node};
+    let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let plain = |f: &Function, q: &str| -> bool {
+        f.foreign.is_none() && !f.trusted()
+            && f.params.iter().any(|p| p.name == q && p.ty == "vec<string>" && !p.take && p.mode_pos.is_none() && !p.by_ref)
+    };
+    // the callee parameters `q` is passed to whole, or None when some mention does not qualify
+    let local = |f: &Function, q: &str| -> Option<Vec<(String, String)>> {
+        let (mut total, mut ok, mut bad) = (0usize, 0usize, false);
+        let mut edges = Vec::new();
+        let mut visit = |n: Node<'_>| match n {
+            Node::Let(l) if l.name == q => bad = true,
+            Node::ForMap(_) | Node::Let(_) => {}
+            Node::Expr(e) => match e {
+                Expr::Var(v) if v.name == q => total += 1,
+                Expr::Move(v) if v.name == q => total += 1,
+                Expr::Call(c) => {
+                    let whole = |a: &Expr| matches!(a, Expr::Var(v) if v.name == q) || matches!(a, Expr::Move(v) if v.name == q);
+                    if (c.name == "len" && c.args.len() == 1 || c.name == "vec_get" && c.ty.as_deref() == Some("str"))
+                        && c.args.first().is_some_and(whole) && !fns.contains_key(c.name.as_str())
+                    {
+                        ok += 1;
+                        return;
+                    }
+                    if let Some(h) = fns.get(c.name.as_str()) {
+                        for (k, a) in c.args.iter().enumerate() {
+                            if whole(a) {
+                                match h.params.get(k) {
+                                    Some(hp) if plain(h, &hp.name) => {
+                                        ok += 1;
+                                        edges.push((h.name.clone(), hp.name.clone()));
+                                    }
+                                    _ => bad = true,
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            },
+        };
+        for e in f.requires.iter().chain(f.ensures.iter()) {
+            walk_expr(e, &mut visit);
+        }
+        walk_stmts(&f.body, &mut visit);
+        (!bad && ok == total).then_some(edges)
+    };
+    let mut out = HashSet::new();
+    for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
+        for p in &f.params {
+            if !plain(f, &p.name) {
+                continue;
+            }
+            let mut closure: Vec<(String, String)> = vec![(f.name.clone(), p.name.clone())];
+            let mut i = 0;
+            let mut fine = true;
+            while i < closure.len() {
+                let (fname, q) = closure[i].clone();
+                i += 1;
+                match fns.get(fname.as_str()).filter(|g| plain(g, &q)).and_then(|g| local(g, &q)) {
+                    Some(edges) => {
+                        for e in edges {
+                            if !closure.contains(&e) {
+                                closure.push(e);
+                            }
+                        }
+                    }
+                    None => {
+                        fine = false;
+                        break;
+                    }
+                }
+            }
+            if fine {
+                out.extend(closure);
+            }
+        }
+    }
+    out
 }
 
 /// T0: the parameters whose length the public entry checks against 2^40 (arrays, including inout arrays, and str)

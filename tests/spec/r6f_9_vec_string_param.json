@@ -3,7 +3,8 @@
     "pub fn total(words: &::std::vec::Vec<::std::string::String>) -> i64",
     "pub fn keep(words: ::std::vec::Vec<::std::string::String>) -> i64",
     "if (words.len() as u64) > (1u64 << 40)",
-    "for pruv_elem in words.iter() { if (pruv_elem.len() as u64) > (1u64 << 40)"
+    "for pruv_elem in words.iter() { if (pruv_elem.len() as u64) > (1u64 << 40)",
+  "pruv_e => { if (pruv_e.len() as u64) > (1u64 << 40) { panic!(\"pruv: invalid representation: {} (str length)\""
   ],
   "run": {
     "backends": [

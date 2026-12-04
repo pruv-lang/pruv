@@ -2339,6 +2339,10 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   take a read `words: Vec<String>` (Rust `&::std::vec::Vec<::std::string::String>`) or `take words: Vec<String>`
   (Rust `::std::vec::Vec<::std::string::String>`, moved into the body without a copy). Like R-6p-8 the entry checks
   the vector length and every string length against 2^40 before the body (`pruv: invalid representation`).
+  PERFRM4-E1 (2026-12-04): in verified Rust output a read parameter whose every mention is `len(words)`,
+  `vec_get(words, i)` or the whole vector passed to a function parameter of the same kind checks each string where
+  `vec_get` reads it instead, with the same message, so a call that never reads an element has no per-element loop
+  (an unread element cannot change the result). Other parameters, `take` ones and `--no-verify` keep the loop.
   An `inout` `Vec<String>` stays `type/entry_signature`. LLVM and its bindings reject the entry with
   `codegen/unsupported_type`. Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv), [LLVM](tests/spec/r6f_9_llvm.pruv).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
