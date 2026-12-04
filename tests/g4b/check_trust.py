@@ -655,6 +655,8 @@ def case_inline_catalog(h):
     res = h.compile(d / "root.pruv", flags=())
     basic("inline catalog", res)
     for label, r in res.items():
+        if label != "rs":   # the frozen Python compiler (--vs-py) has no in-place push
+            continue
         tag = "inline catalog [%s]" % label
         text = r.out.read_text(encoding="utf-8") if r.out.is_file() else ""
         check(tag + ": in-place push and helper both emitted", "w.push(1i64);" in text and "pruv_g6_vec_push__i(" in text,

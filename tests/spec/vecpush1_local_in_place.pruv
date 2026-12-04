@@ -1,7 +1,8 @@
 // spec: R-6d-2 accept
 // VEC-PUSH-1: `w = vec_push::<T>(move w, x)` on a local pushes in place in verified Rust
 // (`w.push(x);`, `push_back` on a deque): no by-value helper, no Vec header round trip, no 2^40 length check (the
-// verifier proves `len(w) < 2^40` at the call). Unverified code keeps the checked helper.
+// verifier proves `len(w) < 2^40` at the call). `out = string_push_str(move out, t)` on a local is `out.push_str(t);`.
+// Unverified code keeps the checked helpers.
 struct D { n: i64, tag: String }
 
 fn table(p: [i64]) -> Vec<i64> ! alloc
@@ -63,11 +64,28 @@ fn queue(n: i64) -> i64 ! alloc
   return len(q);
 }
 
+fn joined(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 50
+  ensures result == 2 * n
+{
+  let mut out: String = string_from("");
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) == 2 * i
+    decreases n - i
+  {
+    out = string_push_str(move out, "ab");
+    i = i + 1;
+  }
+  return len(out);
+}
+
 pub fn checksum() -> i64 ! alloc {
   let p: [i64; 4] = [1, 2, 3, 4];
   let t: Vec<i64> = add_two(table(p), 7);
   let s: Vec<String> = names(3);
   let q: i64 = queue(5);
+  let j: i64 = joined(3);
   let mut mid: i64 = 0;
   if len(t) == 6 {
     let x: i64 = vec_get::<i64>(t, 3);
@@ -76,5 +94,5 @@ pub fn checksum() -> i64 ! alloc {
       mid = x * 10000 + y * 1000;
     }
   }
-  return len(t) * 100000 + mid + len(s) * 10 + q;
+  return len(t) * 100000 + mid + len(s) * 10 + q + j * 1000000;
 }

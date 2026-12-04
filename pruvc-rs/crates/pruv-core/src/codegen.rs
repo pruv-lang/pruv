@@ -6202,6 +6202,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
     /// checks the requires and postconditions and charges the budget.
     /// SD-LANG-13: a field place `P.f = string_push_char(move P.f, c)` is `P.f.push(c);` and
     /// `string_prepend_char` is `P.insert(0, c);` (same requires `len + 4 <= 2^40`, same result string).
+    /// VEC-PUSH-1: `P = string_push_str(move P, t)` on the same place is `P.push_str(t);` (PERFRM4-E2's proof of
+    /// `len(s) + len(t) <= 2^40`) instead of moving the string through `{ let mut pruv_s = P; ..; pruv_s }`.
     /// R-6e-4 / VEC-PUSH-1: `P = vec_push::<T>(move P, x)` on one place (a field path, or since VEC-PUSH-1 a
     /// mutable local) emits `P.push(x);` (`push_back` on a deque) instead of moving the vector header
     /// through the by-value catalog helper and back. Only under the R-6d-2 condition: verified code proved the
@@ -6228,6 +6230,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
     fn push_char_in_place(&mut self, ind: usize, name: &str, fields: &[String], call: &Call) -> R<bool> {
         let method = match call.name.as_str() {
             "string_push_char" => "push",
+            "string_push_str" => "push_str",
             "string_prepend_char" => "insert",
             "string_truncate" => "truncate",
             _ => return Ok(false),
@@ -6235,7 +6238,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         if self.fmap.contains_key(&call.name) || self.cost
             || !self.unchecked_collections()
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
-            || !call.args.get(1).is_some_and(|c| method == "truncate" || is_char_key(expr_ty(c).as_deref()))
+            || !call.args.get(1).is_some_and(|c| matches!(method, "truncate" | "push_str") || is_char_key(expr_ty(c).as_deref()))
             || (!self.boxed.is_empty() && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
         {
             return Ok(false);
@@ -6243,7 +6246,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let (_, src) = crate::foreign_shim::inst_types(call);
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
         let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
-        let c = self.e(&call.args[1])?;
+        let c = if method == "push_str" { self.arr_ref(&call.args[1])? } else { self.e(&call.args[1])? };
         let args = match method {
             "insert" => format!("0, {c}"),
             // SD-LANG-16 (R-6g8-2d): verified code proved 0 <= m <= len at a char boundary

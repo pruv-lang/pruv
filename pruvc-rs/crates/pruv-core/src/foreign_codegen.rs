@@ -115,6 +115,9 @@ pub struct ForeignGen {
     items: Vec<(String, String)>,
     /// manifest: executable catalog instances in first-use order: (op, type_args)
     catalog: Vec<(String, Vec<String>)>,
+    /// catalog entries listed by an in-place use (record_inline_catalog) and not yet by a helper: the first helper of
+    /// the same op and types takes that entry over instead of listing it again
+    inline_only: Vec<(String, Vec<String>)>,
     /// trusted fn names called from an emitted function
     pub called: HashSet<String>,
     op: String,
@@ -135,6 +138,7 @@ impl ForeignGen {
             budget,
             items: Vec::new(),
             catalog: Vec::new(),
+            inline_only: Vec::new(),
             called: HashSet::new(),
             op: String::new(),
             cur_pkg: None,
@@ -312,6 +316,7 @@ impl ForeignGen {
         self.record_pkg_catalog(op, targs.clone());
         let entry = (op.to_string(), targs);
         if !self.catalog.contains(&entry) {
+            self.inline_only.push(entry.clone());
             self.catalog.push(entry);
         }
     }
@@ -341,9 +346,12 @@ impl ForeignGen {
                 text = with_lifetime(&text, &name, &rty_g(&low[0], false));
             }
             self.items.push((name.clone(), text));
-            // an in-place use of the same op and types (record_inline_catalog) may have listed it already
+            // one entry per helper (a Vec and a VecDeque helper of one type list it twice), but an in-place use of the
+            // same op and types (record_inline_catalog) may have listed it already
             let entry = (op.to_string(), src.iter().map(format_type).collect());
-            if !self.catalog.contains(&entry) {
+            if let Some(i) = self.inline_only.iter().position(|e| *e == entry) {
+                self.inline_only.swap_remove(i);
+            } else {
                 self.catalog.push(entry);
             }
         }
