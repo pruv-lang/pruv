@@ -1,0 +1,14 @@
+// spec: R-6g6-3a accept
+// LMAPCA-G1: string_eq takes a borrowed subview str range on either side, so startsWith / endsWith compare the
+// range in place (hand `&s[a..b] == "lit"`) instead of a byte loop.
+pub fn ends_ts(s: str) -> bool
+{
+  if len(s) < 3 || !is_char_boundary(s, len(s) - 3) { return false; }
+  return string_eq(subview(s, len(s) - 3, len(s)), ".ts");
+}
+
+pub fn starts_ab(s: str) -> bool
+{
+  if len(s) < 2 || !is_char_boundary(s, 2) { return false; }
+  return string_eq("ab", subview(s, 0, 2));
+}

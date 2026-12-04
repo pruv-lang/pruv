@@ -1917,6 +1917,7 @@ must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: error type/inout_arg
 must_reject|tests/must_reject/r6f_11_u16_option_result.pruv	1 case: error type/entry_signature 1	check=95f91f97404c
 must_reject|tests/must_reject/r6f_12_inout_vec_string.pruv	1 case: error type/entry_signature 1	check=a14ce49c1cf6
 must_reject|tests/must_reject/r6f_12_option_vec_string.pruv	1 case: error type/entry_signature 1	check=18ad63c1170b
+must_reject|tests/must_reject/r6f_16_option_vec_field.pruv	1 case: error type/entry_signature 1	check=e4369953bede
 must_reject|tests/must_reject/r6f_7_escape.pruv	1 case: error type/borrow_escape 1	check=43269fb78530
 must_reject|tests/must_reject/r6f_7_from_dup.pruv	1 case: error type/borrow_signature 1	check=bda465fe90f0
 must_reject|tests/must_reject/r6f_7_from_empty.pruv	1 case: error type/borrow_signature 1	check=180fdafd8c0f
@@ -4171,6 +4172,7 @@ mutate|tests/must_reject/r6e_25_deque_vec.pruv	6 cases: error parse/syntax 4, er
 mutate|tests/must_reject/r6f_11_u16_option_result.pruv	6 cases: ok 4, error type/entry_signature 2	0/check=fd914019f86a	1/check=fd914019f86a	2/check=3636dc4bc564	3/check=fd914019f86a	4/check=fd914019f86a	5/check=172ef5fcc5ab
 mutate|tests/must_reject/r6f_12_inout_vec_string.pruv	6 cases: error parse/reserved_name 2, error type/entry_signature 2, error parse/	0/check=a3477bb0d6dd	1/check=59a38874f6ea	2/check=148649e7fa88	3/check=fd914019f86a	4/check=34f434a5b9de	5/check=d45301e5e3bb
 mutate|tests/must_reject/r6f_12_option_vec_string.pruv	6 cases: error type/entry_signature 3, error parse/reserved_name 1, error parse/	0/check=b0e0699cb60d	1/check=4db513edd66a	2/check=93976c7c7df4	3/check=9b5b43819e06	4/check=7a4cead6ec83	5/check=8dd172936e5e
+mutate|tests/must_reject/r6f_16_option_vec_field.pruv	6 cases: error parse/syntax 3, error type/entry_signature 2, ok 1	0/check=dc086c41af90	1/check=d8dae5ccaefa	2/check=aaaf19028a6f	3/check=af15136ddb06	4/check=fd914019f86a	5/check=3eff9dc42433
 mutate|tests/must_reject/r6f_7_escape.pruv	6 cases: error parse/syntax 4, error type/unknown_name 1, ok 1	0/check=faf8c438b2aa	1/check=964f19736904	2/check=fd914019f86a	3/check=24ae084f3b10	4/check=bdfc758b7292	5/check=3c6488068199
 mutate|tests/must_reject/r6f_7_from_dup.pruv	6 cases: error type/borrow_signature 3, error parse/reserved_name 1, error parse	0/check=f2c1928b13d6	1/check=af6b7fe8699f	2/check=e2488301f47e	3/check=4477f3a16b51	4/check=894f1407b78a	5/check=fd914019f86a
 mutate|tests/must_reject/r6f_7_from_empty.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, error type/borrow_si	0/check=6702325a89dc	1/check=ff0b3aa1d577	2/check=3db090bc926c	3/check=e14f478c6362	4/check=6ab780815784	5/check=7a9d65276623

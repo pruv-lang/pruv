@@ -4008,6 +4008,12 @@ impl<'a> FnVerifier<'a> {
             Some(v) => pack(v)?,
             None if is_bool => self.z.bool_val(false),
             None if *e == GType::f64() => self.z.fp_val(0.0),
+            // R-6g9-3a (LMAPCB-G1): `[str; 0]` still needs a str buf cell as its fill (never read)
+            None if *e == GType::str() => {
+                let zero = self.z.int(0);
+                let bytes = self.z.const_array(&int, &zero);
+                self.model.buf_put(&Ty::Str, &zero, &bytes, &mut Vec::new())?
+            }
             None => self.z.int(0),
         };
         let mut a = self.z.const_array(&int, &fill);

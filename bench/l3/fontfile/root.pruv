@@ -185,10 +185,11 @@ fn read_name(table: [u8]) -> String ! alloc
 }
 
 // ---------------------------------------------------------------- readFontInfo
-struct FontInfo { family: String, weight: i64, italic: bool }
+pub struct FontInfo { family: String, weight: i64, italic: bool }
 
 // FontTables is two fixed keys, so each table is a has flag and its bytes (an Option<[u8]> parameter: LG-10).
-fn read_font_info(has_name: bool, name: [u8], has_os2: bool, os2: [u8]) -> FontInfo ! alloc
+// One entry returns the record by value, as hand Rust does (R-6f-16, LMAPAH-G1 closed).
+pub fn read_font_info(has_name: bool, name: [u8], has_os2: bool, os2: [u8]) -> FontInfo ! alloc
   ensures (has_os2 && len(os2) >= 64 && 1 <= load_be(os2, 4, 2) && load_be(os2, 4, 2) <= 1000) || result.weight == 400
   ensures !(has_os2 && len(os2) >= 64 && 1 <= load_be(os2, 4, 2) && load_be(os2, 4, 2) <= 1000) || result.weight == load_be(os2, 4, 2)
   ensures result.italic == (has_os2 && len(os2) >= 64 && load_be(os2, 62, 2) % 2 == 1)
@@ -208,29 +209,6 @@ fn read_font_info(has_name: bool, name: [u8], has_os2: bool, os2: [u8]) -> FontI
     family = read_name(name);
   }
   return FontInfo { family: move family, weight: weight, italic: italic };
-}
-
-// A record with an owned String field cannot be an entry result (LMAPAH-G1): one entry per field.
-pub fn font_family(has_name: bool, name: [u8], has_os2: bool, os2: [u8]) -> String ! alloc
-  ensures has_name || len(result) == 0
-{
-  let info: FontInfo = read_font_info(has_name, name, has_os2, os2);
-  return move info.family;
-}
-
-pub fn font_weight(has_name: bool, name: [u8], has_os2: bool, os2: [u8]) -> i64 ! alloc
-  ensures (has_os2 && len(os2) >= 64 && 1 <= load_be(os2, 4, 2) && load_be(os2, 4, 2) <= 1000) || result == 400
-  ensures !(has_os2 && len(os2) >= 64 && 1 <= load_be(os2, 4, 2) && load_be(os2, 4, 2) <= 1000) || result == load_be(os2, 4, 2)
-{
-  let info: FontInfo = read_font_info(has_name, name, has_os2, os2);
-  return info.weight;
-}
-
-pub fn font_italic(has_name: bool, name: [u8], has_os2: bool, os2: [u8]) -> bool ! alloc
-  ensures result == (has_os2 && len(os2) >= 64 && load_be(os2, 62, 2) % 2 == 1)
-{
-  let info: FontInfo = read_font_info(has_name, name, has_os2, os2);
-  return info.italic;
 }
 
 // ---------------------------------------------------------------- sfntTables
