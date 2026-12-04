@@ -253,6 +253,15 @@ Tightened after the debate (`0d3535db`):
   (`Result<String, enum>` not lowered) and G5 (`vec_reserve::<enum>` Rust-only). Language rows G1 (no `Vec<String>`
   entry param), G2 (no `Result<String,E>` entry result), G4 (no `inout String`), G6 (str read as raw bytes).
 
+- Status: LMAP-G: bench/l3/keys ports Lair 657ef63e desktop keys and quit (`secure_key` 48-name byte-loop table plus
+  Key/Digit/Numpad/F ranges; `quit_tick`/`start_pid`/`exit_code` enum decisions): hand-first, structure diff 0, 4938
+  judged cases 0 unexplained on rs/rust and rs/llvm, mutants 14/14. Perf (Mac, not quiet) rs/rust 0.91-1.02x, rs/llvm
+  1.13-1.16x at L (LG-4); quiet-lane perf carried. No new gaps.
+- Status: LMAP-H: bench/l3/shared ports three shared decisions from Lair 657ef63e (answer-detail table and default,
+  preferred UI language and locale, theme target ref check): hand-first, structure diff 0, 6593 judged cases 0
+  unexplained on rs/rust and rs/llvm (KD-1 Kelvin, KD-2 Unicode trim judged by the spec), mutants 15/15. Perf on a
+  noisy Mac 0.69-1.28x with equal allocations; quiet-lane rerun carried. Open: LG-13, LG-14/LMAPH-N1 (preference rule
+  held by the judge, not by contracts), LG-4.
 
 ## 9. Toward replacing Lair
 
