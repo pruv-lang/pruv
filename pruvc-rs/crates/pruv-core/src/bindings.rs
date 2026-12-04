@@ -590,7 +590,11 @@ pub fn owned_collection_abi_error(
             {
                 return Some(err(f.line, f.col, format!("host entry {name} has a Result<_, String> in its signature, which has no C ABI")));
             }
-            let mut work: Vec<_> = std::iter::once(&f.ret).chain(f.params.iter().filter(|p| crate::llvmgen::host_state(&tt, p).is_none()).map(|p| &p.ty))
+            // L-LG11: a String in the Some / Ok slot of the result has a tagged C ABI (not as a parameter)
+            let ret = Some(&f.ret).filter(|ty| prog.raw_entries.as_deref() == Some("c") || crate::llvmgen::host_string_sum(ty).is_none());
+            let mut work: Vec<_> = ret.into_iter().chain(f.params.iter().filter(|p| crate::llvmgen::host_state(&tt, p).is_none()
+                // L-LG13: a sole Vec<String> parameter next to plain scalars has a descriptor C ABI
+                && (prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_vec_string(f, p))).map(|p| &p.ty))
                 .filter(|ty| prog.raw_entries.as_deref() == Some("c") || (ty.as_str() != "vec<f64>" && crate::llvmgen::host_tuple(&tt, ty).is_none() && !crate::llvmgen::host_descriptor(&tt, ty) && crate::llvmgen::host_enum(&tt, ty).is_none()))
                 .map(|ty| GType::from_key(ty)).collect();
             let mut seen = std::collections::HashSet::new();
@@ -907,7 +911,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         }
         o.push(helper);
     }
-    if prog.functions.iter().any(|f| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string")) {
+    if prog.functions.iter().any(|f| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && crate::llvmgen::host_vec_string(f, p))) {
         o.push("impl pruv_owned::PruvOwned<u8> {
     pub fn from_str(s: &str) -> Self { Self::from_slice(s.as_bytes()) }
     pub fn into_string(self) -> ::std::result::Result<::std::string::String, ::std::string::FromUtf8Error> { ::std::string::String::from_utf8(self.as_slice().to_vec()) }
@@ -944,7 +948,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         }
         let mut ps: Vec<&str> = Vec::new();
         for p in &f.params {
-            if p.take && crate::llvmgen::host_tuple(&tt,&p.ty).is_some() { ps.push("*mut i64"); } else if enums.contains_key(&p.ty) { ps.push(if p.take { "*mut ::std::ffi::c_void" } else { "*const ::std::ffi::c_void" }); } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
+            if p.take && crate::llvmgen::host_tuple(&tt,&p.ty).is_some() { ps.push("*mut i64"); } else if crate::llvmgen::host_opt_u16(f, p) {
+                ps.extend(["i64", "*const u16", "i64"]); // L-LG10: present flag, pointer, length
+            } else if crate::llvmgen::host_vec_string(f, p) {
+                ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
+            } else if enums.contains_key(&p.ty) { ps.push(if p.take { "*mut ::std::ffi::c_void" } else { "*const ::std::ffi::c_void" }); } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
             } else if crate::llvmgen::host_state(&tt, p).is_some() {
                 ps.push("*mut ::std::ffi::c_void");
@@ -973,6 +981,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         }
         if enums.contains_key(&f.ret) { ps.push("*mut ::std::ffi::c_void"); } else if crate::llvmgen::host_descriptor(&tt, &f.ret) {
             ps.push("*mut pruv_owned::PruvOwnedRaw");
+        } else if crate::llvmgen::host_string_sum(&f.ret).is_some() {
+            ps.push("*mut i64");
         } else if f.ret == "array_u16" {
             ps.push("*mut Pruv__ArrayU16");
         } else if f.ret == "array_u8" {
@@ -1020,6 +1030,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             .map(|p| {
                 if let Some(s) = crate::llvmgen::host_tuple(&tt,&p.ty) {
                     format!("{}: {}{}",p.name,if p.take { "" } else { "&" },tuple_rust_ty(&tt,s))
+                } else if crate::llvmgen::host_opt_u16(f, p) {
+                    format!("{}: ::std::option::Option<&[u16]>", p.name) // L-LG10
+                } else if crate::llvmgen::host_vec_string(f, p) {
+                    // L-LG13
+                    format!("{}: {}", p.name, if p.take { "::std::vec::Vec<::std::string::String>" } else { "&[::std::string::String]" })
                 } else if enums.contains_key(&p.ty) {
                     format!("{}: {}pruv_elements::{}", p.name, if p.take { "" } else { "&" }, p.ty)
                 } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
@@ -1044,7 +1059,29 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut pre: Vec<String> = Vec::new();
         let mut args: Vec<String> = Vec::new();
         for p in &f.params {
-            if enums.contains_key(&p.ty) {
+            if crate::llvmgen::host_opt_u16(f, p) {
+                // L-LG10: (1, ptr, len) for Some, (0, null, 0) for None
+                let w = format!("pruv__o_{}", p.name);
+                pre.push(format!("let {w}: (i64, *const u16, i64) = match {} {{ ::std::option::Option::Some(s) => (1, s.as_ptr(), s.len() as i64), ::std::option::Option::None => (0, ::std::ptr::null(), 0) }};", p.name));
+                args.extend([format!("{w}.0"), format!("{w}.1"), format!("{w}.2")]);
+            } else if crate::llvmgen::host_vec_string(f, p) {
+                // L-LG13: a read borrows the host bytes through views (no copy of the text); a `take` moves Pruv
+                // copies of each String into a Pruv-owned outer buffer that the entry then owns
+                let w = format!("pruv__w_{}", p.name);
+                let view = |s: &str| format!("if {s}.is_empty() {{ [0i64; 3] }} else {{ [{s}.as_ptr() as i64, {s}.len() as i64, {s}.len() as i64] }}");
+                if p.take {
+                    // capacity >= 1: the take handoff finds its buffer by address, so a later reserve must not start from null
+                    pre.push(format!("let mut {w} = pruv_owned::PruvOwned::<[i64; 3]>::with_capacity({}.len().max(1));", p.name));
+                    pre.push(format!("for pruv_elem in {}.iter() {{ let r = pruv_owned::PruvOwned::<u8>::from_str(pruv_elem).into_raw(); {w}.push([r.data as i64, r.len, r.cap]); }}", p.name));
+                    pre.push(format!("::std::mem::drop({});", p.name));
+                    pre.push(format!("let mut {w} = {w}.into_raw();"));
+                    args.push(format!("&mut {w}"));
+                } else {
+                    pre.push(format!("let {w}: ::std::vec::Vec<[i64; 3]> = {}.iter().map(|pruv_elem| {}).collect();", p.name, view("pruv_elem")));
+                    pre.push(format!("let {w} = pruv_owned::PruvOwnedRaw {{ data: if {w}.is_empty() {{ ::std::ptr::null_mut() }} else {{ {w}.as_ptr() as *mut u8 }}, len: {w}.len() as i64, cap: {w}.len() as i64 }};"));
+                    args.push(format!("&{w}"));
+                }
+            } else if enums.contains_key(&p.ty) {
                 if p.take {
                     pre.push(format!("let mut pruv__take_{0} = ::std::mem::ManuallyDrop::new({0});", p.name));
                     args.push(format!("(&mut *pruv__take_{} as *mut pruv_elements::{}).cast()",p.name,p.ty));
@@ -1129,6 +1166,19 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             body.push("let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };".into());
             body.push(format!("{callo};"));
             body.push("pruv_owned::PruvOwned::from_raw(pruv__out)".into());
+        } else if let Some(size) = crate::llvmgen::host_string_sum(&f.ret) {
+            // L-LG11: the tagged descriptor words; the String is copied out of the Pruv buffer, which is then freed
+            body.push(format!("let mut pruv__out = [0i64; {}];", size / 8));
+            let mut a2 = args.clone();
+            a2.push("pruv__out.as_mut_ptr()".to_string());
+            body.push(format!("{}pruv_abi_{}({});", sp, typed_abi_name(f), a2.join(", ")));
+            let at = if crate::llvmgen::host_string_sum_nested(&f.ret) { 2 } else { 1 };
+            body.push(format!("let pruv__s = |o: &[i64; {}]| {{ let v = pruv_owned::PruvOwned::<u8>::from_raw(pruv_owned::PruvOwnedRaw {{ data: o[{at}] as *mut u8, len: o[{}], cap: o[{}] }}); ::std::string::String::from_utf8_unchecked(v.as_slice().to_vec()) }};", size / 8, at + 1, at + 2));
+            body.push(match size {
+                32 => "if pruv__out[0] != 0 { Some(pruv__s(&pruv__out)) } else { None }".to_string(),
+                40 => "if pruv__out[0] != 0 { Ok(pruv__s(&pruv__out)) } else { Err(pruv__out[4]) }".to_string(),
+                _ =>"if pruv__out[0] == 0 { Err(pruv__out[5]) } else if pruv__out[1] != 0 { Ok(Some(pruv__s(&pruv__out))) } else { Ok(None) }".to_string(),
+            });
         } else if f.ret == "unit" {
             body.push(format!("{};", call));
         } else if crate::intwidth::of(&f.ret).is_some() {

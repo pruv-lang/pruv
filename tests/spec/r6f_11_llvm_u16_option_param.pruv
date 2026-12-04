@@ -1,0 +1,11 @@
+// spec: R-6f-11 accept
+// L-LG10: a read Option<[u16]> host entry parameter; LLVM passes (present flag, ptr, len), Rust bindings `Option<&[u16]>`.
+const EFFORT_MAX: i64 = 40;
+pub fn valid_effort(effort: Option<[u16]>) -> bool
+  ensures !is_some(effort) ==> !result
+{
+  match effort {
+    Some(e) => { return len(e) >= 1 && len(e) <= EFFORT_MAX; },
+    None => { return false; }
+  }
+}

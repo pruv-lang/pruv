@@ -1,0 +1,5 @@
+// spec: R-6f-7 reject
+// LG-3: str cut not proved on a char boundary
+pub fn f(s: str, n: i64) -> ref str from(s)
+  requires 0 <= n && n <= len(s)
+{ return subview(s, 0, n); }

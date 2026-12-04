@@ -412,6 +412,11 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             Err(pruv_core::mono::MonoError::Internal(m)) => return Err(Fail::Internal(m)),
         }
     }
+    if !matches!(a.kind, Kind::Rs) || a.also_llvm.is_some() {
+        if let Some(e) = pruv_core::codegen::borrowed_entry_llvm_error(&prog, g4.as_ref()) {
+            return Err(Fail::Lang(vec![e])); // R-6f-7: no LLVM view result yet
+        }
+    }
     if let Some(plan) = plan.as_ref().filter(|_| !matches!(a.kind, Kind::Rs) || a.also_llvm.is_some()) {
         if let Some(e) = pruv_core::bindings::llvm_param_abi_error(&prog, g4.as_ref()).or_else(||
             pruv_core::bindings::enum_specialization_error(&prog, &plan.program, g4.as_ref())) {

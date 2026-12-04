@@ -287,7 +287,12 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         if f.borrow_from.as_ref().is_some_and(|names| names.iter().any(|n| n == "host")) {
             return Err(signature(f.line, f.col));
         }
-        let permitted = f.tparams.is_empty() && f.foreign.is_none() && !hosts.get(i).copied().unwrap_or(false);
+        let host = hosts.get(i).copied().unwrap_or(false);
+        let permitted = f.tparams.is_empty() && f.foreign.is_none() && !host;
+        // R-6f-7 (LG-3): a non-generic root host entry may return `ref str` / `ref [u8]` borrowed from its direct read
+        // `str` / `[u8]` parameters (Rust `&'a str` tied to `&'a` arguments); every other position stays banned.
+        let host_view = host && f.tparams.is_empty() && f.foreign.is_none()
+            && matches!(f.ret.as_str(), "@ref<str>" | "@ref<array_u8>");
         for p in &mut f.params {
             // SD-LANG-16 (R-6g9-21): a read `ref S` parameter of a plain user struct is a read parameter that Rust
             // passes as `&S`; the checker and the verifier see `S`.
@@ -307,6 +312,21 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             if !doc_list && !(permitted && borrowing.contains(&p.ty) && !p.take && (!enums.contains(&p.ty) || p.mode_pos.is_none())) {
                 annotation(&mut p.ty, f.line, f.col, read_u16_view, false, &borrowing)?;
             }
+        }
+        if host_view {
+            // R-6f-7: `from` is non-empty, distinct, and names only direct read `str` / `[u8]` parameters (no field
+            // path, no `inout`, `take`, state or borrowing-struct parameter), even when only a literal is returned.
+            let names = f.borrow_from.as_deref().unwrap_or(&[]);
+            let direct = |n: &String| f.params.iter().any(|p| &p.name == n && !p.take && p.mode_pos.is_none()
+                && !p.by_ref && matches!(p.ty.as_str(), "str" | "array_u8"));
+            if names.is_empty() || names.iter().enumerate().any(|(k, n)| names[..k].contains(n) || !direct(n)) {
+                return Err(error(f.line, f.col, "borrow_signature",
+                    "a host entry view result borrows only from direct read str / [u8] parameters: from(p1, .., pn)"));
+            }
+            f.ret = f.ret["@ref<".len()..f.ret.len() - 1].to_string();
+            f.borrowed_result = true;
+            prepare_block(&mut f.body, true, &borrowing, &enums, &records)?;
+            continue;
         }
         if !(permitted && borrowing.contains(&f.ret)) {
             f.borrowed_result = annotation(&mut f.ret, f.line, f.col, permitted, true, &borrowing)?;
