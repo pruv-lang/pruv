@@ -477,6 +477,16 @@ Tightened after the debate (`0d3535db`):
 - Status: LMAP-BO logintext: done (2026-12-04). Structure diff 0 (46 fns), 7630 cases 0 unexplained, mutants 22/22; Mac only 0.875-1.041 on gate, rs/llvm clean M 1.018-1.250 off gate (LMAPAN-P2); PC remeasure owed.
 - Status: LMAP-BP untarhead: done (2026-12-04). Structure diff 0 (26 fns), 12900 cases 0 unexplained, no KD, mutants 20/20; Mac only header M/L 0.87-0.88, names L 0.97-0.99, names M open (0.87-1.03 over 4 runs); PC remeasure owed.
 - Status: LG-LLVM-8: done (2026-12-04). rs/llvm flat vdrop alwaysinline and ASCII fast path for `string_push_char` (xfernames title 1.517 -> 1.322 instructions); causes named for origins feat (LGLLVM8-E1) and ruleedit hidden (LGLLVM8-H1) -> LG-LLVM-9; LMAPAN-P2, LGLLVM7-O1 open until quiet remeasure.
+- Status: LMAP-BQ enginever: done (2026-12-04). Structure diff 0 (40 fns), 10259 cases 0 unexplained (KD-1..KD-4), mutants 29/29; Mac only rs/rust 0.57-0.79, rs/llvm 0.85-0.93; PC remeasure owed.
+- Status: LMAP-BR mountlist: done (2026-12-04). Structure diff 0 (29 fns), 6780 cases 0 unexplained (KD-1..KD-4), mutants 22/22; Mac only rs/rust 0.23-1.09, rs/llvm 0.17-1.70, unescapeMount cells off gate (LMAPBD-P1, LGLLVM7-O1, LMAPAN-P2); PC remeasure owed.
+- Status: LMAP-BS inheritedenv: done (2026-12-04). Structure diff 0 (30 fns), 7340 cases 0 unexplained (KD-2 81, KD-3 95), mutants 23/23; Mac only rs/rust 0.58-0.94, rs/llvm 0.92-1.02, one path L 1.232 run off gate (LG-LLVM-8); PC remeasure owed.
+- Status: LMAP-BU nofolder: done (2026-12-04). Structure diff 0 (19 fns), 24138 cases 0 unexplained, mutants 19/19; Mac only root <= 0.95, name 0.19-1.12 under load, cells over 1.05 off gate (LMAPAY-P1, LG-LLVM-8); PC remeasure owed.
+- Status: LMAP-BT scenefilter: done (2026-12-04). Structure diff 0 (12 fns), 12597 cases 0 unexplained (KD-1), mutants 17/18 + 1 equivalent; test_verdict left on rs/llvm (LMAPBT-G1); Mac only rs/rust 0.65-1.17, rs/llvm filter_frame 1.04-2.39 off gate (LMAPBT-P1); PC remeasure owed.
+- Status: LMAP-BV sshkeyscan: done (2026-12-04). Structure diff 0, 5519 cases 0 unexplained (KD-1), mutants 16/16; Mac only <= 0.98 except rs/llvm xprop M 1.055 off gate (LMAPBV-P1); PC remeasure owed.
+- Status: LMAP-BX secretkey: done (2026-12-04). Structure diff 0 (16 fns), 5504 cases 0 unexplained (KD-1), mutants 18/18; PC Linux rs/rust 0.75-0.86, rs/llvm key 0.76-0.79, clean 1.10-1.12 off gate (LMAPBX-P1, LG-LLVM-9).
+- Status: STR-COPY-1: done (2026-12-04). Verified rs/rust gives literal-only `let mut x: str` a `&'static str` and borrows `string_to_str(local String)` as `.as_str()`; grokhome hook allocs = hand, time 0.95-1.00 (Mac only); LMAPBM-A1 closed; STRCOPY-F1 follow-up in LG-OPT-STR.
+- Status: LMAP-BZ skillsource: done (2026-12-04). Structure diff 0 (15 fns), 8752 cases 0 unexplained, mutants 18/18; PC Linux source 0.49-0.77, pick 1.06-1.22 open (LMAPBZ-P1).
+- Status: LMAP-BW sharemd: done (2026-12-04). Structure diff 0 (26 fns), 13083 cases 0 unexplained (1520 KD1), mutants 19/19; Mac only rs/rust 0.91-0.98 on gate, rs/llvm blocks M up to 1.095, inline M up to 1.183 off gate (LMAPBW-P1); PC remeasure owed.
 
 ## 9. Toward replacing Lair
 

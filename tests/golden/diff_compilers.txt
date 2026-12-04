@@ -2743,8 +2743,8 @@ runtime|runtime/g2b_rt_nul [--no-verify]	2 cases: exit 2	llvm=6770c6136b44	rust=
 runtime|runtime/g2b_rt_nul [--trust-callers]	2 cases: exit 2	llvm=c6d7092903f3	rust=943716abbb3b
 runtime|runtime/g2b_rt_nul [default]	2 cases: exit 2	llvm=c6d7092903f3	rust=943716abbb3b
 runtime|runtime/g2b_rt_reassign [--no-verify]	2 cases: exit 2	llvm=1e5dcbfe8828	rust=1959c1bc24a9
-runtime|runtime/g2b_rt_reassign [--trust-callers]	2 cases: exit 2	llvm=66e7b8546f80	rust=b6796e441953
-runtime|runtime/g2b_rt_reassign [default]	2 cases: exit 2	llvm=5c5f334e652c	rust=20c2faa51906
+runtime|runtime/g2b_rt_reassign [--trust-callers]	2 cases: exit 2	llvm=66e7b8546f80	rust=329cc502439b
+runtime|runtime/g2b_rt_reassign [default]	2 cases: exit 2	llvm=5c5f334e652c	rust=b37299be3ad4
 runtime|runtime/g2b_rt_return_owned [--no-verify]	2 cases: exit 2	llvm=813969a94141	rust=69742a7d58cc
 runtime|runtime/g2b_rt_return_owned [--trust-callers]	2 cases: exit 2	llvm=792b3bfd5f29	rust=f9afc5477611
 runtime|runtime/g2b_rt_return_owned [default]	2 cases: exit 2	llvm=792b3bfd5f29	rust=f9afc5477611
@@ -3328,8 +3328,8 @@ runtime|runtime/lg27_elem_inv [--no-verify]	2 cases: exit 2	llvm=d6d5e4785647	ru
 runtime|runtime/lg27_elem_inv [--trust-callers]	2 cases: exit 2	llvm=62b42930bf06	rust=65499faa727c
 runtime|runtime/lg27_elem_inv [default]	2 cases: exit 2	llvm=317461f53e71	rust=a78b693fa27d
 runtime|runtime/lg27_string_to_str_w [--no-verify]	2 cases: exit 2	llvm=cbbea4f7221a	rust=bdd3cf9beb1c
-runtime|runtime/lg27_string_to_str_w [--trust-callers]	2 cases: exit 2	llvm=cf95a7a3c317	rust=a80c64493091
-runtime|runtime/lg27_string_to_str_w [default]	2 cases: exit 2	llvm=6115197324af	rust=8cbe57a06037
+runtime|runtime/lg27_string_to_str_w [--trust-callers]	2 cases: exit 2	llvm=cf95a7a3c317	rust=18fe613258ba
+runtime|runtime/lg27_string_to_str_w [default]	2 cases: exit 2	llvm=6115197324af	rust=38d85f9a2e7a
 runtime|runtime/lg2_rt_u8_field_move [--no-verify]	2 cases: exit 2	llvm=c54571b3c426	rust=fd38627e4050
 runtime|runtime/lg2_rt_u8_field_move [default]	2 cases: exit 2	llvm=6a7ad2697675	rust=83a13f38d946
 runtime|runtime/lg2_rt_utf8 [--no-verify]	2 cases: exit 2	llvm=a57fa4af9e75	rust=4eab1d809ee4
