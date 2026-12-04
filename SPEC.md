@@ -1631,7 +1631,7 @@ fn tree_count(t: Tree) -> i64
   verifier leaves to the runtime) reads the payload through a shared borrow: the option mirrors to `Option<&[T]>`
   (`o.as_deref()`) for an array payload and `Option<&Vec<T>>` (`o.as_ref()`) for a `Vec` payload, and `some_val` of
   `None` stops with "some_val of None", so the contract never moves or copies the buffer. A root host entry cannot take
-  or return such an option as a parameter or result type (`type/entry_signature`, as `Option<Vec<i64>>` already was;
+  or return such an option as a parameter or result type (except a read `Option<[u16]>` parameter, R-6f-11) (`type/entry_signature`, as `Option<Vec<i64>>` already was;
   since SD-LANG-8 the walk descends into type arguments, tuple components and struct fields, so a parameter
   `(i64, Option<[i64]>)` or a struct holding an R-6e-29 / R-6e-31 option field is `type/entry_signature` too; an
   explicit first `inout` state struct is exempt as before). A constructor in a contract
@@ -2136,7 +2136,8 @@ fn tree_count(t: Tree) -> i64
   are not handed back, and the moved arguments of a call belong to the callee from the call on. A future C ABI for
   owned collections must name the allocator in the symbol version (as `_v1` does) and give the free function with
   the value. Borrowed views lower to `{ ptr, i64 }` on LLVM (R-6g9-1) and borrowing structs (R-6g-11) to an
-  aggregate whose `ref` fields are that pair (R-6g9-2); neither crosses a host entry (`type/borrow_signature`).
+  aggregate whose `ref` fields are that pair (R-6g9-2); neither crosses a host entry (`type/borrow_signature`),
+  except the Rust `ref str` / `ref [u8]` entry result of R-6f-7.
   Tests: [accept LLVM tree](tests/spec/r6e_21_llvm_tree.pruv),
   [reject host entry](tests/spec/r6e_21_host_entry.pruv); measurements and the test table in
   [L3_LB3](docs/L3_LB3.md).
@@ -2262,7 +2263,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   end of the file, and any `#[` inside a body, is `parse/attribute_position`.
 - **Host entries.** In explicit mode only root `pub` non-generic functions are host entries. A parameter of
   collection, recursive or buffer-field type, or an `inout` parameter (section 6g, Host limits), is
-  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4 and R-6f-6. The same restriction applies to results, subject to R-6p-8, R-6f-1 and R-6f-3. Ordinary entries can be
+  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9 and R-6f-11. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3, R-6f-7, R-6f-8 and R-6f-12. Ordinary entries can be
   exported through `--rust-bindings` and the LLVM
   `pruv_abi_<name>` interface. Child `pub` functions are for Pruv callers only. An optional root `main`
   must be `pub fn main() -> ()`. A child `main` is an ordinary function.
@@ -2306,10 +2307,77 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   is covered since L-gaps 13, [accept](tests/spec/lgaps13_entry_i64_buffer.pruv)); it keeps
   the plain-value and R-6e-6 entry rules and is otherwise `type/entry_signature`.
   `raw_entries` "c" and the LLVM backend reject it with `codegen/unsupported_type`.
+- R-6f-7 **Borrowed view entry results (LGAP-CONTRACT LG-3, 2026-12-04).** In explicit mode a root `pub` non-generic
+  host entry may return `ref str` or `ref [u8]` (R-6g-11) with `-> ref T from(p1, .., pn)`. The `from` list is
+  non-empty, names each parameter at most once, and names only direct read `str` / `[u8]` parameters (not `take`,
+  `inout`, a field path, `host`, a scalar or another type); anything else, and any other borrowed type at an entry
+  (`ref [u16]`, `Option<ref str>`, a borrowing struct), stays `type/borrow_signature`. The body follows R-6g-11:
+  a result whose provenance is outside the `from` list is `type/borrow_escape`, a `str` cut not proved on a
+  character boundary is `verify/utf8_boundary`, and a `[u8]` → `str` view not proved valid UTF-8 (for example by
+  `requires utf8_valid_span(b, lo, hi)`) is `verify/utf8_invalid`. The Rust entry is
+  `pub fn e<'a>(s: &'a str, ..) -> &'a str` (or `&'a [u8]`), body and wrapper, with no copy; the `raw_entries`
+  "unsafe" forwarder (`pub unsafe fn e<'a>`) and the `--proven-entries` twin (`&'a PruvStr` / `&'a PruvArr<u8>`)
+  keep the same lifetime, so the Rust borrow checker holds the host to it. A `--no-verify` build keeps the
+  R-6g-10 run-time boundary / UTF-8 checks of the view before it is returned. Entry `requires` are checked as for
+  other entries; `ensures` on the result are proved, not checked at run time (no run-time promise). The LLVM
+  backend, `--also-llvm`, `--rust-bindings` and the node bridge do not cover it: LLVM rejects the entry with
+  `codegen/unsupported_type`, and so does Rust `raw_entries` "c" (no C ABI). Tests: [runtime](tests/spec/r6f_7_view_results.pruv),
+  [unsafe forwarder](tests/spec/r6f_7_raw_unsafe.pruv), [proven twin](tests/spec/r6f_7_proven.pruv),
+  [bad from](tests/spec/r6f_7_from_inout.pruv), [escape](tests/spec/r6f_7_escape.pruv),
+  [UTF-8 boundary](tests/spec/r6f_7_utf8_boundary.pruv), [UTF-8 bytes](tests/spec/r6f_7_utf8_invalid.pruv),
+  [LLVM](tests/spec/r6f_7_llvm.pruv), [raw C](tests/spec/r6f_7_raw_c.pruv).
+- R-6f-8 **Owned String option entry results (LGAP-ENTRY LG-11, 2026-12-04).** In explicit mode a Rust host entry
+  may return `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>` (R-6e-29) where `E` is a plain
+  host value (a scalar such as `i64`, `f64` or `bool`, a tuple of plain values, or a plain enum or struct; a `String`
+  error stays `type/entry_signature`; an array or `Vec` error is `type/result_error_type` as for any `Result`). The Rust
+  entry returns the value as is (`pub fn e(..) -> ::std::option::Option<::std::string::String>`), so the host owns
+  the moved-out string without a copy; its length is trusted like an R-6p-8 `String` result. Parameters of these
+  types stay `type/entry_signature`. LLVM and `--rust-bindings` reject the entry with `codegen/unsupported_type`
+  (no C ABI yet). Tests: [runtime](tests/spec/r6f_8_string_results.pruv), [LLVM](tests/spec/r6f_8_llvm.pruv),
+  [String error](tests/spec/r6f_8_string_error.pruv).
+- R-6f-9 **`Vec<String>` entry parameters (LGAP-ENTRY LG-13, 2026-12-04).** In explicit mode a Rust host entry may
+  take a read `words: Vec<String>` (Rust `&::std::vec::Vec<::std::string::String>`) or `take words: Vec<String>`
+  (Rust `::std::vec::Vec<::std::string::String>`, moved into the body without a copy). Like R-6p-8 the entry checks
+  the vector length and every string length against 2^40 before the body (`pruv: invalid representation`).
+  PERFRM4-E1 (2026-12-04): in verified Rust output a read parameter whose every mention is `len(words)`,
+  `vec_get(words, i)` or the whole vector passed to a function parameter of the same kind checks each string where
+  `vec_get` reads it instead, with the same message, so a call that never reads an element has no per-element loop
+  (an unread element cannot change the result). Other parameters, `take` ones and `--no-verify` keep the loop.
+  An `inout` `Vec<String>` stays `type/entry_signature`. LLVM and its bindings reject the entry with
+  `codegen/unsupported_type`. Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv), [LLVM](tests/spec/r6f_9_llvm.pruv).
+- R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
+  take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
+  `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
+  (R-6e-31h). Before the body the entry checks the `Some` array length against 2^40 (`pruv: invalid representation`,
+  as R-6p-8). This is the one exception to the R-6e-31a host option ban. A `take` parameter and an `Option<[u16]>` result stay `type/entry_signature`; LLVM keeps
+  `codegen/small_int_unsupported` (R-6p-9). Tests: [runtime](tests/spec/r6f_11_u16_option_param.pruv),
+  [take](tests/spec/r6f_11_take.pruv), [LLVM](tests/spec/r6f_11_llvm.pruv).
+- R-6f-12 **`Vec<String>` entry results (LGAP-VECRES LG-27, 2026-12-04).** In explicit mode a Rust host entry may
+  return a bare `Vec<String>`. The Rust entry returns it by value (`pub fn e(..) -> ::std::vec::Vec<::std::string::String>`,
+  also in the `--proven-entries` twin), so the host owns the moved-out vector and its strings without a copy; the vector
+  length and each string length are trusted (at most 2^40) like an R-6f-3 `Vec<String>` field. Only the bare result is
+  covered: `Option<Vec<String>>` stays `type/entry_signature` (R-6e-31a), `Result<Vec<String>, E>` and nested vectors stay
+  `type/foreign_owned_type`, and an `inout` `Vec<String>` parameter stays `type/entry_signature` (R-6f-9). LLVM,
+  `--rust-bindings` and Rust `raw_entries` "c" reject the entry with `codegen/unsupported_type` (no C ABI).
+  Tests: [runtime](tests/spec/r6f_12_vec_string_result.pruv), [LLVM](tests/spec/r6f_12_llvm.pruv),
+  [raw C](tests/spec/r6f_12_raw_c.pruv).
+- R-6f-13 **Entry `requires` implied by the typed inputs (LGAP-VECRES LMAPI-N2, 2026-12-04).** The Rust compiler
+  leaves out the run-time check of an entry `requires` clause only when every value the host can pass satisfies it.
+  A clause is left out when each of its `&&` conjuncts is `true` or an integer comparison (`<`, `<=`, `>`, `>=`, `!=`)
+  that holds over the whole range of both operands. Operand ranges: an integer literal or named constant is its value;
+  an integer parameter (not rebound) is the range of its type; a field of a plain user struct parameter is the range of
+  the field type; `len(x)` of a `str`, `String` or array parameter is `0..=2^40` when the entry checks that length
+  first (the length bound below), otherwise `0..=i64::MAX`. Any other operand, `||`, `==`, a call, a quantifier or
+  arithmetic keeps the clause, so a check of unchecked host input (for example `0 <= n` on an `i64`, `n <= LIMIT`)
+  always stays and stops a bad host call before the body with the same message. Entries whose checks are fused
+  (P3-F1) keep every clause. LLVM entries are unchanged. Measured on bench/l3/browser and screen: none of their clauses
+  is implied by the types, so their generated Rust and their entry cost are unchanged (the `mostly` / `capture` checks
+  are the soundness cost of `i64` host inputs; `--trust-callers` removes them). Test:
+  [implied requires](tests/spec/r6f_13_implied_requires.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run
-  time unless `--trust-callers`; `--no-verify` checks `requires` on every call.
+  time unless `--trust-callers` (Rust leaves out clauses the typed inputs imply, R-6f-13); `--no-verify` checks `requires` on every call.
 - **Diagnostics** in explicit mode carry a `file` field (relative to the root, `/` separators). New codes include
   `parse/module_syntax`, `parse/visibility_syntax`, `parse/module_file`, `type/private_item`, `type/public_interface`,
   `type/entry_signature`, `type/entry_main` (see `docs/G4_SPEC.md` §8 for the full table).
@@ -2530,8 +2598,8 @@ borrowed value is live.
     struct, and (borrowing struct only) a read parameter, a `let mut` local, an `inout` parameter (R-6g9-6) or a
     variant field of a borrowing enum (R-6g9-17).
     Anywhere else (`let mut` of a `ref` type, a parameter declared `ref`, `inout` of a `ref` type, `take`,
-    an enum payload except under R-6g9-17, a `Vec`/`Option`/map element or generic argument except the `Vec<B>` positions of R-6g9-18, a generic function, a host entry or `par` argument) is
-    `type/borrow_signature`.
+    an enum payload except under R-6g9-17, a `Vec`/`Option`/map element or generic argument except the `Vec<B>` positions of R-6g9-18, a generic function, a host entry (except the Rust
+    `ref str` / `ref [u8]` result of R-6f-7) or `par` argument) is `type/borrow_signature`.
   - *Results.* A function whose result is `ref T` or a borrowing struct writes `-> T from(p1, .., pn)` (`from` is
     contextual), naming at least one parameter, each at most once; each `pi` is a `[u8]` / `str` parameter (read or `inout`) or a
     borrowing-struct read parameter. A missing or bad `from` list is `type/borrow_signature`, and so is an `ensures`
