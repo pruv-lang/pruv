@@ -6284,6 +6284,18 @@ that executes a `return`; on a path that reaches the end of a `()` body without 
 keyword. Tests:
 [accept](tests/spec/r7_6_ensures_fallthrough_ok.pruv), [reject at `fn`](tests/spec/r7_6_ensures_fallthrough.pruv),
 [reject at the return](tests/spec/r7_6_ensures_return.pruv).
+R-7-8 The iteration VCs of a `while` loop (invariant preservation, `decreases`, every obligation in the body) leave
+out each path fact from before the loop that contains a quantifier and shares no atom with the value of any
+variable the loop reads or writes (in its condition, invariants including frame and inferred clauses, `decreases` and body; a
+borrowed place counts its root). An atom is a symbolic constant or a field or buffer projection of an atom (`h`,
+`h.pl`, `len(h.pl)`); two atoms are shared when one is a prefix of the other, so a loop over `h.pl` keeps facts about
+`h` and `h.pl` but not about `h.turns`. A variable's atoms are taken from its value before the loop, at the start
+of an iteration and at function entry (`old`). A fact without atoms is kept, and nothing is left out when one of
+these values is a handle (file, process, socket, listener) or another shape whose atoms are not listed. Leaving out an assumption cannot make a wrong program
+pass; it keeps large unrelated quantified facts (for example per-element bounds of an array the loop no longer touches)
+from slowing the solver. The state after the loop is still built from the facts before it, and a `break` state gets the
+left-out facts back, since the loop changed none of their variables. Tests:
+[accept](tests/spec/r7_8_loop_unrelated_facts_ok.pruv), [reject](tests/spec/r7_8_loop_unrelated_facts.pruv).
 
 ### Run-time `requires` and modes
 A public function's `requires` are checked at run time, left to right with short-circuit evaluation; a violation

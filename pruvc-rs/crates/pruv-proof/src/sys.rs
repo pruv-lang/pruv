@@ -1014,6 +1014,64 @@ impl Ast {
         false
     }
 
+    /// SD47-R27-2: the atoms of `self`, added to `out`, descending into quantifier bodies and patterns. An atom is an
+    /// uninterpreted constant or an uninterpreted unary function (a field or buffer projection) applied to an atom,
+    /// taken maximal; it is stored as the ids of its chain from the constant outwards. Returns whether a quantifier
+    /// occurs.
+    pub fn user_atoms(&self, out: &mut HashSet<Vec<u32>>) -> bool {
+        let c = self.z.raw();
+        let uninterpreted = |n: &Ast| {
+            // SAFETY: S1 S2 — callers check kind()==APP.
+            unsafe {
+                let d = nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, n.raw))));
+                z::Z3_get_decl_kind(c, d) == z::DeclKind::Uninterpreted
+            }
+        };
+        let chain = |n: &Ast| -> Option<Vec<u32>> {
+            let mut ids = Vec::new();
+            let mut cur = n.clone();
+            loop {
+                if cur.kind() != K_APP || !uninterpreted(&cur) {
+                    return None;
+                }
+                ids.push(cur.id());
+                match cur.num_args() {
+                    0 => break,
+                    1 => cur = cur.arg(0),
+                    _ => return None,
+                }
+            }
+            ids.reverse();
+            Some(ids)
+        };
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut todo: Vec<Ast> = vec![self.clone()];
+        let mut quant = false;
+        while let Some(n) = todo.pop() {
+            if !seen.insert(n.id()) {
+                continue;
+            }
+            match n.kind() {
+                K_APP => {
+                    if let Some(ids) = chain(&n) {
+                        out.insert(ids);
+                        continue;
+                    }
+                    for i in 0..n.num_args() {
+                        todo.push(n.arg(i));
+                    }
+                }
+                K_QUANTIFIER => {
+                    quant = true;
+                    todo.push(n.body());
+                    todo.extend(n.pattern_terms());
+                }
+                _ => {}
+            }
+        }
+        quant
+    }
+
     /// verify.py `_occurs(t, c)`: does constant `c` occur within `self` (descending into quantifier bodies)?
     pub fn occurs(&self, c: &Ast) -> bool {
         let mut seen: HashSet<u32> = HashSet::new();

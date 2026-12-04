@@ -1,0 +1,18 @@
+// spec: R-7-8 reject
+// The loop stores into `a`, so the entry fact about `a` is not a dropped fact and does not come back at the break:
+// a[0] >= 0 after the loop is not provable.
+pub fn f(inout a: [i64], n: i64) -> i64
+  requires len(a) >= 1 && len(a) <= 100 && n >= 0 && n <= 1000
+  requires forall q in 0..len(a): a[q] >= 0 && a[q] <= 1000
+  ensures result >= 0
+{
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(a) >= 1
+    decreases n - i
+  {
+    if i == 3 { a[0] = 0 - 1; break; }
+    i = i + 1;
+  }
+  return a[0];
+}
