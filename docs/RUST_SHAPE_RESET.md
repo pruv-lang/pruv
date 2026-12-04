@@ -460,6 +460,14 @@ Tightened after the debate (`0d3535db`):
 - Status: LMAP-BC asyncreply: done (2026-12-04). Structure diff 0 (18 fns), 3149 cases 0 unexplained, mutants 20/20; clip +3 allocs per build (const `-> str` fns, LMAPBJ-A1), rs/llvm build 1.11 off gate (LMAPAU-P1).
 - Status: LMAP-BE mcpcheck: done (2026-12-04). Structure diff 0 (24 fns), 7897 cases 0 unexplained, mutants 37/37; verdict 1.18-1.26 (LMAPI-N2), keysof rs/rust 1.29/1.46 open; URL parsing left out (LMAPBE-G1).
 - Status: LG-LLVM-6: done (2026-12-04). Read Vec<String> entry params cross rs/llvm without a per-call rebuild (host buffer view, layout probed once, copy fallback); push_char guards trimmed.
+- Status: LMAP-BD globfind: done (2026-12-04). Structure diff 0 (31 fns), 6966 cases 0 unexplained, mutants 34/34; rs/rust split/lines 1.07-1.14 and source 1.05-1.15 open (LMAPAY-P1, LMAPBD-P1), rs/llvm expand off gate (LMAPAU-P1).
+- Status: LMAP-BF flatyaml: done (2026-12-04). Structure diff 0 (75 fns / structs), 2393 cases 0 unexplained, mutants 21/21; rs/rust 0.87-1.06, rs/llvm 0.92-1.10 (L cells LMAPAT-P1).
+- Status: LMAP-BH enginesrc: done (2026-12-04). Structure diff 0 (43 fns), 33624 cases 0 unexplained, mutants 44/44; 26/28 cells <= hand, rs/llvm npmRoot 1.13-1.28 (LMAPBH-P1), rs/rust contains 1.14 (LMAPBH-P2); gap LMAPBH-G1.
+- Status: VEC-PUSH-1: done (2026-12-04). `w = vec_push(move w, x)` and string push_str on a local emit in-place pushes with the guard erased by proof; keyredact failureTable rs/rust 2.8 -> 0.9.
+- Status: LMAP-BG ruleedit: done (2026-12-04). Structure diff 0, 56683 cases 0 unexplained, mutants 13/13; rs/rust 0.59-1.01 except keep L 1.11-1.20 (LMAPBG-P1); rs/llvm hidden 2.6 / append 1.3-1.7 open (LMAPAN-P2).
+- Status: LG-LLVM-7: done (2026-12-04). Constant integer tables become one private constant + memcpy (fontfile rs/llvm 1.52 -> 1.20-1.27), typed Vec<String> entry inline cap bound, no view-array zero fill; remaining rs/llvm cells go to LG-LLVM-8.
+- Status: LMAP-BJ reportframe: done (2026-12-04). Structure diff 0, 4043 cases 0 unexplained, mutants 14/14; frame/over <= 1.0, judge 1.01-1.66 is entry requires cost (LMAPBJ-P1, LMAPI-N2); `-> str` literal allocs (LMAPBJ-A1).
+- Status: LMAP-BI logline: done (2026-12-04). Structure diff 0 (78 fns), 8431 cases 0 unexplained, mutants 20/20; perf 0.74-1.011, all cells on gate.
 
 ## 9. Toward replacing Lair
 
