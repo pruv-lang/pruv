@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-Z harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@ (on rs/llvm: root.pruv without the two Vec<String> entries) and @TXT@ (those two
-// entries: the same file on rs/rust, a stub on rs/llvm where they wait, so TXT_WAIT is true and their fields print
-// `Swait` / `Mwait`). The hand Rust is @HAND@. Texts are hex UTF-8 (`-` is the empty text).
+// The compiled Pruv module is @SOL@ (the whole root.pruv on both back ends) and @TXT@ (a re-export of @SOL@ for the
+// two Vec<String> entries; since LG-LLVM-3 nothing waits on rs/llvm). The hand Rust is @HAND@. Texts are hex UTF-8 (`-` is the empty text).
 #[path = "@SOL@"] mod sol;
 #[path = "@TXT@"] mod txt;
 #[path = "@HAND@"] mod hand;

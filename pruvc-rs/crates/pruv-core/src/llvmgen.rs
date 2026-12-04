@@ -8938,9 +8938,17 @@ impl<'a> FnGen<'a> {
                     "string" | VIEW_ELEM => ("24".to_string(), "8".to_string()),
                     _ => g9_node_layout(self, &lty(elem))?,
                 };
+                let laid_out = !matches!(elem, "bool" | "i64" | "f64" | "string" | VIEW_ELEM);
                 let want = if g6_scalar(elem) {
                     let exceeds = self.op(format!("icmp ugt i64 {want}, {}", 1u64 << 40))?;
                     self.op(format!("select i1 {exceeds}, i64 {}, i64 {want}", 1u64 << 40))?
+                } else if laid_out {
+                    // records / enums have no small size bound: want * size must stay within isize::MAX bytes
+                    // (Rust's reserve panics with "capacity overflow"); a wrapped product would under-allocate
+                    let limit = self.op(format!("udiv i64 {}, {size}", i64::MAX))?;
+                    let ok = self.op(format!("icmp ule i64 {want}, {limit}"))?;
+                    self.guard(&ok, Fail::Panic1("pruv_panic_arith", "vec_reserve capacity overflow".into()), false)?;
+                    want
                 } else { want };
                 let old = self.op(format!("mul i64 {cap}, {size}"))?;
                 let bytes = self.op(format!("mul i64 {want}, {size}"))?;
