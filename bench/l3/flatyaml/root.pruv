@@ -169,8 +169,8 @@ pub fn rule_file_prefixes() -> Vec<String> ! alloc
     invariant 0 <= k && k <= 30 && len(out) <= k
     decreases 30 - k
   {
-    let path: String = place_path(k);
     if place_shape(k) == 4 {
+      let path: String = place_path(k);
       out = vec_push::<String>(move out, lower_last(path));
     }
     k = k + 1;

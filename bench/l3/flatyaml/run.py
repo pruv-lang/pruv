@@ -621,9 +621,8 @@ def run_cases(cases, expect, backends):
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 # Each `old` must occur exactly once in root.pruv; run.py stops on the first that does not (fix the list after edits).
 MUTANTS = [
-    # Written against the hand's text in the Pruv style of plantidy/root.pruv (`t[k]`, `k = k + 1`); root.pruv did not
-    # exist when this list was written, so run_mutants prints the entries whose `old` is not found exactly once as
-    # PENDING (fix them against root.pruv) and runs the rest.
+    # Each `old` is found exactly once in root.pruv; run_mutants prints an entry whose `old` is not found exactly once as
+    # PENDING and runs the rest.
     ('space_set', 'return b == 32 || (b >= 9 && b <= 13);', 'return b == 32 || (b >= 9 && b <= 12);'),
     ('upper_set', 'return b >= 65 && b <= 90;', 'return b >= 66 && b <= 90;'),
     ('key_first', '|| (c >= 97 && c <= 122) || c == 95', '|| (c >= 97 && c <= 122)'),
@@ -643,6 +642,8 @@ MUTANTS = [
     ('detail_200', 'ensures result == 200\n{\n  return 200;', 'ensures result == 200\n{\n  return 199;'),
     ('inline_empty', 'if len(item) > 0 {', 'if len(item) >= 0 {'),
     ('roo_prefix', '".roorules-"', '".roorule-"'),
+    ('owner_reset', 'replace(inout owners[q], -1)', 'replace(inout owners[q], k)'),
+    ('dead_flag', 'f.dead = true;', 'f.dead = false;'),
 ]
 
 
