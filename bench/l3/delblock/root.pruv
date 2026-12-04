@@ -1,0 +1,299 @@
+// LMAP-DT: Lair 74dc1179 src/backend/session-delete-block.ts (deleteBlocker l6, keptFilesOf l24) with RUNNING
+// (src/backend/requests/common.ts l13); ported from hand/delblock.rs with the same fns in the same order. The host
+// passes its flags, the session's compactions / turns / delegations as parallel code views and the four attachment
+// lists laid out in order as ids + copy flags; texts, wire keys and the WireError stay on the host. README.md has the
+// code tables.
+
+// ---------------------------------------------------------------- codes (fixed tables as fns)
+// TurnStatus codes of bench/l3/subidle (LMAP-CZ): running 0, waiting-approval 1, stopping 2, completed 3, failed 4,
+// interrupted 5, unknown 6. RUNNING = {'running', 'waiting-approval', 'stopping'}. Copied unchanged from LMAP-DN
+// bench/l3/sesswait.
+fn turn_running() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+fn turn_waiting_approval() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+fn turn_stopping() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+// Compaction status ['running', 'completed', 'failed', 'interrupted', 'unknown'] and delegation status ['running',
+// 'completed', 'failed', 'timeout', 'stopped', 'interrupted', 'unknown']: 'running' is 0 in both
+fn compaction_running() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+fn delegation_running() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+// Compaction kind: absent 0, 'summary' 1
+fn kind_summary() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+// Block codes (deleteBlocker's order): none 0, backup 1, importing 2, preparing 3, restartSummary 4,
+// handoffSummary 5, compacting 6, running 7, delegation 8, pendingResult 9
+fn block_none() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+fn block_backup() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+fn block_importing() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+fn block_preparing() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+fn block_restart_summary() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+fn block_handoff_summary() -> i64
+  ensures result == 5
+{
+  return 5;
+}
+
+fn block_compacting() -> i64
+  ensures result == 6
+{
+  return 6;
+}
+
+fn block_running() -> i64
+  ensures result == 7
+{
+  return 7;
+}
+
+fn block_delegation() -> i64
+  ensures result == 8
+{
+  return 8;
+}
+
+fn block_pending_result() -> i64
+  ensures result == 9
+{
+  return 9;
+}
+
+// ---------------------------------------------------------------- RUNNING.has(status) (LMAP-DN, unchanged)
+pub fn is_running(status: i64) -> bool
+  ensures result == (status == 0 || status == 1 || status == 2)
+{
+  return status == turn_running() || status == turn_waiting_approval() || status == turn_stopping();
+}
+
+// ---------------------------------------------------------------- deleteBlocker
+// session.compactions?.find(item => item.status === 'running'): its index, -1 none
+fn first_running_compaction(comp_status: [i64]) -> i64
+  ensures -1 <= result && result < len(comp_status)
+  ensures result >= 0 ==> (comp_status[result] == 0 && (forall j in 0..result: comp_status[j] != 0))
+  ensures result == -1 ==> (forall j in 0..len(comp_status): comp_status[j] != 0)
+{
+  let mut k: i64 = 0;
+  while k < len(comp_status)
+    invariant 0 <= k && k <= len(comp_status)
+    invariant forall j in 0..k: comp_status[j] != 0
+    decreases len(comp_status) - k
+  {
+    if comp_status[k] == compaction_running() {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// session.turns.some(turn => RUNNING.has(turn.status))
+fn any_turn_running(turn_status: [i64]) -> bool
+  ensures result == !(forall j in 0..len(turn_status): !(turn_status[j] == 0 || turn_status[j] == 1 || turn_status[j] == 2))
+{
+  let mut k: i64 = 0;
+  while k < len(turn_status)
+    invariant 0 <= k && k <= len(turn_status)
+    invariant forall j in 0..k: !(turn_status[j] == 0 || turn_status[j] == 1 || turn_status[j] == 2)
+    decreases len(turn_status) - k
+  {
+    if is_running(turn_status[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// (session.delegations ?? []).some(item => item.status === 'running')
+fn any_delegation_running(deleg_status: [i64]) -> bool
+  ensures result == !(forall j in 0..len(deleg_status): deleg_status[j] != 0)
+{
+  let mut k: i64 = 0;
+  while k < len(deleg_status)
+    invariant 0 <= k && k <= len(deleg_status)
+    invariant forall j in 0..k: deleg_status[j] != 0
+    decreases len(deleg_status) - k
+  {
+    if deleg_status[k] == delegation_running() {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// The block code (0 none). The host flags are truthiness (0 false); `deleg_running_host` is the answer of
+// state.delegationRunning(), which the TS asks only when no delegation record is running (README).
+pub fn delete_block(backing_up: i64, importing: i64, preparing: i64, comp_status: [i64], comp_restart: [i64],
+                    comp_kind: [i64], active: i64, turn_status: [i64], deleg_status: [i64], deleg_running_host: i64,
+                    pending_result: i64) -> i64
+  requires len(comp_restart) == len(comp_status) && len(comp_kind) == len(comp_status)
+  ensures 0 <= result && result <= 9
+  ensures backing_up != 0 ==> result == 1
+  ensures (backing_up == 0 && importing != 0) ==> result == 2
+  ensures (backing_up == 0 && importing == 0 && preparing != 0) ==> result == 3
+  ensures (backing_up == 0 && importing == 0 && preparing == 0) ==>
+    ((4 <= result && result <= 6) == !(forall j in 0..len(comp_status): comp_status[j] != 0))
+  ensures (backing_up == 0 && importing == 0 && preparing == 0 && len(comp_status) > 0 && comp_status[0] == 0) ==>
+    ((comp_restart[0] != 0 ==> result == 4) && (comp_restart[0] == 0 && comp_kind[0] == 1 ==> result == 5)
+      && (comp_restart[0] == 0 && comp_kind[0] != 1 ==> result == 6))
+  ensures (backing_up == 0 && importing == 0 && preparing == 0 && (forall j in 0..len(comp_status): comp_status[j] != 0)) ==>
+    ((result == 7) == (active != 0
+      || !(forall j in 0..len(turn_status): !(turn_status[j] == 0 || turn_status[j] == 1 || turn_status[j] == 2))))
+  ensures (result != 7 && backing_up == 0 && importing == 0 && preparing == 0
+    && (forall j in 0..len(comp_status): comp_status[j] != 0)) ==>
+    ((result == 8) == (deleg_running_host != 0 || !(forall j in 0..len(deleg_status): deleg_status[j] != 0)))
+  ensures (result != 7 && result != 8 && backing_up == 0 && importing == 0 && preparing == 0
+    && (forall j in 0..len(comp_status): comp_status[j] != 0)) ==>
+    ((pending_result != 0 ==> result == 9) && (pending_result == 0 ==> result == 0))
+{
+  if backing_up != 0 {
+    return block_backup();
+  }
+  if importing != 0 {
+    return block_importing();
+  }
+  if preparing != 0 {
+    return block_preparing();
+  }
+  let r: i64 = first_running_compaction(comp_status);
+  if r >= 0 {
+    if comp_restart[r] != 0 {
+      return block_restart_summary();
+    }
+    if comp_kind[r] == kind_summary() {
+      return block_handoff_summary();
+    }
+    return block_compacting();
+  }
+  if active != 0 || any_turn_running(turn_status) {
+    return block_running();
+  }
+  if any_delegation_running(deleg_status) || deleg_running_host != 0 {
+    return block_delegation();
+  }
+  if pending_result != 0 {
+    return block_pending_result();
+  }
+  return block_none();
+}
+
+// ---------------------------------------------------------------- keptFilesOf
+// The String length bound (2^40)
+const TEXT_MAX: i64 = 1099511627776;
+
+// file.id.toLowerCase() as an ASCII fold (README KD-1) into the reused buffer: runs without A-Z are pushed as borrowed
+// views, each A-Z byte as its lower-case char
+fn lower_into(take buf: String, id: str) -> String ! alloc
+  ensures len(result) == len(id)
+{
+  let mut o: String = move buf;
+  o = string_truncate(move o, 0);
+  // the room guard (a Vec<String> element's length is not readable in a contract, LMAPDK-C1; never taken below
+  // 2^40 - 4 bytes; the hand has no such check)
+  if len(id) + 4 > TEXT_MAX {
+    o = string_push_str(move o, id);
+    return move o;
+  }
+  let mut start: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(id)
+    invariant 0 <= start && start <= k && k <= len(id) && is_char_boundary(id, start) && len(o) == start
+    decreases len(id) - k
+  {
+    let c: i64 = id[k];
+    if c >= 65 && c <= 90 {
+      o = string_push_str(move o, subview(id, start, k));
+      o = string_push_char(move o, c + 32);
+      start = k + 1;
+    }
+    k = k + 1;
+  }
+  o = string_push_str(move o, subview(id, start, len(id)));
+  return move o;
+}
+
+// The copy-mode attachments of turns, queue items, pendingAttachments and excludedScenes (the host lays the four lists
+// out in that order), first seen per lower-case id: the indices of the kept files in first-seen order. Ids cannot be
+// read in a contract (LMAPDK-C1) and set membership is not carried across the loop (only its length), so the dedupe
+// and "a copy file is kept" are pinned by cases and mutants (NOTES gap). A new key moves the buffer into the set and starts a
+// fresh one (a `String` local is not a `str` argument of `string_from`, NOTES gap).
+pub fn kept_files(ids: Vec<String>, copy: [i64]) -> Vec<i64> ! alloc
+  requires len(copy) == len(ids) && len(ids) < 1073741824
+  ensures len(result) <= len(copy)
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(copy) && copy[result[j]] != 0
+  ensures forall j in 1..len(result): result[j - 1] < result[j]
+{
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut buf: String = string_new();
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids) && len(out) <= i && len(seen) == len(out)
+    invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i && copy[out[j]] != 0
+    invariant forall j in 1..len(out): out[j - 1] < out[j]
+    decreases len(ids) - i
+  {
+    if copy[i] != 0 {
+      buf = lower_into(move buf, vec_get::<String>(ids, i));
+      if !set_contains::<String>(seen, buf) {
+        let _f: bool = set_insert::<String>(inout seen, move buf);
+        out = vec_push::<i64>(move out, i);
+        buf = string_new();
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
