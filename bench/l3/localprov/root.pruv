@@ -1,0 +1,395 @@
+// LMAP-EK: Lair 590e20c4 src/backend/local-providers.ts (`positive`, `normalizeLocalProviderSettings`, the decision
+// half of `checkLocalProviders`, `opencodeProviderConfig`, `localModelInfo`). The host reads the JSON values, parses
+// URLs (LMAPBE-G1), makes the requests and builds the result objects (README "Entries"); these fns decide. Same pub fns
+// in the same order as hand/localprov.rs.
+
+// `positive(v)`: a safe integer > 0, 0 for undefined (the host passes `Number.isSafeInteger(v)`)
+pub fn positive(safe_int: bool, v: i64) -> i64
+  ensures (safe_int && v > 0) ==> result == v
+  ensures !(safe_int && v > 0) ==> result == 0
+{
+  if safe_int && v > 0 { return v; }
+  return 0;
+}
+
+// `LOCAL_PROVIDER_KINDS` (shared/engine-model.ts:29): 0 ollama, 1 lmstudio, 2 llamacpp, -1 not a kind
+pub fn kind_code(raw: str) -> i64
+  ensures -1 <= result && result <= 2
+  ensures result == 0 ==> len(raw) == 6
+  ensures result == 1 ==> len(raw) == 8
+  ensures result == 2 ==> len(raw) == 8
+  ensures (len(raw) < 6 || len(raw) > 8) ==> result == -1
+{
+  if string_eq(raw, "ollama") { return 0; }
+  if string_eq(raw, "lmstudio") { return 1; }
+  if string_eq(raw, "llamacpp") { return 2; }
+  return -1;
+}
+
+// the list checks of `normalizeLocalProviderSettings`: 0 go on, 1 null, 2 settingsList, 3 max8
+pub fn provider_list_code(is_null: bool, is_array: bool, n: i64) -> i64
+  ensures is_null ==> result == 1
+  ensures (!is_null && !is_array) ==> result == 2
+  ensures (!is_null && is_array && n > 8) ==> result == 3
+  ensures (!is_null && is_array && n <= 8) ==> result == 0
+{
+  if is_null { return 1; }
+  if !is_array { return 2; }
+  if n > 8 { return 3; }
+  return 0;
+}
+
+// a byte of `[a-z0-9-]`
+fn id_byte(b: i64) -> bool
+  ensures result == ((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45)
+{
+  return (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45;
+}
+
+// `/^[a-z0-9-]{1,24}$/.test(id)`
+pub fn id_ok(id: str) -> bool
+  ensures result == (len(id) >= 1 && len(id) <= 24
+    && (forall q in 0..len(id): (id[q] >= 97 && id[q] <= 122) || (id[q] >= 48 && id[q] <= 57) || id[q] == 45))
+{
+  if len(id) < 1 || len(id) > 24 { return false; }
+  let mut i: i64 = 0;
+  while i < len(id)
+    invariant 0 <= i && i <= len(id)
+    invariant forall q in 0..i: (id[q] >= 97 && id[q] <= 122) || (id[q] >= 48 && id[q] <= 57) || id[q] == 45
+    decreases len(id) - i
+  {
+    if !id_byte(id[i]) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// `url.protocol`: 1 `http:`, 2 `https:`, 0 other
+pub fn protocol_code(p: str) -> i64
+  ensures 0 <= result && result <= 2
+  ensures result == 1 ==> len(p) == 5
+  ensures result == 2 ==> len(p) == 6
+{
+  if string_eq(p, "http:") { return 1; }
+  if string_eq(p, "https:") { return 2; }
+  return 0;
+}
+
+// `['', '/'].includes(url.pathname)`
+pub fn path_ok(p: str) -> bool
+  ensures result == (len(p) == 0 || (len(p) == 1 && p[0] == 47))
+{
+  return len(p) == 0 || (len(p) == 1 && p[0] == 47);
+}
+
+// `h`/`H`, `t`/`T`, `p`/`P`, `s`/`S` (the `i` flag folds ASCII only)
+fn byte_ci(b: i64, lower: i64) -> bool
+  requires 97 <= lower && lower <= 122
+  ensures result == (b == lower || b == lower - 32)
+{
+  return b == lower || b == lower - 32;
+}
+
+// `/^https?:\/\/[^/]*@/i.test(raw)`: the scheme ASCII case-insensitive, then no `/` before an `@`
+fn userinfo_at(raw: str) -> bool
+  ensures (forall q in 0..len(raw): raw[q] != 64) ==> !result
+  ensures (len(raw) >= 8 && raw[0] == 104 && raw[1] == 116 && raw[2] == 116 && raw[3] == 112 && raw[4] == 58
+    && raw[5] == 47 && raw[6] == 47 && raw[7] == 64) ==> result
+{
+  if len(raw) < 7 || !byte_ci(raw[0], 104) || !byte_ci(raw[1], 116) || !byte_ci(raw[2], 116) || !byte_ci(raw[3], 112) {
+    return false;
+  }
+  let mut i: i64 = 4;
+  if byte_ci(raw[4], 115) { i = 5; }
+  if i + 3 > len(raw) || raw[i] != 58 || raw[i + 1] != 47 || raw[i + 2] != 47 { return false; }
+  i = i + 3;
+  while i < len(raw)
+    invariant 0 <= i && i <= len(raw)
+    invariant (len(raw) >= 8 && raw[0] == 104 && raw[1] == 116 && raw[2] == 116 && raw[3] == 112 && raw[4] == 58
+      && raw[5] == 47 && raw[6] == 47 && raw[7] == 64) ==> i == 7
+    decreases len(raw) - i
+  {
+    if raw[i] == 64 { return true; }
+    if raw[i] == 47 { return false; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// the address rule (addressParts) after the host parse accepted `raw`
+pub fn base_url_ok(raw: str, protocol: i64, parts_empty: bool, path_good: bool) -> bool
+  ensures result ==> ((protocol == 1 || protocol == 2) && parts_empty && path_good)
+  ensures result ==> (forall q in 0..len(raw): raw[q] != 63 && raw[q] != 35)
+  ensures ((protocol == 1 || protocol == 2) && parts_empty && path_good
+    && (forall q in 0..len(raw): raw[q] != 63 && raw[q] != 35 && raw[q] != 64)) ==> result
+  ensures (len(raw) >= 8 && raw[0] == 104 && raw[1] == 116 && raw[2] == 116 && raw[3] == 112 && raw[4] == 58
+    && raw[5] == 47 && raw[6] == 47 && raw[7] == 64) ==> !result
+{
+  if protocol != 1 && protocol != 2 { return false; }
+  if !parts_empty || !path_good { return false; }
+  let mut i: i64 = 0;
+  while i < len(raw)
+    invariant 0 <= i && i <= len(raw)
+    invariant forall q in 0..i: raw[q] != 63 && raw[q] != 35
+    decreases len(raw) - i
+  {
+    if raw[i] == 63 || raw[i] == 35 { return false; }
+    i = i + 1;
+  }
+  return !userinfo_at(raw);
+}
+
+// `seen.has(v.id)`: an earlier entry has the same id (n <= 8 after the max8 check)
+fn seen_before(ids: Vec<String>, i: i64) -> bool
+  requires 0 <= i && i < len(ids)
+{
+  let mut j: i64 = 0;
+  while j < i
+    invariant 0 <= j && j <= i
+    decreases i - j
+  {
+    if string_eq(vec_get::<String>(ids, j), vec_get::<String>(ids, i)) { return true; }
+    j = j + 1;
+  }
+  return false;
+}
+
+// the entries of `normalizeLocalProviderSettings` in order: the first refusal as `index * 8 + code` (1 idRule,
+// 2 kindEnabled, 3 addressHttp, 4 addressParts), 0 when every entry is kept. Per entry: the id text ("" for a
+// non-string), the kind code (-1 for a non-string), 1 when `enabled` is a boolean, 1 when the host parse accepted the
+// string `baseUrl`, three URL parts (protocol code, 1 when username / password / search / hash are all empty,
+// 1 when the pathname is ok) and the raw `baseUrl` text.
+pub fn provider_entries_code(ids: Vec<String>, kinds: [i64], enabled_bool: [i64], has_url: [i64], url_parts: [i64],
+                             raws: Vec<String>) -> i64
+  requires len(ids) < 1000000
+  requires len(kinds) == len(ids) && len(enabled_bool) == len(ids) && len(has_url) == len(ids)
+  requires len(raws) == len(ids) && len(url_parts) == 3 * len(ids)
+  ensures result == 0 || (result >= 1 && result % 8 >= 1 && result % 8 <= 4 && result / 8 < len(ids))
+  ensures result == 0 ==> (forall q in 0..len(ids): kinds[q] >= 0 && enabled_bool[q] == 1 && has_url[q] == 1)
+  ensures (result != 0 && result % 8 == 2) ==> (kinds[result / 8] < 0 || enabled_bool[result / 8] != 1)
+  ensures (result != 0 && result % 8 == 3) ==> has_url[result / 8] != 1
+{
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids)
+    invariant forall q in 0..i: kinds[q] >= 0 && enabled_bool[q] == 1 && has_url[q] == 1
+    decreases len(ids) - i
+  {
+    if !id_ok(vec_get::<String>(ids, i)) || seen_before(ids, i) { return i * 8 + 1; }
+    if kinds[i] < 0 || enabled_bool[i] != 1 { return i * 8 + 2; }
+    if has_url[i] != 1 { return i * 8 + 3; }
+    if !base_url_ok(vec_get::<String>(raws, i), url_parts[3 * i], url_parts[3 * i + 1] == 1, url_parts[3 * i + 2] == 1) {
+      return i * 8 + 4;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+// `lair-${setting.id}/${name}`
+pub fn engine_model(id: str, name: str) -> String ! alloc
+  requires len(id) < 1000000000 && len(name) < 1000000000
+  ensures len(result) == len(id) + len(name) + 6
+{
+  let mut out: String = string_with_capacity(len(id) + len(name) + 6);
+  out = string_push_str(move out, "lair-");
+  out = string_push_str(move out, id);
+  out = string_push_str(move out, "/");
+  out = string_push_str(move out, name);
+  return move out;
+}
+
+// the model name: ollama `typeof tag.name === 'string' ? tag.name : tag.model`, lmstudio `item.key ?? item.id`,
+// llamacpp `item.id` (first only); then a non-string or empty name is skipped. 0 first, 1 second, -1 skip.
+pub fn model_name_pick(kind: i64, first_present: bool, first_is_str: bool, first: str, second_is_str: bool,
+                       second: str) -> i64
+  ensures -1 <= result && result <= 1
+  ensures result == 0 ==> (first_is_str && len(first) > 0)
+  ensures result == 1 ==> (second_is_str && len(second) > 0 && kind != 2)
+  ensures (first_is_str && len(first) > 0 && (kind != 1 || first_present)) ==> result == 0
+  ensures (kind == 0 && !first_is_str && second_is_str && len(second) > 0) ==> result == 1
+  ensures (kind == 1 && !first_present && second_is_str && len(second) > 0) ==> result == 1
+{
+  let mut use_first: bool = kind == 2 || first_is_str;
+  if kind == 1 { use_first = first_present; }
+  if use_first {
+    if first_is_str && len(first) > 0 { return 0; }
+    return -1;
+  }
+  if second_is_str && len(second) > 0 { return 1; }
+  return -1;
+}
+
+// `ps.find(item => item.name === name || item.model === name)`: the index, -1 none
+pub fn running_index(ps_names: Vec<String>, ps_models: Vec<String>, name: str) -> i64
+  requires len(ps_models) == len(ps_names)
+  ensures -1 <= result && result < len(ps_names)
+{
+  let mut i: i64 = 0;
+  while i < len(ps_names)
+    invariant 0 <= i && i <= len(ps_names)
+    decreases len(ps_names) - i
+  {
+    if string_eq(vec_get::<String>(ps_names, i), name) || string_eq(vec_get::<String>(ps_models, i), name) { return i; }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// `Array.isArray(show.capabilities) ? { tools: show.capabilities.includes('tools') } : {}`: -1 absent, 0, 1
+pub fn tools_code(is_array: bool, caps: Vec<String>) -> i64
+  ensures !is_array ==> result == -1
+  ensures is_array ==> (result == 0 || result == 1)
+  ensures (is_array && len(caps) == 0) ==> result == 0
+{
+  if !is_array { return -1; }
+  let mut i: i64 = 0;
+  while i < len(caps)
+    invariant 0 <= i && i <= len(caps)
+    decreases len(caps) - i
+  {
+    if string_eq(vec_get::<String>(caps, i), "tools") { return 1; }
+    i = i + 1;
+  }
+  return 0;
+}
+
+// the v1 -> v0 fallback: an HTTP failure with status 404, 405 or 501 (status <= 0: not an HTTP failure)
+pub fn lmstudio_fallback(status: i64) -> bool
+  ensures result == (status == 404 || status == 405 || status == 501)
+{
+  return status == 404 || status == 405 || status == 501;
+}
+
+// `item.type === 'embedding' || item.type === 'embeddings'`
+pub fn lmstudio_skip(item_type: str) -> bool
+  ensures result ==> (len(item_type) == 9 || len(item_type) == 10)
+{
+  return string_eq(item_type, "embedding") || string_eq(item_type, "embeddings");
+}
+
+// `v1 && contexts.length && contexts.every(n => n !== undefined && n === contexts[0]) ? contexts[0] : undefined`
+// (the contexts are `positive` results, 0 = undefined); 0 = none
+pub fn lmstudio_context(v1: bool, contexts: [i64]) -> i64
+  ensures result >= 0
+  ensures result > 0 ==> (v1 && len(contexts) > 0 && (forall q in 0..len(contexts): contexts[q] == result))
+  ensures (v1 && len(contexts) > 0 && (forall q in 0..len(contexts): contexts[q] > 0 && contexts[q] == contexts[0]))
+    ==> result == contexts[0]
+{
+  if !v1 || len(contexts) == 0 { return 0; }
+  let first: i64 = contexts[0];
+  let mut i: i64 = 0;
+  while i < len(contexts)
+    invariant 0 <= i && i <= len(contexts)
+    invariant forall q in 0..i: contexts[q] > 0 && contexts[q] == first
+    decreases len(contexts) - i
+  {
+    if contexts[i] <= 0 || contexts[i] != first { return 0; }
+    i = i + 1;
+  }
+  return first;
+}
+
+// `context ? 'model' | 'loaded' | 'server' : 'unknown'` by kind: 0 unknown, 1 model, 2 loaded, 3 server
+pub fn context_source(kind: i64, context: i64) -> i64
+  ensures context <= 0 ==> result == 0
+  ensures (context > 0 && kind == 0) ==> result == 1
+  ensures (context > 0 && kind == 1) ==> result == 2
+  ensures (context > 0 && kind != 0 && kind != 1) ==> result == 3
+{
+  if context <= 0 { return 0; }
+  if kind == 0 { return 1; }
+  if kind == 1 { return 2; }
+  return 3;
+}
+
+// the view state: a disabled entry is ok with no requests; a failed one is unreachable (the host's Unreachable)
+// or error. 0 ok, 1 unreachable, 2 error
+pub fn view_state(enabled: bool, failed: bool, unreachable: bool) -> i64
+  ensures (!enabled || !failed) ==> result == 0
+  ensures (enabled && failed && unreachable) ==> result == 1
+  ensures (enabled && failed && !unreachable) ==> result == 2
+{
+  if !enabled || !failed { return 0; }
+  if unreachable { return 1; }
+  return 2;
+}
+
+// `views.filter(v => v.enabled && v.state === 'ok')`: the kept view indices in order
+pub fn opencode_views(enabled: [i64], states: [i64]) -> Vec<i64> ! alloc
+  requires len(states) == len(enabled) && len(enabled) < 1000000000
+  ensures len(result) <= len(enabled)
+  ensures (forall q in 0..len(enabled): enabled[q] == 1 && states[q] == 0) ==> len(result) == len(enabled)
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(enabled));
+  let mut i: i64 = 0;
+  while i < len(enabled)
+    invariant 0 <= i && i <= len(enabled) && len(out) <= i
+    invariant (forall q in 0..i: enabled[q] == 1 && states[q] == 0) ==> len(out) == i
+    decreases len(enabled) - i
+  {
+    if enabled[i] == 1 && states[i] == 0 { out = vec_push::<i64>(move out, i); }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// `lair-${v.id}`
+pub fn provider_key(id: str) -> String ! alloc
+  requires len(id) < 1000000000
+  ensures len(result) == len(id) + 5
+{
+  let mut out: String = string_with_capacity(len(id) + 5);
+  out = string_push_str(move out, "lair-");
+  out = string_push_str(move out, id);
+  return move out;
+}
+
+// `${names[v.kind]} (Lair)`
+pub fn provider_name(kind: i64) -> String ! alloc
+  ensures kind == 0 ==> len(result) == 13
+  ensures kind != 0 ==> len(result) == 16
+{
+  if kind == 0 { return string_from("Ollama (Lair)"); }
+  if kind == 1 { return string_from("LM Studio (Lair)"); }
+  return string_from("llama.cpp (Lair)");
+}
+
+// `${v.baseUrl}/v1`
+pub fn opencode_base_url(base: str) -> String ! alloc
+  requires len(base) < 1000000000
+  ensures len(result) == len(base) + 3
+{
+  let mut out: String = string_with_capacity(len(base) + 3);
+  out = string_push_str(move out, base);
+  out = string_push_str(move out, "/v1");
+  return move out;
+}
+
+// `Math.min(16384, Math.floor(m.context / 4))` for a set (positive) context
+pub fn opencode_output(context: i64) -> i64
+  requires context > 0
+  ensures context / 4 < 16384 ==> result == context / 4
+  ensures context / 4 >= 16384 ==> result == 16384
+{
+  let q: i64 = context / 4;
+  if q < 16384 { return q; }
+  return 16384;
+}
+
+// `localModelInfo`: the first model (views in order, models in order) whose engineModel is the asked one; -1 none
+pub fn model_info_index(engine_models: Vec<String>, asked: str) -> i64
+  ensures -1 <= result && result < len(engine_models)
+  ensures len(engine_models) == 0 ==> result == -1
+{
+  let mut i: i64 = 0;
+  while i < len(engine_models)
+    invariant 0 <= i && i <= len(engine_models)
+    decreases len(engine_models) - i
+  {
+    if string_eq(vec_get::<String>(engine_models, i), asked) { return i; }
+    i = i + 1;
+  }
+  return -1;
+}
