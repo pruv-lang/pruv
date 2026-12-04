@@ -1,0 +1,181 @@
+// LMAP-CD: Lair cabeafa5 src/shared/file-types.ts (whole file: KIND_BY_EXT, fileExt, fileKind, normalizeQuery,
+// matchesFileName) in Pruv, ported from hand/filetypes.rs with the same fns in the same order. Text is UTF-8 `str`
+// scanned as bytes; every table entry is ASCII. The lower case is ASCII (README KD-2), NFC stays on the host (LG-19).
+// KIND_BY_EXT is one fixed table per kind, its entries compared directly against the name bytes (STRCOPY-F1). The
+// substring search is a byte loop: `string_eq(subview(..), ..)` is refused (LMAPCA-G1), the same in hand.
+
+fn is_upper(b: i64) -> bool
+  ensures result == (b >= 65 && b <= 90)
+{
+  return b >= 65 && b <= 90;
+}
+
+// out + t[lo..hi] with ASCII upper case lowered (KD-2)
+fn push_lower(take out: String, t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
+  requires len(out) + hi - lo <= 1099511627000
+  ensures len(result) == len(out) + hi - lo
+{
+  let mut res: String = move out;
+  let base: i64 = len(res);
+  let mut a: i64 = lo;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= a && a <= k && k <= hi && is_char_boundary(t, a)
+    invariant len(res) == base + a - lo
+    decreases hi - k
+  {
+    if is_upper(t[k]) {
+      res = string_push_str(move res, subview(t, a, k));
+      res = string_push_char(move res, t[k] + 32);
+      a = k + 1;
+    }
+    k = k + 1;
+  }
+  return string_push_str(move res, subview(t, a, hi));
+}
+
+// split('.').pop(): the start of the text after the last '.', 0 when there is none
+fn ext_start(name: str) -> i64
+  ensures 0 <= result && result <= len(name)
+  ensures result == 0 || name[result - 1] == 46
+{
+  let mut k: i64 = len(name);
+  while k > 0 && name[k - 1] != 46
+    invariant 0 <= k && k <= len(name)
+    decreases k
+  {
+    k = k - 1;
+  }
+  return k;
+}
+
+// fileExt (l15)
+pub fn file_ext(name: str) -> String ! alloc
+  requires len(name) <= 1099511627000
+  ensures len(result) <= len(name)
+{
+  let lo: i64 = ext_start(name);
+  return push_lower(string_with_capacity(len(name) - lo), name, lo, len(name));
+}
+
+// name[lo..].toLowerCase() === entry for a lower-case ASCII entry
+fn ext_is(name: str, lo: i64, entry: str) -> bool
+  requires 0 <= lo && lo <= len(name)
+  ensures !result || len(name) - lo == len(entry)
+{
+  if len(name) - lo != len(entry) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(entry)
+    invariant 0 <= k && k <= len(entry) && len(name) - lo == len(entry)
+    decreases len(entry) - k
+  {
+    let mut c: i64 = name[lo + k];
+    if is_upper(c) {
+      c = c + 32;
+    }
+    if c != entry[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn listed<const N: i64>(table: [str; N], name: str, lo: i64) -> bool
+  requires 0 <= lo && lo <= len(name)
+{
+  let mut i: i64 = 0;
+  while i < len(table)
+    invariant 0 <= i && i <= len(table)
+    decreases len(table) - i
+  {
+    if ext_is(name, lo, table[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// fileKind (l19) over KIND_BY_EXT (l2), one table per kind in the TS order
+pub fn file_kind(name: str) -> String ! alloc
+  ensures 3 <= len(result) && len(result) <= 5
+{
+  let image: [str; 13] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "tif", "jfif"];
+  let video: [str; 7] = ["mp4", "mov", "webm", "mkv", "avi", "m4v", "ogv"];
+  let audio: [str; 9] = ["mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "oga", "weba"];
+  let doc: [str; 12] = ["md", "txt", "pdf", "docx", "doc", "csv", "xlsx", "xls", "rtf", "odt", "ppt", "pptx"];
+  let code: [str; 30] = [
+    "js", "ts", "jsx", "tsx", "py", "go", "rs", "rb", "java", "c", "cpp", "h", "hpp", "sh", "zsh", "bash", "json",
+    "yaml", "yml", "toml", "html", "css", "scss", "sql", "xml", "php", "swift", "kt", "dart", "lua"
+  ];
+  let lo: i64 = ext_start(name);
+  if listed(image, name, lo) {
+    return string_from("image");
+  }
+  if listed(video, name, lo) {
+    return string_from("video");
+  }
+  if listed(audio, name, lo) {
+    return string_from("audio");
+  }
+  if listed(doc, name, lo) {
+    return string_from("doc");
+  }
+  if listed(code, name, lo) {
+    return string_from("code");
+  }
+  return string_from("other");
+}
+
+// normalizeQuery (l23): the host passes NFC text (LG-19), the lower case is ASCII (KD-2)
+pub fn normalize_query(value: str) -> String ! alloc
+  requires len(value) <= 1099511627000
+  ensures len(result) == len(value)
+{
+  return push_lower(string_with_capacity(len(value)), value, 0, len(value));
+}
+
+// text.includes(part) as a byte search (LMAPCA-G1)
+fn contains(text: str, part: str) -> bool
+  ensures result ==> len(part) <= len(text)
+{
+  if len(part) > len(text) {
+    return false;
+  }
+  let mut at: i64 = 0;
+  while at + len(part) <= len(text)
+    invariant 0 <= at && at <= len(text) + 1 && len(part) <= len(text)
+    decreases len(text) - at
+  {
+    let mut k: i64 = 0;
+    while k < len(part) && text[at + k] == part[k]
+      invariant 0 <= k && k <= len(part)
+      decreases len(part) - k
+    {
+      k = k + 1;
+    }
+    if k == len(part) {
+      return true;
+    }
+    at = at + 1;
+  }
+  return false;
+}
+
+// matchesFileName (l27)
+pub fn matches_file_name(name: str, query: str) -> bool ! alloc
+  requires len(name) <= 1099511627000 && len(query) <= 1099511627000
+  ensures len(query) == 0 ==> result
+  ensures result && len(query) > 0 ==> len(query) <= len(name)
+{
+  if len(query) == 0 {
+    return true;
+  }
+  let n: String = normalize_query(name);
+  let q: String = normalize_query(query);
+  return contains(n, q);
+}
