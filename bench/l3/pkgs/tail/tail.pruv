@@ -55,6 +55,8 @@ fn trim(inout tl: Tail) -> () ! alloc
   requires 0 <= tl.units && tl.units <= 2 * tl.limit + 2
   ensures tl.limit == old(tl.limit) && len(tl.bytes) <= 3 * tl.limit && 0 <= tl.units && tl.units <= tl.limit
   ensures tl.d0 == old(tl.d0) && tl.d1 == old(tl.d1)
+  // HW2-1: a tail already within both bounds keeps every byte.
+  ensures (old(tl.units) <= old(tl.limit) && 0 < old(len(tl.bytes)) && old(len(tl.bytes)) <= 3 * old(tl.limit)) ==> len(tl.bytes) == old(len(tl.bytes))
 {
   let mut start: i64 = 0;
   let len: i64 = len(tl.bytes);
@@ -63,6 +65,7 @@ fn trim(inout tl: Tail) -> () ! alloc
   while start < len && (tl.units > tl.limit || len - start > 3 * tl.limit)
     invariant 0 <= start && start <= len && len == len(tl.bytes) && 0 <= tl.units && tl.units <= 2 * tl.limit + 2
     invariant tl.limit == old(tl.limit) && tl.d0 == old(tl.d0) && tl.d1 == old(tl.d1)
+    invariant (old(tl.units) <= tl.limit && len <= 3 * tl.limit) ==> (start == 0 && tl.units == old(tl.units))
     decreases len - start
   {
     let b: i64 = tl.bytes[start];
@@ -85,6 +88,8 @@ fn append(inout tl: Tail, ch: char) -> () ! alloc
   requires 0 <= tl.units && tl.units <= 2 * tl.limit
   ensures tl.limit == old(tl.limit) && len(tl.bytes) <= 6 * tl.limit && 0 <= tl.units && tl.units <= 2 * tl.limit
   ensures tl.d0 == old(tl.d0) && tl.d1 == old(tl.d1)
+  // HW2-1: U+FFFD into an empty tail is its three bytes and one unit.
+  ensures (old(len(tl.bytes)) == 0 && old(tl.units) == 0 && i64(u32(ch)) == 65533) ==> (len(tl.bytes) == 3 && tl.units == 1)
 {
   // hand: `ch.encode_utf8(&mut [0; 4])` then one `extend_from_slice`, `units += ch.len_utf16()`
   let c: i64 = i64(u32(ch));
@@ -185,12 +190,17 @@ pub fn push(inout tl: Tail, stream: i64, bytes: [u8]) -> () ! alloc
 pub fn finish(take tl: Tail) -> [u8] ! alloc
   requires tail_ok(tl)
   ensures len(result) <= 3 * tl.limit
+  // HW2-1 witness: an empty tail with one incomplete sequence on stream 0 only ends as one U+FFFD.
+  ensures (len(tl.bytes) == 0 && tl.units == 0 && tl.d0.remaining != 0 && tl.d1.remaining == 0) ==> len(result) == 3
 {
   // hand `finish(mut self)`: the taken value rebinds as mutable.
   let limit: i64 = tl.limit;
+  ghost let lone: bool = len(tl.bytes) == 0 && tl.units == 0 && tl.d0.remaining != 0 && tl.d1.remaining == 0;
   let mut t: Tail = move tl;
   for stream in 0..2
     invariant tail_ok(t) && t.limit == limit
+    invariant lone ==> (t.d0.remaining != 0 && t.d1.remaining == 0) &&
+      ((stream == 0 && len(t.bytes) == 0 && t.units == 0) || (stream >= 1 && len(t.bytes) == 3 && t.units == 1))
   {
     let mut remaining: i64 = t.d0.remaining;
     if stream == 1 { remaining = t.d1.remaining; }

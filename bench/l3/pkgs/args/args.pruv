@@ -10,6 +10,9 @@ pub fn arg_spans(argv: str) -> [i64] ! alloc
     0 <= result[2 + 2 * k] && result[2 + 2 * k] <= result[3 + 2 * k] && result[3 + 2 * k] <= len(argv)
     && is_char_boundary(argv, result[2 + 2 * k]) && is_char_boundary(argv, result[3 + 2 * k])
   ensures result[0] == 0 ==> forall k in 0..len(argv): argv[k] == 0 ==> is_char_boundary(argv, k + 1)
+  // HW2-1 witnesses: the empty blob has no argument; "a\0" has one.
+  ensures len(argv) == 0 ==> (result[0] == 0 && result[1] == 0)
+  ensures (len(argv) == 2 && argv[0] != 0 && argv[1] == 0) ==> (result[0] == 0 && result[1] == 1)
 {
   let n: i64 = len(argv);
   let mut bad: [i64] = alloc(2, 0);
@@ -29,6 +32,7 @@ pub fn arg_spans(argv: str) -> [i64] ! alloc
       0 <= out[2 + 2 * k] && out[2 + 2 * k] <= out[3 + 2 * k] && out[3 + 2 * k] <= n
       && is_char_boundary(argv, out[2 + 2 * k]) && is_char_boundary(argv, out[3 + 2 * k])
     invariant forall k in 0..i: argv[k] == 0 ==> is_char_boundary(argv, k + 1)
+    invariant (n == 2 && argv[0] != 0 && argv[1] == 0) ==> ((i <= 1 && cnt == 0 && start == 0) || (i == 2 && cnt == 1 && start == 2))
     decreases n - i
   {
     if argv[i] == 0 {
@@ -64,6 +68,10 @@ pub fn blob_ok(argv: str) -> bool
 pub fn build_args(argv: str) -> ProcessArgs ! alloc
   requires len(argv) <= 1048576
   requires forall k in 0..len(argv): argv[k] == 0 ==> is_char_boundary(argv, k + 1)
+  ensures proc_args_len(result) <= len(argv)
+  // HW2-1 witnesses: the empty blob gives no argument; "a\0" gives one.
+  ensures len(argv) == 0 ==> proc_args_len(result) == 0
+  ensures (len(argv) == 2 && argv[0] != 0 && argv[1] == 0) ==> proc_args_len(result) == 1
 {
   let n: i64 = len(argv);
   let mut a: ProcessArgs = proc_args_new();
@@ -72,6 +80,7 @@ pub fn build_args(argv: str) -> ProcessArgs ! alloc
     invariant 0 <= start && start <= n
     invariant proc_args_len(a) <= start
     invariant is_char_boundary(argv, start)
+    invariant (n == 2 && argv[0] != 0 && argv[1] == 0) ==> ((start == 0 && proc_args_len(a) == 0) || (start == 2 && proc_args_len(a) == 1))
     decreases n - start
   {
     let end: i64 = find_byte(argv, 0, start, n);

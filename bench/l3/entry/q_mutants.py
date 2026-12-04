@@ -1,4 +1,4 @@
-"""Mutant runner for the L3-8 entry: each mutant M01..M17 is a small edit (one or more sites) of the Pruv sources, built on rs/rust only.
+"""Mutant runner for the L3-8 entry: each mutant M01..M23 is a small edit (one or more sites) of the Pruv sources, built on rs/rust only.
 
   python3 q_mutants.py [--only M08,M09] [--jobs N]
 
@@ -76,6 +76,16 @@ MUTANTS = {
              "      // MUTANT M16: a later write overwrites the stored session (last write wins)\n      crate::ent_u16::wr(inout val, hit, crate::ent_u16::rd(sp, f));\n")],
     'M17': [('ent_wire.pruv', '  if l0 != 2 + (nb + 6) / 7 { return false; }',
              '  if l0 < 2 + (nb + 6) / 7 { return false; }')],
+    # M18-M23 (SHAPE-DIFF-46, HW2-1): always-empty path results; each is rejected by the witness ensures in lib/ent_path.pruv.
+    'M18': [('ent_path.pruv', "  push_part(inout joined, b);\n  return normalize(joined);\n}\n\npub fn join3",
+             "  push_part(inout joined, b);\n  return crate::ent_u16::empty();\n}\n\npub fn join3")],
+    'M19': [('ent_path.pruv', "  if len(p) == 0 { return crate::ent_u16::one(46); }\n  let absolute",
+             "  if len(p) == 0 { return crate::ent_u16::empty(); }\n  let absolute")],
+    'M20': [('ent_path.pruv', "  return copy(subview(p, 0, endp));", "  return crate::ent_u16::empty();")],
+    'M21': [('ent_path.pruv', "  return copy(subview(p, start, endp));", "  return crate::ent_u16::empty();")],
+    'M22': [('ent_path.pruv', "  if len(r) == 0 { return crate::ent_u16::one(46); }\n  return r;",
+             "  if len(r) == 0 { return r; }\n  return r;")],
+    'M23': [('ent_path.pruv', "  return res;\n}\n\npub fn normalize(", "  return crate::ent_u16::empty();\n}\n\npub fn normalize(")],
 }
 
 

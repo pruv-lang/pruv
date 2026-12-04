@@ -12,12 +12,16 @@ fn alnum(x: i64) -> bool
 
 // Non-win32 JS regex replacement: one '-' per UTF-16 code unit.
 pub fn project_name(data: [u8]) -> [u8] ! alloc
+  ensures len(result) <= len(data)
+  // HW2-1 witness: an ASCII first byte always writes one output byte (itself or '-').
+  ensures (len(data) >= 1 && data[0] < 128) ==> len(result) >= 1
 {
   let mut out: [u8] = alloc(0, 0);
   arr_reserve(inout out, len(data));
   let mut i: i64 = 0;
   while i < len(data)
     invariant 0 <= len(out) && len(out) <= i && i <= len(data)
+    invariant (len(data) >= 1 && data[0] < 128 && i >= 1) ==> len(out) >= 1
     decreases len(data) - i
   {
     let b: i64 = data[i];

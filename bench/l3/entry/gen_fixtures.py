@@ -32,6 +32,8 @@ MUTANT_KILLERS = {
     'E09': 'M01', 'S08': 'M02', 'E02': 'M03', 'A07': 'M04', 'A08': 'M05', 'C04': 'M06', 'H03': 'M07', 'F05': 'M08',
     'D06': 'M09', 'T07': 'M10', 'R04': 'M11', 'R09': 'M12', 'U09': 'M13', 'V03': 'M14', 'X06': 'M15',
     'X01': 'M15', 'B03': 'M16', 'P11': 'M17',
+    # SHAPE-DIFF-46 (HW2-1): path always-empty mutants, proof-rejected by the ent_path witness ensures.
+    'E01': 'M18', 'E04': 'M19', 'C03': 'M20', 'C02': 'M21', 'C09': 'M22', 'C01': 'M23',
 }
 
 ENTRIES = {g: [] for g in GROUPS}  # group -> list of fixture entries (without expect), with 'checks' kept aside
