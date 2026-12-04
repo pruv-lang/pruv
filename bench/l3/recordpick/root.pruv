@@ -1,0 +1,372 @@
+// LMAP-DQ: Lair 74dc1179 src/backend/session-record-view.ts, `timeOf`, `pickDelegations`, `pickCompactions`, the anchor
+// check of `readRecordScope` and the range lookup of `pickRecords`, with `RECORD_VIEW_RECENT_RESULTS` and
+// `RESULT_AREA_MODES` of src/shared/turn-diff.ts as fns, in the shape of hand/recordpick.rs. Records are per-field
+// lists (README.md "Entries"); the picks return indices into them in the original order. `Date.parse` is
+// `ms_from_iso` of the shared isotime lib (bench/l3/lib/isotime.pruv, R-6k-1). The visible / pointed id sets are local
+// HashSet<String> (LG-SET-1), the turn position map a local HashMap<String, i64> read with `map_get` only.
+mod isotime;
+
+// -Infinity of timeOf (i64::MIN)
+fn neg_inf() -> i64
+  ensures result == 0 - 9223372036854775807 - 1
+{
+  return 0 - 9223372036854775807 - 1;
+}
+
+// an owned copy of a borrowed text (the hand's `to_owned` for set / map keys)
+fn own(w: str) -> String ! alloc
+{
+  return string_from(w);
+}
+
+// RECORD_VIEW_RECENT_RESULTS (turn-diff.ts:31)
+pub fn recent_results() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+// RESULT_AREA_MODES (turn-diff.ts:33) as mode codes: research 1, generate 2, check 3
+pub fn result_area_mode(k: i64) -> i64
+  ensures (k == 0 && result == 1) || (k == 1 && result == 2) || (k == 2 && result == 3) || ((k < 0 || k > 2) && result == 0)
+{
+  if k == 0 {
+    return 1;
+  }
+  if k == 1 {
+    return 2;
+  }
+  if k == 2 {
+    return 3;
+  }
+  return 0;
+}
+
+// status codes: running 1, completed 2 (every other status is another code); kind code: summary 1
+pub fn status_running() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+pub fn status_completed() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+pub fn kind_summary() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+// timeOf: `at ? Date.parse(at) : NaN`, NaN -> -Infinity (i64::MIN)
+pub fn time_of(present: i64, at: str) -> i64
+  ensures (present == 0 || len(at) == 0) ==> result == 0 - 9223372036854775807 - 1
+{
+  if present == 0 || len(at) == 0 {
+    return neg_inf();
+  }
+  match crate::isotime::ms_from_iso(at) {
+    Some(v) => { return v; },
+    None => { return neg_inf(); }
+  }
+}
+
+// the UTF-16 length of a UTF-8 text: one unit per non-continuation byte, two for a 4-byte lead
+fn utf16_len(s: str) -> i64
+  ensures 0 <= result && result <= 2 * len(s)
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && 0 <= n && n <= 2 * i
+    decreases len(s) - i
+  {
+    if s[i] < 128 || s[i] >= 192 {
+      n = n + 1;
+    }
+    if s[i] >= 240 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// readRecordScope's `ok`: a non-empty string of at most 200 UTF-16 units
+fn anchor_item_ok(s: str) -> bool
+  ensures len(s) == 0 ==> !result
+  ensures (len(s) > 0 && len(s) <= 100) ==> result
+{
+  return len(s) > 0 && utf16_len(s) <= 200;
+}
+
+// readRecordScope: both anchor ids pass `ok` (the host checks the `unknown` shape)
+pub fn anchor_ok(a: str, b: str) -> i64
+  ensures result == 0 || result == 1
+  ensures (len(a) == 0 || len(b) == 0) ==> result == 0
+  ensures (len(a) > 0 && len(a) <= 100 && len(b) > 0 && len(b) <= 100) ==> result == 1
+{
+  if anchor_item_ok(a) && anchor_item_ok(b) {
+    return 1;
+  }
+  return 0;
+}
+
+// the first index of `id` in `ids`, or -1 (findIndex)
+fn find_index(ids: Vec<String>, id: str) -> i64
+  ensures -1 <= result && result < len(ids)
+{
+  let mut k: i64 = 0;
+  while k < len(ids)
+    invariant 0 <= k && k <= len(ids)
+    decreases len(ids) - k
+  {
+    if string_eq(vec_get::<String>(ids, k), id) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// pickRecords' anchor lookup: `from * 2^32 + to`, or -1 when either id is missing or from > to
+pub fn anchor_range(all_turn_ids: Vec<String>, a: str, b: str) -> i64
+  requires len(all_turn_ids) < 2147483648
+  ensures result == -1 || (0 <= result / 4294967296 && result / 4294967296 <= result % 4294967296
+                           && result % 4294967296 < len(all_turn_ids))
+  ensures len(all_turn_ids) == 0 ==> result == -1
+{
+  let from: i64 = find_index(all_turn_ids, a);
+  let to: i64 = find_index(all_turn_ids, b);
+  if from >= 0 && to >= 0 && from <= to {
+    return from * 4294967296 + to;
+  }
+  return -1;
+}
+
+// pickDelegations over the visible turns (shown + the anchor range of all_turn_ids)
+pub fn pick_delegations(shown_turn_ids: Vec<String>, all_turn_ids: Vec<String>, range: i64, item_turn_id: Vec<String>,
+                        item_id: Vec<String>, origin_direct: [i64], status: [i64], mode: [i64], completed_ms: [i64],
+                        has_result: [i64], undelivered: [i64], correction_pending: [i64], apply_scheduled: [i64],
+                        pending_approval: [i64], pointed_ids: Vec<String>) -> Vec<i64> ! alloc
+  requires len(item_id) < 1000000000 && len(shown_turn_ids) < 1000000000 && len(pointed_ids) < 1000000000
+  requires len(all_turn_ids) < 1000000000
+  requires range == -1 || (0 <= range / 4294967296 && range / 4294967296 <= range % 4294967296
+                           && range % 4294967296 < len(all_turn_ids))
+  requires len(item_turn_id) == len(item_id) && len(origin_direct) == len(item_id) && len(status) == len(item_id)
+  requires len(mode) == len(item_id) && len(completed_ms) == len(item_id) && len(has_result) == len(item_id)
+  requires len(undelivered) == len(item_id) && len(correction_pending) == len(item_id)
+  requires len(apply_scheduled) == len(item_id) && len(pending_approval) == len(item_id)
+  ensures len(result) <= len(item_id)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(item_id)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+  ensures forall k in 0..len(item_id): (origin_direct[k] == 1 || status[k] == 1 || undelivered[k] == 1
+            || correction_pending[k] == 1 || apply_scheduled[k] == 1 || pending_approval[k] == 1)
+            ==> exists j in 0..len(result): result[j] == k
+{
+  let mut visible: HashSet<String> = set_new::<String>();
+  let mut w: i64 = 0;
+  while w < len(shown_turn_ids)
+    invariant 0 <= w && w <= len(shown_turn_ids) && len(visible) <= w
+    decreases len(shown_turn_ids) - w
+  {
+    let _a: bool = set_insert::<String>(inout visible, own(vec_get::<String>(shown_turn_ids, w)));
+    w = w + 1;
+  }
+  if range >= 0 {
+    let mut u: i64 = range / 4294967296;
+    let to: i64 = range % 4294967296;
+    while u <= to
+      invariant range / 4294967296 <= u && u <= to + 1
+      invariant len(visible) <= len(shown_turn_ids) + u - range / 4294967296
+      decreases to + 1 - u
+    {
+      let _b: bool = set_insert::<String>(inout visible, own(vec_get::<String>(all_turn_ids, u)));
+      u = u + 1;
+    }
+  }
+  let mut pointed: HashSet<String> = set_new::<String>();
+  let mut p: i64 = 0;
+  while p < len(pointed_ids)
+    invariant 0 <= p && p <= len(pointed_ids) && len(pointed) <= p
+    decreases len(pointed_ids) - p
+  {
+    let _c: bool = set_insert::<String>(inout pointed, own(vec_get::<String>(pointed_ids, p)));
+    p = p + 1;
+  }
+  // the recent_results() latest completed result delegations, ties keep the earlier one (stable sort)
+  let n: i64 = len(item_id);
+  let mut r0: i64 = -1;
+  let mut r1: i64 = -1;
+  let mut r2: i64 = -1;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant -1 <= r0 && r0 < i && -1 <= r1 && r1 < i && -1 <= r2 && r2 < i
+    decreases n - i
+  {
+    let m: i64 = mode[i];
+    if status[i] == status_completed() && (m == result_area_mode(0) || m == result_area_mode(1) || m == result_area_mode(2))
+       && completed_ms[i] != neg_inf() && has_result[i] == 1 {
+      let t: i64 = completed_ms[i];
+      if r0 < 0 || t > completed_ms[r0] {
+        r2 = r1;
+        r1 = r0;
+        r0 = i;
+      } else {
+        if r1 < 0 || t > completed_ms[r1] {
+          r2 = r1;
+          r1 = i;
+        } else {
+          if r2 < 0 || t > completed_ms[r2] {
+            r2 = i;
+          }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut j: i64 = 0;
+  while j < n
+    invariant 0 <= j && j <= n && len(out) <= j
+    invariant -1 <= r0 && r0 < n && -1 <= r1 && r1 < n && -1 <= r2 && r2 < n
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < j
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    invariant forall k in 0..j: (origin_direct[k] == 1 || status[k] == 1 || undelivered[k] == 1
+                || correction_pending[k] == 1 || apply_scheduled[k] == 1 || pending_approval[k] == 1)
+                ==> exists q in 0..len(out): out[q] == k
+    decreases n - j
+  {
+    if origin_direct[j] == 1 || status[j] == status_running() || undelivered[j] == 1
+       || (r0 >= 0 && string_eq(vec_get::<String>(item_id, j), vec_get::<String>(item_id, r0)))
+       || (r1 >= 0 && string_eq(vec_get::<String>(item_id, j), vec_get::<String>(item_id, r1)))
+       || (r2 >= 0 && string_eq(vec_get::<String>(item_id, j), vec_get::<String>(item_id, r2)))
+       || correction_pending[j] == 1 || apply_scheduled[j] == 1 || pending_approval[j] == 1
+       || set_contains::<String>(visible, vec_get::<String>(item_turn_id, j))
+       || set_contains::<String>(pointed, vec_get::<String>(item_id, j)) {
+      out = vec_push::<i64>(move out, j);
+    }
+    j = j + 1;
+  }
+  return move out;
+}
+
+// pickCompactions over the visible turns (shown + the anchor range of all_turn_ids)
+pub fn pick_compactions(shown_turn_ids: Vec<String>, all_turn_ids: Vec<String>, range: i64, after_turn_id: Vec<String>,
+                        has_after: [i64], status: [i64], kind: [i64], restart: [i64], completed_ms: [i64],
+                        covers_turn_id: Vec<String>, has_covers: [i64]) -> Vec<i64> ! alloc
+  requires len(after_turn_id) < 1000000000 && len(shown_turn_ids) < 1000000000 && len(all_turn_ids) < 1000000000
+  requires range == -1 || (0 <= range / 4294967296 && range / 4294967296 <= range % 4294967296
+                           && range % 4294967296 < len(all_turn_ids))
+  requires len(has_after) == len(after_turn_id) && len(status) == len(after_turn_id) && len(kind) == len(after_turn_id)
+  requires len(restart) == len(after_turn_id) && len(completed_ms) == len(after_turn_id)
+  requires len(covers_turn_id) == len(after_turn_id) && len(has_covers) == len(after_turn_id)
+  ensures len(result) <= len(after_turn_id)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(after_turn_id)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+  ensures len(after_turn_id) > 0 ==> (len(result) > 0 && result[len(result) - 1] == len(after_turn_id) - 1)
+  ensures forall k in 0..len(after_turn_id): (status[k] == 1 || has_after[k] != 1)
+            ==> exists j in 0..len(result): result[j] == k
+{
+  let mut visible: HashSet<String> = set_new::<String>();
+  let mut w: i64 = 0;
+  while w < len(shown_turn_ids)
+    invariant 0 <= w && w <= len(shown_turn_ids) && len(visible) <= w
+    decreases len(shown_turn_ids) - w
+  {
+    let _a: bool = set_insert::<String>(inout visible, own(vec_get::<String>(shown_turn_ids, w)));
+    w = w + 1;
+  }
+  if range >= 0 {
+    let mut u: i64 = range / 4294967296;
+    let to: i64 = range % 4294967296;
+    while u <= to
+      invariant range / 4294967296 <= u && u <= to + 1
+      invariant len(visible) <= len(shown_turn_ids) + u - range / 4294967296
+      decreases to + 1 - u
+    {
+      let _b: bool = set_insert::<String>(inout visible, own(vec_get::<String>(all_turn_ids, u)));
+      u = u + 1;
+    }
+  }
+  let mut position: HashMap<String, i64> = map_new::<String, i64>();
+  let nt: i64 = len(all_turn_ids);
+  let mut t: i64 = 0;
+  while t < nt
+    invariant 0 <= t && t <= nt && len(position) <= t
+    decreases nt - t
+  {
+    position = map_insert::<String, i64>(move position, own(vec_get::<String>(all_turn_ids, t)), t);
+    t = t + 1;
+  }
+  let n: i64 = len(after_turn_id);
+  // the furthest position of a completed restart record
+  let mut restart_at: i64 = -1;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    if restart[i] == 1 && status[i] == status_completed() && has_after[i] == 1 && len(vec_get::<String>(after_turn_id, i)) > 0 {
+      match map_get::<String, i64>(position, vec_get::<String>(after_turn_id, i)) {
+        Some(p) => {
+          if p > restart_at {
+            restart_at = p;
+          }
+        },
+        None => {}
+      }
+    }
+    i = i + 1;
+  }
+  // the first record with the latest completion time
+  let mut latest: i64 = -1;
+  let mut c: i64 = 0;
+  while c < n
+    invariant 0 <= c && c <= n && -1 <= latest && latest < c
+    decreases n - c
+  {
+    if completed_ms[c] != neg_inf() && (latest < 0 || completed_ms[c] > completed_ms[latest]) {
+      latest = c;
+    }
+    c = c + 1;
+  }
+  let last: i64 = n - 1;
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut j: i64 = 0;
+  while j < n
+    invariant 0 <= j && j <= n && len(out) <= j
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < j
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    invariant forall k in 0..j: (status[k] == 1 || has_after[k] != 1) ==> exists q in 0..len(out): out[q] == k
+    invariant (j == n && n > 0) ==> (len(out) > 0 && out[len(out) - 1] == n - 1)
+    decreases n - j
+  {
+    if j == last || j == latest || status[j] == status_running() || has_after[j] != 1
+       || len(vec_get::<String>(after_turn_id, j)) == 0 {
+      out = vec_push::<i64>(move out, j);
+    } else {
+      match map_get::<String, i64>(position, vec_get::<String>(after_turn_id, j)) {
+        None => {
+          out = vec_push::<i64>(move out, j);
+        },
+        Some(p) => {
+          let done: bool = status[j] == status_completed();
+          if set_contains::<String>(visible, vec_get::<String>(after_turn_id, j))
+             || (restart_at >= 0 && restart[j] == 1 && done && p == restart_at)
+             || (kind[j] == kind_summary() && done && nt > 0
+                 && ((has_covers[j] == 1 && string_eq(vec_get::<String>(covers_turn_id, j), vec_get::<String>(all_turn_ids, nt - 1)))
+                     || string_eq(vec_get::<String>(after_turn_id, j), vec_get::<String>(all_turn_ids, nt - 1)))) {
+            out = vec_push::<i64>(move out, j);
+          }
+        }
+      }
+    }
+    j = j + 1;
+  }
+  return move out;
+}
