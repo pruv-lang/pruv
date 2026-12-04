@@ -445,6 +445,14 @@ Tightened after the debate (`0d3535db`):
   entry (LMAPAL-G3), Result<String,E> result (textout G3), cut_title 1.7x, family 1.5x, origins feat, LGLLVM2-C1..C3,
   LMAPAN-P2, LMAPAP-P1 per-call view copy.
 - Status: GATE-FLAKE-1: closed (2026-12-04), 58f06b40. end_defer runtime tests assumed timing the spec does not promise (a data event read both streams and revealed stderr's end before the end event); loops now read only streams with bytes outstanding, R-6n-2a note added; 500 loops x 6 binaries under load, 0 failures.
+- Status: SD47-R27-4: closed (2026-12-04), 41b788ec. R-7-8 relates loops to facts by field path (prefix rule over datatype-accessor atoms); codex read::finish hand shape (structure diff 0); test_impl 165/165 x4 on the PC lane; perf carried.
+- Status: LG-LLVM-5: partly closed (2026-12-04), c14a7e11..8ddaf436. rs/llvm takes a `take [u8]` host entry param (LMAPAL-G3) and lowers `Result<String, E>` (textout G3). Carried: per-push guards, origins feat, LGLLVM2-C1..C3, LMAPAP-P1.
+- Status: CONTRACT-ENTRY: done (2026-12-04), R-6f-14. Entry forall over Vec<i64> takes the P3 prefilter; entry checks read struct int/bool fields directly (screen capture L 1.09->0.93). browser mostly 1.69 stays as debt (unchecked i64 host inputs; CE-F1..F3).
+- Status: LMAP-AT githist: done (2026-12-04). Structure diff 0 (55 fns), 5275 cases 0 unexplained on both back ends, mutants 13/13; rs/llvm parseNameStatus 1.06-1.07 (LMAPAT-P1, LGLLVM6-O1).
+- Status: LMAP-AU mcpgate: done (2026-12-04). Structure diff 0 (19 fns), 4297 cases 0 unexplained, mutants 26/26; rs/llvm match 1.59/3.72 from per-call Vec<String> rewrap (LMAPAU-P1, fixed on branch by LG-LLVM-6).
+- Status: LMAP-AV agylines: done (2026-12-04). Structure diff 0 (22 fns), 4376 cases 0 unexplained, mutants 32/32; Mac reference 0.71-0.99, PC perf carried.
+- Status: LMAP-AW plantidy: done (2026-12-04). Structure diff 0 (24 fns), 3235 cases 0 unexplained, mutants 25/25; perf carried; gap LMAPAW-G1 (Option of struct with Vec<String> field).
+- Status: LMAP-AX fillframe: done (2026-12-04). Structure diff 0 (5 fns), 3220 cases 0 unexplained, mutants 14/14; rs/rust 0.81-1.12, rs/llvm 1.49-2.32 (LMAPAU-P1).
 
 ## 9. Toward replacing Lair
 
