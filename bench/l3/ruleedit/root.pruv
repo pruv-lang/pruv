@@ -1,0 +1,987 @@
+// LMAP-BG: the pure text helpers of src/backend/migrate/work-rules.ts (lines 78 and 83-146) at Lair 7afd7290, ported
+// from hand/ruleedit.rs with the same shape. Strings are UTF-8 `str` read as bytes; every cut point is an ASCII byte,
+// the 3-byte BOM or a code point lead byte. JS `trim()` / `\s` read ASCII whitespace only (KD-1, spec judge).
+// normalizeBody / findBlock come from src/backend/common-rules.ts (the same file at 657ef63e and 7afd7290): the
+// section "copied from rulesblock" is bench/l3/rulesblock/root.pruv (LMAP-AB) unchanged, without blockHash / hash12
+// (findBlock does not reach it). Pruv constants are integers only (R-6t-3): RULES_END is a literal at its one use.
+
+const EXCERPT_LIMIT: i64 = 200;
+
+// ------------------------------------------------------------------ copied from rulesblock (LMAP-AB), unchanged
+const FOUND: i64 = 0;
+const NONE: i64 = 1;
+const MULTIPLE: i64 = 2;
+const NESTED: i64 = 3;
+const NO_END: i64 = 4;
+// Entry length bound (2^34): every output is at most 9 * 2^34 + a few hundred bytes, below the 2^40 String limit.
+const MAXT: i64 = 17179869184;
+// Builder bound for the helpers (2^38).
+const MAXO: i64 = 274877906944;
+
+struct RulesBlock {
+  code: i64,
+  start_line: i64,
+  end_line: i64,
+  marker_hash: String,
+  body: String,
+  start_text: String,
+  end_text: String,
+}
+
+// ASCII whitespace as JS `\s` / `trim()` read it below U+0080 (non-ASCII spaces: KD-1).
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+fn is_hex(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 97 && b <= 102))
+{
+  return (b >= 48 && b <= 57) || (b >= 97 && b <= 102);
+}
+
+fn is_word(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95)
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
+// Bytes `t[at..hi]` start with `p` (hand: `has_at` on `&t[..hi]`).
+fn has_at(t: str, at: i64, hi: i64, p: str) -> bool
+  requires 0 <= at && at <= hi && hi <= len(t)
+  ensures result == (at + len(p) <= hi && (forall k in 0..len(p): t[at + k] == p[k]))
+{
+  return at + len(p) <= hi && eq_range(t, at, p, 0, len(p));
+}
+
+// normalizeBody: CRLF / CR -> LF, trailing LFs dropped. The trailing run of CR / LF bytes is cut first, so the
+// result is built once at its final length.
+pub fn normalize_body(body: str) -> String ! alloc
+  requires len(body) <= MAXT
+  ensures len(result) <= len(body)
+  ensures (forall k in 0..len(body): body[k] != 10 && body[k] != 13) ==> len(result) == len(body)
+{
+  let mut end: i64 = len(body);
+  while end > 0 && (body[end - 1] == 10 || body[end - 1] == 13)
+    invariant 0 <= end && end <= len(body)
+    invariant forall k in end..len(body): body[k] == 10 || body[k] == 13
+    decreases end
+  {
+    end = end - 1;
+  }
+  let mut out: String = string_with_capacity(end);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < end
+    invariant 0 <= start && start <= i && i <= end
+    invariant is_char_boundary(body, start)
+    invariant len(out) <= start
+    invariant (forall k in 0..len(body): body[k] != 10 && body[k] != 13) ==> start == 0 && len(out) == 0
+    decreases end - i
+  {
+    if body[i] == 13 {
+      out = string_push_str(move out, subview(body, start, i));
+      out = string_push_char(move out, '\n');
+      if i + 1 < end && body[i + 1] == 10 {
+        i = i + 1;
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(body, start, end));
+  return move out;
+}
+
+// splitBom: the length of the leading U+FEFF (3 bytes) or 0. The cut after the BOM is a char boundary in valid
+// UTF-8; the prover reads str as bytes, so the test is spelled out (always true at run time, LMAPE-G6).
+fn split_bom(text: str) -> i64
+  ensures result == 0 || result == 3
+  ensures result == 3 ==> len(text) >= 3 && is_char_boundary(text, 3)
+  ensures result == 0 ==> !(len(text) >= 3 && text[0] == 239 && text[1] == 187 && text[2] == 191) || !is_char_boundary(text, 3)
+{
+  if len(text) >= 3 && text[0] == 239 && text[1] == 187 && text[2] == 191 && is_char_boundary(text, 3) {
+    return 3;
+  }
+  return 0;
+}
+
+// newlineOf(text[from..]): true for CRLF. `lf` counts the matches of /(^|[^\r])\n/g as V8 finds them: a match takes
+// the char before the LF, so an LF right after a counted LF is not counted. (Hand: the slice `&text[from..]`.)
+fn newline_of(text: str, from: i64) -> bool
+  requires 0 <= from && from <= len(text)
+  ensures (forall k in from..len(text): text[k] != 10) ==> !result
+{
+  let mut crlf: i64 = 0;
+  let mut lf: i64 = 0;
+  let mut next: i64 = from;
+  let mut i: i64 = from;
+  while i < len(text)
+    invariant from <= i && i <= len(text)
+    invariant 0 <= crlf && 0 <= lf && crlf + lf <= i - from
+    invariant from <= next && next <= i
+    invariant (forall k in from..i: text[k] != 10) ==> crlf == 0
+    decreases len(text) - i
+  {
+    if text[i] == 10 {
+      if i > from && text[i - 1] == 13 {
+        crlf = crlf + 1;
+      } else if i == from || i > next {
+        lf = lf + 1;
+        next = i + 1;
+      }
+    }
+    i = i + 1;
+  }
+  return crlf > lf;
+}
+
+// split(/\r\n|\n|\r/) of text[from..] as line bounds.
+fn split_lines(text: str, from: i64) -> Vec<i64> ! alloc
+  requires 0 <= from && from <= len(text) && len(text) <= MAXT && is_char_boundary(text, from)
+  ensures len(result) >= 2 && len(result) % 2 == 0 && len(result) <= 2 * (len(text) - from) + 2
+  ensures result[0] == from && result[len(result) - 1] == len(text)
+  ensures forall k in 0..len(result): from <= result[k] && result[k] <= len(text) && is_char_boundary(text, result[k])
+  ensures forall k in 0..len(result) - 1: result[k] <= result[k + 1]
+  ensures forall k in 0..len(result) / 2 - 1: result[2 * k + 1] < result[2 * k + 2]
+  ensures (forall k in from..len(text): text[k] != 10 && text[k] != 13) ==> len(result) == 2
+{
+  let mut lines: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout lines, 16);
+  let mut start: i64 = from;
+  let mut i: i64 = from;
+  while i < len(text)
+    invariant from <= start && start <= i && i <= len(text)
+    invariant is_char_boundary(text, start)
+    invariant len(lines) % 2 == 0 && len(lines) <= 2 * (start - from)
+    invariant len(lines) == 0 ==> start == from
+    invariant len(lines) > 0 ==> lines[0] == from
+    invariant forall k in 0..len(lines): from <= lines[k] && lines[k] < start && is_char_boundary(text, lines[k])
+    invariant forall k in 0..len(lines) - 1: lines[k] <= lines[k + 1]
+    invariant forall k in 0..len(lines) / 2: lines[2 * k + 1] < start
+    invariant forall k in 0..len(lines) / 2 - 1: lines[2 * k + 1] < lines[2 * k + 2]
+    invariant (forall k in from..i: text[k] != 10 && text[k] != 13) ==> len(lines) == 0
+    decreases len(text) - i
+  {
+    if text[i] == 10 || text[i] == 13 {
+      lines = vec_push::<i64>(move lines, start);
+      lines = vec_push::<i64>(move lines, i);
+      if text[i] == 13 && i + 1 < len(text) && text[i + 1] == 10 {
+        i = i + 1;
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  lines = vec_push::<i64>(move lines, start);
+  lines = vec_push::<i64>(move lines, len(text));
+  return move lines;
+}
+
+// text[lo..hi].trim() === want (ASCII trim, KD-1).
+fn trim_is(text: str, lo: i64, hi: i64, want: str) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(text)
+  ensures result ==> len(want) <= hi - lo
+{
+  let mut a: i64 = lo;
+  let mut z: i64 = hi;
+  while a < z && is_space(text[a])
+    invariant lo <= a && a <= z && z == hi
+    decreases z - a
+  {
+    a = a + 1;
+  }
+  while z > a && is_space(text[z - 1])
+    invariant lo <= a && a <= z && z <= hi
+    decreases z - a
+  {
+    z = z - 1;
+  }
+  return z - a == len(want) && eq_range(text, a, want, 0, len(want));
+}
+
+// RULES_START on text[lo..hi]: the offset of the 12 hash digits, or None.
+// /^<!--\s*lair:rules:start\s+v1\s+hash=([a-f\d]{12})\b.*-->\s*$/ : `.` stops at U+2028 / U+2029 (the only line
+// terminators a split line can hold), so the bytes between the hash and the last `-->` must not hold them.
+fn match_start(text: str, lo: i64, hi: i64) -> Option<i64>
+  requires 0 <= lo && lo <= hi && hi <= len(text)
+  ensures is_some(result) ==> text[lo] == 60
+  ensures is_some(result) ==> lo + 29 <= some_val(result) && some_val(result) + 15 <= hi
+  ensures is_some(result) ==> (forall k in 0..12: is_hex(text[some_val(result) + k]))
+  ensures is_some(result) ==> is_char_boundary(text, some_val(result)) && is_char_boundary(text, some_val(result) + 12)
+{
+  if !has_at(text, lo, hi, "<!--") {
+    return None;
+  }
+  let mut p: i64 = lo + 4;
+  while p < hi && is_space(text[p])
+    invariant lo + 4 <= p && p <= hi
+    decreases hi - p
+  {
+    p = p + 1;
+  }
+  if !has_at(text, p, hi, "lair:rules:start") {
+    return None;
+  }
+  p = p + 16;
+  let mut n: i64 = p;
+  while n < hi && is_space(text[n])
+    invariant p <= n && n <= hi
+    decreases hi - n
+  {
+    n = n + 1;
+  }
+  if n == p || !has_at(text, n, hi, "v1") {
+    return None;
+  }
+  p = n + 2;
+  n = p;
+  while n < hi && is_space(text[n])
+    invariant p <= n && n <= hi
+    decreases hi - n
+  {
+    n = n + 1;
+  }
+  if n == p || !has_at(text, n, hi, "hash=") {
+    return None;
+  }
+  let h: i64 = n + 5;
+  let mut k: i64 = 0;
+  while k < 12
+    invariant 0 <= k && k <= 12
+    invariant h + k <= hi
+    invariant forall j in 0..k: is_hex(text[h + j])
+    decreases 12 - k
+  {
+    if h + k >= hi || !is_hex(text[h + k]) {
+      return None;
+    }
+    k = k + 1;
+  }
+  let after: i64 = h + 12;
+  if after < hi && is_word(text[after]) {
+    return None;
+  }
+  let mut z: i64 = hi;
+  while z > after && is_space(text[z - 1])
+    invariant after <= z && z <= hi
+    decreases z - after
+  {
+    z = z - 1;
+  }
+  if z < after + 3 || !has_at(text, z - 3, hi, "-->") {
+    return None;
+  }
+  let mut q: i64 = after;
+  while q + 6 <= z
+    invariant after <= q && q <= z
+    decreases z - q
+  {
+    if text[q] == 226 && text[q + 1] == 128 && (text[q + 2] == 168 || text[q + 2] == 169) {
+      return None;
+    }
+    q = q + 1;
+  }
+  return Some(h);
+}
+
+fn empty_block(code: i64) -> RulesBlock ! alloc
+  ensures result.code == code
+{
+  return RulesBlock { code: code, start_line: 0, end_line: 0, marker_hash: string_new(), body: string_new(),
+    start_text: string_new(), end_text: string_new() };
+}
+
+// lines start..end joined by `\n`, trailing empty lines dropped (the body of findBlock).
+fn join_body(text: str, lines: Vec<i64>, start: i64, end: i64) -> String ! alloc
+  requires len(text) <= MAXT
+  requires len(lines) >= 2 && len(lines) % 2 == 0 && len(lines) <= 2 * len(text) + 2
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(text) && is_char_boundary(text, lines[k])
+  requires forall k in 0..len(lines) - 1: lines[k] <= lines[k + 1]
+  requires forall k in 0..len(lines) / 2 - 1: lines[2 * k + 1] < lines[2 * k + 2]
+  requires 0 <= start && start <= end && end < len(lines) / 2
+  ensures len(result) <= len(text)
+{
+  let mut last: i64 = end;
+  while last > start && vec_get::<i64>(lines, 2 * last - 2) == vec_get::<i64>(lines, 2 * last - 1)
+    invariant start <= last && last <= end
+    decreases last - start
+  {
+    last = last - 1;
+  }
+  let mut cap: i64 = 0;
+  let mut k: i64 = start;
+  while k < last
+    invariant start <= k && k <= last
+    invariant 0 <= cap && cap <= lines[2 * k] - lines[2 * start]
+    decreases last - k
+  {
+    cap = cap + vec_get::<i64>(lines, 2 * k + 1) - vec_get::<i64>(lines, 2 * k) + 1;
+    k = k + 1;
+  }
+  let mut out: String = string_with_capacity(cap);
+  k = start;
+  while k < last
+    invariant start <= k && k <= last
+    invariant len(out) <= lines[2 * k] - lines[2 * start]
+    decreases last - k
+  {
+    if k > start {
+      out = string_push_char(move out, '\n');
+    }
+    out = string_push_str(move out, subview(text, vec_get::<i64>(lines, 2 * k), vec_get::<i64>(lines, 2 * k + 1)));
+    k = k + 1;
+  }
+  return move out;
+}
+
+// findBlock: the one block, NONE, or the error code.
+fn find_block(text: str) -> RulesBlock ! alloc
+  requires len(text) <= MAXT
+  ensures 0 <= result.code && result.code <= NO_END
+  ensures (forall k in 0..len(text): text[k] != 60) ==> result.code == NONE
+  ensures result.code == FOUND ==> len(result.marker_hash) == 12
+{
+  let lines: Vec<i64> = split_lines(text, split_bom(text));
+  return find_in(text, lines);
+}
+
+fn find_in(text: str, lines: Vec<i64>) -> RulesBlock ! alloc
+  requires len(text) <= MAXT
+  requires len(lines) >= 2 && len(lines) % 2 == 0 && len(lines) <= 2 * len(text) + 2
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(text) && is_char_boundary(text, lines[k])
+  requires forall k in 0..len(lines) - 1: lines[k] <= lines[k + 1]
+  requires forall k in 0..len(lines) / 2 - 1: lines[2 * k + 1] < lines[2 * k + 2]
+  ensures 0 <= result.code && result.code <= NO_END
+  ensures (forall k in 0..len(text): text[k] != 60) ==> result.code == NONE
+  ensures result.code == FOUND ==> len(result.marker_hash) == 12
+  ensures result.code == FOUND ==> 0 <= result.start_line && result.start_line < result.end_line
+  ensures result.code == FOUND ==> result.end_line < len(lines) / 2
+{
+  let n: i64 = len(lines) / 2;
+  let mut found: RulesBlock = empty_block(NONE);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant found.code == FOUND || found.code == NONE
+    invariant (forall k in 0..len(text): text[k] != 60) ==> found.code == NONE
+    invariant found.code == FOUND ==> len(found.marker_hash) == 12
+    invariant found.code == FOUND ==> 0 <= found.start_line && found.start_line < found.end_line && found.end_line < n
+    decreases n - i
+  {
+    let m: Option<i64> = match_start(text, vec_get::<i64>(lines, 2 * i), vec_get::<i64>(lines, 2 * i + 1));
+    match m {
+      Some(h) => {
+        if found.code == FOUND {
+          return empty_block(MULTIPLE);
+        }
+        let mut end: i64 = n;
+        let mut j: i64 = i + 1;
+        while j < n
+          invariant i + 1 <= j && j <= n
+          invariant end == n
+          decreases n - j
+        {
+          match match_start(text, vec_get::<i64>(lines, 2 * j), vec_get::<i64>(lines, 2 * j + 1)) {
+            Some(x) => { return empty_block(NESTED); }
+            None => {}
+          }
+          if trim_is(text, vec_get::<i64>(lines, 2 * j), vec_get::<i64>(lines, 2 * j + 1), "<!-- lair:rules:end -->") {
+            end = j;
+            break;
+          }
+          j = j + 1;
+        }
+        if end == n {
+          return empty_block(NO_END);
+        }
+        found = RulesBlock {
+          code: FOUND,
+          start_line: i,
+          end_line: end,
+          marker_hash: string_from(subview(text, h, h + 12)),
+          body: join_body(text, lines, i + 1, end),
+          start_text: string_from(subview(text, vec_get::<i64>(lines, 2 * i), vec_get::<i64>(lines, 2 * i + 1))),
+          end_text: string_from(subview(text, vec_get::<i64>(lines, 2 * end), vec_get::<i64>(lines, 2 * end + 1))),
+        };
+        i = end;
+      }
+      None => {}
+    }
+    i = i + 1;
+  }
+  return move found;
+}
+
+// Lines a..b of text joined by nl, with nl before the first when `sep`.
+fn push_lines(take out: String, text: str, lines: Vec<i64>, a: i64, b: i64, nl: str, sep: bool) -> String ! alloc
+  requires len(text) <= MAXT && len(out) <= MAXO && len(nl) <= 2
+  requires len(lines) >= 2 && len(lines) % 2 == 0
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(text) && is_char_boundary(text, lines[k])
+  requires forall k in 0..len(lines) - 1: lines[k] <= lines[k + 1]
+  requires forall k in 0..len(lines) / 2 - 1: lines[2 * k + 1] < lines[2 * k + 2]
+  requires 0 <= a && a <= b && b <= len(lines) / 2
+  ensures len(out) <= len(result) && len(result) <= len(out) + 3 * len(text) + 2
+  ensures a == b ==> len(result) == len(out)
+{
+  let l0: i64 = len(out);
+  let mut s: String = move out;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b
+    invariant l0 <= len(s)
+    invariant k == a ==> len(s) == l0
+    invariant k < len(lines) / 2 ==> len(s) <= l0 + 3 * (lines[2 * k] - lines[2 * a])
+    invariant k == len(lines) / 2 && k > a ==> len(s) <= l0 + 2 + 3 * (len(text) - lines[2 * a])
+    decreases b - k
+  {
+    if sep || k > a {
+      s = string_push_str(move s, nl);
+    }
+    s = string_push_str(move s, subview(text, vec_get::<i64>(lines, 2 * k), vec_get::<i64>(lines, 2 * k + 1)));
+    k = k + 1;
+  }
+  return move s;
+}
+
+// ------------------------------------------------------------------ work-rules.ts
+
+// hay.includes(nd): candidates at each first byte of nd (find_byte = memchr), then a byte compare.
+fn includes(hay: str, nd: str) -> bool
+  ensures len(nd) == 0 ==> result
+  ensures len(nd) > len(hay) ==> !result
+  ensures result && len(nd) > 0 ==> (exists k in 0..len(hay): hay[k] == nd[0])
+{
+  if len(nd) == 0 {
+    return true;
+  }
+  if len(nd) > len(hay) {
+    return false;
+  }
+  let last: i64 = len(hay) - len(nd);
+  let mut i: i64 = find_byte(hay, nd[0], 0, last + 1);
+  while i <= last
+    invariant 0 <= i && i <= last + 1
+    invariant i <= last ==> hay[i] == nd[0]
+    decreases last + 1 - i
+  {
+    if eq_range(hay, i, nd, 0, len(nd)) {
+      return true;
+    }
+    i = find_byte(hay, nd[0], i + 1, last + 1);
+  }
+  return false;
+}
+
+// text.trim() === '' (ASCII trim, KD-1).
+fn is_blank(text: str) -> bool
+  ensures result == (forall k in 0..len(text): is_space(text[k]))
+{
+  let mut i: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text)
+    invariant forall k in 0..i: is_space(text[k])
+    decreases len(text) - i
+  {
+    if !is_space(text[i]) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// newlineOf: true when the file's newline is CRLF.
+pub fn newline_crlf(text: str) -> bool
+  ensures (forall k in 0..len(text): text[k] != 10) ==> !result
+{
+  return newline_of(text, 0);
+}
+
+// lineCount: 0 for '', else the parts of split(/\r\n|\n|\r/) after one trailing break is removed.
+pub fn line_count(text: str) -> i64
+  ensures len(text) == 0 ==> result == 0
+  ensures len(text) > 0 ==> 1 <= result && result <= len(text) + 1
+  ensures len(text) > 0 && (forall k in 0..len(text): text[k] != 10 && text[k] != 13) ==> result == 1
+{
+  if len(text) == 0 {
+    return 0;
+  }
+  let mut end: i64 = len(text);
+  if len(text) >= 2 && text[len(text) - 2] == 13 && text[len(text) - 1] == 10 {
+    end = end - 2;
+  } else if text[end - 1] == 10 || text[end - 1] == 13 {
+    end = end - 1;
+  }
+  let mut n: i64 = 1;
+  let mut i: i64 = 0;
+  while i < end
+    invariant 0 <= i && i <= end && end <= len(text)
+    invariant 1 <= n && n <= i + 1
+    invariant (forall k in 0..len(text): text[k] != 10 && text[k] != 13) ==> n == 1
+    decreases end - i
+  {
+    if text[i] == 13 {
+      if i + 1 < end && text[i + 1] == 10 {
+        i = i + 1;
+      }
+      n = n + 1;
+    } else if text[i] == 10 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// flat: CRLF / CR -> LF, then trim (ASCII, KD-1). The trim bounds are found first (CR and LF are both trimmed),
+// so the result is built once.
+pub fn flat(text: str) -> String ! alloc
+  requires len(text) <= MAXT
+  ensures len(result) <= len(text)
+  ensures (forall k in 0..len(text): text[k] == 32 || (text[k] >= 9 && text[k] <= 13)) ==> len(result) == 0
+{
+  let mut a: i64 = 0;
+  let mut z: i64 = len(text);
+  while a < z && is_space(text[a])
+    invariant 0 <= a && a <= z && z == len(text)
+    invariant forall k in 0..a: is_space(text[k])
+    invariant is_char_boundary(text, a)
+    decreases z - a
+  {
+    a = a + 1;
+  }
+  while z > a && is_space(text[z - 1])
+    invariant 0 <= a && a <= z && z <= len(text)
+    invariant is_char_boundary(text, a) && is_char_boundary(text, z)
+    decreases z - a
+  {
+    z = z - 1;
+  }
+  let mut out: String = string_with_capacity(z - a);
+  let mut start: i64 = a;
+  let mut i: i64 = find_byte(text, 13, a, z);
+  while i < z
+    invariant a <= start && start <= i && i <= z
+    invariant is_char_boundary(text, start) && is_char_boundary(text, z)
+    invariant i < z ==> text[i] == 13
+    invariant is_char_boundary(text, i)
+    invariant len(out) <= start - a
+    decreases z - i
+  {
+    out = string_push_str(move out, subview(text, start, i));
+    out = string_push_char(move out, '\n');
+    if i + 1 < z && text[i + 1] == 10 {
+      i = i + 1;
+    }
+    start = i + 1;
+    i = find_byte(text, 13, start, z);
+  }
+  out = string_push_str(move out, subview(text, start, z));
+  return move out;
+}
+
+// contains: body is not blank and flat(haystack) includes flat(body).
+pub fn contains(haystack: str, body: str) -> bool ! alloc
+  requires len(haystack) <= MAXT && len(body) <= MAXT
+  ensures (forall k in 0..len(body): body[k] == 32 || (body[k] >= 9 && body[k] <= 13)) ==> !result
+{
+  if is_blank(body) {
+    return false;
+  }
+  let h: str = string_into_str(flat(haystack));
+  let b: str = string_into_str(flat(body));
+  return includes(h, b);
+}
+
+// commentOf refuses a path holding CR, LF or `-->`.
+fn comment_ok(from: str) -> bool
+  ensures result ==> (forall k in 0..len(from): from[k] != 10 && from[k] != 13)
+{
+  let mut i: i64 = 0;
+  while i < len(from)
+    invariant 0 <= i && i <= len(from)
+    invariant forall k in 0..i: from[k] != 10 && from[k] != 13
+    decreases len(from) - i
+  {
+    if from[i] == 10 || from[i] == 13 {
+      return false;
+    }
+    if from[i] == 45 && i + 2 < len(from) && from[i + 1] == 45 && from[i + 2] == 62 {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// `<!-- from <from> -->` pushed onto `out`.
+fn push_comment(take out: String, from: str) -> String ! alloc
+  requires len(out) <= MAXO && len(from) <= MAXT
+  ensures len(result) == len(out) + len(from) + 14
+{
+  let mut s: String = move out;
+  s = string_push_str(move s, "<!-- from ");
+  s = string_push_str(move s, from);
+  s = string_push_str(move s, " -->");
+  return move s;
+}
+
+// commentOf: `<!-- from <from> -->`, or None.
+pub fn comment_of(from: str) -> Option<String> ! alloc
+  requires len(from) <= MAXT
+  ensures is_some(result) ==> (forall k in 0..len(from): from[k] != 10 && from[k] != 13)
+  ensures is_some(result) ==> len(some_val(result)) == len(from) + 14
+{
+  if !comment_ok(from) {
+    return None;
+  }
+  let out: String = push_comment(string_with_capacity(len(from) + 14), from);
+  return Some(move out);
+}
+
+// The end of the leading run of lines holding only spaces / tabs (/^(?:[ \t]*\n)+/).
+fn lead_blank(body: str) -> i64
+  ensures 0 <= result && result <= len(body)
+  ensures result == 0 || body[result - 1] == 10
+  ensures is_char_boundary(body, result)
+  ensures (forall k in 0..len(body): body[k] != 10) ==> result == 0
+{
+  let mut p: i64 = 0;
+  let mut q: i64 = 0;
+  while q < len(body)
+    invariant 0 <= p && p <= q && q <= len(body)
+    invariant p == 0 || body[p - 1] == 10
+    invariant is_char_boundary(body, p)
+    invariant (forall k in 0..len(body): body[k] != 10) ==> p == 0
+    decreases len(body) - q
+  {
+    if body[q] == 32 || body[q] == 9 {
+      q = q + 1;
+    } else if body[q] == 10 {
+      q = q + 1;
+      p = q;
+    } else {
+      break;
+    }
+  }
+  return p;
+}
+
+// bodyOf: normalizeBody, then the leading blank lines dropped.
+pub fn body_of(text: str) -> String ! alloc
+  requires len(text) <= MAXT
+  ensures len(result) <= len(text)
+{
+  let ns: str = string_into_str(normalize_body(text));
+  let p: i64 = lead_blank(ns);
+  if p == 0 {
+    return str_into_string(move ns);
+  }
+  return string_from(subview(ns, p, len(ns)));
+}
+
+// The breaks in the trailing run of CR / LF (/(?:\r\n|\n|\r)*$/, then /\r\n|\n|\r/g counted).
+fn trailing_breaks(text: str) -> i64
+  ensures 0 <= result && result <= len(text)
+  ensures (len(text) == 0 || (text[len(text) - 1] != 10 && text[len(text) - 1] != 13)) ==> result == 0
+{
+  let mut s: i64 = len(text);
+  while s > 0 && (text[s - 1] == 10 || text[s - 1] == 13)
+    invariant 0 <= s && s <= len(text)
+    invariant (len(text) == 0 || (text[len(text) - 1] != 10 && text[len(text) - 1] != 13)) ==> s == len(text)
+    decreases s
+  {
+    s = s - 1;
+  }
+  let mut n: i64 = 0;
+  let mut i: i64 = s;
+  while i < len(text)
+    invariant s <= i && i <= len(text)
+    invariant 0 <= n && n <= i - s
+    decreases len(text) - i
+  {
+    if text[i] == 13 && i + 1 < len(text) && text[i + 1] == 10 {
+      i = i + 1;
+    }
+    n = n + 1;
+    i = i + 1;
+  }
+  return n;
+}
+
+// LF-text pushed with each LF as nl (`.split('\n').join(nl)`).
+fn push_split(take out: String, text: str, nl: str) -> String ! alloc
+  requires len(out) <= MAXO && len(text) <= MAXT && 1 <= len(nl) && len(nl) <= 2
+  ensures len(out) + len(text) <= len(result) && len(result) <= len(out) + 2 * len(text)
+{
+  let l0: i64 = len(out);
+  let mut s: String = move out;
+  let mut start: i64 = 0;
+  let mut i: i64 = find_byte(text, 10, 0, len(text));
+  while i < len(text)
+    invariant 0 <= start && start <= i && i <= len(text)
+    invariant is_char_boundary(text, start)
+    invariant i < len(text) ==> text[i] == 10
+    invariant is_char_boundary(text, i)
+    invariant l0 + start <= len(s) && len(s) <= l0 + 2 * start
+    decreases len(text) - i
+  {
+    s = string_push_str(move s, subview(text, start, i));
+    s = string_push_str(move s, nl);
+    start = i + 1;
+    i = find_byte(text, 10, start, len(text));
+  }
+  s = string_push_str(move s, subview(text, start, len(text)));
+  return move s;
+}
+
+// appendPiece. `from: string | undefined` is (has_from, from): undefined (no comment) and '' (`<!-- from  -->`)
+// differ (LMAPAS-G1).
+pub fn append_piece(before: str, has_from: bool, from: str, piece: str) -> String ! alloc
+  requires len(before) <= MAXT && len(from) <= MAXT && len(piece) <= MAXT
+  ensures len(result) >= 1
+{
+  let breaks: str = "\r\n";
+  let mut cut: i64 = 1;
+  if newline_of(before, 0) {
+    cut = 0;
+  }
+  let comment: bool = has_from && comment_ok(from);
+  let body: str = string_into_str(body_of(piece));
+  let mut out: String = string_with_capacity(len(before) + len(from) + 2 * len(body) + 24);
+  if !is_blank(before) {
+    out = string_push_str(move out, before);
+    let t0: i64 = trailing_breaks(before);
+    let mut k: i64 = t0;
+    while k < 2
+      invariant 0 <= t0 && t0 <= k && (k <= 2 || k == t0)
+      invariant len(out) <= len(before) + 2 * (k - t0)
+      decreases 2 - k
+    {
+      out = string_push_str(move out, subview(breaks, cut, 2));
+      k = k + 1;
+    }
+  }
+  if comment {
+    out = push_comment(move out, from);
+    out = string_push_str(move out, subview(breaks, cut, 2));
+  }
+  out = push_split(move out, body, subview(breaks, cut, 2));
+  out = string_push_str(move out, subview(breaks, cut, 2));
+  return move out;
+}
+
+// blockLinesOf: the lines of the managed block (text.split(LINE_BREAK) over the whole text, so line 0 keeps a BOM),
+// or an empty list.
+pub fn block_lines_of(text: str) -> Vec<String> ! alloc
+  requires len(text) <= MAXT
+  ensures (forall k in 0..len(text): text[k] != 60) ==> len(result) == 0
+{
+  let bom: i64 = split_bom(text);
+  let lines: Vec<i64> = split_lines(text, bom);
+  let found: RulesBlock = find_in(text, lines);
+  let mut out: Vec<String> = vec_new::<String>();
+  if found.code != FOUND {
+    return move out;
+  }
+  let mut k: i64 = found.start_line;
+  while k <= found.end_line
+    invariant found.start_line <= k && k <= found.end_line + 1
+    invariant len(out) <= k && k <= len(text) + 1
+    decreases found.end_line + 1 - k
+  {
+    let mut lo: i64 = 0;
+    if k > 0 {
+      lo = vec_get::<i64>(lines, 2 * k);
+    }
+    out = vec_push::<String>(move out, string_from(subview(text, lo, vec_get::<i64>(lines, 2 * k + 1))));
+    k = k + 1;
+  }
+  return move out;
+}
+
+// The block lines joined by nl (line 0 starts at 0, so it keeps a BOM, as text.split does).
+fn push_block(take out: String, text: str, lines: Vec<i64>, bom: i64, s: i64, e: i64, nl: str) -> String ! alloc
+  requires len(text) <= MAXT && len(out) <= MAXT + 4 && len(nl) <= 2 && (bom == 0 || bom == 3)
+  requires bom <= len(text) && is_char_boundary(text, bom)
+  requires len(lines) >= 2 && len(lines) % 2 == 0
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(text) && is_char_boundary(text, lines[k])
+  requires forall k in 0..len(lines) - 1: lines[k] <= lines[k + 1]
+  requires forall k in 0..len(lines) / 2 - 1: lines[2 * k + 1] < lines[2 * k + 2]
+  requires 0 <= s && s <= e && e < len(lines) / 2
+  ensures len(out) <= len(result) && len(result) <= len(out) + 3 * len(text) + 5
+{
+  let mut o: String = move out;
+  if s == 0 {
+    o = string_push_str(move o, subview(text, 0, bom));
+  }
+  return push_lines(move o, text, lines, s, e + 1, nl, false);
+}
+
+// replaceWithLink: the link line, then an empty line and the managed block when there is one.
+pub fn replace_with_link(before: str, line: str) -> String ! alloc
+  requires len(before) <= MAXT && len(line) <= MAXT
+  ensures len(result) >= len(line) + 1
+  ensures (forall k in 0..len(before): before[k] != 60 && before[k] != 10) ==> len(result) == len(line) + 1
+{
+  let breaks: str = "\r\n";
+  let mut cut: i64 = 1;
+  if newline_of(before, 0) {
+    cut = 0;
+  }
+  let bom: i64 = split_bom(before);
+  let lines: Vec<i64> = split_lines(before, bom);
+  let found: RulesBlock = find_in(before, lines);
+  if found.code != FOUND {
+    let mut o: String = string_with_capacity(len(line) + 2);
+    o = string_push_str(move o, line);
+    o = string_push_str(move o, subview(breaks, cut, 2));
+    return move o;
+  }
+  // The block and the text after it (a bound on the block bytes the solver gets without line order transitivity).
+  let span: i64 = len(before) - vec_get::<i64>(lines, 2 * found.start_line) + bom;
+  let mut out: String = string_with_capacity(len(line) + 2 * span + 6);
+  out = string_push_str(move out, line);
+  out = string_push_str(move out, subview(breaks, cut, 2));
+  out = string_push_str(move out, subview(breaks, cut, 2));
+  out = push_block(move out, before, lines, bom, found.start_line, found.end_line, subview(breaks, cut, 2));
+  out = string_push_str(move out, subview(breaks, cut, 2));
+  return move out;
+}
+
+// keepBlockOnly: the managed block lines and a newline, or ''.
+pub fn keep_block_only(before: str) -> String ! alloc
+  requires len(before) <= MAXT
+  ensures (forall k in 0..len(before): before[k] != 60) ==> len(result) == 0
+{
+  let bom: i64 = split_bom(before);
+  let lines: Vec<i64> = split_lines(before, bom);
+  let found: RulesBlock = find_in(before, lines);
+  if found.code != FOUND {
+    return string_new();
+  }
+  let breaks: str = "\r\n";
+  let mut cut: i64 = 1;
+  if newline_of(before, 0) {
+    cut = 0;
+  }
+  // The block and the text after it (a bound on the block bytes the solver gets without line order transitivity).
+  let span: i64 = len(before) - vec_get::<i64>(lines, 2 * found.start_line) + bom;
+  let mut out: String = string_with_capacity(2 * span + 2);
+  out = push_block(move out, before, lines, bom, found.start_line, found.end_line, subview(breaks, cut, 2));
+  out = string_push_str(move out, subview(breaks, cut, 2));
+  return move out;
+}
+
+// /<!--\s*lair:rules:start/ (ASCII \s, KD-1): each `<` is a candidate (find_byte = memchr).
+fn has_start(text: str) -> bool
+  ensures (forall k in 0..len(text): text[k] != 60) ==> !result
+{
+  let mut i: i64 = find_byte(text, 60, 0, len(text));
+  while i < len(text)
+    invariant 0 <= i && i <= len(text)
+    invariant i < len(text) ==> text[i] == 60
+    decreases len(text) - i
+  {
+    if has_at(text, i, len(text), "<!--") {
+      let mut p: i64 = i + 4;
+      while p < len(text) && is_space(text[p])
+        invariant i + 4 <= p && p <= len(text)
+        decreases len(text) - p
+      {
+        p = p + 1;
+      }
+      if has_at(text, p, len(text), "lair:rules:start") {
+        return true;
+      }
+    }
+    i = find_byte(text, 60, i + 1, len(text));
+  }
+  return false;
+}
+
+// hasMarker: the text holds RULES_END or a start marker head.
+pub fn has_marker(text: str) -> bool
+  ensures (forall k in 0..len(text): text[k] != 60) ==> !result
+{
+  return includes(text, "<!-- lair:rules:end -->") || has_start(text);
+}
+
+// HIDDEN match count: U+200B-200F, U+202A-202E, U+2060-2064, U+2066-2069, U+FEFF, U+E0000-E007F by their UTF-8
+// bytes (E2 80 8B-8F / AA-AE, E2 81 A0-A4 / A6-A9, EF BB BF, F3 A0 80-81 xx).
+pub fn hidden_count(text: str) -> i64
+  ensures 0 <= result && result <= len(text)
+  ensures (forall k in 0..len(text): text[k] < 128) ==> result == 0
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text)
+    invariant 0 <= n && n <= i
+    invariant (forall k in 0..len(text): text[k] < 128) ==> n == 0
+    decreases len(text) - i
+  {
+    let c: i64 = text[i];
+    if c == 226 && i + 2 < len(text) {
+      let d: i64 = text[i + 1];
+      let e: i64 = text[i + 2];
+      if (d == 128 && ((e >= 139 && e <= 143) || (e >= 170 && e <= 174)))
+        || (d == 129 && ((e >= 160 && e <= 164) || (e >= 166 && e <= 169))) {
+        n = n + 1;
+      }
+    } else if c == 239 && i + 2 < len(text) && text[i + 1] == 187 && text[i + 2] == 191 {
+      n = n + 1;
+    } else if c == 243 && i + 2 < len(text) && text[i + 1] == 160 && (text[i + 2] == 128 || text[i + 2] == 129) {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// excerptOf: the first EXCERPT_LIMIT code points of trim(body) (ASCII trim, KD-1). The TS cut at 2 * LIMIT UTF-16
+// units never binds: 399 units hold at least 200 code points, so a pair split at unit 400 is code point 201 or later.
+pub fn excerpt_of(body: str) -> String ! alloc
+  requires len(body) <= MAXT
+  ensures len(result) <= len(body)
+  ensures (forall k in 0..len(body): body[k] == 32 || (body[k] >= 9 && body[k] <= 13)) ==> len(result) == 0
+{
+  let mut a: i64 = 0;
+  let mut z: i64 = len(body);
+  while a < z && is_space(body[a])
+    invariant 0 <= a && a <= z && z == len(body)
+    invariant forall k in 0..a: is_space(body[k])
+    invariant is_char_boundary(body, a)
+    decreases z - a
+  {
+    a = a + 1;
+  }
+  while z > a && is_space(body[z - 1])
+    invariant 0 <= a && a <= z && z <= len(body)
+    invariant is_char_boundary(body, a) && is_char_boundary(body, z)
+    decreases z - a
+  {
+    z = z - 1;
+  }
+  let mut k: i64 = a;
+  let mut points: i64 = 0;
+  while k < z && points < EXCERPT_LIMIT
+    invariant a <= k && k <= z
+    invariant 0 <= points
+    invariant is_char_boundary(body, a) && is_char_boundary(body, z) && is_char_boundary(body, k)
+    decreases z - k
+  {
+    let mut q: i64 = k + 1;
+    while q < z && (body[q] >= 128 && body[q] < 192)
+      invariant k < q && q <= z
+      decreases z - q
+    {
+      q = q + 1;
+    }
+    k = q;
+    points = points + 1;
+  }
+  return string_from(subview(body, a, k));
+}
