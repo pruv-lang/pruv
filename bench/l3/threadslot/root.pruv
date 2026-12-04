@@ -1,0 +1,214 @@
+// LMAP-DF: Lair 0db0d8f2 src/logic/records.ts (copiedTurn, threadSlot, summarizesThread) and src/backend/engine-names.ts
+// (MODE_BLOCK_KEYS, the key choice half of modeBlockTitle, originLabel), with the src/shared/contracts.ts tables as fns
+// (LMAPAL-G2) and src/logic/engines.ts isRetiredEngine copied from bench/l3/mcpusable (LMAP-CB; engine_id adds an ensures). Ported from
+// hand/threadslot.rs with the same functions in the same order.
+// Codes (as the hand header): engine = the ENGINE_IDS position (codex 0 .. cursor 9); language 0 = 'ko', 1 = 'en';
+// mode 0 = research, 1 = plan; kind -1 = undefined, else the ModeBlockKind position (checkDelegation 0 .. mcpTool 5);
+// a mode block key = mode * 7 + slot (tool 0, kind + 1).
+
+const ENGINES: i64 = 10;
+const RETIRED: i64 = 0;
+const CLAUDE: i64 = 1;
+const KEYS_PER_MODE: i64 = 7;
+
+// ---------------------------------------------------------------- contracts.ts tables (engine_id .. retired_index
+// copied from bench/l3/mcpusable/root.pruv; engine_id adds one ensures, `len(result) <= 8`, which the pushes in
+// thread_slot need for the length bound)
+// ENGINE_IDS[k]
+pub fn engine_id(k: i64) -> String ! alloc
+  requires 0 <= k && k < ENGINES
+  ensures len(result) >= 3 && len(result) <= 8
+{
+  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
+  return string_from(names[k]);
+}
+
+// ENGINE_IDS.length
+pub fn engine_count() -> i64
+  ensures result == 10
+{
+  return 10;
+}
+
+// RETIRED_ENGINE_IDS.length (the list is empty today; the walk in retired_index stays)
+pub fn retired_engine_count() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+// ---------------------------------------------------------------- engines.ts isRetiredEngine
+// the RETIRED_ENGINE_IDS position of value, -1 when not retired (isRetiredEngine is `retired_index(..) >= 0`)
+pub fn retired_index(is_string: bool, value: str) -> i64
+  ensures !is_string ==> result == -1
+  ensures result == -1
+{
+  // the table holds the RetiredEngineId placeholder 'none' and the walk covers the first RETIRED (0) entries
+  let names: [str; 1] = ["none"];
+  if !is_string {
+    return -1;
+  }
+  let mut k: i64 = 0;
+  while k < RETIRED
+    invariant 0 <= k && k <= RETIRED
+    decreases RETIRED - k
+  {
+    if string_eq(value, names[k]) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// ENGINE_LABELS[ENGINE_IDS[k]]
+pub fn engine_label(k: i64) -> String ! alloc
+  requires 0 <= k && k < ENGINES
+  ensures len(result) >= 4
+  ensures k == 2 ==> len(result) == 11
+{
+  let labels: [str; 10] = ["Codex", "Claude", "Antigravity", "Grok", "OpenCode", "Kiro", "Qwen Code", "Gemini CLI",
+                           "GitHub Copilot", "Cursor"];
+  return string_from(labels[k]);
+}
+
+// ---------------------------------------------------------------- records.ts
+// Boolean(turn.copiedFrom || turn.imported): the host passes the JS truthiness of each `unknown` field
+pub fn copied_turn(has_copied_from: bool, has_imported: bool) -> bool
+  ensures result == (has_copied_from || has_imported)
+{
+  return has_copied_from || has_imported;
+}
+
+// `account ? `${engine}:${account}` : engine` (an empty account is falsy and adds no suffix)
+pub fn thread_slot(engine: i64, account: Option<String>) -> String ! alloc
+  requires 0 <= engine && engine < ENGINES
+  requires is_some(account) ==> len(some_val(account)) <= 1099511627000
+  ensures len(result) >= 3
+  ensures (!is_some(account) || len(some_val(account)) == 0) ==> len(result) <= 8
+  ensures (is_some(account) && len(some_val(account)) > 0) ==> (len(result) >= len(some_val(account)) + 4
+    && result[len(result) - len(some_val(account)) - 1] == 58
+    && (forall q in 0..len(some_val(account)): result[len(result) - len(some_val(account)) + q] == some_val(account)[q]))
+{
+  let mut s: String = engine_id(engine);
+  match account {
+    Some(a) => {
+      if len(a) > 0 {
+        s = string_push_char(move s, 58);
+        s = string_push_str(move s, a);
+      }
+    },
+    None => {}
+  }
+  return move s;
+}
+
+// engine === 'claude'
+pub fn summarizes_thread(engine: i64) -> bool
+  ensures result == (engine == CLAUDE)
+{
+  return engine == CLAUDE;
+}
+
+// ---------------------------------------------------------------- engine-names.ts
+// MODE_BLOCK_KEYS[mode][slot] as one code-indexed table: key = mode * 7 + slot (tool 0, kind + 1)
+pub fn mode_block_key_name(key: i64) -> String ! alloc
+  requires 0 <= key && key < 2 * KEYS_PER_MODE
+  ensures len(result) >= 34
+{
+  let keys: [str; 14] = [
+    "wireWork.activity.modeBlocked.research",
+    "wireWork.activity.modeBlocked.research.checkDelegation",
+    "wireWork.activity.modeBlocked.research.writeDelegation",
+    "wireWork.activity.modeBlocked.research.commandDelegation",
+    "wireWork.activity.modeBlocked.research.fileChange",
+    "wireWork.activity.modeBlocked.research.commandRun",
+    "wireWork.activity.modeBlocked.research.mcpTool",
+    "wireWork.activity.modeBlocked.plan",
+    "wireWork.activity.modeBlocked.plan.checkDelegation",
+    "wireWork.activity.modeBlocked.plan.writeDelegation",
+    "wireWork.activity.modeBlocked.plan.commandDelegation",
+    "wireWork.activity.modeBlocked.plan.fileChange",
+    "wireWork.activity.modeBlocked.plan.commandRun",
+    "wireWork.activity.modeBlocked.plan.mcpTool"
+  ];
+  return string_from(keys[key]);
+}
+
+// the key choice of modeBlockTitle: a non-empty tool -> the tool key (the host fills { tool: redact(tool) }); else a
+// present kind -> that kind's key; else the tool key (the host fills { tool: '' }). README: how the host reads it.
+pub fn mode_block_key(mode: i64, tool: Option<String>, kind: i64) -> i64
+  requires 0 <= mode && mode < 2
+  requires -1 <= kind && kind < 6
+  ensures (is_some(tool) && len(some_val(tool)) > 0) ==> result == mode * KEYS_PER_MODE
+  ensures (!(is_some(tool) && len(some_val(tool)) > 0) && kind >= 0) ==> result == mode * KEYS_PER_MODE + 1 + kind
+  ensures (!(is_some(tool) && len(some_val(tool)) > 0) && kind < 0) ==> result == mode * KEYS_PER_MODE
+{
+  let base: i64 = mode * KEYS_PER_MODE;
+  match tool {
+    Some(t) => {
+      if len(t) > 0 {
+        return base;
+      }
+    },
+    None => {}
+  }
+  if kind >= 0 {
+    return base + 1 + kind;
+  }
+  return base;
+}
+
+// N.retired(name) of src/shared/engine-text.ts 1229-1230 per language
+pub fn retired_label(name: str, language: i64) -> String ! alloc
+  requires 0 <= language && language < 2
+  requires len(name) <= 1099511627000
+  ensures language == 0 ==> len(result) == len(name) + 12
+  ensures language == 1 ==> len(result) == len(name) + 10
+  ensures forall q in 0..len(name): result[q] == name[q]
+{
+  let mut s: String = string_from(name);
+  if language == 0 {
+    s = string_push_str(move s, "(지원 끝)");
+  } else {
+    s = string_push_str(move s, " (retired)");
+  }
+  return move s;
+}
+
+// an ENGINE_IDS member -> its ENGINE_LABELS text; a retired id -> N.retired(its label); LAIR_ORIGIN -> N.lairOrigin;
+// anything else unchanged
+pub fn origin_label(id: str, language: i64) -> String ! alloc
+  requires 0 <= language && language < 2
+  ensures len(id) > 8 ==> (len(result) == len(id) && (forall q in 0..len(id): result[q] == id[q]))
+  ensures len(id) < 3 ==> (len(result) == len(id) && (forall q in 0..len(id): result[q] == id[q]))
+  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114 && language == 0) ==> len(result) == 11
+  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114 && language == 1) ==> len(result) == 17
+  ensures (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> len(result) == 11
+{
+  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
+  let mut k: i64 = 0;
+  while k < 10
+    invariant 0 <= k && k <= 10
+    invariant (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> k <= 2
+    decreases 10 - k
+  {
+    if string_eq(id, names[k]) {
+      return engine_label(k);
+    }
+    k = k + 1;
+  }
+  let r: i64 = retired_index(true, id);
+  if r >= 0 {
+    // RETIRED_ENGINE_LABELS in RETIRED_ENGINE_IDS order (the placeholder 'none' -> '')
+    let retired_labels: [str; 1] = [""];
+    return retired_label(retired_labels[r], language);
+  }
+  if string_eq(id, "lair") {
+    if language == 0 {
+      return string_from("운영 Lair");
+    }
+    return string_from("Lair (production)");
+  }
+  return string_from(id);
+}
