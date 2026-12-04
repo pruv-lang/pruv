@@ -1,0 +1,137 @@
+// LMAP-CG: Lair cabeafa5 src/logic/answered-source.ts `LEGACY_LOCAL_ANSWER` (l4) and `answeredSource` (l13-18), ported
+// from hand/answeredsrc.rs with the same fns in the same order. `answeredFrom` is a code the host reads from the string
+// (absent, 'local', 'device', any other string); `answeredBy` and `answeredDevice` are plain UTF-8 `str`: in this
+// function `undefined` and `''` act the same (the truthiness tests and `?? ''`), so `''` stands for both and no
+// `(has, text)` pair is needed. The result union is a kind code plus one entry per field (LMAPAH-G1: no struct with an
+// owned `String` field as an entry result); the host rebuilds the object. Constants are fns (LMAPAL-G2).
+
+const FROM_LOCAL: i64 = 1;
+const FROM_DEVICE: i64 = 2;
+const NONE: i64 = 0;
+const LOCAL: i64 = 1;
+const DEVICE: i64 = 2;
+const LEGACY: i64 = 3;
+
+// ---------------------------------------------------------------- codes (the host's answeredFrom -> code map)
+pub fn from_absent() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+pub fn from_local() -> i64
+  ensures result == 1
+{
+  return FROM_LOCAL;
+}
+
+pub fn from_device() -> i64
+  ensures result == 2
+{
+  return FROM_DEVICE;
+}
+
+pub fn from_other() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+// ---------------------------------------------------------------- result kinds (null, local, device, legacy)
+pub fn kind_none() -> i64
+  ensures result == 0
+{
+  return NONE;
+}
+
+pub fn kind_local() -> i64
+  ensures result == 1
+{
+  return LOCAL;
+}
+
+pub fn kind_device() -> i64
+  ensures result == 2
+{
+  return DEVICE;
+}
+
+pub fn kind_legacy() -> i64
+  ensures result == 3
+{
+  return LEGACY;
+}
+
+// ---------------------------------------------------------------- LEGACY_LOCAL_ANSWER (l4)
+// '호스트 창' in UTF-8
+pub fn legacy_local_answer() -> String ! alloc
+  ensures len(result) == 13
+  ensures result[0] == 237 && result[1] == 152 && result[2] == 184 && result[3] == 236 && result[4] == 138
+  ensures result[5] == 164 && result[6] == 237 && result[7] == 138 && result[8] == 184 && result[9] == 32
+  ensures result[10] == 236 && result[11] == 176 && result[12] == 189
+{
+  return string_from("호스트 창");
+}
+
+// ---------------------------------------------------------------- answeredSource (l13-18)
+// which member of the union (0 = null)
+pub fn answered_source_kind(from: i64, by: str, device: str) -> i64
+  ensures from == 1 ==> result == 1
+  ensures from == 2 ==> result == 2
+  ensures (from != 1 && from != 2 && len(by) == 0 && len(device) == 0) ==> result == 0
+  ensures (from != 1 && from != 2 && (len(by) > 0 || len(device) > 0)) ==> result == 3
+{
+  if from == FROM_LOCAL {
+    return LOCAL;
+  }
+  if from == FROM_DEVICE {
+    return DEVICE;
+  }
+  if len(by) == 0 && len(device) == 0 {
+    return NONE;
+  }
+  return LEGACY;
+}
+
+// `name: a.answeredBy ?? ''` of device and legacy; '' for null and local
+pub fn answered_source_name(from: i64, by: str, device: str) -> String ! alloc
+  ensures (from == 1 || (from != 2 && len(by) == 0 && len(device) == 0)) ==> len(result) == 0
+  ensures (from == 2 || (from != 1 && (len(by) > 0 || len(device) > 0)))
+    ==> (len(result) == len(by) && (forall q in 0..len(by): result[q] == by[q]))
+{
+  let k: i64 = answered_source_kind(from, by, device);
+  if k == DEVICE || k == LEGACY {
+    return string_from(by);
+  }
+  return string_new();
+}
+
+// `...(a.answeredDevice ? { deviceId } : {})` of device and legacy
+pub fn answered_source_has_device(from: i64, by: str, device: str) -> bool
+  ensures result == (from != 1 && len(device) > 0)
+{
+  let k: i64 = answered_source_kind(from, by, device);
+  return (k == DEVICE || k == LEGACY) && len(device) > 0;
+}
+
+// the `deviceId` value when `answered_source_has_device`, else ''
+pub fn answered_source_device(from: i64, by: str, device: str) -> String ! alloc
+  ensures (from == 1 || len(device) == 0) ==> len(result) == 0
+  ensures (from != 1 && len(device) > 0)
+    ==> (len(result) == len(device) && (forall q in 0..len(device): result[q] == device[q]))
+{
+  if answered_source_has_device(from, by, device) {
+    return string_from(device);
+  }
+  return string_new();
+}
+
+// `hostText: a.answeredBy === LEGACY_LOCAL_ANSWER` of legacy; false for the others
+pub fn answered_source_host_text(from: i64, by: str, device: str) -> bool
+  ensures result ==> (from != 1 && from != 2 && len(by) == 13)
+  ensures (from != 1 && from != 2 && len(by) == 13 && by[0] == 237 && by[1] == 152 && by[2] == 184 && by[3] == 236
+    && by[4] == 138 && by[5] == 164 && by[6] == 237 && by[7] == 138 && by[8] == 184 && by[9] == 32 && by[10] == 236
+    && by[11] == 176 && by[12] == 189) ==> result
+{
+  return answered_source_kind(from, by, device) == LEGACY && string_eq(by, "호스트 창");
+}
