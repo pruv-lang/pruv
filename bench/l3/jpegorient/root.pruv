@@ -1,0 +1,367 @@
+// LMAP-AL: the JPEG orientation and shrink kernels of Lair src/documents/image-shrink.ts at 657ef63e, ported from
+// hand/jpegorient.rs with the same structure (README.md has the structure table and the known differences).
+// `shrinkJpeg` (jpeg-js decode / encode, f64 scale size: LG-20) is not ported.
+
+pub const IMAGE_LONG_SIDE: i64 = 2000;
+
+// The constant as a host entry: a `pub const` is not a host-visible item of the generated Rust (README gap row G2).
+pub fn image_long_side() -> i64
+  ensures result == IMAGE_LONG_SIDE
+{
+  return IMAGE_LONG_SIDE;
+}
+
+// ---------------------------------------------------------------- isJpeg
+pub fn is_jpeg(bytes: [u8]) -> bool
+  ensures result == (len(bytes) >= 4 && bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255)
+{
+  return len(bytes) >= 4 && bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255;
+}
+
+// ---------------------------------------------------------------- orientationFromTiff
+// The TS `u16` / `u32` closures over `little`: private functions with a bool parameter. `>>> 0` is an i64 in 0..2^32.
+fn u16_at(bytes: [u8], at: i64, little: bool) -> i64
+  requires 0 <= at && at + 2 <= len(bytes)
+  ensures 0 <= result && result <= 65535
+  ensures little ==> result == bytes[at] + 256 * bytes[at + 1]
+  ensures !little ==> result == 256 * bytes[at] + bytes[at + 1]
+{
+  if little {
+    return load_le(bytes, at, 2);
+  }
+  return load_be(bytes, at, 2);
+}
+
+fn u32_at(bytes: [u8], at: i64, little: bool) -> i64
+  requires 0 <= at && at + 4 <= len(bytes)
+  ensures 0 <= result && result <= 4294967295
+{
+  if little {
+    return load_le(bytes, at, 4);
+  }
+  return load_be(bytes, at, 4);
+}
+
+// IFD0's orientation tag (0x0112) of the TIFF header at `tiff`; reads stay below `end`. Out of range or broken: 1.
+pub fn orientation_from_tiff(bytes: [u8], tiff: i64, end: i64) -> i64
+  requires 0 <= tiff && tiff <= len(bytes) && end <= len(bytes)
+  ensures 1 <= result && result <= 8
+  ensures tiff + 8 > end ==> result == 1
+  ensures tiff + 8 <= end && !(bytes[tiff] == 73 && bytes[tiff + 1] == 73) && !(bytes[tiff] == 77 && bytes[tiff + 1] == 77) ==> result == 1
+{
+  if tiff + 8 > end {
+    return 1;
+  }
+  let mut little: bool = false;
+  if bytes[tiff] == 73 && bytes[tiff + 1] == 73 {
+    little = true;
+  } else if bytes[tiff] == 77 && bytes[tiff + 1] == 77 {
+    little = false;
+  } else {
+    return 1;
+  }
+  if u16_at(bytes, tiff + 2, little) != 42 {
+    return 1;
+  }
+  let ifd: i64 = tiff + u32_at(bytes, tiff + 4, little);
+  if ifd + 2 > end {
+    return 1;
+  }
+  let count: i64 = u16_at(bytes, ifd, little);
+  let mut i: i64 = 0;
+  while i < count
+    invariant 0 <= i && i <= count
+    decreases count - i
+  {
+    let entry: i64 = ifd + 2 + i * 12;
+    if entry + 12 > end {
+      return 1;
+    }
+    if u16_at(bytes, entry, little) != 274 {
+      i = i + 1;
+      continue;
+    }
+    let value: i64 = u16_at(bytes, entry + 8, little);
+    if value >= 1 && value <= 8 {
+      return value;
+    }
+    return 1;
+  }
+  return 1;
+}
+
+// ---------------------------------------------------------------- readOrientation
+// The orientation (1..8) from the APP1 Exif segment; missing or broken: 1.
+pub fn read_orientation(bytes: [u8]) -> i64
+  ensures 1 <= result && result <= 8
+  ensures len(bytes) < 6 ==> result == 1
+{
+  let n: i64 = len(bytes);
+  let mut pos: i64 = 2;
+  while pos + 4 <= n
+    invariant 2 <= pos && pos <= n + 65537
+    decreases n - pos
+  {
+    if bytes[pos] != 255 {
+      return 1;
+    }
+    let marker: i64 = bytes[pos + 1];
+    if marker == 255 {
+      pos = pos + 1;
+      continue;
+    }
+    if marker == 216 || marker == 1 || (marker >= 208 && marker <= 215) {
+      pos = pos + 2;
+      continue;
+    }
+    if marker == 218 || marker == 217 {
+      return 1;
+    }
+    let length: i64 = load_be(bytes, pos + 2, 2);
+    if length < 2 {
+      return 1;
+    }
+    let mut end: i64 = pos + 2 + length;
+    if end > n {
+      end = n;
+    }
+    if marker == 225 && pos + 10 <= end
+      && bytes[pos + 4] == 69 && bytes[pos + 5] == 120 && bytes[pos + 6] == 105 && bytes[pos + 7] == 102
+      && bytes[pos + 8] == 0 && bytes[pos + 9] == 0 {
+      return orientation_from_tiff(bytes, pos + 10, end);
+    }
+    pos = pos + 2 + length;
+  }
+  return 1;
+}
+
+// ---------------------------------------------------------------- boxShrink
+// Proof-only facts for the products and quotients below (erased from both back ends).
+lemma fn mul_mono(a: i64, b: i64, c: i64, d: i64) -> ()
+  requires 0 <= a && a <= c && 0 <= b && b <= d && c <= 65536 && d <= 65536
+  ensures a * b <= c * d && c * d <= 4294967296
+{
+}
+
+lemma fn mul_step(a: i64, b: i64) -> ()
+  requires 0 <= a && a <= 65536 && 0 <= b && b <= 65536
+  ensures (a + 1) * b == a * b + b
+{
+}
+
+lemma fn pixel_in(y: i64, x: i64, w: i64, h: i64) -> ()
+  requires 0 <= y && y < h && 0 <= x && x < w && h <= 65535 && w <= 65535
+  ensures 0 <= y * w + x && y * w + x < w * h
+{
+  mul_step(y, w);
+  mul_mono(y + 1, w, h, w);
+}
+
+// i * w / n for 0 <= i <= n: in 0..=w, and below w when i < n.
+lemma fn edge(i: i64, w: i64, n: i64) -> ()
+  requires 0 <= i && i <= n && 1 <= n && n <= 65535 && 1 <= w && w <= 65535
+  ensures 0 <= i * w / n && i * w / n <= w
+  ensures i < n ==> i * w / n < w
+{
+  mul_mono(i, w, n, w);
+}
+
+// (2r + n) / (2n) for 0 <= r <= 255 n is a byte.
+lemma fn avg(r: i64, n: i64) -> ()
+  requires 1 <= n && n <= 4294967296 && 0 <= r && r <= 255 * n
+  ensures 0 <= (2 * r + n) / (2 * n) && (2 * r + n) / (2 * n) <= 255
+{
+}
+
+// Area average (box) of RGBA `src` (width x height) down to out_width x out_height; alpha 255.
+// `Math.floor(a * b / c)` of non-negative integers is the i64 quotient; `Math.round(r / n)` is (2r + n) / (2n)
+// (README.md has the exactness argument). Sizes are JPEG sizes (at most 65535).
+pub fn box_shrink(src: [u8], width: i64, height: i64, out_width: i64, out_height: i64) -> [u8] ! alloc
+  requires 1 <= width && width <= 65535 && 1 <= height && height <= 65535
+  requires 1 <= out_width && out_width <= 65535 && 1 <= out_height && out_height <= 65535
+  requires len(src) == width * height * 4
+  ensures len(result) == out_width * out_height * 4
+{
+  let mut out: [u8] = alloc(out_width * out_height * 4, 0);
+  let mut x_edges: [i64] = alloc(out_width + 1, 0);
+  let mut e: i64 = 0;
+  while e <= out_width
+    invariant 0 <= e && e <= out_width + 1
+    invariant len(x_edges) == out_width + 1
+    invariant forall k in 0..e: 0 <= x_edges[k] && x_edges[k] <= width && (k < out_width ==> x_edges[k] < width)
+    decreases out_width + 1 - e
+  {
+    edge(e, width, out_width);
+    x_edges[e] = e * width / out_width;
+    e = e + 1;
+  }
+  let mut write: i64 = 0;
+  let mut oy: i64 = 0;
+  while oy < out_height
+    invariant 0 <= oy && oy <= out_height
+    invariant write == oy * out_width * 4
+    invariant len(out) == out_width * out_height * 4
+    invariant len(x_edges) == out_width + 1
+    invariant forall k in 0..out_width + 1: 0 <= x_edges[k] && x_edges[k] <= width && (k < out_width ==> x_edges[k] < width)
+    decreases out_height - oy
+  {
+    edge(oy, height, out_height);
+    edge(oy + 1, height, out_height);
+    let y0: i64 = oy * height / out_height;
+    let mut y1: i64 = (oy + 1) * height / out_height;
+    if y1 < y0 + 1 {
+      y1 = y0 + 1;
+    }
+    let mut ox: i64 = 0;
+    while ox < out_width
+      invariant 0 <= ox && ox <= out_width
+      invariant write == (oy * out_width + ox) * 4
+      invariant len(out) == out_width * out_height * 4
+      invariant 0 <= y0 && y0 < y1 && y1 <= height
+      invariant len(x_edges) == out_width + 1
+      invariant forall k in 0..out_width + 1: 0 <= x_edges[k] && x_edges[k] <= width && (k < out_width ==> x_edges[k] < width)
+      decreases out_width - ox
+    {
+      let x0: i64 = x_edges[ox];
+      let mut x1: i64 = x_edges[ox + 1];
+      if x1 < x0 + 1 {
+        x1 = x0 + 1;
+      }
+      let mut r: i64 = 0;
+      let mut g: i64 = 0;
+      let mut b: i64 = 0;
+      let mut y: i64 = y0;
+      while y < y1
+        invariant y0 <= y && y <= y1
+        invariant 0 <= y0 && y0 < y1 && y1 <= height && 0 <= x0 && x0 < x1 && x1 <= width
+        invariant 0 <= r && r <= 255 * ((y - y0) * (x1 - x0))
+        invariant 0 <= g && g <= 255 * ((y - y0) * (x1 - x0))
+        invariant 0 <= b && b <= 255 * ((y - y0) * (x1 - x0))
+        decreases y1 - y
+      {
+        mul_mono(y - y0, x1 - x0, height, width);
+        mul_step(y - y0, x1 - x0);
+        let mut read: i64 = (y * width + x0) * 4;
+        let mut x: i64 = x0;
+        while x < x1
+          invariant x0 <= x && x <= x1
+          invariant read == (y * width + x) * 4
+          invariant (y - y0) * (x1 - x0) <= 4294967296
+          invariant 0 <= r && r <= 255 * ((y - y0) * (x1 - x0)) + 255 * (x - x0)
+          invariant 0 <= g && g <= 255 * ((y - y0) * (x1 - x0)) + 255 * (x - x0)
+          invariant 0 <= b && b <= 255 * ((y - y0) * (x1 - x0)) + 255 * (x - x0)
+          decreases x1 - x
+        {
+          pixel_in(y, x, width, height);
+          r = r + src[read];
+          g = g + src[read + 1];
+          b = b + src[read + 2];
+          read = read + 4;
+          x = x + 1;
+        }
+        y = y + 1;
+      }
+      let n: i64 = (y1 - y0) * (x1 - x0);
+      mul_mono(y1 - y0, x1 - x0, height, width);
+      avg(r, n);
+      avg(g, n);
+      avg(b, n);
+      pixel_in(oy, ox, out_width, out_height);
+      out[write] = (2 * r + n) / (2 * n);
+      out[write + 1] = (2 * g + n) / (2 * n);
+      out[write + 2] = (2 * b + n) / (2 * n);
+      out[write + 3] = 255;
+      write = write + 4;
+      ox = ox + 1;
+    }
+    oy = oy + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- applyOrientation
+// EXIF orientation 2..8 applied to the pixels (5..8 swap width and height). The `{data, width, height}` result is
+// three functions (LMAPAH-G1 / LG-11 family): the pixels (orientation 1 hands `pixels` back unchanged, as TS returns
+// the same array), and the width and height. A `Uint32Array` element move is a 4-byte `copy_range`.
+pub fn oriented_width(width: i64, height: i64, orientation: i64) -> i64
+  ensures orientation >= 5 ==> result == height
+  ensures orientation < 5 ==> result == width
+{
+  if orientation >= 5 {
+    return height;
+  }
+  return width;
+}
+
+pub fn oriented_height(width: i64, height: i64, orientation: i64) -> i64
+  ensures orientation >= 5 ==> result == width
+  ensures orientation < 5 ==> result == height
+{
+  if orientation >= 5 {
+    return width;
+  }
+  return height;
+}
+
+pub fn apply_orientation(take pixels: [u8], width: i64, height: i64, orientation: i64) -> [u8] ! alloc
+  requires 0 <= width && width <= 65535 && 0 <= height && height <= 65535
+  requires 1 <= orientation && orientation <= 8
+  requires len(pixels) == width * height * 4
+  ensures len(result) == width * height * 4
+{
+  if orientation == 1 {
+    return move pixels;
+  }
+  let swap: bool = orientation >= 5;
+  let mut out_width: i64 = width;
+  let mut out_height: i64 = height;
+  if swap {
+    out_width = height;
+    out_height = width;
+  }
+  let mut out: [u8] = alloc(out_width * out_height * 4, 0);
+  let mut y: i64 = 0;
+  while y < height
+    invariant 0 <= y && y <= height
+    invariant len(out) == out_width * out_height * 4
+    decreases height - y
+  {
+    let mut x: i64 = 0;
+    while x < width
+      invariant 0 <= x && x <= width
+      invariant len(out) == out_width * out_height * 4
+      decreases width - x
+    {
+      let mut dx: i64 = x;
+      let mut dy: i64 = y;
+      if orientation == 2 {
+        dx = width - 1 - x;
+      } else if orientation == 3 {
+        dx = width - 1 - x;
+        dy = height - 1 - y;
+      } else if orientation == 4 {
+        dy = height - 1 - y;
+      } else if orientation == 5 {
+        dx = y;
+        dy = x;
+      } else if orientation == 6 {
+        dx = height - 1 - y;
+        dy = x;
+      } else if orientation == 7 {
+        dx = height - 1 - y;
+        dy = width - 1 - x;
+      } else {
+        dx = y;
+        dy = width - 1 - x;
+      }
+      pixel_in(y, x, width, height);
+      pixel_in(dy, dx, out_width, out_height);
+      let to: i64 = (dy * out_width + dx) * 4;
+      let from: i64 = (y * width + x) * 4;
+      copy_range(inout out, to, pixels, from, 4);
+      x = x + 1;
+    }
+    y = y + 1;
+  }
+  return move out;
+}
