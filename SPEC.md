@@ -2443,9 +2443,13 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   already holds (for example `std::env::var(..).ok()`) without a copy, and the body matches it as a borrowed str
   (`match o.as_deref()`). `is_some(o)` and the `Some` payload stay contract terms as for any R-6e-29 option. Before the
   body the entry checks the `Some` string length against 2^40 (`pruv: invalid representation`, as R-6p-8). A `take`
-  parameter stays `type/entry_signature`; `Option<String>` results are R-6f-8. LLVM has no host form for it yet and keeps
-  `codegen/unsupported_type`. Tests: [runtime](tests/spec/r6f_15_string_option_param.pruv),
-  [take](tests/spec/r6f_15_take.pruv), [LLVM](tests/spec/r6f_15_llvm.pruv).
+  parameter stays `type/entry_signature`; `Option<String>` results are R-6f-8. LLVM (LG-OPT-STR-L LGOPTSTR-L1,
+  2026-12-05) takes it as `(present: i64, ptr, len)` in the C ABI (present 0 = `None`, then ptr and len are not read)
+  and its Rust binding keeps the same `&Option<String>` surface (`match o.as_deref()`); the C entry also checks the
+  `Some` bytes as UTF-8 like a raw `str` parameter, the typed Rust entry skips that check. LLVM still refuses (`codegen/unsupported_type`)
+  such a parameter in an entry that also has an `inout`, `out` or `take` parameter. Tests:
+  [runtime](tests/spec/r6f_15_string_option_param.pruv), [take](tests/spec/r6f_15_take.pruv),
+  [LLVM](tests/spec/r6f_15_llvm_string_option_param.pruv), [LLVM reject](tests/spec/r6f_15_llvm.pruv).
 - R-6f-16 **String fields in struct entry results (LG-REC-OUT LMAPAH-G1, 2026-12-04).** An R-6f-3 struct result may also
   have owned `String` and `Option<String>` fields next to its plain and R-6f-3 collection fields, and one such field is
   enough to make it a result record (a TS `{ family: string; style?: string; weight: number; italic: boolean }`). The
