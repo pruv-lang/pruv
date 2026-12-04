@@ -1,0 +1,594 @@
+// LMAP-DH: Lair 125f84be src/backend/app-action-descriptions.ts — alwaysAskAction (with ALWAYS_ASK_APP_ACTIONS and
+// openSecretStore), mayCloseByArgs (CLOSED_BY_ARGS), appActionEffect (closedByArgs, CLOSED_RULES, effectByArgs) and the
+// tables READ_CORRECTIONS, LOW_CHANGES, PERMISSION_WIDENING, CARDLESS_ACTIONS, PLAN_ALONE_ACTIONS, NARROW_ONLY as member
+// fns — ported from hand/actiongate.rs with the same fns in the same order. The host flattens `args` into per-field
+// params (codes as the hand header):
+//   approval: 0 undefined, 1 'full', 2 'ask', 3 'workspace', 4 anything else (null included)
+//   target:   0 undefined, 1 'mcp', 2 'host', 3 anything else
+//   key:      Some(text) only when typeof key === 'string' (R-6f-15)
+//   action:   0 undefined, 1 'decline', 2 anything else
+//   seen:     0 other, 1 true, 2 'true', 3 the number 1 (raiseverdict)
+//   consent is truthy(consent); refresh_true is refresh === true; dry_run is dryRun === true
+// Effect codes: 0 read, 1 low, 2 change, 3 closed (base 'read' 0 / 'change' 2). Rule codes: CLOSED_RULES index 0..27,
+// closedByArgs 100..104 in TS order, -1 none. Constants stay private consts (LMAPAL-G2); contracts spell literals as
+// bytes (LMAPBZ-C1). valid_mcp_secret_key and its private fns are copied unchanged from bench/l3/secretkey (Lair
+// 653ace14), the two raise fns from bench/l3/raiseverdict (Lair cabeafa5).
+
+const READ: i64 = 0;
+const LOW: i64 = 1;
+const CHANGE: i64 = 2;
+const CLOSED: i64 = 3;
+const APPROVAL_FULL: i64 = 1;
+const APPROVAL_ASK: i64 = 2;
+const APPROVAL_WORKSPACE: i64 = 3;
+const APPROVAL_UNDEFINED: i64 = 0;
+const TARGET_UNDEFINED: i64 = 0;
+const TARGET_MCP: i64 = 1;
+const TARGET_HOST: i64 = 2;
+const ACTION_UNDEFINED: i64 = 0;
+const ACTION_DECLINE: i64 = 1;
+const RULE_EXACT: i64 = 0;
+const RULE_PREFIX: i64 = 1;
+const RULE_ACCOUNT: i64 = 2;
+const BY_ARGS: i64 = 100;
+
+// ---------------------------------------------------------------- tables (l351-406)
+// READ_CORRECTIONS.has (l351-362)
+pub fn is_read_correction(name: str) -> bool
+  ensures result ==> (15 <= len(name) && len(name) <= 34)
+  ensures len(name) < 15 ==> !result
+{
+  let names: [str; 20] = [
+    "request.transfer-notes-inspect", "request.transfer-boards-inspect", "request.transfer-sessions-inspect",
+    "request.transfer-pane-sets-inspect", "request.settings-compare", "request.transfer-folder-retarget",
+    "request.transfer-preview", "request.transfer-candidates", "changes.git-settings-check",
+    "changes.git-settings-ssh-key", "request.mcp-get", "request.mcp-calls", "request.share-list",
+    "request.restore-plan", "request.skill-read", "request.skill-translate-plan", "request.schedule-precheck-get",
+    "request.task-action-get", "bridge.searchSessions", "bridge.sessionTurns"];
+  let mut k: i64 = 0;
+  while k < 20
+    invariant 0 <= k && k <= 20
+    decreases 20 - k
+  {
+    if string_eq(name, names[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// LOW_CHANGES.has (l364-370)
+pub fn is_low_change(name: str) -> bool
+  ensures result ==> (17 <= len(name) && len(name) <= 31)
+  ensures len(name) < 17 ==> !result
+{
+  let names: [str; 20] = [
+    "request.rename-session", "request.set-session-pinned", "request.set-session-tag", "request.move-session-folder",
+    "request.reorder-session-folders", "request.mark-seen", "request.mark-all-seen", "request.report-to-parent",
+    "request.account-rename", "app.remote-device-rename", "request.create-tag", "request.update-tag",
+    "request.delete-tag", "request.create-project-group", "request.update-project-group",
+    "request.delete-project-group", "request.set-project-group", "request.create-project-filter",
+    "request.update-project-filter", "request.delete-project-filter"];
+  let mut k: i64 = 0;
+  while k < 20
+    invariant 0 <= k && k <= 20
+    decreases 20 - k
+  {
+    if string_eq(name, names[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// PERMISSION_WIDENING.has (l377-390)
+pub fn is_permission_widening(name: str) -> bool
+  ensures result ==> (16 <= len(name) && len(name) <= 29)
+  ensures len(name) < 16 ==> !result
+{
+  let names: [str; 19] = [
+    "request.schedule-save", "request.schedule-link", "request.set-new-chat-approval", "request.set-tool-ask",
+    "request.set-delegation", "request.set-role-policy", "request.set-app-actions", "request.mcp-set-policy",
+    "request.set-session-mcp", "request.mcp-save", "request.mcp-import", "request.mcp-set-enabled",
+    "request.set-claude-user-mcp", "request.set-codex-user-mcp", "request.mcp-login", "request.secret-store",
+    "request.set-project-folders", "request.relocate-project", "request.rename-project"];
+  let mut k: i64 = 0;
+  while k < 19
+    invariant 0 <= k && k <= 19
+    decreases 19 - k
+  {
+    if string_eq(name, names[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// CARDLESS_ACTIONS.has (l397-400)
+pub fn is_cardless_action(name: str) -> bool
+  ensures result ==> (19 <= len(name) && len(name) <= 25)
+  ensures len(name) < 19 ==> !result
+{
+  let names: [str; 10] = [
+    "request.schedule-finish", "request.task-action-set", "request.task-dry-run", "request.task-run-retry",
+    "request.task-resume", "request.task-handoff-show", "request.task-wait-answer", "request.task-export",
+    "request.task-import", "request.task-webhook-info"];
+  let mut k: i64 = 0;
+  while k < 10
+    invariant 0 <= k && k <= 10
+    decreases 10 - k
+  {
+    if string_eq(name, names[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// PLAN_ALONE_ACTIONS.has (l406)
+pub fn is_plan_alone_action(name: str) -> bool
+  ensures result ==> (23 <= len(name) && len(name) <= 23)
+  ensures len(name) < 23 ==> !result
+{
+  let names: [str; 1] = [
+    "request.schedule-finish"];
+  let mut k: i64 = 0;
+  while k < 1
+    invariant 0 <= k && k <= 1
+    decreases 1 - k
+  {
+    if string_eq(name, names[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- copied from bench/l3/secretkey (Lair 653ace14)
+// [A-Za-z0-9_-]
+fn is_id_byte(b: i64) -> bool
+  ensures result == ((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 45)
+{
+  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 45;
+}
+
+// [\u0000-\u001f\u007f/\\]: a byte the name may not hold
+fn is_name_bad(b: i64) -> bool
+  ensures result == (b < 32 || b == 127 || b == 47 || b == 92)
+{
+  return b < 32 || b == 127 || b == 47 || b == 92;
+}
+
+// UTF-16 units a UTF-8 byte starts: 2 for a 4-byte lead, 0 for a continuation byte, else 1
+fn units(b: i64) -> i64
+  ensures b >= 240 ==> result == 2
+  ensures (b < 128 || (b >= 192 && b < 240)) ==> result == 1
+  ensures (b >= 128 && b < 192) ==> result == 0
+  ensures 0 <= result && result <= 2
+{
+  if b >= 240 {
+    return 2;
+  } else if b < 128 || b >= 192 {
+    return 1;
+  }
+  return 0;
+}
+
+// the run of id bytes at the start, read up to 65 bytes (one more than the id may hold)
+fn id_end(t: str) -> i64
+  ensures 0 <= result && result <= len(t) && result <= 65
+  ensures forall k in 0..result: is_id_byte(t[k])
+  ensures (result < len(t) && result <= 64) ==> !is_id_byte(t[result])
+{
+  let mut i: i64 = 0;
+  while i < len(t) && i <= 64 && is_id_byte(t[i])
+    invariant 0 <= i && i <= len(t) && i <= 65
+    invariant forall k in 0..i: is_id_byte(t[k])
+    decreases len(t) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// [^\u0000-\u001f\u007f/\\]{1,64}$ from lo: 1..64 UTF-16 units, no bad byte
+fn valid_name(t: str, lo: i64) -> bool
+  requires 0 <= lo && lo <= len(t)
+  ensures lo == len(t) ==> !result
+  ensures result ==> forall k in lo..len(t): !is_name_bad(t[k])
+  ensures (lo < len(t) && len(t) - lo <= 64 && (forall k in lo..len(t): t[k] < 128 && !is_name_bad(t[k]))) ==> result
+{
+  let mut u: i64 = 0;
+  let mut i: i64 = lo;
+  while i < len(t)
+    invariant lo <= i && i <= len(t) && 0 <= u && u <= 64
+    invariant forall k in lo..i: !is_name_bad(t[k])
+    invariant (forall k in lo..i: t[k] < 128) ==> u == i - lo
+    decreases len(t) - i
+  {
+    let b: i64 = t[i];
+    if is_name_bad(b) {
+      return false;
+    }
+    u = u + units(b);
+    if u > 64 {
+      return false;
+    }
+    i = i + 1;
+  }
+  return u >= 1;
+}
+
+// (?:token|client|client-secret)$ from lo
+fn is_oauth_kind(t: str, lo: i64) -> bool
+  requires 0 <= lo && lo <= len(t)
+  ensures result == ((len(t) - lo == 5 && (t[lo + 0] == 116 && t[lo + 1] == 111 && t[lo + 2] == 107 && t[lo + 3] == 101 && t[lo + 4] == 110))
+                     || (len(t) - lo == 6 && (t[lo + 0] == 99 && t[lo + 1] == 108 && t[lo + 2] == 105 && t[lo + 3] == 101 && t[lo + 4] == 110 && t[lo + 5] == 116))
+                     || (len(t) - lo == 13 && (t[lo + 0] == 99 && t[lo + 1] == 108 && t[lo + 2] == 105 && t[lo + 3] == 101 && t[lo + 4] == 110 && t[lo + 5] == 116 && t[lo + 6] == 45 && t[lo + 7] == 115 && t[lo + 8] == 101 && t[lo + 9] == 99 && t[lo + 10] == 114 && t[lo + 11] == 101 && t[lo + 12] == 116)))
+{
+  let m: i64 = len(t) - lo;
+  return (m == 5 && eq_range(t, lo, "token", 0, 5)) || (m == 6 && eq_range(t, lo, "client", 0, 6))
+    || (m == 13 && eq_range(t, lo, "client-secret", 0, 13));
+}
+
+// MCP_SECRET_KEY.test (l5)
+pub fn valid_mcp_secret_key(key: str) -> bool
+  ensures (len(key) == 16 && (key[0] == 105 && key[1] == 115 && key[2] == 115 && key[3] == 117 && key[4] == 101 && key[5] == 47 && key[6] == 108 && key[7] == 105 && key[8] == 110 && key[9] == 101 && key[10] == 97 && key[11] == 114 && key[12] == 47 && key[13] == 107 && key[14] == 101 && key[15] == 121)) ==> result
+  ensures (len(key) == 16 && (key[0] == 105 && key[1] == 115 && key[2] == 115 && key[3] == 117 && key[4] == 101 && key[5] == 47 && key[6] == 106 && key[7] == 105 && key[8] == 114 && key[9] == 97 && key[10] == 47 && key[11] == 116 && key[12] == 111 && key[13] == 107 && key[14] == 101 && key[15] == 110)) ==> result
+  ensures result ==> len(key) >= 7
+  ensures (len(key) == 13 && (key[0] == 97 && key[1] == 47 && key[2] == 111 && key[3] == 97 && key[4] == 117 && key[5] == 116 && key[6] == 104 && key[7] == 47 && key[8] == 116 && key[9] == 111 && key[10] == 107 && key[11] == 101 && key[12] == 110)) ==> result
+  ensures (len(key) == 7 && (key[0] == 97 && key[1] == 47 && key[2] == 101 && key[3] == 110 && key[4] == 118 && key[5] == 47 && key[6] == 120)) ==> result
+  ensures (len(key) == 21 && (key[0] == 97 && key[1] == 47 && key[2] == 111 && key[3] == 97 && key[4] == 117 && key[5] == 116 && key[6] == 104 && key[7] == 47 && key[8] == 99 && key[9] == 108 && key[10] == 105 && key[11] == 101 && key[12] == 110 && key[13] == 116 && key[14] == 45 && key[15] == 115 && key[16] == 101 && key[17] == 99 && key[18] == 114 && key[19] == 101 && key[20] == 116)) ==> result
+{
+  let n: i64 = len(key);
+  if (n == 16 && eq_range(key, 0, "issue/linear/key", 0, 16)) || (n == 16 && eq_range(key, 0, "issue/jira/token", 0, 16)) {
+    return true;
+  }
+  let e: i64 = id_end(key);
+  if e == 0 || e > 64 || e >= n || key[e] != 47 {
+    return false;
+  }
+  let r: i64 = e + 1;
+  if n - r >= 4 && eq_range(key, r, "env/", 0, 4) {
+    return valid_name(key, r + 4);
+  }
+  if n - r >= 7 && eq_range(key, r, "header/", 0, 7) {
+    return valid_name(key, r + 7);
+  }
+  if n - r >= 6 && eq_range(key, r, "oauth/", 0, 6) {
+    return is_oauth_kind(key, r + 6);
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- copied from bench/l3/raiseverdict (Lair cabeafa5)
+// value?.kind === 'skills-list' && value.refresh === true (l5-8)
+pub fn request_raised_to_change(kind_is_string: bool, kind: str, refresh_true: bool) -> bool
+  ensures result == (kind_is_string && refresh_true && len(kind) == 11 && kind[0] == 115 && kind[1] == 107
+    && kind[2] == 105 && kind[3] == 108 && kind[4] == 108 && kind[5] == 115 && kind[6] == 45 && kind[7] == 108
+    && kind[8] == 105 && kind[9] == 115 && kind[10] == 116)
+{
+  return kind_is_string && string_eq(kind, "skills-list") && refresh_true;
+}
+
+// value?.kind === 'read-github' && (seen === true || seen === 'true' || seen === 1) (l11-14)
+pub fn changes_raised_to_change(kind_is_string: bool, kind: str, seen: i64) -> bool
+  ensures result == (kind_is_string && (seen == 1 || seen == 2 || seen == 3) && len(kind) == 11 && kind[0] == 114
+    && kind[1] == 101 && kind[2] == 97 && kind[3] == 100 && kind[4] == 45 && kind[5] == 103 && kind[6] == 105
+    && kind[7] == 116 && kind[8] == 104 && kind[9] == 117 && kind[10] == 98)
+{
+  return kind_is_string && string_eq(kind, "read-github") && (seen == 1 || seen == 2 || seen == 3);
+}
+
+// ---------------------------------------------------------------- alwaysAskAction (l426-477)
+// openSecretStore (l426-428) once the host has seen `typeof args.key === 'string'`
+fn open_secret_store(target: i64, key: str) -> bool
+  ensures result ==> (target == TARGET_MCP && len(key) >= 20 && key[len(key) - 20 + 0] == 47 && key[len(key) - 20 + 1] == 111 && key[len(key) - 20 + 2] == 97 && key[len(key) - 20 + 3] == 117 && key[len(key) - 20 + 4] == 116 && key[len(key) - 20 + 5] == 104 && key[len(key) - 20 + 6] == 47 && key[len(key) - 20 + 7] == 99 && key[len(key) - 20 + 8] == 108 && key[len(key) - 20 + 9] == 105 && key[len(key) - 20 + 10] == 101 && key[len(key) - 20 + 11] == 110 && key[len(key) - 20 + 12] == 116 && key[len(key) - 20 + 13] == 45 && key[len(key) - 20 + 14] == 115 && key[len(key) - 20 + 15] == 101 && key[len(key) - 20 + 16] == 99 && key[len(key) - 20 + 17] == 114 && key[len(key) - 20 + 18] == 101 && key[len(key) - 20 + 19] == 116)
+  ensures (target == TARGET_MCP && (len(key) == 21 && key[0] == 97 && key[1] == 47 && key[2] == 111 && key[3] == 97 && key[4] == 117 && key[5] == 116 && key[6] == 104 && key[7] == 47 && key[8] == 99 && key[9] == 108 && key[10] == 105 && key[11] == 101 && key[12] == 110 && key[13] == 116 && key[14] == 45 && key[15] == 115 && key[16] == 101 && key[17] == 99 && key[18] == 114 && key[19] == 101 && key[20] == 116)) ==> result
+{
+  let n: i64 = len(key);
+  return target == TARGET_MCP && valid_mcp_secret_key(key) && n >= 20 && eq_range(key, n - 20, "/oauth/client-secret", 0, 20);
+}
+
+// ALWAYS_ASK_APP_ACTIONS.has (l431-449)
+fn is_always_ask_app_action(name: str) -> bool
+  ensures result ==> (17 <= len(name) && len(name) <= 32)
+  ensures len(name) < 17 ==> !result
+{
+  let names: [str; 41] = [
+    "request.transfer-notes", "request.transfer-boards", "request.transfer-sessions", "request.transfer-pane-sets",
+    "request.transfer-folder-inspect", "request.transfer-folder", "request.transfer-skills-inspect",
+    "request.transfer-skills", "request.transfer-mcp-inspect", "request.transfer-mcp", "request.transfer-undo-copy",
+    "request.settings-apply-from", "app.provider-key-clear", "app.mcp-secret-clear", "app.link-handler-set",
+    "app.remote-disable", "app.browser-print", "app.records-import", "app.remote-enable",
+    "request.set-default-account", "app.remote-ssh-enable", "app.remote-ssh-allow-network", "app.remote-ssh-key-add",
+    "app.remote-ssh-key-remove", "app.remote-ssh-connect", "app.remote-ssh-key-create",
+    "app.remote-cloudflare-install", "app.remote-cloudflare-login", "app.remote-cloudflare-create",
+    "app.remote-cloudflare-start", "app.remote-cloudflare-stop", "app.remote-cloudflare-delete",
+    "app.remote-tailscale-up", "app.dictation-model-delete", "app.remote-device-revoke-all",
+    "app.remote-host-forget", "app.remote-secure-screen-off", "request.local-model-connect",
+    "request.system-resources-cleanup", "request.local-model-unload", "request.set-save-locations"];
+  let mut k: i64 = 0;
+  while k < 41
+    invariant 0 <= k && k <= 41
+    decreases 41 - k
+  {
+    if string_eq(name, names[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// the `name === ..` chain of the last line of alwaysAskAction (l472), account-credit-use apart
+fn is_always_ask_tail(name: str) -> bool
+  ensures result ==> (16 <= len(name) && len(name) <= 30)
+  ensures len(name) < 16 ==> !result
+{
+  let names: [str; 10] = [
+    "app.remote-tailscale-serve", "app.board-record", "request.account-reset-credit", "request.engine-path",
+    "request.migrate-undo-run", "request.migrate-rules-apply", "request.migrate-memory-apply",
+    "request.migrate-archive-delete", "request.import-summary-start", "request.import-summary-decide"];
+  let mut k: i64 = 0;
+  while k < 10
+    invariant 0 <= k && k <= 10
+    decreases 10 - k
+  {
+    if string_eq(name, names[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// alwaysAskAction (l456-473)
+pub fn always_ask_action(name: str, has_auth: bool, server_auth: bool, approval: i64, has_account: bool, target: i64,
+                         key: Option<String>, choice_extend: bool, on_not_false: bool) -> bool
+  ensures (len(name) == 17 && name[0] == 114 && name[1] == 101 && name[2] == 113 && name[3] == 117 && name[4] == 101 && name[5] == 115 && name[6] == 116 && name[7] == 46 && name[8] == 109 && name[9] == 99 && name[10] == 112 && name[11] == 45 && name[12] == 108 && name[13] == 111 && name[14] == 103 && name[15] == 105 && name[16] == 110) ==> result
+  ensures ((len(name) == 29 && name[0] == 114 && name[1] == 101 && name[2] == 113 && name[3] == 117 && name[4] == 101 && name[5] == 115 && name[6] == 116 && name[7] == 46 && name[8] == 115 && name[9] == 101 && name[10] == 116 && name[11] == 45 && name[12] == 110 && name[13] == 101 && name[14] == 119 && name[15] == 45 && name[16] == 99 && name[17] == 104 && name[18] == 97 && name[19] == 116 && name[20] == 45 && name[21] == 97 && name[22] == 112 && name[23] == 112 && name[24] == 114 && name[25] == 111 && name[26] == 118 && name[27] == 97 && name[28] == 108) && approval == APPROVAL_FULL) ==> result
+  ensures len(name) < 16 ==> !result
+{
+  let mut open: bool = false;
+  match key {
+    None => {},
+    Some(k) => { open = open_secret_store(target, k); }
+  }
+  if string_eq(name, "request.mcp-save") && (has_auth || server_auth) {
+    return true;
+  }
+  if string_eq(name, "request.mcp-login") {
+    return true;
+  }
+  if string_eq(name, "request.set-new-chat-approval") && approval == APPROVAL_FULL {
+    return true;
+  }
+  if string_eq(name, "request.set-new-chat-default") && has_account {
+    return true;
+  }
+  if string_eq(name, "request.secret-store") && open {
+    return true;
+  }
+  if is_always_ask_app_action(name) {
+    return true;
+  }
+  if string_eq(name, "request.budget-decide") && choice_extend {
+    return true;
+  }
+  return is_always_ask_tail(name) || (string_eq(name, "request.account-credit-use") && on_not_false);
+}
+
+// NARROW_ONLY.has (l479)
+pub fn is_narrow_only(name: str) -> bool
+  ensures result ==> (26 <= len(name) && len(name) <= 28)
+  ensures len(name) < 26 ==> !result
+{
+  let names: [str; 2] = [
+    "request.set-session-approval", "request.set-request-budget"];
+  let mut k: i64 = 0;
+  while k < 2
+    invariant 0 <= k && k <= 2
+    decreases 2 - k
+  {
+    if string_eq(name, names[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- closed verdict (l481-562)
+// the three account names the account rule keeps open (l495)
+fn is_open_account(name: str) -> bool
+  ensures result ==> (22 <= len(name) && len(name) <= 28)
+  ensures len(name) < 22 ==> !result
+{
+  let names: [str; 3] = [
+    "request.account-rename", "request.account-credit-use", "request.account-reset-credit"];
+  let mut k: i64 = 0;
+  while k < 3
+    invariant 0 <= k && k <= 3
+    decreases 3 - k
+  {
+    if string_eq(name, names[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// CLOSED_RULES.find (l488-525) as rows (rule, match kind, text) walked in order; the CLOSED_RULES index or -1
+fn closed_rule_index(name: str) -> i64
+  ensures -1 <= result && result <= 27
+  ensures len(name) < 13 ==> result == -1
+{
+  let texts: [str; 42] = [
+    "request.transfer-export", "request.transfer-inspect", "request.transfer-apply", "request.transfer-discard",
+    "request.transfer-export-cancel", "request.transfer-undo", "request.settings-read", "request.settings-write",
+    "request.account-provider-update", "request.engine-login", "request.account-", "request.mcp-login-finish",
+    "request.mcp-mentionable", "changes.pr-create", "request.share-create", "request.share-revoke", "request.sync-",
+    "request.set-approval-consent", "request.respond-approval", "request.delegation-approval",
+    "request.engine-install", "request.engine-update", "changes.git-settings-install",
+    "changes.git-settings-gh-link", "changes.git-settings-gh", "request.participant-key", "request.multi-send",
+    "request.multi-stage-add", "request.multi-stage-remove", "request.multi-stage-clear", "request.terminal-signal",
+    "request.inspect-folder-scope", "request.release-notes-seen", "request.settings-topic-start",
+    "request.settings-topics-close", "request.first-run", "request.migrate-suggest-add",
+    "request.migrate-first-work", "request.mcp-import", "request.migrate-mcp-import",
+    "request.migrate-rules-preview", "request.quick-setup"];
+  let kinds: [i64; 42] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  let rules: [i64; 42] = [0, 0, 0, 0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8, 8, 9, 10, 11, 11, 12, 12, 13, 13, 13, 14, 15, 15, 15, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
+  let mut k: i64 = 0;
+  while k < 42
+    invariant 0 <= k && k <= 42
+    decreases 42 - k
+  {
+    let kind: i64 = kinds[k];
+    let mut hit: bool = false;
+    if kind == RULE_EXACT {
+      hit = string_eq(name, texts[k]);
+    } else if kind == RULE_PREFIX {
+      hit = len(texts[k]) <= len(name) && eq_range(name, 0, texts[k], 0, len(texts[k]));
+    } else {
+      hit = len(texts[k]) <= len(name) && eq_range(name, 0, texts[k], 0, len(texts[k])) && !is_open_account(name);
+    }
+    if hit {
+      return rules[k];
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// mayCloseByArgs (l531-536): CLOSED_BY_ARGS.has
+pub fn may_close_by_args(name: str) -> bool
+  ensures result ==> (20 <= len(name) && len(name) <= 29)
+  ensures len(name) < 20 ==> !result
+{
+  let names: [str; 6] = [
+    "request.set-new-chat-approval", "request.set-session-approval", "request.settings-proposal",
+    "request.set-request-budget", "request.secret-store", "request.set-notifications"];
+  let mut k: i64 = 0;
+  while k < 6
+    invariant 0 <= k && k <= 6
+    decreases 6 - k
+  {
+    if string_eq(name, names[k]) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// closedByArgs (l539-561): 100 + the branch in TS order, or -1 (open: openSecretStore(args) read on the key)
+fn closed_by_args(name: str, approval: i64, target: i64, open: bool, consent: bool, action: i64) -> i64
+  ensures result == -1 || (BY_ARGS <= result && result <= BY_ARGS + 4)
+  ensures len(name) < 20 ==> result == -1
+  ensures ((len(name) == 25 && name[0] == 114 && name[1] == 101 && name[2] == 113 && name[3] == 117 && name[4] == 101 && name[5] == 115 && name[6] == 116 && name[7] == 46 && name[8] == 115 && name[9] == 101 && name[10] == 116 && name[11] == 45 && name[12] == 110 && name[13] == 111 && name[14] == 116 && name[15] == 105 && name[16] == 102 && name[17] == 105 && name[18] == 99 && name[19] == 97 && name[20] == 116 && name[21] == 105 && name[22] == 111 && name[23] == 110 && name[24] == 115) && target == TARGET_HOST) ==> result == BY_ARGS + 4
+  ensures ((len(name) == 20 && name[0] == 114 && name[1] == 101 && name[2] == 113 && name[3] == 117 && name[4] == 101 && name[5] == 115 && name[6] == 116 && name[7] == 46 && name[8] == 115 && name[9] == 101 && name[10] == 99 && name[11] == 114 && name[12] == 101 && name[13] == 116 && name[14] == 45 && name[15] == 115 && name[16] == 116 && name[17] == 111 && name[18] == 114 && name[19] == 101) && target == TARGET_UNDEFINED) ==> result == -1
+  ensures ((len(name) == 20 && name[0] == 114 && name[1] == 101 && name[2] == 113 && name[3] == 117 && name[4] == 101 && name[5] == 115 && name[6] == 116 && name[7] == 46 && name[8] == 115 && name[9] == 101 && name[10] == 99 && name[11] == 114 && name[12] == 101 && name[13] == 116 && name[14] == 45 && name[15] == 115 && name[16] == 116 && name[17] == 111 && name[18] == 114 && name[19] == 101) && target != TARGET_UNDEFINED && !open) ==> result == BY_ARGS + 3
+  ensures ((len(name) == 29 && name[0] == 114 && name[1] == 101 && name[2] == 113 && name[3] == 117 && name[4] == 101 && name[5] == 115 && name[6] == 116 && name[7] == 46 && name[8] == 115 && name[9] == 101 && name[10] == 116 && name[11] == 45 && name[12] == 110 && name[13] == 101 && name[14] == 119 && name[15] == 45 && name[16] == 99 && name[17] == 104 && name[18] == 97 && name[19] == 116 && name[20] == 45 && name[21] == 97 && name[22] == 112 && name[23] == 112 && name[24] == 114 && name[25] == 111 && name[26] == 118 && name[27] == 97 && name[28] == 108) && consent && approval != APPROVAL_FULL) ==> result == BY_ARGS
+  ensures ((len(name) == 29 && name[0] == 114 && name[1] == 101 && name[2] == 113 && name[3] == 117 && name[4] == 101 && name[5] == 115 && name[6] == 116 && name[7] == 46 && name[8] == 115 && name[9] == 101 && name[10] == 116 && name[11] == 45 && name[12] == 110 && name[13] == 101 && name[14] == 119 && name[15] == 45 && name[16] == 99 && name[17] == 104 && name[18] == 97 && name[19] == 116 && name[20] == 45 && name[21] == 97 && name[22] == 112 && name[23] == 112 && name[24] == 114 && name[25] == 111 && name[26] == 118 && name[27] == 97 && name[28] == 108) && approval == APPROVAL_FULL) ==> result == -1
+{
+  if string_eq(name, "request.set-new-chat-approval") && consent && approval != APPROVAL_FULL {
+    return BY_ARGS;
+  }
+  if string_eq(name, "request.settings-proposal") && action != ACTION_UNDEFINED && action != ACTION_DECLINE {
+    return BY_ARGS + 1;
+  }
+  if string_eq(name, "request.set-session-approval") && approval != APPROVAL_UNDEFINED && approval != APPROVAL_ASK
+    && approval != APPROVAL_WORKSPACE && approval != APPROVAL_FULL {
+    return BY_ARGS + 2;
+  }
+  if string_eq(name, "request.secret-store") && target != TARGET_UNDEFINED && !open {
+    return BY_ARGS + 3;
+  }
+  if string_eq(name, "request.set-notifications") && target == TARGET_HOST {
+    return BY_ARGS + 4;
+  }
+  return -1;
+}
+
+// closedByArgs(name, args) ?? CLOSED_RULES.find(..) (l577): the rule code or -1
+fn closed_rule(name: str, approval: i64, target: i64, open: bool, consent: bool, action: i64) -> i64
+  ensures result == -1 || (0 <= result && result <= 27) || (BY_ARGS <= result && result <= BY_ARGS + 4)
+  ensures len(name) < 13 ==> result == -1
+{
+  let r: i64 = closed_by_args(name, approval, target, open, consent, action);
+  if r >= 0 {
+    return r;
+  }
+  return closed_rule_index(name);
+}
+
+// effectByArgs (l564-570): the effect code or -1 (undefined)
+fn effect_by_args(name: str, seen: i64, refresh_true: bool, dry_run: bool) -> i64
+  ensures result == -1 || result == READ || result == CHANGE
+  ensures ((len(name) == 19 && name[0] == 114 && name[1] == 101 && name[2] == 113 && name[3] == 117 && name[4] == 101 && name[5] == 115 && name[6] == 116 && name[7] == 46 && name[8] == 115 && name[9] == 107 && name[10] == 105 && name[11] == 108 && name[12] == 108 && name[13] == 115 && name[14] == 45 && name[15] == 108 && name[16] == 105 && name[17] == 115 && name[18] == 116) && refresh_true) ==> result == CHANGE
+  ensures ((len(name) == 19 && name[0] == 114 && name[1] == 101 && name[2] == 113 && name[3] == 117 && name[4] == 101 && name[5] == 115 && name[6] == 116 && name[7] == 46 && name[8] == 115 && name[9] == 107 && name[10] == 105 && name[11] == 108 && name[12] == 108 && name[13] == 115 && name[14] == 45 && name[15] == 108 && name[16] == 105 && name[17] == 115 && name[18] == 116) && !refresh_true) ==> result == -1
+  ensures len(name) < 19 ==> result == -1
+{
+  if string_eq(name, "changes.read-github") && changes_raised_to_change(true, "read-github", seen) {
+    return CHANGE;
+  }
+  if (string_eq(name, "request.relocate-project") || string_eq(name, "request.rename-project")) && dry_run {
+    return READ;
+  }
+  if len(name) >= 8 && eq_range(name, 0, "request.", 0, 8)
+    && request_raised_to_change(true, subview(name, 8, len(name)), refresh_true) {
+    return CHANGE;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- entries
+// the rule appActionEffect closes on (the host's reason / place key): closed by args 100..104, CLOSED_RULES index, -1
+pub fn app_action_closed_rule(name: str, approval: i64, target: i64, key: Option<String>, consent: bool, action: i64)
+  -> i64
+  ensures result == -1 || (0 <= result && result <= 27) || (BY_ARGS <= result && result <= BY_ARGS + 4)
+  ensures len(name) < 13 ==> result == -1
+{
+  let mut open: bool = false;
+  match key {
+    None => {},
+    Some(k) => { open = open_secret_store(target, k); }
+  }
+  return closed_rule(name, approval, target, open, consent, action);
+}
+
+// appActionEffect (l576-584): the effect code (base 0 read / 2 change)
+pub fn app_action_effect(name: str, approval: i64, target: i64, key: Option<String>, consent: bool, action: i64,
+                         seen: i64, refresh_true: bool, dry_run: bool, base: i64) -> i64
+  requires base == READ || base == CHANGE
+  ensures READ <= result && result <= CLOSED
+  ensures result == LOW ==> base == CHANGE
+  ensures (len(name) < 13 && base == READ) ==> result == READ
+{
+  let mut open: bool = false;
+  match key {
+    None => {},
+    Some(k) => { open = open_secret_store(target, k); }
+  }
+  if closed_rule(name, approval, target, open, consent, action) >= 0 {
+    return CLOSED;
+  }
+  let by_args: i64 = effect_by_args(name, seen, refresh_true, dry_run);
+  if by_args >= 0 {
+    return by_args;
+  }
+  if is_read_correction(name) {
+    return READ;
+  }
+  if base == CHANGE && is_low_change(name) {
+    return LOW;
+  }
+  return base;
+}
