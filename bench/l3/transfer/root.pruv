@@ -1,0 +1,406 @@
+// LMAP-J: the link/feature/permission decision of desktop/transfer/settings-compare.ts and the last-focused page of
+// desktop/targets/window-registry.ts (Lair 657ef63e), ported from hand/transfer.rs with the same structure
+// (README.md has the structure table and the known differences).
+
+// ---------------------------------------------------------------- byte helpers
+fn same(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && (forall k in 0..len(a): a[k] == b[k]))
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a) && len(a) == len(b)
+    invariant forall q in 0..k: a[q] == b[q]
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// The element pin (`exists i: list[i] == value`) cannot be written: Vec<String> elements are not readable in a
+// contract (LG-14), and `includes` cannot be called from one (`type/call_in_contract`).
+fn includes(list: Vec<String>, value: str) -> bool
+  ensures !result || len(list) > 0
+{
+  let mut i: i64 = 0;
+  while i < len(list)
+    invariant 0 <= i && i <= len(list)
+    decreases len(list) - i
+  {
+    if same(vec_get::<String>(list, i), value) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- desktop/transfer/settings-compare.ts
+pub enum SettingsError { PeerOffline, PeerOutdated, Denied, Failed }
+
+pub enum Listing { Offline, Unsupported, Supported }
+
+// `peer(hostId)`.
+fn peer_check(present: bool, phase: str, features: Vec<String>, permission: str, participant: bool) -> Result<(), SettingsError>
+  ensures (present && len(phase) == 9 && phase[0] == 99 && phase[1] == 111 && phase[2] == 110 && phase[3] == 110 && phase[4] == 101 && phase[5] == 99 && phase[6] == 116 && phase[7] == 101 && phase[8] == 100) == (result != Err(SettingsError::PeerOffline))
+  ensures result != Err(SettingsError::Failed)
+  ensures !is_ok(result) || (len(permission) == 4 && permission[0] == 102 && permission[1] == 117 && permission[2] == 108 && permission[3] == 108 && !participant && len(features) > 0)
+  ensures result != Err(SettingsError::Denied) || !(len(permission) == 4 && permission[0] == 102 && permission[1] == 117 && permission[2] == 108 && permission[3] == 108 && !participant)
+{
+  if !present || !same(phase, "connected") {
+    return Err(SettingsError::PeerOffline);
+  }
+  if !includes(features, "settings-compare") {
+    return Err(SettingsError::PeerOutdated);
+  }
+  if !same(permission, "full") || participant {
+    return Err(SettingsError::Denied);
+  }
+  return Ok(());
+}
+
+// `target(computer)`: this computer has no peer.
+fn target_check(local: bool, present: bool, phase: str, features: Vec<String>, permission: str, participant: bool) -> Result<(), SettingsError>
+  ensures !local || result == Err(SettingsError::PeerOffline)
+  ensures result != Err(SettingsError::Failed)
+  ensures local || !(present && len(phase) == 9 && phase[0] == 99 && phase[1] == 111 && phase[2] == 110 && phase[3] == 110 && phase[4] == 101 && phase[5] == 99 && phase[6] == 116 && phase[7] == 101 && phase[8] == 100) || result != Err(SettingsError::PeerOffline)
+  ensures !is_ok(result) || (!local && len(permission) == 4 && permission[0] == 102 && permission[1] == 117 && permission[2] == 108 && permission[3] == 108 && !participant && len(features) > 0)
+{
+  if local {
+    return Err(SettingsError::PeerOffline);
+  }
+  return peer_check(present, phase, features, permission, participant);
+}
+
+// `peers()`: online and supported of one listed computer.
+fn peer_listing(present: bool, phase: str, features: Vec<String>) -> Listing
+  ensures (present && len(phase) == 9 && phase[0] == 99 && phase[1] == 111 && phase[2] == 110 && phase[3] == 110 && phase[4] == 101 && phase[5] == 99 && phase[6] == 116 && phase[7] == 101 && phase[8] == 100) == (result != Listing::Offline)
+  ensures result != Listing::Supported || len(features) > 0
+{
+  if !present || !same(phase, "connected") {
+    return Listing::Offline;
+  }
+  if includes(features, "settings-compare") { return Listing::Supported; } else { return Listing::Unsupported; }
+}
+
+// `errorResult(error)`: the app action code wins, then the settings error, then failed.
+pub fn error_of(app_code: str, settings_error: Option<SettingsError>) -> SettingsError
+  ensures !((len(app_code) == 21 && app_code[0] == 99 && app_code[1] == 111 && app_code[2] == 109 && app_code[3] == 112 && app_code[4] == 117 && app_code[5] == 116 && app_code[6] == 101 && app_code[7] == 114 && app_code[8] == 45 && app_code[9] == 100 && app_code[10] == 105 && app_code[11] == 115 && app_code[12] == 99 && app_code[13] == 111 && app_code[14] == 110 && app_code[15] == 110 && app_code[16] == 101 && app_code[17] == 99 && app_code[18] == 116 && app_code[19] == 101 && app_code[20] == 100) || (len(app_code) == 18 && app_code[0] == 99 && app_code[1] == 111 && app_code[2] == 109 && app_code[3] == 112 && app_code[4] == 117 && app_code[5] == 116 && app_code[6] == 101 && app_code[7] == 114 && app_code[8] == 45 && app_code[9] == 110 && app_code[10] == 111 && app_code[11] == 116 && app_code[12] == 45 && app_code[13] == 102 && app_code[14] == 111 && app_code[15] == 117 && app_code[16] == 110 && app_code[17] == 100)) || result == SettingsError::PeerOffline
+  ensures !(len(app_code) == 25 && app_code[0] == 99 && app_code[1] == 111 && app_code[2] == 109 && app_code[3] == 112 && app_code[4] == 117 && app_code[5] == 116 && app_code[6] == 101 && app_code[7] == 114 && app_code[8] == 45 && app_code[9] == 118 && app_code[10] == 101 && app_code[11] == 114 && app_code[12] == 115 && app_code[13] == 105 && app_code[14] == 111 && app_code[15] == 110 && app_code[16] == 45 && app_code[17] == 109 && app_code[18] == 105 && app_code[19] == 115 && app_code[20] == 109 && app_code[21] == 97 && app_code[22] == 116 && app_code[23] == 99 && app_code[24] == 104) || result == SettingsError::PeerOutdated
+  ensures !(len(app_code) == 13 && app_code[0] == 114 && app_code[1] == 101 && app_code[2] == 109 && app_code[3] == 111 && app_code[4] == 116 && app_code[5] == 101 && app_code[6] == 45 && app_code[7] == 100 && app_code[8] == 101 && app_code[9] == 110 && app_code[10] == 105 && app_code[11] == 101 && app_code[12] == 100) || result == SettingsError::Denied
+  ensures (len(app_code) == 21 && app_code[0] == 99 && app_code[1] == 111 && app_code[2] == 109 && app_code[3] == 112 && app_code[4] == 117 && app_code[5] == 116 && app_code[6] == 101 && app_code[7] == 114 && app_code[8] == 45 && app_code[9] == 100 && app_code[10] == 105 && app_code[11] == 115 && app_code[12] == 99 && app_code[13] == 111 && app_code[14] == 110 && app_code[15] == 110 && app_code[16] == 101 && app_code[17] == 99 && app_code[18] == 116 && app_code[19] == 101 && app_code[20] == 100) || (len(app_code) == 18 && app_code[0] == 99 && app_code[1] == 111 && app_code[2] == 109 && app_code[3] == 112 && app_code[4] == 117 && app_code[5] == 116 && app_code[6] == 101 && app_code[7] == 114 && app_code[8] == 45 && app_code[9] == 110 && app_code[10] == 111 && app_code[11] == 116 && app_code[12] == 45 && app_code[13] == 102 && app_code[14] == 111 && app_code[15] == 117 && app_code[16] == 110 && app_code[17] == 100) || (len(app_code) == 25 && app_code[0] == 99 && app_code[1] == 111 && app_code[2] == 109 && app_code[3] == 112 && app_code[4] == 117 && app_code[5] == 116 && app_code[6] == 101 && app_code[7] == 114 && app_code[8] == 45 && app_code[9] == 118 && app_code[10] == 101 && app_code[11] == 114 && app_code[12] == 115 && app_code[13] == 105 && app_code[14] == 111 && app_code[15] == 110 && app_code[16] == 45 && app_code[17] == 109 && app_code[18] == 105 && app_code[19] == 115 && app_code[20] == 109 && app_code[21] == 97 && app_code[22] == 116 && app_code[23] == 99 && app_code[24] == 104) || (len(app_code) == 13 && app_code[0] == 114 && app_code[1] == 101 && app_code[2] == 109 && app_code[3] == 111 && app_code[4] == 116 && app_code[5] == 101 && app_code[6] == 45 && app_code[7] == 100 && app_code[8] == 101 && app_code[9] == 110 && app_code[10] == 105 && app_code[11] == 101 && app_code[12] == 100) || (is_some(settings_error) && result == some_val(settings_error)) || (!is_some(settings_error) && result == SettingsError::Failed)
+{
+  if same(app_code, "computer-disconnected") || same(app_code, "computer-not-found") {
+    return SettingsError::PeerOffline;
+  }
+  if same(app_code, "computer-version-mismatch") {
+    return SettingsError::PeerOutdated;
+  }
+  if same(app_code, "remote-denied") {
+    return SettingsError::Denied;
+  }
+  match settings_error {
+    Some(e) => { return e; }
+    None => { return SettingsError::Failed; }
+  }
+}
+
+// ---------------------------------------------------------------- desktop/targets/window-registry.ts
+// The fixed page context handed back by `add` (the target stays in the entry).
+pub struct PageRef { page_id: i64, contents_id: i64 }
+
+// One registered page. `rank` is the `order` map value; the two destroyed flags are what Electron's `isDestroyed()`
+// reports for the page's contents and window (set by the host).
+struct Entry { page_id: i64, contents_id: i64, target: String, window: i64, staged: bool, rank: i64, contents_dead: bool, window_dead: bool }
+
+// `entries` keeps the Map insertion order (a re-add goes to the end).
+struct Registry { entries: Vec<Entry>, next_page_id: i64, sequence: i64 }
+
+pub const SEQ_LIMIT: i64 = 1125899906842624;
+pub const PAGE_LIMIT: i64 = 1048576;
+
+fn registry_new() -> Registry ! alloc
+  ensures len(result.entries) == 0 && result.next_page_id == 0 && result.sequence == 0
+{
+  return Registry { entries: vec_new::<Entry>(), next_page_id: 0, sequence: 0 };
+}
+
+fn find(reg: Registry, contents_id: i64) -> i64
+  ensures -1 <= result && result < len(reg.entries)
+{
+  let mut i: i64 = 0;
+  while i < len(reg.entries)
+    invariant 0 <= i && i <= len(reg.entries)
+    decreases len(reg.entries) - i
+  {
+    if vec_get::<Entry>(reg.entries, i).contents_id == contents_id {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+fn remove(inout reg: Registry, contents_id: i64) -> ()
+  ensures len(reg.entries) <= len(old(reg).entries) && len(old(reg).entries) <= len(reg.entries) + 1
+  ensures reg.next_page_id == old(reg).next_page_id && reg.sequence == old(reg).sequence
+{
+  let i: i64 = find(reg, contents_id);
+  if i >= 0 {
+    vec_drain::<Entry>(inout reg.entries, i, i + 1);
+  }
+}
+
+fn add(inout reg: Registry, window: i64, contents_id: i64, target: str, staged: bool) -> PageRef ! alloc
+  requires reg.next_page_id < SEQ_LIMIT && reg.sequence < SEQ_LIMIT && len(reg.entries) < PAGE_LIMIT
+  ensures result.page_id == old(reg).next_page_id + 1 && result.contents_id == contents_id
+  ensures reg.next_page_id == old(reg).next_page_id + 1 && reg.sequence == old(reg).sequence + 1
+  ensures len(reg.entries) <= len(old(reg).entries) + 1
+{
+  reg.next_page_id = reg.next_page_id + 1;
+  let page_id: i64 = reg.next_page_id;
+  remove(inout reg, contents_id);
+  reg.sequence = reg.sequence + 1;
+  let rank: i64 = reg.sequence;
+  reg.entries = vec_push::<Entry>(move reg.entries, Entry { page_id: page_id, contents_id: contents_id, target: string_from(target), window: window, staged: staged, rank: rank, contents_dead: false, window_dead: false });
+  return PageRef { page_id: page_id, contents_id: contents_id };
+}
+
+// The window's `focus` event: each page registered on it (in registration order) moves to the front.
+fn focus(inout reg: Registry, window: i64) -> ()
+  requires reg.sequence < SEQ_LIMIT && len(reg.entries) < PAGE_LIMIT
+  ensures len(reg.entries) == len(old(reg).entries) && reg.next_page_id == old(reg).next_page_id
+  ensures old(reg).sequence <= reg.sequence && reg.sequence <= old(reg).sequence + len(reg.entries)
+{
+  let mut i: i64 = 0;
+  while i < len(reg.entries)
+    invariant 0 <= i && i <= len(reg.entries) && len(reg.entries) == len(old(reg).entries)
+    invariant reg.next_page_id == old(reg).next_page_id
+    invariant old(reg).sequence <= reg.sequence && reg.sequence <= old(reg).sequence + i
+    decreases len(reg.entries) - i
+  {
+    if vec_get::<Entry>(reg.entries, i).window == window {
+      reg.sequence = reg.sequence + 1;
+      let next: i64 = reg.sequence;
+      match vec_at_mut::<Entry>(inout reg.entries, i) {
+        Some(e) => { e.rank = next; }
+        None => {}
+      }
+    }
+    i = i + 1;
+  }
+}
+
+fn destroy_contents(inout reg: Registry, contents_id: i64) -> ()
+  ensures len(reg.entries) == len(old(reg).entries) && reg.next_page_id == old(reg).next_page_id && reg.sequence == old(reg).sequence
+{
+  let i: i64 = find(reg, contents_id);
+  if i >= 0 {
+    match vec_at_mut::<Entry>(inout reg.entries, i) {
+      Some(e) => { e.contents_dead = true; }
+      None => {}
+    }
+  }
+}
+
+fn destroy_window(inout reg: Registry, window: i64) -> ()
+  ensures len(reg.entries) == len(old(reg).entries) && reg.next_page_id == old(reg).next_page_id && reg.sequence == old(reg).sequence
+{
+  let mut i: i64 = 0;
+  while i < len(reg.entries)
+    invariant 0 <= i && i <= len(reg.entries) && len(reg.entries) == len(old(reg).entries)
+    invariant reg.next_page_id == old(reg).next_page_id && reg.sequence == old(reg).sequence
+    decreases len(reg.entries) - i
+  {
+    if vec_get::<Entry>(reg.entries, i).window == window {
+      match vec_at_mut::<Entry>(inout reg.entries, i) {
+        Some(e) => { e.window_dead = true; }
+        None => {}
+      }
+    }
+    i = i + 1;
+  }
+}
+
+fn is_live(reg: Registry, ctx: PageRef) -> bool
+  ensures !result || len(reg.entries) > 0
+{
+  let i: i64 = find(reg, ctx.contents_id);
+  return i >= 0 && vec_get::<Entry>(reg.entries, i).page_id == ctx.page_id && !vec_get::<Entry>(reg.entries, i).contents_dead;
+}
+
+fn activate(inout reg: Registry, ctx: PageRef, replacing: Option<PageRef>) -> bool
+  ensures len(reg.entries) <= len(old(reg).entries) && len(old(reg).entries) <= len(reg.entries) + 1
+  ensures reg.next_page_id == old(reg).next_page_id && reg.sequence == old(reg).sequence
+  ensures result || len(reg.entries) == len(old(reg).entries)
+  ensures !result || len(old(reg).entries) > 0
+{
+  let i: i64 = find(reg, ctx.contents_id);
+  if i < 0 || !vec_get::<Entry>(reg.entries, i).staged || !is_live(reg, ctx) {
+    return false;
+  }
+  let mut rank: Option<i64> = None;
+  if let Some(r) = replacing {
+    let j: i64 = find(reg, r.contents_id);
+    if j >= 0 {
+      rank = Some(vec_get::<Entry>(reg.entries, j).rank);
+      if vec_get::<Entry>(reg.entries, j).page_id == r.page_id {
+        remove(inout reg, r.contents_id);
+      }
+    }
+  }
+  let k: i64 = find(reg, ctx.contents_id);
+  if k >= 0 {
+    match vec_at_mut::<Entry>(inout reg.entries, k) {
+      Some(e) => {
+        e.staged = false;
+        if let Some(v) = rank { e.rank = v; }
+      }
+      None => {}
+    }
+  }
+  return true;
+}
+
+// `lastFocused(targetId?)`: the highest rank among live, non-staged pages (of that target); first wins a tie.
+fn last_focused(reg: Registry, has_target: bool, target: str) -> Option<i64>
+  ensures !is_some(result) || len(reg.entries) > 0
+{
+  let mut best: Option<i64> = None;
+  let mut best_rank: i64 = -1;
+  let mut i: i64 = 0;
+  while i < len(reg.entries)
+    invariant 0 <= i && i <= len(reg.entries)
+    invariant !is_some(best) || i > 0
+    decreases len(reg.entries) - i
+  {
+    let wanted: bool = !has_target || same(vec_get::<Entry>(reg.entries, i).target, target);
+    if wanted && !vec_get::<Entry>(reg.entries, i).staged && !vec_get::<Entry>(reg.entries, i).contents_dead && !vec_get::<Entry>(reg.entries, i).window_dead && vec_get::<Entry>(reg.entries, i).rank > best_rank {
+      best = Some(vec_get::<Entry>(reg.entries, i).page_id);
+      best_rank = vec_get::<Entry>(reg.entries, i).rank;
+    }
+    i = i + 1;
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------- test drivers (harness only)
+// Vec<String> inputs (LG-13 open): the host passes one joined str plus end offsets (LMAP-E form).
+fn list_of(joined: str, ends: [i64]) -> Option<Vec<String>> ! alloc
+{
+  let mut list: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout list, len(ends));
+  let mut a: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(ends)
+    invariant 0 <= k && k <= len(ends)
+    invariant 0 <= a && a <= len(joined)
+    invariant is_char_boundary(joined, a)
+    invariant len(list) == k
+    decreases len(ends) - k
+  {
+    let b: i64 = ends[k];
+    if b < a || b > len(joined) || !is_char_boundary(joined, b) {
+      return None;
+    }
+    list = vec_push::<String>(move list, string_from(subview(joined, a, b)));
+    a = b;
+    k = k + 1;
+  }
+  return Some(move list);
+}
+
+fn error_code(r: Result<(), SettingsError>) -> i64
+  ensures 0 <= result && result <= 4
+{
+  match r {
+    Ok(_) => { return 0; }
+    Err(SettingsError::PeerOffline) => { return 1; }
+    Err(SettingsError::PeerOutdated) => { return 2; }
+    Err(SettingsError::Denied) => { return 3; }
+    Err(SettingsError::Failed) => { return 4; }
+  }
+}
+
+// -1 bad ends; else target*100 + usable*10 + listing (target: 0 ok, 1 peer-offline, 2 peer-outdated, 3 denied;
+// usable 0/1; listing 0 offline, 1 unsupported, 2 supported).
+pub fn peer_test(local: bool, present: bool, phase: str, joined: str, ends: [i64], permission: str, participant: bool) -> i64 ! alloc
+  ensures -1 <= result && result <= 412
+{
+  match list_of(joined, ends) {
+    Some(features) => {
+      let t: i64 = error_code(target_check(local, present, phase, features, permission, participant));
+      let mut usable: i64 = 0;
+      match peer_check(present, phase, features, permission, participant) {
+        Ok(_) => { usable = 1; }
+        Err(_) => {}
+      }
+      let mut listing: i64 = 0;
+      match peer_listing(present, phase, features) {
+        Listing::Offline => { listing = 0; }
+        Listing::Unsupported => { listing = 1; }
+        Listing::Supported => { listing = 2; }
+      }
+      return t * 100 + usable * 10 + listing;
+    }
+    None => { return -1; }
+  }
+}
+
+// One registry session. op 0 add(a window, b contents, c staged), 1 remove(b), 2 focus(a), 3 activate(ctx a/b,
+// replacing c/d, none when c < 0), 4 destroy contents b, 5 destroy window a, 6 lastFocused (target when c == 1).
+// The string of event k is joined[ends[k-1]..ends[k]]. out[k]: add page id, activate 0/1, lastFocused page id or 0.
+// -1 bad ends or a session past the driver limits, else the event count.
+pub fn registry_session_test(op: [i64], a: [i64], b: [i64], c: [i64], d: [i64], joined: str, ends: [i64], inout out: [i64]) -> i64 ! alloc
+  requires len(a) == len(op) && len(b) == len(op) && len(c) == len(op) && len(d) == len(op) && len(ends) == len(op) && len(out) == len(op)
+  requires len(op) < PAGE_LIMIT
+  ensures -1 <= result && result <= len(op)
+{
+  let mut reg: Registry = registry_new();
+  let mut s: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(op)
+    invariant 0 <= k && k <= len(op) && len(out) == len(op)
+    invariant 0 <= s && s <= len(joined)
+    invariant is_char_boundary(joined, s)
+    invariant len(reg.entries) <= k && reg.next_page_id <= k
+    invariant 0 <= reg.sequence && reg.sequence <= k * PAGE_LIMIT
+    decreases len(op) - k
+  {
+    let e: i64 = ends[k];
+    if e < s || e > len(joined) || !is_char_boundary(joined, e) {
+      return -1;
+    }
+    let mut v: i64 = 0;
+    if op[k] == 0 {
+      v = add(inout reg, a[k], b[k], subview(joined, s, e), c[k] == 1).page_id;
+    } else if op[k] == 1 {
+      remove(inout reg, b[k]);
+    } else if op[k] == 2 {
+      focus(inout reg, a[k]);
+    } else if op[k] == 3 {
+      let mut replacing: Option<PageRef> = None;
+      if c[k] >= 0 { replacing = Some(PageRef { page_id: c[k], contents_id: d[k] }); }
+      if activate(inout reg, PageRef { page_id: a[k], contents_id: b[k] }, replacing) { v = 1; }
+    } else if op[k] == 4 {
+      destroy_contents(inout reg, b[k]);
+    } else if op[k] == 5 {
+      destroy_window(inout reg, a[k]);
+    } else if op[k] == 6 {
+      match last_focused(reg, c[k] == 1, subview(joined, s, e)) {
+        Some(p) => { v = p; }
+        None => {}
+      }
+    }
+    out[k] = v;
+    s = e;
+    k = k + 1;
+  }
+  return len(op);
+}
