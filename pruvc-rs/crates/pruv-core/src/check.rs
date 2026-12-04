@@ -322,6 +322,11 @@ fn fill_ctor_targs(e: &mut Expr, ty: &GType) {
     }
 }
 
+/// LG16-F2: a `String` or `Option<String>` map value
+pub(crate) fn text_value(v: &GType) -> bool {
+    v.owner.is_none() && (v.to_key() == "string" || v.name == "option" && v.has_string_value())
+}
+
 /// SD-LANG-31 R-6e-5a: `HashMap<[u16], V>` with an `i64` or `bool` value (Rust `HashMap<Vec<u16>, V>`); `[u16]` is
 /// allowed only in this key slot of a top-level type (not nested in another type argument)
 pub(crate) fn u16_key_map(ty: &GType) -> bool {
@@ -2729,6 +2734,13 @@ impl Checker {
                     ));
                 }
                 let v = &ty.args[1];
+                // LG16-F2: an owned `String` or `Option<String>` value, Rust `HashMap<K, String>` (i64 or String keys)
+                if text_value(v) {
+                    if !text_key && *k != i64t() {
+                        return Err(terr(line, col, "foreign_owned_type", "String map values require i64 or String keys", ""));
+                    }
+                    return Ok(());
+                }
                 self.collection_payload(line, col, v, "a HashMap value")?;
                 if text_key && *v != i64t() && *v != boolt() && !self.owned_aggregate(v) {
                     return Err(terr(line, col, "foreign_owned_type", "String-keyed maps require i64, bool or owned aggregate values", ""));
@@ -3523,7 +3535,7 @@ impl Checker {
             ("hashset", [k]) => *k == i64t() || k.to_key() == "string",
             ("vecdeque", [v]) => self.owned_aggregate(v),
             ("vec", [v]) => self.owned_aggregate(v) || self.recursive_vec_element(v),
-            ("hashmap", [k, v]) => (*k == i64t() || k.to_key() == "string") && self.owned_aggregate(v),
+            ("hashmap", [k, v]) => (*k == i64t() || k.to_key() == "string") && (self.owned_aggregate(v) || text_value(v)),
             _ => false,
         }
     }
@@ -3807,8 +3819,8 @@ impl Checker {
                         && self.invariant_owner(&elem.to_key()).is_none())
             };
             // R-6f-17 (LG-16): a `HashMap<String, V>` read parameter (Rust `&HashMap<String, V>`) or owned result, with V
-            // i64, bool or a plain struct that is a host value or an entry result record (R-6f-3 / R-6f-16). String and
-            // Option<String> values are not map values yet (R-6e-5), so they never reach here.
+            // i64, bool, String, Option<String> or a plain struct that is a host value or an entry result record
+            // (R-6f-3 / R-6f-16).
             let host_map = |key: &str| {
                 let ty = GType::from_key(key);
                 let ("hashmap", [k, v]) = (ty.name.as_str(), ty.args.as_slice()) else { return false };
@@ -3816,7 +3828,8 @@ impl Checker {
                     return false;
                 }
                 let vk = v.to_key();
-                if matches!(vk.as_str(), "i64" | "bool") {
+                // LG16-F2: String / Option<String> values (Rust `HashMap<String, String>`)
+                if matches!(vk.as_str(), "i64" | "bool") || text_value(v) {
                     return true;
                 }
                 let plain_struct = matches!(self.decls.get(&v.name), Some(TypeDecl::Struct(d)) if d.tparams.is_empty())
@@ -6606,8 +6619,10 @@ impl Checker {
             (!path.is_empty() && scope.get(&v.name).is_some_and(|entry| entry.kind == "map_inout"))
                 .then(|| (v.name.clone(), path))
         });
+        // LG16-F2: a String / Option<String> map value is borrowed too (Rust `m.get(k)`; a String one viewed as `&str`)
+        let text_read = map_read.is_some_and(|call| crate::foreign_shim::inst_types(call).0.get(1).is_some_and(text_value));
         let map_borrow = map_read.is_some()
-            && (t.args.first().is_some_and(|ty| self.is_extended(ty)) || nested_map_path.is_some());
+            && (t.args.first().is_some_and(|ty| self.is_extended(ty)) || nested_map_path.is_some() || text_read);
         self.check_inout_context(&[&m.scrutinee], InoutContext::Value)?;
         let user = self.is_enum(&t);
         let mutable_place = map_call.filter(|_| map_mut).and_then(|call| {
@@ -6751,7 +6766,7 @@ impl Checker {
                 let payload = if a.ctor == "Err" { t.result_error() } else { t.view_payload().or_else(|| t.args.first()) };
                 let payload = payload.cloned().unwrap_or_else(i64t);
                 // R-6e-31h: the Some binder of a borrowed read views the String payload as `str`
-                let payload = if view && a.ctor == "Some" && payload.name == "string" { strt() } else { payload };
+                let payload = if (view || text_read) && a.ctor == "Some" && payload.name == "string" { strt() } else { payload };
                 if a.ctor == "Ok" && payload == unitt() && a.binders.len() == 1 && a.binders[0].starts_with("pruv_else_") {
                     a.binders.clear(); // P8: the synthesized complement of `Err(e)` for Result<(), E>
                 }
@@ -8050,8 +8065,13 @@ impl Checker {
                             if at.is_vector() { "use vec_get in code" } else { "use string_byte in code" },
                         ));
                     }
+                    // LMAPCF-G2: a contract reads a Vec<String> element as text (`str`), e.g. a set / map key walk
+                    // `result[i]` stays unread (R-6d-1: a trusted Vec<String> result states its length only)
                     if at.name == "vec" && at.args.first().is_some_and(|a| a.to_key() == "string") {
-                        return Err(terr(x.line, x.col, "foreign_owned_type", "Vec<String> elements cannot be read", ""));
+                        if matches!(&*x.array, Expr::Var(v) if v.name == "result") {
+                            return Err(terr(x.line, x.col, "foreign_owned_type", "Vec<String> elements of a result cannot be read", ""));
+                        }
+                        return Ok(strt());
                     }
                     return Ok(if at.is_vector() { at.args.first().cloned().unwrap_or_else(i64t) } else { i64t() });
                 }

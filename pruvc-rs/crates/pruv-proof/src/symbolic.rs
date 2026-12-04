@@ -3738,6 +3738,10 @@ impl<'a> FnVerifier<'a> {
                     self.assume_str_utf8(st, &valid_index, &Ty::Str, &value);
                     return Ok(value);
                 }
+                // LMAPCF-G2: a contract read of a Vec<String> element is its text, the same value vec_get gives
+                if arr.elem_ty() == Ty::User("string".into()) {
+                    return self.field_val(&arr.elem_ty(), v, &arr.name);
+                }
                 if arr.elem == Elem::Abs {
                     if !code && model.has_vec_sums() {
                         self.observe_vec_element(st, g, &arr, &i)?;
@@ -6638,6 +6642,11 @@ impl<'a> FnVerifier<'a> {
                 let range = z.and(&[k.ge_i(0), k.lt(&t.n)]);
                 let bytes_equal = res.a.select(&k).eq(&t.a.select(&k));
                 self.assume(st, g, z.forall(std::slice::from_ref(&k), &range.implies(&bytes_equal), &[]));
+                // LMAPCF-G2 / LG16-F3: the copy is the same text term, so a map / set key made from it is the source's
+                // key (`strkey(n, a)`): an ordered walk can insert one copy and push the other
+                if res.a.sort().sexpr() == t.a.sort().sexpr() {
+                    self.assume(st, g, res.a.eq(&t.a));
+                }
                 Ok(Val::Arr(res))
             }
             "string_push_str" => {

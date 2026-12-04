@@ -1,0 +1,11 @@
+// spec: R-6e-5 reject
+// LG16-F2: the verifier holds a String map value's text, so a wrong length postcondition fails.
+fn wrong() -> i64 ! alloc
+  ensures result == 4
+{
+  let mut m: HashMap<i64, String> = map_new::<i64, String>();
+  m = map_insert::<i64, String>(move m, 7, string_from("xyz"));
+  match map_get::<i64, String>(m, 7) { Some(v) => { return len(v); }, None => { return 4; } }
+}
+
+pub fn run() -> i64 ! alloc { return wrong(); }

@@ -1,0 +1,11 @@
+{
+  "gen_contains": [
+    ".map(::std::string::String::as_str)"
+  ],
+  "run": {
+    "backends": ["rust"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["3 1 6 -1 2 -2 -1 héllo"]
+  }
+}

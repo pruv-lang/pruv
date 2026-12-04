@@ -4769,7 +4769,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         }
         let (types, _) = crate::foreign_shim::inst_types(call);
         (matches!(call.name.as_str(), "map_get_mut" | "map_take" | "vec_pop_front" | "vec_at_mut") || (call.name == "map_get"
-            && (types.get(1).is_some_and(|t| self.is_ext(Some(&t.to_key())))
+            && (types.get(1).is_some_and(|t| self.is_ext(Some(&t.to_key())) || crate::check::text_value(t))
                 || self.nested_record_map_read(&call.args[0])))).then_some(call)
     }
 
@@ -4818,13 +4818,19 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let method = if pop { "pop_front" } else if take { "remove" } else if mutable { "get_mut" } else { "get" };
         let receiver = if matches!(place, Expr::Var(_) | Expr::FieldAccess(_)) { receiver } else { format!("({})", receiver) };
         let key = if pop { key } else if vector { format!("<usize as ::std::convert::TryFrom<i64>>::try_from({key}).unwrap_or(usize::MAX)") } else if text_key { key } else { format!("&{key}") };
-        self.emit(depth, &format!("match {}.{}({}) {{", receiver, method, key));
-        let ty = types[usize::from(!vector)].to_key();
+        // LG16-F2: a String map value read is viewed as `&str` (no copy)
+        let str_view = !take && !mutable && !vector && types[1].to_key() == "string";
+        let view = if str_view { ".map(::std::string::String::as_str)" } else { "" };
+        self.emit(depth, &format!("match {}.{}({}){} {{", receiver, method, key, view));
+        let ty = if str_view { "str".to_string() } else { types[usize::from(!vector)].to_key() };
         for arm in &stmt.arms {
             let pattern = if let Some(name) = arm.binders.first() {
                 self.vars.insert(name.clone(), ty.clone());
                 if take {
                     format!("Some(mut {})", name)
+                } else if str_view {
+                    // the `&str` view is used like a `str` parameter, not a deref'd map reference
+                    format!("Some({})", name)
                 } else {
                     self.refs.insert(name.clone());
                     if mutable {
@@ -10805,9 +10811,12 @@ pub fn llvm_rust_only_catalog(prog: &Program) -> Option<PruvError> {
     for f in &prog.functions {
         let mut see = |n: Node<'_>| {
             if let Node::Expr(Expr::Call(c)) = n {
-                if matches!(c.name.as_str(), "map_contains" | "f64_floor" | "f64_round")
+                // LG16-F2: a String / Option<String> map value (lane L follow-up LG16-L1)
+                let text = c.name.starts_with("map_")
+                    && crate::foreign_shim::inst_types(c).0.get(1).is_some_and(crate::check::text_value);
+                if (text || matches!(c.name.as_str(), "map_contains" | "f64_floor" | "f64_round"))
                     && hit.is_none_or(|h| (c.line, c.col) < (h.0, h.1)) {
-                    hit = Some((c.line, c.col, if c.name == "map_contains" { "map_contains" } else { "f64" }));
+                    hit = Some((c.line, c.col, if text { "text" } else if c.name == "map_contains" { "map_contains" } else { "f64" }));
                 }
             }
         };
@@ -10817,7 +10826,10 @@ pub fn llvm_rust_only_catalog(prog: &Program) -> Option<PruvError> {
         }
         walk_stmts(&f.body, &mut see);
         if let Some((line, col, which)) = hit {
-            return Some(if which == "map_contains" {
+            return Some(if which == "text" {
+                PruvError::new("codegen", line, col, "unsupported_type",
+                    "String and Option<String> map values (LG16-F2) need the Rust backend", "use the Rust backend")
+            } else if which == "map_contains" {
                 PruvError::new("codegen", line, col, "unsupported_type",
                     "map_contains needs the Rust backend", "use the Rust backend, or map_get and match on Some")
             } else {
