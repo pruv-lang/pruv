@@ -24,6 +24,11 @@ fn units(s: &str) -> Vec<u16> {
 }
 fn text(s: &str) -> String { String::from_utf16(&units(s)).unwrap() }
 fn hex(s: &str) -> String { s.encode_utf16().map(|u| format!("{u:04x}")).collect() }
+// An owned Pruv string result: String on rs/rust, PruvOwned<u8> on rs/llvm (run.py adds that impl, as bench/l3/paths).
+trait Out { fn text(self) -> String; }
+impl Out for String { fn text(self) -> String { self } }
+@OUTIMPL@
+fn hexo(o: impl Out) -> String { hex(&o.text()) }
 
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
@@ -38,23 +43,23 @@ fn case(line: &str) -> String {
         "B" => { let s = text(a(1)); format!("{}|{}", hand::bad_windows_name(&s), sol::bad_windows_name(&s)) }
         "R" => {
             let (p, s) = (num(1), text(a(2)));
-            format!("{}|{}", hex(&hand::safe_root_name(&s, p)), hex(&sol::safe_root_name(&s, p)))
+            format!("{}|{}", hex(&hand::safe_root_name(&s, p)), hexo(sol::safe_root_name(&s, p)))
         }
-        "N" => { let s = text(a(1)); format!("{}|{}", hex(&hand::safe_computer_name(&s)), hex(&sol::safe_computer_name(&s))) }
+        "N" => { let s = text(a(1)); format!("{}|{}", hex(&hand::safe_computer_name(&s)), hexo(sol::safe_computer_name(&s))) }
         // T d <hex>: the default max (48) through the `_default_test` driver; T <max> <hex> otherwise.
         "T" => {
             let s = text(a(2));
             if a(1) == "d" {
-                format!("{}|{}", hex(&hand::cut_title(&s, hand::TITLE_MAX)), hex(&sol::cut_title_default_test(&s)))
+                format!("{}|{}", hex(&hand::cut_title(&s, hand::TITLE_MAX)), hexo(sol::cut_title_default_test(&s)))
             } else {
                 let m = num(1);
-                format!("{}|{}", hex(&hand::cut_title(&s, m)), hex(&sol::cut_title(&s, m)))
+                format!("{}|{}", hex(&hand::cut_title(&s, m)), hexo(sol::cut_title(&s, m)))
             }
         }
         "A" => { let (o, u) = (num(1), units(a(2))); format!("{}|{}", hand::align_offset(&u, o), sol::align_offset(&u, o)) }
         "C" => { let (n, u) = (num(1), units(a(2))); format!("{}|{}", hand::clip_chars_len_test(&u, n), sol::clip_chars_len_test(&u, n)) }
-        "K" => { let c = num(1); format!("{}|{}", hex(&hand::col_letters(c)), hex(&sol::col_letters(c))) }
-        "V" => { let s = text(a(1)); format!("{}|{}", hex(&hand::csv_name(&s)), hex(&sol::csv_name(&s))) }
+        "K" => { let c = num(1); format!("{}|{}", hex(&hand::col_letters(c)), hexo(sol::col_letters(c))) }
+        "V" => { let s = text(a(1)); format!("{}|{}", hex(&hand::csv_name(&s)), hexo(sol::csv_name(&s))) }
         "U" => { let u = units(a(1)); format!("{}|{}", hand::utf8_byte_length(&u), sol::utf8_byte_length(&u)) }
         _ => panic!("bad case {line}"),
     }

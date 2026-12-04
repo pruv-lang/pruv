@@ -17,11 +17,11 @@ pub fn entry_path_valid(path: str) -> bool
   let mut start: i64 = 0;
   let mut k: i64 = 0;
   while k <= n
-    invariant 0 <= start && start <= k && k <= n + 1
-    invariant start > 0 ==> path[start - 1] == 47
+    invariant n >= 1 && 0 <= start && start <= k && k <= n + 1
     invariant forall j in start..k: j < n ==> path[j] != 47
     invariant k > 0 ==> path[0] != 47
-    invariant n == 1 && path[0] == 46 ==> k == 0
+    invariant k == n + 1 ==> path[n - 1] != 47
+    invariant n == 1 && path[0] == 46 ==> start == 0 && k <= n
     decreases n + 1 - k
   {
     if k == n || path[k] == 47 {
@@ -121,8 +121,9 @@ fn lower(c: i64) -> i64
 fn reserved(w: str, end: i64) -> bool
   requires 0 <= end && end <= len(w)
   ensures result ==> (end == 3 || end == 4)
-  ensures end == 3 && lower(w[0]) == 99 && lower(w[1]) == 111 && lower(w[2]) == 110 ==> result
-  ensures end == 4 && lower(w[0]) == 108 && lower(w[1]) == 112 && lower(w[2]) == 116 && 49 <= w[3] && w[3] <= 57 ==> result
+  ensures end == 3 && (w[0] == 99 || w[0] == 67) && (w[1] == 111 || w[1] == 79) && (w[2] == 110 || w[2] == 78) ==> result
+  ensures end == 4 && (w[0] == 108 || w[0] == 76) && (w[1] == 112 || w[1] == 80) && (w[2] == 116 || w[2] == 84)
+    && 49 <= w[3] && w[3] <= 57 ==> result
 {
   if end == 3 {
     let a: i64 = lower(w[0]);
@@ -276,7 +277,9 @@ pub const TITLE_MAX: i64 = 48;
 
 // White space runs become one space with none at the ends (`plain`, its UTF-16 length `units`). Over `max` units: cut
 // at the last space at unit index <= max when that is past max/2, else at `max` units (one less when a surrogate pair
-// straddles it), then drop a trailing space. Callers pass max >= 0 (the default 48: `cut_title_default_test`).
+// straddles it), then drop a trailing space. Callers pass max >= 0 (the default 48: `cut_title_default_test`). One
+// walk: while `plain` is built, `fit` is its byte length at the last push that kept `units <= max`, `space` /
+// `space_byte` the last joining space at unit index <= max (both are byte lengths of `plain` at a push, so char starts).
 pub fn cut_title(text: str, max: i64) -> String ! alloc
   requires len(text) <= 1073741824 && 0 <= max && max <= 1073741824
   ensures len(result) <= len(text)
@@ -286,9 +289,15 @@ pub fn cut_title(text: str, max: i64) -> String ! alloc
   let mut plain: String = string_new();
   let mut units: i64 = 0;
   let mut pending: bool = false;
+  let mut space: i64 = 0 - 1;
+  let mut space_byte: i64 = 0;
+  let mut fit: i64 = 0;
   for c in text.chars()
     invariant 0 <= len(plain) && len(plain) <= index(c) && (pending ==> len(plain) + 1 <= index(c))
-    invariant 0 <= units && units <= len(plain) && (len(plain) == 0 ==> units == 0)
+    invariant 0 <= units && units <= len(plain) && (len(plain) == 0 ==> units == 0) && (len(plain) > 0 ==> units > 0)
+    invariant 0 <= space_byte && space_byte <= len(plain) && is_char_boundary(plain, space_byte)
+    invariant 0 <= fit && fit <= len(plain) && is_char_boundary(plain, fit) && (max == 0 ==> fit == 0)
+    invariant -1 <= space && space <= max
   {
     let v: i64 = i64(c);
     if js_space(v) {
@@ -296,43 +305,25 @@ pub fn cut_title(text: str, max: i64) -> String ! alloc
       continue;
     }
     if pending && len(plain) > 0 {
+      if units <= max {
+        space = units;
+        space_byte = len(plain);
+      }
       plain = string_push_char(move plain, 32);
       units = units + 1;
+      if units <= max {
+        fit = len(plain);
+      }
     }
     pending = false;
     plain = string_push_char(move plain, c);
     if v >= 65536 { units = units + 2; } else { units = units + 1; }
+    if units <= max {
+      fit = len(plain);
+    }
   }
   if units <= max {
     return move plain;
-  }
-  // One walk over `plain`: the last space at unit index <= max, and the byte offset of the first char that does not
-  // fit in `max` units (`fit`, a char start).
-  let mut at: i64 = 0;
-  let mut space: i64 = 0 - 1;
-  let mut space_byte: i64 = 0;
-  let mut fit: i64 = 0;
-  let mut byte: i64 = 0;
-  for c in plain.chars()
-    invariant byte == index(c) && 0 <= at
-    invariant 0 <= space_byte && space_byte <= byte && is_char_boundary(plain, space_byte)
-    invariant 0 <= fit && fit <= byte && byte <= len(plain) && is_char_boundary(plain, fit) && (max == 0 ==> fit == 0)
-    invariant space <= max && (at == 0 ==> byte == 0)
-  {
-    if at > max {
-      break;
-    }
-    let v: i64 = i64(c);
-    fit = byte;
-    if v == 32 {
-      space = at;
-      space_byte = byte;
-    }
-    if v >= 65536 { at = at + 2; } else { at = at + 1; }
-    if v < 128 { byte = byte + 1; } else if v < 2048 { byte = byte + 2; } else if v < 65536 { byte = byte + 3; } else { byte = byte + 4; }
-  }
-  if at <= max {
-    fit = byte;
   }
   if 2 * space > max {
     plain = string_truncate(move plain, space_byte);
@@ -352,11 +343,11 @@ pub fn cut_title_default_test(text: str) -> String ! alloc
 }
 
 // ---------------------------------------------------------------- backend/requests/ai-result.ts `alignOffset`, `clipChars`
-pub pred fn high(u: i64) -> bool {
+pub fn high(u: i64) -> bool {
   return 55296 <= u && u <= 56319;
 }
 
-pub pred fn low(u: i64) -> bool {
+pub fn low(u: i64) -> bool {
   return 56320 <= u && u <= 57343;
 }
 

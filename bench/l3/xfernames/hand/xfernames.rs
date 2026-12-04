@@ -217,49 +217,41 @@ pub const TITLE_MAX: i64 = 48;
 
 // White space runs become one space with none at the ends (`plain`, its UTF-16 length `units`). Over `max` units: cut
 // at the last space at unit index <= max when that is past max/2, else at `max` units (one less when a surrogate pair
-// straddles it), then drop a trailing space. Callers pass max >= 0 (the default 48).
+// straddles it), then drop a trailing space. Callers pass max >= 0 (the default 48). One walk: while `plain` is built,
+// `fit` is its byte length at the last push that kept `units <= max`, `space` / `space_byte` the last joining space at
+// unit index <= max (both are byte lengths of `plain` at a push, so char starts).
 pub fn cut_title(text: &str, max: i64) -> String {
     let mut plain = String::with_capacity(text.len());
     let mut units: i64 = 0;
     let mut pending = false;
+    let mut space: i64 = -1;
+    let mut space_byte = 0;
+    let mut fit = 0;
     for c in text.chars() {
         if js_space(c as u32) {
             pending = true;
             continue;
         }
         if pending && !plain.is_empty() {
+            if units <= max {
+                space = units;
+                space_byte = plain.len();
+            }
             plain.push(' ');
             units += 1;
+            if units <= max {
+                fit = plain.len();
+            }
         }
         pending = false;
         plain.push(c);
         units += if c as u32 >= 0x10000 { 2 } else { 1 };
+        if units <= max {
+            fit = plain.len();
+        }
     }
     if units <= max {
         return plain;
-    }
-    // One walk over `plain`: the last space at unit index <= max, and the byte offset of the first char that does not
-    // fit in `max` units (`fit`, a char start).
-    let mut at: i64 = 0;
-    let mut space: i64 = -1;
-    let mut space_byte = 0;
-    let mut fit = 0;
-    let mut byte = 0;
-    for c in plain.chars() {
-        if at > max {
-            break;
-        }
-        let v = c as u32;
-        fit = byte;
-        if v == 32 {
-            space = at;
-            space_byte = byte;
-        }
-        at += if v >= 0x10000 { 2 } else { 1 };
-        byte += c.len_utf8();
-    }
-    if at <= max {
-        fit = byte;
     }
     if 2 * space > max {
         plain.truncate(space_byte);

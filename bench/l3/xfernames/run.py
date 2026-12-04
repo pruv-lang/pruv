@@ -194,6 +194,10 @@ def harness_line(cs):
     return f"{p} {hexu(cs['u'])}"
 
 
+OUTIMPL = ('impl Out for sol::pruv_owned::PruvOwned<u8> '
+           '{ fn text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }')
+
+
 def build(backend, src, tag):
     out = WORK / tag
     out.mkdir(exist_ok=True)
@@ -207,7 +211,8 @@ def build(backend, src, tag):
             raise RuntimeError(err)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', built['rs'])
-                       .replace('@HAND@', str(HERE / 'hand' / 'xfernames.rs')))
+                       .replace('@HAND@', str(HERE / 'hand' / 'xfernames.rs'))
+                       .replace('@OUTIMPL@', OUTIMPL if built['ll'] else ''))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -257,7 +262,11 @@ def run_cases(cases, expect):
             if backend == 'llvm' and codes and all(x == 'codegen/unsupported_type' for x in codes):
                 print(f'rs/llvm: wait ({len(codes)} x codegen/unsupported_type: {[e.get("message", "")[:80] for e in err][:3]})')
                 continue
-            print(f'rs/{backend}: compile/verify failed: {json.dumps(err)[:3000]}'); failed = True; continue
+            print(f'rs/{backend}: compile/verify failed:'); failed = True
+            for e in (err if isinstance(err, list) else [err]):
+                print('  ', json.dumps(e)[:400] if not isinstance(e, dict) else
+                      f"{e.get('line')} {e.get('code')} {e.get('message', '')[:110]} {json.dumps(e.get('counterexample', {}))[:240]}")
+            continue
         diffs, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
@@ -287,7 +296,7 @@ MUTANTS = [
     ('computer_max_63', [('COMPUTER_NAME_MAX: i64 = 64;', 'COMPUTER_NAME_MAX: i64 = 63;', 1)]),
     ('computer_no_dot_fold', [('(v == 46 && last == 46)', '(v == 46 && last == 47)', 1)]),
     ('title_half_ge', [('if 2 * space > max {', 'if 2 * space >= max {', 1)]),
-    ('title_no_pair_cut', [('if v >= 65536 { at = at + 2; } else { at = at + 1; }', 'at = at + 1;', 1)]),
+    ('title_no_pair_cut', [('if v >= 65536 { units = units + 2; } else { units = units + 1; }', 'units = units + 1;', 1)]),
     ('title_default_47', [('TITLE_MAX: i64 = 48;', 'TITLE_MAX: i64 = 47;', 1)]),
     ('align_no_high_check', [('  if offset > 0 && offset < len(text) && low(text[offset]) && high(text[offset - 1]) {',
                               '  if offset > 0 && offset < len(text) && low(text[offset]) {', 1)]),
