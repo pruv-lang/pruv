@@ -1,0 +1,77 @@
+// LG-MAP-L3 (LG16-L1): HashMap<String, String> values on the native table on
+// rs/llvm. map_get gives a borrowed str view, insert moves the owned value in (a replacing insert frees the old
+// value), remove and drop free each value once, and growth past the 8 starting slots moves the entries.
+fn key(k: str, i: i64) -> String ! alloc
+  requires 0 <= i && i <= 300 && len(k) <= 100
+{
+  let mut s: String = string_from(k);
+  let mut j: i64 = 0;
+  while j < i
+    invariant 0 <= j && j <= i
+    invariant len(s) == len(k) + j
+    decreases i - j
+  {
+    s = string_push_char(move s, 'a');
+    j = j + 1;
+  }
+  return move s;
+}
+
+fn value_len(m: HashMap<String, String>, k: str) -> i64 {
+  match map_get::<String, String>(m, k) { Some(v) => { return len(v); }, None => { return -1; } }
+}
+
+pub fn run(n: i64) -> i64 ! alloc
+  requires 1 <= n && n <= 100
+{
+  let mut m: HashMap<String, String> = map_new::<String, String>();
+  m = map_insert::<String, String>(move m, string_from("ab"), string_from("xyz"));
+  m = map_insert::<String, String>(move m, string_from("ab"), string_from("hello"));
+  m = map_insert::<String, String>(move m, string_from("gone"), string_from("x"));
+  let r: bool = map_remove::<String, String>(inout m, "gone");
+  let c: bool = map_contains::<String, String>(m, "ab");
+  // a String local moves in as a value
+  let v: String = key("v", 3);
+  m = map_insert::<String, String>(move m, string_from("local"), move v);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    m = map_insert::<String, String>(move m, key("k", i), key("", i));
+    i = i + 1;
+  }
+  // replace every third value, remove every fifth key
+  i = 0;
+  while i < n
+    invariant 0 <= i && i <= n + 2
+    decreases n + 2 - i
+  {
+    m = map_insert::<String, String>(move m, key("k", i), key("zz", i));
+    i = i + 3;
+  }
+  i = 0;
+  while i < n
+    invariant 0 <= i && i <= n + 4
+    decreases n + 4 - i
+  {
+    let s: String = key("k", i);
+    let gone: bool = map_remove::<String, String>(inout m, s);
+    i = i + 5;
+  }
+  let mut sum: i64 = 0;
+  i = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    let s: String = key("k", i);
+    let l: i64 = value_len(m, s);
+    if l > 0 && l < 1000 && sum < 1000000 { sum = sum + l; }
+    i = i + 1;
+  }
+  let mut t: i64 = value_len(m, "ab") * 100 + value_len(m, "gone") + 10;
+  if c && r { t = t + 1; }
+  if value_len(m, "local") == 4 && len(m) > 0 && len(m) < 1000 && t < 10000000 && t > 0 { t = t * 100000 + sum; }
+  return t;
+}

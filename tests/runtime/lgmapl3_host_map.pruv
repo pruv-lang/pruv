@@ -1,0 +1,69 @@
+// LG-MAP-L3 (LG16-L2): HashMap<String, V> (V = i64 / bool / String) as a read entry parameter (a borrowed view table
+// over the host map's own bytes) and as an entry result (packed entries the host adopts), on both backends.
+pub fn count(m: HashMap<String, i64>, k: str) -> i64 {
+  match map_get::<String, i64>(m, k) { Some(v) => { return v; }, None => { return -1; } }
+}
+
+pub fn flag(m: HashMap<String, bool>, k: str) -> bool {
+  match map_get::<String, bool>(m, k) { Some(v) => { return v; }, None => { return false; } }
+}
+
+pub fn text_len(m: HashMap<String, String>, k: str) -> i64 {
+  match map_get::<String, String>(m, k) { Some(v) => { return len(v); }, None => { return -1; } }
+}
+
+pub fn both(a: HashMap<String, i64>, b: HashMap<String, String>, k: str) -> i64 {
+  let c: i64 = count(a, k);
+  let t: i64 = text_len(b, k);
+  if c < 0 { return t; }
+  return c;
+}
+
+fn key(i: i64) -> String ! alloc
+  requires 0 <= i && i <= 100
+{
+  let mut s: String = string_from("k");
+  let mut j: i64 = 0;
+  while j < i
+    invariant 0 <= j && j <= i
+    invariant len(s) == 1 + j
+    decreases i - j
+  {
+    s = string_push_char(move s, 'k');
+    j = j + 1;
+  }
+  return move s;
+}
+
+pub fn counts(n: i64) -> HashMap<String, i64> ! alloc
+  requires 0 <= n && n <= 100
+{
+  let mut m: HashMap<String, i64> = map_new::<String, i64>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant 0 <= len(m) && len(m) <= i
+    decreases n - i
+  {
+    m = map_insert::<String, i64>(move m, key(i), i);
+    i = i + 1;
+  }
+  return move m;
+}
+
+pub fn flags() -> HashMap<String, bool> ! alloc {
+  let mut m: HashMap<String, bool> = map_new::<String, bool>();
+  m = map_insert::<String, bool>(move m, string_from("t"), true);
+  m = map_insert::<String, bool>(move m, string_from("f"), false);
+  return move m;
+}
+
+pub fn texts(v: str) -> HashMap<String, String> ! alloc {
+  let mut m: HashMap<String, String> = map_new::<String, String>();
+  m = map_insert::<String, String>(move m, string_from("a"), string_from(v));
+  m = map_insert::<String, String>(move m, string_from("b"), string_from("xyz"));
+  m = map_insert::<String, String>(move m, string_from("a"), string_from("héllo"));
+  return move m;
+}
+
+pub fn main() -> () { return; }

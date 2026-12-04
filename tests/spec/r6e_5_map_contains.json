@@ -4,7 +4,7 @@
     "(m).contains_key(&(k))"
   ],
   "run": {
-    "backends": ["rust"],
+    "backends": ["rust", "llvm"],
     "exit": 0,
     "flags_matrix": [[], ["--no-verify"]],
     "stdout_lines": ["1 true false"]

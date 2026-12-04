@@ -1,5 +1,22 @@
-// spec: R-6f-17 reject
-// The LLVM backend has no host map form yet (lane L follow-up LG16-L2).
+// spec: R-6f-17 accept
+// LG16-L2: the LLVM backend lends a HashMap<String, V> host parameter (V = i64, bool, String) and moves an owned map
+// result out, the same Rust surface as rs/rust.
 pub fn n(m: HashMap<String, i64>, k: str) -> i64 {
   match map_get::<String, i64>(m, k) { Some(v) => { return v; }, None => { return 0; } }
 }
+
+pub fn has(m: HashMap<String, bool>, k: str) -> bool {
+  return map_contains::<String, bool>(m, k);
+}
+
+pub fn tlen(m: HashMap<String, String>, k: str) -> i64 {
+  match map_get::<String, String>(m, k) { Some(v) => { return len(v); }, None => { return -1; } }
+}
+
+pub fn one() -> HashMap<String, String> ! alloc {
+  let mut m: HashMap<String, String> = map_new::<String, String>();
+  m = map_insert::<String, String>(move m, string_from("k"), string_from("vé"));
+  return move m;
+}
+
+pub fn main() -> () { return; }

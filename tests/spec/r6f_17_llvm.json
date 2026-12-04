@@ -1,1 +1,9 @@
-{"stage":"codegen","code":"unsupported_type","backend":"llvm"}
+{
+  "gen_contains": ["pub fn tlen(m: &::std::collections::HashMap<::std::string::String, ::std::string::String>, k: &str) -> i64"],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["5 0 true false 3 -1 vé"]
+  }
+}

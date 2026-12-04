@@ -1667,9 +1667,36 @@ pub(crate) fn host_opt_string(f: &Function, p: &Param) -> bool {
     p.ty == "option<string>" && !p.take && p.mode_pos.is_none() && f.params.iter().all(|o| o.mode_pos.is_none() && !o.take)
 }
 
+/// LG-MAP-L3 (LG16-L2): a read `HashMap<String, V>` entry parameter (V = i64 / bool / String) crosses as an R-6p-13
+/// descriptor of entry views (key ptr, key len, value word(s)) over the host map's own bytes; the entry builds a
+/// borrowed native table (keys and String values point into the host map, cap 0) and frees only its table after
+/// the call. Like a read Vec<String> (LG-LLVM-4) it may sit next to read parameters only. Returns the value kind.
+pub(crate) fn host_map_param(f: &Function, p: &Param) -> Option<&'static str> {
+    if p.take || p.mode_pos.is_some() || !p.ty.starts_with("hashmap") {
+        return None;
+    }
+    let g = crate::gtype::GType::from_key(&p.ty);
+    if g.name != "hashmap" || g.args.len() != 2 || g.args[0].to_key() != "string" {
+        return None;
+    }
+    let kind = match g.args[1].to_key().as_str() { "i64" => "i64", "bool" => "bool", "string" => "string", _ => return None };
+    f.params.iter().all(|o| o.mode_pos.is_none() && !o.take).then_some(kind)
+}
+
+/// LG-MAP-L3 (LG16-L2): a `HashMap<String, V>` entry result (V = i64 / bool / String) leaves through the out pointer as
+/// an R-6p-13 descriptor of packed entries ([key ptr, len, cap, value] or [key ptr, len, cap, value ptr, len, cap]); the
+/// keys and String values move to the host, which adopts them and frees the entry buffer. Returns the value kind.
+pub(crate) fn host_map_ret(f: &Function) -> Option<&'static str> {
+    let g = crate::gtype::GType::from_key(&f.ret);
+    if g.name != "hashmap" || g.args.len() != 2 || g.args[0].to_key() != "string" {
+        return None;
+    }
+    match g.args[1].to_key().as_str() { "i64" => Some("i64"), "bool" => Some("bool"), "string" => Some("string"), _ => None }
+}
+
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
     (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
-        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p))
+        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && host_map_param(f, p).is_none())
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -1986,7 +2013,9 @@ pub struct Mod {
     /// P17a: some eq_range lowers to a memcmp call (declare i32 @memcmp)
     pub memcmp: bool,
     u16_map: bool,
-    str_map: bool,
+    pub(crate) str_map: bool,
+    /// LG-MAP-L3 (LG16-L1): String-keyed tables with owned text values (`strs`: String, `stro`: Option<String>)
+    pub(crate) text_maps: std::collections::BTreeSet<&'static str>,
     /// LB6 MC: some find_byte lowers to a memchr call (declare ptr @memchr)
     pub memchr: bool,
     /// R-6p-20b: llvm.cttz widths used by trailing_zeros, ascending
@@ -2058,6 +2087,7 @@ impl Mod {
             memcmp: false,
             u16_map: false,
             str_map: false,
+            text_maps: Default::default(),
             memchr: false,
             cttz: BTreeSet::new(),
             range_nodes: Vec::new(),
@@ -2369,6 +2399,8 @@ pub struct FnGen<'a> {
     whole_var: Option<String>,
     // Exact bare payload reads that may take the slot on mutually exclusive paths.
     payload_moves: HashSet<*const Expr>,
+    /// LG-MAP-L3: map_get calls on a text-value table lowered as a borrowed match scrutinee (owned_match)
+    map_views: HashSet<*const Call>,
     /// P3: the let being lowered is a tail-filled alloc (tail_fill): the address of its alloc call and the bound k
     tail: Option<(usize, Expr)>,
     /// SD-LANG-20 end audit: shared failure pads (cleanup and stop), keyed by their canonical text
@@ -2428,6 +2460,7 @@ impl<'a> FnGen<'a> {
             unbox_next: false,
             whole_var: None,
             payload_moves: HashSet::new(),
+            map_views: HashSet::new(),
             tail: None,
             fail_pads: HashMap::new(),
             fail_allocas: HashSet::new(),
@@ -3501,6 +3534,17 @@ impl<'a> FnGen<'a> {
         self.begin_temps();
         // R-6e-31h (SD-LANG-12): a borrowed scrutinee is read in place; the Some binder views the payload storage
         // and nothing moves or is freed. Otherwise consume just the selected place; the remaining record fields stay live.
+        // LG-MAP-L3 (LG16-L1): map_get on a native text-value table is a view of the entry's value (Rust
+        // `m.get(k).map(String::as_str)`): the binder reads the payload and the table keeps ownership
+        // The view is only lowered with a named table (a variable or field) that outlives the arms; any other
+        // map_get on a text-value table is rejected below (no owned copy of the entry's value).
+        let view = matches!(scrutinee, Expr::Call(c) if c.name == "map_get"
+            && native_map_call_ty(c).is_some_and(|t| matches!(native_map_unit(t), "strs" | "stro"))
+            && matches!(c.args.first(), Some(Expr::Var(_) | Expr::FieldAccess(_))));
+        if let (true, Expr::Call(c)) = (view, scrutinee) {
+            self.map_views.insert(c as *const Call);
+        }
+        let borrow = m.borrow || view;
         let value = if m.borrow {
             self.ev(scrutinee, false)?
         } else if matches!(scrutinee, Expr::Var(_) | Expr::FieldAccess(_)) {
@@ -3525,11 +3569,11 @@ impl<'a> FnGen<'a> {
             let (idx, payload) = if positive { (1, g_arg(ty)) } else { (2, g_error(ty)) };
             let mut bind = Vec::new();
             let mut own = None;
-            let owns = !m.borrow && if positive { owns_positive(ty) } else { is_owned_result(ty) };
+            let owns = !borrow && if positive { owns_positive(ty) } else { is_owned_result(ty) };
             if arm.ctor != "None" && payload != "unit" && (owns || !arm.binders.is_empty()) {
                 // R-6e-31h: the checker types a borrowed String payload binder `str`; read the { data, len, cap }
                 // payload as that view so str operations find its data and length
-                let v = if m.borrow && payload == "string" {
+                let v = if borrow && payload == "string" {
                     let x = self.op(format!("extractvalue {} {}, {idx}", st(ty, false), value.a))?;
                     self.unpack(&x, STR, false)?
                 } else {
@@ -9377,7 +9421,11 @@ impl<'a> FnGen<'a> {
 
     fn use_map(&mut self, ty: &str) -> &'static str {
         let unit = native_map_unit(ty);
-        if unit == "str" { self.m.str_map = true; } else { self.m.u16_map = true; }
+        match unit {
+            "str" => self.m.str_map = true,
+            "strs" | "stro" => { self.m.text_maps.insert(unit); }
+            _ => self.m.u16_map = true,
+        }
         unit
     }
 
@@ -9457,13 +9505,32 @@ impl<'a> FnGen<'a> {
                     region.push(key.clone());
                     region.len() - 1
                 });
-                let value = self.ev(arg(&e.args, 2)?, false)?;
+                // LG-MAP-L3: an owned text value moves into the entry (the table frees it once, at replace, remove
+                // or drop); a scalar is stored as is.
+                let text = matches!(unit, "strs" | "stro");
+                let value = self.ev(arg(&e.args, 2)?, text)?;
+                let value = if text {
+                    let at = self.spill(&value)?;
+                    V::agg(self.op(format!("load {lt}, ptr {at}"))?, elem)
+                } else {
+                    value
+                };
                 // The key moves into the map at the call; the map stays in the temporary region until the checks
                 // below pass, so a failed check frees it (with the inserted key) before the exit.
                 if let (Some(region), Some(index)) = (self.temps.last_mut(), key_pending) {
                     region.remove(index);
                 }
                 let key = self.map_key_parts(key)?;
+                // The table owns the moved key and text value from here: drop their host handoff records so a later
+                // failure exit does not free them a second time.
+                if self.m.track_handoffs {
+                    self.ins(format!("call void @pruv_handoff_update(ptr {}, ptr null, i64 0)", key.a))?;
+                    if text {
+                        let path = if unit == "strs" { "0" } else { "1, 0" };
+                        let data = self.op(format!("extractvalue {lt} {}, {path}", value.a))?;
+                        self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr null, i64 0)"))?;
+                    }
+                }
                 let checks = self.m.foreign_requires || self.m.foreign_budget.is_some();
                 let old = if checks { Some(self.op(format!("load i64, ptr {}", map.a))?) } else { None };
                 let slot = self.op(format!("call ptr @pruv_{unit}_map_insert(ptr {}, ptr {}, i64 {}, i64 {})",
@@ -9497,6 +9564,9 @@ impl<'a> FnGen<'a> {
                 return Ok(V::new(Kind::I1, removed));
             }
             "map_get" => {
+                if matches!(unit, "strs" | "stro") && !self.map_views.contains(&(e as *const Call)) {
+                    return Err(g6_diag_err(e.line, e.col));
+                }
                 let (_, node) = self.native_map_lookup(e)?;
                 let present = self.op(format!("icmp ne ptr {node}, null"))?;
                 let slot = self.op(format!("getelementptr %pruv_{unit}_entry, ptr {node}, i32 0, i32 2"))?;
@@ -12389,7 +12459,13 @@ fn native_map(ty: &str) -> Option<(&'static str, &str)> {
     }
     // L-2 (plan_map_string step 1): String keys with i64 / bool values; other values stay on the Rust backend
     let value = ty.strip_prefix("hashmap<string,")?.strip_suffix('>')?;
-    matches!(value, "i64" | "bool").then_some(("str", value))
+    match value {
+        "i64" | "bool" => Some(("str", value)),
+        // LG-MAP-L3 (LG16-L1): owned text values live in the entry; the table frees them with the key
+        "string" => Some(("strs", value)),
+        "option<string>" => Some(("stro", value)),
+        _ => None,
+    }
 }
 
 fn native_map_value(ty: &str) -> Option<&str> {
@@ -12453,10 +12529,65 @@ fn native_map_ir(unit: &str, src: &str) -> String {
     if unit == "u16" {
         return src.to_string();
     }
-    src.replace("pruv_u16_", "pruv_str_").replace("i16", "i8")
+    let ir = src.replace("pruv_u16_", "pruv_str_").replace("i16", "i8")
         .replace("%bytes = mul i64 %len, 2", "%bytes = mul i64 %len, 1")
-        .replace("i64 %cap, i64 2, i64 2", "i64 %cap, i64 1, i64 1")
+        .replace("i64 %cap, i64 2, i64 2", "i64 %cap, i64 1, i64 1");
+    if unit == "str" {
+        return ir;
+    }
+    // LG-MAP-L3 (LG16-L1): the same table with an owned text value in the entry (`strs`: String, 7 words;
+    // `stro`: Option<String>, 8 words). The table owns the value buffer: a replacing insert frees the old value
+    // before the caller stores the new one, and removal and drop free it with the key, once.
+    let (value, words, free) = if unit == "strs" {
+        ("{ ptr, i64, i64 }", 7, TEXT_VALUE_FREE)
+    } else {
+        ("{ i1, { ptr, i64, i64 } }", 8, OPT_TEXT_VALUE_FREE)
+    };
+    let ir = ir.replace("pruv_str_", &format!("pruv_{unit}_"));
+    if !src.contains("define") {
+        return ir.replace(&format!("%pruv_{unit}_entry = type {{ i64, {{ ptr, i64, i64 }}, i64 }}"),
+                &format!("%pruv_{unit}_entry = type {{ i64, {{ ptr, i64, i64 }}, {value} }}"))
+            .replace(&format!("@pruv_{unit}_map_zero = private constant i64 0"),
+                &format!("@pruv_{unit}_map_zero = private constant [4 x i64] zeroinitializer"));
+    }
+    let freed = "  call void @pruv_free_v2_nn(ptr %key, i64 %cap, i64 1, i64 1)\n";
+    ir.replace(&format!("{freed}  br label %exit"),
+            &format!("{freed}  %old_value = getelementptr %pruv_{unit}_entry, ptr %existing, i32 0, i32 2\n  call void @pruv_{unit}_value_free(ptr %old_value)\n  br label %exit"))
+        .replace(&format!("{freed}  ret void"),
+            &format!("{freed}  %valuep = getelementptr %pruv_{unit}_entry, ptr %node, i32 0, i32 2\n  call void @pruv_{unit}_value_free(ptr %valuep)\n  ret void"))
+        .replace("i64 %new_count, 5", &format!("i64 %new_count, {words}"))
+        .replace("i64 %count, 5", &format!("i64 %count, {words}"))
+        .replace("udiv i64 %offset, 40", &format!("udiv i64 %offset, {}", words * 8))
+        + &free.replace("UNIT", unit)
 }
+
+const TEXT_VALUE_FREE: &str = "
+define internal void @pruv_UNIT_value_free(ptr %value) {
+  %datap = getelementptr { ptr, i64, i64 }, ptr %value, i32 0, i32 0
+  %data = load ptr, ptr %datap
+  %capp = getelementptr { ptr, i64, i64 }, ptr %value, i32 0, i32 2
+  %cap = load i64, ptr %capp
+  call void @pruv_free_v2_nn(ptr %data, i64 %cap, i64 1, i64 1)
+  ret void
+}
+";
+
+const OPT_TEXT_VALUE_FREE: &str = "
+define internal void @pruv_UNIT_value_free(ptr %value) {
+entry:
+  %tag = load i1, ptr %value
+  br i1 %tag, label %free, label %exit
+free:
+  %datap = getelementptr { i1, { ptr, i64, i64 } }, ptr %value, i32 0, i32 1, i32 0
+  %data = load ptr, ptr %datap
+  %capp = getelementptr { i1, { ptr, i64, i64 } }, ptr %value, i32 0, i32 1, i32 2
+  %cap = load i64, ptr %capp
+  call void @pruv_free_v2_nn(ptr %data, i64 %cap, i64 1, i64 1)
+  br label %exit
+exit:
+  ret void
+}
+";
 
 const U16_MAP_IR: &str = r#"
 define internal ptr @pruv_u16_map_new() {
@@ -13116,7 +13247,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     }
                     if !funcs.contains_key(c.name.as_str()) && crate::foreign::is_catalog(&c.name) && !crate::foreign::is_catalog_contract_only(&c.name) {
                         if let Some(inst) = &c.inst {
-                            let compound_map = matches!(c.name.as_str(), "map_new" | "map_get" | "map_insert")
+                            let compound_map = matches!(c.name.as_str(), "map_new" | "map_get" | "map_insert" | "map_contains")
                                 && compound_f64_map(&inst.args, &map_records);
                             if !compound_map && native_map_call(c).is_none() && !inst.args.iter().all(|a| g6_scalar(&a.to_key())) {
                                 bad.push((c.line, c.col));
@@ -13317,12 +13448,13 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
 pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) -> bool {
     !float_signature(f, tt) && f.foreign.is_none()
         && !crate::emit_common::is_spec_fn(&f.name)
-        && !is_coll_fn(f)
+        // LG-MAP-L3: a host entry's read HashMap<String, V> parameters have a view-table ABI (host_map_param)
+        && (!is_coll_fn(f) || host && (!is_collection(&f.ret) || host_map_ret(f).is_some()) && f.params.iter().all(|p| !is_collection(&p.ty) || host_map_param(f, p).is_some()))
         && !host_unsupported_ext(f, tt)
         && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some()))
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
-        && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p) || host_opt_string(f, p)))
+        && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some()))
         && (!has_take_array(f) || host && host_take_bytes(f))
         && !f.borrowed_result // A borrowed result never crosses the host boundary
         && (host || (!explicit && !crate::emit_common::has_llvm_unsupported_int_sig(f, tt)))
@@ -14016,7 +14148,7 @@ fn gen_llvm_body(
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
     let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
     let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()));
-    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p) || host_opt_string(f, p))) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
+    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some())) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
     let mut g6decls = String::new();
@@ -14060,7 +14192,8 @@ fn gen_llvm_body(
         if target == AbiTarget::WinX64 { WIN_X64_HEADER } else { "" },
         m.render_strings(),
         type_defs(&tt) + &if m.u16_map { U16_MAP_TYPES.to_string() } else { String::new() }
-            + &if m.str_map { native_map_ir("str", U16_MAP_TYPES) } else { String::new() },
+            + &if m.str_map { native_map_ir("str", U16_MAP_TYPES) } else { String::new() }
+            + &m.text_maps.iter().map(|unit| native_map_ir(unit, U16_MAP_TYPES)).collect::<String>(),
         if prog.types.is_empty() { "" } else { "\n" },
         // u64/usize share the unsigned i64 intrinsics that Vec growth and DECLS_OVERLAP declare below
         format!("{}{}", DECLS, m.narrow_overflow_decls.iter().filter(|(ty, prefix, name)| !(*ty == "i64" && *prefix == "u"
@@ -14074,7 +14207,7 @@ fn gen_llvm_body(
         // G2 B2: DECLS_U8 if u8, bool or str is used, and DECLS_STR at the very end if str is used
         // G6 A3: DECLS_U8 also when string_to_str copies through pruv_copy_v2
         // G9 A3: DECLS_U8 also for a [u8] / [bool] buffer field
-        if uses_array_type(prog, "array_u8") || uses_array_type(prog, "array_bool") || has_str || m.g6_v2 || g9_u8 || alloc_narrow || m.u16_map || m.str_map
+        if uses_array_type(prog, "array_u8") || uses_array_type(prog, "array_bool") || has_str || m.g6_v2 || g9_u8 || alloc_narrow || m.u16_map || m.str_map || !m.text_maps.is_empty()
             // P2-7: the [u16] scan runs last, only when nothing cheaper already needs DECLS_U8
             || uses_array_type(prog, ARRAY_U16) || type_has_field(prog, ARRAY_U16) {
             DECLS_U8
@@ -14084,7 +14217,7 @@ fn gen_llvm_body(
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
         if enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
-        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p) || p.take && p.ty == "array_u8"))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
+        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p) || host_map_param(f, p).is_some() || p.take && p.ty == "array_u8"))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",
             if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
             if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),
@@ -14105,7 +14238,7 @@ fn gen_llvm_body(
         if m.regrow_narrow { DECLS_REGROW_NARROW } else { "" },
         format!("{}{}{}{}",
             if memmove { "declare void @llvm.memmove.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)\n" } else { "" },
-            if m.memcmp || m.u16_map || m.str_map { "declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind readonly\n" } else { "" }, // P17a
+            if m.memcmp || m.u16_map || m.str_map || !m.text_maps.is_empty() { "declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind readonly\n" } else { "" }, // P17a
             if m.memchr { "declare ptr @memchr(ptr, i32, i64) nounwind readonly\n" } else { "" }, // LB6 MC
             m.cttz.iter().map(|w| format!("declare i{w} @llvm.cttz.i{w}(i{w}, i1 immarg)\n")).collect::<String>()), // R-6p-20b
         g6decls,
@@ -14134,7 +14267,10 @@ fn gen_llvm_body(
     if m.str_map {
         ir.push_str(&native_map_ir("str", U16_MAP_IR));
     }
-    let native_maps = m.u16_map || m.str_map || is_g6 && uses_native_map(prog);
+    for unit in &m.text_maps {
+        ir.push_str(&native_map_ir(unit, U16_MAP_IR));
+    }
+    let native_maps = m.u16_map || m.str_map || !m.text_maps.is_empty() || is_g6 && uses_native_map(prog);
     let mut shim = if is_g6 && (!m.g6_decls.is_empty() || m.g6_bridge || vec_elems.is_empty() && !native_maps && !m.f64_text) {
         let shim_prog = if native_maps || m.f64_text { llvm_program_copy(prog, true) } else { None };
         Some(crate::foreign_shim::build_shim(shim_prog.as_ref().unwrap_or(prog), verified, trust_callers, budget, foreign_checks, &m.g6_unbox.iter().cloned().collect::<Vec<String>>(), &m.sym_pre)?)

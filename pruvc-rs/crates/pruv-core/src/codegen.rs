@@ -10812,8 +10812,7 @@ pub fn llvm_rust_only_catalog(prog: &Program) -> Option<PruvError> {
         let mut see = |n: Node<'_>| {
             if let Node::Expr(Expr::Call(c)) = n {
                 // LG16-F2: a String / Option<String> map value (lane L follow-up LG16-L1)
-                let text = c.name.starts_with("map_")
-                    && crate::foreign_shim::inst_types(c).0.get(1).is_some_and(crate::check::text_value);
+                let text = false;
                 if (text || matches!(c.name.as_str(), "f64_floor" | "f64_round"))
                     && hit.is_none_or(|h| (c.line, c.col) < (h.0, h.1)) {
                     hit = Some((c.line, c.col, text));
