@@ -1,0 +1,1142 @@
+// LMAP-BK: the engine failure classifiers of Lair a82308fe, ported from hand/failkind.rs with the same structure.
+// src/backend/grok-acp.ts clip / lines / plainTitle / failureOf / causeOf / activityKind, src/backend/agy-engine.ts
+// MODEL / NOT_SIGNED_IN / LOST_CONVERSATION / failureOf / causeOf / parseVersion / older / parseModels /
+// agyModelsVerdict, src/backend/claude-cli.ts failureKind / failureCause. The regexes are byte loops: /i without u folds
+// ASCII only, \b \w \d are ASCII, `.` and `[^\n]` count UTF-16 units. trim() and \s are ASCII here (KD-1).
+// Codes (one table for the three files):
+//   FailureKind  usage-limit 0, context-window 1, retry-later 2, auth 3, policy 4, sandbox 5, other 6
+//   FailureCause none -1, overloaded 0, local-input 1
+//   Activity kind note 0, reasoning 1, plan 2, command 3, file-change 4, tool 5, web-search 6, image 7, agent 8, notice 9
+//   Activity action none -1, read 0, search 1, list 2
+//   agy models state login-required 0, unknown 1, ready 2
+// An optional TS string is a (has, text) pair (LMAPAS-G1); a struct result is one entry per field (LMAPAH-G1).
+
+const MAX_TEXT: i64 = 1073741824;
+const SAFE_INT: i64 = 9007199254740991;
+
+// ---------------------------------------------------------------- byte classes and searches
+pub fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+pub fn is_word(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95)
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
+pub fn is_digit(b: i64) -> bool
+  ensures result == (b >= 48 && b <= 57)
+{
+  return b >= 48 && b <= 57;
+}
+
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90) ==> result == b + 32
+  ensures !(b >= 65 && b <= 90) ==> result == b
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// byte b matches the lower-case pattern byte c, ASCII case-free
+fn eq_ci(b: i64, c: i64) -> bool
+{
+  return b == c || (b >= 65 && b <= 90 && b + 32 == c);
+}
+
+// the lower-case ASCII word w occurs at i, ASCII case-free
+fn at_ci(t: str, i: i64, w: str) -> bool
+  requires 0 <= i && len(t) <= MAX_TEXT && len(w) <= 64
+  ensures result ==> i + len(w) <= len(t)
+  ensures (i + len(w) <= len(t) && (forall q in 0..len(w): eq_ci(t[i + q], w[q]))) ==> result
+  ensures (len(w) >= 1 && i < len(t) && !eq_ci(t[i], w[0])) ==> !result
+{
+  if i > len(t) || len(w) > len(t) - i {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(w) && eq_ci(t[i + k], w[k])
+    invariant 0 <= k && k <= len(w) && i + len(w) <= len(t)
+    invariant forall q in 0..k: eq_ci(t[i + q], w[q])
+    decreases len(w) - k
+  {
+    k = k + 1;
+  }
+  return k == len(w);
+}
+
+// the word w occurs at i, case kept
+fn at_eq(t: str, i: i64, w: str) -> bool
+  requires 0 <= i && len(t) <= MAX_TEXT && len(w) <= 64
+  ensures result ==> i + len(w) <= len(t)
+{
+  if i > len(t) || len(w) > len(t) - i {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(w) && t[i + k] == w[k]
+    invariant 0 <= k && k <= len(w) && i + len(w) <= len(t)
+    decreases len(w) - k
+  {
+    k = k + 1;
+  }
+  return k == len(w);
+}
+
+// /w/i.test(t)
+fn has_ci(t: str, w: str) -> bool
+  requires len(t) <= MAX_TEXT && len(w) >= 1 && len(w) <= 64
+  ensures result ==> len(w) <= len(t)
+  ensures (len(t) == len(w) && (forall q in 0..len(w): eq_ci(t[q], w[q]))) ==> result
+  ensures (len(t) == len(w) && !eq_ci(t[0], w[0])) ==> !result
+{
+  let mut i: i64 = 0;
+  while i + len(w) <= len(t)
+    invariant 0 <= i && i <= len(t)
+    invariant len(t) == len(w) ==> i <= 1
+    invariant (len(t) == len(w) && (forall q in 0..len(w): eq_ci(t[q], w[q]))) ==> i == 0
+    decreases len(t) - i
+  {
+    if at_ci(t, i, w) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// /\bw\b/i.test(t) for a word w that starts and ends with a word byte
+fn word_ci(t: str, w: str) -> bool
+  requires len(t) <= MAX_TEXT && len(w) >= 1 && len(w) <= 64
+  ensures result ==> len(w) <= len(t)
+  ensures (len(t) == len(w) && (forall q in 0..len(w): eq_ci(t[q], w[q]))) ==> result
+  ensures (len(t) == len(w) && !eq_ci(t[0], w[0])) ==> !result
+{
+  let mut i: i64 = 0;
+  while i + len(w) <= len(t)
+    invariant 0 <= i && i <= len(t)
+    invariant len(t) == len(w) ==> i <= 1
+    invariant (len(t) == len(w) && (forall q in 0..len(w): eq_ci(t[q], w[q]))) ==> i == 0
+    decreases len(t) - i
+  {
+    if (i == 0 || !is_word(t[i - 1])) && at_ci(t, i, w) && (i + len(w) == len(t) || !is_word(t[i + len(w)])) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// UTF-8 width and UTF-16 units of the char whose lead byte is b
+fn width(b: i64) -> i64
+  ensures 1 <= result && result <= 4
+  ensures b < 128 ==> result == 1
+  ensures b < 240 ==> result <= 3
+{
+  if b < 128 {
+    return 1;
+  } else if b < 224 {
+    return 2;
+  } else if b < 240 {
+    return 3;
+  }
+  return 4;
+}
+
+fn units(b: i64) -> i64
+  ensures result == 1 || result == 2
+  ensures (result == 2) == (b >= 240)
+{
+  if b >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// `.` (no s, no u) at i: one UTF-16 unit that is not \n \r U+2028 U+2029; an astral char is two units, so `.` takes its
+// high half and the next literal cannot match the low half. Returns the width of the char it takes, 0 for none.
+fn dot_at(t: str, i: i64) -> i64
+  requires 0 <= i && len(t) <= MAX_TEXT
+  ensures 0 <= result && result <= 3
+  ensures result > 0 ==> i < len(t)
+  ensures (i < len(t) && t[i] == 10) ==> result == 0
+{
+  if i >= len(t) {
+    return 0;
+  }
+  let b: i64 = t[i];
+  if b == 10 || b == 13 || b >= 240 {
+    return 0;
+  }
+  if b == 226 && i + 2 < len(t) && t[i + 1] == 128 && (t[i + 2] == 168 || t[i + 2] == 169) {
+    return 0;
+  }
+  return width(b);
+}
+
+// /a.?b/i.test(t)
+fn gap_ci(t: str, a: str, b: str) -> bool
+  requires len(t) <= MAX_TEXT && len(a) >= 1 && len(b) >= 1 && len(a) <= 64 && len(b) <= 64
+  ensures result ==> len(a) + len(b) <= len(t)
+{
+  let mut i: i64 = 0;
+  while i + len(a) <= len(t)
+    invariant 0 <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    if at_ci(t, i, a) {
+      let j: i64 = i + len(a);
+      if at_ci(t, j, b) {
+        return true;
+      }
+      let w: i64 = dot_at(t, j);
+      if w > 0 && at_ci(t, j + w, b) {
+        return true;
+      }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// /unauthori[sz]ed/i.test(t)
+fn unauthorized(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 11
+{
+  let mut i: i64 = 0;
+  while i + 11 <= len(t)
+    invariant 0 <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    if at_ci(t, i, "unauthori") && (lower(t[i + 9]) == 115 || lower(t[i + 9]) == 122) && at_ci(t, i + 10, "ed") {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `out` or ` out` at i
+fn out_after(t: str, i: i64) -> bool
+  requires 0 <= i && len(t) <= MAX_TEXT
+  ensures result ==> i + 3 <= len(t)
+{
+  return at_ci(t, i, "out") || (i < len(t) && t[i] == 32 && at_ci(t, i + 1, "out"));
+}
+
+// /timed? ?out/i.test(t)
+fn timed_out(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 7
+{
+  let mut i: i64 = 0;
+  while i + 7 <= len(t)
+    invariant 0 <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    if at_ci(t, i, "time") && (out_after(t, i + 4) || (lower(t[i + 4]) == 100 && out_after(t, i + 5))) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// /\b5\d\d\b/.test(t) (bounded) or /5\d\d/ (not bounded)
+fn code_5xx(t: str, bounded: bool) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 3
+  ensures (len(t) == 3 && t[0] == 53 && is_digit(t[1]) && is_digit(t[2])) ==> result
+{
+  let mut i: i64 = 0;
+  while i + 3 <= len(t)
+    invariant 0 <= i && i <= len(t)
+    invariant (len(t) == 3 && t[0] == 53 && is_digit(t[1]) && is_digit(t[2])) ==> i == 0
+    decreases len(t) - i
+  {
+    if t[i] == 53 && is_digit(t[i + 1]) && is_digit(t[i + 2])
+       && (!bounded || ((i == 0 || !is_word(t[i - 1])) && (i + 3 == len(t) || !is_word(t[i + 3])))) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// /api error: 5\d\d/i.test(t)
+fn api_5xx(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 14
+{
+  let mut i: i64 = 0;
+  while i + 14 <= len(t)
+    invariant 0 <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    if at_ci(t, i, "api error: 5") && is_digit(t[i + 12]) && is_digit(t[i + 13]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ASCII trim bounds of t[start..end] (KD-1)
+fn trim_lo(t: str, start: i64, end: i64) -> i64
+  requires 0 <= start && start <= end && end <= len(t)
+  ensures start <= result && result <= end
+  ensures forall q in start..result: is_space(t[q])
+  ensures result < end ==> !is_space(t[result])
+{
+  let mut i: i64 = start;
+  while i < end && is_space(t[i])
+    invariant start <= i && i <= end
+    invariant forall q in start..i: is_space(t[q])
+    decreases end - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+fn trim_hi(t: str, lo: i64, end: i64) -> i64
+  requires 0 <= lo && lo <= end && end <= len(t)
+  ensures lo <= result && result <= end
+  ensures result > lo ==> !is_space(t[result - 1])
+  ensures forall q in result..end: is_space(t[q])
+{
+  let mut i: i64 = end;
+  while i > lo && is_space(t[i - 1])
+    invariant lo <= i && i <= end
+    invariant forall q in i..end: is_space(t[q])
+    decreases i - lo
+  {
+    i = i - 1;
+  }
+  return i;
+}
+
+// ---------------------------------------------------------------- grok-acp.ts
+// clip (l59): the byte cut of value.slice(0, limit), a pair across the cut dropped whole (KD-2)
+fn clip_cut(value: str, limit: i64) -> i64
+  requires 0 <= limit && limit <= MAX_TEXT && len(value) <= MAX_TEXT
+  ensures 0 <= result && result <= len(value)
+  ensures ((forall q in 0..len(value): value[q] < 128) && len(value) <= limit) ==> result == len(value)
+  ensures ((forall q in 0..len(value): value[q] < 128) && len(value) > limit) ==> result == limit
+{
+  let mut units_: i64 = 0;
+  let mut at: i64 = 0;
+  while at < len(value)
+    invariant 0 <= at && at <= len(value) && 0 <= units_ && units_ <= limit
+    invariant (forall q in 0..at: value[q] < 128) ==> units_ == at
+    decreases len(value) - at
+  {
+    let w: i64 = width(value[at]);
+    let n: i64 = units(value[at]);
+    if units_ + n > limit || at + w > len(value) {
+      break;
+    }
+    units_ = units_ + n;
+    at = at + w;
+  }
+  return at;
+}
+
+// value.length (UTF-16 units)
+fn utf16_len(value: str) -> i64
+  requires len(value) <= MAX_TEXT
+  ensures 0 <= result && result <= 2 * len(value)
+  ensures (forall q in 0..len(value): value[q] < 128) ==> result == len(value)
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(value)
+    invariant 0 <= k && k <= len(value) && 0 <= n && n <= 2 * k
+    invariant (forall q in 0..k: value[q] < 128) ==> n == k
+    decreases len(value) - k
+  {
+    let b: i64 = value[k];
+    if b >= 240 {
+      n = n + 2;
+    } else if b < 128 || b >= 192 {
+      n = n + 1;
+    }
+    k = k + 1;
+  }
+  return n;
+}
+
+pub fn clip_truncated(value: str, limit: i64) -> bool
+  requires 0 <= limit && limit <= MAX_TEXT && len(value) <= MAX_TEXT
+  ensures (forall q in 0..len(value): value[q] < 128) ==> result == (len(value) > limit)
+  ensures len(value) <= limit / 2 ==> !result
+{
+  return utf16_len(value) > limit;
+}
+
+pub fn clip_value(value: str, limit: i64) -> String ! alloc
+  requires 0 <= limit && limit <= MAX_TEXT && len(value) <= MAX_TEXT
+  ensures ((forall q in 0..len(value): value[q] < 128) && len(value) <= limit) ==> len(result) == len(value)
+  ensures ((forall q in 0..len(value): value[q] < 128) && len(value) > limit) ==> len(result) == limit + 3
+  ensures len(result) <= len(value) + 3
+{
+  if !clip_truncated(value, limit) {
+    return string_from(value);
+  }
+  let cut: i64 = clip_cut(value, limit);
+  let mut out: String = string_with_capacity(cut + 3);
+  if is_char_boundary(value, cut) {
+    out = string_push_str(move out, subview(value, 0, cut));
+  }
+  out = string_push_str(move out, "…");
+  return move out;
+}
+
+// lines (l66)
+pub fn lines(value: str) -> i64
+  requires len(value) <= MAX_TEXT
+  ensures len(value) == 0 ==> result == 0
+  ensures (len(value) > 0 && (forall q in 0..len(value): value[q] != 10)) ==> result == 1
+  ensures 0 <= result
+{
+  if len(value) == 0 {
+    return 0;
+  }
+  let mut n: i64 = 1;
+  let mut k: i64 = 0;
+  while k < len(value)
+    invariant 0 <= k && k <= len(value) && 1 <= n && n <= k + 1
+    invariant (forall q in 0..k: value[q] != 10) ==> n == 1
+    decreases len(value) - k
+  {
+    if value[k] == 10 {
+      n = n + 1;
+    }
+    k = k + 1;
+  }
+  if value[len(value) - 1] == 10 {
+    n = n - 1;
+  }
+  return n;
+}
+
+// plainTitle (l69): where /\s+—\s+hook '[^']*' asks:.*$/s starts (leftmost), len(t) for no match
+fn hook_cut(t: str) -> i64
+  requires len(t) <= MAX_TEXT
+  ensures 0 <= result && result <= len(t)
+  ensures result < len(t) ==> is_space(t[result])
+{
+  let mut p: i64 = 1;
+  while p + 3 <= len(t)
+    invariant 1 <= p && p <= len(t) + 1
+    decreases len(t) - p
+  {
+    if t[p] == 226 && t[p + 1] == 128 && t[p + 2] == 148 && is_space(t[p - 1]) {
+      let mut k: i64 = p + 3;
+      while k < len(t) && is_space(t[k])
+        invariant p + 3 <= k && k <= len(t)
+        decreases len(t) - k
+      {
+        k = k + 1;
+      }
+      if k > p + 3 && at_eq(t, k, "hook '") {
+        let mut r: i64 = k + 6;
+        while r < len(t) && t[r] != 39
+          invariant k + 6 <= r && r <= len(t)
+          decreases len(t) - r
+        {
+          r = r + 1;
+        }
+        if at_eq(t, r, "' asks:") {
+          let mut s: i64 = p - 1;
+          while s > 0 && is_space(t[s - 1])
+            invariant 0 <= s && s < p && is_space(t[s])
+            decreases s
+          {
+            s = s - 1;
+          }
+          return s;
+        }
+      }
+    }
+    p = p + 1;
+  }
+  return len(t);
+}
+
+pub fn plain_title_has(has: bool, value: str) -> bool
+  requires len(value) <= MAX_TEXT
+  ensures !has ==> !result
+  ensures (forall q in 0..len(value): is_space(value[q])) ==> !result
+  ensures (has && len(value) == 1 && !is_space(value[0])) ==> result
+{
+  let cut: i64 = hook_cut(value);
+  let lo: i64 = trim_lo(value, 0, cut);
+  return has && trim_hi(value, lo, cut) > lo;
+}
+
+pub fn plain_title_text(has: bool, value: str) -> String ! alloc
+  requires len(value) <= MAX_TEXT
+  ensures !has ==> len(result) == 0
+  ensures (forall q in 0..len(value): is_space(value[q])) ==> len(result) == 0
+  ensures (has && len(value) == 1 && !is_space(value[0])) ==> len(result) == 1
+  ensures len(result) <= len(value)
+{
+  let cut: i64 = hook_cut(value);
+  let lo: i64 = trim_lo(value, 0, cut);
+  let hi: i64 = trim_hi(value, lo, cut);
+  if !has || hi <= lo {
+    return string_new();
+  }
+  if is_char_boundary(value, lo) && is_char_boundary(value, hi) {
+    return string_from(subview(value, lo, hi));
+  }
+  return string_new();
+}
+
+// context (window|length)|too long|maximum context|token limit (grok and agy)
+fn context_words(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 8
+{
+  return has_ci(t, "context window") || has_ci(t, "context length") || has_ci(t, "too long")
+    || has_ci(t, "maximum context") || has_ci(t, "token limit");
+}
+
+// rate.?limit|usage limit|quota|credits|\b429\b|too many requests|limit reached (grok and agy)
+fn usage_words(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 3
+  ensures (len(t) == 3 && t[0] == 53) ==> !result
+{
+  return gap_ci(t, "rate", "limit") || has_ci(t, "usage limit") || has_ci(t, "quota") || has_ci(t, "credits")
+    || word_ci(t, "429") || has_ci(t, "too many requests") || has_ci(t, "limit reached");
+}
+
+// overloaded|capacity|temporar|try again|\b5\d\d\b|timed? ?out|unavailable (grok and agy)
+fn retry_words(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 3
+  ensures (len(t) == 3 && t[0] == 53 && is_digit(t[1]) && is_digit(t[2])) ==> result
+{
+  return has_ci(t, "overloaded") || has_ci(t, "capacity") || has_ci(t, "temporar") || has_ci(t, "try again")
+    || code_5xx(t, true) || timed_out(t) || has_ci(t, "unavailable");
+}
+
+// /overloaded|\b529\b|capacity/i
+fn overloaded_words(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 3
+  ensures (len(t) == 3 && t[0] == 53 && t[1] == 50 && t[2] == 57) ==> result
+{
+  return has_ci(t, "overloaded") || word_ci(t, "529") || has_ci(t, "capacity");
+}
+
+// failureOf (l82)
+pub fn grok_failure_of(reason: str) -> i64
+  requires len(reason) <= MAX_TEXT
+  ensures result == 0 || result == 1 || result == 2 || result == 3 || result == 6
+  ensures len(reason) < 3 ==> result == 6
+  ensures (len(reason) == 3 && reason[0] == 52 && reason[1] == 48 && reason[2] == 49) ==> result == 3
+  ensures (len(reason) == 3 && reason[0] == 53 && reason[1] == 50 && reason[2] == 57) ==> result == 2
+{
+  if has_ci(reason, "not authenticated") || has_ci(reason, "not signed in") || unauthorized(reason)
+     || word_ci(reason, "401") || has_ci(reason, "login required") || has_ci(reason, "log in required")
+     || has_ci(reason, "sign in") {
+    return 3;
+  }
+  if usage_words(reason) {
+    return 0;
+  }
+  if context_words(reason) {
+    return 1;
+  }
+  if retry_words(reason) {
+    return 2;
+  }
+  return 6;
+}
+
+// causeOf (l91)
+pub fn grok_cause_of(reason: str) -> i64
+  requires len(reason) <= MAX_TEXT
+  ensures result == 0 || result == -1
+  ensures len(reason) < 3 ==> result == -1
+  ensures (len(reason) == 3 && reason[0] == 53 && reason[1] == 50 && reason[2] == 57) ==> result == 0
+{
+  if grok_failure_of(reason) == 2 && overloaded_words(reason) {
+    return 0;
+  }
+  return -1;
+}
+
+// t.startsWith(w)
+fn starts(t: str, w: str) -> bool
+  ensures result ==> len(w) <= len(t)
+{
+  if len(w) > len(t) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(w) && t[k] == w[k]
+    invariant 0 <= k && k <= len(w) && len(w) <= len(t)
+    decreases len(w) - k
+  {
+    k = k + 1;
+  }
+  return k == len(w);
+}
+
+pub struct ActivityOf { kind: i64, action: i64 }
+
+// activityKind (l118); name / acpKind are (has, text) pairs
+fn activity(has_name: bool, name: str, has_acp: bool, acp: str, web: bool) -> ActivityOf
+  ensures web ==> (result.kind == 6 && result.action == -1)
+  ensures (!web && !has_name && !has_acp) ==> (result.kind == 5 && result.action == -1)
+  ensures result.action != -1 ==> result.kind == 5
+{
+  if web {
+    return ActivityOf { kind: 6, action: -1 };
+  }
+  if (has_name && string_eq(name, "run_terminal_command")) || (has_acp && string_eq(acp, "execute")) {
+    return ActivityOf { kind: 3, action: -1 };
+  }
+  if (has_name && (string_eq(name, "write") || string_eq(name, "search_replace")))
+     || (has_acp && (string_eq(acp, "edit") || string_eq(acp, "delete") || string_eq(acp, "move"))) {
+    return ActivityOf { kind: 4, action: -1 };
+  }
+  if (has_name && string_eq(name, "read_file")) || (has_acp && string_eq(acp, "read")) {
+    return ActivityOf { kind: 5, action: 0 };
+  }
+  if (has_name && string_eq(name, "grep")) || (has_acp && string_eq(acp, "search")) {
+    return ActivityOf { kind: 5, action: 1 };
+  }
+  if has_name && string_eq(name, "list_dir") {
+    return ActivityOf { kind: 5, action: 2 };
+  }
+  if has_name && string_eq(name, "spawn_subagent") {
+    return ActivityOf { kind: 8, action: -1 };
+  }
+  if has_name && string_eq(name, "todo_write") {
+    return ActivityOf { kind: 2, action: -1 };
+  }
+  if (has_name && starts(name, "image_")) || (has_name && string_eq(name, "reference_to_video")) {
+    return ActivityOf { kind: 7, action: -1 };
+  }
+  if has_acp && string_eq(acp, "think") {
+    return ActivityOf { kind: 1, action: -1 };
+  }
+  return ActivityOf { kind: 5, action: -1 };
+}
+
+pub fn activity_kind(has_name: bool, name: str, has_acp: bool, acp: str, web: bool) -> i64
+  ensures web ==> result == 6
+  ensures (!web && !has_name && !has_acp) ==> result == 5
+{
+  let a: ActivityOf = activity(has_name, name, has_acp, acp, web);
+  return a.kind;
+}
+
+pub fn activity_action(has_name: bool, name: str, has_acp: bool, acp: str, web: bool) -> i64
+  ensures web ==> result == -1
+  ensures (!web && !has_name && !has_acp) ==> result == -1
+{
+  let a: ActivityOf = activity(has_name, name, has_acp, acp, web);
+  return a.action;
+}
+
+// ---------------------------------------------------------------- agy-engine.ts
+// MODEL (l25): /^[a-z\d][a-z\d._:/[\]-]{0,127}$/i
+pub fn model_ok(id: str) -> bool
+  ensures result ==> (1 <= len(id) && len(id) <= 128)
+  ensures (len(id) == 1 && is_word(id[0]) && id[0] != 95) ==> result
+  ensures (len(id) >= 1 && !(is_word(id[0]) && id[0] != 95)) ==> !result
+{
+  if len(id) == 0 || len(id) > 128 || !(is_word(id[0]) && id[0] != 95) {
+    return false;
+  }
+  let mut i: i64 = 1;
+  while i < len(id)
+    invariant 1 <= i && i <= len(id)
+    decreases len(id) - i
+  {
+    let b: i64 = id[i];
+    if !((is_word(b) && b != 95) || b == 46 || b == 95 || b == 58 || b == 47 || b == 91 || b == 93 || b == 45) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// NOT_SIGNED_IN (l27): /please (log|sign) in|not signed in|not authenticated/i
+pub fn not_signed_in(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 13
+  ensures (len(t) == 13 && t[0] == 112 && t[1] == 108 && t[2] == 101 && t[3] == 97 && t[4] == 115 && t[5] == 101 && t[6] == 32 && t[7] == 108 && t[8] == 111 && t[9] == 103 && t[10] == 32 && t[11] == 105 && t[12] == 110)
+          ==> result
+{
+  return has_ci(t, "please log in") || has_ci(t, "please sign in") || has_ci(t, "not signed in")
+    || has_ci(t, "not authenticated");
+}
+
+// the LOST_CONVERSATION keywords at i (`does not exist` only after `conversation`)
+fn lost_word(t: str, i: i64, after: bool) -> bool
+  requires 0 <= i && len(t) <= MAX_TEXT
+  ensures result ==> i + 7 <= len(t)
+  ensures (i + 7 <= len(t) && t[i] == 117 && t[i + 1] == 110 && t[i + 2] == 107 && t[i + 3] == 110 && t[i + 4] == 111 && t[i + 5] == 119 && t[i + 6] == 110) ==> result
+{
+  return at_ci(t, i, "not found") || (after && at_ci(t, i, "does not exist")) || at_ci(t, i, "unknown")
+    || at_ci(t, i, "no such") || at_ci(t, i, "invalid");
+}
+
+// from j, at most `max` UTF-16 units of [^\n], then `conversation` (want_conv) or a keyword
+fn lost_within(t: str, j0: i64, max: i64, want_conv: bool) -> bool
+  requires 0 <= j0 && j0 <= len(t) && len(t) <= MAX_TEXT && 0 <= max && max <= 80
+  ensures result ==> len(t) >= 7
+  ensures (!want_conv && j0 + 7 <= len(t) && t[j0] == 117 && t[j0 + 1] == 110 && t[j0 + 2] == 107 && t[j0 + 3] == 110 && t[j0 + 4] == 111 && t[j0 + 5] == 119 && t[j0 + 6] == 110) ==> result
+{
+  let mut j: i64 = j0;
+  let mut u: i64 = 0;
+  while j <= len(t)
+    invariant 0 <= j && 0 <= u && u <= max
+    invariant (!want_conv && j0 + 7 <= len(t) && t[j0] == 117 && t[j0 + 1] == 110 && t[j0 + 2] == 107 && t[j0 + 3] == 110 && t[j0 + 4] == 111 && t[j0 + 5] == 119 && t[j0 + 6] == 110) ==> j == j0
+    decreases len(t) + 1 - j
+  {
+    if want_conv {
+      if at_ci(t, j, "conversation") {
+        return true;
+      }
+    } else if lost_word(t, j, true) {
+      return true;
+    }
+    if j >= len(t) || t[j] == 10 {
+      return false;
+    }
+    u = u + units(t[j]);
+    if u > max {
+      return false;
+    }
+    j = j + width(t[j]);
+  }
+  return false;
+}
+
+// LOST_CONVERSATION (l29): /conversation[^\n]{0,80}(not found|does not exist|unknown|no such|invalid)|
+// (not found|no such|unknown|invalid)[^\n]{0,40}conversation/i
+pub fn lost_conversation(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 7
+  ensures (len(t) == 19 && t[0] == 99 && t[1] == 111 && t[2] == 110 && t[3] == 118 && t[4] == 101 && t[5] == 114 && t[6] == 115 && t[7] == 97 && t[8] == 116 && t[9] == 105 && t[10] == 111 && t[11] == 110 && t[12] == 117 && t[13] == 110 && t[14] == 107 && t[15] == 110 && t[16] == 111 && t[17] == 119 && t[18] == 110)
+          ==> result
+{
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= i && i <= len(t)
+    invariant (len(t) == 19 && t[0] == 99 && t[1] == 111 && t[2] == 110 && t[3] == 118 && t[4] == 101 && t[5] == 114 && t[6] == 115 && t[7] == 97 && t[8] == 116 && t[9] == 105 && t[10] == 111 && t[11] == 110 && t[12] == 117 && t[13] == 110 && t[14] == 107 && t[15] == 110 && t[16] == 111 && t[17] == 119 && t[18] == 110) ==> i == 0
+    decreases len(t) - i
+  {
+    if at_ci(t, i, "conversation") && lost_within(t, i + 12, 80, false) {
+      return true;
+    }
+    let mut k: i64 = 0;
+    if at_ci(t, i, "not found") {
+      k = 9;
+    } else if at_ci(t, i, "no such") || at_ci(t, i, "unknown") || at_ci(t, i, "invalid") {
+      k = 7;
+    }
+    if k > 0 && lost_within(t, i + k, 40, true) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// failureOf (l34)
+pub fn agy_failure_of(reason: str) -> i64
+  requires len(reason) <= MAX_TEXT
+  ensures result == 0 || result == 1 || result == 2 || result == 3 || result == 6
+  ensures len(reason) < 3 ==> result == 6
+  ensures (len(reason) == 3 && reason[0] == 52 && reason[1] == 48 && reason[2] == 49) ==> result == 3
+  ensures (len(reason) == 3 && reason[0] == 53 && reason[1] == 50 && reason[2] == 57) ==> result == 2
+{
+  if not_signed_in(reason) || unauthorized(reason) || word_ci(reason, "401") || has_ci(reason, "permission denied") {
+    return 3;
+  }
+  if usage_words(reason) || gap_ci(reason, "resource", "exhausted") {
+    return 0;
+  }
+  if context_words(reason) {
+    return 1;
+  }
+  if retry_words(reason) || has_ci(reason, "network") || has_ci(reason, "econn") || has_ci(reason, "enotfound") {
+    return 2;
+  }
+  return 6;
+}
+
+// causeOf (l41)
+pub fn agy_cause_of(reason: str) -> i64
+  requires len(reason) <= MAX_TEXT
+  ensures result == 0 || result == -1
+  ensures len(reason) < 3 ==> result == -1
+  ensures (len(reason) == 3 && reason[0] == 53 && reason[1] == 50 && reason[2] == 57) ==> result == 0
+{
+  if agy_failure_of(reason) == 2 && overloaded_words(reason) {
+    return 0;
+  }
+  return -1;
+}
+
+// parseVersion (l55): the first /(\d+)\.(\d+)\.(\d+)/ match; a part above 2^53 - 1 saturates there (KD-3)
+pub struct Version { has: bool, major: i64, minor: i64, patch: i64 }
+
+fn digits_end(t: str, i: i64) -> i64
+  requires 0 <= i && i <= len(t)
+  ensures i <= result && result <= len(t)
+  ensures forall q in i..result: is_digit(t[q])
+  ensures result < len(t) ==> !is_digit(t[result])
+{
+  let mut j: i64 = i;
+  while j < len(t) && is_digit(t[j])
+    invariant i <= j && j <= len(t)
+    invariant forall q in i..j: is_digit(t[q])
+    decreases len(t) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+fn digits_value(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  requires forall q in a..b: is_digit(t[q])
+  ensures 0 <= result && result <= SAFE_INT
+  ensures (b == a + 1) ==> result == t[a] - 48
+{
+  let mut v: i64 = 0;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b && 0 <= v && v <= SAFE_INT
+    invariant (k == a + 1) ==> v == t[a] - 48
+    invariant k == a ==> v == 0
+    decreases b - k
+  {
+    v = v * 10 + (t[k] - 48);
+    if v > SAFE_INT {
+      return SAFE_INT;
+    }
+    k = k + 1;
+  }
+  return v;
+}
+
+fn parse_version(output: str) -> Version
+  requires len(output) <= MAX_TEXT
+  ensures !result.has ==> (result.major == 0 && result.minor == 0 && result.patch == 0)
+  ensures result.has ==> len(output) >= 5
+  ensures 0 <= result.major && result.major <= SAFE_INT && 0 <= result.minor && result.minor <= SAFE_INT
+  ensures 0 <= result.patch && result.patch <= SAFE_INT
+  ensures (len(output) == 5 && is_digit(output[0]) && output[1] == 46 && is_digit(output[2]) && output[3] == 46 && is_digit(output[4])) ==> (result.has && result.major == output[0] - 48 && result.minor == output[2] - 48
+                    && result.patch == output[4] - 48)
+{
+  let mut i: i64 = 0;
+  while i < len(output)
+    invariant 0 <= i
+    invariant (len(output) == 5 && is_digit(output[0]) && output[1] == 46 && is_digit(output[2]) && output[3] == 46 && is_digit(output[4])) ==> i == 0
+    decreases len(output) - i
+  {
+    if is_digit(output[i]) && (i == 0 || !is_digit(output[i - 1])) {
+      let a: i64 = digits_end(output, i);
+      if a < len(output) && output[a] == 46 {
+        let b: i64 = digits_end(output, a + 1);
+        if b > a + 1 && b < len(output) && output[b] == 46 {
+          let c: i64 = digits_end(output, b + 1);
+          if c > b + 1 {
+            return Version { has: true, major: digits_value(output, i, a), minor: digits_value(output, a + 1, b),
+                             patch: digits_value(output, b + 1, c) };
+          }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return Version { has: false, major: 0, minor: 0, patch: 0 };
+}
+
+pub fn version_has(output: str) -> bool
+  requires len(output) <= MAX_TEXT
+  ensures len(output) < 5 ==> !result
+  ensures (len(output) == 5 && is_digit(output[0]) && output[1] == 46 && is_digit(output[2]) && output[3] == 46
+           && is_digit(output[4])) ==> result
+{
+  let v: Version = parse_version(output);
+  return v.has;
+}
+
+pub fn version_major(output: str) -> i64
+  requires len(output) <= MAX_TEXT
+  ensures 0 <= result && result <= SAFE_INT
+  ensures len(output) < 5 ==> result == 0
+  ensures (len(output) == 5 && is_digit(output[0]) && output[1] == 46 && is_digit(output[2]) && output[3] == 46
+           && is_digit(output[4])) ==> result == output[0] - 48
+{
+  let v: Version = parse_version(output);
+  return v.major;
+}
+
+pub fn version_minor(output: str) -> i64
+  requires len(output) <= MAX_TEXT
+  ensures 0 <= result && result <= SAFE_INT
+  ensures len(output) < 5 ==> result == 0
+  ensures (len(output) == 5 && is_digit(output[0]) && output[1] == 46 && is_digit(output[2]) && output[3] == 46
+           && is_digit(output[4])) ==> result == output[2] - 48
+{
+  let v: Version = parse_version(output);
+  return v.minor;
+}
+
+pub fn version_patch(output: str) -> i64
+  requires len(output) <= MAX_TEXT
+  ensures 0 <= result && result <= SAFE_INT
+  ensures len(output) < 5 ==> result == 0
+  ensures (len(output) == 5 && is_digit(output[0]) && output[1] == 46 && is_digit(output[2]) && output[3] == 46
+           && is_digit(output[4])) ==> result == output[4] - 48
+{
+  let v: Version = parse_version(output);
+  return v.patch;
+}
+
+// older (l59)
+pub fn older(version: Vec<i64>, minimum: Vec<i64>) -> bool
+  ensures len(minimum) == 0 ==> !result
+  ensures (len(minimum) >= 1 && len(version) == 0 && minimum[0] > 0) ==> result
+  ensures (len(minimum) >= 1 && len(version) >= 1 && version[0] < minimum[0]) ==> result
+  ensures (len(minimum) >= 1 && len(version) >= 1 && version[0] > minimum[0]) ==> !result
+{
+  let mut index: i64 = 0;
+  while index < len(minimum)
+    invariant 0 <= index && index <= len(minimum)
+    invariant index > 0 ==> (len(version) >= 1 && version[0] == minimum[0]) || (len(version) == 0 && minimum[0] == 0)
+    decreases len(minimum) - index
+  {
+    let mut v: i64 = 0;
+    if index < len(version) {
+      v = vec_get::<i64>(version, index);
+    }
+    let m: i64 = vec_get::<i64>(minimum, index);
+    if v != m {
+      return v < m;
+    }
+    index = index + 1;
+  }
+  return false;
+}
+
+// parseModels (l67): per-field lists; the first of equal ids wins (Vec + linear find, LMAPBB-G1)
+pub struct Models { ids: Vec<String>, labels: Vec<String> }
+
+fn listed(ids: Vec<String>, id: str) -> bool
+  ensures len(ids) == 0 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids)
+    decreases len(ids) - i
+  {
+    if string_eq(vec_get::<String>(ids, i), id) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn parse_models(output: str) -> Models ! alloc
+  requires len(output) <= MAX_TEXT
+  ensures len(result.ids) == len(result.labels)
+  ensures len(result.ids) <= len(output)
+  ensures len(output) == 0 ==> len(result.ids) == 0
+  ensures (len(output) == 1 && output[0] == 97) ==> len(result.ids) == 1
+{
+  let mut ids: Vec<String> = vec_new::<String>();
+  let mut labels: Vec<String> = vec_new::<String>();
+  let mut a: i64 = 0;
+  while a <= len(output)
+    invariant 0 <= a && len(ids) == len(labels) && len(ids) <= a
+    invariant a == 0 ==> len(ids) == 0
+    invariant a > len(output) ==> len(ids) <= len(output)
+    invariant (a > 0 && a <= len(output)) ==> len(ids) < a
+    invariant (len(output) == 1 && output[0] == 97) ==> (a == 0 || (a == 2 && len(ids) == 1))
+    decreases len(output) + 1 - a
+  {
+    let mut e: i64 = a;
+    while e < len(output) && output[e] != 10
+      invariant a <= e && e <= len(output)
+      decreases len(output) - e
+    {
+      e = e + 1;
+    }
+    let mut b: i64 = e;
+    if b > a && output[b - 1] == 13 {
+      b = b - 1;
+    }
+    let mut tab: i64 = a;
+    while tab < b && output[tab] != 9
+      invariant a <= tab && tab <= b
+      decreases b - tab
+    {
+      tab = tab + 1;
+    }
+    let lo: i64 = trim_lo(output, a, tab);
+    let hi: i64 = trim_hi(output, lo, tab);
+    if hi > lo && is_char_boundary(output, lo) && is_char_boundary(output, hi) && model_ok(subview(output, lo, hi))
+       && !listed(ids, subview(output, lo, hi)) {
+      let mut nlo: i64 = b;
+      let mut nhi: i64 = b;
+      if tab < b {
+        nlo = trim_lo(output, tab + 1, b);
+        nhi = trim_hi(output, nlo, b);
+      }
+      ids = vec_push::<String>(move ids, string_from(subview(output, lo, hi)));
+      if nhi > nlo && is_char_boundary(output, nlo) && is_char_boundary(output, nhi) {
+        labels = vec_push::<String>(move labels, string_from(subview(output, nlo, nhi)));
+      } else {
+        labels = vec_push::<String>(move labels, string_from(subview(output, lo, hi)));
+      }
+    }
+    a = e + 1;
+  }
+  return Models { ids: move ids, labels: move labels };
+}
+
+pub fn parse_models_ids(output: str) -> Vec<String> ! alloc
+  requires len(output) <= MAX_TEXT
+  ensures len(result) <= len(output)
+  ensures len(output) == 0 ==> len(result) == 0
+  ensures (len(output) == 1 && output[0] == 97) ==> len(result) == 1
+{
+  let p: Models = parse_models(output);
+  return move p.ids;
+}
+
+pub fn parse_models_labels(output: str) -> Vec<String> ! alloc
+  requires len(output) <= MAX_TEXT
+  ensures len(result) <= len(output)
+  ensures len(output) == 0 ==> len(result) == 0
+  ensures (len(output) == 1 && output[0] == 97) ==> len(result) == 1
+{
+  let p: Models = parse_models(output);
+  return move p.labels;
+}
+
+// agyModelsVerdict (l79): `${stdout}\n${stderr}` holds NOT_SIGNED_IN iff one part does (no word holds \n)
+pub fn models_state(has_code: bool, code: i64, stdout: str, stderr: str) -> i64 ! alloc
+  requires len(stdout) <= MAX_TEXT && len(stderr) <= MAX_TEXT
+  ensures 0 <= result && result <= 2
+  ensures (len(stdout) < 13 && len(stderr) < 13 && (!has_code || code != 0)) ==> result == 1
+  ensures len(stdout) == 0 && len(stderr) < 13 ==> result == 1
+  ensures (len(stdout) == 13 && stdout[0] == 112 && stdout[1] == 108 && stdout[2] == 101 && stdout[3] == 97 && stdout[4] == 115 && stdout[5] == 101 && stdout[6] == 32 && stdout[7] == 108 && stdout[8] == 111 && stdout[9] == 103 && stdout[10] == 32 && stdout[11] == 105 && stdout[12] == 110)
+          ==> result == 0
+  ensures (len(stdout) == 1 && stdout[0] == 97 && len(stderr) == 0 && has_code && code == 0) ==> result == 2
+{
+  if not_signed_in(stdout) || not_signed_in(stderr) {
+    return 0;
+  }
+  if !has_code || code != 0 {
+    return 1;
+  }
+  let p: Models = parse_models(stdout);
+  if len(p.ids) == 0 {
+    return 1;
+  }
+  return 2;
+}
+
+// ---------------------------------------------------------------- claude-cli.ts
+// /hit your (?:\w+ )?limit/i.test(t)
+fn hit_your_limit(t: str) -> bool
+  requires len(t) <= MAX_TEXT
+  ensures result ==> len(t) >= 14
+{
+  let mut i: i64 = 0;
+  while i + 14 <= len(t)
+    invariant 0 <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    if at_ci(t, i, "hit your ") {
+      let j: i64 = i + 9;
+      if at_ci(t, j, "limit") {
+        return true;
+      }
+      let mut k: i64 = j;
+      while k < len(t) && is_word(t[k])
+        invariant j <= k && k <= len(t)
+        decreases len(t) - k
+      {
+        k = k + 1;
+      }
+      if k > j && k < len(t) && t[k] == 32 && at_ci(t, k + 1, "limit") {
+        return true;
+      }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// failureKind (l195); kind is a (has, text) pair
+pub fn claude_failure_kind(has_kind: bool, kind: str, message: str, limited: bool) -> i64
+  requires len(message) <= MAX_TEXT
+  ensures result == 0 || result == 1 || result == 2 || result == 3 || result == 6
+  ensures limited ==> result == 0
+  ensures (!limited && !has_kind && len(message) < 7) ==> result == 6
+{
+  if limited || (has_kind && (string_eq(kind, "rate_limit") || string_eq(kind, "billing_error"))) {
+    return 0;
+  }
+  if has_kind && string_eq(kind, "authentication_failed") {
+    return 3;
+  }
+  if has_kind && (string_eq(kind, "server_error") || string_eq(kind, "overloaded")) {
+    return 2;
+  }
+  if has_ci(message, "prompt is too long") || has_ci(message, "context window") || has_ci(message, "context length")
+     || has_ci(message, "too many tokens") {
+    return 1;
+  }
+  if has_ci(message, "usage limit") || hit_your_limit(message) || has_ci(message, "limit reached")
+     || has_ci(message, "out of extra usage") || has_ci(message, "out of credits") {
+    return 0;
+  }
+  if has_ci(message, "not logged in") || has_ci(message, "please run /login") || has_ci(message, "invalid api key")
+     || has_ci(message, "authentication") || has_ci(message, "oauth token") || has_ci(message, "api error: 401")
+     || has_ci(message, "401 unauthorized") {
+    return 3;
+  }
+  if has_ci(message, "overloaded") || api_5xx(message) || has_ci(message, "internal server error")
+     || has_ci(message, "connection error") || timed_out(message) {
+    return 2;
+  }
+  return 6;
+}
+
+// failureCause (l207)
+pub fn claude_failure_cause(has_kind: bool, kind: str, message: str) -> i64
+  requires len(message) <= MAX_TEXT
+  ensures result == 0 || result == -1
+  ensures (!has_kind && len(message) < 3) ==> result == -1
+  ensures (len(message) == 3 && message[0] == 53 && message[1] == 50 && message[2] == 57) ==> result == 0
+{
+  if (has_kind && string_eq(kind, "overloaded")) || has_ci(message, "overloaded") || word_ci(message, "529") {
+    return 0;
+  }
+  return -1;
+}
