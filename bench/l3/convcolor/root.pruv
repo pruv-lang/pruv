@@ -1,0 +1,330 @@
+// LMAP-CC: Lair cabeafa5 src/backend/conversation-color.ts (`isConversationColor` l8-10, `normalizeConversationColor`
+// l13-17) and the constants of src/shared/conversation-color.ts (l5-37), ported from hand/convcolor.rs with the same fns
+// in the same order. `unknown` arrives as (is_string, text): the host passes `typeof value === 'string'` and the text
+// ('' otherwise). The value is UTF-8 `str` read as bytes: every name and the hex pattern are ASCII. The check compares
+// the 25 names directly (fixed table, STRCOPY-F1); the list fns serve the exported constants (`pub const` is not
+// exported, LMAPAL-G2).
+
+// ---------------------------------------------------------------- constants (src/shared/conversation-color.ts)
+// CONVERSATION_COLORS (l5)
+fn color_at(i: i64) -> str
+  ensures 3 <= len(result) && len(result) <= 7
+{
+  if i == 0 {
+    return "red";
+  } else if i == 1 {
+    return "orange";
+  } else if i == 2 {
+    return "amber";
+  } else if i == 3 {
+    return "yellow";
+  } else if i == 4 {
+    return "lime";
+  } else if i == 5 {
+    return "green";
+  } else if i == 6 {
+    return "emerald";
+  } else if i == 7 {
+    return "teal";
+  } else if i == 8 {
+    return "sky";
+  } else if i == 9 {
+    return "blue";
+  } else if i == 10 {
+    return "indigo";
+  } else if i == 11 {
+    return "violet";
+  } else if i == 12 {
+    return "purple";
+  } else if i == 13 {
+    return "pink";
+  } else if i == 14 {
+    return "brown";
+  }
+  return "gray";
+}
+
+pub fn conversation_colors() -> Vec<String> ! alloc
+  ensures len(result) == 16
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, 16);
+  let mut i: i64 = 0;
+  while i < 16
+    invariant 0 <= i && i <= 16 && len(out) == i
+    decreases 16 - i
+  {
+    let name: str = color_at(i);
+    out = vec_push::<String>(move out, string_from(name));
+    i = i + 1;
+  }
+  return move out;
+}
+
+// CONVERSATION_LEGACY_COLORS (l9)
+fn legacy_color_at(i: i64) -> str
+  ensures 4 <= len(result) && len(result) <= 8
+{
+  if i == 0 {
+    return "sand";
+  } else if i == 1 {
+    return "moss";
+  } else if i == 2 {
+    return "slate";
+  } else if i == 3 {
+    return "lavender";
+  } else if i == 4 {
+    return "rose";
+  } else if i == 5 {
+    return "stone";
+  } else if i == 6 {
+    return "clay";
+  } else if i == 7 {
+    return "olive";
+  }
+  return "plum";
+}
+
+pub fn conversation_legacy_colors() -> Vec<String> ! alloc
+  ensures len(result) == 9
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, 9);
+  let mut i: i64 = 0;
+  while i < 9
+    invariant 0 <= i && i <= 9 && len(out) == i
+    decreases 9 - i
+  {
+    let name: str = legacy_color_at(i);
+    out = vec_push::<String>(move out, string_from(name));
+    i = i + 1;
+  }
+  return move out;
+}
+
+// DEFAULT_CONVERSATION_COLOR (l16)
+pub fn default_conversation_color() -> String ! alloc
+  ensures len(result) == 4 && result[0] == 98 && result[1] == 108 && result[2] == 117 && result[3] == 101
+{
+  return string_from("blue");
+}
+
+// CONVERSATION_TAG_NAME_MAX (l25)
+pub fn conversation_tag_name_max() -> i64
+  ensures result == 24
+{
+  return 24;
+}
+
+// CONVERSATION_TAG_MAX (l28)
+pub fn conversation_tag_max() -> i64
+  ensures result == 64
+{
+  return 64;
+}
+
+// CONVERSATION_COLOR_STYLES (l31)
+fn color_style_at(i: i64) -> str
+  ensures 6 <= len(result) && len(result) <= 10
+{
+  if i == 0 {
+    return "header";
+  } else if i == 1 {
+    return "background";
+  } else if i == 2 {
+    return "accent";
+  }
+  return "gradient";
+}
+
+pub fn conversation_color_styles() -> Vec<String> ! alloc
+  ensures len(result) == 4
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, 4);
+  let mut i: i64 = 0;
+  while i < 4
+    invariant 0 <= i && i <= 4 && len(out) == i
+    decreases 4 - i
+  {
+    let name: str = color_style_at(i);
+    out = vec_push::<String>(move out, string_from(name));
+    i = i + 1;
+  }
+  return move out;
+}
+
+// CONVERSATION_COLOR_STRENGTHS (l35)
+fn color_strength_at(i: i64) -> str
+  ensures 4 <= len(result) && len(result) <= 6
+{
+  if i == 0 {
+    return "mild";
+  } else if i == 1 {
+    return "medium";
+  }
+  return "strong";
+}
+
+pub fn conversation_color_strengths() -> Vec<String> ! alloc
+  ensures len(result) == 3
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, 3);
+  let mut i: i64 = 0;
+  while i < 3
+    invariant 0 <= i && i <= 3 && len(out) == i
+    decreases 3 - i
+  {
+    let name: str = color_strength_at(i);
+    out = vec_push::<String>(move out, string_from(name));
+    i = i + 1;
+  }
+  return move out;
+}
+
+// DEFAULT_CONVERSATION_COLOR_STRENGTH (l37)
+pub fn default_conversation_color_strength() -> String ! alloc
+  ensures len(result) == 6 && result[0] == 109 && result[1] == 101 && result[2] == 100 && result[3] == 105 && result[4] == 117 && result[5] == 109
+{
+  return string_from("medium");
+}
+
+// ---------------------------------------------------------------- isConversationColor (l8-10)
+// `PRESETS.includes(value)`, the 16 names compared directly
+fn is_preset(v: str) -> bool
+  ensures result ==> (3 <= len(v) && len(v) <= 7 && v[0] != 35)
+  ensures (len(v) == 3 && v[0] == 114 && v[1] == 101 && v[2] == 100) ==> result
+{
+  return string_eq(v, "red") || string_eq(v, "orange") || string_eq(v, "amber") || string_eq(v, "yellow") ||
+    string_eq(v, "lime") || string_eq(v, "green") || string_eq(v, "emerald") || string_eq(v, "teal") ||
+    string_eq(v, "sky") || string_eq(v, "blue") || string_eq(v, "indigo") || string_eq(v, "violet") ||
+    string_eq(v, "purple") || string_eq(v, "pink") || string_eq(v, "brown") || string_eq(v, "gray");
+}
+
+// `LEGACY.includes(value)`, the 9 names compared directly
+fn is_legacy(v: str) -> bool
+  ensures result ==> (4 <= len(v) && len(v) <= 8 && v[0] != 35)
+  ensures (len(v) == 4 && v[0] == 112 && v[1] == 108 && v[2] == 117 && v[3] == 109) ==> result
+{
+  return string_eq(v, "sand") || string_eq(v, "moss") || string_eq(v, "slate") || string_eq(v, "lavender") ||
+    string_eq(v, "rose") || string_eq(v, "stone") || string_eq(v, "clay") || string_eq(v, "olive") ||
+    string_eq(v, "plum");
+}
+
+fn is_lower_hex_digit(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 97 && b <= 102))
+{
+  return (b >= 48 && b <= 57) || (b >= 97 && b <= 102);
+}
+
+fn is_hex_digit(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70))
+{
+  return (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70);
+}
+
+// CONVERSATION_HEX_PATTERN `/^#[0-9a-f]{6}$/` (no m flag: no trailing newline)
+fn is_lower_hex_color(t: str) -> bool
+  ensures result == (len(t) == 7 && t[0] == 35 && (forall k in 1..7: (t[k] >= 48 && t[k] <= 57) || (t[k] >= 97 && t[k] <= 102)))
+{
+  if len(t) != 7 || t[0] != 35 {
+    return false;
+  }
+  let mut k: i64 = 1;
+  while k < 7
+    invariant 1 <= k && k <= 7 && len(t) == 7
+    invariant forall r in 1..k: (t[r] >= 48 && t[r] <= 57) || (t[r] >= 97 && t[r] <= 102)
+    decreases 7 - k
+  {
+    if !is_lower_hex_digit(t[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `/^#[0-9a-fA-F]{6}$/`
+fn is_hex_color(t: str) -> bool
+  ensures result == (len(t) == 7 && t[0] == 35
+    && (forall k in 1..7: (t[k] >= 48 && t[k] <= 57) || (t[k] >= 97 && t[k] <= 102) || (t[k] >= 65 && t[k] <= 70)))
+{
+  if len(t) != 7 || t[0] != 35 {
+    return false;
+  }
+  let mut k: i64 = 1;
+  while k < 7
+    invariant 1 <= k && k <= 7 && len(t) == 7
+    invariant forall r in 1..k: (t[r] >= 48 && t[r] <= 57) || (t[r] >= 97 && t[r] <= 102) || (t[r] >= 65 && t[r] <= 70)
+    decreases 7 - k
+  {
+    if !is_hex_digit(t[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+pub fn is_conversation_color(is_string: bool, value: str) -> bool
+  ensures !is_string ==> !result
+  ensures result ==> (3 <= len(value) && len(value) <= 8)
+  ensures (is_string && len(value) > 0 && value[0] == 35) ==> (result == (len(value) == 7
+    && (forall k in 1..7: (value[k] >= 48 && value[k] <= 57) || (value[k] >= 97 && value[k] <= 102))))
+  ensures (is_string && (len(value) == 3 && value[0] == 114 && value[1] == 101 && value[2] == 100)) ==> result
+  ensures (is_string && (len(value) == 4 && value[0] == 112 && value[1] == 108 && value[2] == 117 && value[3] == 109)) ==> result
+{
+  return is_string && (is_preset(value) || is_legacy(value) || is_lower_hex_color(value));
+}
+
+// ---------------------------------------------------------------- normalizeConversationColor (l13-17)
+// `value.toLowerCase()` of a `#` + 6 hex value (ASCII only)
+fn lower_hex(t: str) -> String ! alloc
+  requires len(t) == 7 && t[0] == 35
+  requires forall k in 1..7: (t[k] >= 48 && t[k] <= 57) || (t[k] >= 97 && t[k] <= 102) || (t[k] >= 65 && t[k] <= 70)
+  ensures len(result) == 7 && result[0] == 35
+  ensures forall k in 1..7: (result[k] >= 48 && result[k] <= 57) || (result[k] >= 97 && result[k] <= 102)
+{
+  let mut out: String = string_with_capacity(7);
+  let mut k: i64 = 0;
+  while k < len(t)
+    invariant 0 <= k && k <= len(t) && len(out) == k
+    invariant k > 0 ==> out[0] == 35
+    invariant forall r in 1..k: (out[r] >= 48 && out[r] <= 57) || (out[r] >= 97 && out[r] <= 102)
+    decreases len(t) - k
+  {
+    let mut b: i64 = t[k];
+    if b >= 65 && b <= 90 {
+      b = b + 32;
+    }
+    out = string_push_char(move out, b);
+    k = k + 1;
+  }
+  return move out;
+}
+
+pub fn normalize_conversation_color(is_string: bool, value: str) -> Option<String> ! alloc
+  ensures !is_string ==> !is_some(result)
+  ensures is_some(result) ==> (3 <= len(value) && len(value) <= 8)
+  ensures (is_string && len(value) > 0 && value[0] != 35 && is_some(result)) ==> len(some_val(result)) == len(value)
+  ensures (is_string && len(value) == 7 && value[0] == 35
+    && (forall k in 1..7: (value[k] >= 48 && value[k] <= 57) || (value[k] >= 97 && value[k] <= 102) || (value[k] >= 65 && value[k] <= 70)))
+    ==> is_some(result)
+  ensures (len(value) > 0 && value[0] == 35 && len(value) != 7) ==> !is_some(result)
+{
+  if !is_string {
+    return None;
+  }
+  if is_hex_color(value) {
+    let lower: String = lower_hex(value);
+    if is_conversation_color(true, lower) {
+      return Some(lower);
+    }
+    return None;
+  }
+  if is_conversation_color(true, value) {
+    return Some(string_from(value));
+  }
+  return None;
+}
