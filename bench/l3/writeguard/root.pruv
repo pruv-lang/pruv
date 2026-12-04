@@ -1,0 +1,435 @@
+// LMAP-BN: Lair 62c32494 src/backend/write-guard.ts (REASON, DEVICE, isGitPart, windowsUnknown and the pure steps of
+// checkWritePath) in Pruv, ported from hand/writeguard.rs with the same fns in the same order. Text is UTF-8 `str`
+// walked as bytes: every test in these lines is on ASCII bytes or on the 2-byte superscripts `¹²³`, so a byte walk
+// splits where the UTF-16 walk splits. DEVICE's `/i` (no `u`) and isGitPart's `toLowerCase() === '.git'` are exact
+// with an ASCII fold (README); norm's `toLowerCase` is ASCII (KD-2). Offsets returned to the host count UTF-16 units.
+// Platform: 0 posix, 1 win32. Constants are fns (LMAPAL-G2); the fold entries take texts of at most MAX_TEXT bytes
+// (one O(1) entry test, LMAPI-N2).
+
+const MAX_TEXT: i64 = 1073741824;
+
+// ---------------------------------------------------------------- REASON (l9) as codes (0 is ok) and texts
+pub fn reason_code_unknown() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+pub fn reason_code_outside() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+pub fn reason_code_link() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+pub fn reason_code_git() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+pub fn reason_text_unknown() -> str ! alloc
+  ensures len(result) == 78
+{
+  return "확인할 수 없는 경로야. 작업 폴더 안의 일반 경로를 써 줘.";
+}
+
+pub fn reason_text_outside() -> str ! alloc
+  ensures len(result) == 68
+{
+  return "작업 폴더 밖 경로야. 작업 폴더 안에만 쓸 수 있어.";
+}
+
+pub fn reason_text_link() -> str ! alloc
+  ensures len(result) == 80
+{
+  return "링크를 거치는 경로야. 작업 폴더 안의 일반 파일만 고쳐 줘.";
+}
+
+pub fn reason_text_git() -> str ! alloc
+  ensures len(result) == 46
+{
+  return ".git 아래 경로야. .git 은 고치지 마.";
+}
+
+// WriteCheck (l7): `ok` is the reason code 0
+pub fn write_check_ok(reason: i64) -> bool
+  ensures result == (reason == 0)
+{
+  return reason == 0;
+}
+
+// ---------------------------------------------------------------- bytes
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90) ==> result == b + 32
+  ensures !(b >= 65 && b <= 90) ==> result == b
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+fn is_slash(b: i64) -> bool
+  ensures result == (b == 47 || b == 92)
+{
+  return b == 47 || b == 92;
+}
+
+fn is_sep(b: i64, platform: i64) -> bool
+  ensures result == (b == 47 || (platform == 1 && b == 92))
+{
+  return b == 47 || (platform == 1 && b == 92);
+}
+
+// the end of t[lo..hi] with a trailing run of `.` and ` ` dropped (`replace(/[. ]+$/, '')`)
+fn trim_dots(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures forall q in result..hi: t[q] == 46 || t[q] == 32
+  ensures result > lo ==> (t[result - 1] != 46 && t[result - 1] != 32)
+{
+  let mut e: i64 = hi;
+  while e > lo && (t[e - 1] == 46 || t[e - 1] == 32)
+    invariant lo <= e && e <= hi
+    invariant forall q in e..hi: t[q] == 46 || t[q] == 32
+    decreases e - lo
+  {
+    e = e - 1;
+  }
+  return e;
+}
+
+// ---------------------------------------------------------------- DEVICE (l15)
+// lower(t[at..at + 3]) == x y z (x, y, z lower-case letters)
+fn word3(t: str, at: i64, x: i64, y: i64, z: i64) -> bool
+  requires 0 <= at && at + 3 <= len(t)
+  requires 97 <= x && x <= 122 && 97 <= y && y <= 122 && 97 <= z && z <= 122
+  ensures result == ((t[at] == x || t[at] == x - 32) && (t[at + 1] == y || t[at + 1] == y - 32)
+    && (t[at + 2] == z || t[at + 2] == z - 32))
+{
+  return lower(t[at]) == x && lower(t[at + 1]) == y && lower(t[at + 2]) == z;
+}
+
+// `(\.|$)` at e of t[..hi]
+fn dev_end(t: str, e: i64, hi: i64) -> bool
+  requires 0 <= e && e <= hi && hi <= len(t)
+  ensures result == (e == hi || t[e] == 46)
+{
+  return e == hi || t[e] == 46;
+}
+
+// the end of `[0-9¹²³]` at t[at..hi], or 0 when there is none (at >= 3 here)
+fn digit_end(t: str, at: i64, hi: i64) -> i64
+  requires 3 <= at && at <= hi && hi <= len(t)
+  ensures result == 0 || result == at + 1 || result == at + 2
+  ensures (result == at + 1) == (at < hi && t[at] >= 48 && t[at] <= 57)
+  ensures (result == at + 2) == (at + 1 < hi && t[at] == 194 && (t[at + 1] == 185 || t[at + 1] == 178 || t[at + 1] == 179))
+{
+  if at < hi && t[at] >= 48 && t[at] <= 57 {
+    return at + 1;
+  }
+  if at + 1 < hi && t[at] == 194 && (t[at + 1] == 185 || t[at + 1] == 178 || t[at + 1] == 179) {
+    return at + 2;
+  }
+  return 0;
+}
+
+// DEVICE.test(t[lo..hi]): the alternatives in regex order, each followed by `.` or the end
+fn device_at(t: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result ==> hi - lo >= 3
+  ensures result ==> (t[lo] == 99 || t[lo] == 67 || t[lo] == 112 || t[lo] == 80 || t[lo] == 97 || t[lo] == 65
+    || t[lo] == 110 || t[lo] == 78 || t[lo] == 108 || t[lo] == 76)
+  ensures (hi - lo == 3 && t[lo] == 110 && t[lo + 1] == 117 && t[lo + 2] == 108) ==> result
+  ensures (hi - lo == 4 && t[lo] == 99 && t[lo + 1] == 111 && t[lo + 2] == 109 && t[lo + 3] == 49) ==> result
+{
+  if hi - lo < 3 {
+    return false;
+  }
+  if word3(t, lo, 99, 111, 110) {
+    if dev_end(t, lo + 3, hi) {
+      return true;
+    }
+    if hi - lo >= 6 && lower(t[lo + 3]) == 105 && lower(t[lo + 4]) == 110 && t[lo + 5] == 36 && dev_end(t, lo + 6, hi) {
+      return true;
+    }
+    return hi - lo >= 7 && lower(t[lo + 3]) == 111 && lower(t[lo + 4]) == 117 && lower(t[lo + 5]) == 116
+      && t[lo + 6] == 36 && dev_end(t, lo + 7, hi);
+  }
+  if word3(t, lo, 112, 114, 110) || word3(t, lo, 97, 117, 120) || word3(t, lo, 110, 117, 108) {
+    return dev_end(t, lo + 3, hi);
+  }
+  if word3(t, lo, 99, 111, 109) || word3(t, lo, 108, 112, 116) {
+    let e: i64 = digit_end(t, lo + 3, hi);
+    return e > 0 && dev_end(t, e, hi);
+  }
+  return false;
+}
+
+pub fn device_name(part: str) -> bool
+  ensures len(part) < 3 ==> !result
+  ensures (len(part) == 3 && part[0] == 110 && part[1] == 117 && part[2] == 108) ==> result
+{
+  return device_at(part, 0, len(part));
+}
+
+// ---------------------------------------------------------------- isGitPart (l18)
+pub fn is_git_part(part: str) -> bool
+  ensures result ==> (len(part) >= 4 && part[0] == 46)
+  ensures (len(part) == 4 && part[0] == 46 && part[1] == 103 && part[2] == 105 && part[3] == 116) ==> result
+  ensures (len(part) == 5 && part[0] == 46 && part[1] == 71 && part[2] == 73 && part[3] == 84 && part[4] == 46) ==> result
+{
+  let e: i64 = trim_dots(part, 0, len(part));
+  return e == 4 && part[0] == 46 && lower(part[1]) == 103 && lower(part[2]) == 105 && lower(part[3]) == 116;
+}
+
+// ---------------------------------------------------------------- windowsUnknown (l23)
+pub fn windows_unknown(raw: str) -> bool
+  ensures len(raw) == 0 ==> !result
+  ensures (len(raw) == 2 && raw[1] == 58) ==> result
+  ensures (exists q in 2..len(raw): raw[q] == 58) ==> result
+  ensures (len(raw) >= 4 && raw[0] == 47 && raw[1] == 47 && raw[2] == 63 && raw[3] == 47) ==> result
+{
+  let n: i64 = len(raw);
+  // /^[\\/]{2}[?.][\\/]/
+  if n >= 4 && is_slash(raw[0]) && is_slash(raw[1]) && (raw[2] == 63 || raw[2] == 46) && is_slash(raw[3]) {
+    return true;
+  }
+  // /^[a-z]:(?![\\/])/i, and the `^[a-z]:` that `rest` drops
+  let drive: bool = n >= 2 && ((raw[0] >= 65 && raw[0] <= 90) || (raw[0] >= 97 && raw[0] <= 122)) && raw[1] == 58;
+  if drive && (n == 2 || !is_slash(raw[2])) {
+    return true;
+  }
+  let mut start: i64 = 0;
+  if drive {
+    start = 2;
+  }
+  // rest.includes(':')
+  let mut k: i64 = start;
+  while k < n
+    invariant start <= k && k <= n
+    invariant forall q in start..k: raw[q] != 58
+    decreases n - k
+  {
+    if raw[k] == 58 {
+      return true;
+    }
+    k = k + 1;
+  }
+  // rest.split(/[\\/]+/).some(part => DEVICE.test(part.replace(/[. ]+$/, ''))): an empty part never matches
+  let mut lo: i64 = start;
+  k = start;
+  while k < n
+    invariant start <= lo && lo <= k && k <= n
+    decreases n - k
+  {
+    if is_slash(raw[k]) {
+      if device_at(raw, lo, trim_dots(raw, lo, k)) {
+        return true;
+      }
+      lo = k + 1;
+    }
+    k = k + 1;
+  }
+  return device_at(raw, lo, trim_dots(raw, lo, n));
+}
+
+// ---------------------------------------------------------------- checkWritePath (l36), the pure steps
+// l38 after the host's `typeof` test: true when the target is refused as unknown
+pub fn target_precheck(target: str) -> bool
+  ensures result == (len(target) == 0 || target[0] == 126
+    || (exists q in 0..len(target): target[q] == 0 || target[q] == 36 || target[q] == 37))
+{
+  let n: i64 = len(target);
+  if n == 0 || target[0] == 126 {
+    return true;
+  }
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant forall q in 0..k: target[q] != 0 && target[q] != 36 && target[q] != 37
+    decreases n - k
+  {
+    if target[k] == 0 || target[k] == 36 || target[k] == 37 {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// text[..hi], on win32 with `/` as `\` and A-Z lowered (KD-2: `toLowerCase` is ASCII)
+fn fold_to(text: str, hi: i64, platform: i64) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+  requires 0 <= hi && hi <= len(text) && is_char_boundary(text, hi)
+  ensures len(result) == hi
+  ensures platform != 1 ==> (forall q in 0..hi: result[q] == text[q])
+{
+  let mut out: String = string_with_capacity(hi);
+  if platform != 1 {
+    out = string_push_str(move out, subview(text, 0, hi));
+    return move out;
+  }
+  let mut run: i64 = 0;
+  let mut k: i64 = 0;
+  while k < hi
+    invariant 0 <= run && run <= k && k <= hi
+    invariant len(out) == run
+    invariant is_char_boundary(text, run)
+    decreases hi - k
+  {
+    let b: i64 = text[k];
+    if b == 47 || (b >= 65 && b <= 90) {
+      out = string_push_str(move out, subview(text, run, k));
+      if b == 47 {
+        out = string_push_char(move out, 92);
+      } else {
+        out = string_push_char(move out, b + 32);
+      }
+      run = k + 1;
+    }
+    k = k + 1;
+  }
+  out = string_push_str(move out, subview(text, run, hi));
+  return move out;
+}
+
+// l53 `full`: the target as compared (win32: `/` as `\`, lowered; no trailing strip)
+pub fn fold(text: str, platform: i64) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+  ensures len(result) == len(text)
+  ensures platform != 1 ==> (forall q in 0..len(text): result[q] == text[q])
+{
+  return fold_to(text, len(text), platform);
+}
+
+// l50 `norm`: the fold with the trailing `[\\/]+` dropped (on every platform)
+pub fn norm(text: str, platform: i64) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+  ensures len(result) <= len(text)
+  ensures (len(text) > 0 && text[len(text) - 1] != 47 && text[len(text) - 1] != 92) ==> len(result) == len(text)
+  ensures (forall q in 0..len(text): text[q] == 47 || text[q] == 92) ==> len(result) == 0
+  ensures len(result) > 0 ==> (text[len(result) - 1] != 47 && text[len(result) - 1] != 92)
+{
+  let mut hi: i64 = len(text);
+  while hi > 0 && is_slash(text[hi - 1])
+    invariant 0 <= hi && hi <= len(text)
+    invariant is_char_boundary(text, hi)
+    invariant forall q in hi..len(text): text[q] == 47 || text[q] == 92
+    decreases hi
+  {
+    hi = hi - 1;
+  }
+  return fold_to(text, hi, platform);
+}
+
+// UTF-16 length of t[a..b]
+fn units(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures 0 <= result && result <= 2 * (b - a)
+  ensures a == b ==> result == 0
+  ensures (forall q in a..b: t[q] < 128) ==> result == b - a
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = a;
+  while i < b
+    invariant a <= i && i <= b && 0 <= n && n <= 2 * (i - a)
+    invariant (forall q in a..i: t[q] < 128) ==> n == i - a
+    decreases b - i
+  {
+    let c: i64 = t[i];
+    if c >= 240 {
+      n = n + 2;
+    } else if c < 128 || c >= 192 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// l54: `head && (full === head || full.startsWith(head + sep))`
+pub fn head_match_matched(head: str, full: str, platform: i64) -> bool
+  ensures result ==> (len(head) > 0 && len(full) >= len(head) && (forall q in 0..len(head): full[q] == head[q]))
+  ensures result ==> (len(full) == len(head) || (platform == 1 && full[len(head)] == 92)
+    || (platform != 1 && full[len(head)] == 47))
+  ensures (len(head) > 0 && len(full) == len(head) && (forall q in 0..len(head): full[q] == head[q])) ==> result
+  ensures (len(head) > 0 && len(full) > len(head) && (forall q in 0..len(head): full[q] == head[q])
+    && ((platform == 1 && full[len(head)] == 92) || (platform != 1 && full[len(head)] == 47))) ==> result
+{
+  let n: i64 = len(head);
+  if n == 0 || len(full) < n || !eq_range(full, 0, head, 0, n) {
+    return false;
+  }
+  let mut sep: i64 = 47;
+  if platform == 1 {
+    sep = 92;
+  }
+  return len(full) == n || full[n] == sep;
+}
+
+// l54 `tail = target.slice(head.length)`: the offset in UTF-16 units, 0 when there is no match
+pub fn head_match_tail(head: str, full: str, platform: i64) -> i64
+  ensures 0 <= result && result <= 2 * len(head)
+  ensures (len(head) == 0 || len(full) < len(head)) ==> result == 0
+  ensures (len(head) > 0 && len(full) == len(head) && (forall q in 0..len(head): full[q] == head[q] && head[q] < 128))
+    ==> result == len(head)
+{
+  if !head_match_matched(head, full, platform) {
+    return 0;
+  }
+  return units(head, 0, len(head));
+}
+
+// l57 `tail.split(sepRe).filter(Boolean)`
+pub fn names_of(tail: str, platform: i64) -> Vec<String> ! alloc
+  ensures len(result) <= len(tail)
+  ensures (forall q in 0..len(tail): tail[q] == 47) ==> len(result) == 0
+  ensures (len(tail) > 0 && (forall q in 0..len(tail): tail[q] != 47 && tail[q] != 92)) ==> len(result) == 1
+{
+  let n: i64 = len(tail);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut lo: i64 = 0;
+  let mut k: i64 = 0;
+  while k <= n
+    invariant 0 <= lo && lo <= k && k <= n + 1
+    invariant k <= n ==> is_char_boundary(tail, lo)
+    invariant len(out) <= lo && len(out) <= n
+    invariant (forall q in 0..n: tail[q] == 47) ==> (len(out) == 0 && (k <= n ==> lo == k))
+    invariant (forall q in 0..n: tail[q] != 47 && tail[q] != 92) ==> ((k <= n ==> (lo == 0 && len(out) == 0))
+      && (k == n + 1 && n > 0 ==> len(out) == 1))
+    decreases n + 1 - k
+  {
+    if k == n || is_sep(tail[k], platform) {
+      if lo < k {
+        out = vec_push::<String>(move out, string_from(subview(tail, lo, k)));
+      }
+      lo = k + 1;
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// l89 `below.some(isGitPart)`
+pub fn has_git_part(names: Vec<String>) -> bool
+  ensures len(names) == 0 ==> !result
+{
+  let mut q: i64 = 0;
+  while q < len(names)
+    invariant 0 <= q && q <= len(names)
+    decreases len(names) - q
+  {
+    if is_git_part(vec_get::<String>(names, q)) {
+      return true;
+    }
+    q = q + 1;
+  }
+  return false;
+}
