@@ -1,0 +1,593 @@
+// LMAP-EV: Lair 5ee126a9 src/host/data-lock.ts (decision half: HOST_ID, assertRegularFile, assertLocalFilesystem,
+// resolveDataDirectory with assertSameOwner, the readMetadata checks, probeProcess / processAlive, probeTerminalHelper,
+// helperBlockMessage, verifyPreviousOwner, buildMetadata carry, one checkPreviousBackend poll, forgetPreviousBackend,
+// assertNoRegisteredChildrenSurvive), in the shape of hand/datalock.rs. Per-field i64 code params (README "Entries");
+// results are one refusal code per wire key (README "Codes"); the host reads, throws and writes.
+
+// JSON kind codes (host): absent 0, null 1, bool 2, number 3, string 4, array 5, object 6
+const K_ABSENT: i64 = 0;
+const K_BOOL: i64 = 2;
+const K_NUM: i64 = 3;
+const K_STR: i64 = 4;
+const K_ARR: i64 = 5;
+const K_OBJ: i64 = 6;
+// errno codes (host): 0 none, 1 ENOENT / ESRCH, 2 other
+const E_NONE: i64 = 0;
+const E_GONE: i64 = 1;
+// presence
+const ABSENT: i64 = 0;
+const ALIVE: i64 = 1;
+const UNKNOWN: i64 = 2;
+// verdicts
+const OK: i64 = 0;
+const NULL: i64 = 1;
+const META_READ_FAILED: i64 = 10;
+const META_SYMLINK: i64 = 11;
+const FILE_NOT_REGULAR: i64 = 12;
+const FILE_LINKS: i64 = 13;
+const FILE_MODE: i64 = 14;
+const UNIX_USER: i64 = 15;
+const FILE_OWNER: i64 = 16;
+const META_FORMAT: i64 = 17;
+const META_RELEASED_AT: i64 = 18;
+const META_HELPER: i64 = 19;
+const META_BACKEND: i64 = 20;
+const META_CLEANUP: i64 = 21;
+const META_CHILDREN: i64 = 22;
+const META_CHILD: i64 = 23;
+const PATH_EMPTY: i64 = 30;
+const DIR_NOT_FOUND: i64 = 31;
+const DIR_STAT_FAILED: i64 = 32;
+const DIR_NOT_DIRECTORY: i64 = 33;
+const PATH_SYMLINK: i64 = 34;
+const INPUT_PATH_FAILED: i64 = 35;
+const DIR_OWNER: i64 = 37;
+const DIR_MODE: i64 = 38;
+const NOT_LOCAL_FS: i64 = 39;
+const FS_CHECK_FAILED: i64 = 40;
+const START_TIME_UNKNOWN: i64 = 50;
+const IN_USE: i64 = 51;
+const OWNER_UNKNOWN: i64 = 52;
+const CHILD_ALIVE: i64 = 53;
+const CHILD_UNKNOWN: i64 = 54;
+// poll codes
+const POLL_NO_ENTRY: i64 = 0;
+const POLL_FORGET: i64 = 1;
+const POLL_REPORT: i64 = 2;
+const POLL_WAIT: i64 = 3;
+// mode bits: S_IFMT 0o170000, S_IFREG 0o100000, permission 0o777, data folder 0o700
+const S_IFMT: i64 = 61440;
+const S_IFREG: i64 = 32768;
+const PERM: i64 = 511;
+const DIR_PERM: i64 = 448;
+// network file systems (l172): NFS 0x6969, SMB2 0xff534d42, FUSE 0x65735546, nfsd 0x6e667364
+const FS_NFS: i64 = 26985;
+const FS_SMB2: i64 = 4283649346;
+const FS_FUSE: i64 = 1702057286;
+const FS_NFSD: i64 = 1852207972;
+
+fn is_hex(b: i64) -> bool
+{
+  return (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70);
+}
+
+// HOST_ID (l24): /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i (no `u`: ASCII fold only)
+pub fn host_id_ok(text: str) -> bool
+  ensures result ==> len(text) == 36
+  ensures result ==> (text[8] == 45 && text[13] == 45 && text[18] == 45 && text[23] == 45)
+  ensures result ==> forall q in 0..36: (q == 8 || q == 13 || q == 18 || q == 23 || ((text[q] >= 48 && text[q] <= 57) || (text[q] >= 97 && text[q] <= 102) || (text[q] >= 65 && text[q] <= 70)))
+{
+  if len(text) != 36 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < 36
+    invariant 0 <= k && k <= 36 && len(text) == 36
+    invariant k <= 8 || text[8] == 45
+    invariant k <= 13 || text[13] == 45
+    invariant k <= 18 || text[18] == 45
+    invariant k <= 23 || text[23] == 45
+    invariant forall q in 0..k: (q == 8 || q == 13 || q == 18 || q == 23 || ((text[q] >= 48 && text[q] <= 57) || (text[q] >= 97 && text[q] <= 102) || (text[q] >= 65 && text[q] <= 70)))
+    decreases 36 - k
+  {
+    let b: i64 = text[k];
+    if k == 8 || k == 13 || k == 18 || k == 23 {
+      if b != 45 {
+        return false;
+      }
+    } else if !is_hex(b) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// assertRegularFile (l158)
+pub fn regular_code(mode: i64, nlink: i64, want: i64, uid_known: bool, uid: i64, me: i64) -> i64
+  ensures (mode & S_IFMT) != S_IFREG ==> result == FILE_NOT_REGULAR
+  ensures (mode & S_IFMT) == S_IFREG && nlink != 1 ==> result == FILE_LINKS
+  ensures (mode & S_IFMT) == S_IFREG && nlink == 1 && (mode & PERM) != want ==> result == FILE_MODE
+  ensures (mode & S_IFMT) == S_IFREG && nlink == 1 && (mode & PERM) == want && !uid_known ==> result == UNIX_USER
+  ensures (mode & S_IFMT) == S_IFREG && nlink == 1 && (mode & PERM) == want && uid_known
+    ==> ((result == FILE_OWNER && uid != me) || (result == OK && uid == me))
+{
+  if (mode & S_IFMT) != S_IFREG {
+    return FILE_NOT_REGULAR;
+  }
+  if nlink != 1 {
+    return FILE_LINKS;
+  }
+  if (mode & PERM) != want {
+    return FILE_MODE;
+  }
+  if !uid_known {
+    return UNIX_USER;
+  }
+  if uid != me {
+    return FILE_OWNER;
+  }
+  return OK;
+}
+
+// assertLocalFilesystem (l167): the network set of l172
+pub fn local_fs_ok(linux: bool, type_known: bool, fs_type: i64) -> bool
+  ensures result == (!linux || !type_known || !(fs_type == FS_NFS || fs_type == FS_SMB2 || fs_type == FS_FUSE || fs_type == FS_NFSD))
+{
+  if !linux || !type_known {
+    return true;
+  }
+  return !(fs_type == FS_NFS || fs_type == FS_SMB2 || fs_type == FS_FUSE || fs_type == FS_NFSD);
+}
+
+fn space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// `!input.trim()` (l181), ASCII whitespace (KD-1)
+fn blank(input: str) -> bool
+  ensures result == forall q in 0..len(input): space(input[q])
+{
+  let mut k: i64 = 0;
+  while k < len(input)
+    invariant 0 <= k && k <= len(input)
+    invariant forall q in 0..k: space(input[q])
+    decreases len(input) - k
+  {
+    if !space(input[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `path === input || path === input.replace(/\/+$/, '')` (l195)
+fn path_same(path: str, input: str) -> bool
+  ensures result ==> len(path) <= len(input)
+  ensures result ==> forall q in 0..len(path): path[q] == input[q]
+{
+  if string_eq(path, input) {
+    return true;
+  }
+  let mut n: i64 = len(input);
+  while n > 0 && input[n - 1] == 47
+    invariant 0 <= n && n <= len(input)
+    decreases n
+  {
+    n = n - 1;
+  }
+  if len(path) != n {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && n == len(path) && n <= len(input)
+    invariant forall q in 0..k: path[q] == input[q]
+    decreases n - k
+  {
+    if path[k] != input[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// resolveDataDirectory (l180) with assertSameOwner (l149) and assertLocalFilesystem (l167)
+pub fn resolve_code(input: str, real_ok: bool, path: str, stat_ok: bool, is_dir: bool, is_link: bool, input_stat_ok: bool,
+    input_link: bool, uid_known: bool, uid: i64, me: i64, mode: i64, statfs_ok: bool, linux: bool, type_known: bool,
+    fs_type: i64) -> i64
+  ensures result == OK || result == PATH_EMPTY || result == DIR_NOT_FOUND || result == DIR_STAT_FAILED
+    || result == DIR_NOT_DIRECTORY || result == INPUT_PATH_FAILED || result == PATH_SYMLINK || result == UNIX_USER
+    || result == DIR_OWNER || result == DIR_MODE || result == FS_CHECK_FAILED || result == NOT_LOCAL_FS
+  ensures (forall q in 0..len(input): (input[q] == 32 || (input[q] >= 9 && input[q] <= 13))) ==> result == PATH_EMPTY
+  ensures result == PATH_EMPTY ==> forall q in 0..len(input): (input[q] == 32 || (input[q] >= 9 && input[q] <= 13))
+  ensures result != PATH_EMPTY && !real_ok ==> result == DIR_NOT_FOUND
+  ensures result != PATH_EMPTY && real_ok && !stat_ok ==> result == DIR_STAT_FAILED
+  ensures result != PATH_EMPTY && real_ok && stat_ok && (!is_dir || is_link) ==> result == DIR_NOT_DIRECTORY
+  ensures result == OK ==> uid_known && uid == me && (mode & PERM) == DIR_PERM && statfs_ok && local_fs_ok(linux, type_known, fs_type)
+  ensures result == INPUT_PATH_FAILED ==> !input_stat_ok
+  ensures result == PATH_SYMLINK ==> input_link
+{
+  if blank(input) {
+    return PATH_EMPTY;
+  }
+  if !real_ok {
+    return DIR_NOT_FOUND;
+  }
+  if !stat_ok {
+    return DIR_STAT_FAILED;
+  }
+  if !is_dir || is_link {
+    return DIR_NOT_DIRECTORY;
+  }
+  if !path_same(path, input) {
+    if !input_stat_ok {
+      return INPUT_PATH_FAILED;
+    }
+    if input_link {
+      return PATH_SYMLINK;
+    }
+  }
+  if !uid_known {
+    return UNIX_USER;
+  }
+  if uid != me {
+    return DIR_OWNER;
+  }
+  if (mode & PERM) != DIR_PERM {
+    return DIR_MODE;
+  }
+  if !statfs_ok {
+    return FS_CHECK_FAILED;
+  }
+  if !local_fs_ok(linux, type_known, fs_type) {
+    return NOT_LOCAL_FS;
+  }
+  return OK;
+}
+
+// readMetadata l220-227: terminalHelper, status code 0..3 (starting, running, stopping, unconfirmed) or -1
+pub fn helper_ok(kind: i64, id: i64, recorded: i64, pid: i64, start: i64, boot: i64, status: i64) -> bool
+  ensures result == (kind == K_ABSENT || (kind == K_OBJ && id == K_STR && recorded == K_STR && pid == K_NUM
+    && start == K_STR && boot == K_STR && 0 <= status && status <= 3))
+{
+  if kind == K_ABSENT {
+    return true;
+  }
+  return kind == K_OBJ && id == K_STR && recorded == K_STR && pid == K_NUM && start == K_STR && boot == K_STR
+    && 0 <= status && status <= 3;
+}
+
+// readMetadata l228-234: backendProcess
+pub fn backend_ok(kind: i64, id: i64, recorded: i64, pid: i64, start: i64, boot: i64) -> bool
+  ensures result == (kind == K_ABSENT || (kind == K_OBJ && id == K_STR && recorded == K_STR && pid == K_NUM
+    && start == K_STR && boot == K_STR))
+{
+  if kind == K_ABSENT {
+    return true;
+  }
+  return kind == K_OBJ && id == K_STR && recorded == K_STR && pid == K_NUM && start == K_STR && boot == K_STR;
+}
+
+// readMetadata l235-240: lastCleanup
+pub fn cleanup_ok(kind: i64, at: i64, confirmed: i64, remaining: i64, reasons: i64) -> bool
+  ensures result == (kind == K_ABSENT || (kind == K_OBJ && at == K_STR && confirmed == K_BOOL && remaining == K_ARR
+    && reasons == K_ARR))
+{
+  if kind == K_ABSENT {
+    return true;
+  }
+  return kind == K_OBJ && at == K_STR && confirmed == K_BOOL && remaining == K_ARR && reasons == K_ARR;
+}
+
+fn child_ok(child: i64, pid: i64, start: i64) -> bool
+  ensures result == (child == K_OBJ && pid == K_NUM && start == K_STR)
+{
+  return child == K_OBJ && pid == K_NUM && start == K_STR;
+}
+
+// readMetadata l241-248: children
+pub fn children_code(kind: i64, child: [i64], pid: [i64], start: [i64]) -> i64
+  requires len(pid) == len(child) && len(start) == len(child)
+  ensures kind == K_ABSENT ==> result == OK
+  ensures kind != K_ABSENT && kind != K_ARR ==> result == META_CHILDREN
+  ensures kind == K_ARR ==> (result == OK) == (forall q in 0..len(child): (child[q] == K_OBJ && pid[q] == K_NUM && start[q] == K_STR))
+  ensures kind == K_ARR ==> (result == OK || result == META_CHILD)
+{
+  if kind == K_ABSENT {
+    return OK;
+  }
+  if kind != K_ARR {
+    return META_CHILDREN;
+  }
+  let mut i: i64 = 0;
+  while i < len(child)
+    invariant 0 <= i && i <= len(child)
+    invariant forall q in 0..i: child_ok(child[q], pid[q], start[q])
+    decreases len(child) - i
+  {
+    if child[i] != K_OBJ || pid[i] != K_NUM || start[i] != K_STR {
+      return META_CHILD;
+    }
+    i = i + 1;
+  }
+  return OK;
+}
+
+// readMetadata (l208): stat_err / read_err are errno codes, `regular` is regular_code, the block results are the
+// *_ok / children_code results of the same record. The nonce check calls host_id_ok, which a contract cannot (LMAPEI-C2).
+pub fn metadata_code(stat_err: i64, is_link: bool, regular: i64, read_err: i64, parsed_ok: bool, version_one: bool,
+    pid: i64, start: i64, nonce_kind: i64, nonce: str, acquired: i64, released: i64, helper: bool, backend: bool,
+    cleanup: bool, children: i64) -> i64
+  ensures stat_err == E_GONE ==> result == NULL
+  ensures stat_err != E_NONE && stat_err != E_GONE ==> result == META_READ_FAILED
+  ensures stat_err == E_NONE && is_link ==> result == META_SYMLINK
+  ensures stat_err == E_NONE && !is_link && regular != OK ==> result == regular
+  ensures stat_err == E_NONE && !is_link && regular == OK && read_err == E_GONE ==> result == NULL
+  ensures stat_err == E_NONE && !is_link && regular == OK && read_err != E_NONE && read_err != E_GONE ==> result == META_READ_FAILED
+  ensures stat_err == E_NONE && !is_link && regular == OK && read_err == E_NONE && !parsed_ok ==> result == META_READ_FAILED
+  ensures stat_err == E_NONE && !is_link && regular == OK && read_err == E_NONE && parsed_ok
+    && (!version_one || pid != K_NUM || start != K_STR || nonce_kind != K_STR || acquired != K_STR) ==> result == META_FORMAT
+  ensures stat_err == E_NONE && !is_link && regular == OK && read_err == E_NONE && parsed_ok && result != META_FORMAT
+    && !(released == K_ABSENT || released == K_STR) ==> result == META_RELEASED_AT
+  ensures stat_err == E_NONE && !is_link && regular == OK && read_err == E_NONE && parsed_ok && result != META_FORMAT
+    && (released == K_ABSENT || released == K_STR) && !helper ==> result == META_HELPER
+  ensures stat_err == E_NONE && !is_link && regular == OK && read_err == E_NONE && parsed_ok && result != META_FORMAT
+    && (released == K_ABSENT || released == K_STR) && helper && !backend ==> result == META_BACKEND
+  ensures stat_err == E_NONE && !is_link && regular == OK && read_err == E_NONE && parsed_ok && result != META_FORMAT
+    && (released == K_ABSENT || released == K_STR) && helper && backend && !cleanup ==> result == META_CLEANUP
+  ensures stat_err == E_NONE && !is_link && regular == OK && read_err == E_NONE && parsed_ok && result != META_FORMAT
+    && (released == K_ABSENT || released == K_STR) && helper && backend && cleanup ==> result == children
+{
+  if stat_err != E_NONE {
+    if stat_err == E_GONE {
+      return NULL;
+    }
+    return META_READ_FAILED;
+  }
+  if is_link {
+    return META_SYMLINK;
+  }
+  if regular != OK {
+    return regular;
+  }
+  if read_err != E_NONE {
+    if read_err == E_GONE {
+      return NULL;
+    }
+    return META_READ_FAILED;
+  }
+  if !parsed_ok {
+    return META_READ_FAILED;
+  }
+  if !version_one || pid != K_NUM || start != K_STR || nonce_kind != K_STR || acquired != K_STR || !host_id_ok(nonce) {
+    return META_FORMAT;
+  }
+  if released != K_ABSENT && released != K_STR {
+    return META_RELEASED_AT;
+  }
+  if !helper {
+    return META_HELPER;
+  }
+  if !backend {
+    return META_BACKEND;
+  }
+  if !cleanup {
+    return META_CLEANUP;
+  }
+  return children;
+}
+
+// probeProcess (l269); `kill` is the errno code of process.kill(pid, 0). The start id compare is string_eq,
+// which a contract cannot read: the contract pins the rest.
+pub fn probe_code(pid: i64, kill: i64, observed_known: bool, observed: str, start: str) -> i64
+  ensures result == ABSENT || result == ALIVE || result == UNKNOWN
+  ensures pid <= 0 ==> result == ABSENT
+  ensures pid > 0 && kill == E_GONE ==> result == ABSENT
+  ensures pid > 0 && kill != E_NONE && kill != E_GONE ==> result == UNKNOWN
+  ensures pid > 0 && kill == E_NONE && !observed_known ==> result == UNKNOWN
+  ensures result == ALIVE ==> pid > 0 && kill == E_NONE && observed_known
+  ensures result == ALIVE ==> len(observed) == len(start)
+{
+  if pid <= 0 {
+    return ABSENT;
+  }
+  if kill != E_NONE {
+    if kill == E_GONE {
+      return ABSENT;
+    }
+    return UNKNOWN;
+  }
+  if !observed_known {
+    return UNKNOWN;
+  }
+  if string_eq(observed, start) {
+    return ALIVE;
+  }
+  return ABSENT;
+}
+
+// processAlive (l287)
+pub fn process_alive(pid: i64, kill: i64, observed_known: bool, observed: str, start: str) -> bool
+  ensures result ==> pid > 0 && kill == E_NONE && observed_known
+{
+  return probe_code(pid, kill, observed_known, observed, start) == ALIVE;
+}
+
+// probeTerminalHelper (l296); `unknown` is UNKNOWN_ID
+pub fn helper_code(pid: i64, now_boot: str, entry_boot: str, kill: i64, entry_start: str, observed_known: bool,
+    observed: str, unknown: str) -> i64
+  ensures result == ABSENT || result == ALIVE || result == UNKNOWN
+  ensures pid <= 0 ==> result == ABSENT
+  ensures result == ALIVE ==> pid > 0 && kill == E_NONE && observed_known
+  ensures result == UNKNOWN ==> pid > 0 && kill != E_GONE
+{
+  if pid <= 0 {
+    return ABSENT;
+  }
+  if !string_eq(now_boot, unknown) && !string_eq(entry_boot, unknown) && !string_eq(now_boot, entry_boot) {
+    return ABSENT;
+  }
+  if kill == E_GONE {
+    return ABSENT;
+  }
+  let blocked: bool = kill != E_NONE;
+  if string_eq(entry_start, unknown) {
+    return UNKNOWN;
+  }
+  if !observed_known {
+    return UNKNOWN;
+  }
+  if !string_eq(observed, entry_start) {
+    return ABSENT;
+  }
+  if string_eq(now_boot, unknown) || string_eq(entry_boot, unknown) {
+    return UNKNOWN;
+  }
+  if blocked {
+    return UNKNOWN;
+  }
+  return ALIVE;
+}
+
+// helperBlockMessage (l317): 1 still running, 2 not confirmed
+pub fn block_code(presence: i64) -> i64
+  ensures result == 1 || result == 2
+  ensures (result == 1) == (presence == ALIVE)
+{
+  if presence == ALIVE {
+    return 1;
+  }
+  return 2;
+}
+
+fn settled(p: i64) -> bool
+  ensures result == (p != ALIVE && p != UNKNOWN)
+{
+  return p != ALIVE && p != UNKNOWN;
+}
+
+// the children loops of verifyPreviousOwner (l336), assertNoRegisteredChildrenSurvive (l540), release (l490)
+pub fn children_survive(presence: [i64]) -> i64
+  ensures result == OK || result == CHILD_ALIVE || result == CHILD_UNKNOWN
+  ensures (result == OK) == (forall q in 0..len(presence): (presence[q] != ALIVE && presence[q] != UNKNOWN))
+  ensures result == CHILD_ALIVE ==> exists q in 0..len(presence): presence[q] == ALIVE
+    && (forall r in 0..q: (presence[r] != ALIVE && presence[r] != UNKNOWN))
+  ensures result == CHILD_UNKNOWN ==> exists q in 0..len(presence): presence[q] == UNKNOWN
+    && (forall r in 0..q: (presence[r] != ALIVE && presence[r] != UNKNOWN))
+{
+  let mut i: i64 = 0;
+  while i < len(presence)
+    invariant 0 <= i && i <= len(presence)
+    invariant forall q in 0..i: settled(presence[q])
+    decreases len(presence) - i
+  {
+    if presence[i] == ALIVE {
+      return CHILD_ALIVE;
+    }
+    if presence[i] == UNKNOWN {
+      return CHILD_UNKNOWN;
+    }
+    i = i + 1;
+  }
+  return OK;
+}
+
+// verifyPreviousOwner (l323); `owner` is probe_code of the record's pid / startId, `children` the children's
+pub fn previous_code(has_meta: bool, self_known: bool, self_start: str, meta_pid: i64, my_pid: i64, meta_start: str,
+    released_present: bool, released: str, owner: i64, children: [i64]) -> i64
+  ensures result == OK || result == START_TIME_UNKNOWN || result == IN_USE || result == OWNER_UNKNOWN
+    || result == CHILD_ALIVE || result == CHILD_UNKNOWN
+  ensures !has_meta ==> result == OK
+  ensures has_meta && (!self_known || len(self_start) == 0) ==> result == START_TIME_UNKNOWN
+  ensures result == IN_USE ==> owner == ALIVE && (!released_present || len(released) == 0) && meta_pid == my_pid || owner == ALIVE
+  ensures result == IN_USE || result == OWNER_UNKNOWN ==> !released_present || len(released) == 0
+  ensures has_meta && self_known && len(self_start) > 0 && meta_pid != my_pid && released_present && len(released) > 0
+    ==> ((result == OK) == (forall q in 0..len(children): (children[q] != ALIVE && children[q] != UNKNOWN))) && (result == OK || result == CHILD_ALIVE || result == CHILD_UNKNOWN)
+  ensures has_meta && self_known && len(self_start) > 0 && meta_pid != my_pid && (!released_present || len(released) == 0)
+    ==> ((owner == ALIVE && result == IN_USE) || (owner == UNKNOWN && result == OWNER_UNKNOWN)
+      || (owner != ALIVE && owner != UNKNOWN && ((result == OK) == (forall q in 0..len(children): (children[q] != ALIVE && children[q] != UNKNOWN)))))
+{
+  if !has_meta {
+    return OK;
+  }
+  if !self_known || len(self_start) == 0 {
+    return START_TIME_UNKNOWN;
+  }
+  if meta_pid == my_pid && string_eq(meta_start, self_start) {
+    return OK;
+  }
+  let mut presence: i64 = owner;
+  if released_present && len(released) > 0 {
+    presence = ABSENT;
+  }
+  if presence == ALIVE {
+    return IN_USE;
+  }
+  if presence == UNKNOWN {
+    return OWNER_UNKNOWN;
+  }
+  return children_survive(children);
+}
+
+// buildMetadata (l405): 1 nonce kept, 2 children, 4 terminalHelper, 8 lastCleanup, 16 backendProcess; -50 startTimeUnknown
+pub fn carry_mask(has_prev: bool, self_known: bool, self_start: str, prev_pid: i64, my_pid: i64, prev_start: str,
+    children: bool, helper: bool, cleanup: bool, backend: bool) -> i64
+  ensures (!self_known || len(self_start) == 0) ==> result == 0 - START_TIME_UNKNOWN
+  ensures self_known && len(self_start) > 0 ==> 0 <= result && result <= 31
+  ensures self_known && len(self_start) > 0 ==> (((result / 4) % 2 == 1) == (has_prev && helper))
+    && (((result / 8) % 2 == 1) == (has_prev && cleanup)) && (((result / 16) % 2 == 1) == (has_prev && backend))
+  ensures self_known && len(self_start) > 0 && (!has_prev || prev_pid != my_pid) ==> result % 4 == 0
+  ensures self_known && len(self_start) > 0 && (result / 2) % 2 == 1 ==> result % 2 == 1 && children
+{
+  if !self_known || len(self_start) == 0 {
+    return 0 - START_TIME_UNKNOWN;
+  }
+  let same: bool = has_prev && prev_pid == my_pid && string_eq(prev_start, self_start);
+  let mut mask: i64 = 0;
+  if same {
+    mask = mask + 1;
+  }
+  if same && children {
+    mask = mask + 2;
+  }
+  if has_prev && helper {
+    mask = mask + 4;
+  }
+  if has_prev && cleanup {
+    mask = mask + 8;
+  }
+  if has_prev && backend {
+    mask = mask + 16;
+  }
+  return mask;
+}
+
+// one poll of checkPreviousBackend (l519)
+pub fn poll_code(has_entry: bool, presence: i64, now: i64, deadline: i64) -> i64
+  ensures !has_entry ==> result == POLL_NO_ENTRY
+  ensures has_entry && presence == ABSENT ==> result == POLL_FORGET
+  ensures has_entry && presence != ABSENT ==> ((result == POLL_REPORT && now >= deadline) || (result == POLL_WAIT && now < deadline))
+{
+  if !has_entry {
+    return POLL_NO_ENTRY;
+  }
+  if presence == ABSENT {
+    return POLL_FORGET;
+  }
+  if now >= deadline {
+    return POLL_REPORT;
+  }
+  return POLL_WAIT;
+}
+
+// forgetPreviousBackend (l535)
+pub fn forget_ok(present: bool, current: str, entry: str) -> bool
+  ensures result ==> present && len(current) == len(entry)
+{
+  return present && string_eq(current, entry);
+}
