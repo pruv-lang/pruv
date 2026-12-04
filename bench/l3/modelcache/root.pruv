@@ -1,0 +1,272 @@
+// LMAP-DY: Lair b64726c5 src/backend/engine-model-cache.ts, the decisions of `modelKey`, `readSaved`,
+// `createEngineModelCache` (`remember`'s same-list test, `load`, `forgetAccount`, `aiSource`), in the shape of
+// hand/modelcache.rs. The host keeps the saved rows and the showing-saved set and does the store writes; these fns take
+// the key lists (in the Map / Set order) and return plans (README.md "Entries"). The known account ids are a local
+// HashSet<String> (LG-SET-1).
+
+// an owned copy of a borrowed text (the hand's `to_owned` for set keys and list items)
+fn own(w: str) -> String ! alloc
+  ensures len(result) == len(w) && (forall q in 0..len(w): result[q] == w[q])
+{
+  return string_from(w);
+}
+
+// a known account id (the set holds owned copies, the part is a borrowed cut of the key)
+fn known_id(ids: HashSet<String>, part: str) -> bool
+{
+  return set_contains::<String>(ids, part);
+}
+
+// the account part of a key is this account id
+fn same_account(part: str, account: str) -> bool
+{
+  return string_eq(part, account);
+}
+
+// load plan codes
+pub fn plan_remove() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+pub fn plan_keep() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+pub fn plan_skip() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+// EngineModelsSource codes
+pub fn source_reported() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+pub fn source_saved() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+pub fn source_fallback() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+// modelKey: `${engine}:${accountId}`, the engine id when the account is missing or empty
+pub fn model_key(engine: str, account: Option<String>) -> String ! alloc
+  requires len(engine) <= 549755813000
+  requires is_some(account) ==> len(some_val(account)) <= 549755813000
+  ensures (!is_some(account) || len(some_val(account)) == 0) ==> (len(result) == len(engine)
+    && (forall q in 0..len(engine): result[q] == engine[q]))
+  ensures (is_some(account) && len(some_val(account)) > 0) ==> (len(result) == len(engine) + 1 + len(some_val(account))
+    && (forall q in 0..len(engine): result[q] == engine[q]) && result[len(engine)] == 58
+    && (forall q in 0..len(some_val(account)): result[len(engine) + 1 + q] == some_val(account)[q]))
+{
+  match account {
+    Some(a) => {
+      if len(a) > 0 {
+        let mut out: String = string_with_capacity(len(engine) + 1 + len(a));
+        out = string_push_str(move out, engine);
+        out = string_push_char(move out, 58);
+        out = string_push_str(move out, a);
+        return move out;
+      }
+    },
+    None => {}
+  }
+  return own(engine);
+}
+
+// the byte after the first ':' of a key (its account part starts there), or -1
+pub fn account_start(key: str) -> i64
+  ensures result == -1 || (1 <= result && result <= len(key) && key[result - 1] == 58)
+  ensures result == -1 ==> (forall q in 0..len(key): key[q] != 58)
+  ensures result != -1 ==> (forall q in 0..result - 1: key[q] != 58)
+{
+  let mut i: i64 = 0;
+  while i < len(key)
+    invariant 0 <= i && i <= len(key)
+    invariant forall q in 0..i: key[q] != 58
+    decreases len(key) - i
+  {
+    if key[i] == 58 {
+      return i + 1;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// readSaved's accept test: a non-empty model list whose every model has a text id and a text label
+pub fn row_ok(n_models: i64, id_text: [i64], label_text: [i64]) -> bool
+  requires n_models <= 0 || (len(id_text) == n_models && len(label_text) == n_models)
+  ensures result == (n_models > 0 && (forall q in 0..n_models: id_text[q] == 1 && label_text[q] == 1))
+{
+  if n_models <= 0 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < n_models
+    invariant 0 <= i && i <= n_models
+    invariant forall q in 0..i: id_text[q] == 1 && label_text[q] == 1
+    decreases n_models - i
+  {
+    if id_text[i] != 1 || label_text[i] != 1 {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// one stored key of load: remove (an account part that is not a known id), keep (the row is accepted) or skip
+fn key_plan(key: str, ok: i64, ids: HashSet<String>) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (result == 1 ==> ok == 1) && (result == 2 ==> ok != 1)
+{
+  let at: i64 = account_start(key);
+  if at >= 0 && !known_id(ids, subview(key, at, len(key))) {
+    return plan_remove();
+  }
+  if ok == 1 {
+    return plan_keep();
+  }
+  return plan_skip();
+}
+
+// load: per stored key, remove (an account part that is not a known account), keep (readSaved accepts the row) or skip
+pub fn load_plan(keys: Vec<String>, row_ok: [i64], known: Vec<String>) -> Vec<i64> ! alloc
+  requires len(row_ok) == len(keys) && len(keys) < 1000000000 && len(known) < 1000000000
+  ensures len(result) == len(keys)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] <= 2
+  ensures forall k in 0..len(result): (result[k] == 1 ==> row_ok[k] == 1) && (result[k] == 2 ==> row_ok[k] != 1)
+  ensures len(known) == 0 ==> (forall k in 0..len(result): result[k] != 1 || row_ok[k] == 1)
+{
+  let mut ids: HashSet<String> = set_new::<String>();
+  let mut a: i64 = 0;
+  while a < len(known)
+    invariant 0 <= a && a <= len(known) && len(ids) <= a
+    decreases len(known) - a
+  {
+    let _i: bool = set_insert::<String>(inout ids, own(vec_get::<String>(known, a)));
+    a = a + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(keys));
+  let mut k: i64 = 0;
+  while k < len(keys)
+    invariant 0 <= k && k <= len(keys) && len(out) == k
+    invariant forall q in 0..k: 0 <= out[q] && out[q] <= 2
+    invariant forall q in 0..k: (out[q] == 1 ==> row_ok[q] == 1) && (out[q] == 2 ==> row_ok[q] != 1)
+    decreases len(keys) - k
+  {
+    out = vec_push::<i64>(move out, key_plan(vec_get::<String>(keys, k), row_ok[k], ids));
+    k = k + 1;
+  }
+  return move out;
+}
+
+// a key whose account part (after the first ':') is the account id
+fn of_account(key: str, account: str) -> bool
+{
+  let at: i64 = account_start(key);
+  return at >= 0 && same_account(subview(key, at, len(key)), account);
+}
+
+// forgetAccount: the indices of the keys whose account part is the account id
+pub fn forget_plan(keys: Vec<String>, account: str) -> Vec<i64> ! alloc
+  requires len(keys) < 1000000000
+  ensures len(result) <= len(keys)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(keys)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut k: i64 = 0;
+  while k < len(keys)
+    invariant 0 <= k && k <= len(keys) && len(out) <= k
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < k
+    invariant forall q in 1..len(out): out[q - 1] < out[q]
+    decreases len(keys) - k
+  {
+    if of_account(vec_get::<String>(keys, k), account) {
+      out = vec_push::<i64>(move out, k);
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// remember's skip test: the stored list and the new list serialize to the same JSON text
+pub fn same_list(before: str, after: str) -> bool
+  ensures result == (len(before) == len(after) && (forall q in 0..len(before): before[q] == after[q]))
+{
+  return string_eq(before, after);
+}
+
+// a showing key of this engine's added account: `${engine}:` then the account id
+fn engine_account(key: str, engine: str) -> bool
+  ensures result == (len(key) > len(engine) && (forall q in 0..len(engine): key[q] == engine[q]) && key[len(engine)] == 58)
+{
+  return len(key) > len(engine) && eq_range(key, 0, engine, 0, len(engine)) && key[len(engine)] == 58;
+}
+
+// the account part of an engine's showing key, an owned copy
+fn engine_part(key: str, engine: str) -> String ! alloc
+  requires len(key) > len(engine) && key[len(engine)] == 58
+  ensures len(result) == len(key) - len(engine) - 1
+  ensures forall q in 0..len(result): result[q] == key[len(engine) + 1 + q]
+{
+  return own(subview(key, len(engine) + 1, len(key)));
+}
+
+// aiSource's modelsSource: fallback without a state list, saved when the engine key shows the saved list, else reported
+pub fn ai_source(engine: str, models_len: i64, showing: Vec<String>) -> i64
+  ensures 0 <= result && result <= 2
+  ensures models_len <= 0 ==> result == 2
+  ensures (models_len > 0 && len(showing) == 0) ==> result == 0
+  ensures models_len > 0 ==> result != 2
+{
+  if models_len <= 0 {
+    return source_fallback();
+  }
+  let mut k: i64 = 0;
+  while k < len(showing)
+    invariant 0 <= k && k <= len(showing)
+    decreases len(showing) - k
+  {
+    if string_eq(vec_get::<String>(showing, k), engine) {
+      return source_saved();
+    }
+    k = k + 1;
+  }
+  return source_reported();
+}
+
+// aiSource's savedAccounts: the account parts of this engine's showing keys, in the set's order
+pub fn saved_accounts(engine: str, showing: Vec<String>) -> Vec<String> ! alloc
+  requires len(showing) < 1000000000
+  ensures len(result) <= len(showing)
+  ensures len(showing) == 0 ==> len(result) == 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut k: i64 = 0;
+  while k < len(showing)
+    invariant 0 <= k && k <= len(showing) && len(out) <= k
+    decreases len(showing) - k
+  {
+    if engine_account(vec_get::<String>(showing, k), engine) {
+      out = vec_push::<String>(move out, engine_part(vec_get::<String>(showing, k), engine));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
