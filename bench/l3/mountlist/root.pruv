@@ -1,0 +1,658 @@
+// LMAP-BR: Lair 62c32494 src/backend/system-resources/disks.ts (the disk list parse) in Pruv, ported from
+// hand/mountlist.rs with the same fns in the same order. `LINUX_SKIP_MOUNT` (60), `LINUX_SKIP_FS` (61) as a fixed
+// table + linear find (LMAPBB-G1, entries compared in place: LMAPBJ-A1), `unescapeMount` (64), `unescapeLabel` (89),
+// the list parse of `discoverLinux` (67), the df / diskutil regexes of `discoverMac` (25-35, 43) and the line parse of
+// `discoverWindows` (53-56); one entry per `DiskEntry` field (LMAPAH-G1). Commands, readdir / readlink, the TTL
+// cache and readDisks stay on the host. README.md has the rows.
+
+const MAX_TEXT: i64 = 1073741824;
+
+// `p` is `pre` or starts with `pre` + '/': the `(\/|$)` tail of LINUX_SKIP_MOUNT
+fn under(p: str, pre: str) -> bool
+  ensures result ==> (len(pre) <= len(p) && (forall q in 0..len(pre): p[q] == pre[q]) && (len(p) == len(pre) || p[len(pre)] == 47))
+  ensures (len(pre) <= len(p) && (forall q in 0..len(pre): p[q] == pre[q]) && (len(p) == len(pre) || p[len(pre)] == 47)) ==> result
+{
+  if len(p) < len(pre) || !eq_range(p, 0, pre, 0, len(pre)) {
+    return false;
+  }
+  return len(p) == len(pre) || p[len(pre)] == 47;
+}
+
+// LINUX_SKIP_MOUNT.test(path) (l60); `^\/run(?!\/media(\/|$))(\/|$)` is under /run and not under /run/media
+pub fn skip_mount(path: str) -> bool
+  ensures len(path) < 4 ==> !result
+  ensures (len(path) == 4 && path[0] == 47 && path[1] == 114 && path[2] == 117 && path[3] == 110) ==> result
+  ensures (len(path) == 10 && path[0] == 47 && path[1] == 114 && path[2] == 117 && path[3] == 110 && path[4] == 47 && path[5] == 109 && path[6] == 101 && path[7] == 100 && path[8] == 105 && path[9] == 97) ==> !result
+  ensures (len(path) == 11 && path[0] == 47 && path[1] == 114 && path[2] == 117 && path[3] == 110 && path[4] == 47 && path[5] == 109 && path[6] == 101 && path[7] == 100 && path[8] == 105 && path[9] == 97 && path[10] == 50) ==> result
+{
+  if len(path) < 4 || path[0] != 47 {
+    return false;
+  }
+  if under(path, "/boot") || under(path, "/snap") || under(path, "/var/snap") || under(path, "/var/lib/docker")
+    || under(path, "/var/lib/snapd") || under(path, "/var/lib/kubelet") || under(path, "/var/lib/containers")
+    || under(path, "/sys") || under(path, "/proc") || under(path, "/dev") {
+    return true;
+  }
+  return under(path, "/run") && !under(path, "/run/media");
+}
+
+// LINUX_SKIP_FS (l61) in Set order; past the end ''
+pub fn skip_fs_entry(i: i64) -> str ! alloc
+  ensures (i < 0 || i >= 8) ==> len(result) == 0
+  ensures i == 0 ==> len(result) == 8
+{
+  if i == 0 {
+    return "squashfs";
+  } else if i == 1 {
+    return "tmpfs";
+  } else if i == 2 {
+    return "devtmpfs";
+  } else if i == 3 {
+    return "overlay";
+  } else if i == 4 {
+    return "iso9660";
+  } else if i == 5 {
+    return "udf";
+  } else if i == 6 {
+    return "efivarfs";
+  } else if i == 7 {
+    return "ramfs";
+  }
+  return "";
+}
+
+pub fn skip_fs_count() -> i64
+  ensures result == 8
+{
+  return 8;
+}
+
+// LINUX_SKIP_FS.has(fs): one compare per table entry in Set order (LMAPBB-G1; the entries are written out, LMAPBJ-A1)
+pub fn skip_fs(fs: str) -> bool ! alloc
+  ensures len(fs) < 3 ==> !result
+  ensures result ==> len(fs) <= 8
+{
+  if string_eq(fs, "squashfs") {
+    return true;
+  }
+  if string_eq(fs, "tmpfs") {
+    return true;
+  }
+  if string_eq(fs, "devtmpfs") {
+    return true;
+  }
+  if string_eq(fs, "overlay") {
+    return true;
+  }
+  if string_eq(fs, "iso9660") {
+    return true;
+  }
+  if string_eq(fs, "udf") {
+    return true;
+  }
+  if string_eq(fs, "efivarfs") {
+    return true;
+  }
+  if string_eq(fs, "ramfs") {
+    return true;
+  }
+  return false;
+}
+
+fn is_octal(c: i64) -> bool
+  ensures result == (c >= 48 && c <= 55)
+{
+  return c >= 48 && c <= 55;
+}
+
+// unescapeMount (l64): `\ooo` -> the code point 0..511 (UTF-8 of it; the TS makes one UTF-16 unit, KD-3)
+pub fn unescape_mount(value: str) -> String ! alloc
+  requires len(value) <= MAX_TEXT
+  ensures len(result) <= len(value)
+  ensures 4 * len(result) >= len(value)
+{
+  let mut out: String = string_with_capacity(len(value));
+  let mut from: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(value)
+    invariant 0 <= from && from <= i && i <= len(value)
+    invariant from == 0 || value[from - 1] < 128
+    invariant len(out) <= from && 4 * len(out) >= from
+    decreases len(value) - i
+  {
+    if value[i] == 92 && i + 4 <= len(value) && is_octal(value[i + 1]) && is_octal(value[i + 2]) && is_octal(value[i + 3]) {
+      out = string_push_str(move out, subview(value, from, i));
+      out = string_push_char(move out, (value[i + 1] - 48) * 64 + (value[i + 2] - 48) * 8 + (value[i + 3] - 48));
+      i = i + 4;
+      from = i;
+    } else {
+      i = i + 1;
+    }
+  }
+  out = string_push_str(move out, subview(value, from, len(value)));
+  return move out;
+}
+
+// a hex digit's value (either case), else -1
+fn hex_value(c: i64) -> i64
+  ensures (c >= 48 && c <= 57) ==> result == c - 48
+  ensures (c >= 97 && c <= 102) ==> result == c - 87
+  ensures (c >= 65 && c <= 70) ==> result == c - 55
+  ensures !((c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70)) ==> result == -1
+{
+  if c >= 48 && c <= 57 {
+    return c - 48;
+  }
+  if c >= 97 && c <= 102 {
+    return c - 97 + 10;
+  }
+  if c >= 65 && c <= 70 {
+    return c - 65 + 10;
+  }
+  return -1;
+}
+
+// unescapeLabel (l89): `\xhh` (/i) -> U+00hh (one latin1 char per byte: a UTF-8 label becomes mojibake, KD-4)
+pub fn unescape_label(value: str) -> String ! alloc
+  ensures len(result) <= len(value)
+  ensures 4 * len(result) >= len(value)
+{
+  let mut out: String = string_with_capacity(len(value));
+  let mut from: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(value)
+    invariant 0 <= from && from <= i && i <= len(value)
+    invariant from == 0 || value[from - 1] < 128
+    invariant len(out) <= from && 4 * len(out) >= from
+    decreases len(value) - i
+  {
+    if value[i] == 92 && i + 4 <= len(value) && (value[i + 1] == 120 || value[i + 1] == 88) && hex_value(value[i + 2]) >= 0
+      && hex_value(value[i + 3]) >= 0 {
+      out = string_push_str(move out, subview(value, from, i));
+      out = string_push_char(move out, hex_value(value[i + 2]) * 16 + hex_value(value[i + 3]));
+      i = i + 4;
+      from = i;
+    } else {
+      i = i + 1;
+    }
+  }
+  out = string_push_str(move out, subview(value, from, len(value)));
+  return move out;
+}
+
+// node:path posix basename(p[a..e]) as a span: trailing '/' dropped, then the part after the last '/'
+fn base_span(p: str, a: i64, e: i64) -> (i64, i64)
+  requires 0 <= a && a <= e && e <= len(p)
+  ensures a <= result.0 && result.0 <= result.1 && result.1 <= e
+  ensures result.1 == e || p[result.1] == 47
+  ensures result.0 == a || p[result.0 - 1] == 47
+{
+  let mut hi: i64 = e;
+  while hi > a && p[hi - 1] == 47
+    invariant a <= hi && hi <= e
+    invariant hi == e || p[hi] == 47
+    decreases hi - a
+  {
+    hi = hi - 1;
+  }
+  let mut lo: i64 = hi;
+  while lo > a && p[lo - 1] != 47
+    invariant a <= lo && lo <= hi
+    decreases lo - a
+  {
+    lo = lo - 1;
+  }
+  return (lo, hi);
+}
+
+// labels.get(key): the last label whose target basename is `key` (Map.set: a later label wins), else -1
+fn label_index(targets: Vec<String>, key: str) -> i64
+  ensures -1 <= result && result < len(targets)
+{
+  let mut i: i64 = len(targets);
+  while i > 0
+    invariant 0 <= i && i <= len(targets)
+    decreases i
+  {
+    if string_eq(vec_get::<String>(targets, i - 1), key) {
+      return i - 1;
+    }
+    i = i - 1;
+  }
+  return -1;
+}
+
+// the first ' ' in t[a..e], else e
+fn space_at(t: str, a: i64, e: i64) -> i64
+  requires 0 <= a && a <= e && e <= len(t)
+  ensures a <= result && result <= e
+  ensures result == e || t[result] == 32
+{
+  let mut i: i64 = a;
+  while i < e && t[i] != 32
+    invariant a <= i && i <= e
+    decreases e - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// the loop of discoverLinux (l77-84): one item per kept line, its name (want_names) or its path
+fn linux_list(text: str, label_names: Vec<String>, label_targets: Vec<String>, want_names: bool) -> Vec<String> ! alloc
+  requires len(text) <= MAX_TEXT
+  requires len(label_names) == len(label_targets)
+  ensures 8 * len(result) <= len(text) + 1
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut seen: Vec<ref str> = vec_new::<ref str>();
+  let mut a: i64 = 0;
+  while a <= len(text)
+    invariant 0 <= a && a <= len(text) + 1
+    invariant a == 0 || a == len(text) + 1 || text[a - 1] == 10
+    invariant 8 * len(out) <= a && len(seen) <= len(out)
+    decreases len(text) + 1 - a
+  {
+    let mut e: i64 = a;
+    while e < len(text) && text[e] != 10
+      invariant a <= e && e <= len(text)
+      decreases len(text) - e
+    {
+      e = e + 1;
+    }
+    // device, rawMount, fs = line.split(' ')
+    let s1: i64 = space_at(text, a, e);
+    let d: i64 = s1 - a;
+    let mut keep: bool = s1 < e && d >= 5 && eq_range(text, a, "/dev/", 0, 5);
+    let mut s2: i64 = e;
+    if keep {
+      s2 = space_at(text, s1 + 1, e);
+      keep = s2 > s1 + 1;
+    }
+    if keep && s2 < e {
+      let s3: i64 = space_at(text, s2 + 1, e);
+      keep = !skip_fs(subview(text, s2 + 1, s3));
+    }
+    if keep {
+      keep = !((d >= 9 && eq_range(text, a, "/dev/loop", 0, 9)) || (d >= 8 && eq_range(text, a, "/dev/ram", 0, 8))
+        || (d >= 9 && eq_range(text, a, "/dev/zram", 0, 9)));
+    }
+    if keep {
+      let mount: String = unescape_mount(subview(text, s1 + 1, s2));
+      let mut found: bool = false;
+      let mut k: i64 = 0;
+      while k < len(seen)
+        invariant 0 <= k && k <= len(seen)
+        decreases len(seen) - k
+      {
+        if len(vec_get::<ref str>(seen, k)) == d && eq_range(vec_get::<ref str>(seen, k), 0, text, a, d) {
+          found = true;
+        }
+        k = k + 1;
+      }
+      if !skip_mount(mount) && !found {
+        vec_push::<ref str>(inout seen, subview(text, a, s1));
+        if want_names {
+          let (lo, hi): (i64, i64) = base_span(text, a, s1);
+          let j: i64 = label_index(label_targets, subview(text, lo, hi));
+          if j >= 0 {
+            out = vec_push::<String>(move out, unescape_label(vec_get::<String>(label_names, j)));
+          } else {
+            out = vec_push::<String>(move out, move mount);
+          }
+        } else {
+          out = vec_push::<String>(move out, move mount);
+        }
+      }
+    }
+    a = e + 1;
+  }
+  return move out;
+}
+
+// discoverLinux names: labels.get(basename(device)) ?? mount; label_targets[i] is the host's basename(readlink) of
+// /dev/disk/by-label/<label_names[i]> ('' when readlink failed or gave '')
+pub fn linux_names(text: str, label_names: Vec<String>, label_targets: Vec<String>) -> Vec<String> ! alloc
+  requires len(text) <= MAX_TEXT
+  requires len(label_names) == len(label_targets)
+  ensures len(text) == 0 ==> len(result) == 0
+{
+  return linux_list(text, label_names, label_targets, true);
+}
+
+// discoverLinux paths: the unescaped mount
+pub fn linux_paths(text: str) -> Vec<String> ! alloc
+  requires len(text) <= MAX_TEXT
+  ensures len(text) == 0 ==> len(result) == 0
+{
+  let none: Vec<String> = vec_new::<String>();
+  return linux_list(text, none, none, false);
+}
+
+// `\s` as ASCII (KD-2)
+fn is_ws(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+// the length of a regexp line terminator at t[i] (\n, \r, U+2028, U+2029), else 0
+fn term_len(t: str, i: i64) -> i64
+  requires 0 <= i && i < len(t)
+  ensures result == 0 || result == 1 || result == 3
+  ensures result == 1 ==> (t[i] == 10 || t[i] == 13)
+  ensures result == 3 ==> (i + 3 <= len(t) && t[i] == 226 && t[i + 1] == 128 && (t[i + 2] == 168 || t[i + 2] == 169))
+  ensures (t[i] == 226 && i + 3 <= len(t) && t[i + 1] == 128 && (t[i + 2] == 168 || t[i + 2] == 169)) ==> result == 3
+  ensures (t[i] == 10 || t[i] == 13) ==> result == 1
+{
+  if t[i] == 10 || t[i] == 13 {
+    return 1;
+  }
+  if t[i] == 226 && i + 3 <= len(t) && t[i + 1] == 128 && (t[i + 2] == 168 || t[i + 2] == 169) {
+    return 3;
+  }
+  return 0;
+}
+
+// the first line terminator in t[i..end], else end
+fn line_end(t: str, i: i64, end: i64) -> i64
+  requires 0 <= i && i <= end && end <= len(t)
+  ensures i <= result && result <= end
+  ensures result == end || t[result] == 10 || t[result] == 13
+    || (t[result] == 226 && result + 3 <= len(t) && t[result + 1] == 128 && (t[result + 2] == 168 || t[result + 2] == 169))
+{
+  let mut k: i64 = i;
+  while k < end && term_len(t, k) == 0
+    invariant i <= k && k <= end
+    decreases end - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// past a run of ASCII digits at i (i itself when none)
+fn digits_end(t: str, i: i64) -> i64
+  requires 0 <= i && i <= len(t)
+  ensures i <= result && result <= len(t)
+{
+  let mut k: i64 = i;
+  while k < len(t) && t[k] >= 48 && t[k] <= 57
+    invariant i <= k && k <= len(t)
+    decreases len(t) - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// past a run of whitespace at i
+fn ws_end(t: str, i: i64) -> i64
+  requires 0 <= i && i <= len(t)
+  ensures i <= result && result <= len(t)
+  ensures result == i || t[result - 1] < 128
+{
+  let mut k: i64 = i;
+  while k < len(t) && is_ws(t[k])
+    invariant i <= k && k <= len(t)
+    invariant k == i || t[k - 1] < 128
+    decreases len(t) - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// `/^(\/dev\/disk\S+)\s+\d+\s+\d+\s+\d+\s+\d+%\s+(.+)$/.exec(line)?.[2]` (l25); '' when it does not match (a match
+// is never '')
+pub fn mac_df_mount(line: str) -> String ! alloc
+  requires len(line) <= MAX_TEXT
+  ensures len(line) < 21 ==> len(result) == 0
+  ensures len(result) > 0 ==> len(result) <= len(line) - 20
+{
+  if len(line) < 9 || !eq_range(line, 0, "/dev/disk", 0, 9) {
+    return string_new();
+  }
+  let mut k: i64 = 9;
+  while k < len(line) && !is_ws(line[k])
+    invariant 9 <= k && k <= len(line)
+    decreases len(line) - k
+  {
+    k = k + 1;
+  }
+  if k == 9 {
+    return string_new();
+  }
+  let mut n: i64 = 0;
+  while n < 4
+    invariant 0 <= n && n <= 4 && 10 + 2 * n <= k && k <= len(line)
+    decreases 4 - n
+  {
+    let w: i64 = ws_end(line, k);
+    let d: i64 = digits_end(line, w);
+    if w == k || d == w {
+      return string_new();
+    }
+    k = d;
+    n = n + 1;
+  }
+  if k >= len(line) || line[k] != 37 {
+    return string_new();
+  }
+  k = k + 1;
+  let w: i64 = ws_end(line, k);
+  if w == k {
+    return string_new();
+  }
+  // (.+)$ takes the rest after the spaces; when nothing follows, `\s+` gives its last char back
+  let mut m: i64 = w;
+  if w == len(line) {
+    if w - k < 2 {
+      return string_new();
+    }
+    m = w - 1;
+  }
+  if line_end(line, m, len(line)) != len(line) {
+    return string_new();
+  }
+  return string_from(subview(line, m, len(line)));
+}
+
+// l28: the data volume or a /Volumes/ mount
+pub fn mac_wanted(mount: str) -> bool ! alloc
+  ensures len(mount) < 9 ==> !result
+  ensures (len(mount) == 9 && mount[0] == 47 && mount[1] == 86 && mount[2] == 111 && mount[3] == 108 && mount[4] == 117 && mount[5] == 109 && mount[6] == 101 && mount[7] == 115 && mount[8] == 47) ==> result
+{
+  return string_eq(mount, "/System/Volumes/Data") || (len(mount) >= 9 && eq_range(mount, 0, "/Volumes/", 0, 9));
+}
+
+// `/^[ \t]*<key>[ \t]*(.+)$/m.exec(info)?.[1].trim()` as a span of info, (0, 0) when no line matches (the callers
+// treat no match and '' the same); trim is ASCII (KD-1)
+fn info_value(info: str, key: str) -> (i64, i64)
+  ensures 0 <= result.0 && result.0 <= result.1 && result.1 <= len(info)
+{
+  let mut a: i64 = 0;
+  while true
+    invariant 0 <= a && a <= len(info)
+    decreases len(info) - a
+  {
+    let e: i64 = line_end(info, a, len(info));
+    let mut k: i64 = a;
+    while k < e && (info[k] == 32 || info[k] == 9)
+      invariant a <= k && k <= e
+      decreases e - k
+    {
+      k = k + 1;
+    }
+    if k + len(key) <= e && eq_range(info, k, key, 0, len(key)) && k + len(key) < e {
+      let mut lo: i64 = k + len(key);
+      let mut hi: i64 = e;
+      while lo < hi && is_ws(info[lo])
+        invariant k + len(key) <= lo && lo <= hi
+        decreases hi - lo
+      {
+        lo = lo + 1;
+      }
+      while hi > lo && is_ws(info[hi - 1])
+        invariant lo <= hi && hi <= e
+        decreases hi - lo
+      {
+        hi = hi - 1;
+      }
+      return (lo, hi);
+    }
+    if e == len(info) {
+      return (0, 0);
+    }
+    a = e + term_len(info, e);
+  }
+  return (0, 0);
+}
+
+// `w` (lower-case ASCII) at t[at..end], ASCII case folded (/i)
+fn fold_at(t: str, at: i64, end: i64, w: str) -> bool
+  requires 0 <= at && at <= end && end <= len(t)
+  ensures result ==> at + len(w) <= end
+{
+  if at + len(w) > end {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(w)
+    invariant 0 <= k && k <= len(w)
+    decreases len(w) - k
+  {
+    let mut c: i64 = t[at + k];
+    if c >= 65 && c <= 90 {
+      c = c + 32;
+    }
+    if c != w[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// l30-33: keep the data volume, or a volume whose diskutil Protocol is set and not `disk image|virtual` (/i);
+// `info` is the diskutil output ('' when it failed: `info ?? ''`)
+pub fn mac_keep(mount: str, info: str) -> bool ! alloc
+  ensures (len(info) == 0 && len(mount) != 20) ==> !result
+  ensures (len(info) == 0 && len(mount) == 20 && mount[0] == 47 && mount[1] == 83 && mount[2] == 121 && mount[3] == 115 && mount[4] == 116 && mount[5] == 101 && mount[6] == 109 && mount[7] == 47 && mount[8] == 86 && mount[9] == 111 && mount[10] == 108 && mount[11] == 117 && mount[12] == 109 && mount[13] == 101 && mount[14] == 115 && mount[15] == 47 && mount[16] == 68 && mount[17] == 97 && mount[18] == 116 && mount[19] == 97) ==> result
+{
+  let (lo, hi): (i64, i64) = info_value(info, "Protocol:");
+  if !string_eq(mount, "/System/Volumes/Data") && lo == hi {
+    return false;
+  }
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    decreases hi - i
+  {
+    if fold_at(info, i, hi, "disk image") || fold_at(info, i, hi, "virtual") {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// l34-35 and macSystemName (l43): the data volume is named by `diskutil info /` (system_info) or 'Macintosh HD',
+// another by its Volume Name or basename(mount)
+pub fn mac_name(mount: str, info: str, system_info: str) -> String ! alloc
+  ensures (len(mount) == 20 && mount[0] == 47 && mount[1] == 83 && mount[2] == 121 && mount[3] == 115 && mount[4] == 116 && mount[5] == 101 && mount[6] == 109 && mount[7] == 47 && mount[8] == 86 && mount[9] == 111 && mount[10] == 108 && mount[11] == 117 && mount[12] == 109 && mount[13] == 101 && mount[14] == 115 && mount[15] == 47 && mount[16] == 68 && mount[17] == 97 && mount[18] == 116 && mount[19] == 97 && len(system_info) == 0) ==> len(result) == 12
+{
+  if string_eq(mount, "/System/Volumes/Data") {
+    let (slo, shi): (i64, i64) = info_value(system_info, "Volume Name:");
+    if slo < shi && is_char_boundary(system_info, slo) && is_char_boundary(system_info, shi) {
+      return string_from(subview(system_info, slo, shi));
+    }
+    return string_from("Macintosh HD");
+  }
+  let (lo, hi): (i64, i64) = info_value(info, "Volume Name:");
+  if lo < hi && is_char_boundary(info, lo) && is_char_boundary(info, hi) {
+    return string_from(subview(info, lo, hi));
+  }
+  let (blo, bhi): (i64, i64) = base_span(mount, 0, len(mount));
+  return string_from(subview(mount, blo, bhi));
+}
+
+// the flatMap of discoverWindows (l53-56) over `output.split(/\r?\n/)`: per kept line its name (want_names) or path
+fn windows_list(output: str, want_names: bool) -> Vec<String> ! alloc
+  requires len(output) <= MAX_TEXT
+  ensures 4 * len(result) <= len(output) + 1
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut a: i64 = 0;
+  while a <= len(output)
+    invariant 0 <= a && a <= len(output) + 1
+    invariant a == 0 || a == len(output) + 1 || output[a - 1] == 10
+    invariant 4 * len(out) <= a
+    decreases len(output) + 1 - a
+  {
+    let mut e: i64 = a;
+    while e < len(output) && output[e] != 10
+      invariant a <= e && e <= len(output)
+      decreases len(output) - e
+    {
+      e = e + 1;
+    }
+    let mut hi: i64 = e;
+    if hi > a && e < len(output) && output[hi - 1] == 13 {
+      hi = hi - 1;
+    }
+    // line.trim() (ASCII, KD-1), then /^([A-Za-z]:);(.*)$/
+    let mut lo: i64 = a;
+    while lo < hi && is_ws(output[lo])
+      invariant a <= lo && lo <= hi
+      decreases hi - lo
+    {
+      lo = lo + 1;
+    }
+    while hi > lo && is_ws(output[hi - 1])
+      invariant lo <= hi && hi <= e
+      invariant hi == len(output) || output[hi] < 128
+      decreases hi - lo
+    {
+      hi = hi - 1;
+    }
+    if hi - lo >= 3 && ((output[lo] >= 65 && output[lo] <= 90) || (output[lo] >= 97 && output[lo] <= 122))
+      && output[lo + 1] == 58 && output[lo + 2] == 59 && line_end(output, lo + 3, hi) == hi {
+      if want_names {
+        if hi > lo + 3 {
+          let mut name: String = string_with_capacity(hi - lo + 3);
+          name = string_push_str(move name, subview(output, lo + 3, hi));
+          name = string_push_str(move name, " (");
+          name = string_push_str(move name, subview(output, lo, lo + 2));
+          name = string_push_char(move name, 41);
+          out = vec_push::<String>(move out, move name);
+        } else {
+          out = vec_push::<String>(move out, string_from(subview(output, lo, lo + 2)));
+        }
+      } else {
+        let mut path: String = string_with_capacity(3);
+        path = string_push_str(move path, subview(output, lo, lo + 2));
+        path = string_push_char(move path, 92);
+        out = vec_push::<String>(move out, move path);
+      }
+    }
+    a = e + 1;
+  }
+  return move out;
+}
+
+// discoverWindows names: `${label} (${X}:)` or the drive `X:`
+pub fn windows_names(output: str) -> Vec<String> ! alloc
+  requires len(output) <= MAX_TEXT
+  ensures len(output) < 3 ==> len(result) == 0
+{
+  return windows_list(output, true);
+}
+
+// discoverWindows paths: `X:\`
+pub fn windows_paths(output: str) -> Vec<String> ! alloc
+  requires len(output) <= MAX_TEXT
+  ensures len(output) < 3 ==> len(result) == 0
+{
+  return windows_list(output, false);
+}
