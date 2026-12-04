@@ -495,17 +495,38 @@ pub fn assigned(stmts: &[Stmt], out: &mut BTreeSet<String>) {
     }
 }
 
-/// SD47-R27-2: every variable name an expression reads (old(x) as its frozen key and as x).
-fn expr_names(e: &Expr, out: &mut BTreeSet<String>) {
+/// SD47-R27-4: the places an expression reads, as (variable, field path). A read through field selections only
+/// (`h.pl`, `h.pl[i]`, `h.a.b`) names that path; any other use of a variable (bare, call argument, `old(x)`) names it
+/// with the empty path, meaning the whole value.
+fn expr_names(e: &Expr, out: &mut BTreeSet<(String, Vec<String>)>) {
     match e {
-        Expr::Var(v) => { out.insert(v.name.clone()); }
-        Expr::Move(m) => { out.insert(m.name.clone()); }
-        Expr::Spent(_) => { out.insert("spent".to_string()); }
-        Expr::InoutArg(a) => expr_names(&a.expr, out),
+        Expr::Var(v) => { out.insert((v.name.clone(), Vec::new())); }
+        Expr::Move(m) => { out.insert((m.name.clone(), m.fields.clone())); }
+        Expr::Spent(_) => { out.insert(("spent".to_string(), Vec::new())); }
+        Expr::FieldAccess(f) => {
+            let mut path = vec![f.field.clone()];
+            let mut base = f.base.as_ref();
+            while let Expr::FieldAccess(g) = base {
+                path.push(g.field.clone());
+                base = &g.base;
+            }
+            if let Expr::Var(v) = base {
+                path.reverse();
+                out.insert((v.name.clone(), path));
+            } else {
+                expr_names(base, out);
+            }
+        }
+        // a borrowed place (`inout h.pl`) counts its whole root, like a place binding
+        Expr::InoutArg(a) => {
+            let mut inner = BTreeSet::new();
+            expr_names(&a.expr, &mut inner);
+            out.extend(inner.into_iter().map(|(n, _)| (n, Vec::new())));
+        }
         Expr::Call(c) => {
             if let Some((param, _)) = &c.old {
-                out.insert(old_key(param));
-                out.insert(param.clone());
+                out.insert((old_key(param), Vec::new()));
+                out.insert((param.clone(), Vec::new()));
             }
             for a in &c.args {
                 expr_names(a, out);
@@ -527,15 +548,15 @@ fn expr_names(e: &Expr, out: &mut BTreeSet<String>) {
     }
 }
 
-/// SD47-R27-2: every variable name a block reads or writes.
-fn block_names(stmts: &[Stmt], out: &mut BTreeSet<String>) {
+/// SD47-R27-2: every place a block reads or writes (`expr_names`); a written variable is named whole.
+fn block_names(stmts: &[Stmt], out: &mut BTreeSet<(String, Vec<String>)>) {
     for s in stmts {
         match s {
             Stmt::Par(p) => p.calls.iter().for_each(|e| expr_names(e, out)),
-            Stmt::Let(l) => { out.insert(l.name.clone()); expr_names(&l.value, out); }
-            Stmt::Assign(a) => { out.insert(a.name.clone()); expr_names(&a.value, out); }
-            Stmt::IndexAssign(a) => { out.insert(a.name.clone()); expr_names(&a.index, out); expr_names(&a.value, out); }
-            Stmt::FieldAssign(a) => { out.insert(a.name.clone()); expr_names(&a.value, out); }
+            Stmt::Let(l) => { out.insert((l.name.clone(), Vec::new())); expr_names(&l.value, out); }
+            Stmt::Assign(a) => { out.insert((a.name.clone(), Vec::new())); expr_names(&a.value, out); }
+            Stmt::IndexAssign(a) => { out.insert((a.name.clone(), Vec::new())); expr_names(&a.index, out); expr_names(&a.value, out); }
+            Stmt::FieldAssign(a) => { out.insert((a.name.clone(), Vec::new())); expr_names(&a.value, out); }
             Stmt::If(i) => { expr_names(&i.cond, out); block_names(&i.then, out); block_names(&i.els, out); }
             Stmt::While(w) => {
                 expr_names(&w.cond, out);
@@ -8096,10 +8117,41 @@ impl<'a> FnVerifier<'a> {
         Ok(())
     }
 
+    /// SD47-R27-4 (SPEC R-7-8): adds to `out` the atoms of field path `path` of a struct value (`h.pl` ->
+    /// `(Held.pl h)`). A value built by field updates (`Held(turns', (Held.pl h), ...)`, possibly under `ite`) gives the
+    /// atoms of the selected constructor arguments and of the `ite` conditions, not of the sibling fields
+    /// (`Ast::proj_alts`). Returns false for the empty path or when the value is not a struct along the path or
+    /// resolves to too many alternatives (the caller then takes the whole value).
+    fn path_atoms(&self, v: &Val, path: &[String], out: &mut HashSet<Vec<u32>>) -> bool {
+        let (Val::Dt(a, ty), false) = (v, path.is_empty()) else { return false };
+        let (mut terms, mut ty, mut conds) = (vec![a.clone()], ty.clone(), Vec::new());
+        for field in path {
+            let Ok(sf) = self.model.struct_info(&ty) else { return false };
+            let Ok(idx) = self.model.field_index_of(&ty, field, None) else { return false };
+            let Some(fty) = self.model.fields_of(&ty, None).ok().and_then(|fs| fs.get(idx).map(|f| f.1.clone())) else {
+                return false;
+            };
+            let Some(acc) = sf.accs.get(idx) else { return false };
+            let mut next = Vec::new();
+            for t in &terms {
+                let Some(alts) = acc.apply1(t).proj_alts(&mut conds, 64) else { return false };
+                next.extend(alts);
+            }
+            terms = next;
+            ty = fty;
+        }
+        for t in terms.iter().chain(&conds) {
+            t.user_atoms(out);
+        }
+        true
+    }
+
     /// SD47-R27-2 (SPEC R-7-8): a while loop's iteration state keeps out the inherited quantified path facts that
     /// share no atom (constant or field projection chain, `Ast::user_atoms`; shared = one is a prefix of the other)
     /// with any variable the loop reads or writes (condition, invariants with frame and inferred
-    /// clauses, decreases, body; a place binding counts its root). Dropping an assumption only weakens the iteration
+    /// clauses, decreases, body; a place binding counts its root). SD47-R27-4: a variable the loop names only through
+    /// field selections (`h.pl`) relates through the atoms of those fields (`path_atoms`), any other use through the
+    /// whole value, and a related conjunction keeps only its related conjuncts. Dropping an assumption only weakens the iteration
     /// VCs, so it is sound; the state after the loop is rebuilt from `st` and break states get the facts back.
     /// Returns the dropped facts. Nothing is dropped when a named value has a shape whose constants are not listed.
     fn prune_unrelated(&self, w: &ast::While, invs: &[InvRef<'_>], st: &State, b: &mut State) -> Vec<Ast> {
@@ -8129,22 +8181,28 @@ impl<'a> FnVerifier<'a> {
         expr_names(&w.decreases, &mut used);
         block_names(&w.body, &mut used);
         if self.has_cost() {
-            used.insert("spent".to_string());
+            used.insert(("spent".to_string(), Vec::new()));
         }
         let mut rel: HashSet<Vec<u32>> = HashSet::new();
         let mut roots = BTreeSet::new();
-        for n in &used {
+        for (n, path) in std::mem::take(&mut used) {
+            let mut bound = false;
             for places in [&st.places, &b.places] {
-                if let Some(p) = places.get(n) {
+                if let Some(p) = places.get(&n) {
                     place_consts(&p.place, &mut rel);
                     roots.insert(p.place.root().to_string());
+                    bound = true;
                 }
             }
+            // a place binding is related whole, like its root
+            used.insert(if bound { (n, Vec::new()) } else { (n, path) });
         }
-        used.extend(roots);
-        for n in &used {
+        used.extend(roots.into_iter().map(|r| (r, Vec::new())));
+        for (n, path) in &used {
             for v in [b.env.try_get(n), st.env.try_get(n), self.snap.try_get(n)].into_iter().flatten() {
-                if !val_consts(v, &mut rel) {
+                // a field path relates through the projection term of that field (`h.pl` -> `(Held.pl h)`), so facts
+                // about sibling fields (`h.turns`) stay unrelated; a whole use relates through every atom of the value
+                if !self.path_atoms(v, path, &mut rel) && !val_consts(v, &mut rel) {
                     return Vec::new();
                 }
             }
@@ -8152,17 +8210,41 @@ impl<'a> FnVerifier<'a> {
         // An atom of a fact relates to an atom of the loop when one is a prefix of the other (`h` relates to `h.pl`,
         // `h.turns` does not relate to `h.pl`).
         let pref: HashSet<&[u32]> = rel.iter().flat_map(|a| (1..=a.len()).map(move |k| &a[..k])).collect();
-        let mut dropped = Vec::new();
-        b.pc.retain(|f| {
+        let related = |f: &Ast| {
             let mut cs = HashSet::new();
-            let keep = !f.user_atoms(&mut cs)
+            !f.user_atoms(&mut cs)
                 || cs.is_empty()
-                || cs.iter().any(|a| pref.contains(a.as_slice()) || (1..a.len()).any(|k| rel.contains(&a[..k])));
-            if !keep {
-                dropped.push(f.clone());
+                || cs.iter().any(|a| pref.contains(a.as_slice()) || (1..a.len()).any(|k| rel.contains(&a[..k])))
+        };
+        // A conjunction is judged per conjunct (a struct predicate `ok(h)` unfolds to facts over each field), so the
+        // `h.turns` conjuncts drop while the `h.pl` conjuncts stay.
+        fn conjuncts(f: &Ast, out: &mut Vec<Ast>) {
+            if f.is_app() && f.decl_name().as_deref() == Some("and") {
+                for c in f.children() {
+                    conjuncts(&c, out);
+                }
+            } else {
+                out.push(f.clone());
             }
-            keep
-        });
+        }
+        let mut dropped = Vec::new();
+        let mut kept = Vec::new();
+        for f in std::mem::take(&mut b.pc) {
+            if related(&f) {
+                let mut cs = Vec::new();
+                conjuncts(&f, &mut cs);
+                if cs.len() < 2 || cs.iter().all(|c| related(c)) {
+                    kept.push(f);
+                    continue;
+                }
+                for c in cs {
+                    if related(&c) { kept.push(c) } else { dropped.push(c) }
+                }
+            } else {
+                dropped.push(f);
+            }
+        }
+        b.pc = kept;
         dropped
     }
 

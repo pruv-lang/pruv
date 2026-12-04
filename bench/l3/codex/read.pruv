@@ -100,7 +100,7 @@ fn put_turn(inout out: [u8], turn: crate::item::Turn) -> () ! alloc
   crate::output::literal(inout out, "}");
 }
 
-// Kept turns arrive newest first. Render the admitted prefix in chronological order.
+// Kept turns arrive newest first. Keep the admitted prefix, reverse it and render it forwards (hand truncate, reverse).
 pub fn finish(take held: Held, title: str, model: str, more: bool) -> [u8] ! alloc
   requires ok(held) && len(title) <= 100000000 && len(model) <= 100000000
   ensures len(result) >= 24
@@ -136,20 +136,27 @@ pub fn finish(take held: Held, title: str, model: str, more: bool) -> [u8] ! all
     bytes = bytes + plen + rlen;
     kept = kept + 1;
   }
+  let trimmed: bool = kept < count;
+  h.turns.truncate(kept);
+  h.turns.reverse();
   let mut out: [u8] = alloc(0, 0);
   crate::output::literal(inout out, "{\"turns\":[");
   let mut j: i64 = 0;
-  while j < kept
-    invariant 0 <= j && j <= kept && kept <= count && count == len(h.turns) && count <= 200 && ok(h)
+  while j < len(h.turns)
+    invariant 0 <= j && j <= len(h.turns) && len(h.turns) <= 200
+    invariant forall q in 0..len(h.turns): 0 <= h.turns[q].tools && len(h.turns[q].prompt) <= 32768 &&
+      len(h.turns[q].reply) <= 32768 &&
+      (is_some(h.turns[q].created) ==> len(some_val(h.turns[q].created)) == 24) &&
+      (is_some(h.turns[q].completed) ==> len(some_val(h.turns[q].completed)) == 24)
     invariant 10 <= len(out) && len(out) <= 10 + 394001 * j
-    decreases kept - j
+    decreases len(h.turns) - j
   {
     if j > 0 { crate::output::literal(inout out, ","); }
-    put_turn(inout out, vec_get::<crate::item::Turn>(h.turns, kept - 1 - j));
+    put_turn(inout out, vec_get::<crate::item::Turn>(h.turns, j));
     j = j + 1;
   }
   crate::output::literal(inout out, "],\"omittedBefore\":");
-  if more || kept < count { crate::output::literal(inout out, "true"); }
+  if more || trimmed { crate::output::literal(inout out, "true"); }
   else { crate::output::literal(inout out, "false"); }
   if len(model) > 0 { put_str(inout out, ",\"model\":", model); }
   if len(title) > 0 { put_str(inout out, ",\"title\":", title); }
@@ -162,7 +169,7 @@ pub fn finish(take held: Held, title: str, model: str, more: bool) -> [u8] ! all
     crate::output::literal(inout out, "\"items\":[");
     let mut i: i64 = 0;
     while i < h.pl[0]
-      invariant 0 <= i && i <= h.pl[0] && h.plan_seen && ok(h)
+      invariant 0 <= i && i <= h.pl[0] && h.pl[0] <= 30 && crate::plan::items_ok(h.pl) && len(h.pb) == 18024 && h.pl[62] <= 18000
       invariant 24 <= len(out) && len(out) <= 1300000000 + 108012 * i
       decreases h.pl[0] - i
     {

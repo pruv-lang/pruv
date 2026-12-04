@@ -1014,8 +1014,85 @@ impl Ast {
         false
     }
 
+    /// SD47-R27-4: the possible values of a field projection `self` with datatype accessors over constructors
+    /// resolved: `acc_k(C(x0, .., xn))` is `xk`, `acc(ite(c, x, y))` is the values of `acc(x)` and `acc(y)` (each `c` is
+    /// pushed to `conds`), recursively through nested accessors. A term that does not resolve is its own value. None
+    /// when more than `cap` values arise.
+    pub fn proj_alts(&self, conds: &mut Vec<Ast>, cap: usize) -> Option<Vec<Ast>> {
+        let c = self.z.raw();
+        if self.kind() != K_APP || self.num_args() != 1 {
+            return Some(vec![self.clone()]);
+        }
+        // SAFETY: S1 S2 — kind()==APP checked above.
+        let acc = unsafe { nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, self.raw)))) };
+        // SAFETY: S1 S2.
+        if unsafe { z::Z3_get_decl_kind(c, acc) } != z::DeclKind::DtAccessor {
+            return Some(vec![self.clone()]);
+        }
+        let mut out = Vec::new();
+        let mut todo: Vec<Ast> = self.arg(0).proj_alts(conds, cap)?;
+        while let Some(inner) = todo.pop() {
+            if out.len() + todo.len() > cap {
+                return None;
+            }
+            if inner.kind() == K_APP && inner.decl_name().as_deref() == Some("if") && inner.num_args() == 3 {
+                conds.push(inner.arg(0));
+                todo.push(inner.arg(1));
+                todo.push(inner.arg(2));
+                continue;
+            }
+            let mut hit = None;
+            if inner.kind() == K_APP {
+                // SAFETY: S1 S2 — kind()==APP; the sort is a datatype when the decl kind is DtConstructor, and the
+                // indices stay within the counts Z3 reports.
+                unsafe {
+                    let ctor = nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, inner.raw))));
+                    if z::Z3_get_decl_kind(c, ctor) == z::DeclKind::DtConstructor {
+                        let sort = nn(z::Z3_get_sort(c, inner.raw));
+                        for j in 0..z::Z3_get_datatype_sort_num_constructors(c, sort) {
+                            let cj = nn(z::Z3_get_datatype_sort_constructor(c, sort, j));
+                            if !z::Z3_is_eq_func_decl(c, cj, ctor) {
+                                continue;
+                            }
+                            for k in 0..inner.num_args() {
+                                let ak = nn(z::Z3_get_datatype_sort_constructor_accessor(c, sort, j, k as c_uint));
+                                if z::Z3_is_eq_func_decl(c, ak, acc) {
+                                    hit = Some(inner.arg(k));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            match hit {
+                Some(x) => out.extend(x.proj_alts(conds, cap)?),
+                // SAFETY: S1 S2 — `acc` is a unary decl of this context and `inner` has its domain sort.
+                None => out.push(unsafe { self.z.wrap(nn(z::Z3_mk_app(c, acc, 1, &inner.raw))) }),
+            }
+        }
+        Some(out)
+    }
+
+    /// SD47-R27-4: whether `self` is a constructor, `ite` or datatype accessor application, so a projection of it
+    /// may resolve through `proj_alts`.
+    fn resolvable(&self) -> bool {
+        if self.kind() != K_APP {
+            return false;
+        }
+        if self.decl_name().as_deref() == Some("if") {
+            return true;
+        }
+        let c = self.z.raw();
+        // SAFETY: S1 S2 — kind()==APP checked above.
+        unsafe {
+            let d = nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, self.raw))));
+            matches!(z::Z3_get_decl_kind(c, d), z::DeclKind::DtConstructor | z::DeclKind::DtAccessor)
+        }
+    }
+
     /// SD47-R27-2: the atoms of `self`, added to `out`, descending into quantifier bodies and patterns. An atom is an
-    /// uninterpreted constant or an uninterpreted unary function (a field or buffer projection) applied to an atom,
+    /// uninterpreted constant or an uninterpreted unary function or datatype accessor (a field or buffer projection)
+    /// applied to an atom,
     /// taken maximal; it is stored as the ids of its chain from the constant outwards. Returns whether a quantifier
     /// occurs.
     pub fn user_atoms(&self, out: &mut HashSet<Vec<u32>>) -> bool {
@@ -1024,7 +1101,8 @@ impl Ast {
             // SAFETY: S1 S2 — callers check kind()==APP.
             unsafe {
                 let d = nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, n.raw))));
-                z::Z3_get_decl_kind(c, d) == z::DeclKind::Uninterpreted
+                // SD47-R27-4: a datatype accessor (struct field of a datatype-encoded struct) is a projection too
+                matches!(z::Z3_get_decl_kind(c, d), z::DeclKind::Uninterpreted | z::DeclKind::DtAccessor)
             }
         };
         let chain = |n: &Ast| -> Option<Vec<u32>> {
@@ -1056,6 +1134,18 @@ impl Ast {
                     if let Some(ids) = chain(&n) {
                         out.insert(ids);
                         continue;
+                    }
+                    // SD47-R27-4: a field read of a field update (`Held.turns(Held(t', Held.pl h, ..))`) has the
+                    // atoms of the selected field only, not of its siblings
+                    if n.num_args() == 1 && Self::resolvable(&n.arg(0)) {
+                        let mut conds = Vec::new();
+                        if let Some(alts) = n.proj_alts(&mut conds, 64) {
+                            if !(alts.len() == 1 && alts[0].same(&n)) {
+                                todo.extend(alts);
+                                todo.extend(conds);
+                                continue;
+                            }
+                        }
                     }
                     for i in 0..n.num_args() {
                         todo.push(n.arg(i));
