@@ -1,0 +1,404 @@
+// LMAP-AQ: the form checks of Lair 6b68cbdf src/logic/elicitation.ts (ELICITATION_TEXT, points, calendarDate,
+// validDate, validDateTime, validEmail, validUri and the text branch of checkElicitationContent as text_problem),
+// ported from hand/elicitform.rs with the same structure (README.md has the piece table). Every check walks the UTF-8
+// bytes of a `str`: all regexes are ASCII (`\d` without `u` is [0-9]), so byte loops are exact. text_problem codes:
+// 0 ok, 1 tooLong (ELICITATION_TEXT), 2 minLength, 3 tooLong (maxLength), 4 email, 5 uri, 6 date, 7 dateTime;
+// min / max -1 = undefined; format 0 = undefined, 1 email, 2 uri, 3 date, 4 date-time.
+
+// ELICITATION_TEXT (a fn: `pub const` is not exported, LMAPAL-G2).
+pub fn elicitation_text() -> i64
+  ensures result == 4000
+{
+  return 4000;
+}
+
+// Code points of `value` (the schema length): bytes that do not continue a UTF-8 sequence.
+pub fn points(value: str) -> i64
+  ensures 0 <= result && result <= len(value)
+  ensures (forall q in 0..len(value): value[q] < 128) ==> result == len(value)
+{
+  let mut total: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(value)
+    invariant 0 <= k && k <= len(value) && 0 <= total && total <= k
+    invariant (forall q in 0..k: value[q] < 128) ==> total == k
+    decreases len(value) - k
+  {
+    if value[k] < 128 || value[k] >= 192 {
+      total = total + 1;
+    }
+    k = k + 1;
+  }
+  return total;
+}
+
+// A real calendar date (leap years included).
+pub fn calendar_date(year: i64, month: i64, day: i64) -> bool
+  requires 0 <= year
+  ensures result == (1 <= month && month <= 12 && 1 <= day
+    && (day <= 28
+      || (day == 29 && (month != 2 || (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))))
+      || (day == 30 && month != 2)
+      || (day == 31 && (month == 1 || month == 3 || month == 5 || month == 7 || month == 8 || month == 10 || month == 12))))
+{
+  if month < 1 || month > 12 || day < 1 {
+    return false;
+  }
+  let leap: bool = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+  let mut feb: i64 = 28;
+  if leap {
+    feb = 29;
+  }
+  let days: [i64; 12] = [31, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= days[month - 1];
+}
+
+// ---------------------------------------------------------------- byte classes
+pub fn is_digit(c: i64) -> bool
+  ensures result == (48 <= c && c <= 57)
+{
+  return 48 <= c && c <= 57;
+}
+
+pub fn is_alpha(c: i64) -> bool
+  ensures result == ((65 <= c && c <= 90) || (97 <= c && c <= 122))
+{
+  return (65 <= c && c <= 90) || (97 <= c && c <= 122);
+}
+
+pub fn is_alnum(c: i64) -> bool
+  ensures result == ((48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122))
+{
+  return is_digit(c) || is_alpha(c);
+}
+
+fn is_hex(c: i64) -> bool
+  ensures result == ((48 <= c && c <= 57) || (65 <= c && c <= 70) || (97 <= c && c <= 102))
+{
+  return is_digit(c) || (65 <= c && c <= 70) || (97 <= c && c <= 102);
+}
+
+// `[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]` (dot-atom text)
+fn is_atext(c: i64) -> bool
+  ensures result ==> c < 128 && c != 46 && c != 64
+  ensures is_alnum(c) ==> result
+{
+  return is_alnum(c)
+    || c == 33 || c == 35 || c == 36 || c == 37 || c == 38 || c == 39 || c == 42 || c == 43
+    || c == 47 || c == 61 || c == 63 || c == 94 || c == 95 || c == 96 || c == 123 || c == 124
+    || c == 125 || c == 126 || c == 45;
+}
+
+// `[A-Za-z0-9+.-]` (scheme after the first letter)
+fn is_scheme(c: i64) -> bool
+  ensures result ==> c != 58
+{
+  return is_alnum(c) || c == 43 || c == 46 || c == 45;
+}
+
+// `[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]`
+fn is_uri(c: i64) -> bool
+  ensures result ==> c < 128
+  ensures is_alnum(c) || c == 58 ==> result
+{
+  return is_alnum(c)
+    || c == 45 || c == 46 || c == 95 || c == 126 || c == 58 || c == 47 || c == 63 || c == 35
+    || c == 91 || c == 93 || c == 64 || c == 33 || c == 36 || c == 38 || c == 39 || c == 40
+    || c == 41 || c == 42 || c == 43 || c == 44 || c == 59 || c == 61 || c == 37;
+}
+
+// ---------------------------------------------------------------- dates
+// `Number` of the two digits at `at`.
+fn two(s: str, at: i64) -> i64
+  requires 0 <= at && at + 1 < len(s)
+  requires is_digit(s[at]) && is_digit(s[at + 1])
+  ensures result == (s[at] - 48) * 10 + (s[at + 1] - 48)
+  ensures 0 <= result && result <= 99
+{
+  return (s[at] - 48) * 10 + (s[at + 1] - 48);
+}
+
+// `\d{4}-\d{2}-\d{2}` at s[at..at + 10] and a calendar date (validDate on match[1]).
+fn date_at(s: str, at: i64) -> bool
+  requires 0 <= at && at + 10 <= len(s)
+  ensures result ==> s[at + 4] == 45 && s[at + 7] == 45 && is_digit(s[at]) && is_digit(s[at + 9])
+  ensures (is_digit(s[at]) && is_digit(s[at + 1]) && is_digit(s[at + 2]) && is_digit(s[at + 3]) && s[at + 4] == 45
+    && s[at + 5] == 48 && s[at + 6] == 49 && s[at + 7] == 45 && s[at + 8] == 48 && s[at + 9] == 49) ==> result
+{
+  if !is_digit(s[at]) || !is_digit(s[at + 1]) || !is_digit(s[at + 2]) || !is_digit(s[at + 3]) || s[at + 4] != 45
+    || !is_digit(s[at + 5]) || !is_digit(s[at + 6]) || s[at + 7] != 45 || !is_digit(s[at + 8])
+    || !is_digit(s[at + 9])
+  {
+    return false;
+  }
+  return calendar_date(two(s, at) * 100 + two(s, at + 2), two(s, at + 5), two(s, at + 8));
+}
+
+// `\d{2}` at `at`.
+fn two_digits(s: str, at: i64) -> bool
+  requires 0 <= at && at + 1 < len(s)
+  ensures result == (is_digit(s[at]) && is_digit(s[at + 1]))
+{
+  return is_digit(s[at]) && is_digit(s[at + 1]);
+}
+
+pub fn valid_date(value: str) -> bool
+  ensures result ==> len(value) == 10 && value[4] == 45 && value[7] == 45 && is_digit(value[0]) && is_digit(value[9])
+  ensures (len(value) == 10 && is_digit(value[0]) && is_digit(value[1]) && is_digit(value[2]) && is_digit(value[3])
+    && value[4] == 45 && value[5] == 48 && value[6] == 49 && value[7] == 45 && value[8] == 48 && value[9] == 49) ==> result
+{
+  return len(value) == 10 && date_at(value, 0);
+}
+
+// RFC 3339 date-time: `^(\d{4}-\d{2}-\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|[+-](\d{2}):(\d{2}))$`, a
+// calendar date, hour <= 23, minute and second <= 59, zone hour <= 23 and zone minute <= 59.
+pub fn valid_date_time(value: str) -> bool
+  ensures result ==> len(value) >= 20 && value[4] == 45 && value[7] == 45 && (value[10] == 84 || value[10] == 116)
+    && value[13] == 58 && value[16] == 58
+  ensures (len(value) == 20 && is_digit(value[0]) && is_digit(value[1]) && is_digit(value[2]) && is_digit(value[3])
+    && value[4] == 45 && value[5] == 48 && value[6] == 49 && value[7] == 45 && value[8] == 48 && value[9] == 49
+    && value[10] == 84 && value[11] == 48 && value[12] == 48
+    && value[13] == 58 && value[14] == 48 && value[15] == 48 && value[16] == 58 && value[17] == 48 && value[18] == 48
+    && value[19] == 90) ==> result
+{
+  let n: i64 = len(value);
+  if n < 20 || !date_at(value, 0) {
+    return false;
+  }
+  if (value[10] != 84 && value[10] != 116) || !two_digits(value, 11) || value[13] != 58 || !two_digits(value, 14)
+    || value[16] != 58 || !two_digits(value, 17)
+  {
+    return false;
+  }
+  let mut k: i64 = 19;
+  if value[k] == 46 {
+    k = k + 1;
+    let from: i64 = k;
+    while k < n && is_digit(value[k])
+      invariant from <= k && k <= n
+      decreases n - k
+    {
+      k = k + 1;
+    }
+    if k == from {
+      return false;
+    }
+  }
+  if k >= n {
+    return false;
+  }
+  let mut zoned: bool = false;
+  if (value[k] == 90 || value[k] == 122) && k + 1 == n {
+    zoned = false;
+  } else if (value[k] == 43 || value[k] == 45) && k + 6 == n && two_digits(value, k + 1) && value[k + 3] == 58
+    && two_digits(value, k + 4)
+  {
+    zoned = true;
+  } else {
+    return false;
+  }
+  if two(value, 11) > 23 || two(value, 14) > 59 || two(value, 17) > 59 {
+    return false;
+  }
+  return !zoned || (two(value, k + 1) <= 23 && two(value, k + 4) <= 59);
+}
+
+// ---------------------------------------------------------------- email
+// `^[atext]+(?:\.[atext]+)*$` on s[lo..hi]
+fn dot_atom(s: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+  ensures result ==> lo < hi && s[lo] != 46 && s[hi - 1] != 46
+  ensures result ==> (forall q in lo..hi: s[q] < 128)
+  ensures (lo < hi && (forall q in lo..hi: is_alnum(s[q]))) ==> result
+{
+  if lo == hi {
+    return false;
+  }
+  let mut dot: bool = true;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi
+    invariant forall q in lo..k: s[q] < 128
+    invariant dot == (k == lo || s[k - 1] == 46)
+    invariant k > lo ==> s[lo] != 46
+    invariant (forall q in lo..k: is_alnum(s[q])) ==> dot == (k == lo)
+    decreases hi - k
+  {
+    if s[k] == 46 {
+      if dot {
+        return false;
+      }
+      dot = true;
+    } else if is_atext(s[k]) {
+      dot = false;
+    } else {
+      return false;
+    }
+    k = k + 1;
+  }
+  return !dot;
+}
+
+// `^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$` on s[lo..hi]
+fn label(s: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+  ensures result ==> 1 <= hi - lo && hi - lo <= 63 && is_alnum(s[lo]) && is_alnum(s[hi - 1])
+  ensures (1 <= hi - lo && hi - lo <= 63 && (forall q in lo..hi: is_alnum(s[q]))) ==> result
+{
+  if hi - lo < 1 || hi - lo > 63 || !is_alnum(s[lo]) || !is_alnum(s[hi - 1]) {
+    return false;
+  }
+  let mut k: i64 = lo + 1;
+  while k + 1 < hi
+    invariant lo + 1 <= k && k <= hi
+    decreases hi - k
+  {
+    if !is_alnum(s[k]) && s[k] != 45 {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// A strict subset: an unquoted dot-atom local part and two or more dot-separated domain labels.
+pub fn valid_email(value: str) -> bool
+  ensures result ==> len(value) >= 3 && value[0] != 64 && value[0] != 46
+{
+  let n: i64 = len(value);
+  // indexOf('@'): at == n is -1
+  let mut at: i64 = 0;
+  while at < n && value[at] != 64
+    invariant 0 <= at && at <= n
+    invariant forall q in 0..at: value[q] != 64
+    decreases n - at
+  {
+    at = at + 1;
+  }
+  if at == n || at < 1 {
+    return false;
+  }
+  // at !== lastIndexOf('@')
+  let mut k: i64 = at + 1;
+  while k < n
+    invariant at + 1 <= k && k <= n
+    invariant forall q in at + 1..k: value[q] != 64
+    decreases n - k
+  {
+    if value[k] == 64 {
+      return false;
+    }
+    k = k + 1;
+  }
+  // the regex first: it admits ASCII only, so the byte length below is local.length
+  if !dot_atom(value, 0, at) || at > 64 {
+    return false;
+  }
+  // split('.'): every label, and at least two
+  let mut labels: i64 = 0;
+  let mut lo: i64 = at + 1;
+  while lo <= n
+    invariant at + 1 <= lo && lo <= n && 0 <= labels && labels <= lo
+    invariant labels == 0 ==> lo == at + 1
+    decreases n + 1 - lo
+  {
+    let mut hi: i64 = lo;
+    while hi < n && value[hi] != 46
+      invariant lo <= hi && hi <= n
+      invariant forall q in lo..hi: value[q] != 46
+      decreases n - hi
+    {
+      hi = hi + 1;
+    }
+    if !label(value, lo, hi) {
+      return false;
+    }
+    labels = labels + 1;
+    if hi == n {
+      break;
+    }
+    lo = hi + 1;
+  }
+  return labels >= 2;
+}
+
+// ---------------------------------------------------------------- uri
+// RFC 3986 URI with a scheme: allowed characters, `%HH` only, at most one `#`, `[` and `]` in pairs.
+pub fn valid_uri(value: str) -> bool
+  ensures result ==> len(value) >= 2 && is_alpha(value[0])
+  ensures result ==> (forall q in 0..len(value): value[q] < 128)
+  ensures (len(value) == 2 && is_alpha(value[0]) && value[1] == 58) ==> result
+{
+  let n: i64 = len(value);
+  // ^[A-Za-z][A-Za-z0-9+.-]*:
+  if n == 0 || !is_alpha(value[0]) {
+    return false;
+  }
+  let mut k: i64 = 1;
+  while k < n && is_scheme(value[k])
+    invariant 1 <= k && k <= n
+    invariant forall q in 1..k: is_scheme(value[q])
+    decreases n - k
+  {
+    k = k + 1;
+  }
+  if k == n || value[k] != 58 {
+    return false;
+  }
+  // ^[class]*$, %(?![0-9A-Fa-f]{2}), the `#` count and the `[`/`]` count in one pass
+  let mut hashes: i64 = 0;
+  let mut brackets: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && 0 <= hashes && hashes <= i && 0 <= brackets && brackets <= i
+    invariant forall q in 0..i: value[q] < 128
+    invariant (forall q in 0..i: value[q] != 35 && value[q] != 91 && value[q] != 93) ==> hashes == 0 && brackets == 0
+    decreases n - i
+  {
+    let c: i64 = value[i];
+    if !is_uri(c) {
+      return false;
+    }
+    if c == 37 && !(i + 2 < n && is_hex(value[i + 1]) && is_hex(value[i + 2])) {
+      return false;
+    }
+    if c == 35 {
+      hashes = hashes + 1;
+    }
+    if c == 91 || c == 93 {
+      brackets = brackets + 1;
+    }
+    i = i + 1;
+  }
+  return hashes <= 1 && brackets % 2 == 0;
+}
+
+// ---------------------------------------------------------------- the text branch of checkElicitationContent
+// Lines 103-110 (after `typeof value !== 'string'`, which a `str` cannot fail) as a reason code.
+pub fn text_problem(value: str, min: i64, max: i64, format: i64) -> i64
+  requires -1 <= min && -1 <= max && 0 <= format && format <= 4
+  ensures 0 <= result && result <= 7
+  ensures result == 1 ==> len(value) > 4000
+  ensures result == 2 ==> min >= 1
+  ensures result == 3 ==> max != -1 && max < len(value)
+  ensures (len(value) <= 4000 && min == -1 && max == -1 && format == 0) ==> result == 0
+  ensures (forall q in 0..len(value): value[q] < 128) ==> ((result == 1) == (len(value) > 4000))
+  ensures ((forall q in 0..len(value): value[q] < 128) && len(value) <= 4000 && min != -1 && len(value) < min) ==> result == 2
+{
+  if points(value) > elicitation_text() {
+    return 1;
+  } else if min != -1 && points(value) < min {
+    return 2;
+  } else if max != -1 && points(value) > max {
+    return 3;
+  } else if format == 1 && !valid_email(value) {
+    return 4;
+  } else if format == 2 && !valid_uri(value) {
+    return 5;
+  } else if format == 3 && !valid_date(value) {
+    return 6;
+  } else if format == 4 && !valid_date_time(value) {
+    return 7;
+  }
+  return 0;
+}
