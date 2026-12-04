@@ -839,10 +839,15 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                     // straight-line overlap list below); checked per element after that field's descriptor check
                     let mut inouts: Vec<_> = owned_regions.iter().filter(|r| p.take || r.3)
                         .map(|(a,n,e,_)| (a.clone(), n.clone(), *e)).collect();
+                    // LMAPAL-G3: an element buffer must not alias a taken [u8] block either (its capacity bytes,
+                    // loaded in the straight-line overlap block, which runs before these checks)
                     for o in f.params.iter().filter(|o| o.mode_pos.is_some()
+                        || take_bytes(o) && o.name != p.name
                         || tuple_inputs && p.take && (is_array_name(&o.ty) || o.ty == "str")) {
                         let oq = mangle(&o.name);
-                        if crate::llvmgen::host_state(tt, o).is_some() {
+                        if take_bytes(o) {
+                            inouts.push((format!("%buf.{oq}"), format!("%cap.{oq}"), 1));
+                        } else if crate::llvmgen::host_state(tt, o).is_some() {
                             inouts.extend(state_regions.iter().cloned());
                         } else if is_array_name(&o.ty) || o.ty == "str" {
                             let eb = if o.ty == "array_u8" || o.ty == "array_bool" || o.ty == "str" { 1 } else if o.ty == "array_u16" { 2 } else { 8 };
@@ -856,7 +861,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                     } else {
                         let disp = m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
                         let msg_fn = m.string(&disp);
-                        let msg = m.string(if tuple_inputs || multiple_takes { "overlapping argument storage" } else { "inout argument overlaps another argument" });
+                        let msg = m.string(if tuple_inputs || multiple_takes || f.params.iter().any(take_bytes) { "overlapping argument storage" } else { "inout argument overlaps another argument" });
                         m.overlap = true;
                         Some((msg_fn, msg))
                     };
@@ -1012,7 +1017,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 let eb = if p.ty == "array_u8" || p.ty == "array_bool" || p.ty == "str" { 1 } else if p.ty == "array_u16" { 2 } else { 8 };
                 if multiple_takes && p.take { taken.insert(ptrs.len()); }
                 ptrs.push((format!("%a.{}.a", q), format!("%a.{}.n", q), eb, io));
-            } else if take_bytes(p) || crate::llvmgen::host_descriptor(tt, &p.ty) && (crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes) {
+            } else if take_bytes(p) || crate::llvmgen::host_descriptor(tt, &p.ty) && (crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes || any_bytes) {
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
                 if tuple_inputs { continue; }
                 let sz = owned_layout(&p.ty, tt).0;
