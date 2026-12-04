@@ -192,7 +192,7 @@ Tightened after the debate (`0d3535db`):
 
 ## 8. Existing work
 
-- DB63 (grok RPC) and DB64 (budget M12 slab) were stopped unmerged. Their worktrees are removed and the branches kept as reference for the grok and budget ports:
+- DB63 (grok RPC) and DB64 (budget M12 slab) were stopped unmerged. Their worktrees are removed; the branches were archived as a git bundle (2026-12-05, old_wip_branches_20261205.bundle in the internal archive) and deleted:
   - `lair/db63-brief-grok-rpc-lines-5778` has no commits of its own. Its uncommitted diff (grok `rpc.pruv`, `perf/hand_rpc.rs`, `perf/perf_root.pruv`, `perf/run_perf.py`) and notes are kept in the local work records, not in git.
   - `lair/db64-brief-budget-m12-typed-fcff` ends at `998a5f60`. Its perf gate failed on 18 of 74 cells (RSS 1.38x at M, 1.56x at L). The causes support this plan: a 96-byte `WireNode` because there is no value enum (G-DB64-3, gap V), `encode_key`/`words_array` allocations (G-DB64-7), `bud_vwords` needing an `inout` Vec API (G-DB64-8), and a node built per field in the R cell (G-DB64-9).
 - L3-1..L3-10 test suites, fixtures and hand Rust lanes stay. They are the oracle and baseline harness for the reset.
@@ -506,6 +506,9 @@ Tightened after the debate (`0d3535db`):
 - LMAP-CH gate tables (remote-channels.ts + host-admin.ts @ cabeafa5): bench/l3/gatetables, 8 fns, fixed-table direct
   lookup (STRCOPY-F1), 15,605 judged cases 0 diffs on rs/rust and rs/llvm, 10/10 mutants killed, structure diff 0;
   perf Mac only (PC remeasure owed): rs/rust ~1.0x hand, rs/llvm host_admin_level ~2.4x (M) / 1.3x (L) slower.
+
+- e52 (2026-12-05): LMAP-CI raiseverdict (6,464 cases 0 diff both back ends, 13/13 mutants), LMAP-CJ diagfill (3084 cases, 11/11), LMAP-CK schedevent (4870 cases, 15/15; rs/llvm Option entry owed to LGOPTSTR-L1), LMAP-CL guestroute (4750 cases, 14/14), LMAP-CN relnotesseen (4059 cases, 14/14), LMAP-CQ contintext (3192 cases, 17/17; `[bool]` on rs/llvm), LMAP-CP extractver (5753 cases, 15/15; LMAPCP-P1 smoke 1.55 owed to REMEAS-2), LMAP-CM echoredact (9436 cases, 30/30), LMAP-CF memsimilar (3038 cases rs/rust, 7/7; rs/llvm off, LMAPCF-G3), LMAP-CO pngraw (3901 cases both, 14/14). All hand-first, structure diff 0, no unexplained differences; perf smoke only, counted in REMEAS-2.
+- e52 language: LG-REC-OUT-F (R-6f-16 struct entry results with String / Option<String> fields on rs/rust, R-6g6-3a string_eq over a str subview, R-6g9-3a `[T; 0] = []`); LG-SET-1 (rs/llvm HashSet<i64>/HashSet<String> locals on the shared native table; LGLLVM9-M1 closed; map_contains -> lane F).
 
 ## 9. Toward replacing Lair
 
