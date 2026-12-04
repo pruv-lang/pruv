@@ -1,0 +1,529 @@
+// LMAP-AS: Lair 6b68cbdf src/desktop/browser/tab-suspend.ts (DEFAULT_BUDGET, DEFAULT_AFTER_MS, DEFAULT_IDLE_MS,
+// RETRY_MS, suspendConfig with its `whole`, planSuspend; createSuspender is not ported) and src/remote/reply-parts.ts
+// (REPLY_PART_MIN, REPLY_PART_SIZE, replyParts), ported from hand/suspendparts.rs with the same structure. Constants are
+// fns (LMAPAL-G2). Text is UTF-8 (`str`); JS `.length` / `slice` count UTF-16 units and are counted by hand. `trim()`
+// is ASCII here (KD-1). The tab list comes as per-field params (LMAPAM-P1); the plan is two per-field entries.
+// README.md has the structure table and the known differences.
+
+// Times and counts the contracts take: |x| <= 2^50, so every sum below is exact in i64 and in a JS number.
+pub const TIME_LIMIT: i64 = 1125899906842624;
+// Lists and texts shorter than this (vec_push / string_push_int room).
+pub const LIST_LIMIT: i64 = 1073741824;
+// Strings being built stay shorter than this.
+pub const OUT_LIMIT: i64 = 68719476736;
+
+// ---------------------------------------------------------------- tab-suspend.ts constants
+pub fn default_budget() -> i64
+  ensures result == 5
+{
+  return 5;
+}
+
+pub fn default_after_ms() -> i64
+  ensures result == 300000
+{
+  return 5 * 60 * 1000;
+}
+
+pub fn default_idle_ms() -> i64
+  ensures result == 900000
+{
+  return 15 * 60 * 1000;
+}
+
+pub fn retry_ms() -> i64
+  ensures result == 30000
+{
+  return 30000;
+}
+
+// ---------------------------------------------------------------- suspendConfig
+pub struct SuspendConfig { budget: i64, after_ms: i64, idle_ms: i64 }
+
+// the ASCII part of the JS `trim()` set (KD-1: JS also trims the Unicode spaces)
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// raw !== undefined && /^\d{1,9}$/.test(raw.trim()) ? Number(raw.trim()) : fallback; `set` is raw !== undefined
+// (an `Option<String>` entry param is refused, README LMAPAS-G1, so each env value is a (set, raw) pair)
+fn whole(set: bool, raw: str, fallback: i64) -> i64
+  ensures !set ==> result == fallback
+  ensures result == fallback || (0 <= result && result <= 999999999)
+{
+  if !set {
+    return fallback;
+  }
+  let mut lo: i64 = 0;
+  let mut hi: i64 = len(raw);
+  while lo < hi && is_space(raw[lo])
+    invariant 0 <= lo && lo <= hi && hi == len(raw)
+    decreases hi - lo
+  {
+    lo = lo + 1;
+  }
+  while hi > lo && is_space(raw[hi - 1])
+    invariant 0 <= lo && lo <= hi && hi <= len(raw)
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  if hi - lo < 1 || hi - lo > 9 {
+    return fallback;
+  }
+  let mut value: i64 = 0;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && hi - lo <= 9 && hi <= len(raw)
+    invariant 0 <= value
+    invariant (k - lo == 0 ==> value <= 0) && (k - lo == 1 ==> value <= 9) && (k - lo == 2 ==> value <= 99) && (k - lo == 3 ==> value <= 999) && (k - lo == 4 ==> value <= 9999) && (k - lo == 5 ==> value <= 99999) && (k - lo == 6 ==> value <= 999999) && (k - lo == 7 ==> value <= 9999999) && (k - lo == 8 ==> value <= 99999999) && (k - lo == 9 ==> value <= 999999999)
+    decreases hi - k
+  {
+    let c: i64 = raw[k];
+    if c < 48 || c > 57 {
+      return fallback;
+    }
+    value = value * 10 + (c - 48);
+    k = k + 1;
+  }
+  return value;
+}
+
+// env.LAIR_BROWSER_LIVE_BUDGET, env.LAIR_BROWSER_SUSPEND_AFTER_MS, env.LAIR_BROWSER_IDLE_SUSPEND_MS
+pub fn suspend_config(budget_set: bool, live_budget: str, after_set: bool, suspend_after_ms: str, idle_set: bool,
+                      idle_suspend_ms: str) -> SuspendConfig
+  ensures !budget_set ==> result.budget == 5
+  ensures !after_set ==> result.after_ms == 300000
+  ensures !idle_set ==> result.idle_ms == 900000
+  ensures 0 <= result.budget && result.budget <= 999999999 && 0 <= result.after_ms && result.after_ms <= 999999999
+  ensures 0 <= result.idle_ms && result.idle_ms <= 999999999
+{
+  return SuspendConfig { budget: whole(budget_set, live_budget, default_budget()),
+                         after_ms: whole(after_set, suspend_after_ms, default_after_ms()),
+                         idle_ms: whole(idle_set, idle_suspend_ms, default_idle_ms()) };
+}
+
+// ---------------------------------------------------------------- planSuspend
+pub struct SuspendPlan { suspend: Vec<i64>, recheck_at: Option<i64> }
+
+// Number(a.agent) - Number(b.agent) || a.lastUsed - b.lastUsed > 0: tab `a` sorts after tab `b`
+fn sorts_after(last_used: Vec<i64>, agent: Vec<bool>, a: i64, b: i64) -> bool
+  requires len(agent) == len(last_used) && 0 <= a && a < len(last_used) && 0 <= b && b < len(last_used)
+{
+  let x: bool = vec_get::<bool>(agent, a);
+  let y: bool = vec_get::<bool>(agent, b);
+  if x != y {
+    return x;
+  }
+  return vec_get::<i64>(last_used, a) > vec_get::<i64>(last_used, b);
+}
+
+// Array.prototype.sort is stable: a bottom-up merge sort of tab indices, the left run first on ties.
+fn stable_order(take order: Vec<i64>, last_used: Vec<i64>, agent: Vec<bool>) -> Vec<i64> ! alloc
+  requires len(agent) == len(last_used) && len(order) < LIST_LIMIT
+  requires forall q in 0..len(order): 0 <= order[q] && order[q] < len(last_used)
+  ensures len(result) == len(order)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(last_used)
+{
+  let m: i64 = len(last_used);
+  let n: i64 = len(order);
+  let mut src: Vec<i64> = move order;
+  let mut width: i64 = 1;
+  while width < n
+    invariant 1 <= width && len(src) == n
+    invariant forall q in 0..len(src): 0 <= src[q] && src[q] < m
+    decreases n - width
+  {
+    let mut dst: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout dst, n);
+    let mut lo: i64 = 0;
+    while lo < n
+      invariant 0 <= lo && lo <= n && len(dst) == lo && len(src) == n
+      invariant forall q in 0..len(dst): 0 <= dst[q] && dst[q] < m
+      decreases n - lo
+    {
+      let mut mid: i64 = n;
+      if lo + width < n {
+        mid = lo + width;
+      }
+      let mut hi: i64 = n;
+      if mid + width < n {
+        hi = mid + width;
+      }
+      let mut i: i64 = lo;
+      let mut j: i64 = mid;
+      while i < mid || j < hi
+        invariant lo <= i && i <= mid && mid <= j && j <= hi && hi <= n && len(dst) == i + j - mid && len(src) == n
+        invariant forall q in 0..len(dst): 0 <= dst[q] && dst[q] < m
+        decreases (mid - i) + (hi - j)
+      {
+        if j >= hi || (i < mid && !sorts_after(last_used, agent, vec_get::<i64>(src, i), vec_get::<i64>(src, j))) {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, i));
+          i = i + 1;
+        } else {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, j));
+          j = j + 1;
+        }
+      }
+      lo = hi;
+    }
+    src = move dst;
+    width = width * 2;
+  }
+  return move src;
+}
+
+// later(at): recheckAt = recheckAt === null ? at : Math.min(recheckAt, at)
+fn later(recheck_at: Option<i64>, at: i64) -> Option<i64>
+  ensures is_some(result) && some_val(result) <= at
+  ensures !is_some(recheck_at) ==> some_val(result) == at
+  ensures is_some(recheck_at) ==> (some_val(result) == at || some_val(result) == some_val(recheck_at))
+{
+  match recheck_at {
+    None => {
+      return Some(at);
+    }
+    Some(v) => {
+      if at < v {
+        return Some(at);
+      }
+      return Some(v);
+    }
+  }
+}
+
+// idle[k] is { lastUsed: last_used[k], agent: agent[k], blocked: blocked[k] }; `suspend` holds indices into idle.
+fn plan_suspend(last_used: Vec<i64>, agent: Vec<bool>, blocked: Vec<bool>, budget: i64, after_ms: i64, idle_ms: i64,
+                now: i64) -> SuspendPlan ! alloc
+  requires len(agent) == len(last_used) && len(blocked) == len(last_used) && len(last_used) < LIST_LIMIT
+  requires forall q in 0..len(last_used): -TIME_LIMIT <= last_used[q] && last_used[q] <= TIME_LIMIT
+  requires -TIME_LIMIT <= budget && budget <= TIME_LIMIT && -TIME_LIMIT <= after_ms && after_ms <= TIME_LIMIT
+  requires -TIME_LIMIT <= idle_ms && idle_ms <= TIME_LIMIT && -TIME_LIMIT <= now && now <= TIME_LIMIT
+  ensures len(result.suspend) <= len(last_used)
+  ensures forall q in 0..len(result.suspend): 0 <= result.suspend[q] && result.suspend[q] < len(last_used)
+  ensures (forall q in 0..len(last_used): !blocked[q] && last_used[q] + idle_ms <= now) ==> len(result.suspend) == len(last_used)
+  ensures !is_some(result.recheck_at) || some_val(result.recheck_at) > now
+  ensures (exists q in 0..len(last_used): blocked[q] && last_used[q] + idle_ms <= now) ==> is_some(result.recheck_at)
+{
+  let n: i64 = len(last_used);
+  let mut free: Vec<i64> = vec_new::<i64>();
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && len(free) <= k
+    invariant forall q in 0..len(free): 0 <= free[q] && free[q] < n
+    invariant (forall q in 0..n: !blocked[q]) ==> len(free) == k
+    decreases n - k
+  {
+    if !vec_get::<bool>(blocked, k) {
+      free = vec_push::<i64>(move free, k);
+    }
+    k = k + 1;
+  }
+  let order: Vec<i64> = stable_order(move free, last_used, agent);
+  let mut excess: i64 = n - budget;
+  let mut suspend: Vec<i64> = vec_new::<i64>();
+  let mut recheck_at: Option<i64> = None;
+  let mut q: i64 = 0;
+  while q < len(order)
+    invariant 0 <= q && q <= len(order) && len(order) <= n && len(suspend) <= q
+    invariant n - budget - q <= excess && excess <= n - budget
+    invariant forall p in 0..len(suspend): 0 <= suspend[p] && suspend[p] < n
+    invariant forall p in 0..len(order): 0 <= order[p] && order[p] < n
+    invariant (forall p in 0..n: !blocked[p] && last_used[p] + idle_ms <= now) ==> (len(suspend) == q && len(order) == n)
+    invariant !is_some(recheck_at) || some_val(recheck_at) > now
+    decreases len(order) - q
+  {
+    let tab: i64 = vec_get::<i64>(order, q);
+    let idle_due: i64 = vec_get::<i64>(last_used, tab) + idle_ms;
+    let mut due: i64 = idle_due;
+    if excess > 0 {
+      let after_due: i64 = vec_get::<i64>(last_used, tab) + after_ms;
+      if after_due < idle_due {
+        due = after_due;
+      }
+    }
+    if due <= now {
+      suspend = vec_push::<i64>(move suspend, tab);
+      excess = excess - 1;
+    } else {
+      recheck_at = later(recheck_at, due);
+    }
+    q = q + 1;
+  }
+  let mut overdue: bool = false;
+  k = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant !overdue ==> (forall p in 0..k: !(blocked[p] && last_used[p] + idle_ms <= now))
+    invariant overdue ==> (exists p in 0..n: blocked[p] && last_used[p] + idle_ms <= now)
+    decreases n - k
+  {
+    if vec_get::<bool>(blocked, k) && vec_get::<i64>(last_used, k) + idle_ms <= now {
+      overdue = true;
+      break;
+    }
+    k = k + 1;
+  }
+  if excess > 0 || overdue {
+    recheck_at = later(recheck_at, now + retry_ms());
+  }
+  return SuspendPlan { suspend: move suspend, recheck_at: recheck_at };
+}
+
+pub fn plan_suspend_suspend(last_used: Vec<i64>, agent: Vec<bool>, blocked: Vec<bool>, budget: i64, after_ms: i64,
+                            idle_ms: i64, now: i64) -> Vec<i64> ! alloc
+  requires len(agent) == len(last_used) && len(blocked) == len(last_used) && len(last_used) < LIST_LIMIT
+  requires forall q in 0..len(last_used): -TIME_LIMIT <= last_used[q] && last_used[q] <= TIME_LIMIT
+  requires -TIME_LIMIT <= budget && budget <= TIME_LIMIT && -TIME_LIMIT <= after_ms && after_ms <= TIME_LIMIT
+  requires -TIME_LIMIT <= idle_ms && idle_ms <= TIME_LIMIT && -TIME_LIMIT <= now && now <= TIME_LIMIT
+  ensures len(result) <= len(last_used)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(last_used)
+  ensures (forall q in 0..len(last_used): !blocked[q] && last_used[q] + idle_ms <= now) ==> len(result) == len(last_used)
+{
+  let plan: SuspendPlan = plan_suspend(last_used, agent, blocked, budget, after_ms, idle_ms, now);
+  return move plan.suspend;
+}
+
+pub fn plan_suspend_recheck_at(last_used: Vec<i64>, agent: Vec<bool>, blocked: Vec<bool>, budget: i64, after_ms: i64,
+                               idle_ms: i64, now: i64) -> Option<i64> ! alloc
+  requires len(agent) == len(last_used) && len(blocked) == len(last_used) && len(last_used) < LIST_LIMIT
+  requires forall q in 0..len(last_used): -TIME_LIMIT <= last_used[q] && last_used[q] <= TIME_LIMIT
+  requires -TIME_LIMIT <= budget && budget <= TIME_LIMIT && -TIME_LIMIT <= after_ms && after_ms <= TIME_LIMIT
+  requires -TIME_LIMIT <= idle_ms && idle_ms <= TIME_LIMIT && -TIME_LIMIT <= now && now <= TIME_LIMIT
+  ensures !is_some(result) || some_val(result) > now
+  ensures (exists q in 0..len(last_used): blocked[q] && last_used[q] + idle_ms <= now) ==> is_some(result)
+{
+  let plan: SuspendPlan = plan_suspend(last_used, agent, blocked, budget, after_ms, idle_ms, now);
+  return plan.recheck_at;
+}
+
+// ---------------------------------------------------------------- reply-parts.ts
+pub fn reply_part_min() -> i64
+  ensures result == 65536
+{
+  return 65536;
+}
+
+pub fn reply_part_size() -> i64
+  ensures result == 32768
+{
+  return 32768;
+}
+
+// `text.length`: UTF-16 units, one per char below U+10000 and two above (a lead byte >= 0xF0).
+fn utf16_len(s: str) -> i64
+  requires len(s) < LIST_LIMIT
+  ensures 0 <= result && result <= 2 * len(s)
+  ensures (forall q in 0..len(s): s[q] < 128) ==> result == len(s)
+{
+  let mut units: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s) && 0 <= units && units <= 2 * k
+    invariant (forall q in 0..k: s[q] < 128) ==> units == k
+    decreases len(s) - k
+  {
+    let c: i64 = s[k];
+    if c >= 240 {
+      units = units + 2;
+    } else if c < 128 || c >= 192 {
+      units = units + 1;
+    }
+    k = k + 1;
+  }
+  return units;
+}
+
+fn hex_digit(d: i64) -> i64
+  requires 0 <= d && d < 16
+  ensures (48 <= result && result <= 57) || (97 <= result && result <= 102)
+{
+  if d < 10 {
+    return 48 + d;
+  }
+  return 87 + d;
+}
+
+// `\u` and four lowercase hex digits, as JSON.stringify writes a control char or a lone surrogate
+fn push_unit(take out: String, u: i64) -> String ! alloc
+  requires 0 <= u && u < 65536 && len(out) < 2 * OUT_LIMIT
+  ensures len(result) == len(out) + 6
+{
+  let mut s: String = move out;
+  s = string_push_str(move s, "\\u");
+  s = string_push_char(move s, hex_digit((u >> 12) & 15));
+  s = string_push_char(move s, hex_digit((u >> 8) & 15));
+  s = string_push_char(move s, hex_digit((u >> 4) & 15));
+  s = string_push_char(move s, hex_digit(u & 15));
+  return move s;
+}
+
+// The body of a JSON.stringify string: `"` `\` and the controls escaped (\b \t \n \f \r short), the rest as is.
+fn push_json_text(take out: String, t: str) -> String ! alloc
+  requires len(t) < LIST_LIMIT && len(out) < OUT_LIMIT
+  ensures len(result) >= len(out) + len(t) && len(result) <= len(out) + 6 * len(t)
+{
+  let mut s: String = move out;
+  let mut run: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(t)
+    invariant 0 <= run && run <= k && k <= len(t) && is_char_boundary(t, run)
+    invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+    decreases len(t) - k
+  {
+    let c: i64 = t[k];
+    if c < 32 || c == 34 || c == 92 {
+      s = string_push_str(move s, subview(t, run, k));
+      if c == 34 {
+        s = string_push_str(move s, "\\\"");
+      } else if c == 92 {
+        s = string_push_str(move s, "\\\\");
+      } else if c == 8 {
+        s = string_push_str(move s, "\\b");
+      } else if c == 9 {
+        s = string_push_str(move s, "\\t");
+      } else if c == 10 {
+        s = string_push_str(move s, "\\n");
+      } else if c == 12 {
+        s = string_push_str(move s, "\\f");
+      } else if c == 13 {
+        s = string_push_str(move s, "\\r");
+      } else {
+        s = push_unit(move s, c);
+      }
+      run = k + 1;
+    }
+    k = k + 1;
+  }
+  s = string_push_str(move s, subview(t, run, len(t)));
+  return move s;
+}
+
+// The scalar value of the 4-byte char at `at` (a lead byte >= 0xF0); its UTF-16 pair is
+// 0xD800 + ((cp - 0x10000) >> 10), 0xDC00 + ((cp - 0x10000) & 0x3FF).
+fn astral_at(b: str, at: i64) -> i64
+  requires 0 <= at && at + 3 < len(b)
+  ensures 0 <= result && result < 2097152
+{
+  return ((b[at] & 7) << 18) | ((b[at + 1] & 63) << 12) | ((b[at + 2] & 63) << 6) | (b[at + 3] & 63);
+}
+
+// One part per REPLY_PART_SIZE units of `text`. A part whose end falls inside a surrogate pair ends with the lone high
+// surrogate and the next part starts with the lone low one, both `\udXXX` escapes (well-formed JSON.stringify), so
+// joining the decoded `d`s gives the text back.
+fn reply_parts(id: str, text: str) -> Option<Vec<String>> ! alloc
+  requires len(id) < LIST_LIMIT && len(text) < LIST_LIMIT
+  ensures (forall q in 0..len(text): text[q] < 128) ==> (is_some(result) == (len(text) > 65536))
+  ensures is_some(result) ==> len(some_val(result)) >= 3
+{
+  let total: i64 = utf16_len(text);
+  if total <= reply_part_min() {
+    return None;
+  }
+  let size: i64 = reply_part_size();
+  let n: i64 = (total + size - 1) / size;
+  let mut parts: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout parts, n);
+  let mut at: i64 = 0;
+  let mut unit: i64 = 0;
+  let mut low: i64 = -1;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(parts) == i && 0 <= at && at <= len(text) && is_char_boundary(text, at)
+    invariant 0 <= unit && unit <= i * size + 1 && -1 <= low && low < 65536
+    decreases n - i
+  {
+    let mut end: i64 = total;
+    if (i + 1) * size < total {
+      end = (i + 1) * size;
+    }
+    let lo: i64 = at;
+    let mut high: i64 = -1;
+    let mut cp: i64 = 0;
+    while at < len(text)
+      invariant lo <= at && at <= len(text)
+      invariant 0 <= unit && unit <= end + 1 && high == -1
+      decreases len(text) - at
+    {
+      let c: i64 = text[at];
+      if c >= 240 && at + 3 < len(text) {
+        if unit + 2 > end {
+          if unit < end {
+            cp = astral_at(text, at);
+            high = 55296 + ((cp - 65536) >> 10);
+          }
+          break;
+        }
+        unit = unit + 2;
+      } else if c < 128 || c >= 192 {
+        if unit + 1 > end {
+          break;
+        }
+        unit = unit + 1;
+      }
+      at = at + 1;
+    }
+    let mut out: String = string_with_capacity(len(id) + (at - lo) + 80);
+    out = string_push_str(move out, "{\"t\":\"reply-part\",\"id\":\"");
+    out = push_json_text(move out, id);
+    out = string_push_str(move out, "\",\"i\":");
+    out = string_push_int(move out, i);
+    out = string_push_str(move out, ",\"n\":");
+    out = string_push_int(move out, n);
+    out = string_push_str(move out, ",\"d\":\"");
+    if low >= 0 {
+      out = push_unit(move out, low);
+    }
+    out = push_json_text(move out, subview(text, lo, at));
+    low = -1;
+    if high >= 0 {
+      out = push_unit(move out, high);
+      low = 56320 + ((cp - 65536) & 1023);
+      unit = unit + 2;
+      at = at + 1;
+      while at < len(text) && text[at] >= 128 && text[at] < 192
+        invariant 0 <= at && at <= len(text)
+        decreases len(text) - at
+      {
+        at = at + 1;
+      }
+    }
+    out = string_push_str(move out, "\"}");
+    parts = vec_push::<String>(move parts, move out);
+    i = i + 1;
+  }
+  return Some(move parts);
+}
+
+// replyParts(id, text) as two entries (an `Option<Vec<String>>` entry result is refused, README LG-11 row): whether
+// there are parts, and the parts (empty for null).
+pub fn reply_parts_some(id: str, text: str) -> bool ! alloc
+  requires len(id) < LIST_LIMIT && len(text) < LIST_LIMIT
+  ensures (forall q in 0..len(text): text[q] < 128) ==> (result == (len(text) > 65536))
+{
+  match reply_parts(id, text) {
+    None => {
+      return false;
+    }
+    Some(parts) => {
+      return true;
+    }
+  }
+}
+
+pub fn reply_parts_list(id: str, text: str) -> Vec<String> ! alloc
+  requires len(id) < LIST_LIMIT && len(text) < LIST_LIMIT
+  ensures (forall q in 0..len(text): text[q] < 128) ==> ((len(text) <= 65536) == (len(result) == 0))
+  ensures len(result) == 0 || len(result) >= 3
+{
+  match reply_parts(id, text) {
+    None => {
+      return vec_new::<String>();
+    }
+    Some(parts) => {
+      return move parts;
+    }
+  }
+}
