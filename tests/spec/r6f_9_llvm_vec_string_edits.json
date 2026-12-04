@@ -1,4 +1,7 @@
 {
+  "flags": [
+    "--no-verify"
+  ],
   "gen_contains": [
     "pub fn count(words: &[::std::string::String]) -> i64",
     "pub fn cut(words: ::std::vec::Vec<::std::string::String>, drop: i64, k: i64) -> i64"

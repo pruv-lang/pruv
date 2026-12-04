@@ -205,6 +205,10 @@ def run_test(drv, src, want, kind, work, seen):
     if any(k in want for k in gen_keys):
         try:
             gen = open(out, encoding="utf-8").read()
+            if backend == "llvm":   # the Rust bindings sidecar is part of the generated output
+                bpath = os.path.join(work, tag + "_b.rs")
+                if os.path.exists(bpath):
+                    gen += "\n" + open(bpath, encoding="utf-8").read()
         except OSError as e:
             return False, "no generated output: %r" % e, "other"
         for s in want.get("gen_contains", []):
