@@ -56,7 +56,13 @@ Run: `python3 bench/l3/mdpage/run.py [--only cases|mutants|perf] [--no-verify] [
 - Verify: every fn verifies except `start_of`: `verify_unknown: solver gave up proving postcondition (line 204)
   0 <= result && result <= n` at `return i64(offset)` (the branch with `0.0 < offset < f64(n)`). LG-20 / LMAPF-G3.
   So the cell runs `--no-verify`, which also keeps every `requires` as a runtime check.
-- Mutants: see NOTES / `work/mutants*.json` (25 string edits of root.pruv, run with `--no-verify`).
+- Mutants (25 string edits of root.pruv, `--no-verify`, so none can be rejected by the verifier): 16 run.
+  Detected 12: bytes_8192, room_160, lang_en, area_body, start_pos, start_clamp, locate_half, fit_le, end_back,
+  nl_ratio, nl_units, fallback_lt. **Survived 4**: fit_low3, fit_high3 (`used + 3` → `+ 4` on a lone half: differs
+  only when room left is exactly 3), fit_mid (an end inside a pair → plain stop: the next step `end -= 1` gives the
+  same end), nl_ge (`>` → `>=`: needs a newline exactly at the 3/4 point with `4 | 3(end-start)`). Not yet shown
+  equivalent or killed. Not run (2-hour cap): low_fffd, frames_start, frames_pos, tail_trunc, tail_next, next_int,
+  fits_doc, fits_whole, fits_session (`--mutants 16:25`).
 - Perf (Mac, load ~20, `--no-verify` so runtime requires checks included; median of 7; ratio Pruv / hand):
 
 | lane | bytes | ratio | allocs Pruv / hand |
