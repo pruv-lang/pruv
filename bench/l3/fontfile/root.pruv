@@ -1,0 +1,471 @@
+// LMAP-AH: font file bytes from Lair src/logic/font-file.ts at 657ef63e, ported from hand/fontfile.rs with the same
+// structure (README.md has the structure table and the known differences).
+
+// ---------------------------------------------------------------- sniffFont
+// FontKind | null as a code: THEME_FONT_EXTENSIONS order ttf 0, otf 1, woff2 2; null is -1.
+pub fn sniff_font(bytes: [u8]) -> i64
+  ensures -1 <= result && result <= 2
+  ensures (result == 2) == (len(bytes) >= 12 && bytes[0] == 119 && bytes[1] == 79 && bytes[2] == 70 && bytes[3] == 50)
+  ensures (result == 1) == (len(bytes) >= 12 && bytes[0] == 79 && bytes[1] == 84 && bytes[2] == 84 && bytes[3] == 79)
+  ensures (result == 0) == (len(bytes) >= 12 && ((bytes[0] == 116 && bytes[1] == 114 && bytes[2] == 117 && bytes[3] == 101) || (bytes[0] == 0 && bytes[1] == 1 && bytes[2] == 0 && bytes[3] == 0)))
+{
+  if len(bytes) < 12 {
+    return -1;
+  }
+  if eq_range(bytes, 0, "wOF2", 0, 4) {
+    return 2;
+  }
+  if eq_range(bytes, 0, "OTTO", 0, 4) {
+    return 1;
+  }
+  if eq_range(bytes, 0, "true", 0, 4) || (bytes[0] == 0 && bytes[1] == 1 && bytes[2] == 0 && bytes[3] == 0) {
+    return 0;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- macRoman, MAC_ROMAN_HIGH
+// MAC_ROMAN_HIGH: the scalar values for 128..255 (a local table: LG-5).
+fn mac_roman(raw: [u8]) -> String ! alloc
+  requires len(raw) <= 512
+  ensures len(result) <= 3 * len(raw)
+{
+  let high: [i64; 128] = [
+    196, 197, 199, 201, 209, 214, 220, 225, 224, 226, 228, 227, 229, 231, 233, 232,
+    234, 235, 237, 236, 238, 239, 241, 243, 242, 244, 246, 245, 250, 249, 251, 252,
+    8224, 176, 162, 163, 167, 8226, 182, 223, 174, 169, 8482, 180, 168, 8800, 198, 216,
+    8734, 177, 8804, 8805, 165, 181, 8706, 8721, 8719, 960, 8747, 170, 186, 937, 230, 248,
+    191, 161, 172, 8730, 402, 8776, 8710, 171, 187, 8230, 160, 192, 195, 213, 338, 339,
+    8211, 8212, 8220, 8221, 8216, 8217, 247, 9674, 255, 376, 8260, 8364, 8249, 8250, 64257, 64258,
+    8225, 183, 8218, 8222, 8240, 194, 202, 193, 203, 200, 205, 206, 207, 204, 211, 212,
+    63743, 210, 218, 219, 217, 305, 710, 732, 175, 728, 729, 730, 184, 733, 731, 711
+  ];
+  let mut text: String = string_with_capacity(len(raw));
+  let mut i: i64 = 0;
+  while i < len(raw)
+    invariant 0 <= i && i <= len(raw)
+    invariant len(text) <= 3 * i
+    decreases len(raw) - i
+  {
+    let byte: i64 = raw[i];
+    let mut c: i64 = byte;
+    if byte >= 128 {
+      c = high[byte - 128];
+    }
+    text = string_push_char(move text, c);
+    i = i + 1;
+  }
+  return move text;
+}
+
+// String.fromCharCode over UTF-16BE units. A high + low surrogate pair is one scalar (as the JS string holds it);
+// a lone surrogate becomes U+FFFD, which is also what the JS string encodes to as UTF-8.
+fn utf16be(raw: [u8]) -> String ! alloc
+  requires len(raw) <= 512
+  ensures len(result) <= 2 * len(raw)
+{
+  let mut text: String = string_with_capacity(len(raw));
+  let mut i: i64 = 0;
+  while i + 1 < len(raw)
+    invariant 0 <= i && i <= len(raw)
+    invariant len(text) <= 2 * i
+    decreases len(raw) - i
+  {
+    let u: i64 = load_be(raw, i, 2);
+    let mut c: i64 = u;
+    if u >= 55296 && u <= 56319 && i + 3 < len(raw) {
+      let w: i64 = load_be(raw, i + 2, 2);
+      if w >= 56320 && w <= 57343 {
+        c = 65536 + (u - 55296) * 1024 + (w - 56320);
+        i = i + 2;
+      }
+    }
+    if c >= 55296 && c <= 57343 {
+      c = 65533;
+    }
+    text = string_push_char(move text, c);
+    i = i + 2;
+  }
+  return move text;
+}
+
+// String.prototype.trim, ASCII white space only (9..13 and 32): KD-1 in README.md.
+fn is_space(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+fn trim_ascii(t: str) -> String ! alloc
+  ensures len(result) <= len(t)
+{
+  let mut a: i64 = 0;
+  while a < len(t) && is_space(t[a])
+    invariant 0 <= a && a <= len(t)
+    invariant a == 0 || t[a - 1] < 128
+    decreases len(t) - a
+  {
+    a = a + 1;
+  }
+  let mut e: i64 = len(t);
+  while e > a && is_space(t[e - 1])
+    invariant a <= e && e <= len(t)
+    invariant e == len(t) || t[e] < 128
+    decreases e
+  {
+    e = e - 1;
+  }
+  return string_from(subview(t, a, e));
+}
+
+// ---------------------------------------------------------------- readName
+// best[1] and best[16] are two Option<String> locals; is_some is contract only, so a has flag tracks each.
+fn read_name(table: [u8]) -> String ! alloc
+{
+  let n: i64 = len(table);
+  if n < 6 {
+    return string_new();
+  }
+  let count: i64 = load_be(table, 2, 2);
+  let strings_at: i64 = load_be(table, 4, 2);
+  let mut best1: Option<String> = None;
+  let mut best16: Option<String> = None;
+  let mut has1: bool = false;
+  let mut has16: bool = false;
+  let mut budget: i64 = 65536;
+  let mut index: i64 = 0;
+  while index < count && 6 + (index + 1) * 12 <= n
+    invariant 0 <= index && index <= count
+    invariant 0 <= budget && budget <= 65536
+    decreases count - index
+  {
+    let at: i64 = 6 + index * 12;
+    index = index + 1;
+    let platform: i64 = load_be(table, at, 2);
+    let encoding: i64 = load_be(table, at + 2, 2);
+    let name_id: i64 = load_be(table, at + 6, 2);
+    let length: i64 = load_be(table, at + 8, 2);
+    let offset: i64 = strings_at + load_be(table, at + 10, 2);
+    if (name_id != 1 && name_id != 16) || length > 512 || offset + length > n {
+      continue;
+    }
+    budget = budget - length;
+    if budget < 0 {
+      break;
+    }
+    let mut text: String = string_new();
+    if platform == 0 || (platform == 3 && (encoding == 0 || encoding == 1 || encoding == 10)) {
+      text = utf16be(subview(table, offset, offset + length));
+    } else if platform == 1 && encoding == 0 {
+      text = mac_roman(subview(table, offset, offset + length));
+    } else {
+      continue;
+    }
+    if len(text) > 0 {
+      if name_id == 16 {
+        if !has16 || platform != 1 {
+          best16 = Some(move text);
+          has16 = true;
+        }
+      } else if !has1 || platform != 1 {
+        best1 = Some(move text);
+        has1 = true;
+      }
+    }
+  }
+  match best16 {
+    Some(t) => { return trim_ascii(t); }
+    None => {
+      match best1 {
+        Some(t) => { return trim_ascii(t); }
+        None => { return string_new(); }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- readFontInfo
+struct FontInfo { family: String, weight: i64, italic: bool }
+
+// FontTables is two fixed keys, so each table is a has flag and its bytes (an Option<[u8]> parameter: LG-10).
+fn read_font_info(has_name: bool, name: [u8], has_os2: bool, os2: [u8]) -> FontInfo ! alloc
+  ensures (has_os2 && len(os2) >= 64 && 1 <= load_be(os2, 4, 2) && load_be(os2, 4, 2) <= 1000) || result.weight == 400
+  ensures !(has_os2 && len(os2) >= 64 && 1 <= load_be(os2, 4, 2) && load_be(os2, 4, 2) <= 1000) || result.weight == load_be(os2, 4, 2)
+  ensures result.italic == (has_os2 && len(os2) >= 64 && load_be(os2, 62, 2) % 2 == 1)
+  ensures has_name || len(result.family) == 0
+{
+  let mut weight: i64 = 400;
+  let mut italic: bool = false;
+  if has_os2 && len(os2) >= 64 {
+    let klass: i64 = load_be(os2, 4, 2);
+    if klass >= 1 && klass <= 1000 {
+      weight = klass;
+    }
+    italic = load_be(os2, 62, 2) % 2 == 1;
+  }
+  let mut family: String = string_new();
+  if has_name {
+    family = read_name(name);
+  }
+  return FontInfo { family: move family, weight: weight, italic: italic };
+}
+
+// A record with an owned String field cannot be an entry result (LMAPAH-G1): one entry per field.
+pub fn font_family(has_name: bool, name: [u8], has_os2: bool, os2: [u8]) -> String ! alloc
+  ensures has_name || len(result) == 0
+{
+  let info: FontInfo = read_font_info(has_name, name, has_os2, os2);
+  return move info.family;
+}
+
+pub fn font_weight(has_name: bool, name: [u8], has_os2: bool, os2: [u8]) -> i64 ! alloc
+  ensures (has_os2 && len(os2) >= 64 && 1 <= load_be(os2, 4, 2) && load_be(os2, 4, 2) <= 1000) || result == 400
+  ensures !(has_os2 && len(os2) >= 64 && 1 <= load_be(os2, 4, 2) && load_be(os2, 4, 2) <= 1000) || result == load_be(os2, 4, 2)
+{
+  let info: FontInfo = read_font_info(has_name, name, has_os2, os2);
+  return info.weight;
+}
+
+pub fn font_italic(has_name: bool, name: [u8], has_os2: bool, os2: [u8]) -> bool ! alloc
+  ensures result == (has_os2 && len(os2) >= 64 && load_be(os2, 62, 2) % 2 == 1)
+{
+  let info: FontInfo = read_font_info(has_name, name, has_os2, os2);
+  return info.italic;
+}
+
+// ---------------------------------------------------------------- sfntTables
+// The name and OS/2 sub-arrays as offset/length into bytes (a view result cannot cross an entry: LG-3).
+pub struct FontTables { has_name: bool, name_at: i64, name_len: i64, has_os2: bool, os2_at: i64, os2_len: i64 }
+
+pub fn sfnt_tables(bytes: [u8]) -> FontTables
+  ensures len(bytes) >= 12 || (!result.has_name && !result.has_os2)
+  ensures !result.has_name || (0 <= result.name_at && 0 <= result.name_len && result.name_at + result.name_len <= len(bytes))
+  ensures !result.has_os2 || (0 <= result.os2_at && 0 <= result.os2_len && result.os2_at + result.os2_len <= len(bytes))
+{
+  let mut out: FontTables = FontTables { has_name: false, name_at: 0, name_len: 0, has_os2: false, os2_at: 0, os2_len: 0 };
+  let n: i64 = len(bytes);
+  if n < 12 {
+    return out;
+  }
+  let count: i64 = load_be(bytes, 4, 2);
+  let mut index: i64 = 0;
+  while index < count && 12 + (index + 1) * 16 <= n
+    invariant 0 <= index && index <= count
+    invariant !out.has_name || (0 <= out.name_at && 0 <= out.name_len && out.name_at + out.name_len <= n)
+    invariant !out.has_os2 || (0 <= out.os2_at && 0 <= out.os2_len && out.os2_at + out.os2_len <= n)
+    decreases count - index
+  {
+    let at: i64 = 12 + index * 16;
+    index = index + 1;
+    let is_name: bool = eq_range(bytes, at, "name", 0, 4);
+    if !is_name && !eq_range(bytes, at, "OS/2", 0, 4) {
+      continue;
+    }
+    let offset: i64 = load_be(bytes, at + 8, 4);
+    let length: i64 = load_be(bytes, at + 12, 4);
+    if offset + length <= n {
+      if is_name {
+        out.has_name = true;
+        out.name_at = offset;
+        out.name_len = length;
+      } else {
+        out.has_os2 = true;
+        out.os2_at = offset;
+        out.os2_len = length;
+      }
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- woff2Layout, KNOWN_TAGS
+// Tags pushed: 0 = name, 1 = OS/2.
+struct Woff2Table { tag: i64, offset: i64, length: i64 }
+
+struct Woff2Layout { data_at: i64, data_length: i64, tables: Vec<Woff2Table> }
+
+struct Cursor { at: i64 }
+
+// The base128 closure mutates `at`: a private function over an inout cursor record.
+fn base128(bytes: [u8], inout cur: Cursor) -> Option<i64>
+  requires 0 <= cur.at && cur.at <= len(bytes)
+  ensures old(cur.at) <= cur.at && cur.at <= len(bytes)
+  ensures !is_some(result) || (0 <= some_val(result) && some_val(result) < 34359738368)
+{
+  let mut value: i64 = 0;
+  let mut i: i64 = 0;
+  while i < 5
+    invariant 0 <= i && i <= 5
+    invariant old(cur.at) <= cur.at && cur.at <= len(bytes)
+    invariant 0 <= value && value < 1 << (7 * i)
+    decreases 5 - i
+  {
+    if cur.at >= len(bytes) {
+      return None;
+    }
+    let byte: i64 = bytes[cur.at];
+    cur.at = cur.at + 1;
+    value = value * 128 + (byte & 127);
+    if byte & 128 == 0 {
+      return Some(value);
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// Tag classes the decision needs: 1 glyf or loca, 2 name, 3 OS/2, 0 any other.
+fn tag_class_at(b: [u8], at: i64) -> i64
+  requires 0 <= at && at + 4 <= len(b)
+  ensures 0 <= result && result <= 3
+{
+  if eq_range(b, at, "glyf", 0, 4) || eq_range(b, at, "loca", 0, 4) {
+    return 1;
+  } else if eq_range(b, at, "name", 0, 4) {
+    return 2;
+  } else if eq_range(b, at, "OS/2", 0, 4) {
+    return 3;
+  } else {
+    return 0;
+  }
+}
+
+fn tag_class_of(t: str) -> i64
+  ensures 0 <= result && result <= 3
+{
+  if string_eq(t, "glyf") || string_eq(t, "loca") {
+    return 1;
+  } else if string_eq(t, "name") {
+    return 2;
+  } else if string_eq(t, "OS/2") {
+    return 3;
+  } else {
+    return 0;
+  }
+}
+
+fn woff2_layout(bytes: [u8]) -> Option<Woff2Layout> ! alloc
+  ensures !is_some(result) || (len(bytes) >= 48 && some_val(result).data_at >= 48 && some_val(result).data_length == load_be(bytes, 20, 4))
+  ensures !is_some(result) || len(some_val(result).tables) <= load_be(bytes, 12, 2)
+{
+  let known_tags: [str; 63] = [
+    "cmap", "head", "hhea", "hmtx", "maxp", "name", "OS/2", "post", "cvt ", "fpgm", "glyf", "loca", "prep", "CFF ",
+    "VORG", "EBDT", "EBLC", "gasp", "hdmx", "kern", "LTSH", "PCLT", "VDMX", "vhea", "vmtx", "BASE", "GDEF", "GPOS",
+    "GSUB", "EBSC", "JSTF", "MATH", "CBDT", "CBLC", "COLR", "CPAL", "SVG ", "sbix", "acnt", "avar", "bdat", "bloc",
+    "bsln", "cvar", "fdsc", "feat", "fmtx", "fvar", "gvar", "hsty", "just", "lcar", "mort", "morx", "opbd", "prop",
+    "trak", "Zapf", "Silf", "Glat", "Gloc", "Feat", "Sill"
+  ];
+  let n: i64 = len(bytes);
+  if n < 48 {
+    return None;
+  }
+  let num_tables: i64 = load_be(bytes, 12, 2);
+  let compressed: i64 = load_be(bytes, 20, 4);
+  let mut cur: Cursor = Cursor { at: 48 };
+  let mut offset: i64 = 0;
+  let mut tables: Vec<Woff2Table> = vec_new::<Woff2Table>();
+  let mut index: i64 = 0;
+  while index < num_tables
+    invariant 0 <= index && index <= num_tables
+    invariant 48 <= cur.at && cur.at <= n
+    invariant 0 <= offset && offset <= index * 34359738368
+    invariant len(tables) <= index
+    decreases num_tables - index
+  {
+    if cur.at >= n {
+      return None;
+    }
+    let flags: i64 = bytes[cur.at];
+    cur.at = cur.at + 1;
+    let known: i64 = flags & 63;
+    let mut class: i64 = 0;
+    if known == 63 {
+      if cur.at + 4 > n {
+        return None;
+      }
+      class = tag_class_at(bytes, cur.at);
+      cur.at = cur.at + 4;
+    } else {
+      class = tag_class_of(known_tags[known]);
+    }
+    let mut length: i64 = 0;
+    match base128(bytes, inout cur) {
+      Some(v) => { length = v; }
+      None => { return None; }
+    }
+    let version: i64 = flags >> 6;
+    let mut transformed: bool = version != 0;
+    if class == 1 {
+      transformed = version == 0;
+    }
+    if transformed {
+      match base128(bytes, inout cur) {
+        Some(v) => { length = v; }
+        None => { return None; }
+      }
+    }
+    if class >= 2 && !transformed {
+      tables = vec_push::<Woff2Table>(move tables, Woff2Table { tag: class - 2, offset: offset, length: length });
+    }
+    offset = offset + length;
+    index = index + 1;
+  }
+  return Some(Woff2Layout { data_at: cur.at, data_length: compressed, tables: move tables });
+}
+
+// Option<Woff2Layout> with a Vec cannot cross an entry (LG-11 family): a flag and one entry per field.
+pub fn woff2_ok(bytes: [u8]) -> bool ! alloc
+  ensures len(bytes) >= 48 || !result
+{
+  match woff2_layout(bytes) {
+    Some(l) => { return true; }
+    None => { return false; }
+  }
+}
+
+pub fn woff2_data_at(bytes: [u8]) -> i64 ! alloc
+  ensures result == -1 || result >= 48
+{
+  match woff2_layout(bytes) {
+    Some(l) => { return l.data_at; }
+    None => { return -1; }
+  }
+}
+
+pub fn woff2_data_length(bytes: [u8]) -> i64 ! alloc
+  ensures result == -1 || (len(bytes) >= 48 && result == load_be(bytes, 20, 4))
+{
+  match woff2_layout(bytes) {
+    Some(l) => { return l.data_length; }
+    None => { return -1; }
+  }
+}
+
+pub fn woff2_count(bytes: [u8]) -> i64 ! alloc
+  ensures result == -1 || (len(bytes) >= 48 && 0 <= result && result <= load_be(bytes, 12, 2))
+{
+  match woff2_layout(bytes) {
+    Some(l) => { return len(l.tables); }
+    None => { return -1; }
+  }
+}
+
+// Field f of table i: 0 tag, 1 offset, 2 length; -1 out of range.
+pub fn woff2_table(bytes: [u8], i: i64, f: i64) -> i64 ! alloc
+{
+  match woff2_layout(bytes) {
+    Some(l) => {
+      if i < 0 || i >= len(l.tables) {
+        return -1;
+      }
+      if f == 0 {
+        return vec_get::<Woff2Table>(l.tables, i).tag;
+      } else if f == 1 {
+        return vec_get::<Woff2Table>(l.tables, i).offset;
+      } else {
+        return vec_get::<Woff2Table>(l.tables, i).length;
+      }
+    }
+    None => { return -1; }
+  }
+}
