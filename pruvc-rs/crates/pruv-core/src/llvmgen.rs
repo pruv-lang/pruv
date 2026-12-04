@@ -8480,6 +8480,32 @@ impl<'a> FnGen<'a> {
             return Ok(V::new(Kind::I64, self.op(format!("zext i8 {byte} to i64"))?));
         }
         let reserve = capacity || n == "string_reserve";
+        // LG-LLVM-8: an ASCII push into spare room is one byte store, as Rust's `String::push` (len_utf8 == 1 and
+        // len < cap). The test also keeps this call's guard bound (len(s) + 4 <= 2^40), so every input the guards
+        // below would stop still takes the general path; that path is unchanged. Not with a foreign budget (charged
+        // per call below).
+        let mut fast: Option<(String, String)> = None;
+        let orig_cap = cap.clone();
+        let fast_join = if n == "string_push_char" && self.m.foreign_budget.is_none() {
+            let small = self.op(format!("icmp ult i64 {}, 128", y.a))?;
+            let room = self.op(format!("icmp ult i64 {len}, {cap}"))?;
+            let bound = self.op(format!("icmp ult i64 {len}, 1099511627773"))?;
+            let fits = self.op(format!("and i1 {room}, {bound}"))?;
+            let ok = self.op(format!("and i1 {small}, {fits}"))?;
+            let (quick, general, join) = (self.label("pushascii"), self.label("pushwide"), self.label("pushed"));
+            self.condbr(&ok, &quick, &general)?;
+            self.place(&quick);
+            let slot = self.op(format!("getelementptr inbounds i8, ptr {data}, i64 {len}"))?;
+            let byte = self.op(format!("trunc i64 {} to i8", y.a))?;
+            self.ins(format!("store i8 {byte}, ptr {slot}"))?;
+            let next = self.op(format!("add nuw nsw i64 {len}, 1"))?;
+            fast = Some((self.cur.clone(), next));
+            self.br(&join)?;
+            self.place(&general);
+            Some(join)
+        } else {
+            None
+        };
         let (src, add) = if reserve {
             let ok = self.op(format!("icmp ule i64 {}, 1099511627776", y.a))?;
             self.string_guard(&ok, n, "0 <= n && n <= 2^40")?;
@@ -8584,6 +8610,15 @@ impl<'a> FnGen<'a> {
             self.encode_char(&y.a, &slot)?;
         } else {
             self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {slot}, ptr {src}, i64 {add}, i1 false)"))?;
+        }
+        if let (Some(join), Some((quick, next))) = (fast_join, fast) {
+            let general = self.cur.clone();
+            self.br(&join)?;
+            self.place(&join);
+            let dst = self.op(format!("phi ptr [{data}, %{quick}], [{dst}, %{general}]"))?;
+            let required = self.op(format!("phi i64 [{next}, %{quick}], [{required}, %{general}]"))?;
+            let cap = self.op(format!("phi i64 [{}, %{quick}], [{cap}, %{general}]", orig_cap))?;
+            return self.string_value(&dst, &required, &cap, owned);
         }
         self.string_value(&dst, &required, &cap, owned)
     }
@@ -11546,7 +11581,12 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         g.br(&done)?;
         g.place(&done);
         g.term("ret void".to_string())?;
-        out.push(g.render(&format!("define internal void @pruv_{tag}drop__{elem}(ptr %v)")));
+        // LG-LLVM-8: the drop of a flat buffer (no element drops) is a capacity test and one free, as Rust's inlined
+        // `drop_in_place::<Vec<T>>`. Left out of line, the failure pads of a loop's guards keep calling it with the
+        // local's slot address, so the String / Vec local stays in memory (a store of ptr/len/cap and a zero fill per
+        // `move` on every push) instead of in registers (xfernames cut_title).
+        let attr = if deque || elem == "string" || extended { "" } else { " alwaysinline" };
+        out.push(g.render(&format!("define internal void @pruv_{tag}drop__{elem}(ptr %v){attr}")));
     }
     if deque || elem == "string" {
         let mut g = FnGen::new(m, tt, &funcs, &df, true);
