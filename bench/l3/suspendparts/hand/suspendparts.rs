@@ -35,44 +35,46 @@ fn is_space(b: u8) -> bool {
     b == 32 || (b >= 9 && b <= 13)
 }
 
-// raw !== undefined && /^\d{1,9}$/.test(raw.trim()) ? Number(raw.trim()) : fallback; `set` is raw !== undefined
-// (the Pruv entry cannot take an `Option<String>`, README LMAPAS-G1, so each env value is a (set, raw) pair)
-fn whole(set: bool, raw: &str, fallback: i64) -> i64 {
-    if !set {
-        return fallback;
-    }
-    let b = raw.as_bytes();
-    let mut lo = 0;
-    let mut hi = b.len();
-    while lo < hi && is_space(b[lo]) {
-        lo += 1;
-    }
-    while hi > lo && is_space(b[hi - 1]) {
-        hi -= 1;
-    }
-    if hi - lo < 1 || hi - lo > 9 {
-        return fallback;
-    }
-    let mut value: i64 = 0;
-    let mut k = lo;
-    while k < hi {
-        let c = b[k];
-        if c < 48 || c > 57 {
-            return fallback;
+// raw !== undefined && /^\d{1,9}$/.test(raw.trim()) ? Number(raw.trim()) : fallback
+fn whole(raw: &Option<String>, fallback: i64) -> i64 {
+    match raw.as_deref() {
+        None => fallback,
+        Some(r) => {
+            let b = r.as_bytes();
+            let mut lo = 0;
+            let mut hi = b.len();
+            while lo < hi && is_space(b[lo]) {
+                lo += 1;
+            }
+            while hi > lo && is_space(b[hi - 1]) {
+                hi -= 1;
+            }
+            if hi - lo < 1 || hi - lo > 9 {
+                return fallback;
+            }
+            let mut value: i64 = 0;
+            let mut k = lo;
+            while k < hi {
+                let c = b[k];
+                if c < 48 || c > 57 {
+                    return fallback;
+                }
+                value = value * 10 + (c as i64 - 48);
+                k += 1;
+            }
+            value
         }
-        value = value * 10 + (c as i64 - 48);
-        k += 1;
     }
-    value
 }
 
 // env.LAIR_BROWSER_LIVE_BUDGET, env.LAIR_BROWSER_SUSPEND_AFTER_MS, env.LAIR_BROWSER_IDLE_SUSPEND_MS
-pub fn suspend_config(budget_set: bool, live_budget: &str, after_set: bool, suspend_after_ms: &str, idle_set: bool,
-                      idle_suspend_ms: &str) -> SuspendConfig {
+// (borrowed `Option<String>`s, as the host holds them from `std::env::var(..).ok()`)
+pub fn suspend_config(live_budget: &Option<String>, suspend_after_ms: &Option<String>, idle_suspend_ms: &Option<String>)
+    -> SuspendConfig {
     SuspendConfig {
-        budget: whole(budget_set, live_budget, default_budget()),
-        after_ms: whole(after_set, suspend_after_ms, default_after_ms()),
-        idle_ms: whole(idle_set, idle_suspend_ms, default_idle_ms()),
+        budget: whole(live_budget, default_budget()),
+        after_ms: whole(suspend_after_ms, default_after_ms()),
+        idle_ms: whole(idle_suspend_ms, default_idle_ms()),
     }
 }
 

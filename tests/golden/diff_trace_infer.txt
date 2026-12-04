@@ -1770,7 +1770,7 @@ must_reject|tests/must_reject/r6f_7_from_empty.pruv	1 case: obl=0 1	--infer=8163
 must_reject|tests/must_reject/r6f_7_from_inout.pruv	1 case: obl=0 1	--infer=f35bc4e45bb7
 must_reject|tests/must_reject/r6f_7_utf8_boundary.pruv	1 case: obl=2 1	--infer=a3ffd39a5a42
 must_reject|tests/must_reject/r6f_7_utf8_invalid.pruv	1 case: obl=2 1	--infer=29a4121785d9
-must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: obl=0 1	--infer=4a258e369e3e
+must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: obl=0 1	--infer=df5cc8acef53
 must_reject|tests/must_reject/r6f_8_string_error.pruv	1 case: obl=0 1	--infer=4e69c535dd76
 must_reject|tests/must_reject/r6f_9_inout_vec_string.pruv	1 case: obl=0 1	--infer=a1edfa7309a1
 must_reject|tests/must_reject/r6p19_arg.pruv	1 case: obl=0 1	--infer=0f05a4737474

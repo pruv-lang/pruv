@@ -9,7 +9,7 @@ the same structure (`root.pruv`), contracts pin the boundaries. Node runs the La
 | Lair source | lines | Port (hand and root.pruv, same order) |
 |---|---|---|
 | `src/desktop/browser/tab-suspend.ts` `DEFAULT_BUDGET` / `DEFAULT_AFTER_MS` / `DEFAULT_IDLE_MS` / `RETRY_MS` | 6-13 | four const fns (`BATCH_MS` is timer-only, not ported) |
-| same file, `SuspendConfig`, `suspendConfig` (inner `whole`) | 15-21 | `struct SuspendConfig`, `is_space`, `whole`, `suspend_config` (each env value as `(set: bool, raw: str)`, LMAPAS-G1) |
+| same file, `SuspendConfig`, `suspendConfig` (inner `whole`) | 15-21 | `struct SuspendConfig`, `is_space`, `whole`, `suspend_config` (each env value a read `Option<String>`, R-6f-15) |
 | `SuspendInput`, `SuspendPlan` | 23-31 | the tab list as three columns `last_used` / `agent` / `blocked` (id = index); `struct SuspendPlan` (internal) |
 | `planSuspend` (filter + sort, `later`, the loop, the slow recheck) | 33-51 | `sorts_after`, `stable_order` (bottom-up merge sort, stable like `Array.prototype.sort`), `later`, `plan_suspend` + entries `plan_suspend_suspend` / `plan_suspend_recheck_at` |
 | `src/remote/reply-parts.ts` `REPLY_PART_MIN` / `REPLY_PART_SIZE` | 5-6 | two const fns |
@@ -21,9 +21,9 @@ asserted once against the file at 6b68cbdf, plus one appended line exporting the
 ## Run
 
 ```
-python3 bench/l3/suspendparts/run.py --only cases             # judge (Node 26) vs hand and Pruv, rs/rust and rs/llvm
+python3 bench/l3/suspendparts/run.py --only cases             # judge (Node 26) vs hand and Pruv, rs/rust (rs/llvm owed, LGOPTSTR-L1)
 python3 bench/l3/suspendparts/run.py --only mutants           # root.pruv mutants on rs/rust
-python3 bench/l3/suspendparts/run.py --only perf --rounds 9   # M (100 tabs, 128 KB) and L (100,000 tabs, 8 MB) vs hand
+python3 bench/l3/suspendparts/run.py --only perf --rounds 9   # M (100 tabs, 128 KB) and L (100,000 tabs, 8 MB) vs hand, alternating
 ```
 
 `cases` needs Node 26 and the Lair checkout (`git show 6b68cbdf:...`), or `--lair-copy DIR` holding the two `src/`
@@ -44,25 +44,25 @@ of 1-9 ASCII digits equals the port's decimal parse. No bug rows.
 
 - Source: 59 lines in 2 pieces match 6b68cbdf once each.
 - Cases (Mac): 3370 (C 1, E 729, P 2407, R 233; boundary pins + 3000 random, seed 1).
-  rs/rust: **0 unexplained differences**; rs/llvm: **0 unexplained differences**. KD-1 judged by spec: 247 (all E).
-  KD-2 cut-pair cells: 52 (same bytes in both columns). The judge also asserts `planSuspend` leaves its list unchanged.
+  rs/rust: **0 unexplained differences**. KD-1 judged by spec: 247 (all E). KD-2 cut-pair cells: 52 (same bytes in
+  both columns). The judge also asserts `planSuspend` leaves its list unchanged. rs/llvm: owed (LGOPTSTR-L1; with the
+  `(set, raw)` port it was 0 unexplained differences too).
 - Mutants (rs/rust): 25 of 25 killed, none survived: 15 detected by cases, 5 rejected by `ensures`,
   4 by `invariant_preserved`, 1 by `invariant_entry`. `trim_end` was first written as
   `hi > lo + 1`, which is equivalent (the leading trim already ate a lone space); it was replaced by an ASCII-space-only
-  trailing trim, which cases detect.
+  trailing trim, which cases detect. `whole_none` (unset gives 0, not the fallback) is rejected by `ensures`.
 - Structure: 23 fns in root.pruv, 23 in hand, same names in the same order. Diff 0.
 
-### Perf (PC Linux lane, 9 rounds, median; ratio = Pruv / hand; allocs per round equal except llvm plan +1000 / +1)
+### Perf (PC Linux lane, 9 rounds, median, hand and Pruv timed alternately; ratio = Pruv / hand; allocs per round equal)
 
-| lane | rs/rust M | rs/rust L | rs/llvm M | rs/llvm L |
-|---|---|---|---|---|
-| plan (suspend + recheckAt entries) | 1.726 | 1.600 | 0.953 | 0.912 |
-| parts (`reply_parts_list`) | 1.026 | 1.028 | 1.025 | 0.970 |
+| lane | rs/rust M | rs/rust L |
+|---|---|---|
+| plan (suspend + recheckAt entries) | 0.985 | 0.837 |
+| parts (`reply_parts_list`) | 0.994 | 0.978 |
+| config (`suspend_config` on `&Option<String>` x3, 100,000 calls) | 0.836 | 0.865 |
 
-Cause of rs/rust plan: the pub entry checks `requires forall q: -2^50 <= last_used[q] <= 2^50` at run time in i128
-with a bounds-checked read per element, twice per plan (two entries). Removing that loop from the generated code
-(Mac, by hand, not kept) brings plan to hand level. Same group as LMAPI-N2 (pub entry runtime `requires`, GAPS.md,
-lane F). The bound itself is needed (it proves `last_used + idle_ms` does not overflow); no workaround in the port.
+rs/llvm: owed (LGOPTSTR-L1). The earlier rs/rust plan debt (1.726 / 1.600, LMAPI-N2 runtime `requires forall`) is
+gone with R-6f-13 / R-6f-14; the earlier table also timed every hand lane before every Pruv lane.
 
 ## Contracts
 
@@ -80,9 +80,10 @@ lane F). The bound itself is needed (it proves `last_used + idle_ms` does not ov
 
 ## Gaps
 
-- LMAPAS-G1 (related LG-11 / LMAPV-G1): an entry param `Option<String>` is refused
-  (`entry_signature`: "cannot have the type Option<String> in parameter live_budget: it holds an Option with an owned
-  String, array or Vec payload"). Port: `(set: bool, raw: str)` pairs.
+- LMAPAS-G1 closed (R-6f-15, 2026-12-04): `suspend_config` takes the three env values as read `Option<String>`
+  entry params (Rust `&Option<String>`, as `std::env::var(..).ok()` gives them); the earlier port used
+  `(set: bool, raw: str)` pairs. rs/llvm refuses that host form (`codegen/unsupported_type`), so this piece runs on
+  rs/rust only until LGOPTSTR-L1.
 - LG-11: an entry result `Option<Vec<String>>` is refused (same message, "in the result"). Port: internal
   `reply_parts` + entries `reply_parts_some` (bool) and `reply_parts_list` (empty for null).
 - LMAPI-N2: rs/rust plan perf above.

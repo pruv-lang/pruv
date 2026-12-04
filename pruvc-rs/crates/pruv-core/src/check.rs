@@ -3758,6 +3758,10 @@ impl Checker {
             if !changed { break; }
         }
         let resizes = resize_params(prog);
+        let read_option_param = |key: &str| {
+            let ty = GType::from_key(key);
+            ty == GType::new("option", vec![GType::array_u16()]) || ty.to_key() == "option<string>"
+        };
         for (i, f) in prog.functions.iter().enumerate() {
             if !self.host_entry.get(i).copied().unwrap_or(false) {
                 continue;
@@ -3794,8 +3798,8 @@ impl Checker {
                     || p.mode_pos.is_none() && (p.ty == "string" || host_vector(&p.ty))
                     // R-6f-9 (LG-13): a read or `take` `Vec<String>` parameter (Rust `&Vec<String>` / `Vec<String>`).
                     || p.mode_pos.is_none() && p.ty == "vec<string>"
-                    // R-6f-11 (LG-10): a read `Option<[u16]>` parameter.
-                    || p.mode_pos.is_none() && !p.take && GType::from_key(&p.ty) == GType::new("option", vec![GType::array_u16()])
+                    // R-6f-11 (LG-10): a read `Option<[u16]>` parameter; R-6f-15 (LMAPAS-G1): a read `Option<String>`.
+                    || p.mode_pos.is_none() && !p.take && read_option_param(&p.ty)
                     || p.mode_pos.is_none() && (crate::llvmgen::host_enum(&self.tt, &p.ty).is_some() || crate::llvmgen::host_tuple(&self.tt, &p.ty).is_some())
                     || !p.take && p.mode_pos.is_none() && rust_records.contains(&p.ty)
                     || p.mode_pos.is_none() && self.owned_aggregate(&GType::from_key(&p.ty)))
@@ -3815,8 +3819,8 @@ impl Checker {
             let string_result = ret.has_string_value() && !ret.has_string_error();
             let mut seen = HashSet::new();
             // R-6f-11 (LG-10): a read `Option<[u16]>` parameter is lent as is (Rust `&Option<Vec<u16>>`, R-6e-31d).
-            let u16_option = |p: &crate::ast::Param| p.mode_pos.is_none() && !p.take
-                && GType::from_key(&p.ty) == GType::new("option", vec![GType::array_u16()]);
+            // R-6f-15 (LMAPAS-G1): a read `Option<String>` parameter is lent the same way (Rust `&Option<String>`).
+            let u16_option = |p: &crate::ast::Param| p.mode_pos.is_none() && !p.take && read_option_param(&p.ty);
             let owned_option = f.params.iter().enumerate().filter(|(j, p)| !state_first(*j, p) && !u16_option(p))
                 .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
                 .chain(std::iter::once(("the result".to_string(), f.ret.as_str())).filter(|_| !string_result))
