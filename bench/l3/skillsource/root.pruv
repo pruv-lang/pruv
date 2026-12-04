@@ -1,0 +1,210 @@
+// LMAP-BZ: Lair 653ace14 src/backend/skill-catalog.ts `isOfficialSkillSource` (l31-39) and the name pick of
+// `catalogTranslation` (l22-23), ported from hand/skillsource.rs with the same fns in the same order. The path is UTF-8
+// `str` walked as bytes: every needle is ASCII and the `\` -> `/` replace is per byte, so the byte walk finds what the
+// UTF-16 test finds. The replace is read through `key` instead of building a new text. Engine and kind are codes; the
+// host maps every other string to the "other" code. Constants are fns (LMAPAL-G2).
+
+const CLAUDE: i64 = 0;
+const CODEX: i64 = 1;
+const GROK: i64 = 2;
+const AGY: i64 = 3;
+const PLUGIN: i64 = 0;
+const SYSTEM: i64 = 1;
+
+// ---------------------------------------------------------------- codes (the host's string -> code map)
+pub fn engine_claude() -> i64
+  ensures result == 0
+{
+  return CLAUDE;
+}
+
+pub fn engine_codex() -> i64
+  ensures result == 1
+{
+  return CODEX;
+}
+
+pub fn engine_grok() -> i64
+  ensures result == 2
+{
+  return GROK;
+}
+
+pub fn engine_agy() -> i64
+  ensures result == 3
+{
+  return AGY;
+}
+
+pub fn engine_other() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+pub fn kind_plugin() -> i64
+  ensures result == 0
+{
+  return PLUGIN;
+}
+
+pub fn kind_system() -> i64
+  ensures result == 1
+{
+  return SYSTEM;
+}
+
+pub fn kind_other() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+// ---------------------------------------------------------------- isOfficialSkillSource (l31-39)
+// the byte of `path.replace(/\\/g, '/')`
+fn key(b: i64) -> i64
+  ensures b == 92 ==> result == 47
+  ensures b != 92 ==> result == b
+{
+  if b == 92 {
+    return 47;
+  }
+  return b;
+}
+
+// p[at..] starts with w, p seen through `key` (w has no `\`); p is t[..hi]; the contract spells `key` out (an i64
+// fn with an if cannot be expanded in a contract)
+fn word_at(t: str, hi: i64, at: i64, w: str) -> bool
+  requires 0 <= at && at <= hi && hi <= len(t) && len(w) <= 64
+  ensures result ==> at + len(w) <= hi
+  ensures result ==> (forall q in 0..len(w): (t[at + q] == 92 && w[q] == 47) || (t[at + q] != 92 && t[at + q] == w[q]))
+  ensures (at + len(w) <= hi && (forall q in 0..len(w): (t[at + q] == 92 && w[q] == 47) || (t[at + q] != 92 && t[at + q] == w[q]))) ==> result
+{
+  if at + len(w) > hi {
+    return false;
+  }
+  let mut q: i64 = 0;
+  while q < len(w)
+    invariant 0 <= q && q <= len(w)
+    invariant forall r in 0..q: (t[at + r] == 92 && w[r] == 47) || (t[at + r] != 92 && t[at + r] == w[r])
+    decreases len(w) - q
+  {
+    if key(t[at + q]) != w[q] {
+      return false;
+    }
+    q = q + 1;
+  }
+  return true;
+}
+
+// `p.includes(w)` / `/w/.test(p)`
+fn has(t: str, hi: i64, w: str) -> bool
+  requires 0 <= hi && hi <= len(t) && len(w) <= 64
+  ensures result ==> len(w) <= hi
+  ensures len(w) == 0 ==> result
+{
+  let mut at: i64 = 0;
+  while at + len(w) <= hi
+    invariant 0 <= at && at <= hi + 1
+    invariant len(w) == 0 ==> at == 0
+    decreases hi + 1 - at
+  {
+    if word_at(t, hi, at, w) {
+      return true;
+    }
+    at = at + 1;
+  }
+  return false;
+}
+
+// `/\/plugins\/(cache|marketplaces)\/claude-plugins-official\//.test(p)` in one pass
+fn official_plugin(t: str, hi: i64) -> bool
+  requires 0 <= hi && hi <= len(t)
+  ensures result ==> 39 <= hi
+{
+  let mut at: i64 = 0;
+  while at + 9 <= hi
+    invariant 0 <= at && at <= hi
+    decreases hi + 1 - at
+  {
+    if word_at(t, hi, at, "/plugins/")
+      && (word_at(t, hi, at + 9, "cache/claude-plugins-official/")
+        || word_at(t, hi, at + 9, "marketplaces/claude-plugins-official/"))
+    {
+      return true;
+    }
+    at = at + 1;
+  }
+  return false;
+}
+
+// `path` counts only when `has_path` (`path ?? ''`)
+pub fn is_official_skill_source(engine: i64, kind: i64, has_path: bool, path: str) -> bool
+  ensures (engine < 0 || engine > 3) ==> !result
+  ensures (engine == 1 && kind == 1) ==> result
+  ensures !has_path ==> result == (engine == 1 && kind == 1)
+  ensures (engine == 0 && kind != 0) ==> !result
+  ensures (result && engine == 0) ==> len(path) >= 39
+  ensures (result && engine == 1 && kind != 1) ==> len(path) >= 16
+  ensures (result && engine == 2) ==> len(path) >= 16
+  ensures (result && engine == 3) ==> len(path) >= 40
+{
+  let mut hi: i64 = 0;
+  if has_path {
+    hi = len(path);
+  }
+  if engine == CLAUDE {
+    return kind == PLUGIN && official_plugin(path, hi);
+  }
+  if engine == CODEX {
+    return kind == SYSTEM || has(path, hi, "/skills/.system/");
+  }
+  if engine == GROK {
+    return has(path, hi, "/bundled/skills/") && (has(path, hi, "/.grok/") || has(path, hi, "/engine-homes/grok/"));
+  }
+  if engine == AGY {
+    return has(path, hi, "/.gemini/antigravity-cli/builtin/skills/");
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- catalogTranslation's pick (l22-23)
+// `names.includes(name)`
+fn listed(names: Vec<String>, name: str) -> bool
+  ensures len(names) == 0 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if string_eq(vec_get::<String>(names, i), name) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `list.find(item => names.includes(item.name)) ?? list[0]` as an index into the entry names; -1 for an empty list
+// (`if (!list?.length) return undefined`)
+pub fn pick_catalog_entry(names: Vec<String>, entry_names: Vec<String>) -> i64
+  ensures len(entry_names) == 0 ==> result == -1
+  ensures len(entry_names) > 0 ==> (0 <= result && result < len(entry_names))
+  ensures (len(names) == 0 && len(entry_names) > 0) ==> result == 0
+{
+  if len(entry_names) == 0 {
+    return -1;
+  }
+  let mut k: i64 = 0;
+  while k < len(entry_names)
+    invariant 0 <= k && k <= len(entry_names)
+    decreases len(entry_names) - k
+  {
+    if listed(names, vec_get::<String>(entry_names, k)) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return 0;
+}
