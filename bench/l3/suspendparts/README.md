@@ -21,7 +21,7 @@ asserted once against the file at 6b68cbdf, plus one appended line exporting the
 ## Run
 
 ```
-python3 bench/l3/suspendparts/run.py --only cases             # judge (Node 26) vs hand and Pruv, rs/rust (rs/llvm owed, LGOPTSTR-L1)
+python3 bench/l3/suspendparts/run.py --only cases             # judge (Node 26) vs hand and Pruv, rs/rust and rs/llvm
 python3 bench/l3/suspendparts/run.py --only mutants           # root.pruv mutants on rs/rust
 python3 bench/l3/suspendparts/run.py --only perf --rounds 9   # M (100 tabs, 128 KB) and L (100,000 tabs, 8 MB) vs hand, alternating
 ```
@@ -45,8 +45,8 @@ of 1-9 ASCII digits equals the port's decimal parse. No bug rows.
 - Source: 59 lines in 2 pieces match 6b68cbdf once each.
 - Cases (Mac): 3370 (C 1, E 729, P 2407, R 233; boundary pins + 3000 random, seed 1).
   rs/rust: **0 unexplained differences**. KD-1 judged by spec: 247 (all E). KD-2 cut-pair cells: 52 (same bytes in
-  both columns). The judge also asserts `planSuspend` leaves its list unchanged. rs/llvm: owed (LGOPTSTR-L1; with the
-  `(set, raw)` port it was 0 unexplained differences too).
+  both columns). The judge also asserts `planSuspend` leaves its list unchanged. rs/llvm (LGOPTSTR-L1, 2026-12-05): the same
+  3370 cases, **0 unexplained differences**, same KD counts.
 - Mutants (rs/rust): 25 of 25 killed, none survived: 15 detected by cases, 5 rejected by `ensures`,
   4 by `invariant_preserved`, 1 by `invariant_entry`. `trim_end` was first written as
   `hi > lo + 1`, which is equivalent (the leading trim already ate a lone space); it was replaced by an ASCII-space-only
@@ -61,7 +61,8 @@ of 1-9 ASCII digits equals the port's decimal parse. No bug rows.
 | parts (`reply_parts_list`) | 0.994 | 0.978 |
 | config (`suspend_config` on `&Option<String>` x3, 100,000 calls) | 0.836 | 0.865 |
 
-rs/llvm: owed (LGOPTSTR-L1). The earlier rs/rust plan debt (1.726 / 1.600, LMAPI-N2 runtime `requires forall`) is
+rs/llvm (Mac smoke, 7 rounds, LGOPTSTR-L1): M plan 0.982, parts 0.932, config 0.982; L plan 0.834, parts 0.929,
+config 0.958 (smoke only, counted in REMEAS-n). The earlier rs/rust plan debt (1.726 / 1.600, LMAPI-N2 runtime `requires forall`) is
 gone with R-6f-13 / R-6f-14; the earlier table also timed every hand lane before every Pruv lane.
 
 ## Contracts
@@ -82,8 +83,7 @@ gone with R-6f-13 / R-6f-14; the earlier table also timed every hand lane before
 
 - LMAPAS-G1 closed (R-6f-15, 2026-12-04): `suspend_config` takes the three env values as read `Option<String>`
   entry params (Rust `&Option<String>`, as `std::env::var(..).ok()` gives them); the earlier port used
-  `(set: bool, raw: str)` pairs. rs/llvm refuses that host form (`codegen/unsupported_type`), so this piece runs on
-  rs/rust only until LGOPTSTR-L1.
+  `(set: bool, raw: str)` pairs. rs/llvm admits the same entry since LGOPTSTR-L1 (2026-12-05).
 - LG-11: an entry result `Option<Vec<String>>` is refused (same message, "in the result"). Port: internal
   `reply_parts` + entries `reply_parts_some` (bool) and `reply_parts_list` (empty for null).
 - LMAPI-N2: rs/rust plan perf above.
