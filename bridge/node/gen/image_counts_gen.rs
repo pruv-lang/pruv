@@ -102,7 +102,7 @@ fn pruv_m_f_1_6_digits__pruv_body(n: i64) -> ::std::string::String {
         if (p > 0i64) {
             let d: i64 = ((n / p) % 10i64);
             if ((((out.len() as i64) > 0i64) || (d != 0i64)) || (p == 1i64)) {
-                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
+                out.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
             }
         }
         p = (p / 10i64);
@@ -116,10 +116,10 @@ fn pruv_m_f_1_6_digits__pruv_body(n: i64) -> ::std::string::String {
 fn pruv_m_f_1_3_num__pruv_body(n: i64) -> ::std::string::String {
     let mut out: ::std::string::String = pruv_g6_string_new();
     if (n < 0i64) {
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("-"); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_6_digits__pruv_body((-n))); pruv_s };
+        out.push_str("-");
+        out.push_str(&pruv_m_f_1_6_digits__pruv_body((-n)));
     } else {
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_6_digits__pruv_body(n)); pruv_s };
+        out.push_str(&pruv_m_f_1_6_digits__pruv_body(n));
     }
     return pruv_g6_string_to_str(&out);
 }
@@ -131,18 +131,18 @@ fn image_counts__pruv_body(pages: &[i64], counts: &[i64]) -> ::std::string::Stri
     let mut i: i64 = 0i64;
     while ((i < (pages.len() as i64)) && (i < 20i64)) {
         if (i > 0i64) {
-            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(", "); pruv_s };
+            out.push_str(", ");
         }
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_3_num__pruv_body((unsafe { *pages.get_unchecked((i) as usize) }))); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{cabd} "); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_3_num__pruv_body((unsafe { *counts.get_unchecked((i) as usize) }))); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{ac1c}"); pruv_s };
+        out.push_str(&pruv_m_f_1_3_num__pruv_body((unsafe { *pages.get_unchecked((i) as usize) })));
+        out.push_str("\u{cabd} ");
+        out.push_str(&pruv_m_f_1_3_num__pruv_body((unsafe { *counts.get_unchecked((i) as usize) })));
+        out.push_str("\u{ac1c}");
         i = (i + 1i64);
     }
     if ((pages.len() as i64) > 20i64) {
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(" \u{c678} "); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_3_num__pruv_body(((pages.len() as i64) - 20i64))); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{cabd}"); pruv_s };
+        out.push_str(" \u{c678} ");
+        out.push_str(&pruv_m_f_1_3_num__pruv_body(((pages.len() as i64) - 20i64)));
+        out.push_str("\u{cabd}");
     }
     return pruv_g6_string_to_str(&out);
 }

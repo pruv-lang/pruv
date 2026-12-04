@@ -162,16 +162,16 @@ fn one_line__pruv_body(s: &str, max: i64) -> ::std::string::String {
             }
             if (((u + p) + w) > max) {
                 if ((p == 1i64) && ((u + 1i64) <= max)) {
-                    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(" "); pruv_s };
+                    out.push_str(" ");
                 }
                 p = 0i64;
                 i = n;
                 break;
             } else {
                 if (p == 1i64) {
-                    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(" "); pruv_s };
+                    out.push_str(" ");
                 }
-                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&{ let pruv_s: &str = s; let pruv_lo: i64 = i; let pruv_hi: i64 = j; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
+                out.push_str(&{ let pruv_s: &str = s; let pruv_lo: i64 = i; let pruv_hi: i64 = j; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
                 u = ((u + p) + w);
                 p = 0i64;
                 i = j;

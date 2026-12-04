@@ -136,11 +136,11 @@ fn cut_cell__pruv_body(text: &str) -> ::std::string::String {
         return { let pruv_s: &str = text; let pruv_lo: i64 = 0i64; let pruv_hi: i64 = (text.len() as i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
     }
     let mut out: ::std::string::String = pruv_g6_string_new();
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&{ let pruv_s: &str = text; let pruv_lo: i64 = 0i64; let pruv_hi: i64 = i; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
+    out.push_str(&{ let pruv_s: &str = text; let pruv_lo: i64 = 0i64; let pruv_hi: i64 = i; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
     if split {
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{fffd}"); pruv_s };
+        out.push_str("\u{fffd}");
     }
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{2026}"); pruv_s };
+    out.push_str("\u{2026}");
     return pruv_g6_string_to_str(&out);
 }
 

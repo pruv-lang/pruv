@@ -102,8 +102,8 @@ fn pruv_m_f_1_11_col_letters__pruv_body(col: i64) -> ::std::string::String {
     let digit: i64 = ((col - 1i64) % 26i64);
     let letter: ::std::string::String = { let pruv_s: &str = alphabet; let pruv_lo: i64 = digit; let pruv_hi: i64 = (digit + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
     let mut out: ::std::string::String = pruv_g6_string_new();
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&prefix); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&letter); pruv_s };
+    out.push_str(&prefix);
+    out.push_str(&letter);
     return pruv_g6_string_to_str(&out);
 }
 
@@ -118,7 +118,7 @@ fn pruv_m_f_1_6_digits__pruv_body(n: i64) -> ::std::string::String {
         if (p > 0i64) {
             let d: i64 = ((n / p) % 10i64);
             if ((((out.len() as i64) > 0i64) || (d != 0i64)) || (p == 1i64)) {
-                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
+                out.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
             }
         }
         p = (p / 10i64);
@@ -131,12 +131,12 @@ fn pruv_m_f_1_6_digits__pruv_body(n: i64) -> ::std::string::String {
 #[inline(always)]
 fn range_of__pruv_body(row1: i64, row2: i64, col1: i64, col2: i64) -> ::std::string::String {
     let mut out: ::std::string::String = pruv_g6_string_new();
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_11_col_letters__pruv_body(col1)); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_6_digits__pruv_body(row1)); pruv_s };
+    out.push_str(&pruv_m_f_1_11_col_letters__pruv_body(col1));
+    out.push_str(&pruv_m_f_1_6_digits__pruv_body(row1));
     if ((row1 != row2) || (col1 != col2)) {
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(":"); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_11_col_letters__pruv_body(col2)); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_6_digits__pruv_body(row2)); pruv_s };
+        out.push_str(":");
+        out.push_str(&pruv_m_f_1_11_col_letters__pruv_body(col2));
+        out.push_str(&pruv_m_f_1_6_digits__pruv_body(row2));
     }
     return pruv_g6_string_to_str(&out);
 }

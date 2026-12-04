@@ -102,7 +102,7 @@ fn pruv_m_f_1_6_digits__pruv_body(n: i64) -> ::std::string::String {
         if (p > 0i64) {
             let d: i64 = ((n / p) % 10i64);
             if ((((out.len() as i64) > 0i64) || (d != 0i64)) || (p == 1i64)) {
-                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
+                out.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
             }
         }
         p = (p / 10i64);
@@ -122,12 +122,12 @@ fn stamp__pruv_body(ms: i64) -> ::std::string::String {
     let r: i64 = (tenths % 600i64);
     let sec: i64 = (r / 10i64);
     let mut out: ::std::string::String = pruv_g6_string_new();
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_6_digits__pruv_body((tenths / 600i64))); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(":"); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = (sec / 10i64); let pruv_hi: i64 = ((sec / 10i64) + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = (sec % 10i64); let pruv_hi: i64 = ((sec % 10i64) + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("."); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = (r % 10i64); let pruv_hi: i64 = ((r % 10i64) + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
+    out.push_str(&pruv_m_f_1_6_digits__pruv_body((tenths / 600i64)));
+    out.push_str(":");
+    out.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = (sec / 10i64); let pruv_hi: i64 = ((sec / 10i64) + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
+    out.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = (sec % 10i64); let pruv_hi: i64 = ((sec % 10i64) + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
+    out.push_str(".");
+    out.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = (r % 10i64); let pruv_hi: i64 = ((r % 10i64) + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
     return pruv_g6_string_to_str(&out);
 }
 

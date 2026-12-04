@@ -144,7 +144,7 @@ fn pruv_m_f_1_4_next__pruv_body(s: &str, i: i64) -> i64 {
 #[inline(always)]
 fn chat_ref_text__pruv_body(title: &str, id: &str) -> ::std::string::String {
     let mut out: ::std::string::String = pruv_g6_string_new();
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("@["); pruv_s };
+    out.push_str("@[");
     let mut run: i64 = 0i64;
     let mut nl: bool = false;
     let mut i: i64 = 0i64;
@@ -158,18 +158,18 @@ fn chat_ref_text__pruv_body(title: &str, id: &str) -> ::std::string::String {
         } else {
             if (run < i) {
                 if nl {
-                    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(" "); pruv_s };
+                    out.push_str(" ");
                 } else {
                     let gap: ::std::string::String = { let pruv_s: &str = title; let pruv_lo: i64 = run; let pruv_hi: i64 = i; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-                    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&gap); pruv_s };
+                    out.push_str(&gap);
                 }
             }
             let b: i64 = ((unsafe { *title.as_bytes().get_unchecked((i) as usize) }) as i64);
             if (((b == 92i64) || (b == 91i64)) || (b == 93i64)) {
-                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{5c}"); pruv_s };
+                out.push_str("\u{5c}");
             }
             let piece: ::std::string::String = { let pruv_s: &str = title; let pruv_lo: i64 = i; let pruv_hi: i64 = j; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&piece); pruv_s };
+            out.push_str(&piece);
             run = j;
             nl = false;
         }
@@ -177,15 +177,15 @@ fn chat_ref_text__pruv_body(title: &str, id: &str) -> ::std::string::String {
     }
     if (run < i) {
         if nl {
-            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(" "); pruv_s };
+            out.push_str(" ");
         } else {
             let gap: ::std::string::String = { let pruv_s: &str = title; let pruv_lo: i64 = run; let pruv_hi: i64 = i; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&gap); pruv_s };
+            out.push_str(&gap);
         }
     }
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("](chat:"); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(id); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(")"); pruv_s };
+    out.push_str("](chat:");
+    out.push_str(id);
+    out.push_str(")");
     return pruv_g6_string_to_str(&out);
 }
 

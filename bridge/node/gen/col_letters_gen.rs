@@ -102,8 +102,8 @@ fn col_letters__pruv_body(col: i64) -> ::std::string::String {
     let digit: i64 = ((col - 1i64) % 26i64);
     let letter: ::std::string::String = { let pruv_s: &str = alphabet; let pruv_lo: i64 = digit; let pruv_hi: i64 = (digit + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
     let mut out: ::std::string::String = pruv_g6_string_new();
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&prefix); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&letter); pruv_s };
+    out.push_str(&prefix);
+    out.push_str(&letter);
     return pruv_g6_string_to_str(&out);
 }
 

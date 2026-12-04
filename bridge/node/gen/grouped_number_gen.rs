@@ -103,9 +103,9 @@ fn pruv_m_f_1_14_grouped_digits__pruv_body(n: i64) -> ::std::string::String {
             let d: i64 = ((n / p) % 10i64);
             if ((((out.len() as i64) > 0i64) || (d != 0i64)) || (p == 1i64)) {
                 if (((out.len() as i64) > 0i64) && (((15i64 - k) % 3i64) == 2i64)) {
-                    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(","); pruv_s };
+                    out.push_str(",");
                 }
-                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
+                out.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
             }
         }
         p = (p / 10i64);
@@ -119,10 +119,10 @@ fn pruv_m_f_1_14_grouped_digits__pruv_body(n: i64) -> ::std::string::String {
 fn grouped_number__pruv_body(value: i64) -> ::std::string::String {
     let mut out: ::std::string::String = pruv_g6_string_new();
     if (value < 0i64) {
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("-"); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_14_grouped_digits__pruv_body((-value))); pruv_s };
+        out.push_str("-");
+        out.push_str(&pruv_m_f_1_14_grouped_digits__pruv_body((-value)));
     } else {
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_14_grouped_digits__pruv_body(value)); pruv_s };
+        out.push_str(&pruv_m_f_1_14_grouped_digits__pruv_body(value));
     }
     return pruv_g6_string_to_str(&out);
 }

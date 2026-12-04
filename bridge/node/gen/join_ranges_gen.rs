@@ -154,9 +154,9 @@ fn join_ranges__pruv_body(text: &str, ends: &[i64]) -> ::std::string::String {
                 over = true;
             } else {
                 if (i > 0i64) {
-                    full = { let mut pruv_s: ::std::string::String = full; pruv_s.push_str(", "); pruv_s };
+                    full.push_str(", ");
                 }
-                full = { let mut pruv_s: ::std::string::String = full; pruv_s.push_str(&{ let pruv_s: &str = text; let pruv_lo: i64 = st; let pruv_hi: i64 = e; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
+                full.push_str(&{ let pruv_s: &str = text; let pruv_lo: i64 = st; let pruv_hi: i64 = e; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
                 full_u = nu;
             }
         }
@@ -169,9 +169,9 @@ fn join_ranges__pruv_body(text: &str, ends: &[i64]) -> ::std::string::String {
                 stopped = true;
             } else {
                 if ((kept.len() as i64) > 0i64) {
-                    kept = { let mut pruv_s: ::std::string::String = kept; pruv_s.push_str(", "); pruv_s };
+                    kept.push_str(", ");
                 }
-                kept = { let mut pruv_s: ::std::string::String = kept; pruv_s.push_str(&{ let pruv_s: &str = text; let pruv_lo: i64 = st; let pruv_hi: i64 = e; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
+                kept.push_str(&{ let pruv_s: &str = text; let pruv_lo: i64 = st; let pruv_hi: i64 = e; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
                 kept_u = ku;
             }
         }
@@ -181,7 +181,7 @@ fn join_ranges__pruv_body(text: &str, ends: &[i64]) -> ::std::string::String {
     if (!over) {
         return pruv_g6_string_to_str(&full);
     }
-    kept = { let mut pruv_s: ::std::string::String = kept; pruv_s.push_str(", \u{2026}"); pruv_s };
+    kept.push_str(", \u{2026}");
     return pruv_g6_string_to_str(&kept);
 }
 

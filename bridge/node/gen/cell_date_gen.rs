@@ -102,7 +102,7 @@ fn pruv_m_f_1_3_dec__pruv_body(n: i64, width: i64) -> ::std::string::String {
         if (p > 0i64) {
             let d: i64 = ((n / p) % 10i64);
             if ((((out.len() as i64) > 0i64) || (d != 0i64)) || ((6i64 - k) <= width)) {
-                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
+                out.push_str(&{ let pruv_s: &str = ten; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
             }
         }
         p = (p / 10i64);
@@ -135,23 +135,23 @@ fn cell_date__pruv_body(t: i64) -> ::std::string::String {
     }
     let mut out: ::std::string::String = pruv_g6_string_new();
     if (y < 0i64) {
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("-"); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_3_dec__pruv_body((-y), 1i64)); pruv_s };
+        out.push_str("-");
+        out.push_str(&pruv_m_f_1_3_dec__pruv_body((-y), 1i64));
     } else {
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_3_dec__pruv_body(y, 1i64)); pruv_s };
+        out.push_str(&pruv_m_f_1_3_dec__pruv_body(y, 1i64));
     }
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("-"); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_3_dec__pruv_body(m, 2i64)); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("-"); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_3_dec__pruv_body(d, 2i64)); pruv_s };
+    out.push_str("-");
+    out.push_str(&pruv_m_f_1_3_dec__pruv_body(m, 2i64));
+    out.push_str("-");
+    out.push_str(&pruv_m_f_1_3_dec__pruv_body(d, 2i64));
     let h: i64 = (ms / 3600000i64);
     let mi: i64 = ((ms / 60000i64) % 60i64);
     let s: i64 = ((ms / 1000i64) % 60i64);
     if (((h != 0i64) || (mi != 0i64)) || (s != 0i64)) {
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(" "); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_3_dec__pruv_body(h, 2i64)); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(":"); pruv_s };
-        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_3_dec__pruv_body(mi, 2i64)); pruv_s };
+        out.push_str(" ");
+        out.push_str(&pruv_m_f_1_3_dec__pruv_body(h, 2i64));
+        out.push_str(":");
+        out.push_str(&pruv_m_f_1_3_dec__pruv_body(mi, 2i64));
     }
     return pruv_g6_string_to_str(&out);
 }

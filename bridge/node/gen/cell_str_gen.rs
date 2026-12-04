@@ -142,13 +142,13 @@ fn cell_str__pruv_body(s: &str) -> ::std::string::String {
     while (i < (s.len() as i64)) {
         let j: i64 = pruv_m_f_1_4_next__pruv_body(s, i);
         if (((((unsafe { *s.as_bytes().get_unchecked((i) as usize) }) as i64) == 13i64) && (j < (s.len() as i64))) && (((unsafe { *s.as_bytes().get_unchecked((j) as usize) }) as i64) == 10i64)) {
-            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(" "); pruv_s };
+            out.push_str(" ");
             i = pruv_m_f_1_4_next__pruv_body(s, j);
         } else {
             if (((unsafe { *s.as_bytes().get_unchecked((i) as usize) }) as i64) == 10i64) {
-                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(" "); pruv_s };
+                out.push_str(" ");
             } else {
-                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&{ let pruv_s: &str = s; let pruv_lo: i64 = i; let pruv_hi: i64 = j; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
+                out.push_str(&{ let pruv_s: &str = s; let pruv_lo: i64 = i; let pruv_hi: i64 = j; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
             }
             i = j;
         }

@@ -227,7 +227,7 @@ fn pruv_m_f_1_4_hex8__pruv_body(x: i64) -> ::std::string::String {
     let mut k: i64 = 0i64;
     while (k < 8i64) {
         let d: i64 = (v / 268435456i64);
-        o = { let mut pruv_s: ::std::string::String = o; pruv_s.push_str(&{ let pruv_s: &str = hex; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) }); pruv_s };
+        o.push_str(&{ let pruv_s: &str = hex; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) });
         v = ((v % 268435456i64) * 16i64);
         k = (k + 1i64);
     }
@@ -292,14 +292,14 @@ fn sha256_hex__pruv_body(s: &str) -> ::std::string::String {
         base = (base + 64i64);
     }
     let mut out: ::std::string::String = pruv_g6_string_new();
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_4_hex8__pruv_body(h0)); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_4_hex8__pruv_body(h1)); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_4_hex8__pruv_body(h2)); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_4_hex8__pruv_body(h3)); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_4_hex8__pruv_body(h4)); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_4_hex8__pruv_body(h5)); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_4_hex8__pruv_body(h6)); pruv_s };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&pruv_m_f_1_4_hex8__pruv_body(h7)); pruv_s };
+    out.push_str(&pruv_m_f_1_4_hex8__pruv_body(h0));
+    out.push_str(&pruv_m_f_1_4_hex8__pruv_body(h1));
+    out.push_str(&pruv_m_f_1_4_hex8__pruv_body(h2));
+    out.push_str(&pruv_m_f_1_4_hex8__pruv_body(h3));
+    out.push_str(&pruv_m_f_1_4_hex8__pruv_body(h4));
+    out.push_str(&pruv_m_f_1_4_hex8__pruv_body(h5));
+    out.push_str(&pruv_m_f_1_4_hex8__pruv_body(h6));
+    out.push_str(&pruv_m_f_1_4_hex8__pruv_body(h7));
     return pruv_g6_string_to_str(&out);
 }
 
@@ -317,14 +317,14 @@ pub fn sha256_hex(s: &str) -> ::std::string::String {
 #[inline(always)]
 fn extract_version_of__pruv_body(source: &str, kind: &str, variant: &str) -> ::std::string::String {
     let mut m: ::std::string::String = pruv_g6_string_new();
-    m = { let mut pruv_s: ::std::string::String = m; pruv_s.push_str(source); pruv_s };
-    m = { let mut pruv_s: ::std::string::String = m; pruv_s.push_str("\u{a}"); pruv_s };
-    m = { let mut pruv_s: ::std::string::String = m; pruv_s.push_str(kind); pruv_s };
-    m = { let mut pruv_s: ::std::string::String = m; pruv_s.push_str("\u{a}"); pruv_s };
-    m = { let mut pruv_s: ::std::string::String = m; pruv_s.push_str(variant); pruv_s };
-    m = { let mut pruv_s: ::std::string::String = m; pruv_s.push_str("\u{a}"); pruv_s };
-    m = { let mut pruv_s: ::std::string::String = m; pruv_s.push_str("rev2;pdfjs6.3.289;tesseract7.0.0;kor+eng 4.0.0_best_int;mammoth1.13.0;rxl9.3.10;papaparse5.7.0;chunk1500;scan100"); pruv_s };
-    return sha256_hex__pruv_body(&pruv_g6_string_to_str(&m));
+    m.push_str(source);
+    m.push_str("\u{a}");
+    m.push_str(kind);
+    m.push_str("\u{a}");
+    m.push_str(variant);
+    m.push_str("\u{a}");
+    m.push_str("rev2;pdfjs6.3.289;tesseract7.0.0;kor+eng 4.0.0_best_int;mammoth1.13.0;rxl9.3.10;papaparse5.7.0;chunk1500;scan100");
+    return sha256_hex__pruv_body((m).as_str());
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]

@@ -106,38 +106,38 @@ fn pruv_m_f_1_4_next__pruv_body(s: &str, i: i64) -> i64 {
 fn toml_string__pruv_body(value: &str) -> ::std::string::String {
     let digits: &'static str = "0123456789abcdef";
     let mut out: ::std::string::String = pruv_g6_string_new();
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{22}"); pruv_s };
+    out.push_str("\u{22}");
     let mut i: i64 = 0i64;
     while (i < (value.len() as i64)) {
         let j: i64 = pruv_m_f_1_4_next__pruv_body(value, i);
         let b: i64 = ((unsafe { *value.as_bytes().get_unchecked((i) as usize) }) as i64);
         if (b == 34i64) {
-            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{5c}\u{22}"); pruv_s };
+            out.push_str("\u{5c}\u{22}");
         } else {
             if (b == 92i64) {
-                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{5c}\u{5c}"); pruv_s };
+                out.push_str("\u{5c}\u{5c}");
             } else {
                 if (b < 32i64) {
                     if (b < 16i64) {
-                        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{5c}u000"); pruv_s };
+                        out.push_str("\u{5c}u000");
                     } else {
-                        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{5c}u001"); pruv_s };
+                        out.push_str("\u{5c}u001");
                     }
                     let d: i64 = (b % 16i64);
                     let hex: ::std::string::String = { let pruv_s: &str = digits; let pruv_lo: i64 = d; let pruv_hi: i64 = (d + 1i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-                    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&hex); pruv_s };
+                    out.push_str(&hex);
                 } else {
                     if (b == 127i64) {
-                        out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{5c}u007f"); pruv_s };
+                        out.push_str("\u{5c}u007f");
                     } else {
                         if ((((b == 226i64) && (j == (i + 3i64))) && (((unsafe { *value.as_bytes().get_unchecked(((i + 1i64)) as usize) }) as i64) == 128i64)) && (((unsafe { *value.as_bytes().get_unchecked(((i + 2i64)) as usize) }) as i64) == 168i64)) {
-                            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{5c}u2028"); pruv_s };
+                            out.push_str("\u{5c}u2028");
                         } else {
                             if ((((b == 226i64) && (j == (i + 3i64))) && (((unsafe { *value.as_bytes().get_unchecked(((i + 1i64)) as usize) }) as i64) == 128i64)) && (((unsafe { *value.as_bytes().get_unchecked(((i + 2i64)) as usize) }) as i64) == 169i64)) {
-                                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{5c}u2029"); pruv_s };
+                                out.push_str("\u{5c}u2029");
                             } else {
                                 let piece: ::std::string::String = { let pruv_s: &str = value; let pruv_lo: i64 = i; let pruv_hi: i64 = j; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-                                out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&piece); pruv_s };
+                                out.push_str(&piece);
                             }
                         }
                     }
@@ -146,7 +146,7 @@ fn toml_string__pruv_body(value: &str) -> ::std::string::String {
         }
         i = j;
     }
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{22}"); pruv_s };
+    out.push_str("\u{22}");
     return pruv_g6_string_to_str(&out);
 }
 

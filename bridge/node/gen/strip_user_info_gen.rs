@@ -194,7 +194,7 @@ fn strip_user_info__pruv_body(text: &str) -> ::std::string::String {
                         }
                         if (found != (-1i64)) {
                             let piece: ::std::string::String = { let pruv_s: &str = text; let pruv_lo: i64 = last; let pruv_hi: i64 = k2; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-                            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&piece); pruv_s };
+                            out.push_str(&piece);
                             last = found;
                         }
                     }
@@ -210,7 +210,7 @@ fn strip_user_info__pruv_body(text: &str) -> ::std::string::String {
         }
     }
     let rest: ::std::string::String = { let pruv_s: &str = text; let pruv_lo: i64 = last; let pruv_hi: i64 = (text.len() as i64); ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-    out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&rest); pruv_s };
+    out.push_str(&rest);
     return pruv_g6_string_to_str(&out);
 }
 

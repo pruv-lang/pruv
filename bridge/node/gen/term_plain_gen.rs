@@ -256,10 +256,10 @@ fn term_plain__pruv_body(state: i64, data: &str) -> ::std::string::String {
         let e: i64 = (t % 4i64);
         if (e == 1i64) {
             let piece: ::std::string::String = { let pruv_s: &str = data; let pruv_lo: i64 = i; let pruv_hi: i64 = j; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str(&piece); pruv_s };
+            out.push_str(&piece);
         }
         if (e == 2i64) {
-            out = { let mut pruv_s: ::std::string::String = out; pruv_s.push_str("\u{a}"); pruv_s };
+            out.push_str("\u{a}");
         }
         i = j;
     }
