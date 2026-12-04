@@ -1,13 +1,14 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-CE harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
 // (cell M or L). The compiled Pruv module and hand Rust are the SOL / HAND path slots. Encodings as judge.mjs. A field
-// token gives the kind code (u / U -> 0 undefined, s -> 1 string, i -> 2 integer, b -> 3 boolean, o -> 4 other) and the
-// value; a field whose kind does not carry that value gets a decoy (shell "x", look "editor", theme "paper", style
-// "paper", font 20, composer false) so a reader that skips the kind test shows up. A Pruv `String` result is a std String
-// on rs/rust and a PruvOwned<u8> on rs/llvm, read through the `Bytes` trait (run.py fills @OUTIMPL@ with the llvm impl).
+// token gives the key's presence (u -> missing key, U -> present with kind 0 undefined), the kind code (s -> 1 string,
+// i -> 2 integer, b -> 3 boolean, o -> 4 other) and the value; a Field whose kind does not carry a value gets a decoy
+// (text "x" / "editor" / "paper", num 20, flag false) so a reader that skips the kind test shows up. rs/rust only: the
+// host map form is refused on rs/llvm (R-6f-17, LG16-L1); @OUTIMPL@ stays empty.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::HashMap;
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -40,17 +41,29 @@ fn int(t: &str) -> i64 { if t.starts_with('i') { t[1..].parse::<i64>().unwrap() 
 fn boolean(t: &str) -> bool { if t.starts_with('b') { t == "b1" } else { false } }
 fn list(t: &str) -> Vec<String> { if t == "-" { vec![] } else { t.split(',').map(|x| unhex(if x.len() == 1 { "-" } else { &x[1..] })).collect() } }
 
-struct Rec { sk: i64, s: String, fk: i64, f: i64, ck: i64, c: bool, lk: i64, l: String, tk: i64, t: String, yk: i64, y: String }
+// one saved record: per field (shellId, fontSize, composer, look, theme, style) whether the key is there (token `u` is a
+// missing key, `U` a key set to undefined), the kind code and the values a Field carries (decoys where the kind does not
+// carry that value)
+struct Rec { p: [bool; 6], k: [i64; 6], t: [String; 6], n: [i64; 6], f: [bool; 6] }
+const KEYS: [&str; 6] = ["shellId", "fontSize", "composer", "look", "theme", "style"];
+const DECOYS: [&str; 6] = ["x", "x", "x", "editor", "paper", "paper"];
 
 fn rec(w: &[&str]) -> Rec {
-    Rec { sk: kind(w[0]), s: text(w[0], "x"), fk: kind(w[1]), f: int(w[1]), ck: kind(w[2]), c: boolean(w[2]),
-          lk: kind(w[3]), l: text(w[3], "editor"), tk: kind(w[4]), t: text(w[4], "paper"), yk: kind(w[5]), y: text(w[5], "paper") }
+    Rec { p: std::array::from_fn(|i| w[i] != "u"), k: std::array::from_fn(|i| kind(w[i])),
+          t: std::array::from_fn(|i| text(w[i], DECOYS[i])), n: std::array::from_fn(|i| int(w[i])),
+          f: std::array::from_fn(|i| boolean(w[i])) }
 }
 
-macro_rules! call {
-    ($m:ident, $f:ident, $r:expr, $looks:expr, $themes:expr) => {
-        $m::$f($r.sk, &$r.s, $r.fk, $r.f, $r.ck, $r.c, $r.lk, &$r.l, $r.tk, &$r.t, $r.yk, &$r.y, $looks, $themes)
-    };
+// the `saved` map a host builds for one record, with the hand or the Pruv module's Field
+macro_rules! saved {
+    ($m:ident, $r:expr) => {{
+        let r = &$r;
+        let mut h: HashMap<String, $m::Field> = HashMap::new();
+        for i in 0..6 {
+            if r.p[i] { h.insert(KEYS[i].to_string(), $m::Field { kind: r.k[i], text: r.t[i].clone(), num: r.n[i], flag: r.f[i] }); }
+        }
+        h
+    }};
 }
 macro_rules! consts {
     ($m:ident) => {
@@ -60,11 +73,10 @@ macro_rules! consts {
     };
 }
 macro_rules! read {
-    ($m:ident, $r:expr, $lo:expr, $th:expr) => {
-        format!("{}|{}|{}|{}|{}", hx(&call!($m, read_terminal_shell_id, $r, $lo, $th)), call!($m, read_terminal_font_size, $r, $lo, $th),
-                b(call!($m, read_terminal_composer, $r, $lo, $th)), hx(&call!($m, read_terminal_look, $r, $lo, $th)),
-                hx(&call!($m, read_terminal_theme, $r, $lo, $th)))
-    };
+    ($m:ident, $r:expr, $lo:expr, $th:expr) => {{
+        let s = $m::read_terminal_settings(&saved!($m, $r), $lo, $th);
+        format!("{}|{}|{}|{}|{}", hx(&s.shell_id), s.font_size, b(s.composer), hx(&s.look), hx(&s.theme))
+    }};
 }
 
 // C | F token | R shell font composer look theme style looks themes
@@ -95,37 +107,41 @@ const STYLES: [&str; 10] = ["lair", "editor", "card", "minimal", "campbell", "pa
 const MISSES: [&str; 6] = ["neon", "Lair", "cards", "", "d2coding2", "paper "];
 
 // saved records: one in 3 has a legacy style only (hits and misses), the rest a look / theme that is listed, a miss,
-// or a non-string; shell, font and composer vary too
-fn perf_recs(count: usize) -> Vec<Rec> {
+// or a non-string (or none); shell, font and composer vary too. Built once as the hand and the Pruv module's maps.
+fn perf_recs(count: usize) -> (Vec<HashMap<String, hand::Field>>, Vec<HashMap<String, sol::Field>>) {
     let mut s: u64 = 0x9E3779B97F4A7C15;
-    let mut v = Vec::with_capacity(count);
-    let pick = |r: u64, a: &[&str]| a[(r % a.len() as u64) as usize].to_string();
+    let (mut hv, mut sv) = (Vec::with_capacity(count), Vec::with_capacity(count));
+    let pick = |r: u64, a: &[&str]| format!("s{}", a[(r % a.len() as u64) as usize].bytes().map(|b| format!("{b:02x}")).collect::<String>());
     for _ in 0..count {
         let r = xs(&mut s);
         let legacy = r % 3 == 0;
-        let (lk, l) = if legacy { (0, "editor".to_string()) } else {
-            match (r >> 4) % 4 { 0 | 1 => (1, pick(r >> 8, &LOOKS)), 2 => (1, pick(r >> 8, &MISSES)), _ => (4, "editor".to_string()) }
+        let l = if legacy { "u".to_string() } else {
+            match (r >> 4) % 4 { 0 | 1 => pick(r >> 8, &LOOKS), 2 => pick(r >> 8, &MISSES), _ => "o0".to_string() }
         };
-        let (tk, t) = match (r >> 12) % 5 { 0 | 1 => (1, pick(r >> 16, &THEMES)), 2 => (1, pick(r >> 16, &MISSES)), 3 => (0, "paper".to_string()), _ => (4, "paper".to_string()) };
-        let (yk, y) = if legacy || (r >> 20) % 4 == 0 { (1, pick(r >> 24, &STYLES)) } else { (0, "paper".to_string()) };
-        v.push(Rec { sk: 1, s: "zsh".into(), fk: 2, f: 8 + ((r >> 28) % 20) as i64, ck: 3, c: (r >> 32) % 2 == 0, lk, l, tk, t, yk, y });
+        let t = match (r >> 12) % 5 { 0 | 1 => pick(r >> 16, &THEMES), 2 => pick(r >> 16, &MISSES), 3 => "u".to_string(), _ => "o0".to_string() };
+        let y = if legacy || (r >> 20) % 4 == 0 { pick(r >> 24, &STYLES) } else { "u".to_string() };
+        let f = format!("i{}", 8 + ((r >> 28) % 20));
+        let c = if (r >> 32) % 2 == 0 { "b1" } else { "b0" };
+        let shell = pick(0, &["zsh"]);
+        let w: [&str; 6] = [&shell, &f, c, &l, &t, &y];
+        let rc = rec(&w);
+        hv.push(saved!(hand, rc));
+        sv.push(saved!(sol, rc));
     }
-    v
+    (hv, sv)
 }
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
 fn perf(rounds: usize, cell: &str) {
     let (count, reps) = if cell == "M" { (100usize, 1000usize) } else { (100_000usize, 1usize) };
-    let recs = perf_recs(count);
+    let (hrecs, srecs) = perf_recs(count);
     let looks: Vec<String> = LOOKS.iter().map(|s| s.to_string()).collect();
     let themes: Vec<String> = THEMES.iter().map(|s| s.to_string()).collect();
     let (lo, th) = (&looks, &themes);
     let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
-        ("look_hand", Box::new(|| (0..reps).map(|_| recs.iter().map(|r| call!(hand, read_terminal_look, black_box(r), lo, th).bytes().len() as u64).sum::<u64>()).sum())),
-        ("look_pruv", Box::new(|| (0..reps).map(|_| recs.iter().map(|r| call!(sol, read_terminal_look, black_box(r), lo, th).bytes().len() as u64).sum::<u64>()).sum())),
-        ("theme_hand", Box::new(|| (0..reps).map(|_| recs.iter().map(|r| call!(hand, read_terminal_theme, black_box(r), lo, th).bytes().len() as u64).sum::<u64>()).sum())),
-        ("theme_pruv", Box::new(|| (0..reps).map(|_| recs.iter().map(|r| call!(sol, read_terminal_theme, black_box(r), lo, th).bytes().len() as u64).sum::<u64>()).sum())),
+        ("read_hand", Box::new(|| (0..reps).map(|_| hrecs.iter().map(|r| { let s = hand::read_terminal_settings(black_box(r), lo, th); (s.look.len() + s.theme.len() + s.shell_id.len()) as u64 + s.font_size as u64 }).sum::<u64>()).sum())),
+        ("read_pruv", Box::new(|| (0..reps).map(|_| srecs.iter().map(|r| { let s = sol::read_terminal_settings(black_box(r), lo, th); (s.look.len() + s.theme.len() + s.shell_id.len()) as u64 + s.font_size as u64 }).sum::<u64>()).sum())),
     ];
     // each hand / pruv pair is timed round by round in alternation (which one goes first alternates too)
     for pair in lanes.chunks(2) {

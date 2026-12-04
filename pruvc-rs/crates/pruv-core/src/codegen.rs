@@ -3828,6 +3828,22 @@ impl<'a> Gen<'a> {
                         || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_)) { format!("{key}.as_str()") } else { key };
                     return Ok(format!("({s}).contains({borrowed})"));
                 }
+                if n == "map_contains" {
+                    // LGSET1-F1: contract text of the membership test, keys rendered as for set_contains
+                    let m0 = self.carr(arg(a, 0)?)?;
+                    let k = arg(a, 1)?;
+                    let kt = crate::foreign_shim::inst_types(x).0[0].clone();
+                    if kt == GType::i64() {
+                        return Ok(format!("i64::try_from({}).ok().is_some_and(|pruv_k| ({m0}).contains_key(&pruv_k))", self.c(k)?));
+                    }
+                    if kt.to_key() == "string" {
+                        let key = self.carr(k)?;
+                        let borrowed = if expr_ty(k).as_deref() == Some("string")
+                            || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_)) { format!("{key}.as_str()") } else { key };
+                        return Ok(format!("({m0}).contains_key({borrowed})"));
+                    }
+                    return Ok(format!("({m0}).contains_key(&({}))", self.c(k)?));
+                }
                 if n == "map_lookup" {
                     // G6: finite-map lookup, Option mirror of the stored value
                     let (kt, vt) = map_type_args(arg(a, 0)?)?;
@@ -6042,6 +6058,13 @@ pruv_hi <= (pruv_b.len() as i128) && \
             let s = self.e(&x.args[0])?;
             let k = if low[0].to_key() == "string" { self.borrowed_map_key(&x.args[1])? } else { format!("&({})", self.e(&x.args[1])?) };
             return Ok(format!("({s}).contains({k})"));
+        }
+        if x.name == "map_contains" {
+            // LGSET1-F1: Rust `m.contains_key(k)`, the key borrowed as for map_get
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            let m = self.e(&x.args[0])?;
+            let k = if matches!(low[0].to_key().as_str(), "string" | "array_u16") { self.borrowed_map_key(&x.args[1])? } else { format!("&({})", self.e(&x.args[1])?) };
+            return Ok(format!("({m}).contains_key({k})"));
         }
         if x.name == "set_insert" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
@@ -8494,7 +8517,8 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
         }
         lines
     }
-    let owned_boundary = |key: &str| key == "string" || key.starts_with("vec<");
+    // R-6f-17: a `HashMap<String, V>` parameter checks its length and every key and value
+    let owned_boundary = |key: &str| key == "string" || key.starts_with("vec<") || key.starts_with("hashmap<string,");
     // R-6f-11: a read `Option<[u16]>` entry parameter checks the `Some` array length too;
     // R-6f-15 (LMAPAS-G1): a read `Option<String>` one the `Some` string length.
     let u16_option = |key: &str| GType::from_key(key) == GType::new("option", vec![GType::array_u16()])
@@ -8505,7 +8529,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     }
     let mut helpers = std::collections::BTreeMap::new();
     // Other public entries already check direct String parameters in len_guard.
-    let mut lines: Vec<_> = f.params.iter().filter(|p| p.ty.starts_with("vec<")
+    let mut lines: Vec<_> = f.params.iter().filter(|p| p.ty.starts_with("vec<") || p.ty.starts_with("hashmap<string,")
         || p.ty == "string" && g.raw.as_deref() == Some("crate")
         || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string() || u16_option(&p.ty))
         .flat_map(|p| {
@@ -10762,4 +10786,25 @@ fn place_key(e: &Expr) -> String {
 /// R-6g8-2b: a `char`-typed expression
 fn is_char_key(ty: Option<&str>) -> bool {
     ty == Some("char")
+}
+
+/// R-6e-5 (LG-16): catalog operations the LLVM backend has no lowering for yet. `pruvc --backend llvm` refuses
+/// them up front with codegen/unsupported_type instead of an internal error (lane L follow-up LG16-L1).
+pub fn llvm_rust_only_catalog(prog: &Program) -> Option<PruvError> {
+    use crate::foreign_shim::{walk_stmts, Node};
+    let mut hit: Option<(i64, i64)> = None;
+    for f in &prog.functions {
+        walk_stmts(&f.body, &mut |n: Node<'_>| {
+            if let Node::Expr(Expr::Call(c)) = n {
+                if c.name == "map_contains" && hit.is_none_or(|h| (c.line, c.col) < h) {
+                    hit = Some((c.line, c.col));
+                }
+            }
+        });
+        if let Some((line, col)) = hit {
+            return Some(PruvError::new("codegen", line, col, "unsupported_type",
+                "map_contains needs the Rust backend", "use the Rust backend, or map_get and match on Some"));
+        }
+    }
+    None
 }

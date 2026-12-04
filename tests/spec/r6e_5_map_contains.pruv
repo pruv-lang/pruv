@@ -1,0 +1,31 @@
+// spec: R-6e-5 accept
+// LG-16 (LGSET1-F1): map_contains(m, k) is a read membership test (Rust `m.contains_key(k)`). The verifier models it as
+// "map_get(m, k) is Some", so `agree` proves on both key kinds; a text key is borrowed.
+pub fn has_text(m: HashMap<String, i64>, k: str) -> bool
+  ensures result == map_contains::<String, i64>(m, k)
+{
+  return map_contains::<String, i64>(m, k);
+}
+
+fn agree(k: i64) -> bool ! alloc
+  requires k < 1000
+  ensures result
+{
+  let mut m: HashMap<i64, bool> = map_new::<i64, bool>();
+  m = map_insert::<i64, bool>(move m, k, true);
+  let a: bool = map_contains::<i64, bool>(m, k);
+  let b: bool = map_contains::<i64, bool>(m, k + 1);
+  match map_get::<i64, bool>(m, k) {
+    Some(v) => { return a && !b && v; },
+    None => { return false; }
+  }
+}
+
+pub fn run() -> i64 ! alloc
+{
+  let mut t: HashMap<String, i64> = map_new::<String, i64>();
+  t = map_insert::<String, i64>(move t, string_from("x"), 3);
+  let y: bool = has_text(t, "x") && !has_text(t, "y") && agree(4);
+  if y { return 1; }
+  return 0;
+}

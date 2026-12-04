@@ -1,15 +1,20 @@
 // LMAP-CE hand Rust: Lair cabeafa5 src/logic/terminal-settings.ts (the whole file): TERMINAL_SETTINGS_KEY,
 // TERMINAL_SETTINGS_DEFAULTS, TERMINAL_FONT_SIZE_MIN / MAX, validTerminalFontSize, LEGACY_STYLE and
-// readTerminalSettings. Constants are fns (LMAPAL-G2), one per default field. The host reads `saved` per field (LG-16)
-// and passes a kind code and a value for each; the result struct has `String` fields (LMAPAH-G1), so there is one
-// reader per field, each taking the same params. LEGACY_STYLE is a fixed table compared directly.
+// readTerminalSettings. Constants are fns (LMAPAL-G2), one per default field. The host passes `saved` as a
+// HashMap<String, Field> (LG-16 / R-6f-17): a missing key is an absent field, and a Field carries the value's kind code
+// and the value. readTerminalSettings returns one TerminalSettings record. LEGACY_STYLE is a fixed table compared
+// directly.
 #![allow(unused_variables)]
+use std::collections::HashMap;
 
 // kind codes the host passes for a `saved` field (and for validTerminalFontSize's value)
 const UNDEFINED: i64 = 0;
 const STRING: i64 = 1;
 const INTEGER: i64 = 2;
 const BOOLEAN: i64 = 3;
+
+// one `saved` field: its kind code and the value the kind carries (text for 1, num for 2, flag for 3)
+pub struct Field { pub kind: i64, pub text: String, pub num: i64, pub flag: bool }
 
 // TERMINAL_SETTINGS_KEY (l2)
 pub fn terminal_settings_key() -> String {
@@ -124,60 +129,72 @@ fn includes(names: &[String], t: &str) -> bool {
     false
 }
 
-// readTerminalSettings(...).shellId (l25)
-pub fn read_terminal_shell_id(shell_kind: i64, shell: &str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
-                              look_kind: i64, look: &str, theme_kind: i64, theme: &str, style_kind: i64, style: &str,
-                              looks: &[String], themes: &[String]) -> String {
-    if shell_kind == STRING {
-        return shell.to_string();
+// readTerminalSettings(saved, looks, themes) (l21-31): the result object
+pub struct TerminalSettings { pub shell_id: String, pub font_size: i64, pub composer: bool, pub look: String, pub theme: String }
+
+// shellId (l25)
+fn read_shell_id(saved: &HashMap<String, Field>) -> String {
+    match saved.get("shellId") {
+        Some(f) if f.kind == STRING => f.text.clone(),
+        _ => String::new(),
     }
-    String::new()
 }
 
-// readTerminalSettings(...).fontSize (l26)
-pub fn read_terminal_font_size(shell_kind: i64, shell: &str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
-                               look_kind: i64, look: &str, theme_kind: i64, theme: &str, style_kind: i64, style: &str,
-                               looks: &[String], themes: &[String]) -> i64 {
-    if valid_terminal_font_size(font_kind, font) {
-        return font;
+// fontSize (l26)
+fn read_font_size(saved: &HashMap<String, Field>) -> i64 {
+    match saved.get("fontSize") {
+        Some(f) if valid_terminal_font_size(f.kind, f.num) => f.num,
+        _ => 13,
     }
-    13
 }
 
-// readTerminalSettings(...).composer (l27)
-pub fn read_terminal_composer(shell_kind: i64, shell: &str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
-                              look_kind: i64, look: &str, theme_kind: i64, theme: &str, style_kind: i64, style: &str,
-                              looks: &[String], themes: &[String]) -> bool {
-    if composer_kind == BOOLEAN {
-        return composer;
+// composer (l27)
+fn read_composer(saved: &HashMap<String, Field>) -> bool {
+    match saved.get("composer") {
+        Some(f) if f.kind == BOOLEAN => f.flag,
+        _ => true,
     }
-    true
 }
 
-// readTerminalSettings(...).look (l28)
-pub fn read_terminal_look(shell_kind: i64, shell: &str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
-                          look_kind: i64, look: &str, theme_kind: i64, theme: &str, style_kind: i64, style: &str,
-                          looks: &[String], themes: &[String]) -> String {
-    if look_kind == STRING && includes(looks, look) {
-        return look.to_string();
+// l23 `legacy` over saved: look undefined (absent or set to undefined) and style a string
+fn saved_legacy(saved: &HashMap<String, Field>) -> i64 {
+    let look_kind = saved.get("look").map_or(UNDEFINED, |f| f.kind);
+    match saved.get("style") {
+        Some(f) => legacy(look_kind, f.kind, &f.text),
+        None => -1,
     }
-    let l = legacy(look_kind, style_kind, style);
+}
+
+// look (l28)
+fn read_look(saved: &HashMap<String, Field>, looks: &[String]) -> String {
+    if let Some(f) = saved.get("look") {
+        if f.kind == STRING && includes(looks, &f.text) {
+            return f.text.clone();
+        }
+    }
+    let l = saved_legacy(saved);
     if l >= 0 {
         return legacy_look(l);
     }
     "lair".to_string()
 }
 
-// readTerminalSettings(...).theme (l29)
-pub fn read_terminal_theme(shell_kind: i64, shell: &str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
-                           look_kind: i64, look: &str, theme_kind: i64, theme: &str, style_kind: i64, style: &str,
-                           looks: &[String], themes: &[String]) -> String {
-    if theme_kind == STRING && includes(themes, theme) {
-        return theme.to_string();
+// theme (l29)
+fn read_theme(saved: &HashMap<String, Field>, themes: &[String]) -> String {
+    if let Some(f) = saved.get("theme") {
+        if f.kind == STRING && includes(themes, &f.text) {
+            return f.text.clone();
+        }
     }
-    let l = legacy(look_kind, style_kind, style);
+    let l = saved_legacy(saved);
     if l >= 0 {
         return legacy_theme(l);
     }
     "auto".to_string()
+}
+
+// readTerminalSettings (l21-31)
+pub fn read_terminal_settings(saved: &HashMap<String, Field>, looks: &[String], themes: &[String]) -> TerminalSettings {
+    TerminalSettings { shell_id: read_shell_id(saved), font_size: read_font_size(saved), composer: read_composer(saved),
+                       look: read_look(saved, looks), theme: read_theme(saved, themes) }
 }

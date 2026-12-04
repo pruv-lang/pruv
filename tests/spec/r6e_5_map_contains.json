@@ -1,0 +1,12 @@
+{
+  "gen_contains": [
+    "(m).contains_key(k)",
+    "(m).contains_key(&(k))"
+  ],
+  "run": {
+    "backends": ["rust"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["1 true false"]
+  }
+}
