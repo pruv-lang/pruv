@@ -78,10 +78,18 @@ fn owns_positive(t: &str) -> bool {
     if !is_gopt(t) { return false; }
     let (value, error) = g_args(t);
     if t.starts_with("result<") {
-        return error == "i64" && matches!(value, "string" | "option<string>");
+        return value_error_key(error) && matches!(value, "string" | "option<string>");
     }
     matches!(value, ARRAY_F64 | "vec<f64>" | "string" | "vec<string>" | "array" | "array_u8" | "array_u16")
         || crate::gtype::key_is_scalar_vec(value)
+}
+
+/// textout G3 (LG-LLVM-5): the error of an owned-Ok Result may be any integer, bool, or a plain (non-generic) user enum
+/// or struct; it is stored by value next to the Ok slot and has no drop. `typed_result_llvm_error` refuses a user type
+/// that owns a buffer (not `gtype::is_value`).
+fn value_error_key(error: &str) -> bool {
+    error == "bool" || crate::intwidth::of(error).is_some_and(|w| !w.is_char())
+        || crate::emit_common::is_user_key(error) && !error.contains('<')
 }
 
 fn owned_sum(t: &str) -> bool {
@@ -13057,6 +13065,10 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
             if ty.has_owned_value() && !owns_positive(&ty.to_key()) {
                 return Some(ty);
             }
+            // textout G3: a user error type next to an owned Ok payload must be a value (no buffer to drop)
+            if ty.name == "result" && ty.args.len() == 2 && ty.has_owned_value() && !is_value(&ty.args[1], decls) {
+                return Some(ty);
+            }
             if ty.has_string_error() {
                 // LB8 R-6g7-1: Result<(), String> has an empty Ok slot, so only the error needs a drop path
                 if in_decl || !(ty.args[0].name == "unit" || is_value(&ty.args[0], decls)) {
@@ -13127,7 +13139,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
     });
     let (line, col, name, (ty, owned)) = decls.chain(functions).min_by_key(|(line, col, _, _)| (*line, *col))?;
     let detail = if owned >= 2 {
-        "an owned payload combination that the llvm codegen layer does not support (Option of [f64] or Vec<f64>, or an owned Ok payload with a non-i64 error)"
+        "an owned payload combination that the llvm codegen layer does not support (Option of [f64] or Vec<f64>, or an owned Ok payload with an error that is not an integer, bool or value enum / struct)"
     } else if owned == 1 {
         "an owned String error Result that the llvm codegen layer supports only with a value Ok type (i64, bool, a value struct or enum, or an Option of one), outside records and other generic types"
     } else {

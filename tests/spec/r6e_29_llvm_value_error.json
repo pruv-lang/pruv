@@ -1,0 +1,10 @@
+{
+  "backend": "llvm",
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "alloc_balance": true,
+    "stdout_lines": ["-30001 -9996 1006 110 98", "-10000"]
+  }
+}
