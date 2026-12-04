@@ -1,0 +1,272 @@
+// LMAP-AM: Lair 657ef63e command allow list, ported from hand/cmdallows.rs with the same structure (README.md has the
+// structure table and the known differences). src/backend/command-allows.ts lines 9-59: sameCommandAllowKey,
+// repeatableCommand, findCommandAllow, addCommandAllow, removeCommandAllow, commandAllowPage. The record and the three
+// limits are copied from src/shared/requests/command-allows.ts. Text is UTF-8 (`str`); `===` on strings is byte
+// equality. `from?` is an i64 code. addCommandAllow's oldest pick compares `at` by bytes where the TS `<` compares
+// UTF-16 units (KD-1).
+
+pub const COMMAND_ALLOWS_MAX: i64 = 50;
+pub const COMMAND_ALLOW_COMMAND_MAX: i64 = 4000;
+pub const COMMAND_ALLOWS_PAGE: i64 = 20;
+
+// `from?: AnsweredFrom`: absent, 'local', 'device'
+pub const FROM_NONE: i64 = 0;
+pub const FROM_LOCAL: i64 = 1;
+pub const FROM_DEVICE: i64 = 2;
+
+// `nextOffset` absent
+pub const NO_NEXT: i64 = -1;
+
+// Number.MAX_SAFE_INTEGER
+pub const SAFE_MAX: i64 = 9007199254740991;
+
+// The contracts take lists shorter than this (a list is read from a file of at most a few MiB).
+pub const LIST_LIMIT: i64 = 1073741824;
+
+pub struct CommandAllow { id: String, engine: String, tool: String, command: String, cwd: String, at: String, from: i64 }
+
+// ---------------------------------------------------------------- sameCommandAllowKey
+pub fn same_command_allow_key(a_engine: str, a_tool: str, a_command: str, a_cwd: str,
+                              b_engine: str, b_tool: str, b_command: str, b_cwd: str) -> bool
+  ensures !result || (len(a_engine) == len(b_engine) && len(a_tool) == len(b_tool))
+  ensures !result || (len(a_command) == len(b_command) && len(a_cwd) == len(b_cwd))
+{
+  return string_eq(a_engine, b_engine) && string_eq(a_tool, b_tool) && string_eq(a_command, b_command)
+    && string_eq(a_cwd, b_cwd);
+}
+
+// ---------------------------------------------------------------- repeatableCommand
+// `shown.length`: UTF-16 units, one per char below U+10000 and two above (a lead byte >= 0xF0).
+fn utf16_len(s: str) -> i64
+  requires len(s) <= 1073741824
+  ensures 0 <= result && result <= 2 * len(s)
+  ensures len(s) == 0 || s[0] >= 128 || result >= 1
+{
+  let mut units: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s) && 0 <= units && units <= 2 * k
+    invariant k == 0 || s[0] >= 128 || units >= 1
+    decreases len(s) - k
+  {
+    let c: i64 = s[k];
+    if c >= 240 {
+      units = units + 2;
+    } else if c < 128 || c >= 192 {
+      units = units + 1;
+    }
+    k = k + 1;
+  }
+  return units;
+}
+
+pub fn repeatable_command(shown: str, original: str) -> bool
+  requires len(shown) <= 1073741824
+  ensures !result || (len(shown) == len(original) && len(shown) >= 1)
+{
+  let units: i64 = utf16_len(shown);
+  return string_eq(shown, original) && units > 0 && units <= COMMAND_ALLOW_COMMAND_MAX;
+}
+
+// ---------------------------------------------------------------- findCommandAllow
+// The index of the first item with the key, -1 for undefined.
+pub fn find_command_allow(list: Vec<CommandAllow>, engine: str, tool: str, command: str, cwd: str) -> i64
+  requires len(list) < LIST_LIMIT
+  ensures -1 <= result && result < len(list)
+{
+  let mut i: i64 = 0;
+  while i < len(list)
+    invariant 0 <= i && i <= len(list)
+    decreases len(list) - i
+  {
+    if same_command_allow_key(vec_get::<CommandAllow>(list, i).engine, vec_get::<CommandAllow>(list, i).tool,
+                              vec_get::<CommandAllow>(list, i).command, vec_get::<CommandAllow>(list, i).cwd,
+                              engine, tool, command, cwd) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- addCommandAllow
+// `a < b` on `at`, by bytes (KD-1: the TS compares UTF-16 units).
+fn at_less(a: str, b: str) -> bool
+  ensures !result || len(a) > 0 || len(b) > 0
+  ensures len(a) != 0 || result == (len(b) > 0)
+{
+  let mut k: i64 = 0;
+  while k < len(a) && k < len(b)
+    invariant 0 <= k && k <= len(a) && k <= len(b)
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return a[k] < b[k];
+    }
+    k = k + 1;
+  }
+  return len(a) < len(b);
+}
+
+// One field of `{ ...item }`: a String field passed here is lent as `str`, so the copy is one allocation.
+fn own(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  return string_from(s);
+}
+
+// `{ ...item }`, with `at` / `from` replaced for the item that has the key of `next`.
+fn copy_allow(a: CommandAllow, at: str, from: i64) -> CommandAllow ! alloc
+  ensures result.from == from && len(result.at) == len(at)
+{
+  return CommandAllow { id: own(a.id), engine: own(a.engine), tool: own(a.tool), command: own(a.command),
+                        cwd: own(a.cwd), at: own(at), from: from };
+}
+
+// `next` comes as its fields. The copy loop writes the found item's new `at` / `from` (`same.at = next.at`, `from`
+// set or deleted); the first item with the key is the one `find` returns.
+pub fn add_command_allow(list: Vec<CommandAllow>, id: str, engine: str, tool: str, command: str, cwd: str,
+                         at: str, from: i64) -> Vec<CommandAllow> ! alloc
+  requires len(list) < LIST_LIMIT
+  ensures 1 <= len(result) && len(result) <= COMMAND_ALLOWS_MAX && len(result) <= len(list) + 1
+  ensures len(result) == COMMAND_ALLOWS_MAX || len(result) >= len(list)
+{
+  let same: i64 = find_command_allow(list, engine, tool, command, cwd);
+  let mut items: Vec<CommandAllow> = vec_new::<CommandAllow>();
+  let mut k: i64 = 0;
+  while k < len(list)
+    invariant 0 <= k && k <= len(list) && len(items) == k
+    decreases len(list) - k
+  {
+    if k == same {
+      items = vec_push::<CommandAllow>(move items, copy_allow(vec_get::<CommandAllow>(list, k), at, from));
+    } else {
+      items = vec_push::<CommandAllow>(move items, copy_allow(vec_get::<CommandAllow>(list, k),
+        vec_get::<CommandAllow>(list, k).at, vec_get::<CommandAllow>(list, k).from));
+    }
+    k = k + 1;
+  }
+  if same < 0 {
+    items = vec_push::<CommandAllow>(move items, CommandAllow { id: own(id), engine: own(engine), tool: own(tool),
+      command: own(command), cwd: own(cwd), at: own(at), from: from });
+  }
+  while len(items) > COMMAND_ALLOWS_MAX
+    invariant 1 <= len(items) && len(items) <= len(list) + 1
+    invariant len(items) >= len(list) || len(items) >= COMMAND_ALLOWS_MAX
+    decreases len(items)
+  {
+    let mut oldest: i64 = 0;
+    let mut i: i64 = 1;
+    while i < len(items)
+      invariant 1 <= i && i <= len(items) && 0 <= oldest && oldest < i
+      decreases len(items) - i
+    {
+      if at_less(vec_get::<CommandAllow>(items, i).at, vec_get::<CommandAllow>(items, oldest).at) {
+        oldest = i;
+      }
+      i = i + 1;
+    }
+    vec_drain::<CommandAllow>(inout items, oldest, oldest + 1);
+  }
+  return move items;
+}
+
+// ---------------------------------------------------------------- removeCommandAllow
+pub struct Removed { items: Vec<CommandAllow>, removed: bool }
+
+fn remove_command_allow(list: Vec<CommandAllow>, allow_id: str) -> Removed ! alloc
+  requires len(list) < LIST_LIMIT
+  ensures len(result.items) <= len(list)
+  ensures result.removed == (len(result.items) != len(list))
+{
+  let mut items: Vec<CommandAllow> = vec_new::<CommandAllow>();
+  let mut k: i64 = 0;
+  while k < len(list)
+    invariant 0 <= k && k <= len(list) && len(items) <= k
+    decreases len(list) - k
+  {
+    if !string_eq(vec_get::<CommandAllow>(list, k).id, allow_id) {
+      items = vec_push::<CommandAllow>(move items, copy_allow(vec_get::<CommandAllow>(list, k),
+        vec_get::<CommandAllow>(list, k).at, vec_get::<CommandAllow>(list, k).from));
+    }
+    k = k + 1;
+  }
+  let removed: bool = len(items) != len(list);
+  return Removed { items: move items, removed: removed };
+}
+
+// `{ items, removed }` per field (LMAPAH-G1 shape: a struct result with a Vec of records has no C ABI on rs/llvm).
+pub fn remove_command_allow_items(list: Vec<CommandAllow>, allow_id: str) -> Vec<CommandAllow> ! alloc
+  requires len(list) < LIST_LIMIT
+  ensures len(result) <= len(list)
+{
+  let r: Removed = remove_command_allow(list, allow_id);
+  return move r.items;
+}
+
+pub fn remove_command_allow_removed(list: Vec<CommandAllow>, allow_id: str) -> bool ! alloc
+  requires len(list) < LIST_LIMIT
+{
+  let r: Removed = remove_command_allow(list, allow_id);
+  return r.removed;
+}
+
+// ---------------------------------------------------------------- commandAllowPage
+// `offset: unknown` is `is_int` (a number with Number.isInteger, the driver's encoding) and its value; a number
+// outside the i64 range saturates and stays outside the safe range.
+pub struct Page { items: Vec<CommandAllow>, total: i64, next_offset: i64 }
+
+fn command_allow_page(list: Vec<CommandAllow>, is_int: bool, offset: i64) -> Page ! alloc
+  requires len(list) < LIST_LIMIT
+  ensures result.total == len(list) && len(result.items) <= COMMAND_ALLOWS_PAGE
+  ensures result.next_offset == NO_NEXT || (result.next_offset < len(list) && result.next_offset >= 1 && result.next_offset >= len(result.items))
+  ensures (is_int && offset > 0 && offset <= SAFE_MAX) || len(result.items) == len(list) || len(result.items) == COMMAND_ALLOWS_PAGE
+  ensures !(is_int && offset > 0 && offset <= SAFE_MAX) || offset >= len(list) || len(result.items) >= 1
+{
+  let n: i64 = len(list);
+  let mut from: i64 = 0;
+  if is_int && offset <= SAFE_MAX && offset > 0 {
+    from = offset;
+  }
+  let mut items: Vec<CommandAllow> = vec_new::<CommandAllow>();
+  let mut k: i64 = from;
+  while k < n && k < from + COMMAND_ALLOWS_PAGE
+    invariant from <= k && len(items) == k - from && 0 <= from && from <= SAFE_MAX
+    invariant k <= from + COMMAND_ALLOWS_PAGE && (k <= n || k == from)
+    decreases n - k
+  {
+    items = vec_push::<CommandAllow>(move items, copy_allow(vec_get::<CommandAllow>(list, k),
+      vec_get::<CommandAllow>(list, k).at, vec_get::<CommandAllow>(list, k).from));
+    k = k + 1;
+  }
+  let end: i64 = from + len(items);
+  let mut next_offset: i64 = NO_NEXT;
+  if end < n {
+    next_offset = end;
+  }
+  return Page { items: move items, total: n, next_offset: next_offset };
+}
+
+pub fn command_allow_page_items(list: Vec<CommandAllow>, is_int: bool, offset: i64) -> Vec<CommandAllow> ! alloc
+  requires len(list) < LIST_LIMIT
+  ensures len(result) <= COMMAND_ALLOWS_PAGE
+{
+  let p: Page = command_allow_page(list, is_int, offset);
+  return move p.items;
+}
+
+pub fn command_allow_page_total(list: Vec<CommandAllow>, is_int: bool, offset: i64) -> i64 ! alloc
+  requires len(list) < LIST_LIMIT
+  ensures result == len(list)
+{
+  let p: Page = command_allow_page(list, is_int, offset);
+  return p.total;
+}
+
+pub fn command_allow_page_next_offset(list: Vec<CommandAllow>, is_int: bool, offset: i64) -> i64 ! alloc
+  requires len(list) < LIST_LIMIT
+  ensures result == NO_NEXT || (result > 0 && result < len(list))
+{
+  let p: Page = command_allow_page(list, is_int, offset);
+  return p.next_offset;
+}
