@@ -626,6 +626,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut tags = Vec::new();
     let mut inputs = Vec::new();
     let mut enum_regions = Vec::new();
+    let take_bytes = |p: &Param| p.take && p.ty == "array_u8";
     let multiple_takes = f.params.iter().filter(|p| p.take && (crate::llvmgen::host_descriptor(tt, &p.ty) || is_array_name(&p.ty) || p.ty == "str")).count() > 1;
     let mut tuple_inputs = false;
     for p in &f.params {
@@ -813,11 +814,21 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 format!("store {st} %c.{q}.v, ptr %c.{q}"),
             ]);
             args.push(format!("ptr %c.{q}"));
-        } else if *field || crate::llvmgen::host_descriptor(tt, &p.ty) {
+        } else if *field || crate::llvmgen::host_descriptor(tt, &p.ty) || take_bytes(p) {
             let record = crate::llvmgen::host_vec_struct(tt, &p.ty);
             let (size, align) = owned_layout(&p.ty, tt);
             descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"));
-            if !field {
+            if !field && take_bytes(p) {
+                // LMAPAL-G3: the checked descriptor's data / len / cap become the body's owned (a, n, c) parameter
+                ext.push(format!("ptr %a.{q}"));
+                pre.extend([
+                    format!("%v.{q} = load {{ ptr, i64, i64 }}, ptr %a.{q}"),
+                    format!("%d.{q} = extractvalue {{ ptr, i64, i64 }} %v.{q}, 0"),
+                    format!("%n.{q} = extractvalue {{ ptr, i64, i64 }} %v.{q}, 1"),
+                    format!("%c.{q} = extractvalue {{ ptr, i64, i64 }} %v.{q}, 2"),
+                ]);
+                args.extend([format!("ptr %d.{q}"), format!("i64 %n.{q}"), format!("i64 %c.{q}")]);
+            } else if !field {
                 ext.push(format!("ptr %a.{q}"));
                 args.push(format!("ptr %a.{q}"));
             }
@@ -828,10 +839,15 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                     // straight-line overlap list below); checked per element after that field's descriptor check
                     let mut inouts: Vec<_> = owned_regions.iter().filter(|r| p.take || r.3)
                         .map(|(a,n,e,_)| (a.clone(), n.clone(), *e)).collect();
+                    // LMAPAL-G3: an element buffer must not alias a taken [u8] block either (its capacity bytes,
+                    // loaded in the straight-line overlap block, which runs before these checks)
                     for o in f.params.iter().filter(|o| o.mode_pos.is_some()
+                        || take_bytes(o) && o.name != p.name
                         || tuple_inputs && p.take && (is_array_name(&o.ty) || o.ty == "str")) {
                         let oq = mangle(&o.name);
-                        if crate::llvmgen::host_state(tt, o).is_some() {
+                        if take_bytes(o) {
+                            inouts.push((format!("%buf.{oq}"), format!("%cap.{oq}"), 1));
+                        } else if crate::llvmgen::host_state(tt, o).is_some() {
                             inouts.extend(state_regions.iter().cloned());
                         } else if is_array_name(&o.ty) || o.ty == "str" {
                             let eb = if o.ty == "array_u8" || o.ty == "array_bool" || o.ty == "str" { 1 } else if o.ty == "array_u16" { 2 } else { 8 };
@@ -845,7 +861,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                     } else {
                         let disp = m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
                         let msg_fn = m.string(&disp);
-                        let msg = m.string(if tuple_inputs || multiple_takes { "overlapping argument storage" } else { "inout argument overlaps another argument" });
+                        let msg = m.string(if tuple_inputs || multiple_takes || f.params.iter().any(take_bytes) { "overlapping argument storage" } else { "inout argument overlaps another argument" });
                         m.overlap = true;
                         Some((msg_fn, msg))
                     };
@@ -988,16 +1004,20 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         // pointer-carrying arguments in declaration order: (ptr, len, elem bytes, is inout); the result storage is last
         let mut ptrs: Vec<(String, String, usize, bool)> = Vec::new();
         let mut taken = std::collections::HashSet::new();
+        // LMAPAL-G3: a taken [u8] block is checked against every other region (the body frees or moves its capacity
+        // bytes, so no read view may alias it)
+        let mut owned_bytes = std::collections::HashSet::new();
+        let any_bytes = f.params.iter().any(take_bytes);
         for p in &f.params {
             let q = mangle(&p.name);
             let io = p.mode_pos.is_some();
             if crate::llvmgen::host_state(tt, p).is_some() {
                 ptrs.extend(state_regions.iter().cloned().map(|(a,l,e)| (a,l,e,true)));
-            } else if is_array_name(&p.ty) || p.ty == "str" {
+            } else if !take_bytes(p) && (is_array_name(&p.ty) || p.ty == "str") {
                 let eb = if p.ty == "array_u8" || p.ty == "array_bool" || p.ty == "str" { 1 } else if p.ty == "array_u16" { 2 } else { 8 };
                 if multiple_takes && p.take { taken.insert(ptrs.len()); }
                 ptrs.push((format!("%a.{}.a", q), format!("%a.{}.n", q), eb, io));
-            } else if crate::llvmgen::host_descriptor(tt, &p.ty) && (crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes) {
+            } else if take_bytes(p) || crate::llvmgen::host_descriptor(tt, &p.ty) && (crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes || any_bytes) {
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
                 if tuple_inputs { continue; }
                 let sz = owned_layout(&p.ty, tt).0;
@@ -1005,6 +1025,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 body.push(format!("  %cap.ptr.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
                 body.push(format!("  %cap.{q} = load i64, ptr %cap.ptr.{q}"));
                 if multiple_takes && p.take { taken.insert(ptrs.len()); }
+                if take_bytes(p) { owned_bytes.insert(ptrs.len()); }
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), sz, false));
             } else if crate::llvmgen::host_vec_string(f, p) {
                 // L-LG13: the outer descriptor itself (its element buffers are covered by the sole-owner rule)
@@ -1016,7 +1037,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 ptrs.push((format!("%a.{}", q), size.to_string(), 1, io));
             }
         }
-        if crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes {
+        if crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes || any_bytes {
             for (q, size) in enum_regions.iter().filter(|_| !tuple_inputs) {
                 body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
                 body.push(format!("  %cp.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
@@ -1047,7 +1068,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let mut pairs: Vec<(usize, usize)> = Vec::new();
             for i in 0..ptrs.len() {
                 for j in (i + 1)..ptrs.len() {
-                    if ptrs[i].3 || ptrs[j].3 || taken.contains(&i) && taken.contains(&j) {
+                    if ptrs[i].3 || ptrs[j].3 || taken.contains(&i) && taken.contains(&j) || owned_bytes.contains(&i) || owned_bytes.contains(&j) {
                         pairs.push((i, j));
                     }
                 }
@@ -1056,7 +1077,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 // strings interned in Python order: function identity first, then the message
                 let disp = m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
                 let msg_fn = m.string(&disp);
-                let msg = m.string(if tuple_inputs || multiple_takes { "overlapping argument storage" } else { "inout argument overlaps another argument" });
+                let msg = m.string(if tuple_inputs || multiple_takes || any_bytes { "overlapping argument storage" } else { "inout argument overlaps another argument" });
                 m.overlap = true;
                 for (k, &(i, j)) in pairs.iter().enumerate() {
                     let (a, b) = (&ptrs[i], &ptrs[j]);
@@ -1086,7 +1107,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     // checked one by one, in parameter order, and a slow path that finds none above 2^40 (one is exactly 2^40) goes on.
     // `str length` keeps the old negative-length text.
     let mut overlap = if !tags.is_empty() || !state_regions.is_empty() || crate::emit_common::has_u16_buffer_sig(f) { std::mem::take(&mut body) } else { Vec::new() };
-    let lps: Vec<&Param> = f.params.iter().filter(|p| is_array_name(&p.ty) || p.ty == "str").collect();
+    let lps: Vec<&Param> = f.params.iter().filter(|p| !take_bytes(p) && (is_array_name(&p.ty) || p.ty == "str")).collect();
     if lps.len() > 1 {
         let mut acc = format!("%a.{}.n", mangle(&lps[0].name));
         for (k, p) in lps[1..].iter().enumerate() {
@@ -1128,7 +1149,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     }
     body.extend(nested_overlap.iter().map(|x| format!("  {x}")));
     body.extend(overlap);
-    let takes: Vec<_> = inputs.iter().filter(|(p,field)| p.take && (*field || crate::llvmgen::host_descriptor(tt, &p.ty) || crate::llvmgen::host_vec_string(f, p))).map(|(p,_)| p).collect();
+    let takes: Vec<_> = inputs.iter().filter(|(p,field)| p.take && (*field || crate::llvmgen::host_descriptor(tt, &p.ty) || take_bytes(p) || crate::llvmgen::host_vec_string(f, p))).map(|(p,_)| p).collect();
     if !takes.is_empty() {
         body.push("  %handoff.prev = load ptr, ptr @pruv_handoffs".into());
         for p in &takes {

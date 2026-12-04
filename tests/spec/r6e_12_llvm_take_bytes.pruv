@@ -1,0 +1,38 @@
+// spec: R-6e-12 accept
+// LG-LLVM-5 (LMAPAL-G3): a Rust host entry may take an owned [u8] on LLVM too. The binding hands its Vec<u8> over as an
+// owned descriptor; the body may grow it, shrink it or return it, and the output matches the Rust backend.
+pub fn grow(take a: [u8], n: i64) -> [u8] ! alloc
+  requires 0 <= n && n <= 1000 && len(a) <= 1000
+  ensures len(result) == len(a) + n
+{
+  let n0: i64 = len(a);
+  let mut b: [u8] = move a;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && len(b) == n0 + k
+    decreases n - k
+  {
+    arr_push(inout b, 7);
+    k = k + 1;
+  }
+  return b;
+}
+
+pub fn total(take a: [u8], lo: i64) -> i64
+  requires len(a) <= 1000 && 0 <= lo && lo <= 255
+  ensures result >= 0
+{
+  let mut s: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a) && 0 <= s && s <= 255 * k
+    decreases len(a) - k
+  {
+    let v: i64 = a[k];
+    if v >= lo {
+      s = s + v;
+    }
+    k = k + 1;
+  }
+  return s;
+}

@@ -1,0 +1,15 @@
+// spec: R-6e-29 reject
+// LG-LLVM-5: LLVM lowers a value error next to an owned String Ok payload; a String error there (both slots own a
+// buffer) stays codegen/unsupported_type on LLVM.
+fn pick(n: i64) -> Result<String, String> ! alloc {
+  if n == 0 { return Err::<String, String>(string_from("zero")); }
+  return Ok::<String, String>(string_from("ok"));
+}
+
+pub fn score(n: i64) -> i64 ! alloc {
+  let r: Result<String, String> = pick(n);
+  match r {
+    Ok(s) => { return len(s); }
+    Err(e) => { return len(e); }
+  }
+}

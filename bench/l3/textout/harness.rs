@@ -38,6 +38,11 @@ fn pack(words: &[String]) -> (String, Vec<i64>) {
     (j, ends)
 }
 
+// The unit result as text: rs/rust returns String, rs/llvm the owned UTF-8 bytes (PruvOwned<u8>, @UNITTEXT@).
+trait UnitText { fn text(&self) -> &str; }
+impl UnitText for String { fn text(&self) -> &str { self } }
+@UNITTEXT@
+
 fn unit_line(r: &str) -> String {
     match r.as_bytes().first() {
         Some(b'O') => format!("O{}", hex(&r.as_bytes()[1..])),
@@ -82,7 +87,7 @@ fn case(line: &str) -> String {
     match w[0] {
         "U" => {
             if !HAVE_U { return "wait|wait".into(); }
-            format!("{}|{}", unit_line(&handu::exec_start_test(&j, &ends)), unit_line(&solu::exec_start_test(&j, &ends)))
+            format!("{}|{}", unit_line(&handu::exec_start_test(&j, &ends)), unit_line(solu::exec_start_test(&j, &ends).text()))
         }
         "P" => {
             if !HAVE_C { return "wait|wait".into(); }

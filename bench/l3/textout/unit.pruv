@@ -2,7 +2,7 @@
 // same shape. Strings are UTF-8 `str` read as bytes; every cut point is an ASCII byte.
 // A host entry cannot take Vec<String> (LMAPE-G1) or return Result<String, E> (LMAPE-G2), so the real function is
 // internal and the `_test` driver takes the words as one joined str plus end offsets.
-// rs/llvm does not lower Result<String, UnitError> (LMAPE-G3): the LLVM cell of this piece waits.
+// rs/llvm lowers Result<String, UnitError> since LG-LLVM-5 (LMAPE-G3 closed).
 
 // ------------------------------------------------------------------ service-unit.ts serializeExecStart
 // Control: an ExecStart word has a control character (U+0000..U+001F or U+007F).

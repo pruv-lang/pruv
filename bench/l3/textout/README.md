@@ -36,6 +36,8 @@ go to `work/` (ignored).
 - rs/rust: 31452 cases, 0 unexplained differences, no known difference reached. rs/llvm: both pieces wait (G3, G5).
 - 2026-12-04 (LG-LLVM-3): G5 closed by LG-29; rs/llvm 31452 cases, 3122 waiting (unit.pruv, G3), 0 unexplained
   differences.
+- 2026-12-04 (LG-LLVM-5): G3 closed; rs/llvm 31452 cases, 0 waiting, 0 unexplained differences. The runner links
+  both LLVM modules with one runtime object and one set of Rust host allocator helpers (LGLLVM2-C1, see run.py).
 - Mutants 11/11 killed: 5 rejected by the prover (contracts pin `is_control`, `is_special`, the join length and
   `command_takes`), 6 detected by cases (2 of them change contract and body together so only the cases can see them).
 - Perf, rs/rust, Mac (load 7.4 on 10 cores, not quiet; a quiet-lane run is carried), median of 21, ratio Pruv / hand,
@@ -92,7 +94,7 @@ only be a direct `str` argument; Pruv `push_escaped` has an always-true char-bou
 |---|---|---|
 | LMAPE-G1 | a host entry cannot take `Vec<String>` | drivers take one joined `str` plus `[i64]` end offsets and build the `Vec<String>` inside |
 | LMAPE-G2 | a host entry cannot return `Result<String, E>` or an enum holding a `Vec` | drivers return `String` / write `inout [i64]` |
-| LMAPE-G3 | rs/llvm does not lower `Result<String, UnitError>` (owned Ok payload with a non-i64 error) | `unit.pruv` LLVM cells wait |
+| LMAPE-G3 | rs/llvm did not lower `Result<String, UnitError>` (owned Ok payload with a non-i64 error) | closed by LG-LLVM-5 (2026-12-04): `unit.pruv` LLVM cells run |
 | LMAPE-G4 | no `inout String` parameter | `push_escaped` takes and returns the `String` |
 | LMAPE-G5 | `vec_reserve::<Opt>` (enum element) was Rust-only on LLVM | closed by LG-29 (2026-12-04): `cli.pruv` LLVM cells run |
 | LMAPE-G6 | the prover reads `str` as raw bytes, so a cut at an ASCII byte is not known to be a char boundary | always-true `is_char_boundary` guards in `push_escaped` / `argv_of` |
