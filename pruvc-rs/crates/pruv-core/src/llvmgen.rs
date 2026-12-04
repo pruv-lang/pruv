@@ -367,6 +367,16 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
             }
             Expr::Call(c) => c.args.iter_mut().for_each(mask_membership),
             Expr::Quant(q) => mask_membership(&mut q.body),
+            Expr::Index(x) => {
+                mask_membership(&mut x.array);
+                mask_membership(&mut x.index);
+            }
+            Expr::Ctor(x) => x.arg.iter_mut().for_each(|a| mask_membership(a)),
+            Expr::StructLit(x) => x.fields.iter_mut().for_each(|f| mask_membership(&mut f.value)),
+            Expr::EnumCtor(x) => x.args.iter_mut().for_each(mask_membership),
+            Expr::FieldAccess(x) => mask_membership(&mut x.base),
+            Expr::IsVariant(x) => mask_membership(&mut x.value),
+            Expr::VariantField(x) => mask_membership(&mut x.value),
             _ => {}
         }
     }
@@ -10582,8 +10592,8 @@ impl<'a> FnGen<'a> {
                     let r = self.op(format!("zext i64 {} to i128", v.b))?;
                     return Ok(V::new(Kind::I128, r));
                 }
-                if n == "map_contains" {
-                    // LG-MAP-L (LG16-L1): the `--no-verify` check of a map_contains contract is the body lowering
+                if n == "map_contains" || n == "set_contains" {
+                    // LG-MAP-L (LG16-L1): the `--no-verify` check of a map_contains / set_contains contract is the body lowering
                     // (a read of a parameter map; the key is an i64 or a borrowed str)
                     let m = self.cev(arg(a, 0)?)?;
                     let k = self.cev(arg(a, 1)?)?;
@@ -10603,9 +10613,14 @@ impl<'a> FnGen<'a> {
                     }
                     let (_, src) = crate::foreign_shim::inst_types(x);
                     let sym = crate::foreign_shim::adapter_sym(&crate::foreign_shim::helper_name(n, &src)?);
+                    // a key outside i64 is in no map (the Rust backend's `i64::try_from` is false)
+                    let lo = self.op(format!("icmp sge i128 {}, {}", k.a, i64::MIN))?;
+                    let hi = self.op(format!("icmp sle i128 {}, {}", k.a, i64::MAX))?;
+                    let fits = self.op(format!("and i1 {lo}, {hi}"))?;
                     let k = self.op(format!("trunc i128 {} to i64", k.a))?;
                     let r = self.g6_call(&sym, "i64", &[("ptr".to_string(), m.a), ("i64".to_string(), k)])?;
-                    return Ok(V::new(Kind::I1, self.op(format!("icmp ne i64 {r}, 0"))?));
+                    let found = self.op(format!("icmp eq i64 {r}, 1"))?;
+                    return Ok(V::new(Kind::I1, self.op(format!("and i1 {fits}, {found}"))?));
                 }
                 if crate::foreign::is_catalog_contract_only(n) {
                     // G6 A3: map_lookup / map_updated: not evaluable on LLVM yet

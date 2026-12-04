@@ -1,0 +1,31 @@
+// LG-MAP-L audit: membership in run-time contracts on both back ends. set_contains in a requires (String set: native
+// table on rs/llvm; i64 set: host set), and a native map_contains wrapped in a constructor inside a contract of a
+// program that needs the shim (the i64 map).
+fn has_both(s: HashSet<String>, n: HashSet<i64>, k: i64) -> i64
+  requires set_contains::<String>(s, "x") && set_contains::<i64>(n, k)
+{
+  return k;
+}
+
+fn pick(m: HashMap<i64, bool>, t: HashMap<String, i64>, k: i64) -> i64
+  requires map_contains::<i64, bool>(m, k) && some_val(Some::<bool>(map_contains::<String, i64>(t, "x")))
+{
+  return k;
+}
+
+pub fn run(k: i64) -> i64 ! alloc
+  requires k >= 0 && k < 1000
+{
+  let mut s: HashSet<String> = set_new::<String>();
+  let a: bool = set_insert::<String>(inout s, string_from("x"));
+  let mut n: HashSet<i64> = set_new::<i64>();
+  let b: bool = set_insert::<i64>(inout n, k);
+  let mut m: HashMap<i64, bool> = map_new::<i64, bool>();
+  m = map_insert::<i64, bool>(move m, k, true);
+  let mut t: HashMap<String, i64> = map_new::<String, i64>();
+  t = map_insert::<String, i64>(move t, string_from("x"), 3);
+  if a && b && set_contains::<String>(s, "x") && set_contains::<i64>(n, k) && map_contains::<i64, bool>(m, k) {
+    return has_both(s, n, k) * 10 + pick(m, t, k) - k * 10;
+  }
+  return -1;
+}

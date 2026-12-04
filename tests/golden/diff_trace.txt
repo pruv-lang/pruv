@@ -2643,6 +2643,8 @@ runtime|tests/runtime/lgaps18_word_mask.pruv	1 case: obl=78 1	default=588c0c04e5
 runtime|tests/runtime/lgaps20_option_fixed.pruv	1 case: obl=30 1	default=2c9c616f3b05
 runtime|tests/runtime/lgaps9_str_bytes.pruv	1 case: obl=24 1	default=31a4b8911553
 runtime|tests/runtime/lgllvm5_take_bytes_fail.pruv	1 case: obl=3 1	default=27b1a3ac02b8
+runtime|tests/runtime/lgmapl_contract_edge.pruv	1 case: obl=12 1	default=b30fe7ad032e
+runtime|tests/runtime/lgmapl_contract_oob.pruv	1 case: obl=3 1	default=575d45cec336
 runtime|tests/runtime/lgmapl_map_contains.pruv	1 case: obl=21 1	default=492bd66e4e48
 runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=42 1	default=9c70083a2d26
 runtime|tests/runtime/lgset1_set.pruv	1 case: obl=65 1	default=f970d305b252
