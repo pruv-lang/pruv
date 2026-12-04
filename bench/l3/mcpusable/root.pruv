@@ -1,0 +1,159 @@
+// LMAP-CB: Lair 653ace14 src/logic/session-mcp-servers.ts — engineIdOf, usableMcpServers, sessionMcpServersOf,
+// sessionMcpLocked — with src/logic/engines.ts isRetiredEngine and the src/shared/contracts.ts tables ENGINE_IDS /
+// RETIRED_ENGINE_IDS as fns (LMAPAL-G2), ported from hand/mcpusable.rs with the same functions in the same order.
+// Servers are per-field columns (LMAPAM-P1); `engine_on[i]` is `server.engines[engine]` read on the host (LG-16).
+// Codes (as the hand header): engine = the ENGINE_IDS position (codex 0, claude 1, agy 2, grok 3, opencode 4, kiro 5,
+// qwen 6, gemini 7, copilot 8, cursor 9), a retired id = 10 + its RETIRED_ENGINE_IDS position (none today).
+
+const ENGINES: i64 = 10;
+const AGY: i64 = 2;
+const RETIRED_BASE: i64 = 10;
+const RETIRED: i64 = 0;
+
+// ---------------------------------------------------------------- contracts.ts tables
+// ENGINE_IDS[k]
+pub fn engine_id(k: i64) -> String ! alloc
+  requires 0 <= k && k < ENGINES
+  ensures len(result) >= 3
+{
+  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
+  return string_from(names[k]);
+}
+
+// ENGINE_IDS.length
+pub fn engine_count() -> i64
+  ensures result == 10
+{
+  return 10;
+}
+
+// RETIRED_ENGINE_IDS.length (the list is empty today; the walk in retired_index stays)
+pub fn retired_engine_count() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+// ---------------------------------------------------------------- engines.ts isRetiredEngine
+// the RETIRED_ENGINE_IDS position of value, -1 when not retired (isRetiredEngine is `retired_index(..) >= 0`)
+pub fn retired_index(is_string: bool, value: str) -> i64
+  ensures !is_string ==> result == -1
+  ensures result == -1
+{
+  // the table holds the RetiredEngineId placeholder 'none' and the walk covers the first RETIRED (0) entries
+  let names: [str; 1] = ["none"];
+  if !is_string {
+    return -1;
+  }
+  let mut k: i64 = 0;
+  while k < RETIRED
+    invariant 0 <= k && k <= RETIRED
+    decreases RETIRED - k
+  {
+    if string_eq(value, names[k]) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- engineIdOf
+// value: the record's `engine` (is_string: typeof value === 'string'; value is '' otherwise)
+pub fn engine_id_of(is_string: bool, value: str) -> i64
+  ensures 0 <= result && result < ENGINES
+  ensures !is_string ==> result == 0
+  ensures len(value) < 3 ==> result == 0
+  ensures (is_string && len(value) == 3 && value[0] == 97 && value[1] == 103 && value[2] == 121) ==> result == AGY
+{
+  let r: i64 = retired_index(is_string, value);
+  if r >= 0 {
+    return RETIRED_BASE + r;
+  }
+  if !is_string {
+    return 0;
+  }
+  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
+  let mut k: i64 = 0;
+  while k < 10
+    invariant 0 <= k && k <= 10
+    invariant (len(value) == 3 && value[0] == 97 && value[1] == 103 && value[2] == 121) ==> k <= AGY
+    decreases 10 - k
+  {
+    if string_eq(value, names[k]) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- usableMcpServers
+// server i: enabled[i], engine_on[i] (server.engines[engine]), scope_all[i] (scope.kind === 'all'), scope_project[i]
+// (scope.projectId when the kind is 'project'); projectId as (has_project, project); Boolean(projectId) is has and
+// non-empty. Result: the usable indices in order.
+pub fn usable_mcp_servers(enabled: [i64], engine_on: [i64], scope_all: [i64], scope_project: Vec<String>, engine: i64,
+                          has_project: bool, project: str) -> Vec<i64> ! alloc
+  requires len(engine_on) == len(enabled) && len(scope_all) == len(enabled) && len(scope_project) == len(enabled)
+  ensures engine == AGY ==> len(result) == 0
+  ensures len(result) <= len(enabled)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(enabled)
+  ensures forall q in 1..len(result): result[q - 1] < result[q]
+  ensures forall q in 0..len(result): enabled[result[q]] != 0 && engine_on[result[q]] != 0
+  ensures forall q in 0..len(result): scope_all[result[q]] != 0 || (has_project && len(project) > 0)
+  ensures (engine != AGY && (forall i in 0..len(enabled): enabled[i] != 0 && engine_on[i] != 0 && scope_all[i] != 0)) ==> len(result) == len(enabled)
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if engine == AGY {
+    return move out;
+  }
+  let with_project: bool = has_project && len(project) > 0;
+  let mut i: i64 = 0;
+  while i < len(enabled)
+    invariant 0 <= i && i <= len(enabled) && len(out) <= i
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i
+    invariant forall q in 1..len(out): out[q - 1] < out[q]
+    invariant forall q in 0..len(out): enabled[out[q]] != 0 && engine_on[out[q]] != 0
+    invariant forall q in 0..len(out): scope_all[out[q]] != 0 || with_project
+    invariant (forall j in 0..len(enabled): enabled[j] != 0 && engine_on[j] != 0 && scope_all[j] != 0) ==> len(out) == i
+    decreases len(enabled) - i
+  {
+    if enabled[i] != 0 && engine_on[i] != 0 && (scope_all[i] != 0 || (with_project && string_eq(vec_get::<String>(scope_project, i), project))) {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- sessionMcpServersOf
+// session: has_session (not null), temporary (`temporary === true`), the engine value as (is_string, value), projectId
+// as (has_project, project). engine_on[i] is server.engines[engine_id_of(..)] read on the host.
+pub fn session_mcp_servers_of(enabled: [i64], engine_on: [i64], scope_all: [i64], scope_project: Vec<String>,
+                              has_session: bool, temporary: bool, is_string: bool, value: str, has_project: bool,
+                              project: str) -> Vec<i64> ! alloc
+  requires len(engine_on) == len(enabled) && len(scope_all) == len(enabled) && len(scope_project) == len(enabled)
+  ensures (!has_session || temporary) ==> len(result) == 0
+  ensures len(result) <= len(enabled)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(enabled)
+  ensures forall q in 1..len(result): result[q - 1] < result[q]
+  ensures forall q in 0..len(result): enabled[result[q]] != 0 && engine_on[result[q]] != 0
+  ensures (has_session && !temporary && !is_string && (forall i in 0..len(enabled): enabled[i] != 0 && engine_on[i] != 0 && scope_all[i] != 0)) ==> len(result) == len(enabled)
+{
+  if !has_session || temporary {
+    return vec_new::<i64>();
+  }
+  return usable_mcp_servers(enabled, engine_on, scope_all, scope_project, engine_id_of(is_string, value), has_project, project);
+}
+
+// ---------------------------------------------------------------- sessionMcpLocked
+// has_last: the last turn's status is defined (session, turns and the last turn exist and status is a string)
+pub fn session_mcp_locked(has_last: bool, status: str, has_mode: bool, mode: str) -> bool
+  ensures (!has_last && !has_mode) ==> !result
+  ensures (!has_last && has_mode && len(mode) != 4 && len(mode) != 8) ==> !result
+  ensures (has_mode && len(mode) == 4 && mode[0] == 112 && mode[1] == 108 && mode[2] == 97 && mode[3] == 110) ==> result
+  ensures (!has_mode && has_last && len(status) != 7 && len(status) != 8 && len(status) != 16) ==> !result
+{
+  let replying: bool = has_last && (string_eq(status, "running") || string_eq(status, "waiting-approval") || string_eq(status, "stopping"));
+  return (has_mode && (string_eq(mode, "research") || string_eq(mode, "plan"))) || replying;
+}
