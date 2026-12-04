@@ -6283,7 +6283,9 @@ out each path fact from before the loop that contains a quantifier and shares no
 variable the loop reads or writes (in its condition, invariants including frame and inferred clauses, `decreases` and body; a
 borrowed place counts its root). An atom is a symbolic constant or a field or buffer projection of an atom (`h`,
 `h.pl`, `len(h.pl)`); two atoms are shared when one is a prefix of the other, so a loop over `h.pl` keeps facts about
-`h` and `h.pl` but not about `h.turns`. A fact without atoms is kept. Leaving out an assumption cannot make a wrong program
+`h` and `h.pl` but not about `h.turns`. A variable's atoms are taken from its value before the loop, at the start
+of an iteration and at function entry (`old`). A fact without atoms is kept, and nothing is left out when one of
+these values is a handle (file, process, socket, listener) or another shape whose atoms are not listed. Leaving out an assumption cannot make a wrong program
 pass; it keeps large unrelated quantified facts (for example per-element bounds of an array the loop no longer touches)
 from slowing the solver. The state after the loop is still built from the facts before it, and a `break` state gets the
 left-out facts back, since the loop changed none of their variables. Tests:
