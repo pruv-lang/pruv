@@ -996,22 +996,38 @@ fn is_optres(t: &GType) -> bool {
 /// R-6g9-19 (LG1-2 G1): a user fn whose result is `str`, which declares no `alloc` and whose every `return` is a
 /// string literal returns the literal's `&'static str`. Its calls may only bind a static text local.
 pub(crate) fn static_str_fn(f: &Function) -> bool {
-    fn literal_returns(stmts: &[Stmt], any: &mut bool) -> bool {
+    literal_shape(f, false) && !f.effects.iter().any(|e| e == "alloc")
+}
+
+/// A `str` fn whose every `return` is a string literal (with at least one byte unless `allow_empty`).
+fn literal_shape(f: &Function, allow_empty: bool) -> bool {
+    fn literal_returns(stmts: &[Stmt], any: &mut bool, allow_empty: bool) -> bool {
         stmts.iter().all(|st| match st {
             Stmt::Return(r) => {
                 *any = true;
-                matches!(&r.value, Some(Expr::StrLit(l)) if !l.empty && !l.value.is_empty())
+                matches!(&r.value, Some(Expr::StrLit(l)) if !l.empty && (allow_empty || !l.value.is_empty()))
             }
-            Stmt::If(x) => literal_returns(&x.then, any) && literal_returns(&x.els, any),
-            Stmt::While(x) => literal_returns(&x.body, any),
-            Stmt::ForMap(x) => literal_returns(&x.body, any),
-            Stmt::Match(x) => x.arms.iter().all(|a| literal_returns(&a.body, any)),
+            Stmt::If(x) => literal_returns(&x.then, any, allow_empty) && literal_returns(&x.els, any, allow_empty),
+            Stmt::While(x) => literal_returns(&x.body, any, allow_empty),
+            Stmt::ForMap(x) => literal_returns(&x.body, any, allow_empty),
+            Stmt::Match(x) => x.arms.iter().all(|a| literal_returns(&a.body, any, allow_empty)),
             _ => true,
         })
     }
     let mut any = false;
     f.ret == "str" && f.foreign.is_none() && f.tparams.is_empty() && !f.borrowed_result && f.cost.is_none()
-        && !f.pred && !f.effects.iter().any(|e| e == "alloc") && literal_returns(&f.body, &mut any) && any
+        && !f.pred && literal_returns(&f.body, &mut any, allow_empty) && any
+}
+
+/// R-6g9-19 (STR-LIT-1): an allocating literal text fn. A `! alloc` user fn of the R-6g9-19 shape (the empty literal
+/// allowed) whose parameters are all read scalars keeps its owned `String` result, and verified Rust also emits the
+/// private twin `pruv_lit_NAME` returning the literal's `&'static str`. A call in a borrow position (a `str` read
+/// argument, `len`, a borrow-only `let x: str`) calls the twin, so it allocates nothing, as hand Rust's `&'static str`
+/// const fn; every other use keeps the owned call.
+pub(crate) fn lit_text_fn(f: &Function) -> bool {
+    f.effects.iter().any(|e| e == "alloc") && literal_shape(f, true)
+        && f.params.iter().all(|p| !p.take && p.mode_pos.is_none() && !p.by_ref && p.refine.is_none()
+            && (p.ty == "bool" || crate::intwidth::of(&p.ty).is_some()))
 }
 
 /// R-6g9-19: the first call of a static text fn that is not the whole value of one of `statics` (line, col, name).
@@ -1057,7 +1073,13 @@ pub(crate) fn static_str_misuse(f: &Function, fmap: &HashMap<String, &Function>,
 }
 
 pub(crate) fn static_str_locals(f: &Function, fmap: &HashMap<String, &Function>) -> HashSet<String> {
+    static_str_locals_with(f, fmap, &HashSet::new())
+}
+
+/// static_str_locals, where a borrow-only `let x: str = g(..);` of a `lit` fn (STR-LIT-1 twin calls) also counts
+fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: &HashSet<String>) -> HashSet<String> {
     struct Scan<'m, 'f> {
+        lit: &'m HashSet<String>,
         fmap: &'m HashMap<String, &'f Function>,
         lets: Vec<String>,
         binders: Vec<String>,
@@ -1123,7 +1145,8 @@ pub(crate) fn static_str_locals(f: &Function, fmap: &HashMap<String, &Function>)
                 match st {
                     Stmt::Let(x) => {
                         self.binders.push(x.name.clone());
-                        let static_call = matches!(&x.value, Expr::Call(c) if self.fmap.get(&c.name).is_some_and(|g| static_str_fn(g)));
+                        let static_call = matches!(&x.value, Expr::Call(c) if self.lit.contains(&c.name)
+                            || self.fmap.get(&c.name).is_some_and(|g| static_str_fn(g)));
                         if !x.mutable && x.ty == "str" && (matches!(x.value, Expr::StrLit(_)) || static_call) && x.refine.is_none() {
                             self.lets.push(x.name.clone());
                         }
@@ -1181,7 +1204,7 @@ pub(crate) fn static_str_locals(f: &Function, fmap: &HashMap<String, &Function>)
             }
         }
     }
-    let mut sc = Scan { fmap, lets: Vec::new(), binders: f.params.iter().map(|p| p.name.clone()).collect(), bad: HashSet::new(), hidden: Vec::new() };
+    let mut sc = Scan { lit, fmap, lets: Vec::new(), binders: f.params.iter().map(|p| p.name.clone()).collect(), bad: HashSet::new(), hidden: Vec::new() };
     sc.block(&f.body);
     let Scan { lets, binders, bad, .. } = sc;
     lets.into_iter()
@@ -1677,6 +1700,10 @@ struct Gen<'a> {
     reserved: HashSet<String>,
     /// LB9 SL (R-6g8-3): `str` literal locals emitted as `&'static str`
     static_strs: HashSet<String>,
+    /// R-6g9-19 (STR-LIT-1): the lit_text_fn functions that get a `pruv_lit_NAME` twin (verified only)
+    lit_fns: HashSet<String>,
+    /// STR-LIT-1: emitting a `pruv_lit_NAME` twin body (its literal returns are `&'static str`)
+    lit_twin: bool,
     /// LB9 (R-6g8-4): struct binders of a consuming match in the current arm (`move b.f` is the partial move `b.f`)
     owned_binders: HashSet<String>,
     map_views: HashSet<String>,
@@ -1884,6 +1911,8 @@ impl<'a> Gen<'a> {
             struct_refs: HashSet::new(),
             reserved: HashSet::new(),
             static_strs: HashSet::new(),
+            lit_fns: if verified { prog.functions.iter().filter(|f| lit_text_fn(f)).map(|f| f.name.clone()).collect() } else { HashSet::new() },
+            lit_twin: false,
             owned_binders: HashSet::new(),
             map_views: HashSet::new(),
             string_error_binders: HashSet::new(),
@@ -2524,7 +2553,8 @@ impl<'a> Gen<'a> {
         }
         self.emit(0, &format!("{vis}fn {body_name}{lifetime}({ps}){ret} {{"));
         self.cost = !self.verified && f.cost.is_some();
-        self.static_strs = static_str_locals(f, &self.fmap); // R-6g9-3: also metered, the checker charges them no alloc
+        // R-6g9-3: also metered, the checker charges them no alloc; STR-LIT-1: a twin-call local is one too
+        self.static_strs = static_str_locals_with(f, &self.fmap, &self.lit_fns);
         if self.cost {
             let args = join_map(&f.params, ", ", |p| {
                 if self.take_arrays.contains(&p.name)
@@ -2545,6 +2575,18 @@ impl<'a> Gen<'a> {
         }
         self.emit(0, "}");
         self.emit(0, "");
+        if self.lit_fns.contains(&f.name) {
+            // R-6g9-19 (STR-LIT-1): the borrow-position twin; its literal returns are the `&'static str` itself
+            self.emit(0, allow);
+            self.emit(0, "#[inline]");
+            self.emit(0, &format!("fn pruv_lit_{}({ps}) -> &'static str {{", f.name));
+            self.lit_twin = true;
+            let r = self.block(&f.body, 1);
+            self.lit_twin = false;
+            r?;
+            self.emit(0, "}");
+            self.emit(0, "");
+        }
         if let Some((k, o, elem)) = self.small.fns.get(&f.name).cloned() {
             self.small_fn(f, &ps, k, &o, elem)?;
         }
@@ -5019,6 +5061,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 // LB9 SL (R-6g8-3): `let x = "lit";`
                 if let Expr::StrLit(v) = &x.value {
                     self.emit(ind, &format!("let {}: &'static str = {};", x.name, lit_str(&v.value)));
+                } else if let Some(v) = self.lit_call(&x.value)? {
+                    self.emit(ind, &format!("let {}: &'static str = {};", x.name, v)); // STR-LIT-1
                 } else {
                     // R-6g9-19: the call of a static text fn
                     let v = self.e(&x.value)?;
@@ -5401,7 +5445,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 self.emit(ind, if x.value.is_some() { "return pruv_return;" } else { "return;" });
             }
             Stmt::Return(Return { value: Some(Expr::StrLit(v)), .. })
-                if self.fmap.get(&self.function_name).is_some_and(|f| static_str_fn(f)) =>
+                if self.lit_twin || self.fmap.get(&self.function_name).is_some_and(|f| static_str_fn(f)) =>
             {
                 self.emit(ind, &format!("return {};", lit_str(&v.value))); // R-6g9-19
             }
@@ -5797,7 +5841,21 @@ pruv_hi <= (pruv_b.len() as i128) && \
         Ok(format!("let {name} = {r}; "))
     }
 
+    /// R-6g9-19 (STR-LIT-1): a call of a lit_text_fn in a borrow position is its `&'static str` twin
+    fn lit_call(&mut self, e: &Expr) -> R<Option<String>> {
+        match e {
+            Expr::Call(c) if self.lit_fns.contains(&c.name) => {
+                let args = c.args.iter().map(|a| self.e(a)).collect::<R<Vec<_>>>()?;
+                Ok(Some(format!("pruv_lit_{}({})", c.name, args.join(", "))))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn arr_ref(&mut self, e: &Expr) -> R<String> {
+        if let Some(s) = self.lit_call(e)? {
+            return Ok(s);
+        }
         if let Expr::StrLit(x) = e {
             if x.empty {
                 return Ok("&[]".to_string()); // R-6g9-3: the static empty view, hand `&[]`
@@ -5890,6 +5948,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
         for arg in &call.args {
             let operand = if let Expr::StrLit(lit) = arg {
                 format!("{}.as_bytes()", lit_str(&lit.value))
+            } else if let Some(s) = self.lit_call(arg)? {
+                // R-6g9-19 (STR-LIT-1): a literal-only text fn is compared through its `&'static str` twin
+                format!("{s}.as_bytes()")
             } else {
                 let value = self.e(arg)?;
                 if expr_ty(arg).as_deref() == Some("array_u8") {
@@ -6204,6 +6265,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
     /// `string_prepend_char` is `P.insert(0, c);` (same requires `len + 4 <= 2^40`, same result string).
     /// VEC-PUSH-1: `P = string_push_str(move P, t)` on the same place is `P.push_str(t);` (PERFRM4-E2's proof of
     /// `len(s) + len(t) <= 2^40`) instead of moving the string through `{ let mut pruv_s = P; ..; pruv_s }`.
+    /// PERF-RS-1: the push / prepend with an `i64` scalar is in place too (verified code proved the scalar-value
+    /// requires): a literal is a char literal (`P.push('[')`), other values `from_u32_unchecked(c as u32)`.
     /// R-6e-4 / VEC-PUSH-1: `P = vec_push::<T>(move P, x)` on one place (a field path, or since VEC-PUSH-1 a
     /// mutable local) emits `P.push(x);` (`push_back` on a deque) instead of moving the vector header
     /// through the by-value catalog helper and back. Only under the R-6d-2 condition: verified code proved the
@@ -6238,7 +6301,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
         if self.fmap.contains_key(&call.name) || self.cost
             || !self.unchecked_collections()
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
-            || !call.args.get(1).is_some_and(|c| matches!(method, "truncate" | "push_str") || is_char_key(expr_ty(c).as_deref()))
+            || !call.args.get(1).is_some_and(|c| {
+                matches!(method, "truncate" | "push_str")
+                    || is_char_key(expr_ty(c).as_deref())
+                    || expr_ty(c).as_deref() == Some("i64")
+            })
             || (!self.boxed.is_empty() && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
         {
             return Ok(false);
@@ -6246,7 +6313,20 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let (_, src) = crate::foreign_shim::inst_types(call);
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
         let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
-        let c = if method == "push_str" { self.arr_ref(&call.args[1])? } else { self.e(&call.args[1])? };
+        let c = if method == "push_str" {
+            self.arr_ref(&call.args[1])?
+        } else if method != "truncate" && expr_ty(&call.args[1]).as_deref() == Some("i64") {
+            // PERF-RS-1: an `i64` scalar; verified code proved it is a Unicode scalar value (R-6g8-2 requires)
+            match &call.args[1] {
+                Expr::IntLit(l) if l.value.parse::<u32>().ok().and_then(char::from_u32).is_some() => {
+                    let ch = l.value.parse::<u32>().ok().and_then(char::from_u32).unwrap_or('\0');
+                    format!("'{}'", ch.escape_default())
+                }
+                e => format!("unsafe {{ ::std::char::from_u32_unchecked(({}) as u32) }}", self.e(e)?),
+            }
+        } else {
+            self.e(&call.args[1])?
+        };
         let args = match method {
             "insert" => format!("0, {c}"),
             // SD-LANG-16 (R-6g8-2d): verified code proved 0 <= m <= len at a char boundary
@@ -6777,6 +6857,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     };
                 }
                 if n == "len" {
+                    if let Some(s) = self.lit_call(arg(a, 0)?)? {
+                        return Ok(format!("({s}.len() as i64)")); // STR-LIT-1
+                    }
                     return Ok(format!("({}.len() as i64)", self.e(arg(a, 0)?)?));
                 }
                 if n == "alloc" {

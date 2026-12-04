@@ -1,4 +1,4 @@
 // spec: R-6g9-19 accept
-// With `! alloc` the fn keeps the owned String result.
+// With `! alloc` the fn keeps the owned String result; a borrow-only `let` reads its `&'static str` twin (STR-LIT-1).
 fn name(e: i64) -> str ! alloc ensures len(result) == 4 { if e == 0 { return "zero"; } return "many"; }
 pub fn run(e: i64) -> i64 ! alloc { let s: str = name(e); return len(s); }

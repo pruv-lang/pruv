@@ -2951,7 +2951,10 @@ borrowed value is live.
   local `x` with a `char` `c` is emitted by the Rust backend as hand `x.push(c);` in verified code (as LG1 MI,
   not with `--foreign-checks all`, a trusted function or cost mode, which keep the checking wrapper), and
   `x = string_prepend_char(move x, c)` is hand `x.insert(0, c);` under the same conditions (SD-LANG-13; field places
-  in R-6g8-2c); other forms pass `(c as i64)` to the R-6g8-2 wrapper. LLVM widens the `char` code point
+  in R-6g8-2c); other forms pass `(c as i64)` to the R-6g8-2 wrapper. Under the same conditions an `i64` scalar
+  `c` is in place too (PERF-RS-1, 2026-12-04): verified code proved the scalar-value requires, so a literal is a
+  char literal (`x.push('[')`) and another value is `x.push(unsafe { char::from_u32_unchecked(c as u32) })`
+  (likewise `insert(0, ..)` and field places). LLVM widens the `char` code point
   to `i64` and uses the same encoder. Tests: [runtime](tests/runtime/sdl12_push_char.pruv), [wrapper kept under `--foreign-checks all`](tests/runtime/sdl12_push_char_all.pruv),
   [accept](tests/spec/r6g8_2b_char_arg.pruv), [width](tests/spec/r6g8_2b_char_len.pruv),
   [u8](tests/must_reject/sdl12_push_u8.pruv), [push_str](tests/must_reject/sdl12_push_char_text.pruv).
@@ -3472,13 +3475,18 @@ borrowed value is live.
   is `type/static_text` with the fix to add `! alloc`; with `! alloc` the fn keeps the owned `String` result of
   today. A host entry, and in a program without `pub` items any fn, cannot be a static text fn (`type/static_text`). The verifier sees the same `str` value and
   the fn's `ensures`. LLVM (L-1) returns the literal's read-only global as a `{ ptr, len }` view (no copy, no
-  allocation) and the caller binds it as a static text local that it never frees. Tests:
+  allocation) and the caller binds it as a static text local that it never frees. With `! alloc` (STR-LIT-1), a fn
+  that is otherwise a static text fn (an empty literal is allowed) and whose parameters are all read `bool` or integer
+  values keeps its owned `String` result and, in verified Rust only, also gets a private `&'static str` twin with the
+  same body; a call in a borrow position (a `str` read argument, `len`, `string_eq`, `string_push_str`'s source, a
+  borrow-only `let x: str`) calls the twin and allocates nothing, and every other use keeps the owned call. Pruv call
+  sites, typing and verification are unchanged. Tests:
   [accept](tests/spec/r6g9_19_accept.pruv), [with `! alloc`](tests/spec/r6g9_19_owned.pruv),
   [owning use](tests/spec/r6g9_19_owning.pruv), [empty literal](tests/spec/r6g9_19_empty.pruv),
   [no `pub` items](tests/spec/r6g9_19_legacy.pruv), [direct call argument](tests/spec/r6g9_19_direct.pruv),
   [LLVM](tests/spec/r6g9_19_llvm.pruv), [host entry](tests/spec/r6g9_19_entry.pruv), [runtime, both backends](tests/runtime/lg1_2_g1_static.pruv),
   [runtime, UTF-8 bytes, no allocation](tests/runtime/l3_static_str.pruv),
-  [struct field use](tests/must_reject/l3_static_str_escape.pruv), [wrong `ensures`](tests/must_reject/l3_static_str_bad_ensures.pruv).
+  [`! alloc` twin](tests/spec/strlit1_static_str.pruv), [struct field use](tests/must_reject/l3_static_str_escape.pruv), [wrong `ensures`](tests/must_reject/l3_static_str_bad_ensures.pruv).
 - R-6g9-21 **Read borrows of a record (SD-LANG-16, gaps 58/62).** `ref S` with `S` a non-generic user struct that
   holds no borrowed field is a read borrow of a record. A parameter `c: ref S` of a non-generic function is a read
   parameter (no `inout`, no `take`): the checker and the verifier see an `S` value, exactly as for `c: S`. Rust takes
