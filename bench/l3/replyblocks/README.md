@@ -27,22 +27,22 @@ with the KD rules below, each edit counted).
 
 | TS | Pruv entry | rs/rust | rs/llvm |
 |---|---|---|---|
-| `visibleReply(t, streaming)` | `visible_reply(t: str, streaming: bool) -> String` | runs | wait (LMAPZ-G2) |
-| `visibleReply(t)` | driver `visible_reply_default(t)` = `visible_reply(t, false)` | runs | wait (LMAPZ-G2) |
-| `splitReply(t).body` | `split_reply_body(t) -> String` | runs | wait (LMAPZ-G2) |
-| `splitReply(t).suggestions` | `split_reply_suggestions(t) -> Vec<String>` (bare, LG-27) | runs | wait (LG-27) |
-| `splitReply(t).memory` | `split_reply_memory(t) -> Vec<String>` (bare, LG-27) | runs | wait (LG-27) |
-| `splitReply(t).report` | driver `split_reply_report(t, inout out: [i64]) -> String` | runs | wait (LMAPZ-G2) |
+| `visibleReply(t, streaming)` | `visible_reply(t: str, streaming: bool) -> String` | runs | runs |
+| `visibleReply(t)` | driver `visible_reply_default(t)` = `visible_reply(t, false)` | runs | runs |
+| `splitReply(t).body` | `split_reply_body(t) -> String` | runs | runs |
+| `splitReply(t).suggestions` | `split_reply_suggestions(t) -> Vec<String>` (bare, LG-27) | runs | runs |
+| `splitReply(t).memory` | `split_reply_memory(t) -> Vec<String>` (bare, LG-27) | runs | runs |
+| `splitReply(t).report` | driver `split_reply_report(t, inout out: [i64]) -> String` | runs | runs |
 
 Report driver (LMAP-E pattern; no optional owned record, LMAPK-N1): the result is the joined item text of all three
 fields. `out` needs 22 slots: `out[0]` = 1 present / 0 absent (-1 if `len(out) < 22`, nothing else written),
 `out[1..4]` = item counts of verified / unverified / remaining (each <= 6), `out[4..]` = the end offset of each item in
 the joined text, in field order. The harness checks the flag, the counts and that the last end is the joined length.
 
-rs/llvm: the full module stops at LG-27 (`host entry crate::split_reply_suggestions has owned collections in its
-signature, which have no C ABI`). Without the two `Vec<String>` entries it stops at R-6e-17 (`a borrowed vector slice
-argument needs the Rust backend`, llvmgen: a `Vec<i64>` passed to a read-only `[i64]` param inside the module), noted as
-gap LMAPZ-G2. Both errors are asserted, and every rs/llvm cell prints `wait`.
+rs/llvm (2026-12-04, LG-LLVM-3): the whole module runs. The two `Vec<String>` entries lower since LG-LLVM-2, and the
+`Vec<i64>` locals passed to read-only `[i64]` params (`lines`, `marks`, `keep`, `lead`: gap LMAPZ-G2, R-6e-17) lower
+since LG-28: the call lends the vector header's data pointer and length. 12915 cases, 0 unexplained differences.
+On rs/llvm a String result is `PruvOwned<u8>`; the harness reads it through `Out::text` (`into_string`, no copy).
 
 ## Known differences (spec judge)
 
@@ -71,7 +71,7 @@ matches neither is an unexplained difference.
 ## Results (2026-12-04, Mac; PC lane was busy at 91% CPU, rc 91)
 
 - Cases (`--only cases`, default random 3000 + boundaries + pinned): rs/rust 12915 cases, 0 unexplained differences,
-  KD judged by spec 1637 (S 494, V 771, D 372); short-out refusal (len 1, 21) checked. rs/llvm: all wait, both errors asserted.
+  KD judged by spec 1637 (S 494, V 771, D 372); short-out refusal (len 1, 21) checked. rs/llvm (2026-12-04): the same 12915 cases, 0 unexplained differences.
 - Mutants (`--only mutants --random 300`, rs/rust): 15 detected (cr_strip, fence_len, plan_fence, stream_last,
   stream_fenced, chip_60, chip_tick, chips_3, heading_6, lead_120, cut_200, items_6, u2029, cand_rules,
   fullwidth_colon). 3 rejected by the verifier (delim_3, plan_len: ensures; lead_2: invariant). 0 survived.
@@ -85,4 +85,11 @@ matches neither is an unexplained difference.
 | split L | 20000 | 30592167 | 30838333 | 0.992 |
 | stream L | 20000 | 139294208 | 137656208 | 1.012 |
 
-rs/llvm perf: waits (LG-27, LMAPZ-G2).
+rs/llvm perf (LG-LLVM-3 run, 2026-12-04, PC Linux lane, median of 9; allocations equal to hand in every cell):
+
+| cell | n | pruv | hand | ratio | allocs |
+|---|---|---|---|---|---|
+| split M | 2000 | 3116998 | 3242770 | 0.961 | 29298/29298 |
+| stream M | 2000 | 13048580 | 12787358 | 1.020 | 161825/161825 |
+| split L | 20000 | 31425612 | 33046800 | 0.951 | 289795/289795 |
+| stream L | 20000 | 130998587 | 124170866 | 1.055 | 1624613/1624613 |

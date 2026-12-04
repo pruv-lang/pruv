@@ -1005,6 +1005,56 @@ pub const DECLS_PARSE_I64: &str = concat!(
     "}\n",
 );
 
+/// LG-25 (P17, R-6e-28): `string_push_int` / `string_push_int_pad` on LLVM. Writes the decimal text of `x` (a `-`
+/// for a negative value, then at least `w` digits padded with `0`; `w` is 0 for the plain form) into the 20-byte
+/// `out` and returns its length, as Rust `write!(s, "{}", x)` / `write!(s, "{:0w$}", x)` does before its one
+/// `push_str`. The magnitude is `0 - x` as unsigned, so i64::MIN gives 9223372036854775808.
+pub const DECLS_INT_TEXT: &str = concat!(
+    "define internal i64 @pruv_i64_text(i64 %x, i64 %w, ptr nocapture writeonly %out) nounwind willreturn memory(argmem: write) {\n",
+    "entry:\n",
+    "  %neg = icmp slt i64 %x, 0\n",
+    "  %nx = sub i64 0, %x\n",
+    "  %mag = select i1 %neg, i64 %nx, i64 %x\n",
+    "  %sign = zext i1 %neg to i64\n",
+    "  br label %count\n",
+    "count:\n",
+    "  %cv = phi i64 [ %mag, %entry ], [ %cq, %count ]\n",
+    "  %cn = phi i64 [ 1, %entry ], [ %cn1, %count ]\n",
+    "  %cq = udiv i64 %cv, 10\n",
+    "  %cn1 = add nuw nsw i64 %cn, 1\n",
+    "  %cm = icmp uge i64 %cv, 10\n",
+    "  br i1 %cm, label %count, label %sized\n",
+    "sized:\n",
+    "  %wide = icmp ugt i64 %w, %cn\n",
+    "  %digits = select i1 %wide, i64 %w, i64 %cn\n",
+    "  %total = add nuw nsw i64 %sign, %digits\n",
+    "  br i1 %neg, label %minus, label %fill\n",
+    "minus:\n",
+    "  store i8 45, ptr %out\n",
+    "  br label %fill\n",
+    "fill:\n",
+    "  %padn = sub nuw nsw i64 %digits, %cn\n",
+    "  %pp = getelementptr inbounds i8, ptr %out, i64 %sign\n",
+    "  call void @llvm.memset.p0.i64(ptr %pp, i8 48, i64 %padn, i1 false)\n",
+    "  br label %write\n",
+    "write:\n",
+    "  %v = phi i64 [ %mag, %fill ], [ %q, %write ]\n",
+    "  %i = phi i64 [ %total, %fill ], [ %i1, %write ]\n",
+    "  %q = udiv i64 %v, 10\n",
+    "  %qm = mul i64 %q, 10\n",
+    "  %r = sub i64 %v, %qm\n",
+    "  %r8 = trunc i64 %r to i8\n",
+    "  %d = add nuw i8 %r8, 48\n",
+    "  %i1 = sub nuw nsw i64 %i, 1\n",
+    "  %p = getelementptr inbounds i8, ptr %out, i64 %i1\n",
+    "  store i8 %d, ptr %p\n",
+    "  %more = icmp uge i64 %v, 10\n",
+    "  br i1 %more, label %write, label %done\n",
+    "done:\n",
+    "  ret i64 %total\n",
+    "}\n",
+);
+
 pub const DECLS_STR: &str = concat!(
     "declare i32 @pruv_str_boundary(ptr nocapture readonly, i64, i64) nounwind willreturn memory(argmem: read)\n",
     "declare noalias ptr @pruv_substr(ptr nocapture readonly, i64, i64, i64) nounwind\n",
@@ -1840,6 +1890,8 @@ pub struct Mod {
     print_u64: bool,
     /// SD-LANG-5 (R-6e-28b): some `str_parse_i64` calls @pruv_parse_i64 (DECLS_PARSE_I64, defined only then)
     parse_i64: bool,
+    /// LG-25: some `string_push_int` / `_pad` calls @pruv_i64_text (DECLS_INT_TEXT, defined only then)
+    int_text: bool,
     float_intrinsics: bool,
     f64_text: bool,
     pub uses_utf8_valid: bool,
@@ -1916,6 +1968,7 @@ impl Mod {
             narrow_overflow_decls: BTreeSet::new(),
             print_u64: false,
             parse_i64: false,
+            int_text: false,
             float_intrinsics: false,
             f64_text: false,
             uses_utf8_valid: false,
@@ -8089,6 +8142,15 @@ impl<'a> FnGen<'a> {
                     region.push(v.clone());
                 }
             }
+            // LG-28 (R-6e-17): a borrowed `Vec<i64>` / `Vec<bool>` passed to a `[i64]` / `[bool]` parameter lends its
+            // data pointer and length (the `{ data, len, cap }` header's first two fields), the slice parameter's pair
+            if !take && v.k == Kind::Agg && v.ty.as_deref().is_some_and(|t| crate::gtype::key_is_vec_slice_arg(t, &prm.ty)) {
+                let data = self.op(format!("extractvalue {} {}, 0", ARR, v.a))?;
+                let len = self.op(format!("extractvalue {} {}, 1", ARR, v.a))?;
+                args.push(format!("ptr {}", data));
+                args.push(format!("i64 {}", len));
+                continue;
+            }
             match v.k {
                 Kind::Coll => args.push(format!("ptr {}", v.a)), // G6 A3: opaque handle
                 Kind::Arr => {
@@ -8259,7 +8321,7 @@ impl<'a> FnGen<'a> {
         let n = e.name.as_str();
         if n != "string_eq" { self.m.vec_elems.insert(("u8".into(), false)); }
         if n == "string_new" { return Ok(V::agg("zeroinitializer", "string")); }
-        let update = matches!(n, "string_push_f64" | "string_push_str" | "string_push_char" | "string_prepend_char" | "string_reserve" | "string_truncate");
+        let update = matches!(n, "string_push_f64" | "string_push_int" | "string_push_int_pad" | "string_push_str" | "string_push_char" | "string_prepend_char" | "string_reserve" | "string_truncate");
         let x = self.ev(arg(&e.args, 0)?, update || n == "string_into_str" || n == "str_into_string" && matches!(e.args.first(), Some(Expr::Move(_))))?;
         if n == "string_eq" {
             let (a, al) = self.string_bytes(x)?;
@@ -8373,7 +8435,7 @@ impl<'a> FnGen<'a> {
         let (src, add) = if reserve {
             let ok = self.op(format!("icmp ule i64 {}, 1099511627776", y.a))?;
             self.string_guard(&ok, n, "0 <= n && n <= 2^40")?;
-            (String::new(), y.a)
+            (String::new(), y.a.clone())
         } else if n == "string_push_f64" {
             self.m.f64_text = true;
             let ok = self.op(format!("icmp ule i64 {len}, 1099511627376"))?;
@@ -8381,8 +8443,24 @@ impl<'a> FnGen<'a> {
             let bytes = self.g6_out("[400 x i8]");
             let count = self.op(format!("call i64 @pruv_f64_display(double {}, ptr {bytes})", y.a))?;
             (bytes, count)
+        } else if n == "string_push_int" || n == "string_push_int_pad" {
+            // LG-25 (P17): the decimal text goes to a 20-byte stack buffer, then one append as Rust write!
+            self.m.int_text = true;
+            let w = if n == "string_push_int_pad" {
+                let w = self.ev(arg(&e.args, 2)?, false)?.a;
+                let ok = self.op(format!("icmp sge i64 {}, 0", y.a))?;
+                self.string_guard(&ok, n, "0 <= x")?;
+                w
+            } else {
+                "0".to_string()
+            };
+            let ok = self.op(format!("icmp ule i64 {len}, 1099511627756"))?;
+            self.string_guard(&ok, n, "len(s) + 20 <= 2^40")?;
+            let bytes = self.g6_out("[20 x i8]");
+            let count = self.op(format!("call i64 @pruv_i64_text(i64 {}, i64 {w}, ptr {bytes})", y.a))?;
+            (bytes, count)
         } else if n == "string_push_str" {
-            (y.a, y.b)
+            (y.a.clone(), y.b.clone())
         } else {
             let unicode = self.op(format!("icmp ule i64 {}, 1114111", y.a))?;
             let delta = self.op(format!("sub i64 {}, 55296", y.a))?;
@@ -8391,7 +8469,14 @@ impl<'a> FnGen<'a> {
             self.string_guard(&ok, n, "c is a Unicode scalar value")?;
             let ok = self.op(format!("icmp ule i64 {len}, 1099511627772"))?;
             self.string_guard(&ok, n, "len(s) + 4 <= 2^40")?;
-            self.encode_char(&y.a)?
+            // LMAPAH-G2: the UTF-8 width first; the bytes are stored straight into the buffer below (no stack copy
+            // and no variable-length memcpy), as Rust's `push` / `insert` encode in place
+            let w2 = self.op(format!("icmp ult i64 {}, 65536", y.a))?;
+            let w2 = self.op(format!("select i1 {w2}, i64 3, i64 4"))?;
+            let w1 = self.op(format!("icmp ult i64 {}, 2048", y.a))?;
+            let w1 = self.op(format!("select i1 {w1}, i64 2, i64 {w2}"))?;
+            let w0 = self.op(format!("icmp ult i64 {}, 128", y.a))?;
+            (String::new(), self.op(format!("select i1 {w0}, i64 1, i64 {w1}"))?)
         };
         let required = self.op(format!("add i64 {len}, {add}"))?;
         let ok = self.op(format!("icmp ule i64 {required}, 1099511627776"))?;
@@ -8417,7 +8502,14 @@ impl<'a> FnGen<'a> {
         let bounded = self.op(format!("icmp ule i64 {double}, 1099511627776"))?;
         let double = self.op(format!("select i1 {bounded}, i64 {double}, i64 1099511627776"))?;
         let enough = self.op(format!("icmp uge i64 {double}, {required}"))?;
-        let newcap = self.op(format!("select i1 {enough}, i64 {double}, i64 {required}"))?;
+        let mut newcap = self.op(format!("select i1 {enough}, i64 {double}, i64 {required}"))?;
+        if !capacity {
+            // LMAPAD-N1: Rust's amortized growth (push, insert, push_str, reserve) never allocates fewer than 8 bytes
+            // for a byte buffer (RawVec's minimum non-zero capacity), so a short text built char by char takes one
+            // allocation as in Rust, not one per doubling from 1. `with_capacity` stays exact as in Rust.
+            let small = self.op(format!("icmp ult i64 {newcap}, 8"))?;
+            newcap = self.op(format!("select i1 {small}, i64 8, i64 {newcap}"))?;
+        }
         let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {cap}, i64 {newcap}, i64 1)"))?;
         if self.m.track_handoffs {
             self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {newcap})"))?;
@@ -8434,7 +8526,11 @@ impl<'a> FnGen<'a> {
         } else {
             self.op(format!("getelementptr inbounds i8, ptr {dst}, i64 {len}"))?
         };
-        self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {slot}, ptr {src}, i64 {add}, i1 false)"))?;
+        if matches!(n, "string_push_char" | "string_prepend_char") {
+            self.encode_char(&y.a, &slot)?;
+        } else {
+            self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {slot}, ptr {src}, i64 {add}, i1 false)"))?;
+        }
         self.string_value(&dst, &required, &cap, owned)
     }
 
@@ -8475,10 +8571,9 @@ impl<'a> FnGen<'a> {
         Ok(V::new(kind, self.op(format!("phi {} {}", kind.name(), arms.join(", ")))?))
     }
 
-    fn encode_char(&mut self, scalar: &str) -> R<(String, String)> {
-        let bytes = self.g6_out("[4 x i8]");
+    /// The UTF-8 bytes of a Unicode scalar stored at `bytes` (room for its width).
+    fn encode_char(&mut self, scalar: &str, bytes: &str) -> R<()> {
         let done = self.label("encoded");
-        let mut widths = Vec::new();
         for (width, limit, prefix) in [(1, 128, 0), (2, 2048, 192), (3, 65536, 224), (4, 1114112, 240)] {
             let next = self.label("wider");
             if width < 4 {
@@ -8500,17 +8595,15 @@ impl<'a> FnGen<'a> {
                 let p = self.op(format!("getelementptr inbounds i8, ptr {bytes}, i64 {index}"))?;
                 self.ins(format!("store i8 {byte}, ptr {p}"))?;
             }
-            widths.push(format!("[{width}, %{}]", self.cur));
             self.br(&done)?;
             if width < 4 { self.place(&next); }
         }
         self.place(&done);
-        Ok((bytes, self.op(format!("phi i64 {}", widths.join(", ")))?))
+        Ok(())
     }
 
     fn native_vec_call(&mut self, e: &Call, elem: &str, owned: bool) -> R<V> {
-        if elem == VIEW_ELEM || (g6_scalar(elem) && matches!(e.name.as_str(), "vec_clear" | "vec_reserve"))
-            || (elem == "string" && e.name == "vec_reserve") {
+        if elem == VIEW_ELEM || e.name == "vec_reserve" || (g6_scalar(elem) && e.name == "vec_clear") {
             if let Some(v) = self.view_list_call(e, elem, owned)? {
                 return Ok(v);
             }
@@ -8839,10 +8932,23 @@ impl<'a> FnGen<'a> {
                 self.place(&grow);
                 // len + n <= 2^40 + n stays far below 2^63 / 24 under the reserve contract
                 let want = self.op(format!("add i64 {len}, {}", n.a))?;
-                let (size, align) = match elem { "bool" => (1, 1), "i64" | "f64" => (8, 8), _ => (24, 8) };
+                let (size, align) = match elem {
+                    "bool" => ("1".to_string(), "1".to_string()),
+                    "i64" | "f64" => ("8".to_string(), "8".to_string()),
+                    "string" | VIEW_ELEM => ("24".to_string(), "8".to_string()),
+                    _ => g9_node_layout(self, &lty(elem))?,
+                };
+                let laid_out = !matches!(elem, "bool" | "i64" | "f64" | "string" | VIEW_ELEM);
                 let want = if g6_scalar(elem) {
                     let exceeds = self.op(format!("icmp ugt i64 {want}, {}", 1u64 << 40))?;
                     self.op(format!("select i1 {exceeds}, i64 {}, i64 {want}", 1u64 << 40))?
+                } else if laid_out {
+                    // records / enums have no small size bound: want * size must stay within isize::MAX bytes
+                    // (Rust's reserve panics with "capacity overflow"); a wrapped product would under-allocate
+                    let limit = self.op(format!("udiv i64 {}, {size}", i64::MAX))?;
+                    let ok = self.op(format!("icmp ule i64 {want}, {limit}"))?;
+                    self.guard(&ok, Fail::Panic1("pruv_panic_arith", "vec_reserve capacity overflow".into()), false)?;
+                    want
                 } else { want };
                 let old = self.op(format!("mul i64 {cap}, {size}"))?;
                 let bytes = self.op(format!("mul i64 {want}, {size}"))?;
@@ -11970,8 +12076,9 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
     match c.name.as_str() {
         "vec_new" | "vec_push" | "vec_get" => Some(elem),
         "vec_at_mut" if elem != VIEW_ELEM && !g6_scalar(elem) => Some(elem),
-        // SD-LANG-32: an owned String vector reserves like a view list (24-byte slots)
-        "vec_reserve" if g6_scalar(elem) || elem == "string" => Some(elem),
+        // SD-LANG-32: an owned String vector reserves like a view list (24-byte slots); LG-29: a record or enum
+        // vector grows the same way with its node layout
+        "vec_reserve" if g6_scalar(elem) || elem == "string" || !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
         // SD-LANG-37 (R-6e-10b): any owned element (scalar, String, record, nested owned value); a view list stays
         // rejected by the checker
         "vec_truncate" | "vec_reverse" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
@@ -12550,18 +12657,10 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     }
                 }
                 if let Expr::Call(c) = e {
-                    if funcs.get(c.name.as_str()).is_some_and(|callee| {
-                        c.args.iter().zip(&callee.params).any(|(arg, p)| {
-                            expr_ty(arg).as_deref().is_some_and(|ty| crate::gtype::key_is_vec_slice_arg(ty, &p.ty))
-                        })
-                    }) {
-                        rust_only.push((c.line, c.col, "a borrowed vector slice argument"));
-                    }
+                    // LG-28: a borrowed `Vec<i64>` / `Vec<bool>` argument to a `[i64]` / `[bool]` parameter needs no
+                    // conversion here: both lower to the same `{ data, len, cap }` header with the same element layout
                     match c.name.as_str() {
                         "set_new" | "set_insert" | "set_remove" | "set_contains" if !funcs.contains_key(c.name.as_str()) => rust_only.push((c.line, c.col, "HashSet")),
-                        "string_push_int" | "string_push_int_pad" if !funcs.contains_key(c.name.as_str()) => {
-                            rust_only.push((c.line, c.col, "integer text (P17)"))
-                        }
                         "map_remove" if native_map_call_ty(c).is_none_or(|t| native_map_unit(t) == "str") => rust_only.push((c.line, c.col, "map_remove")),
                         "map_take" => rust_only.push((c.line, c.col, "map_take")),
                         "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),
@@ -13448,7 +13547,8 @@ fn gen_llvm_body(
             .map(|(ty, prefix, name)| format!(
             "declare {{ {ty}, i1 }} @llvm.{prefix}{name}.with.overflow.{ty}({ty}, {ty})\n"
         )).collect::<String>() + if m.print_u64 { "declare void @pruv_print_u64(i64) nounwind\n" } else { "" }
-            + if m.parse_i64 { DECLS_PARSE_I64 } else { "" }),
+            + if m.parse_i64 { DECLS_PARSE_I64 } else { "" }
+            + if m.int_text { DECLS_INT_TEXT } else { "" }),
         // G2 A5: DECLS_U8 if u8 or bool is used, and DECLS_BOOL after it if bool is used
         // G2 B2: DECLS_U8 if u8, bool or str is used, and DECLS_STR at the very end if str is used
         // G6 A3: DECLS_U8 also when string_to_str copies through pruv_copy_v2

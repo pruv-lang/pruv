@@ -12,8 +12,8 @@ block once in its file, so none of the three files' imports is loaded).
 |---|---|---|
 | `DEFAULT_TAILSCALE_SERVE_PORT` | `pub fn default_tailscale_serve_port() -> i64` (443) | rs/rust + rs/llvm |
 | `isValidServePort(value: unknown)` | `pub fn is_valid_serve_port(value: i64) -> bool` | rs/rust + rs/llvm |
-| `tailscaleServeArgs`, `tailscaleServeOffArgs` | `pub fn … -> Vec<String>` (LG-27 entries), both params explicit | rs/rust; rs/llvm waits (LG-27, LG-25) |
-| `tailscaleServeCommand`, `tailscaleServeOffCommand` | `pub fn … -> String`: `tailscale` + the args, one space each | rs/rust; rs/llvm waits (LG-25, cut with the args) |
+| `tailscaleServeArgs`, `tailscaleServeOffArgs` | `pub fn … -> Vec<String>` (LG-27 entries), both params explicit | rs/rust, rs/llvm |
+| `tailscaleServeCommand`, `tailscaleServeOffCommand` | `pub fn … -> String`: `tailscale` + the args, one space each | rs/rust, rs/llvm |
 | `remoteHost` | `pub fn remote_host(raw: str) -> Option<String>`, both regexes as byte loops | rs/rust + rs/llvm |
 | `percentDecodedPath` | `pub fn percent_decoded_path(src: str) -> Option<String>`, `decodeURIComponent` as a byte loop | rs/rust + rs/llvm |
 
@@ -78,10 +78,8 @@ judged by spec and counted as KD. (KD-3 is not used here: no number parsing.)
 
 ## Gaps
 
-- **LG-27** has no LLVM half: on rs/llvm the build stops at `codegen/unsupported_type` "host entry
-  crate::tailscale_serve_args has owned collections in its signature, which have no C ABI". run.py asserts that exact
-  error, cuts `root.pruv` at the ARGS line and builds the rest; the S / O cells are reported as waiting.
-- **LG-25**: the four ARGS entries also need `string_push_int` on rs/llvm.
+- **LG-27** / **LG-25** on rs/llvm: closed (LG-LLVM-2 lowers `Vec<String>` entry results, LG-LLVM-3 lowers
+  `string_push_int`); run.py builds the whole module on both back ends, no cell waits.
 - **LG-14**: no per-word contracts on the `*Args` results.
 
 ## Results
@@ -89,23 +87,24 @@ judged by spec and counted as KD. (KD-3 is not used here: no number parsing.)
 Compiler: this branch with 4077, c383, e498 and 3d48 (14697eaa) merged, `pruvc-rs/target/release/pruvc`.
 
 - Cases (PC Linux lane, seed 1, 3000 random per text kind + boundaries): **9363 cases, 0 unexplained differences** on
-  rs/rust and rs/llvm. KD judged by spec: 53 (H 41 = KD-1 / KD-2, Q 12 = KD-4). rs/llvm: 2208 S / O cases wait
-  (LG-27 / LG-25).
+  rs/rust and rs/llvm. KD judged by spec: 53 (H 41 = KD-1 / KD-2, Q 12 = KD-4). rs/llvm: 2208 S / O cases waited
+  (LG-27 / LG-25); since LG-LLVM-3 (2026-12-04) all 9363 run on rs/llvm, 0 unexplained differences, 0 waiting.
 - Mutants (rs/rust): **17/17 killed** — 6 rejected by the verifier (`ensures`), 11 detected by cases (3–2208 cases each).
 - Perf (PC Linux lane, median of 9, ratio Pruv / hand, allocs per round Pruv / hand):
 
 | cell | rs/rust | rs/llvm | allocs rust | allocs llvm |
 |---|---|---|---|---|
-| host M (1e4) | 0.950 | 1.104 | 8473 / 8473 | 15245 / 8473 |
-| host L (2e5) | 0.916 | 1.203 | 167220 / 167220 | 300772 / 167220 |
-| decode M | 0.729 | 1.390 | 7973 / 7973 | 13949 / 7973 |
-| decode L | 0.722 | 0.900 | 160253 / 160253 | 280544 / 160253 |
-| cmd M | 1.003 | wait | 110000 / 140000 | |
-| cmd L | 0.912 | wait | 2200000 / 2800000 | |
+| host M (1e4) | 0.950 | 0.859 | 8473 / 8473 | 8473 / 8473 |
+| host L (2e5) | 0.916 | 0.883 | 167220 / 167220 | 167220 / 167220 |
+| decode M | 0.729 | 0.706 | 7973 / 7973 | 7973 / 7973 |
+| decode L | 0.722 | 0.786 | 160253 / 160253 | 160253 / 160253 |
+| cmd M | 1.003 | 0.909 | 110000 / 140000 | 120000 / 140000 |
+| cmd L | 0.912 | 0.969 | 2200000 / 2800000 | 2400000 / 2800000 |
 
-The extra rs/llvm allocations are the binding: an `Option<String>` result crosses the C ABI and is copied into a Rust
-`String`. cmd allocates less than hand because `https_flag` / `local_target` push the integer straight into their
-`String` (hand goes through a temporary `to_string()`). The rs/llvm decode M / L spread (1.39 vs 0.90) is lane noise at this size.
+The rs/llvm column is the LG-LLVM-3 run (2026-12-04, PC Linux lane). Since LG-LLVM-2 the `Option<String>` results are
+adopted without a copy, so host / decode allocations now equal hand on rs/llvm too. cmd allocates less than hand because
+`https_flag` / `local_target` push the integer straight into their `String` (hand goes through a temporary
+`to_string()`); on rs/llvm cmd runs since LG-25 (`string_push_int`).
 
 ## How to run
 

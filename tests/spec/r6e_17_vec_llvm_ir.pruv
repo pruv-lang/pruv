@@ -1,0 +1,15 @@
+// spec: R-6e-17 accept
+// LG-28: the borrowed Vec<i64> argument lends the header's data pointer and length to the [i64] parameter's pair
+fn listed(a: [i64], k: i64) -> bool {
+  for i in 0..len(a) { if a[i] == k { return true; } }
+  return false;
+}
+fn count(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 {
+  let mut v: Vec<i64> = vec_new::<i64>();
+  let mut c: i64 = 0;
+  for k in 0..n invariant 0 <= c && c <= k && len(v) == k {
+    if listed(v, k) { c = c + 1; }
+    v = vec_push::<i64>(move v, k + 1);
+  }
+  return c;
+}

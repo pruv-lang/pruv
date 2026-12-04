@@ -719,9 +719,9 @@ chain per byte would cost more than the uses need); run tests check the text.
 The helpers are `#[inline(always)]` with the catalog precondition check in front under `--foreign-checks` (SPEC run-time boundary checks), as for every G6
 shim; `str_parse_i64` has no precondition.
 
-LLVM: the two builders are rejected (`codegen/unsupported_type`, "integer text (P17) needs the Rust backend") and
-tested by tests/spec/r6e_28_llvm.pruv; the run test tests/spec/r6e_28_text.pruv runs on
-Rust only. `str_parse_i64` is lowered since SD-LANG-5 (R-6e-28b, a parse loop over the view; runtime
+LLVM: since LG-25 (2026-12-04) the two builders lower to `@pruv_i64_text` (digit loop into a stack buffer, then one
+append), tested by tests/spec/r6e_28_llvm.pruv / r6e_28_llvm_pad.pruv; the run test tests/spec/r6e_28_text.pruv runs
+on both backends. `str_parse_i64` is lowered since SD-LANG-5 (R-6e-28b, a parse loop over the view; runtime
 tests/runtime/sdl5_rt_parse_i64.pruv on both backends). P17-1 holds the builders (digit loop into the `u8` buffer).
 
 ### 14.6 Decisions on the waiting rows

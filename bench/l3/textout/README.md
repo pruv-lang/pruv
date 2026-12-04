@@ -34,6 +34,8 @@ go to `work/` (ignored).
 ## Results (2026-12-03)
 
 - rs/rust: 31452 cases, 0 unexplained differences, no known difference reached. rs/llvm: both pieces wait (G3, G5).
+- 2026-12-04 (LG-LLVM-3): G5 closed by LG-29; rs/llvm 31452 cases, 3122 waiting (unit.pruv, G3), 0 unexplained
+  differences.
 - Mutants 11/11 killed: 5 rejected by the prover (contracts pin `is_control`, `is_special`, the join length and
   `command_takes`), 6 detected by cases (2 of them change contract and body together so only the cases can see them).
 - Perf, rs/rust, Mac (load 7.4 on 10 cores, not quiet; a quiet-lane run is carried), median of 21, ratio Pruv / hand,
@@ -92,13 +94,13 @@ only be a direct `str` argument; Pruv `push_escaped` has an always-true char-bou
 | LMAPE-G2 | a host entry cannot return `Result<String, E>` or an enum holding a `Vec` | drivers return `String` / write `inout [i64]` |
 | LMAPE-G3 | rs/llvm does not lower `Result<String, UnitError>` (owned Ok payload with a non-i64 error) | `unit.pruv` LLVM cells wait |
 | LMAPE-G4 | no `inout String` parameter | `push_escaped` takes and returns the `String` |
-| LMAPE-G5 | `vec_reserve::<Opt>` (enum element) is Rust-only on LLVM | `cli.pruv` LLVM cells wait (without that line it lowers; probe only) |
+| LMAPE-G5 | `vec_reserve::<Opt>` (enum element) was Rust-only on LLVM | closed by LG-29 (2026-12-04): `cli.pruv` LLVM cells run |
 | LMAPE-G6 | the prover reads `str` as raw bytes, so a cut at an ASCII byte is not known to be a char boundary | always-true `is_char_boundary` guards in `push_escaped` / `argv_of` |
 
 Also: contracts cannot read `Vec<String>` elements, so `serialize_exec_start` pins counts and lengths (empty list → Ok
-""; n words → at least 3n-1 bytes; at most 2·MAX), not the per-word control rule; integer-to-text is Rust-only on LLVM
-(P17-1), so the drivers return numbers. LMAPA-G4 (no cross-object inlining on LLVM) cannot be measured here until G3/G5
-close.
+""; n words → at least 3n-1 bytes; at most 2·MAX), not the per-word control rule; integer-to-text was Rust-only on LLVM
+(P17-1; LG-25 lowers it since 2026-12-04), so the drivers return numbers. LMAPA-G4 (no cross-object inlining on LLVM) cannot be measured here until G3
+closes.
 
 Carried: `parseExecStart`, `serializeEnvironment` (same `quoted` without `$`), the CLI's session id / `--limit`
 number checks, rs/llvm cells, perf on a quiet lane.

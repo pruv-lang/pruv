@@ -1,6 +1,5 @@
 """LMAP-V runner: generated cases (boundaries + random) judged by Node on the Lair source lines at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm (the three origin entries wait on rs/llvm: LG-25, asserted as the exact
-codegen/unsupported_type error); mutants of root.pruv; a small perf cell (M/L) against hand.
+Pruv compared on rs/rust and rs/llvm (the three origin entries run on both since LG-25); mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -27,8 +26,6 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
 MARK = '// ======================================================================== TEXT ENTRIES'
-# rs/llvm: the port written as text is refused (LG-25), so the three origin entries below MARK wait there.
-LG25 = 'integer text (P17)'
 
 # The exact source lines judged (asserted once each), in order. GUEST_FEATURE_SESSION_PROJECT is line 111,
 # hostKnowsSessionProject 238, channelOrigin 1093, sshTunnelOrigin 1114, guestChannelOrigin 1128,
@@ -218,32 +215,13 @@ def manifest(root):
     return m
 
 
-TXT_STUB = ('pub fn channel_origin(_t: &str) -> Option<String> { None }\n'
-            'pub fn guest_channel_origin(_t: &str) -> Option<String> { None }\n'
-            'pub fn development_loopback_origin(_t: &str) -> Option<String> { None }\n')
-
-
 def build(backend, tag, root=None):
     """root: optional mutant root.pruv. Returns (exe, err, txt_waits)."""
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
     full = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-    waits = False
-    if backend == 'llvm':
-        errs = full['errors']
-        if full['rc'] == 0 or not errs or errs[0].get('stage') != 'codegen' or errs[0].get('code') != 'unsupported_type' \
-                or LG25 not in errs[0].get('message', ''):
-            return None, f'rs/llvm: expected the LG-25 refusal ({LG25}), got rc={full["rc"]} {errs or full["stderr"]}', False
-        waits = True
-        src = root.read_text()
-        assert src.count(MARK) == 1
-        pre = out / 'pre'
-        pre.mkdir(exist_ok=True)
-        (pre / 'root.pruv').write_text(src[:src.index(MARK)])
-        sol = g.compile_pruv('rs', str(pre / 'root.pruv'), str(pre), backend, ['--manifest', str(manifest(pre / 'root.pruv'))])
-    else:
-        sol = full
+    sol = full
     if sol['rc']:
         return None, sol['errors'] or sol['stderr'], False
     extra = []
@@ -251,18 +229,17 @@ def build(backend, tag, root=None):
         extra, err = g.build_llvm_objects(sol['ll'], 'origins', str(out))
         if err:
             raise RuntimeError(err)
-    txt = Path(sol['rs'])
-    if waits:
-        txt = out / 'txt_wait.rs'
-        txt.write_text(TXT_STUB)
+    # LG-LLVM-3: the origin entries build on both back ends since LG-25; one module, re-exported as txt
+    txt = out / 'txt.rs'
+    txt.write_text('pub use super::sol::*;\n')
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@TXT@', str(txt))
-                       .replace('@HAND@', str(HERE / 'hand/origins.rs')).replace('@TXTWAIT@', 'true' if waits else 'false'))
+                       .replace('@HAND@', str(HERE / 'hand/origins.rs')).replace('@TXTWAIT@', 'false'))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
-    return exe, None, waits
+    return exe, None, False
 
 
 def judged_cases():
