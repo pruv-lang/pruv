@@ -75,7 +75,7 @@ There is no KD-1. `DEVICE` and `isGitPart` agree with the ASCII fold, and the ca
   - Detected by the cases: dev_last (44), unc_dot (2), drive_rest (3), fold_slash (2318), tail_units (28), names_posix (850), git_any (133), reason_text (1).
 - Structure: 29 fns in root.pruv and 29 in hand, with the same names in the same order. Diff 0.
 
-### Perf (Mac, loaded: load average 70-90; median; ratio = Pruv / hand)
+### Perf (Mac only, PC re-measure pending; loaded: load average 70-90; median; ratio = Pruv / hand)
 
 Two runs, 21 and 41 rounds. Allocations are equal in every cell: names 40,052 (L) and 40,960 (M) per round, winunk 0.
 
@@ -86,10 +86,10 @@ Two runs, 21 and 41 rounds. Allocations are equal in every cell: names 40,052 (L
 | names, 21 rounds | 0.917 | 0.941 | **1.395** | 1.043 |
 | names, 41 rounds | 0.980 | **1.079** | 1.013 | **1.124** |
 
-The Mac was busy with other work, so cells move by 0.1-0.4 between runs. No cell is over 1.05 in both runs except rs/llvm names L in one of them. The numbers are not a gate result. A quiet-lane run (PC Linux) is carried; it was off for this bench.
+Hand and Pruv are timed in alternation, round by round, on the Mac. The Mac was busy with other work, so cells move by 0.1-0.4 between runs. Only rs/rust winunk L is over 1.05 in both runs. The numbers are not a gate result: Mac only, PC re-measure pending (the PC Linux lane is off).
 
 - rs/llvm names over 1.05 (M 1.395 in one run, L 1.124 in the other): `names_of` pushes one `String` per name. LMAPAY-P1 / LGLLVM7-O1, and LG-LLVM-8 (per-push cost about 1.1-1.4x on rs/llvm). Kept off the gate.
-- rs/rust winunk L and names L over 1.05 in one run only: open, to be measured again on a quiet lane.
+- rs/rust winunk L (over 1.05 in both runs) and names L (in one run): open, to be measured again on the PC.
 
 ## Gaps
 
