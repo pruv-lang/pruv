@@ -5102,6 +5102,13 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         self.moving.clear();
                         return Ok(());
                     }
+                    // VEC-PUSH-1: `w = vec_push::<T>(move w, x)` on a local pushes in place, like the field place
+                    let pushed = self.vec_push_in_place(ind, &x.name, &[], call);
+                    if !matches!(pushed, Ok(false)) {
+                        self.moving.clear();
+                        pushed?;
+                        return Ok(());
+                    }
                 }
                 let v = self.own_e(&x.value);
                 self.moving.clear();
@@ -5124,19 +5131,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     if self.push_char_in_place(ind, &x.name, &x.fields, call)? {
                         return Ok(());
                     }
-                    if call.name == "vec_push" && !self.fmap.contains_key(&call.name)
-                        && matches!(call.args.first(), Some(Expr::Move(m)) if m.name == x.name && m.fields == x.fields)
-                        && self.unchecked_collections()
-                    {
-                        let (_, src) = crate::foreign_shim::inst_types(call);
-                        self.fg_mut()?.record_inline_catalog(&call.name, &src);
-                        let value = self.e(&call.args[1])?;
-                        let method = if call.ty.as_deref().is_some_and(|t| t.starts_with("vecdeque<")) {
-                            "push_back"
-                        } else {
-                            "push"
-                        };
-                        self.emit(ind, &format!("{}.{}.{method}({});", x.name, x.fields.join("."), value));
+                    if self.vec_push_in_place(ind, &x.name, &x.fields, call)? {
                         return Ok(());
                     }
                     if !self.cost && matches!(call.name.as_str(), "resize" | "truncate") && !self.fmap.contains_key(&call.name)
@@ -6207,6 +6202,28 @@ pruv_hi <= (pruv_b.len() as i128) && \
     /// checks the requires and postconditions and charges the budget.
     /// SD-LANG-13: a field place `P.f = string_push_char(move P.f, c)` is `P.f.push(c);` and
     /// `string_prepend_char` is `P.insert(0, c);` (same requires `len + 4 <= 2^40`, same result string).
+    /// R-6e-4 / VEC-PUSH-1: `P = vec_push::<T>(move P, x)` on one place (a field path, or since VEC-PUSH-1 a plain
+    /// local or `inout` parameter) emits `P.push(x);` (`push_back` on a deque) instead of moving the vector header
+    /// through the by-value catalog helper and back. Only under the R-6d-2 condition: verified code proved the
+    /// helper's `len(v) < 2^40` requires at the call (symbolic.rs `call_requires`), so the inline push drops that
+    /// check by proof; other code keeps the helper, which checks it (and in mode `all` the postconditions).
+    fn vec_push_in_place(&mut self, ind: usize, name: &str, fields: &[String], call: &Call) -> R<bool> {
+        if call.name != "vec_push" || call.args.len() != 2 || self.fmap.contains_key(&call.name)
+            || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
+            || !self.unchecked_collections()
+            || (fields.is_empty() && (self.refs.contains(name) || self.view_lists.contains(name)))
+        {
+            return Ok(false);
+        }
+        let (_, src) = crate::foreign_shim::inst_types(call);
+        self.fg_mut()?.record_inline_catalog(&call.name, &src);
+        let value = self.e(&call.args[1])?;
+        let method = if call.ty.as_deref().is_some_and(|t| t.starts_with("vecdeque<")) { "push_back" } else { "push" };
+        let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
+        self.emit(ind, &format!("{place}.{method}({value});"));
+        Ok(true)
+    }
+
     fn push_char_in_place(&mut self, ind: usize, name: &str, fields: &[String], call: &Call) -> R<bool> {
         let method = match call.name.as_str() {
             "string_push_char" => "push",

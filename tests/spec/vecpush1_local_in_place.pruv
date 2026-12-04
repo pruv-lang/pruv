@@ -1,0 +1,80 @@
+// spec: R-6d-2 accept
+// VEC-PUSH-1: `w = vec_push::<T>(move w, x)` on a local pushes in place in verified Rust
+// (`w.push(x);`, `push_back` on a deque): no by-value helper, no Vec header round trip, no 2^40 length check (the
+// verifier proves `len(w) < 2^40` at the call). Unverified code keeps the checked helper.
+struct D { n: i64, tag: String }
+
+fn table(p: [i64]) -> Vec<i64> ! alloc
+  requires len(p) <= 1000
+  ensures len(result) == len(p)
+{
+  let mut fail: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(p)
+    invariant 0 <= i && i <= len(p) && len(fail) == i
+    decreases len(p) - i
+  {
+    fail = vec_push::<i64>(move fail, i * 2);
+    i = i + 1;
+  }
+  return move fail;
+}
+
+fn add_two(take w: Vec<i64>, a: i64) -> Vec<i64> ! alloc
+  requires len(w) < 1000 && 0 <= a && a < 9
+  ensures len(result) == len(w) + 2
+{
+  let mut v: Vec<i64> = move w;
+  v = vec_push::<i64>(move v, a);
+  v = vec_push::<i64>(move v, a + 1);
+  return move v;
+}
+
+fn names(n: i64) -> Vec<String> ! alloc
+  requires 0 <= n && n <= 50
+  ensures len(result) == n
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) == i
+    decreases n - i
+  {
+    let s: String = string_from("ab");
+    out = vec_push::<String>(move out, move s);
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn queue(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 50
+  ensures result == n
+{
+  let mut q: VecDeque<D> = vec_new::<D>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(q) == i
+    decreases n - i
+  {
+    q = vec_push::<D>(move q, D { n: i, tag: string_from("d") });
+    i = i + 1;
+  }
+  return len(q);
+}
+
+pub fn checksum() -> i64 ! alloc {
+  let p: [i64; 4] = [1, 2, 3, 4];
+  let t: Vec<i64> = add_two(table(p), 7);
+  let s: Vec<String> = names(3);
+  let q: i64 = queue(5);
+  let mut mid: i64 = 0;
+  if len(t) == 6 {
+    let x: i64 = vec_get::<i64>(t, 3);
+    let y: i64 = vec_get::<i64>(t, 5);
+    if 0 <= x && x < 10 && 0 <= y && y < 10 {
+      mid = x * 10000 + y * 1000;
+    }
+  }
+  return len(t) * 100000 + mid + len(s) * 10 + q;
+}
