@@ -4770,9 +4770,9 @@ mutate|tests/runtime/g10a_sdl25_direct_spawn_fail.pruv	6 cases: error parse/synt
 mutate|tests/runtime/g10a_sdl25_poll_fail.pruv	6 cases: ok 3, error parse/reserved_name 1, error parse/syntax 1, error type/unk	0/check=0c7033f0b282	1/check=a0c6fa775f97	2/check=81c49aaa797f	3/check=bafa55d0ba51	4/check=7bedc048939f	5/check=720cb95840e8
 mutate|tests/runtime/g10a_sdl27_transport_order.pruv	6 cases: ok 2, error parse/bad_char 1, error parse/module_file 1, error parse/pa	0/check=b19d6cce7452	1/check=03efbd8cb90d	2/check=fd914019f86a	3/check=96d079140b4b	4/check=fd914019f86a	5/check=f6a24c3f9b8e
 mutate|tests/runtime/g10a_sdl34_end_order.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, ok 1	0/check=bc0862cc2852	1/check=32a2e4254c0b	2/check=3c7f76fa3828	3/check=8c6038d056eb	4/check=a6fd4b302ca6	5/check=6bba8bf2e869
-mutate|tests/runtime/g10a_sdl37_end_defer.pruv	6 cases: ok 3, error parse/syntax 2, error parse/reserved_name 1	0/check=d3a032ccb2e0	1/check=fd914019f86a	2/check=fd914019f86a	3/check=230fdd70cc21	4/check=fda1459b3976	5/check=fd914019f86a
-mutate|tests/runtime/g10a_sdl37_end_defer_slots.pruv	6 cases: error parse/syntax 2, error type/unknown_name 2, error parse/bad_int 1,	0/check=7cd8134b6221	1/check=a07f5680f268	2/check=5f7716218742	3/check=fc7cd03f91f6	4/check=db2ce018c491	5/check=c027e3e70f23
-mutate|tests/runtime/g10a_sdl38_end_defer_rev.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error type/unknown_fn 1, 	0/check=69981ec5336a	1/check=cc2b63c24214	2/check=363e95d2fee3	3/check=76fc2a810544	4/check=98d0d80c9dc3	5/check=0f524132dd6e
+mutate|tests/runtime/g10a_sdl37_end_defer.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/check=10d61aba32fe	1/check=22af857282da	2/check=fd914019f86a	3/check=90fd7d7c0c0c	4/check=83413de08d8f	5/check=fd914019f86a
+mutate|tests/runtime/g10a_sdl37_end_defer_slots.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 2	0/check=a1632419a0dd	1/check=73b51abcf080	2/check=54b8e78e5410	3/check=efb5f620fb89	4/check=8c109c3e7655	5/check=a31884a1a3d2
+mutate|tests/runtime/g10a_sdl38_end_defer_rev.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/unknown_f	0/check=4d970255ac61	1/check=f53f78c055af	2/check=7a0f0a27e671	3/check=5f0869b2fd53	4/check=1d058c47f332	5/check=9e62ddd45c18
 mutate|tests/runtime/g10n_r01_echo_bytes.pruv	6 cases: error parse/syntax 5, error type/unknown_fn 1	0/check=d49a7a5ad50a	1/check=648b616434ff	2/check=738027b2d2a3	3/check=9e3c40c5a5b2	4/check=b8577242e958	5/check=ae14a132e063
 mutate|tests/runtime/g10n_r02_chunks.pruv	6 cases: error parse/syntax 3, ok 2, error parse/bad_char 1	0/check=008e62dbba68	1/check=7dd18a9fc365	2/check=7e197642fd7e	3/check=fd914019f86a	4/check=9b2d33ff6b8e	5/check=fd914019f86a
 mutate|tests/runtime/g10n_r03_half_close.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/unknown_t	0/check=8571ac9cc7d9	1/check=a75f0bc3df7d	2/check=829dcd76bd49	3/check=d0eba60075b4	4/check=6bf07b63a0dc	5/check=261a00017cfd
@@ -5593,9 +5593,9 @@ runtime|tests/runtime/g10a_sdl25_direct_spawn_fail.pruv	1 case: ok 1	check=b37d9
 runtime|tests/runtime/g10a_sdl25_poll_fail.pruv	1 case: ok 1	check=cd846876a5af
 runtime|tests/runtime/g10a_sdl27_transport_order.pruv	1 case: error parse/module_file 1	check=81a30d7f6f48
 runtime|tests/runtime/g10a_sdl34_end_order.pruv	1 case: ok 1	check=3c7f76fa3828
-runtime|tests/runtime/g10a_sdl37_end_defer.pruv	1 case: ok 1	check=7af76f3395ae
-runtime|tests/runtime/g10a_sdl37_end_defer_slots.pruv	1 case: ok 1	check=ae9b3f712dcd
-runtime|tests/runtime/g10a_sdl38_end_defer_rev.pruv	1 case: ok 1	check=76fc2a810544
+runtime|tests/runtime/g10a_sdl37_end_defer.pruv	1 case: ok 1	check=ac584e5f56e8
+runtime|tests/runtime/g10a_sdl37_end_defer_slots.pruv	1 case: ok 1	check=6eb7c49bf794
+runtime|tests/runtime/g10a_sdl38_end_defer_rev.pruv	1 case: ok 1	check=7a0f0a27e671
 runtime|tests/runtime/g10n_r01_echo_bytes.pruv	1 case: ok 1	check=54b5266208a8
 runtime|tests/runtime/g10n_r02_chunks.pruv	1 case: ok 1	check=5a40d11cf516
 runtime|tests/runtime/g10n_r03_half_close.pruv	1 case: ok 1	check=0fc093e44245

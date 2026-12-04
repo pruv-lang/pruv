@@ -2,6 +2,8 @@
 // the end event (kind 3) does not publish its end; the next read does. A loop that stops reading at the end event and
 // waits again sees no event (end events are reported once) and no EOF; a loop that keeps draining reaches EOF.
 // The child writes 3 bytes to stderr and 4 to stdout; every check is counted in `bad` (asserts are erased at run time).
+// The loop reads a stream only until its bytes are in: the child may end one stream well before the other (a slow
+// or loaded host), and a read of an ended, drained stream before the end event publishes its end there (R-6n-2a).
 // The checks after the loop are split over two functions so each one verifies on its own (one long chain of `if`s
 // after the loop went past the 300 s trace limit under --infer).
 fn second_reads(take l0: Loop, bad0: i64) -> i64 ! async, net, proc, alloc {
@@ -42,10 +44,16 @@ fn ends(program: str) -> i64 ! async, net, proc, alloc {
  while !done && rounds > 0 decreases rounds {
   l = ev_wait(move l, 5000);
   if ev_event_kind(l) == 1 {
-   l = ev_proc_read(move l, 0, 1, 65536);
-   out1 = out1 + ev_size(l);
-   l = ev_proc_read(move l, 0, 2, 65536);
-   out2 = out2 + ev_size(l);
+   // a stream is read only while its bytes are outstanding: a read of a drained stream that has already ended
+   // would publish that end before the end event, and then there is nothing left to defer (R-6n-2a)
+   if out1 < 4 {
+    l = ev_proc_read(move l, 0, 1, 65536);
+    out1 = out1 + ev_size(l);
+   }
+   if out2 < 3 {
+    l = ev_proc_read(move l, 0, 2, 65536);
+    out2 = out2 + ev_size(l);
+   }
   } else { done = true; }
   rounds = rounds - 1;
  }

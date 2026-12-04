@@ -4588,9 +4588,9 @@ mutate|tests/runtime/g10a_sdl25_direct_spawn_fail.pruv	6 cases: error parse/synt
 mutate|tests/runtime/g10a_sdl25_poll_fail.pruv	6 cases: ok 4, error parse/reserved_name 1, error parse/syntax 1	0/parse=239fedef03ad	1/parse=bf5f647a337c	2/parse=f25f30992cb8	3/parse=bafa55d0ba51	4/parse=7bedc048939f	5/parse=86bfe55f0d24
 mutate|tests/runtime/g10a_sdl27_transport_order.pruv	6 cases: ok 2, error parse/bad_char 1, error parse/module_file 1, error parse/pa	0/parse=b19d6cce7452	1/parse=03efbd8cb90d	2/parse=ee2352f9fd2c	3/parse=96d079140b4b	4/parse=ee2352f9fd2c	5/parse=f6a24c3f9b8e
 mutate|tests/runtime/g10a_sdl34_end_order.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, ok 1	0/parse=bc0862cc2852	1/parse=32a2e4254c0b	2/parse=52fa92aa1085	3/parse=8c6038d056eb	4/parse=a6fd4b302ca6	5/parse=6bba8bf2e869
-mutate|tests/runtime/g10a_sdl37_end_defer.pruv	6 cases: ok 3, error parse/syntax 2, error parse/reserved_name 1	0/parse=d3a032ccb2e0	1/parse=ee2352f9fd2c	2/parse=ee2352f9fd2c	3/parse=230fdd70cc21	4/parse=fda1459b3976	5/parse=ee2352f9fd2c
-mutate|tests/runtime/g10a_sdl37_end_defer_slots.pruv	6 cases: ok 3, error parse/syntax 2, error parse/bad_int 1	0/parse=7cd8134b6221	1/parse=a07f5680f268	2/parse=5f7716218742	3/parse=a7d258356ba4	4/parse=2a9b6f8c1665	5/parse=6b130520b789
-mutate|tests/runtime/g10a_sdl38_end_defer_rev.pruv	6 cases: error parse/syntax 3, ok 2, error parse/bad_char 1	0/parse=69981ec5336a	1/parse=cc2b63c24214	2/parse=d1431ff72962	3/parse=235c82b1e74c	4/parse=98d0d80c9dc3	5/parse=0f524132dd6e
+mutate|tests/runtime/g10a_sdl37_end_defer.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=10d61aba32fe	1/parse=22af857282da	2/parse=ee2352f9fd2c	3/parse=90fd7d7c0c0c	4/parse=83413de08d8f	5/parse=ee2352f9fd2c
+mutate|tests/runtime/g10a_sdl37_end_defer_slots.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 2	0/parse=a1632419a0dd	1/parse=73b51abcf080	2/parse=54b8e78e5410	3/parse=efb5f620fb89	4/parse=8c109c3e7655	5/parse=a31884a1a3d2
+mutate|tests/runtime/g10a_sdl38_end_defer_rev.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=4d970255ac61	1/parse=f53f78c055af	2/parse=dbf9b11494a5	3/parse=841ec169e9d0	4/parse=1d058c47f332	5/parse=9e62ddd45c18
 mutate|tests/runtime/g10n_r01_echo_bytes.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=d49a7a5ad50a	1/parse=648b616434ff	2/parse=c97579816609	3/parse=9e3c40c5a5b2	4/parse=b8577242e958	5/parse=ae14a132e063
 mutate|tests/runtime/g10n_r02_chunks.pruv	6 cases: error parse/syntax 3, ok 2, error parse/bad_char 1	0/parse=008e62dbba68	1/parse=7dd18a9fc365	2/parse=7e197642fd7e	3/parse=ee2352f9fd2c	4/parse=9b2d33ff6b8e	5/parse=ee2352f9fd2c
 mutate|tests/runtime/g10n_r03_half_close.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/parse=8571ac9cc7d9	1/parse=a75f0bc3df7d	2/parse=829dcd76bd49	3/parse=59e5e9fd597b	4/parse=6bf07b63a0dc	5/parse=261a00017cfd
@@ -5411,9 +5411,9 @@ runtime|tests/runtime/g10a_sdl25_direct_spawn_fail.pruv	1 case: ok 1	parse=f16a2
 runtime|tests/runtime/g10a_sdl25_poll_fail.pruv	1 case: ok 1	parse=dce6da3562ff
 runtime|tests/runtime/g10a_sdl27_transport_order.pruv	1 case: error parse/module_file 1	parse=81a30d7f6f48
 runtime|tests/runtime/g10a_sdl34_end_order.pruv	1 case: ok 1	parse=52fa92aa1085
-runtime|tests/runtime/g10a_sdl37_end_defer.pruv	1 case: ok 1	parse=1a2225963546
-runtime|tests/runtime/g10a_sdl37_end_defer_slots.pruv	1 case: ok 1	parse=eab58dd0c704
-runtime|tests/runtime/g10a_sdl38_end_defer_rev.pruv	1 case: ok 1	parse=235c82b1e74c
+runtime|tests/runtime/g10a_sdl37_end_defer.pruv	1 case: ok 1	parse=89aad89eb55a
+runtime|tests/runtime/g10a_sdl37_end_defer_slots.pruv	1 case: ok 1	parse=64609d780bcc
+runtime|tests/runtime/g10a_sdl38_end_defer_rev.pruv	1 case: ok 1	parse=dbf9b11494a5
 runtime|tests/runtime/g10n_r01_echo_bytes.pruv	1 case: ok 1	parse=e8feb72fedbe
 runtime|tests/runtime/g10n_r02_chunks.pruv	1 case: ok 1	parse=d762ca32ebaa
 runtime|tests/runtime/g10n_r03_half_close.pruv	1 case: ok 1	parse=9f29b0c924c3
