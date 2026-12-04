@@ -1,0 +1,41 @@
+// spec: R-6b-6 accept
+// LG-LLVM-8: the drop of a flat buffer (String / Vec<u8>) is emitted alwaysinline, so a String local grown by push_char in
+// a loop with guard failure pads keeps ptr/len/cap in registers instead of a slot the out-of-line drop's address pins
+pub fn squeeze(text: str) -> String ! alloc
+  requires len(text) <= 1073741824
+  ensures len(result) <= len(text)
+{
+  let mut plain: String = string_with_capacity(len(text));
+  let mut pending: bool = false;
+  for c in text.chars()
+    invariant 0 <= len(plain) && len(plain) <= index(c) && (pending ==> len(plain) + 1 <= index(c))
+  {
+    if i64(c) == 32 {
+      pending = true;
+      continue;
+    }
+    if pending && len(plain) > 0 {
+      plain = string_push_char(move plain, 32);
+    }
+    pending = false;
+    plain = string_push_char(move plain, c);
+  }
+  return move plain;
+}
+
+// A digest of squeeze(text) for the harness (an i64 prints the same on both backends): len * 10^9 plus a byte hash
+pub fn digest(text: str) -> i64 ! alloc
+  requires len(text) <= 1073741824
+{
+  let s: String = squeeze(text);
+  let mut h: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && 0 <= h && h < 1000003
+    decreases len(s) - i
+  {
+    h = (h * 31 + string_byte(s, i)) % 1000003;
+    i = i + 1;
+  }
+  return len(s) * 1000000000 + h;
+}
