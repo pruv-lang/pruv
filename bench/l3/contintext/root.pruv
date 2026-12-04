@@ -1,0 +1,152 @@
+// LMAP-CQ: Lair f5eacd9d src/backend/auto-continue.ts `AUTO_CONTINUE_TEXT` (l130-142) and `autoContinueText`
+// (l145-151), with `AUTO_CONTINUE_MAX` of src/shared/request-budget.ts l93, ported from hand/contintext.rs with the same
+// fns in the same order. The `EngineTextEntry` table is one fn per entry taking the language code (0 ko, 1 en; the
+// caller at l119 maps any other answer language to en). `WorkCard` arrives per field (LMAPAM-P1: never a `Vec` of
+// records): deliverable, done lines, and `card.verify` flattened by the host into labels + planned flags. One builder
+// pass in the TS order: head, deliverable, done lines, the planned block only when a planned item exists, tail, joined
+// by a blank line. Constants are fns (LMAPAL-G2).
+
+// AUTO_CONTINUE_MAX (request-budget.ts l93)
+pub fn auto_continue_max() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+// AUTO_CONTINUE_TEXT.head, the text before `${round}/${AUTO_CONTINUE_MAX})`
+fn head_text(lang: i64) -> str
+  ensures lang == 1 ==> len(result) == 79
+  ensures lang != 1 ==> len(result) == 73
+{
+  if lang == 1 {
+    return "The app is continuing automatically because the work card still has work left (";
+  }
+  return "작업 카드에 남은 일이 있어 앱이 자동으로 이어 간다 (";
+}
+
+// AUTO_CONTINUE_TEXT.deliverable
+fn deliverable_label(lang: i64) -> str
+  ensures lang == 1 ==> len(result) == 11
+  ensures lang != 1 ==> len(result) == 9
+{
+  if lang == 1 {
+    return "Deliverable";
+  }
+  return "산출물";
+}
+
+// AUTO_CONTINUE_TEXT.done
+fn done_label(lang: i64) -> str
+  ensures lang == 1 ==> len(result) == 15
+  ensures lang != 1 ==> len(result) == 13
+{
+  if lang == 1 {
+    return "Done conditions";
+  }
+  return "완료 조건";
+}
+
+// AUTO_CONTINUE_TEXT.planned
+fn planned_label(lang: i64) -> str
+  ensures lang == 1 ==> len(result) == 26
+  ensures lang != 1 ==> len(result) == 28
+{
+  if lang == 1 {
+    return "Verification still planned";
+  }
+  return "아직 안 한 확인 계획";
+}
+
+// AUTO_CONTINUE_TEXT.tail
+fn tail_text(lang: i64) -> str
+  ensures lang == 1 ==> len(result) == 281
+  ensures lang != 1 ==> len(result) == 268
+{
+  if lang == 1 {
+    return "Continue the remaining work. Delegate what can be delegated with delegate. If everything is finished, set the work_card state to done and give the final answer. If you need a user answer set it to waiting-user, and if you are blocked set it to blocked, write the reason and finish.";
+  }
+  return "남은 일을 이어서 해라. 맡길 수 있는 일은 delegate 로 맡겨라. 다 끝났으면 work_card 상태를 done 으로 바꾸고 최종 답을 내라. 사용자 답이 필요하면 waiting-user, 막혔으면 blocked 로 바꾸고 이유를 적고 끝내라.";
+}
+
+// TEXT_MAX: the catalog string push cap (2^40 bytes). A text past it is not reachable from a work card; a push that
+// would cross it is skipped (one guard, the same in hand Rust).
+fn text_max() -> i64
+  ensures result == 1099511627776
+{
+  return 1099511627776;
+}
+
+// out + t, unless that would cross TEXT_MAX
+fn push_text(take out: String, t: str) -> String ! alloc
+  ensures len(result) >= len(out)
+  ensures len(t) <= text_max() - len(out) ==> len(result) == len(out) + len(t)
+{
+  if len(t) > text_max() - len(out) {
+    return move out;
+  }
+  return string_push_str(move out, t);
+}
+
+// one list line of a block: "\n- " then the line (done.map / planned.map `- ${x}`)
+fn push_item(take out: String, line: str) -> String ! alloc
+  ensures len(result) >= len(out)
+{
+  let s: String = push_text(move out, "\n- ");
+  return push_text(move s, line);
+}
+
+// autoContinueText(card, round, language): card.verify flattened by the host into labels + planned flags
+pub fn auto_continue_text(deliverable: str, done: Vec<String>, verify_labels: Vec<String>, verify_planned: [bool], round: i64, lang: i64) -> String ! alloc
+  requires len(verify_planned) == len(verify_labels) && 0 <= lang && lang <= 1
+  ensures len(result) >= 73
+{
+  let mut out: String = string_new();
+  let head: str = head_text(lang);
+  out = string_push_str(move out, head);
+  out = string_push_int(move out, round);
+  out = string_push_str(move out, "/");
+  out = string_push_int(move out, auto_continue_max());
+  out = string_push_str(move out, ").");
+  out = string_push_str(move out, "\n\n");
+  let dl: str = deliverable_label(lang);
+  out = string_push_str(move out, dl);
+  out = string_push_str(move out, ": ");
+  out = push_text(move out, deliverable);
+  out = push_text(move out, "\n\n");
+  let dn: str = done_label(lang);
+  out = push_text(move out, dn);
+  out = push_text(move out, ":");
+  let mut i: i64 = 0;
+  while i < len(done)
+    invariant 0 <= i && i <= len(done) && len(out) >= 73
+    decreases len(done) - i
+  {
+    out = push_item(move out, vec_get::<String>(done, i));
+    i = i + 1;
+  }
+  if len(done) == 0 {
+    out = push_text(move out, "\n");
+  }
+  let mut any: bool = false;
+  let mut k: i64 = 0;
+  while k < len(verify_labels)
+    invariant 0 <= k && k <= len(verify_labels) && len(out) >= 73
+    decreases len(verify_labels) - k
+  {
+    if verify_planned[k] {
+      if !any {
+        out = push_text(move out, "\n\n");
+        let pl: str = planned_label(lang);
+        out = push_text(move out, pl);
+        out = push_text(move out, ":");
+        any = true;
+      }
+      out = push_item(move out, vec_get::<String>(verify_labels, k));
+    }
+    k = k + 1;
+  }
+  out = push_text(move out, "\n\n");
+  let tail: str = tail_text(lang);
+  out = push_text(move out, tail);
+  return move out;
+}
