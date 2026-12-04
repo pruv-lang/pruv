@@ -1,0 +1,476 @@
+// LMAP-BS: Lair e148099a src/host/inherited-env.ts, the pure pieces (SESSION_ONLY / LAIR_RUNNER key matchers,
+// PROFILE_HOME_PART, XDG_KEYS, normalizeDir, isUnder, the session flags, the per-key drop verdict, the fake-home
+// verdict, the account-dir / XDG drop verdict and the PATH entry keep filter) in Pruv, ported from
+// hand/inheritedenv.rs with the same fns in the same order. Text is UTF-8 `str` scanned as bytes. The regexes are
+// hand matchers (exact names and prefixes compared directly, STR-LIT-1 / LMAPBJ-A1). Constants are fns (LMAPAL-G2),
+// `string | undefined` is a (has, text) pair (LMAPAS-G1), `process.platform === 'win32'` is `win` and
+// `process.cwd()` is `cwd`.
+
+const MAX_TEXT: i64 = 1073741824;
+
+// `p` is a prefix of `k`
+fn starts(k: str, p: str) -> bool
+  ensures result ==> len(p) <= len(k)
+{
+  return len(p) <= len(k) && eq_range(k, 0, p, 0, len(p));
+}
+
+// SESSION_ONLY (l19): the 17 names, exact
+pub fn session_only(key: str) -> bool
+  ensures len(key) < 8 ==> !result
+{
+  return string_eq(key, "CLAUDECODE") || string_eq(key, "CLAUDE_CODE_ENTRYPOINT")
+    || string_eq(key, "CLAUDE_CODE_SESSION_ID") || string_eq(key, "CLAUDE_CODE_SESSION_ATTENDED")
+    || string_eq(key, "CLAUDE_CODE_CHILD_SESSION") || string_eq(key, "CLAUDE_CODE_MESSAGING_SOCKET")
+    || string_eq(key, "CLAUDE_CODE_MESSAGING_TOKEN") || string_eq(key, "CLAUDE_CODE_EXECPATH")
+    || string_eq(key, "CLAUDE_CODE_SILENT_TURN_REMINDER_TEXT") || string_eq(key, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")
+    || string_eq(key, "CLAUDE_CODE_SSE_PORT") || string_eq(key, "CLAUDE_PID") || string_eq(key, "CLAUDE_EFFORT")
+    || string_eq(key, "AI_AGENT") || string_eq(key, "CODEX_THREAD_ID") || string_eq(key, "CODEX_SANDBOX")
+    || string_eq(key, "CODEX_SANDBOX_NETWORK_DISABLED");
+}
+
+// LAIR_RUNNER (l21): 4 prefixes and 7 exact names
+pub fn runner_key(key: str) -> bool
+  ensures len(key) < 11 ==> !result
+{
+  return starts(key, "LAIR_DELEG_") || starts(key, "LAIR_DELEGATION_") || starts(key, "LAIR_DELEGATE_")
+    || starts(key, "LAIR_RUNNER_") || string_eq(key, "LAIR_SESSION_ID") || string_eq(key, "LAIR_SESSION_GUEST")
+    || string_eq(key, "LAIR_SESSION_RUNNER") || string_eq(key, "LAIR_PARENT_SESSION_ID")
+    || string_eq(key, "LAIR_PROGRESS_FILE") || string_eq(key, "LAIR_SUBPROCESS") || string_eq(key, "LAIR_PROFILE_HOST_HOME");
+}
+
+// `[\\/]`
+fn any_sep(b: i64) -> bool
+  ensures result ==> (b == 47 || b == 92)
+{
+  return b == 47 || b == 92;
+}
+
+// `w` at `at`, exact
+fn same_at(t: str, at: i64, w: str) -> bool
+  requires 0 <= at && at <= len(t)
+  ensures result ==> at + len(w) <= len(t)
+{
+  return at + len(w) <= len(t) && eq_range(t, at, w, 0, len(w));
+}
+
+// `(engine-homes|participant-homes)([\\/]|$)` at `at`
+fn part_at(t: str, at: i64) -> bool
+  requires 0 <= at && at <= len(t)
+  ensures result ==> len(t) >= 12
+{
+  let mut end: i64 = 0;
+  if same_at(t, at, "engine-homes") {
+    end = at + 12;
+  } else if same_at(t, at, "participant-homes") {
+    end = at + 17;
+  } else {
+    return false;
+  }
+  return end == len(t) || any_sep(t[end]);
+}
+
+// PROFILE_HOME_PART (l24): `(^|[\\/])(engine-homes|participant-homes)([\\/]|$)`
+pub fn profile_home_part(text: str) -> bool
+  ensures result ==> len(text) >= 12
+{
+  let mut i: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text)
+    decreases len(text) - i
+  {
+    if (i == 0 || any_sep(text[i - 1])) && part_at(text, i) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// XDG_KEYS (l25)
+fn xdg_key_at(i: i64) -> str
+  ensures 13 <= len(result) && len(result) <= 15
+{
+  if i == 0 {
+    return "XDG_CONFIG_HOME";
+  } else if i == 1 {
+    return "XDG_DATA_HOME";
+  } else if i == 2 {
+    return "XDG_STATE_HOME";
+  }
+  return "XDG_CACHE_HOME";
+}
+
+pub fn xdg_keys() -> Vec<String> ! alloc
+  ensures len(result) == 4
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, 4);
+  let mut i: i64 = 0;
+  while i < 4
+    invariant 0 <= i && i <= 4 && len(out) == i
+    decreases 4 - i
+  {
+    let name: str = xdg_key_at(i);
+    out = vec_push::<String>(move out, string_from(name));
+    i = i + 1;
+  }
+  return move out;
+}
+
+// a separator of `path.resolve`: `/`, and `\` too on Windows
+fn is_sep(b: i64, win: bool) -> bool
+  ensures result ==> (b == 47 || b == 92)
+{
+  return b == 47 || (win && b == 92);
+}
+
+// `X:` + a separator (a Windows drive root)
+fn drive_at(t: str, win: bool) -> bool
+  ensures result ==> (win && len(t) >= 3)
+{
+  return win && len(t) >= 3 && ((t[0] >= 65 && t[0] <= 90) || (t[0] >= 97 && t[0] <= 122)) && t[1] == 58
+    && is_sep(t[2], true);
+}
+
+fn is_abs(t: str, win: bool) -> bool
+  ensures result ==> len(t) >= 1
+{
+  return (len(t) > 0 && is_sep(t[0], win)) || drive_at(t, win);
+}
+
+// out += t[a..b], ASCII A-Z lowered when `low` (KD-2)
+fn push_low(take out0: String, t: str, a: i64, b: i64, low: bool) -> String ! alloc
+  requires len(out0) <= MAX_TEXT
+  ensures len(result) <= MAX_TEXT
+{
+  let mut out: String = move out0;
+  if !(0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b) && len(out) + (b - a) <= MAX_TEXT) {
+    return move out;
+  }
+  if !low {
+    return push_span(move out, t, a, b);
+  }
+  let mut last: i64 = a;
+  let mut i: i64 = a;
+  while i < b
+    invariant a <= last && last <= i && i <= b && len(out) <= len(out0) + (last - a)
+    decreases b - i
+  {
+    let c: i64 = t[i];
+    if c >= 65 && c <= 90 {
+      out = push_span(move out, t, last, i);
+      out = string_push_char(move out, c + 32);
+      last = i + 1;
+    }
+    i = i + 1;
+  }
+  return push_span(move out, t, last, b);
+}
+
+// one segment t[a..b] onto the stack `st` (pairs in joined coordinates: `t` starts at `base`); `.` is skipped, `..`
+// drops the last span (never the root)
+fn seg(take st0: Vec<i64>, t: str, a: i64, b: i64, base: i64) -> Vec<i64> ! alloc
+  requires 0 <= a && a <= b && b <= len(t) && len(t) <= MAX_TEXT && 0 <= base && base <= MAX_TEXT
+{
+  let mut st: Vec<i64> = move st0;
+  if b - a == 1 && t[a] == 46 {
+    return move st;
+  }
+  if b - a == 2 && t[a] == 46 && t[a + 1] == 46 {
+    if len(st) >= 2 {
+      let n: i64 = len(st);
+      vec_truncate::<i64>(inout st, n - 2);
+    }
+    return move st;
+  }
+  // the stack holds two entries per segment, far below the 2^40 vec bound (the guard never fails)
+  if b > a && len(st) <= 4 * MAX_TEXT {
+    st = vec_push::<i64>(move st, base + a);
+    st = vec_push::<i64>(move st, base + b);
+  }
+  return move st;
+}
+
+// the segments of t[from..]
+fn walk(take st0: Vec<i64>, t: str, from: i64, base: i64, win: bool) -> Vec<i64> ! alloc
+  requires 0 <= from && from <= len(t) && len(t) <= MAX_TEXT && 0 <= base && base <= MAX_TEXT
+{
+  let mut st: Vec<i64> = move st0;
+  let mut a: i64 = from;
+  let mut i: i64 = from;
+  while i < len(t)
+    invariant from <= a && a <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    if is_sep(t[i], win) {
+      st = seg(move st, t, a, i, base);
+      a = i + 1;
+    }
+    i = i + 1;
+  }
+  return seg(move st, t, a, len(t), base);
+}
+
+// the byte at joined position `pos` (cwd then value), -1 outside
+fn joined_at(cwd: str, value: str, pos: i64) -> i64
+{
+  let base: i64 = len(cwd);
+  if pos >= base && pos - base < len(value) {
+    return value[pos - base];
+  }
+  if pos >= 0 && pos < base {
+    return cwd[pos];
+  }
+  return -1;
+}
+
+// `[\\/]+$`: trailing `/` `\` of the last spans (a posix segment may end in `\`); an emptied span goes with the
+// separator before it
+fn trim_tail(take st0: Vec<i64>, cwd: str, value: str) -> Vec<i64> ! alloc
+{
+  let mut st: Vec<i64> = move st0;
+  while len(st) >= 2
+    invariant 0 <= len(st)
+    decreases len(st)
+  {
+    let a: i64 = vec_get::<i64>(st, len(st) - 2);
+    let mut b: i64 = vec_get::<i64>(st, len(st) - 1);
+    while b > a && any_sep(joined_at(cwd, value, b - 1))
+      decreases b - a
+    {
+      b = b - 1;
+    }
+    let n: i64 = len(st);
+    vec_truncate::<i64>(inout st, n - 2);
+    if b > a {
+      st = vec_push::<i64>(move st, a);
+      st = vec_push::<i64>(move st, b);
+      return move st;
+    }
+  }
+  return move st;
+}
+
+// normalizeDir (l31): `path.resolve(value)` (posix, or the port's Windows model, KD-3) then `[\\/]+$` stripped, then
+// ASCII lower on Windows (KD-2). A relative value is joined onto `cwd` (the host's `process.cwd()`).
+pub fn normalize_dir(value: str, cwd: str, win: bool) -> String ! alloc
+  requires len(value) <= MAX_TEXT && len(cwd) <= MAX_TEXT
+  ensures len(result) <= MAX_TEXT
+{
+  let base: i64 = len(cwd);
+  let rel: bool = !is_abs(value, win);
+  // the root: a drive (`X:` + sep) or one separator; a rooted value on Windows takes the cwd's drive
+  let mut drive: i64 = 0;
+  let mut from: i64 = 0;
+  if rel {
+    if drive_at(cwd, win) {
+      drive = 1;
+      from = 3;
+    } else if len(cwd) > 0 && is_sep(cwd[0], win) {
+      from = 1;
+    }
+  } else if drive_at(value, win) {
+    drive = 2;
+    from = 3;
+  } else {
+    from = 1;
+    if drive_at(cwd, win) {
+      drive = 1;
+    }
+  }
+  let mut st: Vec<i64> = vec_new::<i64>();
+  if rel {
+    st = walk(move st, cwd, from, 0, win);
+    st = walk(move st, value, 0, base, win);
+  } else {
+    st = walk(move st, value, from, base, win);
+  }
+  st = trim_tail(move st, cwd, value);
+  let mut sep: i64 = 47;
+  if win {
+    sep = 92;
+  }
+  let mut out: String = string_with_capacity(len(cwd) + len(value) + 3);
+  if drive == 1 {
+    out = push_low(move out, cwd, 0, 2, true);
+  } else if drive == 2 {
+    out = push_low(move out, value, 0, 2, true);
+  }
+  let mut k: i64 = 0;
+  while k + 1 < len(st)
+    invariant 0 <= k && k <= len(st) + 1 && len(out) <= MAX_TEXT
+    decreases len(st) - k
+  {
+    if len(out) + 1 <= MAX_TEXT {
+      out = string_push_char(move out, sep);
+    }
+    let a: i64 = vec_get::<i64>(st, k);
+    let b: i64 = vec_get::<i64>(st, k + 1);
+    if a >= base && b >= a {
+      out = push_low(move out, value, a - base, b - base, win);
+    } else {
+      out = push_low(move out, cwd, a, b, win);
+    }
+    k = k + 2;
+  }
+  return move out;
+}
+
+// isUnder (l37)
+pub fn is_under(child: str, parent: str, cwd: str, win: bool) -> bool ! alloc
+  requires len(child) <= MAX_TEXT && len(parent) <= MAX_TEXT && len(cwd) <= MAX_TEXT
+  ensures (len(child) == 0 || len(parent) == 0) ==> !result
+{
+  if len(child) == 0 || len(parent) == 0 {
+    return false;
+  }
+  let c: str = string_into_str(normalize_dir(child, cwd, win));
+  let p: str = string_into_str(normalize_dir(parent, cwd, win));
+  if len(p) == 0 {
+    return false;
+  }
+  let mut sep: i64 = 47;
+  if win {
+    sep = 92;
+  }
+  return len(c) >= len(p) && eq_range(c, 0, p, 0, len(p)) && (len(c) == len(p) || c[len(p)] == sep);
+}
+
+// claudeSession (l67): each `has_*` is "the variable is set and not empty"
+pub fn claude_session(has_claudecode: bool, has_entrypoint: bool, has_session_id: bool) -> bool
+  ensures result == (has_claudecode || has_entrypoint || has_session_id)
+{
+  return has_claudecode || has_entrypoint || has_session_id;
+}
+
+// codexSession (l68)
+pub fn codex_session(has_thread_id: bool, has_sandbox: bool) -> bool
+  ensures result == (has_thread_id || has_sandbox)
+{
+  return has_thread_id || has_sandbox;
+}
+
+// lairRunner (l69)
+pub fn lair_runner(has_session_runner: bool, has_lease_file: bool, has_runner_session_file: bool) -> bool
+  ensures result == (has_session_runner || has_lease_file || has_runner_session_file)
+{
+  return has_session_runner || has_lease_file || has_runner_session_file;
+}
+
+// l79-80: the key is deleted
+pub fn drop_key(key: str, claude_session: bool, codex_session: bool, lair_runner: bool) -> bool
+  ensures len(key) < 8 ==> !result
+{
+  return (string_eq(key, "CLAUDE_CONFIG_DIR") && (claude_session || lair_runner))
+    || (string_eq(key, "CODEX_HOME") && (codex_session || lair_runner)) || session_only(key) || runner_key(key);
+}
+
+// fakeProfile (l88): USERPROFILE, Windows only; `has` = the variable is set
+pub fn fake_profile(win: bool, has: bool, text: str) -> bool
+  ensures (!win || !has) ==> !result
+{
+  return win && has && len(text) > 0 && profile_home_part(text);
+}
+
+// fakeHome (l89): HOME
+pub fn fake_home(has: bool, text: str) -> bool
+  ensures !has ==> !result
+{
+  return has && len(text) > 0 && profile_home_part(text);
+}
+
+// `value && dirs.some(dir => isUnder(value, dir))` (l123, l144)
+pub fn under_any(value: str, dirs: Vec<String>, cwd: str, win: bool) -> bool ! alloc
+  requires len(value) <= MAX_TEXT && len(cwd) <= MAX_TEXT
+  ensures (len(value) == 0 || len(dirs) == 0) ==> !result
+{
+  if len(value) == 0 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(dirs)
+    invariant 0 <= k && k <= len(dirs)
+    decreases len(dirs) - k
+  {
+    if len(vec_get::<String>(dirs, k)) <= MAX_TEXT && is_under(value, vec_get::<String>(dirs, k), cwd, win) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// `/(^|[\\/])arg0[\\/]codex-arg0[^\\/]*$/` on the entry with `[\\/]+$` stripped (l135)
+fn codex_arg0(entry: str) -> bool
+  ensures len(entry) < 15 ==> !result
+{
+  let mut e: i64 = len(entry);
+  while e > 0 && any_sep(entry[e - 1])
+    invariant 0 <= e && e <= len(entry)
+    decreases e
+  {
+    e = e - 1;
+  }
+  let mut k: i64 = e;
+  while k > 0 && !any_sep(entry[k - 1])
+    invariant 0 <= k && k <= e
+    decreases k
+  {
+    k = k - 1;
+  }
+  // entry[k..e] is the last part, entry[k - 1] its separator
+  if k < 5 || !(e >= k + 10 && eq_range(entry, k, "codex-arg0", 0, 10)) {
+    return false;
+  }
+  let s: i64 = k - 1;
+  return eq_range(entry, s - 4, "arg0", 0, 4) && (s == 4 || any_sep(entry[s - 5]));
+}
+
+// the PATH filter (l132-136): empty kept, under a dropped dir dropped, a codex arg0 folder dropped
+pub fn keep_path_entry(entry: str, dirs: Vec<String>, cwd: str, win: bool) -> bool ! alloc
+  requires len(entry) <= MAX_TEXT && len(cwd) <= MAX_TEXT
+  ensures len(entry) == 0 ==> result
+{
+  if len(entry) == 0 {
+    return true;
+  }
+  if under_any(entry, dirs, cwd, win) {
+    return false;
+  }
+  return !codex_arg0(entry);
+}
+
+// `kept` (l132): the entries the filter keeps, in order
+pub fn path_kept(entries: Vec<String>, dirs: Vec<String>, cwd: str, win: bool) -> Vec<String> ! alloc
+  requires len(cwd) <= MAX_TEXT
+  ensures len(result) <= len(entries)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(entries));
+  let mut k: i64 = 0;
+  while k < len(entries)
+    invariant 0 <= k && k <= len(entries) && len(out) <= k
+    decreases len(entries) - k
+  {
+    if len(vec_get::<String>(entries, k)) <= MAX_TEXT && keep_path_entry(vec_get::<String>(entries, k), dirs, cwd, win) {
+      let n: i64 = len(vec_get::<String>(entries, k));
+      out = vec_push::<String>(move out, push_span(string_with_capacity(n), vec_get::<String>(entries, k), 0, n));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// push_span from bench/l3/grokhome/root.pruv
+fn push_span(take out: String, t: str, a: i64, b: i64) -> String ! alloc
+  requires len(out) <= MAX_TEXT * 8
+  ensures len(result) == len(out) || (0 <= a && a <= b && len(result) == len(out) + (b - a))
+  ensures len(result) == len(out) || len(result) <= MAX_TEXT
+{
+  let mut o: String = move out;
+  if 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b) && len(o) + (b - a) <= MAX_TEXT {
+    o = string_push_str(move o, subview(t, a, b));
+  }
+  return move o;
+}
