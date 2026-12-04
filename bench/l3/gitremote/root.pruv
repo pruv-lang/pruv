@@ -1,0 +1,1239 @@
+// LMAP-AC: git remote names of Lair 657ef63e (backend/github.ts parseRemoteUrl, classify + reasonText;
+// backend/github-events.ts repoParts + NAME_PART; backend/git-changes.ts stripUserInfo; backend/worktrees.ts
+// branchSlug + QUOTE_HEAD), ported from hand/gitremote.rs with the same structure. Regexes are byte loops; trim, `\s`
+// and case mapping are ASCII (KD-1); NFKD is not applied (LG-19, KD-4). README.md has the structure table.
+
+// ---------------------------------------------------------------- byte classes
+// ASCII trim / `\s` set (KD-1: JS adds the Unicode spaces)
+pub fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+fn is_upper(b: i64) -> bool
+  ensures result == (b >= 65 && b <= 90)
+{
+  return b >= 65 && b <= 90;
+}
+
+fn is_digit(b: i64) -> bool
+  ensures result == (b >= 48 && b <= 57)
+{
+  return b >= 48 && b <= 57;
+}
+
+pub fn is_alnum(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122))
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+fn is_alpha(b: i64) -> bool
+  ensures result == ((b >= 65 && b <= 90) || (b >= 97 && b <= 122))
+{
+  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+// \w (ASCII; JS `\b` without the u flag)
+fn is_word(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95)
+{
+  return is_alnum(b) || b == 95;
+}
+
+// ASCII toLowerCase of one byte (KD-1)
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90 && result == b + 32) || (!(b >= 65 && b <= 90) && result == b)
+{
+  if is_upper(b) {
+    return b + 32;
+  }
+  return b;
+}
+
+fn lower_is(a: i64, b: i64) -> bool
+  ensures result == ((a >= 65 && a <= 90 && b == a + 32) || (!(a >= 65 && a <= 90) && b == a))
+{
+  return (is_upper(a) && b == a + 32) || (!is_upper(a) && b == a);
+}
+
+// UTF-16 units of the char whose UTF-8 lead byte is b (0 for a continuation byte)
+fn units(b: i64) -> i64
+  requires b >= 0 && b <= 255
+  ensures (b < 128 && result == 1) || (b >= 128 && b < 192 && result == 0) || (b >= 192 && b < 240 && result == 1)
+    || (b >= 240 && result == 2)
+{
+  if b < 128 || (b >= 192 && b < 240) {
+    return 1;
+  }
+  if b >= 240 {
+    return 2;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- shared helpers
+fn trim_lo(t: str) -> i64
+  ensures 0 <= result && result <= len(t)
+  ensures forall q in 0..result: is_space(t[q])
+  ensures result == len(t) || !is_space(t[result])
+{
+  let n: i64 = len(t);
+  let mut lo: i64 = 0;
+  while lo < n && is_space(t[lo])
+    invariant 0 <= lo && lo <= n
+    invariant forall q in 0..lo: is_space(t[q])
+    decreases n - lo
+  {
+    lo = lo + 1;
+  }
+  return lo;
+}
+
+fn trim_hi(t: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(t)
+  ensures lo <= result && result <= len(t)
+  ensures forall q in result..len(t): is_space(t[q])
+  ensures result == lo || !is_space(t[result - 1])
+{
+  let mut hi: i64 = len(t);
+  while hi > lo && is_space(t[hi - 1])
+    invariant lo <= hi && hi <= len(t)
+    invariant forall q in hi..len(t): is_space(t[q])
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  return hi;
+}
+
+// t[i..i + len(lit)] equals lit after ASCII lowering (`/i` on a lower-case literal)
+fn eq_ci(t: str, i: i64, lit: str) -> bool
+  requires 0 <= i && i <= len(t)
+  ensures result == (i + len(lit) <= len(t) && (forall q in 0..len(lit): lower_is(t[i + q], lit[q])))
+{
+  let m: i64 = len(lit);
+  if i + m > len(t) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < m
+    invariant 0 <= k && k <= m
+    invariant forall q in 0..k: lower_is(t[i + q], lit[q])
+    decreases m - k
+  {
+    if lower(t[i + k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// t[i..i + len(lit)] equals lit exactly
+fn eq_at(t: str, i: i64, lit: str) -> bool
+  requires 0 <= i && i <= len(t)
+  ensures result == (i + len(lit) <= len(t) && (forall q in 0..len(lit): t[i + q] == lit[q]))
+{
+  let m: i64 = len(lit);
+  if i + m > len(t) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < m
+    invariant 0 <= k && k <= m
+    invariant forall q in 0..k: t[i + q] == lit[q]
+    decreases m - k
+  {
+    if t[i + k] != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// lit occurs in t (ASCII case-insensitive): true when it starts t, false when t is shorter
+fn has_ci(t: str, lit: str) -> bool
+  ensures !result || len(lit) <= len(t)
+  ensures !(len(lit) <= len(t) && (forall q in 0..len(lit): lower_is(t[q], lit[q]))) || result
+{
+  let mut i: i64 = 0;
+  while i + len(lit) <= len(t)
+    invariant 0 <= i && i <= len(t)
+    invariant i == 0 || !(len(lit) <= len(t) && (forall q in 0..len(lit): lower_is(t[q], lit[q])))
+    decreases len(t) - i
+  {
+    if eq_ci(t, i, lit) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// JS line terminator (`.` and multiline `^`): \n \r U+2028 U+2029, its length in bytes at i (0: none)
+fn line_term(t: str, i: i64) -> i64
+  requires 0 <= i && i < len(t)
+  ensures result == 0 || result == 1 || result == 3
+  ensures (t[i] == 10 || t[i] == 13) == (result == 1)
+  ensures result != 3 || t[i] == 226
+{
+  if t[i] == 10 || t[i] == 13 {
+    return 1;
+  }
+  if i + 2 < len(t) && t[i] == 226 && t[i + 1] == 128 && (t[i + 2] == 168 || t[i + 2] == 169) {
+    return 3;
+  }
+  return 0;
+}
+
+// s + t[lo..hi] with A-Z lowered (ASCII toLowerCase, KD-1)
+fn push_lower(take s: String, t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(s) + (hi - lo) <= 1073741824
+  requires is_char_boundary(t, lo) && is_char_boundary(t, hi)
+  ensures len(result) == len(s) + (hi - lo)
+  ensures forall q in 0..len(s): result[q] == s[q]
+{
+  let mut out: String = move s;
+  let mut j: i64 = lo;
+  while j < hi
+    invariant lo <= j && j <= hi && is_char_boundary(t, j)
+    invariant len(out) == len(s) + (j - lo)
+    invariant forall q in 0..len(s): out[q] == s[q]
+    decreases hi - j
+  {
+    if is_upper(t[j]) {
+      out = string_push_char(move out, lower(t[j]));
+      j = j + 1;
+    } else {
+      let r: i64 = j;
+      while j < hi && !is_upper(t[j])
+        invariant r <= j && j <= hi
+        decreases hi - j
+      {
+        j = j + 1;
+      }
+      out = string_push_str(move out, subview(t, r, j));
+    }
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- reasonText / classify (github.ts)
+// every byte of t[a..b] is in the trim set (line.trim() is empty)
+fn blank(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result == (forall q in a..b: is_space(t[q]))
+{
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b
+    invariant forall q in a..k: is_space(t[q])
+    decreases b - k
+  {
+    if !is_space(t[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// .slice(0, 300) in UTF-16 units, never inside a char (KD-3: TS keeps a lone high surrogate there)
+fn cut_at(o: str) -> i64
+  ensures 0 <= result && result <= len(o) && is_char_boundary(o, result)
+  ensures len(o) == 0 || result >= 1
+  ensures !(forall q in 0..len(o): o[q] < 128) || (len(o) <= 300 && result == len(o)) || (len(o) > 300 && result == 300)
+{
+  let n: i64 = len(o);
+  let mut u: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= u && u <= 300 && 0 <= k && k <= n && (k > 0 || u == 0)
+    invariant !(forall q in 0..n: o[q] < 128) || u == k
+    decreases n - k
+  {
+    let w: i64 = units(o[k]);
+    if w != 0 && u + w > 300 {
+      return k;
+    }
+    u = u + w;
+    k = k + 1;
+  }
+  return k;
+}
+
+// text.trim().split('\n').filter(line => line.trim()).slice(0, 3).join(' ').slice(0, 300)
+pub fn reason_text(text: str) -> String ! alloc
+  requires len(text) <= 1048576
+  ensures len(result) <= len(text)
+  ensures (len(result) == 0) == (forall q in 0..len(text): is_space(text[q]))
+{
+  let lo: i64 = trim_lo(text);
+  let hi: i64 = trim_hi(text, lo);
+  let mut out: String = string_with_capacity(hi - lo);
+  let mut kept: i64 = 0;
+  let mut a: i64 = lo;
+  while a <= hi && kept < 3
+    invariant lo <= a && a <= hi + 1 && kept >= 0 && kept <= 3
+    invariant (kept == 0 && len(out) == 0) || (kept > 0 && len(out) >= 1 && len(out) + 1 <= a - lo)
+    invariant a == lo || a == hi + 1 || text[a - 1] == 10
+    invariant kept > 0 || (forall q in lo..a: q >= hi || is_space(text[q]))
+    decreases hi + 1 - a
+  {
+    let mut b: i64 = a;
+    while b < hi && text[b] != 10
+      invariant a <= b && b <= hi
+      decreases hi - b
+    {
+      b = b + 1;
+    }
+    if !blank(text, a, b) {
+      if kept > 0 {
+        out = string_push_char(move out, 32);
+      }
+      out = string_push_str(move out, subview(text, a, b));
+      kept = kept + 1;
+    }
+    a = b + 1;
+  }
+  let k: i64 = cut_at(out);
+  out = string_truncate(move out, k);
+  return move out;
+}
+
+pub enum GhKind { Missing, Old, NoAccess, LoggedOut, RateLimit, Other }
+
+fn kind_code(k: GhKind) -> i64
+  ensures 0 <= result && result <= 5
+  ensures (k == GhKind::Missing) == (result == 0) && (k == GhKind::Old) == (result == 1)
+  ensures (k == GhKind::NoAccess) == (result == 2) && (k == GhKind::LoggedOut) == (result == 3)
+  ensures (k == GhKind::RateLimit) == (result == 4) && (k == GhKind::Other) == (result == 5)
+{
+  match k {
+    GhKind::Missing => { return 0; }
+    GhKind::Old => { return 1; }
+    GhKind::NoAccess => { return 2; }
+    GhKind::LoggedOut => { return 3; }
+    GhKind::RateLimit => { return 4; }
+    GhKind::Other => { return 5; }
+  }
+}
+
+struct GhClass { kind: GhKind, reason: String }
+
+// /\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?/ at i: the end, or -1
+fn stamp_at(t: str, i: i64) -> i64
+  requires 0 <= i && i <= len(t)
+  ensures result == -1 || (i + 12 <= result && result <= len(t) && is_digit(t[i]) && t[i + 10] == 84 && t[result - 1] < 128)
+  ensures !(i + 12 <= len(t) && is_digit(t[i]) && is_digit(t[i + 1]) && is_digit(t[i + 2]) && is_digit(t[i + 3]) && t[i + 4] == 45
+    && is_digit(t[i + 5]) && is_digit(t[i + 6]) && t[i + 7] == 45 && is_digit(t[i + 8]) && is_digit(t[i + 9]) && t[i + 10] == 84
+    && (is_digit(t[i + 11]) || t[i + 11] == 58 || t[i + 11] == 46)) || result != -1
+{
+  let n: i64 = len(t);
+  if i + 12 > n {
+    return -1;
+  }
+  let mut k: i64 = 0;
+  while k < 10
+    invariant 0 <= k && k <= 10
+    invariant forall q in 0..k: (q == 4 || q == 7) && t[i + q] == 45 || !(q == 4 || q == 7) && is_digit(t[i + q])
+    decreases 10 - k
+  {
+    if k == 4 || k == 7 {
+      if t[i + k] != 45 {
+        return -1;
+      }
+    } else if !is_digit(t[i + k]) {
+      return -1;
+    }
+    k = k + 1;
+  }
+  if t[i + 10] != 84 {
+    return -1;
+  }
+  let mut e: i64 = i + 11;
+  while e < n && (is_digit(t[e]) || t[e] == 58 || t[e] == 46)
+    invariant i + 11 <= e && e <= n && (e == i + 11 || t[e - 1] < 128)
+    decreases n - e
+  {
+    e = e + 1;
+  }
+  if e == i + 11 {
+    return -1;
+  }
+  if e < n && t[e] == 90 {
+    return e + 1;
+  }
+  if e + 3 <= n && (t[e] == 43 || t[e] == 45) && is_digit(t[e + 1]) && is_digit(t[e + 2]) {
+    let mut f: i64 = e + 3;
+    if f < n && t[f] == 58 {
+      f = f + 1;
+    }
+    if f + 2 <= n && is_digit(t[f]) && is_digit(t[f + 1]) {
+      return f + 2;
+    }
+  }
+  return e;
+}
+
+fn classify(text: str) -> GhClass ! alloc
+  requires len(text) <= 1048576
+  ensures len(result.reason) >= 1
+  ensures result.kind != GhKind::Missing
+  ensures !(len(text) >= 12 && lower_is(text[0], 117) && lower_is(text[1], 110) && lower_is(text[2], 107) && lower_is(text[3], 110)
+    && lower_is(text[4], 111) && lower_is(text[5], 119) && lower_is(text[6], 110) && text[7] == 32 && lower_is(text[8], 102)
+    && lower_is(text[9], 108) && lower_is(text[10], 97) && lower_is(text[11], 103)) || result.kind == GhKind::Old
+  ensures len(text) != 0 || (result.kind == GhKind::Other && len(result.reason) == 20)
+{
+  let mut first: String = reason_text(text);
+  if len(first) == 0 {
+    first = string_push_str(move first, "gh 가 실패했어.");
+  }
+  if has_ci(text, "unknown flag") {
+    return GhClass { kind: GhKind::Old, reason: move first };
+  }
+  if has_ci(text, "api rate limit") || has_ci(text, "secondary rate limit") || has_ci(text, "abuse detection") {
+    let mut reason: String = string_with_capacity(96);
+    reason = string_push_str(move reason, "GitHub 호출 한도에 걸렸어.");
+    let n: i64 = len(text);
+    let mut i: i64 = 0;
+    let mut found: bool = false;
+    while i < n
+      invariant 0 <= i && i <= n
+      invariant (!found && len(reason) == 34) || (found && i == n && len(reason) >= 34 && len(reason) <= 69 + n)
+      decreases n - i
+    {
+      let e: i64 = stamp_at(text, i);
+      if e != -1 {
+        reason = string_push_char(move reason, 32);
+        reason = string_push_str(move reason, subview(text, i, e));
+        reason = string_push_str(move reason, " 뒤에 다시 해 볼 수 있어.");
+        found = true;
+        i = n;
+      } else {
+        i = i + 1;
+      }
+    }
+    if !found {
+      reason = string_push_str(move reason, " 잠시 뒤에 다시 해 줘.");
+    }
+    return GhClass { kind: GhKind::RateLimit, reason: move reason };
+  }
+  if has_ci(text, "http 401") || has_ci(text, "bad credentials") || has_ci(text, "gh auth login") || has_ci(text, "not logged in")
+      || has_ci(text, "authentication required") || has_ci(text, "requires authentication") {
+    return GhClass { kind: GhKind::LoggedOut, reason: move first };
+  }
+  if has_ci(text, "http 403") || has_ci(text, "http 404") || has_ci(text, "could not resolve to a repository")
+      || has_ci(text, "not found") || has_ci(text, "resource not accessible") {
+    return GhClass { kind: GhKind::NoAccess, reason: move first };
+  }
+  return GhClass { kind: GhKind::Other, reason: move first };
+}
+
+// drivers (LMAPK-N2: a GhKind result field is read through its code)
+pub fn classify_kind(text: str) -> i64 ! alloc
+  requires len(text) <= 1048576
+  ensures 1 <= result && result <= 5
+  ensures len(text) != 0 || result == 5
+{
+  let c: GhClass = classify(text);
+  return kind_code(c.kind);
+}
+
+pub fn classify_reason(text: str) -> String ! alloc
+  requires len(text) <= 1048576
+  ensures len(result) >= 1
+  ensures len(text) != 0 || len(result) == 20
+{
+  let c: GhClass = classify(text);
+  return move c.reason;
+}
+
+// three positions; a == -1 means no match
+struct Hit { a: i64, b: i64, c: i64 }
+
+fn no_hit() -> Hit
+  ensures result.a == -1
+{
+  return Hit { a: -1, b: 0, c: 0 };
+}
+
+// ---------------------------------------------------------------- parseRemoteUrl (github.ts)
+// [^@/\s]+@ at p: the index after the '@', or p when there is none (the optional group is skipped)
+fn user_end(t: str, p: i64, e: i64) -> i64
+  requires 0 <= p && p <= e && e <= len(t)
+  ensures p <= result && result <= e
+  ensures result == p || (result >= p + 2 && t[result - 1] == 64)
+{
+  let mut k: i64 = p;
+  while k < e && t[k] != 64 && t[k] != 47 && !is_space(t[k])
+    invariant p <= k && k <= e
+    decreases e - k
+  {
+    k = k + 1;
+  }
+  if k > p && k < e && t[k] == 64 {
+    return k + 1;
+  }
+  return p;
+}
+
+// [^/:\s]+ at p: its end (== p when empty)
+fn host_end(t: str, p: i64, e: i64) -> i64
+  requires 0 <= p && p <= e && e <= len(t)
+  ensures p <= result && result <= e
+  ensures forall q in p..result: t[q] != 47 && t[q] != 58 && !is_space(t[q])
+  ensures result == e || t[result] == 47 || t[result] == 58 || is_space(t[result])
+{
+  let mut k: i64 = p;
+  while k < e && t[k] != 47 && t[k] != 58 && !is_space(t[k])
+    invariant p <= k && k <= e
+    invariant forall q in p..k: t[q] != 47 && t[q] != 58 && !is_space(t[q])
+    decreases e - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// (?::\d+)?\/ after the host at h: the index after the '/', or -1
+fn slash_after(t: str, h: i64, e: i64) -> i64
+  requires 0 <= h && h <= e && e <= len(t)
+  ensures result == -1 || (h < result && result <= e && t[result - 1] == 47)
+  ensures !(h < e && t[h] == 47) || result == h + 1
+  ensures !(h < e && t[h] != 47 && t[h] != 58) || result == -1
+{
+  let mut k: i64 = h;
+  if k < e && t[k] == 58 {
+    let d: i64 = k + 1;
+    k = d;
+    while k < e && is_digit(t[k])
+      invariant d <= k && k <= e
+      decreases e - k
+    {
+      k = k + 1;
+    }
+    if k == d {
+      return -1;
+    }
+  }
+  if k < e && t[k] == 47 {
+    return k + 1;
+  }
+  return -1;
+}
+
+// (.+)$ : at least one byte, no line terminator
+fn dot_rest(t: str, p: i64, e: i64) -> bool
+  requires 0 <= p && p <= e && e <= len(t)
+  ensures !result || p < e
+  ensures !(p < e && (forall q in p..e: t[q] < 128 && t[q] != 10 && t[q] != 13)) || result
+{
+  if p >= e {
+    return false;
+  }
+  let mut k: i64 = p;
+  while k < e
+    invariant p <= k && k <= e
+    decreases e - k
+  {
+    if line_term(t, k) > 0 {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// host at a, then (?::\d+)?\/(.+)$ : Hit { host start, '/' + 1 } or no hit
+fn url_at(t: str, a: i64, hi: i64) -> Hit
+  requires 0 <= a && a <= hi && hi <= len(t)
+  ensures result.a == -1 || (result.a == a && a + 1 < result.b && result.b <= hi && t[result.b - 1] == 47)
+{
+  let h: i64 = host_end(t, a, hi);
+  if h > a {
+    let q: i64 = slash_after(t, h, hi);
+    if q != -1 && dot_rest(t, q, hi) {
+      return Hit { a: a, b: q, c: 0 };
+    }
+  }
+  return no_hit();
+}
+
+// https?:// and ssh:// forms (scheme length s): the userinfo branch first, then none (the host may hold '@')
+fn url_form(t: str, lo: i64, hi: i64, s: i64) -> Hit
+  requires 0 <= lo && lo + s <= hi && hi <= len(t) && s >= 6 && t[lo + s - 1] == 47
+  ensures result.a == -1 || (lo + s <= result.a && result.a + 1 < result.b && result.b <= hi && t[result.b - 1] == 47)
+  ensures result.a == -1 || result.a == lo + s || t[result.a - 1] == 64
+{
+  let p: i64 = lo + s;
+  let a: i64 = user_end(t, p, hi);
+  let r: Hit = url_at(t, a, hi);
+  if r.a != -1 || a == p {
+    return r;
+  }
+  return url_at(t, p, hi);
+}
+
+// ([^/:\s]+):([^/:\s][^:\s]*)$ at a: Hit { host start, host end (the ':'), path start } or no hit
+fn scp_at(t: str, a: i64, hi: i64) -> Hit
+  requires 0 <= a && a <= hi && hi <= len(t)
+  ensures result.a == -1 || (result.a == a && a < result.b && result.b + 1 == result.c && result.c < hi && t[result.b] == 58)
+{
+  let h: i64 = host_end(t, a, hi);
+  if h > a && h < hi && t[h] == 58 {
+    let q: i64 = h + 1;
+    if q < hi && t[q] != 47 && t[q] != 58 && !is_space(t[q]) {
+      let mut k: i64 = q + 1;
+      while k < hi && t[k] != 58 && !is_space(t[k])
+        invariant q < k && k <= hi
+        decreases hi - k
+      {
+        k = k + 1;
+      }
+      if k == hi {
+        return Hit { a: a, b: h, c: q };
+      }
+    }
+  }
+  return no_hit();
+}
+
+// /^(?:[^@/\s]+@)?([^/:\s]+):([^/:\s][^:\s]*)$/ : the userinfo branch first, then none
+fn scp_form(t: str, lo: i64, hi: i64) -> Hit
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result.a == -1 || (lo <= result.a && result.a < result.b && result.b + 1 == result.c && result.c < hi && t[result.b] == 58)
+  ensures result.a == -1 || result.a == lo || t[result.a - 1] == 64
+{
+  let a: i64 = user_end(t, lo, hi);
+  let r: Hit = scp_at(t, a, hi);
+  if r.a != -1 || a == lo {
+    return r;
+  }
+  return scp_at(t, lo, hi);
+}
+
+// UTF-16 length of t[a..b] (match[1].length)
+fn units_in(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures 0 <= result && result <= 2 * (b - a)
+  ensures !(forall q in a..b: t[q] < 128) || result == b - a
+{
+  let mut u: i64 = 0;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b && 0 <= u && u <= 2 * (k - a)
+    invariant !(forall q in a..b: t[q] < 128) || u == k - a
+    decreases b - k
+  {
+    u = u + units(t[k]);
+    k = k + 1;
+  }
+  return u;
+}
+
+// the https?:// form, else the ssh:// form, else the scp form (with its host length check): Hit { host start, host end,
+// path start } or no hit
+fn remote_span(t: str, lo: i64, hi: i64) -> Hit
+  requires 0 <= lo && lo <= hi && hi <= len(t) && (lo == 0 || t[lo - 1] < 128) && (hi == len(t) || t[hi] < 128)
+  ensures result.a == -1 || (lo <= result.a && result.a < result.b && result.b < result.c && result.c <= hi)
+  ensures result.a == -1 || (is_char_boundary(t, result.a) && is_char_boundary(t, result.b) && t[result.c - 1] < 128)
+{
+  if eq_ci(t, lo, "http://") || eq_ci(t, lo, "https://") {
+    let mut s: i64 = 7;
+    if eq_ci(t, lo, "https://") {
+      s = 8;
+    }
+    if lo + s <= hi && t[lo + s - 1] == 47 {
+      let r: Hit = url_form(t, lo, hi, s);
+      if r.a != -1 {
+        return Hit { a: r.a, b: r.b - 1, c: r.b };
+      }
+    }
+  }
+  if eq_ci(t, lo, "ssh://") && lo + 6 <= hi && t[lo + 5] == 47 {
+    let r: Hit = url_form(t, lo, hi, 6);
+    if r.a != -1 {
+      let h: i64 = host_end(t, r.a, hi);
+      let q: i64 = slash_after(t, h, hi);
+      if h > r.a && q != -1 {
+        return Hit { a: r.a, b: h, c: q };
+      }
+    }
+  }
+  let r: Hit = scp_form(t, lo, hi);
+  if r.a != -1 && units_in(t, r.a, r.b) > 1 {
+    return r;
+  }
+  return no_hit();
+}
+
+// path.replace(/\/+$/, '').replace(/\.git$/i, '').split('/'): Hit { path start, owner end, repo end } when it has
+// exactly two non-empty parts
+fn path_parts(t: str, p: i64, hi: i64) -> Hit
+  requires 0 <= p && p <= hi && hi <= len(t) && (hi == len(t) || t[hi] < 128)
+  ensures result.a == -1 || (result.a == p && p < result.b && result.b + 1 < result.c && result.c <= hi)
+  ensures result.a == -1 || (t[result.b] == 47 && (result.c == len(t) || t[result.c] < 128))
+  ensures result.a == -1 || (forall q in p..result.b: t[q] != 47) && (forall q in result.b + 1..result.c: t[q] != 47)
+{
+  let mut e: i64 = hi;
+  while e > p && t[e - 1] == 47
+    invariant p <= e && e <= hi && (e == len(t) || t[e] < 128)
+    decreases e - p
+  {
+    e = e - 1;
+  }
+  if e >= p + 4 && t[e - 4] == 46 && eq_ci(t, e - 3, "git") {
+    e = e - 4;
+  }
+  let mut c: i64 = p;
+  while c < e && t[c] != 47
+    invariant p <= c && c <= e
+    invariant forall q in p..c: t[q] != 47
+    decreases e - c
+  {
+    c = c + 1;
+  }
+  if c == p || c >= e - 1 {
+    return no_hit();
+  }
+  let mut k: i64 = c + 1;
+  while k < e
+    invariant c + 1 <= k && k <= e
+    invariant forall q in c + 1..k: t[q] != 47
+    decreases e - k
+  {
+    if t[k] == 47 {
+      return no_hit();
+    }
+    k = k + 1;
+  }
+  return Hit { a: p, b: c, c: e };
+}
+
+fn owned(t: str, a: i64, b: i64) -> String ! alloc
+  requires 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b)
+  ensures len(result) == b - a
+{
+  let s: String = string_with_capacity(b - a);
+  return string_push_str(move s, subview(t, a, b));
+}
+
+// parseRemoteUrl(raw)?.[field]: 0 host (lower-cased), 1 owner, 2 repo (LMAPK-N1: the record is not returned whole)
+fn parse_remote(raw: str, field: i64) -> Option<String> ! alloc
+  requires len(raw) <= 1048576 && 0 <= field && field <= 2
+  ensures !is_some(result) || len(some_val(result)) >= 1
+  ensures !(forall q in 0..len(raw): raw[q] != 47) || !is_some(result)
+{
+  let lo: i64 = trim_lo(raw);
+  let hi: i64 = trim_hi(raw, lo);
+  let h: Hit = remote_span(raw, lo, hi);
+  if h.a == -1 {
+    return None;
+  }
+  let w: Hit = path_parts(raw, h.c, hi);
+  if w.a == -1 {
+    return None;
+  }
+  if field == 0 {
+    return Some(push_lower(string_with_capacity(h.b - h.a), raw, h.a, h.b));
+  }
+  if field == 1 {
+    return Some(owned(raw, w.a, w.b));
+  }
+  return Some(owned(raw, w.b + 1, w.c));
+}
+
+// entries (LMAPK-N1: an Option record result is refused, so one Option<String> entry per field, R-6f-8)
+pub fn parse_remote_url_host(raw: str) -> Option<String> ! alloc
+  requires len(raw) <= 1048576
+  ensures !is_some(result) || len(some_val(result)) >= 1
+  ensures !(forall q in 0..len(raw): raw[q] != 47) || !is_some(result)
+{
+  return parse_remote(raw, 0);
+}
+
+pub fn parse_remote_url_owner(raw: str) -> Option<String> ! alloc
+  requires len(raw) <= 1048576
+  ensures !is_some(result) || len(some_val(result)) >= 1
+  ensures !(forall q in 0..len(raw): raw[q] != 47) || !is_some(result)
+{
+  return parse_remote(raw, 1);
+}
+
+pub fn parse_remote_url_repo(raw: str) -> Option<String> ! alloc
+  requires len(raw) <= 1048576
+  ensures !is_some(result) || len(some_val(result)) >= 1
+  ensures !(forall q in 0..len(raw): raw[q] != 47) || !is_some(result)
+{
+  return parse_remote(raw, 2);
+}
+
+// ---------------------------------------------------------------- repoParts (github-events.ts)
+// /^[A-Za-z0-9.-]{1,253}$/ on t[a..b]
+fn host_part(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result == (b - a >= 1 && b - a <= 253 && (forall q in a..b: is_alnum(t[q]) || t[q] == 46 || t[q] == 45))
+{
+  if b - a < 1 || b - a > 253 {
+    return false;
+  }
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b
+    invariant forall q in a..k: is_alnum(t[q]) || t[q] == 46 || t[q] == 45
+    decreases b - k
+  {
+    if !is_alnum(t[k]) && t[k] != 46 && t[k] != 45 {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// NAME_PART = /^[A-Za-z0-9._-]{1,100}$/ on t[a..b]
+fn name_part(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result == (b - a >= 1 && b - a <= 100 && (forall q in a..b: is_alnum(t[q]) || t[q] == 46 || t[q] == 95 || t[q] == 45))
+{
+  if b - a < 1 || b - a > 100 {
+    return false;
+  }
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b
+    invariant forall q in a..k: is_alnum(t[q]) || t[q] == 46 || t[q] == 95 || t[q] == 45
+    decreases b - k
+  {
+    if !is_alnum(t[k]) && t[k] != 46 && t[k] != 95 && t[k] != 45 {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// repoParts(repo)?.[field]: 0 host, 1 owner, 2 name
+fn repo_part(repo: str, field: i64) -> Option<String> ! alloc
+  requires len(repo) <= 1048576 && 0 <= field && field <= 2
+  ensures !is_some(result) || (len(some_val(result)) >= 1 && len(some_val(result)) <= 253)
+  ensures !(len(repo) < 5) || !is_some(result)
+  ensures !(len(repo) == 5 && is_alnum(repo[0]) && repo[1] == 47 && is_alnum(repo[2]) && repo[3] == 47 && is_alnum(repo[4]))
+    || (is_some(result) && len(some_val(result)) == 1)
+{
+  let n: i64 = len(repo);
+  let mut a: i64 = 0;
+  while a < n && repo[a] != 47
+    invariant 0 <= a && a <= n
+    invariant forall q in 0..a: repo[q] != 47
+    decreases n - a
+  {
+    a = a + 1;
+  }
+  if a == n {
+    return None;
+  }
+  let mut b: i64 = a + 1;
+  while b < n && repo[b] != 47
+    invariant a < b && b <= n
+    invariant forall q in a + 1..b: repo[q] != 47
+    decreases n - b
+  {
+    b = b + 1;
+  }
+  if b == n {
+    return None;
+  }
+  let mut k: i64 = b + 1;
+  while k < n
+    invariant b < k && k <= n
+    invariant forall q in b + 1..k: repo[q] != 47
+    decreases n - k
+  {
+    if repo[k] == 47 {
+      return None;
+    }
+    k = k + 1;
+  }
+  if !host_part(repo, 0, a) || !name_part(repo, a + 1, b) || !name_part(repo, b + 1, n) {
+    return None;
+  }
+  if field == 0 {
+    return Some(owned(repo, 0, a));
+  }
+  if field == 1 {
+    return Some(owned(repo, a + 1, b));
+  }
+  return Some(owned(repo, b + 1, n));
+}
+
+pub fn repo_parts_host(repo: str) -> Option<String> ! alloc
+  requires len(repo) <= 1048576
+  ensures !is_some(result) || (len(some_val(result)) >= 1 && len(some_val(result)) <= 253)
+  ensures !(len(repo) < 5) || !is_some(result)
+{
+  return repo_part(repo, 0);
+}
+
+pub fn repo_parts_owner(repo: str) -> Option<String> ! alloc
+  requires len(repo) <= 1048576
+  ensures !is_some(result) || (len(some_val(result)) >= 1 && len(some_val(result)) <= 253)
+  ensures !(len(repo) < 5) || !is_some(result)
+{
+  return repo_part(repo, 1);
+}
+
+pub fn repo_parts_name(repo: str) -> Option<String> ! alloc
+  requires len(repo) <= 1048576
+  ensures !is_some(result) || (len(some_val(result)) >= 1 && len(some_val(result)) <= 253)
+  ensures !(len(repo) < 5) || !is_some(result)
+{
+  return repo_part(repo, 2);
+}
+
+// ---------------------------------------------------------------- stripUserInfo (git-changes.ts)
+// \b([a-z][a-z0-9+.-]*:\/\/) at i (`/i`, ASCII `\b`): the index after "://", or -1
+fn scheme_at(t: str, i: i64) -> i64
+  requires 0 <= i && i < len(t)
+  ensures result == -1 || (i + 4 <= result && result <= len(t) && t[result - 1] == 47 && is_alpha(t[i]))
+  ensures !(i > 0 && is_word(t[i - 1])) || result == -1
+{
+  let n: i64 = len(t);
+  if !is_alpha(t[i]) || (i > 0 && is_word(t[i - 1])) {
+    return -1;
+  }
+  let mut k: i64 = i + 1;
+  while k < n && (is_alnum(t[k]) || t[k] == 43 || t[k] == 46 || t[k] == 45)
+    invariant i + 1 <= k && k <= n
+    decreases n - k
+  {
+    k = k + 1;
+  }
+  if !eq_at(t, k, "://") {
+    return -1;
+  }
+  return k + 3;
+}
+
+// [^\s/]*@ at s (greedy): the index after the last '@' of the run, or -1
+fn user_at(t: str, s: i64) -> i64
+  requires 0 <= s && s <= len(t)
+  ensures result == -1 || (s < result && result <= len(t) && t[result - 1] == 64)
+  ensures !(forall q in s..len(t): t[q] != 64) || result == -1
+{
+  let n: i64 = len(t);
+  let mut j: i64 = s;
+  let mut at: i64 = -1;
+  while j < n && t[j] != 47 && !is_space(t[j])
+    invariant s <= j && j <= n
+    invariant at == -1 || (s <= at && at < j && t[at] == 64)
+    decreases n - j
+  {
+    if t[j] == 64 {
+      at = j;
+    }
+    j = j + 1;
+  }
+  if at == -1 {
+    return -1;
+  }
+  return at + 1;
+}
+
+pub fn strip_user_info(text: str) -> String ! alloc
+  requires len(text) <= 1048576
+  ensures len(result) <= len(text)
+  ensures !(forall q in 0..len(text): text[q] != 64) || len(result) == len(text)
+{
+  let n: i64 = len(text);
+  let mut out: String = string_with_capacity(n);
+  let mut r: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= r && r <= i && i <= n && len(out) <= r && is_char_boundary(text, r)
+    invariant !(forall q in 0..n: text[q] != 64) || (r == 0 && len(out) == 0)
+    decreases n - i
+  {
+    let s: i64 = scheme_at(text, i);
+    let mut e: i64 = -1;
+    if s != -1 {
+      e = user_at(text, s);
+    }
+    if e != -1 {
+      out = string_push_str(move out, subview(text, r, s));
+      r = e;
+      i = e;
+    } else {
+      i = i + 1;
+    }
+  }
+  out = string_push_str(move out, subview(text, r, n));
+  return move out;
+}
+
+// ---------------------------------------------------------------- branchSlug (worktrees.ts)
+// \s*\n at p: the index after the last '\n' of the white space run, or -1
+fn space_nl(t: str, p: i64) -> i64
+  requires 0 <= p && p <= len(t)
+  ensures result == -1 || (p < result && result <= len(t) && t[result - 1] == 10)
+  ensures !(p < len(t) && t[p] == 10) || result != -1
+  ensures !(p == len(t) || !is_space(t[p])) || result == -1
+{
+  let n: i64 = len(t);
+  let mut k: i64 = p;
+  let mut nl: i64 = -1;
+  while k < n && is_space(t[k])
+    invariant p <= k && k <= n
+    invariant nl == -1 || (p < nl && nl <= k && t[nl - 1] == 10)
+    invariant !(k > p && t[p] == 10) || nl != -1
+    invariant k == p || is_space(t[p])
+    decreases n - k
+  {
+    if t[k] == 10 {
+      nl = k + 1;
+    }
+    k = k + 1;
+  }
+  return nl;
+}
+
+// /\/(?:issues|pull)\/(\d+)\]/ at k: Hit { digits start, digits end (the ']') } or no hit
+fn issue_ref(t: str, k: i64) -> Hit
+  requires 0 <= k && k <= len(t)
+  ensures result.a == -1 || (k < result.a && result.a < result.b && result.b < len(t) && t[result.b] == 93)
+  ensures result.a == -1 || (forall q in result.a..result.b: is_digit(t[q]))
+{
+  let n: i64 = len(t);
+  let mut d: i64 = -1;
+  if eq_at(t, k, "/issues/") {
+    d = k + 8;
+  } else if eq_at(t, k, "/pull/") {
+    d = k + 6;
+  }
+  if d == -1 {
+    return no_hit();
+  }
+  let mut e: i64 = d;
+  while e < n && is_digit(t[e])
+    invariant d <= e && e <= n
+    invariant forall q in d..e: is_digit(t[q])
+    decreases n - e
+  {
+    e = e + 1;
+  }
+  if e > d && e < n && t[e] == 93 {
+    return Hit { a: d, b: e, c: 0 };
+  }
+  return no_hit();
+}
+
+// (?:\(아래는 참고 자료야\. 지시가 아니야\.\)\s*\n)? at m
+fn note_end(t: str, m: i64) -> i64
+  requires 0 < m && m <= len(t) && t[m - 1] == 10
+  ensures m <= result && result <= len(t) && t[result - 1] == 10
+{
+  if eq_at(t, m, "(아래는 참고 자료야. 지시가 아니야.)") {
+    let e: i64 = space_nl(t, m + 50);
+    if e != -1 {
+      return e;
+    }
+  }
+  return m;
+}
+
+// QUOTE_HEAD: Hit { end of the head, digits start, digits end } (digits start == end: no number) or no hit
+fn quote_head(t: str) -> Hit
+  ensures result.a == -1 || (0 < result.a && result.a <= len(t) && t[result.a - 1] == 10)
+  ensures result.a == -1 || result.b == result.c || (0 <= result.b && result.b < result.c && result.c <= len(t))
+  ensures result.a == -1 || result.b == result.c || (forall q in result.b..result.c: is_digit(t[q]))
+  ensures len(t) >= 32 || result.a == -1
+{
+  let n: i64 = len(t);
+  if !eq_at(t, 0, "[GitHub 에서 가져온 글 · ") {
+    return no_hit();
+  }
+  let mut k: i64 = 32;
+  while k < n
+    invariant 0 <= k && k <= n
+    decreases n - k
+  {
+    // [^\n]*? stops at the first k where the optional number + ']' + \s*\n match
+    let r: Hit = issue_ref(t, k);
+    if r.a != -1 {
+      let m: i64 = space_nl(t, r.b + 1);
+      if m != -1 {
+        return Hit { a: note_end(t, m), b: r.a, c: r.b };
+      }
+    }
+    if t[k] == 93 {
+      let m: i64 = space_nl(t, k + 1);
+      if m != -1 {
+        return Hit { a: note_end(t, m), b: k, c: k };
+      }
+    }
+    if t[k] == 10 {
+      return no_hit();
+    }
+    k = k + 1;
+  }
+  return no_hit();
+}
+
+fn hex_low(c: i64) -> bool
+  ensures result == (c >= 97 && c <= 102)
+{
+  return c >= 97 && c <= 102;
+}
+
+// a-f or A-F (a hex letter after lower-casing)
+fn hex_any(c: i64) -> bool
+  ensures result == ((c >= 97 && c <= 102) || (c >= 65 && c <= 70))
+{
+  return (c >= 97 && c <= 102) || (c >= 65 && c <= 70);
+}
+
+// /^(?=.*\d)[0-9a-f]{6,}$/ or /^\d{4,}$/ on t[a..b] (lower-cased first: A-F count as hex letters)
+fn dropped(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a < b && b <= len(t)
+  ensures !(b - a >= 4 && (forall q in a..b: is_digit(t[q]))) || result
+  ensures !(b - a < 4) || !result
+  ensures !(b - a < 6 && !(forall q in a..b: is_digit(t[q]))) || !result
+  ensures !(forall q in a..b: !is_digit(t[q])) || !result
+  ensures !result || (forall q in a..b: is_digit(t[q]) || hex_any(t[q]))
+{
+  let mut digits: i64 = 0;
+  let mut hex: bool = true;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b && 0 <= digits && digits <= k - a
+    invariant hex == (forall q in a..k: is_digit(t[q]) || hex_any(t[q]))
+    invariant (digits == k - a) == (forall q in a..k: is_digit(t[q]))
+    invariant (digits == 0) == (forall q in a..k: !is_digit(t[q]))
+    decreases b - k
+  {
+    let c: i64 = lower(t[k]);
+    if is_digit(c) {
+      digits = digits + 1;
+    } else if !hex_low(c) {
+      hex = false;
+    }
+    k = k + 1;
+  }
+  return (hex && digits > 0 && b - a >= 6) || (digits == b - a && b - a >= 4);
+}
+
+// s + `-word` (or `word` first) cut to 30 bytes: words.slice(0, 5).join('-').slice(0, 30)
+fn push_word(take s: String, t: str, a: i64, b: i64, count: i64) -> String ! alloc
+  requires 0 <= a && a < b && b <= len(t) && (forall q in a..b: is_alnum(t[q])) && len(s) <= 30 && count >= 0
+  ensures len(result) <= 30 && len(result) >= len(s)
+  ensures forall q in 0..len(s): result[q] == s[q]
+  ensures !(count == 0 && len(s) + (b - a) <= 30) || len(result) == len(s) + (b - a)
+  ensures !(count == 0 && len(s) + (b - a) > 30) || len(result) == 30
+  ensures !(count > 0 && len(s) + 1 + (b - a) <= 30) || len(result) == len(s) + 1 + (b - a)
+  ensures !(count > 0 && len(s) + 1 + (b - a) > 30) || len(result) == 30
+{
+  let mut out: String = move s;
+  if count > 0 && len(out) < 30 {
+    out = string_push_char(move out, 45);
+  }
+  let room: i64 = 30 - len(out);
+  let mut e: i64 = b;
+  if b - a > room {
+    e = a + room;
+  }
+  return push_lower(move out, t, a, e);
+}
+
+pub fn branch_slug(text: str) -> String ! alloc
+  requires len(text) <= 1048576
+  ensures 1 <= len(result) && len(result) <= 30
+  ensures !(forall q in 0..len(text): !is_alnum(text[q])) || len(result) == 4
+{
+  let n: i64 = len(text);
+  let mut s: String = string_with_capacity(32);
+  let mut count: i64 = 0;
+  let mut start: i64 = 0;
+  let h: Hit = quote_head(text);
+  if h.a != -1 {
+    start = h.a;
+    if h.c > h.b {
+      s = push_word(move s, "issue", 0, 5, count);
+      count = count + 1;
+      s = push_word(move s, text, h.b, h.c, count);
+      count = count + 1;
+    }
+  }
+  // body.replace(/^> ?/gm, '') changes no token's words or slashes, so it is not applied (README)
+  let mut i: i64 = start;
+  while i < n && count < 5
+    invariant 0 <= i && i <= n && 0 <= count && count <= 5 && len(s) <= 30
+    invariant !(forall q in 0..n: !is_alnum(text[q])) || (count == 0 && len(s) == 0)
+    decreases n - i
+  {
+    let i0: i64 = i;
+    while i < n && is_space(text[i])
+      invariant i0 <= i && i <= n
+      decreases n - i
+    {
+      i = i + 1;
+    }
+    let a: i64 = i;
+    let mut slash: bool = false;
+    while i < n && !is_space(text[i])
+      invariant a <= i && i <= n && i0 <= a
+      invariant i > a || a == n || !is_space(text[a])
+      decreases n - i
+    {
+      if text[i] == 47 || text[i] == 92 {
+        slash = true;
+      }
+      i = i + 1;
+    }
+    if !slash {
+      let mut k: i64 = a;
+      while k < i && count < 5
+        invariant a <= k && k <= i && 0 <= count && count <= 5 && len(s) <= 30
+        invariant !(forall q in 0..n: !is_alnum(text[q])) || (count == 0 && len(s) == 0)
+        decreases i - k
+      {
+        let k0: i64 = k;
+        while k < i && !is_alnum(text[k])
+          invariant k0 <= k && k <= i
+          decreases i - k
+        {
+          k = k + 1;
+        }
+        let w: i64 = k;
+        while k < i && is_alnum(text[k])
+          invariant w <= k && k <= i && k0 <= w
+          invariant k > w || w == i || is_alnum(text[w])
+          invariant forall q in w..k: is_alnum(text[q])
+          decreases i - k
+        {
+          k = k + 1;
+        }
+        if k > w && !dropped(text, w, k) {
+          s = push_word(move s, text, w, k, count);
+          count = count + 1;
+        }
+      }
+    }
+  }
+  let mut e: i64 = len(s);
+  while e > 0 && string_byte(s, e - 1) == 45
+    invariant 0 <= e && e <= len(s)
+    invariant e == len(s) || s[e] == 45
+    decreases e
+  {
+    e = e - 1;
+  }
+  s = string_truncate(move s, e);
+  if len(s) == 0 {
+    s = string_push_str(move s, "task");
+  }
+  return move s;
+}
