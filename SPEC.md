@@ -2391,6 +2391,20 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   is implied by the types, so their generated Rust and their entry cost are unchanged (the `mostly` / `capture` checks
   are the soundness cost of `i64` host inputs; `--trust-callers` removes them). Test:
   [implied requires](tests/spec/r6f_13_implied_requires.pruv).
+- R-6f-14 **Branch-free entry `forall` checks over `Vec<i64>` (CONTRACT-ENTRY LMAPI-N2, 2026-12-04).** In a verified
+  Rust build the run-time check of a `forall` clause takes the P3 branch-free prefilter (a loop with no early exit and
+  unchecked reads that the compiler can vectorize) also when the clause reads a `Vec<i64>` parameter `v[k + c]` and when
+  a bound is a negated literal or named constant (`-LIMIT`). The prefilter runs only when the range fits `i64`, every
+  read is in bounds and the range is no longer than the remaining contract iteration budget; it then charges the budget
+  exactly as the scalar loop would. When it fails (or a guard does not hold) the scalar loop runs, so a bad host input
+  still stops the call before the body with the same `pruv: requires violated` message, and every element is still
+  checked. `--no-verify` and LLVM entries are unchanged. Scalar range clauses on `i64` inputs (browser `mostly`, screen
+  `capture`) stay: they are the soundness cost of unchecked `i64` host inputs (`--trust-callers` removes them).
+  A Rust entry check (also with `--no-verify`) reads an integer or `bool` field of a struct parameter (also `inout`)
+  from the parameter itself, widening only that field, instead of copying the whole struct into the `i128` contract
+  mirror; the values compared and the message are the same.
+  Tests: [prefilter](tests/spec/r6f_14_vec_forall_prefilter.pruv), [scalar kept](tests/spec/r6f_14_scalar_kept.pruv),
+  [field direct](tests/spec/r6f_14_field_direct.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run

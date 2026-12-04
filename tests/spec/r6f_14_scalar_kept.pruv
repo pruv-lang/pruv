@@ -1,0 +1,10 @@
+// spec: R-6f-14 reject
+// A forall the prefilter cannot read branch-free keeps the scalar contract loop: a `Vec<bool>` element, a call in
+// the body, or arithmetic on an element. The message of a bad host input is the same either way.
+pub fn g(v: Vec<i64>, b: Vec<bool>) -> i64
+  requires len(v) < 1000 && len(b) < 1000
+  requires forall q in 0..len(b): b[q]
+  requires forall q in 0..len(v): v[q] + 1 > 0
+{
+  return len(v);
+}

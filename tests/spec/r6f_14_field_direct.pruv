@@ -1,0 +1,25 @@
+// spec: R-6f-14 accept
+// An entry check reads integer and bool fields of a plain struct parameter (also `inout`) directly, without the i128
+// mirror copy of the whole struct; a bad host value still stops the call before the body with the same message.
+pub struct Cap {
+  credits: i64,
+  starved: bool,
+  last: i64,
+  small: u8,
+}
+
+pub fn step(inout c: Cap, now: i64) -> i64
+  requires c.credits >= 0 && c.credits <= 1000 && now >= 0 && now <= 1000
+  requires !c.starved || (c.last >= 0 && c.last <= now)
+  requires c.small < 200
+  ensures c.credits == old(c).credits
+{
+  c.last = now;
+  return c.credits + i64(c.small);
+}
+
+pub fn peek(c: Cap) -> i64
+  requires c.credits <= 1000 && c.credits >= -5
+{
+  return c.credits;
+}

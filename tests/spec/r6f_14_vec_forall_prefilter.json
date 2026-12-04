@@ -1,0 +1,21 @@
+{
+  "gen_contains": [
+    "get_unchecked(pruv_j1 as usize)",
+    "get_unchecked(pruv_j2 as usize)"
+  ],
+  "run": {
+    "backends": ["rust"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": [
+      "6",
+      "0",
+      "pruv: requires violated: crate::total: forall q in 0..len(v): ((-1000 <= v[q]) && (v[q] <= 1000))",
+      "pruv: requires violated: crate::total: forall q in 0..len(v): ((-1000 <= v[q]) && (v[q] <= 1000))",
+      "pruv: requires violated: crate::total: forall q in 0..len(v): ((-1000 <= v[q]) && (v[q] <= 1000))",
+      "pruv: requires violated: crate::total: forall q in 0..len(v): ((-1000 <= v[q]) && (v[q] <= 1000))",
+      "pruv: requires violated: crate::total: forall q in 0..len(w): (((-1000 <= w[q]) && (w[q] <= 1000)) && (lo <= w[q]))",
+      "pruv: requires violated: crate::total: forall q in 0..len(w): (((-1000 <= w[q]) && (w[q] <= 1000)) && (lo <= w[q]))"
+    ]
+  }
+}
