@@ -1,0 +1,214 @@
+// LMAP-DJ: Lair 125f84be src/backend/engine-import/bound.ts, `sessionThreads`, `excludedFromBound`,
+// `boundSessionIndex` and `boundThreadIndex`, in the shape of hand/boundidx.rs. Sessions are per-field lists
+// (README.md "Entries"); forks and slots are flat lists cut by cumulative ends. The generator is one loop that builds
+// each `engine:thread` key in yield order (origin, forks, cli, slots) and keeps it when a local HashSet<String>
+// (LG-SET-1) has not seen it. `bound_thread_keys` is the Set in insertion order, `bound_session_of` the Map's
+// first-wins session index per key (the host maps it to the session id, LG16-F2).
+
+pub struct Bound { keys: Vec<String>, at: Vec<i64> }
+
+// excludedFromBound: `session.temporary === true || isTemporary(session.id)`
+pub fn excluded_from_bound(temporary: bool, host_temporary: bool) -> bool
+  ensures result == (temporary || host_temporary)
+{
+  return temporary || host_temporary;
+}
+
+// `slot.split(':', 1)[0]`: the byte index of the first ':' (or the length)
+fn colon_at(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+  ensures result == len(s) || s[result] == 58
+  ensures forall q in 0..result: s[q] != 58
+{
+  let mut i: i64 = 0;
+  while i < len(s) && s[i] != 58
+    invariant 0 <= i && i <= len(s)
+    invariant forall q in 0..i: s[q] != 58
+    decreases len(s) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// `${engine}:${thread}`
+// (a text over 2^39 bytes cannot reach here from a real host; it gives "" instead of a key, KD-3)
+fn key(engine: str, thread: str) -> String ! alloc
+{
+  if len(engine) >= 549755813888 || len(thread) >= 549755813888 {
+    return string_new();
+  }
+  let mut k: String = string_with_capacity(len(engine) + 1 + len(thread));
+  k = string_push_str(move k, engine);
+  k = string_push_char(move k, 58);
+  k = string_push_str(move k, thread);
+  return move k;
+}
+
+// the cli key: `session.engine ?? 'codex'` ("" is absent, KD-2)
+fn cli_key(engine: str, cli: str) -> String ! alloc
+{
+  if len(engine) == 0 {
+    return key("codex", cli);
+  }
+  return key(engine, cli);
+}
+
+// a slot key: the engine is the slot name up to its first ':'
+fn slot_key(slot: str, thread: str) -> String ! alloc
+{
+  let c: i64 = colon_at(slot);
+  return key(subview(slot, 0, c), thread);
+}
+
+fn is_empty(s: str) -> bool
+  ensures result == (len(s) == 0)
+{
+  return len(s) == 0;
+}
+
+// the keys of all non-excluded sessions, first seen first, and the session index that first bound each
+fn walk(temporary: [i64], host_temporary: [i64], engine: Vec<String>, origin_engine: Vec<String>,
+        origin_thread: Vec<String>, fork_end: [i64], forks: Vec<String>, cli: Vec<String>, slot_end: [i64],
+        slot: Vec<String>, slot_thread: Vec<String>) -> Bound ! alloc
+  requires len(temporary) <= 1000000000 && len(forks) <= 1000000000 && len(slot) <= 1000000000
+  requires len(host_temporary) == len(temporary) && len(engine) == len(temporary)
+  requires len(origin_engine) == len(temporary) && len(origin_thread) == len(temporary)
+  requires len(fork_end) == len(temporary) && len(cli) == len(temporary) && len(slot_end) == len(temporary)
+  requires len(slot_thread) == len(slot)
+  requires forall k in 0..len(fork_end): 0 <= fork_end[k] && fork_end[k] <= len(forks)
+  requires forall k in 0..len(slot_end): 0 <= slot_end[k] && slot_end[k] <= len(slot)
+  requires forall k in 1..len(fork_end): fork_end[k - 1] <= fork_end[k]
+  requires forall k in 1..len(slot_end): slot_end[k - 1] <= slot_end[k]
+  ensures len(result.at) == len(result.keys)
+  ensures len(result.at) <= 2 * len(temporary) + len(forks) + len(slot)
+  ensures forall k in 0..len(result.at): 0 <= result.at[k] && result.at[k] < len(temporary)
+  ensures forall k in 0..len(result.at): temporary[result.at[k]] != 1 && host_temporary[result.at[k]] != 1
+  ensures forall k in 1..len(result.at): result.at[k - 1] <= result.at[k]
+{
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut keys: Vec<String> = vec_new::<String>();
+  let mut at: Vec<i64> = vec_new::<i64>();
+  let n: i64 = len(temporary);
+  let mut fp: i64 = 0;
+  let mut sp: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant 0 <= fp && fp <= len(forks) && 0 <= sp && sp <= len(slot)
+    invariant len(at) == len(keys) && len(seen) <= len(at)
+    invariant len(at) <= 2 * i + fp + sp
+    invariant i == 0 ==> (fp == 0 && sp == 0)
+    invariant i > 0 ==> (fp == fork_end[i - 1] && sp == slot_end[i - 1])
+    invariant forall k in 0..len(at): 0 <= at[k] && at[k] < i
+    invariant forall k in 0..len(at): temporary[at[k]] != 1 && host_temporary[at[k]] != 1
+    invariant forall k in 1..len(at): at[k - 1] <= at[k]
+    decreases n - i
+  {
+    let f0: i64 = fp;
+    let s0: i64 = sp;
+    fp = fork_end[i];
+    sp = slot_end[i];
+    if !excluded_from_bound(temporary[i] == 1, host_temporary[i] == 1) {
+      if !is_empty(vec_get::<String>(origin_engine, i)) {
+        let ko: String = key(vec_get::<String>(origin_engine, i), vec_get::<String>(origin_thread, i));
+        if !set_contains::<String>(seen, ko) {
+          let _a: bool = set_insert::<String>(inout seen, ko);
+          keys = vec_push::<String>(move keys, move ko);
+          at = vec_push::<i64>(move at, i);
+        }
+        let mut j: i64 = f0;
+        while j < fp
+          invariant f0 <= j && j <= fp
+          invariant len(at) == len(keys) && len(seen) <= len(at)
+          invariant len(at) <= 2 * i + 1 + j + s0
+          invariant forall k in 0..len(at): 0 <= at[k] && at[k] <= i
+          invariant forall k in 0..len(at): temporary[at[k]] != 1 && host_temporary[at[k]] != 1
+          invariant forall k in 1..len(at): at[k - 1] <= at[k]
+          decreases fp - j
+        {
+          let kf: String = key(vec_get::<String>(origin_engine, i), vec_get::<String>(forks, j));
+          if !set_contains::<String>(seen, kf) {
+            let _b: bool = set_insert::<String>(inout seen, kf);
+            keys = vec_push::<String>(move keys, move kf);
+            at = vec_push::<i64>(move at, i);
+          }
+          j = j + 1;
+        }
+      }
+      if !is_empty(vec_get::<String>(cli, i)) {
+        let kc: String = cli_key(vec_get::<String>(engine, i), vec_get::<String>(cli, i));
+        if !set_contains::<String>(seen, kc) {
+          let _c: bool = set_insert::<String>(inout seen, kc);
+          keys = vec_push::<String>(move keys, move kc);
+          at = vec_push::<i64>(move at, i);
+        }
+      }
+      let mut j: i64 = s0;
+      while j < sp
+        invariant s0 <= j && j <= sp
+        invariant len(at) == len(keys) && len(seen) <= len(at)
+        invariant len(at) <= 2 * i + 2 + fp + j
+        invariant forall k in 0..len(at): 0 <= at[k] && at[k] <= i
+        invariant forall k in 0..len(at): temporary[at[k]] != 1 && host_temporary[at[k]] != 1
+        invariant forall k in 1..len(at): at[k - 1] <= at[k]
+        decreases sp - j
+      {
+        if !is_empty(vec_get::<String>(slot_thread, j)) {
+          let ks: String = slot_key(vec_get::<String>(slot, j), vec_get::<String>(slot_thread, j));
+          if !set_contains::<String>(seen, ks) {
+            let _d: bool = set_insert::<String>(inout seen, ks);
+            keys = vec_push::<String>(move keys, move ks);
+            at = vec_push::<i64>(move at, i);
+          }
+        }
+        j = j + 1;
+      }
+    }
+    i = i + 1;
+  }
+  return Bound { keys: move keys, at: move at };
+}
+
+// boundThreadIndex: the unique `engine:thread` keys in first-seen order (the host builds the Set)
+pub fn bound_thread_keys(temporary: [i64], host_temporary: [i64], engine: Vec<String>, origin_engine: Vec<String>,
+                         origin_thread: Vec<String>, fork_end: [i64], forks: Vec<String>, cli: Vec<String>,
+                         slot_end: [i64], slot: Vec<String>, slot_thread: Vec<String>) -> Vec<String> ! alloc
+  requires len(temporary) <= 1000000000 && len(forks) <= 1000000000 && len(slot) <= 1000000000
+  requires len(host_temporary) == len(temporary) && len(engine) == len(temporary)
+  requires len(origin_engine) == len(temporary) && len(origin_thread) == len(temporary)
+  requires len(fork_end) == len(temporary) && len(cli) == len(temporary) && len(slot_end) == len(temporary)
+  requires len(slot_thread) == len(slot)
+  requires forall k in 0..len(fork_end): 0 <= fork_end[k] && fork_end[k] <= len(forks)
+  requires forall k in 0..len(slot_end): 0 <= slot_end[k] && slot_end[k] <= len(slot)
+  requires forall k in 1..len(fork_end): fork_end[k - 1] <= fork_end[k]
+  requires forall k in 1..len(slot_end): slot_end[k - 1] <= slot_end[k]
+  ensures len(result) <= 2 * len(temporary) + len(forks) + len(slot)
+{
+  let b: Bound = walk(temporary, host_temporary, engine, origin_engine, origin_thread, fork_end, forks, cli, slot_end,
+                      slot, slot_thread);
+  return move b.keys;
+}
+
+// boundSessionIndex: per key of bound_thread_keys, the index of the first session binding it (the host maps it to an id)
+pub fn bound_session_of(temporary: [i64], host_temporary: [i64], engine: Vec<String>, origin_engine: Vec<String>,
+                        origin_thread: Vec<String>, fork_end: [i64], forks: Vec<String>, cli: Vec<String>,
+                        slot_end: [i64], slot: Vec<String>, slot_thread: Vec<String>) -> Vec<i64> ! alloc
+  requires len(temporary) <= 1000000000 && len(forks) <= 1000000000 && len(slot) <= 1000000000
+  requires len(host_temporary) == len(temporary) && len(engine) == len(temporary)
+  requires len(origin_engine) == len(temporary) && len(origin_thread) == len(temporary)
+  requires len(fork_end) == len(temporary) && len(cli) == len(temporary) && len(slot_end) == len(temporary)
+  requires len(slot_thread) == len(slot)
+  requires forall k in 0..len(fork_end): 0 <= fork_end[k] && fork_end[k] <= len(forks)
+  requires forall k in 0..len(slot_end): 0 <= slot_end[k] && slot_end[k] <= len(slot)
+  requires forall k in 1..len(fork_end): fork_end[k - 1] <= fork_end[k]
+  requires forall k in 1..len(slot_end): slot_end[k - 1] <= slot_end[k]
+  ensures len(result) <= 2 * len(temporary) + len(forks) + len(slot)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(temporary)
+  ensures forall k in 0..len(result): temporary[result[k]] != 1 && host_temporary[result[k]] != 1
+  ensures forall k in 1..len(result): result[k - 1] <= result[k]
+{
+  let b: Bound = walk(temporary, host_temporary, engine, origin_engine, origin_thread, fork_end, forks, cli, slot_end,
+                      slot, slot_thread);
+  return move b.at;
+}

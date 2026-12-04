@@ -1,0 +1,72 @@
+# LMAP-DJ — bound engine thread index (Lair `engine-import/bound.ts`)
+
+Lair commit `125f84be`.
+
+| Piece | Lair file:line | Here |
+|---|---|---|
+| `sessionThreads` | `src/backend/engine-import/bound.ts:15` | the body of `fn walk` (no generator: one loop per session builds each key in yield order: origin, forks, cli, slots) + `fn key`, `fn cli_key`, `fn slot_key`, `fn colon_at` |
+| `excludedFromBound` | `src/backend/engine-import/bound.ts:30` | `pub fn excluded_from_bound(temporary: bool, host_temporary: bool) -> bool` |
+| `boundSessionIndex` | `src/backend/engine-import/bound.ts:35` | `pub fn bound_session_of(...) -> Vec<i64>` |
+| `boundThreadIndex` | `src/backend/engine-import/bound.ts:48` | `pub fn bound_thread_keys(...) -> Vec<String>` |
+
+Not ported: the `isTemporary` callback (the host calls it and passes `host_temporary`), the `Iterable` / `Map` / `Set`
+plumbing, the `BoundThread` object.
+
+Files: `hand/boundidx.rs` (hand Rust, written first), `root.pruv` (the port, same structure), `harness.rs` (cases +
+perf), `judge.mjs` (Node judge on the exact Lair lines), `run.py` (runner), `pruv.json`.
+
+## Entries
+
+Sessions are per-field lists (LMAPAM-P1), one element per session in iteration order:
+
+- `temporary: [i64]` — 1 when `session.temporary === true`, else 0; `host_temporary: [i64]` — 1 when the host's
+  `isTemporary(session.id)` is true.
+- `engine: Vec<String>` — `session.engine` ("" when absent).
+- `origin_engine`, `origin_thread: Vec<String>` — `externalThread.engine` / `.thread` ("" engine = no externalThread).
+- `fork_end: [i64]`, `forks: Vec<String>` — all sessions' `externalThread.forks` flattened; session i's forks are
+  `forks[fork_end[i-1]..fork_end[i]]` (cumulative ends, `fork_end[-1]` = 0).
+- `cli: Vec<String>` — `terminal?.cliSession` ("" when absent).
+- `slot_end: [i64]`, `slot`, `slot_thread: Vec<String>` — `Object.entries(engineThreads ?? {})` flattened in that order
+  (the host reads the object, so integer-like slot names come first, ascending), `slot_thread` = `bound?.threadId` (""
+  when absent).
+
+`bound_thread_keys` returns the unique `engine:thread` keys in first-seen order (= the Set's insertion order; the host
+builds the Set). `bound_session_of` returns, for each of those keys, the index of the first session that binds it (= the
+Map's first-wins value; the host maps index → session id). The seen set is a local `HashSet<String>` (LG-SET-1); no
+`HashSet` result (LMAPCF-G3) and no `String` map values (LG16-F2).
+
+The `requires` pin the boundaries: per-session lists have the same length, `slot_thread` matches `slot`, the ends lie in
+`0..=len(list)` and do not decrease. `bound_session_of` ensures each index is in range, never names an excluded session,
+and does not decrease; both entries ensure at most `2 * sessions + forks + slots` results.
+
+## Intent / bug / accident
+
+| Row | TS | Port | Kind |
+|---|---|---|---|
+| KD-1 | `if (origin)`: an `externalThread` with `engine: ""` yields `:thread` and `:fork` keys | "" engine = no externalThread; spec judge `if (origin && origin.engine)` | accident (EngineId is never "") |
+| KD-2 | `session.engine ?? 'codex'`: `engine: ""` gives `:cli` | "" = absent → `codex:cli`; spec judge `session.engine \|\| 'codex'` | accident (EngineId is never "") |
+| KD-3 | any length | a text of 2^39 bytes or more gives "" instead of a key (the `string_with_capacity` / `push_str` bound) | unreachable from a real host; not in the cases |
+
+`spec_bound.ts` is `bound.ts` with the KD-1 and KD-2 edits; every case where `bound.ts` and the spec differ must meet one
+of those rows (run.py asserts it), and the port is compared against the spec.
+
+## How to run
+
+```
+python3 bench/l3/boundidx/run.py                    # cases, mutants, perf (needs /Users/spica4345/Projects/lair at 125f84be)
+python3 bench/l3/boundidx/run.py --only cases       # or mutants / perf
+python3 bench/l3/boundidx/run.py --random 3000      # random cases on top of the edge set (default)
+python3 bench/l3/boundidx/run.py --lair-copy DIR    # DIR/src/backend/engine-import/bound.ts as it is at 125f84be
+```
+
+On the PC Linux lane: `bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/boundidx/run.py --only cases
+--lair-copy <copy>'` (exit 90–93 = no lane, run on the Mac). The compiler is `PRUVC_RS` or the worktree
+`pruvc-rs/target/release/pruvc`. `run.py` asserts each TS block (LMAP-O form: the exact source lines) occurs exactly once
+in `bound.ts`, writes them to `work/lair/bound.ts` and the KD-edited `spec_bound.ts`, builds both back ends, and compares
+every case line (`keys|indices`) against the judge. The judge also checks that the Map's key order equals the Set's.
+
+## Structure vs hand Rust
+
+Same functions (`excluded_from_bound`, `colon_at`, `key`, `cli_key`, `slot_key`, `walk` returning `Bound { keys, at }`,
+the two entries), same loops (one scan in `colon_at`; in `walk` the session loop with the fork and slot loops inside),
+same branches in the same order. `is_empty(s)` in Pruv is `String::is_empty` in hand Rust.
