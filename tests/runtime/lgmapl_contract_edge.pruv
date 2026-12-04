@@ -24,7 +24,7 @@ pub fn run(k: i64) -> i64 ! alloc
   m = map_insert::<i64, bool>(move m, k, true);
   let mut t: HashMap<String, i64> = map_new::<String, i64>();
   t = map_insert::<String, i64>(move t, string_from("x"), 3);
-  if a && b && set_contains::<String>(s, "x") && set_contains::<i64>(n, k) && map_contains::<i64, bool>(m, k) {
+  if a && b && map_contains::<i64, bool>(m, k) {
     return has_both(s, n, k) * 10 + pick(m, t, k) - k * 10;
   }
   return -1;

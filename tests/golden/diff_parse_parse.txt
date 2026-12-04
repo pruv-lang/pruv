@@ -4952,7 +4952,7 @@ mutate|tests/runtime/lgaps18_word_mask.pruv	6 cases: error parse/syntax 3, ok 2,
 mutate|tests/runtime/lgaps20_option_fixed.pruv	6 cases: error parse/syntax 3, ok 2, error parse/string_character 1	0/parse=2752190687fe	1/parse=d816202017cf	2/parse=31ba5f880dd1	3/parse=cadb6ae410a4	4/parse=f2e251e3aa4a	5/parse=f78d94b74cad
 mutate|tests/runtime/lgaps9_str_bytes.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=58d943bfa4bb	1/parse=1a42a5ee0a09	2/parse=ec0f12fe6472	3/parse=af1c8ce6927f	4/parse=b992caa12cf0	5/parse=786783f17200
 mutate|tests/runtime/lgllvm5_take_bytes_fail.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=78ccb892de73	1/parse=71a5be9e274f	2/parse=42f4e34f28a6	3/parse=44f95487f245	4/parse=7768d413b71a	5/parse=062f0d51562e
-mutate|tests/runtime/lgmapl_contract_edge.pruv	6 cases: error parse/syntax 3, ok 3	0/parse=ee2352f9fd2c	1/parse=4d6a80e037cc	2/parse=1434a38f7a84	3/parse=b64c99747152	4/parse=6d59548477f4	5/parse=75f125f78b86
+mutate|tests/runtime/lgmapl_contract_edge.pruv	6 cases: ok 3, error parse/syntax 2, error parse/generic_syntax 1	0/parse=ee2352f9fd2c	1/parse=cf16ada6c01c	2/parse=1434a38f7a84	3/parse=379574c22dd7	4/parse=6d59548477f4	5/parse=87512429ac1b
 mutate|tests/runtime/lgmapl_contract_oob.pruv	6 cases: ok 3, error parse/syntax 2, error parse/bad_char 1	0/parse=f58a4693089f	1/parse=b2f245805082	2/parse=1817df4acb00	3/parse=cd803313ee06	4/parse=ee2352f9fd2c	5/parse=5707489348b3
 mutate|tests/runtime/lgmapl_map_contains.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=eff18fd2d846	1/parse=f230aa2759d8	2/parse=eb7aeb2d9c46	3/parse=09f078c2459f	4/parse=902f99ece109	5/parse=6cd00e3064aa
 mutate|tests/runtime/lgmapl_set_param.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=4684940a00e0	1/parse=008be328f06e	2/parse=fdad07173fdf	3/parse=03cc58737e33	4/parse=c86717f3961c	5/parse=daec0f940287
@@ -5762,7 +5762,7 @@ runtime|tests/runtime/lgaps18_word_mask.pruv	1 case: ok 1	parse=1e40e69965cf
 runtime|tests/runtime/lgaps20_option_fixed.pruv	1 case: ok 1	parse=b284bfda254c
 runtime|tests/runtime/lgaps9_str_bytes.pruv	1 case: ok 1	parse=dfe5e0f7e888
 runtime|tests/runtime/lgllvm5_take_bytes_fail.pruv	1 case: ok 1	parse=e7d242a0c530
-runtime|tests/runtime/lgmapl_contract_edge.pruv	1 case: ok 1	parse=488b8d4a7418
+runtime|tests/runtime/lgmapl_contract_edge.pruv	1 case: ok 1	parse=430d25a4f1f3
 runtime|tests/runtime/lgmapl_contract_oob.pruv	1 case: ok 1	parse=d72fb4b6bf23
 runtime|tests/runtime/lgmapl_map_contains.pruv	1 case: ok 1	parse=10bc2a6b5171
 runtime|tests/runtime/lgmapl_set_param.pruv	1 case: ok 1	parse=a6d7735d160e

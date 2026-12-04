@@ -366,7 +366,13 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                 mask_membership(&mut x.right);
             }
             Expr::Call(c) => c.args.iter_mut().for_each(mask_membership),
-            Expr::Quant(q) => mask_membership(&mut q.body),
+            Expr::Quant(q) => {
+                mask_membership(&mut q.lo);
+                mask_membership(&mut q.hi);
+                mask_membership(&mut q.body);
+                q.triggers.iter_mut().for_each(mask_membership);
+            }
+            Expr::InoutArg(x) => mask_membership(&mut x.expr),
             Expr::Index(x) => {
                 mask_membership(&mut x.array);
                 mask_membership(&mut x.index);

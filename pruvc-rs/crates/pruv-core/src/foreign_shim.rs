@@ -342,8 +342,8 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
                     if FILE_OBSERVERS.contains(&c.name.as_str())
                         || PROC_OBSERVERS.contains(&c.name.as_str())
                         || ASYNC_OBSERVERS.contains(&c.name.as_str()) || NET_OBSERVERS.contains(&c.name.as_str())
-                        // LG-MAP-L: `--no-verify` checks a map_contains contract at run time
-                        || c.name == "map_contains"
+                        // LG-MAP-L: `--no-verify` checks a map_contains / set_contains contract at run time
+                        || c.name == "map_contains" || c.name == "set_contains"
                     {
                         visit(n);
                     }
