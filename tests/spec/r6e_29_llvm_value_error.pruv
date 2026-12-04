@@ -1,0 +1,53 @@
+// spec: R-6e-29 accept
+// LG-LLVM-5 (textout G3): on LLVM the error next to an owned String / Option<String> Ok payload may be a plain enum or
+// a value struct (stored by value after the owner, no drop); output and allocation balance match the Rust backend.
+enum Why { Empty, Long }
+struct At { pos: i64, hard: bool }
+
+fn pick(n: i64) -> Result<String, Why> ! alloc
+  requires -100 <= n && n <= 100
+{
+  if n == 0 { return Err::<String, Why>(Why::Empty); }
+  if n > 5 { return Err::<String, Why>(Why::Long); }
+  let mut s: String = string_new();
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && (k <= n || k == 0) && len(s) == 2 * k
+    decreases n - k
+  {
+    s = string_push_str(move s, "ab");
+    k = k + 1;
+  }
+  return Ok::<String, Why>(s);
+}
+
+fn find(n: i64) -> Result<Option<String>, At> ! alloc {
+  if n < 0 { return Err::<Option<String>, At>(At { pos: n, hard: n < -5 }); }
+  if n == 0 { return Ok::<Option<String>, At>(None::<String>); }
+  return Ok::<Option<String>, At>(Some::<String>(string_from("x")));
+}
+
+// a contract builds the error in its native layout (struct and bool errors next to a String Ok)
+fn checked(k: i64, h: bool) -> i64
+  requires err_val(Err::<String, At>(At { pos: k, hard: h })).pos == k && err_val(Err::<String, bool>(h)) == h
+  ensures result == k
+{
+  return k;
+}
+
+pub fn score(n: i64) -> i64 ! alloc
+  requires -100 <= n && n <= 100
+{
+  let r: Result<String, Why> = pick(n);
+  let mut v: i64 = 0;
+  match r {
+    Ok(s) => { v = len(s); }
+    Err(e) => { match e { Why::Empty => { v = -1; } Why::Long => { v = -2; } } }
+  }
+  let f: Result<Option<String>, At> = find(n - 3);
+  match f {
+    Ok(o) => { match o { Some(s) => { v = v + 100 * len(s); } None => { v = v + 1000; } } }
+    Err(a) => { if a.hard || a.pos < -100 || a.pos > 0 { v = v - 10000; } else { v = v + 10000 * a.pos; } }
+  }
+  return v + checked(0, n < 0);
+}

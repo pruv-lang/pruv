@@ -352,25 +352,12 @@ def harness_line(cs):
     return None                                            # R: judged by Node only
 
 
-# rs/llvm: the exact codegen error that makes a cell wait on a gap (checked, not assumed), as LMAP-O did for LG-25.
-# apply_orientation takes the pixel array (`take pixels: [u8]`, so orientation 1 hands the same buffer back as TS
-# does); rs/llvm has no owned-array entry parameter yet. The rest of the module (box_shrink's [u8] result included)
-# runs on rs/llvm from the same source with apply_orientation cut off its end, and the A cells wait.
-LLVM_WAIT = {'code': 'unsupported_type',
-             'message': 'crate::apply_orientation has a take array parameter, which needs the Rust backend'}
-APPLY_CUT = '\npub fn apply_orientation('
-APPLY_STUB = ('\npub fn apply_orientation(_p: Vec<u8>, _w: i64, _h: i64, _o: i64) -> Vec<u8> '
-              '{ unreachable!("rs/llvm: A cells wait on LLVM_WAIT") }\n')
-
-
-def build(backend, src, tag, manifest=None, stub=''):
+def build(backend, src, tag, manifest=None):
     out = WORK / tag
     out.mkdir(exist_ok=True)
     built = g.compile_pruv('rs', str(src), str(out), backend, ['--manifest', str(manifest or HERE / 'pruv.json')])
     if built['rc']:
         return None, built['errors'] or built['stderr']
-    if stub:
-        Path(built['rs']).write_text(Path(built['rs']).read_text() + stub)
     extra = []
     if built['ll']:
         extra, err = g.build_llvm_objects(built['ll'], 'jpegorient', str(out))
@@ -422,44 +409,14 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv'), case_file=None):
     return diffs, None
 
 
-def llvm_cut():
-    """If rs/llvm rejects root.pruv with exactly LLVM_WAIT, build root.pruv minus apply_orientation (cut off the end of
-    the file) with a stub for the harness; else None."""
-    exe, err = build('llvm', HERE / 'root.pruv', 'rs_llvm')
-    if not err:
-        return exe, None
-    if not (isinstance(err, list) and len(err) == 1 and all(err[0].get(k) == v for k, v in LLVM_WAIT.items())):
-        return None, err
-    print(f"rs/llvm: wait: {err[0]['stage']}/{err[0]['code']} at root.pruv:{err[0]['line']}: {err[0]['message']}")
-    src = (HERE / 'root.pruv').read_text()
-    assert src.count(APPLY_CUT) == 1
-    cut = WORK / 'llvm_cut'
-    cut.mkdir(exist_ok=True)
-    (cut / 'root.pruv').write_text(src[:src.index(APPLY_CUT)] + '\n')
-    (cut / 'pruv.json').write_text((HERE / 'pruv.json').read_text())
-    exe, err = build('llvm', cut / 'root.pruv', 'rs_llvm_cut', cut / 'pruv.json', APPLY_STUB)
-    return exe, err
-
-
 def run_cases(cases, expect):
     failed = False
     for _, backend in c.PAIRS:
-        if backend == 'llvm':
-            exe, err = llvm_cut()
-        else:
-            exe, err = build(backend, HERE / 'root.pruv', f'rs_{backend}')
+        exe, err = build(backend, HERE / 'root.pruv', f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
-        if backend == 'llvm' and 'cut' in str(exe):
-            keep = [i for i, cs in enumerate(cases) if cs['p'] != 'A']
-            print(f'rs/llvm: {len(cases) - len(keep)} A cells wait (apply_orientation cut)')
-            cases_b, expect_b = [cases[i] for i in keep], [expect[i] for i in keep]
-            (WORK / 'cases_llvm.txt').write_text('\n'.join(harness_line(cs) for cs in cases_b) + '\n')
-            diffs, err = compare(exe, cases_b, expect_b, case_file=WORK / 'cases_llvm.txt')
-            cases_show = cases_b
-        else:
-            diffs, err = compare(exe, cases, expect)
-            cases_show = cases
+        diffs, err = compare(exe, cases, expect)
+        cases_show = cases
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
         by, count = {}, {}
@@ -518,13 +475,12 @@ def run_mutants(cases, expect):
 # ---------------------------------------------------------------- perf
 def run_perf():
     for _, backend in c.PAIRS:
-        exe, err = llvm_cut() if backend == 'llvm' else build(backend, HERE / 'root.pruv', f'rs_{backend}')
-        cut = 'cut' in str(exe)
+        exe, err = build(backend, HERE / 'root.pruv', f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
         for n in args.sizes.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), n] + (['shrink'] if cut else []), capture_output=True, text=True, timeout=3600)
+            p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=3600)
             if p.returncode:
                 print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
             for line in p.stdout.splitlines():

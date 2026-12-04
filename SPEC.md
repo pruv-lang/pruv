@@ -1285,10 +1285,14 @@ fn tree_count(t: Tree) -> i64
   (`type/foreign_loop_move`). Returning an owned local array as `return x` remains legal.
   Rust uses `Vec<T>` for a `take` array parameter and emits the moved value directly without copying.
   The verifier charges zero units for the move itself. LLVM moves local arrays by emptying
-  the source slot. Both backends support internal `take` array parameters. LLVM rejects them on host
-  entries with `codegen/unsupported_type`.
+  the source slot. Both backends support internal `take` array parameters. On a host entry LLVM takes
+  `take [u8]` from a Rust caller (LG-LLVM-5, LMAPAL-G3) when the entry has no `inout` and no tuple parameter: the
+  binding hands its `Vec<u8>` over as an owned `{ ptr, len, cap }` descriptor (checked, registered as a take handoff,
+  read and aliasing parameters are checked against its capacity), and the body owns it as an internal `take`.
+  Other host `take` arrays, a `take [u8]` next to `inout`, and C entries stay `codegen/unsupported_type`.
   Tests: [field and payload](tests/spec/r6e_12_field_move.pruv),
   [take parameter](tests/spec/r6e_12_take_param.pruv), [LLVM](tests/spec/r6e_12_llvm_move.pruv),
+  [LLVM host take [u8]](tests/spec/r6e_12_llvm_take_bytes.pruv), [reject next to inout](tests/spec/r6e_12_llvm_take_bytes_inout.pruv),
   [use after move](tests/spec/r6e_12_use_after_move.pruv), [borrowed parameter](tests/spec/r6e_12_borrowed_param.pruv),
   [inout parameter](tests/spec/r6e_12_inout_param.pruv), [bare field initializer](tests/spec/r6e_12_bare_var.pruv),
   [move in dead code](tests/spec/r6e_12_dead_move.pruv), [take parameter in a contract](tests/spec/r6e_12_take_contract_index.pruv),
@@ -1535,11 +1539,14 @@ fn tree_count(t: Tree) -> i64
   read parameter as `&Option<String>`. The proof story is the LG11 one: the verifier models the value as an
   Option / Result of a `String` value, and the ownership pass (not the verifier) rules out a use after a move. LLVM
   (SD-LANG-10): the option is its tag followed by the inline `String` owner; clone, drop, the constructor move, contracts
-  over `some_val` and the owned `match` / `if let` run, so the R-6e-29 runtime samples run on both backends.
+  over `some_val` and the owned `match` / `if let` run, so the R-6e-29 runtime samples run on both backends. The
+  error next to an owned Ok payload may be an integer, a bool, or a plain value enum / struct (LG-LLVM-5, textout G3):
+  it is stored by value after the owner and has no drop. A `String` error there stays `codegen/unsupported_type` on LLVM.
   Tests: [enum payload](tests/spec/r6e_29_enum_payload.pruv), [Result field](tests/spec/r6e_29_result_field.pruv), [not Copy](tests/spec/r6e_29_record_not_copy.pruv), [runtime](tests/runtime/r6e_29_string_value.pruv), [accept](tests/spec/r6e_29_owned_value.pruv),
   [rejects](tests/spec/r6e_29_reuse_after_match.pruv), [ctor move](tests/spec/r6e_29_ctor_moves.pruv),
   [read param](tests/spec/r6e_29_read_param_match.pruv), [Vec element](tests/spec/r6e_29_vec_elem.pruv),
-  [nested Option](tests/spec/r6e_29_nested_option.pruv).
+  [nested Option](tests/spec/r6e_29_nested_option.pruv), [LLVM value error](tests/spec/r6e_29_llvm_value_error.pruv),
+  [LLVM String error](tests/spec/r6e_29_llvm_owned_error.pruv).
 - R-6e-29b **Untyped constructors of an owned `String` value (SD-LANG-2, 2026-12-01).** Where the expected type
   (a `let` annotation, a `return`, an argument, a field, an assignment target or an enclosing constructor's payload)
   is `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>`, an untyped `Some(x)` / `None` / `Ok(x)` /
@@ -1836,7 +1843,7 @@ fn tree_count(t: Tree) -> i64
   failing entry check of a contract that reads it, as other `take` owners) unless the body moved it on; a check
   failing in the body (a domain or bounds check, a `substr` / string slice check, a return or call cost check) frees
   every `take` owner the function still holds before the stop (an owned descriptor, an `Option<P>`, a native vec of
-  handoff records; a `take` array parameter is Rust-only on LLVM) (SD-LANG-19: a moved owner left its slot, so it is not
+  handoff records; a host `take [u8]` descriptor) (SD-LANG-19: a moved owner left its slot, so it is not
   freed again; a call's moved arguments stay the caller's until the call, and a failing return cost check also frees
   the pending result) ([body check](tests/runtime/sdl19_take_fail_body.pruv),
   [return cost check](tests/runtime/sdl19_take_fail_cost.pruv), [call cost check](tests/runtime/sdl19_take_call_cost.pruv),

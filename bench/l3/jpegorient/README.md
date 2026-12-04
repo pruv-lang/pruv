@@ -76,7 +76,7 @@ orientations, 2000x1500), `R` the integer forms against the TS float forms (Node
 ## Results (seed 1, default --random 3000)
 
 - rs/rust: 6819 cases (C 1, J 311, O 3115, T 1696, B 858, A 838), 0 unexplained differences.
-- rs/llvm: 5981 cases (all but A), 0 unexplained differences. A waits (G3).
+- rs/llvm: 6819 cases (C 1, J 311, O 3115, T 1696, B 858, A 838), 0 unexplained differences (G3 closed, LG-LLVM-5).
 - Mutants (14, rs/rust): 11 detected by cases, 3 rejected by the verifier (`orient_no_clamp` index_oob,
   `shrink_edge_min0` invariant_entry, `apply_swap_ge6` call_requires). 0 survived.
 - Perf (PC Linux lane 1, 20 cores, load ~2-7, median of 9 rounds, ratio Pruv / hand, allocations equal on every row):
@@ -99,5 +99,5 @@ orientations, 2000x1500), `R` the integer forms against the TS float forms (Node
 |---|---|---|
 | G1 | A `{data, width, height}` result is one `[u8]` entry plus width / height entries (LMAPAH-G1 / LG-11 family). | `oriented_width` / `oriented_height` |
 | G2 | A `pub const` is not a host-visible item of the generated Rust (`pruv_const_..._IMAGE_LONG_SIDE`, private). | `image_long_side()` in both |
-| G3 | rs/llvm: `codegen/unsupported_type` "crate::apply_orientation has a take array parameter, which needs the Rust backend". The `[u8]` result of `box_shrink` runs on rs/llvm. | run.py checks the exact error, builds root.pruv minus `apply_orientation`, A cells wait |
+| G3 | closed (LG-LLVM-5, LMAPAL-G3): rs/llvm takes `take pixels: [u8]` from the Rust caller as an owned `Vec<u8>` descriptor. | full root on rs/llvm, A cells run |
 | LG-20 | `shrinkJpeg`: jpeg-js and the f64 scale size. | not ported |

@@ -78,10 +78,18 @@ fn owns_positive(t: &str) -> bool {
     if !is_gopt(t) { return false; }
     let (value, error) = g_args(t);
     if t.starts_with("result<") {
-        return error == "i64" && matches!(value, "string" | "option<string>");
+        return value_error_key(error) && matches!(value, "string" | "option<string>");
     }
     matches!(value, ARRAY_F64 | "vec<f64>" | "string" | "vec<string>" | "array" | "array_u8" | "array_u16")
         || crate::gtype::key_is_scalar_vec(value)
+}
+
+/// textout G3 (LG-LLVM-5): the error of an owned-Ok Result may be any integer, bool, or a plain (non-generic) user enum
+/// or struct; it is stored by value next to the Ok slot and has no drop. `typed_result_llvm_error` refuses a user type
+/// that owns a buffer (not `gtype::is_value`).
+fn value_error_key(error: &str) -> bool {
+    error == "bool" || crate::intwidth::of(error).is_some_and(|w| !w.is_char())
+        || crate::emit_common::is_user_key(error) && !error.contains('<')
 }
 
 fn owned_sum(t: &str) -> bool {
@@ -1557,6 +1565,14 @@ pub fn has_inout(f: &Function) -> bool {
 
 pub fn has_take_array(f: &Function) -> bool {
     f.params.iter().any(|p| p.take && is_array_name(&p.ty))
+}
+
+/// LMAPAL-G3: a host entry whose take arrays are all `[u8]` (no inout, no tuple parameter) takes each one as an owned
+/// `{ ptr, len, cap }` descriptor (the Rust binding's `Vec<u8>`) handed to the body's (a, n, c) parameter
+pub(crate) fn host_take_bytes(f: &Function) -> bool {
+    has_take_array(f) && !has_inout(f)
+        && f.params.iter().all(|p| !(p.take && is_array_name(&p.ty)) || p.ty == "array_u8")
+        && !f.params.iter().any(|p| crate::gtype::is_tuple_name(&p.ty))
 }
 
 /// Legacy functions with extended, inout, take-array or unsupported integer signatures use only internal entry points.
@@ -9626,7 +9642,8 @@ impl<'a> FnGen<'a> {
                         let p = self.cx(arg)?;
                         self.load(&V::agg(p, payload))?
                     } else {
-                        if payload == "i64" { self.g9_real(arg, Some(payload))? } else { self.cev(arg)? }
+                        // a value error (i64, bool, value enum / struct) is stored in its native (code form) layout
+                        if payload == "i64" || !pos { self.g9_real(arg, Some(payload))? } else { self.cev(arg)? }
                     };
                     if pos { raw = self.op(format!("insertvalue {} {raw}, i1 true, 0", lty(ty)))?; }
                     raw = self.put(&raw, ty, idx, &v, payload, false)?;
@@ -12902,7 +12919,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
         && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p)))
-        && !has_take_array(f)
+        && (!has_take_array(f) || host && host_take_bytes(f))
         && !f.borrowed_result // A borrowed result never crosses the host boundary
         && (host || (!explicit && !crate::emit_common::has_llvm_unsupported_int_sig(f, tt)))
         // an inout entry is exported only as an explicit-mode host entry (legacy inout fns stay internal)
@@ -13049,6 +13066,10 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
             if ty.has_owned_value() && !owns_positive(&ty.to_key()) {
                 return Some(ty);
             }
+            // textout G3: a user error type next to an owned Ok payload must be a value (no buffer to drop)
+            if ty.name == "result" && ty.args.len() == 2 && ty.has_owned_value() && !is_value(&ty.args[1], decls) {
+                return Some(ty);
+            }
             if ty.has_string_error() {
                 // LB8 R-6g7-1: Result<(), String> has an empty Ok slot, so only the error needs a drop path
                 if in_decl || !(ty.args[0].name == "unit" || is_value(&ty.args[0], decls)) {
@@ -13119,7 +13140,7 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
     });
     let (line, col, name, (ty, owned)) = decls.chain(functions).min_by_key(|(line, col, _, _)| (*line, *col))?;
     let detail = if owned >= 2 {
-        "an owned payload combination that the llvm codegen layer does not support (Option of [f64] or Vec<f64>, or an owned Ok payload with a non-i64 error)"
+        "an owned payload combination that the llvm codegen layer does not support (Option of [f64] or Vec<f64>, or an owned Ok payload with an error that is not an integer, bool or value enum / struct)"
     } else if owned == 1 {
         "an owned String error Result that the llvm codegen layer supports only with a value Ok type (i64, bool, a value struct or enum, or an Option of one), outside records and other generic types"
     } else {
@@ -13366,6 +13387,8 @@ fn gen_llvm_body(
         m.record_handoffs.insert("string".to_string());
     }
     for p in prog.functions.iter().zip(&hosts).filter(|(_,h)| **h).flat_map(|(f,_)| &f.params).filter(|p| p.take) {
+        // LMAPAL-G3: a taken [u8] block is tracked through the body's frees and regrowths as an enum's [u8] field is
+        if p.ty == "array_u8" { m.enum_handoffs = true; }
         if let Some(s) = host_tuple(&tt, &p.ty) {
             m.tuple_handoffs = true;
             m.enum_handoffs = true;
@@ -13378,7 +13401,7 @@ fn gen_llvm_body(
         }
     }
     m.track_handoffs = prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.take && p.ty == "vec<f64>")) || !m.record_handoffs.is_empty() || prog.functions.iter().enumerate().any(|(i, f)|
-        f.params.iter().any(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()))
+        f.params.iter().any(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || p.ty == "array_u8" || host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()))
             && is_host_abi_fn(f, &tt, explicit, hosts.get(i).copied().unwrap_or(false)));
     if let Some(x) = &prog.explicit {
         for (f, mk) in prog.functions.iter().zip(x.fns.iter()) {
@@ -13566,7 +13589,7 @@ fn gen_llvm_body(
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
         if enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
-        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p)))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
+        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p) || p.take && p.ty == "array_u8"))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",
             if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
             if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),

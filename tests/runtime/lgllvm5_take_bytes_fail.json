@@ -1,0 +1,9 @@
+{
+  "flags": ["--no-verify", "--trust-callers"],
+  "trust_driver": "lgllvm5_take_bytes_fail.rs",
+  "exit": 101,
+  "stdout": "2\n",
+  "stderr_contains": "division outside domain",
+  "alloc_balance": true,
+  "alloc_taken": 2
+}

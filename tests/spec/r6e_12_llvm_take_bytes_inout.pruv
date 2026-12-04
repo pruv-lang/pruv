@@ -1,0 +1,9 @@
+// spec: R-6e-12 reject
+// LG-LLVM-5: next to an inout parameter a host take [u8] still needs the Rust backend on LLVM (the binding cannot hand
+// over an owned buffer and a borrowed one in the same call shape).
+pub fn mix(take a: [u8], inout b: [u8]) -> i64
+  requires len(a) <= 1000 && len(b) >= 1
+{
+  b[0] = 1;
+  return len(a);
+}

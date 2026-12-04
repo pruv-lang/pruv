@@ -1,0 +1,14 @@
+// spec: R-6e-12 accept
+// LG-LLVM-5 confirm audit: a lone take [u8] is overlap-checked against a read String descriptor and its buffer, and
+// against each Vec<record> element's String buffer (the body may free or grow the taken block)
+pub struct Row { name: String, ok: bool }
+pub fn mix(take a: [u8], s: String) -> i64 ! alloc
+  requires len(a) <= 1000
+{
+  return len(a);
+}
+pub fn rows(take a: [u8], r: Vec<Row>) -> i64 ! alloc
+  requires len(a) <= 1000
+{
+  return len(a);
+}
