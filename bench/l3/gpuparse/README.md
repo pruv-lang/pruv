@@ -66,3 +66,24 @@ Needs `pruvc-rs/target/release/pruvc`, rustc and Node (types stripped). Output g
 (ignored). Perf cells: nvidia csv `gpus:8` / `gpus:1000` lines, apps XML `apps:64` / `apps:10000` blocks, fdinfo
 `fdinfo:1024` / `fdinfo:65536` bytes, ioreg `ioreg:8192` / `ioreg:1048576` bytes (M / L); each round repeats a cell to
 about 4 MiB of input.
+
+## Results (2026-12-04, PC Linux lane slot 1, base main e45)
+
+Structure 60 = 60 fns, same order. Cases 4718: rs/rust and rs/llvm 0 unexplained differences (KD 1373, none `?`).
+Mutants 26 (Mac): 22 detected, 4 rejected by contracts, 0 survived.
+
+Perf, ratio = Pruv / hand (median of 9 rounds), allocs per round Pruv/hand:
+
+| cell | rs/rust | rs/llvm |
+|---|---|---|
+| gpus/8 | 0.985 (=) | 1.012 (1384629/1182984) |
+| gpus/1000 | 0.951 (=) | 0.961 (581464/579904) |
+| apps/64 | **1.202** (=) | 0.542 (56952/56448) |
+| apps/10000 | **1.056** (=) | 0.563 (331/329) |
+| fdinfo/1024 | 0.948 (=) | **1.142** (=) |
+| fdinfo/65536 | 0.912 (=) | **1.141** (=) |
+| ioreg/8192 | 0.664 (=) | 0.620 (71540/66150) |
+| ioreg/1048576 | 0.692 (=) | 0.615 (22758/22725) |
+
+Open (cause not looked at, 2-hour cap): rs/rust apps 1.06-1.20x and rs/llvm fdinfo 1.14x are over the 1.0x floor. The
+extra rs/llvm allocs are the `Vec<String>` result adopt glue (`pruv__adopt_strings`, one String per name per call).
