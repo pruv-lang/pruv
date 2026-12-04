@@ -1,0 +1,23 @@
+{
+  "gen_contains": [
+    "pub fn tally(a: &::std::option::Option<::std::string::String>, sep: &str, b: &::std::option::Option<::std::string::String>) -> i64",
+    "match a.as_deref() {"
+  ],
+  "backend": "llvm",
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "3 -2 6 1"
+    ]
+  }
+}
