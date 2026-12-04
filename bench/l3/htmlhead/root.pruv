@@ -1,0 +1,739 @@
+// LMAP-AF: Lair 657ef63e src/backend/canvas-scrollbar.ts (canvasStyleOffset, canvasStyleFor, CANVAS_STYLE_SCAN) and
+// src/backend/svg-image.ts (whole file), ported from hand/htmlhead.rs with the same shape.
+// Text is read as bytes ([u8] / str bytes): every literal compared is ASCII, so the latin1 + toLowerCase of the TS and
+// the UTF-16 indices of svgImage give the same answers on bytes. `number | null` -> Option<i64>.
+// `Number(text)` is the trusted extern `jsnum::number` (LMAPAF-G1). f64 constants are inline (LG-5).
+// `{width, height} | null` with f64 at an rs/llvm entry is LG-26: svg_image is private and the entries are the flag
+// and the two f64 fields (hand has the same three entries).
+
+const CANVAS_STYLE_SCAN: i64 = 1024;
+const SVG_LIMIT: i64 = 1048576;
+// Input length bound (2^40): every position fits with room for `+ 16`.
+const MAXN: i64 = 1099511627776;
+
+trusted rust fn number(text: [u8]) -> f64
+  ensures len(text) == 0 ==> result == 0.0
+  = "::jsnum::number";
+
+// ---------------------------------------------------------------- canvas-scrollbar.ts
+
+pub fn canvas_style_scan() -> i64
+  ensures result == CANVAS_STYLE_SCAN
+{
+  return CANVAS_STYLE_SCAN;
+}
+
+// ASCII lower case; bytes >= 0x80 never equal an ASCII literal byte, so this is exact for toLowerCase on latin1.
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90) ==> result == b + 32
+  ensures !(b >= 65 && b <= 90) ==> result == b
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// canvasStyleFor: insert the style when the type starts with text/html (any case).
+pub fn canvas_style_for(ty: str) -> bool
+  ensures result == (len(ty) >= 9 && (ty[0] == 116 || ty[0] == 84) && (ty[1] == 101 || ty[1] == 69)
+    && (ty[2] == 120 || ty[2] == 88) && (ty[3] == 116 || ty[3] == 84) && ty[4] == 47
+    && (ty[5] == 104 || ty[5] == 72) && (ty[6] == 116 || ty[6] == 84) && (ty[7] == 109 || ty[7] == 77)
+    && (ty[8] == 108 || ty[8] == 76))
+{
+  let lit: str = "text/html";
+  if len(ty) < len(lit) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(lit)
+    invariant 0 <= k && k <= len(lit) && len(lit) == 9 && len(ty) >= 9
+    invariant forall j in 0..k: ty[j] == lit[j] || (ty[j] >= 65 && ty[j] <= 90 && ty[j] + 32 == lit[j])
+    decreases len(lit) - k
+  {
+    if lower(ty[k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ' \t\r\n\f'
+fn html_space(b: i64) -> bool
+  ensures result == (b == 32 || b == 9 || b == 13 || b == 10 || b == 12)
+{
+  return b == 32 || b == 9 || b == 13 || b == 10 || b == 12;
+}
+
+// `text.indexOf(pat, from)` on bytes; -1 when absent.
+fn index_of(t: [u8], pat: str, from: i64) -> i64
+  requires 0 <= from && from <= len(t) && len(t) <= MAXN && len(pat) <= 16
+  ensures result == -1 || (from <= result && result + len(pat) <= len(t))
+  ensures result >= 0 ==> (forall k in 0..len(pat): t[result + k] == pat[k])
+{
+  let n: i64 = len(t);
+  let m: i64 = len(pat);
+  let mut i: i64 = from;
+  while i + m <= n
+    invariant from <= i && i <= n + 1
+    decreases n + 1 - i
+  {
+    let mut k: i64 = 0;
+    while k < m && t[i + k] == pat[k]
+      invariant 0 <= k && k <= m && i + m <= n
+      invariant forall j in 0..k: t[i + j] == pat[j]
+      decreases m - k
+    {
+      k = k + 1;
+    }
+    if k == m {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// match: 1 when `lit` is at pos (case-insensitive), 0 when not, -1 when cut at the head end (complete false).
+fn match_at(t: [u8], complete: bool, lit: str, pos: i64) -> i64
+  requires 0 <= pos && pos <= len(t) && len(t) <= MAXN && 1 <= len(lit) && len(lit) <= 16
+  ensures result == 1 || result == 0 || result == -1
+  ensures result == 1 ==> pos + len(lit) <= len(t)
+  ensures result == -1 ==> !complete && len(t) - pos < len(lit)
+  ensures (pos == len(t) && complete) ==> result == 0
+  ensures (pos == len(t) && !complete) ==> result == -1
+{
+  let n: i64 = len(t);
+  let m: i64 = len(lit);
+  let mut avail: i64 = m;
+  if n - pos < m {
+    avail = n - pos;
+  }
+  let mut k: i64 = 0;
+  while k < avail
+    invariant 0 <= k && k <= avail && avail <= m && pos + avail <= n
+    invariant avail == m || avail == n - pos
+    decreases avail - k
+  {
+    if lower(t[pos + k]) != lit[k] {
+      return 0;
+    }
+    k = k + 1;
+  }
+  if avail == m {
+    return 1;
+  }
+  if complete {
+    return 0;
+  }
+  return -1;
+}
+
+// skip: the position after spaces and comments; None when cut (complete false) or a comment does not end.
+fn skip(t: [u8], complete: bool, from: i64) -> Option<i64>
+  requires 0 <= from && from <= len(t) && len(t) <= MAXN
+  ensures is_some(result) ==> from <= some_val(result) && some_val(result) <= len(t)
+  ensures (from == len(t) && complete) ==> is_some(result) && some_val(result) == from
+  ensures (from == len(t) && !complete) ==> !is_some(result)
+{
+  let n: i64 = len(t);
+  let mut pos: i64 = from;
+  loop
+    invariant from <= pos && pos <= n
+    decreases n - pos
+  {
+    let start: i64 = pos;
+    while pos < n && html_space(t[pos])
+      invariant from <= start && start <= pos && pos <= n
+      decreases n - pos
+    {
+      pos = pos + 1;
+    }
+    if pos >= n {
+      if complete {
+        return Some(pos);
+      }
+      return None;
+    }
+    let found: i64 = match_at(t, complete, "<!--", pos);
+    if found < 0 {
+      return None;
+    }
+    if found == 0 {
+      return Some(pos);
+    }
+    let close: i64 = index_of(t, "-->", pos + 4);
+    if close < 0 {
+      return None;
+    }
+    pos = close + 3;
+  }
+}
+
+// tagEnd: for `lit` = "<name", the position after the first '>' outside quotes; -1 when not that tag; None when unknown.
+fn tag_end(t: [u8], complete: bool, lit: str, pos: i64) -> Option<i64>
+  requires 0 <= pos && pos <= len(t) && len(t) <= MAXN && 1 <= len(lit) && len(lit) <= 16
+  ensures is_some(result) ==> some_val(result) == -1 || (pos < some_val(result) && some_val(result) <= len(t))
+  ensures (pos == len(t) && complete) ==> is_some(result) && some_val(result) == -1
+{
+  let n: i64 = len(t);
+  let found: i64 = match_at(t, complete, lit, pos);
+  if found < 0 {
+    return None;
+  }
+  if found == 0 {
+    return Some(-1);
+  }
+  let mut at: i64 = pos + len(lit);
+  if at >= n {
+    if complete {
+      return Some(-1);
+    }
+    return None;
+  }
+  let c: i64 = t[at];
+  if !(html_space(c) || c == 62 || c == 47) {
+    return Some(-1);
+  }
+  let mut quote: i64 = 0;
+  while at < n
+    invariant pos < at && at <= n
+    decreases n - at
+  {
+    let ch: i64 = t[at];
+    if quote != 0 {
+      if ch == quote {
+        quote = 0;
+      }
+    } else if ch == 34 || ch == 39 {
+      quote = ch;
+    } else if ch == 62 {
+      return Some(at + 1);
+    }
+    at = at + 1;
+  }
+  return None;
+}
+
+// canvasStyleOffset: the byte position to insert at, or None (do not insert).
+pub fn canvas_style_offset(head: [u8], complete: bool) -> Option<i64>
+  requires len(head) <= MAXN
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) <= len(head)
+  ensures (len(head) == 0 && complete) ==> is_some(result) && some_val(result) == 0
+  ensures (len(head) == 0 && !complete) ==> !is_some(result)
+{
+  let n: i64 = len(head);
+  let mut pos: i64 = 0;
+  if n >= 3 && head[0] == 239 && head[1] == 187 && head[2] == 191 {
+    pos = 3;
+  } else if !complete && n < 3 && (n < 1 || head[0] == 239) && (n < 2 || head[1] == 187) {
+    return None;
+  }
+  match skip(head, complete, pos) {
+    Some(v) => { pos = v; }
+    None => { return None; }
+  }
+  let doctype: i64 = match_at(head, complete, "<!doctype", pos);
+  if doctype < 0 {
+    return None;
+  }
+  if doctype > 0 {
+    let end: i64 = index_of(head, ">", pos + 9);
+    if end < 0 {
+      return None;
+    }
+    match skip(head, complete, end + 1) {
+      Some(v) => { pos = v; }
+      None => { return None; }
+    }
+  }
+  let mut html: i64 = -1;
+  match tag_end(head, complete, "<html", pos) {
+    Some(v) => { html = v; }
+    None => { return None; }
+  }
+  if html < 0 {
+    return Some(pos);
+  }
+  match skip(head, complete, html) {
+    Some(v) => { pos = v; }
+    None => { return None; }
+  }
+  let mut head_end: i64 = -1;
+  match tag_end(head, complete, "<head", pos) {
+    Some(v) => { head_end = v; }
+    None => { return None; }
+  }
+  if head_end < 0 {
+    return Some(pos);
+  }
+  return Some(head_end);
+}
+
+// ---------------------------------------------------------------- svg-image.ts
+// DEFAULT_BOX 300x150 and MAX_RATIO 20 are inline f64 literals (LG-5).
+
+pub fn svg_limit() -> i64
+  ensures result == SVG_LIMIT
+{
+  return SVG_LIMIT;
+}
+
+struct SvgBox { width: f64, height: f64 }
+
+// XML space (SP, TAB, CR, LF).
+fn space(code: i64) -> bool
+  ensures result == (code == 32 || code == 9 || code == 13 || code == 10)
+{
+  return code == 32 || code == 9 || code == 13 || code == 10;
+}
+
+// svgCandidateHead: after a UTF-8 BOM and spaces the first byte is '<'.
+pub fn svg_candidate_head(head: [u8]) -> bool
+  requires len(head) <= MAXN
+  ensures result ==> len(head) >= 1
+  ensures (len(head) >= 1 && head[0] == 60) ==> result
+  ensures (len(head) >= 1 && head[0] != 60 && head[0] != 239 && head[0] != 32 && head[0] != 9 && head[0] != 13 && head[0] != 10) ==> !result
+{
+  let n: i64 = len(head);
+  let mut at: i64 = 0;
+  if n >= 3 && head[0] == 239 && head[1] == 187 && head[2] == 191 {
+    at = 3;
+  }
+  while at < n && space(head[at])
+    invariant 0 <= at && at <= n
+    invariant (n >= 1 && head[0] != 239 && !(head[0] == 32 || head[0] == 9 || head[0] == 13 || head[0] == 10)) ==> at == 0
+    decreases n - at
+  {
+    at = at + 1;
+  }
+  return at < n && head[at] == 60;
+}
+
+// positive: finite and > 0.
+fn positive(value: f64) -> Option<f64>
+  ensures is_some(result) == (f64_is_finite(value) && value > 0.0)
+  ensures is_some(result) ==> some_val(result) == value
+{
+  if f64_is_finite(value) && value > 0.0 {
+    return Some(value);
+  }
+  return None;
+}
+
+// JS `\s` / `trim()` below U+0080 (KD-1: the TS also trims the Unicode spaces).
+fn js_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+fn trim_lo(t: [u8], lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures forall k in lo..result: t[k] == 32 || (t[k] >= 9 && t[k] <= 13)
+  ensures result == hi || !(t[result] == 32 || (t[result] >= 9 && t[result] <= 13))
+{
+  let mut i: i64 = lo;
+  while i < hi && js_space(t[i])
+    invariant lo <= i && i <= hi
+    invariant forall k in lo..i: t[k] == 32 || (t[k] >= 9 && t[k] <= 13)
+    decreases hi - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+fn trim_hi(t: [u8], lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures forall k in result..hi: t[k] == 32 || (t[k] >= 9 && t[k] <= 13)
+  ensures result == lo || !(t[result - 1] == 32 || (t[result - 1] >= 9 && t[result - 1] <= 13))
+{
+  let mut i: i64 = hi;
+  while i > lo && js_space(t[i - 1])
+    invariant lo <= i && i <= hi
+    invariant forall k in i..hi: t[k] == 32 || (t[k] >= 9 && t[k] <= 13)
+    decreases i - lo
+  {
+    i = i - 1;
+  }
+  return i;
+}
+
+// `t[at..]` starts with `p` (case-sensitive).
+fn starts(t: [u8], at: i64, p: str) -> bool
+  requires 0 <= at && at <= len(t) && len(t) <= MAXN && len(p) <= 16
+  ensures result == (at + len(p) <= len(t) && (forall k in 0..len(p): t[at + k] == p[k]))
+{
+  let n: i64 = len(t);
+  let m: i64 = len(p);
+  if at + m > n {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < m
+    invariant 0 <= k && k <= m && at + m <= n
+    invariant forall j in 0..k: t[at + j] == p[j]
+    decreases m - k
+  {
+    if t[at + k] != p[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `t[lo..hi]` equals `p`.
+fn span_eq(t: [u8], lo: i64, hi: i64, p: str) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAXN && len(p) <= 16
+  ensures result == (hi - lo == len(p) && (forall k in 0..len(p): t[lo + k] == p[k]))
+{
+  return hi - lo == len(p) && starts(t, lo, p);
+}
+
+// Number(text) through the trusted extern; callers pass the value span as a view.
+fn num_at(text: [u8]) -> f64
+{
+  return number(text);
+}
+
+// width / height value (`lo < 0`: attribute absent). Unitless or px only.
+fn length(t: [u8], lo: i64, hi: i64) -> Option<f64>
+  requires (lo < 0) || (0 <= lo && lo <= hi && hi <= len(t))
+  ensures lo < 0 ==> !is_some(result)
+  ensures is_some(result) ==> f64_is_finite(some_val(result)) && some_val(result) > 0.0
+{
+  if lo < 0 {
+    return None;
+  }
+  let a: i64 = trim_lo(t, lo, hi);
+  let mut b: i64 = trim_hi(t, a, hi);
+  if b - a >= 2 && t[b - 2] == 112 && t[b - 1] == 120 {
+    b = b - 2;
+  }
+  if a == b {
+    return None;
+  }
+  let mut i: i64 = a;
+  while i < b
+    invariant a <= i && i <= b
+    decreases b - i
+  {
+    let c: i64 = t[i];
+    if !((c >= 48 && c <= 57) || c == 46 || c == 101 || c == 69 || c == 43 || c == 45) {
+      return None;
+    }
+    i = i + 1;
+  }
+  return positive(num_at(subview(t, a, b)));
+}
+
+// `/<!entity/i.test(text)`: ASCII case-free search.
+fn has_entity(t: [u8]) -> bool
+  requires len(t) <= MAXN
+  ensures len(t) < 8 ==> !result
+{
+  let lit: str = "<!entity";
+  let n: i64 = len(t);
+  let mut i: i64 = 0;
+  while i + 8 <= n
+    invariant 0 <= i && i <= n && len(lit) == 8
+    decreases n + 1 - i
+  {
+    let mut k: i64 = 0;
+    while k < 8 && lower(t[i + k]) == lit[k]
+      invariant 0 <= k && k <= 8 && i + 8 <= n
+      decreases 8 - k
+    {
+      k = k + 1;
+    }
+    if k == 8 {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// viewBox separator `[\s,]` (ASCII \s, KD-1).
+fn sep(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13) || b == 44)
+{
+  return js_space(b) || b == 44;
+}
+
+// svgImage: the box to draw when the SVG is a candidate, else None.
+fn svg_image(bytes: [u8]) -> Option<SvgBox>
+  ensures (len(bytes) == 0 || len(bytes) > SVG_LIMIT) ==> !is_some(result)
+{
+  let end: i64 = len(bytes);
+  if end == 0 || end > SVG_LIMIT {
+    return None;
+  }
+  if !utf8_valid(bytes) {
+    return None;
+  }
+  if has_entity(bytes) {
+    return None;
+  }
+  // The decoder drops one leading BOM.
+  let mut at: i64 = 0;
+  if end >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191 {
+    at = 3;
+  }
+  loop
+    invariant 0 <= at && at <= end
+    decreases end - at
+  {
+    let start: i64 = at;
+    while at < end && space(bytes[at])
+      invariant start <= at && at <= end
+      decreases end - at
+    {
+      at = at + 1;
+    }
+    if starts(bytes, at, "<?") {
+      let close: i64 = index_of(bytes, "?>", at + 2);
+      if close < 0 {
+        return None;
+      }
+      at = close + 2;
+    } else if starts(bytes, at, "<!--") {
+      let close: i64 = index_of(bytes, "-->", at + 4);
+      if close < 0 {
+        return None;
+      }
+      at = close + 3;
+    } else if starts(bytes, at, "<!DOCTYPE") {
+      let close: i64 = index_of(bytes, ">", at + 9);
+      if close < 0 || index_of(subview(bytes, 0, close), "[", at) >= 0 {
+        return None;
+      }
+      at = close + 1;
+    } else {
+      break;
+    }
+  }
+  if !starts(bytes, at, "<svg") {
+    return None;
+  }
+  at = at + 4;
+  if at >= end || !(space(bytes[at]) || bytes[at] == 62 || bytes[at] == 47) {
+    return None;
+  }
+  let mut view_lo: i64 = -1;
+  let mut view_hi: i64 = -1;
+  let mut width_lo: i64 = -1;
+  let mut width_hi: i64 = -1;
+  let mut height_lo: i64 = -1;
+  let mut height_hi: i64 = -1;
+  loop
+    invariant 0 <= at && at <= end
+    invariant view_lo < 0 || (0 <= view_lo && view_lo <= view_hi && view_hi <= end)
+    invariant width_lo < 0 || (0 <= width_lo && width_lo <= width_hi && width_hi <= end)
+    invariant height_lo < 0 || (0 <= height_lo && height_lo <= height_hi && height_hi <= end)
+    decreases end - at
+  {
+    let start: i64 = at;
+    while at < end && space(bytes[at])
+      invariant start <= at && at <= end
+      decreases end - at
+    {
+      at = at + 1;
+    }
+    if at >= end {
+      return None;
+    }
+    if bytes[at] == 62 {
+      break;
+    }
+    if bytes[at] == 47 {
+      at = at + 1;
+      continue;
+    }
+    let name_start: i64 = at;
+    while at < end && !space(bytes[at]) && bytes[at] != 61 && bytes[at] != 62 && bytes[at] != 47
+      invariant name_start <= at && at <= end
+      decreases end - at
+    {
+      at = at + 1;
+    }
+    let name_end: i64 = at;
+    while at < end && space(bytes[at])
+      invariant name_end <= at && at <= end
+      decreases end - at
+    {
+      at = at + 1;
+    }
+    if !(at < end && bytes[at] == 61) {
+      continue;
+    }
+    at = at + 1;
+    while at < end && space(bytes[at])
+      invariant start < at && at <= end
+      decreases end - at
+    {
+      at = at + 1;
+    }
+    let mut value_lo: i64 = at;
+    let mut value_hi: i64 = at;
+    if at < end && (bytes[at] == 34 || bytes[at] == 39) {
+      let mut close: i64 = -1;
+      if bytes[at] == 34 {
+        close = index_of(bytes, "\"", at + 1);
+      } else {
+        close = index_of(bytes, "'", at + 1);
+      }
+      if close < 0 {
+        return None;
+      }
+      value_lo = at + 1;
+      value_hi = close;
+      at = close + 1;
+    } else {
+      while at < end && !space(bytes[at]) && bytes[at] != 62
+        invariant value_lo <= at && at <= end
+        decreases end - at
+      {
+        at = at + 1;
+      }
+      value_hi = at;
+    }
+    if span_eq(bytes, name_start, name_end, "viewBox") {
+      if view_lo < 0 {
+        view_lo = value_lo;
+        view_hi = value_hi;
+      }
+    } else if span_eq(bytes, name_start, name_end, "width") {
+      if width_lo < 0 {
+        width_lo = value_lo;
+        width_hi = value_hi;
+      }
+    } else if span_eq(bytes, name_start, name_end, "height") {
+      if height_lo < 0 {
+        height_lo = value_lo;
+        height_hi = value_hi;
+      }
+    }
+  }
+  // viewBox first, then width and height (both), then 300x150.
+  let mut have: bool = false;
+  let mut w: f64 = 0.0;
+  let mut h: f64 = 0.0;
+  if view_lo >= 0 {
+    // `viewBox.trim().split(/[\s,]+/)`: count the parts, keep the bounds of parts 2 and 3.
+    let lo: i64 = trim_lo(bytes, view_lo, view_hi);
+    let hi: i64 = trim_hi(bytes, lo, view_hi);
+    let mut count: i64 = 0;
+    let mut start: i64 = lo;
+    let mut p2_lo: i64 = 0;
+    let mut p2_hi: i64 = 0;
+    let mut p3_lo: i64 = 0;
+    let mut p3_hi: i64 = 0;
+    let mut i: i64 = lo;
+    while i < hi
+      invariant lo <= start && start <= i && i <= hi && 0 <= count && count <= i - lo
+      invariant 0 <= p2_lo && p2_lo <= p2_hi && p2_hi <= end
+      invariant 0 <= p3_lo && p3_lo <= p3_hi && p3_hi <= end
+      decreases hi - i
+    {
+      let i0: i64 = i;
+      if sep(bytes[i]) {
+        if count == 2 {
+          p2_lo = start;
+          p2_hi = i;
+        } else if count == 3 {
+          p3_lo = start;
+          p3_hi = i;
+        }
+        count = count + 1;
+        i = i + 1;
+        while i < hi && sep(bytes[i])
+          invariant i0 < i && i <= hi && count <= i - lo
+          decreases hi - i
+        {
+          i = i + 1;
+        }
+        start = i;
+      } else {
+        i = i + 1;
+      }
+    }
+    if count == 3 {
+      p3_lo = start;
+      p3_hi = hi;
+    }
+    count = count + 1;
+    if count == 4 {
+      let pw: Option<f64> = positive(num_at(subview(bytes, p2_lo, p2_hi)));
+      let ph: Option<f64> = positive(num_at(subview(bytes, p3_lo, p3_hi)));
+      match pw {
+        Some(a) => {
+          match ph {
+            Some(b) => {
+              have = true;
+              w = a;
+              h = b;
+            }
+            None => {}
+          }
+        }
+        None => {}
+      }
+    }
+  }
+  if !have {
+    let lw: Option<f64> = length(bytes, width_lo, width_hi);
+    let lh: Option<f64> = length(bytes, height_lo, height_hi);
+    w = 300.0;
+    h = 150.0;
+    match lw {
+      Some(a) => {
+        match lh {
+          Some(b) => {
+            w = a;
+            h = b;
+          }
+          None => {}
+        }
+      }
+      None => {}
+    }
+  }
+  if w > h * 20.0 {
+    w = h * 20.0;
+  } else if h > w * 20.0 {
+    h = w * 20.0;
+  }
+  return Some(SvgBox { width: w, height: h });
+}
+
+// Entries (LG-26: an Option of an f64 struct is not an rs/llvm entry type): the flag and the two fields.
+pub fn svg_image_flag(bytes: [u8]) -> bool
+  ensures (len(bytes) == 0 || len(bytes) > SVG_LIMIT) ==> !result
+{
+  match svg_image(bytes) {
+    Some(_) => { return true; }
+    None => { return false; }
+  }
+}
+
+pub fn svg_image_width(bytes: [u8]) -> f64
+{
+  match svg_image(bytes) {
+    Some(b) => { return b.width; }
+    None => { return 0.0; }
+  }
+}
+
+pub fn svg_image_height(bytes: [u8]) -> f64
+{
+  match svg_image(bytes) {
+    Some(b) => { return b.height; }
+    None => { return 0.0; }
+  }
+}
