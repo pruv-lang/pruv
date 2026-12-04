@@ -1,0 +1,6 @@
+{
+  "backend": "llvm",
+  "gen_regex": ["@\\.arr\\.0 = private unnamed_addr constant \\[20 x i64\\]"],
+  "run": {"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0,
+          "stdout_lines": ["1050", "99", "94", "133"], "alloc_balance": true}
+}

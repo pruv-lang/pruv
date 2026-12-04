@@ -1333,9 +1333,23 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         // LMAPAU-P1: the binding hands the host `&[String]` buffer itself (Rust's { cap, ptr, len } String read from
         // 8 bytes in), so an element's third word is the next String's cap or, for the last one, past the buffer: the
         // typed scan reads only the length word (one scalar load), never the whole element
+        // LG-LLVM-7: the outer descriptor is the binding's own (non-null data exactly when n > 0, 8-aligned, len == cap
+        // == n), so the out-of-line runtime check becomes the one bound it can still miss, inline: cap <= 2^40
+        let cap_msg = if typed_vs.is_empty() { String::new() } else { m.uses_repr = true; m.string("cap of owned buffer") };
         let typed_ld: Vec<(String, Option<String>)> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).flat_map(|p| {
-            let e = format!("%field.{}.0", mangle(&p.name));
-            [(format!("  {e}.v = load {{ ptr, i64, i64 }}, ptr {e}"), Some(format!("  {e}.np = getelementptr inbounds {{ ptr, i64, i64 }}, ptr {e}, i32 0, i32 1"))),
+            let q = mangle(&p.name);
+            let e = format!("%field.{q}.0");
+            let outer = (format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 24, i64 8)"), Some([
+                format!("  %c0.{q}.p = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"),
+                format!("  %c0.{q} = load i64, ptr %c0.{q}.p"),
+                format!("  %c0.{q}.big = icmp ugt i64 %c0.{q}, {}", 1u64 << 40),
+                format!("  br i1 %c0.{q}.big, label %cap.bad.{q}, label %cap.ok.{q}"),
+                format!("  cap.bad.{q}:"),
+                format!("  call void @pruv_panic_repr(i64 %c0.{q}, ptr {cap_msg})"),
+                "  unreachable".into(),
+                format!("  cap.ok.{q}:"),
+            ].join("\n")));
+            [outer,(format!("  {e}.v = load {{ ptr, i64, i64 }}, ptr {e}"), Some(format!("  {e}.np = getelementptr inbounds {{ ptr, i64, i64 }}, ptr {e}, i32 0, i32 1"))),
              (format!("  {e}.d = extractvalue {{ ptr, i64, i64 }} {e}.v, 0"), None),
              (format!("  {e}.n = extractvalue {{ ptr, i64, i64 }} {e}.v, 1"), Some(format!("  {e}.n = load i64, ptr {e}.np")))]
         }).collect();

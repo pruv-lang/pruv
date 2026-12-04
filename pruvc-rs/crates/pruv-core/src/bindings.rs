@@ -1179,9 +1179,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 } else {
                     // LMAPAU-P1 / C3: the host buffer itself when String is { cap, ptr, len } (checked once per process,
                     // pruv__strings_view); otherwise PERFRM4-E3 / LMAPV views (up to 32 on the stack)
-                    pre.push(format!("let mut {w}_s = [[0i64; 3]; 32];"));
+                    // LG-LLVM-7: the stack array is written only on the fallback path (no 768-byte fill per call)
+                    pre.push(format!("let mut {w}_s: [[i64; 3]; 32];"));
                     pre.push(format!("let {w}_h: ::std::vec::Vec<[i64; 3]>;"));
-                    pre.push(format!("let {w} = if let ::std::option::Option::Some(pruv_v) = pruv__strings_view({0}) {{ pruv_v }} else {{ let {w}: &[[i64; 3]] = if {0}.len() <= 32 {{ for (pruv_slot, pruv_elem) in {w}_s.iter_mut().zip({0}.iter()) {{ *pruv_slot = {1}; }} &{w}_s[..{0}.len()] }} else {{ {w}_h = {0}.iter().map(|pruv_elem| {1}).collect(); &{w}_h }}; pruv_owned::PruvOwnedRaw {{ data: if {w}.is_empty() {{ ::std::ptr::null_mut() }} else {{ {w}.as_ptr() as *mut u8 }}, len: {w}.len() as i64, cap: {w}.len() as i64 }} }};", p.name, view("pruv_elem")));
+                    pre.push(format!("let {w} = if let ::std::option::Option::Some(pruv_v) = pruv__strings_view({0}) {{ pruv_v }} else {{ let {w}: &[[i64; 3]] = if {0}.len() <= 32 {{ {w}_s = [[0i64; 3]; 32]; for (pruv_slot, pruv_elem) in {w}_s.iter_mut().zip({0}.iter()) {{ *pruv_slot = {1}; }} &{w}_s[..{0}.len()] }} else {{ {w}_h = {0}.iter().map(|pruv_elem| {1}).collect(); &{w}_h }}; pruv_owned::PruvOwnedRaw {{ data: if {w}.is_empty() {{ ::std::ptr::null_mut() }} else {{ {w}.as_ptr() as *mut u8 }}, len: {w}.len() as i64, cap: {w}.len() as i64 }} }};", p.name, view("pruv_elem")));
                     args.push(format!("&{w}"));
                 }
             } else if enums.contains_key(&p.ty) {
