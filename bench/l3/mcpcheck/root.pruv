@@ -1,0 +1,597 @@
+// LMAP-BE: Lair 7afd7290 src/shared/mcp-field-rules.ts (ENV_NAME, HEADER_NAME, FORBIDDEN_HEADERS as fns, LMAPAL-G2)
+// and src/backend/mcp-registry.ts (mcpSecretKey, mcpOAuthSecretKey, mcpSecretKeysOf, slugProblem, fieldNameProblem,
+// the deterministic part of labelSlug, the pure verdict of judgeMcpTool, codexTableNames) — ported from
+// hand/mcpcheck.rs with the same functions in the same order. Codes as the hand header: secret kind env 0 / header 1;
+// OAuth part token 0 / client 1 / client-secret 2; slug problem ok 0 / format 1 / double underscore 2 / edge
+// underscore 3 / reserved 4; field problem ok 0 / bad header name 1 / forbidden header 2 / bad env name 3; policy
+// allow 0 / ask 1 / deny 2; verdict allow 0 / ask 1 / deny 2 / hidden 3 / ask with writeConfirm 4.
+// `toLowerCase()` / `\s` are ASCII (KD-1 / KD-2); a surrogate pair a `slice` would cut is left out (KD-3).
+
+const ALLOW: i64 = 0;
+const ASK: i64 = 1;
+const DENY: i64 = 2;
+const HIDDEN: i64 = 3;
+const ASK_WRITE: i64 = 4;
+
+pub struct Span { s: i64, e: i64 }
+
+// ---------------------------------------------------------------- mcp-field-rules.ts
+// ENV_NAME.test(name): /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
+pub fn env_name(name: str) -> bool
+  ensures (len(name) == 0 || len(name) > 64) ==> !result
+  ensures (len(name) > 0 && name[0] >= 48 && name[0] <= 57) ==> !result
+  ensures (len(name) >= 1 && len(name) <= 64 && forall q in 0..len(name): (name[q] >= 97 && name[q] <= 122)) ==> result
+  ensures result ==> forall q in 0..len(name): ((name[q] >= 65 && name[q] <= 90) || (name[q] >= 97 && name[q] <= 122) || (name[q] >= 48 && name[q] <= 57) || name[q] == 95)
+{
+  if len(name) == 0 || len(name) > 64 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(name)
+    invariant 0 <= k && k <= len(name)
+    invariant len(name) > 0 && name[0] >= 48 && name[0] <= 57 ==> k == 0
+    invariant (forall q in 0..len(name): (name[q] >= 97 && name[q] <= 122)) ==> true
+    invariant forall q in 0..k: ((name[q] >= 65 && name[q] <= 90) || (name[q] >= 97 && name[q] <= 122) || (name[q] >= 48 && name[q] <= 57) || name[q] == 95)
+    decreases len(name) - k
+  {
+    let c: i64 = name[k];
+    let word: bool = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+    if !(word || (k > 0 && c >= 48 && c <= 57)) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// [!#$%&'*+.^_`|~0-9A-Za-z-]
+pub fn is_tchar(c: i64) -> bool
+  ensures (c >= 97 && c <= 122) ==> result
+  ensures (c < 33 || c > 126 || c == 34 || c == 40 || c == 41 || c == 44 || c == 47 || c == 58 || c == 59 || c == 60 || c == 61 || c == 62 || c == 63 || c == 64 || c == 91 || c == 92 || c == 93 || c == 123 || c == 125) ==> !result
+{
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 33 || (c >= 35 && c <= 39)
+    || c == 42 || c == 43 || c == 45 || c == 46 || c == 94 || c == 95 || c == 96 || c == 124 || c == 126;
+}
+
+// HEADER_NAME.test(name): /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/
+pub fn header_name(name: str) -> bool
+  ensures (len(name) == 0 || len(name) > 128) ==> !result
+  ensures (len(name) >= 1 && len(name) <= 128 && forall q in 0..len(name): (name[q] >= 97 && name[q] <= 122)) ==> result
+  ensures result ==> forall q in 0..len(name): is_tchar(name[q])
+{
+  if len(name) == 0 || len(name) > 128 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(name)
+    invariant 0 <= k && k <= len(name)
+    invariant forall q in 0..k: is_tchar(name[q])
+    decreases len(name) - k
+  {
+    if !is_tchar(name[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ASCII A..Z -> a..z
+fn lower(c: i64) -> i64
+  ensures (c >= 65 && c <= 90) ==> result == c + 32
+  ensures !(c >= 65 && c <= 90) ==> result == c
+{
+  if c >= 65 && c <= 90 {
+    return c + 32;
+  }
+  return c;
+}
+
+// a.toLowerCase() === lit for a lowercase ASCII literal
+fn eq_fold(a: str, lit: str) -> bool
+  ensures len(a) != len(lit) ==> !result
+{
+  if len(a) != len(lit) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a)
+    decreases len(a) - k
+  {
+    if lower(a[k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// FORBIDDEN_HEADERS.has(name.toLowerCase()). No non-ASCII letter lowers into one of these six names (README), so the
+// ASCII fold is exact for every input.
+pub fn forbidden_header(name: str) -> bool
+  ensures (len(name) != 4 && len(name) != 6 && len(name) != 12 && len(name) != 14 && len(name) != 20) ==> !result
+{
+  return eq_fold(name, "host") || eq_fold(name, "content-length") || eq_fold(name, "content-type") || eq_fold(name, "accept")
+    || eq_fold(name, "mcp-session-id") || eq_fold(name, "mcp-protocol-version");
+}
+
+// ---------------------------------------------------------------- secret keys
+// `${serverId}/${kind}/${name}`, kind env 0 / header 1
+pub fn mcp_secret_key(server_id: str, kind: i64, name: str) -> String ! alloc
+  requires kind == 0 || kind == 1
+  requires len(server_id) <= 1073741824 && len(name) <= 1073741824
+  ensures kind == 0 ==> len(result) == len(server_id) + len(name) + 5
+  ensures kind == 1 ==> len(result) == len(server_id) + len(name) + 8
+{
+  let mut out: String = string_with_capacity(len(server_id) + len(name) + 8);
+  out = string_push_str(move out, server_id);
+  if kind == 0 {
+    out = string_push_str(move out, "/env/");
+  } else {
+    out = string_push_str(move out, "/header/");
+  }
+  out = string_push_str(move out, name);
+  return move out;
+}
+
+// `${serverId}/oauth/${part}`, part token 0 / client 1 / client-secret 2
+pub fn mcp_oauth_secret_key(server_id: str, part: i64) -> String ! alloc
+  requires 0 <= part && part <= 2
+  requires len(server_id) <= 1073741824
+  ensures part == 0 ==> len(result) == len(server_id) + 12
+  ensures part == 1 ==> len(result) == len(server_id) + 13
+  ensures part == 2 ==> len(result) == len(server_id) + 20
+{
+  let mut out: String = string_with_capacity(len(server_id) + 20);
+  out = string_push_str(move out, server_id);
+  out = string_push_str(move out, "/oauth/");
+  if part == 0 {
+    out = string_push_str(move out, "token");
+  } else if part == 1 {
+    out = string_push_str(move out, "client");
+  } else {
+    out = string_push_str(move out, "client-secret");
+  }
+  return move out;
+}
+
+// the secret env keys in order, then the secret header keys (McpField lists as per-field columns, LMAPAM-P1)
+pub fn mcp_secret_keys_of(server_id: str, env_names: Vec<String>, env_secret: Vec<bool>, header_names: Vec<String>,
+                          header_secret: Vec<bool>) -> Vec<String> ! alloc
+  requires len(env_secret) == len(env_names) && len(header_secret) == len(header_names)
+  requires len(env_names) <= 1000000 && len(header_names) <= 1000000 && len(server_id) <= 1073741824
+  ensures len(result) <= len(env_names) + len(header_names)
+  ensures ((forall q in 0..len(env_secret): !env_secret[q]) && (forall q in 0..len(header_secret): !header_secret[q])) ==> len(result) == 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut k: i64 = 0;
+  while k < len(env_names)
+    invariant 0 <= k && k <= len(env_names) && len(out) <= k
+    invariant (forall q in 0..len(env_secret): !env_secret[q]) ==> len(out) == 0
+    decreases len(env_names) - k
+  {
+    // a name over 2^30 bytes is skipped (never hit: LG-14, an element's length is not readable in a requires)
+    if vec_get::<bool>(env_secret, k) && len(vec_get::<String>(env_names, k)) <= 1073741824 {
+      out = vec_push::<String>(move out, mcp_secret_key(server_id, 0, vec_get::<String>(env_names, k)));
+    }
+    k = k + 1;
+  }
+  let mut j: i64 = 0;
+  while j < len(header_names)
+    invariant 0 <= j && j <= len(header_names) && len(out) <= len(env_names) + j
+    invariant ((forall q in 0..len(env_secret): !env_secret[q]) && (forall q in 0..len(header_secret): !header_secret[q])) ==> len(out) == 0
+    decreases len(header_names) - j
+  {
+    if vec_get::<bool>(header_secret, j) && len(vec_get::<String>(header_names, j)) <= 1073741824 {
+      out = vec_push::<String>(move out, mcp_secret_key(server_id, 1, vec_get::<String>(header_names, j)));
+    }
+    j = j + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- slugProblem
+// [a-z0-9_]
+pub fn is_slug_byte(c: i64) -> bool
+  ensures result == ((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95)
+{
+  return (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95;
+}
+
+// SLUG = /^[a-z0-9_]{1,24}$/, then `__`, an edge `_`, the reserved `app`
+pub fn slug_problem(slug: str) -> i64
+  ensures 0 <= result && result <= 4
+  ensures (len(slug) == 0 || len(slug) > 24) ==> result == 1
+  ensures (exists q in 0..len(slug): !is_slug_byte(slug[q])) ==> result == 1
+  ensures (len(slug) >= 1 && len(slug) <= 24 && forall q in 0..len(slug): ((slug[q] >= 97 && slug[q] <= 122) || (slug[q] >= 48 && slug[q] <= 57)) && !(len(slug) == 3 && slug[0] == 97 && slug[1] == 112 && slug[2] == 112)) ==> result == 0
+  ensures (len(slug) == 3 && slug[0] == 97 && slug[1] == 112 && slug[2] == 112) ==> result == 4
+  ensures (len(slug) >= 2 && len(slug) <= 24 && slug[0] == 95 && forall q in 1..len(slug): (slug[q] >= 97 && slug[q] <= 122)) ==> result == 3
+{
+  if len(slug) == 0 || len(slug) > 24 {
+    return 1;
+  }
+  let mut k: i64 = 0;
+  while k < len(slug)
+    invariant 0 <= k && k <= len(slug)
+    invariant forall q in 0..k: is_slug_byte(slug[q])
+    decreases len(slug) - k
+  {
+    if !is_slug_byte(slug[k]) {
+      return 1;
+    }
+    k = k + 1;
+  }
+  let mut j: i64 = 1;
+  while j < len(slug)
+    invariant 1 <= j && j <= len(slug)
+    invariant forall q in 1..j: !(slug[q] == 95 && slug[q - 1] == 95)
+    decreases len(slug) - j
+  {
+    if slug[j] == 95 && slug[j - 1] == 95 {
+      return 2;
+    }
+    j = j + 1;
+  }
+  if slug[0] == 95 || slug[len(slug) - 1] == 95 {
+    return 3;
+  }
+  if string_eq(slug, "app") {
+    return 4;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- fieldNameProblem
+// s.slice(0, limit) in UTF-16 units; a pair that does not fit whole is left out (KD-3)
+fn cut_units(s: str, limit: i64) -> String ! alloc
+  requires 0 <= limit && limit <= 1073741824
+  ensures len(result) <= len(s)
+  ensures ((forall q in 0..len(s): s[q] < 128) && len(s) <= limit) ==> len(result) == len(s)
+  ensures ((forall q in 0..len(s): s[q] < 128) && len(s) > limit) ==> len(result) == limit
+{
+  let mut units: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s) && 0 <= units && units <= limit
+    invariant (forall q in 0..k: s[q] < 128) ==> units == k
+    decreases len(s) - k
+  {
+    let c: i64 = s[k];
+    if c < 128 || c >= 192 {
+      let mut u: i64 = 1;
+      if c >= 240 {
+        u = 2;
+      }
+      if units + u > limit {
+        return string_from(subview(s, 0, k));
+      }
+      units = units + u;
+    }
+    k = k + 1;
+  }
+  return string_from(s);
+}
+
+// the problem code: ok 0, header name bad 1, forbidden header 2, env name bad 3
+pub fn field_name_problem(name: str, header: bool) -> i64
+  ensures 0 <= result && result <= 3
+  ensures header ==> result != 3
+  ensures !header ==> (result == 0 || result == 3)
+  ensures len(name) == 0 ==> ((header && result == 1) || (!header && result == 3))
+  ensures (header && len(name) > 128) ==> result == 1
+  ensures (!header && len(name) > 64) ==> result == 3
+  ensures (len(name) >= 1 && len(name) <= 64 && forall q in 0..len(name): (name[q] >= 97 && name[q] <= 122)) ==> (!header ==> result == 0)
+{
+  if header {
+    if !header_name(name) {
+      return 1;
+    }
+    if forbidden_header(name) {
+      return 2;
+    }
+    return 0;
+  }
+  if env_name(name) {
+    return 0;
+  }
+  return 3;
+}
+
+// the name the problem shows: `name.slice(0, 40)` for a bad name, the whole name for a forbidden header, '' when ok
+pub fn field_name_shown(name: str, header: bool) -> String ! alloc
+  ensures len(result) <= len(name)
+  ensures len(name) == 0 ==> len(result) == 0
+  ensures (!header && len(name) > 64 && forall q in 0..len(name): name[q] < 128) ==> len(result) == 40
+{
+  let code: i64 = field_name_problem(name, header);
+  if code == 1 || code == 3 {
+    return cut_units(name, 40);
+  }
+  if code == 2 {
+    return string_from(name);
+  }
+  return string_new();
+}
+
+// ---------------------------------------------------------------- labelSlug (the deterministic part)
+// [a-z0-9]
+fn is_alnum(c: i64) -> bool
+  ensures result == ((c >= 97 && c <= 122) || (c >= 48 && c <= 57))
+{
+  return (c >= 97 && c <= 122) || (c >= 48 && c <= 57);
+}
+
+// label.toLowerCase() (ASCII, KD-2), runs of [^a-z0-9_] and `_` -> one `_`, edges trimmed, slice(0, 24), trailing `_`
+// trimmed, in one pass: a separator is written only between two kept runs and only when a byte can follow it within
+// 24. '' when the base is empty or fails slugProblem (the host then draws `s<hex>`).
+pub fn label_slug_base(label: str) -> String ! alloc
+  ensures len(result) <= 24
+  ensures (forall q in 0..len(label): !((label[q] >= 97 && label[q] <= 122) || (label[q] >= 65 && label[q] <= 90) || (label[q] >= 48 && label[q] <= 57))) ==> len(result) == 0
+  ensures (len(label) >= 1 && len(label) <= 24 && (forall q in 0..len(label): (label[q] >= 98 && label[q] <= 122))) ==> len(result) == len(label)
+{
+  let mut out: String = string_with_capacity(24);
+  let mut sep: bool = false;
+  let mut k: i64 = 0;
+  while k < len(label) && len(out) < 24
+    invariant 0 <= k && k <= len(label) && 0 <= len(out) && len(out) <= 24 && len(out) <= k
+    invariant (forall q in 0..k: !((label[q] >= 97 && label[q] <= 122) || (label[q] >= 65 && label[q] <= 90) || (label[q] >= 48 && label[q] <= 57))) ==> len(out) == 0
+    invariant sep ==> len(out) < k
+    invariant (forall q in 0..k: (label[q] >= 98 && label[q] <= 122)) ==> (len(out) == k && !sep && forall q in 0..k: out[q] == label[q])
+    decreases len(label) - k
+  {
+    let c: i64 = lower(label[k]);
+    if is_alnum(c) {
+      if sep && len(out) > 0 {
+        if len(out) >= 23 {
+          break;
+        }
+        out = string_push_char(move out, 95);
+      }
+      out = string_push_char(move out, c);
+      sep = false;
+    } else {
+      sep = true;
+    }
+    k = k + 1;
+  }
+  if len(out) == 0 || slug_problem(out) != 0 {
+    return string_new();
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- judgeMcpTool (the pure verdict)
+// name: `typeof toolRaw.name === 'string' ? toolRaw.name : ''`; the rule: has_rule (own property), its policy code and
+// fingerprint ('' for none: `fp` is toolFingerprint's 16 hex digits, never ''); annotations: has_annotations
+// (`record(toolRaw.annotations)`) and read_only_hint (`readOnlyHint === true`)
+pub fn tool_verdict(name: str, has_rule: bool, rule_policy: i64, rule_fp: str, fp: str, default_policy: i64,
+                    confirm_writes: bool, has_annotations: bool, read_only_hint: bool) -> i64
+  requires 0 <= rule_policy && rule_policy <= 2 && 0 <= default_policy && default_policy <= 2
+  ensures 0 <= result && result <= 4
+  ensures len(name) == 0 ==> result == HIDDEN
+  ensures (len(name) > 0 && !(has_rule && rule_policy == ALLOW) && default_policy == DENY) ==> result == HIDDEN
+  ensures (len(name) > 0 && has_rule && rule_policy == DENY && default_policy == DENY) ==> result == HIDDEN
+  ensures (len(name) > 0 && has_rule && rule_policy == DENY && default_policy != DENY) ==> result == DENY
+  ensures (len(name) > 0 && has_rule && rule_policy == ALLOW && (len(rule_fp) == len(fp) && forall q in 0..len(fp): rule_fp[q] == fp[q])) ==> result == ALLOW
+  ensures (len(name) > 0 && has_rule && rule_policy != DENY && len(rule_fp) != len(fp) && (has_rule && rule_policy == ALLOW || default_policy != DENY) && confirm_writes && !(has_annotations && read_only_hint)) ==> result == ASK_WRITE
+  ensures (len(name) > 0 && has_rule && rule_policy == ALLOW && len(rule_fp) != len(fp) && !(confirm_writes && !(has_annotations && read_only_hint))) ==> result == ASK
+  ensures (len(name) > 0 && !has_rule && default_policy != DENY && confirm_writes && !(has_annotations && read_only_hint)) ==> result == ASK_WRITE
+  ensures (len(name) > 0 && !has_rule && default_policy != DENY && !(confirm_writes && !(has_annotations && read_only_hint))) ==> result == default_policy
+  ensures (len(name) > 0 && has_rule && rule_policy == ASK && default_policy != DENY && !(confirm_writes && !(has_annotations && read_only_hint))) ==> result == ASK
+{
+  if len(name) == 0 {
+    return HIDDEN;
+  }
+  let allow: bool = has_rule && rule_policy == ALLOW;
+  if !allow && default_policy == DENY {
+    return HIDDEN;
+  }
+  if has_rule && rule_policy == DENY {
+    return DENY;
+  }
+  if allow && string_eq(rule_fp, fp) {
+    return ALLOW;
+  }
+  if confirm_writes && !(has_annotations && read_only_hint) {
+    return ASK_WRITE;
+  }
+  if allow {
+    return ASK;
+  }
+  if has_rule {
+    return ASK;
+  }
+  return default_policy;
+}
+
+// the `changed: true` entry: an allow rule whose fingerprint no longer matches (both `ask` returns that carry it)
+pub fn tool_changed(name: str, has_rule: bool, rule_policy: i64, rule_fp: str, fp: str) -> bool
+  ensures (len(name) == 0 || !has_rule || rule_policy != ALLOW) ==> !result
+  ensures (len(name) > 0 && has_rule && rule_policy == ALLOW) ==> result == !(len(rule_fp) == len(fp) && forall q in 0..len(fp): rule_fp[q] == fp[q])
+{
+  if len(name) == 0 {
+    return false;
+  }
+  return has_rule && rule_policy == ALLOW && !string_eq(rule_fp, fp);
+}
+
+// ---------------------------------------------------------------- codexTableNames
+// the ASCII part of the JS `\s` set (KD-1)
+fn is_space(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+// [A-Za-z0-9_-]
+fn is_name_byte(c: i64) -> bool
+  ensures result == ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45)
+{
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45;
+}
+
+// t[at..] starts with lit (inside hi)
+fn starts_at(t: str, at: i64, hi: i64, lit: str) -> bool
+  requires 0 <= at && at <= hi && hi <= len(t)
+  ensures result ==> hi - at >= len(lit)
+  ensures result ==> forall q in 0..len(lit): t[at + q] == lit[q]
+{
+  if hi - at < len(lit) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(lit)
+    invariant 0 <= k && k <= len(lit)
+    invariant forall q in 0..k: t[at + q] == lit[q]
+    decreases len(lit) - k
+  {
+    if t[at + k] != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// /^\s*\[mcp_servers\.(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))(?:\.[^\]]*)?\]\s*(?:#.*)?$/ on t[lo..hi]: the name
+// group's span, or s = -1. Each part is deterministic (README port notes), so one forward pass. `.` stops at the
+// line terminators CR, U+2028, U+2029 (no LF inside a line).
+fn name_span(t: str, lo: i64, hi: i64) -> Span
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result.s == -1 || (lo + 13 <= result.s && result.s < result.e && result.e < hi)
+  ensures result.s >= 0 ==> (t[result.s - 1] == 34 || t[result.s - 1] == 39 || t[result.s - 1] == 46)
+  ensures result.s >= 0 ==> (t[result.e] == 34 || t[result.e] == 39 || t[result.e] == 46 || t[result.e] == 93)
+  ensures hi - lo < 15 ==> result.s == -1
+{
+  let none: Span = Span { s: -1, e: -1 };
+  let mut k: i64 = lo;
+  while k < hi && is_space(t[k])
+    invariant lo <= k && k <= hi
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  if !starts_at(t, k, hi, "[mcp_servers.") {
+    return none;
+  }
+  k = k + 13;
+  if k >= hi {
+    return none;
+  }
+  let q: i64 = t[k];
+  let mut s: i64 = k;
+  let mut e: i64 = k;
+  if q == 34 || q == 39 {
+    s = k + 1;
+    let mut j: i64 = s;
+    while j < hi && t[j] != q
+      invariant s <= j && j <= hi
+      decreases hi - j
+    {
+      j = j + 1;
+    }
+    if j == hi || j == s {
+      return none;
+    }
+    e = j;
+    k = j + 1;
+  } else {
+    while k < hi && is_name_byte(t[k])
+      invariant s <= k && k <= hi
+      decreases hi - k
+    {
+      k = k + 1;
+    }
+    if k == s {
+      return none;
+    }
+    e = k;
+  }
+  if k < hi && t[k] == 46 {
+    while k < hi && t[k] != 93
+      invariant e <= k && k <= hi
+      decreases hi - k
+    {
+      k = k + 1;
+    }
+  }
+  if k >= hi || t[k] != 93 {
+    return none;
+  }
+  k = k + 1;
+  while k < hi && is_space(t[k])
+    invariant e < k && k <= hi
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  if k < hi {
+    if t[k] != 35 {
+      return none;
+    }
+    k = k + 1;
+    while k < hi
+      invariant e < k && k <= hi
+      decreases hi - k
+    {
+      if t[k] == 13 || (t[k] == 226 && k + 2 < hi && t[k + 1] == 128 && (t[k + 2] == 168 || t[k + 2] == 169)) {
+        return none;
+      }
+      k = k + 1;
+    }
+  }
+  return Span { s: s, e: e };
+}
+
+// list.includes(s) (the Set as Vec + linear find, LMAPBB-G1)
+fn includes(list: Vec<String>, s: str) -> bool
+  ensures len(list) == 0 ==> !result
+{
+  let mut k: i64 = 0;
+  while k < len(list)
+    invariant 0 <= k && k <= len(list)
+    decreases len(list) - k
+  {
+    if string_eq(vec_get::<String>(list, k), s) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// text.split(/\r?\n/) (a CR right before an LF ends the line too), the table head of each line, first-seen names
+pub fn codex_table_names(text: str) -> Vec<String> ! alloc
+  ensures len(text) < 15 ==> len(result) == 0
+{
+  let n: i64 = len(text);
+  let mut names: Vec<String> = vec_new::<String>();
+  let mut start: i64 = 0;
+  while start <= n
+    invariant 0 <= start && start <= n + 1
+    invariant n < 15 ==> len(names) == 0
+    invariant len(names) <= start
+    decreases n + 1 - start
+  {
+    let mut end: i64 = start;
+    while end < n && text[end] != 10
+      invariant start <= end && end <= n
+      decreases n - end
+    {
+      end = end + 1;
+    }
+    let mut hi: i64 = end;
+    if end < n && hi > start && text[hi - 1] == 13 {
+      hi = hi - 1;
+    }
+    let sp: Span = name_span(text, start, hi);
+    if sp.s >= 0 && is_char_boundary(text, sp.s) && is_char_boundary(text, sp.e) {
+      if !includes(names, subview(text, sp.s, sp.e)) {
+        names = vec_push::<String>(move names, string_from(subview(text, sp.s, sp.e)));
+      }
+    }
+    start = end + 1;
+  }
+  return move names;
+}
