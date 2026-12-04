@@ -12525,6 +12525,23 @@ define internal i64 @pruv_u16_map_home(i64 %tag, i64 %mask) {
 ; The entry holding the key, or null.
 define internal ptr @pruv_u16_map_find(ptr %map, ptr %key, i64 %len, i64 %hash) {
 entry:
+  %slot = call ptr @pruv_u16_map_slot(ptr %map, ptr %key, i64 %len, i64 %hash)
+  %none = icmp eq ptr %slot, null
+  br i1 %none, label %exit, label %look
+look:
+  %stored = load i64, ptr %slot
+  %vacant = icmp eq i64 %stored, 0
+  %found = select i1 %vacant, ptr null, ptr %slot
+  br label %exit
+exit:
+  %result = phi ptr [ null, %entry ], [ %found, %look ]
+  ret ptr %result
+}
+
+; The entry holding the key, else the vacant slot ending its probe run (null before the first table), so an
+; insert that does not grow reuses the lookup's probe.
+define internal ptr @pruv_u16_map_slot(ptr %map, ptr %key, i64 %len, i64 %hash) {
+entry:
   %countp = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 1
   %count = load i64, ptr %countp
   %none = icmp eq i64 %count, 0
@@ -12566,7 +12583,8 @@ next:
 hit:
   ret ptr %node
 miss:
-  ret ptr null
+  %result = phi ptr [ null, %entry ], [ %node, %scan ]
+  ret ptr %result
 }
 
 ; The first vacant slot of a tag's probe run (the table always has one: size < buckets).
@@ -12645,8 +12663,12 @@ exit:
 define internal ptr @pruv_u16_map_insert(ptr %map, ptr %key, i64 %len, i64 %cap) {
 entry:
   %hash = call i64 @pruv_u16_key_hash(ptr %key, i64 %len)
-  %existing = call ptr @pruv_u16_map_find(ptr %map, ptr %key, i64 %len, i64 %hash)
-  %fresh = icmp eq ptr %existing, null
+  %existing = call ptr @pruv_u16_map_slot(ptr %map, ptr %key, i64 %len, i64 %hash)
+  %no_table = icmp eq ptr %existing, null
+  br i1 %no_table, label %insert, label %look
+look:
+  %stored = load i64, ptr %existing
+  %fresh = icmp eq i64 %stored, 0
   br i1 %fresh, label %insert, label %replace
 replace:
   call void @pruv_free_v2_nn(ptr %key, i64 %cap, i64 2, i64 2)
@@ -12658,16 +12680,17 @@ insert:
   %count = load i64, ptr %countp
   %limit = call i64 @pruv_u16_map_limit(i64 %count)
   %full = icmp uge i64 %size, %limit
+  %tag = or i64 %hash, -9223372036854775808
   br i1 %full, label %grow, label %add
 grow:
   call void @pruv_u16_map_grow(ptr %map)
-  br label %add
-add:
   %new_count = load i64, ptr %countp
   %table = load ptr, ptr %tablep
   %mask = sub i64 %new_count, 1
-  %tag = or i64 %hash, -9223372036854775808
-  %node = call ptr @pruv_u16_map_vacant(ptr %table, i64 %mask, i64 %tag)
+  %moved = call ptr @pruv_u16_map_vacant(ptr %table, i64 %mask, i64 %tag)
+  br label %add
+add:
+  %node = phi ptr [ %existing, %insert ], [ %moved, %grow ]
   store i64 %tag, ptr %node
   %keyp = getelementptr %pruv_u16_entry, ptr %node, i32 0, i32 1, i32 0
   store ptr %key, ptr %keyp
@@ -12755,7 +12778,9 @@ entry:
   %count = load i64, ptr %countp
   %tablep = getelementptr %pruv_u16_map, ptr %map, i32 0, i32 2
   %table = load ptr, ptr %tablep
-  br label %slots
+  %size = load i64, ptr %map
+  %empty = icmp eq i64 %size, 0
+  br i1 %empty, label %exit, label %slots
 slots:
   %i = phi i64 [ 0, %entry ], [ %next_i, %advance ]
   %done = icmp eq i64 %i, %count
