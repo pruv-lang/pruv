@@ -1,0 +1,10 @@
+{
+  "exit": 0,
+  "gen_contains": [
+    "panic!(\"{}\", \"pruv: requires violated: crate::g: (0 <= n)\")",
+    "panic!(\"{}\", \"pruv: requires violated: crate::g: (n <= 100)\")",
+    "panic!(\"{}\", \"pruv: requires violated: crate::g: ((k == 3) || (m > 1))\")",
+    "panic!(\"{}\", \"pruv: requires violated: crate::g: ((m - 1) < 1000)\")",
+    "panic!(\"{}\", \"pruv: requires violated: crate::g: (m < 1000)\")"
+  ]
+}

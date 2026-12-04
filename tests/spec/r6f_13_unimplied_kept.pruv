@@ -1,0 +1,14 @@
+// spec: R-6f-13 reject
+// Clauses the typed inputs do not imply keep their run-time entry check: `0 <= n` on an i64, a bound against a
+// constant, `||`, `==` and arithmetic all stay, so a bad host call still stops before the body.
+const LIMIT: i64 = 100;
+
+pub fn g(n: i64, k: u8, m: i64) -> i64
+  requires 0 <= n
+  requires n <= LIMIT
+  requires k == 3 || m > 1
+  requires m - 1 < 1000
+  requires m < 1000
+{
+  return n + m;
+}
