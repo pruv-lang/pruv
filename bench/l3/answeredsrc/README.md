@@ -76,18 +76,21 @@ Perf cells: `answered_source_kind` and `answered_source_name` over approval reco
 |---|---|---|---|---|---|
 | rs/rust | kind L | 125000 | 243542 | 0.51 | on |
 | rs/rust | kind M | 102875 | 54333 | 1.89 | on (LMAPCG-P2, Mac only) |
-| rs/rust | name L | 634833 | 620667 | 1.02 | on |
-| rs/rust | name M | 224458 | 224291 | 1.00 | on |
+| rs/rust | name L | 3821542 | 3493334 | 1.09 | on (2026-12-05, results black_boxed, 7 rounds) |
+| rs/rust | name M | 2499083 | 2740667 | 0.91 | on (2026-12-05, results black_boxed, 7 rounds) |
 | rs/llvm | kind L | 112166 | 246042 | 0.46 | on |
 | rs/llvm | kind M | 234542 | 124250 | 1.89 | on (LMAPCG-P2, Mac only) |
-| rs/llvm | name L | 4496583 | 474750 | 9.47 | off (LMAPCG-P1) |
-| rs/llvm | name M | 3465125 | 224250 | 15.45 | off (LMAPCG-P1) |
+| rs/llvm | name L | 4570958 | 3669916 | 1.25 | on (2026-12-05, results black_boxed, 7 rounds) |
+| rs/llvm | name M | 3438167 | 2936500 | 1.17 | on (2026-12-05, results black_boxed, 7 rounds) |
 
-- LMAPCG-P1: rs/llvm `answered_source_name` costs about 16 ns more per call than hand with the same allocation count.
-  The copy itself is the inline `pruv_copy_v2` (one memcpy, `root_gen.ll`), and rs/rust (same Pruv source) is 1.00-1.02,
-  so the extra cost is in the rs/llvm owned-text result path: the runtime allocator call (`pruv_raw_alloc_v3`) and the
-  `PruvOwned` drop (`pruv_owned_free_v1`) across the module boundary. Cause not split further (asm not read). Same family
-  as the rs/llvm per-call / owned-result costs waiting in LG-LLVM-9; this rs/llvm cell stays off the gate.
+- LMAPCG-P1 (closed 2026-12-05, LG-OPT-STR-L step 4): the 9.5-15x was a harness artifact. The name lanes only read
+  `.bytes().len()` of the result, so for hand Rust and rs/rust (one Rust crate) LLVM deleted the `malloc` + memcpy +
+  `free` of the dead `String` and kept only the counting allocator's `fetch_add` (the alloc column still counted them:
+  hand ran at about 1.8 ns per call, below one malloc). The rs/llvm result is built by `pruv_raw_alloc_v3` (runtime
+  free-block cache, a thread-local) and checked by `PruvOwned::from_raw`, which LLVM cannot drop, so it alone paid for
+  the heap. With the results passed through `black_box` (all lanes do the allocation) rs/llvm is 1.17 / 1.25 and
+  rs/rust 0.91 / 1.09 (Mac, 7 rounds, smoke only, counted in REMEAS-n). The rs/llvm IR of the entry is the inline
+  copy plus one store; no compiler change.
 - LMAPCG-P2: `answered_source_kind` M is 1.89 on both back ends while L is 0.46-0.51. In M the 100 records stay in cache
   and hand runs at about 0.27 ns per call; the gap is a code-shape difference in the hot loop (not read), and the Mac was
   loaded. Remeasure on the PC lane before reading it as real.
