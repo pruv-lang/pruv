@@ -47,62 +47,64 @@ fn is_space(b: i64) -> bool
   return b == 32 || (b >= 9 && b <= 13);
 }
 
-// raw !== undefined && /^\d{1,9}$/.test(raw.trim()) ? Number(raw.trim()) : fallback; `set` is raw !== undefined
-// (an `Option<String>` entry param is refused, README LMAPAS-G1, so each env value is a (set, raw) pair)
-fn whole(set: bool, raw: str, fallback: i64) -> i64
-  ensures !set ==> result == fallback
+// raw !== undefined && /^\d{1,9}$/.test(raw.trim()) ? Number(raw.trim()) : fallback
+fn whole(raw: Option<String>, fallback: i64) -> i64
+  ensures !is_some(raw) ==> result == fallback
   ensures result == fallback || (0 <= result && result <= 999999999)
 {
-  if !set {
-    return fallback;
-  }
-  let mut lo: i64 = 0;
-  let mut hi: i64 = len(raw);
-  while lo < hi && is_space(raw[lo])
-    invariant 0 <= lo && lo <= hi && hi == len(raw)
-    decreases hi - lo
-  {
-    lo = lo + 1;
-  }
-  while hi > lo && is_space(raw[hi - 1])
-    invariant 0 <= lo && lo <= hi && hi <= len(raw)
-    decreases hi - lo
-  {
-    hi = hi - 1;
-  }
-  if hi - lo < 1 || hi - lo > 9 {
-    return fallback;
-  }
-  let mut value: i64 = 0;
-  let mut k: i64 = lo;
-  while k < hi
-    invariant lo <= k && k <= hi && hi - lo <= 9 && hi <= len(raw)
-    invariant 0 <= value
-    invariant (k - lo == 0 ==> value <= 0) && (k - lo == 1 ==> value <= 9) && (k - lo == 2 ==> value <= 99) && (k - lo == 3 ==> value <= 999) && (k - lo == 4 ==> value <= 9999) && (k - lo == 5 ==> value <= 99999) && (k - lo == 6 ==> value <= 999999) && (k - lo == 7 ==> value <= 9999999) && (k - lo == 8 ==> value <= 99999999) && (k - lo == 9 ==> value <= 999999999)
-    decreases hi - k
-  {
-    let c: i64 = raw[k];
-    if c < 48 || c > 57 {
-      return fallback;
+  match raw {
+    None => { return fallback; },
+    Some(r) => {
+      let mut lo: i64 = 0;
+      let mut hi: i64 = len(r);
+      while lo < hi && is_space(r[lo])
+        invariant 0 <= lo && lo <= hi && hi == len(r)
+        decreases hi - lo
+      {
+        lo = lo + 1;
+      }
+      while hi > lo && is_space(r[hi - 1])
+        invariant 0 <= lo && lo <= hi && hi <= len(r)
+        decreases hi - lo
+      {
+        hi = hi - 1;
+      }
+      if hi - lo < 1 || hi - lo > 9 {
+        return fallback;
+      }
+      let mut value: i64 = 0;
+      let mut k: i64 = lo;
+      while k < hi
+        invariant lo <= k && k <= hi && hi - lo <= 9 && hi <= len(r)
+        invariant 0 <= value
+        invariant (k - lo == 0 ==> value <= 0) && (k - lo == 1 ==> value <= 9) && (k - lo == 2 ==> value <= 99) && (k - lo == 3 ==> value <= 999) && (k - lo == 4 ==> value <= 9999) && (k - lo == 5 ==> value <= 99999) && (k - lo == 6 ==> value <= 999999) && (k - lo == 7 ==> value <= 9999999) && (k - lo == 8 ==> value <= 99999999) && (k - lo == 9 ==> value <= 999999999)
+        decreases hi - k
+      {
+        let c: i64 = r[k];
+        if c < 48 || c > 57 {
+          return fallback;
+        }
+        value = value * 10 + (c - 48);
+        k = k + 1;
+      }
+      return value;
     }
-    value = value * 10 + (c - 48);
-    k = k + 1;
   }
-  return value;
 }
 
 // env.LAIR_BROWSER_LIVE_BUDGET, env.LAIR_BROWSER_SUSPEND_AFTER_MS, env.LAIR_BROWSER_IDLE_SUSPEND_MS
-pub fn suspend_config(budget_set: bool, live_budget: str, after_set: bool, suspend_after_ms: str, idle_set: bool,
-                      idle_suspend_ms: str) -> SuspendConfig
-  ensures !budget_set ==> result.budget == 5
-  ensures !after_set ==> result.after_ms == 300000
-  ensures !idle_set ==> result.idle_ms == 900000
+// (read `Option<String>` entry params, R-6f-15: the host lends the `Option<String>` it read from the env)
+pub fn suspend_config(live_budget: Option<String>, suspend_after_ms: Option<String>, idle_suspend_ms: Option<String>)
+  -> SuspendConfig
+  ensures !is_some(live_budget) ==> result.budget == 5
+  ensures !is_some(suspend_after_ms) ==> result.after_ms == 300000
+  ensures !is_some(idle_suspend_ms) ==> result.idle_ms == 900000
   ensures 0 <= result.budget && result.budget <= 999999999 && 0 <= result.after_ms && result.after_ms <= 999999999
   ensures 0 <= result.idle_ms && result.idle_ms <= 999999999
 {
-  return SuspendConfig { budget: whole(budget_set, live_budget, default_budget()),
-                         after_ms: whole(after_set, suspend_after_ms, default_after_ms()),
-                         idle_ms: whole(idle_set, idle_suspend_ms, default_idle_ms()) };
+  return SuspendConfig { budget: whole(live_budget, default_budget()),
+                         after_ms: whole(suspend_after_ms, default_after_ms()),
+                         idle_ms: whole(idle_suspend_ms, default_idle_ms()) };
 }
 
 // ---------------------------------------------------------------- planSuspend

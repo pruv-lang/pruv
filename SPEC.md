@@ -1646,7 +1646,7 @@ fn tree_count(t: Tree) -> i64
   verifier leaves to the runtime) reads the payload through a shared borrow: the option mirrors to `Option<&[T]>`
   (`o.as_deref()`) for an array payload and `Option<&Vec<T>>` (`o.as_ref()`) for a `Vec` payload, and `some_val` of
   `None` stops with "some_val of None", so the contract never moves or copies the buffer. A root host entry cannot take
-  or return such an option as a parameter or result type (except a read `Option<[u16]>` parameter, R-6f-11) (`type/entry_signature`, as `Option<Vec<i64>>` already was;
+  or return such an option as a parameter or result type (except a read `Option<[u16]>` parameter, R-6f-11, and a read `Option<String>` parameter, R-6f-15) (`type/entry_signature`, as `Option<Vec<i64>>` already was;
   since SD-LANG-8 the walk descends into type arguments, tuple components and struct fields, so a parameter
   `(i64, Option<[i64]>)` or a struct holding an R-6e-29 / R-6e-31 option field is `type/entry_signature` too; an
   explicit first `inout` state struct is exempt as before). A constructor in a contract
@@ -2282,7 +2282,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   end of the file, and any `#[` inside a body, is `parse/attribute_position`.
 - **Host entries.** In explicit mode only root `pub` non-generic functions are host entries. A parameter of
   collection, recursive or buffer-field type, or an `inout` parameter (section 6g, Host limits), is
-  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9 and R-6f-11. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3, R-6f-7, R-6f-8 and R-6f-12. Ordinary entries can be
+  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9, R-6f-11 and R-6f-15. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3, R-6f-7, R-6f-8 and R-6f-12. Ordinary entries can be
   exported through `--rust-bindings` and the LLVM
   `pruv_abi_<name>` interface. Child `pub` functions are for Pruv callers only. An optional root `main`
   must be `pub fn main() -> ()`. A child `main` is an ordinary function.
@@ -2376,7 +2376,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
   (R-6e-31h). Before the body the entry checks the `Some` array length against 2^40 (`pruv: invalid representation`,
-  as R-6p-8). This is the one exception to the R-6e-31a host option ban. A `take` parameter and an `Option<[u16]>` result stay `type/entry_signature`; LLVM keeps
+  as R-6p-8). With R-6f-15 these are the exceptions to the R-6e-31a host option ban. A `take` parameter and an `Option<[u16]>` result stay `type/entry_signature`; LLVM keeps
   `codegen/small_int_unsupported` (R-6p-9). Tests: [runtime](tests/spec/r6f_11_u16_option_param.pruv),
   [take](tests/spec/r6f_11_take.pruv), [LLVM](tests/spec/r6f_11_llvm.pruv).
 - R-6f-12 **`Vec<String>` entry results (LGAP-VECRES LG-27, 2026-12-04).** In explicit mode a Rust host entry may
@@ -2420,6 +2420,15 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   form compares nothing on a one-element array, so a NaN would pass (LLVM already excluded floats).
   Tests: [prefilter](tests/spec/r6f_14_vec_forall_prefilter.pruv), [scalar kept](tests/spec/r6f_14_scalar_kept.pruv),
   [field direct](tests/spec/r6f_14_field_direct.pruv), [sorted NaN](tests/spec/r6f_14_sorted_nan.pruv).
+- R-6f-15 **`Option<String>` entry parameters (LG-OPT-STR LMAPAS-G1, 2026-12-04).** In explicit mode a Rust host entry may
+  take a read `o: Option<String>` (a TS `x?: string` or `string | undefined`). Like R-6f-11 it keeps the R-6e-31d Rust
+  form of a read option parameter, `&::std::option::Option<::std::string::String>`, so the host lends the option it
+  already holds (for example `std::env::var(..).ok()`) without a copy, and the body matches it as a borrowed str
+  (`match o.as_deref()`). `is_some(o)` and the `Some` payload stay contract terms as for any R-6e-29 option. Before the
+  body the entry checks the `Some` string length against 2^40 (`pruv: invalid representation`, as R-6p-8). A `take`
+  parameter stays `type/entry_signature`; `Option<String>` results are R-6f-8. LLVM has no host form for it yet and keeps
+  `codegen/unsupported_type`. Tests: [runtime](tests/spec/r6f_15_string_option_param.pruv),
+  [take](tests/spec/r6f_15_take.pruv), [LLVM](tests/spec/r6f_15_llvm.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run
