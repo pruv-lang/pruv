@@ -1,0 +1,936 @@
+// LMAP-BB: Lair 5a1b2e62 src/backend/system-resources/processes.ts (MONTHS l23, normalizeStart l26, parsePs l38 without
+// its `start` field, TICKS_AT_EPOCH l56, parseWindowsProcesses l59, parseProcStat l78, childIndex l160, subtreeOf l171),
+// ported from hand/procrows.rs with the same structure. Constants are fns (LMAPAL-G2). A `ProcessRow[]` result is one
+// column per field (LMAPAH-G1); rows passed in are per-field arrays (LMAPAM-P1). White space is the ASCII set (KD-1);
+// numbers are decimal digit runs of bounded length (KD-3 / KD-4 / KD-5). README.md has the structure table.
+
+// Texts and lists stay shorter than this (vec_push / string room).
+pub const TEXT_LIMIT: i64 = 1099511627775;
+
+// ---------------------------------------------------------------- constants
+// MONTHS
+pub fn months() -> Vec<String> ! alloc
+  ensures len(result) == 12
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, 12);
+  out = vec_push::<String>(move out, string_from("Jan"));
+  out = vec_push::<String>(move out, string_from("Feb"));
+  out = vec_push::<String>(move out, string_from("Mar"));
+  out = vec_push::<String>(move out, string_from("Apr"));
+  out = vec_push::<String>(move out, string_from("May"));
+  out = vec_push::<String>(move out, string_from("Jun"));
+  out = vec_push::<String>(move out, string_from("Jul"));
+  out = vec_push::<String>(move out, string_from("Aug"));
+  out = vec_push::<String>(move out, string_from("Sep"));
+  out = vec_push::<String>(move out, string_from("Oct"));
+  out = vec_push::<String>(move out, string_from("Nov"));
+  out = vec_push::<String>(move out, string_from("Dec"));
+  return move out;
+}
+
+// TICKS_AT_EPOCH: .NET ticks (100 ns since 0001-01-01) at 1970-01-01
+pub fn ticks_at_epoch() -> i64
+  ensures result == 621355968000000000
+{
+  return 621355968000000000;
+}
+
+// a JS `\s` byte in the ASCII set (KD-1)
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+fn is_digit(b: i64) -> bool
+  ensures result == (b >= 48 && b <= 57)
+{
+  return b >= 48 && b <= 57;
+}
+
+// text.replace(/\s+/g, ' ').trim() on text[from..to]: the words, one space between them
+fn push_normalized(take out: String, text: str, from: i64, to: i64) -> String ! alloc
+  requires 0 <= from && from <= to && to <= len(text) && is_char_boundary(text, from) && is_char_boundary(text, to)
+  requires len(out) <= TEXT_LIMIT - (to - from)
+  ensures len(result) <= len(out) + (to - from)
+{
+  let base: i64 = len(out);
+  let mut s: String = move out;
+  let mut k: i64 = from;
+  let mut words: i64 = 0;
+  while k < to
+    invariant from <= k && k <= to && is_char_boundary(text, k) && 0 <= words && words <= k - from
+    invariant words == 0 ==> len(s) == base
+    invariant words > 0 ==> len(s) <= base + (k - from)
+    invariant words > 0 ==> (k == to || is_space(text[k]))
+    decreases to - k
+  {
+    let k0: i64 = k;
+    while k < to && is_space(text[k])
+      invariant k0 <= k && k <= to && is_char_boundary(text, k)
+      decreases to - k
+    {
+      k = k + 1;
+    }
+    if k >= to {
+      break;
+    }
+    let start: i64 = k;
+    while k < to && !is_space(text[k])
+      invariant start <= k && k <= to && start < to && !is_space(text[start])
+      decreases to - k
+    {
+      k = k + 1;
+    }
+    if words > 0 {
+      s = string_push_str(move s, " ");
+    }
+    s = string_push_str(move s, subview(text, start, k));
+    words = words + 1;
+  }
+  return move s;
+}
+
+pub fn normalize_start(text: str) -> String ! alloc
+  requires len(text) <= TEXT_LIMIT
+  ensures len(result) <= len(text)
+{
+  let out: String = string_with_capacity(len(text));
+  return push_normalized(move out, text, 0, len(text));
+}
+
+// the end of the white space run at `at`
+fn space_end(b: str, at: i64, to: i64) -> i64
+  requires 0 <= at && at <= to && to <= len(b)
+  ensures at <= result && result <= to
+  ensures forall q in at..result: is_space(b[q])
+  ensures result < to ==> !is_space(b[result])
+{
+  let mut k: i64 = at;
+  while k < to && is_space(b[k])
+    invariant at <= k && k <= to
+    invariant forall q in at..k: is_space(b[q])
+    decreases to - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// the end of the digit run at `at`
+fn digits_end(b: str, at: i64, to: i64) -> i64
+  requires 0 <= at && at <= to && to <= len(b)
+  ensures at <= result && result <= to
+  ensures forall q in at..result: is_digit(b[q])
+  ensures result < to ==> !is_digit(b[result])
+{
+  let mut k: i64 = at;
+  while k < to && is_digit(b[k])
+    invariant at <= k && k <= to
+    invariant forall q in at..k: is_digit(b[q])
+    decreases to - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// Number(digits) for 1..=18 ASCII digits (the callers bound the run)
+fn digits_value(b: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(b) && to - from <= 18
+  requires forall q in from..to: is_digit(b[q])
+  ensures 0 <= result && result < 1000000000000000000
+  ensures to - from <= 15 ==> result < 1000000000000000
+{
+  let mut v: i64 = 0;
+  let mut k: i64 = from;
+  while k < to
+    invariant from <= k && k <= to && 0 <= v
+    invariant (k - from == 0 ==> v < 1) && (k - from == 1 ==> v < 10) && (k - from == 2 ==> v < 100) && (k - from == 3 ==> v < 1000) && (k - from == 4 ==> v < 10000) && (k - from == 5 ==> v < 100000) && (k - from == 6 ==> v < 1000000) && (k - from == 7 ==> v < 10000000) && (k - from == 8 ==> v < 100000000) && (k - from == 9 ==> v < 1000000000) && (k - from == 10 ==> v < 10000000000) && (k - from == 11 ==> v < 100000000000) && (k - from == 12 ==> v < 1000000000000) && (k - from == 13 ==> v < 10000000000000) && (k - from == 14 ==> v < 100000000000000) && (k - from == 15 ==> v < 1000000000000000) && (k - from == 16 ==> v < 10000000000000000) && (k - from == 17 ==> v < 100000000000000000) && (k - from == 18 ==> v < 1000000000000000000)
+    decreases to - k
+  {
+    v = v * 10 + (b[k] - 48);
+    k = k + 1;
+  }
+  return v;
+}
+
+// Number(text) for `[\d.]+` text as m / scale: scale 0 is NaN (more than one dot, no digit, or more than 15 digits,
+// README KD-3); else scale is 10^f for the f digits after the dot and m / scale is the correctly rounded value
+pub struct CpuParts { m: i64, scale: i64 }
+
+fn cpu_parts(b: str, from: i64, to: i64) -> CpuParts
+  requires 0 <= from && from <= to && to <= len(b)
+  requires forall q in from..to: is_digit(b[q]) || b[q] == 46
+  ensures 0 <= result.m && result.m < 1000000000000000 && 0 <= result.scale && result.scale <= 1000000000000000
+{
+  let mut m: i64 = 0;
+  let mut digits: i64 = 0;
+  let mut dots: i64 = 0;
+  let mut scale: i64 = 1;
+  let mut k: i64 = from;
+  while k < to
+    invariant from <= k && k <= to && 0 <= m && 0 <= digits && digits <= 15 && 0 <= dots && dots <= k - from && 1 <= scale
+    invariant (digits == 0 ==> m < 1 && scale <= 1) && (digits == 1 ==> m < 10 && scale <= 10) && (digits == 2 ==> m < 100 && scale <= 100) && (digits == 3 ==> m < 1000 && scale <= 1000) && (digits == 4 ==> m < 10000 && scale <= 10000) && (digits == 5 ==> m < 100000 && scale <= 100000) && (digits == 6 ==> m < 1000000 && scale <= 1000000) && (digits == 7 ==> m < 10000000 && scale <= 10000000) && (digits == 8 ==> m < 100000000 && scale <= 100000000) && (digits == 9 ==> m < 1000000000 && scale <= 1000000000) && (digits == 10 ==> m < 10000000000 && scale <= 10000000000) && (digits == 11 ==> m < 100000000000 && scale <= 100000000000) && (digits == 12 ==> m < 1000000000000 && scale <= 1000000000000) && (digits == 13 ==> m < 10000000000000 && scale <= 10000000000000) && (digits == 14 ==> m < 100000000000000 && scale <= 100000000000000) && (digits == 15 ==> m < 1000000000000000 && scale <= 1000000000000000)
+    decreases to - k
+  {
+    let c: i64 = b[k];
+    if c == 46 {
+      dots = dots + 1;
+    } else {
+      if digits == 15 {
+        return CpuParts { m: 0, scale: 0 };
+      }
+      m = m * 10 + (c - 48);
+      digits = digits + 1;
+      if dots > 0 {
+        scale = scale * 10;
+      }
+    }
+    k = k + 1;
+  }
+  if dots > 1 || digits == 0 {
+    return CpuParts { m: 0, scale: 0 };
+  }
+  return CpuParts { m: m, scale: scale };
+}
+
+// U+2028 / U+2029 (E2 80 A8 / A9): a line terminator that `.` does not match
+fn is_separator_at(b: str, k: i64, to: i64) -> bool
+  requires 0 <= k && k < to && to <= len(b)
+{
+  return k + 2 < to && b[k] == 226 && b[k + 1] == 128 && (b[k + 2] == 168 || b[k + 2] == 169);
+}
+
+// ---------------------------------------------------------------- parsePs
+// start text of row r is output[text_from[r]..text_to[r]] normalized; cpu of row r is cpu_m[r] / cpu_scale[r] (0: NaN)
+pub struct PsRows { pid: Vec<i64>, ppid: Vec<i64>, pgid: Vec<i64>, cpu_m: Vec<i64>, cpu_scale: Vec<i64>,
+                    memory: Vec<i64>, text_from: Vec<i64>, text_to: Vec<i64> }
+
+// one matched line: the numbers and the capture output[w..hi] (`ok` false when the line does not match)
+pub struct PsLine { ok: bool, pid: i64, ppid: i64, pgid: i64, cpu_m: i64, cpu_scale: i64, rss: i64, w: i64, hi: i64 }
+
+// a `\d+` field of at most 15 digits at `at` (README KD-3), its end; 0 when there is none
+fn ps_number_end(b: str, at: i64, to: i64) -> i64
+  requires 0 <= at && at <= to && to <= len(b)
+  ensures result == 0 || (at < result && result <= to && result - at <= 15)
+  ensures result != 0 ==> forall q in at..result: is_digit(b[q])
+{
+  let e: i64 = digits_end(b, at, to);
+  if e == at || e - at > 15 {
+    return 0;
+  }
+  return e;
+}
+
+fn no_line() -> PsLine
+  ensures !result.ok
+{
+  return PsLine { ok: false, pid: 0, ppid: 0, pgid: 0, cpu_m: 0, cpu_scale: 0, rss: 0, w: 0, hi: 0 };
+}
+
+// /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(.+?)\s*$/ on output[from..to]
+fn ps_line(b: str, from: i64, to: i64) -> PsLine
+  requires 0 <= from && from <= to && to <= len(b)
+  ensures result.ok ==> from < result.w && result.w <= result.hi && result.hi <= to
+  ensures result.ok ==> is_space(b[result.w - 1]) && (result.hi == to || is_space(b[result.hi]))
+  ensures result.ok ==> 0 <= result.rss && result.rss < 1000000000000000
+{
+  let mut at: i64 = space_end(b, from, to);
+  let e1: i64 = ps_number_end(b, at, to);
+  if e1 == 0 {
+    return no_line();
+  }
+  let s1: i64 = space_end(b, e1, to);
+  if s1 == e1 {
+    return no_line();
+  }
+  let pid: i64 = digits_value(b, at, e1);
+  let e2: i64 = ps_number_end(b, s1, to);
+  if e2 == 0 {
+    return no_line();
+  }
+  let s2: i64 = space_end(b, e2, to);
+  if s2 == e2 {
+    return no_line();
+  }
+  let ppid: i64 = digits_value(b, s1, e2);
+  let e3: i64 = ps_number_end(b, s2, to);
+  if e3 == 0 {
+    return no_line();
+  }
+  let s3: i64 = space_end(b, e3, to);
+  if s3 == e3 {
+    return no_line();
+  }
+  let pgid: i64 = digits_value(b, s2, e3);
+  at = s3;
+  let mut c: i64 = at;
+  while c < to && (is_digit(b[c]) || b[c] == 46)
+    invariant at <= c && c <= to
+    invariant forall q in at..c: is_digit(b[q]) || b[q] == 46
+    decreases to - c
+  {
+    c = c + 1;
+  }
+  if c == at {
+    return no_line();
+  }
+  let cpu_from: i64 = at;
+  at = space_end(b, c, to);
+  if at == c {
+    return no_line();
+  }
+  let m: i64 = ps_number_end(b, at, to);
+  if m == 0 {
+    return no_line();
+  }
+  let rss: i64 = digits_value(b, at, m);
+  let w: i64 = space_end(b, m, to);
+  if w == m {
+    return no_line();
+  }
+  // (.+?)\s*$: the rest without its trailing white space, which `.` must match all through
+  let mut hi: i64 = to;
+  while hi > w && is_space(b[hi - 1])
+    invariant w <= hi && hi <= to && (hi == to || is_space(b[hi]))
+    decreases hi - w
+  {
+    hi = hi - 1;
+  }
+  if hi == w {
+    // only white space after rss: \s+ gives back one byte that is not \r (the capture is white space)
+    let mut j: i64 = w - 1;
+    while j > m && b[j] == 13
+      invariant m <= j && j < w
+      decreases j - m
+    {
+      j = j - 1;
+    }
+    if j == m {
+      return no_line();
+    }
+  } else {
+    let mut k: i64 = w;
+    while k < hi
+      invariant w <= k && k <= hi
+      decreases hi - k
+    {
+      if b[k] == 13 || is_separator_at(b, k, hi) {
+        return no_line();
+      }
+      k = k + 1;
+    }
+  }
+  let cpu: CpuParts = cpu_parts(b, cpu_from, c);
+  return PsLine { ok: true, pid: pid, ppid: ppid, pgid: pgid, cpu_m: cpu.m, cpu_scale: cpu.scale, rss: rss, w: w, hi: hi };
+}
+
+fn parse_ps(output: str) -> PsRows ! alloc
+  requires len(output) <= TEXT_LIMIT
+  ensures len(result.text_from) == len(result.pid) && len(result.text_to) == len(result.pid)
+  ensures len(result.cpu_m) == len(result.pid) && len(result.cpu_scale) == len(result.pid)
+{
+  let n: i64 = len(output);
+  let mut pid: Vec<i64> = vec_new::<i64>();
+  let mut ppid: Vec<i64> = vec_new::<i64>();
+  let mut pgid: Vec<i64> = vec_new::<i64>();
+  let mut cpu_m: Vec<i64> = vec_new::<i64>();
+  let mut cpu_scale: Vec<i64> = vec_new::<i64>();
+  let mut memory: Vec<i64> = vec_new::<i64>();
+  let mut text_from: Vec<i64> = vec_new::<i64>();
+  let mut text_to: Vec<i64> = vec_new::<i64>();
+  let mut from: i64 = 0;
+  while from <= n
+    invariant 0 <= from && from <= n + 1
+    invariant len(pid) <= from && len(ppid) == len(pid) && len(pgid) == len(pid) && len(cpu_m) == len(pid)
+    invariant len(cpu_scale) == len(pid) && len(memory) == len(pid) && len(text_from) == len(pid)
+    invariant len(text_to) == len(pid)
+    decreases n + 1 - from
+  {
+    let mut to: i64 = from;
+    while to < n && output[to] != 10
+      invariant from <= to && to <= n
+      decreases n - to
+    {
+      to = to + 1;
+    }
+    let line: PsLine = ps_line(output, from, to);
+    if line.ok {
+      pid = vec_push::<i64>(move pid, line.pid);
+      ppid = vec_push::<i64>(move ppid, line.ppid);
+      pgid = vec_push::<i64>(move pgid, line.pgid);
+      cpu_m = vec_push::<i64>(move cpu_m, line.cpu_m);
+      cpu_scale = vec_push::<i64>(move cpu_scale, line.cpu_scale);
+      memory = vec_push::<i64>(move memory, line.rss * 1024);
+      text_from = vec_push::<i64>(move text_from, line.w);
+      text_to = vec_push::<i64>(move text_to, line.hi);
+    }
+    from = to + 1;
+  }
+  return PsRows { pid: move pid, ppid: move ppid, pgid: move pgid, cpu_m: move cpu_m, cpu_scale: move cpu_scale,
+                  memory: move memory, text_from: move text_from, text_to: move text_to };
+}
+
+pub fn ps_pid(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: PsRows = parse_ps(output);
+  return move rows.pid;
+}
+
+pub fn ps_ppid(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: PsRows = parse_ps(output);
+  return move rows.ppid;
+}
+
+pub fn ps_pgid(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: PsRows = parse_ps(output);
+  return move rows.pgid;
+}
+
+pub fn ps_memory(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: PsRows = parse_ps(output);
+  return move rows.memory;
+}
+
+pub fn ps_start_text(output: str) -> Vec<String> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: PsRows = parse_ps(output);
+  let n: i64 = len(rows.text_from);
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, n);
+  let mut r: i64 = 0;
+  while r < n
+    invariant 0 <= r && r <= n && len(out) == r && n == len(rows.text_to)
+    decreases n - r
+  {
+    let a: i64 = vec_get::<i64>(rows.text_from, r);
+    let e: i64 = vec_get::<i64>(rows.text_to, r);
+    // ps_line ends both cuts at an ASCII byte; the check is the boundary check of a hand Rust `&output[a..e]`
+    let mut text: String = string_with_capacity(0);
+    if 0 <= a && a <= e && e <= len(output) && is_char_boundary(output, a) && is_char_boundary(output, e) {
+      text = string_with_capacity(e - a);
+      text = push_normalized(move text, output, a, e);
+    }
+    out = vec_push::<String>(move out, move text);
+    r = r + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- parseWindowsProcesses
+pub struct WinRows { pid: Vec<i64>, ppid: Vec<i64>, cpu_has: Vec<bool>, cpu: Vec<i64>, memory: Vec<i64>,
+                     start_has: Vec<bool>, start: Vec<i64> }
+
+pub struct WinLine { ok: bool, pid: i64, ppid: i64, memory: i64, cpu_has: bool, cpu: i64, start_has: bool, start: i64 }
+
+// `\d+` then `,` with at most `most` digits (README KD-3); the index after the comma, 0 when there is none
+fn win_field_end(b: str, at: i64, to: i64, most: i64) -> i64
+  requires 0 <= at && at <= to && to <= len(b) && 1 <= most && most <= 18
+  ensures result == 0 || (at + 1 < result && result <= to && result - 1 - at <= most)
+  ensures result != 0 ==> forall q in at..result - 1: is_digit(b[q])
+{
+  let e: i64 = digits_end(b, at, to);
+  if e == at || e - at > most || e >= to || b[e] != 44 {
+    return 0;
+  }
+  return e + 1;
+}
+
+fn no_win_line() -> WinLine
+  ensures !result.ok
+{
+  return WinLine { ok: false, pid: 0, ppid: 0, memory: 0, cpu_has: false, cpu: 0, start_has: false, start: 0 };
+}
+
+// /^\s*(\d+),(\d+),(\d+),(\d+)(?:,(\d*))?\s*$/ on output[from..to]
+fn win_line(b: str, from: i64, to: i64) -> WinLine
+  requires 0 <= from && from <= to && to <= len(b)
+{
+  let a: i64 = space_end(b, from, to);
+  let p: i64 = win_field_end(b, a, to, 15);
+  if p == 0 {
+    return no_win_line();
+  }
+  let q: i64 = win_field_end(b, p, to, 15);
+  if q == 0 {
+    return no_win_line();
+  }
+  let r: i64 = win_field_end(b, q, to, 15);
+  if r == 0 {
+    return no_win_line();
+  }
+  let t: i64 = digits_end(b, r, to);
+  if t == r || t - r > 18 {
+    return no_win_line();
+  }
+  let mut u: i64 = t;
+  let mut v: i64 = t;
+  if t < to && b[t] == 44 {
+    u = t + 1;
+    v = digits_end(b, u, to);
+    if v - u > 15 {
+      return no_win_line();
+    }
+  }
+  if space_end(b, v, to) != to {
+    return no_win_line();
+  }
+  let mut cpu: i64 = 0;
+  if v > u {
+    cpu = digits_value(b, u, v);
+  }
+  // ticks > TICKS_AT_EPOCH ? Math.round((ticks - TICKS_AT_EPOCH) / 10_000) : null, in exact integers (README KD-4)
+  let ticks: i64 = digits_value(b, r, t);
+  let epoch: i64 = ticks_at_epoch();
+  let mut start: i64 = 0;
+  if ticks > epoch {
+    start = (ticks - epoch + 5000) / 10000;
+  }
+  return WinLine { ok: true, pid: digits_value(b, a, p - 1), ppid: digits_value(b, p, q - 1),
+                   memory: digits_value(b, q, r - 1), cpu_has: v > u, cpu: cpu, start_has: ticks > epoch,
+                   start: start };
+}
+
+fn parse_windows_processes(output: str) -> WinRows ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let n: i64 = len(output);
+  let mut pid: Vec<i64> = vec_new::<i64>();
+  let mut ppid: Vec<i64> = vec_new::<i64>();
+  let mut cpu_has: Vec<bool> = vec_new::<bool>();
+  let mut cpu: Vec<i64> = vec_new::<i64>();
+  let mut memory: Vec<i64> = vec_new::<i64>();
+  let mut start_has: Vec<bool> = vec_new::<bool>();
+  let mut start: Vec<i64> = vec_new::<i64>();
+  let mut from: i64 = 0;
+  while from <= n
+    invariant 0 <= from && from <= n + 1
+    invariant len(pid) <= from && len(ppid) == len(pid) && len(cpu_has) == len(pid) && len(cpu) == len(pid)
+    invariant len(memory) == len(pid) && len(start_has) == len(pid) && len(start) == len(pid)
+    decreases n + 1 - from
+  {
+    let mut to: i64 = from;
+    while to < n && output[to] != 10
+      invariant from <= to && to <= n
+      decreases n - to
+    {
+      to = to + 1;
+    }
+    let line: WinLine = win_line(output, from, to);
+    if line.ok {
+      pid = vec_push::<i64>(move pid, line.pid);
+      ppid = vec_push::<i64>(move ppid, line.ppid);
+      cpu_has = vec_push::<bool>(move cpu_has, line.cpu_has);
+      cpu = vec_push::<i64>(move cpu, line.cpu);
+      memory = vec_push::<i64>(move memory, line.memory);
+      start_has = vec_push::<bool>(move start_has, line.start_has);
+      start = vec_push::<i64>(move start, line.start);
+    }
+    from = to + 1;
+  }
+  return WinRows { pid: move pid, ppid: move ppid, cpu_has: move cpu_has, cpu: move cpu, memory: move memory,
+                   start_has: move start_has, start: move start };
+}
+
+pub fn win_pid(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: WinRows = parse_windows_processes(output);
+  return move rows.pid;
+}
+
+pub fn win_ppid(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: WinRows = parse_windows_processes(output);
+  return move rows.ppid;
+}
+
+pub fn win_cpu_has(output: str) -> Vec<bool> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: WinRows = parse_windows_processes(output);
+  return move rows.cpu_has;
+}
+
+pub fn win_cpu(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: WinRows = parse_windows_processes(output);
+  return move rows.cpu;
+}
+
+pub fn win_memory(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: WinRows = parse_windows_processes(output);
+  return move rows.memory;
+}
+
+pub fn win_start_has(output: str) -> Vec<bool> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: WinRows = parse_windows_processes(output);
+  return move rows.start_has;
+}
+
+pub fn win_start(output: str) -> Vec<i64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: WinRows = parse_windows_processes(output);
+  return move rows.start;
+}
+
+// ---------------------------------------------------------------- parseProcStat
+pub struct ProcStat { has: bool, start: i64, ticks: i64 }
+
+// Number(token) for a 1..=15 digit token (README KD-5); -1 for any other token or a missing one
+fn stat_number(b: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(b)
+  ensures -1 <= result && result < 1000000000000000
+{
+  if to == from || to - from > 15 {
+    return -1;
+  }
+  let mut k: i64 = from;
+  while k < to
+    invariant from <= k && k <= to
+    invariant forall q in from..k: is_digit(b[q])
+    decreases to - k
+  {
+    if !is_digit(b[k]) {
+      return -1;
+    }
+    k = k + 1;
+  }
+  return digits_value(b, from, to);
+}
+
+fn parse_proc_stat(text: str) -> ProcStat
+  requires len(text) <= TEXT_LIMIT
+  ensures result.has ==> 0 <= result.start && 0 <= result.ticks
+{
+  let n: i64 = len(text);
+  let mut close: i64 = n;
+  while close > 0 && text[close - 1] != 41
+    invariant 0 <= close && close <= n
+    decreases close
+  {
+    close = close - 1;
+  }
+  if close == 0 {
+    return ProcStat { has: false, start: 0, ticks: 0 };
+  }
+  // text.slice(close + 2): one UTF-16 unit after ')' is skipped; a 4-byte char leaves its low half (not space)
+  let mut from: i64 = close;
+  if from < n {
+    let lead: i64 = text[from];
+    if lead < 128 || lead >= 240 {
+      from = from + 1;
+    } else if lead >= 224 {
+      from = from + 3;
+    } else {
+      from = from + 2;
+    }
+    if from > n {
+      from = n;
+    }
+  }
+  // .trim().split(/\s+/): tokens 11, 12 and 19
+  let mut tok: i64 = 0;
+  let mut a11: i64 = 0;
+  let mut e11: i64 = 0;
+  let mut a12: i64 = 0;
+  let mut e12: i64 = 0;
+  let mut a19: i64 = 0;
+  let mut e19: i64 = 0;
+  let mut k: i64 = space_end(text, from, n);
+  while k < n && tok <= 19
+    invariant from <= k && k <= n && 0 <= tok
+    invariant 0 <= a11 && a11 <= e11 && e11 <= n && 0 <= a12 && a12 <= e12 && e12 <= n
+    invariant 0 <= a19 && a19 <= e19 && e19 <= n
+    decreases n - k
+  {
+    let mut e: i64 = k;
+    while e < n && !is_space(text[e])
+      invariant k <= e && e <= n
+      decreases n - e
+    {
+      e = e + 1;
+    }
+    if tok == 11 {
+      a11 = k;
+      e11 = e;
+    } else if tok == 12 {
+      a12 = k;
+      e12 = e;
+    } else if tok == 19 {
+      a19 = k;
+      e19 = e;
+    }
+    tok = tok + 1;
+    k = space_end(text, e, n);
+  }
+  if tok <= 19 {
+    return ProcStat { has: false, start: 0, ticks: 0 };
+  }
+  let utime: i64 = stat_number(text, a11, e11);
+  let stime: i64 = stat_number(text, a12, e12);
+  let start: i64 = stat_number(text, a19, e19);
+  if utime < 0 || stime < 0 || start < 0 {
+    return ProcStat { has: false, start: 0, ticks: 0 };
+  }
+  return ProcStat { has: true, start: start, ticks: utime + stime };
+}
+
+pub fn proc_stat_has(text: str) -> bool
+  requires len(text) <= TEXT_LIMIT
+{
+  let s: ProcStat = parse_proc_stat(text);
+  return s.has;
+}
+
+pub fn proc_stat_start(text: str) -> i64
+  requires len(text) <= TEXT_LIMIT
+  ensures 0 <= result
+{
+  let s: ProcStat = parse_proc_stat(text);
+  if s.has {
+    return s.start;
+  }
+  return 0;
+}
+
+pub fn proc_stat_ticks(text: str) -> i64
+  requires len(text) <= TEXT_LIMIT
+  ensures 0 <= result
+{
+  let s: ProcStat = parse_proc_stat(text);
+  if s.has {
+    return s.ticks;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- childIndex / subtreeOf
+// Map<number, ProcessRow[]> in insertion order: keys[s] is the s-th ppid seen, its rows are rows[ends[s-1]..ends[s]]
+pub struct ChildIndex { keys: [i64], ends: [i64], rows: [i64] }
+
+fn child_index(pids: [i64], ppids: [i64]) -> ChildIndex ! alloc
+  requires len(ppids) == len(pids) && len(pids) <= TEXT_LIMIT
+  ensures len(result.ends) == len(result.keys)
+{
+  let n: i64 = len(pids);
+  let mut slot: HashMap<i64, i64> = map_new::<i64, i64>();
+  let mut keys: [i64] = alloc(0, 0);
+  arr_reserve(inout keys, n);
+  let mut counts: [i64] = alloc(n, 0);
+  let mut of_row: [i64] = alloc(n, -1);
+  let mut r: i64 = 0;
+  while r < n
+    invariant 0 <= r && r <= n && len(keys) <= r && len(counts) == n && len(of_row) == n && len(slot) <= r
+    invariant forall q in 0..n: -1 <= of_row[q] && of_row[q] < len(keys)
+    invariant forall q in 0..n: 0 <= counts[q] && counts[q] <= r
+    decreases n - r
+  {
+    if pids[r] != ppids[r] {
+      let got: Option<i64> = map_get::<i64, i64>(slot, ppids[r]);
+      match got {
+        Some(s) => {
+          if 0 <= s && s < len(keys) {
+            counts[s] = counts[s] + 1;
+            of_row[r] = s;
+          }
+        }
+        None => {
+          let s: i64 = len(keys);
+          slot = map_insert::<i64, i64>(move slot, ppids[r], s);
+          arr_push(inout keys, ppids[r]);
+          counts[s] = 1;
+          of_row[r] = s;
+        }
+      }
+    }
+    r = r + 1;
+  }
+  let nk: i64 = len(keys);
+  let mut ends: [i64] = alloc(nk, 0);
+  let mut next: [i64] = alloc(nk, 0);
+  let mut total: i64 = 0;
+  let mut s: i64 = 0;
+  while s < nk
+    invariant 0 <= s && s <= nk && nk <= n && len(ends) == nk && len(next) == nk && 0 <= total && total <= n
+    invariant len(counts) == n && (forall q in 0..n: 0 <= counts[q] && counts[q] <= n)
+    decreases nk - s
+  {
+    next[s] = total;
+    // the counts add up to at most n (one per row); the guard is that bound
+    if counts[s] <= n - total {
+      total = total + counts[s];
+    }
+    ends[s] = total;
+    s = s + 1;
+  }
+  let mut rows: [i64] = alloc(total, 0);
+  r = 0;
+  while r < n
+    invariant 0 <= r && r <= n && len(rows) == total && len(next) == nk && len(of_row) == n
+    invariant forall q in 0..n: -1 <= of_row[q] && of_row[q] < nk
+    decreases n - r
+  {
+    let t: i64 = of_row[r];
+    if t >= 0 {
+      let p: i64 = next[t];
+      if 0 <= p && p < total {
+        rows[p] = r;
+        next[t] = p + 1;
+      }
+    }
+    r = r + 1;
+  }
+  return ChildIndex { keys: move keys, ends: move ends, rows: move rows };
+}
+
+pub fn child_index_keys(pids: [i64], ppids: [i64]) -> [i64] ! alloc
+  requires len(ppids) == len(pids) && len(pids) <= TEXT_LIMIT
+{
+  let index: ChildIndex = child_index(pids, ppids);
+  return move index.keys;
+}
+
+pub fn child_index_ends(pids: [i64], ppids: [i64]) -> [i64] ! alloc
+  requires len(ppids) == len(pids) && len(pids) <= TEXT_LIMIT
+{
+  let index: ChildIndex = child_index(pids, ppids);
+  return move index.ends;
+}
+
+pub fn child_index_rows(pids: [i64], ppids: [i64]) -> [i64] ! alloc
+  requires len(ppids) == len(pids) && len(pids) <= TEXT_LIMIT
+{
+  let index: ChildIndex = child_index(pids, ppids);
+  return move index.rows;
+}
+
+// subtreeOf(rootPid, byPid, childIndex(rows)) with byPid = new Map(rows.map(row => [row.pid, row])) (detail.ts:115,
+// the last row of a pid wins): the row indices of root and its descendants in visit order
+pub fn subtree_of(root_pid: i64, pids: [i64], ppids: [i64], starts: [i64], has_start: [bool]) -> [i64] ! alloc
+  requires len(ppids) == len(pids) && len(starts) == len(pids) && len(has_start) == len(pids)
+  requires len(pids) <= TEXT_LIMIT
+  ensures len(result) <= len(pids)
+{
+  let n: i64 = len(pids);
+  let mut by_pid: HashMap<i64, i64> = map_new::<i64, i64>();
+  let mut r: i64 = 0;
+  while r < n
+    invariant 0 <= r && r <= n && len(by_pid) <= r
+    decreases n - r
+  {
+    by_pid = map_insert::<i64, i64>(move by_pid, pids[r], r);
+    r = r + 1;
+  }
+  let mut root: i64 = -1;
+  match map_get::<i64, i64>(by_pid, root_pid) {
+    Some(x) => { root = x; }
+    None => {}
+  }
+  let mut found: [i64] = alloc(0, 0);
+  if root < 0 || root >= n {
+    return move found;
+  }
+  let index: ChildIndex = child_index(pids, ppids);
+  let nk: i64 = len(index.keys);
+  let mut slot: HashMap<i64, i64> = map_new::<i64, i64>();
+  let mut s: i64 = 0;
+  while s < nk
+    invariant 0 <= s && s <= nk && len(slot) <= s
+    decreases nk - s
+  {
+    slot = map_insert::<i64, i64>(move slot, index.keys[s], s);
+    s = s + 1;
+  }
+  // `seen` (a Set of pids) is a map to 1: HashSet needs the Rust backend (README LMAPBB-G1)
+  let mut seen: HashMap<i64, i64> = map_new::<i64, i64>();
+  seen = map_insert::<i64, i64>(move seen, root_pid, 1);
+  arr_reserve(inout found, n);
+  arr_push(inout found, root);
+  let mut at: i64 = 0;
+  while at < len(found)
+    invariant 0 <= at && at <= len(found) && len(found) <= n && len(seen) <= len(found)
+    invariant forall q in 0..len(found): 0 <= found[q] && found[q] < n
+    decreases n - at
+  {
+    let parent: i64 = found[at];
+    match map_get::<i64, i64>(slot, pids[parent]) {
+      Some(t) => {
+        if 0 <= t && t < nk {
+          let mut lo: i64 = 0;
+          if t > 0 {
+            lo = index.ends[t - 1];
+          }
+          let hi: i64 = index.ends[t];
+          let mut q: i64 = lo;
+          while q < hi
+            invariant at < len(found) && len(found) <= n && len(seen) <= len(found)
+            invariant forall z in 0..len(found): 0 <= found[z] && found[z] < n
+            decreases hi - q
+          {
+            if 0 <= q && q < len(index.rows) {
+              let child: i64 = index.rows[q];
+              // a row joins once (its pid joins `seen`), so found never passes n; the guard is that bound
+              if 0 <= child && child < n && len(found) < n {
+                let mut known: bool = false;
+                match map_get::<i64, i64>(seen, pids[child]) {
+                  Some(x) => { known = x == 1; }
+                  None => {}
+                }
+                if !known && !(has_start[child] && has_start[parent] && starts[child] < starts[parent]) {
+                  seen = map_insert::<i64, i64>(move seen, pids[child], 1);
+                  arr_push(inout found, child);
+                }
+              }
+            }
+            q = q + 1;
+          }
+        }
+      }
+      None => {}
+    }
+    at = at + 1;
+  }
+  return move found;
+}
+
+// ---------------------------------------------------------------- parsePs cpu (last: README LMAPBB-G1 if rs/llvm cuts it)
+pub fn ps_cpu(output: str) -> Vec<f64> ! alloc
+  requires len(output) <= TEXT_LIMIT
+{
+  let rows: PsRows = parse_ps(output);
+  let n: i64 = len(rows.cpu_m);
+  let mut out: Vec<f64> = vec_new::<f64>();
+  vec_reserve::<f64>(inout out, n);
+  let mut r: i64 = 0;
+  while r < n
+    invariant 0 <= r && r <= n && len(out) == r && n == len(rows.cpu_scale)
+    decreases n - r
+  {
+    let scale: i64 = vec_get::<i64>(rows.cpu_scale, r);
+    if scale == 0 {
+      out = vec_push::<f64>(move out, 0.0 / 0.0);
+    } else {
+      out = vec_push::<f64>(move out, f64(vec_get::<i64>(rows.cpu_m, r)) / f64(scale));
+    }
+    r = r + 1;
+  }
+  return move out;
+}
