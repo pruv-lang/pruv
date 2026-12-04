@@ -453,6 +453,13 @@ Tightened after the debate (`0d3535db`):
 - Status: LMAP-AV agylines: done (2026-12-04). Structure diff 0 (22 fns), 4376 cases 0 unexplained, mutants 32/32; Mac reference 0.71-0.99, PC perf carried.
 - Status: LMAP-AW plantidy: done (2026-12-04). Structure diff 0 (24 fns), 3235 cases 0 unexplained, mutants 25/25; perf carried; gap LMAPAW-G1 (Option of struct with Vec<String> field).
 - Status: LMAP-AX fillframe: done (2026-12-04). Structure diff 0 (5 fns), 3220 cases 0 unexplained, mutants 14/14; rs/rust 0.81-1.12, rs/llvm 1.49-2.32 (LMAPAU-P1).
+- Status: LMAP-AY keyredact: done (2026-12-04). Structure diff 0 (26 fns), 4782 cases 0 unexplained, mutants 22/22; failureTable rs/rust 2.0-2.7 / rs/llvm 1.33 open (LMAPAY-P1).
+- Status: LMAP-AZ diagredact: done (2026-12-04). Structure diff 0 (37 fns), 6749+32749 cases 0 unexplained, mutants 25/25; all cells <= 1.000 (rs/rust 0.87-0.88, rs/llvm 0.99-1.00).
+- Status: LMAP-BA gpuparse: done (2026-12-04). Structure diff 0 (60 fns), 4718 cases 0 unexplained, mutants 26/26; rs/rust apps 1.06-1.20 and rs/llvm fdinfo 1.14 open.
+- Status: LMAP-BB procrows: done (2026-12-04). Structure diff 0, 3108 cases 0 unexplained, mutants 20/20; tree 1.24/1.66 open (LMAPBB-G1: HashSet on llvm, no map_contains).
+- Status: LMAP-BC asyncreply: done (2026-12-04). Structure diff 0 (18 fns), 3149 cases 0 unexplained, mutants 20/20; clip +3 allocs per build (const `-> str` fns, LMAPBJ-A1), rs/llvm build 1.11 off gate (LMAPAU-P1).
+- Status: LMAP-BE mcpcheck: done (2026-12-04). Structure diff 0 (24 fns), 7897 cases 0 unexplained, mutants 37/37; verdict 1.18-1.26 (LMAPI-N2), keysof rs/rust 1.29/1.46 open; URL parsing left out (LMAPBE-G1).
+- Status: LG-LLVM-6: done (2026-12-04). Read Vec<String> entry params cross rs/llvm without a per-call rebuild (host buffer view, layout probed once, copy fallback); push_char guards trimmed.
 
 ## 9. Toward replacing Lair
 
