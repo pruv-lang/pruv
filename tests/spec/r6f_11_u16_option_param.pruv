@@ -1,0 +1,11 @@
+// spec: R-6f-11 accept
+// LG-10: a read Option<[u16]> host entry parameter (Rust `&Option<Vec<u16>>`, R-6e-31d).
+const EFFORT_MAX: i64 = 40;
+pub fn valid_effort(effort: Option<[u16]>) -> bool
+  ensures !is_some(effort) ==> !result
+{
+  match effort {
+    Some(e) => { return len(e) >= 1 && len(e) <= EFFORT_MAX; },
+    None => { return false; }
+  }
+}
