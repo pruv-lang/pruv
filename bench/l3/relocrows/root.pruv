@@ -1,0 +1,723 @@
+// LMAP-EO: the decision half of Lair 590e20c4 src/backend/store-relocate.ts (mapText .. mapSessionHead, needles, narrow,
+// insideKey, the moveKeys rule and the pure checks inside relocateRows), ported from hand/relocrows.rs with the same
+// structure. The host keeps SQLite, JSON parse / stringify, the writers and the object copies, and passes field values,
+// has-flags and item mode codes (README.md "Entries"). Strings are UTF-8 `str` read as bytes; every split point is an
+// ASCII byte. map_path is bench/l3/paths' map_path, copied unchanged with the private functions it calls.
+
+// ------------------------------------------------------------------ shared separator rule (later file pieces reuse it)
+// Path separator of one OS: '/' everywhere, '\' too on Windows.
+pub fn is_sep(windows: bool, b: i64) -> bool
+  ensures result == (b == 47 || (windows && b == 92))
+{
+  return b == 47 || (windows && b == 92);
+}
+
+// End of the segment that starts at i: the next separator or the end.
+fn seg_end(p: str, windows: bool, i: i64) -> i64
+  requires 0 <= i && i <= len(p)
+  ensures i <= result && result <= len(p)
+  ensures result == len(p) || is_sep(windows, p[result])
+{
+  let mut j: i64 = i;
+  while j < len(p) && !is_sep(windows, p[j])
+    invariant i <= j && j <= len(p)
+    decreases len(p) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+// ------------------------------------------------------------------ node:path posix, the parts map.ts uses
+fn is_dotdot(p: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(p)
+{
+  return b - a == 2 && p[a] == 46 && p[a + 1] == 46;
+}
+
+// normalizeString: the kept segments of p as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
+// segment unless there is none or it is '..' itself, and then stays only when above_root.
+fn norm_spans(p: str, above_root: bool, inout lo: [i64], inout hi: [i64]) -> () ! alloc
+  requires len(lo) == 0 && len(hi) == 0 && len(p) <= 4000000
+  ensures len(lo) == len(hi) && len(lo) <= len(p) + 1
+  ensures forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  ensures forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+{
+  let mut i: i64 = 0;
+  while i <= len(p)
+    invariant 0 <= i && i <= len(p) + 1 && len(lo) == len(hi) && len(lo) <= i
+    invariant forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] < i && hi[m] <= len(p)
+    invariant forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+    decreases len(p) + 1 - i
+  {
+    let e: i64 = seg_end(p, false, i);
+    if is_dotdot(p, i, e) {
+      let k: i64 = len(lo);
+      if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
+        lo = truncate(lo, k - 1);
+        hi = truncate(hi, k - 1);
+      } else if above_root {
+        arr_push(inout lo, i);
+        arr_push(inout hi, e);
+      }
+    } else if e > i && !(e - i == 1 && p[i] == 46) {
+      arr_push(inout lo, i);
+      arr_push(inout hi, e);
+    }
+    i = e + 1;
+  }
+}
+
+// The spans joined by '/', appended to out.
+fn push_spans(take base: String, p: str, lo: [i64], hi: [i64]) -> String ! alloc
+  requires len(base) <= 1 && len(p) <= 4000000 && len(lo) == len(hi)
+  requires forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  requires forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+  ensures len(result) <= len(p) + 1
+{
+  let mut out: String = move base;
+  let mut k: i64 = 0;
+  while k < len(lo)
+    invariant 0 <= k && k <= len(lo)
+    invariant k == 0 ==> len(out) <= 1
+    invariant k > 0 ==> len(out) <= hi[k - 1] + 1
+    decreases len(lo) - k
+  {
+    if k > 0 {
+      out = string_push_str(move out, "/");
+    }
+    let a: i64 = lo[k];
+    let b: i64 = hi[k];
+    if is_char_boundary(p, a) && is_char_boundary(p, b) {
+      out = string_push_str(move out, subview(p, a, b));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// posix.resolve of an absolute path: '/' and the normalized segments, no trailing '/'.
+fn resolve_abs(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 1
+{
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, false, inout lo, inout hi);
+  let out: String = string_from("/");
+  return push_spans(move out, p, lo, hi);
+}
+
+// posix.normalize.
+fn normalize(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 2
+{
+  if len(p) == 0 {
+    return string_from(".");
+  }
+  let abs: bool = p[0] == 47;
+  let trailing: bool = p[len(p) - 1] == 47;
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, !abs, inout lo, inout hi);
+  if len(lo) == 0 {
+    if abs {
+      return string_from("/");
+    }
+    if trailing {
+      return string_from("./");
+    }
+    return string_from(".");
+  }
+  let mut out: String = string_new();
+  if abs {
+    out = string_from("/");
+  }
+  out = push_spans(move out, p, lo, hi);
+  if trailing {
+    out = string_push_str(move out, "/");
+  }
+  return move out;
+}
+
+// posix.join(to, part) for a non-empty part.
+fn join(to: str, part: str) -> String ! alloc
+  requires len(to) <= 1000000 && len(part) <= 2000000
+{
+  if len(to) == 0 {
+    return normalize(part);
+  }
+  let mut joined: String = string_from(to);
+  joined = string_push_str(move joined, "/");
+  joined = string_push_str(move joined, part);
+  return normalize(string_to_str(joined));
+}
+
+// ------------------------------------------------------------------ project-relocate/map.ts createPathMap (posix)
+// Where path moves when the project folder `from` moves to `to`; a path outside `from` stays as it is.
+// A `from` that is not absolute would resolve against process.cwd(); the port keeps the path (KD-1).
+pub fn map_path(from: str, to: str, path: str) -> String ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(path) <= 1000000
+  ensures len(path) == 0 || path[0] != 47 ==> len(result) == len(path)
+{
+  if len(path) == 0 || path[0] != 47 || len(from) == 0 || from[0] != 47 {
+    return string_from(path);
+  }
+  let rf: String = resolve_abs(from);
+  let rp: String = resolve_abs(path);
+  let a: str = string_to_str(rf);
+  let b: str = string_to_str(rp);
+  if len(a) == len(b) && eq_range(a, 0, b, 0, len(a)) {
+    return string_from(to);
+  }
+  // withinKey: b starts with a + '/' (a itself when it is the root).
+  let mut start: i64 = len(a) + 1;
+  if len(a) == 1 {
+    start = 1;
+  }
+  if len(b) < start || (len(a) > 1 && (!eq_range(a, 0, b, 0, len(a)) || b[len(a)] != 47)) {
+    return string_from(path);
+  }
+  // escapes(): a part starting "..\" counts as leaving the folder on posix too (accident kept, KD-2).
+  if len(b) >= start + 3 && b[start] == 46 && b[start + 1] == 46 && b[start + 2] == 92 {
+    return string_from(path);
+  }
+  if !is_char_boundary(b, start) {
+    return string_from(path);
+  }
+  return join(to, subview(b, start, len(b)));
+}
+
+
+// ------------------------------------------------------------------ path-compare.ts withinPath (posix, allowSame)
+// withinKey(rootKey, pathKey, true, posix) (bench/l3/pathcmp within_key, the posix arm).
+fn within_key(r: str, p: str) -> bool
+  ensures (len(r) == len(p) && (forall k in 0..len(r): r[k] == p[k])) ==> result
+  ensures result && !(len(r) == len(p) && (forall k in 0..len(r): r[k] == p[k])) ==> len(r) < len(p)
+{
+  if string_eq(r, p) {
+    return true;
+  }
+  let n: i64 = len(r);
+  if n > 0 && r[n - 1] == 47 {
+    return n <= len(p) && eq_range(p, 0, r, 0, n);
+  }
+  return n < len(p) && eq_range(p, 0, r, 0, n) && p[n] == 47;
+}
+
+// withinPath(from, key) on posix. A relative or empty side would resolve against process.cwd(); the port says
+// "not inside" (KD-1, the same rule as map_path's KD-1).
+fn within_path(from: str, key: str) -> bool ! alloc
+  requires len(from) <= 1000000 && len(key) <= 1000000
+  ensures (len(from) == 0 || from[0] != 47 || len(key) == 0 || key[0] != 47) ==> !result
+{
+  if len(from) == 0 || from[0] != 47 || len(key) == 0 || key[0] != 47 {
+    return false;
+  }
+  let rf: String = resolve_abs(from);
+  let rk: String = resolve_abs(key);
+  return within_key(string_to_str(rf), string_to_str(rk));
+}
+
+// ------------------------------------------------------------------ store-relocate.ts
+// Item mode codes from the host: 0 an object with a string path and a mode other than 'copy', 1 mode 'copy', 2 not an
+// object or no string path.
+fn mode_other() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+fn mode_copy() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+// mapText: the new text when the map changes it.
+pub fn map_text(from: str, to: str, value: str) -> Option<String> ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(value) <= 1000000
+  ensures (len(value) == 0 || value[0] != 47 || len(from) == 0 || from[0] != 47) ==> !is_some(result)
+{
+  if len(value) == 0 || value[0] != 47 || len(from) == 0 || from[0] != 47 {
+    return None;
+  }
+  let next: String = map_path(from, to, value);
+  if string_eq(next, value) {
+    return None;
+  }
+  return Some(move next);
+}
+
+// mapText's boolean: the map changes the text.
+fn text_changes(from: str, to: str, value: str) -> bool ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(value) <= 1000000
+  ensures (len(value) == 0 || value[0] != 47 || len(from) == 0 || from[0] != 47) ==> !result
+{
+  match map_text(from, to, value) {
+    Some(_) => {
+      return true;
+    }
+    None => {
+      return false;
+    }
+  }
+}
+
+fn item_moves(mode: i64, keep_copies: bool) -> bool
+  ensures result == (mode == 0 || (mode == 1 && !keep_copies))
+{
+  return mode == mode_other() || (mode == mode_copy() && !keep_copies);
+}
+
+// One item after the map: mapped when it moves, else copied. A path over 1 MB is kept as it is.
+fn item_after(from: str, to: str, p: str, moves: bool) -> String ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000
+{
+  if moves && len(p) <= 1000000 {
+    return map_path(from, to, p);
+  }
+  return string_from(p);
+}
+
+// One item moves and the map changes it.
+fn item_changed(from: str, to: str, p: str, moves: bool) -> bool ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000
+  ensures (len(from) == 0 || from[0] != 47 || !moves) ==> !result
+{
+  if !moves || len(p) > 1000000 {
+    return false;
+  }
+  return text_changes(from, to, p);
+}
+
+// The list after the map: mapped paths for the items that move, the rest as they were. keep_copies: attachments /
+// documents / the head lists (mode 'copy' stays); resultFiles / attempts map copies too. A path over 1 MB is kept.
+pub fn map_items(from: str, to: str, paths: Vec<String>, modes: [i64], keep_copies: bool) -> Vec<String> ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(paths) == len(modes) && len(paths) <= 1000000
+  ensures len(result) == len(paths)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(paths));
+  let mut k: i64 = 0;
+  while k < len(paths)
+    invariant 0 <= k && k <= len(paths) && len(out) == k
+    decreases len(paths) - k
+  {
+    out = vec_push::<String>(move out, item_after(from, to, vec_get::<String>(paths, k), item_moves(modes[k], keep_copies)));
+    k = k + 1;
+  }
+  return move out;
+}
+
+// mapPathItems (keep_copies) / the resultFiles and attempts loops: some item's path changed.
+pub fn items_changed(from: str, to: str, paths: Vec<String>, modes: [i64], keep_copies: bool) -> bool ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(paths) == len(modes)
+  ensures len(paths) == 0 ==> !result
+  ensures (len(from) == 0 || from[0] != 47) ==> !result
+{
+  let mut changed: bool = false;
+  let mut k: i64 = 0;
+  while k < len(paths)
+    invariant 0 <= k && k <= len(paths)
+    invariant (len(from) == 0 || from[0] != 47) ==> !changed
+    invariant !changed || k > 0
+    decreases len(paths) - k
+  {
+    if item_changed(from, to, vec_get::<String>(paths, k), item_moves(modes[k], keep_copies)) {
+      changed = true;
+    }
+    k = k + 1;
+  }
+  return changed;
+}
+
+// mapTurnPaths as a mask of the changed fields: 1 checkpoint.key, 2 checkpoint.dir, 4 attachments, 8 resultFiles,
+// 16 restartAsk.documents.
+pub fn map_turn(from: str, to: str, key_is_str: bool, key: str, dir_is_str: bool, dir: str, att: Vec<String>,
+                att_modes: [i64], files: Vec<String>, file_modes: [i64], docs: Vec<String>, doc_modes: [i64]) -> i64 ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(key) <= 1000000 && len(dir) <= 1000000
+  requires len(att) == len(att_modes) && len(files) == len(file_modes) && len(docs) == len(doc_modes)
+  ensures 0 <= result && result <= 31
+  ensures (len(from) == 0 || from[0] != 47) ==> result == 0
+  ensures !key_is_str && !dir_is_str && len(att) == 0 && len(files) == 0 && len(docs) == 0 ==> result == 0
+{
+  let mut mask: i64 = 0;
+  if key_is_str && text_changes(from, to, key) {
+    mask = mask + 1;
+  }
+  if dir_is_str && text_changes(from, to, dir) {
+    mask = mask + 2;
+  }
+  if items_changed(from, to, att, att_modes, true) {
+    mask = mask + 4;
+  }
+  if items_changed(from, to, files, file_modes, false) {
+    mask = mask + 8;
+  }
+  if items_changed(from, to, docs, doc_modes, true) {
+    mask = mask + 16;
+  }
+  return mask;
+}
+
+// mapDelegationPaths as a mask: 1 write.root, 2 write.attempts[].place.dir.
+pub fn map_delegation(from: str, to: str, root_is_str: bool, root: str, dirs: Vec<String>, dir_modes: [i64]) -> i64 ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(root) <= 1000000 && len(dirs) == len(dir_modes)
+  ensures 0 <= result && result <= 3
+  ensures (len(from) == 0 || from[0] != 47) ==> result == 0
+  ensures !root_is_str && len(dirs) == 0 ==> result == 0
+{
+  let mut mask: i64 = 0;
+  if root_is_str && text_changes(from, to, root) {
+    mask = mask + 1;
+  }
+  if items_changed(from, to, dirs, dir_modes, false) {
+    mask = mask + 2;
+  }
+  return mask;
+}
+
+// mapSessionHead's texts: projectPath, then chatFolder.root and chatFolder.path when present.
+pub fn map_session_head(from: str, to: str, project_path: str, has_folder: bool, root: str, has_path: bool,
+                        path: str) -> Vec<String> ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(project_path) <= 1000000 && len(root) <= 1000000
+  requires len(path) <= 1000000
+  ensures !has_folder ==> len(result) == 1
+  ensures has_folder && !has_path ==> len(result) == 2
+  ensures has_folder && has_path ==> len(result) == 3
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, 3);
+  out = vec_push::<String>(move out, map_path(from, to, project_path));
+  if has_folder {
+    out = vec_push::<String>(move out, map_path(from, to, root));
+    if has_path {
+      out = vec_push::<String>(move out, map_path(from, to, path));
+    }
+  }
+  return move out;
+}
+
+// s with every `from` byte replaced by `to` (both ASCII).
+fn swap_sep(s: str, from: i64, to: i64) -> String ! alloc
+  requires len(s) <= 1000000 && 0 < from && from < 128 && 0 < to && to < 128
+{
+  let mut out: String = string_with_capacity(len(s));
+  let mut a: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= a && a <= i && i <= len(s) && len(out) <= a
+    decreases len(s) - i
+  {
+    if s[i] == from {
+      if is_char_boundary(s, a) && is_char_boundary(s, i) {
+        out = string_push_str(move out, subview(s, a, i));
+      }
+      out = string_push_char(move out, to);
+      a = i + 1;
+    }
+    i = i + 1;
+  }
+  if is_char_boundary(s, a) {
+    out = string_push_str(move out, subview(s, a, len(s)));
+  }
+  return move out;
+}
+
+fn hex_digit(d: i64) -> i64
+  requires 0 <= d && d < 16
+  ensures (d < 10 ==> result == 48 + d) && (d >= 10 ==> result == 87 + d)
+{
+  if d < 10 {
+    return 48 + d;
+  }
+  return 87 + d;
+}
+
+// JSON.stringify(s).slice(1, -1): `"` `\` and the controls below 0x20 are escaped, the rest is copied.
+fn json_escaped(s: str) -> String ! alloc
+  requires len(s) <= 1000000
+{
+  let mut out: String = string_with_capacity(len(s));
+  let mut a: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= a && a <= i && i <= len(s) && len(out) <= 6 * a
+    decreases len(s) - i
+  {
+    let c: i64 = s[i];
+    if c == 34 || c == 92 || c < 32 {
+      if is_char_boundary(s, a) && is_char_boundary(s, i) {
+        out = string_push_str(move out, subview(s, a, i));
+      }
+      out = string_push_char(move out, 92);
+      if c == 34 || c == 92 {
+        out = string_push_char(move out, c);
+      } else if c == 8 {
+        out = string_push_char(move out, 98);
+      } else if c == 9 {
+        out = string_push_char(move out, 116);
+      } else if c == 10 {
+        out = string_push_char(move out, 110);
+      } else if c == 12 {
+        out = string_push_char(move out, 102);
+      } else if c == 13 {
+        out = string_push_char(move out, 114);
+      } else {
+        out = string_push_str(move out, "u00");
+        out = string_push_char(move out, hex_digit(c / 16));
+        out = string_push_char(move out, hex_digit(c % 16));
+      }
+      a = i + 1;
+    }
+    i = i + 1;
+  }
+  if is_char_boundary(s, a) {
+    out = string_push_str(move out, subview(s, a, len(s)));
+  }
+  return move out;
+}
+
+fn has_form(forms: Vec<String>, form: str) -> bool
+  ensures len(forms) == 0 ==> !result
+{
+  let mut k: i64 = 0;
+  while k < len(forms)
+    invariant 0 <= k && k <= len(forms)
+    decreases len(forms) - k
+  {
+    if string_eq(vec_get::<String>(forms, k), form) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// One base form of needles: 0 as it is, 1 with '\' -> '/', 2 with '/' -> '\'.
+fn sep_form(base: str, k: i64) -> String ! alloc
+  requires len(base) <= 1000000
+{
+  if k == 1 {
+    return swap_sep(base, 92, 47);
+  }
+  if k == 2 {
+    return swap_sep(base, 47, 92);
+  }
+  return string_from(base);
+}
+
+// One kept form, escaped (a form over 1 MB is passed through; from / nfc / nfd are each at most 1 MB).
+fn escaped_form(f: str) -> String ! alloc
+{
+  if len(f) <= 1000000 {
+    return json_escaped(f);
+  }
+  return string_from(f);
+}
+
+// Base j (0 from, 1 nfc, 2 nfd) in separator form k.
+fn needle_form(from: str, nfc: str, nfd: str, j: i64, k: i64) -> String ! alloc
+  requires len(from) <= 1000000 && len(nfc) <= 1000000 && len(nfd) <= 1000000
+{
+  if j == 1 {
+    return sep_form(nfc, k);
+  }
+  if j == 2 {
+    return sep_form(nfd, k);
+  }
+  return sep_form(from, k);
+}
+
+// needles: the escaped forms of from, nfc, nfd, then the same three with '\' -> '/', then with '/' -> '\', first
+// occurrence kept. nfc / nfd are from.normalize('NFC' / 'NFD') from the host (LG-19); the separator swaps commute
+// with them.
+pub fn needles(from: str, nfc: str, nfd: str) -> Vec<String> ! alloc
+  requires len(from) <= 1000000 && len(nfc) <= 1000000 && len(nfd) <= 1000000
+  ensures 1 <= len(result) && len(result) <= 9
+{
+  let mut forms: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout forms, 9);
+  let mut k: i64 = 0;
+  while k < 3
+    invariant 0 <= k && k <= 3 && len(forms) <= 3 * k && (k > 0 ==> len(forms) >= 1)
+    decreases 3 - k
+  {
+    let mut j: i64 = 0;
+    while j < 3
+      invariant 0 <= j && j <= 3 && len(forms) <= 3 * k + j && (k > 0 || j > 0 ==> len(forms) >= 1)
+      decreases 3 - j
+    {
+      let form: String = needle_form(from, nfc, nfd, j, k);
+      if !has_form(forms, string_to_str(form)) {
+        forms = vec_push::<String>(move forms, move form);
+      }
+      j = j + 1;
+    }
+    k = k + 1;
+  }
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(forms));
+  let mut m: i64 = 0;
+  while m < len(forms)
+    invariant 0 <= m && m <= len(forms) && len(out) == m
+    decreases len(forms) - m
+  {
+    out = vec_push::<String>(move out, escaped_form(vec_get::<String>(forms, m)));
+    m = m + 1;
+  }
+  return move out;
+}
+
+// narrow's sql for n params: n copies of the instr test joined by " OR ".
+pub fn narrow_sql(n: i64) -> String ! alloc
+  requires 0 <= n && n <= 100000
+  ensures n == 0 ==> len(result) == 0
+  ensures n > 0 ==> len(result) == 38 * n - 4
+{
+  let term: str = "instr(lower(record), lower(?)) > 0";
+  let mut out: String = string_with_capacity(38 * n);
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant k == 0 ==> len(out) == 0
+    invariant k > 0 ==> len(out) == 38 * k - 4
+    decreases n - k
+  {
+    if k > 0 {
+      out = string_push_str(move out, " OR ");
+    }
+    out = string_push_str(move out, term);
+    k = k + 1;
+  }
+  return move out;
+}
+
+// insideKey for a string key.
+pub fn inside_key(from: str, key: str) -> bool ! alloc
+  requires len(from) <= 1000000 && len(key) <= 1000000
+  ensures (len(key) == 0 || len(from) == 0 || from[0] != 47 || key[0] != 47) ==> !result
+{
+  return len(key) > 0 && within_path(from, key);
+}
+
+// The moveKeys rule (and the first half of the worktree_settings / checkpoints / checkpoint_gaps loops): the new key
+// when the key is inside `from` and the map changes it.
+pub fn move_key(from: str, to: str, key: str) -> Option<String> ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(key) <= 1000000
+  ensures (len(key) == 0 || key[0] != 47 || len(from) == 0 || from[0] != 47) ==> !is_some(result)
+{
+  if !inside_key(from, key) {
+    return None;
+  }
+  return map_text(from, to, key);
+}
+
+// relocateRows' first check: 1 when input.project.id !== input.projectId.
+pub fn project_check(project_id: str, input_project_id: str) -> i64
+  ensures (len(project_id) == len(input_project_id) && (forall k in 0..len(project_id): project_id[k] == input_project_id[k])) ==> result == 0
+  ensures !(len(project_id) == len(input_project_id) && (forall k in 0..len(project_id): project_id[k] == input_project_id[k])) ==> result == 1
+{
+  if string_eq(project_id, input_project_id) {
+    return 0;
+  }
+  return 1;
+}
+
+// The project_sources rule: the new path of a reference source (mode 0; 1 'copy', 2 any other mode, no mode or not an
+// object) when the map changes it.
+pub fn source_path(from: str, to: str, mode: i64, path_is_str: bool, path: str) -> Option<String> ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(path) <= 1000000
+  ensures (mode != 0 || !path_is_str) ==> !is_some(result)
+{
+  if mode != 0 || !path_is_str {
+    return None;
+  }
+  return map_text(from, to, path);
+}
+
+// The throw of one key-moving table over its moving keys in SELECT order (move_key gave Some): 0 none, 1
+// settingsConflict, 2 archiveConflict, 3 unreadable record. next_exists[k] = the new key's row is there when the loop
+// asks, record_bad[k] = a record of that key does not parse to an object. table 0 worktree_settings (conflict then
+// record, row by row), 1 checkpoints (every conflict first, then the records), 2 checkpoint_gaps (conflict only).
+pub fn table_verdict(table: i64, next_exists: [i64], record_bad: [i64]) -> i64
+  requires len(next_exists) == len(record_bad)
+  ensures 0 <= result && result <= 3
+  ensures (forall k in 0..len(next_exists): next_exists[k] == 0 && record_bad[k] == 0) ==> result == 0
+  ensures table == 2 ==> result != 1 && result != 3
+  ensures table == 1 ==> result != 1
+  ensures table == 1 && (exists k in 0..len(next_exists): next_exists[k] != 0) ==> result == 2
+  ensures table == 0 && len(next_exists) > 0 && next_exists[0] != 0 ==> result == 1
+{
+  let n: i64 = len(next_exists);
+  if table == 1 {
+    let mut k: i64 = 0;
+    while k < n
+      invariant 0 <= k && k <= n
+      invariant forall q in 0..k: next_exists[q] == 0
+      decreases n - k
+    {
+      if next_exists[k] != 0 {
+        return 2;
+      }
+      k = k + 1;
+    }
+    let mut j: i64 = 0;
+    while j < n
+      invariant 0 <= j && j <= n
+      invariant forall q in 0..n: next_exists[q] == 0
+      invariant forall q in 0..j: record_bad[q] == 0
+      decreases n - j
+    {
+      if record_bad[j] != 0 {
+        return 3;
+      }
+      j = j + 1;
+    }
+    return 0;
+  }
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant forall q in 0..k: next_exists[q] == 0 && (table != 0 || record_bad[q] == 0)
+    decreases n - k
+  {
+    if next_exists[k] != 0 {
+      if table == 0 {
+        return 1;
+      }
+      return 2;
+    }
+    if table == 0 && record_bad[k] != 0 {
+      return 3;
+    }
+    k = k + 1;
+  }
+  return 0;
+}
+
+// ruleTargets: 0 untouched, 1 set, 2 delete, 3 the JSON.parse error escapes, 4 unreadable app_settings row.
+// record_state 0 object, 1 parsed to a non-object, 2 JSON.parse threw.
+pub fn rule_targets_code(has_input: bool, has_row: bool, record_state: i64, n_keys: i64) -> i64
+  ensures (!has_input || !has_row) ==> result == 0
+  ensures has_input && has_row && record_state == 2 ==> result == 3
+  ensures has_input && has_row && record_state != 0 && record_state != 2 ==> result == 4
+  ensures has_input && has_row && record_state == 0 && n_keys > 0 ==> result == 1
+  ensures has_input && has_row && record_state == 0 && n_keys <= 0 ==> result == 2
+{
+  if !has_input || !has_row {
+    return 0;
+  }
+  if record_state == 2 {
+    return 3;
+  }
+  if record_state != 0 {
+    return 4;
+  }
+  if n_keys > 0 {
+    return 1;
+  }
+  return 2;
+}
