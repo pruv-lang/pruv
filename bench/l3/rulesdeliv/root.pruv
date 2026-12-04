@@ -1,0 +1,185 @@
+// LMAP-DE: Lair 0db0d8f2 src/backend/app-rules-delivery.ts — lastRequestDelivered (81), narrationDelivered (90),
+// appRulesPending (104), the omitted list of appInstructionsInfo (71) and the cache key text of rulesOf (23) — ported
+// from hand/rulesdeliv.rs with the same functions in the same order. `Binding | undefined` is has_binding + thread_id +
+// last_turn_id; the recorded turns are per-field params (LMAPAM-P1): turn_ids, turn_status (0 completed, 1 failed,
+// 2 other / absent), turn_narration (1 true, 0 false, -1 absent / other), turn_version + turn_has_version. Delivery codes:
+// 0 other ('system'), 1 'thread-start', 2 'prefix', 3 'resume-inject'. sections.memory / web: -1 absent, 0 false, 1 true.
+// Language: 0 'ko', 1 'en'.
+
+const THREAD_START: i64 = 1;
+const PREFIX: i64 = 2;
+const RESUME_INJECT: i64 = 3;
+const COMPLETED: i64 = 0;
+const FAILED: i64 = 1;
+
+// `binding?.threadId` is truthy: present and not empty
+fn has_thread(has_binding: bool, thread_id: Option<String>) -> bool
+  ensures result == (has_binding && is_some(thread_id) && len(some_val(thread_id)) > 0)
+{
+  if !has_binding {
+    return false;
+  }
+  match thread_id {
+    Some(t) => { return len(t) > 0; },
+    None => { return false; }
+  }
+}
+
+// the first index whose id is `id`, -1 when none
+fn find(ids: Vec<String>, id: str) -> i64
+  ensures -1 <= result && result < len(ids)
+  ensures len(ids) == 0 ==> result == -1
+{
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids)
+    decreases len(ids) - i
+  {
+    if string_eq(vec_get::<String>(ids, i), id) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// turns.find(turn => turn.id === binding?.lastTurnId): an absent binding or lastTurnId finds nothing
+fn find_turn(has_binding: bool, last_turn_id: Option<String>, turn_ids: Vec<String>) -> i64
+  ensures -1 <= result && result < len(turn_ids)
+  ensures (!has_binding || !is_some(last_turn_id) || len(turn_ids) == 0) ==> result == -1
+{
+  if !has_binding {
+    return -1;
+  }
+  match last_turn_id {
+    Some(id) => { return find(turn_ids, id); },
+    None => { return -1; }
+  }
+}
+
+// lastRequestDelivered (line 81)
+pub fn last_request_delivered(has_binding: bool, last_turn_id: Option<String>, turn_ids: Vec<String>,
+                              turn_narration: [i64]) -> bool
+  requires len(turn_narration) == len(turn_ids)
+  ensures (!has_binding || !is_some(last_turn_id) || len(turn_ids) == 0) ==> !result
+  ensures (forall j in 0..len(turn_narration): turn_narration[j] != 1) ==> !result
+{
+  let k: i64 = find_turn(has_binding, last_turn_id, turn_ids);
+  return k >= 0 && turn_narration[k] == 1;
+}
+
+// narrationDelivered (line 90)
+pub fn narration_delivered(delivery: i64, has_binding: bool, thread_id: Option<String>, last_turn_id: Option<String>,
+                           turn_ids: Vec<String>, turn_narration: [i64]) -> bool
+  requires len(turn_narration) == len(turn_ids)
+  ensures delivery != 1 ==> result
+  ensures !(has_binding && is_some(thread_id) && len(some_val(thread_id)) > 0) ==> result
+  ensures (delivery == 1 && has_binding && is_some(thread_id) && len(some_val(thread_id)) > 0
+           && (!is_some(last_turn_id) || len(turn_ids) == 0)) ==> !result
+{
+  if delivery != THREAD_START {
+    return true;
+  }
+  if !has_thread(has_binding, thread_id) {
+    return true;
+  }
+  return last_request_delivered(has_binding, last_turn_id, turn_ids, turn_narration);
+}
+
+// appRulesPending (line 104): 1 true, 0 false, -1 undefined
+pub fn app_rules_pending(delivery: i64, has_binding: bool, thread_id: Option<String>, last_turn_id: Option<String>,
+                         turn_ids: Vec<String>, turn_status: [i64], turn_narration: [i64], turn_version: Vec<String>,
+                         turn_has_version: Vec<bool>, current_version: str) -> i64
+  requires len(turn_status) == len(turn_ids) && len(turn_narration) == len(turn_ids)
+  requires len(turn_version) == len(turn_ids) && len(turn_has_version) == len(turn_ids)
+  ensures (delivery != 2 && delivery != 3) ==> result == -1
+  ensures (delivery == 2 || delivery == 3) ==> (result == 0 || result == 1)
+  ensures (delivery == 3 && !(has_binding && is_some(thread_id) && len(some_val(thread_id)) > 0)) ==> result == 0
+  ensures (delivery == 3 && has_binding && is_some(thread_id) && len(some_val(thread_id)) > 0
+           && (!is_some(last_turn_id) || len(turn_ids) == 0)) ==> result == 1
+  ensures (delivery == 2 && (!is_some(last_turn_id) || len(turn_ids) == 0)) ==> result == 1
+  ensures (delivery == 2 && (forall j in 0..len(turn_narration): turn_narration[j] != 1)) ==> result == 1
+  ensures (delivery == 3 && (forall j in 0..len(turn_status): turn_status[j] != 0)) ==> (result == 1) == (has_binding && is_some(thread_id) && len(some_val(thread_id)) > 0)
+{
+  if delivery == RESUME_INJECT {
+    if !has_thread(has_binding, thread_id) {
+      return 0;
+    }
+    let k: i64 = find_turn(has_binding, last_turn_id, turn_ids);
+    if k < 0 || turn_status[k] != COMPLETED || !vec_get::<bool>(turn_has_version, k)
+       || len(vec_get::<String>(turn_version, k)) == 0 || !string_eq(vec_get::<String>(turn_version, k), current_version) {
+      return 1;
+    }
+    return 0;
+  }
+  if delivery != PREFIX {
+    return -1;
+  }
+  if !has_thread(has_binding, thread_id) {
+    return 1;
+  }
+  let k: i64 = find_turn(has_binding, last_turn_id, turn_ids);
+  if k < 0 || turn_narration[k] != 1 {
+    return 1;
+  }
+  if turn_status[k] == FAILED || !vec_get::<bool>(turn_has_version, k)
+     || !string_eq(vec_get::<String>(turn_version, k), current_version) {
+    return 1;
+  }
+  return 0;
+}
+
+// rulesOf key (line 27): `${language}:${actions|plain}:${memory|nomemory}:${web|noweb}:${codex|base}`;
+// only an explicit false (0) turns memory / web off
+pub fn rules_key(language: i64, app_actions: bool, memory: i64, web: i64, codex: bool) -> String ! alloc
+  requires 0 <= language && language <= 1
+  ensures (app_actions && memory != 0 && web != 0 && codex) ==> len(result) == 27
+  ensures (!app_actions && memory == 0 && web == 0 && !codex) ==> len(result) == 28
+  ensures len(result) >= 24 && len(result) <= 31
+  ensures language == 0 ==> (result[0] == 107 && result[1] == 111)
+  ensures language == 1 ==> (result[0] == 101 && result[1] == 110)
+  ensures result[2] == 58
+{
+  // INSTRUCTION_LANGUAGES (engine-text.ts:21)
+  let languages: [str; 2] = ["ko", "en"];
+  let mut out: String = string_with_capacity(32);
+  out = string_push_str(move out, languages[language]);
+  if app_actions {
+    out = string_push_str(move out, ":actions");
+  } else {
+    out = string_push_str(move out, ":plain");
+  }
+  if memory != 0 {
+    out = string_push_str(move out, ":memory");
+  } else {
+    out = string_push_str(move out, ":nomemory");
+  }
+  if web != 0 {
+    out = string_push_str(move out, ":web");
+  } else {
+    out = string_push_str(move out, ":noweb");
+  }
+  if codex {
+    out = string_push_str(move out, ":codex");
+  } else {
+    out = string_push_str(move out, ":base");
+  }
+  return move out;
+}
+
+// appInstructionsInfo omitted list (line 73): bit 1 'memory', bit 2 'web' (list order memory then web); 0 = no base / omitted
+pub fn omitted_mask(memory: i64, web: i64) -> i64
+  ensures (memory != 0 && web != 0) ==> result == 0
+  ensures (memory == 0 && web != 0) ==> result == 1
+  ensures (memory != 0 && web == 0) ==> result == 2
+  ensures (memory == 0 && web == 0) ==> result == 3
+{
+  let mut mask: i64 = 0;
+  if memory == 0 {
+    mask = mask + 1;
+  }
+  if web == 0 {
+    mask = mask + 2;
+  }
+  return mask;
+}
