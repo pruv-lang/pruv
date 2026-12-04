@@ -1,0 +1,41 @@
+// spec: R-6e-5 accept
+// LG16-F2: `String` and `Option<String>` are map values (Rust `HashMap<K, String>`). map_get borrows a String value as
+// `str` (Rust `m.get(k).map(String::as_str)`, no copy); the verifier holds the value text like a struct String field,
+// so `three` proves the value length. Host entries read `&HashMap<String, String>` and return an owned one (R-6f-17).
+pub fn value_len(m: HashMap<String, String>, k: str) -> i64
+  ensures map_contains::<String, String>(m, k) || result == -1
+  ensures result >= -1
+{
+  match map_get::<String, String>(m, k) { Some(v) => { return len(v); }, None => { return -1; } }
+}
+
+pub fn opt_len(m: HashMap<String, Option<String>>, k: str) -> i64
+  ensures result >= -2
+{
+  match map_get::<String, Option<String>>(m, k) {
+    Some(o) => { match o { Some(t) => { return len(t); }, None => { return -2; } } },
+    None => { return -1; }
+  }
+}
+
+fn three() -> i64 ! alloc
+  ensures result == 3
+{
+  let mut m: HashMap<i64, String> = map_new::<i64, String>();
+  m = map_insert::<i64, String>(move m, 7, string_from("xyz"));
+  match map_get::<i64, String>(m, 7) { Some(v) => { return len(v); }, None => { return 0; } }
+}
+
+pub fn build(k: str, v: str) -> HashMap<String, String> ! alloc
+{
+  let mut m: HashMap<String, String> = map_new::<String, String>();
+  m = map_insert::<String, String>(move m, string_from(k), string_from(v));
+  m = map_insert::<String, String>(move m, string_from("gone"), string_from("x"));
+  let r: bool = map_remove::<String, String>(inout m, "gone");
+  return move m;
+}
+
+pub fn run() -> i64 ! alloc
+{
+  return three();
+}
