@@ -1,0 +1,12 @@
+// spec: R-6k-1 reject
+// ms_from_iso gives instants before 1970 too, so a parsed value is not known to be non-negative.
+mod isotime;
+
+pub fn parsed(t: str) -> i64
+  ensures result >= 0 - 1
+{
+  match crate::isotime::ms_from_iso(t) {
+    Some(v) => { return v; },
+    None => { return 0 - 1; }
+  }
+}

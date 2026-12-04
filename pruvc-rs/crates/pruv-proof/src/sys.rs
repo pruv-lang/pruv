@@ -324,6 +324,11 @@ impl Z3 {
         // SAFETY: S1 S2.
         unsafe { self.wrap(nn(z::Z3_mk_fpa_rtz(self.raw()))) }
     }
+    /// LG-20: z3py `RTN()`, round toward negative (`f64::floor`).
+    pub fn fp_rtn(&self) -> Ast {
+        // SAFETY: S1 S2.
+        unsafe { self.wrap(nn(z::Z3_mk_fpa_rtn(self.raw()))) }
+    }
     /// P18a: z3py `FPVal(v, Float64())`, the exact binary64 value `v` (finite; a literal never rounds to infinity).
     pub fn fp_val(&self, v: f64) -> Ast {
         let s = self.fp_sort();

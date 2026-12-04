@@ -1450,6 +1450,11 @@ fn f64_method(n: &str, a: &[String]) -> Option<String> {
         "f64_is_infinite" => format!("({}).is_infinite()", at(0)),
         "f64_abs" => format!("({}).abs()", at(0)),
         "f64_fract" => format!("({}).fract()", at(0)),
+        // LG-20: JS Math.floor / Math.round (ties toward +inf, a zero result keeps the sign of x)
+        "f64_floor" => format!("({}).floor()", at(0)),
+        "f64_round" => format!("{{ let pruv_rx: f64 = {}; let pruv_rr = pruv_rx.floor(); \
+let pruv_rv = if pruv_rx - pruv_rr >= 0.5 {{ pruv_rr + 1.0 }} else {{ pruv_rr }}; \
+if pruv_rv == 0.0 {{ pruv_rv.copysign(pruv_rx) }} else {{ pruv_rv }} }}", at(0)),
         "f64_min" => format!("({}).min({})", at(0), at(1)),
         "f64_max" => format!("({}).max({})", at(0), at(1)),
         "f64_clamp" => format!("({}).clamp({}, {})", at(0), at(1), at(2)),
@@ -10795,12 +10800,14 @@ fn is_char_key(ty: Option<&str>) -> bool {
 /// them up front with codegen/unsupported_type instead of an internal error (lane L follow-up LG16-L1).
 pub fn llvm_rust_only_catalog(prog: &Program) -> Option<PruvError> {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
-    let mut hit: Option<(i64, i64)> = None;
+    // LG-20: f64_floor / f64_round are lowered by the Rust backend only (lane L follow-up LG20-L1)
+    let mut hit: Option<(i64, i64, &str)> = None;
     for f in &prog.functions {
         let mut see = |n: Node<'_>| {
             if let Node::Expr(Expr::Call(c)) = n {
-                if c.name == "map_contains" && hit.is_none_or(|h| (c.line, c.col) < h) {
-                    hit = Some((c.line, c.col));
+                if matches!(c.name.as_str(), "map_contains" | "f64_floor" | "f64_round")
+                    && hit.is_none_or(|h| (c.line, c.col) < (h.0, h.1)) {
+                    hit = Some((c.line, c.col, if c.name == "map_contains" { "map_contains" } else { "f64" }));
                 }
             }
         };
@@ -10809,9 +10816,14 @@ pub fn llvm_rust_only_catalog(prog: &Program) -> Option<PruvError> {
             walk_expr(e, &mut see);
         }
         walk_stmts(&f.body, &mut see);
-        if let Some((line, col)) = hit {
-            return Some(PruvError::new("codegen", line, col, "unsupported_type",
-                "map_contains needs the Rust backend", "use the Rust backend, or map_get and match on Some"));
+        if let Some((line, col, which)) = hit {
+            return Some(if which == "map_contains" {
+                PruvError::new("codegen", line, col, "unsupported_type",
+                    "map_contains needs the Rust backend", "use the Rust backend, or map_get and match on Some")
+            } else {
+                PruvError::new("codegen", line, col, "unsupported_type",
+                    "f64_floor and f64_round (LG-20) need the Rust backend", "use the Rust backend")
+            });
         }
     }
     None

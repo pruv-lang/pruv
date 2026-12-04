@@ -3809,6 +3809,26 @@ pub fn bounded(x: i64) -> i64
 - **Packaging.** The Python compiler reads `stdlib/std.pruv` next to its `pruvc/` package directory, never from the
   working directory or an environment path, so copy or install both directories together. The Rust compiler embeds
   the same file at build time; its binary needs no file next to it.
+- R-6k-1 **Shared library module isotime (LMAPBB-G2, 2026-12-05).** Not part of std: `bench/l3/lib/isotime.pruv`,
+  loaded with `mod isotime;` and `--lib bench/l3/lib` (section 6f). Pure `i64` civil math (proleptic Gregorian, UTC),
+  no host call, both back ends.
+  - `iso_from_ms(ms: i64) -> String ! alloc` is JS `new Date(ms).toISOString()`: `YYYY-MM-DDTHH:MM:SS.mmmZ`, 24
+    bytes. It requires `ISO_MIN_MS <= ms <= ISO_MAX_MS` (`-62167219200000` = `0000-01-01T00:00:00.000Z`,
+    `253402300799999` = `9999-12-31T23:59:59.999Z`); the expanded `+YYYYYY` years are not produced.
+  - `ms_from_iso(text: str) -> Option<i64>` is JS `Date.parse(text)` for exactly two forms: `YYYY-MM-DD` (UTC
+    midnight) and `YYYY-MM-DDTHH:MM:SS(.mmm)?(Z|+HH:MM|-HH:MM)`. As in V8 the day is `01`..`31` for every month (a
+    day past the month end rolls over: `2020-02-30` is March 1), hour `24` is accepted only as `24:00:00(.000)` (the
+    next midnight), and an offset hour is `00`..`23`. Anything else is `None`, including texts `Date.parse` accepts:
+    other `Date.parse` forms stay on the host. These are a date-time with no zone (local time), RFC 2822 and other
+    legacy text, a year or year-month alone, `HH:MM` without seconds, 1, 2 or 4+ fraction digits, lowercase `t`/`z`,
+    a space for `T`, an offset without its colon, expanded `+YYYYYY`/`-YYYYYY` years and surrounding white space.
+    A `Some` value lies within two days of the `ISO_MIN_MS..ISO_MAX_MS` range.
+  - The round trip `ms_from_iso(iso_from_ms(x)) == Some(x)` is proved at the field level: `iso_from_ms` asserts that
+    the fields it prints give back `x` through the same `days_from_civil` and field sum that `ms_from_iso` uses
+    (`days_are`, `ms_is`). The builder does not model digit values (R-6e-28), so the digit text itself is checked by
+    the tests and by the `bench/l3/isotime` judge against Node.
+  Tests: [accept](tests/spec/r6k_1_isotime.pruv), [out of range](tests/spec/r6k_1_isotime_range.pruv),
+  [pre-1970 value](tests/spec/r6k_1_isotime_sign.pruv).
 
 ## 6l. Child processes: proc (G10)
 
@@ -6353,6 +6373,16 @@ and R-6z1-7.
   [NaN payload](tests/spec/r6z1_to_bits_nan.pruv), [i64 argument](tests/spec/r6z1_to_bits_type.pruv),
   [two arguments](tests/spec/r6z1_to_bits_arity.pruv),
   [runtime](tests/runtime/sdl4_rt_to_bits.pruv).
+- R-6z1-14 **Floor and round (LG-20, 2026-12-05).** `f64_floor(x: f64) -> f64` is Rust `f64::floor(x)` (the proof
+  rounds toward negative, `fp.roundToIntegral RTN`). `f64_round(x: f64) -> f64` is JS `Math.round(x)`, not Rust
+  `f64::round`: it is `floor(x)` plus one when `x - floor(x) >= 0.5`, so ties go toward positive infinity (`2.5` is
+  `3.0`, `-2.5` is `-2.0`), `0.49999999999999994` is `0.0`, and a zero result keeps the sign of `x` (`-0.4` is
+  `-0.0`). NaN and infinities come back unchanged. Both are total, pure and usable in contracts; each takes one `f64`
+  (`type/arity`, `type/type_mismatch`). A user function with either name is not refused yet, the same as the
+  other `f64_*` names (follow-up LGTIME-R1). Rust back end only: on
+  LLVM a call is `codegen/unsupported_type` (lane L follow-up LG20-L1). Tests: [accept](tests/spec/r6z1_14_floor_round.pruv),
+  [ties](tests/spec/r6z1_14_round_ties.pruv),
+  [negative tie](tests/spec/r6z1_14_round_neg_tie.pruv), [LLVM](tests/spec/r6z1_14_floor_round_llvm.pruv).
 
 ## 6z2. Search and sort (P19)
 
