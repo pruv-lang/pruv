@@ -1,0 +1,238 @@
+// LMAP-CE: Lair cabeafa5 src/logic/terminal-settings.ts (the whole file): TERMINAL_SETTINGS_KEY,
+// TERMINAL_SETTINGS_DEFAULTS, TERMINAL_FONT_SIZE_MIN / MAX, validTerminalFontSize, LEGACY_STYLE and
+// readTerminalSettings in Pruv, ported from hand/termsettings.rs with the same fns in the same order. Constants are fns
+// (LMAPAL-G2), one per default field. The host reads `saved` per field (LG-16) and passes a kind code and a value for
+// each; the result struct has `String` fields (LMAPAH-G1), so there is one reader per field, each taking the same
+// params. LEGACY_STYLE is a fixed table compared directly.
+
+// kind codes the host passes for a `saved` field (and for validTerminalFontSize's value)
+const UNDEFINED: i64 = 0;
+const STRING: i64 = 1;
+const INTEGER: i64 = 2;
+const BOOLEAN: i64 = 3;
+
+// TERMINAL_SETTINGS_KEY (l2)
+pub fn terminal_settings_key() -> String ! alloc
+  ensures len(result) == 21 && result[0] == 108 && result[4] == 45 && result[9] == 46 && result[18] == 46 && result[20] == 49
+{
+  return string_from("lair-next.terminal.v1");
+}
+
+// TERMINAL_SETTINGS_DEFAULTS.shellId (l4)
+pub fn default_shell_id() -> String ! alloc
+  ensures len(result) == 0
+{
+  return string_new();
+}
+
+// TERMINAL_SETTINGS_DEFAULTS.fontSize (l4)
+pub fn default_font_size() -> i64
+  ensures result == 13
+{
+  return 13;
+}
+
+// TERMINAL_SETTINGS_DEFAULTS.composer (l4)
+pub fn default_composer() -> bool
+  ensures result
+{
+  return true;
+}
+
+// TERMINAL_SETTINGS_DEFAULTS.look (l4)
+pub fn default_look() -> String ! alloc
+  ensures len(result) == 4 && result[0] == 108 && result[1] == 97 && result[2] == 105 && result[3] == 114
+{
+  return string_from("lair");
+}
+
+// TERMINAL_SETTINGS_DEFAULTS.theme (l4)
+pub fn default_theme() -> String ! alloc
+  ensures len(result) == 4 && result[0] == 97 && result[1] == 117 && result[2] == 116 && result[3] == 111
+{
+  return string_from("auto");
+}
+
+// TERMINAL_FONT_SIZE_MIN (l6)
+pub fn terminal_font_size_min() -> i64
+  ensures result == 10
+{
+  return 10;
+}
+
+// TERMINAL_FONT_SIZE_MAX (l7)
+pub fn terminal_font_size_max() -> i64
+  ensures result == 24
+{
+  return 24;
+}
+
+// validTerminalFontSize (l10): an integer number in 10..=24
+pub fn valid_terminal_font_size(kind: i64, value: i64) -> bool
+  ensures result == (kind == 2 && value >= 10 && value <= 24)
+{
+  return kind == INTEGER && value >= terminal_font_size_min() && value <= terminal_font_size_max();
+}
+
+// LEGACY_STYLE key (l15): the entry's index, -1 when the style is not a key
+fn legacy_style(style: str) -> i64
+  ensures -1 <= result && result <= 6
+  ensures (len(style) == 5 && style[0] == 112 && style[1] == 97 && style[2] == 112 && style[3] == 101 && style[4] == 114) ==> result == 5
+  ensures (len(style) == 8 && style[0] == 99 && style[1] == 97 && style[2] == 109 && style[3] == 112 && style[4] == 98 && style[5] == 101 && style[6] == 108 && style[7] == 108) ==> result == 4
+  ensures (len(style) != 4 && len(style) != 5 && len(style) != 6 && len(style) != 7 && len(style) != 8) ==> result == -1
+{
+  if string_eq(style, "lair") {
+    return 0;
+  } else if string_eq(style, "editor") {
+    return 1;
+  } else if string_eq(style, "card") {
+    return 2;
+  } else if string_eq(style, "minimal") {
+    return 3;
+  } else if string_eq(style, "campbell") {
+    return 4;
+  } else if string_eq(style, "paper") {
+    return 5;
+  } else if string_eq(style, "d2coding") {
+    return 6;
+  }
+  return -1;
+}
+
+// LEGACY_STYLE[style][0]
+fn legacy_look(i: i64) -> String ! alloc
+  requires 0 <= i && i <= 6
+  ensures (i == 2 || i == 5) ==> (len(result) == 4 && result[0] == 99 && result[1] == 97 && result[2] == 114 && result[3] == 100)
+  ensures i == 4 ==> (len(result) == 2 && result[0] == 119 && result[1] == 116)
+  ensures len(result) >= 2 && len(result) <= 8
+{
+  if i == 0 {
+    return string_from("lair");
+  } else if i == 1 {
+    return string_from("editor");
+  } else if i == 2 || i == 5 {
+    return string_from("card");
+  } else if i == 3 {
+    return string_from("minimal");
+  } else if i == 4 {
+    return string_from("wt");
+  }
+  return string_from("d2coding");
+}
+
+// LEGACY_STYLE[style][1]
+fn legacy_theme(i: i64) -> String ! alloc
+  requires 0 <= i && i <= 6
+  ensures i == 5 ==> (len(result) == 5 && result[0] == 112 && result[1] == 97 && result[2] == 112 && result[3] == 101 && result[4] == 114)
+  ensures i != 5 ==> (len(result) == 4 && result[0] == 97 && result[1] == 117 && result[2] == 116 && result[3] == 111)
+{
+  if i == 5 {
+    return string_from("paper");
+  }
+  return string_from("auto");
+}
+
+// l23 `legacy`: the LEGACY_STYLE index when look is undefined and style is a string key, else -1
+fn legacy(look_kind: i64, style_kind: i64, style: str) -> i64
+  ensures -1 <= result && result <= 6
+  ensures (look_kind != 0 || style_kind != 1) ==> result == -1
+  ensures (look_kind == 0 && style_kind == 1 && len(style) == 5 && style[0] == 112 && style[1] == 97 && style[2] == 112 && style[3] == 101 && style[4] == 114) ==> result == 5
+{
+  if look_kind == UNDEFINED && style_kind == STRING {
+    return legacy_style(style);
+  }
+  return -1;
+}
+
+// `names.includes(t)`
+fn includes(names: Vec<String>, t: str) -> bool
+  ensures len(names) == 0 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if string_eq(vec_get::<String>(names, i), t) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// readTerminalSettings(...).shellId (l25)
+pub fn read_terminal_shell_id(shell_kind: i64, shell: str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
+                              look_kind: i64, look: str, theme_kind: i64, theme: str, style_kind: i64, style: str,
+                              looks: Vec<String>, themes: Vec<String>) -> String ! alloc
+  ensures shell_kind != 1 ==> len(result) == 0
+  ensures shell_kind == 1 ==> (len(result) == len(shell) && (forall k in 0..len(shell): result[k] == shell[k]))
+{
+  if shell_kind == STRING {
+    return string_from(shell);
+  }
+  return string_new();
+}
+
+// readTerminalSettings(...).fontSize (l26)
+pub fn read_terminal_font_size(shell_kind: i64, shell: str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
+                               look_kind: i64, look: str, theme_kind: i64, theme: str, style_kind: i64, style: str,
+                               looks: Vec<String>, themes: Vec<String>) -> i64
+  ensures (font_kind == 2 && font >= 10 && font <= 24) ==> result == font
+  ensures !(font_kind == 2 && font >= 10 && font <= 24) ==> result == 13
+{
+  if valid_terminal_font_size(font_kind, font) {
+    return font;
+  }
+  return 13;
+}
+
+// readTerminalSettings(...).composer (l27)
+pub fn read_terminal_composer(shell_kind: i64, shell: str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
+                              look_kind: i64, look: str, theme_kind: i64, theme: str, style_kind: i64, style: str,
+                              looks: Vec<String>, themes: Vec<String>) -> bool
+  ensures composer_kind == 3 ==> result == composer
+  ensures composer_kind != 3 ==> result
+{
+  if composer_kind == BOOLEAN {
+    return composer;
+  }
+  return true;
+}
+
+// readTerminalSettings(...).look (l28)
+pub fn read_terminal_look(shell_kind: i64, shell: str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
+                          look_kind: i64, look: str, theme_kind: i64, theme: str, style_kind: i64, style: str,
+                          looks: Vec<String>, themes: Vec<String>) -> String ! alloc
+  ensures (look_kind != 1 && (look_kind != 0 || style_kind != 1)) ==> (len(result) == 4 && result[0] == 108 && result[1] == 97 && result[2] == 105 && result[3] == 114)
+  ensures (look_kind == 1 && len(looks) == 0) ==> (len(result) == 4 && result[0] == 108 && result[1] == 97 && result[2] == 105 && result[3] == 114)
+  ensures (look_kind == 0 && style_kind == 1 && len(style) == 5 && style[0] == 112 && style[1] == 97 && style[2] == 112 && style[3] == 101 && style[4] == 114) ==> (len(result) == 4 && result[0] == 99 && result[1] == 97 && result[2] == 114 && result[3] == 100)
+  ensures look_kind != 1 ==> len(result) >= 2
+{
+  if look_kind == STRING && includes(looks, look) {
+    return string_from(look);
+  }
+  let l: i64 = legacy(look_kind, style_kind, style);
+  if l >= 0 {
+    return legacy_look(l);
+  }
+  return string_from("lair");
+}
+
+// readTerminalSettings(...).theme (l29)
+pub fn read_terminal_theme(shell_kind: i64, shell: str, font_kind: i64, font: i64, composer_kind: i64, composer: bool,
+                           look_kind: i64, look: str, theme_kind: i64, theme: str, style_kind: i64, style: str,
+                           looks: Vec<String>, themes: Vec<String>) -> String ! alloc
+  ensures (theme_kind != 1 && (look_kind != 0 || style_kind != 1)) ==> (len(result) == 4 && result[0] == 97 && result[1] == 117 && result[2] == 116 && result[3] == 111)
+  ensures (theme_kind == 1 && len(themes) == 0 && (look_kind != 0 || style_kind != 1)) ==> (len(result) == 4 && result[0] == 97 && result[1] == 117 && result[2] == 116 && result[3] == 111)
+  ensures (theme_kind != 1 && look_kind == 0 && style_kind == 1 && len(style) == 5 && style[0] == 112 && style[1] == 97 && style[2] == 112 && style[3] == 101 && style[4] == 114) ==> (len(result) == 5 && result[0] == 112 && result[1] == 97 && result[2] == 112 && result[3] == 101 && result[4] == 114)
+{
+  if theme_kind == STRING && includes(themes, theme) {
+    return string_from(theme);
+  }
+  let l: i64 = legacy(look_kind, style_kind, style);
+  if l >= 0 {
+    return legacy_theme(l);
+  }
+  return string_from("auto");
+}
