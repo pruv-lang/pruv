@@ -2299,9 +2299,9 @@ runtime|tests/runtime/g10a_sdl25_direct_spawn_fail.pruv	1 case: obl=21 1	default
 runtime|tests/runtime/g10a_sdl25_poll_fail.pruv	1 case: obl=180 1	default=e6c611d4c175
 runtime|tests/runtime/g10a_sdl27_transport_order.pruv	1 case: obl=0 1	default=80d8786f8302
 runtime|tests/runtime/g10a_sdl34_end_order.pruv	1 case: obl=1261 1	default=12c6bd06097e
-runtime|tests/runtime/g10a_sdl37_end_defer.pruv	1 case: obl=845 1	default=0f444a0e705f
-runtime|tests/runtime/g10a_sdl37_end_defer_slots.pruv	1 case: obl=604 1	default=299201ff59fd
-runtime|tests/runtime/g10a_sdl38_end_defer_rev.pruv	1 case: obl=121 1	default=96ea8e83f885
+runtime|tests/runtime/g10a_sdl37_end_defer.pruv	1 case: obl=857 1	default=d8f66ea6f9f9
+runtime|tests/runtime/g10a_sdl37_end_defer_slots.pruv	1 case: obl=645 1	default=67a027dd1c83
+runtime|tests/runtime/g10a_sdl38_end_defer_rev.pruv	1 case: obl=136 1	default=466f634446de
 runtime|tests/runtime/g10n_r01_echo_bytes.pruv	1 case: obl=20 1	default=5f849bff2484
 runtime|tests/runtime/g10n_r02_chunks.pruv	1 case: obl=34 1	default=d7089f480410
 runtime|tests/runtime/g10n_r03_half_close.pruv	1 case: obl=21 1	default=ea83fc5ae5ad

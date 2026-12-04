@@ -4108,7 +4108,9 @@ Wait scans round-robin, reports one event, and frees fired timers. End and error
   returns zero bytes without publishing the stream's end (once per slot index and stream per program run); the next
   read of that stream publishes it as R-6n-2. The end event is still reported once, so a loop that stops reading at
   the end event and waits again sees no event and no EOF, while a loop that keeps draining reaches EOF; a fixture can
-  so check that a program drains after the end event. Without the switch the generated code holds no hook line (no
+  so check that a program drains after the end event. Only an end not yet published is deferred: a read of a drained
+  stream that has already ended before the end event (the child closed it early) publishes that end there, so the
+  fixtures read a stream only while its bytes are outstanding. Without the switch the generated code holds no hook line (no
   cost in normal builds), and the hook is not a program function (`type/unknown_fn`). Both back ends (the LLVM host
   driver uses the same Rust host). Tests: [runtime](tests/runtime/g10a_sdl37_end_defer.pruv) (both back ends; its
   generated Rust holds the hook line, `g10a_sdl34_end_order`'s does not), [runtime slots 0 and

@@ -1,25 +1,42 @@
 // SD-LANG-37 R-6n-2a: under the test-only `end_defer` hook slot 0 and slot 32 each defer their own ends once per run.
 // Slot 0 ends first (read with ev_proc_read); timers fill slots 1..31, then slot 32 ends and is read with
 // ev_proc_read_into; its first empty reads must still defer (a bit shared by slots 0 and 32 would publish them at once)
-fn drain(take l0: Loop, slot: i64, into: bool) -> Loop ! async, net, proc, alloc {
+// A stream is read only while its bytes are outstanding (4 on stdout, 3 on stderr): the child may end one stream well
+// before the other (a slow or loaded host), and a read of an ended, drained stream before the end event publishes
+// its end there, leaving nothing to defer after the event (R-6n-2a).
+fn drain(take l0: Loop, slot: i64, into: bool, inout bad: i64) -> Loop ! async, net, proc, alloc {
  let mut l: Loop = move l0;
  let mut chunk: [u8] = alloc(65536, 0);
  let mut n: i64 = 0;
+ let mut out1: i64 = 0;
+ let mut out2: i64 = 0;
  let mut done: bool = false;
  let mut rounds: i64 = 10000;
  while !done && rounds > 0 decreases rounds {
   l = ev_wait(move l, 5000);
   if ev_event_kind(l) == 1 && ev_event_slot(l) == slot {
-   if into {
-    l = ev_proc_read_into(move l, slot, 1, inout chunk, inout n);
-    l = ev_proc_read_into(move l, slot, 2, inout chunk, inout n);
-   } else {
-    l = ev_proc_read(move l, slot, 1, 65536);
-    l = ev_proc_read(move l, slot, 2, 65536);
+   if out1 < 4 {
+    if into {
+     l = ev_proc_read_into(move l, slot, 1, inout chunk, inout n);
+     out1 = out1 + n;
+    } else {
+     l = ev_proc_read(move l, slot, 1, 65536);
+     out1 = out1 + ev_size(l);
+    }
+   }
+   if out2 < 3 {
+    if into {
+     l = ev_proc_read_into(move l, slot, 2, inout chunk, inout n);
+     out2 = out2 + n;
+    } else {
+     l = ev_proc_read(move l, slot, 2, 65536);
+     out2 = out2 + ev_size(l);
+    }
    }
   } else { done = true; }
   rounds = rounds - 1;
  }
+ if out1 != 4 || out2 != 3 { bad = bad + 1000; }
  return move l;
 }
 
@@ -36,7 +53,7 @@ fn phase0(take l0: Loop, program: str, inout bad: i64) -> Loop ! async, net, pro
  l = ev_add_process(move l, spawn(program));
  if !ev_ok(l) { bad = bad + 100; }
  l = ev_proc_close_stdin(move l, 0);
- l = drain(move l, 0, false);
+ l = drain(move l, 0, false, inout bad);
  if ev_event_kind(l) != 3 || ev_event_slot(l) != 0 { bad = bad + 1; }
  l = ev_proc_read(move l, 0, 1, 65536);
  l = ev_proc_read(move l, 0, 2, 65536);
@@ -57,7 +74,7 @@ fn phase32(take l0: Loop, program: str, inout bad: i64) -> Loop ! async, net, pr
  l = ev_add_process(move l, spawn(program));
  if ev_last(l) != 32 { bad = bad + 10; }
  l = ev_proc_close_stdin(move l, 32);
- l = drain(move l, 32, true);
+ l = drain(move l, 32, true, inout bad);
  if ev_event_kind(l) != 3 || ev_event_slot(l) != 32 { bad = bad + 8; }
  return move l;
 }
