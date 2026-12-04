@@ -1,0 +1,1131 @@
+// LMAP-BY: the pure path text parts of Lair src/backend/engine-path.ts at 653ace14, ported from hand/enginepath.rs with
+// the same pieces in the same order (README). Strings are UTF-8 `str` read as bytes; every split point is an ASCII byte
+// ('/', '\', ':', the one-byte PATH delimiter), so byte offsets give the pieces the TS UTF-16 offsets give.
+// The `win32: bool` param replaces pathOf (posix or win32 node:path); hostPathStyle stays on the host.
+// shellGuardFolder() is a (has_guard, guard) pair: an Option<String> param is refused (LMAPAS-G1).
+// Literals stay in the hot loops (STR-COPY-1); the TS has no named constants to turn into fns (LMAPAL-G2).
+
+// ------------------------------------------------------------------ copied unchanged from bench/l3/paths/root.pruv
+// Path separator of one OS: '/' everywhere, '\' too on Windows.
+pub fn is_sep(windows: bool, b: i64) -> bool
+  ensures result == (b == 47 || (windows && b == 92))
+{
+  return b == 47 || (windows && b == 92);
+}
+
+// End of the segment that starts at i: the next separator or the end.
+fn seg_end(p: str, windows: bool, i: i64) -> i64
+  requires 0 <= i && i <= len(p)
+  ensures i <= result && result <= len(p)
+  ensures result == len(p) || is_sep(windows, p[result])
+{
+  let mut j: i64 = i;
+  while j < len(p) && !is_sep(windows, p[j])
+    invariant i <= j && j <= len(p)
+    decreases len(p) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+
+fn is_dotdot(p: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(p)
+{
+  return b - a == 2 && p[a] == 46 && p[a + 1] == 46;
+}
+
+// normalizeString: the kept segments of p as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
+// segment unless there is none or it is '..' itself, and then stays only when above_root.
+fn norm_spans(p: str, above_root: bool, inout lo: [i64], inout hi: [i64]) -> () ! alloc
+  requires len(lo) == 0 && len(hi) == 0 && len(p) <= 4000000
+  ensures len(lo) == len(hi) && len(lo) <= len(p) + 1
+  ensures forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  ensures forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+{
+  let mut i: i64 = 0;
+  while i <= len(p)
+    invariant 0 <= i && i <= len(p) + 1 && len(lo) == len(hi) && len(lo) <= i
+    invariant forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] < i && hi[m] <= len(p)
+    invariant forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+    decreases len(p) + 1 - i
+  {
+    let e: i64 = seg_end(p, false, i);
+    if is_dotdot(p, i, e) {
+      let k: i64 = len(lo);
+      if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
+        lo = truncate(lo, k - 1);
+        hi = truncate(hi, k - 1);
+      } else if above_root {
+        arr_push(inout lo, i);
+        arr_push(inout hi, e);
+      }
+    } else if e > i && !(e - i == 1 && p[i] == 46) {
+      arr_push(inout lo, i);
+      arr_push(inout hi, e);
+    }
+    i = e + 1;
+  }
+}
+
+// The spans joined by '/', appended to out.
+fn push_spans(take base: String, p: str, lo: [i64], hi: [i64]) -> String ! alloc
+  requires len(base) <= 1 && len(p) <= 4000000 && len(lo) == len(hi)
+  requires forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  requires forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+  ensures len(result) <= len(p) + 1
+{
+  let mut out: String = move base;
+  let mut k: i64 = 0;
+  while k < len(lo)
+    invariant 0 <= k && k <= len(lo)
+    invariant k == 0 ==> len(out) <= 1
+    invariant k > 0 ==> len(out) <= hi[k - 1] + 1
+    decreases len(lo) - k
+  {
+    if k > 0 {
+      out = string_push_str(move out, "/");
+    }
+    let a: i64 = lo[k];
+    let b: i64 = hi[k];
+    if is_char_boundary(p, a) && is_char_boundary(p, b) {
+      out = string_push_str(move out, subview(p, a, b));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+
+// posix.normalize.
+fn normalize(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 2
+{
+  if len(p) == 0 {
+    return string_from(".");
+  }
+  let abs: bool = p[0] == 47;
+  let trailing: bool = p[len(p) - 1] == 47;
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, !abs, inout lo, inout hi);
+  if len(lo) == 0 {
+    if abs {
+      return string_from("/");
+    }
+    if trailing {
+      return string_from("./");
+    }
+    return string_from(".");
+  }
+  let mut out: String = string_new();
+  if abs {
+    out = string_from("/");
+  }
+  out = push_spans(move out, p, lo, hi);
+  if trailing {
+    out = string_push_str(move out, "/");
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ node:path posix dirname (Node 26.4 lib/path.js 1441)
+fn posix_dirname(p: str) -> String ! alloc
+  ensures len(result) <= len(p) + 2
+{
+  if len(p) == 0 {
+    return string_from(".");
+  }
+  let has_root: bool = p[0] == 47;
+  let mut end: i64 = 0;
+  let mut found: bool = false;
+  let mut matched_slash: bool = true;
+  let mut i: i64 = len(p) - 1;
+  while i >= 1
+    invariant 0 <= i && i <= len(p) - 1 && 0 <= end && end <= len(p)
+    decreases i
+  {
+    if p[i] == 47 {
+      if !matched_slash {
+        end = i;
+        found = true;
+        break;
+      }
+    } else {
+      matched_slash = false;
+    }
+    i = i - 1;
+  }
+  if !found {
+    if has_root {
+      return string_from("/");
+    }
+    return string_from(".");
+  }
+  if has_root && end == 1 {
+    return string_from("//");
+  }
+  if is_char_boundary(p, end) {
+    return string_from(subview(p, 0, end));
+  }
+  return string_from(".");
+}
+
+// ------------------------------------------------------------------ node:path win32 (Node 26.4 lib/path.js 81-89, 350, 506, 803)
+// isWindowsDeviceRoot: an ASCII letter.
+fn is_letter(b: i64) -> bool
+{
+  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+// ASCII upper case of one byte (KD-1: toUpperCase).
+fn up(b: i64) -> i64
+{
+  if b >= 97 && b <= 122 {
+    return b - 32;
+  }
+  return b;
+}
+
+// isWindowsReservedName: p[a..b] upper-cased is one of WINDOWS_RESERVED_NAMES (CON PRN AUX NUL, COM1-9 LPT1-9,
+// COM/LPT + U+00B9 / U+00B2 / U+00B3, bytes C2 B9 / C2 B2 / C2 B3).
+fn reserved_span(p: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(p)
+{
+  let n: i64 = b - a;
+  if n < 3 || n > 5 {
+    return false;
+  }
+  let x: i64 = up(p[a]);
+  let y: i64 = up(p[a + 1]);
+  let z: i64 = up(p[a + 2]);
+  if n == 3 {
+    return (x == 67 && y == 79 && z == 78) || (x == 80 && y == 82 && z == 78)
+      || (x == 65 && y == 85 && z == 88) || (x == 78 && y == 85 && z == 76);
+  }
+  if !((x == 67 && y == 79 && z == 77) || (x == 76 && y == 80 && z == 84)) {
+    return false;
+  }
+  if n == 4 {
+    return p[a + 3] >= 49 && p[a + 3] <= 57;
+  }
+  return p[a + 3] == 194 && (p[a + 4] == 185 || p[a + 4] == 178 || p[a + 4] == 179);
+}
+
+// isWindowsReservedName(p, -1): p without its last UTF-16 unit. A last 4-byte character leaves a lone high surrogate,
+// which no reserved name holds.
+fn reserved_last(p: str) -> bool
+{
+  if len(p) == 0 {
+    return false;
+  }
+  let mut k: i64 = len(p) - 1;
+  while k > 0 && p[k] >= 128 && p[k] < 192
+    invariant 0 <= k && k < len(p)
+    decreases k
+  {
+    k = k - 1;
+  }
+  if p[k] >= 240 {
+    return false;
+  }
+  return reserved_span(p, 0, k);
+}
+
+// normalizeString with the win32 separators: the kept segments as spans (norm_spans with '\' as a separator too).
+fn win_spans(p: str, above_root: bool, inout lo: [i64], inout hi: [i64]) -> () ! alloc
+  requires len(lo) == 0 && len(hi) == 0 && len(p) <= 4000000
+  ensures len(lo) == len(hi) && len(lo) <= len(p) + 1
+  ensures forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  ensures forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+{
+  let mut i: i64 = 0;
+  while i <= len(p)
+    invariant 0 <= i && i <= len(p) + 1 && len(lo) == len(hi) && len(lo) <= i
+    invariant forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] < i && hi[m] <= len(p)
+    invariant forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+    decreases len(p) + 1 - i
+  {
+    let e: i64 = seg_end(p, true, i);
+    if is_dotdot(p, i, e) {
+      let k: i64 = len(lo);
+      if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
+        lo = truncate(lo, k - 1);
+        hi = truncate(hi, k - 1);
+      } else if above_root {
+        arr_push(inout lo, i);
+        arr_push(inout hi, e);
+      }
+    } else if e > i && !(e - i == 1 && p[i] == 46) {
+      arr_push(inout lo, i);
+      arr_push(inout hi, e);
+    }
+    i = e + 1;
+  }
+}
+
+// The spans joined by '\', appended to out.
+fn win_push_spans(take base: String, p: str, lo: [i64], hi: [i64]) -> String ! alloc
+  requires len(base) <= 1 && len(p) <= 4000000 && len(lo) == len(hi)
+  requires forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  requires forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+  ensures len(result) <= len(p) + 1
+{
+  let mut out: String = move base;
+  let mut k: i64 = 0;
+  while k < len(lo)
+    invariant 0 <= k && k <= len(lo)
+    invariant k == 0 ==> len(out) <= 1
+    invariant k > 0 ==> len(out) <= hi[k - 1] + 1
+    decreases len(lo) - k
+  {
+    if k > 0 {
+      out = string_push_str(move out, "\\");
+    }
+    let a: i64 = lo[k];
+    let b: i64 = hi[k];
+    if is_char_boundary(p, a) && is_char_boundary(p, b) {
+      out = string_push_str(move out, subview(p, a, b));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// The normalized rest after the root: win_spans joined by '\'.
+fn win_tail(rest: str, abs: bool) -> String ! alloc
+  requires len(rest) <= 4000000
+  ensures len(result) <= len(rest) + 1
+{
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  win_spans(rest, !abs, inout lo, inout hi);
+  return win_push_spans(string_new(), rest, lo, hi);
+}
+
+// win32.normalize.
+fn win_normalize(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures 1 <= len(result) && len(result) <= len(p) + 4
+{
+  let n: i64 = len(p);
+  if n == 0 {
+    return string_from(".");
+  }
+  if n == 1 {
+    if p[0] == 47 {
+      return string_from("\\");
+    }
+    return string_from(p);
+  }
+  let colon: i64 = find_byte(p, 58, 0, n);
+  let mut root_end: i64 = 0;
+  let mut device: String = string_new();
+  let mut has_device: bool = false;
+  let mut abs: bool = false;
+  if is_sep(true, p[0]) {
+    abs = true;
+    if is_sep(true, p[1]) {
+      let mut j: i64 = seg_end(p, true, 2);
+      if j < n && j != 2 {
+        let first_end: i64 = j;
+        let mut last: i64 = j;
+        while j < n && is_sep(true, p[j])
+          invariant first_end <= j && j <= n
+          decreases n - j
+        {
+          j = j + 1;
+        }
+        if j < n && j != last {
+          last = j;
+          j = seg_end(p, true, j);
+          if first_end == 3 && (p[2] == 46 || p[2] == 63) {
+            device = string_from("\\\\");
+            if p[2] == 46 {
+              device = string_push_str(move device, ".");
+            } else {
+              device = string_push_str(move device, "?");
+            }
+            has_device = true;
+            root_end = 4;
+            if colon < n && colon > 4 && reserved_span(p, 4, colon) {
+              device = string_from("\\\\?\\");
+              if is_char_boundary(p, 4) && is_char_boundary(p, colon + 1) {
+                device = string_push_str(move device, subview(p, 4, colon + 1));
+              }
+              root_end = colon + 1;
+            }
+          } else if j == n {
+            let mut out: String = string_from("\\\\");
+            if is_char_boundary(p, 2) && is_char_boundary(p, first_end) {
+              out = string_push_str(move out, subview(p, 2, first_end));
+            }
+            out = string_push_str(move out, "\\");
+            if is_char_boundary(p, last) {
+              out = string_push_str(move out, subview(p, last, n));
+            }
+            out = string_push_str(move out, "\\");
+            return move out;
+          } else {
+            device = string_from("\\\\");
+            if is_char_boundary(p, 2) && is_char_boundary(p, first_end) {
+              device = string_push_str(move device, subview(p, 2, first_end));
+            }
+            device = string_push_str(move device, "\\");
+            if is_char_boundary(p, last) && is_char_boundary(p, j) {
+              device = string_push_str(move device, subview(p, last, j));
+            }
+            has_device = true;
+            root_end = j;
+          }
+        }
+      }
+    } else {
+      root_end = 1;
+    }
+  } else if colon < n && colon > 0 {
+    if is_letter(p[0]) && colon == 1 {
+      if is_char_boundary(p, 2) {
+        device = string_from(subview(p, 0, 2));
+      }
+      has_device = true;
+      root_end = 2;
+      if n > 2 && is_sep(true, p[2]) {
+        abs = true;
+        root_end = 3;
+      }
+    } else if reserved_span(p, 0, colon) {
+      if is_char_boundary(p, colon + 1) {
+        device = string_from(subview(p, 0, colon + 1));
+      }
+      has_device = true;
+      root_end = colon + 1;
+    }
+  }
+  let mut tail: String = string_new();
+  if root_end < n && is_char_boundary(p, root_end) {
+    tail = win_tail(subview(p, root_end, n), abs);
+  }
+  if len(tail) == 0 && !abs {
+    tail = string_push_str(move tail, ".");
+  }
+  if len(tail) > 0 && is_sep(true, p[n - 1]) {
+    tail = string_push_str(move tail, "\\");
+  }
+  if !abs && !has_device && colon < n {
+    let t: str = string_to_str(tail);
+    let mut cve: bool = len(t) >= 2 && is_letter(t[0]) && t[1] == 58;
+    let mut i: i64 = 0;
+    while !cve && i < n
+      invariant 0 <= i && i <= n
+      decreases n - i
+    {
+      if p[i] == 58 && (i == n - 1 || is_sep(true, p[i + 1])) {
+        cve = true;
+      }
+      i = i + 1;
+    }
+    if cve {
+      let mut out: String = string_from(".\\");
+      out = string_push_str(move out, t);
+      return move out;
+    }
+  }
+  let mut reserved: bool = false;
+  if colon < n {
+    reserved = reserved_span(p, 0, colon);
+  } else {
+    reserved = reserved_last(p);
+  }
+  if reserved {
+    let mut out: String = string_from(".\\");
+    out = string_push_str(move out, string_to_str(device));
+    out = string_push_str(move out, string_to_str(tail));
+    return move out;
+  }
+  if !has_device {
+    if abs {
+      let mut out: String = string_from("\\");
+      out = string_push_str(move out, string_to_str(tail));
+      return move out;
+    }
+    return move tail;
+  }
+  if abs {
+    device = string_push_str(move device, "\\");
+  }
+  device = string_push_str(move device, string_to_str(tail));
+  return move device;
+}
+
+// End of the part that starts at i in win32.join's reserved-name check: the next '\' (only) or the end.
+fn bs_end(p: str, i: i64) -> i64
+  requires 0 <= i && i <= len(p)
+  ensures i <= result && result <= len(p)
+{
+  return find_byte(p, 92, i, len(p));
+}
+
+// win32.join after the leading-slash collapse: the reserved-name part check (then '/' -> '\' with no normalize), else
+// win32.normalize.
+fn win_join_rest(c: str) -> String ! alloc
+  requires len(c) <= 4000000
+  ensures len(result) <= len(c) + 4
+{
+  let n: i64 = len(c);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n + 1
+    decreases n + 1 - i
+  {
+    let e: i64 = bs_end(c, i);
+    let k: i64 = find_byte(c, 58, i, e);
+    if k < e && reserved_span(c, i, k) {
+      let mut out: String = string_new();
+      let mut q: i64 = 0;
+      while q < n
+        invariant 0 <= q && q <= n && len(out) <= q
+        decreases n - q
+      {
+        let r: i64 = q;
+        q = find_byte(c, 47, r, n);
+        if is_char_boundary(c, r) && is_char_boundary(c, q) {
+          out = string_push_str(move out, subview(c, r, q));
+        }
+        if q < n {
+          out = string_push_str(move out, "\\");
+          q = q + 1;
+        }
+      }
+      return move out;
+    }
+    i = e + 1;
+  }
+  return win_normalize(c);
+}
+
+// win32.join of the non-empty parts already joined by '\' (`joined`): the leading-slash collapse, then win_join_rest.
+// `lone`: the first part is one separator, so the UNC exception (first part = two separators and a non-separator)
+// cannot hold even when `joined` starts that way.
+fn win_join(joined: str, lone: bool) -> String ! alloc
+  requires len(joined) <= 4000000
+  ensures len(result) <= len(joined) + 4
+{
+  let n: i64 = len(joined);
+  if n == 0 {
+    return string_from(".");
+  }
+  let unc: bool = !lone && n > 2 && is_sep(true, joined[0]) && is_sep(true, joined[1]) && !is_sep(true, joined[2]);
+  let mut lead: i64 = 0;
+  if !unc {
+    while lead < n && is_sep(true, joined[lead])
+      invariant 0 <= lead && lead <= n
+      decreases n - lead
+    {
+      lead = lead + 1;
+    }
+  }
+  if lead >= 2 {
+    let mut owned: String = string_from("\\");
+    if is_char_boundary(joined, lead) {
+      owned = string_push_str(move owned, subview(joined, lead, n));
+    }
+    return win_join_rest(string_to_str(owned));
+  }
+  return win_join_rest(joined);
+}
+
+// win32.dirname.
+fn win_dirname(p: str) -> String ! alloc
+  ensures len(result) <= len(p) + 1
+{
+  let n: i64 = len(p);
+  if n == 0 {
+    return string_from(".");
+  }
+  if n == 1 {
+    if is_sep(true, p[0]) {
+      return string_from(p);
+    }
+    return string_from(".");
+  }
+  let mut has_root: bool = false;
+  let mut root_end: i64 = 0;
+  let mut offset: i64 = 0;
+  if is_sep(true, p[0]) {
+    has_root = true;
+    root_end = 1;
+    offset = 1;
+    if is_sep(true, p[1]) {
+      let mut j: i64 = seg_end(p, true, 2);
+      if j < n && j != 2 {
+        let mut last: i64 = j;
+        while j < n && is_sep(true, p[j])
+          invariant 2 <= j && j <= n
+          decreases n - j
+        {
+          j = j + 1;
+        }
+        if j < n && j != last {
+          last = j;
+          j = seg_end(p, true, j);
+          if j == n {
+            return string_from(p);
+          }
+          if j != last {
+            root_end = j + 1;
+            offset = j + 1;
+          }
+        }
+      }
+    }
+  } else if is_letter(p[0]) && p[1] == 58 {
+    has_root = true;
+    root_end = 2;
+    if n > 2 && is_sep(true, p[2]) {
+      root_end = 3;
+    }
+    offset = root_end;
+  }
+  let mut end: i64 = 0;
+  let mut found: bool = false;
+  let mut matched_slash: bool = true;
+  let mut i: i64 = n;
+  while i > offset
+    invariant 0 <= offset && offset <= i && i <= n && 0 <= end && end <= n
+    decreases i
+  {
+    i = i - 1;
+    if is_sep(true, p[i]) {
+      if !matched_slash {
+        end = i;
+        found = true;
+        break;
+      }
+    } else {
+      matched_slash = false;
+    }
+  }
+  if !found {
+    if !has_root {
+      return string_from(".");
+    }
+    end = root_end;
+  }
+  if end <= n && is_char_boundary(p, end) {
+    return string_from(subview(p, 0, end));
+  }
+  return string_from(".");
+}
+
+// ------------------------------------------------------------------ the style switch (pathOf, engine-path.ts 34)
+// One `path.join` argument: an empty part is dropped, the others are joined by the style's separator.
+fn add_part(take s: String, win32: bool, part: str) -> String ! alloc
+  requires len(s) <= 3000000 && len(part) <= 1000000
+  ensures len(s) <= len(result) && len(result) <= len(s) + len(part) + 1
+{
+  let mut out: String = move s;
+  if len(part) > 0 {
+    if len(out) > 0 {
+      if win32 {
+        out = string_push_str(move out, "\\");
+      } else {
+        out = string_push_str(move out, "/");
+      }
+    }
+    out = string_push_str(move out, part);
+  }
+  return move out;
+}
+
+// The end of `path.join`: posix normalize, or the win32 join rules. `first` is the first argument (the parts after it
+// are never empty or a lone separator, so it alone decides win32.join's UNC test when it is one separator).
+fn join_end(win32: bool, take s: String, first: str) -> String ! alloc
+  requires len(s) <= 3000000
+  ensures 1 <= len(result) && len(result) <= len(s) + 4
+{
+  let lone: bool = len(first) == 1 && is_sep(true, first[0]);
+  let mut out: String = string_new();
+  if win32 {
+    out = win_join(string_to_str(s), lone);
+  } else {
+    out = normalize(string_to_str(s));
+  }
+  if len(out) == 0 {
+    return string_from(".");
+  }
+  return move out;
+}
+
+// `path.dirname` of the style.
+fn dirname_of(win32: bool, p: str) -> String ! alloc
+  ensures len(result) <= len(p) + 2
+{
+  if win32 {
+    return win_dirname(p);
+  }
+  return posix_dirname(p);
+}
+
+// ------------------------------------------------------------------ commonBinFolders (engine-path.ts 10)
+// platform: 0 darwin, 1 linux, 2 win32, 3 any other. The host `join` is win32.join on win32, else posix.join.
+pub fn common_bin_folders(home: str, platform: i64) -> Vec<String> ! alloc
+  requires len(home) <= 100000
+  ensures platform == 0 ==> len(result) == 3
+  ensures platform == 1 ==> len(result) == 2
+  ensures platform != 0 && platform != 1 ==> len(result) == 1
+{
+  let win32: bool = platform == 2;
+  let mut s: String = add_part(string_new(), win32, home);
+  s = add_part(move s, win32, ".local");
+  s = add_part(move s, win32, "bin");
+  let mut out: Vec<String> = vec_new::<String>();
+  out = vec_push::<String>(move out, join_end(win32, move s, home));
+  if platform == 0 {
+    out = vec_push::<String>(move out, string_from("/opt/homebrew/bin"));
+    out = vec_push::<String>(move out, string_from("/usr/local/bin"));
+  } else if platform == 1 {
+    out = vec_push::<String>(move out, string_from("/usr/local/bin"));
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ withEngineFolders (engine-path.ts 21), PATH text part
+// `current.split(delim).filter(Boolean)` as [lo, hi) spans, for a one-byte delim d.
+fn split_spans(cur: str, d: i64, inout lo: [i64], inout hi: [i64]) -> () ! alloc
+  requires len(lo) == 0 && len(hi) == 0 && 0 <= d && d <= 255
+  ensures len(lo) == len(hi)
+  ensures forall m in 0..len(lo): 0 <= lo[m] && lo[m] < hi[m] && hi[m] <= len(cur)
+{
+  let n: i64 = len(cur);
+  let mut start: i64 = 0;
+  while start < n
+    invariant 0 <= start && start <= n + 1 && len(lo) == len(hi)
+    invariant forall m in 0..len(lo): 0 <= lo[m] && lo[m] < hi[m] && hi[m] <= n && hi[m] < start
+    decreases n + 1 - start
+  {
+    let e: i64 = find_byte(cur, d, start, n);
+    if e > start {
+      arr_push(inout lo, start);
+      arr_push(inout hi, e);
+    }
+    start = e + 1;
+  }
+}
+
+// `current.includes(folder)`.
+fn in_spans(cur: str, lo: [i64], hi: [i64], folder: str) -> bool
+  requires len(lo) == len(hi)
+  requires forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(cur)
+{
+  let mut k: i64 = 0;
+  while k < len(lo)
+    invariant 0 <= k && k <= len(lo)
+    decreases len(lo) - k
+  {
+    if hi[k] - lo[k] == len(folder) && eq_range(cur, lo[k], folder, 0, len(folder)) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// `front.includes(folder)`: front is the guard (when set and non-empty) and the kept prepend entries.
+fn in_front(use_guard: bool, guard: str, prepend: Vec<String>, keep: [i64], folder: str) -> bool
+  requires forall m in 0..len(keep): 0 <= keep[m] && keep[m] < len(prepend)
+{
+  if use_guard && string_eq(folder, guard) {
+    return true;
+  }
+  let mut k: i64 = 0;
+  while k < len(keep)
+    invariant 0 <= k && k <= len(keep)
+    decreases len(keep) - k
+  {
+    if string_eq(vec_get::<String>(prepend, keep[k]), folder) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// `all.indexOf(folder) === index` for `all = [...extra, ...common]` and folder = all[k]: no earlier item equals it.
+fn first_at(extra: Vec<String>, common: Vec<String>, k: i64, folder: str) -> bool
+  requires 0 <= k && k <= len(extra) + len(common)
+{
+  let mut q: i64 = 0;
+  while q < k && q < len(extra)
+    invariant 0 <= q && q <= k && q <= len(extra)
+    decreases len(extra) - q
+  {
+    if string_eq(vec_get::<String>(extra, q), folder) {
+      return false;
+    }
+    q = q + 1;
+  }
+  while q < k
+    invariant 0 <= q && q <= k && (q < k ==> q >= len(extra))
+    decreases k - q
+  {
+    if string_eq(vec_get::<String>(common, q - len(extra)), folder) {
+      return false;
+    }
+    q = q + 1;
+  }
+  return true;
+}
+
+// The filter of `added` for item k of `[...extra, ...common]` (the text `folder`).
+fn wanted(cur: str, lo: [i64], hi: [i64], use_guard: bool, guard: str, prepend: Vec<String>, keep: [i64],
+          extra: Vec<String>, common: Vec<String>, k: i64, folder: str) -> bool
+  requires len(lo) == len(hi)
+  requires forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(cur)
+  requires forall m in 0..len(keep): 0 <= keep[m] && keep[m] < len(prepend)
+  requires 0 <= k && k <= len(extra) + len(common)
+{
+  return !in_spans(cur, lo, hi, folder) && !in_front(use_guard, guard, prepend, keep, folder)
+    && first_at(extra, common, k, folder);
+}
+
+// The prepend filter: `folder && folder !== guard` (guard undefined when !has_guard).
+fn keeps(folder: str, has_guard: bool, guard: str) -> bool
+{
+  return len(folder) > 0 && !(has_guard && string_eq(folder, guard));
+}
+
+// One item of the PATH join: the delimiter (when `sep`) and x. A text past 10^12 bytes is not pushed (string_push_str's
+// 2^40 bound; no input reaches it).
+fn push_item(take out: String, sep: bool, delim: str, x: str) -> String ! alloc
+  requires len(delim) == 1 && len(out) <= 1000000000000
+  ensures len(result) <= 1000000000000
+{
+  let mut s: String = move out;
+  if len(s) + len(x) < 1000000000000 {
+    if sep {
+      s = string_push_str(move s, delim);
+    }
+    s = string_push_str(move s, x);
+  }
+  return move s;
+}
+
+// The new PATH text, or None where withEngineFolders returns env unchanged. has_guard / guard: shellGuardFolder()
+// (undefined when !has_guard, LMAPAS-G1); common: commonBinFolders(); delim: path.delimiter (one byte).
+pub fn path_with_folders(current: str, delim: str, has_guard: bool, guard: str, prepend: Vec<String>,
+                         extra: Vec<String>, common: Vec<String>) -> Option<String> ! alloc
+  requires len(delim) == 1 && len(guard) <= 100000
+  ensures has_guard && len(guard) > 0 ==> is_some(result)
+  ensures !has_guard && len(prepend) == 0 && len(extra) == 0 && len(common) == 0 ==> !is_some(result)
+{
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  split_spans(current, delim[0], inout lo, inout hi);
+  let use_guard: bool = has_guard && len(guard) > 0;
+  let mut keep: [i64] = alloc(0, 0);
+  let mut k: i64 = 0;
+  while k < len(prepend)
+    invariant 0 <= k && k <= len(prepend)
+    invariant forall m in 0..len(keep): 0 <= keep[m] && keep[m] < k
+    decreases len(prepend) - k
+  {
+    if keeps(vec_get::<String>(prepend, k), has_guard, guard) {
+      arr_push(inout keep, k);
+    }
+    k = k + 1;
+  }
+  let mut added: [i64] = alloc(0, 0);
+  k = 0;
+  while k < len(extra)
+    invariant 0 <= k && k <= len(extra)
+    invariant forall m in 0..len(added): 0 <= added[m] && added[m] < k
+    decreases len(extra) - k
+  {
+    if wanted(current, lo, hi, use_guard, guard, prepend, keep, extra, common, k, vec_get::<String>(extra, k)) {
+      arr_push(inout added, k);
+    }
+    k = k + 1;
+  }
+  k = 0;
+  while k < len(common)
+    invariant 0 <= k && k <= len(common)
+    invariant forall m in 0..len(added): 0 <= added[m] && added[m] < len(extra) + k
+    decreases len(common) - k
+  {
+    if wanted(current, lo, hi, use_guard, guard, prepend, keep, extra, common, len(extra) + k,
+              vec_get::<String>(common, k)) {
+      arr_push(inout added, len(extra) + k);
+    }
+    k = k + 1;
+  }
+  if !use_guard && len(keep) == 0 && len(added) == 0 {
+    return None;
+  }
+  let mut out: String = string_new();
+  if use_guard {
+    out = string_push_str(move out, guard);
+  }
+  k = 0;
+  while k < len(keep)
+    invariant 0 <= k && k <= len(keep) && len(out) <= 1000000000000
+    decreases len(keep) - k
+  {
+    out = push_item(move out, use_guard || k > 0, delim, vec_get::<String>(prepend, keep[k]));
+    k = k + 1;
+  }
+  let front: bool = use_guard || len(keep) > 0;
+  k = 0;
+  while k < len(lo)
+    invariant 0 <= k && k <= len(lo) && len(out) <= 1000000000000
+    decreases len(lo) - k
+  {
+    let a: i64 = lo[k];
+    let b: i64 = hi[k];
+    if is_char_boundary(current, a) && is_char_boundary(current, b) {
+      out = push_item(move out, front || k > 0, delim, subview(current, a, b));
+    }
+    k = k + 1;
+  }
+  let before: bool = front || len(lo) > 0;
+  k = 0;
+  while k < len(added)
+    invariant 0 <= k && k <= len(added) && len(out) <= 1000000000000
+    decreases len(added) - k
+  {
+    let at: i64 = added[k];
+    if at < len(extra) {
+      out = push_item(move out, before || k > 0, delim, vec_get::<String>(extra, at));
+    } else {
+      out = push_item(move out, before || k > 0, delim, vec_get::<String>(common, at - len(extra)));
+    }
+    k = k + 1;
+  }
+  return Some(move out);
+}
+
+// ------------------------------------------------------------------ npmPackageRoots .. wingetLinksDir (engine-path.ts 44-64)
+// [join(binFolder, scoped), join(dirname(binFolder), 'lib', scoped), join(dirname(binFolder), scoped)] with
+// scoped = join('node_modules', scope, name).
+pub fn npm_package_roots(win32: bool, bin_folder: str, scope: str, name: str) -> Vec<String> ! alloc
+  requires len(bin_folder) <= 200000 && len(scope) <= 200000 && len(name) <= 200000
+  ensures len(result) == 3
+{
+  let mut s: String = add_part(string_new(), win32, "node_modules");
+  s = add_part(move s, win32, scope);
+  s = add_part(move s, win32, name);
+  let scoped: String = join_end(win32, move s, "node_modules");
+  let parent: String = dirname_of(win32, bin_folder);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut a: String = add_part(string_new(), win32, bin_folder);
+  a = add_part(move a, win32, string_to_str(scoped));
+  out = vec_push::<String>(move out, join_end(win32, move a, bin_folder));
+  let mut b: String = add_part(string_new(), win32, string_to_str(parent));
+  b = add_part(move b, win32, "lib");
+  b = add_part(move b, win32, string_to_str(scoped));
+  out = vec_push::<String>(move out, join_end(win32, move b, string_to_str(parent)));
+  let mut c: String = add_part(string_new(), win32, string_to_str(parent));
+  c = add_part(move c, win32, string_to_str(scoped));
+  out = vec_push::<String>(move out, join_end(win32, move c, string_to_str(parent)));
+  return move out;
+}
+
+pub fn claude_native_file(win32: bool, package_root: str) -> String ! alloc
+  requires len(package_root) <= 200000
+  ensures len(result) >= 1
+{
+  let mut s: String = add_part(string_new(), win32, package_root);
+  s = add_part(move s, win32, "bin");
+  s = add_part(move s, win32, "claude.exe");
+  return join_end(win32, move s, package_root);
+}
+
+pub fn app_data_npm_bin(win32: bool, app_data: str) -> String ! alloc
+  requires len(app_data) <= 200000
+  ensures len(result) >= 1 && len(result) <= len(app_data) + 9
+{
+  let mut s: String = add_part(string_new(), win32, app_data);
+  s = add_part(move s, win32, "npm");
+  return join_end(win32, move s, app_data);
+}
+
+pub fn winget_links_dir(win32: bool, local_app_data: str) -> String ! alloc
+  requires len(local_app_data) <= 200000
+  ensures len(result) >= 1
+{
+  let mut s: String = add_part(string_new(), win32, local_app_data);
+  s = add_part(move s, win32, "Microsoft");
+  s = add_part(move s, win32, "WinGet");
+  s = add_part(move s, win32, "Links");
+  return join_end(win32, move s, local_app_data);
+}
+
+// ------------------------------------------------------------------ codexNativeCandidates (engine-path.ts 70)
+// The three candidates of one triple: join(root, 'node_modules', '@openai', pkg, ...tail), join(sibling, pkg,
+// ...tail), join(root, ...tail) with tail = ['vendor', triple, 'bin', file].
+fn push_triple(take out: Vec<String>, win32: bool, root: str, sibling: str, pkg: str, triple: str, file: str)
+               -> Vec<String> ! alloc
+  requires len(out) <= 3 && len(root) <= 200000 && len(sibling) <= 200002
+  requires len(pkg) <= 100 && len(triple) <= 100 && len(file) <= 100
+  ensures len(result) == len(out) + 3
+{
+  let mut all: Vec<String> = move out;
+  let mut a: String = add_part(string_new(), win32, root);
+  a = add_part(move a, win32, "node_modules");
+  a = add_part(move a, win32, "@openai");
+  a = add_part(move a, win32, pkg);
+  a = add_part(move a, win32, "vendor");
+  a = add_part(move a, win32, triple);
+  a = add_part(move a, win32, "bin");
+  a = add_part(move a, win32, file);
+  all = vec_push::<String>(move all, join_end(win32, move a, root));
+  let mut b: String = add_part(string_new(), win32, sibling);
+  b = add_part(move b, win32, pkg);
+  b = add_part(move b, win32, "vendor");
+  b = add_part(move b, win32, triple);
+  b = add_part(move b, win32, "bin");
+  b = add_part(move b, win32, file);
+  all = vec_push::<String>(move all, join_end(win32, move b, sibling));
+  let mut c: String = add_part(string_new(), win32, root);
+  c = add_part(move c, win32, "vendor");
+  c = add_part(move c, win32, triple);
+  c = add_part(move c, win32, "bin");
+  c = add_part(move c, win32, file);
+  all = vec_push::<String>(move all, join_end(win32, move c, root));
+  return move all;
+}
+
+// arm: arch === 'arm64'; platform: 0 darwin (the default), 1 linux, 2 win32, 3 any other (only 'linux' matters).
+pub fn codex_native_candidates(win32: bool, package_root: str, arm: bool, platform: i64) -> Vec<String> ! alloc
+  requires len(package_root) <= 200000
+  ensures !win32 && platform == 1 ==> len(result) == 6
+  ensures !(!win32 && platform == 1) ==> len(result) == 3
+{
+  let linux: bool = !win32 && platform == 1;
+  let mut pkg: str = "codex-darwin-x64";
+  if win32 {
+    if arm {
+      pkg = "codex-win32-arm64";
+    } else {
+      pkg = "codex-win32-x64";
+    }
+  } else if linux {
+    if arm {
+      pkg = "codex-linux-arm64";
+    } else {
+      pkg = "codex-linux-x64";
+    }
+  } else if arm {
+    pkg = "codex-darwin-arm64";
+  }
+  let mut file: str = "codex";
+  if win32 {
+    file = "codex.exe";
+  }
+  let sibling: String = dirname_of(win32, package_root);
+  let mut out: Vec<String> = vec_new::<String>();
+  if win32 {
+    if arm {
+      out = push_triple(move out, win32, package_root, string_to_str(sibling), pkg, "aarch64-pc-windows-msvc", file);
+    } else {
+      out = push_triple(move out, win32, package_root, string_to_str(sibling), pkg, "x86_64-pc-windows-msvc", file);
+    }
+  } else if linux {
+    if arm {
+      out = push_triple(move out, win32, package_root, string_to_str(sibling), pkg, "aarch64-unknown-linux-musl", file);
+      out = push_triple(move out, win32, package_root, string_to_str(sibling), pkg, "aarch64-unknown-linux-gnu", file);
+    } else {
+      out = push_triple(move out, win32, package_root, string_to_str(sibling), pkg, "x86_64-unknown-linux-musl", file);
+      out = push_triple(move out, win32, package_root, string_to_str(sibling), pkg, "x86_64-unknown-linux-gnu", file);
+    }
+  } else if arm {
+    out = push_triple(move out, win32, package_root, string_to_str(sibling), pkg, "aarch64-apple-darwin", file);
+  } else {
+    out = push_triple(move out, win32, package_root, string_to_str(sibling), pkg, "x86_64-apple-darwin", file);
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ windowsPathAssemblySample (engine-path.ts 95)
+// A Record<string, string> of six owned texts is a struct result (LMAPAH-G1): one entry per field, each with the three
+// params of the TS function.
+pub fn sample_claude_official(home: str, app_data: str, local_app_data: str) -> String ! alloc
+  requires len(home) <= 100000
+  ensures len(result) >= 1
+{
+  let mut s: String = add_part(string_new(), true, home);
+  s = add_part(move s, true, ".local");
+  s = add_part(move s, true, "bin");
+  s = add_part(move s, true, "claude.exe");
+  return join_end(true, move s, home);
+}
+
+// claudeNativeFile(win32, roots[0]); a root past 200000 bytes (none: it is at most app_data + 60) gives ".".
+fn claude_native_of(root: str) -> String ! alloc
+  ensures len(result) >= 1
+{
+  if len(root) > 200000 {
+    return string_from(".");
+  }
+  return claude_native_file(true, root);
+}
+
+pub fn sample_claude_native(home: str, app_data: str, local_app_data: str) -> String ! alloc
+  requires len(app_data) <= 100000
+  ensures len(result) >= 1
+{
+  let npm_bin: String = app_data_npm_bin(true, app_data);
+  let roots: Vec<String> = npm_package_roots(true, string_to_str(npm_bin), "@anthropic-ai", "claude-code");
+  return claude_native_of(vec_get::<String>(roots, 0));
+}
+
+pub fn sample_npm_bin(home: str, app_data: str, local_app_data: str) -> String ! alloc
+  requires len(app_data) <= 100000
+  ensures len(result) >= 1
+{
+  return app_data_npm_bin(true, app_data);
+}
+
+pub fn sample_winget(home: str, app_data: str, local_app_data: str) -> String ! alloc
+  requires len(local_app_data) <= 100000
+  ensures len(result) >= 1
+{
+  return winget_links_dir(true, local_app_data);
+}
+
+// An owned copy of candidates[0] (never empty: join_end gives at least ".").
+fn own_first(x: str) -> String ! alloc
+  ensures len(result) >= 1
+{
+  if len(x) == 0 {
+    return string_from(".");
+  }
+  return string_from(x);
+}
+
+pub fn sample_codex_native(home: str, app_data: str, local_app_data: str) -> String ! alloc
+  requires len(app_data) <= 100000
+  ensures len(result) >= 1
+{
+  let npm_bin: String = app_data_npm_bin(true, app_data);
+  let mut s: String = add_part(string_new(), true, string_to_str(npm_bin));
+  s = add_part(move s, true, "node_modules");
+  s = add_part(move s, true, "@openai");
+  s = add_part(move s, true, "codex");
+  let codex_package: String = join_end(true, move s, string_to_str(npm_bin));
+  let all: Vec<String> = codex_native_candidates(true, string_to_str(codex_package), false, 0);
+  return own_first(vec_get::<String>(all, 0));
+}
+
+pub fn sample_grok_official(home: str, app_data: str, local_app_data: str) -> String ! alloc
+  requires len(home) <= 100000
+  ensures len(result) >= 1
+{
+  let mut s: String = add_part(string_new(), true, home);
+  s = add_part(move s, true, ".grok");
+  s = add_part(move s, true, "bin");
+  s = add_part(move s, true, "grok.exe");
+  return join_end(true, move s, home);
+}
