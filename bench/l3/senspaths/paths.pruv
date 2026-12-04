@@ -1,0 +1,77 @@
+// LMAP-DC shared child (twin of hand/paths.rs): src/backend/sensitive-paths.ts at Lair 0db0d8f2
+//   folded (32); the tables live in list.pruv, their only user.
+// withinKey (path-compare.ts 98) and PathPlatform are copied unchanged from bench/l3/pathcmp/form.pruv.
+// Strings are UTF-8 `str` read as bytes. Case folding is ASCII only (TS toLowerCase is Unicode, KD-1).
+
+// Paths longer than 1 MiB are refused by the entries (keeps every join and push far inside the string bound).
+pub const MAX_PATH: i64 = 1048576;
+
+// ---------------------------------------------------------------- copied unchanged from pathcmp/form.pruv
+pub enum PathPlatform { Win32, Darwin, Other }
+
+// withinKey: equal keys -> allow_same; else path_key starts with root_key plus one separator (root_key itself when it
+// already ends with the separator).
+pub fn within_key(root_key: str, path_key: str, allow_same: bool, platform: PathPlatform) -> bool
+  ensures (len(root_key) == len(path_key) && (forall k in 0..len(root_key): root_key[k] == path_key[k])) ==> result == allow_same
+  ensures result && !(len(root_key) == len(path_key) && (forall k in 0..len(root_key): root_key[k] == path_key[k])) ==> len(root_key) < len(path_key)
+{
+  if string_eq(root_key, path_key) {
+    return allow_same;
+  }
+  let mut sep: i64 = 47;
+  if platform == PathPlatform::Win32 {
+    sep = 92;
+  }
+  let r: i64 = len(root_key);
+  let p: i64 = len(path_key);
+  if r > 0 && root_key[r - 1] == sep {
+    return r <= p && eq_range(path_key, 0, root_key, 0, r);
+  }
+  return r < p && eq_range(path_key, 0, root_key, 0, r) && path_key[r] == sep;
+}
+// ---------------------------------------------------------------- end of the copy
+
+// Platform code of this bundle's entries: 0 darwin, 1 win32, 2 linux, 3 (or anything else) other.
+pub fn platform_of(code: i64) -> PathPlatform
+  ensures (result == PathPlatform::Win32) == (code == 1)
+  ensures (result == PathPlatform::Darwin) == (code == 0)
+{
+  if code == 1 {
+    return PathPlatform::Win32;
+  }
+  if code == 0 {
+    return PathPlatform::Darwin;
+  }
+  return PathPlatform::Other;
+}
+
+// folded: ASCII lower case on darwin / win32 (hand `to_ascii_lowercase`), the path as given elsewhere.
+pub fn folded(path: str, platform: i64) -> String ! alloc
+  requires len(path) <= MAX_PATH
+  ensures len(result) == len(path)
+  ensures platform != 0 && platform != 1 ==> (forall k in 0..len(path): result[k] == path[k])
+{
+  if platform != 0 && platform != 1 {
+    return string_from(path);
+  }
+  let n: i64 = len(path);
+  let mut out: String = string_with_capacity(n);
+  let mut run: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= run && run <= i && i <= n
+    invariant is_char_boundary(path, run)
+    invariant len(out) == run
+    decreases n - i
+  {
+    let c: i64 = path[i];
+    if 65 <= c && c <= 90 && is_char_boundary(path, i) && is_char_boundary(path, i + 1) {
+      out = string_push_str(move out, subview(path, run, i));
+      out = string_push_char(move out, c + 32);
+      run = i + 1;
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(path, run, n));
+  return move out;
+}

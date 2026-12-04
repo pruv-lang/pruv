@@ -1,0 +1,352 @@
+// LMAP-DC list root (twin of hand/list.rs): sensitiveTargets (46) at Lair 0db0d8f2, up to the joined targets before
+// the realOr pass over them (realOr, folded, insideKey and the TTL cache stay in the host).
+// The host passes home and realOr(home), dataDir (None when absent) and realOr(dataDir). Homes are posix-normalized
+// (posix.normalize(h) == h, no trailing '/' but the root '/', never '.'; '' is allowed), so posix join is
+// concatenation with one '/' (none after the root '/', none before rel when the base is '').
+// The tables are table fns here (hand: const arrays). The result is a bare Vec<String>; it was kept apart from
+// check.pruv in case rs/llvm waits on it (LG-27), but the pruvc of this branch (e52 + -19b9) builds it there.
+// Paths longer than 1 MiB are refused (keeps every join far inside the string bound).
+const MAX_PATH: i64 = 1048576;
+
+// ---------------------------------------------------------------- tables (11-25) as table fns (`pub const` is not
+// exported, LMAPAL-G2; a static text view does not cross a module, so they sit next to their only user)
+// HOME_RELATIVE (11): 21 names
+fn home_relative_count() -> i64
+  ensures result == 21
+{
+  return 21;
+}
+
+fn home_relative(i: i64) -> str
+  ensures 4 <= len(result) && len(result) <= 40
+{
+  if i == 0 {
+    return ".ssh";
+  } else if i == 1 {
+    return ".gnupg";
+  } else if i == 2 {
+    return ".aws";
+  } else if i == 3 {
+    return ".docker";
+  } else if i == 4 {
+    return ".netrc";
+  } else if i == 5 {
+    return ".npmrc";
+  } else if i == 6 {
+    return ".config/gh";
+  } else if i == 7 {
+    return "Library/Keychains";
+  } else if i == 8 {
+    return ".claude";
+  } else if i == 9 {
+    return ".codex";
+  } else if i == 10 {
+    return ".grok";
+  } else if i == 11 {
+    return ".lair";
+  } else if i == 12 {
+    return "Library/Safari";
+  } else if i == 13 {
+    return "Library/Cookies";
+  } else if i == 14 {
+    return ".kube";
+  } else if i == 15 {
+    return ".config/gcloud";
+  } else if i == 16 {
+    return "AppData/Roaming/gcloud";
+  } else if i == 17 {
+    return ".gemini";
+  } else if i == 18 {
+    return ".qwen";
+  } else if i == 19 {
+    return ".kiro";
+  }
+  return ".config/opencode";
+}
+
+// BROWSERS (18): 6 names
+fn browser_count() -> i64
+  ensures result == 6
+{
+  return 6;
+}
+
+fn browser(i: i64) -> str
+  ensures 3 <= len(result) && len(result) <= 40
+{
+  if i == 0 {
+    return "Google/Chrome";
+  } else if i == 1 {
+    return "Chromium";
+  } else if i == 2 {
+    return "Microsoft Edge";
+  } else if i == 3 {
+    return "BraveSoftware";
+  } else if i == 4 {
+    return "Arc";
+  }
+  return "Firefox";
+}
+
+// WINDOWS_BROWSERS (20): 3 names
+fn windows_browser_count() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+fn windows_browser(i: i64) -> str
+  ensures 4 <= len(result) && len(result) <= 40
+{
+  if i == 0 {
+    return "AppData/Local/Microsoft/Edge";
+  } else if i == 1 {
+    return "AppData/Roaming/Mozilla";
+  }
+  return "AppData/Local/Mozilla";
+}
+
+// APP_DATA_PARENTS (21): 3 names
+fn app_data_parent_count() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+fn app_data_parent(i: i64) -> str
+  ensures 4 <= len(result) && len(result) <= 40
+{
+  if i == 0 {
+    return "Library/Application Support";
+  } else if i == 1 {
+    return "AppData/Local";
+  }
+  return "AppData/Roaming";
+}
+
+// WINDOWS_SECRETS (22): 4 names
+fn windows_secret_count() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+fn windows_secret(i: i64) -> str
+  ensures 4 <= len(result) && len(result) <= 40
+{
+  if i == 0 {
+    return "AppData/Local/Microsoft/Credentials";
+  } else if i == 1 {
+    return "AppData/Roaming/Microsoft/Credentials";
+  } else if i == 2 {
+    return "AppData/Local/Microsoft/Protect";
+  }
+  return "AppData/Roaming/Microsoft/Protect";
+}
+
+// LINUX_BROWSERS (24): 5 names
+fn linux_browser_count() -> i64
+  ensures result == 5
+{
+  return 5;
+}
+
+fn linux_browser(i: i64) -> str
+  ensures 4 <= len(result) && len(result) <= 40
+{
+  if i == 0 {
+    return ".config/google-chrome";
+  } else if i == 1 {
+    return ".config/chromium";
+  } else if i == 2 {
+    return ".config/BraveSoftware";
+  } else if i == 3 {
+    return ".config/microsoft-edge";
+  }
+  return ".mozilla";
+}
+
+// DATA_RELATIVE (25): 3 names
+fn data_relative_count() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+fn data_relative(i: i64) -> str
+  ensures 6 <= len(result) && len(result) <= 40
+{
+  if i == 0 {
+    return "engine-homes";
+  } else if i == 1 {
+    return "secrets";
+  }
+  return "remote";
+}
+
+
+// posix join(base, rel) for a normalized base and a relative rel without '.' parts.
+fn joined(base: str, rel: str) -> String ! alloc
+  requires len(base) <= MAX_PATH && len(rel) <= 40
+  ensures len(base) + len(rel) <= len(result) && len(result) <= len(base) + len(rel) + 1
+{
+  let mut out: String = string_with_capacity(len(base) + 1 + len(rel));
+  out = string_push_str(move out, base);
+  if len(base) > 0 && base[len(base) - 1] != 47 {
+    out = string_push_str(move out, "/");
+  }
+  out = string_push_str(move out, rel);
+  return move out;
+}
+
+// posix join(base, parent, name).
+fn joined3(base: str, parent: str, name: str) -> String ! alloc
+  requires len(base) <= MAX_PATH && len(parent) <= 40 && len(name) <= 40
+  ensures len(base) + len(parent) + len(name) + 1 <= len(result) && len(result) <= len(base) + len(parent) + len(name) + 2
+{
+  let mut out: String = string_with_capacity(len(base) + len(parent) + len(name) + 2);
+  out = string_push_str(move out, base);
+  if len(base) > 0 && base[len(base) - 1] != 47 {
+    out = string_push_str(move out, "/");
+  }
+  out = string_push_str(move out, parent);
+  out = string_push_str(move out, "/");
+  out = string_push_str(move out, name);
+  return move out;
+}
+
+// targets.add: push unless already present (the Set's insertion order).
+fn add(take prev: Vec<String>, take target: String) -> Vec<String> ! alloc
+  requires len(prev) < 108
+  ensures len(result) == len(prev) || len(result) == len(prev) + 1
+  ensures len(prev) != 0 || len(result) == 1
+{
+  let mut out: Vec<String> = move prev;
+  let mut i: i64 = 0;
+  while i < len(out)
+    invariant 0 <= i && i <= len(out) && len(out) == len(prev)
+    decreases len(out) - i
+  {
+    if string_eq(vec_get::<String>(out, i), target) {
+      return move out;
+    }
+    i = i + 1;
+  }
+  out = vec_push::<String>(move out, move target);
+  return move out;
+}
+
+// the loop body over one home base: at most 21 + 4 + 3 + 5 + 3 * 6 = 51 new targets
+fn add_home(take prev: Vec<String>, base: str) -> Vec<String> ! alloc
+  requires len(base) <= MAX_PATH && len(prev) <= 57
+  ensures len(prev) <= len(result) && len(result) <= len(prev) + 51
+  ensures len(prev) != 0 || len(result) >= 1
+{
+  let mut out: Vec<String> = move prev;
+  let start: i64 = len(out);
+  let mut i: i64 = 0;
+  while i < home_relative_count()
+    invariant 0 <= i && i <= 21 && start <= len(out) && len(out) <= start + i
+    invariant start == 0 && i > 0 ==> len(out) >= 1
+    decreases 21 - i
+  {
+    let home_rel: str = home_relative(i);
+    out = add(move out, joined(base, home_rel));
+    i = i + 1;
+  }
+  i = 0;
+  while i < windows_secret_count()
+    invariant 0 <= i && i <= 4 && start <= len(out) && len(out) <= start + 21 + i
+    invariant start == 0 ==> len(out) >= 1
+    decreases 4 - i
+  {
+    let secret: str = windows_secret(i);
+    out = add(move out, joined(base, secret));
+    i = i + 1;
+  }
+  i = 0;
+  while i < windows_browser_count()
+    invariant 0 <= i && i <= 3 && start <= len(out) && len(out) <= start + 25 + i
+    invariant start == 0 ==> len(out) >= 1
+    decreases 3 - i
+  {
+    let win_browser: str = windows_browser(i);
+    out = add(move out, joined(base, win_browser));
+    i = i + 1;
+  }
+  i = 0;
+  while i < linux_browser_count()
+    invariant 0 <= i && i <= 5 && start <= len(out) && len(out) <= start + 28 + i
+    invariant start == 0 ==> len(out) >= 1
+    decreases 5 - i
+  {
+    let linux_rel: str = linux_browser(i);
+    out = add(move out, joined(base, linux_rel));
+    i = i + 1;
+  }
+  let mut p: i64 = 0;
+  while p < app_data_parent_count()
+    invariant 0 <= p && p <= 3 && start <= len(out) && len(out) <= start + 33 + 6 * p
+    invariant start == 0 ==> len(out) >= 1
+    decreases 3 - p
+  {
+    let mut b: i64 = 0;
+    while b < browser_count()
+      invariant 0 <= b && b <= 6 && start <= len(out) && len(out) <= start + 33 + 6 * p + b
+      invariant start == 0 ==> len(out) >= 1
+      decreases 6 - b
+    {
+      let parent: str = app_data_parent(p);
+      let name: str = browser(b);
+      out = add(move out, joined3(base, parent, name));
+      b = b + 1;
+    }
+    p = p + 1;
+  }
+  return move out;
+}
+
+fn add_data(take prev: Vec<String>, base: str) -> Vec<String> ! alloc
+  requires len(base) <= MAX_PATH && len(prev) <= 105
+  ensures len(prev) <= len(result) && len(result) <= len(prev) + 3
+{
+  let mut out: Vec<String> = move prev;
+  let start: i64 = len(out);
+  let mut i: i64 = 0;
+  while i < data_relative_count()
+    invariant 0 <= i && i <= 3 && start <= len(out) && len(out) <= start + i
+    decreases 3 - i
+  {
+    let rel: str = data_relative(i);
+    out = add(move out, joined(base, rel));
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn target_list(home: str, home_real: str, data_dir: Option<String>, data_real: str) -> Vec<String> ! alloc
+  requires len(home) <= MAX_PATH && len(home_real) <= MAX_PATH
+  requires len(data_real) <= MAX_PATH
+  requires is_some(data_dir) ==> len(some_val(data_dir)) <= MAX_PATH
+  ensures 1 <= len(result) && len(result) <= 108
+  ensures !is_some(data_dir) ==> len(result) <= 102
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, 108);
+  out = add_home(move out, home);
+  if !string_eq(home_real, home) {
+    out = add_home(move out, home_real);
+  }
+  match data_dir {
+    None => {},
+    Some(dir) => {
+      if len(dir) > 0 {
+        out = add_data(move out, dir);
+        if !string_eq(data_real, dir) {
+          out = add_data(move out, data_real);
+        }
+      }
+    }
+  }
+  return move out;
+}
