@@ -1,0 +1,243 @@
+// LMAP-CS: Lair 17101ad5 src/backend/delegation-paths.ts (safeParts l5, inScope l12, clipText l15). Ported after
+// hand/delegpaths.rs, same fns in the same order (run.py checks the names). Paths and texts are UTF-8, scanned by byte;
+// the TS UTF-16 counts are counted from the bytes once. `win` stands for the host OS of `node:path` `isAbsolute`.
+// README.md has the known differences (KD-1 a cut inside a surrogate pair, KD-2 max <= 0).
+
+// texts past 2^39 bytes are refused at the entry (the String builders need room)
+const TEXT_CAP: i64 = 549755813888;
+
+// the TS `4096` path cap (UTF-16 units)
+pub fn path_cap() -> i64
+  ensures result == 4096
+{
+  return 4096;
+}
+
+// UTF-16 units of a UTF-8 text: one per char, two for a 4-byte char
+fn utf16_len(t: str) -> i64
+  ensures 0 <= result && result <= 2 * len(t)
+  ensures (forall q in 0..len(t): t[q] < 128) ==> result == len(t)
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= i && i <= len(t) && 0 <= n && n <= 2 * i
+    invariant (forall q in 0..i: t[q] < 128) ==> n == i
+    decreases len(t) - i
+  {
+    let b: i64 = t[i];
+    if b < 128 || b >= 192 {
+      n = n + 1;
+    }
+    if b >= 240 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// `path.win32.isAbsolute` beyond a leading separator: an ASCII drive letter, ':' and '/'
+fn drive_abs(p: str) -> bool
+  ensures result == (len(p) > 2 && ((p[0] >= 97 && p[0] <= 122) || (p[0] >= 65 && p[0] <= 90)) && p[1] == 58 && p[2] == 47)
+{
+  return len(p) > 2 && ((p[0] >= 97 && p[0] <= 122) || (p[0] >= 65 && p[0] <= 90)) && p[1] == 58 && p[2] == 47;
+}
+
+// a part p[a..e] is not '', '.', '..' and not '.git' in any ASCII case
+fn part_ok(p: str, a: i64, e: i64) -> bool
+  requires 0 <= a && a <= e && e <= len(p)
+  ensures a == e ==> !result
+  ensures (e - a == 1 && p[a] == 46) ==> !result
+  ensures (e - a == 2 && p[a] == 46 && p[a + 1] == 46) ==> !result
+  ensures (e - a == 4 && p[a] == 46 && (p[a + 1] == 103 || p[a + 1] == 71) && (p[a + 2] == 105 || p[a + 2] == 73) && (p[a + 3] == 116 || p[a + 3] == 84)) ==> !result
+  ensures (e - a >= 1 && p[a] != 46) ==> result
+{
+  let k: i64 = e - a;
+  if k == 0 {
+    return false;
+  }
+  if p[a] == 46 && (k == 1 || (k == 2 && p[a + 1] == 46)) {
+    return false;
+  }
+  if k == 4 && p[a] == 46 && (p[a + 1] == 103 || p[a + 1] == 71) && (p[a + 2] == 105 || p[a + 2] == 73) && (p[a + 3] == 116 || p[a + 3] == 84) {
+    return false;
+  }
+  return true;
+}
+
+// the head checks of safeParts: not empty, at most 4096 units, not absolute for the host OS
+fn head_ok(p: str, win: bool) -> bool
+  ensures len(p) == 0 ==> !result
+  ensures (len(p) > 0 && p[0] == 47) ==> !result
+  ensures (win && (len(p) > 2 && ((p[0] >= 97 && p[0] <= 122) || (p[0] >= 65 && p[0] <= 90)) && p[1] == 58 && p[2] == 47)) ==> !result
+  ensures (len(p) > 0 && len(p) <= 4096 && p[0] != 47 && !(win && (len(p) > 2 && ((p[0] >= 97 && p[0] <= 122) || (p[0] >= 65 && p[0] <= 90)) && p[1] == 58 && p[2] == 47))) ==> result
+{
+  let n: i64 = len(p);
+  if n == 0 {
+    return false;
+  }
+  if n > path_cap() && utf16_len(p) > path_cap() {
+    return false;
+  }
+  return !(p[0] == 47 || (win && drive_abs(p)));
+}
+
+/// `Boolean(safeParts(path))`
+pub fn safe_parts_ok(path: str, win: bool) -> bool
+  ensures len(path) == 0 ==> !result
+  ensures (len(path) > 0 && path[0] == 47) ==> !result
+  ensures (len(path) == 1 && path[0] >= 97 && path[0] <= 122) ==> result
+  ensures (exists q in 0..len(path): path[q] == 0 || path[q] == 92) ==> !result
+{
+  if !head_ok(path, win) {
+    return false;
+  }
+  let n: i64 = len(path);
+  let mut a: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= a && a <= i && i <= n
+    invariant forall q in 0..i: path[q] != 0 && path[q] != 92
+    invariant (forall q in 0..i: path[q] != 47) ==> a == 0
+    decreases n - i
+  {
+    let b: i64 = path[i];
+    if b == 0 || b == 92 {
+      return false;
+    }
+    if b == 47 {
+      if !part_ok(path, a, i) {
+        return false;
+      }
+      a = i + 1;
+    }
+    i = i + 1;
+  }
+  return part_ok(path, a, n);
+}
+
+/// `safeParts(path) ?? []` (LG-11: never empty when safe)
+pub fn safe_parts(path: str, win: bool) -> Vec<String> ! alloc
+  ensures len(path) == 0 ==> len(result) == 0
+  ensures (len(path) > 0 && path[0] == 47) ==> len(result) == 0
+  ensures (len(path) == 1 && path[0] >= 97 && path[0] <= 122) ==> len(result) == 1
+  ensures (exists q in 0..len(path): path[q] == 0 || path[q] == 92) ==> len(result) == 0
+  ensures len(result) <= len(path)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  if !head_ok(path, win) {
+    return move out;
+  }
+  let n: i64 = len(path);
+  let mut a: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= a && a <= i && i <= n && len(out) <= i
+    invariant a == 0 ==> len(out) == 0
+    invariant a > 0 ==> len(out) <= a - 1
+    invariant forall q in 0..i: path[q] != 0 && path[q] != 92
+    invariant (forall q in 0..i: path[q] != 47) ==> a == 0
+    decreases n - i
+  {
+    let b: i64 = path[i];
+    if b == 0 || b == 92 {
+      return vec_new::<String>();
+    }
+    if b == 47 {
+      if !part_ok(path, a, i) {
+        return vec_new::<String>();
+      }
+      if is_char_boundary(path, a) && is_char_boundary(path, i) {
+        out = vec_push::<String>(move out, string_from(subview(path, a, i)));
+      }
+      a = i + 1;
+    }
+    i = i + 1;
+  }
+  if !part_ok(path, a, n) {
+    return vec_new::<String>();
+  }
+  if is_char_boundary(path, a) {
+    out = vec_push::<String>(move out, string_from(subview(path, a, n)));
+  }
+  return move out;
+}
+
+/// `inScope(path, scopeRel)`
+pub fn in_scope(path: str, scope_rel: str, win: bool) -> bool
+  ensures len(path) == 0 ==> !result
+  ensures (len(scope_rel) == 0 && len(path) == 1 && path[0] >= 97 && path[0] <= 122) ==> result
+  ensures (len(scope_rel) > len(path)) ==> !result
+  ensures (result && len(scope_rel) > 0) ==> (forall q in 0..len(scope_rel): path[q] == scope_rel[q])
+  ensures (result && len(scope_rel) > 0 && len(path) > len(scope_rel)) ==> path[len(scope_rel)] == 47
+{
+  if !safe_parts_ok(path, win) {
+    return false;
+  }
+  let m: i64 = len(scope_rel);
+  if m == 0 {
+    return true;
+  }
+  if len(path) < m || (len(path) > m && path[m] != 47) {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < m
+    invariant 0 <= i && i <= m && m <= len(path)
+    invariant forall q in 0..i: path[q] == scope_rel[q]
+    decreases m - i
+  {
+    if path[i] != scope_rel[i] {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// the byte offset where UTF-16 unit `k` starts, moved back before a pair cut in its middle (KD-1)
+fn unit_cut(t: str, k: i64) -> i64
+  requires k >= 0
+  ensures 0 <= result && result <= len(t)
+  ensures is_char_boundary(t, result)
+{
+  let mut u: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= i && i <= len(t) && 0 <= u && u <= 2 * i
+    decreases len(t) - i
+  {
+    let b: i64 = t[i];
+    if b < 128 || b >= 192 {
+      let mut w: i64 = 1;
+      if b >= 240 {
+        w = 2;
+      }
+      if u + w > k {
+        return i;
+      }
+      u = u + w;
+    }
+    i = i + 1;
+  }
+  return len(t);
+}
+
+/// `clipText(text, max)`: at most `max` UTF-16 units, '…' at the end when cut (max >= 1, KD-2)
+pub fn clip_text(text: str, max: i64) -> String ! alloc
+  requires max >= 1 && len(text) <= TEXT_CAP
+  ensures len(text) <= max ==> len(result) == len(text)
+  ensures len(result) <= len(text) + 3
+{
+  if len(text) <= max || utf16_len(text) <= max {
+    let mut same: String = string_with_capacity(len(text));
+    same = string_push_str(move same, text);
+    return move same;
+  }
+  let c: i64 = unit_cut(text, max - 1);
+  let mut out: String = string_with_capacity(c + 3);
+  out = string_push_str(move out, subview(text, 0, c));
+  out = string_push_char(move out, 8230);
+  return move out;
+}
