@@ -798,16 +798,16 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             m.uses_repr = true;
             let st = crate::llvmgen::st(&p.ty, false);
             pre.extend([
+                // select first: an absent value's len may be poison, so only the selected len reaches the branch
                 format!("%c.{q}.t = icmp ne i64 %a.{q}.t, 0"),
-                format!("%c.{q}.big = icmp ugt i64 %a.{q}.n, {}", 1u64 << 40),
-                format!("%c.{q}.bad = and i1 %c.{q}.t, %c.{q}.big"),
-                format!("br i1 %c.{q}.bad, label %optlen.bad.{q}, label %optlen.ok.{q}"),
-                format!("optlen.bad.{q}:"),
-                format!("call void @pruv_panic_repr(i64 %a.{q}.n, ptr {msg})"),
-                "unreachable".into(),
-                format!("optlen.ok.{q}:"),
                 format!("%a.{q}.s = select i1 %c.{q}.t, ptr %a.{q}.a, ptr null"),
                 format!("%a.{q}.l = select i1 %c.{q}.t, i64 %a.{q}.n, i64 0"),
+                format!("%c.{q}.bad = icmp ugt i64 %a.{q}.l, {}", 1u64 << 40),
+                format!("br i1 %c.{q}.bad, label %optlen.bad.{q}, label %optlen.ok.{q}"),
+                format!("optlen.bad.{q}:"),
+                format!("call void @pruv_panic_repr(i64 %a.{q}.l, ptr {msg})"),
+                "unreachable".into(),
+                format!("optlen.ok.{q}:"),
                 format!("call void @pruv_check_utf8(ptr %a.{q}.s, i64 %a.{q}.l)"),
                 format!("%c.{q}.v1 = insertvalue {st} zeroinitializer, i1 %c.{q}.t, 0"),
                 format!("%c.{q}.v2 = insertvalue {st} %c.{q}.v1, ptr %a.{q}.s, 1, 0"),
@@ -1411,6 +1411,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 if tuple_inputs {
                     return !f.params.iter().any(|p| {
                         let q = mangle(&p.name);
+                        if crate::llvmgen::host_opt_string(f, p) {
+                            return *line == format!("  call void @pruv_check_utf8(ptr %a.{q}.s, i64 %a.{q}.l)");
+                        }
                         let check = match p.ty.as_str() {
                             "str" => "pruv_check_utf8", "array_bool" => "pruv_check_bool", _ => return false,
                         };
