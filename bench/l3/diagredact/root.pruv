@@ -1,0 +1,848 @@
+// LMAP-AZ: Lair 5a1b2e62 src/backend/diagnostics.ts `redact` (253) and the constants REDACTED (12), EMAIL (13), HOME
+// (14) as fns (LMAPAL-G2), ported from hand/diagredact.rs with the same structure. `home` is a plain `str` (the
+// `homedir()` default stays on the host; at the boundary `home` is always a string, so no Option and no LMAPAS-G1).
+// Each global regex is a byte loop: `match_*` gives the match end (0: no match) and the end of the kept `$1` /
+// `$1$2` text; `replace_all` applies one rule left to right and counts its matches. `\b` and `/i` (no `u` flag) are
+// ASCII; `\s` is the exact JS set (`space_len`). The result `{text, redactions}` is two entries: `redact_text` and the
+// i64 record `redact_counts`. README.md has the rows.
+
+// Texts the contracts take: shorter than this (each pass at most quadruples a text, see replace_all).
+pub const TEXT_LIMIT: i64 = 1073741824;
+// A pass's input stays shorter than this (128 * TEXT_LIMIT).
+pub const PASS_LIMIT: i64 = 137438953472;
+// Counters stay at most this (14 passes of at most PASS_LIMIT matches each, with room).
+pub const COUNT_LIMIT: i64 = 4398046511104;
+
+// ---------------------------------------------------------------- diagnostics.ts constants
+pub fn redacted() -> String ! alloc
+  ensures len(result) == 10
+{
+  return string_from("<redacted>");
+}
+
+pub fn email() -> String ! alloc
+  ensures len(result) == 7
+{
+  return string_from("<email>");
+}
+
+pub fn home_mark() -> String ! alloc
+  ensures len(result) == 6
+{
+  return string_from("<home>");
+}
+
+// the TS `Redactions`: counts per kind
+pub struct Redactions { secrets: i64, emails: i64, paths: i64 }
+
+// ---------------------------------------------------------------- character classes (ASCII, as without the u flag)
+fn is_alpha(c: i64) -> bool
+  ensures result == ((c >= 65 && c <= 90) || (c >= 97 && c <= 122))
+{
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+fn is_digit(c: i64) -> bool
+  ensures result == (c >= 48 && c <= 57)
+{
+  return c >= 48 && c <= 57;
+}
+
+// \w: [A-Za-z0-9_]
+fn is_word(c: i64) -> bool
+  ensures result == ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95)
+{
+  return is_alpha(c) || is_digit(c) || c == 95;
+}
+
+// \b at `i`: the bytes before and at `i` differ in being word chars (a non-ASCII byte is not a word char)
+fn boundary(b: str, i: i64) -> bool
+  requires 0 <= i && i <= len(b)
+{
+  let before: bool = i > 0 && is_word(b[i - 1]);
+  let at: bool = i < len(b) && is_word(b[i]);
+  return before != at;
+}
+
+// The JS `\s` char starting at `k` (U+0009-000D, U+0020, U+00A0, U+1680, U+2000-200A, U+2028, U+2029, U+202F,
+// U+205F, U+3000, U+FEFF): its UTF-8 length, 0 if none.
+fn space_len(b: str, k: i64) -> i64
+  requires 0 <= k && k < len(b)
+  ensures 0 <= result && result <= 3 && k + result <= len(b)
+  ensures result == 1 ==> b[k] < 128
+  ensures result >= 2 ==> b[k] >= 192
+  ensures result > 0 ==> is_char_boundary(b, k + result)
+{
+  let n: i64 = len(b);
+  let c: i64 = b[k];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < n && b[k + 1] == 160 {
+    return 2;
+  }
+  if k + 2 >= n {
+    return 0;
+  }
+  let c1: i64 = b[k + 1];
+  let c2: i64 = b[k + 2];
+  let mut three: bool = false;
+  if c == 225 && c1 == 154 && c2 == 128 {
+    three = true;
+  } else if c == 226 && c1 == 128 && (c2 <= 138 || c2 == 168 || c2 == 169 || c2 == 175) && c2 >= 128 {
+    three = true;
+  } else if c == 226 && c1 == 129 && c2 == 159 {
+    three = true;
+  } else if c == 227 && c1 == 128 && c2 == 128 {
+    three = true;
+  } else if c == 239 && c1 == 187 && c2 == 191 {
+    three = true;
+  }
+  if !three {
+    return 0;
+  }
+  return 3;
+}
+
+// `\s*` from `k`: the end of the run of JS white space
+fn skip_space(b: str, k: i64) -> i64
+  requires 0 <= k && k <= len(b) && is_char_boundary(b, k)
+  ensures k <= result && result <= len(b) && is_char_boundary(b, result)
+{
+  let mut p: i64 = k;
+  while p < len(b)
+    invariant k <= p && p <= len(b) && is_char_boundary(b, p)
+    decreases len(b) - p
+  {
+    let s: i64 = space_len(b, p);
+    if s == 0 {
+      break;
+    }
+    p = p + s;
+  }
+  return p;
+}
+
+// The ASCII classes, by number: 0 [A-Za-z0-9_-], 1 [A-Za-z0-9], 2 [A-Za-z0-9_], 3 [0-9A-Z], 4 [0-9a-f] with /i,
+// 5 [A-Za-z0-9._~+/=-], 6 [A-Za-z0-9_.-] (also the home lookahead [A-Za-z0-9._-]), 7 [A-Za-z0-9._%+-],
+// 8 [A-Za-z0-9.-], 9 [A-Za-z]
+fn in_class(c: i64, class: i64) -> bool
+  ensures result ==> c < 128
+  ensures class == 6 ==> (result == (is_alpha(c) || is_digit(c) || c == 95 || c == 46 || c == 45))
+{
+  if class == 0 {
+    return is_alpha(c) || is_digit(c) || c == 95 || c == 45;
+  }
+  if class == 1 {
+    return is_alpha(c) || is_digit(c);
+  }
+  if class == 2 {
+    return is_word(c);
+  }
+  if class == 3 {
+    return (c >= 65 && c <= 90) || is_digit(c);
+  }
+  if class == 4 {
+    return is_digit(c) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70);
+  }
+  if class == 5 {
+    return is_alpha(c) || is_digit(c) || c == 46 || c == 95 || c == 126 || c == 43 || c == 47 || c == 61 || c == 45;
+  }
+  if class == 6 {
+    return is_alpha(c) || is_digit(c) || c == 95 || c == 46 || c == 45;
+  }
+  if class == 7 {
+    return is_alpha(c) || is_digit(c) || c == 46 || c == 95 || c == 37 || c == 43 || c == 45;
+  }
+  if class == 8 {
+    return is_alpha(c) || is_digit(c) || c == 46 || c == 45;
+  }
+  return is_alpha(c);
+}
+
+// `[class]*` from `k` (greedy): the end of the run
+fn run_end(b: str, k: i64, class: i64) -> i64
+  requires 0 <= k && k <= len(b)
+  ensures k <= result && result <= len(b)
+  ensures result > k ==> b[result - 1] < 128
+  ensures k < len(b) && in_class(b[k], class) ==> result > k
+{
+  let mut p: i64 = k;
+  while p < len(b) && in_class(b[p], class)
+    invariant k <= p && p <= len(b)
+    invariant p > k ==> b[p - 1] < 128
+    decreases len(b) - p
+  {
+    p = p + 1;
+  }
+  return p;
+}
+
+// The negated classes with `\s`, by number: 0 [^&\s"'<>#], 1 [^\s,;&"'], 2 [^\\/\s"'`)]. A non-ASCII char is in the
+// class unless it is JS white space.
+fn in_rest(b: str, k: i64, class: i64) -> bool
+  requires 0 <= k && k < len(b)
+  ensures !result ==> (b[k] < 128 || b[k] >= 192)
+{
+  let c: i64 = b[k];
+  if c >= 128 {
+    return space_len(b, k) == 0;
+  }
+  if c == 32 || (c >= 9 && c <= 13) || c == 34 || c == 39 {
+    return false;
+  }
+  if class == 0 {
+    return c != 38 && c != 60 && c != 62 && c != 35;
+  }
+  if class == 1 {
+    return c != 44 && c != 59 && c != 38;
+  }
+  return c != 92 && c != 47 && c != 96 && c != 41;
+}
+
+// `[^...]*` from `k` (greedy): the end of the run
+fn rest_end(b: str, k: i64, class: i64) -> i64
+  requires 0 <= k && k <= len(b)
+  ensures k <= result && result <= len(b) && is_char_boundary(b, result)
+{
+  let mut p: i64 = k;
+  while p < len(b) && in_rest(b, p, class)
+    invariant k <= p && p <= len(b)
+    decreases len(b) - p
+  {
+    p = p + 1;
+  }
+  return p;
+}
+
+// `w` (lowercase ASCII) at `at`, letters compared without case (/i)
+fn fold_at(b: str, at: i64, w: str) -> bool
+  requires 0 <= at && at <= len(b)
+  requires forall q in 0..len(w): w[q] < 128
+  ensures result ==> at + len(w) <= len(b)
+  ensures result ==> (forall q in at..at + len(w): b[q] < 128)
+{
+  if at + len(w) > len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(w)
+    invariant 0 <= k && k <= len(w)
+    invariant forall q in at..at + k: b[q] < 128
+    decreases len(w) - k
+  {
+    let c: i64 = b[at + k];
+    let mut lower: i64 = c;
+    if c >= 65 && c <= 90 {
+      lower = c + 32;
+    }
+    if lower != w[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `w` at `at`, exact
+fn same_at(b: str, at: i64, w: str) -> bool
+  requires 0 <= at && at <= len(b)
+  ensures result ==> at + len(w) <= len(b)
+  ensures result ==> (forall q in 0..len(w): b[at + q] == w[q])
+{
+  return at + len(w) <= len(b) && eq_range(b, at, w, 0, len(w));
+}
+
+// ---------------------------------------------------------------- the secret list (replacement REDACTED)
+// \b(?:sk|rk|pk)-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}: the optional prefix is made of class chars, so the
+// match is the whole class run after `sk-`, at least 16 long, with or without it
+fn match_sk(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+{
+  let c: i64 = b[i];
+  if (c != 115 && c != 114 && c != 112) || !same_at(b, i + 1, "k-") || !boundary(b, i) {
+    return 0;
+  }
+  let e: i64 = run_end(b, i + 3, 0);
+  if e - (i + 3) >= 16 {
+    return e;
+  }
+  return 0;
+}
+
+// \bxai-[A-Za-z0-9_-]{16,}
+fn match_xai(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+{
+  if b[i] != 120 || !same_at(b, i, "xai-") || !boundary(b, i) {
+    return 0;
+  }
+  let e: i64 = run_end(b, i + 4, 0);
+  if e - (i + 4) >= 16 {
+    return e;
+  }
+  return 0;
+}
+
+// \bgh[pousr]_[A-Za-z0-9]{20,}
+fn match_gh(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+{
+  if b[i] != 103 || !same_at(b, i, "gh") || i + 3 >= len(b) || !boundary(b, i) {
+    return 0;
+  }
+  let c: i64 = b[i + 2];
+  if (c != 112 && c != 111 && c != 117 && c != 115 && c != 114) || b[i + 3] != 95 {
+    return 0;
+  }
+  let e: i64 = run_end(b, i + 4, 1);
+  if e - (i + 4) >= 20 {
+    return e;
+  }
+  return 0;
+}
+
+// \bgithub_pat_[A-Za-z0-9_]{20,}
+fn match_pat(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+{
+  if b[i] != 103 || !same_at(b, i, "github_pat_") || !boundary(b, i) {
+    return 0;
+  }
+  let e: i64 = run_end(b, i + 11, 2);
+  if e - (i + 11) >= 20 {
+    return e;
+  }
+  return 0;
+}
+
+// \bAKIA[0-9A-Z]{16}\b: exactly 16, then a word boundary
+fn match_akia(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+{
+  if b[i] != 65 || !same_at(b, i, "AKIA") || i + 20 > len(b) || !boundary(b, i) {
+    return 0;
+  }
+  let mut k: i64 = i + 4;
+  while k < i + 20
+    invariant i + 4 <= k && k <= i + 20 && i + 20 <= len(b)
+    invariant forall q in i + 4..k: b[q] < 128
+    decreases i + 20 - k
+  {
+    if !in_class(b[k], 3) {
+      return 0;
+    }
+    k = k + 1;
+  }
+  if boundary(b, i + 20) {
+    return i + 20;
+  }
+  return 0;
+}
+
+// \bAIza[0-9A-Za-z_-]{30,}
+fn match_aiza(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+{
+  if b[i] != 65 || !same_at(b, i, "AIza") || !boundary(b, i) {
+    return 0;
+  }
+  let e: i64 = run_end(b, i + 4, 0);
+  if e - (i + 4) >= 30 {
+    return e;
+  }
+  return 0;
+}
+
+// \beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}: `.` is not a class char, so each run is maximal
+fn match_jwt(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+{
+  if b[i] != 101 || !same_at(b, i, "eyJ") || !boundary(b, i) {
+    return 0;
+  }
+  let e1: i64 = run_end(b, i + 3, 0);
+  if e1 - (i + 3) < 8 || e1 >= len(b) || b[e1] != 46 {
+    return 0;
+  }
+  let e2: i64 = run_end(b, e1 + 1, 0);
+  if e2 - (e1 + 1) < 8 || e2 >= len(b) || b[e2] != 46 {
+    return 0;
+  }
+  let e3: i64 = run_end(b, e2 + 1, 0);
+  if e3 - (e2 + 1) >= 8 {
+    return e3;
+  }
+  return 0;
+}
+
+// \b[0-9a-f]{32,}\b with /i: a shorter run would end before a hex char (no boundary), so only the whole run counts
+fn match_hex(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+{
+  if !in_class(b[i], 4) || !boundary(b, i) {
+    return 0;
+  }
+  let e: i64 = run_end(b, i, 4);
+  if e - i >= 32 && boundary(b, e) {
+    return e;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- the rules with kept groups
+// \b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,} with /i -> `$1 REDACTED`; the class has no white space, so both runs
+// are maximal. Result (end, end of $1).
+fn match_bearer(b: str, i: i64) -> (i64, i64)
+  requires 0 <= i && i < len(b)
+  ensures result.0 == 0 || (b[i] < 128 && i + 5 <= result.1 && result.1 < result.0 && result.0 <= len(b))
+  ensures result.0 == 0 || (is_char_boundary(b, result.1) && b[result.0 - 1] < 128)
+{
+  if (b[i] | 32) != 98 || !boundary(b, i) {
+    return (0, 0);
+  }
+  let mut g: i64 = 0;
+  if fold_at(b, i, "bearer") {
+    g = i + 6;
+  } else if fold_at(b, i, "basic") {
+    g = i + 5;
+  }
+  if g == 0 {
+    return (0, 0);
+  }
+  let k: i64 = skip_space(b, g);
+  if k == g {
+    return (0, 0);
+  }
+  let e: i64 = run_end(b, k, 5);
+  if e - k >= 8 {
+    return (e, g);
+  }
+  return (0, 0);
+}
+
+// ([?&](?:token|...|password)=)[^&\s"'<>#]+ with /i -> `$1REDACTED`: `$1` is the name with its `=` (one name at
+// most is followed by `=`, so the order of the tests does not matter). Result (end, end of $1).
+fn match_query(b: str, i: i64) -> (i64, i64)
+  requires 0 <= i && i < len(b)
+  ensures result.0 == 0 || (b[i] < 128 && i + 2 <= result.1 && result.1 < result.0 && result.0 <= len(b))
+  ensures result.0 == 0 || (is_char_boundary(b, result.1) && is_char_boundary(b, result.0))
+{
+  if b[i] != 63 && b[i] != 38 {
+    return (0, 0);
+  }
+  let at: i64 = i + 1;
+  let mut g: i64 = 0;
+  if fold_at(b, at, "token=") {
+    g = at + 6;
+  } else if fold_at(b, at, "access_token=") {
+    g = at + 13;
+  } else if fold_at(b, at, "refresh_token=") {
+    g = at + 14;
+  } else if fold_at(b, at, "id_token=") {
+    g = at + 9;
+  } else if fold_at(b, at, "code=") {
+    g = at + 5;
+  } else if fold_at(b, at, "key=") {
+    g = at + 4;
+  } else if fold_at(b, at, "api_key=") {
+    g = at + 8;
+  } else if fold_at(b, at, "apikey=") {
+    g = at + 7;
+  } else if fold_at(b, at, "secret=") {
+    g = at + 7;
+  } else if fold_at(b, at, "signature=") {
+    g = at + 10;
+  } else if fold_at(b, at, "sig=") {
+    g = at + 4;
+  } else if fold_at(b, at, "auth=") {
+    g = at + 5;
+  } else if fold_at(b, at, "password=") {
+    g = at + 9;
+  }
+  if g == 0 {
+    return (0, 0);
+  }
+  let e: i64 = rest_end(b, g, 0);
+  if e > g {
+    return (e, g);
+  }
+  return (0, 0);
+}
+
+// One keyword of the name rule at `at`: token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key
+fn keyword_at(b: str, at: i64) -> bool
+  requires 0 <= at && at <= len(b)
+{
+  if fold_at(b, at, "token") || fold_at(b, at, "secret") || fold_at(b, at, "passwd") || fold_at(b, at, "password") {
+    return true;
+  }
+  let mut k: i64 = 0;
+  if fold_at(b, at, "api") {
+    k = at + 3;
+  } else if fold_at(b, at, "access") {
+    k = at + 6;
+  } else if fold_at(b, at, "private") {
+    k = at + 7;
+  }
+  if k == 0 {
+    return false;
+  }
+  if k < len(b) && (b[k] == 95 || b[k] == 45) && fold_at(b, k + 1, "key") {
+    return true;
+  }
+  return fold_at(b, k, "key");
+}
+
+// \b([A-Za-z0-9_.-]*(?:token|...)[A-Za-z0-9_.-]*)(\s*["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;&"']+) with /i
+// -> `$1$2REDACTED`. The keyword chars are name chars and `:` `=` white space and quotes are not, so $1 is the whole
+// name run from `i` (whichever keyword the backtracking lands on), $2 starts at the run end, and every later part is
+// fixed by its first char. Result (end, end of $2).
+fn match_name(b: str, i: i64) -> (i64, i64)
+  requires 0 <= i && i < len(b)
+  ensures result.0 == 0 || (b[i] < 128 && i + 2 <= result.1 && result.1 < result.0 && result.0 <= len(b))
+  ensures result.0 == 0 || (is_char_boundary(b, result.1) && is_char_boundary(b, result.0))
+{
+  let n: i64 = len(b);
+  if !in_class(b[i], 6) || !boundary(b, i) {
+    return (0, 0);
+  }
+  let e1: i64 = run_end(b, i, 6);
+  let mut p: i64 = i;
+  let mut found: bool = false;
+  while p < e1
+    invariant i <= p && p <= e1
+    decreases e1 - p
+  {
+    if keyword_at(b, p) {
+      found = true;
+      break;
+    }
+    p = p + 1;
+  }
+  if !found {
+    return (0, 0);
+  }
+  let mut k: i64 = skip_space(b, e1);
+  if k < n && (b[k] == 34 || b[k] == 39) {
+    k = skip_space(b, k + 1);
+  }
+  if k >= n || (b[k] != 58 && b[k] != 61) {
+    return (0, 0);
+  }
+  let g: i64 = skip_space(b, k + 1);
+  if g >= n {
+    return (0, 0);
+  }
+  let c: i64 = b[g];
+  if c == 34 || c == 39 {
+    let mut q: i64 = g + 1;
+    while q < n && b[q] != c && b[q] != 10
+      invariant g + 1 <= q && q <= n
+      decreases n - q
+    {
+      q = q + 1;
+    }
+    if q < n && b[q] == c {
+      return (q + 1, g);
+    }
+    return (0, 0);
+  }
+  let e: i64 = rest_end(b, g, 1);
+  if e > g {
+    return (e, g);
+  }
+  return (0, 0);
+}
+
+// ---------------------------------------------------------------- email and paths
+// [A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}: `@` ends the local run; the domain run gives back chars until a
+// `.` (not its first char) is followed by two letters or more (the last such `.` wins)
+fn match_email(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 4 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+{
+  let n: i64 = len(b);
+  if !in_class(b[i], 7) {
+    return 0;
+  }
+  let e1: i64 = run_end(b, i, 7);
+  if e1 >= n || b[e1] != 64 {
+    return 0;
+  }
+  let d: i64 = e1 + 1;
+  let de: i64 = run_end(b, d, 8);
+  let mut p: i64 = de;
+  while p > d + 1
+    invariant d <= p && p <= de
+    decreases p
+  {
+    p = p - 1;
+    if b[p] == 46 {
+      let le: i64 = run_end(b, p + 1, 9);
+      if le - (p + 1) >= 2 {
+        return le;
+      }
+    }
+  }
+  return 0;
+}
+
+// `home` (regex-escaped, so literal) followed by no [A-Za-z0-9._-]. The match is whole UTF-8 inside `b`, so both
+// ends are char boundaries; the `assert` only names the two texts so the prover takes their UTF-8 validity (R-6b-5a).
+fn match_home(b: str, i: i64, h: str) -> i64
+  requires 0 <= i && i < len(b) && len(h) > 0
+  ensures result == 0 || (i + len(h) == result && result <= len(b))
+  ensures result == 0 || (is_char_boundary(b, i) && is_char_boundary(b, result))
+{
+  let e: i64 = i + len(h);
+  if b[i] != h[0] || !same_at(b, i, h) {
+    return 0;
+  }
+  if e < len(b) && in_class(b[e], 6) {
+    return 0;
+  }
+  assert is_char_boundary(h, 0) && is_char_boundary(b, 0);
+  return e;
+}
+
+// (?:\/Users|\/home|\b[A-Za-z]:\\Users)[\\/][^\\/\s"'`)]+
+fn match_users(b: str, i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures result == 0 || (i + 6 <= result && result <= len(b) && b[i] < 128 && is_char_boundary(b, result))
+{
+  let n: i64 = len(b);
+  let c: i64 = b[i];
+  let mut k: i64 = 0;
+  if c == 47 {
+    if same_at(b, i, "/Users") {
+      k = i + 6;
+    } else if same_at(b, i, "/home") {
+      k = i + 5;
+    }
+  } else if is_alpha(c) && same_at(b, i + 1, ":\\Users") && boundary(b, i) {
+    k = i + 8;
+  }
+  if k == 0 || k >= n || (b[k] != 92 && b[k] != 47) {
+    return 0;
+  }
+  let e: i64 = rest_end(b, k + 1, 2);
+  if e > k + 1 {
+    return e;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- the replace loop
+// The match of rule `kind` at `i`: 0-7 the secret list, 8 Bearer / Basic, 9 query, 10 name, 11 email, 12 home,
+// 13 user folders. Result (end, end of the kept text); end 0 is no match (a match is never empty).
+fn match_at(b: str, i: i64, kind: i64, home: str) -> (i64, i64)
+  requires 0 <= i && i < len(b) && 0 <= kind && kind <= 13 && (kind == 12 ==> len(home) > 0)
+  ensures result.0 == 0 || (i < result.0 && result.0 <= len(b) && i <= result.1 && result.1 <= result.0)
+  ensures result.0 == 0 || (is_char_boundary(b, i) && is_char_boundary(b, result.0) && is_char_boundary(b, result.1))
+  ensures result.0 == 0 || kind > 7 || result.0 - i >= 10
+  ensures result.0 == 0 || kind != 8 || result.1 - i >= 5
+  ensures result.0 == 0 || kind < 8 || kind > 10 || (result.1 - i >= 2 && result.1 < result.0)
+  ensures result.0 == 0 || kind != 11 || result.0 - i >= 4
+  ensures result.0 == 0 || kind != 13 || result.0 - i >= 6
+{
+  if kind == 0 {
+    return (match_sk(b, i), i);
+  }
+  if kind == 1 {
+    return (match_xai(b, i), i);
+  }
+  if kind == 2 {
+    return (match_gh(b, i), i);
+  }
+  if kind == 3 {
+    return (match_pat(b, i), i);
+  }
+  if kind == 4 {
+    return (match_akia(b, i), i);
+  }
+  if kind == 5 {
+    return (match_aiza(b, i), i);
+  }
+  if kind == 6 {
+    return (match_jwt(b, i), i);
+  }
+  if kind == 7 {
+    return (match_hex(b, i), i);
+  }
+  if kind == 8 {
+    return match_bearer(b, i);
+  }
+  if kind == 9 {
+    return match_query(b, i);
+  }
+  if kind == 10 {
+    return match_name(b, i);
+  }
+  if kind == 11 {
+    return (match_email(b, i), i);
+  }
+  if kind == 12 {
+    return (match_home(b, i, home), i);
+  }
+  return (match_users(b, i), i);
+}
+
+// value.replace(pattern, ...) with a global regex: every match from left to right, the search going on after it;
+// each match counts once in its kind's counter. A pass never grows the text more than 4 times (the kept-group rules
+// 8-10), twice for the email rule, and not at all for the others.
+fn replace_all(t: str, kind: i64, home: str, inout c: Redactions) -> String ! alloc
+  requires 0 <= kind && kind <= 13 && (kind == 12 ==> len(home) > 0) && len(t) <= PASS_LIMIT
+  requires 0 <= c.secrets && c.secrets <= COUNT_LIMIT && 0 <= c.emails && c.emails <= COUNT_LIMIT
+  requires 0 <= c.paths && c.paths <= COUNT_LIMIT
+  ensures len(result) <= 4 * len(t)
+  ensures (kind <= 7 || kind >= 12) ==> len(result) <= len(t)
+  ensures kind == 11 ==> len(result) <= 2 * len(t)
+  ensures old(c.secrets) <= c.secrets && c.secrets <= old(c.secrets) + len(t)
+  ensures old(c.emails) <= c.emails && c.emails <= old(c.emails) + len(t)
+  ensures old(c.paths) <= c.paths && c.paths <= old(c.paths) + len(t)
+{
+  let mut out: String = string_with_capacity(len(t));
+  let mut count: i64 = 0;
+  let mut run: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= run && run <= i && i <= len(t) && is_char_boundary(t, run)
+    invariant 0 <= count && count <= run
+    invariant len(out) <= 4 * run
+    invariant (kind <= 7 || kind >= 12) ==> len(out) <= run
+    invariant kind == 11 ==> len(out) <= 2 * run
+    decreases len(t) - i
+  {
+    let (e, keep): (i64, i64) = match_at(t, i, kind, home);
+    if e == 0 {
+      i = i + 1;
+      continue;
+    }
+    out = string_push_str(move out, subview(t, run, i));
+    if kind <= 7 {
+      out = string_push_str(move out, "<redacted>");
+    } else if kind == 8 {
+      out = string_push_str(move out, subview(t, i, keep));
+      out = string_push_str(move out, " <redacted>");
+    } else if kind <= 10 {
+      out = string_push_str(move out, subview(t, i, keep));
+      out = string_push_str(move out, "<redacted>");
+    } else if kind == 11 {
+      out = string_push_str(move out, "<email>");
+    } else if kind == 12 {
+      out = string_push_str(move out, "~");
+    } else {
+      out = string_push_str(move out, "<home>");
+    }
+    count = count + 1;
+    i = e;
+    run = e;
+  }
+  out = string_push_str(move out, subview(t, run, len(t)));
+  if kind <= 10 {
+    c.secrets = c.secrets + count;
+  } else if kind == 11 {
+    c.emails = c.emails + count;
+  } else {
+    c.paths = c.paths + count;
+  }
+  return move out;
+}
+
+// JS `.length > 1` of the home (UTF-16 units; a 4-byte char is two)
+fn units_over_one(h: str) -> bool
+  ensures result ==> len(h) > 0
+{
+  let mut units: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(h)
+    invariant 0 <= k && k <= len(h) && 0 <= units && units <= 2 * k
+    decreases len(h) - k
+  {
+    let c: i64 = h[k];
+    if c >= 240 {
+      units = units + 2;
+    } else if c < 128 || c >= 192 {
+      units = units + 1;
+    }
+    k = k + 1;
+  }
+  return units > 1;
+}
+
+// home.replace(/\\/g, '/')
+fn slash_home(h: str) -> String ! alloc
+  ensures len(result) == len(h)
+{
+  let mut out: String = string_with_capacity(len(h));
+  let mut run: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(h)
+    invariant 0 <= run && run <= k && k <= len(h) && is_char_boundary(h, run) && len(out) == run
+    decreases len(h) - k
+  {
+    if h[k] == 92 {
+      out = string_push_str(move out, subview(h, run, k));
+      out = string_push_str(move out, "/");
+      run = k + 1;
+    }
+    k = k + 1;
+  }
+  out = string_push_str(move out, subview(h, run, len(h)));
+  return move out;
+}
+
+// The rules in the TS order. Homes: `new Set([home, home with \ -> /])`, length > 1, longest first; the two have
+// the same length (one byte each way), so the stable sort keeps `home` first and the slash form (when it differs) next.
+fn redact(text: str, home: str, inout c: Redactions) -> String ! alloc
+  requires len(text) <= TEXT_LIMIT && c.secrets == 0 && c.emails == 0 && c.paths == 0
+  ensures 0 <= c.secrets && 0 <= c.emails && 0 <= c.paths
+{
+  let mut value: String = replace_all(text, 0, home, inout c);
+  value = replace_all(value, 1, home, inout c);
+  value = replace_all(value, 2, home, inout c);
+  value = replace_all(value, 3, home, inout c);
+  value = replace_all(value, 4, home, inout c);
+  value = replace_all(value, 5, home, inout c);
+  value = replace_all(value, 6, home, inout c);
+  value = replace_all(value, 7, home, inout c);
+  value = replace_all(value, 8, home, inout c);
+  value = replace_all(value, 9, home, inout c);
+  value = replace_all(value, 10, home, inout c);
+  value = replace_all(value, 11, home, inout c);
+  if units_over_one(home) {
+    value = replace_all(value, 12, home, inout c);
+    let slash: String = slash_home(home);
+    if !same_at(slash, 0, home) {
+      value = replace_all(value, 12, slash, inout c);
+    }
+  }
+  return replace_all(value, 13, home, inout c);
+}
+
+// redact(text, home).text
+pub fn redact_text(text: str, home: str) -> String ! alloc
+  requires len(text) <= TEXT_LIMIT
+{
+  let mut c: Redactions = Redactions { secrets: 0, emails: 0, paths: 0 };
+  return redact(text, home, inout c);
+}
+
+// redact(text, home).redactions
+pub fn redact_counts(text: str, home: str) -> Redactions ! alloc
+  requires len(text) <= TEXT_LIMIT
+  ensures 0 <= result.secrets && 0 <= result.emails && 0 <= result.paths
+{
+  let mut c: Redactions = Redactions { secrets: 0, emails: 0, paths: 0 };
+  let out: String = redact(text, home, inout c);
+  return c;
+}
