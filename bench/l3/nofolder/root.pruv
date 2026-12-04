@@ -1,0 +1,284 @@
+// LMAP-BU: Lair e148099a src/backend/no-folder.ts, the pure pieces (FOLDER_NAME, the shape verdict of noFolderName,
+// chatKey, rootCandidate, the name part of isNoFolderPath, the pure branch of noFolderCanonical, the per-value
+// compares of rebaseNoFolder, the removeNoFolder key match, withoutFolderPlace) and the two names of
+// src/shared/no-folder-names.ts in Pruv, ported from hand/nofolder.rs with the same fns in the same order. Text is
+// UTF-8 `str` scanned as bytes; the separators and both names are ASCII. Constants are fns (LMAPAL-G2); the hot paths
+// compare the name bytes directly (LMAPBJ-A1). rootCandidate's record is one entry per field (LMAPAH-G1) over a
+// private index record. join / dirname / basename / resolved, the Maps, sha256 and the disk stay on the host (LG-16).
+
+// NO_FOLDER_CHATS_DIR (no-folder-names.ts l5)
+pub fn no_folder_chats_dir() -> str ! alloc
+  ensures len(result) == 15
+{
+  return "no-folder-chats";
+}
+
+// NO_FOLDER_LEGACY_DIR (no-folder-names.ts l8)
+pub fn no_folder_legacy_dir() -> str ! alloc
+  ensures len(result) == 13
+{
+  return "no-folder-cwd";
+}
+
+// FOLDER_NAME (l14) over b[lo, hi): /^[A-Za-z0-9_-]{1,128}$/
+fn folder_span(b: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(b)
+  ensures result ==> 1 <= hi - lo && hi - lo <= 128
+{
+  if hi - lo < 1 || hi - lo > 128 {
+    return false;
+  }
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    decreases hi - i
+  {
+    let c: i64 = b[i];
+    if !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// FOLDER_NAME.test(text) (l14)
+pub fn folder_name(text: str) -> bool
+  ensures result ==> 1 <= len(text) && len(text) <= 128
+{
+  return folder_span(text, 0, len(text));
+}
+
+// b[lo..hi].toLowerCase() === w for a lower-case ASCII w: an ASCII fold of each byte (README KD-2: no non-ASCII char
+// lowers to a text that can equal an ASCII name without a `k`)
+fn fold_eq(b: str, lo: i64, hi: i64, w: str) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(b)
+  ensures result ==> hi - lo == len(w)
+{
+  if hi - lo != len(w) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(w)
+    invariant 0 <= k && k <= len(w)
+    decreases len(w) - k
+  {
+    let c: i64 = b[lo + k];
+    let mut lower: i64 = c;
+    if c >= 65 && c <= 90 {
+      lower = c + 32;
+    }
+    if lower != w[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// noFolderName (l32): the session id is the folder name as is (else the host takes sha256 hex [0, 32))
+pub fn name_as_is(session_id: str) -> bool
+  ensures result ==> 1 <= len(session_id) && len(session_id) <= 128
+{
+  return folder_name(session_id) && !fold_eq(session_id, 0, len(session_id), "no-folder-chats")
+    && !fold_eq(session_id, 0, len(session_id), "no-folder-cwd");
+}
+
+// chatKey (l38): `${root}\0${name}`
+pub fn chat_key(root: str, name: str) -> String ! alloc
+  requires len(root) <= 1073741824 && len(name) <= 1073741824
+{
+  let mut out: String = string_with_capacity(len(root) + 1 + len(name));
+  out = string_push_str(move out, root);
+  out = string_push_char(move out, 0);
+  out = string_push_str(move out, name);
+  return move out;
+}
+
+// [\\/]
+fn is_sep(c: i64) -> bool
+  ensures result == (c == 47 || c == 92)
+{
+  return c == 47 || c == 92;
+}
+
+// rootCandidate's result as spans of `path`: kind 0 undefined / 1 chats / 2 legacy, dir = path[0, dir_end), name =
+// path[name_lo, name_hi) (empty when there is no name)
+struct Candidate { kind: i64, dir_end: i64, name_lo: i64, name_hi: i64 }
+
+// rootCandidate (l88)
+fn root_candidate(path: str) -> Candidate
+  ensures 0 <= result.kind && result.kind <= 2
+  ensures 0 <= result.dir_end && result.dir_end <= len(path)
+  ensures 0 <= result.name_lo && result.name_lo <= result.name_hi && result.name_hi <= len(path)
+{
+  // trimmed = path.replace(/[\\/]+$/, '')
+  let mut end: i64 = len(path);
+  while end > 0 && is_sep(path[end - 1])
+    invariant 0 <= end && end <= len(path)
+    decreases end
+  {
+    end = end - 1;
+  }
+  // last = parts.at(-1): the text after the last separator of trimmed
+  let mut last_lo: i64 = end;
+  while last_lo > 0 && !is_sep(path[last_lo - 1])
+    invariant 0 <= last_lo && last_lo <= end
+    decreases last_lo
+  {
+    last_lo = last_lo - 1;
+  }
+  if fold_eq(path, last_lo, end, "no-folder-chats") {
+    return Candidate { kind: 1, dir_end: end, name_lo: 0, name_hi: 0 };
+  }
+  if fold_eq(path, last_lo, end, "no-folder-cwd") {
+    return Candidate { kind: 2, dir_end: end, name_lo: 0, name_hi: 0 };
+  }
+  // parts.length < 2: trimmed holds no separator
+  if last_lo == 0 {
+    return Candidate { kind: 0, dir_end: 0, name_lo: 0, name_hi: 0 };
+  }
+  // the separator run before last, then parts.at(-2)
+  let mut run: i64 = last_lo;
+  while run > 0 && is_sep(path[run - 1])
+    invariant 0 <= run && run <= last_lo
+    decreases run
+  {
+    run = run - 1;
+  }
+  let mut prev_lo: i64 = run;
+  while prev_lo > 0 && !is_sep(path[prev_lo - 1])
+    invariant 0 <= prev_lo && prev_lo <= run
+    decreases prev_lo
+  {
+    prev_lo = prev_lo - 1;
+  }
+  if !fold_eq(path, prev_lo, run, "no-folder-chats") || !folder_span(path, last_lo, end) {
+    return Candidate { kind: 0, dir_end: 0, name_lo: 0, name_hi: 0 };
+  }
+  return Candidate { kind: 1, dir_end: run, name_lo: last_lo, name_hi: end };
+}
+
+// rootCandidate(path)?.kind: 0 undefined, 1 chats, 2 legacy
+pub fn root_kind(path: str) -> i64
+  ensures 0 <= result && result <= 2
+{
+  let c: Candidate = root_candidate(path);
+  return c.kind;
+}
+
+// rootCandidate(path)?.dir ('' when undefined); the cut is next to an ASCII separator or at an end, so it is a char
+// boundary (the check never fails)
+pub fn root_dir(path: str) -> String ! alloc
+{
+  let c: Candidate = root_candidate(path);
+  if is_char_boundary(path, c.dir_end) {
+    return string_from(subview(path, 0, c.dir_end));
+  }
+  return string_new();
+}
+
+// rootCandidate(path)?.name !== undefined
+pub fn root_has_name(path: str) -> bool
+{
+  let c: Candidate = root_candidate(path);
+  return c.name_hi > c.name_lo;
+}
+
+// rootCandidate(path)?.name ('' when undefined); the span is ASCII
+pub fn root_name(path: str) -> String ! alloc
+{
+  let c: Candidate = root_candidate(path);
+  if is_char_boundary(path, c.name_lo) && is_char_boundary(path, c.name_hi) {
+    return string_from(subview(path, c.name_lo, c.name_hi));
+  }
+  return string_new();
+}
+
+// isNoFolderPath (l107): the name `own` joins to the data folder for a candidate of this kind (join / inside /
+// resolved stay on the host)
+pub fn own_name(kind: i64) -> str ! alloc
+{
+  if kind == 2 {
+    return "no-folder-cwd";
+  }
+  return "no-folder-chats";
+}
+
+// noFolderCanonical (l113), the pure branch given the cached chat path flag: 0 the root, 1 the cached path,
+// 2 join(root, name) (host), 3 resolved(join(dataDirectory, legacy)) (host)
+pub fn canonical_choice(path: str, cached_has: bool) -> i64
+  ensures 0 <= result && result <= 3
+{
+  let c: Candidate = root_candidate(path);
+  if c.kind == 2 {
+    return 3;
+  }
+  if c.name_hi == c.name_lo {
+    return 0;
+  }
+  if cached_has {
+    return 1;
+  }
+  return 2;
+}
+
+// rebaseNoFolder (l125): 0 not a folderless chat (nothing changes), 1 projectPath is current already (only delegation
+// folders equal to a non-empty legacy change), 2 rebase (projectPath becomes current, values equal to the old path move)
+pub fn rebase_mode(no_folder: bool, project_path: str, current: str) -> i64
+  ensures 0 <= result && result <= 2
+  ensures !no_folder ==> result == 0
+{
+  if !no_folder {
+    return 0;
+  }
+  if string_eq(project_path, current) {
+    return 1;
+  }
+  return 2;
+}
+
+// rebaseNoFolder (l129, l135, l136, l139), one value: relocation from / to (legacy_has false) and delegation folders.
+// `old` is the projectPath before the call (in mode 1 it equals current). In mode 1 the TS asks `if (legacy)`, so an
+// empty legacy matches nothing there; in mode 2 `=== legacy` with legacy '' matches an empty folder.
+pub fn rebase_value(value: str, old: str, current: str, legacy_has: bool, legacy: str) -> String ! alloc
+{
+  if string_eq(value, old) {
+    return string_from(current);
+  }
+  if legacy_has && string_eq(value, legacy) && (!string_eq(old, current) || len(legacy) > 0) {
+    return string_from(current);
+  }
+  return string_from(value);
+}
+
+// removeNoFolder (l178): key.endsWith(`\0${name}`)
+pub fn key_has_name(key: str, name: str) -> bool
+  ensures result ==> len(key) >= len(name) + 1
+{
+  if len(key) < len(name) + 1 {
+    return false;
+  }
+  let at: i64 = len(key) - len(name);
+  if key[at - 1] != 0 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(name)
+    invariant 0 <= k && k <= len(name)
+    decreases len(name) - k
+  {
+    if key[at + k] != name[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// withoutFolderPlace (l183): the request keeps `isolation` / `place` unless the chat is folderless
+pub fn keeps_folder_place(no_folder: bool) -> bool
+  ensures result == !no_folder
+{
+  return !no_folder;
+}
