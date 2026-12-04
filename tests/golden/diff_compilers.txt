@@ -3453,17 +3453,17 @@ runtime|runtime/lgaps20_option_fixed [default]	2 cases: exit 2	llvm=fbe59aa4010b
 runtime|runtime/lgaps9_str_bytes [--no-verify]	2 cases: exit 2	llvm=eda7db83fdd8	rust=b8ef49117032
 runtime|runtime/lgaps9_str_bytes [default]	2 cases: exit 2	llvm=ed3dba1fa674	rust=823b1249242b
 runtime|runtime/lgllvm5_take_bytes_fail	2 cases: exit 2	llvm=a61b72568cab	rust=a0cb436d6843
-runtime|runtime/lgmapl_contract_edge [--no-verify]	2 cases: exit 2	llvm=e2c4fb91da2b	rust=20510b1d0c1f
+runtime|runtime/lgmapl_contract_edge [--no-verify]	2 cases: exit 2	llvm=b4a638904b77	rust=20510b1d0c1f
 runtime|runtime/lgmapl_contract_oob [--no-verify]	2 cases: exit 2	llvm=063c4780846a	rust=1ab7caf6dd6e
-runtime|runtime/lgmapl_map_contains [--foreign-checks all]	2 cases: exit 2	llvm=5f996d7323d1	rust=4e851afc0469
-runtime|runtime/lgmapl_map_contains [--no-verify]	2 cases: exit 2	llvm=590b76ad91b6	rust=02e1d1aa82d5
-runtime|runtime/lgmapl_map_contains [default]	2 cases: exit 2	llvm=6909eafe0e41	rust=b32221316160
-runtime|runtime/lgmapl_set_param [--foreign-checks all]	2 cases: exit 2	llvm=25b9a6c7e26d	rust=cc558555a2aa
-runtime|runtime/lgmapl_set_param [--no-verify]	2 cases: exit 2	llvm=f05dd733ea69	rust=840d4efd6a20
-runtime|runtime/lgmapl_set_param [default]	2 cases: exit 2	llvm=6937fed94dde	rust=f369f2434b94
-runtime|runtime/lgset1_set [--foreign-checks all]	2 cases: exit 2	llvm=f24e782279ee	rust=f4d1809bd511
-runtime|runtime/lgset1_set [--no-verify]	2 cases: exit 2	llvm=a7bea15fbd3d	rust=01d5bceb0540
-runtime|runtime/lgset1_set [default]	2 cases: exit 2	llvm=0061d9b6b315	rust=e03074b5a116
+runtime|runtime/lgmapl_map_contains [--foreign-checks all]	2 cases: exit 2	llvm=56d77306620f	rust=4e851afc0469
+runtime|runtime/lgmapl_map_contains [--no-verify]	2 cases: exit 2	llvm=7ce9a1e42cad	rust=02e1d1aa82d5
+runtime|runtime/lgmapl_map_contains [default]	2 cases: exit 2	llvm=a777b98dd717	rust=b32221316160
+runtime|runtime/lgmapl_set_param [--foreign-checks all]	2 cases: exit 2	llvm=db93157d63f7	rust=cc558555a2aa
+runtime|runtime/lgmapl_set_param [--no-verify]	2 cases: exit 2	llvm=28333f604f4a	rust=840d4efd6a20
+runtime|runtime/lgmapl_set_param [default]	2 cases: exit 2	llvm=ac7447593f57	rust=f369f2434b94
+runtime|runtime/lgset1_set [--foreign-checks all]	2 cases: exit 2	llvm=65dff868fe36	rust=f4d1809bd511
+runtime|runtime/lgset1_set [--no-verify]	2 cases: exit 2	llvm=b7bf3e58c0e7	rust=01d5bceb0540
+runtime|runtime/lgset1_set [default]	2 cases: exit 2	llvm=14938a45fead	rust=e03074b5a116
 runtime|runtime/m12_09_u64_enum [--no-verify]	2 cases: exit 2	llvm=2fa597e85038	rust=0e2619845ff2
 runtime|runtime/m12_09_u64_enum [default]	2 cases: exit 2	llvm=6ae9a8ede3b0	rust=a9c191a577e5
 runtime|runtime/p12h_owned [--no-verify]	2 cases: exit 2	llvm=266bbf5adc30	rust=266bbf5adc30
@@ -3482,10 +3482,10 @@ runtime|runtime/p12i_units [--no-verify]	2 cases: exit 2	llvm=eb1699e4799c	rust=
 runtime|runtime/p12i_wrapping [--no-verify]	2 cases: exit 2	llvm=cdeed09fec9b	rust=149a65e05412
 runtime|runtime/p13_once_field_u16 [--no-verify]	2 cases: exit 2	llvm=f070931f3bf1	rust=eadcdca9dd26
 runtime|runtime/p13_once_field_u16 [default]	2 cases: exit 2	llvm=f070931f3bf1	rust=e2752391f35b
-runtime|runtime/p17b_rt_text_budget [--foreign-checks all --no-verify]	2 cases: exit 2	llvm=79ff74a01ad8	rust=fee884e1dbaf
-runtime|runtime/p17b_rt_text_budget [--foreign-checks all]	2 cases: exit 2	llvm=79ff74a01ad8	rust=33b1bdec5135
-runtime|runtime/p17b_rt_text_i64 [--no-verify]	2 cases: exit 2	llvm=a6050b1dc973	rust=e3ef56bf2e70
-runtime|runtime/p17b_rt_text_i64 [default]	2 cases: exit 2	llvm=7f5e4e2d2c0e	rust=b60dbb452530
+runtime|runtime/p17b_rt_text_budget [--foreign-checks all --no-verify]	2 cases: exit 2	llvm=000475ef4f66	rust=fee884e1dbaf
+runtime|runtime/p17b_rt_text_budget [--foreign-checks all]	2 cases: exit 2	llvm=000475ef4f66	rust=33b1bdec5135
+runtime|runtime/p17b_rt_text_i64 [--no-verify]	2 cases: exit 2	llvm=06e05c6af5cd	rust=e3ef56bf2e70
+runtime|runtime/p17b_rt_text_i64 [default]	2 cases: exit 2	llvm=f2551c0d0c73	rust=b60dbb452530
 runtime|runtime/p1_r_bounds [--no-verify]	2 cases: exit 2	llvm=2beb3ecd7d56	rust=938f7b33bce7
 runtime|runtime/p1_r_bounds [default]	2 cases: exit 2	llvm=f5131c719346	rust=6f61a809fc24
 runtime|runtime/p1_r_cast_fail [--no-verify --trust-callers]	2 cases: exit 2	llvm=e5c5e9af05fa	rust=614f4c66a11b
@@ -4052,16 +4052,16 @@ runtime|runtime/sdl30_rt_option_view [--no-verify]	2 cases: exit 2	llvm=fd5538e8
 runtime|runtime/sdl30_rt_option_view [default]	2 cases: exit 2	llvm=e0717d5f13d6	rust=8a73fdd892e9
 runtime|runtime/sdl31_rt_deadline_single [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=16aec033e99c	rust=58e839bb55da
 runtime|runtime/sdl31_rt_deadline_single [default]	2 cases: exit 2	llvm=9b20fedff3c1	rust=8f6a135fa0c0
-runtime|runtime/sdl31_rt_u16_key_map [--no-verify]	2 cases: exit 2	llvm=d48a57eba4fe	rust=15e47e6c86b7
-runtime|runtime/sdl31_rt_u16_key_map [default]	2 cases: exit 2	llvm=bb651b3faf6a	rust=34003f73bf19
+runtime|runtime/sdl31_rt_u16_key_map [--no-verify]	2 cases: exit 2	llvm=5cb6682eaa26	rust=15e47e6c86b7
+runtime|runtime/sdl31_rt_u16_key_map [default]	2 cases: exit 2	llvm=b15a88a0e18c	rust=34003f73bf19
 runtime|runtime/sdl32_rt_find_byte [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=0c3a1ccb3711	rust=af6ff531076a
 runtime|runtime/sdl32_rt_find_byte [default]	2 cases: exit 2	llvm=c91a720bd9e4	rust=1c5930dbf47c
 runtime|runtime/sdl32_rt_opt_vec_string [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=6c0a527e4612	rust=025a24339edd
 runtime|runtime/sdl32_rt_opt_vec_string [default]	2 cases: exit 2	llvm=c75e4c18587d	rust=10429bb5f5c0
 runtime|runtime/sdl32_rt_trailing_zeros [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=135e5999dd2f	rust=68aa0773dd83
 runtime|runtime/sdl32_rt_trailing_zeros [default]	2 cases: exit 2	llvm=135e5999dd2f	rust=be5ed74f303a
-runtime|runtime/sdl32_rt_u16key_bool [--no-verify]	2 cases: exit 2	llvm=1874ce2edb7e	rust=2394c889ad7d
-runtime|runtime/sdl32_rt_u16key_bool [default]	2 cases: exit 2	llvm=485e22bb0b89	rust=877a0233baba
+runtime|runtime/sdl32_rt_u16key_bool [--no-verify]	2 cases: exit 2	llvm=2dd0ea5cb475	rust=2394c889ad7d
+runtime|runtime/sdl32_rt_u16key_bool [default]	2 cases: exit 2	llvm=2819ed528de8	rust=877a0233baba
 runtime|runtime/sdl32_rt_vec_string [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=26d8e31a8b25	rust=780590c7b85e
 runtime|runtime/sdl32_rt_vec_string [default]	2 cases: exit 2	llvm=ea962d310402	rust=82a58b7db7d0
 runtime|runtime/sdl32_rt_vec_string_more [--no-verify]	2 cases: exit 2	llvm=6d0af35022c6	rust=428246e8b8ba
