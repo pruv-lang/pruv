@@ -1848,6 +1848,18 @@ must_reject|must_reject/r6e_25_deque_scalar.pruv	2 cases: exit 2	llvm=0b5348c712
 must_reject|must_reject/r6e_25_deque_second.pruv	2 cases: exit 2	llvm=142e92556e71	rust=142e92556e71
 must_reject|must_reject/r6e_25_deque_shift_index.pruv	2 cases: exit 2	llvm=c855f05a3a4a	rust=c855f05a3a4a
 must_reject|must_reject/r6e_25_deque_vec.pruv	2 cases: exit 2	llvm=bfd6628e757e	rust=bfd6628e757e
+must_reject|must_reject/r6f_11_u16_option_result.pruv	2 cases: exit 2	llvm=27c3e8ebbb0b	rust=27c3e8ebbb0b
+must_reject|must_reject/r6f_12_inout_vec_string.pruv	2 cases: exit 2	llvm=7824f6ad7637	rust=7824f6ad7637
+must_reject|must_reject/r6f_12_option_vec_string.pruv	2 cases: exit 2	llvm=e78d28546b12	rust=e78d28546b12
+must_reject|must_reject/r6f_7_escape.pruv	2 cases: exit 2	llvm=be7795e55136	rust=be7795e55136
+must_reject|must_reject/r6f_7_from_dup.pruv	2 cases: exit 2	llvm=3c8a58f2fd61	rust=3c8a58f2fd61
+must_reject|must_reject/r6f_7_from_empty.pruv	2 cases: exit 2	llvm=b5dbca95c4e0	rust=b5dbca95c4e0
+must_reject|must_reject/r6f_7_from_inout.pruv	2 cases: exit 2	llvm=c6b73026a735	rust=c6b73026a735
+must_reject|must_reject/r6f_7_utf8_boundary.pruv	2 cases: exit 2	llvm=969a8b48d068	rust=969a8b48d068
+must_reject|must_reject/r6f_7_utf8_invalid.pruv	2 cases: exit 2	llvm=1a0c3cd392f0	rust=1a0c3cd392f0
+must_reject|must_reject/r6f_8_option_param.pruv	2 cases: exit 2	llvm=e5b576570bfa	rust=e5b576570bfa
+must_reject|must_reject/r6f_8_string_error.pruv	2 cases: exit 2	llvm=9ca4f4ea50a2	rust=9ca4f4ea50a2
+must_reject|must_reject/r6f_9_inout_vec_string.pruv	2 cases: exit 2	llvm=306fe407e2ed	rust=306fe407e2ed
 must_reject|must_reject/r6p19_arg.pruv	2 cases: exit 2	llvm=5133f7d78c34	rust=5133f7d78c34
 must_reject|must_reject/r6p19_arg_order.pruv	2 cases: exit 2	llvm=4f3465d6e830	rust=4f3465d6e830
 must_reject|must_reject/r6p19_array_result.pruv	2 cases: exit 2	llvm=dd6d84cd8042	rust=dd6d84cd8042
@@ -3872,8 +3884,8 @@ runtime|runtime/refine_edges [--trust-callers]	2 cases: exit 2	llvm=cbc2913a61a8
 runtime|runtime/refine_edges [default]	2 cases: exit 2	llvm=cbd9ac1e213e	rust=36b12b9a5127
 runtime|runtime/refine_elem_high [--no-verify]	2 cases: exit 2	llvm=4277abb55a74	rust=4455053220da
 runtime|runtime/refine_elem_high [default]	2 cases: exit 2	llvm=4277abb55a74	rust=3f8679839493
-runtime|runtime/refine_i64_extremes [--no-verify]	2 cases: exit 2	llvm=6d4a3ab1ffb4	rust=35323539fb32
-runtime|runtime/refine_i64_extremes [default]	2 cases: exit 2	llvm=6d4a3ab1ffb4	rust=8a5198627c28
+runtime|runtime/refine_i64_extremes [--no-verify]	2 cases: exit 2	llvm=6d4a3ab1ffb4	rust=488aaa9425d8
+runtime|runtime/refine_i64_extremes [default]	2 cases: exit 2	llvm=6d4a3ab1ffb4	rust=3b8ee96494a8
 runtime|runtime/refine_len_over [--no-verify]	2 cases: exit 2	llvm=4277abb55a74	rust=4455053220da
 runtime|runtime/refine_len_over [default]	2 cases: exit 2	llvm=4277abb55a74	rust=3f8679839493
 runtime|runtime/refine_loop_ok [--no-verify]	2 cases: exit 2	llvm=fdcd575a8d9e	rust=cc33804dd850
