@@ -1,0 +1,726 @@
+// LMAP-AB: src/backend/common-rules.ts (whole file) at Lair 657ef63e, ported from hand/rules.rs with the same shape.
+// Strings are UTF-8 `str` read as bytes; every cut point is an ASCII byte (or the 3-byte BOM).
+// Lines are a flat Vec<i64> of byte bounds (`lines[2k]..lines[2k+1]` is line k), as in the hand.
+// Error codes are i64 (a thrown WireError in TS). errorI18n (WireText) is not ported (LMAPAB-N2).
+// The hash is the trusted extern `rulesha::hash12` (SHA-256, first 12 hex; LMAPAB-G1 closed by the extern).
+// Pruv constants are integers only (R-6t-3): RULES_END and the marker text are literals at their one use each.
+// Every lines-taking helper repeats the five well-formedness requires that split_lines ensures (WF1..WF5).
+
+const COMMON_RULES_LIMIT: i64 = 32768;
+const FOUND: i64 = 0;
+const NONE: i64 = 1;
+const MULTIPLE: i64 = 2;
+const NESTED: i64 = 3;
+const NO_END: i64 = 4;
+// Entry length bound (2^34): every output is at most 9 * 2^34 + a few hundred bytes, below the 2^40 String limit.
+const MAXT: i64 = 17179869184;
+// Builder bound for the helpers (2^38).
+const MAXO: i64 = 274877906944;
+// "<!-- lair:rules:start v1 hash=" (30) + 12 + " — managed ... apply -->" (94).
+const MARKER_LEN: i64 = 136;
+// "<!-- lair:rules:end -->"
+const END_LEN: i64 = 23;
+
+trusted rust fn hash12(s: str) -> String ! alloc
+  ensures len(result) == 12
+  = "::rulesha::hash12";
+
+struct RulesBlock {
+  code: i64,
+  start_line: i64,
+  end_line: i64,
+  marker_hash: String,
+  body: String,
+  start_text: String,
+  end_text: String,
+}
+
+// ASCII whitespace as JS `\s` / `trim()` read it below U+0080 (non-ASCII spaces: KD-1).
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+fn is_hex(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 97 && b <= 102))
+{
+  return (b >= 48 && b <= 57) || (b >= 97 && b <= 102);
+}
+
+fn is_word(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95)
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
+// Bytes `t[at..hi]` start with `p` (hand: `has_at` on `&t[..hi]`).
+fn has_at(t: str, at: i64, hi: i64, p: str) -> bool
+  requires 0 <= at && at <= hi && hi <= len(t)
+  ensures result == (at + len(p) <= hi && (forall k in 0..len(p): t[at + k] == p[k]))
+{
+  return at + len(p) <= hi && eq_range(t, at, p, 0, len(p));
+}
+
+// normalizeBody: CRLF / CR -> LF, trailing LFs dropped. The trailing run of CR / LF bytes is cut first, so the
+// result is built once at its final length.
+pub fn normalize_body(body: str) -> String ! alloc
+  requires len(body) <= MAXT
+  ensures len(result) <= len(body)
+  ensures (forall k in 0..len(body): body[k] != 10 && body[k] != 13) ==> len(result) == len(body)
+{
+  let mut end: i64 = len(body);
+  while end > 0 && (body[end - 1] == 10 || body[end - 1] == 13)
+    invariant 0 <= end && end <= len(body)
+    invariant forall k in end..len(body): body[k] == 10 || body[k] == 13
+    decreases end
+  {
+    end = end - 1;
+  }
+  let mut out: String = string_with_capacity(end);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < end
+    invariant 0 <= start && start <= i && i <= end
+    invariant is_char_boundary(body, start)
+    invariant len(out) <= start
+    invariant (forall k in 0..len(body): body[k] != 10 && body[k] != 13) ==> start == 0 && len(out) == 0
+    decreases end - i
+  {
+    if body[i] == 13 {
+      out = string_push_str(move out, subview(body, start, i));
+      out = string_push_char(move out, '\n');
+      if i + 1 < end && body[i + 1] == 10 {
+        i = i + 1;
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(body, start, end));
+  return move out;
+}
+
+// blockHash: SHA-256 of the normalized body, first 12 hex digits.
+pub fn block_hash(body: str) -> String ! alloc
+  requires len(body) <= MAXT
+  ensures len(result) == 12
+{
+  let clean: str = string_into_str(normalize_body(body));
+  return hash12(clean);
+}
+
+// startMarker(hash) pushed onto `out`.
+fn push_start_marker(take out: String, hash: str) -> String ! alloc
+  requires len(out) <= MAXO && len(hash) == 12
+  ensures len(result) == len(out) + MARKER_LEN
+{
+  let mut s: String = move out;
+  s = string_push_str(move s, "<!-- lair:rules:start v1 hash=");
+  s = string_push_str(move s, hash);
+  s = string_push_str(move s, " — managed by Lair shared rules; edits here are reported as a conflict on the next apply -->");
+  return move s;
+}
+
+// splitBom: the length of the leading U+FEFF (3 bytes) or 0. The cut after the BOM is a char boundary in valid
+// UTF-8; the prover reads str as bytes, so the test is spelled out (always true at run time, LMAPE-G6).
+fn split_bom(text: str) -> i64
+  ensures result == 0 || result == 3
+  ensures result == 3 ==> len(text) >= 3 && is_char_boundary(text, 3)
+  ensures result == 0 ==> !(len(text) >= 3 && text[0] == 239 && text[1] == 187 && text[2] == 191) || !is_char_boundary(text, 3)
+{
+  if len(text) >= 3 && text[0] == 239 && text[1] == 187 && text[2] == 191 && is_char_boundary(text, 3) {
+    return 3;
+  }
+  return 0;
+}
+
+// newlineOf(text[from..]): true for CRLF. `lf` counts the matches of /(^|[^\r])\n/g as V8 finds them: a match takes
+// the char before the LF, so an LF right after a counted LF is not counted. (Hand: the slice `&text[from..]`.)
+fn newline_of(text: str, from: i64) -> bool
+  requires 0 <= from && from <= len(text)
+  ensures (forall k in from..len(text): text[k] != 10) ==> !result
+{
+  let mut crlf: i64 = 0;
+  let mut lf: i64 = 0;
+  let mut next: i64 = from;
+  let mut i: i64 = from;
+  while i < len(text)
+    invariant from <= i && i <= len(text)
+    invariant 0 <= crlf && 0 <= lf && crlf + lf <= i - from
+    invariant from <= next && next <= i
+    invariant (forall k in from..i: text[k] != 10) ==> crlf == 0
+    decreases len(text) - i
+  {
+    if text[i] == 10 {
+      if i > from && text[i - 1] == 13 {
+        crlf = crlf + 1;
+      } else if i == from || i > next {
+        lf = lf + 1;
+        next = i + 1;
+      }
+    }
+    i = i + 1;
+  }
+  return crlf > lf;
+}
+
+// split(/\r\n|\n|\r/) of text[from..] as line bounds.
+fn split_lines(text: str, from: i64) -> Vec<i64> ! alloc
+  requires 0 <= from && from <= len(text) && len(text) <= MAXT && is_char_boundary(text, from)
+  ensures len(result) >= 2 && len(result) % 2 == 0 && len(result) <= 2 * (len(text) - from) + 2
+  ensures result[0] == from && result[len(result) - 1] == len(text)
+  ensures forall k in 0..len(result): from <= result[k] && result[k] <= len(text) && is_char_boundary(text, result[k])
+  ensures forall k in 0..len(result) - 1: result[k] <= result[k + 1]
+  ensures forall k in 0..len(result) / 2 - 1: result[2 * k + 1] < result[2 * k + 2]
+  ensures (forall k in from..len(text): text[k] != 10 && text[k] != 13) ==> len(result) == 2
+{
+  let mut lines: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout lines, 16);
+  let mut start: i64 = from;
+  let mut i: i64 = from;
+  while i < len(text)
+    invariant from <= start && start <= i && i <= len(text)
+    invariant is_char_boundary(text, start)
+    invariant len(lines) % 2 == 0 && len(lines) <= 2 * (start - from)
+    invariant len(lines) == 0 ==> start == from
+    invariant len(lines) > 0 ==> lines[0] == from
+    invariant forall k in 0..len(lines): from <= lines[k] && lines[k] < start && is_char_boundary(text, lines[k])
+    invariant forall k in 0..len(lines) - 1: lines[k] <= lines[k + 1]
+    invariant forall k in 0..len(lines) / 2: lines[2 * k + 1] < start
+    invariant forall k in 0..len(lines) / 2 - 1: lines[2 * k + 1] < lines[2 * k + 2]
+    invariant (forall k in from..i: text[k] != 10 && text[k] != 13) ==> len(lines) == 0
+    decreases len(text) - i
+  {
+    if text[i] == 10 || text[i] == 13 {
+      lines = vec_push::<i64>(move lines, start);
+      lines = vec_push::<i64>(move lines, i);
+      if text[i] == 13 && i + 1 < len(text) && text[i + 1] == 10 {
+        i = i + 1;
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  lines = vec_push::<i64>(move lines, start);
+  lines = vec_push::<i64>(move lines, len(text));
+  return move lines;
+}
+
+// text[lo..hi].trim() === want (ASCII trim, KD-1).
+fn trim_is(text: str, lo: i64, hi: i64, want: str) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(text)
+  ensures result ==> len(want) <= hi - lo
+{
+  let mut a: i64 = lo;
+  let mut z: i64 = hi;
+  while a < z && is_space(text[a])
+    invariant lo <= a && a <= z && z == hi
+    decreases z - a
+  {
+    a = a + 1;
+  }
+  while z > a && is_space(text[z - 1])
+    invariant lo <= a && a <= z && z <= hi
+    decreases z - a
+  {
+    z = z - 1;
+  }
+  return z - a == len(want) && eq_range(text, a, want, 0, len(want));
+}
+
+// RULES_START on text[lo..hi]: the offset of the 12 hash digits, or None.
+// /^<!--\s*lair:rules:start\s+v1\s+hash=([a-f\d]{12})\b.*-->\s*$/ : `.` stops at U+2028 / U+2029 (the only line
+// terminators a split line can hold), so the bytes between the hash and the last `-->` must not hold them.
+fn match_start(text: str, lo: i64, hi: i64) -> Option<i64>
+  requires 0 <= lo && lo <= hi && hi <= len(text)
+  ensures is_some(result) ==> text[lo] == 60
+  ensures is_some(result) ==> lo + 29 <= some_val(result) && some_val(result) + 15 <= hi
+  ensures is_some(result) ==> (forall k in 0..12: is_hex(text[some_val(result) + k]))
+  ensures is_some(result) ==> is_char_boundary(text, some_val(result)) && is_char_boundary(text, some_val(result) + 12)
+{
+  if !has_at(text, lo, hi, "<!--") {
+    return None;
+  }
+  let mut p: i64 = lo + 4;
+  while p < hi && is_space(text[p])
+    invariant lo + 4 <= p && p <= hi
+    decreases hi - p
+  {
+    p = p + 1;
+  }
+  if !has_at(text, p, hi, "lair:rules:start") {
+    return None;
+  }
+  p = p + 16;
+  let mut n: i64 = p;
+  while n < hi && is_space(text[n])
+    invariant p <= n && n <= hi
+    decreases hi - n
+  {
+    n = n + 1;
+  }
+  if n == p || !has_at(text, n, hi, "v1") {
+    return None;
+  }
+  p = n + 2;
+  n = p;
+  while n < hi && is_space(text[n])
+    invariant p <= n && n <= hi
+    decreases hi - n
+  {
+    n = n + 1;
+  }
+  if n == p || !has_at(text, n, hi, "hash=") {
+    return None;
+  }
+  let h: i64 = n + 5;
+  let mut k: i64 = 0;
+  while k < 12
+    invariant 0 <= k && k <= 12
+    invariant h + k <= hi
+    invariant forall j in 0..k: is_hex(text[h + j])
+    decreases 12 - k
+  {
+    if h + k >= hi || !is_hex(text[h + k]) {
+      return None;
+    }
+    k = k + 1;
+  }
+  let after: i64 = h + 12;
+  if after < hi && is_word(text[after]) {
+    return None;
+  }
+  let mut z: i64 = hi;
+  while z > after && is_space(text[z - 1])
+    invariant after <= z && z <= hi
+    decreases z - after
+  {
+    z = z - 1;
+  }
+  if z < after + 3 || !has_at(text, z - 3, hi, "-->") {
+    return None;
+  }
+  let mut q: i64 = after;
+  while q + 6 <= z
+    invariant after <= q && q <= z
+    decreases z - q
+  {
+    if text[q] == 226 && text[q + 1] == 128 && (text[q + 2] == 168 || text[q + 2] == 169) {
+      return None;
+    }
+    q = q + 1;
+  }
+  return Some(h);
+}
+
+fn empty_block(code: i64) -> RulesBlock ! alloc
+  ensures result.code == code
+{
+  return RulesBlock { code: code, start_line: 0, end_line: 0, marker_hash: string_new(), body: string_new(),
+    start_text: string_new(), end_text: string_new() };
+}
+
+// lines start..end joined by `\n`, trailing empty lines dropped (the body of findBlock).
+fn join_body(text: str, lines: Vec<i64>, start: i64, end: i64) -> String ! alloc
+  requires len(text) <= MAXT
+  requires len(lines) >= 2 && len(lines) % 2 == 0 && len(lines) <= 2 * len(text) + 2
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(text) && is_char_boundary(text, lines[k])
+  requires forall k in 0..len(lines) - 1: lines[k] <= lines[k + 1]
+  requires forall k in 0..len(lines) / 2 - 1: lines[2 * k + 1] < lines[2 * k + 2]
+  requires 0 <= start && start <= end && end < len(lines) / 2
+  ensures len(result) <= len(text)
+{
+  let mut last: i64 = end;
+  while last > start && vec_get::<i64>(lines, 2 * last - 2) == vec_get::<i64>(lines, 2 * last - 1)
+    invariant start <= last && last <= end
+    decreases last - start
+  {
+    last = last - 1;
+  }
+  let mut cap: i64 = 0;
+  let mut k: i64 = start;
+  while k < last
+    invariant start <= k && k <= last
+    invariant 0 <= cap && cap <= lines[2 * k] - lines[2 * start]
+    decreases last - k
+  {
+    cap = cap + vec_get::<i64>(lines, 2 * k + 1) - vec_get::<i64>(lines, 2 * k) + 1;
+    k = k + 1;
+  }
+  let mut out: String = string_with_capacity(cap);
+  k = start;
+  while k < last
+    invariant start <= k && k <= last
+    invariant len(out) <= lines[2 * k] - lines[2 * start]
+    decreases last - k
+  {
+    if k > start {
+      out = string_push_char(move out, '\n');
+    }
+    out = string_push_str(move out, subview(text, vec_get::<i64>(lines, 2 * k), vec_get::<i64>(lines, 2 * k + 1)));
+    k = k + 1;
+  }
+  return move out;
+}
+
+// findBlock: the one block, NONE, or the error code.
+fn find_block(text: str) -> RulesBlock ! alloc
+  requires len(text) <= MAXT
+  ensures 0 <= result.code && result.code <= NO_END
+  ensures (forall k in 0..len(text): text[k] != 60) ==> result.code == NONE
+  ensures result.code == FOUND ==> len(result.marker_hash) == 12
+{
+  let lines: Vec<i64> = split_lines(text, split_bom(text));
+  return find_in(text, lines);
+}
+
+fn find_in(text: str, lines: Vec<i64>) -> RulesBlock ! alloc
+  requires len(text) <= MAXT
+  requires len(lines) >= 2 && len(lines) % 2 == 0 && len(lines) <= 2 * len(text) + 2
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(text) && is_char_boundary(text, lines[k])
+  requires forall k in 0..len(lines) - 1: lines[k] <= lines[k + 1]
+  requires forall k in 0..len(lines) / 2 - 1: lines[2 * k + 1] < lines[2 * k + 2]
+  ensures 0 <= result.code && result.code <= NO_END
+  ensures (forall k in 0..len(text): text[k] != 60) ==> result.code == NONE
+  ensures result.code == FOUND ==> len(result.marker_hash) == 12
+  ensures result.code == FOUND ==> 0 <= result.start_line && result.start_line < result.end_line
+  ensures result.code == FOUND ==> result.end_line < len(lines) / 2
+{
+  let n: i64 = len(lines) / 2;
+  let mut found: RulesBlock = empty_block(NONE);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant found.code == FOUND || found.code == NONE
+    invariant (forall k in 0..len(text): text[k] != 60) ==> found.code == NONE
+    invariant found.code == FOUND ==> len(found.marker_hash) == 12
+    invariant found.code == FOUND ==> 0 <= found.start_line && found.start_line < found.end_line && found.end_line < n
+    decreases n - i
+  {
+    let m: Option<i64> = match_start(text, vec_get::<i64>(lines, 2 * i), vec_get::<i64>(lines, 2 * i + 1));
+    match m {
+      Some(h) => {
+        if found.code == FOUND {
+          return empty_block(MULTIPLE);
+        }
+        let mut end: i64 = n;
+        let mut j: i64 = i + 1;
+        while j < n
+          invariant i + 1 <= j && j <= n
+          invariant end == n
+          decreases n - j
+        {
+          match match_start(text, vec_get::<i64>(lines, 2 * j), vec_get::<i64>(lines, 2 * j + 1)) {
+            Some(x) => { return empty_block(NESTED); }
+            None => {}
+          }
+          if trim_is(text, vec_get::<i64>(lines, 2 * j), vec_get::<i64>(lines, 2 * j + 1), "<!-- lair:rules:end -->") {
+            end = j;
+            break;
+          }
+          j = j + 1;
+        }
+        if end == n {
+          return empty_block(NO_END);
+        }
+        found = RulesBlock {
+          code: FOUND,
+          start_line: i,
+          end_line: end,
+          marker_hash: string_from(subview(text, h, h + 12)),
+          body: join_body(text, lines, i + 1, end),
+          start_text: string_from(subview(text, vec_get::<i64>(lines, 2 * i), vec_get::<i64>(lines, 2 * i + 1))),
+          end_text: string_from(subview(text, vec_get::<i64>(lines, 2 * end), vec_get::<i64>(lines, 2 * end + 1))),
+        };
+        i = end;
+      }
+      None => {}
+    }
+    i = i + 1;
+  }
+  return move found;
+}
+
+// insertLine: the line after a `---` front matter, or 0.
+fn insert_line(text: str, lines: Vec<i64>) -> i64
+  requires len(lines) >= 2 && len(lines) % 2 == 0
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(text)
+  requires forall k in 0..len(lines) - 1: lines[k] <= lines[k + 1]
+  ensures result == 0 || (2 <= result && result <= len(lines) / 2)
+{
+  if !trim_is(text, vec_get::<i64>(lines, 0), vec_get::<i64>(lines, 1), "---") {
+    return 0;
+  }
+  let n: i64 = len(lines) / 2;
+  let mut i: i64 = 1;
+  while i < n
+    invariant 1 <= i && i <= n
+    decreases n - i
+  {
+    if trim_is(text, vec_get::<i64>(lines, 2 * i), vec_get::<i64>(lines, 2 * i + 1), "---") {
+      return i + 1;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+// Lines a..b of text joined by nl, with nl before the first when `sep`.
+fn push_lines(take out: String, text: str, lines: Vec<i64>, a: i64, b: i64, nl: str, sep: bool) -> String ! alloc
+  requires len(text) <= MAXT && len(out) <= MAXO && len(nl) <= 2
+  requires len(lines) >= 2 && len(lines) % 2 == 0
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(text) && is_char_boundary(text, lines[k])
+  requires forall k in 0..len(lines) - 1: lines[k] <= lines[k + 1]
+  requires forall k in 0..len(lines) / 2 - 1: lines[2 * k + 1] < lines[2 * k + 2]
+  requires 0 <= a && a <= b && b <= len(lines) / 2
+  ensures len(out) <= len(result) && len(result) <= len(out) + 3 * len(text) + 2
+  ensures a == b ==> len(result) == len(out)
+{
+  let l0: i64 = len(out);
+  let mut s: String = move out;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b
+    invariant l0 <= len(s)
+    invariant k == a ==> len(s) == l0
+    invariant k < len(lines) / 2 ==> len(s) <= l0 + 3 * (lines[2 * k] - lines[2 * a])
+    invariant k == len(lines) / 2 && k > a ==> len(s) <= l0 + 2 + 3 * (len(text) - lines[2 * a])
+    decreases b - k
+  {
+    if sep || k > a {
+      s = string_push_str(move s, nl);
+    }
+    s = string_push_str(move s, subview(text, vec_get::<i64>(lines, 2 * k), vec_get::<i64>(lines, 2 * k + 1)));
+    k = k + 1;
+  }
+  return move s;
+}
+
+// [startMarker(hash), ...clean.split('\n'), RULES_END] joined by nl.
+fn push_rendered(take out: String, hash: str, clean: str, nl: str) -> String ! alloc
+  requires len(out) <= MAXO && len(hash) == 12 && len(clean) <= MAXT && 1 <= len(nl) && len(nl) <= 2
+  ensures len(out) + MARKER_LEN + len(nl) + END_LEN <= len(result)
+  ensures len(result) <= len(out) + MARKER_LEN + 2 + 3 * len(clean) + 2 + END_LEN
+{
+  let mut s: String = push_start_marker(move out, hash);
+  s = string_push_str(move s, nl);
+  let l1: i64 = len(s);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(clean)
+    invariant 0 <= start && start <= i && i <= len(clean)
+    invariant is_char_boundary(clean, start)
+    invariant l1 <= len(s) && len(s) <= l1 + 3 * start
+    decreases len(clean) - i
+  {
+    if clean[i] == 10 {
+      s = string_push_str(move s, subview(clean, start, i));
+      s = string_push_str(move s, nl);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if len(clean) > 0 {
+    s = string_push_str(move s, subview(clean, start, len(clean)));
+    s = string_push_str(move s, nl);
+  }
+  s = string_push_str(move s, "<!-- lair:rules:end -->");
+  return move s;
+}
+
+// applyBlock: the text with the block put in or replaced; the text itself when the block is already the same.
+pub fn apply_block(text: str, body: str) -> Result<String, i64> ! alloc
+  requires len(text) <= MAXT && len(body) <= MAXT
+  ensures !is_ok(result) ==> MULTIPLE <= err_val(result) && err_val(result) <= NO_END
+  ensures (forall k in 0..len(text): text[k] != 60) ==> is_ok(result)
+  ensures len(text) == 0 ==> is_ok(result) && MARKER_LEN + END_LEN <= len(ok_val(result))
+{
+  let bom: i64 = split_bom(text);
+  let mut nl: str = "\n";
+  if len(text) > bom && newline_of(text, bom) {
+    nl = "\r\n";
+  }
+  let clean: str = string_into_str(normalize_body(body));
+  let hash: str = string_into_str(hash12(clean));
+  let lines: Vec<i64> = split_lines(text, bom);
+  let found: RulesBlock = find_in(text, lines);
+  if found.code > NONE {
+    return Err(found.code);
+  }
+  let mut out: String = string_with_capacity(len(text) + 2 * len(clean) + 160);
+  out = string_push_str(move out, subview(text, 0, bom));
+  let n: i64 = len(lines) / 2;
+  if found.code == FOUND {
+    // block.body is already normalized, so blockHash(block.body) is hash12(block.body).
+    if string_eq(found.marker_hash, hash) {
+      let bh: String = hash12(found.body);
+      if string_eq(bh, hash) {
+        out = string_push_str(move out, subview(text, bom, len(text)));
+        return Ok(move out);
+      }
+    }
+    out = push_lines(move out, text, lines, 0, found.start_line, nl, false);
+    if found.start_line > 0 {
+      out = string_push_str(move out, nl);
+    }
+    out = push_rendered(move out, hash, clean, nl);
+    out = push_lines(move out, text, lines, found.end_line + 1, n, nl, true);
+    return Ok(move out);
+  }
+  if len(text) == bom {
+    out = push_rendered(move out, hash, clean, nl);
+    out = string_push_str(move out, nl);
+    return Ok(move out);
+  }
+  let at: i64 = insert_line(text, lines);
+  out = push_lines(move out, text, lines, 0, at, nl, false);
+  if at > 0 {
+    out = string_push_str(move out, nl);
+  }
+  out = push_rendered(move out, hash, clean, nl);
+  out = string_push_str(move out, nl);
+  out = push_lines(move out, text, lines, at, n, nl, true);
+  return Ok(move out);
+}
+
+// removeBlock: the text without the block and one empty line right after it; the text itself when there is none.
+pub fn remove_block(text: str) -> Result<String, i64> ! alloc
+  requires len(text) <= MAXT
+  ensures !is_ok(result) ==> MULTIPLE <= err_val(result) && err_val(result) <= NO_END
+  ensures (forall k in 0..len(text): text[k] != 60) ==> is_ok(result) && len(ok_val(result)) == len(text)
+{
+  let bom: i64 = split_bom(text);
+  let lines: Vec<i64> = split_lines(text, bom);
+  let found: RulesBlock = find_in(text, lines);
+  if found.code > NONE {
+    return Err(found.code);
+  }
+  if found.code == NONE {
+    return Ok(string_from(text));
+  }
+  let mut nl: str = "\n";
+  if newline_of(text, bom) {
+    nl = "\r\n";
+  }
+  let n: i64 = len(lines) / 2;
+  let mut after: i64 = found.end_line + 1;
+  if after + 1 < n && vec_get::<i64>(lines, 2 * after) == vec_get::<i64>(lines, 2 * after + 1) {
+    after = after + 1;
+  }
+  let mut out: String = string_with_capacity(len(text));
+  out = string_push_str(move out, subview(text, 0, bom));
+  out = push_lines(move out, text, lines, 0, found.start_line, nl, false);
+  out = push_lines(move out, text, lines, after, n, nl, found.start_line > 0);
+  return Ok(move out);
+}
+
+// The ASCII-trimmed bounds of a String (hand: the two while loops of trim_eq per side).
+fn trim_lo(x: String) -> i64
+  ensures 0 <= result && result <= len(x)
+  ensures forall k in 0..result: is_space(x[k])
+  ensures result < len(x) ==> !is_space(x[result])
+{
+  let mut a: i64 = 0;
+  while a < len(x) && is_space(string_byte(x, a))
+    invariant 0 <= a && a <= len(x)
+    invariant forall k in 0..a: is_space(x[k])
+    decreases len(x) - a
+  {
+    a = a + 1;
+  }
+  return a;
+}
+
+fn trim_hi(x: String, a: i64) -> i64
+  requires 0 <= a && a <= len(x)
+  ensures a <= result && result <= len(x)
+  ensures forall k in result..len(x): is_space(x[k])
+  ensures result > a ==> !is_space(x[result - 1])
+{
+  let mut z: i64 = len(x);
+  while z > a && is_space(string_byte(x, z - 1))
+    invariant a <= z && z <= len(x)
+    invariant forall k in z..len(x): is_space(x[k])
+    decreases z - a
+  {
+    z = z - 1;
+  }
+  return z;
+}
+
+// a.trim() === b.trim() (ASCII trim, KD-1).
+fn trim_eq(x: String, y: String) -> bool
+  ensures len(x) == len(y) && (forall k in 0..len(x): x[k] == y[k]) ==> result
+{
+  let xa: i64 = trim_lo(x);
+  let xz: i64 = trim_hi(x, xa);
+  let ya: i64 = trim_lo(y);
+  let yz: i64 = trim_hi(y, ya);
+  if xz - xa != yz - ya {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < xz - xa
+    invariant 0 <= k && k <= xz - xa
+    decreases xz - xa - k
+  {
+    if string_byte(x, xa + k) != string_byte(y, ya + k) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// blockEdited: did the edit change the block (marker line or body)?
+pub fn block_edited(before: str, after: str) -> bool ! alloc
+  requires len(before) <= MAXT && len(after) <= MAXT
+  ensures (forall k in 0..len(before): before[k] != 60) && (forall k in 0..len(after): after[k] != 60) ==> !result
+{
+  let a: RulesBlock = find_block(before);
+  let b: RulesBlock = find_block(after);
+  if a.code > NONE {
+    return false;
+  }
+  if a.code == NONE {
+    return b.code != NONE;
+  }
+  if b.code != FOUND {
+    return true;
+  }
+  // Both bodies are already normalized (findBlock drops CR and trailing LFs), so normalizeBody is the identity.
+  return !trim_eq(a.start_text, b.start_text) || !string_eq(a.body, b.body);
+}
+
+// ------------------------------------------------------------------ test drivers (host entries)
+// findBlock without the record (LMAPK-N1): the code, and the start / end line numbers in pos[0] / pos[1].
+pub fn find_block_code(text: str, inout pos: [i64]) -> i64 ! alloc
+  requires len(text) <= MAXT && len(pos) == 2
+  ensures 0 <= result && result <= NO_END
+  ensures (forall k in 0..len(text): text[k] != 60) ==> result == NONE
+{
+  let r: RulesBlock = find_block(text);
+  if r.code == FOUND {
+    pos[0] = r.start_line;
+    pos[1] = r.end_line;
+  }
+  return r.code;
+}
+
+// One text field of the found block: 0 marker hash, 1 body, 2 start line, 3 end line (empty when there is none).
+pub fn find_block_text(text: str, k: i64) -> String ! alloc
+  requires len(text) <= MAXT
+{
+  let r: RulesBlock = find_block(text);
+  if k == 0 {
+    return str_into_string(string_to_str(r.marker_hash));
+  }
+  if k == 1 {
+    return str_into_string(string_to_str(r.body));
+  }
+  if k == 2 {
+    return str_into_string(string_to_str(r.start_text));
+  }
+  return str_into_string(string_to_str(r.end_text));
+}
