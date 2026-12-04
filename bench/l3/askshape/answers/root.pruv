@@ -1,0 +1,115 @@
+// LMAP-EA answer maps: `validAnswers` and `sameAnswers` of Lair src/backend/approval-shapes.ts (38275d93), ported from
+// hand/askshape.rs with the same structure. A String-valued map is rs/rust only (LG16-L1 on rs/llvm), so these two sit
+// apart from ../root.pruv. `units` / `blank` are copies of the ones there (one package per back end set).
+
+fn width(c: i64) -> i64
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures c >= 240 ==> result == 2
+  ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
+{
+  if c >= 128 && c < 192 {
+    return 0;
+  }
+  if c >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// `s.length` (UTF-16 units).
+fn units(s: str) -> i64
+  ensures 0 <= result && result <= 2 * len(s)
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s) && 0 <= n && n <= 2 * k
+    decreases len(s) - k
+  {
+    n = n + width(s[k]);
+    k = k + 1;
+  }
+  return n;
+}
+
+// `!s.trim()` on ASCII white space (KD-1).
+fn blank(s: str) -> bool
+  ensures len(s) == 0 ==> result
+{
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s)
+    decreases len(s) - k
+  {
+    let c: i64 = s[k];
+    if c != 32 && (c < 9 || c > 13) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `validAnswers(questions, value)` (l26): exactly one non-blank answer of at most 4000 units per question. The host
+// refuses a non-object value or a non-string answer before the call (KD-3).
+pub fn valid_answers(questions: Vec<String>, answers: HashMap<String, String>) -> bool
+  ensures len(answers) != len(questions) ==> !result
+{
+  if len(answers) != len(questions) {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(questions)
+    invariant 0 <= i && i <= len(questions)
+    decreases len(questions) - i
+  {
+    match map_get::<String, String>(answers, vec_get::<String>(questions, i)) {
+      Some(v) => {
+        if blank(v) || units(v) > 4000 {
+          return false;
+        }
+      },
+      None => {
+        return false;
+      }
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// `sameAnswers(a, b)` (l35) as map equality (KD-2: the TS sorts by `localeCompare`). `a_keys` are the keys of `a`
+// (no String-valued map walk: LMAPEA-G1).
+pub fn same_answers(a: HashMap<String, String>, b: HashMap<String, String>, a_keys: Vec<String>) -> bool
+  ensures len(a) != len(b) ==> !result
+  ensures len(a_keys) != len(a) ==> !result
+{
+  if len(a) != len(b) || len(a_keys) != len(a) {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(a_keys)
+    invariant 0 <= i && i <= len(a_keys)
+    decreases len(a_keys) - i
+  {
+    match map_get::<String, String>(a, vec_get::<String>(a_keys, i)) {
+      Some(x) => {
+        match map_get::<String, String>(b, vec_get::<String>(a_keys, i)) {
+          Some(y) => {
+            if !string_eq(x, y) {
+              return false;
+            }
+          },
+          None => {
+            return false;
+          }
+        }
+      },
+      None => {
+        return false;
+      }
+    }
+    i = i + 1;
+  }
+  return true;
+}

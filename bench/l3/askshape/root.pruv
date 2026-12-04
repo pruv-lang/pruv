@@ -1,0 +1,827 @@
+// LMAP-EA: the decision half of Lair src/backend/approval-shapes.ts (commit 38275d93), ported from hand/askshape.rs
+// with the same structure. The host reads the `unknown` JSON and passes per-field values with kind codes (0 absent,
+// 1 string, 2 safe integer, 3 integer not safe, 4 finite non-integer, 5 non-finite, 6 boolean, 7 array, 8 plain object,
+// 9 other) and key bit masks; refusal codes are 0 = pass, else the first failing check in the TS order (README.md).
+// The answer map pieces (`validAnswers`, `sameAnswers`) are in answers/root.pruv (rs/rust only, LG16-L1).
+
+// ---------------------------------------------------------------- constants
+// Copied unchanged from bench/l3/elicitform (src/logic/elicitation.ts:9).
+pub fn elicitation_text() -> i64
+  ensures result == 4000
+{
+  return 4000;
+}
+
+// ELICITATION_FIELDS (l41)
+pub fn elicitation_fields() -> i64
+  ensures result == 50
+{
+  return 50;
+}
+
+// ELICITATION_OPTIONS (l42)
+pub fn elicitation_options() -> i64
+  ensures result == 100
+{
+  return 100;
+}
+
+// ---------------------------------------------------------------- text
+// Units a byte adds: 0 for a continuation byte (128..=191), 2 for a 4-byte lead (a surrogate pair), else 1.
+fn width(c: i64) -> i64
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures c >= 240 ==> result == 2
+  ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
+{
+  if c >= 128 && c < 192 {
+    return 0;
+  }
+  if c >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// `s.length` (UTF-16 units).
+pub fn units(s: str) -> i64
+  ensures 0 <= result && result <= 2 * len(s)
+  ensures (forall k in 0..len(s): s[k] < 128) ==> result == len(s)
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s) && 0 <= n && n <= 2 * k
+    invariant (forall j in 0..k: s[j] < 128) ==> n == k
+    decreases len(s) - k
+  {
+    n = n + width(s[k]);
+    k = k + 1;
+  }
+  return n;
+}
+
+// `!s.trim()`: every byte is ASCII white space 9..13 or 32 (KD-1: the TS trims the Unicode set).
+pub fn blank(s: str) -> bool
+  ensures result == (forall k in 0..len(s): s[k] == 32 || (s[k] >= 9 && s[k] <= 13))
+{
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s)
+    invariant forall j in 0..k: s[j] == 32 || (s[j] >= 9 && s[j] <= 13)
+    decreases len(s) - k
+  {
+    let c: i64 = s[k];
+    if c != 32 && (c < 9 || c > 13) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `shortText(value, max)` (l51).
+pub fn short_text(kind: i64, s: str, max: i64) -> bool
+  ensures kind != 1 ==> !result
+  ensures (kind == 1 && 2 * len(s) <= max) ==> result
+{
+  return kind == 1 && units(s) <= max;
+}
+
+// `count(value)` (l54): a safe integer >= 0.
+pub fn count_ok(kind: i64, v: i64) -> bool
+  ensures result == (kind == 2 && v >= 0)
+{
+  return kind == 2 && v >= 0;
+}
+
+// An owned copy of a text (a `Vec<String>` element is a borrowed argument only).
+fn own(s: str) -> String ! alloc
+{
+  if len(s) >= 549755813888 {
+    return string_new();
+  }
+  let mut o: String = string_with_capacity(len(s));
+  o = string_push_str(move o, s);
+  return move o;
+}
+
+// ---------------------------------------------------------------- questions (l7)
+// `multi` 0/1 a boolean, 2 the host saw a non-boolean. Option `j` of question `i` is at
+// `option_starts[i] <= j < option_starts[i + 1]`. Questions cannot be read in a contract (LMAPDK-C1): the count and
+// option-count boundaries are pinned here, the text checks by cases and mutants.
+pub fn valid_questions(questions: Vec<String>, headers: Vec<String>, multi: [i64], option_starts: [i64],
+                       labels: Vec<String>, descriptions: Vec<String>) -> bool ! alloc
+  requires len(headers) == len(questions) && len(multi) == len(questions) && len(option_starts) == len(questions) + 1
+  requires len(descriptions) == len(labels) && len(questions) < 1073741824
+  requires option_starts[0] == 0 && option_starts[len(questions)] == len(labels)
+  requires forall i in 0..len(questions): option_starts[i] <= option_starts[i + 1]
+  ensures (len(questions) < 1 || len(questions) > 4) ==> !result
+  ensures result ==> forall i in 0..len(questions): multi[i] <= 1
+    && 2 <= option_starts[i + 1] - option_starts[i] && option_starts[i + 1] - option_starts[i] <= 4
+{
+  let n: i64 = len(questions);
+  if n < 1 || n > 4 {
+    return false;
+  }
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant forall j in 0..i: multi[j] <= 1
+      && 2 <= option_starts[j + 1] - option_starts[j] && option_starts[j + 1] - option_starts[j] <= 4
+    invariant forall j in 0..n: option_starts[j] <= option_starts[j + 1]
+    invariant len(seen) <= i
+    decreases n - i
+  {
+    if blank(vec_get::<String>(questions, i)) || units(vec_get::<String>(questions, i)) > 2000 {
+      return false;
+    }
+    let q: String = own(vec_get::<String>(questions, i));
+    if set_contains::<String>(seen, q) {
+      return false;
+    }
+    let _f: bool = set_insert::<String>(inout seen, move q);
+    if units(vec_get::<String>(headers, i)) > 60 || multi[i] > 1 {
+      return false;
+    }
+    let from: i64 = option_starts[i];
+    let to: i64 = option_starts[i + 1];
+    if to - from < 2 || to - from > 4 {
+      return false;
+    }
+    let mut j: i64 = from;
+    while j < to
+      invariant from <= j && j <= to
+      decreases to - j
+    {
+      if blank(vec_get::<String>(labels, j)) || units(vec_get::<String>(labels, j)) > 200
+        || units(vec_get::<String>(descriptions, j)) > 1000 {
+        return false;
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- schema names (l43, l46)
+// RESERVED_NAMES (l46)
+fn reserved(i: i64) -> str
+  ensures 9 <= len(result) && len(result) <= 11
+{
+  if i == 0 {
+    return "__proto__";
+  }
+  if i == 1 {
+    return "constructor";
+  }
+  return "prototype";
+}
+
+// `ELICITATION_NAME.test(name) && !RESERVED_NAMES.includes(name)`: no byte 0..31 or 127, 1..200 units, not reserved.
+pub fn field_name_ok(name: str) -> bool
+  ensures len(name) == 0 ==> !result
+  ensures len(name) > 200 && (forall k in 0..len(name): name[k] < 128) ==> !result
+  ensures (exists k in 0..len(name): name[k] < 32 || name[k] == 127) ==> !result
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(name)
+    invariant 0 <= k && k <= len(name) && 0 <= n && n <= 2 * k
+    invariant forall j in 0..k: name[j] >= 32 && name[j] != 127
+    invariant (forall j in 0..k: name[j] < 128) ==> n == k
+    decreases len(name) - k
+  {
+    let c: i64 = name[k];
+    if c < 32 || c == 127 {
+      return false;
+    }
+    n = n + width(c);
+    k = k + 1;
+  }
+  if n < 1 || n > 200 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < 3
+    invariant 0 <= i && i <= 3
+    decreases 3 - i
+  {
+    let r: str = reserved(i);
+    if string_eq(name, r) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- schema head (l63-71)
+// Top key bits: $schema 1, type 2, properties 4, required 8, other 16.
+pub fn schema_head_code(schema_kind: i64, top_keys: i64, type_kind: i64, type_text: str, props_kind: i64,
+                        ver_kind: i64, ver: str, n_names: i64) -> i64
+  requires top_keys >= 0
+  ensures schema_kind != 8 ==> result == 1
+  ensures schema_kind == 8 && type_kind != 1 ==> result == 2
+  ensures result == 0 || result == 1 || result == 2 || result == 3 || result == 4 || result == 5 || result == 6
+  ensures result == 0 ==> schema_kind == 8 && top_keys < 16 && props_kind == 8 && n_names <= 50
+    && (ver_kind == 0 || ver_kind == 1)
+{
+  if schema_kind != 8 {
+    return 1;
+  }
+  if !(type_kind == 1 && string_eq(type_text, "object")) {
+    return 2;
+  }
+  if top_keys / 16 != 0 {
+    return 3;
+  }
+  if props_kind != 8 {
+    return 4;
+  }
+  if ver_kind != 0 && !short_text(ver_kind, ver, 500) {
+    return 5;
+  }
+  if n_names > elicitation_fields() {
+    return 6;
+  }
+  return 0;
+}
+
+// `schema.required` (l68-71): an array of property names.
+pub fn required_code(names: Vec<String>, req_kind: i64, req_kinds: [i64], req: Vec<String>) -> i64 ! alloc
+  requires len(req_kinds) == len(req) && len(names) < 1073741824
+  ensures req_kind == 0 ==> result == 0
+  ensures req_kind != 0 && req_kind != 7 ==> result == 7
+  ensures req_kind == 7 && (exists j in 0..len(req): req_kinds[j] != 1) ==> result == 8
+  ensures result == 0 || result == 7 || result == 8
+{
+  if req_kind == 0 {
+    return 0;
+  }
+  if req_kind != 7 {
+    return 7;
+  }
+  let mut known: HashSet<String> = set_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names) && len(known) <= i
+    decreases len(names) - i
+  {
+    let ki: String = own(vec_get::<String>(names, i));
+    let _f: bool = set_insert::<String>(inout known, move ki);
+    i = i + 1;
+  }
+  let mut j: i64 = 0;
+  while j < len(req)
+    invariant 0 <= j && j <= len(req)
+    invariant forall t in 0..j: req_kinds[t] == 1
+    decreases len(req) - j
+  {
+    if req_kinds[j] != 1 {
+      return 8;
+    }
+    let r: String = own(vec_get::<String>(req, j));
+    if !set_contains::<String>(known, r) {
+      return 8;
+    }
+    j = j + 1;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- one field (l75-145)
+// `raw.type` dispatch: 1 boolean, 2 number, 3 integer, 4 array, 5 string, 0 none.
+pub fn field_type(kind: i64, text: str) -> i64
+  ensures kind != 1 ==> result == 0
+  ensures 0 <= result && result <= 5
+  ensures result != 0 ==> 5 <= len(text) && len(text) <= 7
+{
+  if kind != 1 {
+    return 0;
+  }
+  if string_eq(text, "boolean") {
+    return 1;
+  }
+  if string_eq(text, "number") {
+    return 2;
+  }
+  if string_eq(text, "integer") {
+    return 3;
+  }
+  if string_eq(text, "array") {
+    return 4;
+  }
+  if string_eq(text, "string") {
+    return 5;
+  }
+  return 0;
+}
+
+// Before the type branch (l75-76) and the unknown type (l145).
+pub fn field_code(name: str, raw_kind: i64, title_kind: i64, title: str, desc_kind: i64, desc: str, type_kind: i64,
+                  type_text: str) -> i64
+  ensures len(name) == 0 ==> result == 10
+  ensures result == 0 || result == 10 || result == 11 || result == 12 || result == 13 || result == 14
+  ensures result == 0 ==> raw_kind == 8 && type_kind == 1 && (title_kind == 0 || title_kind == 1)
+    && (desc_kind == 0 || desc_kind == 1)
+{
+  if !field_name_ok(name) {
+    return 10;
+  }
+  if raw_kind != 8 {
+    return 11;
+  }
+  if title_kind != 0 && !short_text(title_kind, title, 500) {
+    return 12;
+  }
+  if desc_kind != 0 && !short_text(desc_kind, desc, elicitation_text()) {
+    return 13;
+  }
+  if field_type(type_kind, type_text) == 0 {
+    return 14;
+  }
+  return 0;
+}
+
+// Raw key bits: type 1, title 2, description 4, default 8, minimum 16, maximum 32, minItems 64, maxItems 128,
+// items 256, oneOf 512, enum 1024, enumNames 2048, minLength 4096, maxLength 8192, format 16384, other 32768.
+// Allowed sets: 0 boolean, 1 number / integer, 2 array, 3 string oneOf, 4 string enum, else string text.
+fn allowed(i: i64) -> i64
+  ensures i == 0 ==> result == 15
+  ensures i == 1 ==> result == 63
+  ensures i == 2 ==> result == 463
+  ensures i == 3 ==> result == 527
+  ensures i == 4 ==> result == 3087
+  ensures (i < 0 || i > 4) ==> result == 28687
+{
+  if i == 0 {
+    return 15;
+  }
+  if i == 1 {
+    return 63;
+  }
+  if i == 2 {
+    return 463;
+  }
+  if i == 3 {
+    return 527;
+  }
+  if i == 4 {
+    return 3087;
+  }
+  return 28687;
+}
+
+// `onlyKeys`: no key bit outside `allowed` (both below 2^16).
+fn only_keys(keys: i64, allowed: i64) -> bool
+  requires 0 <= keys && keys < 65536 && 0 <= allowed && allowed < 65536
+  ensures keys == 0 ==> result
+  ensures keys == allowed ==> result
+{
+  let mut k: i64 = keys;
+  let mut a: i64 = allowed;
+  let mut i: i64 = 0;
+  while i < 16
+    invariant 0 <= i && i <= 16 && 0 <= k && 0 <= a
+    invariant keys == 0 ==> k == 0
+    invariant keys == allowed ==> k == a
+    decreases 16 - i
+  {
+    if k % 2 == 1 && a % 2 == 0 {
+      return false;
+    }
+    k = k / 2;
+    a = a / 2;
+    i = i + 1;
+  }
+  return true;
+}
+
+// Boolean field (l82).
+pub fn boolean_code(keys: i64, default_kind: i64) -> i64
+  requires 0 <= keys && keys < 65536
+  ensures result == 0 || result == 20 || result == 21
+  ensures keys == 0 && default_kind == 0 ==> result == 0
+  ensures keys == 0 && default_kind != 0 && default_kind != 6 ==> result == 21
+{
+  if !only_keys(keys, allowed(0)) {
+    return 20;
+  }
+  if default_kind != 0 && default_kind != 6 {
+    return 21;
+  }
+  return 0;
+}
+
+fn finite(kind: i64) -> bool
+  ensures result == (kind == 2 || kind == 3 || kind == 4)
+{
+  return kind == 2 || kind == 3 || kind == 4;
+}
+
+// Number / integer field (l86-90); `ty` 2 number, 3 integer.
+pub fn number_code(ty: i64, keys: i64, min_kind: i64, max_kind: i64, default_kind: i64) -> i64
+  requires 0 <= keys && keys < 65536
+  ensures result == 0 || result == 22 || result == 23 || result == 24
+  ensures result == 0 ==> (min_kind == 0 || min_kind == 2 || min_kind == 3 || min_kind == 4)
+    && (default_kind == 0 || default_kind == 2 || default_kind == 3 || default_kind == 4)
+  ensures result == 0 && ty == 3 ==> min_kind != 4 && max_kind != 4 && default_kind != 4
+  ensures keys == 0 && min_kind == 4 && max_kind == 0 && default_kind == 0 && ty == 3 ==> result == 24
+  ensures keys == 0 && min_kind == 4 && max_kind == 0 && default_kind == 0 && ty != 3 ==> result == 0
+{
+  if !only_keys(keys, allowed(1)) {
+    return 22;
+  }
+  if (min_kind != 0 && !finite(min_kind)) || (max_kind != 0 && !finite(max_kind))
+    || (default_kind != 0 && !finite(default_kind)) {
+    return 23;
+  }
+  if ty == 3 && (min_kind == 4 || max_kind == 4 || default_kind == 4) {
+    return 24;
+  }
+  return 0;
+}
+
+// Which option list an array field has (l98-103): 1 `items.anyOf`, 2 `items.enum`, 0 none.
+// Items key bits: anyOf 1, type 2, enum 4, other 8.
+pub fn array_form(items_keys: i64, items_type_kind: i64, items_type_text: str, anyof_kind: i64, enum_kind: i64) -> i64
+  requires 0 <= items_keys && items_keys < 65536
+  ensures result == 0 || result == 1 || result == 2
+  ensures result == 1 ==> anyof_kind == 7
+  ensures result == 2 ==> enum_kind == 7 && items_type_kind == 1
+  ensures anyof_kind == 7 && items_keys == 1 ==> result == 1
+  ensures anyof_kind != 7 && enum_kind != 7 ==> result == 0
+{
+  if anyof_kind == 7 && only_keys(items_keys, 1) {
+    return 1;
+  }
+  if items_type_kind == 1 && string_eq(items_type_text, "string") && enum_kind == 7 && only_keys(items_keys, 6) {
+    return 2;
+  }
+  return 0;
+}
+
+// Array field head (l96, l104 `!options`).
+pub fn array_code(keys: i64, items_kind: i64, form: i64) -> i64
+  requires 0 <= keys && keys < 65536
+  ensures result == 0 || result == 30 || result == 31 || result == 32
+  ensures keys == 463 && items_kind != 8 ==> result == 31
+  ensures keys == 463 && items_kind == 8 && form == 0 ==> result == 32
+  ensures keys == 463 && items_kind == 8 && form != 0 ==> result == 0
+{
+  if !only_keys(keys, allowed(2)) {
+    return 30;
+  }
+  if items_kind != 8 {
+    return 31;
+  }
+  if form == 0 {
+    return 32;
+  }
+  return 0;
+}
+
+// An option list (l99-105, l118-129): `form` 1 const/title records (option key bits: const 1, title 2, other 4),
+// 2 enum values. Count 1..100, every option well formed, values distinct (a local set, pinned by cases: LMAPDT-G2).
+pub fn options_code(form: i64, opt_kinds: [i64], opt_keys: [i64], values: Vec<String>, value_kinds: [i64],
+                    title_kinds: [i64], titles: Vec<String>) -> i64 ! alloc
+  requires len(values) < 1073741824 && len(opt_kinds) == len(values) && len(opt_keys) == len(values) && len(value_kinds) == len(values)
+  requires len(title_kinds) == len(values) && len(titles) == len(values)
+  requires forall i in 0..len(opt_keys): 0 <= opt_keys[i] && opt_keys[i] < 65536
+  ensures (len(values) < 1 || len(values) > 100) ==> result == 40
+  ensures result == 0 || result == 40 || result == 41 || result == 42
+  ensures result == 0 ==> forall i in 0..len(values): value_kinds[i] == 1
+  ensures result == 0 && form == 1 ==> forall i in 0..len(values): opt_kinds[i] == 8 && title_kinds[i] == 1
+{
+  let n: i64 = len(values);
+  if n < 1 || n > elicitation_options() {
+    return 40;
+  }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant forall j in 0..i: value_kinds[j] == 1
+    invariant form == 1 ==> forall j in 0..i: opt_kinds[j] == 8 && title_kinds[j] == 1
+    decreases n - i
+  {
+    let mut ok: bool = short_text(value_kinds[i], vec_get::<String>(values, i), 500);
+    if form == 1 {
+      ok = ok && opt_kinds[i] == 8 && only_keys(opt_keys[i], 3)
+        && short_text(title_kinds[i], vec_get::<String>(titles, i), 500);
+    }
+    if !ok {
+      return 41;
+    }
+    i = i + 1;
+  }
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut j: i64 = 0;
+  while j < n
+    invariant 0 <= j && j <= n && len(seen) <= j
+    invariant forall t in 0..n: value_kinds[t] == 1
+    invariant form == 1 ==> forall t in 0..n: opt_kinds[t] == 8 && title_kinds[t] == 1
+    decreases n - j
+  {
+    let kj: String = own(vec_get::<String>(values, j));
+    if set_contains::<String>(seen, kj) {
+      return 42;
+    }
+    let _f: bool = set_insert::<String>(inout seen, move kj);
+    j = j + 1;
+  }
+  return 0;
+}
+
+// `minItems` / `maxItems` (l106).
+pub fn items_count_code(min_kind: i64, min: i64, max_kind: i64, max: i64) -> i64
+  ensures ((min_kind != 0 && !(min_kind == 2 && min >= 0)) || (max_kind != 0 && !(max_kind == 2 && max >= 0))) ==> result == 43
+  ensures !((min_kind != 0 && !(min_kind == 2 && min >= 0)) || (max_kind != 0 && !(max_kind == 2 && max >= 0))) ==> result == 0
+{
+  if (min_kind != 0 && !count_ok(min_kind, min)) || (max_kind != 0 && !count_ok(max_kind, max)) {
+    return 43;
+  }
+  return 0;
+}
+
+// Array `default` (l107-108): an array of distinct option values.
+pub fn multi_default_code(default_kind: i64, values: Vec<String>, item_kinds: [i64], items: Vec<String>) -> i64 ! alloc
+  requires len(item_kinds) == len(items) && len(values) < 1073741824 && len(items) < 1073741824
+  ensures default_kind == 0 ==> result == 0
+  ensures default_kind != 0 && default_kind != 7 ==> result == 44
+  ensures default_kind == 7 && (exists j in 0..len(items): item_kinds[j] != 1) ==> result == 44
+  ensures result == 0 || result == 44 || result == 45
+{
+  if default_kind == 0 {
+    return 0;
+  }
+  if default_kind != 7 {
+    return 44;
+  }
+  let mut known: HashSet<String> = set_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(values)
+    invariant 0 <= i && i <= len(values) && len(known) <= i
+    decreases len(values) - i
+  {
+    let ki: String = own(vec_get::<String>(values, i));
+    let _f: bool = set_insert::<String>(inout known, move ki);
+    i = i + 1;
+  }
+  let mut j: i64 = 0;
+  while j < len(items)
+    invariant 0 <= j && j <= len(items)
+    invariant forall t in 0..j: item_kinds[t] == 1
+    decreases len(items) - j
+  {
+    if item_kinds[j] != 1 {
+      return 44;
+    }
+    let v: String = own(vec_get::<String>(items, j));
+    if !set_contains::<String>(known, v) {
+      return 44;
+    }
+    j = j + 1;
+  }
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut k: i64 = 0;
+  while k < len(items)
+    invariant 0 <= k && k <= len(items) && len(seen) <= k
+    invariant forall t in 0..len(items): item_kinds[t] == 1
+    decreases len(items) - k
+  {
+    let kk: String = own(vec_get::<String>(items, k));
+    if set_contains::<String>(seen, kk) {
+      return 45;
+    }
+    let _g: bool = set_insert::<String>(inout seen, move kk);
+    k = k + 1;
+  }
+  return 0;
+}
+
+// Which option list a string field has (l116, l120): 1 `oneOf`, 2 `enum`, 0 none (a text field).
+pub fn string_form(oneof_kind: i64, enum_kind: i64) -> i64
+  ensures oneof_kind == 7 ==> result == 1
+  ensures oneof_kind != 7 && enum_kind == 7 ==> result == 2
+  ensures oneof_kind != 7 && enum_kind != 7 ==> result == 0
+{
+  if oneof_kind == 7 {
+    return 1;
+  }
+  if enum_kind == 7 {
+    return 2;
+  }
+  return 0;
+}
+
+// String field keys (l117, l121, l134).
+pub fn string_keys_code(form: i64, keys: i64) -> i64
+  requires 0 <= keys && keys < 65536
+  ensures result == 0 || result == 50
+  ensures keys == 0 ==> result == 0
+  ensures form == 1 && keys == 527 ==> result == 0
+  ensures form == 2 && keys == 3087 ==> result == 0
+  ensures form == 0 && keys == 28687 ==> result == 0
+{
+  let mut t: i64 = 5;
+  if form == 1 {
+    t = 3;
+  } else if form == 2 {
+    t = 4;
+  }
+  if !only_keys(keys, allowed(t)) {
+    return 50;
+  }
+  return 0;
+}
+
+// `enumNames` (l123).
+pub fn enum_names_code(names_kind: i64, n_enum: i64, title_kinds: [i64], titles: Vec<String>) -> i64
+  requires len(title_kinds) == len(titles)
+  ensures names_kind == 0 ==> result == 0
+  ensures names_kind != 0 && (names_kind != 7 || len(titles) != n_enum) ==> result == 51
+  ensures names_kind == 7 && (exists j in 0..len(titles): title_kinds[j] != 1) ==> result == 51
+  ensures result == 0 || result == 51
+{
+  if names_kind == 0 {
+    return 0;
+  }
+  if names_kind != 7 || len(titles) != n_enum {
+    return 51;
+  }
+  let mut i: i64 = 0;
+  while i < len(titles)
+    invariant 0 <= i && i <= len(titles)
+    invariant forall t in 0..i: title_kinds[t] == 1
+    decreases len(titles) - i
+  {
+    if !short_text(title_kinds[i], vec_get::<String>(titles, i), 500) {
+      return 51;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+// Select `default` (l130): one of the option values.
+pub fn select_default_code(default_kind: i64, default_text: str, values: Vec<String>) -> i64
+  ensures default_kind == 0 ==> result == 0
+  ensures default_kind != 0 && default_kind != 1 ==> result == 52
+  ensures len(values) == 0 && default_kind != 0 ==> result == 52
+  ensures result == 0 || result == 52
+{
+  if default_kind == 0 {
+    return 0;
+  }
+  if default_kind != 1 {
+    return 52;
+  }
+  let mut i: i64 = 0;
+  while i < len(values)
+    invariant 0 <= i && i <= len(values)
+    decreases len(values) - i
+  {
+    if string_eq(vec_get::<String>(values, i), default_text) {
+      return 0;
+    }
+    i = i + 1;
+  }
+  return 52;
+}
+
+// The format whitelist (l136): email / date / date-time. `uri` is refused at 38275d93 (l135 comment).
+pub fn format_ok(f: str) -> bool
+  ensures result ==> len(f) == 4 || len(f) == 5 || len(f) == 9
+{
+  return string_eq(f, "email") || string_eq(f, "date") || string_eq(f, "date-time");
+}
+
+// Text field (l136-138).
+pub fn text_field_code(format_kind: i64, format: str, minlen_kind: i64, minlen: i64, maxlen_kind: i64, maxlen: i64,
+                       default_kind: i64, default_text: str) -> i64
+  ensures format_kind != 0 && format_kind != 1 ==> result == 53
+  ensures format_kind == 0 && minlen_kind != 0 && !(minlen_kind == 2 && minlen >= 0) ==> result == 54
+  ensures format_kind == 0 && minlen_kind == 0 && maxlen_kind == 0 && default_kind == 0 ==> result == 0
+  ensures result == 0 || result == 53 || result == 54 || result == 55
+{
+  if format_kind != 0 && !(format_kind == 1 && format_ok(format)) {
+    return 53;
+  }
+  if (minlen_kind != 0 && !count_ok(minlen_kind, minlen)) || (maxlen_kind != 0 && !count_ok(maxlen_kind, maxlen)) {
+    return 54;
+  }
+  if default_kind != 0 && !short_text(default_kind, default_text, elicitation_text()) {
+    return 55;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- stored requests (l152-178)
+// `validElicitation` up to the form re-parse, which the host composes from `field_schema_type` / `field_schema_keys`
+// and the schema codes above.
+pub fn elicitation_code(value_kind: i64, server_kind: i64, server: str, msg_kind: i64, msg: str, mode_kind: i64,
+                        mode: str, fields_kind: i64, n_fields: i64, url_kind: i64, url: str, id_kind: i64, id: str) -> i64
+  ensures value_kind != 8 ==> result == 60
+  ensures value_kind == 8 && (server_kind != 1 || len(server) == 0) ==> result == 61
+  ensures result == 0 || result == 60 || result == 61 || result == 62 || result == 63 || result == 64 || result == 65
+    || result == 66
+  ensures result == 0 ==> value_kind == 8 && server_kind == 1 && len(server) > 0 && msg_kind == 1 && mode_kind == 1
+{
+  if value_kind != 8 {
+    return 60;
+  }
+  if !short_text(server_kind, server, 200) || len(server) == 0 {
+    return 61;
+  }
+  if !short_text(msg_kind, msg, elicitation_text()) {
+    return 62;
+  }
+  if mode_kind == 1 && string_eq(mode, "form") {
+    if fields_kind != 7 || n_fields > elicitation_fields() {
+      return 63;
+    }
+    return 0;
+  }
+  if mode_kind == 1 && string_eq(mode, "url") {
+    if !short_text(url_kind, url, 4096) || len(url) == 0 {
+      return 64;
+    }
+    if !short_text(id_kind, id, 500) {
+      return 65;
+    }
+    return 0;
+  }
+  if mode_kind == 1 && string_eq(mode, "unsupported") {
+    return 0;
+  }
+  return 66;
+}
+
+// `fieldSchema` type: stored field types 1 boolean, 2 number, 3 integer, 4 multiselect, 5 string, 6 select (anything
+// else takes the last branch) -> schema type 1 boolean, 2 number, 3 integer, 4 array, 5 string.
+pub fn field_schema_type(field_type: i64) -> i64
+  ensures field_type >= 1 && field_type <= 4 ==> result == field_type
+  ensures (field_type < 1 || field_type > 4) ==> result == 5
+{
+  if field_type == 1 || field_type == 2 || field_type == 3 || field_type == 4 {
+    return field_type;
+  }
+  return 5;
+}
+
+// `fieldSchema` keys as raw key bits. `has` bits: description truthy 1, default 2, minimum 4, maximum 8, minItems 16,
+// maxItems 32, format truthy 64, minLength 128, maxLength 256.
+pub fn field_schema_keys(field_type: i64, has: i64) -> i64
+  requires 0 <= has && has < 512
+  ensures field_type == 1 && has == 0 ==> result == 3
+  ensures field_type == 6 && has == 0 ==> result == 515
+  ensures field_type == 4 && has == 0 ==> result == 259
+  ensures (field_type == 2 || field_type == 3) && has == 15 ==> result == 63
+  ensures field_type == 5 && has == 448 ==> result == 28675
+  ensures 3 <= result && result < 32768
+{
+  let mut keys: i64 = 3;
+  if has % 2 == 1 {
+    keys = keys + 4;
+  }
+  if (has / 2) % 2 == 1 {
+    keys = keys + 8;
+  }
+  if field_type == 1 {
+    return keys;
+  }
+  if field_type == 2 || field_type == 3 {
+    if (has / 4) % 2 == 1 {
+      keys = keys + 16;
+    }
+    if (has / 8) % 2 == 1 {
+      keys = keys + 32;
+    }
+    return keys;
+  }
+  if field_type == 6 {
+    return keys + 512;
+  }
+  if field_type == 4 {
+    keys = keys + 256;
+    if (has / 16) % 2 == 1 {
+      keys = keys + 64;
+    }
+    if (has / 32) % 2 == 1 {
+      keys = keys + 128;
+    }
+    return keys;
+  }
+  if (has / 64) % 2 == 1 {
+    keys = keys + 16384;
+  }
+  if (has / 128) % 2 == 1 {
+    keys = keys + 4096;
+  }
+  if (has / 256) % 2 == 1 {
+    keys = keys + 8192;
+  }
+  return keys;
+}
