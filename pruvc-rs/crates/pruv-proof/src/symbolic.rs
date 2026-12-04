@@ -4084,6 +4084,18 @@ impl<'a> FnVerifier<'a> {
                 let a = fp(0)?;
                 Val::Fp(a.fp_arith("-", &rne, &a.fp_round_integral(&z.fp_rtz())))
             }
+            // LG-20: Rust f64::floor
+            "f64_floor" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rtn())),
+            // LG-20: JS Math.round (ties toward +inf): r = floor(x); r + 1 when x - r >= 0.5 (both exact below 2^52,
+            // and x - r is 0 above it); a zero result takes the sign of x (Math.round(-0.4) is -0)
+            "f64_round" => {
+                let a = fp(0)?;
+                let r = a.fp_round_integral(&z.fp_rtn());
+                let up = a.fp_arith("-", &rne, &r).fp_ge(&z.fp_val(0.5));
+                let v = z.ite(&up, &r.fp_arith("+", &rne, &z.fp_val(1.0)), &r);
+                let neg_zero = z.fp_val(0.0).fp_neg();
+                Val::Fp(z.ite(&z.and(&[v.fp_is_zero(), a.fp_lt(&z.fp_val(0.0))]), &neg_zero, &v))
+            }
             "f64_min" => {
                 let (a, b) = (fp(0)?, fp(1)?);
                 Val::Fp(pick(&a, &b, a.fp_lt(&b), b.fp_lt(&a)))

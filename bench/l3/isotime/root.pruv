@@ -1,0 +1,95 @@
+// LG-TIME-F cell: three Date-only functions of Lair at 17101ad5 over the shared isotime lib (bench/l3/lib/isotime.pruv,
+// R-6k-1) in place of `Date.parse`. `now` is a JS time value (|now| <= 8.64e15 ms), as `Date.now()` gives it.
+mod isotime;
+
+pub const JS_TIME_MAX: i64 = 8640000000000000;
+
+// iso_from_ms / ms_from_iso as entries for the judge and the perf cell (JS toISOString and the ISO forms of Date.parse)
+pub fn iso_text(ms: i64) -> String ! alloc
+  requires crate::isotime::ISO_MIN_MS <= ms && ms <= crate::isotime::ISO_MAX_MS
+  ensures len(result) == 24
+{
+  return crate::isotime::iso_from_ms(ms);
+}
+
+pub fn iso_parse(text: str) -> Option<i64> {
+  return crate::isotime::ms_from_iso(text);
+}
+
+// limit-now.ts evidenceAlive: `typeof window.minutes === 'number' && Number.isFinite(checked)
+// && checked + window.minutes * 60_000 > now`. minutes is an integer on the host (README KD-2). Past |minutes| > 2e11
+// the sum is beyond every `now` (|minutes * 60000| > 1.2e16), so the answer is fixed without the product.
+pub fn evidence_alive(checked_at: str, minutes: Option<i64>, now: i64) -> bool
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  let mut m: i64 = 0;
+  match minutes {
+    None => { return false; },
+    Some(v) => { m = v; }
+  }
+  let mut checked: i64 = 0;
+  match crate::isotime::ms_from_iso(checked_at) {
+    None => { return false; },
+    Some(v) => { checked = v; }
+  }
+  if m > 200000000000 {
+    return true;
+  }
+  if m < 0 - 200000000000 {
+    return false;
+  }
+  return checked + m * 60000 > now;
+}
+
+// limit-now.ts RESET_NEAR_MS = 48 * 60 * 60 * 1000
+pub fn reset_near_ms() -> i64
+  ensures result == 172800000
+{
+  return 48 * 60 * 60 * 1000;
+}
+
+// limit-now.ts resetIsNear: `resetsAt ? Date.parse(resetsAt) : NaN`, then finite, after now and at most 48 hours ahead
+pub fn reset_is_near(resets_at: Option<String>, now: i64) -> bool
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  match resets_at {
+    None => { return false; },
+    Some(r) => {
+      match crate::isotime::ms_from_iso(r) {
+        None => { return false; },
+        Some(at) => { return at > now && at - now <= reset_near_ms(); }
+      }
+    }
+  }
+}
+
+// budget-display.ts budgetShownMinutes: `running = activeSince ? Math.max(0, now - Date.parse(activeSince)) : 0`
+// (NaN when the text does not parse, then dropped by `Number.isFinite`), and
+// `Math.floor((used.activeMs + running) / 60000)`. With |activeMs| <= 2^48 (README KD-3) the sum is a JS safe integer,
+// so the JS `+` is exact; the JS quotient is off the exact one by at most half an ulp (< 2^-16 below 2^38) while a
+// non-integer quotient is at least 1/60000 from the next integer, so Math.floor of it is the floored i64 division.
+// (f64_floor, R-6z1-14, is not needed here; the cell runs on both gates.)
+pub fn budget_shown_minutes(active_ms: i64, active_since: Option<String>, now: i64) -> i64
+  requires 0 - 281474976710656 <= active_ms && active_ms <= 281474976710656
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  let mut running: i64 = 0;
+  match active_since {
+    None => { },
+    Some(s) => {
+      match crate::isotime::ms_from_iso(s) {
+        None => { },
+        Some(at) => {
+          if now - at > 0 {
+            running = now - at;
+          }
+        }
+      }
+    }
+  }
+  let sum: i64 = active_ms + running;
+  if sum >= 0 {
+    return sum / 60000;
+  }
+  return 0 - (0 - sum + 59999) / 60000;
+}

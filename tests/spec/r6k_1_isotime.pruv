@@ -1,0 +1,34 @@
+// spec: R-6k-1 accept
+// The shared library module isotime (bench/l3/lib): JS toISOString and the ISO forms of Date.parse.
+mod isotime;
+
+// None is a value no ISO text gives (beyond every instant ms_from_iso returns), so None and Some(-1) stay apart
+fn none() -> i64 { return 0 - 9000000000000000; }
+
+fn at(t: str) -> i64 {
+  match crate::isotime::ms_from_iso(t) {
+    Some(v) => { return v; },
+    None => { return none(); }
+  }
+}
+
+fn same(ms: i64, want: str) -> bool ! alloc
+  requires crate::isotime::ISO_MIN_MS <= ms && ms <= crate::isotime::ISO_MAX_MS
+{
+  let s: String = crate::isotime::iso_from_ms(ms);
+  if !string_eq(s, want) { return false; }
+  return at(s) == ms;
+}
+
+pub fn run() -> i64 ! alloc {
+  if !same(0, "1970-01-01T00:00:00.000Z") || !same(0 - 62167219200000, "0000-01-01T00:00:00.000Z") { return 0; }
+  if !same(253402300799999, "9999-12-31T23:59:59.999Z") || !same(951782400000, "2000-02-29T00:00:00.000Z") { return 0; }
+  if !same(0 - 1, "1969-12-31T23:59:59.999Z") || !same(1733360000123, "2024-12-05T00:53:20.123Z") { return 0; }
+  if at("2020-01-01") != 1577836800000 || at("2020-02-30") != 1583020800000 { return 0; }
+  if at("2020-01-01T24:00:00Z") != 1577923200000 || at("2020-01-01T10:00:00+14:00") != 1577822400000 { return 0; }
+  if at("2020-01-01T10:00:00.000-14:00") != 1577923200000 || at("2020-01-01T10:00:00+23:59") != 1577786460000 { return 0; }
+  if at("") != none() || at("2020-13-01") != none() || at("2020-01-32") != none() || at("2020-01-01T24:00:01Z") != none() { return 0; }
+  if at("2020-01-01T10:00:00") != none() || at("2020-01-01T10:00:00Zx") != none() || at("2020-01-01T10:00:00+24:00") != none() { return 0; }
+  if at("2020-01-01T10:00Z") != none() || at("2020-01-01T10:00:00.1Z") != none() || at("2020-01-01T25:00:00Z") != none() { return 0; }
+  return 1;
+}
