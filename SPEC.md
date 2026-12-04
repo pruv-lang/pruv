@@ -921,7 +921,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   [take with ensures](tests/spec/r6d_4_take_ensures.pruv), [crate not supplied](tests/spec/r6d_4_no_crate.pruv),
   [runtime, Rust](tests/runtime/lg1_2_g3_host.pruv).
 - **Collections.** `Vec<T>`, `HashMap<K, V>` (`K` is `i64`, `bool` or `String` under R-6e-5),
-  `HashSet<K>` (`K` is `i64` or `String`, R-6e-27, Rust backend only) and `String` hold values. Collections cannot be stored in `Option`, `Result` or arrays, except an owned `String` as the
+  `HashSet<K>` (`K` is `i64` or `String`, R-6e-27; LLVM: locals only) and `String` hold values. Collections cannot be stored in `Option`, `Result` or arrays, except an owned `String` as the
   error of a `Result<T, String>` (LG11 E2). R-6e-1, R-6e-3 and R-6e-6
   describe collection fields and the permitted nesting. Operations (`vec_*` and `map_*` take explicit type arguments, `string_*` and `len` take none): `vec_new`, `vec_push`,
   `vec_get`, `map_new`, `map_insert`, `map_get` (returns `Option<V>`), `string_new`, `string_push_str`, `string_push_char`, `string_byte`,
@@ -1474,8 +1474,13 @@ fn tree_count(t: Tree) -> i64
   `&str` by `set_remove` and `set_contains`; `set_insert` stores an owned key, the moved `String` of a
   `move` or call argument, else a copy of the borrowed key (`.to_owned()`); when catalog preconditions are checked at run time the length check runs inline before the insert.
   Sets cannot be iterated, nested, used as map values or appear in a trusted signature. The LLVM backend
-  rejects any program with a set (`codegen/unsupported_type`, "HashSet needs the Rust backend"). Tests cover
-  [i64 locals](tests/spec/r6e_27_i64.pruv), [String fields](tests/spec/r6e_27_field.pruv),
+  (LG-SET-1) admits set locals with `set_new`, `set_insert`, `set_contains` and `len`: a `HashSet<String>` is the
+  native string-keyed table of `HashMap<String, V>` (the key moved in, a borrowed `str` lookup) and a `HashSet<i64>`
+  is the host `std::collections::HashSet` behind foreign adapters, plus `set_remove` on an i64 set. A set field,
+  parameter or result and `set_remove` on a String set are `codegen/unsupported_type` ("HashSet needs the Rust
+  backend", "set_remove needs the Rust backend"). Tests cover [LLVM locals](tests/spec/r6e_27_llvm.pruv),
+  [LLVM parameter](tests/spec/r6e_27_llvm_param.pruv), [LLVM String remove](tests/spec/r6e_27_llvm_remove.pruv),
+  [runtime, both backends](tests/runtime/lgset1_set.pruv), [i64 locals](tests/spec/r6e_27_i64.pruv), [String fields](tests/spec/r6e_27_field.pruv),
   [a false assert](tests/spec/r6e_27_assert.pruv), [missing alloc](tests/spec/r6e_27_alloc.pruv),
   [missing inout](tests/spec/r6e_27_inout.pruv), [bool key](tests/spec/r6e_27_key.pruv),
   [an inout parameter](tests/spec/r6e_27_inout_param.pruv), [unproven length](tests/spec/r6e_27_unbounded.pruv),
@@ -1567,8 +1572,8 @@ fn tree_count(t: Tree) -> i64
 - R-6e-29c **`some_val` / `ok_val` of an owned `String` payload in a contract (SD-LANG-2, 2026-12-01).** In a
   `requires` / `ensures` of a function with an `Option<String>` or `Result<String, E>` parameter, `some_val(o)` /
   `ok_val(r)` is the `String` payload as a string value (`len(some_val(o))` and the other string reads). The
-  runtime check (`--no-verify` calls of internal functions; a root `pub fn` cannot take `Option<String>`,
-  `type/entry_signature`) borrows the payload (`o.as_ref().map(|s| s.as_str())`) and never moves
+  runtime check (`--no-verify` calls of internal functions; a root `pub fn` cannot take `Result<String, E>`,
+  `type/entry_signature`, but may take a read `Option<String>` on Rust, R-6f-15) borrows the payload (`o.as_ref().map(|s| s.as_str())`) and never moves
   the parameter; `some_val` of `None` / `ok_val` of `Err` is the usual undefined-requires failure. Before this row
   the Rust backend reported `internal/internal_error` "unsupported array expression in contract". Using the payload
   as an integer is `type/type_mismatch`. The proof story is unchanged (the verifier already models the payload).
@@ -2351,7 +2356,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   error stays `type/entry_signature`; an array or `Vec` error is `type/result_error_type` as for any `Result`). The Rust
   entry returns the value as is (`pub fn e(..) -> ::std::option::Option<::std::string::String>`), so the host owns
   the moved-out string without a copy; its length is trusted like an R-6p-8 `String` result. Parameters of these
-  types stay `type/entry_signature`. LLVM and `--rust-bindings` reject the entry with `codegen/unsupported_type`
+  types stay `type/entry_signature`, except a read `Option<String>` parameter (R-6f-15). LLVM and `--rust-bindings` reject the entry with `codegen/unsupported_type`
   (no C ABI yet). Tests: [runtime](tests/spec/r6f_8_string_results.pruv), [LLVM](tests/spec/r6f_8_llvm.pruv),
   [String error](tests/spec/r6f_8_string_error.pruv).
 - R-6f-9 **`Vec<String>` entry parameters (LGAP-ENTRY LG-13, 2026-12-04).** In explicit mode a Rust host entry may
@@ -2432,6 +2437,18 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   parameter stays `type/entry_signature`; `Option<String>` results are R-6f-8. LLVM has no host form for it yet and keeps
   `codegen/unsupported_type`. Tests: [runtime](tests/spec/r6f_15_string_option_param.pruv),
   [take](tests/spec/r6f_15_take.pruv), [LLVM](tests/spec/r6f_15_llvm.pruv).
+- R-6f-16 **String fields in struct entry results (LG-REC-OUT LMAPAH-G1, 2026-12-04).** An R-6f-3 struct result may also
+  have owned `String` and `Option<String>` fields next to its plain and R-6f-3 collection fields, and one such field is
+  enough to make it a result record (a TS `{ family: string; style?: string; weight: number; italic: boolean }`). The
+  Rust entry returns it by value as hand Rust does (`pub fn e(..) -> R`, fields `pub`, `::std::string::String` /
+  `::std::option::Option<::std::string::String>`), so the host owns the moved-out strings without a copy; each string
+  length is trusted like an R-6p-8 `String` result. Only entry results are widened: an enum payload struct with a
+  `String` field, a tuple result with a `String` component, an `Option<Vec<T>>`, `Option<[T]>` or other owned-option
+  field (R-6e-31a; only a declared `Option<String>` field is exempt), and parameters of such a struct stay
+  `type/entry_signature`. LLVM has no host form for it yet and keeps `codegen/unsupported_type` (lane L follow-up
+  LGRECOUT-L1). Tests: [runtime](tests/spec/r6f_16_string_record_result.pruv), [LLVM](tests/spec/r6f_16_llvm.pruv),
+  [owned option field](tests/must_reject/r6f_16_option_vec_field.pruv), reject
+  [`Option<[i64]>` field](tests/spec/r6f_16_option_array_field.pruv), [tuple](tests/spec/r6f_16_tuple_result.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run
@@ -2909,6 +2926,13 @@ borrowed value is live.
   stays `type/view_context`. Rust passes `&t[lo..hi]` (unchecked when verified) straight to the
   `push_str` / `String::from` wrapper. Tests: [range](tests/spec/r6g6_3_text_range.pruv),
   [past the end](tests/spec/r6g6_3_text_past.pruv), [other builtin](tests/spec/r6g6_3_text_kept.pruv).
+- R-6g6-3a **Text ranges in `string_eq` (LG-REC-OUT LMAPCA-G1, 2026-12-04).** Either argument of `string_eq(a, b)` may
+  be `subview(t, lo, hi)` of a `str` place, under the R-6g6-3 `str` range rules (`verify/string_slice_range`,
+  `verify/utf8_boundary`). The range is compared in place with no temporary, as hand Rust writes
+  `s[a..b] == *"lit"` (Rust `t.get_unchecked(lo..hi).as_bytes() == b.as_bytes()` when verified, a checked slice under
+  `--no-verify`; LLVM compares the borrowed bytes). A `[u8]` source is `type/type_mismatch`; a `String` source and
+  `subview` in other text builtins stay as before. Tests: [range](tests/spec/r6g6_3a_string_eq_subview.pruv),
+  [unproved cut](tests/spec/r6g6_3a_cut_unproved.pruv), reject [`[u8]` source](tests/spec/r6g6_3a_u8_source.pruv).
 
 ## 6g7. Unit results (LB8)
 
@@ -3093,6 +3117,14 @@ borrowed value is live.
   [owned still allocates](tests/spec/r6g9_3_owned_still_allocs.pruv), [`[]` owned](tests/spec/r6g9_3_empty_owned.pruv),
   [call argument](tests/spec/r6g9_3_empty_call_arg.pruv), [string operand](tests/spec/r6g9_3_empty_string_eq.pruv),
   [`ref str`](tests/spec/r6g9_3_empty_ref_str.pruv).
+- R-6g9-3a **Empty fixed tables (LG-REC-OUT LMAPCB-G1, 2026-12-04).** `[]` given an expected type `[T; 0]` (a `let`
+  with that annotation, a `[T; 0]` field or result) is the empty array literal, as hand Rust writes
+  `let names: [&str; 0] = [];`, so a generated `[str; N]` table also works when the source table is empty. It is
+  typed like any array literal of that type; a loop over it runs no body. `[]` elsewhere keeps R-6g9-3, including a
+  call argument for a `[T; 0]` parameter (bind it with a `let` first) and any position inside a contract (where a
+  fixed array field of a literal must stay a place).
+  Tests: [empty table](tests/spec/r6g9_3a_empty_table.pruv); reject [`[str; 1]`](tests/spec/r6g9_3a_nonempty_table.pruv),
+  [contract](tests/spec/r6g9_3a_contract_literal.pruv).
 - R-6g9-4 **Path liveness.** A borrow (a `ref` local or a borrowing-struct local) is live at a statement iff
   some control-flow path from that statement reaches a mention of the borrow before its `let` is reached again.
   Paths follow the statements: an `if` goes to either branch, a `match` to any arm, a loop head to its body or

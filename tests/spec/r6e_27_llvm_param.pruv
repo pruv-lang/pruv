@@ -1,0 +1,4 @@
+// spec: R-6e-27 reject (LG-SET-1: a HashSet stays a local on the LLVM backend; no set parameter or result)
+fn f(s: HashSet<i64>) -> i64 ! alloc {
+  return len(s);
+}

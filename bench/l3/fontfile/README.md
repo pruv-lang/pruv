@@ -7,7 +7,7 @@ Lair source: /Users/spica4345/Projects/lair at commit **657ef63e**, file `src/lo
 |---|---|
 | `sniffFont` | `sniff_font` gives an i64 kind: ttf 0, otf 1, woff2 2, null -1 |
 | `readName` (Mac Roman and UTF-16BE decoders, family pick, `.trim()`) | `mac_roman`, `utf16be`, `is_space`, `trim_ascii`, `read_name` (private) |
-| `readFontInfo` | `read_font_info` (private), with the entries `font_family`, `font_weight`, `font_italic` |
+| `readFontInfo` | `read_font_info` entry, returning `FontInfo { family: String, weight, italic }` by value (R-6f-16) |
 | `sfntTables` | `sfnt_tables` gives `FontTables` with `has_*`, `*_at`, `*_len` for name and OS/2 |
 | `woff2Layout` (base128, known tag index, transform rule) | `base128` over an `inout Cursor`, `tag_class_at`, `tag_class_of`, `woff2_layout` (private), with the entries `woff2_ok`, `woff2_data_at`, `woff2_data_length`, `woff2_count`, `woff2_table(i, f)` |
 
@@ -15,7 +15,7 @@ There is no IO; the file only reads bytes. The `FontTables` input of `readFontIn
 
 ## How to run
 ```
-python3 bench/l3/fontfile/run.py --only cases     # Node judge vs hand and Pruv on rs/rust and rs/llvm
+python3 bench/l3/fontfile/run.py --only cases     # Node judge vs hand and Pruv on rs/rust (rs/llvm: LGRECOUT-L1)
 python3 bench/l3/fontfile/run.py --only mutants   # 13 string mutants of root.pruv
 python3 bench/l3/fontfile/run.py --only perf      # M = 1e4, L = 1e6 cells vs hand
 ```
@@ -30,7 +30,9 @@ python3 bench/l3/fontfile/run.py --only perf      # M = 1e4, L = 1e6 cells vs ha
 - **LG-5:** there are no module-level tables, so `KNOWN_TAGS` (63 names) is a local array inside `tag_class_at` and `tag_class_of`.
 - **LG-10 family:** an optional field becomes a has flag plus a value.
 - **LG-11 family:** `Option<Woff2Layout>` holds a Vec and cannot cross an entry. The entries are an ok flag and one entry per field. `woff2_table(b, i, f)` gives class 0/1 (`name` or not), then offset, then length.
-- **LMAPAH-G1 (new):** a struct with an owned `String` field is refused as an entry result. So `FontInfo` stays private and there is one entry per field. Each entry re-parses its input; perf measures `font_family` only.
+- **LMAPAH-G1 (closed by R-6f-16, LG-REC-OUT 2026-12-04):** `read_font_info` is one entry that returns `FontInfo` with its owned
+  `String` by value, as the hand port does. rs/rust only: rs/llvm refuses the entry (`codegen/unsupported_type`) until lane L
+  follow-up LGRECOUT-L1, so `run.py` runs this cell on rs/rust only for now. Perf `family` reads `read_font_info(..).family`.
 
 ## Intent / bug / accident
 - **Intent:**
@@ -84,3 +86,7 @@ The generated Rust has the same functions, loops, branches and allocation spots 
   of 9, allocations equal (780/780, 78125/78125): family rs/llvm 1.528 (M) / 1.533 (L), rs/rust 1.205 / 1.167
   (sniff 0.886 / 0.967, sfnt 1.021 / 1.048, woff2 0.719 / 0.825 on rs/llvm). The rest of the gap (per-push guards,
   `chars()` decode) is carried in work/lgllvm3 NOTES; the rs/rust half is not in this bundle.
+- **LG-REC-OUT (2026-12-04), one struct-result entry:** cases on the Mac, rs/rust: 3606 cases (K 251, I 1713, S 774,
+  W 868), **0 unexplained differences**, KD-1 209. Perf on the PC Linux lane, rs/rust, median of 9, hand and Pruv now
+  alternate per round, allocations equal, check sums equal: family **1.004 (M) / 1.062 (L)** (was 1.205 / 1.167 with three
+  per-field entries), sniff 0.927 / 1.023, sfnt 0.916 / 1.010, woff2 0.868 / 0.881. rs/llvm is owed until LGRECOUT-L1.

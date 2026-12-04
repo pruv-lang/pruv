@@ -41,9 +41,8 @@ macro_rules! show {
             use super::super::{hex, Out};
             pub fn sniff(b: &[u8]) -> String { m::sniff_font(b).to_string() }
             pub fn info(hn: bool, name: &[u8], ho: bool, os2: &[u8]) -> String {
-                let family = m::font_family(hn, name, ho, os2);
-                format!("{} {} {}", hex(&family.bytes()), m::font_weight(hn, name, ho, os2),
-                        if m::font_italic(hn, name, ho, os2) { 1 } else { 0 })
+                let info = m::read_font_info(hn, name, ho, os2);
+                format!("{} {} {}", hex(&info.family.bytes()), info.weight, if info.italic { 1 } else { 0 })
             }
             pub fn sfnt(b: &[u8]) -> String {
                 let t = m::sfnt_tables(b);
@@ -159,27 +158,33 @@ fn perf(rounds: usize, n: usize) {
     let lanes: [(&str, &dyn Fn() -> u64); 8] = [
         ("sniff_hand", &|| x.heads.iter().map(|b| (hand::sniff_font(black_box(b)) + 1) as u64).sum()),
         ("sniff_pruv", &|| x.heads.iter().map(|b| (sol::sniff_font(black_box(b)) + 1) as u64).sum()),
-        ("family_hand", &|| x.names.iter().map(|b| hand::font_family(true, black_box(b), true, &x.os2).n() as u64).sum()),
-        ("family_pruv", &|| x.names.iter().map(|b| sol::font_family(true, black_box(b), true, &x.os2).n() as u64).sum()),
+        ("family_hand", &|| x.names.iter().map(|b| hand::read_font_info(true, black_box(b), true, &x.os2).family.n() as u64).sum()),
+        ("family_pruv", &|| x.names.iter().map(|b| sol::read_font_info(true, black_box(b), true, &x.os2).family.n() as u64).sum()),
         ("sfnt_hand", &|| x.sfnts.iter().map(|b| { let t = hand::sfnt_tables(black_box(b)); (t.name_at + t.os2_len) as u64 }).sum()),
         ("sfnt_pruv", &|| x.sfnts.iter().map(|b| { let t = sol::sfnt_tables(black_box(b)); (t.name_at + t.os2_len) as u64 }).sum()),
         ("woff2_hand", &|| x.woffs.iter().map(|b| (hand::woff2_data_at(black_box(b)) + hand::woff2_count(b)) as u64).sum()),
         ("woff2_pruv", &|| x.woffs.iter().map(|b| (sol::woff2_data_at(black_box(b)) + sol::woff2_count(b)) as u64).sum()),
     ];
-    for (name, f) in lanes.iter() {
-        black_box(f());
-        let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut sum = 0;
+    // hand and Pruv alternate per round so machine drift hits both lanes alike
+    for pair in lanes.chunks(2) {
+        for (_, f) in pair.iter() { black_box(f()); }
+        let mut times = [Vec::new(), Vec::new()];
+        let mut allocs = [0u64; 2];
+        let mut sums = [0u64; 2];
         for _ in 0..rounds {
-            let t = Instant::now();
-            sum = black_box(f());
-            times.push(t.elapsed().as_nanos());
+            for (k, (_, f)) in pair.iter().enumerate() {
+                let a0 = ALLOCS.load(Ordering::Relaxed);
+                let t = Instant::now();
+                sums[k] = black_box(f());
+                times[k].push(t.elapsed().as_nanos());
+                allocs[k] += ALLOCS.load(Ordering::Relaxed) - a0;
+            }
         }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
-            m as f64 / n as f64);
+        for (k, (name, _)) in pair.iter().enumerate() {
+            let m = median(std::mem::take(&mut times[k]));
+            println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{},\"check\":{}}}",
+                m as f64 / n as f64, allocs[k] / rounds as u64, sums[k]);
+        }
     }
 }
 

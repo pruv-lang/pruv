@@ -161,14 +161,14 @@ fn read_name(table: &[u8]) -> String {
     }
 }
 
-struct FontInfo {
-    family: String,
-    weight: i64,
-    italic: bool,
+pub struct FontInfo {
+    pub family: String,
+    pub weight: i64,
+    pub italic: bool,
 }
 
 // readFontInfo(tables): FontTables is two fixed keys, so each table is a has flag and its bytes.
-fn read_font_info(has_name: bool, name: &[u8], has_os2: bool, os2: &[u8]) -> FontInfo {
+pub fn read_font_info(has_name: bool, name: &[u8], has_os2: bool, os2: &[u8]) -> FontInfo {
     let mut weight: i64 = 400;
     let mut italic = false;
     if has_os2 && os2.len() >= 64 {
@@ -180,22 +180,6 @@ fn read_font_info(has_name: bool, name: &[u8], has_os2: bool, os2: &[u8]) -> Fon
     }
     let family = if has_name { read_name(name) } else { String::new() };
     FontInfo { family, weight, italic }
-}
-
-// A record with an owned String field cannot be a Pruv entry result (LMAPAH-G1): one entry per field, as root.pruv.
-pub fn font_family(has_name: bool, name: &[u8], has_os2: bool, os2: &[u8]) -> String {
-    let info = read_font_info(has_name, name, has_os2, os2);
-    info.family
-}
-
-pub fn font_weight(has_name: bool, name: &[u8], has_os2: bool, os2: &[u8]) -> i64 {
-    let info = read_font_info(has_name, name, has_os2, os2);
-    info.weight
-}
-
-pub fn font_italic(has_name: bool, name: &[u8], has_os2: bool, os2: &[u8]) -> bool {
-    let info = read_font_info(has_name, name, has_os2, os2);
-    info.italic
 }
 
 // sfntTables: the name and OS/2 sub-arrays as offset/length into bytes (a view result cannot cross an entry: LG-3).

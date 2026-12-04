@@ -1,0 +1,21 @@
+{
+  "gen_contains": [
+    ".as_bytes() == \".ts\".as_bytes())"
+  ],
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "true false false true false"
+    ]
+  }
+}

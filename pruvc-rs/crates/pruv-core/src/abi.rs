@@ -776,7 +776,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 // LMAPAP-P1: the `__typed` entry (the Rust binding's `&[String]` views: type-valid UTF-8, len == cap,
                 // non-null data) drops the element descriptor and UTF-8 calls above and keeps only this inline
                 // length bound (here it repeats the descriptor check's bound, so the raw entry is unchanged)
-                let msg = m.string("string length");
+                let msg = m.string("str length");
                 m.uses_repr = true;
                 pre.extend([
                     format!("{e}.big = icmp ugt i64 {e}.n, {}", 1u64 << 40),

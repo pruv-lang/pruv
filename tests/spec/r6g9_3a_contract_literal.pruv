@@ -1,0 +1,6 @@
+// spec: R-6g9-3a reject
+// Inside a contract `[]` is not rewritten to an array literal, so a [i64; 0] field stays a place-only field.
+struct S { a: [i64; 0], n: i64 }
+fn same(s: S, n: i64) -> bool { return s.n == n; }
+fn f(n: i64) -> i64 requires same(S { a: [], n: n }, n) { return n; }
+pub fn g(n: i64) -> i64 { return f(n); }

@@ -13,7 +13,11 @@
     ],
     "ll_contains": [
       ", 1099511627776\n  br i1 %t11, label %fail.",
-      "  %n.words = load i64, ptr %np.words\n  %r = call i64 @total__pruv_entry(ptr %a.words)"
+      "  %n.words = load i64, ptr %np.words\n  %r = call i64 @total__pruv_entry(ptr %a.words)",
+      "c\"str length\\00\""
+    ],
+    "ll_absent": [
+      "c\"string length\\00\""
     ]
   }
 }

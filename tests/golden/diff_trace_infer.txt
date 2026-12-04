@@ -1764,6 +1764,7 @@ must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: obl=0 1	--infer=3956
 must_reject|tests/must_reject/r6f_11_u16_option_result.pruv	1 case: obl=0 1	--infer=399b441bea12
 must_reject|tests/must_reject/r6f_12_inout_vec_string.pruv	1 case: obl=0 1	--infer=5ac3f6819d42
 must_reject|tests/must_reject/r6f_12_option_vec_string.pruv	1 case: obl=0 1	--infer=87e2c61265ef
+must_reject|tests/must_reject/r6f_16_option_vec_field.pruv	1 case: obl=0 1	--infer=03ef10492cb1
 must_reject|tests/must_reject/r6f_7_escape.pruv	1 case: obl=0 1	--infer=f805ae6c9df4
 must_reject|tests/must_reject/r6f_7_from_dup.pruv	1 case: obl=0 1	--infer=23a41c75f46c
 must_reject|tests/must_reject/r6f_7_from_empty.pruv	1 case: obl=0 1	--infer=8163f5fda385
@@ -2642,6 +2643,7 @@ runtime|tests/runtime/lgaps18_word_mask.pruv	1 case: obl=78 1	--infer=58bde64c31
 runtime|tests/runtime/lgaps20_option_fixed.pruv	1 case: obl=30 1	--infer=bdfd8926748b
 runtime|tests/runtime/lgaps9_str_bytes.pruv	1 case: obl=24 1	--infer=27469618b143
 runtime|tests/runtime/lgllvm5_take_bytes_fail.pruv	1 case: obl=3 1	--infer=8c4ee4b10982
+runtime|tests/runtime/lgset1_set.pruv	1 case: obl=141 1	--infer=17a2e959d08e
 runtime|tests/runtime/m12_09_u64_enum.pruv	1 case: obl=13 1	--infer=9b4882ed006b
 runtime|tests/runtime/p12h_owned.pruv	1 case: obl=0 1	--infer=29e7d836a040
 runtime|tests/runtime/p12h_requires.pruv	1 case: obl=1 1	--infer=24023df5c95b

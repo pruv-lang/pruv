@@ -1,0 +1,22 @@
+{
+  "gen_contains": [
+    "pub struct Info { pub family: ::std::string::String, pub style: ::std::option::Option<::std::string::String>, pub weight: i64, pub italic: bool }",
+    "pub fn info(n: i64, name: &str) -> Info"
+  ],
+  "run": {
+    "backends": [
+      "rust"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "Inter Some(\"Bold\") 700 true",
+      "\"\" None 400 false"
+    ]
+  }
+}
