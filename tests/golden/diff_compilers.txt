@@ -1000,7 +1000,7 @@ must_reject|must_reject/g7_v_stale_contents.pruv	2 cases: exit 2	llvm=dd1707b1bc
 must_reject|must_reject/g7_v_u8_requires.pruv	2 cases: exit 2	llvm=89e2356bc6de	rust=89e2356bc6de
 must_reject|must_reject/g9_buffer_nonfresh_assign.pruv	2 cases: exit 2	llvm=7c9332275245	rust=7c9332275245
 must_reject|must_reject/g9_buffer_nonfresh_ctor.pruv	2 cases: exit 2	llvm=44c150ec98e6	rust=44c150ec98e6
-must_reject|must_reject/g9_contract_buffer_copy.pruv	2 cases: exit 2	llvm=bdd5e6a96345	rust=65b8d993d8c7
+must_reject|must_reject/g9_contract_buffer_copy.pruv	2 cases: exit 2	llvm=e409b6f4ab5d	rust=65b8d993d8c7
 must_reject|must_reject/g9_dec_bool.pruv	2 cases: exit 2	llvm=fe06e9f10875	rust=fe06e9f10875
 must_reject|must_reject/g9_dec_dup.pruv	2 cases: exit 2	llvm=96a686cfe5ea	rust=96a686cfe5ea
 must_reject|must_reject/g9_dec_empty.pruv	2 cases: exit 2	llvm=2c377cbd81dc	rust=2c377cbd81dc
@@ -1855,6 +1855,7 @@ must_reject|must_reject/r6f_7_utf8_invalid.pruv	2 cases: exit 2	llvm=1a0c3cd392f
 must_reject|must_reject/r6f_8_option_param.pruv	2 cases: exit 2	llvm=688027feb4a7	rust=688027feb4a7
 must_reject|must_reject/r6f_8_string_error.pruv	2 cases: exit 2	llvm=9ca4f4ea50a2	rust=9ca4f4ea50a2
 must_reject|must_reject/r6f_9_inout_vec_string.pruv	2 cases: exit 2	llvm=306fe407e2ed	rust=306fe407e2ed
+must_reject|must_reject/r6g8_3_branch_let_scope.pruv	2 cases: exit 2	llvm=d59aa2b24a9f	rust=d59aa2b24a9f
 must_reject|must_reject/r6g9_22_arm_name.pruv	2 cases: exit 2	llvm=178b9f7258df	rust=178b9f7258df
 must_reject|must_reject/r6g9_22_decreases_targ.pruv	2 cases: exit 2	llvm=4688f9a2feac	rust=4688f9a2feac
 must_reject|must_reject/r6g9_22_dup_name.pruv	2 cases: exit 2	llvm=fd4b459aca8f	rust=fd4b459aca8f
@@ -1893,7 +1894,7 @@ must_reject|must_reject/r6p19_u16_result.pruv	2 cases: exit 2	llvm=6ab2f10aa7c9	
 must_reject|must_reject/r6p19_user_root.pruv	2 cases: exit 2	llvm=adc9cfcfb358	rust=adc9cfcfb358
 must_reject|must_reject/r6p_13_result_string.pruv	2 cases: exit 2	llvm=5834d759b5a8	rust=5834d759b5a8
 must_reject|must_reject/r6p_14_struct_vec_inout.pruv	2 cases: exit 2	llvm=f674100f0164	rust=f674100f0164
-must_reject|must_reject/r6p_8_raw_c.pruv	2 cases: exit 2	llvm=38c224b8ec1e	rust=edbda447cf1b
+must_reject|must_reject/r6p_8_raw_c.pruv	2 cases: exit 2	llvm=e4cd1f8ac99a	rust=edbda447cf1b
 must_reject|must_reject/r6p_8_scalar_inout.pruv	2 cases: exit 2	llvm=f98f76d2da9e	rust=f98f76d2da9e
 must_reject|must_reject/r6p_8_state_invariant.pruv	2 cases: exit 2	llvm=96f7e71e3eea	rust=96f7e71e3eea
 must_reject|must_reject/r6p_8_state_position.pruv	2 cases: exit 2	llvm=a01ac2b743fe	rust=a01ac2b743fe
@@ -1904,8 +1905,9 @@ must_reject|must_reject/r6p_8_vec_inout.pruv	2 cases: exit 2	llvm=4290877c8a6c	r
 must_reject|must_reject/r6p_8_vec_invariant.pruv	2 cases: exit 2	llvm=7b3a86a922b2	rust=7b3a86a922b2
 must_reject|must_reject/r6p_8_vec_nested.pruv	2 cases: exit 2	llvm=be65527a98ff	rust=be65527a98ff
 must_reject|must_reject/r6p_8_vec_u16.pruv	2 cases: exit 2	llvm=152df0747489	rust=152df0747489
-must_reject|must_reject/r6p_9_raw_u8.pruv	2 cases: exit 2	llvm=e54febf0e682	rust=0cc698c0d485
+must_reject|must_reject/r6p_9_raw_u8.pruv	2 cases: exit 2	llvm=7ae5f54b079a	rust=0cc698c0d485
 must_reject|must_reject/r6t_4d_fixed_inout_push.pruv	2 cases: exit 2	llvm=9a96aab932c8	rust=9a96aab932c8
+must_reject|must_reject/r6z1_14_reserved_round.pruv	2 cases: exit 2	llvm=70bcc1a8d4bc	rust=70bcc1a8d4bc
 must_reject|must_reject/r6z1_arr_index.pruv	2 cases: exit 2	llvm=abbe00bb3ec8	rust=abbe00bb3ec8
 must_reject|must_reject/r6z1_arr_search.pruv	2 cases: exit 2	llvm=21adcc1c0e67	rust=21adcc1c0e67
 must_reject|must_reject/r6z1_arr_sort.pruv	2 cases: exit 2	llvm=7a49384ceb09	rust=7a49384ceb09
@@ -1931,7 +1933,7 @@ must_reject|must_reject/r6z1_host_opt_field.pruv	2 cases: exit 2	llvm=e809f100df
 must_reject|must_reject/r6z1_key.pruv	2 cases: exit 2	llvm=2720722b8b25	rust=2720722b8b25
 must_reject|must_reject/r6z1_key_nested.pruv	2 cases: exit 2	llvm=08494fd33ea5	rust=08494fd33ea5
 must_reject|must_reject/r6z1_key_option.pruv	2 cases: exit 2	llvm=7787355e1085	rust=7787355e1085
-must_reject|must_reject/r6z1_lerp_hi.pruv	2 cases: exit 2	llvm=1b7cd5ad6ede	rust=1b7cd5ad6ede
+must_reject|must_reject/r6z1_lerp_hi.pruv	2 cases: exit 2	llvm=74c4017b727f	rust=74c4017b727f
 must_reject|must_reject/r6z1_literal_inf.pruv	2 cases: exit 2	llvm=d0ab0fa6e3fb	rust=d0ab0fa6e3fb
 must_reject|must_reject/r6z1_map_updated.pruv	2 cases: exit 2	llvm=f968b2e79130	rust=f968b2e79130
 must_reject|must_reject/r6z1_map_updated_generic.pruv	2 cases: exit 2	llvm=7b79a3f73251	rust=7b79a3f73251
@@ -2191,7 +2193,7 @@ must_reject|must_reject/sdl34_fm_plain_param.pruv	2 cases: exit 2	llvm=0b2c4b16c
 must_reject|must_reject/sdl34_fm_reuse_moved_field.pruv	2 cases: exit 2	llvm=c2fe90be4e84	rust=c2fe90be4e84
 must_reject|must_reject/sdl34_fm_whole_after_move.pruv	2 cases: exit 2	llvm=3a4c752ffc5d	rust=3a4c752ffc5d
 must_reject|must_reject/sdl34_str_hop_read_param.pruv	2 cases: exit 2	llvm=a3efcff17d99	rust=a3efcff17d99
-must_reject|must_reject/sdl34_tz_jump_past.pruv	2 cases: exit 2	llvm=6f82ce943b0e	rust=6f82ce943b0e
+must_reject|must_reject/sdl34_tz_jump_past.pruv	2 cases: exit 2	llvm=9417f862ef50	rust=9417f862ef50
 must_reject|must_reject/sdl34_tz_next_bit.pruv	2 cases: exit 2	llvm=2e0bc60213b4	rust=2e0bc60213b4
 must_reject|must_reject/sdl34_tz_zero_arg.pruv	2 cases: exit 2	llvm=6e0a9476c828	rust=6e0a9476c828
 must_reject|must_reject/sdl34_vec_reverse_elem.pruv	2 cases: exit 2	llvm=e4107ed1e95d	rust=e4107ed1e95d
@@ -4198,5 +4200,3 @@ runtime|runtime/t0_r03_len_edge [--no-verify --trust-callers]	2 cases: exit 2	ll
 runtime|runtime/t0_r03_len_edge [--no-verify]	2 cases: exit 2	llvm=23a132eb46d2	rust=ba022809e734
 runtime|runtime/t0_r03_len_edge [--trust-callers]	2 cases: exit 2	llvm=0b47de8a7861	rust=f744ee6a2e92
 runtime|runtime/t0_r03_len_edge [default]	2 cases: exit 2	llvm=eac33ca480f2	rust=b1c514227acf
-must_reject|must_reject/r6g8_3_branch_let_scope.pruv	2 cases: exit 2	llvm=d59aa2b24a9f	rust=d59aa2b24a9f
-must_reject|must_reject/r6z1_14_reserved_round.pruv	2 cases: exit 2	llvm=70bcc1a8d4bc	rust=70bcc1a8d4bc
