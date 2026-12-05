@@ -1,0 +1,364 @@
+// Decision rules from Lair 50cca85c.
+pub pred fn js_space(b: str, k: i64) -> bool {
+    return 0 <= k && k < len(b) && (
+        b[k] == 32 || (b[k] >= 9 && b[k] <= 13)
+        || (k + 1 < len(b) && b[k] == 194 && b[k + 1] == 160)
+        || (k + 2 < len(b) && (
+            (b[k] == 225 && b[k + 1] == 154 && b[k + 2] == 128)
+            || (b[k] == 226 && b[k + 1] == 128 && b[k + 2] >= 128
+                && (b[k + 2] <= 138 || b[k + 2] == 168 || b[k + 2] == 169 || b[k + 2] == 175))
+            || (b[k] == 226 && b[k + 1] == 129 && b[k + 2] == 159)
+            || (b[k] == 227 && b[k + 1] == 128 && b[k + 2] == 128)
+            || (b[k] == 239 && b[k + 1] == 187 && b[k + 2] == 191))));
+}
+
+fn space_len(b: str, k: i64) -> i64
+  requires 0 <= k && k < len(b)
+  ensures 0 <= result && result <= 3 && k + result <= len(b)
+  ensures (result > 0) == js_space(b, k)
+  ensures result == 1 ==> b[k] < 128
+  ensures result >= 2 ==> b[k] >= 192
+  ensures result > 0 ==> is_char_boundary(b, k + result)
+  ensures (b[k] == 32 || (b[k] >= 9 && b[k] <= 13)) ==> result == 1
+  ensures (b[k] >= 33 && b[k] < 128) ==> result == 0
+{
+  let n: i64 = len(b);
+  let c: i64 = b[k];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < n && b[k + 1] == 160 {
+    return 2;
+  }
+  if k + 2 >= n {
+    return 0;
+  }
+  let c1: i64 = b[k + 1];
+  let c2: i64 = b[k + 2];
+  if c == 225 && c1 == 154 && c2 == 128 {
+    return 3;
+  }
+  if c == 226 && c1 == 128 && (c2 <= 138 || c2 == 168 || c2 == 169 || c2 == 175) && c2 >= 128 {
+    return 3;
+  }
+  if c == 226 && c1 == 129 && c2 == 159 {
+    return 3;
+  }
+  if c == 227 && c1 == 128 && c2 == 128 {
+    return 3;
+  }
+  if c == 239 && c1 == 187 && c2 == 191 {
+    return 3;
+  }
+  return 0;
+}
+
+pub fn failure_code(kind: str) -> i64
+    ensures (result == 1) == string_eq(kind, "usage-limit")
+    ensures (result == 2) == string_eq(kind, "context-window")
+    ensures (result == 3) == string_eq(kind, "retry-later")
+    ensures (result == 4) == string_eq(kind, "auth")
+    ensures (result == 5) == string_eq(kind, "policy")
+    ensures (result == 6) == string_eq(kind, "sandbox")
+    ensures 1 <= result && result <= 7
+{
+    if string_eq(kind, "usage-limit") { return 1; }
+    if string_eq(kind, "context-window") { return 2; }
+    if string_eq(kind, "retry-later") { return 3; }
+    if string_eq(kind, "auth") { return 4; }
+    if string_eq(kind, "policy") { return 5; }
+    if string_eq(kind, "sandbox") { return 6; }
+    return 7;
+}
+
+pub fn auth_place_code(has_accounts: bool) -> i64
+    ensures has_accounts ==> result == 1
+    ensures !has_accounts ==> result == 0
+{
+    if has_accounts { return 1; }
+    return 0;
+}
+
+pub fn plan_prefix(b: str, start: i64) -> bool
+    ensures result == (0 <= start && start <= len(b) && len(b) - start >= 4 && b[start] == 91 && (b[start + 1] == 32 || b[start + 1] == 62) && b[start + 2] == 93)
+{
+    return 0 <= start && start <= len(b) && len(b) - start >= 4 && b[start] == 91 && (b[start + 1] == 32 || b[start + 1] == 62)
+        && b[start + 2] == 93;
+}
+
+pub fn plan_line_open(line: str) -> bool
+    ensures result == (plan_prefix(line, 0) && js_space(line, 3))
+{
+    return plan_prefix(line, 0) && space_len(line, 3) > 0;
+}
+
+struct Range { first: i64, last: i64 }
+
+fn trim_range(b: str, start: i64, end: i64) -> Range
+    requires 0 <= start && start <= end && end <= len(b)
+    ensures start <= result.first && result.first <= result.last && result.last <= end
+    ensures (start < end && b[start] >= 33 && b[start] < 128) ==> result.first == start && result.last > start
+{
+    let mut first: i64 = end;
+    let mut last: i64 = end;
+    let mut i: i64 = start;
+    while i < end
+        invariant start <= i && i <= end
+        invariant (first == end && last == end) || (start <= first && first < last && last <= i)
+        invariant (i > start && b[start] >= 33 && b[start] < 128) ==> first == start && last > start
+        decreases end - i
+    {
+        let width: i64 = space_len(b, i);
+        if width == 0 || width > end - i {
+            if first == end { first = i; }
+            last = i + 1;
+            i = i + 1;
+        } else {
+            i = i + width;
+        }
+    }
+    return Range { first: first, last: last };
+}
+
+fn line_range(b: str, start: i64, end: i64) -> Range
+    requires 0 <= start && start <= end && end <= len(b)
+    ensures start <= result.first && result.first <= result.last && result.last <= end
+    ensures (end - start < 4 || !plan_prefix(b, start)) ==> result.first == result.last
+    ensures (end - start == 5 && plan_prefix(b, start) && b[start + 3] == 32 && b[start + 4] >= 33 && b[start + 4] < 128) ==> result.first == start + 4 && result.last == end
+{
+    if end - start >= 4 && plan_prefix(b, start) {
+        let width: i64 = space_len(b, start + 3);
+        if width > 0 && width <= end - (start + 3) {
+            return trim_range(b, start + 3 + width, end);
+        }
+    }
+    return Range { first: end, last: end };
+}
+
+pub fn unfinished_ranges(detail: str) -> Vec<i64> ! alloc
+    requires len(detail) < 536870909
+    ensures len(result) % 2 == 0
+    ensures len(detail) < 4 ==> len(result) == 0
+    ensures (len(detail) == 5 && plan_prefix(detail, 0) && detail[3] == 32 && detail[4] >= 33 && detail[4] < 128) ==> len(result) == 2 && result[0] == 4 && result[1] == 5
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut start: i64 = 0;
+    let mut end: i64 = 0;
+    while end <= len(detail)
+        invariant 0 <= start && start <= end && end <= len(detail)
+        invariant len(out) <= 2 * start && len(out) % 2 == 0
+        invariant len(detail) < 4 ==> len(out) == 0
+        invariant (len(detail) == 5 && plan_prefix(detail, 0) && detail[3] == 32 && detail[4] >= 33 && detail[4] < 128) ==> start == 0
+        decreases len(detail) + 1 - end
+    {
+        if end == len(detail) || detail[end] == 10 {
+            let range: Range = line_range(detail, start, end);
+            if range.first < range.last {
+                out = vec_push::<i64>(move out, range.first);
+                out = vec_push::<i64>(move out, range.last);
+            }
+            if end == len(detail) { return move out; }
+            start = end + 1;
+        }
+        end = end + 1;
+    }
+    return move out;
+}
+
+pub fn command_class(declined: bool, has_action: bool) -> i64
+    ensures (result == 0) == declined
+    ensures (result == 1) == (!declined && !has_action)
+    ensures (result == 2) == (!declined && has_action)
+{
+    if declined { return 0; }
+    if has_action { return 2; }
+    return 1;
+}
+
+pub struct CommandCounts { total: i64, ran: i64, looked: i64, declined: i64 }
+
+pub fn command_counts(is_command: [bool], declined: [bool], has_action: [bool]) -> CommandCounts
+    requires len(is_command) == len(declined) && len(is_command) == len(has_action)
+    ensures result.total == count(j in 0..len(is_command): is_command[j])
+    ensures result.ran == count(j in 0..len(is_command): is_command[j] && !declined[j] && !has_action[j])
+    ensures result.looked == count(j in 0..len(is_command): is_command[j] && !declined[j] && has_action[j])
+    ensures result.declined == count(j in 0..len(is_command): is_command[j] && declined[j])
+{
+    let mut total: i64 = 0;
+    let mut ran: i64 = 0;
+    let mut looked: i64 = 0;
+    let mut refused: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(is_command)
+        invariant 0 <= i && i <= len(is_command)
+        invariant 0 <= total && total <= i && 0 <= ran && ran <= i && 0 <= looked && looked <= i && 0 <= refused && refused <= i
+        invariant total == count(j in 0..i: is_command[j])
+        invariant ran == count(j in 0..i: is_command[j] && !declined[j] && !has_action[j])
+        invariant looked == count(j in 0..i: is_command[j] && !declined[j] && has_action[j])
+        invariant refused == count(j in 0..i: is_command[j] && declined[j])
+        decreases len(is_command) - i
+    {
+        if is_command[i] {
+            total = total + 1;
+            let class: i64 = command_class(declined[i], has_action[i]);
+            if class == 0 { refused = refused + 1; }
+            else if class == 1 { ran = ran + 1; }
+            else { looked = looked + 1; }
+        }
+        i = i + 1;
+    }
+    return CommandCounts { total: total, ran: ran, looked: looked, declined: refused };
+}
+
+pub fn changed_source(has_checkpoint: bool, n_changes: i64) -> i64
+    ensures (result == 0) == has_checkpoint
+    ensures (result == 1) == (!has_checkpoint && n_changes > 0)
+    ensures (result == 2) == (!has_checkpoint && n_changes <= 0)
+{
+    if has_checkpoint { return 0; }
+    if n_changes > 0 { return 1; }
+    return 2;
+}
+
+pub fn file_counted(source: i64, has_added: bool, has_removed: bool) -> bool
+    ensures result == (source == 1 || (source == 0 && has_added && has_removed))
+{
+    return source == 1 || (source == 0 && has_added && has_removed);
+}
+
+// Set insertion takes ownership of the key (LMAPDO-G1).
+fn own(text: str) -> String ! alloc
+    ensures string_eq(result, text)
+{
+    return string_from(text);
+}
+
+pub fn outside_indices(base: Vec<String>, result_paths: Vec<String>, is_changed: [bool]) -> Vec<i64> ! alloc
+    requires len(base) < 1073741824 && len(result_paths) < 1073741824
+    requires len(result_paths) == len(is_changed)
+    ensures len(result) <= len(result_paths)
+    ensures forall j in 1..len(result): result[j - 1] < result[j]
+    ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(result_paths) && is_changed[result[j]]
+    ensures len(base) == 0 ==> len(result) == count(j in 0..len(is_changed): is_changed[j])
+{
+    let mut have: HashSet<String> = set_new::<String>();
+    let mut i: i64 = 0;
+    while i < len(base)
+        invariant 0 <= i && i <= len(base) && len(have) <= i
+        invariant len(base) == 0 ==> (forall j in 0..len(result_paths): !set_contains::<String>(have, result_paths[j]))
+        decreases len(base) - i
+    {
+        let key: String = own(vec_get::<String>(base, i));
+        let _fresh: bool = set_insert::<String>(inout have, move key);
+        i = i + 1;
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    i = 0;
+    while i < len(result_paths)
+        invariant 0 <= i && i <= len(result_paths) && len(out) <= i
+        invariant len(base) == 0 ==> (forall j in 0..len(result_paths): !set_contains::<String>(have, result_paths[j]))
+        invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i && is_changed[out[j]]
+        invariant forall j in 1..len(out): out[j - 1] < out[j]
+        invariant len(base) == 0 ==> len(out) == count(j in 0..i: is_changed[j])
+        decreases len(result_paths) - i
+    {
+        if is_changed[i] && !set_contains::<String>(have, vec_get::<String>(result_paths, i)) {
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn path_separator(byte: i64) -> bool
+    ensures result == (byte == 47 || byte == 92)
+{
+    return byte == 47 || byte == 92;
+}
+
+pub fn relative_start(path: str, root: str) -> i64
+    ensures 0 <= result && result <= len(path)
+    ensures result > 0 ==> path_separator(path[result - 1]) && result - 1 <= len(root)
+        && (forall j in 0..result - 1: path[j] == root[j])
+        && (forall j in result - 1..len(root): path_separator(root[j]))
+        && (result == 1 || !path_separator(root[result - 2]))
+    ensures forall k in 0..len(root) + 1: (k < len(path) && path_separator(path[k])
+        && (forall j in 0..k: path[j] == root[j])
+        && (forall j in k..len(root): path_separator(root[j]))
+        && (k == 0 || !path_separator(root[k - 1]))) ==> result == k + 1
+{
+    let mut n: i64 = len(root);
+    while n > 0 && path_separator(root[n - 1])
+        invariant 0 <= n && n <= len(root)
+        invariant forall j in n..len(root): path_separator(root[j])
+        decreases n
+    { n = n - 1; }
+    if n >= len(path) || !path_separator(path[n]) { return 0; }
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n < len(path)
+        invariant forall j in 0..i: path[j] == root[j]
+        decreases n - i
+    {
+        if path[i] != root[i] { return 0; }
+        i = i + 1;
+    }
+    return n + 1;
+}
+
+pub fn exit_code_label(has: bool, code: i64) -> i64
+    ensures (result == 0) == !has
+    ensures (result == 1) == (has && code == 2)
+    ensures (result == 2) == (has && code == 126)
+    ensures (result == 3) == (has && code == 127)
+    ensures (result == 4) == (has && code == 130)
+    ensures (result == 5) == (has && code == 137)
+    ensures (result == 6) == (has && code == 143)
+    ensures 0 <= result && result <= 7
+{
+    if !has { return 0; }
+    if code == 2 { return 1; }
+    if code == 126 { return 2; }
+    if code == 127 { return 3; }
+    if code == 130 { return 4; }
+    if code == 137 { return 5; }
+    if code == 143 { return 6; }
+    return 7;
+}
+
+pub fn plan_is_long(text: str) -> bool
+    ensures result == (count(j in 0..len(text): text[j] < 128 || text[j] >= 192)
+        + count(j in 0..len(text): text[j] >= 240) > 700
+        || count(j in 0..len(text): text[j] == 10) >= 14)
+{
+    let mut i: i64 = 0;
+    let mut units: i64 = 0;
+    let mut lines: i64 = 0;
+    while i < len(text)
+        invariant 0 <= i && i <= len(text) && 0 <= units && units <= 700 && 0 <= lines && lines < 14
+        invariant units == count(j in 0..i: text[j] < 128 || text[j] >= 192) + count(j in 0..i: text[j] >= 240)
+        invariant lines == count(j in 0..i: text[j] == 10)
+        invariant count(j in 0..len(text): text[j] < 128 || text[j] >= 192) == count(j in 0..i: text[j] < 128 || text[j] >= 192) + count(j in i..len(text): text[j] < 128 || text[j] >= 192)
+        invariant count(j in 0..len(text): text[j] >= 240) == count(j in 0..i: text[j] >= 240) + count(j in i..len(text): text[j] >= 240)
+        invariant count(j in 0..len(text): text[j] == 10) == count(j in 0..i: text[j] == 10) + count(j in i..len(text): text[j] == 10)
+        decreases len(text) - i
+    {
+        let c: i64 = text[i];
+        if c < 128 || c >= 192 { units = units + 1; }
+        if c >= 240 { units = units + 1; }
+        if c == 10 { lines = lines + 1; }
+        if units > 700 || lines >= 14 {
+            assert units == count(j in 0..i + 1: text[j] < 128 || text[j] >= 192) + count(j in 0..i + 1: text[j] >= 240);
+            assert lines == count(j in 0..i + 1: text[j] == 10);
+            assert 0 <= count(j in i + 1..len(text): text[j] < 128 || text[j] >= 192);
+            assert count(j in 0..len(text): text[j] < 128 || text[j] >= 192) == count(j in 0..i + 1: text[j] < 128 || text[j] >= 192) + count(j in i + 1..len(text): text[j] < 128 || text[j] >= 192);
+            assert 0 <= count(j in i + 1..len(text): text[j] >= 240);
+            assert count(j in 0..len(text): text[j] >= 240) == count(j in 0..i + 1: text[j] >= 240) + count(j in i + 1..len(text): text[j] >= 240);
+            assert 0 <= count(j in i + 1..len(text): text[j] == 10);
+            assert count(j in 0..len(text): text[j] == 10) == count(j in 0..i + 1: text[j] == 10) + count(j in i + 1..len(text): text[j] == 10);
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
