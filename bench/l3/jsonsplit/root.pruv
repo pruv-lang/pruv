@@ -1,0 +1,249 @@
+// Byte boundary scanner for Lair's jsonArrayElements.
+pub struct Split {
+    phase: i64,
+    first: bool,
+    opened: bool,
+    started: bool,
+    after_comma: bool,
+    depth: i64,
+    in_string: bool,
+    escape: bool,
+    overflow: bool,
+    size: i64,
+}
+
+pub fn new_split() -> Split
+    ensures result.phase == 0
+    ensures result.first == true
+    ensures result.opened == false
+    ensures result.started == false
+    ensures result.after_comma == false
+    ensures result.depth == 0
+    ensures result.in_string == false
+    ensures result.escape == false
+    ensures result.overflow == false
+    ensures result.size == 0
+{
+    return Split {
+        phase: 0, first: true, opened: false, started: false, after_comma: false,
+        depth: 0, in_string: false, escape: false, overflow: false, size: 0,
+    };
+}
+
+fn is_space(b: i64) -> bool
+    ensures result == (b == 32 || b == 9 || b == 10 || b == 13)
+{
+    return b == 32 || b == 9 || b == 10 || b == 13;
+}
+
+fn reset(inout state: Split) -> ()
+    ensures !state.started && state.depth == 0 && !state.in_string && !state.escape
+    ensures !state.overflow && state.size == 0
+    ensures state.phase == old(state).phase
+    ensures state.first == old(state).first
+    ensures state.opened == old(state).opened
+    ensures state.after_comma == old(state).after_comma
+{
+    state.started = false;
+    state.depth = 0;
+    state.in_string = false;
+    state.escape = false;
+    state.overflow = false;
+    state.size = 0;
+}
+
+fn add_size(inout state: Split, count: i64, max_bytes: i64) -> ()
+    requires 0 <= state.size && state.size <= 1099511627776
+    requires 0 <= count && count <= 1099511627776
+    requires 0 <= max_bytes && max_bytes <= 1099511627776
+    ensures 0 <= state.size && state.size <= 1099511627776
+    ensures state.overflow == (old(state).overflow || old(state).size + count > max_bytes)
+    ensures !state.overflow ==> state.size == old(state).size + count && state.size <= max_bytes
+    ensures state.phase == old(state).phase
+    ensures state.first == old(state).first
+    ensures state.opened == old(state).opened
+    ensures state.started == old(state).started
+    ensures state.after_comma == old(state).after_comma
+    ensures state.depth == old(state).depth
+    ensures state.in_string == old(state).in_string
+    ensures state.escape == old(state).escape
+{
+    if !state.overflow {
+        state.size = state.size + count;
+        if state.size > max_bytes {
+            state.overflow = true;
+            state.size = 0;
+        }
+    }
+}
+
+pub fn feed(inout state: Split, chunk: [u8], max_bytes: i64) -> Vec<i64> ! alloc
+    requires 0 <= max_bytes && max_bytes <= 1099511627776
+    requires len(chunk) <= 137438953472
+    requires 0 <= state.phase && state.phase <= 2
+    requires 0 <= state.depth && state.depth <= 4611686018427387904
+    requires 0 <= state.size && state.size <= 1099511627776
+    ensures 0 <= state.phase && state.phase <= 2
+    ensures 0 <= state.depth && state.depth <= 4611686018427387904
+    ensures 0 <= state.size && state.size <= 1099511627776
+    ensures len(result) % 3 == 0
+    ensures forall k in 0..len(result): k % 3 != 1 || (k + 1 < len(result) && 0 <= result[k] && result[k] <= result[k + 1] && result[k + 1] <= len(chunk))
+    ensures old(state).phase != 0 ==> len(result) == 0
+    ensures old(state).phase != 0 ==> state.phase == old(state).phase
+    ensures old(state).phase != 0 ==> state.first == old(state).first
+    ensures old(state).phase != 0 ==> state.opened == old(state).opened
+    ensures old(state).phase != 0 ==> state.started == old(state).started
+    ensures old(state).phase != 0 ==> state.after_comma == old(state).after_comma
+    ensures old(state).phase != 0 ==> state.depth == old(state).depth
+    ensures old(state).phase != 0 ==> state.in_string == old(state).in_string
+    ensures old(state).phase != 0 ==> state.escape == old(state).escape
+    ensures old(state).phase != 0 ==> state.overflow == old(state).overflow
+    ensures old(state).phase != 0 ==> state.size == old(state).size
+    ensures old(state).phase == 0 && state.phase != 0 ==> len(result) >= 3
+    ensures old(state).phase == 0 && state.phase == 0 && state.started ==> (state.overflow || state.size <= max_bytes)
+    ensures old(state).size <= max_bytes ==> (state.overflow || state.size <= max_bytes)
+    ensures old(state).phase == 0 && state.phase == 2 ==> len(result) == 3 && result[0] == 5 && result[1] == result[2]
+    ensures old(state).phase == 0 && state.phase == 1 ==> len(result) >= 3 && result[len(result) - 3] == 4 && result[len(result) - 2] == result[len(result) - 1]
+    ensures state.phase == 0 && state.started && !state.overflow ==> len(result) >= 3 && result[len(result) - 3] == 6 && result[len(result) - 1] == len(chunk)
+{
+    let mut w: Vec<i64> = vec_new::<i64>();
+    if state.phase != 0 {
+        return move w;
+    }
+    let n: usize = usize(len(chunk));
+    let mut i: usize = 0;
+    if state.first && n > 0 {
+        state.first = false;
+        if n >= 3 && chunk[0] == 239 && chunk[1] == 187 && chunk[2] == 191 {
+            i = 3;
+        }
+    }
+    let mut seg: usize = 0;
+    while i < n
+        invariant seg <= i && i <= n && i64(n) == len(chunk)
+        invariant state.phase == 0
+        invariant !state.opened ==> len(w) == 0
+        invariant 0 <= state.depth && state.depth <= 4611686018427387904
+        invariant 0 <= state.size && state.size <= 1099511627776
+        invariant old(state).size <= max_bytes ==> (state.overflow || state.size <= max_bytes)
+        invariant len(w) <= 6 * i64(i) && len(w) % 3 == 0
+        invariant forall k in 0..len(w): k % 3 != 1 || (k + 1 < len(w) && 0 <= w[k] && w[k] <= w[k + 1] && w[k + 1] <= len(chunk))
+        decreases n - i
+    {
+        let at: usize = i;
+        let b: i64 = chunk[at];
+        i = i + 1;
+        let mut kind: i64 = 0;
+        let mut start: usize = at;
+        let mut closes: bool = false;
+        if !state.opened {
+            if is_space(b) {
+                continue;
+            }
+            if b != 91 {
+                kind = 5;
+                state.phase = 2;
+            } else {
+                state.opened = true;
+            }
+        } else {
+            if !state.started {
+                if is_space(b) {
+                    continue;
+                }
+                if b == 93 {
+                    closes = true;
+                    if state.after_comma {
+                        kind = 2;
+                    }
+                } else if b == 44 {
+                    kind = 2;
+                    state.after_comma = true;
+                } else {
+                    state.started = true;
+                    seg = at;
+                    state.after_comma = false;
+                }
+            }
+            if state.started {
+                if state.in_string {
+                    if state.escape {
+                        state.escape = false;
+                    } else if b == 92 {
+                        state.escape = true;
+                    } else if b == 34 {
+                        state.in_string = false;
+                    }
+                } else if b == 34 {
+                    state.in_string = true;
+                } else if b == 91 || b == 123 {
+                    if state.depth < 4611686018427387904 {
+                        state.depth = state.depth + 1;
+                    }
+                } else if (b == 93 || b == 125) && state.depth > 0 {
+                    state.depth = state.depth - 1;
+                } else if state.depth == 0 && (b == 44 || b == 93) {
+                    add_size(inout state, i64(at - seg), max_bytes);
+                    kind = 1;
+                    if state.overflow {
+                        kind = 3;
+                    }
+                    start = seg;
+                    reset(inout state);
+                    closes = b == 93;
+                    state.after_comma = !closes;
+                }
+            }
+        }
+        if kind != 0 {
+            w = vec_push::<i64>(move w, kind);
+            w = vec_push::<i64>(move w, i64(start));
+            w = vec_push::<i64>(move w, i64(at));
+            assert len(w) % 3 == 0;
+            assert forall k in 0..len(w): k % 3 != 1 || (k + 1 < len(w) && 0 <= w[k] && w[k] <= w[k + 1] && w[k + 1] <= len(chunk));
+        }
+        if closes {
+            w = vec_push::<i64>(move w, 4);
+            w = vec_push::<i64>(move w, i64(at));
+            w = vec_push::<i64>(move w, i64(at));
+            assert len(w) % 3 == 0;
+            assert forall k in 0..len(w): k % 3 != 1 || (k + 1 < len(w) && 0 <= w[k] && w[k] <= w[k + 1] && w[k + 1] <= len(chunk));
+            state.phase = 1;
+        }
+        if state.phase != 0 {
+            return move w;
+        }
+    }
+    if state.started {
+        add_size(inout state, i64(n - seg), max_bytes);
+        if !state.overflow {
+            w = vec_push::<i64>(move w, 6);
+            w = vec_push::<i64>(move w, i64(seg));
+            w = vec_push::<i64>(move w, i64(n));
+            assert len(w) % 3 == 0;
+            assert forall k in 0..len(w): k % 3 != 1 || (k + 1 < len(w) && 0 <= w[k] && w[k] <= w[k + 1] && w[k + 1] <= len(chunk));
+        }
+    }
+    return move w;
+}
+
+pub fn end_of_input(state: Split) -> i64
+    requires 0 <= state.phase && state.phase <= 2
+    ensures (state.phase == 1) == (result == 0)
+    ensures (state.phase == 0) == (result == 1)
+    ensures (state.phase == 2) == (result == 2)
+{
+    if state.phase == 1 {
+        return 0;
+    }
+    if state.phase == 2 {
+        return 2;
+    }
+    return 1;
+}
+
+pub fn json_element_limit() -> i64
+    ensures result == 33554432
+{
+    return 33554432;
+}
