@@ -1,0 +1,257 @@
+// The end sentinel has rank zero, and every link advances in table order.
+lemma fn chain_rank(n: i64, row: i64, successor: i64) -> ()
+    requires 0 <= row && row < n
+    requires successor == -1 || (row < successor && successor < n)
+    ensures (n - successor) % (n + 1) < (n - row) % (n + 1)
+{
+    assert (n - row) % (n + 1) == n - row;
+    if successor == -1 {
+        assert (n - successor) % (n + 1) == 0;
+    } else {
+        assert (n - successor) % (n + 1) == n - successor;
+    }
+}
+
+// The scan has visited fewer than n rows of this root before this append.
+lemma fn append_room(n: i64, roots: i64, r: i64, row: i64, size: i64) -> ()
+    requires 0 <= r && r < roots && 0 <= row && row < n
+    requires n * roots <= 549755813888
+    requires size % 2 == 0 && size / 2 <= r * n + row
+    ensures size + 1 < 1099511627776
+{
+    assert (r + 1) * n <= roots * n;
+    assert r * n + row < (r + 1) * n;
+    assert size == 2 * (size / 2);
+}
+
+fn start_slack_ms() -> i64
+    ensures result == 2000
+{
+    return 2000;
+}
+
+fn eligible(has_start: bool, start: i64, low: i64, pid: i64, self_pid: i64, live: bool) -> bool
+    ensures result == (has_start && start >= low && pid != self_pid && !live)
+{
+    return has_start && start >= low && pid != self_pid && !live;
+}
+
+pub fn select(pids: [i64], pgids: [i64], has_start: [bool], starts: [i64],
+              leader: [bool], root_pids: [i64], has_ended: [bool], ended_at: [i64],
+              started_at: [i64], owner_running: [bool], live_pids: [i64], self_pid: i64) -> Vec<i64> ! alloc
+    requires len(pids) == len(pgids) && len(pids) == len(has_start) && len(pids) == len(starts)
+    requires len(root_pids) == len(leader) && len(root_pids) == len(has_ended)
+    requires len(root_pids) == len(ended_at) && len(root_pids) == len(started_at) && len(root_pids) == len(owner_running)
+    // Each root can walk at most one table length per pass.
+    requires len(pids) * len(root_pids) <= 549755813888
+    requires forall r in 0..len(root_pids): -9007199254740992 <= started_at[r] && started_at[r] <= 9007199254740992
+    requires forall r in 0..len(root_pids): -9007199254740992 <= ended_at[r] && ended_at[r] <= 9007199254740992
+    ensures len(result) % 2 == 0
+    ensures forall k in 0..len(result) / 2: 0 <= result[2 * k] && result[2 * k] < len(pids) &&
+        0 <= result[2 * k + 1] && result[2 * k + 1] < len(root_pids) &&
+        pgids[result[2 * k]] == root_pids[result[2 * k + 1]] &&
+        (has_start[result[2 * k]] && starts[result[2 * k]] >= started_at[result[2 * k + 1]] - 2000 &&
+            pids[result[2 * k]] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[result[2 * k]])) &&
+        (leader[result[2 * k + 1]] && has_ended[result[2 * k + 1]] && !owner_running[result[2 * k + 1]] &&
+        (forall t in 0..len(pids): pids[t] != root_pids[result[2 * k + 1]]) &&
+        (exists w in 0..len(pids): pgids[w] == root_pids[result[2 * k + 1]] && (has_start[w] && starts[w] >= started_at[result[2 * k + 1]] - 2000 &&
+                pids[w] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[w])) && starts[w] <= ended_at[result[2 * k + 1]] + 2000))
+    ensures forall k in 0..len(result) / 2: (forall q in 0..k: pids[result[2 * q]] != pids[result[2 * k]])
+    ensures forall a in 0..len(root_pids): (leader[a] && has_ended[a] && !owner_running[a] &&
+        (forall t in 0..len(pids): pids[t] != root_pids[a]) &&
+        (exists w in 0..len(pids): pgids[w] == root_pids[a] && (has_start[w] && starts[w] >= started_at[a] - 2000 &&
+                pids[w] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[w])) && starts[w] <= ended_at[a] + 2000)) ==>
+        (forall b in 0..len(pids): pgids[b] == root_pids[a] && (has_start[b] && starts[b] >= started_at[a] - 2000 &&
+            pids[b] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[b])) ==>
+            (exists k in 0..len(result) / 2: pids[result[2 * k]] == pids[b]))
+{
+    let n: i64 = len(pids);
+    let mut present: HashSet<i64> = set_new::<i64>();
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(present) <= i
+        invariant forall r in 0..len(root_pids): set_contains::<i64>(present, root_pids[r]) ==
+            (exists j in 0..i: pids[j] == root_pids[r])
+        decreases n - i
+    {
+        let inserted: bool = set_insert::<i64>(inout present, pids[i]);
+        i = i + 1;
+    }
+    let mut live: HashSet<i64> = set_new::<i64>();
+    i = 0;
+    while i < len(live_pids)
+        invariant 0 <= i && i <= len(live_pids) && len(live) <= i
+        invariant forall j in 0..n: set_contains::<i64>(live, pids[j]) ==
+            (exists l in 0..i: live_pids[l] == pids[j])
+        decreases len(live_pids) - i
+    {
+        let inserted: bool = set_insert::<i64>(inout live, live_pids[i]);
+        i = i + 1;
+    }
+
+    // Each map entry names the first row in the suffix already processed.
+    let mut heads: HashMap<i64, i64> = map_new::<i64, i64>();
+    let mut next: [i64] = alloc(n, -1);
+    i = n;
+    while i > 0
+        invariant 0 <= i && i <= n && len(heads) <= n - i && len(next) == n
+        invariant forall j in 0..n: (!is_some(map_lookup::<i64, i64>(heads, pgids[j])) ==>
+            (forall t in i..n: pgids[t] != pgids[j])) &&
+            (is_some(map_lookup::<i64, i64>(heads, pgids[j])) ==>
+                (i <= some_val(map_lookup::<i64, i64>(heads, pgids[j])) && some_val(map_lookup::<i64, i64>(heads, pgids[j])) < n &&
+                 pgids[some_val(map_lookup::<i64, i64>(heads, pgids[j]))] == pgids[j] &&
+                 (forall t in i..some_val(map_lookup::<i64, i64>(heads, pgids[j])): pgids[t] != pgids[j])))
+        invariant forall r in 0..len(root_pids): (!is_some(map_lookup::<i64, i64>(heads, root_pids[r])) ==>
+            (forall t in i..n: pgids[t] != root_pids[r])) &&
+            (is_some(map_lookup::<i64, i64>(heads, root_pids[r])) ==>
+                (i <= some_val(map_lookup::<i64, i64>(heads, root_pids[r])) && some_val(map_lookup::<i64, i64>(heads, root_pids[r])) < n &&
+                 pgids[some_val(map_lookup::<i64, i64>(heads, root_pids[r]))] == root_pids[r] &&
+                 (forall t in i..some_val(map_lookup::<i64, i64>(heads, root_pids[r])): pgids[t] != root_pids[r])))
+        invariant forall j in i..n:
+            (next[j] == -1 ==> (forall t in j + 1..n: pgids[t] != pgids[j])) &&
+            (next[j] != -1 ==> (j < next[j] && next[j] < n && pgids[next[j]] == pgids[j] &&
+                (forall t in j + 1..next[j]: pgids[t] != pgids[j])))
+        decreases i
+    {
+        i = i - 1;
+        let group: i64 = pgids[i];
+        match map_get::<i64, i64>(heads, group) {
+            Some(first) => { next[i] = first; }
+            None => { next[i] = -1; }
+        }
+        heads = map_insert::<i64, i64>(move heads, group, i);
+    }
+
+    let mut picked: HashSet<i64> = set_new::<i64>();
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut r: i64 = 0;
+    while r < len(root_pids)
+        invariant 0 <= r && r <= len(root_pids)
+        invariant len(out) % 2 == 0 && len(picked) <= len(out) / 2
+        invariant len(out) / 2 <= r * n
+        invariant forall j in 0..n: set_contains::<i64>(picked, pids[j]) ==
+            (exists k in 0..len(out) / 2: 0 <= out[2 * k] && out[2 * k] < n && pids[out[2 * k]] == pids[j])
+        invariant forall k in 0..len(out) / 2: 0 <= out[2 * k] && out[2 * k] < len(pids) &&
+            0 <= out[2 * k + 1] && out[2 * k + 1] < len(root_pids) &&
+            pgids[out[2 * k]] == root_pids[out[2 * k + 1]] &&
+            (has_start[out[2 * k]] && starts[out[2 * k]] >= started_at[out[2 * k + 1]] - 2000 &&
+                pids[out[2 * k]] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[out[2 * k]])) &&
+                (leader[out[2 * k + 1]] && has_ended[out[2 * k + 1]] && !owner_running[out[2 * k + 1]] &&
+            (forall t in 0..len(pids): pids[t] != root_pids[out[2 * k + 1]]) &&
+            (exists w in 0..len(pids): pgids[w] == root_pids[out[2 * k + 1]] && (has_start[w] && starts[w] >= started_at[out[2 * k + 1]] - 2000 &&
+                    pids[w] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[w])) && starts[w] <= ended_at[out[2 * k + 1]] + 2000))
+        invariant forall k in 0..len(out) / 2: (forall q in 0..k: pids[out[2 * q]] != pids[out[2 * k]])
+        invariant forall a in 0..r: (leader[a] && has_ended[a] && !owner_running[a] &&
+            (forall t in 0..len(pids): pids[t] != root_pids[a]) &&
+            (exists w in 0..len(pids): pgids[w] == root_pids[a] && (has_start[w] && starts[w] >= started_at[a] - 2000 &&
+                    pids[w] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[w])) && starts[w] <= ended_at[a] + 2000)) ==>
+            (forall b in 0..len(pids): pgids[b] == root_pids[a] && (has_start[b] && starts[b] >= started_at[a] - 2000 &&
+                pids[b] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[b])) ==>
+                set_contains::<i64>(picked, pids[b]))
+        decreases len(root_pids) - r
+    {
+        let root: i64 = root_pids[r];
+        if leader[r] && has_ended[r] && !set_contains::<i64>(present, root) && !owner_running[r] {
+            let mut head: i64 = -1;
+            match map_get::<i64, i64>(heads, root) {
+                Some(first) => { head = first; }
+                None => {}
+            }
+            let low: i64 = started_at[r] - start_slack_ms();
+            let high: i64 = ended_at[r] + start_slack_ms();
+            let mut row: i64 = head;
+            let mut found: bool = false;
+            while row >= 0 && !found
+                invariant -1 <= row && row < n
+                invariant row >= 0 ==> pgids[row] == root
+                invariant found == (exists w in 0..n: (row == -1 || w < row) && pgids[w] == root &&
+                    (has_start[w] && starts[w] >= started_at[r] - 2000 &&
+                        pids[w] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[w])) && starts[w] <= high)
+                decreases (n - row) % (n + 1)
+            {
+                let pid: i64 = pids[row];
+                if eligible(has_start[row], starts[row], low, pid, self_pid, set_contains::<i64>(live, pid))
+                    && starts[row] <= high {
+                    found = true;
+                }
+                let successor: i64 = next[row];
+                chain_rank(n, row, successor);
+                row = successor;
+            }
+            // The upper time bound applies to the witness for the group.
+            if found {
+                row = head;
+                while row >= 0
+                    invariant -1 <= row && row < n
+                    invariant row >= 0 ==> pgids[row] == root
+                    invariant len(out) % 2 == 0 && len(picked) <= len(out) / 2
+                    invariant row >= 0 ==> len(out) / 2 <= r * n + row
+                    invariant row == -1 ==> len(out) / 2 <= (r + 1) * n
+                    invariant forall j in 0..n: set_contains::<i64>(picked, pids[j]) ==
+                        (exists k in 0..len(out) / 2: 0 <= out[2 * k] && out[2 * k] < n && pids[out[2 * k]] == pids[j])
+                    invariant forall k in 0..len(out) / 2: 0 <= out[2 * k] && out[2 * k] < len(pids) &&
+                        0 <= out[2 * k + 1] && out[2 * k + 1] < len(root_pids) &&
+                        pgids[out[2 * k]] == root_pids[out[2 * k + 1]] &&
+                        (has_start[out[2 * k]] && starts[out[2 * k]] >= started_at[out[2 * k + 1]] - 2000 &&
+                        pids[out[2 * k]] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[out[2 * k]])) &&
+                        (leader[out[2 * k + 1]] && has_ended[out[2 * k + 1]] && !owner_running[out[2 * k + 1]] &&
+                        (forall t in 0..len(pids): pids[t] != root_pids[out[2 * k + 1]]) &&
+                        (exists w in 0..len(pids): pgids[w] == root_pids[out[2 * k + 1]] && (has_start[w] && starts[w] >= started_at[out[2 * k + 1]] - 2000 &&
+                            pids[w] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[w])) && starts[w] <= ended_at[out[2 * k + 1]] + 2000))
+                    invariant forall k in 0..len(out) / 2: (forall q in 0..k: pids[out[2 * q]] != pids[out[2 * k]])
+                    invariant forall a in 0..r: (leader[a] && has_ended[a] && !owner_running[a] &&
+                        (forall t in 0..len(pids): pids[t] != root_pids[a]) &&
+                        (exists w in 0..len(pids): pgids[w] == root_pids[a] && (has_start[w] && starts[w] >= started_at[a] - 2000 &&
+                            pids[w] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[w])) && starts[w] <= ended_at[a] + 2000)) ==>
+                        (forall b in 0..len(pids): pgids[b] == root_pids[a] && (has_start[b] && starts[b] >= started_at[a] - 2000 &&
+                        pids[b] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[b])) ==>
+                        set_contains::<i64>(picked, pids[b]))
+                    invariant forall b in 0..n: (row == -1 || b < row) && pgids[b] == root && (has_start[b] && starts[b] >= started_at[r] - 2000 &&
+                        pids[b] != self_pid && (forall l in 0..len(live_pids): live_pids[l] != pids[b])) ==>
+                        set_contains::<i64>(picked, pids[b])
+                    decreases (n - row) % (n + 1)
+                {
+                    let pid: i64 = pids[row];
+                    if eligible(has_start[row], starts[row], low, pid, self_pid, set_contains::<i64>(live, pid))
+                        && !set_contains::<i64>(picked, pid) {
+                        append_room(n, len(root_pids), r, row, len(out));
+                        let inserted: bool = set_insert::<i64>(inout picked, pid);
+                        out = vec_push::<i64>(move out, row);
+                        out = vec_push::<i64>(move out, r);
+                    }
+                    let successor: i64 = next[row];
+                    chain_rank(n, row, successor);
+                    row = successor;
+                }
+            }
+        }
+        r = r + 1;
+    }
+    return move out;
+}
+
+pub fn summary(picked_rows: [i64], memory: [i64]) -> Vec<i64> ! alloc
+    requires len(picked_rows) <= 1048576
+    requires forall k in 0..len(picked_rows): 0 <= picked_rows[k] && picked_rows[k] < len(memory)
+    requires forall k in 0..len(memory): 0 <= memory[k] && memory[k] <= 1099511627776
+    ensures len(result) == 2 && result[0] == len(picked_rows)
+    ensures result[1] == sum(k in 0..len(picked_rows): memory[picked_rows[k]])
+{
+    let mut i: i64 = 0;
+    let mut total: i64 = 0;
+    while i < len(picked_rows)
+        invariant 0 <= i && i <= len(picked_rows)
+        invariant 0 <= total && total <= i * 1099511627776
+        invariant total == sum(k in 0..i: memory[picked_rows[k]])
+        decreases len(picked_rows) - i
+    {
+        let row: i64 = picked_rows[i];
+        total = total + memory[row];
+        i = i + 1;
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 2);
+    out = vec_push::<i64>(move out, i);
+    out = vec_push::<i64>(move out, total);
+    return move out;
+}

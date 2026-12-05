@@ -1,0 +1,74 @@
+# Leftover processes
+
+This benchmark ports `selectLeftovers` and `summarizeLeftovers` from
+`src/backend/system-resources/leftovers.ts` at Lair commit `85998d42`.
+
+| Piece | Role |
+| --- | --- |
+| `hand/leftprocs.rs` | Hand-written Rust reference port |
+| `root.pruv`, `pruv.json` | Pruv port, contracts, and manifest |
+| `harness.rs` | Line-protocol runner and performance cells |
+| `judge.mjs` | Pinned TypeScript oracle, boundary cases, and seeded random cases |
+| `run.py` | Build, differential tests, mutation checks, and timing driver |
+
+## Running
+
+Use a built `pruvc-rs`, Rust, Clang, Python 3, and a Node version that
+provides `stripTypeScriptTypes`. Run from the Pruv checkout:
+
+```sh
+python3 bench/l3/leftprocs/run.py
+python3 bench/l3/leftprocs/run.py --only cases --random 2000 --seed 1
+python3 bench/l3/leftprocs/run.py --only mutants
+python3 bench/l3/leftprocs/run.py --only perf --rounds 5
+```
+
+Set `PRUVC_RS` to select a compiler binary and `PRUV_CLANG` to select
+Clang. The cases and performance checks use both `rs/rust` and
+`rs/llvm`. Mutation checks use `rs/rust` and count a verification
+rejection or an oracle disagreement as a kill. Use
+`--lair-copy /path/to/lair-copy` to read the pinned source from another
+tree. The judge checks the Git blob SHA-1 and the 47-line source length.
+It passes its own Node PID to the runner for self filtering.
+
+Each input line starts with `select` or `summary`. Each column is
+encoded as its length followed by its values, with booleans encoded
+as 0 or 1. The scalar self PID follows the select columns. The runner
+returns one JSON integer array per line.
+
+| Step | Hand Rust | Pruv |
+| --- | --- | --- |
+| Input | Borrowed slices | Borrowed arrays with column and numeric preconditions |
+| Membership | Three `HashSet<i64>` values | Three `HashSet<i64>` values |
+| Group index | `HashMap<i64, i64>` and a next-index vector | `HashMap<i64, i64>` and an allocated next-index array |
+| Group walk | Reverse index construction, then up to two forward passes per root | Same index construction and passes |
+| Result | Flat row/root index pairs | Flat row/root index pairs |
+| Summary | Indexed accumulation, then a two-element vector | Same accumulation and vector, with index and sum contracts |
+
+The select contract proves even pair layout, valid and qualifying pairs,
+PID uniqueness, and coverage of every eligible PID of every qualifying
+root. The group index invariant identifies the first later same-group
+row, or the end sentinel. The oracle checks exact pair order and which
+row and root win when the same PID occurs more than once.
+
+The select proof bounds table length times ended-root length by
+2^39, so even the worst-case number of visited rows permits two vector
+entries per pick within the Pruv collection limit. Root timestamps are
+bounded to ±2^53 for slack arithmetic. The summary requires in-range
+row indices, at most 2^20 picks, and memory values from 0 through 2^40.
+
+The representation change is intentional. The caller encodes owner
+liveness as a boolean and reconstructs the payload from the selected
+indices. Reverse construction preserves the TypeScript per-group row
+order. The first pass looks for a qualifying witness at or before
+`endedAtMs + 2000`. Once it finds one, the second pass can also pick
+later eligible rows. The first qualifying occurrence of a PID supplies
+both indices, including when duplicate PID rows have different payloads.
+The ports use bounded integers and sum exactly. TypeScript uses
+`Number`, which may round timestamps, slack arithmetic, or sums outside the safe
+integer range.
+
+`select_L` measures one call with 100,000 rows and 1,000 ended roots.
+`select_M` measures 10,000 calls with 500 rows and 20 ended roots.
+Inputs are prepared before timing, and each cell alternates lane order
+by round. The driver reports median time for the full batch per lane.
