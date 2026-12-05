@@ -1,0 +1,200 @@
+pub fn attention_rank(kind: i64) -> i64
+    requires 0 <= kind && kind < 13
+    ensures (kind == 0 || kind == 1 || kind == 12) ==> result == 0
+    ensures (kind == 2 || kind == 3 || (8 <= kind && kind <= 11)) ==> result == 2
+    ensures kind == 4 ==> result == 4
+    ensures kind == 5 ==> result == 5
+    ensures kind == 6 ==> result == 6
+    ensures kind == 7 ==> result == 3
+{
+    if kind == 0 || kind == 1 || kind == 12 { return 0; }
+    if kind == 4 { return 4; }
+    if kind == 5 { return 5; }
+    if kind == 6 { return 6; }
+    if kind == 7 { return 3; }
+    return 2;
+}
+
+fn left_first(lk: i64, lt: i64, rk: i64, rt: i64) -> bool
+    requires 0 <= lk && lk < 13 && 0 <= rk && rk < 13
+{
+    let left_rank: i64 = attention_rank(lk);
+    let right_rank: i64 = attention_rank(rk);
+    if left_rank != right_rank { return left_rank < right_rank; }
+    if left_rank == 0 || lk == 5 { return lt <= rt; }
+    return lt >= rt;
+}
+
+fn advance(at: i64, width: i64, n: i64) -> i64
+    requires 0 <= at && at <= n && width > 0
+    ensures at <= result && result <= n
+    ensures at < n ==> at < result
+{
+    if width >= n - at { return n; }
+    return at + width;
+}
+
+pub fn sort_attention(kinds: [i64], at_ms: [i64]) -> Vec<i64> ! alloc
+    requires len(kinds) == len(at_ms)
+    requires forall q in 0..len(kinds): 0 <= kinds[q] && kinds[q] < 13
+    ensures len(result) == len(kinds)
+    ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(kinds)
+{
+    let n: i64 = len(kinds);
+    let mut order: Vec<i64> = vec_new::<i64>();
+    let mut scratch: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(order) == i && len(scratch) == i
+        invariant forall q in 0..i: 0 <= order[q] && order[q] < n && 0 <= scratch[q] && scratch[q] < n
+        decreases n - i
+    {
+        order = vec_push::<i64>(move order, i);
+        scratch = vec_push::<i64>(move scratch, i);
+        i = i + 1;
+    }
+    let mut width: i64 = 1;
+    while width < n
+        invariant 1 <= width && (n > 0 ==> width <= n)
+        invariant len(order) == n && len(scratch) == n
+        invariant forall q in 0..n: 0 <= order[q] && order[q] < n && 0 <= scratch[q] && scratch[q] < n
+        decreases n - width
+    {
+        let mut start: i64 = 0;
+        while start < n
+            invariant 0 <= start && start <= n
+            invariant len(order) == n && len(scratch) == n
+            invariant forall q in 0..n: 0 <= order[q] && order[q] < n && 0 <= scratch[q] && scratch[q] < n
+            decreases n - start
+        {
+            let mid: i64 = advance(start, width, n);
+            let end: i64 = advance(mid, width, n);
+            let mut left: i64 = start;
+            let mut right: i64 = mid;
+            let mut slot: i64 = start;
+            while slot < end
+                invariant 0 <= start && start <= left && left <= mid && mid <= right && right <= end && end <= n
+                invariant start <= slot && slot <= end && slot - start == (left - start) + (right - mid)
+                invariant len(order) == n && len(scratch) == n
+                invariant forall q in 0..n: 0 <= order[q] && order[q] < n && 0 <= scratch[q] && scratch[q] < n
+                decreases end - slot
+            {
+                let mut take_left: bool = right == end;
+                if left < mid && right < end {
+                    let a: i64 = vec_get::<i64>(order, left);
+                    let b: i64 = vec_get::<i64>(order, right);
+                    take_left = left_first(kinds[a], at_ms[a], kinds[b], at_ms[b]);
+                }
+                let mut chosen: i64 = 0;
+                if take_left {
+                    chosen = vec_get::<i64>(order, left);
+                    left = left + 1;
+                } else {
+                    chosen = vec_get::<i64>(order, right);
+                    right = right + 1;
+                }
+                let old_index: i64 = replace(inout scratch[slot], chosen);
+                slot = slot + 1;
+            }
+            start = end;
+        }
+        swap(inout order, inout scratch);
+        width = advance(width, width, n);
+    }
+    return move order;
+}
+
+pub fn hidden_ok(visibility: i64, grade: i64) -> bool
+    requires 0 <= visibility && visibility <= 2 && 0 <= grade && grade <= 3
+    ensures result == (visibility == 2 || (visibility == 0 && (grade == 1 || grade == 2)))
+{
+    return visibility == 2 || (visibility == 0 && (grade == 1 || grade == 2));
+}
+
+pub fn participant_code(has_run_as: bool, has_participant: bool, person_id: str, run_person_id: str,
+                        project_id: str, participant_projects: Vec<String>, has_attachments: bool,
+                        has_prepared: bool, has_plan_revision: bool, has_draft_revision: bool, has_mode: bool) -> i64
+    ensures (result == 0) == (!has_run_as && !has_participant)
+    ensures (result == 1) == (!has_run_as && has_participant)
+    ensures (result == 2) == (has_run_as && (!has_participant || len(person_id) == 0 || !string_eq(person_id, run_person_id) || len(project_id) == 0 || !(exists q in 0..len(participant_projects): string_eq(participant_projects[q], project_id))))
+    ensures (result == 3) == (has_run_as && has_participant && len(person_id) > 0 && string_eq(person_id, run_person_id) && len(project_id) > 0 && (exists q in 0..len(participant_projects): string_eq(participant_projects[q], project_id)) && (has_attachments || has_prepared || has_plan_revision || has_draft_revision || has_mode))
+    ensures (result == 4) == (has_run_as && has_participant && len(person_id) > 0 && string_eq(person_id, run_person_id) && len(project_id) > 0 && (exists q in 0..len(participant_projects): string_eq(participant_projects[q], project_id)) && !(has_attachments || has_prepared || has_plan_revision || has_draft_revision || has_mode))
+{
+    if !has_run_as {
+        if has_participant { return 1; }
+        return 0;
+    }
+    if !has_participant || len(person_id) == 0 || !string_eq(person_id, run_person_id) || len(project_id) == 0 {
+        return 2;
+    }
+    let mut i: i64 = 0;
+    while i < len(participant_projects)
+        invariant 0 <= i && i <= len(participant_projects)
+        invariant has_run_as && has_participant && len(person_id) > 0 && len(project_id) > 0
+        invariant string_eq(person_id, run_person_id)
+        invariant forall q in 0..i: !string_eq(participant_projects[q], project_id)
+        decreases len(participant_projects) - i
+    {
+        if string_eq(vec_get::<String>(participant_projects, i), project_id) {
+            if has_attachments || has_prepared || has_plan_revision || has_draft_revision || has_mode {
+                return 3;
+            }
+            return 4;
+        }
+        i = i + 1;
+    }
+    return 2;
+}
+
+pub fn from_schedule(run: [i64], budget: [i64], starts: [i64], edges: [i64], root: i64) -> bool ! alloc
+    requires len(budget) == len(run) && len(starts) == len(run) + 1
+    requires 0 <= root && root < len(run)
+    requires forall q in 0..len(starts): 0 <= starts[q] && starts[q] <= len(edges)
+    requires forall q in 0..len(run): starts[q] <= starts[q + 1]
+    requires forall q in 0..len(edges): 0 <= edges[q] && edges[q] < len(run)
+    ensures (run[root] != 0 || budget[root] != 0) ==> result
+    ensures result ==> (exists q in 0..len(run): run[q] != 0 || budget[q] != 0)
+{
+    if run[root] != 0 || budget[root] != 0 { return true; }
+    let n: i64 = len(run);
+    let mut visited: Vec<bool> = vec_new::<bool>();
+    // Each visited node can enter the stack once, so its link has a dedicated slot.
+    let mut links: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(visited) == i && len(links) == i
+        invariant forall q in 0..i: links[q] == -1
+        decreases n - i
+    {
+        visited = vec_push::<bool>(move visited, i == root);
+        links = vec_push::<i64>(move links, -1);
+        i = i + 1;
+    }
+    let mut head: i64 = root;
+    for step in 0..n
+        invariant len(visited) == n && len(links) == n && -1 <= head && head < n
+        invariant forall q in 0..n: -1 <= links[q] && links[q] < n
+    {
+        if head == -1 { return false; }
+        let node: i64 = head;
+        head = vec_get::<i64>(links, node);
+        let mut edge: i64 = starts[node];
+        let end: i64 = starts[node + 1];
+        while edge < end
+            invariant 0 <= edge && edge <= end && end <= len(edges)
+            invariant len(visited) == n && len(links) == n && -1 <= head && head < n
+            invariant forall q in 0..n: -1 <= links[q] && links[q] < n
+            decreases end - edge
+        {
+            let next: i64 = edges[edge];
+            if !vec_get::<bool>(visited, next) {
+                if run[next] != 0 || budget[next] != 0 { return true; }
+                let old_flag: bool = replace(inout visited[next], true);
+                let old_link: i64 = replace(inout links[next], head);
+                head = next;
+            }
+            edge = edge + 1;
+        }
+    }
+    return false;
+}
