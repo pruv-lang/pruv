@@ -1,0 +1,419 @@
+pub fn first_attempt() -> i64
+  ensures result == 1
+{ return 1; }
+pub fn followup_limit() -> i64
+  ensures result == 2
+{ return 2; }
+pub fn short_id_chars() -> i64
+  ensures result == 8
+{ return 8; }
+
+fn ascii_space(b: i64) -> bool
+  ensures result == (b == 32 || (9 <= b && b <= 13))
+{ return b == 32 || (9 <= b && b <= 13); }
+
+fn matches_range(value: str, reference: str, start: i64, end: i64, exact: bool) -> bool
+  requires 0 <= start && start <= end && end <= len(reference)
+  ensures result == (len(value) >= end - start && (!exact || len(value) == end - start) && (forall q in 0..end - start: value[q] == reference[start + q]))
+{
+    let width: i64 = end - start;
+    if len(value) < width || (exact && len(value) != width) { return false; }
+    let mut j: i64 = 0;
+    while j < width
+      invariant 0 <= j && j <= width
+      invariant forall q in 0..j: value[q] == reference[start + q]
+      decreases width - j
+    {
+        if value[j] != reference[start + j] { return false; }
+        j = j + 1;
+    }
+    return true;
+}
+
+fn find_id(ids: Vec<String>, wanted: str) -> i64
+  ensures -1 <= result && result < len(ids)
+  ensures result >= 0 ==> string_eq(ids[result], wanted)
+  ensures forall k in 0..len(ids): (result < 0 || k < result) ==> !string_eq(ids[k], wanted)
+{
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant forall k in 0..i: !string_eq(ids[k], wanted)
+      decreases len(ids) - i
+    {
+        let entry: ref str = vec_get::<String>(ids, i);
+        if string_eq(entry, wanted) { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+pub fn resolve(ids: Vec<String>, reference: str) -> i64
+  ensures -1 <= result && result < len(ids)
+  ensures len(reference) == 0 ==> result == -1
+  ensures (len(reference) > 0 && (reference[0] < 9 || (reference[0] > 13 && reference[0] != 32)) && (reference[len(reference) - 1] < 9 || (reference[len(reference) - 1] > 13 && reference[len(reference) - 1] != 32))) && (exists k in 0..len(ids): (len(ids[k]) == len(reference) && (forall q in 0..len(reference): ids[k][q] == reference[q])))
+    ==> (result >= 0 && (len(ids[result]) == len(reference) && (forall q in 0..len(reference): ids[result][q] == reference[q])))
+  ensures (len(reference) > 0 && (reference[0] < 9 || (reference[0] > 13 && reference[0] != 32)) && (reference[len(reference) - 1] < 9 || (reference[len(reference) - 1] > 13 && reference[len(reference) - 1] != 32))) ==> (forall k in 0..len(ids): ((result < 0 || k < result) ==> !(len(ids[k]) == len(reference) && (forall q in 0..len(reference): ids[k][q] == reference[q]))))
+  ensures (len(reference) > 0 && (reference[0] < 9 || (reference[0] > 13 && reference[0] != 32)) && (reference[len(reference) - 1] < 9 || (reference[len(reference) - 1] > 13 && reference[len(reference) - 1] != 32))) && (forall k in 0..len(ids): !(len(ids[k]) == len(reference) && (forall q in 0..len(reference): ids[k][q] == reference[q])))
+    && (count(q in 0..len(reference): (reference[q] < 128 || reference[q] >= 192)) + count(q in 0..len(reference): reference[q] >= 240)) != 8 ==> result == -1
+  ensures (len(reference) > 0 && (reference[0] < 9 || (reference[0] > 13 && reference[0] != 32)) && (reference[len(reference) - 1] < 9 || (reference[len(reference) - 1] > 13 && reference[len(reference) - 1] != 32))) && (forall k in 0..len(ids): !(len(ids[k]) == len(reference) && (forall q in 0..len(reference): ids[k][q] == reference[q])))
+    && (count(q in 0..len(reference): (reference[q] < 128 || reference[q] >= 192)) + count(q in 0..len(reference): reference[q] >= 240)) == 8 && (exists k in 0..len(ids): (len(ids[k]) >= len(reference) - 0 && (forall q in 0..len(reference) - 0: ids[k][q] == reference[0 + q]))
+        && (forall other in 0..len(ids): other != k ==> !(len(ids[other]) >= len(reference) - 0 && (forall q in 0..len(reference) - 0: ids[other][q] == reference[0 + q])))) ==> result >= 0 && (len(ids[result]) >= len(reference) - 0 && (forall q in 0..len(reference) - 0: ids[result][q] == reference[0 + q]))
+  ensures (len(reference) > 0 && (reference[0] < 9 || (reference[0] > 13 && reference[0] != 32)) && (reference[len(reference) - 1] < 9 || (reference[len(reference) - 1] > 13 && reference[len(reference) - 1] != 32))) && (forall k in 0..len(ids): !(len(ids[k]) == len(reference) && (forall q in 0..len(reference): ids[k][q] == reference[q])))
+    && result >= 0 ==> (count(q in 0..len(reference): (reference[q] < 128 || reference[q] >= 192)) + count(q in 0..len(reference): reference[q] >= 240)) == 8 && (len(ids[result]) >= len(reference) - 0 && (forall q in 0..len(reference) - 0: ids[result][q] == reference[0 + q]))
+    && (forall k in 0..len(ids): k != result ==> !(len(ids[k]) >= len(reference) - 0 && (forall q in 0..len(reference) - 0: ids[k][q] == reference[0 + q])))
+{
+    let mut start: i64 = 0;
+    let mut end: i64 = len(reference);
+    while start < end && ascii_space(reference[start])
+      invariant 0 <= start && start <= end
+      invariant end == len(reference)
+      invariant start > 0 ==> (reference[0] == 32 || (9 <= reference[0] && reference[0] <= 13))
+      decreases end - start
+    { start = start + 1; }
+    while start < end && ascii_space(reference[end - 1])
+      invariant 0 <= start && start <= end && end <= len(reference)
+      invariant start > 0 ==> (reference[0] == 32 || (9 <= reference[0] && reference[0] <= 13))
+      invariant end < len(reference) ==> (reference[len(reference) - 1] == 32 || (9 <= reference[len(reference) - 1] && reference[len(reference) - 1] <= 13))
+      decreases end - start
+    { end = end - 1; }
+    if start == end { return -1; }
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant forall k in 0..i: !(len(ids[k]) == end - start && (forall q in 0..end - start: ids[k][q] == reference[start + q]))
+      decreases len(ids) - i
+    {
+        if matches_range(vec_get::<String>(ids, i), reference, start, end, true) { return i; }
+        i = i + 1;
+    }
+    let mut units: i64 = 0;
+    let mut j: i64 = start;
+    while j < end
+      invariant start <= j && j <= end
+      invariant 0 <= units && units <= 2 * (j - start)
+      invariant units == (count(q in start..j: (reference[q] < 128 || reference[q] >= 192)) + count(q in start..j: reference[q] >= 240))
+      decreases end - j
+    {
+        let b: i64 = reference[j];
+        if b < 128 || b >= 192 { units = units + 1; }
+        if b >= 240 { units = units + 1; }
+        j = j + 1;
+    }
+    if units != short_id_chars() { return -1; }
+    let mut found: i64 = -1;
+    i = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant -1 <= found && found < i
+      invariant found >= 0 ==> (len(ids[found]) >= end - start && (forall q in 0..end - start: ids[found][q] == reference[start + q]))
+      invariant forall k in 0..i: k != found ==> !(len(ids[k]) >= end - start && (forall q in 0..end - start: ids[k][q] == reference[start + q]))
+      decreases len(ids) - i
+    {
+        if matches_range(vec_get::<String>(ids, i), reference, start, end, false) {
+            if found >= 0 { return -1; }
+            found = i;
+        }
+        i = i + 1;
+    }
+    return found;
+}
+
+fn origin_of(id: str, retry_of: str, has_retry: bool) -> ref str from(id, retry_of)
+  ensures has_retry ==> string_eq(result, retry_of)
+  ensures !has_retry ==> string_eq(result, id)
+{
+    if has_retry { return retry_of; }
+    return id;
+}
+
+pub fn next_attempt(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool], attempts: [i64], prior: i64) -> i64
+  requires len(retry_of) == len(ids) && len(has_retry) == len(ids) && len(attempts) == len(ids)
+  requires forall k in 0..len(attempts): attempts[k] < 9223372036854775807
+  requires 0 <= prior && prior < len(ids)
+  ensures result >= 2
+  ensures forall k in 0..len(ids): ((has_retry[prior] && ((has_retry[k] && string_eq(retry_of[k], retry_of[prior])) || (!has_retry[k] && string_eq(ids[k], retry_of[prior])))) || (!has_retry[prior] && ((has_retry[k] && string_eq(retry_of[k], ids[prior])) || (!has_retry[k] && string_eq(ids[k], ids[prior]))))) ==> attempts[k] < result
+  ensures result == 2 || (exists k in 0..len(ids): ((has_retry[prior] && ((has_retry[k] && string_eq(retry_of[k], retry_of[prior])) || (!has_retry[k] && string_eq(ids[k], retry_of[prior])))) || (!has_retry[prior] && ((has_retry[k] && string_eq(retry_of[k], ids[prior])) || (!has_retry[k] && string_eq(ids[k], ids[prior]))))) && attempts[k] == result - 1)
+{
+    let origin: ref str = origin_of(vec_get::<String>(ids, prior), vec_get::<String>(retry_of, prior), has_retry[prior]);
+    let mut top: i64 = first_attempt();
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant 1 <= top && top < 9223372036854775807
+      invariant forall k in 0..i: ((has_retry[k] && string_eq(retry_of[k], origin)) || (!has_retry[k] && string_eq(ids[k], origin))) ==> attempts[k] <= top
+      invariant top == 1 || (exists k in 0..i: ((has_retry[k] && string_eq(retry_of[k], origin)) || (!has_retry[k] && string_eq(ids[k], origin))) && attempts[k] == top)
+      decreases len(ids) - i
+    {
+        if string_eq(origin_of(vec_get::<String>(ids, i), vec_get::<String>(retry_of, i), has_retry[i]), origin) && attempts[i] > top {
+            top = attempts[i];
+        }
+        i = i + 1;
+    }
+    return top + 1;
+}
+
+fn pair(a: i64, b: i64) -> Vec<i64> ! alloc
+  ensures len(result) == 2 && result[0] == a && result[1] == b
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, a);
+    out = vec_push::<i64>(move out, b);
+    return move out;
+}
+
+pub fn retry_lineage(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool], attempts: [i64], earlier: str, has_earlier: bool) -> Vec<i64> ! alloc
+  requires len(retry_of) == len(ids) && len(has_retry) == len(ids) && len(attempts) == len(ids)
+  requires forall k in 0..len(attempts): attempts[k] < 9223372036854775807
+  ensures len(result) == 2 && -1 <= result[0] && result[0] < len(ids)
+  ensures !has_earlier ==> result[0] == -1
+  ensures (result[0] == -1) == (result[1] == 0)
+  ensures result[0] >= 0 ==> string_eq(ids[result[0]], earlier) && result[1] >= 2
+  ensures has_earlier ==> (forall k in 0..len(ids): (result[0] < 0 || k < result[0]) ==> !string_eq(ids[k], earlier))
+  ensures result[0] >= 0 ==> (forall k in 0..len(ids): ((has_retry[result[0]] && ((has_retry[k] && string_eq(retry_of[k], retry_of[result[0]])) || (!has_retry[k] && string_eq(ids[k], retry_of[result[0]])))) || (!has_retry[result[0]] && ((has_retry[k] && string_eq(retry_of[k], ids[result[0]])) || (!has_retry[k] && string_eq(ids[k], ids[result[0]]))))) ==> attempts[k] < result[1])
+  ensures result[0] >= 0 ==> (result[1] == 2 || (exists k in 0..len(ids): ((has_retry[result[0]] && ((has_retry[k] && string_eq(retry_of[k], retry_of[result[0]])) || (!has_retry[k] && string_eq(ids[k], retry_of[result[0]])))) || (!has_retry[result[0]] && ((has_retry[k] && string_eq(retry_of[k], ids[result[0]])) || (!has_retry[k] && string_eq(ids[k], ids[result[0]]))))) && attempts[k] == result[1] - 1))
+{
+    if !has_earlier { return pair(-1, 0); }
+    let i: i64 = find_id(ids, earlier);
+    if i < 0 { return pair(-1, 0); }
+    return pair(i, next_attempt(ids, retry_of, has_retry, attempts, i));
+}
+
+fn owned_key(text: str) -> String ! alloc
+  ensures string_eq(result, text) && len(result) == len(text)
+{ return string_from(text); }
+
+pub fn superseded(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool], followup_of: Vec<String>, has_followup: [bool], attempts: [i64]) -> Vec<bool> ! alloc
+  requires len(retry_of) == len(ids) && len(has_retry) == len(ids) && len(attempts) == len(ids) && len(followup_of) == len(ids) && len(has_followup) == len(ids)
+  requires len(ids) <= 1000000000
+  ensures len(result) == len(ids)
+{
+    let mut done: HashSet<String> = set_new::<String>();
+    let mut top: HashMap<String, i64> = map_new::<String, i64>();
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant len(done) <= i && len(top) <= i
+      decreases len(ids) - i
+    {
+        if has_followup[i] { let inserted: bool = set_insert::<String>(inout done, owned_key(vec_get::<String>(followup_of, i))); }
+        let origin: ref str = origin_of(vec_get::<String>(ids, i), vec_get::<String>(retry_of, i), has_retry[i]);
+        let mut previous: i64 = 0;
+        match map_get::<String, i64>(top, origin) {
+            Some(value) => { previous = value; },
+            None => {}
+        }
+        if attempts[i] > previous { previous = attempts[i]; }
+        top = map_insert::<String, i64>(move top, owned_key(origin), previous);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant len(done) <= len(ids) + i
+      decreases len(ids) - i
+    {
+        let origin: ref str = origin_of(vec_get::<String>(ids, i), vec_get::<String>(retry_of, i), has_retry[i]);
+        let mut previous: i64 = 0;
+        match map_get::<String, i64>(top, origin) {
+            Some(value) => { previous = value; },
+            None => {}
+        }
+        if previous > attempts[i] { let inserted: bool = set_insert::<String>(inout done, owned_key(vec_get::<String>(ids, i))); }
+        i = i + 1;
+    }
+    let mut flags: Vec<bool> = vec_new::<bool>();
+    i = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant len(flags) == i
+      decreases len(ids) - i
+    {
+        flags = vec_push::<bool>(move flags, set_contains::<String>(done, vec_get::<String>(ids, i)));
+        i = i + 1;
+    }
+    return move flags;
+}
+
+fn latest_with_flags(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool], followup_of: Vec<String>, has_followup: [bool], attempts: [i64], flags: [bool], item: i64) -> i64 ! alloc
+  requires len(retry_of) == len(ids) && len(has_retry) == len(ids) && len(attempts) == len(ids) && len(followup_of) == len(ids) && len(has_followup) == len(ids)
+  requires len(ids) <= 1000000000
+  requires 0 <= item && item < len(ids) && len(flags) == len(ids)
+  ensures 0 <= result && result < len(ids)
+  ensures !flags[item] ==> result == item
+  ensures len(ids) == 1 ==> result == item
+{
+    let mut latest: i64 = item;
+    let mut seen: HashSet<String> = set_new::<String>();
+    let inserted: bool = set_insert::<String>(inout seen, owned_key(vec_get::<String>(ids, latest)));
+    // `seen` already ends the walk within len(ids) steps; `steps` states that bound (LMAPDT-G2).
+    let mut steps: i64 = 0;
+    while steps < len(ids) && flags[latest]
+      invariant 0 <= latest && latest < len(ids)
+      invariant 0 <= steps && steps <= len(ids)
+      invariant len(seen) <= steps + 1
+      invariant !flags[item] ==> latest == item
+      decreases len(ids) - steps
+    {
+        let id: ref str = vec_get::<String>(ids, latest);
+        let origin: ref str = origin_of(vec_get::<String>(ids, latest), vec_get::<String>(retry_of, latest), has_retry[latest]);
+        let mut next: i64 = -1;
+        let mut i: i64 = 0;
+        while i < len(ids)
+          invariant 0 <= i && i <= len(ids)
+          invariant next == -1
+      invariant 0 <= latest && latest < len(ids)
+          decreases len(ids) - i
+        {
+            let other: ref str = vec_get::<String>(followup_of, i);
+            if !set_contains::<String>(seen, vec_get::<String>(ids, i)) &&
+                ((has_followup[i] && string_eq(other, id)) ||
+                 (string_eq(origin_of(vec_get::<String>(ids, i), vec_get::<String>(retry_of, i), has_retry[i]), origin) && attempts[i] > attempts[latest])) {
+                next = i;
+                break;
+            }
+            i = i + 1;
+        }
+        if next < 0 { return latest; }
+        latest = next;
+        let added: bool = set_insert::<String>(inout seen, owned_key(vec_get::<String>(ids, latest)));
+        steps = steps + 1;
+    }
+    return latest;
+}
+
+pub fn latest(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool], followup_of: Vec<String>, has_followup: [bool], attempts: [i64], item: i64) -> i64 ! alloc
+  requires len(retry_of) == len(ids) && len(has_retry) == len(ids) && len(attempts) == len(ids) && len(followup_of) == len(ids) && len(has_followup) == len(ids)
+  requires len(ids) <= 1000000000
+  requires 0 <= item && item < len(ids)
+  ensures 0 <= result && result < len(ids)
+  ensures len(ids) == 1 ==> result == item
+{
+    let flags: Vec<bool> = superseded(ids, retry_of, has_retry, followup_of, has_followup, attempts);
+    return latest_with_flags(ids, retry_of, has_retry, followup_of, has_followup, attempts, flags, item);
+}
+
+pub fn kept_reap_failed(reap_failed: [bool], has_place: [bool]) -> bool
+  requires len(reap_failed) == len(has_place)
+  ensures result == (exists k in 0..len(reap_failed): reap_failed[k] && has_place[k])
+{
+    let mut i: i64 = 0;
+    while i < len(reap_failed)
+      invariant 0 <= i && i <= len(reap_failed)
+      invariant forall k in 0..i: !(reap_failed[k] && has_place[k])
+      decreases len(reap_failed) - i
+    {
+        if reap_failed[i] && has_place[i] { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn refusal(mode: i64, superseded: bool, status: i64, applying: bool, unknown_cleared: bool, has_changed: bool, has_outcome: bool, reap_failed: [bool], has_place: [bool], followup_count: i64) -> i64
+  requires len(reap_failed) == len(has_place)
+  ensures mode == 2 ==> result == 3
+  ensures mode != 2 && superseded ==> result == 4
+  ensures mode != 2 && !superseded && (status == 0 || applying || (status == 6 && !unknown_cleared)) ==> result == 5
+  ensures mode != 2 && !superseded && !(status == 0 || applying || (status == 6 && !unknown_cleared)) && (mode == 3 && ((has_changed && !has_outcome) || (exists k in 0..len(reap_failed): reap_failed[k] && has_place[k]))) ==> result == 6
+  ensures mode != 2 && !superseded && !(status == 0 || applying || (status == 6 && !unknown_cleared)) && !(mode == 3 && ((has_changed && !has_outcome) || (exists k in 0..len(reap_failed): reap_failed[k] && has_place[k]))) && followup_count >= 2 ==> result == 7
+  ensures mode != 2 && !superseded && !(status == 0 || applying || (status == 6 && !unknown_cleared)) && !(mode == 3 && ((has_changed && !has_outcome) || (exists k in 0..len(reap_failed): reap_failed[k] && has_place[k]))) && followup_count < 2 ==> result == 0
+{
+    if mode == 2 { return 3; }
+    if superseded { return 4; }
+    if status == 0 || applying || (status == 6 && !unknown_cleared) { return 5; }
+    if mode == 3 && ((has_changed && !has_outcome) || kept_reap_failed(reap_failed, has_place)) { return 6; }
+    if followup_count >= followup_limit() { return 7; }
+    return 0;
+}
+
+pub fn refusal_at(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool], followup_of: Vec<String>, has_followup: [bool], attempts: [i64], item: i64, mode: i64, status: i64, applying: bool, unknown_cleared: bool, has_changed: bool, has_outcome: bool, reap_failed: [bool], has_place: [bool], count: i64) -> Vec<i64> ! alloc
+  requires len(retry_of) == len(ids) && len(has_retry) == len(ids) && len(attempts) == len(ids) && len(followup_of) == len(ids) && len(has_followup) == len(ids)
+  requires len(ids) <= 1000000000
+  requires 0 <= item && item < len(ids)
+  requires len(reap_failed) == len(has_place)
+  ensures len(result) == 2
+  ensures mode == 2 ==> result[0] == 3
+  ensures mode != 2 && !(result[0] == 4) && (status == 0 || applying || (status == 6 && !unknown_cleared)) ==> result[0] == 5
+  ensures mode != 2 && !(result[0] == 4) && !(status == 0 || applying || (status == 6 && !unknown_cleared)) && (mode == 3 && ((has_changed && !has_outcome) || (exists k in 0..len(reap_failed): reap_failed[k] && has_place[k]))) ==> result[0] == 6
+  ensures mode != 2 && !(result[0] == 4) && !(status == 0 || applying || (status == 6 && !unknown_cleared)) && !(mode == 3 && ((has_changed && !has_outcome) || (exists k in 0..len(reap_failed): reap_failed[k] && has_place[k]))) && count >= 2 ==> result[0] == 7
+  ensures mode != 2 && !(result[0] == 4) && !(status == 0 || applying || (status == 6 && !unknown_cleared)) && !(mode == 3 && ((has_changed && !has_outcome) || (exists k in 0..len(reap_failed): reap_failed[k] && has_place[k]))) && count < 2 ==> result[0] == 0
+  ensures result[0] == 4 ==> 0 <= result[1] && result[1] < len(ids)
+  ensures result[0] != 4 ==> result[1] == -1
+{
+    if mode == 2 { return pair(3, -1); }
+    let flags: Vec<bool> = superseded(ids, retry_of, has_retry, followup_of, has_followup, attempts);
+    if vec_get::<bool>(flags, item) {
+        return pair(4, latest_with_flags(ids, retry_of, has_retry, followup_of, has_followup, attempts, flags, item));
+    }
+    return pair(refusal(mode, false, status, applying, unknown_cleared, has_changed, has_outcome, reap_failed, has_place, count), -1);
+}
+
+pub fn followup_count_next(has_count: bool, count: i64) -> i64
+  requires has_count ==> count < 9223372036854775807
+  ensures has_count ==> result == count + 1
+  ensures !has_count ==> result == 1
+{
+    if has_count { return count + 1; }
+    return 1;
+}
+
+pub fn unknown_cleared(mode: i64, released_at: str, process: i64) -> bool
+  ensures result == (mode == 3 || len(released_at) != 0 || process == 2)
+{
+    return mode == 3 || len(released_at) != 0 || process == 2;
+}
+
+pub fn base_candidate(mode: i64, outcome: i64, applied_id: str, attempt_ids: Vec<String>) -> Vec<i64> ! alloc
+  ensures len(result) == 2
+  ensures (mode != 3 || len(attempt_ids) == 0) ==> result[0] == -1 && result[1] == 0
+  ensures mode == 3 && len(attempt_ids) > 0 ==> 0 <= result[0] && result[0] < len(attempt_ids)
+  ensures (mode != 3 || outcome != 1 || !(exists k in 0..len(attempt_ids): string_eq(attempt_ids[k], applied_id))) ==> result[1] == 0
+  ensures result[1] == 0 && mode == 3 && len(attempt_ids) > 0 ==> result[0] == 0
+  ensures (mode == 3 && outcome == 1 && (exists k in 0..len(attempt_ids): string_eq(attempt_ids[k], applied_id))) ==> result[1] == 1
+  ensures result[1] == 1 ==> (0 <= result[0] && result[0] < len(attempt_ids) && string_eq(attempt_ids[result[0]], applied_id) && (forall k in 0..result[0]: !string_eq(attempt_ids[k], applied_id)))
+{
+    if mode != 3 { return pair(-1, 0); }
+    if outcome == 1 {
+        let chosen: i64 = find_id(attempt_ids, applied_id);
+        if chosen >= 0 { return pair(chosen, 1); }
+    }
+    if len(attempt_ids) == 0 { return pair(-1, 0); }
+    return pair(0, 0);
+}
+
+pub fn retry_unknown_refusal(mode: i64, released_at: str, process: i64) -> i64
+  ensures (mode == 3 || len(released_at) != 0 || process == 2) ==> result == 0
+  ensures !(mode == 3 || len(released_at) != 0 || process == 2) && mode == 2 && process == 1 ==> result == 1
+  ensures !(mode == 3 || len(released_at) != 0 || process == 2) && mode == 2 && process != 1 ==> result == 2
+  ensures !(mode == 3 || len(released_at) != 0 || process == 2) && mode != 2 && process == 1 ==> result == 3
+  ensures !(mode == 3 || len(released_at) != 0 || process == 2) && mode != 2 && process != 1 ==> result == 4
+{
+    if unknown_cleared(mode, released_at, process) { return 0; }
+    if mode == 2 {
+        if process == 1 { return 1; }
+        return 2;
+    }
+    if process == 1 { return 3; }
+    return 4;
+}
+
+pub fn retry_reap_refusal(mode: i64, reap_failed: [bool], has_place: [bool]) -> bool
+  requires len(reap_failed) == len(has_place)
+  ensures result == (mode == 3 && (exists k in 0..len(reap_failed): reap_failed[k] && has_place[k]))
+{
+    return mode == 3 && kept_reap_failed(reap_failed, has_place);
+}
+
+pub fn remaining_followups(mode: i64, has_count: bool, count: i64) -> i64
+  requires has_count && mode != 2 ==> count >= -9223372036854775805
+  ensures mode == 2 ==> result == 0
+  ensures mode != 2 && !has_count ==> result == 2
+  ensures mode != 2 && has_count && count >= 2 ==> result == 0
+  ensures mode != 2 && has_count && count < 2 ==> result == 2 - count
+{
+    if mode == 2 { return 0; }
+    let mut used: i64 = 0;
+    if has_count { used = count; }
+    if used >= followup_limit() { return 0; }
+    return followup_limit() - used;
+}
