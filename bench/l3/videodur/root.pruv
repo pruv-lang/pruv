@@ -1,0 +1,188 @@
+pub struct BoxHead {
+    status: i64,
+    kind: i64,
+    size: i64,
+    header: i64,
+}
+
+pub struct Step {
+    action: i64,
+    position: i64,
+    extra: i64,
+}
+
+fn boxes_max() -> i64 { return 64; }
+fn moov_max() -> i64 { return 536870912; }
+fn header_bytes() -> i64 { return 16; }
+fn mvhd_bytes() -> i64 { return 32; }
+fn max_safe() -> i64 { return 9007199254740991; }
+
+pub fn min(a: i64, b: i64) -> i64
+  ensures result == a || result == b
+  ensures result <= a && result <= b
+{
+    if a < b { return a; }
+    return b;
+}
+
+fn separator(byte: i64, windows: bool) -> bool {
+    return byte == 47 || (windows && byte == 92);
+}
+
+fn lower(byte: i64) -> i64 {
+    if 65 <= byte && byte <= 90 { return byte + 32; }
+    return byte;
+}
+
+pub fn video_name(path: str, windows: bool) -> bool {
+    let mut start: i64 = 0;
+    let mut end: i64 = len(path);
+    if windows && end >= 2 && path[1] == 58 {
+        let drive: i64 = lower(path[0]);
+        if 97 <= drive && drive <= 122 { start = 2; }
+    }
+    while end > start && separator(path[end - 1], windows)
+      invariant start == 0 || start == 2
+      invariant 0 <= start && start <= end && end <= len(path)
+      decreases end - start
+    {
+        end = end - 1;
+    }
+    if end - start < 5 { return false; }
+    let dot: i64 = end - 4;
+    if path[dot] != 46 || separator(path[dot - 1], windows) {
+        return false;
+    }
+    let a: i64 = lower(path[dot + 1]);
+    let b: i64 = lower(path[dot + 2]);
+    let c: i64 = lower(path[dot + 3]);
+    return a == 109 && ((b == 112 && c == 52) || (b == 111 && c == 118) || (b == 52 && c == 118));
+}
+
+fn be32(bytes: [u8], at: i64) -> i64
+  requires 0 <= at && at + 4 <= len(bytes)
+  ensures 0 <= result && result <= 4294967295
+  ensures result == bytes[at] * 16777216 + bytes[at + 1] * 65536 + bytes[at + 2] * 256 + bytes[at + 3]
+{
+    return bytes[at] * 16777216 + bytes[at + 1] * 65536
+        + bytes[at + 2] * 256 + bytes[at + 3];
+}
+
+pub fn head_len(position: i64, end: i64) -> i64
+  requires 0 <= position && end <= 9007199254740991
+  ensures position > end || (position <= end && position + 8 > end) ==> result == -1
+  ensures position <= end && position + 8 <= end && end - position <= 16 ==> result == end - position
+  ensures position <= end && end - position > 16 ==> result == 16
+{
+    if position > end || position + 8 > end { return -1; }
+    return min(header_bytes(), end - position);
+}
+
+pub fn box_head(head: [u8], position: i64, end: i64) -> BoxHead
+  requires 0 <= position && end <= 9007199254740991
+  ensures result.status == 0 || result.status == 1
+  ensures result.status == 1 ==> (result.header == 8 || result.header == 16) && result.header <= result.size && position + result.size <= end
+  ensures position <= end && position + 8 <= end && len(head) >= 8 && (head[0] * 16777216 + head[1] * 65536 + head[2] * 256 + head[3]) == 0 ==> result.status == 1 && result.header == 8 && result.size == end - position
+  ensures position <= end && position + 8 <= end && len(head) >= 8 && 8 <= (head[0] * 16777216 + head[1] * 65536 + head[2] * 256 + head[3]) && (head[0] * 16777216 + head[1] * 65536 + head[2] * 256 + head[3]) <= end - position ==> result.status == 1 && result.header == 8 && result.size == (head[0] * 16777216 + head[1] * 65536 + head[2] * 256 + head[3])
+{
+    let none: BoxHead = BoxHead { status: 0, kind: 0, size: 0, header: 0 };
+    if position > end || position + 8 > end || len(head) < 8 { return none; }
+    let mut size: i64 = be32(head, 0);
+    let mut header: i64 = 8;
+    if size == 1 {
+        if len(head) < 16 { return none; }
+        let high: i64 = be32(head, 8);
+        if high > 2097151 { return none; }
+        size = high * 4294967296 + be32(head, 12);
+        header = header_bytes();
+    } else if size == 0 {
+        size = end - position;
+    }
+    if size < header || size > end - position { return none; }
+    let tag: i64 = be32(head, 4);
+    let mut kind: i64 = 0;
+    if tag == 1836019574 { kind = 1; }
+    if tag == 1836476516 { kind = 2; }
+    return BoxHead { status: 1, kind: kind, size: size, header: header };
+}
+
+pub fn duration_ms(body: [u8]) -> i64
+  ensures result == -1 || (1 <= result && result <= 9007199254740991)
+  ensures len(body) >= 20 && body[0] == 0
+    && body[12] == 0 && body[13] == 0 && body[14] == 0 && body[15] == 1
+    && body[16] == 0 && body[17] == 0 && body[18] == 0 && body[19] == 1 ==> result == 1000
+{
+    if len(body) == 0 { return -1; }
+    let version: i64 = body[0];
+    let mut timescale: i64 = 0;
+    let mut duration: i64 = 0;
+    if version == 0 {
+        if len(body) < 20 { return -1; }
+        timescale = be32(body, 12);
+        duration = be32(body, 16);
+        if duration == 4294967295 { return -1; }
+    } else if version == 1 {
+        if len(body) < 32 { return -1; }
+        timescale = be32(body, 20);
+        let high: i64 = be32(body, 24);
+        if high > 2097151 { return -1; }
+        duration = high * 4294967296 + be32(body, 28);
+    } else {
+        return -1;
+    }
+    if timescale <= 0 { return -1; }
+    let scaled: i64 = duration * 1000;
+    let mut ms: i64 = scaled / timescale;
+    if (scaled % timescale) * 2 >= timescale { ms = ms + 1; }
+    if ms == 0 || ms > max_safe() { return -1; }
+    return ms;
+}
+
+pub fn read_gate(path: str, windows: bool, size: i64) -> bool {
+    return video_name(path, windows) && 16 <= size && size <= max_safe();
+}
+
+// Actions are STOP (0), NEXT (1), ENTER (2), and BODY (3).
+pub fn top_step(position: i64, file_size: i64, count: i64, status: i64, kind: i64, size: i64, header: i64) -> Step
+  requires 0 <= position && position <= file_size && file_size <= 9007199254740991 && 0 <= count && count < 64
+  requires status == 1 ==> (header == 8 || header == 16) && header <= size && size <= file_size - position
+  ensures (result.action == 2) == (status == 1 && kind == 1 && header < size && size <= 536870912)
+  ensures (result.action == 1) == (status == 1 && kind != 1 && count < 63 && position + size < file_size)
+  ensures result.action == 2 ==> result.position == position + header && result.extra == position + size
+  ensures result.action == 1 ==> result.position == position + size
+  ensures result.action == 0 || result.action == 1 || result.action == 2
+{
+    let stop: Step = Step { action: 0, position: 0, extra: 0 };
+    if status != 1 { return stop; }
+    let end: i64 = position + size;
+    if kind == 1 {
+        let child: i64 = position + header;
+        if size > moov_max() || child >= end { return stop; }
+        return Step { action: 2, position: child, extra: end };
+    }
+    if count + 1 < boxes_max() && end < file_size {
+        return Step { action: 1, position: end, extra: 0 };
+    }
+    return stop;
+}
+
+pub fn child_step(child: i64, end: i64, count: i64, status: i64, kind: i64, size: i64, header: i64) -> Step
+  requires 0 <= child && child <= end && end <= 9007199254740991 && 0 <= count && count < 64
+  requires status == 1 ==> (header == 8 || header == 16) && header <= size && size <= end - child
+  ensures (result.action == 3) == (status == 1 && kind == 2)
+  ensures (result.action == 1) == (status == 1 && kind != 2 && count < 63 && child + size < end)
+  ensures result.action == 3 ==> result.position == child + header && result.extra == min(32, size - header)
+  ensures result.action == 1 ==> result.position == child + size
+  ensures result.action == 0 || result.action == 1 || result.action == 3
+{
+    let stop: Step = Step { action: 0, position: 0, extra: 0 };
+    if status != 1 { return stop; }
+    if kind == 2 {
+        return Step { action: 3, position: child + header, extra: min(mvhd_bytes(), size - header) };
+    }
+    let next: i64 = child + size;
+    if count + 1 < boxes_max() && next < end {
+        return Step { action: 1, position: next, extra: 0 };
+    }
+    return stop;
+}

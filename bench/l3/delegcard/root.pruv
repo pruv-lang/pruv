@@ -1,0 +1,412 @@
+// LMAP-HJ: delegation card decisions from Lair 6e7cbdaa.
+
+// The JS `\s` char starting at `k` (U+0009-000D, U+0020, U+00A0, U+1680, U+2000-200A, U+2028, U+2029, U+202F,
+// U+205F, U+3000, U+FEFF): its UTF-8 length, 0 if none. (LMAP-AZ diagredact `space_len`.)
+fn space_len(b: str, k: i64) -> i64
+  requires 0 <= k && k < len(b)
+  ensures 0 <= result && result <= 3 && k + result <= len(b)
+  ensures result == 1 ==> b[k] < 128
+  ensures result >= 2 ==> b[k] >= 192
+  ensures result > 0 ==> is_char_boundary(b, k + result)
+  ensures (b[k] == 32 || (b[k] >= 9 && b[k] <= 13)) ==> result == 1
+  ensures (b[k] >= 33 && b[k] < 128) ==> result == 0
+{
+  let n: i64 = len(b);
+  let c: i64 = b[k];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < n && b[k + 1] == 160 {
+    return 2;
+  }
+  if k + 2 >= n {
+    return 0;
+  }
+  let c1: i64 = b[k + 1];
+  let c2: i64 = b[k + 2];
+  if c == 225 && c1 == 154 && c2 == 128 {
+    return 3;
+  }
+  if c == 226 && c1 == 128 && (c2 <= 138 || c2 == 168 || c2 == 169 || c2 == 175) && c2 >= 128 {
+    return 3;
+  }
+  if c == 226 && c1 == 129 && c2 == 159 {
+    return 3;
+  }
+  if c == 227 && c1 == 128 && c2 == 128 {
+    return 3;
+  }
+  if c == 239 && c1 == 187 && c2 == 191 {
+    return 3;
+  }
+  return 0;
+}
+
+pub struct ByteRange { first: i64, last: i64 }
+
+fn trim_end(b: str, start: i64, limit: i64) -> i64
+    requires 0 <= start && start <= limit && limit <= len(b)
+    ensures start <= result && result <= limit
+    ensures (start < limit && b[start] >= 33 && b[start] < 128) ==> result > start
+    ensures (start < limit && b[limit - 1] >= 33 && b[limit - 1] < 128) ==> result == limit
+{
+    let mut end: i64 = limit;
+    while end > start
+        invariant start <= end && end <= limit
+        invariant (start < limit && b[start] >= 33 && b[start] < 128) ==> end > start
+        invariant (start < limit && b[limit - 1] >= 33 && b[limit - 1] < 128) ==> end == limit
+        decreases end - start
+    {
+        let mut p: i64 = end - 1;
+        while p > start && b[p] >= 128 && b[p] < 192
+            invariant start <= p && p < end
+            invariant (b[end - 1] >= 33 && b[end - 1] < 128) ==> p == end - 1
+            decreases p - start
+        {
+            p = p - 1;
+        }
+        if space_len(b, p) == 0 { break; }
+        end = p;
+    }
+    return end;
+}
+
+fn line_break(b: str, p: i64) -> bool
+    requires 0 <= p && p < len(b)
+    ensures (b[p] >= 33 && b[p] < 128) ==> !result
+{
+    return b[p] == 10 || b[p] == 13
+        || (b[p] == 226 && p + 2 < len(b) && b[p + 1] == 128
+            && (b[p + 2] == 168 || b[p + 2] == 169));
+}
+
+pub fn split_tag_range(name: str) -> ByteRange
+    ensures result.last == -1 ==> result.first == len(name)
+    ensures result.last != -1 ==> 0 < result.first && result.first <= result.last && result.last < len(name) - 1
+    ensures result.last != -1 ==> name[result.last] == 40 && name[len(name) - 1] == 41
+    ensures (len(name) < 3 || name[len(name) - 1] != 41) ==> result.last == -1
+    ensures (len(name) == 3 && name[0] >= 33 && name[0] < 128 && name[1] == 40 && name[2] == 41) ==> result.first == 1 && result.last == 1
+{
+    let n: i64 = len(name);
+    let miss: ByteRange = ByteRange { first: n, last: -1 };
+    if n < 3 || name[n - 1] != 41 { return miss; }
+    let mut open: i64 = n - 2;
+    while open > 0 && name[open] != 40 && name[open] != 41
+        invariant 0 <= open && open < n - 1
+        invariant (len(name) == 3 && name[0] >= 33 && name[0] < 128 && name[1] == 40 && name[2] == 41) ==> open == 1
+        decreases open
+    {
+        open = open - 1;
+    }
+    if open == 0 || name[open] != 40 { return miss; }
+    let end: i64 = trim_end(name, 0, open);
+    if end == 0 { return miss; }
+    let mut p: i64 = end;
+    while p > 0
+        invariant 0 <= p && p <= end
+        decreases p
+    {
+        p = p - 1;
+        if line_break(name, p) { return miss; }
+    }
+    return ByteRange { first: end, last: open };
+}
+
+pub fn first_line_range(input: str) -> ByteRange
+    ensures 0 <= result.first && result.first <= result.last && result.last <= len(input)
+    ensures (len(input) > 0 && input[0] >= 33 && input[0] < 128) ==> result.first == 0 && result.last > 0
+    ensures (len(input) == 1 && input[0] >= 33 && input[0] < 128) ==> result.first == 0 && result.last == 1
+{
+    let n: i64 = len(input);
+    let mut start: i64 = 0;
+    while start < n
+        invariant 0 <= start && start <= n
+        invariant (n > 0 && input[0] >= 33 && input[0] < 128) ==> start == 0
+        decreases n - start
+    {
+        let width: i64 = space_len(input, start);
+        if width == 0 { break; }
+        start = start + width;
+    }
+    if start == n { return ByteRange { first: 0, last: 0 }; }
+    let mut end: i64 = start + 1;
+    while end < n && input[end] != 10
+        invariant start < end && end <= n
+        decreases n - end
+    {
+        end = end + 1;
+    }
+    return ByteRange { first: start, last: trim_end(input, start, end) };
+}
+
+pub fn never() -> i64 { return 17280000000000001; }
+pub fn command_warn() -> i64 { return 180000; }
+pub fn soon_limit() -> i64 { return 300000; }
+
+pub fn long_ms(is_command: bool, long_sec: i64) -> i64
+    requires 0 <= long_sec && long_sec <= 17280000000000
+    ensures is_command ==> result == long_sec * 1000
+    ensures !is_command ==> result == never()
+{
+    return if is_command { long_sec * 1000 } else { never() };
+}
+
+pub fn warn_ms(is_command: bool, created_known: bool, created_ms: i64, warn_known: bool, warn_at_ms: i64) -> i64
+    requires -8640000000000000 <= created_ms && created_ms <= 8640000000000000
+    requires -8640000000000000 <= warn_at_ms && warn_at_ms <= 8640000000000000
+    ensures is_command ==> result == command_warn()
+    ensures (!is_command && (!created_known || !warn_known)) ==> result == never()
+    ensures (!is_command && created_known && warn_known && warn_at_ms < created_ms) ==> result == 0
+    ensures (!is_command && created_known && warn_known && warn_at_ms >= created_ms) ==> result == warn_at_ms - created_ms
+{
+    if is_command { return command_warn(); }
+    if !created_known || !warn_known { return never(); }
+    let delta: i64 = warn_at_ms - created_ms;
+    return if delta < 0 { 0 } else { delta };
+}
+
+pub fn ended_code(status: i64, outcome: i64, apply_waiting: bool) -> i64
+    requires 1 <= status && status <= 6
+    requires -1 <= outcome && outcome <= 4
+    ensures (result == 7) == (status == 1 && outcome == 1)
+    ensures (result == 8) == (status == 1 && outcome == 2)
+    ensures (result == 9) == (status == 1 && outcome == 4)
+    ensures (result == 10) == (status == 2 && outcome == 3)
+    ensures (result == 11) == (status == 1 && outcome != 1 && outcome != 2 && outcome != 4 && apply_waiting)
+    ensures 1 <= result && result <= 11
+    ensures result < 7 ==> result == status
+{
+    if status == 1 {
+        if outcome == 1 { return 7; }
+        if outcome == 2 { return 8; }
+        if outcome == 4 { return 9; }
+        if apply_waiting { return 11; }
+    }
+    if status == 2 && outcome == 3 { return 10; }
+    return status;
+}
+
+pub fn deadline_code(left_known: bool, left_ms: i64) -> i64
+    ensures (result == 0) == (!left_known || left_ms > soon_limit())
+    ensures (result == 1) == (left_known && 0 < left_ms && left_ms <= soon_limit())
+    ensures (result == 2) == (left_known && left_ms <= 0)
+{
+    if !left_known || left_ms > soon_limit() { return 0; }
+    return if left_ms > 0 { 1 } else { 2 };
+}
+
+pub fn running_code(elapsed_known: bool, elapsed_ms: i64, warn_ms: i64, long_ms: i64) -> i64
+    requires -17280000000000000 <= elapsed_ms && elapsed_ms <= 17280000000000000
+    requires 0 <= warn_ms && warn_ms <= never() && 0 <= long_ms && long_ms <= never()
+    ensures (result == 2) == (elapsed_known && (long_ms == 0 || elapsed_ms >= long_ms))
+    ensures (result == 1) == (elapsed_known && long_ms > 0 && elapsed_ms < long_ms && (warn_ms == 0 || elapsed_ms >= warn_ms))
+    ensures (result == 0) == (!elapsed_known || (long_ms > 0 && warn_ms > 0 && elapsed_ms < long_ms && elapsed_ms < warn_ms))
+{
+    if !elapsed_known { return 0; }
+    let elapsed: i64 = if elapsed_ms < 0 { 0 } else { elapsed_ms };
+    if elapsed >= long_ms { return 2; }
+    if elapsed >= warn_ms { return 1; }
+    return 0;
+}
+
+pub struct StateParts { label: i64, took_ms: i64, exit_suffix: bool }
+
+pub fn state_parts(
+    status: i64, outcome: i64, apply_waiting: bool,
+    created_known: bool, created_ms: i64, completed_known: bool, completed_ms: i64,
+    with_exit: bool, is_command: bool, has_exit_code: bool, exit_code: i64
+) -> StateParts
+    requires 1 <= status && status <= 6
+    requires -1 <= outcome && outcome <= 4
+    requires -8640000000000000 <= created_ms && created_ms <= 8640000000000000
+    requires -8640000000000000 <= completed_ms && completed_ms <= 8640000000000000
+    ensures (result.label == 7) == (status == 1 && outcome == 1)
+    ensures (result.label == 8) == (status == 1 && outcome == 2)
+    ensures (result.label == 9) == (status == 1 && outcome == 4)
+    ensures (result.label == 10) == (status == 2 && outcome == 3)
+    ensures (result.label == 11) == (status == 1 && outcome != 1 && outcome != 2 && outcome != 4 && apply_waiting)
+    ensures 1 <= result.label && result.label <= 11
+    ensures result.label < 7 ==> result.label == status
+    ensures (!created_known || !completed_known || completed_ms < created_ms) ==> result.took_ms == -1
+    ensures (created_known && completed_known && 0 <= completed_ms - created_ms && completed_ms - created_ms < 1000) ==> result.took_ms == 1000
+    ensures (created_known && completed_known && completed_ms - created_ms >= 1000) ==> result.took_ms == completed_ms - created_ms
+    ensures result.exit_suffix == (with_exit && is_command && has_exit_code && !(exit_code == 0 && status == 1))
+{
+    let mut took_ms: i64 = -1;
+    if created_known && completed_known {
+        let delta: i64 = completed_ms - created_ms;
+        if delta >= 0 { took_ms = if delta < 1000 { 1000 } else { delta }; }
+    }
+    let exit_suffix: bool = with_exit && is_command && has_exit_code && !(exit_code == 0 && status == 1);
+    return StateParts { label: ended_code(status, outcome, apply_waiting), took_ms: took_ms, exit_suffix: exit_suffix };
+}
+
+pub fn correction_pending(has_corrected_at: bool, has_correction_delivered: bool) -> bool
+    ensures result == (has_corrected_at && !has_correction_delivered)
+{
+    return has_corrected_at && !has_correction_delivered;
+}
+
+pub fn active(status: i64) -> bool { return status == 0 || status == 1 || status == 2; }
+
+pub fn wait_reason(
+    turn_ids: [i64], turn_statuses: [i64], ids: [i64], delegation_turns: [i64],
+    statuses: [i64], canceled: [bool], id: i64, turn_id: i64
+) -> i64
+    requires len(turn_ids) == len(turn_statuses)
+    requires len(ids) == len(delegation_turns) && len(ids) == len(statuses) && len(ids) == len(canceled)
+    ensures result == 9 || result == 10
+    ensures (result == 9) == (((exists j in 0..len(turn_ids): turn_ids[j] == turn_id && active(turn_statuses[j]) && (forall k in 0..j: turn_ids[k] != turn_id)) && (forall j in 0..len(ids): !(ids[j] != id && delegation_turns[j] == turn_id && statuses[j] == 0 && !canceled[j]))))
+{
+    let mut turn_active: bool = false;
+    let mut t: i64 = 0;
+    while t < len(turn_ids)
+        invariant 0 <= t && t <= len(turn_ids)
+        invariant !turn_active
+        invariant forall j in 0..t: turn_ids[j] != turn_id
+        decreases len(turn_ids) - t
+    {
+        if turn_ids[t] == turn_id {
+            turn_active = active(turn_statuses[t]);
+            break;
+        }
+        t = t + 1;
+    }
+    let mut i: i64 = 0;
+    while i < len(ids)
+        invariant 0 <= i && i <= len(ids)
+        invariant forall j in 0..i: !(ids[j] != id && delegation_turns[j] == turn_id && statuses[j] == 0 && !canceled[j])
+        invariant turn_active == (exists j in 0..len(turn_ids): turn_ids[j] == turn_id && active(turn_statuses[j]) && (forall k in 0..j: turn_ids[k] != turn_id))
+        decreases len(ids) - i
+    {
+        if ids[i] != id && delegation_turns[i] == turn_id && statuses[i] == 0 && !canceled[i] {
+            return 10;
+        }
+        i = i + 1;
+    }
+    return if turn_active { 9 } else { 10 };
+}
+
+pub fn steer_state_code(status: i64) -> i64
+    ensures (result == 12) == (status == 0)
+    ensures (result == 5) == (status == 1)
+    ensures (result == 6) == (status == 2)
+    ensures (result == 7) == (status != 0 && status != 1 && status != 2)
+{
+    if status == 0 { return 12; }
+    if status == 1 { return 5; }
+    if status == 2 { return 6; }
+    return 7;
+}
+
+fn contains(ids: [i64], start: i64, end: i64, id: i64) -> bool
+    requires 0 <= start && 0 <= end && end <= len(ids)
+    ensures result == (exists k in start..end: ids[k] == id)
+{
+    let mut i: i64 = start;
+    while i < end
+        invariant start <= i && (i == start || i <= end)
+        invariant forall j in start..i: ids[j] != id
+        decreases end - i
+    {
+        if ids[i] == id { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn delivery_code(
+    status: i64, delivered: bool, corrected: bool, correction_delivered: bool, delivery_wait: bool,
+    queue_held: [bool], queue_ids: [i64], queue_ends: [i64],
+    steer_statuses: [i64], steer_ids: [i64], steer_ends: [i64], turn_delivery: [i64],
+    turn_ids: [i64], turn_statuses: [i64], ids: [i64], delegation_turns: [i64],
+    statuses: [i64], canceled: [bool], id: i64, turn_id: i64
+) -> i64
+    requires len(turn_ids) == len(turn_statuses)
+    requires len(ids) == len(delegation_turns) && len(ids) == len(statuses) && len(ids) == len(canceled)
+    requires len(queue_ends) == len(queue_held) && len(steer_ends) == len(steer_statuses)
+    requires forall j in 0..len(queue_ends): 0 <= queue_ends[j] && queue_ends[j] <= len(queue_ids)
+    requires forall j in 0..len(steer_ends): 0 <= steer_ends[j] && steer_ends[j] <= len(steer_ids)
+    ensures 0 <= result && result <= 11
+    ensures status == 0 ==> result == 0
+    ensures (status != 0 && delivered && corrected && !correction_delivered) ==> result == 2
+    ensures (status == 5 && !(delivered && corrected && !correction_delivered)) ==> result == 1
+    ensures (status != 0 && status != 5 && delivered && (!corrected || correction_delivered)) ==> result == 0
+    ensures (status != 0 && status != 5 && !delivered && len(queue_ends) > 0 && queue_ends[0] == 1 && len(queue_ids) > 0 && queue_ids[0] == id && queue_held[0]) ==> result == 3
+    ensures (status != 0 && status != 5 && !delivered && len(queue_ends) > 0 && queue_ends[0] == 1 && len(queue_ids) > 0 && queue_ids[0] == id && !queue_held[0]) ==> result == 4
+    ensures (status != 0 && status != 5 && !delivered && len(queue_ends) == 0 && len(steer_ends) == 1 && steer_ends[0] == 1 && len(steer_ids) > 0 && steer_ids[0] == id && steer_statuses[0] == 0) ==> result == 0
+    ensures (status != 0 && status != 5 && !delivered && len(queue_ends) == 0 && len(steer_ends) == 0 && len(turn_delivery) == 0 && !delivery_wait) ==> result == 11
+    ensures (status != 0 && status != 5 && !delivered && len(queue_ends) == 0 && len(steer_ends) == 0 && len(turn_delivery) == 1 && turn_delivery[0] == id) ==> result == 8
+{
+    if status == 0 { return 0; }
+    let pending: bool = correction_pending(corrected, correction_delivered);
+    if status == 5 && !(delivered && pending) { return 1; }
+    if delivered { return if pending { 2 } else { 0 }; }
+    let mut q: i64 = 0;
+    let mut start: i64 = 0;
+    while q < len(queue_ends)
+        invariant 0 <= q && q <= len(queue_ends)
+        invariant 0 <= start && start <= len(queue_ids)
+        invariant q == 0 ==> start == 0
+        invariant (len(queue_ends) > 0 && queue_ends[0] == 1 && len(queue_ids) > 0 && queue_ids[0] == id) ==> q == 0
+        decreases len(queue_ends) - q
+    {
+        let end: i64 = queue_ends[q];
+        if contains(queue_ids, start, end, id) {
+            return if queue_held[q] { 3 } else { 4 };
+        }
+        start = end;
+        q = q + 1;
+    }
+    let mut s: i64 = len(steer_ends);
+    while s > 0
+        invariant 0 <= s && s <= len(steer_ends)
+        invariant (len(steer_ends) == 1 && steer_ends[0] == 1 && len(steer_ids) > 0 && steer_ids[0] == id) ==> s == 1
+        decreases s
+    {
+        s = s - 1;
+        let from: i64 = if s == 0 { 0 } else { steer_ends[s - 1] };
+        if contains(steer_ids, from, steer_ends[s], id) {
+            let code: i64 = steer_state_code(steer_statuses[s]);
+            return if code == 12 { 0 } else { code };
+        }
+    }
+    if contains(turn_delivery, 0, len(turn_delivery), id) { return 8; }
+    if delivery_wait {
+        return wait_reason(turn_ids, turn_statuses, ids, delegation_turns, statuses, canceled, id, turn_id);
+    }
+    return 11;
+}
+
+pub fn usage_code(input: i64, cached_known: bool, cached: i64) -> i64
+    requires -1000000000000000 <= input && input <= 1000000000000000
+    requires -1000000000000000 <= cached && cached <= 1000000000000000
+    ensures (result == 0) == (!cached_known || cached > input)
+    ensures (result == 1) == (cached_known && 0 < cached && cached <= input)
+    ensures (result == 2) == (cached_known && cached <= 0 && cached <= input)
+{
+    if !cached_known || cached > input { return 0; }
+    return if cached > 0 { 1 } else { 2 };
+}
+
+pub fn usage_title_code(input: i64, cached_known: bool, cached: i64) -> i64
+    requires -1000000000000000 <= input && input <= 1000000000000000
+    requires -1000000000000000 <= cached && cached <= 1000000000000000
+    ensures (result == 0) == (cached_known && cached > input)
+    ensures (result == 1) == (!cached_known)
+    ensures (result == 2) == (cached_known && cached <= input)
+{
+    if !cached_known { return 1; }
+    if cached > input { return 0; }
+    return 2;
+}
+
+pub fn usage_fresh(input: i64, cached: i64) -> i64
+    requires -1000000000000000 <= input && input <= 1000000000000000
+    requires -1000000000000000 <= cached && cached <= 1000000000000000
+    ensures input < cached ==> result == 0
+    ensures input >= cached ==> result == input - cached
+{
+    let delta: i64 = input - cached;
+    return if delta < 0 { 0 } else { delta };
+}
