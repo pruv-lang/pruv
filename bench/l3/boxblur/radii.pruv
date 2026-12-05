@@ -1,0 +1,36 @@
+fn lower_width(ideal: f64) -> i64
+  requires 1.0 <= ideal && ideal <= 445.0
+  ensures result % 2 == 1
+  ensures 3.0 <= ideal ==> result >= 3
+  ensures 1 <= result && result <= 445
+{
+    let floor: i64 = i64(f64_floor(ideal));
+    return if floor % 2 == 0 { floor - 1 } else { floor };
+}
+
+fn split_index(sigma: f64, count: i64, lower: i64) -> f64
+  requires 0.0 <= sigma && sigma <= 128.0 && 1 <= count && count <= 8 && 1 <= lower && lower <= 445
+{
+    let l: f64 = f64(lower);
+    let c: f64 = f64(count);
+    return f64_round((12.0 * sigma * sigma - c * l * l - 4.0 * c * l - 3.0 * c) / (-4.0 * l - 4.0));
+}
+
+pub fn box_radii(ideal: f64, sigma: f64, count: i64, inout out: [i64]) -> ()
+  requires 1.0 <= ideal && ideal <= 445.0 && 0.0 <= sigma && sigma <= 128.0
+  requires 1 <= count && count <= 8 && len(out) == count
+  ensures len(out) == count
+  ensures forall j in 0..count: 0 <= out[j] && out[j] <= 223
+  ensures forall j in 0..count: out[j] <= out[0] + 1 && out[0] <= out[j] + 1
+  ensures 3.0 <= ideal ==> (forall j in 0..count: out[j] >= 1)
+{
+    let lower: i64 = lower_width(ideal);
+    let upper: i64 = lower + 2;
+    let split: f64 = split_index(sigma, count, lower);
+    for index in 0..count
+      invariant len(out) == count
+      invariant forall j in 0..index: (lower - 1) / 2 <= out[j] && out[j] <= (upper - 1) / 2
+    {
+        out[index] = (if f64(index) < split { lower } else { upper } - 1) / 2;
+    }
+}
