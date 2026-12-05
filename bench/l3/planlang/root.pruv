@@ -20,7 +20,6 @@ pub fn latest_plan(plan_status: [i64]) -> i64
 // the last turn with a plan. That last turn exists and is at or after the first match.
 pub fn plan_problem(turn_ids: Vec<String>, plan_status: [i64], copied: [bool], plan_turn_id: str) -> i64
   requires len(turn_ids) == len(plan_status) && len(turn_ids) == len(copied)
-  requires forall k in 0..len(turn_ids): len(turn_ids[k]) <= 1099511627776
   ensures (forall k in 0..len(turn_ids): !string_eq(turn_ids[k], plan_turn_id)) ==> result == 1
   ensures forall k in 0..len(turn_ids):
     (string_eq(turn_ids[k], plan_turn_id) && (forall j in 0..k: !string_eq(turn_ids[j], plan_turn_id))) ==> (

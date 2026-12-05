@@ -107,7 +107,6 @@ fn has_confirmation(engine: i64, has_account: bool, account: str, record: i64,
                     conf_engine: [i64], conf_has_account: [bool], conf_account: Vec<String>, ends: [i64]) -> bool
   requires 0 <= record && record < len(ends)
   requires len(conf_engine) == len(conf_has_account) && len(conf_engine) == len(conf_account)
-  requires forall k in 0..len(conf_account): len(conf_account[k]) <= 1099511627000
   requires forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(conf_engine)
   requires forall k in 1..len(ends): ends[k - 1] <= ends[k]
   ensures result == (exists k in 0..ends[record]:
@@ -156,10 +155,8 @@ pub fn state_for(has_external: bool, any_imported: bool, external_engine: i64, s
                  conf_engine: [i64], conf_has_account: [bool], conf_account: Vec<String>, ends: [i64]) -> Vec<i64> ! alloc
   requires 0 <= to_engine && to_engine < ENGINES
   requires len(account) <= 1099511627000
-  requires forall k in 0..len(thread_slots): len(thread_slots[k]) <= 1099511627000
   requires len(has_summary) == len(discarded) && len(status) == len(has_summary) && len(ends) == len(has_summary)
   requires len(conf_engine) == len(conf_has_account) && len(conf_engine) == len(conf_account)
-  requires forall k in 0..len(conf_account): len(conf_account[k]) <= 1099511627000
   requires forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(conf_engine)
   requires forall k in 1..len(ends): ends[k - 1] <= ends[k]
   ensures len(result) == 2
@@ -224,7 +221,6 @@ pub fn confirmed_record(engine: i64, has_account: bool, account: str,
   requires len(has_summary) == len(discarded) && len(status) == len(has_summary) && len(ends) == len(has_summary)
   requires len(has_text) == len(has_summary)
   requires len(conf_engine) == len(conf_has_account) && len(conf_engine) == len(conf_account)
-  requires forall k in 0..len(conf_account): len(conf_account[k]) <= 1099511627000
   requires forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(conf_engine)
   requires forall k in 1..len(ends): ends[k - 1] <= ends[k]
   ensures -1 <= result && result < len(has_summary)

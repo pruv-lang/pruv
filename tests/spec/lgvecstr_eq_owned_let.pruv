@@ -1,0 +1,18 @@
+// spec: R-6f-9a reject
+// R-6f-9a counts only an immutable `ref str` let of an element as an equality operand; an owned `str` let of a
+// `Vec<String>` element is not a form the checker accepts at all (the element must be a borrowed text argument).
+pub fn find(ids: Vec<String>, id: str) -> i64
+{
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids)
+    decreases len(ids) - i
+  {
+    let e: str = vec_get::<String>(ids, i);
+    if string_eq(e, id) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
