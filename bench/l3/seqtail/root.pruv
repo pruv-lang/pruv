@@ -1,0 +1,156 @@
+fn tail_max() -> usize
+  ensures result == 65536
+{ return 65536; }
+
+fn c1_kind(byte: u8) -> u8
+  ensures byte == 155 ==> result == 91
+  ensures byte == 157 ==> result == 93
+  ensures byte == 144 ==> result == 80
+  ensures byte == 159 ==> result == 95
+  ensures byte == 158 ==> result == 94
+  ensures byte == 152 ==> result == 88
+  ensures (result != 0) == (byte == 155 || byte == 157 || byte == 144 || byte == 159 || byte == 158 || byte == 152)
+{
+    if byte == 155 { return 91; }
+    if byte == 157 { return 93; }
+    if byte == 144 { return 80; }
+    if byte == 159 { return 95; }
+    if byte == 158 { return 94; }
+    if byte == 152 { return 88; }
+    return 0;
+}
+
+pub fn last_introducer(data: str) -> i64
+  ensures result == -1 || (0 <= result && result < len(data))
+  ensures result >= 0 ==> ((data[result] == 27 || (data[result] == 194 && result + 1 < len(data) && (data[result + 1] == 155 || data[result + 1] == 157 || data[result + 1] == 144 || data[result + 1] == 159 || data[result + 1] == 158 || data[result + 1] == 152))) && is_char_boundary(data, result))
+  ensures forall k in result + 1..len(data): !(data[k] == 27 || (data[k] == 194 && k + 1 < len(data) && (data[k + 1] == 155 || data[k + 1] == 157 || data[k + 1] == 144 || data[k + 1] == 159 || data[k + 1] == 158 || data[k + 1] == 152)))
+{
+    let bytes: ref [u8] = str_bytes(data);
+    let mut i: usize = usize(len(bytes));
+    while i > 0
+      invariant i <= usize(len(bytes))
+      invariant forall k in i64(i)..len(data): !(data[k] == 27 || (data[k] == 194 && k + 1 < len(data) && (data[k + 1] == 155 || data[k + 1] == 157 || data[k + 1] == 144 || data[k + 1] == 159 || data[k + 1] == 158 || data[k + 1] == 152)))
+      decreases i
+    {
+        i = i - 1;
+        if bytes[i] == 27 ||
+            (bytes[i] == 194 && i + 1 < usize(len(bytes)) && c1_kind(u8(bytes[i + 1])) != u8(0))
+        {
+            return i64(i);
+        }
+    }
+    return -1;
+}
+
+fn bmp_width(first: u8) -> usize
+  ensures first < 128 ==> result == 1
+  ensures first >= 128 && first < 224 ==> result == 2
+  ensures first >= 224 ==> result == 3
+{
+    if first < 128 { return 1; }
+    if first < 224 { return 2; }
+    return 3;
+}
+
+pub fn sequence_done(text: str) -> bool
+  ensures (len(text) == 0 || (len(text) == 1 && text[0] < 128)) ==> !result
+  ensures len(text) > 0 && text[0] >= 240 ==> result
+  ensures len(text) == 2 && text[0] >= 192 && text[0] < 224 ==> !result
+  ensures len(text) == 3 && text[0] >= 224 && text[0] < 240 ==> !result
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    if n == 0 { return false; }
+    let first: u8 = bytes[0];
+    let mut kind: u8 = 0;
+    let mut body: usize = 2;
+    if first == 194 && n >= 2 { kind = c1_kind(u8(bytes[1])); }
+    if kind == 0 {
+        if first >= 240 { return true; }
+        let width: usize = bmp_width(first);
+        if n <= width { return false; }
+        kind = u8(bytes[width]);
+        if kind >= 128 { return true; }
+        body = width + 1;
+    }
+
+    if kind == 91 {
+        let mut i: usize = body;
+        while i < n
+          invariant i <= n
+          decreases n - i
+        {
+            let byte: u8 = bytes[i];
+            if byte >= 64 && byte <= 126 { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+    if kind == 93 || kind == 80 || kind == 95 || kind == 94 || kind == 88 {
+        let mut i: usize = body;
+        while i < n
+          invariant i <= n
+          decreases n - i
+        {
+            let byte: u8 = bytes[i];
+            if (kind == 93 && byte == 7) || (byte == 194 && i + 1 < n && bytes[i + 1] == 156) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+    // ESC intermediate kinds: ()*+-./#% and space.
+    if kind == 40 || kind == 41 || kind == 42 || kind == 43 || kind == 45 ||
+        kind == 46 || kind == 47 || kind == 35 || kind == 37 || kind == 32
+    {
+        return n > body;
+    }
+    return true;
+}
+
+fn over_limit(text: str) -> bool
+  ensures len(text) <= 65536 ==> !result
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let limit: usize = tail_max();
+    if usize(len(bytes)) <= limit { return false; }
+    let mut units: usize = 0;
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+      invariant i <= usize(len(bytes))
+      invariant units <= limit
+      decreases usize(len(bytes)) - i
+    {
+        let byte: u8 = bytes[i];
+        if byte < 128 || byte >= 192 {
+            units = units + 1;
+            if byte >= 240 { units = units + 1; }
+            if units > limit { return true; }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn next_tail(previous: str, data: str) -> String ! alloc
+  requires len(previous) + len(data) <= 1099511627776
+  ensures len(result) <= len(previous) + len(data)
+  ensures len(data) == 0 && len(previous) == 1 && previous[0] < 128 ==> (len(result) == 1 && result[0] == previous[0])
+  ensures len(data) == 1 && data[0] == 27 ==> (len(result) == 1 && result[0] == 27)
+{
+    let at: i64 = last_introducer(data);
+    if at >= 0 {
+        let rest: ref str = subview(data, at, len(data));
+        if sequence_done(rest) || over_limit(rest) { return string_new(); }
+        return string_from(rest);
+    }
+    if len(previous) != 0 {
+        let mut rest: String = string_with_capacity(len(previous) + len(data));
+        rest = string_push_str(move rest, previous);
+        rest = string_push_str(move rest, data);
+        if sequence_done(string_to_str(rest)) || over_limit(string_to_str(rest)) { return string_new(); }
+        return move rest;
+    }
+    return string_new();
+}
