@@ -1,0 +1,357 @@
+fn reach() -> usize
+  ensures result == 400
+{ return 400; }
+fn head_limit() -> usize
+  ensures result == 14
+{ return 14; }
+fn tail_limit() -> usize
+  ensures result == 70
+{ return 70; }
+
+fn next_boundary(s: str, i: usize, end: usize) -> usize
+  requires is_char_boundary(s, i64(i)) && i < end && end <= usize(len(s)) && is_char_boundary(s, i64(end))
+  ensures i < result && result <= end && is_char_boundary(s, i64(result))
+  ensures count(k in i64(i)..i64(result): s[k] < 128 || s[k] >= 192) == 1
+  ensures s[i64(i)] >= 240 ==> count(k in i64(i)..i64(result): s[k] >= 240) == 1
+  ensures s[i64(i)] < 240 ==> count(k in i64(i)..i64(result): s[k] >= 240) == 0
+  ensures forall k in i64(i + 1)..i64(result): !is_char_boundary(s, k)
+{
+    let mut j: usize = i + 1;
+    while !is_char_boundary(s, i64(j))
+      invariant i < j && j <= end
+      invariant count(k in i64(i+1)..i64(j): s[k] < 128 || s[k] >= 192) == 0
+      invariant count(k in i64(i+1)..i64(j): s[k] >= 240) == 0
+      invariant forall k in i64(i + 1)..i64(j): !is_char_boundary(s, k)
+      decreases end - j
+    { j = j + 1; }
+    return j;
+}
+
+fn prev_boundary(s: str, i: usize) -> usize
+  requires 0 < i && i <= usize(len(s))
+  ensures result < i && is_char_boundary(s, i64(result))
+  ensures count(k in i64(result)..i64(i): s[k] < 128 || s[k] >= 192) == 1
+  ensures s[i64(result)] >= 240 ==> count(k in i64(result)..i64(i): s[k] >= 240) == 1
+  ensures s[i64(result)] < 240 ==> count(k in i64(result)..i64(i): s[k] >= 240) == 0
+  ensures forall k in i64(result + 1)..i64(i): !is_char_boundary(s, k)
+{
+    let mut j: usize = i - 1;
+    while !is_char_boundary(s, i64(j))
+      invariant j < i && j <= usize(len(s))
+      invariant count(k in i64(j+1)..i64(i): s[k] < 128 || s[k] >= 192) == 0
+      invariant count(k in i64(j+1)..i64(i): s[k] >= 240) == 0
+      invariant forall k in i64(j + 1)..i64(i): !is_char_boundary(s, k)
+      decreases j
+    { j = j - 1; }
+    return j;
+}
+
+fn units(byte: u8) -> usize
+  ensures byte >= 240 ==> result == 2
+  ensures byte < 240 ==> result == 1
+{
+    if byte >= 240 { return 2; }
+    return 1;
+}
+
+// UTF-16 length counts non-continuation bytes, plus one for each astral lead.
+// The overshoot cases require an astral scalar adjacent to the selected boundary.
+fn walk_left(s: str, start: usize, limit: usize, widen: bool) -> usize
+  requires start <= usize(len(s)) && is_char_boundary(s, i64(start)) && limit <= 400
+  ensures result <= start && is_char_boundary(s, i64(result))
+  ensures (start <= limit) ==> start - result == start
+  ensures (count(k in i64(result)..i64(start): s[k] < 128 || s[k] >= 192) + count(k in i64(result)..i64(start): s[k] >= 240) == i64(limit))
+       || (result == 0 && count(k in i64(result)..i64(start): s[k] < 128 || s[k] >= 192) + count(k in i64(result)..i64(start): s[k] >= 240) <= i64(limit))
+       || (widen && count(k in i64(result)..i64(start): s[k] < 128 || s[k] >= 192) + count(k in i64(result)..i64(start): s[k] >= 240) == i64(limit) + 1 && s[i64(result)] >= 240)
+       || (!widen && count(k in i64(result)..i64(start): s[k] < 128 || s[k] >= 192) + count(k in i64(result)..i64(start): s[k] >= 240) == i64(limit) - 1 && (exists k in 0..i64(result): s[k] >= 240 && (forall t in k + 1..i64(result): !is_char_boundary(s, t))))
+{
+    let bytes: ref [u8] = str_bytes(s);
+    let mut i: usize = start;
+    let mut used: usize = 0;
+    while i > 0 && used < limit
+      invariant i <= start && is_char_boundary(s, i64(i))
+      invariant used <= limit && used <= start - i
+      invariant i64(used) == count(k in i64(i)..i64(start): s[k] < 128 || s[k] >= 192) + count(k in i64(i)..i64(start): s[k] >= 240)
+      decreases i
+    {
+        let j: usize = prev_boundary(s, i);
+        let added: usize = units(u8(bytes[j]));
+        assert i64(used + added) == count(k in i64(j)..i64(start): s[k] < 128 || s[k] >= 192) + count(k in i64(j)..i64(start): s[k] >= 240);
+        if used + added > limit {
+            if widen { return j; }
+            return i;
+        }
+        used = used + added;
+        i = j;
+    }
+    return i;
+}
+
+fn walk_right(s: str, start: usize, limit: usize, widen: bool) -> usize
+  requires start <= usize(len(s)) && is_char_boundary(s, i64(start)) && limit <= 400
+  ensures start <= result && result <= usize(len(s)) && is_char_boundary(s, i64(result))
+  ensures (usize(len(s)) - start <= limit) ==> result - start == usize(len(s)) - start
+  ensures (count(k in i64(start)..i64(result): s[k] < 128 || s[k] >= 192) + count(k in i64(start)..i64(result): s[k] >= 240) == i64(limit))
+       || (result == usize(len(s)) && count(k in i64(start)..i64(result): s[k] < 128 || s[k] >= 192) + count(k in i64(start)..i64(result): s[k] >= 240) <= i64(limit))
+       || (widen && count(k in i64(start)..i64(result): s[k] < 128 || s[k] >= 192) + count(k in i64(start)..i64(result): s[k] >= 240) == i64(limit) + 1 && (exists k in i64(start)..i64(result): s[k] >= 240 && (forall t in k + 1..i64(result): !is_char_boundary(s, t))))
+       || (!widen && count(k in i64(start)..i64(result): s[k] < 128 || s[k] >= 192) + count(k in i64(start)..i64(result): s[k] >= 240) == i64(limit) - 1 && result < usize(len(s)) && s[i64(result)] >= 240)
+{
+    let bytes: ref [u8] = str_bytes(s);
+    let mut i: usize = start;
+    let mut used: usize = 0;
+    while i < usize(len(s)) && used < limit
+      invariant start <= i && i <= usize(len(s)) && is_char_boundary(s, i64(i))
+      invariant used <= limit && used <= i - start
+      invariant i64(used) == count(k in i64(start)..i64(i): s[k] < 128 || s[k] >= 192) + count(k in i64(start)..i64(i): s[k] >= 240)
+      decreases usize(len(s)) - i
+    {
+        let j: usize = next_boundary(s, i, usize(len(s)));
+        let added: usize = units(u8(bytes[i]));
+        assert i64(used + added) == count(k in i64(start)..i64(j): s[k] < 128 || s[k] >= 192) + count(k in i64(start)..i64(j): s[k] >= 240);
+        if used + added > limit {
+            if widen { return j; }
+            return i;
+        }
+        used = used + added;
+        i = j;
+    }
+    return i;
+}
+
+fn letter(c: u8) -> bool {
+    return (65 <= c && c <= 90) || (97 <= c && c <= 122);
+}
+
+fn name_byte(c: u8) -> bool {
+    return letter(c) || (48 <= c && c <= 57) || c == 95 || c == 58 || c == 46 || c == 45;
+}
+
+fn space(bytes: [u8], i: usize, end: usize) -> bool
+  requires i < end && end <= usize(len(bytes))
+  ensures 32 < bytes[i] && bytes[i] < 127 ==> !result
+{
+    let a: u8 = bytes[i];
+    if a == 32 || (9 <= a && a <= 13) { return true; }
+    if end - i < 2 { return false; }
+    let b: u8 = bytes[i + 1];
+    if a == 194 && b == 160 { return true; }
+    if end - i < 3 { return false; }
+    let c: u8 = bytes[i + 2];
+    return (a == 225 && b == 154 && c == 128)
+        || (a == 226 && b == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+        || (a == 226 && b == 129 && c == 159)
+        || (a == 227 && b == 128 && c == 128)
+        || (a == 239 && b == 187 && c == 191);
+}
+
+// The caller has located '<'. The slash and letter may straddle the window start.
+fn name_start(bytes: [u8], open: usize, end: usize) -> usize
+  requires open < end && end <= usize(len(bytes))
+  ensures open < result && result <= end
+{
+    let mut i: usize = open + 1;
+    if i < end && bytes[i] == 47 { i = i + 1; }
+    if i < end && letter(u8(bytes[i])) { return i; }
+    return end;
+}
+
+pub fn tag_end(bytes: [u8], open: usize, end: usize) -> usize
+  requires open < end && end <= usize(len(bytes))
+  ensures open <= result && result <= end
+  ensures open < result ==> bytes[result - 1] == 62
+{
+    let mut i: usize = name_start(bytes, open, end);
+    if i == end { return open; }
+    i = i + 1;
+    while i < end && name_byte(u8(bytes[i]))
+      invariant open < i && i <= end
+      decreases end - i
+    { i = i + 1; }
+    if i < end && space(bytes, i, end) {
+        i = i + 1;
+        while i < end && bytes[i] != 60 && bytes[i] != 62
+          invariant open < i && i <= end
+          decreases end - i
+        { i = i + 1; }
+    } else {
+        if i < end && bytes[i] == 47 { i = i + 1; }
+    }
+    if i < end && bytes[i] == 62 { return i + 1; }
+    return open;
+}
+
+fn first_angle(bytes: [u8], start: usize, end: usize) -> usize
+  requires start <= end && end <= usize(len(bytes))
+  ensures start <= result && result <= end
+  ensures result < end ==> (bytes[result] == 60 || bytes[result] == 62)
+  ensures forall k in i64(start)..i64(result): bytes[k] != 60 && bytes[k] != 62
+{
+    let mut i: usize = start;
+    while i < end && bytes[i] != 60 && bytes[i] != 62
+      invariant start <= i && i <= end
+      invariant forall k in i64(start)..i64(i): bytes[k] != 60 && bytes[k] != 62
+      decreases end - i
+    { i = i + 1; }
+    return i;
+}
+
+fn last_angle(bytes: [u8], start: usize, end: usize) -> usize
+  requires start <= end && end <= usize(len(bytes))
+  ensures start <= result && result <= end
+  ensures result < end ==> (bytes[result] == 60 || bytes[result] == 62)
+  ensures forall k in i64(start)..i64(end): (result == end || i64(result) < k) ==> (bytes[k] != 60 && bytes[k] != 62)
+{
+    let mut i: usize = end;
+    while i > start
+      invariant start <= i && i <= end
+      invariant forall k in i64(i)..i64(end): bytes[k] != 60 && bytes[k] != 62
+      decreases i - start
+    {
+        i = i - 1;
+        if bytes[i] == 60 || bytes[i] == 62 { return i; }
+    }
+    return end;
+}
+
+pub fn open_tail(bytes: [u8], start: usize, end: usize) -> usize
+  requires start <= end && end <= usize(len(bytes))
+  ensures start <= result && result <= end
+  ensures result < end ==> bytes[result] == 60
+{
+    let open: usize = last_angle(bytes, start, end);
+    if open < end && bytes[open] == 60 && name_start(bytes, open, end) < end { return open; }
+    return end;
+}
+
+fn erase(inout blank: [u8], from: usize, start: usize, end: usize,
+         match_start: usize, match_end: usize) -> ()
+  requires from <= start && start <= end && end - from <= usize(len(blank))
+  ensures len(blank) == old(len(blank))
+  ensures forall k in i64(start)..i64(end): (k < i64(match_start) || k >= i64(match_end)) ==> blank[k - i64(from)] == 1
+  ensures forall k in 0..len(blank): (from + usize(k) < start || from + usize(k) >= end || (match_start <= from + usize(k) && from + usize(k) < match_end)) ==> blank[k] == old(blank[k])
+{
+    let mut i: usize = start;
+    while i < end
+      invariant start <= i && i <= end
+      invariant forall k in i64(start)..i64(i): (k < i64(match_start) || k >= i64(match_end)) ==> blank[k - i64(from)] == 1
+      invariant forall k in 0..len(blank): (from + usize(k) < start || from + usize(k) >= i || (match_start <= from + usize(k) && from + usize(k) < match_end)) ==> blank[k] == old(blank[k])
+      decreases end - i
+    {
+        if i < match_start || i >= match_end { blank[i - from] = 1; }
+        i = i + 1;
+    }
+}
+
+// An empty mask selects unmasked input. The builder carries spaces across joins.
+fn append(take initial: String, s: str, blank: [u8], from: usize,
+          start: usize, end: usize) -> String ! alloc
+  requires start <= end && end <= usize(len(s)) && is_char_boundary(s, i64(start)) && is_char_boundary(s, i64(end))
+  requires len(blank) == 0 || (from <= start && end - from <= usize(len(blank)))
+  requires len(initial) + i64(end - start) <= 1099511627776
+  ensures len(initial) <= len(result) && len(result) <= len(initial) + i64(end - start)
+  ensures start < end ==> len(result) > 0
+  ensures start == end ==> string_eq(result, initial)
+  ensures (len(blank) == 0 && (forall k in i64(start)..i64(end): 32 < s[k] && s[k] < 127)) ==> len(result) == len(initial) + i64(end - start)
+  ensures (len(blank) == 0 && (forall k in i64(start)..i64(end): 32 < s[k] && s[k] < 127)) ==> (forall k in 0..i64(end - start): result[len(initial) + k] == s[i64(start) + k])
+{
+    let mut out: String = move initial;
+    let bytes: ref [u8] = str_bytes(s);
+    let mut i: usize = start;
+    while i < end
+      invariant start <= i && i <= end && is_char_boundary(s, i64(i))
+      invariant len(out) <= len(initial) + i64(i - start)
+      invariant start == end ==> string_eq(out, initial)
+      invariant len(initial) <= len(out) && (start < i ==> len(out) > 0)
+      invariant (len(blank) == 0 && (forall k in i64(start)..i64(end): 32 < s[k] && s[k] < 127)) ==> len(out) == len(initial) + i64(i - start)
+      invariant (len(blank) == 0 && (forall k in i64(start)..i64(end): 32 < s[k] && s[k] < 127)) ==> (forall k in 0..i64(i - start): out[len(initial) + k] == s[i64(start) + k])
+      decreases end - i
+    {
+        let j: usize = next_boundary(s, i, end);
+        if (usize(len(blank)) != 0 && blank[i - from] != 0) || space(bytes, i, end) {
+            if len(out) == 0 || string_byte(out, len(out) - 1) != 32 {
+                out = string_push_str(move out, " ");
+            }
+        } else {
+            out = string_push_str(move out, subview(s, i64(i), i64(j)));
+        }
+        i = j;
+    }
+    return move out;
+}
+
+fn finish(take initial: String, cut: bool) -> String ! alloc
+  requires len(initial) <= 1099511627773
+  ensures cut ==> len(result) == len(initial) + 3
+  ensures !cut ==> len(result) == len(initial)
+  ensures !cut ==> (forall k in 0..len(initial): result[k] == initial[k])
+{
+    let mut out: String = move initial;
+    if cut { out = string_push_str(move out, "…"); }
+    return move out;
+}
+
+pub fn snippet(value: str, match_start: usize, match_end: usize) -> String ! alloc
+  requires match_start <= match_end && match_end <= usize(len(value)) && len(value) <= 1099511627770
+  requires is_char_boundary(value, i64(match_start)) && is_char_boundary(value, i64(match_end))
+  ensures (len(result) == 0) == (len(value) == 0)
+  ensures len(result) <= len(value) + 6
+  ensures (match_start == 0 && i64(match_end) == len(value) && (forall k in 0..len(value): 32 < value[k] && value[k] < 127)) ==> string_eq(result, value)
+{
+    let bytes: ref [u8] = str_bytes(value);
+    let n: usize = usize(len(value));
+    let from: usize = walk_left(value, match_start, reach(), true);
+    let to: usize = walk_right(value, match_end, reach(), true);
+    let mut blank: [u8] = alloc(i64(to - from), 0);
+
+    let mut i: usize = from;
+    while i < to
+      invariant from <= i && i <= to && len(blank) == i64(to - from)
+      decreases to - i
+    {
+        if bytes[i] == 60 {
+            let end: usize = tag_end(bytes, i, to);
+            if end > i {
+                erase(inout blank, from, i, end, match_start, match_end);
+                i = end;
+            } else {
+                i = i + 1;
+            }
+        } else {
+            i = i + 1;
+        }
+    }
+    if from > 0 {
+        let lead: usize = walk_left(value, from, reach(), false);
+        let open: usize = last_angle(bytes, lead, from);
+        let mut prefix_end: usize = to;
+        if to - from > 2 { prefix_end = from + 2; }
+        if open < from && bytes[open] == 60 && name_start(bytes, open, prefix_end) < prefix_end {
+            let close: usize = first_angle(bytes, from, to);
+            if close < to && bytes[close] == 62 {
+                erase(inout blank, from, from, close + 1, match_start, match_end);
+            }
+        }
+    }
+    if to < n {
+        let open: usize = open_tail(bytes, from, to);
+        if open < to {
+            let trail: usize = walk_right(value, to, reach(), false);
+            let close: usize = first_angle(bytes, to, trail);
+            if close < trail && bytes[close] == 62 {
+                erase(inout blank, from, open, to, match_start, match_end);
+            }
+        }
+    }
+
+    let empty: [u8; 0] = [];
+    let before: String = append(string_new(), value, blank, from, from, match_start);
+    let after: String = append(string_new(), value, blank, from, match_end, to);
+    let head: usize = walk_left(before, usize(len(before)), head_limit(), false);
+    let tail: usize = walk_right(after, 0, tail_limit(), false);
+    let mut out: String = string_new();
+    if from > 0 || head > 0 { out = string_push_str(move out, "…"); }
+    out = append(move out, before, empty, 0, head, usize(len(before)));
+    out = append(move out, value, empty, 0, match_start, match_end);
+    out = append(move out, after, empty, 0, 0, tail);
+    return finish(move out, to < n || tail < usize(len(after)));
+}
