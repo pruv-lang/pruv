@@ -1,0 +1,351 @@
+pub fn reply_min() -> i64
+    ensures result == 400
+{ return 400; }
+pub fn reply_max() -> i64
+    ensures result == 40000
+{ return 40000; }
+pub fn selection_min() -> i64
+    ensures result == 80
+{ return 80; }
+pub fn selection_max() -> i64
+    ensures result == 20000
+{ return 20000; }
+pub fn quote_chars() -> i64
+    ensures result == 80
+{ return 80; }
+
+fn lower(b: i64) -> i64
+    ensures (b >= 65 && b <= 90 && result == b + 32) || ((b < 65 || b > 90) && result == b)
+{
+    if b >= 65 && b <= 90 { return b + 32; }
+    return b;
+}
+
+fn letter(b: i64) -> bool
+    ensures result == ((b >= 65 && b <= 90) || (b >= 97 && b <= 122))
+{
+    let folded: i64 = lower(b);
+    return folded >= 97 && folded <= 122;
+}
+
+fn pattern_text(pattern: i64) -> str
+    ensures 4 <= len(result) && len(result) <= 10
+    ensures pattern == 8 ==> (len(result) == 4 && result[0] == 102)
+    ensures pattern == 2 ==> (len(result) == 4 && result[0] == 109 && result[1] == 105 && result[2] == 110 && result[3] == 105)
+{
+    if pattern == 0 { return "haiku"; }
+    if pattern == 1 { return "luna"; }
+    if pattern == 2 { return "mini"; }
+    if pattern == 3 { return "flash-lite"; }
+    if pattern == 4 { return "lite"; }
+    if pattern == 5 { return "flash"; }
+    if pattern == 6 { return "small"; }
+    if pattern == 7 { return "terra"; }
+    return "fast";
+}
+
+fn equal_at(id: str, needle: str, start: i64) -> bool
+    requires 0 <= start && start + len(needle) <= len(id)
+    ensures result == (forall k in 0..len(needle): lower(id[start + k]) == needle[k])
+{
+    let mut j: i64 = 0;
+    while j < len(needle)
+        invariant 0 <= j && j <= len(needle)
+        invariant forall k in 0..j: lower(id[start + k]) == needle[k]
+        decreases len(needle) - j
+    {
+        if lower(id[start + j]) != needle[j] {
+            return false;
+        }
+        j = j + 1;
+    }
+    return true;
+}
+
+fn scan(id: str, needle: str, word: bool) -> bool
+    requires 1 <= len(needle)
+    ensures result == (exists k in 0..len(id): k + len(needle) <= len(id) && (forall q in 0..len(needle): lower(id[k + q]) == needle[q]) && (!word || ((k == 0 || !letter(id[k - 1])) && (k + len(needle) == len(id) || !letter(id[k + len(needle)])))))
+{
+    let n: i64 = len(id);
+    let m: i64 = len(needle);
+    let mut i: i64 = 0;
+    while i + m <= n
+        invariant 0 <= i && i <= n + 1
+        invariant forall k in 0..i: !(k + m <= n && (forall q in 0..len(needle): lower(id[k + q]) == needle[q]) && (!word || ((k == 0 || !letter(id[k - 1])) && (k + m == n || !letter(id[k + m])))))
+        decreases n + 1 - i
+    {
+        if equal_at(id, needle, i)
+            && (!word || ((i == 0 || !letter(id[i - 1]))
+                && (i + m == n || !letter(id[i + m])))) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn matches_pattern(id: str, pattern: i64) -> bool
+    requires 0 <= pattern && pattern < 8
+    ensures len(id) < 4 ==> !result
+    ensures pattern == 2 && len(id) == 4 ==> (result == ((id[0] == 109 || id[0] == 77) && (id[1] == 105 || id[1] == 73) && (id[2] == 110 || id[2] == 78) && (id[3] == 105 || id[3] == 73)))
+{
+    let needle: str = pattern_text(pattern);
+    return scan(id, needle, pattern == 2);
+}
+
+fn eligible(id: str, pattern: i64) -> bool
+    requires 0 <= pattern && pattern < 8
+    ensures pattern == 2 && string_eq(id, "mini") ==> result
+{
+    let fast: str = pattern_text(8);
+    return !scan(id, fast, false) && matches_pattern(id, pattern);
+}
+
+pub fn lightest_model(ids: Vec<String>) -> i64
+    ensures -1 <= result && result < len(ids)
+    ensures len(ids) == 1 && string_eq(ids[0], "mini") ==> result == 0
+{
+    let mut pattern: i64 = 0;
+    while pattern < 8
+        invariant 0 <= pattern && pattern <= 8
+        invariant len(ids) != 1 || !string_eq(ids[0], "mini") || pattern <= 2
+        decreases 8 - pattern
+    {
+        let mut i: i64 = 0;
+        while i < len(ids)
+            invariant 0 <= i && i <= len(ids)
+            invariant len(ids) != 1 || !string_eq(ids[0], "mini") || pattern != 2 || i == 0
+            decreases len(ids) - i
+        {
+            if eligible(vec_get::<String>(ids, i), pattern) { return i; }
+            i = i + 1;
+        }
+        pattern = pattern + 1;
+    }
+    return -1;
+}
+
+fn scalar_units(code: i64) -> i64
+    ensures (code >= 65536 && result == 2) || (code < 65536 && result == 1)
+{
+    if code >= 65536 { return 2; }
+    return 1;
+}
+
+pub fn language_code(text: str, letters: i64) -> i64
+    requires 0 <= letters && letters <= 4000
+    ensures 0 <= result && result <= 3
+    ensures letters == 0 || len(text) <= 1 ==> result == 0
+{
+    if letters == 0 { return 0; }
+    let mut units: i64 = 0;
+    let mut kana: i64 = 0;
+    let mut hangul: i64 = 0;
+    let mut cjk: i64 = 0;
+    for c in text.chars()
+        invariant 0 <= units && units <= 4000
+        invariant 0 <= kana && kana <= units && 0 <= hangul && hangul <= units && 0 <= cjk && cjk <= units
+        invariant len(text) > 1 || (kana == 0 && hangul == 0 && cjk == 0)
+    {
+        let code: i64 = i64(c);
+        let width: i64 = scalar_units(code);
+        if units + width > 4000 { break; }
+        units = units + width;
+        if code >= 12352 && code <= 12543 { kana = kana + 1; }
+        if code >= 44032 && code <= 55203 { hangul = hangul + 1; }
+        if code >= 13312 && code <= 40959 { cjk = cjk + 1; }
+    }
+    return language_vote(kana, hangul, cjk, letters);
+}
+
+fn language_vote(kana: i64, hangul: i64, cjk: i64, letters: i64) -> i64
+    requires 0 <= kana && kana <= 4000 && 0 <= hangul && hangul <= 4000
+    requires 0 <= cjk && cjk <= 4000 && 0 <= letters && letters <= 4000
+    ensures kana * 20 >= letters ==> result == 1
+    ensures kana * 20 < letters && hangul * 5 >= letters ==> result == 2
+    ensures kana * 20 < letters && hangul * 5 < letters && cjk * 10 >= letters * 3 ==> result == 3
+    ensures kana * 20 < letters && hangul * 5 < letters && cjk * 10 < letters * 3 ==> result == 0
+{
+    if kana * 20 >= letters { return 1; }
+    if hangul * 5 >= letters { return 2; }
+    if cjk * 10 >= letters * 3 { return 3; }
+    return 0;
+}
+
+fn language_rule(code: i64) -> str
+    ensures 31 <= len(result) && len(result) <= 53
+    ensures code == 0 ==> len(result) == 53
+{
+    if code == 1 { return "- Write every bullet in Japanese."; }
+    if code == 2 { return "- Write every bullet in Korean."; }
+    if code == 3 { return "- Write every bullet in Chinese."; }
+    return "- Write the bullets in the same language as the text.";
+}
+
+pub fn summary_prompt(text: str, letters: i64) -> String ! alloc
+    requires 0 <= letters && letters <= 4000
+    requires len(text) <= 1099511626776
+    ensures len(text) + 623 <= len(result) && len(result) <= len(text) + 645
+    ensures letters == 0 ==> len(result) == len(text) + 645
+{
+    let rule: str = language_rule(language_code(text, letters));
+    let intro: str = "Summarize the text between the <<<TEXT and TEXT>>> markers as 3 to 5 bullet points.\n";
+    let instructions: str = "\n- Start every line with \"- \". Output only the list: no heading, no closing remark.\n- Every file name, path and code identifier that appears in the text (for example src/app.ts) must appear in the bullets, copied character for character.\n- Every number, unit and command that appears in the text must also appear in the bullets, copied character for character.\n- Never flip the meaning of a negation (for example \"did not\", \"no\", \"could not\").\n- Do not add anything that is not in the text.\n\n<<<TEXT\n";
+    let ending: str = "\nTEXT>>>";
+    let mut out: String = string_with_capacity(len(intro) + len(rule) + len(instructions) + len(text) + len(ending));
+    out = string_push_str(move out, intro);
+    out = string_push_str(move out, rule);
+    out = string_push_str(move out, instructions);
+    out = string_push_str(move out, text);
+    out = string_push_str(move out, ending);
+    return move out;
+}
+
+fn space(b: i64) -> bool
+    ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+    return b == 32 || (b >= 9 && b <= 13);
+}
+
+fn trim(raw: str) -> ref str from(raw)
+    ensures len(result) <= len(raw)
+    ensures len(raw) == 1 && !(raw[0] == 32 || (raw[0] >= 9 && raw[0] <= 13)) ==> len(result) == 1 && result[0] == raw[0]
+{
+    let mut lo: i64 = 0;
+    let mut hi: i64 = len(raw);
+    while lo < hi && space(raw[lo])
+        invariant 0 <= lo && lo <= hi && hi == len(raw)
+        invariant lo == 0 || space(raw[lo - 1])
+        invariant len(raw) != 1 || space(raw[0]) || lo == 0
+        decreases hi - lo
+    { lo = lo + 1; }
+    while hi > lo && space(raw[hi - 1])
+        invariant 0 <= lo && lo <= hi && hi <= len(raw)
+        invariant lo == 0 || space(raw[lo - 1])
+        invariant hi == len(raw) || space(raw[hi])
+        invariant len(raw) != 1 || space(raw[0]) || (lo == 0 && hi == 1)
+        decreases hi - lo
+    { hi = hi - 1; }
+    return subview(raw, lo, hi);
+}
+
+fn fence(text: str, at: i64) -> bool
+    requires 0 <= at && at + 3 <= len(text)
+    ensures result == ((text[at] == 96 || text[at] == 126) && text[at + 1] == text[at] && text[at + 2] == text[at])
+{
+    let b: i64 = text[at];
+    return (b == 96 || b == 126) && text[at + 1] == b && text[at + 2] == b;
+}
+
+fn unfence(text: str) -> ref str from(text)
+    ensures len(result) <= len(text)
+    ensures len(text) < 7 ==> (len(result) == len(text) && (forall k in 0..len(text): result[k] == text[k]))
+{
+    let n: i64 = len(text);
+    if n >= 7 && fence(text, 0) && fence(text, n - 3) {
+        let mut nl: i64 = 3;
+        while nl < n - 3 && text[nl] != 10
+            invariant 3 <= nl && nl <= n - 3
+            decreases n - 3 - nl
+        { nl = nl + 1; }
+        if nl < n - 3 {
+            let lo: i64 = nl + 1;
+            let mut hi: i64 = n - 3;
+            if hi > lo && text[hi - 1] == 10 { hi = hi - 1; }
+            return subview(text, lo, hi);
+        }
+    }
+    return text;
+}
+
+pub fn clean_reply(raw: str) -> String ! alloc
+    ensures len(result) <= len(raw)
+    ensures len(raw) == 1 && !(raw[0] == 32 || (raw[0] >= 9 && raw[0] <= 13)) ==> len(result) == 1 && result[0] == raw[0]
+{
+    return string_from(trim(unfence(trim(raw))));
+}
+
+pub fn growing(status: i64) -> bool
+    ensures result == (status == 0 || status == 1 || status == 2)
+{
+    return status == 0 || status == 1 || status == 2;
+}
+
+pub fn latest_finished(statuses: [i64], has_body: [bool]) -> i64
+    ensures len(statuses) != len(has_body) ==> result == -1
+    ensures len(statuses) == len(has_body) ==> (
+      -1 <= result && result < len(statuses) &&
+      (result == -1 || (!growing(statuses[result]) && has_body[result])) &&
+      (forall k in result + 1..len(statuses): growing(statuses[k]) || !has_body[k]))
+{
+    if len(statuses) != len(has_body) { return -1; }
+    let mut i: i64 = len(statuses);
+    while i > 0
+        invariant 0 <= i && i <= len(statuses)
+        invariant forall k in i..len(statuses): growing(statuses[k]) || !has_body[k]
+        decreases i
+    {
+        i = i - 1;
+        if !growing(statuses[i]) && has_body[i] { return i; }
+    }
+    return -1;
+}
+
+pub fn reply_body_code(found: bool, status: i64) -> i64
+    ensures (!found && result == 1) || (found && growing(status) && result == 2) || (found && !growing(status) && result == 0)
+{
+    if !found { return 1; }
+    if growing(status) { return 2; }
+    return 0;
+}
+
+pub fn selection_code(units: i64) -> i64
+    ensures (units < selection_min() && result == 1) || (units > selection_max() && result == 2) || (selection_min() <= units && units <= selection_max() && result == 0)
+{
+    if units < selection_min() { return 1; }
+    if units > selection_max() { return 2; }
+    return 0;
+}
+
+pub fn reply_code(units: i64) -> i64
+    ensures (units == 0 && result == 3) || (units != 0 && units < reply_min() && result == 1) || (units >= reply_min() && result == 0)
+{
+    if units == 0 { return 3; }
+    if units < reply_min() { return 1; }
+    return 0;
+}
+
+fn byte_units(b: i64) -> i64
+    ensures (b >= 128 && b < 192 && result == 0) || (b >= 240 && result == 2)
+        || ((b < 128 || (b >= 192 && b < 240)) && result == 1)
+{
+    if b >= 128 && b < 192 { return 0; }
+    if b >= 240 { return 2; }
+    return 1;
+}
+
+pub fn cut_units(text: str, max_units: i64) -> String ! alloc
+    ensures len(result) <= len(text)
+    ensures forall k in 0..len(result): result[k] == text[k]
+    ensures max_units < 0 ==> len(result) == 0
+    ensures max_units == 0 && (len(text) == 0 || text[0] < 128 || text[0] >= 192) ==> len(result) == 0
+    ensures max_units >= 2 * len(text) ==> len(result) == len(text)
+    ensures 0 <= max_units && max_units <= len(text) && (forall k in 0..len(text): text[k] < 128) ==> len(result) == max_units
+{
+    let mut units: i64 = 0;
+    let mut end: i64 = 0;
+    while end < len(text)
+        invariant 0 <= end && end <= len(text)
+        invariant 0 <= units && units <= 2 * end && (units <= max_units || units == 0)
+        invariant (forall k in 0..len(text): text[k] < 128) ==> units == end
+        invariant max_units >= 0 || end == 0
+        invariant max_units != 0 || (len(text) > 0 && text[0] >= 128 && text[0] < 192) || end == 0
+        decreases len(text) - end
+    {
+        let width: i64 = byte_units(text[end]);
+        if units + width > max_units { break; }
+        units = units + width;
+        end = end + 1;
+    }
+    return string_from(subview(text, 0, end));
+}
