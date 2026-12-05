@@ -617,6 +617,8 @@ Tightened after the debate (`0d3535db`):
   mutants 5/5; PC Linux smoke 0.64-1.12 except constant lookup 9.6-26.5x (owned String at the pub entry, LMAPIW-P1).
 - e65 LMAP-IX bench/l3/ocmessagefold: Lair 8bd72631 OpenCode request-list folding judgments; structure diff 0 (12 fns);
   rs/rust+rs/llvm 6,280 cases each 0 unexplained (KD-1), 14/14 mutants; smoke 0.52-0.96x owed to REMEAS-n; win32 byte-preservation contract unproved (LMAPIX-V1).
+- e65 LMAP-IY bench/l3/budgetvoice (Lair 8bd72631 budget-display.ts, speech-text.ts): hand + Pruv, 31,740 cases per back end
+  0 unexplained (KD-1), 8/8 mutants; perf smoke only (PC Linux, 0.41-1.02x, taken under PC load), owed to REMEAS-n; LMAPIY-G1/G2.
 
 ## 9. Toward replacing Lair
 
