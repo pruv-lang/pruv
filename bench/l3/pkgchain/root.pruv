@@ -1,0 +1,324 @@
+pub fn chain_max() -> i64
+  ensures result == 20
+{ return 20; }
+
+fn byte(b: i64, folder: bool) -> i64
+  ensures folder && b == 92 ==> result == 47
+  ensures 65 <= b && b <= 90 ==> result == b + 32
+  ensures !(folder && b == 92) && !(65 <= b && b <= 90) ==> result == b
+{
+  if folder && b == 92 { return 47; }
+  if 65 <= b && b <= 90 { return b + 32; }
+  return b;
+}
+
+fn suffix(text: str, end: i64, folder: bool, piece: str) -> bool
+  requires 0 <= end && end <= len(text)
+  ensures end < len(piece) ==> !result
+  ensures end >= len(piece) ==> result ==
+    ((end == len(piece) || byte(text[end - len(piece) - 1], folder) == 47) &&
+     (forall j in 0..len(piece): byte(text[end - len(piece) + j], folder) == piece[j]))
+{
+  if end < len(piece) { return false; }
+  let start: i64 = end - len(piece);
+  if start > 0 && byte(text[start - 1], folder) != 47 { return false; }
+  let mut i: i64 = len(piece);
+  while i > 0
+    invariant 0 <= i && i <= len(piece)
+    invariant forall j in i..len(piece): byte(text[start + j], folder) == piece[j]
+    decreases i
+  {
+    i = i - 1;
+    if byte(text[start + i], folder) != piece[i] { return false; }
+  }
+  return true;
+}
+
+fn source_roots(text: str, end: i64, folder: bool) -> bool
+  requires 0 <= end && end <= len(text)
+  ensures end < 13 ==> !result
+  ensures end == len(text) && string_eq(text, "src/main/java") ==> result
+{
+  return suffix(text, end, folder, "src/main/java") || suffix(text, end, folder, "src/test/java")
+      || suffix(text, end, folder, "src/main/kotlin") || suffix(text, end, folder, "src/test/kotlin")
+      || suffix(text, end, folder, "src/main/scala") || suffix(text, end, folder, "src/test/scala");
+}
+
+pub fn is_source_root(folder: str, path: str) -> bool
+  ensures string_eq(path, "src/main/java") ==> result
+  ensures len(path) == 0 && string_eq(folder, "src/main/java") ==> result
+  ensures (0 < len(path) && len(path) < 13) || (len(path) == 0 && len(folder) < 13) ==> !result
+{
+  if len(path) > 0 { return source_roots(path, len(path), false); }
+  let mut end: i64 = len(folder);
+  while end > 0 && byte(folder[end - 1], true) == 47
+    invariant 0 <= end && end <= len(folder)
+    invariant string_eq(folder, "src/main/java") ==> end == len(folder)
+    decreases end
+  { end = end - 1; }
+  return source_roots(folder, end, true);
+}
+
+pub fn under_source_root(folder: str, path: str) -> bool
+  ensures string_eq(folder, "src/main/java") ==> result
+  ensures len(folder) < 13 && len(path) <= 13 ==> !result
+{
+  if is_source_root(folder, "") { return true; }
+  let mut i: i64 = 1;
+  while i < len(path)
+    invariant 1 <= i && i <= len(path) + 1
+    decreases len(path) - i
+  {
+    if path[i] == 47 && source_roots(path, i, false) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn touches(key: str, base: str) -> bool
+  ensures result == (len(base) == 0 || (len(key) >= len(base) &&
+      (len(key) == len(base) || key[len(base)] == 47) &&
+      (forall j in 0..len(base): key[j] == base[j])))
+{
+  if len(base) == 0 { return true; }
+  if len(key) < len(base) || (len(key) > len(base) && key[len(base)] != 47) { return false; }
+  let mut i: i64 = 0;
+  while i < len(base)
+    invariant 0 <= i && i <= len(base)
+    invariant forall j in 0..i: key[j] == base[j]
+    decreases len(base) - i
+  {
+    if key[i] != base[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn changed_since(path: str, born: i64, keys: Vec<String>, seq: [i64]) -> bool
+  requires len(keys) == len(seq)
+  ensures len(seq) == 0 ==> !result
+  ensures len(seq) == 1 && seq[0] > 0 && seq[0] > born && len(keys[0]) == 0 ==> result
+  ensures (forall j in 0..len(seq): seq[j] <= 0 || seq[j] <= born) ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(keys)
+    invariant 0 <= i && i <= len(keys)
+    invariant len(seq) == 1 && seq[0] > 0 && seq[0] > born && len(keys[0]) == 0 ==> i == 0
+    decreases len(keys) - i
+  {
+    let base: ref str = vec_get::<String>(keys, i);
+    if seq[i] > 0 && seq[i] > born && touches(path, base) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn note_changed(paths: Vec<String>, slots: [i64], reads: Vec<String>, inout reads_seq: [i64],
+                    inout changed: [i64], change_seq: i64, read_start: i64) -> i64
+  requires len(paths) == len(slots) && len(reads) == len(reads_seq)
+  requires forall i in 0..len(slots): 0 <= slots[i] && slots[i] < len(changed)
+  requires len(paths) <= 1000000 && len(reads) <= 1000000
+  requires 0 <= change_seq && change_seq < 9007199254740991
+  requires 0 <= read_start && read_start + len(paths) * len(reads) <= 9007199254740991
+  ensures read_start <= result && result <= read_start + len(paths) * len(reads)
+  ensures len(paths) == 1 && len(paths[0]) == 0 ==> result == read_start + len(reads)
+  ensures len(slots) == 1 ==> changed[slots[0]] == change_seq + 1
+{
+  let seq: i64 = change_seq + 1;
+  let mut read_seq: i64 = read_start;
+  let mut i: i64 = 0;
+  while i < len(paths)
+    invariant 0 <= i && i <= len(paths)
+    invariant len(slots) == 1 && i == 1 ==> changed[slots[0]] == seq
+    invariant read_start <= read_seq && read_seq <= read_start + i * len(reads)
+    invariant len(paths) == 1 && len(paths[0]) == 0 ==> read_seq == read_start + i * len(reads)
+    decreases len(paths) - i
+  {
+    changed[slots[i]] = seq;
+    let base: ref str = vec_get::<String>(paths, i);
+    let mut j: i64 = 0;
+    while j < len(reads)
+      invariant 0 <= j && j <= len(reads)
+      invariant read_start <= read_seq && read_seq <= read_start + i * len(reads) + j
+      invariant len(paths) == 1 && len(paths[0]) == 0 ==> read_seq == read_start + j && len(base) == 0
+      decreases len(reads) - j
+    {
+      let key: ref str = vec_get::<String>(reads, j);
+      if touches(key, base) {
+        read_seq = read_seq + 1;
+        reads_seq[j] = read_seq;
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  let mut live: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(changed)
+    invariant 0 <= k && k <= len(changed)
+    invariant 0 <= live && live <= k
+    decreases len(changed) - k
+  {
+    if changed[k] > 0 { live = live + 1; }
+    k = k + 1;
+  }
+  if live > 200 {
+    let mut j: i64 = 0;
+    while j < len(changed)
+      invariant 0 <= j && j <= len(changed)
+      invariant len(slots) == 1 ==> changed[slots[0]] == seq
+      decreases len(changed) - j
+    {
+      if changed[j] > 0 && changed[j] < seq - 100 { changed[j] = 0; }
+      j = j + 1;
+    }
+  }
+  return read_seq;
+}
+
+pub fn listing(child: i64, pre: i64) -> i64
+  ensures child >= 0 ==> result == child
+  ensures child < 0 ==> result == pre
+{
+  if child >= 0 { return child; }
+  return pre;
+}
+
+pub fn only_dir(folder: str, path: str, known: i64, first: [i64], count: [i64], error: [i64], dropped: [i64], kind: [i64], skip: [i64]) -> i64
+  requires len(first) == len(count) && len(first) == len(error) && len(first) == len(dropped)
+  requires len(kind) == len(skip)
+  requires forall d in 0..len(first): count[d] == 1 ==> 0 <= first[d] && first[d] < len(kind)
+  requires known < len(first)
+  ensures result == -1 || (0 <= result && result < len(kind))
+  ensures known < 0 ==> result == -1
+  ensures known >= 0 && (error[known] != 0 || dropped[known] != 0 || count[known] != 1) ==> result == -1
+  ensures known >= 0 && error[known] == 0 && dropped[known] == 0 && count[known] == 1 &&
+    kind[first[known]] == 0 && skip[first[known]] == 0 && len(path) < 13 &&
+    string_eq(folder, "src/main/java") && len(path) > 0 ==> result == first[known]
+{
+  if known < 0 { return -1; }
+  if error[known] != 0 || dropped[known] != 0 || count[known] != 1 { return -1; }
+  let entry: i64 = first[known];
+  if kind[entry] != 0 || skip[entry] != 0 || is_source_root(folder, path) || !under_source_root(folder, path) {
+    return -1;
+  }
+  return entry;
+}
+
+pub fn chain_of(folder: str, packages: bool, entry: i64, first: [i64], count: [i64], error: [i64], dropped: [i64], kind: [i64], skip: [i64], paths: Vec<String>, child: [i64], pre: [i64]) -> Vec<i64> ! alloc
+  requires len(first) == len(count) && len(first) == len(error) && len(first) == len(dropped)
+  requires len(kind) == len(skip)
+  requires forall d in 0..len(first): count[d] == 1 ==> 0 <= first[d] && first[d] < len(kind)
+  requires len(kind) == len(paths) && len(kind) == len(child) && len(kind) == len(pre)
+  requires forall i in 0..len(kind): child[i] < len(first) && pre[i] < len(first)
+  requires 0 <= entry && entry < len(kind)
+  ensures 1 <= len(result) && len(result) <= 20 && result[0] == entry
+  ensures !packages || kind[entry] != 0 ==> len(result) == 1
+{
+  let mut chain: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout chain, chain_max());
+  chain = vec_push::<i64>(move chain, entry);
+  if !packages || kind[entry] != 0 { return move chain; }
+  let mut cur: i64 = entry;
+  while len(chain) < chain_max()
+    invariant 1 <= len(chain) && len(chain) <= 20 && chain[0] == entry
+    invariant 0 <= cur && cur < len(kind)
+    decreases 20 - len(chain)
+  {
+    let path: ref str = vec_get::<String>(paths, cur);
+    let next: i64 = only_dir(folder, path, listing(child[cur], pre[cur]), first, count, error, dropped, kind, skip);
+    if next < 0 { break; }
+    chain = vec_push::<i64>(move chain, next);
+    cur = next;
+  }
+  return move chain;
+}
+
+pub fn extended_chain(folder: str, packages: bool, from_path: str, known: i64, first: [i64], count: [i64], error: [i64], dropped: [i64], kind: [i64], skip: [i64], paths: Vec<String>, child: [i64], pre: [i64]) -> Vec<i64> ! alloc
+  requires len(first) == len(count) && len(first) == len(error) && len(first) == len(dropped)
+  requires len(kind) == len(skip)
+  requires forall d in 0..len(first): count[d] == 1 ==> 0 <= first[d] && first[d] < len(kind)
+  requires len(kind) == len(paths) && len(kind) == len(child) && len(kind) == len(pre)
+  requires forall i in 0..len(kind): child[i] < len(first) && pre[i] < len(first)
+  requires known < len(first)
+  ensures len(result) <= 20
+  ensures !packages || known < 0 ==> len(result) == 0
+  ensures forall i in 0..len(result): 0 <= result[i] && result[i] < len(kind)
+  ensures packages && known >= 0 && error[known] == 0 && dropped[known] == 0 && count[known] == 1 &&
+    kind[first[known]] == 0 && skip[first[known]] == 0 && 0 < len(from_path) && len(from_path) < 13 &&
+    string_eq(folder, "src/main/java") ==> len(result) > 0 && result[0] == first[known]
+{
+  let mut chain: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout chain, chain_max());
+  if !packages { return move chain; }
+  let mut cur: i64 = -1;
+  let mut dir: i64 = known;
+  while len(chain) < chain_max()
+    invariant len(chain) <= 20 && dir < len(first)
+    invariant forall i in 0..len(chain): 0 <= chain[i] && chain[i] < len(kind)
+    invariant -1 <= cur && cur < len(kind)
+    invariant len(chain) == 0 ==> dir == known && cur == -1
+    invariant known < 0 ==> len(chain) == 0
+    invariant packages && known >= 0 && error[known] == 0 && dropped[known] == 0 && count[known] == 1 &&
+      kind[first[known]] == 0 && skip[first[known]] == 0 && 0 < len(from_path) && len(from_path) < 13 &&
+      string_eq(folder, "src/main/java") && len(chain) > 0 ==> chain[0] == first[known]
+    decreases 20 - len(chain)
+  {
+    let mut next: i64 = -1;
+    if cur < 0 {
+      next = only_dir(folder, from_path, dir, first, count, error, dropped, kind, skip);
+    } else {
+      let path: ref str = vec_get::<String>(paths, cur);
+      next = only_dir(folder, path, dir, first, count, error, dropped, kind, skip);
+    }
+    if next < 0 { break; }
+    chain = vec_push::<i64>(move chain, next);
+    cur = next;
+    dir = listing(child[next], pre[next]);
+  }
+  return move chain;
+}
+
+pub fn chain_end(folder: str, packages: bool, from_path: str, known: i64, first: [i64], count: [i64], error: [i64], dropped: [i64], kind: [i64], skip: [i64], paths: Vec<String>, child: [i64], pre: [i64]) -> i64 ! alloc
+  requires len(first) == len(count) && len(first) == len(error) && len(first) == len(dropped)
+  requires len(kind) == len(skip)
+  requires forall d in 0..len(first): count[d] == 1 ==> 0 <= first[d] && first[d] < len(kind)
+  requires len(kind) == len(paths) && len(kind) == len(child) && len(kind) == len(pre)
+  requires forall i in 0..len(kind): child[i] < len(first) && pre[i] < len(first)
+  requires known < len(first)
+  ensures !packages || known < 0 ==> result == -1
+  ensures result == -1 || (0 <= result && result < len(kind))
+  ensures packages && known >= 0 && error[known] == 0 && dropped[known] == 0 && count[known] == 1 &&
+    kind[first[known]] == 0 && skip[first[known]] == 0 && 0 < len(from_path) && len(from_path) < 13 &&
+    string_eq(folder, "src/main/java") ==> result >= 0
+{
+  let chain: Vec<i64> = extended_chain(folder, packages, from_path, known, first, count, error, dropped, kind, skip, paths, child, pre);
+  if len(chain) == 0 { return -1; }
+  return vec_get::<i64>(chain, len(chain) - 1);
+}
+
+pub fn chain_label(chain: [i64], names: Vec<String>) -> String ! alloc
+  requires len(chain) <= 20
+  requires forall i in 0..len(chain): 0 <= chain[i] && chain[i] < len(names)
+  requires forall j in 0..len(names): len(names[j]) <= 1000000
+  ensures len(chain) == 0 ==> len(result) == 0
+  ensures len(chain) == 1 ==> len(result) == len(names[chain[0]])
+  ensures len(chain) > 0 ==> len(result) >= len(chain) - 1
+{
+  let mut out: String = string_new();
+  let mut i: i64 = 0;
+  while i < len(chain)
+    invariant 0 <= i && i <= len(chain)
+    invariant len(out) <= i * 1000001
+    invariant i > 0 ==> len(out) >= i - 1
+    invariant i == 0 ==> len(out) == 0
+    invariant i == 1 && len(chain) == 1 ==> len(out) == len(names[chain[0]])
+    decreases len(chain) - i
+  {
+    if i > 0 { out = string_push_str(move out, "."); }
+    let name: ref str = vec_get::<String>(names, chain[i]);
+    out = string_push_str(move out, name);
+    i = i + 1;
+  }
+  return move out;
+}
