@@ -1,0 +1,366 @@
+pub struct Tree {
+    kind: Vec<i64>,
+    dir: Vec<i64>,
+    size_a: Vec<i64>,
+    a: Vec<i64>,
+    b: Vec<i64>,
+    pane: Vec<i64>,
+}
+
+fn push(inout t: Tree, kind: i64, dir: i64, size_a: i64, a: i64, b: i64, pane: i64) -> i64 ! alloc
+  ensures forall k in 0..len(old(t).kind): t.kind[k] == old(t).kind[k]
+  ensures forall k in 0..len(old(t).kind): t.dir[k] == old(t).dir[k]
+  ensures forall k in 0..len(old(t).kind): t.size_a[k] == old(t).size_a[k]
+  ensures forall k in 0..len(old(t).kind): t.a[k] == old(t).a[k]
+  ensures forall k in 0..len(old(t).kind): t.b[k] == old(t).b[k]
+  ensures forall k in 0..len(old(t).kind): t.pane[k] == old(t).pane[k]
+  requires len(t.kind) < 1099511627776
+  requires len(t.kind) == len(t.dir) && len(t.kind) == len(t.size_a) && len(t.kind) == len(t.a) && len(t.kind) == len(t.b) && len(t.kind) == len(t.pane)
+  ensures len(t.kind) == len(t.dir) && len(t.kind) == len(t.size_a) && len(t.kind) == len(t.a) && len(t.kind) == len(t.b) && len(t.kind) == len(t.pane)
+  ensures result == len(old(t).kind) && len(t.kind) == result + 1
+  ensures t.kind[result] == kind && t.dir[result] == dir && t.size_a[result] == size_a && t.a[result] == a && t.b[result] == b && t.pane[result] == pane
+{
+    let index: i64 = len(t.kind);
+    t.kind = vec_push::<i64>(move t.kind, kind);
+    t.dir = vec_push::<i64>(move t.dir, dir);
+    t.size_a = vec_push::<i64>(move t.size_a, size_a);
+    t.a = vec_push::<i64>(move t.a, a);
+    t.b = vec_push::<i64>(move t.b, b);
+    t.pane = vec_push::<i64>(move t.pane, pane);
+    return index;
+}
+
+fn create_leaf(inout t: Tree, pane: i64) -> i64 ! alloc
+  ensures t.kind[result] == 0 && t.pane[result] == pane
+  ensures forall k in 0..len(old(t).kind): t.kind[k] == old(t).kind[k]
+  ensures forall k in 0..len(old(t).kind): t.dir[k] == old(t).dir[k]
+  ensures forall k in 0..len(old(t).kind): t.size_a[k] == old(t).size_a[k]
+  ensures forall k in 0..len(old(t).kind): t.a[k] == old(t).a[k]
+  ensures forall k in 0..len(old(t).kind): t.b[k] == old(t).b[k]
+  ensures forall k in 0..len(old(t).kind): t.pane[k] == old(t).pane[k]
+  requires len(t.kind) < 1099511627776
+  requires len(t.kind) == len(t.dir) && len(t.kind) == len(t.size_a) && len(t.kind) == len(t.a) && len(t.kind) == len(t.b) && len(t.kind) == len(t.pane)
+  ensures len(t.kind) == len(t.dir) && len(t.kind) == len(t.size_a) && len(t.kind) == len(t.a) && len(t.kind) == len(t.b) && len(t.kind) == len(t.pane)
+  ensures result == len(old(t).kind) && len(t.kind) == result + 1
+{
+    return push(inout t, 0, 0, 0, -1, -1, pane);
+}
+
+fn with_child(inout t: Tree, node: i64, a: i64, b: i64) -> i64 ! alloc
+  requires 0 <= a && a < len(t.kind) && 0 <= b && b < len(t.kind)
+  ensures t.a[result] == a && t.b[result] == b
+  ensures forall k in 0..len(old(t).kind): t.kind[k] == old(t).kind[k]
+  ensures forall k in 0..len(old(t).kind): t.dir[k] == old(t).dir[k]
+  ensures forall k in 0..len(old(t).kind): t.size_a[k] == old(t).size_a[k]
+  ensures forall k in 0..len(old(t).kind): t.a[k] == old(t).a[k]
+  ensures forall k in 0..len(old(t).kind): t.b[k] == old(t).b[k]
+  ensures forall k in 0..len(old(t).kind): t.pane[k] == old(t).pane[k]
+  requires len(t.kind) < 1099511627776
+  requires len(t.kind) == len(t.dir) && len(t.kind) == len(t.size_a) && len(t.kind) == len(t.a) && len(t.kind) == len(t.b) && len(t.kind) == len(t.pane)
+  ensures len(t.kind) == len(t.dir) && len(t.kind) == len(t.size_a) && len(t.kind) == len(t.a) && len(t.kind) == len(t.b) && len(t.kind) == len(t.pane)
+  ensures result == len(old(t).kind) && len(t.kind) == result + 1
+  ensures t.kind[result] == 1
+  requires 0 <= node && node < len(t.kind)
+{
+    let dir: i64 = vec_get::<i64>(t.dir, node);
+    let size_a: i64 = vec_get::<i64>(t.size_a, node);
+    return push(inout t, 1, dir, size_a, a, b, -1);
+}
+
+fn children_ok(node: i64, a: i64, b: i64) -> bool
+  ensures result == (0 <= a && a < node && 0 <= b && b < node)
+{
+    return 0 <= a && a < node && 0 <= b && b < node;
+}
+
+struct LeafIds { values: Vec<i64> }
+
+fn leaves(t: Tree, node: i64, inout ids: LeafIds) -> bool ! alloc
+  ensures forall k in 0..len(old(ids).values): ids.values[k] == old(ids).values[k]
+  ensures len(ids.values) >= len(old(ids).values)
+  ensures t.kind[node] == 0 && len(old(ids).values) < 1000000 ==>
+          (result && len(ids.values) == len(old(ids).values) + 1 &&
+           ids.values[len(old(ids).values)] == t.pane[node])
+  ensures t.kind[node] != 0 && children_ok(node, t.a[node], t.b[node]) &&
+          t.kind[t.a[node]] == 0 && t.kind[t.b[node]] == 0 && len(old(ids).values) < 999999 ==>
+          (result && len(ids.values) == len(old(ids).values) + 2 &&
+           ids.values[len(old(ids).values)] == t.pane[t.a[node]] &&
+           ids.values[len(old(ids).values) + 1] == t.pane[t.b[node]])
+  requires len(t.kind) == len(t.dir) && len(t.kind) == len(t.size_a) && len(t.kind) == len(t.a) && len(t.kind) == len(t.b) && len(t.kind) == len(t.pane)
+  requires 0 <= node && node < len(t.kind)
+  decreases node
+{
+    if vec_get::<i64>(t.kind, node) == 0 {
+        if len(ids.values) >= 1000000 { return false; }
+        ids.values = vec_push::<i64>(move ids.values, vec_get::<i64>(t.pane, node));
+        return true;
+    }
+    let a: i64 = vec_get::<i64>(t.a, node);
+    let b: i64 = vec_get::<i64>(t.b, node);
+    if !children_ok(node, a, b) { return false; }
+    if !leaves(t, a, inout ids) { return false; }
+    return leaves(t, b, inout ids);
+}
+
+fn remove_leaf(inout t: Tree, node: i64, pane: i64) -> i64 ! alloc
+  ensures old(t).kind[node] != 0 && children_ok(node, old(t).a[node], old(t).b[node]) &&
+          old(t).kind[old(t).a[node]] == 0 && old(t).pane[old(t).a[node]] == pane ==>
+          (result == old(t).b[node] && len(t.kind) == len(old(t).kind))
+  ensures old(t).kind[node] != 0 && children_ok(node, old(t).a[node], old(t).b[node]) &&
+          (old(t).kind[old(t).a[node]] != 0 || old(t).pane[old(t).a[node]] != pane) &&
+          old(t).kind[old(t).b[node]] == 0 && old(t).pane[old(t).b[node]] == pane ==>
+          (result == old(t).a[node] && len(t.kind) == len(old(t).kind))
+  ensures forall k in 0..len(old(t).kind): t.kind[k] == old(t).kind[k]
+  ensures forall k in 0..len(old(t).kind): t.dir[k] == old(t).dir[k]
+  ensures forall k in 0..len(old(t).kind): t.size_a[k] == old(t).size_a[k]
+  ensures forall k in 0..len(old(t).kind): t.a[k] == old(t).a[k]
+  ensures forall k in 0..len(old(t).kind): t.b[k] == old(t).b[k]
+  ensures forall k in 0..len(old(t).kind): t.pane[k] == old(t).pane[k]
+  ensures result == node ==> len(t.kind) == len(old(t).kind)
+  requires len(t.kind) + node <= 1099511627776
+  ensures len(t.kind) <= len(old(t).kind) + node
+  requires len(t.kind) == len(t.dir) && len(t.kind) == len(t.size_a) && len(t.kind) == len(t.a) && len(t.kind) == len(t.b) && len(t.kind) == len(t.pane)
+  ensures len(t.kind) == len(t.dir) && len(t.kind) == len(t.size_a) && len(t.kind) == len(t.a) && len(t.kind) == len(t.b) && len(t.kind) == len(t.pane)
+  requires 0 <= node && node < len(t.kind)
+  ensures len(t.kind) >= len(old(t).kind) && 0 <= result && result < len(t.kind)
+  decreases node
+{
+    if vec_get::<i64>(t.kind, node) == 0 { return node; }
+    let a: i64 = vec_get::<i64>(t.a, node);
+    let b: i64 = vec_get::<i64>(t.b, node);
+    if !children_ok(node, a, b) { return node; }
+    if vec_get::<i64>(t.kind, a) == 0 && vec_get::<i64>(t.pane, a) == pane { return b; }
+    if vec_get::<i64>(t.kind, b) == 0 && vec_get::<i64>(t.pane, b) == pane { return a; }
+    let next_a: i64 = remove_leaf(inout t, a, pane);
+    if next_a != a { return with_child(inout t, node, next_a, b); }
+    let next_b: i64 = remove_leaf(inout t, b, pane);
+    if next_b != b { return with_child(inout t, node, a, next_b); }
+    return node;
+}
+
+fn replace_leaf(inout t: Tree, node: i64, pane: i64, replacement: i64) -> i64 ! alloc
+  ensures old(t).kind[node] == 0 && old(t).pane[node] == pane ==>
+          (result == replacement && len(t.kind) == len(old(t).kind))
+  ensures forall k in 0..len(old(t).kind): t.kind[k] == old(t).kind[k]
+  ensures forall k in 0..len(old(t).kind): t.dir[k] == old(t).dir[k]
+  ensures forall k in 0..len(old(t).kind): t.size_a[k] == old(t).size_a[k]
+  ensures forall k in 0..len(old(t).kind): t.a[k] == old(t).a[k]
+  ensures forall k in 0..len(old(t).kind): t.b[k] == old(t).b[k]
+  ensures forall k in 0..len(old(t).kind): t.pane[k] == old(t).pane[k]
+  ensures result == node ==> len(t.kind) == len(old(t).kind)
+  requires len(t.kind) + node <= 1099511627776
+  ensures len(t.kind) <= len(old(t).kind) + node
+  requires len(t.kind) == len(t.dir) && len(t.kind) == len(t.size_a) && len(t.kind) == len(t.a) && len(t.kind) == len(t.b) && len(t.kind) == len(t.pane)
+  ensures len(t.kind) == len(t.dir) && len(t.kind) == len(t.size_a) && len(t.kind) == len(t.a) && len(t.kind) == len(t.b) && len(t.kind) == len(t.pane)
+  requires 0 <= node && node < len(t.kind)
+  ensures len(t.kind) >= len(old(t).kind) && 0 <= result && result < len(t.kind)
+  requires node < replacement && replacement < len(t.kind) && t.kind[replacement] == 1 &&
+           children_ok(replacement, t.a[replacement], t.b[replacement])
+  ensures t.kind[replacement] == 1 && children_ok(replacement, t.a[replacement], t.b[replacement])
+  ensures result != node ==> (t.kind[result] == 1 && children_ok(result, t.a[result], t.b[result]))
+  decreases node
+{
+    if vec_get::<i64>(t.kind, node) == 0 {
+        if vec_get::<i64>(t.pane, node) == pane { return replacement; }
+        return node;
+    }
+    let a: i64 = vec_get::<i64>(t.a, node);
+    let b: i64 = vec_get::<i64>(t.b, node);
+    if !children_ok(node, a, b) { return node; }
+    let next_a: i64 = replace_leaf(inout t, a, pane, replacement);
+    if next_a != a { return with_child(inout t, node, next_a, b); }
+    let next_b: i64 = replace_leaf(inout t, b, pane, replacement);
+    if next_b != b { return with_child(inout t, node, a, next_b); }
+    return node;
+}
+
+fn contains(ids: Vec<i64>, pane: i64) -> bool
+  ensures result == (exists k in 0..len(ids): ids[k] == pane)
+{
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant forall k in 0..i: ids[k] != pane
+      decreases len(ids) - i
+    {
+        if vec_get::<i64>(ids, i) == pane { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn minimum(a: i64, b: i64) -> i64
+  ensures result <= a && result <= b && (result == a || result == b)
+{
+    if a < b { return a; }
+    return b;
+}
+
+fn maximum(a: i64, b: i64) -> i64
+  ensures result >= a && result >= b && (result == a || result == b)
+{
+    if a > b { return a; }
+    return b;
+}
+
+fn direction(edge: i64) -> i64
+  ensures (result == 1 && (edge == 1 || edge == 2)) || (result == 2 && edge != 1 && edge != 2)
+{
+    if edge == 1 || edge == 2 { return 1; }
+    return 2;
+}
+
+pub fn move_leaf(take kind: Vec<i64>, take dir: Vec<i64>, take size_a: Vec<i64>, take a: Vec<i64>, take b: Vec<i64>,
+                 take pane: Vec<i64>, source: i64, target: i64, edge: i64) -> Result<Tree, i64> ! alloc
+  ensures len(kind) == 3 && len(dir) == 3 && len(size_a) == 3 && len(a) == 3 && len(b) == 3 && len(pane) == 3 &&
+          kind[0] == 0 && kind[1] == 0 && kind[2] == 1 && a[2] == 0 && b[2] == 1 &&
+          source != target && ((pane[0] == source && pane[1] == target) || (pane[1] == source && pane[0] == target)) &&
+          1 <= edge && edge <= 4 ==>
+          (is_ok(result) && len(ok_val(result).kind) == 6 && ok_val(result).size_a[5] == 500000 &&
+           ((ok_val(result).dir[5] == 1 && edge <= 2) || (ok_val(result).dir[5] == 2 && edge >= 3)) &&
+           ((ok_val(result).a[5] == 3 && ok_val(result).b[5] == 4 && (edge == 1 || edge == 3)) ||
+            (ok_val(result).a[5] == 4 && ok_val(result).b[5] == 3 && (edge == 2 || edge == 4))) &&
+           ok_val(result).pane[3] == source && ok_val(result).pane[4] == target)
+  ensures is_ok(result) ==> (exists k in 2..len(ok_val(result).kind):
+      ok_val(result).kind[k] == 1 && ok_val(result).size_a[k] == 500000 &&
+      ok_val(result).kind[k - 2] == 0 && ok_val(result).pane[k - 2] == source &&
+      ok_val(result).kind[k - 1] == 0 && ok_val(result).pane[k - 1] == target &&
+      ((edge <= 2 && ok_val(result).dir[k] == 1) || (edge >= 3 && ok_val(result).dir[k] == 2)) &&
+      ((ok_val(result).a[k] == k - 2 && ok_val(result).b[k] == k - 1 && (edge == 1 || edge == 3)) ||
+       (ok_val(result).a[k] == k - 1 && ok_val(result).b[k] == k - 2 && (edge == 2 || edge == 4))))
+  ensures source == target ==> !is_ok(result)
+  ensures is_ok(result) ==> (len(ok_val(result).kind) == len(ok_val(result).dir) &&
+          len(ok_val(result).kind) == len(ok_val(result).size_a) &&
+          len(ok_val(result).kind) == len(ok_val(result).a) &&
+          len(ok_val(result).kind) == len(ok_val(result).b) &&
+          len(ok_val(result).kind) == len(ok_val(result).pane) &&
+          len(ok_val(result).kind) >= 4 &&
+          ok_val(result).kind[len(ok_val(result).kind) - 1] == 1)
+  ensures is_ok(result) ==>
+      (0 <= ok_val(result).a[len(ok_val(result).kind) - 1] && ok_val(result).a[len(ok_val(result).kind) - 1] < len(ok_val(result).kind) - 1 &&
+       0 <= ok_val(result).b[len(ok_val(result).kind) - 1] && ok_val(result).b[len(ok_val(result).kind) - 1] < len(ok_val(result).kind) - 1)
+{
+    let n: i64 = len(kind);
+    if n == 0 || n > 1000000 || n != len(dir) || n != len(size_a) ||
+        n != len(a) || n != len(b) || n != len(pane) || edge < 1 || edge > 4 {
+        return Err(5);
+    }
+    let mut t: Tree = Tree { kind: move kind, dir: move dir, size_a: move size_a, a: move a, b: move b, pane: move pane };
+    let root: i64 = n - 1;
+    let mut ids: LeafIds = LeafIds { values: vec_new::<i64>() };
+    if !leaves(t, root, inout ids) { return Err(5); }
+    if len(ids.values) < 2 { return Err(1); }
+    if source == target { return Err(2); }
+    if !contains(ids.values, source) || !contains(ids.values, target) { return Err(3); }
+    let rest: i64 = remove_leaf(inout t, root, source);
+    if rest == root { return Err(4); }
+    let split_dir: i64 = direction(edge);
+    let src: i64 = create_leaf(inout t, source);
+    let dst: i64 = create_leaf(inout t, target);
+    let mut first: i64 = dst;
+    let mut second: i64 = src;
+    if edge == 1 || edge == 3 {
+        first = src;
+        second = dst;
+    }
+    let wrapped: i64 = push(inout t, 1, split_dir, 500000, first, second, -1);
+    let next: i64 = replace_leaf(inout t, rest, target, wrapped);
+    if next != len(t.kind) - 1 { return Err(5); }
+    return Ok(move t);
+}
+
+fn in_band(d: i64, short: i64) -> bool
+  requires -2000000000 <= d && d <= 2000000000
+  ensures result == ((5 * d <= short || d <= 24) && 3 * d <= short)
+{
+    return (5 * d <= short || d <= 24) && 3 * d <= short;
+}
+
+pub fn edge_at(x: i64, y: i64, w: i64, h: i64) -> i64
+  requires -1000000000 <= x &&
+          x <= 1000000000 &&
+          -1000000000 <= y &&
+          y <= 1000000000 &&
+          -1000000000 <= w &&
+          w <= 1000000000 &&
+          -1000000000 <= h &&
+          h <= 1000000000
+  ensures 0 <= result && result <= 4
+  ensures (result == 1) == (w > 0 && h > 0 && 0 <= x && x <= w && 0 <= y && y <= h &&
+      (((5 * x <= w && 5 * x <= h) || x <= 24) && 3 * x <= w && 3 * x <= h) &&
+      (!(((5 * (w - x) <= w && 5 * (w - x) <= h) || w - x <= 24) && 3 * (w - x) <= w && 3 * (w - x) <= h) || x <= w - x) &&
+      (!(((5 * y <= w && 5 * y <= h) || y <= 24) && 3 * y <= w && 3 * y <= h) || x <= y) &&
+      (!(((5 * (h - y) <= w && 5 * (h - y) <= h) || h - y <= 24) && 3 * (h - y) <= w && 3 * (h - y) <= h) || x <= h - y))
+  ensures (result == 2) == (w > 0 && h > 0 && 0 <= x && x <= w && 0 <= y && y <= h &&
+      (((5 * (w - x) <= w && 5 * (w - x) <= h) || w - x <= 24) && 3 * (w - x) <= w && 3 * (w - x) <= h) &&
+      (!(((5 * x <= w && 5 * x <= h) || x <= 24) && 3 * x <= w && 3 * x <= h) || w - x < x) &&
+      (!(((5 * y <= w && 5 * y <= h) || y <= 24) && 3 * y <= w && 3 * y <= h) || w - x <= y) &&
+      (!(((5 * (h - y) <= w && 5 * (h - y) <= h) || h - y <= 24) && 3 * (h - y) <= w && 3 * (h - y) <= h) || w - x <= h - y))
+  ensures (result == 3) == (w > 0 && h > 0 && 0 <= x && x <= w && 0 <= y && y <= h &&
+      (((5 * y <= w && 5 * y <= h) || y <= 24) && 3 * y <= w && 3 * y <= h) &&
+      (!(((5 * x <= w && 5 * x <= h) || x <= 24) && 3 * x <= w && 3 * x <= h) || y < x) &&
+      (!(((5 * (w - x) <= w && 5 * (w - x) <= h) || w - x <= 24) && 3 * (w - x) <= w && 3 * (w - x) <= h) || y < w - x) &&
+      (!(((5 * (h - y) <= w && 5 * (h - y) <= h) || h - y <= 24) && 3 * (h - y) <= w && 3 * (h - y) <= h) || y <= h - y))
+  ensures (result == 4) == (w > 0 && h > 0 && 0 <= x && x <= w && 0 <= y && y <= h &&
+      (((5 * (h - y) <= w && 5 * (h - y) <= h) || h - y <= 24) && 3 * (h - y) <= w && 3 * (h - y) <= h) &&
+      (!(((5 * x <= w && 5 * x <= h) || x <= 24) && 3 * x <= w && 3 * x <= h) || h - y < x) &&
+      (!(((5 * (w - x) <= w && 5 * (w - x) <= h) || w - x <= 24) && 3 * (w - x) <= w && 3 * (w - x) <= h) || h - y < w - x) &&
+      (!(((5 * y <= w && 5 * y <= h) || y <= 24) && 3 * y <= w && 3 * y <= h) || h - y < y))
+{
+    let short: i64 = minimum(w, h);
+    if short <= 0 { return 0; }
+    let right: i64 = w - x;
+    let bottom: i64 = h - y;
+    if x < 0 || right < 0 || y < 0 || bottom < 0 { return 0; }
+    let mut best: i64 = 0;
+    let mut distance: i64 = short;
+    if in_band(x, short) && x < distance {
+        best = 1;
+        distance = x;
+    }
+    if in_band(right, short) && right < distance {
+        best = 2;
+        distance = right;
+    }
+    if in_band(y, short) && y < distance {
+        best = 3;
+        distance = y;
+    }
+    if in_band(bottom, short) && bottom < distance { best = 4; }
+    return best;
+}
+
+fn required_size(t: Tree, node: i64, axis: i64, leaf_min: i64, divider_px: i64) -> i64
+  requires len(t.kind) == len(t.dir) && len(t.kind) == len(t.size_a) && len(t.kind) == len(t.a) && len(t.kind) == len(t.b) && len(t.kind) == len(t.pane)
+  requires 0 <= node && node < len(t.kind)
+  requires 0 <= leaf_min && leaf_min <= 1000000001 && 0 <= divider_px && divider_px <= 1000000000
+  ensures 0 <= result && result <= 1000000001
+  ensures t.kind[node] == 0 ==> result == leaf_min
+  decreases node
+{
+    if vec_get::<i64>(t.kind, node) == 0 { return leaf_min; }
+    let a: i64 = vec_get::<i64>(t.a, node);
+    let b: i64 = vec_get::<i64>(t.b, node);
+    if !children_ok(node, a, b) { return 1000000001; }
+    let a_size: i64 = required_size(t, a, axis, leaf_min, divider_px);
+    let b_size: i64 = required_size(t, b, axis, leaf_min, divider_px);
+    if vec_get::<i64>(t.dir, node) != axis { return maximum(a_size, b_size); }
+    return minimum(a_size + b_size + divider_px, 1000000001);
+}
+
+pub fn dock_fits(take kind: Vec<i64>, take dir: Vec<i64>, take size_a: Vec<i64>, take a: Vec<i64>, take b: Vec<i64>,
+                 take pane: Vec<i64>, source: i64, target: i64, edge: i64, has_box: bool,
+                 box_w: i64, box_h: i64, divider_px: i64) -> bool ! alloc
+  requires box_w <= 1000000000 && box_h <= 1000000000 && 0 <= divider_px && divider_px <= 1000000000
+  ensures source == target ==> !result
+{
+    match move_leaf(move kind, move dir, move size_a, move a, move b, move pane, source, target, edge) {
+        Err(code) => { return false; }
+        Ok(t) => {
+            if !has_box { return true; }
+            let root: i64 = len(t.kind) - 1;
+            return required_size(t, root, 1, 240, divider_px) <= box_w &&
+                required_size(t, root, 2, 120, divider_px) <= box_h;
+        }
+    }
+}
