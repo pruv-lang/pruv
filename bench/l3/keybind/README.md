@@ -26,13 +26,14 @@ failure. Aggregate comparisons preserve the order of override and leader entries
 | Leader grammar, labels, event routing, validation and sanitization | Numeric token identities and seven ordered slots. Exact Shift matches precede fallback. Validation retains input error order and sanitization removes duplicates in reverse command order. |
 | Record boundaries and output | Host reads unknown values and enumerates records. Entries return integer rejection codes, command IDs and key IDs/references. The judge rebuilds JS objects. |
 
-The Rust port uses `u8` and `usize` for byte walks. Pruv indexes byte views
-with signed integers and represents byte reads as integers. Its compiler
-requires direct text calls for `Vec<String>` elements, so the port uses
-small comparison helpers there. Pruv additionally copies the seven validated
-leader slots from the public result into its aggregate output and carries
-proof-driven length/range guards. Both repair loops use the pinned table's
-disjoint concrete defaults, audited on all four platforms, to bound repairs.
+The two ports pair 84 functions by name and share their types, loops and
+sentinel results. The hand port walks bytes as `u8` with `usize` indexes;
+Pruv indexes byte views with signed integers and represents byte reads as
+integers. Its compiler requires direct text calls for `Vec<String>` elements,
+so both ports use small comparison helpers there. Pruv also carries
+proof-driven length and range guards that the hand port omits. Both repair
+loops use the pinned table's disjoint concrete defaults, audited on all four
+platforms, to bound repairs.
 The ABI allows up to 1,000 command rows and 1,000 keys in each default column.
 The direct conflict cell uses normalized map input, as the internal Lair
 validation caller does. Override validation and sanitation accept longer raw
@@ -54,8 +55,8 @@ key lists and cover the case where filtering them leaves a valid short list.
 The smoke mode alternates the two implementations and prints ratios for normalize,
 event, validate, sanitize and conflict. The three L cells load all 182
 commands with two keys each. Validation can stop at a fixed command. Timings
-exclude wire encoding and object reconstruction. Performance was left off on
-this Mac per the brief.
+exclude wire encoding and object reconstruction. Only smoke timings exist
+(PC Linux, loaded machine); counted numbers are owed to a quiet remeasure.
 
 Verified with the default seed and 200 random iterations. Both backends each
 matched all 17,843 cases in hand and Pruv, including 10 assertions for the
