@@ -557,6 +557,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-GW bench/l3/jsonsplit: json-array-stream splitter ported (Lair 7ef7449c, no caller yet); 2289 cases 0 differences on rs/rust and rs/llvm, mutants 4/4; perf smoke only, owed to REMEAS (rs/llvm L 1.15x, X 1.14x).
 - e65 (cont.): LMAP-GU `bench/l3/videodur` (Lair 7ef7449c video-duration.ts decision half): hand Rust and Pruv same shape, 4,374 cases with 0 unexplained differences on rs/rust and rs/llvm, 11/11 mutants killed; KD-1 (f64 rounding on very large durations); smoke only (PC Linux) rs/rust 1.00-1.01x, rs/llvm 1.04-1.21x, owed to REMEAS-n.
 - e65 (cont.): LMAP-GX bench/l3/auditrow: audit record cleaning, retention and page selection ported (Lair 16373fdf); 3340 cases 0 unexplained differences on rs/rust and rs/llvm (38 known), mutants 5/5; perf smoke only, owed to REMEAS (rs/rust 1.03x / 1.02x).
+- e65 (cont.): LMAP-GZ ledgergate: temp-ledger.ts draft / receipt state gates ported (23 fns), shape diff 0, rs/rust + rs/llvm 0 differences on 11,989 cases, 8/8 mutants rejected; smoke 1.01-1.18x, owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
