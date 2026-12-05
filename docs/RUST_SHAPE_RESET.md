@@ -653,6 +653,13 @@ Tightened after the debate (`0d3535db`):
 - e66 LMAP-JO bench/l3/winfit (work-window-state.ts: parseWindow + load filter, overlap, fitBounds): 0 unexplained diffs on rs/rust and rs/llvm (KD-1/KD-2 rounding), 5/5 mutants; smoke 0.73-0.98x owed to REMEAS-n; first-max-overlap pick unproven (LMAPJO-V1).
 - e66 LMAP-JU bench/l3/handoffline: handoff / compaction line part plans + failure first line, 43,605 cases 0 unexplained diffs on rs/rust and rs/llvm (KD-1 surrogate cut), structure 0, mutants 4/4, smoke max 1.29x (rs/llvm compaction-tiny) owed to REMEAS-n (LMAPJU-G1/E1/P1).
 - e66 REMEAS-6 (partial): PC Linux remeasure of lairimport, boxblur, pagefit, pkgchain, zipentries (K=5) and wiretext (K=4); boxblur/pagefit/pkgchain runs were loaded. Medians over 1.5x: pkgchain chain_of L rs/llvm 2.00x (LMAPHZ-P1), wiretext legacy last/missing rs/llvm 1.61/1.54x (LMAPHB-P1). lairimport harness fix. Rest goes to REMEAS-7.
+- e67 LMAP-JV bench/l3/substrip: sub-conversation strip index and chip state (Lair 8bd72631), 12,381 cases 0 differences on both back ends, structure diff 0, mutants 4/4, smoke (PC Linux) max 1.17x, owed to REMEAS-n.
+- e67 LMAP-JX bench/l3/docaround: documents/preview.ts `whole` + `textAround` arithmetic, 8,047/8,047 on hand, rs/rust, rs/llvm; mutants 5/5 per back end; structure diff 0; smoke (PC Linux) rs/rust 0.93-1.00x, rs/llvm 0.99-1.32x, owed to REMEAS-n.
+- e67 LMAP-JY bench/l3/clipgroup: groupAttachments/groupOf, structure diff 0, Node judge 1,011/1,011 on rs/rust and rs/llvm, mutants 3/3; smoke (PC Linux M/L) rs/rust 1.009/0.959x, rs/llvm 0.816/0.778x; against an extend_from_slice hand tail rs/rust 1.135/1.134x (LMAPJY-G1), owed to REMEAS-n.
+- e67 LMAP-JW bench/l3/browserquote: browser-quote.ts quote / pick / selection / diag text and console tail cut, 3,141 cases 0 unexplained on rs/rust and rs/llvm, mutants 9/9; smoke rs/rust <= 1.09x, rs/llvm browser_quote 1.86-1.89x and pick_block 1.70-1.71x (LMAPJW-P1), rest owed to REMEAS-n.
+- e67 LMAP-JZ bench/l3/binhead: ZIP64 extra + picture head size, both back ends 0 differences, mutants 6/6, structure diff 0; smoke (PC Linux) max 1.07x rs/rust, 1.13x rs/llvm, owed to REMEAS-n.
+- e67 LMAP-KA bench/l3/x11keys: x11-text.ts (8 entries), structure diff 0, rs/rust and rs/llvm 0 differences; smoke only (keysyms L rs/llvm 1.42x), owed to REMEAS-n.
+- e67 LMAP-KB bench/l3/resfit: resources-format levelOf / modelFit / rowKeys, 9,071 cases 0 unexplained on rs/rust and rs/llvm, structure diff 0; smoke (PC Linux) rs/rust 0.91-1.00x, rs/llvm 0.61-1.14x (LMAPKB-P1), owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
