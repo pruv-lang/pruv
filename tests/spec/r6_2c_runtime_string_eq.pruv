@@ -1,6 +1,5 @@
 // spec: R-6-2c accept
 // runtime requires (`--no-verify`) with string_eq on a str parameter, a literal and a Vec<String> element (LGCF-L2).
-// LLVM only: the rs/rust runtime requires has no string_eq yet (lane F row LGCFD3-F1)
 fn cap(engine: i64) -> i64 {
   if engine == 1 {
     return 4;
@@ -17,7 +16,9 @@ fn same(a: str, b: str) -> bool {
 
 fn total(engine: i64, names: Vec<String>, first: str) -> i64
   requires len(names) <= 1000 && forall q in 0..len(names): len(names[q]) <= cap(engine)
-  requires len(names) > 0 && same(first, "png") && string_eq(names[0], first)
+  requires len(names) >= 2 && same(first, "png")
+  requires forall q in 0..1: string_eq(names[q], first)
+  requires forall q in 0..2: !string_eq(names[q], "gif")
   ensures result >= 0 && result <= 8000
 {
   let mut t: i64 = 0;

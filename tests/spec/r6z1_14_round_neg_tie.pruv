@@ -1,5 +1,5 @@
 // spec: R-6z1-14 accept
-// f64_round is JS Math.round, not Rust f64::round: a negative tie goes up (-2.5 -> -2.0, Rust gives -3.0).
+// JS Math.round sends a negative tie toward positive infinity.
 fn neg_tie(x: f64) -> f64
   requires x == 0.0 - 2.5
   ensures result == 0.0 - 2.0

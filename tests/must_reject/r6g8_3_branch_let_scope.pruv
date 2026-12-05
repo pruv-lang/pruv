@@ -1,0 +1,10 @@
+pub fn run(c: bool) -> i64 {
+  if c {
+    let mark: str = "a";
+    assert len(mark) == 1;
+  } else {
+    let mark: str = "b";
+    assert len(mark) == 1;
+  }
+  return len(mark);
+}

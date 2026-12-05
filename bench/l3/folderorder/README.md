@@ -40,7 +40,7 @@ result indices in range, at most `n + len(folder_ids)` results, empty results on
 
 | Row | TS | Port | Kind |
 |---|---|---|---|
-| KD-1 | `createdAt` / `id` ties broken by `localeCompare` (ICU collation) | UTF-8 byte compare (`cmp_text`, LMAPDR-G1); spec judge `spec_order.ts` replaces both `localeCompare` calls with `Buffer.compare` | accident (ids are uuids, `createdAt` ISO times: byte order = collation order for real data) |
+| KD-1 | `createdAt` / `id` ties broken by `localeCompare` (ICU collation) | UTF-8 byte compare (`cmp_text` calls `str_cmp`, LMAPDR-G1); spec judge `spec_order.ts` replaces both `localeCompare` calls with `Buffer.compare` | accident (ids are uuids, `createdAt` ISO times: byte order = collation order for real data) |
 | KD-2 | `order` is a JS number: fractional, NaN, above 2^53 or `null` orders compare as numbers | i64 order | unreachable from Lair (it writes 0..n-1); not in the cases |
 
 Every case where `order.ts` and the spec differ must meet KD-1 (run.py asserts it); the port is compared against the spec.

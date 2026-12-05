@@ -85,7 +85,7 @@ rs/rust). rs/llvm adds non-inlined cross-object calls (LG-4) and the element sca
   eviction picks the first of equal oldest `at`s; `removeCommandAllow` drops every item with the id; a bad offset
   (non-number, non-safe-integer, <= 0) means page 0; `nextOffset` only when more items follow.
 - **Accident (KD-1, judged by spec):** `item.at < items[oldest].at` compares UTF-16 units; the port compares UTF-8
-  bytes. They differ only when two `at`s first differ at a BMP char >= U+E000 against an astral char (pin:
+  bytes via `at_less`, which calls `str_cmp` (LMAPDR-G1). They differ only when two `at`s first differ at a BMP char >= U+E000 against an astral char (pin:
   `'a￿'` vs `'a\U00010000'`). `at` is an ISO time in Lair, so unreachable in practice. spec.ts =
   lair.ts with `Buffer.compare` on that line; 1 case hits it.
 - **Not a gap (brief):** `sameCommandAllowKey` is exact equality, no Unicode normalisation (pins `é` composed vs

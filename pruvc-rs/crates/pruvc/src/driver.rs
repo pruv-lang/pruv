@@ -137,7 +137,7 @@ fn write_text(path: &str, text: &str) -> Result<(), Fail> {
     std::fs::write(path, text).map_err(|e| Fail::Internal(pruv_core::pyio::io_error_message(Path::new(path), &e)))
 }
 
-fn generate(a: &Args, prog: &Program, plan: Option<&pruv_core::mono::SpecPlan>) -> Result<(String, String), Fail> {
+fn generate(a: &Args, prog: &Program, g4: Option<&pruv_core::modules::G4>, plan: Option<&pruv_core::mono::SpecPlan>) -> Result<(String, String), Fail> {
     // Stage 6: for a Windows x64 target the external wrapper uses the target ABI (sret) from the start; otherwise the existing output (byte-identical to Python).
     // Without --target the host target is used (design §3 "default host"). The ll of a Windows host must also be in sret form (stage 6 audit must-fix).
     let host = pruvc::target::Target::host().ok();
@@ -147,14 +147,10 @@ fn generate(a: &Args, prog: &Program, plan: Option<&pruv_core::mono::SpecPlan>) 
         (None, None) => false,
     };
     let abi = if windows { pruv_core::abi::AbiTarget::WinX64 } else { pruv_core::abi::AbiTarget::SysV };
-    // `prog` is the CONCRETE program (the specialization plan of a generic program, see `compile`).
     // G6 A3: foreign_checks reaches the shim helpers; a G6 construct outside G6_SPEC 13.1 is a codegen/unsupported_type
     // diagnostic (nothing is written), like Python's PruvError from gen_llvm.
-    if let Some(e) = pruv_core::codegen::llvm_rust_only_catalog(prog) {
-        return Err(Fail::Lang(vec![e]));
-    }
     let result = if let Some(plan) = plan {
-        pruv_core::llvmgen::gen_llvm_with_specializations(prog, a.verify, a.trust_callers, a.budget, abi, &a.foreign_checks, &plan.args)
+        pruv_core::llvmgen::gen_llvm_with_plan(prog, g4, plan, a.verify, a.trust_callers, a.budget, abi, &a.foreign_checks)
     } else {
         pruv_core::llvmgen::gen_llvm_concrete_ex(prog, a.verify, a.trust_callers, a.budget, abi, &a.foreign_checks)
     };
@@ -415,17 +411,6 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             Err(pruv_core::mono::MonoError::Internal(m)) => return Err(Fail::Internal(m)),
         }
     }
-    if !matches!(a.kind, Kind::Rs) || a.also_llvm.is_some() {
-        if let Some(e) = pruv_core::codegen::borrowed_entry_llvm_error(&prog, g4.as_ref()) {
-            return Err(Fail::Lang(vec![e])); // R-6f-7: no LLVM view result yet
-        }
-    }
-    if let Some(plan) = plan.as_ref().filter(|_| !matches!(a.kind, Kind::Rs) || a.also_llvm.is_some()) {
-        if let Some(e) = pruv_core::bindings::llvm_param_abi_error(&prog, g4.as_ref()).or_else(||
-            pruv_core::bindings::enum_specialization_error(&prog, &plan.program, g4.as_ref())) {
-            return Err(Fail::Lang(vec![e]));
-        }
-    }
     let gprog: &Program = plan.as_ref().map_or(&prog, |plan| &plan.program);
     // G2: even after verify, reject array types that do not yet have a code-generation layer.
     // A4, A5: [u8] and [bool] are allowed on every path (rust, llvm, ll, obj, exe, also_llvm).
@@ -452,7 +437,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                 pruv_core::codegen::GenError::Msg(m) => Fail::Internal(m),
             })?;
             let llvm_texts = match &a.also_llvm {
-                Some(_) => Some(generate(a, gprog, plan.as_ref())?),
+                Some(_) => Some(generate(a, &prog, g4.as_ref(), plan.as_ref())?),
                 None => None,
             };
             write_text(&a.out, &rs_text)?;
@@ -469,7 +454,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             Ok(())
         }
         Kind::Ll => {
-            let (ir, bindings) = generate(a, gprog, plan.as_ref())?;
+            let (ir, bindings) = generate(a, &prog, g4.as_ref(), plan.as_ref())?;
             // Same order as Python: IR first, then the bindings
             write_text(&a.out, &ir)?;
             remove_stale_manifest(&a.out)?;
@@ -481,7 +466,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
         }
         Kind::Obj => {
             let target = need_target(a)?;
-            let (ir, bindings) = generate(a, gprog, plan.as_ref())?;
+            let (ir, bindings) = generate(a, &prog, g4.as_ref(), plan.as_ref())?;
             // The object is built in a temporary folder and moved to -o only on success (an existing file is not touched on failure)
             let tmp = tempfile::tempdir().map_err(|e| Fail::Internal(format!("tempdir: {e}")))?;
             let obj = tmp.path().join("out.o");
@@ -504,7 +489,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             };
             check_entry(&prog, entry_name)?;
             check_runtime(target)?;
-            let (mut ir, _) = generate(a, gprog, plan.as_ref())?;
+            let (mut ir, _) = generate(a, &prog, g4.as_ref(), plan.as_ref())?;
             if !ir.ends_with('\n') {
                 ir.push('\n');
             }

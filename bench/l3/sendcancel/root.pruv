@@ -535,17 +535,7 @@ pub fn turn_files(sent: bool, changed_no: bool, files_len: i64, changes_len: i64
 // `a >= b` over UTF-8 bytes (ISO times; LMAPDR-G1).
 fn at_least(a: str, b: str) -> bool
 {
-  let mut k: i64 = 0;
-  while k < len(a) && k < len(b)
-    invariant 0 <= k && k <= len(a) && k <= len(b)
-    decreases len(a) - k
-  {
-    if a[k] != b[k] {
-      return a[k] > b[k];
-    }
-    k = k + 1;
-  }
-  return len(a) >= len(b);
+  return str_cmp(a, b) >= 0;
 }
 
 // 1 where `at[k] >= cut_at` (after the cut), else 0 (kept).

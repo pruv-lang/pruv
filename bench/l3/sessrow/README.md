@@ -95,6 +95,6 @@ Allocations 0 on every lane. Every cell is under 1.5x: smoke only, counted in RE
 
 ## Gaps
 
-- LMAPDR-G1: Pruv has no text ordering op; `stamp_before` is a byte loop (the hand uses the same loop for parity).
+- LMAPDR-G1: `stamp_before` calls `str_cmp` for UTF-8 byte order. Hand Rust uses a byte loop.
 - The "earliest" part of `working_since` is not in `ensures`: stamps are `Vec<String>` elements, which contracts cannot
   read (LMAPDK-C1). It is pinned by cases and the two detected mutants.

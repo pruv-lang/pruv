@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 133] = [
+pub const CATALOG_NAMES: [&str; 134] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -60,6 +60,7 @@ pub const CATALOG_NAMES: [&str; 133] = [
     "vec_reserve",
     "vec_extend_from_slice",
     "string_eq",
+    "str_cmp",
     "vec_at_mut",
     "vec_pop_front",
     "vec_from_deque",
@@ -366,6 +367,10 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         "string_eq" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("a", GType::str(), false), p("b", GType::str(), false)],
             ret: GType::bool(), effects: vec![], tparams: vec![],
+        },
+        "str_cmp" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("a", GType::str(), false), p("b", GType::str(), false)],
+            ret: GType::i64(), effects: vec![], tparams: vec![],
         },
         "vec_pop_front" => CatFn { requires: vec![], ensures: vec![],
             params: vec![inout("v", GType::new("vecdeque", vec![t()]))],
@@ -2252,7 +2257,7 @@ impl<'a> Ownership<'a> {
                         }
                     }
                     // A field, element or subview of a place borrows the place's root.
-                    Expr::FieldAccess(_) | Expr::Call(_) if matches!(e.name.as_str(), "string_eq" | "str_bytes") => {
+                    Expr::FieldAccess(_) | Expr::Call(_) if matches!(e.name.as_str(), "string_eq" | "str_cmp" | "str_bytes") => {
                         let root = match arg {
                             Expr::Call(c) if c.name == "vec_get" && !c.args.is_empty() => crate::check::place_root(&c.args[0]),
                             Expr::Call(c) if c.name == "subview" => crate::check::place_root(&c.args[0]),
@@ -2329,7 +2334,7 @@ fn g6_expr(e: &Expr, out: &mut Cands) {
         Expr::Call(c) => {
             if let Some(t) = &c.ty {
                 // P17: str_parse_i64 returns a scalar Option, so its name marks the G6 use (like string_eq)
-                if key_contains_collection(t) || c.name == "string_eq" || c.name == "str_parse_i64" || c.name == "str_parse_f64" {
+                if key_contains_collection(t) || matches!(c.name.as_str(), "string_eq" | "str_cmp" | "str_parse_i64" | "str_parse_f64") {
                     out.push((c.line, c.col));
                 }
             }
@@ -2858,7 +2863,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 133);
+        assert_eq!(CATALOG_NAMES.len(), 134);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

@@ -1,0 +1,7 @@
+// spec: R-6e-11 R-6-2c accept
+pub fn bounded_count(v: Vec<String>, m: str) -> i64
+  requires forall i in 0..len(v): !(str_cmp(v[i], m) > 0)
+  ensures result == len(v)
+{
+  return len(v);
+}

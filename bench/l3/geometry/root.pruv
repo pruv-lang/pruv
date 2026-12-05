@@ -2,18 +2,13 @@
 // structure (README.md has the structure table and the known differences).
 
 // ---------------------------------------------------------------- rounding (Math.round on values >= 0)
-// Truncation plus one when the fraction is at least one half: JS Math.round (ties toward +infinity) for x >= 0.
+// f64_round agrees with JS Math.round for x >= 0.
 fn round_half_up(x: f64) -> i64
   requires x >= 0.0 && x <= 1000000000000000.0
   ensures 0 <= result && result <= 1000000000000001
   // The exact pin `f64(result) - 0.5 <= x < f64(result) + 0.5` is verify_unknown (gap LMAPF-G3); the judge pins it.
 {
-  let whole: i64 = i64(x);
-  if f64_fract(x) >= 0.5 {
-    return whole + 1;
-  } else {
-    return whole;
-  }
+  return i64(f64_round(x));
 }
 
 // ---------------------------------------------------------------- integer min/max

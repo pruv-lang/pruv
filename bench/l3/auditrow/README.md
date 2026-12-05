@@ -21,7 +21,7 @@ The host owns file I/O, JSON parsing and row shape checks, `randomUUID`, `Date.p
 | Missing actor ID | A missing ID yields a false host flag. The TS regex coerces missing owner-device or participant IDs to the string `undefined`. |
 | Unicode order | Compare UTF-8 bytes in the comparator and event filters. Relative order differs from UTF-16 for supplementary scalars versus U+E000–U+FFFF. |
 
-LMAPDR-G1 accounts for the explicit bytewise order loop. Pruv direct `str` byte indexing takes an i64 index, so the walks use usize counters with casts at access sites. The verifier proved the `text_cut` bounds and UTF-8 boundary, the `newer_first` range and equality in both directions, and the exact page clamp. It also proved the exact civil-month formula, the exact cutoff verdict of `month_expired` for one well-formed name per source, and for `keep_event` that an event at the cutoff with no filters is kept while a category or person mismatch drops it.
+For LMAPDR-G1, `descending` calls `str_cmp` with reversed arguments. The remaining byte walks use usize counters with casts to i64 at access sites. The verifier proved the `text_cut` bounds and UTF-8 boundary, the `newer_first` range and equality in both directions, and the exact page clamp. It also proved the exact civil-month formula, the exact cutoff verdict of `month_expired` for one well-formed name per source, and for `keep_event` that an event at the cutoff with no filters is kept while a category or person mismatch drops it.
 
 ## Running
 

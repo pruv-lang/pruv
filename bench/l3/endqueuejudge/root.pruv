@@ -301,16 +301,7 @@ pub pred fn date_after(a: str, b: str) -> bool {
 fn later(a: str, b: str) -> bool
     ensures result == date_after(a, b)
 {
-    let mut i: i64 = 0;
-    while i < len(a) && i < len(b)
-        invariant 0 <= i && i <= len(a) && i <= len(b)
-        invariant forall q in 0..i: a[q] == b[q]
-        decreases len(a) - i
-    {
-        if a[i] != b[i] { return a[i] > b[i]; }
-        i = i + 1;
-    }
-    return len(a) > len(b);
+    return str_cmp(b, a) < 0;
 }
 pub fn queued_only_after_end(status: i64, completed_at: str, states: Vec<i64>, delivery: Vec<bool>, created: Vec<String>) -> bool
     requires len(delivery) == len(states) && len(created) == len(states)

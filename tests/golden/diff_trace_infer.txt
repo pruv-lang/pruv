@@ -3058,3 +3058,6 @@ runtime|tests/runtime/sort_pairs.pruv	1 case: obl=2 1	--infer=fccb81a93a2d
 runtime|tests/runtime/t0_r01_len_i64.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/t0_r02_len_str.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/t0_r03_len_edge.pruv	1 case: obl=1 1	--infer=4adf654f3fb9
+g4_reject|tests/must_reject/g4_r6z1_14_reserved_round/root.pruv	1 case: obl=0 1	--infer=20c6ef886c32
+must_reject|tests/must_reject/r6g8_3_branch_let_scope.pruv	1 case: obl=0 1	--infer=0b43b61bf9ca
+must_reject|tests/must_reject/r6z1_14_reserved_round.pruv	1 case: obl=0 1	--infer=563f846e4c7e

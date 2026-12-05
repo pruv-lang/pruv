@@ -803,17 +803,7 @@ fn weigh(name: str, text: str, keys: str, q: str, a: i64, b: i64) -> i64
 // x > y as bytes (the name tie-break, LMAPDR-G1).
 pub fn name_after(x: str, y: str) -> bool
 {
-  let mut i: i64 = 0;
-  while i < len(x) && i < len(y)
-    invariant 0 <= i
-    decreases len(x) - i
-  {
-    if x[i] != y[i] {
-      return x[i] > y[i];
-    }
-    i = i + 1;
-  }
-  return len(x) > len(y);
+  return str_cmp(x, y) > 0;
 }
 
 // a sorts after b: lower key, then the greater name.

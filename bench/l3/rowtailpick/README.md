@@ -36,7 +36,7 @@ The host computes `display = displayText(turnDisplay(turn, streaming(status)))`.
 
 | Entry | Lair | Port and independent oracle |
 | --- | --- | --- |
-| `earliest_pending` | Compares UTF-16 code units. | Compares UTF-8 bytes using a byte loop because the language lacks string ordering (LMAPDR-G1). The judge checks with Node's buffer comparison. An ordering inversion can occur when the first differing characters are supplementary and U+E000–U+FFFF. |
+| `earliest_pending` | Compares UTF-16 code units. | Compares UTF-8 bytes using `text_before`, which calls `str_cmp` (LMAPDR-G1). The judge checks with Node's buffer comparison. An ordering inversion can occur when the first differing characters are supplementary and U+E000–U+FFFF. |
 | `drop_fence_lines` | Recognizes ECMAScript Unicode whitespace before a fence. | Recognizes ASCII bytes 9, 11, 12, 13 and 32 before a fence. An explicit ASCII regex provides the independent oracle. |
 
 ## Running

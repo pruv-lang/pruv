@@ -16,7 +16,7 @@ Boundary decoding (not ported, done by the caller or the harness):
 - `os.cpus()` becomes five per-field `[f64]` columns (user, nice, sys, idle, irq); the remembered previous sample is the
   caller's (`seen` flag) because Pruv has no impl entries for a sampler struct.
 
-`Math.round` is `round_half_up`: trunc plus `fract >= 0.5`. No floor is needed because every rounded input is >= 0 (LG-20).
+`round_half_up` calls `f64_round` (LG20-L1). Every rounded input is >= 0, where it agrees with `Math.round`.
 `Math.floor((width - target) / 2)` is a trunc for the same reason.
 
 ## Run

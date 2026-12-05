@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 type Res<T> = Result<T, PruvError>;
 
 /// vparser / check names that a function may not carry (check.py BUILTIN_FNS).
-const BUILTIN_FNS: [&str; 39] = [
+const BUILTIN_FNS: &[&str] = &[
     "len", "alloc", "copy", "print", "is_char_boundary", "substr", "truncate", "band", "bor", "bxor", "wrapping_shl",
     "ushr", "wrapping_add", "wrapping_mul", "load_be", "store_be", "load_le", "store_le", "utf8_valid", "utf8_valid_span", "str_from_utf8",
     "eq_range", // L3-10: eq_range
@@ -44,6 +44,8 @@ const BUILTIN_FNS: [&str; 39] = [
     "arr_append",
     "arr_sort",          // P19
     "arr_binary_search", // P19
+    "f64", "f64_is_nan", "f64_is_finite", "f64_is_infinite", "f64_abs", "f64_fract",
+    "f64_floor", "f64_round", "f64_min", "f64_max", "f64_clamp", "f64_from_bits", "f64_to_bits",
 ];
 
 /// Display form of a module path: crate, crate::a, crate::a::b.

@@ -992,11 +992,11 @@ fn is_optres(t: &GType) -> bool {
 /// G2 B2: string literal spelling LIT (spec 1.2). The bytes are UTF-8, guaranteed by the parser.
 /// LB9 SL (R-6g8-3): immutable `let x: str = "lit";` locals whose every read is a borrow (a `str` parameter of a
 /// catalog or user call, `len`, an index, or the source of `subview` / `substr`) stay `&'static str`, as hand Rust
-/// writes `let x = "lit";`. A name bound twice anywhere in the function is left alone (codegen.py static_str_locals).
+/// writes it. Disjoint immutable bindings may share a name.
 /// R-6g9-19 (LG1-2 G1): a user fn whose result is `str`, which declares no `alloc` and whose every `return` is a
 /// string literal returns the literal's `&'static str`. Its calls may only bind a static text local.
 pub(crate) fn static_str_fn(f: &Function) -> bool {
-    literal_shape(f, false) && !f.effects.iter().any(|e| e == "alloc")
+    literal_shape(f, true) && !f.effects.iter().any(|e| e == "alloc")
 }
 
 /// A `str` fn whose every `return` is a string literal (with at least one byte unless `allow_empty`).
@@ -1086,6 +1086,7 @@ fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: 
         fmap: &'m HashMap<String, &'f Function>,
         lets: Vec<String>,
         binders: Vec<String>,
+        mutable: HashSet<String>,
         bad: HashSet<String>,
         hidden: Vec<String>,
     }
@@ -1156,6 +1157,7 @@ fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: 
                             && matches!(&x.value, Expr::StrLit(l) if !l.empty)
                         {
                             self.lets.push(x.name.clone());
+                            self.mutable.insert(x.name.clone());
                         }
                         self.visit(&x.value, false);
                     }
@@ -1217,11 +1219,15 @@ fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: 
             }
         }
     }
-    let mut sc = Scan { mut_lits, lit, fmap, lets: Vec::new(), binders: f.params.iter().map(|p| p.name.clone()).collect(), bad: HashSet::new(), hidden: Vec::new() };
+    let mut sc = Scan { mut_lits, lit, fmap, lets: Vec::new(), binders: f.params.iter().map(|p| p.name.clone()).collect(), mutable: HashSet::new(), bad: HashSet::new(), hidden: Vec::new() };
     sc.block(&f.body);
-    let Scan { lets, binders, bad, .. } = sc;
-    lets.into_iter()
-        .filter(|n| !bad.contains(n) && binders.iter().filter(|b| *b == n).count() == 1)
+    let Scan { lets, binders, mutable, bad, .. } = sc;
+    lets.iter()
+        .filter(|n| {
+            let count = binders.iter().filter(|b| *b == *n).count();
+            !bad.contains(*n) && (count == 1 || !mutable.contains(*n) && lets.iter().filter(|b| *b == *n).count() == count)
+        })
+        .cloned()
         .collect()
 }
 
@@ -1462,6 +1468,33 @@ if pruv_rv == 0.0 {{ pruv_rv.copysign(pruv_rx) }} else {{ pruv_rv }} }}", at(0))
         "f64_to_bits" => format!("({}).to_bits()", at(0)),
         _ => return None,
     })
+}
+
+/// A whole str_cmp operand compared with integer zero can compare the texts directly.
+fn str_cmp_zero(b: &crate::ast::Binary) -> Option<(&Call, &str)> {
+    let is_zero = |e: &Expr| matches!(e, Expr::IntLit(lit) if lit.kind != crate::ast::LitKind::Float && lit.value == "0");
+    let op = b.op.as_str();
+    if !matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=") {
+        return None;
+    }
+    match (&*b.left, &*b.right) {
+        (Expr::Call(call), zero) if call.name == "str_cmp" && is_zero(zero) => Some((call, op)),
+        (zero, Expr::Call(call)) if call.name == "str_cmp" && is_zero(zero) => {
+            let reverse = match op {
+                "<" => ">",
+                "<=" => ">=",
+                ">" => "<",
+                ">=" => "<=",
+                _ => op,
+            };
+            Some((call, reverse))
+        }
+        _ => None,
+    }
+}
+
+fn byte_comparison(call: &Call) -> bool {
+    call.args.iter().any(|e| expr_ty(e).as_deref() == Some("array_u8"))
 }
 
 fn expr_ty(e: &Expr) -> &Option<String> {
@@ -3403,6 +3436,27 @@ impl<'a> Gen<'a> {
         ))
     }
 
+    fn ctext_operand(&mut self, e: &Expr, bytes: bool) -> R<String> {
+        let value = match e {
+            Expr::StrLit(lit) => lit_str(&lit.value),
+            Expr::Index(index) if expr_ty(&index.array).as_deref() == Some("vec<string>") => {
+                let array = self.carr(&index.array)?;
+                let i = self.c(&index.index)?;
+                format!("{{ let pruv_i = {i}; if pruv_i < 0 || pruv_i >= ({array}).len() as i128 {{ pruv_ud(\"vector index out of range\") }} ({array})[pruv_i as usize].as_str() }}")
+            }
+            _ => self.carr(e)?,
+        };
+        Ok(match expr_ty(e).as_deref() {
+            Some("array_u8") => format!("&({value})[..]"),
+            _ if bytes => format!("({value}).as_bytes()"),
+            Some("string") => format!("::core::convert::AsRef::<str>::as_ref(&({value}))"),
+            // a `take s: str` parameter is an owned String in Rust
+            Some("str") if matches!(e, Expr::Var(v) if self.take_params.contains(&v.name)) =>
+                format!("::core::convert::AsRef::<str>::as_ref(&({value}))"),
+            _ => value,
+        })
+    }
+
     fn c(&mut self, e: &Expr) -> R<String> {
         match e {
             Expr::Spent(_) => Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into()),
@@ -3456,6 +3510,12 @@ impl<'a> Gen<'a> {
                 }
             }
             Expr::Binary(x) => {
+                if let Some((call, op)) = str_cmp_zero(x) {
+                    let bytes = byte_comparison(call);
+                    let a = self.ctext_operand(arg(&call.args, 0)?, bytes)?;
+                    let b = self.ctext_operand(arg(&call.args, 1)?, bytes)?;
+                    return Ok(format!("({a} {op} {b})"));
+                }
                 let op = x.op.as_str();
                 if (op == "==" || op == "!=") && self.is_ext(expr_ty(&x.left).as_deref()) {
                     // G9: structural equality of buffer-free extended aggregates, visited lazily on the real values;
@@ -3936,6 +3996,16 @@ pruv_hi <= (pruv_b.len() as i128) && \
 ::core::str::from_utf8(&pruv_b[(pruv_lo as usize)..(pruv_hi as usize)]).is_ok() }}",
                         b, lo, hi
                     ));
+                }
+                if matches!(n, "str_cmp" | "string_eq") {
+                    let bytes = n == "string_eq" || byte_comparison(x);
+                    let lhs = self.ctext_operand(arg(a, 0)?, bytes)?;
+                    let rhs = self.ctext_operand(arg(a, 1)?, bytes)?;
+                    return Ok(if n == "string_eq" {
+                        format!("({lhs} == {rhs})")
+                    } else {
+                        format!("(({lhs}).cmp({rhs}) as i128)")
+                    });
                 }
                 if bit_rust(n).is_some() {
                     // P2: i128 arguments checked inside i64 by the helper
@@ -6057,6 +6127,34 @@ pruv_hi <= (pruv_b.len() as i128) && \
         }
     }
 
+    fn str_cmp_operands(&mut self, call: &Call) -> R<(String, String)> {
+        let (_, src) = crate::foreign_shim::inst_types(call);
+        self.fg_mut()?.record_inline_catalog(&call.name, &src);
+        let bytes = byte_comparison(call);
+        let mut operand = |e: &Expr| -> R<String> {
+            if let Expr::StrLit(lit) = e {
+                let value = lit_str(&lit.value);
+                return Ok(if bytes { format!("{value}.as_bytes()") } else { value });
+            }
+            if let Some(value) = self.lit_call(e)? {
+                return Ok(if bytes { format!("({value}).as_bytes()") } else { value });
+            }
+            let value = self.e(e)?;
+            Ok(if expr_ty(e).as_deref() == Some("array_u8") {
+                format!("&({value})[..]")
+            } else if bytes {
+                format!("({value}).as_bytes()")
+            } else if matches!(e, Expr::Var(v) if expr_ty(e).as_deref() == Some("str")
+                && (self.refs.contains(&v.name) || self.params.contains(&v.name)
+                    && !self.take_params.contains(&v.name) && !self.inouts.contains(&v.name))) {
+                value
+            } else {
+                format!("::core::convert::AsRef::<str>::as_ref(&({value}))")
+            })
+        };
+        Ok((operand(arg(&call.args, 0)?)?, operand(arg(&call.args, 1)?)?))
+    }
+
     fn string_eq(&mut self, call: &Call) -> R<String> {
         let mut operands = Vec::with_capacity(2);
         for arg in &call.args {
@@ -6256,6 +6354,10 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     src_arr, p, p
                 ));
             }
+        }
+        if x.name == "str_cmp" {
+            let (a, b) = self.str_cmp_operands(x)?;
+            return Ok(format!("(({a}).cmp({b}) as i64)"));
         }
         if x.name == "string_eq" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
@@ -6770,6 +6872,10 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 Ok(format!("{{ let (pruv_a, pruv_k): (u64, i64) = ({l}, ({r}) as i64); if pruv_k < 0 || pruv_k >= 64 {{ pruv_ovf(\"shift count outside 0..64\") }} let pruv_r: u64 = pruv_a {} pruv_k;{lost} pruv_r }}", x.op))
             }
             Expr::Binary(x) => {
+                if let Some((call, op)) = str_cmp_zero(x) {
+                    let (a, b) = self.str_cmp_operands(call)?;
+                    return Ok(format!("({a} {op} {b})"));
+                }
                 if !self.verified && expr_ty(&x.left).as_deref() != Some("f64") {
                     if let Some(f) = shift_safe(&x.op) {
                         let l = self.e(&x.left)?;
@@ -7922,18 +8028,6 @@ pub fn gen_rust_concrete_ex(
     gen_rust_concrete_with_entries(prog, verified, trust_callers, budget, foreign_checks, externs, false)
 }
 
-/// R-6f-7 (LG-3): a host entry's borrowed `ref str` / `ref [u8]` result is Rust-backend only; the LLVM backend and its
-/// bindings have no `{ptr,len}` view into the caller's argument yet (lane L, L-LG3), so they reject it instead of
-/// dropping the entry from the exported ABI.
-pub fn borrowed_entry_llvm_error(prog: &Program, g4: Option<&crate::modules::G4>) -> Option<PruvError> {
-    let g4 = g4?;
-    prog.functions.iter().zip(&g4.fn_meta).find(|(f, m)| m.host_entry && f.borrowed_result).map(|(f, m)| {
-        PruvError::new("codegen", f.line, f.col, "unsupported_type",
-            format!("host entry {} returns a borrowed view, which needs the Rust backend", m.src_name),
-            "use the Rust backend, or return an owned String / [u8] copy")
-    })
-}
-
 pub fn gen_rust_concrete_with_entries(
     prog: &Program,
     verified: bool,
@@ -8698,8 +8792,12 @@ pub(crate) fn eq_elem_reads(
                 c.args.iter().for_each(operand);
             }
             Expr::Binary(b) if matches!(b.op.as_str(), "==" | "!=") => {
-                operand(&b.left);
-                operand(&b.right);
+                if let Some((call, _)) = str_cmp_zero(b) {
+                    call.args.iter().for_each(operand);
+                } else {
+                    operand(&b.left);
+                    operand(&b.right);
+                }
             }
             _ => {}
         }
@@ -10998,32 +11096,4 @@ fn place_key(e: &Expr) -> String {
 /// R-6g8-2b: a `char`-typed expression
 fn is_char_key(ty: Option<&str>) -> bool {
     ty == Some("char")
-}
-
-/// Catalog operations the LLVM backend has no lowering for yet. `pruvc --backend llvm` refuses them up front with
-/// codegen/unsupported_type instead of an internal error. map_contains is lowered since LG-MAP-L and String /
-/// Option<String> map values since LG-MAP-L3; LG-20 f64_floor / f64_round (LG20-L1) are Rust-backend only.
-pub fn llvm_rust_only_catalog(prog: &Program) -> Option<PruvError> {
-    use crate::foreign_shim::{walk_expr, walk_stmts, Node};
-    let mut hit: Option<(i64, i64)> = None;
-    for f in &prog.functions {
-        let mut see = |n: Node<'_>| {
-            if let Node::Expr(Expr::Call(c)) = n {
-                if matches!(c.name.as_str(), "f64_floor" | "f64_round")
-                    && hit.is_none_or(|h| (c.line, c.col) < (h.0, h.1)) {
-                    hit = Some((c.line, c.col));
-                }
-            }
-        };
-        // contracts too: `--no-verify` emits requires / entry ensures as runtime checks
-        for e in f.requires.iter().chain(&f.ensures) {
-            walk_expr(e, &mut see);
-        }
-        walk_stmts(&f.body, &mut see);
-        if let Some((line, col)) = hit {
-            return Some(PruvError::new("codegen", line, col, "unsupported_type",
-                "f64_floor and f64_round (LG-20) need the Rust backend", "use the Rust backend"));
-        }
-    }
-    None
 }

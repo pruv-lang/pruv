@@ -44,7 +44,7 @@ fn cannot be called there (LMAPDK-C1 / LMAPEI-C2), so it is pinned by the cases 
   the spec judge reads the table with `Object.hasOwn`.
 - **KD-2 (intent difference, judged by spec):** `query.toLowerCase()` / `entry.name.toLowerCase()` fold all of Unicode;
   the port folds ASCII (text and keys are lowercased by the host). The spec judge replaces those two with an ASCII fold.
-- KD-3 (noted, not generated): the name tie-break compares UTF-16 units in TS, bytes here; they differ only between a
+- KD-3 (noted, not generated): the name tie-break compares UTF-16 units in TS and UTF-8 bytes via `name_after` calling `str_cmp` here (LMAPDR-G1); they differ only between a
   supplementary char and U+E000-U+FFFF at the first difference.
 - Accident, not a KD: the empty-query comparator `a.name < b.name ? -1 : 1` is inconsistent for equal names; the
   generated catalogs have unique names.

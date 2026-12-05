@@ -40,7 +40,7 @@ display, error classes and translation objects are stand-ins in the judge. Batch
 
 - Field vectors have equal lengths. Turn and attachment ids are valid UTF-8. Turn ids in a chain are unique and the
   start index is valid. An odd `origin_chain` result means the host uses the unfound id the end turn points to.
-- Accept and end times are ASCII ISO strings. Date order and the overflow message check read UTF-8 bytes. Batch
+- Accept and end times are ASCII ISO strings. Date order uses `later`, which calls `str_cmp` (LMAPDR-G1). The overflow message check reads UTF-8 bytes. Batch
   character limits are UTF-16 code unit counts computed by the host.
 - The origin id of `release_hold` is not empty; an empty hold id means absent.
 - The attachment result is ordered by first appearance of each id and holds the index of its last appearance.

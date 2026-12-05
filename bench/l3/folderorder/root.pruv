@@ -11,23 +11,7 @@ pub const LIST_LIMIT: i64 = 1073741824;
 fn cmp_text(x: str, y: str) -> i64
   ensures result == -1 || result == 0 || result == 1
 {
-  let mut q: i64 = 0;
-  while q < len(x) && q < len(y) && x[q] == y[q]
-    invariant 0 <= q && q <= len(x) && q <= len(y)
-    decreases len(x) - q
-  {
-    q = q + 1;
-  }
-  if q == len(x) {
-    if q == len(y) {
-      return 0;
-    }
-    return -1;
-  }
-  if q == len(y) || x[q] > y[q] {
-    return 1;
-  }
-  return -1;
+  return str_cmp(x, y);
 }
 
 // the sortedFolders comparator is > 0: folders with an order first, by order, then createdAt, then id

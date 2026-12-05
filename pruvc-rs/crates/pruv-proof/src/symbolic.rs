@@ -6520,6 +6520,35 @@ impl<'a> FnVerifier<'a> {
                 self.assume(st, g, result.try_ast()?.eq(&z.and(&[a.n.eq(&b.n), equal])));
                 Ok(result)
             }
+            "str_cmp" => {
+                let a = argv(0)?.try_arr()?;
+                let b = argv(1)?.try_arr()?;
+                let k = z.int_const(&format!("str_cmp!b{}", self.k));
+                let j = z.int_const(&format!("str_cmp!b{}", self.k + 1));
+                self.k += 2;
+                let prefix_equal = |len: &Ast| {
+                    let in_prefix = z.and(&[j.ge_i(0), j.lt(len)]);
+                    let same = a.a.select(&j).eq(&b.a.select(&j));
+                    z.forall(std::slice::from_ref(&j), &in_prefix.implies(&same), &[])
+                };
+                let same_prefix = prefix_equal(&a.n);
+                let eq = z.and(&[a.n.eq(&b.n), same_prefix.clone()]);
+                let first_difference = z.and(&[
+                    k.ge_i(0), k.lt(&a.n), k.lt(&b.n),
+                    a.a.select(&k).lt(&b.a.select(&k)), prefix_equal(&k),
+                ]);
+                let lt = z.or(&[
+                    z.exists(std::slice::from_ref(&k), &first_difference, &[]),
+                    z.and(&[a.n.lt(&b.n), same_prefix]),
+                ]);
+                let term = z.ite(&eq, &z.int(0), &z.ite(&lt, &z.int(-1), &z.int(1)));
+                if !code {
+                    return Ok(Val::Int(term));
+                }
+                let result = self.try_fresh(n, &Ty::I64)?;
+                self.assume(st, g, result.try_ast()?.eq(&term));
+                Ok(result)
+            }
             "vec_get" | "string_byte" => {
                 let v = argv(0)?.try_arr()?.clone();
                 let i = argv(1)?.try_ast()?.clone();

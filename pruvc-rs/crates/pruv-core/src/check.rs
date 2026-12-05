@@ -1686,18 +1686,19 @@ impl Checker {
             if funcs.contains_key(&name) {
                 return Err(terr(f.line, f.col, "dup_fn", format!("function {} defined twice", name), ""));
             }
+            let written = src_names.get(fi).map_or(name.as_str(), String::as_str);
             if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
-                || intwidth::of(src_names.get(fi).map_or(name.as_str(), String::as_str)).is_some()
+                || intwidth::of(written).is_some()
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
                 // P18a (R-6z1): the f64 builtins are picked by name in the proof and both printers
-                || matches!(name.as_str(), "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_round" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits" | "f64_to_bits")
+                || matches!(written, "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_round" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits" | "f64_to_bits")
+                || written == "str_cmp"
                 || contract_only(&name).is_some()
                 || (is_catalog(&name) && !is_async_op(&name) && !crate::foreign::shadowable_catalog(&name))
             {
-                return Err(terr(f.line, f.col, "reserved", format!("{} is a builtin name", name), "rename the function"));
+                return Err(terr(f.line, f.col, "reserved", format!("{written} is a builtin name"), "rename the function"));
             }
-            let written = src_names.get(fi).map(|s| s.as_str()).unwrap_or(name.as_str());
             if uses_inout && written == "old" {
                 return Err(terr(
                     f.line,
@@ -10235,7 +10236,7 @@ impl Checker {
                         continue;
                     }
                     // R-6g6-3a (LMAPCA-G1): string_eq(subview(s, lo, hi), t), either side
-                    if n == "string_eq" && !c && !self.in_view && !self.funcs.contains_key(&n) {
+                    if matches!(n.as_str(), "string_eq" | "str_cmp") && !c && !self.in_view && !self.funcs.contains_key(&n) {
                         continue;
                     }
                     return Err(Self::view_context(x));
@@ -10680,7 +10681,7 @@ impl Checker {
                         if n == "map_lookup" { "use map_get in code" } else { "state the update in ensures" },
                     ));
                 }
-            } else if c && n != "set_contains" && n != "map_contains" && n != "string_eq" && !is_file_observer(&n) && !is_proc_observer(&n) && !is_net_observer(&n) && !is_async_observer(&n) {
+            } else if c && n != "set_contains" && n != "map_contains" && !matches!(n.as_str(), "string_eq" | "str_cmp") && !is_file_observer(&n) && !is_proc_observer(&n) && !is_net_observer(&n) && !is_async_observer(&n) {
                 return Err(terr(
                     line,
                     col,
@@ -10795,7 +10796,7 @@ impl Checker {
             }
         }
         match &cat {
-            Some(_) if n == "string_eq" => {
+            Some(_) if matches!(n.as_str(), "string_eq" | "str_cmp") => {
                 for arg in &mut e.args {
                     if let Expr::StrLit(lit) = arg {
                         lit.ty = Some("str".into());
@@ -10810,7 +10811,7 @@ impl Checker {
                             if expr_ty(&x.args[0]).as_deref() != Some("str") {
                                 let found = expr_ty(&x.args[0]).clone().unwrap_or_default();
                                 return Err(terr(x.line, x.col, "type_mismatch",
-                                    format!("string_eq over a subview needs a str source, found {}", tn(&GType::from_key(&found))),
+                                    format!("{n} over a subview needs a str source, found {}", tn(&GType::from_key(&found))),
                                     "compare a str range, or copy the bytes first"));
                             }
                         }
@@ -11368,7 +11369,7 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
         Expr::Call(c) => {
             // R-6-2a (SD-LANG-16, gap 56): the contract-only option observers expand like the contract that holds them
             if checker.funcs.contains_key(&c.name) || c.name == "len" || is_bit_builtin(&c.name)
-                || matches!(c.name.as_str(), "load_be" | "load_le" | "utf8_valid" | "utf8_valid_span" | "is_some" | "some_val" | "string_eq") {
+                || matches!(c.name.as_str(), "load_be" | "load_le" | "utf8_valid" | "utf8_valid_span" | "is_some" | "some_val" | "string_eq" | "str_cmp") {
                 c.args.iter().enumerate().find_map(|(i, a)| {
                     let literal_bytes = matches!(a, Expr::StrLit(_)) && checker.funcs.get(&c.name).is_some_and(|f| {
                         !f.foreign && f.params.get(i).is_some_and(|p| *p == GType::array_u8() || *p == strt())

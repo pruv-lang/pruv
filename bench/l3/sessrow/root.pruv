@@ -205,19 +205,7 @@ fn stamp_before(a: str, b: str) -> bool
   ensures (len(a) > 0 && len(b) > 0 && a[0] < b[0]) ==> result
   ensures (len(a) > 0 && len(b) > 0 && a[0] > b[0]) ==> !result
 {
-  let n: i64 = if len(a) < len(b) { len(a) } else { len(b) };
-  let mut k: i64 = 0;
-  while k < n
-    invariant 0 <= k && k <= n && n <= len(a) && n <= len(b)
-    invariant forall j in 0..k: a[j] == b[j]
-    decreases n - k
-  {
-    if a[k] != b[k] {
-      return a[k] < b[k];
-    }
-    k = k + 1;
-  }
-  return len(a) < len(b);
+  return str_cmp(a, b) < 0;
 }
 
 // `at < current` against the stamp `best` names (-1 none: true; 0 the last turn; 1 + j compaction j; 1 + len(comp) + j

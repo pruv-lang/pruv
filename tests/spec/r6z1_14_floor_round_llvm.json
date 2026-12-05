@@ -1,1 +1,11 @@
-{"stage":"codegen","code":"unsupported_type","backend":"llvm"}
+{
+  "backend": "llvm",
+  "gen_contains": [
+    "call double @llvm.floor.f64(double",
+    "fcmp oge double",
+    "call double @llvm.copysign.f64(double",
+    "declare double @llvm.floor.f64(double)",
+    "declare double @llvm.copysign.f64(double, double)"
+  ],
+  "gen_absent": ["@llvm.round.f64"]
+}

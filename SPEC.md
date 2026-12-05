@@ -255,7 +255,7 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     `bool`, `[i64]`, `[u8]`, `[bool]`, `str` (R-6-2c) and returns `bool` or `i64`.
   - Its body has only immutable `i64`/`bool` lets (no refinement), `if` and `return`; every branch ends in `return`
     (an `i64` function may branch too, R-6-2b). Expressions are literals, names, operators, `a[i]`, and calls of
-    `len`, the bit builtins, `load_be`, `load_le`, `utf8_valid`, `string_eq` (R-6-2c) and other functions that follow
+    `len`, the bit builtins, `load_be`, `load_le`, `utf8_valid`, `string_eq` and `str_cmp` (R-6-2c) and other functions that follow
     these rules (no recursion: a cycle is `type/call_in_contract`).
   - Lets are substituted into their uses and early returns become `&&`/`||`, so the result is one contract
     expression placed at the call (its diagnostics point at the call). It is at most 4096 nodes.
@@ -309,17 +309,23 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
   - R-6-2c **Text parameters** (LMAPEI-C2, LMAPBZ-C1): a `str` parameter of an expanded function (or a pred) is
     the same sequence of bytes as a `[u8]` one: `len(s)`, `s[i]` (a byte, with the same domain rule) and quantified
     prefix / suffix compares; `string_eq(a, b)` in a contract means `len(a) == len(b) && forall k: a[k] == b[k]` (no
-    fresh symbol, so it may sit under a quantifier or a negation). No new solver sort: z3's sequence theory is not
-    used, the text keeps the length-plus-byte-array model the code side already uses. Tests:
-    [accept](tests/spec/r6_2c_str_pred.pruv), [wrong ensures](tests/spec/r6_2c_str_pred_wrong.pruv), [binder capture](tests/spec/r6_2c_str_eq_binder_wrong.pruv).
+    fresh symbol, so it may sit under a quantifier or a negation). A contract call to `str_cmp(a, b)` is also its
+    meaning directly, using the R-6e-11 term under quantifiers and negation. Both back ends evaluate it in runtime
+    requires. The solver uses the same length-plus-byte-array model as executable code. Tests:
+    [accept](tests/spec/r6_2c_str_pred.pruv), [wrong ensures](tests/spec/r6_2c_str_pred_wrong.pruv),
+    [binder capture](tests/spec/r6_2c_str_eq_binder_wrong.pruv), [text ordering](tests/spec/r6e_11_str_cmp.pruv),
+    [quantified ordering](tests/spec/r6e_11_str_cmp_forall.pruv),
+    [quantified ordering violation](tests/spec/r6e_11_str_cmp_forall_fail.pruv),
+    [quantified equality](tests/spec/r6_2c_runtime_string_eq.pruv),
+    [quantified equality violation](tests/spec/r6_2c_runtime_string_eq_fail.pruv).
   - R-6-2d **Text element lengths** (LMAPEI-C3, LMAPDK-C1): a contract may read `len(v[i])` of a `Vec<String>`
     element (with `0 <= i < len(v)` proved as for any index), so a bound such as
     `forall q in 0..len(v): len(v[q]) <= N` in a `requires` bounds the code's `len(vec_get::<String>(v, i))`. A
-    run-time check (`--no-verify`, host entry) reads the element in place as a `&str`, on both back ends (rs/llvm
-    since LG-LLVM-DEBT-3, which also evaluates `@value_if` and `string_eq` in run-time requires; rs/rust run-time
-    `string_eq` is a lane F follow-up, LGCFD3-F1). Tests:
+    run-time check (`--no-verify`, host entry) reads the element in place as a `&str` on both back ends,
+    including when a quantified `requires` uses it as an argument to `string_eq`. LLVM also evaluates
+    `@value_if` in run-time requires (LG-LLVM-DEBT-3). Tests:
     [llvm run-time requires](tests/spec/r6_2bcd_runtime_requires.pruv),
-    [llvm string_eq](tests/spec/r6_2c_runtime_string_eq.pruv),
+    [quantified string_eq](tests/spec/r6_2c_runtime_string_eq.pruv),
     [accept](tests/spec/r6_2d_vec_text_len.pruv), [wrong ensures](tests/spec/r6_2d_vec_text_len_wrong.pruv).
   - R-6-3 **Quantifier triggers** (L3 R03D, G3): `forall i in lo..hi trigger t1, ..., tn: e` (and `exists`) names the
     terms that let the verifier use the quantified fact: the verifier instantiates it only for an `i` where all of
@@ -1331,13 +1337,24 @@ fn tree_count(t: Tree) -> i64
   `--foreign-checks all`: [buffered stdout before a stop](tests/runtime/sdl36_rt_stop_flush.pruv); must_reject
   [drain end past the length](tests/must_reject/sdl36_stop_flush_drain_end.pruv) (`verify/call_requires`); spec
   [LLVM flush call](tests/spec/r6e_10d_stop_flush.pruv), [verified drain end](tests/spec/r6e_10d_stop_drain_end.pruv).
-- R-6e-11 **Text equality.** `string_eq(a, b) -> bool` is a pure operation in executable code.
+- R-6e-11 **Text equality and ordering.** `string_eq(a, b) -> bool` is a pure operation in executable code.
   Each operand may be a borrowed `String`, a `str`, a `[u8]` or an R-6e-9 element.
   The verifier compares lengths and every byte in the valid range. Rust compares borrowed byte slices.
   A field or element operand borrows its root place for the call; moving that root in the same call is
   `type/foreign_borrow`.
-  Tests: [accept](tests/spec/r6e_11_string_eq.pruv), [reject](tests/spec/r6e_11_eq_non_text.pruv),
-  [reject](tests/spec/r6e_11_eq_moved_elem.pruv).
+  `str_cmp(a: str, b: str) -> i64` accepts the same borrowed operands and returns `-1`, `0` or `1` in
+  lexicographic order of unsigned UTF-8 bytes. Both back ends compare in place without allocation.
+  For texts modeled as lengths `na`, `nb` and byte arrays `A`, `B`, let `eq` be `na == nb` with
+  `A[k] == B[k]` for all `k` in `[0, na)`. Let `lt` hold if there exists a `k` in `[0, na)` with
+  `k < nb`, `A[k] < B[k]` and `A[j] == B[j]` for all `j` in `[0, k)`, or if `na < nb` and
+  `A[j] == B[j]` for all `j` in `[0, na)`. The term is `ite(eq, 0, ite(lt, -1, 1))`. In code the
+  verifier binds a fresh result to this term. Contracts use the term directly (R-6-2c).
+  Rust prints `a.cmp(b) as i64` on borrowed operands, with direct comparisons for a call compared against literal zero.
+  LLVM compares the shared byte prefix in an inline byte loop that stops at the first differing byte (unsigned), and
+  compares lengths when the prefix matches.
+  Tests: [ordering](tests/spec/r6e_11_str_cmp.pruv), [equality](tests/spec/r6e_11_string_eq.pruv), [reject](tests/spec/r6e_11_eq_non_text.pruv),
+  [reject](tests/spec/r6e_11_eq_moved_elem.pruv), [quantified ordering](tests/spec/r6e_11_str_cmp_forall.pruv),
+  [quantified ordering violation](tests/spec/r6e_11_str_cmp_forall_fail.pruv).
 - R-6e-12 **Moving an array.** `move x` transfers an owned array local or a `take` array
   parameter into a struct field, enum payload, local initializer, assignment, return, or
   `take` argument. The same holds for an owned local or `take` parameter of a non-generic struct
@@ -2478,11 +2495,11 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   [LLVM runtime](tests/spec/r6f_9_llvm_vec_string_param.pruv), [LLVM mixed](tests/spec/r6f_9_llvm_vec_string_mixed.pruv), [LLVM tuple](tests/spec/r6f_9_llvm_vec_string_tuple.pruv),
   [LLVM take](tests/spec/r6f_9_llvm.pruv), [LLVM inout](tests/spec/r6f_9_llvm_inout.pruv).
 - R-6f-9a **Equality-only reads of `Vec<String>` elements.** In verified Rust and LLVM output, a string
-  `vec_get(q, i)` or `q[i]` directly used as an argument of `string_eq` is an equality operand (strings have no
-  `==`/`!=`). An equality index qualifies for the R-6f-9 lazy walk in any contract or loop invariant the back end
+  `vec_get(q, i)` or `q[i]` directly used as an argument of `string_eq` is an equality operand, as is an
+  argument of `str_cmp` tested directly for equality or inequality with literal zero. An equality index qualifies for the R-6f-9 lazy walk in any contract or loop invariant the back end
   accepts, without a checked element bound. A string `vec_get` also qualifies as an equality operand when it
   initializes an immutable `ref str` let whose name is bound once in the function and whose uses are all direct
-  `string_eq` arguments (an owned `let e: str = vec_get::<String>(..)` is `type/foreign_owned_type`).
+  equality operands (an owned `let e: str = vec_get::<String>(..)` is `type/foreign_owned_type`).
   For each function and parameter in a passing lazy walk, omit the per-read `vec_get` string-length check
   if all its element reads are equality operands. Passing the whole vector is allowed by R-6f-9, and each
   callee's reads are judged separately. The entry still checks the vector length.
@@ -2496,7 +2513,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   so every equality outcome, and with it the run, the result and the contracts (which see the elements only through
   equality), is the same as on the renamed input, which satisfies the model's 2^40 bound. `string_eq` operands
   include `[u8]` views, which the renaming treats the same way.
-  Tests: [equality scan](tests/spec/lgvecstr_eq_scan.pruv), [owned let](tests/spec/lgvecstr_eq_owned_let.pruv).
+  Tests: [equality scan](tests/spec/lgvecstr_eq_scan.pruv), [str_cmp equality scan](tests/spec/lgvecstr_cmp_scan.pruv),
+  [owned let](tests/spec/lgvecstr_eq_owned_let.pruv).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
@@ -3161,11 +3179,14 @@ borrowed value is live.
   panics under `--no-verify` at a cut inside a char on both backends (SD-LANG-17,
   [budget](tests/runtime/sdl17_truncate_budget.pruv), [`--no-verify`](tests/runtime/sdl17_truncate_nv_reject.pruv)).
 - R-6g8-3 **Static text locals.** An immutable `let x: str = "lit";` whose every read is a borrow (a `str`
-  parameter of a catalog or user call, `len(x)`, `x[i]`, or the source of `subview` / `substr`) and whose name is
-  bound once in the function is emitted by the Rust backend as `let x: &'static str = "lit";`, as hand Rust
+  parameter of a catalog or user call, `len(x)`, `x[i]`, or the source of `subview` / `substr`) is emitted by
+  the Rust backend as `let x: &'static str = "lit";`, as hand Rust
   writes it: no `String::from`, no heap copy. A local that is returned, stored, moved, reassigned or read any
-  other way stays an owned `String`. Since R-6g9-3 such a local needs no `alloc` effect.
-  Tests: [static](tests/spec/r6g8_3_static_str.pruv), [user call](tests/spec/r6g8_3_static_user.pruv),
+  other way stays an owned `String`. Since R-6g9-3 such a local needs no `alloc` effect. Several bindings may
+  share a name when they are in disjoint blocks and each is an immutable static text local initialized by a literal
+  or a static text function call. A read after the branches is `type/unknown_name`.
+  Tests: [branch bindings](tests/spec/r6g8_3_branch_let.pruv),
+  [out of scope](tests/must_reject/r6g8_3_branch_let_scope.pruv), [static](tests/spec/r6g8_3_static_str.pruv), [user call](tests/spec/r6g8_3_static_user.pruv),
   [no alloc](tests/spec/r6g8_3_static_effect.pruv), [owned](tests/spec/r6g9_3_owned_still_allocs.pruv).
 - R-6g8-4 **Field moves out of a consuming match binder.** In a consuming match (R-6e-16: the scrutinee
   is an owned `let` local and no arm names it again), a binder whose payload type is a struct may give up
@@ -3649,14 +3670,15 @@ borrowed value is live.
   rejects: [late local](tests/spec/r6g9_18_late_local.pruv), [write live](tests/spec/r6g9_18_write_live.pruv), [exclusive loan](tests/spec/r6g9_18_exclusive_read.pruv), [exclusive loan before the list](tests/spec/r6g9_18_exclusive_late.pruv), [alias call](tests/spec/r6g9_18_alias_call.pruv), [get from](tests/spec/r6g9_18_get_from.pruv), [get let](tests/spec/r6g9_18_get_let.pruv), [no from](tests/spec/r6g9_18_no_from.pruv), [with from](tests/spec/r6g9_18_with_from.pruv), [field](tests/spec/r6g9_18_field.pruv), [inout](tests/spec/r6g9_18_inout.pruv), [nested](tests/spec/r6g9_18_nested.pruv), [option](tests/spec/r6g9_18_option.pruv), [get out of range](tests/spec/r6g9_18_get_oob.pruv), [unnamed list](tests/spec/r6g9_18_unnamed.pruv), [element invariant](tests/spec/r6g9_18_invariant.pruv).
 
 - R-6g9-19 **Static text results (LG1-2 G1).** A user fn whose result is `str`, that declares no `alloc`, has no type
-  parameters or `cost` clause, and whose every `return` is a string literal with at least one byte is a static text fn: Rust returns
+  parameters or `cost` clause, and whose every `return` is a string literal (including `""`) is a static text fn: Rust returns
   the literal's `&'static str` (no copy, no allocation), and its literal returns charge no `alloc`. A call of a static
   text fn may only be the whole value of an immutable `let x: str = name(..);` that R-6g9-3 makes a static text local
   (x is read only by borrowing: `len`, an index, a `str` parameter); Rust binds `let x: &'static str`. Any other use
   is `type/static_text` with the fix to add `! alloc`; with `! alloc` the fn keeps the owned `String` result of
   today. A host entry, and in a program without `pub` items any fn, cannot be a static text fn (`type/static_text`). The verifier sees the same `str` value and
   the fn's `ensures`. LLVM (L-1) returns the literal's read-only global as a `{ ptr, len }` view (no copy, no
-  allocation) and the caller binds it as a static text local that it never frees. With `! alloc` (STR-LIT-1), a fn
+  allocation) and the caller binds it as a static text local that it never frees. The empty literal has length
+  zero and points to a one-byte constant. With `! alloc` (STR-LIT-1), a fn
   that is otherwise a static text fn (an empty literal is allowed) and whose parameters are all read `bool` or integer
   values keeps its owned `String` result and, in verified Rust only, also gets a private `&'static str` twin with the
   same body; a call in a borrow position (a `str` read argument, `len`, `string_eq`, `string_push_str`'s source, a
@@ -6310,10 +6332,11 @@ and R-6z1-7.
   `f64::min`/`max`: a NaN side gives the other side, two NaN give NaN, and for `+0.0` and `-0.0` the result is either
   one. `f64_clamp(x, lo, hi)` is Rust `f64::clamp`: the call obligation `lo <= hi` (false for a NaN bound) is
   `verify/call_requires` (in a contract `verify/contract_domain`), and a NaN `x` stays NaN. `f64_abs(x)` is the absolute value and `f64_fract(x)` is
-  `x - trunc(x)` (Rust `x.fract()`). These names and `f64` are reserved (`type/reserved` for a function of that name).
+  `x - trunc(x)` (Rust `x.fract()`). The `f64` builtin and the `f64_*` builtin names are reserved (`type/reserved`) in single-file and module programs.
   Tests: [accept](tests/spec/r6z1_classify.pruv), [NaN clamp bound](tests/spec/r6z1_clamp_nan.pruv),
   [sign of a zero minimum](tests/spec/r6z1_min_zero.pruv), [clamp in a contract](tests/spec/r6z1_clamp_contract.pruv),
-  [reserved name](tests/spec/r6z1_reserved.pruv).
+  [reserved name](tests/spec/r6z1_reserved.pruv), [reserved round](tests/must_reject/r6z1_14_reserved_round.pruv),
+  [reserved round in a module](tests/must_reject/g4_r6z1_14_reserved_round/root.pruv).
 - R-6z1-3 **Arithmetic.** `+ - * /` on two `f64` round to nearest even and carry no obligation (an overflow gives
   infinity, `0.0 / 0.0` gives NaN, also in a contract). `%` on `f64` is `type/type_mismatch`. Arithmetic with a constant operand proves
   as usual. A contract whose proof needs arithmetic of two non-constant `f64` operands may exhaust the solver budget
@@ -6524,16 +6547,18 @@ and R-6z1-7.
   [NaN payload](tests/spec/r6z1_to_bits_nan.pruv), [i64 argument](tests/spec/r6z1_to_bits_type.pruv),
   [two arguments](tests/spec/r6z1_to_bits_arity.pruv),
   [runtime](tests/runtime/sdl4_rt_to_bits.pruv).
-- R-6z1-14 **Floor and round (LG-20, 2026-12-05).** `f64_floor(x: f64) -> f64` is Rust `f64::floor(x)` (the proof
-  rounds toward negative, `fp.roundToIntegral RTN`). `f64_round(x: f64) -> f64` is JS `Math.round(x)`, not Rust
-  `f64::round`: it is `floor(x)` plus one when `x - floor(x) >= 0.5`, so ties go toward positive infinity (`2.5` is
-  `3.0`, `-2.5` is `-2.0`), `0.49999999999999994` is `0.0`, and a zero result keeps the sign of `x` (`-0.4` is
-  `-0.0`). NaN and infinities come back unchanged. Both are total, pure and usable in contracts; each takes one `f64`
-  (`type/arity`, `type/type_mismatch`). A user function with either name is not refused yet, the same as the
-  other `f64_*` names (follow-up LGTIME-R1). Rust back end only: on
-  LLVM a call is `codegen/unsupported_type` (lane L follow-up LG20-L1). Tests: [accept](tests/spec/r6z1_14_floor_round.pruv),
-  [ties](tests/spec/r6z1_14_round_ties.pruv),
-  [negative tie](tests/spec/r6z1_14_round_neg_tie.pruv), [LLVM](tests/spec/r6z1_14_floor_round_llvm.pruv).
+- R-6z1-14 **Floor and round (LG-20, 2026-12-05).** `f64_floor(x: f64) -> f64` rounds toward negative infinity
+  (`fp.roundToIntegral RTN` in the verifier). `f64_round(x: f64) -> f64` is JS `Math.round(x)`. It returns
+  `floor(x)` plus one when `x - floor(x) >= 0.5`, so ties go toward positive infinity (`2.5` gives `3.0`,
+  `-2.5` gives `-2.0`) and `0.49999999999999994` gives `0.0`. A zero result keeps the sign of `x` (`-0.4`
+  gives `-0.0`). Both builtins pass through NaN and infinities. Each takes one `f64` (`type/arity`,
+  `type/type_mismatch`), is pure and total, and is allowed in contracts. Both names are reserved (`type/reserved`).
+  Both back ends support these builtins. Rust uses `f64::floor` and LLVM uses `llvm.floor.f64`. For `f64_round`,
+  both apply the formula above, using `copysign` on a zero result. Tests:
+  [both back ends](tests/spec/r6z1_14_floor_round.pruv), [ties](tests/spec/r6z1_14_round_ties.pruv),
+  [negative tie](tests/spec/r6z1_14_round_neg_tie.pruv), [LLVM intrinsics](tests/spec/r6z1_14_floor_round_llvm.pruv),
+  [reserved name](tests/must_reject/r6z1_14_reserved_round.pruv),
+  [reserved name in a module](tests/must_reject/g4_r6z1_14_reserved_round/root.pruv).
 
 ## 6z2. Search and sort (P19)
 

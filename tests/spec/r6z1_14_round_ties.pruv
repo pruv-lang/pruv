@@ -1,5 +1,5 @@
 // spec: R-6z1-14 reject
-// f64_round is JS Math.round: 2.5 rounds up to 3.0, so a postcondition that claims round-half-down fails.
+// JS Math.round sends 2.5 to 3.0, so the postcondition that claims round-half-down fails.
 fn half(x: f64) -> f64
   requires x >= 0.0 && x <= 100.0
   ensures result <= x

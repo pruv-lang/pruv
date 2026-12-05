@@ -394,11 +394,11 @@ pub fn md_page(text: str, area: i64, truncated: bool, frames: i64, offset: f64, 
   if end < n {
     out = push_md_next(move out, language, end);
   } else if truncated {
-    let cut_mark: str = truncated_text(language);
-    out = string_push_str(move out, cut_mark);
+    let mark: str = truncated_text(language);
+    out = string_push_str(move out, mark);
   } else {
-    let end_mark: str = md_end(language);
-    out = string_push_str(move out, end_mark);
+    let mark: str = md_end(language);
+    out = string_push_str(move out, mark);
   }
   return move out;
 }

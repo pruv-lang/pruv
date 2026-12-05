@@ -472,7 +472,7 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
                     add(t, &mut elems);
                 }
                 if let Expr::Call(c) = e {
-                    if c.name == "string_eq" && !prog.functions.iter().any(|f| f.name == c.name) {
+                    if matches!(c.name.as_str(), "string_eq" | "str_cmp") && !prog.functions.iter().any(|f| f.name == c.name) {
                         elems.insert("u8".into());
                     }
                     if let Some(elem) = native_vec_call_elem(c) {
@@ -2004,6 +2004,8 @@ pub struct Mod {
     /// LG-25: some `string_push_int` / `_pad` calls @pruv_i64_text (DECLS_INT_TEXT, defined only then)
     int_text: bool,
     float_intrinsics: bool,
+    floor_used: bool,
+    copysign_used: bool,
     f64_text: bool,
     pub uses_utf8_valid: bool,
     pub uses_utf8_panic: bool,
@@ -2090,6 +2092,8 @@ impl Mod {
             parse_i64: false,
             int_text: false,
             float_intrinsics: false,
+            floor_used: false,
+            copysign_used: false,
             f64_text: false,
             uses_utf8_valid: false,
             uses_utf8_panic: false,
@@ -6619,6 +6623,45 @@ impl<'a> FnGen<'a> {
         self.op(format!("phi i1 [{at_end}, %{start}], [{ok}, %{from}]"))
     }
 
+    /// str_cmp as an inline byte loop with early exit at the first differing byte (unsigned byte order), then the
+    /// lengths. A memcmp call cost 1.2-1.7x on short keys under LTO (memnorm iso_less, cmdallows at_less, LG-STRORD).
+    fn str_cmp(&mut self, pa: &str, na: &str, pb: &str, nb: &str) -> R<String> {
+        let shorter = self.op(format!("icmp ult i64 {na}, {nb}"))?;
+        let len = self.op(format!("select i1 {shorter}, i64 {na}, i64 {nb}"))?;
+        let pre = self.cur.clone();
+        let head = self.label("strcmp.head");
+        let body = self.label("strcmp.body");
+        let diff = self.label("strcmp.diff");
+        let tail = self.label("strcmp.tail");
+        let done = self.label("strcmp.done");
+        let k = self.tmp();
+        let k1 = self.tmp();
+        self.br(&head)?;
+        self.place(&head);
+        self.ins(format!("{k} = phi i64 [ 0, %{pre} ], [ {k1}, %{body} ]"))?;
+        let end = self.op(format!("icmp eq i64 {k}, {len}"))?;
+        self.condbr(&end, &tail, &body)?;
+        self.place(&body);
+        let ga = self.op(format!("getelementptr inbounds i8, ptr {pa}, i64 {k}"))?;
+        let gb = self.op(format!("getelementptr inbounds i8, ptr {pb}, i64 {k}"))?;
+        let x = self.op(format!("load i8, ptr {ga}"))?;
+        let y = self.op(format!("load i8, ptr {gb}"))?;
+        let ne = self.op(format!("icmp ne i8 {x}, {y}"))?;
+        self.ins(format!("{k1} = add nuw nsw i64 {k}, 1"))?;
+        self.condbr(&ne, &diff, &head)?;
+        self.place(&diff);
+        let lt = self.op(format!("icmp ult i8 {x}, {y}"))?;
+        let by_byte = self.op(format!("select i1 {lt}, i64 -1, i64 1"))?;
+        self.br(&done)?;
+        self.place(&tail);
+        let lengths_equal = self.op(format!("icmp eq i64 {na}, {nb}"))?;
+        let sign = self.op(format!("select i1 {shorter}, i64 -1, i64 1"))?;
+        let by_len = self.op(format!("select i1 {lengths_equal}, i64 0, i64 {sign}"))?;
+        self.br(&done)?;
+        self.place(&done);
+        self.op(format!("phi i64 [ {by_byte}, %{diff} ], [ {by_len}, %{tail} ]"))
+    }
+
     /// P17a: one memcmp of n * sz bytes; returns the i1 result
     fn eqr_mem(&mut self, pa: &str, pb: &str, cnt: &str, sz: usize) -> R<String> {
         self.m.memcmp = true;
@@ -7282,7 +7325,7 @@ impl<'a> FnGen<'a> {
     fn float_call(&mut self, call: &Call, contract: bool) -> R<Option<V>> {
         let name = call.name.as_str();
         if !matches!(name, "f64" | "f64_from_bits" | "f64_to_bits" | "f64_abs" | "f64_fract"
-            | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp") {
+            | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp" | "f64_floor" | "f64_round") {
             return Ok(None);
         }
         let args = call.args.iter().map(|e| if contract { self.cev(e) } else { self.ev(e, false) })
@@ -7301,6 +7344,22 @@ impl<'a> FnGen<'a> {
                 if !contract { return Ok(Some(V::new(vkind("u64"), bits))); }
                 kind = Kind::I128;
                 format!("zext i64 {bits} to i128")
+            }
+            "f64_floor" => {
+                self.m.floor_used = true;
+                format!("call double @llvm.floor.f64(double {x})")
+            }
+            "f64_round" => {
+                self.m.floor_used = true;
+                self.m.copysign_used = true;
+                let floor = self.op(format!("call double @llvm.floor.f64(double {x})"))?;
+                let fraction = self.op(format!("fsub double {x}, {floor}"))?;
+                let up = self.op(format!("fcmp oge double {fraction}, 0.5"))?;
+                let next = self.op(format!("fadd double {floor}, 1.0"))?;
+                let rounded = self.op(format!("select i1 {up}, double {next}, double {floor}"))?;
+                let zero = self.op(format!("fcmp oeq double {rounded}, 0.0"))?;
+                let signed = self.op(format!("call double @llvm.copysign.f64(double {rounded}, double {x})"))?;
+                format!("select i1 {zero}, double {signed}, double {rounded}")
             }
             "f64_abs" => format!("call double @llvm.fabs.f64(double {x})"),
             "f64_fract" => {
@@ -7552,7 +7611,7 @@ impl<'a> FnGen<'a> {
             let v = self.op(format!("extractvalue {{ i1, i64 }} {r}, 1"))?;
             return Ok(V::with_b(Kind::Opt, t, v));
         }
-        if (n.starts_with("string_") || n == "str_into_string") && crate::foreign::is_catalog(n) && !self.funcs.contains_key(n) {
+        if (n.starts_with("string_") || matches!(n, "str_into_string" | "str_cmp")) && crate::foreign::is_catalog(n) && !self.funcs.contains_key(n) {
             return self.native_string(e, owned);
         }
         if crate::foreign::is_catalog(n) && !crate::foreign::is_catalog_contract_only(n) && !self.funcs.contains_key(n) {
@@ -8509,10 +8568,16 @@ impl<'a> FnGen<'a> {
 
     fn native_string(&mut self, e: &Call, owned: bool) -> R<V> {
         let n = e.name.as_str();
-        if n != "string_eq" { self.m.vec_elems.insert(("u8".into(), false)); }
+        if !matches!(n, "string_eq" | "str_cmp") { self.m.vec_elems.insert(("u8".into(), false)); }
         if n == "string_new" { return Ok(V::agg("zeroinitializer", "string")); }
         let update = matches!(n, "string_push_f64" | "string_push_int" | "string_push_int_pad" | "string_push_str" | "string_push_char" | "string_prepend_char" | "string_reserve" | "string_truncate");
         let x = self.ev(arg(&e.args, 0)?, update || n == "string_into_str" || n == "str_into_string" && matches!(e.args.first(), Some(Expr::Move(_))))?;
+        if n == "str_cmp" {
+            let (pa, na) = self.string_bytes(x)?;
+            let y = self.ev(arg(&e.args, 1)?, false)?;
+            let (pb, nb) = self.string_bytes(y)?;
+            return Ok(V::new(Kind::I64, self.str_cmp(&pa, &na, &pb, &nb)?));
+        }
         if n == "string_eq" {
             let (a, al) = self.string_bytes(x)?;
             let rhs = self.ev(arg(&e.args, 1)?, false)?;
@@ -10626,6 +10691,12 @@ impl<'a> FnGen<'a> {
                     }
                     let r = self.op(format!("phi {} [ {}, %{tb} ], [ {}, %{fb} ]", t.k.name(), t.a, f.a))?;
                     return Ok(V::new(t.k.clone(), r));
+                }
+                if n == "str_cmp" {
+                    let (pa, na) = self.ctext(arg(a, 0)?)?;
+                    let (pb, nb) = self.ctext(arg(a, 1)?)?;
+                    let cmp = self.str_cmp(&pa, &na, &pb, &nb)?;
+                    return Ok(V::new(Kind::I128, self.op(format!("sext i64 {cmp} to i128"))?));
                 }
                 if n == "string_eq" {
                     // LGCF-L2 (R-6-2c): byte equality of two texts, as the body's string_eq
@@ -13708,12 +13779,27 @@ pub fn gen_llvm_any_ex_g4(
             crate::mono::MonoError::Limit(p) => GenError::Diag(p),
             crate::mono::MonoError::Internal(m) => GenError::Msg(m),
         })?;
-        if let Some(e) = crate::bindings::llvm_param_abi_error(prog, g4).or_else(|| crate::bindings::enum_specialization_error(prog, &plan.program, g4)) {
-            return Err(GenError::Diag(e));
-        }
-        return gen_llvm_with_specializations(&plan.program, verified, trust_callers, budget, target, foreign_checks, &plan.args);
+        return gen_llvm_with_plan(prog, g4, &plan, verified, trust_callers, budget, target, foreign_checks);
     }
     gen_llvm_concrete_ex(prog, verified, trust_callers, budget, target, foreign_checks)
+}
+
+/// Generate from a specialization plan, preserving ABI checks that need source types.
+pub fn gen_llvm_with_plan(
+    source: &Program,
+    g4: Option<&crate::modules::G4>,
+    plan: &crate::mono::SpecPlan,
+    verified: bool,
+    trust_callers: bool,
+    budget: u64,
+    target: AbiTarget,
+    foreign_checks: &str,
+) -> Result<(String, String), crate::codegen::GenError> {
+    if let Some(e) = crate::bindings::llvm_param_abi_error(source, g4)
+        .or_else(|| crate::bindings::enum_specialization_error(source, &plan.program, g4)) {
+        return Err(crate::codegen::GenError::Diag(e));
+    }
+    gen_llvm_with_specializations(&plan.program, verified, trust_callers, budget, target, foreign_checks, &plan.args)
 }
 
 /// The generator proper, for a CONCRETE program (a plan.program of mono.rs, or a program without G3): no type parameter
@@ -13851,6 +13937,20 @@ pub fn gen_llvm_with_specializations(
     use crate::codegen::GenError;
     if !matches!(foreign_checks, "requires" | "all" | "off") {
         return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
+    }
+    if let Some(meta) = &prog.explicit {
+        if let Some((f, mark)) = prog.functions.iter().zip(&meta.fns)
+            .find(|(f, mark)| mark.host_entry && f.borrowed_result) {
+            let name = mark.disp.rsplit("::").next().unwrap_or(&mark.disp);
+            return Err(GenError::Diag(crate::diagnostic::PruvError::new(
+                "codegen", f.line, f.col, "unsupported_type",
+                format!("host entry {name} returns a borrowed view, which needs the Rust backend"),
+                "use the Rust backend, or return an owned String / [u8] copy",
+            )));
+        }
+    }
+    if let Some(e) = crate::bindings::llvm_param_abi_error(prog, None) {
+        return Err(GenError::Diag(e));
     }
     let native_views = llvm_program_copy(prog, false);
     let prog = native_views.as_ref().unwrap_or(prog);
@@ -14366,6 +14466,12 @@ fn gen_llvm_body(
             g6decls.push_str(line);
             g6decls.push('\n');
         }
+    }
+    if m.floor_used {
+        chunks.push("declare double @llvm.floor.f64(double)".into());
+    }
+    if m.copysign_used {
+        chunks.push("declare double @llvm.copysign.f64(double, double)".into());
     }
     if m.float_intrinsics {
         chunks.push("declare double @llvm.fabs.f64(double)\ndeclare double @llvm.trunc.f64(double)".into());

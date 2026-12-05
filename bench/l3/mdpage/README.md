@@ -78,8 +78,6 @@ Run: `python3 bench/l3/mdpage/run.py [--only cases|mutants|perf] [--no-verify] [
 
 - LMAPAR-G1 (LG-26 gate): f64 param + String result on a host entry refused on rs/llvm.
 - LG-20 / LMAPF-G3: `i64(offset)` range not proved from `0.0 < offset < f64(n)`.
-- LMAPAR-G2: two `let mark: str = <static text fn>(..)` with the same name in the two branches of one `if` →
-  `static_text` "returns a static text view; bind it with `let x: str = ...`" at the first one (already bound that
-  way); renaming them `cut_mark` / `end_mark` passes. Likely `static_str_locals` keyed by name (not checked further).
+- LMAPAR-G2: `md_page` binds `let mark: str` from a static text function in each of two disjoint branches.
 - Not gaps (rules met): a static text fn result must be bound with `let x: str` before `string_push_str`; a `pub`
   fn returning `str` is a host entry and needs `! alloc`; `string_eq` is not allowed in contracts.

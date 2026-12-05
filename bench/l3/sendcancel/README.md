@@ -13,7 +13,7 @@ Hand Rust and a Pruv port with the same fns in the same order, judged by Node on
 | l141 `markSteerCancelled` | first-index find + flag check | `find_id(ids, skip, id) -> i64`, `steer_cancel(..) -> bool` |
 | l156 `sendCancelWay` | way code -1 gone, 0 turn, 1 queued (queue), 2 queued (turn), 3 cut, 4 unconfirmed | `cancel_way(..) -> i64` |
 | l174 `titleOf` | one line walk, JS trim set by bytes, 80 UTF-16 units | `title_of(t: str) -> String`, `first_filled(texts) -> i64` |
-| l195 `planSentCancel` | masks / indices / codes; the host rebuilds `next` | `drop_turns`, `turn_files`, `since_cut`, `count_files`, `cut_keep`, `delegations_since`, `proposal_keep`, `keep_not`, `plan_refusal` |
+| l195 `planSentCancel` | masks / indices / codes; `at_least` calls `str_cmp` (LMAPDR-G1); the host rebuilds `next` | `drop_turns`, `turn_files`, `since_cut`, `count_files`, `cut_keep`, `delegations_since`, `proposal_keep`, `keep_not`, `plan_refusal` |
 | l288 `markDeliveryCanceled` | membership over one `HashSet<String>` | `id_mask(ids, canceled) -> Vec<i64>` |
 | l293 `pruneDeliveryQueue` | status-prefixed codes: [0] or [1, item codes, keep bit per delivery id] | `prune_queue(delivery_ids, item_starts, has_delivery, canceled) -> Vec<i64>` |
 | l322 `stillTarget` | field compares | `still_target(..) -> bool` |

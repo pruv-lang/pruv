@@ -95,17 +95,7 @@ fn at_less(a: str, b: str) -> bool
   ensures !result || len(a) > 0 || len(b) > 0
   ensures len(a) != 0 || result == (len(b) > 0)
 {
-  let mut k: i64 = 0;
-  while k < len(a) && k < len(b)
-    invariant 0 <= k && k <= len(a) && k <= len(b)
-    decreases len(a) - k
-  {
-    if a[k] != b[k] {
-      return a[k] < b[k];
-    }
-    k = k + 1;
-  }
-  return len(a) < len(b);
+  return str_cmp(a, b) < 0;
 }
 
 // One field of `{ ...item }`: a String field passed here is lent as `str`, so the copy is one allocation.

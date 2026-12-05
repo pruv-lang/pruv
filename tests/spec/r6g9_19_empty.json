@@ -1,1 +1,1 @@
-{"stage": "effect", "code": "missing_effect"}
+{"gen_contains": ["-> &'static str", "let mark: &'static str"], "run": {"backends": ["rust", "llvm"], "exit": 0, "flags_matrix": [[], ["--no-verify"]], "stdout_lines": ["1"]}}

@@ -30,18 +30,7 @@ fn text_before(a: str, b: str) -> bool
     ensures result == ((exists k in 0..len(a): k < len(b) && a[k] < b[k] && (forall j in 0..k: a[j] == b[j]))
         || (len(a) < len(b) && (forall j in 0..len(a): a[j] == b[j])))
 {
-    let mut i: i64 = 0;
-    while i < len(a) && i < len(b)
-        invariant 0 <= i && i <= len(a) && i <= len(b)
-        invariant forall j in 0..i: a[j] == b[j]
-        decreases len(a) - i
-    {
-        let left: i64 = a[i];
-        let right: i64 = b[i];
-        if left != right { return left < right; }
-        i = i + 1;
-    }
-    return len(a) < len(b);
+    return str_cmp(a, b) < 0;
 }
 
 pub fn earliest_pending(statuses: [i64], created: Vec<String>) -> i64
