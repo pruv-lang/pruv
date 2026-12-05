@@ -613,6 +613,8 @@ Tightened after the debate (`0d3535db`):
 - e65 REMEAS-4 (06e9437a): PC Linux serial remeasure of 22 folders (20 at K=5, panespec K=4, sessmodel K=2; applogtext timeout), tree 24f89df0, some runs loaded (> 8). Cells over 1.5x only in existing LG-BORROWKEY rows (compseqplan, restartspan rs/llvm; approvalrow); sendcancel 3.3-3.5x -> 1.04; cmdshell under 1.5x. Rest of the smoke folders go to REMEAS-5.
 - e65 LMAP-IV bench/l3/panefamilykey: Lair 8bd72631 pane set identity (cleanSetName, legacyAuto, layoutShape, setIdentity);
   rs/rust+rs/llvm 0 unexplained over 9189 cases, 3/3 mutants, KD-1/KD-2; LG-15 wrapper; smoke <= 1.47x owed to REMEAS-n.
+- e65 LMAP-IW bench/l3/workerphrasebook: Lair 8bd72631 delegation text table; structure diff 0 (43 fns), 9527 cases 0 unexplained (KD-1),
+  mutants 5/5; PC Linux smoke 0.64-1.12 except constant lookup 9.6-26.5x (owned String at the pub entry, LMAPIW-P1).
 
 ## 9. Toward replacing Lair
 
