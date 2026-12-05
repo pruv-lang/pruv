@@ -631,6 +631,9 @@ Tightened after the debate (`0d3535db`):
   mutants 5/5, structure diff 0; smoke rs/rust 0.92-1.12x, rs/llvm tiny cells up to 2.69x (LMAPJE-P1, owed to REMEAS-n).
 - e65 LMAP-JD: bench/l3/delarchive ports delegation-texts.ts archive pick and merge (Lair 8bd72631); 12,654 calls 0 unexplained
   (KD-1), mutants 8/8, structure 17/17; smoke rs/rust <=1.02x, rs/llvm pick 1.07x, owed to REMEAS-n.
+- e65 LG-CHECKEDIN + LG-CHECKEDIN-2 (R-6f-20 sealed records, 2a2402b0 + 2f8da2b6/801e2e0d/81348179): sealed records on rust and llvm incl.
+  Vec<String> fields; end audits A/B plus one confirmation each, all REQUIREDs fixed or rowed; GE-P1 closed; archpage, closestat, importsum
+  owed to REMEAS; open LGC2-P1 (llvm Vec<String> + array ctor), LGC2-P2, LGC2-P3, rs/llvm take [T], FT-P1.
 
 ## 9. Toward replacing Lair
 
