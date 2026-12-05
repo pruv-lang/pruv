@@ -294,7 +294,7 @@ def main():
                 names = "|".join(LLVM_OFF.values())
                 root.write_text(re.sub(rf"^pub fn ({names})\b", r"fn \1", ROOT.read_text(), flags=re.M))
                 shutil.copyfile(HERE / "pruv.json", directory / "pruv.json")
-                cell_fixture = prepare(directory, args, cases, llvm=True)
+                cell_fixture = prepare(directory, args, cases, llvm=True) if cases is not None else None
             label = f"rs/{backend}"
             try:
                 exe = build(backend, root, directory)
