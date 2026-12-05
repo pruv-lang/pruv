@@ -1,0 +1,537 @@
+// LMAP-HP. Host kinds and first-error codes are documented in README.md.
+
+fn fill_fields() -> i64
+  ensures result == 30
+{
+  return 30;
+}
+
+fn page_limit() -> i64
+  ensures result == 100
+{
+  return 100;
+}
+
+fn row_limit() -> i64
+  ensures result == 10000
+{
+  return 10000;
+}
+
+fn bookmark_url_limit() -> i64
+  ensures result == 8192
+{
+  return 8192;
+}
+
+fn bookmark_title_limit() -> i64
+  ensures result == 300
+{
+  return 300;
+}
+
+fn strings_limit() -> i64
+  ensures result == 500
+{
+  return 500;
+}
+
+fn profile_keys_limit() -> i64
+  ensures result == 32
+{
+  return 32;
+}
+
+fn code_text() -> str
+  ensures string_eq(result, "text")
+{
+  return "text";
+}
+
+fn code_tab() -> str
+  ensures string_eq(result, "tab")
+{
+  return "tab";
+}
+
+fn code_file() -> str
+  ensures string_eq(result, "file")
+{
+  return "file";
+}
+
+fn import_browser() -> str
+  ensures string_eq(result, "browser")
+{
+  return "browser";
+}
+
+fn import_file() -> str
+  ensures string_eq(result, "file")
+{
+  return "file";
+}
+
+fn conflict_skip() -> str
+  ensures string_eq(result, "skip")
+{
+  return "skip";
+}
+
+fn conflict_overwrite() -> str
+  ensures string_eq(result, "overwrite")
+{
+  return "overwrite";
+}
+
+fn who_all() -> str
+  ensures string_eq(result, "all")
+{
+  return "all";
+}
+
+fn who_user() -> str
+  ensures string_eq(result, "user")
+{
+  return "user";
+}
+
+fn who_agent() -> str
+  ensures string_eq(result, "agent")
+{
+  return "agent";
+}
+
+fn range_hour() -> str
+  ensures string_eq(result, "hour")
+{
+  return "hour";
+}
+
+fn range_day() -> str
+  ensures string_eq(result, "day")
+{
+  return "day";
+}
+
+fn range_week() -> str
+  ensures string_eq(result, "week")
+{
+  return "week";
+}
+
+fn range_month() -> str
+  ensures string_eq(result, "month")
+{
+  return "month";
+}
+
+fn action_add() -> str
+  ensures string_eq(result, "add")
+{
+  return "add";
+}
+
+fn action_update() -> str
+  ensures string_eq(result, "update")
+{
+  return "update";
+}
+
+fn action_remove() -> str
+  ensures string_eq(result, "remove")
+{
+  return "remove";
+}
+
+fn code_source_ok(s: str) -> bool
+  ensures result == (string_eq(s, "text") || string_eq(s, "tab") || string_eq(s, "file"))
+{
+  let code_text_choice: str = code_text();
+  let code_tab_choice: str = code_tab();
+  let code_file_choice: str = code_file();
+  return string_eq(s, code_text_choice) || string_eq(s, code_tab_choice) || string_eq(s, code_file_choice);
+}
+
+fn conflict_ok(s: str) -> bool
+  ensures result == (string_eq(s, "skip") || string_eq(s, "overwrite"))
+{
+  let conflict_skip_choice: str = conflict_skip();
+  let conflict_overwrite_choice: str = conflict_overwrite();
+  return string_eq(s, conflict_skip_choice) || string_eq(s, conflict_overwrite_choice);
+}
+
+fn who_ok(s: str) -> bool
+  ensures result == (string_eq(s, "all") || string_eq(s, "user") || string_eq(s, "agent"))
+{
+  let who_all_choice: str = who_all();
+  let who_user_choice: str = who_user();
+  let who_agent_choice: str = who_agent();
+  return string_eq(s, who_all_choice) || string_eq(s, who_user_choice) || string_eq(s, who_agent_choice);
+}
+
+fn range_ok(s: str) -> bool
+  ensures result == (string_eq(s, "hour") || string_eq(s, "day") || string_eq(s, "week") || string_eq(s, "month") || string_eq(s, "all"))
+{
+  let range_hour_choice: str = range_hour();
+  let range_day_choice: str = range_day();
+  let range_week_choice: str = range_week();
+  let range_month_choice: str = range_month();
+  let who_all_choice: str = who_all();
+  return string_eq(s, range_hour_choice) || string_eq(s, range_day_choice) || string_eq(s, range_week_choice) || string_eq(s, range_month_choice) || string_eq(s, who_all_choice);
+}
+
+fn is_hex(b: i64) -> bool
+  ensures result == ((48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102))
+{
+  return (48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102);
+}
+
+pub fn uuid_byte(b: i64, i: i64) -> bool
+  ensures (i == 8 || i == 13 || i == 18 || i == 23) ==> (result == (b == 45))
+  ensures !(i == 8 || i == 13 || i == 18 || i == 23) ==> (result == ((48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102)))
+{
+  let dash: bool = i == 8 || i == 13 || i == 18 || i == 23;
+  return (dash && b == 45) || (!dash && is_hex(b));
+}
+
+pub fn session_id_ok(s: str) -> bool
+  ensures len(s) != 36 ==> !result
+  ensures len(s) == 36 ==> (result == (forall j in 0..len(s): uuid_byte(s[j], j)))
+{
+  if len(s) != 36 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && len(s) == 36
+    invariant forall j in 0..i: uuid_byte(s[j], j)
+    decreases len(s) - i
+  {
+    if !uuid_byte(s[i], i) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn unit_width(b: i64) -> i64
+  ensures (b >= 128 && b < 192) ==> result == 0
+  ensures b >= 240 ==> result == 2
+  ensures (b < 128 || (b >= 192 && b < 240)) ==> result == 1
+  ensures 0 <= result && result <= 2
+{
+  if b < 128 || b >= 192 {
+    if b >= 240 {
+      return 2;
+    }
+    return 1;
+  }
+  return 0;
+}
+
+fn within(s: str, limit: i64) -> bool
+  ensures len(s) <= limit ==> result
+  ensures (forall j in 0..len(s): s[j] < 128) ==> (result == (len(s) <= limit))
+{
+  if len(s) <= limit {
+    return true;
+  }
+  let mut units: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && 0 <= units && units <= 2 * i
+    invariant (forall j in 0..i: s[j] < 128) ==> units == i
+    decreases len(s) - i
+  {
+    units = units + unit_width(s[i]);
+    i = i + 1;
+  }
+  return units <= limit;
+}
+
+fn bounded(tag: i64, s: str, limit: i64, empty: bool) -> bool
+  ensures (tag != 1 || (!empty && len(s) == 0)) ==> !result
+  ensures (tag == 1 && (empty || len(s) > 0) && len(s) <= limit) ==> result
+{
+  return tag == 1 && (empty || len(s) > 0) && within(s, limit);
+}
+
+fn fill_item(item: i64, limit: i64) -> bool
+  ensures result == (0 <= item && item < limit)
+{
+  return 0 <= item && item < limit;
+}
+
+fn nonempty_id(s: str) -> bool
+  ensures len(s) == 0 ==> !result
+  ensures (0 < len(s) && len(s) <= 200) ==> result
+{
+  return len(s) > 0 && within(s, 200);
+}
+
+pub fn strings_code(array_tag: i64, tags: [i64]) -> i64
+  ensures (array_tag != 4 || len(tags) > 500) ==> result == 1
+  ensures (array_tag == 4 && len(tags) <= 500) ==> ((result == 0) == (forall j in 0..len(tags): tags[j] == 1))
+{
+  if array_tag != 4 || len(tags) > strings_limit() {
+    return 1;
+  }
+  let mut i: i64 = 0;
+  while i < len(tags)
+    invariant 0 <= i && i <= len(tags)
+    invariant forall j in 0..i: tags[j] == 1
+    decreases len(tags) - i
+  {
+    if tags[i] != 1 {
+      return 2;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+pub fn code_input_code(source: str, text_tag: i64, text: str, tab_id_tag: i64, tab_id: str, item_id_tag: i64, item_id: str, username_tag: i64, username: str, origin_tag: i64, origin: str) -> i64
+  ensures (result == 1) == !(string_eq(source, "text") || string_eq(source, "tab") || string_eq(source, "file"))
+  ensures ((string_eq(source, "text") || string_eq(source, "tab") || string_eq(source, "file")) && text_tag == 0 && tab_id_tag == 0 && item_id_tag == 0 && username_tag == 0 && origin_tag == 0) ==> result == 0
+  ensures 0 <= result && result <= 6
+  ensures (result != 1 && text_tag != 0 && text_tag != 1) ==> result == 2
+  ensures (result != 1 && text_tag == 1 && len(text) <= 4096) ==> result != 2
+{
+  if !code_source_ok(source) {
+    return 1;
+  }
+  if text_tag != 0 && !bounded(text_tag, text, 4096, true) {
+    return 2;
+  }
+  if tab_id_tag != 0 && !bounded(tab_id_tag, tab_id, 200, true) {
+    return 3;
+  }
+  if item_id_tag != 0 && !bounded(item_id_tag, item_id, 200, true) {
+    return 4;
+  }
+  if username_tag != 0 && !bounded(username_tag, username, 256, true) {
+    return 5;
+  }
+  if origin_tag != 0 && !bounded(origin_tag, origin, 2048, true) {
+    return 6;
+  }
+  return 0;
+}
+
+pub fn profile_fill_code(section_tag: i64, section: i64, on_tag: i64, on: [i64]) -> i64
+  ensures (section_tag != 3 || section < 0 || section > 30) ==> result == 1
+  ensures (section_tag == 3 && 0 <= section && section <= 30) ==> ((result == 0) == (on_tag == 4 && len(on) <= 30 && (forall j in 0..len(on): 0 <= on[j] && on[j] < 30)))
+{
+  if section_tag != 3 || section < 0 || section > fill_fields() {
+    return 1;
+  }
+  if on_tag != 4 || len(on) > fill_fields() {
+    return 2;
+  }
+  let mut i: i64 = 0;
+  while i < len(on)
+    invariant 0 <= i && i <= len(on)
+    invariant forall j in 0..i: 0 <= on[j] && on[j] < 30
+    decreases len(on) - i
+  {
+    if !fill_item(on[i], fill_fields()) {
+      return 2;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+pub fn profile_input_code(values_tag: i64, tags: [i64], values: Vec<String>, label_tag: i64, label: str, id_tag: i64, id: str, rev_tag: i64) -> i64
+  ensures (values_tag == 5 && len(values) == 0 && len(tags) == 0 && label_tag == 1 && len(label) <= 400 && id_tag == 0 && (rev_tag == 0 || rev_tag == 3)) ==> result == 0
+  ensures (values_tag != 5 || len(values) > 32) ==> result == 1
+  ensures (values_tag == 5 && len(values) <= 32 && len(values) != len(tags)) ==> result == 2
+  ensures (result >= 3 && label_tag != 1) ==> result == 3
+  ensures (result == 0 || result == 5) ==> ((result == 5) == (rev_tag != 0 && rev_tag != 3))
+{
+  if values_tag != 5 || len(values) > profile_keys_limit() {
+    return 1;
+  }
+  if len(tags) != len(values) {
+    return 2;
+  }
+  let mut i: i64 = 0;
+  while i < len(values)
+    invariant 0 <= i && i <= len(values) && len(tags) == len(values)
+    decreases len(values) - i
+  {
+    if !bounded(tags[i], vec_get::<String>(values, i), 1000, true) {
+      return 2;
+    }
+    i = i + 1;
+  }
+  if !bounded(label_tag, label, 400, true) {
+    return 3;
+  }
+  if id_tag != 0 && !bounded(id_tag, id, 200, true) {
+    return 4;
+  }
+  if rev_tag != 0 && rev_tag != 3 {
+    return 5;
+  }
+  return 0;
+}
+
+pub fn import_input_code(kind: str, browser_id_tag: i64, browser_id: str, profile_id_tag: i64, profile_id: str, token_tag: i64, token: str, passwords: i64, cookies: i64, conflict: str, primary_tag: i64, primary: str) -> i64
+  ensures (result == 1) == !(string_eq(kind, "browser") || string_eq(kind, "file"))
+  ensures (string_eq(kind, "file") && token_tag == 1 && len(token) <= 200 && passwords == 2 && cookies == 2 && (string_eq(conflict, "skip") || string_eq(conflict, "overwrite")) && primary_tag == 0) ==> result == 0
+  ensures 0 <= result && result <= 8
+  ensures (result == 0 || result >= 5) ==> ((result == 5) == (passwords != 2))
+  ensures (result == 0 || result >= 6) ==> ((result == 6) == (cookies != 2))
+{
+  let import_browser_choice: str = import_browser();
+  let import_file_choice: str = import_file();
+  if string_eq(kind, import_browser_choice) {
+    if !bounded(browser_id_tag, browser_id, 2000, true) {
+      return 2;
+    }
+    if !bounded(profile_id_tag, profile_id, 2000, true) {
+      return 3;
+    }
+  } else {
+    if !string_eq(kind, import_file_choice) {
+      return 1;
+    }
+    if !bounded(token_tag, token, 200, true) {
+      return 4;
+    }
+  }
+  if passwords != 2 {
+    return 5;
+  }
+  if cookies != 2 {
+    return 6;
+  }
+  if !conflict_ok(conflict) {
+    return 7;
+  }
+  if primary_tag != 0 && !bounded(primary_tag, primary, 1024, true) {
+    return 8;
+  }
+  return 0;
+}
+
+pub fn history_query_code(object_tag: i64, viewer_tag: i64, viewer: str, query_tag: i64, query: str, who_tag: i64, who: str, offset_tag: i64, offset: i64, limit_tag: i64, limit: i64, id_tag: i64, id: str) -> i64
+  ensures (object_tag == 5 && viewer_tag == 0 && query_tag == 0 && who_tag == 0 && offset_tag == 0 && limit_tag == 0 && id_tag == 0) ==> result == 0
+  ensures (result == 1) == (object_tag != 5)
+  ensures (result == 0 || result >= 6) ==> ((result == 6) == (limit_tag != 0 && (limit_tag != 3 || limit < 0 || limit > 100)))
+{
+  if object_tag != 5 {
+    return 1;
+  }
+  if viewer_tag != 0 && (viewer_tag != 1 || !session_id_ok(viewer)) {
+    return 2;
+  }
+  if query_tag != 0 && !bounded(query_tag, query, 4096, true) {
+    return 3;
+  }
+  if who_tag != 0 && !who_ok(who) {
+    return 4;
+  }
+  if offset_tag != 0 && (offset_tag != 3 || offset < 0) {
+    return 5;
+  }
+  if limit_tag != 0 && (limit_tag != 3 || limit < 0 || limit > page_limit()) {
+    return 6;
+  }
+  if id_tag != 0 && !bounded(id_tag, id, 200, true) {
+    return 7;
+  }
+  return 0;
+}
+
+pub fn history_ids_ok(ids: Vec<String>) -> bool
+  ensures len(ids) > 10000 ==> !result
+  ensures len(ids) == 0 ==> result
+  ensures result ==> (forall j in 0..len(ids): len(ids[j]) > 0)
+  ensures (len(ids) == 1 && len(ids[0]) == 0) ==> !result
+  ensures (len(ids) == 1 && 0 < len(ids[0]) && len(ids[0]) <= 200) ==> result
+{
+  if len(ids) > row_limit() {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids)
+    invariant forall j in 0..i: len(ids[j]) > 0
+    decreases len(ids) - i
+  {
+    if !nonempty_id(vec_get::<String>(ids, i)) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn history_target_code(object_tag: i64, ids_tag: i64, ids: Vec<String>, range: str, who: str) -> i64
+  ensures (result == 1) == (object_tag != 5)
+  ensures (object_tag == 5 && ids_tag != 0) ==> ((result == 2) == (ids_tag != 4 || len(ids) > 10000))
+  ensures (object_tag == 5 && ids_tag == 4 && len(ids) == 0) ==> result == 0
+{
+  if object_tag != 5 {
+    return 1;
+  }
+  if ids_tag != 0 {
+    if ids_tag != 4 || len(ids) > row_limit() {
+      return 2;
+    }
+    if !history_ids_ok(ids) {
+      return 3;
+    }
+    return 0;
+  }
+  if !range_ok(range) {
+    return 4;
+  }
+  if !who_ok(who) {
+    return 5;
+  }
+  return 0;
+}
+
+pub fn bookmark_action_code(object_tag: i64, action: str, id_tag: i64, id: str, title_tag: i64, title: str, url_tag: i64, url: str) -> i64
+  ensures (object_tag == 5 && string_eq(action, "add") && url_tag == 1 && 0 < len(url) && len(url) <= 8192 && title_tag == 1 && len(title) <= 300) ==> result == 0
+  ensures (object_tag == 5 && string_eq(action, "add") && len(url) == 0) ==> result == 3
+  ensures (result == 1) == (object_tag != 5)
+  ensures (id_tag == 1 && 0 < len(id) && len(id) <= 200) ==> result != 5
+  ensures (result == 3 || result == 4 || result == 5) ==> (object_tag == 5)
+{
+  let action_add_choice: str = action_add();
+  let action_update_choice: str = action_update();
+  let action_remove_choice: str = action_remove();
+  if object_tag != 5 {
+    return 1;
+  }
+  if string_eq(action, action_add_choice) {
+    if !bounded(url_tag, url, bookmark_url_limit(), false) {
+      return 3;
+    }
+    if !bounded(title_tag, title, bookmark_title_limit(), true) {
+      return 4;
+    }
+    return 0;
+  }
+  if !string_eq(action, action_update_choice) && !string_eq(action, action_remove_choice) {
+    return 2;
+  }
+  if !bounded(id_tag, id, 200, false) {
+    return 5;
+  }
+  if string_eq(action, action_update_choice) {
+    if title_tag != 0 && !bounded(title_tag, title, bookmark_title_limit(), true) {
+      return 4;
+    }
+    if url_tag != 0 && !bounded(url_tag, url, bookmark_url_limit(), false) {
+      return 3;
+    }
+  }
+  return 0;
+}
