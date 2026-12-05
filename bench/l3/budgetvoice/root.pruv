@@ -1,0 +1,255 @@
+mod isotime;
+
+pub const JS_TIME_MAX: i64 = 8640000000000000;
+
+// budget-display.ts budgetShownMinutes: `running = activeSince ? Math.max(0, now - Date.parse(activeSince)) : 0`
+// (NaN when the text does not parse, then dropped by `Number.isFinite`), and
+// `Math.floor((used.activeMs + running) / 60000)`. With |activeMs| <= 2^48 (README KD-3) the sum is a JS safe integer,
+// so the JS `+` is exact; the JS quotient is off the exact one by at most half an ulp (< 2^-16 below 2^38) while a
+// non-integer quotient is at least 1/60000 from the next integer, so Math.floor of it is the floored i64 division.
+// (f64_floor, R-6z1-14, is not needed here; the cell runs on both gates.)
+pub fn budget_shown_minutes(active_ms: i64, active_since: Option<String>, now: i64) -> i64
+  requires 0 - 281474976710656 <= active_ms && active_ms <= 281474976710656
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  let mut running: i64 = 0;
+  match active_since {
+    None => { },
+    Some(s) => {
+      match crate::isotime::ms_from_iso(s) {
+        None => { },
+        Some(at) => {
+          if now - at > 0 {
+            running = now - at;
+          }
+        }
+      }
+    }
+  }
+  let sum: i64 = active_ms + running;
+  if sum >= 0 {
+    return sum / 60000;
+  }
+  return 0 - (0 - sum + 59999) / 60000;
+}
+
+fn push_row(take prior: Vec<i64>, kind: i64, used: i64, has_limit: i64, limit: i64, hint: i64) -> Vec<i64> ! alloc
+  requires len(prior) <= 35
+  ensures len(result) == len(prior) + 5
+  ensures result[len(prior)] == kind
+  ensures forall j in 0..len(prior): result[j] == prior[j]
+{
+  let mut out: Vec<i64> = move prior;
+  out = vec_push::<i64>(move out, kind);
+  out = vec_push::<i64>(move out, used);
+  out = vec_push::<i64>(move out, has_limit);
+  out = vec_push::<i64>(move out, limit);
+  out = vec_push::<i64>(move out, hint);
+  return move out;
+}
+
+pub fn budget_parts(full: bool, unlimited: bool, active_ms: i64, active_since: Option<String>, now: i64,
+    delegations: i64, commands: i64, reviews: i64, checks: i64, tools: i64, failures: i64, retries: i64,
+    limit_minutes: i64, limit_delegations: i64, limit_commands: i64, limit_reviews: i64, limit_checks: i64) -> Vec<i64> ! alloc
+  requires 0 - 281474976710656 <= active_ms && active_ms <= 281474976710656
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+  ensures failures <= 0 && retries <= 0 ==> len(result) == 30
+  ensures ((failures > 0 && retries <= 0) || (failures <= 0 && retries > 0)) ==> len(result) == 35
+  ensures failures > 0 && retries > 0 ==> len(result) == 40
+  ensures result[0] == 0 && result[5] == 1 && result[10] == 2 && result[15] == 3 && result[20] == 4
+  ensures full || failures <= 0 ==> result[25] == 5
+  ensures !full && failures > 0 ==> result[25] == 6 && result[30] == 5
+  ensures full && failures > 0 ==> result[30] == 6
+  ensures retries > 0 ==> result[len(result) - 5] == 7
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, 40);
+  let mut has_limit: i64 = 1;
+  if unlimited { has_limit = 0; }
+  out = push_row(move out, 0, budget_shown_minutes(active_ms, active_since, now), has_limit, limit_minutes * has_limit, 0);
+  out = push_row(move out, 1, delegations, has_limit, limit_delegations * has_limit, 0);
+  out = push_row(move out, 2, commands, has_limit, limit_commands * has_limit, 0);
+  out = push_row(move out, 3, reviews, has_limit, limit_reviews * has_limit, 0);
+  out = push_row(move out, 4, checks, has_limit, limit_checks * has_limit, 0);
+  if full { out = push_row(move out, 5, tools, 0, 0, 0); }
+  if failures > 0 { out = push_row(move out, 6, failures, 0, 0, 0); }
+  if !full { out = push_row(move out, 5, tools, 0, 0, 1); }
+  let mut retry_hint: i64 = 0;
+  if !full { retry_hint = 1; }
+  if retries > 0 { out = push_row(move out, 7, retries, 0, 0, retry_hint); }
+  return move out;
+}
+
+pub fn budget_default_size(has_unit: bool, default_unlimited: bool) -> i64
+  ensures has_unit && default_unlimited ==> result == 0
+  ensures !has_unit || !default_unlimited ==> result == 1
+{
+  if has_unit && default_unlimited { return 0; }
+  return 1;
+}
+
+fn decode_three(a: i64, b: i64, c: i64) -> i64
+  requires a >= 0 && b >= 0 && c >= 0
+  ensures result == (a % 16) * 4096 + (b % 64) * 64 + c % 64
+{
+  return (a % 16) * 4096 + (b % 64) * 64 + c % 64;
+}
+
+// Contract-only: a contract cannot expand a fn that has `requires` (decode_three), so the same predicate is
+// spelled out here and tied to hangul_at by its ensures. Nothing calls it at run time.
+fn hangul_spec(text: str, i: i64) -> bool
+{
+  let n: i64 = len(text);
+  if i < 0 || i >= n || n - i < 3 { return false; }
+  let a: i64 = text[i];
+  if a < 224 || a > 239 { return false; }
+  let c: i64 = (a % 16) * 4096 + (text[i + 1] % 64) * 64 + text[i + 2] % 64;
+  return (12593 <= c && c <= 12686) || (44032 <= c && c <= 55203);
+}
+
+fn hangul_at(text: str, i: i64) -> bool
+  ensures result == hangul_spec(text, i)
+{
+  let n: i64 = len(text);
+  if i < 0 || i >= n || n - i < 3 { return false; }
+  let a: i64 = text[i];
+  if a < 224 || a > 239 { return false; }
+  let c: i64 = decode_three(a, text[i + 1], text[i + 2]);
+  return (12593 <= c && c <= 12686) || (44032 <= c && c <= 55203);
+}
+
+pub fn speech_lang_of_text(text: str) -> i64
+  ensures result == 0 || result == 1
+  ensures len(text) < 3 ==> result == 1
+  ensures (string_eq(text, "ㄱ") || string_eq(text, "ㆎ") || string_eq(text, "가") || string_eq(text, "힣")) ==> result == 0
+  ensures (string_eq(text, "㄰") || string_eq(text, "㆏") || string_eq(text, "꯿") || string_eq(text, "힤")) ==> result == 1
+{
+  let mut i: i64 = 0;
+  let n: i64 = len(text);
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant forall j in 0..i: !hangul_spec(text, j)
+    decreases n - i
+  {
+    if hangul_at(text, i) { return 0; }
+    i = i + 1;
+  }
+  return 1;
+}
+
+pub fn speech_lang_of_ui(ui: i64) -> i64
+  ensures ui == 0 ==> result == 0
+  ensures ui != 0 ==> result == 1
+{
+  if ui == 0 { return 0; }
+  return 1;
+}
+
+fn trim_width(text: str, i: i64) -> i64
+  requires 0 <= i && i < len(text)
+  ensures 0 <= result && result <= len(text) - i
+{
+  let n: i64 = len(text);
+  let a: i64 = text[i];
+  if (9 <= a && a <= 13) || a == 32 { return 1; }
+  if a == 194 && n - i >= 2 && text[i + 1] == 160 { return 2; }
+  if 224 <= a && a <= 239 && n - i >= 3 {
+    let c: i64 = decode_three(a, text[i + 1], text[i + 2]);
+    if c == 5760 || (8192 <= c && c <= 8202) || c == 8232 || c == 8233 ||
+       c == 8239 || c == 8287 || c == 12288 || c == 65279 { return 3; }
+  }
+  return 0;
+}
+
+pub fn speech_lang_for_notice(last_reply: str, ui: i64) -> i64
+  ensures 0 <= result && result <= 1
+  ensures len(last_reply) == 0 && ui == 0 ==> result == 0
+  ensures len(last_reply) == 0 && ui != 0 ==> result == 1
+{
+  let mut i: i64 = 0;
+  let n: i64 = len(last_reply);
+  while i < n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    let width: i64 = trim_width(last_reply, i);
+    if width == 0 { return speech_lang_of_text(last_reply); }
+    i = i + width;
+  }
+  return speech_lang_of_ui(ui);
+}
+
+pub fn speech_lang_of_setting(has: bool, setting: str, ui: i64) -> i64
+  ensures has && string_eq(setting, "ko") ==> result == 0
+  ensures has && string_eq(setting, "en") ==> result == 1
+  ensures (!has || (!string_eq(setting, "ko") && !string_eq(setting, "en"))) && ui == 0 ==> result == 0
+  ensures (!has || (!string_eq(setting, "ko") && !string_eq(setting, "en"))) && ui != 0 ==> result == 1
+{
+  if has && string_eq(setting, "ko") { return 0; }
+  if has && string_eq(setting, "en") { return 1; }
+  return speech_lang_of_ui(ui);
+}
+
+pub fn speech_text(lang: i64, item: i64) -> String ! alloc
+  requires 0 <= lang && lang <= 1 && 0 <= item && item <= 6
+  ensures lang == 0 && item == 0 ==> string_eq(result, "코드 생략.")
+  ensures lang == 0 && item == 1 ==> string_eq(result, "표 생략.")
+  ensures lang == 0 && item == 2 ==> string_eq(result, "링크")
+  ensures lang == 0 && item == 3 ==> string_eq(result, "이미지")
+  ensures lang == 0 && item == 4 ==> string_eq(result, "확인이 필요합니다. 화면에서 고르세요.")
+  ensures lang == 0 && item == 5 ==> string_eq(result, "요청이 끝나지 못했습니다. 화면에서 확인하세요.")
+  ensures lang == 0 && item == 6 ==> string_eq(result, "안녕하세요. 이렇게 읽어 드립니다.")
+  ensures lang == 1 && item == 0 ==> string_eq(result, "Code skipped.")
+  ensures lang == 1 && item == 1 ==> string_eq(result, "Table skipped.")
+  ensures lang == 1 && item == 2 ==> string_eq(result, "link")
+  ensures lang == 1 && item == 3 ==> string_eq(result, "image")
+  ensures lang == 1 && item == 4 ==> string_eq(result, "Your input is needed. Choose on screen.")
+  ensures lang == 1 && item == 5 ==> string_eq(result, "The request didn't finish. Check the screen.")
+  ensures lang == 1 && item == 6 ==> string_eq(result, "Hi, this is how I will read.")
+{
+  if lang == 0 && item == 0 { return string_from("코드 생략."); }
+  if lang == 0 && item == 1 { return string_from("표 생략."); }
+  if lang == 0 && item == 2 { return string_from("링크"); }
+  if lang == 0 && item == 3 { return string_from("이미지"); }
+  if lang == 0 && item == 4 { return string_from("확인이 필요합니다. 화면에서 고르세요."); }
+  if lang == 0 && item == 5 { return string_from("요청이 끝나지 못했습니다. 화면에서 확인하세요."); }
+  if lang == 0 { return string_from("안녕하세요. 이렇게 읽어 드립니다."); }
+  if lang == 1 && item == 0 { return string_from("Code skipped."); }
+  if lang == 1 && item == 1 { return string_from("Table skipped."); }
+  if lang == 1 && item == 2 { return string_from("link"); }
+  if lang == 1 && item == 3 { return string_from("image"); }
+  if lang == 1 && item == 4 { return string_from("Your input is needed. Choose on screen."); }
+  if lang == 1 && item == 5 { return string_from("The request didn't finish. Check the screen."); }
+  return string_from("Hi, this is how I will read.");
+}
+
+fn hint_tail(take out: String) -> String ! alloc
+  requires len(out) < 1099511627776
+  ensures len(result) == len(out) + 1
+{
+  return string_push_str(move out, ".");
+}
+
+pub fn speech_hint(lang: i64, terms: str) -> String ! alloc
+  ensures len(terms) > 1099511627776 - 23 ==> len(result) == 0
+  ensures len(terms) <= 1099511627776 - 23 && lang == 0 ==> len(result) == len(terms) + 23
+  ensures len(terms) <= 1099511627776 - 23 && lang != 0 ==> len(result) == len(terms) + 21
+{
+  if len(terms) > 1099511627776 - 23 { return string_from(""); }
+  let mut prefix_len: i64 = 20;
+  if lang == 0 { prefix_len = 22; }
+  let mut out: String = string_with_capacity(len(terms) + prefix_len + 1);
+  if lang == 0 {
+    out = string_push_str(move out, "이 대화의 용어: ");
+  } else {
+    out = string_push_str(move out, "Terms in this chat: ");
+  }
+  out = string_push_str(move out, terms);
+  return hint_tail(move out);
+}
+
+pub fn ko_voice_probe() -> String ! alloc
+  ensures string_eq(result, "안녕")
+{
+  return string_from("안녕");
+}
