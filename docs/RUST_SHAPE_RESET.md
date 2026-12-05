@@ -629,6 +629,8 @@ Tightened after the debate (`0d3535db`):
   0 unexplained (KD-1), mutants 8/8, structure diff 0; smoke 0.72-0.95x owed to REMEAS-n; searched_text entry pass (LMAPGH-P1) unmeasured.
 - e65 LMAP-JE: bench/l3/taskportable ports automation/task-transfer.ts portability planning (Lair 8bd72631); 9,868 cases 0 diff,
   mutants 5/5, structure diff 0; smoke rs/rust 0.92-1.12x, rs/llvm tiny cells up to 2.69x (LMAPJE-P1, owed to REMEAS-n).
+- e65 LMAP-JD: bench/l3/delarchive ports delegation-texts.ts archive pick and merge (Lair 8bd72631); 12,654 calls 0 unexplained
+  (KD-1), mutants 8/8, structure 17/17; smoke rs/rust <=1.02x, rs/llvm pick 1.07x, owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
