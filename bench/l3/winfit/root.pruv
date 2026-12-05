@@ -1,0 +1,175 @@
+pub fn max_windows() -> i64 ensures result == 12 { return 12; }
+pub fn min_visible_width() -> i64 ensures result == 200 { return 200; }
+pub fn min_visible_height() -> i64 ensures result == 120 { return 120; }
+pub fn coordinate_limit() -> i64 ensures result == 100000 { return 100000; }
+pub fn min_size() -> i64 ensures result == 100 { return 100; }
+pub fn max_safe_integer() -> i64 ensures result == 9007199254740991 { return 9007199254740991; }
+
+pub fn finite(v: i64) -> bool
+  ensures result == (-coordinate_limit() <= v && v <= coordinate_limit())
+{ return -coordinate_limit() <= v && v <= coordinate_limit(); }
+
+pub fn parse_window(flags: i64, x: i64, y: i64, w: i64, h: i64, slot: i64) -> i64
+  ensures (result == -1) == ((flags != 31 && flags != 63) || !finite(x) || !finite(y) || !finite(w) || !finite(h) || w < min_size() || h < min_size())
+  ensures result >= 0 && flags == 63 && slot >= 1 && slot <= max_safe_integer() ==> result == slot
+  ensures result >= 0 && (flags != 63 || slot < 1 || slot > max_safe_integer()) ==> result == 0
+  ensures result >= -1
+{
+    if (flags != 31 && flags != 63) || !finite(x) || !finite(y) || !finite(w) || !finite(h)
+        || w < min_size() || h < min_size() {
+        return -1;
+    }
+    if flags == 63 && slot >= 1 && slot <= max_safe_integer() { return slot; }
+    return 0;
+}
+
+pub fn parse_window_plan(flags: [i64], x: [i64], y: [i64], w: [i64], h: [i64], slot: [i64]) -> Vec<i64> ! alloc
+  requires len(flags) == len(x) && len(flags) == len(y) && len(flags) == len(w) && len(flags) == len(h) && len(flags) == len(slot)
+  ensures len(result) <= max_windows()
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(flags) &&
+    parse_window(flags[result[j]], x[result[j]], y[result[j]], w[result[j]], h[result[j]], slot[result[j]]) >= 0
+  ensures forall j in 1..len(result): result[j - 1] < result[j]
+  ensures len(result) == 0 ==> (forall j in 0..len(flags): parse_window(flags[j], x[j], y[j], w[j], h[j], slot[j]) < 0)
+{
+    let mut start: i64 = len(flags);
+    let mut count: i64 = 0;
+    while start > 0 && count < max_windows()
+      invariant 0 <= start && start <= len(flags)
+      invariant 0 <= count && count <= max_windows()
+      invariant count == max_windows() ==> start < len(flags) && parse_window(flags[start], x[start], y[start], w[start], h[start], slot[start]) >= 0
+      decreases start
+    {
+        start = start - 1;
+        if parse_window(flags[start], x[start], y[start], w[start], h[start], slot[start]) >= 0 {
+            count = count + 1;
+        }
+    }
+    let mut output: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = start;
+    while i < len(flags) && len(output) < max_windows()
+      invariant 0 <= start && start <= i && i <= len(flags)
+      invariant start == 0 || (start < len(flags) && parse_window(flags[start], x[start], y[start], w[start], h[start], slot[start]) >= 0)
+      invariant len(output) <= max_windows()
+      invariant forall j in 0..len(output): start <= output[j] && output[j] < i &&
+        parse_window(flags[output[j]], x[output[j]], y[output[j]], w[output[j]], h[output[j]], slot[output[j]]) >= 0
+      invariant forall j in 1..len(output): output[j - 1] < output[j]
+      invariant len(output) == 0 ==> (forall j in start..i: parse_window(flags[j], x[j], y[j], w[j], h[j], slot[j]) < 0)
+      decreases len(flags) - i
+    {
+        if parse_window(flags[i], x[i], y[i], w[i], h[i], slot[i]) >= 0 {
+            output = vec_push::<i64>(move output, i);
+        }
+        i = i + 1;
+    }
+    return move output;
+}
+
+pub fn min(a: i64, b: i64) -> i64
+  ensures (a <= b ==> result == a) && (!(a <= b) ==> result == b)
+{ if a <= b { return a; } return b; }
+pub fn max(a: i64, b: i64) -> i64
+  ensures (a >= b ==> result == a) && (!(a >= b) ==> result == b)
+{ if a >= b { return a; } return b; }
+pub fn round_half(d: i64) -> i64
+  ensures d >= 0 ==> result == d / 2 + d % 2
+  ensures d < 0 ==> result == -((-1 - d) / 2) - (-1 - d) % 2
+{ if d >= 0 { return d / 2 + d % 2; } return -((-1 - d) / 2) - (-1 - d) % 2; }
+pub fn clamp(v: i64, origin: i64, extent: i64, size: i64) -> i64
+  requires finite(origin) && 0 <= size && size <= extent && extent <= coordinate_limit()
+  ensures result == min(max(v, origin), origin + extent - size)
+  ensures origin <= result && result + size <= origin + extent
+{
+    return min(max(v, origin), origin + extent - size);
+}
+
+struct Common { width: i64, height: i64 }
+
+fn overlap(ax: i64, ay: i64, aw: i64, ah: i64, bx: i64, by: i64, bw: i64, bh: i64) -> Common
+  requires valid_rect(ax, ay, aw, ah) && valid_rect(bx, by, bw, bh)
+  ensures result.width == max(0, min(ax + aw, bx + bw) - max(ax, bx))
+  ensures result.height == max(0, min(ay + ah, by + bh) - max(ay, by))
+  ensures 0 <= result.width && result.width <= aw && result.width <= bw
+  ensures 0 <= result.height && result.height <= ah && result.height <= bh
+{
+    return Common {
+        width: max(0, min(ax + aw, bx + bw) - max(ax, bx)),
+        height: max(0, min(ay + ah, by + bh) - max(ay, by))
+    };
+}
+
+pub fn overlap_area(ax: i64, ay: i64, aw: i64, ah: i64, bx: i64, by: i64, bw: i64, bh: i64) -> i64
+  requires valid_rect(ax, ay, aw, ah) && valid_rect(bx, by, bw, bh)
+  ensures result >= 0
+  ensures result == max(0, min(ax + aw, bx + bw) - max(ax, bx)) * max(0, min(ay + ah, by + bh) - max(ay, by))
+{
+    let common: Common = overlap(ax, ay, aw, ah, bx, by, bw, bh);
+    return common.width * common.height;
+}
+
+fn rectangle(x: i64, y: i64, w: i64, h: i64) -> Vec<i64> ! alloc
+  ensures len(result) == 4 && result[0] == x && result[1] == y && result[2] == w && result[3] == h
+{
+    let mut output: Vec<i64> = vec_new::<i64>();
+    output = vec_push::<i64>(move output, x);
+    output = vec_push::<i64>(move output, y);
+    output = vec_push::<i64>(move output, w);
+    output = vec_push::<i64>(move output, h);
+    return move output;
+}
+
+pub fn valid_rect(x: i64, y: i64, w: i64, h: i64) -> bool
+  ensures result == (finite(x) && finite(y) && 0 <= w && w <= coordinate_limit() && 0 <= h && h <= coordinate_limit())
+{
+    return finite(x) && finite(y) && 0 <= w && w <= coordinate_limit() && 0 <= h && h <= coordinate_limit();
+}
+
+pub fn fit_bounds(x: i64, y: i64, w: i64, h: i64, area_x: [i64], area_y: [i64], area_w: [i64], area_h: [i64]) -> Vec<i64> ! alloc
+  requires valid_rect(x, y, w, h)
+  requires len(area_x) == len(area_y) && len(area_x) == len(area_w) && len(area_x) == len(area_h)
+  ensures len(area_x) == 0 ==> len(result) == 4 && result[0] == x && result[1] == y && result[2] == w && result[3] == h
+  ensures (len(result) == 4) == (forall j in 0..len(area_x): valid_rect(area_x[j], area_y[j], area_w[j], area_h[j]))
+  ensures len(result) == 0 || len(result) == 4
+  ensures len(result) == 4 && len(area_x) > 0 ==> (exists j in 0..len(area_x):
+    valid_rect(area_x[j], area_y[j], area_w[j], area_h[j]) &&
+    result[2] == min(w, area_w[j]) && result[3] == min(h, area_h[j]) &&
+    ((max(0, min(x + w, area_x[j] + area_w[j]) - max(x, area_x[j])) >= min(w, min_visible_width()) &&
+        max(0, min(y + h, area_y[j] + area_h[j]) - max(y, area_y[j])) >= min(h, min_visible_height())) ==> (
+      result[0] == min(max(x, area_x[j]), area_x[j] + area_w[j] - result[2]) && result[1] == min(max(y, area_y[j]), area_y[j] + area_h[j] - result[3]) &&
+      area_x[j] <= result[0] && result[0] + result[2] <= area_x[j] + area_w[j] &&
+      area_y[j] <= result[1] && result[1] + result[3] <= area_y[j] + area_h[j])) &&
+    ((max(0, min(x + w, area_x[j] + area_w[j]) - max(x, area_x[j])) < min(w, min_visible_width()) ||
+        max(0, min(y + h, area_y[j] + area_h[j]) - max(y, area_y[j])) < min(h, min_visible_height())) ==> (
+      result[0] == area_x[0] + round_half(area_w[0] - result[2]) &&
+      result[1] == area_y[0] + round_half(area_h[0] - result[3])
+    )))
+{
+    if len(area_x) == 0 { return rectangle(x, y, w, h); }
+    let mut best: i64 = 0;
+    let mut best_area: i64 = -1;
+    let mut i: i64 = 0;
+    while i < len(area_x)
+      invariant 0 <= i && i <= len(area_x)
+      invariant 0 <= best && best < len(area_x)
+      invariant i == 0 ==> best_area == -1
+      invariant i > 0 ==> valid_rect(area_x[0], area_y[0], area_w[0], area_h[0]) &&
+        valid_rect(area_x[best], area_y[best], area_w[best], area_h[best])
+      invariant forall j in 0..i: valid_rect(area_x[j], area_y[j], area_w[j], area_h[j])
+      decreases len(area_x) - i
+    {
+        if !valid_rect(area_x[i], area_y[i], area_w[i], area_h[i]) { return vec_new::<i64>(); }
+        let area: i64 = overlap_area(x, y, w, h, area_x[i], area_y[i], area_w[i], area_h[i]);
+        if area > best_area {
+            best = i;
+            best_area = area;
+        }
+        i = i + 1;
+    }
+    let common: Common = overlap(x, y, w, h, area_x[best], area_y[best], area_w[best], area_h[best]);
+    let width: i64 = min(w, area_w[best]);
+    let height: i64 = min(h, area_h[best]);
+    let visible: bool = common.width >= min(w, min_visible_width()) && common.height >= min(h, min_visible_height());
+    if !visible {
+        return rectangle(area_x[0] + round_half(area_w[0] - width), area_y[0] + round_half(area_h[0] - height), width, height);
+    }
+    return rectangle(clamp(x, area_x[best], area_w[best], width), clamp(y, area_y[best], area_h[best], height), width, height);
+}
