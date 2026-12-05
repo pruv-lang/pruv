@@ -1,0 +1,91 @@
+// LMAP-GL, Lair 85998d42.
+pub fn ending(turn_ids: Vec<String>, completed: [bool], run_from: [i64], run_to: [i64], run_turn: Vec<String>, compaction: [bool]) -> i64
+  requires len(turn_ids) == len(completed)
+  requires len(run_from) == len(run_turn) && len(run_to) == len(run_turn) && len(compaction) == len(run_turn)
+  requires forall r in 0..len(run_turn): 0 <= run_from[r] && run_from[r] <= run_to[r] && run_to[r] <= len(turn_ids)
+  ensures 0 <= result && result <= len(run_turn)
+  ensures (result > 0) == (exists r in 0..len(run_turn): !compaction[r] &&
+    (exists k in run_from[r]..run_to[r]: completed[k] && string_eq(turn_ids[k], run_turn[r]) &&
+      (forall j in k + 1..run_to[r]: !string_eq(turn_ids[j], run_turn[r]))))
+{
+  let mut count: i64 = 0;
+  let mut r: i64 = 0;
+  while r < len(run_turn)
+    invariant 0 <= r && r <= len(run_turn) && 0 <= count && count <= r
+    invariant (count > 0) == (exists q in 0..r: !compaction[q] &&
+      (exists k in run_from[q]..run_to[q]: completed[k] && string_eq(turn_ids[k], run_turn[q]) &&
+        (forall j in k + 1..run_to[q]: !string_eq(turn_ids[j], run_turn[q]))))
+    decreases len(run_turn) - r
+  {
+    if !compaction[r] {
+      let start: i64 = run_from[r];
+      let end: i64 = run_to[r];
+      let mut i: i64 = end;
+      let target: ref str = vec_get::<String>(run_turn, r);
+      while i > start && !string_eq(vec_get::<String>(turn_ids, i - 1), target)
+        invariant start <= i && i <= end
+        invariant forall j in i..end: !string_eq(turn_ids[j], run_turn[r])
+        decreases i - start
+      {
+        i = i - 1;
+      }
+      if i > start && completed[i - 1] {
+        count = count + 1;
+      }
+    }
+    r = r + 1;
+  }
+  return count;
+}
+
+pub fn active_total(active: i64, preparing: i64, exporting: bool) -> i64
+  requires 0 <= active && 0 <= preparing
+  requires active <= 9223372036854775807 - preparing
+  requires exporting ==> active < 9223372036854775807 - preparing
+  ensures exporting ==> result == active + preparing + 1
+  ensures !exporting ==> result == active + preparing
+{
+  let base: i64 = active + preparing;
+  if exporting {
+    return base + 1;
+  }
+  return base;
+}
+
+pub fn temporary_count(temporary: [bool]) -> i64
+  ensures result == count(k in 0..len(temporary): temporary[k])
+{
+  let mut count: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(temporary)
+    invariant 0 <= i && i <= len(temporary) && 0 <= count && count <= i
+    invariant count == count(k in 0..i: temporary[k])
+    decreases len(temporary) - i
+  {
+    if temporary[i] {
+      count = count + 1;
+    }
+    i = i + 1;
+  }
+  return count;
+}
+
+pub fn stricter_count(override_code: [i64], run_as: [bool], assistant: [bool]) -> i64
+  requires len(override_code) == len(run_as) && len(override_code) == len(assistant)
+  ensures result == count(k in 0..len(override_code): override_code[k] != -1 && override_code[k] != 0 && !run_as[k] && !assistant[k])
+{
+  let mut count: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(override_code)
+    invariant 0 <= i && i <= len(override_code) && 0 <= count && count <= i
+    invariant count == count(k in 0..i: override_code[k] != -1 && override_code[k] != 0 && !run_as[k] && !assistant[k])
+    decreases len(override_code) - i
+  {
+    let code: i64 = override_code[i];
+    if code != -1 && code != 0 && !run_as[i] && !assistant[i] {
+      count = count + 1;
+    }
+    i = i + 1;
+  }
+  return count;
+}
