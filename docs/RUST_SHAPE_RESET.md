@@ -548,6 +548,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-GO paneprune (Lair 85998d42 src/logic/pane-set-prune.ts): hand/rs-rust/rs-llvm 8023 cases 0 differences, 5/5 mutants; smoke PC Linux rs/rust M 1.22 L 1.38, rs/llvm M 0.86 L 1.18 (owed to REMEAS); KD: duplicate pane ids.
 - e65 (cont.): LMAP-GP ptywire (bench/l3/ptywire): src/logic/hidden-pty-wire.ts ported; rs/rust and rs/llvm 0 differences / 4235 cases, 4 mutants killed, structure diff 0; perf smoke only (rs/llvm start L 1.54x, LMAPGC-P1), owed to REMEAS-n.
 - e65 (cont.): LMAP-GQ `bench/l3/imagefit` (Lair 85998d42 engine-image-fit.ts decision half): hand Rust and Pruv same shape, 5,222 cases with 0 differences on rs/rust and rs/llvm, 25/25 mutants killed; smoke only (PC Linux) M 1.18x / 1.21x, L 1.01x / 0.98x, owed to REMEAS-n.
+- e65 (cont.): LG-VECSTR-ENTRY: R-6f-9a drops the per-read 2^40 check for equality-only Vec<String> elements on both back ends (4a7e20db); EK/GH/GE/GC/EN/FT/GF-P1 and GL-P2 fix in, owed to REMEAS-2 (smoke, PC Linux, none below 1.0 twice; importsum state_for 11.0x -> 1.9x, closestat ending 10-15x -> <= 1.46x).
 
 ## 9. Toward replacing Lair
 
