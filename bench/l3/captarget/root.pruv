@@ -1,0 +1,354 @@
+const PIXELS: i64 = 1435200;
+
+fn push_strip(take out: Vec<i64>, edge: i64, x: i64, y: i64, w: i64, h: i64) -> Vec<i64> ! alloc
+    requires len(out) <= 15
+    ensures len(result) == len(out) + 5
+    ensures forall k in 0..len(out): result[k] == out[k]
+    ensures result[len(out)] == edge && result[len(out) + 1] == x && result[len(out) + 2] == y && result[len(out) + 3] == w && result[len(out) + 4] == h
+{
+    let mut builder: Vec<i64> = move out;
+    builder = vec_push::<i64>(move builder, edge);
+    builder = vec_push::<i64>(move builder, x);
+    builder = vec_push::<i64>(move builder, y);
+    builder = vec_push::<i64>(move builder, w);
+    builder = vec_push::<i64>(move builder, h);
+    return move builder;
+}
+
+pub fn reserved_strips(bx: i64, by: i64, bw: i64, bh: i64, wx: i64, wy: i64, ww: i64, wh: i64) -> Vec<i64> ! alloc
+    requires (-1000000000000 <= bx && bx <= 1000000000000)
+        && (-1000000000000 <= by && by <= 1000000000000)
+        && (-1000000000000 <= bw && bw <= 1000000000000)
+        && (-1000000000000 <= bh && bh <= 1000000000000) && (-1000000000000 <= wx && wx <= 1000000000000)
+        && (-1000000000000 <= wy && wy <= 1000000000000)
+        && (-1000000000000 <= ww && ww <= 1000000000000)
+        && (-1000000000000 <= wh && wh <= 1000000000000)
+    ensures (!(wy > by) && !(by + bh > wy + wh) && !(wx > bx) && !(bx + bw > wx + ww)) ==> len(result) == 0
+    ensures (wy > by && by + bh > wy + wh && wx > bx && bx + bw > wx + ww)
+        ==> (len(result) == 20
+            && result[0] == 0 && result[1] == bx && result[2] == by && result[3] == bw && result[4] == wy - by
+            && result[5] == 1 && result[6] == bx && result[7] == wy + wh && result[8] == bw && result[9] == by + bh - (wy + wh)
+            && result[10] == 2 && result[11] == bx && result[12] == wy && result[13] == wx - bx && result[14] == wh
+            && result[15] == 3 && result[16] == wx + ww && result[17] == wy && result[18] == bx + bw - (wx + ww) && result[19] == wh)
+    ensures ((wy > by) && !(by + bh > wy + wh) && !(wx > bx) && !(bx + bw > wx + ww)) ==> (len(result) == 5 && result[0] == 0 && result[1] == bx && result[2] == by && result[3] == bw && result[4] == wy - by)
+    ensures (!(wy > by) && (by + bh > wy + wh) && !(wx > bx) && !(bx + bw > wx + ww)) ==> (len(result) == 5 && result[0] == 1 && result[1] == bx && result[2] == wy + wh && result[3] == bw && result[4] == by + bh - (wy + wh))
+    ensures (!(wy > by) && !(by + bh > wy + wh) && (wx > bx) && !(bx + bw > wx + ww)) ==> (len(result) == 5 && result[0] == 2 && result[1] == bx && result[2] == wy && result[3] == wx - bx && result[4] == wh)
+    ensures (!(wy > by) && !(by + bh > wy + wh) && !(wx > bx) && (bx + bw > wx + ww)) ==> (len(result) == 5 && result[0] == 3 && result[1] == wx + ww && result[2] == wy && result[3] == bx + bw - (wx + ww) && result[4] == wh)
+{
+    let top: i64 = wy - by;
+    let bottom: i64 = by + bh - (wy + wh);
+    let left: i64 = wx - bx;
+    let right: i64 = bx + bw - (wx + ww);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 20);
+    if top > 0 { out = push_strip(move out, 0, bx, by, bw, top); }
+    if bottom > 0 { out = push_strip(move out, 1, bx, wy + wh, bw, bottom); }
+    if left > 0 { out = push_strip(move out, 2, bx, wy, left, wh); }
+    if right > 0 { out = push_strip(move out, 3, wx + ww, wy, right, wh); }
+    return move out;
+}
+
+fn units(byte: u8) -> i64
+    ensures 0 <= result && result <= 2
+    ensures byte < 128 ==> result == 1
+{
+    if byte >= 240 { return 2; }
+    if byte >= 128 && byte < 192 { return 0; }
+    return 1;
+}
+
+fn utf16_len(text: str) -> i64
+    ensures 0 <= result && result <= 2 * len(text)
+    ensures (forall k in 0..len(text): text[k] < 128) ==> result == len(text)
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    let mut count: i64 = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && len(bytes) == len(text)
+        invariant 0 <= count && count <= 2 * i64(i)
+        invariant (forall k in 0..len(text): text[k] < 128) ==> count == i64(i)
+        decreases len(bytes) - i64(i)
+    {
+        count = count + units(u8(bytes[i]));
+        i = i + 1;
+    }
+    return count;
+}
+
+fn id_ok(text: str) -> bool
+    ensures len(text) == 0 ==> !result
+    ensures (forall k in 0..len(text): text[k] < 128) ==> (result == (0 < len(text) && len(text) <= 512))
+{
+    let count: i64 = utf16_len(text);
+    return count > 0 && count <= 512;
+}
+
+fn edge_code(strip: str) -> i64
+    ensures -1 <= result && result <= 3
+{
+    if string_eq(strip, "top") { return 0; }
+    if string_eq(strip, "bottom") { return 1; }
+    if string_eq(strip, "left") { return 2; }
+    if string_eq(strip, "right") { return 3; }
+    return -1;
+}
+
+fn allowed_key(group: i64, key: str) -> bool
+{
+    if group == 4 {
+        return string_eq(key, "x") || string_eq(key, "y") || string_eq(key, "width") || string_eq(key, "height");
+    }
+    if string_eq(key, "kind") { return true; }
+    if group == 1 { return string_eq(key, "windowId"); }
+    return string_eq(key, "displayId") || (group == 3 && (string_eq(key, "rect") || string_eq(key, "strip")));
+}
+
+fn only_keys(group: i64, keys: Vec<String>) -> bool
+    ensures len(keys) == 0 ==> result
+{
+    let mut i: usize = 0;
+    while i < usize(len(keys))
+        invariant i <= len(keys)
+        decreases len(keys) - i64(i)
+    {
+        if !allowed_key(group, vec_get::<String>(keys, i64(i))) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn parse_target(object: bool, kind: i64, keys: Vec<String>, window_type: i64, window_id: str,
+                    display_type: i64, display_id: str, strip_type: i64, strip: str,
+                    rect_type: i64, rect_keys: Vec<String>, finite: bool) -> i64
+    ensures 0 <= result && result <= 5
+    ensures !object ==> result == 0
+    ensures object && kind == 1 && len(keys) == 0 && window_type == 1 && (forall k in 0..len(window_id): window_id[k] < 128)
+        ==> ((result == 2) == (0 < len(window_id) && len(window_id) <= 512))
+    ensures object && kind == 2 && display_type == 0 && len(keys) == 0 ==> result == 3
+    ensures object && kind == 3 && display_type == 0 && len(keys) == 0 && ((rect_type == 0) == (strip_type == 0)) ==> result == 1
+    ensures object && kind == 3 && display_type == 0 && len(keys) == 0 && rect_type == 1 && strip_type == 0 && len(rect_keys) == 0 && finite ==> result == 5
+{
+    if !object { return 0; }
+    if kind == 1 {
+        if !only_keys(1, keys) || window_type != 1 || !id_ok(window_id) { return 0; }
+        return 2;
+    }
+    if kind != 2 && kind != 3 { return 0; }
+    if display_type != 0 && (display_type != 1 || !id_ok(display_id)) { return 0; }
+    if kind == 2 {
+        if !only_keys(2, keys) { return 0; }
+        return 3;
+    }
+    if !only_keys(3, keys) { return 0; }
+    if (rect_type == 0) == (strip_type == 0) { return 1; }
+    if strip_type != 0 {
+        if strip_type != 1 || edge_code(strip) < 0 { return 0; }
+        return 4;
+    }
+    if rect_type != 1 || !only_keys(4, rect_keys) || !finite { return 0; }
+    return 5;
+}
+
+pub fn fill_rect(inout data: [u8], x: i64, y: i64, width: i64, height: i64, r: u8, g: u8, b: u8) -> ()
+    requires len(data) == 5740800 && -20000000000000 <= x && x <= 20000000000000 && -20000000000000 <= y && y <= 20000000000000
+        && -20000000000000 <= width && width <= 20000000000000 && -20000000000000 <= height && height <= 20000000000000
+    ensures old(data)[0] == i64(r) && old(data)[1] == i64(g) && old(data)[2] == i64(b) && old(data)[3] == 255
+        ==> data[0] == i64(r) && data[1] == i64(g) && data[2] == i64(b) && data[3] == 255
+    ensures x == 0 && y == 0 && width > 0 && height > 0 ==> data[0] == i64(r) && data[1] == i64(g) && data[2] == i64(b) && data[3] == 255
+{
+    let mut row: i64 = y;
+    while row < y + height
+        invariant y <= row && (height > 0 ==> row <= y + height) && (height <= 0 ==> row == y)
+        invariant len(data) == 5740800
+        invariant (old(data)[0] == i64(r) && old(data)[1] == i64(g) && old(data)[2] == i64(b) && old(data)[3] == 255) ==> data[0] == i64(r) && data[1] == i64(g) && data[2] == i64(b) && data[3] == 255
+        invariant x == 0 && y == 0 && width > 0 && row > 0 ==> data[0] == i64(r) && data[1] == i64(g) && data[2] == i64(b) && data[3] == 255
+        decreases y + height - row
+    {
+        let start: i64 = row * 1560 + x;
+        // Clip the linear pixel address, including row spill.
+        let mut pixel: i64 = if start < 0 { 0 } else { start };
+        let stop: i64 = if start + width > PIXELS { PIXELS } else { start + width };
+        while pixel < stop
+            invariant 0 <= pixel && stop <= PIXELS && len(data) == 5740800
+            invariant (old(data)[0] == i64(r) && old(data)[1] == i64(g) && old(data)[2] == i64(b) && old(data)[3] == 255) ==> data[0] == i64(r) && data[1] == i64(g) && data[2] == i64(b) && data[3] == 255
+            invariant x == 0 && y == 0 && width > 0 && (row > 0 || pixel > 0) ==> data[0] == i64(r) && data[1] == i64(g) && data[2] == i64(b) && data[3] == 255
+            decreases stop - pixel
+        {
+            let at: usize = usize(4 * pixel);
+            data[at] = i64(r);
+            data[at + 1] = i64(g);
+            data[at + 2] = i64(b);
+            data[at + 3] = 255;
+            pixel = pixel + 1;
+        }
+        row = row + 1;
+    }
+}
+
+pub fn text_width(text: str) -> i64
+    ensures len(text) == 0 ==> result == -2
+    ensures (forall k in 0..len(text): text[k] < 128) ==> result == len(text) * 12 - 2
+    ensures -2 <= result && result <= 24 * len(text) - 2
+{
+    return utf16_len(text) * 12 - 2;
+}
+
+fn glyph_code(byte: u8) -> i64
+    ensures -1 <= result && result <= 11
+    ensures byte == 46 ==> result == 11
+{
+    if byte >= 48 && byte <= 57 { return i64(byte) - 48; }
+    if byte == 58 { return 10; }
+    if byte == 46 { return 11; }
+    return -1;
+}
+
+fn glyph_row(glyph: i64, row: i64) -> i64
+    requires 0 <= glyph && glyph < 12 && 0 <= row && row < 7
+    ensures 0 <= result && result <= 31
+    ensures glyph == 11 && row == 5 ==> result == 12
+{
+    let rows: [i64; 84] = [
+        14, 17, 19, 21, 25, 17, 14,
+        4, 12, 4, 4, 4, 4, 14,
+        14, 17, 1, 2, 4, 8, 31,
+        30, 1, 1, 14, 1, 1, 30,
+        2, 6, 10, 18, 31, 2, 2,
+        31, 16, 30, 1, 1, 17, 14,
+        6, 8, 16, 30, 17, 17, 14,
+        31, 1, 2, 4, 8, 8, 8,
+        14, 17, 17, 14, 17, 17, 14,
+        14, 17, 17, 15, 1, 2, 12,
+        0, 4, 4, 0, 4, 4, 0,
+        0, 0, 0, 0, 0, 12, 12,
+    ];
+    return rows[glyph * 7 + row];
+}
+
+pub fn draw_text(inout data: [u8], x: i64, y: i64, text: str) -> ()
+    requires len(data) == 5740800 && -1000000000000 <= x && x <= 1000000000000 && -1000000000000 <= y && y <= 1000000000000
+    ensures len(text) == 0 ==> (forall k in 0..len(data): data[k] == old(data)[k])
+    // The upper lit pixel of a dot lands at the buffer origin.
+    ensures len(text) == 1 && text[0] == 46 && x == -2 && y == -10 ==> data[0] == 255 && data[1] == 255 && data[2] == 255 && data[3] == 255
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    let mut left: i64 = x;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && len(bytes) == len(text)
+        invariant len(text) == 0 ==> (forall k in 0..len(data): data[k] == old(data)[k])
+        invariant len(text) == 1 && text[0] == 46 && x == -2 && y == -10 && i > 0 ==> data[0] == 255 && data[1] == 255 && data[2] == 255 && data[3] == 255
+        invariant x <= left && left <= x + 12 * i64(i)
+        invariant len(data) == 5740800
+        decreases len(bytes) - i64(i)
+    {
+        let byte: u8 = u8(bytes[i]);
+        if units(byte) != 0 {
+            let glyph: i64 = glyph_code(byte);
+            if glyph >= 0 {
+                let mut row: i64 = 0;
+                while row < 7
+                    invariant 0 <= row && row <= 7 && len(data) == 5740800
+                    invariant len(text) == 1 && text[0] == 46 && x == -2 && y == -10 && row > 5 ==> data[0] == 255 && data[1] == 255 && data[2] == 255 && data[3] == 255
+                    decreases 7 - row
+                {
+                    let bits: i64 = glyph_row(glyph, row);
+                    let mut col: i64 = 0;
+                    let mut mask: i64 = 16;
+                    while col < 5
+                        invariant 0 <= col && col <= 5 && len(data) == 5740800
+                        invariant len(text) == 1 && text[0] == 46 && x == -2 && y == -10 && (row > 5 || (row == 5 && col > 1)) ==> data[0] == 255 && data[1] == 255 && data[2] == 255 && data[3] == 255
+                        invariant 0 <= mask && mask <= 16
+                        invariant col < 5 ==> mask >= 1
+                        invariant col == 0 ==> mask == 16
+                        invariant col == 1 ==> mask == 8
+                        invariant col == 2 ==> mask == 4
+                        invariant col == 3 ==> mask == 2
+                        invariant col == 4 ==> mask == 1
+                        decreases 5 - col
+                    {
+                        if bits / mask % 2 == 1 {
+                            fill_rect(inout data, left + col * 2, y + row * 2, 2, 2, 255, 255, 255);
+                        }
+                        mask = mask / 2;
+                        col = col + 1;
+                    }
+                    row = row + 1;
+                }
+            }
+            left = left + 12;
+        }
+        i = i + 1;
+    }
+}
+
+fn floor_half(n: i64) -> i64
+    requires -100000000000000 <= n && n <= 100000000000000
+    ensures 2 * result <= n && n <= 2 * result + 1
+{
+    if n < 0 { return -((-n + 1) / 2); }
+    return n / 2;
+}
+
+fn decimal_len(number: i64) -> i64
+    ensures 1 <= result && result <= 20
+    ensures 0 <= number && number <= 9 ==> result == 1
+{
+    // Track magnitude minus one to represent the smallest i64.
+    let mut n: i64 = if number < 0 { -(number + 1) } else { number - 1 };
+    let mut digits: i64 = if number < 0 { 2 } else { 1 };
+    while n >= 9 && digits < 20
+        invariant 1 <= digits && digits <= 20
+        invariant 0 <= number && number <= 9 ==> n == number - 1 && digits == 1
+        decreases 20 - digits
+    {
+        n = (n - 9) / 10;
+        digits = digits + 1;
+    }
+    return digits;
+}
+
+pub fn sheet_layout(labels: Vec<String>, numbers: [i64]) -> Vec<i64> ! alloc
+    ensures (len(labels) == 0 || len(labels) > 4 || len(numbers) != len(labels)) ==> len(result) == 0
+    ensures (1 <= len(labels) && len(labels) <= 4 && len(numbers) == len(labels)) ==> len(result) == 9 * len(labels)
+    ensures forall j in 0..(len(result) / 9): result[9 * j] == 8 + (j % 2) * 776
+    ensures forall j in 0..(len(result) / 9): result[9 * j + 1] == 8 + (j / 2) * 460
+    ensures forall j in 0..(len(result) / 9): result[9 * j + 2] == 440 + (j / 2) * 460
+    ensures forall j in 0..(len(result) / 9): result[9 * j + 4] == 443 + (j / 2) * 460
+    ensures forall j in 0..(len(result) / 9): result[9 * j + 6] == 22
+    ensures forall j in 0..(len(result) / 9): result[9 * j + 7] == 12 + (j % 2) * 776
+    ensures forall j in 0..(len(result) / 9): result[9 * j + 8] == 12 + (j / 2) * 460
+{
+    let count: i64 = len(labels);
+    if count == 0 || count > 4 || len(numbers) != count { return vec_new::<i64>(); }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, count * 9);
+    let mut i: i64 = 0;
+    while i < count
+        invariant 0 <= i && i <= count && len(out) == 9 * i
+        invariant forall j in 0..i: out[9 * j] == 8 + (j % 2) * 776
+        invariant forall j in 0..i: out[9 * j + 1] == 8 + (j / 2) * 460
+        invariant forall j in 0..i: out[9 * j + 2] == 440 + (j / 2) * 460
+        invariant forall j in 0..i: out[9 * j + 4] == 443 + (j / 2) * 460
+        invariant forall j in 0..i: out[9 * j + 6] == 22
+        invariant forall j in 0..i: out[9 * j + 7] == 12 + (j % 2) * 776
+        invariant forall j in 0..i: out[9 * j + 8] == 12 + (j / 2) * 460
+        decreases count - i
+    {
+        let left: i64 = 8 + (i % 2) * 776;
+        let top: i64 = 8 + (i / 2) * 460;
+        let strip: i64 = top + 432;
+        out = vec_push::<i64>(move out, left);
+        out = vec_push::<i64>(move out, top);
+        out = vec_push::<i64>(move out, strip);
+        out = vec_push::<i64>(move out, left + floor_half(768 - text_width(vec_get::<String>(labels, i))));
+        out = vec_push::<i64>(move out, strip + 3);
+        out = vec_push::<i64>(move out, decimal_len(numbers[i]) * 12 + 6);
+        out = vec_push::<i64>(move out, 22);
+        out = vec_push::<i64>(move out, left + 4);
+        out = vec_push::<i64>(move out, top + 4);
+        i = i + 1;
+    }
+    return move out;
+}
