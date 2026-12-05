@@ -1,0 +1,196 @@
+pub fn context_cap_tokens() -> i64
+    ensures result == 250000
+{
+    return 250000;
+}
+pub fn auto_compact_default() -> i64
+    ensures result == 150000
+{
+    return 150000;
+}
+pub fn legacy_percent_0() -> i64
+    ensures result == 50
+{
+    return 50;
+}
+pub fn legacy_tokens_0() -> i64
+    ensures result == 150000
+{
+    return 150000;
+}
+pub fn legacy_percent_1() -> i64
+    ensures result == 70
+{
+    return 70;
+}
+pub fn legacy_tokens_1() -> i64
+    ensures result == 250000
+{
+    return 250000;
+}
+
+pub fn effective(has_stored: bool, stored: i64) -> i64
+    ensures !has_stored ==> result == 150000
+    ensures has_stored && stored == 0 ==> result == -1
+    ensures has_stored && stored != 0 ==> result == stored
+{
+    if !has_stored { return auto_compact_default(); }
+    if stored == 0 { return -1; }
+    return stored;
+}
+
+pub fn to_phone(has: bool, tokens: i64) -> i64
+    ensures !has ==> result == -1
+    ensures has && tokens == 250000 ==> result == 70
+    ensures has && tokens != 250000 ==> result == 50
+{
+    if !has { return -1; }
+    if tokens == legacy_tokens_0() { return legacy_percent_0(); }
+    if tokens == legacy_tokens_1() { return legacy_percent_1(); }
+    return legacy_percent_0();
+}
+
+pub fn from_phone(has: bool, percent: i64) -> i64
+    ensures !has ==> result == -1
+    ensures has && percent == 70 ==> result == 250000
+    ensures has && percent != 70 ==> result == 150000
+{
+    if !has { return -1; }
+    if percent == legacy_percent_0() { return legacy_tokens_0(); }
+    if percent == legacy_percent_1() { return legacy_tokens_1(); }
+    return legacy_tokens_0();
+}
+
+pub fn of_request(is_tokens: bool, has: bool, value: i64) -> i64
+    ensures !has ==> result == -1
+    ensures has && is_tokens ==> result == value
+    ensures has && !is_tokens && value == 70 ==> result == 250000
+    ensures has && !is_tokens && value != 70 ==> result == 150000
+{
+    if !has { return -1; }
+    if is_tokens { return value; }
+    return from_phone(has, value);
+}
+
+pub fn context_level(tokens: i64, has_threshold: bool, threshold: i64) -> i64
+    ensures tokens >= 250000 ==> result == 2
+    ensures tokens < 250000 && has_threshold && tokens >= threshold ==> result == 1
+    ensures tokens < 250000 && (!has_threshold || tokens < threshold) ==> result == 0
+{
+    if tokens >= context_cap_tokens() { return 2; }
+    if has_threshold && tokens >= threshold { return 1; }
+    return 0;
+}
+
+pub fn last_exec(has_exec: [i64]) -> i64
+    ensures -1 <= result && result < len(has_exec)
+    ensures result == -1 || has_exec[result] != 0
+    ensures forall k in result + 1..len(has_exec): has_exec[k] == 0
+{
+    let mut i: i64 = len(has_exec);
+    while i > 0
+        invariant 0 <= i && i <= len(has_exec)
+        invariant forall k in i..len(has_exec): has_exec[k] == 0
+        decreases i
+    {
+        i = i - 1;
+        if has_exec[i] != 0 { return i; }
+    }
+    return -1;
+}
+
+pub fn last_max(has_exec: [i64], same_slot: [i64], has_max: [i64]) -> i64
+    ensures (len(has_exec) != len(same_slot) || len(has_exec) != len(has_max)) ==> result == -1
+    ensures len(has_exec) == len(same_slot) && len(has_exec) == len(has_max) ==> (
+        -1 <= result && result < len(has_exec) &&
+        (result == -1 || (has_exec[result] != 0 && same_slot[result] != 0 && has_max[result] != 0)) &&
+        (forall k in result + 1..len(has_exec): has_exec[k] == 0 || same_slot[k] == 0 || has_max[k] == 0))
+{
+    if len(has_exec) != len(same_slot) || len(has_exec) != len(has_max) { return -1; }
+    let mut i: i64 = len(has_exec);
+    while i > 0
+        invariant 0 <= i && i <= len(has_exec)
+        invariant len(has_exec) == len(same_slot) && len(has_exec) == len(has_max)
+        invariant forall k in i..len(has_exec): has_exec[k] == 0 || same_slot[k] == 0 || has_max[k] == 0
+        decreases i
+    {
+        i = i - 1;
+        if has_exec[i] != 0 && same_slot[i] != 0 && has_max[i] != 0 { return i; }
+    }
+    return -1;
+}
+
+pub fn compacted_already(thread_ids: Vec<String>, not_summary: [i64],
+                        after_ids: Vec<String>, auto_failed: [i64], thread: str, turn: str) -> bool
+    ensures (len(thread_ids) != len(not_summary) || len(thread_ids) != len(after_ids) ||
+        len(thread_ids) != len(auto_failed)) ==> !result
+    ensures len(thread_ids) == len(not_summary) && len(thread_ids) == len(after_ids) &&
+        len(thread_ids) == len(auto_failed) ==> (result == (exists j in 0..len(thread_ids):
+            not_summary[j] != 0 && string_eq(thread_ids[j], thread) &&
+            (string_eq(after_ids[j], turn) || auto_failed[j] != 0) &&
+            (forall k in j + 1..len(thread_ids): not_summary[k] == 0 || !string_eq(thread_ids[k], thread))))
+{
+    let n: i64 = len(thread_ids);
+    if n != len(not_summary) || n != len(after_ids) || n != len(auto_failed) { return false; }
+    let mut i: i64 = n;
+    while i > 0
+        invariant 0 <= i && i <= n && n == len(thread_ids)
+        invariant n == len(not_summary) && n == len(after_ids) && n == len(auto_failed)
+        invariant forall k in i..n: not_summary[k] == 0 || !string_eq(thread_ids[k], thread)
+        decreases i
+    {
+        i = i - 1;
+        if not_summary[i] != 0 && string_eq(vec_get::<String>(thread_ids, i), thread) {
+            return string_eq(vec_get::<String>(after_ids, i), turn) || auto_failed[i] != 0;
+        }
+    }
+    return false;
+}
+
+pub fn at_cap(restarting: bool, blocked: bool, completed: bool, is_last: bool, cap_reached: bool) -> bool
+    ensures result == (!restarting && !blocked && completed && is_last && cap_reached)
+{
+    return !restarting && !blocked && completed && is_last && cap_reached;
+}
+
+pub fn after_compaction(is_auto: bool, is_completed: bool, is_failed: bool, temporary: bool,
+                        run_as: bool, has_last: bool, last_is_after: bool) -> bool
+    ensures result == (is_auto && (is_completed || is_failed) && !temporary && !run_as && has_last && last_is_after)
+{
+    return is_auto && (is_completed || is_failed) && !temporary && !run_as && has_last && last_is_after;
+}
+
+pub fn cap_fast_reject(has_exec: bool, has_tokens: bool, tokens: i64, is_last: bool,
+                       rec_after: Vec<String>, rec_completed: [i64], turn: str) -> bool
+    ensures result == (len(rec_after) == len(rec_completed) && has_exec && has_tokens &&
+        tokens < 250000 && is_last &&
+        (forall k in 0..len(rec_after): !string_eq(rec_after[k], turn) || rec_completed[k] == 0))
+{
+    if len(rec_after) != len(rec_completed) { return false; }
+    if !has_exec || !has_tokens || tokens >= context_cap_tokens() || !is_last { return false; }
+    let n: i64 = len(rec_after);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(rec_after) && n == len(rec_completed)
+        invariant forall k in 0..i: !string_eq(rec_after[k], turn) || rec_completed[k] == 0
+        decreases n - i
+    {
+        if string_eq(vec_get::<String>(rec_after, i), turn) && rec_completed[i] != 0 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn cap_full(has_tokens: bool, tokens: i64) -> bool
+    ensures result == (has_tokens && tokens >= 250000)
+{
+    return has_tokens && tokens >= context_cap_tokens();
+}
+
+pub fn drain_code(started: bool, active: bool) -> i64
+    ensures started && !active ==> result == 1
+    ensures !started || active ==> result == 0
+{
+    if started && !active { return 1; }
+    return 0;
+}
