@@ -1,0 +1,399 @@
+fn ascii_space(b: i64) -> bool
+  ensures result == (9 <= b && b <= 13 || b == 32)
+{ return 9 <= b && b <= 13 || b == 32; }
+
+fn event_separator(b: i64) -> bool
+  ensures result == (9 <= b && b <= 13 || b == 32 || b == 45 || b == 95)
+{ return ascii_space(b) || b == 45 || b == 95; }
+
+pub fn normalise_event_name(raw: str) -> String ! alloc
+  requires len(raw) <= 1099511627773
+  ensures len(result) == count(k in 0..len(raw): !(9 <= raw[k] && raw[k] <= 13 || raw[k] == 32 || raw[k] == 45 || raw[k] == 95))
+{
+  let mut out: String = string_with_capacity(len(raw));
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(raw)
+    invariant 0 <= start && start <= i && i <= len(raw) && is_char_boundary(raw, start)
+    invariant len(out) <= start
+    invariant len(out) + i - start == count(k in 0..i: !(9 <= raw[k] && raw[k] <= 13 || raw[k] == 32 || raw[k] == 45 || raw[k] == 95))
+    decreases len(raw) - i
+  {
+    let b: i64 = raw[i];
+    if event_separator(b) || (65 <= b && b <= 90) {
+      out = string_push_str(move out, subview(raw, start, i));
+      if 65 <= b && b <= 90 { out = string_push_char(move out, b + 32); }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  return string_push_str(move out, subview(raw, start, len(raw)));
+}
+
+pub fn session_id_ok(s: str) -> bool
+  ensures result == (0 < len(s) && len(s) <= 200 && (forall k in 0..len(s): (48 <= s[k] && s[k] <= 57 || 65 <= s[k] && s[k] <= 90 || 97 <= s[k] && s[k] <= 122 || s[k] == 95 || s[k] == 45)))
+{
+  if len(s) == 0 || len(s) > 200 { return false; }
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s)
+    invariant forall k in 0..i: (48 <= s[k] && s[k] <= 57 || 65 <= s[k] && s[k] <= 90 || 97 <= s[k] && s[k] <= 122 || s[k] == 95 || s[k] == 45)
+    decreases len(s) - i
+  {
+    let b: i64 = s[i];
+    if !(48 <= b && b <= 57 || 65 <= b && b <= 90 || 97 <= b && b <= 122 || b == 95 || b == 45) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn session_choice(session_id: str, camel: str, thread: str) -> i64
+  ensures 0 <= result && result <= 3
+  ensures (result == 1) == (0 < len(session_id) && len(session_id) <= 200 && (forall k in 0..len(session_id): (48 <= session_id[k] && session_id[k] <= 57 || 65 <= session_id[k] && session_id[k] <= 90 || 97 <= session_id[k] && session_id[k] <= 122 || session_id[k] == 95 || session_id[k] == 45)))
+  ensures (result == 2) == (len(session_id) == 0 && (0 < len(camel) && len(camel) <= 200 && (forall k in 0..len(camel): (48 <= camel[k] && camel[k] <= 57 || 65 <= camel[k] && camel[k] <= 90 || 97 <= camel[k] && camel[k] <= 122 || camel[k] == 95 || camel[k] == 45))))
+  ensures (result == 3) == (len(session_id) == 0 && len(camel) == 0 && (0 < len(thread) && len(thread) <= 200 && (forall k in 0..len(thread): (48 <= thread[k] && thread[k] <= 57 || 65 <= thread[k] && thread[k] <= 90 || 97 <= thread[k] && thread[k] <= 122 || thread[k] == 95 || thread[k] == 45))))
+{
+  if len(session_id) > 0 {
+    if session_id_ok(session_id) { return 1; }
+    return 0;
+  }
+  if len(camel) > 0 {
+    if session_id_ok(camel) { return 2; }
+    return 0;
+  }
+  if session_id_ok(thread) { return 3; }
+  return 0;
+}
+
+pub fn prompt_choice(prompt: str, last: str) -> i64
+  ensures len(prompt) > 0 ==> result == 1
+  ensures len(prompt) == 0 && len(last) > 0 ==> result == 2
+  ensures len(prompt) == 0 && len(last) == 0 ==> result == 0
+{
+  if len(prompt) > 0 { return 1; }
+  if len(last) > 0 { return 2; }
+  return 0;
+}
+
+fn next_boundary(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures i < result && result <= len(s) && is_char_boundary(s, result)
+  ensures len(s) == i + 1 ==> result == i + 1
+{
+  let mut end: i64 = i + 1;
+  while end < len(s) && 128 <= s[end] && s[end] < 192
+    invariant i < end && end <= len(s)
+    decreases len(s) - end
+  { end = end + 1; }
+  return end;
+}
+
+fn js_space(s: str) -> bool
+  ensures len(s) == 1 ==> result == (9 <= s[0] && s[0] <= 13 || s[0] == 32)
+{
+  return (len(s) == 1 && ascii_space(s[0])) ||
+    string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, " ") || string_eq(s, "　") || string_eq(s, "﻿");
+}
+
+pub struct Span { start: i64, end: i64 }
+
+pub fn line_span(prompt: str) -> Span
+  ensures 0 <= result.start && result.start <= result.end && result.end <= len(prompt)
+  ensures is_char_boundary(prompt, result.start) && is_char_boundary(prompt, result.end)
+  ensures len(prompt) == 0 ==> result.start == 0 && result.end == 0
+  ensures len(prompt) == 1 && prompt[0] >= 33 ==> result.start == 0 && result.end == 1
+{
+  let mut start: i64 = 0;
+  while start < len(prompt)
+    invariant 0 <= start && start <= len(prompt) && is_char_boundary(prompt, start)
+    invariant len(prompt) == 1 && prompt[0] >= 33 ==> start == 0
+    decreases len(prompt) - start
+  {
+    let next: i64 = next_boundary(prompt, start);
+    if !js_space(subview(prompt, start, next)) { break; }
+    start = next;
+  }
+  let mut end: i64 = start;
+  let mut clip: i64 = start;
+  let mut units: i64 = 0;
+  let mut i: i64 = start;
+  while i < len(prompt) && prompt[i] != 10
+    invariant start <= end && end <= i && start <= clip && clip <= i && i <= len(prompt)
+    invariant is_char_boundary(prompt, i) && is_char_boundary(prompt, end) && is_char_boundary(prompt, clip)
+    invariant 0 <= units && units <= 2 * (i - start)
+    invariant len(prompt) == 1 && prompt[0] >= 33 && i == 1 ==> end == 1 && clip == 1
+    decreases len(prompt) - i
+  {
+    let next: i64 = next_boundary(prompt, i);
+    if prompt[i] >= 240 { units = units + 2; } else { units = units + 1; }
+    if units <= 200 { clip = next; }
+    if !js_space(subview(prompt, i, next)) { end = next; }
+    i = next;
+  }
+  if clip < end { end = clip; }
+  return Span { start: start, end: end };
+}
+
+pub fn prompt_line(prompt: str) -> String ! alloc
+  ensures len(result) <= len(prompt)
+  ensures len(prompt) == 1 && prompt[0] >= 33 ==> string_eq(result, prompt)
+{
+  let span: Span = line_span(prompt);
+  return string_from(subview(prompt, span.start, span.end));
+}
+
+pub fn event_code(name: str) -> i64
+  ensures 0 <= result && result <= 9
+  ensures (result == 1) == string_eq(name, "sessionstart")
+  ensures (result == 2) == string_eq(name, "userpromptsubmit")
+  ensures (result == 3) == string_eq(name, "posttooluse")
+  ensures (result == 4) == string_eq(name, "permissionrequest")
+  ensures (result == 5) == string_eq(name, "notification")
+  ensures (result == 6) == string_eq(name, "stop")
+  ensures (result == 7) == string_eq(name, "stopfailure")
+  ensures (result == 8) == string_eq(name, "agentturncomplete")
+  ensures (result == 9) == string_eq(name, "sessionend")
+{
+  if string_eq(name, "sessionstart") { return 1; }
+  if string_eq(name, "userpromptsubmit") { return 2; }
+  if string_eq(name, "posttooluse") { return 3; }
+  if string_eq(name, "permissionrequest") { return 4; }
+  if string_eq(name, "notification") { return 5; }
+  if string_eq(name, "stop") { return 6; }
+  if string_eq(name, "stopfailure") { return 7; }
+  if string_eq(name, "agentturncomplete") { return 8; }
+  if string_eq(name, "sessionend") { return 9; }
+  return 0;
+}
+
+pub struct EventUpdate {
+  changed: bool, set_cli: bool, started: i64, state: i64, state_at_set: bool,
+  set_last: bool, done_set: bool, first_prompt: bool
+}
+
+pub fn apply_event(code: i64, session: str, prompt: str, permission: bool, now: str,
+    has_cli: bool, cli: str, started: i64, state: i64, has_last: bool, last: str,
+    has_done: bool, done_at: str) -> EventUpdate
+  ensures result.set_cli == (code == 1 && len(session) > 0 && (!has_cli || !string_eq(cli, session)))
+  ensures code == 2 ==> result.started == 2
+  ensures result.set_cli ==> result.started == 1
+  ensures code != 2 && !result.set_cli ==> result.started == started
+  ensures code == 1 || (6 <= code && code <= 8) ==> result.state == 2
+  ensures code == 2 || (code == 3 && state == 3) ==> result.state == 1
+  ensures code == 4 || (code == 5 && permission) ==> result.state == 3
+  ensures code == 9 ==> result.state == 4
+  ensures (code < 1 || code > 9 || (code == 3 && state != 3) || (code == 5 && !permission)) ==> result.state == state
+  ensures result.state_at_set == (state != result.state)
+  ensures result.set_last == (code == 2 && len(prompt) > 0)
+  ensures result.done_set == (6 <= code && code <= 8)
+  ensures result.first_prompt == (result.set_last && started != 2)
+  ensures !result.set_last ==> result.changed == (result.set_cli || result.started != started || result.state_at_set || (result.done_set && (!has_done || !string_eq(done_at, now))))
+{
+  let mut next_started: i64 = started;
+  let mut next_state: i64 = state;
+  let mut set_cli: bool = false;
+  let mut set_last: bool = false;
+  let mut done_set: bool = false;
+  let mut first_prompt: bool = false;
+  let mut last_changed: bool = false;
+  if code == 1 {
+    set_cli = len(session) > 0 && (!has_cli || !string_eq(cli, session));
+    if set_cli { next_started = 1; }
+    next_state = 2;
+  } else if code == 2 {
+    next_started = 2;
+    set_last = len(prompt) > 0;
+    first_prompt = started != 2 && set_last;
+    if set_last {
+      let span: Span = line_span(prompt);
+      if span.start == span.end {
+        last_changed = has_last;
+      } else {
+        last_changed = !has_last || !string_eq(last, subview(prompt, span.start, span.end));
+      }
+    }
+    next_state = 1;
+  } else if code == 3 {
+    if state == 3 { next_state = 1; }
+  } else if code == 4 || (code == 5 && permission) {
+    next_state = 3;
+  } else if 6 <= code && code <= 8 {
+    next_state = 2;
+    done_set = true;
+  } else if code == 9 {
+    next_state = 4;
+  }
+  let state_at_set: bool = next_state != state;
+  let changed: bool = set_cli || next_started != started || state_at_set || last_changed
+    || (done_set && (!has_done || !string_eq(done_at, now)));
+  return EventUpdate { changed: changed, set_cli: set_cli, started: next_started, state: next_state,
+    state_at_set: state_at_set, set_last: set_last, done_set: done_set, first_prompt: first_prompt };
+}
+
+pub fn utf16_units(s: str) -> i64
+  ensures result == (count(k in 0..len(s): s[k] < 128 || s[k] >= 192) + count(k in 0..len(s): s[k] >= 240))
+{
+  let mut units: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s)
+    invariant units == count(k in 0..i: s[k] < 128 || s[k] >= 192) + count(k in 0..i: s[k] >= 240)
+    invariant 0 <= units && units <= 2 * i
+    decreases len(s) - i
+  {
+    let b: i64 = s[i];
+    if b < 128 || b >= 192 { units = units + 1; }
+    if b >= 240 { units = units + 1; }
+    i = i + 1;
+  }
+  return units;
+}
+
+pub fn filter_code(qt: i64, query: str, st: i64, source: str, kt: i64, kind: str,
+    hide: i64, unused: i64, restart: i64) -> i64
+  ensures 0 <= result && result <= 6
+  ensures ((result == 1) == (qt == 2 || (qt == 1 && (count(k in 0..len(query): query[k] < 128 || query[k] >= 192) + count(k in 0..len(query): query[k] >= 240)) > 200)))
+  ensures (result == 0 || result >= 2) ==> ((result == 2) == (st == 2 || (st == 1 && !(string_eq(source, "") || string_eq(source, "attachment") || string_eq(source, "result") || string_eq(source, "changed")))))
+  ensures (result == 0 || result >= 3) ==> ((result == 3) == (kt == 2 || (kt == 1 && (count(k in 0..len(kind): kind[k] < 128 || kind[k] >= 192) + count(k in 0..len(kind): kind[k] >= 240)) > 20)))
+  ensures (result == 0 || result >= 4) ==> ((result == 4) == (hide == 2))
+  ensures (result == 0 || result >= 5) ==> ((result == 5) == (unused == 2))
+  ensures (result == 0 || result >= 6) ==> ((result == 6) == (restart == 2))
+{
+  if qt == 2 || (qt == 1 && utf16_units(query) > 200) { return 1; }
+  if st == 2 || (st == 1 && !(string_eq(source, "") || string_eq(source, "attachment") || string_eq(source, "result") || string_eq(source, "changed"))) { return 2; }
+  if kt == 2 || (kt == 1 && utf16_units(kind) > 20) { return 3; }
+  if hide == 2 { return 4; }
+  if unused == 2 { return 5; }
+  if restart == 2 { return 6; }
+  return 0;
+}
+
+pub fn trimmed_query(query: str) -> String ! alloc
+  ensures len(result) <= len(query)
+  ensures len(query) == 1 && query[0] >= 33 ==> string_eq(result, query)
+{
+  let mut lo: i64 = 0;
+  let mut hi: i64 = len(query);
+  while lo < hi && ascii_space(query[lo])
+    invariant 0 <= lo && lo <= hi && is_char_boundary(query, lo)
+    invariant len(query) == 1 && query[0] >= 33 ==> lo == 0
+    decreases hi - lo
+  { lo = lo + 1; }
+  while lo < hi && ascii_space(query[hi - 1])
+    invariant lo <= hi && hi <= len(query) && is_char_boundary(query, hi)
+    invariant len(query) == 1 && query[0] >= 33 ==> hi == 1
+    decreases hi - lo
+  { hi = hi - 1; }
+  return string_from(subview(query, lo, hi));
+}
+
+pub fn since_kept(is_string: bool, since: str) -> bool
+  ensures result == (is_string && len(since) > 0 && (count(k in 0..len(since): since[k] < 128 || since[k] >= 192) + count(k in 0..len(since): since[k] >= 240)) <= 200)
+{
+  return is_string && len(since) > 0 && utf16_units(since) <= 200;
+}
+
+fn push_lower(take out: String, s: str) -> String ! alloc
+  requires len(out) + len(s) <= 1099511627773
+  ensures len(result) == len(out) + len(s)
+  ensures len(s) == 0 ==> string_eq(result, out)
+{
+  let mut res: String = move out;
+  let base: i64 = len(res);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= start && start <= i && i <= len(s) && is_char_boundary(s, start)
+    invariant len(res) == base + start
+    invariant len(s) == 0 ==> string_eq(res, out)
+    decreases len(s) - i
+  {
+    let b: i64 = s[i];
+    if 65 <= b && b <= 90 {
+      res = string_push_str(move res, subview(s, start, i));
+      res = string_push_char(move res, b + 32);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  return string_push_str(move res, subview(s, start, len(s)));
+}
+
+pub fn copy_key(session: str, attachment: str) -> String ! alloc
+  requires len(session) + len(attachment) + 1 <= 1099511627773
+  ensures len(result) == len(session) + len(attachment) + 1
+  ensures len(session) == 0 && len(attachment) == 0 ==> string_eq(result, "/")
+{
+  let mut out: String = push_lower(string_with_capacity(len(session) + len(attachment) + 1), session);
+  out = string_push_str(move out, "/");
+  return push_lower(move out, attachment);
+}
+
+fn id_byte_ok(b: i64, i: i64) -> bool
+  ensures result == (((i == 8 || i == 13 || i == 18 || i == 23) && b == 45) || (!(i == 8 || i == 13 || i == 18 || i == 23) && (48 <= b && b <= 57 || 65 <= b && b <= 70 || 97 <= b && b <= 102)))
+{
+  if i == 8 || i == 13 || i == 18 || i == 23 { return b == 45; }
+  return 48 <= b && b <= 57 || 65 <= b && b <= 70 || 97 <= b && b <= 102;
+}
+
+pub fn id_ok(s: str) -> bool
+  ensures result == (len(s) == 36 && (forall k in 0..len(s): (((k == 8 || k == 13 || k == 18 || k == 23) && s[k] == 45) || (!(k == 8 || k == 13 || k == 18 || k == 23) && (48 <= s[k] && s[k] <= 57 || 65 <= s[k] && s[k] <= 70 || 97 <= s[k] && s[k] <= 102)))))
+{
+  if len(s) != 36 { return false; }
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s)
+    invariant forall k in 0..i: (((k == 8 || k == 13 || k == 18 || k == 23) && s[k] == 45) || (!(k == 8 || k == 13 || k == 18 || k == 23) && (48 <= s[k] && s[k] <= 57 || 65 <= s[k] && s[k] <= 70 || 97 <= s[k] && s[k] <= 102)))
+    decreases len(s) - i
+  {
+    if !id_byte_ok(s[i], i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn unused_targets(sessions: Vec<String>, attachments: Vec<String>, names: Vec<String>) -> Vec<i64> ! alloc
+  ensures 1 <= len(result) && len(result) <= 501
+  ensures (result[0] == 1) == (len(sessions) == 0 && len(attachments) == 0 && len(names) == 0)
+  ensures (result[0] == 2) == (len(sessions) == len(names) && len(attachments) == len(names) && len(names) > 500)
+  ensures len(sessions) != len(names) || len(attachments) != len(names) ==> result[0] == 3
+  ensures 0 <= result[0] && result[0] <= 3
+  ensures len(sessions) == 1 && len(attachments) == 1 && len(names) == 1
+    && (len(sessions[0]) == 36 && (forall k in 0..36: (((k == 8 || k == 13 || k == 18 || k == 23) && sessions[0][k] == 45) || (!(k == 8 || k == 13 || k == 18 || k == 23) && (48 <= sessions[0][k] && sessions[0][k] <= 57 || 65 <= sessions[0][k] && sessions[0][k] <= 70 || 97 <= sessions[0][k] && sessions[0][k] <= 102)))))
+    && (len(attachments[0]) == 36 && (forall k in 0..36: (((k == 8 || k == 13 || k == 18 || k == 23) && attachments[0][k] == 45) || (!(k == 8 || k == 13 || k == 18 || k == 23) && (48 <= attachments[0][k] && attachments[0][k] <= 57 || 65 <= attachments[0][k] && attachments[0][k] <= 70 || 97 <= attachments[0][k] && attachments[0][k] <= 102)))))
+    && len(names[0]) == 1 ==> result[0] == 0
+  ensures forall k in 1..len(result): 0 <= result[k] && result[k] < len(names)
+  ensures forall k in 2..len(result): result[k - 1] < result[k]
+  ensures result[0] != 0 ==> len(result) == 1
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if len(sessions) != len(attachments) || len(sessions) != len(names) {
+    return vec_push::<i64>(move out, 3);
+  }
+  if len(names) == 0 { return vec_push::<i64>(move out, 1); }
+  if len(names) > 500 { return vec_push::<i64>(move out, 2); }
+  out = vec_push::<i64>(move out, 0);
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    invariant 1 <= len(out) && len(out) <= i + 1 && out[0] == 0
+    invariant len(seen) + 1 == len(out)
+    invariant forall k in 1..len(out): 0 <= out[k] && out[k] < i
+    invariant forall k in 2..len(out): out[k - 1] < out[k]
+    decreases len(names) - i
+  {
+    let session: ref str = vec_get::<String>(sessions, i);
+    let attachment: ref str = vec_get::<String>(attachments, i);
+    let name: ref str = vec_get::<String>(names, i);
+    if !id_ok(session) || !id_ok(attachment) || len(name) == 0 || utf16_units(name) > 255 {
+      let rejected: Vec<i64> = vec_new::<i64>();
+      return vec_push::<i64>(move rejected, 3);
+    }
+    let key: String = copy_key(session, attachment);
+    let added: bool = set_insert::<String>(inout seen, move key);
+    if added { out = vec_push::<i64>(move out, i); }
+    i = i + 1;
+  }
+  return move out;
+}
