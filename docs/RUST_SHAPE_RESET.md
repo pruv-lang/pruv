@@ -559,6 +559,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-GX bench/l3/auditrow: audit record cleaning, retention and page selection ported (Lair 16373fdf); 3340 cases 0 unexplained differences on rs/rust and rs/llvm (38 known), mutants 5/5; perf smoke only, owed to REMEAS (rs/rust 1.03x / 1.02x).
 - e65 (cont.): LMAP-GZ ledgergate: temp-ledger.ts draft / receipt state gates ported (23 fns), shape diff 0, rs/rust + rs/llvm 0 differences on 11,989 cases, 8/8 mutants rejected; smoke 1.01-1.18x, owed to REMEAS-n.
 - e65 (cont.): LMAP-GY bench/l3/iconpath: icon attribute value checks ported (Lair 16373fdf src/logic/icon-pack.ts); 6122 cases 0 differences on rs/rust and rs/llvm, mutants 5/5; perf smoke only (0.73-0.92x), owed to REMEAS.
+- e65 (cont.): LMAP-HA rewindgate (rewind / restore input gates, Lair 16373fdf): ported on both back ends, 3,604 cases 0 unexplained, 8/8 mutants, structure 0; smoke PC Linux 0.96-1.03x, owed to REMEAS-n; proof gap LMAPHA-G1.
 
 ## 9. Toward replacing Lair
 
