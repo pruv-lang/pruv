@@ -560,6 +560,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-GZ ledgergate: temp-ledger.ts draft / receipt state gates ported (23 fns), shape diff 0, rs/rust + rs/llvm 0 differences on 11,989 cases, 8/8 mutants rejected; smoke 1.01-1.18x, owed to REMEAS-n.
 - e65 (cont.): LMAP-GY bench/l3/iconpath: icon attribute value checks ported (Lair 16373fdf src/logic/icon-pack.ts); 6122 cases 0 differences on rs/rust and rs/llvm, mutants 5/5; perf smoke only (0.73-0.92x), owed to REMEAS.
 - e65 (cont.): LMAP-HA rewindgate (rewind / restore input gates, Lair 16373fdf): ported on both back ends, 3,604 cases 0 unexplained, 8/8 mutants, structure 0; smoke PC Linux 0.96-1.03x, owed to REMEAS-n; proof gap LMAPHA-G1.
+- e65 (cont.): LMAP-HB ported participant-send, attention order, hidden-window and schedule-origin gates to bench/l3/sendgates (7fbbb6ec): 3,351 cases 0 unexplained diffs on rs/rust and rs/llvm, mutants 5/5; smoke 0.74-1.34 rs/rust, rs/llvm participant_code 4.4x (non-inlined entry, LMAPEH-P1/LMAPEN-P1 family); cells over 1.0x owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
