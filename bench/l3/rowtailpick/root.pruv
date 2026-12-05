@@ -1,0 +1,311 @@
+pub fn keyed_end(line: str) -> i64
+    ensures len(line) >= 2 && line[len(line) - 2] == 58 && line[len(line) - 1] == 32 ==> result == len(line) - 2
+    ensures len(line) < 2 || line[len(line) - 2] != 58 || line[len(line) - 1] != 32 ==> result == len(line)
+{
+    let n: i64 = len(line);
+    if n >= 2 && line[n - 2] == 58 && line[n - 1] == 32 { return n - 2; }
+    return n;
+}
+
+pub fn tool_key_code(kind: i64, action: i64) -> i64
+    ensures kind == 0 && 0 <= action && action <= 2 ==> result == action + 1
+    ensures kind == 0 && (action < 0 || action > 2) ==> result == 4
+    ensures 1 <= kind && kind <= 4 ==> result == kind + 4
+    ensures kind < 0 || kind > 4 ==> result == 0
+{
+    if kind == 0 {
+        if action == 0 { return 1; }
+        if action == 1 { return 2; }
+        if action == 2 { return 3; }
+        return 4;
+    }
+    if kind == 1 { return 5; }
+    if kind == 2 { return 6; }
+    if kind == 3 { return 7; }
+    if kind == 4 { return 8; }
+    return 0;
+}
+
+fn text_before(a: str, b: str) -> bool
+    ensures result == ((exists k in 0..len(a): k < len(b) && a[k] < b[k] && (forall j in 0..k: a[j] == b[j]))
+        || (len(a) < len(b) && (forall j in 0..len(a): a[j] == b[j])))
+{
+    let mut i: i64 = 0;
+    while i < len(a) && i < len(b)
+        invariant 0 <= i && i <= len(a) && i <= len(b)
+        invariant forall j in 0..i: a[j] == b[j]
+        decreases len(a) - i
+    {
+        let left: i64 = a[i];
+        let right: i64 = b[i];
+        if left != right { return left < right; }
+        i = i + 1;
+    }
+    return len(a) < len(b);
+}
+
+pub fn earliest_pending(statuses: [i64], created: Vec<String>) -> i64
+    ensures len(statuses) != len(created) ==> result == -1
+    ensures len(statuses) == len(created) ==> (-1 <= result && result < len(statuses) &&
+        (result == -1 || statuses[result] == 0) &&
+        (result != -1 || (forall k in 0..len(statuses): statuses[k] != 0)))
+{
+    if len(statuses) != len(created) { return -1; }
+    let mut best: i64 = -1;
+    let mut i: i64 = 0;
+    while i < len(statuses)
+        invariant 0 <= i && i <= len(statuses)
+        invariant -1 <= best && best < i
+        invariant best == -1 || statuses[best] == 0
+        invariant best != -1 || (forall k in 0..i: statuses[k] != 0)
+        decreases len(statuses) - i
+    {
+        if statuses[i] == 0 && (best == -1 ||
+            text_before(vec_get::<String>(created, i), vec_get::<String>(created, best))) {
+            best = i;
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+pub fn agent_pick(kinds: [i64], statuses: [i64]) -> Vec<i64> ! alloc
+    ensures len(result) == 2
+    ensures len(kinds) != len(statuses) ==> (result[0] == 0 && result[1] == -1)
+    ensures len(kinds) == 1 && len(statuses) == 1 &&
+        kinds[0] == 5 && statuses[0] == 0 ==> (result[0] == 1 && result[1] == 0)
+    ensures len(kinds) == len(statuses) ==> (
+        0 <= result[0] && result[0] <= len(kinds) &&
+        -1 <= result[1] && result[1] < len(kinds) &&
+        (result[0] == 0) == (result[1] == -1) &&
+        (result[1] == -1 || (kinds[result[1]] == 5 && statuses[result[1]] == 0)) &&
+        (forall k in result[1] + 1..len(kinds): kinds[k] != 5 || statuses[k] != 0))
+{
+    let mut count: i64 = 0;
+    let mut last: i64 = -1;
+    if len(kinds) == len(statuses) {
+        let mut i: i64 = 0;
+        while i < len(kinds)
+            invariant 0 <= i && i <= len(kinds)
+            invariant 0 <= count && count <= i
+            invariant -1 <= last && last < i && (count == 0) == (last == -1)
+            invariant last == -1 || (kinds[last] == 5 && statuses[last] == 0)
+            invariant forall k in last + 1..i: kinds[k] != 5 || statuses[k] != 0
+            decreases len(kinds) - i
+        {
+            if kinds[i] == 5 && statuses[i] == 0 {
+                count = count + 1;
+                last = i;
+            }
+            i = i + 1;
+        }
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, count);
+    out = vec_push::<i64>(move out, last);
+    return move out;
+}
+
+pub fn last_running(kinds: [i64], statuses: [i64]) -> i64
+    ensures len(kinds) != len(statuses) ==> result == -1
+    ensures len(kinds) == len(statuses) ==> (
+        -1 <= result && result < len(kinds) &&
+        (result == -1 || (statuses[result] == 0 && tool_key_code(kinds[result], 3) != 0)) &&
+        (forall k in result + 1..len(kinds): statuses[k] != 0 || tool_key_code(kinds[k], 3) == 0))
+{
+    if len(kinds) != len(statuses) { return -1; }
+    let mut i: i64 = len(kinds);
+    while i > 0
+        invariant 0 <= i && i <= len(kinds)
+        invariant forall k in i..len(kinds): statuses[k] != 0 || tool_key_code(kinds[k], 3) == 0
+        decreases i
+    {
+        i = i - 1;
+        if statuses[i] != 0 { continue; }
+        if tool_key_code(kinds[i], 3) == 0 { continue; }
+        return i;
+    }
+    return -1;
+}
+
+pub fn running_code(has_approval: bool, approval_is_question: bool, agents: i64,
+                    agent_titled_i18n: bool, tool: i64, tool_titled_i18n: bool,
+                    has_progress: bool) -> i64
+    ensures has_approval && approval_is_question ==> result == 0
+    ensures has_approval && !approval_is_question ==> result == 1
+    ensures !has_approval && agents == 1 && agent_titled_i18n ==> result == 2
+    ensures !has_approval && agents > 1 && agent_titled_i18n ==> result == 3
+    ensures !has_approval && agents == 1 && !agent_titled_i18n ==> result == 4
+    ensures !has_approval && agents > 1 && !agent_titled_i18n ==> result == 5
+    ensures !has_approval && agents <= 0 && tool != 0 && tool_titled_i18n ==> result == 6
+    ensures !has_approval && agents <= 0 && tool != 0 && !tool_titled_i18n ==> result == 7
+    ensures !has_approval && agents <= 0 && tool == 0 && has_progress ==> result == 8
+    ensures !has_approval && agents <= 0 && tool == 0 && !has_progress ==> result == 9
+{
+    if has_approval {
+        if approval_is_question { return 0; }
+        return 1;
+    }
+    if agents > 0 {
+        if agent_titled_i18n {
+            if agents == 1 { return 2; }
+            return 3;
+        }
+        if agents == 1 { return 4; }
+        return 5;
+    }
+    if tool != 0 {
+        if tool_titled_i18n { return 6; }
+        return 7;
+    }
+    if has_progress { return 8; }
+    return 9;
+}
+
+pub fn streaming(turn_status: i64) -> bool
+    ensures result == (turn_status == 0 || turn_status == 1 || turn_status == 2)
+{
+    return turn_status == 0 || turn_status == 1 || turn_status == 2;
+}
+
+fn space(b: i64) -> bool
+    ensures result == (b == 32 || b == 9 || (b >= 11 && b <= 13))
+{
+    return b == 32 || b == 9 || (b >= 11 && b <= 13);
+}
+
+fn fence(reply: str, i: i64, end: i64) -> bool
+    requires 0 <= i && i <= end && end <= len(reply)
+    ensures result == (end - i >= 3 && (reply[i] == 96 || reply[i] == 126) &&
+        reply[i + 1] == reply[i] && reply[i + 2] == reply[i])
+{
+    if end - i < 3 { return false; }
+    let b: i64 = reply[i];
+    return (b == 96 || b == 126) && reply[i + 1] == b && reply[i + 2] == b;
+}
+
+pub fn drop_fence_lines(reply: str) -> String ! alloc
+    ensures len(result) <= len(reply)
+    ensures len(reply) <= 2 ==> (len(result) == len(reply) &&
+        (forall k in 0..len(reply): result[k] == reply[k]))
+{
+    let n: i64 = len(reply);
+    let mut out: String = string_with_capacity(n);
+    let mut kept: bool = false;
+    let mut start: i64 = 0;
+    let mut prefix: i64 = 0;
+    let mut end: i64 = 0;
+    while end <= n
+        invariant 0 <= start && start <= prefix && prefix <= end && end <= n
+        invariant forall k in start..prefix: space(reply[k])
+        invariant prefix == end || !space(reply[prefix])
+        invariant len(out) <= start && (!kept || len(out) < start)
+        invariant len(out) == 0 || kept
+        invariant n > 2 || start == 0 || (kept && len(out) == start - 1)
+        invariant n > 2 || (forall k in 0..len(out): out[k] == reply[k])
+        invariant start == 0 || reply[start - 1] == 10
+        decreases n - end
+    {
+        if end == n || reply[end] == 10 {
+            if !fence(reply, prefix, end) {
+                if kept { out = string_push_str(move out, "\n"); }
+                out = string_push_str(move out, subview(reply, start, end));
+                kept = true;
+            }
+            if end == n { return move out; }
+            start = end + 1;
+            prefix = start;
+        } else if prefix == end && space(reply[end]) {
+            prefix = prefix + 1;
+        }
+        end = end + 1;
+    }
+    return move out;
+}
+
+pub fn preview_code(has_turn: bool, turn_status: i64, has_reply: bool, has_error: bool,
+                    attention_has_question: bool) -> i64
+    ensures !has_turn ==> result == 0
+    ensures has_turn && turn_status == 2 && attention_has_question ==> result == 1
+    ensures has_turn && turn_status == 2 && !attention_has_question ==> result == 2
+    ensures has_turn && turn_status == 3 && has_error ==> result == 3
+    ensures has_turn && turn_status == 3 && !has_error ==> result == 4
+    ensures has_turn && turn_status != 2 && turn_status != 3 && has_reply ==> result == 5
+    ensures has_turn && turn_status == 0 && !has_reply ==> result == 6
+    ensures has_turn && turn_status == 1 && !has_reply ==> result == 7
+    ensures has_turn && turn_status == 4 && !has_reply ==> result == 8
+    ensures has_turn && turn_status == 5 && !has_reply ==> result == 9
+    ensures has_turn && (turn_status < 0 || turn_status >= 6) && !has_reply ==> result == 10
+{
+    if !has_turn { return 0; }
+    if turn_status == 2 {
+        if attention_has_question { return 1; }
+        return 2;
+    }
+    if turn_status == 3 {
+        if has_error { return 3; }
+        return 4;
+    }
+    if has_reply { return 5; }
+    if turn_status == 0 { return 6; }
+    if turn_status == 1 { return 7; }
+    if turn_status == 4 { return 8; }
+    if turn_status == 5 { return 9; }
+    return 10;
+}
+
+pub fn attention_has(kinds: [i64], code: i64) -> bool
+    ensures result == (exists k in 0..len(kinds): kinds[k] == code)
+{
+    let mut i: i64 = 0;
+    while i < len(kinds)
+        invariant 0 <= i && i <= len(kinds)
+        invariant forall k in 0..i: kinds[k] != code
+        decreases len(kinds) - i
+    {
+        if kinds[i] == code { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn deepest_project(roots_contain: [i64], path_unit_lens: [i64]) -> i64
+    ensures len(roots_contain) != len(path_unit_lens) ==> result == -1
+    ensures len(roots_contain) == len(path_unit_lens) ==> (
+        -1 <= result && result < len(roots_contain) &&
+        (result == -1 || roots_contain[result] == 1) &&
+        (forall k in 0..len(roots_contain): roots_contain[k] != 1 ||
+            (result >= 0 && path_unit_lens[k] <= path_unit_lens[result] &&
+            (k >= result || path_unit_lens[k] < path_unit_lens[result]))))
+{
+    if len(roots_contain) != len(path_unit_lens) { return -1; }
+    let mut best: i64 = -1;
+    let mut i: i64 = 0;
+    while i < len(roots_contain)
+        invariant 0 <= i && i <= len(roots_contain)
+        invariant -1 <= best && best < i
+        invariant best == -1 || roots_contain[best] == 1
+        invariant forall k in 0..i: roots_contain[k] != 1 ||
+            (best >= 0 && path_unit_lens[k] <= path_unit_lens[best] &&
+            (k >= best || path_unit_lens[k] < path_unit_lens[best]))
+        decreases len(roots_contain) - i
+    {
+        if roots_contain[i] == 1 && (best == -1 || path_unit_lens[i] > path_unit_lens[best]) {
+            best = i;
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+pub fn worktree_origin_code(has_worktree: bool, record_registered: bool, has_root: bool, best: i64) -> i64
+    ensures !has_worktree ==> result == 0
+    ensures has_worktree && record_registered ==> result == 1
+    ensures has_worktree && !record_registered && has_root && best >= 0 ==> result == 2
+    ensures has_worktree && !record_registered && (!has_root || best < 0) ==> result == 3
+{
+    if !has_worktree { return 0; }
+    if record_registered { return 1; }
+    if has_root && best >= 0 { return 2; }
+    return 3;
+}
