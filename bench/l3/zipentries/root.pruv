@@ -1,0 +1,534 @@
+fn eocd_signature() -> i64
+    ensures result == 101010256
+{ return 101010256; }
+fn central_signature() -> i64
+    ensures result == 33639248
+{ return 33639248; }
+fn local_signature() -> i64
+    ensures result == 67324752
+{ return 67324752; }
+fn descriptor_signature() -> i64
+    ensures result == 134695760
+{ return 134695760; }
+fn eocd_size() -> i64
+    ensures result == 22
+{ return 22; }
+fn max_eocd_search() -> i64
+    ensures result == 65557
+{ return 65557; }
+fn central_fixed() -> i64
+    ensures result == 46
+{ return 46; }
+fn local_fixed() -> i64
+    ensures result == 30
+{ return 30; }
+fn max_link_target() -> i64
+    ensures result == 1024
+{ return 1024; }
+fn max_link_data() -> i64
+    ensures result == 2048
+{ return 2048; }
+fn extra_unix() -> i64
+    ensures result == 22613
+{ return 22613; }
+fn extra_time() -> i64
+    ensures result == 21589
+{ return 21589; }
+fn extra_uid_gid() -> i64
+    ensures result == 30837
+{ return 30837; }
+
+fn u16_at(data: [u8], pos: i64) -> i64
+    requires 0 <= pos && pos + 2 <= len(data)
+    ensures result == i64(data[pos]) + 256 * i64(data[pos + 1])
+    ensures 0 <= result && result <= 65535
+{
+    return i64(data[pos]) + 256 * i64(data[pos + 1]);
+}
+
+fn u32_at(data: [u8], pos: i64) -> i64
+    requires 0 <= pos && pos + 4 <= len(data)
+    ensures result == i64(data[pos]) + 256 * i64(data[pos + 1]) + 65536 * i64(data[pos + 2]) + 16777216 * i64(data[pos + 3])
+    ensures 0 <= result && result <= 4294967295
+{
+    return u16_at(data, pos) + 65536 * u16_at(data, pos + 2);
+}
+
+fn valid_utf8(data: [u8], start: i64, end: i64) -> bool
+    requires 0 <= start && start <= end && end <= len(data)
+    ensures start == end ==> result
+    ensures end == start + 1 ==> (result == (data[start] < 128))
+{
+    let mut pos: i64 = start;
+    while pos < end
+        invariant start <= pos && pos <= end
+        invariant end == start + 1 && pos != start ==> data[start] < 128
+        decreases end - pos
+    {
+        let first: u8 = data[pos];
+        if first < 128 {
+            pos = pos + 1;
+            continue;
+        }
+        if first < 194 || first > 244 || end - pos < 2 { return false; }
+        let second: u8 = data[pos + 1];
+        if second < 128 || second > 191 { return false; }
+        if first < 224 {
+            pos = pos + 2;
+            continue;
+        }
+        if (first == 224 && second < 160) || (first == 237 && second > 159)
+            || (first == 240 && second < 144) || (first == 244 && second > 143)
+            || end - pos < 3 { return false; }
+        let third: u8 = data[pos + 2];
+        if third < 128 || third > 191 { return false; }
+        if first < 240 {
+            pos = pos + 3;
+            continue;
+        }
+        if end - pos < 4 { return false; }
+        let fourth: u8 = data[pos + 3];
+        if fourth < 128 || fourth > 191 { return false; }
+        pos = pos + 4;
+    }
+    return true;
+}
+
+pub fn check_extra(data: [u8], start: i64, end: i64) -> i64
+    requires 0 <= start && start <= end && end <= len(data)
+    ensures result == 0 || result == 1 || result == 3
+    ensures start == end ==> result == 0
+    ensures start < end && end - start < 4 ==> result == 1
+{
+    let mut pos: i64 = start;
+    while pos < end
+        invariant start <= pos && pos <= end
+        invariant end - start < 4 ==> pos == start
+        decreases end - pos
+    {
+        if end - pos < 4 { return 1; }
+        let id: i64 = u16_at(data, pos);
+        let size: i64 = u16_at(data, pos + 2);
+        if size > end - pos - 4 { return 1; }
+        pos = pos + 4 + size;
+        if id != extra_unix() && id != extra_time() && id != extra_uid_gid() { return 3; }
+    }
+    return 0;
+}
+
+pub fn find_end_record(data: [u8]) -> i64
+    ensures result == -1 || (result == len(data) - 22 && len(data) >= 22)
+    ensures len(data) < 22 ==> result == -1
+    ensures len(data) == 22 ==> ((result == 0) == (data[0] == 80 && data[1] == 75 && data[2] == 5 && data[3] == 6 && data[20] == 0 && data[21] == 0))
+{
+    let size: i64 = len(data);
+    if size < eocd_size() { return -1; }
+    let mut length: i64 = size;
+    if length > max_eocd_search() { length = max_eocd_search(); }
+    let start: i64 = size - length;
+    let mut pos: i64 = size - eocd_size();
+    while pos >= start
+        invariant start <= pos && pos <= size - 22
+        invariant len(data) == 22 ==> pos == 0
+        decreases pos - start
+    {
+        if u32_at(data, pos) == eocd_signature() {
+            let comment: i64 = u16_at(data, pos + 20);
+            if eocd_size() + comment == size - pos {
+                if comment != 0 { return -1; }
+                return pos;
+            }
+        }
+        if pos == start { break; }
+        pos = pos - 1;
+    }
+    return -1;
+}
+
+pub fn link_check(raw: [u8], original_size: i64) -> i64
+    ensures result == 0 || result == 7
+    ensures len(raw) != original_size ==> result == 7
+    ensures len(raw) == 0 && original_size == 0 ==> result == 0
+    ensures len(raw) == 1 && original_size == 1 ==> ((result == 0) == (raw[0] < 128))
+{
+    if len(raw) != original_size || !valid_utf8(raw, 0, len(raw)) { return 7; }
+    return 0;
+}
+
+fn names_equal(data: [u8], a: i64, b: i64, length: i64) -> bool
+    requires 0 <= a && 0 <= b && 0 <= length && a + length <= len(data) && b + length <= len(data)
+    ensures result == (forall j in 0..length: data[a + j] == data[b + j])
+{
+    let mut i: i64 = 0;
+    while i < length
+        invariant 0 <= i && i <= length
+        invariant forall j in 0..i: data[a + j] == data[b + j]
+        decreases length - i
+    {
+        if data[a + i] != data[b + i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn descriptor_matches(data: [u8], base: i64, crc: i64, compressed: i64, original: i64) -> bool
+    requires 0 <= base && base + 12 <= len(data)
+{
+    return u32_at(data, base) == crc && u32_at(data, base + 4) == compressed
+        && u32_at(data, base + 8) == original;
+}
+
+fn entry_kind(host: u8, external: i64, slashed: bool) -> i64
+    requires 0 <= external && external <= 4294967295
+    ensures result == -1 || (0 <= result && result <= 2)
+{
+    let mut kind: i64 = 0;
+    if slashed { kind = 1; }
+    let upper: i64 = external / 65536;
+    if host == 3 {
+        let mode: i64 = upper / 4096;
+        if mode == 10 { kind = 2; }
+        else if mode == 4 { kind = 1; }
+        else if mode == 8 { kind = 0; }
+        else if mode != 0 { return -1; }
+    } else if upper != 0 { return -1; }
+    if (kind == 1) != slashed { return -1; }
+    return kind;
+}
+
+fn span_end(data: [u8], local: i64, data_start: i64, central: i64, flags: i64, crc: i64, compressed: i64, original: i64) -> i64
+    requires 0 <= local && local + 30 <= data_start && data_start <= central && central <= len(data)
+    requires 0 <= compressed && compressed <= 4294967295
+    requires 0 <= flags && flags <= 65535
+    ensures result == -1 || result == -6 || result >= 0
+{
+    let mut data_end: i64 = data_start + compressed;
+    if flags / 8 % 2 == 0 {
+        if u32_at(data, local + 14) != crc || u32_at(data, local + 18) != compressed
+            || u32_at(data, local + 22) != original {
+            return -6;
+        }
+    } else {
+        if data_end + 12 > central { return -1; }
+        let signed: bool = data_end + 16 <= central && u32_at(data, data_end) == descriptor_signature()
+            && descriptor_matches(data, data_end + 4, crc, compressed, original);
+        if signed { data_end = data_end + 16; }
+        else {
+            if !descriptor_matches(data, data_end, crc, compressed, original) { return -6; }
+            data_end = data_end + 12;
+        }
+    }
+    return data_end;
+}
+
+fn entry_link_ok(data: [u8], method: i64, compressed: i64, original: i64, data_start: i64, central: i64) -> bool
+    requires 0 <= data_start && data_start <= central && central <= len(data)
+    requires 0 <= compressed && compressed <= 4294967295
+    ensures original == 0 || original > 1024 || compressed > 2048 || data_start + compressed > central ==> !result
+    ensures method != 0 && method != 8 ==> !result
+{
+    if original == 0 || original > max_link_target()
+        || compressed > max_link_data() || data_start + compressed > central {
+        return false;
+    }
+    if method == 0 {
+        if compressed != original || link_check(subview(data, data_start, data_start + compressed), original) != 0 {
+            return false;
+        }
+    } else if method != 8 { return false; }
+    return true;
+}
+
+fn contiguous(take starts0: Vec<i64>, take ends0: Vec<i64>, limit: i64) -> bool ! alloc
+    requires len(starts0) == len(ends0) && len(starts0) <= 65535
+    ensures len(starts0) == 0 ==> (result == (limit == 0))
+{
+    let mut starts: Vec<i64> = move starts0;
+    let mut ends: Vec<i64> = move ends0;
+    let n: i64 = len(starts);
+    let mut width: i64 = 1;
+    while width < n
+        invariant 1 <= width && width <= 131070
+        invariant len(starts) == n && len(ends) == n
+        decreases n + 131070 - width
+    {
+        let mut sorted_starts: Vec<i64> = vec_new::<i64>();
+        vec_reserve::<i64>(inout sorted_starts, n);
+        let mut sorted_ends: Vec<i64> = vec_new::<i64>();
+        vec_reserve::<i64>(inout sorted_ends, n);
+        let mut lo: i64 = 0;
+        while lo < n
+            invariant 0 <= lo && lo <= n
+            invariant len(sorted_starts) == lo && len(sorted_ends) == lo
+            decreases n - lo
+        {
+            let mut mid: i64 = lo + width;
+            if mid > n { mid = n; }
+            let mut hi: i64 = mid + width;
+            if hi > n { hi = n; }
+            let mut left: i64 = lo;
+            let mut right: i64 = mid;
+            while left < mid || right < hi
+                invariant lo <= left && left <= mid && mid <= right && right <= hi
+                invariant len(sorted_starts) == lo + (left - lo) + (right - mid)
+                invariant len(sorted_ends) == len(sorted_starts)
+                decreases (mid - left) + (hi - right)
+            {
+                let mut index: i64 = right;
+                if left < mid && (right == hi || vec_get::<i64>(starts, left) <= vec_get::<i64>(starts, right)) {
+                    index = left;
+                    left = left + 1;
+                } else {
+                    right = right + 1;
+                }
+                sorted_starts = vec_push::<i64>(move sorted_starts, vec_get::<i64>(starts, index));
+                sorted_ends = vec_push::<i64>(move sorted_ends, vec_get::<i64>(ends, index));
+            }
+            lo = hi;
+        }
+        starts = move sorted_starts;
+        ends = move sorted_ends;
+        width = width * 2;
+    }
+    let mut cursor: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n
+        invariant i == 0 ==> cursor == 0
+        decreases n - i
+    {
+        if vec_get::<i64>(starts, i) != cursor { return false; }
+        cursor = vec_get::<i64>(ends, i);
+        i = i + 1;
+    }
+    return cursor == limit;
+}
+
+fn status(code: i64) -> Vec<i64> ! alloc
+    ensures len(result) == 4
+    ensures result[0] == code && result[1] == 0 && result[2] == 0 && result[3] == 0
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 4);
+    out = vec_push::<i64>(move out, code);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+    return move out;
+}
+
+fn append_column(take out0: Vec<i64>, column: Vec<i64>) -> Vec<i64> ! alloc
+    requires 4 <= len(out0) && len(out0) + len(column) <= 589819
+    ensures len(result) == len(out0) + len(column)
+    ensures result[0] == out0[0] && result[1] == out0[1] && result[2] == out0[2] && result[3] == out0[3]
+{
+    let initial: i64 = len(out0);
+    let code: i64 = vec_get::<i64>(out0, 0);
+    let start: i64 = vec_get::<i64>(out0, 1);
+    let end: i64 = vec_get::<i64>(out0, 2);
+    let count: i64 = vec_get::<i64>(out0, 3);
+    let mut out: Vec<i64> = move out0;
+    let mut k: i64 = 0;
+    while k < len(column)
+        invariant 0 <= k && k <= len(column)
+        invariant len(out) == initial + k
+        invariant out[0] == code && out[1] == start && out[2] == end && out[3] == count
+        decreases len(column) - k
+    {
+        out = vec_push::<i64>(move out, vec_get::<i64>(column, k));
+        k = k + 1;
+    }
+    return move out;
+}
+
+fn pack(code: i64, name_start: i64, name_end: i64, index: i64,
+    name_starts: Vec<i64>,
+    name_ends: Vec<i64>,
+    kinds: Vec<i64>,
+    methods: Vec<i64>,
+    compressed_sizes: Vec<i64>,
+    original_sizes: Vec<i64>,
+    crcs: Vec<i64>,
+    local_offsets: Vec<i64>,
+    data_starts: Vec<i64>) -> Vec<i64> ! alloc
+    requires 0 <= index && index <= 65534
+    requires len(name_starts) == index
+    requires len(name_ends) == index
+    requires len(kinds) == index
+    requires len(methods) == index
+    requires len(compressed_sizes) == index
+    requires len(original_sizes) == index
+    requires len(crcs) == index
+    requires len(local_offsets) == index
+    requires len(data_starts) == index
+    ensures len(result) == 4 + 9 * index
+    ensures result[0] == code && result[1] == name_start && result[2] == name_end && result[3] == index
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 4 + 9 * index);
+    out = vec_push::<i64>(move out, code);
+    out = vec_push::<i64>(move out, name_start);
+    out = vec_push::<i64>(move out, name_end);
+    out = vec_push::<i64>(move out, index);
+    out = append_column(move out, name_starts);
+    out = append_column(move out, name_ends);
+    out = append_column(move out, kinds);
+    out = append_column(move out, methods);
+    out = append_column(move out, compressed_sizes);
+    out = append_column(move out, original_sizes);
+    out = append_column(move out, crcs);
+    out = append_column(move out, local_offsets);
+    out = append_column(move out, data_starts);
+    return move out;
+}
+
+pub fn read_entries(data: [u8]) -> Vec<i64> ! alloc
+    ensures len(result) >= 4
+    ensures len(data) < 22 ==> (len(result) == 4 && result[0] == 1 && result[1] == 0 && result[2] == 0 && result[3] == 0)
+    ensures len(data) == 22 && data[0] == 80 && data[1] == 75 && data[2] == 5 && data[3] == 6
+        && (forall j in 4..22: data[j] == 0) ==> (len(result) == 4 && result[0] == 0)
+    ensures result[0] >= 0 && result[0] <= 7
+    ensures result[0] < 3 ==> (result[1] == 0 && result[2] == 0)
+    ensures 0 <= result[3] && result[3] <= 65534 && len(result) == 4 + 9 * result[3]
+{
+    let end_record: i64 = find_end_record(data);
+    if end_record < 0 { return status(1); }
+    let end: i64 = end_record;
+    let count_here: i64 = u16_at(data, end + 8);
+    let count: i64 = u16_at(data, end + 10);
+    let central_size: i64 = u32_at(data, end + 12);
+    let central_offset: i64 = u32_at(data, end + 16);
+    if u16_at(data, end + 4) != 0 || u16_at(data, end + 6) != 0 || count_here != count {
+        return status(2);
+    }
+    if count == 65535 || central_size == 4294967295 || central_offset == 4294967295 {
+        return status(2);
+    }
+    if central_offset + central_size != end_record { return status(1); }
+    let central: i64 = central_offset;
+    let capacity: i64 = count;
+    let mut name_starts: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout name_starts, capacity);
+    let mut name_ends: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout name_ends, capacity);
+    let mut kinds: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout kinds, capacity);
+    let mut methods: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout methods, capacity);
+    let mut compressed_sizes: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout compressed_sizes, capacity);
+    let mut original_sizes: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout original_sizes, capacity);
+    let mut crcs: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout crcs, capacity);
+    let mut local_offsets: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout local_offsets, capacity);
+    let mut data_starts: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout data_starts, capacity);
+    let mut span_starts: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout span_starts, capacity);
+    let mut span_ends: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout span_ends, capacity);
+    let mut first_local: i64 = 4294967295;
+    let mut pos: i64 = central;
+    let mut index: i64 = 0;
+    let mut code: i64 = 0;
+    let mut name_start: i64 = 0;
+    let mut name_end: i64 = 0;
+    while index < count
+        invariant 0 <= index && index <= count
+        invariant central <= pos && pos <= end
+        invariant index == 0 ==> pos == central
+        invariant code == 0
+        invariant len(name_starts) == index
+        invariant len(name_ends) == index
+        invariant len(kinds) == index
+        invariant len(methods) == index
+        invariant len(compressed_sizes) == index
+        invariant len(original_sizes) == index
+        invariant len(crcs) == index
+        invariant len(local_offsets) == index
+        invariant len(data_starts) == index
+        invariant len(span_starts) == index
+        invariant len(span_ends) == index
+        decreases count - index
+    {
+        if end - pos < central_fixed() || u32_at(data, pos) != central_signature() { code = 1; break; }
+        let host: u8 = data[pos + 5];
+        let flags: i64 = u16_at(data, pos + 8);
+        let method: i64 = u16_at(data, pos + 10);
+        let compressed: i64 = u32_at(data, pos + 20);
+        let original: i64 = u32_at(data, pos + 24);
+        let name_length: i64 = u16_at(data, pos + 28);
+        let extra_length: i64 = u16_at(data, pos + 30);
+        let comment: i64 = u16_at(data, pos + 32);
+        let disk: i64 = u16_at(data, pos + 34);
+        let external: i64 = u32_at(data, pos + 38);
+        let offset: i64 = u32_at(data, pos + 42);
+        if offset < first_local { first_local = offset; }
+        let raw_start: i64 = pos + central_fixed();
+        name_end = raw_start + name_length;
+        let extra_end: i64 = name_end + extra_length;
+        let next: i64 = extra_end + comment;
+        if next > end { code = 1; break; }
+        if disk != 0 { code = 2; break; }
+        if compressed == 4294967295 || original == 4294967295 || offset == 4294967295 { code = 2; break; }
+        if !valid_utf8(data, raw_start, name_end) { code = 1; break; }
+        name_start = raw_start;
+        if name_length >= 3 && data[raw_start] == 239 && data[raw_start + 1] == 187 && data[raw_start + 2] == 191 {
+            name_start = name_start + 3;
+        }
+        if flags % 2 != 0 { code = 4; break; }
+        code = check_extra(data, name_end, extra_end);
+        if code != 0 { break; }
+        let slashed: bool = name_end > name_start && data[name_end - 1] == 47;
+        let kind: i64 = entry_kind(host, external, slashed);
+        if kind < 0 { code = 5; break; }
+        let local: i64 = offset;
+        let local_name: i64 = local + local_fixed();
+        if local_name > central { code = 1; break; }
+        if u32_at(data, local) != local_signature() { code = 1; break; }
+        let local_length: i64 = u16_at(data, local + 26);
+        let local_extra: i64 = local_name + local_length;
+        let data_start: i64 = local_extra + u16_at(data, local + 28);
+        if data_start > central { code = 1; break; }
+        if u16_at(data, local + 8) != method || u16_at(data, local + 6) != flags
+            || local_length != name_length || !names_equal(data, local_name, raw_start, name_length) {
+            code = 6;
+            break;
+        }
+        code = check_extra(data, local_extra, data_start);
+        if code != 0 { break; }
+        let crc: i64 = u32_at(data, pos + 16);
+        let data_end: i64 = span_end(data, local, data_start, central, flags, crc, compressed, original);
+        if data_end < 0 { code = -data_end; break; }
+        if kind == 2 && !entry_link_ok(data, method, compressed, original, data_start, central) {
+            code = 7;
+            break;
+        }
+        span_starts = vec_push::<i64>(move span_starts, offset);
+        span_ends = vec_push::<i64>(move span_ends, data_end);
+        name_starts = vec_push::<i64>(move name_starts, name_start);
+        name_ends = vec_push::<i64>(move name_ends, name_end);
+        kinds = vec_push::<i64>(move kinds, kind);
+        methods = vec_push::<i64>(move methods, method);
+        compressed_sizes = vec_push::<i64>(move compressed_sizes, compressed);
+        original_sizes = vec_push::<i64>(move original_sizes, original);
+        crcs = vec_push::<i64>(move crcs, crc);
+        local_offsets = vec_push::<i64>(move local_offsets, offset);
+        data_starts = vec_push::<i64>(move data_starts, data_start);
+        pos = next;
+        index = index + 1;
+    }
+    if code == 0 {
+        if pos != end || (count > 0 && first_local != 0)
+            || !contiguous(move span_starts, move span_ends, central_offset) { code = 1; }
+    }
+    if code < 3 {
+        name_start = 0;
+        name_end = 0;
+    }
+    return pack(code, name_start, name_end, index,
+        name_starts, name_ends, kinds, methods, compressed_sizes,
+        original_sizes, crcs, local_offsets, data_starts);
+}
