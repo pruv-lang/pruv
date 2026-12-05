@@ -1,0 +1,417 @@
+pub fn output_cap() -> i64
+  ensures result == 32000
+{ return 32000; }
+pub fn engine_base() -> i64
+  ensures result == 16000
+{ return 16000; }
+pub fn min_room() -> i64
+  ensures result == 8000
+{ return 8000; }
+pub fn reserve_cap() -> i64
+  ensures result == 20000
+{ return 20000; }
+pub fn compact_buffer() -> i64
+  ensures result == 13000
+{ return 13000; }
+pub fn full_base() -> i64
+  ensures result == 21000
+{ return 21000; }
+pub fn light_base() -> i64
+  ensures result == 15000
+{ return 15000; }
+pub fn warn_threshold() -> i64
+  ensures result == 32768
+{ return 32768; }
+pub fn max_safe() -> i64
+  ensures result == 9007199254740991
+{ return 9007199254740991; }
+
+fn min(a: i64, b: i64) -> i64 
+  ensures (a < b ==> result == a) && (a >= b ==> result == b)
+{ if a < b { return a; } return b; }
+fn max(a: i64, b: i64) -> i64 
+  ensures (a > b ==> result == a) && (a <= b ==> result == b)
+{ if a > b { return a; } return b; }
+
+pub fn local_compact(context: i64) -> i64 
+  requires 0 <= context && context <= 281474976710656
+  ensures result == context * 13 / 20
+{ return context * 13 / 20; }
+pub fn local_output(context: i64) -> i64 
+  requires 0 <= context && context <= 281474976710656
+  ensures 256 <= result && result <= 32000
+  ensures context >= 256000 ==> result == 32000
+  ensures context == 0 ==> result == 256
+  ensures context == 1 ==> result == 256
+  ensures context == 4096 ==> result == 512
+  ensures context == 8192 ==> result == 1024
+  ensures context == 16384 ==> result == 2048
+  ensures context == 32768 ==> result == 4096
+{ return min(output_cap(), max(256, context / 8)); }
+pub fn local_compact_percent() -> i64
+  ensures result == 65
+{ return 65; }
+pub fn light_context(context: i64) -> bool 
+  requires 0 <= context && context <= 281474976710656
+  ensures result == (context <= 44615)
+{ return local_compact(context) - full_base() < min_room(); }
+pub fn tool_burst(context: i64) -> i64 
+  requires 0 <= context && context <= 281474976710656
+  ensures 2000 <= result && result <= 25000
+  ensures context >= 200000 ==> result == 25000
+  ensures context == 0 ==> result == 2000
+  ensures context == 1 || context == 4096 || context == 8192 ==> result == 2000
+  ensures context == 16384 ==> result == 2048
+  ensures context == 32768 ==> result == 4096
+{ return max(2000, min(25000, context / 8)); }
+pub fn light_compact_at(context: i64) -> i64 
+  requires 0 <= context && context <= 281474976710656
+  ensures context - 57000 <= result && result <= context
+  ensures context == 0 ==> result == -2256
+  ensures context == 1 ==> result == -2255
+  ensures context == 4096 ==> result == 1584
+  ensures context == 8192 ==> result == 5168
+  ensures context == 16384 ==> result == 12288
+  ensures context == 32768 ==> result == 24576
+{ return context - local_output(context) - tool_burst(context); }
+
+pub fn engine_compact_at(engine: i64, context: i64) -> i64 
+  requires 0 <= context && context <= 281474976710656
+  ensures -57000 <= result && result <= context
+  ensures context == 0 ==> result == -2256
+  ensures context == 4096 ==> result == 1584
+  ensures context == 8192 ==> result == 5168
+  ensures context == 16384 ==> result == 12288
+  ensures context == 32768 ==> result == 24576
+{
+    if light_context(context) { return light_compact_at(context); }
+    if engine == 0 { return context - min(local_output(context), reserve_cap()) - compact_buffer(); }
+    return local_compact(context);
+}
+pub fn base_load_tokens(context: i64) -> i64 
+  requires 0 <= context && context <= 281474976710656
+  ensures (context <= 44615 ==> result == 15000) && (context >= 44616 ==> result == 16000)
+{
+    if light_context(context) { return light_base(); }
+    return engine_base();
+}
+pub fn context_room(engine: i64, context: i64) -> i64 
+  requires 0 <= context && context <= 281474976710656
+  ensures -73000 <= result
+  ensures result <= context
+  ensures context == 0 ==> result == -17256
+  ensures context == 4096 ==> result == -13416
+  ensures context == 8192 ==> result == -9832
+  ensures context == 16384 ==> result == -2712
+  ensures context == 32768 ==> result == 9576
+{
+    return engine_compact_at(engine, context) - base_load_tokens(context);
+}
+fn floor_div(n: i64, d: i64) -> i64 
+  requires d > 0
+  ensures n == -450999 && d == 2 ==> result == -225500
+{
+    if n < 0 { return -1 - (-1 - n) / d; }
+    return n / d;
+}
+pub fn compact_percent_of(context: i64) -> i64 
+  requires 1 <= context && context <= 281474976710656
+  ensures context == 1 ==> result == -225500
+  ensures context >= 44616 ==> result == 65
+{
+    if light_context(context) { return floor_div(200 * light_compact_at(context) + context, 2 * context); }
+    return local_compact_percent();
+}
+pub fn has_declared_context(context: i64) -> bool 
+  requires 0 <= context && context <= 281474976710656
+  ensures result == (context <= 44615)
+{ return light_context(context); }
+pub fn claude_declared_context(context: i64) -> i64 
+  requires 0 <= context && context <= 281474976710656
+  ensures context == 0 ==> result == 11000
+  ensures context >= 44616 ==> result == -1
+{
+    if light_context(context) {
+        return light_compact_at(context) + min(local_output(context), reserve_cap()) + compact_buffer();
+    }
+    return -1;
+}
+pub fn light_bash_output_chars(context: i64) -> i64 
+  requires 0 <= context && context <= 281474976710656
+  ensures context == 0 ==> result == 6000
+  ensures context >= 200000 ==> result == 75000
+{ return tool_burst(context) * 3; }
+pub fn context_fits(engine: i64, context: i64) -> bool 
+  requires 0 <= context && context <= 281474976710656
+  ensures context == 0 || context == 4096 || context == 8192 ==> !result
+  ensures context == 16384 ==> !result
+  ensures context == 32768 ==> result
+{ return context_room(engine, context) >= min_room(); }
+
+pub fn recommended_context(engine: i64) -> i64 
+  ensures result == 32768
+{
+    let mut context: i64 = 4096;
+    while !context_fits(engine, context) && context < 1048576
+      invariant context == 4096 || context == 8192 || context == 16384 || context == 32768
+      decreases 1048576 - context
+    {
+        context = context * 2;
+    }
+    return context;
+}
+pub fn context_too_tight(context: i64) -> bool 
+  requires 0 <= context && context <= 281474976710656
+  ensures context == 0 ==> result
+  ensures context == 32768 ==> !result
+{
+    return !context_fits(0, context) || !context_fits(1, context);
+}
+pub fn context_warn(has_context: bool, context: i64, engine: i64) -> i64 
+  requires 0 <= context && context <= 281474976710656
+  ensures 0 <= result && result <= 3
+  ensures !has_context ==> result == 1
+  ensures has_context && context == 0 ==> result == 2
+  ensures has_context && context == 32768 ==> result == 0
+{
+    if !has_context { return 1; }
+    if engine == -1 {
+        if context_too_tight(context) { return 2; }
+    } else if !context_fits(engine, context) { return 2; }
+    if context < warn_threshold() { return 3; }
+    return 0;
+}
+pub fn claude_tool_output_tokens(context: i64) -> i64 
+  requires 0 <= context && context <= 281474976710656
+  ensures context == 0 ==> result == 2000
+{
+    if light_context(context) { return tool_burst(context); }
+    return max(2000, min(25000, floor_div(context_room(0, context), 2)));
+}
+pub fn local_compact_tokens(user: i64, has_context: bool, context: i64) -> i64 
+  requires 0 <= context && context <= 281474976710656
+  ensures (!has_context || context == 0) ==> result == user
+  ensures has_context && context == 1 && user >= -2255 ==> result == -2255
+{
+    if !has_context || context == 0 { return user; }
+    if light_context(context) { return min(user, light_compact_at(context)); }
+    return min(user, local_compact(context));
+}
+pub fn local_light_run(has_context: bool, context: i64) -> bool 
+  requires 0 <= context && context <= 281474976710656
+  ensures result == (has_context && context <= 44615)
+{
+    return has_context && light_context(context);
+}
+
+pub fn light_tool_kept(name: str, keep_browser: bool) -> bool 
+  ensures len(name) == 0 ==> result
+  ensures string_eq(name, "delegate") ==> !result
+{
+    if string_eq(name, "delegate") || string_eq(name, "work_card") || string_eq(name, "ai_targets") || string_eq(name, "apply_delegation") {
+        return false;
+    }
+    return keep_browser || !(len(name) >= 8 && eq_range(name, 0, "browser_", 0, 8));
+}
+pub fn light_claude_tool_disallowed(name: str) -> bool 
+  ensures len(name) == 0 || string_eq(name, "ToolSearch") ==> !result
+  ensures string_eq(name, "Agent") ==> result
+{
+    return string_eq(name, "Agent") || string_eq(name, "Task") || string_eq(name, "AskUserQuestion") || string_eq(name, "NotebookEdit")
+        || string_eq(name, "WebFetch") || string_eq(name, "WebSearch") || string_eq(name, "TodoWrite");
+}
+
+fn context_suffix() -> [u8; 15]
+  ensures result[0] == 46 && result[1] == 99 && result[2] == 111 && result[3] == 110 && result[4] == 116 && result[5] == 101 && result[6] == 120 && result[7] == 116 && result[8] == 95 && result[9] == 108 && result[10] == 101 && result[11] == 110 && result[12] == 103 && result[13] == 116 && result[14] == 104
+{ return [46, 99, 111, 110, 116, 101, 120, 116, 95, 108, 101, 110, 103, 116, 104]; }
+fn num_key() -> [u8; 7]
+  ensures result[0] == 110 && result[1] == 117 && result[2] == 109 && result[3] == 95 && result[4] == 99 && result[5] == 116 && result[6] == 120
+{ return [110, 117, 109, 95, 99, 116, 120]; }
+
+fn bytes_at(bytes: [u8], start: usize, key: [u8]) -> bool 
+  requires start <= usize(len(bytes)) && usize(len(key)) <= usize(len(bytes)) - start
+  ensures len(key) == 0 ==> result
+  ensures result == (forall j in 0..len(key): bytes[start + usize(j)] == key[j])
+{
+    let mut j: usize = 0;
+    while j < usize(len(key))
+      invariant j <= usize(len(key))
+      invariant forall k in 0..i64(j): bytes[start + usize(k)] == key[k]
+      decreases usize(len(key)) - j
+    {
+        if bytes[start + j] != key[j] { return false; }
+        j = j + 1;
+    }
+    return true;
+}
+pub fn context_length_key(name: str) -> bool 
+  ensures result == (len(name) >= 15 && name[len(name) - 15] == 46 && name[len(name) - 14] == 99 && name[len(name) - 13] == 111 && name[len(name) - 12] == 110 && name[len(name) - 11] == 116 && name[len(name) - 10] == 101 && name[len(name) - 9] == 120 && name[len(name) - 8] == 116 && name[len(name) - 7] == 95 && name[len(name) - 6] == 108 && name[len(name) - 5] == 101 && name[len(name) - 4] == 110 && name[len(name) - 3] == 103 && name[len(name) - 2] == 116 && name[len(name) - 1] == 104)
+{
+    let bytes: ref [u8] = str_bytes(name);
+    let key: [u8; 15] = context_suffix();
+    return usize(len(bytes)) >= usize(len(key)) && bytes_at(bytes, usize(len(bytes)) - usize(len(key)), key);
+}
+fn line_break(b: u8) -> bool 
+  ensures result == (b == 10 || b == 13)
+{ return b == 10 || b == 13; }
+fn space(b: u8) -> bool 
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{ return b == 32 || (b >= 9 && b <= 13); }
+fn digit(b: u8) -> bool 
+  ensures result == (b >= 48 && b <= 57)
+{ return b >= 48 && b <= 57; }
+
+pub fn positive(value: i64) -> i64 
+  ensures 0 < value && value <= 9007199254740991 ==> result == value
+  ensures (value <= 0 || value > 9007199254740991) ==> result == -1
+{
+    if value > 0 && value <= max_safe() { return value; }
+    return -1;
+}
+
+// -2 marks a syntactic mismatch. -1 marks a match with an invalid value.
+fn num_value(bytes: [u8], start: usize) -> i64 
+  requires start <= usize(len(bytes))
+  ensures -2 <= result && result <= 9007199254740991
+  ensures usize(len(bytes)) - start < 2 ==> result == -2
+  ensures usize(len(bytes)) - start == 2 && bytes[start] == 32 && bytes[start + 1] == 49 ==> result == 1
+{
+    if start == usize(len(bytes)) || !space(u8(bytes[start])) { return -2; }
+    let mut i: usize = start + 1;
+    while i < usize(len(bytes)) && space(u8(bytes[i]))
+      invariant start + 1 <= i && i <= usize(len(bytes))
+      invariant usize(len(bytes)) - start == 2 && bytes[start] == 32 && bytes[start + 1] == 49 ==> i == start + 1
+      decreases usize(len(bytes)) - i
+    { i = i + 1; }
+    if i == usize(len(bytes)) || !digit(u8(bytes[i])) { return -2; }
+    let mut value: i64 = 0;
+    while i < usize(len(bytes)) && digit(u8(bytes[i]))
+      invariant i <= usize(len(bytes))
+      invariant usize(len(bytes)) - start == 2 && bytes[start] == 32 && bytes[start + 1] == 49 ==> (i == start + 1 && value == 0 || i == start + 2 && value == 1)
+      invariant 0 <= value && value <= 90071992547409919
+      decreases usize(len(bytes)) - i
+    {
+        if value <= max_safe() { value = value * 10 + (i64(bytes[i]) - 48); }
+        i = i + 1;
+    }
+    while i < usize(len(bytes)) && space(u8(bytes[i]))
+      invariant i <= usize(len(bytes))
+      invariant usize(len(bytes)) - start == 2 && bytes[start] == 32 && bytes[start + 1] == 49 ==> i == usize(len(bytes)) && value == 1
+      decreases usize(len(bytes)) - i
+    {
+        if line_break(u8(bytes[i])) { return positive(value); }
+        i = i + 1;
+    }
+    if i == usize(len(bytes)) { return positive(value); }
+    return -2;
+}
+pub fn num_ctx_of(parameters: str) -> i64 
+  ensures -1 <= result && result <= 9007199254740991
+  ensures len(parameters) < 9 ==> result == -1
+  ensures len(parameters) == 9 && parameters[0] == 110 && parameters[1] == 117 && parameters[2] == 109 && parameters[3] == 95 && parameters[4] == 99 && parameters[5] == 116 && parameters[6] == 120 && parameters[7] == 32 && parameters[8] == 49 ==> result == 1
+{
+    let bytes: ref [u8] = str_bytes(parameters);
+    let key: [u8; 7] = num_key();
+    let mut at_line_start: bool = true;
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+      invariant i <= usize(len(bytes))
+      invariant i == 0 ==> at_line_start
+      invariant len(parameters) == 9 && parameters[0] == 110 && parameters[1] == 117 && parameters[2] == 109 && parameters[3] == 95 && parameters[4] == 99 && parameters[5] == 116 && parameters[6] == 120 && parameters[7] == 32 && parameters[8] == 49 ==> i == 0
+      decreases usize(len(bytes)) - i
+    {
+        if at_line_start && usize(len(bytes)) - i >= usize(len(key)) && bytes_at(bytes, i, key) {
+            let value: i64 = num_value(bytes, i + usize(len(key)));
+            if value != -2 { return value; }
+        }
+        let b: u8 = u8(bytes[i]);
+        at_line_start = line_break(b) || (at_line_start && space(b));
+        i = i + 1;
+    }
+    return -1;
+}
+pub fn running_context(names: Vec<String>, models: Vec<String>, contexts: Vec<i64>, model: str) -> i64 
+  requires len(model) > 0
+  ensures -1 <= result && result <= 9007199254740991
+  ensures len(names) > 0 && len(names) == len(models) && len(names) == len(contexts) && (string_eq(names[0], model) || string_eq(models[0], model)) && 0 < contexts[0] && contexts[0] <= 9007199254740991 ==> result == contexts[0]
+  ensures len(names) > 0 && len(names) == len(models) && len(names) == len(contexts) && (string_eq(names[0], model) || string_eq(models[0], model)) && (contexts[0] <= 0 || contexts[0] > 9007199254740991) ==> result == -1
+  ensures len(names) != len(models) || len(names) != len(contexts) || len(names) == 0 ==> result == -1
+{
+    if len(names) != len(models) || len(names) != len(contexts) { return -1; }
+    let mut i: i64 = 0;
+    while i < len(names)
+      invariant 0 <= i && i <= len(names)
+      invariant len(names) > 0 && len(names) == len(models) && len(names) == len(contexts) && (string_eq(names[0], model) || string_eq(models[0], model)) ==> i == 0
+      decreases len(names) - i
+    {
+        if string_eq(vec_get::<String>(names, i), model) || string_eq(vec_get::<String>(models, i), model) { return positive(vec_get::<i64>(contexts, i)); }
+        i = i + 1;
+    }
+    return -1;
+}
+
+// Benchmark cells consume each value inside the entry.
+fn bit(value: bool) -> i64 { if value { return 1; } return 0; }
+
+pub fn table_cell(end: i64) -> i64
+  requires 0 <= end && end <= 1000000
+  ensures end == 0 ==> result == 0
+{
+    let mut result: i64 = 0;
+    let mut c: i64 = 1;
+    while c <= end
+      invariant 1 <= c && c <= end + 1
+      invariant c == 1 ==> result == 0
+      decreases end + 1 - c
+    {
+        let engine: i64 = c % 4 - 1;
+        result = wrapping_add(wrapping_mul(result, 31), local_compact(c));
+        result = wrapping_add(wrapping_mul(result, 31), local_output(c));
+        result = wrapping_add(wrapping_mul(result, 31), local_compact_percent());
+        result = wrapping_add(wrapping_mul(result, 31), bit(light_context(c)));
+        result = wrapping_add(wrapping_mul(result, 31), tool_burst(c));
+        result = wrapping_add(wrapping_mul(result, 31), light_compact_at(c));
+        result = wrapping_add(wrapping_mul(result, 31), base_load_tokens(c));
+        result = wrapping_add(wrapping_mul(result, 31), compact_percent_of(c));
+        result = wrapping_add(wrapping_mul(result, 31), bit(has_declared_context(c)));
+        result = wrapping_add(wrapping_mul(result, 31), claude_declared_context(c));
+        result = wrapping_add(wrapping_mul(result, 31), light_bash_output_chars(c));
+        result = wrapping_add(wrapping_mul(result, 31), bit(context_too_tight(c)));
+        result = wrapping_add(wrapping_mul(result, 31), claude_tool_output_tokens(c));
+        result = wrapping_add(wrapping_mul(result, 31), local_compact_tokens(12345, true, c));
+        result = wrapping_add(wrapping_mul(result, 31), bit(local_light_run(true, c)));
+        result = wrapping_add(wrapping_mul(result, 31), engine_compact_at(engine, c));
+        result = wrapping_add(wrapping_mul(result, 31), context_room(engine, c));
+        result = wrapping_add(wrapping_mul(result, 31), bit(context_fits(engine, c)));
+        result = wrapping_add(wrapping_mul(result, 31), context_warn(true, c, engine));
+        result = wrapping_add(wrapping_mul(result, 31), recommended_context(engine));
+        c = c + 1;
+    }
+    return result;
+}
+
+pub fn parameters_cell(texts: Vec<String>) -> i64 {
+    let mut result: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(texts)
+      invariant 0 <= i && i <= len(texts)
+      decreases len(texts) - i
+    {
+        result = wrapping_add(wrapping_mul(result, 31), num_ctx_of(vec_get::<String>(texts, i)));
+        i = i + 1;
+    }
+    return result;
+}
+
+pub fn tools_cell(texts: Vec<String>) -> i64 {
+    let mut result: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(texts)
+      invariant 0 <= i && i <= len(texts)
+      decreases len(texts) - i
+    {
+        result = wrapping_add(wrapping_mul(result, 31), bit(light_tool_kept(vec_get::<String>(texts, i), i % 2 == 0)));
+        i = i + 1;
+    }
+    return result;
+}
