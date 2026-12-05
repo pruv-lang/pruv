@@ -611,6 +611,8 @@ Tightened after the debate (`0d3535db`):
 - e65 LMAP-IU bench/l3/keyglyph (8a4e7fe1): Lair 8bd72631 accelerator.ts ported (whole module); structure diff 0; rs/rust and rs/llvm 25,328 cases each, 0 unexplained (KD rows 4,361), 5/5 mutants; smoke PC Linux 0.80-1.04x, one rs/llvm cell (format_accelerator tiny) over 1.0x owed to REMEAS-n; no new gap rows.
 - e65 LMAP-IT bench/l3/syncproj (d624cba6): Lair 8bd72631 sync version vectors, session projection fields, conflict copy; rs/rust and rs/llvm 1267 cases 0 unexplained diffs, 6/6 mutants killed (PC Linux); perf smoke only (max 1.392 turn_field-tiny rs/llvm, need_copy-L 1.30, owed to REMEAS-n).
 - e65 REMEAS-4 (06e9437a): PC Linux serial remeasure of 22 folders (20 at K=5, panespec K=4, sessmodel K=2; applogtext timeout), tree 24f89df0, some runs loaded (> 8). Cells over 1.5x only in existing LG-BORROWKEY rows (compseqplan, restartspan rs/llvm; approvalrow); sendcancel 3.3-3.5x -> 1.04; cmdshell under 1.5x. Rest of the smoke folders go to REMEAS-5.
+- e65 LMAP-IV bench/l3/panefamilykey: Lair 8bd72631 pane set identity (cleanSetName, legacyAuto, layoutShape, setIdentity);
+  rs/rust+rs/llvm 0 unexplained over 9189 cases, 3/3 mutants, KD-1/KD-2; LG-15 wrapper; smoke <= 1.47x owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
