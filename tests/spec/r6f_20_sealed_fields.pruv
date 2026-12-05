@@ -1,0 +1,13 @@
+// spec: R-6f-20 accept
+pub sealed struct Row {
+  label: String, note: Option<String>, flags: [bool], counts: [i64],
+  bits: Vec<bool>, weight: f64, rank: u8
+}
+pub fn make(flags: [bool], counts: [i64], x: f64) -> Row ! alloc {
+  let bits: Vec<bool> = vec_push::<bool>(vec_new::<bool>(), true);
+  return Row { label: string_push_str(string_new(), "label"), note: Some(string_push_str(string_new(), "optional")), flags: copy(flags),
+               counts: copy(counts), bits: move bits, weight: x, rank: u8(8) };
+}
+pub fn weight(r: Row) -> f64 { return r.weight; }
+pub fn number(r: Row) -> i64 requires len(r.counts) > 0 { return r.counts[0]; }
+pub fn forward(take r: Row) -> Row { return move r; }

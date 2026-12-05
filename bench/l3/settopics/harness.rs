@@ -62,7 +62,8 @@ macro_rules! dispatch {
                 let proposals = args.col(Args::num);
                 let states = args.col(Args::num);
                 let ends = args.col(Args::num);
-                i64::from($lane::topic_done(topic, &topics, &completed, &proposals, &states, &ends))
+                let rows = $lane::topic_rows_new(&topics, &completed, &proposals, &states, &ends);
+                i64::from($lane::topic_done(&rows, topic))
                     .to_string()
             }
             "view" => {
@@ -90,8 +91,14 @@ macro_rules! dispatch {
 }
 
 fn measure(lane: &str, cell: &str, repeats: usize, mut call: impl FnMut()) {
+    time(lane, cell, || {
+        for _ in 0..repeats { call(); }
+    });
+}
+
+fn time(lane: &str, cell: &str, run: impl FnOnce()) {
     let start = Instant::now();
-    for _ in 0..repeats { call(); }
+    run();
     println!("smoke {lane} {cell} {}", start.elapsed().as_nanos());
 }
 
@@ -112,9 +119,12 @@ fn perf(rounds: usize) {
                 black_box($lane::topic_of_turn(black_box(&ids), black_box(&topics),
                     black_box("turn-99999")));
             });
-            measure(stringify!($lane), "topic_done", 10, || {
-                black_box($lane::topic_done(black_box(1), &[], &[], black_box(&props),
-                    black_box(&states), black_box(&ends)));
+            time(stringify!($lane), "topic_done", || {
+                let rows = $lane::topic_rows_new(&[], &[], black_box(&props),
+                    black_box(&states), black_box(&ends));
+                for _ in 0..10 {
+                    black_box($lane::topic_done(black_box(&rows), black_box(1)));
+                }
             });
             measure(stringify!($lane), "view", 10_000, || {
                 black_box($lane::view(black_box(&short_ids), black_box(&[0, -1]), 0, false,

@@ -264,7 +264,7 @@ fn rust_ty(t: &str, param: bool) -> String {
         // P6: a scalar tuple crosses the binding as a native Rust tuple
         return rty(t, false);
     }
-    if crate::intwidth::is_narrow(t) || is_user_type(t) {
+    if t == "f64" || crate::intwidth::is_narrow(t) || is_user_type(t) {
         return t.to_string();
     }
     match t {
@@ -414,10 +414,11 @@ pub(crate) fn rs_de(tt: &TypeTable, ty: &str, arr: &str, off: i64) -> Result<Str
             for f in &s.fields {
                 let value = if crate::llvmgen::host_owned_result_record(tt, ty) {
                     match f.ty.as_str() {
+                        "char" if s.sealed => format!("char::from_u32({arr}[{o}] as u32).unwrap()"),
                         "string" => format!("pruv__adopt_string({arr}[{o}] as *mut u8, {arr}[{}], {arr}[{}])", o+1, o+2),
                         "option<string>" => format!("if {arr}[{o}] != 0 {{ Some(pruv__adopt_string({arr}[{}] as *mut u8, {arr}[{}], {arr}[{}])) }} else {{ None }}", o+1, o+2, o+3),
                         "vec<string>" => format!("pruv__adopt_strings(pruv_owned::PruvOwnedRaw {{ data: {arr}[{o}] as *mut u8, len: {arr}[{}], cap: {arr}[{}] }})", o+1, o+2),
-                        t if crate::gtype::key_is_scalar_vec(t) || crate::llvmgen::host_plain_record_vector(tt, t).is_some() => format!("pruv__adopt_vec({arr}[{o}] as *mut _, {arr}[{}], {arr}[{}])", o+1, o+2),
+                        t if s.sealed && matches!(t, "array_u8" | "array_bool" | "array") || crate::gtype::key_is_scalar_vec(t) || crate::llvmgen::host_plain_record_vector(tt, t).is_some() => format!("pruv__adopt_vec({arr}[{o}] as *mut _, {arr}[{}], {arr}[{}])", o+1, o+2),
                         _ => rs_de(tt, &f.ty, arr, o)?,
                     }
                 } else {
@@ -431,6 +432,7 @@ pub(crate) fn rs_de(tt: &TypeTable, ty: &str, arr: &str, off: i64) -> Result<Str
                 let vals: Vec<&str> = parts.iter().map(|p| p.split_once(": ").map_or(p.as_str(), |x| x.1)).collect();
                 return Ok(format!("({})", vals.join(", ")));
             }
+            if s.sealed && s.fields.is_empty() { parts.push("pruv_seal: ()".into()); }
             Ok(format!("{} {{ {} }}", s.name, parts.join(", ")))
         }
         TypeDecl::Enum(d) => {
@@ -465,6 +467,10 @@ fn struct_inout_abi_error_at(
         let meta = prog.explicit.as_ref().and_then(|e| e.fns.get(i));
         let host = meta.is_some_and(|m| m.host_entry)
             || g4.and_then(|g| g.fn_meta.get(i)).is_some_and(|m| m.host_entry);
+        if host && prog.raw_entries.as_deref() == Some("c") && std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
+            .any(|t| crate::gtype::dependencies(&GType::from_key(t)).iter().any(|n| matches!(tt.decl(n), Some(TypeDecl::Struct(s)) if s.sealed))) {
+            return Some((i, crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type", "sealed records have no C ABI", "")));
+        }
         if entries_only && !host {
             continue;
         }
@@ -625,6 +631,9 @@ pub fn owned_collection_abi_error(
     let map_records = crate::emit_common::f64_map_records(prog);
     let vec_elems = crate::llvmgen::recursive_vec_elements(prog);
     for d in &prog.types {
+        if matches!(d, TypeDecl::Struct(s) if s.sealed && s.fields.iter().any(|f| f.ty == "vec<string>")) {
+            return Some(err(d.line(), d.col(), "sealed Vec<String> fields need the Rust backend".to_string()));
+        }
         if let Some(tuple) = crate::llvmgen::host_tuple(&tt, d.name()) {
             // R-6s-3 already admits arrays and scalar vectors internally.
             if tuple.fields.iter().any(|f| f.ty == "string" || crate::llvmgen::host_vec_struct(&tt, &f.ty).is_some()) {
@@ -680,7 +689,7 @@ pub fn owned_collection_abi_error(
                 let ty = GType::from_key(&p.ty);
                 crate::llvmgen::host_tuple(&tt,&p.ty).is_none() && crate::llvmgen::host_state(&tt, p).is_none() && ty.owner.is_none() && prog.types.iter().any(|d| {
                     matches!(d, TypeDecl::Struct(d)
-                        if d.name == ty.name && d.fields.iter().any(|f| f.ty == "array_u8"))
+                        if !d.sealed && d.name == ty.name && d.fields.iter().any(|f| f.ty == "array_u8"))
                 })
             }) {
                 return Some(err(f.line, f.col, format!("host entry {name} takes a struct with a [u8] field, which has no C ABI")));
@@ -703,7 +712,7 @@ pub fn owned_collection_abi_error(
                 && (prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_opt_string(f, p))
                 // LG-MAP-L3 (LG16-L2): so does a read HashMap<String, V> one (a descriptor of entry views)
                 && (prog.raw_entries.as_deref() == Some("c") || crate::llvmgen::host_map_param(f, p).is_none())).map(|p| &p.ty))
-                .filter(|ty| prog.raw_entries.as_deref() == Some("c") || (ty.as_str() != "vec<f64>" && crate::llvmgen::host_tuple(&tt, ty).is_none() && !crate::llvmgen::host_descriptor(&tt, ty) && crate::llvmgen::host_enum(&tt, ty).is_none()))
+                .filter(|ty| prog.raw_entries.as_deref() == Some("c") || (crate::llvmgen::sealed_record(&tt, ty).is_none() && ty.as_str() != "vec<f64>" && crate::llvmgen::host_tuple(&tt, ty).is_none() && !crate::llvmgen::host_descriptor(&tt, ty) && crate::llvmgen::host_enum(&tt, ty).is_none()))
                 .map(|ty| GType::from_key(ty)).collect();
             let mut seen = std::collections::HashSet::new();
             while let Some(ty) = work.pop() {
@@ -1102,7 +1111,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             } else if p.ty == "array_u8" || p.ty == "array_bool" || p.ty == "str" {
                 // G2 A5: bool is also *const u8 (G2 B2: so is str)
                 ps.extend(["*const u8", "i64"]);
-            } else if crate::intwidth::is_narrow(&p.ty) {
+            } else if p.ty == "f64" || crate::intwidth::is_narrow(&p.ty) {
                 ps.push(&p.ty);
             } else if p.ty == "array_u16" {
                 ps.extend(["*const u16", "i64"]);
@@ -1134,7 +1143,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             ps.push("*mut i64");
         }
         let narrow_ret;
-        let ret = if crate::intwidth::is_narrow(&f.ret) {
+        let ret = if f.ret == "f64" || crate::intwidth::is_narrow(&f.ret) {
             narrow_ret = format!(" -> {}", f.ret);
             &narrow_ret
         } else if f.ret == "i64" || f.ret == "bool" {
@@ -1165,7 +1174,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             .params
             .iter()
             .map(|p| {
-                if let Some(s) = crate::llvmgen::host_tuple(&tt,&p.ty) {
+                if crate::llvmgen::sealed_record(&tt, &p.ty).is_some() {
+                    format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, p.ty)
+                } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&p.ty) {
                     format!("{}: {}{}",p.name,if p.take { "" } else { "&" },tuple_rust_ty(&tt,s))
                 } else if p.take && p.ty == "array_u8" {
                     format!("{}: ::std::vec::Vec<u8>", p.name) // LMAPAL-G3
@@ -1274,7 +1285,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     args.push(format!("{}.as_mut_ptr()", p.name));
                 }
                 args.push(format!("{}.len() as i64", p.name));
-            } else if crate::intwidth::of(&p.ty).is_some() {
+            } else if p.ty == "f64" || crate::intwidth::of(&p.ty).is_some() {
                 args.push(p.name.clone());
             } else if p.ty == "bool" {
                 args.push(format!("{} as i64", p.name));
@@ -1293,7 +1304,29 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 let w = format!("pruv__w_{}", p.name);
                 pre.push(format!("let mut {} = [0i64; {}];", w, words(&tt, &p.ty)?));
                 let mut ctr = 0i64;
-                pre.extend(rs_ser(&tt, &p.ty, &p.name, &w, 0, &mut ctr)?);
+                if let Some(s) = crate::llvmgen::sealed_record(&tt, &p.ty) {
+                    let mut off = 0;
+                    for field in &s.fields {
+                        let value = format!("{}.{}", p.name, field.name);
+                        let cap = if p.take { "v.capacity() as i64" } else { "0" };
+                        let descriptor = |at| format!(
+                            "{w}[{at}..{at}+3].copy_from_slice(&[v.as_ptr() as i64, v.len() as i64, {cap}]);"
+                        );
+                        match field.ty.as_str() {
+                            "option<string>" => {
+                                let body = descriptor(off + 1);
+                                pre.push(format!("if let Some(v) = &{value} {{ {w}[{off}] = 1; {body} }}"));
+                            }
+                            "string" | "vec<bool>" | "vec<i64>" | "array" | "array_u8" | "array_bool" =>
+                                pre.push(format!("{{ let v = &{value}; {} }}", descriptor(off))),
+                            _ => pre.extend(rs_ser(&tt, &field.ty, &value, &w, off, &mut ctr)?),
+                        }
+                        off += words(&tt, &field.ty)?;
+                    }
+                    if p.take { pre.push(format!("::std::mem::forget({});", p.name)); }
+                } else {
+                    pre.extend(rs_ser(&tt, &p.ty, &p.name, &w, 0, &mut ctr)?);
+                }
                 if crate::llvmgen::host_tuple(&tt,&p.ty).is_some() && p.take {
                     pre.push(format!("::std::mem::forget({});", p.name));
                     args.push(format!("{w}.as_mut_ptr()"));
@@ -1370,7 +1403,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             });
         } else if f.ret == "unit" {
             body.push(format!("{};", call));
-        } else if crate::intwidth::of(&f.ret).is_some() {
+        } else if f.ret == "f64" || crate::intwidth::of(&f.ret).is_some() {
             body.push(call);
         } else if f.ret == "bool" {
             body.push(format!("{} != 0", call));
@@ -1458,7 +1491,12 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     let mut s = o.join("\n");
     s.push('\n');
     // P9b (R-6x-4): the wrappers of impl functions print as `impl Owner { .. }` items, as in the Rust back end
-    Ok(crate::impl_shape::impl_shape(s, prog))
+    let bindings = crate::impl_shape::impl_shape(s, prog);
+    if prog.types.iter().any(|d| matches!(d, TypeDecl::Struct(s) if s.sealed)) {
+        Ok(format!("mod pruv_sealed_bindings {{\n{bindings}}}\npub use self::pruv_sealed_bindings::*;\n"))
+    } else {
+        Ok(bindings)
+    }
 }
 
 /// P10: kind of a non-state parameter of a C entry.
@@ -2288,7 +2326,7 @@ mod tests {
 
     #[test]
     fn struct_param_ser() {
-        let st = TypeDecl::Struct(StructDecl {
+        let st = TypeDecl::Struct(StructDecl { sealed: false,
             line: 1, col: 1, name: "P".into(),
             fields: vec![
                 FieldDecl { borrowed: false, line: 1, col: 1, name: "x".into(), ty: "i64".into() },

@@ -3292,6 +3292,9 @@ impl<'a> Gen<'a> {
             Expr::StructLit(x) => {
                 let fs: Vec<FieldDecl> = k_fields(&self.table, &x.name, None)?.to_vec();
                 if fs.is_empty() {
+                    if crate::llvmgen::sealed_record(&self.table, &x.name).is_some() {
+                        return Ok(format!("({} {{ pruv_seal: () }})", x.name));
+                    }
                     return Ok(format!("{} {{}}", x.name));
                 }
                 let vals = init_map(&x.fields);
@@ -6982,6 +6985,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 // Declaration order = left-to-right evaluation; wrap in parentheses so that `if S { .. }.x` parses
                 let fs: Vec<FieldDecl> = k_fields(&self.table, &x.name, None)?.to_vec();
                 if fs.is_empty() {
+                    if crate::llvmgen::sealed_record(&self.table, &x.name).is_some() {
+                        return Ok(format!("({} {{ pruv_seal: () }})", x.name));
+                    }
                     return Ok(format!("({} {{}})", x.name));
                 }
                 let vals = init_map(&x.fields);
@@ -8715,6 +8721,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
         || p.ty == "string" && g.raw.as_deref() == Some("crate")
         || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string() || u16_option(&p.ty))
         .flat_map(|p| {
+            if matches!(g.table.decl(&p.ty), Some(TypeDecl::Struct(s)) if s.sealed) { return Vec::new(); }
             if g.lazy_elems.contains(&(f.name.clone(), p.name.clone())) {
                 // PERFRM4-E1: the elements are checked where they are read; only the vector length here
                 return vec![format!("if ({}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {}.len()); }}", p.name, p.name)];
@@ -9498,7 +9505,7 @@ mod tests {
         ]);
         Program {
             functions: vec![narrow, run],
-            types: vec![TypeDecl::Struct(StructDecl {
+            types: vec![TypeDecl::Struct(StructDecl { sealed: false,
                 line: 1, col: 1, name: "Pair".into(), tparams: vec![], invariants: vec![], invariant_lines: vec![], host: None,
                 fields: [("byte", "u8"), ("word", "u16")].into_iter()
                     .map(|(name, ty)| FieldDecl { line: 1, col: 1, borrowed: false, name: name.into(), ty: ty.into() })

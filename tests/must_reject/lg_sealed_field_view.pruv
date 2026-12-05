@@ -1,0 +1,2 @@
+pub sealed struct S { text: ref str }
+pub fn main() -> () { return; }

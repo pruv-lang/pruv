@@ -1,0 +1,21 @@
+{
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "stdout_lines": [
+      "1.25 42"
+    ],
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ],
+      [
+        "--trust-callers"
+      ]
+    ]
+  }
+}

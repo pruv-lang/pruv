@@ -1,0 +1,3 @@
+pub sealed struct S { n: i64 }
+pub fn bad() -> Result<S, i64> { return Ok(S { n: 0 }); }
+pub fn main() -> () { return; }

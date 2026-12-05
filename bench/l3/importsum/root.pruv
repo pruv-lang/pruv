@@ -149,36 +149,74 @@ fn state_pair(state: i64, record: i64) -> Vec<i64> ! alloc
   return move out;
 }
 
-pub fn state_for(has_external: bool, any_imported: bool, external_engine: i64, source: str,
-                 to_engine: i64, has_account: bool, account: str, thread_slots: Vec<String>,
-                 has_summary: [bool], discarded: [bool], status: [i64],
-                 conf_engine: [i64], conf_has_account: [bool], conf_account: Vec<String>, ends: [i64]) -> Vec<i64> ! alloc
-  requires 0 <= to_engine && to_engine < ENGINES
-  requires len(account) <= 1099511627000
+pub sealed struct SummaryRows {
+    has_summary: [bool],
+    discarded: [bool],
+    status: [i64],
+    has_text: [bool],
+    conf_engine: [i64],
+    conf_has_account: [bool],
+    conf_account: Vec<String>,
+    ends: [i64],
+    invariant len(has_summary) == len(discarded) && len(status) == len(has_summary) && len(ends) == len(has_summary),
+    invariant len(has_text) == len(has_summary),
+    invariant len(conf_engine) == len(conf_has_account) && len(conf_engine) == len(conf_account),
+    invariant forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(conf_engine),
+    invariant forall k in 1..len(ends): ends[k - 1] <= ends[k]
+}
+
+pub fn summary_rows_new(
+    has_summary: [bool],
+    discarded: [bool],
+    status: [i64],
+    has_text: [bool],
+    conf_engine: [i64],
+    conf_has_account: [bool],
+    take conf_account: Vec<String>,
+    ends: [i64]
+) -> SummaryRows ! alloc
   requires len(has_summary) == len(discarded) && len(status) == len(has_summary) && len(ends) == len(has_summary)
+  requires len(has_text) == len(has_summary)
   requires len(conf_engine) == len(conf_has_account) && len(conf_engine) == len(conf_account)
   requires forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(conf_engine)
   requires forall k in 1..len(ends): ends[k - 1] <= ends[k]
+{
+    return SummaryRows {
+        has_summary: copy(has_summary),
+        discarded: copy(discarded),
+        status: copy(status),
+        has_text: copy(has_text),
+        conf_engine: copy(conf_engine),
+        conf_has_account: copy(conf_has_account),
+        conf_account: move conf_account,
+        ends: copy(ends)
+    };
+}
+
+pub fn state_for(rows: SummaryRows, has_external: bool, any_imported: bool, external_engine: i64, source: str,
+                 to_engine: i64, has_account: bool, account: str, thread_slots: Vec<String>) -> Vec<i64> ! alloc
+  requires 0 <= to_engine && to_engine < ENGINES
+  requires len(account) <= 1099511627000
   ensures len(result) == 2
   ensures 0 <= result[0] && result[0] <= 4
-  ensures -1 <= result[1] && result[1] < len(has_summary)
+  ensures -1 <= result[1] && result[1] < len(rows.has_summary)
   ensures result[0] == 0 ==> result[1] == -1
   ensures has_external && any_imported && external_engine != to_engine && len(thread_slots) == 0 ==> result[0] != 0
   ensures result[1] == -1 && result[0] != 0 ==> result[0] == 1
   ensures (!has_external || !any_imported) ==> result[0] == 0
-  ensures result[0] != 0 && len(has_summary) == 0 ==> result[0] == 1
-  ensures result[0] != 0 ==> (forall j in result[1] + 1..len(has_summary): !(has_summary[j] && !discarded[j]))
-  ensures result[1] >= 0 ==> has_summary[result[1]] && !discarded[result[1]]
-  ensures result[1] >= 0 && status[result[1]] == 0 ==> result[0] == 2
-  ensures result[0] >= 3 ==> result[1] >= 0 && status[result[1]] == 1
-  ensures result[0] != 0 && result[1] >= 0 && status[result[1]] == 1 ==> result[0] >= 3
-  ensures result[1] >= 0 && status[result[1]] != 0 && status[result[1]] != 1 ==> result[0] == 1
-  ensures result[0] == 4 ==> (exists k in 0..ends[result[1]]:
-    (result[1] == 0 || k >= ends[result[1] - 1]) && conf_engine[k] == to_engine
-    && conf_has_account[k] == has_account && (!has_account || string_eq(conf_account[k], account)))
-  ensures result[0] == 3 ==> !(exists k in 0..ends[result[1]]:
-    (result[1] == 0 || k >= ends[result[1] - 1]) && conf_engine[k] == to_engine
-    && conf_has_account[k] == has_account && (!has_account || string_eq(conf_account[k], account)))
+  ensures result[0] != 0 && len(rows.has_summary) == 0 ==> result[0] == 1
+  ensures result[0] != 0 ==> (forall j in result[1] + 1..len(rows.has_summary): !(rows.has_summary[j] && !rows.discarded[j]))
+  ensures result[1] >= 0 ==> rows.has_summary[result[1]] && !rows.discarded[result[1]]
+  ensures result[1] >= 0 && rows.status[result[1]] == 0 ==> result[0] == 2
+  ensures result[0] >= 3 ==> result[1] >= 0 && rows.status[result[1]] == 1
+  ensures result[0] != 0 && result[1] >= 0 && rows.status[result[1]] == 1 ==> result[0] >= 3
+  ensures result[1] >= 0 && rows.status[result[1]] != 0 && rows.status[result[1]] != 1 ==> result[0] == 1
+  ensures result[0] == 4 ==> (exists k in 0..rows.ends[result[1]]:
+    (result[1] == 0 || k >= rows.ends[result[1] - 1]) && rows.conf_engine[k] == to_engine
+    && rows.conf_has_account[k] == has_account && (!has_account || string_eq(rows.conf_account[k], account)))
+  ensures result[0] == 3 ==> !(exists k in 0..rows.ends[result[1]]:
+    (result[1] == 0 || k >= rows.ends[result[1] - 1]) && rows.conf_engine[k] == to_engine
+    && rows.conf_has_account[k] == has_account && (!has_account || string_eq(rows.conf_account[k], account)))
 {
   if !imported_left(has_external, any_imported, external_engine, source, to_engine, has_account, account) {
     return state_pair(0, -1);
@@ -199,51 +237,44 @@ pub fn state_for(has_external: bool, any_imported: bool, external_engine: i64, s
     }
     i = i + 1;
   }
-  let record: i64 = summary_record(has_summary, discarded);
+  let record: i64 = summary_record(rows.has_summary, rows.discarded);
   if record < 0 {
     return state_pair(1, -1);
   }
-  if status[record] == 0 {
+  if rows.status[record] == 0 {
     return state_pair(2, record);
   }
-  if status[record] != 1 {
+  if rows.status[record] != 1 {
     return state_pair(1, record);
   }
-  if has_confirmation(to_engine, has_account, account, record, conf_engine, conf_has_account, conf_account, ends) {
+  if has_confirmation(to_engine, has_account, account, record, rows.conf_engine, rows.conf_has_account, rows.conf_account, rows.ends) {
     return state_pair(4, record);
   }
   return state_pair(3, record);
 }
 
-pub fn confirmed_record(engine: i64, has_account: bool, account: str,
-                        has_summary: [bool], discarded: [bool], status: [i64], has_text: [bool],
-                        conf_engine: [i64], conf_has_account: [bool], conf_account: Vec<String>, ends: [i64]) -> i64
-  requires len(has_summary) == len(discarded) && len(status) == len(has_summary) && len(ends) == len(has_summary)
-  requires len(has_text) == len(has_summary)
-  requires len(conf_engine) == len(conf_has_account) && len(conf_engine) == len(conf_account)
-  requires forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(conf_engine)
-  requires forall k in 1..len(ends): ends[k - 1] <= ends[k]
-  ensures -1 <= result && result < len(has_summary)
-  ensures result >= 0 ==> has_summary[result] && !discarded[result] && status[result] == 1 && has_text[result]
-  ensures len(conf_engine) == 0 ==> result == -1
-  ensures result >= 0 ==> (exists k in 0..ends[result]:
-    (result == 0 || k >= ends[result - 1]) && conf_engine[k] == engine
-    && conf_has_account[k] == has_account && (!has_account || string_eq(conf_account[k], account)))
-  ensures len(has_summary) == 1 && has_summary[0] && !discarded[0] && status[0] == 1 && has_text[0]
-    && (exists k in 0..ends[0]: conf_engine[k] == engine && conf_has_account[k] == has_account
-    && (!has_account || string_eq(conf_account[k], account))) ==> result == 0
+pub fn confirmed_record(rows: SummaryRows, engine: i64, has_account: bool, account: str) -> i64
+  ensures -1 <= result && result < len(rows.has_summary)
+  ensures result >= 0 ==> rows.has_summary[result] && !rows.discarded[result] && rows.status[result] == 1 && rows.has_text[result]
+  ensures len(rows.conf_engine) == 0 ==> result == -1
+  ensures result >= 0 ==> (exists k in 0..rows.ends[result]:
+    (result == 0 || k >= rows.ends[result - 1]) && rows.conf_engine[k] == engine
+    && rows.conf_has_account[k] == has_account && (!has_account || string_eq(rows.conf_account[k], account)))
+  ensures len(rows.has_summary) == 1 && rows.has_summary[0] && !rows.discarded[0] && rows.status[0] == 1 && rows.has_text[0]
+    && (exists k in 0..rows.ends[0]: rows.conf_engine[k] == engine && rows.conf_has_account[k] == has_account
+    && (!has_account || string_eq(rows.conf_account[k], account))) ==> result == 0
 {
-  let mut i: i64 = len(has_summary);
+  let mut i: i64 = len(rows.has_summary);
   while i > 0
-    invariant 0 <= i && i <= len(has_summary)
-    invariant len(has_summary) == 1 && has_summary[0] && !discarded[0] && status[0] == 1 && has_text[0]
-      && (exists k in 0..ends[0]: conf_engine[k] == engine && conf_has_account[k] == has_account
-      && (!has_account || string_eq(conf_account[k], account))) ==> i == 1
+    invariant 0 <= i && i <= len(rows.has_summary)
+    invariant len(rows.has_summary) == 1 && rows.has_summary[0] && !rows.discarded[0] && rows.status[0] == 1 && rows.has_text[0]
+      && (exists k in 0..rows.ends[0]: rows.conf_engine[k] == engine && rows.conf_has_account[k] == has_account
+      && (!has_account || string_eq(rows.conf_account[k], account))) ==> i == 1
     decreases i
   {
     i = i - 1;
-    if has_summary[i] && !discarded[i] && status[i] == 1 && has_text[i] {
-      if has_confirmation(engine, has_account, account, i, conf_engine, conf_has_account, conf_account, ends) {
+    if rows.has_summary[i] && !rows.discarded[i] && rows.status[i] == 1 && rows.has_text[i] {
+      if has_confirmation(engine, has_account, account, i, rows.conf_engine, rows.conf_has_account, rows.conf_account, rows.ends) {
         return i;
       }
     }

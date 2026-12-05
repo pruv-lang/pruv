@@ -1,23 +1,49 @@
-pub fn ending(
-    turn_ids: &[String],
+pub struct EndingRows {
+    turn_ids: Vec<String>,
+    completed: Vec<bool>,
+    run_from: Vec<i64>,
+    run_to: Vec<i64>,
+    run_turn: Vec<String>,
+    compaction: Vec<bool>,
+}
+
+pub fn ending_rows_new(
+    turn_ids: Vec<String>,
     completed: &[bool],
     run_from: &[i64],
     run_to: &[i64],
-    run_turn: &[String],
+    run_turn: Vec<String>,
     compaction: &[bool],
-) -> i64 {
+) -> EndingRows {
+    assert_eq!(turn_ids.len(), completed.len());
+    let len = run_turn.len();
+    assert!(run_from.len() == len && run_to.len() == len && compaction.len() == len);
+    assert!(run_from.iter().zip(run_to).all(|(&from, &to)| {
+        0 <= from && from <= to && to as u64 <= turn_ids.len() as u64
+    }));
+    EndingRows {
+        turn_ids,
+        completed: completed.to_vec(),
+        run_from: run_from.to_vec(),
+        run_to: run_to.to_vec(),
+        run_turn,
+        compaction: compaction.to_vec(),
+    }
+}
+
+pub fn ending(rows: &EndingRows) -> i64 {
     let mut count = 0;
     let mut r = 0;
-    while r < run_turn.len() {
-        if !compaction[r] {
-            let start = run_from[r];
-            let end = run_to[r];
+    while r < rows.run_turn.len() {
+        if !rows.compaction[r] {
+            let start = rows.run_from[r];
+            let end = rows.run_to[r];
             let mut i = end;
-            let target = run_turn[r].as_str();
-            while i > start && turn_ids[(i - 1) as usize].as_str() != target {
+            let target = rows.run_turn[r].as_str();
+            while i > start && rows.turn_ids[(i - 1) as usize].as_str() != target {
                 i -= 1;
             }
-            if i > start && completed[(i - 1) as usize] {
+            if i > start && rows.completed[(i - 1) as usize] {
                 count += 1;
             }
         }

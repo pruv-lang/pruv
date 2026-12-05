@@ -1,5 +1,12 @@
 # importsum
 
+`summary_rows_new` validates the input columns once and stores them in `SummaryRows`.
+`confirmed_record` and `state_for` borrow the record. Each lane constructs it once inside each timed
+round, including the cost of preparing owned inputs. The three state lookups share the summary and
+confirmation columns while varying the thread slots. State cases supply a false-filled has_text
+column, which state_for does not read. The sealed record entry uses the Rust backend. Earlier
+measurements below describe the previous entry shape.
+
 The imported-history summary verdicts of Lair commit `85998d42`, `src/logic/import-summary.ts`.
 
 | Lair function | Rust and Pruv | Result |
@@ -20,7 +27,7 @@ The imported-history summary verdicts of Lair commit `85998d42`, `src/logic/impo
 ## Run
 
 From the repository root. Node must support `stripTypeScriptTypes`. The Pruv builds need a `pruvc` binary
-(`PRUVC_RS` selects one) and `rustc`; the LLVM path also needs `clang`.
+(`PRUVC_RS` selects one) and `rustc`.
 
 ```sh
 python3 bench/l3/importsum/run.py                        # cases, smoke and mutants

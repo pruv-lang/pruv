@@ -64,14 +64,32 @@ pub fn cut_piece(bytes: &[u8], rest: i64, remaining: i64, used: i64) -> Vec<i64>
     out
 }
 
-pub fn plan_read(seqs: &[i64], data: &[u8], ends: &[i64], offset: i64, from: i64) -> Vec<i64> {
-    assert!(
-        (seqs.len() as u64) <= MAX_VIEW_LEN
-            && (data.len() as u64) <= MAX_VIEW_LEN
-            && (ends.len() as u64) <= MAX_VIEW_LEN
-    );
+pub struct ReadRows {
+    seqs: Vec<i64>,
+    data: Vec<u8>,
+    ends: Vec<i64>,
+}
+
+pub fn read_rows_new(
+    seqs: &[i64],
+    data: &[u8],
+    ends: &[i64],
+) -> ReadRows {
+    assert!(seqs.len() as u64 <= 274877906943 && seqs.len() == ends.len());
+    assert!(data.len() as u64 <= MAX_VIEW_LEN);
+    assert!(ends.iter().all(|&end| end >= 0 && end as u64 <= data.len() as u64));
+    assert!(ends.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert!(seqs.iter().all(|seq| (-9007199254740992..9007199254740992).contains(seq)));
+    ReadRows {
+        seqs: seqs.to_vec(),
+        data: data.to_vec(),
+        ends: ends.to_vec(),
+    }
+}
+
+pub fn plan_read(rows: &ReadRows, offset: i64, from: i64) -> Vec<i64> {
     let mut out = Vec::new();
-    let n = seqs.len() as i64;
+    let n = rows.seqs.len() as i64;
     let mut i = 0;
     let mut seq = offset;
     let mut pos = from;
@@ -82,12 +100,12 @@ pub fn plan_read(seqs: &[i64], data: &[u8], ends: &[i64], offset: i64, from: i64
     let mut more = 0;
     let mut next_off = offset;
     let mut next_from = pos;
-    while i < n && seqs[i as usize] < seq {
+    while i < n && rows.seqs[i as usize] < seq {
         i += 1;
     }
     while i < n {
         let remaining = read_byte_budget() - used;
-        let row_seq = seqs[i as usize];
+        let row_seq = rows.seqs[i as usize];
         if remaining <= 0 {
             more = 1;
             next_off = row_seq;
@@ -96,9 +114,9 @@ pub fn plan_read(seqs: &[i64], data: &[u8], ends: &[i64], offset: i64, from: i64
         }
         let mut start = 0;
         if i > 0 {
-            start = ends[(i - 1) as usize];
+            start = rows.ends[(i - 1) as usize];
         }
-        let len = ends[i as usize] - start;
+        let len = rows.ends[i as usize] - start;
         let mut rest = 0;
         if pos < len {
             rest = len - pos;
@@ -113,7 +131,7 @@ pub fn plan_read(seqs: &[i64], data: &[u8], ends: &[i64], offset: i64, from: i64
                 count = remaining + 1;
             }
             let lo = start + pos;
-            let bytes = &data[lo as usize..(lo + count) as usize];
+            let bytes = &rows.data[lo as usize..(lo + count) as usize];
             let piece = cut_piece(bytes, rest, remaining, used);
             taken = piece[0];
             cut = piece[1];

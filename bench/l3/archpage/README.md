@@ -1,5 +1,10 @@
 # Archive paging
 
+`read_rows_new` validates the input columns once and stores them in `ReadRows`. `plan_read` borrows
+the record. Each lane constructs it once inside each timed round, including the cost of preparing
+owned inputs. The same record is borrowed for each page in the round. The sealed record entry uses
+the Rust backend. Earlier measurements below describe the previous entry shape.
+
 Hand Rust and Pruv ports of the paging constants, byte cuts, read planning,
 page tails, count selection, source metadata, and optional field presence
 from Lair `0441a2dc` (`src/backend/migrate/archive-db.ts`).
