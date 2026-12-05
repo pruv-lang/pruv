@@ -1,0 +1,476 @@
+// LMAP-IF port of Lair 8bd72631. The judge pins the source lines.
+
+pub fn strip_pixels() -> i64
+  ensures result == 1000000
+{ return 1000000; }
+pub fn board_image_max_bytes() -> i64
+  ensures result == 41943040
+{ return 41943040; }
+pub fn board_image_max_side() -> i64
+  ensures result == 16384
+{ return 16384; }
+pub fn board_image_max_pixels() -> i64
+  ensures result == 40000000
+{ return 40000000; }
+pub fn board_thumb_max_bytes() -> i64
+  ensures result == 2097152
+{ return 2097152; }
+fn signature_bytes() -> [u8; 8]
+  ensures result[0] == 137 && result[1] == 80 && result[2] == 78 && result[3] == 71 && result[4] == 13 && result[5] == 10 && result[6] == 26 && result[7] == 10
+{ return [137, 80, 78, 71, 13, 10, 26, 10]; }
+
+fn crc_part(initial: i64, part: [u8]) -> i64
+  ensures len(part) == 0 ==> result == initial
+  ensures len(part) == 1 && part[0] == 0 && initial == 4294967295 ==> result == 771559538
+{
+    let table: [i64; 256] = crc_table();
+    let mut c: i64 = initial;
+    let mut i: usize = 0;
+    while i < usize(len(part))
+      invariant i <= usize(len(part))
+      invariant i == 0 ==> c == initial
+      invariant len(part) == 1 && part[0] == 0 && initial == 4294967295 && i == 1 ==> c == 771559538
+      invariant table[255] == 755167117
+      decreases usize(len(part)) - i
+    {
+        c = table[usize((c ^ i64(part[i])) & 255)] ^ (c >> 8);
+        i = i + 1;
+    }
+    return c;
+}
+
+pub fn crc32(data: [u8]) -> i64
+  ensures len(data) == 0 ==> result == 0
+  ensures len(data) == 1 && data[0] == 0 ==> result == 3523407757
+{
+    return crc_part(4294967295, data) ^ 4294967295;
+}
+
+fn be32(n: i64) -> [u8; 4]
+  ensures i64(result[0]) == (n >> 24) & 255 && i64(result[1]) == (n >> 16) & 255 && i64(result[2]) == (n >> 8) & 255 && i64(result[3]) == n & 255
+{
+    return [u8((n >> 24) & 255), u8((n >> 16) & 255),
+     u8((n >> 8) & 255), u8(n & 255)];
+}
+
+// Buffer.write with latin1 truncates each UTF-16 unit to a byte.
+fn chunk_kind(kind: str) -> [u8; 4]
+  requires len(kind) == 4
+  ensures (kind[0] < 128 && kind[1] < 128 && kind[2] < 128 && kind[3] < 128) ==> (i64(result[0]) == kind[0] && i64(result[1]) == kind[1] && i64(result[2]) == kind[2] && i64(result[3]) == kind[3])
+{
+    let bytes: ref [u8] = str_bytes(kind);
+    let mut out: [u8; 4] = [0; 4];
+    let mut i: usize = 0;
+    let mut j: usize = 0;
+    while i < 4
+      invariant j <= i && i <= 4
+      invariant (kind[0] < 128 && kind[1] < 128 && kind[2] < 128 && kind[3] < 128) ==> j == i && (forall k in 0..i64(i): i64(out[k]) == kind[k])
+      decreases 4 - i
+    {
+        let b: u8 = u8(bytes[i]);
+        if b < 128 {
+            out[j] = b;
+            i = i + 1;
+        } else if b < 224 && i <= 2 {
+            out[j] = u8(((i64(b) & 3) << 6) | (i64(bytes[i + 1]) & 63));
+            i = i + 2;
+        } else if b < 240 && i <= 1 {
+            out[j] = u8(((i64(bytes[i + 1]) & 3) << 6) | (i64(bytes[i + 2]) & 63));
+            i = i + 3;
+        } else if i == 0 && j == 0 {
+            let high: i64 = (((i64(b) & 7) << 8)
+                | (i64(bytes[1] & 63) << 2) | i64(bytes[2] >> 4)) - 64;
+            out[0] = u8(high & 255);
+            out[1] = u8(((i64(bytes[2]) & 3) << 6) | (i64(bytes[3]) & 63));
+            break;
+        } else {
+            break;
+        }
+        j = j + 1;
+    }
+    return out;
+}
+
+fn append_chunk(inout out: [u8], kind: str, data: [u8]) -> () ! alloc
+  requires len(kind) == 4 && len(data) <= 4294967295
+  // Leave room below the 2^40 buffer limit for the largest chunk.
+  requires len(out) <= 1095216660469
+  ensures len(out) == old(len(out)) + len(data) + 12
+  ensures forall k in 0..old(len(out)): out[k] == old(out)[k]
+  ensures out[old(len(out)) + 0] == (len(data) >> 24) & 255
+  ensures out[old(len(out)) + 1] == (len(data) >> 16) & 255
+  ensures out[old(len(out)) + 2] == (len(data) >> 8) & 255
+  ensures out[old(len(out)) + 3] == len(data) & 255
+  ensures (kind[0] < 128 && kind[1] < 128 && kind[2] < 128 && kind[3] < 128) ==> (out[old(len(out)) + 4] == kind[0] && out[old(len(out)) + 5] == kind[1] && out[old(len(out)) + 6] == kind[2] && out[old(len(out)) + 7] == kind[3])
+  ensures forall k in 0..len(data): out[old(len(out)) + 8 + k] == data[k]
+{
+    let tag: [u8; 4] = chunk_kind(kind);
+    let size: [u8; 4] = be32(len(data));
+    arr_push(inout out, i64(size[0]), i64(size[1]), i64(size[2]), i64(size[3]));
+    arr_push(inout out, i64(tag[0]), i64(tag[1]), i64(tag[2]), i64(tag[3]));
+    arr_append(inout out, data, 0, len(data));
+    let c: i64 = crc_part(crc_part(4294967295, tag), data) ^ 4294967295;
+    let tail: [u8; 4] = be32(c);
+    arr_push(inout out, i64(tail[0]), i64(tail[1]), i64(tail[2]), i64(tail[3]));
+}
+
+pub fn png_chunk(kind: str, data: [u8]) -> [u8] ! alloc
+  requires len(kind) == 4 && len(data) <= 4294967295
+  ensures len(result) == len(data) + 12
+  ensures result[0] == (len(data) >> 24) & 255
+  ensures result[1] == (len(data) >> 16) & 255
+  ensures result[2] == (len(data) >> 8) & 255
+  ensures result[3] == len(data) & 255
+  ensures (kind[0] < 128 && kind[1] < 128 && kind[2] < 128 && kind[3] < 128) ==> (result[4] == kind[0] && result[5] == kind[1] && result[6] == kind[2] && result[7] == kind[3])
+  ensures forall k in 0..len(data): result[8 + k] == data[k]
+{
+    let mut out: [u8] = alloc(0, 0);
+    arr_reserve(inout out, len(data) + 12);
+    append_chunk(inout out, kind, data);
+    return move out;
+}
+
+fn sub(cur: u8, left: u8) -> u8 {
+    return u8((u16(cur) + 256 - u16(left)) % 256);
+}
+
+pub fn filter_strip(width: i64, src: [u8]) -> [u8] ! alloc
+  requires 1 <= width && width <= 16384 && len(src) <= 4294967295
+  ensures len(result) == (len(src) / (width * 4)) * (width * 4 + 1)
+  ensures forall row in 0..len(src) / (width * 4): result[row * (width * 4 + 1)] == 1
+{
+    let stride: usize = usize(width) * 4;
+    let count: usize = usize(len(src)) / stride;
+    let mut out: [u8] = alloc(i64(count * (stride + 1)), 0);
+    let mut y: usize = 0;
+    while y < count
+      invariant y <= count
+      invariant len(out) == i64(count * (stride + 1))
+      invariant forall row in 0..i64(y): out[row * (width * 4 + 1)] == 1
+      decreases count - y
+    {
+        let from: usize = y * stride;
+        let to: usize = y * (stride + 1);
+        out[to] = 1;
+        let mut x: usize = 0;
+        while x < stride
+          invariant x <= stride && x % 4 == 0
+          invariant len(out) == i64(count * (stride + 1))
+          invariant out[to] == 1
+          invariant forall row in 0..i64(y): out[row * (width * 4 + 1)] == 1
+          decreases stride - x
+        {
+            let r: u8 = u8(src[from + x + 2]);
+            let g: u8 = u8(src[from + x + 1]);
+            let b: u8 = u8(src[from + x]);
+            let a: u8 = u8(src[from + x + 3]);
+            let at: usize = to + x + 1;
+            if x == 0 {
+                out[at] = i64(r);
+                out[at + 1] = i64(g);
+                out[at + 2] = i64(b);
+                out[at + 3] = i64(a);
+            } else {
+                let p: usize = from + x - 4;
+                out[at] = i64(sub(r, u8(src[p + 2])));
+                out[at + 1] = i64(sub(g, u8(src[p + 1])));
+                out[at + 2] = i64(sub(b, u8(src[p])));
+                out[at + 3] = i64(sub(a, u8(src[p + 3])));
+            }
+            x = x + 4;
+        }
+        y = y + 1;
+    }
+    return move out;
+}
+
+fn ihdr_bytes(width: i64, height: i64) -> [u8; 13]
+  ensures result[8] == 8 && result[9] == 6 && result[10] == 0 && result[11] == 0 && result[12] == 0
+  ensures i64(result[0]) == (width >> 24) & 255
+  ensures i64(result[1]) == (width >> 16) & 255
+  ensures i64(result[2]) == (width >> 8) & 255
+  ensures i64(result[3]) == width & 255
+  ensures i64(result[4]) == (height >> 24) & 255
+  ensures i64(result[5]) == (height >> 16) & 255
+  ensures i64(result[6]) == (height >> 8) & 255
+  ensures i64(result[7]) == height & 255
+{
+    let w: [u8; 4] = be32(width);
+    let h: [u8; 4] = be32(height);
+    return [w[0], w[1], w[2], w[3], h[0], h[1], h[2], h[3], 8, 6, 0, 0, 0];
+}
+
+pub fn png_file(width: i64, height: i64, idat: [u8]) -> [u8] ! alloc
+  requires 0 <= width && width <= 4294967295 && 0 <= height && height <= 4294967295
+  requires len(idat) <= 4294967295
+  ensures len(result) == len(idat) + 57
+  ensures result[0] == 137 && result[1] == 80 && result[2] == 78 && result[3] == 71 && result[4] == 13 && result[5] == 10 && result[6] == 26 && result[7] == 10 && result[8] == 0 && result[9] == 0 && result[10] == 0 && result[11] == 13
+  ensures result[12 + 0] == 73 && result[12 + 1] == 72 && result[12 + 2] == 68 && result[12 + 3] == 82
+  ensures result[37 + 0] == 73 && result[37 + 1] == 68 && result[37 + 2] == 65 && result[37 + 3] == 84
+  ensures result[len(idat) + 49 + 0] == 73 && result[len(idat) + 49 + 1] == 69 && result[len(idat) + 49 + 2] == 78 && result[len(idat) + 49 + 3] == 68
+  ensures result[24] == 8
+  ensures result[25] == 6
+  ensures result[26] == 0
+  ensures result[27] == 0
+  ensures result[28] == 0
+  ensures result[33] == (len(idat) >> 24) & 255
+  ensures result[34] == (len(idat) >> 16) & 255
+  ensures result[35] == (len(idat) >> 8) & 255
+  ensures result[36] == len(idat) & 255
+  ensures result[len(idat) + 45] == 0 && result[len(idat) + 46] == 0 && result[len(idat) + 47] == 0 && result[len(idat) + 48] == 0
+  ensures result[16] == (width >> 24) & 255
+  ensures result[17] == (width >> 16) & 255
+  ensures result[18] == (width >> 8) & 255
+  ensures result[19] == width & 255
+  ensures result[20] == (height >> 24) & 255
+  ensures result[21] == (height >> 16) & 255
+  ensures result[22] == (height >> 8) & 255
+  ensures result[23] == height & 255
+  ensures forall k in 0..len(idat): result[41 + k] == idat[k]
+{
+    let mut out: [u8] = alloc(0, 0);
+    arr_reserve(inout out, len(idat) + 57);
+    let sig: [u8; 8] = signature_bytes();
+    arr_push(inout out, i64(sig[0]), i64(sig[1]), i64(sig[2]), i64(sig[3]), i64(sig[4]), i64(sig[5]), i64(sig[6]), i64(sig[7]));
+    let head: [u8; 13] = ihdr_bytes(width, height);
+    append_chunk(inout out, "IHDR", head);
+    append_chunk(inout out, "IDAT", idat);
+    append_chunk(inout out, "IEND", "");
+    return move out;
+}
+
+pub fn rows_complete(rows: i64, height: i64) -> bool
+  ensures result == (rows == height)
+{ return rows == height; }
+
+pub fn dip_rows(width: i64, scale: f64) -> i64
+  ensures 1 <= result && result <= 1000000000
+  ensures scale != scale ==> result == 1
+  ensures width <= 1 && scale == 1.0 ==> result == 1000000
+{
+    let mut divisor: i64 = width;
+    if divisor < 1 { divisor = 1; }
+    let rows: f64 = f64_floor(f64(strip_pixels()) / f64(divisor) / scale);
+    if !(rows >= 1.0) { return 1; }
+    if rows >= 1000000000.0 { return 1000000000; }
+    return i64(rows);
+}
+
+pub fn bitmap_rows(length: i64, width: i64) -> i64
+  requires 1 <= width && width <= 16384 && length >= 0
+  ensures (length < width * 4 || length % (width * 4) != 0) ==> result == -1
+  ensures (length >= width * 4 && length % (width * 4) == 0) ==> result == length / (width * 4)
+{
+    let stride: i64 = width * 4;
+    let rows: i64 = length / stride;
+    if rows < 1 || length != rows * stride { return -1; }
+    return rows;
+}
+
+fn modifier_matches(index: usize, bytes: [u8], start: usize, end: usize) -> bool
+  requires index < 12 && start <= end && end <= usize(len(bytes))
+  ensures index == 1 && end - start == 3 && bytes[start] == 99 && bytes[start + 1] == 109 && bytes[start + 2] == 100 ==> result
+{
+    let table: [str; 12] = ["command", "cmd", "control", "ctrl", "commandorcontrol", "cmdorctrl",
+     "alt", "option", "altgr", "shift", "super", "meta"];
+    return eq_fold(bytes, start, end, table[index]);
+}
+
+fn named_key_matches(index: usize, bytes: [u8], start: usize, end: usize) -> bool
+  requires index < 68 && start <= end && end <= usize(len(bytes))
+{
+    let table: [str; 68] = ["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+     "f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20", "f21", "f22", "f23", "f24",
+     "num0", "num1", "num2", "num3", "num4", "num5", "num6", "num7", "num8", "num9",
+     "space", "tab", "capslock", "numlock", "scrolllock", "backspace", "delete", "insert",
+     "return", "enter", "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+     "escape", "esc", "plus", "numdec", "numadd", "numsub", "nummult", "numdiv",
+     "volumeup", "volumedown", "volumemute", "medianexttrack", "mediaprevioustrack",
+     "mediastop", "mediaplaypause", "printscreen"];
+    return eq_fold(bytes, start, end, table[index]);
+}
+
+fn eq_fold(bytes: [u8], start: usize, end: usize, name: str) -> bool
+  requires start <= end && end <= usize(len(bytes))
+  ensures end - start == usize(len(name)) && (forall k in 0..len(name):
+      (bytes[i64(start) + k] >= 65 && bytes[i64(start) + k] <= 90 && bytes[i64(start) + k] + 32 == name[k])
+      || ((bytes[i64(start) + k] < 65 || bytes[i64(start) + k] > 90) && bytes[i64(start) + k] == name[k])) ==> result
+{
+    let key: ref [u8] = str_bytes(name);
+    if end - start != usize(len(key)) { return false; }
+    let mut i: usize = 0;
+    while i < usize(len(key))
+      invariant i <= usize(len(key))
+      decreases usize(len(key)) - i
+    {
+        let mut byte: u8 = u8(bytes[start + i]);
+        if byte >= 65 && byte <= 90 { byte = byte + 32; }
+        if i64(byte) != key[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn valid_accelerator(text: str) -> bool
+  ensures len(text) == 0 || len(text) > 64 ==> !result
+  ensures len(text) == 5 && text[0] == 99 && text[1] == 109 && text[2] == 100 && text[3] == 43 && text[4] >= 33 && text[4] <= 126 && text[4] != 43 ==> result
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    if n == 0 || n > 64 { return false; }
+    let mut flags: i64 = 0;
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < n
+      invariant start <= i && i <= n
+      invariant (len(text) == 5 && text[0] == 99 && text[1] == 109 && text[2] == 100 && text[3] == 43 && text[4] >= 33 && text[4] <= 126 && text[4] != 43) ==> ((i <= 3 && start == 0 && flags == 0) || (i >= 4 && start == 4))
+      decreases n - i
+    {
+        let byte: u8 = u8(bytes[i]);
+        if byte >= 128 { return false; }
+        if byte == 43 {
+            if start == i { return false; }
+            let mut j: usize = 0;
+            while j < 12
+              invariant j <= 12
+              invariant (len(text) == 5 && text[0] == 99 && text[1] == 109 && text[2] == 100 && text[3] == 43 && text[4] >= 33 && text[4] <= 126 && text[4] != 43) ==> j <= 1
+              decreases 12 - j
+            {
+                if modifier_matches(j, bytes, start, i) { break; }
+                j = j + 1;
+            }
+            if j == 12 { return false; }
+            let bit: i64 = 1 << i64(j);
+            if flags & bit != 0 { return false; }
+            flags = flags | bit;
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    if start == 0 || start == n { return false; }
+    if n - start == 1 {
+        let byte: u8 = u8(bytes[start]);
+        return byte >= 33 && byte <= 126 && byte != 43;
+    }
+    let mut j: usize = 0;
+    while j < 68
+      invariant j <= 68
+      decreases 68 - j
+    {
+        if named_key_matches(j, bytes, start, n) { return true; }
+        j = j + 1;
+    }
+    return false;
+}
+
+pub fn parse_shot(original: [u8], thumb: [u8], is_object: bool, original_is_bytes: bool,
+                  thumb_is_bytes: bool, size_is_int: bool, px_w: i64, px_h: i64) -> i64
+  ensures (result != 0) == (is_object && original_is_bytes && len(original) >= 8 && len(original) <= 41943040 && original[0] == 137 && original[1] == 80 && original[2] == 78 && original[3] == 71 && original[4] == 13 && original[5] == 10 && original[6] == 26 && original[7] == 10 && size_is_int && px_w >= 1 && px_h >= 1 && px_w <= 16384 && px_h <= 16384 && px_w * px_h <= 40000000)
+  ensures result != 0 ==> ((result == 2) == (thumb_is_bytes && len(thumb) > 12 && len(thumb) <= 2097152 && thumb[0] == 82 && thumb[1] == 73 && thumb[2] == 70 && thumb[3] == 70 && thumb[8] == 87 && thumb[9] == 69 && thumb[10] == 66 && thumb[11] == 80))
+  ensures result == 0 || result == 1 || result == 2
+{
+    if !is_object { return 0; }
+    if !original_is_bytes || usize(len(original)) < 8 || len(original) > board_image_max_bytes() { return 0; }
+    let sig: [u8; 8] = signature_bytes();
+    if original[0] != i64(sig[0]) || original[1] != i64(sig[1]) || original[2] != i64(sig[2])
+        || original[3] != i64(sig[3]) || original[4] != i64(sig[4]) || original[5] != i64(sig[5])
+        || original[6] != i64(sig[6]) || original[7] != i64(sig[7]) { return 0; }
+    if !size_is_int { return 0; }
+    if px_w < 1 || px_h < 1 || px_w > board_image_max_side() || px_h > board_image_max_side()
+        || px_w * px_h > board_image_max_pixels() { return 0; }
+    if thumb_is_bytes && usize(len(thumb)) > 12 && thumb[0] == 82 && thumb[1] == 73
+        && thumb[2] == 70 && thumb[3] == 70 && thumb[8] == 87 && thumb[9] == 69
+        && thumb[10] == 66 && thumb[11] == 80 && len(thumb) <= board_thumb_max_bytes() { return 2; }
+    return 1;
+}
+
+pub struct Region { ok: bool, x: f64, y: f64, w: f64, h: f64 }
+
+pub fn parse_region(is_object: bool, all_numbers: bool, frame_w: f64, frame_h: f64,
+                    x: f64, y: f64, w: f64, h: f64) -> Region
+  ensures result.ok ==> result.x == x && result.y == y
+  ensures result.ok ==> result.w == f64_min(w, 1.0 - x) && result.h == f64_min(h, 1.0 - y)
+  ensures !result.ok ==> result.x == 0.0 && result.y == 0.0 && result.w == 0.0 && result.h == 0.0
+  ensures result.ok == (is_object && all_numbers && frame_w > 0.0 && frame_h > 0.0
+      && f64_is_finite(x) && f64_is_finite(y) && f64_is_finite(w) && f64_is_finite(h)
+      && x >= 0.0 && y >= 0.0 && x < 1.0 && y < 1.0 && w > 0.0 && h > 0.0
+      && x + w <= 1.0001 && y + h <= 1.0001)
+{
+    if !is_object || !all_numbers || !(frame_w > 0.0) || !(frame_h > 0.0)
+        || !f64_is_finite(x) || !f64_is_finite(y) || !f64_is_finite(w) || !f64_is_finite(h)
+        || x < 0.0 || y < 0.0 || x >= 1.0 || y >= 1.0 || !(w > 0.0) || !(h > 0.0)
+        || x + w > 1.0001 || y + h > 1.0001 {
+        return Region { ok: false, x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+    }
+    return Region { ok: true, x: x, y: y, w: f64_min(w, 1.0 - x), h: f64_min(h, 1.0 - y) };
+}
+
+fn crc_table() -> [i64; 256]
+  ensures result[255] == 755167117
+{
+    return [
+    0, 1996959894, 3993919788, 2567524794, 124634137, 1886057615, 3915621685, 2657392035,
+    249268274, 2044508324, 3772115230, 2547177864, 162941995, 2125561021, 3887607047, 2428444049,
+    498536548, 1789927666, 4089016648, 2227061214, 450548861, 1843258603, 4107580753, 2211677639,
+    325883990, 1684777152, 4251122042, 2321926636, 335633487, 1661365465, 4195302755, 2366115317,
+    997073096, 1281953886, 3579855332, 2724688242, 1006888145, 1258607687, 3524101629, 2768942443,
+    901097722, 1119000684, 3686517206, 2898065728, 853044451, 1172266101, 3705015759, 2882616665,
+    651767980, 1373503546, 3369554304, 3218104598, 565507253, 1454621731, 3485111705, 3099436303,
+    671266974, 1594198024, 3322730930, 2970347812, 795835527, 1483230225, 3244367275, 3060149565,
+    1994146192, 31158534, 2563907772, 4023717930, 1907459465, 112637215, 2680153253, 3904427059,
+    2013776290, 251722036, 2517215374, 3775830040, 2137656763, 141376813, 2439277719, 3865271297,
+    1802195444, 476864866, 2238001368, 4066508878, 1812370925, 453092731, 2181625025, 4111451223,
+    1706088902, 314042704, 2344532202, 4240017532, 1658658271, 366619977, 2362670323, 4224994405,
+    1303535960, 984961486, 2747007092, 3569037538, 1256170817, 1037604311, 2765210733, 3554079995,
+    1131014506, 879679996, 2909243462, 3663771856, 1141124467, 855842277, 2852801631, 3708648649,
+    1342533948, 654459306, 3188396048, 3373015174, 1466479909, 544179635, 3110523913, 3462522015,
+    1591671054, 702138776, 2966460450, 3352799412, 1504918807, 783551873, 3082640443, 3233442989,
+    3988292384, 2596254646, 62317068, 1957810842, 3939845945, 2647816111, 81470997, 1943803523,
+    3814918930, 2489596804, 225274430, 2053790376, 3826175755, 2466906013, 167816743, 2097651377,
+    4027552580, 2265490386, 503444072, 1762050814, 4150417245, 2154129355, 426522225, 1852507879,
+    4275313526, 2312317920, 282753626, 1742555852, 4189708143, 2394877945, 397917763, 1622183637,
+    3604390888, 2714866558, 953729732, 1340076626, 3518719985, 2797360999, 1068828381, 1219638859,
+    3624741850, 2936675148, 906185462, 1090812512, 3747672003, 2825379669, 829329135, 1181335161,
+    3412177804, 3160834842, 628085408, 1382605366, 3423369109, 3138078467, 570562233, 1426400815,
+    3317316542, 2998733608, 733239954, 1555261956, 3268935591, 3050360625, 752459403, 1541320221,
+    2607071920, 3965973030, 1969922972, 40735498, 2617837225, 3943577151, 1913087877, 83908371,
+    2512341634, 3803740692, 2075208622, 213261112, 2463272603, 3855990285, 2094854071, 198958881,
+    2262029012, 4057260610, 1759359992, 534414190, 2176718541, 4139329115, 1873836001, 414664567,
+    2282248934, 4279200368, 1711684554, 285281116, 2405801727, 4167216745, 1634467795, 376229701,
+    2685067896, 3608007406, 1308918612, 956543938, 2808555105, 3495958263, 1231636301, 1047427035,
+    2932959818, 3654703836, 1088359270, 936918000, 2847714899, 3736837829, 1202900863, 817233897,
+    3183342108, 3401237130, 1404277552, 615818150, 3134207493, 3453421203, 1423857449, 601450431,
+    3009837614, 3294710456, 1567103746, 711928724, 3020668471, 3272380065, 1510334235, 755167117
+    ];
+}
+
+pub fn png_signature() -> [u8] ! alloc
+  ensures len(result) == 8
+  ensures result[0] == 137 && result[1] == 80 && result[2] == 78 && result[3] == 71 && result[4] == 13 && result[5] == 10 && result[6] == 26 && result[7] == 10
+{
+    let bytes: [u8; 8] = signature_bytes();
+    let mut out: [u8] = alloc(0, 0);
+    arr_reserve(inout out, 8);
+    arr_push(inout out, i64(bytes[0]), i64(bytes[1]), i64(bytes[2]), i64(bytes[3]), i64(bytes[4]), i64(bytes[5]), i64(bytes[6]), i64(bytes[7]));
+    return move out;
+}
+
+pub fn png_ihdr(width: i64, height: i64) -> [u8] ! alloc
+  requires 0 <= width && width <= 4294967295 && 0 <= height && height <= 4294967295
+  ensures len(result) == 13
+  ensures result[8] == 8 && result[9] == 6 && result[10] == 0 && result[11] == 0 && result[12] == 0
+  ensures result[0] == (width >> 24) & 255
+  ensures result[1] == (width >> 16) & 255
+  ensures result[2] == (width >> 8) & 255
+  ensures result[3] == width & 255
+  ensures result[4] == (height >> 24) & 255
+  ensures result[5] == (height >> 16) & 255
+  ensures result[6] == (height >> 8) & 255
+  ensures result[7] == height & 255
+{
+    let bytes: [u8; 13] = ihdr_bytes(width, height);
+    let mut out: [u8] = alloc(0, 0);
+    arr_reserve(inout out, 13);
+    arr_push(inout out, i64(bytes[0]), i64(bytes[1]), i64(bytes[2]), i64(bytes[3]), i64(bytes[4]), i64(bytes[5]), i64(bytes[6]), i64(bytes[7]), i64(bytes[8]), i64(bytes[9]), i64(bytes[10]), i64(bytes[11]), i64(bytes[12]));
+    return move out;
+}
