@@ -1,0 +1,605 @@
+pub fn title_limit() -> i64
+    ensures result == 300
+{ return 300; }
+pub fn detail_limit() -> i64
+    ensures result == 2000
+{ return 2000; }
+pub fn error_limit() -> i64
+    ensures result == 200
+{ return 200; }
+pub fn image_limit() -> i64
+    ensures result == 4096
+{ return 4096; }
+
+fn space(c: i64) -> bool
+{ return c == 32 || (9 <= c && c <= 13); }
+fn unit(c: i64) -> i64
+    ensures (c >= 240 && result == 2) || ((c < 128 || (192 <= c && c < 240)) && result == 1) || (128 <= c && c < 192 && result == 0)
+{
+    if c >= 240 { return 2; }
+    if c >= 192 || c < 128 { return 1; }
+    return 0;
+}
+fn prefix_end(s: str, lo: i64, hi: i64, cap: i64) -> i64
+    requires 0 <= lo && lo <= hi && hi <= len(s) && 0 <= cap && cap <= 4096
+    ensures lo <= result && result <= hi
+    ensures (count(k in lo..result: s[k] < 128 || s[k] >= 192) + count(k in lo..result: s[k] >= 240)) <= cap && (result < hi ==> (count(k in lo..result: s[k] < 128 || s[k] >= 192) + count(k in lo..result: s[k] >= 240)) + 1 + count(k in result..result + 1: s[k] >= 240) > cap)
+    ensures result < hi ==> is_char_boundary(s, result)
+    ensures is_char_boundary(s, hi) ==> is_char_boundary(s, result)
+{
+    let mut i: i64 = lo;
+    let mut units: i64 = 0;
+    while i < hi
+        invariant lo <= i && i <= hi
+        invariant 0 <= units && units <= cap
+        invariant units == (count(k in lo..i: s[k] < 128 || s[k] >= 192) + count(k in lo..i: s[k] >= 240))
+        decreases hi - i
+    {
+        let next: i64 = unit(s[i]);
+        if units + next > cap { return i; }
+        units = units + next;
+        i = i + 1;
+    }
+    return i;
+}
+pub fn query_end(s: str) -> i64
+    ensures 0 <= result && result <= len(s) && is_char_boundary(s, result)
+    ensures (count(k in 0..result: s[k] < 128 || s[k] >= 192) + count(k in 0..result: s[k] >= 240)) <= 300 && (result < len(s) ==> (count(k in 0..result: s[k] < 128 || s[k] >= 192) + count(k in 0..result: s[k] >= 240)) + 1 + count(k in result..result + 1: s[k] >= 240) > 300)
+{ return prefix_end(s, 0, len(s), title_limit()); }
+pub fn head_len(s: str) -> i64
+    ensures 0 <= result && result <= len(s) && is_char_boundary(s, result)
+    ensures (count(k in 0..result: s[k] < 128 || s[k] >= 192) + count(k in 0..result: s[k] >= 240)) <= 2000 && (result < len(s) ==> (count(k in 0..result: s[k] < 128 || s[k] >= 192) + count(k in 0..result: s[k] >= 240)) + 1 + count(k in result..result + 1: s[k] >= 240) > 2000)
+{ return prefix_end(s, 0, len(s), detail_limit()); }
+pub fn tail_start(s: str) -> i64
+    ensures 0 <= result && result <= len(s) && is_char_boundary(s, result)
+    ensures (count(k in result..len(s): s[k] < 128 || s[k] >= 192) + count(k in result..len(s): s[k] >= 240)) <= 2000
+    ensures result > 0 ==> (exists j in 0..result: (s[j] < 128 || s[j] >= 192) && (count(k in j + 1..result: s[k] < 128 || s[k] >= 192)) == 0 && (count(k in j..len(s): s[k] < 128 || s[k] >= 192) + count(k in j..len(s): s[k] >= 240)) > 2000)
+{
+    let mut start: i64 = len(s);
+    let mut i: i64 = start;
+    let mut units: i64 = 0;
+    while i > 0
+        invariant 0 <= i && i <= start && start <= len(s)
+        invariant is_char_boundary(s, start)
+        invariant count(k in i..start: s[k] < 128 || s[k] >= 192) == 0
+        invariant 0 <= units && units <= 2000
+        invariant units == (count(k in start..len(s): s[k] < 128 || s[k] >= 192) + count(k in start..len(s): s[k] >= 240))
+        invariant units == (count(k in i..len(s): s[k] < 128 || s[k] >= 192) + count(k in i..len(s): s[k] >= 240))
+        decreases i
+    {
+        i = i - 1;
+        let next: i64 = unit(s[i]);
+        if units + next > detail_limit() { return start; }
+        if next > 0 {
+            units = units + next;
+            start = i;
+        }
+    }
+    return start;
+}
+pub fn first_line_end(s: str, lo: i64, hi: i64) -> i64
+    requires 0 <= lo && lo <= hi && hi <= len(s)
+    ensures lo <= result && result <= hi
+    ensures result < hi ==> s[result] == 10
+    ensures forall k in lo..result: s[k] != 10
+{
+    let mut i: i64 = lo;
+    while i < hi && s[i] != 10
+        invariant lo <= i && i <= hi
+        invariant forall k in lo..i: s[k] != 10
+        decreases hi - i
+    {
+        i = i + 1;
+    }
+    return i;
+}
+fn trim_start(s: str, lo: i64, hi: i64) -> i64
+    requires 0 <= lo && lo <= hi && hi <= len(s)
+    ensures lo <= result && result <= hi
+{
+    let mut i: i64 = lo;
+    while i < hi && space(s[i])
+        invariant lo <= i && i <= hi
+        decreases hi - i
+    {
+        i = i + 1;
+    }
+    return i;
+}
+fn trim_end(s: str, lo: i64, hi: i64) -> i64
+    requires 0 <= lo && lo <= hi && hi <= len(s)
+    ensures lo <= result && result <= hi
+{
+    let mut i: i64 = hi;
+    while i > lo && space(s[i - 1])
+        invariant lo <= i && i <= hi
+        decreases i - lo
+    {
+        i = i - 1;
+    }
+    return i;
+}
+
+// Output [start, end, ellipsis]. titleCut separately uses the raw first line.
+pub fn title_range(s: str) -> Vec<i64> ! alloc
+    ensures len(result) == 3
+    ensures 0 <= result[0] && result[0] <= result[1] && result[1] <= len(s)
+    ensures (count(k in result[0]..result[1]: s[k] < 128 || s[k] >= 192) + count(k in result[0]..result[1]: s[k] >= 240)) <= 300
+    ensures result[2] == 0 || result[2] == 1
+{
+    let mut lo: i64 = trim_start(s, 0, len(s));
+    let mut hi: i64 = first_line_end(s, lo, len(s));
+    hi = trim_end(s, lo, hi);
+    let first: i64 = lo;
+    while lo < hi && s[lo] == 35
+        invariant first <= lo && lo <= hi && hi <= len(s)
+        decreases hi - lo
+    {
+        lo = lo + 1;
+    }
+    if lo > first { lo = trim_start(s, lo, hi); }
+    if hi - lo >= 5 && s[lo] == 42 && s[lo + 1] == 42
+        && s[hi - 2] == 42 && s[hi - 1] == 42 {
+        let mut j: i64 = lo + 2;
+        while j < hi - 2
+            invariant lo + 2 <= j && j <= hi - 2 && hi <= len(s)
+            decreases hi - 2 - j
+        {
+            let c: i64 = s[j];
+            if c == 13 || (c == 226 && j + 2 < hi && s[j + 1] == 128
+                && (s[j + 2] == 168 || s[j + 2] == 169)) {
+                break;
+            }
+            j = j + 1;
+        }
+        if j == hi - 2 {
+            lo = lo + 2;
+            hi = hi - 2;
+        }
+    }
+    let end: i64 = prefix_end(s, lo, hi, title_limit());
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, lo);
+    out = vec_push::<i64>(move out, end);
+    if end < hi { out = vec_push::<i64>(move out, 1); } else { out = vec_push::<i64>(move out, 0); }
+    return move out;
+}
+pub fn title_cut(s: str) -> bool
+{
+    let lo: i64 = trim_start(s, 0, len(s));
+    let line: i64 = first_line_end(s, lo, len(s));
+    let hi: i64 = trim_end(s, lo, line);
+    return prefix_end(s, lo, hi, title_limit()) < hi || trim_start(s, line, len(s)) < len(s);
+}
+// [source, start, end], where source 1 means reason and 0 means next.
+pub fn why_range(reason: str, next: str) -> Vec<i64> ! alloc
+    ensures len(result) == 3
+{
+    let lo: i64 = trim_start(reason, 0, len(reason));
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if lo < len(reason) {
+        out = vec_push::<i64>(move out, 1);
+        out = vec_push::<i64>(move out, lo);
+        out = vec_push::<i64>(move out, trim_end(reason, lo, len(reason)));
+    } else {
+        let start: i64 = trim_start(next, 0, len(next));
+        let end: i64 = trim_end(next, start, len(next));
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, start);
+        out = vec_push::<i64>(move out, first_line_end(next, start, end));
+    }
+    return move out;
+}
+
+// Generic, shell, read, search, list, file change, notebook, web, agent, plan.
+pub fn tool_class(name: str) -> i64
+{
+    if string_eq(name, "Bash") || string_eq(name, "PowerShell") { return 1; }
+    if string_eq(name, "Read") { return 2; }
+    if string_eq(name, "Grep") { return 3; }
+    if string_eq(name, "Glob") || string_eq(name, "LS") { return 4; }
+    if string_eq(name, "Write") || string_eq(name, "Edit") || string_eq(name, "MultiEdit") { return 5; }
+    if string_eq(name, "NotebookEdit") { return 6; }
+    if string_eq(name, "WebSearch") || string_eq(name, "WebFetch") { return 7; }
+    if string_eq(name, "Task") || string_eq(name, "Agent") || string_eq(name, "mcp__lair_app__delegate") { return 8; }
+    if string_eq(name, "TodoWrite") || string_eq(name, "ExitPlanMode") || string_eq(name, "TaskCreate") || string_eq(name, "TaskUpdate") { return 9; }
+    return 0;
+}
+pub fn asks_user(name: str) -> bool
+{
+    return string_eq(name, "AskUserQuestion") || string_eq(name, "ExitPlanMode") || string_eq(name, "mcp__lair_app__restart_and_continue");
+}
+pub fn plan_file(name: str, in_plan_folder: bool, has_path: bool) -> bool
+{
+    return in_plan_folder && has_path && (string_eq(name, "Write") || string_eq(name, "Edit") || string_eq(name, "MultiEdit"));
+}
+pub fn file_field(file: bool, notebook: bool, path: bool) -> i64
+{
+    if file { return 1; }
+    if notebook { return 2; }
+    if path { return 3; }
+    return 0;
+}
+pub pred fn image_suffix(s: str, ext: str) -> bool {
+    return len(ext) <= len(s) && (forall k in 0..len(ext):
+        s[len(s) - len(ext) + k] == ext[k] ||
+        (65 <= s[len(s) - len(ext) + k] && s[len(s) - len(ext) + k] <= 90 &&
+         s[len(s) - len(ext) + k] + 32 == ext[k]));
+}
+
+fn suffix(s: str, ext: str) -> bool
+    requires forall k in 0..len(ext): ext[k] < 65 || ext[k] > 90
+    ensures result == image_suffix(s, ext)
+{
+    if len(s) < len(ext) { return false; }
+    let start: i64 = len(s) - len(ext);
+    let mut i: i64 = 0;
+    while i < len(ext)
+        invariant 0 <= i && i <= len(ext) && start + len(ext) == len(s)
+        invariant forall k in 0..i: s[start + k] == ext[k] || (65 <= s[start + k] && s[start + k] <= 90 && s[start + k] + 32 == ext[k])
+        decreases len(ext) - i
+    {
+        let mut c: i64 = s[start + i];
+        if 65 <= c && c <= 90 { c = c + 32; }
+        if c != ext[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+pub fn is_image_path(s: str) -> bool
+    ensures result == ((count(k in 0..len(s): s[k] < 128 || s[k] >= 192) + count(k in 0..len(s): s[k] >= 240)) <= 4096 && (forall k in 0..len(s): s[k] != 0) && (image_suffix(s, ".png") || image_suffix(s, ".jpg") || image_suffix(s, ".jpeg") || image_suffix(s, ".gif") || image_suffix(s, ".webp") || image_suffix(s, ".bmp")))
+{
+    let mut i: i64 = 0;
+    let mut units: i64 = 0;
+    while i < len(s)
+        invariant 0 <= i && i <= len(s)
+        invariant 0 <= units && units <= 2 * i
+        invariant units == (count(k in 0..i: s[k] < 128 || s[k] >= 192) + count(k in 0..i: s[k] >= 240))
+        invariant forall k in 0..i: s[k] != 0
+        decreases len(s) - i
+    {
+        let c: i64 = s[i];
+        if c == 0 { return false; }
+        units = units + unit(c);
+        i = i + 1;
+    }
+    if units > image_limit() { return false; }
+    return suffix(s, ".png") || suffix(s, ".jpg") || suffix(s, ".jpeg")
+        || suffix(s, ".gif") || suffix(s, ".webp") || suffix(s, ".bmp");
+}
+
+// Item kinds: 0 absent, 1 text (empty is skipped), 2 type (including empty).
+pub fn result_text(kinds: [i64], values: Vec<String>) -> String ! alloc
+    requires len(kinds) == len(values)
+    requires len(kinds) <= 1000000 && (forall k in 0..len(values): len(values[k]) <= 100000)
+{
+    let mut out: String = string_new();
+    let mut i: i64 = 0;
+    while i < len(kinds)
+        invariant 0 <= i && i <= len(kinds)
+        invariant len(out) <= 100003 * i
+        decreases len(kinds) - i
+    {
+        let value: ref str = vec_get::<String>(values, i);
+        let kind: i64 = kinds[i];
+        if kind == 2 || (kind == 1 && len(value) > 0) {
+            if len(out) > 0 { out = string_push_str(move out, "\n"); }
+            if kind == 2 { out = string_push_str(move out, "["); }
+            out = string_push_str(move out, value);
+            if kind == 2 { out = string_push_str(move out, "]"); }
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+pub fn is_created(explicit_create: bool, write: bool, has_result: bool, original_null: bool) -> bool
+    ensures result == (explicit_create || (write && has_result && original_null))
+{
+    return explicit_create || (write && has_result && original_null);
+}
+pub fn change_field(result_path: bool, file: bool, notebook: bool, path: bool) -> i64
+{
+    if result_path { return 4; }
+    return file_field(file, notebook, path);
+}
+pub fn created_content_field(result_content: bool, input_content: bool) -> i64
+    ensures (result_content && result == 1) || (!result_content && input_content && result == 2) || (!result_content && !input_content && result == 0)
+ {
+    if result_content { return 1; }
+    if input_content { return 2; }
+    return 0;
+}
+pub fn created_end(s: str) -> i64
+    ensures 0 <= result && result <= len(s) && is_char_boundary(s, result)
+    ensures len(s) == 0 ==> result == 0
+    ensures len(s) > 0 && s[len(s) - 1] == 10 ==> result == len(s) - 1
+    ensures len(s) > 0 && s[len(s) - 1] != 10 ==> result == len(s)
+{
+    let n: i64 = len(s);
+    if n > 0 && s[n - 1] == 10 { return n - 1; }
+    return n;
+}
+pub fn created_line_count(s: str) -> i64
+    ensures len(s) == 0 ==> result == 0
+    ensures len(s) > 0 ==> result == 1 + count(k in 0..created_end(s): s[k] == 10)
+{
+    if len(s) == 0 { return 0; }
+    let hi: i64 = created_end(s);
+    let mut i: i64 = 0;
+    let mut count: i64 = 1;
+    while i < hi
+        invariant 0 <= i && i <= hi
+        invariant count == 1 + count(k in 0..i: s[k] == 10)
+        decreases hi - i
+    {
+        if s[i] == 10 { count = count + 1; }
+        i = i + 1;
+    }
+    return count;
+}
+fn prefixed(s: str, hi: i64, mark: str) -> String ! alloc
+    requires 0 <= hi && hi <= len(s) && is_char_boundary(s, hi)
+    requires hi <= 549755813886 && len(mark) == 1
+    ensures len(result) == hi + 1 + count(k in 0..hi: s[k] == 10)
+{
+    let mut out: String = string_new();
+    let mut lo: i64 = 0;
+    let mut i: i64 = 0;
+    while i < hi
+        invariant 0 <= lo && lo <= i && i <= hi && is_char_boundary(s, lo)
+        invariant len(out) == lo + count(k in 0..i: s[k] == 10)
+        invariant count(k in 0..i: s[k] == 10) <= i
+        decreases hi - i
+    {
+        if s[i] == 10 {
+            out = string_push_str(move out, mark);
+            out = string_push_str(move out, subview(s, lo, i + 1));
+            lo = i + 1;
+        }
+        i = i + 1;
+    }
+    out = string_push_str(move out, mark);
+    out = string_push_str(move out, subview(s, lo, hi));
+    return move out;
+}
+pub fn created_text_diff(s: str) -> String ! alloc
+    requires len(s) <= 549755813886
+    ensures len(s) == 0 ==> len(result) == 0
+    ensures len(s) > 0 ==> len(result) == created_end(s) + 1 + count(k in 0..created_end(s): s[k] == 10)
+{
+    if len(s) == 0 { return string_new(); }
+    return prefixed(s, created_end(s), "+");
+}
+pub fn prefix_lines(s: str, minus: bool) -> String ! alloc
+    requires len(s) <= 549755813886
+    ensures len(result) == len(s) + 1 + count(k in 0..len(s): s[k] == 10)
+{
+    if minus { return prefixed(s, len(s), "-"); }
+    return prefixed(s, len(s), "+");
+}
+fn patch_count(lines: Vec<String>, sign: i64) -> i64
+    ensures result == count(k in 0..len(lines): len(lines[k]) > 0 && lines[k][0] == sign)
+{
+    let mut i: i64 = 0;
+    let mut count: i64 = 0;
+    while i < len(lines)
+        invariant 0 <= i && i <= len(lines)
+        invariant count == count(k in 0..i: len(lines[k]) > 0 && lines[k][0] == sign)
+        decreases len(lines) - i
+    {
+        let line: ref str = vec_get::<String>(lines, i);
+        if len(line) > 0 && line[0] == sign { count = count + 1; }
+        i = i + 1;
+    }
+    return count;
+}
+pub fn patch_added(lines: Vec<String>) -> i64
+    ensures result == count(k in 0..len(lines): len(lines[k]) > 0 && lines[k][0] == 43)
+{ return patch_count(lines, 43); }
+pub fn patch_removed(lines: Vec<String>) -> i64
+    ensures result == count(k in 0..len(lines): len(lines[k]) > 0 && lines[k][0] == 45)
+{ return patch_count(lines, 45); }
+
+fn append(take out: String, value: str) -> String ! alloc
+    requires len(out) + len(value) <= 1099511627776
+    ensures len(result) == len(out) + len(value)
+{
+    return string_push_str(move out, value);
+}
+
+// Four normalized header fields per hunk. Each end is exclusive in lines.
+pub fn patch_diff(headers: Vec<String>, lines: Vec<String>, ends: [i64]) -> String ! alloc
+    requires len(ends) <= 1000000 && len(lines) <= 1000000 && len(headers) == 4 * len(ends)
+    requires forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(lines)
+    requires forall k in 0..len(headers): len(headers[k]) <= 100000
+    requires forall k in 0..len(lines): len(lines[k]) <= 100000
+{
+    let mut out: String = string_new();
+    let mut h: i64 = 0;
+    let mut i: i64 = 0;
+    while h < len(ends)
+        invariant 0 <= h && h <= len(ends) && 0 <= i && i <= len(lines)
+        invariant len(out) <= 400012 * h + 100001 * i
+        decreases len(ends) - h
+    {
+        if h > 0 { out = string_push_str(move out, "\n"); }
+        let offset: i64 = h * 4;
+        out = string_push_str(move out, "@@ -");
+        out = append(move out, vec_get::<String>(headers, offset));
+        out = string_push_str(move out, ",");
+        out = append(move out, vec_get::<String>(headers, offset + 1));
+        out = string_push_str(move out, " +");
+        out = append(move out, vec_get::<String>(headers, offset + 2));
+        out = string_push_str(move out, ",");
+        out = append(move out, vec_get::<String>(headers, offset + 3));
+        out = string_push_str(move out, " @@");
+        let end: i64 = ends[h];
+        while i < end
+            invariant 0 <= i && i <= len(lines)
+            invariant len(out) <= 400012 * (h + 1) + 100001 * i
+            decreases end - i
+        {
+            out = string_push_str(move out, "\n");
+            out = append(move out, vec_get::<String>(lines, i));
+            i = i + 1;
+        }
+        h = h + 1;
+    }
+    return move out;
+}
+
+// Flat pairs: path, write label, plus text, edit label, all matches, minus text,
+// separator, edit number, notebook label, cell id, JSON, default notebook label (0..11).
+fn part(take items: Vec<i64>, code: i64, index: i64) -> Vec<i64> ! alloc
+    requires len(items) <= 1099511627774
+    ensures len(result) == len(items) + 2
+{
+    let mut out: Vec<i64> = move items;
+    out = vec_push::<i64>(move out, code);
+    out = vec_push::<i64>(move out, index);
+    return move out;
+}
+pub fn proposed_parts(tool: str, replace: [i64], mode: bool, cell: bool) -> Vec<i64> ! alloc
+    requires len(replace) <= 1000000
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = part(move out, 0, 0);
+    if string_eq(tool, "Write") {
+        out = part(move out, 1, 0);
+        return part(move out, 2, 0);
+    }
+    if string_eq(tool, "Edit") {
+        out = part(move out, 3, 0);
+        if len(replace) > 0 && replace[0] == 1 { out = part(move out, 4, 0); }
+        out = part(move out, 5, 0);
+        return part(move out, 2, 0);
+    }
+    if string_eq(tool, "MultiEdit") {
+        let mut i: i64 = 0;
+        while i < len(replace)
+            invariant 0 <= i && i <= len(replace) && len(out) <= 2 + 10 * i
+            decreases len(replace) - i
+        {
+            if i > 0 { out = part(move out, 6, i); }
+            out = part(move out, 7, i);
+            if replace[i] == 1 { out = part(move out, 4, i); }
+            out = part(move out, 5, i);
+            out = part(move out, 2, i);
+            i = i + 1;
+        }
+        return move out;
+    }
+    if string_eq(tool, "NotebookEdit") {
+        if mode { out = part(move out, 8, 0); }
+        else { out = part(move out, 11, 0); }
+        if cell { out = part(move out, 9, 0); }
+        return part(move out, 2, 0);
+    }
+    return part(move out, 10, 0);
+}
+
+// Status: 0 no event, 1 failed, 2 unknown, 3 empty, 4 ok.
+pub fn web_status(search: bool, failed: bool, has_url: bool, has_results: bool, nonempty: bool, has_code: bool, code_is_error: bool) -> i64
+{
+    if !search && !has_url { return 0; }
+    if failed { return 1; }
+    if search {
+        if !has_results { return 2; }
+        if !nonempty { return 3; }
+    } else {
+        if !has_code { return 2; }
+        if code_is_error { return 1; }
+    }
+    return 4;
+}
+pub fn keep_final_url(failed: bool, url: str, final_url: str) -> bool
+{
+    return !failed && len(url) > 0 && len(final_url) > 0 && !string_eq(url, final_url);
+}
+pub fn keep_web_code(failed: bool, has_url: bool, has_code: bool) -> bool
+{
+    return !failed && has_url && has_code;
+}
+// Empty range signals the caller to use the localized fallback.
+pub fn web_error_range(s: str) -> Vec<i64> ! alloc
+    ensures len(result) == 2 && 0 <= result[0] && result[0] <= result[1] && result[1] <= len(s)
+    ensures (count(k in result[0]..result[1]: s[k] < 128 || s[k] >= 192) + count(k in result[0]..result[1]: s[k] >= 240)) <= 200
+{
+    let mut lo: i64 = 0;
+    if len(s) >= 6 && s[0] == 69 && s[1] == 114 && s[2] == 114
+        && s[3] == 111 && s[4] == 114 && s[5] == 58 {
+        lo = trim_start(s, 6, len(s));
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, lo);
+    out = vec_push::<i64>(move out, prefix_end(s, lo, len(s), error_limit()));
+    return move out;
+}
+pub fn web_code_error(code: str, label: str) -> String ! alloc
+    requires len(code) <= 24 && len(label) <= 1099511627751
+{
+    let mut out: String = string_new();
+    out = string_push_str(move out, code);
+    if len(label) > 0 {
+        out = string_push_str(move out, " ");
+        let cap: i64 = error_limit() - len(out);
+        let end: i64 = prefix_end(label, 0, len(label), cap);
+        out = string_push_str(move out, subview(label, 0, end));
+    }
+    return move out;
+}
+
+// 0 ignore, 1 accept, 2 emit drop and remember, 3 emit drop only.
+pub fn put_code(closed: bool, known: bool, dropped: bool, size: i64, dropped_size: i64) -> i64
+    ensures (closed || (!known && dropped)) ==> result == 0
+    ensures (!closed && (known || (!dropped && size < 200))) ==> result == 1
+    ensures (!closed && !known && !dropped && size >= 200) ==> ((dropped_size < 10000 && result == 2) || (dropped_size >= 10000 && result == 3))
+{
+    if closed { return 0; }
+    if known { return 1; }
+    if dropped { return 0; }
+    if size < 200 { return 1; }
+    if dropped_size < 10000 { return 2; }
+    return 3;
+}
+pub fn keep_prior(prior: bool, current: bool) -> bool
+    ensures result == (prior && !current)
+{
+    return prior && !current;
+}
+pub fn todo_done(statuses: Vec<String>) -> i64
+    ensures result == count(k in 0..len(statuses): len(statuses[k]) == 9 && statuses[k][0] == 99 && statuses[k][1] == 111 && statuses[k][2] == 109 && statuses[k][3] == 112 && statuses[k][4] == 108 && statuses[k][5] == 101 && statuses[k][6] == 116 && statuses[k][7] == 101 && statuses[k][8] == 100)
+{
+    let mut i: i64 = 0;
+    let mut done: i64 = 0;
+    while i < len(statuses)
+        invariant 0 <= i && i <= len(statuses)
+        invariant done == count(k in 0..i: len(statuses[k]) == 9 && statuses[k][0] == 99 && statuses[k][1] == 111 && statuses[k][2] == 109 && statuses[k][3] == 112 && statuses[k][4] == 108 && statuses[k][5] == 101 && statuses[k][6] == 116 && statuses[k][7] == 101 && statuses[k][8] == 100)
+        decreases len(statuses) - i
+    {
+        let status: ref str = vec_get::<String>(statuses, i);
+        if len(status) == 9 && status[0] == 99 && status[1] == 111 && status[2] == 109 && status[3] == 112 && status[4] == 108 && status[5] == 101 && status[6] == 116 && status[7] == 101 && status[8] == 100 { done = done + 1; }
+        i = i + 1;
+    }
+    return done;
+}
+pub fn todo_detail(statuses: Vec<String>, contents: Vec<String>) -> String ! alloc
+    requires len(statuses) == len(contents) && len(statuses) <= 1000000
+    requires forall k in 0..len(contents): len(contents[k]) <= 100000
+{
+    let mut out: String = string_new();
+    let mut i: i64 = 0;
+    while i < len(statuses)
+        invariant 0 <= i && i <= len(statuses) && len(out) <= 100005 * i
+        decreases len(statuses) - i
+    {
+        if i > 0 { out = string_push_str(move out, "\n"); }
+        let status: ref str = vec_get::<String>(statuses, i);
+        if string_eq(status, "completed") { out = string_push_str(move out, "[x] "); }
+        else if string_eq(status, "in_progress") { out = string_push_str(move out, "[>] "); }
+        else { out = string_push_str(move out, "[ ] "); }
+        out = append(move out, vec_get::<String>(contents, i));
+        i = i + 1;
+    }
+    return move out;
+}
