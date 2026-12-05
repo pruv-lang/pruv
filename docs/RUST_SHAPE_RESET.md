@@ -566,6 +566,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-HD ported 37 Claude activity decisions (progress records, changed-line counts) to bench/l3/claudeact (7f081103): 86,496 and 29,885 cases 0 unexplained diffs on rs/rust and rs/llvm (KD-1..3 in NOTES), mutants 5/5, structure diff 0; smoke 0.74-0.97x, owed to REMEAS-n.
 - e65 (cont.): LMAP-HF ported the result-card facts to bench/l3/resultfacts (3e037acc): 1,854 cases 0 unexplained diffs on rs/rust and rs/llvm, mutants 5/5; smoke command_counts/plan_is_long 0.94-1.10x; outside_indices 2.04x rs/rust (key copies, LMAPDO-G1, 1.005x when hand copies too) and 4.67x rs/llvm, off-gate until LG-BORROWKEY; owed to REMEAS-n.
 - e65 (cont.): LMAP-HG ported the Codex activity verdicts to bench/l3/codexact (04b3a3d7): 6,370 and 21,370 cases 0 unexplained diffs on rs/rust and rs/llvm (KD-1 cut surrogate, KD-2 prototype keys), mutants 3/3, structure diff 0; smoke up to 1.11x (title_cut_range, web_kind), owed to REMEAS-n.
+- e65 (cont.): LMAP-HI ported the file library item decisions (`bench/l3/filetarget`, Lair 6e7cbdaa `src/renderer/file-library.ts`); KD-1 inherited extension keys, KD-2 Unicode lowercasing; 13,396 cases, 0 unexplained diffs on rs/rust and rs/llvm, mutants 5/5; smoke item_key M 1.07x rs/rust (0.92x llvm, owed to REMEAS), has_files L 0.75x.
 
 ## 9. Toward replacing Lair
 
