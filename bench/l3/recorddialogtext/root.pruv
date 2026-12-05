@@ -1,0 +1,546 @@
+fn select_text(choose: bool, a: str, b: str) -> ref str from(a, b)
+    ensures (choose) ==> string_eq(result, a)
+    ensures !(choose) ==> string_eq(result, b)
+{
+    if choose { return a; }
+    return b;
+}
+
+fn append(take out: String, text: str) -> String ! alloc
+    ensures (len(out) + len(text) <= 1099511627776) ==> len(result) == len(out) + len(text)
+    ensures !(len(out) + len(text) <= 1099511627776) ==> len(result) == len(out)
+{
+    if len(out) + len(text) <= 1099511627776 { return string_push_str(move out, text); }
+    return move out;
+}
+
+// Measure only the selected prefix before reserving the output buffer.
+fn list_size(files: Vec<String>, reasons: Vec<String>, count: usize, paired: bool) -> i64
+    requires count <= len(files) && (!paired || count <= len(reasons))
+    ensures 0 <= result && result <= 1099511627776 + 1
+    ensures count == 0 ==> result == 0
+    ensures count == 1 && !paired ==> result == len(files[0])
+    ensures paired
+        && 1 <= count && count <= 5 && (forall k in 0..i64(count): len(files[k]) == 0) && (forall k in 0..i64(count): len(reasons[k]) == 0) ==>
+        result == 4 * i64(count) - 2
+    ensures !paired && 1 <= count && count <= 5 && (forall k in 0..i64(count): len(files[k]) == 0) ==> result == 2 * i64(count) - 2
+{
+    let mut size: i64 = 0;
+    let mut i: usize = 0;
+    while i < count
+        invariant i <= count
+        invariant 0 <= size && size <= 1099511627776
+        invariant count == 0 ==> size == 0
+        invariant count == 1 && !paired ==> ((i == 0 && size == 0) || (i == 1 && size == len(files[0])))
+        invariant paired
+        && 1 <= count && count <= 5 && (forall k in 0..i64(count): len(files[k]) == 0) && (forall k in 0..i64(count): len(reasons[k]) == 0) ==>
+        ((i == 0 && size == 0) || (i > 0 && size == 4 * i64(i) - 2))
+        invariant !paired
+        && 1 <= count && count <= 5 && (forall k in 0..i64(count): len(files[k]) == 0) ==>
+        ((i == 0 && size == 0) || (i > 0 && size == 2 * i64(i) - 2))
+        decreases i64(count) - i64(i)
+    {
+        if i != 0 { size = size + 2; }
+        let file: ref str = vec_get::<String>(files, i64(i));
+        size = size + len(file);
+        if paired {
+            let reason: ref str = vec_get::<String>(reasons, i64(i));
+            size = size + 1;
+            size = size + len(reason);
+            size = size + 1;
+        }
+        if size > 1099511627776 { return 1099511627776 + 1; }
+        i = i + 1;
+    }
+    return size;
+}
+
+// Emit borrowed entries into the reserved buffer.
+fn append_list(
+    take input: String,
+    files: Vec<String>,
+    reasons: Vec<String>,
+    count: usize,
+    paired: bool
+) -> String ! alloc
+    requires count <= len(files) && (!paired || count <= len(reasons))
+    ensures count == 0 ==> len(result) == len(input)
+    ensures count == 1 && !paired && len(input) + len(files[0]) <= 1099511627776 ==> len(result) == len(input) + len(files[0])
+    ensures paired
+        && 1 <= count && count <= 5 && (forall k in 0..i64(count): len(files[k]) == 0) && (forall k in 0..i64(count): len(reasons[k]) == 0) && len(input) + 4 * i64(count) - 2 <= 1099511627776 ==>
+        len(result) == len(input) + 4 * i64(count) - 2
+    ensures !paired
+        && 1 <= count && count <= 5 && (forall k in 0..i64(count): len(files[k]) == 0) && len(input) + 2 * i64(count) - 2 <= 1099511627776 ==>
+        len(result) == len(input) + 2 * i64(count) - 2
+{
+    let initial: i64 = len(input);
+    let mut out: String = move input;
+    let mut i: usize = 0;
+    while i < count
+        invariant i <= count
+        invariant count == 0 ==> len(out) == initial
+        invariant count == 1
+        && !paired && initial + len(files[0]) <= 1099511627776 ==>
+        ((i == 0 && len(out) == initial) || (i == 1 && len(out) == initial + len(files[0])))
+        invariant paired
+        && 1 <= count && count <= 5 && (forall k in 0..i64(count): len(files[k]) == 0) && (forall k in 0..i64(count): len(reasons[k]) == 0) && initial + 4 * i64(count) - 2 <= 1099511627776 ==>
+        ((i == 0 && len(out) == initial) || (i > 0 && len(out) == initial + 4 * i64(i) - 2))
+        invariant !paired
+        && 1 <= count && count <= 5 && (forall k in 0..i64(count): len(files[k]) == 0) && initial + 2 * i64(count) - 2 <= 1099511627776 ==>
+        ((i == 0 && len(out) == initial) || (i > 0 && len(out) == initial + 2 * i64(i) - 2))
+        decreases i64(count) - i64(i)
+    {
+        if i != 0 { out = append(move out, ", "); }
+        let file: ref str = vec_get::<String>(files, i64(i));
+        out = append(move out, file);
+        if paired {
+            let reason: ref str = vec_get::<String>(reasons, i64(i));
+            out = append(move out, "(");
+            out = append(move out, reason);
+            out = append(move out, ")");
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn names_list(list: Vec<String>, more_head: str, more_tail: str) -> String ! alloc
+    ensures len(list) == 0 ==> len(result) == 0
+    ensures len(list) == 1 && len(list[0]) <= 1099511627776 ==> len(result) == len(list[0])
+    ensures len(list) == 5 && (forall k in 0..5: len(list[k]) == 0) ==> len(result) == 8
+    ensures len(list) >= 6
+        && (forall k in 0..5: len(list[k]) == 0) && len(more_head) + len(more_tail) + 8 <= 1099511627776 ==>
+        len(result) == len(more_head) + len(more_tail) + 8
+{
+    let more: bool = len(list) > 5;
+    let count: usize = if more { 5 } else { usize(len(list)) };
+    let items_size: i64 = list_size(list, list, count, false);
+    let size: i64 = (if more { len(more_head) } else { 0 }) + items_size + (if more { len(more_tail) } else { 0 });
+    if size > 1099511627776 { return string_new(); }
+    let mut out: String = string_with_capacity(size);
+    if more {
+        out = append(move out, more_head);
+    }
+    out = append_list(move out, list, list, count, false);
+    if more {
+        out = append(move out, more_tail);
+    }
+    return move out;
+}
+
+pub fn backup_type(ok: bool) -> i64
+    ensures (ok) ==> result == 0
+    ensures !(ok) ==> result == 1
+{
+    return if ok { 0 } else { 1 };
+}
+
+pub fn backup_title(ok: bool, done: str, mismatch: str) -> String ! alloc
+    ensures (ok) ==> string_eq(result, done)
+    ensures !(ok) ==> string_eq(result, mismatch)
+{
+    return string_from(select_text(ok, done, mismatch));
+}
+
+pub fn integrity_text(integrity: str, ok_label: str) -> String ! alloc
+    ensures (string_eq(integrity, "ok")) ==> string_eq(result, ok_label)
+    ensures !(string_eq(integrity, "ok")) ==> string_eq(result, integrity)
+{
+    return string_from(select_text(string_eq(integrity, "ok"), ok_label, integrity));
+}
+
+pub fn match_text(matches: bool, yes: str, no: str) -> String ! alloc
+    ensures (matches) ==> string_eq(result, yes)
+    ensures !(matches) ==> string_eq(result, no)
+{
+    return string_from(select_text(matches, yes, no));
+}
+
+pub fn backup_found(copies: i64, missing: i64) -> i64
+    requires 0 <= copies && copies <= 9007199254740992 && 0 <= missing && missing <= 9007199254740992
+    ensures result == (copies - missing)
+{
+    return copies - missing;
+}
+
+pub fn backup_message(
+    path: str,
+    counts_line: str,
+    checks_line: str,
+    excluded_head: str,
+    excluded: Vec<String>,
+    excluded_tail: str,
+    hint: str
+) -> String ! alloc
+    ensures len(excluded) == 0
+        && len(path) + 1 + len(counts_line) + 1 + len(checks_line) + 1 + len(excluded_head) + len(excluded_tail) + 1 + len(hint) <= 1099511627776 ==>
+        len(result) == len(path) + 1 + len(counts_line) + 1 + len(checks_line) + 1 + len(excluded_head) + len(excluded_tail) + 1 + len(hint)
+    ensures len(excluded) == 0
+        && len(path) + 1 + len(counts_line) + 1 + len(checks_line) + 1 + len(excluded_head) + len(excluded_tail) + 1 + len(hint) > 1099511627776 ==>
+        len(result) == 0
+{
+    let count: usize = usize(len(excluded));
+    let items_size: i64 = list_size(excluded, excluded, count, false);
+    let size: i64 = len(path) + 1 + len(counts_line) + 1 + len(checks_line) + 1 + len(excluded_head)
+        + items_size
+        + len(excluded_tail) + 1 + len(hint);
+    if size > 1099511627776 { return string_new(); }
+    let mut out: String = string_with_capacity(size);
+    out = append(move out, path);
+    out = append(move out, "\n");
+    out = append(move out, counts_line);
+    out = append(move out, "\n");
+    out = append(move out, checks_line);
+    out = append(move out, "\n");
+    out = append(move out, excluded_head);
+    out = append_list(move out, excluded, excluded, count, false);
+    out = append(move out, excluded_tail);
+    out = append(move out, "\n");
+    out = append(move out, hint);
+    return move out;
+}
+
+pub fn restore_question(
+    path: str,
+    info_line: str,
+    current_line: str,
+    missing: i64,
+    missing_line: str,
+    changes_line: str,
+    has_archive: i64,
+    none_line: str,
+    included_line: str,
+    kept_line: str,
+    procedure_line: str
+) -> String ! alloc
+    requires 0 <= has_archive && has_archive <= 2
+    ensures !(missing != 0)
+        && !(has_archive == 1) && !(has_archive == 2) && len(path) + 1 + len(info_line) + 1 + len(current_line) + 1 + len(changes_line) + 1 + len(kept_line) + 1 + len(procedure_line) <= 1099511627776 ==>
+        len(result) == len(path) + 1 + len(info_line) + 1 + len(current_line) + 1 + len(changes_line) + 1 + len(kept_line) + 1 + len(procedure_line)
+    ensures !(missing != 0)
+        && !(has_archive == 1) && !(has_archive == 2) && len(path) + 1 + len(info_line) + 1 + len(current_line) + 1 + len(changes_line) + 1 + len(kept_line) + 1 + len(procedure_line) > 1099511627776 ==>
+        len(result) == 0
+    ensures (missing != 0)
+        && !(has_archive == 1) && !(has_archive == 2) && len(path) + 1 + len(info_line) + 1 + len(current_line) + 1 + len(missing_line) + 1 + len(changes_line) + 1 + len(kept_line) + 1 + len(procedure_line) <= 1099511627776 ==>
+        len(result) == len(path) + 1 + len(info_line) + 1 + len(current_line) + 1 + len(missing_line) + 1 + len(changes_line) + 1 + len(kept_line) + 1 + len(procedure_line)
+    ensures (missing != 0)
+        && !(has_archive == 1) && !(has_archive == 2) && len(path) + 1 + len(info_line) + 1 + len(current_line) + 1 + len(missing_line) + 1 + len(changes_line) + 1 + len(kept_line) + 1 + len(procedure_line) > 1099511627776 ==>
+        len(result) == 0
+    ensures !(missing != 0)
+        && (has_archive == 1) && !(has_archive == 2) && len(path) + 1 + len(info_line) + 1 + len(current_line) + 1 + len(changes_line) + 1 + len(none_line) + 1 + len(kept_line) + 1 + len(procedure_line) <= 1099511627776 ==>
+        len(result) == len(path) + 1 + len(info_line) + 1 + len(current_line) + 1 + len(changes_line) + 1 + len(none_line) + 1 + len(kept_line) + 1 + len(procedure_line)
+    ensures !(missing != 0)
+        && (has_archive == 1) && !(has_archive == 2) && len(path) + 1 + len(info_line) + 1 + len(current_line) + 1 + len(changes_line) + 1 + len(none_line) + 1 + len(kept_line) + 1 + len(procedure_line) > 1099511627776 ==>
+        len(result) == 0
+    ensures !(missing != 0)
+        && !(has_archive == 1) && (has_archive == 2) && len(path) + 1 + len(info_line) + 1 + len(current_line) + 1 + len(changes_line) + 1 + len(included_line) + 1 + len(kept_line) + 1 + len(procedure_line) <= 1099511627776 ==>
+        len(result) == len(path) + 1 + len(info_line) + 1 + len(current_line) + 1 + len(changes_line) + 1 + len(included_line) + 1 + len(kept_line) + 1 + len(procedure_line)
+    ensures !(missing != 0)
+        && !(has_archive == 1) && (has_archive == 2) && len(path) + 1 + len(info_line) + 1 + len(current_line) + 1 + len(changes_line) + 1 + len(included_line) + 1 + len(kept_line) + 1 + len(procedure_line) > 1099511627776 ==>
+        len(result) == 0
+{
+    let size: i64 = len(path) + 1 + len(info_line) + 1 + len(current_line)
+        + (if missing != 0 { 1 + len(missing_line) } else { 0 }) + 1 + len(changes_line)
+        + (if has_archive == 1 { 1 + len(none_line) } else { 0 })
+        + (if has_archive == 2 { 1 + len(included_line) } else { 0 }) + 1
+        + len(kept_line) + 1 + len(procedure_line);
+    if size > 1099511627776 { return string_new(); }
+    let mut out: String = string_with_capacity(size);
+    out = append(move out, path);
+    out = append(move out, "\n");
+    out = append(move out, info_line);
+    out = append(move out, "\n");
+    out = append(move out, current_line);
+    if missing != 0 {
+        out = append(move out, "\n");
+        out = append(move out, missing_line);
+    }
+    out = append(move out, "\n");
+    out = append(move out, changes_line);
+    if has_archive == 1 {
+        out = append(move out, "\n");
+        out = append(move out, none_line);
+    }
+    if has_archive == 2 {
+        out = append(move out, "\n");
+        out = append(move out, included_line);
+    }
+    out = append(move out, "\n");
+    out = append(move out, kept_line);
+    out = append(move out, "\n");
+    out = append(move out, procedure_line);
+    return move out;
+}
+
+pub fn import_nothing_detail(
+    base_line: str,
+    removed: i64,
+    removed_line: str,
+    unreadable: i64,
+    unreadable_line: str
+) -> String ! alloc
+    ensures !(removed != 0) && !(unreadable != 0) && len(base_line) <= 1099511627776 ==> len(result) == len(base_line)
+    ensures !(removed != 0) && !(unreadable != 0) && len(base_line) > 1099511627776 ==> len(result) == 0
+    ensures (removed != 0)
+        && (unreadable != 0) && len(base_line) + len(removed_line) + len(unreadable_line) <= 1099511627776 ==>
+        len(result) == len(base_line) + len(removed_line) + len(unreadable_line)
+    ensures (removed != 0) && (unreadable != 0) && len(base_line) + len(removed_line) + len(unreadable_line) > 1099511627776 ==> len(result) == 0
+    ensures (removed != 0)
+        && !(unreadable != 0) && len(base_line) + len(removed_line) <= 1099511627776 ==>
+        len(result) == len(base_line) + len(removed_line)
+    ensures (removed != 0) && !(unreadable != 0) && len(base_line) + len(removed_line) > 1099511627776 ==> len(result) == 0
+    ensures !(removed != 0)
+        && (unreadable != 0) && len(base_line) + len(unreadable_line) <= 1099511627776 ==>
+        len(result) == len(base_line) + len(unreadable_line)
+    ensures !(removed != 0) && (unreadable != 0) && len(base_line) + len(unreadable_line) > 1099511627776 ==> len(result) == 0
+{
+    let size: i64 = len(base_line)
+        + (if removed != 0 { len(removed_line) } else { 0 })
+        + (if unreadable != 0 { len(unreadable_line) } else { 0 });
+    if size > 1099511627776 { return string_new(); }
+    let mut out: String = string_with_capacity(size);
+    out = append(move out, base_line);
+    if removed != 0 {
+        out = append(move out, removed_line);
+    }
+    if unreadable != 0 {
+        out = append(move out, unreadable_line);
+    }
+    return move out;
+}
+
+pub fn unreadable_files(files: Vec<String>) -> String ! alloc
+    ensures len(files) == 0 ==> len(result) == 0
+    ensures len(files) == 1 && len(files[0]) <= 1099511627776 ==> len(result) == len(files[0])
+    ensures len(files) == 3 && (forall k in 0..3: len(files[k]) == 0) ==> len(result) == 4
+    ensures len(files) >= 4 && (forall k in 0..3: len(files[k]) == 0) ==> len(result) == 8
+{
+    let more: bool = len(files) > 3;
+    let count: usize = if more { 3 } else { usize(len(files)) };
+    let items_size: i64 = list_size(files, files, count, false);
+    let size: i64 = items_size + (if more { 4 } else { 0 });
+    if size > 1099511627776 { return string_new(); }
+    let mut out: String = string_with_capacity(size);
+    out = append_list(move out, files, files, count, false);
+    if more {
+        out = append(move out, " …");
+    }
+    return move out;
+}
+
+pub fn filed_part(
+    filed: i64,
+    filed_line: str,
+    created: i64,
+    created_line: str,
+    merged: i64,
+    merged_line: str
+) -> String ! alloc
+    ensures filed == 0 ==> len(result) == 0
+    ensures (filed != 0)
+        && !(filed != 0 && created != 0) && !(filed != 0 && merged != 0) && (filed != 0) && len(filed_line) + 4 <= 1099511627776 ==>
+        len(result) == len(filed_line) + 4
+    ensures (filed != 0)
+        && !(filed != 0 && created != 0) && !(filed != 0 && merged != 0) && (filed != 0) && len(filed_line) + 4 > 1099511627776 ==>
+        len(result) == 0
+    ensures (filed != 0)
+        && (filed != 0 && created != 0) && (filed != 0 && merged != 0) && (filed != 0) && len(filed_line) + len(created_line) + len(merged_line) + 4 <= 1099511627776 ==>
+        len(result) == len(filed_line) + len(created_line) + len(merged_line) + 4
+    ensures (filed != 0)
+        && (filed != 0 && created != 0) && (filed != 0 && merged != 0) && (filed != 0) && len(filed_line) + len(created_line) + len(merged_line) + 4 > 1099511627776 ==>
+        len(result) == 0
+{
+    let size: i64 = (if filed != 0 { len(filed_line) } else { 0 })
+        + (if filed != 0 && created != 0 { len(created_line) } else { 0 })
+        + (if filed != 0 && merged != 0 { len(merged_line) } else { 0 })
+        + (if filed != 0 { 4 } else { 0 });
+    if size > 1099511627776 { return string_new(); }
+    let mut out: String = string_with_capacity(size);
+    if filed != 0 {
+        out = append(move out, filed_line);
+    }
+    if filed != 0 && created != 0 {
+        out = append(move out, created_line);
+    }
+    if filed != 0 && merged != 0 {
+        out = append(move out, merged_line);
+    }
+    if filed != 0 {
+        out = append(move out, " · ");
+    }
+    return move out;
+}
+
+pub fn attach_code(uploads_null: bool, has_found: bool, found: i64, total: i64) -> i64
+    ensures uploads_null ==> result == 0
+    ensures !uploads_null && has_found && found == total ==> result == 1
+    ensures !uploads_null && (!has_found || found != total) ==> result == 2
+{
+    return if uploads_null { 0 } else if has_found && found == total { 1 } else { 2 };
+}
+
+pub fn attach_found(has_found: bool, found: i64) -> i64
+    ensures (has_found) ==> result == found
+    ensures !(has_found) ==> result == 0
+{
+    return if has_found { found } else { 0 };
+}
+
+pub fn attach_lost(has_found: bool, found: i64, total: i64) -> i64
+    requires 0 <= found && found <= 9007199254740992 && 0 <= total && total <= 9007199254740992
+    ensures (has_found) ==> result == total - found
+    ensures !(has_found) ==> result == total
+{
+    return total - (if has_found { found } else { 0 });
+}
+
+pub fn attach_text(code: i64, none_line: str, all_line: str, some_line: str) -> String ! alloc
+    ensures code == 0 ==> string_eq(result, none_line)
+    ensures code == 1 ==> string_eq(result, all_line)
+    ensures code != 0 && code != 1 ==> string_eq(result, some_line)
+{
+    if code == 0 { return string_from(none_line); }
+    return string_from(select_text(code == 1, all_line, some_line));
+}
+
+pub fn rest_count(total: i64, filed: i64) -> i64
+    requires 0 <= total && total <= 9007199254740992 && 0 <= filed && filed <= 9007199254740992
+    ensures result == (total - filed)
+{
+    return total - filed;
+}
+
+pub fn import_question(
+    folder: str,
+    counts_line: str,
+    removed: i64,
+    removed_line: str,
+    unreadable: i64,
+    unreadable_line: str,
+    folders_line: str,
+    attach_total: i64,
+    attach_line: str,
+    includes_line: str,
+    excludes_line: str,
+    kept_line: str
+) -> String ! alloc
+    ensures !(removed != 0)
+        && !(unreadable != 0) && !(attach_total != 0) && len(folder) + 1 + len(counts_line) + 1 + len(folders_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line) <= 1099511627776 ==>
+        len(result) == len(folder) + 1 + len(counts_line) + 1 + len(folders_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line)
+    ensures !(removed != 0)
+        && !(unreadable != 0) && !(attach_total != 0) && len(folder) + 1 + len(counts_line) + 1 + len(folders_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line) > 1099511627776 ==>
+        len(result) == 0
+    ensures (removed != 0)
+        && (unreadable != 0) && (attach_total != 0) && len(folder) + 1 + len(counts_line) + len(removed_line) + 1 + len(unreadable_line) + 1 + len(folders_line) + 1 + len(attach_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line) <= 1099511627776 ==>
+        len(result) == len(folder) + 1 + len(counts_line) + len(removed_line) + 1 + len(unreadable_line) + 1 + len(folders_line) + 1 + len(attach_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line)
+    ensures (removed != 0)
+        && (unreadable != 0) && (attach_total != 0) && len(folder) + 1 + len(counts_line) + len(removed_line) + 1 + len(unreadable_line) + 1 + len(folders_line) + 1 + len(attach_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line) > 1099511627776 ==>
+        len(result) == 0
+    ensures (removed != 0)
+        && !(unreadable != 0) && !(attach_total != 0) && len(folder) + 1 + len(counts_line) + len(removed_line) + 1 + len(folders_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line) <= 1099511627776 ==>
+        len(result) == len(folder) + 1 + len(counts_line) + len(removed_line) + 1 + len(folders_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line)
+    ensures (removed != 0)
+        && !(unreadable != 0) && !(attach_total != 0) && len(folder) + 1 + len(counts_line) + len(removed_line) + 1 + len(folders_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line) > 1099511627776 ==>
+        len(result) == 0
+    ensures !(removed != 0)
+        && (unreadable != 0) && !(attach_total != 0) && len(folder) + 1 + len(counts_line) + 1 + len(unreadable_line) + 1 + len(folders_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line) <= 1099511627776 ==>
+        len(result) == len(folder) + 1 + len(counts_line) + 1 + len(unreadable_line) + 1 + len(folders_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line)
+    ensures !(removed != 0)
+        && (unreadable != 0) && !(attach_total != 0) && len(folder) + 1 + len(counts_line) + 1 + len(unreadable_line) + 1 + len(folders_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line) > 1099511627776 ==>
+        len(result) == 0
+    ensures !(removed != 0)
+        && !(unreadable != 0) && (attach_total != 0) && len(folder) + 1 + len(counts_line) + 1 + len(folders_line) + 1 + len(attach_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line) <= 1099511627776 ==>
+        len(result) == len(folder) + 1 + len(counts_line) + 1 + len(folders_line) + 1 + len(attach_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line)
+    ensures !(removed != 0)
+        && !(unreadable != 0) && (attach_total != 0) && len(folder) + 1 + len(counts_line) + 1 + len(folders_line) + 1 + len(attach_line) + 1 + len(includes_line) + 1 + len(excludes_line) + 1 + len(kept_line) > 1099511627776 ==>
+        len(result) == 0
+{
+    let size: i64 = len(folder) + 1 + len(counts_line)
+        + (if removed != 0 { len(removed_line) } else { 0 })
+        + (if unreadable != 0 { 1 + len(unreadable_line) } else { 0 }) + 1
+        + len(folders_line)
+        + (if attach_total != 0 { 1 + len(attach_line) } else { 0 }) + 1 + len(includes_line) + 1 + len(excludes_line) + 1
+        + len(kept_line);
+    if size > 1099511627776 { return string_new(); }
+    let mut out: String = string_with_capacity(size);
+    out = append(move out, folder);
+    out = append(move out, "\n");
+    out = append(move out, counts_line);
+    if removed != 0 {
+        out = append(move out, removed_line);
+    }
+    if unreadable != 0 {
+        out = append(move out, "\n");
+        out = append(move out, unreadable_line);
+    }
+    out = append(move out, "\n");
+    out = append(move out, folders_line);
+    if attach_total != 0 {
+        out = append(move out, "\n");
+        out = append(move out, attach_line);
+    }
+    out = append(move out, "\n");
+    out = append(move out, includes_line);
+    out = append(move out, "\n");
+    out = append(move out, excludes_line);
+    out = append(move out, "\n");
+    out = append(move out, kept_line);
+    return move out;
+}
+
+pub fn import_result_detail(
+    counts_line: str,
+    removed: i64,
+    removed_line: str,
+    folders_line: str,
+    attach_line: str,
+    failed_head: str,
+    failed_files: Vec<String>,
+    failed_reasons: Vec<String>,
+    failed_tail: str
+) -> String ! alloc
+    requires len(failed_files) == len(failed_reasons)
+    ensures len(failed_files) == 0
+        && !(removed != 0) && len(counts_line) + 1 + len(folders_line) + 1 + len(attach_line) <= 1099511627776 ==>
+        len(result) == len(counts_line) + 1 + len(folders_line) + 1 + len(attach_line)
+    ensures len(failed_files) == 0
+        && !(removed != 0) && len(counts_line) + 1 + len(folders_line) + 1 + len(attach_line) > 1099511627776 ==>
+        len(result) == 0
+    ensures len(failed_files) == 0
+        && (removed != 0) && len(counts_line) + len(removed_line) + 1 + len(folders_line) + 1 + len(attach_line) <= 1099511627776 ==>
+        len(result) == len(counts_line) + len(removed_line) + 1 + len(folders_line) + 1 + len(attach_line)
+    ensures len(failed_files) == 0
+        && (removed != 0) && len(counts_line) + len(removed_line) + 1 + len(folders_line) + 1 + len(attach_line) > 1099511627776 ==>
+        len(result) == 0
+    ensures len(failed_files) == 5
+        && removed == 0 && (forall k in 0..5: len(failed_files[k]) == 0) && (forall k in 0..5: len(failed_reasons[k]) == 0) && len(counts_line) + len(folders_line) + len(attach_line) + len(failed_head) + len(failed_tail) + 21 <= 1099511627776 ==>
+        len(result) == len(counts_line) + len(folders_line) + len(attach_line) + len(failed_head) + len(failed_tail) + 21
+    ensures len(failed_files) == 6
+        && removed == 0 && (forall k in 0..5: len(failed_files[k]) == 0) && (forall k in 0..5: len(failed_reasons[k]) == 0) && len(counts_line) + len(folders_line) + len(attach_line) + len(failed_head) + len(failed_tail) + 21 <= 1099511627776 ==>
+        len(result) == len(counts_line) + len(folders_line) + len(attach_line) + len(failed_head) + len(failed_tail) + 21
+{
+    let count: usize = if len(failed_files) > 5 { 5 } else { usize(len(failed_files)) };
+    let items_size: i64 = list_size(failed_files, failed_reasons, count, true);
+    let size: i64 = len(counts_line)
+        + (if removed != 0 { len(removed_line) } else { 0 }) + 1
+        + len(folders_line) + 1 + len(attach_line)
+        + (if count != 0 { 1 + len(failed_head)
+        + items_size + len(failed_tail) } else { 0 });
+    if size > 1099511627776 { return string_new(); }
+    let mut out: String = string_with_capacity(size);
+    out = append(move out, counts_line);
+    if removed != 0 {
+        out = append(move out, removed_line);
+    }
+    out = append(move out, "\n");
+    out = append(move out, folders_line);
+    out = append(move out, "\n");
+    out = append(move out, attach_line);
+    if count != 0 {
+        out = append(move out, "\n");
+        out = append(move out, failed_head);
+        out = append_list(move out, failed_files, failed_reasons, count, true);
+        out = append(move out, failed_tail);
+    }
+    return move out;
+}
