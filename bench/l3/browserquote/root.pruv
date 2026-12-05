@@ -1,0 +1,512 @@
+pub fn console_max() -> usize
+    ensures result == 4096
+{ return 4096; }
+pub fn styles_per_line() -> usize
+    ensures result == 4
+{ return 4; }
+pub fn diag_line_max() -> usize
+    ensures result == 300
+{ return 300; }
+
+fn ws_len(bytes: [u8], i: usize) -> usize
+    ensures result == 0 || (i < len(bytes) && i + result <= len(bytes) && result <= 3)
+    ensures i < len(bytes) && bytes[i] == 10 ==> result == 1
+    ensures i < len(bytes) && 33 <= bytes[i] && bytes[i] <= 126 ==> result == 0
+    ensures forall k in i64(i) + 1..i64(i) + i64(result): bytes[k] != 10
+{
+    if i >= usize(len(bytes)) {
+        return 0;
+    }
+    let a: u8 = bytes[i];
+    if a == 32 || (a >= 9 && a <= 13) {
+        return 1;
+    }
+    if usize(len(bytes)) - i >= 2 && a == 194 && bytes[i + 1] == 160 {
+        return 2;
+    }
+    if usize(len(bytes)) - i >= 3 {
+        let b: u8 = bytes[i + 1];
+        let c: u8 = bytes[i + 2];
+        if (a == 225 && b == 154 && c == 128)
+            || (a == 226 && b == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && b == 129 && c == 159)
+            || (a == 227 && b == 128 && c == 128)
+            || (a == 239 && b == 187 && c == 191) {
+            return 3;
+        }
+    }
+    return 0;
+}
+
+// Strings follow the Pruv catalogue limit of 2^40 bytes.
+fn append(take initial: String, text: str) -> String ! alloc
+    ensures len(result) >= len(initial)
+    ensures len(initial) + len(text) <= 1099511627776 ==> len(result) == len(initial) + len(text)
+    ensures len(initial) + len(text) > 1099511627776 ==> len(result) == len(initial)
+    ensures forall k in 0..len(initial): result[k] == initial[k]
+    ensures len(initial) + len(text) <= 1099511627776 ==>
+        (forall k in 0..len(text): result[len(initial) + k] == text[k])
+    ensures (forall k in 0..len(initial): initial[k] != 10) &&
+        (forall k in 0..len(text): text[k] != 10) ==>
+        (forall k in 0..len(result): result[k] != 10)
+{
+    let mut out: String = move initial;
+    if len(out) + len(text) <= 1099511627776 {
+        out = string_push_str(move out, text);
+    }
+    return move out;
+}
+
+// Emit the slice before a pending whitespace run only when that run holds a newline.
+fn one_line_into(take initial: String, text: str) -> String ! alloc
+    ensures len(result) >= len(initial)
+    ensures forall k in 0..len(initial): result[k] == initial[k]
+    ensures len(result) <= len(initial) + len(text)
+    ensures len(initial) < 1099511627776 && len(text) == 1 && 33 <= text[0] && text[0] <= 126 ==>
+        len(result) == len(initial) + 1
+    ensures (forall k in 0..len(initial): initial[k] != 10) ==>
+        (forall k in 0..len(result): result[k] != 10)
+{
+    let mut out: String = move initial;
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    let mut i: usize = 0;
+    let mut chunk: usize = 0;
+    let mut end: usize = 0;
+    let mut newline: bool = false;
+    while i < n
+        invariant chunk <= end && end <= i && i <= n
+        invariant len(out) >= len(initial)
+        invariant len(out) <= len(initial) + i64(chunk)
+        invariant forall k in 0..len(initial): out[k] == initial[k]
+        invariant newline ==> end < i
+        invariant len(text) == 1 && 33 <= text[0] && text[0] <= 126 ==>
+            (chunk == 0 && end == i && len(out) == len(initial))
+        invariant forall k in i64(chunk)..i64(end): text[k] != 10
+        invariant !newline ==> (forall k in i64(end)..i64(i): text[k] != 10)
+        invariant (forall k in 0..len(initial): initial[k] != 10) ==>
+            (forall k in 0..len(out): out[k] != 10)
+        decreases n - i
+    {
+        let width: usize = ws_len(bytes, i);
+        if width > 0 && width <= n - i {
+            if bytes[i] == 10 {
+                newline = true;
+            }
+            i = i + width;
+        } else {
+            if end == 0 {
+                chunk = i;
+            } else if newline {
+                if is_char_boundary(text, i64(chunk)) && is_char_boundary(text, i64(end)) {
+                    out = append(move out, subview(text, i64(chunk), i64(end)));
+                }
+                out = append(move out, " ");
+                chunk = i;
+            }
+            newline = false;
+            i = i + 1;
+            end = i;
+        }
+    }
+    if is_char_boundary(text, i64(chunk)) && is_char_boundary(text, i64(end)) {
+        out = append(move out, subview(text, i64(chunk), i64(end)));
+    }
+    return move out;
+}
+
+pub fn one_line(text: str) -> String ! alloc
+    ensures len(result) <= len(text)
+    ensures forall k in 0..len(result): result[k] != 10
+    ensures len(text) == 1 && 33 <= text[0] && text[0] <= 126 ==> len(result) == 1
+{
+    return one_line_into(string_new(), text);
+}
+
+// Track the last non-whitespace byte of each line; a trailing empty line is emitted too.
+fn quote_with_separator(take initial: String, text: str, first_separator: str) -> String ! alloc
+    ensures len(result) >= len(initial)
+    ensures len(initial) < 1099511627776 ==> len(result) > len(initial)
+    ensures forall k in 0..len(initial): result[k] == initial[k]
+{
+    let mut out: String = move initial;
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    let mut first: bool = true;
+    let mut start: usize = 0;
+    let mut end: usize = 0;
+    let mut i: usize = 0;
+    while i < n
+        invariant start <= end && end <= i && i <= n
+        invariant len(out) >= len(initial)
+        invariant forall k in 0..len(initial): out[k] == initial[k]
+        decreases n - i
+    {
+        let byte: u8 = bytes[i];
+        if byte == 13 || byte == 10 {
+            if first {
+                out = append(move out, first_separator);
+            } else {
+                out = append(move out, "\n");
+            }
+            out = append(move out, ">");
+            if start < end && is_char_boundary(text, i64(start)) && is_char_boundary(text, i64(end)) {
+                out = append(move out, " ");
+                out = append(move out, subview(text, i64(start), i64(end)));
+            }
+            first = false;
+            i = i + 1;
+            if byte == 13 && i < n && bytes[i] == 10 {
+                i = i + 1;
+            }
+            start = i;
+            end = i;
+        } else {
+            let width: usize = ws_len(bytes, i);
+            if width > 0 && width <= n - i {
+                i = i + width;
+            } else {
+                i = i + 1;
+                end = i;
+            }
+        }
+    }
+    if first {
+        out = append(move out, first_separator);
+    } else {
+        out = append(move out, "\n");
+    }
+    out = append(move out, ">");
+    if start < end && is_char_boundary(text, i64(start)) && is_char_boundary(text, i64(end)) {
+        out = append(move out, " ");
+        out = append(move out, subview(text, i64(start), i64(end)));
+    }
+    return move out;
+}
+
+fn quote_into(take out: String, text: str) -> String ! alloc
+    ensures len(result) >= len(out)
+    ensures len(out) < 1099511627776 ==> len(result) > len(out)
+    ensures forall k in 0..len(out): result[k] == out[k]
+{
+    return quote_with_separator(move out, text, "\n");
+}
+
+pub fn browser_quote(head: str, note: str, lines: Vec<String>) -> String ! alloc
+    ensures len(result) >= len(head)
+    ensures forall k in 0..len(head): result[k] == head[k]
+    ensures len(head) + 1 + len(note) <= 1099511627776 ==> len(result) >= len(head) + 1 + len(note)
+    ensures len(lines) == 0 && len(head) + 1 + len(note) <= 1099511627776 ==> len(result) == len(head) + 1 + len(note)
+{
+    let mut out: String = string_new();
+    out = append(move out, head);
+    out = append(move out, "\n");
+    out = append(move out, note);
+    let mut i: usize = 0;
+    while i < usize(len(lines))
+        invariant i <= len(lines)
+        invariant len(out) >= len(head)
+        invariant forall k in 0..len(head): out[k] == head[k]
+        invariant len(head) + 1 + len(note) <= 1099511627776 ==> len(out) >= len(head) + 1 + len(note)
+        invariant i == 0 && len(head) + 1 + len(note) <= 1099511627776 ==> len(out) == len(head) + 1 + len(note)
+        decreases usize(len(lines)) - i
+    {
+        out = quote_into(move out, vec_get::<String>(lines, i64(i)));
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn pick_block(
+    head_pre: str, head_post: str, no_url: str, url: str, quote_note: str,
+    selector_pre: str, selector_post: str, selector: str,
+    tag_pre: str, tag_post: str, tag: str, text: str,
+    component_pre: str, component_post: str, component: str,
+    source_pre: str, source_post: str, source: str, size_line: str, css_label: str,
+    names: Vec<String>, values: Vec<String>, html: str, memo: str,
+) -> String ! alloc
+    ensures len(result) > 0
+{
+    let mut out: String = string_new();
+    out = one_line_into(move out, memo);
+    if usize(len(out)) > 0 {
+        out = append(move out, "\n");
+    }
+    out = append(move out, head_pre);
+    let before: usize = usize(len(out));
+    out = one_line_into(move out, url);
+    if usize(len(out)) == before {
+        out = append(move out, no_url);
+    }
+    out = append(move out, head_post);
+    out = append(move out, "\n");
+    out = append(move out, quote_note);
+
+    let mut line: String = string_new();
+    line = append(move line, selector_pre);
+    line = one_line_into(move line, selector);
+    line = append(move line, selector_post);
+    out = quote_into(move out, line);
+
+    line = string_new();
+    line = append(move line, tag_pre);
+    line = append(move line, "<");
+    line = append(move line, tag);
+    line = append(move line, ">");
+    if len(text) > 0 {
+        line = append(move line, " ");
+        line = one_line_into(move line, text);
+    }
+    line = append(move line, tag_post);
+    out = quote_into(move out, line);
+
+    if len(component) > 0 {
+        line = string_new();
+        line = append(move line, component_pre);
+        line = one_line_into(move line, component);
+        if len(source) > 0 {
+            line = append(move line, " (");
+            line = one_line_into(move line, source);
+            line = append(move line, ")");
+        }
+        line = append(move line, component_post);
+        out = quote_into(move out, line);
+    } else if len(source) > 0 {
+        line = string_new();
+        line = append(move line, source_pre);
+        line = one_line_into(move line, source);
+        line = append(move line, source_post);
+        out = quote_into(move out, line);
+    }
+    out = quote_into(move out, size_line);
+
+    let mut i: usize = 0;
+    let mut column: usize = 0;
+    while i < usize(len(names)) && i < usize(len(values))
+        invariant i <= len(names) && i <= len(values) && column < 4
+        invariant len(out) > 0
+        decreases usize(len(names)) - i
+    {
+        if column == 0 {
+            line = string_new();
+            if i == 0 {
+                line = append(move line, css_label);
+            }
+        } else {
+            line = append(move line, "; ");
+        }
+        line = append(move line, vec_get::<String>(names, i64(i)));
+        line = append(move line, ": ");
+        line = one_line_into(move line, vec_get::<String>(values, i64(i)));
+        i = i + 1;
+        column = column + 1;
+        if column == styles_per_line() || i == usize(len(names)) || i == usize(len(values)) {
+            out = quote_into(move out, line);
+            column = 0;
+        }
+    }
+    if len(html) > 0 {
+        out = quote_into(move out, "HTML:");
+        out = quote_into(move out, html);
+    }
+    return move out;
+}
+
+pub fn picks_text(blocks: Vec<String>) -> String ! alloc
+    ensures len(blocks) == 0 ==> len(result) == 0
+    ensures len(blocks) == 1 ==> len(result) == len(blocks[0])
+{
+    let mut out: String = string_new();
+    let mut i: usize = 0;
+    while i < usize(len(blocks))
+        invariant i <= len(blocks)
+        invariant i == 0 ==> len(out) == 0
+        invariant (i == 1 && len(blocks) == 1) ==> len(out) == len(blocks[0])
+        decreases usize(len(blocks)) - i
+    {
+        if i > 0 {
+            out = append(move out, "\n\n");
+        }
+        out = append(move out, vec_get::<String>(blocks, i64(i)));
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn pick_memo_lines(notes: Vec<String>, pre: str, mid: str, post: str) -> String ! alloc
+    ensures len(notes) == 0 ==> len(result) == 0
+    ensures len(notes) == 1 && len(notes[0]) == 1 && 33 <= notes[0][0] && notes[0][0] <= 126 ==>
+        len(result) > 0
+{
+    let mut out: String = string_new();
+    let mut i: usize = 0;
+    while i < usize(len(notes))
+        invariant i <= len(notes)
+        invariant i == 0 ==> len(out) == 0
+        invariant i == 1 && len(notes) == 1 && len(notes[0]) == 1 && 33 <= notes[0][0] && notes[0][0] <= 126 ==>
+            len(out) > 0
+        decreases usize(len(notes)) - i
+    {
+        let memo: String = one_line(vec_get::<String>(notes, i64(i)));
+        i = i + 1;
+        if len(memo) > 0 {
+            if usize(len(out)) > 0 {
+                out = append(move out, "\n");
+            }
+            out = append(move out, pre);
+            if usize(len(out)) <= 1099511627756 {
+                out = string_push_int(move out, i64(i));
+            }
+            out = append(move out, mid);
+            out = append(move out, memo);
+            out = append(move out, post);
+        }
+    }
+    return move out;
+}
+
+pub fn selection_inline(text: str, url: str, title: str, from_pre: str, from_post: str) -> String ! alloc
+    ensures len(result) >= 2
+{
+    let mut out: String = quote_with_separator(string_new(), text, "");
+    out = append(move out, "\n");
+    out = append(move out, from_pre);
+    let before: usize = usize(len(out));
+    out = one_line_into(move out, title);
+    if usize(len(out)) > before && len(url) > 0 {
+        out = append(move out, " · ");
+    }
+    out = append(move out, url);
+    out = append(move out, from_post);
+    return move out;
+}
+
+pub fn selection_markdown(
+    head_line: str, title_pre: str, title_post: str, no_title: str,
+    quote_note: str, title: str, text: str,
+) -> String ! alloc
+    ensures len(result) >= len(head_line)
+    ensures forall k in 0..len(head_line): result[k] == head_line[k]
+{
+    let mut out: String = string_new();
+    out = append(move out, head_line);
+    out = append(move out, "\n");
+    out = append(move out, title_pre);
+    let before: usize = usize(len(out));
+    out = one_line_into(move out, title);
+    if usize(len(out)) == before {
+        out = append(move out, no_title);
+    }
+    out = append(move out, title_post);
+    out = append(move out, "\n");
+    out = append(move out, quote_note);
+    return quote_into(move out, text);
+}
+
+// Only a UTF-8 lead byte carries UTF-16 units.
+fn byte_units(byte: u8) -> usize
+    ensures result <= 2
+    ensures (result == 0) == (128 <= byte && byte < 192)
+    ensures byte < 128 ==> result == 1
+{
+    if byte >= 240 {
+        return 2;
+    }
+    if byte < 128 || byte >= 192 {
+        return 1;
+    }
+    return 0;
+}
+
+fn diag_clip(line: str) -> Option<String> ! alloc
+    ensures len(line) <= 150 ==> !is_some(result)
+{
+    let bytes: ref [u8] = str_bytes(line);
+    let mut i: usize = 0;
+    let mut units: usize = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && units <= 2 * i
+        decreases usize(len(bytes)) - i
+    {
+        units = units + byte_units(u8(bytes[i]));
+        if units > diag_line_max() && is_char_boundary(line, i64(i)) {
+            let mut out: String = string_new();
+            out = append(move out, subview(line, i64(0), i64(i)));
+            return Some(append(move out, "…"));
+        }
+        i = i + 1;
+    }
+    return None;
+}
+
+pub fn diag_line(text: str) -> String ! alloc
+    ensures len(text) <= 150 ==> len(result) <= len(text)
+    ensures len(text) == 1 && 33 <= text[0] && text[0] <= 126 ==> len(result) == 1
+{
+    let line: String = one_line(text);
+    match diag_clip(line) {
+        Some(clipped) => { return move clipped; }
+        None => { return move line; }
+    }
+}
+
+pub struct Tail { start: usize, omitted: usize }
+
+pub fn console_tail(body: str) -> Tail
+    ensures result.start <= len(body) && is_char_boundary(body, i64(result.start))
+    ensures (result.start == 0) == (result.omitted == 0)
+    ensures len(body) <= 4096 ==> (result.start == 0 && result.omitted == 0)
+    ensures len(body) > 4096 && (forall k in 0..len(body): 33 <= body[k] && body[k] <= 126) ==>
+        (i64(result.start) == len(body) - 4096 && i64(result.omitted) == len(body) - 4096)
+{
+    let bytes: ref [u8] = str_bytes(body);
+    let n: usize = usize(len(bytes));
+    if n <= console_max() {
+        return Tail { start: 0, omitted: 0 };
+    }
+    let mut start: usize = n;
+    let mut i: usize = n;
+    let mut units: usize = 0;
+    while i > 0 && units < console_max()
+        invariant i <= start && start <= n && is_char_boundary(body, i64(start))
+        invariant units <= 4096
+        invariant (forall k in 0..len(body): 33 <= body[k] && body[k] <= 126) ==>
+            (units == n - i && start == i)
+        decreases i
+    {
+        i = i - 1;
+        let width: usize = byte_units(u8(bytes[i]));
+        if units + width > console_max() {
+            break;
+        }
+        units = units + width;
+        if width > 0 && is_char_boundary(body, i64(i)) {
+            start = i;
+        }
+    }
+    if start == 0 {
+        return Tail { start: 0, omitted: 0 };
+    }
+    let mut p: usize = start;
+    while p < n && bytes[p] != 10
+        invariant start <= p && p <= n
+        decreases n - p
+    {
+        p = p + 1;
+    }
+    if p < n && p + 1 < n && is_char_boundary(body, i64(p + 1)) {
+        start = p + 1;
+    }
+    let mut omitted: usize = 0;
+    i = 0;
+    while i < start
+        invariant i <= start && omitted <= 2 * i
+        invariant i > 0 ==> omitted > 0
+        invariant (forall k in 0..len(body): 33 <= body[k] && body[k] <= 126) ==> omitted == i
+        decreases start - i
+    {
+        omitted = omitted + byte_units(u8(bytes[i]));
+        i = i + 1;
+    }
+    return Tail { start: start, omitted: omitted };
+}
