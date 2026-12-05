@@ -2630,7 +2630,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   when the host String layout supports the descriptor view. Tests cover [field bounds](tests/spec/r6f_20_sealed_basic.pruv),
   [string lengths](tests/spec/r6f_20_sealed_strings.pruv), [optional results](tests/spec/r6f_20_sealed_option.pruv),
   [empty taken fields](tests/spec/r6f_20_sealed_grow.pruv), [private sealed types](tests/spec/r6f_20_sealed_internal.pruv),
-  [direct invalid result](tests/spec/r6f_20_sealed_bad_direct.pruv) and [f64 slices on LLVM](tests/spec/r6f_20_sealed_f64_llvm.pruv).
+  [direct invalid result](tests/spec/r6f_20_sealed_bad_direct.pruv), [f64 vectors on LLVM](tests/spec/r6f_20_sealed_f64_llvm.pruv)
+  and [f64 slices without explicit mode](tests/spec/r6f_20_sealed_f64_legacy.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run
