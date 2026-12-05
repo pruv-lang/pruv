@@ -1,0 +1,1152 @@
+// LMAP-FF: the decision half of src/backend/transfer/skills.ts at Lair efbc399e, ported from hand/xferskills.rs with
+// the same structure (README.md). The host keeps the file system (lstat, occupied, folderHash, mtime), the sha256
+// digest, homes and joins, the engine list, plainFileName, the registry calls and NFC / NFKD (LG-19: it passes the
+// normalized text). Records are per-field columns (LMAPAM-P1); problems and states are codes. Strings are UTF-8 `str`
+// read as bytes. Constants are private (`pub const` is not exported, LMAPAL-G2): the host uses the numbers.
+
+// skills_problem codes (0 = valid). TS throws one error for all, so only zero vs non-zero is observable.
+const FOLDER_DUP: i64 = 1;
+const PATH_BAD: i64 = 2;
+const PATH_DUP: i64 = 3;
+const BLOB_BAD: i64 = 4;
+const DIR_DATA: i64 = 5;
+const PARENT_NOT_DIR: i64 = 6;
+const EXCLUDED_BAD: i64 = 7;
+const NO_SKILL_MD: i64 = 8;
+const HASH_BAD: i64 = 9;
+const BLOBS_UNUSED: i64 = 10;
+const FOLDER_NAME: i64 = 11;
+const SHAPE: i64 = 12;
+const COLUMNS: i64 = 13;
+// Plan states.
+const NEW: i64 = 0;
+const IDENTICAL: i64 = 1;
+const SAME_NAME: i64 = 2;
+const NO_ENGINE: i64 = 3;
+const BAD_NAME: i64 = 4;
+// Location codes (location_kinds).
+const PROJECT_CLAUDE: i64 = 1;
+const PROJECT_CODEX: i64 = 2;
+const CLAUDE_HOME: i64 = 3;
+const CODEX_HOME: i64 = 4;
+const ACCOUNT_FIRST: i64 = 5;
+// schema.ts bounds: SKILLS_MAX, SKILL_ENTRIES_MAX, skillPath length in UTF-16 units.
+const SKILLS_MAX: i64 = 64;
+const ENTRIES_MAX: i64 = 100000;
+const PATH_UNITS_MAX: i64 = 4096;
+// JS adds byte counts as doubles; past 2^53 the port saturates (KD-3).
+const SAFE: i64 = 9007199254740992;
+// The longest text hash_text builds (1 GiB).
+const MAX_TEXT: i64 = 1073741824;
+// Column lengths the entries take (keeps every index, count and push far inside i64 and the Vec bound).
+const LIST_MAX: i64 = 1000000000;
+
+// ---------------------------------------------------------------- copied from bench/l3/xfernames/root.pruv
+// (unchanged, lines 6-39): backend/transfer/folder.ts `entryPathValid`.
+// A package entry path: not empty, no NUL, no empty / "." / ".." piece between '/' (a leading '/' is an empty piece).
+pub fn entry_path_valid(path: str) -> bool
+  ensures len(path) == 0 ==> !result
+  ensures len(path) > 0 && (path[0] == 47 || path[len(path) - 1] == 47) ==> !result
+  ensures len(path) == 1 && path[0] == 46 ==> !result
+{
+  let n: i64 = len(path);
+  if n == 0 {
+    return false;
+  }
+  let mut start: i64 = 0;
+  let mut k: i64 = 0;
+  while k <= n
+    invariant n >= 1 && 0 <= start && start <= k && k <= n + 1
+    invariant forall j in start..k: j < n ==> path[j] != 47
+    invariant k > 0 ==> path[0] != 47
+    invariant k == n + 1 ==> path[n - 1] != 47
+    invariant n == 1 && path[0] == 46 ==> start == 0 && k <= n
+    decreases n + 1 - k
+  {
+    if k == n || path[k] == 47 {
+      let len: i64 = k - start;
+      if len == 0 || (len == 1 && path[start] == 46) || (len == 2 && path[start] == 46 && path[start + 1] == 46) {
+        return false;
+      }
+      start = k + 1;
+    } else if path[k] == 0 {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- secretFile (40-47)
+// ASCII lower case of one byte. The regexes have `i` without `u`: Canonicalize never maps a non-ASCII unit to ASCII,
+// so an ASCII fold per byte is the whole rule for these all-ASCII patterns.
+fn lower(b: i64) -> i64
+  ensures b >= 65 && b <= 90 ==> result == b + 32
+  ensures (b < 65 || b > 90) ==> result == b
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// s[a..b] equals `word` (lower case ASCII) ignoring ASCII case.
+fn eq_fold(s: str, a: i64, b: i64, word: str) -> bool
+  requires 0 <= a && a <= b && b <= len(s) && len(word) <= 64
+  ensures result ==> b - a == len(word)
+{
+  if b - a != len(word) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(word)
+    invariant 0 <= k && k <= len(word) && a + len(word) <= len(s)
+    decreases len(word) - k
+  {
+    if lower(s[a + k]) != word[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `word` occurs in s[a..b] ignoring ASCII case.
+fn has_fold(s: str, a: i64, b: i64, word: str) -> bool
+  requires 0 <= a && a <= b && b <= len(s) && len(word) <= 64
+  ensures b - a < len(word) ==> !result
+{
+  let mut i: i64 = a;
+  while i + len(word) <= b
+    invariant a <= i && i <= b + 1
+    decreases b - i
+  {
+    if eq_fold(s, i, i + len(word), word) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// A line terminator (LF, CR, U+2028, U+2029) in s[a..b]: `.` does not match one, so no `.*` pattern spans it.
+fn has_line_end(s: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(s)
+  ensures a == b ==> !result
+{
+  let mut i: i64 = a;
+  while i < b
+    invariant a <= i && i <= b
+    decreases b - i
+  {
+    if s[i] == 10 || s[i] == 13 {
+      return true;
+    }
+    if s[i] == 226 && i + 2 < b && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// SECRET_FILE on the name s[a..b]: the whole name, so a line end anywhere fails every `.*` branch, and the fixed
+// branches hold none.
+fn secret_name(s: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(s)
+  ensures a == b ==> !result
+{
+  if has_line_end(s, a, b) {
+    return false;
+  }
+  let n: i64 = b - a;
+  if eq_fold(s, a, b, ".credentials.json") || eq_fold(s, a, b, "auth.json") || eq_fold(s, a, b, ".netrc")
+    || eq_fold(s, a, b, "_netrc") || eq_fold(s, a, b, ".npmrc") || eq_fold(s, a, b, ".env") {
+    return true;
+  }
+  if n >= 5 && eq_fold(s, a, a + 5, ".env.") {
+    return true;
+  }
+  if n >= 4 && (eq_fold(s, b - 4, b, ".pem") || eq_fold(s, b - 4, b, ".key")) {
+    return true;
+  }
+  if (n >= 6 && (eq_fold(s, a, a + 6, "id_rsa") || eq_fold(s, a, a + 6, "id_dsa")))
+    || (n >= 8 && eq_fold(s, a, a + 8, "id_ecdsa")) || (n >= 10 && eq_fold(s, a, a + 10, "id_ed25519")) {
+    return true;
+  }
+  return has_fold(s, a, b, "token");
+}
+
+// ENGINE_HOME_DIR on one directory piece.
+fn engine_home(s: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(s)
+  ensures result ==> b - a == 6 || b - a == 7
+{
+  return eq_fold(s, a, b, ".codex") || eq_fold(s, a, b, ".claude");
+}
+
+pub fn secret_file(rel: str) -> bool
+  ensures len(rel) == 0 ==> !result
+{
+  let n: i64 = len(rel);
+  let mut last: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && 0 <= last && last <= k
+    decreases n - k
+  {
+    if rel[k] == 47 {
+      last = k + 1;
+    }
+    k = k + 1;
+  }
+  if secret_name(rel, last, n) {
+    return true;
+  }
+  if !(has_fold(rel, last, n, "auth") || has_fold(rel, last, n, "credential")) {
+    return false;
+  }
+  let mut start: i64 = 0;
+  k = 0;
+  while k < last
+    invariant 0 <= start && start <= k && k <= last && last <= n
+    decreases last - k
+  {
+    if rel[k] == 47 {
+      if engine_home(rel, start, k) {
+        return true;
+      }
+      start = k + 1;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- skillContentHash order (54)
+// JS `a < b` on strings (UTF-16 units) over UTF-8 bytes: byte order, except a character >= U+10000 (lead F0..F4, a
+// surrogate D800..) sorts before U+E000..U+FFFF (lead EE / EF).
+fn utf16_less(a: str, b: str) -> bool
+  ensures len(a) == 0 ==> result == (len(b) > 0)
+  ensures len(b) == 0 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(a) && i < len(b) && a[i] == b[i]
+    invariant 0 <= i && i <= len(a) && i <= len(b)
+    decreases len(a) - i
+  {
+    i = i + 1;
+  }
+  if i == len(a) || i == len(b) {
+    return len(a) < len(b) && i == len(a);
+  }
+  let mut s: i64 = i;
+  while s > 0 && a[s] >= 128 && a[s] < 192
+    invariant 0 <= s && s <= i
+    decreases s
+  {
+    s = s - 1;
+  }
+  let p: i64 = a[s];
+  let q: i64 = b[s];
+  if p >= 240 && q >= 238 && q < 240 {
+    return true;
+  }
+  if q >= 240 && p >= 238 && p < 240 {
+    return false;
+  }
+  return a[i] < b[i];
+}
+
+// Array.prototype.sort is stable: a bottom-up merge sort of the indices lo..hi of `keys`, the left run first on ties.
+fn sort_order(keys: Vec<String>, lo: i64, hi: i64) -> Vec<i64> ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(keys) && len(keys) <= LIST_MAX
+  ensures len(result) == hi - lo
+  ensures forall q in 0..len(result): lo <= result[q] && result[q] < hi
+{
+  let n: i64 = hi - lo;
+  let mut src: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout src, n);
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && len(src) == k - lo
+    invariant forall q in 0..len(src): lo <= src[q] && src[q] < hi
+    decreases hi - k
+  {
+    src = vec_push::<i64>(move src, k);
+    k = k + 1;
+  }
+  let mut width: i64 = 1;
+  while width < n
+    invariant 1 <= width && len(src) == n
+    invariant forall q in 0..len(src): lo <= src[q] && src[q] < hi
+    decreases n - width
+  {
+    let mut dst: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout dst, n);
+    let mut a: i64 = 0;
+    while a < n
+      invariant 0 <= a && a <= n && len(dst) == a && len(src) == n
+      invariant forall q in 0..len(dst): lo <= dst[q] && dst[q] < hi
+      decreases n - a
+    {
+      let mut mid: i64 = n;
+      if a + width < n {
+        mid = a + width;
+      }
+      let mut end: i64 = n;
+      if mid + width < n {
+        end = mid + width;
+      }
+      let mut i: i64 = a;
+      let mut j: i64 = mid;
+      while i < mid || j < end
+        invariant a <= i && i <= mid && mid <= j && j <= end && end <= n && len(dst) == i + j - mid && len(src) == n
+        invariant forall q in 0..len(dst): lo <= dst[q] && dst[q] < hi
+        decreases (mid - i) + (end - j)
+      {
+        if j >= end || (i < mid && !utf16_less(vec_get::<String>(keys, vec_get::<i64>(src, j)),
+                                                vec_get::<String>(keys, vec_get::<i64>(src, i)))) {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, i));
+          i = i + 1;
+        } else {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, j));
+          j = j + 1;
+        }
+      }
+      a = end;
+    }
+    src = move dst;
+    width = width * 2;
+  }
+  return move src;
+}
+
+pub fn hash_order(paths: Vec<String>) -> Vec<i64> ! alloc
+  requires len(paths) <= LIST_MAX
+  ensures len(result) == len(paths)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(paths)
+{
+  return sort_order(paths, 0, len(paths));
+}
+
+// `s + t` (a Vec<String> element is passed in as a borrowed `str`).
+fn append(take s: String, t: str) -> String ! alloc
+  requires len(s) + len(t) <= MAX_TEXT
+  ensures len(result) == len(s) + len(t)
+{
+  return string_push_str(move s, t);
+}
+
+// The text skillContentHash hashes: `${type}\0${path}\0${bytes}\0${sha}\n` per entry in path order. kind 1 is
+// 'file', else 'dir'; `shas` is the host's `shaOf(blob)` per entry ('' without a blob). An entry that would take the
+// text past MAX_TEXT (1 GiB) is left out (KD-3; the schema caps paths at 4096 units and entries at 100,000).
+pub fn hash_text(kinds: Vec<i64>, paths: Vec<String>, bytes: Vec<i64>, shas: Vec<String>) -> String ! alloc
+  requires len(paths) <= LIST_MAX && len(kinds) == len(paths) && len(bytes) == len(paths) && len(shas) == len(paths)
+  ensures len(paths) == 0 ==> len(result) == 0
+  ensures len(result) <= MAX_TEXT
+{
+  let order: Vec<i64> = hash_order(paths);
+  let mut out: String = string_new();
+  let mut q: i64 = 0;
+  while q < len(order)
+    invariant 0 <= q && q <= len(order) && len(order) == len(paths) && len(out) <= MAX_TEXT
+    invariant len(paths) == 0 ==> len(out) == 0
+    decreases len(order) - q
+  {
+    let k: i64 = vec_get::<i64>(order, q);
+    if len(out) + len(vec_get::<String>(paths, k)) + len(vec_get::<String>(shas, k)) + 32 <= MAX_TEXT {
+      if vec_get::<i64>(kinds, k) == 1 {
+        out = string_push_str(move out, "file");
+      } else {
+        out = string_push_str(move out, "dir");
+      }
+      out = string_push_str(move out, "\0");
+      out = append(move out, vec_get::<String>(paths, k));
+      out = string_push_str(move out, "\0");
+      out = string_push_int(move out, vec_get::<i64>(bytes, k));
+      out = string_push_str(move out, "\0");
+      out = append(move out, vec_get::<String>(shas, k));
+      out = string_push_str(move out, "\n");
+    }
+    q = q + 1;
+  }
+  return move out;
+}
+
+// The index in `keys` of the last key equal to `key` in the stable order `order`, or -1.
+fn find_last(keys: Vec<String>, order: Vec<i64>, key: str) -> i64
+  requires forall q in 0..len(order): 0 <= order[q] && order[q] < len(keys)
+  ensures -1 <= result && result < len(keys)
+  ensures len(order) == 0 ==> result == -1
+{
+  let mut lo: i64 = 0;
+  let mut hi: i64 = len(order);
+  while lo < hi
+    invariant 0 <= lo && lo <= hi && hi <= len(order)
+    decreases hi - lo
+  {
+    let mid: i64 = lo + (hi - lo) / 2;
+    if utf16_less(key, vec_get::<String>(keys, vec_get::<i64>(order, mid))) {
+      hi = mid;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  if lo > 0 && string_eq(vec_get::<String>(keys, vec_get::<i64>(order, lo - 1)), key) {
+    return vec_get::<i64>(order, lo - 1);
+  }
+  return -1;
+}
+
+// `new Map(blobs.map(b => [b.name, b])).get(name)` per name (the last blob of a name wins); -1 for none or ''.
+pub fn blob_index(names: Vec<String>, blob_names: Vec<String>) -> Vec<i64> ! alloc
+  requires len(names) <= LIST_MAX && len(blob_names) <= LIST_MAX
+  ensures len(result) == len(names)
+  ensures forall q in 0..len(result): -1 <= result[q] && result[q] < len(blob_names)
+{
+  let order: Vec<i64> = sort_order(blob_names, 0, len(blob_names));
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(names));
+  let mut k: i64 = 0;
+  while k < len(names)
+    invariant 0 <= k && k <= len(names) && len(out) == k
+    invariant forall q in 0..len(out): -1 <= out[q] && out[q] < len(blob_names)
+    decreases len(names) - k
+  {
+    if len(vec_get::<String>(names, k)) == 0 {
+      out = vec_push::<i64>(move out, -1);
+    } else {
+      out = vec_push::<i64>(move out, find_last(blob_names, order, vec_get::<String>(names, k)));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- validateSkills (225) + schema bounds
+// [A-Za-z0-9]
+fn alnum(c: i64) -> bool
+  ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122))
+{
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+// SKILL_FOLDER_NAME (lair-custom-skills.ts:19): `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`.
+pub fn skill_folder_name(name: str) -> bool
+  ensures (len(name) == 0 || len(name) > 128) ==> !result
+  ensures result ==> (name[0] >= 48 && name[0] <= 57) || (name[0] >= 65 && name[0] <= 90) || (name[0] >= 97 && name[0] <= 122)
+{
+  if len(name) == 0 || len(name) > 128 || !alnum(name[0]) {
+    return false;
+  }
+  let mut k: i64 = 1;
+  while k < len(name)
+    invariant 1 <= k && k <= len(name)
+    decreases len(name) - k
+  {
+    let c: i64 = name[k];
+    if !(alnum(c) || c == 46 || c == 95 || c == 45) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// A JS string length (UTF-16 units) from UTF-8: one per lead byte, two for a 4-byte character.
+fn utf16_len(s: str) -> i64
+  ensures 0 <= result && result <= 2 * len(s)
+  ensures len(s) == 0 ==> result == 0
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(s)
+    invariant 0 <= k && k <= len(s) && 0 <= n && n <= 2 * k
+    decreases len(s) - k
+  {
+    let c: i64 = s[k];
+    if c < 128 || c >= 192 {
+      n = n + 1;
+    }
+    if c >= 240 {
+      n = n + 1;
+    }
+    k = k + 1;
+  }
+  return n;
+}
+
+// toLowerCase over ASCII A-Z only (KD-1 for other letters).
+fn fold_ascii(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  if len(s) > MAX_TEXT {
+    return string_from(s);
+  }
+  let mut out: String = string_with_capacity(len(s));
+  for c in s.chars()
+    invariant len(out) == index(c) && index(c) <= len(s) && len(s) <= MAX_TEXT
+  {
+    let v: i64 = i64(c);
+    if v >= 65 && v <= 90 {
+      out = string_push_char(move out, v + 32);
+    } else {
+      out = string_push_char(move out, c);
+    }
+  }
+  return move out;
+}
+
+// `s.startsWith(p)`.
+fn has_prefix(s: str, p: str) -> bool
+  ensures len(p) > len(s) ==> !result
+  ensures len(p) == 0 ==> result
+{
+  if len(p) > len(s) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(p)
+    invariant 0 <= k && k <= len(p) && len(p) <= len(s)
+    decreases len(p) - k
+  {
+    if s[k] != p[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// Some '/'-prefix of `path` (each `parts.slice(0, k).join('/')`) is an entry of the skill that is not a dir.
+fn parent_bad(path: str, paths: Vec<String>, order: Vec<i64>, kinds: Vec<i64>) -> bool
+  requires len(kinds) == len(paths)
+  requires forall q in 0..len(order): 0 <= order[q] && order[q] < len(paths)
+  ensures len(path) == 0 ==> !result
+{
+  let mut k: i64 = 0;
+  while k < len(path)
+    invariant 0 <= k && k <= len(path)
+    decreases len(path) - k
+  {
+    if path[k] == 47 && is_char_boundary(path, k) {
+      let j: i64 = find_last(paths, order, subview(path, 0, k));
+      if j >= 0 && vec_get::<i64>(kinds, j) != 0 {
+        return true;
+      }
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// One skill's entries a..b and excluded paths xa..xb (validateSkills loop body). `used` marks blob indices taken.
+fn skill_problem(index: i64, a: i64, b: i64, xa: i64, xb: i64, paths: Vec<String>, nfc: Vec<String>,
+                 kinds: Vec<i64>, bytes: Vec<i64>, blobs: Vec<String>, excluded: Vec<String>,
+                 blob_names: Vec<String>, blob_order: Vec<i64>, blob_bytes: Vec<i64>, inout used: [bool]) -> i64 ! alloc
+  requires len(paths) <= LIST_MAX && len(nfc) == len(paths) && len(kinds) == len(paths)
+  requires len(bytes) == len(paths) && len(blobs) == len(paths)
+  requires 0 <= index && index <= LIST_MAX && 0 <= a && a <= b && b <= len(paths) && 0 <= xa && xa <= xb && xb <= len(excluded)
+  requires len(blob_bytes) == len(blob_names) && len(used) == len(blob_names)
+  requires forall q in 0..len(blob_order): 0 <= blob_order[q] && blob_order[q] < len(blob_names)
+  ensures len(used) == len(blob_names)
+  ensures 0 <= result && result <= SHAPE
+{
+  let mut prefix: String = string_from("s");
+  prefix = string_push_int(move prefix, index);
+  prefix = string_push_str(move prefix, "f");
+  let mut e: i64 = a;
+  while e < b
+    invariant a <= e && e <= b && len(used) == len(blob_names)
+    decreases b - e
+  {
+    let u: i64 = utf16_len(vec_get::<String>(paths, e));
+    if u < 1 || u > PATH_UNITS_MAX {
+      return SHAPE;
+    }
+    if !entry_path_valid(vec_get::<String>(paths, e)) {
+      return PATH_BAD;
+    }
+    if vec_get::<i64>(kinds, e) == 1 {
+      let mut k: i64 = -1;
+      if len(vec_get::<String>(blobs, e)) > 0 {
+        k = find_last(blob_names, blob_order, vec_get::<String>(blobs, e));
+      }
+      if k < 0 {
+        return BLOB_BAD;
+      }
+      if vec_get::<i64>(blob_bytes, k) != vec_get::<i64>(bytes, e) || used[k]
+        || !has_prefix(vec_get::<String>(blob_names, k), string_to_str(prefix)) {
+        return BLOB_BAD;
+      }
+      used[k] = true;
+    } else if len(vec_get::<String>(blobs, e)) > 0 || vec_get::<i64>(bytes, e) != 0 {
+      return DIR_DATA;
+    }
+    e = e + 1;
+  }
+  // NFC + fold dedup: a stable sort of the folded keys, then neighbours.
+  let mut folded: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout folded, b - a);
+  e = a;
+  while e < b
+    invariant a <= e && e <= b && len(folded) == e - a
+    decreases b - e
+  {
+    folded = vec_push::<String>(move folded, fold_ascii(vec_get::<String>(nfc, e)));
+    e = e + 1;
+  }
+  let forder: Vec<i64> = sort_order(folded, 0, len(folded));
+  let mut q: i64 = 1;
+  while q < len(forder)
+    invariant 1 <= q && len(forder) == len(folded)
+    decreases len(forder) - q
+  {
+    if string_eq(vec_get::<String>(folded, vec_get::<i64>(forder, q - 1)),
+                 vec_get::<String>(folded, vec_get::<i64>(forder, q))) {
+      return PATH_DUP;
+    }
+    q = q + 1;
+  }
+  // Parent pieces: every prefix before a '/' that is an entry must be a dir.
+  let order: Vec<i64> = sort_order(paths, a, b);
+  e = a;
+  while e < b
+    invariant a <= e && e <= b
+    decreases b - e
+  {
+    if parent_bad(vec_get::<String>(paths, e), paths, order, kinds) {
+      return PARENT_NOT_DIR;
+    }
+    e = e + 1;
+  }
+  let mut x: i64 = xa;
+  while x < xb
+    invariant xa <= x && x <= xb
+    decreases xb - x
+  {
+    let u: i64 = utf16_len(vec_get::<String>(excluded, x));
+    if u < 1 || u > PATH_UNITS_MAX {
+      return SHAPE;
+    }
+    if !entry_path_valid(vec_get::<String>(excluded, x)) {
+      return EXCLUDED_BAD;
+    }
+    x = x + 1;
+  }
+  let j: i64 = find_last(paths, order, "SKILL.md");
+  if j < 0 || vec_get::<i64>(kinds, j) != 1 {
+    return NO_SKILL_MD;
+  }
+  return 0;
+}
+
+// validateSkills over columns: skill k owns the next run of entries (and excluded paths) whose skill index is k.
+// `hash_ok[k]` is the host's contentHash answer. 0 or a problem code.
+pub fn skills_problem(folders: Vec<String>, entry_skill: Vec<i64>, entry_paths: Vec<String>, entry_nfc: Vec<String>,
+                      entry_kinds: Vec<i64>, entry_bytes: Vec<i64>, entry_blobs: Vec<String>, excluded_skill: Vec<i64>,
+                      excluded_paths: Vec<String>, blob_names: Vec<String>, blob_bytes: Vec<i64>, hash_ok: Vec<i64>)
+  -> i64 ! alloc
+  requires len(folders) <= LIST_MAX && len(entry_skill) <= LIST_MAX && len(blob_names) <= LIST_MAX
+  requires len(entry_paths) == len(entry_skill) && len(entry_nfc) == len(entry_skill)
+  requires len(entry_kinds) == len(entry_skill) && len(entry_bytes) == len(entry_skill) && len(entry_blobs) == len(entry_skill)
+  requires len(excluded_paths) == len(excluded_skill) && len(blob_bytes) == len(blob_names) && len(hash_ok) == len(folders)
+  ensures 0 <= result && result <= COLUMNS
+  ensures len(folders) == 0 && len(entry_skill) == 0 && len(excluded_skill) == 0 && len(blob_names) == 0 ==> result == 0
+{
+  let blob_order: Vec<i64> = sort_order(blob_names, 0, len(blob_names));
+  let mut used: [bool] = alloc(len(blob_names), false);
+  let mut keys: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout keys, len(folders));
+  let mut e: i64 = 0;
+  let mut x: i64 = 0;
+  let mut most: i64 = 0;
+  let mut s: i64 = 0;
+  while s < len(folders)
+    invariant 0 <= s && s <= len(folders) && len(keys) == s && len(used) == len(blob_names)
+    invariant 0 <= e && e <= len(entry_skill) && 0 <= x && x <= len(excluded_skill) && 0 <= most && most <= e + x
+    decreases len(folders) - s
+  {
+    if !skill_folder_name(vec_get::<String>(folders, s)) {
+      return FOLDER_NAME;
+    }
+    let key: String = fold_ascii(vec_get::<String>(folders, s));
+    let mut m: i64 = 0;
+    while m < len(keys)
+      invariant 0 <= m && m <= len(keys)
+      decreases len(keys) - m
+    {
+      if string_eq(vec_get::<String>(keys, m), string_to_str(key)) {
+        return FOLDER_DUP;
+      }
+      m = m + 1;
+    }
+    keys = vec_push::<String>(move keys, move key);
+    let a: i64 = e;
+    while e < len(entry_skill) && vec_get::<i64>(entry_skill, e) == s
+      invariant a <= e && e <= len(entry_skill)
+      decreases len(entry_skill) - e
+    {
+      e = e + 1;
+    }
+    let xa: i64 = x;
+    while x < len(excluded_skill) && vec_get::<i64>(excluded_skill, x) == s
+      invariant xa <= x && x <= len(excluded_skill)
+      decreases len(excluded_skill) - x
+    {
+      x = x + 1;
+    }
+    if e - a > most {
+      most = e - a;
+    }
+    if x - xa > most {
+      most = x - xa;
+    }
+    let p: i64 = skill_problem(s, a, e, xa, x, entry_paths, entry_nfc, entry_kinds, entry_bytes, entry_blobs,
+                               excluded_paths, blob_names, blob_order, blob_bytes, inout used);
+    if p != 0 {
+      return p;
+    }
+    if vec_get::<i64>(hash_ok, s) == 0 {
+      return HASH_BAD;
+    }
+    s = s + 1;
+  }
+  if e != len(entry_skill) || x != len(excluded_skill) {
+    return COLUMNS;
+  }
+  if len(folders) > SKILLS_MAX || most > ENTRIES_MAX {
+    return SHAPE;
+  }
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(used)
+    invariant 0 <= k && k <= len(used) && 0 <= n && n <= k
+    decreases len(used) - k
+  {
+    if used[k] {
+      n = n + 1;
+    }
+    k = k + 1;
+  }
+  if n != len(blob_names) {
+    return BLOBS_UNUSED;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- planSkills (302): project, locations, registry
+// `deps.projects().find(item => item.name === skill.projectName)` for a truthy name: the first index, else -1.
+pub fn project_of(name: str, names: Vec<String>) -> i64
+  ensures -1 <= result && result < len(names)
+  ensures len(name) == 0 ==> result == -1
+{
+  if len(name) == 0 {
+    return -1;
+  }
+  let mut k: i64 = 0;
+  while k < len(names)
+    invariant 0 <= k && k <= len(names)
+    decreases len(names) - k
+  {
+    if string_eq(vec_get::<String>(names, k), name) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// locations (272) as codes per engine (1 claude, else codex): a project place per engine, else the Claude home and
+// each account home for claude and the codex home otherwise. The host joins the paths.
+pub fn location_kinds(engines: Vec<i64>, project: bool, n_accounts: i64) -> Vec<i64> ! alloc
+  requires len(engines) <= 1000 && n_accounts <= 1000
+  ensures project ==> len(result) == len(engines)
+  ensures forall q in 0..len(result): 1 <= result[q]
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut q: i64 = 0;
+  while q < len(engines)
+    invariant 0 <= q && q <= len(engines) && len(out) <= q * 1001
+    invariant project ==> len(out) == q
+    invariant forall j in 0..len(out): 1 <= out[j]
+    decreases len(engines) - q
+  {
+    let engine: i64 = vec_get::<i64>(engines, q);
+    if project {
+      if engine == 1 {
+        out = vec_push::<i64>(move out, PROJECT_CLAUDE);
+      } else {
+        out = vec_push::<i64>(move out, PROJECT_CODEX);
+      }
+    } else if engine == 1 {
+      out = vec_push::<i64>(move out, CLAUDE_HOME);
+      let mut k: i64 = 0;
+      while k < n_accounts
+        invariant 0 <= k && (k <= n_accounts || k == 0) && len(out) <= q * 1001 + 1 + k
+        invariant forall j in 0..len(out): 1 <= out[j]
+        decreases n_accounts - k
+      {
+        out = vec_push::<i64>(move out, ACCOUNT_FIRST + k);
+        k = k + 1;
+      }
+    } else {
+      out = vec_push::<i64>(move out, CODEX_HOME);
+    }
+    q = q + 1;
+  }
+  return move out;
+}
+
+// registeredName (279): the list calls as (scope, includeGlobal) pairs, scope -1 global or a project index. None
+// without a list function; the project's own scope with globals; else globals and then each project alone.
+pub fn name_queries(has_list: bool, project: i64, n_projects: i64) -> Vec<i64> ! alloc
+  requires n_projects <= LIST_MAX
+  ensures !has_list ==> len(result) == 0
+  ensures has_list && project >= 0 ==> len(result) == 2 && result[0] == project && result[1] == 1
+  ensures has_list && project < 0 ==> len(result) >= 2 && result[0] == -1 && result[1] == 1
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if !has_list {
+    return move out;
+  }
+  if project >= 0 {
+    out = vec_push::<i64>(move out, project);
+    out = vec_push::<i64>(move out, 1);
+    return move out;
+  }
+  out = vec_push::<i64>(move out, -1);
+  out = vec_push::<i64>(move out, 1);
+  let mut k: i64 = 0;
+  while k < n_projects
+    invariant 0 <= k && len(out) == 2 + 2 * k && out[0] == -1 && out[1] == 1
+    decreases n_projects - k
+  {
+    out = vec_push::<i64>(move out, k);
+    out = vec_push::<i64>(move out, 0);
+    k = k + 1;
+  }
+  return move out;
+}
+
+// The host's answer per query (a throw is false): any true.
+pub fn registered(answers: Vec<i64>) -> bool
+  ensures len(answers) == 0 ==> !result
+{
+  let mut k: i64 = 0;
+  while k < len(answers)
+    invariant 0 <= k && k <= len(answers)
+    decreases len(answers) - k
+  {
+    if vec_get::<i64>(answers, k) != 0 {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+pub fn skill_title(name: str, folder: str) -> String ! alloc
+  requires len(name) <= MAX_TEXT && len(folder) <= MAX_TEXT
+{
+  if string_eq(name, folder) {
+    return string_from(folder);
+  }
+  let mut out: String = string_from(name);
+  out = string_push_str(move out, " (");
+  out = string_push_str(move out, folder);
+  out = string_push_str(move out, ")");
+  return move out;
+}
+
+// The byte sum per skill (`reduce`), saturating at 2^53 (KD-3).
+pub fn skill_bytes(n_skills: i64, entry_skill: Vec<i64>, entry_bytes: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(entry_bytes) == len(entry_skill) && n_skills <= LIST_MAX
+  ensures n_skills >= 0 ==> len(result) == n_skills
+  ensures forall q in 0..len(result): -SAFE <= result[q] && result[q] <= SAFE
+{
+  let mut n: i64 = n_skills;
+  if n < 0 {
+    n = 0;
+  }
+  let mut sums: [i64] = alloc(n, 0);
+  let mut e: i64 = 0;
+  while e < len(entry_skill)
+    invariant 0 <= e && e <= len(entry_skill) && len(sums) == n
+    invariant forall q in 0..len(sums): -SAFE <= sums[q] && sums[q] <= SAFE
+    decreases len(entry_skill) - e
+  {
+    let s: i64 = vec_get::<i64>(entry_skill, e);
+    if s >= 0 && s < n {
+      let mut v: i64 = vec_get::<i64>(entry_bytes, e);
+      if v > SAFE {
+        v = SAFE;
+      }
+      if v < -SAFE {
+        v = -SAFE;
+      }
+      v = sums[s] + v;
+      if v > SAFE {
+        v = SAFE;
+      }
+      if v < -SAFE {
+        v = -SAFE;
+      }
+      sums[s] = v;
+    }
+    e = e + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, n);
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && len(out) == k && len(sums) == n
+    invariant forall q in 0..len(out): -SAFE <= out[q] && out[q] <= SAFE
+    invariant forall q in 0..len(sums): -SAFE <= sums[q] && sums[q] <= SAFE
+    decreases n - k
+  {
+    out = vec_push::<i64>(move out, sums[k]);
+    k = k + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- copySkillFolderName (289)
+// The safe computer name from the host's NFKD text: runs of other bytes become one '-', [-._] trimmed at both ends,
+// 32 bytes (ASCII by now, so 32 UTF-16 units), the end trimmed again, else 'computer'.
+fn safe_computer(computer: str) -> String ! alloc
+  ensures 1 <= len(result) && len(result) <= 32
+{
+  let mut r: [i64] = alloc(0, 0);
+  let mut run: bool = false;
+  let mut i: i64 = 0;
+  while i < len(computer)
+    invariant 0 <= i && i <= len(computer) && len(r) <= i
+    invariant forall q in 0..len(r): 0 <= r[q] && r[q] < 128
+    decreases len(computer) - i
+  {
+    let c: i64 = computer[i];
+    if alnum(c) || c == 46 || c == 95 || c == 45 {
+      arr_push(inout r, c);
+      run = false;
+    } else if !run {
+      arr_push(inout r, 45);
+      run = true;
+    }
+    i = i + 1;
+  }
+  let mut a: i64 = 0;
+  while a < len(r) && (r[a] == 45 || r[a] == 46 || r[a] == 95)
+    invariant 0 <= a && a <= len(r)
+    decreases len(r) - a
+  {
+    a = a + 1;
+  }
+  let mut b: i64 = len(r);
+  while b > a && (r[b - 1] == 45 || r[b - 1] == 46 || r[b - 1] == 95)
+    invariant a <= b && b <= len(r)
+    decreases b
+  {
+    b = b - 1;
+  }
+  if b - a > 32 {
+    b = a + 32;
+  }
+  while b > a && (r[b - 1] == 45 || r[b - 1] == 46 || r[b - 1] == 95)
+    invariant a <= b && b <= len(r) && b - a <= 32
+    decreases b
+  {
+    b = b - 1;
+  }
+  if b == a {
+    return string_from("computer");
+  }
+  let mut out: String = string_with_capacity(b - a);
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b && len(out) == k - a && b <= len(r) && b - a <= 32
+    invariant forall q in 0..len(r): 0 <= r[q] && r[q] < 128
+    decreases b - k
+  {
+    out = string_push_char(move out, r[k]);
+    k = k + 1;
+  }
+  return move out;
+}
+
+// The host's `taken` answer: an exact name in `taken`, or a folded name in `reserved` (folded already).
+fn is_taken(name: str, taken: Vec<String>, reserved: Vec<String>) -> bool ! alloc
+  ensures len(taken) == 0 && len(reserved) == 0 ==> !result
+{
+  let mut k: i64 = 0;
+  while k < len(taken)
+    invariant 0 <= k && k <= len(taken)
+    decreases len(taken) - k
+  {
+    if string_eq(vec_get::<String>(taken, k), name) {
+      return true;
+    }
+    k = k + 1;
+  }
+  let key: String = fold_ascii(name);
+  k = 0;
+  while k < len(reserved)
+    invariant 0 <= k && k <= len(reserved)
+    decreases len(reserved) - k
+  {
+    if string_eq(vec_get::<String>(reserved, k), string_to_str(key)) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+pub fn copy_folder_name(folder: str, computer: str, taken: Vec<String>, reserved: Vec<String>) -> String ! alloc
+  ensures len(result) <= 128
+  ensures len(result) >= 7
+{
+  let mut suffix: String = string_from("-from-");
+  suffix = string_push_str(move suffix, string_to_str(safe_computer(computer)));
+  let mut end: i64 = len(folder);
+  if end > 128 - len(suffix) - 4 {
+    end = 128 - len(suffix) - 4;
+  }
+  while end > 0 && !is_char_boundary(folder, end)
+    invariant 0 <= end && end <= len(folder) && end + len(suffix) <= 124 && len(suffix) >= 7 && len(suffix) <= 38
+    decreases end
+  {
+    end = end - 1;
+  }
+  while end > 0 && (folder[end - 1] == 46 || folder[end - 1] == 32)
+    invariant 0 <= end && end <= len(folder) && end + len(suffix) <= 124 && len(suffix) >= 7 && len(suffix) <= 38
+    decreases end
+  {
+    end = end - 1;
+  }
+  let mut base: String = string_new();
+  if is_char_boundary(folder, end) {
+    base = string_from(subview(folder, 0, end));
+  }
+  let mut name: String = string_from(string_to_str(base));
+  name = string_push_str(move name, string_to_str(suffix));
+  let mut n: i64 = 2;
+  while is_taken(string_to_str(name), taken, reserved) && n < 100
+    invariant 2 <= n && n <= 100 && len(name) <= len(base) + len(suffix) + 3 && len(base) + len(suffix) <= 124 && len(suffix) >= 7
+    invariant len(name) >= len(suffix)
+    decreases 100 - n
+  {
+    name = string_from(string_to_str(base));
+    name = string_push_str(move name, string_to_str(suffix));
+    name = string_push_str(move name, "-");
+    name = string_push_int(move name, n);
+    n = n + 1;
+  }
+  return move name;
+}
+
+// ---------------------------------------------------------------- planSkills states and names
+// Per skill: blocked no-engine, blocked bad-name (win32 and a non-plain folder name or entry, the host's
+// plainFileName per name), new (nothing existing or recorded), identical (existing, all hashes equal), else
+// same-name.
+pub fn plan_states(n_engines: i64, win32: bool, folder_plain: Vec<i64>, entry_skill: Vec<i64>, entry_plain: Vec<i64>,
+                   n_existing: Vec<i64>, recorded: Vec<i64>, all_equal: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(folder_plain) <= LIST_MAX && len(entry_plain) == len(entry_skill)
+  requires len(n_existing) == len(folder_plain) && len(recorded) == len(folder_plain) && len(all_equal) == len(folder_plain)
+  ensures len(result) == len(folder_plain)
+  ensures forall q in 0..len(result): NEW <= result[q] && result[q] <= BAD_NAME
+  ensures n_engines == 0 ==> forall q in 0..len(result): result[q] == NO_ENGINE
+{
+  let n: i64 = len(folder_plain);
+  let mut bad: [bool] = alloc(n, false);
+  let mut e: i64 = 0;
+  while e < len(entry_skill)
+    invariant 0 <= e && e <= len(entry_skill) && len(bad) == n
+    decreases len(entry_skill) - e
+  {
+    let s: i64 = vec_get::<i64>(entry_skill, e);
+    if s >= 0 && s < n && vec_get::<i64>(entry_plain, e) == 0 {
+      bad[s] = true;
+    }
+    e = e + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, n);
+  let mut s: i64 = 0;
+  while s < n
+    invariant 0 <= s && s <= n && len(out) == s && len(bad) == n
+    invariant forall q in 0..len(out): NEW <= out[q] && out[q] <= BAD_NAME
+    invariant n_engines == 0 ==> forall q in 0..len(out): out[q] == NO_ENGINE
+    decreases n - s
+  {
+    if n_engines == 0 {
+      out = vec_push::<i64>(move out, NO_ENGINE);
+    } else if win32 && (vec_get::<i64>(folder_plain, s) == 0 || bad[s]) {
+      out = vec_push::<i64>(move out, BAD_NAME);
+    } else if vec_get::<i64>(n_existing, s) == 0 && vec_get::<i64>(recorded, s) == 0 {
+      out = vec_push::<i64>(move out, NEW);
+    } else if vec_get::<i64>(n_existing, s) > 0 && vec_get::<i64>(all_equal, s) != 0 {
+      out = vec_push::<i64>(move out, IDENTICAL);
+    } else {
+      out = vec_push::<i64>(move out, SAME_NAME);
+    }
+    s = s + 1;
+  }
+  return move out;
+}
+
+// An owned copy of `t` (a Vec<String> element is passed in as a borrowed `str`).
+fn owned(t: str) -> String ! alloc
+  ensures len(result) == len(t)
+{
+  return string_from(t);
+}
+
+// The folder name each skill goes to: its own, or for same-name a copy name. `reserved` starts as every folder name
+// in the batch (folded) and takes each copy; `taken_names[q]` is a host-taken name for skill `taken_skill[q]`.
+pub fn plan_names(folders: Vec<String>, states: Vec<i64>, computer: str, taken_skill: Vec<i64>,
+                  taken_names: Vec<String>) -> Vec<String> ! alloc
+  requires len(folders) <= LIST_MAX && len(states) == len(folders) && len(taken_skill) == len(taken_names)
+  requires len(taken_names) <= LIST_MAX
+  ensures len(result) == len(folders)
+{
+  let mut reserved: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout reserved, 2 * len(folders));
+  let mut s: i64 = 0;
+  while s < len(folders)
+    invariant 0 <= s && s <= len(folders) && len(reserved) == s
+    decreases len(folders) - s
+  {
+    reserved = vec_push::<String>(move reserved, fold_ascii(vec_get::<String>(folders, s)));
+    s = s + 1;
+  }
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(folders));
+  s = 0;
+  while s < len(folders)
+    invariant 0 <= s && s <= len(folders) && len(out) == s && len(reserved) <= len(folders) + s
+    decreases len(folders) - s
+  {
+    if vec_get::<i64>(states, s) == SAME_NAME {
+      let mut taken: Vec<String> = vec_new::<String>();
+      let mut q: i64 = 0;
+      while q < len(taken_names)
+        invariant 0 <= q && q <= len(taken_names) && len(taken) <= q
+        decreases len(taken_names) - q
+      {
+        if vec_get::<i64>(taken_skill, q) == s {
+          taken = vec_push::<String>(move taken, owned(vec_get::<String>(taken_names, q)));
+        }
+        q = q + 1;
+      }
+      let copy: String = copy_folder_name(vec_get::<String>(folders, s), computer, taken, reserved);
+      reserved = vec_push::<String>(move reserved, fold_ascii(string_to_str(copy)));
+      out = vec_push::<String>(move out, move copy);
+    } else {
+      out = vec_push::<String>(move out, owned(vec_get::<String>(folders, s)));
+    }
+    s = s + 1;
+  }
+  return move out;
+}
