@@ -1,0 +1,151 @@
+// clamp_index has no requires and uses statement `if` so that contracts can expand it.
+// The two lemmas are proof-only (erased): a window of bytes sums to at most 255 per entry.
+// Loop invariants carry the exact window sum, which gives round_channel its range.
+pub fn clamp_index(value: i64, last: i64) -> i64
+  ensures 0 <= last && last <= 1920 ==> (value < 0 ==> result == 0) && (value > last ==> result == last) && (0 <= value && value <= last ==> result == value)
+  ensures 0 <= last && last <= 1920 ==> 0 <= result && result <= last
+{
+    if value < 0 { return 0; }
+    if value > last { return last; }
+    return value;
+}
+
+lemma fn row_window(src: [u8], row: i64, channel: i64, last: i64, lo: i64, hi: i64)
+  -> ()
+  requires 0 <= last && last <= 1920 && 0 <= row && 0 <= channel && channel < 4
+  requires row + last * 4 + channel < len(src) && len(src) <= 8294400
+  requires -4000 <= lo && lo <= hi && hi <= 4000
+  ensures 0 <= sum(k in lo..hi: i64(src[row + clamp_index(k, last) * 4 + channel]))
+  ensures sum(k in lo..hi: i64(src[row + clamp_index(k, last) * 4 + channel])) <= 255 * (hi - lo)
+  decreases hi - lo
+{
+    if lo < hi { row_window(src, row, channel, last, lo, hi - 1); }
+}
+
+// Math.round(sum / span) for 0 <= sum <= 255 * span, in integers.
+pub fn round_channel(sum: i64, span: i64) -> u8
+  requires 1 <= span && span <= 511 && 0 <= sum && sum <= 255 * span
+  ensures i64(result) == (2 * sum + span) / (2 * span)
+{
+    return u8((2 * sum + span) / (2 * span));
+}
+
+pub fn box_horizontal(src: [u8], inout dst: [u8], width: i64, height: i64, radius: i64) -> ()
+  requires 1 <= width && width <= 1920 && 1 <= height && height <= 1080
+  requires 0 <= radius && radius <= 255 && len(src) == width * height * 4 && len(dst) == len(src)
+  ensures len(dst) == len(src)
+{
+    let span: i64 = 2 * radius + 1;
+    let last: i64 = width - 1;
+    for y in 0..height
+      invariant len(dst) == len(src)
+    {
+        let row: i64 = y * width * 4;
+        for channel in 0..4
+          invariant len(dst) == len(src)
+        {
+            let mut sum: i64 = 0;
+            for k in -radius..radius + 1
+              invariant sum == sum(q in -radius..k: i64(src[row + clamp_index(q, last) * 4 + channel]))
+              invariant 0 <= sum && sum <= 255 * (k + radius)
+            {
+                let col: i64 = clamp_index(k, last);
+                sum = sum + i64(src[row + col * 4 + channel]);
+            }
+            for x in 0..width
+              invariant len(dst) == len(src)
+              invariant -255 * x <= sum && sum <= 255 * (span + x)
+              invariant sum == sum(q in x - radius..x + radius + 1: i64(src[row + clamp_index(q, last) * 4 + channel]))
+            {
+                row_window(src, row, channel, last, x - radius, x + radius + 1);
+                row_window(src, row, channel, last, x + 1 - radius, x + radius + 1);
+                dst[row + x * 4 + channel] = i64(round_channel(sum, span));
+                let add: i64 = clamp_index(x + radius + 1, last);
+                let sub: i64 = clamp_index(x - radius, last);
+                sum = sum + (i64(src[row + add * 4 + channel]) - i64(src[row + sub * 4 + channel]));
+            }
+        }
+    }
+}
+
+lemma fn col_window(src: [u8], at: i64, stride: i64, last: i64, lo: i64, hi: i64)
+  -> ()
+  requires 0 <= last && last <= 1920 && 0 <= at && at < stride && stride <= 7680
+  requires last * stride + at < len(src) && len(src) <= 8294400
+  requires -4000 <= lo && lo <= hi && hi <= 4000
+  ensures 0 <= sum(k in lo..hi: i64(src[clamp_index(k, last) * stride + at]))
+  ensures sum(k in lo..hi: i64(src[clamp_index(k, last) * stride + at])) <= 255 * (hi - lo)
+  decreases hi - lo
+{
+    if lo < hi { col_window(src, at, stride, last, lo, hi - 1); }
+}
+
+pub fn box_vertical(src: [u8], inout dst: [u8], inout sums: [i64], width: i64, height: i64, radius: i64) -> ()
+  requires 1 <= width && width <= 1920 && 1 <= height && height <= 1080
+  requires 0 <= radius && radius <= 255 && len(src) == width * height * 4 && len(dst) == len(src) && len(sums) == width * 4
+  ensures len(dst) == len(src) && len(sums) == width * 4
+{
+    let span: i64 = 2 * radius + 1;
+    let last: i64 = height - 1;
+    let stride: i64 = width * 4;
+    for clear in 0..stride
+      invariant len(sums) == stride
+      invariant forall j in 0..clear: sums[j] == 0
+    {
+        sums[clear] = 0;
+    }
+    for k in -radius..radius + 1
+      invariant len(sums) == stride
+      invariant forall j in 0..stride: 0 <= sums[j] && sums[j] <= 255 * (k + radius)
+      invariant forall j in 0..stride: sums[j] == sum(q in -radius..k: i64(src[clamp_index(q, last) * stride + j]))
+    {
+        let row: i64 = clamp_index(k, last) * stride;
+        for at in 0..stride
+          invariant len(sums) == stride
+          invariant forall j in 0..stride: -255 * (k + radius + 1) <= sums[j] && sums[j] <= 255 * (k + radius + 1)
+          invariant forall j in at..stride: 0 <= sums[j] && sums[j] <= 255 * (k + radius)
+          invariant forall j in 0..at: sums[j] == sum(q in -radius..k + 1: i64(src[clamp_index(q, last) * stride + j]))
+          invariant forall j in at..stride: sums[j] == sum(q in -radius..k: i64(src[clamp_index(q, last) * stride + j]))
+        {
+            sums[at] = sums[at] + i64(src[row + at]);
+        }
+    }
+    for y in 0..height
+      invariant len(sums) == stride && len(dst) == len(src)
+      invariant forall j in 0..stride: -255 * y <= sums[j] && sums[j] <= 255 * (span + y)
+      invariant forall j in 0..stride: sums[j] == sum(q in y - radius..y + radius + 1: i64(src[clamp_index(q, last) * stride + j]))
+    {
+        let out: i64 = y * stride;
+        let add: i64 = clamp_index(y + radius + 1, last) * stride;
+        let sub: i64 = clamp_index(y - radius, last) * stride;
+        for at in 0..stride
+          invariant len(sums) == stride && len(dst) == len(src)
+          invariant forall j in 0..at: -255 * (y + 1) <= sums[j] && sums[j] <= 255 * (span + y + 1)
+          invariant forall j in at..stride: -255 * y <= sums[j] && sums[j] <= 255 * (span + y)
+          invariant forall j in 0..at: sums[j] == sum(q in y + 1 - radius..y + radius + 2: i64(src[clamp_index(q, last) * stride + j]))
+          invariant forall j in at..stride: sums[j] == sum(q in y - radius..y + radius + 1: i64(src[clamp_index(q, last) * stride + j]))
+        {
+            col_window(src, at, stride, last, y - radius, y + radius + 1);
+            dst[out + at] = i64(round_channel(sums[at], span));
+            sums[at] = sums[at] + (i64(src[add + at]) - i64(src[sub + at]));
+        }
+    }
+}
+
+pub fn blur_bitmap(inout out: [u8], inout spare: [u8], inout sums: [i64], width: i64, height: i64, radii: [i64]) -> ()
+  requires 1 <= width && width <= 1920 && 1 <= height && height <= 1080
+  requires len(out) == width * height * 4 && len(spare) == len(out) && len(sums) == width * 4
+  requires len(radii) <= 8
+  requires forall j in 0..len(radii): radii[j] <= 255
+  ensures len(out) == width * height * 4 && len(spare) == len(out) && len(sums) == width * 4
+{
+    for index in 0..len(radii)
+      invariant 0 <= index && index <= len(radii) && len(out) == width * height * 4 && len(spare) == len(out) && len(sums) == width * 4
+    {
+        let radius: i64 = radii[index];
+        if radius >= 1 {
+            box_horizontal(out, inout spare, width, height, radius);
+            box_vertical(spare, inout out, inout sums, width, height, radius);
+        }
+    }
+}
