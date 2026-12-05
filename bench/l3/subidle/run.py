@@ -11,7 +11,7 @@ LAIR = Path('/Users/spica4345/Projects/lair')
 LAIR_COMMIT = 'a5814a70'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
-LANES = c.PAIRS   # rs/rust and rs/llvm; on rs/llvm the `C` cell (struct-with-String entry result) is off, LGRECOUT-L1
+LANES = c.PAIRS
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
@@ -224,12 +224,7 @@ def manifest(root):
     return m
 
 
-CW_RUST = ('{ let w = $m::child_wait(&parent, &ttl); format!("{}|{}|{}", hex_b(w.session_id.bytes_of()), '
-           'hex_b(w.title.bytes_of()), w.children as i64) }')
-CW_LLVM = '"skip".to_string()'
 OUTIMPL = 'impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes_of(&self) -> &[u8] { self.as_slice() } }'
-# rs/llvm: no struct-with-String entry result (LGRECOUT-L1), so its build drops that one fn (the struct stays)
-CW_FN = re.compile(r'// childWait\(child, deps\) as one record.*?\n}\n', re.S)
 
 
 def build(backend, tag, root=None):
@@ -237,12 +232,6 @@ def build(backend, tag, root=None):
     root = Path(root or ROOT)
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    if backend == 'llvm':
-        cut, k = CW_FN.subn('', root.read_text())
-        assert k == 1
-        lroot = out / 'root.pruv'
-        lroot.write_text(cut)
-        root = lroot
     sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
         return None, sol['errors'] or sol['stderr']
@@ -253,7 +242,6 @@ def build(backend, tag, root=None):
             raise RuntimeError(err)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@CW@', CW_LLVM if sol['ll'] else CW_RUST)
                        .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
@@ -281,17 +269,14 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases)
-    diffs, skipped = [], 0
+    diffs = []
     for cs, want, line in zip(cases, expect, got):
         h, s = line.split('\t')
         res = {'hand': h, 'pruv': s}
-        if s == 'skip':
-            skipped += 1
-            continue
         for lane in lanes:
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, skipped), None
+    return diffs, None
 
 
 def run_cases(cases, expect):
@@ -300,17 +285,15 @@ def run_cases(cases, expect):
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
-        res, err = compare(exe, cases, expect)
+        diffs, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, skipped = res
         by, per = {}, {}
         for lane, cs, _, _ in diffs:
             by[f"{lane}:{cs['p']}"] = by.get(f"{lane}:{cs['p']}", 0) + 1
         for cs in cases:
             per[cs['p']] = per.get(cs['p'], 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}; '
-              f'C cells off (LGRECOUT-L1): {skipped}')
+        print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}')
         for lane, cs, want, got in diffs[:10]:
             print('  DIFF', lane, str(cs)[:300], '\n    want', want[:200], '\n    got ', got[:200])
         failed |= bool(diffs)
@@ -352,8 +335,8 @@ def run_mutants(cases, expect):
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
         else:
-            res, rerr = compare(exe, cases, expect, lanes=('pruv',))
-            status = 'detected (runner failed)' if rerr else f'detected ({len(res[0])} cases)' if res[0] else 'SURVIVED'
+            diffs, rerr = compare(exe, cases, expect, lanes=('pruv',))
+            status = 'detected (runner failed)' if rerr else f'detected ({len(diffs)} cases)' if diffs else 'SURVIVED'
         results.append({'mutant': name, 'status': status})
         print(f'mutant {name}: {status}', flush=True)
     (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))

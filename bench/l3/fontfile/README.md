@@ -15,7 +15,7 @@ There is no IO; the file only reads bytes. The `FontTables` input of `readFontIn
 
 ## How to run
 ```
-python3 bench/l3/fontfile/run.py --only cases     # Node judge vs hand and Pruv on rs/rust (rs/llvm: LGRECOUT-L1)
+python3 bench/l3/fontfile/run.py --only cases     # Node judge vs hand and Pruv on rs/rust and rs/llvm
 python3 bench/l3/fontfile/run.py --only mutants   # 13 string mutants of root.pruv
 python3 bench/l3/fontfile/run.py --only perf      # M = 1e4, L = 1e6 cells vs hand
 ```
@@ -31,8 +31,8 @@ python3 bench/l3/fontfile/run.py --only perf      # M = 1e4, L = 1e6 cells vs ha
 - **LG-10 family:** an optional field becomes a has flag plus a value.
 - **LG-11 family:** `Option<Woff2Layout>` holds a Vec and cannot cross an entry. The entries are an ok flag and one entry per field. `woff2_table(b, i, f)` gives class 0/1 (`name` or not), then offset, then length.
 - **LMAPAH-G1 (closed by R-6f-16, LG-REC-OUT 2026-12-04):** `read_font_info` is one entry that returns `FontInfo` with its owned
-  `String` by value, as the hand port does. rs/rust only: rs/llvm refuses the entry (`codegen/unsupported_type`) until lane L
-  follow-up LGRECOUT-L1, so `run.py` runs this cell on rs/rust only for now. Perf `family` reads `read_font_info(..).family`.
+  `String` by value, as the hand port does. With LG-OWNOUT, cases and performance runs use this entry on both back
+  ends. Perf `family` reads `read_font_info(..).family`.
 
 ## Intent / bug / accident
 - **Intent:**
@@ -89,4 +89,4 @@ The generated Rust has the same functions, loops, branches and allocation spots 
 - **LG-REC-OUT (2026-12-04), one struct-result entry:** cases on the Mac, rs/rust: 3606 cases (K 251, I 1713, S 774,
   W 868), **0 unexplained differences**, KD-1 209. Perf on the PC Linux lane, rs/rust, median of 9, hand and Pruv now
   alternate per round, allocations equal, check sums equal: family **1.004 (M) / 1.062 (L)** (was 1.205 / 1.167 with three
-  per-field entries), sniff 0.927 / 1.023, sfnt 0.916 / 1.010, woff2 0.868 / 0.881. rs/llvm is owed until LGRECOUT-L1.
+  per-field entries), sniff 0.927 / 1.023, sfnt 0.916 / 1.010, woff2 0.868 / 0.881.

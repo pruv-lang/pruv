@@ -396,6 +396,7 @@ struct Checker {
     tt: TypeTable,
     cur_name: String,
     cur_ret: GType,
+    entry_owned_sum: bool,
     borrowed_result: bool,
     has_host_views: bool,
     deferred_view_alias: Option<PruvError>,
@@ -1735,6 +1736,7 @@ impl Checker {
             tt: TypeTable::default(),
             cur_name: String::new(),
             cur_ret: unitt(),
+            entry_owned_sum: false,
             borrowed_result: false,
             has_host_views: prog.functions.iter().any(crate::foreign::host_view),
             deferred_view_alias: None,
@@ -2686,7 +2688,7 @@ impl Checker {
         if ty.name == "option" || ty.name == "result" {
             if let Some(a) = ty.args.first() {
                 // LB8 R-6g7-1: Result<(), E>
-                if ty.has_owned_value() {
+                if ty.has_owned_value() || self.entry_owned_sum && ty == &self.cur_ret {
                     // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position;
                     // R-6e-31: an owned `[T]` / `Vec<T>` in the Some position
                     self.check_type(line, col, a)?;
@@ -3165,7 +3167,7 @@ impl Checker {
                 }
             }
         }
-        for f in &prog.functions {
+        for (i, f) in prog.functions.iter().enumerate() {
             self.enter(&fn_owner(&f.name), &f.tparams);
             for p in &f.params {
                 if !p.borrowed_keys {
@@ -3173,7 +3175,12 @@ impl Checker {
                 }
             }
             if !(f.borrowed_result && crate::borrowed::table_type(&f.ret)) {
-                self.check_type(f.line, f.col, &GType::from_key(&f.ret))?;
+                let ret = GType::from_key(&f.ret);
+                self.entry_owned_sum = self.host_entry.get(i) == Some(&true)
+                    && (ret.is_entry_vec_result() || self.entry_record_payload(&ret).is_some());
+                self.cur_ret = ret.clone();
+                self.check_type(f.line, f.col, &ret)?;
+                self.entry_owned_sum = false;
             }
         }
         Ok(())
@@ -3656,11 +3663,14 @@ impl Checker {
                 self.ext_misuse(fd.line, fd.col, &ft, None)?;
             }
         }
-        for f in &prog.functions {
+        for (i, f) in prog.functions.iter().enumerate() {
             for p in &f.params {
                 self.ext_misuse(f.line, f.col, &GType::from_key(&p.ty), None)?;
             }
-            self.ext_misuse(f.line, f.col, &GType::from_key(&f.ret), None)?;
+            let ret = GType::from_key(&f.ret);
+            if !(self.host_entry.get(i) == Some(&true) && self.entry_record_payload(&ret).is_some()) {
+                self.ext_misuse(f.line, f.col, &ret, None)?;
+            }
         }
         Ok(())
     }
@@ -3699,6 +3709,12 @@ impl Checker {
             }
         }
         Ok(())
+    }
+
+    fn entry_record_payload<'a>(&self, ty: &'a GType) -> Option<&'a GType> {
+        let payload = ty.args.first()?;
+        ((ty.name == "option" || ty.name == "result" && ty.result_error().is_none())
+            && !crate::gtype::is_tuple_name(&payload.name) && self.is_result_record(payload)).then_some(payload)
     }
 
     fn is_result_record(&self, ty: &GType) -> bool {
@@ -3873,6 +3889,7 @@ impl Checker {
             // R-6f-8 (LG-11): an owned `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>` result
             // moves to the host by value (Rust `-> Option<String>`); E must be a plain host value.
             let ret = GType::from_key(&f.ret);
+            let record = self.entry_record_payload(&ret).unwrap_or(&ret);
             let string_result = ret.has_string_value() && !ret.has_string_error();
             let mut seen = HashSet::new();
             // R-6f-11 (LG-10): a read `Option<[u16]>` parameter is lent as is (Rust `&Option<Vec<u16>>`, R-6e-31d).
@@ -3883,9 +3900,9 @@ impl Checker {
                 .filter(|(j, p)| !state_first(*j, p) && !u16_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
                 .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
                 .chain(std::iter::once(("the result".to_string(), f.ret.as_str()))
-                    .filter(|_| !string_result && !self.is_result_record(&ret) && !host_map(&f.ret)))
+                    .filter(|_| !string_result && !self.is_result_record(record) && !host_map(&f.ret)))
                 // R-6f-16: a result record's own `Option<String>` fields are allowed; its other fields are still checked
-                .chain(self.decls.get(&ret.name).filter(|_| !string_result && self.is_result_record(&ret))
+                .chain(self.decls.get(&record.name).filter(|_| !string_result && self.is_result_record(record))
                     .into_iter().flat_map(|d| decl_fields(d)).map(|(_, fd)| fd.ty.as_str())
                     .filter(|k| *k != "option<string>").map(|k| ("the result".to_string(), k)))
                 .find(|(_, key)| self.holds_owned_option(&GType::from_key(key), &mut seen));
@@ -3906,7 +3923,7 @@ impl Checker {
                 }
             }
             // R-6f-12 (LG-27): a bare owned `Vec<String>` result moves to the Rust host by value.
-            if f.ret != "string" && f.ret != "vec<string>" && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(&ret) && !self.is_result_enum(&ret) && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
+            if f.ret != "result<vec<i64>>" && f.ret != "string" && f.ret != "vec<string>" && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(record) && !self.is_result_enum(&ret) && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
                 sig.push(("the result".to_string(), f.ret.as_str()));
             }
             for (what, key) in sig {
@@ -4114,6 +4131,7 @@ impl Checker {
         let ret = GType::from_key(&f.ret);
         self.enter(&fn_owner(&fname), &f.tparams);
         self.cur_name = fname.clone();
+        self.entry_owned_sum = host && (self.entry_record_payload(&ret).is_some() || f.ret == "result<vec<i64>>");
         self.cur_ret = ret.clone();
         self.borrowed_result = f.borrowed_result;
         self.try_count = 0;
@@ -4314,6 +4332,9 @@ impl Checker {
                 self.is_extended(&t) && (self.owned_aggregate(&t) || self.plain_collection_struct(&t)) })
             .map(|n| mk_option(GType::from_key(n)).to_key()).collect();
         aggregates.extend(opts);
+        if self.entry_owned_sum {
+            aggregates.insert(f.ret.clone());
+        }
         // G-DB16-1 / G-R09-4: non-generic user enums and structs, tracked as owned locals so a binder move or a
         // consuming field move can consume them
         let enums: HashSet<String> = self
@@ -5291,7 +5312,9 @@ impl Checker {
                 if !crate::borrowed::key_table(s) {
                     self.check_type(s.line, s.col, &sty)?;
                 }
-                self.ext_misuse(s.line, s.col, &sty, None)?; // G9 A0
+                if !(self.entry_owned_sum && sty == self.cur_ret) {
+                    self.ext_misuse(s.line, s.col, &sty, None)?;
+                }
                 self.boundary = boundary_of(&s.value);
                 if !s.borrowed { self.want_alloc(&s.value, &sty); }
                 self.field_move = match &s.value {
@@ -8888,7 +8911,10 @@ impl Checker {
         // R-6e-29: Some::<String>, Ok::<String, E> and Ok::<Option<String>, E> carry an owned String
         let string_value = if result { mk_result_with_error(x.clone(), i64t()) } else { mk_option(x.clone()) }.has_owned_value();
         let u16_value = !result && u16_option(&mk_option(x.clone())); // SD-LANG-2 R-6p-5d
-        if view.is_none() && !(result && x == unitt()) && !string_value && !u16_value {
+        let ctor_ty = if result { mk_result_with_error(x.clone(), targs.get(1).cloned().unwrap_or_else(i64t)) }
+            else { mk_option(x.clone()) };
+        if view.is_none() && !(result && x == unitt()) && !string_value && !u16_value
+            && !(self.entry_owned_sum && self.cur_ret == ctor_ty) {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)
             self.check_arg(e.line, e.col, &x, None)?;
             if result || !self.plain_collection_struct(&x) {
@@ -8944,7 +8970,7 @@ impl Checker {
                     }
                     // SD-LANG-14: `Some(p)` of an owned record binding (a local or `take` parameter) moves it, as Rust
                     // `Some(p)` does (the ownership pass reports a later use); it is not a clone, so no `alloc`
-                    let moved = name == "Some" && self.is_extended(&want) && matches!(&**a, Expr::Var(v)
+                    let moved = matches!(name.as_str(), "Some" | "Ok") && self.is_extended(&want) && matches!(&**a, Expr::Var(v)
                         if scope.get(&v.name).is_some_and(|e| matches!(e.kind, "local" | "take"))
                             && !self.arm_binders.contains(&v.name));
                     if !moved {

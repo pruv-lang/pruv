@@ -1,7 +1,5 @@
 """LMAP-DD runner: generated cases (every participantProblem branch, id bytes, home parts, homes prefix edges) judged
-by Node on the Lair sources at 0db0d8f2, hand Rust and Pruv compared on rs/rust and rs/llvm. rs/llvm builds root.pruv
-without the record entry `participant_home_path` (cut between the @path-entry markers: an owned-field struct result has
-no C ABI on rs/llvm, LG-REC-OUT-F), so its `S` cases print `skip`. Mutants of root.pruv; a small perf cell (M/L).
+by Node on the Lair sources at 0db0d8f2, hand Rust and Pruv compared on rs/rust and rs/llvm. Mutants of root.pruv; a small perf cell (M/L).
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -27,14 +25,10 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 SRC, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
-PATH_ENTRY = re.compile(r'// @path-entry-begin.*?// @path-entry-end\n', re.S)
 OUT_LLVM = ('type SolInts = sol::pruv_owned::PruvOwned<i64>;\n'
-            'fn sol_ints(v: &[i64]) -> SolInts { SolInts::from_slice(v) }\n'
-            'fn sol_path(_d: &str, _a: &str, _b: &str) -> Option<[String; 5]> { None }')
-OUT_RUST = ('type SolInts = Vec<i64>;\nfn sol_ints(v: &[i64]) -> SolInts { v.to_vec() }\n'
-            'fn sol_path(d: &str, a: &str, b: &str) -> Option<[String; 5]> {\n'
-            '    let r = sol::participant_home_path(d, a, b);\n'
-            '    Some([r.root, r.home, r.tmp, r.claude, r.codex])\n}')
+            'fn sol_ints(v: &[i64]) -> SolInts { SolInts::from_slice(v) }')
+OUT_RUST = ('type SolInts = Vec<i64>;\n'
+            'fn sol_ints(v: &[i64]) -> SolInts { v.to_vec() }')
 
 # The judged source lines: (file, first line, last line, sha256 prefix of the joined lines, first words).
 PIECES = [
@@ -234,13 +228,6 @@ def build(backend, tag, src=SRC):
     src = Path(src)
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    if backend == 'llvm':
-        cut, k = PATH_ENTRY.subn('', src.read_text())
-        assert k == 1
-        lsrc = out / 'root.pruv'
-        lsrc.write_text(cut)
-        (out / 'pruv.json').write_text(manifest(src).read_text())
-        src = lsrc
     r = g.compile_pruv('rs', str(src), str(out), backend, ['--manifest', str(manifest(src))])
     if r['rc']:
         return None, r['errors'] or r['stderr']
@@ -280,7 +267,7 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-500:]
     got = p.stdout.splitlines()
     assert len(got) == len(cases), (len(got), len(cases))
-    diffs, kd, skips = [], [], 0
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('|')
         ts, want = e.split('|')
@@ -288,12 +275,9 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
             kd.append(cs)
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
-            if lane == 'pruv' and s == 'skip':
-                skips += 1
-                continue
             if res[lane] != want:
                 diffs.append((lane, cs[0][:160], want[:80], res[lane][:80]))
-    return (diffs, kd, skips), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
@@ -311,14 +295,14 @@ def run_cases(cases, expect):
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, skips = res
+        diffs, kd = res
         by, kby = {}, {}
         for _, line, _, _ in diffs:
             by[line[0]] = by.get(line[0], 0) + 1
         for cs in kd:
             kby[cs[1]['p']] = kby.get(cs[1]['p'], 0) + 1
         print(f'rs/{backend}: {len(cases)} cases {ops}, {len(diffs)} unexplained differences {by}; KD-1 judged by spec: '
-              f'{len(kd)} {kby}; pruv skip: {skips}' + (' (S: record entry cut on rs/llvm, LG-REC-OUT-F)' if skips else ''))
+              f'{len(kd)} {kby}')
         for d in diffs[:10]:
             print('  DIFF', ascii(d))
         failed |= bool(diffs)

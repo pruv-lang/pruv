@@ -78,7 +78,7 @@ fn owns_positive(t: &str) -> bool {
     if !is_gopt(t) { return false; }
     let (value, error) = g_args(t);
     if t.starts_with("result<") {
-        return value_error_key(error) && matches!(value, "string" | "option<string>");
+        return t == "result<vec<i64>>" || value_error_key(error) && matches!(value, "string" | "option<string>");
     }
     matches!(value, ARRAY_F64 | "vec<f64>" | "string" | "vec<string>" | "array" | "array_u8" | "array_u16")
         || crate::gtype::key_is_scalar_vec(value)
@@ -1713,8 +1713,24 @@ pub(crate) fn host_map_ret(f: &Function) -> Option<&'static str> {
     match g.args[1].to_key().as_str() { "i64" => Some("i64"), "bool" => Some("bool"), "string" => Some("string"), _ => None }
 }
 
+/// A native vector whose elements also have the public Rust record layout.
+pub(crate) fn host_plain_record_vector<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
+    host_vec_struct(tt, ty).filter(|s| s.host.is_none() && s.fields.iter().all(|f| !matches!(f.ty.as_str(), "string" | "array_u8")))
+}
+
+pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
+    let ty = if is_gopt(ty) && (ty.starts_with("option<") || g_error(ty) == "i64") { g_arg(ty) } else { ty };
+    let Some(TypeDecl::Struct(s)) = tt.decl(ty) else { return false };
+    let owned = |t: &str| matches!(t, "string" | "option<string>" | "vec<i64>" | "vec<bool>" | "vec<string>")
+        || host_plain_record_vector(tt, t).is_some();
+    !crate::gtype::is_tuple_name(ty) && s.tparams.is_empty()
+        && s.fields.iter().any(|f| owned(&f.ty))
+        && s.fields.iter().all(|f| !f.borrowed && (owned(&f.ty) || !is_ext_t(tt, &f.ty)
+            && !is_collection(&f.ty) && !is_array_name(&f.ty) && f.ty != "str"))
+}
+
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
-    (is_ext_t(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
+    (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
         is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && host_map_param(f, p).is_none())
 }
 
@@ -1797,7 +1813,7 @@ fn field_index(tt: &TypeTable, ty: &str, variant: Option<&str>, i: usize, c: boo
 /// W(T): number of i64 words in the external (pruv_abi_*) form.  Memoized per type table (a nested generic value
 /// would otherwise recompute every subtree: quadratic).
 pub fn words(tt: &TypeTable, ty: &str) -> R<usize> {
-    if tuple_descriptor(tt, ty) { return Ok(3); }
+    if tuple_descriptor(tt, ty) || ty == "vec<string>" { return Ok(3); }
     if crate::intwidth::is_narrow(ty) {
         return Ok(1);
     }
@@ -3484,7 +3500,7 @@ impl<'a> FnGen<'a> {
 
     /// SD-LANG-17 (19.31): `Option<P>` over an extended record P (R-6e-31g), an owner released by its scope
     fn ext_option(&self, t: &str) -> bool {
-        t.starts_with("option<") && is_gopt(t) && self.is_ext(g_arg(t))
+        is_gopt(t) && (t.starts_with("option<") || g_error(t) == "i64" && host_owned_result_record(self.tt, t)) && self.is_ext(g_arg(t))
     }
 
     fn record_option(&self, ty: &str) -> bool {
@@ -4205,7 +4221,7 @@ impl<'a> FnGen<'a> {
             }
             // SD-LANG-14 R-6e-31j: `Some(p)` of an owned extended-record local or `take` param moves it (the slot
             // becomes zero, so its drop frees nothing); any other named extended value is cloned (G9 A3)
-            None if !c && e.name == "Some" && matches!(a.as_ref(), Expr::Var(_)) && self.is_ext(g_arg(&ty)) => {
+            None if !c && matches!(e.name.as_str(), "Some" | "Ok") && matches!(a.as_ref(), Expr::Var(_)) && self.is_ext(g_arg(&ty)) => {
                 let Expr::Var(v) = a.as_ref() else { unreachable!() };
                 // SD-LANG-17 (b18): a binder of a match on a dead owned local is moved out (its field of the owner is
                 // zeroed), as for `Some(move q)`; Rust moves it out of the by-value match
@@ -13660,6 +13676,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         // LG-MAP-L3: a host entry's read HashMap<String, V> parameters have a view-table ABI (host_map_param)
         && (!is_coll_fn(f) || host && (!is_collection(&f.ret) || host_map_ret(f).is_some()) && f.params.iter().all(|p| !is_collection(&p.ty) || host_map_param(f, p).is_some()))
         && !host_unsupported_ext(f, tt)
+        && (host || !host_owned_result_record(tt, &f.ret))
         && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some()))
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)

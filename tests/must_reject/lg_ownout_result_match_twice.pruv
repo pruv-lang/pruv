@@ -1,0 +1,10 @@
+// spec: R-6f-16 reject
+// A matched entry Result local moves its record payload; a second match is a use after move.
+pub struct Item { name: String, n: i64 }
+pub fn twice(yes: bool) -> Result<Item, i64> ! alloc
+{
+  let r: Result<Item, i64> = Ok(Item { name: string_from("a"), n: 1 });
+  match r { Ok(it) => { let a: Item = it; } Err(e) => { } }
+  match r { Ok(it) => { let b: Item = it; } Err(e) => { } }
+  return Err(3);
+}

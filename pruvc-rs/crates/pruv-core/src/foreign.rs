@@ -1968,10 +1968,10 @@ impl<'a> Ownership<'a> {
         Ok(())
     }
 
-    /// R-6e-31g: the payload key of an `Option` over a tracked owned record (`Option<P>` -> `P`)
+    /// R-6e-31g: the payload key of an `Option` / entry `Result` over a tracked owned record (`Option<P>` -> `P`)
     fn owned_option_payload(&self, ty: Option<&GType>) -> Option<String> {
         let t = ty?;
-        (t.owner.is_none() && t.name == "option" && self.aggregates.contains(&t.to_key()))
+        (t.owner.is_none() && matches!(t.name.as_str(), "option" | "result") && self.aggregates.contains(&t.to_key()))
             .then(|| t.args.first().map(GType::to_key)).flatten()
     }
 
@@ -2103,7 +2103,7 @@ impl<'a> Ownership<'a> {
             Expr::Ctor(x) if x.ty.as_deref()
                 .is_some_and(|t| GType::from_key(t).ctor_owns_string(&x.name)
                     // R-6e-31g: Some(p) of a tracked owned record moves p
-                    || x.name == "Some" && self.aggregates.contains(t)
+                    || matches!(x.name.as_str(), "Some" | "Ok") && self.aggregates.contains(t)
                         && !match x.arg.as_deref() {
                             Some(Expr::Var(v)) => Some(v),
                             Some(e) => field_root(e).map(|(v, _)| v),

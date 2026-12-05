@@ -203,14 +203,14 @@ impl pruv_owned::PruvOwned<u8> {
     // PERFRM4-E3: the owned bytes become the String's buffer (same Rust layout cap / 1); only the UTF-8 check remains
     pub fn into_string(self) -> ::std::result::Result<::std::string::String, ::std::string::FromUtf8Error> {
         let raw = self.into_raw();
-        ::std::string::String::from_utf8(unsafe { pruv__adopt_bytes(raw.data, raw.len, raw.cap) })
+        ::std::string::String::from_utf8(unsafe { pruv__adopt_vec(raw.data, raw.len, raw.cap) })
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
-unsafe fn pruv__adopt_bytes(data: *mut u8, len: i64, cap: i64) -> ::std::vec::Vec<u8> {
+unsafe fn pruv__adopt_vec<T: Copy>(data: *mut T, len: i64, cap: i64) -> ::std::vec::Vec<T> {
     extern "C" { fn pruv_runtime_rust_allocator_v2(); }
     let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
-    assert!(0 <= len && len <= cap || cap == 0 && len >= 0, "pruv: bad owned bytes");
+    assert!(0 <= len && len <= cap || cap == 0 && len >= 0, "pruv: bad owned buffer");
     if cap == 0 {
         if len == 0 { ::std::vec::Vec::new() } else { unsafe { ::std::slice::from_raw_parts(data, len as usize) }.to_vec() }
     } else {
@@ -220,7 +220,7 @@ unsafe fn pruv__adopt_bytes(data: *mut u8, len: i64, cap: i64) -> ::std::vec::Ve
 
 #[allow(dead_code, non_snake_case, unused)]
 unsafe fn pruv__adopt_string(data: *mut u8, len: i64, cap: i64) -> ::std::string::String {
-    unsafe { ::std::string::String::from_utf8_unchecked(pruv__adopt_bytes(data, len, cap)) }
+    unsafe { ::std::string::String::from_utf8_unchecked(pruv__adopt_vec(data, len, cap)) }
 }
 
 #[allow(dead_code, non_snake_case, unused)]

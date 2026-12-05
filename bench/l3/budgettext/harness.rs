@@ -1,8 +1,6 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-CR harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@ (root.pruv on rs/rust; on rs/llvm root.pruv cut at the WIRE line plus
-// wire_llvm.pruv). The hand Rust is @HAND@. @WIRE@ reads refusal_wire from Pruv: the WireText struct on rs/rust, the
-// three per-field entries on rs/llvm. Text results are printed as hex, so any byte survives the line format.
+// Both back ends call refusal_wire for the full WireText record. Text is printed as hex.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -28,7 +26,8 @@ impl Out for String { fn text(self) -> String { self } fn tlen(&self) -> usize {
 @OUTIMPL@
 
 fn wire_pruv(reason: i64, used_ms: i64, used: &[i64], limits: &[i64]) -> (String, i64, i64) {
-    @WIRE@
+    let w = sol::refusal_wire(reason, used_ms, used, limits);
+    (w.key, w.used, w.limit)
 }
 
 // R reason used_ms u0..u3 l0..l4 unlimited lang   refusal, continueText, refusalWire

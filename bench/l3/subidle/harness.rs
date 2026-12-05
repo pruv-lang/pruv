@@ -1,8 +1,6 @@
 #![allow(dead_code, unused_imports, unused_variables)]
 // LMAP-CZ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <M|L>` times both lanes.
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods. rs/llvm has no struct-with-String entry result
-// (LGRECOUT-L1), so run.py fills @CW@ with the child_wait call on rs/rust and with `skip` on rs/llvm (the `D` case runs
-// the three field entries on both).
+// The C case calls child_wait on both back ends. The D case uses the field entries.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -55,8 +53,8 @@ macro_rules! case {
                 &codes(t[7]), &codes(t[8]), flag(9), flag(10)) as i64).to_string(),
             "C" => {
                 let (parent, ttl) = (unhex(t[1]), title(t[2]));
-                let r: String = @CW@;
-                r
+                let w = $m::child_wait(&parent, &ttl);
+                format!("{}|{}|{}", hex_b(w.session_id.bytes_of()), hex_b(w.title.bytes_of()), w.children as i64)
             }
             "D" => {
                 let (parent, ttl) = (unhex(t[1]), title(t[2]));

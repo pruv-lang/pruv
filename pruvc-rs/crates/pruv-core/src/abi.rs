@@ -332,6 +332,16 @@ impl<'a> Words<'a> {
     /// value may carry dirty inactive storage), propagating the activity recursively: an Option payload is active when
     /// the tag is set, a Result error word when it is not, an enum payload when the tag selects its variant.
     pub fn ser_new(&mut self, ty: &str, x: &str, ptr: &str, off: usize, act: Option<&str>) -> R<()> {
+        if crate::llvmgen::tuple_descriptor(self.tt, ty) || ty == "vec<string>" {
+            let dtype = lty(ty);
+            let descriptor = match act {
+                Some(a) => self.op(format!("select i1 {a}, {dtype} {x}, {dtype} zeroinitializer")),
+                None => x.to_owned(),
+            };
+            let slot = self.gep(ptr, off);
+            self.lines.push(format!("store {dtype} {descriptor}, ptr {slot}"));
+            return Ok(());
+        }
         if ty == "f64" {
             let bits = self.op(format!("bitcast double {x} to i64"));
             return self.ser_new("i64", &bits, ptr, off, act);
@@ -452,7 +462,7 @@ impl<'a> Words<'a> {
     /// legacy ABI output stays byte-identical); a G3 application and everything nested in it goes through ser_new,
     /// also when it hangs below a legacy struct/enum (`act`: whether that legacy value is active).
     pub fn ser(&mut self, ty: &str, x: &str, ptr: &str, off: usize, act: Option<&str>) -> R<()> {
-        if crate::llvmgen::tuple_descriptor(self.tt, ty) {
+        if crate::llvmgen::tuple_descriptor(self.tt, ty) || ty == "vec<string>" {
             let slot = self.gep(ptr, off);
             self.lines.push(format!("store {} {x}, ptr {slot}", lty(ty)));
             return Ok(());

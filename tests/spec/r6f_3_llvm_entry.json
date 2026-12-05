@@ -1,1 +1,1 @@
-{"stage":"codegen","code":"unsupported_type","backend":"llvm"}
+{"run":{"backends":["rust","llvm"],"exit":0,"stdout_lines":["7 7 42"]}}
