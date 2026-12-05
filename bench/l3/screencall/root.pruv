@@ -1,0 +1,96 @@
+pub fn args_ok(object_code: i64, value_kinds: [i64], json_bytes: i64) -> bool
+    ensures result == (object_code == 1
+        && (forall j in 0..len(value_kinds): 0 <= value_kinds[j] && value_kinds[j] <= 2)
+        && json_bytes <= 4096)
+{
+    if object_code != 1 { return false; }
+    let mut i: i64 = 0;
+    while i < len(value_kinds)
+        invariant 0 <= i && i <= len(value_kinds)
+        invariant forall j in 0..i: 0 <= value_kinds[j] && value_kinds[j] <= 2
+        decreases len(value_kinds) - i
+    {
+        if value_kinds[i] < 0 || value_kinds[i] > 2 { return false; }
+        i = i + 1;
+    }
+    return json_bytes <= 4096;
+}
+
+pub fn time_ok(finite_number: bool, at_least_zero: bool) -> bool
+    ensures result == (finite_number && at_least_zero)
+{
+    return finite_number && at_least_zero;
+}
+
+pub fn flag_bit(on: bool, bit: i64) -> i64
+    ensures on ==> result == bit
+    ensures !on ==> result == 0
+{
+    if on { return bit; }
+    return 0;
+}
+
+pub fn call_mask(
+    has_call: bool, call_id_is_string: bool, call_id_empty: bool, command_is_string: bool,
+    session_state: i64, args_present: bool, object_code: i64, value_kinds: [i64],
+    json_bytes: i64, remaining_finite: bool, remaining_at_least_zero: bool,
+    deadline_finite: bool, deadline_at_least_zero: bool, window_hidden_true: bool
+) -> i64
+    ensures (result == -1) == (!has_call || !call_id_is_string || call_id_empty || !command_is_string
+        || (session_state != 0 && session_state != 1)
+        || (args_present && (object_code != 1 || json_bytes > 4096
+            || !(forall j in 0..len(value_kinds): 0 <= value_kinds[j] && value_kinds[j] <= 2))))
+    ensures result != -1 ==> result == flag_bit(session_state == 1, 1) + flag_bit(args_present, 2)
+        + flag_bit(remaining_finite && remaining_at_least_zero, 4)
+        + flag_bit(deadline_finite && deadline_at_least_zero, 8) + flag_bit(window_hidden_true, 16)
+{
+    if !has_call || !call_id_is_string || call_id_empty || !command_is_string
+        || (session_state != 0 && session_state != 1) { return -1; }
+    if args_present && !args_ok(object_code, value_kinds, json_bytes) { return -1; }
+    let remaining: bool = time_ok(remaining_finite, remaining_at_least_zero);
+    let deadline: bool = time_ok(deadline_finite, deadline_at_least_zero);
+    return flag_bit(session_state == 1, 1) + flag_bit(args_present, 2)
+        + flag_bit(remaining, 4) + flag_bit(deadline, 8) + flag_bit(window_hidden_true, 16);
+}
+
+pub fn section_codes(app_actions: bool, guides: bool, memory: bool, web: bool, codex: bool) -> Vec<i64> ! alloc
+    ensures len(result) == 10 + flag_bit(memory, 1) + flag_bit(web, 1) + flag_bit(app_actions, 2)
+    ensures !memory ==> (forall j in 0..len(result): result[j] != 1 && result[j] != 2)
+    ensures !web ==> (forall j in 0..len(result): result[j] != 7)
+    ensures !app_actions ==> (forall j in 0..len(result): result[j] < 13 || result[j] > 16)
+    ensures app_actions && guides ==> (forall j in 0..len(result):
+        result[j] != 2 && result[j] != 6 && result[j] != 12 && result[j] != 15 && result[j] != 16 && result[j] != 18)
+    ensures !(app_actions && guides) ==> (forall j in 0..len(result):
+        result[j] != 1 && result[j] != 5 && result[j] != 11 && result[j] != 13 && result[j] != 14 && result[j] != 17)
+    ensures codex ==> (forall j in 0..len(result): result[j] != 4)
+    ensures !codex ==> (forall j in 0..len(result): result[j] != 3)
+    ensures result[0] == 0 && result[len(result) - 1] == 20
+{
+    let core: bool = app_actions && guides;
+    let mut sections: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout sections, 14);
+    sections = vec_push::<i64>(move sections, 0);
+    if memory {
+        if core { sections = vec_push::<i64>(move sections, 1); } else { sections = vec_push::<i64>(move sections, 2); }
+    }
+    if codex { sections = vec_push::<i64>(move sections, 3); } else { sections = vec_push::<i64>(move sections, 4); }
+    if core { sections = vec_push::<i64>(move sections, 5); } else { sections = vec_push::<i64>(move sections, 6); }
+    if web { sections = vec_push::<i64>(move sections, 7); }
+    sections = vec_push::<i64>(move sections, 8);
+    sections = vec_push::<i64>(move sections, 9);
+    sections = vec_push::<i64>(move sections, 10);
+    if core { sections = vec_push::<i64>(move sections, 11); } else { sections = vec_push::<i64>(move sections, 12); }
+    if app_actions {
+        if core {
+            sections = vec_push::<i64>(move sections, 13);
+            sections = vec_push::<i64>(move sections, 14);
+        } else {
+            sections = vec_push::<i64>(move sections, 15);
+            sections = vec_push::<i64>(move sections, 16);
+        }
+    }
+    if core { sections = vec_push::<i64>(move sections, 17); } else { sections = vec_push::<i64>(move sections, 18); }
+    sections = vec_push::<i64>(move sections, 19);
+    sections = vec_push::<i64>(move sections, 20);
+    return move sections;
+}
