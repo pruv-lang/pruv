@@ -1,0 +1,277 @@
+pub struct Cookie {
+    found: bool,
+    start: i64,
+    end: i64,
+}
+
+struct Field {
+    ok: bool,
+    start: i64,
+    end: i64,
+    next: i64,
+}
+
+pub struct Packet {
+    need_more: bool,
+    total: i64,
+    action: i64,
+}
+
+fn be16(buf: [u8], at: i64) -> i64
+  requires 0 <= at && at <= len(buf) - 2
+  ensures result == 256 * buf[at] + buf[at + 1]
+  ensures 0 <= result && result <= 65535
+{
+    return i64(buf[at]) * 256 + i64(buf[at + 1]);
+}
+
+fn le16(buf: [u8], at: i64) -> i64
+  requires 0 <= at && at <= len(buf) - 2
+  ensures result == buf[at] + 256 * buf[at + 1]
+  ensures 0 <= result && result <= 65535
+{
+    return i64(buf[at]) + 256 * i64(buf[at + 1]);
+}
+
+fn le32(buf: [u8], at: i64) -> i64
+  requires 0 <= at && at <= len(buf) - 4
+  ensures result == buf[at] + 256 * buf[at + 1] + 65536 * buf[at + 2] + 16777216 * buf[at + 3]
+  ensures 0 <= result && result <= 4294967295
+{
+    return le16(buf, at) + 65536 * le16(buf, at + 2);
+}
+
+pub fn pad(n: i64) -> i64
+  requires 0 <= n && n <= 65535
+  ensures result % 4 == 0 && result >= n && result < n + 4
+{
+    return (n + 3) / 4 * 4;
+}
+
+pub fn to_keysym(cp: i64) -> i64
+  requires 0 <= cp && cp <= 1114111
+  ensures cp == 10 || cp == 13 ==> result == 65293
+  ensures cp == 9 ==> result == 65289
+  ensures ((cp < 32 && cp != 9 && cp != 10 && cp != 13) || cp == 127) ==> result == -1
+  ensures ((32 <= cp && cp <= 126) || (160 <= cp && cp <= 255)) ==> result == cp
+  ensures ((128 <= cp && cp <= 159) || cp >= 256) ==> result == 16777216 + cp
+  ensures result == -1 || result >= 9
+{
+    if cp == 10 || cp == 13 { return 65293; }
+    if cp == 9 { return 65289; }
+    if cp < 32 || cp == 127 { return -1; }
+    if (cp >= 32 && cp <= 126) || (cp >= 160 && cp <= 255) { return cp; }
+    return 16777216 + cp;
+}
+
+pub fn keysyms(text: str) -> Vec<i64> ! alloc
+  ensures len(result) <= len(text)
+  ensures forall j in 0..len(result): result[j] >= 9
+  ensures len(text) > 0 && 32 <= text[0] && text[0] <= 126 ==> len(result) > 0 && result[0] == text[0]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    for ch in text.chars()
+      invariant len(out) <= index(ch)
+      invariant forall j in 0..len(out): out[j] >= 9
+      invariant index(ch) > 0 && len(text) > 0 && 32 <= text[0] && text[0] <= 126 ==> len(out) > 0 && out[0] == text[0]
+    {
+        let key: i64 = to_keysym(i64(ch));
+        if key != -1 {
+            out = vec_push::<i64>(move out, key);
+        }
+    }
+    return move out;
+}
+
+fn field(file: [u8], pos: i64) -> Field
+  requires 0 <= pos && pos <= len(file)
+  ensures pos <= len(file) - 2 ==> (result.ok == (256 * file[pos] + file[pos + 1] <= len(file) - pos - 2))
+  ensures pos > len(file) - 2 ==> !result.ok
+  ensures result.ok ==> result.start == pos + 2 && result.end == result.next && result.start <= result.end && result.end <= len(file) && result.end - result.start <= 65535
+  ensures result.ok ==> result.end == result.start + (256 * file[pos] + file[pos + 1])
+  ensures !result.ok ==> result.start == 0 && result.end == 0 && result.next == pos
+{
+    if len(file) - pos < 2 {
+        return Field { ok: false, start: 0, end: 0, next: pos };
+    }
+    let size: i64 = be16(file, pos);
+    let start: i64 = pos + 2;
+    if len(file) - start < size {
+        return Field { ok: false, start: 0, end: 0, next: pos };
+    }
+    let end: i64 = start + size;
+    return Field { ok: true, start: start, end: end, next: end };
+}
+
+fn equals(file: [u8], start: i64, end: i64, text: str) -> bool
+  requires 0 <= start && start <= end && end <= len(file)
+  ensures result ==> end - start == len(text)
+{
+    let bytes: ref [u8] = str_bytes(text);
+    if end - start != len(bytes) { return false; }
+    let mut i: i64 = 0;
+    while i < len(bytes)
+      invariant 0 <= i && i <= len(bytes)
+      decreases len(bytes) - i
+    {
+        if file[start + i] != bytes[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn find_cookie(file: [u8], display: str, host: str) -> Cookie
+  ensures result.found ==> 28 <= result.start && result.start <= result.end && result.end <= len(file) && result.end - result.start <= 65535
+  ensures !result.found ==> result.start == 0 && result.end == 0
+{
+    let mut pos: i64 = 0;
+    while len(file) - pos >= 2
+      invariant 0 <= pos && pos <= len(file)
+      decreases len(file) - pos
+    {
+        let family: i64 = be16(file, pos);
+        pos = pos + 2;
+        let address: Field = field(file, pos);
+        if !address.ok { break; }
+        let number: Field = field(file, address.next);
+        if !number.ok { break; }
+        let name: Field = field(file, number.next);
+        if !name.ok { break; }
+        let data: Field = field(file, name.next);
+        if !data.ok { break; }
+        pos = data.next;
+        if !equals(file, name.start, name.end, "MIT-MAGIC-COOKIE-1") { continue; }
+        if number.start != number.end && !equals(file, number.start, number.end, display) { continue; }
+        if family == 65535 || (family == 256 && equals(file, address.start, address.end, host)) {
+            return Cookie { found: true, start: data.start, end: data.end };
+        }
+    }
+    return Cookie { found: false, start: 0, end: 0 };
+}
+
+pub fn next_packet(buf: [u8], ready: bool, want: i64) -> Packet
+  requires -1 <= want && want <= 65535
+  ensures !ready ==> (result.need_more == (len(buf) < 8 || len(buf) < (8 + 4 * (buf[6] + 256 * buf[7]))))
+  ensures ready ==> (result.need_more == (len(buf) < 32 || (buf[0] == 1 && len(buf) < (32 + 4 * (buf[4] + 256 * buf[5] + 65536 * buf[6] + 16777216 * buf[7])))))
+  ensures result.need_more ==> result.total == 0 && result.action == 0
+  ensures !result.need_more && !ready ==> result.total == (8 + 4 * (buf[6] + 256 * buf[7])) && 8 <= result.total && result.total <= len(buf)
+  ensures !result.need_more && ready ==> 32 <= result.total && result.total <= len(buf)
+  ensures !result.need_more && ready && buf[0] == 1 ==> result.total == (32 + 4 * (buf[4] + 256 * buf[5] + 65536 * buf[6] + 16777216 * buf[7]))
+  ensures !result.need_more && ready && buf[0] != 1 ==> result.total == 32
+  ensures !result.need_more && !ready ==> ((want == -1 || (buf[2] + 256 * buf[3]) == want) && result.action == 1) || (!(want == -1 || (buf[2] + 256 * buf[3]) == want) && result.action == 4)
+  ensures !result.need_more && ready ==> (buf[0] == 0 && result.action == 2) || ((buf[0] == 1 && (want == -1 || (buf[2] + 256 * buf[3]) == want)) && result.action == 3) || (buf[0] != 0 && !(buf[0] == 1 && (want == -1 || (buf[2] + 256 * buf[3]) == want)) && result.action == 4)
+{
+    let n: i64 = len(buf);
+    if !ready {
+        if n < 8 { return Packet { need_more: true, total: 0, action: 0 }; }
+        let total: i64 = 8 + 4 * le16(buf, 6);
+        if n < total { return Packet { need_more: true, total: 0, action: 0 }; }
+        let action: i64 = if want != -1 && le16(buf, 2) != want { 4 } else { 1 };
+        return Packet { need_more: false, total: total, action: action };
+    }
+    if n < 32 { return Packet { need_more: true, total: 0, action: 0 }; }
+    let kind: i64 = buf[0];
+    let total: i64 = if kind == 1 { 32 + 4 * le32(buf, 4) } else { 32 };
+    if n < total { return Packet { need_more: true, total: 0, action: 0 }; }
+    let action: i64 = if kind == 0 { 2 }
+        else if kind == 1 && (want == -1 || le16(buf, 2) == want) { 3 }
+        else { 4 };
+    return Packet { need_more: false, total: total, action: action };
+}
+
+pub fn remap_request(code: i64, keysym: i64, inout out: [u8]) -> ()
+  requires len(out) == 16 && 0 <= code && code <= 255 && 0 <= keysym && keysym <= 4294967295
+  ensures len(out) == 16
+  ensures out[0] == 100
+  ensures out[1] == 1
+  ensures out[2] == 4
+  ensures out[3] == 0
+  ensures out[4] == code
+  ensures out[5] == 2
+  ensures out[6] == 0
+  ensures out[7] == 0
+  ensures out[8] == keysym % 256
+  ensures out[9] == keysym / 256 % 256
+  ensures out[10] == keysym / 65536 % 256
+  ensures out[11] == keysym / 16777216 % 256
+  ensures out[12] == keysym % 256
+  ensures out[13] == keysym / 256 % 256
+  ensures out[14] == keysym / 65536 % 256
+  ensures out[15] == keysym / 16777216 % 256
+{
+    let a: i64 = keysym % 256;
+    let b: i64 = keysym / 256 % 256;
+    let c: i64 = keysym / 65536 % 256;
+    let d: i64 = keysym / 16777216 % 256;
+    out[0] = 100;
+    out[1] = 1;
+    out[2] = 4;
+    out[3] = 0;
+    out[4] = code;
+    out[5] = 2;
+    out[6] = 0;
+    out[7] = 0;
+    out[8] = a;
+    out[9] = b;
+    out[10] = c;
+    out[11] = d;
+    out[12] = a;
+    out[13] = b;
+    out[14] = c;
+    out[15] = d;
+}
+
+pub fn first_column(map: [u8], min_key: i64, max_key: i64, per_key: i64, code: i64) -> i64
+  requires 0 <= min_key && min_key <= 255 && 0 <= max_key && max_key <= 255
+  requires max_key < min_key || len(map) >= 32 + 4 * (max_key - min_key + 1) * per_key
+  requires 0 <= code && code <= 255 && 1 <= per_key && per_key <= 255
+  ensures code < min_key || code > max_key ==> result == -1
+  ensures min_key <= code && code <= max_key ==> 0 <= result && result <= 4294967295
+  ensures min_key <= code && code <= max_key ==> result == map[32 + 4 * ((code - min_key) * per_key)] + 256 * map[33 + 4 * ((code - min_key) * per_key)] + 65536 * map[34 + 4 * ((code - min_key) * per_key)] + 16777216 * map[35 + 4 * ((code - min_key) * per_key)]
+{
+    if code < min_key || code > max_key { return -1; }
+    let at: i64 = 32 + 4 * ((code - min_key) * per_key);
+    return le32(map, at);
+}
+
+pub fn free_rows(map: [u8], min_key: i64, max_key: i64, per_key: i64) -> Vec<i64> ! alloc
+  requires 0 <= min_key && min_key <= 255 && 0 <= max_key && max_key <= 255
+  requires max_key < min_key || len(map) >= 32 + 4 * (max_key - min_key + 1) * per_key
+  requires 0 <= per_key && per_key <= 255
+  ensures max_key < min_key ==> len(result) == 0
+  ensures max_key >= min_key ==> len(result) <= max_key - min_key + 1
+  ensures per_key == 0 && max_key >= min_key ==> len(result) == max_key - min_key + 1
+  ensures forall j in 0..len(result): min_key <= result[j] && result[j] <= max_key
+  ensures forall j in 1..len(result): result[j - 1] > result[j]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut code: i64 = max_key;
+    while code >= min_key
+      invariant min_key - 1 <= code || code == max_key
+      invariant code <= max_key
+      invariant len(out) <= max_key - code
+      invariant per_key == 0 ==> len(out) == max_key - code
+      invariant forall j in 0..len(out): code < out[j] && min_key <= out[j] && out[j] <= max_key
+      invariant forall j in 1..len(out): out[j - 1] > out[j]
+      decreases code - min_key + 1
+    {
+        let mut empty: bool = true;
+        let mut i: i64 = 0;
+        while i < per_key
+          invariant 0 <= i && i <= per_key
+          invariant empty
+          invariant 32 + 4 * ((code - min_key) * per_key + i) <= len(map)
+          decreases per_key - i
+        {
+            let at: i64 = 32 + 4 * ((code - min_key) * per_key + i);
+            if le32(map, at) != 0 {
+                empty = false;
+                break;
+            }
+            i = i + 1;
+        }
+        if empty { out = vec_push::<i64>(move out, code); }
+        code = code - 1;
+    }
+    return move out;
+}
