@@ -98,3 +98,19 @@ Allocations 0 on every lane. Every cell is under 1.5x: smoke only, counted in RE
 - LMAPDR-G1: `stamp_before` calls `str_cmp` for UTF-8 byte order. Hand Rust uses a byte loop.
 - The "earliest" part of `working_since` is not in `ensures`: stamps are `Vec<String>` elements, which contracts cannot
   read (LMAPDK-C1). It is pinned by cases and the two detected mutants.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.1-1.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | since M calls 1000 | 1.538 (1.525-1.548) | over hand in every run |
+| rs/rust | flags M calls 1000 | 0.965 (0.948-0.972) | at or under hand |
+| rs/rust | since L calls 10 | 1.379 (1.357-1.395) | over hand in every run |
+| rs/rust | flags L calls 10 | 0.976 (0.954-0.986) | at or under hand |
+| rs/llvm | since M calls 1000 | 1.239 (1.228-1.242) | over hand in every run |
+| rs/llvm | flags M calls 1000 | 1.529 (1.511-1.563) | over hand in every run |
+| rs/llvm | since L calls 10 | 1.114 (1.102-1.121) | over hand in every run |
+| rs/llvm | flags L calls 10 | 1.590 (1.550-1.632) | over hand in every run |

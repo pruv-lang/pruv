@@ -66,3 +66,17 @@ No cell reaches 1.5x. The cells above 1.0x were not root-caused.
 - LMAPAM-P1: records with string fields are projected into parallel columns.
 - LMAPFA-G1: `Vec<String>` elements are passed directly to `string_eq`.
 - LMAPEU-J1: the hand-written and Pruv implementations are each checked against the Lair verdicts.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.6-1.8 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | compacted_already n=100000 | 0.994 (0.977-1.016) | noise band (under median) |
+| rs/rust | cap_fast_reject n=10000 | 0.960 (0.944-1.051) | noise band (under median) |
+| rs/rust | context_level n=1000000 | 1.005 (0.986-1.023) | noise band (over median) |
+| rs/llvm | compacted_already n=100000 | 0.976 (0.824-1.143) | noise band (under median) |
+| rs/llvm | cap_fast_reject n=10000 | 0.922 (0.864-1.016) | noise band (under median) |
+| rs/llvm | context_level n=1000000 | 1.020 (1.002-1.030) | over hand in every run |

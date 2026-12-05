@@ -60,3 +60,17 @@ Omit `--lair-copy` to read the two files via `git show` from the local Lair
 checkout. The performance run prepares the three datasets once per backend,
 alternates lane order each round and reports median timings with no gate.
 Each cell defaults to 100,000 inputs. Use `--size 100` for a small smoke run.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.3-1.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | language n=100000 | 1.060 (1.046-1.072) | over hand in every run |
+| rs/rust | model n=100000 | 0.637 (0.635-0.639) | at or under hand |
+| rs/rust | clean n=100000 | 0.896 (0.880-0.931) | at or under hand |
+| rs/llvm | language n=100000 | 1.322 (1.311-1.333) | over hand in every run |
+| rs/llvm | model n=100000 | 0.633 (0.632-0.635) | at or under hand |
+| rs/llvm | clean n=100000 | 0.885 (0.815-0.951) | at or under hand |

@@ -48,3 +48,18 @@ python3 bench/l3/askshape/run.py --only perf      # smoke: valid_questions M 1e3
   run of lines of a copy. Types are stripped with `stripTypeScriptTypes`. One glue line is not Lair code: it exports
   `ELICITATION_NAME` and `RESERVED_NAMES`.
 - rs/llvm builds `root.pruv` only (`--cfg noans`): the answers pieces take String-valued maps (LG16-L1 / -53cc refusal).
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 7.1-13.1 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | valid_questions_M | 1.010 (0.950-1.110) | noise band (over median) |
+| rs/rust | valid_questions_L | 0.990 (0.980-1.050) | noise band (under median) |
+| rs/rust | field_name_ok_L | 0.960 (0.950-1.010) | noise band (under median) |
+| rs/rust | same_answers_L | 1.070 (1.060-1.170) | over hand in every run |
+| rs/llvm | valid_questions_M | 0.850 (0.830-0.880) | at or under hand |
+| rs/llvm | valid_questions_L | 0.860 (0.820-0.860) | at or under hand |
+| rs/llvm | field_name_ok_L | 1.020 (1.000-1.110) | noise band (over median) |

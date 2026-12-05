@@ -47,3 +47,19 @@ python3 bench/l3/replypaths/run.py --only perf
 
 Without `--lair-copy` run.py reads the file with `git show` from `/Users/spica4345/Projects/lair`. The compiler is
 `$PRUVC_RS` or the default of `bench/l3/json/run_a2.py`. Outputs go to `bench/l3/replypaths/work/` (not committed).
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 0.7-9.2 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | appears M calls=1000 | 0.294 (0.271-0.326) | at or under hand |
+| rs/rust | appears L calls=100000 | 0.299 (0.140-0.305) | at or under hand |
+| rs/rust | encode L calls=100000 | 0.841 (0.803-0.877) | at or under hand |
+| rs/rust | roots L calls=10000 | 1.417 (1.336-1.445) | over hand in every run |
+| rs/llvm | appears M calls=1000 | 0.297 (0.277-0.315) | at or under hand |
+| rs/llvm | appears L calls=100000 | 0.299 (0.289-0.405) | at or under hand |
+| rs/llvm | encode L calls=100000 | 1.080 (1.073-1.397) | over hand in every run |
+| rs/llvm | roots L calls=10000 | 1.139 (1.064-1.805) | over hand in every run |

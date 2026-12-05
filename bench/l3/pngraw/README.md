@@ -115,3 +115,37 @@ sizes <= 0, kind 0 / 4 / 7 / -1, thinning below one pixel; random sizes 1..40), 
 ## Gaps
 
 None new. The `pub const` gap (LMAPAL-G2) is avoided by keeping the CRC table in a fn.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.6-2.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | raw_k1_s1 n=64 | 1.327 (0.724-1.450) | noise band (over median) |
+| rs/rust | raw_k1_s3 n=64 | 1.081 (1.069-1.110) | over hand in every run |
+| rs/rust | raw_k2_s1 n=64 | 0.453 (0.452-0.455) | at or under hand |
+| rs/rust | raw_k2_s3 n=64 | 0.474 (0.473-0.485) | at or under hand |
+| rs/rust | raw_k3_s1 n=64 | 0.948 (0.946-0.948) | at or under hand |
+| rs/rust | raw_k3_s3 n=64 | 0.928 (0.910-0.939) | at or under hand |
+| rs/rust | raw_k1_s1 n=1024 | 1.008 (0.993-1.030) | noise band (over median) |
+| rs/rust | raw_k1_s3 n=1024 | 0.988 (0.962-1.029) | noise band (under median) |
+| rs/rust | raw_k2_s1 n=1024 | 0.572 (0.537-0.580) | at or under hand |
+| rs/rust | raw_k2_s3 n=1024 | 0.616 (0.591-0.634) | at or under hand |
+| rs/rust | raw_k3_s1 n=1024 | 0.936 (0.914-0.952) | at or under hand |
+| rs/rust | raw_k3_s3 n=1024 | 0.938 (0.926-0.941) | at or under hand |
+| rs/rust | chunk n=1048576 | 1.002 (0.972-1.018) | noise band (over median) |
+| rs/llvm | raw_k1_s1 n=64 | 0.765 (0.733-0.841) | at or under hand |
+| rs/llvm | raw_k1_s3 n=64 | 0.931 (0.913-0.946) | at or under hand |
+| rs/llvm | raw_k2_s1 n=64 | 0.403 (0.393-0.546) | at or under hand |
+| rs/llvm | raw_k2_s3 n=64 | 0.532 (0.462-0.561) | at or under hand |
+| rs/llvm | raw_k3_s1 n=64 | 0.919 (0.919-0.920) | at or under hand |
+| rs/llvm | raw_k3_s3 n=64 | 0.923 (0.918-0.929) | at or under hand |
+| rs/llvm | raw_k1_s1 n=1024 | 0.931 (0.925-0.964) | at or under hand |
+| rs/llvm | raw_k1_s3 n=1024 | 0.942 (0.924-0.970) | at or under hand |
+| rs/llvm | raw_k2_s1 n=1024 | 0.572 (0.547-0.589) | at or under hand |
+| rs/llvm | raw_k2_s3 n=1024 | 0.615 (0.543-0.658) | at or under hand |
+| rs/llvm | raw_k3_s1 n=1024 | 0.930 (0.896-0.932) | at or under hand |
+| rs/llvm | raw_k3_s3 n=1024 | 0.910 (0.906-0.925) | at or under hand |
+| rs/llvm | chunk n=1048576 | 0.991 (0.973-1.016) | noise band (under median) |

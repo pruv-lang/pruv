@@ -62,3 +62,17 @@ Perf, smoke, loaded (Mac, 1-min load 3.8-3.9; median ns over 11 alternated round
 | safe_id L 100,000 ids | 1.01-1.02 | 0.32 | 0 / 0 |
 
 No cell >= 1.5x. Cells over 1.0x (blobs rs/rust, blobs rs/llvm, safe_id rs/rust): smoke only, owed to REMEAS-n.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.1-1.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | blobs cell=L | 1.151 (1.085-1.154) | over hand in every run |
+| rs/rust | safe_id cell=L | 0.995 (0.993-1.005) | noise band (under median) |
+| rs/rust | items cell=M | 1.051 (1.037-1.057) | over hand in every run |
+| rs/llvm | blobs cell=L | 1.513 (1.454-1.571) | over hand in every run |
+| rs/llvm | safe_id cell=L | 1.209 (1.192-1.230) | over hand in every run |
+| rs/llvm | items cell=M | 1.040 (1.022-1.045) | over hand in every run |

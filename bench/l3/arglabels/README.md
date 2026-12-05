@@ -85,3 +85,19 @@ line for its module-private tables. `run.py` asserts each file's line count and 
   - copy M on rs/llvm (1.443) is a 45-67 µs round, timed under load.
 
 The linuxrun.sh lane exited 91 (PC CPU 100%), so every run above is on the Mac.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.3-1.6 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | label M | 1.032 (1.026-1.059) | over hand in every run |
+| rs/rust | copy M | 0.919 (0.905-0.942) | at or under hand |
+| rs/rust | label L | 1.028 (1.024-1.041) | over hand in every run |
+| rs/rust | copy L | 0.937 (0.929-0.938) | at or under hand |
+| rs/llvm | label M | 1.109 (1.094-1.116) | over hand in every run |
+| rs/llvm | copy M | 1.043 (0.987-1.057) | noise band (over median) |
+| rs/llvm | label L | 1.102 (1.095-1.111) | over hand in every run |
+| rs/llvm | copy L | 0.981 (0.980-0.983) | at or under hand |

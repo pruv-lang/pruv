@@ -123,3 +123,27 @@ command. M is 100 lines ×2000, L is 10,000 lines ×20.
 | B5 | `needle.length` counts UTF-16 units, so an emoji counts 2 | accident of JS strings | same (Unit choice) |
 
 KD rows: none. Every case matches the judge on both back ends.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.9-2.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | absent cell=L | 0.861 (0.856-0.865) | at or under hand |
+| rs/rust | empty cell=L | 0.843 (0.814-0.868) | at or under hand |
+| rs/rust | long cell=L | 0.862 (0.851-0.878) | at or under hand |
+| rs/rust | short cell=L | 0.883 (0.874-0.891) | at or under hand |
+| rs/rust | absent cell=M | 0.760 (0.756-0.771) | at or under hand |
+| rs/rust | empty cell=M | 0.739 (0.713-0.750) | at or under hand |
+| rs/rust | long cell=M | 0.757 (0.746-0.771) | at or under hand |
+| rs/rust | short cell=M | 0.778 (0.729-0.800) | at or under hand |
+| rs/llvm | absent cell=L | 0.950 (0.940-0.956) | at or under hand |
+| rs/llvm | empty cell=L | 0.951 (0.943-0.986) | at or under hand |
+| rs/llvm | long cell=L | 0.965 (0.956-0.996) | at or under hand |
+| rs/llvm | short cell=L | 0.960 (0.953-0.961) | at or under hand |
+| rs/llvm | absent cell=M | 0.934 (0.929-0.972) | at or under hand |
+| rs/llvm | empty cell=M | 0.906 (0.886-0.933) | at or under hand |
+| rs/llvm | long cell=M | 0.941 (0.924-0.956) | at or under hand |
+| rs/llvm | short cell=M | 0.911 (0.864-0.920) | at or under hand |

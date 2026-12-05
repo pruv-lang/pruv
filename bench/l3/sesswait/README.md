@@ -107,3 +107,27 @@ runs of the same input). Every cell is under 1.5x: smoke only, counted in REMEAS
 
 - `waiting_kind`'s kind mapping is pinned by `ensures` only for a pending first approval; a pending one later in the list
   is pinned by cases (`kind_first_only` mutant).
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 15.1-16.2 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | live M calls 1000 | 0.992 (0.972-0.998) | at or under hand |
+| rs/rust | wkind M calls 1000 | 1.006 (0.998-1.525) | noise band (over median) |
+| rs/rust | block M calls 1000000 | 1.084 (0.564-1.088) | noise band (over median) |
+| rs/rust | slots M calls 1000000 | 1.224 (1.221-1.267) | over hand in every run |
+| rs/rust | live L calls 100 | 0.982 (0.945-1.078) | noise band (under median) |
+| rs/rust | wkind L calls 100 | 1.038 (0.998-1.183) | noise band (over median) |
+| rs/rust | block L calls 1000000 | 1.097 (1.091-1.762) | over hand in every run |
+| rs/rust | slots L calls 1000000 | 1.219 (1.192-1.230) | over hand in every run |
+| rs/llvm | live M calls 1000 | 0.999 (0.987-1.046) | noise band (under median) |
+| rs/llvm | wkind M calls 1000 | 0.996 (0.524-1.445) | noise band (under median) |
+| rs/llvm | block M calls 1000000 | 1.094 (0.608-1.185) | noise band (over median) |
+| rs/llvm | slots M calls 1000000 | 1.216 (1.211-1.264) | over hand in every run |
+| rs/llvm | live L calls 100 | 1.010 (0.983-1.131) | noise band (over median) |
+| rs/llvm | wkind L calls 100 | 1.015 (0.978-1.101) | noise band (over median) |
+| rs/llvm | block L calls 1000000 | 1.086 (1.077-1.099) | over hand in every run |
+| rs/llvm | slots L calls 1000000 | 1.222 (1.205-1.238) | over hand in every run |

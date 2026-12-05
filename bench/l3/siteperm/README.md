@@ -85,3 +85,27 @@ Perf, smoke, loaded (Mac 1-min load 58; 9 rounds, median ns; ratio Pruv / hand):
 | `once_key_drop` L 100,000 keys (≤ 200 bytes) | 0.575 | 0.763 | 0 / 0 |
 
 Every cell under 1.5x: smoke only, counted in REMEAS-n.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.0-2.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | decide n=10000 | 1.007 (0.889-1.013) | noise band (over median) |
+| rs/rust | decide n=100000 | 1.073 (1.036-1.086) | over hand in every run |
+| rs/rust | kinds n=10000 | 0.805 (0.716-0.899) | at or under hand |
+| rs/rust | kinds n=100000 | 0.884 (0.874-0.939) | at or under hand |
+| rs/rust | oncekey n=10000 | 0.471 (0.448-0.503) | at or under hand |
+| rs/rust | oncekey n=100000 | 0.727 (0.712-0.737) | at or under hand |
+| rs/rust | settle n=1000 | 0.899 (0.820-1.104) | noise band (under median) |
+| rs/rust | settle n=10000 | 1.037 (1.021-1.050) | over hand in every run |
+| rs/llvm | decide n=10000 | 0.953 (0.898-1.001) | noise band (under median) |
+| rs/llvm | decide n=100000 | 1.041 (1.028-1.076) | over hand in every run |
+| rs/llvm | kinds n=10000 | 0.755 (0.713-0.796) | at or under hand |
+| rs/llvm | kinds n=100000 | 0.842 (0.821-0.853) | at or under hand |
+| rs/llvm | oncekey n=10000 | 0.572 (0.511-0.655) | at or under hand |
+| rs/llvm | oncekey n=100000 | 0.782 (0.744-0.813) | at or under hand |
+| rs/llvm | settle n=1000 | 0.922 (0.811-0.998) | at or under hand |
+| rs/llvm | settle n=10000 | 1.044 (1.012-1.066) | over hand in every run |

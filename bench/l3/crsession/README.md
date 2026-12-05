@@ -77,3 +77,17 @@ python3 bench/l3/crsession/run.py --hand-only --only cases   # dev: judge the ha
 bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/crsession/run.py --only cases --lair-copy <dir in tree>'
 ```
 The PC lane has no Lair checkout: put an untracked copy of the three files inside the worktree and pass `--lair-copy`.
+
+## Perf (PC Linux, REMEAS-3, K=4)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.2-1.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | pick_tag 100000 | 0.409 (0.401-0.416) | at or under hand |
+| rs/rust | pick_account 1000000 | 0.887 (0.873-0.905) | at or under hand |
+| rs/rust | card_line 1048576 | 0.974 (0.955-0.990) | at or under hand |
+| rs/llvm | pick_tag 100000 | 0.456 (0.447-0.462) | at or under hand |
+| rs/llvm | pick_account 1000000 | 0.924 (0.908-0.944) | at or under hand |
+| rs/llvm | card_line 1048576 | 0.895 (0.880-0.901) | at or under hand |
