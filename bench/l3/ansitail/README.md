@@ -12,8 +12,6 @@ These ports use Lair commit `8bd72631` and structure-matched hand Rust as the pe
 
 `root.pruv` starts with the unchanged [terminal cleaner](../../l0/term_plain.pruv), including its private helpers. State 0 encodes plain mode without a pending escape or CR. It matches the pinned `freshAnsState()` with `applyCrLf(false, ...)`. The judge checks the initial state and compares the complete sanitized value against the TS body, final line, and UTF-16 trim.
 
-One allocation difference from the hand Rust remains. The reused cleaner predates borrowed views: it copies each kept character with `substr` and copies the whole result again with `string_to_str`. The hand `term_plain` pushes the borrowed slice and returns its builder. The copy here stays unchanged, so `sanitize_display` pays that cost until the L0 piece is reshaped.
-
 From this directory, run `python3 run.py --only structure`. For both back ends, run `python3 run.py --only cases` and `python3 run.py --only mutants`. Without a local Lair checkout, pass `--lair-copy /path/to/pinned-copy` containing `src/backend/engine-install.ts`. The judge authenticates excerpt ranges against hashes from the pin, checks each copied line, and strips types from the isolated oracle with Node 22.13 or newer. Set `PRUVC_RS` to a compiler binary or let the runner find or build the release compiler offline. All generated files go under `work/`.
 
 Run `python3 run.py --only perf --rounds 7` for the M sanitize cell and the L trim and last-lines cells. Use `--cells sanitize_display:200,trim_utf16_tail:1000,last_lines:1000` to set repetitions per round. The harness alternates lane order and reports median nanoseconds per call.

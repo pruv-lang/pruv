@@ -75,7 +75,7 @@ fn next(s: &str, i: usize) -> usize
 fn term_plain(state: i64, data: &str) -> String
 {
   let mut st: i64 = state;
-  let mut out: String = String::new();
+  let mut out: String = String::with_capacity(data.len());
   let mut i = 0;
   while i < data.len()
   {
