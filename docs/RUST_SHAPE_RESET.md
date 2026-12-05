@@ -554,6 +554,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-GS `bench/l3/modelpick` (Lair 7ef7449c listed-model.ts + find-requests.ts): 3,434 cases 0 differences on rs/rust and rs/llvm, 11/11 mutants rejected; smoke (PC Linux) max 1.43x (listed M rs/rust), owed to REMEAS-n.
 - e65 (cont.): LMAP-GT `bench/l3/ckptturn` (Lair 7ef7449c checkpoint-turn.ts decision half): 7,083 cases 0 differences on rs/rust and rs/llvm, 10/10 mutants, structure diff 0; smoke (PC Linux) max 1.12x (change_kind M), owed to REMEAS-n.
 - e65 (cont.): LMAP-GV `bench/l3/schedgate` (Lair 7ef7449c script-task selectors and schedule limit gate): 3,220 cases 0 differences on rs/rust and rs/llvm, 10/10 mutants rejected; smoke (PC Linux) max 1.19x (action_code M rs/llvm), owed to REMEAS-n.
+- e65 (cont.): LMAP-GW bench/l3/jsonsplit: json-array-stream splitter ported (Lair 7ef7449c, no caller yet); 2289 cases 0 differences on rs/rust and rs/llvm, mutants 4/4; perf smoke only, owed to REMEAS (rs/llvm L 1.15x, X 1.14x).
 
 ## 9. Toward replacing Lair
 
