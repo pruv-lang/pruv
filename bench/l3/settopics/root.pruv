@@ -1,0 +1,230 @@
+// Settings-topic decisions from Lair 85998d42.
+pub fn count() -> i64
+  ensures result == 6
+{ return 6; }
+
+pub fn review(topic: i64) -> bool
+  ensures result == (topic == 0)
+{ return topic == 0; }
+
+pub fn session_only(topic: i64) -> bool
+  ensures result == (topic == 5)
+{ return topic == 5; }
+
+pub fn topic_of_turn(turn_ids: Vec<String>, topics: [i64], turn_id: str) -> i64
+  requires len(turn_ids) < 1000000000
+  requires forall k in 0..len(turn_ids): len(turn_ids[k]) < 1000000000
+  requires len(turn_ids) == len(topics)
+  ensures result >= -1
+  ensures result >= 0 ==> (exists k in 0..len(topics): topics[k] == result)
+  ensures (forall k in 0..len(turn_ids): !string_eq(turn_ids[k], turn_id)) ==> result == -1
+  ensures len(topics) == 1 && string_eq(turn_ids[0], turn_id) && topics[0] >= 0 ==> result == topics[0]
+{
+    let mut index: i64 = 0;
+    while index < len(turn_ids)
+      invariant 0 <= index && index <= len(turn_ids)
+      invariant len(turn_ids) == len(topics)
+      invariant forall k in 0..index: !string_eq(turn_ids[k], turn_id)
+      decreases len(turn_ids) - index
+    {
+        if string_eq(vec_get::<String>(turn_ids, index), turn_id) {
+            let mut end: i64 = index + 1;
+            while end > 0
+              invariant 0 <= end && end <= index + 1 && index < len(topics)
+              invariant forall k in end..index + 1: topics[k] < 0
+              decreases end
+            {
+                let topic: i64 = topics[end - 1];
+                if topic >= 0 { return topic; }
+                end = end - 1;
+            }
+            return -1;
+        }
+        index = index + 1;
+    }
+    return -1;
+}
+
+pub fn topic_done(topic: i64, topics: [i64], completed: [bool], prop_topics: [i64],
+                  item_states: [i64], item_ends: [i64]) -> bool
+  requires topic >= 0
+  requires len(topics) == len(completed)
+  requires len(prop_topics) == len(item_ends)
+  requires forall k in 0..len(item_ends): 0 <= item_ends[k] && item_ends[k] <= len(item_states) &&
+    (k == 0 || item_ends[k - 1] <= item_ends[k])
+  ensures (forall k in 0..len(prop_topics): prop_topics[k] != topic) ==>
+    (result == (topic == 0 && (exists k in 0..len(topics): topics[k] == topic && completed[k])))
+  ensures len(prop_topics) == 1 && prop_topics[0] == topic && item_ends[0] == 0 ==> !result
+  ensures len(prop_topics) == 1 && prop_topics[0] == topic && item_ends[0] == 1 ==>
+    (result == (item_states[0] == 1))
+{
+    let mut found: bool = false;
+    let mut applied: bool = false;
+    let mut start: i64 = 0;
+    let mut p: i64 = 0;
+    while p < len(prop_topics)
+      invariant 0 <= p && p <= len(prop_topics) && len(prop_topics) == len(item_ends)
+      invariant 0 <= start && start <= len(item_states)
+      invariant p == 0 ==> start == 0 && !applied
+      invariant p > 0 ==> start == item_ends[p - 1]
+      invariant found == (exists k in 0..p: prop_topics[k] == topic)
+      invariant len(prop_topics) == 1 && p == 1 && prop_topics[0] == topic && item_ends[0] <= 1 ==>
+        (applied == (item_ends[0] == 1 && item_states[0] == 1))
+      decreases len(prop_topics) - p
+    {
+        let end: i64 = item_ends[p];
+        if prop_topics[p] == topic {
+            found = true;
+            let mut item: i64 = start;
+            while item < end
+              invariant 0 <= start && start <= item && item <= end && end <= len(item_states)
+              invariant p == 0 && end <= 1 ==> (applied == (item == 1 && item_states[0] == 1))
+              decreases end - item
+            {
+                let state: i64 = item_states[item];
+                if state == 0 { return false; }
+                if state == 1 { applied = true; }
+                item = item + 1;
+            }
+        }
+        start = end;
+        p = p + 1;
+    }
+    if found { return applied; }
+    if review(topic) {
+        let mut i: i64 = 0;
+        while i < len(topics)
+          invariant 0 <= i && i <= len(topics) && len(topics) == len(completed)
+          invariant forall k in 0..i: topics[k] != topic || !completed[k]
+          decreases len(topics) - i
+        {
+            if topics[i] == topic && completed[i] { return true; }
+            i = i + 1;
+        }
+    }
+    return false;
+}
+
+fn show_end(turn_ids: Vec<String>, turn_topics: [i64], last_status: i64, busy: bool,
+            has_assistant: bool, has_stored: bool, stored_turn_id: str, stored_show: bool,
+            prop_turn_ids: Vec<String>, item_states: [i64], item_ends: [i64]) -> bool
+  requires len(turn_ids) < 1000000000
+  requires forall k in 0..len(turn_ids): len(turn_ids[k]) < 1000000000
+  requires len(prop_turn_ids) < 1000000000
+  requires forall k in 0..len(prop_turn_ids): len(prop_turn_ids[k]) < 1000000000
+  requires len(turn_ids) == len(turn_topics)
+  requires len(prop_turn_ids) == len(item_ends)
+  requires forall k in 0..len(item_ends): 0 <= item_ends[k] && item_ends[k] <= len(item_states) &&
+    (k == 0 || item_ends[k - 1] <= item_ends[k])
+  ensures !has_assistant || len(turn_ids) == 0 || busy || last_status != 0 ==> !result
+  ensures has_assistant && len(turn_ids) > 0 && !busy && last_status == 0 &&
+    has_stored && string_eq(stored_turn_id, turn_ids[len(turn_ids) - 1]) ==> result == stored_show
+{
+    if !has_assistant || len(turn_ids) == 0 || busy || last_status != 0 { return false; }
+    let last_id: ref str = vec_get::<String>(turn_ids, len(turn_ids) - 1);
+    if has_stored && string_eq(stored_turn_id, last_id) { return stored_show; }
+    let mut found: bool = false;
+    let mut start: i64 = 0;
+    let mut p: i64 = 0;
+    while p < len(prop_turn_ids)
+      invariant 0 <= p && p <= len(prop_turn_ids) && len(prop_turn_ids) == len(item_ends)
+      invariant 0 <= start && start <= len(item_states)
+      invariant p == 0 ==> start == 0
+      invariant p > 0 ==> start == item_ends[p - 1]
+      invariant !has_stored || !string_eq(stored_turn_id, turn_ids[len(turn_ids) - 1])
+      decreases len(prop_turn_ids) - p
+    {
+        let end: i64 = item_ends[p];
+        if string_eq(vec_get::<String>(prop_turn_ids, p), last_id) {
+            found = true;
+            let mut item: i64 = start;
+            while item < end
+              invariant 0 <= item && item <= end && end <= len(item_states)
+              invariant !has_stored || !string_eq(stored_turn_id, turn_ids[len(turn_ids) - 1])
+              decreases end - item
+            {
+                if item_states[item] == 0 { return false; }
+                item = item + 1;
+            }
+        }
+        start = end;
+        p = p + 1;
+    }
+    if found { return true; }
+    return review(topic_of_turn(turn_ids, turn_topics, last_id));
+}
+
+fn listed(topics: [i64], topic: i64) -> bool
+  ensures result == (exists k in 0..len(topics): topics[k] == topic)
+{
+    let mut i: i64 = 0;
+    while i < len(topics)
+      invariant 0 <= i && i <= len(topics)
+      invariant forall k in 0..i: topics[k] != topic
+      decreases len(topics) - i
+    {
+        if topics[i] == topic { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn flag(value: bool) -> i64
+  ensures value ==> result == 1
+  ensures !value ==> result == 0
+{
+    if value { return 1; }
+    return 0;
+}
+
+pub fn view(turn_ids: Vec<String>, turn_topics: [i64], last_status: i64, busy: bool,
+            has_assistant: bool, from_session: bool, done_topics: [i64], has_stored: bool,
+            stored_turn_id: str, stored_show: bool, prop_turn_ids: Vec<String>,
+            item_states: [i64], item_ends: [i64]) -> Vec<i64> ! alloc
+  requires len(turn_ids) < 1000000000
+  requires forall k in 0..len(turn_ids): len(turn_ids[k]) < 1000000000
+  requires len(prop_turn_ids) < 1000000000
+  requires forall k in 0..len(prop_turn_ids): len(prop_turn_ids[k]) < 1000000000
+  requires len(turn_ids) == len(turn_topics)
+  requires len(prop_turn_ids) == len(item_ends)
+  requires forall k in 0..len(item_ends): 0 <= item_ends[k] && item_ends[k] <= len(item_states) &&
+    (k == 0 || item_ends[k - 1] <= item_ends[k])
+  ensures has_assistant && from_session ==> len(result) == 20
+  ensures !has_assistant || !from_session ==> len(result) == 17
+  ensures result[0] == 0 || result[0] == 1
+  ensures !has_assistant || len(turn_ids) == 0 || busy || last_status != 0 ==> result[0] == 0
+  ensures has_assistant && len(turn_ids) > 0 && !busy && last_status == 0 &&
+    has_stored && string_eq(stored_turn_id, turn_ids[len(turn_ids) - 1]) ==>
+    ((result[0] == 1) == stored_show)
+  ensures len(turn_ids) == 0 || last_status != 1 ==> result[1] == -1
+  ensures forall k in 0..(len(result) - 2) / 3: result[2 + 3 * k] == k
+{
+    let mut current: i64 = -1;
+    if len(turn_ids) > 0 && last_status == 1 {
+        current = topic_of_turn(turn_ids, turn_topics, vec_get::<String>(turn_ids, len(turn_ids) - 1));
+    }
+    let show: bool = show_end(turn_ids, turn_topics, last_status, busy, has_assistant,
+                        has_stored, stored_turn_id, stored_show, prop_turn_ids, item_states, item_ends);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 20);
+    out = vec_push::<i64>(move out, flag(show));
+    out = vec_push::<i64>(move out, current);
+    let mut code: usize = 0;
+    while code < usize(count())
+      invariant code <= 6
+      invariant (code <= 5 || (has_assistant && from_session)) ==> len(out) == 2 + 3 * i64(code)
+      invariant code == 6 && (!has_assistant || !from_session) ==> len(out) == 17
+      invariant len(out) >= 2 && (out[0] == 0 || out[0] == 1) && ((out[0] == 1) == show) && out[1] == current
+      invariant forall k in 0..(len(out) - 2) / 3: out[2 + 3 * k] == k
+      decreases 6 - i64(code)
+    {
+        let topic: i64 = i64(code);
+        if !session_only(topic) || (has_assistant && from_session) {
+            out = vec_push::<i64>(move out, topic);
+            out = vec_push::<i64>(move out, flag(has_assistant && listed(done_topics, topic)));
+            out = vec_push::<i64>(move out, flag(current == topic));
+        }
+        code = code + 1;
+    }
+    return move out;
+}
