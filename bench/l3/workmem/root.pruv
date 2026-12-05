@@ -1,0 +1,425 @@
+// LMAP-FQ decision core.
+
+fn flag(on: bool, bit: i64) -> i64
+  ensures on ==> result == bit
+  ensures !on ==> result == 0
+{
+  if on { return bit; }
+  return 0;
+}
+
+fn own(text: str) -> String ! alloc
+{
+  return string_from(text);
+}
+
+fn width(c: i64) -> i64
+  ensures 0 <= result && result <= 2
+  ensures c < 128 ==> result == 1
+  ensures 128 <= c && c < 192 ==> result == 0
+  ensures 192 <= c && c < 240 ==> result == 1
+  ensures 240 <= c ==> result == 2
+{
+  if c >= 128 && c < 192 { return 0; }
+  if c >= 240 { return 2; }
+  return 1;
+}
+
+pub fn paste_over(text: str) -> bool
+  ensures (forall j in 0..len(text): text[j] < 128) ==> result == (len(text) > paste_limit())
+  ensures len(text) <= paste_limit() / 2 ==> !result
+{
+  let mut i: i64 = 0;
+  let mut units: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text) && 0 <= units && units <= 2 * i && units <= 262144
+    invariant (forall j in 0..len(text): text[j] < 128) ==> units == i
+    decreases len(text) - i
+  {
+    units = units + width(text[i]);
+    if units > paste_limit() { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn link_at(text: str, i: i64) -> bool
+  requires 0 <= i && i <= len(text)
+  ensures len(text) - i < 8 ==> !result
+  ensures i == 0 && len(text) == 8 && text[0] == 104 && text[1] == 116 && text[2] == 116
+    && text[3] == 112 && text[4] == 58 && text[5] == 47 && text[6] == 47 && text[7] == 120 ==> result
+{
+  if len(text) - i < 8 { return false; }
+  if (text[i] | 32) != 104 || (text[i+1] | 32) != 116 || (text[i+2] | 32) != 116 || (text[i+3] | 32) != 112 {
+    return false;
+  }
+  let mut j: i64 = i + 4;
+  if (text[j] | 32) == 115 { j = j + 1; }
+  if len(text) - j < 4 { return false; }
+  let c: i64 = text[j+3];
+  return text[j] == 58 && text[j+1] == 47 && text[j+2] == 47 && !(c == 32 || (9 <= c && c <= 13));
+}
+
+pub fn has_link(text: str) -> bool
+  ensures len(text) < 8 ==> !result
+  ensures len(text) == 8 && text[0] == 104 && text[1] == 116 && text[2] == 116
+    && text[3] == 112 && text[4] == 58 && text[5] == 47 && text[6] == 47 && text[7] == 120 ==> result
+{
+  let mut i: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text)
+    invariant len(text) == 8 && text[0] == 104 && text[1] == 116 && text[2] == 116
+      && text[3] == 112 && text[4] == 58 && text[5] == 47 && text[6] == 47 && text[7] == 120 ==> i == 0
+    decreases len(text) - i
+  {
+    if link_at(text, i) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn paste_limit() -> i64
+  ensures result == (262144)
+{
+  return 262144;
+}
+
+pub fn candidate_limit() -> i64
+  ensures result == (200)
+{
+  return 200;
+}
+
+pub fn item_limit() -> i64
+  ensures result == (500)
+{
+  return 500;
+}
+
+pub fn paste_keep(count: i64) -> i64
+  ensures (count > candidate_limit()) ==> result == (candidate_limit())
+  ensures !(count > candidate_limit()) ==> result == (count)
+{
+  if count > candidate_limit() { return candidate_limit(); }
+  return count;
+}
+
+pub fn usage_code(tool: i64, claude: bool, codex: bool, qwen: bool, grok: bool, claude_fact: i64, codex_fact: i64, reads: bool) -> i64
+  ensures (tool == 0 && claude && reads) ==> result == (claude_fact)
+  ensures !(tool == 0 && claude && reads) && (tool == 1 && codex) ==> result == (codex_fact)
+  ensures !(tool == 0 && claude && reads) && !(tool == 1 && codex) && (tool == 2 && qwen) ==> result == (1)
+  ensures !(tool == 0 && claude && reads) && !(tool == 1 && codex) && !(tool == 2 && qwen) && (tool == 4 && grok) ==> result == (2)
+  ensures !(tool == 0 && claude && reads) && !(tool == 1 && codex) && !(tool == 2 && qwen) && !(tool == 4 && grok) ==> result == (0)
+{
+  if tool == 0 && claude && reads { return claude_fact; }
+  if tool == 1 && codex { return codex_fact; }
+  if tool == 2 && qwen { return 1; }
+  if tool == 4 && grok { return 2; }
+  return 0;
+}
+
+pub fn candidate_already(global_has: bool, has_hint: bool, hint_has: bool) -> bool
+  ensures result == (global_has || (has_hint && hint_has))
+{
+  return global_has || (has_hint && hint_has);
+}
+
+pub fn candidate_state(already: bool, chars: i64, limit: i64) -> i64
+  ensures (already) ==> result == (1)
+  ensures !(already) && (chars > limit) ==> result == (2)
+  ensures !(already) && !(chars > limit) ==> result == (0)
+{
+  if already { return 1; }
+  if chars > limit { return 2; }
+  return 0;
+}
+
+pub fn candidate_group(noise: bool, used_count: i64) -> i64
+  ensures (noise) ==> result == (1)
+  ensures !(noise) && (used_count > 0) ==> result == (2)
+  ensures !(noise) && !(used_count > 0) ==> result == (0)
+{
+  if noise { return 1; }
+  if used_count > 0 { return 2; }
+  return 0;
+}
+
+pub fn apply_gate(undo_running: bool, applying: bool, is_row: bool, line_found: bool) -> i64
+  ensures (undo_running || applying) ==> result == (1)
+  ensures !(undo_running || applying) && (is_row && !line_found) ==> result == (2)
+  ensures !(undo_running || applying) && !(is_row && !line_found) ==> result == (0)
+{
+  if undo_running || applying { return 1; }
+  if is_row && !line_found { return 2; }
+  return 0;
+}
+
+pub fn pre_verdict(duplicate: bool, found: bool, has_text: bool, chars: i64, scope_project: bool, project_ok: bool, sensitive: bool, confirmed: bool) -> i64
+  ensures (duplicate) ==> result == (1)
+  ensures !(duplicate) && (!found) ==> result == (2)
+  ensures !(duplicate) && !(!found) && (!has_text) ==> result == (3)
+  ensures !(duplicate) && !(!found) && !(!has_text) && (chars > item_limit()) ==> result == (4)
+  ensures !(duplicate) && !(!found) && !(!has_text) && !(chars > item_limit()) && (scope_project && !project_ok) ==> result == (5)
+  ensures !(duplicate) && !(!found) && !(!has_text) && !(chars > item_limit()) && !(scope_project && !project_ok) && (sensitive && !confirmed) ==> result == (6)
+  ensures !(duplicate) && !(!found) && !(!has_text) && !(chars > item_limit()) && !(scope_project && !project_ok) && !(sensitive && !confirmed) ==> result == (0)
+{
+  if duplicate { return 1; }
+  if !found { return 2; }
+  if !has_text { return 3; }
+  if chars > item_limit() { return 4; }
+  if scope_project && !project_ok { return 5; }
+  if sensitive && !confirmed { return 6; }
+  return 0;
+}
+
+pub fn store_verdict(find_failed: bool, same: bool, begin_ok: bool, insert_ok: bool, write_code: i64) -> i64
+  ensures (find_failed) ==> result == (7)
+  ensures !(find_failed) && (same) ==> result == (1)
+  ensures !(find_failed) && !(same) && (!begin_ok || !insert_ok) ==> result == (7)
+  ensures !(find_failed) && !(same) && !(!begin_ok || !insert_ok) && (write_code == 0) ==> result == (8)
+  ensures !(find_failed) && !(same) && !(!begin_ok || !insert_ok) && !(write_code == 0) && (write_code == 1) ==> result == (9)
+  ensures !(find_failed) && !(same) && !(!begin_ok || !insert_ok) && !(write_code == 0) && !(write_code == 1) ==> result == (7)
+{
+  if find_failed { return 7; }
+  if same { return 1; }
+  if !begin_ok || !insert_ok { return 7; }
+  if write_code == 0 { return 8; }
+  if write_code == 1 { return 9; }
+  return 7;
+}
+
+pub fn apply_finish(wrote: bool, has_run: bool, items: i64) -> i64
+  ensures 0 <= result && result <= 7
+  ensures (result % 2 == 1) == wrote
+  ensures (result % 4 >= 2) == has_run
+  ensures (result >= 4) == (!has_run || items == 0)
+{
+  return flag(wrote, 1) + flag(has_run, 2) + flag(!has_run || items == 0, 4);
+}
+
+pub fn notes_code(text: str, sensitive: bool, hidden: bool) -> i64
+  ensures 0 <= result && result <= 7
+  ensures (result % 2 == 1) == sensitive
+  ensures (result % 4 >= 2) == hidden
+  ensures len(text) < 8 ==> result < 4
+{
+  return flag(sensitive, 1) + flag(hidden, 2) + flag(has_link(text), 4);
+}
+
+pub fn page(total: i64, offset: i64) -> Vec<i64> ! alloc
+  requires total >= 0
+  ensures len(result) == 3
+  ensures 0 <= result[0] && result[0] <= total
+  ensures offset < 0 ==> result[0] == 0
+  ensures offset > total ==> result[0] == total
+  ensures 0 <= offset && offset <= total ==> result[0] == offset
+  ensures 0 <= result[1] && result[1] <= total
+  ensures total - result[0] <= 200 ==> result[1] == total
+  ensures total - result[0] > 200 ==> result[1] == result[0] + 200
+  ensures (result[1] < total ==> result[2] == 1) && (result[1] == total ==> result[2] == 0)
+{
+  let mut at: i64 = offset;
+  if at < 0 { at = 0; }
+  if at > total { at = total; }
+  let next: i64 = at + paste_keep(total - at);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, at);
+  out = vec_push::<i64>(move out, next);
+  out = vec_push::<i64>(move out, flag(next < total, 1));
+  return move out;
+}
+
+pub fn dedup_pick(tools: [i64], texts: Vec<String>, reads: [bool], ends: [i64], cap: i64) -> Vec<i64> ! alloc
+  requires len(texts) < 1000000000
+  ensures len(result) >= 1
+  ensures result[0] == -1 || result[0] == 0 || result[0] == 1
+  ensures result[0] == -1 ==> len(result) == 1
+  ensures (len(reads) != len(tools) || len(ends) != len(tools) || cap < 0) ==> result[0] == -1
+  ensures result[0] >= 0 ==> len(result) - 1 <= cap
+  ensures result[0] == 1 ==> len(result) - 1 == cap
+  ensures forall q in 1..len(result): 0 <= result[q] && result[q] < len(texts)
+  ensures len(tools) == 0 && len(texts) == 0 && len(reads) == 0 && len(ends) == 0 && cap >= 0 ==> result[0] == 0
+{
+  let n: i64 = len(tools);
+  let size: i64 = len(texts);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if len(reads) != n || len(ends) != n || cap < 0 {
+    out = vec_push::<i64>(move out, -1);
+    return move out;
+  }
+  let mut src: i64 = 0;
+  let mut last: i64 = 0;
+  while src < n
+    invariant len(out) == 0
+    invariant 0 <= src && src <= n && 0 <= last && last <= size
+    invariant src == 0 ==> last == 0
+    invariant src > 0 ==> last == ends[src - 1]
+    invariant forall q in 0..src: 0 <= ends[q] && ends[q] <= size && 0 <= tools[q] && tools[q] <= 5
+    invariant forall q in 1..src: ends[q - 1] <= ends[q]
+    decreases n - src
+  {
+    let end: i64 = ends[src];
+    if end < last || end > size || tools[src] < 0 || tools[src] > 5 {
+      out = vec_push::<i64>(move out, -1);
+      return move out;
+    }
+    last = end;
+    src = src + 1;
+  }
+  if last != size {
+    out = vec_push::<i64>(move out, -1);
+    return move out;
+  }
+  let mut seen0: HashSet<String> = set_new::<String>();
+  let mut seen1: HashSet<String> = set_new::<String>();
+  let mut seen2: HashSet<String> = set_new::<String>();
+  let mut seen3: HashSet<String> = set_new::<String>();
+  let mut seen4: HashSet<String> = set_new::<String>();
+  let mut seen5: HashSet<String> = set_new::<String>();
+  let mut kept: Vec<i64> = vec_new::<i64>();
+  let mut truncated: i64 = 0;
+  let mut pass: i64 = 0;
+  while pass < 2
+    invariant len(out) == 0
+    invariant 0 <= pass && pass <= 2
+    invariant 0 <= truncated && truncated <= 1 && len(kept) <= cap
+    invariant truncated == 1 ==> len(kept) == cap
+    invariant n == 0 ==> truncated == 0
+    invariant len(kept) <= pass * size
+    invariant len(seen0) <= pass * size
+    invariant len(seen1) <= pass * size
+    invariant len(seen2) <= pass * size
+    invariant len(seen3) <= pass * size
+    invariant len(seen4) <= pass * size
+    invariant len(seen5) <= pass * size
+    invariant forall q in 0..len(kept): 0 <= kept[q] && kept[q] < size
+    decreases 2 - pass
+  {
+    let mut s: i64 = 0;
+    let mut start: i64 = 0;
+    while s < n
+      invariant 0 <= s && s <= n && 0 <= start && start <= size
+      invariant s == 0 ==> start == 0
+      invariant s > 0 ==> start == ends[s - 1]
+      invariant 0 <= truncated && truncated <= 1 && len(kept) <= cap
+      invariant truncated == 1 ==> len(kept) == cap
+      invariant n == 0 ==> truncated == 0
+      invariant len(kept) <= pass * size + start
+      invariant len(seen0) <= pass * size + start
+      invariant len(seen1) <= pass * size + start
+      invariant len(seen2) <= pass * size + start
+      invariant len(seen3) <= pass * size + start
+      invariant len(seen4) <= pass * size + start
+      invariant len(seen5) <= pass * size + start
+      invariant forall q in 0..len(kept): 0 <= kept[q] && kept[q] < size
+      decreases n - s
+    {
+      let end: i64 = ends[s];
+      if reads[s] == (pass == 0) {
+        let mut i: i64 = start;
+        while i < end
+          invariant 0 <= start && start <= i && i <= end && end <= size
+          invariant 0 <= truncated && truncated <= 1 && len(kept) <= cap
+          invariant truncated == 1 ==> len(kept) == cap
+          invariant len(kept) <= pass * size + i
+          invariant len(seen0) <= pass * size + i
+          invariant len(seen1) <= pass * size + i
+          invariant len(seen2) <= pass * size + i
+          invariant len(seen3) <= pass * size + i
+          invariant len(seen4) <= pass * size + i
+          invariant len(seen5) <= pass * size + i
+          invariant forall q in 0..len(kept): 0 <= kept[q] && kept[q] < size
+          decreases end - i
+        {
+          let tool: i64 = tools[s];
+          let mut fresh: bool = false;
+          if tool == 0 { fresh = set_insert::<String>(inout seen0, own(vec_get::<String>(texts, i))); }
+          else if tool == 1 { fresh = set_insert::<String>(inout seen1, own(vec_get::<String>(texts, i))); }
+          else if tool == 2 { fresh = set_insert::<String>(inout seen2, own(vec_get::<String>(texts, i))); }
+          else if tool == 3 { fresh = set_insert::<String>(inout seen3, own(vec_get::<String>(texts, i))); }
+          else if tool == 4 { fresh = set_insert::<String>(inout seen4, own(vec_get::<String>(texts, i))); }
+          else { fresh = set_insert::<String>(inout seen5, own(vec_get::<String>(texts, i))); }
+          if fresh {
+            if len(kept) < cap { kept = vec_push::<i64>(move kept, i); }
+            else { truncated = 1; }
+          }
+          i = i + 1;
+        }
+      }
+      start = end;
+      s = s + 1;
+    }
+    pass = pass + 1;
+  }
+  out = vec_push::<i64>(move out, truncated);
+  let mut k: i64 = 0;
+  while k < len(kept)
+    invariant 0 <= k && k <= len(kept) && len(out) == k + 1 && out[0] == truncated
+    invariant forall q in 1..len(out): 0 <= out[q] && out[q] < size
+    decreases len(kept) - k
+  {
+    out = vec_push::<i64>(move out, vec_get::<i64>(kept, k));
+    k = k + 1;
+  }
+  return move out;
+}
+
+pub fn summary_counts(tools: [i64], states: [i64], groups: [i64], guides: i64, problems: i64) -> Vec<i64> ! alloc
+  requires len(tools) < 1000000000 && len(states) == len(tools) && len(groups) == len(tools)
+  ensures len(result) >= 1
+  ensures result[0] == 0 || result[0] == 1
+  ensures result[0] == 0 ==> len(result) == 1 && guides == 0 && problems == 0
+  ensures result[0] == 1 ==> len(result) >= 3 && len(result) <= 27 && (len(result) - 3) % 4 == 0
+  ensures len(tools) == 0 && guides == 0 && problems == 0 ==> result[0] == 0
+  ensures len(tools) == 0 && (guides != 0 || problems != 0) ==> len(result) == 3 && result[1] == 0 && result[2] == 0
+{
+  let n: i64 = len(tools);
+  let mut ready: [i64; 6] = [0, 0, 0, 0, 0, 0];
+  let mut used: [i64; 6] = [0, 0, 0, 0, 0, 0];
+  let mut order: [i64; 6] = [0, 0, 0, 0, 0, 0];
+  let mut slots: i64 = 0;
+  let mut pending: i64 = 0;
+  let mut in_use: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && 0 <= slots && slots <= 6 && slots <= i
+    invariant 0 <= pending && 0 <= in_use && pending + in_use <= i
+    invariant forall q in 0..6: 0 <= ready[q] && 0 <= used[q] && ready[q] + used[q] <= i
+    invariant forall q in 0..slots: 0 <= order[q] && order[q] < 6
+    decreases n - i
+  {
+    let tool: i64 = tools[i];
+    if 0 <= tool && tool < 6 && states[i] != 1 && groups[i] != 1 {
+      let t: i64 = tool;
+      if ready[t] == 0 && used[t] == 0 {
+        if slots < 6 { order[slots] = tool; slots = slots + 1; }
+      }
+      if groups[i] == 2 { used[t] = used[t] + 1; in_use = in_use + 1; }
+      else { ready[t] = ready[t] + 1; pending = pending + 1; }
+    }
+    i = i + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if pending == 0 && in_use == 0 && guides == 0 && problems == 0 {
+    out = vec_push::<i64>(move out, 0);
+    return move out;
+  }
+  out = vec_push::<i64>(move out, 1);
+  out = vec_push::<i64>(move out, pending);
+  out = vec_push::<i64>(move out, in_use);
+  let mut j: i64 = 0;
+  while j < slots
+    invariant 0 <= j && j <= slots && len(out) == 3 + 4 * j
+    invariant out[0] == 1 && out[1] == pending && out[2] == in_use
+    decreases slots - j
+  {
+    let tool: i64 = order[j];
+    let t: i64 = tool;
+    out = vec_push::<i64>(move out, tool);
+    out = vec_push::<i64>(move out, ready[t] + used[t]);
+    out = vec_push::<i64>(move out, ready[t]);
+    out = vec_push::<i64>(move out, used[t]);
+    j = j + 1;
+  }
+  return move out;
+}
