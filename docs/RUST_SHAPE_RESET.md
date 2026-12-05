@@ -525,6 +525,7 @@ Tightened after the debate (`0d3535db`):
 - e63 (2026-12-05): port only, no compiler change. LMAP-FS archpage (migrate/archive-db.ts read paging and byte-budget cuts; 3,858 cases, 0 unexplained differences on rs/rust and rs/llvm, 6/6 mutants, structure diff 0). Perf smoke only, owed to REMEAS-2: plan_read 5.6x from pub entry runtime requires scanning every row (LMAPI-N2; 0.98 / 0.91 with --trust-callers), page_tail rs/rust 1.02x.
 - e63 (cont.): LMAP-FU compseqplan (store-compactions.ts migration, read grouping, write plan; 6,037 cases, 0 unexplained differences on rs/rust and rs/llvm, 8/8 mutants; structure diff only the owned map keys, LMAPDO-G1). Perf smoke only, owed to REMEAS-2: rs/rust 1.33-1.66x (key copies; 0.96-0.99x when the hand version copies too), rs/llvm 1.80-2.95x with a 1.3-1.8x remainder of unknown cause (LMAPFU-P1).
 - e63 (cont.): LMAP-FV rowtailpick (session-preview.ts row-tail picks; 12 entries, 24,596 cases, 0 unexplained differences on rs/rust and rs/llvm, 6/6 mutants, 2 known-difference rows: UTF-8 vs UTF-16 approval order (LMAPDR-G1) and ASCII-only fence indent). No new gap. Perf smoke only, owed to REMEAS-2: drop_fence_lines 1.035x on PC Linux.
+- e63 (cont.): LMAP-FX ctxcapjudge (context-cap.ts verdicts; 10,516 cases, 0 unexplained differences on rs/rust and rs/llvm, 7/7 mutants). No new gap. Perf smoke only (PC Linux), owed to REMEAS-2: compacted_already 1.17x rs/rust / 1.46x rs/llvm, cap_fast_reject 1.14x / 1.41x, context_level 1.00x / 1.04x.
 
 ## 9. Toward replacing Lair
 
