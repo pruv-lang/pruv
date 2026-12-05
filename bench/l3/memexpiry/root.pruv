@@ -1,0 +1,414 @@
+// LMAP-FN: the decision half of Lair src/backend/store-memory-expiry.ts (commit d4ba65e3), ported from
+// hand/memexpiry.rs with the same structure. The host keeps the local time-zone half (`new Date(y, m - 1, d, h, mi)`
+// and its round trip, LMAPBB-G2: it passes the local ms and the `same` flag), the SQL reads / writes and the table loop.
+// Texts are UTF-8 bytes; `.trim()` whitespace is ASCII 9..=13 and 32 (KD-1).
+
+// ---------------------------------------------------------------- constants
+// `Date.UTC(1000, 0, 1)`
+pub fn min_ms() -> i64
+  ensures result == 0 - 30610224000000
+{
+  return 0 - 30610224000000;
+}
+
+// `Date.UTC(9999, 11, 31, 23, 59, 59, 999)`
+pub fn max_ms() -> i64
+  ensures result == 253402300799999
+{
+  return 253402300799999;
+}
+
+// ---------------------------------------------------------------- copied unchanged from bench/l3/lib/isotime.pruv
+// (ISO_MIN_MS, ISO_MAX_MS, EPOCH_DAYS, DAY_MS, days_are, ms_is, days_from_civil, iso_from_ms; lines 11-95)
+pub const ISO_MIN_MS: i64 = -62167219200000;
+pub const ISO_MAX_MS: i64 = 253402300799999;
+// days from 0000-01-01 to 1970-01-01
+pub const EPOCH_DAYS: i64 = 719528;
+pub const DAY_MS: i64 = 86400000;
+
+// z is the day number (days since 1970-01-01) of y-m-d; d may run past the month end (it rolls over).
+pub pred fn days_are(y: i64, m: i64, d: i64, z: i64) -> bool {
+  return z == ((y + 400 - (14 - m) / 12) / 400) * 146097 + ((y + 400 - (14 - m) / 12) % 400) * 365
+    + ((y + 400 - (14 - m) / 12) % 400) / 4 - ((y + 400 - (14 - m) / 12) % 400) / 100
+    + (153 * ((m + 9) % 12) + 2) / 5 + d - 1 - 865565;
+}
+
+// v is the UTC instant of the fields with day number z
+pub pred fn ms_is(z: i64, h: i64, mi: i64, s: i64, f: i64, v: i64) -> bool {
+  return v == z * 86400000 + h * 3600000 + mi * 60000 + s * 1000 + f;
+}
+
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64
+  requires 0 <= y && y <= 9999 && 1 <= m && m <= 12 && 1 <= d && d <= 31
+  ensures days_are(y, m, d, result)
+  ensures 0 - EPOCH_DAYS <= result && result <= 2932896
+{
+  let yy: i64 = y + 400 - (14 - m) / 12;
+  let era: i64 = yy / 400;
+  let yoe: i64 = yy - era * 400;
+  let doy: i64 = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+  let doe: i64 = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 865565;
+}
+
+// JS toISOString: YYYY-MM-DDTHH:MM:SS.mmmZ, 24 bytes
+pub fn iso_from_ms(ms: i64) -> String ! alloc
+  requires ISO_MIN_MS <= ms && ms <= ISO_MAX_MS
+  ensures len(result) == 24
+{
+  let t0: i64 = ms - ISO_MIN_MS;
+  let n: i64 = t0 / DAY_MS;
+  let t: i64 = t0 - n * DAY_MS;
+  // civil_from_days on the day number n - EPOCH_DAYS, shifted by 719468 + 146097
+  let zz: i64 = n + 146037;
+  let era: i64 = zz / 146097;
+  let doe: i64 = zz - era * 146097;
+  assert 0 <= doe && doe <= 146096 && 0 <= era && era <= 25;
+  let yoe: i64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  assert 0 <= yoe && yoe <= 399;
+  let doy: i64 = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  assert 0 <= doy && doy <= 365;
+  let mp: i64 = (5 * doy + 2) / 153;
+  assert 0 <= mp && mp <= 11;
+  let d: i64 = doy - (153 * mp + 2) / 5 + 1;
+  assert 1 <= d && d <= 31;
+  let mut m: i64 = mp + 3;
+  let mut y: i64 = yoe + era * 400 - 400;
+  if mp >= 10 {
+    m = mp - 9;
+    y = y + 1;
+  }
+  let h: i64 = t / 3600000;
+  let mi: i64 = (t / 60000) % 60;
+  let s: i64 = (t / 1000) % 60;
+  let f: i64 = t % 1000;
+  assert y + 400 - (14 - m) / 12 == yoe + era * 400 && (m + 9) % 12 == mp;
+  assert (yoe + era * 400) / 400 == era && (yoe + era * 400) % 400 == yoe;
+  assert days_are(y, m, d, n - EPOCH_DAYS);
+  assert ms_is(n - EPOCH_DAYS, h, mi, s, f, ms);
+  assert 0 <= y && y <= 9999 && 1 <= m && m <= 12 && 1 <= d && d <= 31;
+  assert 0 <= h && h <= 23 && 0 <= mi && mi <= 59 && 0 <= s && s <= 59 && 0 <= f && f <= 999;
+  let mut out: String = string_with_capacity(24);
+  out = string_push_int_pad(move out, y, 4);
+  out = string_push_char(move out, 45);
+  out = string_push_int_pad(move out, m, 2);
+  out = string_push_char(move out, 45);
+  out = string_push_int_pad(move out, d, 2);
+  out = string_push_char(move out, 84);
+  out = string_push_int_pad(move out, h, 2);
+  out = string_push_char(move out, 58);
+  out = string_push_int_pad(move out, mi, 2);
+  out = string_push_char(move out, 58);
+  out = string_push_int_pad(move out, s, 2);
+  out = string_push_char(move out, 46);
+  out = string_push_int_pad(move out, f, 3);
+  out = string_push_char(move out, 90);
+  return move out;
+}
+
+// ---------------------------------------------------------------- bytes
+// `.trim()` whitespace, ASCII only (KD-1).
+fn is_ws(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+// `.trim()` start: the first non-whitespace index.
+fn trim_start(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+  ensures forall j in 0..result: s[j] == 32 || (s[j] >= 9 && s[j] <= 13)
+  ensures result < len(s) ==> !(s[result] == 32 || (s[result] >= 9 && s[result] <= 13))
+{
+  let mut a: i64 = 0;
+  while a < len(s) && is_ws(s[a])
+    invariant 0 <= a && a <= len(s)
+    invariant forall j in 0..a: s[j] == 32 || (s[j] >= 9 && s[j] <= 13)
+    decreases len(s) - a
+  {
+    a = a + 1;
+  }
+  return a;
+}
+
+// `.trim()` end: one past the last non-whitespace index at or after `from`.
+fn trim_end(s: str, from: i64) -> i64
+  requires 0 <= from && from <= len(s)
+  ensures from <= result && result <= len(s)
+  ensures forall j in result..len(s): s[j] == 32 || (s[j] >= 9 && s[j] <= 13)
+  ensures result > from ==> !(s[result - 1] == 32 || (s[result - 1] >= 9 && s[result - 1] <= 13))
+{
+  let mut e: i64 = len(s);
+  while e > from && is_ws(s[e - 1])
+    invariant from <= e && e <= len(s)
+    invariant forall j in e..len(s): s[j] == 32 || (s[j] >= 9 && s[j] <= 13)
+    decreases e - from
+  {
+    e = e - 1;
+  }
+  return e;
+}
+
+// Two ASCII digits at k as a number, or -1.
+fn two(s: str, k: i64) -> i64
+  requires 0 <= k && k + 2 <= len(s)
+  ensures (s[k] >= 48 && s[k] <= 57 && s[k + 1] >= 48 && s[k + 1] <= 57) ==> result == (s[k] - 48) * 10 + s[k + 1] - 48
+  ensures !(s[k] >= 48 && s[k] <= 57 && s[k + 1] >= 48 && s[k + 1] <= 57) ==> result == -1
+{
+  let x: i64 = s[k];
+  let y: i64 = s[k + 1];
+  if x < 48 || x > 57 || y < 48 || y > 57 {
+    return -1;
+  }
+  return (x - 48) * 10 + y - 48;
+}
+
+// ---------------------------------------------------------------- dates
+fn month_len(y: i64, m: i64) -> i64
+  requires y >= 0
+  ensures m == 2 && y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) ==> result == 29
+  ensures m == 2 && !(y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ==> result == 28
+  ensures (m == 4 || m == 6 || m == 9 || m == 11) ==> result == 30
+  ensures (m != 2 && m != 4 && m != 6 && m != 9 && m != 11) ==> result == 31
+{
+  if m == 2 {
+    if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) {
+      return 29;
+    }
+    return 28;
+  }
+  if m == 4 || m == 6 || m == 9 || m == 11 {
+    return 30;
+  }
+  return 31;
+}
+
+// `validParts`: the `Date.UTC` round trip. Years 0..99 never round-trip (Date.UTC maps them to 1900..1999).
+// The month length is inlined in the contract (LMAPEI-C1: a branching fn cannot be called there).
+pub fn valid_parts(y: i64, m: i64, d: i64, h: i64, mi: i64) -> bool
+  ensures result == (y >= 100 && 1 <= m && m <= 12 && 1 <= d && 0 <= h && h < 24 && 0 <= mi && mi < 60
+    && (d <= 28 || (m != 2 && d <= 30) || (d == 29 && m == 2 && y % 4 == 0 && (y % 100 != 0 || y % 400 == 0))
+      || (d == 31 && (m == 1 || m == 3 || m == 5 || m == 7 || m == 8 || m == 10 || m == 12))))
+{
+  return y >= 100 && 1 <= m && m <= 12 && d >= 1 && d <= month_len(y, m) && 0 <= h && h < 24 && 0 <= mi && mi < 60;
+}
+
+// `WITH_OFFSET` (with `i`) on s[a..e), `validParts`, `second > 59` and the `Date.parse` of the rebuilt text: the UTC
+// ms, or None (no match, invalid parts or an offset Date.parse rejects).
+fn zoned_in(s: str, a: i64, e: i64) -> Option<i64>
+  requires 0 <= a && a <= e && e <= len(s)
+  ensures e - a < 17 ==> !is_some(result)
+  ensures is_some(result) ==> ISO_MIN_MS - DAY_MS <= some_val(result) && some_val(result) <= ISO_MAX_MS + DAY_MS
+{
+  if e - a < 17 {
+    return None;
+  }
+  let y1: i64 = two(s, a);
+  let y2: i64 = two(s, a + 2);
+  let mo: i64 = two(s, a + 5);
+  let d: i64 = two(s, a + 8);
+  let h: i64 = two(s, a + 11);
+  let mi: i64 = two(s, a + 14);
+  let sep: i64 = s[a + 10];
+  if y1 < 0 || y2 < 0 || mo < 0 || d < 0 || h < 0 || mi < 0 || s[a + 4] != 45 || s[a + 7] != 45
+    || (sep != 84 && sep != 116 && sep != 32) || s[a + 13] != 58 {
+    return None;
+  }
+  let mut p: i64 = a + 16;
+  let mut sec: i64 = 0;
+  let mut frac: i64 = 0;
+  if s[p] == 58 {
+    if p + 3 > e {
+      return None;
+    }
+    sec = two(s, p + 1);
+    if sec < 0 {
+      return None;
+    }
+    p = p + 3;
+    if p < e && s[p] == 46 {
+      let mut q: i64 = p + 1;
+      while q < e && s[q] >= 48 && s[q] <= 57
+        invariant p + 1 <= q && q <= e
+        invariant 0 <= frac && frac <= 999
+        invariant q - p <= 1 ==> frac == 0
+        invariant q - p == 2 ==> frac <= 9
+        invariant q - p == 3 ==> frac <= 99
+        decreases e - q
+      {
+        if q - p <= 3 {
+          frac = frac * 10 + s[q] - 48;
+        }
+        q = q + 1;
+      }
+      if q == p + 1 {
+        return None;
+      }
+      if q - p == 2 {
+        frac = frac * 100;
+      } else if q - p == 3 {
+        frac = frac * 10;
+      }
+      p = q;
+    }
+  }
+  if p >= e {
+    return None;
+  }
+  let c: i64 = s[p];
+  let mut off: i64 = 0;
+  if c == 90 || c == 122 {
+    if p + 1 != e {
+      return None;
+    }
+  } else if c == 43 || c == 45 {
+    let mut om: i64 = -1;
+    if e - p == 6 && s[p + 3] == 58 {
+      om = two(s, p + 4);
+    } else if e - p == 5 {
+      om = two(s, p + 3);
+    }
+    let mut oh: i64 = -1;
+    if e - p >= 5 {
+      oh = two(s, p + 1);
+    }
+    if oh < 0 || om < 0 || oh > 23 || om > 59 {
+      return None;
+    }
+    off = oh * 3600000 + om * 60000;
+    if c == 45 {
+      off = 0 - off;
+    }
+  } else {
+    return None;
+  }
+  let y: i64 = y1 * 100 + y2;
+  if !valid_parts(y, mo, d, h, mi) || sec > 59 {
+    return None;
+  }
+  return Some(days_from_civil(y, mo, d) * DAY_MS + h * 3600000 + mi * 60000 + sec * 1000 + frac - off);
+}
+
+// `LOCAL` on s[a..e) and `validParts` (hour 23, minute 59 for a date alone).
+fn local_ok(s: str, a: i64, e: i64) -> bool
+  requires 0 <= a && a <= e && e <= len(s)
+  ensures result ==> (e - a == 10 || e - a == 16)
+  ensures result ==> s[a + 4] == 45 && s[a + 7] == 45
+  ensures (result && e - a == 16) ==> (s[a + 10] == 84 || s[a + 10] == 32) && s[a + 13] == 58
+  ensures result ==> s[a] >= 48 && s[a] <= 57 && s[a + 1] >= 48 && s[a + 1] <= 57 && s[a + 2] >= 48 && s[a + 2] <= 57 && s[a + 3] >= 48 && s[a + 3] <= 57
+    && s[a + 5] >= 48 && s[a + 5] <= 57 && s[a + 6] >= 48 && s[a + 6] <= 57 && s[a + 8] >= 48 && s[a + 8] <= 57 && s[a + 9] >= 48 && s[a + 9] <= 57
+  ensures result ==> 100 <= (s[a] - 48) * 1000 + (s[a + 1] - 48) * 100 + (s[a + 2] - 48) * 10 + (s[a + 3] - 48)
+  ensures result ==> 1 <= (s[a + 5] - 48) * 10 + (s[a + 6] - 48) && (s[a + 5] - 48) * 10 + (s[a + 6] - 48) <= 12
+  ensures result ==> 1 <= (s[a + 8] - 48) * 10 + (s[a + 9] - 48) && (s[a + 8] - 48) * 10 + (s[a + 9] - 48) <= 31
+  ensures (result && e - a == 16) ==> s[a + 11] >= 48 && s[a + 11] <= 57 && s[a + 12] >= 48 && s[a + 12] <= 57 && s[a + 14] >= 48 && s[a + 14] <= 57 && s[a + 15] >= 48 && s[a + 15] <= 57
+  ensures (result && e - a == 16) ==> (s[a + 11] - 48) * 10 + (s[a + 12] - 48) <= 23 && (s[a + 14] - 48) * 10 + (s[a + 15] - 48) <= 59
+{
+  let n: i64 = e - a;
+  if n != 10 && n != 16 {
+    return false;
+  }
+  let y1: i64 = two(s, a);
+  let y2: i64 = two(s, a + 2);
+  let mo: i64 = two(s, a + 5);
+  let d: i64 = two(s, a + 8);
+  if y1 < 0 || y2 < 0 || mo < 0 || d < 0 || s[a + 4] != 45 || s[a + 7] != 45 {
+    return false;
+  }
+  let mut h: i64 = 23;
+  let mut mi: i64 = 59;
+  if n == 16 {
+    h = two(s, a + 11);
+    mi = two(s, a + 14);
+    if (s[a + 10] != 84 && s[a + 10] != 32) || s[a + 13] != 58 || h < 0 || mi < 0 {
+      return false;
+    }
+  }
+  return valid_parts(y1 * 100 + y2, mo, d, h, mi);
+}
+
+// ---------------------------------------------------------------- entries
+// `readable`: the toISOString text of an ms in MIN_MS..=MAX_MS, else None.
+pub fn canonical_text(ms: i64) -> Option<String> ! alloc
+  ensures is_some(result) == (0 - 30610224000000 <= ms && ms <= 253402300799999)
+  ensures is_some(result) ==> len(some_val(result)) == 24
+{
+  if ms < min_ms() || ms > max_ms() {
+    return None;
+  }
+  return Some(iso_from_ms(ms));
+}
+
+// `CANONICAL.test(text)` on the raw text: `YYYY-MM-DDTHH:MM:SS.mmmZ`.
+pub fn is_canonical(text: str) -> bool
+  ensures len(text) != 24 ==> !result
+  ensures result ==> text[4] == 45 && text[7] == 45 && text[10] == 84 && text[13] == 58 && text[16] == 58
+    && text[19] == 46 && text[23] == 90
+  ensures result ==> forall j in 0..4: text[j] >= 48 && text[j] <= 57
+  ensures result ==> text[22] >= 48 && text[22] <= 57 && text[17] >= 48 && text[18] <= 57
+{
+  if len(text) != 24 {
+    return false;
+  }
+  return two(text, 0) >= 0 && two(text, 2) >= 0 && text[4] == 45 && two(text, 5) >= 0 && text[7] == 45
+    && two(text, 8) >= 0 && text[10] == 84 && two(text, 11) >= 0 && text[13] == 58 && two(text, 14) >= 0
+    && text[16] == 58 && two(text, 17) >= 0 && text[19] == 46 && two(text, 20) >= 0 && text[22] >= 48
+    && text[22] <= 57 && text[23] == 90;
+}
+
+// The zoned half of `canonical`: the UTC ms of the trimmed text, or None when it does not read (before `readable`).
+pub fn zoned_ms(text: str) -> Option<i64>
+  ensures is_some(result) ==> ISO_MIN_MS - DAY_MS <= some_val(result) && some_val(result) <= ISO_MAX_MS + DAY_MS
+  ensures len(text) < 17 ==> !is_some(result)
+{
+  let a: i64 = trim_start(text);
+  let e: i64 = trim_end(text, a);
+  return zoned_in(text, a, e);
+}
+
+// The local form of the trimmed text as [year, month, day, hour, minute] for the host's local Date, or empty.
+pub fn local_parts(text: str) -> Vec<i64> ! alloc
+  ensures len(result) == 0 || len(result) == 5
+  ensures len(text) < 10 ==> len(result) == 0
+  ensures len(result) == 5 ==> 100 <= result[0] && result[0] <= 9999 && 1 <= result[1] && result[1] <= 12
+    && 1 <= result[2] && result[2] <= 31 && 0 <= result[3] && result[3] <= 23 && 0 <= result[4] && result[4] <= 59
+{
+  let a: i64 = trim_start(text);
+  let e: i64 = trim_end(text, a);
+  if !local_ok(text, a, e) {
+    return vec_new::<i64>();
+  }
+  let mut h: i64 = 23;
+  let mut mi: i64 = 59;
+  if e - a == 16 {
+    h = two(text, a + 11);
+    mi = two(text, a + 14);
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, two(text, a) * 100 + two(text, a + 2));
+  out = vec_push::<i64>(move out, two(text, a + 5));
+  out = vec_push::<i64>(move out, two(text, a + 8));
+  out = vec_push::<i64>(move out, h);
+  out = vec_push::<i64>(move out, mi);
+  return move out;
+}
+
+// The row decision of `migrateMemoryExpiry`: the value to write, or None to leave the row. `local_ms` / `local_same`
+// are the host's local Date of `local_parts(text)` (ignored for other texts).
+pub fn fix_row(text: str, local_ms: i64, local_same: bool) -> Option<String> ! alloc
+  ensures is_some(result) ==> len(some_val(result)) == 24
+  ensures len(text) < 10 ==> !is_some(result)
+{
+  if is_canonical(text) {
+    return None;
+  }
+  let a: i64 = trim_start(text);
+  let e: i64 = trim_end(text, a);
+  match zoned_in(text, a, e) {
+    Some(ms) => { return canonical_text(ms); },
+    None => {}
+  }
+  if !local_ok(text, a, e) || !local_same {
+    return None;
+  }
+  return canonical_text(local_ms);
+}
