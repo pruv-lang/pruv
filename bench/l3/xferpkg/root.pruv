@@ -1,0 +1,407 @@
+// LMAP-FH: Lair efbc399e src/backend/transfer/package.ts, the decision halves of MAGIC / MAX_BYTES / MAX_HEADER /
+// KEEP_MS (l17-20), safeId (l21-24, the ID regex of schema.ts l12 as a constant byte check), openPackage's checks
+// (l250-288) and sweepTransferPackages' age decision (l319-337), ported from hand/xferpkg.rs with the same fns in the
+// same order. The fs calls, the manifest parse, sessionBlobName, the validators and the clock stay on the host.
+// Problem codes: -1 transfer-invalid-size, -2 transfer-invalid-header, -3 transfer-invalid-blob,
+// -4 transfer-duplicate-item, -5 transfer-invalid-file, -9 host columns inconsistent (unreachable from the oracle).
+// Kind codes (picklist order): 0 notes, 1 boards, 2 sessions, 3 pane-sets, 4 folder, 5 skills, 6 mcp. Key indexes of
+// `counts` in the TS `keys` order: 0 notes, 1 boards, 2 sessions, 3 paneSets, 4 folder, 5 skills, 6 mcp; a count is -1
+// when the field is absent, else the array length (folder: 0 when present).
+
+// String capacity the builders take (ids are at most 200 bytes after the parse; the bound is far above it).
+const TEXT_MAX: i64 = 1099511627776;
+
+// ---------------------------------------------------------------- constants (l17-20)
+pub fn magic() -> str ! alloc
+  ensures len(result) == 8
+{
+  return "LAIRPKG1";
+}
+
+pub fn max_bytes() -> i64
+  ensures result == 2147483648
+{
+  return 2147483648;
+}
+
+pub fn max_header() -> i64
+  ensures result == 67108864
+{
+  return 67108864;
+}
+
+pub fn keep_ms() -> i64
+  ensures result == 86400000
+{
+  return 86400000;
+}
+
+// ---------------------------------------------------------------- safeId (l21-24)
+// one char of `[a-zA-Z0-9_-]`
+fn id_byte(b: i64) -> bool
+  ensures result == ((b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95 || b == 45)
+{
+  return (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95 || b == 45;
+}
+
+// `ID.test(id)` with ID = /^[a-zA-Z0-9_-]{1,200}$/
+pub fn safe_id(id: str) -> bool
+  ensures (len(id) < 1 || len(id) > 200) ==> !result
+  ensures result ==> forall k in 0..len(id): ((id[k] >= 97 && id[k] <= 122) || (id[k] >= 65 && id[k] <= 90) || (id[k] >= 48 && id[k] <= 57) || id[k] == 95 || id[k] == 45)
+{
+  let n: i64 = len(id);
+  if n < 1 || n > 200 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant forall k in 0..i: ((id[k] >= 97 && id[k] <= 122) || (id[k] >= 65 && id[k] <= 90) || (id[k] >= 48 && id[k] <= 57) || id[k] == 95 || id[k] == 45)
+    decreases n - i
+  {
+    if !id_byte(id[i]) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- openPackage: size and header (l253-257)
+// the header length, or -1 (size) / -2 (header); `prefix` holds the 12 bytes `readExact(fd, 12, 0)` returns
+pub fn header_problem(size: i64, prefix: [u8]) -> i64 ! alloc
+  requires len(prefix) == 12
+  ensures (size < 12 || size > 2147483648) ==> result == -1
+  ensures (size >= 12 && size <= 2147483648) ==> result != -1
+  ensures result == -1 || result == -2 || (result >= 0 && result <= 67108864 && result + 12 <= size)
+{
+  if size < 12 || size > max_bytes() {
+    return -1;
+  }
+  let m: str = magic();
+  let mut same: bool = true;
+  let mut k: i64 = 0;
+  while k < 8
+    invariant 0 <= k && k <= 8
+    decreases 8 - k
+  {
+    if prefix[k] != m[k] {
+      same = false;
+    }
+    k = k + 1;
+  }
+  let length: i64 = (prefix[8] << 24) + (prefix[9] << 16) + (prefix[10] << 8) + prefix[11];
+  if !same || length > max_header() || length + 12 > size {
+    return -2;
+  }
+  return length;
+}
+
+// ---------------------------------------------------------------- openPackage: kind (l261-272)
+// `held(key)`: folder / paneSets by presence, the rest by a non-zero length
+fn held(key: i64, count: i64) -> bool
+  ensures (key == 3 || key == 4) ==> result == (count >= 0)
+  ensures (key != 3 && key != 4) ==> result == (count > 0)
+{
+  if key == 3 || key == 4 {
+    return count >= 0;
+  }
+  return count > 0;
+}
+
+// the `allowed` list each kind passes to `only`
+fn allowed(kind: i64, key: i64) -> bool
+  ensures result == (key == kind || (kind == 3 && key == 2))
+{
+  return key == kind || (kind == 3 && key == 2);
+}
+
+// `only(...allowed)`: every key outside the kind's list is not held
+fn only(kind: i64, counts: Vec<i64>) -> bool
+  requires len(counts) == 7
+{
+  let mut key: i64 = 0;
+  while key < 7
+    invariant 0 <= key && key <= 7
+    decreases 7 - key
+  {
+    if !allowed(kind, key) && held(key, vec_get::<i64>(counts, key)) {
+      return false;
+    }
+    key = key + 1;
+  }
+  return true;
+}
+
+// `kindOk` (false = transfer-invalid-kind); `blobs` is `manifest.blobs.length`
+pub fn kind_ok(kind: i64, counts: Vec<i64>, blobs: i64) -> bool
+  ensures (len(counts) != 7 || kind < 0 || kind > 6) ==> !result
+  ensures (len(counts) == 7 && kind != 4 && counts[4] >= 0) ==> !result
+  ensures (len(counts) == 7 && kind == 1 && counts[1] != 1) ==> !result
+  ensures (len(counts) == 7 && (kind == 0 || kind == 6) && blobs != 0) ==> !result
+{
+  if len(counts) != 7 || kind < 0 || kind > 6 {
+    return false;
+  }
+  if kind == 4 {
+    return vec_get::<i64>(counts, 4) >= 0 && only(4, counts);
+  }
+  if vec_get::<i64>(counts, 4) >= 0 {
+    return false;
+  }
+  if kind == 0 {
+    return vec_get::<i64>(counts, 0) >= 0 && only(0, counts) && blobs == 0;
+  }
+  if kind == 1 {
+    return vec_get::<i64>(counts, 1) == 1 && only(1, counts);
+  }
+  if kind == 5 {
+    return vec_get::<i64>(counts, 5) > 0 && only(5, counts);
+  }
+  if kind == 6 {
+    return vec_get::<i64>(counts, 6) > 0 && only(6, counts) && blobs == 0;
+  }
+  if kind == 2 {
+    return vec_get::<i64>(counts, 2) >= 0 && only(2, counts);
+  }
+  return vec_get::<i64>(counts, 2) >= 0 && vec_get::<i64>(counts, 3) >= 0 && only(3, counts);
+}
+
+// ---------------------------------------------------------------- openPackage: blobs (l273-281)
+fn own(s: str) -> String ! alloc
+  requires len(s) <= TEXT_MAX
+  ensures len(result) == len(s)
+{
+  let mut o: String = string_new();
+  o = string_push_str(move o, s);
+  return move o;
+}
+
+// 0, -3 (a blob), -1 (the total size) or -9; `session_ok[i]` is the host's `sessionBlobName(blobs[i].name)`;
+// `size` / `header` passed header_problem
+pub fn blobs_problem(names: Vec<String>, offsets: Vec<i64>, bytes: Vec<i64>, session_ok: Vec<bool>, kind: i64, size: i64,
+                     header: i64) -> i64 ! alloc
+  requires 12 <= size && size <= 2147483648 && 0 <= header && header + 12 <= size && len(names) < 1073741824
+  ensures result == 0 || result == -1 || result == -3 || result == -9
+  ensures (len(offsets) != len(names) || len(bytes) != len(names) || len(session_ok) != len(names)) ==> result == -9
+  ensures (len(names) == 0 && len(offsets) == 0 && len(bytes) == 0 && len(session_ok) == 0) ==> (result == 0) == (header + 12 == size)
+{
+  let n: i64 = len(names);
+  if len(offsets) != n || len(bytes) != n || len(session_ok) != n {
+    return -9;
+  }
+  let sess: bool = kind == 2 || kind == 3;
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut end: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant 0 <= end && end <= size - 12 - header
+    invariant i == 0 ==> end == 0
+    invariant len(seen) <= i
+    decreases n - i
+  {
+    if vec_get::<i64>(bytes, i) < 0 {
+      return -9;
+    }
+    let w: String = own(vec_get::<String>(names, i));
+    if !set_insert::<String>(inout seen, move w) || vec_get::<i64>(offsets, i) != end || vec_get::<i64>(bytes, i) > size - 12 - header - end || sess != vec_get::<bool>(session_ok, i) {
+      return -3;
+    }
+    end = end + vec_get::<i64>(bytes, i);
+    i = i + 1;
+  }
+  if 12 + header + end != size {
+    return -1;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- openPackage: items (l282-287)
+// `sourceId.toLowerCase()` over ASCII ids (the parse checked them against ID first; items_problem re-checks it, so the
+// length guard never fires: a Vec<String> element length cannot be a requires, LMAPEZ-C1)
+fn fold_own(s: str) -> String ! alloc
+{
+  if len(s) > 200 {
+    return string_new();
+  }
+  let mut o: String = string_with_capacity(len(s));
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s)
+    invariant len(o) <= 4 * i
+    decreases len(s) - i
+  {
+    let b: i64 = s[i];
+    if b >= 65 && b <= 90 {
+      o = string_push_char(move o, b + 32);
+    } else {
+      o = string_push_char(move o, b);
+    }
+    i = i + 1;
+  }
+  return move o;
+}
+
+// the count of decimal digits of `String(v)` for v >= 0
+fn digits(v: i64) -> i64
+  requires v >= 0
+  ensures 1 <= result && result <= 19
+{
+  let mut d: i64 = 1;
+  let mut x: i64 = v;
+  while x >= 10 && d < 19
+    invariant 0 <= x && x <= v && 1 <= d && d <= 19
+    decreases x
+  {
+    x = x / 10;
+    d = d + 1;
+  }
+  return d;
+}
+
+// `name.startsWith(`${id}/${version}-`)` (implies the `${id}/` check) as byte compares, no joined text
+fn file_named(name: str, id: str, version: i64) -> bool
+  requires version >= 0 && len(id) <= TEXT_MAX
+  ensures result ==> (len(name) >= len(id) + 3 && name[len(id)] == 47 && forall k in 0..len(id): name[k] == id[k])
+{
+  let n: i64 = len(name);
+  let m: i64 = len(id);
+  let d: i64 = digits(version);
+  if n < m + d + 2 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < m
+    invariant 0 <= k && k <= m
+    invariant forall j in 0..k: name[j] == id[j]
+    decreases m - k
+  {
+    if name[k] != id[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  if name[m] != 47 || name[m + d + 1] != 45 {
+    return false;
+  }
+  let mut v: i64 = version;
+  let mut j: i64 = 0;
+  while j < d
+    invariant 0 <= j && j <= d && v >= 0
+    decreases d - j
+  {
+    if name[m + d - j] != 48 + v % 10 {
+      return false;
+    }
+    v = v / 10;
+    j = j + 1;
+  }
+  return true;
+}
+
+// 0, -4, -5 or -9 over the items `[...notes, ...boards[0].cards]`: per item its id, version (notes 0) and files
+// count (notes 0); `file_names` holds every item's files in order
+pub fn items_problem(source_ids: Vec<String>, versions: Vec<i64>, file_counts: Vec<i64>, file_names: Vec<String>) -> i64 ! alloc
+  requires len(source_ids) < 1073741824
+  ensures result == 0 || result == -4 || result == -5 || result == -9
+  ensures (len(versions) != len(source_ids) || len(file_counts) != len(source_ids)) ==> result == -9
+  ensures (len(source_ids) == 0 && len(versions) == 0 && len(file_counts) == 0) ==> (result == 0) == (len(file_names) == 0)
+{
+  let n: i64 = len(source_ids);
+  if len(versions) != n || len(file_counts) != n {
+    return -9;
+  }
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut at: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant 0 <= at && at <= len(file_names)
+    invariant i == 0 ==> at == 0
+    invariant len(seen) <= i
+    decreases n - i
+  {
+    if vec_get::<i64>(versions, i) < 0 || vec_get::<i64>(file_counts, i) < 0 || vec_get::<i64>(file_counts, i) > len(file_names) - at {
+      return -9;
+    }
+    if !safe_id(vec_get::<String>(source_ids, i)) {
+      return -9;
+    }
+    let w: String = fold_own(vec_get::<String>(source_ids, i));
+    if !set_insert::<String>(inout seen, move w) {
+      return -4;
+    }
+    let stop: i64 = at + vec_get::<i64>(file_counts, i);
+    while at < stop
+      invariant 0 <= at && at <= stop && stop <= len(file_names)
+      decreases stop - at
+    {
+      if !file_named(vec_get::<String>(file_names, at), vec_get::<String>(source_ids, i), vec_get::<i64>(versions, i)) {
+        return -5;
+      }
+      at = at + 1;
+    }
+    i = i + 1;
+  }
+  if at != len(file_names) {
+    return -9;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- sweepTransferPackages (l319-337)
+// whether t equals lit, byte for byte
+fn same(t: str, lit: str) -> bool
+  ensures result == (len(t) == len(lit) && forall k in 0..len(lit): t[k] == lit[k])
+{
+  if len(t) != len(lit) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(lit)
+    invariant 0 <= k && k <= len(lit)
+    invariant forall j in 0..k: t[j] == lit[j]
+    decreases len(lit) - k
+  {
+    if t[k] != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// per entry 1 when `Date.now() - mtimeMs > KEEP_MS`; `mtimes` are floor(mtimeMs)
+pub fn sweep_old(now: i64, mtimes: Vec<i64>) -> Vec<i64> ! alloc
+  requires 0 <= now && now <= 9007199254740991
+  ensures len(result) == len(mtimes)
+  ensures forall k in 0..len(result): (result[k] == 1) == (mtimes[k] < now - 86400000)
+  ensures forall k in 0..len(result): result[k] == 0 || result[k] == 1
+{
+  let cut: i64 = now - keep_ms();
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(mtimes)
+    invariant 0 <= i && i <= len(mtimes)
+    invariant len(out) == i
+    invariant forall k in 0..i: (out[k] == 1) == (mtimes[k] < cut)
+    invariant forall k in 0..i: out[k] == 0 || out[k] == 1
+    decreases len(mtimes) - i
+  {
+    if vec_get::<i64>(mtimes, i) < cut {
+      out = vec_push::<i64>(move out, 1);
+    } else {
+      out = vec_push::<i64>(move out, 0);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// `stat.isDirectory() && name === 'stage' && side === 'in'` (side 0 in, 1 out)
+pub fn stage_dir(side: i64, is_dir: bool, name: str) -> bool
+  ensures result == (is_dir && side == 0 && len(name) == 5 && name[0] == 115 && name[1] == 116 && name[2] == 97 && name[3] == 103 && name[4] == 101)
+{
+  return is_dir && same(name, "stage") && side == 0;
+}
