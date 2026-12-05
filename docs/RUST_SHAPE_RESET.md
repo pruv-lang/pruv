@@ -568,6 +568,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-HG ported the Codex activity verdicts to bench/l3/codexact (04b3a3d7): 6,370 and 21,370 cases 0 unexplained diffs on rs/rust and rs/llvm (KD-1 cut surrogate, KD-2 prototype keys), mutants 3/3, structure diff 0; smoke up to 1.11x (title_cut_range, web_kind), owed to REMEAS-n.
 - e65 (cont.): LMAP-HI ported the file library item decisions (`bench/l3/filetarget`, Lair 6e7cbdaa `src/renderer/file-library.ts`); KD-1 inherited extension keys, KD-2 Unicode lowercasing; 13,396 cases, 0 unexplained diffs on rs/rust and rs/llvm, mutants 5/5; smoke item_key M 1.07x rs/rust (0.92x llvm, owed to REMEAS), has_files L 0.75x.
 - e65 (cont.): LMAP-HH ported the usage-limit window merge and state release (`bench/l3/limitmerge`, Lair 6e7cbdaa `limits.ts`/`limit-now.ts`); 24,386 cases per backend, 0 unexplained diffs, mutants 4/4, structure diff 0; smoke merge_keep M 0.98x rs/rust, 1.27x rs/llvm (owed to REMEAS), reset_credits_earliest L 0.90x/0.95x.
+- e65 (cont.): LMAP-HK ported the screen command call check and app instruction sections (`bench/l3/screencall`, Lair 6e7cbdaa `screen-command-call.ts`/`app-instructions.ts`); 3,062 cases per backend, 0 unexplained diffs, mutants 5/5, no known differences; smoke args_ok L 1.125x rs/rust, 1.028x rs/llvm, section_codes M 1.025x/0.707x (cells over 1.0x owed to REMEAS).
 
 ## 9. Toward replacing Lair
 
