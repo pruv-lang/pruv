@@ -1,0 +1,329 @@
+// Streaming terminal-text cleaner: drop CSI, OSC/DCS/SOS/PM/APC strings and C0/C1/DEL
+// controls, keep tab/LF/CR, then fold CR and CRLF to a single LF.
+// State: 0 plain, 1 ESC, 2 ESC + intermediate, 3 CSI, 4 control string, 5 control string
+// after ESC (possible ST); plus 6 when an LF right after a CR must be skipped.
+fn pack(a: i64, skip: bool, e: i64) -> i64
+  requires 0 <= a && a < 6 && 0 <= e && e < 3
+  ensures 0 <= result && result < 48
+{
+  let mut s: i64 = a;
+  if skip { s = a + 6; }
+  return s * 4 + e;
+}
+// Emit one kept character c through the CR/LF fold. e: 0 none, 1 the character, 2 a LF.
+fn emit(skip: bool, c: i64) -> i64
+  requires 0 <= c && c <= 256
+  ensures 0 <= result && result < 48
+{
+  if skip && c == 10 { return pack(0, false, 0); }
+  if c == 13 { return pack(0, true, 2); }
+  return pack(0, false, 1);
+}
+// One step for character class c: an ASCII or U+0080..U+009F code, or 256 for anything else.
+// Result is next_state * 4 + emission.
+fn trans(st: i64, c: i64) -> i64
+  requires 0 <= st && st < 12 && 0 <= c && c <= 256
+  ensures 0 <= result && result < 48
+{
+  let skip: bool = st >= 6;
+  let mut a: i64 = st % 6;
+  if a == 5 {
+    if c == 92 { return pack(0, skip, 0); }
+    a = 4;
+  }
+  if a == 1 || a == 2 {
+    if 32 <= c && c <= 47 { return pack(2, skip, 0); }
+    if a == 1 {
+      if c == 91 { return pack(3, skip, 0); }
+      if c == 93 || c == 80 || c == 88 || c == 94 || c == 95 { return pack(4, skip, 0); }
+    }
+    if 48 <= c && c <= 126 { return pack(0, skip, 0); }
+    a = 0;
+  }
+  if a == 3 {
+    if 64 <= c && c <= 126 { return pack(0, skip, 0); }
+    return pack(3, skip, 0);
+  }
+  if a == 4 {
+    if c == 7 || c == 156 { return pack(0, skip, 0); }
+    if c == 27 { return pack(5, skip, 0); }
+    return pack(4, skip, 0);
+  }
+  if c == 27 { return pack(1, skip, 0); }
+  if c == 155 { return pack(3, skip, 0); }
+  if c == 157 || c == 144 || c == 159 || c == 158 || c == 152 { return pack(4, skip, 0); }
+  if c == 9 || c == 10 || c == 13 { return emit(skip, c); }
+  if c < 32 || c == 127 || (128 <= c && c <= 159) { return pack(0, skip, 0); }
+  return emit(skip, c);
+}
+// Class of the character starting at byte i.
+fn class(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 256
+{
+  let b: i64 = s[i];
+  if b < 128 { return b; }
+  if b == 194 && i + 1 < len(s) {
+    if s[i + 1] < 160 { return s[i + 1]; }
+  }
+  return 256;
+}
+// End of the character starting at boundary i.
+fn next(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures i < result && result <= len(s)
+  ensures is_char_boundary(s, result)
+{
+  let mut j: i64 = i + 1;
+  while j < len(s) && !is_char_boundary(s, j)
+    invariant i < j && j <= len(s)
+    decreases len(s) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+fn term_plain(state: i64, data: str) -> str ! alloc
+  requires 0 <= state && state < 12
+  requires len(data) <= 1_000_000_000_000
+  ensures len(result) <= len(data)
+{
+  let mut st: i64 = state;
+  let mut out: String = string_new();
+  let mut i: i64 = 0;
+  while i < len(data)
+    invariant 0 <= i && i <= len(data)
+    invariant 0 <= st && st < 12
+    invariant is_char_boundary(data, i)
+    invariant len(out) <= i
+    decreases len(data) - i
+  {
+    let j: i64 = next(data, i);
+    let t: i64 = trans(st, class(data, i));
+    st = t / 4;
+    let e: i64 = t % 4;
+    if e == 1 {
+      let piece: str = substr(data, i, j);
+      out = string_push_str(move out, piece);
+    }
+    if e == 2 {
+      out = string_push_str(move out, "\n");
+    }
+    i = j;
+  }
+  return string_to_str(out);
+}
+fn term_state(state: i64, data: str) -> i64
+  requires 0 <= state && state < 12
+  requires len(data) <= 1_000_000_000_000
+  ensures 0 <= result && result < 12
+{
+  let mut st: i64 = state;
+  let mut i: i64 = 0;
+  while i < len(data)
+    invariant 0 <= i && i <= len(data)
+    invariant 0 <= st && st < 12
+    invariant is_char_boundary(data, i)
+    decreases len(data) - i
+  {
+    st = trans(st, class(data, i)) / 4;
+    i = next(data, i);
+  }
+  return st;
+}
+
+struct Cut { start: i64, end: i64 }
+
+pub fn display_utf16_max() -> i64 { return 8000; }
+
+pub fn raw_policy_max() -> i64 { return 8000; }
+
+fn horizontal(b: i64) -> bool { return b == 32 || b == 9; }
+
+fn is_decoration(cp: i64) -> bool {
+  return cp == 9989 || cp == 10060 || cp == 9888 || cp == 10003 ||
+    cp == 10004 || cp == 10007 || cp == 10008 || cp == 8226 ||
+    cp == 9679 || cp == 10024 || cp == 128640 || cp == 127881 || cp == 128230;
+}
+
+fn decoration_cut(line: str) -> Cut
+  ensures 0 <= result.start && result.start <= result.end && result.end <= len(line)
+  ensures is_char_boundary(line, result.start) && is_char_boundary(line, result.end)
+{
+  let mut i: i64 = 0;
+  while i < len(line) && horizontal(line[i])
+    invariant 0 <= i && i <= len(line)
+    decreases len(line) - i
+  { i = i + 1; }
+  if i == len(line) || !is_char_boundary(line, i) { return Cut { start: 0, end: 0 }; }
+  let mut j: i64 = next(line, i);
+  let mut cp: i64 = 0;
+  if j - i == 3 {
+    cp = ((line[i] & 15) << 12) | ((line[i + 1] & 63) << 6) | (line[i + 2] & 63);
+  }
+  if j - i == 4 {
+    cp = ((line[i] & 7) << 18) | ((line[i + 1] & 63) << 12) |
+      ((line[i + 2] & 63) << 6) | (line[i + 3] & 63);
+  }
+  if !is_decoration(cp) || (j < len(line) && !horizontal(line[j])) {
+    return Cut { start: 0, end: 0 };
+  }
+  while j < len(line) && horizontal(line[j])
+    invariant i <= j && j <= len(line)
+    decreases len(line) - j
+  { j = j + 1; }
+  if !is_char_boundary(line, j) { return Cut { start: 0, end: 0 }; }
+  return Cut { start: i, end: j };
+}
+
+fn push_stripped(take out: String, line: str) -> String ! alloc
+  requires len(out) + len(line) <= 1_000_000_000_000
+  ensures len(result) <= len(out) + len(line)
+{
+  let cut: Cut = decoration_cut(line);
+  let mut result_buf: String = string_push_str(move out, subview(line, 0, cut.start));
+  result_buf = string_push_str(move result_buf, subview(line, cut.end, len(line)));
+  return move result_buf;
+}
+
+pub fn strip_decoration(line: str) -> String ! alloc
+  requires len(line) <= 1_000_000_000_000
+  ensures len(result) <= len(line)
+  ensures len(line) < 3 ==> string_eq(result, line)
+{
+  if len(line) < 3 { return string_from(line); }
+  let out: String = string_with_capacity(len(line));
+  return push_stripped(move out, line);
+}
+
+fn tail_start(text: str, budget: i64) -> i64
+  requires 0 <= budget
+  ensures 0 <= result && result <= len(text)
+  ensures is_char_boundary(text, result)
+  ensures len(text) <= budget ==> result == 0
+{
+  if len(text) <= budget { return 0; }
+  let mut end: i64 = len(text);
+  let mut left: i64 = budget;
+  while end > 0 && left > 0
+    invariant 0 <= end && end <= len(text)
+    invariant is_char_boundary(text, end)
+    invariant 0 <= left && left <= budget
+    decreases end
+  {
+    let mut start: i64 = end - 1;
+    while start > 0 && !is_char_boundary(text, start)
+      invariant 0 <= start && start < end
+      decreases start
+    { start = start - 1; }
+    let mut units: i64 = 1;
+    if end - start == 4 { units = 2; }
+    if units > left { break; }
+    left = left - units;
+    end = start;
+  }
+  return end;
+}
+
+fn utf16_units(text: str) -> i64
+  ensures 0 <= result && result <= len(text)
+{
+  let mut i: i64 = 0;
+  let mut units: i64 = 0;
+  while i < len(text)
+    invariant 0 <= units && units <= i && i <= len(text)
+    decreases len(text) - i
+  {
+    let j: i64 = next(text, i);
+    units = units + 1;
+    if j - i == 4 { units = units + 1; }
+    i = j;
+  }
+  return units;
+}
+
+pub fn trim_utf16_tail(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures len(text) <= display_utf16_max() ==> string_eq(result, text)
+{
+  let start: i64 = tail_start(text, display_utf16_max());
+  return string_from(subview(text, start, len(text)));
+}
+
+pub fn bounded_tail(current: str, piece: str) -> String ! alloc
+  requires len(current) + len(piece) <= 1_000_000_000_000
+  ensures len(result) <= len(current) + len(piece)
+  ensures len(piece) == 0 ==> string_eq(result, current)
+  ensures len(current) + len(piece) <= raw_policy_max() ==> len(result) == len(current) + len(piece)
+{
+  if len(piece) == 0 { return string_from(current); }
+  let budget: i64 = raw_policy_max();
+  let start: i64 = tail_start(piece, budget);
+  let mut current_start: i64 = len(current);
+  if start == 0 {
+    let units: i64 = utf16_units(piece);
+    if units <= budget { current_start = tail_start(current, budget - units); }
+  }
+  let mut out: String = string_with_capacity((len(current) - current_start) + (len(piece) - start));
+  out = string_push_str(move out, subview(current, current_start, len(current)));
+  out = string_push_str(move out, subview(piece, start, len(piece)));
+  return move out;
+}
+
+pub fn last_lines(text: str, count: i64) -> String ! alloc
+  requires count >= 0
+  ensures len(result) <= len(text)
+  ensures count == 0 ==> len(result) == 0
+  ensures count > 0 && len(text) == 1 && text[0] != 10 ==> len(result) == 1
+{
+  if count == 0 { return string_new(); }
+  let mut end: i64 = len(text);
+  while end > 0 && text[end - 1] == 10 && is_char_boundary(text, end - 1)
+    invariant 0 <= end && end <= len(text)
+    invariant is_char_boundary(text, end)
+    invariant len(text) == 1 && text[0] != 10 ==> end == 1
+    decreases end
+  { end = end - 1; }
+  let mut start: i64 = end;
+  let mut left: i64 = count;
+  while start > 0
+    invariant 0 <= start && start <= end
+    invariant 1 <= left
+    decreases start
+  {
+    if text[start - 1] == 10 && is_char_boundary(text, start) {
+      if left == 1 { return string_from(subview(text, start, end)); }
+      left = left - 1;
+    }
+    start = start - 1;
+  }
+  return string_from(subview(text, 0, end));
+}
+
+pub fn sanitize_display(data: str) -> String ! alloc
+  requires len(data) <= 1_000_000_000_000
+  ensures len(result) <= len(data)
+{
+  let plain: str = term_plain(0, data);
+  let mut out: String = string_with_capacity(len(plain));
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(plain)
+    invariant 0 <= start && start <= i && i <= len(plain)
+    invariant is_char_boundary(plain, start)
+    invariant len(out) <= start
+    decreases len(plain) - i
+  {
+    if plain[i] == 10 && is_char_boundary(plain, i) && is_char_boundary(plain, i + 1) {
+      out = push_stripped(move out, subview(plain, start, i));
+      out = string_push_str(move out, "\n");
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  out = push_stripped(move out, subview(plain, start, len(plain)));
+  let merged: str = string_into_str(move out);
+  let cut: i64 = tail_start(merged, display_utf16_max());
+  if cut == 0 { return str_into_string(move merged); }
+  return string_from(subview(merged, cut, len(merged)));
+}
