@@ -1576,22 +1576,20 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 if typed_vs.iter().any(|t| t == *line) {
                     return false;
                 }
-                if tuple_inputs {
-                    return !f.params.iter().any(|p| {
-                        let q = mangle(&p.name);
-                        if crate::llvmgen::host_opt_string(f, p) {
-                            return *line == format!("  call void @pruv_check_utf8(ptr %a.{q}.s, i64 %a.{q}.l)");
-                        }
-                        let check = match p.ty.as_str() {
-                            "str" => "pruv_check_utf8", "array_bool" => "pruv_check_bool", _ => return false,
-                        };
-                        *line == format!("  call void @{check}(ptr %a.{q}.a, i64 %a.{q}.n)")
-                    });
-                }
-                let x = line;
-                // only the `&str` / `&[bool]` argument checks go: an owned String (`%d.`) or a nested descriptor may come from a
-                // safe PruvOwned<u8> holding any bytes, so its UTF-8 check stays
-                !x.starts_with("  call void @pruv_check_bool(ptr %a.") && !x.starts_with("  call void @pruv_check_utf8(ptr %a.")})
+                // LG-LLVM-DEBT-3: only each typed `&str` / `&[bool]` / `Option<&str>` parameter's own check goes (an exact
+                // per-parameter match, with or without tuple inputs); an owned String (`%d.`), a nested descriptor or an
+                // enum's bool leaf keeps its check
+                !f.params.iter().any(|p| {
+                    let q = mangle(&p.name);
+                    if crate::llvmgen::host_opt_string(f, p) {
+                        return *line == format!("  call void @pruv_check_utf8(ptr %a.{q}.s, i64 %a.{q}.l)");
+                    }
+                    let check = match p.ty.as_str() {
+                        "str" => "pruv_check_utf8", "array_bool" => "pruv_check_bool", _ => return false,
+                    };
+                    *line == format!("  call void @{check}(ptr %a.{q}.a, i64 %a.{q}.n)")
+                })
+            })
             .collect();
         // LG-LLVM-DEBT-2: only the generated binding calls this entry; alwaysinline lets an LTO-linked host inline it
         // (its 14-argument glue was over the inline threshold, so every call paid a frame and spilled its arguments)

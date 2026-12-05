@@ -100,6 +100,11 @@ fn e2_diag(line: i64, col: i64, message: &str) -> String {
     format!("{E2_DIAG_TAG}{line}:{col}:{message}")
 }
 
+/// LGCF-L1: `v[i]` of a `Vec<String>` (a text element read in place by a runtime requires).
+fn is_vec_text_index(e: &Expr) -> bool {
+    matches!(e, Expr::Index(x) if expr_ty(&x.array).as_deref() == Some("vec<string>"))
+}
+
 /// Pruv's checked recursive vectors use an inline LLVM vector header.
 pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
     if t == "vec<f64>" { return Some("f64"); }
@@ -10202,6 +10207,39 @@ impl<'a> FnGen<'a> {
         Ok(())
     }
 
+    /// LGCF-L1/L2: the (data, len) bytes of a contract text: a Vec<String> element read in place (index checked as in
+    /// rs/rust), an owned String, or a str view (parameter, literal).
+    fn ctext(&mut self, e: &Expr) -> R<(String, String)> {
+        if let Expr::Index(x) = e {
+            if expr_ty(&x.array).as_deref() == Some("vec<string>") {
+                let ptr = self.cx(&x.array)?;
+                let h = self.op(format!("load {ARR}, ptr {ptr}"))?;
+                let vec = NativeVec::unpack(self, &h, false)?;
+                let i = self.cev(&x.index)?;
+                let ln = self.op(format!("zext i64 {} to i128", vec.len))?;
+                let ok = self.op(format!("icmp ult i128 {}, {ln}", i.a))?;
+                self.guard(&ok, Fail::Panic1("pruv_panic_undefined", "vector index out of range".to_string()), false)?;
+                let ii = self.op(format!("trunc i128 {} to i64", i.a))?;
+                let p = vec.slot(self, &lty("string"), &ii)?;
+                let data = self.op(format!("load ptr, ptr {p}"))?;
+                let lp = self.op(format!("getelementptr inbounds {ARR}, ptr {p}, i32 0, i32 1"))?;
+                let len = self.op(format!("load i64, ptr {lp}"))?;
+                return Ok((data, len));
+            }
+        }
+        if expr_ty(e).as_deref() == Some("string") {
+            let ptr = self.cx(e)?;
+            let h = self.op(format!("load {ARR}, ptr {ptr}"))?;
+            let vec = NativeVec::unpack(self, &h, false)?;
+            return Ok((vec.data, vec.len));
+        }
+        let v = self.cev(e)?;
+        if v.k != Kind::Arr {
+            return Err(format!("llvmgen: unsupported expression in requires: {:?}", e));
+        }
+        Ok((v.a, v.b))
+    }
+
     /// Value of a field path / variant_field whose root is an extended value: a buffer (arr), an extended value (ref)
     /// or a scalar-like value converted to its contract form.
     fn cload(&mut self, e: &Expr) -> R<V> {
@@ -10368,6 +10406,25 @@ impl<'a> FnGen<'a> {
                 let v = self.op(format!("icmp {} {} {}, {}", cmp, ty, l.a, r.a))?;
                 Ok(V::new(Kind::I1, v))
             }
+            Expr::Index(x) if is_vec_text_index(&x.array) => {
+                // LGCF-L1: a byte of a Vec<String> element, read in place
+                let (data, len) = self.ctext(&x.array)?;
+                let i = self.cev(&x.index)?;
+                let ln = self.op(format!("zext i64 {len} to i128"))?;
+                let ok = self.op(format!("icmp ult i128 {}, {ln}", i.a))?;
+                self.guard(&ok, und("array index out of range".to_string()), false)?;
+                let ii = self.op(format!("trunc i128 {} to i64", i.a))?;
+                let g = self.op(format!("getelementptr inbounds i8, ptr {data}, i64 {ii}"))?;
+                let byte = self.op(format!("load i8, ptr {g}"))?;
+                Ok(V::new(Kind::I128, self.op(format!("zext i8 {byte} to i128"))?))
+            }
+            Expr::Index(x) if expr_ty(&x.array).as_deref() == Some("vec<string>") => {
+                let (data, len) = self.ctext(e)?;
+                let mut view = V::with_b(Kind::Arr, data, len);
+                view.layout = "i8";
+                view.ty = Some(STR.into());
+                Ok(view)
+            }
             Expr::Index(x) if expr_ty(&x.array).as_deref() == Some("string") => {
                 let ptr = self.cx(e)?;
                 let byte = self.op(format!("load i8, ptr {ptr}"))?;
@@ -10529,6 +10586,46 @@ impl<'a> FnGen<'a> {
             Expr::Call(x) => {
                 let n = x.name.as_str();
                 let a = &x.args;
+                if crate::ast::ValueIf::matches(x) {
+                    // LGCF-L2 (R-6-2b): a branching i64 callee's expansion; only the chosen arm runs (as rs/rust's `if`)
+                    let c = self.cev(arg(a, 0)?)?;
+                    let then = self.label("cthen");
+                    let els = self.label("celse");
+                    let end = self.label("cend");
+                    self.condbr(&c.a, &then, &els)?;
+                    let mut arms = Vec::new();
+                    for (label, arm) in [(&then, arg(a, 1)?), (&els, arg(a, 2)?)] {
+                        self.place(label);
+                        let v = self.cev(arm)?;
+                        arms.push((v, self.cur.clone()));
+                        self.br(&end)?;
+                    }
+                    self.place(&end);
+                    let [(t, tb), (f, fb)] = arms.as_slice() else { unreachable!() };
+                    if t.k != f.k || !matches!(t.k, Kind::I128 | Kind::I1 | Kind::F64) {
+                        return Err(format!("llvmgen: unsupported expression in requires: {:?}", e));
+                    }
+                    let r = self.op(format!("phi {} [ {}, %{tb} ], [ {}, %{fb} ]", t.k.name(), t.a, f.a))?;
+                    return Ok(V::new(t.k.clone(), r));
+                }
+                if n == "string_eq" {
+                    // LGCF-L2 (R-6-2c): byte equality of two texts, as the body's string_eq
+                    let (pa, la) = self.ctext(arg(a, 0)?)?;
+                    let (pb, lb) = self.ctext(arg(a, 1)?)?;
+                    let equal = self.op(format!("icmp eq i64 {la}, {lb}"))?;
+                    let nonempty = self.op(format!("icmp ne i64 {la}, 0"))?;
+                    let compare = self.op(format!("and i1 {equal}, {nonempty}"))?;
+                    let start = self.cur.clone();
+                    let cmp = self.label("cstrcmp");
+                    let done = self.label("cstrdone");
+                    self.condbr(&compare, &cmp, &done)?;
+                    self.place(&cmp);
+                    let same = self.eqr_mem(&pa, &pb, &la, 1)?;
+                    let cmp_end = self.cur.clone();
+                    self.br(&done)?;
+                    self.place(&done);
+                    return Ok(V::new(Kind::I1, self.op(format!("phi i1 [{equal}, %{start}], [{same}, %{cmp_end}]"))?));
+                }
                 if let Some(v) = self.float_call(x, true)? { return Ok(v); }
                 if crate::intwidth::of(n).is_some() {
                     // Widening casts preserve the mathematical integer used in contracts.
@@ -10660,6 +10757,11 @@ impl<'a> FnGen<'a> {
                 }
                 if n == "len" {
                     let operand = arg(a, 0)?;
+                    if is_vec_text_index(operand) {
+                        // LGCF-L1 (R-6-2d): len(v[i]) of a Vec<String> element, read in place
+                        let (_, len) = self.ctext(operand)?;
+                        return Ok(V::new(Kind::I128, self.op(format!("zext i64 {len} to i128"))?));
+                    }
                     if expr_ty(operand).as_deref().and_then(native_vec_elem).is_some() {
                         let ptr = self.cx(operand)?;
                         let header = native_vec_header(expr_ty(operand).as_deref().is_some_and(native_deque));
@@ -13873,7 +13975,52 @@ fn decode_llvm_error(s: String) -> crate::codegen::GenError {
 /// whole `p` passed to a user function parameter that qualifies in turn. Then the `__typed` entry drops its per-element
 /// 2^40 length scan and every function of the closure checks that bound at its `vec_get` reads instead (an element the
 /// program never reads cannot change its result). The raw entry keeps its full descriptor / UTF-8 scan.
-fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> HashSet<(String, String)> {
+/// LGLLVM6-V1: a top-level `requires` conjunct `forall k in 0..len(q): ... len(q[k]) <= C ...` with C <= 2^40 (or `<`
+/// C + 1). The checked entry evaluates it exactly (i128) before the body, so it carries the host's per-element 2^40 bound.
+fn requires_bound_elems(f: &Function, q: &str) -> bool {
+    fn conj<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+        match e {
+            Expr::Binary(b) if b.op == "&&" => { conj(&b.left, out); conj(&b.right, out); }
+            _ => out.push(e),
+        }
+    }
+    let lit = |e: &Expr| match e { Expr::IntLit(l) => l.value.parse::<i128>().ok(), _ => None };
+    let is_q = |e: &Expr| matches!(e, Expr::Var(v) if v.name == q);
+    let len_of = |e: &Expr, k: &str| matches!(e, Expr::Call(c) if c.name == "len" && c.args.len() == 1
+        && matches!(&c.args[0], Expr::Index(x) if is_q(&x.array) && matches!(&*x.index, Expr::Var(v) if v.name == k)));
+    let mut top = Vec::new();
+    for r in &f.requires {
+        conj(r, &mut top);
+    }
+    // the range may be `len(r)` of any `r` a top-level `len(a) == len(b)` chain ties to `q`
+    let len_var = |e: &Expr| match e {
+        Expr::Call(c) if c.name == "len" && c.args.len() == 1 => match &c.args[0] { Expr::Var(v) => Some(v.name.clone()), _ => None },
+        _ => None,
+    };
+    let mut same: Vec<String> = vec![q.to_string()];
+    loop {
+        let before = same.len();
+        for e in &top {
+            if let Expr::Binary(b) = e {
+                if let (true, Some(l), Some(r)) = (b.op == "==", len_var(&b.left), len_var(&b.right)) {
+                    if same.contains(&l) && !same.contains(&r) { same.push(r); } else if same.contains(&r) && !same.contains(&l) { same.push(l); }
+                }
+            }
+        }
+        if same.len() == before { break; }
+    }
+    top.iter().any(|e| match e {
+        Expr::Quant(x) if x.kind == "forall" && lit(&x.lo) == Some(0) && len_var(&x.hi).is_some_and(|r| same.contains(&r)) => {
+            let mut inner = Vec::new();
+            conj(&x.body, &mut inner);
+            inner.iter().any(|b| matches!(b, Expr::Binary(b) if len_of(&b.left, &x.var)
+                && lit(&b.right).is_some_and(|c| if b.op == "<=" { c <= 1i128 << 40 } else { b.op == "<" && c <= (1i128 << 40) + 1 })))
+        }
+        _ => false,
+    })
+}
+
+fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bool) -> HashSet<(String, String)> {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
     let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     let plain = |f: &Function, q: &str| -> bool {
@@ -13881,15 +14028,19 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> HashSet<(Strin
             && f.params.iter().any(|p| p.name == q && p.ty == "vec<string>" && !p.take && p.mode_pos.is_none() && !p.by_ref)
     };
     // the callee parameters `q` is passed to whole, or None when some mention does not qualify
-    let local = |f: &Function, q: &str| -> Option<Vec<(String, String)>> {
+    // `bounded`: the root entry's checked requires bounds every element (requires_bound_elems), so contracts may read
+    // `q[k]` too
+    let local = |f: &Function, q: &str, bounded: bool| -> Option<Vec<(String, String)>> {
         let (mut total, mut ok, mut bad) = (0usize, 0usize, false);
         let mut edges = Vec::new();
+        let in_contract = std::cell::Cell::new(true);
         let mut visit = |n: Node<'_>| match n {
             Node::Let(l) if l.name == q => bad = true,
             Node::ForMap(_) | Node::Let(_) => {}
             Node::Expr(e) => match e {
                 Expr::Var(v) if v.name == q => total += 1,
                 Expr::Move(v) if v.name == q => total += 1,
+                Expr::Index(x) if bounded && in_contract.get() && matches!(&*x.array, Expr::Var(v) if v.name == q) => ok += 1,
                 Expr::Call(c) => {
                     let whole = |a: &Expr| matches!(a, Expr::Var(v) if v.name == q) || matches!(a, Expr::Move(v) if v.name == q);
                     if (c.name == "len" && c.args.len() == 1 || c.name == "vec_get" && c.ty.as_deref() == Some("str"))
@@ -13918,6 +14069,7 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> HashSet<(Strin
         for e in f.requires.iter().chain(f.ensures.iter()) {
             walk_expr(e, &mut visit);
         }
+        in_contract.set(false);
         walk_stmts(&f.body, &mut visit);
         (!bad && ok == total).then_some(edges)
     };
@@ -13927,13 +14079,14 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> HashSet<(Strin
             if !plain(f, &p.name) || !host_vec_string(f, p) {
                 continue;
             }
+            let bounded = !trust_callers && requires_bound_elems(f, &p.name);
             let mut closure: Vec<(String, String)> = vec![(f.name.clone(), p.name.clone())];
             let mut i = 0;
             let mut fine = true;
             while i < closure.len() {
                 let (fname, q) = closure[i].clone();
                 i += 1;
-                match fns.get(fname.as_str()).filter(|g| plain(g, &q)).and_then(|g| local(g, &q)) {
+                match fns.get(fname.as_str()).filter(|g| plain(g, &q)).and_then(|g| local(g, &q, bounded)) {
                     Some(edges) => {
                         for e in edges {
                             if !closure.contains(&e) {
@@ -14020,7 +14173,7 @@ fn gen_llvm_body(
     };
     if verified {
         let entries: HashSet<String> = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).map(|(f, _)| f.name.clone()).collect();
-        m.lazy_elems = lazy_elem_params(prog, &entries);
+        m.lazy_elems = lazy_elem_params(prog, &entries, trust_callers);
     }
     m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
     // L-LG13: a taken Vec<String> is restored to the host on a failing check like a record vector

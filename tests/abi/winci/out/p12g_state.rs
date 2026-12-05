@@ -166,6 +166,15 @@ pub mod pruv_owned {
             unsafe { pruv_owned_check_v1(&raw, Self::SIZE, Self::ALIGN) };
             Self { raw, element: ::std::marker::PhantomData }
         }
+
+        /// # Safety
+        /// `raw` is a descriptor the linked Pruv code built and hands over (a result or result field). LG-LLVM-DEBT-3:
+        /// pruv_owned_alloc_v1 bounds cap <= 2^40 and the byte size, push keeps len <= cap, data is null exactly when
+        /// cap is 0, and Pruv typing keeps the values valid T, so pruv_owned_check_v1 would add nothing.
+        #[doc(hidden)]
+        pub unsafe fn from_pruv(raw: PruvOwnedRaw) -> Self {
+            Self { raw, element: ::std::marker::PhantomData }
+        }
     }
 
     impl<T> Drop for PruvOwned<T> {

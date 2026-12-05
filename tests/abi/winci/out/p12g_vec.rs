@@ -130,6 +130,15 @@ pub mod pruv_owned {
             unsafe { pruv_owned_check_v1(&raw, Self::SIZE, Self::ALIGN) };
             Self { raw, element: ::std::marker::PhantomData }
         }
+
+        /// # Safety
+        /// `raw` is a descriptor the linked Pruv code built and hands over (a result or result field). LG-LLVM-DEBT-3:
+        /// pruv_owned_alloc_v1 bounds cap <= 2^40 and the byte size, push keeps len <= cap, data is null exactly when
+        /// cap is 0, and Pruv typing keeps the values valid T, so pruv_owned_check_v1 would add nothing.
+        #[doc(hidden)]
+        pub unsafe fn from_pruv(raw: PruvOwnedRaw) -> Self {
+            Self { raw, element: ::std::marker::PhantomData }
+        }
     }
 
     impl<T: Copy> Drop for PruvOwned<T> {
@@ -169,7 +178,7 @@ pub fn keep(v: pruv_owned::PruvOwned<i64>) -> pruv_owned::PruvOwned<i64> {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
         pruv_abi_keep(&mut v.into_raw(), &mut pruv__out);
-        pruv_owned::PruvOwned::from_raw(pruv__out)
+        pruv_owned::PruvOwned::from_pruv(pruv__out)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -185,7 +194,7 @@ pub fn made() -> pruv_owned::PruvOwned<i64> {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
         pruv_abi_made(&mut pruv__out);
-        pruv_owned::PruvOwned::from_raw(pruv__out)
+        pruv_owned::PruvOwned::from_pruv(pruv__out)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -201,7 +210,7 @@ pub fn keep_bits(v: pruv_owned::PruvOwned<bool>) -> pruv_owned::PruvOwned<bool> 
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
         pruv_abi_keep_bits(&mut v.into_raw(), &mut pruv__out);
-        pruv_owned::PruvOwned::from_raw(pruv__out)
+        pruv_owned::PruvOwned::from_pruv(pruv__out)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]

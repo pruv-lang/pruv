@@ -125,6 +125,15 @@ pub mod pruv_owned {
             unsafe { pruv_owned_check_v1(&raw, Self::SIZE, Self::ALIGN) };
             Self { raw, element: ::std::marker::PhantomData }
         }
+
+        /// # Safety
+        /// `raw` is a descriptor the linked Pruv code built and hands over (a result or result field). LG-LLVM-DEBT-3:
+        /// pruv_owned_alloc_v1 bounds cap <= 2^40 and the byte size, push keeps len <= cap, data is null exactly when
+        /// cap is 0, and Pruv typing keeps the values valid T, so pruv_owned_check_v1 would add nothing.
+        #[doc(hidden)]
+        pub unsafe fn from_pruv(raw: PruvOwnedRaw) -> Self {
+            Self { raw, element: ::std::marker::PhantomData }
+        }
     }
 
     impl<T: Copy> Drop for PruvOwned<T> {
@@ -357,7 +366,7 @@ pub(crate) fn rs_ser(tt: &TypeTable, ty: &str, expr: &str, arr: &str, off: i64, 
 /// Rust expression that rebuilds a ty value from the word array `arr` at `off` (safe constructors only).
 pub(crate) fn rs_de(tt: &TypeTable, ty: &str, arr: &str, off: i64) -> Result<String, String> {
     if crate::llvmgen::tuple_descriptor(tt,ty) {
-        return Ok(format!("pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw {{ data: {arr}[{off}] as *mut _, len: {arr}[{off}+1], cap: {arr}[{off}+2] }})"));
+        return Ok(format!("pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw {{ data: {arr}[{off}] as *mut _, len: {arr}[{off}+1], cap: {arr}[{off}+2] }})"));
     }
     if crate::intwidth::is_narrow(ty) {
         return Ok(format!("{}[{}] as {}", arr, off, ty));
@@ -1302,7 +1311,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         } else if crate::llvmgen::host_descriptor(&tt, &f.ret) {
             body.push("let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };".into());
             body.push(format!("{callo};"));
-            body.push("pruv_owned::PruvOwned::from_raw(pruv__out)".into());
+            body.push("pruv_owned::PruvOwned::from_pruv(pruv__out)".into());
         } else if let Some(kind) = crate::llvmgen::host_map_ret(f) {
             // LG-MAP-L3 (LG16-L2): packed entries; each key / String value adopts its Pruv buffer, then the entry buffer
             // (n entries of 4 or 6 words, Pruv-allocated) is freed

@@ -1,0 +1,20 @@
+// spec: R-6f-9 accept
+// LGLLVM6-V1: a host entry whose checked requires bounds every element of a read Vec<String> (`forall k in
+// 0..len(v): len(v[k]) <= C`, C <= 2^40, the range may be a `len` tied to `v` by `len(a) == len(b)`) carries the
+// per-element 2^40 fact, so its `__typed` entry has no length loop even though the contract reads `v[k]`.
+pub fn pair_len(names: Vec<String>, paths: Vec<String>) -> i64
+  requires len(paths) == len(names) && len(names) <= 1000
+  requires forall k in 0..len(names): (len(names[k]) <= 16 && len(paths[k]) <= 16)
+  ensures result >= 0 && result <= 32000
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names) && 0 <= n && n <= 32 * i
+    decreases len(names) - i
+  {
+    n = n + len(vec_get::<String>(names, i)) + len(vec_get::<String>(paths, i));
+    i = i + 1;
+  }
+  return n;
+}

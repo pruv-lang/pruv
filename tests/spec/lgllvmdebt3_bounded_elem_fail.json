@@ -1,0 +1,15 @@
+{
+  "backend": "llvm",
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 101,
+    "stderr_contains": "requires",
+    "ll_absent": [
+      "%field.names.0.np = getelementptr",
+      "%field.paths.0.np = getelementptr"
+    ]
+  }
+}

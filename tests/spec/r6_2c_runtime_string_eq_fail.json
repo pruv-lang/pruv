@@ -1,0 +1,9 @@
+{
+  "flags": ["--no-verify"],
+  "run": {
+    "backends": ["llvm"],
+    "exit": 101,
+    "flags_matrix": [["--no-verify"]],
+    "stderr_contains": "requires"
+  }
+}
