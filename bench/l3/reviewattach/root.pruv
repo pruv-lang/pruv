@@ -1,0 +1,210 @@
+pub struct Span { lo: i64, hi: i64 }
+
+pub fn line_spans(text: str, doc: bool) -> Vec<Span> ! alloc
+    requires len(text) < 1099511627776
+    ensures 1 <= len(result) && len(result) <= len(text) + 1
+    ensures len(text) == 0 ==> len(result) == 1 && result[0].lo == 0 && result[0].hi == 0
+    ensures forall j in 0..len(result): 0 <= result[j].lo && result[j].lo <= result[j].hi && result[j].hi <= len(text)
+        && is_char_boundary(text, result[j].lo) && is_char_boundary(text, result[j].hi)
+{
+    let mut spans: Vec<Span> = vec_new::<Span>();
+    let mut start: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(text)
+        invariant 0 <= len(spans) && len(spans) <= start && start <= i && i <= len(text)
+        invariant start == 0 || len(spans) > 0
+        invariant is_char_boundary(text, start)
+        invariant forall j in 0..len(spans): 0 <= spans[j].lo && spans[j].lo <= spans[j].hi && spans[j].hi <= len(text)
+            && is_char_boundary(text, spans[j].lo) && is_char_boundary(text, spans[j].hi)
+        decreases len(text) - i
+    {
+        let byte: i64 = text[i];
+        if byte == 13 || byte == 10 {
+            spans = vec_push::<Span>(move spans, Span { lo: start, hi: i });
+            i = i + 1;
+            if byte == 13 && i < len(text) && text[i] == 10 {
+                i = i + 1;
+            }
+            start = i;
+        } else {
+            i = i + 1;
+        }
+    }
+    if !doc || start == 0 || start < len(text) {
+        spans = vec_push::<Span>(move spans, Span { lo: start, hi: len(text) });
+    }
+    return move spans;
+}
+
+fn clamp(index: i64, n: i64) -> i64
+    requires n >= 0
+    ensures (index) < 0 ==> result == 0
+    ensures (index) > n ==> result == n
+    ensures 0 <= (index) && (index) <= n ==> result == (index)
+    ensures 0 <= result && result <= n
+{
+    return if index < 0 { 0 } else if index > n { n } else { index };
+}
+
+pub fn context_of(n: i64, from: i64, to: i64) -> (i64, i64, i64, i64)
+    requires 0 <= n && 1 <= from && 0 <= to && to <= 9007199254740991
+    ensures (from - 3) < 0 ==> result.0 == 0
+    ensures (from - 3) > n ==> result.0 == n
+    ensures 0 <= (from - 3) && (from - 3) <= n ==> result.0 == (from - 3)
+    ensures (from - 1) < 0 ==> result.1 == 0
+    ensures (from - 1) > n ==> result.1 == n
+    ensures 0 <= (from - 1) && (from - 1) <= n ==> result.1 == (from - 1)
+    ensures (to) < 0 ==> result.2 == 0
+    ensures (to) > n ==> result.2 == n
+    ensures 0 <= (to) && (to) <= n ==> result.2 == (to)
+    ensures (to + 2) < 0 ==> result.3 == 0
+    ensures (to + 2) > n ==> result.3 == n
+    ensures 0 <= (to + 2) && (to + 2) <= n ==> result.3 == (to + 2)
+{
+    return (clamp(from - 3, n), clamp(from - 1, n), clamp(to, n), clamp(to + 2, n));
+}
+
+fn same_line(a: str, x: Span, b: str, y: Span) -> bool
+    requires 0 <= x.lo && x.lo <= x.hi && x.hi <= len(a)
+        && is_char_boundary(a, x.lo) && is_char_boundary(a, x.hi)
+    requires 0 <= y.lo && y.lo <= y.hi && y.hi <= len(b)
+        && is_char_boundary(b, y.lo) && is_char_boundary(b, y.hi)
+    ensures result == (x.hi - x.lo == y.hi - y.lo
+        && (forall j in 0..x.hi - x.lo: a[x.lo + j] == b[y.lo + j]))
+{
+    return string_eq(subview(a, x.lo, x.hi), subview(b, y.lo, y.hi));
+}
+
+fn same_context(doc: str, lines: Vec<Span>, at: i64, context: Vec<String>, lo: i64, hi: i64) -> bool
+    requires 0 <= lo && lo <= hi && hi <= len(context)
+    requires 0 <= at && at + (hi - lo) <= len(lines)
+    requires forall j in 0..len(lines): 0 <= lines[j].lo && lines[j].lo <= lines[j].hi && lines[j].hi <= len(doc)
+        && is_char_boundary(doc, lines[j].lo) && is_char_boundary(doc, lines[j].hi)
+    ensures lo == hi ==> result
+{
+    let mut i: i64 = lo;
+    while i < hi
+        invariant lo <= i && i <= hi
+        decreases hi - i
+    {
+        let text: ref str = vec_get::<String>(context, i);
+        if !same_line(doc, vec_get::<Span>(lines, at + (i - lo)), text, Span { lo: 0, hi: len(text) }) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn unique(doc: str, lines: Vec<Span>, text: str, range: Vec<Span>,
+          before: Vec<String>, bl: i64, bh: i64,
+          after: Vec<String>, al: i64, ah: i64) -> i64
+    requires 0 <= bl && bl <= bh && bh <= len(before) && 0 <= al && al <= ah && ah <= len(after)
+    requires 1 <= len(range)
+    requires forall j in 0..len(lines): 0 <= lines[j].lo && lines[j].lo <= lines[j].hi && lines[j].hi <= len(doc)
+        && is_char_boundary(doc, lines[j].lo) && is_char_boundary(doc, lines[j].hi)
+    requires forall j in 0..len(range): 0 <= range[j].lo && range[j].lo <= range[j].hi && range[j].hi <= len(text)
+        && is_char_boundary(text, range[j].lo) && is_char_boundary(text, range[j].hi)
+    ensures 0 <= result && (result > 0 ==> result + len(range) - 1 <= len(lines))
+    ensures len(doc) == 0 && len(text) == 0 && len(lines) == 1 && len(range) == 1 && bh == bl && ah == al ==> result == 1
+    ensures bh - bl + len(range) + (ah - al) > len(lines) ==> result == 0
+{
+    let size: i64 = len(range);
+    let mut at: i64 = bh - bl;
+    let mut found: i64 = 0;
+    while at + size + (ah - al) <= len(lines)
+        invariant bh - bl <= at && at <= 1099511627776 + 1
+        invariant 0 <= found && found <= at && (found > 0 ==> found + size - 1 <= len(lines))
+        invariant bh - bl + size + (ah - al) > len(lines) ==> found == 0
+        invariant len(doc) == 0 && len(text) == 0 && len(lines) == 1 && len(range) == 1 && bh == bl && ah == al ==> (at == 0 || found == 1)
+        decreases 1099511627776 + 1 - at
+    {
+        let mut i: i64 = 0;
+        while i < size
+            invariant 0 <= i && i <= size
+            decreases size - i
+        {
+            if !same_line(doc, vec_get::<Span>(lines, at + i), text, vec_get::<Span>(range, i)) { break; }
+            i = i + 1;
+        }
+        if i == size && same_context(doc, lines, at - (bh - bl), before, bl, bh)
+            && same_context(doc, lines, at + size, after, al, ah)
+        {
+            if found != 0 { return 0; }
+            found = at + 1;
+        }
+        at = at + 1;
+    }
+    return found;
+}
+
+pub fn find_unique(doc: str, text: str, before: Vec<String>, after: Vec<String>) -> i64 ! alloc
+    requires len(doc) < 1099511627776 && len(text) < 1099511627776
+    ensures 0 <= result && result <= len(doc) + 1
+    ensures len(doc) == 0 && len(text) == 0 && len(before) == 0 && len(after) == 0 ==> result == 1
+    ensures len(before) + len(after) > len(doc) ==> result == 0
+{
+    let lines: Vec<Span> = line_spans(doc, true);
+    let range: Vec<Span> = line_spans(text, false);
+    return unique(doc, lines, text, range, before, 0, len(before), after, 0, len(after));
+}
+
+fn action(start: i64, status: i64) -> i64
+    ensures start == 0 && status == 2 ==> result == 2
+    ensures start == 0 && status != 2 ==> result == 1
+    ensures start != 0 && status == 3 ==> result == 3
+    ensures start != 0 && status != 3 ==> result == 0
+{
+    return if start == 0 {
+        if status == 2 { 2 } else { 1 }
+    } else if status == 3 { 3 } else { 0 };
+}
+
+pub fn reattach(doc: str, texts: Vec<String>, before: Vec<String>, before_ends: [i64],
+                after: Vec<String>, after_ends: [i64], statuses: [i64]) -> Vec<i64> ! alloc
+    requires len(doc) < 1099511627776 && len(texts) <= 274877906944
+    requires len(before_ends) == len(texts) && len(after_ends) == len(texts) && len(statuses) == len(texts)
+    ensures len(result) == 0 || len(result) == 4 * len(texts)
+    ensures len(texts) == 1 && 0 <= before_ends[0] && before_ends[0] <= len(before)
+        && 0 <= after_ends[0] && after_ends[0] <= len(after) && len(texts[0]) < 1099511627776 ==> len(result) == 4
+    ensures len(doc) == 0 && len(texts) == 1 && len(texts[0]) == 0
+        && before_ends[0] == 0 && after_ends[0] == 0 ==> result[0] == 1 && result[1] == 1 && result[2] == 1
+        && (statuses[0] == 3 ==> result[3] == 3) && (statuses[0] != 3 ==> result[3] == 0)
+{
+    let lines: Vec<Span> = line_spans(doc, true);
+    let mut result: Vec<i64> = vec_new::<i64>();
+    let mut bl: i64 = 0;
+    let mut al: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(texts)
+        invariant 0 <= i && i <= len(texts) && len(result) == 4 * i
+        invariant 0 <= bl && bl <= len(before) && 0 <= al && al <= len(after)
+        invariant i == 0 ==> bl == 0 && al == 0
+        invariant i == 1 && len(doc) == 0 && len(texts) == 1 && len(texts[0]) == 0
+        && before_ends[0] == 0 && after_ends[0] == 0 ==> result[0] == 1 && result[1] == 1 && result[2] == 1
+        && (statuses[0] == 3 ==> result[3] == 3) && (statuses[0] != 3 ==> result[3] == 0)
+        decreases len(texts) - i
+    {
+        let b: i64 = before_ends[i];
+        let a: i64 = after_ends[i];
+        if b < bl || b > len(before) || a < al || a > len(after) {
+            return vec_new::<i64>();
+        }
+        let bh: i64 = b;
+        let ah: i64 = a;
+        let text: ref str = vec_get::<String>(texts, i);
+        if len(text) >= 1099511627776 { return vec_new::<i64>(); }
+        let range: Vec<Span> = line_spans(text, false);
+        let start: i64 = unique(doc, lines, text, range, before, bl, bh, after, al, ah);
+        let end: i64 = if start == 0 { 0 } else { start + len(range) - 1 };
+        let verified: i64 = if start == 0 { 0 } else { 1 };
+        result = vec_push::<i64>(move result, start);
+        result = vec_push::<i64>(move result, end);
+        result = vec_push::<i64>(move result, verified);
+        result = vec_push::<i64>(move result, action(start, statuses[i]));
+        bl = bh;
+        al = ah;
+        i = i + 1;
+    }
+    return move result;
+}
