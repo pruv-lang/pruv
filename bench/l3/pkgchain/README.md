@@ -115,3 +115,18 @@ removing them there. The `requires` stays because the index proofs need it.
 Why the unchecked body is faster than hand Rust was not investigated.
 `chain_label` also has an element `forall` on name lengths; its share of that
 cell was not isolated (the smoke cell has four names).
+
+## Perf (PC Linux, REMEAS-6, K=5)
+
+Measured 2026-12-06, tree df12298f (main 901fe8c7 plus the lairimport harness line), `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 12.4-21.6 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | chain_of L | 1.393 (1.381-1.412) | over hand in every run |
+| rs/rust | is_source_root L | 0.533 (0.528-0.538) | at or under hand |
+| rs/rust | note_changed L | 1.122 (1.063-1.135) | over hand in every run |
+| rs/rust | chain_label M | 1.246 (1.229-1.294) | over hand in every run |
+| rs/llvm | chain_of L | 2.000 (1.985-2.019) | over hand in every run |
+| rs/llvm | is_source_root L | 0.615 (0.603-0.627) | at or under hand |
+| rs/llvm | chain_label M | 1.338 (1.324-1.370) | over hand in every run |

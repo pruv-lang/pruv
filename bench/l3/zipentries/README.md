@@ -22,3 +22,19 @@ The host supplies file I/O and raw DEFLATE. Both ports call the byte validator
 `valid_utf8` because Pruv reserves `utf8_valid`. Constant fns and parallel
 columns follow LMAPAL-G2, LMAPGM-G1, LMAPGN-G1, and LMAPEZ-C2. Hand byte walks
 use u8 and usize (LMAPHE-S1).
+
+## Perf (PC Linux, REMEAS-6, K=5)
+
+Measured 2026-12-06, tree df12298f (main 901fe8c7 plus the lairimport harness line), `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 2.6-11.8 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | read_entries L | 0.840 (0.810-0.850) | at or under hand |
+| rs/rust | read_entries M | 0.910 (0.870-0.940) | at or under hand |
+| rs/rust | find_end_record L | 0.700 (0.700-0.730) | at or under hand |
+| rs/rust | check_extra M | 0.490 (0.490-0.510) | at or under hand |
+| rs/llvm | read_entries L | 0.990 (0.950-1.010) | noise band (under median) |
+| rs/llvm | read_entries M | 0.950 (0.890-0.970) | at or under hand |
+| rs/llvm | find_end_record L | 0.680 (0.680-0.690) | at or under hand |
+| rs/llvm | check_extra M | 0.490 (0.470-0.510) | at or under hand |

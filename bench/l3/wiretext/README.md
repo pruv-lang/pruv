@@ -58,3 +58,23 @@ differences and 5/5 mutants killed on both back ends.
 
 rs/llvm `legacy_pick` last / missing are over 1.5x and stay off the gate (LMAPCD-P1 / LMAPCI-P1 literal compare,
 LMAPHB-P1 entry call across objects).
+
+## Perf (PC Linux, REMEAS-6, K=4)
+
+Measured 2026-12-06, tree df12298f (main 901fe8c7 plus the lairimport harness line), `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 2.2-10.9 at run start (loaded: 3 of 4 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | render-L | 0.951 (0.932-0.961) | at or under hand |
+| rs/rust | render-M | 0.996 (0.963-1.005) | noise band (under median) |
+| rs/rust | legacy-first-M | 0.992 (0.977-1.023) | noise band (under median) |
+| rs/rust | legacy-last-M | 1.026 (1.003-1.039) | over hand in every run |
+| rs/rust | legacy-missing-M | 0.996 (0.989-1.011) | noise band (under median) |
+| rs/rust | valid-M | 1.039 (1.039-1.041) | over hand in every run |
+| rs/llvm | render-L | 1.137 (1.130-1.140) | over hand in every run |
+| rs/llvm | render-M | 1.172 (1.159-1.179) | over hand in every run |
+| rs/llvm | legacy-first-M | 1.027 (1.018-1.040) | over hand in every run |
+| rs/llvm | legacy-last-M | 1.614 (1.540-1.631) | over hand in every run |
+| rs/llvm | legacy-missing-M | 1.536 (1.500-1.606) | over hand in every run |
+| rs/llvm | valid-M | 1.236 (1.216-1.254) | over hand in every run |

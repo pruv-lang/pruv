@@ -102,3 +102,19 @@ It rejects non-positive dimensions and returns the input copy for non-finite
 sigma. These cases have a separate host spec in the judge. Lair can return
 an empty or zero-padded array or throw for non-positive dimensions, and
 positive infinity can produce NaN radii and non-terminating window loops.
+
+## Perf (PC Linux, REMEAS-6, K=5)
+
+Measured 2026-12-06, tree df12298f (main 901fe8c7 plus the lairimport harness line), `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 54.4-77.4 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | blur_bitmap_L | 0.752 (0.670-0.873) | at or under hand |
+| rs/rust | blur_bitmap_M | 0.835 (0.789-0.922) | at or under hand |
+| rs/rust | box_horizontal_L | 0.778 (0.620-0.909) | at or under hand |
+| rs/rust | box_vertical_L | 0.865 (0.771-1.143) | noise band (under median) |
+| rs/llvm | blur_bitmap_L | 0.794 (0.726-1.002) | noise band (under median) |
+| rs/llvm | blur_bitmap_M | 0.891 (0.744-1.524) | noise band (under median) |
+| rs/llvm | box_horizontal_L | 0.690 (0.585-0.874) | at or under hand |
+| rs/llvm | box_vertical_L | 0.925 (0.764-1.012) | noise band (under median) |
