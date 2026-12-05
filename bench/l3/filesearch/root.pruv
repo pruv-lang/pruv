@@ -1,0 +1,304 @@
+fn max_matches() -> i64
+  ensures result == 200
+{ return 200; }
+
+fn recent_files() -> i64
+  ensures result == 100
+{ return 100; }
+
+fn space_width(b: [u8], i: i64) -> i64
+  requires 0 <= i && i < len(b)
+  ensures 0 <= result && result <= 3 && i + result <= len(b)
+{
+  let c: u8 = b[i];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && i + 1 < len(b) && b[i + 1] == 160 { return 2; }
+  if i + 2 >= len(b) { return 0; }
+  let x: u8 = b[i + 1];
+  let y: u8 = b[i + 2];
+  if (c == 225 && x == 154 && y == 128)
+    || (c == 226 && x == 128 && y >= 128 && (y <= 138 || y == 168 || y == 169 || y == 175))
+    || (c == 226 && x == 129 && y == 159)
+    || (c == 227 && x == 128 && y == 128)
+    || (c == 239 && x == 187 && y == 191)
+  { return 3; }
+  return 0;
+}
+
+// Consecutive offsets are the start and exclusive end of a term.
+fn term_offsets(q: [u8]) -> Vec<i64> ! alloc
+  requires len(q) < 549755813888
+  ensures len(result) <= 2 * len(q)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] <= len(q)
+  ensures forall k in 1..len(result): result[k - 1] <= result[k]
+{
+  let mut terms: Vec<i64> = vec_new::<i64>();
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(q)
+    invariant 0 <= start && start <= i && i <= len(q)
+    invariant len(terms) <= 2 * start
+    invariant forall k in 0..len(terms): 0 <= terms[k] && terms[k] <= start
+    invariant forall k in 1..len(terms): terms[k - 1] <= terms[k]
+    decreases len(q) - i
+  {
+    let width: i64 = space_width(q, i);
+    if width == 0 {
+      i = i + 1;
+    } else {
+      if start < i {
+        terms = vec_push::<i64>(move terms, start);
+        terms = vec_push::<i64>(move terms, i);
+      }
+      i = i + width;
+      start = i;
+    }
+  }
+  if start < i {
+    terms = vec_push::<i64>(move terms, start);
+    terms = vec_push::<i64>(move terms, i);
+  }
+  return move terms;
+}
+
+fn includes(b: [u8], q: [u8], start: i64, end: i64) -> bool
+  requires 0 <= start && start <= end && end <= len(q)
+{
+  let width: i64 = end - start;
+  if width > len(b) { return false; }
+  let mut i: i64 = 0;
+  while i <= len(b) - width
+    invariant 0 <= i && i <= len(b) - width + 1
+    decreases len(b) - width + 1 - i
+  {
+    let mut j: i64 = 0;
+    while j < width && b[i + j] == q[start + j]
+      invariant 0 <= j && j <= width
+      decreases width - j
+    {
+      j = j + 1;
+    }
+    if j == width { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn all_terms(text: str, q: [u8], terms: Vec<i64>) -> bool
+  requires forall k in 0..len(terms): 0 <= terms[k] && terms[k] <= len(q)
+  requires forall k in 1..len(terms): terms[k - 1] <= terms[k]
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut k: i64 = 0;
+  while k + 1 < len(terms)
+    invariant 0 <= k && k <= len(terms)
+    decreases len(terms) - k
+  {
+    if !includes(b, q, vec_get::<i64>(terms, k), vec_get::<i64>(terms, k + 1)) { return false; }
+    k = k + 2;
+  }
+  return true;
+}
+
+fn indices(n: i64) -> Vec<i64> ! alloc
+  requires 0 <= n && n < 1073741824
+  ensures len(result) == n
+  ensures forall k in 0..n: result[k] == k
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, n);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) == i
+    invariant forall k in 0..i: out[k] == k
+    decreases n - i
+  {
+    out = vec_push::<i64>(move out, i);
+    i = i + 1;
+  }
+  return move out;
+}
+
+// Mode 0 uses search order, 1 uses recent timestamps, and 2 uses search ranking.
+fn left_first(mode: i64, key: [i64], rank: [i64], hit: Vec<bool>, a: i64, b: i64) -> bool
+  requires len(rank) == len(key) && (mode == 2 ==> len(hit) == len(key))
+  requires 0 <= a && a < len(key) && 0 <= b && b < len(key)
+{
+  if mode == 0 { return key[a] <= key[b]; }
+  if mode == 1 && key[a] != key[b] { return key[a] > key[b]; }
+  if mode == 2 {
+    if vec_get::<bool>(hit, a) != vec_get::<bool>(hit, b) { return vec_get::<bool>(hit, a); }
+    if key[a] != key[b] { return key[a] < key[b]; }
+  }
+  return rank[a] <= rank[b];
+}
+
+fn stable_order(take order: Vec<i64>, mode: i64, key: [i64], rank: [i64], hit: Vec<bool>) -> Vec<i64> ! alloc
+  requires len(order) <= len(key) && len(key) < 1073741824
+  requires len(rank) == len(key) && (mode == 2 ==> len(hit) == len(key))
+  requires forall k in 0..len(order): 0 <= order[k] && order[k] < len(key)
+  ensures len(result) == len(order)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(key)
+{
+  let n: i64 = len(order);
+  let mut src: Vec<i64> = move order;
+  let mut width: i64 = 1;
+  while width < n
+    invariant 1 <= width && width <= 2147483648 && len(src) == n
+    invariant forall k in 0..n: 0 <= src[k] && src[k] < len(key)
+    decreases n - width
+  {
+    let mut dst: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout dst, n);
+    let mut lo: i64 = 0;
+    while lo < n
+      invariant 0 <= lo && lo <= n && len(dst) == lo && len(src) == n
+      invariant forall k in 0..lo: 0 <= dst[k] && dst[k] < len(key)
+      decreases n - lo
+    {
+      let mid: i64 = if lo + width < n { lo + width } else { n };
+      let hi: i64 = if mid + width < n { mid + width } else { n };
+      let mut i: i64 = lo;
+      let mut j: i64 = mid;
+      while i < mid || j < hi
+        invariant 0 <= lo && len(src) == n && lo <= i && i <= mid && mid <= j && j <= hi && hi <= n && len(dst) == i + j - mid
+        invariant forall k in 0..len(dst): 0 <= dst[k] && dst[k] < len(key)
+        decreases (mid - i) + (hi - j)
+      {
+        if j >= hi || (i < mid && left_first(mode, key, rank, hit, vec_get::<i64>(src, i), vec_get::<i64>(src, j))) {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, i));
+          i = i + 1;
+        } else {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, j));
+          j = j + 1;
+        }
+      }
+      lo = hi;
+    }
+    src = move dst;
+    width = width * 2;
+  }
+  return move src;
+}
+
+fn with_cut(take input: Vec<i64>, cap: i64, code: i64) -> Vec<i64> ! alloc
+  requires len(input) < 1073741824 && 0 <= cap && cap < 1073741824
+  ensures len(input) > cap ==> len(result) == cap + 1
+  ensures len(input) <= cap ==> len(result) == len(input) + 1
+  ensures len(input) > cap ==> result[len(result) - 1] == code
+  ensures len(input) <= cap ==> result[len(result) - 1] == 0
+  ensures forall k in 0..len(result) - 1: result[k] == input[k]
+{
+  let mut rows: Vec<i64> = move input;
+  let mut cut: i64 = 0;
+  if len(rows) > cap {
+    vec_truncate::<i64>(inout rows, cap);
+    cut = code;
+  }
+  rows = vec_push::<i64>(move rows, cut);
+  return move rows;
+}
+
+fn pick_with_terms(names: Vec<String>, paths: Vec<String>, units: [i64], rank: [i64],
+                   q: [u8], terms: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(paths) < 1073741824
+  requires len(names) == len(paths) && len(units) == len(paths) && len(rank) == len(paths)
+  requires forall k in 0..len(terms): 0 <= terms[k] && terms[k] <= len(q)
+  requires forall k in 1..len(terms): terms[k - 1] <= terms[k]
+  ensures 1 <= len(result) && len(result) <= len(paths) + 1
+  ensures forall k in 0..len(result) - 1: 0 <= result[k] && result[k] < len(paths)
+  ensures len(terms) == 0 ==> len(result) == len(paths) + 1 && result[len(result) - 1] == 0
+  ensures len(terms) == 0 ==> (forall k in 0..len(paths): result[k] == k)
+  ensures len(terms) > 0 ==> len(result) <= 201
+  ensures result[len(result) - 1] == 0 || (result[len(result) - 1] == 1 && len(result) == 201)
+  ensures result[len(result) - 1] == 1 ==> len(paths) > 200
+{
+  let n: i64 = len(paths);
+  if len(terms) == 0 {
+    let all: Vec<i64> = indices(n);
+    return with_cut(move all, n, 0);
+  }
+  let mut rows: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout rows, n);
+  let mut hit: Vec<bool> = vec_new::<bool>();
+  vec_reserve::<bool>(inout hit, n);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(rows) <= i && len(hit) == i
+    invariant forall k in 0..len(rows): 0 <= rows[k] && rows[k] < n
+    decreases n - i
+  {
+    let mut name_hit: bool = false;
+    if all_terms(vec_get::<String>(paths, i), q, terms) {
+      rows = vec_push::<i64>(move rows, i);
+      name_hit = all_terms(vec_get::<String>(names, i), q, terms);
+    }
+    hit = vec_push::<bool>(move hit, name_hit);
+    i = i + 1;
+  }
+  let sorted: Vec<i64> = stable_order(move rows, 2, units, rank, hit);
+  return with_cut(move sorted, max_matches(), 1);
+}
+
+pub fn pick_candidates(names: Vec<String>, paths: Vec<String>, units: [i64], rank: [i64], query: str) -> Vec<i64> ! alloc
+  requires len(paths) < 1073741824 && len(query) < 549755813888
+  requires len(names) == len(paths) && len(units) == len(paths) && len(rank) == len(paths)
+  ensures 1 <= len(result) && len(result) <= len(paths) + 1
+  ensures forall k in 0..len(result) - 1: 0 <= result[k] && result[k] < len(paths)
+  ensures len(query) == 0 ==> len(result) == len(paths) + 1 && result[len(result) - 1] == 0
+  ensures len(query) == 0 ==> (forall k in 0..len(paths): result[k] == k)
+  ensures result[len(result) - 1] == 0 || (result[len(result) - 1] == 1 && len(result) == 201)
+  ensures result[len(result) - 1] == 1 ==> len(paths) > 200
+  ensures len(result) > 201 ==> len(result) == len(paths) + 1 && result[len(result) - 1] == 0
+  ensures len(result) > 201 ==> (forall k in 0..len(paths): result[k] == k)
+{
+  let q: ref [u8] = str_bytes(query);
+  let terms: Vec<i64> = term_offsets(q);
+  return pick_with_terms(names, paths, units, rank, q, terms);
+}
+
+pub fn finish_search(order: [i64]) -> Vec<i64> ! alloc
+  requires len(order) < 1073741824
+  ensures len(result) == len(order)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(order)
+{
+  let hit: Vec<bool> = vec_new::<bool>();
+  let all: Vec<i64> = indices(len(order));
+  return stable_order(move all, 0, order, order, hit);
+}
+
+pub fn finish_recent(modified: [i64], rank: [i64]) -> Vec<i64> ! alloc
+  requires len(modified) < 1073741824 && len(modified) == len(rank)
+  ensures len(modified) > 100 ==> len(result) == 101
+  ensures len(modified) <= 100 ==> len(result) == len(modified) + 1
+  ensures forall k in 0..len(result) - 1: 0 <= result[k] && result[k] < len(modified)
+  ensures len(modified) > 100 ==> result[len(result) - 1] == 2
+  ensures len(modified) <= 100 ==> result[len(result) - 1] == 0
+{
+  let hit: Vec<bool> = vec_new::<bool>();
+  let all: Vec<i64> = indices(len(modified));
+  let sorted: Vec<i64> = stable_order(move all, 1, modified, rank, hit);
+  return with_cut(move sorted, recent_files(), 2);
+}
+
+pub fn answer_from_index(names: Vec<String>, paths: Vec<String>, units: [i64], modified: [i64],
+                         rank: [i64], query: str) -> Vec<i64> ! alloc
+  requires len(paths) < 1073741824 && len(query) < 549755813888
+  requires len(names) == len(paths) && len(units) == len(paths) && len(rank) == len(paths) && len(modified) == len(paths)
+  ensures 1 <= len(result) && len(result) <= 201 && len(result) <= len(paths) + 1
+  ensures forall k in 0..len(result) - 1: 0 <= result[k] && result[k] < len(paths)
+  ensures result[len(result) - 1] == 0 || (result[len(result) - 1] == 1 && len(result) == 201)
+    || (result[len(result) - 1] == 2 && len(result) == 101)
+  ensures result[len(result) - 1] == 1 ==> len(paths) > 200
+  ensures result[len(result) - 1] == 2 ==> len(paths) > 100
+  ensures len(query) == 0 && len(paths) <= 100 ==> len(result) == len(paths) + 1 && result[len(result) - 1] == 0
+  ensures len(query) == 0 && len(paths) > 100 ==> len(result) == 101 && result[len(result) - 1] == 2
+{
+  let q: ref [u8] = str_bytes(query);
+  let terms: Vec<i64> = term_offsets(q);
+  if len(terms) == 0 {
+    return finish_recent(modified, rank);
+  }
+  // The listing's order keys are the candidates' positions.
+  return pick_with_terms(names, paths, units, rank, q, terms);
+}
