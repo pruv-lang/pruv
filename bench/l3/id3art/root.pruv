@@ -1,0 +1,440 @@
+pub struct BoxRange {
+    start: i64,
+    end: i64,
+}
+
+pub struct Picture {
+    status: i64,
+    kind: i64,
+    start: i64,
+    len: i64,
+}
+
+pub fn art_limit() -> i64
+  ensures result == 8388608
+{ return 8388608; }
+pub fn tag_limit() -> i64
+  ensures result == 16777216
+{ return 16777216; }
+
+fn be24(data: [u8], at: i64) -> i64
+  requires 0 <= at && at <= len(data) - 3
+  ensures result == data[at] * 65536 + data[at + 1] * 256 + data[at + 2]
+  ensures 0 <= result && result <= 16777215
+{
+    return ((data[at]) << 16) + ((data[at + 1]) << 8) + data[at + 2];
+}
+
+fn be32(data: [u8], at: i64) -> i64
+  requires 0 <= at && at <= len(data) - 4
+  ensures result == data[at] * 16777216 + data[at + 1] * 65536 + data[at + 2] * 256 + data[at + 3]
+  ensures 0 <= result && result <= 4294967295
+{
+    return ((data[at]) << 24) + be24(data, at + 1);
+}
+
+fn byte_at(data: [u8], at: i64) -> i64
+  requires at >= 0
+  ensures 0 <= result && result <= 255
+  ensures at >= len(data) ==> result == 0
+  ensures at < len(data) ==> result == data[at]
+{
+    if at < len(data) { return data[at]; }
+    return 0;
+}
+
+pub fn syncsafe(data: [u8], at: i64) -> i64
+  requires 0 <= at && at <= 9223372036854775804
+  ensures at >= len(data) ==> result == 0
+  ensures at < len(data) && len(data) - at == 1 ==> result == (data[at] & 127) * 2097152
+  ensures at < len(data) && len(data) - at == 2 ==> result == (data[at] & 127) * 2097152 + (data[at + 1] & 127) * 16384
+  ensures at < len(data) && len(data) - at == 3 ==> result == (data[at] & 127) * 2097152 + (data[at + 1] & 127) * 16384 + (data[at + 2] & 127) * 128
+  ensures at < len(data) && len(data) - at >= 4 ==> result == (data[at] & 127) * 2097152 + (data[at + 1] & 127) * 16384 + (data[at + 2] & 127) * 128 + (data[at + 3] & 127)
+  ensures 0 <= result && result <= 268435455
+{
+    return (((byte_at(data, at) & 127)) << 21)
+        + (((byte_at(data, at + 1) & 127)) << 14)
+        + (((byte_at(data, at + 2) & 127)) << 7)
+        + (byte_at(data, at + 3) & 127);
+}
+
+fn append_resync(bytes: [u8], inout out: [u8]) -> () ! alloc
+  requires len(out) + len(bytes) <= 1099511627776
+  ensures len(old(out)) <= len(out) && len(out) <= len(old(out)) + len(bytes)
+  ensures forall i in 0..len(old(out)): out[i] == old(out[i])
+  ensures len(bytes) > 0 ==> len(out) > len(old(out)) && out[len(old(out))] == bytes[0]
+  ensures len(bytes) == 1 ==> len(out) == len(old(out)) + 1
+  ensures len(bytes) == 2 && bytes[0] == 255 && bytes[1] == 0 ==> len(out) == len(old(out)) + 1
+  ensures len(bytes) == 2 && (bytes[0] != 255 || bytes[1] != 0) ==> len(out) == len(old(out)) + 2 && out[len(old(out)) + 1] == bytes[1]
+{
+    let mut at: i64 = 0;
+    while at < len(bytes)
+      invariant 0 <= at && at <= len(bytes) && len(old(out)) <= len(out) && len(out) <= len(old(out)) + at
+      invariant forall i in 0..len(old(out)): out[i] == old(out[i])
+      invariant at == 0 ==> len(out) == len(old(out))
+      invariant at > 0 ==> len(out) > len(old(out)) && out[len(old(out))] == bytes[0]
+      invariant len(bytes) == 1 && at == 1 ==> len(out) == len(old(out)) + 1
+      invariant len(bytes) == 2 && at == 1 ==> len(out) == len(old(out)) + 1 && (bytes[0] != 255 || bytes[1] != 0)
+      invariant len(bytes) == 2 && at == 2 && bytes[0] == 255 && bytes[1] == 0 ==> len(out) == len(old(out)) + 1
+      invariant len(bytes) == 2 && at == 2 && (bytes[0] != 255 || bytes[1] != 0) ==> len(out) == len(old(out)) + 2 && out[len(old(out)) + 1] == bytes[1]
+      decreases len(bytes) - at
+    {
+        let byte: i64 = bytes[at];
+        arr_push(inout out, byte);
+        at = at + 1;
+        if byte == 255 && at < len(bytes) && bytes[at] == 0 { at = at + 1; }
+    }
+}
+
+pub fn resync(bytes: [u8]) -> [u8] ! alloc
+  ensures len(result) <= len(bytes)
+  ensures len(bytes) == 0 ==> len(result) == 0
+  ensures len(bytes) > 0 ==> len(result) > 0 && result[0] == bytes[0]
+  ensures len(bytes) == 1 ==> len(result) == 1
+  ensures len(bytes) == 2 && bytes[0] == 255 && bytes[1] == 0 ==> len(result) == 1
+  ensures len(bytes) == 2 && (bytes[0] != 255 || bytes[1] != 0) ==> len(result) == 2 && result[1] == bytes[1]
+{
+    let mut out: [u8] = alloc(0, 0);
+    arr_reserve(inout out, len(bytes));
+    append_resync(bytes, inout out);
+    return move out;
+}
+
+fn zero_at(frame: [u8], at0: i64) -> i64
+  requires at0 >= 0
+  ensures result == -1 || (at0 <= result && result < len(frame) && frame[result] == 0)
+  ensures result == -1 ==> (forall i in at0..len(frame): frame[i] != 0)
+  ensures result >= 0 ==> (forall i in at0..result: frame[i] != 0)
+{
+    let mut at: i64 = at0;
+    while at < len(frame)
+      invariant 0 <= at && at0 <= at && (forall i in at0..at: frame[i] != 0)
+      decreases len(frame) - at
+    {
+        if frame[at] == 0 { return at; }
+        at = at + 1;
+    }
+    return -1;
+}
+
+pub fn picture_frame(frame: [u8], version: i64) -> Picture
+  ensures result.status == 0 || result.status == 1
+  ensures len(frame) < 4 ==> result.status == 0
+  ensures result.status == 1 ==> result.start >= 4 && result.len > 0 && result.start + result.len == len(frame)
+  ensures version != 2 && len(frame) == 5 && frame[0] == 0 && frame[1] == 0 && frame[3] == 0 ==> result.status == 1 && result.kind == frame[2] && result.start == 4 && result.len == 1
+{
+    let none: Picture = Picture { status: 0, kind: 0, start: 0, len: 0 };
+    let mut at: i64 = 1;
+    if version == 2 {
+        at = at + 3;
+    } else {
+        let end: i64 = zero_at(frame, at);
+        if end < 0 { return none; }
+        at = end + 1;
+    }
+    if at >= len(frame) { return none; }
+    let kind: i64 = frame[at];
+    at = at + 1;
+    if frame[0] == 1 || frame[0] == 2 {
+        while at + 1 < len(frame) && (frame[at] != 0 || frame[at + 1] != 0)
+      invariant 3 <= at && at <= len(frame)
+      decreases len(frame) - at
+    { at = at + 2; }
+        at = at + 2;
+    } else {
+        let end: i64 = zero_at(frame, at);
+        if end < 0 { return none; }
+        at = end + 1;
+    }
+    if at >= len(frame) { return none; }
+    return Picture { status: 1, kind: kind, start: at, len: (len(frame) - at) };
+}
+
+fn id_byte(byte: i64) -> bool
+  ensures result == ((65 <= byte && byte <= 90) || (48 <= byte && byte <= 57))
+{
+    return (65 <= byte && byte <= 90) || (48 <= byte && byte <= 57);
+}
+
+fn walk_id3(body: [u8], version: i64, flags: i64, source: i64, base: i64, take arena0: [u8]) -> (Vec<i64>, [u8]) ! alloc
+  requires 0 <= base && base <= 10 && len(arena0) + len(body) <= 1099511627776
+  ensures len(result.0) >= 1 && len(result.0) % 4 == 1
+  ensures (result.0[0] == 1) == (version > 2 && version != 4 && flags & 64 != 0 && len(body) < 4)
+  ensures len(body) < 6 ==> len(result.0) == 1 && len(result.1) == len(arena0)
+  ensures result.0[0] == 0 || result.0[0] == 1
+{
+    ghost let arena_at_entry: i64 = len(arena0);
+    let mut arena: [u8] = move arena0;
+    let mut rows: Vec<i64> = vec_new::<i64>();
+    let mut at: i64 = 0;
+    if flags & 64 != 0 && version > 2 {
+        if version == 4 {
+            at = syncsafe(body, 0);
+        } else {
+            if len(body) < 4 {
+                rows = vec_push::<i64>(move rows, 1);
+                return (move rows, move arena);
+            }
+            at = be32(body, 0) + 4;
+        }
+    }
+    rows = vec_push::<i64>(move rows, 0);
+    let mut head: i64 = 10;
+    if version == 2 { head = 6; }
+    while at + head <= len(body)
+      invariant 0 <= at && at <= 4294967299 + len(body) && (head == 6 || head == 10) && len(rows) >= 1 && len(rows) % 4 == 1
+      invariant rows[0] == 0 && len(rows) <= at + 1
+      invariant len(arena) <= arena_at_entry + at && len(arena) <= arena_at_entry + len(body)
+      invariant len(body) < 6 ==> len(rows) == 1 && len(arena) == arena_at_entry
+      decreases len(body) - at
+    {
+        if !id_byte(body[at]) || !id_byte(body[at + 1]) || !id_byte(body[at + 2])
+            || (version != 2 && !id_byte(body[at + 3])) { break; }
+        let mut size: i64 = 0;
+        let mut format: i64 = 0;
+        let mut is_picture: bool = false;
+        if version == 2 {
+            size = be24(body, at + 3);
+            is_picture = body[at] == 80 && body[at + 1] == 73 && body[at + 2] == 67;
+        } else {
+            if version == 4 { size = syncsafe(body, at + 4); }
+            else { size = be32(body, at + 4); }
+            format = body[at + 9];
+            is_picture = body[at] == 65 && body[at + 1] == 80 && body[at + 2] == 73 && body[at + 3] == 67;
+        }
+        let mut start: i64 = at + head;
+        if size > len(body) - start { break; }
+        at = start + size;
+        if !is_picture { continue; }
+        let mut from: i64 = source;
+        let mut origin: i64 = base;
+        let mut picture: Picture = Picture { status: 0, kind: 0, start: 0, len: 0 };
+        if version == 4 {
+            if format & 12 != 0 { continue; }
+            if format & 64 != 0 && start < at { start = start + 1; }
+            if format & 1 != 0 {
+                if at - start < 4 { start = at; }
+                else { start = start + 4; }
+            }
+        } else if version == 3 {
+            if format & 192 != 0 { continue; }
+            if format & 32 != 0 && start < at { start = start + 1; }
+        }
+        if version == 4 && (format & 2 != 0 || flags & 128 != 0) {
+            from = 1;
+            origin = len(arena);
+            append_resync(subview(body, start, at), inout arena);
+            if len(arena) - origin <= 4 { continue; }
+            picture = picture_frame(subview(arena, origin, len(arena)), version);
+        } else {
+            if at - start <= 4 { continue; }
+            origin = origin + start;
+            picture = picture_frame(subview(body, start, at), version);
+        }
+        if picture.status == 1 {
+            rows = vec_push::<i64>(move rows, picture.kind);
+            rows = vec_push::<i64>(move rows, from);
+            rows = vec_push::<i64>(move rows, origin + picture.start);
+            rows = vec_push::<i64>(move rows, picture.len);
+        }
+    }
+    return (move rows, move arena);
+}
+
+pub fn id3_pictures(tag: [u8]) -> (Vec<i64>, [u8]) ! alloc
+  ensures len(result.0) >= 1 && len(result.0) % 4 == 1
+  ensures len(tag) <= 10 ==> len(result.0) == 1 && len(result.1) == 0
+  ensures len(tag) == 10 && tag[3] == 3 && tag[5] & 64 != 0 ==> result.0[0] == 1
+  ensures len(tag) == 10 && tag[3] == 4 ==> result.0[0] == 0
+{
+    let version: i64 = byte_at(tag, 3);
+    let flags: i64 = byte_at(tag, 5);
+    let mut start: i64 = 10;
+    if len(tag) < start { start = len(tag); }
+    let body: ref [u8] = subview(tag, start, len(tag));
+    if flags & 128 != 0 && version < 4 {
+        let arena: [u8] = resync(body);
+        let empty: [u8] = alloc(0, 0);
+        let (rows, rest): (Vec<i64>, [u8]) = walk_id3(arena, version, flags, 1, 0, move empty);
+        return (move rows, move arena);
+    }
+    let empty: [u8] = alloc(0, 0);
+    return walk_id3(body, version, flags, 0, start, move empty);
+}
+
+fn image_kind(data: [u8], start: i64, size: i64) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (result == 1) == (0 <= start && 8 <= size && size <= art_limit() && start <= len(data) && size <= len(data) - start && data[start] == 255 && data[start + 1] == 216 && data[start + 2] == 255)
+  ensures (result == 2) == (0 <= start && 8 <= size && size <= art_limit() && start <= len(data) && size <= len(data) - start && data[start] == 137 && data[start + 1] == 80 && data[start + 2] == 78 && data[start + 3] == 71 && data[start + 4] == 13 && data[start + 5] == 10 && data[start + 6] == 26 && data[start + 7] == 10)
+{
+    if start < 0 || size < 8 { return 0; }
+    let at: i64 = start;
+    let length: i64 = size;
+    if at > len(data) || length > art_limit() || length > len(data) - at { return 0; }
+    if data[at] == 255 && data[at + 1] == 216 && data[at + 2] == 255 { return 1; }
+    if be32(data, at) == 2303741511 && be32(data, at + 4) == 218765834 { return 2; }
+    return 0;
+}
+
+pub fn best_picture(rows: [i64], data: [u8], arena: [u8]) -> i64
+  ensures result == -1 || (result >= 1 && result / 4 * 4 + 4 <= len(rows) && (result % 4 == 1 || result % 4 == 2))
+  ensures len(rows) < 4 ==> result == -1
+  ensures len(rows) == 4 && rows[1] == 0 && 0 <= rows[2] && 8 <= rows[3] && rows[3] <= art_limit() && rows[2] <= len(data) && rows[3] <= len(data) - rows[2] && data[rows[2]] == 255 && data[rows[2] + 1] == 216 && data[rows[2] + 2] == 255 ==> result == 1
+  ensures len(rows) == 4 && rows[1] == 0 && 0 <= rows[2] && 8 <= rows[3] && rows[3] <= art_limit() && rows[2] <= len(data) && rows[3] <= len(data) - rows[2] && data[rows[2]] == 137 && data[rows[2] + 1] == 80 && data[rows[2] + 2] == 78 && data[rows[2] + 3] == 71 && data[rows[2] + 4] == 13 && data[rows[2] + 5] == 10 && data[rows[2] + 6] == 26 && data[rows[2] + 7] == 10 ==> result == 2
+  ensures len(rows) == 4 && rows[1] == 1 && 0 <= rows[2] && 8 <= rows[3] && rows[3] <= art_limit() && rows[2] <= len(arena) && rows[3] <= len(arena) - rows[2] && arena[rows[2]] == 255 && arena[rows[2] + 1] == 216 && arena[rows[2] + 2] == 255 ==> result == 1
+  ensures len(rows) == 4 && rows[1] == 1 && 0 <= rows[2] && 8 <= rows[3] && rows[3] <= art_limit() && rows[2] <= len(arena) && rows[3] <= len(arena) - rows[2] && arena[rows[2]] == 137 && arena[rows[2] + 1] == 80 && arena[rows[2] + 2] == 78 && arena[rows[2] + 3] == 71 && arena[rows[2] + 4] == 13 && arena[rows[2] + 5] == 10 && arena[rows[2] + 6] == 26 && arena[rows[2] + 7] == 10 ==> result == 2
+{
+    ghost let single: bool = len(rows) == 4 && (rows[1] == 0 && 0 <= rows[2] && 8 <= rows[3] && rows[3] <= art_limit() && rows[2] <= len(data) && rows[3] <= len(data) - rows[2] && ((data[rows[2]] == 255 && data[rows[2] + 1] == 216 && data[rows[2] + 2] == 255) || (data[rows[2]] == 137 && data[rows[2] + 1] == 80 && data[rows[2] + 2] == 78 && data[rows[2] + 3] == 71 && data[rows[2] + 4] == 13 && data[rows[2] + 5] == 10 && data[rows[2] + 6] == 26 && data[rows[2] + 7] == 10)) || rows[1] == 1 && 0 <= rows[2] && 8 <= rows[3] && rows[3] <= art_limit() && rows[2] <= len(arena) && rows[3] <= len(arena) - rows[2] && ((arena[rows[2]] == 255 && arena[rows[2] + 1] == 216 && arena[rows[2] + 2] == 255) || (arena[rows[2]] == 137 && arena[rows[2] + 1] == 80 && arena[rows[2] + 2] == 78 && arena[rows[2] + 3] == 71 && arena[rows[2] + 4] == 13 && arena[rows[2] + 5] == 10 && arena[rows[2] + 6] == 26 && arena[rows[2] + 7] == 10)));
+    let mut pass: i64 = 0;
+    while pass < 2
+      invariant 0 <= pass && pass <= 2
+      invariant len(rows) == 4 && single ==> pass == 0 || (pass == 1 && rows[0] != 3)
+      decreases 2 - pass
+    {
+        let mut at: i64 = 0;
+        while at + 4 <= len(rows)
+      invariant 0 <= at && at <= len(rows) && at % 4 == 0
+      invariant len(rows) == 4 && single && (rows[0] == 3) == (pass == 0) ==> at == 0
+      decreases len(rows) - at
+    {
+            if (rows[at] == 3) == (pass == 0) {
+                let source: i64 = rows[at + 1];
+                let start: i64 = rows[at + 2];
+                let size: i64 = rows[at + 3];
+                let mut kind: i64 = 0;
+                if source == 0 { kind = image_kind(data, start, size); }
+                if source == 1 { kind = image_kind(arena, start, size); }
+                if kind != 0 { return at + kind; }
+            }
+            at = at + 4;
+        }
+        pass = pass + 1;
+    }
+    return -1;
+}
+
+pub fn next_box(data: [u8], at0: i64, end: i64, kind: i64) -> BoxRange
+  requires at0 >= 0 && 0 <= end && end <= 9007199254740991
+  ensures result.start == -1 || (at0 + 8 <= result.start && result.start <= result.end && result.end <= end)
+  ensures (at0 > end || end - at0 < 8 || at0 > len(data) || len(data) - at0 < 8) ==> result.start == -1 && result.end == -1
+  ensures at0 <= end && end - at0 >= 8 && at0 <= len(data) && len(data) - at0 >= 8 && data[at0] == 0 && data[at0 + 1] == 0 && data[at0 + 2] == 0 && data[at0 + 3] == 0 && data[at0 + 4] * 16777216 + data[at0 + 5] * 65536 + data[at0 + 6] * 256 + data[at0 + 7] == kind ==> result.start == at0 + 8 && result.end == end
+{
+    ghost let first: bool = at0 <= end && end - at0 >= 8 && at0 <= len(data) && len(data) - at0 >= 8 && data[at0] == 0 && data[at0 + 1] == 0 && data[at0 + 2] == 0 && data[at0 + 3] == 0 && data[at0 + 4] * 16777216 + data[at0 + 5] * 65536 + data[at0 + 6] * 256 + data[at0 + 7] == kind;
+    let mut at: i64 = at0;
+    let none: BoxRange = BoxRange { start: -1, end: -1 };
+    while at <= end && end - at >= 8
+      invariant 0 <= at && at >= at0
+      invariant first ==> at == at0
+      decreases end - at
+    {
+        if at > len(data) || len(data) - at < 8 { return none; }
+        let mut size: i64 = be32(data, at);
+        let mut header: i64 = 8;
+        if size == 1 {
+            if len(data) - at < 16 { return none; }
+            let high: i64 = be32(data, at + 8);
+            if high > 2097151 { return none; }
+            size = (high << 32) + be32(data, at + 12);
+            header = 16;
+        } else if size == 0 {
+            size = end - at;
+        }
+        if size < header || size > end - at { return none; }
+        if be32(data, at + 4) == kind {
+            return BoxRange { start: (at + header), end: (at + size) };
+        }
+        at = at + size;
+    }
+    return none;
+}
+
+pub fn covr_pictures(items: [u8]) -> Vec<i64> ! alloc
+  ensures len(result) % 4 == 0
+  ensures len(items) < 16 ==> len(result) == 0
+  ensures len(items) == 16 && items[0] == 0 && items[1] == 0 && items[2] == 0 && items[3] == 16 && items[4] == 100 && items[5] == 97 && items[6] == 116 && items[7] == 97 ==> len(result) == 4 && result[0] == 3 && result[1] == 0 && result[2] == 16 && result[3] == 0
+{
+    ghost let single: bool = len(items) == 16 && items[0] == 0 && items[1] == 0 && items[2] == 0 && items[3] == 16 && items[4] == 100 && items[5] == 97 && items[6] == 116 && items[7] == 97;
+    let mut rows: Vec<i64> = vec_new::<i64>();
+    let mut at: i64 = 0;
+    while at + 16 <= len(items)
+      invariant 0 <= at && at <= len(items) && len(rows) % 4 == 0 && len(rows) <= at
+      invariant len(items) < 16 ==> len(rows) == 0
+      invariant single ==> (at == 0 && len(rows) == 0) || (at == 16 && len(rows) == 4 && rows[0] == 3 && rows[1] == 0 && rows[2] == 16 && rows[3] == 0)
+      decreases len(items) - at
+    {
+        let length: i64 = be32(items, at);
+        if length < 16 || length > len(items) - at { break; }
+        if be32(items, at + 4) == 1684108385 {
+            rows = vec_push::<i64>(move rows, 3);
+            rows = vec_push::<i64>(move rows, 0);
+            rows = vec_push::<i64>(move rows, (at + 16));
+            rows = vec_push::<i64>(move rows, (length - 16));
+        }
+        at = at + length;
+    }
+    return move rows;
+}
+
+pub fn flac_picture(block: [u8]) -> Picture
+  ensures result.status == 0 || result.status == 1
+  ensures len(block) < 32 ==> result.status == 0
+  ensures result.status == 1 ==> result.start >= 32 && result.len >= 0 && result.start + result.len <= len(block) && result.kind == block[0] * 16777216 + block[1] * 65536 + block[2] * 256 + block[3]
+  ensures len(block) == 32 && block[4] == 0 && block[5] == 0 && block[6] == 0 && block[7] == 0 && block[8] == 0 && block[9] == 0 && block[10] == 0 && block[11] == 0 && block[28] == 0 && block[29] == 0 && block[30] == 0 && block[31] == 0 ==> result.status == 1 && result.start == 32 && result.len == 0
+{
+    let none: Picture = Picture { status: 0, kind: 0, start: 0, len: 0 };
+    let mut offset: i64 = 4;
+    if offset + 4 <= len(block) { offset = offset + 4 + be32(block, offset); }
+    if offset + 4 <= len(block) { offset = offset + 4 + be32(block, offset) + 16; }
+    if offset + 4 <= len(block) {
+        let size: i64 = be32(block, offset);
+        if size <= len(block) - offset - 4 {
+            return Picture { status: 1, kind: be32(block, 0), start: (offset + 4), len: size };
+        }
+    }
+    return none;
+}
+
+pub fn is_id3(head: [u8]) -> bool
+  ensures result == (len(head) == 10 && head[0] == 73 && head[1] == 68 && head[2] == 51 && 2 <= head[3] && head[3] <= 4)
+{
+    return len(head) == 10 && head[0] == 73 && head[1] == 68 && head[2] == 51 && head[3] >= 2 && head[3] <= 4;
+}
+
+pub fn tag_length(head: [u8]) -> i64
+  ensures len(head) <= 6 ==> result == 10
+  ensures len(head) == 7 ==> result == 10 + (head[6] & 127) * 2097152
+  ensures len(head) == 8 ==> result == 10 + (head[6] & 127) * 2097152 + (head[7] & 127) * 16384
+  ensures len(head) == 9 ==> result == 10 + (head[6] & 127) * 2097152 + (head[7] & 127) * 16384 + (head[8] & 127) * 128
+  ensures len(head) >= 10 ==> result == 10 + (head[6] & 127) * 2097152 + (head[7] & 127) * 16384 + (head[8] & 127) * 128 + (head[9] & 127)
+  ensures 10 <= result && result <= 268435465
+{
+    return 10 + syncsafe(head, 6);
+}
+
+pub fn tag_allowed(length: i64) -> bool
+  requires length >= 0
+  ensures result == (length <= 16777216)
+{
+    return length <= tag_limit();
+}
+
+pub fn tag_after(head: [u8], length: i64) -> i64
+  requires 0 <= length && length <= 268435465
+  ensures len(head) >= 6 && head[3] == 4 && head[5] & 16 != 0 ==> result == length + 10
+  ensures len(head) < 6 || head[3] != 4 || head[5] & 16 == 0 ==> result == length
+{
+    if byte_at(head, 3) == 4 && byte_at(head, 5) & 16 != 0 { return length + 10; }
+    return length;
+}
+
+pub fn is_flac(probe: [u8]) -> bool
+  ensures result == (len(probe) == 4 && probe[0] == 102 && probe[1] == 76 && probe[2] == 97 && probe[3] == 67)
+{
+    return len(probe) == 4 && be32(probe, 0) == 1716281667;
+}
+
+pub fn is_mp4(head: [u8], after: i64) -> bool
+  ensures result == (after == 0 && len(head) >= 8 && head[4] == 102 && head[5] == 116 && head[6] == 121 && head[7] == 112)
+{
+    return after == 0 && len(head) >= 8 && be32(head, 4) == 1718909296;
+}
