@@ -885,6 +885,9 @@ impl Analysis<'_> {
                 // SD-LANG-16 (R-6g9-21): `let d: ref S = vec_get::<S>(P, i)` borrows the element of the list place P
                 Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && !self.functions.contains_key("vec_get")
                     && expr_ty(e).as_deref().is_some_and(struct_key) => return self.provenance(&c.args[0], locals),
+                // LG-BORROW-F (R-6e-9): `let e: ref str = vec_get::<String>(P, i)` borrows the String element of the list place P
+                Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && !self.functions.contains_key("vec_get")
+                    && c.targs.as_ref().and_then(|t| t.first()).is_some_and(|t| t.name == "string") => return self.provenance(&c.args[0], locals),
                 Expr::Call(c) => {
                     let Some(f) = self.functions.get(c.name.as_str()) else {
                         return Err(signature(e.line(), e.col()));

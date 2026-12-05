@@ -1254,11 +1254,28 @@ fn tree_count(t: Tree) -> i64
   the whole root) is `type/recursive_borrow`, and disjoint sibling paths stay usable.
 - R-6e-9 **Borrowing a String vector element.** `vec_get::<String>(v, i)` borrows a `str` from a
   `Vec<String>` local, parameter or field. It is allowed only as a direct argument to a user
-  function's `str` parameter, as the text key of `map_get`, `map_get_mut`, `map_remove` or `map_take`, or as
-  an operand of `string_eq` or `len`. Other uses are `type/foreign_owned_type`.
+  function's `str` parameter, as the text key of `map_get`, `map_get_mut`, `map_remove`, `map_take`,
+  `map_contains`, `set_contains` or `set_remove` (looked up by `&str`, no copy), as an operand of `string_eq`,
+  `len` or `str_bytes`, as a `ref str` view value (the pushed value of `vec_push::<ref str>(inout parts, ...)`, the
+  separator of `vec_join::<ref str>(parts, ...)`, R-6g9-10), or as the value of a borrowed local `let e: ref str = vec_get::<String>(P, i)`. Every other use, including an owned
+  `String` or `str` local (`let e: str = vec_get::<String>(P, i)`) and an owned argument, is
+  `type/foreign_owned_type`.
+  The borrowed local has the element's value (the same length and bytes the verifier reads for `vec_get`); the range
+  obligation is proved at the binding even if `e` is never read. It borrows the root of `P` while live (R-6g9-4,
+  R-6g-11): moving, assigning, clearing or passing `P` `inout` (to a builtin or a user function) is
+  `type/borrow_conflict`, and for a field source `q.items` so is writing any path of `q`, including a sibling field.
+  Mutating `P` after the last use of `e` (also within one loop iteration) is allowed. A temporary vector is
+  `type/foreign_borrow`.
   The verifier proves `0 <= i < len(v)`. Rust borrows the element with checked indexing, or uses
-  `get_unchecked` under R-6d-2, followed by `.as_str()`. Tests:
-  [accept](tests/spec/r6d_1_vec_string_result.pruv), [reject](tests/spec/r6e_9_element_let.pruv).
+  `get_unchecked` under R-6d-2, followed by `.as_str()` (`let e: &str = ...`). Tests:
+  [accept](tests/spec/r6d_1_vec_string_result.pruv), [reject](tests/spec/r6e_9_element_let.pruv),
+  [view accept](tests/spec/r6e_9_element_view.pruv), [after last use](tests/spec/r6e_9_element_view_after.pruv),
+  [move](tests/spec/r6e_9_element_view_conflict.pruv), [clear](tests/spec/r6e_9_element_view_clear.pruv),
+  [inout call](tests/spec/r6e_9_element_view_user_inout.pruv), [assign](tests/spec/r6e_9_element_view_reassign.pruv),
+  [field](tests/spec/r6e_9_element_view_field_clear.pruv), [sibling](tests/spec/r6e_9_element_view_field_sibling.pruv),
+  [range low](tests/spec/r6e_9_element_view_range_low.pruv), [range high](tests/spec/r6e_9_element_view_range_high.pruv),
+  [temporary](tests/spec/r6e_9_element_view_temp.pruv), [owned](tests/spec/r6e_9_element_view_owned.pruv),
+  [view value](tests/spec/r6e_9_element_view_wrong.pruv).
 - R-6e-10 **Clearing a vector.** `vec_clear::<T>(inout P) -> ()` is a whole statement. The vector place
   may be an owned mutable local, an inout parameter or a mutable field, including a nested vector
   field in an arm. It follows the place and alias rules of R-6e-4 and the statement rules of R-6g-1.
@@ -1568,7 +1585,10 @@ fn tree_count(t: Tree) -> i64
   expression, a variable of any type included, is `type/int_text_width`); the call proves `x >= 0` for the padded form and `len(s) + 20 <= 2^40` for
   both (`verify/call_requires`). The verifier establishes that the prefix `s` is kept, the result length is
   `len(s)` plus the digit count (plus one for a sign, at least `w` for the padded form) and every appended byte is
-  a digit or the leading `-`; digit values are not modelled. Rust uses `write!(s, "{}", x)` and
+  a digit or the leading `-`; digit values are not modelled. In verified code the statement
+  `s = string_push_int[_pad](move s, x[, w])` appends in place without the run-time checks (the proof carries them):
+  Rust writes the digits of `x` into a 20-byte stack buffer and pushes them with `push_str` after a `push('-')` for a
+  negative `x` (LMAPFN-P1). Elsewhere (unverified code, `--foreign-checks all`, a program with a trusted function) Rust uses `write!(s, "{}", x)` and
   `write!(s, "{:0pruv_w$}", x, pruv_w = w as usize)` on the moved `String` (no intermediate `String`; with
   `--foreign-checks all` the helper also keeps a copy of the input and rebuilds the suffix with `format!` to check the
   postcondition) and
@@ -2161,7 +2181,8 @@ fn tree_count(t: Tree) -> i64
   needs `! alloc`; the place `P` and `T` follow R-6e-10. The verifier requires `0 <= n <= 2^40`
   (`verify/call_requires`) and keeps `len(P)`, every element and sibling fields unchanged; capacity is not
   modelled, so the proof knows only the length invariant. Rust emits `P.reserve((n) as usize);` (with the same
-  run-time `requires` check as R-6e-18 when the catalog runs checked), so a writer can then `vec_push` or
+  run-time `requires` check as R-6e-18 when the catalog runs checked); when the unchecked reserve directly follows
+  `let mut P: Vec<T> = vec_new::<T>();` the pair is one `Vec::with_capacity((n) as usize)` (LMAPFM-P1), so a writer can then `vec_push` or
   `vec_extend_from_slice` without filling the tail first. Both backends support reserving a local
   `Vec<i64>` or `Vec<bool>`, and (LLVM since LG-29) a vector of records or enums, whose element size and
   alignment come from the element layout. Tests:

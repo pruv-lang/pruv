@@ -1,7 +1,8 @@
 {
   "gen_contains": [
-    "::std::write!(s, \"{}\", x)",
-    "::std::write!(s, \"{:0pruv_w$}\", x, pruv_w = w as usize)",
+    "pruv_b[pruv_k] = b'0' + (pruv_v % 10) as u8;",
+    "{ s.push('-'); }",
+    "if pruv_k > ",
     "t.parse::<i64>().ok()"
   ],
   "run": {

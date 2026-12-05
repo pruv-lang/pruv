@@ -333,39 +333,25 @@ pub fn pin_outcome(n_missing: i64, omit_missing: bool, n_kept: i64) -> i64 {
     0
 }
 
-/// `basename(path) || path` for one path (posix basename); pin_names maps it over the paths.
-pub fn pin_name(p: &str) -> String {
-    let e = base_end(p.as_bytes());
-    let s = base_start(p.as_bytes(), e);
-    if e > s {
-        return String::from(&p[s..e]);
-    }
-    String::from(p)
-}
-
+/// POSIX basename with the original path as a fallback.
 pub fn pin_names(paths: &Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(paths.len());
     let mut k = 0;
     while k < paths.len() {
-        out.push(pin_name(&paths[k]));
+        let p: &str = &paths[k];
+        let e = base_end(p.as_bytes());
+        let s = base_start(p.as_bytes(), e);
+        if e > s {
+            out.push(String::from(&p[s..e]));
+        } else {
+            out.push(String::from(p));
+        }
         k += 1;
     }
     out
 }
 
-/// One `names.join(', ')` step: the separator before every name but the first.
-/// A name that would take the text past MAX_TEXT is left out.
-pub fn push_name(mut out: String, sep: bool, name: &str) -> String {
-    if out.len() + name.len() + 2 <= MAX_TEXT {
-        if sep {
-            out.push_str(", ");
-        }
-        out.push_str(name);
-    }
-    out
-}
-
-/// `names.join(', ')`.
+/// Join names with a comma and space, skipping names that would exceed MAX_TEXT.
 pub fn missing_text(names: &Vec<String>) -> String {
     let mut n = 0;
     let mut k = 0;
@@ -375,11 +361,17 @@ pub fn missing_text(names: &Vec<String>) -> String {
         }
         k += 1;
     }
-    let mut out = String::with_capacity(n);
+    let mut s = String::with_capacity(n);
     k = 0;
     while k < names.len() {
-        out = push_name(out, k > 0, &names[k]);
+        let name: &str = &names[k];
+        if s.len() + name.len() + 2 <= MAX_TEXT {
+            if k > 0 {
+                s.push_str(", ");
+            }
+            s.push_str(name);
+        }
         k += 1;
     }
-    out
+    s
 }
