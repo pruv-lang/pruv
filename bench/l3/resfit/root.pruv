@@ -1,0 +1,98 @@
+fn warn_percent() -> i64 ensures result == 70 { return 70; }
+fn danger_percent() -> i64 ensures result == 90 { return 90; }
+
+pub fn level_of(has: bool, percent: i64) -> i64
+    ensures (result == 0) == (!has || percent < 70)
+    ensures (result == 1) == (has && 70 <= percent && percent < 90)
+    ensures (result == 2) == (has && 90 <= percent)
+{
+    if !has { return 0; }
+    if percent >= danger_percent() { return 2; }
+    if percent >= warn_percent() { return 1; }
+    return 0;
+}
+
+pub struct Fit { kind: i64, percent: i64 }
+
+pub fn model_fit(has_gpu: bool, gpu: i64, has_size: bool, size: i64) -> Fit
+    requires 0 <= gpu && gpu <= 9007199254740991
+    requires 0 <= size && size <= 9007199254740991
+    ensures (result.kind == 0) == (!has_gpu || !has_size || size <= 0)
+    ensures (result.kind == 1) == (has_gpu && has_size && size > 0 && gpu >= size)
+    ensures (result.kind == 2) == (has_gpu && has_size && size > 0 && gpu < size)
+    ensures result.kind != 2 ==> result.percent == 0
+    ensures result.kind == 2 ==> 0 <= result.percent && result.percent <= 100
+{
+    if !has_gpu || !has_size || size <= 0 { return Fit { kind: 0, percent: 0 }; }
+    if gpu >= size { return Fit { kind: 1, percent: 0 }; }
+    return Fit { kind: 2, percent: (200 * gpu + size) / (2 * size) };
+}
+
+fn own(text: str) -> String ! alloc { return string_from(text); }
+
+fn base_key(prefix: str, first: str, sep1: str, second: str, sep2: str, third: str) -> String ! alloc
+    ensures len(result) <= 1099511627755
+{
+    let bytes: i64 = len(prefix) + len(first) + len(sep1) + len(second) + len(sep2) + len(third);
+    // Leave room for '#' and the verifier's conservative 20-byte integer append.
+    if bytes > 1099511627755 {
+        return string_new();
+    }
+    let mut key: String = string_with_capacity(bytes);
+    key = string_push_str(move key, prefix);
+    key = string_push_str(move key, first);
+    key = string_push_str(move key, sep1);
+    key = string_push_str(move key, second);
+    key = string_push_str(move key, sep2);
+    key = string_push_str(move key, third);
+    return move key;
+}
+
+pub fn row_keys(kinds: Vec<i64>, session: Vec<String>, delegation: Vec<String>,
+                provider: Vec<String>, base_url: Vec<String>, title: Vec<String>) -> Vec<String> ! alloc
+    requires len(session) == len(kinds) && len(delegation) == len(kinds) &&
+        len(provider) == len(kinds) && len(base_url) == len(kinds) && len(title) == len(kinds)
+    ensures len(result) == len(kinds) {
+    let n: i64 = len(kinds);
+    let mut seen: HashMap<String, i64> = map_new::<String, i64>();
+    let mut out: Vec<String> = vec_new::<String>();
+    vec_reserve::<String>(inout out, n);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(out) == i && len(seen) <= i
+        decreases n - i
+    {
+        let kind: i64 = vec_get::<i64>(kinds, i);
+        let mut key: String = if kind == 0 {
+            base_key("session:", vec_get::<String>(session, i), "", "", "", "")
+        } else if kind == 1 {
+            base_key("delegation:", vec_get::<String>(session, i), ":", vec_get::<String>(delegation, i), "", "")
+        } else if kind == 2 {
+            base_key("local-model:", vec_get::<String>(provider, i), ":", vec_get::<String>(base_url, i), ":", vec_get::<String>(title, i))
+        } else if kind == 3 {
+            base_key("app", "", "", "", "", "")
+        } else {
+            base_key("external:", vec_get::<String>(title, i), "", "", "", "")
+        };
+        if len(key) == 0 {
+            out = vec_push::<String>(move out, move key);
+            i = i + 1;
+            continue;
+        }
+        let mut count: i64 = 0;
+        match map_get::<String, i64>(seen, key) {
+            Some(value) => { count = value; }
+            None => {}
+        }
+        if 0 <= count && count < 9223372036854775807 {
+            seen = map_insert::<String, i64>(move seen, own(key), count + 1);
+        }
+        if count > 0 {
+            key = string_push_str(move key, "#");
+            key = string_push_int(move key, count);
+        }
+        out = vec_push::<String>(move out, move key);
+        i = i + 1;
+    }
+    return move out;
+}
