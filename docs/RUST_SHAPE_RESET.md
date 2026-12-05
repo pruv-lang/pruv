@@ -572,6 +572,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-HJ ported the delegation card status and delivery rules (`bench/l3/delegcard`); 4,302 cases per backend, 0 unexplained diffs (KD-1 66 cases: Lair loses ms precision on huge time gaps), mutants 6/6, structure diff 0; smoke delivery_code L 0.813x/0.897x, split_tag_range M 0.815x/0.723x (an earlier run had delivery_code L 1.231x rs/llvm, owed to REMEAS).
 - e65 (cont.): LMAP-HL ported the work material filters and problem decision (`bench/l3/matfilter`); 5,769 cases per backend, 0 unexplained diffs (168 known), mutants 18/18, structure diff 0 over 29 functions; smoke visible_indexes L 1.16-1.27x rs/rust (0.95x llvm), relative_in M 1.05-1.08x/1.08-1.10x (owed to REMEAS).
 - e65 (cont.): LG-BORROWKEY (f68e7845 + merge 8a4c28d0): R-6g9-22 borrowed-key `HashMap<ref str,V>` / `HashSet<ref str>`, 5 folders ported; DW-P1, DJ-M1 closed; DO-G1, FU-P1, FW-P1, FJ-P1, GC-P1, EX-P1 rs/rust fix in, owed to REMEAS-2; new LGBK-L1 (lane L); open LGBK-O1/O2 (Windows must_reject 1 fail unnamed, m3 not rerun; e67 gate reruns both).
+- e65 (cont.): REMEAS-2 (PC Linux, K=5, 6aa8cc56): 69 folders remeasured; per-folder numbers in bench/l3/*/README.md. No LG-VECSTR-ENTRY row closes. LMAPBV-P1 closes (sshkeyscan all <= 1.0, 0.69-0.96). LMAPCK-P1 opt M 1.36/1.22 and LMAPCH-P1 admin M llvm 2.36 stay open. Largest remaining: archpage plan_read 5.6x, approvalrow unlisted llvm 4.4x, turndiff 3.2x, closestat temporary_count llvm 2.9x. 72 smoke folders and jsonsplit run 5 owed to REMEAS-3.
 
 ## 9. Toward replacing Lair
 
