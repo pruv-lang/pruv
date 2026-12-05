@@ -1,0 +1,493 @@
+pub fn version() -> i64 ensures result == 1 { return 1; }
+pub fn save_ms() -> i64 ensures result == 250 { return 250; }
+pub fn scope_limit() -> i64 ensures result == 100 { return 100; }
+pub fn total_limit() -> i64 ensures result == 2000 { return 2000; }
+pub fn url_limit() -> i64 ensures result == 8192 { return 8192; }
+
+pub fn is_state(state: i64) -> bool
+  ensures result == (0 <= state && state <= 5)
+{
+  return 0 <= state && state <= 5;
+}
+
+pub fn is_count(kind: i64, value: i64) -> bool
+  ensures result == (kind == 1 && value >= 0)
+{
+  return kind == 1 && value >= 0;
+}
+
+// Every UTF-8 lead byte counts for one unit. Four-byte leads count for a surrogate pair.
+fn url_fits(url: str) -> bool
+  ensures len(url) <= 4096 ==> result
+  ensures (forall q in 0..len(url): url[q] < 128) ==> (result == (len(url) <= 8192))
+{
+  let bytes: ref [u8] = str_bytes(url);
+  let mut units: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(bytes)
+    invariant 0 <= i && i <= len(url) && 0 <= units && units <= 8192 && units <= 2 * i
+    invariant (forall q in 0..len(url): url[q] < 128) ==> units == i
+    decreases len(url) - i
+  {
+    let byte: u8 = bytes[i];
+    if byte < 128 || byte >= 192 { units = units + 1; }
+    if byte >= 240 { units = units + 1; }
+    if units > url_limit() { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn stored_state(state: i64) -> i64
+  ensures (state < 3 ==> result == 2) && (state >= 3 ==> result == state)
+{
+  if state < 3 { return 2; }
+  return state;
+}
+
+fn field(flag: i64, weight: i64) -> i64
+  ensures (flag == 1 ==> result == weight) && (flag != 1 ==> result == 0)
+{
+  if flag == 1 { return weight; }
+  return 0;
+}
+
+pub fn read_entry(
+  state: i64, id_string: i64, name_string: i64, received_ok: i64, started_ok: i64,
+  origin_string: i64, url_string: i64, url: str, path_string: i64, total_ok: i64,
+  ended_ok: i64, session_string: i64, tab_string: i64
+) -> i64
+  ensures result >= -1 && result < 1024
+  ensures (result == -1) == (!(0 <= state && state <= 5) || id_string != 1 || name_string != 1 || received_ok != 1 || started_ok != 1)
+  ensures (result >= 0 && state < 3) ==> result % 8 == 2
+  ensures (result >= 0 && state >= 3) ==> result % 8 == state
+  ensures result >= 0 ==> ((result / 8 % 2 == 1) == (origin_string == 1))
+  ensures (result >= 0 && (url_string != 1 || len(url) <= 4096)) ==> ((result / 16 % 2 == 1) == (url_string == 1))
+  ensures (result >= 0 && url_string == 1 && (forall q in 0..len(url): url[q] < 128)) ==> ((result / 16 % 2 == 1) == (len(url) <= 8192))
+  ensures result >= 0 ==> ((result / 32 % 2 == 1) == (path_string == 1))
+  ensures result >= 0 ==> ((result / 64 % 2 == 1) == (total_ok == 1))
+  ensures result >= 0 ==> ((result / 128 % 2 == 1) == (ended_ok == 1))
+  ensures result >= 0 ==> ((result / 256 % 2 == 1) == (session_string == 1))
+  ensures result >= 0 ==> ((result / 512 % 2 == 1) == (tab_string == 1))
+{
+  if !is_state(state) || id_string != 1 || name_string != 1 || received_ok != 1 || started_ok != 1 {
+    return -1;
+  }
+  let mut bits: i64 = stored_state(state) + field(origin_string, 8) + field(path_string, 32)
+    + field(total_ok, 64) + field(ended_ok, 128) + field(session_string, 256)
+    + field(tab_string, 512);
+  if url_string == 1 && url_fits(url) {
+    bits = bits + 16;
+  }
+  return bits;
+}
+
+pub fn total_of(bytes: i64) -> i64
+  ensures (bytes > 0 ==> result == bytes) && (bytes <= 0 ==> result == -1)
+{
+  if bytes > 0 { return bytes; }
+  return -1;
+}
+
+pub fn refresh_state(interrupted: i64, paused: i64) -> i64
+  ensures (result == 2) == (interrupted == 1)
+  ensures (result == 1) == (interrupted != 1 && paused == 1)
+  ensures (result == 0) == (interrupted != 1 && paused != 1)
+{
+  if interrupted == 1 { return 2; }
+  if paused == 1 { return 1; }
+  return 0;
+}
+
+pub fn refresh_notice(old_state: i64, new_state: i64, old_resume: i64, new_resume: i64, moved: i64, due: i64) -> i64
+  ensures (result == 2) == (old_state != new_state || old_resume != new_resume)
+  ensures (result == 1) == (old_state == new_state && old_resume == new_resume && moved == 1 && due == 1)
+  ensures 0 <= result && result <= 2
+{
+  if old_state != new_state || old_resume != new_resume { return 2; }
+  if moved == 1 && due == 1 { return 1; }
+  return 0;
+}
+
+pub fn finish_state(event: i64) -> i64
+  ensures (result == 3) == (event == 0)
+  ensures (result == 5) == (event == 1)
+  ensures (result == 4) == (event != 0 && event != 1)
+{
+  if event == 0 { return 3; }
+  if event == 1 { return 5; }
+  return 4;
+}
+
+pub fn finish_received(event: i64, previous: i64, item: i64) -> i64
+  ensures (event == 0 || item >= previous) ==> result == item
+  ensures (event != 0 && item < previous) ==> result == previous
+{
+  if event == 0 || item >= previous { return item; }
+  return previous;
+}
+
+pub fn control_code(
+  action: i64, disposed: i64, found: i64, entry_live: i64, record_present: i64,
+  state: i64, has_path: i64, file_ok: i64, disposed_after: i64, can_resume: i64, item_ok: i64
+) -> i64
+  ensures 0 <= result && result <= 4
+  ensures (result == 1) == (disposed == 1 || (action != 5 && found != 1) || (action == 3 && state == 3 && has_path == 1 && file_ok == 1 && disposed_after == 1))
+  ensures (result == 2) == (disposed != 1 && found == 1 && action == 4 && entry_live == 1)
+  ensures (result == 3) == (disposed != 1 && found == 1 && action == 3 && state == 3 && has_path == 1 && file_ok != 1)
+  ensures (result == 0) == (disposed != 1 && (action == 5 || (found == 1 &&
+    ((action == 4 && entry_live != 1) ||
+     (action == 3 && state == 3 && has_path == 1 && file_ok == 1 && disposed_after != 1) ||
+     (action != 3 && action != 4 && record_present == 1 && entry_live == 1 && item_ok == 1 &&
+       (action != 0 || state == 0) && (action != 1 || ((state == 1 || state == 2) && can_resume == 1)))))))
+{
+  if disposed == 1 { return 1; }
+  if action == 5 { return 0; }
+  if found != 1 { return 1; }
+  if action == 4 {
+    if entry_live == 1 { return 2; }
+    return 0;
+  }
+  if action == 3 {
+    if state != 3 || has_path != 1 { return 4; }
+    if file_ok != 1 { return 3; }
+    if disposed_after == 1 { return 1; }
+    return 0;
+  }
+  if record_present != 1 || entry_live != 1 { return 4; }
+  if action == 0 && state != 0 { return 4; }
+  if action == 1 && ((state != 1 && state != 2) || can_resume != 1) { return 4; }
+  if item_ok != 1 { return 4; }
+  return 0;
+}
+
+pub fn download_action_allowed(state: i64, action: i64, live: i64, can_resume: i64, missing: i64) -> bool
+  ensures result == ((action == 0 && live == 1 && state == 0) ||
+    (action == 1 && live == 1 && (state == 1 || state == 2) && can_resume == 1) ||
+    (action == 2 && live == 1) || (action == 3 && state == 3 && missing != 1) ||
+    (action == 4 && live != 1) || action == 5)
+{
+  if action == 0 { return live == 1 && state == 0; }
+  if action == 1 { return live == 1 && (state == 1 || state == 2) && can_resume == 1; }
+  if action == 2 { return live == 1; }
+  if action == 3 { return state == 3 && missing != 1; }
+  if action == 4 { return live != 1; }
+  return action == 5;
+}
+
+fn row_bit(state: i64, action: i64, live: i64, can_resume: i64, missing: i64, web: i64, receive: i64) -> i64
+  requires 0 <= action && action <= 4
+  ensures (!download_action_allowed(state, action, live, can_resume, missing)) ==> result == 0
+  ensures (download_action_allowed(state, action, live, can_resume, missing) && action == 3 && web == 1) ==> result == field(receive, 64)
+  ensures (download_action_allowed(state, action, live, can_resume, missing) && (action != 3 || web != 1)) ==> result == (1 << action)
+{
+  if !download_action_allowed(state, action, live, can_resume, missing) { return 0; }
+  if action == 3 && web == 1 { return field(receive, 64); }
+  return 1 << action;
+}
+
+pub fn row_buttons(state: i64, live: i64, can_resume: i64, missing: i64, web: i64, receive: i64) -> i64
+  ensures 0 <= result && result < 128
+  ensures (result % 2 == 1) == (state == 0 && live == 1)
+  ensures (result / 2 % 2 == 1) == ((state == 1 || state == 2) && live == 1 && can_resume == 1)
+  ensures (result / 4 % 2 == 1) == (live == 1)
+  ensures (result / 8 % 2 == 1) == (state == 3 && missing != 1 && web != 1)
+  ensures (result / 16 % 2 == 1) == (live != 1)
+  ensures result / 32 % 2 == 0
+  ensures (result / 64 == 1) == (state == 3 && missing != 1 && web == 1 && receive == 1)
+{
+  return row_bit(state, 0, live, can_resume, missing, web, receive)
+    + row_bit(state, 1, live, can_resume, missing, web, receive)
+    + row_bit(state, 2, live, can_resume, missing, web, receive)
+    + row_bit(state, 3, live, can_resume, missing, web, receive)
+    + row_bit(state, 4, live, can_resume, missing, web, receive);
+}
+
+pub fn finished(state: i64) -> bool
+  ensures result == (state == 3 || state == 4 || state == 5)
+{
+  return state == 3 || state == 4 || state == 5;
+}
+
+const KB: i64 = 1024;
+const MB: i64 = 1048576;
+const MAX_BYTES: i64 = 9007199254740991;
+
+fn rounded_units(bytes: i64, unit: i64) -> i64
+  requires 0 <= bytes && bytes <= MAX_BYTES && (unit == KB || unit == MB)
+  ensures result == (bytes + unit / 2) / unit
+{
+  return (bytes + unit / 2) / unit;
+}
+
+pub fn bytes_text(bytes: i64) -> String ! alloc
+  ensures (bytes < 0 || bytes > MAX_BYTES) ==> string_eq(result, "invalid")
+  ensures (0 <= bytes && bytes < KB) ==> len(result) >= 1
+  ensures (KB <= bytes && bytes < MB) ==> len(result) >= 3 && result[len(result) - 2] == 75 && result[len(result) - 1] == 66
+  ensures (MB <= bytes && bytes <= MAX_BYTES) ==> len(result) >= 3 && result[len(result) - 2] == 77 && result[len(result) - 1] == 66
+  ensures bytes == 1023 ==> len(result) == 4
+  ensures (bytes == KB || bytes == KB + KB / 2 - 1 || bytes == KB + KB / 2) ==> len(result) == 3
+  ensures bytes == MB - 1 ==> len(result) == 6
+  ensures (MB <= bytes && bytes < 10 * MB) ==> len(result) >= 5 && result[len(result) - 4] == 46
+  ensures bytes == MB ==> len(result) == 5 && result[2] == 48
+  ensures bytes == MB + MB / 4 ==> len(result) == 5 && result[2] == 51
+  ensures bytes == 199 * MB / 20 ==> len(result) == 5 && result[2] == 57
+  ensures bytes == 199 * MB / 20 + 1 ==> len(result) == 6 && result[3] == 48
+  ensures bytes == 10 * MB ==> len(result) == 4
+{
+  if bytes < 0 || bytes > MAX_BYTES { return string_from("invalid"); }
+  let mut out: String = string_new();
+  if bytes < KB {
+    out = string_push_int(move out, bytes);
+  } else if bytes < MB {
+    out = string_push_int(move out, rounded_units(bytes, KB));
+    out = string_push_str(move out, "KB");
+  } else if bytes < 10 * MB {
+    let tenths: i64 = rounded_units(bytes * 10, MB);
+    out = string_push_int(move out, tenths / 10);
+    out = string_push_char(move out, 46);
+    out = string_push_char(move out, 48 + tenths % 10);
+    out = string_push_str(move out, "MB");
+  } else {
+    out = string_push_int(move out, rounded_units(bytes, MB));
+    out = string_push_str(move out, "MB");
+  }
+  return move out;
+}
+
+pub fn state_label(state: i64, live: i64, can_resume: i64, missing: i64, has_total: i64) -> i64
+  ensures (result == 0) == (state == 0 && has_total == 1)
+  ensures (result == 1) == (state == 0 && has_total != 1)
+  ensures (result == 2) == (state == 1)
+  ensures (result == 3) == (state == 2 && live == 1 && can_resume == 1)
+  ensures (result == 4) == (state == 2 && (live != 1 || can_resume != 1))
+  ensures (result == 5) == (state == 3 && missing != 1)
+  ensures (result == 6) == (state == 3 && missing == 1)
+  ensures (result == 7) == (state == 4)
+  ensures (result == 8) == (state == 5)
+  ensures (result == -1) == (state < 0 || state > 5)
+{
+  if state == 0 {
+    if has_total == 1 { return 0; }
+    return 1;
+  }
+  if state == 1 { return 2; }
+  if state == 2 {
+    if live == 1 && can_resume == 1 { return 3; }
+    return 4;
+  }
+  if state == 3 {
+    if missing == 1 { return 6; }
+    return 5;
+  }
+  if state == 4 { return 7; }
+  if state == 5 { return 8; }
+  return -1;
+}
+
+pub fn percent(received: f64, total: f64) -> f64
+  ensures f64_floor((received / total) * 100.0) > 100.0 ==> result == 100.0
+  ensures f64_floor((received / total) * 100.0) <= 100.0 ==> result == f64_floor((received / total) * 100.0)
+  ensures f64_is_nan(f64_floor((received / total) * 100.0)) ==> f64_is_nan(result)
+{
+  let value: f64 = f64_floor((received / total) * 100.0);
+  if value > 100.0 { return 100.0; }
+  return value;
+}
+
+// The verifier's conservative output-length bound stays below the vector cap of 2^40.
+const ROW_LIMIT: i64 = 1048575;
+
+fn scope_end(scopes: [i64], head: i64) -> i64
+  requires 0 <= head && head < len(scopes)
+  ensures head < result && result <= len(scopes)
+{
+  let mut end: i64 = head + 1;
+  while end < len(scopes) && scopes[end] == scopes[head]
+    invariant head < end && end <= len(scopes)
+    decreases len(scopes) - end
+  {
+    end = end + 1;
+  }
+  return end;
+}
+
+fn scope_start(scopes: [i64], target: i64) -> i64
+  ensures 0 <= result && result <= len(scopes)
+{
+  let mut head: i64 = 0;
+  while head < len(scopes) && scopes[head] != target
+    invariant 0 <= head && head <= len(scopes)
+    decreases len(scopes) - head
+  {
+    head = head + 1;
+  }
+  return head;
+}
+
+fn started_no_later(started: [i64], a: i64, b: i64) -> bool
+  requires 0 <= a && a < len(started) && 0 <= b && b < len(started)
+{
+  return started[a] <= started[b];
+}
+
+fn stable_order(take order: Vec<i64>, started: [i64]) -> Vec<i64> ! alloc
+  requires len(order) <= ROW_LIMIT
+  requires forall q in 0..len(order): 0 <= order[q] && order[q] < len(started)
+  ensures len(result) == len(order)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(started)
+{
+  let m: i64 = len(started);
+  let n: i64 = len(order);
+  let mut src: Vec<i64> = move order;
+  let mut width: i64 = 1;
+  while width < n
+    invariant 1 <= width && len(src) == n
+    invariant forall q in 0..len(src): 0 <= src[q] && src[q] < m
+    decreases n - width
+  {
+    let mut dst: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout dst, n);
+    let mut lo: i64 = 0;
+    while lo < n
+      invariant 0 <= lo && lo <= n && len(dst) == lo
+      invariant forall q in 0..len(dst): 0 <= dst[q] && dst[q] < m
+      decreases n - lo
+    {
+      let mut mid: i64 = n;
+      if lo + width < n { mid = lo + width; }
+      let mut hi: i64 = n;
+      if mid + width < n { hi = mid + width; }
+      let mut i: i64 = lo;
+      let mut j: i64 = mid;
+      while i < mid || j < hi
+        invariant lo <= i && i <= mid && mid <= j && j <= hi && hi <= n && len(dst) == i + j - mid
+        invariant forall q in 0..len(dst): 0 <= dst[q] && dst[q] < m
+        decreases (mid - i) + (hi - j)
+      {
+        if j >= hi || (i < mid && started_no_later(started, vec_get::<i64>(src, i), vec_get::<i64>(src, j))) {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, i));
+          i = i + 1;
+        } else {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, j));
+          j = j + 1;
+        }
+      }
+      lo = hi;
+    }
+    src = move dst;
+    width = width * 2;
+  }
+  return move src;
+}
+
+// Scopes are contiguous in insertion order. Each ID code identifies one (scope, ID) pair.
+pub fn enforce_limits(scopes: [i64], ids: [i64], live: [i64], started: [i64], target: i64, per_scope: i64, total_max: i64) -> Vec<i64> ! alloc
+  requires len(scopes) == len(ids) && len(scopes) == len(live) && len(scopes) == len(started)
+  requires len(scopes) <= ROW_LIMIT && 0 <= per_scope && 0 <= total_max
+  ensures len(scopes) == 0 ==> len(result) == 0
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(scopes)
+{
+  let n: i64 = len(scopes);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  // Select rows first, then remove every row with a selected ID in original list order.
+  let mut local: HashSet<i64> = set_new::<i64>();
+  let target_head: i64 = scope_start(scopes, target);
+  if target_head < n {
+    let end: i64 = scope_end(scopes, target_head);
+    let mut excess: i64 = end - target_head - per_scope;
+    if excess > 0 {
+      let mut i: i64 = target_head;
+      while i < end && excess > 0
+        invariant target_head <= i && i <= end && len(local) <= i - target_head
+        decreases end - i
+      {
+        if live[i] != 1 {
+          let _inserted: bool = set_insert::<i64>(inout local, ids[i]);
+          excess = excess - 1;
+        }
+        i = i + 1;
+      }
+      i = target_head;
+      while i < end
+        invariant target_head <= i && i <= end && len(out) <= i - target_head
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] < n
+        decreases end - i
+      {
+        if set_contains::<i64>(local, ids[i]) {
+          out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+      }
+    }
+  }
+  let excess: i64 = n - len(out) - total_max;
+  if excess <= 0 { return move out; }
+
+  let mut heads: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout heads, n);
+  let mut candidates: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout candidates, n);
+  let mut head: i64 = 0;
+  while head < n
+    invariant 0 <= head && head <= n && len(heads) == head && len(candidates) <= head
+    invariant forall q in 0..len(heads): 0 <= heads[q] && heads[q] < n
+    invariant forall q in 0..len(candidates): 0 <= candidates[q] && candidates[q] < n
+    decreases n - head
+  {
+    let end: i64 = scope_end(scopes, head);
+    let mut i: i64 = head;
+    while i < end
+      invariant head <= i && i <= end && len(heads) == i && len(candidates) <= i
+      invariant forall q in 0..len(heads): 0 <= heads[q] && heads[q] < n
+      invariant forall q in 0..len(candidates): 0 <= candidates[q] && candidates[q] < n
+      decreases end - i
+    {
+      heads = vec_push::<i64>(move heads, head);
+      if live[i] != 1 && !set_contains::<i64>(local, ids[i]) {
+        candidates = vec_push::<i64>(move candidates, i);
+      }
+      i = i + 1;
+    }
+    head = end;
+  }
+  let order: Vec<i64> = stable_order(move candidates, started);
+  let mut selected: i64 = len(order);
+  if excess < selected { selected = excess; }
+  let mut global: HashSet<i64> = set_new::<i64>();
+  let mut i: i64 = 0;
+  while i < selected
+    invariant 0 <= i && i <= selected && len(global) <= i
+    decreases selected - i
+  {
+    let _inserted: bool = set_insert::<i64>(inout global, ids[vec_get::<i64>(order, i)]);
+    i = i + 1;
+  }
+  // The first selected candidate for each scope determines its notification order.
+  let mut notified: HashSet<i64> = set_new::<i64>();
+  i = 0;
+  while i < selected
+    invariant 0 <= i && i <= selected && len(notified) <= i && len(out) <= n + i * n
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < n
+    decreases selected - i
+  {
+    let start: i64 = vec_get::<i64>(heads, vec_get::<i64>(order, i));
+    if !set_contains::<i64>(notified, start) {
+      let _inserted: bool = set_insert::<i64>(inout notified, start);
+      let mut row: i64 = start;
+      let end: i64 = scope_end(scopes, row);
+      while row < end
+        invariant start <= row && row <= end && len(out) <= n + i * n + row - start
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] < n
+        decreases end - row
+      {
+        if set_contains::<i64>(global, ids[row]) {
+          out = vec_push::<i64>(move out, row);
+        }
+        row = row + 1;
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
