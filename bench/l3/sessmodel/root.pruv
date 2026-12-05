@@ -1,0 +1,420 @@
+// LMAP-FC: Lair 67a8cfa4 src/backend/requests/session-model.ts, the decision half of speedsOf / keepSpeed /
+// explicitSpeed / assertTemporaryEngine / setSessionModel / setSessionEffort / setSessionSpeed, ported from
+// hand/sessmodel.rs with the same fns in the same order. `is_acp_engine` is copied unchanged from bench/l3/engblock
+// (LMAP-DU). Deps, model lists, session writes, save / snapshot and WireError texts stay on the host (README).
+// Codes (as the hand header): engine = ENGINE_IDS position (codex 0 .. cursor 9), -1 undefined; kind 0 undefined,
+// 1 null, 2 string; effort answer kind 0 null, 1 string, 2 refused; account source 0 undefined, 1 the request's text,
+// 2 the session's; refusal 0 none, 1 engine off, 2 temporary ACP, 3 temporary grok, 4 not pickable, 5 account not
+// found, 6 engine login removed, 7 effort refused. Vec<String> elements are not readable in contracts (LMAPDK-C1) and
+// a pub contract cannot call a private fn: the string compares are pinned by cases + mutants.
+
+const CODEX: i64 = 0;
+const GROK: i64 = 3;
+const K_UNDEF: i64 = 0;
+const K_NULL: i64 = 1;
+const K_TEXT: i64 = 2;
+const E_TEXT: i64 = 1;
+const E_REFUSED: i64 = 2;
+
+// ---------------------------------------------------------------- engines.ts isAcpEngine (copied from LMAP-DU)
+pub fn is_acp_engine(engine: i64) -> bool
+  ensures result == (4 <= engine && engine <= 9)
+{
+  let codes: [i64; 6] = [4, 5, 6, 7, 8, 9];
+  let mut k: i64 = 0;
+  while k < 6
+    invariant 0 <= k && k <= 6
+    invariant forall q in 0..k: codes[q] == q + 4
+    invariant !(4 <= engine && engine < k + 4)
+    decreases 6 - k
+  {
+    if engine == codes[k] {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// `engine ?? 'codex'`
+fn eng_or_codex(engine: i64) -> i64
+  ensures engine >= 0 ==> result == engine
+  ensures engine < 0 ==> result == CODEX
+{
+  if engine >= 0 {
+    return engine;
+  }
+  return CODEX;
+}
+
+// JS truthiness of an optional string
+fn truthy(present: i64, s: str) -> bool
+  ensures result == (present != 0 && len(s) > 0)
+{
+  return present != 0 && len(s) > 0;
+}
+
+// ---------------------------------------------------------------- speedsOf (41)
+// `account ? lists.accountModels(account) : lists.engineModels(engine)`: true = the account's own list
+pub fn account_list(present: i64, account: str) -> bool
+  ensures result == (present != 0 && len(account) > 0)
+{
+  return truthy(present, account);
+}
+
+// `models?.find(item => item.id === model)`: the first model index, -1 undefined (no list = empty column)
+pub fn speeds_of(models: Vec<String>, model: str) -> i64
+  ensures -1 <= result && result < len(models)
+  ensures len(models) == 0 ==> result == -1
+{
+  let mut i: i64 = 0;
+  while i < len(models)
+    invariant 0 <= i && i <= len(models)
+    decreases len(models) - i
+  {
+    if string_eq(vec_get::<String>(models, i), model) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- keepSpeed (47)
+// the kept speed as its index in ids[start..end] (the model's region), -1 = null
+fn keep_speed(ids: Vec<String>, start: i64, end: i64, kind: i64, speed: str) -> i64
+  ensures result == -1 || (0 <= result && start <= result && result < end && result < len(ids))
+  ensures (kind != K_TEXT || len(speed) == 0 || start >= end) ==> result == -1
+{
+  if kind != K_TEXT || len(speed) == 0 || start < 0 || start > end || end > len(ids) {
+    return -1;
+  }
+  let mut k: i64 = start;
+  while k < end
+    invariant start <= k && k <= end
+    decreases end - k
+  {
+    if string_eq(vec_get::<String>(ids, k), speed) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- explicitSpeed (52)
+// -2 = refused (speedUnsupported)
+fn explicit_speed(ids: Vec<String>, start: i64, end: i64, kind: i64, speed: str) -> i64
+  ensures result == -2 || result == -1 || (0 <= result && start <= result && result < end && result < len(ids))
+  ensures result == -2 ==> kind == K_TEXT
+  ensures kind == K_TEXT && (len(speed) == 0 || start >= end) ==> result == -2
+  ensures kind != K_TEXT ==> result == -1
+{
+  let kept: i64 = keep_speed(ids, start, end, kind, speed);
+  if kind == K_TEXT && kept < 0 {
+    return -2;
+  }
+  return kept;
+}
+
+// keepSpeed (explicit 0) / explicitSpeed (explicit 1) over one model's speed list
+pub fn speed_pick(explicit: i64, kind: i64, speeds: Vec<String>, speed: str) -> i64
+  ensures -2 <= result && result < len(speeds)
+  ensures explicit == 0 ==> result >= -1
+  ensures kind != 2 ==> result == -1
+  ensures kind == 2 && (len(speed) == 0 || len(speeds) == 0) && explicit != 0 ==> result == -2
+  ensures kind == 2 && (len(speed) == 0 || len(speeds) == 0) && explicit == 0 ==> result == -1
+{
+  if explicit != 0 {
+    return explicit_speed(speeds, 0, len(speeds), kind, speed);
+  }
+  return keep_speed(speeds, 0, len(speeds), kind, speed);
+}
+
+// ---------------------------------------------------------------- assertTemporaryEngine (59)
+// 0 ok, 2 temporaryAcp, 3 temporaryGrok
+pub fn temporary_engine(temporary: i64, engine: i64) -> i64
+  ensures temporary == 0 ==> result == 0
+  ensures temporary != 0 && 4 <= engine && engine <= 9 ==> result == 2
+  ensures temporary != 0 && engine == 3 ==> result == 3
+  ensures temporary != 0 && !(4 <= engine && engine <= 9) && engine != 3 ==> result == 0
+{
+  if temporary != 0 && is_acp_engine(engine) {
+    return 2;
+  }
+  if temporary != 0 && engine == GROK {
+    return 3;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- setSessionModel (65)
+// line 71: whose account the request ends on
+fn account_source(req_engine: i64, sess_engine: i64, req_acct_kind: i64) -> i64
+  ensures 0 <= result && result <= 2
+  ensures req_acct_kind == K_TEXT ==> result == 1
+  ensures req_acct_kind == K_NULL ==> result == 0
+  ensures req_acct_kind == K_UNDEF && (req_engine < 0 || req_engine == sess_engine) ==> result == 2
+  ensures req_acct_kind == K_UNDEF && req_engine >= 0 && req_engine != sess_engine ==> result == 0
+{
+  let mut engine: i64 = sess_engine;
+  if req_engine >= 0 {
+    engine = req_engine;
+  }
+  if req_acct_kind != K_UNDEF {
+    if req_acct_kind == K_TEXT {
+      return 1;
+    }
+    return 0;
+  }
+  if engine != sess_engine {
+    return 0;
+  }
+  return 2;
+}
+
+// `if (account)` on the resolved account
+fn account_truthy(src: i64, req_acct: str, sess_has_acct: i64, sess_acct: str) -> bool
+  ensures src == 1 ==> result == (len(req_acct) > 0)
+  ensures src == 2 ==> result == (sess_has_acct != 0 && len(sess_acct) > 0)
+  ensures src != 1 && src != 2 ==> !result
+{
+  if src == 1 {
+    return len(req_acct) > 0;
+  }
+  if src == 2 {
+    return truthy(sess_has_acct, sess_acct);
+  }
+  return false;
+}
+
+// `account === session.account`
+fn same_account(src: i64, req_acct: str, sess_has_acct: i64, sess_acct: str) -> bool
+  ensures src == 1 && sess_has_acct == 0 ==> !result
+  ensures src == 2 ==> result
+  ensures src != 1 && src != 2 ==> result == (sess_has_acct == 0)
+{
+  if src == 1 {
+    return sess_has_acct != 0 && string_eq(sess_acct, req_acct);
+  }
+  if src == 2 {
+    return true;
+  }
+  return sess_has_acct == 0;
+}
+
+// What the host asks before model_change: [account source, effort dep (0 keepEffort, 1 explicitEffort)]. The host
+// calls assertPickable / accountEngine / assertEngineLogin / the effort dep / the speed list with that account.
+pub fn model_plan(req_engine: i64, sess_engine: i64, req_acct_kind: i64, req_effort_kind: i64) -> Vec<i64> ! alloc
+  ensures len(result) == 2
+  ensures req_acct_kind == 2 ==> result[0] == 1
+  ensures req_acct_kind == 1 ==> result[0] == 0
+  ensures req_acct_kind == 0 && (req_engine < 0 || req_engine == sess_engine) ==> result[0] == 2
+  ensures req_acct_kind == 0 && req_engine >= 0 && req_engine != sess_engine ==> result[0] == 0
+  ensures req_effort_kind != 0 ==> result[1] == 1
+  ensures req_effort_kind == 0 ==> result[1] == 0
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, 2);
+  out = vec_push::<i64>(move out, account_source(req_engine, sess_engine, req_acct_kind));
+  let mut dep: i64 = 0;
+  if req_effort_kind != K_UNDEF {
+    dep = 1;
+  }
+  out = vec_push::<i64>(move out, dep);
+  return move out;
+}
+
+// The model columns: `models` ids, `mstart` / `mend` each model's region of `speed_ids` (equal lengths, the host's
+// lists). [refusal, changed, effort set (1) / delete (0), speed index / -1 delete, engine set / -1, assistant-mode
+// engine / -1, account source written (0 delete)]
+pub fn model_change(req_engine: i64, sess_engine: i64, temporary: i64, engine_on: i64, req_acct_kind: i64, req_acct: str,
+                    sess_has_acct: i64, sess_acct: str, pickable: i64, acct_engine: i64, run_as: i64, login_ok: i64,
+                    req_effort_kind: i64, eff_kind: i64, eff: str, sess_has_eff: i64, sess_eff: str, req_model: str,
+                    sess_model: str, models: Vec<String>, mstart: [i64], mend: [i64], speed_ids: Vec<String>,
+                    sess_has_speed: i64, sess_speed: str, settings_assistant: i64) -> Vec<i64> ! alloc
+  requires len(mstart) == len(models) && len(mend) == len(models)
+  requires -1 <= req_engine && req_engine <= 9 && -1 <= sess_engine && sess_engine <= 9
+  requires eff_kind != 2 || req_effort_kind != 0
+  ensures len(result) == 7
+  ensures 0 <= result[0] && result[0] <= 7
+  ensures result[0] != 0 ==> result[1] == 0 && result[3] == -1 && result[4] == -1 && result[5] == -1 && result[6] == 0
+  ensures result[1] == 0 ==> result[2] == 0 && result[3] == -1 && result[4] == -1 && result[5] == -1 && result[6] == 0
+  ensures 0 <= result[1] && result[1] <= 1 && 0 <= result[2] && result[2] <= 1 && 0 <= result[6] && result[6] <= 2
+  ensures -1 <= result[3] && result[3] < len(speed_ids)
+  ensures result[3] >= 0 ==> sess_has_speed != 0
+  ensures result[2] == 1 ==> eff_kind == 1 && len(eff) > 0
+  ensures result[1] == 1 && req_engine >= 0 ==> result[4] == req_engine
+  ensures result[1] == 1 && req_engine < 0 ==> result[4] == sess_engine
+  ensures result[1] == 1 && settings_assistant != 0 ==> 0 <= result[5] && result[5] <= 9
+  ensures settings_assistant == 0 ==> result[5] == -1
+  ensures req_engine >= 0 && req_engine != sess_engine && !(sess_engine < 0 && req_engine == 0) && engine_on == 0 ==> result[0] == 1
+  ensures result[0] == 1 ==> engine_on == 0 && req_engine >= 0
+  ensures result[0] == 2 || result[0] == 3 ==> temporary != 0
+  ensures result[0] == 4 ==> pickable == 0
+  ensures result[0] == 5 ==> pickable != 0
+  ensures result[0] == 6 ==> login_ok == 0 && run_as == 0
+  ensures result[0] == 7 ==> eff_kind == 2
+  ensures result[0] == 0 ==> eff_kind != 2
+  ensures engine_on != 0 && temporary == 0 && login_ok != 0 && eff_kind != 2
+    && (req_acct_kind == 1 || (req_acct_kind == 0 && sess_has_acct == 0)) ==> result[0] == 0
+  ensures result[1] == 1 ==> result[6] != 1 || len(req_acct) > 0
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, 7);
+  let mut engine: i64 = sess_engine;
+  if req_engine >= 0 {
+    engine = req_engine;
+  }
+  let target: i64 = eng_or_codex(engine);
+  let mut refusal: i64 = 0;
+  if req_engine >= 0 && req_engine != eng_or_codex(sess_engine) && engine_on == 0 {
+    refusal = 1;
+  }
+  if refusal == 0 {
+    refusal = temporary_engine(temporary, target);
+  }
+  let src: i64 = account_source(req_engine, sess_engine, req_acct_kind);
+  let acct_truthy: bool = account_truthy(src, req_acct, sess_has_acct, sess_acct);
+  if refusal == 0 {
+    if acct_truthy {
+      if pickable == 0 {
+        refusal = 4;
+      } else if acct_engine != target {
+        refusal = 5;
+      }
+    } else if run_as == 0 && (engine != sess_engine || req_acct_kind == K_NULL) && login_ok == 0 {
+      refusal = 6;
+    }
+  }
+  if refusal == 0 && eff_kind == E_REFUSED {
+    refusal = 7;
+  }
+  if refusal != 0 {
+    out = vec_push::<i64>(move out, refusal);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, -1);
+    out = vec_push::<i64>(move out, -1);
+    out = vec_push::<i64>(move out, -1);
+    out = vec_push::<i64>(move out, 0);
+    return move out;
+  }
+  let m: i64 = speeds_of(models, req_model);
+  let mut start: i64 = 0;
+  let mut end: i64 = 0;
+  if m >= 0 {
+    start = mstart[m];
+    end = mend[m];
+  }
+  let mut skind: i64 = K_UNDEF;
+  if sess_has_speed != 0 {
+    skind = K_TEXT;
+  }
+  let speed: i64 = keep_speed(speed_ids, start, end, skind, sess_speed);
+  let same_acct: bool = same_account(src, req_acct, sess_has_acct, sess_acct);
+  let mut same_eff: bool = sess_has_eff == 0;
+  if eff_kind == E_TEXT {
+    same_eff = sess_has_eff != 0 && string_eq(sess_eff, eff);
+  }
+  let same_speed: bool = speed >= 0 || sess_has_speed == 0;
+  if string_eq(sess_model, req_model) && engine == sess_engine && same_acct && same_eff && same_speed {
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, -1);
+    out = vec_push::<i64>(move out, -1);
+    out = vec_push::<i64>(move out, -1);
+    out = vec_push::<i64>(move out, 0);
+    return move out;
+  }
+  let mut eff_set: i64 = 0;
+  if eff_kind == E_TEXT && len(eff) > 0 {
+    eff_set = 1;
+  }
+  let mut mode: i64 = -1;
+  if settings_assistant != 0 {
+    mode = target;
+  }
+  let mut acct_set: i64 = 0;
+  if acct_truthy {
+    acct_set = src;
+  }
+  out = vec_push::<i64>(move out, 0);
+  out = vec_push::<i64>(move out, 1);
+  out = vec_push::<i64>(move out, eff_set);
+  out = vec_push::<i64>(move out, speed);
+  out = vec_push::<i64>(move out, engine);
+  out = vec_push::<i64>(move out, mode);
+  out = vec_push::<i64>(move out, acct_set);
+  return move out;
+}
+
+// ---------------------------------------------------------------- setSessionEffort (110)
+// 0 no change, 1 set to the keepEffort answer, 2 delete, 3 refused (effortUnsupported). The answer is read only when
+// engineOf(session) is defined (has_engine), as the TS calls keepEffort only then.
+pub fn effort_change(has_engine: i64, req_has: i64, req_effort: str, ans_has: i64, ans: str, sess_has: i64,
+                     sess_effort: str) -> i64
+  ensures 0 <= result && result <= 3
+  ensures result == 1 ==> has_engine != 0 && ans_has != 0 && len(ans) > 0
+  ensures req_has != 0 && len(req_effort) > 0 && (has_engine == 0 || ans_has == 0 || len(ans) == 0) ==> result == 3
+  ensures (req_has == 0 || len(req_effort) == 0) && (has_engine == 0 || ans_has == 0) && sess_has == 0 ==> result == 0
+  ensures result == 3 ==> req_has != 0 && len(req_effort) > 0
+{
+  let set: bool = has_engine != 0 && ans_has != 0;
+  if truthy(req_has, req_effort) && !(set && len(ans) > 0) {
+    return 3;
+  }
+  let mut same: bool = sess_has == 0;
+  if set {
+    same = sess_has != 0 && string_eq(sess_effort, ans);
+  }
+  if same {
+    return 0;
+  }
+  if set && len(ans) > 0 {
+    return 1;
+  }
+  return 2;
+}
+
+// ---------------------------------------------------------------- setSessionSpeed (125)
+// -3 refused (speedUnsupported), -2 no change, -1 delete, k set to speed_ids[k] (the requested text)
+pub fn speed_change(has_engine: i64, req_kind: i64, req_speed: str, sess_model: str, models: Vec<String>, mstart: [i64],
+                    mend: [i64], speed_ids: Vec<String>, sess_has: i64, sess_speed: str) -> i64
+  requires len(mstart) == len(models) && len(mend) == len(models)
+  ensures -3 <= result && result < len(speed_ids)
+  ensures req_kind != 1 && has_engine == 0 ==> result == -3
+  ensures req_kind == 2 && len(req_speed) == 0 ==> result == -3
+  ensures req_kind == 1 && sess_has == 0 ==> result == -2
+  ensures req_kind == 1 && sess_has != 0 ==> result == -1
+  ensures result >= 0 ==> req_kind == 2 && has_engine != 0
+  ensures req_kind == 0 && has_engine != 0 && sess_has == 0 ==> result == -2
+  ensures req_kind == 0 && has_engine != 0 && sess_has != 0 ==> result == -1
+{
+  if req_kind != K_NULL && has_engine == 0 {
+    return -3;
+  }
+  let mut speed: i64 = -1;
+  if has_engine != 0 {
+    let m: i64 = speeds_of(models, sess_model);
+    let mut start: i64 = 0;
+    let mut end: i64 = 0;
+    if m >= 0 {
+      start = mstart[m];
+      end = mend[m];
+    }
+    speed = explicit_speed(speed_ids, start, end, req_kind, req_speed);
+    if speed == -2 {
+      return -3;
+    }
+  }
+  let mut same: bool = sess_has == 0;
+  if speed >= 0 {
+    same = sess_has != 0 && string_eq(sess_speed, req_speed);
+  }
+  if same {
+    return -2;
+  }
+  return speed;
+}
