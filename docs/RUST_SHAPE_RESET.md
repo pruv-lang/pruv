@@ -599,6 +599,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-II ported the Lair theme file to CSS variable list (theme apply) to bench/l3/themeapply (5073c47e): rs/rust and rs/llvm 7,901 cases each with 0 unexplained differences (KD: ASCII-only whitespace in colour text, colour keys sorted by UTF-8 bytes), mutants 6/6; smoke (PC Linux) 0.70-1.03x (rs/rust theme_vars L 1.03x, asset_url M 1.01x), owed to REMEAS-n.
 - e65 (cont.): LMAP-IJ ported the Lair work-scan folder aggregation and header rules to bench/l3/workscan (21837f03): rs/rust and rs/llvm 904 cases each with 0 unexplained differences, mutants 7/7; exact non-empty tally values judged by Node only (LMAPDO-V1); smoke (PC Linux) 0.55-1.18x (rs/llvm share_out M 1.18x), owed to REMEAS-n.
 - e65 (cont.): LG-OWNOUT (f45e17eb) gives rs/rust and rs/llvm one entry-ABI path for owned-field record results, Option/Result<R,i64> and Result<Vec<i64>,i64> (R-6f-16 ext, R-6f-18); budgettext, subidle, fontfile and partrun moved to the hand shape with cases gated on both back ends; must_reject 2003/2003, runtime 4777/4777 per back end; LGRECOUT-L1, LMAPDD-G1, LMAPEZ-C2, LMAPGM-G2 fix in, perf owed to REMEAS-n; LMAPGM-G1 ([u8]/[u8; N] fields) open.
+- e65 LMAP-IL bench/l3/viewgate (a499bb11): Lair 8bd72631 view-only.ts / host-features.ts gate decisions ported; judge 41,400 cases 0 differences on rs/rust and rs/llvm, 4/4 mutants; smoke (PC Linux) max rs/rust 1.12x, rs/llvm 1.37x (tiny); owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
