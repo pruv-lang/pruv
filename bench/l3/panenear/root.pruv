@@ -1,0 +1,377 @@
+pub fn edge_tolerance() -> f64 ensures result == 4.0 { return 4.0; }
+pub fn tie() -> f64 ensures result == 2.0 { return 2.0; }
+pub fn unit() -> f64 ensures result == 1000.0 { return 1000.0; }
+
+fn id_eq(a: str, b: str) -> bool
+  ensures result == string_eq(a, b)
+{ return string_eq(a, b); }
+
+fn copy_id(id: str) -> String ! alloc
+  ensures len(result) == len(id)
+{ return string_from(id); }
+
+fn better_candidate(best: i64, overlap: bool, best_overlap: bool, gap: f64,
+                    best_gap: f64, offset: f64, best_offset: f64, tolerance: f64) -> bool
+  ensures best < 0 ==> result
+{
+  if best < 0 { return true; }
+  if overlap != best_overlap { return overlap; }
+  if f64_abs(gap - best_gap) > tolerance / tie() { return gap < best_gap; }
+  return offset < best_offset;
+}
+
+struct Along { valid: bool, gap: f64 }
+fn along(start: f64, end: f64, from_start: f64, from_end: f64, forward: f64, tolerance: f64) -> Along
+  ensures start == 2.0 && end == 2.0 && from_start == 0.0 && from_end == 0.0 &&
+          forward == 1.0 && tolerance == 0.0 ==> result.valid
+{
+  let delta: f64 = (start + end) / 2.0 - (from_start + from_end) / 2.0;
+  if forward * delta <= 0.0 { return Along { valid: false, gap: 0.0 }; }
+  let gap: f64 = if forward > 0.0 { start - from_end } else { from_start - end };
+  return Along { valid: !(gap < -tolerance), gap: gap };
+}
+
+pub fn nearest_pane(l: [f64], t: [f64], r: [f64], b: [f64], ids: Vec<String>,
+                    target: str, dir: i64, tolerance: f64) -> i64
+  requires len(l) == len(ids) && len(t) == len(ids) && len(r) == len(ids) && len(b) == len(ids)
+  requires 1 <= dir && dir <= 4
+  ensures -1 <= result && result < len(ids)
+  ensures len(ids) <= 1 ==> result == -1
+  ensures len(ids) == 2 && dir == 2 && tolerance == 0.0 &&
+          string_eq(ids[0], target) && !string_eq(ids[1], target) &&
+          l[0] == 0.0 && r[0] == 0.0 && l[1] == 2.0 && r[1] == 2.0 ==> result == 1
+{
+  if len(ids) <= 1 { return -1; }
+  let mut from: i64 = 0;
+  while from < len(ids) && !id_eq(vec_get::<String>(ids, from), target)
+    invariant 0 <= from && from <= len(ids)
+    invariant len(ids) == 2 && string_eq(ids[0], target) ==> from == 0
+    decreases len(ids) - from
+  { from = from + 1; }
+  if from == len(ids) { return -1; }
+  let horizontal: bool = dir <= 2;
+  let forward: f64 = if dir == 2 || dir == 4 { 1.0 } else { -1.0 };
+  let mut best: i64 = -1;
+  let mut best_overlap: bool = false;
+  let mut best_gap: f64 = 0.0;
+  let mut best_offset: f64 = 0.0;
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids)
+    invariant -1 <= best && best < i
+    invariant len(ids) == 2 && dir == 2 && tolerance == 0.0 &&
+      string_eq(ids[0], target) && !string_eq(ids[1], target) &&
+      l[0] == 0.0 && r[0] == 0.0 && l[1] == 2.0 && r[1] == 2.0 ==>
+      from == 0 && (i < 2 ==> best == -1) && (i == 2 ==> best == 1)
+    decreases len(ids) - i
+  {
+    let j: i64 = i;
+    i = i + 1;
+    if id_eq(vec_get::<String>(ids, j), target) { continue; }
+    let position: Along = if horizontal {
+      along(l[j], r[j], l[from], r[from], forward, tolerance)
+    } else {
+      along(t[j], b[j], t[from], b[from], forward, tolerance)
+    };
+    if !position.valid { continue; }
+    let overlap: bool = (if horizontal {
+      f64_min(b[j], b[from]) - f64_max(t[j], t[from])
+    } else {
+      f64_min(r[j], r[from]) - f64_max(l[j], l[from])
+    }) > 0.0;
+    let gap: f64 = f64_max(0.0, position.gap);
+    let offset: f64 = f64_abs(if horizontal {
+      (t[j] + b[j]) / 2.0 - (t[from] + b[from]) / 2.0
+    } else {
+      (l[j] + r[j]) / 2.0 - (l[from] + r[from]) / 2.0
+    });
+    let better: bool = better_candidate(best, overlap, best_overlap, gap, best_gap, offset, best_offset, tolerance);
+    if better {
+      best = j;
+      best_overlap = overlap;
+      best_gap = gap;
+      best_offset = offset;
+    }
+  }
+  return best;
+}
+
+pub fn reading_order(l: [f64], t: [f64], n: i64) -> i64 ! alloc
+  requires len(l) == len(t)
+  ensures (n < 1 || n > len(l)) ==> result == -1
+  ensures n == 1 && len(l) == 1 ==> result == 0
+{
+  if n < 1 || n > len(l) { return -1; }
+  let mut order: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(l)
+    invariant 0 <= i && i <= len(l) && len(order) == i
+    invariant len(l) == 1 && i == 1 ==> order[0] == 0
+    decreases len(l) - i
+  {
+    order = vec_push::<i64>(move order, i);
+    let mut j: i64 = i;
+    while j > 0
+      invariant 0 <= j && j <= i && len(order) == i + 1
+      decreases j
+    {
+      let k: i64 = vec_get::<i64>(order, j - 1);
+      if k < 0 || k >= len(l) { return -1; }
+      let dy: f64 = t[i] - t[k];
+      let cmp: f64 = if f64_abs(dy) > 1.0 { dy } else { l[i] - l[k] };
+      if !(cmp < 0.0) { break; }
+      let ignored: i64 = replace(inout order[j], k);
+      j = j - 1;
+    }
+    let ignored: i64 = replace(inout order[j], i);
+    i = i + 1;
+  }
+  return vec_get::<i64>(order, n - 1);
+}
+
+pub fn dir_by_code(code: str) -> i64
+  ensures (string_eq(code, "ArrowLeft") || string_eq(code, "KeyH")) ==> result == 1
+  ensures (string_eq(code, "ArrowRight") || string_eq(code, "KeyL")) ==> result == 2
+  ensures (string_eq(code, "ArrowUp") || string_eq(code, "KeyK")) ==> result == 3
+  ensures (string_eq(code, "ArrowDown") || string_eq(code, "KeyJ")) ==> result == 4
+  ensures !(string_eq(code, "ArrowLeft") || string_eq(code, "KeyH") || string_eq(code, "ArrowRight") || string_eq(code, "KeyL") || string_eq(code, "ArrowUp") || string_eq(code, "KeyK") || string_eq(code, "ArrowDown") || string_eq(code, "KeyJ")) ==> result == 0
+{
+  if string_eq(code, "ArrowLeft") || string_eq(code, "KeyH") { return 1; }
+  if string_eq(code, "ArrowRight") || string_eq(code, "KeyL") { return 2; }
+  if string_eq(code, "ArrowUp") || string_eq(code, "KeyK") { return 3; }
+  if string_eq(code, "ArrowDown") || string_eq(code, "KeyJ") { return 4; }
+  return 0;
+}
+
+pub fn nth_by_letter(code: str) -> i64
+  ensures (string_eq(code, "KeyA")) ==> result == 10
+  ensures (string_eq(code, "KeyB")) ==> result == 11
+  ensures (string_eq(code, "KeyC")) ==> result == 12
+  ensures (string_eq(code, "KeyD")) ==> result == 13
+  ensures (string_eq(code, "KeyE")) ==> result == 14
+  ensures (string_eq(code, "KeyF")) ==> result == 15
+  ensures (string_eq(code, "KeyG")) ==> result == 16
+  ensures !(string_eq(code, "KeyA") || string_eq(code, "KeyB") || string_eq(code, "KeyC") || string_eq(code, "KeyD") || string_eq(code, "KeyE") || string_eq(code, "KeyF") || string_eq(code, "KeyG")) ==> result == 0
+{
+  if string_eq(code, "KeyA") { return 10; }
+  if string_eq(code, "KeyB") { return 11; }
+  if string_eq(code, "KeyC") { return 12; }
+  if string_eq(code, "KeyD") { return 13; }
+  if string_eq(code, "KeyE") { return 14; }
+  if string_eq(code, "KeyF") { return 15; }
+  if string_eq(code, "KeyG") { return 16; }
+  return 0;
+}
+
+fn digit_key(code: str) -> i64
+  ensures 0 <= result && result <= 9
+{
+  let mut end: i64 = 0;
+  if len(code) == 6 && code[0] == 68 && code[1] == 105 && code[2] == 103 &&
+     code[3] == 105 && code[4] == 116 { end = 5; }
+  if len(code) == 7 && code[0] == 78 && code[1] == 117 && code[2] == 109 &&
+     code[3] == 112 && code[4] == 97 && code[5] == 100 { end = 6; }
+  if end == 0 { return 0; }
+  let digit: i64 = code[end];
+  if 49 <= digit && digit <= 57 { return digit - 48; }
+  return 0;
+}
+
+pub struct Action { kind: i64, arg: i64 }
+fn action(kind: i64, arg: i64) -> Action
+  ensures result.kind == kind && result.arg == arg
+{ return Action { kind: kind, arg: arg }; }
+
+pub fn leader_action(code: str, leader: bool, ctrl: bool, meta: bool, alt: bool,
+                     shift: bool, many: bool, set: i64) -> Action
+  ensures leader ==> result.kind == 1 && result.arg == 0
+  ensures !leader && (ctrl || meta || alt) ==> result.kind == 0 && result.arg == 0
+  ensures !leader && !ctrl && !meta && !alt && string_eq(code, "KeyH") ==>
+    ((shift && result.kind == 3) || (!shift && result.kind == 2)) && result.arg == 1
+{
+  if leader { return action(1, 0); }
+  if ctrl || meta || alt { return action(0, 0); }
+  let dir: i64 = dir_by_code(code);
+  if dir != 0 { return action(if shift { 3 } else { 2 }, dir); }
+  let digit: i64 = digit_key(code);
+  if digit != 0 { return action(4, digit); }
+  let nth: i64 = nth_by_letter(code);
+  if nth != 0 { return action(4, nth); }
+  if string_eq(code, "Semicolon") { return action(1, 0); }
+  if string_eq(code, "KeyZ") { return action(if many { 5 } else { 0 }, 0); }
+  if string_eq(code, "KeyX") { return action(6, 0); }
+  if string_eq(code, "KeyS") { return action(if shift { 8 } else { 7 }, 0); }
+  if string_eq(code, "Equal") { return action(9, 0); }
+  if set != 0 { return action(10, set); }
+  if string_eq(code, "Slash") { return action(11, 0); }
+  return action(0, 0);
+}
+
+pub struct Segment { kind: i64, cut: f64, rest: f64 }
+pub fn segment_specs(dir: i64, hvv: bool, vhh: bool, a: f64, b: f64) -> Segment
+  ensures hvv ==> result.kind == 1
+  ensures !hvv && vhh ==> result.kind == 2
+  ensures !hvv && !vhh ==> ((dir == 2 && result.kind == 3) || (dir != 2 && result.kind == 4)) &&
+    result.cut == 0.0 && result.rest == 0.0
+{
+  if hvv || vhh {
+    let cut: f64 = f64_max(5.0, f64_min(95.0, (a + b) / 2.0 * 100.0));
+    return Segment { kind: if hvv { 1 } else { 2 }, cut: cut, rest: 100.0 - cut };
+  }
+  return Segment { kind: if dir == 2 { 3 } else { 4 }, cut: 0.0, rest: 0.0 };
+}
+// The host allocates one output slot per node and reads the returned prefix.
+struct Frame { node: i64, l: f64, t: f64, r: f64, b: f64 }
+
+pub fn tree_boxes(kind: [i64], dir: [i64], size: [f64], a: [i64], b: [i64],
+                  inout nodes: [i64], inout left: [f64], inout top: [f64],
+                  inout right: [f64], inout bottom: [f64]) -> i64 ! alloc
+  requires len(kind) == len(dir) && len(kind) == len(size) && len(kind) == len(a) && len(kind) == len(b)
+  requires len(kind) < 1099511627776
+  requires len(nodes) == len(kind) && len(left) == len(kind) && len(top) == len(kind) &&
+           len(right) == len(kind) && len(bottom) == len(kind)
+  ensures 0 <= result && result <= len(kind)
+  ensures len(kind) == 0 ==> result == 0
+  ensures len(kind) > 0 && kind[0] == 0 ==> result == 1 && nodes[0] == 0 &&
+          left[0] == 0.0 && top[0] == 0.0 && right[0] == 1000.0 && bottom[0] == 1000.0
+{
+  if len(kind) == 0 { return 0; }
+  if kind[0] == 0 {
+    nodes[0] = 0;
+    left[0] = 0.0; top[0] = 0.0; right[0] = unit(); bottom[0] = unit();
+    return 1;
+  }
+  let mut stack: Vec<Frame> = vec_new::<Frame>();
+  stack = vec_push::<Frame>(move stack, Frame { node: 0, l: 0.0, t: 0.0, r: unit(), b: unit() });
+  let mut count: i64 = 0;
+  let mut visited: i64 = 0;
+  while len(stack) > 0 && visited < len(kind)
+    invariant 0 <= count && count <= visited && visited <= len(kind)
+    invariant len(stack) <= visited + 1
+    decreases len(kind) - visited
+  {
+    let end: i64 = len(stack) - 1;
+    let i: i64 = vec_get::<Frame>(stack, end).node;
+    let l: f64 = vec_get::<Frame>(stack, end).l;
+    let t: f64 = vec_get::<Frame>(stack, end).t;
+    let r: f64 = vec_get::<Frame>(stack, end).r;
+    let bot: f64 = vec_get::<Frame>(stack, end).b;
+    vec_truncate::<Frame>(inout stack, end);
+    if i >= 0 && i < len(kind) {
+      if kind[i] == 0 {
+        nodes[count] = i;
+        left[count] = l; top[count] = t; right[count] = r; bottom[count] = bot;
+        count = count + 1;
+      } else if dir[i] == 1 {
+        let mid: f64 = l + (r - l) * size[i];
+        stack = vec_push::<Frame>(move stack, Frame { node: b[i], l: mid, t: t, r: r, b: bot });
+        stack = vec_push::<Frame>(move stack, Frame { node: a[i], l: l, t: t, r: mid, b: bot });
+      } else {
+        let mid: f64 = t + (bot - t) * size[i];
+        stack = vec_push::<Frame>(move stack, Frame { node: b[i], l: l, t: mid, r: r, b: bot });
+        stack = vec_push::<Frame>(move stack, Frame { node: a[i], l: l, t: t, r: r, b: mid });
+      }
+    }
+    visited = visited + 1;
+  }
+  return count;
+}
+
+fn walk(kind: [i64], a: [i64], b: [i64], ids: Vec<String>, id: str,
+        node: i64, depth: i64, inout path: [i64]) -> i64
+  requires len(kind) == len(a) && len(kind) == len(b) && len(kind) == len(ids) && len(kind) == len(path)
+  requires 0 <= depth && depth <= node && node < len(kind)
+  ensures -1 <= result && result < len(path)
+  ensures result >= 0 ==> result >= depth
+  ensures kind[node] == 0 && string_eq(ids[node], id) ==> result == depth
+  ensures kind[node] == 0 && !string_eq(ids[node], id) ==> result == -1
+  ensures (forall i in 0..len(kind): kind[i] != 0 || !string_eq(ids[i], id)) ==> result == -1
+  decreases len(kind) - node
+{
+  if kind[node] == 0 { return if string_eq(vec_get::<String>(ids, node), id) { depth } else { -1 }; }
+  if a[node] > node && a[node] < len(kind) {
+    path[depth] = 0;
+    let found: i64 = walk(kind, a, b, ids, id, a[node], depth + 1, inout path);
+    if found >= 0 { return found; }
+  }
+  if b[node] > node && b[node] < len(kind) {
+    path[depth] = 1;
+    return walk(kind, a, b, ids, id, b[node], depth + 1, inout path);
+  }
+  return -1;
+}
+
+pub fn path_to_leaf(kind: [i64], a: [i64], b: [i64], ids: Vec<String>, id: str,
+                    inout path: [i64]) -> i64
+  requires len(kind) == len(a) && len(kind) == len(b) && len(kind) == len(ids) && len(kind) == len(path)
+  ensures -1 <= result && (result >= 0 ==> result < len(path))
+  ensures len(kind) == 0 ==> result == -1
+  ensures (forall i in 0..len(kind): kind[i] != 0 || !string_eq(ids[i], id)) ==> result == -1
+  ensures len(kind) > 0 && kind[0] == 0 && string_eq(ids[0], id) ==> result == 0
+  ensures len(kind) > 0 && kind[0] == 0 && !string_eq(ids[0], id) ==> result == -1
+{
+  if len(kind) == 0 { return -1; }
+  return walk(kind, a, b, ids, id, 0, 0, inout path);
+}
+
+pub fn share_split(axis: i64, dirs: [i64]) -> i64
+  ensures -1 <= result && result < len(dirs)
+  ensures result >= 0 ==> ((axis == 2 && dirs[result] == 2) || (axis != 2 && dirs[result] == 1))
+  ensures forall j in (result + 1)..len(dirs): (axis == 2 ==> dirs[j] != 2) && (axis != 2 ==> dirs[j] != 1)
+{
+  let dir: i64 = if axis == 2 { 2 } else { 1 };
+  let mut length: i64 = len(dirs);
+  while length > 0
+    invariant 0 <= length && length <= len(dirs)
+    invariant forall j in length..len(dirs): dirs[j] != dir
+    decreases length
+  {
+    length = length - 1;
+    if dirs[length] == dir { return length; }
+  }
+  return -1;
+}
+
+pub fn share_begin(gesture: bool, tree: bool, found: bool) -> i64
+  ensures gesture ==> result == 1
+  ensures !gesture && (!tree || !found) ==> result == 2
+  ensures !gesture && tree && found ==> result == 0
+{
+  if gesture { return 1; }
+  if !tree || !found { return 2; }
+  return 0;
+}
+
+pub fn share_ready(length: i64, visible: bool, range: bool) -> i64
+  ensures length < 0 ==> result == 2
+  ensures length >= 0 && !visible ==> result == 3
+  ensures length >= 0 && visible && !range ==> result == 4
+  ensures length >= 0 && visible && range ==> result == 0
+{
+  if length < 0 { return 2; }
+  if !visible { return 3; }
+  if !range { return 4; }
+  return 0;
+}
+
+fn clamp_abs(value: f64, min: f64, max: f64) -> f64
+  ensures f64_is_finite(min) && min == max ==> result == max
+{ return f64_min(max, f64_max(min, value)); }
+
+pub fn share_abs(dir: i64, second: bool, percent: f64, width: f64, height: f64,
+                 left: f64, top: f64, thick: f64, min: f64, max: f64) -> f64
+  ensures f64_is_finite(min) && min == max ==> result == max
+{
+  let want_a: f64 = if second { 1.0 - percent / 100.0 } else { percent / 100.0 };
+  let total: f64 = if dir == 2 { height } else { width };
+  let origin: f64 = if dir == 2 { top } else { left };
+  return clamp_abs(origin + want_a * (total - thick), min, max);
+}
+
+pub fn share_percent(second: bool, value: f64) -> f64
+  ensures (value == 0.0 && !second) || (value == 1.0 && second) ==> result == 0.0
+  ensures (value == 1.0 && !second) || (value == 0.0 && second) ==> result == 100.0
+{
+  let x: f64 = (if second { 1.0 - value } else { value }) * 100.0;
+  return f64_round(x);
+}
