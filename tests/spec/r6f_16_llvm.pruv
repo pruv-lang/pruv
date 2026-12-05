@@ -1,8 +1,0 @@
-// spec: R-6f-16 reject
-// The LLVM backend has no host form for a struct result with an owned String field yet (lane L follow-up LGRECOUT-L1).
-pub struct Name { family: String, weight: i64 }
-
-pub fn f(n: i64) -> Name ! alloc
-{
-  return Name { family: string_new(), weight: n };
-}

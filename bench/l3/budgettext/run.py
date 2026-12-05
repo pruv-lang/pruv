@@ -25,7 +25,6 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
-WIRE_MARK = '// ---------------------------------------------------------------- WIRE'
 
 # The exact source lines judged (each block asserted to occur once in its file at LAIR_COMMIT), in order. The judge
 # copy is these blocks joined; Node strips the types and runs them as written. The card table inside BUDGET_TEXT rides
@@ -218,24 +217,13 @@ def manifest(root):
 
 
 OUTIMPL = 'impl Out for sol::pruv_owned::PruvOwned<u8> { fn text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } fn tlen(&self) -> usize { self.as_slice().len() } }'
-WIRE_RUST = 'let w = sol::refusal_wire(reason, used_ms, used, limits); (w.key, w.used, w.limit)'
-WIRE_LLVM = ('(sol::refusal_wire_key(reason).text(), sol::refusal_wire_used(reason, used_ms, used), '
-             'sol::refusal_wire_limit(reason, limits))')
 
 
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. rs/llvm: root.pruv cut at the WIRE line plus wire_llvm.pruv (R-6f-16 is rs/rust
-    only: LGRECOUT-L1 / LMAPAH-G1). Returns (exe, err)."""
+    """root: optional mutant root.pruv. Returns (exe, err)."""
     root = Path(root or ROOT)
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    if backend == 'llvm':
-        s = root.read_text()
-        assert s.count(WIRE_MARK) == 1
-        cut = out / 'src'
-        cut.mkdir(exist_ok=True)
-        (cut / 'root.pruv').write_text(s[:s.index(WIRE_MARK)] + (HERE / 'wire_llvm.pruv').read_text())
-        root = cut / 'root.pruv'
     sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
         return None, sol['errors'] or sol['stderr']
@@ -247,7 +235,6 @@ def build(backend, tag, root=None):
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
                        .replace('@HAND@', str(HERE / 'hand/budgettext.rs'))
-                       .replace('@WIRE@', WIRE_LLVM if backend == 'llvm' else WIRE_RUST)
                        .replace('@OUTIMPL@', OUTIMPL if backend == 'llvm' else ''))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
@@ -270,7 +257,7 @@ def judged_cases():
 
 
 def compare(exe, cases, expect, lanes=('hand', 'pruv')):
-    """Returns ((diffs, wire_diffs), err). wire_diffs: the refusalWire column of R cases (rs/llvm: off the gate)."""
+    """Returns ((diffs, wire_diffs), err). wire_diffs: the refusalWire column of R cases."""
     p = subprocess.run([str(exe), 'cases', str(WORK / 'cases.txt')], capture_output=True, text=True, timeout=600)
     if p.returncode:
         return None, p.stderr[-500:]
@@ -291,7 +278,7 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
 
 
 def structure():
-    """fn and struct names in order: root.pruv (above the WIRE line and the WireText part) against hand/budgettext.rs."""
+    """fn and struct names in order: root.pruv against hand/budgettext.rs."""
     pat = re.compile(r'^(?:pub )?(fn|struct) (\w+)', re.M)
     a = pat.findall(ROOT.read_text())
     b = pat.findall((HERE / 'hand/budgettext.rs').read_text())
@@ -315,12 +302,11 @@ def run_cases(cases, expect):
         by = {}
         for _, cs, _, _ in diffs:
             by[cs['p']] = by.get(cs['p'], 0) + 1
-        gate = 'off the gate (per-field entries, LGRECOUT-L1 / LMAPAH-G1)' if backend == 'llvm' else 'on the gate'
         print(f'rs/{backend}: {len(cases)} cases, {len(diffs)} unexplained differences {by}; '
-              f'refusalWire column {gate}: {len(wire)} differences')
+              f'refusalWire column (on the gate): {len(wire)} differences')
         for d in (diffs + wire)[:10]:
             print('  DIFF', str(d)[:400])
-        failed |= bool(diffs) or (backend == 'rust' and bool(wire))
+        failed |= bool(diffs or wire)
     return failed
 
 

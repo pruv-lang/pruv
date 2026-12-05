@@ -35,7 +35,7 @@ division agree for every `0 <= x <= 2^53` (checked in Node), so the minutes are 
 | `cardMissing` | `budget_card_missing` | gate | gate |
 | `limitText` | `limit_text` | gate | gate |
 | `budgetUnitOf` | `budget_unit_of -> BudgetUnit` | gate | gate |
-| `refusalWire` | `refusal_wire -> WireText { key: String, used, limit }` (R-6f-16) | gate | off the gate: per-field entries `refusal_wire_key/_used/_limit` (`wire_llvm.pruv`), LGRECOUT-L1 / LMAPAH-G1 |
+| `refusalWire` | `refusal_wire -> WireText { key: String, used, limit }` (R-6f-16) | gate | gate (LG-OWNOUT) |
 
 ## Structure (hand Rust → Pruv)
 
@@ -85,7 +85,8 @@ python3 bench/l3/budgettext/run.py --lair-copy DIR # DIR holds the Lair files at
 ## Results (2026-12-05, PC Linux lane)
 
 - Cases: 7,460 (all reasons × 4 lang codes × unlimited × 8 limit vectors × 13 ms values, 3,000 random, L/C/B) —
-  rs/rust 0 differences (refusalWire on the gate), rs/llvm 0 differences (refusalWire per-field, off the gate).
+  The historical run reported 0 differences on both back ends. With LG-OWNOUT, the full `refusalWire` record is on
+  the gate on both back ends.
 - Mutants: 15/15 killed (9 by cases, 6 rejected by the verifier: `ensures`).
 - Perf, smoke, loaded (Pruv / hand, median of 9): rs/rust 0.95 / 0.95 (M), 1.00 / 1.02 (L);
   rs/llvm 0.87 / 0.89 (M), 0.89 / 1.08 (L) for continue / refusal. Smoke only, counted in REMEAS-n.

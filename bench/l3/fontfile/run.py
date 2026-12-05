@@ -1,5 +1,5 @@
 """LMAP-AH runner: generated cases (boundaries + random) judged by Node on Lair src/logic/font-file.ts at 657ef63e, hand
-Rust and Pruv compared on rs/rust (rs/llvm waits on LGRECOUT-L1); mutants of root.pruv; a small perf cell (M/L) against hand.
+Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--pruvc PATH]"""
 import sys
 sys.dont_write_bytecode = True
@@ -29,9 +29,6 @@ pruvc = args.pruvc or os.environ.get('PRUVC_RS')
 if pruvc:
     g.COMPILERS['rs'] = [pruvc]
 FLAGS = ['--manifest', str(HERE / 'pruv.json')]
-# R-6f-16: the read_font_info entry returns a record with an owned String, admitted on rs/rust only. rs/llvm refuses
-# it (codegen/unsupported_type) until lane L follow-up LGRECOUT-L1, so this cell runs rs/rust only for now.
-PAIRS = [(cc, b) for cc, b in c.PAIRS if b == 'rust']
 
 
 # ---------------------------------------------------------------- byte builders
@@ -374,7 +371,7 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
 
 def run_cases(cases, expect, kd):
     failed = False
-    for _, backend in PAIRS:
+    for _, backend in c.PAIRS:
         exe, err = build(backend, HERE / 'root.pruv', f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
@@ -442,7 +439,7 @@ def run_mutants(cases, expect):
 
 # ---------------------------------------------------------------- perf
 def run_perf():
-    for _, backend in PAIRS:
+    for _, backend in c.PAIRS:
         exe, err = build(backend, HERE / 'root.pruv', f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue

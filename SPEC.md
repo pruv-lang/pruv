@@ -1865,7 +1865,7 @@ fn tree_count(t: Tree) -> i64
   parameter clones / borrows it exactly like `P` (Rust `o.clone()` / `&Option<P>`); the clone needs `! alloc`
   (`effect/missing_effect`). A use after `Some(p)`, a `move` or a field move is `type/foreign_move`. A `take o: Option<P>`
   parameter consumes the option (SD-LANG-13, R-6e-31i below). Rejected positions stay those of R-6e-31:
-  `Result<P, E>` and a user generic argument are `type/type_argument`, a collection element (`Vec<Option<P>>`) and an
+  Except for the root entry result in R-6f-16, `Result<P, E>` and a user generic argument are `type/type_argument`, a collection element (`Vec<Option<P>>`) and an
   enum payload are `type/foreign_owned_type`, and `Option<V>` of a struct with a view field is `type/type_argument`. Rust `Option<P>`. Proof story: the payload is the record value with its
   R-6e-31 buffers; the binder's fields carry their existing length/element facts, so reads need the usual index and range
   obligations. LLVM: runs (the payload is the existing owned-record layout behind the option tag), also for a `take`
@@ -2417,8 +2417,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `::std::vec::Vec<::std::string::String>`. Its length and the length of each string must be at most
   2^40, as in R-6d-1. The entry trusts those length bounds for the returned field.
   A `HashMap` field, a nested-collection element and deeper nesting remain
-  `type/entry_signature`. Like R-6f-1 it has no C ABI: the LLVM backend rejects `R`
-  with `codegen/unsupported_type`. Legacy mode is unchanged.
+  `type/entry_signature`. LLVM supports scalar and string vector fields through the R-6f-16 word ABI.
+  LLVM also accepts vectors of plain scalar-field records. Other aggregate vector elements require Rust. Legacy mode is unchanged.
   The entry may also return a non-generic enum `E` whose payload fields are plain values, `Vec<i64>`,
   `Vec<bool>` or such a struct `R` without a `Vec<String>` field, with at least one of the owned kinds
   (`Vec<String>` payloads stay `type/foreign_owned_type` at the enum declaration). The Rust entry returns `E` by value
@@ -2583,9 +2583,15 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `::std::option::Option<::std::string::String>`), so the host owns the moved-out strings without a copy; each string
   length is trusted like an R-6p-8 `String` result. Only entry results are widened: an enum payload struct with a
   `String` field, a tuple result with a `String` component, an `Option<Vec<T>>`, `Option<[T]>` or other owned-option
-  field (R-6e-31a; only a declared `Option<String>` field is exempt), and parameters of such a struct stay
-  `type/entry_signature`. LLVM has no host form for it yet and keeps `codegen/unsupported_type` (lane L follow-up
-  LGRECOUT-L1). Tests: [runtime](tests/spec/r6f_16_string_record_result.pruv), [LLVM](tests/spec/r6f_16_llvm.pruv),
+  field (R-6e-31a; only a declared `Option<String>` field is exempt) stay `type/entry_signature`; a parameter of such a
+  struct keeps the R-6f-6 rule. A root entry may also return `Option<R>` or `Result<R, i64>`; inside that entry a local
+  of exactly the result type may hold the sum, and `Some(r)` / `Ok(r)` of an owned local moves it (no `alloc` for a
+  copy). Matching such a local by value moves the payload, so a second match is `type/foreign_move`. LLVM passes a record with plain and owned string fields through the final word-buffer pointer.
+  Each string occupies three words (pointer, length, capacity). An option adds a tag and a result also reserves
+  a word for the error. The Rust binding adopts each active string buffer with positive capacity and copies
+  borrowed bytes with zero capacity. A plain scalar-field record returned by one LLVM entry can be passed
+  directly to an `inout` parameter of the same type. Tests: [inout](tests/spec/lg_ownout_gate.pruv), [record](tests/spec/r6f_16_string_record_result.pruv),
+  [sum](tests/spec/lg_ownout_record_sum.pruv), reject [second match](tests/must_reject/lg_ownout_result_match_twice.pruv),
   [owned option field](tests/must_reject/r6f_16_option_vec_field.pruv), reject
   [`Option<[i64]>` field](tests/spec/r6f_16_option_array_field.pruv), [tuple](tests/spec/r6f_16_tuple_result.pruv).
 - R-6f-17 **`HashMap<String, V>` at the entry boundary (LG-16, 2026-12-05).** A Rust host entry may take a read
@@ -2604,6 +2610,10 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   [record](tests/spec/r6f_17_llvm_record.pruv)). Tests: [runtime](tests/spec/r6f_17_host_map.pruv),
   reject [take](tests/spec/r6f_17_take.pruv), [i64 key](tests/spec/r6f_17_int_key.pruv),
   [Option field](tests/spec/r6f_17_option_field.pruv), [LLVM](tests/spec/r6f_17_llvm.pruv).
+- R-6f-18 **Integer vector in an entry result.** A root entry may return `Result<Vec<i64>, i64>`.
+  Rust moves the vector into the public result. LLVM writes the tag, three vector descriptor words and the
+  error word to the result buffer. The host receives `Result<PruvOwned<i64>, i64>` and takes ownership of
+  the active vector. Tests: [runtime](tests/spec/r6f_18_vec_result.pruv), [internal result rejected](tests/spec/r6f_18_internal_vec.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run

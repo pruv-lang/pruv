@@ -194,7 +194,6 @@ pub fn participant_home(data_dir: str, person: str, project: str, part: i64) -> 
   }
 }
 
-// @path-entry-begin (rs/rust only: the record result is LG-REC-OUT-F)
 // ParticipantHome (l32)
 pub struct ParticipantHome { root: String, home: String, tmp: String, claude: String, codex: String }
 
@@ -209,23 +208,29 @@ pub fn joined(root: str, suffix: str) -> String ! alloc
   return move s;
 }
 
-// participantHomePath(dataDir, personId, projectId) as the whole record, for checked ids: an entry result is a bare
-// record (not a Result / Option payload, LMAPDD-G1), so the host asks home_root / participant_home for the error code
-pub fn participant_home_path(data_dir: str, person: str, project: str) -> ParticipantHome ! alloc
+// participantHomePath(dataDir, personId, projectId): return the whole record or an id error.
+pub fn participant_home_path(data_dir: str, person: str, project: str) -> Result<ParticipantHome, i64> ! alloc
   requires len(data_dir) <= MAXP && len(person) <= MAXP && len(project) <= MAXP
-  requires (len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) && (len(project) > 0 && (forall q in 0..len(project): id_byte(project[q])))
-  ensures (len(data_dir) == 1 && data_dir[0] == 47) ==> (len(result.root) == 0 + 20 + len(person) + len(project))
-  ensures !(len(data_dir) == 1 && data_dir[0] == 47) ==> (len(result.root) == len(data_dir) + 20 + len(person) + len(project))
-  ensures len(result.home) == len(result.root) + 5 && len(result.codex) == len(result.root) + 6
+  ensures !(len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) ==> !is_ok(result) && err_val(result) == 1
+  ensures (len(person) > 0 && (forall q in 0..len(person): id_byte(person[q]))) && !(len(project) > 0 && (forall q in 0..len(project): id_byte(project[q]))) ==> !is_ok(result) && err_val(result) == 2
+  ensures (is_ok(result) && len(data_dir) == 1 && data_dir[0] == 47) ==> len(ok_val(result).root) == 0 + 20 + len(person) + len(project)
+  ensures (is_ok(result) && !(len(data_dir) == 1 && data_dir[0] == 47)) ==> len(ok_val(result).root) == len(data_dir) + 20 + len(person) + len(project)
+  ensures is_ok(result) ==> (len(ok_val(result).home) == len(ok_val(result).root) + 5 && len(ok_val(result).codex) == len(ok_val(result).root) + 6)
 {
+  if !checked_id(person) {
+    return Err(1);
+  }
+  if !checked_id(project) {
+    return Err(2);
+  }
   let root: String = root_path(data_dir, person, project, 0);
   let home: String = joined(root, part_suffix(1));
   let tmp: String = joined(root, part_suffix(2));
   let claude: String = joined(root, part_suffix(3));
   let codex: String = joined(root, part_suffix(4));
-  return ParticipantHome { root: move root, home: move home, tmp: move tmp, claude: move claude, codex: move codex };
+  let paths: ParticipantHome = ParticipantHome { root: move root, home: move home, tmp: move tmp, claude: move claude, codex: move codex };
+  return Ok(move paths);
 }
-// @path-entry-end
 
 // ---------------------------------------------------------------- insideHomes (l499)
 // target.startsWith(homesRoot(dataDir) + path.sep) && target !== root, compared in place (no join)

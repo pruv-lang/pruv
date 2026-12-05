@@ -14,7 +14,7 @@ lines as the judge.
 | same file, `hasOpenQuestion` | 71-73 | `has_open_question(has_turn: bool, async_questions: i64) -> bool` (the array length, 0 when absent) |
 | `src/backend/browser-wait.ts` `hasOpenWait` | 19-21 | `has_open_wait(wait_state: [i64]) -> bool` ([] when any link is absent) |
 | `src/backend/sub-sessions.ts` `isIdle` | 76-84 | `is_idle(running, last_questions, last_waits, queue, deleg_status, deleg_origin, plan_status, turn_status, recovery_reserved, main_apply_reserved) -> bool` with `queue_busy`, `delegation_busy`, `turn_blocked` |
-| same file, `childWait` | 549-552 | `child_wait(parent_id: str, parent_title: Option<String>) -> ChildWait { session_id, title, children }` (rs/rust); field entries `child_wait_title`, `child_wait_session_id`, `child_wait_children` (both back ends); `.trim()` is `space_at` / `space_before` over UTF-8 bytes with the exact JS whitespace set |
+| same file, `childWait` | 549-552 | `child_wait(parent_id: str, parent_title: Option<String>) -> ChildWait { session_id, title, children }` (both back ends); field entries `child_wait_title`, `child_wait_session_id`, `child_wait_children` (both back ends); `.trim()` is `space_at` / `space_before` over UTF-8 bytes with the exact JS whitespace set |
 
 Host side (not ported): the `deps` callbacks (`isRunning`, `recoveryReserved`, `mainApplyReserved`, `session`) are
 answered by the host and passed as bools / `Option<String>`; `child.parent!` is a host precondition (it only calls with a
@@ -68,9 +68,8 @@ are whole code points; the hand slices with the same check). No bug or accident 
 
 - Source: 33 judged lines in 4 excerpts match a5814a70 line by line.
 - Cases: 6276 (L 419, Q 204, W 203, I 1646, C 1902, D 1902; boundary pins + 4000 random, seed 1).
-  rs/rust: **0 unexplained differences**. rs/llvm: **0 unexplained differences**; its 1902 `C` cells are off
-  (LGRECOUT-L1: no struct-with-String entry result on rs/llvm, so its build drops `child_wait`; the `D` cells run the
-  same inputs through the field entries there).
+  The historical run reported **0 unexplained differences** in the cases compared on each back end. With LG-OWNOUT,
+  both back ends compare all `C` cases using `child_wait`.
 - Mutants (rs/rust): 13 of 13 killed, none survived: 7 rejected by `ensures`, 6 detected by cases (trim set edits:
   U+00A0, U+2000..200A range, U+0085 added, BOM, trailing NBSP lead check, trailing 3-byte check).
 - Structure: 21 fns in root.pruv, 21 in hand, same names in the same order. Diff 0.
@@ -102,7 +101,7 @@ NOTES / GAPS row). Every other cell is under 1.5x: smoke only, counted in REMEAS
 
 ## Gaps
 
-- LGRECOUT-L1: rs/llvm has no struct-with-String entry result; `child_wait` runs on rs/rust only, the field entries on both.
+- LGRECOUT-L1 is addressed by LG-OWNOUT. Both back ends use the full `ChildWait` result in `C` cases.
 - The non-ASCII members of the trim set are pinned by cases and mutants, not by `ensures` (the contract pins the ASCII
   edges and the blank fallback).
 

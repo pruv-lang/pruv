@@ -5,9 +5,7 @@
 // lang: 0 ko, 1 en (the host maps any other value to ko). reason: BUDGET_COUNTERS order (src/shared/schedule-lists.ts:39):
 // 0 time, 1 delegations, 2 commands, 3 reviews, 4 checks. `used` holds the 4 counts, `limits` timeMinutes then the 4
 // counts (BUDGET_COUNT_KEYS, src/shared/request-budget.ts:23). Texts are UTF-8 str / String; integers are pushed with
-// string_push_int inside +-2^53 (JS String(n) of a safe integer). Everything above the WIRE line builds on both back
-// ends; on rs/llvm run.py cuts the file there and appends wire_llvm.pruv (per-field refusal_wire entries: a struct
-// result with a String field is rs/rust only, R-6f-16 / LGRECOUT-L1 / LMAPAH-G1).
+// string_push_int inside +-2^53 (JS String(n) of a safe integer).
 
 // ---------------------------------------------------------------- DEFAULT_BUDGET (shared/request-budget.ts:26)
 pub fn default_time_minutes() -> i64
@@ -272,7 +270,7 @@ pub fn budget_unit_of(has: bool, limits: [i64]) -> BudgetUnit
     checks: limits[4], default_unlimited: false };
 }
 
-// ---------------------------------------------------------------- WIRE (rs/llvm: wire_llvm.pruv instead)
+// ---------------------------------------------------------------- WIRE
 pub struct WireText { key: String, used: i64, limit: i64 }
 
 // refusalWire: key budget.refusal.<counter>, args {used, limit} (time in minutes)

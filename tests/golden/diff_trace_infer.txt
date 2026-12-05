@@ -1284,6 +1284,12 @@ must_reject|tests/must_reject/lg9_move_field_arg_borrowed.pruv	1 case: obl=0 1	-
 must_reject|tests/must_reject/lg9_move_field_arg_other_mention.pruv	1 case: obl=0 1	--infer=3713a1d47d59
 must_reject|tests/must_reject/lg9_move_field_arg_use_after.pruv	1 case: obl=0 1	--infer=4c630d7417d1
 must_reject|tests/must_reject/lg9_utf8_ascii_partial.pruv	1 case: obl=2 1	--infer=2584e09a6285
+must_reject|tests/must_reject/lg_ownout_nested_option.pruv	1 case: obl=0 1	--infer=f0907b9b51d3
+must_reject|tests/must_reject/lg_ownout_option_view.pruv	1 case: obl=0 1	--infer=05a2419e7c51
+must_reject|tests/must_reject/lg_ownout_result_match_twice.pruv	1 case: obl=0 1	--infer=ba40cfe0f94c
+must_reject|tests/must_reject/lg_ownout_result_view.pruv	1 case: obl=0 1	--infer=676dae611609
+must_reject|tests/must_reject/lg_ownout_slice.pruv	1 case: obl=0 1	--infer=4d52d2c89934
+must_reject|tests/must_reject/lg_ownout_wrong_error.pruv	1 case: obl=0 1	--infer=d69938d72335
 must_reject|tests/must_reject/lgaps10_into_bytes_borrowed.pruv	1 case: obl=0 1	--infer=b7a7c9f3429b
 must_reject|tests/must_reject/lgaps10_into_bytes_no_move.pruv	1 case: obl=0 1	--infer=5a700a951189
 must_reject|tests/must_reject/lgaps10_into_bytes_ref_local.pruv	1 case: obl=0 1	--infer=89aed7d43f0d

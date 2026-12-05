@@ -1284,6 +1284,12 @@ must_reject|tests/must_reject/lg9_move_field_arg_borrowed.pruv	1 case: obl=0 1	d
 must_reject|tests/must_reject/lg9_move_field_arg_other_mention.pruv	1 case: obl=0 1	default=f6152ef126d1
 must_reject|tests/must_reject/lg9_move_field_arg_use_after.pruv	1 case: obl=0 1	default=48c387534635
 must_reject|tests/must_reject/lg9_utf8_ascii_partial.pruv	1 case: obl=2 1	default=3c6cceee039b
+must_reject|tests/must_reject/lg_ownout_nested_option.pruv	1 case: obl=0 1	default=b7fa0683de64
+must_reject|tests/must_reject/lg_ownout_option_view.pruv	1 case: obl=0 1	default=37fe35ab25cc
+must_reject|tests/must_reject/lg_ownout_result_match_twice.pruv	1 case: obl=0 1	default=a9bd0420b04b
+must_reject|tests/must_reject/lg_ownout_result_view.pruv	1 case: obl=0 1	default=9ba2581e75f4
+must_reject|tests/must_reject/lg_ownout_slice.pruv	1 case: obl=0 1	default=74ef6669a2e6
+must_reject|tests/must_reject/lg_ownout_wrong_error.pruv	1 case: obl=0 1	default=eb75196da211
 must_reject|tests/must_reject/lgaps10_into_bytes_borrowed.pruv	1 case: obl=0 1	default=bc40360d2d58
 must_reject|tests/must_reject/lgaps10_into_bytes_no_move.pruv	1 case: obl=0 1	default=6fcfb66107d2
 must_reject|tests/must_reject/lgaps10_into_bytes_ref_local.pruv	1 case: obl=0 1	default=7e5b4c399034

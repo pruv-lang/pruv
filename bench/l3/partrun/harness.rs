@@ -1,9 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-DD harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is the SOL path, the hand Rust the HAND path. The OUTIMPL slot below adds the back-end
-// forms: `SolInts` (the `Vec<i64>` policy engine list: `Vec<i64>` on rs/rust, `PruvOwned<i64>` on rs/llvm) and
-// `sol_path` (the record entry `participant_home_path`, rs/rust only: on rs/llvm it is cut out, LG-REC-OUT-F, and
-// `sol_path` answers None so the case prints `skip`).
+// policy list representation: `Vec<i64>` on rs/rust and `PruvOwned<i64>` on rs/llvm.
 // Words are `x` + hex of their UTF-8 bytes (so the empty word is `x`), `n` is None; lists are `-` or comma joined.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
@@ -62,7 +60,7 @@ fn sol_problem(p: &Pin, policy: &SolInts) -> i64 {
 // P engine pid allowed policy boundary i18n reason grant projects hasProject cleaning keyA keyO installing missing
 // C value                  checked_id
 // H dir person project part   participant_home
-// S dir person project        participant_home_path (all five fields, space joined; host checks ids with checked_id)
+// S dir person project        participant_home_path (all five fields, space joined)
 // I dir target             inside_homes
 // F                        participant_profile
 fn case(line: &str) -> String {
@@ -83,8 +81,9 @@ fn case(line: &str) -> String {
                 Ok(r) => [r.root, r.home, r.tmp, r.claude, r.codex].map(|s| hex(s.as_bytes())).join(" "),
                 Err(e) => format!("E{e}"),
             };
-            let p = if !sol::checked_id(&a) { "E1".to_string() } else if !sol::checked_id(&b) { "E2".to_string() } else {
-                match sol_path(&d, &a, &b) { Some(r) => r.map(|s| hex(s.as_bytes())).join(" "), None => "skip".to_string() }
+            let p = match sol::participant_home_path(&d, &a, &b) {
+                Ok(r) => [r.root, r.home, r.tmp, r.claude, r.codex].map(|s| hex(s.as_bytes())).join(" "),
+                Err(e) => format!("E{e}"),
             };
             format!("{h}|{p}")
         }

@@ -11,7 +11,7 @@ only). The source files are `src/backend/participant-run.ts` and `src/shared/con
 | `participantProfile` | l43-.. | a fixed `str` | `pub fn participant_profile() -> str` |
 | `ID_PATTERN`, `checkedId` | l162-175 | `id_byte`, `checked_id` (one byte loop) | `pub fn checked_id(value) -> bool` |
 | `homesRoot` | same | `dir_len`, `homes_name`, `homes_root` | internal |
-| `participantHomePath` | same | `part_suffix`, `root_path`, `home_root`, `joined` | `participant_home(dir, person, project, part) -> Result<String, i64>` on both back ends. Parts are 0 root, 1 home, 2 tmp, 3 claude, 4 codex. Err 1 means the person id is bad (checked first), Err 2 the project id. On rs/rust only there is also `participant_home_path(dir, person, project) -> ParticipantHome` |
+| `participantHomePath` | same | `part_suffix`, `root_path`, `home_root`, `joined` | `participant_home(dir, person, project, part) -> Result<String, i64>` on both back ends. Parts are 0 root, 1 home, 2 tmp, 3 claude, 4 codex. Err 1 means the person id is bad (checked first), Err 2 the project id. Both back ends also expose `participant_home_path(dir, person, project) -> Result<ParticipantHome, i64>`. |
 | `insideHomes` | l499-502 | prefix byte compare, then `/`, then a length test | `pub fn inside_homes(dir, target) -> bool` |
 | `participantProblem` | l554-588 | `has_engine`, `has_text`, `empty_text`, `permitted` | `pub fn participant_problem(15 params) -> i64`: 0 means ready; 1..12 are the TS branches in order |
 
@@ -36,8 +36,7 @@ The host keeps the callbacks, error texts and `WireError` building, `withJosa` a
 async parts (probe, boundary memo, ensure, remove, engineDirectory). The redesign list is in the LMAP-DD notes.
 
 Hand Rust came first (`hand/partrun.rs`), then `root.pruv`. Both have the same 22 functions in the same order
-(structure diff 0). There is one shape difference: hand `participant_home_path` returns
-`Result<ParticipantHome, i64>`, while Pruv `requires` valid ids and returns a bare struct (LMAPDD-G1, below).
+(structure diff 0). Both return `Result<ParticipantHome, i64>` from `participant_home_path`.
 
 ## How to run
 
@@ -52,14 +51,13 @@ python3 bench/l3/partrun/run.py --only perf       # problem / home cells, M = 10
   that commit with `--lair-copy DIR`.
 - **Requirements:** Node 22.6+ (type stripping), cargo on PATH, and pruvc from `PRUVC_RS` or the checkout's
   `pruvc-rs/target/release`.
-- **Path entry on rs/llvm:** rs/llvm builds `root.pruv` with the `@path-entry` block cut out, because an owned-field
-  struct result has no C ABI there (LG-REC-OUT-F). Its `S` cases print `skip`.
+- **Path entry:** With LG-OWNOUT, both back ends build the full `root.pruv` and compare the `S` cases.
 
 ## Results (2026-12-05)
 
 Cases: 27,965, on the Mac and on the PC Linux lane. They break down as P 10,320, C 4,899, H 8,830, S 1,566, I 2,349
 and F 1. Every `participant_problem` code 0..12 is reached. Both rs/rust and rs/llvm show 0 unexplained differences.
-1,958 cases are judged by the KD-1 spec column, and rs/llvm skips 450 `S` cases.
+That run judged 1,958 cases by the KD-1 spec column and skipped 450 `S` cases on rs/llvm.
 
 Mutants: all 15 are killed. Two are caught by cases:
 - `id_no_dash`
@@ -116,9 +114,7 @@ No TS bug was found.
 
 ## Gaps
 
-- **LMAPDD-G1:** a struct with owned fields cannot be a `Result`/`Option` entry payload. Pruv uses `requires` plus a
-  bare struct instead.
-- **LG-REC-OUT-F:** the struct entry is rs/rust only.
+- **LMAPDD-G1 / LG-REC-OUT-F:** LG-OWNOUT enables the owned record as a `Result` entry payload on both back ends.
 - **LMAPDD-P1:** rs/llvm problem perf.
 
 ## Perf (PC Linux, REMEAS-2, K=5)

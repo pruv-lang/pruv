@@ -1,0 +1,2 @@
+// spec: R-6f-18 reject
+fn hidden() -> Result<Vec<i64>, i64> { return Err(1); }

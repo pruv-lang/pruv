@@ -327,7 +327,7 @@ pub fn child_wait_children() -> bool
 
 pub struct ChildWait { session_id: String, title: String, children: bool }
 
-// childWait(child, deps) as one record (rs/rust, LG-REC-OUT-F; rs/llvm uses the three field entries, LGRECOUT-L1)
+// childWait(child, deps) as one record (LG-OWNOUT)
 pub fn child_wait(parent_id: str, parent_title: Option<String>) -> ChildWait ! alloc
   ensures result.children
   ensures len(result.session_id) == len(parent_id) && (forall j in 0..len(parent_id): result.session_id[j] == parent_id[j])

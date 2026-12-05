@@ -173,16 +173,21 @@ impl GType {
         self.has_string_value() || self.has_buffer_value()
     }
 
+    pub(crate) fn is_entry_vec_result(&self) -> bool {
+        self.name == "result" && self.owner.is_none() && self.result_error().is_none()
+            && self.args.first().is_some_and(|a| a.to_key() == "vec<i64>")
+    }
+
     /// An Option or Result that owns a heap payload (LG11 E2 String error, R-6e-29 String value, R-6e-31 buffer).
     pub(crate) fn owns_string(&self) -> bool {
-        self.has_string_error() || self.has_owned_value()
+        self.has_string_error() || self.has_owned_value() || self.is_entry_vec_result()
     }
 
     /// The payload of constructor `ctor` of this type is owned (moved into the arm binder / out of the argument).
     pub(crate) fn ctor_owns_string(&self, ctor: &str) -> bool {
         match ctor {
             "Err" => self.has_string_error(),
-            "Some" | "Ok" => self.has_owned_value(),
+            "Some" | "Ok" => self.has_owned_value() || self.is_entry_vec_result(),
             _ => false,
         }
     }
