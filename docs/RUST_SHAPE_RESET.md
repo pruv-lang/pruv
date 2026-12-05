@@ -565,6 +565,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-HC ported the delivery-text and direct-request gates to bench/l3/deliverytext (8a805123): 2,175 and 9,675 cases 0 unexplained diffs on rs/rust and rs/llvm (KD-1: a cut inside a supplementary character drops the whole character, 111 cases), mutants 3/3, structure diff 0; smoke mostly <=1.0x, rs/llvm M up to 1.48x (non-inlined entry, LMAPEH-P1/LMAPHB-P1 family), owed to REMEAS-n.
 - e65 (cont.): LMAP-HD ported 37 Claude activity decisions (progress records, changed-line counts) to bench/l3/claudeact (7f081103): 86,496 and 29,885 cases 0 unexplained diffs on rs/rust and rs/llvm (KD-1..3 in NOTES), mutants 5/5, structure diff 0; smoke 0.74-0.97x, owed to REMEAS-n.
 - e65 (cont.): LMAP-HF ported the result-card facts to bench/l3/resultfacts (3e037acc): 1,854 cases 0 unexplained diffs on rs/rust and rs/llvm, mutants 5/5; smoke command_counts/plan_is_long 0.94-1.10x; outside_indices 2.04x rs/rust (key copies, LMAPDO-G1, 1.005x when hand copies too) and 4.67x rs/llvm, off-gate until LG-BORROWKEY; owed to REMEAS-n.
+- e65 (cont.): LMAP-HG ported the Codex activity verdicts to bench/l3/codexact (04b3a3d7): 6,370 and 21,370 cases 0 unexplained diffs on rs/rust and rs/llvm (KD-1 cut surrogate, KD-2 prototype keys), mutants 3/3, structure diff 0; smoke up to 1.11x (title_cut_range, web_kind), owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
