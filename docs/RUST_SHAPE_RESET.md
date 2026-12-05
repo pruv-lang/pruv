@@ -596,6 +596,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): REMEAS-3 (PC Linux, b8655471, ef389cf2) remeasured 28 more smoke folders (K=5; crsession and panespec K=4; 8 folders under gate load); per-folder numbers in bench/l3/*/README.md. No row closes. Over 1.5x without a row: outfolder rs/llvm previous_output_index 1.57, sessrow rs/rust since 1.54 and rs/llvm flags 1.59, xferpkg rs/llvm blobs 1.51. 44 smoke folders and later-merged folders left for REMEAS-4.
 - e65 (cont.): LMAP-IG ported the Lair chat reference grammar (chat-ref.ts) to bench/l3/chatref (1bfdaf67): rs/rust and rs/llvm 12,510 cases each with 0 unexplained differences (KD: lone surrogates not representable in UTF-8), mutants 6/6; smoke (PC Linux) 0.90-1.25x (rs/llvm chat_ref_text M 1.25x), owed to REMEAS-n.
 - e65 (cont.): LMAP-IH ported the Lair local-model context budget and warning rules (local-context.ts) to bench/l3/localctx (c803ad4b): rs/rust and rs/llvm 46,602 cases each with 0 unexplained differences (KD-1: compactPercentOf(0) outside the entry range, KD-2: Unicode whitespace not accepted), mutants 3/3; smoke (PC Linux) 0.89-1.02x, owed to REMEAS-n.
+- e65 (cont.): LMAP-II ported the Lair theme file to CSS variable list (theme apply) to bench/l3/themeapply (5073c47e): rs/rust and rs/llvm 7,901 cases each with 0 unexplained differences (KD: ASCII-only whitespace in colour text, colour keys sorted by UTF-8 bytes), mutants 6/6; smoke (PC Linux) 0.70-1.03x (rs/rust theme_vars L 1.03x, asset_url M 1.01x), owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
