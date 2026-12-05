@@ -104,3 +104,19 @@ over the table entries is the rs/llvm per-byte-loop cost (LGLLVM7-O1 / LMAPAN-P2
 e51, not on main). They are recorded and kept off the gate; remeasure after LG-LLVM-9 merges. The rs/llvm
 `matches_file_name` cells are on the gate (both runs ≤ 1.05 at 31 rounds; the 11-round M 1.178 is load noise, PC
 remeasure owed).
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | kind cell=L | 0.822 (0.807-0.838) | at or under hand |
+| rs/rust | match cell=L | 0.970 (0.949-0.987) | at or under hand |
+| rs/rust | kind cell=M | 0.743 (0.732-0.773) | at or under hand |
+| rs/rust | match cell=M | 1.064 (1.057-1.069) | over hand in every run |
+| rs/llvm | kind cell=L | 1.114 (1.101-1.121) | over hand in every run |
+| rs/llvm | match cell=L | 0.891 (0.890-0.902) | at or under hand |
+| rs/llvm | kind cell=M | 1.156 (1.136-1.167) | over hand in every run |
+| rs/llvm | match cell=M | 0.899 (0.891-0.907) | at or under hand |

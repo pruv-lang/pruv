@@ -156,3 +156,23 @@ The hand lane does no such check. The perf lane now passes it unchecked (`st_per
   - under 6 bytes ⇒ false;
   - true ⇒ a leading `-` and every later byte in `[a-zA-Z0-9-]`.
 - `secret_looking`: no args ⇒ false.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | jsonc L | 0.898 (0.885-0.902) | at or under hand |
+| rs/rust | secret L | 1.005 (0.976-1.016) | noise band (over median) |
+| rs/rust | vars L | 0.861 (0.848-0.911) | at or under hand |
+| rs/rust | jsonc M | 0.886 (0.879-0.920) | at or under hand |
+| rs/rust | secret M | 1.014 (0.987-1.035) | noise band (over median) |
+| rs/rust | vars M | 0.889 (0.873-0.927) | at or under hand |
+| rs/llvm | jsonc L | 1.059 (1.051-1.063) | over hand in every run |
+| rs/llvm | secret L | 0.974 (0.963-0.981) | at or under hand |
+| rs/llvm | vars L | 1.004 (0.982-1.008) | noise band (over median) |
+| rs/llvm | jsonc M | 1.138 (1.098-1.190) | over hand in every run |
+| rs/llvm | secret M | 0.876 (0.854-0.916) | at or under hand |
+| rs/llvm | vars M | 0.851 (0.804-0.878) | at or under hand |

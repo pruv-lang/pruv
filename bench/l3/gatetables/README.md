@@ -43,3 +43,19 @@ Cases: every table entry against all three lookups, one-byte-off near misses (ch
 case changes, trailing space / NUL, empty, inherited Object keys, cross-table names, and `--random` (default 4000)
 random names. Perf cells: `is_remote_request_channel` and `host_admin_level` over M = 100 names (1000 passes a round)
 and L = 100,000 names, hand and Pruv timed in alternating rounds. Node 22.6+ (type stripping) runs the judge.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | chan M | 0.992 (0.955-1.012) | noise band (under median) |
+| rs/rust | admin M | 0.769 (0.414-0.834) | at or under hand |
+| rs/rust | chan L | 1.030 (0.961-1.046) | noise band (over median) |
+| rs/rust | admin L | 0.998 (0.957-1.017) | noise band (under median) |
+| rs/llvm | chan M | 0.837 (0.706-0.839) | at or under hand |
+| rs/llvm | admin M | 2.355 (2.003-2.441) | over hand in every run |
+| rs/llvm | chan L | 0.904 (0.836-0.921) | at or under hand |
+| rs/llvm | admin L | 1.115 (1.034-1.206) | over hand in every run |

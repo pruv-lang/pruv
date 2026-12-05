@@ -90,3 +90,17 @@ Perf, smoke, loaded (Mac 1-min load 41; 15 rounds, lanes interleaved per round, 
 
 Every cell under 1.5x: smoke only, counted in REMEAS-n. The `ms_from_iso` cost does not show (`arm_delay` at or under
 hand), so LGTIME-P1 (`iso_from_ms`) is not hit.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | arm n=100000 | 0.884 (0.878-0.899) | at or under hand |
+| rs/rust | fold n=10000 | 0.976 (0.960-1.005) | noise band (under median) |
+| rs/rust | fold n=1000000 | 0.985 (0.977-0.998) | at or under hand |
+| rs/llvm | arm n=100000 | 0.864 (0.856-0.873) | at or under hand |
+| rs/llvm | fold n=10000 | 1.002 (0.984-1.029) | noise band (over median) |
+| rs/llvm | fold n=1000000 | 0.982 (0.935-0.994) | at or under hand |

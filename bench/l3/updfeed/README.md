@@ -76,3 +76,19 @@ python3 bench/l3/updfeed/run.py --only perf        # smoke: asset_code L, change
 - **LMAPDK-C1:** `Vec<String>` elements are not readable in contracts, so `changes_ok` pins the count bound and kinds,
   not the text lengths.
 - **LMAPBZ-P1 / LMAPEH-P1:** rs/llvm perf of string loops.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | asset_code_L | 0.970 (0.920-0.980) | at or under hand |
+| rs/rust | changes_ok_M | 1.000 (1.000-1.040) | noise band (under median) |
+| rs/rust | changes_ok_L | 1.000 (1.000-1.010) | noise band (under median) |
+| rs/rust | pick_update_L | 1.030 (1.030-1.150) | over hand in every run |
+| rs/llvm | asset_code_L | 0.890 (0.850-0.900) | at or under hand |
+| rs/llvm | changes_ok_M | 1.010 (1.000-1.040) | noise band (over median) |
+| rs/llvm | changes_ok_L | 1.000 (1.000-1.020) | noise band (under median) |
+| rs/llvm | pick_update_L | 1.170 (1.140-1.200) | over hand in every run |

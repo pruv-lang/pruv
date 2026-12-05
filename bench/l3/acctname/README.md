@@ -31,3 +31,19 @@ python3 bench/l3/acctname/run.py --only cases --lair-copy <dir>          # dir h
 as the spec variant, and prints the spec answer, the Lair answer and the harness line per case. Ports are judged
 against spec; a case where Lair and spec differ is counted under KD-2 / KD-3. Perf is a smoke only (M = 10,000 calls,
 L = 1,000,000 calls, 8 accounts).
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | check calls=10000 | 1.026 (0.683-1.397) | noise band (over median) |
+| rs/rust | name calls=10000 | 0.950 (0.686-1.007) | noise band (under median) |
+| rs/rust | check calls=1000000 | 0.963 (0.938-1.038) | noise band (under median) |
+| rs/rust | name calls=1000000 | 0.987 (0.972-1.028) | noise band (under median) |
+| rs/llvm | check calls=10000 | 1.090 (1.065-1.101) | over hand in every run |
+| rs/llvm | name calls=10000 | 1.034 (0.785-1.045) | noise band (over median) |
+| rs/llvm | check calls=1000000 | 1.104 (0.998-1.129) | noise band (over median) |
+| rs/llvm | name calls=1000000 | 1.068 (1.051-1.080) | over hand in every run |

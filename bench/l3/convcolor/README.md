@@ -58,3 +58,19 @@ structure: the fn names in `root.pruv` and in hand, in order.
 
 (two numbers = first run, M re-run of 31 rounds). The generated `lower_hex` / `normalize` match hand line for line; the first
 norm M 1.067 did not repeat.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | is cell=L | 0.974 (0.965-0.982) | at or under hand |
+| rs/rust | norm cell=L | 0.940 (0.937-0.950) | at or under hand |
+| rs/rust | is cell=M | 0.844 (0.825-0.856) | at or under hand |
+| rs/rust | norm cell=M | 0.897 (0.894-0.919) | at or under hand |
+| rs/llvm | is cell=L | 1.012 (0.978-1.030) | noise band (over median) |
+| rs/llvm | norm cell=L | 0.983 (0.970-0.992) | at or under hand |
+| rs/llvm | is cell=M | 0.974 (0.956-0.986) | at or under hand |
+| rs/llvm | norm cell=M | 0.933 (0.920-0.936) | at or under hand |

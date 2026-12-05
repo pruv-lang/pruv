@@ -93,3 +93,19 @@ allocations 0/0 on every cell.
 rs/llvm `undelivered` M is over 1.5x while the same source on rs/rust is 1.02: the cell is the id compares
 (`string_eq` over `c_id` / `d_id` / steer ids), cites LMAPBZ-P1, off the gate. The other cells are smoke only,
 counted in REMEAS-n.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | undelivered turns=50 | 1.302 (1.273-1.331) | over hand in every run |
+| rs/rust | child_quiet turns=50 | 0.977 (0.974-0.980) | at or under hand |
+| rs/rust | undelivered turns=2000 | 1.462 (1.413-1.467) | over hand in every run |
+| rs/rust | child_quiet turns=2000 | 0.978 (0.962-0.989) | at or under hand |
+| rs/llvm | undelivered turns=50 | 1.304 (1.289-1.319) | over hand in every run |
+| rs/llvm | child_quiet turns=50 | 0.968 (0.960-0.984) | at or under hand |
+| rs/llvm | undelivered turns=2000 | 1.303 (1.295-1.311) | over hand in every run |
+| rs/llvm | child_quiet turns=2000 | 0.967 (0.965-1.008) | noise band (under median) |

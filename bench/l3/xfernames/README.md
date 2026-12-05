@@ -105,3 +105,27 @@ python3 bench/l3/xfernames/run.py --lair-copy DIR # a dir holding the five files
 
 Needs `node` (with `stripTypeScriptTypes`), `rustc`, the built `pruvc-rs` and, for rs/llvm, the LLVM tools that
 `bench/l3/supervisor/common.py` finds.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | cols n=10000 | 1.048 (0.672-1.682) | noise band (over median) |
+| rs/rust | names n=10000 | 0.884 (0.865-0.953) | at or under hand |
+| rs/rust | path n=10000 | 0.942 (0.725-1.033) | noise band (under median) |
+| rs/rust | title n=10000 | 0.964 (0.931-0.993) | at or under hand |
+| rs/rust | cols n=200000 | 1.038 (1.003-1.172) | over hand in every run |
+| rs/rust | names n=200000 | 0.951 (0.916-0.956) | at or under hand |
+| rs/rust | path n=200000 | 0.927 (0.821-1.074) | noise band (under median) |
+| rs/rust | title n=200000 | 0.997 (0.991-1.031) | noise band (under median) |
+| rs/llvm | cols n=10000 | 1.000 (0.657-1.018) | noise band (under median) |
+| rs/llvm | names n=10000 | 1.025 (0.957-1.355) | noise band (over median) |
+| rs/llvm | path n=10000 | 0.931 (0.719-0.949) | at or under hand |
+| rs/llvm | title n=10000 | 1.410 (1.034-1.791) | over hand in every run |
+| rs/llvm | cols n=200000 | 0.980 (0.957-1.105) | noise band (under median) |
+| rs/llvm | names n=200000 | 1.023 (0.945-1.088) | noise band (over median) |
+| rs/llvm | path n=200000 | 0.944 (0.909-1.012) | noise band (under median) |
+| rs/llvm | title n=200000 | 1.395 (1.082-1.415) | over hand in every run |

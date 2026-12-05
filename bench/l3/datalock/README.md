@@ -53,3 +53,17 @@ calls over 200 children).
 Contracts are exact except where a str equality decides the result: a fn with a str param cannot be called in a
 contract (LMAPEI-C2), so `probe_code`, `helper_code`, `previous_code`, `carry_mask`, `forget_ok` and `path_same` are
 pinned by cases and mutants.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | host_id_ok n=100000 | 1.044 (0.950-1.070) | noise band (over median) |
+| rs/rust | metadata_code n=100000 | 1.011 (0.867-1.049) | noise band (over median) |
+| rs/rust | children_survive n=200 | 1.059 (1.018-1.107) | over hand in every run |
+| rs/llvm | host_id_ok n=100000 | 1.033 (0.782-1.151) | noise band (over median) |
+| rs/llvm | metadata_code n=100000 | 0.892 (0.719-1.036) | noise band (under median) |
+| rs/llvm | children_survive n=200 | 0.930 (0.799-1.074) | noise band (under median) |

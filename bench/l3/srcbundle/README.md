@@ -112,3 +112,17 @@ smoke only, owed to REMEAS-n: front_fill, fit_detail and number_sources on both
 back ends. The cause of the Linux front_fill ratio was not investigated. No
 counted timing was taken. The case and mutation comparisons use standard verified entries with
 runtime requirements enabled.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | front_fill | 1.377 (1.329-1.477) | over hand in every run |
+| rs/rust | fit_detail | 1.394 (1.382-1.403) | over hand in every run |
+| rs/rust | number_sources | 1.912 (1.520-1.948) | over hand in every run |
+| rs/llvm | front_fill | 1.456 (1.404-1.529) | over hand in every run |
+| rs/llvm | fit_detail | 0.992 (0.958-1.020) | noise band (under median) |
+| rs/llvm | number_sources | 2.152 (1.956-2.185) | over hand in every run |

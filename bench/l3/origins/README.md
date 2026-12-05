@@ -106,3 +106,23 @@ LG-LLVM-3 run (2026-12-04, PC Linux lane, median of 9, rs/llvm):
 
 guest/dev run on rs/llvm since LG-25 and match hand. feat no longer allocates (LG-LLVM-2 zero-copy) but is still 5-12x
 hand: open gap, carried in work/lgllvm3 NOTES (not investigated).
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | dev n=10000 | 0.667 (0.337-0.899) | at or under hand |
+| rs/rust | feat n=10000 | 0.987 (0.588-1.122) | noise band (under median) |
+| rs/rust | guest n=10000 | 0.876 (0.794-0.940) | at or under hand |
+| rs/rust | dev n=200000 | 0.950 (0.823-0.983) | at or under hand |
+| rs/rust | feat n=200000 | 1.010 (0.860-1.036) | noise band (over median) |
+| rs/rust | guest n=200000 | 0.928 (0.742-1.108) | noise band (under median) |
+| rs/llvm | dev n=10000 | 0.884 (0.827-1.007) | noise band (under median) |
+| rs/llvm | feat n=10000 | 1.211 (0.478-1.583) | noise band (over median) |
+| rs/llvm | guest n=10000 | 0.813 (0.668-0.878) | at or under hand |
+| rs/llvm | dev n=200000 | 0.800 (0.643-0.946) | at or under hand |
+| rs/llvm | feat n=200000 | 1.101 (0.990-1.342) | noise band (over median) |
+| rs/llvm | guest n=200000 | 0.977 (0.866-1.702) | noise band (under median) |

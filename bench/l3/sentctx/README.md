@@ -83,3 +83,15 @@ How the cases work:
   rs/rust cells and rs/llvm record_kept: smoke only, counted in REMEAS-n. rs/llvm pick_blocks at 1.74: cause and
   GAPS row in the LMAP-EN notes (per-call rs/llvm entry glue for the two `Vec<String>` params and the non-inlined
   foreign call; LMAPAU-P1 / LMAPAP-P1 family).
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | pick n=100000 | 1.027 (1.011-1.158) | over hand in every run |
+| rs/rust | kept n=100000 | 1.080 (0.520-1.118) | noise band (over median) |
+| rs/llvm | pick n=100000 | 1.271 (1.265-1.309) | over hand in every run |
+| rs/llvm | kept n=100000 | 1.535 (1.479-1.558) | over hand in every run |

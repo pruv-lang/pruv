@@ -123,3 +123,17 @@ the cap; `fill` = `fill_codes` over 64 generated tuples.
 rs/llvm step is >= 1.5x (same source is 0.955 on rs/rust): the rs/llvm entry calls `pruv_check_bool` over every
 element of the `Vec<bool>` per call and the count loop stays scalar. GAPS row proposed in work/lmapfb/NOTES.md
 (LMAPFB-P1). The other cells: smoke only, counted in REMEAS-2.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | clip calls=100000 | 0.942 (0.931-0.949) | at or under hand |
+| rs/rust | fill calls=100000 | 0.825 (0.813-0.832) | at or under hand |
+| rs/rust | step calls=100000 | 0.856 (0.848-0.897) | at or under hand |
+| rs/llvm | clip calls=100000 | 1.217 (1.198-1.247) | over hand in every run |
+| rs/llvm | fill calls=100000 | 0.668 (0.660-0.695) | at or under hand |
+| rs/llvm | step calls=100000 | 0.233 (0.225-0.320) | at or under hand |

@@ -40,3 +40,17 @@ copy between LLVM's plain constructor/read record and the inout record.
 push bound). Contracts also pin the error result (one event, kind 5), the
 last event of a closed array (kind 4) and the last event of an open element
 that is still being collected (kind 6, ending at the chunk length).
+
+## Perf (PC Linux, REMEAS-2, K=4)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 4 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | M | 1.095 (1.067-1.113) | over hand in every run |
+| rs/rust | L | 0.956 (0.880-1.008) | noise band (under median) |
+| rs/rust | X | 1.012 (1.005-1.171) | over hand in every run |
+| rs/llvm | M | 0.938 (0.800-1.013) | noise band (under median) |
+| rs/llvm | L | 1.196 (1.126-1.259) | over hand in every run |
+| rs/llvm | X | 1.187 (1.174-1.269) | over hand in every run |

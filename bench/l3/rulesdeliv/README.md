@@ -125,3 +125,19 @@ rs/rust and rs/llvm key: under 1.5x, smoke only, counted in REMEAS-n. rs/llvm pe
 1.04 / 1.11 on rs/rust, hand and Pruv run the same first-match loop, and the time is the per-turn `string_eq` of a
 36-byte UUID against the last id — the open rs/llvm string-compare debt LMAPBZ-P1 (LGLLVM7-O1 / LG-LLVM-DEBT-1). That
 cell stays off the gate.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | key n=10000 | 1.005 (0.995-1.028) | noise band (over median) |
+| rs/rust | pending n=10000 | 0.935 (0.771-0.977) | at or under hand |
+| rs/rust | key n=1000000 | 1.006 (0.934-1.030) | noise band (over median) |
+| rs/rust | pending n=1000000 | 0.996 (0.972-1.048) | noise band (under median) |
+| rs/llvm | key n=10000 | 0.746 (0.707-0.756) | at or under hand |
+| rs/llvm | pending n=10000 | 1.087 (1.008-1.154) | over hand in every run |
+| rs/llvm | key n=1000000 | 0.751 (0.729-0.781) | at or under hand |
+| rs/llvm | pending n=1000000 | 1.145 (1.012-1.248) | over hand in every run |

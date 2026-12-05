@@ -95,3 +95,15 @@ rs/rust `boundary` is the key copy (LMAPDO-G1): the ratio is 1.0x when hand
 copies too. rs/llvm keeps a 1.9-2.1x remainder with equal key ownership; it is
 in the native map family (LGMAPL2-M1 / LMAPDJ-M1, compare LMAPFU-P1) and was
 not profiled further.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | boundary | 1.842 (1.682-1.975) | over hand in every run |
+| rs/rust | length_of | 0.730 (0.689-0.757) | at or under hand |
+| rs/llvm | boundary | 2.134 (2.024-2.630) | over hand in every run |
+| rs/llvm | length_of | 0.741 (0.727-0.784) | at or under hand |

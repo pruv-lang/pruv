@@ -75,3 +75,17 @@ python3 bench/l3/memexpiry/run.py --only perf        # smoke: fix_row L, is_cano
   on this base), so `local_ok` / `local_parts` pin digits and ranges inline; `is_canonical` pins only part of the
   layout; the exact ms of `zoned_ms` is pinned by the cases and the mutants.
 - `fix_row` pins only `len(result) == 24`; that the written text is canonical is pinned by the F cases.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | fix_row_L | 1.010 (0.990-1.040) | noise band (over median) |
+| rs/rust | is_canonical_L | 1.080 (1.070-1.100) | over hand in every run |
+| rs/rust | zoned_ms_M | 0.770 (0.760-0.770) | at or under hand |
+| rs/llvm | fix_row_L | 1.310 (1.290-1.330) | over hand in every run |
+| rs/llvm | is_canonical_L | 0.950 (0.940-1.280) | noise band (under median) |
+| rs/llvm | zoned_ms_M | 0.580 (0.540-0.580) | at or under hand |

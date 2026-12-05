@@ -138,3 +138,17 @@ ends: the cause is `form.pruv`'s `eq_ignore_ascii_case`, a `fold_eq` byte loop o
 generated body swapped for the std call, rs/rust read 0.97 (12.5 vs 12.9 ns per call); removing the entry's length /
 `requires` checks changed nothing. Hand and Pruv split at the same place on both back ends, inside the copied pathcmp
 code (pathcmp `compare` read 1.20 / 1.44 there). Filed as LMAPEP-P1 (NOTES); the cell stays off the gate.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | name L n=100000 | 0.988 (0.985-0.990) | at or under hand |
+| rs/rust | within L n=100000 | 1.777 (1.719-1.792) | over hand in every run |
+| rs/rust | next M n=1000 | 1.012 (0.988-1.078) | noise band (over median) |
+| rs/llvm | name L n=100000 | 1.166 (1.165-1.174) | over hand in every run |
+| rs/llvm | within L n=100000 | 1.773 (1.712-1.809) | over hand in every run |
+| rs/llvm | next M n=1000 | 1.000 (0.966-1.042) | noise band (under median) |

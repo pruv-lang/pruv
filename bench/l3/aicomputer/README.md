@@ -128,3 +128,17 @@ emoji, long name lists); `failure` = `failure_code` over 64 code triples.
 
 A rerun of clip L gave 1.440 / 1.910. rs/llvm clip is >= 1.5x: GAPS row in work/lmapey/NOTES.md (same allocations, so
 the cost is in the byte walk and the builder, not in allocation). The other cells: smoke only, counted in REMEAS-n.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | resolve calls=1000 | 0.856 (0.607-1.466) | noise band (under median) |
+| rs/rust | clip calls=100000 | 0.999 (0.973-1.077) | noise band (under median) |
+| rs/rust | failure calls=100000 | 1.082 (1.053-1.100) | over hand in every run |
+| rs/llvm | resolve calls=1000 | 1.076 (0.930-1.583) | noise band (over median) |
+| rs/llvm | clip calls=100000 | 1.313 (1.293-1.343) | over hand in every run |
+| rs/llvm | failure calls=100000 | 0.929 (0.894-0.959) | at or under hand |

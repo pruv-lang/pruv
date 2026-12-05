@@ -92,3 +92,31 @@ average was 64-85 during the run.
 LMAPAH-G1 (struct result, one entry per field), LMAPAL-G2 (`pub const` not exported), LMAPAM-P1 (no Vec-of-records),
 LMAPAS-G1 (`Option<String>` param), LG-11 (`Option` / struct result), LG-16, LG-19/20/26, LMAPAR-G1/G2, LMAPBB-G1
 (Set as Vec + linear find), LGLLVM6-V1, LMAPAY-P1 / VEC-PUSH-1 (models M), LMAPI-N2 / CE-F1..F3.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | grokfail 200 | 0.973 (0.965-0.980) | at or under hand |
+| rs/rust | agyfail 200 | 0.978 (0.885-0.999) | at or under hand |
+| rs/rust | claude 200 | 1.054 (1.016-1.135) | over hand in every run |
+| rs/rust | title 200 | 0.965 (0.791-1.107) | noise band (under median) |
+| rs/rust | models 2048/10 | 1.027 (1.023-1.051) | over hand in every run |
+| rs/rust | grokfail 1048576 | 0.986 (0.957-1.004) | noise band (under median) |
+| rs/rust | agyfail 1048576 | 1.027 (0.959-1.164) | noise band (over median) |
+| rs/rust | claude 1048576 | 1.142 (1.133-1.261) | over hand in every run |
+| rs/rust | title 1048576 | 0.937 (0.907-0.968) | at or under hand |
+| rs/rust | models 1048576/10000 | 1.098 (0.966-1.149) | noise band (over median) |
+| rs/llvm | grokfail 200 | 0.670 (0.650-0.687) | at or under hand |
+| rs/llvm | agyfail 200 | 0.788 (0.723-0.804) | at or under hand |
+| rs/llvm | claude 200 | 0.623 (0.612-0.662) | at or under hand |
+| rs/llvm | title 200 | 1.004 (0.873-1.143) | noise band (over median) |
+| rs/llvm | models 2048/10 | 0.846 (0.832-0.907) | at or under hand |
+| rs/llvm | grokfail 1048576 | 0.663 (0.653-0.668) | at or under hand |
+| rs/llvm | agyfail 1048576 | 0.741 (0.706-0.753) | at or under hand |
+| rs/llvm | claude 1048576 | 0.564 (0.553-0.596) | at or under hand |
+| rs/llvm | title 1048576 | 1.033 (1.001-1.048) | over hand in every run |
+| rs/llvm | models 1048576/10000 | 1.101 (1.061-1.131) | over hand in every run |

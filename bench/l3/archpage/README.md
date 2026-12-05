@@ -36,3 +36,17 @@ directory. `PRUV_CLANG` can select the LLVM toolchain.
 Perf cells: `plan_read` pages through the whole conversation (default 10,000
 messages), `cut_piece` runs with 200 bytes left of the budget (with and
 without a newline), `page_tail` is a call loop.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | plan_read | 5.611 (5.465-6.274) | over hand in every run |
+| rs/rust | cut_piece | 0.738 (0.728-0.852) | at or under hand |
+| rs/rust | page_tail | 1.039 (1.015-1.066) | over hand in every run |
+| rs/llvm | plan_read | 5.628 (5.214-5.808) | over hand in every run |
+| rs/llvm | cut_piece | 0.761 (0.750-0.795) | at or under hand |
+| rs/llvm | page_tail | 0.689 (0.603-0.711) | at or under hand |

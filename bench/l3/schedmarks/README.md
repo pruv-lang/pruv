@@ -55,3 +55,17 @@ Smoke cells measure one call per round for each grouping operation
 (100,000 schedules, 5,000 conversation IDs, repeated schedule IDs in the
 linked cell) and 100,000 calls per round for pick (50 runs each).
 The driver alternates lane order and reports medians in milliseconds.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | group_marks | 1.090 (1.070-1.164) | over hand in every run |
+| rs/rust | group_linked | 1.035 (1.024-1.044) | over hand in every run |
+| rs/rust | pick | 1.017 (0.998-1.034) | noise band (over median) |
+| rs/llvm | group_marks | 1.036 (0.945-1.140) | noise band (over median) |
+| rs/llvm | group_linked | 1.066 (1.025-1.094) | over hand in every run |
+| rs/llvm | pick | 0.827 (0.792-0.840) | at or under hand |

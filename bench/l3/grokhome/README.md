@@ -148,3 +148,27 @@ The verdict lanes use exit code 2, 8 keys, and a stderr that ends in `Failed To 
 - **rs/llvm toml M (1.085)**: a ~110 ns cell with the same alloc count; L is 1.011. Kept off the gate as the rule says.
 - LGLLVM6-V1: the only long `Vec<String>` params are the verdict `keys` / `escaped`, and the verdict cells are under
   1.0 on rs/llvm (0.83 / 0.81), so nothing to record there.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | asks cell=L | 1.083 (1.033-1.092) | over hand in every run |
+| rs/rust | hook cell=L | 0.910 (0.810-1.069) | noise band (under median) |
+| rs/rust | toml cell=L | 0.900 (0.863-1.002) | noise band (under median) |
+| rs/rust | verdict cell=L | 0.706 (0.690-0.737) | at or under hand |
+| rs/rust | asks cell=M | 0.760 (0.625-0.875) | at or under hand |
+| rs/rust | hook cell=M | 0.964 (0.869-1.044) | noise band (under median) |
+| rs/rust | toml cell=M | 0.951 (0.887-1.049) | noise band (under median) |
+| rs/rust | verdict cell=M | 0.600 (0.529-0.630) | at or under hand |
+| rs/llvm | asks cell=L | 1.110 (1.078-1.160) | over hand in every run |
+| rs/llvm | hook cell=L | 1.070 (0.931-1.086) | noise band (over median) |
+| rs/llvm | toml cell=L | 0.943 (0.885-1.139) | noise band (under median) |
+| rs/llvm | verdict cell=L | 0.842 (0.812-0.866) | at or under hand |
+| rs/llvm | asks cell=M | 0.942 (0.710-0.942) | at or under hand |
+| rs/llvm | hook cell=M | 1.036 (1.013-1.083) | over hand in every run |
+| rs/llvm | toml cell=M | 0.923 (0.923-1.010) | noise band (under median) |
+| rs/llvm | verdict cell=M | 0.527 (0.511-0.550) | at or under hand |

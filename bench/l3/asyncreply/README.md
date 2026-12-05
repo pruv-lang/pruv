@@ -93,3 +93,19 @@ No bug or accident rows.
   judged by the cases, not pinned.
 - The rs/rust entry has no element-level requires (they cannot be written, see the length guard), so there is no
   LMAPI-N2 forall re-check on the perf gate; the guard costs a few adds per row.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | build 16e/2048b | 0.925 (0.878-0.992) | at or under hand |
+| rs/rust | clip 2048b | 0.973 (0.896-1.089) | noise band (under median) |
+| rs/rust | build 10000e/2048b | 0.935 (0.896-1.193) | noise band (under median) |
+| rs/rust | clip 1048576b | 0.948 (0.926-1.065) | noise band (under median) |
+| rs/llvm | build 16e/2048b | 0.955 (0.904-1.002) | noise band (under median) |
+| rs/llvm | clip 2048b | 0.960 (0.807-1.000) | at or under hand |
+| rs/llvm | build 10000e/2048b | 0.962 (0.843-1.038) | noise band (under median) |
+| rs/llvm | clip 1048576b | 1.003 (0.849-1.072) | noise band (over median) |

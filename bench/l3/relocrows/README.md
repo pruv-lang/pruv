@@ -114,3 +114,19 @@ Perf (smoke, loaded; Mac, load average 20-60; median of 9 alternating rounds, ra
 
 All under 1.5x: smoke only, counted in REMEAS-n. A first run showed `narrow_sql` rs/llvm 1.97x with 2 allocs per call:
 the harness copied the `PruvOwned<u8>` result into a `Vec` inside the timed loop; the lane now reads its length only.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | items L n=10000 | 1.089 (1.064-1.098) | over hand in every run |
+| rs/rust | needles L n=100000 | 1.057 (1.038-1.064) | over hand in every run |
+| rs/rust | movekey L n=100000 | 1.099 (1.089-1.109) | over hand in every run |
+| rs/rust | narrow M n=1000 | 1.013 (0.986-1.018) | noise band (over median) |
+| rs/llvm | items L n=10000 | 1.061 (1.053-1.072) | over hand in every run |
+| rs/llvm | needles L n=100000 | 1.049 (1.031-1.060) | over hand in every run |
+| rs/llvm | movekey L n=100000 | 1.072 (1.068-1.101) | over hand in every run |
+| rs/llvm | narrow M n=1000 | 0.836 (0.834-0.899) | at or under hand |

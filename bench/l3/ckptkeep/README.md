@@ -67,3 +67,19 @@ case's `now` (`referencedCheckpoints` calls `releasedCheckpointAttempt` with the
 - Structure: the same 5 pub fns in the same order as hand, the same private helpers, loops and branch order.
 - Perf: smoke, loaded (load average ~20–29); see the LMAP-DI notes. Only the rs/rust `released` M cell went ≥1.5x
   (2.05x) and did not hold on re-runs (0.71x–2.2x, bimodal); every other cell <1.5x.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | released 10000 | 0.912 (0.910-0.947) | at or under hand |
+| rs/rust | referenced 10000 | 1.039 (1.019-1.105) | over hand in every run |
+| rs/rust | released 1000000 | 0.943 (0.921-0.989) | at or under hand |
+| rs/rust | referenced 1000000 | 1.068 (1.054-1.150) | over hand in every run |
+| rs/llvm | released 10000 | 0.852 (0.833-0.989) | at or under hand |
+| rs/llvm | referenced 10000 | 1.041 (1.011-1.178) | over hand in every run |
+| rs/llvm | released 1000000 | 0.878 (0.875-0.897) | at or under hand |
+| rs/llvm | referenced 1000000 | 1.052 (1.010-1.063) | over hand in every run |

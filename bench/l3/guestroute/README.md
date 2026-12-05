@@ -66,3 +66,15 @@ L = 100,000 channels, hand and Pruv in alternating rounds, 7 rounds, PC Linux la
 | rs/llvm | 1.129 | 1.016 |
 
 No cell is at 1.5x or more, so no cause was chased: smoke only, counted in REMEAS-2.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | route cell=L | 0.984 (0.964-1.052) | noise band (under median) |
+| rs/rust | route cell=M | 0.676 (0.665-0.681) | at or under hand |
+| rs/llvm | route cell=L | 0.991 (0.988-1.014) | noise band (under median) |
+| rs/llvm | route cell=M | 0.669 (0.665-0.679) | at or under hand |

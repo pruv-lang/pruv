@@ -74,3 +74,17 @@ not-ported lines + the exact lines), builds rs/rust and rs/llvm, and compares ha
   LMAPDK-C1).
 - Structure: the same 17 pub fns in the same order as hand, the same loops and branch order.
 - Perf: smoke, loaded (load average 8–24). See the LMAP-EE notes.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | notice_groups n=1000 | 0.717 (0.691-0.726) | at or under hand |
+| rs/rust | notice_groups n=100000 | 0.866 (0.856-0.878) | at or under hand |
+| rs/rust | last_attempt_run n=10000 | 0.924 (0.898-1.002) | noise band (under median) |
+| rs/llvm | notice_groups n=1000 | 0.899 (0.897-0.935) | at or under hand |
+| rs/llvm | notice_groups n=100000 | 0.936 (0.932-0.943) | at or under hand |
+| rs/llvm | last_attempt_run n=10000 | 1.286 (1.246-1.431) | over hand in every run |

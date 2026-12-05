@@ -38,3 +38,15 @@ M makes 1,000,000 short `attr_ok` calls (smoke only).
   Length limits count UTF-8 bytes (equal to UTF-16 units for every accepted input).
 - Ranges are compared as exact decimals. Lair rounds to f64 first, so it accepts `1000000.00000000001`,
   opacity `1.00000000000000001` and `-1e-400` for non-negative attributes; the port rejects them.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | L | 0.981 (0.968-0.991) | at or under hand |
+| rs/rust | M | 0.830 (0.829-0.840) | at or under hand |
+| rs/llvm | L | 0.752 (0.730-0.755) | at or under hand |
+| rs/llvm | M | 0.877 (0.872-0.880) | at or under hand |

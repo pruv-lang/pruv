@@ -118,3 +118,23 @@ rs/rust allocates more than hand in the frame and over cells: 4 more per `report
 - Frame entries: body ends are non-white. `json`, `before`, `tail` and `kept` are `''` unless parse, and each fits beside the marker.
 - `run_end_of`: 0..5. Statuses 1..5 map to status − 1; running and unknown map to 5.
 - `judge_run`: one ensures per branch of `judgeRun`. `judge_run_contract_met` is exactly `end ok ∧ structured ∧ report ∧ done ∧ no missing`.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | frame cell=L | 0.997 (0.982-1.004) | noise band (under median) |
+| rs/rust | judge cell=L | 1.723 (1.422-2.080) | over hand in every run |
+| rs/rust | over cell=L | 0.775 (0.759-0.792) | at or under hand |
+| rs/rust | frame cell=M | 0.783 (0.765-0.800) | at or under hand |
+| rs/rust | judge cell=M | 1.220 (1.217-1.222) | over hand in every run |
+| rs/rust | over cell=M | 0.770 (0.765-0.776) | at or under hand |
+| rs/llvm | frame cell=L | 1.006 (0.999-1.019) | noise band (over median) |
+| rs/llvm | judge cell=L | 0.985 (0.967-1.078) | noise band (under median) |
+| rs/llvm | over cell=L | 0.764 (0.760-0.768) | at or under hand |
+| rs/llvm | frame cell=M | 0.809 (0.789-0.829) | at or under hand |
+| rs/llvm | judge cell=M | 1.664 (1.662-1.771) | over hand in every run |
+| rs/llvm | over cell=M | 0.769 (0.757-0.786) | at or under hand |

@@ -43,3 +43,23 @@ python3 run.py --only cases|mutants|perf [--seed N] [--random N] [--rounds N] [-
 
 `--lair-copy DIR` takes a folder with the three `src/` files at `b64726c5` (lanes without the Lair repo). Node judges
 with `TZ=UTC`. Outputs go to `work/` (ignored).
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | safe_text n=65536 | 0.715 (0.695-0.734) | at or under hand |
+| rs/rust | safe_text n=4194304 | 0.718 (0.669-0.730) | at or under hand |
+| rs/rust | limits_flags n=1000 | 0.808 (0.787-0.855) | at or under hand |
+| rs/rust | limits_batch n=1000 | 0.808 (0.786-0.831) | at or under hand |
+| rs/rust | limits_flags n=100000 | 0.933 (0.918-0.958) | at or under hand |
+| rs/rust | limits_batch n=100000 | 0.913 (0.573-0.931) | at or under hand |
+| rs/llvm | safe_text n=65536 | 1.428 (1.363-1.464) | over hand in every run |
+| rs/llvm | safe_text n=4194304 | 1.414 (1.342-1.463) | over hand in every run |
+| rs/llvm | limits_flags n=1000 | 1.003 (0.948-1.043) | noise band (over median) |
+| rs/llvm | limits_batch n=1000 | 0.991 (0.921-1.005) | noise band (under median) |
+| rs/llvm | limits_flags n=100000 | 1.028 (0.993-1.056) | noise band (over median) |
+| rs/llvm | limits_batch n=100000 | 0.964 (0.933-0.967) | at or under hand |

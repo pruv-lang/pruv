@@ -34,3 +34,17 @@ contracts. For `ending`, the verifier could not establish the exact prefix
 count with the nested last-match predicate. Its contract proves the range and
 whether the count is positive, using the full last-match predicate. The
 differential tests compare the exact result.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | ending M | 1.113 (1.100-1.132) | over hand in every run |
+| rs/rust | temporary_count L | 1.000 (1.000-1.002) | noise band (under median) |
+| rs/rust | stricter_count L | 0.753 (0.742-0.756) | at or under hand |
+| rs/llvm | ending M | 1.552 (1.545-1.606) | over hand in every run |
+| rs/llvm | temporary_count L | 2.905 (2.900-2.908) | over hand in every run |
+| rs/llvm | stricter_count L | 0.743 (0.723-0.757) | at or under hand |

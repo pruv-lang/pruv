@@ -121,3 +121,17 @@ Smoke, PC Linux (median of 3 rounds, Pruv / hand; not a gate):
 
 Cells with `Vec<String>` entry parameters or string-key inserts stay off
 the gate (LMAPEK-P1 / LMAPEN-P1 / LMAPGF-P1, LMAPDO-G1 / LMAPFU-P1).
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | superseded L | 0.993 (0.990-0.997) | at or under hand |
+| rs/rust | latest L | 1.017 (0.989-1.036) | noise band (over median) |
+| rs/rust | refusal M | 1.121 (1.116-1.121) | over hand in every run |
+| rs/llvm | superseded L | 1.569 (1.516-1.798) | over hand in every run |
+| rs/llvm | latest L | 0.521 (0.508-0.531) | at or under hand |
+| rs/llvm | refusal M | 1.438 (1.420-1.448) | over hand in every run |

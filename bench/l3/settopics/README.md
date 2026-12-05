@@ -55,3 +55,17 @@ REMEAS-n, with no performance gate.
 Smoke cells use 100,000 turns for lookup, 10,000 proposals for completion, and
 10,000 calls over a short conversation for view. LMAPEK-P1 and LMAPEN-P1 /
 LMAPFB-P1 are candidate performance rows for ID scans and typed-entry costs.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | topic_of_turn (L: 100,000 turns × 10) | 0.970 (0.962-0.990) | at or under hand |
+| rs/rust | topic_done (M: 10,000 proposals × 10) | 1.189 (1.181-1.200) | over hand in every run |
+| rs/rust | view (M: short conversation × 10,000) | 0.960 (0.951-0.978) | at or under hand |
+| rs/llvm | topic_of_turn (L: 100,000 turns × 10) | 1.009 (1.001-1.056) | over hand in every run |
+| rs/llvm | topic_done (M: 10,000 proposals × 10) | 1.390 (1.379-1.414) | over hand in every run |
+| rs/llvm | view (M: short conversation × 10,000) | 0.903 (0.867-0.934) | at or under hand |

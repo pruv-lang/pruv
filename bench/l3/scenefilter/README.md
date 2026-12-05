@@ -101,3 +101,19 @@ python3 bench/l3/scenefilter/run.py --lair-copy DIR     # a dir holding the two 
 
 Needs `node` (with type stripping), `rustc`, the built `pruvc-rs` and, for rs/llvm, the LLVM tools that
 `bench/l3/supervisor/common.py` finds.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with the harness's fixed rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | M similarity n=1 | 0.844 (0.822-0.875) | at or under hand |
+| rs/rust | M filter_frame n=1 | 1.028 (1.019-1.037) | over hand in every run |
+| rs/rust | L similarity n=1000 | 0.968 (0.952-0.981) | at or under hand |
+| rs/rust | L filter_frame n=100000 | 1.023 (1.016-1.029) | over hand in every run |
+| rs/llvm | M similarity n=1 | 1.010 (1.010-1.012) | over hand in every run |
+| rs/llvm | M filter_frame n=1 | 0.829 (0.819-0.865) | at or under hand |
+| rs/llvm | L similarity n=1000 | 1.015 (1.013-1.016) | over hand in every run |
+| rs/llvm | L filter_frame n=100000 | 0.835 (0.829-0.840) | at or under hand |

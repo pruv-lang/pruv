@@ -75,3 +75,17 @@ imports + the exact lines), builds rs/rust and rs/llvm, and compares hand and Pr
 - Structure: the same 16 pub fns in the same order as hand, the same loops and branch order.
 - Perf: smoke, loaded (load average 3-28). rs/rust 0.93-1.02, rs/llvm 0.94-1.04; all below 1.5x, smoke only,
   counted in REMEAS-n.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | rename_code n=100000 | 0.997 (0.993-1.003) | noise band (under median) |
+| rs/rust | project_name n=100000 | 0.883 (0.880-0.897) | at or under hand |
+| rs/rust | ensure_pick n=1000 | 0.989 (0.987-1.030) | noise band (under median) |
+| rs/llvm | rename_code n=100000 | 1.074 (1.056-1.078) | over hand in every run |
+| rs/llvm | project_name n=100000 | 1.005 (1.001-1.018) | over hand in every run |
+| rs/llvm | ensure_pick n=1000 | 1.079 (1.042-1.110) | over hand in every run |

@@ -35,3 +35,21 @@ Performance is a smoke measurement, PC Linux, 11 rounds, Pruv/hand time ratio:
 The `plan_problem` cost comes from entry checks (LMAPEK-P1, LMAPEN-P1). Hand Rust is O(1) in `plan_problem-L`, so that ratio measures the entry checks. The cause of the `previous_language-L` ratio is open. Cells over 1.0x are owed to REMEAS-n.
 
 A host without `~/Projects/lair` must pass `--lair-copy <dir>`, where the directory holds the Lair files listed above at `85998d42`.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | plan_problem-L | 1.021 (0.986-1.061) | noise band (over median) |
+| rs/rust | plan_problem-L-long-scans | 0.865 (0.846-0.902) | at or under hand |
+| rs/rust | plan_problem-M | 1.080 (1.074-1.108) | over hand in every run |
+| rs/rust | previous_language-L | 1.484 (1.471-1.524) | over hand in every run |
+| rs/rust | previous_language-M | 1.201 (1.085-1.411) | over hand in every run |
+| rs/llvm | plan_problem-L | 1.419 (1.405-1.452) | over hand in every run |
+| rs/llvm | plan_problem-L-long-scans | 1.123 (1.095-1.127) | over hand in every run |
+| rs/llvm | plan_problem-M | 1.562 (1.551-1.573) | over hand in every run |
+| rs/llvm | previous_language-L | 1.499 (1.490-1.506) | over hand in every run |
+| rs/llvm | previous_language-M | 0.774 (0.680-0.788) | at or under hand |

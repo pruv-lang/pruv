@@ -105,3 +105,19 @@ NOTES / GAPS row). Every other cell is under 1.5x: smoke only, counted in REMEAS
 - LGRECOUT-L1: rs/llvm has no struct-with-String entry result; `child_wait` runs on rs/rust only, the field entries on both.
 - The non-ASCII members of the trim set are pinned by cases and mutants, not by `ensures` (the contract pins the ASCII
   edges and the blank fallback).
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | idle M calls 10000 | 0.760 (0.730-0.895) | at or under hand |
+| rs/rust | cwait M calls 10000 | 1.036 (0.998-1.269) | noise band (over median) |
+| rs/rust | idle L calls 100000 | 0.826 (0.752-0.837) | at or under hand |
+| rs/rust | cwait L calls 1000000 | 1.035 (1.004-1.048) | over hand in every run |
+| rs/llvm | idle M calls 10000 | 0.967 (0.876-1.032) | noise band (under median) |
+| rs/llvm | cwait M calls 10000 | 0.923 (0.647-1.016) | noise band (under median) |
+| rs/llvm | idle L calls 100000 | 0.820 (0.765-0.859) | at or under hand |
+| rs/llvm | cwait L calls 1000000 | 0.993 (0.966-1.000) | at or under hand |

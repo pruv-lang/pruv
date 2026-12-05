@@ -111,3 +111,17 @@ Perf (smoke, loaded; Mac, load average 22, 11 rounds, median, Pruv / hand):
 
 env_keep and guard_name: smoke only, counted in REMEAS-n. guard_plan >= 1.5x: the `own` copy of each existing name
 before `set_contains` (160 extra allocations per call, both back ends), see NOTES and GAPS LMAPEX-P1.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | keep cell=L | 0.996 (0.992-1.017) | noise band (under median) |
+| rs/rust | name cell=L | 0.982 (0.978-0.991) | at or under hand |
+| rs/rust | plan cell=M | 1.043 (0.932-1.059) | noise band (over median) |
+| rs/llvm | keep cell=L | 1.003 (0.982-1.023) | noise band (over median) |
+| rs/llvm | name cell=L | 0.727 (0.712-0.739) | at or under hand |
+| rs/llvm | plan cell=M | 0.822 (0.782-0.854) | at or under hand |

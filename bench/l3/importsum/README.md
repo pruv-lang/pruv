@@ -64,3 +64,17 @@ verdicts, rest on the cases.
 
 Each round alternates which of hand Rust and Pruv goes first; the output is the Pruv / hand ratio of the medians,
 labelled `smoke`. There is no performance gate.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | confirmed_record L records=100000 calls=1 | 1.009 (0.988-1.031) | noise band (over median) |
+| rs/rust | state_for M records=10000 calls=3 | 1.869 (1.864-1.882) | over hand in every run |
+| rs/rust | imported_left M records=0 calls=1000000 | 1.008 (1.005-1.013) | over hand in every run |
+| rs/llvm | confirmed_record L records=100000 calls=1 | 1.016 (0.987-1.043) | noise band (over median) |
+| rs/llvm | state_for M records=10000 calls=3 | 1.767 (1.763-1.796) | over hand in every run |
+| rs/llvm | imported_left M records=0 calls=1000000 | 1.044 (1.040-1.045) | over hand in every run |
