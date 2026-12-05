@@ -1,0 +1,279 @@
+fn contains_prefix(ids: Vec<String>, end: i64, id: str) -> bool
+  requires 0 <= end && end <= len(ids)
+  ensures result == (exists k in 0..end: string_eq(ids[k], id))
+{
+    let mut j: i64 = 0;
+    while j < end
+      invariant 0 <= j && j <= end
+      invariant forall k in 0..j: !string_eq(ids[k], id)
+      decreases end - j
+    {
+        let candidate: ref str = vec_get::<String>(ids, j);
+        if string_eq(candidate, id) { return true; }
+        j = j + 1;
+    }
+    return false;
+}
+
+pub fn merge_holds(known: Vec<String>, incoming: Vec<String>, overflow: bool) -> Vec<i64> ! alloc
+  ensures 1 <= len(result) && len(result) <= 51
+  ensures forall k in 0..len(result) - 1: 0 <= result[k] && result[k] < len(incoming)
+  ensures forall k in 1..len(result) - 1: result[k - 1] < result[k]
+  ensures forall k in 0..len(result) - 1: forall j in 0..result[k]:
+    !string_eq(incoming[j], incoming[result[k]])
+  ensures result[len(result) - 1] == 0 || result[len(result) - 1] == 1
+  ensures overflow ==> result[len(result) - 1] == 1
+  ensures len(incoming) == 0 ==> len(result) == 1 && ((result[0] == 1) == overflow)
+  ensures len(known) == 0 && len(incoming) == 1 ==> len(result) == 2 && result[0] == 0 && ((result[1] == 1) == overflow)
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let over: bool = overflow;
+    let mut i: i64 = 0;
+    while i < len(incoming)
+      invariant 0 <= i && i <= len(incoming) && len(out) <= 50
+      invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i
+      invariant forall k in 1..len(out): out[k - 1] < out[k]
+      invariant forall k in 0..len(out): forall j in 0..out[k]:
+        !string_eq(incoming[j], incoming[out[k]])
+      invariant len(known) == 0 && len(incoming) == 1 && i == 1 ==> len(out) == 1
+      decreases len(incoming) - i
+    {
+        let id: ref str = vec_get::<String>(incoming, i);
+        if !contains_prefix(known, len(known), id) && !contains_prefix(incoming, i, id) {
+            if len(known) >= 50 - len(out) {
+                out = vec_push::<i64>(move out, 1);
+                return move out;
+            }
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    if over {
+        out = vec_push::<i64>(move out, 1);
+    } else {
+        out = vec_push::<i64>(move out, 0);
+    }
+    return move out;
+}
+
+pub fn merged_peers(record_peers: Vec<String>, slot_sessions: Vec<String>, slot_overflow: bool, record_overflow: bool) -> Vec<i64> ! alloc
+  ensures (len(result) != 0) == ((slot_overflow && !record_overflow) ||
+    (exists k in 0..len(slot_sessions): (forall j in 0..len(record_peers): !string_eq(record_peers[j], slot_sessions[k]))))
+  ensures len(result) <= 51
+  ensures len(record_peers) + len(slot_sessions) == 0 && slot_overflow && !record_overflow ==>
+    len(result) == 1 && result[0] == 1
+  ensures len(record_peers) + len(slot_sessions) > 0 && len(result) > 0 ==> len(result) >= 2
+  ensures forall k in 0..len(result) - 1: 0 <= result[k] && result[k] < len(record_peers) + len(slot_sessions)
+  ensures forall k in 1..len(result) - 1: result[k - 1] < result[k]
+  ensures len(result) > 0 ==> (result[len(result) - 1] == 0 || result[len(result) - 1] == 1)
+  ensures len(result) > 0 && (slot_overflow || record_overflow) ==> result[len(result) - 1] == 1
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let record_len: i64 = len(record_peers);
+    let mut need: bool = slot_overflow && !record_overflow;
+    let mut probe: i64 = 0;
+    while !need && probe < len(slot_sessions)
+      invariant 0 <= probe && probe <= len(slot_sessions) && len(out) == 0
+      invariant need == ((slot_overflow && !record_overflow) ||
+        (exists k in 0..probe: (forall j in 0..record_len: !string_eq(record_peers[j], slot_sessions[k]))))
+      decreases len(slot_sessions) - probe
+    {
+        let id: ref str = vec_get::<String>(slot_sessions, probe);
+        need = !contains_prefix(record_peers, record_len, id);
+        probe = probe + 1;
+    }
+    if !need { return move out; }
+
+    let over: bool = slot_overflow || record_overflow;
+    let mut i: i64 = 0;
+    while i < record_len
+      invariant 0 <= i && i <= record_len && len(out) <= 50
+      invariant i > 0 ==> len(out) > 0
+      invariant i == 0 ==> len(out) == 0
+      invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i
+      invariant forall k in 1..len(out): out[k - 1] < out[k]
+      decreases record_len - i
+    {
+        let id: ref str = vec_get::<String>(record_peers, i);
+        if !contains_prefix(record_peers, i, id) {
+            if len(out) == 50 {
+                out = vec_push::<i64>(move out, 1);
+                return move out;
+            }
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    let mut s: i64 = 0;
+    while s < len(slot_sessions)
+      invariant 0 <= s && s <= len(slot_sessions) && len(out) <= 50
+      invariant record_len + s > 0 ==> len(out) > 0
+      invariant record_len + s == 0 ==> len(out) == 0
+      invariant forall k in 0..len(out): 0 <= out[k] && out[k] < record_len + s
+      invariant forall k in 1..len(out): out[k - 1] < out[k]
+      decreases len(slot_sessions) - s
+    {
+        let id: ref str = vec_get::<String>(slot_sessions, s);
+        if !contains_prefix(record_peers, record_len, id) && !contains_prefix(slot_sessions, s, id) {
+            if len(out) == 50 {
+                out = vec_push::<i64>(move out, 1);
+                return move out;
+            }
+            out = vec_push::<i64>(move out, record_len + s);
+        }
+        s = s + 1;
+    }
+    if over {
+        out = vec_push::<i64>(move out, 1);
+    } else {
+        out = vec_push::<i64>(move out, 0);
+    }
+    return move out;
+}
+
+pub fn after_gate(has_before: bool, same_session: bool, same_turn: bool, stage_after: bool, owner_request: bool, broken: bool, unconfirmed: bool) -> bool
+  ensures result == (has_before && same_session && same_turn && stage_after && owner_request && !broken && !unconfirmed)
+{
+    return has_before && same_session && same_turn && stage_after && owner_request && !broken && !unconfirmed;
+}
+
+pub fn before_gate(found: bool, same_session: bool, same_turn: bool, stage_before: bool, same_key: bool) -> bool
+  ensures result == (found && same_session && same_turn && stage_before && same_key)
+{
+    return found && same_session && same_turn && stage_before && same_key;
+}
+
+pub fn use_direct(after_interleaved: bool, after_has_peers: bool, after_peers_overflow: bool, slot_has_concurrent: bool, slot_overflow: bool, before_interleaved: bool, before_has_peers: bool, before_peers_overflow: bool) -> bool
+  ensures result == (after_interleaved || after_has_peers || after_peers_overflow || slot_has_concurrent || slot_overflow || before_interleaved || before_has_peers || before_peers_overflow)
+{
+    return after_interleaved || after_has_peers || after_peers_overflow || slot_has_concurrent || slot_overflow || before_interleaved || before_has_peers || before_peers_overflow;
+}
+
+pub fn changed_code(has_direct: bool, direct_overflow: bool, direct_any: bool, after_interleaved: bool, after_any_changes: bool, after_changes_overflow: bool, has_prev: bool, prev_is_before: bool, broken: bool, unconfirmed: bool) -> i64
+  ensures -1 <= result && result <= 1
+  ensures (result == 1) == ((has_direct && !direct_overflow && direct_any) ||
+    (!has_direct && !after_interleaved && (after_any_changes || after_changes_overflow)))
+  ensures (result == 0) == ((has_direct && !direct_overflow && !direct_any) ||
+    (!has_direct && !after_interleaved && !after_any_changes && !after_changes_overflow &&
+      has_prev && prev_is_before && !broken && !unconfirmed))
+{
+    if has_direct {
+        if direct_overflow { return -1; }
+        if direct_any { return 1; }
+        return 0;
+    }
+    if after_interleaved { return -1; }
+    if after_any_changes || after_changes_overflow { return 1; }
+    if has_prev && prev_is_before && !broken && !unconfirmed { return 0; }
+    return -1;
+}
+
+pub fn listing_gate(has_direct: bool, direct_overflow: bool, has_prev: bool, changes_overflow: bool) -> bool
+  ensures result == ((has_direct && !direct_overflow) || (!has_direct && has_prev && !changes_overflow))
+{
+    return (has_direct && !direct_overflow) || (!has_direct && has_prev && !changes_overflow);
+}
+
+pub fn walk_needed(has_direct: bool, prev_is_before: bool) -> bool
+  ensures result == (!has_direct && !prev_is_before)
+{
+    return !has_direct && !prev_is_before;
+}
+
+pub fn walk_step(step: i64, has_record: bool, changes_overflow: bool, owner_is_request: bool, same_session: bool, same_turn: bool, stage_op: bool, broken: bool, unconfirmed: bool, has_op_id: bool) -> i64
+  ensures step >= 20 ==> result == 0
+  ensures 0 <= result && result <= 2
+  ensures (result == 1) == (step < 20 && has_record && !changes_overflow && owner_is_request &&
+    same_session && same_turn && stage_op && !broken && !unconfirmed)
+  ensures (result == 2) == (step < 20 && has_record && !changes_overflow && !owner_is_request && stage_op && has_op_id)
+{
+    if step >= 20 || !has_record || changes_overflow { return 0; }
+    if owner_is_request && same_session && same_turn && stage_op && !broken && !unconfirmed { return 1; }
+    if stage_op && has_op_id && !owner_is_request { return 2; }
+    return 0;
+}
+
+pub fn change_kind(status: str, before_truncated: bool, after_truncated: bool, excluded_before: bool, excluded_after: bool) -> i64
+  ensures 0 <= result && result <= 3
+  ensures len(status) == 0 ==> result == 0
+  ensures (result == 1) == (len(status) > 0 && status[0] == 65 && !before_truncated && !excluded_before)
+  ensures (result == 2) == (len(status) > 0 && status[0] == 68 && !after_truncated && !excluded_after)
+  ensures (result == 3) == (len(status) > 0 && (status[0] == 77 || status[0] == 84))
+{
+    let bytes: ref [u8] = str_bytes(status);
+    if len(bytes) == 0 { return 0; }
+    let first: i64 = bytes[0];
+    if first == 65 && !before_truncated && !excluded_before { return 1; }
+    if first == 68 && !after_truncated && !excluded_after { return 2; }
+    if first == 77 || first == 84 { return 3; }
+    return 0;
+}
+
+pub fn engine_merge(found: bool, covered: bool, kind: i64) -> i64
+  ensures found ==> result == 0
+  ensures !found && covered ==> result == -1
+  ensures !found && !covered && kind == 4 ==> result == 3
+  ensures !found && !covered && kind != 4 ==> result == kind
+{
+    if found { return 0; }
+    if covered { return -1; }
+    if kind == 4 { return 3; }
+    return kind;
+}
+
+pub fn unrelated(hold_above_slot: bool, slot_above_hold: bool) -> bool
+  ensures result == (!hold_above_slot && !slot_above_hold)
+{
+    return !hold_above_slot && !slot_above_hold;
+}
+
+pub fn beside(any_unrelated: bool, peers: Vec<String>, hold_sessions: Vec<String>) -> bool
+  ensures result == (any_unrelated ||
+    (exists k in 0..len(peers): (forall j in 0..len(hold_sessions): !string_eq(hold_sessions[j], peers[k]))))
+{
+    if any_unrelated { return true; }
+    let mut i: i64 = 0;
+    while i < len(peers)
+      invariant 0 <= i && i <= len(peers)
+      invariant forall k in 0..i: (exists j in 0..len(hold_sessions): string_eq(hold_sessions[j], peers[k]))
+      decreases len(peers) - i
+    {
+        let id: ref str = vec_get::<String>(peers, i);
+        if !contains_prefix(hold_sessions, len(hold_sessions), id) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn file_flags(source: i64, rel_below: bool, in_reported: bool, beside_or_overflow: bool, foreign: bool) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (result == 0) == (source == 1 && (rel_below || foreign))
+  ensures (result == 2) == ((source == 3 && foreign) ||
+    (source == 1 && !rel_below && !foreign && beside_or_overflow && !in_reported))
+{
+    if source == 1 && rel_below { return 0; }
+    let mut uncertain: bool = source == 1 && beside_or_overflow && !in_reported;
+    if foreign {
+        if source == 1 { return 0; }
+        if source == 3 { uncertain = true; }
+    }
+    if uncertain { return 2; }
+    return 1;
+}
+
+pub fn listed_counts(total: i64) -> Vec<i64> ! alloc
+  requires total >= 0
+  ensures len(result) == 2
+  ensures total <= 100 ==> result[0] == total && result[1] == 0
+  ensures total > 100 ==> result[0] == 100 && result[1] == total - 100
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if total <= 100 {
+        out = vec_push::<i64>(move out, total);
+        out = vec_push::<i64>(move out, 0);
+    } else {
+        out = vec_push::<i64>(move out, 100);
+        out = vec_push::<i64>(move out, total - 100);
+    }
+    return move out;
+}
