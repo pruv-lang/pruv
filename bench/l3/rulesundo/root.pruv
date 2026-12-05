@@ -1,0 +1,551 @@
+// Vec<String> elements are consumed only by direct string_eq calls (LMAPFA-G1).
+// Requires check array shapes only, with no string_eq (LGCF-F2) or element lengths (LMAPEZ-C1).
+pub fn has_path_of(has_target_ref: bool, target_ref_empty: bool, has_record_path: bool) -> bool
+    ensures result == ((has_target_ref && !target_ref_empty) || (!has_target_ref && has_record_path))
+{
+    if has_target_ref { return !target_ref_empty; }
+    return has_record_path;
+}
+pub fn before_revision(has_before_obj: bool, has_revision: bool, revision: i64) -> i64
+    ensures (has_before_obj && has_revision) ==> result == revision
+    ensures !(has_before_obj && has_revision) ==> result == 0
+{
+    if has_before_obj && has_revision { return revision; }
+    return 0;
+}
+pub fn has_bom(bytes: [u8]) -> bool
+    ensures result == (len(bytes) >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191)
+{
+    return len(bytes) >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191;
+}
+pub fn is_replace_link(action: str) -> bool
+    ensures result == string_eq(action, "replace-link")
+{
+    return string_eq(action, "replace-link");
+}
+pub fn judge_file(has_path: bool, has_bytes: bool, existed: bool, is_after: bool, has_after: bool,
+                  is_before: bool, undoing: bool, has_before: bool, outside_same: bool, decode_failed: bool) -> i64
+    ensures (result == 1) == !has_path
+    ensures (result == 2) == (has_path && ((!has_bytes && !existed) || (has_bytes && !(has_after && is_after) && !(undoing && has_before) && is_before)))
+    ensures (result == 0) == (has_path && has_bytes && ((has_after && is_after) || (undoing && has_before && outside_same && !decode_failed)))
+    ensures result == 0 || result == 1 || result == 2 || result == 3
+{
+    if !has_path { return 1; }
+    if !has_bytes {
+        if existed { return 3; }
+        return 2;
+    }
+    if has_after && is_after { return 0; }
+    if undoing && has_before {
+        if outside_same && !decode_failed { return 0; }
+        return 3;
+    }
+    if is_before { return 2; }
+    return 3;
+}
+pub fn judge_common(has_after_rev: bool, revision: i64, after_rev: i64, undoing: bool, before_rev: i64) -> i64
+    requires !has_after_rev || after_rev < 9223372036854775807
+    ensures (result == 0) == (has_after_rev && (revision == after_rev || (undoing && revision == after_rev + 1)))
+    ensures (result == 2) == (!undoing && revision == before_rev && !(has_after_rev && revision == after_rev))
+    ensures result == 0 || result == 2 || result == 4
+{
+    if has_after_rev && revision == after_rev { return 0; }
+    if undoing {
+        if has_after_rev && revision == after_rev + 1 { return 0; }
+        return 4;
+    }
+    if revision == before_rev { return 2; }
+    return 4;
+}
+pub fn restore_action(has_path: bool, has_bytes: bool, existed: bool, is_after: bool, has_before: bool) -> i64
+    ensures (result == 1) == (!has_path || (has_bytes && is_after && existed && !has_before))
+    ensures (result == 2) == (has_path && !has_bytes && !existed)
+    ensures (result == 5) == (has_path && has_bytes && is_after && existed && has_before)
+    ensures (result == 6) == (has_path && has_bytes && is_after && !existed)
+    ensures result == 1 || result == 2 || result == 3 || result == 5 || result == 6
+{
+    if !has_path { return 1; }
+    if !has_bytes {
+        if existed { return 3; }
+        return 2;
+    }
+    if !is_after { return 3; }
+    if existed {
+        if !has_before { return 1; }
+        return 5;
+    }
+    return 6;
+}
+pub fn write_code(conflict: bool, threw: bool) -> i64
+    ensures (result == 1) == threw
+    ensures (result == 3) == (!threw && conflict)
+    ensures result == 0 || result == 1 || result == 3
+{
+    if threw { return 1; }
+    if conflict { return 3; }
+    return 0;
+}
+pub fn s1_write_code(conflict: bool, threw: bool) -> i64
+    ensures (result == 3) == (conflict || threw)
+    ensures result == 0 || result == 3
+{
+    if conflict || threw { return 3; }
+    return 0;
+}
+pub fn staged_check(has_path: bool, has_before: bool, has_bytes: bool, is_after: bool, undoing: bool,
+                    outside_same: bool, decode_failed: bool) -> i64
+    ensures (result == 1) == (!has_path || !has_before)
+    ensures (result == 0) == (has_path && has_before && has_bytes && is_after && !decode_failed)
+    ensures (result == 7) == (has_path && has_before && has_bytes && !is_after && undoing && outside_same && !decode_failed)
+    ensures result == 0 || result == 1 || result == 3 || result == 7
+{
+    if !has_path || !has_before { return 1; }
+    if !has_bytes { return 3; }
+    if !is_after && !(undoing && outside_same) { return 3; }
+    if decode_failed { return 3; }
+    if !is_after { return 7; }
+    return 0;
+}
+pub fn already_saved(has_after_rev: bool, revision: i64, after_rev: i64) -> bool
+    requires !has_after_rev || after_rev < 9223372036854775807
+    ensures result == (has_after_rev && revision == after_rev + 1)
+{
+    return has_after_rev && revision == after_rev + 1;
+}
+pub fn saved_after_throw(has_after_rev: bool, revision: i64, after_rev: i64) -> bool
+    requires !has_after_rev || after_rev < 9223372036854775807
+    ensures result == ((has_after_rev && revision == after_rev + 1) || (!has_after_rev && revision == -1))
+{
+    if has_after_rev { return revision == after_rev + 1; }
+    return revision == -1;
+}
+pub fn s3_check(has_bytes: bool, decode_failed: bool, same: bool) -> i64
+    ensures (result == 1) == (has_bytes && decode_failed)
+    ensures (result == 5) == (has_bytes && !decode_failed && same)
+    ensures result == 1 || result == 3 || result == 5
+{
+    if !has_bytes { return 3; }
+    if decode_failed { return 1; }
+    if !same { return 3; }
+    return 5;
+}
+pub fn consent_targets(engines: Vec<String>, target_engines: Vec<String>, has_real_path: [bool],
+                       is_absolute: [bool], real_paths: Vec<String>) -> Vec<i64> ! alloc
+    requires len(has_real_path) == len(target_engines) && len(is_absolute) == len(target_engines) && len(real_paths) == len(target_engines)
+    ensures len(result) <= 8
+    ensures (len(engines) == 1 && len(target_engines) == 1 && has_real_path[0] && is_absolute[0] && string_eq(engines[0], target_engines[0])) ==> (len(result) == 1 && result[0] == 0)
+    ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(target_engines) && has_real_path[result[j]] && is_absolute[result[j]]
+    ensures (len(engines) == 0 || (forall j in 0..len(target_engines): !has_real_path[j] || !is_absolute[j])) ==> len(result) == 0
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(target_engines) && len(out) < 8
+        invariant 0 <= i && i <= len(target_engines) && len(out) <= 8
+        invariant (len(engines) == 1 && len(target_engines) == 1 && has_real_path[0] && is_absolute[0] && string_eq(engines[0], target_engines[0])) && i == 1 ==> (len(out) == 1 && out[0] == 0)
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i && has_real_path[out[q]] && is_absolute[out[q]]
+        invariant (len(engines) == 0 || (forall q in 0..len(target_engines): !has_real_path[q] || !is_absolute[q])) ==> len(out) == 0
+        decreases len(target_engines) - i
+    {
+        let mut e: i64 = 0;
+        while e < len(engines) && !string_eq(vec_get::<String>(engines, e), vec_get::<String>(target_engines, i))
+            invariant 0 <= e && e <= len(engines)
+            invariant forall q in 0..e: !string_eq(engines[q], target_engines[i])
+            decreases len(engines) - e
+        {
+            e = e + 1;
+        }
+        if e < len(engines) && has_real_path[i] && is_absolute[i] {
+            let mut j: i64 = 0;
+            while j < len(out) && !string_eq(vec_get::<String>(real_paths, vec_get::<i64>(out, j)), vec_get::<String>(real_paths, i))
+                invariant 0 <= j && j <= len(out)
+                decreases len(out) - j
+            {
+                j = j + 1;
+            }
+            if j == len(out) { out = vec_push::<i64>(move out, i); }
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+fn start(ends: [i64], i: i64) -> i64
+    requires 0 <= i && i < len(ends)
+    requires i > 0 ==> ends[i - 1] >= 0
+    ensures result >= 0
+    ensures i == 0 ==> result == 0
+    ensures i > 0 ==> result == ends[i - 1]
+{
+    if i == 0 { return 0; }
+    return ends[i - 1];
+}
+
+fn file_index(seqs: [i64], kinds: [i64], pair_seqs: [i64], src_seqs: [i64]) -> HashMap<i64, i64> ! alloc
+    requires len(kinds) == len(seqs)
+    ensures forall q in 0..len(pair_seqs): is_some(map_lookup::<i64, i64>(result, pair_seqs[q])) ==> (0 <= some_val(map_lookup::<i64, i64>(result, pair_seqs[q])) && some_val(map_lookup::<i64, i64>(result, pair_seqs[q])) < len(seqs) && kinds[some_val(map_lookup::<i64, i64>(result, pair_seqs[q]))] == 0)
+    ensures forall q in 0..len(src_seqs): is_some(map_lookup::<i64, i64>(result, src_seqs[q])) ==> (0 <= some_val(map_lookup::<i64, i64>(result, src_seqs[q])) && some_val(map_lookup::<i64, i64>(result, src_seqs[q])) < len(seqs) && kinds[some_val(map_lookup::<i64, i64>(result, src_seqs[q]))] == 0)
+{
+    let mut files: HashMap<i64, i64> = map_new::<i64, i64>();
+    let mut i: i64 = 0;
+    while i < len(seqs)
+        invariant 0 <= i && i <= len(seqs) && len(files) <= i
+        invariant forall q in 0..len(pair_seqs): is_some(map_lookup::<i64, i64>(files, pair_seqs[q])) ==> (0 <= some_val(map_lookup::<i64, i64>(files, pair_seqs[q])) && some_val(map_lookup::<i64, i64>(files, pair_seqs[q])) < i && kinds[some_val(map_lookup::<i64, i64>(files, pair_seqs[q]))] == 0)
+        invariant forall q in 0..len(src_seqs): is_some(map_lookup::<i64, i64>(files, src_seqs[q])) ==> (0 <= some_val(map_lookup::<i64, i64>(files, src_seqs[q])) && some_val(map_lookup::<i64, i64>(files, src_seqs[q])) < i && kinds[some_val(map_lookup::<i64, i64>(files, src_seqs[q]))] == 0)
+        decreases len(seqs) - i
+    {
+        if kinds[i] == 0 { files = map_insert::<i64, i64>(move files, seqs[i], i); }
+        i = i + 1;
+    }
+    return move files;
+}
+
+pred fn len_all_zero(codes: [i64]) -> bool { return forall q in 0..len(codes): codes[q] == 0; }
+
+pub fn propagate(seqs: [i64], kinds: [i64], codes: [i64], pair_seqs: [i64], pair_ends: [i64],
+                 src_seqs: [i64], src_ends: [i64], has_after: [bool]) -> Vec<i64> ! alloc
+    requires len(kinds) == len(seqs) && len(codes) == len(seqs) && len(has_after) == len(seqs)
+    requires forall q in 0..len(seqs): forall r in 0..q: seqs[r] != seqs[q]
+    requires len(pair_ends) == len(seqs)
+    requires forall q in 0..len(seqs): 0 <= pair_ends[q] && pair_ends[q] <= len(pair_seqs) && (q == 0 || pair_ends[q - 1] <= pair_ends[q])
+    requires len(seqs) == 0 ==> len(pair_seqs) == 0
+    requires len(seqs) > 0 ==> pair_ends[len(seqs) - 1] == len(pair_seqs)
+    requires len(src_ends) == len(seqs)
+    requires forall q in 0..len(seqs): 0 <= src_ends[q] && src_ends[q] <= len(src_seqs) && (q == 0 || src_ends[q - 1] <= src_ends[q])
+    requires len(seqs) == 0 ==> len(src_seqs) == 0
+    requires len(seqs) > 0 ==> src_ends[len(seqs) - 1] == len(src_seqs)
+    requires forall q in 0..len(codes): 0 <= codes[q] && codes[q] <= 4
+    ensures len(result) == len(seqs)
+    ensures forall q in 0..len(seqs): 0 <= result[q] && result[q] <= 4 && ((codes[q] != 0 || (kinds[q] != 0 && kinds[q] != 1)) ==> result[q] == codes[q])
+    ensures (forall q in 0..len(codes): codes[q] == 0) ==> (forall q in 0..len(result): result[q] == 0)
+{
+    let n: i64 = len(seqs);
+    let files: HashMap<i64, i64> = file_index(seqs, kinds, pair_seqs, src_seqs);
+    let mut verdicts: [i64] = copy(codes);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(verdicts) == n
+        invariant forall q in 0..n: 0 <= verdicts[q] && verdicts[q] <= 4 && ((codes[q] != 0 || (kinds[q] != 0 && kinds[q] != 1)) ==> verdicts[q] == codes[q])
+        invariant (len_all_zero(codes)) ==> (forall q in 0..n: verdicts[q] == 0)
+        decreases n - i
+    {
+        if kinds[i] == 0 {
+            let lo: i64 = start(pair_ends, i);
+            let hi: i64 = pair_ends[i];
+            let mut bad: i64 = verdicts[i];
+            let mut j: i64 = lo;
+            while j < hi && bad == 0
+                invariant lo <= j && j <= hi && 0 <= bad && bad <= 4
+                invariant len_all_zero(codes) ==> bad == 0
+                decreases hi - j
+            {
+                match map_get::<i64, i64>(files, pair_seqs[j]) {
+                    Some(index) => {
+                        bad = verdicts[index];
+                    }
+                    None => {}
+                }
+                j = j + 1;
+            }
+            if bad != 0 {
+                if verdicts[i] == 0 { verdicts[i] = bad; }
+                j = lo;
+                while j < hi
+                    invariant lo <= j && j <= hi && len(verdicts) == n
+                    invariant forall q in 0..n: 0 <= verdicts[q] && verdicts[q] <= 4 && ((codes[q] != 0 || (kinds[q] != 0 && kinds[q] != 1)) ==> verdicts[q] == codes[q])
+                    invariant (len_all_zero(codes)) ==> (forall q in 0..n: verdicts[q] == 0)
+                    decreases hi - j
+                {
+                    match map_get::<i64, i64>(files, pair_seqs[j]) {
+                        Some(index) => {
+                            let k: i64 = index;
+                            if verdicts[k] == 0 { verdicts[k] = bad; }
+                        }
+                        None => {}
+                    }
+                    j = j + 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(verdicts) == n
+        invariant forall q in 0..n: 0 <= verdicts[q] && verdicts[q] <= 4 && ((codes[q] != 0 || (kinds[q] != 0 && kinds[q] != 1)) ==> verdicts[q] == codes[q])
+        invariant (len_all_zero(codes)) ==> (forall q in 0..n: verdicts[q] == 0)
+        decreases n - i
+    {
+        if kinds[i] == 1 {
+            let mut j: i64 = start(src_ends, i);
+            while j < src_ends[i]
+                invariant 0 <= j && j <= src_ends[i] && len(verdicts) == n
+                invariant forall q in 0..n: 0 <= verdicts[q] && verdicts[q] <= 4 && ((codes[q] != 0 || (kinds[q] != 0 && kinds[q] != 1)) ==> verdicts[q] == codes[q])
+                invariant (len_all_zero(codes)) ==> (forall q in 0..n: verdicts[q] == 0)
+                decreases src_ends[i] - j
+            {
+                match map_get::<i64, i64>(files, src_seqs[j]) {
+                    Some(index) => {
+                        let k: i64 = index;
+                        let code: i64 = verdicts[k];
+                        if code != 0 && has_after[k] && verdicts[i] == 0 { verdicts[i] = code; }
+                    }
+                    None => {}
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(verdicts) == n
+        invariant forall q in 0..n: 0 <= verdicts[q] && verdicts[q] <= 4 && ((codes[q] != 0 || (kinds[q] != 0 && kinds[q] != 1)) ==> verdicts[q] == codes[q])
+        invariant (len_all_zero(codes)) ==> (forall q in 0..n: verdicts[q] == 0)
+        decreases n - i
+    {
+        let code: i64 = verdicts[i];
+        if kinds[i] == 1 && code != 0 {
+            let mut j: i64 = start(src_ends, i);
+            while j < src_ends[i]
+                invariant 0 <= j && j <= src_ends[i] && len(verdicts) == n
+                invariant forall q in 0..n: 0 <= verdicts[q] && verdicts[q] <= 4 && ((codes[q] != 0 || (kinds[q] != 0 && kinds[q] != 1)) ==> verdicts[q] == codes[q])
+                invariant (len_all_zero(codes)) ==> (forall q in 0..n: verdicts[q] == 0)
+                decreases src_ends[i] - j
+            {
+                match map_get::<i64, i64>(files, src_seqs[j]) {
+                    Some(index) => {
+                        let k: i64 = index;
+                        if verdicts[k] == 0 { verdicts[k] = code; }
+                    }
+                    None => {}
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    i = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(out) == i
+        invariant forall q in 0..i: out[q] == verdicts[q]
+        decreases n - i
+    {
+        out = vec_push::<i64>(move out, verdicts[i]);
+        i = i + 1;
+    }
+    return move out;
+}
+
+fn sift(seqs: [i64], inout order: [i64], start_at: i64, end: i64) -> ()
+    requires len(order) == len(seqs) && 0 <= start_at && start_at < end && end <= len(order)
+    requires forall q in 0..len(seqs): 0 <= order[q] && order[q] < len(seqs)
+    ensures len(order) == len(seqs)
+    ensures forall q in 0..len(seqs): 0 <= order[q] && order[q] < len(seqs)
+{
+    let mut root: i64 = start_at;
+    while root < end / 2
+        invariant 0 <= root && root < end && len(order) == len(seqs)
+        invariant forall q in 0..len(seqs): 0 <= order[q] && order[q] < len(seqs)
+        decreases end - root
+    {
+        let mut child: i64 = root * 2 + 1;
+        if child + 1 < end && seqs[order[child + 1]] < seqs[order[child]] {
+            child = child + 1;
+        }
+        if seqs[order[root]] <= seqs[order[child]] { return; }
+        let saved: i64 = order[root];
+        order[root] = order[child];
+        order[child] = saved;
+        root = child;
+    }
+}
+
+fn descending(seqs: [i64]) -> [i64] ! alloc
+    ensures len(result) == len(seqs)
+    ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(seqs)
+{
+    let n: i64 = len(seqs);
+    let mut order: [i64] = alloc(n, 0);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(order) == n
+        invariant forall q in 0..n: 0 <= order[q] && order[q] < n
+        decreases n - i
+    {
+        order[i] = i;
+        i = i + 1;
+    }
+    i = n / 2;
+    while i > 0
+        invariant 0 <= i && i <= n / 2 && len(order) == n
+        invariant forall q in 0..n: 0 <= order[q] && order[q] < n
+        decreases i
+    {
+        i = i - 1;
+        sift(seqs, inout order, i, n);
+    }
+    i = n;
+    while i > 1
+        invariant 1 <= i && i <= n && len(order) == n || (n == 0 && i == 0 && len(order) == 0)
+        invariant forall q in 0..n: 0 <= order[q] && order[q] < n
+        decreases i
+    {
+        i = i - 1;
+        let saved: i64 = order[i];
+        order[i] = order[0];
+        order[0] = saved;
+        sift(seqs, inout order, 0, i);
+    }
+    return move order;
+}
+
+fn append_unit(take prior: Vec<i64>, kind: i64, n_link: i64, members: Vec<i64>) -> Vec<i64> ! alloc
+    requires len(prior) + len(members) + 3 <= 1099511627776
+    ensures len(result) == len(prior) + 3 + len(members)
+    ensures result[len(prior)] == kind && result[len(prior) + 1] == n_link && result[len(prior) + 2] == len(members)
+    ensures forall q in 0..len(members): result[len(prior) + 3 + q] == members[q]
+    ensures len(result) > 0 && (len(prior) > 0 ==> result[0] == prior[0]) && (len(prior) == 0 ==> result[0] == kind)
+{
+    let mut out: Vec<i64> = move prior;
+    out = vec_push::<i64>(move out, kind);
+    out = vec_push::<i64>(move out, n_link);
+    out = vec_push::<i64>(move out, len(members));
+    let first: i64 = vec_get::<i64>(out, 0);
+    let initial: i64 = len(out);
+    let mut j: i64 = 0;
+    while j < len(members)
+        invariant 0 <= j && j <= len(members) && len(out) == initial + j && len(out) + len(members) - j <= 1099511627776
+        invariant len(out) > 0 && out[0] == first
+        invariant out[initial - 3] == kind && out[initial - 2] == n_link && out[initial - 1] == len(members)
+        invariant forall q in 0..j: out[initial + q] == members[q]
+        decreases len(members) - j
+    {
+        out = vec_push::<i64>(move out, vec_get::<i64>(members, j));
+        j = j + 1;
+    }
+    return move out;
+}
+
+pub fn undo_order(seqs: [i64], kinds: [i64], pair_seqs: [i64], pair_ends: [i64],
+                  src_seqs: [i64], src_ends: [i64], link: [bool]) -> Vec<i64> ! alloc
+    requires len(kinds) == len(seqs) && len(link) == len(seqs)
+    requires forall q in 0..len(seqs): forall r in 0..q: seqs[r] != seqs[q]
+    requires len(pair_ends) == len(seqs)
+    requires forall q in 0..len(seqs): 0 <= pair_ends[q] && pair_ends[q] <= len(pair_seqs) && (q == 0 || pair_ends[q - 1] <= pair_ends[q])
+    requires len(seqs) == 0 ==> len(pair_seqs) == 0
+    requires len(seqs) > 0 ==> pair_ends[len(seqs) - 1] == len(pair_seqs)
+    requires len(src_ends) == len(seqs)
+    requires forall q in 0..len(seqs): 0 <= src_ends[q] && src_ends[q] <= len(src_seqs) && (q == 0 || src_ends[q - 1] <= src_ends[q])
+    requires len(seqs) == 0 ==> len(src_seqs) == 0
+    requires len(seqs) > 0 ==> src_ends[len(seqs) - 1] == len(src_seqs)
+    requires (2 * len(seqs) + 1) * (5 + 2 * len(pair_seqs) + len(src_seqs)) <= 1099511627776
+    ensures len(seqs) == 0 ==> len(result) == 0
+    ensures len(result) > 0 ==> len(result) >= 4 && 0 <= result[0] && result[0] <= 2
+    ensures (len(seqs) == 1 && kinds[0] == 0 && len(pair_seqs) == 0) ==> (len(result) == 4 && result[0] == 1 && result[1] == 0 && result[2] == 1 && result[3] == 0)
+{
+    let n: i64 = len(seqs);
+    let files: HashMap<i64, i64> = file_index(seqs, kinds, pair_seqs, src_seqs);
+    let order: [i64] = descending(seqs);
+    let width: i64 = 5 + 2 * len(pair_seqs) + len(src_seqs);
+    let mut handled: [bool] = alloc(n, false);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut at: i64 = 0;
+    while at < n
+        invariant 0 <= at && at <= n && len(handled) == n && len(out) <= at * width
+        invariant (n == 1 && kinds[0] == 0) ==> (len(out) == 0 && !handled[0])
+
+        invariant len(out) > 0 ==> len(out) >= 4 && 0 <= out[0] && out[0] <= 2
+        decreases n - at
+    {
+        let i: i64 = order[at];
+        if kinds[i] == 1 {
+            let mut members: Vec<i64> = vec_new::<i64>();
+            members = vec_push::<i64>(move members, i);
+            let lo: i64 = start(src_ends, i);
+            let mut j: i64 = lo;
+            while j < src_ends[i]
+                invariant lo <= j && j <= src_ends[i] && len(handled) == n && 1 <= len(members) && len(members) <= 1 + j - lo
+                decreases src_ends[i] - j
+            {
+                match map_get::<i64, i64>(files, src_seqs[j]) {
+                    Some(index) => {
+                        handled[index] = true;
+                        members = vec_push::<i64>(move members, index);
+                    }
+                    None => {}
+                }
+                j = j + 1;
+            }
+            out = append_unit(move out, 0, 0, members);
+        }
+        at = at + 1;
+    }
+    at = 0;
+    while at < n
+        invariant 0 <= at && at <= n && len(handled) == n && len(out) <= (n + at) * width
+        invariant (n == 1 && kinds[0] == 0 && len(pair_seqs) == 0) ==> ((at == 0 && len(out) == 0 && !handled[0]) || (at == 1 && len(out) == 4 && out[0] == 1 && out[1] == 0 && out[2] == 1 && out[3] == 0))
+        invariant n == 0 ==> len(out) == 0
+        invariant len(out) > 0 ==> len(out) >= 4 && 0 <= out[0] && out[0] <= 2
+        decreases n - at
+    {
+        let i: i64 = order[at];
+        if kinds[i] == 0 && !handled[i] {
+            let mut group: Vec<i64> = vec_new::<i64>();
+            group = vec_push::<i64>(move group, i);
+            let lo: i64 = start(pair_ends, i);
+            let mut j: i64 = lo;
+            while j < pair_ends[i]
+                invariant lo <= j && j <= pair_ends[i] && 1 <= len(group) && len(group) <= 1 + j - lo && group[0] == i
+                invariant forall q in 0..len(group): 0 <= group[q] && group[q] < n
+                decreases pair_ends[i] - j
+            {
+                match map_get::<i64, i64>(files, pair_seqs[j]) {
+                    Some(index) => {
+                        if !handled[index] { group = vec_push::<i64>(move group, index); }
+                    }
+                    None => {}
+                }
+                j = j + 1;
+            }
+            if len(group) == 1 {
+                handled[i] = true;
+                out = append_unit(move out, 1, 0, group);
+            } else {
+                let mut members: Vec<i64> = vec_new::<i64>();
+                j = 0;
+                while j < len(group)
+                    invariant 0 <= j && j <= len(group) && len(members) <= j && len(handled) == n
+                    invariant len(members) == 0 ==> !handled[i]
+                    decreases len(group) - j
+                {
+                    let index: i64 = vec_get::<i64>(group, j);
+                    let k: i64 = index;
+                    if link[k] {
+                        handled[k] = true;
+                        members = vec_push::<i64>(move members, index);
+                    }
+                    j = j + 1;
+                }
+                let n_link: i64 = len(members);
+                j = 0;
+                while j < len(group)
+                    invariant 0 <= j && j <= len(group) && len(members) <= n_link + j && len(handled) == n
+                    invariant len(members) == 0 ==> (j == 0 && !handled[i])
+                    decreases len(group) - j
+                {
+                    let index: i64 = vec_get::<i64>(group, j);
+                    let k: i64 = index;
+                    if !handled[k] {
+                        handled[k] = true;
+                        members = vec_push::<i64>(move members, index);
+                    }
+                    j = j + 1;
+                }
+                out = append_unit(move out, 2, n_link, members);
+            }
+        }
+        at = at + 1;
+    }
+    return move out;
+}
