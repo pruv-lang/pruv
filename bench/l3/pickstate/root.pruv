@@ -1,0 +1,604 @@
+// Selection rules from Lair 8bd72631.
+
+pub fn folder_limit() -> i64
+  ensures result == 200
+{ return 200; }
+pub fn chat_limit() -> i64
+  ensures result == 100
+{ return 100; }
+
+pub fn default_of(bound: [bool], lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(bound)
+  ensures result == -1 || (0 <= result && result < hi-lo && !bound[lo+result])
+  ensures result == -1 ==> (forall j in lo..hi: bound[j])
+  ensures result >= 0 ==> (forall j in lo..(lo+result): bound[j])
+{
+    let mut i: i64 = lo;
+    while i < hi
+      invariant lo <= i && i <= hi
+      invariant forall j in lo..i: bound[j]
+      decreases hi-i
+    {
+        if !bound[i] { return i - lo; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn clear_row(r: i64, start: [i64], inout mode: [i64], inout count: [i64], inout checked: [bool]) -> ()
+  requires 0 <= r && r < len(mode) && r < len(start) - 1 && r < len(count)
+  requires 0 <= start[r] && start[r] <= start[r+1] && start[r+1] <= len(checked)
+  ensures mode[r] == 0 && count[r] == 0
+  ensures forall j in 0..len(mode): j != r ==> mode[j] == old(mode)[j]
+  ensures forall j in 0..len(count): j != r ==> count[j] == old(count)[j]
+  ensures forall j in start[r]..start[r+1]: !checked[j]
+{
+    let lo: i64 = start[r];
+    let hi: i64 = start[r + 1];
+    let mut i: i64 = lo;
+    while i < hi
+      invariant lo <= i && i <= hi
+      invariant forall j in lo..i: !checked[j]
+      decreases hi-i
+    {
+        checked[i] = false;
+        i = i + 1;
+    }
+    mode[r] = 0;
+    count[r] = 0;
+}
+
+pub fn set_row_picked(r: i64, on: bool, n: i64, start: [i64], inout mode: [i64], inout order: [i64], inout count: [i64], inout checked: [bool]) -> i64
+  requires 0 <= r && r < len(mode) && r < len(start) - 1 && r < len(count)
+  requires 0 <= start[r] && start[r] <= start[r+1] && start[r+1] <= len(checked)
+  requires 0 <= n && n <= len(order) && (on && mode[r] == 0 ==> n < len(order))
+  ensures on && old(mode)[r] == 0 ==> result == n+1 && mode[r] == 1 && order[n] == r
+  ensures on && old(mode)[r] != 0 ==> result == n
+  ensures !on && (forall j in 0..n: old(order)[j] != r) ==> result == n
+  ensures !on && !(forall j in 0..n: old(order)[j] != r) ==> result == n-1
+{
+    if on {
+        if mode[r] != 0 { return n; }
+        mode[r] = 1;
+        order[n] = r;
+        return n + 1;
+    }
+    let mut i: i64 = 0;
+    while i < n && order[i] != r
+      invariant 0 <= i && i <= n
+      invariant forall j in 0..i: order[j] != r
+      decreases n-i
+    { i = i + 1; }
+    if i == n { return n; }
+    clear_row(r, start, inout mode, inout count, inout checked);
+    while i < n - 1
+      invariant 0 <= i && i < n
+      decreases n-1-i
+    {
+        let next: i64 = order[i + 1];
+        order[i] = next;
+        i = i + 1;
+    }
+    return n - 1;
+}
+
+pub fn prune_picked(keep: [bool], n: i64, start: [i64], inout mode: [i64], inout order: [i64], inout count: [i64], inout checked: [bool]) -> (i64, bool)
+  requires len(start) > len(mode) && len(count) >= len(mode)
+  requires forall r in 0..len(mode): 0 <= start[r] && start[r] <= start[r+1] && start[r+1] <= len(checked)
+  requires 0 <= n && n <= len(order)
+  requires forall i in 0..n: 0 <= order[i] && order[i] < len(mode) && order[i] < len(count)
+  requires len(keep) >= len(mode)
+  ensures 0 <= result.0 && result.0 <= n && result.1 == (result.0 != n)
+  ensures n == 1 && keep[old(order)[0]] ==> result.0 == 1 && order[0] == old(order)[0]
+  ensures n == 1 && !keep[old(order)[0]] ==> result.0 == 0
+{
+    let mut write: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= write && write <= i && i <= n
+      invariant n == 1 && i == 0 ==> order[0] == old(order)[0]
+      invariant n == 1 && i == 1 && keep[old(order)[0]] ==> write == 1 && order[0] == old(order)[0]
+      invariant n == 1 && i == 1 && !keep[old(order)[0]] ==> write == 0
+      invariant forall j in i..n: 0 <= order[j] && order[j] < len(mode) && order[j] < len(count)
+      decreases n-i
+    {
+        let r: i64 = order[i];
+        if keep[r] {
+            order[write] = r;
+            write = write + 1;
+        } else {
+            clear_row(r, start, inout mode, inout count, inout checked);
+        }
+        i = i + 1;
+    }
+    return (write, write != n);
+}
+
+pub fn clear_picked(start: [i64], inout mode: [i64], inout count: [i64], inout checked: [bool]) -> i64
+  requires len(start) > len(mode) && len(count) >= len(mode)
+  requires forall r in 0..len(mode): 0 <= start[r] && start[r] <= start[r+1] && start[r+1] <= len(checked)
+  ensures result == 0
+  ensures forall j in 0..len(mode): mode[j] == 0 && count[j] == 0
+{
+    let mut r: i64 = 0;
+    while r < len(mode)
+      invariant 0 <= r && r <= len(mode)
+      invariant forall j in 0..r: mode[j] == 0 && count[j] == 0
+      decreases len(mode)-r
+    {
+        clear_row(r, start, inout mode, inout count, inout checked);
+        r = r + 1;
+    }
+    return 0;
+}
+
+pub fn picked_over(n: i64, order: [i64], mode: [i64], count: [i64]) -> i64
+  requires 0 <= n && n <= len(order)
+  requires forall i in 0..n: 0 <= order[i] && order[i] < len(mode) && order[i] < len(count)
+  ensures result == 1 ==> n > 200
+  ensures n > 200 ==> result == 1
+  ensures n <= 200 ==> (result == 2 || result == 0)
+  ensures result == 0 ==> (forall j in 0..n: mode[order[j]] != 2 || count[order[j]] <= 100)
+  ensures n <= 200 && (forall j in 0..n: mode[order[j]] != 2 || count[order[j]] <= 100) ==> result == 0
+{
+    if n > folder_limit() { return 1; }
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n
+      invariant forall j in 0..i: mode[order[j]] != 2 || count[order[j]] <= 100
+      decreases n-i
+    {
+        let r: i64 = order[i];
+        if mode[r] == 2 && count[r] > chat_limit() { return 2; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+pub fn picked_counts(n: i64, order: [i64], mode: [i64], count: [i64]) -> (i64, i64)
+  requires 0 <= n && n <= len(order)
+  requires forall i in 0..n: 0 <= order[i] && order[i] < len(mode) && order[i] < len(count)
+  requires n <= 1000000
+  requires forall r in 0..len(count): 0 <= count[r] && count[r] <= 1000000
+  ensures result.0 == n && 0 <= result.1
+  ensures n == 0 ==> result.1 == 0
+  ensures n == 1 && mode[order[0]] == 1 ==> result.1 == 1
+  ensures n == 1 && mode[order[0]] != 1 ==> result.1 == count[order[0]]
+{
+    let mut total: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && 0 <= total && total <= i*1000000
+      invariant i == 0 ==> total == 0
+      invariant n == 1 && i == 1 ==> ((mode[order[0]] == 1 && total == 1) || (mode[order[0]] != 1 && total == count[order[0]]))
+      decreases n-i
+    {
+        let r: i64 = order[i];
+        if mode[r] == 1 { total = total + 1; }
+        else { total = total + count[r]; }
+        i = i + 1;
+    }
+    return (n, total);
+}
+
+pub fn picked_rows(n: i64, order: [i64], mode: [i64], count: [i64], start: [i64], list: [i64]) -> Vec<i64> ! alloc
+  requires 0 <= n && n <= len(order)
+  requires forall i in 0..n: 0 <= order[i] && order[i] < len(mode) && order[i] < len(count)
+  requires len(start) >= len(mode) && n <= 1000000 && len(list) <= 1000000
+  requires forall r in 0..len(mode): 0 <= start[r] && start[r] <= len(list)
+  requires forall r in 0..len(mode): r < len(count) ==> 0 <= count[r] && count[r] <= len(list)-start[r]
+  ensures n == 0 ==> len(result) == 0
+  ensures n > 0 ==> len(result) >= 2 && result[0] == order[0]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n
+      invariant len(out) <= i*(2+len(list))
+      invariant i > 0 ==> len(out) >= 2 && out[0] == order[0]
+      decreases n-i
+    {
+        let r: i64 = order[i];
+        out = vec_push::<i64>(move out, r);
+        if mode[r] == 1 { out = vec_push::<i64>(move out, -1); }
+        else {
+            let k: i64 = count[r];
+            let lo: i64 = start[r];
+            out = vec_push::<i64>(move out, k);
+            let mut j: i64 = 0;
+            while j < k
+              invariant 0 <= j && j <= k && len(out) >= 2 && out[0] == order[0]
+              invariant len(out) <= i*(2+len(list))+2+j
+              decreases k-j
+            {
+                out = vec_push::<i64>(move out, list[lo + j]);
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn is_checked(mode: i64, bound: [bool], checked: [bool], lo: i64, hi: i64, index: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(bound) && hi <= len(checked)
+  ensures index < 0 || index >= hi-lo ==> !result
+  ensures 0 <= index && index < hi-lo && bound[lo+index] ==> !result
+  ensures 0 <= index && index < hi-lo && !bound[lo+index] && mode == 2 ==> result == checked[lo+index]
+{
+    if index < 0 || index >= hi - lo || bound[lo + index] { return false; }
+    if mode == 1 { return index == default_of(bound, lo, hi); }
+    return mode == 2 && checked[lo + index];
+}
+
+pub fn thread_disabled(folder_ok: bool, bound: bool) -> bool
+  ensures result == (!folder_ok || bound)
+{ return !folder_ok || bound; }
+
+pub fn pick_thread(r: i64, index: i64, on: bool, n: i64, start: [i64], loaded: [bool], bound: [bool], inout mode: [i64], inout order: [i64], inout count: [i64], inout checked: [bool], inout list: [i64]) -> i64
+  requires 0 <= r && r < len(mode) && r < len(start) - 1 && r < len(count) && r < len(loaded)
+  requires 0 <= start[r] && start[r] <= start[r+1] && start[r+1] <= len(bound) && start[r+1] <= len(checked) && start[r+1] <= len(list)
+  requires 0 <= n && n <= len(order) && (mode[r] == 0 ==> n < len(order))
+  requires 0 <= count[r] && count[r] <= start[r+1]-start[r]
+  requires mode[r] != 2 ==> count[r] == 0
+  requires mode[r] == 2 && 0 <= index && index < start[r+1]-start[r] ==> (checked[start[r]+index] ==> count[r] > 0) && (!checked[start[r]+index] ==> count[r] < start[r+1]-start[r])
+  ensures !loaded[r] || index < 0 || index >= start[r+1]-start[r] ==> result == n
+  ensures loaded[r] && 0 <= index && index < start[r+1]-start[r] && !bound[start[r]+index] ==> mode[r] == 2 && checked[start[r]+index] == on
+{
+    if !loaded[r] { return n; }
+    let lo: i64 = start[r];
+    let hi: i64 = start[r + 1];
+    if index < 0 || index >= hi - lo { return n; }
+    let slot: i64 = lo + index;
+    if bound[slot] { return n; }
+    let mut rows: i64 = n;
+    let mut k: i64 = count[r];
+    if mode[r] == 0 {
+        order[n] = r;
+        rows = rows + 1;
+    } else if mode[r] == 1 {
+        let first: i64 = default_of(bound, lo, hi);
+        if first >= 0 {
+            checked[lo + first] = true;
+            list[lo] = first;
+            k = 1;
+        }
+    }
+    mode[r] = 2;
+    if on && !checked[slot] {
+        list[lo + k] = index;
+        checked[slot] = true;
+        k = k + 1;
+    } else if !on && checked[slot] {
+        let mut i: i64 = 0;
+        while i < k && list[lo + i] != index
+          invariant 0 <= i && i <= k
+          decreases k-i
+        { i = i + 1; }
+        while i < k - 1
+          invariant 0 <= i && i <= k
+          decreases k-i
+        {
+            let next: i64 = list[lo + i + 1];
+            list[lo + i] = next;
+            i = i + 1;
+        }
+        checked[slot] = false;
+        k = k - 1;
+    }
+    count[r] = k;
+    return rows;
+}
+
+pub fn dedup(sources: Vec<String>, threads: Vec<String>) -> Vec<i64> ! alloc
+  requires len(sources) == len(threads)
+  ensures len(result) <= len(threads)
+  ensures len(threads) > 0 ==> len(result) > 0 && result[0] == 0
+{
+    let mut heads: HashMap<ref str, i64> = map_new::<ref str, i64>();
+    let mut prev: Vec<i64> = vec_new::<i64>();
+    let mut kept: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(threads)
+      invariant 0 <= i && i <= len(threads) && len(kept) == len(prev) && len(kept) <= i && len(heads) <= len(kept)
+      invariant i > 0 ==> len(kept) > 0 && kept[0] == 0
+      invariant forall j in 0..len(kept): 0 <= kept[j] && kept[j] < i && -1 <= prev[j] && prev[j] < j
+      invariant forall j in 0..len(threads): is_some(map_lookup::<ref str, i64>(heads, threads[j])) ==> 0 <= some_val(map_lookup::<ref str, i64>(heads, threads[j])) && some_val(map_lookup::<ref str, i64>(heads, threads[j])) < len(kept)
+      decreases len(threads)-i
+    {
+        let thread: ref str = vec_get::<String>(threads, i);
+        let source: ref str = vec_get::<String>(sources, i);
+        let head: i64 = match map_get::<ref str, i64>(heads, thread) { Some(value) => value, None => -1 };
+        let mut p: i64 = head;
+        while p >= 0
+          invariant -1 <= p && p < len(kept)
+          decreases p+1
+        {
+            let at: i64 = vec_get::<i64>(kept, p);
+            let prior: ref str = vec_get::<String>(sources, at);
+            if string_eq(prior, source) { break; }
+            p = vec_get::<i64>(prev, p);
+        }
+        if p < 0 {
+            heads = map_insert::<ref str, i64>(move heads, thread, len(kept));
+            prev = vec_push::<i64>(move prev, head);
+            kept = vec_push::<i64>(move kept, i);
+        }
+        i = i + 1;
+    }
+    return move kept;
+}
+
+fn space_at(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 3 && result <= len(s)-i
+  ensures s[i] == 65 || s[i] == 41 ==> result == 0
+  ensures result == 2 ==> s[i+1] == 160
+  ensures result == 3 ==> s[i+2] >= 128
+  ensures s[i] == 32 ==> result == 1
+  ensures result > 0 ==> is_char_boundary(s, i) && is_char_boundary(s, i+result)
+{
+    let b: ref str = s;
+    let n: i64 = len(b);
+    let c: i64 = b[i];
+    if (9 <= c && c <= 13) || c == 32 { return 1; }
+    if c == 194 && n - i >= 2 && b[i + 1] == 160 { return 2; }
+    if n - i >= 3 {
+        let d: i64 = b[i + 1];
+        let e: i64 = b[i + 2];
+        if (c == 225 && d == 154 && e == 128)
+            || (c == 226 && d == 128 && ((128 <= e && e <= 138) || e == 168 || e == 169 || e == 175))
+            || (c == 226 && d == 129 && e == 159)
+            || (c == 227 && d == 128 && e == 128)
+            || (c == 239 && d == 187 && e == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(s: str, end: i64) -> i64
+  requires 0 <= end && end <= len(s)
+  ensures 0 <= result && result <= 3 && result <= end
+  ensures result > 0 ==> is_char_boundary(s, end-result)
+  ensures end > 0 && s[end-1] == 41 ==> result == 0
+{
+    if end >= 1 && space_at(s, end - 1) == 1 { return 1; }
+    if end >= 2 && space_at(s, end - 2) == 2 { return 2; }
+    if end >= 3 && space_at(s, end - 3) == 3 { return 3; }
+    return 0;
+}
+
+fn left(s: str) -> i64
+  ensures 0 <= result && result <= len(s) && is_char_boundary(s, result)
+  ensures len(s) == 1 && s[0] == 32 ==> result == 1
+  ensures len(s) == 1 && s[0] == 65 ==> result == 0
+{
+    let mut lo: i64 = 0;
+    while lo < len(s)
+      invariant 0 <= lo && lo <= len(s) && is_char_boundary(s, lo)
+      invariant len(s) == 1 && s[0] == 65 ==> lo == 0
+      decreases len(s)-lo
+    {
+        let width: i64 = space_at(s, lo);
+        if width == 0 { break; }
+        lo = lo + width;
+    }
+    return lo;
+}
+
+fn right(s: str, lo: i64, end: i64) -> i64
+  requires 0 <= lo && lo <= end && end <= len(s) && is_char_boundary(s, lo) && is_char_boundary(s, end)
+  ensures lo <= result && result <= end && is_char_boundary(s, result)
+  ensures lo == end ==> result == end
+  ensures end > 0 && s[end-1] == 41 ==> result == end
+{
+    let mut hi: i64 = end;
+    while hi > lo
+      invariant lo <= hi && hi <= end && is_char_boundary(s, hi)
+      invariant end > 0 && s[end-1] == 41 ==> hi == end
+      decreases hi-lo
+    {
+        let width: i64 = space_before(s, hi);
+        if width == 0 || width > hi-lo { break; }
+        hi = hi - width;
+    }
+    return hi;
+}
+
+fn fold(c: i64) -> i64
+  ensures (65 <= c && c <= 90 ==> result == c+32) && (c < 65 || c > 90 ==> result == c)
+{
+    if 65 <= c && c <= 90 { return c + 32; }
+    return c;
+}
+
+fn folded_at(s: str, start: i64, word: str) -> bool
+  requires 0 <= start && len(word) <= len(s) - start
+  ensures result == (forall j in 0..len(word): fold(s[start+j]) == fold(word[j]))
+{
+    let mut i: i64 = 0;
+    while i < len(word)
+      invariant 0 <= i && i <= len(word)
+      invariant forall j in 0..i: fold(s[start+j]) == fold(word[j])
+      decreases len(word)-i
+    {
+        if fold(s[start + i]) != fold(word[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn shown_len(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+  ensures len(s) < 8 ==> result == len(s)
+  ensures len(s) == 8 && (forall j in 0..8: s[j] == "(추천)"[j]) ==> result == 0
+{
+    let end: i64 = right(s, 0, len(s));
+    if end >= 13 && folded_at(s, end - 13, "(recommended)") {
+        return right(s, 0, end - 13);
+    }
+    if end >= 8 && (folded_at(s, end - 8, "(추천)") || folded_at(s, end - 8, "(권장)") || folded_at(s, end - 8, "(권고)")) {
+        return right(s, 0, end - 8);
+    }
+    return len(s);
+}
+
+pub fn same(a: str, b: str) -> bool
+  ensures len(a) == 0 && len(b) == 0 ==> result
+{
+    let al: i64 = left(a);
+    let ah: i64 = right(a, al, len(a));
+    let bl: i64 = left(b);
+    let bh: i64 = right(b, bl, len(b));
+    return ah - al == bh - bl && folded_at(a, al, subview(b, bl, bh));
+}
+
+pub fn answer_of(labels: Vec<String>, picked: [bool], lo: i64, hi: i64, multi: bool, other: str, other_on: bool) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(labels) && hi <= len(picked)
+  ensures lo == hi && !other_on ==> len(result) == 0
+  ensures !multi && !other_on && hi-lo == 1 && picked[lo] ==> len(result) == len(labels[lo])
+{
+    let a: i64 = left(other);
+    let b: i64 = right(other, a, len(other));
+    let more: bool = other_on && a < b;
+    if !multi && more { let value: String = string_push_str(string_with_capacity(b-a), subview(other, a, b)); return move value; }
+    let mut out: String = string_with_capacity(0);
+    let mut count: i64 = 0;
+    let mut i: i64 = lo;
+    while i < hi
+      invariant lo <= i && i <= hi && 0 <= count && count <= i-lo
+      invariant i == lo ==> len(out) == 0
+      invariant !multi && hi-lo == 1 && picked[lo] ==> i == lo
+      decreases hi-i
+    {
+        if picked[i] {
+            let label: ref str = vec_get::<String>(labels, i);
+            if !multi { let value: String = string_push_str(string_with_capacity(len(label)), label); return move value; }
+            if len(out) + len(label) > 1099511627774 { return move out; }
+            if count > 0 { out = string_push_str(move out, ", "); }
+            out = string_push_str(move out, label);
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    if more && len(out) + (b-a) <= 1099511627774 {
+        if count > 0 { out = string_push_str(move out, ", "); }
+        out = string_push_str(move out, subview(other, a, b));
+    }
+    return move out;
+}
+
+fn answer_nonempty(labels: Vec<String>, picked: [bool], lo: i64, hi: i64, multi: bool, other: str, other_on: bool) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(labels) && hi <= len(picked)
+  ensures lo == hi && !other_on ==> !result
+  ensures hi-lo == 1 && picked[lo] && len(labels[lo]) > 0 ==> result
+{
+    if other_on && left(other) < len(other) { return true; }
+    let mut seen: bool = false;
+    let mut i: i64 = lo;
+    while i < hi
+      invariant lo <= i && i <= hi
+      invariant hi-lo == 1 && picked[lo] && len(labels[lo]) > 0 ==> i == lo
+      decreases hi-i
+    {
+        if picked[i] {
+            let label: ref str = vec_get::<String>(labels, i);
+            if len(label) != 0 || (multi && seen) { return true; }
+            if !multi { return false; }
+            seen = true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn answers_ok(labels: Vec<String>, qstart: [i64], picked: [bool], multi: [bool], other: Vec<String>, other_on: [bool]) -> i64
+  requires len(qstart) > len(multi) && len(other) >= len(multi) && len(other_on) >= len(multi)
+  requires forall q in 0..len(multi): 0 <= qstart[q] && qstart[q] <= qstart[q+1] && qstart[q+1] <= len(labels) && qstart[q+1] <= len(picked)
+  ensures result == 0 || result == 1
+  ensures len(multi) == 0 ==> result == 0
+  ensures len(multi) == 1 && qstart[1]-qstart[0] == 1 && picked[qstart[0]] && len(labels[qstart[0]]) > 0 ==> result == 1
+{
+    let mut q: i64 = 0;
+    while q < len(multi)
+      invariant 0 <= q && q <= len(multi)
+      decreases len(multi)-q
+    {
+        let lo: i64 = qstart[q];
+        let hi: i64 = qstart[q + 1];
+        let text: ref str = vec_get::<String>(other, q);
+        if !answer_nonempty(labels, picked, lo, hi, multi[q], text, other_on[q]) { return 0; }
+        q = q + 1;
+    }
+    if q == 0 { return 0; }
+    return 1;
+}
+
+pub fn find_option(labels: Vec<String>, qstart: [i64], headers: Vec<String>, label: str, has_header: bool, header: str) -> (i64, i64)
+  requires len(qstart) > len(headers)
+  requires forall q in 0..len(headers): 0 <= qstart[q] && qstart[q] <= qstart[q+1] && qstart[q+1] <= len(labels)
+  ensures result.0 == -1 && result.1 == -1 || (0 <= result.0 && result.0 < len(headers) && 0 <= result.1 && result.1 < qstart[result.0+1]-qstart[result.0])
+  ensures len(headers) == 1 && !has_header && len(label) == 0 && qstart[1]-qstart[0] == 1 && len(labels[qstart[0]]) == 0 ==> result.0 == 0 && result.1 == 0
+{
+    let mut question: i64 = -1;
+    let mut option: i64 = -1;
+    let mut q: i64 = 0;
+    while q < len(headers)
+      invariant 0 <= q && q <= len(headers)
+      invariant (question == -1 && option == -1) || (0 <= question && question < q && 0 <= option && option < qstart[question+1]-qstart[question])
+      invariant len(headers) == 1 && !has_header && len(label) == 0 && qstart[1]-qstart[0] == 1 && len(labels[qstart[0]]) == 0 && q == 1 ==> question == 0 && option == 0
+      decreases len(headers)-q
+    {
+        let title: ref str = vec_get::<String>(headers, q);
+        if !has_header || same(title, header) {
+            let lo: i64 = qstart[q];
+            let hi: i64 = qstart[q + 1];
+            let mut i: i64 = lo;
+            while i < hi
+              invariant lo <= i && i <= hi
+              invariant (question == -1 && option == -1) || (0 <= question && question < q && 0 <= option && option < qstart[question+1]-qstart[question])
+              invariant len(headers) == 1 && !has_header && len(label) == 0 && qstart[1]-qstart[0] == 1 && len(labels[qstart[0]]) == 0 ==> i == lo
+              decreases hi-i
+            {
+                let item: ref str = vec_get::<String>(labels, i);
+                if same(item, label) {
+                    if question >= 0 { return (-1, -1); }
+                    question = q;
+                    option = i - lo;
+                    break;
+                }
+                i = i + 1;
+            }
+        }
+        q = q + 1;
+    }
+    return (question, option);
+}
+
+pub fn choose(labels: Vec<String>, qstart: [i64], multi: [bool], inout picked: [bool], inout other_on: [bool], inout mockup: [bool], question: i64, option: i64, from_mockup: bool, toggle: bool) -> ()
+  requires len(qstart) > len(multi) && len(other_on) >= len(multi) && len(mockup) >= len(multi)
+  requires forall q in 0..len(multi): 0 <= qstart[q] && qstart[q] <= qstart[q+1] && qstart[q+1] <= len(labels) && qstart[q+1] <= len(picked)
+  ensures 0 <= question && question < len(multi) && 0 <= option && option < qstart[question+1]-qstart[question] ==> mockup[question] == from_mockup
+  ensures 0 <= question && question < len(multi) && 0 <= option && option < qstart[question+1]-qstart[question] && !multi[question] ==> !other_on[question] && picked[qstart[question]+option]
+{
+    if question < 0 || question >= len(multi) { return; }
+    let lo: i64 = qstart[question];
+    let hi: i64 = qstart[question + 1];
+    if option < 0 || option >= hi - lo { return; }
+    let at: i64 = lo + option;
+    let label: ref str = vec_get::<String>(labels, at);
+    let is_multi: bool = multi[question];
+    let on: bool = !is_multi || !picked[at] || !toggle;
+    let mut i: i64 = lo;
+    while i < hi
+      invariant lo <= i && i <= hi
+      invariant !is_multi && at < i ==> picked[at]
+      decreases hi-i
+    {
+        let item: ref str = vec_get::<String>(labels, i);
+        if string_eq(item, label) { picked[i] = on; }
+        else if !is_multi { picked[i] = false; }
+        i = i + 1;
+    }
+    if !is_multi { other_on[question] = false; }
+    mockup[question] = from_mockup;
+}
