@@ -1,0 +1,869 @@
+pub struct Header {
+    status: i64,
+    id: i64,
+    hdr: i64,
+    size: i64,
+}
+
+fn id_segment() -> i64 { return 408125543; }
+fn id_seek_head() -> i64 { return 290298740; }
+fn id_seek() -> i64 { return 19899; }
+fn id_seek_id() -> i64 { return 21419; }
+fn id_seek_pos() -> i64 { return 21420; }
+fn id_info() -> i64 { return 357149030; }
+fn id_timecode_scale() -> i64 { return 2807729; }
+fn id_duration() -> i64 { return 17545; }
+fn id_tracks() -> i64 { return 374648427; }
+fn id_track_entry() -> i64 { return 174; }
+fn id_track_number() -> i64 { return 215; }
+fn id_track_type() -> i64 { return 131; }
+fn id_cluster() -> i64 { return 524531317; }
+fn id_timecode() -> i64 { return 231; }
+fn id_simple_block() -> i64 { return 163; }
+fn id_block_group() -> i64 { return 160; }
+fn id_block() -> i64 { return 161; }
+fn id_reference_block() -> i64 { return 251; }
+fn id_cues() -> i64 { return 475249515; }
+fn id_cue_point() -> i64 { return 187; }
+fn id_cue_time() -> i64 { return 179; }
+fn id_cue_track_positions() -> i64 { return 183; }
+fn id_cue_track() -> i64 { return 247; }
+fn id_cue_cluster_pos() -> i64 { return 241; }
+fn id_cue_rel_pos() -> i64 { return 240; }
+fn id_void_el() -> i64 { return 236; }
+fn id_tags() -> i64 { return 307544935; }
+fn id_chapters() -> i64 { return 272869232; }
+fn id_attachments() -> i64 { return 423732329; }
+
+fn level1(id: i64) -> bool {
+    return id == id_cluster() || id == id_cues() || id == id_tags() || id == id_tracks()
+        || id == id_info() || id == id_seek_head() || id == id_chapters() || id == id_attachments();
+}
+
+fn vint_len(first: i64) -> i64
+    requires 0 <= first && first <= 255
+    ensures 1 <= result && result <= 9
+    ensures 128 <= first ==> result == 1
+    ensures 64 <= first && first < 128 ==> result == 2
+    ensures 32 <= first && first < 64 ==> result == 3
+    ensures 16 <= first && first < 32 ==> result == 4
+    ensures 8 <= first && first < 16 ==> result == 5
+    ensures 4 <= first && first < 8 ==> result == 6
+    ensures 2 <= first && first < 4 ==> result == 7
+    ensures 1 <= first && first < 2 ==> result == 8
+    ensures 0 <= first && first < 1 ==> result == 9
+{
+    if first >= 128 { return 1; }
+    if first >= 64 { return 2; }
+    if first >= 32 { return 3; }
+    if first >= 16 { return 4; }
+    if first >= 8 { return 5; }
+    if first >= 4 { return 6; }
+    if first >= 2 { return 7; }
+    if first >= 1 { return 8; }
+    return 9;
+}
+
+fn avail(n: i64, at: i64, want: i64) -> i64
+    requires 0 <= at && 0 <= n && 0 <= want
+    ensures at >= n ==> result == 0
+    ensures at < n && n - at < want ==> result == n - at
+    ensures at < n && n - at >= want ==> result == want
+    ensures 0 <= result && result <= want
+    ensures at < n ==> at + result <= n
+{
+    if at >= n { return 0; }
+    if n - at < want { return n - at; }
+    return want;
+}
+
+fn header_error(status: i64) -> Header
+    ensures result.status == status && result.id == 0 && result.hdr == 0 && result.size == 0
+{
+    return Header { status: status, id: 0, hdr: 0, size: 0 };
+}
+
+fn parse_header(b: [u8], at: i64, end: i64, sliced: bool) -> Header
+    requires 0 <= at && at <= 72057594037927950 && 0 <= end && end <= len(b)
+    ensures 0 <= result.status && result.status <= 3
+    ensures result.status == 0 ==> 2 <= result.hdr && result.hdr <= 12 && at + result.hdr <= end
+    ensures result.status == 0 ==> 0 <= result.id && result.id <= 4294967295 && -1 <= result.size && result.size <= 72057594037927934
+    ensures (at + 2 > end) ==> result.status == 1
+    ensures at + 2 <= end && b[at] < 16 ==> result.status == 2
+    ensures at + 2 <= end && b[at] >= 128 && b[at + 1] >= 128 && !sliced && b[at + 1] < 255 ==> result.status == 0 && result.hdr == 2 && result.id == b[at]
+    ensures at + 2 <= end && b[at] >= 128 && b[at + 1] >= 128 && !sliced && b[at + 1] < 255 ==> result.size == (b[at + 1] - 128)
+    ensures at + 2 <= end && b[at] >= 128 && b[at + 1] == 255 && !sliced ==> result.status == 0 && result.hdr == 2 && result.id == b[at] && result.size == -1
+    ensures sliced && result.status == 0 ==> 0 <= result.size && at + result.hdr + result.size <= end
+    ensures at + 5 <= end && b[at] >= 16 && b[at] < 32 && b[at + 4] >= 128 && !sliced
+        ==> result.status == 0 && result.id == b[at] * 16777216 + b[at + 1] * 65536 + b[at + 2] * 256 + b[at + 3] && result.hdr == 5
+    ensures at + 5 <= end && b[at] >= 16 && b[at] < 32 && b[at + 4] == 255 && !sliced ==> result.size == -1
+    ensures at + 5 <= end && b[at] >= 16 && b[at] < 32 && b[at + 4] >= 128 && b[at + 4] < 255 && !sliced
+        ==> result.size == b[at + 4] - 128
+    ensures at + 2 <= end && b[at] >= 128 && b[at + 1] >= 128 && at + 2 + b[at + 1] - 128 <= end && sliced
+        ==> result.status == 0 && result.hdr == 2 && result.id == b[at] && result.size == b[at + 1] - 128
+    ensures at + 9 <= end && b[at] >= 128 && b[at + 1] == 1 && !sliced ==> result.status == 0 && result.hdr == 9 && result.id == b[at]
+    ensures at + 9 <= end && b[at] >= 128 && b[at + 1] == 1 && !sliced && (b[at + 2] * 281474976710656 + b[at + 3] * 1099511627776 + b[at + 4] * 4294967296 + b[at + 5] * 16777216 + b[at + 6] * 65536 + b[at + 7] * 256 + b[at + 8]) < 72057594037927935
+        ==> result.size == b[at + 2] * 281474976710656 + b[at + 3] * 1099511627776 + b[at + 4] * 4294967296 + b[at + 5] * 16777216 + b[at + 6] * 65536 + b[at + 7] * 256 + b[at + 8]
+    ensures at + 9 <= end && b[at] >= 128 && b[at + 1] == 1 && !sliced && (b[at + 2] * 281474976710656 + b[at + 3] * 1099511627776 + b[at + 4] * 4294967296 + b[at + 5] * 16777216 + b[at + 6] * 65536 + b[at + 7] * 256 + b[at + 8]) == 72057594037927935
+        ==> result.size == -1
+{
+    let available: i64 = avail(end, at, 12);
+    if available < 2 { return header_error(1); }
+    let id_len: i64 = vint_len(b[at]);
+    if id_len > 4 { return header_error(2); }
+    if id_len >= available { return header_error(1); }
+    let first: i64 = b[at + id_len];
+    let size_len: i64 = vint_len(first);
+    let hdr: i64 = id_len + size_len;
+    if size_len > 8 || hdr > available { return header_error(3); }
+    let mut id: i64 = 0;
+    let mut i: i64 = 0;
+    while i < id_len
+        invariant 0 <= i && i <= id_len
+        invariant i == 0 ==> id == 0
+        invariant i == 1 ==> 0 <= id && id <= 255
+        invariant i == 2 ==> 0 <= id && id <= 65535
+        invariant i == 3 ==> 0 <= id && id <= 16777215
+        invariant i == 4 ==> 0 <= id && id <= 4294967295
+        invariant i == 1 ==> id == b[at]
+        invariant i == 2 ==> id == b[at] * 256 + b[at + 1]
+        invariant i == 3 ==> id == b[at] * 65536 + b[at + 1] * 256 + b[at + 2]
+        invariant i == 4 ==> id == b[at] * 16777216 + b[at + 1] * 65536 + b[at + 2] * 256 + b[at + 3]
+        decreases id_len - i
+    {
+        id = id * 256 + (b[at + i]);
+        i = i + 1;
+    }
+    let mask: i64 = (128 >> (size_len - 1)) - 1;
+    let mut size: i64 = (first & mask);
+    let mut all_ones: bool = (first & mask) == mask;
+    i = 1;
+    while i < size_len
+        invariant 1 <= i && i <= size_len
+        invariant i == 1 ==> 0 <= size && size <= 127
+        invariant i == 2 ==> 0 <= size && size <= 32767
+        invariant i == 3 ==> 0 <= size && size <= 8388607
+        invariant i == 4 ==> 0 <= size && size <= 2147483647
+        invariant i == 5 ==> 0 <= size && size <= 549755813887
+        invariant i == 6 ==> 0 <= size && size <= 140737488355327
+        invariant i == 7 ==> 0 <= size && size <= 36028797018963967
+        invariant size_len == 8 && i == 1 ==> 0 <= size && size <= 0 && ((size == 0) == all_ones)
+        invariant size_len == 8 && i == 2 ==> 0 <= size && size <= 255 && ((size == 255) == all_ones)
+        invariant size_len == 8 && i == 3 ==> 0 <= size && size <= 65535 && ((size == 65535) == all_ones)
+        invariant size_len == 8 && i == 4 ==> 0 <= size && size <= 16777215 && ((size == 16777215) == all_ones)
+        invariant size_len == 8 && i == 5 ==> 0 <= size && size <= 4294967295 && ((size == 4294967295) == all_ones)
+        invariant size_len == 8 && i == 6 ==> 0 <= size && size <= 1099511627775 && ((size == 1099511627775) == all_ones)
+        invariant size_len == 8 && i == 7 ==> 0 <= size && size <= 281474976710655 && ((size == 281474976710655) == all_ones)
+        invariant size_len == 8 && i == 8 ==> 0 <= size && size <= 72057594037927935 && ((size == 72057594037927935) == all_ones)
+        invariant size_len == 1 ==> size == first - 128
+        invariant size_len == 1 ==> all_ones == (first == 255)
+        invariant id_len == 1 && size_len == 8 && i == 1 ==> size == 0
+        invariant id_len == 1 && size_len == 8 && i == 2 ==> size == b[at + 2]
+        invariant id_len == 1 && size_len == 8 && i == 3 ==> size == b[at + 2] * 256 + b[at + 3]
+        invariant id_len == 1 && size_len == 8 && i == 4 ==> size == b[at + 2] * 65536 + b[at + 3] * 256 + b[at + 4]
+        invariant id_len == 1 && size_len == 8 && i == 5 ==> size == b[at + 2] * 16777216 + b[at + 3] * 65536 + b[at + 4] * 256 + b[at + 5]
+        invariant id_len == 1 && size_len == 8 && i == 6 ==> size == b[at + 2] * 4294967296 + b[at + 3] * 16777216 + b[at + 4] * 65536 + b[at + 5] * 256 + b[at + 6]
+        invariant id_len == 1 && size_len == 8 && i == 7 ==> size == b[at + 2] * 1099511627776 + b[at + 3] * 4294967296 + b[at + 4] * 16777216 + b[at + 5] * 65536 + b[at + 6] * 256 + b[at + 7]
+        invariant id_len == 1 && size_len == 8 && i == 8 ==> size == b[at + 2] * 281474976710656 + b[at + 3] * 1099511627776 + b[at + 4] * 4294967296 + b[at + 5] * 16777216 + b[at + 6] * 65536 + b[at + 7] * 256 + b[at + 8]
+        decreases size_len - i
+    {
+        let byte: i64 = b[at + id_len + i];
+        size = size * 256 + (byte);
+        if byte != 255 { all_ones = false; }
+        i = i + 1;
+    }
+    if sliced && size > (end - at - hdr) { return header_error(3); }
+    if !sliced && all_ones { size = -1; }
+    return Header { status: 0, id: id, hdr: hdr, size: size };
+}
+
+pub fn ebml_header(b: [u8], at: i64) -> Header
+    requires 0 <= at && at <= 72057594037927950
+    ensures 0 <= result.status && result.status <= 3
+    ensures result.status == 0 ==> 2 <= result.hdr && result.hdr <= 12 && at + result.hdr <= len(b)
+    ensures result.status == 0 ==> 0 <= result.id && result.id <= 4294967295 && -1 <= result.size && result.size <= 72057594037927934
+    ensures (at + 2 > len(b)) ==> result.status == 1
+    ensures at + 2 <= len(b) && b[at] < 16 ==> result.status == 2
+    ensures at + 2 <= len(b) && b[at] >= 128 && b[at + 1] >= 128 && b[at + 1] < 255 ==> result.status == 0 && result.hdr == 2 && result.id == b[at]
+    ensures at + 2 <= len(b) && b[at] >= 128 && b[at + 1] >= 128 && b[at + 1] < 255 ==> result.size == (b[at + 1] - 128)
+    ensures at + 2 <= len(b) && b[at] >= 128 && b[at + 1] == 255 ==> result.status == 0 && result.hdr == 2 && result.id == b[at] && result.size == -1
+    ensures at + 5 <= len(b) && b[at] >= 16 && b[at] < 32 && b[at + 4] >= 128
+        ==> result.status == 0 && result.id == b[at] * 16777216 + b[at + 1] * 65536 + b[at + 2] * 256 + b[at + 3] && result.hdr == 5
+    ensures at + 5 <= len(b) && b[at] >= 16 && b[at] < 32 && b[at + 4] == 255 ==> result.size == -1
+    ensures at + 5 <= len(b) && b[at] >= 16 && b[at] < 32 && b[at + 4] >= 128 && b[at + 4] < 255
+        ==> result.size == b[at + 4] - 128
+    ensures at + 9 <= len(b) && b[at] >= 128 && b[at + 1] == 1 ==> result.status == 0 && result.hdr == 9 && result.id == b[at]
+    ensures at + 9 <= len(b) && b[at] >= 128 && b[at + 1] == 1 && (b[at + 2] * 281474976710656 + b[at + 3] * 1099511627776 + b[at + 4] * 4294967296 + b[at + 5] * 16777216 + b[at + 6] * 65536 + b[at + 7] * 256 + b[at + 8]) < 72057594037927935
+        ==> result.size == b[at + 2] * 281474976710656 + b[at + 3] * 1099511627776 + b[at + 4] * 4294967296 + b[at + 5] * 16777216 + b[at + 6] * 65536 + b[at + 7] * 256 + b[at + 8]
+    ensures at + 9 <= len(b) && b[at] >= 128 && b[at + 1] == 1 && (b[at + 2] * 281474976710656 + b[at + 3] * 1099511627776 + b[at + 4] * 4294967296 + b[at + 5] * 16777216 + b[at + 6] * 65536 + b[at + 7] * 256 + b[at + 8]) == 72057594037927935
+        ==> result.size == -1
+{
+    return parse_header(b, at, len(b), false);
+}
+
+fn uint_of(b: [u8], start: i64, end: i64) -> i64
+    requires 0 <= start && start <= end && end <= len(b)
+    ensures 0 <= result && result <= 9007199254740991
+    ensures end == start + 1 ==> result == b[start]
+{
+    let mut p: i64 = start;
+    let mut value: i64 = 0;
+    while p < end
+        invariant start <= p && p <= end
+        invariant 0 <= value && value <= 9007199254740991
+        invariant p == start ==> value == 0
+        invariant end == start + 1 && p == end ==> value == b[start]
+        decreases end - p
+    {
+        if value > 35184372088831 { return 9007199254740991; }
+        value = value * 256 + (b[p]);
+        p = p + 1;
+    }
+    return value;
+}
+
+fn slice_header(b: [u8], at: i64, end: i64) -> Header
+    requires 0 <= at && at <= end && end <= len(b)
+    ensures result.status == 0 ==> 2 <= result.hdr && result.hdr <= 12 && 0 <= result.size && at + result.hdr + result.size <= end
+    ensures end - at < 2 ==> result.status != 0
+    ensures at + 2 <= end && b[at] >= 128 && b[at + 1] >= 128 && at + 2 + b[at + 1] - 128 <= end
+        ==> result.status == 0 && result.hdr == 2 && result.id == b[at] && result.size == b[at + 1] - 128
+{
+    return parse_header(b, at, end, true);
+}
+
+// One complete video TrackEntry with an arbitrary one-byte TrackNumber.
+pub fn single_video_track(b: [u8], start: i64, end: i64, hdr: i64) -> bool
+    ensures result == (len(b) == 8 && start == 0 && end == 8 && hdr == 0
+        && b[0] == 174 && b[1] == 134 && b[2] == 215 && b[3] == 129
+        && b[5] == 131 && b[6] == 129 && b[7] == 1)
+{
+    return len(b) == 8 && start == 0 && end == 8 && hdr == 0
+        && b[0] == 174 && b[1] == 134 && b[2] == 215 && b[3] == 129
+        && b[5] == 131 && b[6] == 129 && b[7] == 1;
+}
+
+pub fn find_video_track(b: [u8], start: i64, end: i64, hdr: i64) -> i64
+    requires 0 <= start && start <= end && end <= len(b) && 0 <= hdr && hdr <= 72057594037927950
+    ensures -2 <= result && result <= 9007199254740991
+    ensures hdr >= end - start ==> result == -1
+    ensures hdr + 1 == end - start ==> result == -2
+    ensures single_video_track(b, start, end, hdr) ==> result == b[4]
+{
+    if hdr >= end - start { return -1; }
+    let mut p: i64 = start + hdr;
+    while p < end
+        invariant start + hdr <= p && p <= end
+        invariant hdr + 1 == end - start ==> p == start + hdr
+        invariant single_video_track(b, start, end, hdr) ==> p == 0
+        decreases end - p
+    {
+        let e: Header = slice_header(b, p, end);
+        if e.status != 0 { return -2; }
+        let mut q: i64 = p + e.hdr;
+        let entry_end: i64 = q + e.size;
+        if e.id == id_track_entry() {
+            let mut number: i64 = 0;
+            let mut kind: i64 = 0;
+            while q < entry_end
+                invariant p + e.hdr <= q && q <= end
+                invariant 0 <= number && number <= 9007199254740991
+                invariant single_video_track(b, start, end, hdr) ==> p == 0 && entry_end == 8
+                    && ((q == 2 && number == 0 && kind == 0) || (q == 5 && number == b[4] && kind == 0)
+                        || (q == 8 && number == b[4] && kind == 1))
+                decreases end - q
+            {
+                let f: Header = slice_header(b, q, end);
+                if f.status != 0 { return -2; }
+                let payload: i64 = q + f.hdr;
+                let next: i64 = payload + f.size;
+                if f.id == id_track_number() { number = uint_of(b, payload, next); }
+                if f.id == id_track_type() { kind = uint_of(b, payload, next); }
+                q = next;
+            }
+            if kind == 1 { return number; }
+        }
+        p = entry_end;
+    }
+    return -1;
+}
+
+fn fail(status: i64) -> Vec<i64> ! alloc
+    ensures len(result) == 1 && result[0] == status
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 1);
+    out = vec_push::<i64>(move out, status);
+    return move out;
+}
+
+pub fn cue_gap(scale: i64) -> i64
+    requires 1 <= scale && scale <= 9007199254740991
+    ensures 1 <= result && result <= 1000000000
+    ensures scale <= 2000000000 ==> result == (2000000000 + scale) / (2 * scale) || result == 1
+    ensures scale > 2000000000 ==> result == 1
+    ensures scale == 1000000 ==> result == 1000
+    ensures scale == 400000000 ==> result == 3
+{
+    let gap: i64 = (2000000000 + scale) / (2 * scale);
+    if gap < 1 { return 1; }
+    return gap;
+}
+
+pub fn single_block_cluster(b: [u8], from: i64, end: i64) -> bool
+    ensures result == (0 <= from && from <= len(b) && end <= len(b)
+        && end == from + 11 && b[from] == 31 && b[from + 1] == 67
+        && b[from + 2] == 182 && b[from + 3] == 117 && b[from + 4] == 134
+        && b[from + 5] == 163 && b[from + 6] == 132 && b[from + 7] == 129
+        && b[from + 8] == 0 && b[from + 9] == 1 && b[from + 10] == 128)
+{
+    return 0 <= from && from <= len(b) && end <= len(b)
+        && end == from + 11 && b[from] == 31 && b[from + 1] == 67
+        && b[from + 2] == 182 && b[from + 3] == 117 && b[from + 4] == 134
+        && b[from + 5] == 163 && b[from + 6] == 132 && b[from + 7] == 129
+        && b[from + 8] == 0 && b[from + 9] == 1 && b[from + 10] == 128;
+}
+
+pub fn scan_clusters(b: [u8], from: i64, end: i64, seg_data: i64, video_track: i64, gap: i64) -> Vec<i64> ! alloc
+    requires 0 <= seg_data && seg_data <= from && from <= end && end <= len(b)
+    requires -1 <= video_track && video_track <= 9007199254740991
+    requires 1 <= gap && gap <= 1000000000
+    ensures 1 <= len(result)
+    ensures result[0] != 0 ==> len(result) == 1
+    ensures result[0] == 0 ==> len(result) >= 2 && (len(result) - 2) % 4 == 0
+        && 0 <= result[1] && result[1] <= 9007199254773758
+    ensures from == end ==> len(result) == 2 && result[0] == 0 && result[1] == 0
+    ensures single_block_cluster(b, from, end) && (video_track == -1 || video_track == 1)
+        ==> len(result) == 6 && result[0] == 0 && result[1] == 1 && result[2] == 1
+            && result[3] == 1 && result[4] == from - seg_data && result[5] == 0
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 6);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+    let mut max_time: i64 = 0;
+    let mut last_cue: i64 = -gap;
+    let mut at: i64 = from;
+    while at < end
+        invariant from <= at && at <= end + 12
+        invariant 0 <= max_time && max_time <= 9007199254773758
+        invariant -gap <= last_cue && last_cue <= max_time
+        invariant 2 <= len(out) && (len(out) - 2) % 4 == 0 && out[0] == 0
+        invariant from == end ==> len(out) == 2 && max_time == 0
+        invariant single_block_cluster(b, from, end) && (video_track == -1 || video_track == 1)
+            ==> (at == from && len(out) == 2 && max_time == 0 && last_cue == -gap)
+                || (at == end && len(out) == 6 && out[0] == 0 && out[2] == 1 && out[3] == 1 && out[4] == from - seg_data && out[5] == 0 && max_time == 1)
+        decreases end + 12 - at
+    {
+        let h: Header = ebml_header(b, at);
+        if h.status != 0 { return fail(h.status); }
+        if h.id == id_cues() || h.id == id_seek_head() { return fail(4); }
+        let data_start: i64 = at + h.hdr;
+        if h.id != id_cluster() {
+            if h.size < 0 || h.size + data_start > end { return fail(5); }
+            at = data_start + h.size;
+        } else {
+            let mut cluster_end: i64 = end;
+            if h.size >= 0 {
+                if data_start + h.size > end { return fail(6); }
+                cluster_end = data_start + h.size;
+            }
+            let mut tc: i64 = 0;
+            let mut p: i64 = data_start;
+            while p < cluster_end
+                invariant data_start <= p && p <= cluster_end + 12
+                invariant 0 <= tc && tc <= 9007199254740991
+                invariant 0 <= max_time && max_time <= 9007199254773758
+                invariant -gap <= last_cue && last_cue <= max_time
+                invariant 2 <= len(out) && (len(out) - 2) % 4 == 0 && out[0] == 0
+                invariant single_block_cluster(b, from, end) && (video_track == -1 || video_track == 1)
+                    ==> (at == from && data_start == from + 5 && cluster_end == end
+                        && ((p == data_start && len(out) == 2 && max_time == 0 && last_cue == -gap && tc == 0)
+                            || (p == end && len(out) == 6 && out[0] == 0 && out[2] == 1 && out[3] == 1 && out[4] == at - seg_data && out[5] == 0 && max_time == 1)))
+                decreases cluster_end + 12 - p
+            {
+                let c: Header = ebml_header(b, p);
+                if c.status != 0 { return fail(c.status); }
+                if h.size < 0 && level1(c.id) { break; }
+                if c.size < 0 { return fail(7); }
+                let payload: i64 = p + c.hdr;
+                let next: i64 = payload + c.size;
+                if next > cluster_end { return fail(8); }
+                if c.id == id_timecode() {
+                    tc = uint_of(b, payload, next);
+                } else if c.id == id_simple_block() || c.id == id_block_group() {
+                    let mut block_at: i64 = payload;
+                    let mut has_block: bool = true;
+                    let mut referenced: bool = false;
+                    if c.id == id_block_group() {
+                        let mut q: i64 = payload;
+                        has_block = false;
+                        while q < next
+                            invariant payload <= q && q <= next
+                            invariant payload <= block_at && block_at <= next
+                            decreases next - q
+                        {
+                            let g: Header = ebml_header(b, q);
+                            if g.status != 0 { return fail(g.status); }
+                            let group_data: i64 = q + g.hdr;
+                            if g.size < 0 || group_data + g.size > next { return fail(9); }
+                            if g.id == id_block() {
+                                block_at = group_data;
+                                has_block = true;
+                            } else if g.id == id_reference_block() {
+                                referenced = true;
+                            }
+                            q = group_data + g.size;
+                        }
+                    }
+                    if has_block {
+                        if avail(len(b), block_at, 4) < 4 || b[block_at] < 128 { return fail(10); }
+                        let track: i64 = (b[block_at] & 127);
+                        let signed: i64 = (b[block_at + 1]) * 256 + (b[block_at + 2]);
+                        let mut rel: i64 = signed;
+                        if signed >= 32768 { rel = signed - 65536; }
+                        let mut time: i64 = tc + rel;
+                        if time < 0 { time = 0; }
+                        if time > max_time { max_time = time; }
+                        let mut key: bool = !referenced;
+                        if c.id == id_simple_block() { key = b[block_at + 3] >= 128; }
+                        if key && (video_track < 0 || track == video_track) && time - last_cue >= gap {
+                            if len(out) > 1099511627772 { return fail(16); }
+                            out = vec_push::<i64>(move out, time);
+                            out = vec_push::<i64>(move out, track);
+                            out = vec_push::<i64>(move out, (at - seg_data));
+                            out = vec_push::<i64>(move out, (p - data_start));
+                            last_cue = time;
+                        }
+                    }
+                }
+                p = next;
+            }
+            at = cluster_end;
+            if h.size < 0 { at = p; }
+        }
+    }
+    let old_out_1: i64 = replace(inout out[1], max_time);
+    return move out;
+}
+
+pub fn size_width(n: i64, width: i64) -> i64
+    ensures 0 <= width && width <= 8 ==> 1 <= result && result <= 8
+    ensures width != 0 ==> result == width
+    ensures width == 0 && n < 127 ==> result == 1
+    ensures width == 0 && n >= 127 ==> result >= 2
+    ensures width == 0 && result > 1 ==> n >= (1 << (7 * (result - 1))) - 1
+    ensures width == 0 && result < 8 ==> n < (1 << (7 * result)) - 1
+{
+    if width != 0 { return width; }
+    if n < 127 { return 1; }
+    if n < 16383 { return 2; }
+    if n < 2097151 { return 3; }
+    if n < 268435455 { return 4; }
+    if n < 34359738367 { return 5; }
+    if n < 4398046511103 { return 6; }
+    if n < 562949953421311 { return 7; }
+    return 8;
+}
+
+// Successful plan: status, Segment start, first Cluster, Segment end, max time,
+// Segment data start, Info slot, Tracks slot, range count, range triples, cue rows.
+// A range triple is (start, end, filtered Info size), with -1 for a raw range.
+pub fn minimal_index_file(b: [u8]) -> bool
+    ensures result == (len(b) == 28 && b[0] == 129 && b[1] == 128
+        && b[2] == 24 && b[3] == 83 && b[4] == 128
+        && b[5] == 103 && b[6] == 255 && b[7] == 21
+        && b[8] == 73 && b[9] == 169 && b[10] == 102
+        && b[11] == 128 && b[12] == 22 && b[13] == 84
+        && b[14] == 174 && b[15] == 107 && b[16] == 128
+        && b[17] == 31 && b[18] == 67 && b[19] == 182
+        && b[20] == 117 && b[21] == 134 && b[22] == 163
+        && b[23] == 132 && b[24] == 129 && b[25] == 0
+        && b[26] == 1 && b[27] == 128)
+{
+    return len(b) == 28 && b[0] == 129 && b[1] == 128
+        && b[2] == 24 && b[3] == 83 && b[4] == 128
+        && b[5] == 103 && b[6] == 255 && b[7] == 21
+        && b[8] == 73 && b[9] == 169 && b[10] == 102
+        && b[11] == 128 && b[12] == 22 && b[13] == 84
+        && b[14] == 174 && b[15] == 107 && b[16] == 128
+        && b[17] == 31 && b[18] == 67 && b[19] == 182
+        && b[20] == 117 && b[21] == 134 && b[22] == 163
+        && b[23] == 132 && b[24] == 129 && b[25] == 0
+        && b[26] == 1 && b[27] == 128;
+}
+
+pub fn head_plan(b: [u8]) -> Vec<i64> ! alloc
+    ensures len(result) >= 1
+    ensures result[0] != 0 ==> len(result) == 1
+    ensures result[0] == 0 ==> len(result) >= 19
+        && 0 <= result[1] && result[1] < result[5] && result[5] <= result[2]
+        && result[2] < result[3] && result[3] <= len(b)
+        && 0 <= result[6] && result[6] < result[8] && 0 <= result[7] && result[7] < result[8]
+        && result[6] != result[7] && result[8] >= 2
+        && len(result) >= 13 + 3 * result[8] && (len(result) - 9 - 3 * result[8]) % 4 == 0
+    ensures len(b) < 2 ==> len(result) == 1 && result[0] == 11
+    ensures minimal_index_file(b) ==> len(result) == 19 && result[0] == 0 && result[1] == 2
+        && result[2] == 17 && result[3] == 28 && result[4] == 1
+        && result[5] == 7 && result[6] == 0 && result[7] == 1 && result[8] == 2
+{
+    let ebml: Header = ebml_header(b, 0);
+    if ebml.status != 0 || ebml.size < 0 { return fail(11); }
+    let seg_start: i64 = ebml.hdr + ebml.size;
+    let seg: Header = ebml_header(b, seg_start);
+    if seg.status != 0 || seg.id != id_segment() { return fail(11); }
+    let seg_data: i64 = seg_start + seg.hdr;
+    let mut seg_end: i64 = len(b);
+    if seg.size >= 0 {
+        if seg_data + seg.size > len(b) { return fail(11); }
+        seg_end = seg_data + seg.size;
+    }
+    let mut plan: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout plan, 15);
+    let mut k: i64 = 0;
+    while k < 9
+        invariant 0 <= k && k <= 9 && len(plan) == k
+        invariant k > 0 ==> plan[0] == 0
+        decreases 9 - k
+    {
+        plan = vec_push::<i64>(move plan, 0);
+        k = k + 1;
+    }
+    let mut info_slot: i64 = -1;
+    let mut tracks_slot: i64 = -1;
+    let mut count: i64 = 0;
+    let mut scale: i64 = 1000000;
+    let mut video_track: i64 = -1;
+    let mut at: i64 = seg_data;
+    while at < seg_end
+        invariant seg_data <= at && at <= len(b)
+        invariant 9 <= len(plan) && len(plan) == 9 + 3 * count && plan[0] == 0
+        invariant -1 <= video_track && video_track <= 9007199254740991
+        invariant 1 <= scale && scale <= 9007199254740991
+        invariant -1 <= info_slot && info_slot < count
+        invariant -1 <= tracks_slot && tracks_slot < count
+        invariant info_slot >= 0 && tracks_slot >= 0 ==> info_slot != tracks_slot
+        invariant minimal_index_file(b) ==> seg_data == 7 && seg_start == 2 && seg_end == 28
+            && scale == 1000000 && video_track == -1
+            && ((at == 7 && count == 0 && info_slot == -1 && tracks_slot == -1)
+                || (at == 12 && count == 1 && info_slot == 0 && tracks_slot == -1)
+                || (at == 17 && count == 2 && info_slot == 0 && tracks_slot == 1))
+        decreases len(b) - at
+    {
+        let h: Header = ebml_header(b, at);
+        if h.status != 0 { return fail(h.status); }
+        if h.id == id_cluster() { break; }
+        if h.size < 0 || h.size > 1048576 { return fail(12); }
+        if h.id == id_cues() || h.id == id_seek_head() { return fail(4); }
+        let data: i64 = at + h.hdr;
+        let next: i64 = data + h.size;
+        if next > len(b) { return fail(12); }
+        let mut info_size: i64 = -1;
+        if h.id == id_info() {
+            if info_slot >= 0 { return fail(13); }
+            info_slot = count;
+            info_size = 0;
+            let mut p: i64 = data;
+            while p < next
+                invariant data <= p && p <= next
+                invariant 1 <= scale && scale <= 9007199254740991
+                invariant 0 <= info_size && info_size <= p - data
+                invariant minimal_index_file(b) ==> at == 7 && data == next && p == next && scale == 1000000
+                decreases next - p
+            {
+                let sub: Header = slice_header(b, p, next);
+                if sub.status != 0 { return fail(12); }
+                let payload: i64 = p + sub.hdr;
+                let sub_end: i64 = payload + sub.size;
+                if sub.id == id_timecode_scale() {
+                    let value: i64 = uint_of(b, payload, sub_end);
+                    if value != 0 { scale = value; }
+                }
+                if sub.id != id_duration() { info_size = info_size + (sub_end - p); }
+                p = sub_end;
+            }
+        } else if h.id == id_tracks() {
+            tracks_slot = count;
+            video_track = find_video_track(b, at, next, h.hdr);
+            if video_track == -2 { return fail(12); }
+        }
+        if h.id != id_void_el() {
+            if len(plan) > 1099511627773 { return fail(16); }
+            plan = vec_push::<i64>(move plan, at);
+            plan = vec_push::<i64>(move plan, next);
+            plan = vec_push::<i64>(move plan, info_size);
+            count = count + 1;
+        }
+        at = next;
+    }
+    if at >= seg_end || info_slot < 0 || tracks_slot < 0 { return fail(14); }
+    let scan: Vec<i64> = scan_clusters(b, at, seg_end, seg_data, video_track, cue_gap(scale));
+    if vec_get::<i64>(scan, 0) != 0 { return move scan; }
+    if len(scan) < 6 { return fail(15); }
+    if len(plan) + len(scan) - 2 > 1099511627776 { return fail(16); }
+    let old_plan_1: i64 = replace(inout plan[1], seg_start);
+    let old_plan_2: i64 = replace(inout plan[2], at);
+    let old_plan_3: i64 = replace(inout plan[3], seg_end);
+    let old_plan_4: i64 = replace(inout plan[4], vec_get::<i64>(scan, 1));
+    let old_plan_5: i64 = replace(inout plan[5], seg_data);
+    let old_plan_6: i64 = replace(inout plan[6], info_slot);
+    let old_plan_7: i64 = replace(inout plan[7], tracks_slot);
+    let old_plan_8: i64 = replace(inout plan[8], count);
+    let mut i: i64 = 2;
+    while i < len(scan)
+        invariant 2 <= i && i <= len(scan)
+        invariant len(plan) == 9 + 3 * count + i - 2 && plan[0] == 0
+        invariant plan[1] == seg_start && plan[2] == at && plan[3] == seg_end
+            && plan[5] == seg_data && plan[6] == info_slot && plan[7] == tracks_slot && plan[8] == count
+        invariant minimal_index_file(b) ==> plan[1] == 2 && plan[2] == 17 && plan[3] == 28 && plan[4] == 1
+            && plan[5] == 7 && plan[6] == 0 && plan[7] == 1 && plan[8] == 2
+        decreases len(scan) - i
+    {
+        plan = vec_push::<i64>(move plan, vec_get::<i64>(scan, i));
+        i = i + 1;
+    }
+    return move plan;
+}
+
+fn put_fixed(take input: [u8], value: i64, width: i64, marker: i64) -> [u8] ! alloc
+    requires 1 <= width && width <= 8 && 0 <= marker && marker <= 255
+    ensures len(result) == len(input) + width
+    ensures width == 1 ==> result[len(input)] == ((value & 255) | marker)
+{
+    let base: i64 = len(input);
+    let mut out: [u8] = move input;
+    let mut i: i64 = width;
+    let mut first: i64 = marker;
+    while i > 0
+        invariant 0 <= i && i <= width
+        invariant len(out) == base + width - i
+        invariant i == width ==> first == marker
+        invariant i < width ==> first == 0
+        invariant width == 1 && i == 0 ==> out[base] == ((value & 255) | marker)
+        decreases i
+    {
+        i = i - 1;
+        arr_push(inout out, ((value >> (8 * i)) & 255) | first);
+        first = 0;
+    }
+    return move out;
+}
+
+fn put_size(take input: [u8], n: i64, width: i64) -> [u8] ! alloc
+    requires 0 <= n && n <= 72057594037927935 && 0 <= width && width <= 8
+    ensures len(result) == len(input) + size_width(n, width)
+    ensures size_width(n, width) == 1 ==> result[len(input)] == ((n & 255) | 128)
+{
+    let w: i64 = size_width(n, width);
+    return put_fixed(move input, n, w, 128 >> (w - 1));
+}
+
+pub fn size_bytes(n: i64, width: i64) -> [u8] ! alloc
+    requires 0 <= n && n < 9007199254740992 && 0 <= width && width <= 8
+    ensures len(result) == size_width(n, width) && 1 <= len(result) && len(result) <= 8
+    ensures width > 0 ==> len(result) == width
+    ensures width == 0 && n < 127 ==> len(result) == 1 && result[0] == (n | 128)
+    ensures width == 0 && n >= 127 ==> len(result) >= 2
+    ensures width == 0 && n == 127 ==> len(result) == 2
+    ensures width == 1 ==> result[0] == ((n & 255) | 128)
+{
+    let w: i64 = size_width(n, width);
+    let mut out: [u8] = alloc(0, 0);
+    arr_reserve(inout out, w);
+    return put_fixed(move out, n, w, 128 >> (w - 1));
+}
+
+fn id_width(id: i64) -> i64
+    ensures 1 <= result && result <= 4
+    ensures id > 16777215 ==> result == 4
+{
+    if id > 16777215 { return 4; }
+    if id > 65535 { return 3; }
+    if id > 255 { return 2; }
+    return 1;
+}
+
+fn put_element(take input: [u8], id: i64, size: i64) -> [u8] ! alloc
+    requires 0 <= size && size <= 72057594037927935
+    ensures len(result) == len(input) + id_width(id) + size_width(size, 0)
+{
+    let mut out: [u8] = move input;
+    out = put_fixed(move out, id, id_width(id), 0);
+    return put_size(move out, size, 0);
+}
+
+fn put_uint(take input: [u8], id: i64, value: i64, width: i64) -> [u8] ! alloc
+    requires 1 <= width && width <= 8
+    ensures len(result) == len(input) + id_width(id) + 1 + width
+{
+    let mut out: [u8] = move input;
+    out = put_element(move out, id, width);
+    return put_fixed(move out, value, width, 0);
+}
+
+fn put_cues(take input: [u8], rows: [i64], start: i64, shift: i64) -> [u8] ! alloc
+    requires 0 <= start && start <= len(rows)
+    requires (len(rows) - start) % 4 == 0
+    ensures len(result) == len(input) + 4 + size_width(((len(rows) - start) / 4) * 29, 0) + ((len(rows) - start) / 4) * 29
+{
+    let base: i64 = len(input);
+    let mut out: [u8] = move input;
+    let payload: i64 = ((len(rows) - start) / 4) * 29;
+    out = put_element(move out, id_cues(), payload);
+    let mut i: i64 = start;
+    while i + 4 <= len(rows)
+        invariant start <= i && i <= len(rows)
+        invariant (i - start) % 4 == 0
+        invariant len(out) == base + 4 + size_width(payload, 0) + (i - start) / 4 * 29
+        decreases len(rows) - i
+    {
+        out = put_element(move out, id_cue_point(), 27);
+        out = put_uint(move out, id_cue_time(), rows[i], 4);
+        out = put_element(move out, id_cue_track_positions(), 19);
+        out = put_uint(move out, id_cue_track(), rows[i + 1], 1);
+        out = put_uint(move out, id_cue_cluster_pos(), wrapping_add(rows[i + 2], shift), 8);
+        out = put_uint(move out, id_cue_rel_pos(), rows[i + 3], 4);
+        i = i + 4;
+    }
+    return move out;
+}
+
+pub fn build_cues(rows: [i64], shift: i64) -> [u8] ! alloc
+    requires len(rows) % 4 == 0
+    requires 4 + size_width((len(rows) / 4) * 29, 0) + (len(rows) / 4) * 29 <= 1099511627776
+    ensures len(result) == 4 + size_width((len(rows) / 4) * 29, 0) + (len(rows) / 4) * 29
+    ensures len(rows) == 0 ==> len(result) == 5
+    ensures len(rows) == 4 ==> len(result) == 34
+    ensures len(rows) == 16 ==> len(result) == 121
+    ensures len(rows) == 20 ==> len(result) == 151
+    ensures len(rows) == 2256 ==> len(result) == 16362
+    ensures len(rows) == 2260 ==> len(result) == 16392
+{
+    let size: i64 = (len(rows) / 4) * 29;
+    let mut out: [u8] = alloc(0, 0);
+    arr_reserve(inout out, 4 + size_width(size, 0) + size);
+    return put_cues(move out, rows, 0, shift);
+}
+
+fn put_seek(take input: [u8], id: i64, pos: i64) -> [u8] ! alloc
+    ensures len(result) == len(input) + 21
+{
+    let mut out: [u8] = move input;
+    out = put_element(move out, id_seek(), 18);
+    out = put_uint(move out, id_seek_id(), id, 4);
+    return put_uint(move out, id_seek_pos(), pos, 8);
+}
+
+fn put_range(take input: [u8], b: [u8], start: i64, end: i64) -> [u8] ! alloc
+    requires 0 <= start && start <= end && end <= len(b)
+    ensures len(result) == len(input) + end - start
+{
+    let base: i64 = len(input);
+    let mut out: [u8] = move input;
+    let mut i: i64 = start;
+    while i < end
+        invariant start <= i && i <= end
+        invariant len(out) == base + i - start
+        decreases end - i
+    {
+        arr_push(inout out, b[i]);
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn layout(b: [u8], plan: [i64], duration: [u8]) -> [u8] ! alloc
+    requires len(duration) == 8
+    ensures len(plan) < 9 ==> len(result) == 0
+    ensures len(plan) >= 9 && plan[0] != 0 ==> len(result) == 0
+    ensures len(result) != 0 ==> 114 <= len(result) && len(result) <= 1099511627776
+{
+    let mut out: [u8] = alloc(0, 0);
+    if len(plan) < 9 || plan[0] != 0 { return move out; }
+    let count: i64 = plan[8];
+    if count < 2 || count > ((len(plan) - 9) / 3) { return move out; }
+    let rows: i64 = 9 + 3 * count;
+    if len(plan) - rows < 4 || (len(plan) - rows) % 4 != 0 { return move out; }
+    let info: i64 = plan[6];
+    let tracks: i64 = plan[7];
+    let first: i64 = plan[2];
+    let seg_data: i64 = plan[5];
+    if info < 0 || info >= count || tracks < 0 || tracks >= count || info == tracks
+        || seg_data < 0 || first < seg_data || first > len(b) { return move out; }
+    let mut pos: i64 = 68;
+    let mut info_pos: i64 = 0;
+    let mut tracks_pos: i64 = 0;
+    let mut i: i64 = 9;
+    while i < rows
+        invariant 9 <= i && i <= rows && (i - 9) % 3 == 0
+        invariant 68 <= pos && pos <= 1099511627776
+        invariant 0 <= info_pos && info_pos <= pos && 0 <= tracks_pos && tracks_pos <= pos
+        decreases rows - i
+    {
+        let start: i64 = plan[i];
+        let end: i64 = plan[i + 1];
+        let size: i64 = plan[i + 2];
+        let slot: i64 = ((i - 9) / 3);
+        if start < 0 || start > end || end > first { return move out; }
+        if slot == info {
+            if size < 0 || size > end - start { return move out; }
+            info_pos = pos;
+            pos = pos + 4 + size_width(size + 11, 0) + size + 11;
+        } else {
+            if slot == tracks { tracks_pos = pos; }
+            pos = pos + (end - start);
+        }
+        if pos > 1099511627776 { return move out; }
+        i = i + 3;
+    }
+    let cues_size: i64 = ((len(plan) - rows) / 4) * 29;
+    let head_size: i64 = pos + 4 + size_width(cues_size, 0) + cues_size;
+    if 12 + head_size > 1099511627776 { return move out; }
+    let shift: i64 = head_size - (first - seg_data);
+    arr_reserve(inout out, 12 + head_size);
+    out = put_fixed(move out, id_segment(), 4, 0);
+    out = put_size(move out, 72057594037927935, 8);
+    out = put_element(move out, id_seek_head(), 63);
+    out = put_seek(move out, id_info(), info_pos);
+    out = put_seek(move out, id_tracks(), tracks_pos);
+    out = put_seek(move out, id_cues(), pos);
+    i = 9;
+    while i < rows
+        invariant 9 <= i && i <= rows && (i - 9) % 3 == 0
+        invariant len(out) >= 80
+        decreases rows - i
+    {
+        let lo: i64 = plan[i];
+        let hi: i64 = plan[i + 1];
+        if lo < 0 || lo > hi || hi > len(b) { return alloc(0, 0); }
+        let start: i64 = lo;
+        let end: i64 = hi;
+        if ((i - 9) / 3) == info {
+            let h: Header = slice_header(b, start, end);
+            if h.status != 0 { return alloc(0, 0); }
+            let size: i64 = plan[i + 2];
+            if size < 0 || size > (end - start) { return alloc(0, 0); }
+            out = put_element(move out, id_info(), (size + 11));
+            let mut p: i64 = start + h.hdr;
+            while p < end
+                invariant start <= p && p <= end
+                invariant len(out) >= 80
+                decreases end - p
+            {
+                let child: Header = slice_header(b, p, end);
+                if child.status != 0 { return alloc(0, 0); }
+                let next: i64 = p + child.hdr + child.size;
+                if child.id != id_duration() { out = put_range(move out, b, p, next); }
+                p = next;
+            }
+            out = put_element(move out, id_duration(), 8);
+            out = put_range(move out, duration, 0, 8);
+        } else {
+            out = put_range(move out, b, start, end);
+        }
+        i = i + 3;
+    }
+    if len(out) != 12 + pos { return alloc(0, 0); }
+    out = put_cues(move out, plan, rows, shift);
+    return move out;
+}
