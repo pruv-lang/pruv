@@ -1,0 +1,146 @@
+pub struct Tlv {
+    tag: i64,
+    start: i64,
+    end: i64,
+    next: i64,
+}
+
+fn read_tlv_in(buf: [u8], off: i64, end: i64) -> Result<Tlv, i64>
+  requires 0 <= off && off <= end && end <= len(buf)
+  ensures !is_ok(result) ==> err_val(result) == 1
+  ensures end - off < 2 ==> !is_ok(result)
+  ensures is_ok(result) ==> off + 2 <= ok_val(result).start && ok_val(result).start <= ok_val(result).end && ok_val(result).end <= end && ok_val(result).next == ok_val(result).end && ok_val(result).tag == buf[off]
+  ensures end - off >= 2 && buf[off + 1] < 128 ==> (is_ok(result) == (buf[off + 1] <= end - off - 2))
+  ensures end - off >= 2 && buf[off + 1] < 128 && is_ok(result) ==> ok_val(result).start == off + 2 && ok_val(result).end == off + 2 + buf[off + 1]
+  ensures end - off >= 3 && buf[off + 1] == 129 ==> (is_ok(result) == (buf[off + 2] <= end - off - 3))
+  ensures end - off >= 3 && buf[off + 1] == 129 && is_ok(result) ==> ok_val(result).start == off + 3 && ok_val(result).end == off + 3 + buf[off + 2]
+{
+    if end - off < 2 { return Err(1); }
+    let tag: i64 = buf[off];
+    let mut length: i64 = buf[off + 1];
+    let mut pos: i64 = off + 2;
+    if length & 128 != 0 {
+        let n: i64 = length & 127;
+        if n < 1 || n > 4 || n > end - pos { return Err(1); }
+        length = 0;
+        let mut i: i64 = 0;
+        while i < n
+          invariant 0 <= i && i <= n && 0 <= length && length <= 4294967295
+          invariant i == 0 ==> length == 0
+          invariant i == 1 ==> length == buf[pos]
+          invariant i == 2 ==> length <= 65535
+          invariant i == 3 ==> length <= 16777215
+          decreases n - i
+        {
+            length = length * 256 + buf[pos + i];
+            i = i + 1;
+        }
+        pos = pos + n;
+    }
+    if length > end - pos { return Err(1); }
+    return Ok(Tlv { tag: tag, start: pos, end: (pos + length), next: (pos + length) });
+}
+
+pub fn read_tlv(buf: [u8], off: i64) -> Result<Tlv, i64>
+  requires 0 <= off && off <= len(buf)
+  ensures !is_ok(result) ==> err_val(result) == 1
+  ensures len(buf) - off < 2 ==> !is_ok(result)
+  ensures is_ok(result) ==> off + 2 <= ok_val(result).start && ok_val(result).start <= ok_val(result).end && ok_val(result).end <= len(buf) && ok_val(result).next == ok_val(result).end && ok_val(result).tag == buf[off]
+  ensures len(buf) - off >= 2 && buf[off + 1] < 128 ==> (is_ok(result) == (buf[off + 1] <= len(buf) - off - 2))
+  ensures len(buf) - off >= 2 && buf[off + 1] < 128 && is_ok(result) ==> ok_val(result).start == off + 2 && ok_val(result).end == off + 2 + buf[off + 1]
+  ensures len(buf) - off >= 3 && buf[off + 1] == 129 ==> (is_ok(result) == (buf[off + 2] <= len(buf) - off - 3))
+  ensures len(buf) - off >= 3 && buf[off + 1] == 129 && is_ok(result) ==> ok_val(result).start == off + 3 && ok_val(result).end == off + 3 + buf[off + 2]
+{
+    return read_tlv_in(buf, off, len(buf));
+}
+
+pub fn children(buf: [u8], start: i64, end: i64) -> Result<Vec<i64>, i64> ! alloc
+  requires 0 <= start && start <= end && end <= len(buf) && end - start <= 549755813888
+  ensures !is_ok(result) ==> err_val(result) == 1
+  ensures start == end ==> is_ok(result) && len(ok_val(result)) == 0
+  ensures is_ok(result) ==> len(ok_val(result)) % 4 == 0
+  ensures end - start == 2 && buf[start + 1] == 0 ==> is_ok(result) && len(ok_val(result)) == 4
+  ensures is_ok(result) && start < end ==> len(ok_val(result)) >= 4 && ok_val(result)[0] == buf[start] && start + 2 <= ok_val(result)[1] && ok_val(result)[1] <= ok_val(result)[2] && ok_val(result)[2] <= end && ok_val(result)[3] == ok_val(result)[2]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut off: i64 = start;
+    while off < end
+      invariant start <= off && off <= end && len(out) % 4 == 0
+      invariant len(out) <= 2 * (off - start)
+      invariant off == start ==> len(out) == 0
+      invariant end - start == 2 && buf[start + 1] == 0 ==> off == start || (off == end && len(out) == 4)
+      invariant off > start ==> len(out) >= 4 && out[0] == buf[start] && start + 2 <= out[1] && out[1] <= out[2] && out[2] <= end && out[3] == out[2]
+      decreases end - off
+    {
+        let t: Tlv = read_tlv_in(buf, off, end)?;
+        out = vec_push::<i64>(move out, t.tag);
+        out = vec_push::<i64>(move out, t.start);
+        out = vec_push::<i64>(move out, t.end);
+        out = vec_push::<i64>(move out, t.next);
+        off = t.next;
+    }
+    return Ok(move out);
+}
+
+pub fn expect_tag(present: bool, got: i64, tag: i64) -> i64
+  ensures result == 0 || result == 1
+  ensures (result == 0) == (present && got == tag)
+{
+    if !present || got != tag { return 1; }
+    return 0;
+}
+
+pub fn oid_string(buf: [u8], start: i64, end: i64) -> Result<String, i64> ! alloc
+  requires 0 <= start && start <= end && end <= len(buf) && end - start <= 1073741824
+  ensures !is_ok(result) ==> err_val(result) == 1
+  ensures start == end ==> !is_ok(result)
+{
+    if start == end { return Err(1); }
+    let first: i64 = buf[start];
+    let mut out: String = string_with_capacity(0);
+    out = string_push_int(move out, first / 40);
+    out = string_push_char(move out, 46);
+    out = string_push_int(move out, first % 40);
+    let mut v: i64 = 0;
+    let mut i: i64 = start + 1;
+    while i < end
+      invariant start + 1 <= i && i <= end && 0 <= v && v <= 9007199254740991
+      invariant len(out) <= 44 + 25 * (i - start - 1)
+      decreases end - i
+    {
+        let b: i64 = buf[i];
+        if v > 70368744177663 { return Err(1); }
+        v = v * 128 + (b & 127);
+        if b & 128 == 0 {
+            out = string_push_char(move out, 46);
+            out = string_push_int(move out, v);
+            v = 0;
+        }
+        i = i + 1;
+    }
+    return Ok(move out);
+}
+
+pub fn int_value(buf: [u8], start: i64, end: i64) -> i64
+  requires 0 <= start && start <= end && end <= len(buf)
+  ensures -1 <= result && result <= 9007199254740991
+  ensures start == end ==> result == 0
+  ensures end - start == 1 ==> result == buf[start]
+  ensures end - start == 2 ==> result == buf[start] * 256 + buf[start + 1]
+{
+    let mut v: i64 = 0;
+    let mut i: i64 = start;
+    while i < end
+      invariant start <= i && i <= end && 0 <= v && v <= 9007199254740991
+      invariant i == start ==> v == 0
+      invariant i - start == 1 ==> v == buf[start]
+      invariant i - start == 2 ==> v == buf[start] * 256 + buf[start + 1]
+      decreases end - i
+    {
+        let b: i64 = buf[i];
+        if v > 35184372088831 { return -1; }
+        v = v * 256 + b;
+        i = i + 1;
+    }
+    return v;
+}
