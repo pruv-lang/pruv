@@ -1,0 +1,181 @@
+pub fn engine_code(engine: str) -> i64
+    requires len(engine) <= 16777216
+    ensures -1 <= result && result <= 9
+    ensures (result == 0) == string_eq(engine, "codex")
+    ensures (result == 1) == string_eq(engine, "claude")
+    ensures (result == 2) == string_eq(engine, "grok")
+    ensures (result == 3) == string_eq(engine, "kiro")
+    ensures (result == 4) == string_eq(engine, "opencode")
+    ensures (result == 5) == string_eq(engine, "agy")
+    ensures (result == 6) == string_eq(engine, "qwen")
+    ensures (result == 7) == string_eq(engine, "gemini")
+    ensures (result == 8) == string_eq(engine, "copilot")
+    ensures (result == 9) == string_eq(engine, "cursor")
+{
+    if string_eq(engine, "codex") { return 0; }
+    if string_eq(engine, "claude") { return 1; }
+    if string_eq(engine, "grok") { return 2; }
+    if string_eq(engine, "kiro") { return 3; }
+    if string_eq(engine, "opencode") { return 4; }
+    if string_eq(engine, "agy") { return 5; }
+    if string_eq(engine, "qwen") { return 6; }
+    if string_eq(engine, "gemini") { return 7; }
+    if string_eq(engine, "copilot") { return 8; }
+    if string_eq(engine, "cursor") { return 9; }
+    return -1;
+}
+
+pub fn digits(size: i64) -> i64
+    ensures size < 10 ==> result == 1
+    ensures 10 <= size && size < 100 ==> result == 2
+    ensures 100 <= size && size < 1000 ==> result == 3
+    ensures 1000 <= size && size < 10000 ==> result == 4
+    ensures 10000 <= size && size < 100000 ==> result == 5
+    ensures 100000 <= size && size < 1000000 ==> result == 6
+    ensures 1000000 <= size ==> result == 7
+    ensures 1 <= result && result <= 7
+{
+    if size < 10 { return 1; }
+    if size < 100 { return 2; }
+    if size < 1000 { return 3; }
+    if size < 10000 { return 4; }
+    if size < 100000 { return 5; }
+    if size < 1000000 { return 6; }
+    return 7;
+}
+
+pub fn brand_len(code: i64, dual: bool, light: str, dark: str, size: i64) -> i64
+    ensures code < 0 ==> result == 321 + 2 * digits(size)
+    ensures code >= 0 && !(dual) ==> result == 100 + len(light) + 2 * digits(size)
+    ensures code >= 0 && (dual) ==> result == 227 + len(light) + len(dark) + 4 * digits(size)
+{
+    let width: i64 = digits(size);
+    if code < 0 { return 321 + 2 * width; }
+    if dual { return 227 + len(light) + len(dark) + 4 * width; }
+    return 100 + len(light) + 2 * width;
+}
+
+pub fn color_len(engine: str) -> i64
+    ensures string_eq(engine, "codex") ==> result == 18
+    ensures !string_eq(engine, "codex") ==> result == 14 + len(engine)
+{
+    if string_eq(engine, "codex") { return 18; }
+    return 14 + len(engine);
+}
+
+fn push_img(take out0: String, uri: str, theme: str, size: i64) -> String ! alloc
+    requires len(uri) <= 16777216
+    requires len(theme) <= 16777216
+    requires 0 <= size && size <= 1000000
+    requires len(out0) <= 134217728
+    ensures len(result) == len(out0) + 100 + len(theme) + len(uri) + 2 * digits(size)
+{
+    let mut out: String = move out0;
+    out = string_push_str(move out, "<img class=\"lair-engine-icon");
+    out = string_push_str(move out, theme);
+    out = string_push_str(move out, "\" src=\"");
+    out = string_push_str(move out, uri);
+    out = string_push_str(move out, "\" width=\"");
+    out = string_push_int(move out, size);
+    out = string_push_str(move out, "\" height=\"");
+    out = string_push_int(move out, size);
+    out = string_push_str(move out, "\" alt=\"\" aria-hidden=\"true\" draggable=\"false\">");
+    return move out;
+}
+
+fn push_brand(take out0: String, code: i64, dual: bool, light: str, dark: str, size: i64) -> String ! alloc
+    requires len(light) <= 16777216
+    requires len(dark) <= 16777216
+    requires 0 <= size && size <= 1000000
+    requires len(out0) <= 67108864
+    ensures code < 0 ==> len(result) == len(out0) + 321 + 2 * digits(size)
+    ensures code >= 0 && !(dual) ==> len(result) == len(out0) + 100 + len(light) + 2 * digits(size)
+    ensures code >= 0 && (dual) ==> len(result) == len(out0) + 227 + len(light) + len(dark) + 4 * digits(size)
+{
+    let mut out: String = move out0;
+    if code < 0 {
+        out = string_push_str(move out, "<svg viewBox=\"0 0 24 24\" fill=\"currentColor\" fill-rule=\"evenodd\" width=\"");
+        out = string_push_int(move out, size);
+        out = string_push_str(move out, "\" height=\"");
+        out = string_push_int(move out, size);
+        out = string_push_str(move out, "\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/><text x=\"12\" y=\"16\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"currentColor\">G</text></svg>");
+        return move out;
+    }
+    if dual {
+        out = push_img(move out, light, " is-light-only", size);
+        return push_img(move out, dark, " is-dark-only", size);
+    }
+    return push_img(move out, light, "", size);
+}
+
+fn push_color(take out0: String, engine: str) -> String ! alloc
+    requires len(engine) <= 16777216
+    requires len(out0) <= 67108864
+    ensures string_eq(engine, "codex") ==> len(result) == len(out0) + 18
+    ensures len(out0) == 0 && string_eq(engine, "codex") ==> string_eq(result, "var(--brand-codex)")
+    ensures !string_eq(engine, "codex") ==> (forall k in 0..len(engine): result[len(out0) + 13 + k] == engine[k])
+    ensures !string_eq(engine, "codex") ==> len(result) == len(out0) + 14 + len(engine)
+{
+    let mut out: String = move out0;
+    if string_eq(engine, "codex") {
+        out = string_push_str(move out, "var(--brand-codex)");
+        return move out;
+    }
+    out = string_push_str(move out, "var(--engine-");
+    out = string_push_str(move out, engine);
+    out = string_push_str(move out, ")");
+    return move out;
+}
+
+pub fn engine_brand(engine: str, light: str, dark: str, size: i64) -> String ! alloc
+    requires len(engine) <= 16777216
+    requires len(light) <= 16777216
+    requires len(dark) <= 16777216
+    requires 0 <= size && size <= 1000000
+    ensures !(string_eq(engine, "codex") || string_eq(engine, "claude") || string_eq(engine, "grok") || string_eq(engine, "kiro") || string_eq(engine, "opencode") || string_eq(engine, "agy") || string_eq(engine, "qwen") || string_eq(engine, "gemini") || string_eq(engine, "copilot") || string_eq(engine, "cursor")) ==> len(result) == 321 + 2 * digits(size)
+    ensures (string_eq(engine, "codex") || string_eq(engine, "claude") || string_eq(engine, "grok") || string_eq(engine, "kiro") || string_eq(engine, "opencode") || string_eq(engine, "agy") || string_eq(engine, "qwen") || string_eq(engine, "gemini") || string_eq(engine, "copilot") || string_eq(engine, "cursor")) && string_eq(light, dark) ==> len(result) == 100 + len(light) + 2 * digits(size)
+    ensures (string_eq(engine, "codex") || string_eq(engine, "claude") || string_eq(engine, "grok") || string_eq(engine, "kiro") || string_eq(engine, "opencode") || string_eq(engine, "agy") || string_eq(engine, "qwen") || string_eq(engine, "gemini") || string_eq(engine, "copilot") || string_eq(engine, "cursor")) && !string_eq(light, dark) ==> len(result) == 227 + len(light) + len(dark) + 4 * digits(size)
+{
+    let code: i64 = engine_code(engine);
+    let dual: bool = code >= 0 && !string_eq(light, dark);
+    let out: String = string_with_capacity(brand_len(code, dual, light, dark, size));
+    return push_brand(move out, code, dual, light, dark, size);
+}
+
+pub fn engine_mark_color(engine: str) -> String ! alloc
+    requires len(engine) <= 16777216
+    ensures string_eq(engine, "codex") ==> len(result) == 18
+    ensures !string_eq(engine, "codex") ==> len(result) == 14 + len(engine)
+    ensures string_eq(engine, "codex") ==> string_eq(result, "var(--brand-codex)")
+    ensures !string_eq(engine, "codex") ==> (forall k in 0..len(engine): result[13 + k] == engine[k])
+{
+    let out: String = string_with_capacity(color_len(engine));
+    return push_color(move out, engine);
+}
+
+pub fn engine_label_html(engine: str, light: str, dark: str, label: str, size: i64) -> String ! alloc
+    requires len(engine) <= 16777216
+    requires len(light) <= 16777216
+    requires len(dark) <= 16777216
+    requires len(label) <= 16777216
+    requires 0 <= size && size <= 1000000
+    ensures !(string_eq(engine, "codex") || string_eq(engine, "claude") || string_eq(engine, "grok") || string_eq(engine, "kiro") || string_eq(engine, "opencode") || string_eq(engine, "agy") || string_eq(engine, "qwen") || string_eq(engine, "gemini") || string_eq(engine, "copilot") || string_eq(engine, "cursor")) && string_eq(engine, "codex") ==> len(result) == 107 + len(label) + 18 + 321 + 2 * digits(size)
+    ensures !(string_eq(engine, "codex") || string_eq(engine, "claude") || string_eq(engine, "grok") || string_eq(engine, "kiro") || string_eq(engine, "opencode") || string_eq(engine, "agy") || string_eq(engine, "qwen") || string_eq(engine, "gemini") || string_eq(engine, "copilot") || string_eq(engine, "cursor")) && !string_eq(engine, "codex") ==> len(result) == 107 + len(label) + 14 + len(engine) + 321 + 2 * digits(size)
+    ensures (string_eq(engine, "codex") || string_eq(engine, "claude") || string_eq(engine, "grok") || string_eq(engine, "kiro") || string_eq(engine, "opencode") || string_eq(engine, "agy") || string_eq(engine, "qwen") || string_eq(engine, "gemini") || string_eq(engine, "copilot") || string_eq(engine, "cursor")) && string_eq(light, dark) && string_eq(engine, "codex") ==> len(result) == 107 + len(label) + 18 + 100 + len(light) + 2 * digits(size)
+    ensures (string_eq(engine, "codex") || string_eq(engine, "claude") || string_eq(engine, "grok") || string_eq(engine, "kiro") || string_eq(engine, "opencode") || string_eq(engine, "agy") || string_eq(engine, "qwen") || string_eq(engine, "gemini") || string_eq(engine, "copilot") || string_eq(engine, "cursor")) && string_eq(light, dark) && !string_eq(engine, "codex") ==> len(result) == 107 + len(label) + 14 + len(engine) + 100 + len(light) + 2 * digits(size)
+    ensures (string_eq(engine, "codex") || string_eq(engine, "claude") || string_eq(engine, "grok") || string_eq(engine, "kiro") || string_eq(engine, "opencode") || string_eq(engine, "agy") || string_eq(engine, "qwen") || string_eq(engine, "gemini") || string_eq(engine, "copilot") || string_eq(engine, "cursor")) && !string_eq(light, dark) && string_eq(engine, "codex") ==> len(result) == 107 + len(label) + 18 + 227 + len(light) + len(dark) + 4 * digits(size)
+    ensures (string_eq(engine, "codex") || string_eq(engine, "claude") || string_eq(engine, "grok") || string_eq(engine, "kiro") || string_eq(engine, "opencode") || string_eq(engine, "agy") || string_eq(engine, "qwen") || string_eq(engine, "gemini") || string_eq(engine, "copilot") || string_eq(engine, "cursor")) && !string_eq(light, dark) && !string_eq(engine, "codex") ==> len(result) == 107 + len(label) + 14 + len(engine) + 227 + len(light) + len(dark) + 4 * digits(size)
+    ensures (forall k in 0..len(label): result[len(result) - 7 - len(label) + k] == label[k])
+{
+    let code: i64 = engine_code(engine);
+    let dual: bool = code >= 0 && !string_eq(light, dark);
+    let mut out: String = string_with_capacity(107 + len(label) + color_len(engine) + brand_len(code, dual, light, dark, size));
+    out = string_push_str(move out, "<span class=\"sp-engine-mark\" style=\"color: ");
+    out = push_color(move out, engine);
+    out = string_push_str(move out, "\" aria-hidden=\"true\">");
+    out = push_brand(move out, code, dual, light, dark, size);
+    out = string_push_str(move out, "</span><span class=\"sp-engine-name\">");
+    out = string_push_str(move out, label);
+    out = string_push_str(move out, "</span>");
+    return move out;
+}
