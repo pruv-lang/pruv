@@ -1,0 +1,171 @@
+pub fn pane_session_code(has_terminal: bool, terminal_id_is_str: bool, session_is_str: bool) -> i64
+  ensures (result == 1) == (has_terminal && terminal_id_is_str)
+  ensures (result == 2) == (!has_terminal && session_is_str)
+  ensures (result == 0) == ((has_terminal && !terminal_id_is_str) || (!has_terminal && !session_is_str))
+{
+    if has_terminal {
+        if terminal_id_is_str { return 1; }
+        return 0;
+    }
+    if session_is_str { return 2; }
+    return 0;
+}
+
+pub fn layout_sessions(
+    is_object: [bool], has_terminal: [bool], terminal_id_is_str: [bool], session_is_str: [bool]
+) -> Vec<i64> ! alloc
+  requires len(is_object) <= 1000000
+  requires len(is_object) == len(has_terminal) && len(is_object) == len(terminal_id_is_str) && len(is_object) == len(session_is_str)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(is_object) && (is_object[result[k]] && ((has_terminal[result[k]] && terminal_id_is_str[result[k]]) || (!has_terminal[result[k]] && session_is_str[result[k]])))
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+  ensures len(result) == count(k in 0..len(is_object): (is_object[k] && ((has_terminal[k] && terminal_id_is_str[k]) || (!has_terminal[k] && session_is_str[k]))))
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(is_object)
+      invariant 0 <= i && i <= len(is_object)
+      invariant len(out) <= i
+      invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i && (is_object[out[k]] && ((has_terminal[out[k]] && terminal_id_is_str[out[k]]) || (!has_terminal[out[k]] && session_is_str[out[k]])))
+      invariant forall k in 1..len(out): out[k - 1] < out[k]
+      invariant len(out) == count(k in 0..i: (is_object[k] && ((has_terminal[k] && terminal_id_is_str[k]) || (!has_terminal[k] && session_is_str[k]))))
+      decreases len(is_object) - i
+    {
+        if is_object[i] && pane_session_code(has_terminal[i], terminal_id_is_str[i], session_is_str[i]) != 0 {
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn prune(
+    kind: [i64], left: [i64], right: [i64], leaf: [i64],
+    present: [bool], has_session: [bool], gone: [bool], focused: i64
+) -> Vec<i64> ! alloc
+  requires 1 <= len(kind) && len(kind) <= 1000000 && len(present) <= 1000000
+  requires len(kind) == len(left) && len(kind) == len(right) && len(kind) == len(leaf)
+  requires len(present) == len(has_session) && len(present) == len(gone)
+  requires forall k in 0..len(kind): kind[k] == 0 || kind[k] == 1
+  requires forall k in 0..len(kind): kind[k] == 1 ==> (k < left[k] && left[k] < len(kind) && k < right[k] && right[k] < len(kind))
+  requires forall k in 0..len(kind): kind[k] == 0 ==> (0 <= leaf[k] && leaf[k] < len(present))
+  ensures len(result) == 4 + 2 * len(kind) + len(present)
+  ensures result[0] == 0 || result[0] == 1
+  ensures (result[0] == 1) == (exists k in 0..len(kind): kind[k] == 0 && (present[leaf[k]] && has_session[leaf[k]] && gone[leaf[k]]))
+  ensures len(kind) == 1 && result[0] == 1 ==> (result[1] == 0 && result[2] == focused && result[3] == leaf[0])
+  ensures len(kind) == 1 ==> (forall p in 0..len(present): result[6 + p] == 0)
+  ensures 0 <= result[1] && result[1] < len(kind)
+  ensures result[0] == 0 ==> (result[0] == 0 && result[1] == 0 && result[2] == focused && result[3] == -1)
+  ensures result[0] == 0 ==> (forall k in 0..len(kind): result[4 + k] == left[k] && result[4 + len(kind) + k] == right[k])
+  ensures forall p in 0..len(present): (result[4 + 2 * len(kind) + p] == 0 || (result[4 + 2 * len(kind) + p] == 1 && result[0] == 1 && (present[p] && has_session[p] && gone[p])))
+  ensures result[3] == -1 || (0 <= result[3] && result[3] < len(present) && (present[result[3]] && has_session[result[3]] && gone[result[3]]))
+{
+    let n: i64 = len(kind);
+    let m: i64 = len(present);
+    let l: i64 = 4;
+    let r: i64 = l + n;
+    let d: i64 = r + n;
+    let mut parent: Vec<i64> = vec_new::<i64>();
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, focused);
+    out = vec_push::<i64>(move out, -1);
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n
+      invariant len(parent) == i && len(out) == l + i
+      invariant out[0] == 0 && out[1] == 0 && out[2] == focused && out[3] == -1
+      invariant forall k in 0..i: parent[k] == -1 && out[l + k] == left[k]
+      decreases n - i
+    {
+        parent = vec_push::<i64>(move parent, -1);
+        out = vec_push::<i64>(move out, left[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < n
+      invariant 0 <= i && i <= n
+      invariant len(parent) == n && len(out) == r + i
+      invariant out[0] == 0 && out[1] == 0 && out[2] == focused && out[3] == -1
+      invariant forall k in 0..n: -1 <= parent[k] && parent[k] < k && (parent[k] >= 0 ==> kind[parent[k]] == 1)
+      invariant forall k in 0..n: out[l + k] == left[k]
+      invariant forall k in 0..i: out[r + k] == right[k]
+      decreases n - i
+    {
+        out = vec_push::<i64>(move out, right[i]);
+        if kind[i] == 1 {
+            let a: i64 = left[i];
+            let b: i64 = right[i];
+            let previous_left_parent: i64 = replace(inout parent[a], i);
+            let previous_right_parent: i64 = replace(inout parent[b], i);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < m
+      invariant 0 <= i && i <= m
+      invariant len(out) == d + i
+      invariant out[0] == 0 && out[1] == 0 && out[2] == focused && out[3] == -1
+      invariant forall k in 0..n: out[l + k] == left[k]
+      invariant forall k in 0..n: out[r + k] == right[k]
+      invariant forall k in 0..i: out[d + k] == 0
+      decreases m - i
+    {
+        out = vec_push::<i64>(move out, 0);
+        i = i + 1;
+    }
+    let mut x: i64 = 0;
+    while x < n
+      invariant 0 <= x && x <= n
+      invariant len(parent) == n && len(out) == d + m
+      invariant forall k in 0..n: -1 <= parent[k] && parent[k] < k && (parent[k] >= 0 ==> kind[parent[k]] == 1)
+      invariant forall k in 0..n: kind[k] == 1 ==> (k < out[l + k] && out[l + k] < n && k < out[r + k] && out[r + k] < n)
+      invariant n == 1 && out[0] == 1 ==> (out[1] == 0 && out[2] == focused && out[3] == leaf[0])
+      invariant n == 1 ==> (forall p in 0..m: out[d + p] == 0)
+      invariant 0 <= out[1] && out[1] < n
+      invariant out[0] == 0 || out[0] == 1
+      invariant (out[0] == 1) == (exists k in 0..x: kind[k] == 0 && (present[leaf[k]] && has_session[leaf[k]] && gone[leaf[k]]))
+      invariant out[0] == 0 ==> (out[0] == 0 && out[1] == 0 && out[2] == focused && out[3] == -1)
+      invariant out[0] == 0 ==> (forall k in 0..n: out[l + k] == left[k])
+      invariant out[0] == 0 ==> (forall k in 0..n: out[r + k] == right[k])
+      invariant forall p in 0..m: out[d + p] == 0 || (out[d + p] == 1 && out[0] == 1 && (present[p] && has_session[p] && gone[p]))
+      invariant out[3] == -1 || (0 <= out[3] && out[3] < m && (present[out[3]] && has_session[out[3]] && gone[out[3]]))
+      decreases n - x
+    {
+        if kind[x] == 0 {
+            let p: i64 = leaf[x];
+            if vec_get::<i64>(out, d + p) == 0 && present[p] && has_session[p] && gone[p] {
+                let previous_changed: i64 = replace(inout out[0], 1);
+                let q: i64 = vec_get::<i64>(parent, x);
+                if q < 0 {
+                    let previous_emptied: i64 = replace(inout out[3], p);
+                } else {
+                    let mut s: i64 = vec_get::<i64>(out, l + q);
+                    if s == x { s = vec_get::<i64>(out, r + q); }
+                    let g: i64 = vec_get::<i64>(parent, q);
+                    if g < 0 {
+                        let previous_root: i64 = replace(inout out[1], s);
+                    } else if vec_get::<i64>(out, l + g) == q {
+                        let previous_left_link: i64 = replace(inout out[l + g], s);
+                    } else {
+                        let previous_right_link: i64 = replace(inout out[r + g], s);
+                    }
+                    let previous_sibling_parent: i64 = replace(inout parent[s], g);
+                    let previous_removed: i64 = replace(inout out[d + p], 1);
+                    if vec_get::<i64>(out, 2) == p {
+                        let mut first: i64 = s;
+                        while kind[first] == 1
+                          invariant 0 <= first && first < n
+                          decreases n - first
+                        {
+                            first = vec_get::<i64>(out, l + first);
+                        }
+                        let previous_focus: i64 = replace(inout out[2], leaf[first]);
+                    }
+                }
+            }
+        }
+        x = x + 1;
+    }
+    return move out;
+}
