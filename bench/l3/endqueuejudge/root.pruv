@@ -1,0 +1,654 @@
+// Decision logic from Lair 5d1a968f, in the order of hand/endqueuejudge.rs.
+
+pub pred fn has_bytes(text: str, needle: str, ignore_case: bool) -> bool {
+    return exists hit in 0..len(text): hit <= len(text) - len(needle) &&
+        (forall off in 0..len(needle):
+            ((!ignore_case || text[hit + off] < 65 || text[hit + off] > 90) && text[hit + off] == needle[off]) ||
+            (ignore_case && text[hit + off] >= 65 && text[hit + off] <= 90 && text[hit + off] + 32 == needle[off]));
+}
+
+pub pred fn overflow_match(text: str) -> bool {
+    return has_bytes(text, "autocompact is thrashing", true) ||
+        ((has_bytes(text, "prompt is too long", true) ||
+          has_bytes(text, "exceeds the context", true) ||
+          has_bytes(text, "exceeds the available context", true) ||
+          has_bytes(text, "too many tokens", true) ||
+          has_bytes(text, "context length exceeded", true) ||
+          has_bytes(text, "context window exceeded", true)) &&
+         !has_bytes(text, "output", true));
+}
+
+fn empty(text: str) -> bool
+    ensures result == (len(text) == 0)
+{
+    return len(text) == 0;
+}
+fn fold(c: i64, ignore_case: bool) -> i64
+    ensures (ignore_case && c >= 65 && c <= 90) ==> result == c + 32
+    ensures !(ignore_case && c >= 65 && c <= 90) ==> result == c
+{
+    if ignore_case && c >= 65 && c <= 90 { return c + 32; }
+    return c;
+}
+fn contains(text: str, needle: str, ignore_case: bool) -> bool
+    requires len(needle) > 0
+    ensures result == has_bytes(text, needle, ignore_case)
+{
+    let n: i64 = len(text);
+    let m: i64 = len(needle);
+    let mut i: i64 = 0;
+    while i <= n - m
+        invariant 0 <= i && (i == 0 || i <= n - m + 1) && n == len(text) && m == len(needle) && m > 0
+        invariant forall k in 0..i: !(k <= n - m && (forall q in 0..m: fold(text[k + q], ignore_case) == needle[q]))
+        decreases n - m + 1 - i
+    {
+        let mut j: i64 = 0;
+        while j < m && fold(text[i + j], ignore_case) == needle[j]
+            invariant 0 <= j && j <= m && 0 <= i && i <= n - m && n == len(text) && m == len(needle)
+            invariant forall q in 0..j: fold(text[i + q], ignore_case) == needle[q]
+            decreases m - j
+        {
+            j = j + 1;
+        }
+        if j == m { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+pub fn progress_i18n_code(has_i18n: bool) -> i64
+    ensures (has_i18n) ==> result == 1
+    ensures !(has_i18n) ==> result == 0
+{
+    if has_i18n { return 1; }
+    return 0;
+}
+pub fn next_note(has_blocks: bool, has_activity: bool, is_note: Vec<bool>, has_detail: Vec<bool>, details: Vec<String>, titles: Vec<String>, before: i64) -> i64
+    requires len(has_detail) == len(is_note) && len(details) == len(is_note) && len(titles) == len(is_note)
+    ensures (has_blocks || !has_activity) ==> result == -1
+    ensures !has_blocks && has_activity ==> (
+        (result == -1 && (forall k in 0..len(is_note): !(0 <= k && k < before && k < len(is_note) && is_note[k] && ((has_detail[k] && has_bytes(details[k], "LAIR_", false)) || (!has_detail[k] && has_bytes(titles[k], "LAIR_", false)))))) ||
+        ((0 <= result && result < before && result < len(is_note) && is_note[result] && ((has_detail[result] && has_bytes(details[result], "LAIR_", false)) || (!has_detail[result] && has_bytes(titles[result], "LAIR_", false)))) &&
+         (forall k in result + 1..len(is_note): !(0 <= k && k < before && k < len(is_note) && is_note[k] && ((has_detail[k] && has_bytes(details[k], "LAIR_", false)) || (!has_detail[k] && has_bytes(titles[k], "LAIR_", false)))))))
+{
+    if has_blocks || !has_activity { return -1; }
+    let mut i: i64 = before;
+    if i < 0 { i = 0; }
+    if i > len(is_note) { i = len(is_note); }
+    while i > 0
+        invariant 0 <= i && i <= len(is_note) && (i > 0 ==> i <= before)
+        invariant forall k in i..len(is_note): !(0 <= k && k < before && k < len(is_note) && is_note[k] && ((has_detail[k] && has_bytes(details[k], "LAIR_", false)) || (!has_detail[k] && has_bytes(titles[k], "LAIR_", false))))
+        decreases i
+    {
+        i = i - 1;
+        if vec_get::<bool>(is_note, i) {
+            if vec_get::<bool>(has_detail, i) {
+                if contains(vec_get::<String>(details, i), "LAIR_", false) { return i; }
+            } else if contains(vec_get::<String>(titles, i), "LAIR_", false) { return i; }
+        }
+    }
+    return -1;
+}
+pub fn overflow_code(failure_is_cw: bool, text: str) -> i64
+    ensures failure_is_cw && overflow_match(text) ==> result == 1
+    ensures !(failure_is_cw && overflow_match(text)) ==> result == 0
+{
+    if !failure_is_cw || empty(text) { return 0; }
+    if contains(text, "autocompact is thrashing", true) { return 1; }
+    if (contains(text, "prompt is too long", true)
+        || contains(text, "exceeds the context", true)
+        || contains(text, "exceeds the available context", true)
+        || contains(text, "too many tokens", true)
+        || contains(text, "context length exceeded", true)
+        || contains(text, "context window exceeded", true))
+        && !contains(text, "output", true) { return 1; }
+    return 0;
+}
+pub fn status_code(is_unknown_err: bool, is_abort_err: bool) -> i64
+    ensures (is_unknown_err) ==> result == 0
+    ensures (!is_unknown_err && is_abort_err) ==> result == 1
+    ensures (!is_unknown_err && !is_abort_err) ==> result == 2
+{
+    if is_unknown_err { return 0; }
+    if is_abort_err { return 1; }
+    return 2;
+}
+pub fn error_i18n_code(has_wire: bool) -> i64
+    ensures (has_wire) ==> result == 1
+    ensures !(has_wire) ==> result == 0
+{
+    if has_wire { return 1; }
+    return 0;
+}
+pub fn cause_code(is_engine_failure: bool, has_cause: bool, local: bool, failure_is_cw: bool, text: str) -> i64
+    ensures (!is_engine_failure || (!has_cause && (!local || !(failure_is_cw && overflow_match(text))))) ==> result == 0
+    ensures (is_engine_failure && has_cause) ==> result == 1
+    ensures (is_engine_failure && !has_cause && local && failure_is_cw && overflow_match(text)) ==> result == 2
+{
+    if !is_engine_failure { return 0; }
+    if has_cause { return 1; }
+    if local && overflow_code(failure_is_cw, text) == 1 { return 2; }
+    return 0;
+}
+fn equal(a: str, b: str) -> bool
+    ensures result == string_eq(a, b)
+{
+    return string_eq(a, b);
+}
+fn find_back(ids: Vec<String>, key: str) -> i64
+    ensures -1 <= result && result < len(ids)
+    ensures result >= 0 ==> string_eq(ids[result], key)
+    ensures forall q in result + 1..len(ids): !string_eq(ids[q], key)
+{
+    let mut i: i64 = len(ids);
+    while i > 0
+        invariant 0 <= i && i <= len(ids)
+        invariant forall q in i..len(ids): !string_eq(ids[q], key)
+        decreases i
+    {
+        i = i - 1;
+        if equal(vec_get::<String>(ids, i), key) { return i; }
+    }
+    return -1;
+}
+pub fn origin_chain(ids: Vec<String>, next_ids: Vec<String>, start: i64) -> i64 ! alloc
+    requires len(next_ids) == len(ids)
+    requires 0 <= start && start < len(ids) && len(ids) <= 4611686018427387903
+    ensures 0 <= result && result < 2 * len(ids)
+    ensures len(next_ids[start]) == 0 ==> result == 2 * start
+    ensures len(next_ids[start]) > 0 && (forall q in 0..len(ids): !string_eq(ids[q], next_ids[start])) ==> result == 2 * start + 1
+    ensures result % 2 == 1 ==> len(next_ids[result / 2]) > 0 && (forall q in 0..len(ids): !string_eq(ids[q], next_ids[result / 2]))
+    ensures result / 2 != start ==> (exists p in 0..len(ids): string_eq(ids[result / 2], next_ids[p]))
+{
+    if empty(vec_get::<String>(next_ids, start)) { return 2 * start; }
+    let mut visited: Vec<bool> = vec_new::<bool>();
+    let mut i: i64 = 0;
+    while i < len(ids)
+        invariant 0 <= i && i <= len(ids)
+        invariant len(visited) == i
+        decreases len(ids) - i
+    {
+        visited = vec_push::<bool>(move visited, false);
+        i = i + 1;
+    }
+    let mut head: i64 = start;
+    let mut remaining: i64 = len(ids);
+    while remaining > 0
+        invariant 0 <= head && head < len(ids) && 0 <= remaining && remaining <= len(ids) && len(visited) == len(ids)
+        invariant (remaining == len(ids)) ==> head == start
+        invariant head != start ==> (exists p in 0..len(ids): string_eq(ids[head], next_ids[p]))
+        invariant (forall q in 0..len(ids): !string_eq(ids[q], next_ids[start])) ==> remaining == len(ids)
+        decreases remaining
+    {
+        let old_flag: bool = replace(inout visited[head], true);
+        if empty(vec_get::<String>(next_ids, head)) { return 2 * head; }
+        let found: i64 = find_back(ids, vec_get::<String>(next_ids, head));
+        if found < 0 { return 2 * head + 1; }
+        if vec_get::<bool>(visited, found) { return 2 * head; }
+        head = found;
+        remaining = remaining - 1;
+    }
+    return 2 * head;
+}
+pub fn human_steer(delivery_lens: Vec<i64>, sending: Vec<bool>, via_ai: Vec<bool>) -> bool
+    requires len(sending) == len(delivery_lens) && len(via_ai) == len(delivery_lens)
+    ensures result == (exists k in 0..len(delivery_lens): delivery_lens[k] == 0 && !sending[k] && !via_ai[k])
+{
+    let mut i: i64 = 0;
+    while i < len(delivery_lens)
+        invariant 0 <= i && i <= len(delivery_lens)
+        invariant forall k in 0..i: !(delivery_lens[k] == 0 && !sending[k] && !via_ai[k])
+        decreases len(delivery_lens) - i
+    {
+        if vec_get::<i64>(delivery_lens, i) == 0 && !vec_get::<bool>(sending, i) && !vec_get::<bool>(via_ai, i) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+pub fn origin_code(completed: bool, plan_pending: bool, human_steer_turn: bool, human_steer_head: bool, head_via_ai: bool, head_delivery_only: bool) -> i64
+    ensures (!(completed && !plan_pending && !human_steer_turn && !human_steer_head)) ==> result == 0
+    ensures (completed && !plan_pending && !human_steer_turn && !human_steer_head && head_via_ai) ==> result == 1
+    ensures (completed && !plan_pending && !human_steer_turn && !human_steer_head && !head_via_ai && head_delivery_only) ==> result == 2
+    ensures (completed && !plan_pending && !human_steer_turn && !human_steer_head && !head_via_ai && !head_delivery_only) ==> result == 3
+{
+    if !completed || plan_pending || human_steer_turn || human_steer_head { return 0; }
+    if head_via_ai { return 1; }
+    if head_delivery_only { return 2; }
+    return 3;
+}
+pub fn notice_kind(status: i64) -> i64
+    ensures (status == 1) ==> result == 0
+    ensures (status == 0) ==> result == 1
+    ensures (status == 2) ==> result == 2
+    ensures (status != 0 && status != 1 && status != 2) ==> result == 3
+{
+    if status == 1 { return 0; }
+    if status == 0 { return 1; }
+    if status == 2 { return 2; }
+    return 3;
+}
+pub fn notice_flags(status: i64, plan_pending: bool, auto: bool) -> i64
+    ensures status != 0 ==> result == 0
+    ensures status == 0 ==> result == progress_i18n_code(plan_pending) + 2 * progress_i18n_code(auto)
+{
+    if status != 0 { return 0; }
+    return progress_i18n_code(plan_pending) + 2 * progress_i18n_code(auto);
+}
+pub fn result_body_code(has_line: bool) -> i64
+    ensures (has_line) ==> result == 1
+    ensures !(has_line) ==> result == 0
+{
+    if has_line { return 1; }
+    return 0;
+}
+pub fn failed_i18n_code(has_error_line: bool, has_error: bool, has_i18n: bool) -> i64
+    ensures (!has_error_line) ==> result == 0
+    ensures (has_error_line && (!has_error || !has_i18n)) ==> result == 1
+    ensures (has_error_line && has_error && has_i18n) ==> result == 2
+{
+    if !has_error_line { return 0; }
+    if !has_error || !has_i18n { return 1; }
+    return 2;
+}
+pub fn hold_after(status: i64, waiting: bool) -> i64
+    ensures (waiting) ==> result == 0
+    ensures (!waiting && status == 1) ==> result == 1
+    ensures (!waiting && status == 2) ==> result == 2
+    ensures (!waiting && status != 1 && status != 2) ==> result == 3
+{
+    if waiting { return 0; }
+    if status == 1 { return 1; }
+    if status == 2 { return 2; }
+    return 3;
+}
+pub fn recovery_hold_reason() -> str ! alloc
+    ensures string_eq(result, "자동으로 이어 가기를 기다리고 있어.")
+{
+    return "자동으로 이어 가기를 기다리고 있어.";
+}
+pub fn recovery_failed_hold_reason() -> str ! alloc
+    ensures string_eq(result, "앞 요청이 실패해 멈춰 뒀어.")
+{
+    return "앞 요청이 실패해 멈춰 뒀어.";
+}
+pub fn hold_text(code: i64) -> str ! alloc
+    ensures (code == 0) ==> string_eq(result, "자동으로 이어 가기를 기다리고 있어.")
+    ensures (code == 1) ==> string_eq(result, "중지해서 멈춰 뒀어.")
+    ensures (code == 2) ==> string_eq(result, "앞 요청의 결과를 확인하지 못해 멈춰 뒀어.")
+    ensures (code != 0 && code != 1 && code != 2) ==> string_eq(result, "앞 요청이 실패해 멈춰 뒀어.")
+{
+    if code == 0 { return "자동으로 이어 가기를 기다리고 있어."; }
+    if code == 1 { return "중지해서 멈춰 뒀어."; }
+    if code == 2 { return "앞 요청의 결과를 확인하지 못해 멈춰 뒀어."; }
+    return "앞 요청이 실패해 멈춰 뒀어.";
+}
+pub fn hold_key(code: i64) -> str ! alloc
+    ensures (code == 0) ==> string_eq(result, "wireWork.held.recoveryWaiting")
+    ensures (code == 1) ==> string_eq(result, "wireWork.held.stopped")
+    ensures (code == 2) ==> string_eq(result, "wireWork.held.previousUnknown")
+    ensures (code != 0 && code != 1 && code != 2) ==> string_eq(result, "wireWork.held.previousFailed")
+{
+    if code == 0 { return "wireWork.held.recoveryWaiting"; }
+    if code == 1 { return "wireWork.held.stopped"; }
+    if code == 2 { return "wireWork.held.previousUnknown"; }
+    return "wireWork.held.previousFailed";
+}
+pub pred fn date_after(a: str, b: str) -> bool {
+    return (len(a) > len(b) && (forall pos in 0..len(b): a[pos] == b[pos])) ||
+        (exists cut in 0..len(a): cut < len(b) && a[cut] > b[cut] &&
+            (forall pos in 0..cut: a[pos] == b[pos]));
+}
+
+fn later(a: str, b: str) -> bool
+    ensures result == date_after(a, b)
+{
+    let mut i: i64 = 0;
+    while i < len(a) && i < len(b)
+        invariant 0 <= i && i <= len(a) && i <= len(b)
+        invariant forall q in 0..i: a[q] == b[q]
+        decreases len(a) - i
+    {
+        if a[i] != b[i] { return a[i] > b[i]; }
+        i = i + 1;
+    }
+    return len(a) > len(b);
+}
+pub fn queued_only_after_end(status: i64, completed_at: str, states: Vec<i64>, delivery: Vec<bool>, created: Vec<String>) -> bool
+    requires len(delivery) == len(states) && len(created) == len(states)
+    ensures result == (status == 1 && len(completed_at) > 0 &&
+        (exists k in 0..len(states): states[k] == 0) &&
+        (forall k in 0..len(states): states[k] == 0 ==> (!delivery[k] && date_after(created[k], completed_at))))
+{
+    if status != 1 || empty(completed_at) { return false; }
+    let mut seen: bool = false;
+    let mut i: i64 = 0;
+    while i < len(states)
+        invariant 0 <= i && i <= len(states)
+        invariant seen == (exists k in 0..i: states[k] == 0)
+        invariant forall k in 0..i: states[k] == 0 ==> (!delivery[k] && date_after(created[k], completed_at))
+        decreases len(states) - i
+    {
+        if vec_get::<i64>(states, i) == 0 {
+            if vec_get::<bool>(delivery, i) || !later(vec_get::<String>(created, i), completed_at) { return false; }
+            seen = true;
+        }
+        i = i + 1;
+    }
+    return seen;
+}
+fn hold_reason_matches(key: i64, expected_key: i64, reason: str, expected_reason: str) -> bool
+    ensures result == ((key == -1 && string_eq(reason, expected_reason)) || (key != -1 && key == expected_key))
+{
+    if key == -1 { return equal(reason, expected_reason); }
+    return key == expected_key;
+}
+pub fn release_hold(states: Vec<i64>, held_for: Vec<String>, origin: str, key_codes: Vec<i64>, reasons: Vec<String>) -> Vec<i64> ! alloc
+    requires len(held_for) == len(states) && len(key_codes) == len(states) && len(reasons) == len(states)
+    requires len(origin) > 0
+    ensures len(result) <= len(states)
+    ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(states) && (states[result[q]] == 1 && string_eq(held_for[result[q]], origin) && ((key_codes[result[q]] == -1 && string_eq(reasons[result[q]], "자동으로 이어 가기를 기다리고 있어.")) || (key_codes[result[q]] != -1 && key_codes[result[q]] == 0)))
+    ensures len(states) > 0 && (states[len(states) - 1] == 1 && string_eq(held_for[len(states) - 1], origin) && (key_codes[len(states) - 1] == 0 || (key_codes[len(states) - 1] == -1 && string_eq(reasons[len(states) - 1], "자동으로 이어 가기를 기다리고 있어.")))) ==> (exists q in 0..len(result): result[q] == len(states) - 1)
+    ensures forall q in 1..len(result): result[q - 1] < result[q]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(states)
+        invariant 0 <= i && i <= len(states)
+        invariant len(out) <= i
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i && (states[out[q]] == 1 && string_eq(held_for[out[q]], origin) && ((key_codes[out[q]] == -1 && string_eq(reasons[out[q]], "자동으로 이어 가기를 기다리고 있어.")) || (key_codes[out[q]] != -1 && key_codes[out[q]] == 0)))
+        invariant i > 0 && (states[i - 1] == 1 && string_eq(held_for[i - 1], origin) && (key_codes[i - 1] == 0 || (key_codes[i - 1] == -1 && string_eq(reasons[i - 1], "자동으로 이어 가기를 기다리고 있어.")))) ==> (exists q in 0..len(out): out[q] == i - 1)
+        invariant forall q in 1..len(out): out[q - 1] < out[q]
+        decreases len(states) - i
+    {
+        if vec_get::<i64>(states, i) == 1 && equal(vec_get::<String>(held_for, i), origin)
+            && hold_reason_matches(vec_get::<i64>(key_codes, i), 0, vec_get::<String>(reasons, i), "자동으로 이어 가기를 기다리고 있어.") {
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+pub fn hold_for_recovery(states: Vec<i64>, delivery: Vec<bool>, held_for: Vec<String>, key_codes: Vec<i64>, reasons: Vec<String>) -> Vec<i64> ! alloc
+    requires len(delivery) == len(states) && len(held_for) == len(states) && len(key_codes) == len(states) && len(reasons) == len(states)
+    ensures len(result) <= len(states)
+    ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(states) && (delivery[result[q]] && states[result[q]] == 1 && len(held_for[result[q]]) == 0 && (key_codes[result[q]] == 1 || (key_codes[result[q]] == -1 && string_eq(reasons[result[q]], "앞 요청이 실패해 멈춰 뒀어."))))
+    ensures forall k in 0..len(states): (delivery[k] && states[k] == 1 && len(held_for[k]) == 0 && (key_codes[k] == 1 || (key_codes[k] == -1 && string_eq(reasons[k], "앞 요청이 실패해 멈춰 뒀어.")))) ==> (exists q in 0..len(result): result[q] == k)
+    ensures forall q in 1..len(result): result[q - 1] < result[q]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(states)
+        invariant 0 <= i && i <= len(states)
+        invariant len(out) <= i
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i && (delivery[out[q]] && states[out[q]] == 1 && len(held_for[out[q]]) == 0 && (key_codes[out[q]] == 1 || (key_codes[out[q]] == -1 && string_eq(reasons[out[q]], "앞 요청이 실패해 멈춰 뒀어."))))
+        invariant forall k in 0..i: (delivery[k] && states[k] == 1 && len(held_for[k]) == 0 && (key_codes[k] == 1 || (key_codes[k] == -1 && string_eq(reasons[k], "앞 요청이 실패해 멈춰 뒀어.")))) ==> (exists q in 0..len(out): out[q] == k)
+        invariant forall q in 1..len(out): out[q - 1] < out[q]
+        decreases len(states) - i
+    {
+        if vec_get::<bool>(delivery, i) && vec_get::<i64>(states, i) == 1 && empty(vec_get::<String>(held_for, i))
+            && hold_reason_matches(vec_get::<i64>(key_codes, i), 1, vec_get::<String>(reasons, i), "앞 요청이 실패해 멈춰 뒀어.") {
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+pub fn cancel_recovery(has_recovery: bool, ids: Vec<String>, turn_id: str) -> i64
+    ensures !has_recovery ==> result == -2
+    ensures has_recovery ==> ((result == -1 && (forall k in 0..len(ids): !(string_eq(ids[k], turn_id)))) || (0 <= result && result < len(ids) && (string_eq(ids[result], turn_id)) && (forall k in 0..result: !(string_eq(ids[k], turn_id)))))
+{
+    if !has_recovery { return -2; }
+    let mut i: i64 = 0;
+    while i < len(ids)
+        invariant 0 <= i && i <= len(ids)
+        invariant forall q in 0..i: !string_eq(ids[q], turn_id)
+        decreases len(ids) - i
+    {
+        if equal(vec_get::<String>(ids, i), turn_id) { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+pub fn refusal_code(prep: bool, engine_update: bool, admin: bool, children: bool) -> i64
+    ensures (prep) ==> result == 0
+    ensures (!prep && engine_update) ==> result == 1
+    ensures (!prep && !engine_update && admin) ==> result == 2
+    ensures (!prep && !engine_update && !admin && children) ==> result == 3
+    ensures (!prep && !engine_update && !admin && !children) ==> result == 4
+{
+    if prep { return 0; }
+    if engine_update { return 1; }
+    if admin { return 2; }
+    if children { return 3; }
+    return 4;
+}
+pub fn batch(states: Vec<i64>, delivery: Vec<bool>, solo: Vec<bool>, origin_codes: Vec<i64>, ai_written: Vec<bool>, budget_codes: Vec<i64>, unit_lens: Vec<i64>, file_counts: Vec<i64>, user_first: bool) -> Vec<i64> ! alloc
+    requires len(delivery) == len(states) && len(solo) == len(states) && len(origin_codes) == len(states) && len(ai_written) == len(states) && len(budget_codes) == len(states) && len(unit_lens) == len(states) && len(file_counts) == len(states)
+    requires forall k in 0..len(states): 0 <= unit_lens[k] && unit_lens[k] <= 4611686018427362902 && 0 <= file_counts[k] && file_counts[k] <= 4611686018427387903
+    requires len(states) <= 549755813888
+    ensures (len(result) == 0) == (forall k in 0..len(states): states[k] != 0)
+    ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(states) && states[result[k]] == 0
+    ensures user_first ==> (forall p in 0..len(result): forall q in p + 1..len(result): delivery[result[p]] ==> delivery[result[q]])
+    ensures len(result) > 1 ==> sum(q in 0..len(result): file_counts[result[q]]) <= 16
+    ensures len(result) > 1 ==> sum(q in 0..len(result): unit_lens[result[q]]) <= 50000
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut length: i64 = 0;
+    let mut files: i64 = 0;
+    let mut first_user: i64 = -1;
+    let mut pass: i64 = 0;
+    let passes: i64 = 1 + progress_i18n_code(user_first);
+    while pass < passes
+        invariant 0 <= pass && pass <= passes && passes == 1 + progress_i18n_code(user_first)
+        invariant -1 <= first_user && first_user < len(states) && (first_user >= 0 ==> len(out) > 0)
+        invariant 0 <= length && length <= 4611686018427362902
+        invariant 0 <= files && files <= 4611686018427387903
+        invariant forall k in 0..len(out): 0 <= out[k] && out[k] < len(states) && states[out[k]] == 0
+        invariant len(out) == 0 ==> (forall k in 0..len(states): pass >= 1 ==> (states[k] != 0 || (user_first && pass == 1 && delivery[k])))
+        invariant len(out) == 0 ==> (length == 0 && files == 0)
+        invariant len(out) <= pass * 549755813888
+        invariant user_first ==> (forall p in 0..len(out): forall q in p + 1..len(out): delivery[out[p]] ==> delivery[out[q]])
+        invariant user_first && pass == 0 ==> (forall p in 0..len(out): !delivery[out[p]])
+        invariant files == sum(q in 0..len(out): file_counts[out[q]]) && length >= sum(q in 0..len(out): unit_lens[out[q]])
+        invariant len(out) > 1 ==> files <= 16 && length <= 50000
+        decreases passes - pass
+    {
+        let mut i: i64 = 0;
+        while i < len(states)
+            invariant 0 <= i && i <= len(states)
+            invariant -1 <= first_user && first_user < len(states) && (first_user >= 0 ==> len(out) > 0)
+            invariant 0 <= length && length <= 4611686018427362902
+            invariant 0 <= files && files <= 4611686018427387903
+            invariant forall k in 0..len(out): 0 <= out[k] && out[k] < len(states) && states[out[k]] == 0
+            invariant len(out) == 0 ==> (forall k in 0..i: states[k] != 0 || user_first && delivery[k] != (pass == 1))
+            invariant len(out) == 0 ==> (forall k in 0..len(states): pass >= 1 ==> (states[k] != 0 || (user_first && pass == 1 && delivery[k])))
+            invariant len(out) == 0 ==> (length == 0 && files == 0)
+            invariant len(out) <= pass * 549755813888 + i
+            invariant user_first ==> (forall p in 0..len(out): forall q in p + 1..len(out): delivery[out[p]] ==> delivery[out[q]])
+            invariant user_first && pass == 0 ==> (forall p in 0..len(out): !delivery[out[p]])
+            invariant files == sum(q in 0..len(out): file_counts[out[q]]) && length >= sum(q in 0..len(out): unit_lens[out[q]])
+            invariant len(out) > 1 ==> files <= 16 && length <= 50000
+            decreases len(states) - i
+        {
+            if vec_get::<i64>(states, i) == 0 && (!user_first || vec_get::<bool>(delivery, i) == (pass == 1)) {
+                if vec_get::<bool>(solo, i) {
+                    if len(out) == 0 { out = vec_push::<i64>(move out, i); }
+                    return move out;
+                }
+                if first_user >= 0 && !vec_get::<bool>(delivery, i)
+                    && (vec_get::<i64>(origin_codes, first_user) != vec_get::<i64>(origin_codes, i) || vec_get::<bool>(ai_written, first_user) != vec_get::<bool>(ai_written, i)) { return move out; }
+                let units: i64 = vec_get::<i64>(unit_lens, i);
+                let count: i64 = vec_get::<i64>(file_counts, i);
+                let mut added: i64 = units;
+                if len(out) > 0 {
+                    if vec_get::<i64>(budget_codes, vec_get::<i64>(out, 0)) != vec_get::<i64>(budget_codes, i) { return move out; }
+                    if units > 0 { added = added + 2; }
+                    if length + added > 50000 || files + count > 16 { return move out; }
+                }
+                out = vec_push::<i64>(move out, i);
+                length = length + added;
+                files = files + count;
+                if first_user < 0 && !vec_get::<bool>(delivery, i) { first_user = i; }
+            }
+            i = i + 1;
+        }
+        pass = pass + 1;
+    }
+    return move out;
+}
+pub fn head_item(delivery: Vec<bool>) -> i64
+    ensures ((forall k in 0..len(delivery): delivery[k]) && result == 0) ||
+        (0 <= result && result < len(delivery) && !delivery[result] && (forall k in 0..result: delivery[k]))
+{
+    let mut i: i64 = 0;
+    while i < len(delivery)
+        invariant 0 <= i && i <= len(delivery)
+        invariant forall q in 0..i: delivery[q]
+        decreases len(delivery) - i
+    {
+        if !vec_get::<bool>(delivery, i) { return i; }
+        i = i + 1;
+    }
+    return 0;
+}
+pub fn ai_written_all(delivery: Vec<bool>, ai_written: Vec<bool>) -> bool
+    requires len(ai_written) == len(delivery)
+    ensures result == ((exists k in 0..len(delivery): !delivery[k]) && (forall k in 0..len(delivery): !delivery[k] ==> ai_written[k]))
+{
+    let mut seen: bool = false;
+    let mut i: i64 = 0;
+    while i < len(delivery)
+        invariant 0 <= i && i <= len(delivery)
+        invariant seen == (exists q in 0..i: !delivery[q])
+        invariant forall q in 0..i: !delivery[q] ==> ai_written[q]
+        decreases len(delivery) - i
+    {
+        if !vec_get::<bool>(delivery, i) {
+            if !vec_get::<bool>(ai_written, i) { return false; }
+            seen = true;
+        }
+        i = i + 1;
+    }
+    return seen;
+}
+pub fn spec_flags(has_receipts: bool, has_origin: bool, ai: bool, has_execution: bool, has_topic: bool, folder_wait: bool, has_mode: bool, has_plan_of: bool, has_revise_of: bool) -> i64
+    ensures 0 <= result && result < 256
+    ensures (has_receipts ==> (result / 1) % 2 == 1) && (!has_receipts ==> (result / 1) % 2 == 0)
+    ensures (has_origin ==> (result / 2) % 2 == 1) && (!has_origin ==> (result / 2) % 2 == 0)
+    ensures (ai ==> (result / 4) % 2 == 1) && (!ai ==> (result / 4) % 2 == 0)
+    ensures (has_execution ==> (result / 8) % 2 == 1) && (!has_execution ==> (result / 8) % 2 == 0)
+    ensures (has_topic ==> (result / 16) % 2 == 1) && (!has_topic ==> (result / 16) % 2 == 0)
+    ensures ((folder_wait && has_mode) ==> (result / 32) % 2 == 1) && (!(folder_wait && has_mode) ==> (result / 32) % 2 == 0)
+    ensures ((folder_wait && has_plan_of) ==> (result / 64) % 2 == 1) && (!(folder_wait && has_plan_of) ==> (result / 64) % 2 == 0)
+    ensures ((folder_wait && has_revise_of) ==> (result / 128) % 2 == 1) && (!(folder_wait && has_revise_of) ==> (result / 128) % 2 == 0)
+{
+    let mut bits: i64 = progress_i18n_code(has_receipts) + 2 * progress_i18n_code(has_origin)
+        + 4 * progress_i18n_code(ai) + 8 * progress_i18n_code(has_execution) + 16 * progress_i18n_code(has_topic);
+    if folder_wait {
+        bits = bits + 32 * progress_i18n_code(has_mode) + 64 * progress_i18n_code(has_plan_of) + 128 * progress_i18n_code(has_revise_of);
+    }
+    return bits;
+}
+fn attachment_slot(slots: HashMap<String, i64>, id: str) -> Option<i64>
+    ensures result == map_lookup::<String, i64>(slots, id)
+{
+    match map_get::<String, i64>(slots, id) {
+        Some(slot) => { return Some(slot); },
+        None => { return None; }
+    }
+}
+
+fn own(text: str) -> String ! alloc
+    ensures string_eq(result, text)
+{
+    return string_from(text);
+}
+pub fn attach_dedup(ids: Vec<String>) -> Vec<i64> ! alloc
+    requires len(ids) <= 1099511627776
+    ensures len(result) <= len(ids)
+    ensures (len(result) == 0) == (len(ids) == 0)
+    ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(ids)
+    ensures len(ids) > 0 ==> (exists q in 0..len(result): result[q] == len(ids) - 1)
+{
+    let mut slots: HashMap<String, i64> = map_new::<String, i64>();
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(ids)
+        invariant 0 <= i && i <= len(ids)
+        invariant len(out) <= i && len(slots) <= i
+        invariant (len(out) == 0) == (i == 0)
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i
+        invariant forall q in 0..len(ids): is_some(map_lookup::<String, i64>(slots, ids[q])) ==> (0 <= some_val(map_lookup::<String, i64>(slots, ids[q])) && some_val(map_lookup::<String, i64>(slots, ids[q])) < len(out))
+        invariant i > 0 ==> (exists q in 0..len(out): out[q] == i - 1)
+        decreases len(ids) - i
+    {
+        match attachment_slot(slots, vec_get::<String>(ids, i)) {
+            Some(slot) => { let old_index: i64 = replace(inout out[slot], i); },
+            None => {
+                let slot: i64 = len(out);
+                slots = map_insert::<String, i64>(move slots, own(vec_get::<String>(ids, i)), slot);
+                out = vec_push::<i64>(move out, i);
+            }
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+fn push_text(take out: String, t: str) -> String ! alloc
+    requires len(out) + len(t) <= 1099511627776
+    ensures len(result) == len(out) + len(t)
+    ensures forall j in 0..len(out): result[j] == out[j]
+    ensures forall j in 0..len(t): result[len(out) + j] == t[j]
+{
+    return string_push_str(move out, t);
+}
+pub fn text_join(texts: Vec<String>) -> String ! alloc
+    requires len(texts) <= 1048576
+    ensures (forall m in 0..len(texts): len(texts[m]) <= 524288) ==> (len(result) == 0 ==> sum(k in 0..len(texts): len(texts[k])) == 0)
+    ensures (forall m in 0..len(texts): len(texts[m]) <= 524288) ==> (len(result) > 0 ==> len(result) == sum(k in 0..len(texts): len(texts[k])) + 2 * count(k in 0..len(texts): len(texts[k]) > 0) - 2)
+    ensures (forall m in 0..len(texts): len(texts[m]) <= 524288) ==> (forall k in 0..len(texts): len(texts[k]) > 0 ==> (exists at in 0..len(result): at == sum(j in 0..k: len(texts[j])) + 2 * count(j in 0..k: len(texts[j]) > 0) && at + len(texts[k]) <= len(result) && (at == 0 || (at >= 2 && result[at - 2] == 10 && result[at - 1] == 10)) && (forall j in 0..len(texts[k]): result[at + j] == texts[k][j])))
+    ensures (forall m in 0..len(texts): len(texts[m]) <= 524288) ==> (len(texts) == 1 ==> string_eq(result, texts[0]))
+{
+    let mut out: String = string_new();
+    let mut i: i64 = 0;
+    while i < len(texts)
+        invariant 0 <= i && i <= len(texts)
+        invariant len(out) == 0 ==> sum(k in 0..i: len(texts[k])) == 0 && count(k in 0..i: len(texts[k]) > 0) == 0
+        invariant len(out) > 0 ==> count(k in 0..i: len(texts[k]) > 0) > 0 && len(out) == sum(k in 0..i: len(texts[k])) + 2 * count(k in 0..i: len(texts[k]) > 0) - 2
+        invariant forall k in 0..i: len(texts[k]) > 0 ==> (exists at in 0..len(out): at == sum(j in 0..k: len(texts[j])) + 2 * count(j in 0..k: len(texts[j]) > 0) && at + len(texts[k]) <= len(out) && (at == 0 || (at >= 2 && out[at - 2] == 10 && out[at - 1] == 10)) && (forall j in 0..len(texts[k]): out[at + j] == texts[k][j]))
+        invariant len(texts) == 1 && i == 1 ==> string_eq(out, texts[0])
+        invariant len(out) <= i * 524290
+        invariant forall k in 0..i: len(texts[k]) <= 524288
+        invariant (len(out) == 0) == (forall k in 0..i: len(texts[k]) == 0)
+        decreases len(texts) - i
+    {
+        if len(vec_get::<String>(texts, i)) > 524288 { return move out; }
+        if !empty(vec_get::<String>(texts, i)) {
+            if len(out) != 0 { out = string_push_str(move out, "\n\n"); }
+            out = push_text(move out, vec_get::<String>(texts, i));
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+pub fn supersede(ids: Vec<String>, pending: Vec<bool>, turn_id: str) -> Vec<i64> ! alloc
+    requires len(pending) == len(ids)
+    ensures len(result) <= len(ids)
+    ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(ids) && (pending[result[q]] && !string_eq(ids[result[q]], turn_id))
+    ensures forall k in 0..len(ids): (pending[k] && !string_eq(ids[k], turn_id)) ==> (exists q in 0..len(result): result[q] == k)
+    ensures forall q in 1..len(result): result[q - 1] < result[q]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(ids)
+        invariant 0 <= i && i <= len(ids)
+        invariant len(out) <= i
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i && (pending[out[q]] && !string_eq(ids[out[q]], turn_id))
+        invariant forall k in 0..i: (pending[k] && !string_eq(ids[k], turn_id)) ==> (exists q in 0..len(out): out[q] == k)
+        invariant forall q in 1..len(out): out[q - 1] < out[q]
+        decreases len(ids) - i
+    {
+        if vec_get::<bool>(pending, i) && !equal(vec_get::<String>(ids, i), turn_id) { out = vec_push::<i64>(move out, i); }
+        i = i + 1;
+    }
+    return move out;
+}
