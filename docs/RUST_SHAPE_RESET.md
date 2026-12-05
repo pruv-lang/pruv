@@ -634,6 +634,17 @@ Tightened after the debate (`0d3535db`):
 - e65 LG-CHECKEDIN + LG-CHECKEDIN-2 (R-6f-20 sealed records, 2a2402b0 + 2f8da2b6/801e2e0d/81348179): sealed records on rust and llvm incl.
   Vec<String> fields; end audits A/B plus one confirmation each, all REQUIREDs fixed or rowed; GE-P1 closed; archpage, closestat, importsum
   owed to REMEAS; open LGC2-P1 (llvm Vec<String> + array ctor), LGC2-P2, LGC2-P3, rs/llvm take [T], FT-P1.
+- e65 LMAP-JF diffpatch: unified diff / changed-files markdown / stamp size port; rs/rust+rs/llvm judge 0 differences, 4/4 mutants; smoke (PC Linux, loaded) unified_diff L 1.13x / 1.61x (rs/llvm, off gate), others <= 1.00x; owed to REMEAS-n.
+- e65 LMAP-JG bench/l3/releasenotes: Lair release-notes-view.ts sort / plain text / version compare / history plan (8bd72631); structure 0; 2434 Node-judged cases 0 differences on rs/rust and rs/llvm, mutants 6/6 each; smoke PC Linux 0.75-1.02x.
+- e65 LMAP-JH bench/l3/webneg: web static encoding / ETag / cache decisions ported (4 fns); structure diff 0, 0 unexplained differences on rs/rust and rs/llvm; smoke pick-long-M 1.27x / 1.24x owed to REMEAS-n.
+- e65 LMAP-JI bench/l3/searchsnip: Lair search.ts snippet (8bd72631) ported; Node judge 0 differences on rs/rust and rs/llvm, structure diff 0, perf smoke only (L rs/rust 1.06x), owed to REMEAS-n.
+- e65 LMAP-JJ bench/l3/seqtail (Lair 8bd72631 src/terminal/model-worker.ts lastIntroducer / sequenceDone / nextTail): Node judge 6291 cases, 0 differences on rs/rust and rs/llvm; 4/4 mutants killed on each; structure diff 0; smoke only (PC Linux): rs/rust 0.96-1.05x, rs/llvm 0.95-1.12x, L with a pending tail 1.54x (LMAPDV-P1 family), owed to REMEAS-n.
+- e65 LMAP-JL bench/l3/chatfield (chat-ref-field.ts spans / numbers / region, Lair 8bd72631): ported, rs/rust + rs/llvm 25,409 cases 0 diff, mutants 4/4, smoke max 1.26x (PC Linux), counted perf owed to REMEAS-n.
+- e65 LMAP-JM bench/l3/ansitail (Lair 8bd72631 engine-install.ts output cleanup / tails): 5 entries, structure diff 0, judge 0 differences on 3780 cases both back ends, 7/7 mutants; follows the borrowed term_plain (ANSITAIL-SYNC); smoke only (PC Linux) sanitize_display 0.90-1.09x, trim_utf16_tail / last_lines L still over (LMAPJM-P1), owed to REMEAS-n.
+- e65 L0-TERMFIX bench/l0/term_plain (LMAPJM-S1): borrowed subview pushes into one preallocated String, no final copy; 28,748/28,748 on rs/rust and rs/llvm; PC Linux smoke 1.59-2.70x -> 0.89-1.31x (rs/rust), owed to REMEAS-n; run_term_plain.py is rs-only (frozen Python compiler lacks subview).
+- e65 LMAP-JN bench/l3/dertlv: ported (Firefox key DER TLV reads); structure diff 0; Node judge 0 unexplained on rs/rust and rs/llvm; mutants 6/6; smoke at or below 1.0x on PC Linux, owed to REMEAS-n.
+- e65 LMAP-JK bench/l3/pushtext: ports Lair phone-push.ts (8bd72631) decisions; 25,189 cases 0 unexplained differences, 8/8 mutants, both back ends; perf smoke (PC Linux) medians 0.69-1.14x, owed to REMEAS-n.
+- e65 REMEAS-5: PC Linux K=5 remeasure of 52 folders (tree a7aae6ab, some runs at load > 8, applogtext M cell only); medians over 1.5x are the three already-tagged cells (actmarks kind_group, captarget parse_target rs/llvm, browargs history_ids_ok); lairimport failed (harness, fixed in REMEAS-6); the rest moves to REMEAS-6.
 
 ## 9. Toward replacing Lair
 
