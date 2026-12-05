@@ -1,0 +1,279 @@
+fn is_space(byte: i64) -> bool
+  ensures result == (byte == 32 || (9 <= byte && byte <= 13))
+{
+    return byte == 32 || (9 <= byte && byte <= 13);
+}
+
+fn skip(text: str, start: i64) -> i64
+  requires 0 <= start && start <= len(text)
+  ensures start <= result && result <= len(text)
+  ensures start < len(text) && !is_space(text[start]) ==> result == start
+{
+    let mut at: i64 = start;
+    while at < len(text) && is_space(text[at])
+        invariant start <= at && at <= len(text)
+        invariant start < len(text) && !is_space(text[start]) ==> at == start
+        decreases len(text) - at
+    {
+        at = at + 1;
+    }
+    return at;
+}
+
+fn saturation() -> i64
+  ensures result == 9007199254740992
+{
+    return 9007199254740992;
+}
+
+fn append_digit(value: i64, digit: i64) -> i64
+  requires 0 <= value && value <= 9007199254740992 && 0 <= digit && digit <= 9
+  ensures 0 <= result && result <= 9007199254740992
+  ensures value * 10 + digit >= 9007199254740992 ==> result == 9007199254740992
+  ensures value * 10 + digit < 9007199254740992 ==> result == value * 10 + digit
+{
+    let next: i64 = value * 10 + digit;
+    if next >= saturation() { return saturation(); }
+    return next;
+}
+
+fn number(text: str, at: i64) -> (i64, i64)
+  requires 0 <= at && at <= len(text)
+  ensures at <= result.0 && result.0 <= len(text)
+  ensures -1 <= result.1 && result.1 <= 9007199254740992
+  ensures (result.1 == -1) == (result.0 == at)
+{
+    let mut end: i64 = at;
+    let mut value: i64 = 0;
+    while end < len(text) && 48 <= text[end] && text[end] <= 57
+        invariant at <= end && end <= len(text) && 0 <= value && value <= 9007199254740992
+        decreases len(text) - end
+    {
+        value = append_digit(value, text[end] - 48);
+        end = end + 1;
+    }
+    if end == at { return (end, -1); }
+    return (end, value);
+}
+
+fn valid_share(share: i64) -> bool
+  ensures result == (1 <= share && share <= 9007199254740991)
+{
+    return 1 <= share && share < saturation();
+}
+
+fn ratio_fits(share: i64, rest: i64) -> bool
+  requires 0 <= rest
+  ensures result == (share >= 499 * (rest / 10000) + (499 * (rest % 10000) + 9999) / 10000 && share <= 9501 * (rest / 10000) + 9501 * (rest % 10000) / 10000)
+{
+    let q: i64 = rest / 10000;
+    let r: i64 = rest % 10000;
+    let lo: i64 = 499 * q + (499 * r + 9999) / 10000;
+    let hi: i64 = 9501 * q + (9501 * r) / 10000;
+    return lo <= share && share <= hi;
+}
+
+// Count the mandatory child slots that an open group still needs.
+fn missing(children: i64) -> i64
+  ensures children <= 0 ==> result == 2
+  ensures children == 1 ==> result == 1
+  ensures children >= 2 ==> result == 0
+{
+    if children <= 0 { return 2; }
+    if children == 1 { return 1; }
+    return 0;
+}
+
+fn status(code: i64) -> Vec<i64> ! alloc
+  ensures len(result) == 1 && result[0] == code
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, code);
+    return move out;
+}
+
+pub fn parse_layout(text: str, count: i64) -> Vec<i64> ! alloc
+  requires 0 <= count && count <= 16
+  ensures len(result) >= 1 && 0 <= result[0] && result[0] <= 4
+  ensures result[0] != 0 ==> len(result) == 1
+  ensures result[0] == 0 ==> len(result) >= 5 && (len(result) - 1) % 4 == 0
+  ensures len(text) == 0 ==> result[0] == 1
+  ensures len(text) == 1 && text[0] == 43 && count == 0 ==> result[0] == 0 && len(result) == 5
+{
+    let mut at: i64 = skip(text, 0);
+    if at == len(text) { return status(1); }
+    let mut kinds: Vec<i64> = vec_new::<i64>();
+    let mut panes: Vec<i64> = vec_new::<i64>();
+    let mut shares: Vec<i64> = vec_new::<i64>();
+    let mut children: Vec<i64> = vec_new::<i64>();
+    let mut parents: Vec<i64> = vec_new::<i64>();
+    // Reuse slots past depth when a sibling opens another group.
+    let mut stack: Vec<i64> = vec_new::<i64>();
+    let mut depth: i64 = 0;
+    let mut leaves: i64 = 0;
+    let mut numbered: i64 = 0;
+    let mut seen: i64 = 0;
+    let mut bad_panes: bool = false;
+
+    while at < len(text)
+        invariant 0 <= at && at <= len(text)
+        invariant 0 <= depth && depth <= len(stack) && len(stack) <= len(kinds)
+        invariant len(kinds) <= at && len(panes) == len(kinds) && len(shares) == len(kinds) && len(children) == len(kinds) && len(parents) == len(kinds)
+        invariant 0 <= numbered && numbered <= leaves && leaves <= len(kinds)
+        invariant forall j in 0..depth: 0 <= stack[j] && stack[j] < len(kinds)
+        invariant forall j in 0..depth: (forall k in 0..j: stack[k] < stack[j])
+        invariant forall j in 0..len(kinds): 0 <= shares[j] && shares[j] <= 9007199254740991
+        invariant forall j in 1..len(kinds): 0 <= parents[j] && parents[j] < j
+        invariant forall j in 0..len(kinds): 0 <= children[j] && children[j] <= len(kinds)
+        invariant forall j in 0..depth: children[stack[j]] > 0 ==> stack[j] + 1 < len(kinds)
+        invariant depth == 0 ==> len(kinds) == 0 && at < len(text)
+        invariant len(kinds) > 0 ==> len(kinds) + 1 <= 2 * leaves + sum(j in 0..depth: missing(children[stack[j]]))
+        invariant len(text) == 1 && text[0] == 43 ==> at == 0 && len(kinds) == 0 && numbered == 0 && !bad_panes
+        invariant len(text) > 0
+        decreases len(text) - at
+    {
+        ghost let start: i64 = at;
+        let index: i64 = len(kinds);
+        let mut parent: i64 = 0;
+        let mut share: i64 = 0;
+        if depth > 0 {
+            parent = vec_get::<i64>(stack, depth - 1);
+            let mark: i64 = at;
+            let candidate: (i64, i64) = number(text, at);
+            at = skip(text, candidate.0);
+            if candidate.1 >= 0 && at < len(text) && text[at] == 58 {
+                if !valid_share(candidate.1) { return status(1); }
+                share = candidate.1;
+                at = skip(text, at + 1);
+            } else {
+                at = mark;
+            }
+            // Preorder places the first child immediately after its parent.
+            if vec_get::<i64>(children, parent) > 0 && (vec_get::<i64>(shares, parent + 1) == 0) != (share == 0) {
+                return status(1);
+            }
+            let next_children: i64 = vec_get::<i64>(children, parent) + 1;
+            assert sum(j in 0..depth: missing(children[stack[j]])) ==
+                   sum(j in 0..depth - 1: missing(children[stack[j]])) + missing(next_children - 1);
+            assert len(kinds) <= 2 * leaves + sum(j in 0..depth - 1: missing(children[stack[j]])) + missing(next_children);
+            let old: i64 = replace(inout children[parent], next_children);
+            assert len(kinds) <= 2 * leaves + sum(j in 0..depth - 1: missing(children[stack[j]])) + missing(next_children);
+            assert sum(j in 0..depth: missing(children[stack[j]])) ==
+                   sum(j in 0..depth - 1: missing(children[stack[j]])) + missing(next_children);
+        }
+        if at == len(text) { return status(1); }
+
+        let key: i64 = text[at];
+        let mut pane: i64 = 0;
+        let mut kind: i64 = 0;
+        if key == 104 || key == 118 {
+            kind = 2;
+            if key == 118 { kind = 3; }
+            at = skip(text, at + 1);
+            if at == len(text) || text[at] != 91 { return status(1); }
+            at = skip(text, at + 1);
+        } else if key == 43 {
+            kind = 1;
+            at = at + 1;
+            leaves = leaves + 1;
+        } else {
+            let parsed: (i64, i64) = number(text, at);
+            pane = parsed.1;
+            if pane < 0 { return status(1); }
+            at = parsed.0;
+            leaves = leaves + 1;
+            numbered = numbered + 1;
+            if pane < 1 || pane > count {
+                bad_panes = true;
+            } else {
+                let bit: i64 = 1 << (pane - 1);
+                if (seen & bit) != 0 { bad_panes = true; }
+                seen = seen | bit;
+            }
+        }
+
+        kinds = vec_push::<i64>(move kinds, kind);
+        panes = vec_push::<i64>(move panes, pane);
+        shares = vec_push::<i64>(move shares, share);
+        children = vec_push::<i64>(move children, 0);
+        parents = vec_push::<i64>(move parents, parent);
+        if kind >= 2 {
+            if depth == len(stack) {
+                stack = vec_push::<i64>(move stack, index);
+            } else {
+                let old: i64 = replace(inout stack[depth], index);
+            }
+            depth = depth + 1;
+            continue;
+        }
+
+        at = skip(text, at);
+        while depth > 0 && at < len(text) && text[at] == 93
+            invariant 0 <= depth && depth <= len(stack)
+            invariant len(text) == 1 && text[0] == 43 ==> depth == 0 && at == 1
+            invariant len(kinds) <= at && at <= len(text) && start < at
+            invariant forall j in 0..depth: 0 <= stack[j] && stack[j] < len(kinds)
+            invariant forall j in 0..depth: (forall k in 0..j: stack[k] < stack[j])
+            invariant forall j in 0..depth: children[stack[j]] > 0 ==> stack[j] + 1 < len(kinds)
+            invariant len(kinds) + 1 <= 2 * leaves + sum(j in 0..depth: missing(children[stack[j]]))
+            decreases depth
+        {
+            let group: i64 = vec_get::<i64>(stack, depth - 1);
+            if missing(vec_get::<i64>(children, group)) > 0 { return status(1); }
+            depth = depth - 1;
+            at = skip(text, at + 1);
+        }
+        if depth == 0 { break; }
+        if at == len(text) || text[at] != 44 { return status(1); }
+        at = skip(text, at + 1);
+    }
+
+    if depth != 0 || at != len(text) { return status(1); }
+    assert 1 <= len(kinds) && len(kinds) + 1 <= 2 * leaves;
+    if bad_panes || numbered != count { return status(2); }
+    if leaves > 16 { return status(3); }
+
+    let mut suffix: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(kinds)
+        invariant 0 <= i && i <= len(kinds) && len(suffix) == i
+        invariant forall j in 0..i: suffix[j] == 0
+        decreases len(kinds) - i
+    {
+        suffix = vec_push::<i64>(move suffix, 0);
+        i = i + 1;
+    }
+    // A zero suffix marks the last child, which does not split the remainder.
+    i = len(kinds);
+    while i > 1
+        invariant 0 <= i && i <= len(kinds) && len(suffix) == len(kinds)
+        invariant forall j in 0..len(suffix): 0 <= suffix[j] && suffix[j] <= (len(kinds) - i) * 9007199254740991
+        decreases i
+    {
+        i = i - 1;
+        let parent: i64 = vec_get::<i64>(parents, i);
+        let mut share: i64 = vec_get::<i64>(shares, i);
+        if share == 0 { share = 1; }
+        let later: i64 = vec_get::<i64>(suffix, parent);
+        let rest: i64 = share + later;
+        if later != 0 && !ratio_fits(share, rest) { return status(4); }
+        let old: i64 = replace(inout suffix[parent], rest);
+    }
+
+    let mut out: Vec<i64> = status(0);
+    i = 0;
+    while i < len(kinds)
+        invariant 0 <= i && i <= len(kinds)
+        invariant len(out) == 1 + 4 * i && out[0] == 0
+        decreases len(kinds) - i
+    {
+        let mut share: i64 = vec_get::<i64>(shares, i);
+        if i > 0 && share == 0 { share = 1; }
+        out = vec_push::<i64>(move out, vec_get::<i64>(kinds, i));
+        out = vec_push::<i64>(move out, vec_get::<i64>(panes, i));
+        out = vec_push::<i64>(move out, share);
+        out = vec_push::<i64>(move out, vec_get::<i64>(children, i));
+        i = i + 1;
+    }
+    return move out;
+}
