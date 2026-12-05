@@ -608,6 +608,7 @@ Tightened after the debate (`0d3535db`):
 - e65 LMAP-IQ bench/l3/wirereason (a3071762): done (2026-12-05). Structure diff 0, 718 cases per lane 0 unexplained (KD-1 9), mutants 5/5 on rs/rust and rs/llvm; PC Linux smoke rs/rust 0.70-0.91, rs/llvm 0.87-1.04 (wire_reason-M over 1.0, owed to REMEAS-n); LMAPIQ-G1/G2.
 - e65 LMAP-IP bench/l3/webmindex (7e8797d5): Lair 8bd72631 webm-index.ts ported (read + write bytes); rs/rust and rs/llvm match the judge on 2,392 cases, 5/5 mutants; smoke PC Linux 0.50-1.03x, two rs/llvm cells (scan_clusters 1.006, ebml_header 1.026) over 1.0x owed to REMEAS-n.
 - e65 LMAP-IS bench/l3/sharecopy (52b335d9): Lair 8bd72631 share link / turn and file selection / redaction report; hand + Pruv, structure 0, 1452 cases rs/rust + rs/llvm 0 unexplained, mutants 9/9; smoke rs/llvm report_text / file_gate 1.6-1.7x owed to REMEAS-n.
+- e65 LMAP-IU bench/l3/keyglyph (8a4e7fe1): Lair 8bd72631 accelerator.ts ported (whole module); structure diff 0; rs/rust and rs/llvm 25,328 cases each, 0 unexplained (KD rows 4,361), 5/5 mutants; smoke PC Linux 0.80-1.04x, one rs/llvm cell (format_accelerator tiny) over 1.0x owed to REMEAS-n; no new gap rows.
 
 ## 9. Toward replacing Lair
 
