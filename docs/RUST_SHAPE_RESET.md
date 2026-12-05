@@ -623,6 +623,8 @@ Tightened after the debate (`0d3535db`):
   back ends, 5/5 mutants; smoke 1.47-9.26x from the per-call Vec<String> entry length scan (LMAPIZ-P1, LMAPGF-P1 family), owed.
 - e65 LMAP-JA bench/l3/githubquote (Lair 8bd72631 renderer/github-issues.ts): hand + Pruv, 6,400 cases 0 differences on both back
   ends (KD-1/KD-2), 14/14 mutants; smoke 0.79-0.90x rs/rust, rs/llvm 0.97-1.14x (one_line M, quote_block L over 1.0), owed to REMEAS-n.
+- e65 LMAP-JC: bench/l3/reviewattach ports review-comments.ts comment reattach (Lair 8bd72631); 279 cases 0 diff, mutants 5/5,
+  structure diff 0 vs hand Rust; smoke 0.83-1.03x (rs/llvm find-L 1.025x owed to REMEAS-n).
 
 ## 9. Toward replacing Lair
 
