@@ -546,6 +546,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-GL bench/l3/closestat: backendStatus + stricterApprovalCount ported (4 entries), rs/rust + rs/llvm 0 diff on 3,621 cases, mutants 6/6; smoke: ending 10-15x (entry string scan, LMAPGF-P1), temporary_count rs/llvm 2.9x (LMAPGL-P1), others <= 1.0x; owed to REMEAS-n.
 - e65 (cont.): LMAP-GI followline (Lair 85998d42 delegation/followup.ts decisions): verified; hand/rs-rust/rs-llvm 4949 cases 0 diff, 6 mutants killed; smoke PC Linux max 1.42x; REMEAS-2 owed.
 - e65 (cont.): LMAP-GO paneprune (Lair 85998d42 src/logic/pane-set-prune.ts): hand/rs-rust/rs-llvm 8023 cases 0 differences, 5/5 mutants; smoke PC Linux rs/rust M 1.22 L 1.38, rs/llvm M 0.86 L 1.18 (owed to REMEAS); KD: duplicate pane ids.
+- e65 (cont.): LMAP-GP ptywire (bench/l3/ptywire): src/logic/hidden-pty-wire.ts ported; rs/rust and rs/llvm 0 differences / 4235 cases, 4 mutants killed, structure diff 0; perf smoke only (rs/llvm start L 1.54x, LMAPGC-P1), owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
