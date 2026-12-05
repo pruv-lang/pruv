@@ -1,0 +1,206 @@
+// Lair 8bd72631, src/renderer/attachment-clips.ts:38–60.
+fn push_sorted(take all: Vec<i64>, ms: [i64], start: i64, index: i64) -> Vec<i64> ! alloc
+  requires 0 <= start && start <= len(all) && len(all) < 1099511627776
+  requires 0 <= index && index < len(ms)
+  requires forall j in 0..len(all): 0 <= all[j] && all[j] < len(ms)
+  ensures len(result) == len(all) + 1
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(ms)
+{
+    let limit: i64 = len(all);
+    let mut at: i64 = limit;
+    let mut sorted: Vec<i64> = vec_push::<i64>(move all, index);
+    while at > start
+      invariant start <= at && at <= limit && len(sorted) == limit + 1
+      invariant forall j in 0..len(sorted): 0 <= sorted[j] && sorted[j] < len(ms)
+      decreases at - start
+    {
+        let previous: i64 = vec_get::<i64>(sorted, at - 1);
+        if ms[previous] <= ms[index] { return move sorted; }
+        let prior_at: i64 = replace(inout sorted[at], previous);
+        let prior_previous: i64 = replace(inout sorted[at - 1], index);
+        at = at - 1;
+    }
+    return move sorted;
+}
+
+lemma fn distinct_entries(out: Vec<i64>, entries: Vec<i64>) -> ()
+  requires 2 + len(entries) <= len(out)
+  requires forall a in 0..len(entries): (forall b in a+1..len(entries): entries[a] != entries[b])
+  requires forall a in 0..len(entries): out[2 + a] == entries[a]
+  ensures forall a in 0..len(entries): (forall b in a+1..len(entries): out[2 + a] != out[2 + b])
+{}
+
+lemma fn scene_segments(out: Vec<i64>, sent: Vec<i64>, off: Vec<i64>, scene: [i64], pending: i64) -> ()
+  requires len(out) >= 2 && 0 <= out[0] && 0 <= out[1] && 2 + out[0] + 3 * out[1] <= len(out)
+  requires 0 <= pending && pending <= len(scene)
+  requires out[1] > 0 ==> out[(2 + out[0] + 2 * out[1]) - 1] == len(sent)
+  requires out[1] > 0 ==> out[(2 + out[0] + 3 * out[1]) - 1] == len(off)
+  requires 2 + out[0] + 3 * out[1] + len(sent) + len(off) <= len(out)
+  requires out[1] > 0 ==> forall k in 0..len(sent): out[2 + out[0] + 3 * out[1] + k] == sent[k]
+  requires out[1] > 0 ==> forall k in 0..len(off): out[2 + out[0] + 3 * out[1] + len(sent) + k] == off[k]
+  requires forall j in 0..pending: (exists k in 0..len(sent): sent[k] == j) == (scene[j] != 0)
+  requires forall j in pending..len(scene): (exists k in 0..len(off): off[k] == j) == (scene[j] != 0)
+  ensures out[1] > 0 ==> (forall j in 0..pending:
+      (exists k in 0..out[(2 + out[0] + 2 * out[1]) - 1]: out[(2 + out[0] + 3 * out[1]) + k] == j) == (scene[j] != 0))
+  ensures out[1] > 0 ==> (forall j in pending..len(scene):
+      (exists k in 0..out[(2 + out[0] + 3 * out[1]) - 1]: out[(2 + out[0] + 3 * out[1] + out[(2 + out[0] + 2 * out[1]) - 1]) + k] == j) == (scene[j] != 0))
+{}
+
+pub fn group_attachments(has_scene: [i64], keys: Vec<String>, ms: [i64], duration: [i64], pending: i64) -> Vec<i64> ! alloc
+  requires len(keys) <= 20000 && len(has_scene) == len(keys) && len(ms) == len(keys) && len(duration) == len(keys)
+  requires 0 <= pending && pending <= len(keys)
+  ensures 2 <= len(result)
+  ensures 0 <= result[1] && result[1] <= result[0] && result[0] <= len(keys)
+  ensures len(keys) == 0 ==> len(result) == 2 && result[0] == 0 && result[1] == 0
+  ensures pending > 0 ==> result[0] > 0
+  ensures len(keys) == 1 && has_scene[0] != 0 ==> len(result) == 8 && result[0] == 1 && result[1] == 1
+  ensures (2 + result[0] + 3 * result[1]) <= len(result)
+  ensures result[1] == 0 ==> len(result) == (2 + result[0] + 3 * result[1])
+  ensures result[1] > 0 ==> 0 <= result[(2 + result[0] + 2 * result[1]) - 1] && 0 <= result[(2 + result[0] + 3 * result[1]) - 1] && len(result) == (2 + result[0] + 3 * result[1]) + 2 * (result[(2 + result[0] + 2 * result[1]) - 1] + result[(2 + result[0] + 3 * result[1]) - 1])
+  ensures forall j in 0..pending: has_scene[j] == 0 ==> (exists k in 0..result[0]: result[2 + k] == j)
+  ensures forall a in 0..result[0]: (forall b in a+1..result[0]: result[2 + a] != result[2 + b])
+  ensures forall b in 0..result[1]: (exists k in 0..result[0]: result[2 + k] == 0 - 1 - b)
+  ensures result[1] == 0 ==> (forall j in 0..len(keys): has_scene[j] == 0)
+  ensures forall b in 0..result[1]: 0 <= result[(2 + result[0] + result[1])+b] && (b > 0 ==> result[(2 + result[0] + result[1])+b-1] <= result[(2 + result[0] + result[1])+b])
+  ensures forall b in 0..result[1]: 0 <= result[(2 + result[0] + 2 * result[1])+b] && (b > 0 ==> result[(2 + result[0] + 2 * result[1])+b-1] <= result[(2 + result[0] + 2 * result[1])+b])
+{
+    let n: i64 = len(keys);
+    let mut by_key: HashMap<ref str, i64> = map_new::<ref str, i64>();
+    let mut group_of: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout group_of, n);
+    let mut entries: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout entries, n);
+    let mut durations: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && len(group_of) == i
+      invariant len(by_key) <= len(durations) && len(durations) <= len(entries) && len(entries) <= i
+      invariant i > 0 && pending > 0 ==> len(entries) > 0
+      invariant n == 1 && i == 1 && has_scene[0] != 0 ==> len(durations) == 1 && len(entries) == 1 && group_of[0] == 0
+      invariant forall j in 0..i: (group_of[j] == -1) == (has_scene[j] == 0)
+      invariant forall j in 0..i: -1 <= group_of[j] && group_of[j] < len(durations)
+      invariant forall j in 0..n: is_some(map_lookup::<ref str, i64>(by_key, keys[j])) ==>
+          (0 <= some_val(map_lookup::<ref str, i64>(by_key, keys[j])) && some_val(map_lookup::<ref str, i64>(by_key, keys[j])) < len(durations))
+      invariant forall j in 0..pending: (exists k in 0..len(entries): entries[k] == j) == (j < i && has_scene[j] == 0)
+      invariant forall a in 0..len(entries): (forall b in a+1..len(entries): entries[a] != entries[b])
+      invariant forall k in 0..len(entries): (0 <= entries[k] && entries[k] < pending && has_scene[entries[k]] == 0) || (0 - len(durations) <= entries[k] && entries[k] < 0)
+      invariant forall g in 0..len(durations): (exists k in 0..len(entries): entries[k] == 0 - 1 - g)
+      decreases n - i
+    {
+        let mut group: i64 = 0 - 1;
+        if has_scene[i] != 0 {
+            let key: ref str = vec_get::<String>(keys, i);
+            match map_get::<ref str, i64>(by_key, key) {
+                Some(existing) => { group = existing; }
+                None => {
+                    group = len(durations);
+                    by_key = map_insert::<ref str, i64>(move by_key, key, group);
+                    durations = vec_push::<i64>(move durations, duration[i]);
+                    entries = vec_push::<i64>(move entries, 0 - 1 - group);
+                }
+            }
+        } else if i < pending {
+            entries = vec_push::<i64>(move entries, i);
+        }
+        group_of = vec_push::<i64>(move group_of, group);
+        i = i + 1;
+    }
+
+    let groups: i64 = len(durations);
+    let mut sent_ends: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout sent_ends, groups);
+    let mut off_ends: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout off_ends, groups);
+    let mut sent: Vec<i64> = vec_new::<i64>();
+    let mut off: Vec<i64> = vec_new::<i64>();
+    let mut all: Vec<i64> = vec_new::<i64>();
+    let mut group: i64 = 0;
+    while group < groups
+      invariant 0 <= group && group <= groups && len(sent_ends) == group && len(off_ends) == group
+      invariant len(all) == len(sent) + len(off) && len(all) <= group * n
+      invariant forall j in 0..len(all): 0 <= all[j] && all[j] < n
+      invariant n == 1 && has_scene[0] != 0 && groups == 1 && group == 1 ==> len(all) == 1
+      invariant forall j in 0..pending: (exists k in 0..len(sent): sent[k] == j) == (has_scene[j] != 0 && group_of[j] < group)
+      invariant forall j in pending..n: (exists k in 0..len(off): off[k] == j) == (has_scene[j] != 0 && group_of[j] < group)
+      invariant forall k in 0..len(sent): 0 <= sent[k] && sent[k] < pending
+      invariant forall a in 0..len(sent): (forall b in a+1..len(sent): sent[a] != sent[b])
+      invariant forall k in 0..len(off): pending <= off[k] && off[k] < n
+      invariant forall a in 0..len(off): (forall b in a+1..len(off): off[a] != off[b])
+      invariant group > 0 ==> sent_ends[group - 1] == len(sent) && off_ends[group - 1] == len(off)
+      invariant group == 0 ==> len(sent) == 0 && len(off) == 0
+      invariant forall g in 0..group: 0 <= sent_ends[g] && (g > 0 ==> sent_ends[g - 1] <= sent_ends[g])
+      invariant forall g in 0..group: 0 <= off_ends[g] && (g > 0 ==> off_ends[g - 1] <= off_ends[g])
+      decreases groups - group
+    {
+        let start: i64 = len(all);
+        let sent_start: i64 = len(sent);
+        let off_start: i64 = len(off);
+        i = 0;
+        while i < n
+          invariant 0 <= i && i <= n && start <= len(all) && len(all) <= start + i
+          invariant sent_start <= len(sent) && off_start <= len(off)
+          invariant len(all) == len(sent) + len(off)
+          invariant forall j in 0..len(all): 0 <= all[j] && all[j] < n
+          invariant n == 1 && has_scene[0] != 0 && groups == 1 && i == 1 ==> len(all) == start + 1
+          invariant forall j in 0..pending: (exists k in 0..len(sent): sent[k] == j) == (0 <= group_of[j] && (group_of[j] < group || (group_of[j] == group && j < i)))
+          invariant forall j in pending..n: (exists k in 0..len(off): off[k] == j) == (has_scene[j] != 0 && (group_of[j] < group || (group_of[j] == group && j < i)))
+          invariant forall k in 0..len(sent): 0 <= sent[k] && sent[k] < pending
+          invariant forall a in 0..len(sent): (forall b in a+1..len(sent): sent[a] != sent[b])
+          invariant forall k in 0..len(off): pending <= off[k] && off[k] < n
+          invariant forall a in 0..len(off): (forall b in a+1..len(off): off[a] != off[b])
+          decreases n - i
+        {
+            if vec_get::<i64>(group_of, i) == group {
+                if i < pending {
+                    sent = vec_push::<i64>(move sent, i);
+                } else {
+                    off = vec_push::<i64>(move off, i);
+                }
+                all = push_sorted(move all, ms, start, i);
+            }
+            i = i + 1;
+        }
+        sent_ends = vec_push::<i64>(move sent_ends, len(sent));
+        off_ends = vec_push::<i64>(move off_ends, len(off));
+        group = group + 1;
+    }
+
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 2 + len(entries) + 3 * groups + 2 * len(all));
+    out = vec_push::<i64>(move out, len(entries));
+    out = vec_push::<i64>(move out, groups);
+    let start_entries: i64 = 2;
+    let start_durations: i64 = start_entries + len(entries);
+    let start_sent_ends: i64 = start_durations + len(durations);
+    let start_off_ends: i64 = start_sent_ends + len(sent_ends);
+    let start_sent: i64 = start_off_ends + len(off_ends);
+    let start_off: i64 = start_sent + len(sent);
+    let start_all: i64 = start_off + len(off);
+    let end: i64 = start_all + len(all);
+    i = 2;
+    while i < end
+      invariant 2 <= i && i <= end && len(out) == i
+      invariant end <= 1099511627776
+      invariant out[0] == len(entries) && out[1] == groups
+      invariant forall j in 0..len(entries): start_entries + j < i ==> out[start_entries + j] == entries[j]
+      invariant forall j in start_durations..i: j < start_durations + len(durations) ==> out[j] == durations[j - start_durations]
+      invariant forall j in start_sent_ends..i: j < start_sent_ends + len(sent_ends) ==> out[j] == sent_ends[j - start_sent_ends]
+      invariant forall j in start_off_ends..i: j < start_off_ends + len(off_ends) ==> out[j] == off_ends[j - start_off_ends]
+      invariant forall j in 0..len(sent): start_sent + j < i ==> out[start_sent + j] == sent[j]
+      invariant forall j in 0..len(off): start_off + j < i ==> out[start_off + j] == off[j]
+      invariant forall j in start_all..i: j < start_all + len(all) ==> out[j] == all[j - start_all]
+      decreases end - i
+    {
+        if i < start_durations { out = vec_push::<i64>(move out, vec_get::<i64>(entries, i - start_entries)); }
+        else if i < start_sent_ends { out = vec_push::<i64>(move out, vec_get::<i64>(durations, i - start_durations)); }
+        else if i < start_off_ends { out = vec_push::<i64>(move out, vec_get::<i64>(sent_ends, i - start_sent_ends)); }
+        else if i < start_sent { out = vec_push::<i64>(move out, vec_get::<i64>(off_ends, i - start_off_ends)); }
+        else if i < start_off { out = vec_push::<i64>(move out, vec_get::<i64>(sent, i - start_sent)); }
+        else if i < start_all { out = vec_push::<i64>(move out, vec_get::<i64>(off, i - start_off)); }
+        else { out = vec_push::<i64>(move out, vec_get::<i64>(all, i - start_all)); }
+        i = i + 1;
+    }
+    distinct_entries(out, entries);
+    scene_segments(out, sent, off, has_scene, pending);
+    return move out;
+}
