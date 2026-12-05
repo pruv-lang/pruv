@@ -1,0 +1,206 @@
+// Kind 2 stores rounded tenths in the payload.
+pub fn chars_plan(chars: i64, ko: bool) -> i64
+  requires 0 <= chars && chars <= 1000000000000000
+  ensures (!ko && chars >= 1000) ==> result == chars * 4 + 1
+  ensures (ko && chars >= 10000) ==> result == ((chars + 500) / 1000) * 4 + 2
+  ensures ((!ko && chars < 1000) || (ko && chars < 10000)) ==> result == chars * 4
+{
+    if !ko && chars >= 1000 { return chars * 4 + 1; }
+    if ko && chars >= 10000 { return ((chars + 500) / 1000) * 4 + 2; }
+    return chars * 4;
+}
+
+pub fn token_plan(value: i64, ko: bool) -> i64
+  requires 0 <= value && value <= 1000000000000000
+  ensures value < 10000 ==> result == value * 4
+  ensures (value >= 10000 && !ko) ==> result == value * 4 + 1
+  ensures (value >= 10000 && ko) ==> result == ((value + 500) / 1000) * 4 + 2
+{
+    if value < 10000 { return value * 4; }
+    if !ko { return value * 4 + 1; }
+    return ((value + 500) / 1000) * 4 + 2;
+}
+
+pub fn handoff_plan(
+    recovered: bool, has_restart: bool, restart_turns: i64, restart_docs: i64,
+    delta: bool, turns: i64, omitted: i64, has_summary: bool, covers: i64,
+    decisions: i64, attachments: i64, chars: i64, clipped: bool, ko: bool
+) -> Vec<i64> ! alloc
+  requires 0 <= chars && chars <= 1000000000000000
+  ensures 5 <= len(result) && len(result) <= 17
+  ensures (recovered) ==> result[0] == 1
+  ensures (!recovered && has_restart) ==> result[0] == 2
+  ensures (!recovered && !has_restart && delta) ==> result[0] == 3
+  ensures (!recovered && !has_restart && !delta) ==> result[0] == 4
+  ensures (!has_restart || turns != 0) ==> result[1] == 5 && result[2] == turns
+  ensures (has_restart && turns == 0) ==> result[1] == 6 && result[2] == restart_turns && result[3] == restart_docs
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 17);
+    if recovered { out = vec_push::<i64>(move out, 1); }
+    else if has_restart { out = vec_push::<i64>(move out, 2); }
+    else if delta { out = vec_push::<i64>(move out, 3); }
+    else { out = vec_push::<i64>(move out, 4); }
+    if turns != 0 || !has_restart {
+        out = vec_push::<i64>(move out, 5);
+        out = vec_push::<i64>(move out, turns);
+    }
+    if has_restart {
+        out = vec_push::<i64>(move out, 6);
+        out = vec_push::<i64>(move out, restart_turns);
+        out = vec_push::<i64>(move out, restart_docs);
+    }
+    if has_summary { out = vec_push::<i64>(move out, 7); }
+    if decisions != 0 {
+        out = vec_push::<i64>(move out, 8);
+        out = vec_push::<i64>(move out, decisions);
+    }
+    if attachments != 0 {
+        out = vec_push::<i64>(move out, 9);
+        out = vec_push::<i64>(move out, attachments);
+    }
+    out = vec_push::<i64>(move out, 10);
+    out = vec_push::<i64>(move out, chars_plan(chars, ko));
+    if omitted != 0 {
+        if has_summary && covers >= omitted {
+            out = vec_push::<i64>(move out, 11);
+            out = vec_push::<i64>(move out, omitted);
+        } else if has_summary {
+            out = vec_push::<i64>(move out, 12);
+            out = vec_push::<i64>(move out, omitted);
+            out = vec_push::<i64>(move out, covers);
+        } else {
+            out = vec_push::<i64>(move out, 13);
+            out = vec_push::<i64>(move out, omitted);
+        }
+    }
+    if clipped { out = vec_push::<i64>(move out, 14); }
+    return move out;
+}
+
+fn bit(flag: bool) -> i64
+  ensures flag ==> result == 1
+  ensures !flag ==> result == 0
+{
+    if flag { return 1; }
+    return 0;
+}
+
+fn seconds(ms: i64) -> i64
+  requires 0 <= ms && ms <= 1000000000000000
+  ensures ms < 500 ==> result == 1
+  ensures ms >= 500 ==> result == (ms + 500) / 1000
+{
+    let rounded: i64 = (ms + 500) / 1000;
+    if rounded < 1 { return 1; }
+    return rounded;
+}
+
+pub fn compaction_plan(
+    is_summary: bool, status: i64, has_restart: bool, restart_auto: bool,
+    reason_nonempty: bool, new_work: bool, docs: i64, folded: i64,
+    trigger_auto: bool, has_pre: bool, pre: i64, has_post: bool, post: i64,
+    has_duration: bool, duration_ms: i64, has_chars: bool, summary_chars: i64, ko: bool
+) -> Vec<i64> ! alloc
+  requires 0 <= status && status <= 4
+  requires 0 <= pre && pre <= 1000000000000000 && 0 <= post && post <= 1000000000000000
+  requires 0 <= duration_ms && duration_ms <= 1000000000000000
+  requires 0 <= summary_chars && summary_chars <= 1000000000000000
+  ensures 1 <= len(result) && len(result) <= 8
+  ensures (has_restart && status < 4) ==> len(result) == 2 && result[0] == 20 + status
+  ensures (has_restart && status < 4 && restart_auto) ==> result[1] == 1
+  ensures (has_restart && status < 4 && !restart_auto) ==> result[1] == 0
+  ensures (has_restart && status == 4 && restart_auto) ==> result[0] == 24
+  ensures (has_restart && status == 4 && !restart_auto) ==> result[0] == 25
+  ensures (!has_restart && is_summary) ==> result[0] == 30 + status
+  ensures (!has_restart && is_summary && status < 4) ==> len(result) == 1
+  ensures (!has_restart && !is_summary) ==> len(result) >= 2 && result[0] == 35 + status
+  ensures (!has_restart && !is_summary && status < 4) ==> len(result) == 2
+  ensures (!has_restart && !is_summary && trigger_auto) ==> result[1] == 1
+  ensures (!has_restart && !is_summary && !trigger_auto) ==> result[1] == 0
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 8);
+    if has_restart {
+        if status < 4 {
+            out = vec_push::<i64>(move out, 20 + status);
+            out = vec_push::<i64>(move out, bit(restart_auto));
+            return move out;
+        }
+        if restart_auto {
+            out = vec_push::<i64>(move out, 24);
+            if reason_nonempty { out = vec_push::<i64>(move out, 26); }
+        } else {
+            out = vec_push::<i64>(move out, 25);
+        }
+        if folded != 0 {
+            out = vec_push::<i64>(move out, 27);
+            out = vec_push::<i64>(move out, folded);
+        }
+        if !restart_auto && !new_work { out = vec_push::<i64>(move out, 28); }
+        if docs != 0 {
+            out = vec_push::<i64>(move out, 29);
+            out = vec_push::<i64>(move out, docs);
+        }
+        return move out;
+    }
+    if is_summary {
+        out = vec_push::<i64>(move out, 30 + status);
+        if status < 4 { return move out; }
+        out = vec_push::<i64>(move out, 40);
+        if has_chars {
+            out = vec_push::<i64>(move out, 10);
+            out = vec_push::<i64>(move out, summary_chars * 4);
+        }
+    } else {
+        out = vec_push::<i64>(move out, 35 + status);
+        out = vec_push::<i64>(move out, bit(trigger_auto));
+        if status < 4 { return move out; }
+        out = vec_push::<i64>(move out, 40);
+        if has_pre && has_post {
+            out = vec_push::<i64>(move out, 41);
+            out = vec_push::<i64>(move out, token_plan(pre, ko));
+            out = vec_push::<i64>(move out, token_plan(post, ko));
+        }
+    }
+    if has_duration {
+        out = vec_push::<i64>(move out, 42);
+        out = vec_push::<i64>(move out, seconds(duration_ms));
+    }
+    return move out;
+}
+
+fn failure_line_len(text: str) -> usize
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+  ensures forall k in 0..i64(result): text[k] != 10
+  ensures (len(text) > 0 && text[0] != 10) ==> result > 0
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    let mut used: usize = 0;
+    while i < usize(len(text))
+      invariant i <= usize(len(text))
+      invariant used <= 4000 && (i == 0 ==> used == 0)
+      invariant forall k in 0..i64(i): text[k] != 10
+      decreases usize(len(text)) - i
+    {
+        let b: u8 = bytes[i];
+        if b == 10 { break; }
+        if b < 128 || b >= 192 {
+            let mut added: usize = 1;
+            if b >= 240 { added = 2; }
+            if used + added > 4000 { break; }
+            used = used + added;
+        }
+        i = i + 1;
+    }
+    return i;
+}
+
+pub fn failure_line(text: str) -> ref str from(text)
+  ensures len(result) <= len(text)
+  ensures forall k in 0..len(result): result[k] != 10
+  ensures (len(text) > 0 && text[0] != 10) ==> len(result) > 0
+{
+    return subview(text, 0, i64(failure_line_len(text)));
+}
