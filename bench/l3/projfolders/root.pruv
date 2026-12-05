@@ -507,17 +507,7 @@ pub fn pin_outcome(n_missing: i64, omit_missing: bool, n_kept: i64) -> i64
   return 0;
 }
 
-// `basename(path) || path` for one path (posix basename, copied base_end / base_start); pin_names maps it.
-pub fn pin_name(p: str) -> String ! alloc
-{
-  let e: i64 = base_end(p);
-  let s: i64 = base_start(p, e);
-  if e > s && is_char_boundary(p, s) && is_char_boundary(p, e) {
-    return string_from(subview(p, s, e));
-  }
-  return string_from(p);
-}
-
+// POSIX basename with the original path as a fallback.
 pub fn pin_names(paths: Vec<String>) -> Vec<String> ! alloc
   ensures len(result) == len(paths)
 {
@@ -528,29 +518,20 @@ pub fn pin_names(paths: Vec<String>) -> Vec<String> ! alloc
     invariant 0 <= k && k <= len(paths) && len(out) == k
     decreases len(paths) - k
   {
-    out = vec_push::<String>(move out, pin_name(vec_get::<String>(paths, k)));
+    let p: ref str = vec_get::<String>(paths, k);
+    let e: i64 = base_end(p);
+    let s: i64 = base_start(p, e);
+    if e > s && is_char_boundary(p, s) && is_char_boundary(p, e) {
+      out = vec_push::<String>(move out, string_from(subview(p, s, e)));
+    } else {
+      out = vec_push::<String>(move out, string_from(p));
+    }
     k = k + 1;
   }
   return move out;
 }
 
-// One `names.join(', ')` step: the separator before every name but the first.
-// A name that would take the text past MAX_TEXT is left out.
-pub fn push_name(take out: String, sep: bool, name: str) -> String ! alloc
-  requires len(out) <= MAX_TEXT
-  ensures len(result) <= MAX_TEXT
-{
-  let mut s: String = move out;
-  if len(s) + len(name) + 2 <= MAX_TEXT {
-    if sep {
-      s = string_push_str(move s, ", ");
-    }
-    s = string_push_str(move s, name);
-  }
-  return move s;
-}
-
-// `names.join(', ')`.
+// Join names with a comma and space, skipping names that would exceed MAX_TEXT.
 pub fn missing_text(names: Vec<String>) -> String ! alloc
   requires len(names) <= LIST_MAX
   ensures len(names) == 0 ==> len(result) == 0
@@ -566,15 +547,21 @@ pub fn missing_text(names: Vec<String>) -> String ! alloc
     }
     k = k + 1;
   }
-  let mut out: String = string_with_capacity(n);
+  let mut s: String = string_with_capacity(n);
   k = 0;
   while k < len(names)
-    invariant 0 <= k && k <= len(names) && len(out) <= MAX_TEXT
-    invariant k == 0 ==> len(out) == 0
+    invariant 0 <= k && k <= len(names) && len(s) <= MAX_TEXT
+    invariant k == 0 ==> len(s) == 0
     decreases len(names) - k
   {
-    out = push_name(move out, k > 0, vec_get::<String>(names, k));
+    let name: ref str = vec_get::<String>(names, k);
+    if len(s) + len(name) + 2 <= MAX_TEXT {
+      if k > 0 {
+        s = string_push_str(move s, ", ");
+      }
+      s = string_push_str(move s, name);
+    }
     k = k + 1;
   }
-  return move out;
+  return move s;
 }

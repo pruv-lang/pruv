@@ -1,0 +1,9 @@
+// spec: R-6e-9 reject
+// LG-BORROW-F: the view has the value of element 0, so claiming it equals element 1 is not provable.
+fn f(v: Vec<String>) -> bool
+  requires len(v) > 1
+  ensures result
+{
+  let e: ref str = vec_get::<String>(v, 0);
+  return string_eq(e, vec_get::<String>(v, 1));
+}

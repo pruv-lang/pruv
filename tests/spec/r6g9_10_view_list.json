@@ -1,7 +1,6 @@
 {
   "gen_contains": [
-    "let mut parts: ::std::vec::Vec<&str> = ::std::vec::Vec::new();",
-    "parts.reserve((4i64) as usize);",
+    "let mut parts: ::std::vec::Vec<&str> = ::std::vec::Vec::with_capacity((4i64) as usize);",
     "parts.push(&head);",
     "parts.push(unsafe { (p).get_unchecked(((start) as usize)..((i) as usize)) });",
     "parts.push(\"end\");",

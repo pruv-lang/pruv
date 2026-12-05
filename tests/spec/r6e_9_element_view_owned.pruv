@@ -1,0 +1,6 @@
+// spec: R-6e-9 reject
+// LG-BORROW-F: an element bound to an owned str local (no ref) is refused.
+fn f(v: Vec<String>) -> i64 requires len(v) > 0 {
+  let e: str = vec_get::<String>(v, 0);
+  return len(e);
+}

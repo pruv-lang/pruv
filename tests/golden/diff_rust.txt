@@ -1322,7 +1322,7 @@ must_reject|tests/must_reject/lgaps12_views_sum_quant_false.pruv	4 cases: ok 4	V
 must_reject|tests/must_reject/lgaps13_vec_bool_field.pruv	4 cases: error type/foreign_owned_type 4	VT=a8b85af059ad	Vt=a8b85af059ad	vT=a8b85af059ad	vt=a8b85af059ad
 must_reject|tests/must_reject/lgaps13_vec_tape_copy_let.pruv	4 cases: error type/foreign_owned_type 4	VT=3b323a838d51	Vt=3b323a838d51	vT=3b323a838d51	vt=3b323a838d51
 must_reject|tests/must_reject/lgaps13_vec_tape_copy_push.pruv	4 cases: error type/foreign_owned_type 4	VT=3fe31610f05e	Vt=3fe31610f05e	vT=3fe31610f05e	vt=3fe31610f05e
-must_reject|tests/must_reject/lgaps13_view_reserve_unbounded.pruv	4 cases: ok 4	VT=373dbdc7836e	Vt=373dbdc7836e	vT=a44c0e0f7bda	vt=a44c0e0f7bda
+must_reject|tests/must_reject/lgaps13_view_reserve_unbounded.pruv	4 cases: ok 4	VT=49865ad0db90	Vt=49865ad0db90	vT=a44c0e0f7bda	vt=a44c0e0f7bda
 must_reject|tests/must_reject/lgaps13_views_len_above.pruv	4 cases: ok 4	VT=b2af07a28fad	Vt=115d0f6b072f	vT=e203401f19f8	vt=3d62c71e2ff8
 must_reject|tests/must_reject/lgaps13_views_len_below.pruv	4 cases: ok 4	VT=b2af07a28fad	Vt=115d0f6b072f	vT=e203401f19f8	vt=3d62c71e2ff8
 must_reject|tests/must_reject/lgaps16_binder_record_after_match.pruv	4 cases: error type/foreign_move 4	VT=bbb5f025aeb9	Vt=bbb5f025aeb9	vT=bbb5f025aeb9	vt=bbb5f025aeb9
@@ -4844,9 +4844,9 @@ mutate|tests/runtime/lg9_rt_utf8_ascii.pruv	12 cases: error parse/syntax 12	0/VT
 mutate|tests/runtime/lgaps10_into_bytes_param_fixed.pruv	12 cases: error parse/syntax 8, ok 4	0/VT=b28ee6b70a50	0/Vt=b28ee6b70a50	0/vT=b28ee6b70a50	0/vt=b28ee6b70a50	1/VT=ed51fa5bb8bc	1/Vt=ed51fa5bb8bc	1/vT=1669a5214df2	1/vt=1669a5214df2	2/VT=77dd3ab59c5a	2/Vt=77dd3ab59c5a	2/vT=77dd3ab59c5a	2/vt=77dd3ab59c5a
 mutate|tests/runtime/lgaps11_pop_checks_all.pruv	12 cases: error parse/generic_syntax 4, error parse/syntax 4, ok 4	0/VT=faf6c8f4fc5c	0/Vt=faf6c8f4fc5c	0/vT=faf6c8f4fc5c	0/vt=faf6c8f4fc5c	1/VT=f69734ec97f8	1/Vt=f69734ec97f8	1/vT=1ced2f61cd2e	1/vt=1ced2f61cd2e	2/VT=b9b6ea946daa	2/Vt=b9b6ea946daa	2/vT=b9b6ea946daa	2/vt=b9b6ea946daa
 mutate|tests/runtime/lgaps11_str_bytes_paths.pruv	12 cases: error parse/syntax 8, ok 4	0/VT=ed51fa5bb8bc	0/Vt=ed51fa5bb8bc	0/vT=1669a5214df2	0/vt=1669a5214df2	1/VT=292470d8abb2	1/Vt=292470d8abb2	1/vT=292470d8abb2	1/vt=292470d8abb2	2/VT=b71a74e3a397	2/Vt=b71a74e3a397	2/vT=b71a74e3a397	2/vt=b71a74e3a397
-mutate|tests/runtime/lgaps12_view_checks.pruv	12 cases: error parse/syntax 8, ok 4	0/VT=18db0e7f804e	0/Vt=18db0e7f804e	0/vT=18db0e7f804e	0/vt=18db0e7f804e	1/VT=c651dbe78201	1/Vt=c651dbe78201	1/vT=71ca3b44558f	1/vt=71ca3b44558f	2/VT=6745bf213aa9	2/Vt=6745bf213aa9	2/vT=6745bf213aa9	2/vt=6745bf213aa9
-mutate|tests/runtime/lgaps12_view_checks_nv.pruv	12 cases: error parse/generic_syntax 4, error parse/syntax 4, ok 4	0/VT=3a7776e197da	0/Vt=3a7776e197da	0/vT=3a7776e197da	0/vt=3a7776e197da	1/VT=c651dbe78201	1/Vt=c651dbe78201	1/vT=71ca3b44558f	1/vt=71ca3b44558f	2/VT=02783f0b97b1	2/Vt=02783f0b97b1	2/vT=02783f0b97b1	2/vt=02783f0b97b1
-mutate|tests/runtime/lgaps12_view_checks_trusted.pruv	12 cases: ok 8, error parse/string_unterminated 4	0/VT=5339cdfdd009	0/Vt=5339cdfdd009	0/vT=66f27055977a	0/vt=66f27055977a	1/VT=da0dc0fe2026	1/Vt=da0dc0fe2026	1/vT=da0dc0fe2026	1/vt=da0dc0fe2026	2/VT=ed51fa5bb8bc	2/Vt=ed51fa5bb8bc	2/vT=1669a5214df2	2/vt=1669a5214df2
+mutate|tests/runtime/lgaps12_view_checks.pruv	12 cases: error parse/syntax 8, ok 4	0/VT=18db0e7f804e	0/Vt=18db0e7f804e	0/vT=18db0e7f804e	0/vt=18db0e7f804e	1/VT=864268c39b2d	1/Vt=864268c39b2d	1/vT=71ca3b44558f	1/vt=71ca3b44558f	2/VT=6745bf213aa9	2/Vt=6745bf213aa9	2/vT=6745bf213aa9	2/vt=6745bf213aa9
+mutate|tests/runtime/lgaps12_view_checks_nv.pruv	12 cases: error parse/generic_syntax 4, error parse/syntax 4, ok 4	0/VT=3a7776e197da	0/Vt=3a7776e197da	0/vT=3a7776e197da	0/vt=3a7776e197da	1/VT=864268c39b2d	1/Vt=864268c39b2d	1/vT=71ca3b44558f	1/vt=71ca3b44558f	2/VT=02783f0b97b1	2/Vt=02783f0b97b1	2/vT=02783f0b97b1	2/vt=02783f0b97b1
+mutate|tests/runtime/lgaps12_view_checks_trusted.pruv	12 cases: ok 8, error parse/string_unterminated 4	0/VT=dbc47ef11a57	0/Vt=dbc47ef11a57	0/vT=66f27055977a	0/vt=66f27055977a	1/VT=da0dc0fe2026	1/Vt=da0dc0fe2026	1/vT=da0dc0fe2026	1/vt=da0dc0fe2026	2/VT=ed51fa5bb8bc	2/Vt=ed51fa5bb8bc	2/vT=1669a5214df2	2/vt=1669a5214df2
 mutate|tests/runtime/lgaps13_take_then_fail.pruv	12 cases: error parse/syntax 8, ok 4	0/VT=d5233aefa8a7	0/Vt=d5233aefa8a7	0/vT=d5233aefa8a7	0/vt=d5233aefa8a7	1/VT=ed51fa5bb8bc	1/Vt=ed51fa5bb8bc	1/vT=1669a5214df2	1/vt=1669a5214df2	2/VT=2604e27c539a	2/Vt=2604e27c539a	2/vT=2604e27c539a	2/vt=2604e27c539a
 mutate|tests/runtime/lgaps13_vec_nested_field.pruv	12 cases: ok 12	0/VT=cd172ed10d58	0/Vt=cd172ed10d58	0/vT=d4cf548768dc	0/vt=d4cf548768dc	1/VT=cd172ed10d58	1/Vt=cd172ed10d58	1/vT=d4cf548768dc	1/vt=d4cf548768dc	2/VT=cd172ed10d58	2/Vt=cd172ed10d58	2/vT=d4cf548768dc	2/vt=d4cf548768dc
 mutate|tests/runtime/lgaps13_vec_tape.pruv	12 cases: error parse/syntax 12	0/VT=19ba8d5f27db	0/Vt=19ba8d5f27db	0/vT=19ba8d5f27db	0/vt=19ba8d5f27db	1/VT=1b3169006aaf	1/Vt=1b3169006aaf	1/vT=1b3169006aaf	1/vt=1b3169006aaf	2/VT=1bbcc001fce7	2/Vt=1bbcc001fce7	2/vT=1bbcc001fce7	2/vt=1bbcc001fce7
@@ -5657,9 +5657,9 @@ runtime|tests/runtime/lg9_rt_utf8_ascii.pruv	4 cases: ok 4	VT=c2f820eff1a4	Vt=c2
 runtime|tests/runtime/lgaps10_into_bytes_param_fixed.pruv	4 cases: ok 4	VT=5768f3032184	Vt=5768f3032184	vT=fdd7de94d1dd	vt=fdd7de94d1dd
 runtime|tests/runtime/lgaps11_pop_checks_all.pruv	4 cases: ok 4	VT=f69734ec97f8	Vt=f69734ec97f8	vT=1ced2f61cd2e	vt=1ced2f61cd2e
 runtime|tests/runtime/lgaps11_str_bytes_paths.pruv	4 cases: ok 4	VT=b067a81ef453	Vt=b067a81ef453	vT=4c913559b3a2	vt=4c913559b3a2
-runtime|tests/runtime/lgaps12_view_checks.pruv	4 cases: ok 4	VT=c651dbe78201	Vt=c651dbe78201	vT=71ca3b44558f	vt=71ca3b44558f
-runtime|tests/runtime/lgaps12_view_checks_nv.pruv	4 cases: ok 4	VT=c651dbe78201	Vt=c651dbe78201	vT=71ca3b44558f	vt=71ca3b44558f
-runtime|tests/runtime/lgaps12_view_checks_trusted.pruv	4 cases: ok 4	VT=5339cdfdd009	Vt=5339cdfdd009	vT=66f27055977a	vt=66f27055977a
+runtime|tests/runtime/lgaps12_view_checks.pruv	4 cases: ok 4	VT=864268c39b2d	Vt=864268c39b2d	vT=71ca3b44558f	vt=71ca3b44558f
+runtime|tests/runtime/lgaps12_view_checks_nv.pruv	4 cases: ok 4	VT=864268c39b2d	Vt=864268c39b2d	vT=71ca3b44558f	vt=71ca3b44558f
+runtime|tests/runtime/lgaps12_view_checks_trusted.pruv	4 cases: ok 4	VT=dbc47ef11a57	Vt=dbc47ef11a57	vT=66f27055977a	vt=66f27055977a
 runtime|tests/runtime/lgaps13_take_then_fail.pruv	4 cases: ok 4	VT=64feea85c759	Vt=64feea85c759	vT=042da446ab58	vt=042da446ab58
 runtime|tests/runtime/lgaps13_vec_nested_field.pruv	4 cases: ok 4	VT=cd172ed10d58	Vt=cd172ed10d58	vT=d4cf548768dc	vt=d4cf548768dc
 runtime|tests/runtime/lgaps13_vec_tape.pruv	4 cases: ok 4	VT=f46935baf03d	Vt=f46935baf03d	vT=bb96855521d6	vt=bb96855521d6

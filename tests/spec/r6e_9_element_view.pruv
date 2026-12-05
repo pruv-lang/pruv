@@ -1,0 +1,30 @@
+// spec: R-6e-9 accept
+// LG-BORROW-F: a String element bound as a borrowed local and used as a set / map lookup key without a copy.
+fn hits(v: Vec<String>, s: HashSet<String>, m: HashMap<String, i64>) -> i64
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= i && i <= len(v)
+    invariant 0 <= n && n <= 2 * i
+    decreases len(v) - i
+  {
+    let e: ref str = vec_get::<String>(v, i);
+    if set_contains::<String>(s, e) {
+      n = n + 1;
+    }
+    if map_contains::<String, i64>(m, e) && len(e) > 0 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn same(v: Vec<String>) -> bool
+  requires len(v) > 1
+  ensures result
+{
+  let e: ref str = vec_get::<String>(v, 1);
+  return string_eq(e, vec_get::<String>(v, 1)) && len(e) == len(vec_get::<String>(v, 1));
+}

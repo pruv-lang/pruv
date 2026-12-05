@@ -501,7 +501,7 @@ pub fn guard_plan(wanted: Vec<String>, existing: Vec<String>) -> Vec<i64> ! allo
     invariant forall k in 0..len(out): out[k] == 0 || out[k] == 1
     decreases len(existing) - j
   {
-    let e: String = own(vec_get::<String>(existing, j));
+    let e: ref str = vec_get::<String>(existing, j);
     if set_contains::<String>(seen, e) {
       out = vec_push::<i64>(move out, 0);
     } else {

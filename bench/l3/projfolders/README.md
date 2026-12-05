@@ -26,8 +26,8 @@ The harness runs the same host steps on the same world around the module's verdi
 | `settle(base, folders)` (52) | `settle(base_real, paths, pick, fold)` -> `[OK, kept indices..]` / `[TOO_MANY]` / `[SAME_AS_BASE, i]` / `[OVERLAP, i, j]`; `settle_folders` for the validate path |
 | `validateProjectFolders` (74) | `is_stored` + `validate_folders(folders, stored, kinds)` -> `[OK]` / `[TOO_MANY]` / `[code, i]`; host builds the canonical column, then `settle_folders` |
 | `checkRunFolders` (91) | `run_folder_check(base_real, stored, real, kinds, fold)` -> `[OK, u, u kept.., missing..]` / `[code, i(, j)]`; MOVED 12 when `real != stored` (byte compare) |
-| `pinRunFolders` (122) | `pin_applies(engine, n)`, `pin_outcome(n_missing, omit, n_kept)` (0 undefined, 1 block, 2 folders), `pin_name` / `pin_names` (`basename(p) \|\| p`, posix) |
-| `projectFoldersMissingError` (131) | `push_name` / `missing_text(names)` (`names.join(', ')`); the WireError, key and code stay host |
+| `pinRunFolders` (122) | `pin_applies(engine, n)`, `pin_outcome(n_missing, omit, n_kept)` (0 undefined, 1 block, 2 folders), `pin_names` binds each path as a `ref str` view (`basename(p) \|\| p`, posix) |
+| `projectFoldersMissingError` (131) | `missing_text(names)` binds each name as a `ref str` view (`names.join(', ')`); the WireError, key and code stay host |
 
 Host, not ported: `realpathSync`, `process.platform`, `sensitiveFolderCheck`, `validateOutsideProject`, the WireError
 objects and texts, win32 `basename` (KD-4).
@@ -69,9 +69,9 @@ Length caps (both hand and Pruv): `within_path` treats a path over 4,000,000 byt
 ## Pruv shape
 
 Builders use `s = string_push_str(move s, t)` / `string_push_char` and `out = vec_push::<T>(move out, x)` after
-`vec_reserve`; `subview` (guarded by `is_char_boundary`) and `vec_get` results are only passed as direct call args
-(hence `pin_name` and `push_name`). Results are i64 code vectors with indices into the host's columns; no owned String
-is copied for a verdict. The hand Rust has the same fns in the same order; `run.py` checks this ("structure").
+`vec_reserve`. `pin_names` and `missing_text` bind `vec_get` results as `ref str` views.
+`pin_names` checks character boundaries before passing `subview` directly to `string_from`. Results are i64 code vectors
+with indices into the host's columns; no owned String is copied for a verdict. The hand Rust has the same fns in the same order; `run.py` checks this ("structure").
 
 ## Results
 

@@ -1,0 +1,9 @@
+// spec: R-6e-9 reject
+// LG-BORROW-F: passing the vector inout to a user function while the view is live is refused.
+fn g(inout w: Vec<String>) -> () { }
+fn f(take v: Vec<String>) -> i64 ! alloc requires len(v) > 0 {
+  let mut w: Vec<String> = move v;
+  let e: ref str = vec_get::<String>(w, 0);
+  g(inout w);
+  return len(e);
+}

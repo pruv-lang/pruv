@@ -4638,6 +4638,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
         self.frames.push((decls.iter().cloned().collect(), HashSet::new(), lp, false));
         // P6: a destructuring group (the temp let and its field lets), folded into one `let (a, b) = e;`
         let mut group: Option<(usize, usize, usize)> = None; // (first and last statement index, first output line)
+        let mut prev_start: Option<usize> = None; // first output line of the previous statement
         for (i, st) in stmts.iter().enumerate() {
             let top = self.frames.len() - 1;
             self.frames[top].1 = std::mem::take(&mut later[i + 1]);
@@ -4647,11 +4648,22 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     group = Some((i, i + n - 1, self.out.len()));
                 }
             }
+            let start = self.out.len();
             let r = self.stmt(st, ind);
             if r.is_err() {
                 self.frames.pop();
                 return r;
             }
+            // the fold needs exactly the let's one line followed by the reserve's one line (a statement may rewrite
+            // or drop earlier output, so the saved start is only trusted when the counts line up)
+            let pair = start.checked_sub(1) == prev_start && self.out.len() == start + 1;
+            if let (true, Some(ps), Some(prev)) = (pair, prev_start, i.checked_sub(1).map(|k| &stmts[k])) {
+                if let Some(line) = fold_with_capacity(prev, st, &self.out[ps..]) {
+                    self.out.truncate(ps);
+                    self.out.push(line);
+                }
+            }
+            prev_start = Some(start);
             if let Some((lo, last, from)) = group {
                 if i == last {
                     group = None;
@@ -6379,6 +6391,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
             "string_push_str" => "push_str",
             "string_prepend_char" => "insert",
             "string_truncate" => "truncate",
+            "string_push_int" | "string_push_int_pad" => "int",
             _ => return Ok(false),
         };
         if self.fmap.contains_key(&call.name) || self.cost
@@ -6396,6 +6409,26 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let (_, src) = crate::foreign_shim::inst_types(call);
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
         let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
+        if method == "int" {
+            // LMAPFN-P1: the decimal (zero-padded) text of `x` written in place from a stack digit buffer; verified code
+            // proved `len(s) + 20 <= 2^40` and, for the pad form, `0 <= x` (the width is a literal 1..=19, P17)
+            let x = self.e(&call.args[1])?;
+            let tail = match call.args.get(2) {
+                Some(Expr::IntLit(w)) => {
+                    let Some(w) = w.value.parse::<usize>().ok().filter(|w| (1..=19).contains(w)) else { return Ok(false) };
+                    format!("if pruv_k > {} {{ pruv_k = {}; }}", 20 - w, 20 - w)
+                }
+                Some(_) => return Ok(false),
+                None => format!("if pruv_x < 0 {{ {place}.push('-'); }}"),
+            };
+            self.emit(ind, &format!(
+                "{{ let pruv_x: i64 = {x}; let mut pruv_v: u64 = pruv_x.unsigned_abs(); let mut pruv_b: [u8; 20] = [b'0'; 20]; \
+                 let mut pruv_k: usize = 20; loop {{ pruv_k -= 1; pruv_b[pruv_k] = b'0' + (pruv_v % 10) as u8; pruv_v /= 10; \
+                 if pruv_v == 0 {{ break; }} }} {tail} \
+                 {place}.push_str(unsafe {{ ::std::str::from_utf8_unchecked(&pruv_b[pruv_k..]) }}); }}"
+            ));
+            return Ok(true);
+        }
         let c = if method == "push_str" {
             self.arr_ref(&call.args[1])?
         } else if method != "truncate" && expr_ty(&call.args[1]).as_deref() == Some("i64") {
@@ -8746,6 +8779,33 @@ fn destructure_group(stmts: &[Stmt]) -> Option<usize> {
         n += 1;
     }
     Some(n)
+}
+
+/// LMAPFM-P1: `let mut v: Vec<T> = vec_new::<T>(); vec_reserve::<T>(inout v, n);` folds into
+/// `Vec::with_capacity(n)` as hand Rust writes it (one allocation the optimizer sees, no grow call). Only the unchecked
+/// reserve (verified code proved `0 <= n <= 2^40`) folds; `vec_new` has no effect, so evaluating `n` first is the same.
+/// `lines` holds exactly the let line and the reserve line, or nothing is folded.
+fn fold_with_capacity(prev: &Stmt, st: &Stmt, lines: &[String]) -> Option<String> {
+    let Stmt::Let(l) = prev else { return None };
+    if !l.mutable || l.ghost || !matches!(&l.value, Expr::Call(c) if c.name == "vec_new" && c.args.is_empty()) {
+        return None;
+    }
+    let Stmt::ExprStmt(x) = st else { return None };
+    let Expr::Call(r) = &x.expr else { return None };
+    if r.name != "vec_reserve" || r.args.len() != 2
+        || !matches!(&r.args[0], Expr::InoutArg(a) if matches!(&*a.expr, Expr::Var(v) if v.name == l.name))
+    {
+        return None;
+    }
+    let [let_line, reserve_line] = lines else { return None };
+    let ind = &let_line[..let_line.len() - let_line.trim_start().len()];
+    let head = let_line.trim_start().strip_prefix(&format!("let mut {}: ", l.name))?;
+    let (ty, _) = head.split_once(" = ")?;
+    if !ty.starts_with("::std::vec::Vec<") {
+        return None;
+    }
+    let count = reserve_line.strip_prefix(ind)?.strip_prefix(&format!("{}.reserve(", l.name))?.strip_suffix(");")?;
+    Some(format!("{ind}let mut {}: {ty} = ::std::vec::Vec::with_capacity({count});", l.name))
 }
 
 /// Folds the emitted lines of a destructuring group into `let PAT: T = e;` when every field let was emitted as the

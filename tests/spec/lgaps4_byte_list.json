@@ -1,6 +1,6 @@
 {
   "gen_contains": [
-    "let mut parts: ::std::vec::Vec<&[u8]> = ::std::vec::Vec::new();",
+    "let mut parts: ::std::vec::Vec<&[u8]> = ::std::vec::Vec::with_capacity((4i64) as usize);",
     "parts.push(&head);",
     "parts.push(&[]);",
     "{ parts.pop(); }",
