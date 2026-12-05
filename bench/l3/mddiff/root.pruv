@@ -1,0 +1,565 @@
+pub fn max_total_chars() -> i64
+  ensures result == 600000
+{ return 600000; }
+pub fn max_label_versions() -> i64
+  ensures result == 9
+{ return 9; }
+pub fn comment_quote_max() -> i64
+  ensures result == 500
+{ return 500; }
+pub fn comment_context_max() -> i64
+  ensures result == 32
+{ return 32; }
+
+fn ceil_item(u2i: [i64], unit: i64) -> i64
+  requires 0 <= unit && unit < len(u2i)
+  requires 0 <= u2i[unit] && u2i[unit] <= u2i[len(u2i)-1] && u2i[len(u2i)-1] <= 1099511627776
+  requires unit == len(u2i)-1 || u2i[unit] < u2i[len(u2i)-1]
+  ensures 0 <= result && result <= u2i[len(u2i)-1]
+  ensures !(unit > 0 && unit < len(u2i)-1 && u2i[unit-1] == u2i[unit]) || result == u2i[unit]+1
+  ensures (unit > 0 && unit < len(u2i)-1 && u2i[unit-1] == u2i[unit]) || result == u2i[unit]
+{
+    if unit > 0 && unit < len(u2i) - 1 && u2i[unit - 1] == u2i[unit] {
+        return u2i[unit] + 1;
+    }
+    return u2i[unit];
+}
+
+pub fn diff_ranges(from_a: [i64], to_a: [i64], from_b: [i64], to_b: [i64],
+                   u2i_a: [i64], u2i_b: [i64]) -> Vec<i64> ! alloc
+  requires len(from_a) == len(to_a) && len(from_a) == len(from_b) && len(from_a) == len(to_b)
+  requires len(from_a) <= 274877906943
+  requires len(u2i_a) > 0 && len(u2i_b) > 0
+  requires 0 <= u2i_a[len(u2i_a)-1] && u2i_a[len(u2i_a)-1] <= 1099511627776
+  requires forall i in 0..(len(u2i_a)-1): 0 <= u2i_a[i] && u2i_a[i] < u2i_a[len(u2i_a)-1]
+  requires forall i in 0..len(from_a): 0 <= from_a[i] && from_a[i] <= to_a[i] && to_a[i] < len(u2i_a)
+  requires 0 <= u2i_b[len(u2i_b)-1] && u2i_b[len(u2i_b)-1] <= 1099511627776
+  requires forall i in 0..(len(u2i_b)-1): 0 <= u2i_b[i] && u2i_b[i] < u2i_b[len(u2i_b)-1]
+  requires forall i in 0..len(from_a): 0 <= from_b[i] && from_b[i] <= to_b[i] && to_b[i] < len(u2i_b)
+  ensures len(result) % 4 == 0 && len(result) <= 4 * len(from_a)
+  ensures forall h in 1..(len(result)/4): result[4*h-3] <= result[4*h] && result[4*h-1] <= result[4*h+2]
+  ensures forall j in 0..(len(result)/4): 0 <= result[4*j] && result[4*j] <= result[4*j+1] && result[4*j+1] <= u2i_a[len(u2i_a)-1] && 0 <= result[4*j+2] && result[4*j+2] <= result[4*j+3] && result[4*j+3] <= u2i_b[len(u2i_b)-1]
+  ensures !(len(from_a) == 1 && from_a[0] == 0 && to_a[0] == len(u2i_a)-1 && from_b[0] == 0 && to_b[0] == len(u2i_b)-1 && u2i_a[0] == 0 && u2i_b[0] == 0 && (to_a[0] > 0 || to_b[0] > 0)) || len(result) == 4
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 4 * len(from_a));
+    let mut pa: i64 = 0;
+    let mut pb: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(from_a)
+      invariant 0 <= i && i <= len(from_a) && len(out) % 4 == 0 && len(out) <= 4*i
+      invariant 0 <= pa && pa <= u2i_a[len(u2i_a)-1] && 0 <= pb && pb <= u2i_b[len(u2i_b)-1]
+      invariant i != 0 || (pa == 0 && pb == 0)
+      invariant len(out) == 0 || (pa == out[len(out)-3] && pb == out[len(out)-1])
+      invariant forall h in 1..(len(out)/4): out[4*h-3] <= out[4*h] && out[4*h-1] <= out[4*h+2]
+      invariant forall j in 0..(len(out)/4): 0 <= out[4*j] && out[4*j] <= out[4*j+1] && out[4*j+1] <= u2i_a[len(u2i_a)-1] && 0 <= out[4*j+2] && out[4*j+2] <= out[4*j+3] && out[4*j+3] <= u2i_b[len(u2i_b)-1]
+      invariant !(i == 1 && len(from_a) == 1 && from_a[0] == 0 && to_a[0] == len(u2i_a)-1 && from_b[0] == 0 && to_b[0] == len(u2i_b)-1 && u2i_a[0] == 0 && u2i_b[0] == 0 && (to_a[0] > 0 || to_b[0] > 0)) || len(out) == 4
+      decreases len(from_a)-i
+    {
+        let fa: i64 = if u2i_a[from_a[i]] > pa { u2i_a[from_a[i]] } else { pa };
+        let ca: i64 = ceil_item(u2i_a, to_a[i]);
+        let ta: i64 = if ca > fa { ca } else { fa };
+        let fb: i64 = if u2i_b[from_b[i]] > pb { u2i_b[from_b[i]] } else { pb };
+        let cb: i64 = ceil_item(u2i_b, to_b[i]);
+        let tb: i64 = if cb > fb { cb } else { fb };
+        if ta != fa || tb != fb {
+            out = vec_push::<i64>(move out, fa);
+            out = vec_push::<i64>(move out, ta);
+            out = vec_push::<i64>(move out, fb);
+            out = vec_push::<i64>(move out, tb);
+            pa = ta;
+            pb = tb;
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn compare_blocks(types_a: [i64], types_b: [i64], from_a: [i64], to_a: [i64],
+                      from_b: [i64], to_b: [i64], u2i_a: [i64], u2i_b: [i64]) -> Vec<i64> ! alloc
+  requires len(from_a) == len(to_a) && len(from_a) == len(from_b) && len(from_a) == len(to_b)
+  requires len(from_a) <= 274877906943
+  requires len(u2i_a) > 0 && len(u2i_b) > 0
+  requires 0 <= u2i_a[len(u2i_a)-1] && u2i_a[len(u2i_a)-1] <= 1099511627776
+  requires forall i in 0..(len(u2i_a)-1): 0 <= u2i_a[i] && u2i_a[i] < u2i_a[len(u2i_a)-1]
+  requires forall i in 0..len(from_a): 0 <= from_a[i] && from_a[i] <= to_a[i] && to_a[i] < len(u2i_a)
+  requires 0 <= u2i_b[len(u2i_b)-1] && u2i_b[len(u2i_b)-1] <= 1099511627776
+  requires forall i in 0..(len(u2i_b)-1): 0 <= u2i_b[i] && u2i_b[i] < u2i_b[len(u2i_b)-1]
+  requires forall i in 0..len(from_a): 0 <= from_b[i] && from_b[i] <= to_b[i] && to_b[i] < len(u2i_b)
+  requires u2i_a[len(u2i_a)-1] == len(types_a) && u2i_b[len(u2i_b)-1] == len(types_b)
+  requires len(types_a) + len(types_b) <= 366503875925
+  ensures len(result) % 3 == 0
+  ensures forall op_index in 0..(len(result)/3): result[3*op_index] != 0 || (0 <= result[3*op_index+1] && result[3*op_index+1] < len(types_a) && 0 <= result[3*op_index+2] && result[3*op_index+2] < len(types_b))
+  ensures !(len(from_a) == 0 && len(types_a) > 0 && len(types_b) > 0) || len(result) >= 3
+{
+    let ranges: Vec<i64> = diff_ranges(from_a, to_a, from_b, to_b, u2i_a, u2i_b);
+    let mut ops: Vec<i64> = vec_new::<i64>();
+    let mut ia: i64 = 0;
+    let mut ib: i64 = 0;
+    let mut r: i64 = 0;
+    while r <= len(ranges)
+      invariant 0 <= r && r <= len(ranges)+4 && r % 4 == 0
+      invariant 0 <= ia && ia <= len(types_a) && 0 <= ib && ib <= len(types_b)
+      invariant r != 0 || (ia == 0 && ib == 0)
+      invariant !(0 < r && r <= len(ranges)) || (ia == ranges[r-3] && ib == ranges[r-1])
+      invariant len(ops) <= 3*(ia+ib)
+      invariant len(ops) % 3 == 0
+      invariant forall op_index in 0..(len(ops)/3): ops[3*op_index] != 0 || (0 <= ops[3*op_index+1] && ops[3*op_index+1] < len(types_a) && 0 <= ops[3*op_index+2] && ops[3*op_index+2] < len(types_b))
+      invariant !(r > 0 && len(from_a) == 0 && len(types_a) > 0 && len(types_b) > 0) || len(ops) >= 3
+      decreases len(ranges)+4-r
+    {
+        let mut fa: i64 = len(types_a);
+        let mut ta: i64 = fa;
+        let mut fb: i64 = len(types_b);
+        let mut tb: i64 = fb;
+        if r < len(ranges) {
+            fa = vec_get::<i64>(ranges, r);
+            ta = vec_get::<i64>(ranges, r + 1);
+            fb = vec_get::<i64>(ranges, r + 2);
+            tb = vec_get::<i64>(ranges, r + 3);
+        }
+        while ia < fa && ib < fb
+          invariant ia <= fa && ib <= fb
+          invariant len(ops) <= 3*(ia+ib)
+          invariant 0 <= ia && ia <= len(types_a) && 0 <= ib && ib <= len(types_b)
+          invariant len(ops) % 3 == 0
+          invariant forall op_index in 0..(len(ops)/3): ops[3*op_index] != 0 || (0 <= ops[3*op_index+1] && ops[3*op_index+1] < len(types_a) && 0 <= ops[3*op_index+2] && ops[3*op_index+2] < len(types_b))
+          invariant !(r == 0 && len(from_a) == 0 && len(types_a) > 0 && len(types_b) > 0 && ia > 0) || len(ops) >= 3
+          invariant !(r == 0 && len(from_a) == 0 && len(types_a) > 0 && len(types_b) > 0) || ia == ib
+          decreases len(types_a)-ia
+        {
+            ops = vec_push::<i64>(move ops, 0);
+            ops = vec_push::<i64>(move ops, ia);
+            ops = vec_push::<i64>(move ops, ib);
+            ia = ia + 1;
+            ib = ib + 1;
+        }
+        let mut p: i64 = fa;
+        let mut j: i64 = fb;
+        while j < tb
+          invariant len(ops) <= 3*(p+j)
+          invariant !(len(from_a) == 0 && len(types_a) > 0 && len(types_b) > 0) || len(ops) >= 3
+          invariant fa <= p && p <= ta && fb <= j && j <= tb
+          invariant len(ops) % 3 == 0
+          invariant forall op_index in 0..(len(ops)/3): ops[3*op_index] != 0 || (0 <= ops[3*op_index+1] && ops[3*op_index+1] < len(types_a) && 0 <= ops[3*op_index+2] && ops[3*op_index+2] < len(types_b))
+          decreases tb-j
+        {
+            let mut q: i64 = p;
+            while q < ta && types_a[q] != types_b[j]
+              invariant p <= q && q <= ta
+              decreases ta-q
+            { q = q + 1; }
+            if q < ta {
+                let mut k: i64 = p;
+                while k < q
+                  invariant len(ops) <= 3*(k+j)
+                  invariant !(len(from_a) == 0 && len(types_a) > 0 && len(types_b) > 0) || len(ops) >= 3
+                  invariant q+j+1 <= len(types_a)+len(types_b)
+                  invariant p <= k && k <= q
+                  invariant len(ops) % 3 == 0
+                  invariant forall op_index in 0..(len(ops)/3): ops[3*op_index] != 0 || (0 <= ops[3*op_index+1] && ops[3*op_index+1] < len(types_a) && 0 <= ops[3*op_index+2] && ops[3*op_index+2] < len(types_b))
+                  decreases q-k
+                {
+                    ops = vec_push::<i64>(move ops, 3);
+                    ops = vec_push::<i64>(move ops, k);
+                    ops = vec_push::<i64>(move ops, -1);
+                    k = k + 1;
+                }
+                ops = vec_push::<i64>(move ops, 1);
+                ops = vec_push::<i64>(move ops, q);
+                ops = vec_push::<i64>(move ops, j);
+                p = q + 1;
+            } else {
+                ops = vec_push::<i64>(move ops, 2);
+                ops = vec_push::<i64>(move ops, -1);
+                ops = vec_push::<i64>(move ops, j);
+            }
+            j = j + 1;
+        }
+        let mut k: i64 = p;
+        while k < ta
+          invariant len(ops) <= 3*(k+tb)
+          invariant !(len(from_a) == 0 && len(types_a) > 0 && len(types_b) > 0) || len(ops) >= 3
+          invariant p <= k && k <= ta
+          invariant len(ops) % 3 == 0
+          invariant forall op_index in 0..(len(ops)/3): ops[3*op_index] != 0 || (0 <= ops[3*op_index+1] && ops[3*op_index+1] < len(types_a) && 0 <= ops[3*op_index+2] && ops[3*op_index+2] < len(types_b))
+          decreases ta-k
+        {
+            ops = vec_push::<i64>(move ops, 3);
+            ops = vec_push::<i64>(move ops, k);
+            ops = vec_push::<i64>(move ops, -1);
+            k = k + 1;
+        }
+        ia = ta;
+        ib = tb;
+        r = r + 4;
+    }
+    return move ops;
+}
+
+fn byte_units(byte: i64) -> i64
+  requires 0 <= byte && byte <= 255
+  ensures 0 <= result && result <= 2
+  ensures byte >= 128 || result == 1
+  ensures !(128 <= byte && byte < 192) || result == 0
+  ensures !(192 <= byte && byte < 240) || result == 1
+  ensures byte < 240 || result == 2
+{
+    if byte < 128 { return 1; }
+    if byte < 192 { return 0; }
+    if byte < 240 { return 1; }
+    return 2;
+}
+
+fn unit_count(text: str) -> i64
+  ensures 0 <= result && result <= 2 * len(text)
+  ensures !(forall b in 0..len(text): text[b] < 128) || result == len(text)
+{
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(text)
+      invariant 0 <= i && i <= len(text) && 0 <= units && units <= 2*i
+      invariant !(forall b in 0..len(text): text[b] < 128) || units == i
+      decreases len(text)-i
+    {
+        units = units + byte_units(text[i]);
+        i = i + 1;
+    }
+    return units;
+}
+
+pub fn exceeds_limit(before: str, now: str) -> bool
+  ensures !(len(before) + len(now) <= 300000) || !result
+  ensures !((forall b in 0..len(before): before[b] < 128) && (forall b in 0..len(now): now[b] < 128)) || result == (len(before) + len(now) > 600000)
+{
+    return unit_count(before) + unit_count(now) > max_total_chars();
+}
+
+pub fn label_indexes(texts: Vec<String>, types: [i64], type_ends: [i64], from_a: [i64],
+                     to_a: [i64], from_b: [i64], to_b: [i64], change_ends: [i64],
+                     u2i_a: [i64], u2i_a_ends: [i64], u2i_b: [i64], u2i_b_ends: [i64]) -> [i64] ! alloc
+  requires len(types) <= 366503875925
+  requires len(type_ends) == len(texts) && len(change_ends) == len(u2i_a_ends) && len(change_ends) == len(u2i_b_ends)
+  requires (len(texts) < 2 && len(change_ends) == 0) || (len(texts) >= 2 && len(change_ends) == len(texts)-1)
+  requires len(from_a) == len(to_a) && len(from_a) == len(from_b) && len(from_a) == len(to_b)
+  requires len(from_a) <= 274877906943
+  requires forall i in 0..len(type_ends): 0 <= type_ends[i] && type_ends[i] <= len(types)
+  requires forall i in 1..len(type_ends): type_ends[i-1] <= type_ends[i]
+  requires forall i in 0..len(change_ends): 0 <= change_ends[i] && change_ends[i] <= len(from_a)
+  requires forall i in 1..len(change_ends): change_ends[i-1] <= change_ends[i]
+  requires forall i in 0..len(u2i_a_ends): 0 < u2i_a_ends[i] && u2i_a_ends[i] <= len(u2i_a)
+  requires forall i in 1..len(u2i_a_ends): u2i_a_ends[i-1] < u2i_a_ends[i]
+  requires forall i in 0..len(u2i_b_ends): 0 < u2i_b_ends[i] && u2i_b_ends[i] <= len(u2i_b)
+  requires forall i in 1..len(u2i_b_ends): u2i_b_ends[i-1] < u2i_b_ends[i]
+  requires forall i in 0..len(change_ends): i+1 < len(type_ends) && 0 < u2i_a_ends[i] && u2i_a_ends[i] <= len(u2i_a) && ((i == 0 && u2i_a[u2i_a_ends[i]-1] == type_ends[i]) || (i > 0 && u2i_a[u2i_a_ends[i]-1] == (type_ends[i]-type_ends[i-1])))
+  requires forall i in 0..len(change_ends): i+1 < len(type_ends) && 0 < u2i_a_ends[i] && u2i_a_ends[i] <= len(u2i_a) && ((i == 0 && u2i_a[u2i_a_ends[i]-1] == type_ends[i]) || (i > 0 && u2i_a[u2i_a_ends[i]-1] == (type_ends[i]-type_ends[i-1])))
+  requires len(change_ends) > 0 ==> (forall j in 0..(u2i_a_ends[0]-1): 0 <= u2i_a[j] && u2i_a[j] < u2i_a[u2i_a_ends[0]-1])
+  requires forall i in 1..len(change_ends): forall j in u2i_a_ends[i-1]..(u2i_a_ends[i]-1): 0 <= u2i_a[j] && u2i_a[j] < u2i_a[u2i_a_ends[i]-1]
+  requires len(change_ends) > 0 ==> (forall j in 0..change_ends[0]: 0 <= from_a[j] && from_a[j] <= to_a[j] && to_a[j] < u2i_a_ends[0])
+  requires forall i in 1..len(change_ends): forall j in change_ends[i-1]..change_ends[i]: 0 <= from_a[j] && from_a[j] <= to_a[j] && to_a[j] < u2i_a_ends[i] - u2i_a_ends[i-1]
+  requires forall i in 0..len(change_ends): i+1 < len(type_ends) && 0 < u2i_b_ends[i] && u2i_b_ends[i] <= len(u2i_b) && u2i_b[u2i_b_ends[i]-1] == (type_ends[i+1]-type_ends[i])
+  requires len(change_ends) > 0 ==> (forall j in 0..(u2i_b_ends[0]-1): 0 <= u2i_b[j] && u2i_b[j] < u2i_b[u2i_b_ends[0]-1])
+  requires forall i in 1..len(change_ends): forall j in u2i_b_ends[i-1]..(u2i_b_ends[i]-1): 0 <= u2i_b[j] && u2i_b[j] < u2i_b[u2i_b_ends[i]-1]
+  requires len(change_ends) > 0 ==> (forall j in 0..change_ends[0]: 0 <= from_b[j] && from_b[j] <= to_b[j] && to_b[j] < u2i_b_ends[0])
+  requires forall i in 1..len(change_ends): forall j in change_ends[i-1]..change_ends[i]: 0 <= from_b[j] && from_b[j] <= to_b[j] && to_b[j] < u2i_b_ends[i] - u2i_b_ends[i-1]
+  ensures !(len(texts) < 2 || len(texts) > 10) || len(result) == 0
+  ensures len(result) == 0 || (len(texts) >= 2 && len(result) == type_ends[len(texts)-1] - type_ends[len(texts)-2])
+  ensures !(len(texts) == 2 && len(texts[0]) == 0 && len(texts[1]) == 0) || len(result) == type_ends[1]-type_ends[0]
+{
+    if len(texts) < 2 || len(texts) - 1 > max_label_versions() { return alloc(0, 0); }
+    let mut total: i64 = 0;
+    let mut v: i64 = 0;
+    while v < len(texts)
+      invariant 0 <= v && v <= len(texts) && 0 <= total && total <= 600000
+      invariant !(len(texts) == 2 && len(texts[0]) == 0 && len(texts[1]) == 0) || total == 0
+      decreases len(texts)-v
+    {
+        let units: i64 = unit_count(vec_get::<String>(texts, v));
+        if units > max_total_chars() - total { return alloc(0, 0); }
+        total = total + units;
+        v = v + 1;
+    }
+    let mut labels: [i64] = alloc(type_ends[0], 0);
+    let mut type_start: i64 = 0;
+    let mut change_start: i64 = 0;
+    let mut a_start: i64 = 0;
+    let mut b_start: i64 = 0;
+    v = 1;
+    while v < len(texts)
+      invariant 1 <= v && v <= len(texts)
+      invariant v != 1 || (type_start == 0 && change_start == 0 && a_start == 0 && b_start == 0)
+      invariant v == 1 || (type_start == type_ends[v-2] && change_start == change_ends[v-2] && a_start == u2i_a_ends[v-2] && b_start == u2i_b_ends[v-2])
+      invariant len(labels) == type_ends[v-1]-type_start
+      decreases len(texts)-v
+    {
+        let mid: i64 = type_ends[v - 1];
+        let end: i64 = type_ends[v];
+        let change_end: i64 = change_ends[v - 1];
+        let a_end: i64 = u2i_a_ends[v - 1];
+        let b_end: i64 = u2i_b_ends[v - 1];
+        let mut next: [i64] = alloc(end - mid, v);
+        let ops: Vec<i64> = compare_blocks(subview(types, type_start, mid), subview(types, mid, end),
+            subview(from_a, change_start, change_end), subview(to_a, change_start, change_end),
+            subview(from_b, change_start, change_end), subview(to_b, change_start, change_end),
+            subview(u2i_a, a_start, a_end), subview(u2i_b, b_start, b_end));
+        let mut i: i64 = 0;
+        while i < len(ops)
+          invariant 0 <= i && i <= len(ops) && i % 3 == 0
+          invariant len(next) == end-mid
+          decreases len(ops)-i
+        {
+            if vec_get::<i64>(ops, i) == 0 { next[vec_get::<i64>(ops, i + 2)] = labels[vec_get::<i64>(ops, i + 1)]; }
+            i = i + 3;
+        }
+        labels = move next;
+        type_start = mid;
+        change_start = change_end;
+        a_start = a_end;
+        b_start = b_end;
+        v = v + 1;
+    }
+    return move labels;
+}
+
+pub struct Anchor { from: i64, to: i64, prefix: i64, suffix: i64 }
+pub struct DocumentAnchor {
+    span: Anchor, from_units: i64, to_units: i64, line: i64,
+}
+pub struct Spot { from: i64, to: i64 }
+
+fn char_width(byte: i64) -> i64
+  requires 0 <= byte && byte <= 255
+  ensures 1 <= result && result <= 4
+{
+    if byte < 192 { return 1; }
+    if byte < 224 { return 2; }
+    if byte < 240 { return 3; }
+    return 4;
+}
+
+fn before_context(text: str, at: i64) -> i64
+  requires 0 <= at && at <= len(text)
+  ensures 0 <= result && result <= at
+{
+    let mut pos: i64 = at;
+    let mut left: i64 = comment_context_max();
+    while pos > 0 && left > 0
+      invariant 0 <= pos && pos <= at && 0 <= left
+      decreases pos
+    {
+        let mut start: i64 = pos - 1;
+        while start > 0 && text[start] >= 128 && text[start] < 192
+          invariant 0 <= start && start < pos
+          decreases start
+        { start = start - 1; }
+        let units: i64 = byte_units(text[start]);
+        if units > left { break; }
+        pos = start;
+        left = left - units;
+    }
+    return pos;
+}
+
+fn after_context(text: str, at: i64) -> i64
+  requires 0 <= at && at <= len(text)
+  ensures at <= result && result <= len(text)
+{
+    let mut pos: i64 = at;
+    let mut left: i64 = comment_context_max();
+    while pos < len(text) && left > 0
+      invariant at <= pos && pos <= len(text) && 0 <= left
+      decreases len(text)-pos
+    {
+        let byte: i64 = text[pos];
+        let units: i64 = byte_units(byte);
+        if units > left { break; }
+        let stepped: i64 = pos + char_width(byte);
+        pos = if stepped < len(text) { stepped } else { len(text) };
+        left = left - units;
+    }
+    return pos;
+}
+
+fn floor_range(text: str, start: i64, end: i64) -> DocumentAnchor
+  ensures 0 <= result.span.prefix && result.span.prefix <= result.span.from && result.span.from <= result.span.to && result.span.to <= result.span.suffix && result.span.suffix <= len(text)
+  ensures 0 <= result.from_units && result.from_units <= result.to_units && result.to_units - result.from_units <= 500
+  ensures result.line >= 1
+  ensures !(len(text) == 1 && text[0] < 128 && ((start <= 0 && end >= 1) || (end <= 0 && start >= 1))) || (result.span.from == 0 && result.span.to == 1 && result.from_units == 0 && result.to_units == 1 && result.line == 1)
+{
+    let low: i64 = if start < end { if start < 0 { 0 } else { start } } else { if end < 0 { 0 } else { end } };
+    let high: i64 = if start > end { if start < 0 { 0 } else { start } } else { if end < 0 { 0 } else { end } };
+    let mut from: i64 = 0;
+    let mut from_units: i64 = 0;
+    let mut line: i64 = 1;
+    while from < len(text)
+      invariant 0 <= from && from <= len(text) && 0 <= from_units && from_units <= 2*from && from_units <= low
+      invariant 1 <= line && line <= from+1
+      invariant len(text) != 1 || text[0] >= 128 || low != 0 || from == 0
+      decreases len(text)-from
+    {
+        let byte: i64 = text[from];
+        let units: i64 = byte_units(byte);
+        if (from_units + units) > low { break; }
+        if byte == 10 { line = line + 1; }
+        let stepped: i64 = from + char_width(byte);
+        from = if stepped < len(text) { stepped } else { len(text) };
+        from_units = from_units + units;
+    }
+    let limit: i64 = if high < from_units + comment_quote_max() { high } else { from_units + comment_quote_max() };
+    let mut to: i64 = from;
+    let mut to_units: i64 = from_units;
+    while to < len(text)
+      invariant from <= to && to <= len(text) && from_units <= to_units && to_units <= from_units + 2*(to-from) && to_units <= limit
+      invariant len(text) != 1 || text[0] >= 128 || to_units - from_units == to-from
+      decreases len(text)-to
+    {
+        let byte: i64 = text[to];
+        let units: i64 = byte_units(byte);
+        if (to_units + units) > limit { break; }
+        let stepped: i64 = to + char_width(byte);
+        to = if stepped < len(text) { stepped } else { len(text) };
+        to_units = to_units + units;
+    }
+    let span: Anchor = Anchor { from: from, to: to, prefix: before_context(text, from), suffix: after_context(text, to) };
+    return DocumentAnchor { span: span, from_units: from_units, to_units: to_units, line: line };
+}
+
+fn js_space(text: str, at: i64) -> bool
+  requires 0 <= at && at < len(text)
+  ensures text[at] >= 128 || result == ((text[at] >= 9 && text[at] <= 13) || text[at] == 32)
+{
+    let b: i64 = text[at];
+    if b < 128 { return (b >= 9 && b <= 13) || b == 32; }
+    if len(text) - at < 2 { return false; }
+    let c: i64 = text[at + 1];
+    if b == 194 { return c == 160; }
+    if len(text) - at < 3 { return false; }
+    let d: i64 = text[at + 2];
+    return (b == 225 && c == 154 && d == 128)
+        || (b == 226 && c == 128 && ((d >= 128 && d <= 138) || d == 168 || d == 169 || d == 175))
+        || (b == 226 && c == 129 && d == 159)
+        || (b == 227 && c == 128 && d == 128)
+        || (b == 239 && c == 187 && d == 191);
+}
+
+fn has_quote(text: str, from: i64, to: i64) -> bool
+  requires 0 <= from && from <= to && to <= len(text)
+  ensures from != to || !result
+  ensures !(to == from+1 && text[from] < 128 && (text[from] < 9 || text[from] > 13) && text[from] != 32) || result
+{
+    let mut i: i64 = from;
+    while i < to
+      invariant from <= i && i <= to
+      invariant !(to == from+1 && text[from] < 128 && (text[from] < 9 || text[from] > 13) && text[from] != 32) || i == from
+      decreases to-i
+    {
+        if !js_space(text, i) { return true; }
+        let stepped: i64 = i + char_width(text[i]);
+        i = if stepped < to { stepped } else { to };
+    }
+    return false;
+}
+
+pub fn message_anchor(text: str, start: i64, end: i64) -> Option<Anchor>
+  ensures len(text) != 0 || !is_some(result)
+  ensures !(len(text) == 1 && text[0] == 65 && ((start <= 0 && end >= 1) || (end <= 0 && start >= 1))) || (is_some(result) && some_val(result).from == 0 && some_val(result).to == 1)
+{
+    let anchor: DocumentAnchor = floor_range(text, start, end);
+    if has_quote(text, anchor.span.from, anchor.span.to) { return Some(anchor.span); }
+    return None;
+}
+
+pub fn document_anchor(text: str, start: i64, end: i64) -> Option<DocumentAnchor>
+  ensures len(text) != 0 || !is_some(result)
+  ensures !(len(text) == 1 && text[0] == 65 && ((start <= 0 && end >= 1) || (end <= 0 && start >= 1))) || (is_some(result) && some_val(result).span.from == 0 && some_val(result).span.to == 1)
+{
+    let anchor: DocumentAnchor = floor_range(text, start, end);
+    if has_quote(text, anchor.span.from, anchor.span.to) { return Some(anchor); }
+    return None;
+}
+
+fn bytes_equal(text: str, from: i64, to: i64, other: str) -> bool
+  requires 0 <= from && from <= to && to <= len(text)
+  ensures result == (to-from == len(other) && (forall j in 0..len(other): text[from+j] == other[j]))
+{
+    if to - from != len(other) { return false; }
+    let mut i: i64 = 0;
+    while i < len(other)
+      invariant 0 <= i && i <= len(other)
+      invariant forall j in 0..i: text[from+j] == other[j]
+      decreases len(other)-i
+    {
+        if text[from + i] != other[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn matches(text: str, quote: str, prefix: str, suffix: str, at: i64) -> bool
+  requires 0 <= at && at <= len(text)
+  ensures !(at == 0 && len(prefix) == 0 && len(text) == len(quote) && len(text) == 1 && text[0] == quote[0]) || result
+{
+    if len(quote) > len(text) - at { return false; }
+    let to: i64 = at + len(quote);
+    return bytes_equal(text, at, to, quote)
+        && (bytes_equal(text, before_context(text, at), at, prefix)
+            || bytes_equal(text, to, after_context(text, to), suffix));
+}
+
+pub fn find_message_anchor(text: str, quote: str, prefix: str, suffix: str) -> Option<Spot>
+  ensures len(quote) != 0 || !is_some(result)
+  ensures !(len(text) == 1 && len(quote) == 1 && len(prefix) == 0 && text[0] == 65 && quote[0] == 65) || (is_some(result) && some_val(result).from == 0 && some_val(result).to == 1)
+{
+    if len(quote) == 0 { return None; }
+    let mut at: i64 = 0;
+    let mut units: i64 = 0;
+    while at < len(text)
+      invariant !(len(text) == 1 && len(quote) == 1 && len(prefix) == 0 && text[0] == 65 && quote[0] == 65) || at == 0
+      invariant 0 <= at && at <= len(text) && 0 <= units && units <= 2*at
+      decreases len(text)-at
+    {
+        let byte: i64 = text[at];
+        if byte_units(byte) != 0 && matches(text, quote, prefix, suffix, at) {
+            return Some(Spot { from: units, to: units + unit_count(quote) });
+        }
+        units = units + byte_units(byte);
+        at = at + 1;
+    }
+    return None;
+}
+
+pub fn find_document_anchor(text: str, quote: str, prefix: str, suffix: str, anchor_from: i64) -> Option<Spot>
+  requires -9007199254740992 <= anchor_from && anchor_from <= 9007199254740992
+  ensures len(quote) != 0 || !is_some(result)
+  ensures !(len(text) == 1 && len(quote) == 1 && len(prefix) == 0 && text[0] == 65 && quote[0] == 65) || (is_some(result) && some_val(result).from == 0 && some_val(result).to == 1)
+{
+    if len(quote) == 0 { return None; }
+    let mut at: i64 = 0;
+    let mut units: i64 = 0;
+    let mut best: Option<i64> = None;
+    let mut distance: i64 = 9223372036854775807;
+    while at < len(text)
+      invariant !is_some(best) || (0 <= some_val(best) && some_val(best) <= 2*at)
+      invariant 0 <= distance && (is_some(best) || distance == 9223372036854775807)
+      invariant !(len(text) == 1 && len(quote) == 1 && len(prefix) == 0 && text[0] == 65 && quote[0] == 65 && at > 0) || (is_some(best) && some_val(best) == 0)
+      invariant 0 <= at && at <= len(text) && 0 <= units && units <= 2*at
+      decreases len(text)-at
+    {
+        let byte: i64 = text[at];
+        if byte_units(byte) != 0 && matches(text, quote, prefix, suffix, at) {
+            let gap: i64 = if anchor_from < 0 { units - anchor_from } else {
+                if units >= anchor_from { units - anchor_from } else { anchor_from - units }
+            };
+            if gap < distance {
+                best = Some(units);
+                distance = gap;
+            }
+        }
+        units = units + byte_units(byte);
+        at = at + 1;
+    }
+    if let Some(from) = best {
+        return Some(Spot { from: from, to: from + unit_count(quote) });
+    }
+    return None;
+}
