@@ -89,7 +89,7 @@ fn term_plain(state: i64, data: str) -> str ! alloc
   ensures len(result) <= len(data)
 {
   let mut st: i64 = state;
-  let mut out: String = string_new();
+  let mut out: String = string_with_capacity(len(data));
   let mut i: i64 = 0;
   while i < len(data)
     invariant 0 <= i && i <= len(data)
@@ -103,15 +103,14 @@ fn term_plain(state: i64, data: str) -> str ! alloc
     st = t / 4;
     let e: i64 = t % 4;
     if e == 1 {
-      let piece: str = substr(data, i, j);
-      out = string_push_str(move out, piece);
+      out = string_push_str(move out, subview(data, i, j));
     }
     if e == 2 {
       out = string_push_str(move out, "\n");
     }
     i = j;
   }
-  return string_to_str(out);
+  return string_into_str(move out);
 }
 fn term_state(state: i64, data: str) -> i64
   requires 0 <= state && state < 12
