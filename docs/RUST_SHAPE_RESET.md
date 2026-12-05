@@ -544,6 +544,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-GM voice start gate: bench/l3/voicegate (newVoiceGate / resetVoiceGate / feedVoiceGate), Node judge 4187 cases 0 differences on rs/rust and rs/llvm, structure diff 0, smoke under 1.5x, owed to REMEAS.
 - e65 (cont.): LMAP-GK leftover process selection (bench/l3/leftprocs): select / summary ported from Lair 85998d42; rs/rust and rs/llvm 0 differences, 6/6 mutants; smoke rs/rust 0.97-1.02x, rs/llvm 1.14-1.28x (owed to REMEAS-n).
 - e65 (cont.): LMAP-GL bench/l3/closestat: backendStatus + stricterApprovalCount ported (4 entries), rs/rust + rs/llvm 0 diff on 3,621 cases, mutants 6/6; smoke: ending 10-15x (entry string scan, LMAPGF-P1), temporary_count rs/llvm 2.9x (LMAPGL-P1), others <= 1.0x; owed to REMEAS-n.
+- e65 (cont.): LMAP-GI followline (Lair 85998d42 delegation/followup.ts decisions): verified; hand/rs-rust/rs-llvm 4949 cases 0 diff, 6 mutants killed; smoke PC Linux max 1.42x; REMEAS-2 owed.
 
 ## 9. Toward replacing Lair
 
