@@ -1,0 +1,263 @@
+pub const LIMIT: i64 = 1073741824;
+
+fn own(id: str) -> String ! alloc {
+  return string_from(id);
+}
+
+pub fn migrate_plan(ok: Vec<bool>, ids: Vec<String>, texts: Vec<String>) -> Vec<i64> ! alloc
+  requires len(ids) < LIMIT && len(ok) == len(ids) && len(texts) == len(ids)
+  ensures 1 <= len(result) && len(result) <= 1 + 2 * len(ids)
+  ensures result[0] == 0 || result[0] == 1
+  ensures result[0] == 1 ==> len(result) == 1
+  ensures (len(result) - 1) % 2 == 0
+  ensures len(ids) == 0 ==> (len(result) == 1 && result[0] == 0)
+  ensures forall q in 0..((len(result) - 1) / 2): (result[1 + 2 * q] == 0 || result[1 + 2 * q] == 1) && 0 <= result[2 + 2 * q] && result[2 + 2 * q] < len(ids)
+{
+  let n: i64 = len(ids);
+  let mut seen: HashMap<String, i64> = map_new::<String, i64>();
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, 0);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(seen) <= i
+    invariant 1 <= len(out) && len(out) <= 1 + 2 * i && out[0] == 0 && (len(out) - 1) % 2 == 0
+    invariant forall q in 0..((len(out) - 1) / 2): (out[1 + 2 * q] == 0 || out[1 + 2 * q] == 1) && 0 <= out[2 + 2 * q] && out[2 + 2 * q] < i
+    decreases n - i
+  {
+    if vec_get::<bool>(ok, i) {
+      let mut kind: i64 = 0;
+      match map_get::<String, i64>(seen, vec_get::<String>(ids, i)) {
+        None => { seen = map_insert::<String, i64>(move seen, own(vec_get::<String>(ids, i)), i); }
+        Some(first) => {
+          if first < 0 || first >= n || !string_eq(vec_get::<String>(texts, first), vec_get::<String>(texts, i)) {
+            return vec_push::<i64>(vec_new::<i64>(), 1);
+          }
+          kind = 1;
+        }
+      }
+      out = vec_push::<i64>(move out, kind);
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn read_group(session_ids: Vec<String>, seqs: [i64]) -> Vec<i64> ! alloc
+  requires len(session_ids) < LIMIT && len(seqs) == len(session_ids)
+  ensures len(result) <= 3 * len(session_ids) && len(result) % 3 == 0
+  ensures (len(result) == 0) == (len(session_ids) == 0)
+  ensures len(session_ids) == 1 ==> (len(result) == 3 && result[0] == 0 && result[1] == 1 && result[2] >= seqs[0])
+  ensures forall q in 0..(len(result) / 3): 0 <= result[3 * q] && result[3 * q] < result[3 * q + 1] && result[3 * q + 1] <= len(session_ids) && result[3 * q + 2] >= -1
+{
+  let n: i64 = len(session_ids);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut start: i64 = 0;
+  while start < n
+    invariant 0 <= start && start <= n && len(out) <= 3 * start && len(out) % 3 == 0
+    invariant (len(out) == 0) == (start == 0)
+    invariant (len(session_ids) == 1 && start > 0) ==> (len(out) == 3 && out[0] == 0 && out[1] == 1 && out[2] >= seqs[0])
+    invariant forall q in 0..(len(out) / 3): 0 <= out[3 * q] && out[3 * q] < out[3 * q + 1] && out[3 * q + 1] <= n && out[3 * q + 2] >= -1
+    decreases n - start
+  {
+    let mut end: i64 = start + 1;
+    let mut max_seq: i64 = -1;
+    if seqs[start] > max_seq {
+      max_seq = seqs[start];
+    }
+    while end < n && string_eq(vec_get::<String>(session_ids, start), vec_get::<String>(session_ids, end))
+      invariant start < end && end <= n && max_seq >= -1
+      invariant max_seq >= seqs[start]
+      decreases n - end
+    {
+      if seqs[end] > max_seq {
+        max_seq = seqs[end];
+      }
+      end = end + 1;
+    }
+    out = vec_push::<i64>(move out, start);
+    out = vec_push::<i64>(move out, end);
+    out = vec_push::<i64>(move out, max_seq);
+    start = end;
+  }
+  return move out;
+}
+
+pub fn write_plan(item_ids: Vec<String>, item_prints: Vec<String>, known_ids: Vec<String>,
+                  known_prints: Vec<String>, known_max: i64) -> Vec<i64> ! alloc
+  requires len(item_ids) < LIMIT && len(known_ids) < LIMIT
+  requires len(item_ids) == len(item_prints) && len(known_ids) == len(known_prints)
+  requires known_max <= 9223372036854775807 - len(item_ids)
+  ensures 5 <= len(result) && len(result) <= 5 + 4 * len(item_ids) + len(known_ids)
+  ensures result[0] == 0 || result[0] == 1
+  ensures 0 <= result[2] && result[2] <= result[4] && 0 <= result[3] && result[3] <= len(known_ids) && 0 <= result[4] && result[4] <= len(item_ids)
+  ensures len(result) == 5 + 3 * result[2] + result[3] + result[4]
+  ensures len(item_ids) == 0 ==> (result[0] == 0 && result[1] == known_max && result[2] == 0 && result[4] == 0)
+  ensures len(known_ids) == 0 ==> result[3] == 0
+  ensures result[0] == 1 ==> result[1] == result[4] - 1
+  ensures forall q in 0..result[2]: (result[5 + 3 * q] == 0 || result[5 + 3 * q] == 1) && 0 <= result[6 + 3 * q] && result[6 + 3 * q] < len(item_ids)
+  ensures forall q in 0..result[3]: 0 <= result[5 + 3 * result[2] + q] && result[5 + 3 * result[2] + q] < len(known_ids)
+  ensures forall q in 0..result[4]: 0 <= result[5 + 3 * result[2] + result[3] + q] && result[5 + 3 * result[2] + result[3] + q] < len(item_ids)
+{
+  let n: i64 = len(item_ids);
+  let k: i64 = len(known_ids);
+  let mut last: HashMap<String, i64> = map_new::<String, i64>();
+  let mut known: HashMap<String, i64> = map_new::<String, i64>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(last) <= i
+    decreases n - i
+  {
+    last = map_insert::<String, i64>(move last, own(vec_get::<String>(item_ids, i)), i);
+    i = i + 1;
+  }
+  i = 0;
+  while i < k
+    invariant 0 <= i && i <= k && len(known) <= i
+    decreases k - i
+  {
+    known = map_insert::<String, i64>(move known, own(vec_get::<String>(known_ids, i)), i);
+    i = i + 1;
+  }
+
+  let mut list: Vec<i64> = vec_new::<i64>();
+  i = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(list) <= i
+    invariant forall q in 0..len(list): 0 <= list[q] && list[q] < n
+    decreases n - i
+  {
+    match map_get::<String, i64>(last, vec_get::<String>(item_ids, i)) {
+      None => {}
+      Some(at) => {
+        if at == i {
+          list = vec_push::<i64>(move list, i);
+        }
+      }
+    }
+    i = i + 1;
+  }
+
+  let m: i64 = len(list);
+  let mut reorder: bool = false;
+  let mut cursor: i64 = 0;
+  let mut saw_new: bool = false;
+  let mut p: i64 = 0;
+  while p < m
+    invariant 0 <= p && p <= m && 0 <= cursor && cursor <= k + p
+    invariant m == 0 ==> !reorder
+    decreases m - p
+  {
+    let at: i64 = vec_get::<i64>(list, p);
+    if !map_contains::<String, i64>(known, vec_get::<String>(item_ids, at)) {
+      saw_new = true;
+    } else {
+      while cursor < k && !map_contains::<String, i64>(last, vec_get::<String>(known_ids, cursor))
+        invariant 0 <= cursor && cursor <= k + p
+        decreases k - cursor
+      {
+        cursor = cursor + 1;
+      }
+      if saw_new {
+        reorder = true;
+      } else {
+        if cursor >= k || !string_eq(vec_get::<String>(known_ids, cursor), vec_get::<String>(item_ids, at)) {
+          reorder = true;
+        }
+        cursor = cursor + 1;
+      }
+    }
+    p = p + 1;
+  }
+
+  let mut new_max: i64 = known_max;
+  let mut flag: i64 = 0;
+  if reorder {
+    new_max = m - 1;
+    flag = 1;
+  }
+  let mut details: Vec<i64> = vec_new::<i64>();
+  p = 0;
+  while p < m
+    invariant 0 <= p && p <= m && len(details) <= 3 * p && len(details) % 3 == 0
+    invariant !reorder ==> (known_max <= new_max && new_max <= known_max + p)
+    invariant reorder ==> new_max == m - 1
+    invariant forall q in 0..(len(details) / 3): (details[3 * q] == 0 || details[3 * q] == 1) && 0 <= details[3 * q + 1] && details[3 * q + 1] < n
+    decreases m - p
+  {
+    let at: i64 = vec_get::<i64>(list, p);
+    let mut present: bool = false;
+    let mut equal: bool = false;
+    match map_get::<String, i64>(known, vec_get::<String>(item_ids, at)) {
+      None => {}
+      Some(previous) => {
+        present = true;
+        if previous >= 0 && previous < k {
+          equal = string_eq(vec_get::<String>(known_prints, previous), vec_get::<String>(item_prints, at));
+        }
+      }
+    }
+    if reorder || !equal {
+      let mut seq: i64 = known_max;
+      let mut kind: i64 = 1;
+      if reorder {
+        seq = p;
+        if equal {
+          kind = 0;
+        }
+      } else if !present {
+        new_max = new_max + 1;
+        seq = new_max;
+      }
+      details = vec_push::<i64>(move details, kind);
+      details = vec_push::<i64>(move details, at);
+      details = vec_push::<i64>(move details, seq);
+    }
+    p = p + 1;
+  }
+  let n_ops: i64 = len(details) / 3;
+  let mut n_del: i64 = 0;
+  i = 0;
+  while i < k
+    invariant 0 <= i && i <= k && 0 <= n_del && n_del <= i && len(details) == 3 * n_ops + n_del
+    invariant forall q in 0..n_ops: (details[3 * q] == 0 || details[3 * q] == 1) && 0 <= details[3 * q + 1] && details[3 * q + 1] < n
+    invariant forall q in 0..n_del: 0 <= details[3 * n_ops + q] && details[3 * n_ops + q] < k
+    decreases k - i
+  {
+    if !map_contains::<String, i64>(last, vec_get::<String>(known_ids, i)) {
+      details = vec_push::<i64>(move details, i);
+      n_del = n_del + 1;
+    }
+    i = i + 1;
+  }
+
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, 5 + len(details) + m);
+  out = vec_push::<i64>(move out, flag);
+  out = vec_push::<i64>(move out, new_max);
+  out = vec_push::<i64>(move out, n_ops);
+  out = vec_push::<i64>(move out, n_del);
+  out = vec_push::<i64>(move out, m);
+  i = 0;
+  while i < len(details)
+    invariant 0 <= i && i <= len(details) && len(out) == 5 + i
+    invariant out[0] == flag && out[1] == new_max && out[2] == n_ops && out[3] == n_del && out[4] == m
+    invariant forall q in 0..i: out[5 + q] == details[q]
+    decreases len(details) - i
+  {
+    out = vec_push::<i64>(move out, vec_get::<i64>(details, i));
+    i = i + 1;
+  }
+  p = 0;
+  while p < m
+    invariant 0 <= p && p <= m && len(out) == 5 + len(details) + p
+    invariant forall q in 0..len(details): out[5 + q] == details[q]
+    invariant forall q in 0..p: out[5 + len(details) + q] == list[q]
+    invariant out[0] == flag && out[1] == new_max && out[2] == n_ops && out[3] == n_del && out[4] == m
+    decreases m - p
+  {
+    out = vec_push::<i64>(move out, vec_get::<i64>(list, p));
+    p = p + 1;
+  }
+  return move out;
+}
