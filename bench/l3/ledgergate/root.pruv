@@ -1,0 +1,293 @@
+pub fn max_safe() -> i64
+  ensures result == (9007199254740991)
+{
+    return 9007199254740991;
+}
+
+pub fn count_ok(v: i64) -> bool
+  ensures result == (0 <= v && v <= max_safe())
+{
+    return 0 <= v && v <= max_safe();
+}
+
+pub fn hex_byte(b: i64) -> bool
+  ensures result == ((48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102))
+{
+    return (48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102);
+}
+
+pub fn id_byte(i: i64, b: i64) -> bool
+  ensures result == (((i == 8 || i == 13 || i == 18 || i == 23) && b == 45) || (i != 8 && i != 13 && i != 18 && i != 23 && hex_byte(b)))
+{
+    if i == 8 || i == 13 || i == 18 || i == 23 {
+        return b == 45;
+    }
+    return hex_byte(b);
+}
+
+pub fn identifier_ok(v: str) -> bool
+  ensures result == ((len(v) == 36 && (forall j in 0..36: id_byte(j, v[j]))))
+{
+    if len(v) != 36 {
+        return false;
+    }
+    let bytes: ref [u8] = str_bytes(v);
+    let mut i: i64 = 0;
+    while i < 36
+      invariant 0 <= i && i <= 36
+      invariant forall j in 0..i: id_byte(j, v[j])
+      decreases 36 - i
+    {
+        if !id_byte(i, bytes[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn hash_ok(v: str) -> bool
+  ensures result == ((len(v) == 64 && (forall j in 0..64: hex_byte(v[j]))))
+{
+    if len(v) != 64 {
+        return false;
+    }
+    let bytes: ref [u8] = str_bytes(v);
+    let mut i: i64 = 0;
+    while i < 64
+      invariant 0 <= i && i <= 64
+      invariant forall j in 0..i: hex_byte(v[j])
+      decreases 64 - i
+    {
+        if !hex_byte(bytes[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn next_revision(rev: i64) -> i64
+  requires 0 <= rev && rev < max_safe()
+  ensures result == (rev + 1)
+{
+    return rev + 1;
+}
+
+pub fn save_draft_code(text_units: i64, expected: i64, current_rev: i64, same_text: bool) -> i64
+  requires 0 <= current_rev && current_rev <= max_safe()
+  ensures 0 <= result && result <= 4
+  ensures (result == 0) == (!(0 <= text_units && text_units <= 50000 && count_ok(expected)))
+  ensures (result == 1) == (0 <= text_units && text_units <= 50000 && count_ok(expected) && current_rev != expected && expected < max_safe() && current_rev == expected + 1 && same_text)
+  ensures (result == 2) == (0 <= text_units && text_units <= 50000 && count_ok(expected) && current_rev != expected && !(expected < max_safe() && current_rev == expected + 1 && same_text))
+  ensures (result == 4) == (0 <= text_units && text_units <= 50000 && count_ok(expected) && current_rev == expected && current_rev == max_safe())
+{
+    if text_units < 0 || text_units > 50000 || !count_ok(expected) {
+        return 0;
+    }
+    if current_rev != expected {
+        if expected < max_safe() && current_rev == expected + 1 && same_text {
+            return 1;
+        }
+        return 2;
+    }
+    if current_rev == max_safe() {
+        return 4;
+    }
+    return 3;
+}
+
+pub fn clear_if_sent(has_rev: bool, rev: i64, current_rev: i64, same_text: bool) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (result == 0) == (!(has_rev && current_rev == rev && same_text))
+  ensures (result == 2) == (has_rev && current_rev == rev && same_text && current_rev == max_safe())
+{
+    if has_rev && current_rev == rev && same_text {
+        if current_rev == max_safe() {
+            return 2;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+pub fn prepare_code(host_id: str, request_id: str, session_id: str, kind_send: bool,
+                    hash: str, payload_units: i64, boot: i64, state: i64,
+                    timestamp_ok: bool, has_draft_rev: bool, draft_rev: i64, current_rev: i64,
+                    has_existing: bool, existing_hash: str) -> i64
+  ensures 0 <= result && result <= 4
+  ensures (result == 0) == ((len(host_id) == 36 && (forall j in 0..36: id_byte(j, host_id[j]))) && (len(request_id) == 36 && (forall j in 0..36: id_byte(j, request_id[j]))) && (len(session_id) == 36 && (forall j in 0..36: id_byte(j, session_id[j])))
+    && kind_send && (len(hash) == 64 && (forall j in 0..64: hex_byte(hash[j]))) && payload_units <= 200000 && count_ok(boot)
+    && state == 0 && timestamp_ok && (!has_draft_rev || count_ok(draft_rev)) && (!has_draft_rev || current_rev == draft_rev) && !has_existing)
+  ensures (result == 2) == (!((len(host_id) == 36 && (forall j in 0..36: id_byte(j, host_id[j]))) && (len(request_id) == 36 && (forall j in 0..36: id_byte(j, request_id[j]))) && (len(session_id) == 36 && (forall j in 0..36: id_byte(j, session_id[j])))
+    && kind_send && (len(hash) == 64 && (forall j in 0..64: hex_byte(hash[j]))) && payload_units <= 200000 && count_ok(boot)
+    && state == 0 && timestamp_ok && (!has_draft_rev || count_ok(draft_rev))))
+  ensures (result == 3) == ((len(host_id) == 36 && (forall j in 0..36: id_byte(j, host_id[j]))) && (len(request_id) == 36 && (forall j in 0..36: id_byte(j, request_id[j]))) && (len(session_id) == 36 && (forall j in 0..36: id_byte(j, session_id[j])))
+    && kind_send && (len(hash) == 64 && (forall j in 0..64: hex_byte(hash[j]))) && payload_units <= 200000 && count_ok(boot)
+    && state == 0 && timestamp_ok && (!has_draft_rev || count_ok(draft_rev)) && !(!has_draft_rev || current_rev == draft_rev))
+  ensures (result == 4) == ((len(host_id) == 36 && (forall j in 0..36: id_byte(j, host_id[j]))) && (len(request_id) == 36 && (forall j in 0..36: id_byte(j, request_id[j]))) && (len(session_id) == 36 && (forall j in 0..36: id_byte(j, session_id[j])))
+    && kind_send && (len(hash) == 64 && (forall j in 0..64: hex_byte(hash[j]))) && payload_units <= 200000 && count_ok(boot)
+    && state == 0 && timestamp_ok && (!has_draft_rev || count_ok(draft_rev)) && (!has_draft_rev || current_rev == draft_rev) && has_existing && !string_eq(existing_hash, hash))
+{
+    if !identifier_ok(host_id) || !identifier_ok(request_id) || !identifier_ok(session_id)
+        || !kind_send || !hash_ok(hash) || payload_units > 200000 || !count_ok(boot)
+        || state != 0 || !timestamp_ok || (has_draft_rev && !count_ok(draft_rev)) {
+        return 2;
+    }
+    if has_draft_rev && current_rev != draft_rev {
+        return 3;
+    }
+    if has_existing {
+        if !string_eq(existing_hash, hash) {
+            return 4;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+pub fn list_args_ok(host_id: str, session_id: str) -> bool
+  ensures result == ((len(host_id) == 36 && (forall j in 0..36: id_byte(j, host_id[j]))) && (len(session_id) == 36 && (forall j in 0..36: id_byte(j, session_id[j]))))
+{
+    return identifier_ok(host_id) && identifier_ok(session_id);
+}
+
+pub fn list_all_args_ok(host_id: str) -> bool
+  ensures result == ((len(host_id) == 36 && (forall j in 0..36: id_byte(j, host_id[j]))))
+{
+    return identifier_ok(host_id);
+}
+
+pub fn read_args_ok(host_id: str, request_id: str) -> bool
+  ensures result == ((len(host_id) == 36 && (forall j in 0..36: id_byte(j, host_id[j]))) && (len(request_id) == 36 && (forall j in 0..36: id_byte(j, request_id[j]))))
+{
+    return identifier_ok(host_id) && identifier_ok(request_id);
+}
+
+pub fn prepared_row_ok(row_host: str, row_session: str, host: str, session: str,
+                       state: i64, dismissed: bool) -> bool
+  ensures result == (string_eq(row_host, host) && string_eq(row_session, session) && state == 0 && !dismissed)
+{
+    return string_eq(row_host, host) && string_eq(row_session, session) && state == 0 && !dismissed;
+}
+
+pub fn prepared_all_row_ok(row_host: str, host: str, state: i64, dismissed: bool) -> bool
+  ensures result == (string_eq(row_host, host) && state == 0 && !dismissed)
+{
+    return string_eq(row_host, host) && state == 0 && !dismissed;
+}
+
+pub fn discard_ok(found: bool, state: i64, same_session: bool) -> bool
+  ensures result == (found && same_session && state == 0)
+{
+    return found && same_session && state == 0;
+}
+
+pub fn withdraw_ok(found: bool, state: i64, same_session: bool) -> bool
+  ensures result == (found && same_session && (state == 1 || state == 2))
+{
+    return found && same_session && (state == 1 || state == 2);
+}
+
+pub fn dismiss_ok(found: bool, same_session: bool, dismissed: bool) -> bool
+  ensures result == (found && same_session && !dismissed)
+{
+    return found && same_session && !dismissed;
+}
+
+pub fn dispatch_args_ok(host_id: str, boot: i64, ids: Vec<String>) -> bool
+  ensures result == ((len(host_id) == 36 && (forall j in 0..36: id_byte(j, host_id[j]))) && count_ok(boot) && len(ids) > 0
+    && (forall k in 0..len(ids): (len(ids[k]) == 36 && (forall j in 0..36: id_byte(j, ids[k][j])))))
+{
+    if !identifier_ok(host_id) || !count_ok(boot) || len(ids) == 0 {
+        return false;
+    }
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant forall k in 0..i: (len(ids[k]) == 36 && (forall j in 0..36: id_byte(j, ids[k][j])))
+      decreases len(ids) - i
+    {
+        if !identifier_ok(vec_get::<String>(ids, i)) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn dispatch_step(found: bool, state: i64) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (result == 0) == (found && (state == 1 || state == 2))
+  ensures (result == 1) == (found && (state == 3 || state == 4 || state == 5))
+{
+    if found && (state == 1 || state == 2) {
+        return 0;
+    }
+    if found && (state == 3 || state == 4 || state == 5) {
+        return 1;
+    }
+    return 2;
+}
+
+pub fn dispatch_all(states: [i64]) -> i64
+  ensures -1 <= result && result < len(states)
+  ensures result == -1 ==> (forall j in 0..len(states): 1 <= states[j] && states[j] <= 5)
+  ensures result >= 0 ==> ((states[result] < 1 || states[result] > 5)
+    && (forall j in 0..result: 1 <= states[j] && states[j] <= 5))
+{
+    let mut i: i64 = 0;
+    while i < len(states)
+      invariant 0 <= i && i <= len(states)
+      invariant forall j in 0..i: 1 <= states[j] && states[j] <= 5
+      decreases len(states) - i
+    {
+        let state: i64 = states[i];
+        if dispatch_step(state != -1, state) == 2 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+pub fn accept_code(found: bool, same_session: bool, state: i64, rebind: bool,
+                   exec_id: str, row_exec_id: str) -> i64
+  ensures 0 <= result && result <= 4
+  ensures (result == 0) == (found && same_session && state == 0)
+  ensures (result == 2) == (found && same_session && 1 <= state && state <= 5 && state == 1 && rebind && len(exec_id) > 0)
+  ensures (result == 3) == (found && same_session && 1 <= state && state <= 5 && !(state == 1 && rebind && len(exec_id) > 0) && len(exec_id) > 0 && len(row_exec_id) > 0 && !string_eq(exec_id, row_exec_id))
+  ensures (result == 4) == (found && same_session && 1 <= state && state <= 5 && !(state == 1 && rebind && len(exec_id) > 0) && !(len(exec_id) > 0 && len(row_exec_id) > 0 && !string_eq(exec_id, row_exec_id)))
+{
+    if found && same_session && state == 0 {
+        return 0;
+    }
+    if !found || !same_session {
+        return 1;
+    }
+    if state == 1 && rebind && len(exec_id) > 0 {
+        return 2;
+    }
+    if state == 1 || state == 2 || state == 3 || state == 4 || state == 5 {
+        if len(exec_id) > 0 && len(row_exec_id) > 0 && !string_eq(row_exec_id, exec_id) {
+            return 3;
+        }
+        return 4;
+    }
+    return 1;
+}
+
+pub fn complete_code(found: bool, state: i64, has_row_exec: bool, row_exec_id: str,
+                     exec_id: str) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (result == 0) == (found && (state == 3 || state == 4 || state == 1))
+  ensures (result == 1) == (found && state == 5 && has_row_exec && string_eq(row_exec_id, exec_id))
+{
+    if found && (state == 3 || state == 4 || state == 1) {
+        return 0;
+    }
+    if found && state == 5 && has_row_exec && string_eq(row_exec_id, exec_id) {
+        return 1;
+    }
+    return 2;
+}
