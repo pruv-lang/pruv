@@ -1,0 +1,3096 @@
+// LMAP-Z: src/logic/reply-blocks.ts at Lair 657ef63e (whole file), ported from hand/replyblocks.rs with the same
+// shape. Fixed input copied from src/shared/reply-blocks.ts (the three delimiters, REPORT_HEADINGS ko + en) and
+// src/shared/common-memory.ts (CANDIDATE_LINE behind hasCandidatePrefix).
+// Text is UTF-8 `str` read as bytes, offsets are i64, lines are flat (lo, hi) pairs, marks flat (line, delimiter) pairs.
+// Delimiter ids: 1 NEXT, 2 REPORT, 3 MEMORY (0 none). Report fields: 0 verified, 1 unverified, 2 remaining.
+// Every cut point is a char start in valid UTF-8; the prover reads str as raw bytes, so push_sub spells out the two
+// is_char_boundary tests (always true at run time, LMAPE-G6).
+// A record cannot hold an Option of a record or a record with collections (type/foreign_owned_type), so the optional
+// report is a present flag next to three flat Vec<String> fields (LMAPZ-G1, same answer as LMAPK-N1).
+// KD-1: `\s`, trim() and trimEnd() are ASCII. KD-2: a 200-unit report cut that would split a surrogate pair cuts
+// before the pair.
+
+const MAX_TEXT: i64 = 1073741824;
+
+pub struct Scan {
+  marks: Vec<i64>,
+  fenced: bool,
+}
+
+pub struct Chips {
+  end: i64,
+  items: Vec<String>,
+}
+
+pub struct ReportRead {
+  end: i64,
+  verified: Vec<String>,
+  unverified: Vec<String>,
+  remaining: Vec<String>,
+  present: bool,
+  keep: Vec<i64>,
+}
+
+pub struct Split {
+  body: String,
+  suggestions: Vec<String>,
+  has_report: bool,
+  verified: Vec<String>,
+  unverified: Vec<String>,
+  remaining: Vec<String>,
+  memory: Vec<String>,
+}
+
+// ------------------------------------------------------------------ bytes
+fn is_space(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+fn is_word(c: i64) -> bool
+  ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95)
+{
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+}
+
+fn lower(c: i64) -> i64
+  requires 0 <= c && c <= 255
+  ensures (c >= 65 && c <= 90) ==> result == c + 32
+  ensures !(c >= 65 && c <= 90) ==> result == c
+{
+  if c >= 65 && c <= 90 {
+    return c + 32;
+  }
+  return c;
+}
+
+fn char_len(c: i64) -> i64
+  ensures 1 <= result && result <= 4
+  ensures c < 128 ==> result == 1
+  ensures c >= 240 ==> result == 4
+{
+  if c < 128 {
+    return 1;
+  }
+  if c < 224 {
+    return 2;
+  }
+  if c < 240 {
+    return 3;
+  }
+  return 4;
+}
+
+fn units(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures 0 <= result && result <= 2 * (hi - lo)
+  ensures (forall k in lo..hi: t[k] < 128) ==> result == hi - lo
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    invariant 0 <= n && n <= 2 * (i - lo)
+    invariant (forall k in lo..i: t[k] < 128) ==> n == i - lo
+    decreases hi - i
+  {
+    let c: i64 = t[i];
+    if c < 128 || c >= 192 {
+      n = n + 1;
+    }
+    if c >= 240 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn trim_lo(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures forall k in lo..result: is_space(t[k])
+  ensures result < hi ==> !is_space(t[result])
+{
+  let mut p: i64 = lo;
+  while p < hi && is_space(t[p])
+    invariant lo <= p && p <= hi
+    invariant forall k in lo..p: is_space(t[k])
+    decreases hi - p
+  {
+    p = p + 1;
+  }
+  return p;
+}
+
+fn trim_hi(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures forall k in result..hi: is_space(t[k])
+  ensures result > lo ==> !is_space(t[result - 1])
+{
+  let mut p: i64 = hi;
+  while p > lo && is_space(t[p - 1])
+    invariant lo <= p && p <= hi
+    invariant forall k in p..hi: is_space(t[k])
+    decreases p - lo
+  {
+    p = p - 1;
+  }
+  return p;
+}
+
+fn eq_at(t: str, p: i64, hi: i64, lit: str) -> bool
+  requires 0 <= hi && hi <= len(t) && len(t) <= MAX_TEXT && -8 <= p && p <= MAX_TEXT && len(lit) <= 64
+  ensures result ==> 0 <= p && p + len(lit) <= hi
+  ensures result ==> forall k in 0..len(lit): t[p + k] == lit[k]
+{
+  let n: i64 = len(lit);
+  if p < 0 || p + n > hi {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant forall j in 0..k: t[p + j] == lit[j]
+    decreases n - k
+  {
+    if t[p + k] != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn eq_at_ci(t: str, p: i64, hi: i64, lit: str) -> bool
+  requires 0 <= hi && hi <= len(t) && len(t) <= MAX_TEXT && 0 <= p && p <= MAX_TEXT && len(lit) <= 64
+  ensures result ==> p + len(lit) <= hi
+{
+  let n: i64 = len(lit);
+  if p + n > hi {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    decreases n - k
+  {
+    if lower(t[p + k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn is_prefix_of(t: str, lo: i64, hi: i64, s: str) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result ==> hi - lo <= len(s)
+  ensures result ==> forall k in lo..hi: t[k] == s[k - lo]
+{
+  if hi - lo > len(s) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while lo + k < hi
+    invariant 0 <= k && lo + k <= hi
+    invariant forall j in lo..lo + k: t[j] == s[j - lo]
+    decreases hi - lo - k
+  {
+    if t[lo + k] != s[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn has_byte(t: str, lo: i64, hi: i64, c: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result == (exists k in lo..hi: t[k] == c)
+{
+  let mut p: i64 = lo;
+  while p < hi
+    invariant lo <= p && p <= hi
+    invariant forall k in lo..p: t[k] != c
+    decreases hi - p
+  {
+    if t[p] == c {
+      return true;
+    }
+    p = p + 1;
+  }
+  return false;
+}
+
+// out + t[lo..hi]
+// (every String here stays under 8 * MAX_TEXT, so the length test never fails at run time)
+fn push_sub(take out: String, t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+{
+  let mut s: String = move out;
+  if len(s) + (hi - lo) <= 8 * MAX_TEXT && is_char_boundary(t, lo) && is_char_boundary(t, hi) {
+    s = string_push_str(move s, subview(t, lo, hi));
+  }
+  return move s;
+}
+
+// s + a
+fn append(take s: String, a: str) -> String ! alloc
+{
+  let mut out: String = move s;
+  if len(out) + len(a) <= 8 * MAX_TEXT {
+    out = string_push_str(move out, a);
+  }
+  return move out;
+}
+
+// t[lo..hi] as a new String
+fn sub_string(t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+{
+  return push_sub(string_with_capacity(hi - lo), t, lo, hi);
+}
+
+// text.split(/\r?\n/): (lo, hi) per line, a CR right before LF left out.
+fn line_bounds(t: str) -> Vec<i64> ! alloc
+  requires len(t) <= MAX_TEXT
+  ensures 2 <= len(result) && len(result) % 2 == 0 && len(result) <= 2 * len(t) + 2
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] <= len(t)
+  ensures forall k in 1..len(result): result[k - 1] <= result[k]
+{
+  let n: i64 = len(t);
+  let mut v: Vec<i64> = vec_new::<i64>();
+  let mut lo: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= lo && lo <= i && i <= n
+    invariant len(v) % 2 == 0 && len(v) <= 2 * i
+    invariant forall k in 0..len(v): 0 <= v[k] && v[k] <= lo
+    invariant forall k in 1..len(v): v[k - 1] <= v[k]
+    decreases n - i
+  {
+    if t[i] == 10 {
+      let mut hi: i64 = i;
+      if hi > lo && t[hi - 1] == 13 {
+        hi = hi - 1;
+      }
+      v = vec_push::<i64>(move v, lo);
+      v = vec_push::<i64>(move v, hi);
+      lo = i + 1;
+    }
+    i = i + 1;
+  }
+  v = vec_push::<i64>(move v, lo);
+  v = vec_push::<i64>(move v, n);
+  return move v;
+}
+
+// lines[from..to].join('\n').trimEnd(), lines with keep[k] != 0 only (keep empty = all).
+fn join_lines(t: str, lines: [i64], from: i64, to: i64, keep: [i64]) -> String ! alloc
+  requires len(t) <= MAX_TEXT && len(lines) % 2 == 0 && len(lines) <= 2 * len(t) + 2
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(t)
+  requires forall k in 1..len(lines): lines[k - 1] <= lines[k]
+  requires 0 <= from && from <= to && 2 * to <= len(lines)
+  requires len(keep) == 0 || 2 * len(keep) == len(lines)
+{
+  let mut last: i64 = -1;
+  let mut k: i64 = from;
+  while k < to
+    invariant from <= k && k <= to
+    invariant -1 <= last && last < k
+    decreases to - k
+  {
+    let lo: i64 = lines[2 * k];
+    let hi: i64 = lines[2 * k + 1];
+    if (len(keep) == 0 || keep[k] != 0) && trim_hi(t, lo, hi) > lo {
+      last = k;
+    }
+    k = k + 1;
+  }
+  let mut out: String = string_with_capacity(len(t));
+  let mut first: bool = true;
+  k = from;
+  while k <= last
+    invariant from <= k && k <= to && last < to
+    decreases last + 1 - k
+  {
+    if len(keep) == 0 || keep[k] != 0 {
+      let lo: i64 = lines[2 * k];
+      let mut hi: i64 = lines[2 * k + 1];
+      if k == last {
+        hi = trim_hi(t, lo, hi);
+      }
+      if !first {
+        out = append(move out, "\n");
+      }
+      out = push_sub(move out, t, lo, hi);
+      first = false;
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ delimiters (NEXT_DELIM, REPORT_DELIM, MEMORY_DELIM)
+fn delim_text(id: i64) -> str
+  ensures len(result) <= 17
+{
+  if id == 1 {
+    return "<<<LAIR_NEXT>>>";
+  }
+  if id == 2 {
+    return "<<<LAIR_REPORT>>>";
+  }
+  return "<<<LAIR_MEMORY>>>";
+}
+
+// d.slice(3, -3)
+fn delim_name(id: i64) -> str
+  ensures len(result) <= 11
+{
+  if id == 1 {
+    return "LAIR_NEXT";
+  }
+  if id == 2 {
+    return "LAIR_REPORT";
+  }
+  return "LAIR_MEMORY";
+}
+
+// JUNK = (?:[^\w\s<`]|<(?!<)){0,4}: up to 4 UTF-16 units of junk, greedy (a junk unit is never the `<<` after it).
+fn junk_end(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures lo <= result && result <= hi
+  ensures result <= lo + 16
+{
+  let mut p: i64 = lo;
+  let mut n: i64 = 0;
+  while p < hi
+    invariant lo <= p && p <= hi
+    invariant 0 <= n && n <= 4 && p <= lo + 4 * n
+    decreases hi - p
+  {
+    let c: i64 = t[p];
+    let mut w: i64 = 1;
+    if c >= 240 {
+      w = 2;
+    }
+    if n + w > 4 {
+      return p;
+    }
+    if c == 60 {
+      if p + 1 < hi && t[p + 1] == 60 {
+        return p;
+      }
+    } else if is_word(c) || is_space(c) || c == 96 {
+      return p;
+    }
+    n = n + w;
+    p = p + char_len(c);
+    if p > hi {
+      return hi;
+    }
+  }
+  return p;
+}
+
+// DELIM_LINE = ^JUNK<{3,}\s*(\w+)\s*>*$ on the trimmed line, then the name must be one of the three.
+fn delimiter_of(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures 0 <= result && result <= 3
+  ensures result > 0 ==> hi - lo >= 3 + 9
+{
+  let mut p: i64 = junk_end(t, lo, hi);
+  let s: i64 = p;
+  while p < hi && t[p] == 60
+    invariant s <= p && p <= hi
+    decreases hi - p
+  {
+    p = p + 1;
+  }
+  if p - s < 3 {
+    return 0;
+  }
+  p = trim_lo(t, p, hi);
+  let ns: i64 = p;
+  while p < hi && is_word(t[p])
+    invariant ns <= p && p <= hi
+    decreases hi - p
+  {
+    p = p + 1;
+  }
+  let ne: i64 = p;
+  if ne == ns {
+    return 0;
+  }
+  p = trim_lo(t, p, hi);
+  while p < hi && t[p] == 62
+    invariant ne <= p && p <= hi
+    decreases hi - p
+  {
+    p = p + 1;
+  }
+  if p != hi {
+    return 0;
+  }
+  let mut id: i64 = 1;
+  while id <= 3
+    invariant 1 <= id && id <= 4
+    decreases 4 - id
+  {
+    let name: str = delim_name(id);
+    if ne - ns == len(name) && len(name) >= 9 && eq_at(t, ns, ne, name) {
+      return id;
+    }
+    id = id + 1;
+  }
+  return 0;
+}
+
+// A delimiter's start, or DELIM_PART = ^JUNK<{3,}\s*(\w*)$ with a name that starts with the word part.
+fn is_delimiter_prefix(t: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+{
+  let mut id: i64 = 1;
+  while id <= 3
+    invariant 1 <= id && id <= 4
+    decreases 4 - id
+  {
+    let d: str = delim_text(id);
+    if is_prefix_of(t, lo, hi, d) {
+      return true;
+    }
+    id = id + 1;
+  }
+  let mut p: i64 = junk_end(t, lo, hi);
+  let s: i64 = p;
+  while p < hi && t[p] == 60
+    invariant s <= p && p <= hi
+    decreases hi - p
+  {
+    p = p + 1;
+  }
+  if p - s < 3 {
+    return false;
+  }
+  p = trim_lo(t, p, hi);
+  let ns: i64 = p;
+  while p < hi && is_word(t[p])
+    invariant ns <= p && p <= hi
+    decreases hi - p
+  {
+    p = p + 1;
+  }
+  if p != hi {
+    return false;
+  }
+  id = 1;
+  while id <= 3
+    invariant 1 <= id && id <= 4
+    decreases 4 - id
+  {
+    let name: str = delim_name(id);
+    if is_prefix_of(t, ns, p, name) {
+      return true;
+    }
+    id = id + 1;
+  }
+  return false;
+}
+
+// /^(`{3,}|~{3,})/ on the trimmed line: the run length, 0 when it is not a fence.
+fn fence_run(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result == 0 || (3 <= result && result <= hi - lo)
+  ensures result > 0 ==> (t[lo] == 96 || t[lo] == 126)
+  ensures result > 0 ==> forall k in lo..lo + result: t[k] == t[lo]
+{
+  if lo >= hi {
+    return 0;
+  }
+  let c: i64 = t[lo];
+  if c != 96 && c != 126 {
+    return 0;
+  }
+  let mut p: i64 = lo;
+  while p < hi && t[p] == c
+    invariant lo <= p && p <= hi
+    invariant forall k in lo..p: t[k] == c
+    decreases hi - p
+  {
+    p = p + 1;
+  }
+  if p - lo < 3 {
+    return 0;
+  }
+  return p - lo;
+}
+
+// Delimiter lines outside code fences, and whether a fence is still open at the end.
+fn scan(t: str, lines: [i64]) -> Scan ! alloc
+  requires len(t) <= MAX_TEXT && len(lines) % 2 == 0 && len(lines) <= 2 * len(t) + 2
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(t)
+  requires forall k in 1..len(lines): lines[k - 1] <= lines[k]
+  ensures len(result.marks) % 2 == 0 && len(result.marks) <= len(lines)
+  ensures forall j in 0..len(result.marks): (j % 2 == 0 ==> 0 <= result.marks[j] && 2 * result.marks[j] < len(lines))
+  ensures forall j in 0..len(result.marks): (j % 2 == 1 ==> 1 <= result.marks[j] && result.marks[j] <= 3)
+  ensures forall j in 2..len(result.marks): (j % 2 == 0 ==> result.marks[j - 2] < result.marks[j])
+{
+  let n: i64 = len(lines) / 2;
+  let mut marks: Vec<i64> = vec_new::<i64>();
+  let mut fence_c: i64 = 0;
+  let mut fence_n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant len(marks) % 2 == 0 && len(marks) <= 2 * k
+    invariant forall j in 0..len(marks): (j % 2 == 0 ==> 0 <= marks[j] && marks[j] < k)
+    invariant forall j in 0..len(marks): (j % 2 == 1 ==> 1 <= marks[j] && marks[j] <= 3)
+    invariant forall j in 2..len(marks): (j % 2 == 0 ==> marks[j - 2] < marks[j])
+    decreases n - k
+  {
+    let lo: i64 = trim_lo(t, lines[2 * k], lines[2 * k + 1]);
+    let hi: i64 = trim_hi(t, lo, lines[2 * k + 1]);
+    let r: i64 = fence_run(t, lo, hi);
+    if r > 0 {
+      if fence_n == 0 {
+        fence_c = t[lo];
+        fence_n = r;
+      } else if t[lo] == fence_c && r >= fence_n && lo + r == hi {
+        fence_n = 0;
+      }
+    } else if fence_n == 0 {
+      let d: i64 = delimiter_of(t, lo, hi);
+      if d > 0 {
+        marks = vec_push::<i64>(move marks, k);
+        marks = vec_push::<i64>(move marks, d);
+      }
+    }
+    k = k + 1;
+  }
+  return Scan { marks: move marks, fenced: fence_n > 0 };
+}
+
+// ------------------------------------------------------------------ visibleReply
+// PLAN_MARKS.includes(trimmed)
+fn is_plan_mark(t: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures result ==> (hi - lo == 6 || hi - lo == 7) && t[lo] == 60
+{
+  return (hi - lo == 6 && eq_at(t, lo, hi, "<plan>")) || (hi - lo == 7 && eq_at(t, lo, hi, "</plan>"));
+}
+
+// trimmed.length > 1 && PLAN_MARKS.some(mark => mark.startsWith(trimmed))
+fn is_plan_prefix(t: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result ==> 2 <= hi - lo && hi - lo <= 7 && t[lo] == 60
+{
+  return hi - lo > 1 && (is_prefix_of(t, lo, hi, "<plan>") || is_prefix_of(t, lo, hi, "</plan>"));
+}
+
+fn without_plan_marks(t: str, streaming: bool) -> String ! alloc
+  requires len(t) <= MAX_TEXT
+{
+  if !has_byte(t, 0, len(t), 60) {
+    return sub_string(t, 0, len(t));
+  }
+  let lines: Vec<i64> = line_bounds(t);
+  let n: i64 = len(lines) / 2;
+  let mut out: String = string_with_capacity(len(t));
+  let mut changed: bool = false;
+  let mut first: bool = true;
+  let mut fence_c: i64 = 0;
+  let mut fence_n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    decreases n - k
+  {
+    let lo: i64 = vec_get::<i64>(lines, 2 * k);
+    let hi: i64 = vec_get::<i64>(lines, 2 * k + 1);
+    let tl: i64 = trim_lo(t, lo, hi);
+    let th: i64 = trim_hi(t, tl, hi);
+    let r: i64 = fence_run(t, tl, th);
+    let mut keep: bool = true;
+    if r > 0 {
+      if fence_n == 0 {
+        fence_c = t[tl];
+        fence_n = r;
+      } else if t[tl] == fence_c && r >= fence_n && tl + r == th {
+        fence_n = 0;
+      }
+    } else if fence_n == 0 && (is_plan_mark(t, tl, th) || (streaming && k == n - 1 && is_plan_prefix(t, tl, th))) {
+      changed = true;
+      keep = false;
+    }
+    if keep {
+      if !first {
+        out = append(move out, "\n");
+      }
+      out = push_sub(move out, t, lo, hi);
+      first = false;
+    }
+    k = k + 1;
+  }
+  if changed {
+    return move out;
+  }
+  return sub_string(t, 0, len(t));
+}
+
+fn visible_blocks(t: str, streaming: bool) -> String ! alloc
+  requires len(t) <= MAX_TEXT
+{
+  let lines: Vec<i64> = line_bounds(t);
+  let n: i64 = len(lines) / 2;
+  let sc: Scan = scan(t, lines);
+  let all: Vec<i64> = vec_new::<i64>();
+  if len(sc.marks) > 0 {
+    return join_lines(t, lines, 0, vec_get::<i64>(sc.marks, 0), all);
+  }
+  let lo: i64 = trim_lo(t, vec_get::<i64>(lines, 2 * n - 2), vec_get::<i64>(lines, 2 * n - 1));
+  let hi: i64 = trim_hi(t, lo, vec_get::<i64>(lines, 2 * n - 1));
+  if streaming && !sc.fenced && hi > lo && is_delimiter_prefix(t, lo, hi) {
+    return join_lines(t, lines, 0, n - 1, all);
+  }
+  return sub_string(t, 0, len(t));
+}
+
+pub fn visible_reply(t: str, streaming: bool) -> String ! alloc
+  requires len(t) <= MAX_TEXT
+{
+  let shown: String = visible_blocks(t, streaming);
+  if len(shown) > MAX_TEXT {
+    return move shown;
+  }
+  return without_plan_marks(shown, streaming);
+}
+
+// ------------------------------------------------------------------ chip block
+// One of [-*•·▪◦] at p: its byte length, else 0.
+fn bullet_len(t: str, p: i64, hi: i64) -> i64
+  requires 0 <= p && p <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures 0 <= result && result <= hi - p && result <= 3
+{
+  if p >= hi {
+    return 0;
+  }
+  let c: i64 = t[p];
+  if c == 45 || c == 42 {
+    return 1;
+  }
+  if eq_at(t, p, hi, "•") || eq_at(t, p, hi, "▪") || eq_at(t, p, hi, "◦") {
+    return 3;
+  }
+  if eq_at(t, p, hi, "·") {
+    return 2;
+  }
+  return 0;
+}
+
+// \d+[.)]\s+ at p: its end, else p.
+fn number_end(t: str, p: i64, hi: i64) -> i64
+  requires 0 <= p && p <= hi && hi <= len(t)
+  ensures p == result || (p + 3 <= result && result <= hi)
+{
+  let mut q: i64 = p;
+  while q < hi && t[q] >= 48 && t[q] <= 57
+    invariant p <= q && q <= hi
+    decreases hi - q
+  {
+    q = q + 1;
+  }
+  if q == p || q >= hi || (t[q] != 46 && t[q] != 41) {
+    return p;
+  }
+  q = q + 1;
+  if q >= hi || !is_space(t[q]) {
+    return p;
+  }
+  return trim_lo(t, q, hi);
+}
+
+// /^(?:[-*•·▪◦]+\s*|\d+[.)]\s+)/
+fn chip_bullet_end(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures lo <= result && result <= hi
+{
+  let mut p: i64 = lo;
+  let mut w: i64 = bullet_len(t, p, hi);
+  if w > 0 {
+    while w > 0
+      invariant lo <= p && 0 <= w && p + w <= hi
+      decreases hi - p
+    {
+      p = p + w;
+      w = bullet_len(t, p, hi);
+    }
+    return trim_lo(t, p, hi);
+  }
+  return number_end(t, lo, hi);
+}
+
+// ^["'“‘「『]: its byte length, else 0.
+fn open_quote_len(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures 0 <= result && result <= hi - lo
+{
+  if lo >= hi {
+    return 0;
+  }
+  if t[lo] == 34 || t[lo] == 39 {
+    return 1;
+  }
+  if eq_at(t, lo, hi, "“") || eq_at(t, lo, hi, "‘") || eq_at(t, lo, hi, "「") || eq_at(t, lo, hi, "『") {
+    return 3;
+  }
+  return 0;
+}
+
+// ["'”’」』]$: its byte length, else 0.
+fn close_quote_len(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures 0 <= result && result <= hi - lo
+{
+  if lo >= hi {
+    return 0;
+  }
+  if t[hi - 1] == 34 || t[hi - 1] == 39 {
+    return 1;
+  }
+  let p: i64 = hi - 3;
+  if p >= lo && (eq_at(t, p, hi, "”") || eq_at(t, p, hi, "’") || eq_at(t, p, hi, "」") || eq_at(t, p, hi, "』")) {
+    return 3;
+  }
+  return 0;
+}
+
+// /^#{1,6}\s/
+fn is_heading(t: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result ==> hi - lo >= 2 && t[lo] == 35
+{
+  let mut p: i64 = lo;
+  while p < hi && t[p] == 35
+    invariant lo <= p && p <= hi
+    invariant forall k in lo..p: t[k] == 35
+    decreases hi - p
+  {
+    p = p + 1;
+  }
+  return p > lo && p - lo <= 6 && p < hi && is_space(t[p]);
+}
+
+// <\/?br\s*\/?> (case-insensitive) at p: its end, else -1.
+fn br_end(t: str, p: i64, hi: i64) -> i64
+  requires 0 <= p && p < hi && hi <= len(t)
+  ensures result == -1 || (p + 4 <= result && result <= hi)
+{
+  let mut q: i64 = p + 1;
+  if q < hi && t[q] == 47 {
+    q = q + 1;
+  }
+  if q + 1 >= hi || lower(t[q]) != 98 || lower(t[q + 1]) != 114 {
+    return -1;
+  }
+  q = trim_lo(t, q + 2, hi);
+  if q < hi && t[q] == 47 {
+    q = q + 1;
+  }
+  if q < hi && t[q] == 62 {
+    return q + 1;
+  }
+  return -1;
+}
+
+// original.replace(/<\/?br\s*\/?>/gi, ' ')
+fn without_br(t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+{
+  let mut out: String = string_with_capacity(hi - lo);
+  let mut s: i64 = lo;
+  let mut p: i64 = lo;
+  while p < hi
+    invariant lo <= s && s <= p && p <= hi
+    decreases hi - p
+  {
+    if t[p] == 60 {
+      let e: i64 = br_end(t, p, hi);
+      if e > 0 {
+        out = push_sub(move out, t, s, p);
+        out = append(move out, " ");
+        p = e;
+        s = e;
+        continue;
+      }
+    }
+    p = p + 1;
+  }
+  out = push_sub(move out, t, s, hi);
+  return move out;
+}
+
+// a == t[lo..hi]
+fn same_text(a: str, t: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result ==> len(a) == hi - lo
+{
+  return len(a) == hi - lo && is_prefix_of(t, lo, hi, a);
+}
+
+fn has_item(items: Vec<String>, t: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+{
+  let mut k: i64 = 0;
+  while k < len(items)
+    invariant 0 <= k && k <= len(items)
+    decreases len(items) - k
+  {
+    if same_text(vec_get::<String>(items, k), t, lo, hi) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+fn chip_block(t: str, lines: [i64], from: i64, to: i64) -> Chips ! alloc
+  requires len(t) <= MAX_TEXT && len(lines) % 2 == 0 && len(lines) <= 2 * len(t) + 2
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(t)
+  requires forall k in 1..len(lines): lines[k - 1] <= lines[k]
+  requires 0 <= from && from <= to && 2 * to <= len(lines)
+  ensures from <= result.end && result.end <= to
+  ensures len(result.items) <= 3
+  ensures len(result.items) > 0 ==> result.end > from
+{
+  let mut items: Vec<String> = vec_new::<String>();
+  let mut end: i64 = from;
+  let mut k: i64 = from;
+  while k < to
+    invariant from <= k && k <= to && from <= end && end <= k
+    invariant len(items) <= k - from
+    invariant len(items) > 0 ==> end > from
+    decreases to - k
+  {
+    let lo: i64 = trim_lo(t, lines[2 * k], lines[2 * k + 1]);
+    let hi: i64 = trim_hi(t, lo, lines[2 * k + 1]);
+    if lo == hi {
+      if len(items) > 0 {
+        break;
+      }
+      k = k + 1;
+      continue;
+    }
+    let raw: String = without_br(t, lo, hi);
+    if len(raw) > MAX_TEXT {
+      break;
+    }
+    let rn: i64 = len(raw);
+    let rl: i64 = trim_lo(raw, 0, rn);
+    let rh: i64 = trim_hi(raw, rl, rn);
+    if rl == rh {
+      if len(items) > 0 {
+        end = k + 1;
+      }
+      k = k + 1;
+      continue;
+    }
+    let p: i64 = chip_bullet_end(raw, rl, rh);
+    let mut ql: i64 = p + open_quote_len(raw, p, rh);
+    let mut qh: i64 = rh;
+    let c: i64 = close_quote_len(raw, p, rh);
+    if c > 0 && rh - c >= ql {
+      qh = rh - c;
+    }
+    ql = trim_lo(raw, ql, qh);
+    qh = trim_hi(raw, ql, qh);
+    if ql == qh || units(raw, ql, qh) > 60 || has_byte(raw, ql, qh, 96) || is_heading(raw, ql, qh) {
+      break;
+    }
+    if !has_item(items, raw, ql, qh) {
+      items = vec_push::<String>(move items, sub_string(raw, ql, qh));
+    }
+    end = k + 1;
+    k = k + 1;
+  }
+  vec_truncate::<String>(inout items, 3);
+  return Chips { end: end, items: move items };
+}
+
+// ------------------------------------------------------------------ report block (REPORT_HEADINGS ko + en)
+// Label k (0..5: ko verified, unverified, remaining, en verified, unverified, remaining) has label_words(k) words.
+fn label_words(k: i64) -> i64
+  ensures 1 <= result && result <= 3
+{
+  if k == 1 {
+    return 3;
+  }
+  if k == 2 || k == 4 {
+    return 2;
+  }
+  return 1;
+}
+
+// Word w of label k. English words are lower case (the label regex has the i flag).
+fn label_word(k: i64, w: i64) -> str
+  ensures len(result) <= 9
+{
+  if k == 0 && w == 0 {
+    return "확인함";
+  }
+  if k == 1 && w == 0 {
+    return "확인";
+  }
+  if k == 1 && w == 1 {
+    return "못";
+  }
+  if k == 1 && w == 2 {
+    return "함";
+  }
+  if k == 2 && w == 0 {
+    return "남은";
+  }
+  if k == 2 && w == 1 {
+    return "일";
+  }
+  if k == 3 && w == 0 {
+    return "verified";
+  }
+  if k == 4 && w == 0 {
+    return "not";
+  }
+  if k == 4 && w == 1 {
+    return "verified";
+  }
+  return "remaining";
+}
+
+// (?:\*\*|__)? at p
+fn bold_end(t: str, p: i64, hi: i64) -> i64
+  requires 0 <= p && p <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures result == p || (result == p + 2 && result <= hi)
+{
+  if eq_at(t, p, hi, "**") || eq_at(t, p, hi, "__") {
+    return p + 2;
+  }
+  return p;
+}
+
+// [:：] at p: its end, else -1.
+fn colon_end(t: str, p: i64, hi: i64) -> i64
+  requires 0 <= p && p <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures result == -1 || (p < result && result <= hi && result <= p + 3)
+{
+  if p < hi && t[p] == 58 {
+    return p + 1;
+  }
+  if eq_at(t, p, hi, "：") {
+    return p + 3;
+  }
+  return -1;
+}
+
+// label(word) = ^(?:\*\*|__)?\s*W1\s*W2..\s*(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s* (i): the match end, else -1.
+fn label_end(t: str, lo: i64, hi: i64, k: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures result == -1 || (lo < result && result <= hi)
+{
+  let mut p: i64 = trim_lo(t, bold_end(t, lo, hi), hi);
+  let mut w: i64 = 0;
+  let nw: i64 = label_words(k);
+  while w < nw
+    invariant 0 <= w && w <= nw && lo <= p && p <= hi
+    decreases nw - w
+  {
+    let word: str = label_word(k, w);
+    if w > 0 {
+      p = trim_lo(t, p, hi);
+    }
+    if !eq_at_ci(t, p, hi, word) {
+      return -1;
+    }
+    p = p + len(word);
+    w = w + 1;
+  }
+  p = trim_lo(t, bold_end(t, trim_lo(t, p, hi), hi), hi);
+  p = colon_end(t, p, hi);
+  if p < 0 {
+    return -1;
+  }
+  return trim_lo(t, bold_end(t, trim_lo(t, p, hi), hi), hi);
+}
+
+// /^(?:[-*•·▪◦]\s+|\d+[.)]\s+)/
+fn report_bullet_end(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures lo <= result && result <= hi
+{
+  let w: i64 = bullet_len(t, lo, hi);
+  if w > 0 {
+    if lo + w < hi && is_space(t[lo + w]) {
+      return trim_lo(t, lo + w, hi);
+    }
+    return lo;
+  }
+  return number_end(t, lo, hi);
+}
+
+// `.` stops at a line terminator: CR, U+2028, U+2029 (LF never reaches a line).
+fn is_terminator(t: str, p: i64, hi: i64) -> bool
+  requires 0 <= p && p < hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures t[p] == 13 ==> result
+{
+  // U+2028 / U+2029 = E2 80 A8 / E2 80 A9
+  return t[p] == 13 || (p + 2 < hi && t[p] == 226 && t[p + 1] == 128 && (t[p + 2] == 168 || t[p + 2] == 169));
+}
+
+// .replace(/\*\*(.+?)\*\*/g, '$1')
+fn unbold(t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+{
+  let mut out: String = string_with_capacity(hi - lo);
+  let mut s: i64 = lo;
+  let mut p: i64 = lo;
+  while p + 1 < hi
+    invariant lo <= s && s <= p && p <= hi
+    decreases hi - p
+  {
+    if t[p] == 42 && t[p + 1] == 42 {
+      let mut q: i64 = p + 2;
+      let mut e: i64 = -1;
+      while q < hi
+        invariant p + 2 <= q && q <= hi
+        invariant e == -1
+        decreases hi - q
+      {
+        if q > p + 2 && q + 1 < hi && t[q] == 42 && t[q + 1] == 42 {
+          e = q;
+          break;
+        }
+        if is_terminator(t, q, hi) {
+          break;
+        }
+        q = q + 1;
+      }
+      if e >= 0 {
+        out = push_sub(move out, t, s, p);
+        out = push_sub(move out, t, p + 2, e);
+        p = e + 2;
+        s = p;
+        continue;
+      }
+    }
+    p = p + 1;
+  }
+  out = push_sub(move out, t, s, hi);
+  return move out;
+}
+
+// .replace(/`([^`]+)`/g, '$1')
+fn uncode(t: str) -> String ! alloc
+  requires len(t) <= MAX_TEXT
+{
+  let n: i64 = len(t);
+  let mut out: String = string_with_capacity(n);
+  let mut s: i64 = 0;
+  let mut p: i64 = 0;
+  while p < n
+    invariant 0 <= s && s <= p && p <= n
+    decreases n - p
+  {
+    if t[p] == 96 {
+      let mut q: i64 = p + 1;
+      while q < n && t[q] != 96
+        invariant p < q && q <= n
+        decreases n - q
+      {
+        q = q + 1;
+      }
+      if q == n {
+        break;
+      }
+      if q > p + 1 {
+        out = push_sub(move out, t, s, p);
+        out = push_sub(move out, t, p + 1, q);
+        p = q + 1;
+        s = p;
+        continue;
+      }
+    }
+    p = p + 1;
+  }
+  out = push_sub(move out, t, s, n);
+  return move out;
+}
+
+// content.length > 200 ? `${content.slice(0, 200)}…` : content, on UTF-16 units (KD-2 at a split pair).
+fn cut_200(t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+{
+  if units(t, lo, hi) <= 200 {
+    return sub_string(t, lo, hi);
+  }
+  let mut p: i64 = lo;
+  let mut n: i64 = 0;
+  while p < hi
+    invariant lo <= p && p <= hi && 0 <= n && n <= 200
+    decreases hi - p
+  {
+    let c: i64 = t[p];
+    let mut w: i64 = 1;
+    if c >= 240 {
+      w = 2;
+    }
+    if n + w > 200 {
+      break;
+    }
+    n = n + w;
+    p = p + char_len(c);
+    if p > hi {
+      p = hi;
+    }
+  }
+  let mut out: String = string_with_capacity(p - lo + 3);
+  out = push_sub(move out, t, lo, p);
+  out = append(move out, "…");
+  return move out;
+}
+
+// field f (0 verified, 1 unverified, 2 remaining) gets content[cl..ch] when it has fewer than 6 items.
+fn report_block(t: str, lines: [i64], from: i64, to: i64) -> ReportRead ! alloc
+  requires len(t) <= MAX_TEXT && len(lines) % 2 == 0 && len(lines) <= 2 * len(t) + 2
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(t)
+  requires forall k in 1..len(lines): lines[k - 1] <= lines[k]
+  requires 0 <= from && from <= to && 2 * to <= len(lines)
+  ensures from <= result.end && result.end <= to
+  ensures len(result.verified) <= 6 && len(result.unverified) <= 6 && len(result.remaining) <= 6
+  ensures result.present == (len(result.verified) + len(result.unverified) + len(result.remaining) > 0)
+  ensures result.end == from ==> len(result.keep) == 0
+  ensures len(result.keep) <= 2
+  ensures forall j in 0..len(result.keep): from <= result.keep[j] && result.keep[j] < result.end
+{
+  let mut verified: Vec<String> = vec_new::<String>();
+  let mut unverified: Vec<String> = vec_new::<String>();
+  let mut remaining: Vec<String> = vec_new::<String>();
+  let mut current: i64 = -1;
+  let mut end: i64 = from;
+  let mut lead: Vec<i64> = vec_new::<i64>();
+  let mut k: i64 = from;
+  while k < to
+    invariant from <= k && k <= to && from <= end && end <= k
+    invariant -1 <= current && current <= 2
+    invariant len(verified) <= 6 && len(unverified) <= 6 && len(remaining) <= 6
+    invariant len(lead) <= 2
+    invariant forall j in 0..len(lead): from <= lead[j] && lead[j] < k
+    invariant current == -1 ==> end == from
+    invariant current >= 0 ==> forall j in 0..len(lead): lead[j] < end
+    decreases to - k
+  {
+    let lo: i64 = trim_lo(t, lines[2 * k], lines[2 * k + 1]);
+    let hi: i64 = trim_hi(t, lo, lines[2 * k + 1]);
+    if lo == hi {
+      k = k + 1;
+      continue;
+    }
+    let p: i64 = report_bullet_end(t, lo, hi);
+    let mut found: i64 = -1;
+    let mut cs: i64 = p;
+    let mut j: i64 = 0;
+    while j < 6
+      invariant 0 <= j && j <= 6 && p <= cs && cs <= hi
+      invariant found == -1 || (0 <= found && found < 6)
+      decreases 6 - j
+    {
+      let e: i64 = label_end(t, p, hi, j);
+      if e >= 0 {
+        found = j;
+        cs = e;
+        break;
+      }
+      j = j + 1;
+    }
+    if found < 0 && current < 0 && len(lead) < 2 && units(t, lo, hi) <= 120 {
+      lead = vec_push::<i64>(move lead, k);
+      k = k + 1;
+      continue;
+    }
+    if found < 0 && (current < 0 || p == lo) {
+      break;
+    }
+    if found >= 0 {
+      current = found % 3;
+    }
+    end = k + 1;
+    let plain: String = unbold(t, cs, hi);
+    if len(plain) > MAX_TEXT {
+      break;
+    }
+    let content: String = uncode(plain);
+    if len(content) > MAX_TEXT {
+      break;
+    }
+    let cn: i64 = len(content);
+    let cl: i64 = trim_lo(content, 0, cn);
+    let ch: i64 = trim_hi(content, cl, cn);
+    if current >= 0 && ch > cl {
+      if current == 0 && len(verified) < 6 {
+        verified = vec_push::<String>(move verified, cut_200(content, cl, ch));
+      } else if current == 1 && len(unverified) < 6 {
+        unverified = vec_push::<String>(move unverified, cut_200(content, cl, ch));
+      } else if current == 2 && len(remaining) < 6 {
+        remaining = vec_push::<String>(move remaining, cut_200(content, cl, ch));
+      }
+    }
+    k = k + 1;
+  }
+  let present: bool = len(verified) + len(unverified) + len(remaining) > 0;
+  if end == from {
+    vec_truncate::<i64>(inout lead, 0);
+  }
+  return ReportRead { end: end, verified: move verified, unverified: move unverified, remaining: move remaining, present: present, keep: move lead };
+}
+
+// ------------------------------------------------------------------ memory block (common-memory.ts CANDIDATE_LINE)
+fn candidate_word(k: i64) -> str
+  ensures len(result) <= 12
+{
+  if k == 0 {
+    return "전역";
+  }
+  if k == 1 {
+    return "프로젝트";
+  }
+  if k == 2 {
+    return "이 대화";
+  }
+  if k == 3 {
+    return "대화";
+  }
+  if k == 4 {
+    return "규칙";
+  }
+  if k == 5 {
+    return "global";
+  }
+  if k == 6 {
+    return "project";
+  }
+  if k == 7 {
+    return "session";
+  }
+  if k == 8 {
+    return "conversation";
+  }
+  return "rules";
+}
+
+// CANDIDATE_LINE.test(line). Every part is greedy and never has to give back: the bullet needs white space after it
+// (so `**` is the bold), the bracket matches iff a `]` follows the `~`, and `(.*)$` only needs no line terminator in
+// the rest.
+fn has_candidate_prefix(t: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+{
+  let mut p: i64 = trim_lo(t, lo, hi);
+  let bw: i64 = candidate_bullet_len(t, p, hi);
+  if bw > 0 && p + bw < hi && is_space(t[p + bw]) {
+    p = trim_lo(t, p + bw, hi);
+  }
+  p = trim_lo(t, bold_end(t, p, hi), hi);
+  let mut k: i64 = 0;
+  let mut e: i64 = -1;
+  while k < 10
+    invariant 0 <= k && k <= 10
+    invariant e == -1 || (p <= e && e <= hi)
+    decreases 10 - k
+  {
+    let word: str = candidate_word(k);
+    if eq_at_ci(t, p, hi, word) {
+      e = p + len(word);
+      break;
+    }
+    k = k + 1;
+  }
+  if e < 0 {
+    return false;
+  }
+  p = trim_lo(t, e, hi);
+  if p < hi && t[p] == 91 {
+    let q: i64 = trim_lo(t, p + 1, hi);
+    if q < hi && t[q] == 126 {
+      let mut r: i64 = q + 1;
+      while r < hi && t[r] != 93
+        invariant q < r && r <= hi
+        decreases hi - r
+      {
+        r = r + 1;
+      }
+      if r < hi {
+        p = trim_lo(t, r + 1, hi);
+      }
+    }
+  }
+  p = trim_lo(t, bold_end(t, p, hi), hi);
+  p = colon_end(t, p, hi);
+  if p < 0 {
+    return false;
+  }
+  p = trim_lo(t, bold_end(t, trim_lo(t, p, hi), hi), hi);
+  while p < hi
+    invariant lo <= p && p <= hi
+    decreases hi - p
+  {
+    if is_terminator(t, p, hi) {
+      return false;
+    }
+    p = p + 1;
+  }
+  return true;
+}
+
+// [-*•·] (the candidate bullet has no ▪ ◦)
+fn candidate_bullet_len(t: str, p: i64, hi: i64) -> i64
+  requires 0 <= p && p <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures 0 <= result && result <= hi - p && result <= 3
+{
+  if p >= hi {
+    return 0;
+  }
+  if t[p] == 45 || t[p] == 42 {
+    return 1;
+  }
+  if eq_at(t, p, hi, "•") {
+    return 3;
+  }
+  if eq_at(t, p, hi, "·") {
+    return 2;
+  }
+  return 0;
+}
+
+fn memory_block(t: str, lines: [i64], from: i64, to: i64) -> Chips ! alloc
+  requires len(t) <= MAX_TEXT && len(lines) % 2 == 0 && len(lines) <= 2 * len(t) + 2
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(t)
+  requires forall k in 1..len(lines): lines[k - 1] <= lines[k]
+  requires 0 <= from && from <= to && 2 * to <= len(lines)
+  ensures from <= result.end && result.end <= to
+  ensures len(result.items) <= result.end - from
+{
+  let mut items: Vec<String> = vec_new::<String>();
+  let mut end: i64 = from;
+  let mut k: i64 = from;
+  while k < to
+    invariant from <= k && k <= to && from <= end && end <= k
+    invariant len(items) <= end - from
+    decreases to - k
+  {
+    let lo: i64 = lines[2 * k];
+    let hi: i64 = lines[2 * k + 1];
+    if trim_hi(t, lo, hi) == lo {
+      if end > from {
+        break;
+      }
+      k = k + 1;
+      continue;
+    }
+    if has_candidate_prefix(t, lo, hi) {
+      end = k + 1;
+      items = vec_push::<String>(move items, sub_string(t, lo, hi));
+    } else if end > from && has_text(t, lo, hi, "LAIR_MEMORY") {
+      end = k + 1;
+    } else {
+      break;
+    }
+    k = k + 1;
+  }
+  return Chips { end: end, items: move items };
+}
+
+// t[lo..hi].includes(lit)
+fn has_text(t: str, lo: i64, hi: i64, lit: str) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT && 1 <= len(lit) && len(lit) <= 64
+  ensures result ==> hi - lo >= len(lit)
+{
+  let mut p: i64 = lo;
+  while p + len(lit) <= hi
+    invariant lo <= p && p <= hi
+    decreases hi - p
+  {
+    if eq_at(t, p, hi, lit) {
+      return true;
+    }
+    p = p + 1;
+  }
+  return false;
+}
+
+// ------------------------------------------------------------------ splitReply
+// The next mark's line after mark i, or the line count.
+fn block_to(marks: [i64], i: i64, n: i64) -> i64
+  requires 0 <= i && 2 * i + 1 < len(marks) && len(marks) % 2 == 0
+  ensures (2 * i + 2 < len(marks) && result == marks[2 * i + 2]) || (2 * i + 2 >= len(marks) && result == n)
+{
+  if 2 * i + 2 < len(marks) {
+    return marks[2 * i + 2];
+  }
+  return n;
+}
+
+fn split_reply(t: str) -> Split ! alloc
+  requires len(t) <= MAX_TEXT
+  ensures len(result.suggestions) <= 3
+  ensures len(result.verified) <= 6 && len(result.unverified) <= 6 && len(result.remaining) <= 6
+{
+  let lines: Vec<i64> = line_bounds(t);
+  let sc: Scan = scan(t, lines);
+  let marks: Vec<i64> = move sc.marks;
+  if len(marks) == 0 {
+    return Split { body: sub_string(t, 0, len(t)), suggestions: vec_new::<String>(), has_report: false, verified: vec_new::<String>(), unverified: vec_new::<String>(), remaining: vec_new::<String>(), memory: vec_new::<String>() };
+  }
+  return split_marked(t, lines, marks);
+}
+
+// k is one of v's entries
+fn listed(v: [i64], k: i64) -> bool
+  ensures result == (exists j in 0..len(v): v[j] == k)
+{
+  let mut j: i64 = 0;
+  while j < len(v)
+    invariant 0 <= j && j <= len(v)
+    invariant forall q in 0..j: v[q] != k
+    decreases len(v) - j
+  {
+    if v[j] == k {
+      return true;
+    }
+    j = j + 1;
+  }
+  return false;
+}
+
+// splitReply after the scan, one pass over the marks: each block sets its field (the last block of a kind wins) and
+// keep gets 0 for the delimiter line and the block's lines (a report's lead lines stay), 1 for the rest.
+// Blocks never overlap, so this is the TS order (chips, reports + kept lead lines, memory) in one pass.
+fn split_marked(t: str, lines: [i64], marks: [i64]) -> Split ! alloc
+  requires len(t) <= MAX_TEXT && len(lines) % 2 == 0 && len(lines) <= 2 * len(t) + 2
+  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(t)
+  requires forall k in 1..len(lines): lines[k - 1] <= lines[k]
+  requires len(marks) % 2 == 0 && len(marks) <= len(lines)
+  requires forall j in 0..len(marks): (j % 2 == 0 ==> 0 <= marks[j] && 2 * marks[j] < len(lines))
+  requires forall j in 2..len(marks): (j % 2 == 0 ==> marks[j - 2] < marks[j])
+  ensures len(result.suggestions) <= 3
+  ensures len(result.verified) <= 6 && len(result.unverified) <= 6 && len(result.remaining) <= 6
+{
+  let n: i64 = len(lines) / 2;
+  let nm: i64 = len(marks) / 2;
+  let mut keep: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout keep, n);
+  let mut suggestions: Vec<String> = vec_new::<String>();
+  let mut has_report: bool = false;
+  let mut verified: Vec<String> = vec_new::<String>();
+  let mut unverified: Vec<String> = vec_new::<String>();
+  let mut remaining: Vec<String> = vec_new::<String>();
+  let mut memory: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < nm
+    invariant 0 <= i && i <= nm && len(keep) <= n
+    invariant i < nm ==> len(keep) <= marks[2 * i]
+    invariant len(suggestions) <= 3
+    invariant len(verified) <= 6 && len(unverified) <= 6 && len(remaining) <= 6
+    decreases nm - i
+  {
+    let m: i64 = marks[2 * i];
+    let d: i64 = marks[2 * i + 1];
+    let to: i64 = block_to(marks, i, n);
+    while len(keep) < m
+      invariant len(keep) <= m
+      decreases m - len(keep)
+    {
+      keep = vec_push::<i64>(move keep, 1);
+    }
+    keep = vec_push::<i64>(move keep, 0);
+    let from: i64 = m + 1;
+    let mut end: i64 = from;
+    let mut lead: Vec<i64> = vec_new::<i64>();
+    if d == 1 {
+      let c: Chips = chip_block(t, lines, from, to);
+      end = c.end;
+      let got_suggestions: Vec<String> = move c.items;
+      suggestions = move got_suggestions;
+    } else if d == 2 {
+      let r: ReportRead = report_block(t, lines, from, to);
+      end = r.end;
+      has_report = r.present;
+      let got_lead: Vec<i64> = move r.keep;
+      lead = move got_lead;
+      let got_verified: Vec<String> = move r.verified;
+      verified = move got_verified;
+      let got_unverified: Vec<String> = move r.unverified;
+      unverified = move got_unverified;
+      let got_remaining: Vec<String> = move r.remaining;
+      remaining = move got_remaining;
+    } else {
+      let c: Chips = memory_block(t, lines, from, to);
+      end = c.end;
+      let got_memory: Vec<String> = move c.items;
+      memory = move got_memory;
+    }
+    let mut k: i64 = from;
+    while k < end
+      invariant from <= k && k <= end && end <= to && len(keep) == k
+      decreases end - k
+    {
+      if listed(lead, k) {
+        keep = vec_push::<i64>(move keep, 1);
+      } else {
+        keep = vec_push::<i64>(move keep, 0);
+      }
+      k = k + 1;
+    }
+    i = i + 1;
+  }
+  while len(keep) < n
+    invariant len(keep) <= n
+    decreases n - len(keep)
+  {
+    keep = vec_push::<i64>(move keep, 1);
+  }
+  return Split { body: join_lines(t, lines, 0, n, keep), suggestions: move suggestions, has_report: has_report, verified: move verified, unverified: move unverified, remaining: move remaining, memory: move memory };
+}
+
+// ---------------------------------------------------------------- ENTRIES
+// visibleReply(text) with the default streaming = false.
+const RETIRED: i64 = 0;
+
+pub fn retired_index(is_string: bool, value: str) -> i64
+  ensures !is_string ==> result == -1
+  ensures result == -1
+{
+  // the table holds the RetiredEngineId placeholder 'none' and the walk covers the first RETIRED (0) entries
+  let names: [str; 1] = ["none"];
+  if !is_string {
+    return -1;
+  }
+  let mut k: i64 = 0;
+  while k < RETIRED
+    invariant 0 <= k && k <= RETIRED
+    decreases RETIRED - k
+  {
+    if string_eq(value, names[k]) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+pub fn engine_label(k: i64) -> String ! alloc
+  requires 0 <= k && k < ENGINES
+  ensures len(result) >= 4
+  ensures k == 2 ==> len(result) == 11
+{
+  let labels: [str; 10] = ["Codex", "Claude", "Antigravity", "Grok", "OpenCode", "Kiro", "Qwen Code", "Gemini CLI",
+                           "GitHub Copilot", "Cursor"];
+  return string_from(labels[k]);
+}
+
+pub fn retired_label(name: str, language: i64) -> String ! alloc
+  requires 0 <= language && language < 2
+  requires len(name) <= 1099511627000
+  ensures language == 0 ==> len(result) == len(name) + 12
+  ensures language == 1 ==> len(result) == len(name) + 10
+  ensures forall q in 0..len(name): result[q] == name[q]
+{
+  let mut s: String = string_from(name);
+  if language == 0 {
+    s = string_push_str(move s, "(지원 끝)");
+  } else {
+    s = string_push_str(move s, " (retired)");
+  }
+  return move s;
+}
+
+pub fn origin_label(id: str, language: i64) -> String ! alloc
+  requires 0 <= language && language < 2
+  ensures len(id) > 8 ==> (len(result) == len(id) && (forall q in 0..len(id): result[q] == id[q]))
+  ensures len(id) < 3 ==> (len(result) == len(id) && (forall q in 0..len(id): result[q] == id[q]))
+  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114 && language == 0) ==> len(result) == 11
+  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114 && language == 1) ==> len(result) == 17
+  ensures (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> len(result) == 11
+{
+  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
+  let mut k: i64 = 0;
+  while k < 10
+    invariant 0 <= k && k <= 10
+    invariant (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> k <= 2
+    decreases 10 - k
+  {
+    if string_eq(id, names[k]) {
+      return engine_label(k);
+    }
+    k = k + 1;
+  }
+  let r: i64 = retired_index(true, id);
+  if r >= 0 {
+    // RETIRED_ENGINE_LABELS in RETIRED_ENGINE_IDS order (the placeholder 'none' -> '')
+    let retired_labels: [str; 1] = [""];
+    return retired_label(retired_labels[r], language);
+  }
+  if string_eq(id, "lair") {
+    if language == 0 {
+      return string_from("운영 Lair");
+    }
+    return string_from("Lair (production)");
+  }
+  return string_from(id);
+}
+const ENGINES: i64 = 10;
+
+// Session Markdown export.
+
+// Length facts used by the section builders.
+fn push_export_text(take builder: String, text: str) -> String ! alloc
+  ensures len(result) >= len(builder)
+  ensures len(builder) + len(text) <= 8 * MAX_TEXT ==> len(result) == len(builder) + len(text)
+{
+  let mut out: String = move builder;
+  if len(out) + len(text) <= 8 * MAX_TEXT {
+    out = string_push_str(move out, text);
+  }
+  return move out;
+}
+struct Range { lo: i64, hi: i64 }
+
+fn label_question_pre() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+fn label_question_mid() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+fn label_question_post() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+fn label_answer_declined() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+fn label_answer_pending() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+fn label_answer_ended() -> i64
+  ensures result == 5
+{
+  return 5;
+}
+
+fn label_kind_command() -> i64
+  ensures result == 6
+{
+  return 6;
+}
+
+fn label_kind_change() -> i64
+  ensures result == 7
+{
+  return 7;
+}
+
+fn label_approval_pending() -> i64
+  ensures result == 8
+{
+  return 8;
+}
+
+fn label_approval_accepted() -> i64
+  ensures result == 9
+{
+  return 9;
+}
+
+fn label_approval_declined() -> i64
+  ensures result == 10
+{
+  return 10;
+}
+
+fn label_approval_expired() -> i64
+  ensures result == 11
+{
+  return 11;
+}
+
+fn label_reply_pre() -> i64
+  ensures result == 12
+{
+  return 12;
+}
+
+fn label_reply_post() -> i64
+  ensures result == 13
+{
+  return 13;
+}
+
+fn label_turn_running() -> i64
+  ensures result == 14
+{
+  return 14;
+}
+
+fn label_turn_waiting() -> i64
+  ensures result == 15
+{
+  return 15;
+}
+
+fn label_turn_stopping() -> i64
+  ensures result == 16
+{
+  return 16;
+}
+
+fn label_turn_completed() -> i64
+  ensures result == 17
+{
+  return 17;
+}
+
+fn label_turn_failed() -> i64
+  ensures result == 18
+{
+  return 18;
+}
+
+fn label_turn_interrupted() -> i64
+  ensures result == 19
+{
+  return 19;
+}
+
+fn label_turn_unknown() -> i64
+  ensures result == 20
+{
+  return 20;
+}
+
+fn label_reason_interrupted() -> i64
+  ensures result == 21
+{
+  return 21;
+}
+
+fn label_reason_unknown() -> i64
+  ensures result == 22
+{
+  return 22;
+}
+
+fn label_reason_failed() -> i64
+  ensures result == 23
+{
+  return 23;
+}
+
+fn label_attachments() -> i64
+  ensures result == 24
+{
+  return 24;
+}
+
+fn label_attachment_copy() -> i64
+  ensures result == 25
+{
+  return 25;
+}
+
+fn label_steers() -> i64
+  ensures result == 26
+{
+  return 26;
+}
+
+fn label_approvals() -> i64
+  ensures result == 27
+{
+  return 27;
+}
+
+fn label_report() -> i64
+  ensures result == 28
+{
+  return 28;
+}
+
+fn label_changes() -> i64
+  ensures result == 29
+{
+  return 29;
+}
+
+fn label_results() -> i64
+  ensures result == 30
+{
+  return 30;
+}
+
+fn label_result_changed() -> i64
+  ensures result == 31
+{
+  return 31;
+}
+
+fn label_delegations() -> i64
+  ensures result == 32
+{
+  return 32;
+}
+
+fn label_memories() -> i64
+  ensures result == 33
+{
+  return 33;
+}
+
+fn label_report_verified() -> i64
+  ensures result == 34
+{
+  return 34;
+}
+
+fn label_report_unverified() -> i64
+  ensures result == 35
+{
+  return 35;
+}
+
+fn label_report_remaining() -> i64
+  ensures result == 36
+{
+  return 36;
+}
+
+fn label_change_added() -> i64
+  ensures result == 37
+{
+  return 37;
+}
+
+fn label_change_deleted() -> i64
+  ensures result == 38
+{
+  return 38;
+}
+
+fn label_change_renamed() -> i64
+  ensures result == 39
+{
+  return 39;
+}
+
+fn label_change_modified() -> i64
+  ensures result == 40
+{
+  return 40;
+}
+
+fn label_delegation_running() -> i64
+  ensures result == 41
+{
+  return 41;
+}
+
+fn label_delegation_completed() -> i64
+  ensures result == 42
+{
+  return 42;
+}
+
+fn label_delegation_failed() -> i64
+  ensures result == 43
+{
+  return 43;
+}
+
+fn label_delegation_timeout() -> i64
+  ensures result == 44
+{
+  return 44;
+}
+
+fn label_delegation_stopped() -> i64
+  ensures result == 45
+{
+  return 45;
+}
+
+fn label_delegation_interrupted() -> i64
+  ensures result == 46
+{
+  return 46;
+}
+
+fn label_delegation_unknown() -> i64
+  ensures result == 47
+{
+  return 47;
+}
+
+fn label_compaction_pre() -> i64
+  ensures result == 48
+{
+  return 48;
+}
+
+fn label_compaction_mid1() -> i64
+  ensures result == 49
+{
+  return 49;
+}
+
+fn label_compaction_mid2() -> i64
+  ensures result == 50
+{
+  return 50;
+}
+
+fn label_compaction_post() -> i64
+  ensures result == 51
+{
+  return 51;
+}
+
+fn label_trigger_auto() -> i64
+  ensures result == 52
+{
+  return 52;
+}
+
+fn label_trigger_manual() -> i64
+  ensures result == 53
+{
+  return 53;
+}
+
+fn label_untitled() -> i64
+  ensures result == 54
+{
+  return 54;
+}
+
+fn label_no_folder() -> i64
+  ensures result == 55
+{
+  return 55;
+}
+
+fn label_folder_pre() -> i64
+  ensures result == 56
+{
+  return 56;
+}
+
+fn label_folder_post() -> i64
+  ensures result == 57
+{
+  return 57;
+}
+
+fn label_included() -> i64
+  ensures result == 58
+{
+  return 58;
+}
+
+fn line_end(text: str, start: i64, limit: i64) -> i64
+  requires 0 <= start && start <= limit && limit <= len(text)
+  ensures start <= result && result <= limit
+{
+  let mut end: i64 = start;
+  while end < limit && text[end] != 10
+    invariant start <= end && end <= limit
+    decreases limit - end
+  {
+    end = end + 1;
+  }
+  return end;
+}
+
+fn first_bounds(text: str) -> Range
+  ensures 0 <= result.lo && result.lo <= result.hi && result.hi <= len(text)
+{
+  let mut start: i64 = 0;
+  while start < len(text)
+    invariant 0 <= start && start <= len(text)
+    decreases len(text) - start
+  {
+    let end: i64 = line_end(text, start, len(text));
+    let lo: i64 = trim_lo(text, start, end);
+    if lo < end {
+      return Range { lo: lo, hi: trim_hi(text, lo, end) };
+    }
+    if end == len(text) {
+      return Range { lo: end, hi: end };
+    }
+    start = end + 1;
+  }
+  return Range { lo: start, hi: start };
+}
+
+fn cut_units(text: str, lo: i64, hi: i64, maximum: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(text)
+  ensures lo <= result && result <= hi
+{
+  let mut end: i64 = lo;
+  let mut count: i64 = 0;
+  while end < hi
+    invariant lo <= end && end <= hi
+    invariant 0 <= count && count <= 2 * (end - lo)
+    decreases hi - end
+  {
+    let byte: i64 = text[end];
+    let mut width: i64 = 1;
+    let mut units: i64 = 1;
+    if byte >= 240 {
+      width = 4;
+      units = 2;
+    } else if byte >= 224 {
+      width = 3;
+    } else if byte >= 192 {
+      width = 2;
+    }
+    if count + units > maximum || end + width > hi {
+      return end;
+    }
+    count = count + units;
+    end = end + width;
+  }
+  return end;
+}
+
+fn push_range(take builder: String, text: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(text)
+  ensures lo == hi ==> len(result) == len(builder)
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  if lo == hi { return move out; }
+  if is_char_boundary(text, lo) && is_char_boundary(text, hi) && len(out) + hi - lo <= 8 * MAX_TEXT {
+    out = string_push_str(move out, subview(text, lo, hi));
+  }
+  return move out;
+}
+
+fn push_first_line(take builder: String, text: str, maximum: i64) -> String ! alloc
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  let bounds: Range = first_bounds(text);
+  let start: i64 = bounds.lo;
+  let mut end: i64 = cut_units(text, start, bounds.hi, maximum);
+  if maximum < 0 {
+    let shifted: i64 = bounds.hi - start + maximum;
+    end = start;
+    if shifted > 0 && len(text) <= MAX_TEXT {
+      end = cut_units(text, start, bounds.hi, units(text, start, bounds.hi) + maximum);
+    }
+  }
+  out = push_range(move out, text, start, end);
+  if maximum < 0 || end < bounds.hi {
+    out = push_export_text(move out, "…");
+  }
+  return move out;
+}
+
+fn push_block(take builder: String, text: str) -> String ! alloc
+  ensures len(text) == 0 ==> len(result) == len(builder)
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  if len(text) == 0 { return move out; }
+  let end: i64 = trim_hi(text, 0, len(text));
+  let mut start: i64 = 0;
+  let mut odd: bool = false;
+  while start < end
+    invariant 0 <= start && start <= end
+    invariant len(out) >= len(builder)
+    decreases end - start
+  {
+    let line: i64 = line_end(text, start, end);
+    let lo: i64 = trim_lo(text, start, line);
+    if line - lo >= 3 && ((text[lo] == 96 && text[lo+1] == 96 && text[lo+2] == 96) ||
+      (text[lo] == 126 && text[lo+1] == 126 && text[lo+2] == 126)) {
+      odd = !odd;
+    }
+    start = line;
+    if line < end {
+      start = line + 1;
+    }
+  }
+  out = push_range(move out, text, 0, end);
+  if odd {
+    out = push_export_text(move out, "\n```");
+  }
+  return move out;
+}
+
+fn push_code_parts(take builder: String, text: str, lo: i64, hi: i64, ellipsis: bool) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(text)
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  let mut i: i64 = lo;
+  let mut wide: bool = false;
+  while i < hi
+    invariant lo <= i && i <= hi
+    invariant len(out) >= len(builder)
+    decreases hi - i
+  {
+    if text[i] == 96 {
+      wide = true;
+    }
+    i = i + 1;
+  }
+  if wide {
+    out = push_export_text(move out, "`` ");
+  } else {
+    out = push_export_text(move out, "`");
+  }
+  i = lo;
+  let mut start: i64 = lo;
+  while i < hi
+    invariant lo <= start && start <= i && i <= hi
+    invariant len(out) >= len(builder)
+    decreases hi - i
+  {
+    if text[i] == 10 {
+      out = push_range(move out, text, start, i);
+      out = push_export_text(move out, " ");
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  out = push_range(move out, text, start, hi);
+  if ellipsis {
+    out = push_export_text(move out, "…");
+  }
+  if wide {
+    out = push_export_text(move out, " ``");
+  } else {
+    out = push_export_text(move out, "`");
+  }
+  return move out;
+}
+
+fn push_code_span(take out: String, text: str) -> String ! alloc
+  ensures len(result) >= len(out)
+{
+  return push_code_parts(move out, text, 0, len(text), false);
+}
+
+fn push_command(take out: String, text: str) -> String ! alloc
+  ensures len(result) >= len(out)
+{
+  let bounds: Range = first_bounds(text);
+  let end: i64 = cut_units(text, bounds.lo, bounds.hi, 300);
+  return push_code_parts(move out, text, bounds.lo, end, end < bounds.hi);
+}
+
+pub fn first_line(text: str, maximum: i64) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+  ensures len(text) == 0 && maximum < 0 ==> len(result) == 3
+  ensures len(text) == 0 && maximum >= 0 ==> len(result) == 0
+{
+  if len(text) == 0 {
+    if maximum < 0 { return string_from("…"); }
+    return string_new();
+  }
+  let out: String = string_new();
+  return push_first_line(move out, text, maximum);
+}
+
+pub fn block_text(text: str) -> String ! alloc
+  ensures len(text) == 0 ==> len(result) == 0
+  ensures len(text) == 1 && text[0] != 32 && (text[0] < 9 || text[0] > 13) ==> len(result) == 1
+{
+  if len(text) == 1 && !is_space(text[0]) { return string_from(text); }
+  let out: String = string_new();
+  return push_block(move out, text);
+}
+
+pub fn code_span(text: str) -> String ! alloc
+  ensures len(text) == 0 ==> len(result) == 2
+{
+  if len(text) == 0 { return string_from("``"); }
+  let out: String = string_new();
+  return push_code_span(move out, text);
+}
+
+pub fn reply_choice(status: i64, reply: str) -> String ! alloc
+  requires len(reply) <= MAX_TEXT
+  ensures len(reply) == 0 ==> len(result) == 0
+  ensures len(reply) == 1 && 97 <= reply[0] && reply[0] <= 122 ==> len(result) == 1 && result[0] == reply[0]
+{
+  if len(reply) == 0 { return string_new(); }
+  if len(reply) == 1 && 97 <= reply[0] && reply[0] <= 122 { return string_from(reply); }
+  if status >= 0 && status <= 2 {
+    return visible_reply(reply, true);
+  }
+  let split: Split = split_reply(reply);
+  return move split.body;
+}
+
+fn mentioned(path: str, change_paths: Vec<String>) -> bool
+  ensures len(change_paths) == 0 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(change_paths)
+    invariant 0 <= i && i <= len(change_paths)
+    decreases len(change_paths) - i
+  {
+    if string_eq(path, vec_get::<String>(change_paths, i)) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn unmentioned_results(result_paths: Vec<String>, change_paths: Vec<String>) -> Vec<i64> ! alloc
+  ensures len(result) <= len(result_paths)
+  ensures len(change_paths) == 0 ==> len(result) == len(result_paths)
+{
+  let mut indexes: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(result_paths)
+    invariant 0 <= i && i <= len(result_paths)
+    invariant len(indexes) <= i
+    invariant len(change_paths) == 0 ==> len(indexes) == i
+    decreases len(result_paths) - i
+  {
+    if !mentioned(vec_get::<String>(result_paths, i), change_paths) {
+      indexes = vec_push::<i64>(move indexes, i);
+    }
+    i = i + 1;
+  }
+  return move indexes;
+}
+
+fn push_engine(take builder: String, engine: str, language: i64) -> String ! alloc
+  requires 0 <= language && language < 2
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  let name: String = origin_label(engine, language);
+  out = push_export_text(move out, name);
+  return move out;
+}
+
+fn push_report(take builder: String, items: Vec<String>, label_text: str) -> String ! alloc
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  let mut i: i64 = 0;
+  while i < len(items)
+    invariant 0 <= i && i <= len(items)
+    invariant len(out) >= len(builder)
+    decreases len(items) - i
+  {
+    out = push_export_text(move out, "- ");
+    out = push_export_text(move out, label_text);
+    out = push_export_text(move out, ": ");
+    out = push_first_line(move out, vec_get::<String>(items, i), 1000);
+    out = push_export_text(move out, "\n");
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn turn_status_label(raw: str) -> i64
+  ensures result == -1 || (14 <= result && result <= 20)
+{
+  if string_eq(raw, "running") { return label_turn_running() + 0; }
+  if string_eq(raw, "waiting-approval") { return label_turn_running() + 1; }
+  if string_eq(raw, "stopping") { return label_turn_running() + 2; }
+  if string_eq(raw, "completed") { return label_turn_running() + 3; }
+  if string_eq(raw, "failed") { return label_turn_running() + 4; }
+  if string_eq(raw, "interrupted") { return label_turn_running() + 5; }
+  if string_eq(raw, "unknown") { return label_turn_running() + 6; }
+  return -1;
+}
+
+fn change_kind_label(raw: str) -> i64
+  ensures result == -1 || (37 <= result && result <= 40)
+{
+  if string_eq(raw, "added") { return label_change_added() + 0; }
+  if string_eq(raw, "deleted") { return label_change_added() + 1; }
+  if string_eq(raw, "renamed") { return label_change_added() + 2; }
+  if string_eq(raw, "modified") { return label_change_added() + 3; }
+  return -1;
+}
+
+fn push_heading(take builder: String, request: str, engine: str, model: str, language: i64) -> String ! alloc
+  requires 0 <= language && language < 2
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  out = push_export_text(move out, request);
+  if len(engine) > 0 {
+    out = push_export_text(move out, " · ");
+    out = push_engine(move out, engine, language);
+    if len(model) > 0 {
+      out = push_export_text(move out, " ");
+      out = push_export_text(move out, model);
+    }
+  }
+  out = push_export_text(move out, "\n\n");
+  return move out;
+}
+
+fn push_handoff(
+  take builder: String,
+  has_handoff: bool,
+  handoff_from: Vec<String>,
+  handoff_pre: str,
+  handoff_post: str,
+  language: i64
+) -> String ! alloc
+  requires 0 <= language && language < 2
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  if has_handoff {
+    out = push_export_text(move out, handoff_pre);
+    let mut i_handoff_from: i64 = 0;
+    while i_handoff_from < len(handoff_from)
+      invariant 0 <= i_handoff_from && i_handoff_from <= len(handoff_from)
+      invariant len(out) >= len(builder)
+      decreases len(handoff_from) - i_handoff_from
+    {
+      if i_handoff_from > 0 { out = push_export_text(move out, "·"); }
+      out = push_engine(move out, vec_get::<String>(handoff_from, i_handoff_from), language);
+      i_handoff_from = i_handoff_from + 1;
+    }
+    out = push_export_text(move out, handoff_post);
+    out = push_export_text(move out, "\n\n");
+  }
+  return move out;
+}
+
+fn push_prompt(take builder: String, delivery: str, prompt: str, displayed_prompt: str) -> String ! alloc
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  if len(delivery) > 0 {
+    out = push_export_text(move out, delivery);
+    out = push_export_text(move out, "\n\n");
+  }
+  if trim_lo(prompt, 0, len(prompt)) < len(prompt) {
+    out = push_block(move out, displayed_prompt);
+    out = push_export_text(move out, "\n\n");
+  }
+  return move out;
+}
+
+fn push_attachments(
+  take builder: String,
+  attachment_names: Vec<String>,
+  attachment_paths: Vec<String>,
+  attachment_copy: [i64],
+  labels: Vec<String>
+) -> String ! alloc
+  requires len(labels) == 59
+  requires len(attachment_names) == len(attachment_paths)
+  requires len(attachment_names) == len(attachment_copy)
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  if len(attachment_names) > 0 {
+    out = push_export_text(move out, vec_get::<String>(labels, label_attachments()));
+    out = push_export_text(move out, "\n");
+    let mut i_attachment_names: i64 = 0;
+    while i_attachment_names < len(attachment_names)
+      invariant 0 <= i_attachment_names && i_attachment_names <= len(attachment_names)
+      invariant len(out) >= len(builder)
+      decreases len(attachment_names) - i_attachment_names
+    {
+      out = push_export_text(move out, "- ");
+      out = push_export_text(move out, vec_get::<String>(attachment_names, i_attachment_names));
+      out = push_export_text(move out, " (");
+      out = push_code_span(move out, vec_get::<String>(attachment_paths, i_attachment_names));
+      if attachment_copy[i_attachment_names] != 0 { out = push_export_text(move out, vec_get::<String>(labels, label_attachment_copy())); }
+      out = push_export_text(move out, ")\n");
+      i_attachment_names = i_attachment_names + 1;
+    }
+    out = push_export_text(move out, "\n");
+  }
+  return move out;
+}
+
+fn push_steers(
+  take builder: String,
+  steer_times: Vec<String>,
+  steer_texts: Vec<String>,
+  labels: Vec<String>
+) -> String ! alloc
+  requires len(labels) == 59
+  requires len(steer_times) == len(steer_texts)
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  if len(steer_times) > 0 {
+    out = push_export_text(move out, vec_get::<String>(labels, label_steers()));
+    out = push_export_text(move out, "\n");
+    let mut i_steer_times: i64 = 0;
+    while i_steer_times < len(steer_times)
+      invariant 0 <= i_steer_times && i_steer_times <= len(steer_times)
+      invariant len(out) >= len(builder)
+      decreases len(steer_times) - i_steer_times
+    {
+      out = push_export_text(move out, "- ");
+      out = push_export_text(move out, vec_get::<String>(steer_times, i_steer_times));
+      out = push_export_text(move out, " · ");
+      out = push_first_line(move out, vec_get::<String>(steer_texts, i_steer_times), 2000);
+      out = push_export_text(move out, "\n");
+      i_steer_times = i_steer_times + 1;
+    }
+    out = push_export_text(move out, "\n");
+  }
+  return move out;
+}
+
+fn push_approvals(
+  take builder: String,
+  approval_kinds: [i64],
+  approval_statuses: [i64],
+  approval_texts: Vec<String>,
+  approval_answered: [i64],
+  approval_answers: Vec<String>,
+  labels: Vec<String>
+) -> String ! alloc
+  requires len(labels) == 59
+  requires len(approval_kinds) == len(approval_statuses)
+  requires len(approval_kinds) == len(approval_texts)
+  requires len(approval_kinds) == len(approval_answered)
+  requires len(approval_kinds) == len(approval_answers)
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  if len(approval_kinds) > 0 {
+    out = push_export_text(move out, vec_get::<String>(labels, label_approvals()));
+    out = push_export_text(move out, "\n");
+    let mut i_approval_kinds: i64 = 0;
+    while i_approval_kinds < len(approval_kinds)
+      invariant 0 <= i_approval_kinds && i_approval_kinds <= len(approval_kinds)
+      invariant len(out) >= len(builder)
+      decreases len(approval_kinds) - i_approval_kinds
+    {
+
+      let decision: i64 = approval_statuses[i_approval_kinds];
+      if approval_kinds[i_approval_kinds] == 0 {
+        out = push_export_text(move out, vec_get::<String>(labels, label_question_pre()));
+        out = push_first_line(move out, vec_get::<String>(approval_texts, i_approval_kinds), 300);
+        out = push_export_text(move out, vec_get::<String>(labels, label_question_mid()));
+        if approval_answered[i_approval_kinds] != 0 {
+          out = push_first_line(move out, vec_get::<String>(approval_answers, i_approval_kinds), 500);
+        } else {
+          let mut fallback: i64 = label_answer_ended();
+          if decision == 2 { fallback = label_answer_declined(); }
+          if decision == 0 { fallback = label_answer_pending(); }
+          out = push_first_line(move out, vec_get::<String>(labels, fallback), 500);
+        }
+        out = push_export_text(move out, vec_get::<String>(labels, label_question_post()));
+        out = push_export_text(move out, "\n");
+      } else {
+        let mut kind: i64 = label_kind_change();
+        if approval_kinds[i_approval_kinds] == 1 { kind = label_kind_command(); }
+        out = push_export_text(move out, "- ");
+        out = push_export_text(move out, vec_get::<String>(labels, kind));
+        out = push_export_text(move out, " ");
+        if 0 <= decision && decision < 4 {
+          out = push_export_text(move out, vec_get::<String>(labels, label_approval_pending() + decision));
+        }
+        if text_length(vec_get::<String>(approval_texts, i_approval_kinds)) > 0 {
+          out = push_export_text(move out, ": ");
+          out = push_command(move out, vec_get::<String>(approval_texts, i_approval_kinds));
+        }
+        out = push_export_text(move out, "\n");
+      }
+      i_approval_kinds = i_approval_kinds + 1;
+    }
+    out = push_export_text(move out, "\n");
+  }
+  return move out;
+}
+
+fn push_reply_section(
+  take builder: String,
+  status: i64,
+  has_completed: bool,
+  completed: str,
+  reply: str,
+  labels: Vec<String>
+) -> String ! alloc
+  requires len(labels) == 59
+  requires 0 <= status && status < 7
+  requires len(reply) <= MAX_TEXT
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  out = push_export_text(move out, vec_get::<String>(labels, label_reply_pre()));
+  out = push_export_text(move out, vec_get::<String>(labels, label_turn_running() + status));
+  out = push_export_text(move out, vec_get::<String>(labels, label_reply_post()));
+  if has_completed { out = push_export_text(move out, " · ");
+    out = push_export_text(move out, completed); }
+  out = push_export_text(move out, "\n\n");
+  let shown: String = reply_choice(status, reply);
+  if trim_lo(shown, 0, len(shown)) < len(shown) {
+    out = push_block(move out, shown);
+    out = push_export_text(move out, "\n\n");
+  }
+  return move out;
+}
+
+fn push_error(take builder: String, error: str, status: i64, labels: Vec<String>) -> String ! alloc
+  requires len(labels) == 59
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  if len(error) > 0 {
+    let mut reason: i64 = label_reason_failed();
+    if status == 5 { reason = label_reason_interrupted(); }
+    if status == 6 { reason = label_reason_unknown(); }
+    out = push_export_text(move out, "> ");
+    out = push_export_text(move out, vec_get::<String>(labels, reason));
+    out = push_export_text(move out, ": ");
+    out = push_first_line(move out, error, 1000);
+    out = push_export_text(move out, "\n\n");
+  }
+  return move out;
+}
+
+fn push_report_section(
+  take builder: String,
+  verified: Vec<String>,
+  unverified: Vec<String>,
+  remaining: Vec<String>,
+  labels: Vec<String>
+) -> String ! alloc
+  requires len(labels) == 59
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  if len(verified) > 0 || len(unverified) > 0 || len(remaining) > 0 {
+    out = push_export_text(move out, vec_get::<String>(labels, label_report()));
+    out = push_export_text(move out, "\n");
+    out = push_report(move out, verified, vec_get::<String>(labels, label_report_verified()));
+    out = push_report(move out, unverified, vec_get::<String>(labels, label_report_unverified()));
+    out = push_report(move out, remaining, vec_get::<String>(labels, label_report_remaining()));
+    out = push_export_text(move out, "\n");
+  }
+  return move out;
+}
+
+fn push_changes(
+  take builder: String,
+  change_paths: Vec<String>,
+  change_kinds: Vec<String>,
+  change_added: [i64],
+  change_removed: [i64],
+  changes_more: str,
+  labels: Vec<String>
+) -> String ! alloc
+  requires len(labels) == 59
+  requires len(change_paths) == len(change_kinds)
+  requires len(change_paths) == len(change_added)
+  requires len(change_paths) == len(change_removed)
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  if len(change_paths) > 0 {
+    out = push_export_text(move out, vec_get::<String>(labels, label_changes()));
+    out = push_export_text(move out, "\n");
+    let mut i_change_paths: i64 = 0;
+    while i_change_paths < len(change_paths)
+      invariant 0 <= i_change_paths && i_change_paths <= len(change_paths)
+      invariant len(out) >= len(builder)
+      decreases len(change_paths) - i_change_paths
+    {
+      out = push_export_text(move out, "- ");
+      out = push_code_span(move out, vec_get::<String>(change_paths, i_change_paths));
+      out = push_export_text(move out, " · ");
+      let kind_index: i64 = change_kind_label(vec_get::<String>(change_kinds, i_change_paths));
+      if kind_index >= 0 { out = push_export_text(move out, vec_get::<String>(labels, kind_index)); } else { out = push_export_text(move out, vec_get::<String>(change_kinds, i_change_paths)); }
+      out = push_export_text(move out, " (+");
+      if len(out) <= 8 * MAX_TEXT { out = string_push_int(move out, change_added[i_change_paths]); }
+      out = push_export_text(move out, " −");
+      if len(out) <= 8 * MAX_TEXT { out = string_push_int(move out, change_removed[i_change_paths]); }
+      out = push_export_text(move out, ")\n");
+      i_change_paths = i_change_paths + 1;
+    }
+    if len(changes_more) > 0 { out = push_export_text(move out, changes_more);
+      out = push_export_text(move out, "\n"); }
+    out = push_export_text(move out, "\n");
+  }
+  return move out;
+}
+
+fn push_results(
+  take builder: String,
+  change_paths: Vec<String>,
+  result_paths: Vec<String>,
+  result_changed: [i64],
+  labels: Vec<String>
+) -> String ! alloc
+  requires len(labels) == 59
+  requires len(result_paths) == len(result_changed)
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  let mut results_started: bool = false;
+  let mut i_result_paths: i64 = 0;
+  while i_result_paths < len(result_paths)
+    invariant 0 <= i_result_paths && i_result_paths <= len(result_paths)
+    invariant len(out) >= len(builder)
+    decreases len(result_paths) - i_result_paths
+  {
+    if !mentioned(vec_get::<String>(result_paths, i_result_paths), change_paths) {
+      if !results_started {
+        out = push_export_text(move out, vec_get::<String>(labels, label_results()));
+        out = push_export_text(move out, "\n");
+        results_started = true;
+      }
+      out = push_export_text(move out, "- ");
+      out = push_code_span(move out, vec_get::<String>(result_paths, i_result_paths));
+      if result_changed[i_result_paths] != 0 { out = push_export_text(move out, vec_get::<String>(labels, label_result_changed())); }
+      out = push_export_text(move out, "\n");
+    }
+    i_result_paths = i_result_paths + 1;
+  }
+  if results_started { out = push_export_text(move out, "\n"); }
+  return move out;
+}
+
+fn push_delegations(
+  take builder: String,
+  turn_id: str,
+  delegation_ids: Vec<String>,
+  delegation_engines: Vec<String>,
+  delegation_models: Vec<String>,
+  delegation_modes: Vec<String>,
+  delegation_statuses: [i64],
+  delegation_tasks: Vec<String>,
+  language: i64,
+  labels: Vec<String>
+) -> String ! alloc
+  requires len(labels) == 59
+  requires 0 <= language && language < 2
+  requires len(delegation_ids) == len(delegation_engines)
+  requires len(delegation_ids) == len(delegation_models)
+  requires len(delegation_ids) == len(delegation_modes)
+  requires len(delegation_ids) == len(delegation_statuses)
+  requires len(delegation_ids) == len(delegation_tasks)
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  let mut delegations_started: bool = false;
+  let mut i_delegation_ids: i64 = 0;
+  while i_delegation_ids < len(delegation_ids)
+    invariant 0 <= i_delegation_ids && i_delegation_ids <= len(delegation_ids)
+    invariant len(out) >= len(builder)
+    decreases len(delegation_ids) - i_delegation_ids
+  {
+    if string_eq(vec_get::<String>(delegation_ids, i_delegation_ids), turn_id) {
+      if !delegations_started {
+        out = push_export_text(move out, vec_get::<String>(labels, label_delegations()));
+        out = push_export_text(move out, "\n");
+        delegations_started = true;
+      }
+      out = push_export_text(move out, "- ");
+      if text_length(vec_get::<String>(delegation_engines, i_delegation_ids)) > 0 { out = push_engine(move out, vec_get::<String>(delegation_engines, i_delegation_ids), language); }
+      out = push_export_text(move out, " ");
+      out = push_export_text(move out, vec_get::<String>(delegation_models, i_delegation_ids));
+      out = push_export_text(move out, " · ");
+      out = push_export_text(move out, vec_get::<String>(delegation_modes, i_delegation_ids));
+      out = push_export_text(move out, " · ");
+      let delegation_status: i64 = delegation_statuses[i_delegation_ids];
+      if 0 <= delegation_status && delegation_status < 7 { out = push_export_text(move out, vec_get::<String>(labels, label_delegation_running() + delegation_status)); }
+      out = push_export_text(move out, ": ");
+      out = push_first_line(move out, vec_get::<String>(delegation_tasks, i_delegation_ids), 300);
+      out = push_export_text(move out, "\n");
+    }
+    i_delegation_ids = i_delegation_ids + 1;
+  }
+  if delegations_started { out = push_export_text(move out, "\n"); }
+  return move out;
+}
+
+fn push_compactions(
+  take builder: String,
+  turn_id: str,
+  compaction_ids: Vec<String>,
+  compaction_times: Vec<String>,
+  compaction_auto: [i64],
+  compaction_statuses: Vec<String>,
+  labels: Vec<String>
+) -> String ! alloc
+  requires len(labels) == 59
+  requires len(compaction_ids) == len(compaction_times)
+  requires len(compaction_ids) == len(compaction_auto)
+  requires len(compaction_ids) == len(compaction_statuses)
+  ensures len(result) >= len(builder)
+{
+  let mut out: String = move builder;
+  let mut i_compaction_ids: i64 = 0;
+  while i_compaction_ids < len(compaction_ids)
+    invariant 0 <= i_compaction_ids && i_compaction_ids <= len(compaction_ids)
+    invariant len(out) >= len(builder)
+    decreases len(compaction_ids) - i_compaction_ids
+  {
+    if string_eq(vec_get::<String>(compaction_ids, i_compaction_ids), turn_id) {
+      out = push_export_text(move out, vec_get::<String>(labels, label_compaction_pre()));
+      out = push_export_text(move out, vec_get::<String>(compaction_times, i_compaction_ids));
+      out = push_export_text(move out, vec_get::<String>(labels, label_compaction_mid1()));
+      if compaction_auto[i_compaction_ids] != 0 { out = push_export_text(move out, vec_get::<String>(labels, label_trigger_auto())); } else { out = push_export_text(move out, vec_get::<String>(labels, label_trigger_manual())); }
+      out = push_export_text(move out, vec_get::<String>(labels, label_compaction_mid2()));
+      let status_index: i64 = turn_status_label(vec_get::<String>(compaction_statuses, i_compaction_ids));
+      if status_index >= 0 { out = push_export_text(move out, vec_get::<String>(labels, status_index)); } else { out = push_export_text(move out, vec_get::<String>(compaction_statuses, i_compaction_ids)); }
+      out = push_export_text(move out, vec_get::<String>(labels, label_compaction_post()));
+      out = push_export_text(move out, "\n\n");
+    }
+    i_compaction_ids = i_compaction_ids + 1;
+  }
+  return move out;
+}
+
+pub fn turn_section(
+  request: str,
+  engine: str,
+  model: str,
+  language: i64,
+  has_handoff: bool,
+  handoff_from: Vec<String>,
+  handoff_pre: str,
+  handoff_post: str,
+  delivery: str,
+  prompt: str,
+  displayed_prompt: str,
+  attachment_names: Vec<String>,
+  attachment_paths: Vec<String>,
+  attachment_copy: [i64],
+  steer_times: Vec<String>,
+  steer_texts: Vec<String>,
+  approval_kinds: [i64],
+  approval_statuses: [i64],
+  approval_texts: Vec<String>,
+  approval_answered: [i64],
+  approval_answers: Vec<String>,
+  status: i64,
+  has_completed: bool,
+  completed: str,
+  reply: str,
+  error: str,
+  verified: Vec<String>,
+  unverified: Vec<String>,
+  remaining: Vec<String>,
+  change_paths: Vec<String>,
+  change_kinds: Vec<String>,
+  change_added: [i64],
+  change_removed: [i64],
+  changes_more: str,
+  result_paths: Vec<String>,
+  result_changed: [i64],
+  turn_id: str,
+  delegation_ids: Vec<String>,
+  delegation_engines: Vec<String>,
+  delegation_models: Vec<String>,
+  delegation_modes: Vec<String>,
+  delegation_statuses: [i64],
+  delegation_tasks: Vec<String>,
+  usage: str,
+  compaction_ids: Vec<String>,
+  compaction_times: Vec<String>,
+  compaction_auto: [i64],
+  compaction_statuses: Vec<String>,
+  labels: Vec<String>
+) -> String ! alloc
+  ensures (len(labels) != 59 ||
+    language < 0 ||
+    language > 1 ||
+    status < 0 ||
+    status > 6 ||
+    len(reply) > MAX_TEXT ||
+    len(attachment_names) != len(attachment_paths) ||
+    len(attachment_names) != len(attachment_copy) ||
+    len(steer_times) != len(steer_texts) ||
+    len(approval_kinds) != len(approval_statuses) ||
+    len(approval_kinds) != len(approval_texts) ||
+    len(approval_kinds) != len(approval_answered) ||
+    len(approval_kinds) != len(approval_answers) ||
+    len(change_paths) != len(change_kinds) ||
+    len(change_paths) != len(change_added) ||
+    len(change_paths) != len(change_removed) ||
+    len(result_paths) != len(result_changed) ||
+    len(delegation_ids) != len(delegation_engines) ||
+    len(delegation_ids) != len(delegation_models) ||
+    len(delegation_ids) != len(delegation_modes) ||
+    len(delegation_ids) != len(delegation_statuses) ||
+    len(delegation_ids) != len(delegation_tasks) ||
+    len(compaction_ids) != len(compaction_times) ||
+    len(compaction_ids) != len(compaction_auto) ||
+    len(compaction_ids) != len(compaction_statuses)) == (len(result) == 0)
+  ensures len(result) == 0 || len(result) >= 5
+{
+  if len(labels) != 59 ||
+    language < 0 ||
+    language > 1 ||
+    status < 0 ||
+    status > 6 ||
+    len(reply) > MAX_TEXT ||
+    len(attachment_names) != len(attachment_paths) ||
+    len(attachment_names) != len(attachment_copy) ||
+    len(steer_times) != len(steer_texts) ||
+    len(approval_kinds) != len(approval_statuses) ||
+    len(approval_kinds) != len(approval_texts) ||
+    len(approval_kinds) != len(approval_answered) ||
+    len(approval_kinds) != len(approval_answers) ||
+    len(change_paths) != len(change_kinds) ||
+    len(change_paths) != len(change_added) ||
+    len(change_paths) != len(change_removed) ||
+    len(result_paths) != len(result_changed) ||
+    len(delegation_ids) != len(delegation_engines) ||
+    len(delegation_ids) != len(delegation_models) ||
+    len(delegation_ids) != len(delegation_modes) ||
+    len(delegation_ids) != len(delegation_statuses) ||
+    len(delegation_ids) != len(delegation_tasks) ||
+    len(compaction_ids) != len(compaction_times) ||
+    len(compaction_ids) != len(compaction_auto) ||
+    len(compaction_ids) != len(compaction_statuses) { return string_new(); }
+  let mut out: String = string_from("---\n\n");
+  out = push_heading(move out, request, engine, model, language);
+  out = push_handoff(move out, has_handoff, handoff_from, handoff_pre, handoff_post, language);
+  out = push_prompt(move out, delivery, prompt, displayed_prompt);
+  out = push_attachments(move out, attachment_names, attachment_paths, attachment_copy, labels);
+  out = push_steers(move out, steer_times, steer_texts, labels);
+  out = push_approvals(
+    move out,
+    approval_kinds,
+    approval_statuses,
+    approval_texts,
+    approval_answered,
+    approval_answers,
+    labels
+  );
+  out = push_reply_section(move out, status, has_completed, completed, reply, labels);
+  out = push_error(move out, error, status, labels);
+  out = push_report_section(move out, verified, unverified, remaining, labels);
+  out = push_changes(move out, change_paths, change_kinds, change_added, change_removed, changes_more, labels);
+  out = push_results(move out, change_paths, result_paths, result_changed, labels);
+  out = push_delegations(
+    move out,
+    turn_id,
+    delegation_ids,
+    delegation_engines,
+    delegation_models,
+    delegation_modes,
+    delegation_statuses,
+    delegation_tasks,
+    language,
+    labels
+  );
+  if len(usage) > 0 { out = push_export_text(move out, usage);
+    out = push_export_text(move out, "\n\n"); }
+  out = push_compactions(
+    move out,
+    turn_id,
+    compaction_ids,
+    compaction_times,
+    compaction_auto,
+    compaction_statuses,
+    labels
+  );
+  return move out;
+}
+
+pub fn head_section(
+  title: str,
+  no_folder: bool,
+  project_path: str,
+  times_line: str,
+  exported_line: str,
+  excluded_line: str,
+  labels: Vec<String>
+) -> String ! alloc
+  ensures len(labels) != 59 ==> len(result) == 0
+  ensures len(labels) == 59 ==> len(result) >= 2
+{
+  if len(labels) != 59 { return string_new(); }
+  let mut out: String = string_from("# ");
+  let bounds: Range = first_bounds(title);
+  if bounds.lo == bounds.hi {
+    out = push_export_text(move out, vec_get::<String>(labels, label_untitled()));
+  } else {
+    out = push_first_line(move out, title, 300);
+  }
+  out = push_export_text(move out, "\n\n");
+  if no_folder {
+    out = push_export_text(move out, "- ");
+    out = push_export_text(move out, vec_get::<String>(labels, label_no_folder()));
+    out = push_export_text(move out, "\n");
+  } else {
+    out = push_export_text(move out, vec_get::<String>(labels, label_folder_pre()));
+    out = push_code_span(move out, project_path);
+    out = push_export_text(move out, vec_get::<String>(labels, label_folder_post()));
+    out = push_export_text(move out, "\n");
+  }
+  out = push_export_text(move out, times_line);
+  out = push_export_text(move out, "\n");
+  out = push_export_text(move out, exported_line);
+  out = push_export_text(move out, "\n");
+  out = push_export_text(move out, vec_get::<String>(labels, label_included()));
+  out = push_export_text(move out, "\n");
+  out = push_export_text(move out, excluded_line);
+  out = push_export_text(move out, "\n\n");
+  return move out;
+}
+
+pub fn memories_section(memories: Vec<String>, labels: Vec<String>) -> String ! alloc
+  ensures len(labels) != 59 || len(memories) == 0 ==> len(result) == 0
+  ensures len(labels) == 59 && len(memories) > 0 ==> len(result) >= 5
+{
+  if len(labels) != 59 || len(memories) == 0 { return string_new(); }
+  let mut out: String = string_from("---\n\n");
+  out = push_export_text(move out, vec_get::<String>(labels, label_memories()));
+  out = push_export_text(move out, "\n\n");
+  let mut i_memories: i64 = 0;
+  while i_memories < len(memories)
+    invariant 0 <= i_memories && i_memories <= len(memories)
+    invariant len(out) >= 5
+    decreases len(memories) - i_memories
+  {
+    out = push_export_text(move out, "- ");
+    out = push_first_line(move out, vec_get::<String>(memories, i_memories), 1000);
+    out = push_export_text(move out, "\n");
+    i_memories = i_memories + 1;
+  }
+  out = push_export_text(move out, "\n");
+  return move out;
+}
+
+pub fn join_document(text: str) -> String ! alloc
+  ensures len(result) >= 1
+  ensures len(text) == 0 ==> len(result) == 1 && result[0] == 10
+{
+  let end: i64 = trim_hi(text, 0, len(text));
+  if end == 0 { return string_from("\n"); }
+  let mut capacity: i64 = end;
+  if end < 1099511627776 { capacity = end + 1; }
+  let mut out: String = string_with_capacity(capacity);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  let mut run: i64 = 0;
+  while i < end
+    invariant 0 <= start && start <= i && i <= end
+    invariant 0 <= run && run <= 2
+    decreases end - i
+  {
+    if text[i] == 10 {
+      if run == 2 {
+        out = push_range(move out, text, start, i);
+        start = i + 1;
+      } else {
+        run = run + 1;
+      }
+    } else {
+      run = 0;
+    }
+    i = i + 1;
+  }
+  out = push_range(move out, text, start, end);
+  out = push_export_text(move out, "\n");
+  return move out;
+}
+
+fn bad_filename_byte(byte: i64) -> bool
+{
+  return byte < 32 || byte == 127 || byte == 92 || byte == 47 || byte == 58 ||
+    byte == 42 || byte == 63 || byte == 34 || byte == 60 || byte == 62 || byte == 124;
+}
+
+pub fn export_name(title: str, date_text: str, fallback: str) -> String ! alloc
+  ensures len(title) == 0 && len(fallback) == 0 && len(date_text) == 0 ==> len(result) == 4
+{
+  if len(title) == 0 && len(fallback) == 0 && len(date_text) == 0 { return string_from("-.md"); }
+  let bounds: Range = first_bounds(title);
+  let cut: i64 = cut_units(title, bounds.lo, bounds.hi, 40);
+  let mut lo: i64 = bounds.lo;
+  while lo < cut && title[lo] == 46
+    invariant bounds.lo <= lo && lo <= cut
+    decreases cut - lo
+  {
+    lo = lo + 1;
+  }
+  let mut hi: i64 = cut;
+  while lo < hi && is_space(title[hi-1]) && !bad_filename_byte(title[hi-1])
+    invariant lo <= hi && hi <= cut
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  while lo < hi && is_space(title[lo]) && !bad_filename_byte(title[lo])
+    invariant bounds.lo <= lo && lo <= hi
+    decreases hi - lo
+  {
+    lo = lo + 1;
+  }
+  let mut out: String = string_new();
+  if lo == hi {
+    out = push_export_text(move out, fallback);
+  } else {
+    let mut start: i64 = lo;
+    let mut i: i64 = lo;
+    while i < hi
+      invariant lo <= start && start <= i && i <= hi
+      decreases hi - i
+    {
+      if bad_filename_byte(title[i]) {
+        out = push_range(move out, title, start, i);
+        out = push_export_text(move out, "_");
+        start = i + 1;
+      }
+      i = i + 1;
+    }
+    out = push_range(move out, title, start, hi);
+  }
+  out = push_export_text(move out, "-");
+  let mut date_end: i64 = len(date_text);
+  if date_end > 10 { date_end = 10; }
+  while date_end > 0 && !is_char_boundary(date_text, date_end)
+    invariant 0 <= date_end && date_end <= len(date_text)
+    decreases date_end
+  {
+    date_end = date_end - 1;
+  }
+  out = push_range(move out, date_text, 0, date_end);
+  out = push_export_text(move out, ".md");
+  return move out;
+}
+
+fn text_length(text: str) -> i64
+  ensures result == len(text)
+{
+  return len(text);
+}
