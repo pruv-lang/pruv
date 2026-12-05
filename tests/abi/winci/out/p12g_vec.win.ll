@@ -334,6 +334,12 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_fold__typed(ptr %a.v) alwaysinline {
+entry:
+  %r = call i64 @fold__pruv_body(ptr %a.v)
+  ret i64 %r
+}
+
 define internal i64 @bits__pruv_body(ptr nocapture readonly %p.v) alwaysinline {
 entry:
   %l0.s.a = alloca i64
@@ -393,6 +399,15 @@ entry:
   %d.v = extractvalue { ptr, i64, i64 } %v.v, 0
   %n.v = extractvalue { ptr, i64, i64 } %v.v, 1
   call void @pruv_check_bool(ptr %d.v, i64 %n.v)
+  %r = call i64 @bits__pruv_body(ptr %a.v)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_bits__typed(ptr %a.v) alwaysinline {
+entry:
+  %v.v = load { ptr, i64, i64 }, ptr %a.v
+  %d.v = extractvalue { ptr, i64, i64 } %v.v, 0
+  %n.v = extractvalue { ptr, i64, i64 } %v.v, 1
   %r = call i64 @bits__pruv_body(ptr %a.v)
   ret i64 %r
 }
@@ -567,6 +582,12 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_sum__typed(ptr %a.v) alwaysinline {
+entry:
+  %r = call i64 @sum__pruv_body(ptr %a.v)
+  ret i64 %r
+}
+
 define internal void @keep_bits__pruv_body(ptr %out, ptr %p.v) alwaysinline {
 entry:
   br label %start
@@ -606,7 +627,7 @@ start:
   ret i64 %t2
 }
 
-define internal i64 @checked_bits__pruv_entry(ptr nocapture readonly %p.v) {
+define internal i64 @checked_bits__pruv_entry(ptr nocapture readonly %p.v) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -633,6 +654,15 @@ entry:
   %d.v = extractvalue { ptr, i64, i64 } %v.v, 0
   %n.v = extractvalue { ptr, i64, i64 } %v.v, 1
   call void @pruv_check_bool(ptr %d.v, i64 %n.v)
+  %r = call i64 @checked_bits__pruv_entry(ptr %a.v)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_checked_bits__typed(ptr %a.v) alwaysinline {
+entry:
+  %v.v = load { ptr, i64, i64 }, ptr %a.v
+  %d.v = extractvalue { ptr, i64, i64 } %v.v, 0
+  %n.v = extractvalue { ptr, i64, i64 } %v.v, 1
   %r = call i64 @checked_bits__pruv_entry(ptr %a.v)
   ret i64 %r
 }

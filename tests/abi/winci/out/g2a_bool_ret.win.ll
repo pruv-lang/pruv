@@ -247,7 +247,7 @@ start:
   ret { ptr, i64, i64 } %t16
 }
 
-define internal { ptr, i64, i64 } @bools__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) {
+define internal { ptr, i64, i64 } @bools__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -291,7 +291,7 @@ shr.same:
   ret void
 }
 
-define void @pruv_abi_bools__typed(ptr %a.a.a, i64 %a.a.n, ptr %out) {
+define void @pruv_abi_bools__typed(ptr %a.a.a, i64 %a.a.n, ptr %out) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
   br i1 %ln.p0, label %len.bad.0, label %len.ok.0

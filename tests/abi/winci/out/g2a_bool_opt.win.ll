@@ -247,7 +247,7 @@ endif.7:
   ret { i1, i64 } %t17
 }
 
-define internal { i1, i64 } @count_opt__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) {
+define internal { i1, i64 } @count_opt__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -284,7 +284,7 @@ len.ok.0:
   ret void
 }
 
-define void @pruv_abi_count_opt__typed(ptr sret({ i64, i64 }) align 8 %sret, ptr %a.a.a, i64 %a.a.n) {
+define void @pruv_abi_count_opt__typed(ptr sret({ i64, i64 }) align 8 %sret, ptr %a.a.a, i64 %a.a.n) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
   br i1 %ln.p0, label %len.bad.0, label %len.ok.0

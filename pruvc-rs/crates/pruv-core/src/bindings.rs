@@ -235,7 +235,8 @@ fn typed_abi_name(f: &Function) -> String {
     // G2 B2: the same for &str
     // LMAPAP-P1: a read Vec<String> also goes through `__typed` (no per-element descriptor / UTF-8 calls)
     // LGOPTSTR-L1: a read Option<String> too (the binding's `&str` is valid UTF-8)
-    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str" || !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_opt_string(f, p) || crate::llvmgen::host_map_param(f, p).is_some()) {
+    // LG-LLVM-DEBT-2: a read &PruvOwned<bool|i64> too (abi::typed_owned_scalar)
+    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str" || !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_opt_string(f, p) || crate::llvmgen::host_map_param(f, p).is_some() || crate::abi::typed_owned_scalar(p)) {
         format!("{}__typed", f.name)
     } else {
         f.name.clone()

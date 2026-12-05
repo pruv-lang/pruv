@@ -243,7 +243,7 @@ start:
   ret i1 %t1
 }
 
-define internal i1 @first_bool__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) {
+define internal i1 @first_bool__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -274,7 +274,7 @@ len.ok.0:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_first_bool__typed(ptr %a.a.a, i64 %a.a.n) {
+define i64 @pruv_abi_first_bool__typed(ptr %a.a.a, i64 %a.a.n) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
   br i1 %ln.p0, label %len.bad.0, label %len.ok.0
@@ -304,7 +304,7 @@ endif.2:
   ret { i1, i1 } zeroinitializer
 }
 
-define internal { i1, i1 } @head_opt__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) {
+define internal { i1, i1 } @head_opt__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
 entry:
   br label %start
 start:
@@ -334,7 +334,7 @@ len.ok.0:
   ret void
 }
 
-define void @pruv_abi_head_opt__typed(ptr %a.a.a, i64 %a.a.n, ptr %out) {
+define void @pruv_abi_head_opt__typed(ptr %a.a.a, i64 %a.a.n, ptr %out) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
   br i1 %ln.p0, label %len.bad.0, label %len.ok.0

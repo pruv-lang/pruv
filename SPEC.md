@@ -4737,7 +4737,11 @@ read by the checker, the verifier and both backends.
   descriptor are unspecified. Reads borrow in place. Normal return publishes the complete descriptor including
   spare capacity, freed once by the host. Descriptor check and handoff cost O(1), with zero bytes
   copied for ABI allocations. Bool validation costs O(len). Bindings use `&PruvOwned<T>` for read and
-  `PruvOwned<T>` for take and result. Direct String follows R-6p-13. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
+  `PruvOwned<T>` for take and result. LG-LLVM-DEBT-2 (2026-12-05): the bindings pass a read `&PruvOwned<T>` through
+  the `__typed` entry, which skips that parameter's descriptor check and bool scan: `PruvOwned`'s fields are private,
+  its safe constructors keep `cap <= 2^40`, `len <= cap`, a null buffer exactly when `cap == 0` and valid `T` values,
+  and its only foreign constructor, the unsafe `from_raw`, runs the same descriptor check. The C entry
+  `pruv_abi_<f>` keeps both checks. Direct String follows R-6p-13. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
   and inout vector positions retain their previous restrictions.
   Tests: [entries](tests/spec/r6p_12_scalar_vec.pruv), [C and Rust callers](tests/abi/check_owned_vec.py),
   [WinX64](tests/abi/winci/c_caller_p12g.c), [nested result](tests/spec/r6p_12_option_vec.pruv),
@@ -6467,7 +6471,9 @@ docs/RUST_PARITY_SPEC.md section 17.
    For a recursive call, the callee's `decreases` (evaluated on the arguments) is >= 0 and strictly below the caller's
    value at entry (section 6e).
 6. Array parameters have `0 <= len(a) <= 2^40` and elements in i64 range (assumed; guaranteed for Pruv callers because every alloc is proven <= 2^40;
-   for host callers every boundary checks the length at run time, see "Length bound at host boundaries" below).
+   for host callers every boundary checks the length at run time, see "Length bound at host boundaries" below; a read
+   `Vec<i64>` / `Vec<bool>` passed through the LLVM `__typed` entry gets the bound from the binding's `PruvOwned<T>`
+   type instead, R-6p-12).
 Variables not assigned in a loop keep their values across it; assigned ones are only known through invariants.
 A variable counts as assigned if the loop body assigns it, stores into its elements, or passes it as an `inout`
 argument (section 6g); an `inout` array keeps only its length across the loop.
