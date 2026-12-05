@@ -1,0 +1,117 @@
+pub fn is_tool_kind(code: i64) -> bool
+  ensures result == (3 <= code && code <= 8)
+{
+  return 3 <= code && code <= 8;
+}
+
+pub fn candidates(auto: Vec<bool>, accepted: Vec<bool>) -> Vec<i64> ! alloc
+  requires len(auto) == len(accepted)
+  ensures len(result) == count(k in 0..len(auto): auto[k] && accepted[k])
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(auto) && auto[result[k]] && accepted[result[k]]
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(auto)
+    invariant 0 <= i && i <= len(auto) && len(out) <= i
+    invariant len(out) == count(k in 0..i: auto[k] && accepted[k])
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i && auto[out[k]] && accepted[out[k]]
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    decreases len(auto) - i
+  {
+    if vec_get::<bool>(auto, i) && vec_get::<bool>(accepted, i) {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn shown(has_item: bool, in_tools: bool, last_index: i64, index: i64) -> bool
+  ensures result == (has_item && in_tools && last_index == index)
+{
+  return has_item && in_tools && last_index == index;
+}
+
+fn own(id: str) -> String ! alloc
+{
+  return string_from(id);
+}
+
+fn approval_row_tools(act_ids: Vec<String>, tool_kind: Vec<bool>) -> HashSet<String> ! alloc
+  requires len(act_ids) == len(tool_kind)
+{
+  let mut tools: HashSet<String> = set_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(act_ids)
+    invariant 0 <= i && i <= len(act_ids) && len(tools) <= i
+    decreases len(act_ids) - i
+  {
+    if vec_get::<bool>(tool_kind, i) {
+      let _added: bool = set_insert::<String>(inout tools, own(vec_get::<String>(act_ids, i)));
+    }
+    i = i + 1;
+  }
+  return move tools;
+}
+
+fn approval_row_index(item_ids: Vec<String>) -> HashMap<String, i64> ! alloc
+{
+  let mut last: HashMap<String, i64> = map_new::<String, i64>();
+  let mut i: i64 = 0;
+  while i < len(item_ids)
+    invariant 0 <= i && i <= len(item_ids) && len(last) <= i
+    decreases len(item_ids) - i
+  {
+    if len(vec_get::<String>(item_ids, i)) > 0 {
+      last = map_insert::<String, i64>(move last, own(vec_get::<String>(item_ids, i)), i);
+    }
+    i = i + 1;
+  }
+  return move last;
+}
+
+fn approval_shown_in_row(tools: HashSet<String>, last: HashMap<String, i64>, item: str, index: i64) -> bool
+  ensures len(item) == 0 ==> !result
+{
+  if len(item) == 0 || !set_contains::<String>(tools, item) {
+    return false;
+  }
+  match map_get::<String, i64>(last, item) {
+    Some(last_index) => { return shown(true, true, last_index, index); },
+    None => { return false; },
+  }
+}
+
+pub fn unlisted(act_ids: Vec<String>, tool_kind: Vec<bool>, item_ids: Vec<String>, auto: Vec<bool>, accepted: Vec<bool>) -> Vec<i64> ! alloc
+  requires len(act_ids) == len(tool_kind)
+  requires len(item_ids) == len(auto) && len(auto) == len(accepted)
+  ensures len(result) <= count(k in 0..len(auto): auto[k] && accepted[k])
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(auto) && auto[result[k]] && accepted[result[k]]
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+  ensures (forall k in 0..len(item_ids): len(item_ids[k]) == 0) ==> len(result) == count(k in 0..len(auto): auto[k] && accepted[k])
+{
+  let pending: Vec<i64> = candidates(auto, accepted);
+  if len(pending) == 0 {
+    return move pending;
+  }
+  let tools: HashSet<String> = approval_row_tools(act_ids, tool_kind);
+  let last: HashMap<String, i64> = approval_row_index(item_ids);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(pending)
+    invariant 0 <= i && i <= len(pending) && len(out) <= i
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < len(auto) && auto[out[k]] && accepted[out[k]]
+    invariant forall k in 0..len(out): i < len(pending) ==> out[k] < pending[i]
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    invariant (forall k in 0..len(item_ids): len(item_ids[k]) == 0) ==> len(out) == i
+    decreases len(pending) - i
+  {
+    let index: i64 = vec_get::<i64>(pending, i);
+    if !approval_shown_in_row(tools, last, vec_get::<String>(item_ids, index), index) {
+      out = vec_push::<i64>(move out, index);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
