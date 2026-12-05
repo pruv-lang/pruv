@@ -588,6 +588,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-HX ported the Lair 8bd72631 image-blur.ts box blur to bench/l3/boxblur (3fe1c952): rs/rust and rs/llvm 0 unexplained differences, mutants 4/4; rs/llvm box_radii off gate (LG20-L1, now closed by LG-STRORD, re-enable owed); kernel output postconditions unproved (LMAPHX-V1); smoke (PC Linux, loaded) 0.52-1.09x, owed to REMEAS-n.
 - e65 (cont.): LMAP-HZ ported the Lair files-panel.ts package-chain folding and change marks to bench/l3/pkgchain (a7a5ab27): rs/rust 4,556 and rs/llvm 4,386 cases 0 unexplained (KD-1 100), mutants 5/5 and 4/4, structure diff 0; note_changed off on rs/llvm (LMAPHM-G1); smoke (PC Linux, loaded) chain_of rs/llvm 1.96x from per-call entry forall requires (0.31x without, LMAPGH-P1 / LMAPHS-P1), other cells 0.54-1.38x, owed to REMEAS-n.
 - e65 (cont.): LMAP-IA ported the Lair update/zip-entries.ts ZIP entry reader and checks to bench/l3/zipentries (e498be4d): rs/rust and rs/llvm 313/313, mutants 3/3; smoke (PC Linux) 0.48-0.98x, owed to REMEAS-n.
+- e65 (cont.): LMAP-IC ported the Lair pane navigation, leader keys and split share (pane-keys.ts, pane-drag.ts) to bench/l3/panenear (0d8c2d48): 0 unexplained differences (rs/rust 7395, rs/llvm 6928; KD-1..3), mutants 5/5 and 3/3; rs/llvm off for nearest_pane/tree_boxes (LG-26) and path_to_leaf (LMAPHM-G1); smoke (PC Linux) 0.95-1.46x, owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
