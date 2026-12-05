@@ -603,6 +603,7 @@ Tightened after the debate (`0d3535db`):
 - e65 LMAP-IM bench/l3/setview (dc0543c7): Lair settings-view page/search selection and settings-catalog table ported; structure diff 0; 10,835 cases 0 unexplained on rs/rust and rs/llvm, 4/4 mutants; smoke (PC Linux) 0.80-1.17x; owed to REMEAS-n.
 - e65 LMAP-IN bench/l3/cmdgate (688f0676): command-handlers gate + engine-label port; judge 4,986 cases 0 unexplained on rs/rust and rs/llvm; 10/10 mutants; structure = hand; smoke (PC Linux) max 1.092x; owed to REMEAS-n.
 - e65 LMAP-IK bench/l3/id3art (98c53e07): Lair audio-art.ts@8bd72631 cover-art byte readers ported ([u8] growable buffer, inout append); 4,120 cases 0 diff on rs/rust and rs/llvm, mutants 6/6; smoke (PC Linux) id3_pictures M 1.60x rs/rust / 1.35x rs/llvm (LMAPIK-P1, per-push 2^40 stop), other cells owed to REMEAS-n.
+- e65 LMAP-IO bench/l3/gitrestore (dd3a5b1a): git dirty kinds + restore protect note / exclude / safe path ported from Lair 8bd72631; 2,667 cases x 2 back ends 0 unexplained (KD-1 192 known); 5/5 mutants; structure diff 0; smoke rs/llvm dirty_kinds-L ~2x (LGBK-L1, off-gate), rest 0.91-1.07x; owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
