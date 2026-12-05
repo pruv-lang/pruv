@@ -1,0 +1,651 @@
+// LMAP-FB: the decision half of Lair 67a8cfa4 src/backend/browser-cowork.ts, ported from hand/browcowork.rs with the
+// same shape.
+//   BROWSER_STEP_LIMIT / BROWSER_STEP_IMAGE_LIMIT (browser-tools.ts:26-27), pushBrowserStep (40)
+//                                                   -> step_limit, step_image_limit, step_push
+//   BROWSER_ALWAYS_ASK_RISKS (empty), siteRisks (95), currentSiteRisks (214), actionScope (223), remember (264)
+//                                                   -> always_ask, passes, is_site, site_risks, site_count,
+//                                                      remember_flag, action_scope
+//   clip (114), clip sizes of approveAction (253-259)
+//                                                   -> unit_size, cut_end, clip_text, clip_max, clip_field
+//   cleanFiles (101), size (116), ratio (115)      -> tail_start, file_name, files_keep, file_bytes, image_size, rect_kept
+//   cleanFill (118) with BROWSER_FILL_LIMITS / SECTIONS / PROFILE_KINDS
+//                                                   -> fill_fields, fill_profiles, profile_kinds, sections, fill_codes
+//   approveAction grantable + token (237), risk cleaning (251-262)
+//                                                   -> approval_ops, can_grant, risks_clean, target_kept, files_for
+//   handoffReasonLabel (150)                       -> is_digit, reason_label
+// Codes: risk payment 0 delete 1 send 2 account 3 submit 4 unknown 5 credential 6 upload 7; mode ask 0 site 1 allow 2;
+// op click 0 press 1 type 2 dialog 3 fill-login 4 fill-code 5 fill-profile 6 upload 7; part login 0 code 1 profile 2;
+// section shipping 0 billing 1 named 2 none 3; profile kinds in BROWSER_PROFILE_KINDS order 0..11; -1 = not in table.
+// The host keeps the step list, safeStepUrl, the image writing, every promise / approval / exchange, i18n and text.
+
+// ---------------------------------------------------------------- constants
+pub fn step_limit() -> i64
+  ensures result == 200
+{
+  return 200;
+}
+
+pub fn step_image_limit() -> i64
+  ensures result == 60
+{
+  return 60;
+}
+
+pub fn fill_fields() -> i64
+  ensures result == 30
+{
+  return 30;
+}
+
+pub fn fill_profiles() -> i64
+  ensures result == 20
+{
+  return 20;
+}
+
+pub fn profile_kinds() -> i64
+  ensures result == 12
+{
+  return 12;
+}
+
+pub fn sections() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+pub fn risk_kinds() -> i64
+  ensures result == 8
+{
+  return 8;
+}
+
+pub fn approval_ops() -> i64
+  ensures result == 8
+{
+  return 8;
+}
+
+pub fn unknown_risk() -> i64
+  ensures result == 5
+{
+  return 5;
+}
+
+pub fn op_fill_profile() -> i64
+  ensures result == 6
+{
+  return 6;
+}
+
+pub fn op_upload() -> i64
+  ensures result == 7
+{
+  return 7;
+}
+
+pub fn mode_site() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+pub fn mode_allow() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+// ---------------------------------------------------------------- pushBrowserStep (40)
+// [n, dropped, image]: n 0 when the step is dropped (record full); image 0 none / 1 kept / 2 dropped to 'limit'.
+pub fn step_push(dropped: i64, images: Vec<bool>, has_image: bool) -> Vec<i64> ! alloc
+  requires 0 <= dropped && dropped <= 1099511627776
+  ensures len(result) == 3
+  ensures len(images) >= 200 ==> result[0] == 0 && result[1] == dropped + 1 && result[2] == 0
+  ensures len(images) < 200 ==> result[0] == len(images) + dropped + 1 && result[1] == dropped
+  ensures (len(images) < 200 && !has_image) ==> result[2] == 0
+  ensures (len(images) < 200 && has_image) ==> (result[2] == 1 || result[2] == 2)
+{
+  let count: i64 = len(images);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if count >= step_limit() {
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, dropped + 1);
+    out = vec_push::<i64>(move out, 0);
+    return move out;
+  }
+  let mut image: i64 = 0;
+  if has_image {
+    let mut held: i64 = 0;
+    let mut i: i64 = 0;
+    while i < count
+      invariant 0 <= i && i <= count && 0 <= held && held <= i
+      decreases count - i
+    {
+      if vec_get::<bool>(images, i) {
+        held = held + 1;
+      }
+      i = i + 1;
+    }
+    if held >= step_image_limit() {
+      image = 2;
+    } else {
+      image = 1;
+    }
+  }
+  out = vec_push::<i64>(move out, count + dropped + 1);
+  out = vec_push::<i64>(move out, dropped);
+  out = vec_push::<i64>(move out, image);
+  return move out;
+}
+
+// ---------------------------------------------------------------- siteRisks (95), currentSiteRisks (214), actionScope (223)
+// BROWSER_ALWAYS_ASK_RISKS is empty at 67a8cfa4 (payment follows the setting).
+fn always_ask(kind: i64) -> bool
+  ensures !result
+{
+  return false;
+}
+
+// modes[risk] is 'allow' or 'site' (a code outside the table has no mode).
+fn passes(kind: i64, modes: Vec<i64>) -> bool
+  requires len(modes) == 8
+  ensures result == (0 <= kind && kind < 8 && (modes[kind] == 2 || modes[kind] == 1))
+{
+  if kind < 0 || kind >= risk_kinds() {
+    return false;
+  }
+  let m: i64 = vec_get::<i64>(modes, kind);
+  return m == mode_allow() || m == mode_site();
+}
+
+fn is_site(kind: i64, modes: Vec<i64>) -> bool
+  requires len(modes) == 8
+  ensures result == (0 <= kind && kind < 8 && modes[kind] == 1)
+{
+  return kind >= 0 && kind < risk_kinds() && vec_get::<i64>(modes, kind) == mode_site();
+}
+
+pub fn site_risks(risks: Vec<i64>, modes: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(modes) == 8 && len(risks) <= 1048576
+  ensures len(result) <= len(risks)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < 8 && modes[result[q]] == 1
+  ensures (exists q in 0..len(risks): !(0 <= risks[q] && risks[q] < 8 && (modes[risks[q]] == 2 || modes[risks[q]] == 1))) ==> len(result) == 0
+  ensures (forall q in 0..len(risks): 0 <= risks[q] && risks[q] < 8 && modes[risks[q]] == 1) ==> len(result) == len(risks)
+{
+  let n: i64 = len(risks);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant forall q in 0..i: 0 <= risks[q] && risks[q] < 8 && (modes[risks[q]] == 2 || modes[risks[q]] == 1)
+    decreases n - i
+  {
+    let r: i64 = vec_get::<i64>(risks, i);
+    if always_ask(r) || !passes(r, modes) {
+      return vec_new::<i64>();
+    }
+    i = i + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut j: i64 = 0;
+  while j < n
+    invariant 0 <= j && j <= n && len(out) <= j
+    invariant (forall q in 0..n: 0 <= risks[q] && risks[q] < 8 && modes[risks[q]] == 1) ==> len(out) == j
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < 8 && modes[out[q]] == 1
+    decreases n - j
+  {
+    let r: i64 = vec_get::<i64>(risks, j);
+    if is_site(r, modes) {
+      out = vec_push::<i64>(move out, r);
+    }
+    j = j + 1;
+  }
+  return move out;
+}
+
+fn site_count(modes_ok: bool, risks: Vec<i64>, modes: Vec<i64>) -> i64 ! alloc
+  requires len(modes) == 8 && len(risks) <= 1048576
+  ensures 0 <= result && result <= len(risks)
+  ensures !modes_ok ==> result == 0
+  ensures (modes_ok && (forall q in 0..len(risks): 0 <= risks[q] && risks[q] < 8 && modes[risks[q]] == 1)) ==> result == len(risks)
+{
+  if !modes_ok {
+    return 0;
+  }
+  return len(site_risks(risks, modes));
+}
+
+// approveAction `remember`: currentSiteRisks(projectPath, risks).length > 0
+pub fn remember_flag(modes_ok: bool, risks: Vec<i64>, modes: Vec<i64>) -> bool ! alloc
+  requires len(modes) == 8 && len(risks) <= 1048576
+  ensures (!modes_ok || len(risks) == 0) ==> !result
+  ensures (modes_ok && len(risks) > 0 && (forall q in 0..len(risks): 0 <= risks[q] && risks[q] < 8 && modes[risks[q]] == 1)) ==> result
+{
+  return site_count(modes_ok, risks, modes) > 0;
+}
+
+// actionScope: 1 project, 0 once.
+pub fn action_scope(project: bool, remember: bool, has_cwd: bool, modes_ok: bool, risks: Vec<i64>, modes: Vec<i64>) -> i64 ! alloc
+  requires len(modes) == 8 && len(risks) <= 1048576
+  ensures result == 0 || result == 1
+  ensures (!project || !remember || !has_cwd || !modes_ok || len(risks) == 0) ==> result == 0
+  ensures (project && remember && has_cwd && modes_ok && len(risks) > 0 && (forall q in 0..len(risks): 0 <= risks[q] && risks[q] < 8 && modes[risks[q]] == 1)) ==> result == 1
+{
+  if !project || !remember || !has_cwd {
+    return 0;
+  }
+  if site_count(modes_ok, risks, modes) > 0 {
+    return 1;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- UTF-16 cuts (slice(0, max))
+// UTF-16 units of the char a byte starts: 2 for a 4-byte lead, 0 for a continuation byte, else 1.
+fn unit_size(c: i64) -> i64
+  ensures (c >= 240) ==> result == 2
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures (c < 128 || (c >= 192 && c < 240)) ==> result == 1
+{
+  if c >= 240 {
+    return 2;
+  } else if c >= 128 && c < 192 {
+    return 0;
+  }
+  return 1;
+}
+
+// The end byte of the longest prefix of t[from..] with at most max UTF-16 units (a pair across the cut is dropped, KD-1).
+fn cut_end(t: str, from: i64, max: i64) -> i64
+  requires 0 <= from && from <= len(t) && is_char_boundary(t, from) && len(t) <= 549755813888
+  ensures from <= result && result <= len(t) && is_char_boundary(t, result)
+  ensures max <= 0 ==> result == from
+  ensures (max >= 2 && from < len(t)) ==> result > from
+  ensures ((forall k in from..len(t): t[k] < 128) && len(t) - from <= max) ==> result == len(t)
+  ensures ((forall k in from..len(t): t[k] < 128) && max >= 0 && len(t) - from > max) ==> result == from + max
+{
+  let n: i64 = len(t);
+  let mut units: i64 = 0;
+  let mut k: i64 = from;
+  while k < n
+    invariant from <= k && k <= n && 0 <= units && units <= 2 * (k - from) && is_char_boundary(t, from)
+    invariant k == from ==> units == 0
+    invariant k > from ==> (units >= 1 && units <= max)
+    invariant (forall q in from..n: t[q] < 128) ==> units == k - from
+    decreases n - k
+  {
+    let size: i64 = unit_size(t[k]);
+    if size != 0 {
+      if units + size > max {
+        return k;
+      }
+      units = units + size;
+    }
+    k = k + 1;
+  }
+  return n;
+}
+
+// clip: value.slice(0, max) (the host maps a non-string or empty value to undefined).
+pub fn clip_text(value: str, max: i64) -> String ! alloc
+  requires len(value) <= 549755813888
+  ensures len(result) <= len(value)
+  ensures max <= 0 ==> len(result) == 0
+  ensures (max >= 2 && len(value) > 0) ==> len(result) > 0
+{
+  let end: i64 = cut_end(value, 0, max);
+  return string_from(subview(value, 0, end));
+}
+
+// approveAction clip sizes (251-262): origin 0, target role 1, target name 2, destination 3, text 4, dialog 5; a file
+// name (cleanFiles) is 6.
+pub fn clip_max(field: i64) -> i64
+  ensures field == 0 ==> result == 300
+  ensures field == 1 ==> result == 200
+  ensures (field == 2 || field == 4) ==> result == 500
+  ensures field == 3 ==> result == 4096
+  ensures field == 5 ==> result == 1000
+  ensures (field < 0 || field > 5) ==> result == 200
+{
+  if field == 0 {
+    return 300;
+  } else if field == 1 {
+    return 200;
+  } else if field == 2 {
+    return 500;
+  } else if field == 3 {
+    return 4096;
+  } else if field == 4 {
+    return 500;
+  } else if field == 5 {
+    return 1000;
+  }
+  return 200;
+}
+
+pub fn clip_field(field: i64, value: str) -> String ! alloc
+  requires len(value) <= 549755813888
+  ensures len(result) <= len(value)
+  ensures len(value) > 0 ==> len(result) > 0
+{
+  return clip_text(value, clip_max(field));
+}
+
+// ---------------------------------------------------------------- cleanFiles (101), size (116), ratio (115)
+// The start byte of the last segment after '/' or '\'.
+fn tail_start(path: str) -> i64
+  ensures 0 <= result && result <= len(path) && is_char_boundary(path, result)
+  ensures forall k in result..len(path): path[k] != 47 && path[k] != 92
+  ensures result > 0 ==> (path[result - 1] == 47 || path[result - 1] == 92)
+{
+  let mut k: i64 = len(path);
+  while k > 0
+    invariant 0 <= k && k <= len(path)
+    invariant forall q in k..len(path): path[q] != 47 && path[q] != 92
+    decreases k
+  {
+    let c: i64 = path[k - 1];
+    if c == 47 || c == 92 {
+      return k;
+    }
+    k = k - 1;
+  }
+  return 0;
+}
+
+// name.split(/[\\/]/).pop().slice(0, 200)
+pub fn file_name(path: str) -> String ! alloc
+  requires len(path) <= 549755813888
+  ensures len(result) <= len(path)
+  ensures forall k in 0..len(result): result[k] != 47 && result[k] != 92
+  ensures (len(path) > 0 && path[len(path) - 1] != 47 && path[len(path) - 1] != 92) ==> len(result) > 0
+{
+  let from: i64 = tail_start(path);
+  let end: i64 = cut_end(path, from, clip_max(6));
+  return string_from(subview(path, from, end));
+}
+
+// The kept file rows: at most 5, the last segment non-empty (a non-string name comes as "").
+pub fn files_keep(names: Vec<String>) -> Vec<i64> ! alloc
+  requires len(names) <= 1048576
+  ensures len(result) <= 5 && len(result) <= len(names)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(names)
+  ensures forall q in 1..len(result): result[q - 1] < result[q]
+  ensures (len(names) > 0 && len(names[0]) > 0 && names[0][len(names[0]) - 1] != 47 && names[0][len(names[0]) - 1] != 92) ==> (len(result) >= 1 && result[0] == 0)
+{
+  let n: i64 = len(names);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) <= i && len(out) <= 5
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i
+    invariant forall q in 1..len(out): out[q - 1] < out[q]
+    invariant (i > 0 && len(names) > 0 && len(names[0]) > 0 && names[0][len(names[0]) - 1] != 47 && names[0][len(names[0]) - 1] != 92) ==> (len(out) >= 1 && out[0] == 0)
+    decreases n - i
+  {
+    if len(out) >= 5 {
+      break;
+    }
+    if tail_start(vec_get::<String>(names, i)) < len(vec_get::<String>(names, i)) {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// Math.max(0, Math.round(size)) for a finite number (kind 1), else 0. KD-2: sizes are integers.
+pub fn file_bytes(kind: i64, value: i64) -> i64
+  ensures kind != 1 ==> result == 0
+  ensures (kind == 1 && value < 0) ==> result == 0
+  ensures (kind == 1 && value >= 0) ==> result == value
+{
+  if kind != 1 {
+    return 0;
+  }
+  if value < 0 {
+    return 0;
+  }
+  return value;
+}
+
+// size(): Math.max(0, Math.min(100000, Math.round(v))) for a finite number, else 0.
+pub fn image_size(kind: i64, value: i64) -> i64
+  ensures kind != 1 ==> result == 0
+  ensures (kind == 1 && value < 0) ==> result == 0
+  ensures (kind == 1 && value > 100000) ==> result == 100000
+  ensures (kind == 1 && value >= 0 && value <= 100000) ==> result == value
+{
+  if kind != 1 {
+    return 0;
+  }
+  if value < 0 {
+    return 0;
+  } else if value > 100000 {
+    return 100000;
+  }
+  return value;
+}
+
+// rect: the four ratios are finite numbers.
+pub fn rect_kept(fx: bool, fy: bool, fw: bool, fh: bool) -> bool
+  ensures result == (fx && fy && fw && fh)
+{
+  return fx && fy && fw && fh;
+}
+
+// ---------------------------------------------------------------- cleanFill (118)
+// [] = undefined, else [part, count, section (-1 none), index (-1 none), kinds...].
+pub fn fill_codes(part: i64, kinds_ok: bool, kinds: Vec<i64>, count_kind: i64, count: i64, section: i64, index_kind: i64,
+                  index: i64) -> Vec<i64> ! alloc
+  requires len(kinds) <= 1048576
+  ensures (part < 0 || part > 2 || !kinds_ok) ==> len(result) == 0
+  ensures (0 <= part && part <= 2 && kinds_ok) ==> (len(result) >= 4 && len(result) <= len(kinds) + 4 && result[0] == part)
+  ensures (0 <= part && part <= 2 && kinds_ok) ==> 0 <= result[1] && result[1] <= 30
+  ensures (0 <= part && part <= 2 && kinds_ok && count_kind == 1 && 0 <= count && count <= 30) ==> result[1] == count
+  ensures (0 <= part && part <= 2 && kinds_ok && count_kind == 1 && count > 30) ==> result[1] == 30
+  ensures (0 <= part && part <= 2 && kinds_ok && (count_kind != 1 || count < 0)) ==> result[1] == 0
+  ensures (0 <= part && part <= 2 && kinds_ok && 0 <= section && section < 4) ==> result[2] == section
+  ensures (0 <= part && part <= 2 && kinds_ok && (section < 0 || section >= 4)) ==> result[2] == -1
+  ensures (0 <= part && part <= 2 && kinds_ok && index_kind == 1 && 1 <= index && index <= 20) ==> result[3] == index
+  ensures (0 <= part && part <= 2 && kinds_ok && (index_kind != 1 || index < 1 || index > 20)) ==> result[3] == -1
+  ensures forall q in 4..len(result): 0 <= result[q] && result[q] < 12
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if part < 0 || part > 2 || !kinds_ok {
+    return move out;
+  }
+  out = vec_push::<i64>(move out, part);
+  let mut c: i64 = 0;
+  if count_kind == 1 {
+    if count < 0 {
+      c = 0;
+    } else if count > fill_fields() {
+      c = fill_fields();
+    } else {
+      c = count;
+    }
+  }
+  out = vec_push::<i64>(move out, c);
+  if section >= 0 && section < sections() {
+    out = vec_push::<i64>(move out, section);
+  } else {
+    out = vec_push::<i64>(move out, -1);
+  }
+  if index_kind == 1 && index >= 1 && index <= fill_profiles() {
+    out = vec_push::<i64>(move out, index);
+  } else {
+    out = vec_push::<i64>(move out, -1);
+  }
+  let mut seen: [bool; 12] = [false; 12];
+  let n: i64 = len(kinds);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) >= 4 && len(out) <= i + 4
+    invariant out[0] == part && 0 <= out[1] && out[1] <= 30
+    invariant (count_kind == 1 && 0 <= count && count <= 30) ==> out[1] == count
+    invariant (count_kind == 1 && count > 30) ==> out[1] == 30
+    invariant (count_kind != 1 || count < 0) ==> out[1] == 0
+    invariant (0 <= section && section < 4) ==> out[2] == section
+    invariant (section < 0 || section >= 4) ==> out[2] == -1
+    invariant (index_kind == 1 && 1 <= index && index <= 20) ==> out[3] == index
+    invariant (index_kind != 1 || index < 1 || index > 20) ==> out[3] == -1
+    invariant forall q in 4..len(out): 0 <= out[q] && out[q] < 12 && seen[out[q]]
+    decreases n - i
+  {
+    let k: i64 = vec_get::<i64>(kinds, i);
+    if k >= 0 && k < profile_kinds() && !seen[k] {
+      seen[k] = true;
+      out = vec_push::<i64>(move out, k);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- approveAction (237, 251-262)
+// grantable(action) and the token: a string, not empty, at most 200 UTF-16 units (a non-string token comes as "").
+pub fn can_grant(op: i64, token: str) -> bool
+  requires len(token) <= 549755813888
+  ensures result ==> (0 <= op && op < 8 && len(token) > 0)
+  ensures (0 <= op && op < 8 && len(token) > 0 && (forall k in 0..len(token): token[k] < 128)) ==> result == (len(token) <= 200)
+{
+  if op < 0 || op >= approval_ops() {
+    return false;
+  }
+  return len(token) > 0 && cut_end(token, 0, 200) == len(token);
+}
+
+// [...new Set(risk.risks.filter(in table))], or [unknown] when none is left.
+pub fn risks_clean(risks: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(risks) <= 1048576
+  ensures len(result) >= 1
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < 8
+  ensures (forall q in 0..len(risks): risks[q] < 0 || risks[q] >= 8) ==> (len(result) == 1 && result[0] == 5)
+  ensures (len(risks) > 0 && 0 <= risks[0] && risks[0] < 8) ==> result[0] == risks[0]
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut seen: [bool; 8] = [false; 8];
+  let n: i64 = len(risks);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) <= i
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < 8
+    invariant (forall q in 0..i: risks[q] < 0 || risks[q] >= 8) ==> len(out) == 0
+    invariant (i > 0 && 0 <= risks[0] && risks[0] < 8) ==> (len(out) >= 1 && out[0] == risks[0])
+    invariant len(out) == 0 ==> (forall q in 0..8: !seen[q])
+    decreases n - i
+  {
+    let r: i64 = vec_get::<i64>(risks, i);
+    if r >= 0 && r < risk_kinds() && !seen[r] {
+      seen[r] = true;
+      out = vec_push::<i64>(move out, r);
+    }
+    i = i + 1;
+  }
+  if len(out) == 0 {
+    out = vec_push::<i64>(move out, unknown_risk());
+  }
+  return move out;
+}
+
+// risk.target && risk.op !== 'fill-profile'
+pub fn target_kept(has_target: bool, op: i64) -> bool
+  ensures result == (has_target && op != 6)
+{
+  return has_target && op != op_fill_profile();
+}
+
+// risk.op === 'upload'
+pub fn files_for(op: i64) -> bool
+  ensures result == (op == 7)
+{
+  return op == op_upload();
+}
+
+// ---------------------------------------------------------------- handoffReasonLabel (150)
+fn is_digit(c: i64) -> bool
+  ensures result == (c >= 48 && c <= 57)
+{
+  return c >= 48 && c <= 57;
+}
+
+// reason.split('\n')[0].replace(/\d{4,}/g, '••••').slice(0, 80)
+pub fn reason_label(reason: str) -> String ! alloc
+  requires len(reason) <= 274877906944
+  ensures len(result) <= 3 * len(reason)
+  ensures (len(reason) > 0 && reason[0] != 10) ==> len(result) > 0
+{
+  let n: i64 = len(reason);
+  let mut cap: i64 = n;
+  if cap > 240 {
+    cap = 240;
+  }
+  let mut out: String = string_with_capacity(cap);
+  let mut units: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n && reason[k] != 10
+    invariant 0 <= k && k <= n && is_char_boundary(reason, k) && 0 <= units && units <= 80
+    invariant len(out) <= 3 * k
+    invariant (k > 0 || units > 0) ==> len(out) > 0
+    decreases n - k
+  {
+    if is_digit(reason[k]) {
+      let mut e: i64 = k;
+      while e < n && is_digit(reason[e])
+        invariant k <= e && e <= n && is_char_boundary(reason, e)
+        decreases n - e
+      {
+        e = e + 1;
+      }
+      if e - k >= 4 {
+        let mut d: i64 = 0;
+        while d < 4
+          invariant 0 <= d && d <= 4 && 0 <= units && units <= 80
+          invariant len(out) <= 3 * k + 3 * d
+          invariant (k > 0 || units > 0 || d > 0) ==> len(out) > 0
+          decreases 4 - d
+        {
+          if units + 1 > 80 {
+            return move out;
+          }
+          out = string_push_char(move out, 8226);
+          units = units + 1;
+          d = d + 1;
+        }
+      } else {
+        while k < e
+          invariant 0 <= k && k <= e && 0 <= units && units <= 80
+          invariant len(out) <= 3 * k
+          invariant (k > 0 || units > 0) ==> len(out) > 0
+          decreases e - k
+        {
+          if units + 1 > 80 {
+            return move out;
+          }
+          out = string_push_char(move out, reason[k]);
+          units = units + 1;
+          k = k + 1;
+        }
+      }
+      k = e;
+    } else {
+      let start: i64 = k;
+      let size: i64 = unit_size(reason[k]);
+      k = k + 1;
+      while k < n && unit_size(reason[k]) == 0
+        invariant start < k && k <= n
+        decreases n - k
+      {
+        k = k + 1;
+      }
+      if units + size > 80 {
+        return move out;
+      }
+      out = string_push_str(move out, subview(reason, start, k));
+      units = units + size;
+    }
+  }
+  return move out;
+}
