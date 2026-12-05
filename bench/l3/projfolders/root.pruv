@@ -1,0 +1,580 @@
+// LMAP-FA: the decision half of src/backend/project-folders.ts at Lair 67a8cfa4, ported from hand/projfolders.rs with the
+// same shape. The host does realpathSync, validateOutsideProject (outside-project and secret checks), basename on win32
+// forms and the WireError texts; it passes per folder a real path and a kind code, and reads result codes and indices.
+// Strings are UTF-8 `str` read as bytes. `fold` is the TS `folded` platform rule (darwin / win32 true, else false).
+// Constants are private (`pub const` is not exported, LMAPAL-G2): the host uses the numbers.
+mod form;
+
+// Result codes (the first element of every Vec<i64> result). WORDING_FIRST.. is FOLDER_WORDING in order: tooWide,
+// systemFolder, dataFolder, denied, other, pseudo. RETHROW: the host's own error passes through unchanged.
+const OK: i64 = 0;
+const TOO_MANY: i64 = 1;
+const SAME_AS_BASE: i64 = 2;
+const OVERLAP: i64 = 3;
+const NOT_FOUND: i64 = 4;
+const WORDING_FIRST: i64 = 5;
+const RETHROW: i64 = 11;
+const MOVED: i64 = 12;
+// Folder kinds from the host (what validateOutsideProject threw): 0 none, 1 missing (`problem === 'missing'`, key not
+// in FOLDER_WORDING), 2..7 a FOLDER_WORDING key in table order, anything else another error.
+const KIND_OK: i64 = 0;
+const KIND_MISSING: i64 = 1;
+// Paths longer than this are outside every scope (withinPath cap of the copied within_path).
+const MAX_KEY: i64 = 4000000;
+// Folder lists the entries take (keeps every index and push count far inside i64 and the Vec bound).
+const LIST_MAX: i64 = 1000000000;
+// The longest missing-folder text missing_text builds; names past it are left out (1 GiB).
+const MAX_TEXT: i64 = 1073741824;
+
+// ------------------------------------------------------------------ copied from bench/l3/outfolder/root.pruv
+// (unchanged; there copied from bench/l3/paths/root.pruv lines 10-31 and 77-200): posix resolve of an absolute path,
+// `within_path`, and the basename byte ranges `base_end` / `base_start`.
+// Path separator of one OS: '/' everywhere, '\' too on Windows.
+pub fn is_sep(windows: bool, b: i64) -> bool
+  ensures result == (b == 47 || (windows && b == 92))
+{
+  return b == 47 || (windows && b == 92);
+}
+
+// End of the segment that starts at i: the next separator or the end.
+fn seg_end(p: str, windows: bool, i: i64) -> i64
+  requires 0 <= i && i <= len(p)
+  ensures i <= result && result <= len(p)
+  ensures result == len(p) || is_sep(windows, p[result])
+{
+  let mut j: i64 = i;
+  while j < len(p) && !is_sep(windows, p[j])
+    invariant i <= j && j <= len(p)
+    decreases len(p) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+fn is_dotdot(p: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(p)
+{
+  return b - a == 2 && p[a] == 46 && p[a + 1] == 46;
+}
+
+// normalizeString: the kept segments of p as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
+// segment unless there is none or it is '..' itself, and then stays only when above_root.
+fn norm_spans(p: str, above_root: bool, inout lo: [i64], inout hi: [i64]) -> () ! alloc
+  requires len(lo) == 0 && len(hi) == 0 && len(p) <= 4000000
+  ensures len(lo) == len(hi) && len(lo) <= len(p) + 1
+  ensures forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  ensures forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+{
+  let mut i: i64 = 0;
+  while i <= len(p)
+    invariant 0 <= i && i <= len(p) + 1 && len(lo) == len(hi) && len(lo) <= i
+    invariant forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] < i && hi[m] <= len(p)
+    invariant forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+    decreases len(p) + 1 - i
+  {
+    let e: i64 = seg_end(p, false, i);
+    if is_dotdot(p, i, e) {
+      let k: i64 = len(lo);
+      if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
+        lo = truncate(lo, k - 1);
+        hi = truncate(hi, k - 1);
+      } else if above_root {
+        arr_push(inout lo, i);
+        arr_push(inout hi, e);
+      }
+    } else if e > i && !(e - i == 1 && p[i] == 46) {
+      arr_push(inout lo, i);
+      arr_push(inout hi, e);
+    }
+    i = e + 1;
+  }
+}
+
+// The spans joined by '/', appended to out.
+fn push_spans(take base: String, p: str, lo: [i64], hi: [i64]) -> String ! alloc
+  requires len(base) <= 1 && len(p) <= 4000000 && len(lo) == len(hi)
+  requires forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  requires forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+  ensures len(result) <= len(p) + 1
+{
+  let mut out: String = move base;
+  let mut k: i64 = 0;
+  while k < len(lo)
+    invariant 0 <= k && k <= len(lo)
+    invariant k == 0 ==> len(out) <= 1
+    invariant k > 0 ==> len(out) <= hi[k - 1] + 1
+    decreases len(lo) - k
+  {
+    if k > 0 {
+      out = string_push_str(move out, "/");
+    }
+    let a: i64 = lo[k];
+    let b: i64 = hi[k];
+    if is_char_boundary(p, a) && is_char_boundary(p, b) {
+      out = string_push_str(move out, subview(p, a, b));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// posix.resolve of an absolute path: '/' and the normalized segments, no trailing '/'.
+fn resolve_abs(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 1
+{
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, false, inout lo, inout hi);
+  let out: String = string_from("/");
+  return push_spans(move out, p, lo, hi);
+}
+
+
+// posix basename as a byte range: trailing '/' dropped (all but the first byte), then the part after the last '/'.
+fn base_end(p: str) -> i64
+  ensures 0 <= result && result <= len(p)
+{
+  let mut e: i64 = len(p);
+  while e > 1 && p[e - 1] == 47
+    invariant 0 <= e && e <= len(p)
+    decreases e
+  {
+    e = e - 1;
+  }
+  return e;
+}
+
+fn base_start(p: str, e: i64) -> i64
+  requires 0 <= e && e <= len(p)
+  ensures 0 <= result && result <= e
+{
+  let mut s: i64 = e;
+  while s > 0 && p[s - 1] != 47
+    invariant 0 <= s && s <= e
+    decreases s
+  {
+    s = s - 1;
+  }
+  return s;
+}
+
+
+// withinPath(root, path, true) with posix keys: resolve both (copied resolve_abs) and form::within_key. Only absolute
+// paths: a relative one would resolve against the cwd, the port says outside (KD-2).
+pub fn within_path(root: str, path: str) -> bool ! alloc
+  ensures (len(root) == 0 || root[0] != 47 || len(path) == 0 || path[0] != 47) ==> !result
+{
+  if len(root) == 0 || root[0] != 47 || len(path) == 0 || path[0] != 47 {
+    return false;
+  }
+  if len(root) > MAX_KEY || len(path) > MAX_KEY {
+    return false;
+  }
+  let a: String = resolve_abs(root);
+  let b: String = resolve_abs(path);
+  return crate::form::within_key(string_to_str(a), string_to_str(b), true, crate::form::PathPlatform::Other);
+}
+
+// ------------------------------------------------------------------ constants and code tables
+// PROJECT_FOLDER_LIMIT (shared/project.ts:8).
+pub fn folder_limit() -> i64
+  ensures result == 8
+{
+  return 8;
+}
+
+// FOLDER_ENGINES (115) by code: 1 claude, 2 codex, 3 agy, 4 qwen, 5 opencode, 6 grok, 7 kiro; the host maps any other
+// engine string to 0.
+pub fn folder_engine(code: i64) -> bool
+  ensures result == (code >= 1 && code <= 7)
+{
+  return code >= 1 && code <= 7;
+}
+
+// FOLDER_WORDING (25) + asFolderError (35) + isMissing (20) as codes: a kind -> the result code it throws in
+// validateProjectFolders (missing -> NOT_FOUND; a wording key -> its projectFolders key; other -> RETHROW).
+pub fn folder_error_code(kind: i64) -> i64
+  ensures (kind == KIND_OK) == (result == OK)
+  ensures kind == KIND_MISSING ==> result == NOT_FOUND
+  ensures kind >= 2 && kind <= 7 ==> result == kind + 3
+  ensures (kind < 0 || kind > 7) ==> result == RETHROW
+  ensures 0 <= result && result <= RETHROW && result != TOO_MANY && result != SAME_AS_BASE && result != OVERLAP
+{
+  if kind == KIND_OK {
+    return OK;
+  }
+  if kind == KIND_MISSING {
+    return NOT_FOUND;
+  }
+  if kind >= 2 && kind <= 7 {
+    return WORDING_FIRST + kind - 2;
+  }
+  return RETHROW;
+}
+
+// canonicalFolder's consent rule (47): 2 'inherited', 1 'human' (broad), 0 none.
+pub fn consent_option(inherited: bool, broad: bool) -> i64
+  ensures inherited ==> result == 2
+  ensures !inherited && broad ==> result == 1
+  ensures !inherited && !broad ==> result == 0
+{
+  if inherited {
+    return 2;
+  }
+  if broad {
+    return 1;
+  }
+  return 0;
+}
+
+// ------------------------------------------------------------------ folded / inside (16, 17)
+// `folded(path)`: ASCII A-Z lowered when `fold` (TS toLowerCase is Unicode: KD-1), else a copy. Same byte length.
+// A key longer than MAX_KEY is outside every scope anyway; it is kept as an unfolded copy (KD-5).
+pub fn fold_key(p: str, fold: bool) -> String ! alloc
+  ensures len(result) == len(p)
+{
+  if len(p) > MAX_KEY {
+    return string_from(p);
+  }
+  let mut out: String = string_with_capacity(len(p));
+  for c in p.chars()
+    invariant len(out) == index(c) && index(c) <= len(p) && len(p) <= MAX_KEY
+  {
+    let v: i64 = i64(c);
+    if fold && v >= 65 && v <= 90 {
+      out = string_push_char(move out, v + 32);
+    } else {
+      out = string_push_char(move out, c);
+    }
+  }
+  return move out;
+}
+
+// `inside(a) || inside(b)` over two folded keys: within either way, same allowed.
+fn overlaps(a: str, b: str) -> bool ! alloc
+{
+  return within_path(a, b) || within_path(b, a);
+}
+
+// ------------------------------------------------------------------ settle (52)
+// settle over `paths[pick[..]]`: dedup by folded key (first kept), the limit, overlap with the base, then pairwise
+// overlap. `[OK, kept indices into paths..]`, `[TOO_MANY]`, `[SAME_AS_BASE, i]` or `[OVERLAP, i, j]`.
+fn settle(base_real: str, paths: Vec<String>, pick: Vec<i64>, fold: bool) -> Vec<i64> ! alloc
+  requires len(pick) <= LIST_MAX
+  requires forall q in 0..len(pick): 0 <= pick[q] && pick[q] < len(paths)
+  ensures 1 <= len(result) && len(result) <= len(pick) + 1
+  ensures result[0] == OK || result[0] == TOO_MANY || result[0] == SAME_AS_BASE || result[0] == OVERLAP
+  ensures result[0] == TOO_MANY ==> len(result) == 1
+  ensures result[0] != OK ==> len(result) <= 3
+  ensures forall q in 1..len(result): 0 <= result[q] && result[q] < len(paths)
+{
+  let mut keys: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout keys, len(pick));
+  let mut kept: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout kept, len(pick) + 1);
+  kept = vec_push::<i64>(move kept, OK);
+  let mut q: i64 = 0;
+  while q < len(pick)
+    invariant 0 <= q && q <= len(pick) && len(kept) == len(keys) + 1 && len(keys) <= q
+    invariant kept[0] == OK
+    invariant forall j in 1..len(kept): 0 <= kept[j] && kept[j] < len(paths)
+    decreases len(pick) - q
+  {
+    let k: i64 = vec_get::<i64>(pick, q);
+    let key: String = fold_key(vec_get::<String>(paths, k), fold);
+    let mut m: i64 = 0;
+    while m < len(keys) && !string_eq(vec_get::<String>(keys, m), string_to_str(key))
+      invariant 0 <= m && m <= len(keys)
+      decreases len(keys) - m
+    {
+      m = m + 1;
+    }
+    if m == len(keys) {
+      keys = vec_push::<String>(move keys, move key);
+      kept = vec_push::<i64>(move kept, k);
+    }
+    q = q + 1;
+  }
+  if len(keys) > folder_limit() {
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, TOO_MANY);
+    return move out;
+  }
+  let base_key: String = fold_key(base_real, fold);
+  let mut u: i64 = 0;
+  while u < len(keys)
+    invariant 0 <= u && u <= len(keys)
+    decreases len(keys) - u
+  {
+    if overlaps(string_to_str(base_key), vec_get::<String>(keys, u)) {
+      let mut out: Vec<i64> = vec_new::<i64>();
+      out = vec_push::<i64>(move out, SAME_AS_BASE);
+      out = vec_push::<i64>(move out, vec_get::<i64>(kept, u + 1));
+      return move out;
+    }
+    u = u + 1;
+  }
+  let mut a: i64 = 0;
+  while a < len(keys)
+    invariant 0 <= a && a <= len(keys)
+    decreases len(keys) - a
+  {
+    let mut b: i64 = a + 1;
+    while b < len(keys)
+      invariant a + 1 <= b && b <= len(keys)
+      decreases len(keys) - b
+    {
+      if overlaps(vec_get::<String>(keys, a), vec_get::<String>(keys, b)) {
+        let mut out: Vec<i64> = vec_new::<i64>();
+        out = vec_push::<i64>(move out, OVERLAP);
+        out = vec_push::<i64>(move out, vec_get::<i64>(kept, a + 1));
+        out = vec_push::<i64>(move out, vec_get::<i64>(kept, b + 1));
+        return move out;
+      }
+      b = b + 1;
+    }
+    a = a + 1;
+  }
+  return move kept;
+}
+
+// settle(base, canonicals) for validateProjectFolders: indices into `canonicals`.
+pub fn settle_folders(base_real: str, canonicals: Vec<String>, fold: bool) -> Vec<i64> ! alloc
+  requires len(canonicals) <= LIST_MAX
+  ensures 1 <= len(result) && len(result) <= len(canonicals) + 1
+  ensures result[0] == OK || result[0] == TOO_MANY || result[0] == SAME_AS_BASE || result[0] == OVERLAP
+  ensures forall q in 1..len(result): 0 <= result[q] && result[q] < len(canonicals)
+{
+  let mut pick: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout pick, len(canonicals));
+  let mut k: i64 = 0;
+  while k < len(canonicals)
+    invariant 0 <= k && k <= len(canonicals) && len(pick) == k
+    invariant forall q in 0..len(pick): pick[q] == q
+    decreases len(canonicals) - k
+  {
+    pick = vec_push::<i64>(move pick, k);
+    k = k + 1;
+  }
+  return settle(base_real, canonicals, pick, fold);
+}
+
+// ------------------------------------------------------------------ validateProjectFolders (74)
+// `stored.includes(path)`.
+pub fn is_stored(path: str, stored: Vec<String>) -> bool
+  ensures len(stored) == 0 ==> !result
+{
+  let mut m: i64 = 0;
+  while m < len(stored)
+    invariant 0 <= m && m <= len(stored)
+    decreases len(stored) - m
+  {
+    if string_eq(vec_get::<String>(stored, m), path) {
+      return true;
+    }
+    m = m + 1;
+  }
+  return false;
+}
+
+// The checks before settle: the count, then per folder (stored ones skip the host check, their kind is ignored) the
+// first thrown error. `[OK]`, `[TOO_MANY]` or `[code, index]`. The host then builds the canonical column (the stored
+// path or its real path) and calls `settle_folders`.
+pub fn validate_folders(folders: Vec<String>, stored: Vec<String>, kinds: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(kinds) == len(folders)
+  ensures 1 <= len(result) && len(result) <= 2
+  ensures len(folders) > 8 ==> len(result) == 1 && result[0] == TOO_MANY
+  ensures len(result) == 1 ==> result[0] == OK || result[0] == TOO_MANY
+  ensures len(result) == 2 ==> result[0] != OK && 0 <= result[1] && result[1] < len(folders)
+{
+  if len(folders) > folder_limit() {
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, TOO_MANY);
+    return move out;
+  }
+  let mut k: i64 = 0;
+  while k < len(folders)
+    invariant 0 <= k && k <= len(folders)
+    decreases len(folders) - k
+  {
+    if !is_stored(vec_get::<String>(folders, k), stored) {
+      let code: i64 = folder_error_code(vec_get::<i64>(kinds, k));
+      if code != OK {
+        let mut out: Vec<i64> = vec_new::<i64>();
+        out = vec_push::<i64>(move out, code);
+        out = vec_push::<i64>(move out, k);
+        return move out;
+      }
+    }
+    k = k + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, OK);
+  return move out;
+}
+
+// ------------------------------------------------------------------ checkRunFolders (91)
+// checkRunFolders over the stored paths, the host's real path and kind per folder: missing ones are collected, a
+// wording / other error or a moved folder (`real != stored`, no fold) stops in order, then settle over the rest.
+// `[OK, u, u kept indices.., missing indices..]` or an error `[code, i(, j)]` (indices into `stored`).
+pub fn run_folder_check(base_real: str, stored: Vec<String>, real: Vec<String>, kinds: Vec<i64>, fold: bool)
+  -> Vec<i64> ! alloc
+  requires len(stored) <= LIST_MAX && len(real) == len(stored) && len(kinds) == len(stored)
+  ensures 1 <= len(result) && len(result) <= len(stored) + 2
+  ensures forall q in 1..len(result): 0 <= result[q] && result[q] <= len(stored)
+{
+  let mut pick: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout pick, len(stored));
+  let mut missing: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout missing, len(stored));
+  let mut k: i64 = 0;
+  while k < len(stored)
+    invariant 0 <= k && k <= len(stored) && len(pick) + len(missing) == k
+    invariant forall q in 0..len(pick): 0 <= pick[q] && pick[q] < len(stored)
+    invariant forall q in 0..len(missing): 0 <= missing[q] && missing[q] < len(stored)
+    decreases len(stored) - k
+  {
+    let kind: i64 = vec_get::<i64>(kinds, k);
+    if kind == KIND_MISSING {
+      missing = vec_push::<i64>(move missing, k);
+    } else {
+      let code: i64 = folder_error_code(kind);
+      if code != OK || !string_eq(vec_get::<String>(real, k), vec_get::<String>(stored, k)) {
+        let mut out: Vec<i64> = vec_new::<i64>();
+        if code != OK {
+          out = vec_push::<i64>(move out, code);
+        } else {
+          out = vec_push::<i64>(move out, MOVED);
+        }
+        out = vec_push::<i64>(move out, k);
+        return move out;
+      }
+      pick = vec_push::<i64>(move pick, k);
+    }
+    k = k + 1;
+  }
+  let settled: Vec<i64> = settle(base_real, stored, pick, fold);
+  if vec_get::<i64>(settled, 0) != OK {
+    return move settled;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(settled) + 1 + len(missing));
+  out = vec_push::<i64>(move out, OK);
+  out = vec_push::<i64>(move out, len(settled) - 1);
+  let mut q: i64 = 1;
+  while q < len(settled)
+    invariant 1 <= q && q <= len(settled) && len(out) == q + 1
+    invariant forall j in 1..len(out): 0 <= out[j] && out[j] <= len(stored)
+    decreases len(settled) - q
+  {
+    out = vec_push::<i64>(move out, vec_get::<i64>(settled, q));
+    q = q + 1;
+  }
+  q = 0;
+  while q < len(missing)
+    invariant 0 <= q && q <= len(missing) && len(out) == len(settled) + 1 + q
+    invariant forall j in 1..len(out): 0 <= out[j] && out[j] <= len(stored)
+    decreases len(missing) - q
+  {
+    out = vec_push::<i64>(move out, vec_get::<i64>(missing, q));
+    q = q + 1;
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ pinRunFolders (122), projectFoldersMissingError (131)
+// The engine takes extra folders and the project has some (124).
+pub fn pin_applies(engine: i64, n_folders: i64) -> bool
+  ensures result == (engine >= 1 && engine <= 7 && n_folders > 0)
+{
+  return folder_engine(engine) && n_folders > 0;
+}
+
+// After checkRunFolders: 1 block (missing and not omitMissing), 2 the kept folders, 0 undefined.
+pub fn pin_outcome(n_missing: i64, omit_missing: bool, n_kept: i64) -> i64
+  ensures (n_missing > 0 && !omit_missing) == (result == 1)
+  ensures result == 2 ==> n_kept > 0
+  ensures 0 <= result && result <= 2
+{
+  if n_missing > 0 && !omit_missing {
+    return 1;
+  }
+  if n_kept > 0 {
+    return 2;
+  }
+  return 0;
+}
+
+// `basename(path) || path` for one path (posix basename, copied base_end / base_start); pin_names maps it.
+pub fn pin_name(p: str) -> String ! alloc
+{
+  let e: i64 = base_end(p);
+  let s: i64 = base_start(p, e);
+  if e > s && is_char_boundary(p, s) && is_char_boundary(p, e) {
+    return string_from(subview(p, s, e));
+  }
+  return string_from(p);
+}
+
+pub fn pin_names(paths: Vec<String>) -> Vec<String> ! alloc
+  ensures len(result) == len(paths)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(paths));
+  let mut k: i64 = 0;
+  while k < len(paths)
+    invariant 0 <= k && k <= len(paths) && len(out) == k
+    decreases len(paths) - k
+  {
+    out = vec_push::<String>(move out, pin_name(vec_get::<String>(paths, k)));
+    k = k + 1;
+  }
+  return move out;
+}
+
+// One `names.join(', ')` step: the separator before every name but the first.
+// A name that would take the text past MAX_TEXT is left out.
+pub fn push_name(take out: String, sep: bool, name: str) -> String ! alloc
+  requires len(out) <= MAX_TEXT
+  ensures len(result) <= MAX_TEXT
+{
+  let mut s: String = move out;
+  if len(s) + len(name) + 2 <= MAX_TEXT {
+    if sep {
+      s = string_push_str(move s, ", ");
+    }
+    s = string_push_str(move s, name);
+  }
+  return move s;
+}
+
+// `names.join(', ')`.
+pub fn missing_text(names: Vec<String>) -> String ! alloc
+  requires len(names) <= LIST_MAX
+  ensures len(names) == 0 ==> len(result) == 0
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(names)
+    invariant 0 <= k && k <= len(names) && 0 <= n && n <= MAX_TEXT
+    decreases len(names) - k
+  {
+    if n + len(vec_get::<String>(names, k)) + 2 <= MAX_TEXT {
+      n = n + len(vec_get::<String>(names, k)) + 2;
+    }
+    k = k + 1;
+  }
+  let mut out: String = string_with_capacity(n);
+  k = 0;
+  while k < len(names)
+    invariant 0 <= k && k <= len(names) && len(out) <= MAX_TEXT
+    invariant k == 0 ==> len(out) == 0
+    decreases len(names) - k
+  {
+    out = push_name(move out, k > 0, vec_get::<String>(names, k));
+    k = k + 1;
+  }
+  return move out;
+}
